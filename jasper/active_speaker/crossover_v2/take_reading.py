@@ -17,6 +17,7 @@ from typing import Any
 
 import numpy as np
 
+from jasper.audio_measurement.band_ladders import octave_bands_hz
 from jasper.audio_measurement.decay import (
     ENVELOPE_MS, FIGURE_RANGES_DB, FILTER_ORDER, NOISE_MARGIN_DB, NOISE_TAIL_FRACTION, octave_decays,
 )
@@ -31,7 +32,6 @@ from jasper.audio_measurement.impulse_reading import (
 )
 from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable
 from jasper.audio_measurement.series_stats import band_change_db, curve_difference, deviation_summary
-from jasper.audio_measurement.spatial_combine import octave_bands_hz
 
 from ..prediction_document import CAPTURE_PREDICTION_KIND
 from .measurement_context import SHAPE_FIELDS, compare_capture_basis, shaped_capture_basis

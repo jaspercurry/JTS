@@ -29,7 +29,7 @@ from jasper.active_speaker.measurement_archive import (
 )
 from jasper.active_speaker.run_manifest import view_sets
 
-from .chrome import canonical_header, canonical_page
+from .chrome import canonical_page
 
 CATALOG_SCHEMA = "jts_frequency_catalog/1"
 
@@ -47,16 +47,7 @@ class MeasurementViewRequestError(ValueError):
 
 
 def render_page(hostname: str, csrf_token: str = "") -> bytes:
-    escaped_host = html.escape(hostname, quote=True)
-    header = canonical_header(
-        "Measurements",
-        back_href=f"http://{escaped_host}/sound/",
-        back_label="Sound",
-    )
-    body = f"""
-{header}
-<main class="page measurements-page">
-  <section class="info-card info-card--accent">
+    body = """  <section class="info-card info-card--accent">
     <p class="eyebrow">Saved measurements</p>
     <h2 class="section__title">Frequency response</h2>
     <p class="info-card__note">Choose one measurement, or add a second for an A/B view.</p>
@@ -76,15 +67,16 @@ def render_page(hostname: str, csrf_token: str = "") -> bytes:
     <div id="measurement-series" class="measurement-series"></div>
   </section>
 
-  <section id="measurement-metadata" class="measurement-metadata" aria-label="Measurement details"></section>
-</main>
-<script type="module" src="/assets/correction/js/measurements.js"></script>
-"""
+  <section id="measurement-metadata" class="measurement-metadata" aria-label="Measurement details"></section>"""
     return canonical_page(
         "Measurements",
         body,
         csrf_token=csrf_token,
         page_css_href="/assets/correction/measurements.css",
+        back_href=f"http://{html.escape(hostname, quote=True)}/sound/",
+        back_label="Sound",
+        main_class="page measurements-page",
+        module="/assets/correction/js/measurements.js",
     )
 
 

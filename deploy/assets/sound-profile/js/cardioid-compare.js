@@ -20,7 +20,6 @@ const basisLabels = {
 };
 
 export function initCardioidCompare(nowPlaying) {
-  if (!nowPlaying) return;
   const card = h('section.info-card#cardioid-compare-card', {hidden: true});
   nowPlaying.after(card);
   let busy = false;

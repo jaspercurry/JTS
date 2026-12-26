@@ -17,11 +17,11 @@ import pytest
 
 from jasper.control.server import _GET_ROUTES, _POST_ROUTES
 from jasper.identity.install_profile import system_capabilities_for_profile
-from jasper.net.wifi import CONNECT_NEW_TIMEOUT_CEILING
 from jasper.platform.source_intent_units import (
     USB_COUPLING_UNIT,
     unit_action_timeout_sec,
 )
+from jasper.web import __main__ as web_main
 from jasper.web.landing import render_landing
 from jasper.web.nav import hub_paths, render_hub
 
@@ -55,12 +55,6 @@ def _landing_js() -> str:
 
 
 _nginx_servers = nginx_site.servers
-
-
-def _proxy_upstream(block: str) -> str:
-    match = re.search(r"proxy_pass +https?://([^/;\s]+)", block)
-    assert match is not None, f"no proxy_pass in block: {block!r}"
-    return match.group(1)
 
 
 def _nginx_location_block(nginx: str, location: str) -> str:
@@ -341,7 +335,7 @@ def test_volume_slider_lock_state_machine(tmp_path: Path) -> None:
             error: 'a measurement is in progress (owner=audio_measurement)',
             owner: 'audio_measurement',
             measurement: {{
-              active: true, owner: 'audio_measurement', mode: 'gate',
+              active: true, owner: 'audio_measurement',
               expires_in_s: 42.0, held_for_s: 3.2,
             }},
           }};
@@ -472,6 +466,54 @@ def test_volume_slider_lock_state_machine(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+def test_volume_slider_asks_slowly_at_rest_and_follows_a_moving_level(tmp_path: Path) -> None:
+    """At rest the open page asks once in 2 s; a level another control moves
+    shows within that time and is then followed on every 500 ms tick."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is required for the landing-page pointer harness")
+
+    slider = _volume_slider_script(_landing_js()) + "\ninitVolume();\n"
+    harness = textwrap.dedent(
+        f"""
+        const vm = require('node:vm');
+        {_volume_slider_dom_harness()}
+        let clock = 0;
+        let level = 50;
+        let poll = null;
+        const asked = [];
+        const shown = () => elements['vol-percent'].textContent;
+        async function run(ms) {{
+          for (const end = clock + ms; clock < end;) {{ clock += 500; await poll(); }}
+        }}
+        (async () => {{
+          vm.runInNewContext({json.dumps(slider)}, {{
+            document: {{ visibilityState: 'visible', getElementById: (id) => elements[id] }},
+            fetch: async () => {{
+              asked.push(clock);
+              return {{ ok: true, json: async () => ({{ percent: level }}) }};
+            }},
+            startPolling(fn) {{ poll = fn; }},
+            Date: {{ now: () => clock }},
+          }}, {{ timeout: 1000 }});
+          await run(20000);
+          assertEqual(asked.filter((at) => at > 10000).length, 5, 'asks in 10 s at rest');
+          level = 60;
+          await run(2000);
+          for (let step = 0; step < 6; step += 1) {{
+            assertEqual(shown(), level + '%', 'the moving level is shown');
+            level += 1;
+            await run(500);
+          }}
+        }})().catch((err) => {{ console.error(err.stack); process.exit(1); }});
+        """
+    )
+    script_path = tmp_path / "volume_slider_poll_rate_test.cjs"
+    script_path.write_text(harness, encoding="utf-8")
+    result = subprocess.run([node, str(script_path)], capture_output=True, text=True, timeout=5, check=False)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 def test_landing_page_data_requires_match_capability_map() -> None:
     # Every data-requires="X" gate on the landing page and hubs must have a
     # key X in the capability map (system_capabilities_for_profile) —
@@ -489,23 +531,23 @@ def test_landing_page_data_requires_match_capability_map() -> None:
     assert used == set(system_capabilities_for_profile("full"))
 
 
-def test_streambox_shows_no_link_its_nginx_conf_cannot_serve() -> None:
+@pytest.mark.parametrize("profile", ["full", "streambox"])
+def test_a_profile_shows_no_link_that_it_cannot_serve(profile) -> None:
     # A capability grant is what unhides a section, so widening one can
-    # reveal rows linking to wizards that profile's nginx conf never routes:
-    # the household taps "Voice" and gets the catch-all. Pin the seam between
-    # the two files, so the next widened grant is caught. The hubs hold most
-    # of those rows now, so they are walked too.
-    caps = system_capabilities_for_profile("streambox")
-    conf = _nginx_conf(_STREAMBOX_NGINX_PATH)
+    # reveal rows linking to pages that profile never serves: the household
+    # taps "Voice" and gets a 404. The hubs hold most of those rows now, so
+    # they are walked too.
+    caps = system_capabilities_for_profile(profile)
+    [(_ports, locations)] = nginx_site.servers(nginx_site.conf_text(profile))
     # An exact-match block serves that one path (`= /` is the landing page,
-    # `= /sound/` the hub); a prefix block serves everything under it, except
-    # the `/` catch-all, which is exactly what a dead link falls to. A link is
-    # served if any listener serves it, so the listener groups are unioned.
-    headers = {
-        header for entries in _conf_locations(conf).values() for header in entries
-    }
-    exact = {h.removeprefix("= ") for h in headers if h.startswith("= ")}
-    served = {h for h in headers if h.startswith("/") and h != "/"}
+    # `= /sound/` the hub). A prefix block serves everything under it, except
+    # the `/` catch-all, which is exactly what a dead link falls to, and the
+    # blocks of jasper-web, which serves only its pages.
+    exact = {path for mod, path in locations if mod == "="}
+    served = tuple(
+        path for (mod, path), body in locations.items()
+        if not mod and path != "/" and _WEB_UPSTREAM not in body
+    ) + _web_page_paths(profile)
 
     class _Gates(HTMLParser):
         """Collect hrefs whose whole enclosing data-requires stack is granted."""
@@ -542,11 +584,11 @@ def test_streambox_shows_no_link_its_nginx_conf_cannot_serve() -> None:
     unserved = sorted({
         href
         for href in gates.visible
-        if href not in exact and not any(href.startswith(p) for p in served)
+        if href not in exact and not href.startswith(served)
     })
     assert not unserved, (
-        "landing and hub rows visible on streambox link to paths "
-        f"nginx-jasper-streambox.conf does not serve: {unserved}"
+        f"landing and hub rows visible on {profile} link to paths that it "
+        f"does not serve: {unserved}"
     )
 
 
@@ -577,21 +619,10 @@ def test_both_nginx_profiles_have_canonical_sound_route_parity() -> None:
         nginx = _nginx_conf(path)
         assert "\n+    location" not in nginx
 
-        compat = _nginx_location_block(nginx, "location /sound/")
-        assert "proxy_pass http://127.0.0.1:8784/;" in compat
-        assert "127.0.0.1:8770" not in compat
-        assert "return 302" not in compat
-        for mode in ("eq", "speaker", "output"):
-            block = _nginx_location_block(nginx, f"location /sound/{mode}/")
-            assert "proxy_pass http://127.0.0.1:8784/;" in block
-            assert "127.0.0.1:8770" not in block
-            assert f"proxy_set_header X-JTS-Sound-Page {mode};" in block
-
         for public_prefix, backend_prefix in measurement_routes.items():
             block = _nginx_location_block(nginx, f"location /sound/{public_prefix}")
             assert f"proxy_pass http://127.0.0.1:8770/{backend_prefix};" in block
             assert "proxy_read_timeout 600s;" in block
-            assert "127.0.0.1:8784" not in block
 
         # The alias namespace is deleted for good (audit §2, decision 4).
         assert not re.search(r"location\s+=?\s*/correction", nginx)
@@ -599,12 +630,11 @@ def test_both_nginx_profiles_have_canonical_sound_route_parity() -> None:
 
 # The streambox profile ships no wake stack, so its conf mounts none of the
 # wake surfaces; every other `location` must exist in both, on the same
-# listener. Keyed by listener ports: all three are plain-HTTP mounts.
+# listener. Keyed by listener ports: both are plain-HTTP mounts.
 # Removal condition and the rest of the rule: ADR-0253 §7, ADR-0268.
 _CONF_LOCATION_DIFF_ALLOWLIST = {
     frozenset({80}): frozenset({
         "/aec",
-        "/assistant/wake/",
         "/mic",
     }),
 }
@@ -645,40 +675,25 @@ def test_every_proxying_block_includes_the_shared_proxy_headers() -> None:
         )
 
 
-# Every Assistant page under the hub prefix, and the upstream it reaches.
-# `/wake/` is full-profile only: the streambox never gets WAKE_DETECTION.
-_ASSISTANT_PAGES = {
-    "/voice/": "127.0.0.1:8767",
-    "/google/": "127.0.0.1:8768",
-    "/wake/": "127.0.0.1:8774",
-    "/transit/": "127.0.0.1:8777",
-    "/ha/": "127.0.0.1:8778",
-    "/weather/": "127.0.0.1:8779",
-    "/tools/": "127.0.0.1:8786",
-    "/chat/": "127.0.0.1:8787",
-}
+_WEB_UPSTREAM = "127.0.0.1:8772/"
 
 
-@pytest.mark.parametrize(
-    "conf_path", (_NGINX_PATH, _STREAMBOX_NGINX_PATH), ids=lambda p: p.stem,
-)
-def test_assistant_pages_proxy_at_their_hub_path(conf_path: Path) -> None:
-    """Each Assistant page is proxied at `/assistant/<name>/` to its upstream."""
-    conf = _nginx_conf(conf_path)
-    served = set()
-    for ports, locations in _nginx_servers(conf):
-        if 80 not in ports:
-            continue
-        for name, upstream in _ASSISTANT_PAGES.items():
-            page = locations.get(("", f"/assistant{name}"))
-            if page is None:
-                continue
-            assert _proxy_upstream(page) == upstream
-            served.add(name)
-
-    assert served == set(_ASSISTANT_PAGES) - (
-        set() if conf_path == _NGINX_PATH else {"/wake/"}
+def _web_page_paths(profile: str) -> tuple[str, ...]:
+    """The public paths of the pages that jasper-web hosts on this tier."""
+    return tuple(
+        path for page in web_main.PAGES if page.available_for(profile)
+        for path in page.paths
     )
+
+
+@pytest.mark.parametrize("profile", ["full", "streambox"])
+def test_every_settings_page_reaches_jasper_web_under_its_public_path(profile) -> None:
+    """nginx passes the public path on whole: jasper-web takes the prefix off."""
+    paths = _web_page_paths(profile)
+    assert ("/assistant/wake/" in paths) is (profile == "full")
+    for path in paths:
+        route = f"{path}state"
+        assert nginx_site.upstream(profile, route) == _WEB_UPSTREAM[:-1] + route
 
 
 # Public path -> the jasper-control route that answers it. A page polls or posts
@@ -723,34 +738,16 @@ def test_nginx_waits_for_the_usb_latency_verdict() -> None:
     )
 
 
-@pytest.mark.parametrize(
-    "conf_path", (_NGINX_PATH, _STREAMBOX_NGINX_PATH), ids=lambda p: p.stem,
-)
-def test_google_oauth_callback_path_is_pinned_outside_the_wizard_prefix(
-    conf_path: Path,
-) -> None:
-    """`/google/callback` is an externally registered URL, not an in-repo one."""
-    servers = _nginx_servers(_nginx_conf(conf_path))
-    listeners = set()
-    for ports, locations in servers:
-        callback = locations.get(("=", "/google/callback"))
-        if callback is None:
-            continue
-        assert "proxy_pass http://127.0.0.1:8768/callback;" in callback
-        listeners |= set(ports)
-
-    assert listeners == {80}
-
-
-def test_both_nginx_profiles_allow_bounded_wifi_connect_rollback() -> None:
-    for path in (_NGINX_PATH, _STREAMBOX_NGINX_PATH):
-        nginx = _nginx_conf(path)
-        wifi = _nginx_location_block(nginx, "location /wifi/")
-        assert "proxy_pass http://127.0.0.1:8775/;" in wifi
-        match = re.search(r"proxy_read_timeout (\d+)s;", wifi)
-        assert match
-        proxy_timeout = int(match.group(1))
-        assert proxy_timeout >= CONNECT_NEW_TIMEOUT_CEILING + 20
+@pytest.mark.parametrize("profile", ["full", "streambox"])
+def test_the_registered_oauth_callbacks_reach_their_page(profile) -> None:
+    """Both URLs are registered outside this repo, so neither may move."""
+    assert {
+        path: nginx_site.upstream(profile, path)
+        for path in ("/google/callback", "/spotify/oauth-callback")
+    } == {
+        "/google/callback": _WEB_UPSTREAM + "assistant/google/callback",
+        "/spotify/oauth-callback": _WEB_UPSTREAM + "spotify/oauth-callback",
+    }
 
 
 @pytest.mark.parametrize("path", hub_paths())
@@ -779,24 +776,15 @@ def test_nginx_serves_static_management_assets() -> None:
     assert 'Cache-Control "public, max-age=31536000, immutable"' in nginx
 
 
+@pytest.mark.parametrize("profile", ["full", "streambox"])
 @pytest.mark.parametrize(
-    "conf_path", (_NGINX_PATH, _STREAMBOX_NGINX_PATH), ids=lambda p: p.stem,
+    "path",
+    ["/assistant/chat", "/sound/speaker", "/sound/output", "/sound/speaker/crossover"],
 )
-def test_the_split_sound_pages_keep_their_trailing_slash(conf_path: Path) -> None:
-    """`/sound/speaker/` and `/sound/output/` are prefix blocks with the slash,
-    plus a `location =` 308 for the bare path (ADR-0253 §3).
-    """
-    for _ports, locations in _nginx_servers(_nginx_conf(conf_path)):
-        assert locations[("=", "/sound/speaker/crossover")].strip() == (
-            "return 308 /sound/speaker/crossover/;"
-        )
-        if ("", "/sound/") not in locations:
-            continue
-        for page in ("/sound/speaker/", "/sound/output/"):
-            bare = page.rstrip("/")
-            assert ("", page) in locations
-            assert ("", bare) not in locations
-            assert locations[("=", bare)].strip() == f"return 308 {page};"
+def test_a_bare_page_path_gets_its_trailing_slash(profile, path) -> None:
+    """A 308 for the bare path (ADR-0253 §3)."""
+    [(_ports, locations)] = nginx_site.servers(nginx_site.conf_text(profile))
+    assert locations[("=", path)].strip() == f"return 308 {path}/;"
 
 
 @pytest.mark.parametrize(

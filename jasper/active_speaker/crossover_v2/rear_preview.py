@@ -16,6 +16,7 @@ from jasper.audio_measurement.analysis import band_levels_from_magnitude, smooth
 from jasper.audio_measurement.band_ladders import LATE_ENERGY_BAND_HZ, LEVEL_BANDS_HZ
 from jasper.audio_measurement.evidence_grid import evidence_bins, evidence_level_db
 from jasper.audio_measurement.evidence_reasons import REASON_COVERAGE_SHORT, REASON_GAP_NOT_CONFIDENT, EvidenceUnavailable
+from jasper.audio_measurement.series_stats import magnitude_db
 
 from .rear_views import PairTake, front_on_axis, pair_takes, rear_document
 from .room_selection import purpose_take_records
@@ -73,7 +74,7 @@ def _position(takes: list[PairTake], row: Mapping[str, Any],
     muted = [take.front * direct for take in takes]
     predicted = [reference + take.rear * rear for take, reference in zip(takes, muted)]
     muted_db, predicted_db = (np.mean([
-        evidence_level_db(grid, rear_evidence.magnitude_db(tf), take.coverage_hz) for tf in repeats], axis=0)
+        evidence_level_db(grid, magnitude_db(tf), take.coverage_hz) for tf in repeats], axis=0)
         for repeats in (muted, predicted))
     reference = figures.reference_curve_db(freqs, muted_db)
     symptoms = {name: figures.position_figures(

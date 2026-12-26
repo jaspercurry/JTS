@@ -142,7 +142,7 @@ def test_round_and_handoff_menus_follow_topology(monkeypatch, rear, passive):
         channel = replace(group.channels[0], output_variant="rear", physical_output_index=2)
         topology = replace(topology, speaker_groups=(replace(group, channels=(*group.channels, channel)),))
     view = build_commissioning_view(topology)
-    monkeypatch.setattr(coordinator, "load_commissioning_view", lambda: view)
+    monkeypatch.setattr(coordinator, "load_commissioning_view", lambda **_: view)
     monkeypatch.setattr(tuning_handoff, "build_tuning_handoff_binding", lambda *args: {})
     monkeypatch.setattr(sound_active_speaker, "load_output_topology", lambda: topology)
     monkeypatch.setattr(applied_tune, "compile_commissioning_profile", lambda **kw: {})
@@ -333,7 +333,7 @@ def _plannable(monkeypatch, next_program):
     context = with_rear_target(replace(context, topology=topology,
                                        driver_bands={role.role: role.band for role in context.roles_bands}))
     monkeypatch.setattr("jasper.active_speaker.crossover_v2.conductor_context.resolve_conductor_context", lambda *a, **kw: context)
-    monkeypatch.setattr(coordinator, "load_commissioning_view", lambda: {
+    monkeypatch.setattr(coordinator, "load_commissioning_view", lambda **_: {
         "next_action": {"program": next_program}, "programs": RUNNABLE_PROGRAMS,
         "near_field_drivers": near_field_drivers(topology)})
 

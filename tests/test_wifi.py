@@ -6,9 +6,11 @@
 from __future__ import annotations
 
 import logging
+import re
 import subprocess
 
 from jasper.net import wifi
+from tests import nginx_site
 from tests._log_events import leaked_lines
 
 
@@ -21,8 +23,6 @@ def test_gather_state_shape(monkeypatch):
     # on, no ethernet, not connected, no saved" world.
     def fake_run(cmd, *, timeout=10, log_argv=True):
         fields = cmd[cmd.index("-f") + 1] if "-f" in cmd else ""
-        if fields == "TYPE":
-            return _completed(cmd, stdout="wifi\n")
         if fields == "TYPE,STATE":
             return _completed(cmd, stdout="wifi:connected\n")  # no ethernet row
         if cmd[:3] == ["nmcli", "radio", "wifi"]:
@@ -114,9 +114,10 @@ def test_connect_new_reactivates_same_profile_on_failure(monkeypatch):
     assert message.endswith("Restored previous network (HomeNet).")
 
 
-def test_connect_new_worst_path_matches_declared_timeout_ceiling(monkeypatch):
+def test_nginx_outlasts_the_worst_connect_path(monkeypatch):
     """Drive the real serialized fail path without sleeping: current-profile
-    reads, profile lookup, visible + hidden attempts, cleanup, and rollback."""
+    reads, profile lookup, visible + hidden attempts, cleanup, and rollback.
+    A shorter proxy timeout would hide the rollback result behind a 504."""
     timeouts: list[int] = []
 
     def fake_run(cmd, *, timeout=10, log_argv=True, stdin_secret=None):
@@ -137,7 +138,14 @@ def test_connect_new_worst_path_matches_declared_timeout_ceiling(monkeypatch):
 
     assert ok is False
     assert timeouts == [5, 5, 5, 5, 5, 45, 45, 10, 30]
-    assert sum(timeouts) == wifi.CONNECT_NEW_TIMEOUT_CEILING
+    for profile in nginx_site.PROFILE_CONFS:
+        [block] = [
+            locations["", "/wifi/"]
+            for _ports, locations in nginx_site.servers(nginx_site.conf_text(profile))
+            if ("", "/wifi/") in locations
+        ]
+        proxy_timeout = re.search(r"proxy_read_timeout (\d+)s;", block)
+        assert proxy_timeout and int(proxy_timeout[1]) >= sum(timeouts) + 20
 
 
 def test_readable_nmcli_error_scrubs_echoed_psk():

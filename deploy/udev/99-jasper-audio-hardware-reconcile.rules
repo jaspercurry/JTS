@@ -1,19 +1,11 @@
-# Re-run output-DAC role reconciliation whenever ALSA sound cards appear,
-# disappear, or change. The reconciler is a cheap oneshot: it classifies
-# the current final-output DAC role, re-runs the mixer pin when that role
-# changes, and updates JTS-owned ALSA/env state only for recognized output
-# hardware.
+# Classify the output DAC again when a sound card appears, disappears or changes. Keyed on the
+# sound control node, not on a USB id, so that a new DAC profile needs no change here.
 #
-# Key the generic trigger to sound control nodes, not a specific USB id,
-# so future supported DACs can be added to the reconciler policy without
-# changing the steady-state trigger surface. Apple USB-C dongle removal
-# also has a USB-device RUN helper below: on some remove paths the
-# disappearing ALSA control node does not activate SYSTEMD_WANTS, and the
-# output role would otherwise stay stale until reboot.
+# The Apple dongle also has a RUN on its USB device: on some remove paths the control node that
+# goes away does not activate SYSTEMD_WANTS, and the output role would stay stale until a reboot.
 #
-# The kernel formats the USB uevent as `PRODUCT=%x/%x/%x`, so the ids carry
-# NO leading zeros: vendor 0x05ac reaches udev as `5ac`, and a `05ac` match
-# never fires.
+# The kernel formats the USB uevent as `PRODUCT=%x/%x/%x`, WITHOUT leading zeros: vendor 0x05ac
+# is `5ac`, and a match on `05ac` never fires.
 
 ACTION=="add|remove|change", SUBSYSTEM=="sound", KERNEL=="controlC*", TAG+="systemd", ENV{SYSTEMD_WANTS}+="jasper-audio-hardware-reconcile.service"
 

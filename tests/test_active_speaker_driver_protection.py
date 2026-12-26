@@ -11,9 +11,7 @@ from jasper.active_speaker.driver_protection import (
     LOW_LIMIT_DECLARED,
     LOW_LIMIT_STYLE_DEFAULT,
     derive_hf_measurement_ceiling_dbfs,
-    driver_excitation_floor_hz,
     driver_protection_profile,
-    format_low_limit,
     resolve_driver_low_limit,
 )
 
@@ -153,7 +151,6 @@ def test_the_low_limit_resolver_order() -> None:
     assert declared is not None
     assert declared.frequency_hz == DE250_LOW_LIMIT_HZ
     assert declared.provenance == LOW_LIMIT_DECLARED
-    assert format_low_limit(declared) == "1600 Hz (manufacturer declared)"
 
     fallback = resolve_driver_low_limit(
         {}, role="tweeter", driver_style="compression_driver"
@@ -161,7 +158,6 @@ def test_the_low_limit_resolver_order() -> None:
     assert fallback is not None
     assert fallback.frequency_hz == COMPRESSION_DRIVER_CLASS_DEFAULT_HZ
     assert fallback.provenance == LOW_LIMIT_STYLE_DEFAULT
-    assert format_low_limit(fallback) == "2000 Hz (class fallback; nothing declared)"
 
     # No style anchor exists for a low-frequency role, and inventing one is the
     # nanny behaviour the never-nanny ruling excludes.
@@ -169,29 +165,6 @@ def test_the_low_limit_resolver_order() -> None:
 
 
 # --- the full_range (way-1) protection class --------------------------------
-
-
-_BAND = {"measurement_band_hz": [40.0, 15000.0]}
-
-
-@pytest.mark.parametrize(
-    "driver, expected",
-    [
-        pytest.param(
-            {"recommended_highpass_hz": 80.0, **_BAND}, 80.0, id="declared_owner",
-        ),
-        pytest.param(
-            {"measurement_band_hz": [60.0, 15000.0]}, 60.0, id="the_band_low_edge",
-        ),
-        pytest.param({"model": "Example"}, None, id="nothing_declared_is_no_floor"),
-    ],
-)
-def test_the_excitation_floor_reads_the_declaration_and_never_invents_one(
-    driver, expected
-) -> None:
-    """The class table is deliberately not consulted: the frequency a driver may
-    be DRIVEN to is a question only a declaration answers."""
-    assert driver_excitation_floor_hz(driver) == expected
 
 
 def test_full_range_takes_the_low_frequency_level_figure_and_the_tweeter_keeps_its_own() -> None:

@@ -4,14 +4,13 @@
 
 """Shared user-volume percent <-> Camilla dB curve.
 
-JTS treats 0% as a true mute owned by ``VolumeCoordinator``. The audible
-slider travel is therefore 1..100%, mapped over a calibrated dB range:
+0% is a true mute owned by ``VolumeCoordinator``. The audible travel is 1..100%:
 
     1%   -> the quietest audible step, strictly above volume_floor_db
     100% -> 0 dB
 
-Installations with low-sensitivity speakers can raise the floor from /sound/'s advanced
-settings so the bottom of the slider becomes useful without allowing positive
+A low-sensitivity speaker can raise the floor from /sound/'s advanced
+settings, so the bottom of the slider becomes useful without positive
 digital gain.
 """
 from __future__ import annotations
@@ -39,11 +38,8 @@ _SETTINGS_FLOOR_WARNING_LOGGED = False
 
 
 def configured_volume_floor_db() -> float:
-    """Return the wizard-configured floor, falling back to the shipped default.
-
-    The sound-settings reader already logs corrupt-file details; this wrapper
-    keeps volume changes fail-soft if that path is temporarily broken.
-    """
+    """Return the wizard-configured floor, or the shipped default. A broken
+    settings path must not break volume changes."""
     global _SETTINGS_FLOOR_CACHE, _SETTINGS_FLOOR_WARNING_LOGGED
     try:
         settings_path = sound_settings.resolve_settings_path(None)
@@ -87,12 +83,11 @@ def _floor(floor_db: float | None) -> float:
 def percent_to_db(percent: float, *, floor_db: float | None = None) -> float:
     """Map user-facing volume percent to a Camilla main-volume dB value.
 
-    0% returns the floor dB and is distinguished from anything audible by
-    Camilla ``main_mute=true`` in ``VolumeCoordinator``. 1% is the quietest
-    audible step, not mute, so it must sit strictly above the floor: a
-    quarter of the normal per-percent step keeps it audibly distinct from
-    0% while landing well below 2%, and round-trips back through
-    ``db_to_percent`` as 1. 2..100% spans the remaining linear range.
+    0% returns the floor dB; Camilla ``main_mute=true`` is what makes it
+    silent. 1% is the quietest audible step and must sit strictly above the
+    floor: a quarter of the normal per-percent step keeps it distinct from 0%
+    while landing well below 2%, and round-trips through ``db_to_percent``
+    as 1.
     """
     p = max(0.0, min(100.0, float(percent)))
     floor = _floor(floor_db)
@@ -105,10 +100,8 @@ def percent_to_db(percent: float, *, floor_db: float | None = None) -> float:
 
 
 def db_to_percent(db: float, *, floor_db: float | None = None) -> int:
-    """Map Camilla dB back to the nearest user-facing percent.
-
-    Exact/below-floor values return 0; 1% sits strictly above the floor.
-    """
+    """Map Camilla dB back to the nearest user-facing percent; at or below the
+    floor is 0."""
     floor = _floor(floor_db)
     try:
         value = float(db)

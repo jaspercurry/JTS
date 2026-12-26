@@ -5,10 +5,9 @@
 """The read half of a park record (ADR-0487).
 
 ``jasper-recover`` writes one JSON record per failed unit plus its since-boot
-``.counts``; the outputd failure reconcile and the CamillaDSP topology gate
-still write ``key=value`` records. An unreadable record is reported apart from
-an absent one, because a permissions regression must never read as a healthy
-speaker. This module also owns the ``.last`` retirement convention.
+``.counts``; the outputd failure reconcile and the CamillaDSP topology gate write
+``key=value`` records. An unreadable record is reported apart from an absent one,
+because a permissions regression must never read as a healthy speaker.
 """
 from __future__ import annotations
 
@@ -25,13 +24,12 @@ from jasper.platform.paths import resolve_state_path
 #: Must equal ``PARK_DIR``'s default in ``deploy/bin/jasper-recover``.
 PARK_DIR = "/run/jasper-park"
 
-#: The keys ``deploy/bin/jasper-recover`` writes in every record.
+#: What ``deploy/bin/jasper-recover`` writes in every record.
 UNIT_RECORD_KEYS = frozenset(
     {"unit", "parked_utc", "result", "exit_status", "kind", "retries"}
 )
 
-#: What ``deploy/bin/jasper-unpark`` appends to a park record's path when it
-#: retires it.
+#: What ``deploy/bin/jasper-unpark`` appends to the path of a record it retires.
 LAST_SUFFIX = ".last"
 
 
@@ -46,16 +44,11 @@ def _read_text(path: str) -> tuple[dict[str, Any] | None, str]:
 
 
 def read(path: str) -> tuple[dict[str, Any] | None, dict[str, str]]:
-    """Fail-soft read of a park record at ``path``.
+    """Fail-soft read of a ``key=value`` park record. Never raises.
 
     Returns ``(terminal, fields)``. A non-None ``terminal`` is the complete
-    snapshot the caller must return — the ``absent`` or ``unreadable``
-    verdict, both of which carry ``path`` (a reader that surfaces one but not
-    the other must not have to branch to find it). Otherwise ``fields`` is
-    the parsed record (empty when the text is malformed; that is the
-    caller's to classify).
-
-    Never raises.
+    ``absent`` or ``unreadable`` snapshot the caller must return; both carry
+    ``path``. Otherwise ``fields`` is the parsed record, empty when malformed.
     """
     terminal, text = _read_text(path)
     if terminal is not None:
@@ -68,14 +61,9 @@ def read(path: str) -> tuple[dict[str, Any] | None, dict[str, str]]:
 
 
 def read_last(path: str) -> dict[str, str] | None:
-    """Fields of the record most recently retired at ``path``, or ``None``.
-
-    ``deploy/bin/jasper-unpark`` copies a park record plus ``unparked_at``
-    to the ``.last`` sibling read here before removing the live record, so a
-    reader can still answer "was this parked, and for how long" once the park
-    itself is gone (R15, #4416). Absent, unreadable and malformed all answer
-    ``None``: an unreadable retirement record is not evidence of a park.
-    """
+    """Fields of the record most recently retired at ``path``, or ``None``: the
+    record plus ``unparked_at``, so a reader can answer "was this parked, and for
+    how long". An unreadable retirement record is not evidence of a park."""
     terminal, fields = read(f"{path}{LAST_SUFFIX}")
     if terminal is not None or not fields:
         return None
@@ -83,7 +71,6 @@ def read_last(path: str) -> dict[str, str] | None:
 
 
 def epoch_seconds(raw: str | None) -> int | None:
-    """A record's epoch-second field as an int, ``None`` when unparseable."""
     try:
         return int(str(raw).strip())
     except (TypeError, ValueError):
@@ -95,13 +82,11 @@ def _park_dir() -> Path:
 
 
 def read_unit(unit: str) -> dict[str, Any]:
-    """Fail-soft read of ``unit``'s ``jasper-recover`` park record.
+    """Fail-soft read of ``unit``'s ``jasper-recover`` record. Never raises.
 
-    ``absent`` and ``unreadable`` as :func:`read`. ``unintelligible`` for a
-    record that is not a JSON object carrying :data:`UNIT_RECORD_KEYS`.
-    Otherwise ``{"status": "present", "parked": True, "path": ..., **record}``.
-
-    Never raises.
+    ``absent`` and ``unreadable`` as :func:`read`; ``unintelligible`` for a record
+    that is not a JSON object carrying :data:`UNIT_RECORD_KEYS`; otherwise
+    ``{"status": "present", "parked": True, "path": ..., **record}``.
     """
     return _read_unit_path(os.path.join(_park_dir(), f"{unit}.json"))
 

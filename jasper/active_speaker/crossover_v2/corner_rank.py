@@ -20,7 +20,7 @@ from jasper.audio_measurement.program_analysis.response import (
     predicted_branch_sum, summed_model_residual_delay_us,
 )
 from jasper.audio_measurement.program_analysis.summed_fit import summed_fit_comparator
-from jasper.audio_measurement.series_stats import curve_difference, deviation_summary
+from jasper.audio_measurement.series_stats import curve_difference, deviation_summary, magnitude_db
 
 from .priors import configured_crossover_transfers
 
@@ -144,7 +144,7 @@ def corner_row(pair: BankedPair, measured: Chain, base: Chain, row: Corner, cros
 
     def db(sign: int) -> np.ndarray:
         assert anchor_delay_us is not None
-        return 20.0 * np.log10(np.maximum(np.abs(predicted_sum(pair, measured, played, trims_db, anchor_delay_us, sign)), 1e-12))
+        return magnitude_db(predicted_sum(pair, measured, played, trims_db, anchor_delay_us, sign))
 
     band = _overlap(pair, row.fc_hz)
     flat = sum_flatness(freqs, db(1), band)

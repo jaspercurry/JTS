@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Build the applied-baseline record a graph is applied under, from resolved
-inputs, without reading or writing any store."""
+"""Build the applied-baseline record from resolved inputs, without reading or writing any store."""
 
 from __future__ import annotations
 
@@ -15,6 +14,7 @@ from jasper.platform.json_fields import utc_now_iso as _utc_now
 from jasper.output.topology import (
     OutputTopology,
     canonical_fingerprint as _fingerprint,
+    crossover_speaker_groups,
     topology_config_fingerprint,
 )
 
@@ -36,7 +36,7 @@ from .profile import ActiveSpeakerPreset, required_driver_roles
 def _measured_candidate_metadata(
     candidate: MeasuredCrossoverCandidate, preset: ActiveSpeakerPreset, topology: OutputTopology,
 ) -> dict[str, Any]:
-    groups = sorted(group.id for group in topology.speaker_groups if group.mode in {"active_2_way", "active_3_way"})
+    groups = crossover_speaker_groups(topology)
     measured = candidate.analysis.get("measurement_status") != "unmeasured"
     return {
         "level_match": {"groups_total": len(groups), "groups_measured": len(groups) if measured else 0,
@@ -109,11 +109,8 @@ def recomposition_snapshot_for(
     topology_fingerprint: str | None = None,
     provenance: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """THE writer of the section set every graph-safety proof recomposes from.
-
-    The pre-apply proof and the persisted profile must recompose the same
-    sections; one a single caller assembles by hand is a graph the runtime
-    door cannot prove (ADR-0322's ``rear_calibration``).
+    """THE writer of the section set every graph-safety proof recomposes from: the pre-apply proof and the persisted
+    profile must recompose the same sections (ADR-0322's ``rear_calibration``).
     """
     return {
         **((provenance or {}).get("recomposition_snapshot") or {}),
@@ -144,7 +141,6 @@ def prepare_applied_baseline_profile(
     provenance: Mapping[str, Any] | None = None,
     saved_timing: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Build an apply record from resolved inputs without reading or writing the bank."""
     candidate = banked.candidate
     protection = protection_projection(design_draft.get("driver_safety_profile"))
     topology = declaration.topology

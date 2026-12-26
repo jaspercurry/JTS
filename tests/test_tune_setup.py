@@ -148,6 +148,32 @@ def test_geometry_set_takes_exactly_one_unit_for_each_field(tmp_path, capsys, fl
     assert not path.exists()
 
 
+@pytest.mark.parametrize("stored, flags, expected", [
+    # A readable file keeps every field that the call does not name.
+    ({"speaker_height_m": 0.8, "mic_height_m": 0.9, "distance_m": 1.0, "cabinet_depth_m": 0.2, "side_wall_m": 1.4},
+     ["--cabinet-depth-mm", "250"],
+     {"speaker_height_m": 0.8, "mic_height_m": 0.9, "distance_m": 1.0, "cabinet_depth_m": 0.25, "side_wall_m": 1.4}),
+    # The speaker page stores a cabinet with no placement.
+    ({"cabinet_width_m": 0.2}, ["--cabinet-depth-mm", "250"], {"cabinet_width_m": 0.2, "cabinet_depth_m": 0.25}),
+    # An unreadable file is repaired by a whole new declaration (ADR-0388).
+    ({"front_wall_m": 1.0, "side_wall_m": 1.4}, _GEOMETRY,
+     {"speaker_height_m": 0.84, "mic_height_m": 0.5, "distance_m": 1.2}),
+    ({"front_wall_m": 1.0, "side_wall_m": 1.4}, ["--cabinet-depth-mm", "250"], None),
+])
+def test_geometry_set_keeps_the_stored_fields_it_is_not_given(tmp_path, capsys, stored, flags, expected):
+    path = tmp_path / "geometry.json"
+    path.write_text(json.dumps(stored))
+    if expected is None:
+        with pytest.raises(SystemExit) as usage:
+            tune.main(["setup", "geometry", "set", *flags, "--path", str(path)])
+        assert (usage.value.code, json.loads(capsys.readouterr().out)["code"]) == (_refusal.EXIT_UNREADABLE, "usage")
+        assert json.loads(path.read_text()) == stored
+    else:
+        code, answer = _run(["geometry", "set", *flags, "--path", str(path)], capsys)
+        assert (code, answer["declared"]) == (_refusal.EXIT_OK, expected)
+        assert DeclaredGeometry.load(path).to_dict() == expected
+
+
 def test_geometry_set_refuses_an_out_of_range_field_by_name(tmp_path, capsys):
     path = tmp_path / "geometry.json"
     code, answer = _run(["geometry", "set", "--speaker-height-m", "0.84", "--mic-height-m", "0.84",

@@ -4,10 +4,7 @@
 
 """Peer discovery and the cross-speaker control-plane RPC behind /sound/pair/.
 
-:mod:`jasper.web.rooms_setup` owns the HTTP surface, the pairing/bond model
-and the page; this module owns the mDNS directory browse and every call this
-speaker makes to another speaker's jasper-control (the SSRF guard, the
-bounded fan-out, and the GET /grouping readers).
+:mod:`jasper.web.rooms_setup` owns the HTTP surface, the pairing/bond model and the page.
 """
 from __future__ import annotations
 
@@ -44,36 +41,21 @@ CONTROL_MDNS_TYPE = "_jasper-control._tcp.local."
 
 CONTROL_HTTP_TIMEOUT_SEC = 5.0
 
-# python-zeroconf re-broadcasts with backoff (1s, 2s, 4s); 2s captures the
-# common PTR→SRV→TXT roundtrip on a home LAN without slowing first paint.
+# python-zeroconf re-broadcasts with backoff (1s, 2s, 4s); 2s captures the common
+# PTR→SRV→TXT roundtrip on a home LAN.
 DISCOVERY_TIMEOUT_SEC = 2.0
 
-# The page re-polls /rooms.json every 7 s; a fresh zeroconf browse per poll
-# would stand up and tear down a multicast listener ~8×/min, contending with
-# the host's avahi responder. The household speaker set is near-static, so a
-# new speaker showing up within one TTL is acceptable.
+# The page re-polls /rooms.json every 7 s; a fresh zeroconf browse per poll would stand up
+# and tear down a multicast listener ~8×/min, contending with the host's avahi responder.
 DISCOVERY_CACHE_TTL_SEC = 30.0
 
 
-# ----------------------------------------------------------------------
-# Self identity.
-# ----------------------------------------------------------------------
-#
-# Name / room / hostname come from jasper.identity.reader.read_identity, read ONCE
-# per request in rooms_setup._build_rooms_payload so the three fields agree
-# within one render. The LAN address is NOT part of identity (it is
-# NIC-derived), which is why self_addresses / self_address live here.
-
-
 def self_addresses() -> set[str]:
-    """Best-effort set of this host's own LAN IPv4 addresses, used to drop
-    self from the discovered-peer list. Never raises — a failure just
-    yields a smaller set (worst case: a self-row leaks in, which the page
-    renders harmlessly)."""
+    """Best-effort set of this host's own LAN IPv4 addresses. Never raises: a failure
+    yields a smaller set, and at worst a harmless self row on the page."""
     addrs: set[str] = set()
-    # The UDP-connect trick: no packet is sent; connect() on a datagram socket
-    # just picks the route's source address. 192.0.2.0/24 is TEST-NET-1
-    # (RFC 5737), never routed.
+    # No packet is sent; connect() on a datagram socket just picks the route's source
+    # address. 192.0.2.0/24 is TEST-NET-1 (RFC 5737), never routed.
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
         s.connect(("192.0.2.1", 9))
@@ -82,8 +64,7 @@ def self_addresses() -> set[str]:
         pass
     finally:
         s.close()
-    # Everything getaddrinfo knows about our hostname (catches a second
-    # NIC the route trick missed).
+    # Catches a second NIC the route trick missed.
     try:
         for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
             addrs.add(str(info[4][0]))
@@ -93,8 +74,7 @@ def self_addresses() -> set[str]:
 
 
 def self_address(known: set[str] | None = None) -> str:
-    """A representative LAN address for the self card. Empty string when we
-    genuinely can't resolve one (the module renders it as a dash)."""
+    """A representative LAN address for the self card, or "" when none resolves."""
     pool = known if known is not None else self_addresses()
     return next(iter(sorted(pool)), "")
 
@@ -102,18 +82,9 @@ def self_address(known: set[str] | None = None) -> str:
 def leader_handle() -> str:
     """This speaker's STABLE address to hand a follower as ``leader_addr``.
 
-    The mDNS .local FQDN, NOT a NIC IP: snapclient_argv in
-    jasper/multiroom/reconcile.py passes leader_addr verbatim to
-    ``snapclient --host``, which resolves a .local name, so the bond survives
-    DHCP lease churn that would invalidate a baked-in IP. Distinct from
-    self_address, which stays NIC-derived for SSRF self-routing in
-    post_grouping_to_member / lan_target."""
+    The mDNS .local FQDN, NOT a NIC IP: ``reconcile_plan.snapclient_argv`` passes it verbatim
+    to ``snapclient --host``, so the bond survives DHCP lease churn."""
     return identity.read_identity().hostname
-
-
-# ----------------------------------------------------------------------
-# Discovery — browse the always-on _jasper-control._tcp service.
-# ----------------------------------------------------------------------
 
 
 def _hostname_label(server: str) -> str:
@@ -126,12 +97,10 @@ def _hostname_label(server: str) -> str:
 
 
 def _peer_label(props: dict, server: str, full_name: str) -> str:
-    """Pick the directory label for a discovered speaker, best-first:
-      1. the `name=` TXT record `jasper.identity.control_advert` publishes on
-         `_jasper-control._tcp` (the production path),
-      2. the resolved SRV hostname (`jts3.local.` -> `jts3`),
-      3. the raw mDNS instance name — a last resort, since the default
-         (`"JTS jasper-control on jts"`) is verbose in the UI."""
+    """Pick the directory label for a discovered speaker, best-first: the `name=` TXT record
+    `jasper.identity.control_advert` publishes, the SRV hostname (`jts3.local.` -> `jts3`),
+    then the raw mDNS instance name (`"JTS jasper-control on jts"`), which is verbose in the
+    UI."""
     txt = (props.get("name") or "").strip()
     if txt:
         return txt
@@ -143,13 +112,10 @@ def _peer_label(props: dict, server: str, full_name: str) -> str:
 
 def _discover_speakers(timeout: float = DISCOVERY_TIMEOUT_SEC) -> list[dict]:
     """Best-effort mDNS-SD browse of `_jasper-control._tcp`, at most one
-    {name, hostname, room, address} dict per service name. Fail-soft:
-    [] on any failure, so the page renders an empty state and never 500s.
+    {name, hostname, room, address} dict per service name. [] on any failure.
 
-    Self is NOT filtered here — the caller does that against self_addresses,
-    so the filter stays testable. `room` is "" until a `room=` TXT record is
-    added to the avahi advertisement; `name=` and `peer_id=` exist on
-    `_jasper-control._tcp` today."""
+    Self is NOT filtered here. `room` is "": the avahi advert publishes no `room=` TXT
+    record."""
     out: list[dict] = []
     for svc in browse_once(CONTROL_MDNS_TYPE, timeout=timeout):
         if not svc.addresses:
@@ -157,9 +123,8 @@ def _discover_speakers(timeout: float = DISCOVERY_TIMEOUT_SEC) -> list[dict]:
         out.append(
             {
                 "name": _peer_label(svc.txt, svc.server, svc.name),
-                # Self-exclusion matches on the stable SRV hostname rather
-                # than the free-form display name: a speaker named "jts" must
-                # not drop a peer named "jts3".
+                # Self-exclusion matches on this stable SRV hostname, not on the free-form
+                # display name.
                 "hostname": _hostname_label(svc.server),
                 "room": (svc.txt.get("room") or "").strip(),
                 "address": str(svc.addresses[0]),
@@ -175,11 +140,8 @@ _disc_cache: dict = {"at": 0.0, "result": []}
 
 
 def discover_speakers_cached() -> list[dict]:
-    """`_discover_speakers()` behind a TTL cache (DISCOVERY_CACHE_TTL_SEC).
-
-    The lock serializes the live browse so concurrent /rooms.json requests
-    don't each kick one off. Fail-soft: inherits `_discover_speakers`'s
-    return-[] behaviour."""
+    """`_discover_speakers()` behind a TTL cache. The lock is held across the live browse, so
+    concurrent /rooms.json requests do not each start one."""
     with _disc_lock:
         now = time.monotonic()
         if _disc_cache["result"] and (now - _disc_cache["at"]) < DISCOVERY_CACHE_TTL_SEC:
@@ -194,31 +156,21 @@ def discover_speakers_cached() -> list[dict]:
         return _disc_cache["result"]
 
 
-# ----------------------------------------------------------------------
-# Cross-speaker control plane.
-# ----------------------------------------------------------------------
-
-
 def generate_bond_id() -> str:
-    """A short, unique bond identifier — an opaque label shared by a bond's
-    members; the user never types it."""
+    """An opaque label shared by a bond's members; the user never types it."""
     return "bond-" + uuid.uuid4().hex[:8]
 
 
 def lan_target(addr: str, known: set[str] | None = None) -> str | None:
-    """Resolve ``addr`` to a host safe to call on the home LAN, or None to
-    refuse it. The SSRF guard for every cross-speaker control call — shared
-    by post_grouping_to_member (POST) and the GET /grouping readers so every
-    peer-control operation applies the EXACT same guard.
+    """Resolve ``addr`` to a host safe to call on the home LAN, or None to refuse it. The
+    SSRF guard for every cross-speaker control call.
 
-    ``addr`` empty or one of this host's own addresses → ``"127.0.0.1"``. A
-    remote target must parse as a PRIVATE or loopback IPv4: the control API
-    is a home-LAN surface, never a public host, and bare hostnames are
-    refused (no DNS rebind surface).
+    ``addr`` empty or one of this host's own addresses → ``"127.0.0.1"``. A remote target
+    must parse as a PRIVATE or loopback IPv4; bare hostnames are refused (no DNS rebind
+    surface).
 
-    ``known`` is this host's own addresses. Pass a precomputed set — as the
-    fan-out callers do — to compute it ONCE per operation instead of per
-    peer; ``self_addresses`` does a socket probe plus ``getaddrinfo``."""
+    ``known`` is this host's own addresses. A fan-out passes a precomputed set, because
+    ``self_addresses`` does a socket probe plus ``getaddrinfo``."""
     if known is None:
         known = self_addresses()
     if not addr:
@@ -236,20 +188,14 @@ def post_grouping_to_member(
 ) -> tuple[bool, str]:
     """Configure ONE member by POSTing to its jasper-control /grouping/set.
 
-    ``addr`` empty or one of this host's own addresses routes to loopback.
-    SSRF guard via :func:`lan_target`; ``known`` is forwarded to it so a
-    fan-out computes the self-address set once.
+    Cross-device auth is the HOUSEHOLD CREDENTIAL (``X-JTS-Household``): ``household=`` when
+    the caller pre-read it, else a fresh ``household_credential.current()`` read. The unbond
+    path reads it ONCE before it clears, so concurrent peer POSTs can't race the secret out
+    from under each other. A member with no secret yet accepts and adopts it. Returns
+    (ok, detail); never raises.
 
-    Cross-device auth is the HOUSEHOLD CREDENTIAL (``X-JTS-Household``):
-    ``household=`` when the caller pre-read it (the unbond path reads it ONCE
-    before it clears, so concurrent peer POSTs can't race the secret out from
-    under each other), else a fresh ``household_credential.current()`` read.
-    A member with no secret yet fail-safe-accepts and adopts it; a lone
-    speaker has none to attach. Returns (ok, detail); never raises.
-
-    Goes through the jasper-control client, which speaks ``http.client`` and
-    so never follows a redirect: a member's 3xx comes back as a 3xx (not ok)
-    rather than replaying these headers to a host ``lan_target`` never vetted.
+    The jasper-control client never follows a redirect, so a member's 3xx cannot replay these
+    headers to a host ``lan_target`` never vetted.
     """
     target = lan_target(addr, known)
     if target is None:
@@ -272,8 +218,7 @@ def post_grouping_to_member(
             max_bytes=PEER_RESPONSE_MAX_BYTES,
         )
     except ControlError as e:
-        # A malformed or absent reply from one peer must not escape and crash
-        # the fan-out batch.
+        # One peer's malformed or absent reply must not crash the fan-out batch.
         return False, peer_detail(str(e), cred or "")
     if resp.ok:
         return True, _grouping_set_success_detail(resp.status, resp.body)
@@ -300,22 +245,16 @@ def _grouping_set_success_detail(status: int, raw: bytes) -> str:
     return f"HTTP {status}"
 
 
-# Caps the pool so a large household can't spawn an unbounded number of
-# blocking-HTTP threads; 8 covers any realistic bond in a single wave.
+# Caps the blocking-HTTP threads; 8 covers any realistic bond in a single wave.
 _PEER_FANOUT_MAX_WORKERS = 8
 
 
 def map_peers(fn, items):
-    """Run ``fn(item)`` over ``items`` on a bounded thread pool, returning
-    results in INPUT order. The ONE concurrency primitive for cross-speaker
-    I/O.
+    """Run ``fn(item)`` over ``items`` on a bounded thread pool, results in INPUT order.
 
-    A serial loop would block ~5 s per unreachable peer, so at six speakers a
-    dissolve could hang 10–25 s. ``fn`` MUST NOT raise: ``pool.map`` surfaces
-    the first exception out of the batch, so the peer-call helpers
-    (:func:`post_grouping_to_member`, :func:`get_member_grouping`) return a
-    value on every failure instead. ``pool.map`` preserves submission order,
-    so callers can pair results back positionally."""
+    A serial loop would block ~5 s per unreachable peer. ``fn`` MUST NOT raise: ``pool.map``
+    surfaces the first exception out of the batch, so the peer-call helpers return a value on
+    every failure instead."""
     items = list(items)
     if not items:
         return []
@@ -328,16 +267,11 @@ def fan_out_grouping(
     targets: list[tuple[str, dict]], *, known: set[str] | None = None,
     household: str | None = None,
 ) -> list[tuple[bool, str]]:
-    """POST a grouping config to several members concurrently, ``(ok, detail)``
-    results in INPUT order (the caller pairs them back positionally).
+    """POST a grouping config to several members concurrently, ``(ok, detail)`` results in
+    INPUT order.
 
-    The self-address set is computed ONCE here and shared across every
-    member's SSRF guard (``known=``) rather than recomputed per pool thread;
-    callers that already hold it pass it in. ``household`` is the
-    household credential (X-JTS-Household); pass it explicitly (read ONCE)
-    when the fan-out also mutates the secret — the unbond clear — so a
-    per-member live read can't race the clear, and leave it None for
-    bond/swap/trim so each member reads the current secret itself."""
+    Pass ``household`` explicitly when the fan-out also mutates the secret (the unbond
+    clear), so a per-member live read can't race the clear."""
     if known is None:
         known = self_addresses()
     return map_peers(
@@ -352,12 +286,9 @@ def _get_member_grouping_response(
     addr: str, known: set[str] | None = None, *,
     timeout: float = CONTROL_HTTP_TIMEOUT_SEC,
 ) -> tuple[dict | None, str | None]:
-    """Read ONE member's lightweight GET /grouping envelope, under the same
-    SSRF guard as the POST path.
+    """Read ONE member's GET /grouping envelope, under the same SSRF guard as the POST path.
 
     Returns ``(payload, None)`` or ``(None, household-facing reason)``.
-    Membership discovery ignores the reason; bond preflight surfaces it so an
-    old, unreachable, or malformed peer is actionable.
     """
     target = lan_target(addr, known)
     if target is None:
@@ -369,10 +300,8 @@ def get_member_grouping(
     addr: str, known: set[str] | None = None, *,
     timeout: float = CONTROL_HTTP_TIMEOUT_SEC,
 ) -> dict | None:
-    """Read and unwrap one member's grouping snapshot.
-
-    None on every failure, so one unreachable peer cannot break a dissolve.
-    """
+    """One member's grouping snapshot, or None on every failure, so one unreachable peer
+    cannot break a dissolve."""
     parsed, _error = _get_member_grouping_response(addr, known, timeout=timeout)
     if parsed is None:
         return None
@@ -383,12 +312,8 @@ def _get_member_grouping_readiness(
     addr: str, known: set[str] | None = None, *,
     timeout: float = CONTROL_HTTP_TIMEOUT_SEC,
 ) -> tuple[dict | None, str | None]:
-    """Read one member's pre-mutation verdict from GET /grouping.
-
-    The target computes it through the same policy seam as POST
-    /grouping/set's final active-speaker guard. Every failure is fail-closed:
-    no grouping.env is written.
-    """
+    """Read one member's pre-mutation verdict from GET /grouping. The target computes it
+    through the same policy seam as POST /grouping/set's final active-speaker guard."""
     parsed, error = _get_member_grouping_response(addr, known, timeout=timeout)
     if parsed is None:
         return None, error
@@ -414,7 +339,7 @@ def _get_remote_json_result(
     *,
     timeout: float,
 ) -> tuple[dict | None, str | None]:
-    """GET one bounded peer JSON object with a small diagnostic result."""
+    """GET one bounded peer JSON object, or a household-facing reason."""
     try:
         resp = control_get(
             path,
@@ -423,8 +348,7 @@ def _get_remote_json_result(
             max_bytes=PEER_RESPONSE_MAX_BYTES,
         )
     except ControlResponseTooLarge:
-        # The speaker ANSWERED; calling that unreachable would send the
-        # operator to check power and cabling that are both fine.
+        # The speaker ANSWERED, so its power and cabling are fine.
         return None, "speaker returned an oversized response"
     except ControlError:
         return None, "speaker is unreachable — check its power and network"
@@ -454,7 +378,7 @@ def preflight_grouping_target(
 
 
 def _peer_name_from_directory(addr: str) -> str:
-    """Best-effort display name for a peer address from the cached directory."""
+    """Display name for a peer address from the cached directory, or ""."""
     target = str(addr or "").strip()
     if not target:
         return ""
@@ -465,7 +389,7 @@ def _peer_name_from_directory(addr: str) -> str:
 
 
 def stereo_pair_members_from_intent(peer_addr: str) -> list[dict]:
-    """Server-owned topology for the primary "create stereo pair" intent."""
+    """The members of the page's "create stereo pair" intent."""
     return [
         {"addr": "", "role": "leader", "channel": "left"},
         {

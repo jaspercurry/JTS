@@ -10,17 +10,17 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
+from contextlib import ExitStack
 
 from jasper.fanin.coupling import COUPLING_SHM_RING
 from jasper.platform.log_event import log_event
 from jasper.platform import (
     env_load, )
+from jasper.platform.atomic_io import advisory_file_lock
 from jasper.platform.logging_setup import configure_logging
 from jasper.route.coupling import (
     ENTRY_LOCK_PATH,
-    ENTRY_LOCK_POLL_SECONDS,
     ENTRY_LOCK_TIMEOUT_SECONDS,
-    _acquire_entry_lock,
     logger,
     reconcile_auto,
     reconcile_coupling,
@@ -28,21 +28,18 @@ from jasper.route.coupling import (
 
 
 def main(argv: "list[str] | None" = None) -> int:
-    """CLI: ``jasper-fanin-coupling-reconcile shm_ring`` (an operator asking for
-    the ring convergence now) or ``--auto`` (the unattended boot/deploy pass,
-    which also converges the USB combo from household intent).
-
-    Every verb runs under the shared entry flock (:func:`_acquire_entry_lock`)
-    so two passes can never interleave their ordered daemon convergences.
+    """``jasper-fanin-coupling-reconcile shm_ring`` is an operator asking for the ring
+    convergence now; ``--auto`` is the unattended boot/deploy pass, which also converges the USB
+    combo from household intent. Both run under the shared entry flock
+    (:data:`ENTRY_LOCK_PATH`), so two passes can never interleave their ordered daemon
+    convergences.
     """
-    # This CLI is the jasper-fanin-coupling-auto systemd entrypoint, so its
-    # journal is where INFO-level transition evidence lands. Without a configured
-    # handler the root logger falls back to Python's lastResort handler (WARNING+)
-    # and silently drops normal confirmations.
+    # Without a configured handler the root logger falls back to Python's lastResort handler
+    # (WARNING+), and the INFO-level transition evidence never reaches the journal.
     configure_logging()
 
-    # `reconcile_current_dsp` swaps the live graph from this process, so its
-    # swap duck needs a canonical target to release to.
+    # `reconcile_current_dsp` swaps the live graph from this process, so its swap duck needs a
+    # canonical target to release to.
     from jasper.volume.volume_process import (  # lazy: import cost, CLI-only (ADR-0226)
         install_env_canonical_target_provider,
     )
@@ -79,25 +76,31 @@ def main(argv: "list[str] | None" = None) -> int:
     if not any(_modes):
         parser.error("give an explicit coupling or --auto")
 
-    lock = _acquire_entry_lock(
-        ENTRY_LOCK_PATH,
-        timeout_seconds=ENTRY_LOCK_TIMEOUT_SECONDS,
-        poll_seconds=ENTRY_LOCK_POLL_SECONDS,
-    )
-    if lock.outcome == "contended":
-        return _handle_entry_lock_contention(args, detail=lock.detail)
-    try:
+    with ExitStack() as held:
+        try:
+            held.enter_context(
+                advisory_file_lock(
+                    ENTRY_LOCK_PATH,
+                    mode=0o600,
+                    timeout_sec=ENTRY_LOCK_TIMEOUT_SECONDS,
+                )
+            )
+        except TimeoutError:
+            return _handle_entry_lock_contention(args)
+        except OSError as e:
+            # A broken lock path must not brick the reconcile: go on without it.
+            log_event(
+                logger,
+                "fanin.coupling_reconcile",
+                result="entry_lock_unavailable",
+                lock_path=ENTRY_LOCK_PATH,
+                error=e,
+                level=logging.WARNING,
+            )
         return _run_entry_verb(args)
-    finally:
-        if lock.fh is not None:
-            try:
-                lock.fh.truncate(0)  # before close, or it could wipe the next holder's stamp
-            except OSError:
-                pass  # the stamp is diagnostic only
-            lock.fh.close()
 
 
-def _handle_entry_lock_contention(args, *, detail: str = "") -> int:
+def _handle_entry_lock_contention(args) -> int:
     """Stop a verb that lost the entry lock, before any env write or daemon op.
 
     ``--auto`` exits 0 at WARNING: the pass holding the lock converges the box
@@ -110,43 +113,33 @@ def _handle_entry_lock_contention(args, *, detail: str = "") -> int:
         reason=args.reason,
         lock_path=ENTRY_LOCK_PATH,
         timeout_seconds=ENTRY_LOCK_TIMEOUT_SECONDS,
-        detail=detail or None,
         level=logging.WARNING if args.auto else logging.ERROR,
     )
     if args.auto:
         return 0
     print(
         "fan-in coupling reconcile: another reconcile pass holds "
-        f"{ENTRY_LOCK_PATH} ({detail or 'unknown holder'}); "
-        f"aborted after {ENTRY_LOCK_TIMEOUT_SECONDS:g}s without touching env "
-        "or daemons.",
+        f"{ENTRY_LOCK_PATH}; aborted after {ENTRY_LOCK_TIMEOUT_SECONDS:g}s "
+        "without touching env or daemons.",
         file=sys.stderr,
     )
     return 1
 
 
 def _run_entry_verb(args) -> int:
-    """Body after validation and entry-lock acquisition."""
-    # Hydrate os.environ from the wizard-owned env files BEFORE reconciling, so
-    # the camilla reconcile this triggers emits with the persisted
-    # JASPER_CAMILLA_{CHUNKSIZE,TARGET_LEVEL} rather than their defaults. Without
-    # it, arming from a bare CLI/install shell RESETS a tuned chunksize to 1024.
-    # setdefault semantics keep an explicit shell override winning.
+    # Before reconciling, so the camilla reconcile this triggers emits with the persisted
+    # JASPER_CAMILLA_{CHUNKSIZE,TARGET_LEVEL} and not the defaults (chunksize 1024). setdefault
+    # semantics keep an explicit shell override winning.
     env_load.load_env_files()
 
-    # Converge the ACTIVE endpoint before the ring convergence reads it.
-    # Inside the entry flock, so it can never interleave with another pass.
-    # UNATTENDED PATH ONLY. A refusal is NOT an abort: it leaves the box as it
-    # found it and the box parks under its own name if nothing carries its
-    # program.
+    # Converge the ACTIVE endpoint before the ring convergence reads it, UNATTENDED PATH ONLY. A
+    # refusal is NOT an abort: it leaves the box as it found it.
     if args.auto:
         from jasper.control.fanin_converge import converge_active_endpoint  # lazy: test patch boundary (tests/test_active_endpoint_convergence.py); --auto only
 
-        # Guarded because this step runs BEFORE the rest of the pass: a
-        # convergence that cannot decide must cost the box its convergence, never
-        # its reconcile. The catch is NARROW and derived — a corrupt fanin.env
-        # arrives as ``UnicodeDecodeError`` (a ``ValueError``), plus ``OSError``
-        # from its file reads.
+        # Guarded because this step runs BEFORE the rest of the pass: a convergence that cannot
+        # decide must cost the box its convergence, never its reconcile. A corrupt fanin.env
+        # arrives as ``UnicodeDecodeError`` (a ``ValueError``).
         try:
             converge_active_endpoint(reason=args.reason)
         except (OSError, ValueError) as exc:

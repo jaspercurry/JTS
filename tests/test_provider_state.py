@@ -87,7 +87,7 @@ def test_unreadable_file_is_not_reported_as_plain_unset(monkeypatch, tmp_path):
 # --- Model resolution from the merged env files (issue #3133) ----------
 #
 # The model's documented home is EITHER jasper.env (the operator base
-# file — .env.example ships the keys there) or this module's own wizard
+# file) or this module's own wizard
 # file (select_voice, via the wizard or jasper-settings, writes that one), so unlike reading
 # the wizard file alone this reads the merged env-file set —
 # jasper.platform.env_load.merged_env_files — and must ignore os.environ entirely: a
@@ -111,8 +111,7 @@ def test_model_from_env_files_prefers_the_later_wizard_file(tmp_path):
 
 
 def test_model_from_env_files_falls_back_to_the_operator_env(tmp_path):
-    # The model's documented default home (.env.example) — no wizard file
-    # has ever pinned one for this provider.
+    # No wizard file has ever pinned one for this provider.
     operator_env = tmp_path / "jasper.env"
     operator_env.write_text("JASPER_GEMINI_MODEL=operator-pinned\n")
     wizard_env = tmp_path / "voice_provider.env"

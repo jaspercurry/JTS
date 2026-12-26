@@ -82,7 +82,7 @@ filters from the seat curves.
    facts on this page: a cut on a mode, no boost into a null.
 3. Change the brief (`band_hz`, `boost`, `leave_hz`, `max_filters`, `q_range`,
    the caps) and fit again, or edit a filter in the document by hand.
-4. `--out <file>` writes the whole document; `check` it, then `save` it.
+4. `--out <file>` writes the whole document; `save` judges it and banks it.
 
 The default brief cuts only. Ask for `"boost": "admitted"` only with a
 `band_hz` that starts where the speaker plays: a dip below the speaker's own

@@ -2,7 +2,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Predict inter-driver delay from banked complex transfers (ADR-0319)."""
+"""Predict the reverse null of two banked complex transfers (ADR-0319). Its
+delay axis is an offset, not a DSP delay (ADR-0464)."""
 
 from __future__ import annotations
 
@@ -13,6 +14,7 @@ from typing import Any, Mapping, NamedTuple
 
 from jasper.audio_measurement.analysis import MIN_SHOULDER_SAMPLES, ShoulderSpan, crossover_null_depth_db, shoulder_span
 from jasper.audio_measurement.null_walk import NullWalkError, NullWalkSpec
+from jasper.audio_measurement.series_stats import magnitude_db
 
 from .round_inputs import round_artifact_dir
 from .position_cycle import PoseCurvePair, parse_curve_complex
@@ -26,25 +28,20 @@ REFUSAL_NO_BANKED_CURVES = "delay_landscape_no_banked_curves"
 REFUSAL_FC_OUTSIDE_OVERLAP = "shoulder_overlap_excludes_fc"
 REFUSAL_SHOULDER_RUN_UP = "shoulder_run_up_too_short"
 
-#: Phase-overlay corridor. Convention layered on the summation math below, not
-#: a derived bound: van Veen's "555" mnemonic, whose mathematically clean
-#: +5 dB point sits at ~55 deg and whose 60 deg is the rounded, easily
-#: visualized tolerance.
+#: Phase-overlay corridor: a convention, not a derived bound. van Veen's "555"
+#: mnemonic, whose mathematically clean +5 dB point sits at ~55 deg and whose
+#: 60 deg is the rounded tolerance.
 PHASE_OVERLAY_TIGHT_DEG = 60.0
 
-#: The summation table's OWN additive boundary, not convention: at
-#: |dphi| = 120 deg two equal-level branches sum to exactly 0 dB, and past
-#: it the sum falls below one branch alone (McCarthy, "Sound Systems:
-#: Design and Optimization", Summation).
+#: The summation table's OWN additive boundary: at |dphi| = 120 deg two
+#: equal-level branches sum to exactly 0 dB, and past it the sum falls below
+#: one branch alone (McCarthy, "Sound Systems: Design and Optimization",
+#: Summation).
 PHASE_OVERLAY_ADDITIVE_DEG = 120.0
 
 
 class DelayLandscapeError(ValueError):
-    """The banked curves cannot support a delay landscape.
-
-    ``refusal_reason`` and the numbers in ``detail`` are the contract; the
-    message is operator copy and may be reworded freely.
-    """
+    """The banked curves cannot support a delay landscape."""
 
     def __init__(
         self,
@@ -61,14 +58,12 @@ class DelayLandscapeError(ValueError):
 def _curve(
     raw: Mapping[str, Any], *, field_name: str, expected_role: str
 ) -> tuple[Any, Any, tuple[float, float]]:
-    """Reconstruct one banked curve's complex transfer, exactly as banked.
+    """One banked curve's grid, complex transfer and SWEPT band.
 
-    Returns the grid, the transfer, and the driver's own SWEPT band. The band
-    is not the grid: :func:`~.spatial.lateral_pose_curve` resamples every curve
-    onto one shared evidence grid and keeps the swept extent in ``band_hz``, so
-    an overlap derived from grid endpoints would read as canonical however
-    narrow the real one was. ``expected_role`` is checked against the banked
-    ``role`` because the two curves reach the caller positionally.
+    The band is not the grid: every curve is resampled onto one shared evidence
+    grid, so an overlap derived from grid endpoints would read as canonical
+    however narrow the real one was. ``expected_role`` is checked because the
+    two curves reach the caller positionally.
     """
 
     if not isinstance(raw, Mapping):
@@ -95,10 +90,10 @@ def _curve(
 def _shoulders(lower_freqs, lower_band, upper_band, *, crossover_fc_hz: float):
     """The grid the sum is taken on, and the shoulders its depth is read at.
 
-    The sum is taken on the overlap the two DECLARED bands share, never on the
-    grid they were resampled onto, and the shoulders are the canonical span
-    clamped into it. Refused here is only what no span can read: an overlap
-    that does not bracket Fc, or one too coarse to interpolate a shoulder from.
+    The sum is taken on the overlap the two SWEPT bands share; the shoulders
+    are the canonical span clamped into it. Refused here is only what no span
+    can read: an overlap that does not bracket Fc, or one too coarse to
+    interpolate a shoulder from.
     """
 
     lo = max(lower_band[0], upper_band[0])
@@ -127,8 +122,6 @@ def _shoulders(lower_freqs, lower_band, upper_band, *, crossover_fc_hz: float):
 
 
 def _resample(freqs_out, freqs_in, tf):
-    """One complex transfer onto another grid, magnitude and unwrapped phase."""
-
     import numpy as np
 
     magnitude = np.interp(freqs_out, freqs_in, np.abs(tf))
@@ -149,11 +142,8 @@ def predicted_null_depth_db(
     """The null depth a coordinate would produce, from the two banked transfers.
 
     One branch is sign-reversed and one delayed; the sum's notch at Fc is read
-    with :func:`~jasper.audio_measurement.analysis.crossover_null_depth_db` —
-    the same subtraction an acoustic capture is graded with, so computed and
-    measured depths are one quantity in one unit — at the shoulders
-    :func:`curve_shoulder_span` derives. ``relative_delay_us`` follows
-    ``null_walk``'s sign frame: positive delays the UPPER branch.
+    at the shoulders :func:`curve_shoulder_span` derives. A positive
+    ``relative_delay_us`` delays the UPPER branch.
     """
 
     import numpy as np
@@ -177,8 +167,7 @@ def predicted_null_depth_db(
     # Resampled in POLAR form: a driver transfer at ~1 m carries milliseconds of
     # acoustic delay, so its phasor turns a full circle every few hundred hertz
     # and interpolating real and imaginary parts would cut the chord, not the
-    # arc. The two forms diverge only as the sum approaches perfect
-    # cancellation, where the depth is ill-conditioned either way.
+    # arc.
     lower = _resample(freqs, lower_freqs, lower_tf)
     upper = _resample(freqs, upper_freqs, upper_tf)
 
@@ -192,10 +181,8 @@ def predicted_null_depth_db(
     else:
         lower = -lower
 
-    summed = lower + upper
-    magnitude_db = 20.0 * np.log10(np.maximum(np.abs(summed), 1e-12))
     return crossover_null_depth_db(
-        freqs, magnitude_db, crossover_fc_hz, shoulders_hz=span.used_hz
+        freqs, magnitude_db(lower + upper), crossover_fc_hz, shoulders_hz=span.used_hz
     )
 
 
@@ -229,16 +216,12 @@ def _phase_overlay(
     lower_role: str,
     upper_role: str,
 ) -> dict[str, Any]:
-    """dphi(f) between the two branches' OWN banked curves — diagnostic only.
+    """dphi(f) between the two branches' OWN banked curves: diagnostic only.
 
-    No delay and no inversion applied: this is the RAW phase relationship a
-    delay candidate is trying to fix, read on the shared grid across the corner
+    No delay and no inversion applied, read on the shared grid across the corner
     octave (Fc/2..2*Fc) clamped into the band both drivers share.
     ``implied_summation_db`` is the two-EQUAL-LEVEL-phasor figure
-    ``20*log10(2*cos(dphi/2))``, magnitude-agnostic by construction, so it does
-    not restate :func:`predicted_null_depth_db`'s magnitude-aware complex sum.
-    No verdict field: the two corridor constants back read facts, not a
-    pass/fail.
+    ``20*log10(2*cos(dphi/2))``, magnitude-agnostic by construction.
     """
 
     import numpy as np
@@ -263,8 +246,8 @@ def _phase_overlay(
         2 * np.pi
     ) - np.pi
     delta_phase_deg = np.degrees(wrapped)
-    # cos(wrapped/2) in [0, 1] by construction (wrapped in (-pi, pi]), so the
-    # only floor needed is against the exact zero at |dphi| = 180 deg.
+    # wrapped is in (-pi, pi], so the only floor needed is against the exact
+    # zero at |dphi| = 180 deg.
     implied_summation_db = 20.0 * np.log10(
         np.maximum(2.0 * np.cos(wrapped / 2.0), 1e-12)
     )
@@ -295,7 +278,7 @@ def _phase_overlay(
 
 @dataclass(frozen=True)
 class DelayLandscape:
-    """Every coordinate's predicted null, and the three worth playing."""
+    """Every coordinate's predicted null, the deepest one and its neighbours."""
 
     spec: NullWalkSpec
     inverted_role: str
@@ -306,7 +289,7 @@ class DelayLandscape:
     confirmation_coordinates_us: tuple[float, ...]
     shoulders: ShoulderSpan
     #: The raw phase relationship between the two banked curves, independent of
-    #: any candidate coordinate. See :func:`_phase_overlay`.
+    #: any candidate coordinate.
     phase_overlay: dict[str, Any]
 
     def to_dict(self) -> dict[str, Any]:
@@ -320,8 +303,8 @@ class DelayLandscape:
             "best_coordinate_us": self.best_coordinate_us,
             "best_predicted_null_depth_db": self.best_predicted_null_depth_db,
             "confirmation_coordinates_us": list(self.confirmation_coordinates_us),
-            # Every depth above was read at THESE shoulders — narrower than canonical
-            # where clamped, which a reader comparing against an acoustic confirm needs.
+            # Every depth above was read at THESE shoulders, narrower than canonical
+            # where clamped.
             "shoulders": self.shoulders.to_dict(),
             "phase_overlay": self.phase_overlay,
         }
@@ -334,12 +317,8 @@ def compute_landscape(
     spec: NullWalkSpec,
     inverted_role: str,
 ) -> DelayLandscape:
-    """Walk the WHOLE fine grid offline and pick the three coordinates to play.
-
-    The fine grid is enumerated directly: a 25-candidate cap bounds AUDIBLE
-    candidates, and nothing here plays. Every coordinate still passes
-    ``fine_grid_coordinate``'s own physical bound and the 20 ms DSP ceiling.
-    """
+    """Walk the WHOLE fine grid offline. Every coordinate passes
+    ``fine_grid_coordinate``'s half-period bound and the 20 ms DSP ceiling."""
 
     if not isinstance(spec, NullWalkSpec):
         raise DelayLandscapeError("spec must be NullWalkSpec")
@@ -381,9 +360,8 @@ def compute_landscape(
         range(len(coordinates)),
         key=lambda i: (depths[i], -abs(coordinates[i] - spec.geometry_seed_us)),
     )
-    # The optimum plus its immediate neighbours — two takes when the optimum
-    # lands on a grid edge. A single take cannot tell a real null from a
-    # lucky level.
+    # The optimum plus its immediate neighbours: a single coordinate cannot tell
+    # a real null from a lucky level.
     neighbours = tuple(
         coordinates[i]
         for i in (best_index - 1, best_index, best_index + 1)
@@ -418,13 +396,8 @@ def landscape_from_bank(
     pair: PoseCurvePair | None,
     search_detail: Mapping[str, Any] | None = None,
 ) -> BankedLandscape:
-    """The banked landscape both operator verbs read.
-
-    Every way this cannot answer raises :class:`DelayLandscapeError` under its
-    own ``refusal_reason``. The CONFIRM half recomputes through this rather
-    than reading the proposal's artifact: a verdict must grade the coordinates
-    against the curves they were staged from.
-    """
+    """The landscape of one bundle's banked curves, or a
+    :class:`DelayLandscapeError` whose ``refusal_reason`` names why not."""
 
     round_dir, why = round_artifact_dir(bundle_dir)
     if round_dir is None:
@@ -451,11 +424,9 @@ def landscape_from_bank(
 
 
 def optimum_line(landscape: DelayLandscape) -> str:
-    """The answer and the basis it was read on, in one operator line.
-
-    A coordinate read on clamped shoulders is weaker evidence than the same
-    number read on the canonical span, and nothing else on the line says which.
-    """
+    """The answer and the basis it was read on, in one operator line: a
+    coordinate read on clamped shoulders is weaker evidence than the same number
+    read on the canonical span."""
 
     span = landscape.shoulders
     clamped = [

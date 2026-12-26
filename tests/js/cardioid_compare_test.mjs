@@ -31,7 +31,7 @@ const block = (state = 'normal') => ({
   expires_in_s: state === 'normal' ? null : 121
 });
 const flush = () => new Promise(resolve => setImmediate(resolve));
-function setup(initial = block(), reply = async () => block('off'), mounted = true) {
+function setup(initial = block(), reply = async () => block('off')) {
   let card;
   const calls = [];
   const {initCardioidCompare} = init(document, async (path, options = {}) => {
@@ -39,7 +39,7 @@ function setup(initial = block(), reply = async () => block('off'), mounted = tr
     const data = await (options.method === 'POST' ? reply() : initial);
     return {ok: !data.error, status: data.error ? 409 : 200, json: async () => data};
   });
-  initCardioidCompare(mounted ? {after: node => { card = node; }} : null);
+  initCardioidCompare({after: node => { card = node; }});
   const button = state => nodes(card).find(n => n.dataset?.state === state);
   return {card, calls, button};
 }
@@ -51,7 +51,6 @@ test('mount fetches the card endpoint without waiting', async () => {
   assert.deepEqual(calls.map(c => c.path), ['./cardioid-compare']);
   finish(block()); await flush();
   assert.equal(card.hidden, false);
-  assert.deepEqual(setup(undefined, undefined, false).calls, []);
 });
 test('absent or unavailable blocks and failed fetches keep the card hidden', async () => {
   for (const value of [undefined, {available: false, reason: 'no_rear'}]) {

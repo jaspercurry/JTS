@@ -16,6 +16,8 @@ from jasper.platform.json_fields import issue as _issue
 from jasper.output.topology import (
     OutputTopology,
     SpeakerGroup,
+    crossover_speaker_groups,
+    subwoofer_speaker_groups,
 )
 
 from ._common import MeasurementGraphRefused
@@ -47,13 +49,8 @@ ACTIVE_PLAYBACK_ROUTE_KIND = "jts_active_speaker_playback_route_capability"
 
 @dataclass(frozen=True)
 class OutputLayout:
-    """Resolved active-output route for a saved topology.
-
-    Computed FRESH from the ``OutputTopology`` on every call, never cached
-    against a numeric card index, so a boot/udev topology recompute flows
-    straight through to the resolved route. ``playback_device`` is where the
-    active path hands audio off: the production outputd active lane or an
-    explicit lab PCM.
+    """Resolved active-output route for a saved topology, computed FRESH on every call and never cached against a
+    numeric card index, so a boot/udev topology recompute flows straight through.
     """
 
     device_id: str
@@ -70,23 +67,9 @@ def resolve_output_layout(
     playback_device: str | None = None,
     env: Mapping[str, str] | None = None,
 ) -> OutputLayout:
-    """Resolve the active-output route for ``topology`` with stable card identity.
-
-    Resolution order:
-
-    1. An explicit lab/CI device (``playback_device`` arg or
-       ``JASPER_ACTIVE_SPEAKER_PLAYBACK_DEVICE``).
-    2. The production outputd active lane, when the resolved ``DacProfile``
-       declares one. This is the durable path.
-    3. Otherwise the route is missing (no width, no subwoofer support).
-
-    Case 2 has ONE transport, and this is where a FRESH emit names it: the
-    active lane is reached over the ACTIVE RING, unconditionally. This chooser
-    does not read the reconciler's endpoint marker (see the branch below).
-    ``playback_device_source`` stays ``OUTPUTD_ACTIVE_LANE_SOURCE``: it names
-    the lane ROLE, not the transport, so nothing keyed on the SOURCE knows
-    about the ring.
-
+    """Resolve the active-output route for ``topology`` with stable card identity: an explicit lab/CI device first,
+    else the outputd active lane when the resolved ``DacProfile`` declares one, else no route (no width, no
+    subwoofer support). ``playback_device_source`` names the lane ROLE, not the transport.
     """
 
     env = env if env is not None else os.environ
@@ -110,14 +93,9 @@ def resolve_output_layout(
         and profile.supports_active_outputd_lane
         and profile.active_outputd_lane_channels
     ):
-        # The ACTIVE ring, unconditionally — there is no second legal endpoint
-        # to choose between (OUTPUTD_LEGAL_ENDPOINT_DEVICES is one member).
-        #
-        # Reading `ring_active_endpoint_armed()` here would make this chooser a
-        # FIXED POINT: the marker derives from the loaded graph and the graph's
-        # device would derive from the marker, so no automated pass could move
-        # a box between transports — only a human passing `--endpoint`. Not
-        # reading the marker is what makes the roleful path convergent.
+        # The ACTIVE ring, unconditionally: it is the only legal endpoint. Reading `ring_active_endpoint_armed()` here
+        # would make this chooser a FIXED POINT, because that marker derives from the loaded graph and the graph's
+        # device would derive from the marker.
         active_device = RING_ACTIVE_PLAYBACK_DEVICE
         return OutputLayout(
             device_id=hardware.device_id,
@@ -138,31 +116,8 @@ def resolve_output_layout(
     )
 
 
-def _active_main_groups(topology: OutputTopology) -> list[SpeakerGroup]:
-    return [
-        group
-        for group in topology.speaker_groups
-        if group.mode in {"active_2_way", "active_3_way"}
-        and group.kind != "subwoofer"
-    ]
-
-
-def _subwoofer_groups(topology: OutputTopology) -> list[SpeakerGroup]:
-    routed = set(topology.routing.subwoofer_group_ids)
-    return [
-        group
-        for group in topology.speaker_groups
-        if (
-            group.kind == "subwoofer"
-            or group.mode == "subwoofer"
-            or group.id in routed
-        )
-    ]
-
-
 def _required_active_output_count(groups: list[SpeakerGroup]) -> int:
-    # Unassigned channels still need a lane: a half-assigned layout must not
-    # under-report its demand.
+    # Unassigned channels still need a lane: a half-assigned layout must not under-report its demand.
     channels = [channel for group in groups for channel in group.channels]
     return max(len(channels), max(
         (channel.physical_output_index for channel in channels
@@ -172,8 +127,6 @@ def _required_active_output_count(groups: list[SpeakerGroup]) -> int:
 
 @dataclass(frozen=True)
 class ActiveLaneCapabilityGap:
-    """A saved layout needs the active outputd lane; this DAC declares none."""
-
     device_id: str
     device_label: str
 
@@ -183,10 +136,8 @@ class ActiveLaneCapabilityGap:
 
 @dataclass(frozen=True)
 class UnrecognizedDacProfile:
-    """A saved layout needs the active outputd lane, but ``device_id`` has no registered
-    :class:`~jasper.output.dac.DacProfile` to read that capability off. Distinct
-    from :class:`ActiveLaneCapabilityGap`: a gap is proof the DAC cannot drive the
-    layout, this is absence of proof either way.
+    """``device_id`` has no registered :class:`~jasper.output.dac.DacProfile` to read the lane capability off. A gap
+    is proof that the DAC cannot drive the layout; this is absence of proof either way.
     """
 
     device_id: str
@@ -198,15 +149,9 @@ class UnrecognizedDacProfile:
 def active_lane_capability_gap(
     topology: OutputTopology,
 ) -> ActiveLaneCapabilityGap | UnrecognizedDacProfile | None:
-    """Return why ``topology`` can never reach hardware on this DAC, or None.
-
-    The one predicate for a permanently-undrivable pairing: the layout needs a roleful
-    graph, but the resolved ``DacProfile`` declares no active outputd lane -- the
-    speaker then emits digital silence with every daemon healthy. Only a different
-    layout or hardware fixes it. Three-valued: an unrecognized ``device_id`` returns
-    :class:`UnrecognizedDacProfile` rather than a guessed gap or ``None``; a caller
-    wanting only the definite gap narrows with ``isinstance(gap,
-    ActiveLaneCapabilityGap)``.
+    """Why ``topology`` can never reach hardware on this DAC. The layout needs a roleful graph, but the ``DacProfile``
+    declares no active outputd lane: the speaker then emits digital silence with every daemon healthy, and only a
+    different layout or hardware fixes it. An unrecognized ``device_id`` is neither a gap nor ``None``.
     """
 
     from jasper.active_speaker.output_contract import (  # lazy: import cost
@@ -223,7 +168,6 @@ def active_lane_capability_gap(
         return None
     return ActiveLaneCapabilityGap(
         device_id=device_id,
-        # Registry owns the DAC's name; the topology's saved label can be stale.
         device_label=profile.label or topology.hardware.device_label or device_id,
     )
 
@@ -234,7 +178,6 @@ def resolve_active_playback_device(
     playback_device: str | None = None,
     required_output_count: int | None = None,
 ) -> tuple[str | None, str]:
-    """Resolve the PCM and, for a compiled preset, require its outputd handoff."""
     layout = resolve_output_layout(topology, playback_device=playback_device)
     if required_output_count is not None:
         # Saved graphs name the same PCM explicitly; use its registered wire width.
@@ -256,8 +199,6 @@ def resolve_active_playback_device(
 
 @dataclass(frozen=True)
 class ActivePlaybackRouteCapability:
-    """Current active-speaker runtime route capacity for a saved topology."""
-
     playback_device: str | None
     playback_device_source: str
     transport_channel_count: int
@@ -300,17 +241,14 @@ def active_playback_route_capability(
     *,
     playback_device: str | None = None,
 ) -> ActivePlaybackRouteCapability:
-    """Return the active-speaker runtime route capacity.
-
-    Transport width is profile-declared, not the DAC's analog output count.
-    """
+    """Transport width is profile-declared, not the DAC's analog output count."""
 
     layout: OutputLayout = resolve_output_layout(
         topology,
         playback_device=playback_device,
     )
-    active_groups = _active_main_groups(topology)
-    subwoofer_groups = _subwoofer_groups(topology)
+    active_groups = crossover_speaker_groups(topology)
+    subwoofer_groups = subwoofer_speaker_groups(topology)
     required_outputs = _required_active_output_count(
         list(topology.speaker_groups) if active_groups or subwoofer_groups else [],
     )

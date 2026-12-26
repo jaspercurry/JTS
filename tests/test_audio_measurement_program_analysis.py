@@ -30,7 +30,6 @@ from scipy.signal import butter, fftconvolve, resample_poly, sosfilt, sosfreqz
 
 from jasper.active_speaker.crossover_v2.planning import analysis_json
 from jasper.active_speaker.measurement_programs import POSE_KIND_SEAT, SEAT_LEVEL
-from jasper.audio_measurement import analysis as analysis_mod
 from jasper.audio_measurement import (
     deconv,
     gating,
@@ -47,7 +46,6 @@ from jasper.audio_measurement.quality_model import DRIVER
 from jasper.audio_measurement.wired_capture import WIRED_POST_ROLL_S
 from jasper.audio_measurement.admission.excitation_admission import FrequencyBand
 from jasper.audio_measurement.calibration import MicSensitivity
-from jasper.audio_measurement.frame_fit import fit_frame
 from jasper.audio_measurement.level import stimulus_level
 from jasper.audio_measurement.program import (
     AMBIENT_SEGMENT_ID,
@@ -72,7 +70,6 @@ from jasper.audio_measurement.program import (
 )
 from jasper.audio_measurement.comparison_bands import (
     branch_snr_band_hz,
-    crossover_region_band_hz,
     overlap_band_hz,
 )
 from jasper.audio_measurement.program_analysis import alignment_pairs, dispatch
@@ -114,8 +111,6 @@ from jasper.audio_measurement.program_analysis.model import (
     GLITCH_RESIDUAL_SAMPLES,
     DriftEstimate,
     DISCONTINUITY_UNRESOLVED,
-    VERIFY_TRACKING_SMOOTHING_FRACTION,
-    VERIFY_NOTCH_EXCLUSION_DB,
     sweep_band_crest_factor_db,
 )
 from jasper.audio_measurement.program_analysis import (
@@ -147,9 +142,6 @@ from jasper.audio_measurement.program_analysis.check import (
 from jasper.audio_measurement.program_analysis.dispatch import (
     _build_candidate,
     _compose_configured_path_ir,
-    ABSOLUTE_NO_FC,
-    ABSOLUTE_NO_TARGET,
-    ABSOLUTE_NO_TRUSTED_BAND,
 )
 from jasper.audio_measurement.program_analysis.drift import estimate_drift
 from jasper.audio_measurement.program_analysis.signals import _band_average_db, _complex_tf, _peak_dbfs
@@ -514,7 +506,7 @@ def _checkpoint_driven_hz():
         RoleBand(
             role, channel,
             resolve_driver_excitation_ceilings(
-                profile, target["target_fingerprint"], program_admission=True,
+                profile, target["target_fingerprint"],
             )[0],
         )
         for channel, (role, target) in enumerate(
@@ -2041,7 +2033,7 @@ def test_build_candidate_banks_the_seed_it_scored(snapped):
         confidence=0.9, status=ALIGNMENT_OK,
         anchor_delay_us=-physical_gap_us, snapped_delay_us=snapped,
     )
-    candidate, _predicted = _build_candidate(
+    candidate = _build_candidate(
         woofer_ir, tweeter_ir, SR, 2000.0, "woofer", "tweeter",
         alignment, None, alignment_delay_bounds_us=(0.0, 1000.0),
     )
@@ -2084,7 +2076,7 @@ def test_build_candidate_anchor_overrides_wrong_periodic_gcc_lobe():
         snapped_delay_us=None,
     )
 
-    candidate, _predicted = _build_candidate(
+    candidate = _build_candidate(
         woofer_ir,
         tweeter_ir,
         SR,
@@ -2496,12 +2488,9 @@ def test_summed_model_residual_delay_us_is_applied_minus_anchor():
     assert summed_model_residual_delay_us(None, 999.0) == 0.0
 
 
-def test_predicted_sum_carries_the_committed_delay_and_ripple_does_not(forecast_trims):
-    """**The R10b change.** The persisted ``predicted_sum`` models the sum the
-    speaker will actually produce under the COMMITTED delay; the candidate's
-    ``predicted_ripple_db`` deliberately stays on the independently-aligned
-    instrument the G1 capture-quality threshold was calibrated against.
-    """
+def test_predicted_ripple_reads_the_aligned_sum_not_the_committed_delays(forecast_trims):
+    """``predicted_ripple_db`` asks how coherently the branches sum at all, so
+    a committed delay off the anchor does not move it."""
     fc_hz = 2000.0
     woofer_ir, tweeter_ir = _impulse_branches()
     anchor_us = _IMPULSE_ANCHOR_US
@@ -2514,16 +2503,14 @@ def test_predicted_sum_carries_the_committed_delay_and_ripple_does_not(forecast_
         confidence=0.9, status=ALIGNMENT_OK,
         anchor_delay_us=anchor_us, snapped_delay_us=snapped_us,
     )
-    candidate, (pred_freqs, pred_db) = _build_candidate(
+    candidate = _build_candidate(
         woofer_ir, tweeter_ir, SR, fc_hz, "woofer", "tweeter",
         alignment, None,
-        # A declared |delay| ceiling BELOW the anchor's own magnitude (229 us),
-        # which is what keeps this fixture's residual large enough for (2) to
-        # be a live assertion since #2598: two ideal coincident-bandwidth
-        # impulses sum flattest time-aligned, so an unconstrained flat-sum
-        # search would commit at the anchor and the two ripple instruments
-        # would agree to 0.06 dB. Under the declared ceiling the flattest
-        # ADMISSIBLE pair is the correlation seed, and the selector commits it.
+        # A declared |delay| ceiling BELOW the anchor's own magnitude (229 us):
+        # two ideal coincident-bandwidth impulses sum flattest time-aligned, so
+        # an unconstrained search would commit at the anchor and both sums
+        # would agree to 0.06 dB. Under the ceiling the flattest ADMISSIBLE
+        # pair is the correlation seed.
         alignment_delay_bounds_us=(0.0, 175.0),
     )
     assert candidate.delay_us == pytest.approx(snapped_us, abs=1e-9)
@@ -2539,17 +2526,6 @@ def test_predicted_sum_carries_the_committed_delay_and_ripple_does_not(forecast_
         freqs_hz=freqs, residual_delay_us=candidate.snap_delta_us,
     )
 
-    # (1) The persisted curve is the APPLIED model, exactly.
-    np.testing.assert_array_equal(pred_freqs, freqs)
-    np.testing.assert_allclose(
-        pred_db, 20.0 * np.log10(np.maximum(np.abs(applied), 1e-12)), atol=1e-12,
-    )
-    # ...and it is genuinely a different curve from the pre-R10b one, so the
-    # term is not a silent no-op on this path.
-    aligned_db = 20.0 * np.log10(np.maximum(np.abs(aligned), 1e-12))
-    assert not np.allclose(pred_db, aligned_db, atol=1e-6)
-
-    # (2) `predicted_ripple_db` — G1's instrument — did NOT move onto it.
     lo, hi = overlap_band_hz(fc_hz)
     branch_floor_hz = max(
         (f for f in (_gate_floor_hz(gate_w), _gate_floor_hz(gate_t)) if f is not None),
@@ -2559,102 +2535,36 @@ def test_predicted_sum_carries_the_committed_delay_and_ripple_does_not(forecast_
     assert candidate.predicted_ripple_db == pytest.approx(
         _ripple_db(freqs, aligned, lo_clamped, hi), abs=1e-12,
     )
-    # And the two instruments really do disagree here, so (2) is a live
-    # assertion rather than one satisfied by both curves being the same.
+    # The two sums really do disagree here.
     assert candidate.predicted_ripple_db != pytest.approx(
         _ripple_db(freqs, applied, lo_clamped, hi), abs=0.5,
     )
 
 
-def test_zero_residual_predicted_sum_is_bit_identical_to_the_pre_r10b_model(forecast_trims):
-    """The reduction that keeps every anchor-selected session unchanged."""
-    fc_hz = 2000.0
+def test_the_branch_sum_under_an_applied_delay_is_the_physical_sum():
+    """:func:`summed_model_residual_delay_us` puts a delay in the frame of the
+    peak-referenced branches: the raw branches, each delayed by its side of
+    that delay, sum to the same curve."""
     woofer_ir, tweeter_ir = _impulse_branches()
-    anchor_us = _IMPULSE_ANCHOR_US
-    for snapped_us, anchor in ((None, anchor_us), (None, None)):
-        alignment = AlignmentEstimate(
-            delay_us=anchor_us if anchor is not None else -650.0,
-            raw_delay_us=-650.0, parallax_us=0.0,
-            polarity="normal", polarity_sign=1, polarity_agrees_with_sum=True,
-            confidence=0.9,
-            status=ALIGNMENT_OK if anchor is not None
-            else ALIGNMENT_DELAY_EXCEEDS_SEARCH_WINDOW,
-            anchor_delay_us=anchor, snapped_delay_us=snapped_us,
-        )
-        candidate, (_pred_freqs, pred_db) = _build_candidate(
-            woofer_ir, tweeter_ir, SR, fc_hz, "woofer", "tweeter",
-            alignment, None, alignment_delay_bounds_us=(0.0, 1000.0),
-        )
-        freqs, W, _gw = _aligned_branch_tf(woofer_ir, SR, calibration=None)
-        _f2, T, _gt = _aligned_branch_tf(tweeter_ir, SR, calibration=None)
-        legacy = predicted_branch_sum(
-            W, T, forecast_trims["woofer"], forecast_trims["tweeter"], 1,
-        )
-        np.testing.assert_array_equal(
-            pred_db, 20.0 * np.log10(np.maximum(np.abs(legacy), 1e-12)),
-        )
-
-
-def test_committed_delay_model_tracks_the_real_applied_sum_better(forecast_trims):
-    """The reason this is an improvement and not just a change."""
-    fc_hz = 2000.0
-    woofer_ir, tweeter_ir = _impulse_branches()
-    # Zero drift, zero parallax ⇒ the anchor IS the negated argmax gap, so the
-    # model's residual and the physical sum's residual are the SAME number and
-    # the loop can be closed exactly rather than approximately.
-    anchor_us = _IMPULSE_ANCHOR_US
-    snapped_us = anchor_us + 60.0
-    alignment = AlignmentEstimate(
-        delay_us=-650.0, raw_delay_us=-650.0, parallax_us=0.0,
-        polarity="normal", polarity_sign=1,
-        confidence=0.9, status=ALIGNMENT_OK,
-        anchor_delay_us=anchor_us, snapped_delay_us=snapped_us,
-    )
-    # A saved timing at the anchor is the committed delay; the seed is 60 us off it.
-    candidate, (freqs, applied_model_db) = _build_candidate(
-        woofer_ir, tweeter_ir, SR, fc_hz, "woofer", "tweeter",
-        alignment, None, alignment_delay_bounds_us=(0.0, 1000.0),
-        applied_alignment=AppliedAlignment(anchor_us, "normal", "measured"),
-    )
-    _f, W, _gw = _aligned_branch_tf(woofer_ir, SR, calibration=None)
+    applied_us = _IMPULSE_ANCHOR_US + 60.0
+    freqs, W, _gw = _aligned_branch_tf(woofer_ir, SR, calibration=None)
     _f2, T, _gt = _aligned_branch_tf(tweeter_ir, SR, calibration=None)
-    seed_model_db = 20.0 * np.log10(np.maximum(np.abs(predicted_branch_sum(
-        W, T, forecast_trims["woofer"], forecast_trims["tweeter"], 1,
-        freqs_hz=freqs,
-        residual_delay_us=summed_model_residual_delay_us(anchor_us, snapped_us),
-    )), 1e-12))
-
-    # Truth: the raw branches, each delayed by the side of the committed delay
-    # it actually carries (the same construction
-    # `test_snap_production_path_preserves_parallax_contract` closes its
-    # physics loop with).
-    g_w = 10.0 ** (forecast_trims["woofer"] / 20.0)
-    g_t = 10.0 ** (forecast_trims["tweeter"] / 20.0)
-    applied_us = candidate.delay_us
     physical = (
-        np.fft.rfft(woofer_ir, n=ANALYSIS_NFFT) * g_w
+        np.fft.rfft(woofer_ir, n=ANALYSIS_NFFT)
         * np.exp(-1j * 2.0 * np.pi * freqs * max(0.0, -applied_us) * 1e-6)
-        + np.fft.rfft(tweeter_ir, n=ANALYSIS_NFFT) * g_t
+        + np.fft.rfft(tweeter_ir, n=ANALYSIS_NFFT)
         * np.exp(-1j * 2.0 * np.pi * freqs * max(0.0, applied_us) * 1e-6)
     )
-    physical_db = 20.0 * np.log10(np.maximum(np.abs(physical), 1e-12))
-
-    lo, hi = overlap_band_hz(fc_hz)
+    lo, hi = overlap_band_hz(2000.0)
     band = (freqs >= lo) & (freqs <= hi)
 
-    def _centred_rms(model_db):
-        err = model_db[band] - physical_db[band]
+    def centred_rms(residual_delay_us):
+        model = predicted_branch_sum(W, T, 0.0, 0.0, 1, freqs_hz=freqs, residual_delay_us=residual_delay_us)
+        err = 20.0 * np.log10(np.abs(model[band]) / np.abs(physical[band]))
         return float(np.sqrt(np.mean((err - np.mean(err)) ** 2)))
 
-    applied_err = _centred_rms(applied_model_db)
-    seed_err = _centred_rms(seed_model_db)
-    # The loop CLOSES: on an exact frame the applied model is not merely
-    # closer, it is the physical sum (0.0 dB to float precision).
-    assert applied_err == pytest.approx(0.0, abs=1e-6)
-    # And the rejected seed was materially wrong about the same speaker,
-    # against a VERIFY tracking tolerance of 1.5 dB. So this is a real slice of
-    # the tracking budget, not a rounding-scale change.
-    assert seed_err > 0.5
+    assert centred_rms(summed_model_residual_delay_us(_IMPULSE_ANCHOR_US, applied_us)) == pytest.approx(0.0, abs=1e-6)
+    assert centred_rms(0.0) > 0.5
 
 
 @pytest.mark.parametrize(
@@ -2731,10 +2641,6 @@ def test_snap_production_path_preserves_parallax_contract(
         if response.validity_floor_hz is not None
     ]
     lo_hz = max([lo_hz, *floors])
-    # `predicted_ripple_db` reads the INDEPENDENTLY ALIGNED sum — the
-    # capture-quality instrument the G1 ripple threshold was calibrated on, which
-    # deliberately did not follow the persisted curve onto the committed-delay
-    # model at rung P3 / R10b. So this reconstruction stays five-argument.
     predicted_aligned = predicted_branch_sum(
         responses["woofer"].complex_tf,
         responses["tweeter"].complex_tf,
@@ -2751,44 +2657,7 @@ def test_snap_production_path_preserves_parallax_contract(
         ),
         abs=1e-9,
     )
-    # ...while the PERSISTED prediction — VERIFY's tracking reference — is the
-    # same branches under the delay this candidate commits (rung P3 / R10b).
-    # The residual is `selected − anchor`, which on this path is exactly the
-    # candidate's own `snap_delta_us`; the sub-sample snap makes it small but
-    # non-zero, so the two curves below are genuinely different objects.
-    #
-    # It is pinned by CONSTRUCTION here rather than against a hand-built
-    # physical sum, because this fixture carries a deliberate inter-sweep drift
-    # AND a parallax correction: `−anchor_delay_us` is then the drift-corrected,
-    # parallax-corrected gap rather than the raw argmax gap the branch frame
-    # removed, so the model's residual and a raw-time-origin physical residual
-    # are not the same number by construction. The exact closure lives in
-    # `test_committed_delay_model_tracks_the_real_applied_sum_better`, on a
-    # zero-drift zero-parallax frame where they are.
     assert result.candidate.snap_delta_us != pytest.approx(0.0, abs=1e-6)
-    predicted_applied = predicted_branch_sum(
-        responses["woofer"].complex_tf,
-        responses["tweeter"].complex_tf,
-        forecast_trims["woofer"],
-        forecast_trims["tweeter"],
-        result.alignment.polarity_sign,
-        freqs_hz=responses["woofer"].freqs_hz,
-        residual_delay_us=summed_model_residual_delay_us(
-            result.alignment.anchor_delay_us, result.candidate.delay_us,
-        ),
-    )
-    persisted_freqs, persisted_db = result.predicted_sum
-    np.testing.assert_array_equal(persisted_freqs, responses["woofer"].freqs_hz)
-    np.testing.assert_allclose(
-        persisted_db,
-        20.0 * np.log10(np.maximum(np.abs(predicted_applied), 1e-12)),
-        atol=1e-12,
-    )
-    assert not np.allclose(
-        persisted_db,
-        20.0 * np.log10(np.maximum(np.abs(predicted_aligned), 1e-12)),
-        atol=1e-6,
-    )
 
     # Close the physics loop in the fixture's original common time origin.
     # This assertion fails if the production path discards the physical peak
@@ -4138,20 +4007,6 @@ def test_channel_map_aggregate_is_tri_state():
 # VERIFY
 
 
-def test_verify_summed_response_and_ripple():
-    prog = build_verify_program(FC_HZ, sweep_s=1.5)
-    pcm = render_program_pcm(prog)
-    ir = _band_impulse(200, 150.0, 20000.0, 1.0, n=8192)
-    mono = fftconvolve(pcm[:, 0], ir)[: pcm.shape[0]]
-    cap = np.concatenate([np.zeros(800), mono, np.zeros(5000)])
-    cap = cap + np.random.default_rng(5).normal(0.0, 1e-4, cap.size)
-    res = analyze_program_capture(prog, cap, SR, priors=MeasurementPriors(crossover_fc_hz=FC_HZ))
-    assert res.summed_response is not None
-    # A flat synthetic IR sums flat ⇒ small ripple through the crossover.
-    assert res.summed_ripple_db is not None
-    assert res.summed_ripple_db < 3.0
-
-
 def test_verify_summed_late_energy_retains_the_room_reflection():
     prog = build_verify_program(FC_HZ, sweep_band_hz=(20, 20000), sweep_s=1.5)
     figures = []
@@ -4169,27 +4024,8 @@ def test_verify_summed_late_energy_retains_the_room_reflection():
     assert figures[0]["early_late_db"] > figures[1]["early_late_db"]
 
 
-def test_verify_carries_no_capture_grid_flatness_claim():
-    """PR-5: a VERIFY analysis no longer answers "is the speaker flat"."""
-    prog = build_verify_program(FC_HZ, sweep_s=1.5)
-    pcm = render_program_pcm(prog)
-    ir = _band_impulse(200, 150.0, 20000.0, 1.0, n=8192)
-    mono = fftconvolve(pcm[:, 0], ir)[: pcm.shape[0]]
-    cap = np.concatenate([np.zeros(800), mono, np.zeros(5000)])
-    cap = cap + np.random.default_rng(5).normal(0.0, 1e-4, cap.size)
-    res = analyze_program_capture(prog, cap, SR, priors=MeasurementPriors(crossover_fc_hz=FC_HZ))
-    assert res.verify_tracking is None
-    assert not hasattr(res, "flatness_tracking")
-    assert not hasattr(program_analysis, "_flatness_tracking")
-    assert not hasattr(program_analysis, "FLATNESS_VERIFY_HI_HZ")
-    assert not hasattr(program_analysis, "FLATNESS_VERIFY_TOLERANCE_DB")
-
-
 def test_verify_with_no_fc_hz_still_yields_a_summed_response():
-    """The half of the retired test that was never about flatness: a VERIFY
-    analysis with NO crossover_fc_hz prior skips integration-verify's whole
-    ripple/tracking block and still returns the gated summed response the
-    cloud pipeline combines."""
+    """The cloud pipeline combines a summed response that names no corner."""
     prog = build_verify_program(FC_HZ, sweep_s=1.5)
     pcm = render_program_pcm(prog)
     ir = _band_impulse(200, 150.0, 20000.0, 1.0, n=8192)
@@ -4197,8 +4033,6 @@ def test_verify_with_no_fc_hz_still_yields_a_summed_response():
     cap = np.concatenate([np.zeros(800), mono, np.zeros(5000)])
     cap = cap + np.random.default_rng(5).normal(0.0, 1e-4, cap.size)
     res = analyze_program_capture(prog, cap, SR, priors=MeasurementPriors())
-    assert res.summed_ripple_db is None
-    assert res.verify_tracking is None
     assert res.summed_response is not None
     assert res.summed_response.validity_floor_hz is not None
 
@@ -4288,405 +4122,7 @@ def test_a_one_driver_take_under_the_near_field_exemption_reads_every_sweep_unga
     assert error_db(gated.driver_responses[0])[0] > 1.0
 
 
-def test_verify_tracking_against_predicted_sum():
-    prog = build_verify_program(FC_HZ, sweep_s=1.5)
-    pcm = render_program_pcm(prog)
-    ir = _band_impulse(200, 150.0, 20000.0, 1.0, n=8192)
-    mono = fftconvolve(pcm[:, 0], ir)[: pcm.shape[0]]
-    cap = np.concatenate([np.zeros(800), mono, np.zeros(5000)])
-    cap = cap + np.random.default_rng(6).normal(0.0, 1e-4, cap.size)
-    # A flat predicted sum over the crossover region ⇒ small tracking error.
-    pred_freqs = np.geomspace(100.0, 20000.0, 400)
-    pred_db = np.zeros_like(pred_freqs)
-    res = analyze_program_capture(
-        prog, cap, SR,
-        priors=MeasurementPriors(crossover_fc_hz=FC_HZ, predicted_sum=(pred_freqs, pred_db)),
-    )
-    assert res.verify_tracking is not None
-    assert res.verify_tracking["rms_db"] < 3.0
-    # W6.7 ruling 1: a flat prediction has no bin more than
-    # ``VERIFY_NOTCH_EXCLUSION_DB`` below its own median, so nothing is
-    # excluded — the notch-excluded fields are byte-identical to the raw
-    # full-band ones.
-    assert res.verify_tracking["max_db_notch_excluded"] == pytest.approx(
-        res.verify_tracking["max_db"]
-    )
-    assert res.verify_tracking["rms_db_notch_excluded"] == pytest.approx(
-        res.verify_tracking["rms_db"]
-    )
-
-
-def test_verify_tracking_smooths_measured_and_predicted_curves_equally():
-    """An exact raw model must not fail because only the capture is smoothed."""
-    prog = build_verify_program(FC_HZ, sweep_s=1.5)
-    pcm = render_program_pcm(prog)
-    ir = np.zeros(8192)
-    # A pre-arrival 100 samples before the direct peak creates fine, bounded
-    # ripple that 1/6-octave smoothing changes materially without introducing
-    # a modeled deep-notch exclusion that would hide the mismatch.
-    ir[100] = 0.7
-    ir[200] = 1.0
-    mono = fftconvolve(pcm[:, 0], ir)[: pcm.shape[0]]
-    cap = np.concatenate([np.zeros(800), mono, np.zeros(5000)])
-
-    baseline = analyze_program_capture(
-        prog,
-        cap,
-        SR,
-        priors=MeasurementPriors(crossover_fc_hz=FC_HZ),
-    )
-    response = baseline.summed_response
-    assert response is not None
-    predicted_sum = (response.freqs_hz, response.magnitude_db)
-
-    result = analyze_program_capture(
-        prog,
-        cap,
-        SR,
-        priors=MeasurementPriors(
-            crossover_fc_hz=FC_HZ,
-            predicted_sum=predicted_sum,
-        ),
-    )
-    tracking = result.verify_tracking
-    assert tracking is not None
-    assert tracking["max_db_notch_excluded"] == pytest.approx(0.0, abs=1e-5)
-    assert tracking["rms_db_notch_excluded"] == pytest.approx(0.0, abs=1e-5)
-
-    # Prove the fixture catches the hardware failure mode: the old one-sided
-    # comparator falsely rejects this exact model against its own capture.
-    measured_smoothed = analysis_mod.smooth_fractional_octave(
-        response.freqs_hz,
-        response.magnitude_db,
-        VERIFY_TRACKING_SMOOTHING_FRACTION,
-    )
-    _old_rms, old_max = analysis_mod.notch_excluded_tracking_error_db(
-        response.freqs_hz,
-        measured_smoothed,
-        response.magnitude_db,
-        (FC_HZ / 2.0, FC_HZ * 2.0),
-        notch_exclusion_db=VERIFY_NOTCH_EXCLUSION_DB,
-    )
-    assert old_max > 1.5
-
-
-# frame discipline (rung P1)
-
-
-def _verify_against(predicted_sum, *, seed: int = 7):
-    """Analyze one synthetic VERIFY capture against a supplied predicted sum."""
-    prog = build_verify_program(FC_HZ, sweep_s=1.5)
-    pcm = render_program_pcm(prog)
-    ir = np.zeros(8192)
-    ir[100] = 0.7
-    ir[200] = 1.0
-    mono = fftconvolve(pcm[:, 0], ir)[: pcm.shape[0]]
-    cap = np.concatenate([np.zeros(800), mono, np.zeros(5000)])
-    del seed
-    return analyze_program_capture(
-        prog, cap, SR,
-        priors=MeasurementPriors(crossover_fc_hz=FC_HZ, predicted_sum=predicted_sum),
-    )
-
-
-def _self_prediction():
-    """The capture's OWN summed response — a prediction in the SAME frame, so
-    any frame the fit then reports is exactly what the test injected."""
-    baseline = _verify_against(None)
-    response = baseline.summed_response
-    assert response is not None
-    return response.freqs_hz, response.magnitude_db
-
-
-def _with_frame(pred_freqs, pred_db, *, offset_db: float, tilt_db_per_octave: float):
-    """A predicted curve moved by a known frame, so the analysis sees exactly
-    ``offset_db``/``tilt_db_per_octave`` of MEASURED-minus-PREDICTED.
-    """
-    freqs = np.asarray(pred_freqs, dtype=float)
-    positive = freqs > 0.0
-    frame = np.zeros_like(freqs)
-    frame[positive] = offset_db + tilt_db_per_octave * np.log2(freqs[positive] / 1000.0)
-    return freqs, np.asarray(pred_db, dtype=float) - frame
-
-
-def test_verify_discloses_the_frame_it_compared_across():
-    """Rung P1: every tracking record says what frame the two curves spanned."""
-    result = _verify_against(_self_prediction())
-    tracking = result.verify_tracking
-    assert tracking is not None
-    frame = tracking["frame"]
-    assert set(frame) == {
-        "offset_db", "tilt_db_per_octave", "pivot_hz", "n_bins", "band_n_bins",
-        "band_hz", "raw", "tilt_removed",
-    }
-    # The record's raw pair IS the reported pair — one computation, two views,
-    # so a surface reading the disclosure can never quote a different number
-    # than the one the tolerance gated on.
-    assert frame["raw"]["rms_db"] == tracking["rms_db"]
-    assert frame["raw"]["max_db"] == tracking["max_db_notch_excluded"]
-    # Same-frame prediction ⇒ a frame near zero, measured rather than assumed.
-    assert frame["offset_db"] == pytest.approx(0.0, abs=1e-6)
-    assert frame["tilt_db_per_octave"] == pytest.approx(0.0, abs=1e-6)
-    # The frame was measured inside the graded band (its outermost GRID BINS,
-    # which is why it is not the band's own edges) and nowhere else.
-    lo, hi = tracking["tracking_band_hz"]
-    assert lo <= frame["band_hz"][0] <= frame["band_hz"][1] <= hi
-    assert frame["n_bins"] > 100
-
-
-def _notched(pred_freqs, pred_db, *, center_hz: float, depth_db: float = 25.0):
-    """A deep modelled interference notch in the PREDICTED curve."""
-    freqs = np.asarray(pred_freqs, dtype=float)
-    notch = np.zeros_like(freqs)
-    positive = freqs > 0.0
-    octaves = np.zeros_like(freqs)
-    octaves[positive] = np.log2(freqs[positive] / center_hz)
-    notch = -depth_db * np.exp(-((octaves / (1.0 / 6.0)) ** 2))
-    return freqs, np.asarray(pred_db, dtype=float) + notch
-
-
-@pytest.mark.parametrize("notch_at,center_hz", [("edge", FC_HZ * 2.0), ("centre", FC_HZ)])
-def test_excluding_notch_bins_from_the_fit_beats_fitting_the_whole_band(
-    notch_at, center_hz,
-):
-    """The bins the comparator refuses to GRADE must not estimate the FRAME."""
-    tilt = -0.800
-    framed = _with_frame(
-        *_self_prediction(), offset_db=0.0, tilt_db_per_octave=tilt,
-    )
-    supplied_freqs, supplied_db = _notched(*framed, center_hz=center_hz)
-    result = _verify_against((supplied_freqs, supplied_db))
-    tracking = result.verify_tracking
-    assert tracking is not None
-    frame = tracking["frame"]
-
-    freqs, measured_db, predicted_db = result.verify_tracking_curve
-    freqs = np.asarray(freqs, dtype=float)
-    band = tuple(tracking["tracking_band_hz"])
-    in_band = (freqs >= band[0]) & (freqs <= band[1])
-
-    # The notch really did exclude bins — otherwise this fixture proves nothing.
-    assert frame["n_bins"] < int(in_band.sum())
-    # #1990: the GRADED bin count rides the record beside the TRUSTED one, so
-    # the exclusion fraction — the "was this tilt estimated over a notch-heavy
-    # prediction" signal the caveat rests on — is derivable without the source.
-    assert frame["band_n_bins"] == int(in_band.sum())
-    assert band[0] <= frame["band_hz"][0] <= frame["band_hz"][1] <= band[1]
-
-    # The construction this replaced: fit over every graded bin, notch included.
-    unexcluded = fit_frame(
-        freqs[in_band], measured_db[in_band], predicted_db[in_band],
-    )
-    shipped_error = abs(frame["tilt_db_per_octave"] - tilt)
-    unexcluded_error = abs(unexcluded.tilt_db_per_octave - tilt)
-    assert shipped_error < unexcluded_error
-    # And the pre-fix construction really was badly levered here, so the
-    # comparison above is not two near-identical numbers agreeing by luck.
-    assert unexcluded_error > 1.0
-
-
-def test_the_beside_grade_is_not_promised_to_be_smaller_than_the_raw_one():
-    """ "tilt-removed ≤ raw" is NOT a theorem and must never be asserted."""
-    pred_freqs, pred_db = _self_prediction()
-    framed = _with_frame(pred_freqs, pred_db, offset_db=0.0, tilt_db_per_octave=-0.8)
-    result = _verify_against(_notched(*framed, center_hz=FC_HZ))
-    tracking = result.verify_tracking
-    assert tracking is not None
-    raw, tilt_removed = tracking["frame"]["raw"], tracking["frame"]["tilt_removed"]
-    for value in (raw["rms_db"], raw["max_db"],
-                  tilt_removed["rms_db"], tilt_removed["max_db"]):
-        assert isinstance(value, float) and math.isfinite(value)
-
-
-def test_an_injected_tilt_is_recovered_and_graded_beside_the_raw_residual():
-    """The synthetic-tilt fixture: inject a KNOWN frame between two otherwise
-    identical curves and watch the product path split it out.
-    """
-    offset_db, tilt_db_per_octave = 1.4, -0.8
-    result = _verify_against(_with_frame(
-        *_self_prediction(),
-        offset_db=offset_db,
-        tilt_db_per_octave=tilt_db_per_octave,
-    ))
-    tracking = result.verify_tracking
-    assert tracking is not None
-    frame = tracking["frame"]
-
-    # The tilt comes back. The offset is stated at the fit's own pivot, so
-    # re-express the injected frame there before comparing.
-    assert frame["tilt_db_per_octave"] == pytest.approx(tilt_db_per_octave, abs=0.01)
-    assert frame["offset_db"] == pytest.approx(
-        offset_db + tilt_db_per_octave * np.log2(frame["pivot_hz"] / 1000.0), abs=0.01
-    )
-
-    # The raw grade carries the tilt; the beside-grade does not. What remains
-    # in the beside-grade is the analysis path's own 1/6-octave smoothing
-    # acting on a log-linear ramp over a LINEAR FFT grid — tens of millidB,
-    # three orders below the tolerance and two below the tilt it removed.
-    raw, tilt_removed = frame["raw"], frame["tilt_removed"]
-    assert raw["rms_db"] > 0.15
-    assert tilt_removed["rms_db"] < 0.1 * raw["rms_db"]
-    assert tilt_removed["rms_db"] == pytest.approx(0.0, abs=0.05)
-    assert tilt_removed["max_db"] == pytest.approx(0.0, abs=0.1)
-    assert raw["max_db"] > tilt_removed["max_db"]
-
-
-def test_the_frame_disclosure_never_moves_the_raw_grade():
-    """The MUST-NOT of rung P1, pinned: the gate reads the same number it read
-    before a frame was ever fitted.
-    """
-    pred_freqs, tilted = _with_frame(
-        *_self_prediction(), offset_db=2.0, tilt_db_per_octave=-0.9,
-    )
-    result = _verify_against((pred_freqs, tilted))
-    tracking = result.verify_tracking
-    assert tracking is not None
-    assert tracking["frame"]["tilt_db_per_octave"] == pytest.approx(-0.9, abs=0.01)
-
-    freqs, measured_db, predicted_db = result.verify_tracking_curve
-    band = tuple(tracking["tracking_band_hz"])
-    rms, max_abs = analysis_mod.tracking_error_db(
-        freqs, measured_db, predicted_db, band,
-    )
-    assert tracking["rms_db"] == rms
-    assert tracking["max_db"] == max_abs
-    _rms_excl, max_excl = analysis_mod.notch_excluded_tracking_error_db(
-        freqs, measured_db, predicted_db, band,
-        notch_exclusion_db=VERIFY_NOTCH_EXCLUSION_DB,
-        notch_reference_db=np.interp(freqs, pred_freqs, tilted),
-    )
-    assert tracking["max_db_notch_excluded"] == max_excl
-
-
-def test_a_verify_with_no_prediction_discloses_no_frame_at_all():
-    """No comparison, no frame. Absence must mean "nothing was compared",
-    never "the frames agreed"."""
-    result = _verify_against(None)
-    assert result.verify_tracking is None
-
-
-def test_the_frame_and_its_beside_grades_ride_the_retention_sidecar():
-    """The retained clip is the forensic record of ONE comparison, and the
-    frame is half of what that comparison was — so it travels with it, flat,
-    beside the raw scalars it does not replace."""
-    result = _verify_against(_with_frame(
-        *_self_prediction(), offset_db=0.0, tilt_db_per_octave=0.7,
-    ))
-    summary = program_analysis.analysis_diagnostic_summary(result)
-    tracking = result.verify_tracking
-    assert tracking is not None
-
-    frame = tracking["frame"]
-    assert summary["frame_offset_db"] == frame["offset_db"]
-    assert summary["frame_tilt_db_per_octave"] == pytest.approx(0.7, abs=0.01)
-    assert summary["frame_pivot_hz"] == frame["pivot_hz"]
-    assert summary["frame_n_bins"] == frame["n_bins"]
-    assert summary["frame_band_n_bins"] == frame["band_n_bins"]
-    assert summary["rms_db_tilt_removed"] == frame["tilt_removed"]["rms_db"]
-    assert summary["max_db_notch_excluded_tilt_removed"] == frame["tilt_removed"]["max_db"]
-    # And the raw ones are still there, unchanged, beside them.
-    assert summary["rms_db"] == tracking["rms_db"]
-    assert summary["max_db_notch_excluded"] == tracking["max_db_notch_excluded"]
-
-
-def test_notch_mask_uses_raw_prediction_when_comparison_is_smoothed():
-    """Smoothing must not erase the identity of a modeled deep notch."""
-    freqs = np.geomspace(500.0, 8000.0, 2001)
-    raw_predicted_db = np.zeros_like(freqs)
-    notch_idx = int(np.argmin(np.abs(freqs - FC_HZ)))
-    raw_predicted_db[notch_idx] = -30.0
-    smoothed_predicted_db = analysis_mod.smooth_fractional_octave(
-        freqs,
-        raw_predicted_db,
-        VERIFY_TRACKING_SMOOTHING_FRACTION,
-    )
-    # The narrow raw notch is lifted above the 12 dB mask threshold by the
-    # comparison smoothing. Put the only mismatch at that modeled-notch bin.
-    assert smoothed_predicted_db[notch_idx] > -12.0
-    measured_db = smoothed_predicted_db.copy()
-    measured_db[notch_idx] += 8.0
-
-    _smoothed_mask_rms, smoothed_mask_max = (
-        analysis_mod.notch_excluded_tracking_error_db(
-            freqs,
-            measured_db,
-            smoothed_predicted_db,
-            (500.0, 8000.0),
-            notch_exclusion_db=VERIFY_NOTCH_EXCLUSION_DB,
-        )
-    )
-    raw_mask_rms, raw_mask_max = analysis_mod.notch_excluded_tracking_error_db(
-        freqs,
-        measured_db,
-        smoothed_predicted_db,
-        (500.0, 8000.0),
-        notch_exclusion_db=VERIFY_NOTCH_EXCLUSION_DB,
-        notch_reference_db=raw_predicted_db,
-    )
-
-    assert smoothed_mask_max > 1.5
-    assert raw_mask_rms == pytest.approx(0.0)
-    assert raw_mask_max == pytest.approx(0.0)
-
-
-def test_verify_tracking_notch_exclusion_reduces_max_through_the_pipeline():
-    """W6.7 ruling 1, wired end-to-end through ``analyze_program_capture``: a
-    real captured null (a two-tap comb filter — an actual acoustic-style
-    interference notch, not a hand-drawn curve) compared against a predicted
-    null of the same general shape but a slightly different exact
-    frequency/depth (the "sub-dB/sub-degree branch difference" the run-7
-    architect's analysis names)."""
-    prog = build_verify_program(FC_HZ, sweep_s=1.5)
-    pcm = render_program_pcm(prog)
-    null_delay = int(round(SR / FC_HZ))
-    ir = np.zeros(8192)
-    ir[200] = 1.0
-    ir[200 + null_delay] = -1.0
-    spectrum = np.fft.rfft(ir)
-    freqs_ir = np.fft.rfftfreq(ir.size, 1.0 / SR)
-    spectrum[(freqs_ir < 150.0) | (freqs_ir > 20000.0)] = 0.0
-    ir = np.fft.irfft(spectrum, ir.size)
-    mono = fftconvolve(pcm[:, 0], ir)[: pcm.shape[0]]
-    cap = np.concatenate([np.zeros(800), mono, np.zeros(5000)])
-    cap = cap + np.random.default_rng(11).normal(0.0, 1e-4, cap.size)
-
-    pred_freqs = np.geomspace(100.0, 20000.0, 400)
-    # The predicted null assumes a slightly different delay -- the analytic
-    # comb-filter magnitude for the SAME shape, a hair off in frequency.
-    predicted_mag = 2.0 * np.abs(np.sin(np.pi * pred_freqs * (null_delay + 0.4) / SR))
-    pred_db = 20.0 * np.log10(np.maximum(predicted_mag, 1e-6))
-
-    res = analyze_program_capture(
-        prog, cap, SR,
-        priors=MeasurementPriors(crossover_fc_hz=FC_HZ, predicted_sum=(pred_freqs, pred_db)),
-    )
-    assert res.verify_tracking is not None
-    tracking = res.verify_tracking
-    # The raw full-band max is dominated by the notch-position mismatch
-    # (the run-7 bug shape); excluding the predicted notch's own interior
-    # measurably shrinks it.
-    assert tracking["max_db_notch_excluded"] < tracking["max_db"]
-    assert tracking["rms_db_notch_excluded"] < tracking["rms_db"]
-
-
-# W6.9 — gating-consistent prediction + validity-floor tracking clamp
-#
-# W6.9 forensics (2026-07-19) numerically reproduced a W6 run-7/8 hardware
-# VERIFY failure and traced it to two compounding bugs: (1) the MEASURE-side
-# prediction composed each branch's TF from a FIXED 65 ms window
-# (`IR_PRE_MS` + `IR_POST_MS`), so a 15 cm desk-bounce reflection at the mic
-# position was baked into the predicted sum (a spurious ~1125 Hz null) even
-# though (2) VERIFY's own measured sum is adaptively reflection-gated
-# (`driver_response`) and never had that reflection to begin with — and the
-# VERIFY tracking comparator's band never clamped to that adaptive gate's own
-# validity floor (`gating.f_valid_floor_hz`), so sub-validity bins decided the
-# verdict. Fix 1 (validity-floor clamp) and Fix 2 (gating-consistent
-# `_aligned_branch_tf`) are exercised together below; the mechanism was also
-# validated against the actual forensics hardware capture (run-8 a5:
-# `analyze_program_capture` on the real WAV yields tracking
-# rms=1.496/max=5.115 dB against the ≈1.50/5.12 forensics target — see the
-# W6.9 commit message for the reproduction, not re-run here since the WAV/npz
-# fixtures are hardware artifacts, not part of this hardware-free suite).
+# each branch is gated as far as the take's own response
 
 
 def _reflection_branch(peak: int, f_lo: float, f_hi: float, amp: float,
@@ -4762,10 +4198,9 @@ def test_aligned_branch_tf_applies_the_same_gate_as_driver_response():
     assert new_ripple < old_ripple - 4.0
 
 
-def test_gating_consistent_candidate_removes_reflection_notch_end_to_end(forecast_trims):
-    """Fix 2, end to end: a fixed-window prediction bakes a real near
-    reflection into a notch that fails VERIFY tolerance; the gating-
-    consistent prediction is clean and the SAME real capture passes."""
+def test_a_candidates_ripple_does_not_read_a_gated_reflection():
+    """A fixed-window sum bakes a real near reflection into a notch; the
+    candidate's own ripple is read from the gated branches."""
     fc_hz = 2000.0
     lo, hi = fc_hz / 2.0, fc_hz * 2.0
     woofer_ir, tweeter_ir = _reflection_fixture(fc_hz)
@@ -4775,15 +4210,12 @@ def test_gating_consistent_candidate_removes_reflection_notch_end_to_end(forecas
         polarity="normal", polarity_sign=1, polarity_agrees_with_sum=True,
         confidence=0.9, status=ALIGNMENT_OK,
     )
-    candidate, (pred_freqs, pred_db) = _build_candidate(
+    candidate = _build_candidate(
         woofer_ir, tweeter_ir, SR, fc_hz, "woofer", "tweeter", alignment, None,
         geometry=_DESK_BOUNCE,
     )
-    # NEW: gating-consistent prediction is clean.
     assert candidate.predicted_ripple_db < 1.5
 
-    # OLD: byte-for-byte the pre-fix fixed-window path bakes in a notch that
-    # would fail the same ±1.5 dB VERIFY tolerance the run-7/8 bug tripped.
     freqs_old, W_old = _old_fixed_window_branch_tf(woofer_ir)
     _f2, T_old = _old_fixed_window_branch_tf(tweeter_ir)
     trim_w_old, trim_t_old, _lw, _lt = solve_branch_trims(freqs_old, W_old, T_old, fc_hz)
@@ -4792,103 +4224,6 @@ def test_gating_consistent_candidate_removes_reflection_notch_end_to_end(forecas
     )
     assert old_ripple > 5.0
     assert old_ripple > candidate.predicted_ripple_db + 4.0
-    old_pred_db = 20.0 * np.log10(np.maximum(
-        np.abs(predicted_branch_sum(W_old, T_old, trim_w_old, trim_t_old, +1)), 1e-12,
-    ))
-
-    # The REAL physical system (the reflection is reality — it doesn't get
-    # gated away by wishing) is the raw time-domain sum of both branches at
-    # the candidate's own solved trims; VERIFY captures this same system.
-    g_w = 10.0 ** (forecast_trims["woofer"] / 20.0)
-    g_t = 10.0 ** (forecast_trims["tweeter"] / 20.0)
-    combined_ir = g_w * woofer_ir + alignment.polarity_sign * g_t * tweeter_ir
-
-    prog = build_verify_program(fc_hz, sweep_s=1.5)
-    pcm = render_program_pcm(prog)
-    mono = fftconvolve(pcm[:, 0], combined_ir)[: pcm.shape[0]]
-    cap = np.concatenate([np.zeros(800), mono, np.zeros(5000)])
-    cap = cap + np.random.default_rng(42).normal(0.0, 1e-5, cap.size)
-
-    res_new = analyze_program_capture(
-        prog, cap, SR, geometry=_DESK_BOUNCE,
-        priors=MeasurementPriors(crossover_fc_hz=fc_hz, predicted_sum=(pred_freqs, pred_db)),
-    )
-    assert res_new.verify_tracking is not None
-    assert res_new.verify_tracking["max_db_notch_excluded"] < 1.5  # NEW: tracking passes
-
-    res_old = analyze_program_capture(
-        prog, cap, SR, geometry=_DESK_BOUNCE,
-        priors=MeasurementPriors(crossover_fc_hz=fc_hz, predicted_sum=(freqs_old, old_pred_db)),
-    )
-    assert res_old.verify_tracking is not None
-    assert res_old.verify_tracking["max_db_notch_excluded"] > 1.5  # OLD: same capture, false fail
-
-
-def test_validity_floor_clamp_excludes_only_sub_floor_divergence(forecast_trims):
-    """Fix 1: the VERIFY tracking comparator drops bins below THIS capture's
-    own gate-derived validity floor."""
-    fc_hz = 2000.0
-    woofer_ir, tweeter_ir = _reflection_fixture(fc_hz)
-    alignment = AlignmentEstimate(
-        delay_us=0.0, raw_delay_us=0.0, parallax_us=0.0,
-        polarity="normal", polarity_sign=1, polarity_agrees_with_sum=True,
-        confidence=0.9, status=ALIGNMENT_OK,
-    )
-    candidate, (pred_freqs, pred_db) = _build_candidate(
-        woofer_ir, tweeter_ir, SR, fc_hz, "woofer", "tweeter", alignment, None,
-        geometry=_DESK_BOUNCE,
-    )
-    g_w = 10.0 ** (forecast_trims["woofer"] / 20.0)
-    g_t = 10.0 ** (forecast_trims["tweeter"] / 20.0)
-    combined_ir = g_w * woofer_ir + alignment.polarity_sign * g_t * tweeter_ir
-
-    prog = build_verify_program(fc_hz, sweep_s=1.5)
-    pcm = render_program_pcm(prog)
-    mono = fftconvolve(pcm[:, 0], combined_ir)[: pcm.shape[0]]
-    cap = np.concatenate([np.zeros(800), mono, np.zeros(5000)])
-    cap = cap + np.random.default_rng(42).normal(0.0, 1e-5, cap.size)
-
-    # This capture's OWN reflection gate clamps the tracking band above the
-    # nominal Fc/2 — confirm the fixture actually exercises the clamp before
-    # trusting the below/above assertions that depend on it.
-    baseline = analyze_program_capture(
-        prog, cap, SR, geometry=_DESK_BOUNCE,
-        priors=MeasurementPriors(crossover_fc_hz=fc_hz, predicted_sum=(pred_freqs, pred_db)),
-    )
-    band_lo = baseline.verify_tracking["tracking_band_hz"][0]
-    assert band_lo > fc_hz / 2.0
-
-    def _predicted_with_bump(center_hz: float, *, width_octave: float = 0.06) -> tuple[np.ndarray, np.ndarray]:
-        # A narrow (0.06-octave) log-Gaussian bump so it decays to
-        # negligible well before the clamped band edge — a wide bump would
-        # leak enough tail across the floor to confound the below/above
-        # assertions below.
-        with np.errstate(divide="ignore"):
-            ratio = np.where(pred_freqs > 0, pred_freqs / center_hz, 1.0)
-        bump = 10.0 * np.exp(-0.5 * (np.log2(ratio) / width_octave) ** 2)
-        return pred_freqs, pred_db + bump
-
-    below_center = band_lo * 0.75  # inside the nominal [Fc/2, 2Fc] band, below the clamped floor
-    assert below_center > fc_hz / 2.0
-    res_below = analyze_program_capture(
-        prog, cap, SR, geometry=_DESK_BOUNCE,
-        priors=MeasurementPriors(
-            crossover_fc_hz=fc_hz, predicted_sum=_predicted_with_bump(below_center),
-        ),
-    )
-    tracking_below = res_below.verify_tracking
-    assert tracking_below["max_db_notch_excluded"] < 1.5  # excluded: not gated
-    assert tracking_below["max_db_full_band"] > 5.0  # still visible as a diagnostic
-
-    above_center = band_lo * 1.3  # comfortably above the clamped floor
-    res_above = analyze_program_capture(
-        prog, cap, SR, geometry=_DESK_BOUNCE,
-        priors=MeasurementPriors(
-            crossover_fc_hz=fc_hz, predicted_sum=_predicted_with_bump(above_center),
-        ),
-    )
-    tracking_above = res_above.verify_tracking
-    assert tracking_above["max_db_notch_excluded"] > 1.5  # not excluded: still gates
 
 
 def test_build_candidate_raises_when_validity_floor_consumes_whole_band():
@@ -5205,7 +4540,7 @@ def test_build_candidate_logs_the_level_match_frame_ledger(caplog):
     caplog.set_level(logging.INFO, logger="jasper.audio_measurement.program_analysis")
     fc_hz = 2000.0
     woofer_ir, tweeter_ir = _lr_pair_irs(fc_hz, order=4)
-    _candidate, _pred = _build_candidate(
+    _build_candidate(
         woofer_ir, tweeter_ir, SR, fc_hz, "woofer", "tweeter",
         _candidate_alignment(), None, **_one_sided_sweeps(fc_hz),
     )
@@ -5526,249 +4861,6 @@ def test_level_match_frame_agrees_with_the_fit_frame_on_the_jts3_corpus(forecast
     assert summed_spread_db(L3_RUN5_BROKEN_TRIM_DB) > best + 10.0
 
 
-# R18 — honest post-apply verification (issues #1868 / #1654)
-
-
-R18_FC_HZ = 2000.0
-#: The JTS3 shape the 2026-08-05 checkpoint ran: the tweeter is swept FROM Fc,
-#: so ``overlap_band_hz`` clamps VERIFY's tracking band up to 2000 Hz and the
-#: sub-Fc half of the crossover region is structurally ungradeable by it.
-#: ``tracking_band_lo_hz=2000.0`` in that session's ``verify_diag`` is the
-#: journal-verified fact, and the only one quoted in these tests.
-R18_OLD_TRACKING_BAND_HZ = (2000.0, 4000.0)
-R18_LP4 = (CrossoverSection(fc_hz=R18_FC_HZ, order=4, highpass=False),)
-R18_HP4 = (CrossoverSection(fc_hz=R18_FC_HZ, order=4, highpass=True),)
-
-
-def _r18_transfers():
-    """The candidate's committed crossover, as the host hands it to the kernel."""
-    return {
-        "woofer": functools.partial(crossover_response_complex, sections=R18_LP4),
-        "tweeter": functools.partial(crossover_response_complex, sections=R18_HP4),
-    }
-
-
-def _r18_system(*, dip_center_hz=None, dip_depth_db=0.0):
-    """A SYNTHETIC applied system: an ideal LR4 pair, optionally with a
-    realization suck-out injected at ``dip_center_hz``.
-    """
-    n_fft = 8192
-    freqs = np.fft.rfftfreq(n_fft, 1.0 / SR)
-    total = crossover_response_complex(
-        freqs, R18_LP4
-    ) + crossover_response_complex(freqs, R18_HP4)
-    if dip_center_hz is not None:
-        octaves = np.zeros_like(freqs)
-        positive = freqs > 0.0
-        octaves[positive] = np.log2(freqs[positive] / dip_center_hz)
-        total = total * 10.0 ** (
-            -dip_depth_db * np.exp(-((octaves / (1.0 / 6.0)) ** 2)) / 20.0
-        )
-    # Bulk delay so the impulse is causal inside the deconvolution window; the
-    # analysis re-references the direct peak itself.
-    bulk = np.exp(-1j * 2.0 * np.pi * freqs * 300.0 / SR)
-    ir = np.fft.irfft(total * bulk, n_fft)
-    return freqs, ir, 20.0 * np.log10(np.maximum(np.abs(total), 1e-12))
-
-
-def _r18_capture(ir):
-    prog = build_verify_program(R18_FC_HZ, sweep_s=1.5)
-    pcm = render_program_pcm(prog)
-    mono = fftconvolve(pcm[:, 0], ir)[: pcm.shape[0]]
-    return prog, np.concatenate([np.zeros(800), mono, np.zeros(5000)])
-
-
-def _r18_verify(*, dip_center_hz=None, dip_depth_db=0.0, with_target=True):
-    """Analyze one synthetic VERIFY capture of :func:`_r18_system`."""
-    freqs, ir, system_db = _r18_system(
-        dip_center_hz=dip_center_hz, dip_depth_db=dip_depth_db
-    )
-    prog, cap = _r18_capture(ir)
-    return analyze_program_capture(
-        prog, cap, SR,
-        priors=MeasurementPriors(
-            crossover_fc_hz=R18_FC_HZ,
-            predicted_sum=(freqs, system_db),
-            measure_excited_band_hz=(R18_FC_HZ, 6000.0),
-            configured_crossover_response_by_role=(
-                _r18_transfers() if with_target else None
-            ),
-            configured_polarity_sign_by_role={"woofer": 1, "tweeter": 1},
-        ),
-    )
-
-
-def test_verify_reuses_one_measured_smoothing_for_both_graders(monkeypatch):
-    """Tracking and absolute grade the same once-smoothed measured curve."""
-    smoothed_inputs = []
-    original = analysis_mod.smooth_fractional_octave
-
-    def counted_smoothing(freqs, magnitude_db, fraction=48):
-        smoothed_inputs.append(magnitude_db)
-        return original(freqs, magnitude_db, fraction)
-
-    monkeypatch.setattr(
-        analysis_mod, "smooth_fractional_octave", counted_smoothing
-    )
-    result = _r18_verify()
-
-    assert "not_evaluated" not in result.verify_absolute
-    assert result.verify_tracking is not None
-    # One measured call plus the independently smoothed prediction. The
-    # absolute grader must consume the measured result already used above.
-    assert len(smoothed_inputs) == 2
-    assert sum(
-        values is result.summed_response.magnitude_db
-        for values in smoothed_inputs
-    ) == 1
-
-
-def test_crossover_region_band_reaches_below_the_tweeter_sweep_floor():
-    """The band widening, isolated (#1654's revival for #1868)."""
-    old = overlap_band_hz(R18_FC_HZ, tweeter_sweep_lo_hz=R18_FC_HZ)
-    assert old == R18_OLD_TRACKING_BAND_HZ
-
-    new = crossover_region_band_hz(
-        R18_FC_HZ, validity_floor_hz=357.0, radiated_band_hz=(150.0, 20_000.0),
-    )
-    assert new == (1000.0, 4000.0)
-    assert new[0] < old[0]
-
-
-def test_verify_absolute_grades_from_the_validity_floor_not_the_trusted_one():
-    """The verdict band's lower edge is this capture's ``1/T`` floor."""
-    _freqs, ir, _db = _r18_system()
-    echo_samples = int(round(0.9e-3 * SR))
-    reflected = ir.copy()
-    reflected[echo_samples:] += 0.5 * reflected[: reflected.size - echo_samples]
-    prog, cap = _r18_capture(reflected)
-    result = analyze_program_capture(
-        prog, cap, SR, geometry=MeasurementGeometry(declared_first_bounce_s=0.9e-3),
-        priors=MeasurementPriors(
-            crossover_fc_hz=R18_FC_HZ,
-            configured_crossover_response_by_role=_r18_transfers(),
-            configured_polarity_sign_by_role={"woofer": 1, "tweeter": 1},
-        ),
-    )
-    summed = result.summed_response
-    lo, hi = result.verify_absolute["band_hz"]
-    assert lo == pytest.approx(summed.validity_floor_hz)
-    assert lo == pytest.approx(summed.gating["f_valid_floor_hz"])
-    # The floor binds, and the trusted floor would have moved this edge.
-    assert R18_FC_HZ / 2.0 < lo < summed.gating["f_trusted_hz"] < hi
-
-
-def test_crossover_region_band_is_bounded_by_the_captures_own_evidence():
-    """Never a frequency literal: an unradiated band or an empty intersection
-    yields ``None``, never a span."""
-    # Gate floor above the whole region ⇒ nothing this capture supports.
-    assert crossover_region_band_hz(
-        R18_FC_HZ, validity_floor_hz=9000.0, radiated_band_hz=(150.0, 20_000.0),
-    ) is None
-    # An absent floor or band is "the record does not say", never a default.
-    assert crossover_region_band_hz(
-        R18_FC_HZ, validity_floor_hz=None, radiated_band_hz=(150.0, 20_000.0),
-    ) is None
-    assert crossover_region_band_hz(
-        R18_FC_HZ, validity_floor_hz=357.0, radiated_band_hz=None,
-    ) is None
-    assert crossover_region_band_hz(
-        0.0, validity_floor_hz=357.0, radiated_band_hz=(150.0, 20_000.0),
-    ) is None
-
-
-def test_absolute_claim_sees_a_model_reproduced_dip_that_tracking_cannot():
-    """THE headline (#1868). One capture, two graders, opposite answers."""
-    result = _r18_verify(dip_center_hz=1700.0, dip_depth_db=5.0)
-
-    tracking = result.verify_tracking
-    assert tracking is not None
-    assert tuple(tracking["tracking_band_hz"]) == R18_OLD_TRACKING_BAND_HZ
-    assert tracking["max_db_notch_excluded"] < 0.2  # shipped gate is 1.5 dB
-
-    absolute = result.verify_absolute
-    assert "not_evaluated" not in absolute
-    assert absolute["band_hz"] == [1000.0, 4000.0]
-    assert absolute["max_db"] > 3.0  # derived tolerance is 2.0 dB
-    # A DIP: signed, and reported where it actually is.
-    assert absolute["worst_db"] < -3.0
-    assert 1650.0 < absolute["worst_hz"] < 1750.0
-
-
-def test_absolute_claim_needs_the_widened_band_to_see_that_dip():
-    """The widening is load-bearing, not decorative."""
-    result = _r18_verify(dip_center_hz=1700.0, dip_depth_db=5.0)
-    summed = result.summed_response
-    target_db = np.zeros_like(summed.freqs_hz)  # ideal LR4 pair sums flat
-    measured_db = analysis_mod.smooth_fractional_octave(
-        summed.freqs_hz, summed.magnitude_db, 6,
-    )
-    _rms, old_band_max = analysis_mod.tracking_error_db(
-        summed.freqs_hz, measured_db, target_db, R18_OLD_TRACKING_BAND_HZ,
-    )
-    assert old_band_max < 1.0  # under the 2.0 dB tolerance: would have passed
-    assert result.verify_absolute["max_db"] > old_band_max + 2.5
-
-
-def test_absolute_claim_is_quiet_on_a_speaker_that_meets_its_crossover():
-    """No defect, no finding — an instrument that fired on a correct handoff
-    would be worse than none."""
-    result = _r18_verify()
-    absolute = result.verify_absolute
-    assert "not_evaluated" not in absolute
-    assert absolute["max_db"] < 0.5
-    assert result.verify_tracking["max_db_notch_excluded"] < 0.2
-
-
-def test_absolute_claim_records_why_it_could_not_be_evaluated():
-    """Not-evaluated carries its own reason — never an absent key a consumer
-    could read as a pass."""
-    assert _r18_verify(with_target=False).verify_absolute == {
-        "not_evaluated": ABSOLUTE_NO_TARGET
-    }
-    _freqs, ir, _db = _r18_system()
-    prog, cap = _r18_capture(ir)
-    no_fc = analyze_program_capture(prog, cap, SR, priors=MeasurementPriors())
-    assert no_fc.verify_absolute == {"not_evaluated": ABSOLUTE_NO_FC}
-
-
-def test_absolute_claim_refuses_an_untrusted_crossover_region():
-    """A region outside the capture's trusted band grades nothing and says so,
-    never falling back to a nominal band."""
-    _freqs, ir, _db = _r18_system()
-    prog, cap = _r18_capture(ir)
-    # Fc low enough that [Fc/2, 2Fc] lands entirely below the summed sweep's
-    # own radiated floor (150 Hz), so the trusted intersection is empty.
-    result = analyze_program_capture(
-        prog, cap, SR,
-        priors=MeasurementPriors(
-            crossover_fc_hz=60.0,
-            configured_crossover_response_by_role=_r18_transfers(),
-            configured_polarity_sign_by_role={"woofer": 1, "tweeter": 1},
-        ),
-    )
-    assert result.verify_absolute == {"not_evaluated": ABSOLUTE_NO_TRUSTED_BAND}
-
-
-def test_absolute_target_carries_the_candidates_configured_polarity():
-    """The target is the candidate's own crossover INCLUDING region polarity."""
-    _freqs, ir, _db = _r18_system()
-    prog, cap = _r18_capture(ir)
-
-    def analyze(signs):
-        return analyze_program_capture(
-            prog, cap, SR,
-            priors=MeasurementPriors(
-                crossover_fc_hz=R18_FC_HZ,
-                configured_crossover_response_by_role=_r18_transfers(),
-                configured_polarity_sign_by_role=signs,
-            ),
-        ).verify_absolute
-
-    assert analyze({"woofer": 1, "tweeter": 1})["max_db"] < 0.5
-    assert analyze({"woofer": 1, "tweeter": -1})["max_db"] > 5.0
-
-
 def test_alignment_snr_uses_the_shared_sweep_band(monkeypatch):
     from jasper.audio_measurement.program_analysis.response import _driver_snr_block
 
@@ -5795,9 +4887,9 @@ def test_summed_fit_sliced_comparator_matches_full_axis(bins):
     reference = SummedAlignmentReference(freqs, measured, {}, (0.0, math.inf))
     score = summed_fit_comparator(W, T, reference, (1200, 5000), 0)
     predicted = 20 * np.log10(abs(predicted_branch_sum(W, T, 0, 0, 1, freqs_hz=freqs, residual_delay_us=125)))
-    full_rms, _ = analysis.tracking_error_db(freqs, analysis.smooth_fractional_octave(freqs, measured, 6),
-                                            analysis.smooth_fractional_octave(freqs, predicted, 6), (1200, 5000))
-    assert score(1, 125) == pytest.approx(full_rms, rel=0, abs=1e-9)
+    band = (freqs >= 1200) & (freqs <= 5000)
+    error = (analysis.smooth_fractional_octave(freqs, measured, 6) - analysis.smooth_fractional_octave(freqs, predicted, 6))[band]
+    assert score(1, 125) == pytest.approx(np.std(error), rel=0, abs=1e-9)
 
 
 def _horn_two_way_takes(seed, sign, residual_us, *, measure_repeats=1, timing_repeats=0):
@@ -5867,7 +4959,7 @@ def _timing_candidate(monkeypatch, W, T, reference, *, freqs, tweeter_repeats=()
         AlignmentEstimate(0, 0, 0, "normal", 1, .9, anchor_delay_us=0), None,
         alignment_delay_bounds_us=(0, 500), summed_alignment=reference, repeat_responses=responses,
         branch_snr_insufficient=snr_short,
-        geometry=MeasurementGeometry(position_deg=pose[0], vertical_deg=pose[1]), applied_alignment=saved)[0]
+        geometry=MeasurementGeometry(position_deg=pose[0], vertical_deg=pose[1]), applied_alignment=saved)
 
 
 @pytest.mark.parametrize("phase_noise,verdict", [((0, .002), "measured"), ((0, 1.5), "needs_measurement"), ((0,), "needs_measurement")])
@@ -5988,7 +5080,7 @@ def test_saved_timing_is_held_until_the_record_is_removed(
         repeat_responses=(DriverResponse(role, freqs, np.zeros(freqs.size), tf, {}, None, None),) * count)
         for (role, tf), count in zip((("woofer", W), ("tweeter", T)), repeat_counts))
     timing = AppliedAlignment(22, "normal", "measured", {"take_id": "original"}) if saved else None
-    candidate, _ = _build_candidate(np.zeros(1), np.zeros(1), SR, FC_HZ, "woofer", "tweeter",
+    candidate = _build_candidate(np.zeros(1), np.zeros(1), SR, FC_HZ, "woofer", "tweeter",
         AlignmentEstimate(0, 0, 0, "normal", 1, .9, anchor_delay_us=0), None,
         alignment_delay_bounds_us=(0, 500), summed_alignment=reference, repeat_responses=responses,
         geometry=MeasurementGeometry(position_deg=pose[0], vertical_deg=pose[1]), applied_alignment=timing)
@@ -6029,7 +5121,7 @@ def test_saved_timing_verification_names_why_it_is_not_comparable(monkeypatch, s
     reference = SummedAlignmentReference(freqs, 20 * np.log10(abs(measured)),
         {role: np.ones_like for role in ("woofer", "tweeter")}, (1200, 5000))
     reference = dataclasses.replace(reference, repeat_responses=(dataclasses.replace(reference, unmodelled_targets=unmodelled),))
-    candidate, _ = _build_candidate(np.zeros(1), np.zeros(1), SR, FC_HZ, "woofer", "tweeter",
+    candidate = _build_candidate(np.zeros(1), np.zeros(1), SR, FC_HZ, "woofer", "tweeter",
         AlignmentEstimate(0, 0, 0, "normal", 1, .9, anchor_delay_us=0), None,
         alignment_delay_bounds_us=(0, 500), summed_alignment=reference, branch_snr_insufficient=snr_short,
         geometry=MeasurementGeometry(position_deg=0, vertical_deg=0),

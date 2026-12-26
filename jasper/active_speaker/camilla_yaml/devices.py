@@ -8,6 +8,7 @@ from dataclasses import dataclass, fields
 from typing import Any
 
 from jasper.camilla.config_contract import DEFAULT_CAPTURE_FORMAT, resolve_enable_rate_adjust
+from jasper.camilla.emit import emit_devices_block
 from jasper.camilla.latency import resolve_camilla_latency_for_devices
 from jasper.fanin.coupling import (
     DEFAULT_PLAYBACK_FORMAT,
@@ -27,15 +28,12 @@ _JSON_FIELDS = JsonFields(ActiveSpeakerConfigError)
 
 FORBIDDEN_ACTIVE_PLAYBACK_TOKENS = (
     "jasper_out",
-    # The retired snd-aloop stereo lane by its own name: an old asound.conf can
-    # still resolve these on a box that has not reconciled since the retirement.
+    # The retired snd-aloop stereo lane: an old asound.conf can still resolve these on a box that has not reconciled.
     "outputd_content_playback",
     "outputd_content_capture",
-    # The full-range STEREO ring: pointing an active emitter at it would put
-    # POST-crossover per-driver audio on a full-range path. The ACTIVE ring
-    # (``jts_ring_active_playback``) is the legal target and is deliberately NOT
-    # here — the names are chosen so this case-insensitive SUBSTRING test
-    # separates them ("jts_ring_playback" is not a substring of the other).
+    # The full-range STEREO ring: an active emitter pointed at it would put POST-crossover per-driver audio on a
+    # full-range path. "jts_ring_playback" is not a substring of the ACTIVE ring, the legal target
+    # (``jts_ring_active_playback``).
     "jts_ring_playback",
 )
 
@@ -50,8 +48,7 @@ def _yaml_string(value: str, field_name: str) -> str:
 
 
 def forbidden_playback_token(playback_device: str | None) -> str | None:
-    """The FORBIDDEN_ACTIVE_PLAYBACK_TOKENS entry ``playback_device`` names, or
-    None. Case-insensitive substring, and ``None``/empty is not forbidden."""
+    """The FORBIDDEN_ACTIVE_PLAYBACK_TOKENS entry ``playback_device`` names, as a case-insensitive substring."""
     if not playback_device:
         return None
     lowered = playback_device.lower()
@@ -62,15 +59,10 @@ def forbidden_playback_token(playback_device: str | None) -> str | None:
 
 
 def _assert_ring_playback_width(playback_device: str, output_count: int) -> None:
-    """Refuse a ring-targeted active emit whose width the ring cannot carry.
-
-    When the sink is the ACTIVE RING the declared channel count is one of the
-    ring's declaring ends and the ioplug's attach compares it against the
-    on-disk header, so a width the transport cannot represent CRASHES the ring
-    at attach (``RING_ATTACH_FATAL``) rather than being refused. A no-op for
-    every ALSA-lane emit.
+    """Refuse a ring-targeted active emit whose width the ring cannot carry: the ioplug's attach compares the channel
+    count against the on-disk header, so a width the transport cannot represent CRASHES the ring at attach
+    (``RING_ATTACH_FATAL``).
     """
-
     if playback_device != RING_ACTIVE_PLAYBACK_DEVICE:
         return
     if not (MIN_RING_CHANNELS <= output_count <= MAX_RING_CHANNELS):
@@ -84,17 +76,8 @@ def _assert_ring_playback_width(playback_device: str, output_count: int) -> None
 
 
 def capture_device_for_playback(playback_device: str) -> str:
-    """The capture device an active emit against ``playback_device`` must declare.
-
-    THE DEVICE AXIS ALONE, and the one owner of it: :func:`active_emit_devices`
-    answers for the whole ``devices:`` block and calls this for its
-    ``capture_device`` field, and the live counterpart asserts the same coupling
-    on a running graph's read-back.
-
-    The device axis is TOPOLOGY-FREE by construction, so this takes no
-    ``topology`` and reads no env and no file: the ring is the only transport
-    (ADR-0100), every playback device pairs with Ring A, and the answer is a
-    module constant.
+    """The capture device an active emit against ``playback_device`` must declare: the ring is the only transport
+    (ADR-0100), so every playback device pairs with Ring A.
     """
 
     return RING_CAPTURE_DEVICE
@@ -102,16 +85,9 @@ def capture_device_for_playback(playback_device: str) -> str:
 
 @dataclass(frozen=True)
 class ActiveEmitDevices:
-    """The whole CamillaDSP ``devices:`` block an active emit against a sink needs.
-
-    BOTH HALVES in one object, because the ring coupling is end-to-end: a graph
-    naming the ring on one side and the snd-aloop tap on the other goes silent,
-    and a struct carrying only the sink is one a caller can forward half of.
-    Every field maps 1:1 onto an ``emit_active_speaker_baseline_config``
-    parameter of the same name.
-
-    ``chunksize``/``target_level``/``queuelimit`` are ``None`` for a sink with
-    no opinion — the emitter's "resolve it at emit time" contract.
+    """The whole CamillaDSP ``devices:`` block an active emit against a sink needs, both halves in one object: a graph
+    naming the ring on one side and the snd-aloop tap on the other goes silent. ``None`` latency fields are
+    resolved at emit time.
     """
 
     capture_device: str
@@ -123,45 +99,23 @@ class ActiveEmitDevices:
     enable_rate_adjust: bool
 
     def emit_kwargs(self) -> dict[str, Any]:
-        """The whole block as the emitters' keyword arguments, so no emit can
-        forward half of it."""
         return {field.name: getattr(self, field.name) for field in fields(self)}
 
 
 def active_emit_devices(
     playback_device: str, *, topology: Any = None
 ) -> ActiveEmitDevices:
-    """The device block an active emit against ``playback_device`` needs, in ONE
-    derivation.
+    """The device block an active emit against ``playback_device`` needs.
 
-    Ring membership is over ALL THREE ring PCMs
-    (:data:`~jasper.fanin.coupling.RING_PCM_DEVICES`), not one ``==`` against the
-    active ring, so this is the site that answers for a ring PCM rather than the
-    site that happens to know one name. What the ring branch answers:
+    For any of the three ring PCMs:
 
-    - ``capture_device`` — :func:`capture_device_for_playback` (Ring A). The
-      coupling is END-TO-END: under ``shm_ring`` fan-in writes Ring A and stops
-      feeding the snd-aloop tap, so a graph whose sink is the ring while its
-      source is still ``plug:jasper_capture`` captures a device nobody writes —
-      digital silence with every daemon healthy, and a QUIET trap (the plan
-      compares capture CHANNELS, 2 == 2, and the width gate only holds
-      ring-NAMED lanes). Moving both halves together makes it unreachable.
-    - ``capture_format`` / ``playback_format`` —
-      :func:`~jasper.route.ring_wire.resolve_ring_wire`, ONE format for both
-      because the three rings share the fixed S32_LE program wire.
-    - ``chunksize`` / ``target_level`` / ``queuelimit`` /
-      ``enable_rate_adjust`` — :data:`~jasper.fanin.coupling.RING_CAMILLA_GEOMETRY`
-      whole, the certified pairing passed EXPLICITLY rather than the box floor an
-      ordinary stereo graph carries (ADR-0218).
-
-    A helper rather than emitter-internal derivation: the emitters keep taking
-    the values as PARAMETERS, because a lab emit setting them is legitimate.
-
-    The CHANNEL axis is deliberately absent: the ACTIVE ring's width is
-    structural (the pipeline's output count, from the same saved topology the
-    resolver reads), so there is nothing for a device helper to adopt.
-    ``jasper.route.ring_readiness.ring_edge_width_ready`` proves the two ends
-    agree per ring at the arm.
+    - ``capture_device``: Ring A. Fan-in writes Ring A and does not feed the snd-aloop tap, so a graph that plays to
+      the ring but captures ``plug:jasper_capture`` captures a device nobody writes: digital silence with every daemon
+      healthy.
+    - ``capture_format`` / ``playback_format``: ONE format for both, because the three rings share the fixed S32_LE
+      program wire.
+    - The latency knobs: :data:`~jasper.fanin.coupling.RING_CAMILLA_GEOMETRY` whole, the certified pairing, not the
+      box floor an ordinary stereo graph carries (ADR-0218).
     """
 
     if playback_device not in RING_PCM_DEVICES:
@@ -201,8 +155,6 @@ def _camilla_latency(
     target_level: int | None,
     queuelimit: int | None,
 ) -> tuple[int, int, int]:
-    """Resolve the three latency knobs, then coerce them like every other
-    integer knob: each reaches the YAML through an f-string."""
     chunksize, target_level, queuelimit = resolve_camilla_latency_for_devices(
         capture_device=capture_device,
         playback_device=playback_device,
@@ -214,4 +166,34 @@ def _camilla_latency(
         _positive_int(chunksize, "chunksize"),
         _positive_int(target_level, "target_level"),
         _positive_int(queuelimit, "queuelimit"),
+    )
+
+
+def _playing_devices_block(
+    *, playback_device: str, output_count: int, capture_channels: int = 2,
+    capture_device: str, capture_format: str, playback_format: str, sample_rate: int,
+    chunksize: int | None, target_level: int | None, queuelimit: int | None,
+    enable_rate_adjust: bool | None,
+) -> str:
+    playback_device = _yaml_string(playback_device, "playback_device")
+    forbidden_token = forbidden_playback_token(playback_device)
+    if forbidden_token:
+        raise ActiveSpeakerConfigError(
+            "active-speaker graphs require an explicit active playback "
+            f"device, not the existing {forbidden_token} lane"
+        )
+    _assert_ring_playback_width(playback_device, output_count)
+    capture_device = _yaml_string(capture_device, "capture_device")
+    chunksize, target_level, queuelimit = _camilla_latency(
+        capture_device, playback_device, chunksize, target_level, queuelimit
+    )
+    if enable_rate_adjust is None:
+        enable_rate_adjust = resolve_enable_rate_adjust(playback_device)
+    return emit_devices_block(
+        samplerate=_positive_int(sample_rate, "sample_rate"), chunksize=chunksize,
+        queuelimit=queuelimit, target_level=target_level, enable_rate_adjust=enable_rate_adjust,
+        capture_channels=capture_channels, capture_device=capture_device,
+        capture_format=_yaml_string(capture_format, "capture_format"),
+        playback_channels=output_count, playback_target=playback_device,
+        playback_format=_yaml_string(playback_format, "playback_format"),
     )

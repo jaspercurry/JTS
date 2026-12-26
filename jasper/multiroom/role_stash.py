@@ -2,39 +2,38 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The CamillaDSP role-swap stash ladder, bound per grouping arm to that arm's
-own persistent stash path, so the arms never share a file.
-
-Each arm keeps module-level names bound to its own ``RoleStash``: tests
-monkeypatch them per module. An explicit ``path`` always wins over the bound
-default, so a test-redirected module constant is re-read at call time."""
+"""The CamillaDSP config path that each grouping arm restores on unbond, one
+persistent stash file per arm."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+import os
+from pathlib import Path
 
-from . import _stash
+from jasper.platform import atomic_io
 
 
-@dataclass(frozen=True)
-class RoleStash:
-    """One arm's stash ladder, defaulting to ``path``. Every method takes an
-    optional ``path`` override so a caller can still target another file
-    (a generic roundtrip test, or a sibling arm reusing this arm's ladder
-    with its own constant — see ``active_leader_config``)."""
+def camilla():
+    """Return camilla#1 (jasper.camilla.client.primary_controller)."""
+    from jasper.camilla.client import primary_controller
 
-    path: str
+    return primary_controller()
 
-    def camilla(self):
-        """The default `camilla_factory`: camilla#1
-        (jasper.camilla.client.primary_controller)."""
-        return _stash.camilla()
 
-    def read_stash(self, path: str | None = None) -> str | None:
-        """The stashed prior config path, or None (no stash / unreadable)."""
-        return _stash.read_stash(self.path if path is None else path)
+def read_stash(path: str) -> str | None:
+    """The stashed prior config path at ``path``, or None (no stash / unreadable)."""
+    try:
+        text = Path(path).read_text().strip()
+    except OSError:
+        return None
+    return text or None
 
-    def write_stash(self, value: str, path: str | None = None) -> None:
-        _stash.write_stash(value, self.path if path is None else path)
 
-    def clear_stash(self, path: str | None = None) -> None:
-        _stash.clear_stash(self.path if path is None else path)
+def write_stash(value: str, path: str) -> None:
+    atomic_io.atomic_write_text(path, value + "\n", mode=0o644)
+
+
+def clear_stash(path: str) -> None:
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass

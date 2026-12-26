@@ -2,33 +2,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Single-source verification vocabulary for active-speaker CamillaDSP graphs.
-
-The active-speaker safety verifiers re-parse a CamillaDSP config and re-prove
-the protective invariants *independently of the emitter*. That independence is
-deliberate and stays. This module owns the shared accessors, keeping that
-analysis separate from config construction.
-
-* **Raw-dict accessors** (``filter_spec`` / ``filter_params`` / ``filter_type``)
-  that pull one field straight out of an already-parsed CamillaDSP config
-  mapping — for ``runtime_contract``'s baseline path, which works on the raw
-  ``payload`` rather than a normalized view.
-* **Layer-A identity** (``active_layer_a_projection`` / ``_fingerprint``): the
-  driver-domain suffix of a graph, which room and preference EQ may not change.
-
-The complementary half — the normalized ``GraphView``, the parse adapters, the
-fail-closed wiring predicates (``output_hard_muted_and_wired``,
-``tweeter_guard_present``, …), and the shared scalar matchers (``float_matches``
-/ ``truthy_bool``) — lives in the sibling ``graph_safety``
-leaf; import those from there. The two modules are independent:
-``graph_safety`` has no emitter dependency and stays promotable to a top-level
-shared module.
-
-The raw config mapping these accessors read::
-
-    {"filters": {name: {"type": ..., "parameters": {...}}},
-     "pipeline": [{"type": "Filter", "channels": [...]|"channel": N,
-                   "names": [...]}]}
+"""Raw-dict accessors for a parsed CamillaDSP config, and the Layer-A identity: the driver-domain suffix of a graph,
+which room and preference EQ may not change.
 """
 
 from __future__ import annotations
@@ -38,6 +13,7 @@ from typing import Any
 
 import yaml
 
+from jasper.camilla.graph_yaml import load_graph_yaml
 from jasper.output.topology import canonical_fingerprint
 
 from .profile import ActiveSpeakerConfigError
@@ -52,32 +28,25 @@ __all__ = [
 
 
 def filter_spec(payload: dict[str, Any], name: str) -> dict[str, Any]:
-    """The ``filters[name]`` mapping, or ``{}`` if absent/malformed."""
     filters = payload.get("filters")
     raw = filters.get(name) if isinstance(filters, dict) else None
     return raw if isinstance(raw, dict) else {}
 
 
 def filter_params(payload: dict[str, Any], name: str) -> dict[str, Any]:
-    """The ``filters[name].parameters`` mapping, or ``{}``."""
     params = filter_spec(payload, name).get("parameters")
     return params if isinstance(params, dict) else {}
 
 
 def filter_type(payload: dict[str, Any], name: str) -> str | None:
-    """The ``filters[name].type`` as a string, or ``None``."""
     raw = filter_spec(payload, name).get("type")
     return str(raw) if raw is not None else None
 
 
 def _canonicalize_camilla_defaults(value: Any) -> Any:
-    """Remove representation-only null defaults from Camilla readback.
-
-    CamillaDSP's ``active_raw`` re-serialization writes omitted optional
-    mapping fields back as explicit YAML nulls.  Omitted and null mean the same
-    default to Camilla, so they must not make a safely loaded Layer-A graph
-    appear different from the immutable YAML that produced it.  Non-null
-    values and list positions remain exact and therefore hardware-bound.
+    """Drop explicit nulls: CamillaDSP's ``active_raw`` re-serialization writes omitted optional fields back as YAML
+    nulls, and both mean the same default, so they must not make a loaded Layer-A graph look different from the
+    YAML that produced it.
     """
 
     if isinstance(value, Mapping):
@@ -92,23 +61,13 @@ def _canonicalize_camilla_defaults(value: Any) -> Any:
 
 
 def active_layer_a_projection(config_text: str) -> dict[str, Any]:
-    """Project the exact driver-domain suffix of one active graph.
-
-    Room and preference EQ are allowed to change the program-domain filter
-    prefix before the active split.  Everything from the split onward, plus
-    the output-side device contract, is Layer A: routing, crossover filters,
-    polarity, delay, gain, and protection.  This projection lets Active bind
-    its immutable applied snapshot to the graph Room is about to preserve
-    without making Room reconstruct crossover evidence.
-
-    :func:`active_layer_a_fingerprint` is this projection hashed.  The
-    unhashed form exists so a caller that has already learned the two
-    fingerprints differ can name WHICH member moved, rather than handing an
-    operator two opaque digests.
+    """The exact driver-domain suffix of one active graph: everything from the split onward, plus the output-side
+    device contract. Room and preference EQ may change only the filters before the split. Kept unhashed too, so a
+    caller whose fingerprints differ can name WHICH member moved.
     """
 
     try:
-        raw = yaml.safe_load(config_text)
+        raw = load_graph_yaml(config_text)
     except yaml.YAMLError as exc:
         raise ActiveSpeakerConfigError(
             "active Layer-A graph must be parseable YAML"
@@ -184,5 +143,4 @@ def active_layer_a_projection(config_text: str) -> dict[str, Any]:
 
 
 def active_layer_a_fingerprint(config_text: str) -> str:
-    """Hash :func:`active_layer_a_projection` — the Layer-A graph identity."""
     return canonical_fingerprint(active_layer_a_projection(config_text))

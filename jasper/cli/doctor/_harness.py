@@ -2,13 +2,9 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Runs the registered jasper-doctor checks — crash isolation (so one
-crashing check cannot abort the run), profile skips, the probe filter,
-bounded concurrency, exclusive lanes and the per-row timeout — and returns
-the results in registry order.
-
-Check membership and order are owned by
-:mod:`~jasper.cli.doctor._registry`."""
+"""Runs the registered jasper-doctor checks: crash isolation, profile skips, the probe
+filter, bounded concurrency, exclusive lanes and the per-row timeout. Check membership and
+order are owned by :mod:`~jasper.cli.doctor._registry`."""
 from __future__ import annotations
 
 import asyncio
@@ -69,8 +65,7 @@ def _check_name(check: Callable[[], CheckResult]) -> str:
 
 
 def _registered_check_name(entry) -> str:
-    """One naming rule for every calling convention, so a check cannot be
-    named one thing on a full box and another on a streambox."""
+    """One naming rule for every calling convention."""
     return entry.label or _check_name(entry.func)
 
 
@@ -114,8 +109,7 @@ def _already_decided(result: CheckResult) -> CheckResult:
 
 
 def _module_verdict(module: str) -> tuple[GateVerdict, frozenset[str]]:
-    """The module gate's verdict; a gate that raises is ``unknown``, so the
-    module runs under one warn row."""
+    """The module gate's verdict; a gate that raises is ``unknown``."""
     gate = module_gate(module)
     if gate is None:
         return GateVerdict("on"), frozenset()
@@ -237,9 +231,8 @@ async def _run_runnable_with_timeout(
     runnable: _RunnableDoctorCheck,
     timeout: float,
 ) -> CheckResult:
-    # Outer row-level guard only: a worker already inside a blocking syscall
-    # keeps running after its row times out. Blocking probes must stay
-    # bounded by their own subprocess/socket timeouts too.
+    # A worker already inside a blocking syscall keeps running after its row times out, so
+    # a blocking probe also needs its own subprocess/socket timeout.
     try:
         return await asyncio.wait_for(
             _run_runnable_doctor_check(runnable),
@@ -273,9 +266,9 @@ async def _run_after_needs(
     needed: dict[str, asyncio.Future],
     *run_args: Any,
 ) -> CheckResult:
-    """The row, or a ``skipped`` row naming the first needed row that failed
-    (ADR-0488). Waits before taking a concurrency slot, so a dependent never
-    holds one while its root runs."""
+    """The row, or a ``skipped`` row naming the first needed row that failed (ADR-0488).
+    Waits before taking a concurrency slot, so a dependent never holds one while its root
+    runs."""
     for need, future in needed.items():
         if (await future).status == "fail":
             result = CheckResult(
@@ -298,21 +291,14 @@ async def run_async(
     max_concurrency: int = DOCTOR_MAX_CONCURRENCY,
     check_timeout: float = DOCTOR_CHECK_TIMEOUT_SECONDS,
 ) -> list[CheckResult]:
-    """Run every registered check and return the results in registry order.
+    """Run the registered checks concurrently and return the results in registry order.
 
-    Checks run concurrently (most are subprocess/socket/file probes) but
-    results are gathered in registry order so CLI and dashboard output stay
-    stable. ``exclusive_group=`` serializes hardware-sensitive probes within
-    that lane while unrelated checks continue. ``check_timeout`` is every
-    row's hang guard; a check registered with ``timeout_s=`` runs under the
-    longer of the two. ``only``, when given, restricts the run to that one
-    module (see ``registered_checks``). A check waits on the rows it
-    ``needs=`` that come before it in registry order. A ``probe=True``
-    check runs only with ``probe``, ``core_only`` (whose checks are all core)
-    or ``only`` (a named module runs all its rows); the count left out is
-    the run's ``probes_not_run`` memo. ``config_row``, when given, is the failed
-    row for a voice Config that could not be built: ``cfg`` is then the local
-    audio surface, and that row blocks the checks a streambox omits.
+    ``check_timeout`` is every row's hang guard; a check registered with ``timeout_s=`` runs
+    under the longer of the two. ``only`` restricts the run to one module, and that module
+    runs all its rows, probes included. The count of probes left out is the run's
+    ``probes_not_run`` memo. ``config_row`` is the failed row for a voice Config that could
+    not be built: ``cfg`` is then the local audio surface, and that row blocks the checks a
+    streambox omits.
     """
     evidence.reset()
     install_profile = read_install_profile()

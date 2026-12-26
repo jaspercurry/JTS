@@ -15,6 +15,7 @@ from typing import Any
 import numpy as np
 
 from jasper.audio_measurement.band_ladders import THIRD_OCTAVE_BASS_BANDS_HZ as THIRD_OCTAVE_BASS_BANDS_HZ
+from jasper.audio_measurement.series_stats import SILENT_BAND_DB, power_mean_db
 
 #: The canonical shoulders, as multiples of Fc (one octave either side).
 CANONICAL_SHOULDER_RATIOS: tuple[float, float] = (0.5, 2.0)
@@ -234,8 +235,7 @@ def band_levels_from_magnitude(
         mask = (frequencies >= low) & (frequencies < high)
         if not np.any(mask):
             raise ValueError(f"band {low:g}-{high:g} Hz has no frequency bins")
-        power = 10.0 ** (magnitude[mask] / 10.0)
-        levels.append(10.0 * np.log10(max(float(np.mean(power)), 1e-12)))
+        levels.append(power_mean_db(magnitude[mask], SILENT_BAND_DB))
     return tuple(levels)
 
 
@@ -244,8 +244,6 @@ def thd_curve(
     fund_db,
     harmonics: Mapping[int, tuple[np.ndarray, np.ndarray]],
     band=(20.0, 200.0),
-    noise_floor: tuple[np.ndarray, np.ndarray] | None = None,
-    min_fund_snr_db: float = 10.0,
 ) -> tuple[np.ndarray, np.ndarray]:
     frequencies = np.asarray(fund_freqs, dtype=np.float64)
     fundamental_db = np.asarray(fund_db, dtype=np.float64)
@@ -271,114 +269,4 @@ def thd_curve(
         )
         harmonic_power += 10.0 ** (interpolated / 10.0)
     ratio = np.sqrt(harmonic_power) / np.maximum(fundamental, 1e-300)
-    if noise_floor is not None:
-        noise_freqs = np.asarray(noise_floor[0], dtype=np.float64)
-        noise_db = np.asarray(noise_floor[1], dtype=np.float64)
-        if noise_freqs.ndim != 1 or len(noise_freqs) != len(noise_db):
-            raise ValueError("noise-floor frequency and magnitude arrays must match")
-        interpolated_noise = np.interp(output_freqs, noise_freqs, noise_db)
-        ratio[fundamental_db[mask] - interpolated_noise <= min_fund_snr_db] = np.nan
     return output_freqs, ratio
-
-
-def _offset_invariant_rms_and_max(
-    measured: np.ndarray, predicted: np.ndarray
-) -> tuple[float, float]:
-    """RMS and max-absolute of ``measured - predicted``, mean-centered so a uniform gain
-    difference (mic sensitivity, session volume) does not by itself read as a tracking error.
-
-    **Pass a REAL prediction.** A CONSTANT ``predicted`` array collapses this into plain
-    flatness-vs-band-mean on ``measured`` alone, which is NOT the speaker's flatness.
-    """
-    error = measured - predicted
-    error -= float(np.mean(error))
-    return float(np.sqrt(np.mean(error ** 2))), float(np.max(np.abs(error)))
-
-
-def _band_mask(frequencies: np.ndarray, band: tuple[float, float]) -> np.ndarray:
-    mask = (frequencies >= band[0]) & (frequencies <= band[1])
-    if not np.any(mask):
-        raise ValueError("tracking band has no frequency bins")
-    return mask
-
-
-def tracking_error_db(
-    freqs,
-    measured_db,
-    predicted_db,
-    band,
-) -> tuple[float, float]:
-    frequencies = np.asarray(freqs, dtype=np.float64)
-    measured = np.asarray(measured_db, dtype=np.float64)
-    predicted = np.asarray(predicted_db, dtype=np.float64)
-    if not (frequencies.ndim == measured.ndim == predicted.ndim == 1):
-        raise ValueError("tracking arrays must be 1-D")
-    if not (len(frequencies) == len(measured) == len(predicted)):
-        raise ValueError("tracking arrays must have matching lengths")
-    mask = _band_mask(frequencies, band)
-    return _offset_invariant_rms_and_max(measured[mask], predicted[mask])
-
-
-def notch_excluded_tracking_error_db(
-    freqs,
-    measured_db,
-    predicted_db,
-    band,
-    *,
-    notch_exclusion_db: float,
-    notch_reference_db=None,
-) -> tuple[float, float]:
-    """Same as :func:`tracking_error_db`, but first drops any bin whose PREDICTED level sits
-    more than ``notch_exclusion_db`` below the band's own predicted median: inside a deep
-    predicted notch, depth is hypersensitive to sub-dB branch differences and is not a
-    meaningful tracking signal (a 27.8 dB "max" tracking error was entirely a shifted
-    predicted notch).
-
-    Deliberately asymmetric: keys on the PREDICTED level only, never measured. A deep MEASURED
-    notch where the prediction is flat is the wrong-polarity/wrong-alignment discriminant and
-    must count in full. ``notch_reference_db`` supplies the unsmoothed predicted curve when
-    ``predicted_db`` has been smoothed.
-    """
-    frequencies = np.asarray(freqs, dtype=np.float64)
-    measured = np.asarray(measured_db, dtype=np.float64)
-    predicted = np.asarray(predicted_db, dtype=np.float64)
-    if not (frequencies.ndim == measured.ndim == predicted.ndim == 1):
-        raise ValueError("tracking arrays must be 1-D")
-    if not (len(frequencies) == len(measured) == len(predicted)):
-        raise ValueError("tracking arrays must have matching lengths")
-    keep = notch_excluded_band_mask(
-        frequencies, predicted, band,
-        notch_exclusion_db=notch_exclusion_db,
-        notch_reference_db=notch_reference_db,
-    )
-    return _offset_invariant_rms_and_max(measured[keep], predicted[keep])
-
-
-def notch_excluded_band_mask(
-    freqs,
-    predicted_db,
-    band,
-    *,
-    notch_exclusion_db: float,
-    notch_reference_db=None,
-) -> np.ndarray:
-    """A **full-grid** boolean mask of the bins :func:`notch_excluded_tracking_error_db` keeps,
-    or the whole band when every bin would be excluded.
-
-    :func:`jasper.audio_measurement.frame_fit.fit_frame` must be given the same bins.
-    """
-    frequencies = np.asarray(freqs, dtype=np.float64)
-    predicted = np.asarray(predicted_db, dtype=np.float64)
-    notch_reference = (
-        predicted
-        if notch_reference_db is None
-        else np.asarray(notch_reference_db, dtype=np.float64)
-    )
-    if not (frequencies.ndim == predicted.ndim == notch_reference.ndim == 1):
-        raise ValueError("tracking arrays must be 1-D")
-    if not (len(frequencies) == len(predicted) == len(notch_reference)):
-        raise ValueError("tracking arrays must have matching lengths")
-    in_band = _band_mask(frequencies, band)
-    median_predicted = float(np.median(notch_reference[in_band]))
-    keep = in_band & (notch_reference >= (median_predicted - notch_exclusion_db))
-    return keep if bool(np.any(keep)) else in_band

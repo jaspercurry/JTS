@@ -114,11 +114,17 @@
   display: flex;
   align-items: center;
   gap: 16px;
+  width: 100%;
+  padding: 0;
+  text-align: left;
   cursor: pointer;
   user-select: none;
   -webkit-user-select: none;
 }
 .net-row .info { flex: 1; min-width: 0; }
+/* The available-network head is a button, so its lines are spans. */
+.net-row .ssid,
+.net-row .meta { display: block; }
 .net-row .ssid { font-weight: 600; word-break: break-word; }
 .net-row .meta { color: var(--muted); font-size: 13px; margin-top: 2px; }
 .net-row .signal {
@@ -161,6 +167,7 @@
   box-sizing: border-box;
 }
 .panel input:focus { outline: none; border-color: var(--primary); }
+.show-pw { align-self: flex-start; padding: 0; }
 .panel .show-pw {
   display: inline-block;
   margin-top: 6px;

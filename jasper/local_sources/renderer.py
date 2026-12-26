@@ -4,21 +4,14 @@
 
 """Renderer state poller.
 
-Consults each renderer daemon directly for its playback state:
+Consults each renderer directly for its playback state:
 
-  librespot     → /run/librespot/state.env (--onevent hook)
-  shairport-sync → org.mpris.MediaPlayer2.ShairportSync DBus
-  bluez         → org.bluez.MediaTransport1 presence (system bus)
+  librespot       → /run/librespot/state.env (--onevent hook)
+  shairport-sync  → org.mpris.MediaPlayer2.ShairportSync DBus
+  bluez           → org.bluez.MediaTransport1 presence (system bus)
   USB input       → jasper-fanin DIRECT lane STATUS
 
-`RendererClient.active_renderers()` returns a dict with one boolean
-per renderer (`spotactive`, `aplactive`, `btactive`,
-`usbsinkactive`).
-
-For source-aware AirPlay/Spotify/Bluetooth transport, callers should use
-`jasper.tools.transport.make_transport_dispatcher`, which asks mux for
-the effective audible source, then delegates to MPRIS / Spotify Web API
-/ Bluetooth AVRCP as appropriate.
+For source-aware transport use `jasper.tools.transport.make_transport_dispatcher`.
 """
 from __future__ import annotations
 
@@ -60,10 +53,9 @@ async def airplay_now_playing() -> dict[str, str]:
 
 
 class RendererClient:
-    """Renderer state. Every query is read-only and fail-soft (log +
-    return a safe default on transport errors). Source-aware routing across
-    AirPlay/Spotify lives in `jasper.tools.transport`; stopping a source is
-    mux's, over its control socket."""
+    """Renderer state. Every query is read-only and fail-soft: a transport error is
+    logged and returns a safe default. Stopping a source is mux's, over its control
+    socket."""
 
     def __init__(
         self,
@@ -75,17 +67,12 @@ class RendererClient:
         # Mux passes its own answer: it is the process that decides it.
         self._selected_in_process = selected_source
 
-    # ------------------------------------------------------------------
-    # State queries — read-only, fail-soft. None of these methods raise
-    # on transport errors; they log and return a safe default.
-    # ------------------------------------------------------------------
 
     async def active_renderers(self) -> dict[str, bool]:
-        """Return raw renderer activity keyed by the stable public names.
+        """Return raw renderer activity by its public key.
 
-        ``usbsinkactive`` is fan-in's DIRECT-lane *streaming* edge, the same
-        arbitration predicate mux uses, so a caller falling back to these
-        probes cannot pick a different winner than mux did.
+        ``usbsinkactive`` is the arbitration predicate mux uses, so a caller
+        falling back to these probes cannot pick a different winner than mux did.
         """
         spot, ap, bt, usb = await asyncio.gather(
             spotify_playing(self._librespot_state_path),
@@ -112,12 +99,9 @@ class RendererClient:
     async def selected_source(self) -> str | None:
         """Return mux's effective audible source, or None if unknown.
 
-        The answer is mux's own ``active_source`` — the single field that
-        already folds the test lease, the manual pin, and a winner that is
-        still playing into one name. This is intentionally separate from
-        `active_renderers()`, which reports raw renderer activity.
-
-        Fail-soft: an unreachable mux, an unparseable reply, or a STATUS
+        mux's ``active_source`` already folds the test lease, the manual pin and a
+        winner that is still playing into one name; `active_renderers()` is raw
+        renderer activity. An unreachable mux, an unparseable reply or a STATUS
         without the field all return ``None``.
         """
         if self._selected_in_process is not None:
@@ -134,15 +118,13 @@ class RendererClient:
             return await self._spot_currentsong()
         if source is Source.AIRPLAY:
             return await self._ap_currentsong()
-        # Bluetooth A2DP doesn't expose reliable AVRCP metadata via
-        # bluez-alsa, and there's no other source we can introspect.
+        # Bluetooth A2DP doesn't expose reliable AVRCP metadata via bluez-alsa.
         return {}
 
     async def _spot_currentsong(self) -> dict[str, Any]:
-        # librespot's --onevent hook only gives us TRACK_ID / URI;
-        # title/artist/album require a Spotify Web API lookup.
-        # Voice tools that need rich metadata go through
-        # jasper.local_sources.spotify_router (which already does Web API).
+        # librespot's --onevent hook gives only TRACK_ID / URI; title, artist and
+        # album need a Spotify Web API lookup, which voice tools do through
+        # jasper.local_sources.spotify_router.
         uri = librespot_state.track_uri(self._librespot_state_path)
         if not uri:
             return {}
@@ -161,14 +143,13 @@ PROBE_ORDER = (Source.AIRPLAY, Source.SPOTIFY, Source.BLUETOOTH, Source.USBSINK)
 
 
 async def audible_source(renderer: RendererClient) -> Source:
-    """The source the speaker plays: mux's committed answer, else the first
-    raw probe playing in :data:`PROBE_ORDER`.
+    """The source the speaker plays: mux's committed answer, else the first raw
+    probe playing in :data:`PROBE_ORDER`.
 
-    Mux decides the winner (ADR-0150), so its answer stands even when the
-    probes disagree. The probes answer only when mux cannot: it is
-    unreachable, or a measurement lease reports a fan-in lane label, which
-    is not a source. During a handoff mux keeps its last committed source,
-    so its "idle" is true idle.
+    Mux decides the winner (ADR-0150), so its answer stands even when the probes
+    disagree. They answer only when mux is unreachable, or when a measurement lease
+    reports a fan-in lane label, which is not a source. During a handoff mux keeps
+    its last committed source, so its "idle" is true idle.
     """
     try:
         selected = await renderer.selected_source()
@@ -189,11 +170,6 @@ async def audible_source(renderer: RendererClient) -> Source:
     return Source.IDLE
 
 
-# ----------------------------------------------------------------------
-# DBus helpers — busctl is in systemd, no extra dep. Subprocess output
-# parsing is brittle but localized here; callers get clean Python types.
-# ----------------------------------------------------------------------
-
 async def _busctl_get_property(
     bus_name: str, object_path: str, interface: str, prop: str,
 ) -> str | None:
@@ -206,7 +182,6 @@ async def _busctl_get_property(
         logger.debug("busctl Get %s.%s failed", interface, prop)
         return None
     # busctl returns a single line like:  v s "Playing"
-    # (variant of-string of-value). Strip the variant prefix.
     line = stdout.decode("utf-8", "replace").strip()
     m = re.match(r'^v\s+s\s+"(.*)"$', line)
     if m:
@@ -223,20 +198,14 @@ def _parse_mpris_metadata(busctl_out: str) -> dict[str, Any]:
             "xesam:album" s "PROSTITUTE" \
             "xesam:artist" as 1 "Labrinth" \
             "mpris:length" x 164610000
-
-    We pick out the keys we care about (xesam:title, xesam:album,
-    xesam:artist) and ignore the rest.
     """
     result: dict[str, Any] = {}
-    # xesam:title  s "..."
     for key in ("xesam:title", "xesam:album"):
         m = re.search(rf'"{re.escape(key)}"\s+s\s+"([^"]*)"', busctl_out)
         if m:
             result[key] = m.group(1)
-    # xesam:artist  as N "v1" "v2" ... — N is exact count; can't use
-    # a greedy quoted-string match because the next key (e.g.
-    # "mpris:length") also looks like a quoted string and would get
-    # swept in.
+    # xesam:artist  as N "v1" "v2" ... — N is an exact count; a greedy quoted-string
+    # match would sweep in the next key, which is also a quoted string.
     m = re.search(r'"xesam:artist"\s+as\s+(\d+)\s+', busctl_out)
     if m:
         count = int(m.group(1))

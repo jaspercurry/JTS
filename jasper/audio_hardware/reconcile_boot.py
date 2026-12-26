@@ -3,10 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The reconcile pass's boot-config step: the USB data role and the I2S HAT
-block in the boot config, and the marker that says a reboot is still owed.
-
-Each step takes the pass; ``Pass.execute`` decides the order.
-"""
+block in the boot config, and the marker that says a reboot is still owed."""
 
 from __future__ import annotations
 
@@ -87,11 +84,10 @@ def reconcile_i2s_hat_boot(run: Pass, logger: logging.Logger) -> None:
 
 
 def sync_i2s_hat_reboot_marker(run: Pass) -> None:
-    """State, not edge: an install-time pass can write the detected HAT's
-    boot line before this service ever runs, so "changed this pass" is
-    false while the kernel still runs the old overlay. Any registered I2S
-    profile, not just InnoMaker: a HAT can be a child device of a
-    several-DAC record rather than the top-level profile_id."""
+    """State, not edge: an install-time pass can write the detected HAT's boot
+    line before this service ever runs, so "changed this pass" is false while
+    the kernel still runs the old overlay. ``child_device_ids`` counts too: a
+    HAT can be one child of a several-DAC record."""
     desired = run.i2s_hat_desired_profile
     if run.i2s_hat_boot_changed is None or not run.observed.valid:
         return
@@ -100,9 +96,8 @@ def sync_i2s_hat_reboot_marker(run: Pass) -> None:
     if desired and desired in children:
         observed = desired
     marker = Path(run.i2s_hat_reboot_required_path)
-    # A hand-written line naming another overlay kept the managed line out of
-    # the boot config, so a reboot boots that overlay again: the conflict
-    # event names the next step, not a restart.
+    # A hand-written line that names another overlay blocked the managed line,
+    # so a reboot would boot that overlay again: no restart is owed.
     if observed == desired or run.i2s_hat_blocked_by_collision:
         marker.unlink(missing_ok=True)
         return

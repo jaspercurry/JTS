@@ -152,7 +152,6 @@ JASPER_UNIT_FILE_ROWS=(
     "both 0644 deploy/systemd/jasper-usbgadget.service ${SYSTEMD_DIR}/jasper-usbgadget.service"
     "both 0644 deploy/systemd/jasper-usbsink-name-index.service ${SYSTEMD_DIR}/jasper-usbsink-name-index.service"
     "both 0644 deploy/systemd/jasper-usbsink.service ${SYSTEMD_DIR}/jasper-usbsink.service"
-    "both 0644 deploy/systemd/jasper-usbsink-volume.service ${SYSTEMD_DIR}/jasper-usbsink-volume.service"
     "both 0644 deploy/systemd/jasper-usbmic.service ${SYSTEMD_DIR}/jasper-usbmic.service"
     "both 0644 deploy/systemd/jasper-usbmic-apply.service ${SYSTEMD_DIR}/jasper-usbmic-apply.service"
     "both 0644 deploy/systemd/jasper-usbnet-dhcp.service ${SYSTEMD_DIR}/jasper-usbnet-dhcp.service"
@@ -389,8 +388,8 @@ enable_usbgadget() {
     systemctl enable jasper-usbnet-dhcp.service >/dev/null 2>&1 || true
 
     # Writes nothing when the live gadget already has the wanted functions, so a
-    # deploy over USB keeps its link. A failed converge can leave UAC2
-    # advertised with no consumer, so it stops the install.
+    # deploy over USB keeps its link. A failed converge can leave a stale
+    # descriptor advertised, so it stops the install.
     "${JASPER_USBGADGET_CONVERGE:-/usr/local/sbin/jasper-usbgadget-converge}" install || {
         echo "  ERROR: jasper-usbgadget did not converge to the desired composition; refusing to continue with possibly stale UAC2 advertised. Check 'journalctl -u jasper-usbgadget'" >&2
         return 1
@@ -496,14 +495,11 @@ fence_fanin_coupling() {
         }
     fi
     _FANIN_COUPLING_LOCKED=1
-    # The pass's own contention report names the holder from this stamp.
-    printf '%s\n' "$$" >"${FANIN_COUPLING_ENTRY_LOCK}"
 }
 
 # The explicit unlock matters: install children inherit descriptor 8.
 release_fanin_coupling_fence() {
     if [[ "${_FANIN_COUPLING_LOCKED}" == 1 ]]; then
-        : >"${FANIN_COUPLING_ENTRY_LOCK}"
         flock -u 8
         exec 8>&-
         _FANIN_COUPLING_LOCKED=0
@@ -570,7 +566,6 @@ JASPER_LOCAL_SOURCE_REFRESH_UNITS=(
     librespot.service
     bt-agent.service
     jasper-usbsink.service
-    jasper-usbsink-volume.service
 )
 
 # What the build park stops together with JASPER_CORE_GRAPH_PARK_UNITS.
@@ -818,8 +813,8 @@ _start_core_graph_units() {
         JASPER_CORE_GRAPH_TAIL_DEGRADED=1
     }
     systemctl restart jasper-fanin.service 2>/dev/null || true
-    # Loud but not fatal: the web page, the certificates and the doctor are how a
-    # person recovers, and a loaded 1 GB Pi can miss the 3 s STATUS probe.
+    # Loud but not fatal: the web page and the doctor are how a person recovers,
+    # and a loaded 1 GB Pi can miss the 3 s STATUS probe.
     require_outputd_ready || {
         echo "  WARN: jasper-outputd is not ready (see the STATUS-probe error above). Voice TTS may be silent until outputd recovers; check http://${JASPER_HOSTNAME:-jts.local}/system/ and 'journalctl -u jasper-outputd'. Continuing install so the web UI and doctor remain available."
         JASPER_CORE_GRAPH_TAIL_DEGRADED=1
@@ -832,8 +827,8 @@ _start_core_graph_units() {
 
 reconcile_aec_state() {
     ensure_state_dir
-    # Off until the household chooses on /wake: USB Audio Input alone must not
-    # export room audio.
+    # Off until the household chooses on /assistant/wake/: USB Audio Input alone
+    # must not export room audio.
     jasper_env_file_seed_absent "${STATE_DIR}/usb_mic.env" 0644 0770 \
         JASPER_USB_MIC=disabled JASPER_USB_MIC_LEG=primary
     local aec_bridge_marker="/run/jasper-aec-reconcile/aec-bridge-ready"

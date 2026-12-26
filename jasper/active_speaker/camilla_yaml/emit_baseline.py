@@ -7,40 +7,28 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Collection, Mapping, Sequence
 
-import yaml as yaml_lib
-
 from jasper.camilla.config_contract import (
     DEFAULT_CAPTURE_DEVICE,
     DEFAULT_CAPTURE_FORMAT,
     DEFAULT_SAMPLE_RATE,
-    resolve_enable_rate_adjust,
 )
 from jasper.platform.biquad import SHELF_Q, SHELF_Q_EMIT_DECIMALS, FilterSpec, PeqFilter
-from jasper.camilla.emit import emit_devices_block
 from jasper.fanin.coupling import DEFAULT_PLAYBACK_FORMAT
 
 from ..camilla_names import blend_correction_name, room_peq_name
-from ..graph_safety import view_from_yaml_dict
-from ..profile import ActiveSpeakerConfigError, ActiveSpeakerPreset
+from ..profile import ActiveSpeakerPreset
 from ..program_headroom import charge_db
 
 from ..crossover_section import CrossoverSection
-from .decorate_dynamic_bass import _dynamic_bass_graph, _with_dynamic_bass
+from .decorate_dynamic_bass import _dynamic_bass_graph
 from .decorate_protection import _add_baseline_protection
 from .decorate_rear import (
     _mute_unfitted_rear_outputs,
     _rear_calibration_graph,
     _validated_rear_calibration,
 )
-from .devices import (
-    _assert_ring_playback_width,
-    _camilla_latency,
-    _finite_float,
-    _positive_int,
-    _yaml_string,
-    forbidden_playback_token,
-)
-from .document import _atomic_write_text, _reserialize_keeping_header, logger
+from .devices import _finite_float, _playing_devices_block
+from .document import _graph_document, _read_graph, _reserialize_keeping_header, _write_graph, logger
 from .filters import (
     ProgramHeadroomExhausted,
     _emit_baseline_filter_definitions,
@@ -50,11 +38,9 @@ from .filters import (
     _validated_linearization,
 )
 from .gates import (
-    _assert_graph_references_closed,
     _assert_pipeline_references_closed,
     _assert_tweeter_crossover_honours_declared_floor,
     _assert_tweeter_outputs_protected,
-    _assert_view_tweeters_protected,
 )
 from .ledger import MAX_PROGRAM_HEADROOM_DB
 from .pipeline import _emit_baseline_pipeline, _emit_split_mixer
@@ -85,66 +71,34 @@ def emit_active_speaker_baseline_config(
     rear_calibration: Mapping[str, Any] | None = None,
     excited_target_ids: Collection[str] = (),
 ) -> str:
-    """Build an accepted active-speaker baseline candidate.
+    """Build the active-speaker baseline graph. It plays: only an unfitted rear output is muted (ADR-0316). Callers
+    own the acceptance evidence and the CamillaDSP apply.
 
-    This YAML plays: only an unfitted rear output is muted (ADR-0316). It keeps
-    the JTS 0 dB volume ceiling and the per-driver limiters, and refuses positive
-    per-driver correction gain; callers own the acceptance evidence and the
-    explicit CamillaDSP apply step.
+    Every program-domain layer is emitted on channels [0, 1] strictly BEFORE the split mixer, upstream of every
+    crossover, limiter and tweeter high-pass:
 
-    Every program-domain layer is emitted on channels [0, 1] strictly BEFORE the
-    split mixer, upstream of every crossover, limiter and tweeter high-pass:
+    * ``room_peqs`` (Layer B): charged with every other stage (``program_headroom.charge_db``).
+    * ``preference_filters`` (Layer C): emitted VERBATIM, because the live editing draft needs its idle slots.
+      Preference boosts ride at unity.
+    * ``output_trim_db``: the household's manual headroom + loudness-match attenuation, added to the same headroom
+      gain and never netted.
+    * ``blend_correction``: flat rather than per-role, because it describes the SUM.
 
-    * ``room_peqs`` (Layer B) — the preserved room-correction PEQ set, charged
-      with every other stage (``program_headroom.charge_db``).
-    * ``preference_filters`` (Layer C) — the same ``FilterSpec`` objects the
-      stereo emitter takes, emitted VERBATIM (dropping neutral bands is the
-      caller's job, because the live editing draft needs its idle slots).
-      Preference boosts ride at unity, matching ``emit_sound_config``.
-    * ``output_trim_db`` — the household's manual headroom + loudness-match
-      attenuation, added to the same headroom gain and never netted.
-    * ``blend_correction`` — the crossover blend region's summed-response-owned
-      shape correction, flat rather than per-role because it describes the SUM;
-      see ``_emit_baseline_pipeline`` for what that placement buys.
-
-    ``rear_calibration`` is the speaker's one rear document; it drives every
-    side's cabinet (ADR-0481). Present, it compiles to the cardioid stage spliced
-    straight after the split mixer, upstream of every role chain, and the rear
-    outputs play; absent, they stay terminally muted.
-
-    ``linearization`` (Layer 1a) is the per-driver stage the fit engine designs,
-    in the REDUCED shape ``{role: [{biquad_type, freq, q, gain}, ...]}``. Each
-    role's filters are emitted immediately after that driver's crossover HP/LP
-    and before bass-extension.
-
-    ``linearization`` and ``blend_correction`` are both independently
-    re-validated here (``_validated_linearization`` /
-    ``_validated_blend_correction``) rather than trusted from the caller — the
-    per-filter boost cap and shelf-placement structure for one, Peaking-only and
-    NON-POSITIVE gain for the other. Every empty default keeps an existing
-    caller byte-identical.
+    ``rear_calibration`` is the speaker's one rear document; it drives every side's cabinet (ADR-0481). Present, it
+    compiles to the cardioid stage right after the split mixer, upstream of every role chain, and the rear outputs
+    play; absent, they stay terminally muted. ``linearization`` is the per-driver stage in the REDUCED shape ``{role:
+    [{biquad_type, freq, q, gain}, ...]}``.
     """
 
     preset.validate()
-    # L0 emit gate (fail-closed), BEFORE any YAML is built: this is the graph
-    # the routine apply transaction ships to a household, so a crossover below
-    # the tweeter's declared protection floor is refused here, before any
-    # YAML exists.
     _assert_tweeter_crossover_honours_declared_floor(preset)
     linearization = linearization or {}
-    playback_device = _yaml_string(playback_device, "playback_device")
-    forbidden_token = forbidden_playback_token(playback_device)
-    if forbidden_token:
-        raise ActiveSpeakerConfigError(
-            "active-speaker baselines require an explicit active playback "
-            f"device, not the existing {forbidden_token} lane"
-        )
-    capture_device = _yaml_string(capture_device, "capture_device")
-    capture_format = _yaml_string(capture_format, "capture_format")
-    playback_format = _yaml_string(playback_format, "playback_format")
-    sample_rate = _positive_int(sample_rate, "sample_rate")
-    chunksize, target_level, queuelimit = _camilla_latency(
-        capture_device, playback_device, chunksize, target_level, queuelimit
+    output_count = _output_count(preset)
+    devices_yaml = _playing_devices_block(
+        playback_device=playback_device, output_count=output_count,
+        capture_device=capture_device, capture_format=capture_format, playback_format=playback_format,
+        sample_rate=sample_rate, chunksize=chunksize, target_level=target_level, queuelimit=queuelimit,
+        enable_rate_adjust=enable_rate_adjust,
     )
     output_trim_db = _finite_float(output_trim_db, "output_trim_db")
 
@@ -156,15 +110,7 @@ def emit_active_speaker_baseline_config(
     emitted_preference_filters = tuple(preference_filters)
     room_peqs = tuple(room_peqs)
 
-    output_count = _output_count(preset)
-    if enable_rate_adjust is None:
-        enable_rate_adjust = resolve_enable_rate_adjust(playback_device)
-    # The ring's width is one of its declaring ends — refuse a shear here
-    # rather than let the ioplug attach crash on it (see
-    # _assert_ring_playback_width).
-    _assert_ring_playback_width(playback_device, output_count)
-
-    def _emit(headroom_db: float) -> str:
+    def _emit(headroom_db: float) -> tuple[str, Any]:
         filter_yaml = _emit_baseline_filter_definitions(
             preset,
             headroom_db=headroom_db,
@@ -174,7 +120,6 @@ def emit_active_speaker_baseline_config(
             linearization=safe_linearization,
             blend_correction=safe_blend_correction,
         )
-        mixer_yaml = _emit_split_mixer(preset)
         pipeline_yaml = _emit_baseline_pipeline(
             preset,
             room_peq_names=[room_peq_name(i) for i in range(1, len(room_peqs) + 1)],
@@ -188,84 +133,45 @@ def emit_active_speaker_baseline_config(
         filter_yaml, pipeline_yaml = _add_baseline_protection(
             preset, filter_yaml, pipeline_yaml, protection_sections_by_role,
         )
-        metadata_comments = [f"# preset_id={preset.preset_id}"]
-        metadata_yaml = "\n".join(metadata_comments)
-
-        devices_yaml = emit_devices_block(
-            samplerate=sample_rate, chunksize=chunksize, queuelimit=queuelimit,
-            target_level=target_level, enable_rate_adjust=enable_rate_adjust,
-            capture_channels=2, capture_device=capture_device, capture_format=capture_format,
-            playback_channels=output_count, playback_target=playback_device,
-            playback_format=playback_format,
-        )
-        yaml = f"""---
-# Auto-generated active-speaker baseline config.
+        yaml = _graph_document(
+            f"""# Auto-generated active-speaker baseline config.
 # Source: jasper.active_speaker.camilla_yaml.emit_active_speaker_baseline_config
-{metadata_yaml}
+# preset_id={preset.preset_id}
 # This is a candidate speaker baseline: crossover filters are active, outputs
 # are not startup-muted, per-driver correction gain is non-positive, and the
-# software volume ceiling remains non-positive.
-
-{devices_yaml}
-
-filters:
-{filter_yaml}
-
-mixers:
-{mixer_yaml}
-
-pipeline:
-{pipeline_yaml}
-"""
-
-        # The rear output plays only behind its own fitted stage; without one it stays
-        # terminally muted (ADR-0318, issue #5161) — unless a measurement take names
-        # it as an excited target, which is how the stage's own transfer gets
-        # measured in the first place. Empty for every household graph.
-        #
-        # L0 emit gates (fail-closed) run on the FINAL graph so every decoration is
-        # inside them: the durable (unmuted) baseline is what a household plays
-        # through, so re-prove every tweeter output carries its crossover /
-        # protective high-pass, and that the pipeline the baseline assembled from
-        # independent helper calls references nothing undefined.
-        if safe_rear_calibration:
-            # Read ONCE, decorated in place, dumped once below.
-            graph = yaml_lib.safe_load(yaml)
+# software volume ceiling remains non-positive.""",
+            devices=devices_yaml, filters=filter_yaml, mixers=_emit_split_mixer(preset), pipeline=pipeline_yaml,
+        )
+        if bass_extension or safe_rear_calibration:
+            graph = _read_graph(yaml)
             if bass_extension:
                 graph = _dynamic_bass_graph(graph, preset, bass_extension)
-            graph = _rear_calibration_graph(graph, preset, safe_rear_calibration)
-            _assert_view_tweeters_protected(view_from_yaml_dict(graph), preset)
-            _assert_graph_references_closed(graph, preset)
+            if safe_rear_calibration:
+                graph = _rear_calibration_graph(graph, preset, safe_rear_calibration)
             yaml = _reserialize_keeping_header(yaml, graph)
-        else:
-            yaml = _mute_unfitted_rear_outputs(
-                _with_dynamic_bass(yaml, preset, bass_extension), preset,
-                excited_target_ids=excited_target_ids,
-            )
-            _assert_tweeter_outputs_protected(yaml, preset, decorated=bool(bass_extension))
-            _assert_pipeline_references_closed(yaml, preset)
-        return yaml
+        # The rear output plays only behind its own fitted stage (ADR-0318, issue #5161), or when a measurement take
+        # names it as an excited target, which is how the stage's own transfer gets measured.
+        if not safe_rear_calibration:
+            yaml = _mute_unfitted_rear_outputs(yaml, preset, excited_target_ids=excited_target_ids)
+        # On the FINAL graph, so every decoration is inside the gates.
+        graph = _read_graph(yaml)
+        _assert_tweeter_outputs_protected(graph, preset)
+        _assert_pipeline_references_closed(graph, preset)
+        return yaml, graph
 
     # The charge is measured on the graph this call emits, its headroom gain held
     # at 0 dB; only that gain's value differs between the two emits (ADR-0385).
-    yaml = _emit(0.0)
-    charge = charge_db(yaml_lib.safe_load(yaml), output_trim_db=output_trim_db)
+    yaml, graph = _emit(0.0)
+    charge = charge_db(graph, output_trim_db=output_trim_db)
     if charge > MAX_PROGRAM_HEADROOM_DB:
         raise ProgramHeadroomExhausted(charge)
     if charge:
-        yaml = _emit(charge)
+        yaml, _ = _emit(charge)
 
     if out_path is not None:
-        out_path = Path(out_path)
-        if not out_path.parent.exists():
-            raise FileNotFoundError(
-                f"parent directory does not exist: {out_path.parent}"
-            )
-        _atomic_write_text(out_path, yaml)
-        # linearization_shelves / shelf_q date, per speaker, the write after
-        # which a persisted Layer-1a design realizes the Butterworth shelf Q the
-        # fit designed it at rather than CamillaDSP's gain-dependent
-        # ``slope: 6`` Q (0.476 at -11 dB) — an audible treble change.
+        _write_graph(out_path, yaml)
+        # linearization_shelves / shelf_q tell which writes realize the Butterworth shelf Q the fit designed at,
+        # rather than CamillaDSP's gain-dependent ``slope: 6`` Q (0.476 at -11 dB), an audible treble change.
         shelf_count = sum(
             1
             for filters in safe_linearization.values()

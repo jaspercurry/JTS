@@ -463,12 +463,10 @@ _POST_ROUTES = {
     # remote tier or from the person holding the tape on a hand-walked wired
     # round (#2879).
     "/crossover/v2/position-ready": _dispatch_crossover,
-    # The WIRED session's all-spots-measured confirmation (#2662) — the
-    # local stand-in for the phone's authenticated completion event.
+    # The person's confirmation that every spot is measured (#2662).
     "/crossover/v2/complete": _dispatch_crossover,
-    # The WIRED session's per-take retake — the local stand-in for the phone's
-    # ``begin_capture {retake: true}``, re-opening the slot that just
-    # completed while the walk is still waiting on a person.
+    # Re-opens the slot that just completed while the walk still waits on a
+    # person.
     "/crossover/v2/retake": _dispatch_crossover,
 }
 

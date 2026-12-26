@@ -2,14 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""What KIND of feature is that, read from a banked verdict — nothing else.
-The verdict FORMAT, not the pipeline: :mod:`.feature_classifier` computes the
-number (``docs/active-speaker-tuning-layers-design.md`` stage P3 rule 1).
-Verdict strings must match banked records byte for byte — re-spelling would
-stop matching records on disk. ``defect-*`` is necessary,
-NOT sufficient (run-log §9.2): the two bars remove features sign-of-filter is
-the wrong instrument for; they do not recommend. An untypeable row is
-dropped, never turned into ``ambiguous``.
+"""What KIND of feature is that: the verdict FORMAT and its typed reader.
+:mod:`.feature_classifier` computes the verdicts.
+
+Verdict strings must match banked records byte for byte. ``defect-*`` is
+necessary, NOT sufficient: it says EQ is not barred, never that EQ will help.
 """
 
 from __future__ import annotations
@@ -48,8 +45,8 @@ __all__ = [
 #: is a large fraction of the matched non-minimum-phase scale is a
 #: cancellation, and a filter aimed at one lowers the direct sound and the
 #: delayed copy together. A row carries both ``egd_verdict`` (what the
-#: instrument ASSERTS) and ``egd_verdict_raw`` (the numbers before the
-#: known-answer controls gate it).
+#: instrument ASSERTS) and ``egd_verdict_raw`` (before the known-answer
+#: controls gate it).
 EGD_MIN_PHASE = "MIN-PHASE"
 EGD_NON_MIN_PHASE = "NON-MIN-PHASE"
 EGD_AMBIGUOUS = "ambiguous"
@@ -57,14 +54,11 @@ EGD_AMBIGUOUS = "ambiguous"
 #: The gate-invariance test's answer, against a matched-Q minimum-phase null
 #: model so ordinary gate-driven shrinkage is subtracted rather than misread.
 #: ``MOVED`` means the feature is a property of the window. A row whose
-#: ladder did not run reports :data:`UNRESOLVED` instead: ``STABLE`` is a
-#: finding, and reading an unrun test as one would vouch for a filter with
-#: no window evidence at all.
+#: ladder did not run reports :data:`UNRESOLVED`: ``STABLE`` is a finding.
 GATE_STABLE = "STABLE"
 GATE_MOVED = "MOVED"
 
-#: The composed verdict. Exactly five values, and the precedence between them
-#: is the lab report's: a NON-MIN-PHASE reading bars the feature whatever the
+#: The composed verdict. A NON-MIN-PHASE reading bars the feature whatever the
 #: gate said, and a MOVED gate makes it the room's whatever the phase said.
 INTERFERENCE_BARRED = "interference-barred"
 ROOM = "room"
@@ -72,8 +66,6 @@ DEFECT_CUTTABLE = "defect-cuttable (min-phase peak)"
 DEFECT_BOOSTABLE = "defect-boostable (min-phase dip)"
 UNRESOLVED = "ambiguous"
 
-#: The closed set, so a reader can say "this is not a verdict I know" rather
-#: than silently treating an unknown string as a refusal it can explain.
 CLASSIFICATIONS = frozenset({
     INTERFERENCE_BARRED,
     ROOM,
@@ -84,12 +76,8 @@ CLASSIFICATIONS = frozenset({
 
 
 #: Every column a classification row carries, in the order the instrument
-#: writes them. :class:`FeatureVerdict` is the seven-key GATE view of it; the
-#: rest is the working. It is also a READER'S allowlist: the evidence packet
-#: copies a banked row field by field through it and publishes the names of
-#: anything it held back. ``tests/test_crossover_v2_feature_classifier.py``
-#: pins this tuple against a real :func:`~.feature_classifier.classify_round`
-#: run.
+#: writes them. It is also a READER'S allowlist: the evidence packet copies a
+#: banked row through it and publishes the names of anything it held back.
 LAB_ROW_FIELDS: tuple[str, ...] = (
     "hz",
     "classification",
@@ -126,26 +114,19 @@ LAB_ROW_FIELDS: tuple[str, ...] = (
 
 #: The two kinds an uncertainty can be. RANDOM is repeat scatter and averages
 #: down; SYSTEMATIC is a choice or bias the repeats all share, so measuring
-#: again does not move it. Adding one to the other gives a number that is
-#: neither.
+#: again does not move it. The two are never added.
 UNCERTAINTY_RANDOM = "random"
 UNCERTAINTY_SYSTEMATIC = "systematic"
 
-#: The closed set, so a reader can say "that is not a kind I know" rather than
-#: treating an unrecognised label as one of the two.
 UNCERTAINTY_KINDS = frozenset({UNCERTAINTY_RANDOM, UNCERTAINTY_SYSTEMATIC})
 
-#: The label for a spread that is real but is NOT one of the two kinds,
-#: because it contains both and the evidence cannot separate them.
-#: Deliberately not a member of :data:`UNCERTAINTY_KINDS`. A figure carrying it
-#: is published apart from a block's ``fields`` list, under
-#: ``uncertainty.unseparated``.
+#: The label for a spread that contains both kinds and the evidence cannot
+#: separate. Deliberately not a member of :data:`UNCERTAINTY_KINDS`: a figure
+#: carrying it is published under ``uncertainty.unseparated``.
 UNCERTAINTY_UNSEPARATED = "unseparated"
 
 #: Which :data:`LAB_ROW_FIELDS` columns ARE uncertainties, and of what. All
-#: three are microsecond figures qualifying the same row's ``excursion_us``,
-#: and no number here adds one to another. Both random entries are standard
-#: DEVIATIONS, which converge as captures are added rather than falling.
+#: three are microsecond figures qualifying the same row's ``excursion_us``.
 LAB_ROW_UNCERTAINTY: dict[str, dict[str, str]] = {
     "excursion_sd_us": {
         "kind": UNCERTAINTY_RANDOM,
@@ -180,10 +161,8 @@ LAB_ROW_UNCERTAINTY: dict[str, dict[str, str]] = {
     },
 }
 
-#: Columns shaped like an uncertainty that are NOT one, named rather than
-#: left out: ``gate_slack`` is a dB figure beside a dB reading, which
-#: invites being read as that reading's error bar when it is the bar the
-#: reading is TESTED against.
+#: Columns shaped like an uncertainty that are NOT one: ``gate_slack`` is the
+#: dB bar a reading is TESTED against, not that reading's error bar.
 LAB_ROW_NOT_AN_UNCERTAINTY: dict[str, str] = {
     "p2p_us": (
         "peak-to-peak of the excess-group-delay trace across the whole "
@@ -204,42 +183,30 @@ LAB_ROW_NOT_AN_UNCERTAINTY: dict[str, str] = {
 
 @dataclass(frozen=True)
 class FeatureVerdict:
-    """One classified feature, as a gate reads it.
+    """One classified feature: a deliberate SUBSET of the lab row
+    (:data:`LAB_ROW_FIELDS` is all of it)."""
 
-    A deliberate SUBSET of the lab row (:data:`LAB_ROW_FIELDS` is all of it): a
-    gate that read the working would re-derive a decision the classifier
-    already made, without its controls.
-    """
-
-    #: The feature's centre frequency.
     freq_hz: float
-    #: One of :data:`CLASSIFICATIONS`, or any other string the artifact carried.
-    #: An unknown value is kept so a refusal can quote it; it satisfies no bar.
+    #: One of :data:`CLASSIFICATIONS`, or any other string the artifact carried,
+    #: kept so a reader can quote it.
     classification: str
-    #: The two component verdicts, so a refusal can name which test barred the
-    #: feature rather than only that something did.
     egd_verdict: str
     gate_verdict: str
-    #: ``"high"`` / ``"medium"`` / ``"low"`` — the shared
+    #: ``"high"`` / ``"medium"`` / ``"low"``, the shared
     #: :data:`~jasper.audio_measurement.quality_model.TrustLevel` words. Any
-    #: other string is kept verbatim, since an unknown value is evidence
-    #: about the writer.
+    #: other string is kept verbatim.
     confidence: str
-    #: The feature's own measured Q, when the artifact carried one — what a cut's
-    #: width should match. Reported rather than enforced: a filter narrower than
-    #: its target is a different and cheaper mistake than one wider than it.
+    #: The feature's own measured Q, when the artifact carried one: what a cut's
+    #: width should match. A filter narrower than its target is a cheaper
+    #: mistake than one wider than it.
     measured_q: float | None
     #: How far the feature departs from its neighbours, dB, unsigned, when the
-    #: artifact carried one — a DIP's own depth. Optional because no row of a
-    #: reference record carries it, which is why nothing gates on it.
+    #: artifact carried one.
     depth_db: float | None
 
     def to_dict(self) -> dict[str, Any]:
-        """The verdict as a packet block carries it.
-
-        The frequency key is ``hz`` — the banked artifact's own spelling — so this
-        output is itself readable by :func:`read_feature_verdicts`.
-        """
+        """The verdict in the banked row's own keys, so
+        :func:`read_feature_verdicts` reads it back."""
         return {
             "hz": self.freq_hz,
             "classification": self.classification,
@@ -254,11 +221,10 @@ class FeatureVerdict:
 def read_feature_verdicts(raw: Any) -> tuple[FeatureVerdict, ...]:
     """Type a banked classification artifact's rows. Never raises.
 
-    ``raw`` is the artifact's ``rows`` list or the whole artifact mapping: the
-    packet hands one, a durable read-back the other. A row without a readable
-    frequency or classification is DROPPED rather than kept as ``ambiguous`` —
-    an unreadable record and one the classifier genuinely could not resolve
-    are different facts, and only the second is evidence.
+    ``raw`` is the artifact's ``rows`` list or the whole artifact mapping. A row
+    without a readable frequency or classification is DROPPED, never kept as
+    ``ambiguous``: an unreadable record is not a feature the classifier could
+    not resolve.
     """
     rows: Any = raw
     if isinstance(raw, Mapping):

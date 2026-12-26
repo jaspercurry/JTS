@@ -2,10 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Where tuning stands on this speaker, read from its records, and the calls to make next (ADR-0460 §10).
-
-Plain data: it prints nothing and parses nothing. ``jts-tune status`` prints it.
-"""
+"""Where tuning stands on this speaker, read from its records, and the calls to make next (ADR-0460 §10)."""
 from __future__ import annotations
 
 import time
@@ -59,7 +56,6 @@ NOTES_SHOWN, NOTES_SHOWN_DETAIL = 3, 20
 
 
 def _call(*words: str, why: str) -> dict[str, str]:
-    """A ``jts-tune`` call as the speaker runs it, and why to make it."""
     return {"call": tune_call(*words, installed=True), "why": why}
 
 
@@ -78,7 +74,7 @@ def read_round(round_dir: Path) -> tuple[RoundInputs | None, dict[str, Any] | No
 
 
 def _recent(session_dir: Path | None) -> tuple[list[Path], dict[str, Any] | None]:
-    """The recent round bundles beside ``session_dir`` (this box's by default), or why they cannot be read."""
+    """The recent round bundles beside ``session_dir`` (this box's by default)."""
     try:
         return recent_round_sessions(session_dir), None
     except (CrossoverEvidencePacketError, OSError) as exc:
@@ -86,22 +82,22 @@ def _recent(session_dir: Path | None) -> tuple[list[Path], dict[str, Any] | None
 
 
 def _setup(*, detail: bool) -> tuple[dict[str, Any], list[dict[str, str]], list[dict[str, str]]]:
-    """The microphone's calibration and the declared geometry a run needs, read through the owners ``jts-tune
-    setup`` writes through; and the setup calls for a microphone and for a geometry that is missing, each with what
-    the person must give first."""
+    """The microphone's calibration and the declared geometry a run needs, then the setup calls for what is missing,
+    each with what the person must give first. A geometry with no height or no distance bounds no gate, so it is
+    ``none``: the cabinet's sizes alone do not place the microphone.
+    """
     found = resolved_household_mic()
     household = found[0] if found else read_household_mic(path=household_mic_path())
-    # The run's preflight refuses without it (measure_spl_calibration_required): the same owner reads it here.
     sensitivity = found is not None and household_sensitivity() is not None
     missing = (["mic_calibration_unresolvable" if household else "mic_calibration_none_registered"] if not found
                else [] if sensitivity else [REASON_MEASURE_SPL_CALIBRATION_REQUIRED])
     try:
         geometry = load_declared_geometry()
-        declared = "none" if geometry is None else "declared"
+        declared = "none" if geometry is None or geometry.first_bounce_s() is None else "declared"
     except (OSError, ValueError, KeyError, TypeError):
         geometry, declared = None, "unreadable"
-    unplaced = ([] if geometry is not None else
-                [DECLARED_GEOMETRY_UNREADABLE if declared == "unreadable" else "declared_geometry_absent"])
+    unplaced = [code for state, code in (("unreadable", DECLARED_GEOMETRY_UNREADABLE),
+                                         ("none", "declared_geometry_absent")) if state == declared]
     setup: dict[str, Any] = {
         "mic": None if household is None else {"model": household.model_key, "calibrated": found is not None,
                                                "sensitivity": sensitivity},
@@ -119,16 +115,13 @@ def _setup(*, detail: bool) -> tuple[dict[str, Any], list[dict[str, str]], list[
 
 
 def _block(packet: dict[str, Any] | None, name: str) -> dict[str, Any]:
-    """One of the packet's own blocks, or an empty one when there is no packet."""
     block = (packet or {}).get(name)
     return block if isinstance(block, dict) else {}
 
 
 def _gap(block: dict[str, Any], packet_gap: dict[str, Any] | None) -> dict[str, Any]:
-    """Why a section has nothing to report, as the one gap shape (#5928 TB2), from whichever layer knows.
-
-    The packet builder's failure wins when there is one; below that, the block's own ``absence`` code and
-    detail, passed through untranslated. A block that names no code was never supplied.
+    """Why a section has nothing to report, as the one gap shape (#5928 TB2): the packet builder's failure first, else
+    the block's own code and detail.
     """
     if packet_gap:
         return dict(packet_gap)
@@ -137,8 +130,7 @@ def _gap(block: dict[str, Any], packet_gap: dict[str, Any] | None) -> dict[str, 
 
 def _declared_section(passbands: dict[str, tuple[float, float]], packet: dict[str, Any] | None,
                       packet_gap: dict[str, Any] | None) -> dict[str, Any]:
-    """What this speaker says its drivers are, through the per-driver gate's reader (``passbands``), which bounds
-    a per-driver prescription: asking it here asks the question the door will."""
+    """What this speaker says its drivers are, through the per-driver gate's own reader (``passbands``)."""
     roles = sorted(passbands)
     gap = {} if passbands else _gap(_block(packet, "drivers"), packet_gap)
     return {
@@ -149,7 +141,6 @@ def _declared_section(passbands: dict[str, tuple[float, float]], packet: dict[st
 
 
 def _candidate_records(tunes: list[BankedCandidate]) -> list[dict[str, Any]]:
-    """The verified banked tunes, each with its corner and alignment."""
     records: list[dict[str, Any]] = []
     for banked in tunes:
         candidate = banked.candidate
@@ -174,8 +165,7 @@ def _candidate_records(tunes: list[BankedCandidate]) -> list[dict[str, Any]]:
 
 def _banked_section(verdicts: tuple[Any, ...] | None, views: dict[str, Any], packet: dict[str, Any] | None,
                     packet_gap: dict[str, Any] | None) -> dict[str, Any]:
-    """The round, its classified features (``verdicts``, from the classification view filed beside it among the
-    derived ``views``) and its walk (the ACCEPTED lateral takes)."""
+    """The round, its classified features and its walk (the ACCEPTED lateral takes)."""
     classification = {
         **({"status": "available"} if verdicts else _gap(_block(views, "feature_classification"), packet_gap)),
         "n_verdicts": len(verdicts) if verdicts else 0,
@@ -197,11 +187,8 @@ def _banked_section(verdicts: tuple[Any, ...] | None, views: dict[str, Any], pac
 
 
 def _incumbent_record(value: Any, packet_gap: dict[str, Any] | None) -> dict[str, Any]:
-    """The packet's applied incumbent, classified.
-
-    An empty list is ``available`` with zero filters: "the profile applied an empty correction" and "no
-    profile was readable" are the two facts a prescription author most needs kept apart, because a
-    prescription is a TOTAL.
+    """The packet's applied incumbent. An empty list is ``available`` with zero filters: a prescription is a TOTAL, so
+    its author must tell "the profile applied an empty correction" from "no profile was readable".
     """
     if isinstance(value, list):
         return {"status": "available", "n_filters": len(value)}
@@ -222,8 +209,9 @@ def round_sections(packet: dict[str, Any] | None, packet_gap: dict[str, Any] | N
 
 
 def _declared_drivers(*, detail: bool) -> dict[str, Any]:
-    """Each declared driver output's role, its role's band and its program-path cap from today's
-    declaration, with ``detail`` the cap's source (ADR-0382); or the code refusing that declaration."""
+    """Each declared driver output's role, its role's band and its program-path cap from today's declaration
+    (ADR-0382); or the code refusing that declaration.
+    """
     try:
         profile = load_design_draft().get("driver_safety_profile") or {}
     except ValueError as exc:  # /sound/speaker/ opens a refused declaration and names its fix
@@ -244,16 +232,15 @@ def _declared_drivers(*, detail: bool) -> dict[str, Any]:
 
 
 def _base(profile: Mapping[str, Any] | None) -> tuple[dict[str, Any], list[BankedCandidate], dict[str, Any] | None]:
-    """The base a call with no ``--base`` uses, its ``id`` and ``source`` (ADR-0465), or why it cannot be made
-    and the page where the person makes it; the banked tunes that load, newest first; and why the bank could not
-    be read."""
+    """The base a call with no ``--base`` uses (ADR-0465), or why it cannot be made and the page where the person
+    makes it; the banked tunes that load, newest first; and why the bank could not be read.
+    """
     try:
         banked, _, source = tuning_base(bank=False)
-        # An applied base is ``tune``.
         base: dict[str, Any] = {"source": source, **({"id": banked.fingerprint} if source == "declared" else {})}
     except MeasurementGraphRefused as exc:
-        # An applied tune that does not load is left by ``apply --reset all`` when the declared tune can be made,
-        # else on the page.
+        # An applied tune that does not load is left by ``apply --reset all`` when the declared tune can be made, else
+        # on the page.
         stranded = exc.code == REASON_SAVED_TUNE_UNAVAILABLE
         base = {"source": "declared" if profile is None else "applied",
                 "reason": exc.code if stranded else getattr(exc.__cause__, "code", None) or exc.code,
@@ -269,10 +256,10 @@ def _base(profile: Mapping[str, Any] | None) -> tuple[dict[str, Any], list[Banke
 
 
 def rear_basis_stale(document: Mapping[str, Any] | None) -> dict[str, Any] | None:
-    """The advisory that the applied rear ``document`` no longer fits today's declared cabinet, or ``None``.
-
-    Disclosure only (ADR-0101, ADR-0461): ``fit rear`` computes the document again with no microphone. A
-    declaration that cannot be read is reported by its own owner, not here."""
+    """The advisory that the applied rear ``document`` no longer fits today's declared cabinet. Disclosure only
+    (ADR-0101, ADR-0461): ``fit rear`` computes the document again with no microphone. A declaration that cannot be
+    read is reported by its own owner.
+    """
     if not document:
         return None
     try:
@@ -285,7 +272,6 @@ def rear_basis_stale(document: Mapping[str, Any] | None) -> dict[str, Any] | Non
 
 
 def _needs_round(program: str, why: str) -> dict[str, str]:
-    """The call that starts a program's next round."""
     return _call("plan", "--program", program, why=why)
 
 
@@ -318,9 +304,9 @@ class _Speaker:
         return stages
 
     def _waiting(self) -> dict[str, str]:
-        """Each stage whose current round waits for its document, in tuning order, by its round id: a round the
-        stage can design on (an in-room round names its set) under a layer not yet applied, and the round
-        :func:`next_program_action` names."""
+        """Each stage whose current round waits for its document, in tuning order, by its round id: a round the stage
+        can design on under a layer not yet applied, and the round :func:`next_program_action` names.
+        """
         waiting = {name: row["round_id"] for name in self.programs if name not in IN_ROOM_OPTIONS
                    and (row := self.rounds.get(name)) and not self.layers.get(name)
                    and (row.get("set_id") if name == PURPOSE_ROOM else not row["stale"])}
@@ -329,12 +315,11 @@ class _Speaker:
         return waiting
 
     def next(self, mic: list[dict[str, str]], geometry: list[dict[str, str]]) -> list[dict[str, str]]:
-        """The one producer of status's ``next`` calls: a ``facts`` call for each round that waits for its
-        document, then the ``mic`` and ``geometry`` setup calls a run needs, then the call
-        :func:`next_program_action` leads to, each spelled as the speaker runs it. For an empty rear stage that call
-        is ``fit rear``, which needs the geometry and no microphone. With no base, the first call says how one comes
-        to exist. Bass is designed on the room's round, so the room row names it too while that round is bass's and
-        bass is not applied."""
+        """A ``facts`` call for each round that waits for its document, then the ``mic`` and ``geometry`` setup calls,
+        then the call :func:`next_program_action` leads to. With no base, the first call says how one comes to
+        exist. Bass is designed on the room's round, so the room row names it too while that round is bass's and
+        bass is not applied.
+        """
         bass = (self.rounds.get(PURPOSE_BASS) or {}).get("round_id") if not self.layers.get(PURPOSE_BASS) else None
         calls = [_call("facts", "--round", round_id, *(("--stage", name) if name in IN_ROOM_OPTIONS else ()),
                        why=f"design the {name} layer{' and the bass stage' if name == PURPOSE_ROOM and round_id == bass else ''}"
@@ -417,8 +402,7 @@ def speaker_status(*, detail: bool = False) -> dict[str, Any]:
 
 
 def round_status(round_dir: Path, *, detail: bool = False) -> tuple[RoundInputs | None, dict[str, Any]]:
-    """Where one round stands as evidence for a document: its packet as three sections, whether its contracts
-    are current, and the calls that read it; with ``detail`` its contracts too."""
+    """Where one round stands as evidence for a document, and the calls that read it."""
     from .crossover_v2.evidence_packet import contract_currency  # lazy: import cost
 
     inputs, packet, packet_gap = read_round(round_dir)
@@ -439,7 +423,7 @@ def round_status(round_dir: Path, *, detail: bool = False) -> tuple[RoundInputs 
         "contract_current": (currency or {}).get("contract_current"),
         **round_sections(packet, packet_gap),
         "context_error": packet_gap or context_error,
-        # Nothing that would fail for the reason already reported: both read the evidence this could not.
+        # Both calls read the evidence this could not, so they would fail for the reason already reported.
         "next": [] if packet_gap else [
             _call("view", "--round", ref, why="what you can ask about this round"),
             _call("schema", "--round", ref, why="what a document may write, its bounds on this round"),
@@ -452,8 +436,7 @@ def round_status(round_dir: Path, *, detail: bool = False) -> tuple[RoundInputs 
 
 
 def round_rows(*, program: str | None, limit: int) -> dict[str, Any]:
-    """The banked rounds, newest first, one short row each; whether more exist than ``limit``; and the call
-    that reads the newest."""
+    """The banked rounds, newest first, one short row each; whether more exist; and the call that reads the newest."""
     applied = (applied_identity(load_applied_baseline_profile_state()) or {}).get("candidate")
     rows = list_rounds(program=program, limit=limit + 1)
     now = time.time()

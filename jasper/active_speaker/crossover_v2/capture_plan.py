@@ -4,12 +4,11 @@
 
 
 """The walk a session will do, decided before anything plays: where the
-microphone goes, in what order, with what words on the screen, and how many
-attempts each pose is allowed.
+microphone goes, in what order, and with what words on the screen.
 
 It decides; it does not act: no I/O, no session state, no fader, no graph.
-Mover-agnostic (MS-17): positions are degrees and centimetres, and nothing
-here knows whether a human or an arm moves the microphone.
+Positions are degrees and centimetres: nothing here knows whether a human or an
+arm moves the microphone (ADR-0228 §8).
 """
 from __future__ import annotations
 
@@ -47,8 +46,6 @@ MAX_CAPTURE_PLAN_ATTEMPTS = 128
 
 @dataclass(frozen=True)
 class CapturePlanEntry:
-    """One prepared capture's prompt: its headline, its detail and its pose keys."""
-
     screen: Mapping[str, str]
 
 
@@ -76,17 +73,12 @@ CAPTURE_PLAN_TARGET = 3
 
 
 
-# A spread of ~30 cm or more supports the LF edge. At or past this distance a
-# move is "wide" (:attr:`CloudPositionPrompt.wide`).
+# A spread of ~30 cm or more supports the LF edge.
 WIDE_OFFSET_MIN_CM = 30.0
 
 
 def format_position_distance(offset_cm: float) -> str:
-    """One prompted distance, in inches with the metric value beside it.
-
-    Centimetres rather than metres: every prompted move is between 0.1 m and
-    0.6 m.
-    """
+    """One prompted distance, in inches with the metric value beside it."""
     inches = round(float(offset_cm) / (METERS_PER_INCH * 100.0))
     return f"{inches:g} in ({float(offset_cm):g} cm)"
 
@@ -95,36 +87,28 @@ def format_position_distance(offset_cm: float) -> str:
 class CloudPositionPrompt:
     """One prompted mic move.
 
-    ``detail`` may be empty; ``text`` re-joins headline and detail for the
-    durable evidence sidecar. ``offset_cm`` is the pose's SIDEWAYS displacement
-    in the mark's own plane (the perpendicular leg of a right triangle whose
-    other leg is :data:`MARK_DISTANCE_M`). ``wide`` is computed from it, so the
-    ~30 cm-class guarantee cannot be voided by editing copy alone. ``role``
-    names the question the position answers (:data:`POSITION_ROLES`). ``pose``
-    is where the move puts the microphone (ADR-0366 §1), stated by every
-    builder, never defaulted.
+    ``offset_cm`` is the pose's SIDEWAYS displacement in the mark's own plane
+    (the perpendicular leg of a right triangle whose other leg is
+    :data:`MARK_DISTANCE_M`). ``role`` names the question the position answers
+    (:data:`POSITION_ROLES`). ``pose`` is where the move puts the microphone
+    (ADR-0366 §1), stated by every builder, never defaulted.
     """
 
     headline: str
     detail: str = ""
     offset_cm: float = 0.0
     role: str = POSITION_ROLE_ONAX
-    #: Which side of the design axis a LATERAL row sits on: ``-1`` LEFT,
-    #: ``+1`` RIGHT, ``0`` for an at-mark or vertical row.
+    #: Side of the design axis: ``-1`` LEFT, ``+1`` RIGHT, ``0`` on the axis.
     lateral_sign: int = 0
-    #: Which side of mark HEIGHT a row sits on: ``-1`` BELOW, ``+1`` ABOVE,
-    #: ``0`` for a row that asks for no raise or lower.
+    #: Side of mark HEIGHT: ``-1`` BELOW, ``+1`` ABOVE, ``0`` at mark height.
     vertical_sign: int = 0
-    #: How far above (or below) mark height the row asks for, in centimetres.
-    #: Separate from ``offset_cm`` because a compound row moves two different
-    #: distances at once (the second geometry-retake rung goes 75 cm sideways
-    #: AND 30 cm up). ``0`` means the row asks for no raise.
+    #: How far above or below mark height, in centimetres: a compound row moves
+    #: two different distances at once.
     vertical_offset_cm: float = 0.0
     pose: Pose = field(kw_only=True)
 
     @property
     def wide(self) -> bool:
-        """Whether this move carries the plan's ~30 cm-class LF-edge offset."""
         return float(self.offset_cm) >= WIDE_OFFSET_MIN_CM
 
     @property
@@ -134,11 +118,7 @@ class CloudPositionPrompt:
 
     @property
     def text(self) -> str:
-        """Headline + detail as one string — the evidence sidecar's ``prompt``.
-
-        The sidecar is the only durable statement of where a curve was
-        measured, so it records the complete instruction.
-        """
+        """Headline + detail as one string, for the capture's durable record."""
         return f"{self.headline} {self.detail}".strip() if self.detail else self.headline
 
 
@@ -147,7 +127,7 @@ _VERTICAL_WORDS = {-1: "BELOW", 1: "ABOVE"}
 
 
 def elevation_clause(elevation_deg: int) -> str:
-    """One pose's ELEVATION, worded — empty string at mark height.
+    """One pose's ELEVATION, worded; empty string at mark height.
 
     The only generator of these words: the sentence a person reads and the
     button they press to attest it are composed from this, so the two cannot
@@ -169,9 +149,8 @@ def position_angle_deg(prompt: CloudPositionPrompt) -> int:
     the equidistance claim unverified.
     """
     if float(prompt.offset_cm) != 0.0 and prompt.lateral_sign == 0:
-        # An off-axis pose that declared no side would multiply out to 0° —
-        # "already on the design axis" — and bank an offset the microphone
-        # never had.
+        # An off-axis pose that declared no side would multiply out to 0° and
+        # bank an offset the microphone never had.
         raise CrossoverV2FlowError(
             f"a lateral position {float(prompt.offset_cm):g} cm off the mark "
             "declares no side, so it has no signed bearing — set lateral_sign "
@@ -181,21 +160,16 @@ def position_angle_deg(prompt: CloudPositionPrompt) -> int:
 
 
 def position_elevation_deg(prompt: CloudPositionPrompt) -> int:
-    """The signed ELEVATION of one pose above mark height, in WHOLE degrees: its
-    pose's. Refuses nothing: a row asking for no raise signs ``0``, which is true
-    of it — an unstated elevation has an honest zero where an unstated bearing
-    does not.
-    """
+    """The signed ELEVATION of one pose above mark height, in WHOLE degrees."""
     return prompt.pose.elevation_deg
 
 
 def position_geometry(prompt: CloudPositionPrompt) -> PositionGeometry:
-    """One pose's WHERE, as the four fields its retained record carries.
+    """One pose's WHERE, as its retained record carries it.
 
     TOTAL where :func:`position_angle_deg` refuses, because this runs on the
-    retention path and a derivation that raised would fail a capture the
-    household already gave: each refusal becomes a recorded ``degrees=None``,
-    never a ``0`` that would read as "on the design axis".
+    retention path: a refusal becomes ``degrees=None``, never a ``0`` that
+    would read as "on the design axis".
     """
     elevation = position_elevation_deg(prompt)
     unsigned = float(prompt.offset_cm) != 0.0 and prompt.lateral_sign == 0
@@ -214,8 +188,8 @@ def remote_position_prompt(prompt: CloudPositionPrompt) -> CloudPositionPrompt:
     """One hand-walked pose, restated as the ANGLE a positioner turns to.
 
     Same pose, offset and role; only the copy changes. A raise also states its
-    LENGTH, because the person holding the microphone has a tape measure and no
-    protractor, and names the mark distance the height is derived at.
+    LENGTH: the person holding the microphone has a tape measure and no
+    protractor.
     """
     pose = prompt.pose
     if pose.kind == POSE_KIND_SEAT:
@@ -269,7 +243,6 @@ def remote_position_prompt(prompt: CloudPositionPrompt) -> CloudPositionPrompt:
 
 _SEAT_DETAIL = "At the listening position, pointed at the speaker."
 
-#: The cube's three axes, worded from the listener's head: ``(sign, word)``.
 _SEAT_AXIS_WORDS = (
     {1: "to the RIGHT of", -1: "to the LEFT of"},
     {1: "FORWARD of", -1: "BEHIND"},
@@ -291,19 +264,15 @@ def _seat_headline(offset_m: tuple[float, float, float] | None) -> str:
     return f"Move the microphone {' and '.join(moves)} the head centre{height}."
 
 
-# The cancelable auto-advance countdown between an accepted CHECK and MEASURE.
 AUTO_ADVANCE_COUNTDOWN_S = 5
 
-# Auto-advance policy vocabulary carried in the per-entry ``screen`` field,
-# which is opaque to the schema.
-AUTO_ADVANCE_TAP = "tap"            # requires the user's tap (first capture)
+AUTO_ADVANCE_TAP = "tap"            # requires the user's tap
 AUTO_ADVANCE_COUNTDOWN = "countdown"  # auto-begins behind a cancelable countdown
 
 #: The per-entry screen keys that state an entry's TARGET POSITION in machine
-#: terms. The plan is the source of that pose; the position gate reads it back
-#: off the entry. The vertical key rides only a pose that LEAVES mark height —
-#: absent IS the mark — because a walk's vertical stops sit at 0° bearing and
-#: would otherwise publish as design-axis captures.
+#: terms. The vertical key rides only a pose that LEAVES mark height (absent IS
+#: the mark), because a walk's vertical stops sit at 0° bearing and would
+#: otherwise publish as design-axis captures.
 POSITION_DEG_KEY = "position_deg"
 POSITION_KIND_KEY = "position_kind"
 POSITION_VERTICAL_DEG_KEY = "position_vertical_deg"
@@ -320,8 +289,7 @@ def pose_batch_screens(
     """Capture index -> the batch identity every capture of one POSE declares.
 
     Consecutive prompts at one ``place`` are one batch: the gate grants the
-    batch's first capture and carries the grant to the rest
-    (:meth:`~.position_gate.PositionGate.gate`).
+    batch's first capture and carries the grant to the rest.
     """
     if len(candidate_ids) != len(indexes) or any(not isinstance(cid, str) for cid in candidate_ids):
         raise CrossoverV2FlowError("candidate ids must name every lateral capture")
@@ -347,10 +315,7 @@ def pose_batch_screens(
 def position_screen_keys(
     prompt: CloudPositionPrompt | None,
 ) -> dict[str, str]:
-    """One pose as the TARGET the gate reads back off an entry.
-
-    Shares :data:`POSITION_DEG_KEY` and :data:`POSITION_ROLE_KEY` with ``angle_capture._screen_policy``; ``None`` is the design axis.
-    """
+    """One pose as the TARGET the gate reads back off an entry; ``None`` is the design axis."""
     degrees = position_angle_deg(prompt) if prompt is not None else 0
     vertical = position_elevation_deg(prompt) if prompt is not None else 0
     role = prompt.role if prompt is not None else POSITION_ROLE_ONAX
@@ -364,12 +329,8 @@ def position_screen_keys(
 
 
 def wall_clock_ceiling_s(capture_target: int) -> float:
-    """The walked-away volume ceiling for a plan of ``capture_target`` captures.
-
-    Grows by :data:`WALL_CLOCK_CEILING_PER_ENTRY_S` for every capture beyond the
-    3-entry baseline; ``session_volume_plan.MAX_WALL_CLOCK_CEILING_S`` owns the
-    hard cap.
-    """
+    """The walked-away volume ceiling for a plan of ``capture_target`` captures;
+    ``session_volume_plan.MAX_WALL_CLOCK_CEILING_S`` owns the hard cap."""
 
     extra = max(0, capture_target - CAPTURE_PLAN_TARGET)
     return min(
@@ -378,7 +339,7 @@ def wall_clock_ceiling_s(capture_target: int) -> float:
     )
 
 
-# Per accepted capture beyond the 3-entry baseline: covers a prompt read, a
-# deliberate mic move, a tap, the ~16 s sweep entry and the upload. A budget
-# allowance, deliberately generous — never a measured position time.
+# Per capture beyond the 3-entry baseline: a prompt read, a deliberate mic move,
+# a tap and the ~16 s sweep entry. A budget allowance, deliberately generous,
+# never a measured position time.
 WALL_CLOCK_CEILING_PER_ENTRY_S = 120.0

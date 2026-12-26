@@ -2,12 +2,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Live fan-in identity assessment for the declared low-latency route.
-
-Compares what fan-in is actually running against the identity the audio
-runtime plan says the route needs. This is a live comparison, never a stored
-verdict — see ADR-0185.
-"""
+"""Compares what fan-in is actually running against the identity the low-latency route
+declares: a live comparison, never a stored verdict (ADR-0185)."""
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Mapping
@@ -35,14 +31,9 @@ def route_live_state_issues(
 ) -> tuple[str, ...]:
     """Return the ways live fan-in departs from the route's declared identity.
 
-    The direct USB source, the negotiated capture geometry, and the resampler
-    lock/target are live timing facts, not config promises, so the low-latency
-    route is only actually installed when fan-in reports them.
-
-    An explicitly idle direct lane (fan-in's own ``direct.health == "idle"``)
-    relaxes the activity-dependent legs — health and resampler lock — because
-    an idle USB host is not a broken route. Static identity and geometry are
-    still checked in that state.
+    An idle direct lane (fan-in's own ``direct.health == "idle"``) relaxes only the
+    activity-dependent legs, health and resampler lock, because an idle USB host is not a
+    broken route.
     """
 
     issues: list[str] = []

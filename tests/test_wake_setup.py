@@ -17,6 +17,7 @@ import pytest
 
 from jasper.control import aec_endpoints
 from jasper.platform import atomic_io
+from jasper.platform.systemd import make_http_server
 from jasper.voice import wake_models
 from jasper.voice.config import Config
 from jasper.web import wake_setup
@@ -393,7 +394,9 @@ def running_server(tmp_path: Path):
     so a request against it goes through the real handler — same
     coverage shape as test_voice_setup."""
     state_path = str(tmp_path / "wake_model.env")
-    server = wake_setup.make_server(("127.0.0.1", 0), state_path=state_path)
+    server = make_http_server(
+        ("127.0.0.1", 0), wake_setup._make_handler({"state_path": state_path}),
+    )
     port = server.server_address[1]
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -490,8 +493,33 @@ def test_http_post_save_refusal_writes_nothing(running_server, monkeypatch, mode
     monkeypatch.setattr(wake_setup, "restart_voice_daemon", lambda: RestartResult(restarts.append(1)))
     Path(state_path).write_text("JASPER_WAKE_MODEL=hey_mycroft\n")
 
-    jar = post_with_csrf(base, "/save", {"model": model})
+    post_with_csrf(base, "/save", {"model": model}, expect_status=422)
 
     assert Path(state_path).read_text() == "JASPER_WAKE_MODEL=hey_mycroft\n"
     assert restarts == []
-    assert any(cookie.name == "jts_flash" for cookie in jar)
+
+
+def test_a_failed_model_save_keeps_the_picked_row_checked(monkeypatch, tmp_path):
+    """The badge stays on the model the speaker still uses."""
+    from ._web_test_helpers import make_real_handler
+    _stage_bundled_asset(monkeypatch, tmp_path)
+
+    def fails(*_a, **_k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(wake_models, "select_wake_model", fails)
+    state_path = tmp_path / "wake_model.env"
+    state_path.write_text("JASPER_WAKE_MODEL=hey_mycroft\n")
+    h, _ = make_real_handler(
+        wake_setup._make_handler({"state_path": str(state_path)}), "/save",
+        body=b"model=hey_jarvis&csrf_token=" + b"t" * 64,
+        headers={"Cookie": "jts_csrf=" + "t" * 64},
+    )
+    h.do_POST()
+
+    assert h.status == 422
+    rows = h.wfile.getvalue().decode().split("<label")
+    [picked] = [row for row in rows if 'value="hey_jarvis"' in row]
+    [used] = [row for row in rows if 'value="hey_mycroft"' in row]
+    assert " checked" in picked and ">active<" not in picked
+    assert " checked" not in used and ">active<" in used

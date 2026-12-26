@@ -6,17 +6,15 @@
 from __future__ import annotations
 
 import logging
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 from jasper.net import wifi
-from jasper.platform import systemd
 from jasper.platform.log_event import log_event
 from ._common import (
-    JsonBodyError, WizardHandler, begin_request, dispatch_post, json_body,
-    read_json_object, route_path, send_html_response, send_json_response,
+    JsonAnswer, JsonBodyError, Refused, RouteFn, WizardHandler, begin_request,
+    json_body, read_json_object, send_html_response,
 )
-from .chrome import canonical_header, canonical_page
+from .chrome import canonical_page
 
 logger = logging.getLogger(__name__)
 
@@ -40,10 +38,7 @@ def _landing_html(csrf_token: str = "") -> bytes:
     surfaced inline by the module, not via the PRG flash cookie. Page-specific
     styling lives in ``/assets/wifi/wifi.css``; shared primitives come from
     ``app.css``."""
-    body = f"""
-{canonical_header("Wi-Fi")}
-<main class="page">
-  <p class="form-hint">Switch the speaker's Wi-Fi network or manage saved
+    body = """  <p class="form-hint">Switch the speaker's Wi-Fi network or manage saved
   networks. Changes take effect immediately.</p>
 
   <div id="current"></div>
@@ -69,7 +64,8 @@ def _landing_html(csrf_token: str = "") -> bytes:
         <label for="manual-password">Password</label>
         <input id="manual-password" type="password" autocomplete="off"
                autocapitalize="off" spellcheck="false">
-        <span class="show-pw" data-action="toggle-manual-pw">Show password</span>
+        <button type="button" class="show-pw" data-action="toggle-pw"
+                aria-controls="manual-password" aria-pressed="false">Show password</button>
         <label class="manual-check" for="manual-hidden">
           <input id="manual-hidden" type="checkbox">
           Hidden network
@@ -90,26 +86,22 @@ def _landing_html(csrf_token: str = "") -> bytes:
         <div class="empty">Loading…</div>
       </div>
     </div>
-  </details>
-</main>
-<script type="module" src="/assets/wifi/js/main.js"></script>
-"""
+  </details>"""
     return canonical_page(
-        "Wi-Fi", body,
-        csrf_token=csrf_token,
+        "Wi-Fi", body, csrf_token=csrf_token,
         page_css_href="/assets/wifi/wifi.css",
+        back_href="/", module="/assets/wifi/js/main.js",
     )
 
 
 def _get_index(handler: _Handler) -> None:
     ctx = begin_request(handler)
-    handler._send_html(_landing_html(ctx["csrf_token"]))
+    send_html_response(handler, _landing_html(ctx["csrf_token"]))
 
 
-def _get_state(handler: _Handler) -> None:
+def _get_state(_handler: _Handler) -> dict[str, Any]:
     try:
-        payload = wifi.gather_state()
-        status = 200
+        return wifi.gather_state()
     except Exception as e:  # noqa: BLE001
         log_event(
             logger,
@@ -118,85 +110,78 @@ def _get_state(handler: _Handler) -> None:
             level=logging.ERROR,
             exc_info=True,
         )
-        payload = {"error": str(e)}
-        status = 502
-    handler._send_json(payload, status=status)
+        raise Refused(str(e), 502) from e
 
 
-def _post_scan(handler: _Handler) -> None:
-    handler._send_json(wifi.scan_networks_report())
+def _post_scan(_handler: _Handler) -> dict[str, Any]:
+    return wifi.scan_networks_report()
+
+
+def _done(result: tuple[bool, str], handler: _Handler, event: str, **fields: Any) -> JsonAnswer:
+    ok, message = result
+    log_event(
+        logger,
+        event,
+        fields=fields,
+        ok=ok,
+        client=handler.address_string(),
+        level=logging.INFO if ok else logging.WARNING,
+    )
+    return {"ok": ok, "message": message}, 200 if ok else 502
+
+
+def _bad_request(message: str) -> JsonAnswer:
+    return {"ok": False, "message": message}, 400
 
 
 @json_body
-def _post_connect(handler: _Handler, body: dict[str, Any]) -> None:
+def _post_connect(handler: _Handler, body: dict[str, Any]) -> JsonAnswer:
     ssid = (body.get("ssid") or "").strip()
     name = (body.get("name") or "").strip()
-    password = body.get("password")
-    hidden = bool(body.get("hidden"))
     if ssid:
         try:
-            ok, msg = wifi.connect_new(ssid, password, hidden=hidden)
+            result = wifi.connect_new(
+                ssid, body.get("password"), hidden=bool(body.get("hidden")),
+            )
         except wifi.InvalidPassword as exc:
-            handler._send_json({"ok": False, "message": str(exc)}, status=400)
-            return
-    elif name:
-        ok, msg = wifi.connect_saved(name)
-    else:
-        handler._send_json(
-            {"ok": False, "message": "ssid or name required"}, status=400,
-        )
-        return
-    log_event(
-        logger,
-        "wifi.connect",
-        fields=(
-            {"mode": "new", "ssid": ssid}
-            if ssid
-            else {"mode": "saved", "profile": name}
-        ),
-        ok=ok,
-        client=handler.address_string(),
-        level=logging.INFO if ok else logging.WARNING,
-    )
-    handler._send_json({"ok": ok, "message": msg}, status=200 if ok else 502)
+            return _bad_request(str(exc))
+        return _done(result, handler, "wifi.connect", mode="new", ssid=ssid)
+    if name:
+        result = wifi.connect_saved(name)
+        return _done(result, handler, "wifi.connect", mode="saved", profile=name)
+    return _bad_request("ssid or name required")
 
 
 @json_body
-def _post_forget(handler: _Handler, body: dict[str, Any]) -> None:
+def _post_forget(handler: _Handler, body: dict[str, Any]) -> JsonAnswer:
     name = (body.get("name") or "").strip()
     if not name:
-        handler._send_json({"ok": False, "message": "name required"}, status=400)
-        return
-    ok, msg = wifi.forget(name)
-    log_event(
-        logger,
-        "wifi.forget",
-        profile=name,
-        ok=ok,
-        client=handler.address_string(),
-        level=logging.INFO if ok else logging.WARNING,
-    )
-    handler._send_json({"ok": ok, "message": msg}, status=200 if ok else 502)
+        return _bad_request("name required")
+    return _done(wifi.forget(name), handler, "wifi.forget", profile=name)
 
 
 @json_body
-def _post_radio(handler: _Handler, body: dict[str, Any]) -> None:
-    if type(body.get("on")) is not bool:
-        handler._send_json(
-            {"ok": False, "message": "on must be a boolean"}, status=400,
+def _post_radio(handler: _Handler, body: dict[str, Any]) -> JsonAnswer:
+    on = body.get("on")
+    if type(on) is not bool:
+        return _bad_request("on must be a boolean")
+    return _done(wifi.set_radio(on), handler, "wifi.radio", enabled=on)
+
+
+def _run_action(handler: _Handler, route: RouteFn, path: str) -> JsonAnswer:
+    try:
+        return route(handler)
+    except Exception as e:  # noqa: BLE001
+        log_event(
+            logger,
+            "wifi.post_dispatch_failed",
+            action=path.removeprefix("/"),
+            error=type(e).__name__,
+            ok=False,
+            client=handler.address_string(),
+            level=logging.ERROR,
         )
-        return
-    on = body["on"]
-    ok, msg = wifi.set_radio(on)
-    log_event(
-        logger,
-        "wifi.radio",
-        enabled=on,
-        ok=ok,
-        client=handler.address_string(),
-        level=logging.INFO if ok else logging.WARNING,
-    )
-    handler._send_json({"ok": ok, "message": msg}, status=200 if ok else 502)
+        return {"ok": False, "message": "Wi-Fi action failed"}, 502
 
 
 # The tables are module-level, since no per-server state is captured here.
@@ -210,21 +195,9 @@ _POST_ROUTES = {
 
 
 class _Handler(WizardHandler):
-    # Write-once latch for the POST failure fallback below: a route that has
-    # already answered must never have a second body appended to it. Reset
-    # per request (the handler instance is reused across keep-alive).
-    _json_response_started = False
     get_routes = _GET_ROUTES
     post_routes = _POST_ROUTES
-
-    def _send_html(self, body: bytes, *, status: int = 200) -> None:
-        send_html_response(self, body, status=status)
-
-    def _send_json(self, payload: dict[str, Any], *, status: int = 200) -> None:
-        if self._json_response_started:
-            raise RuntimeError("response already committed")
-        self._json_response_started = True
-        send_json_response(self, payload, status=status)
+    post_run = _run_action
 
     def _read_json(self) -> dict[str, Any]:
         try:
@@ -232,40 +205,6 @@ class _Handler(WizardHandler):
         except (JsonBodyError, OSError):
             return {}
 
-    def do_GET(self) -> None:  # noqa: N802
-        self._json_response_started = False
-        super().do_GET()
 
-    def do_POST(self) -> None:  # noqa: N802
-        self._json_response_started = False
-        try:
-            dispatch_post(self, self.post_routes)
-        except Exception as e:  # noqa: BLE001
-            # A failure after the route answered is a transport failure on a
-            # response already on the wire; re-raise rather than write a
-            # second body over it.
-            if self._json_response_started:
-                raise
-            log_event(
-                logger,
-                "wifi.post_dispatch_failed",
-                action=route_path(self.path).removeprefix("/"),
-                error=type(e).__name__,
-                ok=False,
-                client=self.address_string(),
-                level=logging.ERROR,
-            )
-            self._send_json(
-                {"ok": False, "message": "Wi-Fi action failed"}, status=502,
-            )
-
-
-def _make_handler() -> type[BaseHTTPRequestHandler]:
+def _make_handler() -> type[WizardHandler]:
     return _Handler
-
-
-def make_server(target) -> ThreadingHTTPServer:
-    """Used by jasper.web.__main__ to colocate this server with the
-    other settings wizards inside one process. `target` is a
-    socket/tuple/int per systemd.make_http_server's contract."""
-    return systemd.make_http_server(target, _make_handler())

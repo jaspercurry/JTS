@@ -32,9 +32,7 @@ __all__ = ["MeasurementSessionGraph", "SessionGraphError", "temporary_graph_anch
 #: ``(excited_channels, side) -> yaml``: ``None`` unless the take names the one target it plays.
 EmitYaml = Callable[[Mapping[str, int] | None, str], str]
 EmitScopedYaml = Callable[[str, str, Mapping[str, int], tuple[str, ...], str], str]
-#: ``(scope, candidate, branch pair, cleared layers, side)``: what makes one graph
-#: variant distinct, and so what the emit cache is keyed by (two takes of one
-#: session can play one candidate through different target pairs, layers or sides).
+#: ``(scope, candidate, branch pair, cleared layers, side)``: the emit cache's key.
 _VariantKey = tuple[str, str, tuple[tuple[str, int], ...], tuple[str, ...], str]
 CamFactory = Callable[[], Any]
 WriterLock = Callable[[], AbstractAsyncContextManager]
@@ -46,12 +44,9 @@ class SessionGraphError(RuntimeError):
 
 
 def _fingerprint(yaml_text: str) -> str:
-    """Name the SUBMITTED graph.
-
-    Taken from the text this class submitted, never from a readback: a
-    normalized readback is a default-filled superset and would name a different
-    thing on every CamillaDSP version.
-    """
+    """Name the SUBMITTED graph, never a readback: a normalized readback is a
+    default-filled superset and would name a different thing on every CamillaDSP
+    version."""
     return hashlib.sha256(yaml_text.encode("utf-8")).hexdigest()[:16]
 
 
@@ -91,11 +86,7 @@ async def temporary_graph_anchor(cam: Any, live_yaml: str | None) -> Path | None
 
 
 class MeasurementSessionGraph:
-    """The measure stage's graph: installed once, proven per stimulus, put back.
-
-    Every side effect is injected, so the orchestration is exercised without
-    CamillaDSP or ALSA.
-    """
+    """The measure stage's graph: installed once, proven per stimulus, put back."""
 
     def __init__(
         self,
@@ -127,7 +118,6 @@ class MeasurementSessionGraph:
 
     @property
     def installed(self) -> bool:
-        """True while this session holds an entry graph to put back."""
         return self._entry_config_path is not None
 
     def select_scope(
@@ -179,16 +169,12 @@ class MeasurementSessionGraph:
 
     async def install(self) -> str:
         """Install the measurement graph, or prove the installed one is still it.
+        Returns its fingerprint. Idempotent: called before every routed stimulus,
+        it costs a liveness proof when nothing moved and a reload when something
+        did.
 
-        Returns the fingerprint of the graph the next stimulus will play
-        through. Idempotent: called before every routed stimulus, it costs a
-        liveness proof when nothing moved and a reload when something did. A
-        variant swap this session asked for and a stomp by a concurrent DSP
-        writer are logged apart, and a swap still asks the liveness question.
-
-        **May raise** :class:`SessionGraphError`; the caller treats that as
-        "nothing new was installed" and :meth:`restore` stays able to put back
-        whatever an earlier install displaced.
+        **May raise** :class:`SessionGraphError`: nothing new was installed, and
+        :meth:`restore` can still put back whatever an earlier install displaced.
         """
         yaml_text = self.graph_yaml()
         cam = self._cam_factory()
@@ -215,8 +201,7 @@ class MeasurementSessionGraph:
                 "active_speaker.session_graph",
                 action="install",
                 result=result,
-                # A stomp: the running graph stopped being the one this session
-                # submitted (a concurrent DSP writer), disclosed rather than
+                # A concurrent DSP writer replaced our graph: disclosed rather than
                 # silently measured through.
                 level=logging.WARNING if stomped else logging.INFO,
                 fingerprint=_fingerprint(yaml_text),
@@ -230,12 +215,9 @@ class MeasurementSessionGraph:
     async def _reason_for_loading(
         self, cam: Any, yaml_text: str,
     ) -> tuple[str, bool]:
-        """Why this load is happening, and whether it is somebody else's doing.
-
-        ``stomped`` is the ONE input to the journal line's level: a reinstall is
-        always a stomp, a swap is one only when the previous variant is gone,
-        and a first install displaced nothing of ours.
-        """
+        """Why this load is happening, and whether another writer caused it: a
+        reinstall is always a stomp, a swap is one only when the previous variant
+        is gone, and a first install displaced nothing of ours."""
         previous = self._installed_yaml
         if previous is None:
             return "install", False
@@ -345,10 +327,8 @@ class MeasurementSessionGraph:
     async def _is_live(self, cam: Any, yaml_text: str) -> bool:
         """Fail-closed: an unanswerable question is never a yes.
 
-        ``CamillaUnavailable`` is a bare ``Exception`` subclass that
-        ``confirm_graph_is_live``'s strict reads raise when the websocket is
-        gone; treating unreadable as live would measure through an unproven graph.
-        """
+        ``CamillaUnavailable`` is a bare ``Exception`` subclass, raised when the
+        websocket is gone."""
         try:
             await self._confirm_live(cam, self._submitted_yaml.get(yaml_text, yaml_text))
         except (CamillaUnavailable, OSError, RuntimeError, TimeoutError, ValueError):

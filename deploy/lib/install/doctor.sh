@@ -6,9 +6,8 @@
 
 # The closing jasper-doctor summary for deploy/install.sh.
 
-# See ADR-0242 for both properties. RAISE CONDITION for MemoryMax=96M: an
-# OOM kill of this transient run-u*.service unit in the journal (the deploy
-# wrapper's report_oom_collateral lists it).
+# See ADR-0242 for both properties. Raise MemoryMax=96M when the journal shows an OOM kill
+# of this transient run-u*.service unit (report_oom_collateral in the deploy lists it).
 run_doctor_summary() {
     echo; echo "=== jasper-doctor --core ==="
     local rc=0
@@ -19,9 +18,8 @@ run_doctor_summary() {
     return "${rc}"
 }
 
-# The doctor is advisory (ADR-0242): its rc is logged by run_doctor_summary and
-# swallowed here so it cannot abort the install. Removal condition: drop this
-# wrapper and point the row at run_doctor_summary when the core doctor gates.
+# Advisory (ADR-0242): the result is logged and does not stop the install. Remove this
+# wrapper when the core doctor becomes a gate.
 run_doctor_summary_advisory() {
     run_doctor_summary || true
 }

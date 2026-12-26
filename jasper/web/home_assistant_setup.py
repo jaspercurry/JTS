@@ -32,11 +32,11 @@ import html
 import json
 import logging
 import urllib.parse
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from collections.abc import Mapping
+from http.server import BaseHTTPRequestHandler
 from typing import Any
 
 from jasper.control.service_restart import restart_voice_daemon
-from ..platform import systemd
 from jasper.tools import home_assistant_client as _ha_mod
 from ..net import mdns
 from jasper.platform.log_event import log_event
@@ -44,34 +44,22 @@ from jasper.platform.atomic_io import write_env_file
 from jasper.platform.env_file import delete_env_file, read_env_file
 from ..control.service_restart import RestartOutcome
 from ._common import (
+    Flash,
+    Refused,
     RouteTable,
     WizardHandler,
     begin_request,
     csrf_field_html,
-    flash_error,
-    flash_saved,
+    flash_refusals,
     form_guarded,
     read_guarded,
     mask_secret,
+    saving,
     send_html_response,
-    send_json_response,
-    send_see_other,
     SECRET_ENV_MODE,
+    typed_back,
 )
-from .chrome import (
-    canonical_banner,
-    canonical_header,
-    canonical_page,
-    json_island,
-    return_to_href,
-)
-
-# Page-specific stylesheet served static from /assets/. Shared primitives
-# (.page, .info-card, .deflist, .badge, .field/.form-actions/.form-hint,
-# .banner, .btn--*, .section__title, .eyebrow, .spinner) come from
-# /assets/app.css; only the discover-result rows and the post-save
-# "configuring" restart chip live in home-assistant.css.
-HA_PAGE_CSS_HREF = "/assets/home-assistant/home-assistant.css"
+from .chrome import canonical_page, json_island, return_to_href
 
 logger = logging.getLogger(__name__)
 
@@ -130,7 +118,8 @@ def _normalize_url(raw: str) -> str:
     'http://homeassistant.local:8123', 'http://homeassistant.local:8123/',
     'http://homeassistant.local:8123/api', '192.168.1.42:8123', etc.
     Return a normalized base URL with scheme + host + port, no trailing
-    slash, no /api suffix. Empty input returns ''.
+    slash, no /api suffix. Empty input, or a scheme other than http and
+    https, returns ''.
 
     Default scheme is http (LAN-typical stock HA install). Default port
     8123 (HA's default) is appended ONLY when no port is present AND
@@ -140,15 +129,15 @@ def _normalize_url(raw: str) -> str:
     s = (raw or "").strip()
     if not s:
         return ""
-    if not s.startswith(("http://", "https://")):
+    if "://" not in s:
         s = "http://" + s
     try:
         parsed = urllib.parse.urlparse(s)
     except ValueError:  # an unbalanced IPv6 bracket
         return ""
-    netloc = parsed.netloc or parsed.path  # urlparse oddities on "host:8123"
-    if not netloc:
+    if parsed.scheme not in ("http", "https"):
         return ""
+    netloc = parsed.netloc
     # Reject obvious garbage: netloc must start with an alphanumeric or
     # an IPv6 bracket. "://not-a-url" parses through to a netloc that
     # looks like ":" which isn't a real host.
@@ -381,52 +370,27 @@ def _render_index(
     *,
     status_msg: str = "",
     back_href: str = "/assistant/",
+    submitted: Mapping[str, str] | None = None,
 ) -> bytes:
     machine = _state_machine(state)
     if machine == "connected":
-        body = _state_connected_html(state, csrf_token)
+        body = _state_connected_html(state, csrf_token, submitted)
     elif machine == "partial":
         body = _state_partial_html(state, csrf_token)
     else:
-        body = _state_none_html(state, csrf_token)
-    return _wrap(
+        body = _state_none_html(state, csrf_token, submitted)
+    return canonical_page(
         "Home Assistant", body,
+        page_css_href="/assets/home-assistant/home-assistant.css",
+        module="/assets/home-assistant/js/main.js",
         csrf_token=csrf_token, status_msg=status_msg, back_href=back_href,
     )
 
 
-def _wrap(
-    title: str,
-    body: str,
-    *,
-    csrf_token: str = "",
-    status_msg: str = "",
-    back_href: str = "/assistant/",
-) -> bytes:
-    """Wrap a state's body fragment in the canonical document shell.
-
-    Single chokepoint for all three /assistant/ha/ states: emits the .app-header
-    back bar, the flash banner, the body inside <main class="page">, and
-    the page's ES module. The CSRF <meta> (which the module reads for its
-    fetch POSTs) + the cache-busted app.css/home-assistant.css links come
-    from canonical_page(). Page-specific CSS lives in the static
-    /assets/home-assistant/home-assistant.css (page_css_href), never inline."""
-    full = (
-        canonical_header(title, back_href=back_href)
-        + '<main class="page">'
-        + canonical_banner(status_msg)
-        + body
-        + "</main>"
-        + '<script type="module" src="/assets/home-assistant/js/main.js"></script>'
-    )
-    return canonical_page(
-        title, full,
-        csrf_token=csrf_token,
-        page_css_href=HA_PAGE_CSS_HREF,
-    )
-
-
-def _state_none_html(state: dict[str, str], csrf_token: str = "") -> str:
+def _state_none_html(
+    state: dict[str, str], csrf_token: str = "",
+    submitted: Mapping[str, str] | None = None,
+) -> str:
     """Render state 1: no URL set. Discover + manual entry side-by-side
     plus any recent URLs the user previously connected to.
 
@@ -447,6 +411,10 @@ def _state_none_html(state: dict[str, str], csrf_token: str = "") -> str:
         <div class="recent-urls">
           <span class="eyebrow">Recent</span> {chips}
         </div>"""
+    typed_url = typed_back(submitted, "url")
+    if "@" in typed_url or len(typed_url) > 100:
+        # A login in the URL, or a token (about 180 characters) in this field.
+        typed_url = ""
     return f"""
 <p class="form-hint">Connect your speaker to Home Assistant so it can control
 your smart-home devices when you ask (lights, switches, thermostats,
@@ -463,10 +431,11 @@ scenes, scripts, automations).</p>
 </div>
 
 <form id="manual-form" method="post" action="./save">
-  {csrf_field_html(csrf_token) if csrf_token else ''}
+  {csrf_field_html(csrf_token)}
   <div class="field">
     <label for="url">Or enter the URL manually</label>
     <input type="text" name="url" id="url" placeholder="http://homeassistant.local:8123"
+           value="{html.escape(typed_url)}"
            autocomplete="off" autocapitalize="off" spellcheck="false">
     <p class="form-hint">Common values: <code>homeassistant.local:8123</code>,
     <code>192.168.1.42:8123</code>, or whatever address you use to open
@@ -522,7 +491,7 @@ Home Assistant.</p>
 </div>
 
 <form method="post" action="./save">
-  {csrf_field_html(csrf_token) if csrf_token else ''}
+  {csrf_field_html(csrf_token)}
   <input type="hidden" name="url" value="{html.escape(url)}">
 
   <div class="field">
@@ -797,7 +766,10 @@ what you find before proposing.
 """
 
 
-def _state_connected_html(state: dict[str, str], csrf_token: str = "") -> str:
+def _state_connected_html(
+    state: dict[str, str], csrf_token: str = "",
+    submitted: Mapping[str, str] | None = None,
+) -> str:
     """Render state 3: URL + token both set. We optimistically display
     the connection as healthy; the user can hit "Test connection" to
     verify against the live HA. Includes an advanced agent picker
@@ -818,7 +790,7 @@ def _state_connected_html(state: dict[str, str], csrf_token: str = "") -> str:
     # json_island() owns the dumps + `<`/`>`/`&` escaping that keeps a
     # stored `</script>` payload from closing the island early.
     page_data_island = json_island("ha-page-data", {
-        "currentAgent": agent_id,
+        "currentAgent": (submitted or {}).get("agent_id", agent_id),
         "voicePackPrompt": VOICE_PACK_PROMPT,
     })
     return f"""
@@ -878,7 +850,7 @@ to this Home Assistant instance.</p>
     for the dashboard).</p>
 
     <form method="post" action="./save">
-      {csrf_field_html(csrf_token) if csrf_token else ''}
+      {csrf_field_html(csrf_token)}
       <input type="hidden" name="url" value="{html.escape(url)}">
       <!-- Token deliberately omitted. The save handler keeps the
            existing token when the form's token field is empty. -->
@@ -905,7 +877,7 @@ to this Home Assistant instance.</p>
   <form method="post" action="./disconnect" id="disconnect-form"
         data-confirm="Disconnect this speaker from Home Assistant?"
         data-confirm-danger="1">
-    {csrf_field_html(csrf_token) if csrf_token else ''}
+    {csrf_field_html(csrf_token)}
     <div class="form-actions">
       <button type="submit" class="btn btn--danger">Disconnect</button>
     </div>
@@ -933,19 +905,6 @@ def _forget_connection(path: str) -> None:
         delete_env_file(path)
 
 
-def _save_url(
-    handler: BaseHTTPRequestHandler, path: str, url: str,
-    existing: dict[str, str], **fields: Any,
-) -> bool:
-    """`_write_url`; False once a failed write is answered with a flash."""
-    try:
-        _write_url(path, url, existing, **fields)
-    except OSError as e:
-        flash_error(handler, "Could not save", e)
-        return False
-    return True
-
-
 def _get_index(cfg: dict[str, Any], handler: BaseHTTPRequestHandler) -> None:
     state = read_env_file(cfg["state_path"])
     ctx = begin_request(handler)
@@ -955,41 +914,44 @@ def _get_index(cfg: dict[str, Any], handler: BaseHTTPRequestHandler) -> None:
     ))
 
 
-def _get_reset(cfg: dict[str, Any], handler: BaseHTTPRequestHandler) -> None:
+def _get_reset(cfg: dict[str, Any], _handler: BaseHTTPRequestHandler) -> Flash:
     # A GET that mutates — hence read_guarded on its table entry. The
     # "different URL" link.
-    try:
+    with saving("Could not reset"):
         _forget_connection(cfg["state_path"])
-    except OSError as e:
-        flash_error(handler, "Could not reset", e)
-        return
-    send_see_other(handler, "./")
+    return Flash()
 
 
-def _post_discover(cfg: dict[str, Any], handler: BaseHTTPRequestHandler) -> None:
+def _post_discover(
+    cfg: dict[str, Any], _handler: BaseHTTPRequestHandler,
+) -> dict[str, Any]:
     # Read-only network probe — no CSRF. `read_guarded` still refuses a
     # DNS-rebinding or cross-site origin, so neither can trigger the LAN
     # scan.
     instances = discover_sync(
         cfg.get("discovery_timeout", DISCOVERY_TIMEOUT_SEC),
     )
-    send_json_response(handler, {"instances": instances})
+    return {"instances": instances}
 
 
-def _post_ready(cfg: dict[str, Any], handler: BaseHTTPRequestHandler) -> None:
+def _post_ready(
+    cfg: dict[str, Any], _handler: BaseHTTPRequestHandler,
+) -> dict[str, Any]:
     # Lightweight readiness — one HA call. Used by the connected-state
     # JS to poll for "is the daemon back up + HA still reachable"
     # without re-fetching the agent list on every iteration. Read-only;
     # `read_guarded` keeps a DNS-rebinding or cross-site origin from
     # probing HA state.
     state = read_env_file(cfg["state_path"])
-    send_json_response(handler, ready_sync(
+    return ready_sync(
         state.get(ENV_URL, ""), state.get(ENV_TOKEN, ""),
         verify_ssl=_ha_mod.verify_ssl_from_state(state),
-    ))
+    )
 
 
-def _post_verify(cfg: dict[str, Any], handler: BaseHTTPRequestHandler) -> None:
+def _post_verify(
+    cfg: dict[str, Any], _handler: BaseHTTPRequestHandler,
+) -> dict[str, Any]:
     # /verify uses whatever URL+token are saved (no form body) — the
     # "Test connection" button and the agent picker's on-load fetch
     # both call this against the persisted state. Read-only, so no CSRF
@@ -997,15 +959,15 @@ def _post_verify(cfg: dict[str, Any], handler: BaseHTTPRequestHandler) -> None:
     # version, and agent list, so `read_guarded` is what keeps a
     # DNS-rebinding or cross-site origin from fetching it.
     state = read_env_file(cfg["state_path"])
-    send_json_response(handler, verify_sync(
+    return verify_sync(
         state.get(ENV_URL, ""), state.get(ENV_TOKEN, ""),
         verify_ssl=_ha_mod.verify_ssl_from_state(state),
-    ))
+    )
 
 
 def _post_save(
     cfg: dict[str, Any], handler: BaseHTTPRequestHandler, form: dict[str, str],
-) -> None:
+) -> Flash:
     raw_url = (form.get("url") or "").strip()
     raw_token = (form.get("token") or "").strip()
     agent_id = (form.get("agent_id") or "").strip()
@@ -1029,16 +991,20 @@ def _post_save(
     else:
         verify_ssl = _ha_mod.verify_ssl_from_state(existing)
 
+    page = functools.partial(
+        _render_index,
+        {**existing, ENV_VERIFY_SSL: "1" if verify_ssl else "0"}, submitted=form,
+    )
     normalized_url = _normalize_url(raw_url)
     if not normalized_url:
-        flash_error(
-            handler,
-            "Couldn't parse that URL. Try "
-            "'http://homeassistant.local:8123' or "
+        raise Refused(
+            "That address can't be Home Assistant. Use one that starts with "
+            "http:// or https://, such as 'http://homeassistant.local:8123' or "
             "'http://192.168.1.42:8123'.",
+            render=page,
         )
-        return
 
+    write = functools.partial(_write_url, cfg["state_path"], normalized_url, existing)
     existing_token = existing.get(ENV_TOKEN, "").strip()
     # No token pasted: persist the URL alone and bounce to state 2 for the
     # token paste. That is state 1's URL-only submit (the token field is an
@@ -1047,9 +1013,9 @@ def _post_save(
     if not raw_token and (
         not existing_token or existing.get(ENV_URL, "") != normalized_url
     ):
-        if _save_url(handler, cfg["state_path"], normalized_url, existing):
-            send_see_other(handler, "./")
-        return
+        with saving(render=page):
+            write()
+        return Flash()
 
     token = raw_token or existing_token
     # We have URL + token. Validate against the live HA before
@@ -1060,18 +1026,16 @@ def _post_save(
         # Keep the URL in the env file so the user lands in state
         # 2 with a still-valid URL on the next render — only the
         # token gets dropped.
-        if _save_url(
-            handler, cfg["state_path"], normalized_url, existing,
-            verify_ssl=verify_ssl,
-        ):
-            flash_error(handler, result.get("error", "Connection failed."))
-        return
+        with saving(render=page):
+            write(verify_ssl=verify_ssl)
+        raise Refused(
+            result.get("error", "Connection failed.")
+            + " Paste the token again.",
+            render=functools.partial(_render_index, read_env_file(cfg["state_path"])),
+        )
 
-    if not _save_url(
-        handler, cfg["state_path"], normalized_url, existing,
-        token=token, agent_id=agent_id, verify_ssl=verify_ssl,
-    ):
-        return
+    with saving(render=page):
+        write(token=token, agent_id=agent_id, verify_ssl=verify_ssl)
 
     outcome = restart_voice_daemon().outcome
     # URL + token were validated against the live HA above; log the
@@ -1086,28 +1050,26 @@ def _post_save(
     # (daemon back up + HA still reachable). Only set it when a restart
     # actually happened, or the banner polls for one that never comes.
     target = "./?restarting=1" if outcome is RestartOutcome.RAN else "./"
-    flash_saved(handler, f"Connected to {label}.", outcome, location=target)
+    return Flash(f"Connected to {label}.", to=target, restart=outcome)
 
 
 def _post_disconnect(
     cfg: dict[str, Any], handler: BaseHTTPRequestHandler, _form: dict[str, str],
-) -> None:
-    try:
+) -> Flash:
+    with saving("Could not disconnect"):
         _forget_connection(cfg["state_path"])
-    except OSError as e:
-        flash_error(handler, "Could not disconnect", e)
-        return
     outcome = restart_voice_daemon().outcome
     log_event(logger, "ha.disconnect", client=handler.address_string())
-    flash_saved(handler, "Disconnected.", outcome)
+    return Flash("Disconnected.", restart=outcome)
 
 
-def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
+def _make_handler(overrides: Mapping[str, Any] | None = None) -> type[WizardHandler]:
+    cfg = {"state_path": HA_ENV_FILE, **(overrides or {})}
     # The tables live in this closure because they bind each route body to
     # `cfg`. Two POST guards sit side by side, so each entry wears its own.
     _GET_ROUTES: RouteTable = {
         "/": functools.partial(_get_index, cfg),
-        "/reset": read_guarded(functools.partial(_get_reset, cfg)),
+        "/reset": read_guarded(flash_refusals(functools.partial(_get_reset, cfg))),
     }
     _POST_ROUTES = {
         "/discover": read_guarded(functools.partial(_post_discover, cfg)),
@@ -1123,11 +1085,3 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
         post_guard = "per-body"
 
     return Handler
-
-
-def make_server(target, *, state_path: str = HA_ENV_FILE) -> ThreadingHTTPServer:
-    """Used by jasper.web.__main__ to colocate this server with the
-    other settings wizards inside one process. `target` is a
-    socket/tuple/int per systemd.make_http_server's contract."""
-    cfg = {"state_path": state_path}
-    return systemd.make_http_server(target, _make_handler(cfg))

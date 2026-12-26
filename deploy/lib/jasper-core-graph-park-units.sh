@@ -4,22 +4,15 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# This fragment is sourced, never executed. The shebang exists only so the
-# static linter assumes bash (matches deploy/lib/jasper-env-file.sh).
+# Sourced, never executed. The shebang is for the linter.
 
-# The audio clients to STOP before a core-graph (CamillaDSP / outputd /
-# fan-in) restart: the units that can hold a fan-in, Camilla, outputd, or
-# renderer ALSA endpoint during deploy churn, which would fail the graph start
-# with "Device or resource busy".
+# The audio clients to STOP before a restart of the core graph: each can hold a fan-in,
+# Camilla, outputd or renderer ALSA endpoint, and the graph start then fails with "Device or
+# resource busy".
 #
-# Scope: this is the DEPLOY park set (full speaker hardware ownership
-# reclaim). It is deliberately NOT
-# jasper.local_sources.registry.local_source_park_units() (the multiroom-
-# follower set, which parks bluealsa/bt-agent/usbsink and omits the core
-# daemons). Keep them separate.
-#
-# Missing units are harmless on streambox or partial installs: the consumer
-# stops best-effort and ignores not-found.
+# NOT the set of a multiroom follower, local_source_park_units() in
+# jasper.local_sources.registry: that one also parks bluealsa, bt-agent and usbsink, and no
+# core daemon. A missing unit is harmless: the consumer ignores not-found.
 
 # SC2034 (appears unused) — consumed by deploy/lib/install/systemd-units.sh.
 # shellcheck disable=SC2034

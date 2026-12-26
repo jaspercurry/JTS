@@ -158,11 +158,11 @@ function renderRound(env) {
 
 // The active-only parts are served hidden. A speaker
 // with no active crossover (`screen: not_applicable`) keeps them hidden and
-// shows the run card only for a run or a failure's next step.
+// shows the run card only for a run or an action.
 function renderKind(env) {
   const active = env.active !== false;
   for (const node of els.activeOnly) node.hidden = !active;
-  els.runCard.hidden = !active && !env.capture && !env.next_action;
+  els.runCard.hidden = !active && !env.capture && !env.next_action && !env.alternate_actions?.length;
 }
 
 function renderSteps(steps) {
@@ -207,7 +207,7 @@ function renderActions(primary, alternates = [], note = '', timing = {}) {
   const actions = [primary, ...(Array.isArray(alternates) ? alternates : [])]
     .filter(Boolean);
   actions.forEach((action, index) => {
-    const className = index === 0 ? 'btn btn--primary' : 'btn btn--ghost';
+    const className = action === primary ? 'btn btn--primary' : 'btn btn--ghost';
     let control;
     if (action.href && !action.endpoint) {
       control = el('a', {
@@ -565,11 +565,13 @@ async function runAction(action, button) {
     // A join answers before any sound: the tone waits for the placement.
     const released = Boolean(response?.released);
     const takeStarted = (captureStarted && response.capture.status !== 'awaiting_join') || released;
-    setStatus(takeStarted ? 'Measurement started.' : 'Updated.', 'ok');
+    if (response?.status === 'needs_attention') setStatus(response.issues[0].message, 'bad');
+    else setStatus(takeStarted ? 'Measurement started.' : 'Updated.', 'ok');
     takeAcknowledged = captureStarted || released || sessionBusy(envelope);
     await refresh();
   } catch (error) {
-    const failureMessage = error && error.message ? error.message : String(error);
+    // An apply that did not load answers with `issue`, not with `error`.
+    const failureMessage = error?.body?.issue?.message || error?.message || String(error);
     const refusalAction = error && error.body && error.body.next_action
       ? error.body.next_action : null;
     setStatus(failureMessage, 'bad', refusalAction);

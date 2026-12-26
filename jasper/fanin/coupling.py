@@ -4,17 +4,15 @@
 
 """fan-in → CamillaDSP coupling vocabulary (ring devices, wire, emit kwargs).
 
-The single source of truth for HOW the fan-in mixer's summed program reaches
-CamillaDSP's capture. ONE transport: ``shm_ring``, the end-to-end SHM-ring path
-(Ring A + Ring B). fan-in writes Ring A (program.ring) that CamillaDSP captures
-via ``jts_ring_capture``; CamillaDSP writes its post-DSP program to Ring B (or
-to the ACTIVE ring on an armed roleful box). See ADR-0100 — a topology the ring
-cannot serve parks under its own name
-(:mod:`jasper.control.transport_eligibility`); it never falls back.
+The single source of truth for HOW fan-in's summed program reaches CamillaDSP's
+capture. ONE transport, ``shm_ring``: fan-in writes Ring A (program.ring), which
+CamillaDSP captures via ``jts_ring_capture``; CamillaDSP writes its post-DSP
+program to Ring B, or to the ACTIVE ring on an armed roleful box. A topology the
+ring cannot serve parks under its own name
+(:mod:`jasper.control.transport_eligibility`); it never falls back. See ADR-0100.
 
-This module is import-cheap (stdlib plus :mod:`jasper.platform.env_file`) so
-socket-activated web surfaces and the config emitters can resolve the ring
-without pulling in NumPy/SciPy.
+Import-cheap on purpose: socket-activated web surfaces and the config emitters
+resolve the ring without pulling in NumPy/SciPy.
 """
 
 from __future__ import annotations
@@ -26,32 +24,21 @@ from typing import Any, Final, TypedDict, cast
 
 from jasper.platform.env_file import read_value
 
-# Ring A: fan-in writes an SPSC SHM ring (``jasper_ring::RingWriter``) that
-# CamillaDSP reads via the CAPTURE direction of the ``jts_ring`` ioplug. The Rust
-# ``Coupling::ShmRing`` normalizer MUST agree with this token.
 COUPLING_SHM_RING = "shm_ring"
 
-# Ring A SHM ring file + slot-count env vars. fan-in creates the ring at
-# ``JASPER_FANIN_RING_PATH`` with ``JASPER_FANIN_RING_SLOTS`` slots; the Rust
-# daemon resolves both with the SAME defaults (``config.rs`` — a second,
-# independent literal, not derived from this one; #4805 tracks converging the
-# two). The n_slots <-> JASPER_FANIN_RING_SLOTS pairing is the drift axis with
-# the ioplug conf.d geometry, validated by the ring header at attach.
+# The Rust daemon (``rust/jasper-fanin/src/config.rs``) spells both defaults as
+# its own literals. The slot count must also match ``n_slots`` in the ioplug
+# conf.d; the ring header check at attach refuses a disagreement.
 RING_PATH_ENV_VAR = "JASPER_FANIN_RING_PATH"
 DEFAULT_FANIN_RING_PATH = "/dev/shm/jts-ring/program.ring"
 RING_SLOTS_ENV_VAR = "JASPER_FANIN_RING_SLOTS"
-# Ring A/B slot size in frames. Compile-time on the other three ends with no env
-# override, so this is the only slot size the transport carries: mirrors
+# Ring slot size in frames, compile-time on every other end too:
 # rust/jasper-ring/src/layout.rs RING_SLOT_FRAMES and c/jts-ring-ioplug/
-# pcm_jts_ring.c JTS_RING_DEFAULT_PERIOD. jasper.fanin.ring_conf.render_ring_conf_wire
-# refuses any other period — the ioplug would attach against a geometry fan-in
-# never builds and crash at arm instead of refusing.
+# pcm_jts_ring.c JTS_RING_DEFAULT_PERIOD.
 RING_SLOT_FRAMES = 128
-# 4 slots (512 frames ~= 10.7 ms) since #4124: jts4 measured full_waits on
-# nearly every period at the prior 2-slot floor, producing ~120 CamillaDSP
-# short-read WARNs/hour with the producer and consumer in lockstep. Widening
-# gives CamillaDSP's capture a cushion instead of removing the back-pressure
-# path (MAX_FULL_WAIT_TICKS, rust/jasper-ring/src/writer.rs, is unchanged).
+# 4 slots (512 frames ~= 10.7 ms): at 2 slots jts4 measured full_waits on nearly
+# every period and ~120 CamillaDSP short-read WARNs/hour, producer and consumer
+# in lockstep (#4124).
 DEFAULT_FANIN_RING_SLOTS = 4
 
 
@@ -61,14 +48,8 @@ def ring_capacity_frames(pcm: str) -> int:
     The bound a CamillaDSP ``chunksize`` crossing that PCM has to clear:
     CamillaDSP sets ``avail_min`` to its chunk, and ALSA refuses an ``avail_min``
     larger than the device's buffer. A property of the TRANSPORT, not of the
-    fitted DAC — compile-time constants shared by each ring's writer and ioplug,
-    so a given ring is the same size on every box. NOT one number for every PCM,
-    though: Ring A (``RING_CAPTURE_DEVICE``) widened to
-    :data:`DEFAULT_FANIN_RING_SLOTS` slots (#4124) while Ring B
-    (``RING_PLAYBACK_DEVICE``) and the active ring (``RING_ACTIVE_PLAYBACK_DEVICE``)
-    stayed at :data:`DEFAULT_OUTPUTD_RING_SLOTS`. Not env-derived: the ioplug
-    takes its slot count from the conf.d block, and a disagreeing pair fails the
-    attach rather than resizing anything.
+    fitted DAC. Not env-derived: the ioplug takes its slot count from the conf.d
+    block, and a disagreeing pair fails the attach rather than resizing anything.
     """
     if pcm == RING_CAPTURE_DEVICE:
         slots = DEFAULT_FANIN_RING_SLOTS
@@ -86,7 +67,6 @@ RING_CAMILLA_ENABLE_RATE_ADJUST = False
 
 
 class RingCamillaGeometry(TypedDict):
-    """The four CamillaDSP latency fields :data:`RING_CAMILLA_GEOMETRY` fills."""
 
     chunksize: int
     target_level: int
@@ -94,13 +74,9 @@ class RingCamillaGeometry(TypedDict):
     enable_rate_adjust: bool
 
 
-# The one geometry of every ring-ended graph: the ACTIVE ring's per-driver graph
-# (``active_emit_devices``) and the flat boot graph
-# (``emit_flat_outputd_cutover_config``) pass it explicitly, and
-# ``camilla.latency.resolve_camilla_latency_for_devices`` resolves it for every
-# other graph. Certified together: chunk 128 is one ring slot, queuelimit 1 makes
-# the slot handshake blocking, and rate_adjust is off because that leaves the
-# rate controller nothing to steer.
+# The one geometry of every ring-ended graph. Certified together: chunk 128 is
+# one ring slot, queuelimit 1 makes the slot handshake blocking, and rate_adjust
+# is off because that leaves the rate controller nothing to steer.
 RING_CAMILLA_GEOMETRY: Final[RingCamillaGeometry] = cast(
     RingCamillaGeometry,
     MappingProxyType(
@@ -113,89 +89,61 @@ RING_CAMILLA_GEOMETRY: Final[RingCamillaGeometry] = cast(
     ),
 )
 
-# Ring A capture device. CamillaDSP captures it as an ALSA device named by the
-# ioplug conf.d block (``deploy/alsa/conf.d/60-jts-ring.conf``). Pinned here so
-# the hand generator (``make-camilla-ring-config.sh`` capture-swap mode) and the
-# Rust writer stay one SSOT.
+# Ring A's CAPTURE end, named by the ioplug conf.d block
+# (``deploy/alsa/conf.d/60-jts-ring.conf``).
 RING_CAPTURE_DEVICE = "jts_ring_capture"
 
 RING_WIRE_FORMAT_WIDE = "S32_LE"
 
-# Ring A's channel count. fan-in's mixer is stereo and not configurable
-# (``mixer.rs``'s ``CHANNELS: u32 = 2``), so Ring A is 2 on every box — unlike
-# Ring B's, this is not a per-topology axis. Mirrors
-# ``jasper.active_speaker.output_contract.RING_STEREO_PROGRAM_CHANNELS``, the
-# same number reached from the topology side; a contract test pins them equal.
+# fan-in's mixer is stereo and not configurable (``rust/jasper-pcm/src/lib.rs``
+# ``CHANNELS``), so Ring A is 2 on every box — unlike Ring B's, this is not a
+# per-topology axis.
 RING_A_CHANNELS = 2
 
-# ---------------------------------------------------------------------------
-# Ring B (camilla -> outputd playback bridge): CamillaDSP writes its post-DSP
-# stereo program to content.ring via the ``jts_ring_playback`` ioplug, which
-# jasper-outputd reads one slot per DAC period.
-#
-# The env key below is read by the Rust ``jasper-outputd`` daemon
-# (``rust/jasper-outputd/src/config.rs``). Ring A and Ring B are SEPARATE
-# ring files that can be tuned independently: Ring B stays at the 2-slot
-# ping-pong floor (outputd's compiled-in constant, not an env key), while
-# Ring A widened to 4 slots (#4124) for cushion against CamillaDSP
-# short-reads.
+# Ring B: CamillaDSP writes its post-DSP stereo program to content.ring via the
+# ``jts_ring_playback`` ioplug; jasper-outputd reads one slot per DAC period.
 OUTPUTD_RING_PATH_ENV_VAR = "JASPER_OUTPUTD_SHM_RING_PATH"
 DEFAULT_OUTPUTD_RING_PATH = "/dev/shm/jts-ring/content.ring"
-# Ring B's n_slots. NOT env-derived (unlike the path above): outputd's reader
-# takes it from its own compiled-in ``jasper_ring::RING_SLOTS``
-# (rust/jasper-ring/src/layout.rs), so this literal exists only for Python-side
-# capacity math (:func:`ring_capacity_frames`) and must track that constant.
+# NOT env-derived: outputd's reader takes its depth from its compiled-in
+# ``jasper_ring::RING_SLOTS`` (rust/jasper-ring/src/layout.rs), so this literal
+# must track that constant.
 DEFAULT_OUTPUTD_RING_SLOTS = 2
 
-# The CamillaDSP→outputd content hop's width. Wide, so
-# CamillaDSP's float math stays wide all the way to outputd's i32 program spine
-# and the ONE deliberate output quantization happens at the DAC edge, at the
-# DAC's own declared width — outputd's mixing, ducking and trim then do their
-# arithmetic on full-resolution content.
+# Wide, so CamillaDSP's float math stays wide all the way to outputd's i32
+# program spine and the ONE deliberate output quantization happens at the DAC
+# edge, at the DAC's own declared width.
 DEFAULT_PLAYBACK_FORMAT = "S32_LE"
 
-# Ring B playback device — the WRITE direction of the same ``jts_ring`` plugin
-# whose CAPTURE direction is ``jts_ring_capture``. Its wire is whatever
-# :func:`jasper.route.ring_wire.resolve_ring_wire` resolves for the box: the layout's accept-set
-# (``jasper_ring::Geometry::validate_self``) admits both S16LE and S32LE, so the
-# resolver, not the layout, holds the wire to one of them.
+# The layout's accept-set (``jasper_ring::Geometry::validate_self``) admits both
+# S16LE and S32LE, so :func:`jasper.route.ring_wire.resolve_ring_wire`, not the
+# layout, holds this ring's wire to one of them.
 RING_PLAYBACK_DEVICE = "jts_ring_playback"
 
-# ---------------------------------------------------------------------------
-# The ACTIVE ring — a THIRD ring file and ioplug PCM, carrying a roleful box's
-# POST-crossover per-driver program from CamillaDSP to outputd. The role is
-# carried in the NAME, not inferred from a width: on a two-way roleful box the
-# active lane is also 2 channels, so no channel-count test can tell it apart
-# from Ring B's stereo program.
+# The ACTIVE ring carries a roleful box's POST-crossover per-driver program from
+# CamillaDSP to outputd. The role is carried in the NAME, not inferred from a
+# width: on a two-way box the active lane is also 2 channels, so no channel-count
+# test can tell it apart from Ring B's stereo program.
 #
 # THE SPELLING IS LOAD-BEARING. ``forbidden_playback_token``
 # (:mod:`jasper.active_speaker.camilla_yaml`) is a case-insensitive SUBSTRING
-# test over ``FORBIDDEN_ACTIVE_PLAYBACK_TOKENS``, which carries Ring B's name.
-# ``"jts_ring_playback" in "jts_ring_active_playback"`` is False, so this
-# spelling is safe, while ``jts_ring_playback_active`` would self-block every
-# active emit. Both directions are pinned by
-# ``tests/test_ring_active_endpoint.py``.
+# test over tokens that include Ring B's name, so ``jts_ring_playback_active``
+# would self-block every active emit.
 RING_ACTIVE_PLAYBACK_DEVICE = "jts_ring_active_playback"
 DEFAULT_OUTPUTD_ACTIVE_RING_PATH = "/dev/shm/jts-ring/active-content.ring"
 
-# The reconciler's marker that outputd's endpoint IS the active ring. Written by
-# ``deploy/bin/jasper-audio-hardware-reconcile`` in the SAME helper, from the
-# SAME decision, as ``JASPER_OUTPUTD_ACTIVE_LANE``: one fact with two consumers.
-# outputd bails on the incoherent pair (marker without the lane), and on the
-# central ring enforces the biconditional "the active ring path may be
-# read ONLY by an armed active endpoint, and an armed active endpoint may read
-# ONLY the active ring path".
+# The marker that outputd's endpoint IS the active ring, written together with
+# ``JASPER_OUTPUTD_ACTIVE_LANE`` (one fact, two consumers). outputd refuses to
+# start on the marker without the lane, and enforces the biconditional "the
+# active ring path may be read ONLY by an armed active endpoint, and an armed
+# active endpoint may read ONLY that path".
 OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR = "JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT"
 
 
-# ---------------------------------------------------------------------------
-# The named transport SHAPES. ``TransportTopology.name`` is the discriminator
-# every consumer matches on, so each distinct transport gets its own name: an
-# exhaustive match over named shapes fails LOUD on one nobody handled.
+# The named transport SHAPES. Each distinct transport gets its own name, so an
+# exhaustive match fails LOUD on one nobody handled.
 #
 # ``shm_ring_active`` is selected on the reconciler's endpoint MARKER,
-# deliberately NOT on the observed ``camilla_playback_device``:
-# selecting on the observed device would make
+# deliberately NOT on the observed ``camilla_playback_device``: that would make
 # :func:`jasper.route.transport_coherence.transport_coherence_errors`'s playback
 # comparison vacuous.
 TRANSPORT_SHM_RING_ACTIVE = "shm_ring_active"
@@ -203,7 +151,6 @@ TRANSPORT_SHM_RING_ACTIVE = "shm_ring_active"
 # and no CENTRAL post-DSP ring is attached. Ring A is still live here and must
 # keep being compared.
 TRANSPORT_DAC_CONTENT_RING = "dac_content_ring"
-# Every named shape, so an exhaustive consumer can assert it handled one.
 TRANSPORT_SHAPES = frozenset(
     (
         COUPLING_SHM_RING,
@@ -211,11 +158,10 @@ TRANSPORT_SHAPES = frozenset(
         TRANSPORT_DAC_CONTENT_RING,
     )
 )
-# Every shape whose post-DSP hop is an SHM ring CamillaDSP drives. Membership,
-# never a ``==`` on one name: a consumer that tested only ``shm_ring`` would
-# silently skip an active-ring box. The dac-content shape is
-# NOT a member — its post-DSP hop is a ring CamillaDSP does not drive, so every
-# camilla-endpoint comparison here is meaningless there.
+# Every shape whose post-DSP hop is an SHM ring CamillaDSP drives. Test
+# membership, never ``==`` on one name: a consumer that tested only ``shm_ring``
+# would silently skip an active-ring box. The dac-content shape is NOT a member,
+# so every camilla-endpoint comparison is meaningless there.
 RING_TRANSPORT_SHAPES = frozenset((COUPLING_SHM_RING, TRANSPORT_SHM_RING_ACTIVE))
 
 
@@ -242,12 +188,6 @@ class TransportTopology:
 def ring_active_endpoint_armed(env: "Mapping[str, str] | None" = None) -> bool:
     """Is outputd's content endpoint armed as the ACTIVE ring on this box?
 
-    Reads :data:`OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR`, whose single writer is
-    ``jasper-audio-hardware-reconcile``. Truthy is the same vocabulary outputd's
-    ``env_switch`` accepts (:data:`SWITCH_ON_WORDS`, case-insensitive) so
-    the Python control plane and the Rust reader cannot disagree about what
-    "armed" means.
-
     ``env`` is authoritative when passed. ``None`` reads the persisted
     ``outputd.env`` FILE FRESH: the socket-activated wizards and the long-lived
     control daemon never ``EnvironmentFile=`` it and stay alive across a
@@ -273,9 +213,7 @@ def switch_is_on(raw: "str | None") -> bool:
     return (raw or "").strip().lower() in SWITCH_ON_WORDS
 
 
-#: The armed half of ``env_switch`` (``rust/jasper-env/src/lib.rs``).
-#: Spelled here so "armed" means one thing across the two languages, for every
-#: on/off key the daemons read (fan-in's feature gates, outputd's lane markers).
+#: The on-words of both Rust daemons' ``env_switch`` (``rust/jasper-env/src/lib.rs``).
 SWITCH_ON_WORDS = frozenset(("1", "true", "yes", "on", "enabled"))
 
 #: The outputd env key that arms the bonded dac-content ring as a box's content
@@ -296,19 +234,16 @@ class RingWire:
     field-by-field: ONE resolution, four declarers.
 
     **Equality only, never a ranking.** A declared wire either equals the
-    resolved one or the end refuses to arm. No axis here supports a "wider is
-    fine" claim: no width-ranking primitive exists in-repo, and ``S24_3LE`` —
-    live on the DAC edge — already breaks any ordering by byte count.
+    resolved one or the end refuses to arm. ``S24_3LE``, live on the DAC edge,
+    breaks any ordering by byte count.
 
     ``n_slots`` is deliberately NOT an axis here even though the attach compares
-    it: Ring A has a per-ring owner already (:func:`resolve_ring_slots`) that
-    reads env this object cannot see, and Ring B's is outputd's compiled-in
-    ``jasper_ring::RING_SLOTS`` — no env resolves it.
+    it: Ring A's comes from an env this object cannot see
+    (:func:`resolve_ring_slots`), and Ring B's is compiled into outputd.
 
-    ``ring_active_channels`` is the ACTIVE ring's width, kept separate from
-    ``ring_b_channels`` because one field per ring END is what keeps a 2-way
-    box's identical widths from hiding a crossed answer. ``None`` means this box
-    has no active ring.
+    ``ring_active_channels`` is kept separate from ``ring_b_channels`` because
+    one field per ring END is what keeps a 2-way box's identical widths from
+    hiding a crossed answer. ``None`` means this box has no active ring.
     """
 
     sample_format: str
@@ -318,9 +253,7 @@ class RingWire:
     ring_active_channels: int | None = None
 
 
-# Every ALSA PCM name the ring ioplug owns, in ring order (A, B, ACTIVE) — the
-# set answering "is this end of the graph a ring end?" for both the emitter side
-# and the arm gate.
+# Every ALSA PCM name the ring ioplug owns: is this end of the graph a ring end?
 RING_PCM_DEVICES = (
     RING_CAPTURE_DEVICE,
     RING_PLAYBACK_DEVICE,
@@ -328,12 +261,7 @@ RING_PCM_DEVICES = (
 )
 
 def resolve_ring_path(raw_path: str | None) -> str:
-    """Resolve the Ring A SHM ring file path from a raw env value.
-
-    Empty / unset → :data:`DEFAULT_FANIN_RING_PATH`. Trims whitespace. The Rust
-    daemon resolves ``JASPER_FANIN_RING_PATH`` the same way so the writer and the
-    ioplug conf.d block name the same ring file.
-    """
+    """Resolve the Ring A SHM ring file path from a raw env value."""
     if raw_path is None:
         return DEFAULT_FANIN_RING_PATH
     value = raw_path.strip()
@@ -347,13 +275,11 @@ RING_SLOTS_MAX = 16
 def resolve_ring_slots(raw_slots: str | None) -> int:
     """Resolve the Ring A n_slots from a raw env value.
 
-    Empty / unset → :data:`DEFAULT_FANIN_RING_SLOTS`. A present-but-out-of-range
-    or unparseable value FAILS LOUD (:class:`ValueError`) rather than silently
-    clamping: the ioplug conf.d block and the daemon would then disagree on the
-    ring depth. The range :data:`RING_SLOTS_MIN`..=:data:`RING_SLOTS_MAX` mirrors
-    the ring header's ``MIN_N_SLOTS`` / ``MAX_N_SLOTS`` and ``config.rs``'s
-    ``RING_SLOTS_MIN`` / ``RING_SLOTS_MAX``, which ``anyhow::bail!``s on the same
-    range.
+    A present-but-out-of-range or unparseable value FAILS LOUD
+    (:class:`ValueError`) rather than silently clamping: the ioplug conf.d block
+    and the daemon would then disagree on the ring depth. The range mirrors
+    ``MIN_N_SLOTS`` / ``MAX_N_SLOTS`` (rust/jasper-ring/src/layout.rs), on which
+    fan-in refuses to start too.
     """
     if raw_slots is None:
         return DEFAULT_FANIN_RING_SLOTS
@@ -385,22 +311,13 @@ def dac_content_lane_marker_armed(env: "Mapping[str, str]") -> bool:
     (:func:`jasper.platform.env_load.outputd_reconciled_env`): the marker lives
     in outputd's second ``EnvironmentFile=`` layer.
 
-    :data:`DAC_CONTENT_LANE_ENV`'s single writer is
-    ``jasper.multiroom.reconcile.outputd_grouping_env``. A BARE marker, so the
-    accept-set is outputd's own ``env_switch`` vocabulary
-    (:data:`SWITCH_ON_WORDS`) and ``=0`` is not armed — a reader testing
-    mere PRESENCE would call a cleared bond armed, since that writer clears by
-    writing the key EMPTY.
+    Test the value, never mere presence: a blank value and ``=0`` are not armed.
     """
     return switch_is_on(env.get(DAC_CONTENT_LANE_ENV))
 
 
 def resolve_outputd_ring_path(raw_path: str | None) -> str:
-    """Resolve the Ring B (content) SHM ring file path from a raw env value.
-
-    Empty / unset -> :data:`DEFAULT_OUTPUTD_RING_PATH`. Trims whitespace. The Rust
-    outputd daemon resolves ``JASPER_OUTPUTD_SHM_RING_PATH`` the same way.
-    """
+    """Resolve the post-DSP ring's SHM file path from a raw env value."""
     if raw_path is None:
         return DEFAULT_OUTPUTD_RING_PATH
     value = raw_path.strip()
@@ -412,23 +329,15 @@ def outputd_ring_path_for(armed: bool) -> str:
     marker is armed, else Ring B's.
 
     outputd refuses every other pairing at startup (exit 78), so the marker's
-    writer writes this path in the same write as the marker. The ALSA ring
-    config (``deploy/alsa/conf.d/60-jts-ring.conf``) fixes both files, so no
-    other path has a writer.
+    writer writes this path in the same write as the marker.
     """
     return DEFAULT_OUTPUTD_ACTIVE_RING_PATH if armed else DEFAULT_OUTPUTD_RING_PATH
 
 
-#: The CAPTURE half of :func:`jasper.route.ring_wire.capture_kwargs_for_coupling`'s result — see its
-#: docstring for why only this half may cross into an emit that owns its sink.
 CAPTURE_HALF_KEYS = ("capture_device", "capture_format")
 
 
 def capture_half(kwargs: Mapping[str, object]) -> dict[str, object]:
-    """Keep only :data:`CAPTURE_HALF_KEYS` — ONE owner of which keys those are.
-
-    For the three emits against a sink they already own (the leader's program bake
-    and both carrier paths); see :func:`jasper.route.ring_wire.capture_kwargs_for_coupling` for why only
-    this half may cross.
-    """
+    """Keep only :data:`CAPTURE_HALF_KEYS`, for an emit whose sink is already
+    owned; see :func:`jasper.route.ring_wire.capture_kwargs_for_coupling`."""
     return {key: value for key, value in kwargs.items() if key in CAPTURE_HALF_KEYS}

@@ -974,10 +974,10 @@ def test_a_header_source_that_raises_keeps_the_deploy_verdict(
 ):
     """The deploy reads `event=deploy.health` as its verdict (ADR-0248); a
     broken header source must not take that line or the exit code with it."""
-    def broken():
+    def broken(_path):
         raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "bad")
 
-    monkeypatch.setattr(_cli, "read_build_info", broken)
+    monkeypatch.setattr(_cli, "read_env_file", broken)
     results = [CheckResult("c", "fail", "down", reason="c_down")]
 
     code = doctor.render(list(results), core=True)

@@ -1,37 +1,30 @@
 [Unit]
 Description=Reconcile multi-room grouping (snapserver/snapclient) to the wizard intent
-# Mirrors jasper-aec-reconcile: a Type=oneshot that reads the
-# wizard-owned intent file and is the SINGLE writer of runtime state
-# (which of snapserver/snapclient run). It computes a fail-safe plan
-# from /var/lib/jasper/grouping.env (off / invalid => stop both;
-# leader => server + client; follower => client only) and applies it
-# via systemctl. The reconciler — not [Install] — enables/starts the
-# units on opt-in. A box that never paired has no grouping.env and skips
-# the pass; an unpair keeps the file, and the pass then stops both units.
+# Decides which of snapserver and snapclient run: off or an invalid file stops both, a
+# leader runs both, a follower only the client. A box that never paired has no
+# grouping.env and skips the pass; an unpair keeps the file, so that the pass stops
+# both units.
 ConditionPathExists=/var/lib/jasper/grouping.env
 After=sound.target jasper-camilla.service jasper-source-intent-reconcile.service
 Wants=sound.target jasper-camilla.service
 
 [Service]
 Type=oneshot
-# The reconciler's effective-role fact authorizes source starts. Persist a
-# prior follower deny across reboot in a dedicated root-owned directory rather
-# than group-writable /var/lib/jasper. Boot IDs still invalidate stale grants.
+# The role fact that authorizes source starts. A follower's deny must survive a
+# reboot, in a root-owned directory and not in the group-writable /var/lib/jasper.
+# Boot IDs invalidate stale grants.
 StateDirectory=jasper-grouping
 StateDirectoryMode=0755
 # Room for the longest pass: two starts of the source reconciler (drain a prior
-# activation, then converge the new role, 2562 s each), the first Snapcast
+# activation, then converge the new role, 1113 s each), the first Snapcast
 # install (420 s of apt), and the bounded unit actions between them.
-TimeoutStartSec=6194
+TimeoutStartSec=3296
 EnvironmentFile=-/etc/jasper/jasper.env
-# grouping.env is wizard-owned data, not a process environment. The Python
-# reconciler parses that fixed file itself; importing it here would let a
-# management-writable value influence this root interpreter before parsing.
+# grouping.env is not an EnvironmentFile= here: a value that the management pages can
+# write would reach this root interpreter before it parses the file itself.
 Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 UnsetEnvironment=LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT GLIBC_TUNABLES PYTHONPATH PYTHONHOME
 ExecStart=/opt/jasper/.venv/bin/python -m jasper.multiroom.reconcile --reason systemd
-StandardOutput=journal
-StandardError=journal
 
 [Install]
 WantedBy=multi-user.target

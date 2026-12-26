@@ -17,9 +17,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
 . "${SCRIPT_DIR}/_diagnostic_redaction.sh"
 
-# SYSTEMD_COLORS=0: `-t` makes journalctl colourise, and the redactor's
-# value-run regex can swallow a trailing colour-reset escape along with
-# the value it's redacting.
+# SYSTEMD_COLORS=0: with `-t`, journalctl colours its output, and the redactor can swallow a colour reset
+# after a value.
 if [[ $# -eq 0 ]]; then
     set -- 'jasper-*' librespot shairport-sync nqptp bluealsa bluealsa-aplay bt-agent
 fi
@@ -29,14 +28,9 @@ for u in "$@"; do
 done
 remote_cmd="SYSTEMD_COLORS=0 $(quote_args journalctl -f --output=short-iso "${units[@]}")"
 
-# Line-by-line through the shared redactor, not a piped `sed -u`: GNU's
-# unbuffered flag (-u) and BSD's (-l) aren't the same flag, and this
-# script runs on both. A read loop is unbuffered on either sed build and
-# fine for a human-paced tail; `ssh -t` still owns the remote pty, so
-# Ctrl-C still stops journalctl. `2>&1` puts remote stderr through the
-# redactor too — otherwise a no-tty invocation (`> f 2>&1`) lets it bypass
-# unscrubbed. `|| [[ -n "$line" ]]` keeps a final unterminated line instead
-# of `read` silently dropping it.
+# A read loop, because GNU sed (-u) and BSD sed (-l) spell "unbuffered" differently. `2>&1` sends the
+# remote stderr through the redactor too, and `|| [[ -n "$line" ]]` keeps a last line without a newline.
+# `ssh -t` owns the remote pty, so Ctrl-C stops journalctl.
 ssh -t "${PI_USER}@${PI_HOST}" "$remote_cmd" 2>&1 \
     | while IFS= read -r line || [[ -n "$line" ]]; do
         printf '%s\n' "$line" | redact_jasper_diagnostics

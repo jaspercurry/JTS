@@ -364,9 +364,10 @@ def test_post_save_persistence(branch, recent, verify_ssl, write_fails, tmp_path
     if recent and not connected:
         expected[ha.ENV_RECENT_URLS] = json.dumps(recent)
     writer.assert_called_once_with(str(path), expected, mode=ha.SECRET_ENV_MODE, owner=ha.HA_ENV_OWNER)
-    assert h.status == int(http.HTTPStatus.SEE_OTHER)
+    assert h.status == (422 if write_fails or branch == "rejected" else 303)
     assert restart.call_count == int(connected and not write_fails)
-    assert h.header_values("Location") == ["./?restarting=1" if connected and not write_fails else "./"]
+    if h.status == 303:
+        assert h.header_values("Location") == ["./?restarting=1" if connected else "./"]
     if branch in ("url-only", "changed-url"):
         verifier.assert_not_called()
     else:
@@ -409,8 +410,6 @@ def test_disconnect_whose_delete_fails_flashes_a_failure(tmp_path, monkeypatch):
         ha, "restart_voice_daemon",
         lambda: RestartResult(restarts.append(None) or RestartOutcome.RAN),
     )
-    flash_error = Mock(wraps=ha.flash_error)
-    monkeypatch.setattr(ha, "flash_error", flash_error)
     path = tmp_path / "home_assistant.env"
     path.write_text("JASPER_HA_URL=http://ha.test:8123\n")
 
@@ -425,9 +424,9 @@ def test_disconnect_whose_delete_fails_flashes_a_failure(tmp_path, monkeypatch):
     )
     h.do_POST()
 
-    flash_error.assert_called_once()
     assert h.status == int(http.HTTPStatus.SEE_OTHER)
     assert h.header_values("Location") == ["./"]
+    assert any(c.startswith("jts_flash=danger") for c in h.header_values("Set-Cookie"))
     assert restarts == []
     assert path.exists()
 

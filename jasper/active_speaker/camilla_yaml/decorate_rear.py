@@ -70,12 +70,11 @@ def _mute_unfitted_rear_outputs(
     *,
     excited_target_ids: Collection[str] = (),
 ) -> str:
-    # Remove when the typed branch-transfer section owns rear protection and
-    # routing/polarity qualification (issue #5161). A tune with no rear document has no rear stage (ADR-0483).
+    # Remove when the typed branch-transfer section owns rear protection and routing/polarity qualification (issue
+    # #5161). A tune with no rear document has no rear stage (ADR-0483).
     #
-    # ``excited_target_ids`` names the physical targets a measurement take
-    # drives on their own program channel: muting one would record silence
-    # where the take needs its rear sweep. Measurement graphs only.
+    # ``excited_target_ids`` names the physical targets a measurement take drives on their own program channel: muting
+    # one would record silence. Measurement graphs only.
     rear = [output.index for output in preset.channel_map.outputs
             if output.output_variant == "rear"
             and measurement_target_id(output.driver_role, output.output_variant)

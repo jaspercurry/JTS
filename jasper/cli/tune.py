@@ -125,8 +125,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 def _main(argv: Sequence[str] | None) -> int:
     words = sys.argv[1:] if argv is None else list(argv)
     only = next((word for word in words if not word.startswith("-")), "")
-    # Resolving a round id reads the round store, which faults for a user the
-    # speaker's state is closed to: the guard runs before that parse.
+    # Resolving a round id reads the round store, which faults for a user the speaker's state is
+    # closed to: the guard runs before that parse.
     parser = build_parser(resolve_rounds=False, only=only)
     args = parser.parse_args(argv)
     group = _VERBS[args.verb][0]

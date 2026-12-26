@@ -48,9 +48,6 @@ pub fn build_config(enabled: bool) -> HostClockConfig {
 
 pub fn build_obs(signals: &HostClockSignals) -> Obs {
     Obs {
-        // The lane's mix mute applies downstream of the capture, so the ladder keeps
-        // steering a muted lane and it stays converged for the next un-mute.
-        preempted: false,
         host_connected: signals.direct.present.load(Ordering::Relaxed),
         playing: signals.resampler.locked.load(Ordering::Relaxed),
         // Not mid cushion-refill either: that ramp re-enters mid-session, which the raw
@@ -424,7 +421,6 @@ mod tests {
         assert!(!obs.host_connected);
         assert!(!obs.playing);
         assert!(!obs.steady, "resampler unlocked ⇒ Obs.steady false");
-        assert!(!obs.preempted, "fan-in never sees a preempt on this lane");
 
         s.direct.present.store(true, Ordering::Relaxed);
         s.resampler.locked.store(true, Ordering::Relaxed);

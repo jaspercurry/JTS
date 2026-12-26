@@ -5,11 +5,9 @@
 """The H2/H3 reading a take banks at capture, and the distortion view over it.
 
 Harmonic images precede the linear IR by L·ln(order), so the distortion
-kernel uses a wider pre-guard than the normal response analysis. The reading
-deconvolves each per-driver sweep on the samples, anchors, drift and
-calibration its take's analysis read, and the view opens no recording
-(ADR-0394). The id leaves the fader out, so a MEASURE take's drive rests on
-the session volume it recorded, labelled so and checked against the fader
+kernel uses a wider pre-guard than the normal response analysis. The view opens
+no recording (ADR-0394). The stimulus id leaves the fader out, so a MEASURE
+take's drive rests on the session volume it recorded, checked against the fader
 readback it banked.
 """
 
@@ -55,34 +53,27 @@ from .record_index import measurement_documents, record_path
 logger = logging.getLogger(__name__)
 _FIELDS = JsonFields(CodedFieldError)
 
-#: The artifact's own kind tag, so a file found loose says what it is.
 HARMONICS_ARTIFACT_KIND = "jts_crossover_v2_harmonic_distortion"
 
-#: The orders read. Not imported from
-#: :data:`~jasper.audio_measurement.deconv.DEFAULT_HARMONIC_ORDERS`
-#: even though it holds the same pair today: that constant bounds what the
-#: ANALYSIS kernel will separate, this one is the product's choice of what
-#: to publish.
+#: The orders PUBLISHED. Not
+#: :data:`~jasper.audio_measurement.deconv.DEFAULT_HARMONIC_ORDERS`, which
+#: bounds what the ANALYSIS kernel will separate.
 HARMONIC_ORDERS: tuple[int, ...] = (2, 3)
 
-#: Excitation frequencies the rows are sampled at. A fixed ladder rather than
-#: the full FFT grid, because this document is read by an LLM operator and
-#: by a human at a terminal. Roughly third-octave from 150 Hz. Points
-#: outside a role's own band are omitted rather than published as null, so
-#: a row that exists is a row that was measured.
+#: Excitation frequencies the rows are sampled at: roughly third-octave from
+#: 150 Hz. Points outside a role's own band are omitted rather than published
+#: as null, so a row that exists is a row that was measured.
 PROBE_FREQUENCIES_HZ: tuple[float, ...] = (
     150.0, 200.0, 300.0, 400.0, 600.0, 800.0, 1000.0,
     1500.0, 2000.0, 3000.0, 4000.0, 6000.0, 8000.0,
 )
 
 #: Decimal places the published dB figures carry. One, because the pooling
-#: below is a median over sweeps whose own scatter is tenths of a dB.
-#: Digits past it would be arithmetic noise in a document that is
-#: content-fingerprinted downstream.
+#: is a median over sweeps whose own scatter is tenths of a dB.
 _DB_DECIMALS = 1
 
-#: Decimal places for THD percent, which is a small number where the first
-#: significant digit often sits three places in.
+#: Decimal places for THD percent, whose first significant digit often sits
+#: three places in.
 _PERCENT_DECIMALS = 3
 
 
@@ -94,8 +85,8 @@ def distortion_evidence(program: ExcitationProgram, analysis: Any, samples: np.n
                         calibration: CalibrationCurve | None) -> dict[str, Any] | None:
     """Each role's H2/H3 rows, pooled over its per-driver sweeps in the
     ``samples`` ``analysis`` read, at its anchors and drift, or their coded
-    gap, so the take banks its curves whatever this can read. A program with
-    no per-driver sweep, and a level probe, have none (ADR-0394)."""
+    gap. A program with no per-driver sweep, and a level probe, have none
+    (ADR-0394)."""
     sweeps = [segment for segment in program.stimulus_segments() if segment.kind == KIND_SWEEP]
     if not sweeps or is_level_probe(program):
         return None
@@ -118,19 +109,14 @@ def distortion_evidence(program: ExcitationProgram, analysis: Any, samples: np.n
 
 
 def _median(values: Sequence[float]) -> float:
-    """Median, or NaN over nothing — never a zero standing in for no data."""
+    """Median, or NaN over nothing: never a zero standing in for no data."""
     real = [value for value in values if math.isfinite(value)]
     return statistics.median(real) if real else float("nan")
 
 
 def _spread(values: Sequence[float]) -> float | None:
-    """Sample standard deviation across in-capture repeats, or ``None``.
-
-    ``None`` below two real values rather than 0.0: a sample standard
-    deviation is UNDEFINED at n=1 and a zero would say the repeats agreed.
-    ``statistics.stdev`` raises at n < 2, so the ``len < 2`` guard stands in
-    front of it.
-    """
+    """Sample standard deviation across in-capture repeats. ``None`` below two
+    real values: a 0.0 would say the repeats agreed."""
     real = [value for value in values if math.isfinite(value)]
     if len(real) < 2:
         return None
@@ -141,12 +127,9 @@ def _spread(values: Sequence[float]) -> float | None:
 
 
 def _nullable(value: float, decimals: int = _DB_DECIMALS) -> float | None:
-    """One rounded number, or ``None`` where the reading is not real.
-
-    NaN means "past this order's own band edge" and reaches JSON as ``null`` —
-    never as a number, because a very negative float would read as a
-    preternaturally clean driver exactly where nothing was measured.
-    """
+    """One rounded number, or ``None`` where the reading is not real: past the
+    order's own band edge a very negative float would read as a preternaturally
+    clean driver exactly where nothing was measured."""
     return round(float(value), decimals) if math.isfinite(value) else None
 
 
@@ -155,12 +138,9 @@ def _role_block(role: str, readings: list, orders: tuple[int, ...]) -> dict:
 
     Pooling is per capture on purpose: a MEASURE capture is one pose, so the
     sweeps of one role inside it are that pose's repeats and their scatter is
-    the RANDOM repeatability term (``linearization_envelope.compute_sigma_curve``
-    owns the statistic). Pooling across CAPTURES would mix in whatever differs
-    between takes (the unseparated case), so a round with two MEASURE captures
-    publishes two blocks. Pooling is BY GRID INDEX, valid because every sweep
-    of one role shares one ``SweepMeta``; asserted, because pooling by index
-    lies silently otherwise.
+    the RANDOM repeatability term. Pooling across CAPTURES would mix in whatever
+    differs between takes. Pooling is BY GRID INDEX, which lies silently unless
+    every sweep shares one grid.
     """
     first = readings[0]
     if not all(np.array_equal(r.freqs_hz, first.freqs_hz) for r in readings):
@@ -188,7 +168,7 @@ def _role_block(role: str, readings: list, orders: tuple[int, ...]) -> dict:
             row[f"h{order}_below_fundamental_db"] = _nullable(_median(values))
             row[f"h{order}_floor_below_fundamental_db"] = _nullable(_median(floors))
             # Majority vote, so one sweep's noise spike cannot flag a point the
-            # others read as clear — the same rule the summary below pools by.
+            # others read as clear.
             row[f"h{order}_floor_limited"] = (
                 None if not math.isfinite(_median(values))
                 else sum(limited) > len(limited) / 2
@@ -256,14 +236,12 @@ def _role_block(role: str, readings: list, orders: tuple[int, ...]) -> dict:
 
 
 def _session_volume_db(record: Mapping[str, Any]) -> float | None:
-    """The session volume a take recorded playing at, or ``None``."""
     provenance = record.get("provenance")
     return finite_float(provenance.get("session_volume_db")) if isinstance(provenance, Mapping) else None
 
 
 def _recorded_volume_drive(record: Mapping[str, Any], volume_db: float | None) -> dict[str, Any]:
-    """A MEASURE take's drive status: the id does not prove its recorded volume,
-    so it is labelled as recorded and checked against the fader readback."""
+    """A MEASURE take's drive status, checked against the fader readback."""
     if volume_db is None:
         return {"status": "unknown", "effective_peak_dbfs": None, "reason": "session_volume_unrecorded"}
     provenance = record.get("provenance")
@@ -278,9 +256,9 @@ def _recorded_volume_drive(record: Mapping[str, Any], volume_db: float | None) -
 
 def read_round_harmonics(bundle_dir: Path) -> dict[str, Any]:
     """The reading every MEASURE and candidate-branch take of this bundle
-    banked, whatever its verdict, with no recording read. A take whose analysis
-    failed, or whose reading banked a gap, is refused by its reason; a take
-    banked before the reading refuses the view (ADR-0394)."""
+    banked, whatever its verdict. A take whose analysis failed, or whose reading
+    banked a gap, is refused by its reason; a take banked before the reading
+    refuses the view (ADR-0394)."""
     blocks: list[dict[str, Any]] = []
     read: list[dict[str, Any]] = []
     refused: list[dict[str, Any]] = []
@@ -311,7 +289,6 @@ def read_round_harmonics(bundle_dir: Path) -> dict[str, Any]:
                                           _recorded_volume_drive(document, _session_volume_db(document)))}
             blocks.append({**block, "wav_sha256_12": take["wav_sha256_12"], "drive": drive})
     if not blocks:
-        # A round whose takes all refused for one reason refuses by it.
         reasons = {take["reason"] for take in refused}
         raise EvidenceUnavailable(reasons.pop() if len(reasons) == 1 else NO_ADMISSIBLE_CAPTURES,
                                   {"phases_seen": dict(phases), "refused": refused})

@@ -4,16 +4,23 @@
 
 from __future__ import annotations
 
+import json
 import logging
+from types import SimpleNamespace
 
 import pytest
 
-from jasper.platform.control_client import PEER_DETAIL_MAX_CHARS, ControlResponse
+from jasper.platform.control_client import (
+    PEER_DETAIL_MAX_CHARS,
+    ControlError,
+    ControlResponse,
+)
 from jasper.control.grouping_supervisor import (
     GroupingSupervisor,
 )
 from jasper.control.grouping_supervisor import logger as _gs_logger
 from jasper.grouping.config import GroupingConfig
+from jasper.multiroom import household_credential, peers
 from tests._log_events import event_fields
 
 
@@ -57,10 +64,6 @@ class _FakeSupervisor(GroupingSupervisor):
         self.status_results: list = []
         self.binding_results: list = []
         self.binding_calls = 0
-        self.peer_grouping_results: list = []
-        self.reassert_posts: list[tuple[str, dict, dict[str, str] | None]] = []
-        self.household_secret = ""
-        self.leader_hostname = "jts.local"
         self.kick_calls = 0
         self.kick_error: BaseException | None = None
         self.now: float = 0.0
@@ -87,36 +90,6 @@ class _FakeSupervisor(GroupingSupervisor):
             raise result
         return result
 
-    async def read_peer_grouping(self, peer_addr: str) -> dict | None:
-        if not self.peer_grouping_results:
-            return {
-                "enabled": True,
-                "role": "follower",
-                "channel": "right",
-                "bond_id": "bond-1",
-                "leader_addr": self.leader_hostname,
-                "peer_addr": "",
-                "peer_name": "",
-            }
-        result = self.peer_grouping_results.pop(0)
-        if isinstance(result, BaseException):
-            raise result
-        return result
-
-    async def post_peer_grouping(
-        self, peer_addr: str, body: dict,
-    ) -> tuple[bool, str]:
-        self.reassert_posts.append((peer_addr, body, self.household_headers()))
-        return True, "HTTP 200"
-
-    def household_headers(self) -> dict[str, str] | None:
-        if not self.household_secret:
-            return None
-        return {"X-JTS-Household": self.household_secret}
-
-    def leader_handle(self) -> str:
-        return self.leader_hostname
-
     async def kick_reconciler(self) -> None:
         self.kick_calls += 1
         if self.kick_error is not None:
@@ -124,10 +97,6 @@ class _FakeSupervisor(GroupingSupervisor):
 
     def _now(self) -> float:
         return self.now
-
-
-class _FileBackedHouseholdSupervisor(_FakeSupervisor):
-    household_headers = GroupingSupervisor.household_headers
 
 
 # ---------- watch gating ----------
@@ -347,100 +316,101 @@ async def test_binding_crash_does_not_block_starvation_watch():
 # ---------- autonomous reassertion ----------
 
 
-async def test_leader_reasserts_rostered_follower_with_household_secret(
-    monkeypatch, tmp_path,
-):
-    """Phase D: a leader repairing its roster peer presents X-JTS-Household."""
-    import jasper.multiroom.household_credential as hc
+PEER = "192.168.1.9"
+FOLLOWER_BODY = {
+    "enabled": True,
+    "role": "follower",
+    "channel": "right",
+    "bond_id": "bond-1",
+    "leader_addr": "jts.local",
+    "peer_addr": "",
+    "peer_name": "",
+}
 
-    secret_path = tmp_path / "household_secret"
-    secret_path.write_text("hh-secret\n")
-    monkeypatch.setattr(hc, "SECRET_FILE", str(secret_path))
 
-    sup = _FileBackedHouseholdSupervisor()
-    sup.cfg = _cfg(role="leader", channel="left", peer_addr="192.168.1.9")
-    sup.peer_grouping_results = [None]
+@pytest.fixture
+def peer_http(monkeypatch, tmp_path):
+    """Answer the roster peer's two endpoints: ``get`` and ``post`` hold the
+    response to return or the exception to raise; ``posts`` records the sent
+    requests. The household secret file starts absent."""
+    fake = SimpleNamespace(
+        get=ControlResponse(404, b""), post=ControlResponse(200, b""), posts=[],
+    )
+
+    def answer(result):
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    def fake_post(path, body, *, base_url, headers, **_kw):
+        fake.posts.append((base_url, path, body, headers))
+        return answer(fake.post)
+
+    monkeypatch.setattr(peers, "control_get", lambda path, **_kw: answer(fake.get))
+    monkeypatch.setattr(peers, "control_post", fake_post)
+    monkeypatch.setattr(peers, "self_addresses", lambda: set())
+    monkeypatch.setattr(peers, "leader_handle", lambda: "jts.local")
+    monkeypatch.setattr(
+        household_credential, "SECRET_FILE", str(tmp_path / "household_secret"),
+    )
+    return fake
+
+
+async def test_leader_reasserts_rostered_follower_with_household_secret(peer_http):
+    """A leader repairing its roster peer presents X-JTS-Household."""
+    household_credential.adopt("hh-secret")
+    sup = _FakeSupervisor()
+    sup.cfg = _cfg(role="leader", channel="left", peer_addr=PEER)
     sup.status_results = [SERVING]
 
     await sup._tick()
 
-    assert sup.reassert_posts == [(
-        "192.168.1.9",
-        {
-            "enabled": True,
-            "role": "follower",
-            "channel": "right",
-            "bond_id": "bond-1",
-            "leader_addr": "jts.local",
-            "peer_addr": "",
-            "peer_name": "",
-        },
+    assert peer_http.posts == [(
+        f"http://{PEER}:8780",
+        "/grouping/set",
+        FOLLOWER_BODY,
         {"X-JTS-Household": "hh-secret"},
     )]
     assert sup.reassert_attempt_count == 1
     assert sup.reassert_last_ok is True
 
 
-async def test_leader_reassert_omits_header_when_household_secret_absent(
-    monkeypatch, tmp_path,
-):
-    """Absent local secret stays safe: no fake header, no crash."""
-    import jasper.multiroom.household_credential as hc
-
-    monkeypatch.setattr(hc, "SECRET_FILE", str(tmp_path / "missing_secret"))
-
-    sup = _FileBackedHouseholdSupervisor()
-    sup.cfg = _cfg(role="leader", channel="left", peer_addr="192.168.1.9")
-    sup.peer_grouping_results = [None]
-    sup.status_results = [SERVING]
-
-    await sup._tick()
-
-    assert sup.reassert_posts[0][2] is None
-
-
-async def test_leader_reassert_skips_already_converged_follower():
+async def test_leader_reassert_skips_already_converged_follower(peer_http):
+    peer_http.get = ControlResponse(
+        200, json.dumps({"grouping": FOLLOWER_BODY}).encode(),
+    )
     sup = _FakeSupervisor()
-    sup.cfg = _cfg(role="leader", channel="left", peer_addr="192.168.1.9")
-    sup.peer_grouping_results = [{
-        "enabled": True,
-        "role": "follower",
-        "channel": "right",
-        "bond_id": "bond-1",
-        "leader_addr": "jts.local",
-        "peer_addr": "",
-        "peer_name": "",
-    }]
+    sup.cfg = _cfg(role="leader", channel="left", peer_addr=PEER)
     sup.status_results = [SERVING]
 
     await sup._tick()
 
-    assert sup.reassert_posts == []
+    assert peer_http.posts == []
     assert sup.reassert_attempt_count == 0
     assert sup.reassert_last_ok is True
 
 
-async def test_leader_reassert_skips_unrostered_or_non_pair_shape():
+async def test_leader_reassert_skips_unrostered_or_non_pair_shape(peer_http):
     sup = _FakeSupervisor()
-    sup.cfg = _cfg(role="leader", channel="mono", peer_addr="192.168.1.9")
+    sup.cfg = _cfg(role="leader", channel="mono", peer_addr=PEER)
     sup.status_results = [SERVING]
 
     await sup._tick()
 
-    assert sup.reassert_posts == []
+    assert peer_http.posts == []
 
 
-async def test_reassert_read_failure_does_not_block_starvation_watch():
+async def test_unreachable_peer_does_not_block_starvation_watch(peer_http):
+    peer_http.get = peer_http.post = ControlError("connection refused")
     sup = _FakeSupervisor(starved_threshold=1)
-    sup.cfg = _cfg(role="leader", channel="left", peer_addr="192.168.1.9")
+    sup.cfg = _cfg(role="leader", channel="left", peer_addr=PEER)
     sup.status_results = [STARVED]
-    sup.peer_grouping_results = [RuntimeError("peer read boom")]
 
     await sup._tick()
 
     assert sup.kick_calls == 1
-    assert sup.reassert_attempt_count == 1
-    assert sup.reassert_last_ok is True
+    assert sup.reassert_attempt_count == sup.reassert_failed_count == 1
+    assert sup.reassert_last_ok is False
 
 
 # ---------- snapshot ----------
@@ -469,34 +439,17 @@ async def test_snapshot_keys_and_values():
     }
 
 
-class _FakeErrorBodyClient:
-    def __init__(self, body: bytes, status: int = 400) -> None:
-        self._body = body
-        self._status = status
-
-    async def get(self, path, *, headers=None):
-        return ControlResponse(404, b"")  # not-ok: forces the POST branch
-
-    async def post(self, path, body, *, headers=None):
-        return ControlResponse(self._status, self._body)
-
-
-async def test_post_peer_grouping_redacts_secret_shaped_body_before_capping(
-    monkeypatch, tmp_path, caplog,
+async def test_reassert_redacts_secret_shaped_body_before_capping(
+    peer_http, caplog,
 ):
     """A peer's /grouping/set error body can echo the household credential
     in a shape none of `redact_secrets`' keyword patterns recognise (a bare
     JSON field, no `token=`/`X-JTS-Household:` neighbour) — only a literal
-    pass catches it. post_peer_grouping must present that literal, and must
-    redact before capping to 160 chars: the credential here straddles the
-    cap boundary, so cap-then-redact would leave its leading bytes exposed
-    where redact-then-cap leaves none."""
-    import jasper.multiroom.household_credential as hc
-
+    pass catches it, and it must run before the cap to 160 chars: the
+    credential here straddles the cap boundary, so cap-then-redact would leave
+    its leading bytes exposed where redact-then-cap leaves none."""
     household = "kR3n9QpZ7sT2vX8b"
-    secret_path = tmp_path / "household_secret"
-    secret_path.write_text(household + "\n")
-    monkeypatch.setattr(hc, "SECRET_FILE", str(secret_path))
+    household_credential.adopt(household)
 
     # A straddling credential is what distinguishes redact-then-cap from
     # cap-then-redact; one wholly inside the cap window would pass either way.
@@ -504,9 +457,9 @@ async def test_post_peer_grouping_redacts_secret_shaped_body_before_capping(
     pad = "f" * (PEER_DETAIL_MAX_CHARS - len(prefix) - len("<redacted>"))
     body = (prefix + pad + household + '"}').encode()
 
+    peer_http.post = ControlResponse(400, body)
     sup = GroupingSupervisor()
-    sup.peer_client = lambda peer_addr: _FakeErrorBodyClient(body)
-    cfg = _cfg(role="leader", channel="left", peer_addr="192.168.1.9")
+    cfg = _cfg(role="leader", channel="left", peer_addr=PEER)
 
     with caplog.at_level(logging.WARNING, logger=_gs_logger.name):
         await sup._reassert_peer_tick(cfg)

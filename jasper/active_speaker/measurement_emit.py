@@ -11,6 +11,7 @@ from typing import Any, Literal, Mapping, Sequence
 
 import yaml
 
+from jasper.camilla.graph_yaml import load_graph_yaml
 from jasper.platform.biquad import FilterSpec
 from jasper.output.topology_store import load_output_topology_strict
 from jasper.active_speaker._common import MeasurementGraphRefused
@@ -28,7 +29,7 @@ from jasper.active_speaker.measured_crossover_candidate import (
     prove_candidate_config,
 )
 from jasper.active_speaker.camilla_names import STARTUP_MUTE_GAIN_DB, output_rear_pending_mute_name
-from jasper.active_speaker.graph_safety import output_terminally_muted, view_from_emitted_text, view_from_yaml_dict
+from jasper.active_speaker.graph_safety import output_terminally_muted, view_from_yaml_dict
 from jasper.active_speaker.measurement import side_outputs
 from jasper.active_speaker.measurement_programs import GRAPH_LAYERS
 from jasper.active_speaker.profile import (
@@ -60,9 +61,8 @@ class MeasurementGraphProfile:
     role_channels: Mapping[str, int]
     playback_device: str
     protection_sections_by_role: Mapping[str, Sequence[Any]]
-    #: Physical targets this take deliberately silences. A role absent from
-    #: ``role_channels`` must be named here or the graph refuses to emit —
-    #: silence is a decision, never an omission.
+    #: Physical targets this take deliberately silences. A role absent from ``role_channels`` must be named here or
+    #: the graph refuses to emit.
     parked_target_ids: tuple[str, ...] = ()
 
 
@@ -182,12 +182,10 @@ def compile_tuning_graph(
 ) -> str:
     """Compile and prove the candidate at the requested layer.
 
-    ``branch_channels`` names the two measurement targets a
-    ``candidate_branches`` take excites and the stereo program channel each
-    rides (:func:`~.crossover_v2.measure_spec.branch_channels_for`), on
-    ``side`` alone when it names one (ADR-0484). Every other scope states
-    neither. ``cleared_layers`` are the candidate layers the take's purpose
-    plays emptied (:func:`played_candidate`).
+    ``branch_channels`` names the two measurement targets a ``candidate_branches`` take excites and the stereo program
+    channel each rides (:func:`~.crossover_v2.measure_spec.branch_channels_for`), on ``side`` alone when it names one
+    (ADR-0484); every other scope states neither. ``cleared_layers`` are the candidate layers the take's purpose plays
+    emptied (:func:`played_candidate`).
     """
     if scope not in CANDIDATE_SCOPES:
         raise MeasurementGraphRefused("measurement_scope_invalid", scope)
@@ -200,7 +198,7 @@ def compile_tuning_graph(
     if scope == "timing":
         charged = compile_tuning_graph(profile, candidate, preference_filters=preference_filters,
                                        output_trim_db=output_trim_db)
-        candidate = timing_candidate(candidate, headroom_db=graph_headroom_db(view_from_emitted_text(charged)))
+        candidate = timing_candidate(candidate, headroom_db=graph_headroom_db(charged))
         preference_filters, output_trim_db = (), 0.0
     # The shared reducer skips malformed records; refuse before it loses identity.
     if set(candidate.linearization) - set(required_driver_roles(candidate.source_preset.way_count)) or any(
@@ -211,11 +209,8 @@ def compile_tuning_graph(
     excited_target_ids: tuple[str, ...] = ()
     branches: dict[str, int] = {}
     if scope == "candidate_branches":
-        # Two branches on a stereo recording clock; WHICH two targets they are
-        # (woofer/tweeter, or front/rear woofer) is the take's own choice, so it
-        # arrives with the take rather than from the box's acoustic roles. A
-        # rear the take drives on its own program channel must reach the emitter
-        # as an excited target: muted, its branch would record silence.
+        # Two branches on a stereo recording clock. A rear the take drives on its own program channel must reach the
+        # emitter as an excited target: muted, its branch would record silence.
         branches = dict(branch_channels or {})
         if len(branches) != 2 or not all(branches) or set(branches.values()) != {0, 1}:
             raise MeasurementGraphRefused("measurement_branch_channels", branch_channels)
@@ -232,8 +227,8 @@ def compile_tuning_graph(
     prove_candidate_config(candidate, candidate_text)
     _judge_boosts_with_todays_floors(candidate)
     if scope == "candidate_branches":
-        mixers = yaml.safe_load(candidate_text)["mixers"]
-        mixers.update(yaml.safe_load(camilla_yaml._emit_role_routed_mixer(
+        mixers = load_graph_yaml(candidate_text)["mixers"]
+        mixers.update(load_graph_yaml(camilla_yaml._emit_role_routed_mixer(
             candidate.source_preset, branches, side_outputs(profile.topology, side))))
         return _with_mixers(candidate_text, mixers)
     return candidate_text
@@ -250,7 +245,7 @@ def park_muted_outputs(text: str) -> str:
     """``text`` with no split source fed to an output that ends in its pending mute, so a
     summed take parks that output as a branch take parks a target it does not name;
     ``text`` itself when it feeds none (#6113)."""
-    graph = yaml.safe_load(text)
+    graph = load_graph_yaml(text)
     view = view_from_yaml_dict(graph)
     fed = [entry for name, mixer in (graph.get("mixers") or {}).items() if name.startswith("split_active_")
            for entry in mixer["mapping"] if entry.get("sources") and output_terminally_muted(
@@ -268,13 +263,10 @@ def emit_measurement_graph(
 ) -> str:
     """Compile the protected neutral graph for separate driver analysis.
 
-    Device fields travel together because ring capture and playback share one wire.
-
-    ``excited_channels`` is one take's own choice of target, keyed by
-    measurement target id (:func:`~.crossover_v2.measure_spec.branch_channels_for`):
-    that take routes exactly those targets, on ``side`` alone when it names one
-    (ADR-0484), and parks every other declared one. ``None`` routes the
-    session's :attr:`MeasurementGraphProfile.role_channels`.
+    ``excited_channels`` is one take's own choice of target, keyed by measurement target id
+    (:func:`~.crossover_v2.measure_spec.branch_channels_for`): that take routes exactly those targets, on ``side``
+    alone when it names one (ADR-0484), and parks every other declared one. ``None`` routes the session's
+    :attr:`MeasurementGraphProfile.role_channels`.
     """
     if excited_channels:
         profile = replace(

@@ -1,297 +1,194 @@
 # Multi-user Spotify on the speaker
 
 How household members share one speaker with separate Spotify accounts:
-the routing rule, the one-time setup and re-linking.
+the one-time setup, re-linking and the routing rule.
 
-## What this solves
-
-The speaker is a household device. Two or more people may want to
-issue voice commands and have those commands hit *their* Spotify
-account, not somebody else's. There's no shared family token in
-Spotify's world — every API call is scoped to one OAuth refresh
-token. So we maintain one token per household member and pick the
-right one based on **what's actually playing right now**.
-
-The keystone signal: the **track title pushed over AirPlay**, read
-from shairport-sync's MPRIS `xesam:title`. The router cross-references
-that against each account's Spotify Web API `current_playback.item.name`
-and routes to whoever's playing the same song. No per-device setup,
-no fragile name-matching.
-
-```
-┌──────────────────────────┐       ┌──────────────────────────┐
-│  shairport-sync MPRIS    │       │  Spotify Web API         │
-│  xesam:title =           │       │  current_playback.item   │
-│   "Hey Jude"             │       │   .name (per account)    │
-└──────────────┬───────────┘       └──────────────┬───────────┘
-               │                                  │
-               └─────────────┐         ┌──────────┘
-                             ▼         ▼
-                  ┌──────────────────────────────┐
-                  │  Router.resolve_for_         │
-                  │   transport(client, title)   │
-                  │  → the account whose         │
-                  │    current track matches     │
-                  └──────────────┬───────────────┘
-                                 ▼
-                    transport / spotify_play tools
-                    issue commands against that
-                    account's spotipy client
-```
-
-Secret state lives in the integration-secret compartment:
-```
-/var/lib/jasper-intsecrets/spotify/
-    accounts.json              registry index
-    caches/<name>.json         per-user OAuth refresh tokens (PKCE)
-/var/lib/jasper-intsecrets/spotify_credentials.env
-                               SPOTIFY_CLIENT_ID + SPOTIFY_OAUTH_MODE
-                               (written by the wizard)
-```
+Spotify has no shared family token: every API call belongs to one account. So
+the speaker keeps one OAuth refresh token for each household member, and picks
+the account from **what is playing now**. shairport-sync gives the title of the
+AirPlay track (MPRIS `xesam:title`); the account whose Spotify session plays
+the same title gets the command.
 
 ## OAuth flow
 
-The speaker uses **Authorization Code with PKCE**. PKCE was designed
-for clients that can't keep secrets — which a smart speaker on a
-home network definitely is. The user pastes only the Client ID into
-the wizard; no Client Secret is needed.
+The speaker uses **Authorization Code with PKCE**, which is made for clients
+that cannot keep a secret. The user pastes only the Client ID; no Client
+Secret is needed.
 
-Spotify's redirect-URI rules (post-November-2025) require HTTPS for
-any non-loopback host. We side-step the cert problem two ways; the
-wizard offers both as a radio-group choice.
+Spotify requires HTTPS for a redirect URI on any host that is not loopback. The
+wizard offers two ways around the missing certificate.
 
 ### Bounce mode (default)
 
-Spotify is given a redirect URI on a host that already has a real
-cert. The wizard composes:
+Spotify redirects to a static page that already has a real certificate:
 
 ```
-https://jaspercurry.github.io/spotify-oauth-callback/?host=${JASPER_HOSTNAME}
+https://jaspercurry.github.io/spotify-oauth-callback/?host=<JASPER_HOSTNAME>
 ```
 
-That URL serves a tiny static page from a separate public repo
-(`jaspercurry/spotify-oauth-callback`); the page parses `code`,
-`state`, and `host` from its query string, validates `host` against
-an mDNS regex (`*.local`), and `window.location.href`s the browser
-to `http://${host}/spotify/oauth-callback?code=…&state=…` over plain
-HTTP. Cross-scheme navigation (HTTPS → HTTP) is a normal cross-origin
-redirect; mixed-content rules apply to subresource fetches, not
-navigations.
+The page is in a separate public repo (`jaspercurry/spotify-oauth-callback`).
+It sends the browser on to
+`http://<JASPER_HOSTNAME>/spotify/oauth-callback?code=…&state=…` over plain
+HTTP. One page serves every hostname. When you rename the speaker's host, the
+URI changes too, and you must register the new one in your Spotify Developer
+App. `SPOTIFY_REDIRECT_URI` in `/etc/jasper/jasper.env` replaces the page with
+one that you host.
 
-The page is hostname-agnostic by design: a single hosted page works
-for any speaker hostname, with no fork-and-redeploy required. If you
-rename your speaker via `JASPER_HOSTNAME=foo.local`, the wizard's
-default redirect URI becomes
-`https://jaspercurry.github.io/spotify-oauth-callback/?host=foo.local`
-automatically — you just register that exact value in your Spotify
-Developer App.
-
-If the bounce-back fails (different Wi-Fi, mDNS broken on the device
-that did the OAuth, cellular, etc.), the bounce page's 4-second
-timeout surfaces a fallback: it shows the full speaker callback URL
-so the user can open it on any device that *is* on the home network.
-One tap finishes the flow.
+If the browser cannot reach the speaker (cellular, other Wi-Fi, no mDNS), the
+page shows the full speaker URL after a few seconds. Open it on a device that
+is on the home network, or paste it on `/spotify/`.
 
 ### Manual paste mode
 
-No external infrastructure. The redirect URI is the loopback
-exception Spotify still allows, `http://127.0.0.1:8888/callback`.
-The user's phone obviously can't reach 127.0.0.1 (that's the phone,
-not the speaker), so Safari shows "cannot connect" — the wizard
-pre-warns about this on the page that launches the flow, so it
-doesn't look like an error. The user copies the URL from the
-address bar and pastes it back into the speaker. The wizard parses
-out the code and state and exchanges via PKCE.
+This mode uses no outside page. The redirect URI is the loopback exception that
+Spotify still allows, `http://127.0.0.1:8888/callback`. The phone cannot reach
+that address, so the browser shows "cannot connect"; the wizard says so before
+it starts the flow. Copy the URL from the address bar and paste it into the
+wizard, which takes the code and state out of it.
 
-This mode is purely UX-ier in exchange for zero dependencies on
-GitHub Pages or any other third party.
+To change the mode, reset the credentials and choose the other mode.
 
 ### CSRF state
 
-Each `/start` generates a fresh random nonce and uses it as the key in
-a server-side 10-minute pending-flows map. Its value holds the account
-name and PKCE verifier/challenge pair. The nonce is sent as Spotify's
-`state` parameter. On callback, it recovers that pending flow; unknown
-or expired nonces are rejected. This protects against cross-site
-request forgery on the callback endpoint.
-
-The PKCE pair remains in memory between `/start` and the callback.
-Spotipy's per-account token cache does not persist it, so the callback
-restores both values on a fresh `SpotifyPKCE` instance before exchange.
+Each `/start` makes a random nonce: Spotify's `state` parameter, and the key of
+a pending flow that lives for 10 minutes in memory. The callback must bring it
+back; an unknown or expired nonce is rejected. The pending flow also holds the
+PKCE pair, which spotipy's token cache does not keep.
 
 ## Setup, end-to-end
 
-### 1. Spotify Developer App (one human, one time, ever)
+### 1. Spotify Developer App (one person, one time)
 
-The owner of the speaker creates a single Spotify Developer App at
-https://developer.spotify.com/dashboard. This is the same pattern
-Sonos uses — Sonos owns one Spotify app, and every Sonos owner
-OAuths their personal account against it.
+Create one app at https://developer.spotify.com/dashboard:
 
-- Name: anything ("Jasper Smart Speaker")
-- Redirect URI: copy whichever one the wizard's settings page shows
-  for your chosen mode:
-  - bounce: `https://jaspercurry.github.io/spotify-oauth-callback/?host=${JASPER_HOSTNAME}`
-  - manual: `http://127.0.0.1:8888/callback`
-- APIs: just "Web API"
-- Save → copy **Client ID** (you do NOT need the Client Secret —
-  PKCE doesn't use it)
-- User Management → add each household member's Spotify-account email
-  (the one they log in with). Development Mode allows up to 5 named
-  users (was 25 before February 2026). Past 5, you'd need to apply
-  for Extended Quota — and as of May 2025 that's only available to
-  registered businesses with 250k+ MAUs.
+- Name: anything.
+- Redirect URI: copy the one that the wizard shows for your mode.
+- APIs: only "Web API".
+- Save, then copy the **Client ID**.
+- User Management: add the Spotify e-mail address of each household member.
+  Development Mode allows up to 5 named users. More needs Extended Quota, which
+  Spotify gives only to registered businesses.
 
-### 2. Each household member visits the setup page
+### 2. Each household member links an account
 
-Each person, on their own phone or laptop on the home Wi-Fi:
+On a phone or laptop on the home Wi-Fi:
 
-1. Open `http://jts.local/spotify` in their browser. **Plain HTTP** —
-   no cert warning to click through.
-2. Pick a label name — a short identifier the speaker uses
-   internally. Lowercase, no spaces. Not a display name.
-3. "Continue with Spotify" → Spotify login → "Agree" → bounced back
-   to the speaker page (or, in manual mode, paste the URL from the
-   "cannot connect" page). Account now appears in the list.
+1. Open `http://jts.local/spotify/`. It is plain HTTP.
+2. Type a label for the account: letters, digits, `_` or `-`.
+3. "Continue with Spotify", log in, agree. The browser comes back to the
+   speaker; in manual mode, paste the URL. The account is now in the list.
 
-That's it. No per-device setup. No "what's the AirPlay name on this
-device" form to fill in.
+### 3. Claim the speaker once, for "play X" from silence
 
-### 3. No manual restart needed
-
-The wizard's OAuth-callback handler restarts `jasper-voice`,
-`jasper-control`, and `jasper-mux` for you on every successful link —
-including the very first. The daemon's router also rebuilds itself
-lazily on the next voice command if its clients dict is empty (see
-"Refresh-token revocation & recovery" below), so even an out-of-band
-re-link (e.g., manual cache file edit) recovers without intervention.
+To start music on the speaker itself, the account must be logged in to its
+librespot. One account at a time can hold it. Open Spotify on a device on this
+Wi-Fi, open the device picker and select the speaker once, or run
+`bash scripts/claim-librespot.sh` from your laptop.
 
 ## Refresh-token revocation & recovery
 
-Spotify can revoke a refresh token at any time, on the server side,
-with no notice to us. Known triggers:
+Spotify can revoke a refresh token at any time, without notice. Known causes:
 
-- Password change
-- "Sign out everywhere" from Spotify account settings
-- A new OAuth grant for the same `(user, client_id, scopes)` from
-  another device superseding the older one
-- Refresh-token rotation race (two simultaneous refreshes of the
-  same token — the second's refresh is invalidated by the first's
-  rotation)
-- Spotify-side security sweeps (undocumented; community-reported
-  ~60-day inactivity windows)
+- a password change, or "Sign out everywhere" in the Spotify account settings
+- a newer OAuth grant for the same user, app and scopes
+- two refreshes of the same token at the same time
+- long inactivity (not documented; the community reports about 60 days)
 
-There is no Spotify API to refresh a refresh token without user
-interaction once it's revoked — this is an OAuth 2.0 + PKCE
-constraint, not something we can engineer around. The user must
-re-link via the wizard.
+No API repairs a revoked token. The user must link the account again.
 
-**What you'll see when this happens:**
+**What you see:**
 
-- `/spotify` shows a red ⚠ "signed out" badge on the affected
-  account's card. The card auto-opens, exposing an inline **Re-link
-  *name*** button that POSTs to `/start` with the same account name
-  (the OAuth callback then overwrites the existing cache file).
-- Voice commands targeting that account return *"spotify signed
-  *name* out. tell the user to re-link at http://jts.local/spotify."*
-  — spoken by the LLM during the active turn, not as a pre-rendered
-  cue. When multiple accounts are revoked, all are named (e.g.
-  *"spotify signed jasper and brittany out"*) so the user knows the
-  full re-link scope.
-- Daemon startup log (`journalctl -u jasper-voice`) includes
-  `event=spotify.startup_empty statuses=[('jasper', 'revoked')] setup_url=...`
-  if the token was already revoked when the daemon started.
-- Account-build failures emit `event=spotify.account_unavailable` at WARN
-  once per account/state/detail window, then
-  `event=spotify.account_unavailable_suppressed` at DEBUG for repeats. This
-  keeps a revoked token from dumping the flight recorder on every dashboard
-  poll while preserving the first transition.
+- `/spotify/` shows a red "⚠ signed out" badge on the account. Its card is
+  open and has a **Re-link *name*** button. This is the reliable sign, but it
+  can come up to an hour late: the speaker learns of a revoked token only when
+  it renews the hourly access token.
+- A voice command does not always name the sign-out. For "play X", and for
+  "next song" on Spotify Connect:
+  - If no account worked when the daemon last built its clients, the answer is
+    *"spotify signed *name* out. tell the user to re-link at
+    http://jts.local/spotify."* It names every revoked account.
+  - If another account worked, the command uses that account and does not
+    mention the sign-out.
+  - If the token was revoked after that and the command picks that account,
+    "play X" says that Spotify Connect isn't linked to your account, and "next
+    song" says *"transport failed: … invalid_grant …"*.
+- "Next song" or "pause" over AirPlay does not name the sign-out. A signed-out
+  account matches no track, so the command goes to the sender. If the sender
+  takes no remote control, the answer is *"the airplay sender isn't playing a
+  track from any configured spotify account …"*.
+- `journalctl -u jasper-voice` has
+  `event=spotify.startup_empty statuses="[('jasper', 'revoked')]" setup_url=...`
+  when no account worked at daemon start.
+- Each failed account build logs `event=spotify.account_unavailable` at WARN,
+  then `event=spotify.account_unavailable_suppressed` at DEBUG for a repeat of
+  the same failure in the next 10 minutes.
 
-**How recovery works (no daemon restart needed):**
-
-1. User clicks Re-link in the wizard, completes the OAuth flow.
-2. The wizard's `_exchange_and_finish` handler writes the new token
-   to the cache file, invalidates its own probe cache, and restarts
-   `jasper-voice`. The restart is the fast path.
-3. As a backup, the next voice command after a re-link triggers
-   `Router.refresh_if_empty()` — which re-runs `build_clients` and
-   atomically replaces the router's `clients` + `statuses` +
-   `default_name`. This covers cases where the restart fails or
-   the cache file was updated via some other path.
+**How recovery works.** Click Re-link and finish the OAuth flow. The wizard
+overwrites the token file and restarts `jasper-voice`, `jasper-control` and
+`jasper-mux`. If no account works, a daemon also builds its clients again at
+the next "play X" or Spotify Connect command, at most every 30 seconds, so a
+token file that changed some other way is picked up without a restart.
 
 **Debugging "Spotify isn't working":**
 
-1. Open `/spotify` — if any card is red, that's your answer.
-2. `journalctl -u jasper-voice | grep -E "spotify|event=spotify"` —
-   look for `event=spotify.startup_empty` or
-   `router: lazy rebuild produced no clients` lines.
-3. `sudo /opt/jasper/.venv/bin/python -c "from jasper.voice.config import Config; from jasper.voice.daemon_main import _build_router; r = _build_router(Config.from_env()); print('clients:', list(r.clients.keys()) if r else 'no router'); print('statuses:', [(s.name, s.state) for s in (r.statuses if r else [])])"` for the live state.
-
-`sudo systemctl restart jasper-voice` should NOT be the first
-debugging step — the wizard already restarts on link, and the lazy
-rebuild covers any path that doesn't go through the wizard.
+1. Open `/spotify/`. A red card is the answer.
+2. `sudo /opt/jasper/.venv/bin/jasper-doctor --probe --all | grep -i spotify`.
+   "Spotify auth" names an account with no saved token; "Spotify Connect
+   device" names a login that no longer works and an account that cannot see the
+   speaker.
+3. `journalctl -u jasper-voice | grep -E "event=spotify|router:"`.
 
 ## How routing actually works
 
-When you say "next song" / "previous" / "pause" / "resume":
+When you say "next song", "previous", "pause" or "resume":
 
-1. `_detect_source` asks mux for `RendererClient.selected_source()` and
-   uses the effective audible source chosen by manual source selection
-   or auto handoff policy. If mux is unavailable, it falls back to raw
-   renderer flags. The result is `airplay`, `spotify` (Connect),
-   `bluetooth`, `usbsink`, or `none` (nothing playing).
-2. For **AirPlay**: read shairport's MPRIS `xesam:title` and the
-   AirPlay `ClientName`. Then call
-   `Router.resolve_for_transport(client_name, mpris_title)`:
-   - For each configured account, fetch `current_playback.item.name`
-     in parallel.
-   - The account whose normalized title equals the MPRIS title
-     wins.
-   - If multiple accounts queue the same track, prefer the one with
-     `is_playing=True` (that's the AirPlay sender; others are paused
-     or stalled). Still tied → default account.
-   - Cache the decision, keyed on `(client_name, normalized_title)`.
-     Re-resolve on track change, sender change, or 1h TTL.
-3. If a Spotify account matched → call Next/Previous/Pause/Play on
-   that account's Web API targeting its active device. iOS Spotify
-   (and any other Spotify-AirPlay session) is controllable via this
-   path; iOS 17.4+ broke the DACP/MPRIS path for AirPlay 2 (shairport
-   #1822), making Spotify Web API the canonical answer.
-4. If no account matched (AirPlay sender is Apple Music, a podcast
-   app, a browser tab, etc.) → fall back to DACP via shairport's
-   MPRIS `Next/Previous/Pause/Play`. Works for legacy AirPlay 1 and
-   older Apple Music builds; silently no-ops on iOS 17.4+ for non-
-   Spotify senders.
-5. If DACP isn't available either → tell the user to use the controls
-   on their device, or to link their account at jts.local/spotify.
+1. The source is mux's answer for what the speaker plays: `airplay`, `spotify`
+   (Connect), `bluetooth`, `usbsink` or `none`. The raw renderer probes answer
+   only when mux cannot.
+2. For **AirPlay**, `Router.resolve_for_transport(client_name, mpris_title)`
+   takes the sender's name and the track title from shairport-sync:
+   - It fetches `current_playback.item.name` of every account in parallel.
+   - The account whose normalized title equals the AirPlay title wins.
+   - If more than one matches, the one with `is_playing=True` wins, then the
+     default account.
+   - The answer is kept until the track or the sender changes, for at most
+     1 hour.
+3. If an account matched, the command goes to that account's active device
+   through the Web API. The sound keeps coming over AirPlay.
+4. If no account matched (Apple Music, a podcast app, a browser tab), the
+   command goes to the sender through shairport-sync's MPRIS
+   `Next/Previous/Pause/Play` (DACP), when the sender offers remote control.
+5. If it does not, the assistant tells the user to use the controls on their
+   device or to link their account.
 
-For **Spotify Connect** (no AirPlay) and `spotify_play` cold-starts,
-the title cross-reference doesn't apply (no track to match) — fall
-through to whichever account reports `is_playing=true`, then to the
-configured default.
+**Spotify Connect** has no AirPlay title to match, so the first account with
+`is_playing=True` gets the command, then the default account. A **Bluetooth**
+phone gets the command over AVRCP. A **USB** host takes no command: the
+assistant says to use the computer.
 
 ## What gets routed where
 
-| Voice command | When AirPlay is active | When AirPlay isn't active |
+| Voice command | AirPlay is active | Spotify Connect, or nothing plays |
 |---|---|---|
-| "Next song" / "Skip" / "Previous" / "Pause" / "Resume" | `resolve_for_transport` matches sender's track to an account → that account's Spotify Web API. AirPlay stream content updates seamlessly. | Active account's Web API → its active device |
-| "Play [song]" / etc. | Title-match resolves the active listener; falls back to is_playing → default | Active account searches + start_playback (target resolved by `spotify_routing`) |
-| "What's playing?" | Matched account's `current_playback` (proper title/artist) | Active account's `current_playback` |
-| Volume / mute | Source-aware via `VolumeCoordinator`: AirPlay and Bluetooth use CamillaDSP as the speaker volume; Spotify Connect uses Spotify Web API. | Same |
+| "Next song" / "Previous" / "Pause" / "Resume" | the matched account's Web API, else DACP | Connect: the playing account's Web API. Nothing plays: the assistant says so |
+| "Play [song]" | the matched account's active device, so the AirPlay stream continues; no match: the playing account, else the default, and AirPlay stops | the playing account, else the default, on the speaker's librespot |
+| "What's playing?" | the matched account's title and artist, else the AirPlay metadata | the playing account's title and artist |
 
 ## Verifying a route landed correctly
 
-Look for `router:` lines in the daemon log:
 ```
 journalctl -u jasper-voice -n 50 | grep -E "router:"
 ```
-You'll see one of:
+
+You see one of these:
+
 - `router: sender='Mac Studio' title='Hey Jude' → account=jasper (probed 2 accounts in 140ms, 1 title-match, 1 playing)`
 - `router: sender='iPhone' title='Hey Jude' → no match (probed 2 accounts in 140ms: 2 data, 0 none)`
-- `router: account jasper reports is_playing=true` (cold-start path)
+- `router: account jasper reports is_playing=true` (no AirPlay title)
 - `router: falling back to default account jasper`
 
-To inspect the AirPlay state directly:
+To read the AirPlay state directly:
+
 ```
 # Sender ClientName
 dbus-send --system --print-reply \
@@ -299,7 +196,7 @@ dbus-send --system --print-reply \
     org.freedesktop.DBus.Properties.Get \
     string:org.gnome.ShairportSync.RemoteControl string:ClientName
 
-# Currently-playing track (xesam:title shows what we cross-reference against)
+# Current track (xesam:title is the title that the router matches)
 dbus-send --system --print-reply \
     --dest=org.mpris.MediaPlayer2.ShairportSync /org/mpris/MediaPlayer2 \
     org.freedesktop.DBus.Properties.Get \
@@ -308,61 +205,48 @@ dbus-send --system --print-reply \
 
 ## Why iOS Spotify needs the Web API path (not just DACP)
 
-shairport-sync exposes an MPRIS DBus interface that nominally lets
-you send Next/Previous/Pause/Play to the AirPlay sender via DACP.
-This worked on iOS 17.3 and earlier. **iOS 17.4 (March 2024) stopped
-sending the DACP-ID and Active-Remote RTSP headers in AirPlay 2 mode
-for every sender app** — Apple Music, Spotify, all of them. shairport
-maintainer Mike Brady documented it as a "permanent change at Apple's
-end" in [issue #1822](https://github.com/mikebrady/shairport-sync/issues/1822).
+shairport-sync can send Next/Previous/Pause/Play to an AirPlay sender with
+DACP. Since iOS 17.4, iOS does not send the DACP-ID and Active-Remote headers
+in AirPlay 2 mode, for any app. shairport-sync's maintainer calls it a
+"permanent change at Apple's end"
+([issue #1822](https://github.com/mikebrady/shairport-sync/issues/1822)). HomePods
+use Apple's closed MRP protocol instead, which shairport-sync does not have.
 
-So shairport's DBus `Next` is a silent no-op for any modern iOS
-session. HomePods sidestep this via Apple's proprietary MRP-over-
-AirPlay-2 protocol, which is closed-source and not implemented in
-shairport. The title-match-then-Web-API path is the only working
-alternative for controlling iOS Spotify from the receiver side.
-
-DACP/MPRIS is still wired up as a fallback for non-Spotify AirPlay
-sources that DO expose it (older iOS, Apple Music app on macOS pre-
-14.4, some non-Apple AirPlay senders), so the speaker degrades
-gracefully when somebody's casting a podcast or YouTube tab.
+The title match and the Web API are therefore the only way to control Spotify
+on iOS from the speaker. DACP stays as the fallback for senders that still
+offer it.
 
 ## Adding / removing accounts
 
-`http://jts.local/spotify`:
-- Add: enter a label, OAuth, done.
-- Remove: click "Remove" next to the account. Wipes the cache file
-  and removes the registry entry.
-- Set default: click "Set default" — picked when no AirPlay is
-  active and no other account is `is_playing` (cold-start commands
-  like "play Beyoncé" from silence).
+On `http://jts.local/spotify/`:
 
-The wizard restarts `jasper-voice` automatically after each change.
+- **Add**: type a label and link the account.
+- **Remove account**: deletes the token file and the registry entry.
+- **Set default**: the account for "play X" and for Spotify Connect commands
+  when no account matches or plays.
+- **Custom playlists**: add a playlist by URL that the Web API hides, such as
+  Discover Weekly.
 
-## Files / locations cheat-sheet
+An account change restarts `jasper-voice`, `jasper-control` and `jasper-mux`; a
+playlist change restarts `jasper-voice`.
+
+## Files
+
+On the speaker, in the integration-secret compartment:
 
 ```
-/etc/jasper/jasper.env                       env vars (paths, etc.)
-/etc/nginx/sites-enabled/jasper.conf         nginx /spotify/ + /assistant/voice/
-/etc/systemd/system/jasper-web.service       setup web server (port 8765)
-/etc/systemd/system/jasper-voice.service     voice daemon
 /var/lib/jasper-intsecrets/spotify_credentials.env      SPOTIFY_CLIENT_ID + SPOTIFY_OAUTH_MODE
-/var/lib/jasper-intsecrets/spotify/accounts.json        registry index
-/var/lib/jasper-intsecrets/spotify/caches/<name>.json   per-user OAuth refresh tokens
+/var/lib/jasper-intsecrets/spotify/accounts.json        accounts, default, custom playlists
+/var/lib/jasper-intsecrets/spotify/caches/<name>.json   one OAuth token cache per account
 ```
 
-Code:
+In the repo:
+
 ```
-jaspercurry/spotify-oauth-callback    GitHub Pages bounce page (separate
-                                       public repo, static, hostname-agnostic
-                                       via `?host=` query param)
-jasper/local_sources/spotify_accounts.py            Registry / Account
-jasper/local_sources/spotify_router.py              Router.resolve_for_transport / Router.active /
-                                       build_clients (PKCE)
-jasper/local_sources/spotify_routing.py             resolve_target (cold-start device picker, normalise)
-jasper/web/spotify_setup.py           jasper-web HTTP service (PKCE wizard)
-jasper/tools/transport.py             AirPlay / Spotify / Bluetooth / no-source dispatch
-jasper/tools/spotify.py               spotify_play / spotify_queue (router-aware)
-deploy/nginx/jts-routes-common.conf   /spotify/ + /assistant/voice/ proxy
-deploy/systemd/jasper-web.service     systemd unit for jasper-web
+jasper/web/spotify_setup.py               the wizard (/spotify/)
+jasper/local_sources/spotify_accounts.py  account registry and token cache
+jasper/local_sources/spotify_router.py    account choice: resolve_for_transport, active
+jasper/local_sources/spotify_routing.py   device choice for "play X", title normalizing
+jasper/tools/transport.py                 next / previous / pause / resume / now playing
+jasper/tools/spotify.py                   play and queue tools
 ```

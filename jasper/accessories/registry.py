@@ -4,9 +4,8 @@
 
 """Known third-party HID remote profiles and keycode to control mappings.
 
-A normal evdev remote is one ``KNOWN_PROFILES`` entry. Hardware that needs
-vendor feature reports, LED feedback or a real mic extends the profile
-metadata first, then adds a narrow adapter task in the bridge process.
+A normal evdev remote is one ``KNOWN_PROFILES`` entry. Hardware that needs vendor feature
+reports, LED feedback or a real mic also needs a narrow adapter task in the bridge process.
 """
 from __future__ import annotations
 

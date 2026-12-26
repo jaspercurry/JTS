@@ -24,41 +24,33 @@ from ..active_speaker.state_paths import baseline_config_path
 from jasper.platform.paths import CANONICAL_CAMILLA_CONFIG_DIR, camilla_statefile
 from jasper.platform.log_event import log_event
 from jasper.grouping.config import GroupingConfig
-from .role_stash import RoleStash
+from . import role_stash
 from jasper.output.topology import OutputTopologyError
 
 logger = logging.getLogger(__name__)
 
-# The follower driver-domain config + its (throwaway) compile state. The
-# config name is registered in jasper.sound.camilla_yaml._JTS_GENERATED_RE so a
-# a /sound read while bonded recognises it as JTS-generated
-# (never "custom"). The state path is DELIBERATELY follower-specific so the
-# driver-domain compile never clobbers the solo baseline profile state at
-# state_paths.DEFAULT_BASELINE_PROFILE_STATE_PATH — that record must survive
-# the bond so the unbond restore can re-apply the solo active baseline.
+# Registered in jasper.sound.camilla_yaml._JTS_GENERATED_RE so a /sound read while
+# bonded recognises the config as JTS-generated. The state path is follower-specific so
+# the driver-domain compile never clobbers the solo baseline profile state at
+# state_paths.DEFAULT_BASELINE_PROFILE_STATE_PATH, which the unbond restore re-applies.
 FOLLOWER_CONFIG_PATH = str(CANONICAL_CAMILLA_CONFIG_DIR / "grouping_follower.yml")
 FOLLOWER_STATE_PATH = "/var/lib/jasper/active_speaker_follower_profile.json"
 
-# Persistent prior-config stash (NOT /run: a bond survives reboots, and the
-# unwind may happen many boots after the bond formed). Cleared only on a
-# successful restore. Carries a config PATH, never a secret. Separate from
-# leader_config.PRIOR_STASH so the two arms never fight over one file.
+# Persistent prior-config stash. NOT /run: the unwind may happen many boots after the
+# bond formed. A config PATH, never a secret.
 FOLLOWER_PRIOR_STASH = "/var/lib/jasper/grouping-follower-prior-camilla.txt"
 
 REGEN_SOURCE = "grouping-follower"
 RESTORE_SOURCE = "grouping-follower-restore"
 
-# cfg.channel -> the driver-domain program-channel pick. A single active
-# 2-way follower has ONE set of drivers, so it plays one inter-speaker
-# channel: a side (left/right) or a clip-safe mono sum. "stereo" (both
-# channels) is NOT a single-box pick — fail closed rather than guess.
+# A single active follower has ONE set of drivers, so it plays one inter-speaker
+# channel: a side or a clip-safe mono sum. "stereo" is NOT a single-box pick.
 _CHANNEL_TO_PROGRAM = {"left": "left", "right": "right", "mono": "mono"}
 
 
 class ActiveFollowerError(RuntimeError):
-    """An active follower could not be wired safely — fail closed (do not bond
-    into a full-range state). ``reason`` is a short stable token for the cue +
-    /state surface."""
+    """An active follower could not be wired safely: do not bond. ``reason`` is a short
+    stable token for the endpoint status."""
 
     def __init__(self, reason: str, message: str) -> None:
         super().__init__(message)
@@ -68,9 +60,7 @@ class ActiveFollowerError(RuntimeError):
 def program_channel_for(channel: str) -> str:
     """Map a bond ``channel`` to a driver-domain program-channel. PURE.
 
-    Raises :class:`ActiveFollowerError` (fail closed) for ``stereo`` and
-    anything else — a single active 2-way follower cannot play a passthrough
-    stereo pair."""
+    Raises :class:`ActiveFollowerError` for ``stereo`` and anything else."""
     program = _CHANNEL_TO_PROGRAM.get(channel)
     if program is None:
         raise ActiveFollowerError(
@@ -82,32 +72,15 @@ def program_channel_for(channel: str) -> str:
     return program
 
 
-# ---------- prior-config stash ----------
-# Ladder owned by role_stash.RoleStash (shared with leader_config); these
-# stay as module-level names so this arm's tests can monkeypatch them, and
-# so the default `path=` keeps pointing at THIS arm's stash.
-_ROLE_STASH = RoleStash(FOLLOWER_PRIOR_STASH)
-_camilla = _ROLE_STASH.camilla
-read_stash = _ROLE_STASH.read_stash
-_write_stash = _ROLE_STASH.write_stash
-_clear_stash = _ROLE_STASH.clear_stash
-
-
-# ---------- the two apply flows ----------
-
 async def precheck_active_follower(
     cfg: GroupingConfig, *, validate=None,
 ) -> str:
-    """Emit + RE-PROVE the active follower's driver-domain config — the
-    fail-closed GATE, with no CamillaDSP I/O.
+    """Emit + RE-PROVE the active follower's driver-domain config: the fail-closed GATE,
+    with no CamillaDSP I/O.
 
     Returns the written config path; raises :class:`ActiveFollowerError` on any
-    fail-closed condition (bad channel, box not commissioned, or the emitted
-    driver-only graph cannot be re-proven). The reconciler runs this BEFORE it
-    tears down the solo path, so a follower that cannot be made safe never bonds
-    — it falls back to solo active (invariant 5 + self-recovery). The companion
-    :func:`apply_prebuilt_follower_config` does the actual CamillaDSP swap once
-    snapclient is feeding the grouping ring.
+    fail-closed condition. The reconciler runs this BEFORE it tears down the solo path,
+    so a follower that cannot be made safe falls back to solo active.
     """
     from jasper.active_speaker.profile import ActiveSpeakerConfigError
     from .active_profile import build_grouped_profile  # lazy: optional tuning dependencies
@@ -116,13 +89,9 @@ async def precheck_active_follower(
 
     program_channel = program_channel_for(cfg.channel)
 
-    # STRICT topology load (fail-closed). The re-proof below passes this
-    # topology explicitly to classify_camilla_graph, so a fail-SOFT loader
-    # would hand it an empty draft (requires_roleful_graph=False) on a corrupt
-    # topology.json — and a flat full-range graph then RE-PROVES as allowed
-    # (the tweeter guard is keyed on a roleful topology). Filesystem loss
-    # corrupts topology.json too, so the soft loader goes
-    # blind exactly when it matters. Refuse to bond on an unreadable topology.
+    # STRICT topology load: on a corrupt topology a fail-SOFT loader would hand the
+    # re-proof an empty draft (requires_roleful_graph=False), and a flat full-range graph
+    # would then RE-PROVE as allowed.
     try:
         topology = load_output_topology_strict()
     except OutputTopologyError as exc:
@@ -182,11 +151,12 @@ async def precheck_active_follower(
     return FOLLOWER_CONFIG_PATH
 
 
-async def apply_prebuilt_follower_config(*, camilla_factory=_camilla) -> str:
+async def apply_prebuilt_follower_config(*, camilla_factory=role_stash.camilla) -> str:
     """Swap CamillaDSP to the pre-checked driver-domain config + stash the prior
-    solo-active config for the unwind. Call ONLY after
-    :func:`precheck_active_follower` has built + re-proven it, and after
-    snapclient is feeding the grouping ring (so CamillaDSP locks at once).
+    solo-active config for the unwind.
+
+    Call ONLY after :func:`precheck_active_follower`, and after snapclient is feeding the
+    grouping ring, so CamillaDSP locks at once.
     """
     from jasper.camilla.apply import apply_dsp_config, dsp_writer_lock
 
@@ -226,19 +196,14 @@ async def apply_prebuilt_follower_config(*, camilla_factory=_camilla) -> str:
                 )
             raise ActiveFollowerError(
                 "graph_unprovable",
-                # `from exc` alone does NOT reach an operator: reconcile logs
-                # these as `error=<exception>`, which renders str(e) and never
-                # walks __cause__. Interpolate, or the journal says only
-                # "failed re-proof" for every distinct cause.
+                # Interpolated, not just chained: reconcile logs `error=<exception>`,
+                # which renders str(e) and never walks __cause__.
                 "active follower driver-domain graph failed canonical live "
                 f"re-proof: {exc}",
             ) from exc
-        # Stash the prior solo-active config for the unwind — but only a
-        # genuinely different (solo) config, never the follower config itself.
-        # Paths passed explicitly (module globals read at CALL time) so tests
-        # can redirect them; a def-time default would pin the production path.
+        # Never the follower config itself.
         if current and current != FOLLOWER_CONFIG_PATH:
-            _write_stash(current, path=FOLLOWER_PRIOR_STASH)
+            role_stash.write_stash(current, FOLLOWER_PRIOR_STASH)
     log_event(
         logger,
         "multiroom.camilla_apply",
@@ -252,35 +217,25 @@ async def apply_prebuilt_follower_config(*, camilla_factory=_camilla) -> str:
 
 async def restore_active_camilla_solo(
     *,
-    camilla_factory=_camilla,
+    camilla_factory=role_stash.camilla,
     stash_path: str = FOLLOWER_PRIOR_STASH,
     own_config_path: str = FOLLOWER_CONFIG_PATH,
     apply_source: str = RESTORE_SOURCE,
     log_kind: str = "active_follower",
 ) -> str | None:
-    """Restore the always-on CamillaDSP (camilla#1) to a RE-PROVEN solo-active
-    baseline — the shared unwind ladder behind BOTH the active *follower* and the
-    active *leader* arms (jasper.multiroom.active_leader_config).
+    """Restore the always-on CamillaDSP (camilla#1) to a RE-PROVEN solo-active baseline:
+    the shared unwind ladder of the active follower and active leader arms.
 
-    Returns the applied path, or None when there is nothing to restore (the
-    common reconcile on a solo-active box — no stash, CamillaDSP not on
-    ``own_config_path``). Restore order: the stashed prior config, else the
-    durable solo active baseline YAML on disk — and each candidate is
-    RE-PROVEN with ``classify_camilla_graph`` against the saved topology before
-    it is loaded. **Never a passive graph** — a flat config on an active sink is
-    the full-range-to-tweeter hazard — and that promise is enforced AT LOAD, not
-    by trusting the stash + on-disk integrity (a durable baseline could be
-    corrupted/replaced — the 2026-05-23 filesystem-loss class). A candidate that
-    cannot be re-proven is skipped; if none is provable, CamillaDSP is left on
-    its current (safe) graph. Raises on a failed apply (stash kept; the next
-    reconcile retries).
+    Returns the applied path, or None when there is nothing to restore. Order: the
+    stashed prior config, else the durable solo active baseline YAML. Each candidate is
+    RE-PROVEN against the saved topology before it is loaded. **Never a passive graph**:
+    a flat config on an active sink is the full-range-to-tweeter hazard, and the file on
+    disk could be corrupted or replaced, so this is enforced AT LOAD. If no candidate is
+    provable, CamillaDSP is left on its current (safe) graph. Raises on a failed apply
+    (stash kept; the next reconcile retries).
 
-    Both arms restore the SAME always-on camilla#1 to the SAME re-proven active
-    baseline; only the stashed-prior path (``stash_path``) and the own-config to
-    exclude (``own_config_path`` — the follower's driver-domain graph, or the
-    leader's program bake) differ. ``log_kind`` tags the structured ``result`` so
-    the two arms stay distinguishable in the journal; ``apply_source`` labels the
-    dsp-apply for the same reason.
+    ``own_config_path`` is the arm's own graph, never a restore candidate. ``log_kind``
+    and ``apply_source`` keep the two arms distinguishable in the journal.
     """
     from jasper.active_speaker.graph_selector import safe_graph_for_current_topology
     from jasper.camilla.apply import apply_dsp_config, dsp_writer_lock
@@ -292,16 +247,14 @@ async def restore_active_camilla_solo(
         source=apply_source,
     ):
         current = await cam.get_config_file_path(best_effort=True)
-        stash = read_stash(stash_path)
+        stash = role_stash.read_stash(stash_path)
 
         if not stash and current != own_config_path:
-            # Solo-active box that was never a bonded active endpoint — no churn.
+            # Never a bonded active endpoint: no churn.
             return None
 
-        # STRICT topology load (fail-closed). The re-proof below keys "is this a
-        # safe active graph" on the topology being roleful; a fail-SOFT empty
-        # draft would let a flat full-range config pass re-proof (the tweeter
-        # guard goes blind). On an unreadable topology, load nothing.
+        # STRICT topology load, as in precheck_active_follower. On an unreadable
+        # topology, load nothing.
         try:
             topology = load_output_topology_strict()
         except OutputTopologyError as exc:
@@ -315,8 +268,7 @@ async def restore_active_camilla_solo(
             )
             return None
 
-        # Candidate order: the stashed prior solo config, then the durable solo
-        # active baseline YAML on disk. Both must differ from our endpoint graph.
+        # The stash first, then the durable baseline; neither may be our endpoint graph.
         options: list[tuple[str, str]] = []
         if stash and stash != own_config_path and Path(stash).exists():
             options.append((stash, "stash"))
@@ -366,8 +318,7 @@ async def restore_active_camilla_solo(
             )
 
         if candidate is None:
-            # Nothing safe-and-active to restore. Do NOT downgrade to a passive
-            # graph. Clear the dead stash while ownership still excludes writers.
+            # Clear the dead stash while ownership still excludes writers.
             log_event(
                 logger,
                 "multiroom.camilla_apply",
@@ -375,7 +326,7 @@ async def restore_active_camilla_solo(
                 current=current or "(none)",
                 level=logging.WARNING,
             )
-            _clear_stash(stash_path)
+            role_stash.clear_stash(stash_path)
             return None
 
         await apply_dsp_config(
@@ -406,11 +357,10 @@ async def restore_active_camilla_solo(
                 )
             raise ActiveFollowerError(
                 "restore_graph_unprovable",
-                # See the note at the `graph_unprovable` raise above: the
-                # detail has to be IN the message to reach the journal.
+                # In the message, not only chained: see `graph_unprovable` above.
                 f"restored solo graph failed canonical live re-proof: {exc}",
             ) from exc
-        _clear_stash(stash_path)
+        role_stash.clear_stash(stash_path)
     log_event(
         logger,
         "multiroom.camilla_apply",
@@ -459,16 +409,14 @@ async def prove_live_bass_extension_graph(
             issue.get("code") == "bass_extension_active_snapshot_unstable"
             for issue in proof.issues
         )
-        # Reload acknowledges the requested path before the running graph and
-        # persisted statefile switch. Keep the full proof across that transition.
+        # Reload acknowledges the requested path before the running graph and the
+        # persisted statefile switch.
         if unsettled and asyncio.get_running_loop().time() < deadline:
             await asyncio.sleep(0.05)
             continue
         issue = proof.issues[0] if proof.issues else {}
         code = issue.get("code") or proof.classification
-        # Carry the issue MESSAGE, not just the code: the codes are coarse
-        # ("…_snapshot_unstable" covers every way the boundary can decline)
-        # and the message is the part that names which one actually happened.
+        # The issue codes are coarse; the message names which one actually happened.
         detail = issue.get("message") or ""
         raise RuntimeError(
             "live bass-extension graph proof failed: "
@@ -478,24 +426,15 @@ async def prove_live_bass_extension_graph(
         )
 
 
-async def restore_active_follower_solo(*, camilla_factory=_camilla) -> str | None:
-    """Unwind an active *follower*'s CamillaDSP back to its solo-active baseline.
-
-    Thin wrapper over :func:`restore_active_camilla_solo` with the follower's
-    stash + config paths. The paths are read from the module globals HERE (at
-    call time) and passed explicitly — never left to the primitive's def-time
-    defaults — so a test that redirects ``FOLLOWER_PRIOR_STASH`` /
-    ``FOLLOWER_CONFIG_PATH`` is honoured (the reconcile idiom). Kept as the named
-    entry point the reconciler + the follower tests call.
-    """
+async def restore_active_follower_solo(*, camilla_factory=role_stash.camilla) -> str | None:
+    """Unwind an active follower's CamillaDSP back to its solo-active baseline. The paths
+    are read from the module globals at call time, so a test redirect is honoured."""
     return await restore_active_camilla_solo(
         camilla_factory=camilla_factory,
         stash_path=FOLLOWER_PRIOR_STASH,
         own_config_path=FOLLOWER_CONFIG_PATH,
     )
 
-
-# ---------- sync wrappers for the oneshot reconciler ----------
 
 def precheck_active_follower_sync(cfg: GroupingConfig) -> str:
     return asyncio.run(precheck_active_follower(cfg))

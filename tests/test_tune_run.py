@@ -904,7 +904,7 @@ def test_one_request_is_one_plan_from_the_cli_the_page_and_the_door(
                                        driver_bands={role.role: role.band for role in context.roles_bands}))
     monkeypatch.setattr("jasper.active_speaker.crossover_v2.conductor_context.resolve_conductor_context",
                         lambda *_args, **_kwargs: context)
-    monkeypatch.setattr(commissioning_coordinator, "load_commissioning_view", lambda: {
+    monkeypatch.setattr(commissioning_coordinator, "load_commissioning_view", lambda **_: {
         "programs": RUNNABLE_PROGRAMS, "near_field_drivers": near_field_drivers(topology),
         "next_action": {"program": "speaker"}})
     body = next(c for c in measurement_view.round_choices({}, choice_id) if c["id"] == choice_id)["action"]["body"]
@@ -936,7 +936,7 @@ def test_the_page_and_the_session_preview_the_takes_the_run_plays(monkeypatch, c
                                        driver_bands={role.role: role.band for role in context.roles_bands}))
     monkeypatch.setattr("jasper.active_speaker.crossover_v2.conductor_context.resolve_conductor_context",
                         lambda *_args, **_kwargs: context)
-    monkeypatch.setattr(commissioning_coordinator, "load_commissioning_view", lambda: {
+    monkeypatch.setattr(commissioning_coordinator, "load_commissioning_view", lambda **_: {
         "programs": RUNNABLE_PROGRAMS, "near_field_drivers": near_field_drivers(topology),
         "next_action": {"program": "speaker"}})
     previewed: list = []
@@ -1008,7 +1008,7 @@ def test_plan_lists_every_preset_and_prices_what_the_page_offers(monkeypatch, ca
     context, programs = _speaker_context(topology), programs_for_topology(topology)
     monkeypatch.setattr(tune_run, "resolve_conductor_context", lambda *_args, **_kwargs: context)
     monkeypatch.setattr(tune_run, "conductor_status", lambda: {})
-    monkeypatch.setattr(commissioning_coordinator, "load_commissioning_view", lambda: {
+    monkeypatch.setattr(commissioning_coordinator, "load_commissioning_view", lambda **_: {
         "programs": programs, "near_field_drivers": near_field_drivers(topology), "next_action": {"program": programs[0]}})
     offered = {choice["id"] for choice in measurement_view.round_choices({})}
 
@@ -1056,7 +1056,7 @@ def test_plan_names_the_step_the_speaker_needs_next(monkeypatch, capsys, action,
     topology = _rear_pair("mono")[1]
     monkeypatch.setattr(tune_run, "resolve_conductor_context", lambda *_args, **_kwargs: _speaker_context(topology))
     monkeypatch.setattr(tune_run, "conductor_status", lambda: {})
-    monkeypatch.setattr(commissioning_coordinator, "load_commissioning_view", lambda: {"next_action": action})
+    monkeypatch.setattr(commissioning_coordinator, "load_commissioning_view", lambda **_: {"next_action": action})
     code, body = _tune(["plan"], _opener(), monkeypatch, capsys)
     assert code == EXIT_OK and _calls(body)[0] == tune_call(*words, installed=True)
 

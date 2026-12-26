@@ -203,21 +203,6 @@ def test_a_stored_high_pass_without_its_owner_refuses(tmp_path, source: str) -> 
     assert caught.value.code == "recommended_highpass_missing"
 
 
-def test_do_not_test_below_hz_is_retired_rather_than_derived() -> None:
-    """It was an optional SECOND declaration of this same line, and its only
-    consumer was a crossover-preview blocker.
-    """
-
-    stale = _de250(do_not_test_below_hz=1200.0)
-    derived = _derived(stale)
-    # Not written...
-    assert derived["do_not_test_below_hz"] == 1200.0
-    # ...and not read: the value that governs is the owner, which no longer
-    # has to agree with this leftover key for the design to be graded right.
-    assert _highpass(derived)["cutoff_hz"] == DE250_LOW_LIMIT_HZ
-    assert declared_protection_highpass_floor_hz(derived) == DE250_LOW_LIMIT_HZ
-
-
 def test_a_declared_owner_outranks_a_stale_stored_highpass() -> None:
     """The collapse itself: once the published figure is entered, the stale
     second declaration stops being consulted."""

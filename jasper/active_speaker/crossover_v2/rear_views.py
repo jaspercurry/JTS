@@ -4,24 +4,20 @@
 
 """The rear comparison over one banked batch of rear takes (issue #5330).
 
-A SUMMED batch plays the incumbent tune and one to three candidates at the
-same microphone positions, each graph at its own level (ADR-0423). Its
-reference is a rear-off candidate, one whose rear section is empty or muted,
-else the base, which is rear off when it plays no rear stage (ADR-0436). This
-module selects those takes, freezes the batch's comparison band and
-per-position reference curve ONCE, and hands
-:mod:`jasper.audio_measurement.seat_figures` the arrays.
+A SUMMED batch plays the incumbent tune and its candidates at the same
+microphone positions, each graph at its own level (ADR-0423). Its reference is
+a rear-off candidate, one whose rear section is empty or muted, else the base
+(ADR-0436). The comparison band and each position's reference curve are frozen
+ONCE per batch; :mod:`jasper.audio_measurement.seat_figures` reads the arrays.
 
-A PAIR batch plays ONE candidate, its parent with the rear calibration, bass
-and room cleared so the two woofers are raw (ADR-0386, ADR-0436), and banks
-each woofer alone beside their sum at every bearing. It carries no candidate
-comparison because there is only one played candidate: it says what the two
-woofers do separately and how far their superposition may be trusted, which is
-what the no-sound preview predicts from.
+A PAIR batch plays ONE candidate with the rear calibration, bass and room
+cleared, so the two woofers are raw (ADR-0386, ADR-0436), and banks each woofer
+alone beside their sum at every bearing. It says what the two woofers do
+separately and how far their superposition may be trusted, which is what the
+no-sound preview predicts from.
 
-Code computes, the LLM judges — see ADR-0325 for what a comparison does and
-does not claim. Missing evidence carries a reason code and never a
-filled-in figure, and nothing here reads which mover placed the microphone.
+See ADR-0325 for what a comparison does and does not claim. Missing evidence
+carries a reason code and never a filled-in figure.
 """
 
 from __future__ import annotations
@@ -100,23 +96,21 @@ ROLE_VARIANT = "variant"
 ROLE_PAIR = "pair"
 
 
-#: A pair take's three segments: the front woofer alone, the rear woofer alone,
-#: then both together. The two solo identities come from the ONE owner of what a
-#: ``front_rear`` branch pair excites, in the channel order it plays them.
+#: A pair take's three segments, in the channel order it plays them: the front
+#: woofer alone, the rear woofer alone, then both together.
 PAIR_ROLES = (*branch_target_ids_for(BRANCH_PAIR_FRONT_REAR, ()), "summed")
 
 #: How far past its scheduled start a pair take's solo is read, s.
 PAIR_TAIL_S = 0.1
 
-#: The capture facts every candidate in one batch must share for the figures to mean anything,
-#: echoed from the takes' own basis: the stimulus's shape, not its level (ADR-0423).
+#: The capture facts echoed from the takes' own basis. The figures need one stimulus shape;
+#: the level may differ between candidates (ADR-0423).
 LEVEL_FIELDS = ("level_db", "stimulus_shape_id", "calibration_applied", "calibration_reference")
 
-#: The rear score (#5405 comment 5747658591). Behind the box the room refills an
-#: ungated null, so the bands centred at or above REAR_SCORE_WINDOWED_FROM_HZ
-#: read each take's kept impulse through REAR_SCORE_WINDOW_MS; each band's gain
-#: is capped so that one deep band cannot buy the mean (#5404 comment 5746999024
-#: item 2).
+#: The rear score (#5404, #5405). Behind the box the room refills an ungated
+#: null, so the bands centred at or above REAR_SCORE_WINDOWED_FROM_HZ read each
+#: take's kept impulse through REAR_SCORE_WINDOW_MS; each band's gain is capped
+#: so that one deep band cannot buy the mean.
 REAR_SCORE_WINDOWED_FROM_HZ = 150.0
 REAR_SCORE_WINDOW_MS = 10.0
 REAR_SCORE_CAP_DB = 12.0
@@ -128,26 +122,20 @@ def _shared(values: Sequence[Any]) -> Any:
 
 
 def _candidate_key(value: Any) -> str:
-    """One key for the candidate a record or a manifest set names.
-
-    The manifest's own ``base`` flag names the incumbent, so the engine never
-    reads the arm's base-candidate spelling: that vocabulary stays front-end
-    side (ADR-0228). A record and its own capture basis therefore agree here by
-    construction — the basis is derived from the record.
-    """
+    """One key for the candidate a record or a manifest set names. The manifest's
+    own ``base`` flag names the incumbent, so nothing here reads the arm's
+    base-candidate spelling (ADR-0228)."""
     return str(value or "")
 
 
 def _mean_curve_db(takes: Sequence[SeatTake], freqs_hz: Any = None) -> tuple[np.ndarray, np.ndarray]:
-    """One candidate's repeats at one position, averaged onto ``freqs_hz``."""
     grid = takes[0].freqs_hz if freqs_hz is None else np.asarray(freqs_hz, dtype=float)
     rows = np.vstack([np.interp(grid, take.freqs_hz, take.magnitude_db) for take in takes])
     return grid, np.asarray(np.mean(rows, axis=0))
 
 
 def _wall_dip_hz(walls: Mapping[str, float]) -> float | None:
-    """The declared front-to-wall bounce's quarter-wave null, through the
-    boundary prior's own derivation (ADR-0317) rather than a second copy."""
+    """The declared front-to-wall bounce's quarter-wave null (ADR-0317)."""
     if "front" not in walls:
         return None
     return boundary_prior((), walls={"front": walls["front"]})["walls"]["front"]["f_null_hz"]
@@ -155,21 +143,20 @@ def _wall_dip_hz(walls: Mapping[str, float]) -> float | None:
 
 def _rear_sections(
     inputs: RoundInputs, candidates: Sequence[str],
-    *, base: str | None, profile: Mapping[str, Any] | None, profile_reason: str,
+    *, base: str | None, profile: Mapping[str, Any] | None,
 ) -> dict[str, tuple[Mapping[str, Any], str]]:
     """Each played candidate's rear section, and why one is unreadable.
 
     The ``base`` candidate is the saved tune, so its section comes from the
-    round's own banked applied profile — the snapshot every graph-safety proof
-    recomposes from. Every other candidate is a fingerprint, read from the
-    candidate bank rooted at this round's bank.
+    round's own banked applied profile. Every other candidate, and the declared
+    tune that is the base of a round with no applied profile (ADR-0465), is a
+    fingerprint in the candidate bank rooted at this round's bank.
     """
     bank = banked_round_of(inputs.session_dir)
     found: dict[str, tuple[Mapping[str, Any], str]] = {}
     for candidate in candidates:
-        if candidate == base:
-            section, reason = _saved_rear_section(profile)
-            found[candidate] = (section, reason or profile_reason)
+        if candidate == base and profile is not None:
+            found[candidate] = _saved_rear_section(profile)
             continue
         try:
             banked = find_banked_candidate(candidate, root=bank.parent if bank else None)
@@ -193,8 +180,8 @@ def _saved_rear_section(profile: Mapping[str, Any] | None) -> tuple[Mapping[str,
 
 
 def _level_facts(observed: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    """The capture facts every take in one batch must share, echoed from the
-    takes' own basis."""
+    """:data:`LEVEL_FIELDS` as every take of one batch states them, ``None``
+    where they disagree."""
     return {
         **{field: _shared([basis.get(field) for basis in observed]) for field in LEVEL_FIELDS},
         "levels_differ": len({basis.get("level_db") for basis in observed}) > 1,
@@ -202,7 +189,6 @@ def _level_facts(observed: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
 
 
 def _declared_geometry(inputs: RoundInputs) -> tuple[Any, Mapping[str, float], str]:
-    """The round's declared geometry, its boundary walls and why it has none."""
     geometry, error = read_declared_geometry(inputs.declared_geometry_path)
     if error is not None:
         raise error
@@ -211,7 +197,6 @@ def _declared_geometry(inputs: RoundInputs) -> tuple[Any, Mapping[str, float], s
 
 
 def _applied_stack(profile: Mapping[str, Any] | None) -> dict[str, bool]:
-    """Which layers the played candidates carry, from the packet's own sources."""
     return applied_layer_names(profile)
 
 
@@ -367,8 +352,7 @@ def _declared_references(packet: Mapping[str, Any]) -> set[str]:
 def _rear_takes(round_dir: Path) -> tuple[dict[str, tuple[str, Mapping[str, Any], SeatTake]], dict[str, Any] | None]:
     """A banked round's kept, analysed rear takes by id, each with its candidate
     and record; or, for a round whose takes this build cannot read, none and the
-    gap a disclosure carries rather than refusing (ADR-0101). The reader raises
-    a plain error for a take banked under a superseded schema (#2902)."""
+    gap a disclosure carries rather than refusing (ADR-0101)."""
     try:
         return {take.take_id: (_candidate_key(record.get("candidate_id")), record, take)
                 for _, record, take in analyzed_purpose_takes(round_inputs(round_dir).session_dir, purpose=PURPOSE_REAR)
@@ -396,10 +380,9 @@ def _previous_reference(
     groups: Mapping[str, Sequence[SeatTake]], basis_of: Mapping[str, Mapping[str, Any]],
 ) -> dict[str, Any]:
     """Each scored position's reference against the newest earlier banked
-    round's reference there, by ADR-0391's rule (#5404 09-20 item 7): a
-    disclosure, never a refusal (ADR-0101). Each side is its round's reference
-    as the rear view reads it: every kept, analysed rear take of the reference
-    candidate at the place, so a deselected retake is on neither side."""
+    round's reference there, by ADR-0391's rule: a disclosure, never a refusal
+    (ADR-0101). Each side is every kept, analysed rear take of its round's
+    reference candidate at the place, so a deselected retake is on neither side."""
     listed = {take["take_id"]: group for row in view_sets(manifest)
               if _candidate_key(row["capture_basis"].get("candidate_id")) == candidate
               for group in [SetTakes.from_row(row)] for take in group.takes}
@@ -440,16 +423,12 @@ def rear_document(
 ) -> dict[str, Any]:
     """The rear comparison one finished ``rear`` round carries in its packet.
 
-    A SUMMED batch spans one manifest set per played candidate, so the document
-    is keyed on the INCUMBENT's set and every candidate carries its own
-    ``set_id``. Every advertised position is either scored for a candidate or
-    disclosed with a reason: ``positions_unscored`` names one the reference
-    take missed, and ``across_positions.positions_unavailable`` one a
-    candidate itself missed. A round the manifest advertises as a PAIR batch
-    (:func:`_pair_set`) answers :func:`_pair_document` instead, BEFORE the
-    summed analyzer is asked for anything: a branch take's program is one the
-    analyzer refuses, so running it first would refuse the whole round.
-    Predictions belong to a later preview: nothing here is a modelled value.
+    A SUMMED document is keyed on the INCUMBENT's set and every candidate
+    carries its own ``set_id``. Every captured position is either scored for a
+    candidate or disclosed with a reason: ``positions_unscored`` names one the
+    reference take missed, and ``across_positions.positions_unavailable`` one a
+    candidate itself missed. A PAIR batch answers :func:`_pair_document` BEFORE
+    the takes' summed analysis is read, which refuses a branch take's program.
     """
     pair_set = _pair_set(manifest)
     if pair_set is not None:
@@ -473,9 +452,8 @@ def rear_document(
             bearing.add(take.pose_key)
         if row.pose_kind == POSE_KIND_BEHIND:
             behind.add(take.pose_key)
-        # An on-axis reference must be a bearing pose: a non-bearing pose at
-        # azimuth 0 (e.g. behind the cabinet) is never the front curve the
-        # measured-dip search assumes.
+        # A non-bearing pose at azimuth 0 (e.g. behind the cabinet) is not the
+        # front curve the measured-dip search assumes.
         if on_design_axis(row.position_deg, row.vertical_deg) and row.pose_kind == POSE_KIND_BEARING:
             on_axis.add(take.pose_key)
     if not batch:
@@ -489,9 +467,8 @@ def rear_document(
         for takes in poses.values():
             takes.sort(key=lambda take: take.take_id)
 
-    profile, profile_reason = applied_profile_source(inputs.applied_profile_path)
-    sections = _rear_sections(inputs, sorted(batch), base=incumbent_id,
-                              profile=profile, profile_reason=profile_reason)
+    profile, _profile_reason = applied_profile_source(inputs.applied_profile_path)
+    sections = _rear_sections(inputs, sorted(batch), base=incumbent_id, profile=profile)
     incumbent_section = sections[incumbent_id][0]
     stage = rear_operating_facts(incumbent_section)
     ceiling = room_ceiling(profile)
@@ -520,8 +497,7 @@ def rear_document(
             reference_curve[key] = mean_db
         if key in on_axis and reference_on_axis is None:
             reference_on_axis = (grid, mean_db)
-    # A position is advertised only once the batch froze a zero for it, so the
-    # advertised list IS the key set of every candidate's own figures; a
+    # The advertised positions ARE the key set of every candidate's figures; a
     # position the reference missed is named with its reason instead.
     positions = sorted(zeros)
     unscored = {key: REASON_NO_REFERENCE_TAKE for key in captured if key not in zeros}
@@ -538,8 +514,8 @@ def rear_document(
     }
     incumbent_rows = _position_rows(
         batch[incumbent_id], zeros, reference_late, reference_curve, **figures)
-    # The repeated pose is the only thing a difference may be called
-    # inconclusive against, so the batch's spread is the incumbent's there.
+    # The batch's spread is the incumbent's at its repeated pose: nothing else
+    # can call a difference inconclusive.
     repeated = max(batch[incumbent_id], key=lambda key: (len(batch[incumbent_id][key]), key in bearing, key))
     repeats: list[Mapping[str, Any]] = []
     if repeated in zeros and repeated in bearing:
@@ -599,12 +575,8 @@ def rear_document(
 
 def _pair_set(manifest: Mapping[str, Any]) -> Mapping[str, Any] | None:
     """The set a pair round banked its SUM under, or ``None`` for a summed round.
-
-    A round banks one manifest set per captured role, so a manifest carrying
-    all of :data:`PAIR_ROLES` is the pair batch. The sum's set is the
-    document's pointer, named rather than left to whichever row a
-    candidate-keyed dict happened to iterate last.
-    """
+    A round banks one manifest set per captured role, so a manifest carrying all
+    of :data:`PAIR_ROLES` is the pair batch."""
     by_role = {row["capture_basis"].get("role"): row for row in view_sets(manifest)}
     return by_role.get(PAIR_ROLES[-1]) if set(PAIR_ROLES) <= set(by_role) else None
 
@@ -627,7 +599,6 @@ def front_on_axis(pose_key: str, pose_kind: str) -> bool:
 
 
 def pair_diagnostic(record: Mapping[str, Any]) -> tuple[float, dict[str, Any]] | None:
-    """Sample rate and solo rows of a pair take's record, without opening its impulses."""
     diagnostic = record.get("branch_diagnostic")
     if not isinstance(diagnostic, Mapping):
         return None
@@ -675,13 +646,9 @@ def _pair_segments(
     record: Mapping[str, Any],
 ) -> tuple[np.ndarray, dict[str, np.ndarray], tuple[float, float]] | None:
     """One pair take's three segments as complex transfers on ONE grid, with
-    the band all three were driven over.
-
-    A branch take's segments are analyzed in one call at one FFT size and
-    sampled at the nearest native bin, so the three banked curves stand on the
-    same frequencies by construction and none is resampled here — a phase
-    interpolated across a wrap is simply wrong.
-    """
+    the band all three were driven over. The three banked curves share one FFT
+    size and stand on the same frequencies, so none is resampled: a phase
+    interpolated across a wrap is wrong."""
     parsed = {}
     for role in PAIR_ROLES:
         # A take that banked an empty list banked no segment, so it refuses by field (#2902).
@@ -703,11 +670,9 @@ def _pair_position(
 ) -> tuple[dict[str, Any], np.ndarray] | None:
     """One microphone position's pair evidence, and the grid it was read on.
 
-    The band figures and the trust number come from the FIRST readable repeat
-    and the arrival gap is pooled over every one of them: the residual is a
-    complex sum, and averaging repeats would smooth away exactly the
-    non-linearity it exists to report. The coverage is the band this take
-    itself drove, under the room ceiling.
+    The band figures and the trust number come from the FIRST readable repeat,
+    the arrival gap from all of them: the residual is a complex sum, and
+    averaging repeats would smooth away the non-linearity it exists to report.
     """
     read = [(record, found) for record in records if (found := _pair_segments(record)) is not None]
     if not read:
@@ -729,8 +694,8 @@ def _pair_position(
                  min(arrival_gap_band_hz[1], swept_hz[1])),
     )
     gap["arrival_gap_band_source"] = arrival_gap_band_source
-    # The trust number has its own band gate, so a row whose residual is absent
-    # is not a clean read however many bands the levels answered.
+    # The residual has its own band gate: a row without one is not a clean read,
+    # however many bands the levels answered.
     residual = superposition_residual_db(grid, front_tf=front, rear_tf=rear, pair_tf=summed,
                                          band_hz=band_hz)
     return {
@@ -754,15 +719,11 @@ def _pair_document(
 ) -> dict[str, Any]:
     """The pair take's evidence: each woofer alone, their sum, and the trust number.
 
-    Reads the banked take RECORDS (:func:`purpose_take_records`) rather than
-    asking the summed analyzer, which refuses a branch take's two-channel
-    program outright. ONE played candidate, so there is no candidate comparison
-    and no frozen reference curve — nothing has been changed yet to compare
-    against. The document is keyed on the SUM's manifest set (``pair_set``),
-    the one of the round's three role-scoped sets the pair figures are read
-    from. ``stage`` is the APPLIED document's rear section, whose
-    ``gradient_residual_db`` is a fact about that document at the measured gap
-    rather than about this take.
+    Reads the banked take RECORDS (:func:`purpose_take_records`): the summed
+    analysis refuses a branch take's two-channel program. The document is keyed
+    on the SUM's manifest set (``pair_set``). ``stage`` is the APPLIED document's
+    rear section, whose ``gradient_residual_db`` is a fact about that document
+    at the measured gap rather than about this take.
     """
     records: dict[str, list[Mapping[str, Any]]] = {}
     observed: list[Mapping[str, Any]] = []
@@ -802,11 +763,8 @@ def _pair_document(
 
     band_hz = _shared([row["band_hz"] for row in positions.values()])
     coverage_hz = _shared([row["coverage_hz"] for row in positions.values()])
-    # One document-level figure, so it reads the MEDIAN of the BEARING
-    # positions' gaps that may be built on: a non-bearing position (e.g. a mic
-    # behind the cabinet) measures a different physical quantity and must not
-    # blend into this median. With none of them confident, or with no
-    # section, it is simply absent.
+    # The MEDIAN of the BEARING positions' confident gaps: a non-bearing position
+    # (e.g. a mic behind the cabinet) measures a different physical quantity.
     held = [gap for key, row in positions.items()
             if take_pose_kind(records[key][0]) == POSE_KIND_BEARING
             and (gap := confident_arrival_gap_s(row["arrival_gap"])) is not None]
@@ -825,9 +783,7 @@ def _pair_document(
             "reference": {"candidate_id": candidate, "kind": ROLE_PAIR, "set_id": set_id},
             "positions": sorted(positions), "positions_unscored": unscored,
             "level": _level_facts(observed),
-            # The summed path's spread answers "how small a candidate
-            # difference is real?" A pair batch compares no candidates, so it
-            # reads none of those figures; its repeat evidence rides on each
+            # Nothing is compared here; the pair's repeat evidence rides on each
             # position's own ``arrival_gap``.
             "repeat_spread": {**repeat_spread(()), "reason": REASON_NO_COMPARISON,
                               "candidate_id": candidate, "position": None},

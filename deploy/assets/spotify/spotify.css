@@ -4,15 +4,14 @@
  * design-system rule: shared primitives stay in app.css, single-page
  * components stay in the page's own stylesheet). Everything else on this
  * page — .page, .info-card, .deflist, .badge, .field/.form-actions/
- * .form-hint, .banner, .btn--*, .section__title, .eyebrow — comes from
- * /assets/app.css. Served from /assets/spotify/spotify.css with ETag
- * revalidation (a real, lintable static file, unlike inline page_css).
+ * .form-hint, .banner, .btn--*, .section__title, .eyebrow, .copy-row,
+ * .steps — comes from
+ * /assets/app.css.
  *
  * The bespoke pieces:
  *   - the "advanced surface" disambiguation note (steers basic users to
  *     /sources/),
  *   - the bounce/manual OAuth mode picker (radio cards),
- *   - the readonly redirect-URI copy row + copied-feedback,
  *   - the per-account expand/collapse cards,
  *   - the inline "add playlist" row with live name preview,
  *   - the manual-mode pre-warn callout.
@@ -37,28 +36,10 @@
 }
 .page p { margin: 0; line-height: 1.55; }
 
-/* Stepped numbered instructions (redirect-URI setup). */
-.steps { padding-left: 1.3em; margin: 8px 0; }
-.steps > li { margin-bottom: 8px; line-height: 1.5; }
-
 /* The "this wizard is the advanced surface" note. Reuses .info-card's
    accent treatment via --tone; sits at the top of every page. */
 .advanced-note { --tone: var(--status-ok); }
 .advanced-note a { color: var(--primary); font-weight: 600; }
-
-/* Read-only "copy this URL" row: input fills, button hugs, feedback
-   fades in beside it. */
-.copy-row { display: flex; gap: 8px; align-items: stretch; flex-wrap: wrap; }
-.copy-row input {
-  flex: 1 1 240px; min-width: 0;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  color: var(--foreground);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 13px;
-}
 
 /* Bounce / manual OAuth mode picker: radio cards, picked one highlighted. */
 .mode-picker { display: flex; flex-direction: column; gap: 10px; }

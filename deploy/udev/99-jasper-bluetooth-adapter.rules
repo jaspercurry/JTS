@@ -1,13 +1,6 @@
-# Re-run the persisted /sources intent reconcile whenever a Bluetooth
-# adapter registers: boot, a hot-plugged USB adapter, or an
-# `rfkill unblock bluetooth` that re-arms a previously soft-blocked
-# controller. Bluetooth-source availability can change on its own, without
-# touching any sound card, so the sound-control-node triggers above do not
-# cover it.
+# Apply the saved source choices again when a Bluetooth adapter registers: at boot, on a
+# hot-plug, or after an `rfkill unblock bluetooth`. None of these touches a sound card.
 #
-# ENV{DEVTYPE}=="host" matches the controller node itself (hci0), not the
-# per-connection "link" device bluetoothd creates for each paired peer —
-# keyed generically so any adapter's arrival re-derives intent, not a
-# specific USB id.
+# DEVTYPE "host" is the controller (hci0), not the "link" device of each connected peer.
 
 ACTION=="add", SUBSYSTEM=="bluetooth", ENV{DEVTYPE}=="host", TAG+="systemd", ENV{SYSTEMD_WANTS}+="jasper-source-intent-reconcile.service"

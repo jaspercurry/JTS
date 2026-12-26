@@ -1366,25 +1366,7 @@ def test_missing_or_undeterminable_readiness_fails_closed_with_distinct_reasons(
     assert all(reasons) and reasons[0] != reasons[1]
 
 
-# --- Wiring and the page's own modules -------------------------------------
-
-
-def test_the_rooms_wizard_is_registered_once_on_its_port():
-    from jasper.web import __main__ as web_main  # lazy: imports every wizard
-
-    (spec,) = [s for s in web_main.WIZARD_SPECS if s.label == "/rooms"]
-    assert spec.port == 8785
-    assert spec.make_server is rooms_setup.make_server
-
-
-def test_make_server_binds_a_tuple_target():
-    server = rooms_setup.make_server(("127.0.0.1", 0))
-    try:
-        assert server.server_address[0] == "127.0.0.1"
-        assert server.server_address[1] != 0
-        assert server.RequestHandlerClass is rooms_setup._make_handler()
-    finally:
-        server.server_close()
+# --- The page's own modules ------------------------------------------------
 
 
 _NODE = shutil.which("node")

@@ -2,16 +2,9 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Strict, bundle-scoped storage for Active commissioning evidence.
-
-It reopens the bundle's Shared admission authority, publishes immutable
-canonical artifacts under ``evidence/v1/artifacts/``, and verifies exact bytes
-on every reopen. ``info.json`` and the fail-soft forensic manifest are not
-evidence authority.
-
-One raw artifact is capped at 5 MiB; the total bound is a hard safety ceiling,
-not a retention target. A capture WAV is published once at its authoritative
-path; this store creates no manifest or shadow WAV copy.
+"""Strict, bundle-scoped storage for Active commissioning evidence: it reopens the bundle's Shared admission
+authority, publishes immutable canonical artifacts under ``evidence/v1/artifacts/``, and verifies exact bytes on
+every reopen. ``info.json`` and the fail-soft forensic manifest are not evidence authority.
 """
 
 from __future__ import annotations
@@ -44,43 +37,23 @@ from .bundles import (
     open_bundle_admission_authority,
 )
 
-# "v1" is the artifact namespace's on-disk schema version, still written by
-# crossover_v2 and attribution -- unrelated to the deleted v1 commissioning
-# lane (ADR-0288).
+# "v1" is the artifact namespace's on-disk schema version.
 EVIDENCE_ROOT = "evidence/v1"
 MAX_EVIDENCE_ARTIFACT_BYTES = 5 * 1024 * 1024
-# Bound for a read outside ``evidence/v1/artifacts/`` -- e.g.
-# crossover_v2/record_index.measurement_reader reopening take JSON
-# and ``summed/*.wav`` capture bytes.
+# Bound for a read outside ``evidence/v1/artifacts/``: take JSON and ``summed/*.wav`` capture bytes.
 MAX_NON_ARTIFACT_READ_BYTES = 32 * 1024 * 1024
-# Hard ceiling on every byte `_authoritative_total` walks: `evidence/v1`,
-# `stimuli` and `admission`. v2 capture WAVs under `summed/` live outside
-# those subtrees and are not counted here. Fixed disk budget
-# (≈3.8 GiB) carried over from the deleted v1 commissioning lane's
-# proven-maximum capture matrix (582 artifacts × 5 MiB + 1 GiB); v2 writes
-# only KB-scale JSON under this subtree, so the ceiling does not bind today.
-MAX_TOTAL_AUTHORITATIVE_EVIDENCE_BYTES = (
-    582 * MAX_EVIDENCE_ARTIFACT_BYTES
-) + (1024 * 1024 * 1024)
-# Free space a durable evidence publish must leave behind, as headroom for the
-# run still in progress; open/current bundles are retention-protected, so
-# retention alone cannot rescue a full filesystem while a run is growing.
-# Deliberately NOT ``bundles.DEFAULT_SESSIONS_MAX_BYTES``: that answers "how
-# much history do we keep", and tying the two makes a retention raise quadruple
-# the free space a Pi needs before it may publish anything. Change this only
-# when the publish-headroom argument itself changes.
+# Free space a durable evidence publish must leave behind, as headroom for the run still in progress: open/current
+# bundles are retention-protected, so retention alone cannot rescue a filesystem that fills while a run grows.
+# Deliberately NOT ``bundles.DEFAULT_SESSIONS_MAX_BYTES``, which answers how much history to keep.
 MIN_FREE_SPACE_AFTER_PUBLISH_BYTES = 256 * 1024 * 1024
 
 
 class CommissioningEvidenceStoreErrorCode(StrEnum):
-    """Stable strict-store failure classes."""
-
     INVALID_PATH = "commissioning_evidence_invalid_path"
     WRONG_AUTHORITY = "commissioning_evidence_wrong_authority"
     MISSING = "commissioning_evidence_missing"
     NOT_REGULAR = "commissioning_evidence_not_regular"
     TOO_LARGE = "commissioning_evidence_too_large"
-    TOTAL_TOO_LARGE = "commissioning_evidence_total_too_large"
     INSUFFICIENT_SPACE = "commissioning_evidence_insufficient_space"
     INTEGRITY_MISMATCH = "commissioning_evidence_integrity_mismatch"
     NOT_CANONICAL = "commissioning_evidence_not_canonical"
@@ -414,57 +387,7 @@ class CommissioningEvidenceStore:
             ) from exc
         return artifact
 
-    def _authoritative_total(self) -> int:
-        """Count every strict subtree, including stimuli and admissions."""
-
-        total = 0
-        try:
-            pending: list[Path] = []
-            for relative in (EVIDENCE_ROOT, "stimuli", "admission"):
-                root = self.bundle_dir / relative
-                if not root.exists():
-                    continue
-                if root.is_symlink() or not root.is_dir():
-                    raise CommissioningEvidenceStoreError(
-                        CommissioningEvidenceStoreErrorCode.INVALID_PATH,
-                        "authoritative subtree must be a real directory",
-                    )
-                pending.append(root)
-            while pending:
-                directory = pending.pop()
-                with os.scandir(directory) as entries:
-                    for entry in entries:
-                        if entry.is_symlink():
-                            raise CommissioningEvidenceStoreError(
-                                CommissioningEvidenceStoreErrorCode.NOT_REGULAR,
-                                "authoritative evidence tree contains a symlink",
-                            )
-                        if entry.is_dir(follow_symlinks=False):
-                            pending.append(Path(entry.path))
-                        elif entry.is_file(follow_symlinks=False):
-                            total += entry.stat(follow_symlinks=False).st_size
-                        else:
-                            raise CommissioningEvidenceStoreError(
-                                CommissioningEvidenceStoreErrorCode.NOT_REGULAR,
-                                "authoritative evidence tree contains a non-file entry",
-                            )
-                        if total > MAX_TOTAL_AUTHORITATIVE_EVIDENCE_BYTES:
-                            raise CommissioningEvidenceStoreError(
-                                CommissioningEvidenceStoreErrorCode.TOTAL_TOO_LARGE,
-                                "authoritative evidence exceeds the session byte limit",
-                            )
-        except CommissioningEvidenceStoreError:
-            raise
-        except OSError as exc:
-            raise CommissioningEvidenceStoreError(
-                CommissioningEvidenceStoreErrorCode.PERSIST_FAILED,
-                f"could not measure authoritative evidence: {exc}",
-            ) from exc
-        return total
-
     def _write_once(self, relative_path: str, payload: bytes) -> ArtifactIdentity:
-        if type(payload) is not bytes:
-            raise TypeError("evidence payload must be exact bytes")
         if len(payload) > _max_bytes_for_path(relative_path):
             raise CommissioningEvidenceStoreError(
                 CommissioningEvidenceStoreErrorCode.TOO_LARGE,
@@ -472,11 +395,7 @@ class CommissioningEvidenceStore:
             )
         path = self._target(relative_path)
         if path.exists() or path.is_symlink():
-            try:
-                existing = self._read_path(relative_path)
-            except CommissioningEvidenceStoreError:
-                raise
-            if existing != payload:
+            if self._read_path(relative_path) != payload:
                 raise CommissioningEvidenceStoreError(
                     CommissioningEvidenceStoreErrorCode.PATH_CONFLICT,
                     "write-once evidence path already contains different bytes",
@@ -490,11 +409,6 @@ class CommissioningEvidenceStore:
                 ) from exc
             return self._verified_payload_identity(relative_path, payload)
 
-        if self._authoritative_total() + len(payload) > MAX_TOTAL_AUTHORITATIVE_EVIDENCE_BYTES:
-            raise CommissioningEvidenceStoreError(
-                CommissioningEvidenceStoreErrorCode.TOTAL_TOO_LARGE,
-                "publishing evidence would exceed the session byte limit",
-            )
         try:
             free = shutil.disk_usage(self.bundle_dir).free
         except OSError as exc:
@@ -582,30 +496,19 @@ class CommissioningEvidenceStore:
 
         return self._verified_payload_identity(relative_path, payload)
 
-    def publish_raw_artifact(
-        self,
-        relative_path: str,
-        payload: bytes,
-    ) -> ArtifactIdentity:
-        """Publish one raw/analysis input at its single authoritative path."""
-
-        return self._write_once(_artifact_path(relative_path), payload)
-
     def publish_json_artifact(
         self,
         relative_path: str,
         payload: Mapping[str, Any],
     ) -> ArtifactIdentity:
-        """Publish canonical analysis, quality, geometry, or repeatability JSON."""
+        """Publish canonical JSON once; the read-back of the exact bytes is part of the write."""
 
         if not isinstance(payload, Mapping):
             raise TypeError("JSON evidence payload must be a mapping")
-        artifact = self._write_once(
+        return self._write_once(
             _artifact_path(relative_path),
             _canonical_json(payload),
         )
-        self.reopen_json_artifact(artifact)
-        return artifact
 
     def write_live(self, relative_path: str, document: Mapping[str, Any]) -> int:
         """Atomically replace run status and return its size in bytes; raw

@@ -13,6 +13,7 @@ from jasper.platform.json_fields import as_mapping
 from .measurement_programs import PROGRAM_ROWS, PURPOSE_SPEAKER, preset, run_purpose
 from .measurement_view import round_capture, run_door
 from .round_copy import CHOOSE_PROGRAM, RUN_ENDED, RUN_UNDER_WAY
+from .wizard_client import APPLY_PATH
 from .crossover_v2.position_gate import RETAKE_ENDPOINT
 from .capture_status import CAPTURE_COMPLETE, CAPTURE_FAILED, SESSION_ENDED_STATUSES
 from .crossover_v2.refusal_copy import (
@@ -76,7 +77,6 @@ def _steps(active_step: str) -> list[dict[str, str]]:
 
 
 def _applied_chip(status: Mapping[str, Any]) -> dict[str, str]:
-    """Durable applied-crossover chip — reuse the legacy contract shape."""
     contract = as_mapping(as_mapping(status.get("setup")).get("applied_crossover"))
     if contract.get("valid") is not True:
         return {"state": "none", "label": "No speaker profile applied"}
@@ -89,11 +89,28 @@ def _applied_chip(status: Mapping[str, Any]) -> dict[str, str]:
 
 
 def _timing_door(action_id: str) -> dict[str, Any]:
-    """Where a timing action leads (#5925): a speaker round measures timing; a reset
-    or an apply is the assistant's step, from the speaker page's tuning prompt."""
+    """Where a timing action leads: a speaker round measures timing; a reset is the
+    assistant's step, from the speaker page's tuning prompt."""
     if action_id in ("measure_timing", "remeasure_timing"):
         return run_door(preset(PURPOSE_SPEAKER))
     return {"href": SPEAKER_SETUP_PAGE_PATH}
+
+
+def _capture_live(status: Mapping[str, Any]) -> bool:
+    capture = as_mapping(status.get("capture"))
+    return bool(capture) and capture.get("status") not in SESSION_ENDED_STATUSES
+
+
+def _undo_actions(status: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The undo of the applied tune, while no run is live. An undo toggles, so the label names the tune
+    that comes back."""
+    previous = as_mapping(status.get("previous_tune"))
+    if not previous or _capture_live(status):
+        return []
+    at = str(previous.get("at") or "")[:16].replace("T", " ")
+    return [{"id": "undo", "label": f"Undo: put back tune {str(previous['tune'])[:12]}"
+                                    + (f", applied {at} UTC" if at else ""),
+             "endpoint": APPLY_PATH, "body": {"undo": True}}]
 
 
 def _setup_ready(status: Mapping[str, Any]) -> bool:
@@ -149,7 +166,7 @@ def _envelope(
 def _awaiting_plan_envelope(status: Mapping[str, Any]) -> dict[str, Any]:
     return _envelope(
         screen="awaiting_plan", active_step="microphone_check",
-        verdict=CHOOSE_PROGRAM,
+        verdict=CHOOSE_PROGRAM, alternate_actions=_undo_actions(status),
         status=status, advertise_capture=False,
     )
 
@@ -195,13 +212,13 @@ def _failure_action(code: str, live: bool) -> dict[str, Any] | None:
 
 
 def _failure_envelope(code: str, status: Mapping[str, Any], *, of_round: bool = True) -> dict[str, Any]:
-    capture = as_mapping(status.get("capture"))
-    live = bool(capture) and capture.get("status") not in SESSION_ENDED_STATUSES
+    live = _capture_live(status)
     return _envelope(
         screen="finished", active_step="measure", terminal_status=None if live else CAPTURE_FAILED,
         verdict=_failure_verdict(code, status),
         nudges=[] if live or not of_round else [{"code": "run_failed", "severity": "info", "text": ROUND_UNFINISHED}],
-        next_action=_failure_action(code, live), status=status, advertise_capture=live,
+        next_action=_failure_action(code, live), alternate_actions=_undo_actions(status),
+        status=status, advertise_capture=live,
     )
 
 
@@ -226,7 +243,7 @@ def _daemon_failure(status: Mapping[str, Any]) -> str:
 def _not_applicable_envelope(status: Mapping[str, Any]) -> dict[str, Any]:
     """One failure line, in the verdict: it holds after a reload and after the capture slot empties."""
     capture = as_mapping(status.get("capture"))
-    live = bool(capture) and capture.get("status") not in SESSION_ENDED_STATUSES
+    live = _capture_live(status)
     stored = str(as_mapping(_v2(status).get("failure")).get("code") or "")
     code, verdict, shown = "", NOT_APPLICABLE_LIVE if live else NOT_APPLICABLE_IDLE, capture or None
     if live:
@@ -238,6 +255,8 @@ def _not_applicable_envelope(status: Mapping[str, Any]) -> dict[str, Any]:
         verdict, shown = str(capture.get("error") or _failure_verdict(code, status)), None
     elif code := _unfinished_fault(capture):
         verdict, shown = f"{ROUND_UNFINISHED} {_failure_verdict(code, status)}", None
+    elif capture.get("status") == CAPTURE_COMPLETE:
+        verdict = RUN_ENDED
     return {
         "schema_version": CROSSOVER_V2_ENVELOPE_SCHEMA_VERSION,
         "flow": "v2",
@@ -250,7 +269,7 @@ def _not_applicable_envelope(status: Mapping[str, Any]) -> dict[str, Any]:
         # A normal speaker has no driver limit to change in speaker setup: its level stop clears here.
         "next_action": None if not code else _reset_action() if code == REASON_SPL_CEILING_EXCEEDED
         else _failure_action(code, False),
-        "alternate_actions": [],
+        "alternate_actions": _undo_actions(status),
         "action_note": None,
         "timing": dict(as_mapping(status.get("timing"))),
         "applied": _applied_chip(status),
@@ -258,19 +277,13 @@ def _not_applicable_envelope(status: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def build_crossover_envelope_v2(status: Mapping[str, Any]) -> dict[str, Any]:
-    """The v2 session envelope for the served status.
-
-    Stamped with :data:`CROSSOVER_V2_ENVELOPE_SCHEMA_VERSION` rather than a
-    number written down here.
-    """
     if not bool(status.get("active")):
         return _not_applicable_envelope(status)
 
     v2 = _v2(status)
 
-    # Keys on needs_recovery, NOT unresolved_volume_safety alone: a
-    # crash-hydrated active plan surfaces no unresolved payload but still
-    # needs draining.
+    # Keys on needs_recovery, NOT unresolved_volume_safety alone: an active plan hydrated after a crash has no
+    # unresolved payload but still needs draining.
     if bool(v2.get("needs_recovery")):
         spec = REASON_REGISTRY[REASON_VOLUME_UNRESOLVED]
         return _envelope(
@@ -309,10 +322,12 @@ def build_crossover_envelope_v2(status: Mapping[str, Any]) -> dict[str, Any]:
     if terminal in SESSION_ENDED_STATUSES:
         if terminal == CAPTURE_FAILED or _unfinished_fault(capture):
             return _failure_envelope(failure_code, status)
-        verdict = RUN_ENDED if terminal == CAPTURE_COMPLETE else "Measurement stopped."
+        verdict, action = (RUN_ENDED, {**_reset_action(), "label": "New measurement"}) \
+            if terminal == CAPTURE_COMPLETE else ("Measurement stopped.", _reset_action())
         return _envelope(
             screen="finished", active_step="done", terminal_status=str(terminal),
-            verdict=verdict, next_action=_reset_action(), status=status, advertise_capture=False,
+            verdict=verdict, next_action=action, alternate_actions=_undo_actions(status),
+            status=status, advertise_capture=False,
         )
     if failure_code:
         return _failure_envelope(failure_code, status)

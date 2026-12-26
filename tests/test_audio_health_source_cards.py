@@ -153,7 +153,7 @@ def test_household_off_is_labeled_without_inactive_failure_noise() -> None:
     assert spotify["status"] == "idle"
 
 
-def test_optional_usb_volume_observer_failure_does_not_disable_audio() -> None:
+def test_a_healthy_usb_source_is_ready() -> None:
     health = _compose(service_states={
         "jasper-usbgadget.service": {
             "active_state": "active",
@@ -164,11 +164,6 @@ def test_optional_usb_volume_observer_failure_does_not_disable_audio() -> None:
             "active_state": "active",
             "load_state": "loaded",
             "result": "success",
-        },
-        "jasper-usbsink-volume.service": {
-            "active_state": "failed",
-            "load_state": "loaded",
-            "result": "exit-code",
         },
     })
 

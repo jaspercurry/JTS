@@ -20,15 +20,12 @@ from jasper.audio_measurement.timing_verification import timing_verification
 from .branches import analyze_branches
 from .alignment_pairs import estimate_adjacent_alignment
 
-from jasper.audio_measurement import analysis as analysis_mod, deconv
+from jasper.audio_measurement import deconv
 from jasper.audio_measurement.comparison_bands import (
-    crossover_region_band_hz,
     overlap_band_hz,
     OVERLAP_OCTAVE_RATIO,
     timing_fit_band_hz,
-    verify_tracking_band_hz,
 )
-from jasper.audio_measurement.frame_fit import fit_frame, FrameComparison
 from jasper.audio_measurement.frame_ledger import reconcile_capture_frames
 from jasper.audio_measurement.level import LevelReading, stimulus_level
 from jasper.audio_measurement.program import (
@@ -73,8 +70,6 @@ from .model import (
     RecordedImpulse,
     SWEEP_LOCATE_CONFIDENCE_FLOOR,
     SegmentLocation,
-    VERIFY_NOTCH_EXCLUSION_DB,
-    VERIFY_TRACKING_SMOOTHING_FRACTION,
 )
 from .response import (
     _aligned_branch_tf,
@@ -92,7 +87,6 @@ from .response import (
     _ripple_db,
     _sweep_over_ambient_db,
     solve_branch_trims,
-    summed_model_residual_delay_us,
 )
 from .summary import driver_alignment_snr_verdict
 from .summed_fit import fit_summed_alignment
@@ -165,7 +159,7 @@ def analyze_program_capture(
     elif program.phase == PROGRAM_PHASE_VERIFY:
         analysis = _analyze_verify(
             program, capture, sample_rate, global_offset, locations,
-            calibration, geometry, priors, frame_ledger,
+            calibration, geometry, frame_ledger,
         )
     else:
         raise ValueError(f"unknown phase: {program.phase!r}")
@@ -437,7 +431,6 @@ def _analyze_measure(
     # One branch has nothing to align across, so both stay absent WITH A REASON.
     alignment: AlignmentEstimate | None = None
     candidate: CrossoverCandidate | None = None
-    predicted_sum: tuple[np.ndarray, np.ndarray] | None = None
     pair_not_evaluated: str | None = MEASURE_PAIR_SINGLE_DRIVER
     if seg_t is not None and tweeter_full_ir is not None and fc_hz is not None:
         pair_not_evaluated = None
@@ -452,7 +445,7 @@ def _analyze_measure(
         branch_snr_insufficient = tuple(sorted({resp.role for resp in responses
             if resp.role in alignment_roles
             and driver_alignment_snr_verdict(resp) == ALIGNMENT_SNR_REFUSAL_VERDICT}))
-        candidate, predicted_sum = _build_candidate(
+        candidate = _build_candidate(
             woofer_full_ir, tweeter_full_ir, sample_rate, fc_hz,
             seg_w.role, seg_t.role, alignment, calibration,
             tweeter_sweep_lo_hz=seg_t.f1_hz, woofer_sweep_hi_hz=seg_w.f2_hz,
@@ -472,9 +465,6 @@ def _analyze_measure(
             polarity_agrees_with_sum=candidate.polarity_agrees_with_sum,
             confidence_source="gcc_phat_seed",
         )
-    else:
-        # One branch radiates the whole band, so the model IS that branch.
-        predicted_sum = (responses[0].freqs_hz, responses[0].magnitude_db)
     pilots, linearity_ok, channel_map_ok, pilot_snr_ok = _pilot_verdicts(
         program, capture, sample_rate, locations, global_offset=global_offset,
     )
@@ -497,7 +487,6 @@ def _analyze_measure(
         linearity_ok=linearity_ok,
         channel_map_ok=channel_map_ok,
         pilot_snr_ok=pilot_snr_ok,
-        predicted_sum=predicted_sum,
         glitch_detected=drift.glitch_detected,
     )
 
@@ -516,7 +505,7 @@ def _build_candidate(
     summed_alignment: SummedAlignmentReference | None = None,
     repeat_responses: tuple[DriverResponse, ...] = (),
     geometry: MeasurementGeometry | None = None,
-) -> tuple[CrossoverCandidate, tuple[np.ndarray, np.ndarray]]:
+) -> CrossoverCandidate:
     bounce_s = geometry.declared_first_bounce_s if geometry is not None else None
     freqs, W, gate_w = _aligned_branch_tf(woofer_full_ir, sample_rate, calibration=calibration,
                                           declared_first_bounce_s=bounce_s)
@@ -643,24 +632,7 @@ def _build_candidate(
         polarity_sign,
     )
     ripple = _ripple_db(freqs, predicted_aligned, lo_clamped, hi)
-    # The same two branches under the delay this candidate COMMITS, phased by the RESIDUAL
-    # (see `summed_model_residual_delay_us`). Gated on the aligner's own status, so a
-    # refused estimate is never modelled as though a delay ran.
-    residual_delay_us = summed_model_residual_delay_us(
-        alignment.anchor_delay_us if alignment.status == ALIGNMENT_OK else None,
-        delay_us,
-    )
-    predicted_applied = predicted_branch_sum(
-        W,
-        T,
-        trim_w,
-        trim_t,
-        polarity_sign,
-        freqs_hz=freqs,
-        residual_delay_us=residual_delay_us,
-    )
-    predicted_db = 20.0 * np.log10(np.maximum(np.abs(predicted_applied), 1e-12))
-    candidate = CrossoverCandidate(
+    return CrossoverCandidate(
         polarity=polarity_label(polarity_sign),
         delay_us=delay_us,
         predicted_ripple_db=ripple,
@@ -677,76 +649,12 @@ def _build_candidate(
         left_anchor_lobe=left_anchor_lobe,
         polarity_agrees_with_sum=polarity_agrees_with_sum,
     )
-    return candidate, (freqs, predicted_db)
-
-
-#: ``verify_absolute["not_evaluated"]`` reasons.
-ABSOLUTE_NO_FC = "no_crossover_fc"
-ABSOLUTE_NO_TARGET = "no_candidate_crossover_target"
-ABSOLUTE_NO_TRUSTED_BAND = "no_trusted_crossover_region"
-
-
-def _verify_absolute_result(
-    summed, segment, fc_hz, priors, measured_db=None,
-) -> dict[str, Any]:
-    """Measured summed response vs the crossover's OWN target across the crossover region.
-
-    The target is ``20log10|sum_role sign_role*C_role(f)|``: the coherent sum of
-    the configured crossover transfers, where ``priors.predicted_sum`` is built
-    from the MEASURED branches (null included). No level or trim enters it: the
-    grader below is offset-invariant.
-
-    Numbers only, no verdict. ``worst_db`` is SIGNED with its frequency, since a
-    dip and a peak are opposite defects. Measured is smoothed; the target is an
-    analytic response with no noise to smooth.
-    """
-    transfers = priors.configured_crossover_response_by_role
-    if fc_hz is None:
-        return {"not_evaluated": ABSOLUTE_NO_FC}
-    if not transfers:
-        return {"not_evaluated": ABSOLUTE_NO_TARGET}
-    band = crossover_region_band_hz(
-        fc_hz,
-        validity_floor_hz=summed.validity_floor_hz,
-        radiated_band_hz=_radiated_band_hz(segment),
-    )
-    if band is None:
-        return {"not_evaluated": ABSOLUTE_NO_TRUSTED_BAND}
-    mask = (summed.freqs_hz >= band[0]) & (summed.freqs_hz <= band[1])
-    if not np.any(mask):
-        return {"not_evaluated": ABSOLUTE_NO_TRUSTED_BAND}
-    freqs = np.asarray(summed.freqs_hz, dtype=np.float64)
-    total = np.zeros(freqs.shape, dtype=np.complex128)
-    signs = priors.configured_polarity_sign_by_role or {}
-    for role, response in transfers.items():
-        sign = -1 if int(signs.get(role, 1)) < 0 else 1
-        total = total + sign * np.asarray(response(freqs), dtype=np.complex128)
-    target_db = 20.0 * np.log10(np.maximum(np.abs(total), 1e-12))
-    if measured_db is None:
-        measured_db = analysis_mod.smooth_fractional_octave(
-            freqs, summed.magnitude_db, VERIFY_TRACKING_SMOOTHING_FRACTION,
-        )
-    rms_db, max_db = analysis_mod.tracking_error_db(
-        freqs, measured_db, target_db, band,
-    )
-    deviation = measured_db[mask] - target_db[mask]
-    deviation = deviation - float(np.mean(deviation))
-    worst = int(np.argmax(np.abs(deviation)))
-    return {
-        "band_hz": [float(band[0]), float(band[1])],
-        "rms_db": float(rms_db),
-        "max_db": float(max_db),
-        "worst_db": float(deviation[worst]),
-        "worst_hz": float(freqs[mask][worst]),
-        "n_bins": int(np.count_nonzero(mask)),
-    }
 
 
 def _analyze_verify(
     program, capture, sample_rate, global_offset, locations,
-    calibration, geometry, priors, frame_ledger,
+    calibration, geometry, frame_ledger,
 ) -> ProgramAnalysis:
-    fc_hz = float(priors.crossover_fc_hz) if priors.crossover_fc_hz else None
     seg = program.segment("sweep_verify")
     full_ir, pre = deconvolve_window(
         capture,
@@ -754,7 +662,7 @@ def _analyze_verify(
     )
     summed = driver_response(
         "summed", full_ir, sample_rate,
-        calibration=calibration, ambient_report=None, fc_hz=fc_hz,
+        calibration=calibration, ambient_report=None, fc_hz=None,
         radiated_band_hz=_radiated_band_hz(seg),
         geometry=geometry,
     )
@@ -762,132 +670,9 @@ def _analyze_verify(
         summed, late_energy=impulse_late_energy(full_ir, sample_rate_hz=sample_rate),
         impulse=recorded_impulse(full_ir, pre, seg, sample_rate),
     )
-    # Tracking is a single-position claim: a spatial average here would read spatial
-    # variation as a tracking failure.
-    ripple = None
-    reverse_null_depth = None
-    tracking = None
-    tracking_curve = None
-    measured_db = None
-    band = verify_tracking_band_hz(
-        fc_hz,
-        radiated_band_hz=_radiated_band_hz(seg),
-        measure_excited_band_hz=priors.measure_excited_band_hz,
-    )
-    # The ripple and the reverse null are statements about a handoff, so they need a corner.
-    if fc_hz is not None and band is not None:
-        lo, hi = band
-        ripple = _ripple_db(summed.freqs_hz, summed.complex_tf, lo, hi)
-        # Depth is read at Fc/2 and 2*Fc, and np.interp CLAMPS outside the data, so a curve
-        # not reaching both shoulders (or below the gate's validity floor) would return an
-        # edge-value number with nothing saying so.
-        from jasper.audio_measurement.analysis import crossover_null_depth_db
-
-        lower_shoulder_hz = fc_hz / 2.0
-        floor_hz = summed.validity_floor_hz
-        spans_shoulders = (
-            float(summed.freqs_hz[0]) <= lower_shoulder_hz
-            and float(summed.freqs_hz[-1]) >= fc_hz * 2.0
-        )
-        above_floor = floor_hz is None or lower_shoulder_hz >= floor_hz
-        if spans_shoulders and above_floor:
-            reverse_null_depth = crossover_null_depth_db(
-                summed.freqs_hz, summed.magnitude_db, fc_hz,
-            )
-    if band is not None and priors.predicted_sum is not None:
-        lo, hi = band
-        pred_freqs, pred_db = priors.predicted_sum
-        measured_db = analysis_mod.smooth_fractional_octave(
-            summed.freqs_hz, summed.magnitude_db, VERIFY_TRACKING_SMOOTHING_FRACTION
-        )
-        predicted_db_interp = np.interp(summed.freqs_hz, pred_freqs, pred_db)
-        predicted_db = analysis_mod.smooth_fractional_octave(
-            summed.freqs_hz,
-            predicted_db_interp,
-            VERIFY_TRACKING_SMOOTHING_FRACTION,
-        )
-        # This capture's own reflection gate can be tighter than the band above; bins
-        # below its floor are a truncated-gate artifact, not a measurement.
-        floor_hz = summed.validity_floor_hz
-        lo_clamped = (
-            max(lo, floor_hz) if floor_hz is not None and math.isfinite(floor_hz) else lo
-        )
-        tracking_band = (lo_clamped, hi)
-        rms, max_abs = analysis_mod.tracking_error_db(
-            summed.freqs_hz, measured_db, predicted_db, tracking_band,
-        )
-        rms_excl, max_excl = analysis_mod.notch_excluded_tracking_error_db(
-            summed.freqs_hz, measured_db, predicted_db, tracking_band,
-            notch_exclusion_db=VERIFY_NOTCH_EXCLUSION_DB,
-            notch_reference_db=predicted_db_interp,
-        )
-        # Before the floor clamp: DIAGNOSTIC only.
-        raw_rms, raw_max = analysis_mod.tracking_error_db(
-            summed.freqs_hz, measured_db, predicted_db, (lo, hi),
-        )
-        tracking_curve = (summed.freqs_hz, measured_db, predicted_db)
-        tracking = {
-            "rms_db": rms,
-            "max_db": max_abs,
-            "rms_db_notch_excluded": rms_excl,
-            "max_db_notch_excluded": max_excl,
-            "tracking_band_hz": [tracking_band[0], tracking_band[1]],
-            "rms_db_full_band": raw_rms,
-            "max_db_full_band": raw_max,
-        }
-        # predicted_db (on-axis, MEASURE sitting) and measured_db (in-room, VERIFY
-        # sitting) are not in the same frame: on one corpus a -0.79 dB/octave tilt between
-        # them accounted for 84% of a "predictions are optimistic" headline. So the frame
-        # is fitted and the residual reported BOTH ways.
-        #
-        # FITTED OVER TRUSTED BINS ONLY (validity-floor band minus deep-predicted-notch
-        # bins): a straight line through a modelled notch lets the notch lever the slope
-        # (measured: a 25 dB edge notch flips an injected -0.800 dB/octave frame to
-        # +0.226). A wide surviving skirt still biases the estimate, so
-        # ``tilt_removed <= raw`` is not a theorem.
-        frame_mask = analysis_mod.notch_excluded_band_mask(
-            summed.freqs_hz, predicted_db, tracking_band,
-            notch_exclusion_db=VERIFY_NOTCH_EXCLUSION_DB,
-            notch_reference_db=predicted_db_interp,
-        )
-        frame = fit_frame(
-            summed.freqs_hz[frame_mask],
-            measured_db[frame_mask],
-            predicted_db[frame_mask],
-        )
-        tilt_removed_rms_db: float | None = None
-        tilt_removed_max_db: float | None = None
-        if frame.fitted:
-            # Both graders mean-centre their error, so the frame's OFFSET term cannot move
-            # either number; only the TILT can.
-            deframed_db = measured_db - frame.frame_db(summed.freqs_hz)
-            tilt_removed_rms_db = analysis_mod.tracking_error_db(
-                summed.freqs_hz, deframed_db, predicted_db, tracking_band,
-            )[0]
-            tilt_removed_max_db = analysis_mod.notch_excluded_tracking_error_db(
-                summed.freqs_hz, deframed_db, predicted_db, tracking_band,
-                notch_exclusion_db=VERIFY_NOTCH_EXCLUSION_DB,
-                notch_reference_db=predicted_db_interp,
-            )[1]
-        # raw_max_db is the NOTCH-EXCLUDED max: the tilt-removed one is, and pairing it
-        # with max_abs would put two bin sets under one label.
-        tracking["frame"] = FrameComparison(
-            fit=frame,
-            raw_rms_db=rms,
-            raw_max_db=max_excl,
-            tilt_removed_rms_db=tilt_removed_rms_db,
-            tilt_removed_max_db=tilt_removed_max_db,
-            # The GRADED band's bin count beside the fit's TRUSTED one, so the exclusion
-            # fraction is derivable from the record alone (#1990).
-            band_n_bins=int(np.count_nonzero(
-                analysis_mod._band_mask(summed.freqs_hz, tracking_band)
-            )),
-        ).to_dict()
     pilots, linearity_ok, channel_map_ok, pilot_snr_ok = _pilot_verdicts(
         program, capture, sample_rate, locations, global_offset=global_offset,
     )
-    # On EVERY verify-shaped analysis: a spliced or clipped recording invalidates the
-    # tracking comparison above.
     integrity = _verify_capture_integrity(program, sample_rate, locations, frame_ledger)
     ambient = _pilot_ambient_samples(program, capture, global_offset)
     return ProgramAnalysis(
@@ -895,13 +680,6 @@ def _analyze_verify(
         stimulus_id=program.stimulus_id,
         locations=tuple(locations),
         summed_response=summed,
-        summed_ripple_db=ripple,
-        reverse_null_depth_db=reverse_null_depth,
-        verify_tracking=tracking,
-        verify_absolute=_verify_absolute_result(
-            summed, seg, fc_hz, priors, measured_db=measured_db,
-        ),
-        verify_tracking_curve=tracking_curve,
         pilots=pilots,
         linearity_ok=linearity_ok,
         channel_map_ok=channel_map_ok,

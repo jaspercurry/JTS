@@ -2,14 +2,9 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Composing the engine around a host: the binder, and the play-seam plumbing.
-
-What a FRONT END calls to stand the engine up, in engine vocabulary only:
-:func:`bind_engine_seams`, :func:`bind_program_playback_seams` and
-:func:`confirm_graph_is_live`. No ``jasper.web`` import may enter this module —
-the bank's other reader is an LLM-over-SSH surface (ADR-0188 §4) that
-constructs the same engine and must not pull the web host in.
-"""
+"""The engine's binder and its play-seam plumbing. No ``jasper.web`` import may
+enter this module: ``analyze`` and ``recommend`` are LLM-over-SSH surfaces
+(ADR-0188 §4), which must not pull the web host in."""
 
 from __future__ import annotations
 
@@ -79,7 +74,6 @@ def bind_engine_seams(
     compose_stimulus: Compose,
     capture_stimulus: StimulusCapture,
 ) -> EngineSeams:
-    """Bind the engine's graph, volume, records and playback owners."""
     play: PlaybackTransaction = ProgramPlaybackTransaction(
         compose=compose_stimulus,
         session_volume_plan=session_volume_plan,
@@ -138,14 +132,12 @@ def bind_program_playback_seams(
     before_play: Callable[[Any, Any, str], Awaitable[None]] | None = None,
     side: str = "",
 ) -> dict[str, Any]:
-    """The real CamillaController-backed seams for :func:`play_program`.
+    """The CamillaController-backed seams :func:`play_program` takes as keywords.
 
-    Returns the keyword mapping ``play_program(program,
-    session_volume_plan=..., **bind_program_playback_seams(...))`` consumes.
-    ``writer_lock`` is held across the play so no other DSP writer can replace
-    the measurement graph mid-capture. ``readmit`` reads the WAV once and admits
-    those bytes rather than the composed program; ``play_wav`` plays only bytes
-    an allowed admission read.
+    ``writer_lock`` is held across the play so no other DSP writer can replace the
+    measurement graph mid-capture. ``readmit`` reads the WAV once and admits those
+    bytes rather than the composed program; ``play_wav`` plays only bytes an allowed
+    admission read.
     """
     from jasper.camilla.apply import dsp_writer_lock  # lazy: test_crossover_v2_program_transaction patches dsp_apply.dsp_writer_lock
 
@@ -229,10 +221,8 @@ def bind_program_composer(
     graph_evidence_for_spec: Callable[[Any], Mapping[str, Any]] | None = None,
 ) -> Compose:
     """Render each take once and bind admission, locked graph proof and playback.
-
-    ``graph_yaml`` supplies the installed graph.
-    ``before_play`` runs after its live proof, inside the same writer lock.
-    """
+    ``graph_yaml`` supplies the installed graph; ``before_play`` runs after its live
+    proof, inside the same writer lock."""
     from jasper.audio_measurement.program import write_program_wav  # lazy: test_crossover_v2_measurement_volume_drift patches write_program_wav
 
     ordinals = count()

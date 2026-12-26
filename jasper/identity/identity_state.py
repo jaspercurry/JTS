@@ -2,28 +2,22 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Read the speaker's *effective* network identity.
+"""Read the speaker's *observed* network identity.
 
-``jasper-identity-reconcile`` (boot + 5-min systemd timer, the single writer)
-snapshots into ``/var/lib/jasper/identity.env`` the OS hostname, Avahi's
-effective mDNS hostname (differs after an RFC 6762 collision rename to
-``<name>-2.local``) and ``JASPER_HOSTNAME`` (the *intended* identity that the
-TLS cert, OAuth bounce and spoken URLs derive from).
+``jasper-identity-reconcile`` (boot + 5-min systemd timer, the single writer) snapshots into
+``/var/lib/jasper/identity.env`` the OS hostname, Avahi's effective mDNS hostname (differs
+after an RFC 6762 collision rename to ``<name>-2.local``) and ``JASPER_HOSTNAME``, the
+*intended* identity that the OAuth bounce and spoken URLs derive from.
 
-Long-lived daemons re-read this file fresh, never the ``os.environ`` snapshot
-taken at process start. :func:`effective_hostnames` and
-:func:`configured_hostname` sit on the management request path, so they read
-through one mtime/size-keyed cache; a consumer that caches its answer
-(``Config.from_env``) still needs a restart after a rename. :func:`snapshot`
-reads fresh, derives a status and never raises. A missing file degrades to "no
-extra names / status=absent".
+Long-lived daemons re-read this file, never the ``os.environ`` snapshot taken at process
+start. :func:`effective_hostnames` and :func:`configured_hostname` sit on the management
+request path, so they read through one mtime/size-keyed cache; a consumer that caches the
+answer (``Config.from_env``) still needs a restart after a rename.
 
-Scope split with :mod:`jasper.identity.reader`: that module reads the
-*intended* identity, this one the *observed* network identity. The one meeting
-point is ``JASPER_IDENTITY_CONFIGURED_HOSTNAME`` (intent): this file is the one
-place a process can read it fresh (a CLI over ssh has no ``EnvironmentFile=``;
-a daemon's copy is frozen at unit start), so ``jasper.identity.reader`` takes
-its hostname from here first.
+:mod:`jasper.identity.reader` reads the *intended* identity. It takes its hostname from
+``JASPER_IDENTITY_CONFIGURED_HOSTNAME`` here first, because this file is the one place a
+process can read it fresh: a CLI over ssh has no ``EnvironmentFile=``, and a daemon's copy is
+frozen at unit start.
 """
 from __future__ import annotations
 
@@ -59,11 +53,8 @@ def _checked_at() -> float | None:
 
 
 def _names_from(identity: dict[str, str]) -> frozenset[str]:
-    """Derive the allowlist-shaped name set from a parsed identity file.
-
-    For each recorded hostname both the bare and ``.local`` forms are
-    included, mirroring ``net.http_security._configured_hostnames``'s
-    treatment of the configured name — a browser may present either."""
+    """The allowlist-shaped name set of a parsed identity file: both the bare and ``.local``
+    form of each recorded hostname, because a browser may present either."""
     names: set[str] = set()
     for key in (
         "JASPER_IDENTITY_OS_HOSTNAME",
@@ -81,17 +72,14 @@ def _names_from(identity: dict[str, str]) -> frozenset[str]:
     return frozenset(names)
 
 
-# (path, mtime_ns, size) -> (parsed identity, allowlist names). One entry —
-# there is one identity file per speaker; the tuple key just makes staleness
-# detection exact.
+# (path, mtime_ns, size) -> (parsed identity, allowlist names).
 _cache_lock = threading.Lock()
 _cache_key: tuple[str, int, int] | None = None
 _cache_value: tuple[dict[str, str], frozenset[str]] = ({}, frozenset())
 
 
 def _cached(path: str | None = None) -> tuple[dict[str, str], frozenset[str]]:
-    """Parsed identity file and its name set, re-parsed only when the
-    reconciler rewrote it. ``({}, frozenset())`` when the file is absent."""
+    """Parsed identity file and its name set; ``({}, frozenset())`` when the file is absent."""
     global _cache_key, _cache_value
     resolved = path or identity_path()
     try:
@@ -111,8 +99,8 @@ def _cached(path: str | None = None) -> tuple[dict[str, str], frozenset[str]]:
 
 
 def effective_hostnames(path: str | None = None) -> frozenset[str]:
-    """Hostnames this speaker is *actually* reachable as, per the last
-    reconciler run. Empty when the file is absent (reconciler hasn't run)."""
+    """Hostnames this speaker is *actually* reachable as, per the last reconciler run. Empty
+    when the file is absent."""
     return _cached(path)[1]
 
 
@@ -138,18 +126,17 @@ def mutating_request_allowed(headers: http_security.HeadersLike) -> tuple[bool, 
 
 
 def snapshot(path: str | None = None) -> dict[str, Any]:
-    """State surface for jasper-doctor's identity-coherence check.
+    """State for jasper-doctor's identity-coherence check. Never raises.
 
-    Always returns a dict, never raises. ``status`` is one of:
+    ``status`` is one of:
 
       * ``absent``    — reconciler hasn't written the file yet
       * ``collision`` — Avahi renamed us; another device owns our name
-      * ``drift``     — intended ``JASPER_HOSTNAME`` differs from what
-                        the LAN resolves (stale env after a rename)
+      * ``drift``     — intended ``JASPER_HOSTNAME`` differs from what the LAN resolves
       * ``ok``        — all three names agree
 
-    ``checked_at`` is the epoch time of the reconciler's last good run, or
-    ``None`` when it has not run since boot.
+    ``checked_at`` is the epoch time of the reconciler's last good run, or ``None`` when it
+    has not run since boot.
     """
     identity = read_identity(path)
     if not identity:

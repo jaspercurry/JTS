@@ -20,19 +20,12 @@ logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class DiscoveredService:
-    """One resolved mDNS-SD instance — the raw, parsed facts, no policy.
+    """One resolved mDNS-SD instance.
 
-    Fields:
-      name:      full mDNS instance name, e.g.
-                 ``"JTS jasper-control on jts3._jasper-control._tcp.local."``
-      server:    the SRV record's target host, e.g. ``"jts3.local."``
-      addresses: every address the resolve yielded (scoped where available),
-                 in the order zeroconf returned them. Never empty — an
-                 instance that resolves to no address is dropped.
-      port:      the port from the SRV record (``0`` if zeroconf reported
-                 none; the caller decides whether to default it).
-      txt:       the decoded TXT records (UTF-8 with replacement). Empty when
-                 the service carries no TXT.
+    ``name`` is the full instance name, e.g.
+    ``"JTS jasper-control on jts3._jasper-control._tcp.local."``; ``server`` is the SRV
+    target host, e.g. ``"jts3.local."``; ``addresses`` is never empty; ``port`` is ``0`` if
+    zeroconf reported none.
     """
 
     name: str
@@ -43,19 +36,14 @@ class DiscoveredService:
 
 
 def browse_once(service_type: str, *, timeout: float = 2.0) -> list[DiscoveredService]:
-    """Best-effort one-shot mDNS-SD browse of ``service_type``.
+    """Best-effort one-shot mDNS-SD browse of ``service_type``: every instance that appears
+    over ``timeout`` seconds, resolved. IPv4-only. Never raises; a total failure returns
+    ``[]``.
 
-    Stands up an IPv4-only zeroconf browser, collects every instance that
-    appears (Added/Updated) over ``timeout`` seconds, resolves each, and
-    returns the parsed instances. Per-instance failures are skipped; a total
-    failure returns ``[]``. Never raises.
-
-    ``service_type`` is a fully-qualified mDNS service type with the trailing
-    dot, e.g. ``"_jasper-control._tcp.local."``.
+    ``service_type`` carries the trailing dot, e.g. ``"_jasper-control._tcp.local."``.
     """
 
     async def _browse() -> list[DiscoveredService]:
-        # Lazy import so module load stays cheap when no browse is done.
         try:
             from zeroconf import IPVersion, ServiceStateChange
             from zeroconf.asyncio import (
@@ -67,15 +55,13 @@ def browse_once(service_type: str, *, timeout: float = 2.0) -> list[DiscoveredSe
             logger.warning("mdns: zeroconf unavailable: %s", e)
             return []
 
-        # IPv4-only — home LAN.
         aiozc = AsyncZeroconf(ip_version=IPVersion.V4Only)
         loop = asyncio.get_running_loop()
         names: list[str] = []
 
         def _on_change(zeroconf, service_type, name, state_change):  # noqa: ANN001
-            # zeroconf calls us from its own thread; hop onto the loop thread
-            # to mutate `names`. We only care about appearances for a one-shot
-            # scan.
+            # zeroconf calls us from its own thread; hop onto the loop thread to mutate
+            # `names`.
             if state_change in (
                 ServiceStateChange.Added,
                 ServiceStateChange.Updated,
@@ -107,7 +93,6 @@ def browse_once(service_type: str, *, timeout: float = 2.0) -> list[DiscoveredSe
                     addresses = []
                 if not addresses:
                     continue
-                # TXT records: bytes → utf-8 with replacement.
                 txt: dict[str, str] = {}
                 for k, v in (info.properties or {}).items():
                     try:
@@ -144,13 +129,8 @@ def browse_once(service_type: str, *, timeout: float = 2.0) -> list[DiscoveredSe
 
 
 def instance_label(full_name: str, service_type: str) -> str:
-    """Decode a full mDNS instance name into its display-safe label.
-
-    Strips the trailing ``service_type`` suffix and unescapes avahi's
-    ``\\032`` space encoding. Name DECODING only — which field a caller
-    prefers (TXT ``name=`` vs SRV host vs this stripped instance name) stays
-    caller policy, not this function's concern.
-    """
+    """A full mDNS instance name as a display-safe label: strips the ``service_type`` suffix
+    and unescapes avahi's ``\\032`` space encoding."""
     name = full_name.rstrip(".")
     suffix = "." + service_type.rstrip(".")
     if name.endswith(suffix):

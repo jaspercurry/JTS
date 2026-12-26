@@ -12,7 +12,7 @@ from jasper.voice.model_discovery import DiscoverySnapshot
 from jasper.voice.usage import pricing_for_model
 
 from ._common import csrf_field_html, pair_banner_html
-from .chrome import canonical_banner, canonical_header, canonical_page
+from .chrome import canonical_page
 from .voice_settings import provider_model_ids as _provider_model_ids, selected_provider
 from .voice_costs import fmt_env_float, fmt_env_money, read_spend_cap_status, today_iso
 
@@ -241,7 +241,7 @@ def _pricing_refresh_html(
           <textarea id="pricing-prompt" class="prompt-box" readonly rows="6">{prompt}</textarea>
           <div class="form-actions">
             <button type="button" class="btn btn--default"
-                    id="copy-prompt" data-copy-target="pricing-prompt">Copy prompt</button>
+                    id="copy-prompt" data-copy="pricing-prompt">Copy prompt</button>
           </div>
         </div>
           <form method="post" action="pricing-import">
@@ -274,19 +274,18 @@ def costs_html(
     pricing = _pricing_section_html(
         provider, discovery.get(provider.id), overrides or {}, default_as_of, csrf_token,
     ) if provider else ""
-    body = f"""
-{canonical_header("Usage and costs", back_href=f"./?provider={selected_id}", back_label="Voice")}
-{pair_banner_html()}
-<main class="page voice-setup">
-  {canonical_banner(status_msg)}
-  {_spend_cap_section_html(state, csrf_token, selected_id)}
+    body = f"""  {_spend_cap_section_html(state, csrf_token, selected_id)}
   <section class="section">
     <h2 class="section__title">Model rates</h2>
     <p class="form-hint">Rates estimate your spending and control when the spending limit stops voice.</p>
     {pricing}
     {_pricing_refresh_html(discovery, csrf_token, selected_id)}
-  </section>
-</main>
-<script type="module" src="/assets/voice/js/main.js"></script>
-"""
-    return canonical_page("Usage and costs", body, csrf_token=csrf_token, page_css_href="/assets/voice/voice.css")
+  </section>"""
+    return canonical_page(
+        "Usage and costs", body,
+        csrf_token=csrf_token, page_css_href="/assets/voice/voice.css",
+        back_href=f"./?provider={selected_id}", back_label="Voice",
+        main_class="page voice-setup",
+        status_msg=status_msg, notice_html=pair_banner_html(),
+        module="/assets/voice/js/main.js",
+    )

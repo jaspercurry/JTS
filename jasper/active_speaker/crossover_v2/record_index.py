@@ -116,21 +116,16 @@ def played_graph_fingerprint(document: Mapping[str, Any]) -> str:
 
 
 def whole_degrees(value: Any) -> int | None:
-    """A banked angle as a whole number, or ``None`` where none was recorded.
-
-    ``bool`` is excluded (an ``int`` subclass, not an angle).
-    """
+    """A banked angle as a whole number, or ``None``. ``bool`` is an ``int``
+    subclass, not an angle."""
     if isinstance(value, bool) or not isinstance(value, int):
         return None
     return value
 
 
 def _captured_at(value: Any) -> str | None:
-    """The take's own capture time as ISO-8601 UTC, or ``None``.
-
-    The builders disagree about the type: the cloud position emits a Unix epoch
-    ``float``, the others ``%Y-%m-%dT%H:%M:%SZ``.
-    """
+    """The take's own capture time as ISO-8601 UTC, or ``None``. A number is a Unix
+    epoch."""
     if isinstance(value, str):
         return value or None
     if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -219,12 +214,8 @@ def measurement_documents(
 
 
 def bundle_measurements(bundle_dir: Path, *, phase: str | None = None) -> tuple[Measurement, ...]:
-    """One bundle's takes, or only those of one ``phase``: the offline reader's door.
-
-    ``phase`` is what a take IS (the walk pose, the entry baseline, a CHECK);
-    ``kind`` is what it MEASURES. The rows select; every caller re-reads the
-    file it was pointed at through its own accept rule.
-    """
+    """One bundle's takes, or only those of one ``phase``: what a take IS (the walk
+    pose, the entry baseline, a CHECK), where ``kind`` is what it MEASURES."""
     return tuple(
         row for row, _ in measurement_documents(bundle_dir) if phase is None or row.phase == phase
     )

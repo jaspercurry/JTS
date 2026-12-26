@@ -34,7 +34,6 @@ from jasper.sound.profile import (
     load_profile_library,
     load_profile,
     profile_library_payload,
-    response_preview,
     simple_bands_payload,
 )
 from jasper.sound.settings import (
@@ -107,7 +106,6 @@ def _state_payload(
     payload = {
         "profile": profile.to_dict(),
         "curves": curve_payload(),
-        "preview": response_preview(profile),
         "headroom_db": estimate_headroom_db(profile),
         # 0 when the profile is disabled (bypass) OR flat (no active filters).
         # The page opens on Off vs Saved based on this.

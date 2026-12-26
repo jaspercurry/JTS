@@ -44,26 +44,21 @@ def _atomic_write(updates: dict[str, str]) -> None:
 
 
 def _restart_unit(unit: str) -> dict[str, Any]:
-    """Restart via the privileged broker. Never raises (mirrors
-    restart_broker.manage_units); the file write has already landed, so
-    the change still applies on the daemon's next start even when the
-    broker refuses."""
+    """Restart through the privileged broker; never raises. The file is already
+    written, so a refused restart still applies on the daemon's next start."""
     return restart_broker.manage_units(
         unit, verb="restart", reason="debug", no_block=True, timeout=5.0,
     )
 
 
-# ------------------------------------------------------------- public API
 
 
 def set_debug(
     subsystem: str, enabled: bool, *, now: float | None = None,
 ) -> tuple[debug_mode.DebugState, dict[str, Any] | None]:
-    """Toggle one subsystem's debug logging. Persists + applies.
-    Returns the resulting state and the broker result of the restart
-    this triggered (``None`` for the in-process apply). Raises
-    ``ValueError`` on an unknown subsystem; the file write has already
-    landed regardless of what the restart, if any, reports."""
+    """Toggle one subsystem's debug logging. Returns the resulting state and the
+    broker result of the restart (``None`` for the in-process apply). Raises
+    ``ValueError`` on an unknown subsystem."""
     if subsystem not in SUBSYSTEMS:
         raise ValueError(f"unknown debug subsystem: {subsystem!r}")
     now = time.time() if now is None else now
@@ -76,7 +71,6 @@ def set_debug(
     sub = SUBSYSTEMS[subsystem]
     restart_result: dict[str, Any] | None = None
     if sub.apply_policy == "in_process":
-        # Pass `now` so the expiry check matches the just-written timestamp.
         debug_mode.apply_for("control", now=now)
     else:
         restart_result = _restart_unit(sub.unit)
@@ -92,9 +86,8 @@ def set_debug(
 
 
 def snapshot(now: float | None = None) -> dict:
-    """State for ``/state.debug`` and the ``GET /debug`` endpoint. The
-    per-subsystem ``enabled`` reflects the *effective* (expiry-applied)
-    state, so a configured-but-expired toggle reads as off."""
+    """State for ``/state.debug`` and ``GET /debug``. ``enabled`` is the
+    effective state: a configured-but-expired toggle reads as off."""
     st = debug_mode.read_debug_state(now=now)
     return {
         "subsystems": [

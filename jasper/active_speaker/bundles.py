@@ -2,26 +2,14 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Active-speaker commissioning bundle: durable, append-only session evidence.
+"""Active-speaker commissioning bundle: one durable, hashed, retention-bounded directory per commissioning attempt.
+Manifest primitives come from ``jasper.audio_measurement.bundles``.
 
-The append-only half of the measurement flow, whose latest-wins pointer state
-(``measurement.py``) overwrites itself on every capture: one durable, hashed,
-retention-bounded directory per commissioning attempt. Manifest primitives come
-from ``jasper.audio_measurement.bundles``; only the active-speaker shape (its
-fields, retention policy and core-artifact list) lives here.
-
-Two invariants keep ownership explicit:
-
-- **Split authority.** ``info.json`` is never reconstructed into measurement
-  or candidate authority. A FRESH bundle directory additionally owns Shared's
-  exact admission marker; a missing or historical marker refuses audible
-  production work. Nothing in ``measurement.py`` imports this module.
-- **Fail-soft forensic writes.** Every public write entry point catches
-  ``OSError``/``BundleError``/``ValueError``, logs one
-  ``active_speaker.bundle_write_failed`` WARNING, and returns ``None``. Failure
-  to create or reopen the admission authority is different: the flow may
-  continue as non-admitted diagnostic evidence, but no production playback or
-  positive authority may be minted from it.
+- **Split authority.** ``info.json`` is never reconstructed into measurement or candidate authority. A FRESH bundle
+  directory also owns the exact admission marker; a missing one refuses audible production work.
+- **Fail-soft forensic writes.** A write that fails logs one ``active_speaker.bundle_write_failed`` WARNING and
+  returns ``None``. The flow may continue as non-admitted diagnostic evidence, but no production playback or positive
+  authority may be minted from it.
 """
 
 from __future__ import annotations
@@ -48,6 +36,7 @@ from jasper.audio_measurement.admission.excitation_artifacts import (
     create_admission_authority,
     open_admission_authority,
 )
+from jasper.platform.env_file import read_env_file
 from jasper.platform.json_fields import sha256_file
 from jasper.platform.log_event import log_event
 from jasper.output.topology import OutputTopology, canonical_fingerprint
@@ -65,11 +54,8 @@ BUNDLE_KIND = "jts_active_speaker_commissioning_bundle"
 DEFAULT_SESSIONS_DIR = Path("/var/lib/jasper/active_speaker/sessions")
 SESSIONS_DIR_ENV = "JASPER_ACTIVE_SPEAKER_SESSIONS_DIR"
 
-# Retention ceiling for the commissioning-bundle store. Sized so twelve cloud
-# sessions fit: a run retains one ~1-2 MiB capture WAV per prompted position,
-# around 30 MB. Full per-position WAVs are kept rather than derived summaries.
-#
-# A RETENTION budget only; the publish-time free-space precondition is
+# Sized for twelve sessions of one ~1-2 MiB capture WAV per prompted position, around 30 MB each. A RETENTION budget
+# only; the publish-time free-space precondition is
 # ``commissioning_evidence_store.MIN_FREE_SPACE_AFTER_PUBLISH_BYTES``.
 DEFAULT_SESSIONS_MAX_BYTES = 1024 * 1024 * 1024
 SESSIONS_MAX_BYTES_ENV = "JASPER_ACTIVE_SPEAKER_SESSIONS_MAX_BYTES"
@@ -101,8 +87,6 @@ def _default_sessions_dir() -> Path:
 
 
 def sessions_dir() -> Path:
-    """Return the active-speaker commissioning-bundle storage root."""
-
     return _default_sessions_dir()
 
 
@@ -115,15 +99,9 @@ def _sessions_max_bundles() -> int:
 
 
 def _fail_soft(op: str):
-    """Wrap a public write entry point in the module's fail-soft contract.
-
-    Catches ``OSError`` / ``BundleError`` (plus a stray ``ValueError``, e.g.
-    from malformed JSON already on disk) and logs
-    ``active_speaker.bundle_write_failed`` at WARNING instead of propagating.
-    The session id for the log line is read from the wrapped function's
-    ``bundle_dir`` argument (by convention the first positional/keyword
-    parameter of every wrapped function except :func:`open_bundle`, which has
-    no bundle yet when it can fail) via its directory basename.
+    """Wrap a public write entry point in the module's fail-soft contract. The log line's session id is the basename
+    of the ``bundle_dir`` argument, the first parameter of every wrapped function except :func:`open_bundle`, which
+    has no bundle yet when it can fail.
     """
 
     def decorator(fn):
@@ -159,12 +137,8 @@ def _safe_slug(value: Any, *, fallback: str) -> str:
 
 
 def capture_artifact_relpath(kind: str, group: Any) -> str:
-    """Deterministic bundle-relative WAV path for one capture.
-
-    Minted BEFORE the measurement write so the same relative path can be
-    embedded as the record's ``bundle_ref.artifact_path`` and later handed to
-    :func:`register_capture`, keeping the on-disk WAV equal to the path the
-    durable measurement record names.
+    """The bundle-relative WAV path of one capture, minted BEFORE the write, so the WAV on disk and the path
+    :func:`register_capture` enters are one.
     """
 
     slug = _safe_slug(group, fallback="group")
@@ -172,33 +146,16 @@ def capture_artifact_relpath(kind: str, group: Any) -> str:
 
 
 def _detect_build_sha() -> str | None:
-    """Best-effort ``JASPER_GIT_SHA`` from the install-time build manifest.
-
-    Mirrors the reader in ``jasper/web/chrome.py``'s ``_asset_version()``,
-    except an absent/unknown/dev value returns ``None`` here (this is a
-    forensic field on a bundle, not a cache-busting token that needs SOME
-    value).
+    """``JASPER_GIT_SHA`` from the install-time build manifest. An absent, unknown or dev value is ``None``: a
+    forensic field, not a cache-busting token that needs SOME value.
     """
 
-    try:
-        with _BUILD_MANIFEST_PATH.open() as f:
-            for raw_line in f:
-                line = raw_line.strip()
-                if not line.startswith("JASPER_GIT_SHA="):
-                    continue
-                sha = line.split("=", 1)[1].strip()
-                return sha if sha and sha not in {"unknown", "dev"} else None
-    except OSError:
-        return None
-    return None
+    sha = read_env_file(_BUILD_MANIFEST_PATH).get("JASPER_GIT_SHA")
+    return sha if sha and sha not in {"unknown", "dev"} else None
 
 
 def _calibration_sha256(calibration_id: str) -> str | None:
-    """Best-effort sha256 of the calibration file backing ``calibration_id``.
-
-    Any lookup failure (missing calibration, malformed metadata) yields
-    ``None``: a forensic field, never a gate.
-    """
+    """Any lookup failure yields ``None``: a forensic field, never a gate."""
 
     if not calibration_id:
         return None
@@ -250,8 +207,6 @@ def _bundle_byte_size(bundle_dir: Path) -> int:
 
 
 def started_at_s(info: Mapping[str, Any]) -> float:
-    """A bundle's ``started_at`` in epoch seconds; ``0.0`` when it is missing or cannot be read."""
-
     try:
         return float(info.get("started_at") or 0)
     except (TypeError, ValueError):
@@ -259,7 +214,7 @@ def started_at_s(info: Mapping[str, Any]) -> float:
 
 
 def _iter_bundle_dirs(root: Path) -> list[Path]:
-    """Parseable bundle directories under ``root``, newest ``started_at`` first."""
+    """Parseable bundle directories, newest ``started_at`` first."""
 
     if not root.is_dir():
         return []
@@ -277,7 +232,7 @@ def _iter_bundle_dirs(root: Path) -> list[Path]:
 
 
 def _iter_retention_dirs(root: Path) -> list[Path]:
-    """All bundle-shaped directories, including interrupted partial creates."""
+    """All bundle-shaped directories, interrupted partial creates included."""
 
     if not root.is_dir():
         return []
@@ -303,8 +258,6 @@ def _iter_retention_dirs(root: Path) -> list[Path]:
 
 
 def _abandon_open_bundles(root: Path) -> None:
-    """Mark every currently-``open`` bundle ``abandoned`` (at most one open)."""
-
     for bundle_dir in _iter_bundle_dirs(root):
         try:
             info = _read_info(bundle_dir)
@@ -326,21 +279,14 @@ def open_bundle(
     topology: OutputTopology,
     *,
     calibration_id: str,
-    comparison_set_fingerprint: str | None = None,
     mic_calibration_sha256: str | None = None,
     build_sha: str | None = None,
     now: float | None = None,
     sessions_dir: Path | None = None,
 ) -> dict[str, Any] | None:
-    """Open a new active-speaker commissioning bundle.
-
-    Marks any prior ``state == "open"`` bundle ``abandoned`` first — at most one
-    open bundle at a time.
-
-    Returns the info payload (with ``session_id`` and a string ``bundle_dir``
-    merged in) or ``None`` on any I/O failure. The comparison-set flow may
-    continue diagnostically after ``None``, but the resulting evidence cannot
-    enter the admitted playback/candidate path, having no exact authority.
+    """Open a new commissioning bundle, first marking any ``open`` one ``abandoned``: at most one is open at a time.
+    ``None`` on an I/O failure; evidence taken after that has no exact authority, so it cannot enter the admitted
+    playback/candidate path.
     """
 
     root = sessions_dir if sessions_dir is not None else _default_sessions_dir()
@@ -357,9 +303,7 @@ def open_bundle(
         else _calibration_sha256(calibration_id)
     )
 
-    # A caller-supplied topology of an unexpected shape degrades to "no bundle
-    # recorded" rather than crashing the flow it describes. Normalized into
-    # BundleError so the shared fail-soft guard covers it without widening.
+    # A topology of an unexpected shape degrades to "no bundle recorded" rather than crashing the flow it describes.
     try:
         topology_fingerprints = {
             "topology_id": topology.topology_id,
@@ -381,8 +325,7 @@ def open_bundle(
     except (AttributeError, TypeError, KeyError) as exc:
         raise BundleError(f"malformed output topology: {exc}") from exc
 
-    # Establish production authority only after every pure input has validated.
-    # A malformed caller therefore cannot leave a marker-only directory behind.
+    # Only after every pure input has validated, so a malformed caller cannot leave a marker-only directory behind.
     create_admission_authority(
         bundle_dir,
         bundle_kind=BUNDLE_KIND,
@@ -402,7 +345,6 @@ def open_bundle(
                 "calibration_id": str(calibration_id or ""),
                 "calibration_sha256": resolved_mic_sha,
             },
-            "comparison_set_fingerprint": comparison_set_fingerprint,
             "build_sha": resolved_build_sha,
         },
         "placement": {"policy_id": DRIVER_PLACEMENT_POLICY_ID},
@@ -419,11 +361,8 @@ def open_bundle_admission_authority(
     *,
     expected_session_id: str,
 ) -> AdmissionAuthority:
-    """Open only a new commissioning bundle with exact Shared authority.
-
-    Bundles created before production admission have no authority marker and
-    remain historical evidence.  This function never creates or repairs a
-    marker on an existing directory.
+    """Open only a bundle with its exact admission marker. A bundle without one stays historical evidence: nothing
+    here creates or repairs a marker on an existing directory.
     """
 
     target = Path(bundle_dir)
@@ -439,8 +378,6 @@ def open_bundle_admission_authority(
 
 @_fail_soft("mark_state")
 def mark_state(bundle_dir: Path, state: str) -> dict[str, Any] | None:
-    """Set ``info.json``'s ``state`` field directly (validated enum)."""
-
     if state not in _VALID_STATES:
         raise BundleError(f"unsupported bundle state: {state!r}")
     info = _read_info(bundle_dir)
@@ -456,22 +393,15 @@ def mark_state(bundle_dir: Path, state: str) -> dict[str, Any] | None:
 
 @_fail_soft("register_capture")
 def register_capture(bundle_dir: Path, *, relative_path: str) -> dict[str, Any] | None:
-    """Enter a capture WAV the caller already wrote into the bundle in the
-    artifact manifest, and return its manifest entry.
-
-    The caller mints ``relative_path`` with :func:`capture_artifact_relpath`
-    and writes the bytes there itself.
+    """Enter a capture WAV the caller already wrote at ``relative_path`` (:func:`capture_artifact_relpath`) in the
+    artifact manifest.
     """
 
     return record_artifact(bundle_dir, relative_path, kind="jts_active_speaker_capture_wav")
 
 
 def summarize_bundle(bundle_dir: Path) -> dict[str, Any]:
-    """Return ``info.json`` plus its ``bundle_dir`` for one bundle.
-
-    Raises ``BundleError`` for a missing/malformed bundle; callers that want to
-    skip bad entries use :func:`list_bundles`.
-    """
+    """``info.json`` plus its ``bundle_dir``; a missing or malformed bundle raises."""
 
     if not bundle_dir.is_dir():
         raise BundleError(f"{bundle_dir} is not a directory")
@@ -481,7 +411,7 @@ def summarize_bundle(bundle_dir: Path) -> dict[str, Any]:
 
 
 def list_bundles(root: Path, *, limit: int = 20) -> list[dict[str, Any]]:
-    """List parseable bundles newest-first, skipping partial/malformed writes."""
+    """Newest first, partial and malformed bundles skipped."""
 
     if limit <= 0:
         return []
@@ -500,15 +430,11 @@ def enforce_retention(
     max_bytes: int | None = None,
     max_bundles: int | None = None,
 ) -> None:
-    """Delete oldest whole bundles once storage exceeds the configured cap.
+    """Delete the oldest whole bundles once storage exceeds a cap.
 
-    Every unfinished COMPLETE bundle (``state`` in ``open``/``proposal_ready``)
-    plus the single newest complete bundle are protected, so a live or
-    just-completed session cannot be evicted by its own size. Interrupted
-    directories without a parseable ``info.json`` count against both caps and
-    are never protected.
-    Deletion is whole-bundle, oldest-``started_at``-first among the unprotected.
-    Independently fail-soft: any I/O error WARNs and stops the sweep.
+    Every unfinished COMPLETE bundle and the newest complete one are protected, so a live or just-completed session
+    cannot be evicted by its own size. An interrupted directory without a parseable ``info.json`` counts against both
+    caps and is never protected. Any I/O error WARNs and stops the sweep.
     """
 
     try:

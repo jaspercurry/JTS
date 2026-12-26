@@ -27,30 +27,18 @@ def resolve_ring_wire(topology: Any = None) -> RingWire:
 
     ``topology`` is an :class:`~jasper.output.topology.OutputTopology` (typed
     loosely because this module stays import-cheap for the socket-activated web
-    surfaces, so the topology layer is imported lazily). Pass the box's saved
-    topology where it is in hand; ``None`` answers for the shipped conf.d
-    geometry, which is what a caller with no topology to consult — the ioplug
-    open-probe, a conf.d render on a box whose topology is not the question —
-    must use.
+    surfaces). ``None`` answers for the shipped conf.d geometry, which a caller
+    with no topology to consult — the ioplug open-probe, a conf.d render on a box
+    whose topology is not the question — must use.
 
-    Each axis and who decides it:
+    ``ring_b_channels``: a topology with no ring width (roleful, explicit mono)
+    falls back to the shipped stereo declaration, which is what that box's conf.d
+    says and what an open-probe of it must ask for.
 
-    - ``sample_format`` — fixed S32_LE, matching the Rust writer. The conf.d
-      must spell it because the C ioplug defaults to S16_LE when omitted.
-    - ``ring_a_channels`` — :data:`RING_A_CHANNELS` on every box.
-    - ``ring_b_channels`` — from
-      :func:`~jasper.active_speaker.output_contract.ring_channels_for_topology`.
-      A topology with no ring width (roleful, explicit mono) falls
-      back to the shipped stereo declaration, which is what that box's conf.d
-      says and what an open-probe of it must ask for.
-    - ``period_frames`` — :data:`RING_SLOT_FRAMES`, fan-in's compile-time slot
-      size.
-    - ``ring_active_channels`` — from
-      :func:`~jasper.active_speaker.output_contract.active_ring_channels_for_topology`,
-      and ``None`` on every box that is not roleful. A different question from
-      ``ring_b_channels``: the two rings coexist on a roleful box and carry
-      different programs, and a single answer would stamp the active width into
-      Ring B's conf block invisibly on a 2-way box.
+    ``ring_active_channels`` is ``None`` on every box that is not roleful. A
+    different question from ``ring_b_channels``: the two rings coexist on a
+    roleful box, and a single answer would stamp the active width into Ring B's
+    conf block invisibly on a 2-way box.
     """
     ring_b_channels = RING_A_CHANNELS
     ring_active_channels: int | None = None
@@ -79,22 +67,16 @@ def capture_kwargs_for_coupling() -> dict[str, object]:
     UNCONDITIONAL: a ``{}`` here would emit a graph whose capture names a lane
     nothing writes — a dead-lane CamillaDSP config on a healthy box.
 
-    Both ends at the format :func:`resolve_ring_wire` resolves for this box,
-    which is what makes the emitted config and the ring's other declaring ends
-    one answer. Resolved with NO topology: the devices are fixed and the format
-    is one per box.
-
     THE DEVICE AXIS ONLY. CamillaDSP's latency geometry is resolved per graph
-    by ``camilla.latency.resolve_camilla_latency_for_devices`` (a ring end
-    takes :data:`RING_CAMILLA_GEOMETRY`); the two graphs built end-to-end on
-    the ring pass it explicitly.
+    by ``camilla.latency.resolve_camilla_latency_for_devices``.
 
-    **THE TWO HALVES ARE NOT INTERCHANGEABLE**, which is why :func:`capture_half`
-    exists. CAPTURE is topology-invariant and safe anywhere. PLAYBACK must never
-    cross into an emit whose sink is already owned: ``jts_ring_playback`` is the
-    STEREO Ring B, and pointing a ``File``/SNAPFIFO pipe (the leader's bake) or a
-    roleful box's ACTIVE ring at it strands the bond or sends a full-range
-    program to a per-driver ring. ``resolve_output_layout`` owns that device.
+    **THE TWO HALVES ARE NOT INTERCHANGEABLE**, which is why
+    :func:`~jasper.fanin.coupling.capture_half` exists. CAPTURE is
+    topology-invariant and safe anywhere. PLAYBACK must never cross into an emit
+    whose sink is already owned: ``jts_ring_playback`` is the STEREO Ring B, and
+    pointing a ``File``/SNAPFIFO pipe (the leader's bake) or a roleful box's
+    ACTIVE ring at it strands the bond or sends a full-range program to a
+    per-driver ring. ``resolve_output_layout`` owns that device.
     """
     wire = resolve_ring_wire()
     return {

@@ -4,10 +4,9 @@
 
 """jasper-doctor checks for jasper-outputd, the final output owner.
 
-One-way audio-runtime import chain ``audio_runtime_camilla`` -> ``_fanin`` ->
-``_outputd`` -> ``_ring``: this module may not import from
-``audio_runtime_ring``. `CheckResult.reason` vocabulary and the skipped-vs-ok
-rule: ADR-0233 rule 3.
+Third link of the one-way import chain ``audio_runtime_camilla`` -> ``_fanin`` ->
+``_outputd`` -> ``_ring``: this module may not import from ``audio_runtime_ring``.
+`CheckResult.reason` vocabulary and the skipped-vs-ok rule: ADR-0233 rule 3.
 """
 from __future__ import annotations
 
@@ -61,11 +60,8 @@ _OUTPUTD_EXPECTED_DAC_PCM = "outputd_dac"
 _ASOUND_BLOCK_TYPE_RE = re.compile(r"^[ \t]*type[ \t]+(\S+)", re.MULTILINE)
 
 def outputd_reconciled_env() -> dict[str, str]:
-    """outputd's env as its own unit layers it, read once per doctor run.
-
-    :func:`jasper.platform.env_load.outputd_reconciled_env` plus the
-    ``JASPER_OUTPUTD_ENV_FILE`` operator seam; nothing else.
-    """
+    """outputd's env as its own unit layers it, plus the ``JASPER_OUTPUTD_ENV_FILE``
+    operator seam, read once per doctor run."""
 
     def read() -> dict[str, str]:
         from jasper.platform import env_load
@@ -88,11 +84,9 @@ def _outputd_active_channels_from_env(env: dict[str, str]) -> int | None:
     return value if 2 <= value <= 8 else None
 
 
-# outputd STATUS publishes xrun_rate_per_hour (count / uptime-hours) and
-# last_xrun_age_ms (ms since the most recent xrun, null when none). The WARN
-# keys on BOTH: a high rate alone can be a long-ago burst diluting as uptime
-# grows, and a recent single xrun alone is a normal transient (just after a
-# restart, one xrun alone reads as a high rate, so the count must be >= 2).
+# STATUS xrun_rate_per_hour is count / uptime-hours. The WARN keys on rate AND age: a
+# high rate alone can be a long-ago burst, and just after a restart one xrun alone reads
+# as a high rate (so the count must also be >= 2).
 _OUTPUTD_XRUN_RATE_WARN_PER_HOUR = 6.0
 _OUTPUTD_XRUN_RECENT_AGE_MS = 300_000  # 5 minutes
 
@@ -133,7 +127,6 @@ def _outputd_status_payload() -> OutputdStatus | CheckResult:
 
 
 def _outputd_content_bridge_detail(data: OutputdStatus) -> str:
-    """Report outputd's content source (``shm_ring`` or ``dac_content_ring``)."""
     bridge = data.get("content_bridge")
     if not isinstance(bridge, dict):
         return "content_bridge=missing"
@@ -149,15 +142,12 @@ def _outputd_buffer_health(
     *,
     content_hop: str,
 ) -> str | CheckResult:
-    """Compare the attached ring wire with this box's declaration; return ring
-    detail.
+    """Compare the attached ring wire with this box's declaration; return ring detail.
 
-    ``content_hop`` is the resolved transport shape's name
-    (:data:`jasper.fanin.coupling.TRANSPORT_SHAPES`), which decides
-    whether there is a central ring at all AND which ring's width the observed
-    channels are held to — the ACTIVE shape reads the post-crossover per-driver
-    ring. The ring and buffer geometry is not judged here: outputd refuses at
-    attach and at open any geometry other than the one it publishes.
+    ``content_hop`` (:data:`jasper.fanin.coupling.TRANSPORT_SHAPES`) decides whether
+    there is a central ring at all AND which ring's width the observed channels are held
+    to. The ring and buffer geometry is not judged here: outputd refuses at attach and
+    at open any geometry other than the one it publishes.
     """
     from jasper.fanin.coupling import (
         RING_TRANSPORT_SHAPES,
@@ -171,8 +161,7 @@ def _outputd_buffer_health(
         ring_slots = ring.get("slots")
         ring_slot_frames = ring.get("slot_frames")
         ring_capacity = ring.get("capacity_frames")
-        # A transient empty ring is normal (idle), so occupancy/attach are
-        # surfaced in the detail without gating on them.
+        # An empty ring is normal (idle), so occupancy/attach never gate.
         shm_ring_block = data.get("shm_ring")
         ring_occupancy = (
             shm_ring_block.get("occupancy")
@@ -182,26 +171,19 @@ def _outputd_buffer_health(
             bool(shm_ring_block.get("attached", False))
             if isinstance(shm_ring_block, dict) else None
         )
-        # THE WIRE, compared and not merely printed: outputd publishes the
-        # format/channels it read back off the header it ATTACHED to, and the
-        # resolver answers what this box's wire should be, so a disagreement is a
-        # real shear. Only checked once ATTACHED — before that outputd reports
-        # its own declaration, which proves nothing about a ring that does not
-        # exist yet.
+        # outputd publishes the format/channels of the header it ATTACHED to, so a
+        # disagreement with the resolver is a real shear. Before attach it reports its
+        # own declaration, which proves nothing.
         if ring_attached and isinstance(shm_ring_block, dict):
             from jasper.route.ring_wire import resolve_ring_wire
 
-            # TOPOLOGY-THREADED, like every reconciler gate that compares this
-            # wire (``ring_edge_width_ready`` / ``ring_wire_caps_ready``): the
-            # channel counts are PER-TOPOLOGY axes, so resolving with ``None``
-            # would answer the shipped stereo declaration and FAIL a box whose
-            # post-DSP ring legitimately carries a different width.
+            # The channel counts are PER-TOPOLOGY axes: resolving with ``None`` would
+            # answer the shipped stereo declaration and FAIL a box whose post-DSP ring
+            # legitimately carries a different width.
             wire = resolve_ring_wire(evidence.saved_topology_for_wire())
-            # WHICH ring outputd attached decides which width it is held to: an
-            # armed ACTIVE endpoint reads the post-crossover per-driver ring,
-            # whose width is ``ring_active_channels``. An armed endpoint whose
-            # active width does not resolve (``None``) has no honest expectation,
-            # so the channels axis is skipped rather than compared to a fallback.
+            # An armed ACTIVE endpoint reads the post-crossover per-driver ring, whose
+            # width is ``ring_active_channels``. When that does not resolve (``None``)
+            # the channels axis is skipped rather than compared to a fallback.
             active_endpoint = content_hop == TRANSPORT_SHM_RING_ACTIVE
             expected_channels = (
                 wire.ring_active_channels if active_endpoint else wire.ring_b_channels
@@ -256,21 +238,13 @@ def _outputd_transport_health(
     outputd_env: dict[str, str],
     active_channels: int | None,
 ) -> tuple[str, str] | CheckResult:
-    """Validate outputd's live content source and DAC PCM.
-
-    ``outputd_env`` follows the unit's ``EnvironmentFile=`` layering
-    (:func:`outputd_reconciled_env`), so
-    the question here is "is the running daemon on the env it was last given?".
-    Whether that env is the RIGHT one for this box is
-    :func:`check_content_transport_coherence`'s.
-    """
+    """The live content source and DAC PCM match the env outputd was last given.
+    Whether that env is the RIGHT one is :func:`check_content_transport_coherence`'s."""
     from jasper.fanin.coupling import DAC_CONTENT_LANE_ENV
     from jasper.route.transport_coherence import transport_topology_for_coupling
 
-    # NO COUPLING HANDED IN: the planner reads outputd's own env, which is the
-    # half this check is about. Its resolved SHAPE is the content hop's class —
-    # the central ring, or a bonded member's return ring — and everything below
-    # branches on that rather than on a second marker read.
+    # No coupling is handed in: the planner reads outputd's own env, the half this check
+    # is about. Its resolved SHAPE is the content hop's class.
     topology = transport_topology_for_coupling(
         outputd_env=outputd_env, read_saved_topology=evidence.saved_topology_for_wire
     )
@@ -313,11 +287,8 @@ def _outputd_transport_health(
 
 @doctor_check(core=True)
 def check_outputd_service() -> CheckResult:
-    """Validate the outputd final-output-owner daemon.
-
-    outputd owns the physical DAC, so disabled/inactive is a real audio-path
-    failure.
-    """
+    """The outputd daemon owns the physical DAC, so disabled/inactive is a real
+    audio-path failure."""
     service_failure = service_state_failure(
         "jasper-outputd",
         OUTPUTD_SERVICE,
@@ -417,9 +388,8 @@ def check_outputd_service() -> CheckResult:
             "`journalctl -u jasper-outputd | grep xrun`.",
             reason=REASON_OUTPUTD_XRUN_RATE_SUSTAINED,
         )
-    # Cumulative-since-start ceiling counters, same idiom as dropped_commands
-    # below: never their own escalation (one boot-time refusal would latch
-    # warn until restart), but worth a pinnable reason when nothing else did.
+    # Cumulative since start: never their own escalation (one boot-time refusal would
+    # latch warn until restart), but worth a pinnable reason when nothing else is wrong.
     if tts_connections_rejected:
         evidence_reason = REASON_OUTPUTD_TTS_CONNECTIONS_REJECTED
     elif tts_frame_timeouts:
@@ -457,16 +427,14 @@ def check_outputd_service() -> CheckResult:
 def check_outputd_dac_render() -> CheckResult:
     """Fail a `type null` pcm.outputd_dac while outputd opens it over ALSA.
 
-    A null-rendered DAC PCM opens and negotiates like the real card, so
-    outputd's own STATUS (pcm name, 48 kHz, period, buffer) cannot tell the
-    two apart and outputd spins on it until systemd reboots the box; only the
-    rendered ALSA config can. See issue #4605.
+    A null-rendered DAC PCM opens and negotiates like the real card, so outputd's own
+    STATUS cannot tell the two apart and outputd spins on it until systemd reboots the
+    box; only the rendered ALSA config can. See issue #4605.
     """
     label = "outputd DAC render"
     env = outputd_reconciled_env()
-    # Both keys default as the unit's own Environment= lines do
-    # (deploy/systemd/jasper-outputd.service): a box with no outputd.env runs
-    # alsa on outputd_dac. The reconciler writes the DAC PCM on every branch.
+    # Both defaults are the unit's own Environment= lines
+    # (deploy/systemd/jasper-outputd.service), for a box with no outputd.env.
     backend = str(env.get("JASPER_OUTPUTD_BACKEND") or "alsa").strip()
     dac_pcm = (
         str(env.get("JASPER_OUTPUTD_DAC_PCM") or "").strip()
@@ -506,8 +474,8 @@ def check_outputd_dac_render() -> CheckResult:
             "playback is discarded. Re-run jasper-audio-hardware-reconcile "
             "with the DAC attached.",
             reason=REASON_OUTPUTD_DAC_RENDERED_NULL,
-            # Not gated on jasper-control: outputd keeps writing periods
-            # into `type null`, so no signal-path code names this silence.
+            # outputd keeps writing periods into `type null`, so no signal-path code
+            # names this silence.
             speaker_silent=True,
         )
     return CheckResult(label, "ok", f"pcm.{dac_pcm} type {rendered.group(1)}")
@@ -515,18 +483,10 @@ def check_outputd_dac_render() -> CheckResult:
 
 @doctor_check(needs=("check_outputd_service",))
 def check_aec_clock_drift() -> CheckResult:
-    """Surface the passive chip-AEC clock-drift estimate (Layer 0).
-
-    Reads ``reference_outputs.aec_clock`` from outputd STATUS — the observe-only
-    SRO (sample-rate-offset) estimator's verdict, ppm, and latency budget. Purely
-    diagnostic; no audio path depends on it.
-
-      - skipped when the chip reference is not configured.
-      - warn only when sro_estimator_status == "untrusted".
-      - ok otherwise: coherent, compensable (a real steady offset, the expected
-        state on independent-clock DACs like the HiFiBerry), and observing
-        (still measuring) are all healthy.
-    """
+    """The passive chip-AEC clock-drift estimate, from outputd STATUS
+    ``reference_outputs.aec_clock`` (an SRO, sample-rate-offset, estimator). Purely
+    diagnostic; no audio path depends on it. ``warn`` only when sro_estimator_status is
+    "untrusted"."""
     label = "AEC clock drift"
     if evidence.unit_state(OUTPUTD_SERVICE) is None:
         return systemctl_unavailable_result(label)
@@ -579,8 +539,8 @@ def check_aec_clock_drift() -> CheckResult:
         f"dac_presentation_ms={dac_ms}, playback_queue_ms={playback_ms}, "
         f"chip_ref_queue_ms={chip_ref_ms}"
     )
-    # "observing" (still measuring at startup) and "compensable" (expected on
-    # independent-clock DACs) are both healthy.
+    # "observing" (still measuring at startup) and "compensable" (a real steady offset,
+    # expected on independent-clock DACs like the HiFiBerry) are both healthy.
     if status == "untrusted":
         return CheckResult(
             label,

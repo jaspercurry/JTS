@@ -145,10 +145,9 @@ _call_if_defined() {
 }
 
 install_exit_cleanup() {
-    # The installer's one EXIT trap. Record the outcome first, then restore the
-    # source tree; swapoff before the unpark (it pulls pages back in), the
-    # coupling fence only over a restored graph (#5470), and the accessory gate
-    # last, when the graph is up again.
+    # The installer's one EXIT trap. The outcome first, then the source tree; swapoff
+    # before the unpark (it pulls pages back in), the coupling fence only over a restored
+    # graph (#5470), and the accessory gate last.
     local rc=$?
     _call_if_defined record_install_outcome "${rc}"
     _call_if_defined remove_staged_install_tree

@@ -4,14 +4,9 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# Shared ALSA template rendering helpers for JTS final-output routing.
-#
-# Inputs are the already-detected role variables owned by install.sh and
-# jasper-audio-hardware-reconcile:
-#   OUTPUT_DAC_CARD, OUTPUT_DAC_ID
-#
-# Keep this narrow. It renders the outputd_dac PCM/ctl blocks and simple
-# placeholders in deploy/alsa/asoundrc.jasper; it is not a DAC abstraction.
+# Renders the outputd_dac PCM and ctl blocks and the placeholders of
+# deploy/alsa/asoundrc.jasper. The inputs are OUTPUT_DAC_CARD and OUTPUT_DAC_ID, which the
+# caller has already detected.
 
 jasper_asound_log_token() {
     local value="${1:-}"

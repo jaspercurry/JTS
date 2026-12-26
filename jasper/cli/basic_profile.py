@@ -21,16 +21,11 @@ from jasper.platform.json_fields import as_float
 
 from ._refusal import EXIT_UNREADABLE, answer, failed
 
-#: The basic-profile door at its EXTERNAL path. nginx's ``location
-#: /sound/speaker/`` proxies to jasper-web on ``127.0.0.1:8784/`` with the
-#: prefix stripped (deploy/nginx-jasper.conf), which is why the backend's own
-#: ``/active-speaker/...`` routes are reached with this prefix and not without
-#: it. The ``/sound/speaker/crossover/`` pages next door are a LONGER nginx
-#: prefix and a DIFFERENT daemon (jasper-correction-web, :8770).
+#: The EXTERNAL path, on jasper-web's sound page. The ``/sound/speaker/crossover/`` pages
+#: are a DIFFERENT daemon (jasper-correction-web, :8770).
 REVIEW_PATH = "/sound/speaker/active-speaker/baseline-profile"
 
-#: No answer to read. The same slug ``jts-tune`` publishes for the same
-#: condition, so one round trip lost is one word whichever tool made it.
+#: No answer to read. The same slug ``jts-tune`` publishes for the same condition.
 ANSWER_LOST = "answer_lost"
 
 
@@ -50,12 +45,8 @@ def _trims(corrections: Any) -> dict[str, dict[str, Any]]:
 
 
 def _summary(profile: Mapping[str, Any]) -> dict[str, Any]:
-    """The three facts that make a profile basic, plus the trims it carries.
-
-    Read off the payload rather than asserted: a door that ever started
-    emitting linearization here should print that, not the word this tool
-    expected.
-    """
+    """The three facts that make a profile basic, plus the trims it carries, read off the payload
+    rather than asserted."""
     linearization = profile.get("linearization")
     blend = profile.get("blend_correction")
     roles = sorted(linearization) if isinstance(linearization, Mapping) else []
@@ -80,8 +71,7 @@ def _issues(profile: Mapping[str, Any]) -> list[dict[str, str]]:
             "severity": str(issue.get("severity") or ""),
             "code": str(issue.get("code") or ""),
             "message": str(issue.get("message") or ""),
-            # Absent unless the door sent one: this record is also the CLI's
-            # machine-readable answer, and an empty key would be noise in it.
+            # Absent unless the door sent one: this record is also machine-readable.
             **({"detail": str(issue["detail"])} if issue.get("detail") else {}),
         }
         for issue in (raw if isinstance(raw, list) else [])

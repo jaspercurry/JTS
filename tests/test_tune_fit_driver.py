@@ -25,7 +25,6 @@ from jasper.active_speaker.crossover_v2.round_inputs import (
     PACKET_FILENAME, read_run_manifest, round_artifact_dir, round_inputs, with_records,
 )
 from jasper.active_speaker.crossover_v2.spatial import analysis_curve_records
-from jasper.active_speaker.round_bank import bank_round
 from jasper.active_speaker.round_bookkeeping import run_bookkeeping
 from jasper.active_speaker.round_facts import round_facts
 from jasper.active_speaker.speaker_fit import BOOST_ON_FEW_POSITIONS, speaker_fit
@@ -37,7 +36,7 @@ from jasper.cli import tune
 from jasper.cli.tune_fit import TRIM_ROLE_WITHOUT_FILTER
 
 from tests.active_speaker_fixtures import mono_output_topology
-from tests.crossover_v2_banked_round import bank_measure_round
+from tests.crossover_v2_banked_round import bank_measure_round, bank_round_beside
 from tests.run_manifest_fixture import manifest_set, write_manifest
 from tests.test_active_speaker_measured_crossover_candidate import _candidate
 from tests.test_speaker_fit import _bank_candidate
@@ -103,9 +102,7 @@ def _driver_round(tmp_path: Path, takes: list[dict[str, np.ndarray]], *, sweeps:
         groups[-1]["capture_basis"].update(role="woofer", candidate_id="trial-candidate")
     write_manifest(root, groups=groups)
     mark_state(inputs.session_dir, "applied")
-    absent = {name: tmp_path / "absent" / name for name in (
-        "applied_profile_path", "repeat_floor_path", "declared_geometry_path")}
-    banked = bank_round(inputs.session_dir, campaign_root=tmp_path / "campaigns", view_runner=run_bookkeeping, design_draft_path=root / "design-draft.json", **absent).path
+    banked = bank_round_beside(inputs.session_dir, campaign_root=tmp_path / "campaigns", view_runner=run_bookkeeping, design_draft_path=root / "design-draft.json").path
     bank = tmp_path / "candidates"
     base = publish_authored_candidate(replace(_candidate(), analysis={"measurement_status": "unmeasured"}), root=bank)
     return banked, bank, base.fingerprint

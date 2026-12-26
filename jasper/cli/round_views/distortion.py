@@ -2,13 +2,9 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""H2/H3 out of the readings a round's MEASURE takes banked.
-
-* ``distortion <bundle-dir>`` — H2/H3
-  out of the readings a round's MEASURE and branch takes banked, relative
-  to the fundamental, at the drive each take used. ``<bundle-dir>`` is a
-  commissioning bundle, and ``harmonic_distortion.json`` lands beside its
-  round, never inside its evidence.
+"""H2/H3 out of the readings a round's MEASURE and branch takes banked, relative to the
+fundamental, at the drive each take used. ``harmonic_distortion.json`` lands beside the round,
+never inside its evidence.
 """
 
 from __future__ import annotations

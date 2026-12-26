@@ -2,13 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The one client for JTS's line-oriented control sockets.
+"""The client for JTS's line-oriented control sockets.
 
-voice_daemon, jasper-mux, jasper-fanin and jasper-outputd all speak the same
-shape: one ASCII command line in, one JSON-object line back, ``{"error": ...}``
-for a refusal. :func:`daemon_command` is that exchange; the named wrappers below
-only carry each daemon's default socket path and timeout. Every wire-level
-failure raises ``RuntimeError``; transport failures raise the underlying
+voice_daemon, jasper-mux, jasper-fanin and jasper-outputd all speak one shape: one ASCII
+command line in, one JSON-object line back, ``{"error": ...}`` for a refusal. A wire-level
+failure raises ``RuntimeError``; a transport failure raises the underlying
 ``OSError``/``TimeoutError``.
 """
 from __future__ import annotations
@@ -25,20 +23,17 @@ from .status_socket import (
     read_status_socket_or_none,
 )
 
-# Seconds. voice_daemon creates its control socket last during startup (~2s
-# after the process itself starts). A connect landing in that window would
-# otherwise surface as a hard "not running" 503 for a daemon that is merely
-# still coming up. Bounded well under the bridge's 2.0s per-request HTTP
-# timeout (jasper/platform/control_client.py DEFAULT_TIMEOUT) so a caller sees
-# one clean 503 rather than its own request timing out mid-retry.
+# Seconds. voice_daemon creates its control socket last during startup (~2 s after process
+# start), and a connect in that window would surface as a hard "not running" 503. Well under
+# the client's 2.0 s HTTP timeout (control_client.DEFAULT_TIMEOUT), so a caller sees one
+# clean 503 rather than its own request timing out mid-retry.
 _CONNECT_RETRY_INTERVAL_SEC = 0.25
 _CONNECT_RETRY_BUDGET_SEC = 1.2
 
 async def _connect(
     socket_path: str, retry_budget_sec: float,
 ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
-    """Open the UDS, optionally retrying a not-yet-created/not-yet-bound
-    socket for up to ``retry_budget_sec``."""
+    """Retry a not-yet-bound socket for up to ``retry_budget_sec``."""
     deadline = time.monotonic() + retry_budget_sec
     while True:
         try:
@@ -59,10 +54,8 @@ async def daemon_command(
 ) -> dict[str, Any]:
     """Send one ASCII command line and return the daemon's JSON object.
 
-    ``timeout`` is seconds, and is ONE deadline covering connect, send,
-    response and close: separate per-stage timeouts multiply the advertised
-    bound, and an unbounded close wait could wedge a caller holding a
-    transition lock.
+    ``timeout`` is seconds, ONE deadline covering connect, send and response: per-stage
+    timeouts multiply the advertised bound.
     """
     if not command or "\n" in command or "\r" in command:
         raise ValueError(f"{daemon} command must be one non-empty line")
@@ -76,9 +69,8 @@ async def daemon_command(
             await writer.drain()
             return await reader.readline()
         finally:
-            # ``close()`` initiates transport teardown without another await.
-            # Awaiting ``wait_closed()`` here would let a broken transport
-            # suppress cancellation and outlive the caller's total deadline.
+            # No ``wait_closed()``: a broken transport could suppress cancellation there and
+            # outlive the caller's total deadline.
             try:
                 writer.close()
             except (OSError, RuntimeError):
@@ -102,12 +94,9 @@ async def daemon_command(
 async def voice_socket_command(
     socket_path: str, cmd: str, *, timeout: float = 5.0,
 ) -> dict[str, Any]:
-    """One command to voice_daemon's control socket.
-
-    ``timeout`` is seconds; the default covers session-state commands.
-    Cue playback takes longer
-    (~6s for a 5s cue plus duck/restore plus drain) and bumps ``timeout``.
-    """
+    """One command to voice_daemon's control socket. ``timeout`` is seconds; the default
+    covers session-state commands, and a cue needs more (~6 s for a 5 s cue plus
+    duck/restore and drain)."""
     return await daemon_command(
         socket_path,
         cmd,
@@ -123,12 +112,8 @@ async def mux_socket_command(
     socket_path: str = MUX_CONTROL_SOCKET_PATH,
     timeout: float = 2.0,
 ) -> dict[str, Any]:
-    """One command to jasper-mux's local control socket. ``timeout`` is seconds.
-
-    The web frontend should not talk to fan-in directly: mux owns the
-    manual-vs-auto source policy and uses fan-in only as the low-level
-    audio gate.
-    """
+    """One command to jasper-mux's control socket. The web frontend must not talk to fan-in
+    directly: mux owns the manual-vs-auto source policy."""
     return await daemon_command(
         socket_path, cmd, timeout=timeout, daemon="jasper-mux",
     )
@@ -140,7 +125,6 @@ async def fanin_command(
     socket_path: str = FANIN_STATUS_SOCKET,
     timeout_sec: float = 2.0,
 ) -> dict[str, Any]:
-    """One command to jasper-fanin's control socket (mux's source gate)."""
     return await daemon_command(
         socket_path, command, timeout=timeout_sec, daemon="jasper-fanin",
     )
@@ -152,7 +136,7 @@ async def local_status_json(
     timeout: float = 2.0,
     max_bytes: int = STATUS_MAX_BYTES,
 ) -> dict | None:
-    """Read STATUS JSON to EOF within one deadline; return None on failure."""
+    """Read STATUS JSON to EOF within one deadline; None on failure."""
     return await asyncio.to_thread(
         read_status_socket_or_none, socket_path, timeout=timeout, max_bytes=max_bytes,
     )

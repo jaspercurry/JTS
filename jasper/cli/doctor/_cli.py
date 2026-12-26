@@ -2,12 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""``jasper-doctor``'s operator surface: argument parsing, the cfg the checks
-run against, the ANSI report and the JSON report the /system dashboard reads.
+"""``jasper-doctor``'s operator surface: argument parsing, the cfg the checks run against,
+the ANSI report and the JSON report the /system dashboard reads.
 
-The doctor reads ``/etc/jasper/jasper.env`` and (if present)
-``/var/lib/jasper/voice_provider.env`` itself. Exit 0 if all critical
-checks pass, 1 otherwise."""
+The doctor loads ``/etc/jasper/jasper.env`` and the wizard-owned env files itself. Exit 1
+when a row fails, else 0; an ``--out`` run that wrote its report returns 0."""
 from __future__ import annotations
 
 import argparse
@@ -17,18 +16,19 @@ import sys
 import time
 from types import SimpleNamespace
 
-from jasper.control.system_metrics import read_build_info
 from jasper.local_sources.spotify_accounts import registry_path
 from jasper.camilla.config_contract import DEFAULT_CAMILLA_PORT
 from jasper.local_sources.librespot_state import DEFAULT_PATH as DEFAULT_LIBRESPOT_STATE
 from jasper.volume.volume_persistence import configured_path as volume_state_path
 from ...voice.config import Config, VoiceProviderNotConfigured
+from jasper.platform.env_file import read_env_file
 from jasper.platform.env_load import (
     bounded_env_int,
     load_env_files as _load_env_files,
 )
 from ...identity.reader import resolve_hostname
 from jasper.identity.install_profile import (
+    BUILD_MANIFEST_FILE,
     is_streambox_install_profile,
     read_install_profile,
 )
@@ -57,11 +57,8 @@ from ._shared import (
 )
 
 
-# Verdict order for the table: worst first, and within the fails a row that
-# blocked another (a cause, ADR-0488) before the rest. Module grouping (roster
-# order) is kept within a band via Python's stable sort. The one sort both the
-# ANSI report and the /system dashboard's JSON payload use, so the dashboard
-# (fed entirely by _json_payload()) never needs its own copy.
+# Worst first, and within the fails a row that blocked another (a cause, ADR-0488) before
+# the rest. Python's stable sort keeps the roster order within a band.
 _STATUS_BAND = {"fail": 0, "warn": 1, "skipped": 2, "ok": 3}
 
 
@@ -73,12 +70,9 @@ def _worst_first(results: list[CheckResult]) -> list[CheckResult]:
 
 
 def _verdict(counts: dict) -> tuple[int, str, str]:
-    """Exit code, colour and the one verdict sentence.
-
-    Silence leads, in the same phrase for a warn and a fail: the household
-    outcome is the same either way. Severity rides the WORDS — colour and
-    exit code keep their single meaning (red / 1 = something is broken), so
-    a parked box stays deployable (#2145)."""
+    """Exit code, colour and the one verdict sentence. Silence leads in the WORDS; colour
+    and exit code keep their single meaning (red / 1 = something is broken), so a parked box
+    stays deployable (#2145)."""
     fails, warns = counts["fails"], counts["warns"]
     lead = "the speaker is silent — " if counts["speaker_silent"] else ""
     if fails:
@@ -90,9 +84,8 @@ def _verdict(counts: dict) -> tuple[int, str, str]:
 
 
 def _header(results: list[CheckResult]) -> dict:
-    """What is deployed and what (re)started when. Reads the run's memo, so
-    it costs no probe a check already made. Never raises: a source that
-    fails leaves its value null. See ADR-0488."""
+    """What is deployed and what (re)started when. Reads the run's memo. Never raises: a
+    source that fails leaves its value null. See ADR-0488."""
     header: dict = {
         "sha": None, "boot_at_epoch": None, "units": {},
         "verdict": _verdict(summarize(results))[2],
@@ -112,7 +105,7 @@ def _header(results: list[CheckResult]) -> dict:
             }
             for name, rec in (evidence.unit_states() or {}).items()
         }
-        header["sha"] = read_build_info().get("JASPER_GIT_SHA") or None
+        header["sha"] = read_env_file(BUILD_MANIFEST_FILE).get("JASPER_GIT_SHA") or None
     except Exception:  # noqa: BLE001 — the header must not cost the report its verdict
         pass
     return header
@@ -186,8 +179,7 @@ def _json_payload(
     *,
     duration_sec: float | None = None,
 ) -> dict:
-    """The report (``report.schema.json``): a header, the counts, one row per
-    check, worst first."""
+    """The report (``report.schema.json``)."""
     payload = {
         "header": _header(results),
         **summarize(results),
@@ -200,8 +192,7 @@ def _json_payload(
 
 
 def _error_payload(error: str, *, detail: str, reason: str) -> dict:
-    """One row, shaped like every row `_json_payload` emits, for a run that
-    produced no results at all (config error, doctor crash)."""
+    """The report for a run that produced no results at all (config error, doctor crash)."""
     return {
         "error": redact_secrets(error),
         **_json_payload([CheckResult("jasper-doctor", "fail", detail, reason=reason)]),
@@ -209,11 +200,9 @@ def _error_payload(error: str, *, detail: str, reason: str) -> dict:
 
 
 def _emit_json(payload: dict, out_path: str | None) -> None:
-    """Emit the JSON report to stdout, or atomically to ``out_path``.
-
-    Mode 0640 so the `jasper` group (jasper-control's primary group; the
-    root ``jasper-doctor-json.service`` oneshot that writes here runs
-    root:jasper) can read the report without it being world-readable."""
+    """Emit the JSON report to stdout, or atomically to ``out_path``, mode 0640 so the
+    `jasper` group (jasper-control's primary group) can read it without it being
+    world-readable."""
     import json as _json
     text = _json.dumps(payload)
     if out_path is None:
@@ -229,13 +218,9 @@ def render_json(
     *,
     duration_sec: float | None = None,
 ) -> int:
-    """Machine-readable output for the /system dashboard, fetched via
-    /system/diagnostics → jasper-control.
-
-    Returns text-render exit semantics (0 = ok/warn only; 1 = a fail) on the
-    stdout path. With ``out_path`` the report lands in the file and this
-    returns 0 — the file carries the pass/fail, and a non-zero exit would
-    needlessly flip the writing oneshot to ``failed``."""
+    """The JSON report. With ``out_path`` it lands in the file and this returns 0: the file
+    carries the pass/fail, and a non-zero exit would flip the writing oneshot to
+    ``failed``. On stdout: 0 = ok/warn only, 1 = a fail."""
     payload = _json_payload(results, duration_sec=duration_sec)
     _emit_json(payload, out_path)
     if out_path is not None:
@@ -243,11 +228,8 @@ def render_json(
     return 1 if payload["fails"] else 0
 
 def _local_audio_config_from_env() -> SimpleNamespace:
-    """Cfg surface for profiles that run local audio without a voice brain.
-
-    A streambox needs no voice provider and a full box may have none yet, so this
-    namespace carries only the attributes the retained checks read rather
-    than the full voice ``Config``.
+    """Cfg surface for a box without a voice brain: a streambox needs no voice provider and a
+    full box may have none yet. Carries only the attributes the retained checks read.
     """
     hostname = resolve_hostname()
     spotify_client_id = os.environ.get("SPOTIFY_CLIENT_ID", "")
@@ -322,8 +304,6 @@ def main() -> None:
             f"--only {args.only} is not in the --core subset "
             f"({', '.join(sorted(CORE_MODULES))})"
         )
-    # --out implies --json so the capture oneshot can pass either
-    # `--json --out PATH` or a bare `--out PATH`.
     if args.out:
         args.json = True
     _load_env_files()

@@ -32,34 +32,26 @@ POWER_FLAG_NAMES = (
     "throttled",
     "soft_temperature_limit",
 )
-# Hardware-protection cap on how far from saved zero the arm may be
-# commanded, in degrees. Past it the arm fouls the rig and wraps its own
-# cable, which is component damage, not a measurement error. This is the
-# ONE number for the whole tool: `position`'s argument bound and the
-# `left`/`right` endpoint gate both derive from it, so they can never
-# drift apart. It changes only by an owner-approved PR -- there is
-# deliberately NO runtime override: no flag, no environment variable, no
+# Hardware-protection cap, in degrees from saved zero: past it the arm fouls the rig and
+# wraps its own cable. `position`'s argument bound and the `left`/`right` endpoint gate both
+# derive from it. It changes only by an owner-approved PR: no flag, environment variable or
 # config key widens it.
 #
-# What it does not cover: the gate reasons about the CONTROLLER'S
-# BELIEVED offset from its saved zero. A power event can silently re-seat
-# that belief (README, "Detect and probe"), so this caps commanded
-# runaway, not a corrupted zero. Confirming the physical zero is still
-# the acoustic axis remains a human bench task.
+# The gate reasons about the CONTROLLER'S BELIEVED offset. A power event can silently
+# re-seat that belief (README, "Detect and probe"), so this caps commanded runaway, not a
+# corrupted zero: a person must confirm at the bench that zero is still the acoustic axis.
 TRAVEL_ENVELOPE_DEGREES = 45.0
 MEASUREMENT_MIN_DEGREES = -TRAVEL_ENVELOPE_DEGREES
 MEASUREMENT_MAX_DEGREES = TRAVEL_ENVELOPE_DEGREES
 TRAVEL_ENVELOPE_EXCEEDED = "travel_envelope_exceeded"
 TRAVEL_OFFSET_UNREADABLE = "travel_offset_unreadable"
-# Worst case per attempt is open()'s startup_timeout plus 4 independent
-# response_timeout round trips (probe's connection/firmware/product + stop),
-# each capped at AUTOSTOP_IO_TIMEOUT: 5 * 1.5s = 7.5s. 8 attempts * 7.5s + 7
-# inter-attempt sleeps * AUTOSTOP_RETRY_SECONDS = 70.5s, under the unit's
-# TimeoutStartSec=90s (deploy/lab/turntable/jasper-turntable-autostop@.service).
-# More attempts buys more real settling time, not a longer per-attempt
-# window: an unapproved startup byte fails synchronize() immediately, it
-# never times out, so a controller still emitting post-power-on noise needs
-# repeated tries rather than a longer wait per try.
+# Worst case per attempt: open()'s startup_timeout plus 4 response_timeout round trips
+# (probe's connection, firmware and product, then stop), each capped at
+# AUTOSTOP_IO_TIMEOUT: 5 * 1.5 s = 7.5 s. 8 attempts plus 7 sleeps of
+# AUTOSTOP_RETRY_SECONDS = 70.5 s, under the unit's TimeoutStartSec=90s
+# (deploy/lab/turntable/jasper-turntable-autostop@.service). More attempts, not a longer
+# timeout, buy settling time: an unapproved startup byte (post-power-on noise) fails
+# synchronize() at once.
 AUTOSTOP_ATTEMPTS = 8
 AUTOSTOP_RETRY_SECONDS = 1.5
 AUTOSTOP_PRODUCT = "MT320RUBL40ProV3"
@@ -71,27 +63,15 @@ PORT_LOCK_PATH = Path("/run/lock/jasper-turntable.lock")
 PORT_LOCK_FALLBACK_PATH = Path("/tmp/jasper-turntable.lock")
 _JSON_LOCK_PATH: ContextVar[Path | None] = ContextVar("lock_path", default=None)
 
-# Commands that get one whole-operation retry, against a FRESH controller
-# session, on the vendored transport's exact ProtocolError base class
-# (issue #2516: the vendor parser occasionally raises "heartbeat byte
-# appeared inside a protocol frame" when a periodic heartbeat byte lands
-# mid-exchange -- a transport-layer parse race, not a real command
-# failure). `run()` below is the ONLY place this set is consulted -- it is
-# the literal branch condition that routes a command through
-# `_run_with_session_retry` versus the plain single-open path, not a
-# decorative label, so adding a command here without also handling it in
-# that branch fails loudly (`_run_with_session_retry` -- see its docstring
-# for why a fresh session, not an in-session re-call, and why only the
-# EXACT base class retries, never a subclass).
+# Commands that get one whole-operation retry on a FRESH controller session. The vendor
+# parser occasionally raises its bare ProtocolError when a heartbeat byte lands inside a
+# protocol frame: a parse race, not a command failure (#2516). See
+# `_run_with_session_retry`.
 #
-# `offset`/`probe` send no motion; the guarded `position` always homes
-# first and re-derives its move from the controller's own state, so a
-# retried invocation cannot double-move. `detect` is excluded: discovery
-# never touches the serial link, so it can't raise this error at all.
-# `set-zero` (owner-only, destructive) and the `left`/`right`/`stop`/
-# `home` motion commands are deliberately excluded and stay zero-retry --
-# including the envelope gate's pre-move offset read, which rides inside
-# `left`/`right`'s single session (`_travel_refusal`).
+# `offset` and `probe` send no motion, and `position` homes before its move, so a retry
+# cannot double-move. `detect` never opens the serial link. `set-zero` (destructive) and the
+# `left`/`right`/`stop`/`home` motions stay zero-retry, including the offset read before a
+# move (`_travel_refusal`).
 RETRYABLE_COMMANDS = frozenset({"offset", "probe", "position"})
 
 _T = TypeVar("_T")
@@ -107,7 +87,7 @@ def _acquire_port_lock(argv: Sequence[str]) -> tuple[Any | None, Path]:
         path = PORT_LOCK_FALLBACK_PATH
         handle = path.open("a+")
     try:
-        # A 2026 manual offset raced an automated stop and interleaved both readers.
+        # Two invocations on one port interleave their serial reads.
         fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         handle.close()
@@ -145,7 +125,7 @@ def _flag_names(bits: int) -> tuple[str, ...]:
 def read_power_status(
     run_command: Callable[..., Any] = subprocess.run,
 ) -> PowerStatus:
-    """Read the bounded Pi power preflight, failing closed when unknown."""
+    """Bounded Pi power preflight, failing closed when unknown."""
 
     try:
         result = run_command(
@@ -277,11 +257,9 @@ def _measurement_position(value: str) -> float:
 def travel_endpoint(command: str, degrees: float, current_offset: float) -> float:
     """Offset from saved zero this relative move ends at.
 
-    Verified on hardware (jts3, 2026-08-28): vendor ``left`` INCREASES the
-    offset reading -- ``left 5`` moved -80.87 to -75.87 -- so ``right``
-    decreases it. Note this is the opposite sign to ``position``'s own
-    argument axis, where negative means left; the envelope is symmetric,
-    so both scales share one cap.
+    Measured on jts3: vendor ``left`` INCREASES the offset reading (``left 5`` moved -80.87
+    to -75.87), so ``right`` decreases it. That is the opposite sign to ``position``'s
+    argument, where negative means left; the envelope is symmetric.
     """
 
     return current_offset + (degrees if command == "left" else -degrees)
@@ -290,17 +268,11 @@ def travel_endpoint(command: str, degrees: float, current_offset: float) -> floa
 def travel_is_allowed(endpoint: float, current_offset: float) -> bool:
     """Whether a move ending at ``endpoint`` may be commanded.
 
-    Inside the envelope, yes. Outside it, only when the move stays on the
-    SAME side of saved zero and strictly reduces the distance from it: a
-    platform already stranded beyond the cap (a corrupted zero, a move
-    made before this gate existed) must always be recoverable inward,
-    never driven further out.
-
-    The same-sign term is load-bearing, not a tidier way to say the
-    second: a move that crosses zero and lands outside the FAR side can
-    still reduce the absolute distance -- from -80.87, ``left 161.7``
-    ends at +80.83 -- which is a full swing through the envelope to a
-    position just as far out as it started. Distance alone admits it.
+    Inside the envelope, yes. Outside it, only when the move stays on the SAME side of saved
+    zero and strictly reduces the distance from it, so a stranded platform is recoverable
+    inward and never driven further out. The same-side term is load-bearing: from -80.87,
+    ``left 161.7`` ends at +80.83, a full swing through the envelope that distance alone
+    admits.
     """
 
     if abs(endpoint) <= TRAVEL_ENVELOPE_DEGREES:
@@ -309,12 +281,7 @@ def travel_is_allowed(endpoint: float, current_offset: float) -> bool:
 
 
 def _believed_offset(reading: Any) -> float | None:
-    """The controller's believed offset, or ``None`` when it isn't usable.
-
-    A non-finite reading must never reach :func:`travel_is_allowed`: every
-    comparison against NaN is false, so an unparseable offset would sail
-    through the cap instead of tripping it.
-    """
+    """The controller's believed offset; ``None`` when unacknowledged or not finite."""
 
     if not getattr(reading, "acknowledged", False):
         return None
@@ -331,12 +298,9 @@ def _believed_offset(reading: Any) -> float | None:
 def _travel_refusal(controller: Any, args: argparse.Namespace) -> dict[str, Any] | None:
     """Gate one ``left``/``right`` move, returning a refusal or ``None``.
 
-    The offset is read in the SAME session that will issue the motion, so
-    the belief the gate decides on is the one the controller holds
-    immediately before the move -- no teardown and re-synchronize between
-    them. The read is deliberately not retried: ``left``/``right`` are
-    zero-retry by contract, and a raced read refuses the move, which is
-    already the fail-closed outcome.
+    The offset is read in the SAME session that will issue the motion, so no
+    re-synchronize can change the belief in between. The read is not retried: a raced read
+    refuses the move, which is the fail-closed outcome.
     """
 
     current = _believed_offset(controller.offset_angle())
@@ -356,9 +320,8 @@ def _travel_refusal(controller: Any, args: argparse.Namespace) -> dict[str, Any]
 
     stranded = abs(current) > TRAVEL_ENVELOPE_DEGREES
     inward = ("left" if current < 0 else "right") if stranded else None
-    # The ceiling, not "whatever ends nearer zero": a big enough inward
-    # move swings through the envelope and back out the far side, which
-    # the gate refuses even though it does end nearer zero.
+    # Name the ceiling: a bigger inward move swings through the envelope and out the far
+    # side, which the gate refuses.
     remedy = (
         f"the platform is already outside it, so only a `{inward}` move of at "
         f"most {abs(current) + TRAVEL_ENVELOPE_DEGREES:g} deg, or `home`, is allowed"
@@ -381,14 +344,9 @@ def _travel_refusal(controller: Any, args: argparse.Namespace) -> dict[str, Any]
     }
 
 
-#: Lets ``--json`` land either before or after the subcommand
-#: (``jts_turntable.py --json left 5`` and ``jts_turntable.py left 5 --json``
-#: both work). ``default=SUPPRESS`` is load-bearing: a subparser namespace is
-#: built separately and copied onto the top-level one (argparse's own
-#: ``_SubParsersAction``), so an ordinary default would overwrite a ``--json``
-#: already set before the subcommand with this subparser's unset default.
-#: SUPPRESS means "not passed here" adds no key, so the copy has nothing to
-#: overwrite with.
+#: Lets ``--json`` land before or after the subcommand. ``default=SUPPRESS`` is
+#: load-bearing: argparse copies the subparser's namespace onto the top-level one, so an
+#: ordinary default would overwrite a ``--json`` given before the subcommand.
 _JSON_PARENT = argparse.ArgumentParser(add_help=False)
 _JSON_PARENT.add_argument(
     "--json", action="store_true", default=argparse.SUPPRESS, help="emit compact JSON"
@@ -408,8 +366,6 @@ def build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
 
     def add_sub(name: str, **kwargs: Any) -> argparse.ArgumentParser:
-        """One subcommand, always carrying _JSON_PARENT so --json works in
-        both positions on every one of them, not just a hand-picked subset."""
         return commands.add_parser(name, parents=[_JSON_PARENT], **kwargs)
 
     add_sub("detect", help="list matching USB serial devices")
@@ -466,26 +422,11 @@ def _operation_succeeded(result: Any) -> bool:
 
 
 class _RetryExhausted(Exception):
-    """A retry was attempted (the first attempt raced with the exact
-    ``ProtocolError`` base class) and the second, fresh-session attempt
-    also failed -- with ANY exception, not necessarily the same type.
+    """Both attempts of a retryable operation failed; ``second`` may be of any type.
 
-    The fresh ``.open()`` itself can fail for an unrelated reason (e.g. a
-    real ``StartupSynchronizationError`` if the second session genuinely
-    can't synchronize). That must still be reported as a retry: attempt 1
-    may already have moved the platform (home + relative move both ran
-    before it raced), so silently reporting only the second failure --
-    indistinguishable from a cold failure where nothing moved -- would
-    withhold exactly the fact an operator needs before deciding whether to
-    retry by hand. Carries both underlying exceptions so ``main()`` can
-    report the real ``error_type`` (the second attempt's class, whatever
-    it is) and build the combined message from an explicit "a retry
-    happened" fact -- never by inspecting ``__cause__``, which the
-    vendored package also sets internally in several places unrelated to
-    this wrapper's own retry (e.g. ``ProtocolSession.synchronize``
-    re-raising a parse error as ``StartupSynchronizationError ... from
-    exc``). Inferring "was this retried" from ``__cause__`` alone would
-    misreport an ordinary, never-retried failure as one.
+    Attempt 1 may already have moved the platform, so the report must say that a retry
+    happened. ``main()`` reads that from this type, never from ``__cause__``, which the
+    vendored package also sets for its own errors.
     """
 
     def __init__(self, first: BaseException, second: BaseException) -> None:
@@ -499,43 +440,18 @@ def _run_with_session_retry(
     args: argparse.Namespace,
     operation: Callable[[Any], _T],
 ) -> tuple[_T, bool]:
-    """Run ``operation(controller)`` inside a freshly opened controller
-    session, retrying once against a BRAND-NEW session when the vendored
-    transport raises its own ``ProtocolError`` base class EXACTLY (never a
-    subclass). See ``RETRYABLE_COMMANDS`` for which commands use this and
-    why each is safe to retry as a whole operation.
+    """Run ``operation(controller)`` in a fresh controller session, and retry once in a
+    BRAND-NEW session when the vendored transport raises exactly its ``ProtocolError`` base
+    class. Returns ``(result, retried)``.
 
-    Why a fresh session, not an in-session re-call (issue #2516 fix-round
-    blocker 1): the vendor parser's heartbeat-mid-frame race leaves its
-    ``FrameParser`` buffer non-empty (``session.parser.pending``). The
-    vendor's own ``_prepare_command`` then fails closed on the very next
-    command with "pre-command receive was not quiescent" -- ALSO the bare
-    ``ProtocolError`` type, so an in-session retry cannot recover; it just
-    fails a second time for a different reason. Only a brand-new
-    controller (a fresh ``.open()``, which includes the vendor's own
-    ``synchronize()``) starts with a clean parser -- exactly what a
-    brand-new CLI invocation does, which is what recovered live both times
-    this race was observed on jts3.
+    A new session, because the heartbeat race (#2516) leaves bytes in the vendor's
+    ``FrameParser``, and ``_prepare_command`` then refuses the next command on that session
+    ("pre-command receive was not quiescent") with the same bare ``ProtocolError``.
 
-    Why the EXACT base class only, never a subclass (fix-round blocker 2):
-    ``CompletionTimeout``, ``CommandRejected``, ``CommunicationTimeout``,
-    and ``StartupSynchronizationError`` are ``ProtocolError`` subclasses
-    that report a REAL command outcome (a motion acknowledged but never
-    confirmed complete, a rejected command, a genuine link timeout) -- not
-    a parser parse race. Retrying those could silently re-issue an
-    unconfirmed motion command. Only the bare base class -- which the
-    vendor reserves for "malformed, duplicate, or unexpected frame"
-    parser-level anomalies -- is retried; every subclass instance
-    propagates on the very first attempt, no matter which retryable
-    command raised it. This exact-class gate applies ONLY to whether a
-    retry is attempted at all (the first attempt) -- once a retry is
-    underway, ANY failure on the second, fresh-session attempt (including
-    the fresh ``.open()`` itself failing, e.g. a real
-    ``StartupSynchronizationError``) is reported as an exhausted retry
-    (fix-round should-fix, second delta): the retry already happened and
-    attempt 1's operation may already have moved the platform, so that
-    fact must never be silently dropped just because the second failure
-    isn't the bare base class either.
+    Never a subclass: ``CompletionTimeout``, ``CommandRejected``, ``CommunicationTimeout``
+    and ``StartupSynchronizationError`` report a real command outcome, and a retry could
+    re-issue an unconfirmed motion. ANY failure of the second attempt raises
+    :class:`_RetryExhausted`, because the first may already have moved the platform.
     """
 
     protocol_error = resolved_api.protocol_error
@@ -702,8 +618,6 @@ def run(
     if args.command == "hotplug-stop":
         return _run_hotplug_stop(args, resolved_api, sleep)
     if args.command == "detect":
-        # Discovery never opens the serial link, so it can't raise the
-        # vendored ProtocolError at all -- no retry wrapping here.
         devices = resolved_api.discover_devices()
         _emit({"ok": bool(devices), "devices": devices}, compact=args.json)
         return 0 if devices else 1
@@ -726,10 +640,6 @@ def run(
             return 1
 
     retried = False
-    # RETRYABLE_COMMANDS is consulted exactly once, right here -- this branch
-    # IS the dispatch gate (not a decoration around it): a command in the set
-    # goes through the fresh-session retry helper, everything else keeps the
-    # single-open, zero-retry path.
     if args.command in RETRYABLE_COMMANDS:
         if args.command == "probe":
             result, retried = _run_with_session_retry(
@@ -851,14 +761,6 @@ def main(
                 _JSON_LOCK_PATH.set(lock_path)
         return run(args, api=api, run_command=run_command, sleep=sleep)
     except _RetryExhausted as exc:
-        # Both attempts of a retryable operation failed (see
-        # `_run_with_session_retry`). This is the ONLY signal for "a retry
-        # happened" -- never `exc.__cause__`, which the vendored package
-        # also sets internally in places unrelated to this wrapper's own
-        # retry, so it can't reliably tell a retried failure from an
-        # ordinary one. `error_type` reports the real second-attempt
-        # exception class, matching what an unretried failure of the same
-        # kind would report.
         _emit(
             {
                 "ok": False,

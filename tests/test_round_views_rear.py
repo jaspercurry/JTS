@@ -30,7 +30,7 @@ from jasper.active_speaker.crossover_v2.record_index import measurement_document
 from jasper.active_speaker.crossover_v2.round_captures import doc_pose_key
 from jasper.active_speaker.crossover_v2.round_inputs import latest_banked_rounds, round_inputs
 from jasper.active_speaker.measurement_programs import POSE_KIND_BEHIND
-from jasper.active_speaker.round_bank import _bookkeeping, bank_round
+from jasper.active_speaker.round_bank import _bookkeeping
 from jasper.active_speaker.bundles import mark_state
 from jasper.active_speaker.round_packet import write_round_packet
 from jasper.active_speaker.round_view_artifacts import ARTIFACT_BY_VIEW
@@ -55,7 +55,7 @@ from jasper.audio_measurement.seat_figures import (
 from jasper.cli import round_views
 from tests.crossover_v2_fixtures import kept_impulses, smooth_pose_curve
 from tests.crossover_v2_banked_round import (
-    SEAT_BAND_HZ, SEAT_GRID_HZ, _reopen, bank_seat_round,
+    SEAT_BAND_HZ, SEAT_GRID_HZ, _reopen, bank_round_beside, bank_seat_round,
 )
 from tests.run_manifest_fixture import manifest_set, write_manifest
 from tests.room_median_fixture import analyzed_room_documents as analyzed_room_documents
@@ -709,7 +709,7 @@ def test_rear_views_banked_non_bearing_trial(summed_capture_bundle, covered_band
     write_manifest(bundle, program="rear/seat" if pose_kind == "seat" else "rear/express", groups=groups)
     _round_environment(bundle, applied=_SECTIONS[BASE_CANDIDATE])
     mark_state(bundle, "applied")
-    banked = bank_round(bundle, campaign_root=tmp_path / "bank", view_runner=round_views.run_bookkeeping,
+    banked = bank_round_beside(bundle, campaign_root=tmp_path / "bank", view_runner=round_views.run_bookkeeping,
                         applied_profile_path=bundle / "applied-profile.json",
                         declared_geometry_path=bundle / "declared-geometry.json")
     entry, = json.loads((banked.path / "packet.json").read_text())["rear"]
@@ -867,13 +867,18 @@ def test_the_repeat_spread_comes_from_the_repeated_pose(tmp_path, banked_candida
                for row in entry["candidates"])
 
 
+@pytest.mark.parametrize("applied", [True, False])
 def test_a_batch_without_repeats_or_a_muted_candidate_falls_back_and_says_so(
-    tmp_path, banked_candidates,
+    tmp_path, banked_candidates, applied,
 ):
+    """With nothing applied the base is the declared tune, whose computed rear stage the bank holds (ADR-0509)."""
     root = rear_round(tmp_path, candidates=(BASE_CANDIDATE, _VARIANT), repeats=1)
+    if not applied:
+        (root / "applied-profile.json").unlink()
 
     entry, = packet_of(root)[0]["rear"]
 
+    assert entry["stage"]["handover_hz"] == pytest.approx(_HANDOVER_HZ)
     assert entry["comparison"]["reference"] == {"candidate_id": BASE_CANDIDATE,
                                                 "kind": "incumbent", "set_id": BASE_CANDIDATE}
     assert entry["comparison"]["repeat_spread"]["reason"] == REASON_NO_REPEATS

@@ -28,6 +28,7 @@ from jasper.platform.log_event import log_event
 from jasper.local_sources import librespot_state
 from jasper.local_sources import mux_mode_persistence
 from jasper.local_sources.airplay_session import AirplaySessionCleanup
+from jasper.local_sources.markers import marker_path
 from .bluetooth.avrcp import bluetooth_avrcp_call
 from jasper.camilla.client import primary_controller
 from jasper.platform import restart_broker
@@ -46,7 +47,6 @@ from .platform.uds import fanin_command, local_status_json
 from jasper.local_sources.renderer import RendererClient
 from jasper.platform.service_units import LIBRESPOT_SERVICE
 from jasper.local_sources.source_events import start_source_event_tasks
-from jasper.fanin.status import fanin_usbsink_input
 from jasper.local_sources.source_state import (
     airplay_playing_observed as airplay_playing,
     bluetooth_playing_observed as bluetooth_playing,
@@ -55,6 +55,8 @@ from jasper.local_sources.source_state import (
 )
 from jasper.local_sources.spotify_oauth import resolved_spotify_redirect_uri
 from jasper.local_sources.spotify_router import Router, build_router_or_none
+from jasper.output.usbgadget import UAC2_CARD_NAME
+from jasper.volume.volume_bridge import VolumeBridge
 from jasper.volume.volume_coordinator import build_volume_coordinator
 from jasper.volume.volume_observers import VolumeObserver
 from jasper.platform.logging_setup import configure_logging
@@ -65,10 +67,6 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-# USB preempt is a MUTE/UNMUTE of THIS fan-in lane — the only USB-silencing
-# primitive, since fan-in DIRECT-captures the gadget as its sole live ingress
-# owner. Derived from the map fan-in SELECT uses, so the two never drift.
-USBSINK_FANIN_LABEL = SOURCE_TO_FANIN_LABEL[Source.USBSINK]
 FANIN_TEST_LABELS = frozenset({"correction"})
 # A diagnostic owner must renew before this monotonic deadline;
 # correction renews every measurement_window.window.MEASUREMENT_GATE_REFRESH_SEC. A web
@@ -219,13 +217,6 @@ class Mux:
             )
         self._winner_age_ticks = 0
         self._spotify_router: Router | None = None
-        # True while fan-in has been told to silence the USB lane. Cleared
-        # before USB becomes the winner and once all other sources go idle, so
-        # source selection and the lane mute cannot disagree.
-        self._usbsink_preempted = False
-        # Fan-in's own report of the lane mute from the last STATUS (None when
-        # unknown). Fan-in owns the mute and keeps it across a mux restart.
-        self._usbsink_fanin_muted: bool | None = None
         self._volume_coordinator = volume_coordinator
         self._last_handoff: dict[str, Any] | None = None
         self._handoff_seq = 0
@@ -278,6 +269,12 @@ class Mux:
             observer.note_bluetooth_volume,
             spotify_state_path=self._librespot_state_path,
         )
+        bridge = VolumeBridge(
+            observer.note_host_volume,
+            enabled_marker=marker_path(Source.USBSINK.value),
+            card_name=os.environ.get("JASPER_USBSINK_MIXER_CARD", UAC2_CARD_NAME),
+        )
+        bridge_task = asyncio.create_task(bridge.run())
         try:
             await self._restore_listening_level()
             await observer.start()
@@ -348,7 +345,7 @@ class Mux:
                     logger.warning("mux reconcile failed: %s", e)
         finally:
             await observer.stop()
-            tasks = [control_task, *event_tasks]
+            tasks = [control_task, bridge_task, *event_tasks]
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
@@ -490,11 +487,7 @@ class Mux:
         non-direct snapshot is unknown and retains the arbiter's last-known
         state; do not issue a second STATUS probe.
         """
-        status = await self._fanin_status_best_effort()
-        lane = fanin_usbsink_input(status)
-        muted = lane.get("muted") if lane else None
-        self._usbsink_fanin_muted = muted if isinstance(muted, bool) else None
-        return usbsink_direct_streaming(status)
+        return usbsink_direct_streaming(await self._fanin_status_best_effort())
 
     async def _fanin_status_best_effort(self) -> FaninStatus | None:
         return cast("FaninStatus | None", await local_status_json(
@@ -573,13 +566,6 @@ class Mux:
             async with self._transition_lock:
                 if self._manual_source is not None:
                     return
-                # Clear a lane mute an older transition left set before
-                # selecting USB. Inside the lock so a concurrent manual
-                # selection cannot interleave between release and handoff.
-                if target == Source.USBSINK and self._usbsink_preempted:
-                    await self._usbsink_set_preempt(
-                        False, reason="new_transition",
-                    )
                 prev_winner = self._winner or Source.IDLE
                 selected = await self._transition_to_source_locked(
                     prev_winner,
@@ -629,26 +615,6 @@ class Mux:
                 if not self._fanin_none_asserted:
                     await self._fanin_none_best_effort(reason="auto_idle")
 
-        # Release USB preempt once all other sources are idle; without this the
-        # speaker would stay silent after AirPlay/Spotify stop while the host
-        # is still playing. USBSINK is excluded from the check because the mute
-        # is applied downstream of its telemetry, so a muted-but-streaming host
-        # keeps reporting `playing`.
-        if self._usbsink_preempted:
-            others_playing = any(
-                playing
-                for src, playing in current.items()
-                if src != Source.USBSINK
-            )
-            if not others_playing:
-                await self._usbsink_set_preempt(
-                    False, reason="all_others_idle",
-                )
-
-        # After the release above, so a just-released lane isn't re-muted this
-        # tick.
-        await self._reconcile_usbsink_lane_mute()
-
     async def select_source(self, source: Source) -> dict[str, Any]:
         """Manual source selection from the web UI.
 
@@ -669,12 +635,7 @@ class Mux:
                 reason="manual",
                 commit_selection=lambda: self._commit_manual_selection(source),
             )
-            if selected:
-                if self._usbsink_preempted:
-                    await self._usbsink_set_preempt(
-                        False, reason="manual_select",
-                    )
-            elif self._winner is None:
+            if not selected and self._winner is None:
                 await self._fanin_none_best_effort(
                     reason="manual_handoff_failed",
                 )
@@ -714,10 +675,6 @@ class Mux:
                     ),
                 )
                 if selected:
-                    if new_winner == Source.USBSINK and self._usbsink_preempted:
-                        await self._usbsink_set_preempt(
-                            False, reason="auto_select",
-                        )
                     await self._release_airplay_locked(new_winner)
                 else:
                     self._pending_auto_target = new_winner
@@ -749,16 +706,6 @@ class Mux:
                 mux_mode_persistence.write_mode(self._mode_state_path, None)
                 await self._fanin_none(reason="auto_select")
 
-        if self._usbsink_preempted:
-            others_playing = any(
-                playing
-                for src, playing in current.items()
-                if src != Source.USBSINK
-            )
-            if not others_playing:
-                await self._usbsink_set_preempt(
-                    False, reason="manual_auto_others_idle",
-                )
         log_event(logger, "source.auto_select")
         return self._status_payload(current)
 
@@ -1042,8 +989,6 @@ class Mux:
                 return
             with contextlib.suppress(Exception):
                 await self._fanin_select(source, reason="manual_tick")
-            if self._usbsink_preempted:
-                await self._usbsink_set_preempt(False, reason="manual_mode")
             self._winner = source
             self._pending_auto_target = None
 
@@ -1335,19 +1280,6 @@ class Mux:
             self._fanin_gate_failures = 0
         return result
 
-    async def _fanin_lane_mute(
-        self, label: str, muted: bool,
-    ) -> dict[str, Any]:
-        """MUTE/UNMUTE one fan-in input lane at its mix stage.
-
-        A per-lane silence on the same mux→fan-in control channel as the
-        selected-input gate (SELECT/NONE), orthogonal to selection and to
-        volume. Lane-general, like SELECT."""
-        return await fanin_command(
-            wire.fanin_lane_mute(label, muted=muted),
-            socket_path=FANIN_STATUS_SOCKET,
-        )
-
     async def _fanin_none_best_effort(self, *, reason: str) -> None:
         with contextlib.suppress(Exception):
             await self._fanin_none(reason=reason)
@@ -1452,6 +1384,8 @@ class Mux:
     # ------------------------------------------------------------------
 
     async def _pause(self, source: Source) -> None:
+        """Ask ``source`` to stop. A USB host cannot be asked; the gate alone
+        silences it (ADR-0514)."""
         logger.info("preempting %s", source.value)
         if source == Source.SPOTIFY:
             ok = await self._spotify_pause_via_web_api()
@@ -1482,81 +1416,6 @@ class Mux:
                     err=str(e),
                     level=logging.WARNING,
                 )
-        elif source == Source.USBSINK:
-            await self._usbsink_set_preempt(True, reason="preempted_by_winner")
-
-    # ------------------------------------------------------------------
-    # USB sink preempt protocol — MUTE/UNMUTE the fan-in usbsink lane.
-    # fan-in DIRECT-captures the gadget, so the lane's mix-stage mute is
-    # the only USB-silencing primitive.
-    # ------------------------------------------------------------------
-
-    async def _usbsink_set_preempt(self, silenced: bool, *, reason: str) -> None:
-        """Silence/un-silence the USB source when it loses/regains the speaker.
-
-        The lane keeps reporting its pre-mute frames/level, so mux still sees a
-        muted-but-streaming host as "playing" (no mute→release→mute flap).
-
-        No-ops if the requested state matches the tracked state, so a tick that
-        re-emits the same decision doesn't generate stale commands.
-        ``self._usbsink_preempted`` advances only on success, so a failure is a
-        bounded WARN plus graceful mixing and mux re-attempts on the next tick
-        (1 Hz, no storm)."""
-        if self._usbsink_preempted == silenced:
-            return
-        try:
-            await self._fanin_lane_mute(USBSINK_FANIN_LABEL, silenced)
-        except Exception as e:  # noqa: BLE001
-            # Tracked flag deliberately NOT advanced, so the next tick
-            # re-attempts.
-            log_event(
-                logger,
-                "usbsink.preempt_failed",
-                silenced=silenced,
-                reason=reason,
-                error=str(e),
-                level=logging.WARNING,
-            )
-            return
-        self._usbsink_preempted = silenced
-        self._usbsink_fanin_muted = silenced
-        log_event(
-            logger,
-            "usbsink.preempt_set",
-            silenced=silenced,
-            reason=reason,
-            via="fanin_mute",
-        )
-
-    async def _reconcile_usbsink_lane_mute(self) -> None:
-        """Make fan-in's lane mute match this mux's preempt decision.
-
-        Fan-in owns the mute and reports it in STATUS. It comes up unmuted
-        after a fan-in restart and keeps a mute across a mux restart, so either
-        side can disagree with ``_usbsink_preempted``. Fail-soft; the next tick
-        retries. No-op when the last STATUS did not report the mute."""
-        fanin_muted = self._usbsink_fanin_muted
-        silenced = self._usbsink_preempted
-        if fanin_muted is None or fanin_muted == silenced:
-            return
-        try:
-            await self._fanin_lane_mute(USBSINK_FANIN_LABEL, silenced)
-        except Exception as e:  # noqa: BLE001
-            log_event(
-                logger,
-                "usbsink.mute_correct_failed",
-                silenced=silenced,
-                error=str(e),
-                level=logging.WARNING,
-            )
-            return
-        self._usbsink_fanin_muted = silenced
-        log_event(
-            logger,
-            "usbsink.mute_corrected",
-            fanin_muted=fanin_muted,
-            silenced=silenced,
-        )
 
     # ------------------------------------------------------------------
     # Spotify Web API helpers — librespot 0.8.0 has no local control

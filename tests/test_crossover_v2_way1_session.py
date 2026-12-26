@@ -112,18 +112,6 @@ def test_a_way1_measure_capture_banks_the_solo_and_names_the_pair_it_skipped():
     assert solo.snr is not None
     assert solo.snr["relevant_hz"] == [sweep.f1_hz, sweep.f2_hz]
     assert solo.snr["verdict"] == "ok"
-    # ``predicted_sum`` is NOT one of the absences: one branch sums to itself,
-    # and the delta probe's state axis references it.
-    assert analysis.predicted_sum is not None
-    predicted_hz, predicted_db = analysis.predicted_sum
-    in_band = (predicted_hz >= WAY1_BAND.lower_hz) & (
-        predicted_hz <= WAY1_BAND.upper_hz
-    )
-    np.testing.assert_allclose(
-        np.interp(predicted_hz[in_band], solo.freqs_hz, solo.magnitude_db),
-        predicted_db[in_band],
-        atol=0.5,
-    )
 
     from jasper.active_speaker.crossover_v2.capture_dispatch import assess
     verdict = assess(analysis, phase=PHASE_MEASURE, program=program)

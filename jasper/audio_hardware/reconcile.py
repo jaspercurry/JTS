@@ -4,22 +4,15 @@
 
 """Reconcile the JTS final-output DAC role with the ALSA hardware present.
 
-The output-hardware counterpart to ``jasper-aec-reconcile``: one pass at
-install/boot, and again from udev on sound-card add/remove/change. Idempotent.
+One pass at install and boot, and again from udev on sound-card events.
+Idempotent.
 
 ``deploy/bin/jasper-audio-hardware-reconcile`` is the shim in front of this
 module. It keeps ``--changed`` (and the stamp that answers it) interpreter-free
-because that predicate runs as the unit's ``ExecCondition=`` (ADR-0226 rule 2);
-every other verb is this one process.
+because that predicate runs as the unit's ``ExecCondition=`` (ADR-0226 rule 2).
 
-Roles, and what each one owns:
-
-- registered single DAC present -> ``outputd_dac`` targets it, Apple mixer
-  helpers disabled
-- Apple USB-C dongle present -> ``outputd_dac`` targets Apple, Apple helpers
-  enabled
-- no recognized output DAC -> Apple helpers disabled, an unknown/fallback id
-  recorded, and the output units parked
+A recognized DAC becomes the ``outputd_dac`` target. Without one, the pass
+records the id ``unknown`` and parks the output units.
 
 Fail-closed everywhere it decides: a probe that cannot answer preserves what
 the box already runs rather than committing a guess.
@@ -82,10 +75,9 @@ _SIGNAL_EXITS = {signal.SIGTERM: (143, "TERM"), signal.SIGHUP: (129, "HUP"),
 def _resolve_asound_render_lib() -> str:
     """The shared ALSA template renderer, checkout sibling first.
 
-    install.sh runs a ``--print-env`` pass from the rsynced checkout BEFORE
-    ``/usr/local/lib`` is refreshed, so installed-first could pair new code
-    with a stale library; the installed tree has no such sibling and falls
-    through.
+    install.sh runs ``--print-env`` from the rsynced checkout BEFORE it
+    refreshes ``/usr/local/lib``, so installed-first could pair new code with a
+    stale library. The installed tree has no such sibling.
     """
     override = os.environ.get("JASPER_ASOUND_RENDER_LIB")
     if override:
@@ -102,11 +94,8 @@ def _resolve_asound_render_lib() -> str:
 
 
 class Pass:
-    """One reconcile pass over the box's owned output-hardware state.
-
-    Holds the pass's state, the plumbing its steps share and the order they
-    run in; each step lives in the ``reconcile_*`` module of its concern.
-    """
+    """One reconcile pass: its state, the plumbing its steps share and the
+    order they run in. The steps live in the ``reconcile_*`` modules."""
 
     def __init__(self, *, reason: str, print_env: bool) -> None:
         env = os.environ
@@ -122,7 +111,7 @@ class Pass:
         self.outputd_env_file = env.get("JASPER_OUTPUTD_ENV_FILE") or OUTPUTD_ENV_PATH
         self.outputd_env_stage: str | None = None
         # The asound.conf render candidate, from mkstemp until os.replace
-        # consumes it. main()'s cleanup sweeps one that was not published.
+        # consumes it; main() deletes one that was not published.
         self.asound_conf_temp: str | None = None
         self.outputd_env_stage_rejected = False
         self.outputd_env_stage_hold = ExitStack()
@@ -166,9 +155,8 @@ class Pass:
         self.output_dac_recognized = False
         self.outputd_active_mode = False
         self.outputd_active_channels = ""
-        # Set when this pass WROTE a record naming a different profile or card
-        # than the one it replaced. The mixer pin reads that record, so it is
-        # the one thing that has to re-run it.
+        # This pass WROTE a record that names a different profile or card than
+        # the one it replaced: jasper-dac-init reads that record, so it reruns.
         self.record_changed = False
         self.observed = ObservedOutput()
         self.i2s_hat_desired_profile = ""
@@ -183,9 +171,8 @@ class Pass:
     # -- logging ------------------------------------------------------------
 
     def log(self, name: str, **fields: Any) -> None:
-        # `pass_reason=` (this run's own --reason, why the PASS happened) is a
-        # different key from a caller's own `reason=` (why THIS event
-        # happened), so both can appear on one line without colliding.
+        # `pass_reason=` is this run's own --reason; a caller's `reason=` says
+        # why THIS event happened. Two keys, so both fit on one line.
         log_event(
             logger,
             f"{EVENT}.{name}",
@@ -193,13 +180,11 @@ class Pass:
         )
 
     def mark_degraded(self) -> None:
-        """A probe this pass could not run left an owned value unwritten, so
-        the state it produced is not one a later ``--changed`` may skip
-        against. A marker file, read by the shim's stamp writer."""
+        """A probe this pass could not run left an owned value unwritten, so a
+        later ``--changed`` must not skip against its state. The shim's stamp
+        writer reads this marker file."""
         if self.print_env:
-            # --print-env promises no mutations (install.sh evals it
-            # mid-install) and writes no stamp, so there is nothing here for a
-            # marker to invalidate.
+            # --print-env promises no mutations and writes no stamp.
             return
         try:
             self.degraded_marker.parent.mkdir(parents=True, exist_ok=True)
@@ -217,9 +202,7 @@ class Pass:
         lane/PCM/format. A write that did not happen fails the pass instead.
         """
         try:
-            # An emptied file is published as ZERO BYTES, never unlinked: that
-            # is what the bash `jasper_env_file_unset` this replaced did, and
-            # jasper.env's own header comments make the case unreachable today.
+            # An emptied file is published as ZERO BYTES, never unlinked.
             _, changed = locked_upsert_env_file(
                 path,
                 lambda _text: actions,
@@ -242,19 +225,15 @@ class Pass:
     # -- registry and graph probes ------------------------------------------
 
     def saved_topology(self) -> Any | None:
-        """The saved output topology, parsed at most ONCE per pass and handed to
-        every consumer that takes the object rather than the path.
+        """The saved output topology, parsed at most once per pass and shared.
 
-        ``None`` when the strict load raised: the consumer then loads the path
-        itself and produces its own fail-closed reason, exactly as it did before
-        anything was shared. ``OutputTopology`` is frozen, so one object is safe
-        to hand to several consumers.
+        ``None`` when the strict load raised: a consumer then loads the path
+        itself and gives its own fail-closed reason.
         """
         if not self._topology_read:
             self._topology_read = True
             try:
-                # lazy: import cost — 2k lines a single-DAC install pass
-                # never needs (ADR-0226).
+                # lazy: import cost (ADR-0226).
                 from jasper.output.topology_store import load_output_topology_strict  # lazy: topology parse cost
 
                 self._topology = load_output_topology_strict(
@@ -267,15 +246,13 @@ class Pass:
         return self._topology
 
     def active_graph_status(self, cap_channels: int) -> tuple[bool, Any]:
-        """The active-graph cutover gate. DRIVE WHAT WE USE, not the DAC's
+        """The active-graph cutover gate, from the DRIVEN width, not the DAC's
         full channel count.
 
-        ``cap_channels`` is the resolved profile's active-lane cap. On success
-        returns ``(True, (width, endpoint_device))`` from ONE decision — the
-        ACTUAL driven width the config loads (2..cap) and the accepted endpoint
-        — so the width the DAC is opened at and the endpoint the marker names
-        always describe the same classification of the same graph. Otherwise
-        ``(False, reason)`` and every caller fails closed.
+        ``cap_channels`` is the resolved profile's active-lane cap. Success is
+        ``(True, (width, endpoint_device))``: the width the config drives
+        (2..cap) and its accepted endpoint, both from ONE classification of one
+        graph. Otherwise ``(False, reason)`` and every caller fails closed.
         """
         try:
             from jasper.route.outputd_lane import (  # lazy: graph proof import cost on active-endpoint paths
@@ -306,11 +283,10 @@ class Pass:
     # -- the pass -----------------------------------------------------------
 
     def rejected_stage_exit(self, name: str, **fields: Any) -> int:
-        """The one way a REFUSED candidate ends a pass: name the refusal, then
-        restart the mixer pin this pass's own changed record earned before
-        failing the unit at 78. The exit precedes every render and every stop,
-        so the box keeps running the configuration an earlier pass of this same
-        validator accepted."""
+        """The one way a REFUSED candidate ends a pass: name the refusal,
+        restart the mixer pin if this pass changed its record, then fail the
+        unit at 78. Every caller is ahead of the first service stop, so the box
+        keeps running."""
         self.log(name, **fields)
         units.restart_dac_init_for_record_change(self)
         return 78
@@ -326,14 +302,11 @@ class Pass:
 
     def execute(self) -> int:
         if not os.access(self.asound_render_lib, os.R_OK):
-            # LOUD and before any mutation, and ahead of --print-env because
-            # install.sh runs that verb from the same tree it is about to
-            # install from: a broken library has to fail the install, not
-            # answer it. Unreadable, the `bash -c source` in
-            # render_asound_if_needed exits 127 — which preserves asound.conf
-            # but lets the pass go on to restart jasper-outputd against an
-            # asound.conf naming a different DAC than the outputd.env it just
-            # committed. The shell reconciler exited 66 here for the same reason.
+            # Ahead of every mutation, and of --print-env. Without the library
+            # the `bash -c source` in render_asound_if_needed exits 127, which
+            # preserves asound.conf but lets the pass restart jasper-outputd
+            # against an asound.conf that names a different DAC than the
+            # outputd.env it just committed.
             self.log(
                 "asound_render_lib_missing",
                 lib=_log_token(self.asound_render_lib),
@@ -354,14 +327,13 @@ class Pass:
         hardware.apply_observed_single_policy(self)
 
         env_changed = 0
-        # dac_env_changed tracks ONLY a DAC-identity/card move — the class of
-        # change that can shift the mic/input profile and therefore requires
-        # stopping voice. env_changed stays the coarse "anything moved" flag.
+        # Only a DAC-identity/card move, which can shift the mic/input profile
+        # and therefore requires stopping voice. env_changed is the coarse
+        # "anything moved" flag for the journal.
         dac_env_changed = 0
         outputd_env_changed = 0
-        # Set only when the staged outputd.env is actually written; NOT
-        # outputd_env_changed, which is set pre-commit and can be cleared when
-        # validation rejects the stage.
+        # Set only when the staged outputd.env is written; outputd_env_changed
+        # is set before the commit, which validation can still refuse.
         outputd_committed = 0
         env_files.stage_outputd_env(self)
         if self.set_env_file_var(
@@ -374,13 +346,9 @@ class Pass:
             env_changed = dac_env_changed = 1
         if outputd_lane.apply_audio_runtime_env(self):
             outputd_env_changed = 1
-        # A route change also counts toward env_changed so the outputd/audio
-        # restart still fires when appropriate.
         if env_files.apply_route_env(self):
             env_changed = 1
-        # For a recognized DAC this is its profile floor (or cleared when the
-        # profile declares none); for a parked one an empty id clears any stale
-        # floor (#27).
+        # A parked DAC passes an empty id, which clears a stale floor.
         env_files.apply_latency_floor_env(
             self, self.output_dac_id if self.output_dac_recognized else ""
         )
@@ -393,8 +361,8 @@ class Pass:
         else:
             env_files.finish_outputd_env_stage(self)
         if self.outputd_env_stage_rejected:
-            # Stopping anything here would convert a healthy box into a silent
-            # one on behalf of a change that never landed.
+            # Stopping anything here would silence a healthy box on behalf of
+            # a change that never landed.
             return self.rejected_stage_exit(
                 "outputd_candidate_rejected",
                 action="preserve_runtime_env",
@@ -406,20 +374,17 @@ class Pass:
 
         render_changed = 1 if render.render_asound_if_needed(self) else 0
         render.render_ring_conf_if_needed(self)
-        # The first candidate publishes DAC and latency facts for graph
-        # rendering. It is deliberately not the final lane decision: after
-        # convergence, a second validated candidate is the only one that may
-        # enable final output.
+        # The first candidate publishes the DAC and latency facts the graph
+        # renders need. The lane decision is the second candidate's, validated
+        # after convergence.
         render.render_flat_cutover_if_needed(self)
         runtime_converge_failed = 0
         if not render.converge_runtime_graph(self):
-            # A live topology-replacement caller already parked before saving,
-            # so keep the preliminary non-active candidate rather than deriving
-            # an active lane from an old graph. At boot the statefile may still
-            # be stale; jasper-camilla only Wants= this oneshot, so it does
-            # start after a nonzero result — this exit status is the signal,
-            # and jasper-camilla-topology-gate is what refuses a graph proved
-            # against a different topology (#4416 R8).
+            # Keep the preliminary candidate rather than derive an active lane
+            # from an unproved graph. jasper-camilla only Wants= this oneshot,
+            # so a nonzero exit does not hold it back:
+            # jasper-camilla-topology-gate refuses a graph proved against a
+            # different topology.
             runtime_converge_failed = 1
         else:
             env_files.stage_outputd_env(self)
@@ -428,9 +393,8 @@ class Pass:
                 env_changed = 1
                 outputd_committed = 1
             if self.outputd_env_stage_rejected:
-                # Keep the previously validated preliminary candidate. Do not
-                # restart any service against a lane the final graph failed to
-                # validate.
+                # Keep the validated preliminary candidate, and restart nothing
+                # against a lane the final graph failed to validate.
                 return self.rejected_stage_exit(
                     "runtime_graph",
                     result="failed",
@@ -440,10 +404,9 @@ class Pass:
         units.gate_role_services(self)
         if self.output_dac_recognized:
             # A DAC-identity or asound change can move the mic/input profile,
-            # so it takes the full path. A committed change that touches ONLY
-            # outputd.env cannot, so it bounces outputd alone and leaves wake
-            # detection up. Fail-safe: skipping the voice stop requires BOTH
-            # flags clear (#1257).
+            # so it takes the full path. A change that touches ONLY outputd.env
+            # cannot, so it restarts outputd alone and leaves wake detection
+            # up. Skipping the voice stop requires BOTH flags clear.
             if dac_env_changed or render_changed:
                 units.restart_audio_if_needed(self)
             elif outputd_committed:
@@ -451,9 +414,8 @@ class Pass:
             else:
                 units.start_outputd_if_recognized(self)
             units.restart_route_runtime_if_needed(self)
-            # Recognized DACs only: an unrecognized one has just parked, and
-            # the park is the loud end state (#2261), not a state to reconcile
-            # out of here.
+            # Recognized DACs only: the park of an unrecognized one is the loud
+            # end state, not a state to reconcile out of here.
             if not runtime_converge_failed:
                 units.kick_fanin_coupling_auto(self, dac_env_changed, render_changed)
         else:
@@ -493,9 +455,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _install_signal_traps(run: Pass) -> dict[int, Any]:
-    """Exit at the next boundary with the code systemd expects for the signal,
-    rather than letting the pass run on. The terminal ``exit`` event names the
-    signal, which is the only place the cause is recorded."""
+    """Exit at the next boundary with the code systemd expects for the signal.
+    The terminal ``exit`` event is the only place that names it."""
 
     def handler(signum: int, _frame: Any) -> None:
         status, name = _SIGNAL_EXITS[signal.Signals(signum)]

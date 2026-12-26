@@ -18,14 +18,11 @@ from jasper.active_speaker.crossover_v2.contracts import POLARITY_INVERT, POLARI
 from jasper.active_speaker.crossover_v2.alignment_prescription import (
     ALIGNMENT_NO_CROSSOVER_REGION,
     ALIGNMENT_PRESCRIPTION_KIND,
-    ALIGNMENT_PRESCRIPTION_MALFORMED,
     ALIGNMENT_PRESCRIPTION_REFUSAL_REASONS,
-    ALIGNMENT_PRESCRIPTION_SCHEMA_UNSUPPORTED,
     ALIGNMENT_PRESCRIPTION_SCHEMA_VERSION,
     PRESCRIPTION_DELAY_INVALID,
     PRESCRIPTION_FC_UNKNOWN,
     PRESCRIPTION_OUTSIDE_DECLARED_WINDOW,
-    PRESCRIPTION_POLARITY_INVALID,
     AlignmentPrescription,
     AlignmentPrescriptionRefused,
     alignment_to_candidate_fields,
@@ -203,73 +200,6 @@ def test_a_way_one_speaker_refuses_the_door_rather_than_blaming_its_corner():
 
 
 # --------------------------------------------------------------------------- #
-# 2. Delay and envelope shape
-# --------------------------------------------------------------------------- #
-
-
-@pytest.mark.parametrize(
-    ("mutation", "reason"),
-    [
-        ({"delay_us": "-450"}, PRESCRIPTION_DELAY_INVALID),
-        ({"delay_us": True}, PRESCRIPTION_DELAY_INVALID),
-        ({"delay_us": None}, PRESCRIPTION_DELAY_INVALID),
-        ({"delay_us": float("nan")}, PRESCRIPTION_DELAY_INVALID),
-        ({"delay_us": float("-inf")}, PRESCRIPTION_DELAY_INVALID),
-        # The typo that would otherwise silently drop the provenance.
-        ({"basis_artifact": ["x"]}, ALIGNMENT_PRESCRIPTION_MALFORMED),
-    ],
-)
-def test_the_reader_is_strict_about_shape(mutation, reason):
-    """A string ``float()`` would coerce is refused, and so is a bool."""
-    with pytest.raises(AlignmentPrescriptionRefused) as excinfo:
-        _read(_arm(-450.0, **mutation), fc_hz=FC_HZ)
-    assert excinfo.value.reason == reason
-
-
-@pytest.mark.parametrize("raw", (["not", "a", "mapping"], "text", 7))
-def test_a_non_mapping_prescription_is_refused(raw):
-    with pytest.raises(AlignmentPrescriptionRefused) as excinfo:
-        _read(raw, fc_hz=FC_HZ)
-    assert excinfo.value.reason == ALIGNMENT_PRESCRIPTION_MALFORMED
-
-
-@pytest.mark.parametrize(
-    ("mutation", "reason"),
-    [
-        ({"kind": "nope"}, ALIGNMENT_PRESCRIPTION_MALFORMED),
-        ({"kind": None}, ALIGNMENT_PRESCRIPTION_MALFORMED),
-        ({"artifact_schema_version": 2}, ALIGNMENT_PRESCRIPTION_SCHEMA_UNSUPPORTED),
-        ({"artifact_schema_version": None}, ALIGNMENT_PRESCRIPTION_SCHEMA_UNSUPPORTED),
-    ],
-)
-def test_the_envelope_is_checked_before_any_content_field(mutation, reason):
-    """The version+kind envelope, on the established shape."""
-    with pytest.raises(AlignmentPrescriptionRefused) as excinfo:
-        _read(_arm(-450.0, **mutation), fc_hz=FC_HZ)
-    assert excinfo.value.reason == reason
-
-
-def test_every_refusal_reason_is_in_the_closed_vocabulary():
-    """A caller branches on the reason, so the reason has to be a member."""
-    raised = set()
-    for body, fc_hz in (
-        ("not a mapping", FC_HZ),
-        (_arm(-450.0, delay_us="x"), FC_HZ),
-        (_arm(-450.0, polarity="inverted"), FC_HZ),
-        (_arm(-450.0, artifact_schema_version=2), FC_HZ),
-    ):
-        with pytest.raises(AlignmentPrescriptionRefused) as excinfo:
-            _read(body, fc_hz=fc_hz)
-        raised.add(excinfo.value.reason)
-    # The way-1 refusal is the other bound no request body can reach.
-    with pytest.raises(AlignmentPrescriptionRefused) as excinfo:
-        _read(_arm(-450.0), way_count=1)
-    raised.add(excinfo.value.reason)
-    assert raised <= ALIGNMENT_PRESCRIPTION_REFUSAL_REASONS
-    assert raised == ALIGNMENT_PRESCRIPTION_REFUSAL_REASONS
-
-
-# --------------------------------------------------------------------------- #
 # 2b. the optional basin pin — the field, and the words it admits
 # --------------------------------------------------------------------------- #
 #
@@ -302,30 +232,6 @@ def test_an_unpinned_prescription_is_the_automatic_path_for_the_polarity():
     assert _read(_arm(-450.0, polarity=None)).polarity_sign is None
 
 
-@pytest.mark.parametrize(
-    "value",
-    (
-        # The measurement frame's words — the likeliest mistake, because the
-        # journal and `analysis_json` both speak them one layer away.
-        "inverted", "normal",
-        # The third polarity ACTION, which a candidate does not admit either.
-        "review",
-        # Shapes an encoder or a hand-edit produces.
-        "flip", "KEEP", "", -1, 1, True,
-        # Unhashable: `x in frozenset` would raise TypeError past every refusal
-        # handler rather than naming a reason.
-        ["keep"], {"polarity": "keep"},
-    ),
-)
-def test_an_unknown_basin_is_refused_by_name_never_ignored(value):
-    """A silently-dropped pin would leave the round measuring a re-rolled basin."""
-    with pytest.raises(AlignmentPrescriptionRefused) as excinfo:
-        _read(_arm(-450.0, polarity=value))
-
-    assert excinfo.value.reason == PRESCRIPTION_POLARITY_INVALID
-    assert "keep" in excinfo.value.detail and "invert" in excinfo.value.detail
-
-
 def test_the_pinnable_basins_are_exactly_the_ones_a_candidate_admits():
     """One vocabulary, pinned as a contract rather than as two literals."""
     from jasper.active_speaker import measured_crossover_candidate as mcc
@@ -356,11 +262,6 @@ def test_a_preset_that_declares_no_window_discloses_the_lobe():
     same posture ``alignment_delay_plausible`` takes.
     """
     assert _read(_arm(-450.0), declared_bounds_us=None) is not None
-
-
-def test_no_prescription_reads_as_the_automatic_path():
-    """Absence is not a refusal — it is every ordinary round."""
-    assert _read(None, fc_hz=FC_HZ) is None
 
 
 # --------------------------------------------------------------------------- #

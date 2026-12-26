@@ -21,27 +21,11 @@ from typing import Any, Literal
 
 import yaml
 
-try:  # libyaml when the wheel carries it — this parses two full CamillaDSP
-    # configs per edit on a Pi, inside the DSP writer lock, so the pure-Python
-    # loader is the dominant cost of deciding duck-vs-quiet.
-    from yaml import CSafeLoader as _Loader
-    from yaml import CSafeDumper as _Dumper
-except ImportError:  # pragma: no cover - depends on the installed wheel
-    from yaml import SafeLoader as _Loader  # type: ignore[assignment]
-    from yaml import SafeDumper as _Dumper  # type: ignore[assignment]
+from jasper.camilla.graph_yaml import load_graph_yaml
 
 __all__ = [
     "LiveEditPlan", "does_live_edits", "plan_live_edit", "plan_live_edit_for",
-    "load_graph_yaml", "dump_graph_yaml",
 ]
-
-
-def load_graph_yaml(text: str) -> Any:
-    return yaml.load(text, Loader=_Loader)
-
-
-def dump_graph_yaml(graph: Any) -> str:
-    return str(yaml.dump(graph, Dumper=_Dumper, sort_keys=False))
 
 
 @dataclass(frozen=True)
@@ -68,8 +52,6 @@ class LiveEditPlan:
 def plan_live_edit(
     running_yaml: str | None, wanted_yaml: str | None,
 ) -> LiveEditPlan:
-    """Return how to get from the running graph to the wanted one."""
-
     if not running_yaml or not wanted_yaml:
         return LiveEditPlan.swap("graph_unreadable")
     try:
@@ -110,10 +92,9 @@ def plan_live_edit(
 async def plan_live_edit_for(cam: Any, wanted_yaml: str) -> LiveEditPlan:
     """The plan for writing ``wanted_yaml`` onto whatever ``cam`` runs now.
 
-    Both sides must be CamillaDSP's own normalization: ``ReadConfig`` parses
-    and default-fills without applying, and the running readback is that same
-    default-filled superset of what JTS wrote. Comparing the emitted bytes
-    against it instead would differ on every edit and duck every one.
+    Both sides must be CamillaDSP's own normalization: the running readback is
+    a default-filled superset of what JTS wrote, so a compare with the emitted
+    bytes would differ, and duck, on every edit.
     """
 
     running = await cam.get_active_config_raw(best_effort=True)

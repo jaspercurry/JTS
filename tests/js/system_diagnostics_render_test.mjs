@@ -10,7 +10,7 @@
 //   node tests/js/system_diagnostics_render_test.mjs <actions.js>
 
 import assert from "node:assert/strict";
-import { buildFunction, h } from "./_loader.mjs";
+import { buildFunction, h, loadEsm, repoPath } from "./_loader.mjs";
 
 const modulePath = process.argv[2];
 if (!modulePath) {
@@ -54,5 +54,30 @@ assert.equal(second.tag, "div.table-wrap", "the row table follows the verdict");
 globalThis.fetch = async () => new Response("<html>", { status: 502 });
 await runDiagnostics(btn, out);
 assert.match(out.lastChildren[0].children[0], /502/);
+
+// So does a debug toggle on the same page.
+globalThis.document = { querySelector: () => null };
+const http = await loadEsm(repoPath("deploy/assets/shared/js/http.js"));
+const { buildDebugCard } = buildFunction(repoPath("deploy/assets/system-status/js/debug-card.js"), {
+  stripImports: true,
+  stripExports: true,
+  guardNoImports: true,
+  params: ["h", "collapsible", "getJSON", "postJSON", "jtsConfirm"],
+  returns: ["buildDebugCard"],
+})(
+  (tag, props, ...children) => Object.assign(h(tag, props, ...children), {
+    replaceChildren(...nodes) { this.children = nodes; },
+  }),
+  ({ body }) => body,
+  async () => ({ subsystems: [{ id: "voice", label: "Voice", enabled: false }] }),
+  http.postJSON, async () => true,
+);
+const card = buildDebugCard();
+await new Promise((resolve) => setTimeout(resolve, 0));
+const [checkbox, , status] = card.children[1].children[0].children;
+checkbox.checked = true;
+await checkbox.props.onchange({ target: checkbox });
+assert.equal(status.textContent, "Failed: HTTP 502");
+assert.equal(checkbox.checked, false);
 
 console.log(JSON.stringify({ ok: true }));

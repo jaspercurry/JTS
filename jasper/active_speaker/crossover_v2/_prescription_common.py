@@ -5,18 +5,19 @@
 """Shared strict parsing and the advisory shape; each prescription judge supplies its codes."""
 from __future__ import annotations
 
+import json
 import math
+import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, NoReturn
 
-from jasper.platform.biquad import SHELF_Q
+from jasper.platform.biquad import EVALUABLE_HZ_MAX, EVALUABLE_HZ_MIN, EVALUABLE_Q_MAX, EVALUABLE_Q_MIN, SHELF_Q
 
 RATIONALE_MAX_CHARS = 1_200
 
 #: The byte ceiling on ONE driver or room section, applied once its class is
-#: known: a CONTENT bound, unlike the family's
-#: :data:`~.blend_prescription.PRESCRIPTION_MAX_BYTES` (64 KiB), which runs
+#: known; :data:`~.blend_prescription.PRESCRIPTION_MAX_BYTES` (64 KiB) runs
 #: before the document names its kind. 32 KiB is five times the largest
 #: legitimate driver document (8 filters x 4 roles, full provenance and a
 #: 1,200-character rationale: ~6 KiB pretty-printed).
@@ -26,10 +27,8 @@ SECTION_PRESCRIPTION_MAX_BYTES = 32 * 1024
 PEQ_FIELDS = frozenset({"biquad_type", "freq", "q", "gain"})
 _PEAKING_ONLY = frozenset({"Peaking"})
 
-#: The shape refusal every judge in this family raises under its own prefixed
-#: name (``ALIGNMENT_PRESCRIPTION_MALFORMED``, ``BLEND_PRESCRIPTION_MALFORMED``,
-#: ...). One string, one owner, so a caller comparing codes across doors is
-#: comparing the same value rather than two literals that happened to match.
+#: The shape refusal of the document and of its alignment, blend and room
+#: sections.
 PRESCRIPTION_MALFORMED = "prescription_malformed"
 
 
@@ -82,21 +81,97 @@ def advise(section: str, code: str, at: Mapping[str, Any], value: float, limit: 
     return Advisory(code=code, section=section, at=at, value=float(value), limit=float(limit), unit=unit)
 
 
-def finite_number(value: Any, *, reason: str, field: str) -> float:
-    """One numeric field, strictly — no coercion, ever.
+#: Keys no proposal may contain at any depth: configuration, coefficients and
+#: commands, and the levels and delays that another section or the solver owns.
+PROHIBITED_PRESCRIPTION_KEYS = frozenset({
+    "audio_bytes",
+    "camilladsp_config",
+    "camilladsp_yaml",
+    "coefficients",
+    "command",
+    "dsp_yaml",
+    "execute",
+    "fir_coefficients",
+    "fir_taps",
+    "raw_audio",
+    "shell",
+    "set_config_file_path",
+    "set_volume",
+    "volume",
+    "volume_db",
+    "yaml",
+    "delay_us",
+    "role_attenuations_db",
+})
 
-    ``bool`` is refused because it is an ``int`` and ``gain=True`` would read as
-    a +1 dB boost; strings because ``float("1900")`` succeeds.
-    """
+
+def find_prohibited_keys(value: Any, *, depth: int = 0) -> list[str]:
+    """Every blocked key in the document. Depth-bounded: a deeply nested operator
+    file is a cheap way to spend the recursion limit."""
+    if depth > 12:
+        return ["<nesting too deep>"]
+    found: list[str] = []
+    if isinstance(value, Mapping):
+        for key, child in value.items():
+            if str(key).strip().lower() in PROHIBITED_PRESCRIPTION_KEYS:
+                found.append(str(key).strip().lower())
+            found.extend(find_prohibited_keys(child, depth=depth + 1))
+    elif isinstance(value, Sequence) and not isinstance(value, (str, bytes)):
+        for child in value:
+            found.extend(find_prohibited_keys(child, depth=depth + 1))
+    return found
+
+
+@dataclass(frozen=True)
+class Header:
+    """What one door's envelope must name, the fields it may carry and the codes it refuses with."""
+
+    kind: str
+    version: int
+    fields: frozenset[str]
+    malformed: str
+    unsupported: str
+    #: ``None``: a prohibited key is refused as any other unknown field.
+    prohibited: str | None = None
+    #: Which of ``unknown`` and ``supported`` a refusal carries as evidence.
+    evidence: frozenset[str] = frozenset()
+
+
+def check_header(raw: Any, header: Header) -> None:
+    """Refuse a document that is not this door's, before any content field is read."""
+    if not isinstance(raw, Mapping):
+        refuse(header.malformed, f"a prescription must be a mapping, got {type(raw).__name__}")
+    # Before the unknown fields, which hold every prohibited key too.
+    if header.prohibited and (prohibited := sorted(set(find_prohibited_keys(raw)))):
+        refuse(header.prohibited, f"a prescription may not name {', '.join(prohibited)}: it supplies numbers into a "
+               "fixed shape, never configuration, coefficients, or a per-role level", prohibited=prohibited)
+    if unknown := sorted(set(raw) - header.fields):
+        refuse(header.malformed, f"unknown prescription field(s): {', '.join(unknown)}",
+               **({"unknown": unknown} if "unknown" in header.evidence else {}))
+    if raw.get("kind") != header.kind:
+        refuse(header.malformed, f"a prescription must name kind={header.kind!r}, got {raw.get('kind')!r}")
+    if (version := raw.get("artifact_schema_version")) != header.version:
+        refuse(header.unsupported, f"this build speaks {header.kind} schema {header.version}, got {version!r}",
+               **({"supported": header.version} if "supported" in header.evidence else {}))
+
+
+def check_section_size(raw: Mapping[str, Any], *, reason: str) -> None:
+    size = len(json.dumps(raw).encode())
+    if size > SECTION_PRESCRIPTION_MAX_BYTES:
+        refuse(reason, f"this section may be at most {SECTION_PRESCRIPTION_MAX_BYTES} bytes, got {size}",
+               max_bytes=SECTION_PRESCRIPTION_MAX_BYTES, got_bytes=size)
+
+
+def finite_number(value: Any, *, reason: str, field: str) -> float:
+    """One numeric field, never coerced: ``bool`` is an ``int``, so ``gain=True``
+    would read as a +1 dB boost, and ``float("1900")`` succeeds on text."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         refuse(reason, f"{field} must be a number, got {type(value).__name__}")
     try:
         number = float(value)
     except OverflowError:
-        # `10 ** 400` is a legal JSON number and a legal Python int that passes
-        # the isinstance check, and `float()` raises rather than returning inf.
-        # Refusing here keeps it inside the closed vocabulary instead of
-        # escaping the gate as an OverflowError.
+        # `10 ** 400` is a legal JSON number and a legal Python int, and `float()`
+        # raises on it rather than returning inf.
         refuse(reason, f"{field} is too large to be a filter coefficient")
     if not math.isfinite(number):
         refuse(reason, f"{field} must be finite, got {number!r}")
@@ -144,6 +219,26 @@ def parse_peq(
     return {"biquad_type": biquad_type, "freq": freq, "q": q, "gain": gain}
 
 
+#: Above this a gain's 10**(gain/40) overflows 64-bit arithmetic.
+_GAIN_DB_EVALUABLE_MAX = 40.0 * math.log10(sys.float_info.max)
+
+
+def check_evaluable(entry: Mapping[str, Any], *, reason: str, where: str, **hz_evidence: Any) -> None:
+    """Refuse a filter the emitter cannot build or the evaluator cannot evaluate. See ADR-0374."""
+    freq, q, gain = float(entry["freq"]), float(entry["q"]), float(entry["gain"])
+    if not EVALUABLE_HZ_MIN <= freq <= EVALUABLE_HZ_MAX:
+        refuse(reason, f"{where} at {freq:g} Hz is outside {EVALUABLE_HZ_MIN:g}-{EVALUABLE_HZ_MAX:g} Hz, "
+               "where this system builds and evaluates it", **hz_evidence, freq_hz=freq,
+               evaluable_hz=[EVALUABLE_HZ_MIN, EVALUABLE_HZ_MAX])
+    if not EVALUABLE_Q_MIN <= q <= EVALUABLE_Q_MAX:
+        refuse(reason, f"{where} Q {q:g} is outside {EVALUABLE_Q_MIN:g}-{EVALUABLE_Q_MAX:g}",
+               q=q, evaluable_q=[EVALUABLE_Q_MIN, EVALUABLE_Q_MAX])
+    # 10**(gain/40) is exactly 0.0 below ~-12960 dB, and `biquad_coeffs` divides by it.
+    if gain > _GAIN_DB_EVALUABLE_MAX or 10.0 ** (gain / 40.0) == 0.0:
+        refuse(reason, f"{where} gain {gain:g} dB exceeds finite 64-bit arithmetic "
+               "and cannot be evaluated or emitted")
+
+
 def read_prescriber(raw: Any) -> tuple[str, str]:
     if not isinstance(raw, Mapping):
         return "", ""
@@ -161,11 +256,8 @@ def read_artifacts(value: Any) -> tuple[str, ...]:
 
 
 def read_rationale(raw: Any, *, reason: str) -> tuple[str, int]:
-    """The prescriber's own words, banked to the ceiling, and what was dropped.
-
-    Truncates rather than refusing (ADR-0207), counting the loss onto
-    :attr:`BlendPrescription.rationale_dropped_chars`. Still strictly TEXT.
-    """
+    """The prescriber's own words, truncated to the ceiling rather than refused
+    (ADR-0207), and how many characters were dropped."""
     if raw is None:
         return "", 0
     if not isinstance(raw, str):

@@ -7,9 +7,8 @@
 from __future__ import annotations
 
 import asyncio
-import math
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from ...active_speaker.setup_status import read_active_speaker_setup_status
@@ -33,10 +32,9 @@ from ._base import ControlHandlerMixin, logger
 def _kick_grouping_reconciler() -> None:
     """Apply a persisted grouping change through jasper-grouping-reconcile.
 
-    The helper joins a running pass, then queues one fresh pass, and systemd
-    merges concurrent starts, so a burst stays bounded. The helper dies with
-    jasper-control: a running pass reads grouping.env again before it ends, so
-    the last write is still applied.
+    The helper joins a running pass, then queues one fresh pass, so a burst
+    stays bounded. If the helper dies with jasper-control, a running pass still
+    reads grouping.env again before it ends.
     """
     subprocess.Popen([grouping_supervisor.RECONCILE_KICK_HELPER])
     log_event(logger, "grouping.reconciler_kick")
@@ -46,22 +44,9 @@ def _is_trim_only_grouping_change(before: GroupingConfig, after: GroupingConfig)
     """True when the persisted grouping diff is only pair-balance trim."""
     return (
         before.enabled
-        and after.enabled
         and before.error is None
-        and after.error is None
-        and before.role == after.role
-        and before.channel == after.channel
-        and before.bond_id == after.bond_id
-        and before.leader_addr == after.leader_addr
-        and before.buffer_ms == after.buffer_ms
-        and before.codec == after.codec
-        and before.client_latency_ms == after.client_latency_ms
-        and math.isclose(before.left_delay_ms, after.left_delay_ms, abs_tol=0.0005)
-        and math.isclose(before.right_delay_ms, after.right_delay_ms, abs_tol=0.0005)
-        and before.peer_addr == after.peer_addr
-        and before.peer_name == after.peer_name
-        and before.roster == after.roster
-        and not math.isclose(before.trim_db, after.trim_db, abs_tol=0.0005)
+        and before != after
+        and replace(before, trim_db=after.trim_db) == after
     )
 
 
@@ -76,10 +61,8 @@ class _GroupingOptionalFields:
 def _parse_grouping_optional_fields(
     body: dict[str, Any],
 ) -> tuple[_GroupingOptionalFields | None, str | None]:
-    """Parse optional ``/grouping/set`` scalars without HTTP side effects.
-
-    Fields intentionally retain Python ``int``/``float`` coercion.
-    """
+    """Parse the optional ``/grouping/set`` scalars; Python ``int``/``float``
+    coercion is intended."""
     parsed: dict[str, Any] = {}
     for key, caster, error in (
         ("trim_db", float, "trim_db must be a number"),
@@ -118,13 +101,8 @@ def _write_grouping(
 ) -> None:
     """Persist a grouping role into the wizard-owned grouping.env.
 
-    Read-modify-write (via locked_update_env_file) so operator-tuned
-    JASPER_GROUPING_BUFFER_MS / _CODEC survive a role change. This is the
-    single control-plane WRITER of grouping.env; jasper-grouping-reconcile is
-    the single READER->action. The endpoint that calls this (/grouping/set) is
-    token-gated; the cross-device bond-forming flow — one speaker POSTing to
-    another's :PORT/grouping/set — authenticates with the household
-    credential.
+    Read-modify-write, so operator-tuned JASPER_GROUPING_BUFFER_MS / _CODEC
+    survive a role change. The control plane writes grouping.env only here.
     """
     updates = {
         "JASPER_GROUPING": "on" if enabled else "off",
@@ -134,10 +112,9 @@ def _write_grouping(
         "JASPER_GROUPING_LEADER_ADDR": leader_addr,
     }
     if trim_db is not None:
-        # Settable like the role fields, preserved like codec when the
-        # caller omits it. Existing-bond structural edits omit trim so a
-        # calibrated balance survives role/channel changes; fresh bond and
-        # unbond flows send trim=0 to clear stale balance state.
+        # Omitted means preserved: a structural edit of an existing bond keeps
+        # the calibrated balance. Fresh-bond and unbond flows send trim=0 to
+        # clear a stale one.
         updates["JASPER_GROUPING_TRIM_DB"] = f"{trim_db:.1f}"
     if client_latency_ms is not None:
         updates["JASPER_GROUPING_CLIENT_LATENCY_MS"] = str(int(client_latency_ms))
@@ -145,29 +122,22 @@ def _write_grouping(
         updates["JASPER_GROUPING_LEFT_DELAY_MS"] = f"{left_delay_ms:.3f}"
     if right_delay_ms is not None:
         updates["JASPER_GROUPING_RIGHT_DELAY_MS"] = f"{right_delay_ms:.3f}"
-    # Peer and roster (leader only): same preserved-when-omitted contract as
-    # trim, and an EXPLICIT empty string clears — the bond flow clears both on
-    # non-leader members so a role flip can't leave a stale roster behind.
+    # Leader only. Omitted means preserved; an EXPLICIT empty string clears, so
+    # a role flip cannot leave a stale roster behind.
     if peer_addr is not None:
         updates["JASPER_GROUPING_PEER_ADDR"] = peer_addr
     if peer_name is not None:
         updates["JASPER_GROUPING_PEER_NAME"] = peer_name
-    # `roster` is the already SERIALIZED env string (callers build it via
-    # config.format_roster).
     if roster is not None:
         updates["JASPER_GROUPING_ROSTER"] = roster
     locked_update_env_file(
-        GROUPING_ENV_FILE, updates, mode=0o644, owner="JTS /rooms grouping control",
+        GROUPING_ENV_FILE, updates, mode=0o644, owner="JTS /sound/pair/ grouping control",
     )
 
 
 def _active_speaker_grouping_evaluation() -> tuple[dict[str, Any], dict[str, Any] | None]:
-    """Return the public grouping-readiness verdict and any blocking setup.
-
-    Both GET /grouping's preflight projection and POST /grouping/set's final
-    mutation guard call this one policy seam, so the advisory read can never
-    drift from the target-side fail-closed decision.
-    """
+    """The public grouping-readiness verdict and any blocking setup, for both
+    GET /grouping's advisory read and POST /grouping/set's final guard."""
     setup = read_active_speaker_setup_status(include_diagnostics=False)
     if setup.get("grouping_allowed") is not True:
         detail = str(
@@ -184,20 +154,11 @@ def _active_speaker_grouping_block() -> dict[str, Any] | None:
 
 class GroupingRoutes(ControlHandlerMixin):
     def _get_grouping(self) -> None:
-        # Multiroom grouping block + the small member-local readiness
-        # verdict used before a bond writes any member. Both are nested
-        # under stable keys so either read can fail soft to null without
-        # becoming indistinguishable from a real disabled/blocked value.
-        # Read SERVER-SIDE by another speaker's /rooms /unbond
-        # fan-out (peers.get_member_grouping) to discover which
-        # siblings share a bond_id; /rooms bond preflight reads readiness
-        # from this SAME lightweight endpoint instead of downloading the
-        # catch-all /state aggregate. The browser's landing-page
-        # stereo-pair banner also polls it every 10 s through nginx's
-        # exact-match /grouping proxy.
-        # NO CSRF: a read on the same no-auth LAN surface as /state
-        # and /healthz. Each block fails soft independently; the response
-        # remains 200 so one broken read does not hide the other.
+        # Also read by another speaker's /sound/pair/: the unbond fan-out finds the
+        # members of a bond_id here, and the bond preflight reads readiness. The
+        # landing-page pair banner polls it every 10 s through nginx.
+        # No CSRF guard: a read on the same no-auth LAN surface as /state. Each
+        # block fails soft to null, which is not a real disabled/blocked value.
         try:
             grouping = read_grouping_state()
         except (
@@ -222,10 +183,8 @@ class GroupingRoutes(ControlHandlerMixin):
         ):
             logger.exception("grouping readiness read failed")
             readiness = None
-        # grouping_response is the ONE home for the envelope shape; the
-        # /rooms consumers parse it via the paired parse functions in
-        # jasper/multiroom/state.py, so producer and consumers cannot
-        # drift (the C4 regression).
+        # The paired parse functions for this envelope are in
+        # jasper/multiroom/state.py.
         self._send_json(
             grouping_response(
                 grouping,
@@ -234,11 +193,8 @@ class GroupingRoutes(ControlHandlerMixin):
         )
 
     def _post_grouping_set(self) -> None:
-        # Set this speaker's grouping role. The cross-device bond-forming UI on
-        # speaker A configures speaker B by POSTing here on B's port,
-        # authenticated by the household credential
-        # (server._guard_household_credential). The reconciler (kicked below) is the single
-        # applier of the snapcast units + the outputd tap.
+        # Another speaker's /sound/pair/ page POSTs here to form a bond, authenticated
+        # by the household credential (server._guard_household_credential).
         body = self._read_json()
         enabled = bool(body.get("enabled"))
         role = str(body.get("role", "")).strip()
@@ -260,11 +216,8 @@ class GroupingRoutes(ControlHandlerMixin):
         peer_name: str | None = None
         if "peer_name" in body:
             peer_name = str(body.get("peer_name") or "").strip()
-        # Full bond roster (leader only): a list of {addr,name,channel}.
-        # Build a BondMember tuple (for the shared validator) and the
-        # serialized env string (for the writer). Omitted -> preserve;
-        # an explicit [] serializes to "" which clears it (same contract
-        # as peer_addr/peer_name).
+        # Leader only: a list of {addr,name,channel}. Omitted preserves; an
+        # explicit [] serializes to "", which clears it.
         roster_members: tuple[BondMember, ...] = ()
         roster_str: str | None = None
         if "roster" in body:
@@ -285,20 +238,15 @@ class GroupingRoutes(ControlHandlerMixin):
                 if isinstance(m, dict)
             )
             roster_str = format_roster(roster_members)
-            # Validate the roster whenever it is present — INCLUDING a
-            # disabled request, which skips validate_grouping below. The
-            # persisted roster is the _unbond disable list, so a member with
-            # an injected foreign addr or a malformed channel must never land
-            # on disk (it would become an unbond disable target / orphan).
-            # The enabled path re-checks via validate_grouping (idempotent).
+            # Validate the roster even on a disabled request, which skips
+            # validate_grouping below: the persisted roster is the unbond disable
+            # list, so an injected foreign addr must never land on disk.
             roster_err = validate_roster(roster_members)
             if roster_err:
                 self._send_json({"error": roster_err}, status=400)
                 return
-        # Validate an ENABLED request up front via the SHARED
-        # validate_grouping (same rule the config loader applies on
-        # read) so we never persist a fail-loud config. A disabled
-        # request needs no fields.
+        # The same rule the config loader applies on read, so an invalid config
+        # is never persisted. A disabled request needs no fields.
         if enabled:
             err = validate_grouping(
                 role=role,
@@ -381,15 +329,11 @@ class GroupingRoutes(ControlHandlerMixin):
             logger.exception("grouping set failed")
             self._send_json({"error": str(e)}, status=502)
             return
-        # Persist / drop the household credential as the bond forms or
-        # dissolves (control-plane-auth §6). A bond fan-out (enabled) carries
-        # the leader's X-JTS-Household; an unpaired member adopts it
-        # (trust-on-first-use over the trusted LAN) so every subsequent
-        # cross-device /grouping/set verifies against it. An unbond
-        # (disabled) clears it so the speaker can later re-pair. The leader
-        # reads its secret ONCE before the unbond fan-out, so this clear
-        # can't race the concurrent peer POSTs out of their credential. The
-        # secret value is never logged — only the transition.
+        # An enabled fan-out carries the leader's X-JTS-Household; an unpaired
+        # member adopts it (trust on first use over the trusted LAN). An unbond
+        # clears it so the speaker can pair again. The leader reads its secret
+        # ONCE before the unbond fan-out, so this clear cannot race the concurrent
+        # peer POSTs. Only the transition is logged, never the secret.
         if enabled:
             if household_credential.adopt(self.headers.get("X-JTS-Household")):
                 log_event(

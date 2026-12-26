@@ -43,9 +43,8 @@ from jasper.active_speaker.frequency_view import (
 )
 from jasper.active_speaker.frequency_plot import render_frequency_view
 from jasper.active_speaker import frequency_plot
-from jasper.active_speaker.round_bank import bank_round
 from jasper.active_speaker import measurement_archive
-from tests.crossover_v2_banked_round import bank_executor_take
+from tests.crossover_v2_banked_round import bank_executor_take, bank_round_beside
 from jasper.cli._refusal import EXIT_REFUSED
 from jasper.cli import tune
 from jasper.cli.round_views import run_bookkeeping
@@ -287,15 +286,7 @@ def _bank_one_round(root: Path, session_id: str, sets: dict | None = None, banke
     if sets:
         write_bundle_manifest(bundle, groups=groups)
     campaign_root = root / "campaigns"
-    absent = root / "absent.json"
-    bank_round(
-        bundle,
-        campaign_root=campaign_root,
-        design_draft_path=absent,
-        applied_profile_path=absent,
-        repeat_floor_path=absent,
-        declared_geometry_path=absent,
-    )
+    bank_round_beside(bundle, campaign_root=campaign_root)
     if banked_at is not None:
         provenance = campaign_root / session_id / "provenance.json"
         provenance.write_text(json.dumps({**json.loads(provenance.read_text()), "banked_at_utc": banked_at}))

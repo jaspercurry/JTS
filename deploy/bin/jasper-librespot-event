@@ -3,26 +3,21 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 #
-# librespot --onevent hook: merge this event's env vars into the state
-# file that jasper.local_sources.librespot_state reads (mux, volume_observers,
-# jasper-control, the renderer client).
+# librespot's --onevent hook: merges the environment of one event into the state file that
+# jasper.local_sources.librespot_state reads.
 #
-# librespot 0.8.0 has no local control API; it fires this command once
-# per player event with the state in env vars (PLAYER_EVENT, VOLUME,
-# TRACK_ID, ...), unfiltered — a moving volume slider is many events a
-# minute — inside its own MemoryMax=200M cgroup on a 415 MB Pi Zero 2 W.
-# So: POSIX sh, no interpreter, and `mv` is the only process this starts.
+# librespot 0.8.0 has no local control API. It runs this once per player event, without a
+# filter (a moving volume slider is many events a minute), inside its own MemoryMax=200M
+# cgroup, on a 415 MB Pi Zero 2 W too. So: POSIX sh, no interpreter, and `mv` is the only
+# process.
 #
-# Keys absent from an event keep their previous value, so a consumer
-# reading between events sees the whole session, not the last event.
+# A key that an event does not have keeps its value, so a reader always sees the session.
 set -u
 
 STATE=${JASPER_LIBRESPOT_STATE:-/run/librespot/state.env}
 TMP=$STATE.tmp.$$
 
-# 0644: non-root JTS daemons in other groups read this non-secret
-# renderer telemetry, and librespot.service's UMask=0007 would
-# otherwise publish it 0660.
+# 0644: JTS daemons in other groups read this file, which holds no secret.
 umask 022
 
 event=${PLAYER_EVENT-}
@@ -35,12 +30,9 @@ fail() {
     exit 1
 }
 
-# Emit one assignment and mark its key as rewritten by this event.
 emit() {
-    # A newline in a value would forge extra KEY=value lines that then
-    # carry forward forever. librespot's event vars are ids, integers,
-    # URIs and enums, so dropping the key (it keeps its previous value)
-    # costs nothing and needs no escaping format.
+    # A newline in a value would forge a KEY=value line that then stays forever. Drop the
+    # key; it keeps its earlier value.
     case $2 in *"$NL"*) return ;; esac
     fresh="$fresh $1"
     printf '%s=%s\n' "$1" "$2" || fail
@@ -66,7 +58,6 @@ esac
     [ "${ITEM_TYPE+x}" ] && emit ITEM_TYPE "$ITEM_TYPE"
     [ "${PLAY_REQUEST_ID+x}" ] && emit PLAY_REQUEST_ID "$PLAY_REQUEST_ID"
 
-    # Coarse playing/paused/stopped so consumers don't re-derive it.
     case $event in
         playing|started)
             emit PLAYING 1; emit PAUSED 0; emit STOPPED 0 ;;
@@ -81,7 +72,6 @@ esac
             emit SESSION_ACTIVE 1 ;;
     esac
 
-    # Carry forward every key this event did not rewrite.
     if [ -f "$STATE" ]; then
         while IFS= read -r line; do
             case $line in *=*) ;; *) continue ;; esac
@@ -91,6 +81,5 @@ esac
     fi
 } > "$TMP" || fail
 
-# Atomic publish: readers see the previous file or this one, never a
-# partial write, and never a temp file left behind on failure.
+# Atomic: a reader sees the previous file or this one.
 mv -f "$TMP" "$STATE" || fail

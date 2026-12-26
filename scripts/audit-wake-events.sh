@@ -4,23 +4,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# Forensic audit of the wake-event corpus — sanity-check that
-# captured audio is what we think it is + the SQLite columns are
-# being populated as expected.
+# Audit a wake-event corpus that scripts/fetch-wake-events.sh pulled. Reports, for each WAV, its format,
+# duration and near-silence; for each event with both legs, AEC ON against AEC OFF (duration, RMS, lag);
+# and how many rows fill each database column, which shows a field that is never written.
 #
 # Usage:
-#   bash scripts/audit-wake-events.sh                          # audits wake-events/latest
+#   bash scripts/audit-wake-events.sh                          # wake-events/latest
 #   bash scripts/audit-wake-events.sh wake-events/20260521T215308Z
-#
-# Run after `bash scripts/fetch-wake-events.sh` (which lands the
-# corpus under wake-events/<UTC-timestamp>/ + updates the
-# `wake-events/latest` symlink). Reports:
-#   - Per-WAV integrity (format, duration, near-silent detection)
-#   - Per-event AEC ON vs AEC OFF parity (duration match,
-#     RMS comparison, cross-leg lag via speech-band xcorr)
-#   - DB column-by-column populated count (catches "field never
-#     written" bugs like the AEC OFF capture-ring fill bug from
-#     the v1 ship)
 
 set -euo pipefail
 

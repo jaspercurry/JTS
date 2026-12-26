@@ -13,6 +13,7 @@ import logging
 import threading
 
 from jasper.platform.log_event import log_event
+from ..peering import config as peering_config
 from .supervisor_runtime import (
     run_supervisor_loop,
     signal_on_control_loop,
@@ -21,29 +22,23 @@ from .supervisor_runtime import (
 
 logger = logging.getLogger("jasper.control")
 
-# The peering daemon needs an asyncio loop; jasper-control is stdlib threaded
-# HTTP. It runs as one coroutine on the shared control loop that also hosts
-# the supervisors (jasper/control/supervisor_runtime.py).
+# The daemon runs as one coroutine on the shared control loop
+# (jasper/control/supervisor_runtime.py).
 _peering_lock = threading.Lock()
 _peering_task: concurrent.futures.Future[None] | None = None
 _peering_shutdown: asyncio.Event | None = None
 
-# R18 (#4416): a failed daemon.start() (e.g. the multicast bind OSError
-# #4391 now raises instead of swallowing) retries on this cadence via the
-# shared run_supervisor_loop, rather than leaving peering dead until
-# jasper-control restarts. PeeringDaemon.start() no-ops once running, so the
-# tick stops mattering the moment it succeeds.
+# A failed daemon.start() (a multicast bind OSError, #4391) retries on this
+# cadence, so peering does not stay dead until jasper-control restarts.
 _PEERING_RETRY_INTERVAL_SEC = 30.0
 _PEERING_RETRY_JITTER_SEC = 3.0
 
 
 async def _run_peering(shutdown: asyncio.Event) -> None:
-    """Own the peering daemon until `shutdown` is set by stop_peering_daemon."""
     global _peering_task
-    from ..peering.config import load_config  # lazy: import cost off the startup path; test patch boundary (tests/test_control_server.py)
-    from ..peering.daemon import PeeringDaemon  # lazy: import cost off the startup path; test patch boundary (tests/test_control_server.py)
+    from ..peering.daemon import PeeringDaemon  # lazy: import cost, only a speaker with peering on pays it
 
-    daemon = PeeringDaemon(load_config())
+    daemon = PeeringDaemon(peering_config.load_config())
     started = False
 
     async def _tick() -> None:
@@ -78,13 +73,14 @@ async def _run_peering(shutdown: asyncio.Event) -> None:
 
 
 def start_peering_daemon_if_enabled() -> None:
-    """Start the peering daemon coroutine. Idempotent.
+    """Start the peering daemon coroutine when peering is on. Idempotent.
 
-    PeeringDaemon.start() owns the enabled check: it reads
-    /var/lib/jasper/peering.env and opens no socket and installs no mDNS
-    advert when peering is off.
+    With peering off (the default) nothing starts: no coroutine, no socket, no
+    mDNS advert. See ADR-0127.
     """
     global _peering_task, _peering_shutdown
+    if not peering_config.state_enabled(peering_config.read_state()):
+        return
     with _peering_lock:
         if _peering_task is not None:
             return
@@ -99,12 +95,9 @@ def start_peering_daemon_if_enabled() -> None:
 
 
 def stop_peering_daemon(*, timeout: float = 5.0) -> None:
-    """Stop the peering coroutine so daemon.stop() can unpublish mDNS.
-
-    Joins the coroutine's own cleanup — the future resolves only after it
-    has unwound — under a hard bound: a peering daemon that will not stop
-    must not hold jasper-control's shutdown open.
-    """
+    """Stop the peering coroutine so daemon.stop() can unpublish mDNS. The join
+    is bounded: a daemon that will not stop must not hold jasper-control's
+    shutdown open."""
     with _peering_lock:
         future, shutdown = _peering_task, _peering_shutdown
     if future is None or shutdown is None:

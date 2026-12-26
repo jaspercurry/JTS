@@ -2,12 +2,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Driver-aware protection and level-cap policy.
-
-Deterministic and side-effect free: the test-level envelope, a driver
-role/style's protection profile, what a driver's LOW LIMIT is, and which fields
-derive from it. It does not play audio, write CamillaDSP state, or persist
-level changes.
+"""Driver protection and level-cap policy: the test-level envelope, each role and style's bounds, and a driver's LOW
+LIMIT with the fields that derive from it. Side-effect free.
 """
 
 from __future__ import annotations
@@ -21,23 +17,18 @@ from ._common import coerce_finite_float
 #: Active-speaker test-signal level envelope, dBFS.
 MIN_TEST_LEVEL_DBFS = -80.0
 MAX_TEST_LEVEL_DBFS = 0.0
-#: The largest one upward level step a leveling ramp may take, dB.
+#: The largest upward level step in one go, dB.
 AUDIBLE_RAMP_STEP_DB = 10.0
-
-DRIVER_PROTECTION_POLICY_VERSION = "driver_protection_auto_level_v1"
 
 LOW_FREQUENCY_ROLES = frozenset({"woofer", "mid", "subwoofer"})
 HIGH_FREQUENCY_ROLES = frozenset({"tweeter"})
-#: The one role a ``full_range_passive`` (way-1) speaker declares: a single amp
-#: channel covering the whole band.
+#: The role of a ``full_range_passive`` (way-1) speaker: one amp channel covers the whole band.
 FULL_RANGE_ROLES = frozenset({"full_range"})
 
 _UNKNOWN_HF_STYLE = "unknown_high_frequency"
-# Per-style high-pass figures. NOT a veto over sourced manufacturer data: a
-# published minimum recommended crossover wins outright, including below the
+# Per-style high-pass, Hz: the DEFAULT when a manufacturer publishes nothing, and the anchor for
+# ``driver_low_limit_plausibility_band_hz``. NOT a veto: a published minimum crossover wins outright, also below the
 # figure here (docs/active-speaker-tuning-layers-design.md decisions 8-9).
-# Two jobs: the DEFAULT when a manufacturer publishes nothing, and the anchor
-# for ``driver_low_limit_plausibility_band_hz``.
 _STYLE_HIGH_PASS_HZ = {
     "compression_driver": 2000.0,
     "horn_compression_driver": 2000.0,
@@ -49,36 +40,16 @@ _STYLE_HIGH_PASS_HZ = {
     _UNKNOWN_HF_STYLE: 5000.0,
 }
 
-#: The ``tweeter`` class: -65 dBFS was sized for a naked driver tone with no
-#: proven protective high-pass, and 100 ms is the floor-test duration that
-#: figure was validated at. On the program-admission path a tweeter that
-#: declares no level limit takes :func:`derive_hf_measurement_ceiling_dbfs`
-#: instead, or refuses (ADR-0382).
-_HIGH_FREQUENCY_FLOOR_TEST_MS = 100
+#: The ``tweeter`` class, dBFS: sized for a naked 100 ms driver tone with no proven protective high-pass. In program
+#: admission a tweeter with no declared limit takes :func:`derive_hf_measurement_ceiling_dbfs`, or refuses (ADR-0382).
 _HIGH_FREQUENCY_MAX_AUTO_LEVEL_DBFS = -65.0
 
 
 @dataclass(frozen=True)
 class DriverProtectionProfile:
-    role: str
-    role_class: str
-    driver_style: str | None
-    min_highpass_hz: float | None
-    # ``None`` only for a ``full_range`` driver that declares no low edge.
-    floor_test_frequency_hz: float | None
-    floor_test_duration_ms: int
-    max_auto_level_dbfs: float
 
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "role": self.role,
-            "role_class": self.role_class,
-            "driver_style": self.driver_style,
-            "min_highpass_hz": self.min_highpass_hz,
-            "floor_test_frequency_hz": self.floor_test_frequency_hz,
-            "floor_test_duration_ms": self.floor_test_duration_ms,
-            "max_auto_level_dbfs": self.max_auto_level_dbfs,
-        }
+    min_highpass_hz: float | None
+    max_auto_level_dbfs: float
 
 
 def normalise_driver_role(role: Any) -> str:
@@ -96,91 +67,31 @@ def driver_protection_profile(
     role: Any,
     *,
     driver_style: Any = None,
-    declared_floor_hz: Any = None,
 ) -> DriverProtectionProfile:
-    """Return conservative commissioning bounds for one driver target.
-
-    ``declared_floor_hz`` (:func:`driver_excitation_floor_hz`) is read only by
-    the ``full_range`` class, which has no code figure of its own.
-    """
 
     role_id = normalise_driver_role(role)
-    style = normalise_driver_style(driver_style)
-    if role_id in FULL_RANGE_ROLES:
-        floor = coerce_finite_float(declared_floor_hz)
-        return DriverProtectionProfile(
-            role=role_id,
-            role_class="full_range",
-            driver_style=style,
-            min_highpass_hz=None,
-            floor_test_frequency_hz=floor if floor is not None and floor > 0 else None,
-            floor_test_duration_ms=_HIGH_FREQUENCY_FLOOR_TEST_MS,
-            max_auto_level_dbfs=MAX_TEST_LEVEL_DBFS,  # See ADR-0486.
-        )
-    if role_id in LOW_FREQUENCY_ROLES:
-        if role_id == "subwoofer":
-            frequency = 50.0
-        elif role_id == "mid":
-            frequency = 800.0
-        else:
-            frequency = 120.0
-        return DriverProtectionProfile(
-            role=role_id,
-            role_class="low_frequency",
-            driver_style=style,
-            min_highpass_hz=None,
-            floor_test_frequency_hz=frequency,
-            floor_test_duration_ms=300,
-            max_auto_level_dbfs=MAX_TEST_LEVEL_DBFS,
-        )
+    if role_id in FULL_RANGE_ROLES | LOW_FREQUENCY_ROLES:
+        # For the full range see ADR-0486.
+        return DriverProtectionProfile(min_highpass_hz=None, max_auto_level_dbfs=MAX_TEST_LEVEL_DBFS)
     if role_id in HIGH_FREQUENCY_ROLES:
-        hf_style = style or _UNKNOWN_HF_STYLE
-        min_highpass = _STYLE_HIGH_PASS_HZ.get(hf_style, _STYLE_HIGH_PASS_HZ[_UNKNOWN_HF_STYLE])
+        style = normalise_driver_style(driver_style) or _UNKNOWN_HF_STYLE
         return DriverProtectionProfile(
-            role=role_id,
-            role_class="high_frequency",
-            driver_style=hf_style,
-            min_highpass_hz=min_highpass,
-            floor_test_frequency_hz=max(min_highpass, 3000.0),
-            floor_test_duration_ms=_HIGH_FREQUENCY_FLOOR_TEST_MS,
-            # Superseded on the program-admission path by
-            # ``derive_hf_measurement_ceiling_dbfs``.
+            min_highpass_hz=_STYLE_HIGH_PASS_HZ.get(style, _STYLE_HIGH_PASS_HZ[_UNKNOWN_HF_STYLE]),
             max_auto_level_dbfs=_HIGH_FREQUENCY_MAX_AUTO_LEVEL_DBFS,
         )
-    return DriverProtectionProfile(
-        role=role_id,
-        role_class="unsupported",
-        driver_style=style,
-        min_highpass_hz=None,
-        floor_test_frequency_hz=500.0,
-        floor_test_duration_ms=300,
-        max_auto_level_dbfs=MIN_TEST_LEVEL_DBFS,
-    )
+    return DriverProtectionProfile(min_highpass_hz=None, max_auto_level_dbfs=MIN_TEST_LEVEL_DBFS)
 
 
-# --- HF measurement-ceiling derivation (two-invariant protection model) ------
+# Driver protection is two invariants: the wrong frequency range (the declared hard band and the proven protective
+# high-pass, owned elsewhere) and too loud, which is ONE derived ceiling and not stacked hedges. A code figure may only
+# refuse on a named damage mechanism, so no absolute dBFS hedge sits above the derivation.
 #
-# Driver protection is exactly two invariants, one owner each: wrong-frequency-
-# range (the declared hard band plus the proven protective high-pass, owned
-# elsewhere) and too-loud — ONE derived ceiling rather than stacked hedges. A
-# code figure may only refuse on a named damage mechanism
-# (AGENTS.md, "Non-negotiables"), which is why no absolute dBFS hedge
-# sits above the derivation.
+# The derivation admits a high-frequency driver at the ACOUSTIC level its low-frequency sibling is admitted at. A
+# negative delta (a less-sensitive tweeter under a high-sensitivity pro woofer) is legitimate, and the full-scale clamp
+# is safe by the same acoustic argument.
 #
-# What bounds a high-frequency driver's measurement level: the derivation
-# below, which admits it at the same ACOUSTIC level its low-frequency sibling
-# is already admitted at, clamped by MAX_TEST_LEVEL_DBFS. A negative delta (a
-# less-sensitive tweeter under a high-sensitivity pro woofer) is a legitimate
-# configuration, not an error, and clamping at full scale is still safe by the
-# same acoustic argument. Outside this module: the hard band, the preset's
-# ``max_commissioning_level_db_spl``, and the leveling ramp's guards.
-#
-# Residual, named rather than hidden: declared sensitivities carry no
-# plausibility validation, and refusing on delta <= 0 cannot separate a swapped
-# pair from the legitimate case — both clamp to MAX_TEST_LEVEL_DBFS. Nor does
-# the preset's ``sensitivity_db``: a commissioned speaker's preset copies it
-# from the same declaration. A swap shows as a tweeter cap near full scale
-# (ADR-0382, #2765).
+# Residual: nothing checks a declared sensitivity for plausibility, and refusing on delta <= 0 cannot separate a swapped
+# pair from the legitimate case. A swap shows as a tweeter cap near full scale (ADR-0382, #2765).
 
 
 def derive_hf_measurement_ceiling_dbfs(
@@ -189,12 +100,9 @@ def derive_hf_measurement_ceiling_dbfs(
     sens_hf_db: float,
     sens_lf_db: float,
 ) -> float:
-    """The sensitivity-referenced HF measurement ceiling (two-invariant model).
-
-    The low-frequency driver's own declared cap corrected for the sensitivity
-    delta between the two declared specs, bounded by :data:`MAX_TEST_LEVEL_DBFS`.
-    Pure arithmetic: the caller owns picking valid inputs (a proven-protective-HP
-    graph, an HF target with no level limit of its own, both sensitivities).
+    """The low-frequency driver's own cap corrected by the declared sensitivity delta, at most
+    :data:`MAX_TEST_LEVEL_DBFS`. The caller proves the inputs: a graph with a proven protective high-pass, an HF target
+    with no level limit of its own, both sensitivities.
     """
 
     return min(
@@ -203,59 +111,31 @@ def derive_hf_measurement_ceiling_dbfs(
     )
 
 
+def _declared_protection_cutoffs_hz(driver: Any, kind: str) -> list[float]:
+    filters = driver.get("required_protection_filters") if isinstance(driver, Mapping) else None
+    cutoffs = [
+        coerce_finite_float(item.get("cutoff_hz"))
+        for item in (filters if isinstance(filters, list) else [])
+        if isinstance(item, Mapping) and str(item.get("kind") or "").strip().lower() == kind
+    ]
+    return [cutoff for cutoff in cutoffs if cutoff is not None and cutoff > 0]
+
+
 def declared_protection_highpass_floor_hz(driver: Any) -> float | None:
-    """The declared protective high-pass floor carried by one driver payload.
+    """The strictest declared protective high-pass in this payload, Hz, or ``None`` when none is declared: never a floor
+    of zero and never the class default (ADR-0227 §1).
 
-    The strictest ``kind="highpass"`` ``cutoff_hz`` in this payload's own
-    ``required_protection_filters``. It does NOT prove the value was frozen into
-    a validated declaration — a preview payload can carry a research-only value
-    — and believability is judged in ``driver_safety``, not here. Safe anyway:
-    a higher floor can only make the floor gates refuse more.
-
-    ``None`` means *no floor is declared* — never a floor of zero and never
-    the class-default policy floor (ADR-0227 §1).
+    The payload may be a preview that carries a research-only value. That is safe: a higher floor can only make the
+    floor gates refuse more. ``driver_safety`` judges believability.
     """
 
-    if not isinstance(driver, Mapping):
-        return None
-    filters = driver.get("required_protection_filters")
-    if not isinstance(filters, list):
-        return None
-    floors: list[float] = []
-    for item in filters:
-        if not isinstance(item, Mapping):
-            continue
-        if str(item.get("kind") or "").strip().lower() != "highpass":
-            continue
-        cutoff = coerce_finite_float(item.get("cutoff_hz"))
-        if cutoff is not None and cutoff > 0:
-            floors.append(cutoff)
-    return max(floors) if floors else None
+    return max(_declared_protection_cutoffs_hz(driver, "highpass"), default=None)
 
 
 def declared_protection_lowpass_ceiling_hz(driver: Any) -> float | None:
-    """The declared protective low-pass ceiling carried by one driver payload.
+    """The strictest, so the lowest, declared protective low-pass, Hz, or ``None`` when none is declared."""
 
-    The mirror of :func:`declared_protection_highpass_floor_hz`. Strictest wins,
-    so ``min`` here where the floor takes ``max`` — both directions tighten.
-    ``None`` means *no ceiling is declared*, never a guessed default.
-    """
-
-    if not isinstance(driver, Mapping):
-        return None
-    filters = driver.get("required_protection_filters")
-    if not isinstance(filters, list):
-        return None
-    ceilings: list[float] = []
-    for item in filters:
-        if not isinstance(item, Mapping):
-            continue
-        if str(item.get("kind") or "").strip().lower() != "lowpass":
-            continue
-        cutoff = coerce_finite_float(item.get("cutoff_hz"))
-        if cutoff is not None and cutoff > 0:
-            ceilings.append(cutoff)
-    return min(ceilings) if ceilings else None
+    return min(_declared_protection_cutoffs_hz(driver, "lowpass"), default=None)
 
 
 def protection_highpass_floor_satisfied(
@@ -263,10 +143,8 @@ def protection_highpass_floor_satisfied(
     highpass_hz: float | None,
     floor_hz: float | None,
 ) -> bool:
-    """Whether a high-pass corner honours a declared protection floor.
-
-    The single comparison rule all four protection-floor consumers share. An
-    absent floor is satisfied; an absent high-pass against a real floor is not.
+    """Whether a high-pass corner honours a declared protection floor; every floor gate shares this rule. An absent
+    floor is satisfied, an absent high-pass against a real floor is not.
     """
 
     if floor_hz is None:
@@ -275,89 +153,48 @@ def protection_highpass_floor_satisfied(
 
 
 def format_protection_hz(value: float) -> str:
-    """Render one protection-floor frequency for an operator-facing message.
-
-    Shared, so a non-integer declared floor cannot render three different ways.
-    """
 
     return f"{float(value):g} Hz"
 
 
-# --- A driver's low limit: one declared owner, every consumer derives -------
-#
-# A driver's bottom allowed frequency IS the manufacturer's minimum recommended
-# crossover frequency, entered once at component entry as
-# ``recommended_highpass_hz`` plus its optional
-# ``recommended_highpass_slope_db_per_octave``. That pair is the OWNER
-# (docs/active-speaker-tuning-layers-design.md decisions 8-9). Derived from it:
-#
-#   required_protection_filters[highpass].cutoff_hz  = the owner's frequency
-#   required_protection_filters[highpass].minimum_slope_db_per_octave
-#                                                    = the owner's slope raised
-#                                                      to the commissioning
-#                                                      floor below
-#   hard_excitation_band_hz[0]                       = the owner's frequency
-#   measurement_band_hz[0]                           = max(published, owner)
-#
-# ``measurement_band_hz`` stays a SEPARATE published fact (the datasheet's
-# response range) with only its lower edge clamped up into the allowed band.
-# ``do_not_test_below_hz`` is retired: accepted by the schemas so old drafts
-# load, but no policy, band, filter or gate derives from it.
+# A driver's bottom allowed frequency IS the manufacturer's minimum recommended crossover: ``recommended_highpass_hz``
+# and the optional ``recommended_highpass_slope_db_per_octave`` are the OWNER
+# (docs/active-speaker-tuning-layers-design.md decisions 8-9), and :func:`apply_driver_low_limit` derives the protective
+# high-pass and the low edges of ``hard_excitation_band_hz`` and ``measurement_band_hz`` from it. The rest of
+# ``measurement_band_hz`` stays a separate published fact, the datasheet's response range.
 
-#: Commissioning floor on the protective high-pass THIS BUILD EMITS, dB/octave.
-#: A code number, so it may only PREFILL (raise a published slope in
-#: :attr:`DriverLowLimit.derived_protection_slope_db_per_octave`, which
-#: :func:`apply_driver_low_limit` stamps and ``graph_safety`` later proves) and
-#: DISCLOSE (``crossover_preview``'s ``tweeter_slope_below_recommended_floor``).
-#: It may NEVER refuse a crossover a household pinned: the manufacturer's
-#: published condition, :attr:`DriverLowLimit.slope_db_per_octave`, is the only
-#: slope entitled to refuse a corner.
+#: Commissioning floor on the protective high-pass THIS BUILD EMITS, dB/octave. A code number, so it may only PREFILL
+#: (:attr:`DriverLowLimit.derived_protection_slope_db_per_octave`) and DISCLOSE (``crossover_preview``'s
+#: ``tweeter_slope_below_recommended_floor``). It may NEVER refuse a crossover a household pinned: only the
+#: manufacturer's published condition, :attr:`DriverLowLimit.slope_db_per_octave`, may refuse a corner.
 PROTECTION_SLOPE_FLOOR_DB_PER_OCTAVE = 24.0
 
-#: How far a DECLARED low limit may sit from its style's default before it stops
-#: being believed on sight. A factor of 4 admits every real datasheet the field
-#: publishes — large-format compression drivers publish recommended crossovers
-#: as low as 500-800 Hz and small ones as high as 8 kHz — while still catching a
-#: transposed digit or a woofer's number pasted into a tweeter row.
-#:
-#: What "stops being believed" MEANS depends on the author: a research reply
-#: outside the band is refused at intake, a human-typed value saves under a
-#: warning. ``driver_safety`` owns that split.
+#: How far a DECLARED low limit may sit from its style's default before it stops being believed. A factor of 4 admits
+#: every published datasheet (large-format compression drivers go as low as 500-800 Hz, small ones as high as 8 kHz) and
+#: still catches a transposed digit or a woofer's number in a tweeter row. ``driver_safety`` owns what happens then: a
+#: research reply is refused, a human-typed value saves under a warning.
 LOW_LIMIT_PLAUSIBILITY_FACTOR = 4.0
 
 LOW_LIMIT_DECLARED = "declared"
 LOW_LIMIT_STYLE_DEFAULT = "style_default"
 
-#: One operator-facing phrase per low-limit provenance. Every surface that
-#: PRINTS a resolved low limit renders it through :func:`format_low_limit`, so
-#: an unlabelled class-table figure cannot read as a second floor.
-LOW_LIMIT_PROVENANCE_LABELS = {
-    LOW_LIMIT_DECLARED: "manufacturer declared",
-    LOW_LIMIT_STYLE_DEFAULT: "class fallback; nothing declared",
-}
-
 
 @dataclass(frozen=True)
 class DriverLowLimit:
-    """One driver's bottom allowed frequency, and where the number came from.
+    """One driver's bottom allowed frequency and where the number came from.
 
-    ``slope_db_per_octave`` is the manufacturer's published slope CONDITION,
-    ``None`` when the maker prints none and never defaulted — it is the only
-    slope entitled to refuse anything. The build's own commissioning figure is
-    :attr:`derived_protection_slope_db_per_octave`, named DERIVED so a call site
-    cannot mistake which of the two it holds.
+    ``slope_db_per_octave`` is the manufacturer's published slope CONDITION: ``None`` when none is printed, never
+    defaulted, and the only slope that may refuse anything.
     """
 
     frequency_hz: float
     slope_db_per_octave: float | None
     provenance: str
-    rationale: str
 
     @property
     def derived_protection_slope_db_per_octave(self) -> float:
-        """The slope the protective high-pass this build EMITS must meet.
-
-        A prefill, never a bound on what the household may cross at.
+        """The slope the protective high-pass this build EMITS must meet: a prefill, never a bound on what the household
+        may cross at.
         """
 
         published = self.slope_db_per_octave
@@ -372,10 +209,8 @@ def driver_low_limit_plausibility_band_hz(
     *,
     driver_style: Any = None,
 ) -> tuple[float, float] | None:
-    """The band a declared low limit must land inside, or ``None`` if no anchor.
-
-    Anchored on the style default; roles with no style entry (every
-    low-frequency role) get no bound rather than an invented one.
+    """The band a declared low limit must land inside, Hz; ``None`` for a role with no style default, because a bound
+    there would be invented.
     """
 
     anchor = driver_protection_profile(role, driver_style=driver_style).min_highpass_hz
@@ -393,15 +228,9 @@ def driver_low_limit_plausible(
     role: Any,
     driver_style: Any = None,
 ) -> bool:
-    """Whether a declared low limit is believable for this driver style.
-
-    Inclusive at both edges. A garbage catcher, never a judgement about whether
-    a published number is wise — what protects the driver at a low declared
-    figure is the derived protective high-pass, the absolute
-    ``graph_safety.TWEETER_PROTECTIVE_HP_MIN_CORNER_HZ`` corner, the
-    declared-floor gates and the excitation ceilings, none of which this
-    factor touches. It answers only *believable?*; ``driver_safety`` owns what
-    happens next.
+    """Whether a declared low limit is believable for this driver style: a garbage catcher, not a judgement on whether a
+    published number is wise. The protective high-pass, ``graph_safety.TWEETER_PROTECTIVE_HP_MIN_CORNER_HZ``, the
+    declared-floor gates and the excitation ceilings protect the driver at a low figure.
     """
 
     band = driver_low_limit_plausibility_band_hz(role, driver_style=driver_style)
@@ -416,19 +245,8 @@ def resolve_driver_low_limit(
     role: Any,
     driver_style: Any = None,
 ) -> DriverLowLimit | None:
-    """Resolve one driver's low limit from its declaration.
-
-    Order, and why:
-
-    1. The OWNER (``recommended_highpass_hz``): a sourced manufacturer figure
-       wins outright, including below the style default.
-    2. The style default, labelled as a code default; see
-       :func:`apply_driver_low_limit` for the one thing it may not do. A stored
-       high-pass never stands in for the owner: its normaliser refuses a
-       high-pass without one (#2902).
-
-    ``None`` means no low limit at all (no owner, no style anchor) —
-    "unchanged behaviour", never a floor of zero.
+    """One driver's low limit: the declared figure outright, also below the style default, else the style default,
+    labelled as one. ``None`` means no low limit at all, never a floor of zero.
     """
 
     if not isinstance(driver, Mapping):
@@ -441,10 +259,6 @@ def resolve_driver_low_limit(
                 driver.get("recommended_highpass_slope_db_per_octave")
             ),
             provenance=LOW_LIMIT_DECLARED,
-            rationale=(
-                "the manufacturer's declared minimum recommended crossover "
-                "frequency"
-            ),
         )
     anchor = driver_protection_profile(role, driver_style=driver_style).min_highpass_hz
     if anchor is None:
@@ -453,33 +267,6 @@ def resolve_driver_low_limit(
         frequency_hz=anchor,
         slope_db_per_octave=None,
         provenance=LOW_LIMIT_STYLE_DEFAULT,
-        rationale=(
-            "code default for this driver style; the manufacturer publishes "
-            "no minimum recommended crossover frequency"
-        ),
-    )
-
-
-def format_low_limit_provenance(provenance: Any) -> str:
-    """Render one low-limit provenance as the phrase an operator reads.
-
-    An unrecognised token renders as itself rather than as a guessed phrase.
-    """
-
-    token = str(provenance or "")
-    return LOW_LIMIT_PROVENANCE_LABELS.get(token, token or "unknown provenance")
-
-
-def format_low_limit(limit: DriverLowLimit) -> str:
-    """Render one resolved low limit as ``"1600 Hz (manufacturer declared)"``.
-
-    The single renderer for the frequency AND its provenance, produced together
-    so no surface can print the number unlabelled.
-    """
-
-    return (
-        f"{format_protection_hz(limit.frequency_hz)} "
-        f"({format_low_limit_provenance(limit.provenance)})"
     )
 
 
@@ -493,41 +280,21 @@ def _band_pair(value: Any) -> tuple[float, float] | None:
     return low, high
 
 
-def driver_excitation_floor_hz(driver: Any) -> float | None:
-    """The declared low edge below which this driver may not be excited.
-
-    The declared owner, then the declared ``measurement_band_hz`` low edge. The
-    style default is deliberately NOT reached: this bounds a SWEEP, and the
-    class table is a fallback, not a frequency a driver may be driven to. ``None`` means undeclared.
-    """
-
-    if not isinstance(driver, Mapping):
-        return None
-    declared = coerce_finite_float(driver.get("recommended_highpass_hz"))
-    if declared is not None and declared > 0:
-        return declared
-    band = _band_pair(driver.get("measurement_band_hz"))
-    return band[0] if band is not None and band[0] > 0 else None
-
-
 def apply_driver_low_limit(
     driver: Any,
     *,
     role: Any,
     driver_style: Any = None,
 ) -> dict[str, Any]:
-    """Return ``driver`` with every low-limit-derived field recomputed.
+    """``driver`` with every low-limit-derived field recomputed.
 
-    Idempotent, which is what lets the safety profile's shape validator
-    re-derive and refuse a hand-edited artifact whose derived fields no longer
-    match its own declared owner. A band whose upper edge sits at or below the
-    low limit is left ALONE rather than stamped into an inverted range; the
-    ``..._outside_hard_band`` vocabulary is what names that.
+    Idempotent, so the safety profile's shape validator can re-derive and refuse a hand-edited artifact whose derived
+    fields do not match its own owner. A band whose upper edge sits at or below the low limit is left ALONE: the
+    ``measurement_band_outside_hard_band`` family of reasons names that.
 
-    **A code default may UNBLOCK; it may never REFUSE** (ADR-0227 §1), so a
-    ``style_default`` low limit is NOT stamped: the stamped high-pass feeds the
-    preset and the declared-floor gates, and inventing one would refuse a
-    design the household chose on a number this module made up.
+    **A code default may UNBLOCK; it may never REFUSE** (ADR-0227 §1), so a ``style_default`` limit is NOT stamped: the
+    stamped high-pass feeds the preset and the declared-floor gates, and would refuse a design the household chose on a
+    number this module made up.
     """
 
     if not isinstance(driver, Mapping):

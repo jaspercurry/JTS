@@ -9,7 +9,7 @@ playlists or transport routing. One index page renders one of three states: no
 CLIENT_ID/SECRET (guided setup), creds but no accounts (redirect-URI
 instructions + add-account form), or the management UI.
 
-Routes are the paths the app sees AFTER nginx strips the /assistant/google/
+Routes are the paths the page sees, without the /assistant/google/
 prefix. All page behaviour lives in the ES module
 `/assets/google/js/main.js`; there is no inline `<script>`.
 """
@@ -22,11 +22,11 @@ import logging
 import re
 import urllib.parse
 import urllib.request
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from collections.abc import Mapping
+from http.server import BaseHTTPRequestHandler
 from typing import Any
 
 from jasper.control.service_restart import restart_voice_daemon
-from ..platform import systemd
 from jasper.platform.account_registry import ACCOUNT_NAME_PATTERN, valid_account_name
 from jasper.platform.atomic_io import write_env_file
 from jasper.platform.env_file import delete_env_file, read_env_file
@@ -36,34 +36,31 @@ from jasper.tools.google_creds import (
     GoogleAccount,
     GoogleRegistry,
     default_token_path_for,
+    registry_path,
     save_token,
 )
 from jasper.tools.google_oauth import resolved_google_redirect_uri
 from jasper.platform.log_event import log_event
 from jasper.platform.secret_redaction import redact_secrets
 from ._common import (
+    Flash,
+    Refused,
+    RouteTable,
     WizardHandler,
     begin_request,
     csrf_field_html,
-    flash_error,
-    flash_saved,
+    failure_text,
+    flash_refusals,
     form_guarded,
+    saving,
     send_html_response,
-    send_see_other,
     SECRET_ENV_MODE,
+    typed_back,
 )
 from .oauth_pending import PendingFlows, new_nonce
-from .chrome import canonical_banner, canonical_header, canonical_page, return_to_href
+from .chrome import canonical_page, return_to_href
 
 logger = logging.getLogger(__name__)
-
-# Page-specific stylesheet served from /assets/google/google.css. App.css
-# carries the shared tokens/primitives (.page, .info-card, .deflist,
-# .badge, .field, .form-actions, .form-hint, .btn--*); google.css adds
-# only what's unique to this wizard (the account list, the multi-step
-# setup walkthrough, callouts, and the copy-row widget).
-_PAGE_CSS_HREF = "/assets/google/google.css"
-
 
 # Google OAuth client IDs end in `.apps.googleusercontent.com`.
 # Loose pattern — Google has changed the leading numeric chunk's
@@ -99,44 +96,10 @@ def _write_creds_file(client_id: str, client_secret: str, *, path: str) -> None:
     }, mode=SECRET_ENV_MODE, owner="JTS /assistant/google wizard")
 
 
-# ----------------------------------------------------------------------
-# HTML rendering.
-#
-# Each of the three states (`_setup_wizard_html`, `_redirect_uri_page_html`,
-# `_management_html`) builds its body string and wraps it via
-# `_render_page`, which emits the canonical shell + header + flash banner
-# + the page's ES module. Page behaviour is in /assets/google/js/main.js.
-# ----------------------------------------------------------------------
-
-
-def _render_page(
-    title: str,
-    body: str,
-    *,
-    csrf_token: str,
-    status_msg: str = "",
-    back_href: str = "/assistant/",
-) -> bytes:
-    """Wrap a state's body in the canonical document shell.
-
-    Uses `canonical_header` with the back button, the flash
-    `canonical_banner`, the body inside `<main class="page">`, then the
-    page's ES module loaded by `src`. The CSRF token rides in the
-    `<meta name="jts-csrf">` tag (emitted by `canonical_page` when
-    `csrf_token` is given) so the cached module can read it; the
-    server-rendered forms still carry their own hidden `csrf_token`
-    field via `csrf_field_html`."""
-    page_body = f"""
-{canonical_header(title, back_href=back_href)}
-<main class="page">
-  {canonical_banner(status_msg)}
-{body}
-</main>
-<script type="module" src="/assets/google/js/main.js"></script>
-"""
-    return canonical_page(
-        title, page_body, csrf_token=csrf_token, page_css_href=_PAGE_CSS_HREF,
-    )
+_PAGE_ASSETS = {
+    "page_css_href": "/assets/google/google.css",
+    "module": "/assets/google/js/main.js",
+}
 
 
 def _setup_wizard_html(
@@ -145,19 +108,25 @@ def _setup_wizard_html(
     *,
     status_msg: str = "",
     back_href: str = "/assistant/",
+    submitted: Mapping[str, str] | None = None,
 ) -> bytes:
     """State 1: no CLIENT_ID/SECRET configured. Wraps `_setup_wizard_body`
     with the page chrome. The body itself is also rendered, in
     read-only mode, inside the state-3 management page as a
     "View setup guide" disclosure — see `_setup_wizard_body`."""
-    body = _setup_wizard_body(redirect_uri, csrf_token, read_only=False)
-    return _render_page(
-        "Google", body,
+    body = _setup_wizard_body(
+        redirect_uri, csrf_token, read_only=False, submitted=submitted,
+    )
+    return canonical_page(
+        "Google", body, **_PAGE_ASSETS,
         csrf_token=csrf_token, status_msg=status_msg, back_href=back_href,
     )
 
 
-def _setup_wizard_body(redirect_uri: str, csrf_token: str = "", *, read_only: bool = False) -> str:
+def _setup_wizard_body(
+    redirect_uri: str, csrf_token: str = "", *, read_only: bool = False,
+    submitted: Mapping[str, str] | None = None,
+) -> str:
     """The 4-step setup walkthrough body. In active mode (read_only=False)
     rendered as the State 1 wizard with localStorage progress tracking
     + the paste-creds form at step 4. In read-only mode (rendered
@@ -196,13 +165,19 @@ def _setup_wizard_body(redirect_uri: str, csrf_token: str = "", *, read_only: bo
               <input id="step4-redirect" type="text" readonly value="{redirect_safe}" data-select-on-click>
               <button type="button" class="btn btn--default" data-copy="step4-redirect">Copy</button>
             </div>"""
+        # Only a whole client ID comes back: a Client Secret can be in this field
+        # too, and an old one has no shape that `redact_secrets` knows.
+        typed_id = (submitted or {}).get("client_id", "").strip()
+        if not re.fullmatch(r"[0-9]+-[a-z0-9]+(\.[a-z]+)*", typed_id):
+            typed_id = ""
         creds_form = f"""<div class="creds-form-wrap">
           <form method="post" action="setup-credentials">
-            {csrf_field_html(csrf_token) if csrf_token else ''}
+            {csrf_field_html(csrf_token)}
             <div class="field">
               <label for="client_id">Client ID</label>
               <input id="client_id" name="client_id" type="text" required
                      autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"
+                     value="{html.escape(typed_id)}"
                      placeholder="123456789012-abc….apps.googleusercontent.com">
             </div>
             <div class="field">
@@ -222,7 +197,7 @@ def _setup_wizard_body(redirect_uri: str, csrf_token: str = "", *, read_only: bo
 {intro}
 
 <ol class="setup-steps">
-{_cloud_project_steps_html(mark_done)}{_oauth_client_step_html(redirect_widget, creds_form)}</ol>
+{_cloud_project_steps_html(mark_done)}{_oauth_client_step_html(redirect_widget, creds_form, is_open=submitted is not None)}</ol>
 """
 
 
@@ -311,13 +286,15 @@ def _cloud_project_steps_html(mark_done: str) -> str:
 """
 
 
-def _oauth_client_step_html(redirect_widget: str, creds_form: str) -> str:
+def _oauth_client_step_html(
+    redirect_widget: str, creds_form: str, *, is_open: bool = False,
+) -> str:
     """Step 4: create the OAuth client, then paste its credentials here. The
     redirect URI it registers is the bounce page in jasper.identity.oauth_redirect."""
     return f"""
   <!-- ===== Step 4: Create OAuth client + paste creds ===== -->
   <li class="setup-step" data-step="4">
-    <details>
+    <details{" open" * is_open}>
       <summary>
         <span class="step-num"><span>4</span></span>
         <span class="step-title">Create the OAuth client and paste it here</span>
@@ -459,8 +436,10 @@ def _connection_details_html(client_id: str) -> str:
 """
 
 
-def _add_account_form_html(csrf_token: str = "") -> str:
-    csrf = csrf_field_html(csrf_token) if csrf_token else ""
+def _add_account_form_html(
+    csrf_token: str = "", submitted: Mapping[str, str] | None = None,
+) -> str:
+    csrf = csrf_field_html(csrf_token)
     return f"""
 <h2 class="section__title">Add a Google account</h2>
 <form method="post" action="start">
@@ -468,6 +447,7 @@ def _add_account_form_html(csrf_token: str = "") -> str:
   <div class="field">
     <label for="name">Your name (label only)</label>
     <input id="name" name="name" type="text" required pattern="{ACCOUNT_NAME_PATTERN}"
+           value="{html.escape(typed_back(submitted, "name"))}"
            placeholder="brittany" autocapitalize="off" autocorrect="off">
     <p class="form-hint">Lowercase, no spaces. Used by voice ('what's on Brittany's calendar') and shown in the list below.</p>
   </div>
@@ -482,6 +462,7 @@ def _add_account_form_html(csrf_token: str = "") -> str:
 def _redirect_uri_page_html(
     redirect_uri: str, client_id: str, csrf_token: str = "",
     *, status_msg: str = "", back_href: str = "/assistant/",
+    submitted: Mapping[str, str] | None = None,
 ) -> bytes:
     """State 2: credentials saved, no accounts linked yet. The user
     already added the redirect URI during the wizard's step 4, so the
@@ -496,11 +477,11 @@ def _redirect_uri_page_html(
         client_id[:8] + "…" + client_id[-30:]
         if len(client_id) > 38 else "configured"
     )
-    csrf = csrf_field_html(csrf_token) if csrf_token else ""
+    csrf = csrf_field_html(csrf_token)
     body = f"""
 <p class="form-hint">Credentials saved (Client ID: <code>{html.escape(masked)}</code>). One step left — link your first Google account.</p>
 
-{_add_account_form_html(csrf_token)}
+{_add_account_form_html(csrf_token, submitted)}
 
 {_connection_details_html(client_id)}
 
@@ -517,8 +498,8 @@ def _redirect_uri_page_html(
   </div>
 </details>
 """
-    return _render_page(
-        "Google", body,
+    return canonical_page(
+        "Google", body, **_PAGE_ASSETS,
         csrf_token=csrf_token, status_msg=status_msg, back_href=back_href,
     )
 
@@ -538,7 +519,7 @@ def _account_li_html(account: GoogleAccount, *, is_default: bool, csrf_token: st
         if is_default
         else '<button class="btn btn--default" type="submit">Set default</button>'
     )
-    csrf = csrf_field_html(csrf_token) if csrf_token else ""
+    csrf = csrf_field_html(csrf_token)
     remove_confirm = html.escape(
         f"Remove {account.name}? The refresh token will be deleted from this speaker.",
         quote=True,
@@ -567,6 +548,7 @@ def _account_li_html(account: GoogleAccount, *, is_default: bool, csrf_token: st
 def _management_html(
     registry: GoogleRegistry, redirect_uri: str, client_id: str,
     csrf_token: str = "", *, status_msg: str = "", back_href: str = "/assistant/",
+    submitted: Mapping[str, str] | None = None,
 ) -> bytes:
     items = [
         _account_li_html(
@@ -575,7 +557,7 @@ def _management_html(
         )
         for a in registry.accounts
     ]
-    csrf = csrf_field_html(csrf_token) if csrf_token else ""
+    csrf = csrf_field_html(csrf_token)
     # Clarification copy above the Add account form — only meaningful
     # when at least one account is already linked (state 3). State 2
     # uses _redirect_uri_page_html, which has its own intro framing.
@@ -592,7 +574,7 @@ def _management_html(
 </ul>
 
 {add_account_clarification}
-{_add_account_form_html(csrf_token)}
+{_add_account_form_html(csrf_token, submitted)}
 
 {_connection_details_html(client_id)}
 
@@ -615,8 +597,8 @@ def _management_html(
   </div>
 </details>
 """
-    return _render_page(
-        "Google", body,
+    return canonical_page(
+        "Google", body, **_PAGE_ASSETS,
         csrf_token=csrf_token, status_msg=status_msg, back_href=back_href,
     )
 
@@ -695,31 +677,33 @@ def _fetch_userinfo(access_token: str) -> dict[str, Any]:
 # ----------------------------------------------------------------------
 
 
-def _get_index(cfg: dict[str, Any], handler: BaseHTTPRequestHandler) -> None:
-    ctx = begin_request(handler)
-    csrf_token, status_msg = ctx["csrf_token"], ctx["flash"]
-    back_href = return_to_href(handler.path, default="/assistant/")
+def _render_index(
+    cfg: dict[str, Any], csrf_token: str = "", **page: Any,
+) -> bytes:
+    """The page for the state the speaker is in. `page` is what each state's
+    renderer takes: `status_msg`, `back_href`, `submitted`."""
     client_id, client_secret = _creds(cfg)
     if not (client_id and client_secret):
-        send_html_response(handler, _setup_wizard_html(
-            cfg["redirect_uri"], csrf_token,
-            status_msg=status_msg, back_href=back_href,
-        ))
-        return
+        return _setup_wizard_html(cfg["redirect_uri"], csrf_token, **page)
     registry = GoogleRegistry.load(cfg["registry_path"])
     if not registry.accounts:
-        send_html_response(handler, _redirect_uri_page_html(
-            cfg["redirect_uri"], client_id, csrf_token,
-            status_msg=status_msg, back_href=back_href,
-        ))
-        return
-    send_html_response(handler, _management_html(
-        registry, cfg["redirect_uri"], client_id, csrf_token,
-        status_msg=status_msg, back_href=back_href,
+        return _redirect_uri_page_html(
+            cfg["redirect_uri"], client_id, csrf_token, **page,
+        )
+    return _management_html(
+        registry, cfg["redirect_uri"], client_id, csrf_token, **page,
+    )
+
+
+def _get_index(cfg: dict[str, Any], handler: BaseHTTPRequestHandler) -> None:
+    ctx = begin_request(handler)
+    send_html_response(handler, _render_index(
+        cfg, ctx["csrf_token"], status_msg=ctx["flash"],
+        back_href=return_to_href(handler.path, default="/assistant/"),
     ))
 
 
-def _get_callback(cfg: dict[str, Any], handler: BaseHTTPRequestHandler) -> None:
+def _get_callback(cfg: dict[str, Any], handler: BaseHTTPRequestHandler) -> Flash:
     # Google bounces the browser here as a cross-site top-level
     # navigation. `guard_read_request`'s default already allows that
     # (and still refuses a cross-site fetch read), which is why this
@@ -729,25 +713,18 @@ def _get_callback(cfg: dict[str, Any], handler: BaseHTTPRequestHandler) -> None:
     state = qs.get("state", [""])[0]  # CSRF nonce
     err = qs.get("error", [""])[0]
     if err:
-        # Google's own text, unbounded — cap/redact like every
-        # other flash so a long ?error= can't balloon the cookie.
-        flash_error(handler, "Google returned error", err)
-        return
+        raise Refused(failure_text("Google returned error", err))
     if not (code and state):
-        flash_error(handler, "Missing code or state from Google")
-        return
+        raise Refused("Missing code or state from Google")
     creds = _creds(cfg)
     if not all(creds):
-        flash_error(handler, "Credentials were cleared mid-flow. Start over.")
-        return
+        raise Refused("Credentials were cleared mid-flow. Start over.")
     entry = _PENDING_FLOWS.consume(state)
     if entry is None:
-        flash_error(
-            handler,
+        raise Refused(
             "That authorization expired or wasn't started"
             " from this speaker. Start over.",
         )
-        return
     account_name, verifier = entry
     try:
         _exchange_code(cfg, account_name, code, verifier, creds)
@@ -755,72 +732,61 @@ def _get_callback(cfg: dict[str, Any], handler: BaseHTTPRequestHandler) -> None:
         logger.warning(
             "oauth exchange failed: %s", redact_secrets(str(e))
         )
-        flash_error(handler, "Auth exchange failed", e)
-        return
+        raise Refused(failure_text("Auth exchange failed", e)) from e
     outcome = restart_voice_daemon().outcome
     # No account name / token in the line — personal data + secret.
     log_event(logger, "google.link", client=handler.address_string())
-    flash_saved(handler, f"Linked {account_name} successfully.", outcome)
+    return Flash(f"Linked {account_name} successfully.", restart=outcome)
 
 
 def _post_setup_credentials(
     cfg: dict[str, Any], handler: BaseHTTPRequestHandler, form: dict[str, str],
-) -> None:
+) -> Flash:
     client_id = form.get("client_id", "").strip()
     client_secret = form.get("client_secret", "").strip()
+    page = functools.partial(_render_index, cfg, submitted=form)
+    again = " Paste the Client Secret again." * bool(client_secret)
     if not (client_id and client_secret):
-        flash_error(handler, "Both Client ID and Client Secret are required.")
-        return
-    if not _CLIENT_ID_RE.fullmatch(client_id):
-        flash_error(
-            handler,
-            "Client ID should end in .apps.googleusercontent.com"
-            " - double-check the value from Google Cloud Console.",
+        raise Refused(
+            "Both Client ID and Client Secret are required." + again, render=page,
         )
-        return
-    try:
+    if not _CLIENT_ID_RE.fullmatch(client_id):
+        raise Refused(
+            "Client ID should end in .apps.googleusercontent.com"
+            " - double-check the value from Google Cloud Console." + again,
+            render=page,
+        )
+    with saving("Could not save credentials", render=page):
         _write_creds_file(client_id, client_secret, path=cfg["creds_path"])
-    except (OSError, ValueError) as e:
-        # ValueError: a pasted secret with a newline, which
-        # `write_env_file` refuses rather than split in two.
-        logger.exception("could not write credentials file")
-        flash_error(handler, "Could not save credentials", e)
-        return
     outcome = restart_voice_daemon().outcome
     # Action + requester only — never the client_id/secret.
     log_event(logger, "google.credentials", client=handler.address_string())
-    flash_saved(
-        handler,
+    return Flash(
         "Credentials saved. Now add the redirect URL to your OAuth client.",
-        outcome,
+        restart=outcome,
     )
 
 
 def _post_reset_credentials(
     cfg: dict[str, Any], handler: BaseHTTPRequestHandler, _form: dict[str, str],
-) -> None:
-    try:
+) -> Flash:
+    with saving("Could not clear credentials"):
         delete_env_file(cfg["creds_path"])
-    except OSError as e:
-        logger.exception("could not delete credentials file")
-        flash_error(handler, "Could not clear credentials", e)
-        return
     outcome = restart_voice_daemon().outcome
     log_event(logger, "google.reset", client=handler.address_string())
-    flash_saved(handler, "Credentials cleared.", outcome)
+    return Flash("Credentials cleared.", restart=outcome)
 
 
 def _post_start(
     cfg: dict[str, Any], handler: BaseHTTPRequestHandler, form: dict[str, str],
-) -> None:
+) -> Flash:
+    page = functools.partial(_render_index, cfg, submitted=form)
     creds = _creds(cfg)
     if not all(creds):
-        flash_error(handler, "Set up Google credentials first.")
-        return
+        raise Refused("Set up Google credentials first.", render=page)
     name = form.get("name", "").strip()
     if not valid_account_name(name):
-        flash_error(handler, "Invalid name (letters/digits/_- only)")
-        return
+        raise Refused("Invalid name (letters/digits/_- only)", render=page)
     registry = GoogleRegistry.load(cfg["registry_path"])
     token_path = default_token_path_for(name)
     registry.add_or_update(GoogleAccount(name=name, token_path=token_path))
@@ -842,51 +808,48 @@ def _post_start(
         logger.warning(
             "authorize-url build failed: %s", redact_secrets(str(e))
         )
-        flash_error(handler, "Could not start OAuth", e)
-        return
+        raise Refused(failure_text("Could not start OAuth", e), render=page) from e
     # google-auth-oauthlib defaults autogenerate_code_verifier=True,
     # so authorization_url() generated a PKCE verifier and stored
     # it on this Flow instance. The /callback handler builds a
     # fresh Flow (no shared state across requests), so the verifier
     # has to ride along, keyed by the nonce Google round-trips back.
     _PENDING_FLOWS.add(nonce, (name, flow.code_verifier))
-    send_see_other(handler, auth_url)
+    return Flash(to=auth_url)
 
 
 def _post_remove(
     cfg: dict[str, Any], handler: BaseHTTPRequestHandler, form: dict[str, str],
-) -> None:
+) -> Flash:
     name = form.get("name", "")
     registry = GoogleRegistry.load(cfg["registry_path"])
     removed = registry.remove(name)
     if removed is None:
-        flash_error(handler, "Account not found")
-        return
+        raise Refused("Account not found")
+    # Not `saving()`: its log would quote the path, which holds the account name.
     try:
         delete_env_file(removed.token_path)
     except OSError as e:
-        flash_error(handler, f"Could not remove {name}", e)
-        return
+        raise Refused(failure_text(f"Could not remove {name}", e)) from e
     registry.save()
     outcome = restart_voice_daemon().outcome
     log_event(logger, "google.unlink", client=handler.address_string())
-    flash_saved(handler, f"Removed {name}.", outcome)
+    return Flash(f"Removed {name}.", restart=outcome)
 
 
 def _post_default(
     cfg: dict[str, Any], handler: BaseHTTPRequestHandler, form: dict[str, str],
-) -> None:
+) -> Flash:
     name = form.get("name", "")
     registry = GoogleRegistry.load(cfg["registry_path"])
     if not registry.set_default(name):
-        flash_error(handler, "Account not found")
-        return
+        raise Refused("Account not found")
     registry.save()
     # Account-identity config — symmetric with spotify.default.
     # (No restart here: Google's default is read lazily, but the
     # config change is still worth the audit line.)
     log_event(logger, "google.default", client=handler.address_string())
-    send_see_other(handler, "./", flash=f"Default set to {name}")
+    return Flash(f"Default set to {name}")
 
 
 def _exchange_code(
@@ -932,12 +895,18 @@ def _exchange_code(
         registry.save()
 
 
-def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
-    """Returns a request handler class closed over the config dict."""
+def _make_handler(overrides: Mapping[str, Any] | None = None) -> type[WizardHandler]:
+    """Tests move the paths through `overrides`."""
+    cfg = {
+        "creds_path": CREDS_FILE,
+        "redirect_uri": resolved_google_redirect_uri(),
+        "registry_path": registry_path(),
+        **(overrides or {}),
+    }
     # The tables live in this closure because they bind each route body to `cfg`.
-    _GET_ROUTES = {
+    _GET_ROUTES: RouteTable = {
         "/": functools.partial(_get_index, cfg),
-        "/callback": functools.partial(_get_callback, cfg),
+        "/callback": flash_refusals(functools.partial(_get_callback, cfg)),
     }
     _POST_ROUTES = {
         "/setup-credentials": form_guarded(functools.partial(_post_setup_credentials, cfg)),
@@ -953,25 +922,3 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
         post_guard = "per-body"
 
     return Handler
-
-
-# ----------------------------------------------------------------------
-# Entry points.
-# ----------------------------------------------------------------------
-
-
-def make_server(
-    target,
-    *,
-    registry_path: str,
-    redirect_uri: str | None = None,
-    creds_path: str = CREDS_FILE,
-) -> ThreadingHTTPServer:
-    """Build a configured server. `target` is socket/tuple/int per
-    systemd.make_http_server's contract."""
-    cfg = {
-        "creds_path": creds_path,
-        "redirect_uri": redirect_uri or resolved_google_redirect_uri(),
-        "registry_path": registry_path,
-    }
-    return systemd.make_http_server(target, _make_handler(cfg))

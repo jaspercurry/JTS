@@ -4,10 +4,8 @@
 
 """Versioned speaker output topology contract.
 
-The boundary between physical DAC lanes and speaker/driver roles: speaker
-groups, active/passive modes, subwoofers, and assigned physical output
-ownership. It has NO audio side effects — no playback, no CamillaDSP reload,
-no hardware mutation.
+The boundary between physical DAC lanes and speaker/driver roles. It has NO audio
+side effects — no playback, no CamillaDSP reload, no hardware mutation.
 """
 
 from __future__ import annotations
@@ -30,6 +28,7 @@ from jasper.platform.json_fields import (
 from jasper.output.classify import normalize_output_device_id
 from jasper.output.topology_evaluation import evaluate_output_topology
 from jasper.output.speaker_layout import (
+    ACTIVE_MAIN_MODES,
     MAIN_GROUP_KINDS,
     OUTPUT_VARIANT_SCHEMA_VERSION,
     PASSIVE_MAIN_MODE,
@@ -45,15 +44,6 @@ SCHEMA_VERSION = 1
 OUTPUT_TOPOLOGY_KIND = "jts_output_topology"
 
 OUTPUT_STATES = {"unused", "assigned", "blocked"}
-# Pure-data pairing intent recorded at commission time: "is this box meant to
-# run solo, become a wireless follower, or host one?" It seeds later reconciler
-# defaults and carries NO behavior in this layer — nothing here reads it,
-# evaluate_output_topology ignores it, and the emitted CamillaDSP config is
-# unaffected. The multiroom reconciler keeps the final runtime say (mirrors
-# member_camilla_kwargs). Absent == "solo", so older topology JSON loads
-# unchanged.
-PAIRING_INTENTS = {"solo", "will_be_follower", "has_follower"}
-DEFAULT_PAIRING_INTENT = "solo"
 
 
 class OutputTopologyError(CodedFieldError):
@@ -81,8 +71,6 @@ def _safe_id_fragment(value: str) -> str:
 
 
 def default_clock_domain_id(device_id: str, card_id: str | None = None) -> str:
-    """Return the default clock-domain id for an output device."""
-
     device_id = normalize_output_device_id(device_id)
     if card_id:
         return f"alsa:{_safe_id_fragment(card_id)}"
@@ -180,8 +168,6 @@ class OutputChildDevice:
 
 @dataclass(frozen=True)
 class PhysicalOutput:
-    """One physical DAC lane visible to the user."""
-
     index: int
     human_label: str
     terminal_label: str
@@ -347,8 +333,6 @@ class OutputHardware:
 
 @dataclass(frozen=True)
 class SpeakerPosition:
-    """Approximate user-facing speaker placement in a top-down layout."""
-
     x: float = 0.0
     y: float = 0.0
     rotation_degrees: float = 0.0
@@ -374,22 +358,17 @@ class SpeakerPosition:
 
 @dataclass(frozen=True)
 class SpeakerChannel:
-    """One speaker role assigned to an optional physical output."""
-
     role: str
-    # No default: callers that bypass ``from_mapping`` must make the safety
-    # posture explicit instead of silently constructing an unsafe tweeter with
-    # the non-tweeter value.
+    # No default: callers that bypass ``from_mapping`` must state the safety
+    # posture instead of silently constructing an unsafe tweeter.
     protection_required: bool
     driver_style: str | None = None
     physical_output_index: int | None = None
     human_output_label: str | None = None
     startup_muted: bool = True
-    # The user-settable bass-management corner for a ``subwoofer`` channel: the
-    # LR4 low-pass on the sub (and the complementary high-pass on the mains) are
-    # emitted at this Hz. ``None`` means "use the default corner" — the active
-    # builder falls back to ``DEFAULT_SUB_CROSSOVER_HZ``. Only meaningful on a
-    # subwoofer channel; ``evaluate_output_topology`` range-checks it when set.
+    # The bass-management corner of a ``subwoofer`` channel: the LR4 low-pass on
+    # the sub and the complementary high-pass on the mains are emitted at this Hz.
+    # ``None`` means ``DEFAULT_SUB_CROSSOVER_HZ``.
     crossover_fc_hz: float | None = None
     output_variant: str = "primary"
 
@@ -413,9 +392,8 @@ class SpeakerChannel:
                 raw.get("physical_output_index"),
                 "speaker_groups[].channels[].physical_output_index",
             ),
-            # Derived from hardware.outputs after the full topology is parsed.
-            # A client-provided label is a stale UI hint, never persisted truth
-            # about physical wiring.
+            # Derived from hardware.outputs after the full topology is parsed: a
+            # client-provided label is a stale UI hint, never persisted truth.
             human_output_label=None,
             startup_muted=_bool(raw.get("startup_muted"), True),
             protection_required=protection_required,
@@ -453,8 +431,6 @@ class SpeakerChannel:
 
 @dataclass(frozen=True)
 class SpeakerGroup:
-    """One logical speaker or subwoofer group."""
-
     id: str
     label: str
     kind: str
@@ -516,8 +492,6 @@ class SpeakerGroup:
 
 @dataclass(frozen=True)
 class TopologyRouting:
-    """Main listening groups and optional subwoofer groups."""
-
     main_left_group_id: str | None = None
     main_right_group_id: str | None = None
     mono_group_id: str | None = None
@@ -548,14 +522,11 @@ class TopologyRouting:
 
 @dataclass(frozen=True)
 class OutputTopology:
-    """Persisted speaker topology."""
-
     topology_id: str
     name: str
     hardware: OutputHardware
     speaker_groups: tuple[SpeakerGroup, ...] = field(default_factory=tuple)
     routing: TopologyRouting = field(default_factory=TopologyRouting)
-    pairing_intent: str = DEFAULT_PAIRING_INTENT
 
     @classmethod
     def from_mapping(cls, raw: Any) -> "OutputTopology":
@@ -574,11 +545,6 @@ class OutputTopology:
                 for item in _sequence(raw.get("speaker_groups", []), "speaker_groups")
             ),
             routing=TopologyRouting.from_mapping(raw.get("routing", {})),
-            pairing_intent=_enum(
-                raw.get("pairing_intent", DEFAULT_PAIRING_INTENT),
-                "pairing_intent",
-                PAIRING_INTENTS,
-            ),
         )
         topology._validate_references()
         if raw["artifact_schema_version"] < topology.schema_version:
@@ -641,7 +607,6 @@ class OutputTopology:
             "hardware": self.hardware.to_dict(),
             "speaker_groups": [group.to_dict() for group in self.speaker_groups],
             "routing": self.routing.to_dict(),
-            "pairing_intent": self.pairing_intent,
             "safety": evaluation["safety"],
         }
         if include_evaluation:
@@ -658,19 +623,10 @@ def canonical_fingerprint(payload: Mapping[str, Any] | None) -> str:
 def topology_config_fingerprint(topology: OutputTopology) -> str:
     """Fingerprint only topology fields that determine emitted DSP config.
 
-    ``hardware``/``speaker_groups``/``routing`` and nothing else. ``status`` and
-    ``safety`` are the evaluation's own output — ``safety.warnings`` is prose
-    that determines no filter — and hashing them made every warning reword move
-    every persisted anchor (#2500). ``topology_id`` and ``name`` are identity
-    and label; each anchor site compares ``topology_id`` separately.
-    ``pairing_intent`` stays out because it drives no config either: the
-    multiroom reconciler resolves the runtime role from ``grouping.env``. That
-    exclusion is pinned by
-    ``test_pairing_intent_change_does_not_invalidate_baseline_cache``.
-
-    Reading only the dataclass fields also means this never runs
-    :meth:`OutputTopology.evaluation`, so the gate that compares two of these
-    at CamillaDSP start costs one parse.
+    ``status`` and ``safety`` are the evaluation's own output — ``safety.warnings``
+    is prose that determines no filter — and hashing them would make every warning
+    reword move every persisted anchor (#2500). ``topology_id`` and ``name`` are
+    identity and label; each anchor site compares ``topology_id`` separately.
     """
 
     return canonical_fingerprint({
@@ -711,6 +667,12 @@ def main_speaker_groups(topology: OutputTopology) -> list[SpeakerGroup]:
     ]
 
 
+def crossover_speaker_groups(topology: OutputTopology) -> list[SpeakerGroup]:
+    """Return the listening groups that play through an active crossover."""
+
+    return [group for group in main_speaker_groups(topology) if group.mode in ACTIVE_MAIN_MODES]
+
+
 def subwoofer_speaker_groups(topology: OutputTopology) -> list[SpeakerGroup]:
     """Return every group that is a subwoofer by kind, mode, or routing."""
 
@@ -727,11 +689,7 @@ def subwoofer_speaker_groups(topology: OutputTopology) -> list[SpeakerGroup]:
 
 
 def topology_is_passive_mains(topology: OutputTopology) -> bool:
-    """True iff mains exist and EVERY main is a full-range passive speaker.
-
-    The one owner of "this speaker's mains carry no inter-driver crossover";
-    callers compose it rather than restating the kind/mode vocabulary.
-    """
+    """True iff mains exist and EVERY main is a full-range passive speaker."""
 
     mains = main_speaker_groups(topology)
     if not mains:
@@ -742,10 +700,8 @@ def topology_is_passive_mains(topology: OutputTopology) -> bool:
 def topology_is_subless_passive_mains(topology: OutputTopology) -> bool:
     """True iff the topology is full-range passive mains with NO subwoofer.
 
-    The shape that takes the flat program lane: no inter-driver crossover (the
-    mains are passive) and no bass-management split (no sub), so it needs no
-    active-crossover commissioning and the setup flow terminates after output
-    identity. Passive mains PLUS a sub are a DIFFERENT shape: they still ride
+    That shape takes the flat program lane and needs no active-crossover
+    commissioning. Passive mains PLUS a sub are a DIFFERENT shape: they still ride
     the roleful multi-output emitter for bass management.
     """
 

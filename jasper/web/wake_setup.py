@@ -22,35 +22,32 @@ Behaviour lives in deploy/assets/wake/js/main.js; there is no inline
 """
 from __future__ import annotations
 
+import functools
 import html
 import logging
 import os
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from collections.abc import Mapping
+from http.server import BaseHTTPRequestHandler
 from typing import Any
 
 from jasper.control.service_restart import restart_voice_daemon
-from ..platform import systemd
 from jasper.voice import wake_models
 from jasper.platform.env_file import read_env_file
 from jasper.platform.env_load import BASE_ENV_PATH, WAKE_MODEL_ENV_PATH
 from ._common import (
     pair_banner_html,
     WizardHandler,
+    Flash,
+    Refused,
     begin_request,
     csrf_field_html,
-    flash_error,
-    flash_saved,
     form_guarded,
+    saving,
     send_html_response,
 )
-from .chrome import canonical_banner, canonical_header, canonical_page, toggle_html
+from .chrome import canonical_page, toggle_html
 
 logger = logging.getLogger(__name__)
-
-
-# Cache-busted link to this page's own stylesheet. canonical_page() links
-# app.css itself; page CSS rides in via page_css_href.
-WAKE_PAGE_CSS_HREF = "/assets/wake/wake.css"
 
 
 # ----------------------------------------------------------------------
@@ -196,6 +193,7 @@ def _row_html(
     entry: wake_models.WakeModelEntry,
     *,
     is_active: bool,
+    is_picked: bool,
     available: bool,
 ) -> str:
     """Render one model row. Disabled state shows a "not downloaded"
@@ -216,7 +214,7 @@ def _row_html(
         badges.append('<span class="badge badge--idle">not downloaded</span>')
 
     radio_attrs = ['type="radio"', 'name="model"', f'value="{html.escape(entry.key)}"']
-    if is_active:
+    if is_picked:
         radio_attrs.append("checked")
     if not available:
         radio_attrs.append("disabled")
@@ -291,9 +289,15 @@ def _privacy_disclosure_html() -> str:
 </details>"""
 
 
-def _index_html(state: dict[str, str], csrf_token: str = "", *, status_msg: str = "") -> bytes:
+def _index_html(
+    state: dict[str, str], csrf_token: str = "", *,
+    status_msg: str = "", submitted: Mapping[str, str] | None = None,
+) -> bytes:
     active = _active_model(state)
     active_entry = wake_models.by_model(active)
+    picked = wake_models.by_key((submitted or {}).get("model", ""))
+    if picked is None or not wake_models.is_available(picked):
+        picked = active_entry
     rows: list[str] = []
     if active_entry is None and active:
         # Custom row at the top so the household sees what's currently
@@ -303,14 +307,10 @@ def _index_html(state: dict[str, str], csrf_token: str = "", *, status_msg: str 
         rows.append(_row_html(
             entry,
             is_active=(active_entry is entry),
+            is_picked=(picked is entry),
             available=wake_models.is_available(entry),
         ))
-    body = f"""
-{canonical_header("Wake word", back_href="/assistant/", back_label="Assistant")}
-{pair_banner_html()}
-<main class="page">
-  {canonical_banner(status_msg)}
-  {_mic_status_card_html()}
+    body = f"""  {_mic_status_card_html()}
 
   {_echo_card_html()}
 
@@ -326,7 +326,7 @@ def _index_html(state: dict[str, str], csrf_token: str = "", *, status_msg: str 
     {_sensitivity_html()}
 
     <form method="post" action="save" id="wake-form">
-      {csrf_field_html(csrf_token) if csrf_token else ''}
+      {csrf_field_html(csrf_token)}
       {''.join(rows)}
       <div class="form-actions">
         <button type="submit" class="btn btn--primary" id="wake-save">Save and restart voice</button>
@@ -334,13 +334,13 @@ def _index_html(state: dict[str, str], csrf_token: str = "", *, status_msg: str 
     </form>
 
     {_privacy_disclosure_html()}
-  </section>
-</main>
-<script type="module" src="/assets/wake/js/main.js"></script>
-"""
+  </section>"""
     return canonical_page(
         "Wake word", body,
-        page_css_href=WAKE_PAGE_CSS_HREF,
+        page_css_href="/assets/wake/wake.css",
+        back_href="/assistant/", back_label="Assistant",
+        status_msg=status_msg, notice_html=pair_banner_html(),
+        module="/assets/wake/js/main.js",
     )
 
 
@@ -349,7 +349,9 @@ def _index_html(state: dict[str, str], csrf_token: str = "", *, status_msg: str 
 # ----------------------------------------------------------------------
 
 
-def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
+def _make_handler(overrides: Mapping[str, Any] | None = None) -> type[WizardHandler]:
+    cfg = {"state_path": WAKE_MODEL_ENV_PATH, **(overrides or {})}
+
     def _get_index(handler: BaseHTTPRequestHandler) -> None:
         state = _load_state(cfg["state_path"])
         ctx = begin_request(handler)
@@ -358,29 +360,25 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
         ))
 
     @form_guarded
-    def _post_save(
-        handler: BaseHTTPRequestHandler, form: dict[str, str],
-    ) -> None:
+    def _post_save(handler: BaseHTTPRequestHandler, form: dict[str, str]) -> Flash:
+        page = functools.partial(
+            _index_html, _load_state(cfg["state_path"]), submitted=form,
+        )
         key = (form.get("model") or "").strip()
         if not key:
             # A Custom model's radio renders disabled, so the browser posts none.
-            flash_error(handler, "No model selected.")
-            return
-        try:
-            picked = wake_models.select_wake_model(
-                key, via="wizard", client=handler.address_string(),
-                path=cfg["state_path"],
-            )
-        except wake_models.WakeModelRefused as e:
-            flash_error(handler, str(e))
-            return
-        except OSError as e:
-            logger.exception("could not write wake-model env file")
-            flash_error(handler, "Could not save", e)
-            return
+            raise Refused("No model selected.", render=page)
+        with saving(render=page):
+            try:
+                picked = wake_models.select_wake_model(
+                    key, via="wizard", client=handler.address_string(),
+                    path=cfg["state_path"],
+                )
+            except wake_models.WakeModelRefused as e:
+                raise Refused(str(e), render=page) from e
         outcome = restart_voice_daemon().outcome
         extra = f" (sensitivity {picked.threshold})" if picked.threshold else ""
-        flash_saved(handler, f"Saved {picked.entry.label}{extra}.", outcome)
+        return Flash(f"Saved {picked.entry.label}{extra}.", restart=outcome)
 
     _GET_ROUTES = {"/": _get_index}
     _POST_ROUTES = {"/save": _post_save}
@@ -391,16 +389,3 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
         post_guard = "per-body"
 
     return Handler
-
-
-# ----------------------------------------------------------------------
-# Entry points.
-# ----------------------------------------------------------------------
-
-
-def make_server(
-    target,
-    *,
-    state_path: str = WAKE_MODEL_ENV_PATH,
-) -> ThreadingHTTPServer:
-    return systemd.make_http_server(target, _make_handler({"state_path": state_path}))

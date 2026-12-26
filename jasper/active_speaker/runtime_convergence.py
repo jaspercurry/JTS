@@ -161,19 +161,10 @@ def _controller(controller_factory: Callable[[], Any] | None) -> Any:
 async def _park_locked(
     topology: OutputTopology, controller: Any
 ) -> RuntimeConvergenceResult:
-    decision = parked_safe_graph_decision(topology)
-    if not decision.ok:
+    parked_yaml, proof = build_parked_muted_graph(topology)
+    decision = parked_safe_graph_decision(topology, graph=proof)
+    if parked_yaml is None or not decision.ok:
         return RuntimeConvergenceResult(decision, False, decision.reason)
-    parked_yaml, proof = build_parked_muted_graph(
-        topology,
-        config_path=decision.selected_config_path,
-    )
-    if parked_yaml is None or not proof.allowed:
-        return RuntimeConvergenceResult(
-            decision,
-            False,
-            "could not prove the parked all-muted graph",
-        )
     try:
         applied = bool(
             await controller.set_active_config_raw(parked_yaml, best_effort=True)
@@ -255,29 +246,10 @@ async def _converge_committed_topology(
         )
     if not decision.ok or not decision.selected_config_path:
         return RuntimeConvergenceResult(decision, False, decision.reason)
-    # Temporary pre-commit park is raw-only, but committed unconfigured intent
-    # must make the proved parked path durable through Camilla's websocket. The
-    # synchronous reconciler that follows can then derive lanes from the same
-    # final state that will survive a restart, rather than the pre-reset path.
-    if decision.status == PARKED_MUTED_STATUS:
-        try:
-            materialise_safe_graph_decision(decision, topology=topology)
-            applied = bool(
-                await controller.set_config_file_path(
-                    decision.selected_config_path,
-                    best_effort=True,
-                )
-            )
-        except (OSError, RuntimeError, ValueError, TypeError, AttributeError) as exc:
-            return RuntimeConvergenceResult(
-                decision, False, f"{type(exc).__name__}: {exc}"
-            )
-        return RuntimeConvergenceResult(
-            decision,
-            applied,
-            None if applied else "CamillaDSP rejected the proved parked graph path",
-        )
+    # The pre-commit park is raw-only. This makes the proved graph durable through CamillaDSP's websocket, so the
+    # reconciler that follows derives lanes from the state that survives a restart.
     try:
+        materialise_safe_graph_decision(decision, topology=topology)
         applied = bool(
             await controller.set_config_file_path(
                 decision.selected_config_path,
@@ -286,10 +258,9 @@ async def _converge_committed_topology(
         )
     except (OSError, RuntimeError, ValueError, TypeError, AttributeError) as exc:
         return RuntimeConvergenceResult(decision, False, f"{type(exc).__name__}: {exc}")
+    rejected = "proved parked graph path" if decision.status == PARKED_MUTED_STATUS else "selected graph"
     return RuntimeConvergenceResult(
-        decision,
-        applied,
-        None if applied else "CamillaDSP rejected the selected graph",
+        decision, applied, None if applied else f"CamillaDSP rejected the {rejected}"
     )
 
 
@@ -357,12 +328,9 @@ async def _park_and_commit_topology(
                 raise RuntimeError(
                     parked.error or "could not safely park audio before changing topology"
                 )
-        # A durable atomic write still raises on a pre-publish content-fsync
-        # failure (nothing published, safe to propagate: the audio stays parked
-        # until jasper-recover restarts CamillaDSP, ADR-0501). A
-        # post-publish directory-fsync failure is fail-soft in atomic_io: the
-        # new topology is already on disk, so it is not reported as a commit
-        # failure here.
+        # A pre-publish content-fsync failure raises: nothing is published, and the audio stays parked until
+        # jasper-recover restarts CamillaDSP (ADR-0501). A post-publish directory-fsync failure is fail-soft in
+        # atomic_io: the new topology is already on disk.
         committed = commit()
         convergence = await _converge_committed_topology(
             committed,

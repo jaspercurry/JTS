@@ -2,11 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""What one ``measure`` asks for (ruling S12, ADR-0228).
-
-The vocabulary is copied from :mod:`.contracts` rather than imported from its
-owners: ~1,100 modules including ``numpy`` on a 1 GB Pi.
-"""
+"""What one ``measure`` asks for (ADR-0228)."""
 
 from __future__ import annotations
 
@@ -52,8 +48,7 @@ class MeasureSpec:
     ``position_deg`` is a signed whole-degree bearing on ``position_axis``, in
     the frame :class:`~.spatial.PositionGeometry` owns: negative is LEFT of the
     design axis as seen from the microphone looking at the speaker. ``prompt``
-    is what the mover was TOLD (the ``place`` block's ``prompt`` field);
-    nothing here names the mover (ADR-0228 §8).
+    is what the mover was TOLD.
 
     ``vertical_deg`` is the signed whole-degree elevation above mark height.
     Nothing on this rig swings in elevation, so a vertical walk commands no
@@ -76,45 +71,41 @@ class MeasureSpec:
     sweep_s: float | None = None
     candidate_id: str = ""
     graph_scope: str = GRAPH_SCOPE_DRIVERS
-    #: Per-target level offsets of this take's graph against the level anchor's
-    #: graph. None: no reference is known, so blind pilots keep their fixed cut.
+    #: Per-target level offsets, dB, of this take's graph against the level
+    #: anchor's. None: no reference is known, so blind pilots keep their fixed cut.
     scope_gains_db: Mapping[str, float] | None = None
     program_phase: str = ""
     stimulus: Mapping[str, Any] | None = None
-    #: The measurement target ids this take excites, in program-channel order
-    #: (:func:`branch_channels_for`): two on a ``candidate_branches`` take — the
-    #: declared driver pair, or a cabinet's front and rear woofer — or ONE on a
-    #: drivers take that plays that target alone, every other declared target
-    #: parked. The take's own choice, so it travels on the spec rather than
-    #: being re-derived from the box's acoustic roles. Empty otherwise.
+    #: The measurement target ids this take excites, in program-channel order:
+    #: two on a ``candidate_branches`` take (the declared driver pair, or a
+    #: cabinet's front and rear woofer), or ONE on a drivers take that plays that
+    #: target alone, every other declared target parked. Empty otherwise.
     branch_target_ids: tuple[str, ...] = ()
-    #: The applied candidate layers this take's purpose clears, emptied by the
-    #: door when it compiles the take's graph (ADR-0370). Candidate graphs only.
+    #: The applied candidate layers this take's purpose clears (ADR-0370).
+    #: Candidate graphs only.
     cleared_layers: tuple[str, ...] = ()
     #: Whether this take finds its level, playing its level probe when no level
     #: is asked: a driver's take, the first take of a driverless summed set closer
-    #: than the mark, or a candidate graph's first summed take at any spot (ADR-0423).
-    #: The first take of a branch set plays its branches'
-    #: probes instead (:func:`branch_probes`). Only
-    #: ``capture_schedule.prepare_plan_captures`` sets it (ADR-0365, ADR-0403).
+    #: than the mark, or a candidate graph's first summed take at any spot
+    #: (ADR-0365, ADR-0403, ADR-0423). The first take of a branch set plays its
+    #: branches' probes instead (:func:`branch_probes`).
     level_probe: bool = False
     #: The level each branch of a ``candidate_branches`` take plays alone at, in
-    #: ``branch_target_ids`` order, in dBFS; ``level_dbfs`` plays their sum.
-    #: Only the executor sets it, from the branches' probes (ADR-0407).
+    #: ``branch_target_ids`` order, in dBFS; ``level_dbfs`` plays their sum. Set
+    #: from the branches' probes (ADR-0407).
     branch_levels_dbfs: tuple[float, ...] = ()
     #: What this take's graph keeps on each output for its dynamic bass boost, dB, by
     #: measurement target: each branch alone plays under the tightest of the take's
-    #: caps less it (ADR-0359, ADR-0407). Only the composition seam sets it, from the
-    #: take's own graph.
+    #: caps less it (ADR-0359, ADR-0407).
     bass_reserve_db: Mapping[str, float] | None = None
-    #: Whether this take plays the courtesy prelude: its run's first take
-    #: (:func:`~.capture_plan.announce_run`). A level probe never plays it (ADR-0417).
+    #: Whether this take plays the courtesy prelude: its run's first take. A level
+    #: probe never plays it (ADR-0417).
     courtesy_prelude: bool = False
-    #: How many sweeps each driver plays in this take, its stop's: MEASURE and a
-    #: driver's take read it; a summed or branch take plays its own shape (ADR-0434).
+    #: How many sweeps each driver plays in this take: MEASURE and a driver's take
+    #: read it; a summed or branch take plays its own shape (ADR-0434).
     sweeps_per_take: int = SWEEPS_PER_TAKE
-    #: The one side whose outputs this take plays; every other side's are parked.
-    #: Only a take that plays one target alone or a branch pair names one (ADR-0482).
+    #: The one side whose outputs this take plays, every other side parked. Only a
+    #: take that plays one target alone or a branch pair names one (ADR-0482).
     side: str = ""
 
     def __post_init__(self) -> None:
@@ -176,8 +167,7 @@ class MeasureSpec:
         if (self.position_deg is None) != (self.position_axis == POSITION_AXIS_VERTICAL):
             raise ValueError(f"only a {POSITION_AXIS_VERTICAL!r} walk commands no horizontal bearing, "
                              f"got {self.position_deg!r} on {self.position_axis!r}")
-        # Whole degrees, for the reason `PositionGeometry` gives. `bool` is an
-        # `int` and is never a bearing.
+        # `bool` is an `int` and is never a bearing.
         if self.position_deg is not None and type(self.position_deg) is not int:
             raise ValueError(f"a pose bearing is a whole number of degrees, got {self.position_deg!r}")
         from .spatial import MARK_DISTANCE_M, PositionGeometry  # lazy: spatial imports NumPy; only pose checks pay for it
@@ -188,11 +178,8 @@ class MeasureSpec:
 
 def branch_target_ids_for(branch_pair: str, roles_bands: Sequence[Any]) -> tuple[str, ...]:
     """The two measurement targets one branch pair excites, in channel order.
-
-    ``front_rear`` is spelled rather than resolved from the box: ``rear`` is a
-    woofer-only output variant by schema (ADR-0316), so exactly one id can be
-    named. Every other pair is the box's declared driver roles, lowest first.
-    """
+    ``rear`` is a woofer-only output variant by schema (ADR-0316); every other
+    pair is the box's declared driver roles, lowest first."""
     if branch_pair == BRANCH_PAIR_FRONT_REAR:
         return (DRIVER_ROLE_WOOFER, measurement_target_id(DRIVER_ROLE_WOOFER, "rear"))
     return tuple(band.role for band in roles_bands)
@@ -200,10 +187,10 @@ def branch_target_ids_for(branch_pair: str, roles_bands: Sequence[Any]) -> tuple
 
 def branch_probes(spec: MeasureSpec) -> tuple[MeasureSpec, ...]:
     """What a branch take that finds its level plays before it: each branch
-    alone on the drivers graph, the probe a driver's pose plays, over the take's
-    own band, as a near-field probe sweeps its row's (ADR-0360 §4, ADR-0365,
-    ADR-0403 §3). A take that states no band sweeps every role's whole band, so
-    each probe then sweeps its own driver's. Empty for any other take."""
+    alone on the drivers graph, over the take's own band, as a near-field probe
+    sweeps its row's (ADR-0360 §4, ADR-0365, ADR-0403 §3). A take that states no
+    band sweeps every role's whole band, so each probe then sweeps its own
+    driver's. Empty for any other take."""
     if not (spec.level_probe and spec.graph_scope == "candidate_branches"):
         return ()
     band_hz = spec.sweep_band_hz or (MIN_DRIVER_TEST_FREQUENCY_HZ, MAX_DRIVER_TEST_FREQUENCY_HZ)
@@ -220,10 +207,7 @@ def solo_target(spec: MeasureSpec) -> str:
 
 
 def branch_channels_for(spec: MeasureSpec) -> dict[str, int]:
-    """Which program channel carries each target this take names.
-
-    THE single owner: the composers and the graph emitter both read this.
-    Empty when the take names no target: one mono program then reaches every
-    driver, or a drivers take plays the session's own roles.
-    """
+    """Which program channel carries each target this take names. Empty when it
+    names none: one mono program then reaches every driver, or a drivers take
+    plays the session's own roles."""
     return {target_id: channel for channel, target_id in enumerate(spec.branch_target_ids)}

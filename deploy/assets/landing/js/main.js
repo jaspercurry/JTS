@@ -31,9 +31,8 @@ function initVolume() {
   var safetyMuted = false;
   // A measurement hold owns the fader (jasper-control refuses the write
   // with 409; see measurement_window/hold.py). The already-running poll() reads
-  // /volume's own `measurement` field every tick and is the sole source of
-  // truth for whether the hold is still live — no local deadline, no new
-  // timer.
+  // /volume's own `measurement` field with every answer and is the sole source
+  // of truth for whether the hold is still live — no local deadline.
   var heldOwner = null;
   var desiredPct = null;
   var ignorePollUntil = 0;
@@ -41,10 +40,14 @@ function initVolume() {
   var lastSentAt = 0;
   var THROTTLE_MS = 150;
   // External controls (Mac USB slider, paired remote, voice) converge
-  // through the same /volume snapshot. Poll at 2 Hz while this page is
-  // visible so those changes feel immediate without adding a persistent
-  // connection or doing any network work from a hidden tab.
+  // through the same /volume snapshot. Every IDLE_MS is enough to notice that
+  // one of them moved the level; for FOLLOW_MS after that, POLL_MS keeps up
+  // with a knob that is still turning.
   var POLL_MS = 500;
+  var IDLE_MS = 2000;
+  var FOLLOW_MS = 5000;
+  var followUntil = 0;
+  var nextAskAt = 0;
   var SETTLE_MS = 1500;
   // Last level the server CONFIRMED — the truth the UI falls back to
   // when a write fails, so the fill never keeps displaying a drag the
@@ -255,7 +258,7 @@ function initVolume() {
     sendThrottled(next);
   });
 
-  // A measurement hold is decided by the SERVER, on every tick — never a
+  // A measurement hold is decided by the SERVER, in every answer — never a
   // local timer. A short gate measurement can release() well before any
   // client-guessed deadline would have, and the fader must re-enable the
   // moment /volume next reports it gone, not sit "Held by ..." for a
@@ -267,7 +270,7 @@ function initVolume() {
   }
 
   async function poll() {
-    if (localVolumeDirty()) return;
+    if (localVolumeDirty() || Date.now() < nextAskAt) return;
     if (document.visibilityState === 'hidden') return;
     if (pollInFlight) return;
     pollInFlight = true;
@@ -283,9 +286,11 @@ function initVolume() {
           clearMeasurementHold();
         }
         if (typeof data.percent === 'number') {
+          if (data.percent !== lastServerPct) followUntil = Date.now() + FOLLOW_MS;
           lastServerPct = data.percent;
           if (holdOwner === null) setUI(data.percent);
         }
+        if (Date.now() >= followUntil) nextAskAt = Date.now() + IDLE_MS;
         return;
       }
     } catch (_) {
@@ -297,7 +302,10 @@ function initVolume() {
     // an honest dash instead of a stale number; the next good poll
     // restores it.
     pollFails += 1;
-    if (pollFails >= 3) percentEl.textContent = '\u2014';
+    if (pollFails >= 3) {
+      percentEl.textContent = '\u2014';
+      nextAskAt = Date.now() + IDLE_MS;
+    }
   }
 
   startPolling(poll, { intervalMs: POLL_MS });

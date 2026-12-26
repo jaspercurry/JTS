@@ -28,9 +28,9 @@ export async function copyText(source) {
 
 export function wireCopyButtons(root = document) {
   root.addEventListener("click", async (event) => {
-    const btn = event.target.closest("[data-copy], [data-copy-target]");
+    const btn = event.target.closest("[data-copy]");
     if (!btn) return;
-    const src = document.getElementById(btn.dataset.copy || btn.dataset.copyTarget);
+    const src = document.getElementById(btn.dataset.copy);
     if (!src) return;
     const original = btn.textContent;
     const ok = await copyText(src);

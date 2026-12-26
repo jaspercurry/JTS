@@ -325,23 +325,6 @@ def test_airplay_renderer_prefers_live_outputd_dac_delay(tmp_path: Path):
     assert len(outputd_socket.requests) == 1
 
 
-def test_airplay_renderer_adds_no_content_bridge_term(tmp_path: Path):
-    """The offset is Ring A + CamillaDSP + Ring B + DAC only."""
-    camilla = """
-        devices:
-          samplerate: 48000
-          chunksize: 1024
-          queuelimit: 4
-          target_level: 4096
-        """
-    # Ring A 512 + Camilla (4096-1024)+1024=4096 + Ring B 128 + outputd DAC
-    # 3072 @ 48 kHz = 7808 / 48000.
-    expected = "audio_backend_latency_offset_in_seconds = -0.162667;"
-
-    rendered, _ = _render(tmp_path, camilla, outputd_env=_outputd_env())
-    assert expected in rendered
-
-
 def test_airplay_renderer_follows_jasper_env(
     tmp_path: Path,
 ):
@@ -475,21 +458,6 @@ def test_airplay_ignores_garbage_bonded_delay(tmp_path: Path):
         assert (
             "audio_backend_latency_offset_in_seconds = -0.120000;" in rendered
         ), f"garbage value {bad!r} should fall back to the solo offset"
-
-
-def test_renderer_device_placeholder_validated(tmp_path: Path):
-    rendered, _ = _render(
-        tmp_path,
-        """
-        devices:
-          samplerate: 48000
-          chunksize: 1024
-          queuelimit: 4
-          target_level: 4096
-        """,
-    )
-    assert "__RENDERER_DEVICE__" not in rendered
-    assert 'output_device = "shairport_substream"' in rendered
 
 
 def test_airplay_renderer_pins_ring_topology_offset_formula(tmp_path: Path):

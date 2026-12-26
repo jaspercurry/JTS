@@ -19,7 +19,6 @@ const JTSCONFIRM_STUB = [
   "const jtsConfirm = async (...args) => globalThis.__jtsConfirm ? globalThis.__jtsConfirm(...args) : true;\n",
 ];
 
-// Sibling order is load-bearing: state.js reads the JSON island at eval time.
 function pageRunner(siblings, pagePath) {
   return buildFunction(
     [
@@ -153,22 +152,15 @@ function topologyPayload() {
 function setupHarness(fetchHandler, options = {}) {
   const pageMode = options.mode || "speaker";
   const elements = new Map();
-  const absent = new Set(options.absentIslands || []);
+  const absent = new Set();
   for (const id of [
     "tab-off", "tab-saved", "tab-draft", "eq-tabs", "back", "view-body",
     "now-playing", "plot", "plot-summary", "live-label", "status",
   ]) {
     elements.set(id, makeEl(id));
   }
-  const island = makeEl("sound-page-data");
-  island.textContent = options.islandText !== undefined
-    ? options.islandText
-    : JSON.stringify({mode: pageMode, follower: !!options.follower});
-  elements.set("sound-page-data", island);
-  if (pageMode !== "eq" || options.follower) {
-    // The hardware and follower pages omit the content-EQ chrome. Making those
-    // ids resolve to null exercises the module's mode guards as the browser does.
-    // islandText lets a test inject malformed renderer data.
+  if (pageMode !== "eq") {
+    // The Output page omits the content-EQ chrome, so those ids are null there.
     for (const id of [
       "tab-off", "tab-saved", "tab-draft", "eq-tabs", "now-playing",
       "plot", "plot-summary", "live-label",
@@ -298,7 +290,6 @@ function baseFetch(overrides = {}) {
     }
     if (path === "./output-topology") return Promise.resolve(response(topologyPayload()));
     if (path === "./cardioid-compare") return Promise.resolve(response({available: false}));
-    if (path === "./preview") return Promise.resolve(response({ preview: [] }));
     throw new Error(`unexpected fetch: ${path}`);
   };
 }
@@ -894,32 +885,28 @@ async function testSplitPageModesRenderAndBootOnlyOwnedSurfaces() {
 }
 
 
-async function testCardioidCompareMountFollowsEqPageMode() {
-  for (const follower of [false, true]) {
-    const compare = {available: true, state: 'normal', tune: {label: 'Current tune', layers: [], applied_at: null},
-      level_match: {status: 'unavailable', trim_db: null, louder: null}, expires_in_s: null};
-    let requests = 0;
-    const harness = setupHarness(baseFetch({
-      './cardioid-compare': () => { requests++; return Promise.resolve(response(compare)); },
-    }), {mode: 'eq', follower});
+async function testCardioidCompareStaysMountedAcrossTabs() {
+  const compare = {available: true, state: 'normal', tune: {label: 'Current tune', layers: [], applied_at: null},
+    level_match: {status: 'unavailable', trim_db: null, louder: null}, expires_in_s: null};
+  let requests = 0;
+  const harness = setupHarness(baseFetch({
+    './cardioid-compare': () => { requests++; return Promise.resolve(response(compare)); },
+  }), {mode: 'eq'});
+  await harness.flush(); await harness.flush();
+  const card = harness.elements.get('cardioid-compare-card');
+  assert.equal(requests, 1);
+  for (const view of ['off', 'saved', 'draft']) {
+    harness.elements.get('tab-' + view).click();
     await harness.flush(); await harness.flush();
-    const card = harness.elements.get('cardioid-compare-card');
-    assert.equal(!!card, !follower);
-    assert.equal(requests, card ? 1 : 0);
-    if (!card) continue;
-    for (const view of ['off', 'saved', 'draft']) {
-      harness.elements.get('tab-' + view).click();
-      await harness.flush(); await harness.flush();
-      assert.equal(harness.elements.get('cardioid-compare-card'), card);
-      assert.equal(card.hidden, false);
-      assert.ok(!harness.elements.get('view-body').children.includes(card));
-    }
+    assert.equal(harness.elements.get('cardioid-compare-card'), card);
+    assert.equal(card.hidden, false);
+    assert.ok(!harness.elements.get('view-body').children.includes(card));
   }
-  return {cardioidCompareMountFollowsEqPageMode: true};
+  return {cardioidCompareStaysMountedAcrossTabs: true};
 }
 
 const results = [];
-results.push(await testCardioidCompareMountFollowsEqPageMode());
+results.push(await testCardioidCompareStaysMountedAcrossTabs());
 const liveTabResult = await testLiveTabReplay();
 results.push(liveTabResult);
 results.push(await testEqSliderDragSendsNoLiveAudioUntilRelease());

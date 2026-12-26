@@ -460,7 +460,7 @@ def test_system_snapshot_shares_the_samplers_health_and_reads_outputd_once() -> 
 @pytest.mark.parametrize(
     ("module", "reader", "section"),
     [
-        ("jasper.control.system_metrics", "read_build_info", "build"),
+        ("jasper.control.handlers.system", "read_env_file", "build"),
         ("jasper.control.transport_eligibility", "snapshot", "transport_park"),
         (
             "jasper.control.state_aggregate",

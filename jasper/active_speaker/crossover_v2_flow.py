@@ -110,8 +110,7 @@ class CrossoverV2Session:
         self._tweeter_role = None if self._tweeter is None else self._tweeter.role
         self._fc_hz = None if fc_hz is None else float(fc_hz)
         self._caps = dict(driver_caps_dbfs)
-        # Per-role longest admissible ONE sweep; an absent role composes at its
-        # nominal duration.
+        # Per-role longest admissible ONE sweep; an absent role composes at its nominal duration.
         self._sweep_duration_limits_s = dict(driver_sweep_duration_limits_s or {})
         self._session_volume_db = float(session_volume_db)
         self.analyze = analyze
@@ -120,9 +119,8 @@ class CrossoverV2Session:
             str(role): tuple(sections)
             for role, sections in measurement_protection_sections_by_role.items()
         }
-        # ``None`` is undeclared spacing, never a default: disclose it rather than
-        # silently folding it into the same 0.0 ``MeasurementGeometry.parallax_us``
-        # already treats as "no correction".
+        # ``None`` is undeclared spacing, never a default: ``MeasurementGeometry.parallax_us`` reads 0.0 as "no
+        # correction", so disclose it.
         if driver_spacing_m is None:
             log_event(
                 logger,
@@ -142,8 +140,7 @@ class CrossoverV2Session:
         ))
         self._gain_plan_db: dict[str, float] | None = None
         self._measure_gain_ceiling_db: dict[str, float] = {}
-        # CHECK's measured room floor, held for the MEASURE and lateral priors.
-        # In-memory only: CHECK/MEASURE evidence does not carry across sessions.
+        # CHECK's measured room floor, for the MEASURE and lateral priors.
         self._check_ambient_report: dict[str, Any] | None = None
         self._lateral_prompts = tuple(lateral_prompts)
         self._measure_specs_by_index = (
@@ -300,8 +297,7 @@ class CrossoverV2Session:
                 for role, solve in gain_plan.role_solves.items()
             }
         )
-        # HOLD the ambient report, don't just publish it: without it MEASURE's
-        # per-driver SNR verdict has no noise floor to grade against.
+        # Held: without it MEASURE's per-driver SNR verdict has no noise floor to grade against.
         self._check_ambient_report = (
             dict(analysis.ambient_report) if analysis.ambient_report else None
         )

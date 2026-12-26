@@ -19,21 +19,23 @@ from unittest.mock import Mock
 import pytest
 import yaml
 
+from jasper.active_speaker.angle_capture import played_layers, request_for_preset
 from jasper.active_speaker import baseline_apply, baseline_profile, baseline_record, candidate_bank, candidate_parts, graph_safety, wizard_client as wc
 from jasper.active_speaker.baseline_profile import REASON_NO_PREVIOUS_TUNE, baseline_candidate_fingerprint
 from jasper.active_speaker.candidate_bank import publish_authored_candidate
 from jasper.active_speaker.candidate_parts import candidate_from_design_draft
 from jasper.active_speaker.crossover_declaration import CROSSOVER_BELOW_DECLARED_FLOOR
+from jasper.active_speaker.crossover_envelope_v2 import build_crossover_envelope_v2
 from jasper.active_speaker.crossover_v2.prescription_document import judge_prescription_document
 from jasper.active_speaker.crossover_v2.refusal_copy import REASON_SAVED_TUNE_UNAVAILABLE, CrossoverV2Refused
 from jasper.active_speaker.design_draft import load_design_draft
 from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverAlignment, compile_candidate_config
-from jasper.active_speaker.measurement_programs import cleared_layers, run_preset
+from jasper.active_speaker.measurement_programs import run_preset
 from jasper.active_speaker.tuning_calls import BIN, TUNE
 from jasper.cli import tune, tune_apply
 from jasper.cli._refusal import EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE, EXIT_WRITE_FAILED, STATUS_BY_CODE
 from jasper.platform.id_prefix import ID_AMBIGUOUS
-from jasper.web import correction_crossover_v2_apply as v2apply
+from jasper.web import correction_crossover_backend, correction_crossover_v2_apply as v2apply
 from jasper.web.correction_runtime import refusal_envelope
 from tests.active_speaker_fixtures import isolated_candidate_bank as isolated_candidate_bank  # noqa: F401
 from tests.test_active_speaker_measured_crossover_candidate import _candidate, _room_correction
@@ -128,14 +130,21 @@ def test_each_form_answers_what_it_applied_what_it_replaced_and_what_to_do_next(
         assert calls[1].undo and B[:12] in body["next"][1]["why"] and body["next"][1]["person"]
 
 
-def test_the_run_a_rear_apply_names_plays_the_rear_stage_it_applied(monkeypatch, capsys):
-    before, after = ({"preset": {}, "rear_calibration": _rear_document(rear_muted=muted)} for muted in (True, False))
-    _, body, _ = _apply_cli([A], _opener(apply=_applied_page(A, snapshot=after)), monkeypatch, capsys,
-                            before=_record(B, snapshot=before))
-    assert body["changed"] == ["rear"]
+@pytest.mark.parametrize("stage,layer,old,new", [
+    ("rear", "rear_calibration", _rear_document(rear_muted=True), _rear_document()),
+    ("room", "room_correction", {}, {"gain": -3}),
+    ("bass", "bass_extension", {}, BASS_EXTENSION),
+])
+def test_the_run_an_apply_names_plays_the_stage_it_applied(stage, layer, old, new, monkeypatch, capsys):
+    """A plan that plays the applied layer off in every take cannot check the result."""
+    _, body, size = _apply_cli([A], _opener(apply=_applied_page(A, snapshot={"preset": {}, layer: new})), monkeypatch, capsys,
+                               before=_record(B, snapshot={"preset": {}, layer: old}))
+    assert body["changed"] == [stage] and size < _ANSWER_BYTES
     named = _parsed(body["next"][0]["call"])
     run = run_preset(named.program, named.layout)
-    assert "rear" in run.purposes and "rear_calibration" not in cleared_layers("rear", base=True, regime=run.regime)
+    takes = request_for_preset(run, candidates=tuple((named.candidates or "base").split(","))).stops
+    assert stage in run.purposes and any(layer not in played_layers(take) for take in takes)
+    assert {take.candidate_id for take in takes} <= {"", A}
 
 
 def test_a_first_apply_names_no_previous_tune_and_no_undo(monkeypatch, capsys):
@@ -310,6 +319,18 @@ def test_undo_restores_the_previous_tune_on_its_own_timing(two_tunes):
     assert third["source"]["measured_candidate_fingerprint"] == a
     assert third["timing"] == first["timing"]
     assert third["recomposition_snapshot"] == first["recomposition_snapshot"]
+
+
+def test_the_measurement_page_puts_back_the_tune_its_undo_names(two_tunes):
+    a, b = (banked.fingerprint for banked in two_tunes)
+    cam = _FakeApplyCam()
+    _apply(cam, a)
+    _apply(cam, b)
+    for comes_back in (a, b):
+        [undo] = build_crossover_envelope_v2(correction_crossover_backend.status_payload())["alternate_actions"]
+        assert comes_back[:12] in undo["label"]
+        v2apply.handle_v2_apply(undo["body"], asyncio.run, lambda: cam)
+        assert baseline_profile.load_baseline_profile_state()["source"]["measured_candidate_fingerprint"] == comes_back
 
 
 def test_previous_moves_no_record_fingerprint_and_survives_a_failed_apply(two_tunes, monkeypatch):

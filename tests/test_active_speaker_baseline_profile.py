@@ -100,7 +100,6 @@ def _research(*, tweeter_gain_db: float = -18.5) -> dict:
             # camilla_yaml.gates._assert_tweeter_crossover_honours_declared_floor
             # enforces (#2603).
             "recommended_highpass_hz": 2000,
-            "do_not_test_below_hz": 1200,
             "gain_offset_db": tweeter_gain_db,
             "sources": ["https://example.test/tweeter"],
         },

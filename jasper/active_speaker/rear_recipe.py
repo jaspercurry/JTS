@@ -13,10 +13,14 @@ from dataclasses import dataclass
 from typing import Any
 
 from jasper.audio_measurement.evidence_reasons import unavailable
+from jasper.audio_measurement import measurement_geometry
 from jasper.audio_measurement.measurement_geometry import DeclaredGeometry
 from jasper.audio_measurement.null_walk import DEFAULT_SOUND_SPEED_M_S
+from jasper.camilla.config_contract import DEFAULT_SAMPLE_RATE
+from jasper.output.topology import OutputTopology
 
 from .crossover_v2._prescription_common import Advisory, BriefRefused, advise
+from .output_contract import topology_rear_cabinets
 from .rear_calibration import KIND, SCHEMA, chain, combo
 
 #: The path around a box is ``depth + BAFFLE_FACTOR x sqrt(4 x width x height / pi)``, m (panel model).
@@ -61,6 +65,8 @@ BRIEF_DEFAULTS = {
 BRIEF_KEYS = frozenset(BRIEF_DEFAULTS)
 _POSITIVE_BRIEF_KEYS = ("handover_hz", "top_hz", "path_m")
 _CABINET = ("cabinet_width_m", "cabinet_height_m", "cabinet_depth_m")
+#: The declared geometry the recipe computes from: the cabinet's outside sizes and its toe-in.
+DECLARED_INPUTS = (*_CABINET, "toe_in_degrees")
 #: The declared inputs each brief field is computed from when the brief does not set it.
 BRIEF_INPUTS = {"path_m": _CABINET, "r": ("toe_in_degrees", "sides")}
 
@@ -97,7 +103,7 @@ def rear_recipe(geometry: DeclaredGeometry | None, *, sides: int | None, sample_
     if path_m is None or r is None:
         held = {**brief, **({"path_m": path_m} if path_m else {})}
         return unavailable(REAR_RECIPE_GEOMETRY_UNDECLARED, {"missing": _undeclared(geometry, held, sides)})
-    declared = {name: getattr(geometry, name, None) for name in (*_CABINET, "toe_in_degrees")}
+    declared = {name: getattr(geometry, name, None) for name in DECLARED_INPUTS}
     path_m, r = round(path_m, 4), round(r, 4)
     speed = DEFAULT_SOUND_SPEED_M_S
     handover_hz = float(brief.get("handover_hz", DEFAULT_HANDOVER_HZ))
@@ -123,6 +129,18 @@ def rear_recipe(geometry: DeclaredGeometry | None, *, sides: int | None, sample_
                   **({} if measured is None else {"measured": _measured_basis(measured, used, measured_level_db,
                                                                               computed_path_m)})},
     }
+
+
+def declared_rear(topology: OutputTopology) -> dict[str, Any] | None:
+    """The rear stage of the declared tune: the recipe of the declared cabinet with no brief and no take, or the gap
+    that leaves the rear woofer muted; ``None`` when the speaker is not a cardioid. See ADR-0509."""
+    cabinets = topology_rear_cabinets(topology)
+    if not cabinets:
+        return None
+    geometry, error = measurement_geometry.read_declared_geometry(measurement_geometry.DEFAULT_PATH)
+    if error is not None:
+        return unavailable(measurement_geometry.DECLARED_GEOMETRY_UNREADABLE)
+    return rear_recipe(geometry, sides=len(cabinets), sample_rate=DEFAULT_SAMPLE_RATE)
 
 
 def _measured_basis(measured: MeasuredCabinet, used: list[str], level_db: float | None,
@@ -187,7 +205,7 @@ def rear_basis_changes(document: Mapping[str, Any] | None, geometry: DeclaredGeo
     basis = (document or {}).get("basis") or {}
     if not {"overridden", *(name for names in BRIEF_INPUTS.values() for name in names)} <= set(basis):
         return []
-    now = {name: getattr(geometry, name, None) for name in (*_CABINET, "toe_in_degrees")} | {"sides": sides}
+    now = {name: getattr(geometry, name, None) for name in DECLARED_INPUTS} | {"sides": sides}
     not_declared = {*(basis.get("overridden") or ()), *(basis.get("measured") or {}).get("used", ())}
     return [{"field": name, "was": basis.get(name), "now": now[name]}
             for key, names in BRIEF_INPUTS.items() if key not in not_declared for name in names

@@ -28,7 +28,7 @@
 // connect flows surface the rollback warning; the server still rolls the
 // previous profile back up on a failed connect.
 
-import { jsonHeaders, startPolling } from "/assets/shared/js/http.js";
+import { jsonHeaders, postJSON, startPolling } from "/assets/shared/js/http.js";
 import { jtsConfirm, jtsAlert } from "/assets/shared/js/dialog.js";
 import { cssIdSafe } from "/assets/shared/js/escape.js";
 import { h, appendChildren } from "/assets/shared/js/dom.js";
@@ -215,13 +215,24 @@ function renderAvail() {
 function availRow(n) {
   const idsafe = cssIdSafe(n.ssid);
   return h(`div.net-row#av-${idsafe}`, null,
-    h("div.head", { "data-action": "open-connect", "data-ssid": n.ssid },
-      h("div.info", null,
-        h("div.ssid", null, n.ssid, n.secured ? ' 🔒' : '',
+    h(`button.head#av-head-${idsafe}`, {
+      type: "button", "data-action": "open-connect", "data-ssid": n.ssid,
+      "attr:aria-expanded": String(n.ssid === openSsid),
+    },
+      h("span.info", null,
+        h("span.ssid", null, n.ssid, n.secured ? ' 🔒' : '',
           n.inUse ? h("span.badge.badge--ok", null, "Connected") : null),
-        h("div.meta", null, n.security, ` · ch ${n.channel}`)),
-      h("div.signal", null, signalBars(n.signal))),
+        h("span.meta", null, n.security, ` · ch ${n.channel}`)),
+      h("span.signal", null, signalBars(n.signal))),
     h(`div#av-panel-${idsafe}`));
+}
+
+function setOpenSsid(ssid) {
+  for (const [name, open] of [[openSsid, false], [ssid, true]]) {
+    const head = name && document.getElementById('av-head-' + cssIdSafe(name));
+    if (head) head.setAttribute('aria-expanded', String(open));
+  }
+  openSsid = ssid;
 }
 
 // Scan ---------------------------------------------------------------
@@ -239,12 +250,7 @@ async function rescan() {
   btn.disabled = true;
   renderAvail();
   try {
-    const r = await fetch('./scan', {
-      method: 'POST',
-      headers: jsonHeaders(),
-      body: '{}',
-    });
-    const data = await r.json();
+    const data = await postJSON('./scan');
     scanResults = data.networks || [];
     scanHealth = data.scan || null;
   } catch (e) {
@@ -314,7 +320,7 @@ function openConnect(ssid, keepOpen) {
     const prev = document.getElementById('av-panel-' + cssIdSafe(openSsid));
     if (prev) prev.replaceChildren();
   }
-  openSsid = ssid;
+  setOpenSsid(ssid);
   const slot = document.getElementById('av-panel-' + cssIdSafe(ssid));
   if (!slot) return;
   // Don't trash a panel that's mid-flight (showing a spinner / result).
@@ -332,8 +338,10 @@ function openConnect(ssid, keepOpen) {
           type: "password", autocomplete: "off",
           "attr:autocapitalize": "off", "attr:spellcheck": "false",
         }),
-        h("span.show-pw", { "data-action": "toggle-pw", "data-ssid": ssid },
-          "Show password"),
+        h("button.show-pw", {
+          type: "button", "data-action": "toggle-pw",
+          "attr:aria-controls": `pw-${idsafe}`, "attr:aria-pressed": "false",
+        }, "Show password"),
       ]
     : [h("div.meta.open-note", null, "Open network — no password required.")];
 
@@ -349,16 +357,18 @@ function openConnect(ssid, keepOpen) {
         "Cancel"))));
 }
 
-function togglePw(ssid) {
-  const input = document.getElementById('pw-' + cssIdSafe(ssid));
-  if (!input) return;
-  input.type = input.type === 'password' ? 'text' : 'password';
+function togglePw(button) {
+  const input = document.getElementById(button.getAttribute('aria-controls'));
+  const show = input.type === 'password';
+  input.type = show ? 'text' : 'password';
+  button.setAttribute('aria-pressed', String(show));
 }
 
 function closeConnect(ssid) {
-  if (openSsid === ssid) openSsid = null;
   const slot = document.getElementById('av-panel-' + cssIdSafe(ssid));
-  if (slot && slot.dataset.locked !== '1') slot.replaceChildren();
+  if (slot && slot.dataset.locked === '1') return;
+  if (openSsid === ssid) setOpenSsid(null);
+  if (slot) slot.replaceChildren();
 }
 
 async function submitConnect(ssid, secured) {
@@ -390,8 +400,7 @@ async function submitConnect(ssid, secured) {
       // Clear the lock after a moment so the user can dismiss.
       setTimeout(function() {
         slot.dataset.locked = '';
-        openSsid = null;
-        slot.replaceChildren();
+        closeConnect(ssid);
       }, 3000);
     } else {
       slot.replaceChildren(errorPanel(
@@ -408,20 +417,11 @@ async function submitConnect(ssid, secured) {
 
 function dismissPanel(ssid) {
   const slot = document.getElementById('av-panel-' + cssIdSafe(ssid));
-  if (slot) {
-    slot.dataset.locked = '';
-    slot.replaceChildren();
-  }
-  if (openSsid === ssid) openSsid = null;
+  if (slot) slot.dataset.locked = '';
+  closeConnect(ssid);
 }
 
 // Manual join --------------------------------------------------------
-function toggleManualPw() {
-  const input = document.getElementById('manual-password');
-  if (!input) return;
-  input.type = input.type === 'password' ? 'text' : 'password';
-}
-
 async function submitManualConnect() {
   if (!state.radioOn) {
     jtsAlert('Turn Wi-Fi on first.');
@@ -621,9 +621,11 @@ document.addEventListener('click', function(e) {
   const action = el.dataset.action;
   if (action === 'rescan') rescan();
   if (action === 'submit-manual') submitManualConnect();
-  if (action === 'toggle-manual-pw') toggleManualPw();
-  if (action === 'open-connect') openConnect(el.dataset.ssid || '');
-  if (action === 'toggle-pw') togglePw(el.dataset.ssid || '');
+  if (action === 'open-connect') {
+    const ssid = el.dataset.ssid || '';
+    if (openSsid === ssid) closeConnect(ssid); else openConnect(ssid);
+  }
+  if (action === 'toggle-pw') togglePw(el);
   if (action === 'submit-connect') {
     submitConnect(el.dataset.ssid || '', el.dataset.secured === 'true');
   }

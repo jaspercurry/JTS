@@ -15,7 +15,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import NamedTuple
 
-from .chrome import canonical_header, canonical_page, json_island
+from .chrome import canonical_page, json_island
 
 
 class NavRow(NamedTuple):
@@ -157,12 +157,11 @@ def render_hub(path: str, *, caps: dict[str, bool], app_css_version: str) -> str
     rows = children(path)
     if not rows:
         raise KeyError(f"no rows under {path}")
-    body = f"""{canonical_header(row.label, back_href=row.parent)}
-<main class="page">
-    <nav class="groups" aria-label="{row.label} settings">
+    body = f"""    <nav class="groups" aria-label="{row.label} settings">
 {landing_groups_html(rows, page_title=row.label)}
     </nav>
-</main>
-{json_island("landing-caps", caps)}
-<script type="module" src="/assets/hub/js/main.js"></script>"""
-    return canonical_page(row.label, body, app_css_version=app_css_version).decode()
+{json_island("landing-caps", caps)}"""
+    return canonical_page(
+        row.label, body, app_css_version=app_css_version,
+        back_href=row.parent, module="/assets/hub/js/main.js",
+    ).decode()

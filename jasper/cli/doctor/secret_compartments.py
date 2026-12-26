@@ -4,26 +4,20 @@
 
 """jasper-doctor checks — secret-compartment on-disk posture.
 
-The secret-side complement to :mod:`~jasper.cli.doctor.privsep`, whose
-one-sided check passes an over-readable secret. A secret's contract is
-two-sided:
+The secret-side complement to :mod:`~jasper.cli.doctor.privsep`, whose one-sided check
+passes an over-readable secret. A secret's contract is two-sided:
 
-1. **Availability.** Daemons IN the compartment must be able to read it; a
-   ``0600``-root or wrong-group secret silently breaks the Gmail / Calendar /
-   Spotify / Home-Assistant tools and looks like "not configured".
-2. **Confidentiality.** Nothing outside the compartment may read it. With
-   ``o+r`` or the shared ``jasper`` group, every daemon regains the LLM keys
-   and OAuth tokens.
+1. **Availability.** Daemons IN the compartment must be able to read it; a ``0600``-root
+   or wrong-group secret silently breaks the Gmail / Calendar / Spotify /
+   Home-Assistant tools and looks like "not configured".
+2. **Confidentiality.** Nothing outside the compartment may read it. With ``o+r`` or the
+   shared ``jasper`` group, every daemon regains the LLM keys and OAuth tokens.
 
-The compartments live OUTSIDE the ``/var/lib/jasper`` StateDirectory, whose
-recursive chown would force them back to group ``jasper`` (see
-:data:`COMPARTMENTS`). ``os.access`` cannot answer this (doctor runs as
-root), so each check ``stat()``s the path against the member and non-member
-identities, reusing :mod:`privsep`'s read-side core.
+The compartments live OUTSIDE the ``/var/lib/jasper`` StateDirectory, whose recursive
+chown would force them back to group ``jasper``.
 
-Severity diverges on purpose: under-permission WARNs (a re-deploy heals it),
-over-permission FAILs (invisible elsewhere; re-tightens only on an explicit
-re-deploy). Reports show metadata only, never secret content.
+Under-permission WARNs (a re-deploy heals it); over-permission FAILs. Reports show
+metadata only, never secret content.
 """
 from __future__ import annotations
 
@@ -48,8 +42,6 @@ from . import privsep
 from ._registry import doctor_check
 from ._shared import CheckResult, systemctl_unavailable_result
 
-# Machine-stable codes naming which branch of a compartment check produced a
-# result (AGENTS.md: tests pin status + reason, never detail prose).
 REASON_COMPARTMENT_ABSENT = "compartment_absent"
 REASON_COMPARTMENT_OVER_EXPOSED = "compartment_over_exposed"
 REASON_COMPARTMENT_EXPOSED_AND_UNAVAILABLE = "compartment_exposed_and_unavailable"
@@ -60,13 +52,10 @@ REASON_COMPARTMENT_UNDER_AVAILABLE = "compartment_under_available"
 class SecretCompartment:
     """One secret compartment's on-disk contract.
 
-    ``group`` is the dedicated compartment group; ``directory`` the sibling
-    tree outside the StateDirectory. ``member_units`` are the non-root daemons
-    that MUST be able to read the secrets (the availability side); the drift
-    test pins them against each unit's ``SupplementaryGroups=``. Absent
-    ``files`` are skipped — absent means "not configured", not the bug class.
-    ``files`` may hold an env-override resolver, read at check time, so the
-    audit stats the path in force rather than the compartment default.
+    ``member_units`` are the non-root daemons that MUST be able to read the secrets;
+    ``tests/test_doctor_secrets.py`` pins them against the units. ``files`` may hold an
+    env-override resolver, read at check time, so the audit stats the path in force
+    rather than the compartment default.
     """
 
     group: str
@@ -82,14 +71,12 @@ class SecretCompartment:
         )
 
 
-# The universe of leak targets is the non-root daemons privsep already models;
-# a compartment's NON-members are this universe minus its members. Units that
-# share a compartment-holding Unix identity are members even when their own
-# unit file does not repeat SupplementaryGroups — the wizard units all run as
-# the jasper-web user, which is in both compartment groups on disk, so the
-# manifest models the effective identity rather than the intent. The recon-tier
-# oneshots (privsep.OUT_OF_SCOPE_NONROOT_UNITS) are in no compartment group, so
-# they are not leak targets; world-exposure is caught by the o-bit test.
+# A compartment's NON-members are this universe minus its members. Units that share a
+# compartment-holding Unix identity are members even when their own unit file does not
+# repeat SupplementaryGroups: the wizard units all run as the jasper-web user, which is in
+# both compartment groups on disk. The recon-tier oneshots
+# (privsep.OUT_OF_SCOPE_NONROOT_UNITS) are in no compartment group; the o-bit test
+# catches world exposure.
 _UNIVERSE_UNITS: tuple[str, ...] = tuple(sorted(s.unit for s in privsep.MANIFEST))
 
 
@@ -131,13 +118,11 @@ COMPARTMENTS: tuple[SecretCompartment, ...] = (
 
 _COMPARTMENT_BY_GROUP: dict[str, SecretCompartment] = {c.group: c for c in COMPARTMENTS}
 
-# The setgid + owner-rwx + group-rwx + other-none mode every compartment dir uses.
 _EXPECTED_DIR_MODE = 0o2770
 
 
 @dataclass(frozen=True)
 class _Identity:
-    """A resolved daemon identity for the read tests."""
 
     uid: int
     gids: frozenset[int]
@@ -160,12 +145,9 @@ def _file_over_exposed_to(
 ) -> list[str]:
     """Which NON-member daemons (or the world) can read this stat'd file.
 
-    The confidentiality side: any reader outside the compartment means the
-    isolation has dissolved. One POSIX evaluation catches both regressions — a
-    broad group (``jasper``, which every non-member holds, plus the group-read
-    bit) and a world-read bit (a non-member sharing no group falls through to
-    the *other* bits). The ``world`` sentinel is added explicitly so the FAIL
-    still fires on a host where the non-member daemons do not resolve.
+    One POSIX evaluation catches both regressions: a broad group (``jasper``) and a
+    world-read bit. ``world`` is added explicitly so the FAIL still fires on a host where
+    the non-member daemons do not resolve.
     """
     exposed: list[str] = []
     if st.st_mode & (_stat.S_IROTH | _stat.S_IWOTH):
@@ -177,7 +159,7 @@ def _file_over_exposed_to(
 
 
 def _file_unreadable_by(st: os.stat_result, members: list[_Identity]) -> list[str]:
-    """Which member daemons CANNOT read this stat'd file (the availability side)."""
+    """Which member daemons CANNOT read this stat'd file."""
     return _unique_names([
         m.user for m in members if not privsep.process_can_read(st, m.uid, m.gids)
     ])
@@ -192,17 +174,13 @@ def _classify_compartment(
     stat_fn=os.stat,
     glob_fn=_glob.glob,
 ) -> CheckResult:
-    """Core of a per-compartment check, identity + fs parameterized.
-
-    One ``CheckResult`` aggregates the dir and every present secret file: FAIL
-    on any over-exposure (a non-member or the world can read), else WARN on any
-    under-availability or dir drift, else OK. An absent dir or file is skipped —
+    """One row for the dir and every present secret file: FAIL on any over-exposure, else
+    WARN on any under-availability or dir drift, else OK. An absent file is skipped:
     absent is "not configured", not the present-but-drifted bug.
     """
     fails: list[str] = []  # over-exposure (confidentiality)
     warns: list[str] = []  # under-availability + dir posture drift
 
-    # --- the compartment directory -----------------------------------------
     try:
         dir_st = stat_fn(comp.directory)
     except OSError:
@@ -248,7 +226,6 @@ def _classify_compartment(
                 f"by {', '.join(unreach)}; re-deploy to heal"
             )
 
-    # --- each present secret file ------------------------------------------
     checked = 0
     for pattern, may_glob in comp.resolved_files():
         matches = (
@@ -303,10 +280,8 @@ def _classify_compartment(
 
 
 def _dir_traversable_by(st: os.stat_result, uid: int, gids: frozenset[int]) -> bool:
-    """Could a process with ``uid`` + ``gids`` execute (enter) this directory?
-
-    Owner/group/other precedence on the execute bit: traverse plus a readable
-    file inside is what a non-member needs to reach a secret."""
+    """Could a process with ``uid`` + ``gids`` execute (enter) this directory? Traverse
+    plus a readable file inside is what a non-member needs to reach a secret."""
     if st.st_uid == uid:
         return bool(st.st_mode & _stat.S_IXUSR)
     if st.st_gid in gids:
@@ -323,16 +298,14 @@ def _truncate(items: list[str], limit: int = 6) -> list[str]:
 
 
 def _systemctl_available() -> bool:
-    """True if ``systemctl show`` works on this host.
-    ``privsep.unit_runtime_identity`` returns ``None`` only when the systemctl
-    subprocess errors (dev / non-Linux host) — a real unit, even a not-found
-    one, yields a ``LoadState`` field."""
+    """``unit_runtime_identity`` returns ``None`` only when the systemctl subprocess
+    errors: even a not-found unit yields a ``LoadState`` field."""
     return privsep.unit_runtime_identity(_UNIVERSE_UNITS[0]) is not None
 
 
 def _resolve_unit(unit: str) -> _Identity | None:
-    """``_Identity`` for a running ``unit``, or ``None`` to skip it (not
-    installed / user unresolvable / a transient systemctl miss)."""
+    """``None`` to skip ``unit``: not installed, user unresolvable, or a transient
+    systemctl miss."""
     info = privsep.unit_runtime_identity(unit)
     if info is None:
         return None
@@ -368,16 +341,13 @@ def _check_compartment(group: str) -> CheckResult:
 
 @doctor_check()
 def check_jasper_secrets_compartment() -> CheckResult:
-    """The ``jasper-secrets`` compartment (LLM keys + Google) must be readable
-    by voice+web ONLY. FAIL if a non-member or the world can read a secret;
-    WARN if a member cannot. Skips when the compartment is absent or systemctl
-    is unavailable."""
+    """The ``jasper-secrets`` compartment (LLM keys + Google) must be readable by its
+    member daemons, voice and the web wizards, ONLY."""
     return _check_compartment("jasper-secrets")
 
 
 @doctor_check()
 def check_jasper_intsecrets_compartment() -> CheckResult:
-    """The ``jasper-intsecrets`` compartment (Home Assistant + Spotify) must be
-    readable by voice/control/mux/web ONLY. FAIL if a non-member or the world
-    can read a secret; WARN if a member cannot."""
+    """The ``jasper-intsecrets`` compartment (Home Assistant + Spotify) must be readable by
+    its member daemons, voice/control/mux and the web wizards, ONLY."""
     return _check_compartment("jasper-intsecrets")

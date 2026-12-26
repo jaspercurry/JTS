@@ -58,33 +58,23 @@ def driver_spacing_source(draft: Mapping[str, Any]) -> str:
 
 @dataclass(frozen=True)
 class V2ConductorContext:
-    """Everything the production conductor needs, resolved from live status."""
-
     preset: Any
     roles_bands: tuple
-    #: The declared crossover corner, or ``None`` on a 1-way main, which has
-    #: none. Never a stand-in figure — see ``resolve_conductor_context``.
+    #: The declared crossover corner; ``None`` on a 1-way main, which has none.
     fc_hz: float | None
     driver_caps_dbfs: dict[str, float]
-    # Per-target longest admissible ONE sweep, in seconds, from the SAME owner
-    # the admission gate reads (``effective_sweep_duration_limit_s``).
+    # Per-target longest admissible ONE sweep, seconds.
     driver_sweep_duration_limits_s: dict[str, float]
-    #: Measurement target id (``measurement_target_id``) -> target fingerprint,
-    #: one entry per physical driver output. The EMITTER map below
-    #: (:attr:`role_channels`) stays many-to-one: a role's channel reaches its
-    #: rear output too. These two never collapse into one.
+    #: Measurement target id -> target fingerprint, one entry per physical driver
+    #: output. :attr:`role_channels` stays many-to-one: a role's channel reaches
+    #: its rear output too.
     role_targets: dict[str, str]
     safety_profile: Mapping[str, Any]
-    #: The declared woofer<->tweeter acoustic-center spacing, in metres,
-    #: or ``None`` when undeclared -- see ``design_draft.declared_driver_spacing_m``,
-    #: the ONE owner of this fact. ``MeasurementGeometry.parallax_us`` treats
-    #: ``None``/``0.0`` identically (no correction), so this is never a gate.
+    #: The declared woofer<->tweeter acoustic-center spacing, in metres, or
+    #: ``None`` when undeclared (no parallax correction).
     driver_spacing_m: float | None
-    #: "declared" when :attr:`driver_spacing_m` came from the operator's own
-    #: ``manual_settings.driver_spacing_mm``, "unknown" when the geometry
-    #: folds an absent declaration into 0.0 (no correction). Disclosure only:
-    #: nothing branches on it, it exists so "unknown" survives past the
-    #: ``0.0`` fold instead of reading as a declared zero spacing.
+    #: "declared" or "unknown": keeps an absent declaration apart from a declared
+    #: zero spacing. Disclosure only.
     driver_spacing_source: str
     topology: Any
     playback_device: str
@@ -95,9 +85,8 @@ class V2ConductorContext:
     # Per-target declared radiating diameter in mm, the ka/beaming prior:
     # disclosure, never a bound.
     radiating_diameter_mm_by_target: dict[str, float] = field(default_factory=dict)
-    # Per-role confirmed ``measurement_band_hz`` in Hz, the echo/null analysis
-    # band the cloud-group pipeline reads in place of DEFAULT_ECHO_BAND_HZ. A
-    # role missing here degrades to that default, never a refused session.
+    # Per-role confirmed ``measurement_band_hz``, Hz. A role with a gap is left
+    # out, never a refused session.
     measurement_band_hz_by_role: Mapping[str, tuple[float, float]] = field(
         default_factory=dict
     )
@@ -141,7 +130,7 @@ def _driver_cap(safety_profile: Mapping[str, Any], target_id: str,
                 fingerprint: str) -> tuple[float, str] | CrossoverV2Refused:
     """One driver's program-path cap and its ``cap_source``, or the door's refusal of it (ADR-0382)."""
     try:
-        return driver_cap_dbfs(safety_profile, fingerprint, program_admission=True)
+        return driver_cap_dbfs(safety_profile, fingerprint)
     except (ExcitationSafetyPlanError, ValueError) as exc:
         return _cap_refused(target_id, exc)
 
@@ -185,7 +174,7 @@ def _require_one_set_of_numbers(
     read: dict[str, dict[str, Any]] = {}
     for output, fingerprint in outputs.items():
         try:
-            band, cap = resolve_driver_excitation_ceilings(safety_profile, fingerprint, program_admission=True)
+            band, cap = resolve_driver_excitation_ceilings(safety_profile, fingerprint)
             sweep_s = effective_sweep_duration_limit_s(safety_profile, fingerprint)
         except (ExcitationSafetyPlanError, ValueError) as exc:
             raise _cap_refused(target_id, exc) from exc
@@ -306,7 +295,7 @@ def resolve_conductor_context(status: Mapping[str, Any], *, topology: Any = None
     for target_id, fingerprint in role_targets.items():
         try:
             bands[target_id], caps[target_id] = resolve_driver_excitation_ceilings(
-                safety_profile, fingerprint, program_admission=True,
+                safety_profile, fingerprint,
             )
             sweep_duration_limits_s[target_id] = effective_sweep_duration_limit_s(
                 safety_profile, fingerprint,
@@ -315,8 +304,7 @@ def resolve_conductor_context(status: Mapping[str, Any], *, topology: Any = None
             raise _cap_refused(target_id, exc) from exc
     measurement_bands: dict[str, tuple[float, float]] = {}
     for channel, role in enumerate(roles):
-        # This role's confirmed measurement band. Its OWN except arm: a
-        # declared-metadata gap on this optional surface must never refuse a
+        # A declared-metadata gap on this optional surface must never refuse a
         # session.
         try:
             measurement_bands[role] = resolve_driver_measurement_band_hz(
@@ -325,8 +313,7 @@ def resolve_conductor_context(status: Mapping[str, Any], *, topology: Any = None
         except (ExcitationSafetyPlanError, ValueError):
             pass
         roles_bands.append(RoleBand(role, channel, bands[role]))
-    # ``None`` is "this speaker declares no corner", never a corner at zero —
-    # see ``crossover_v2.priors`` and ``build_verify_program``.
+    # ``None`` is "this speaker declares no corner", never a corner at zero.
     fc_hz = (
         float(preset.crossover_regions[0].fc_hz)
         if preset.crossover_regions else None
@@ -349,13 +336,12 @@ def resolve_conductor_context(status: Mapping[str, Any], *, topology: Any = None
         driver_sweep_duration_limits_s=sweep_duration_limits_s,
         role_targets=role_targets,
         safety_profile=safety_profile,
-        # Threaded from the declaration (design_draft.py), never a default.
-        # ``None`` when undeclared. A missing parallax correction is
-        # SELF-CANCELLING at the mic position (the same excess is baked into
-        # MEASURE and VERIFY), so VERIFY passes while the LISTENING POSITION
-        # still carries the full error (~23 deg at 2 kHz for 15 cm spacing at
-        # 1 m). The correction assumes an on-axis tweeter (§5.2); it is not a
-        # toe-in or vertical-offset model.
+        # ``None`` when undeclared, never a default. A missing parallax correction
+        # is SELF-CANCELLING at the mic position (the same excess is baked into
+        # MEASURE and VERIFY), so VERIFY passes while the LISTENING POSITION still
+        # carries the full error (~23 deg at 2 kHz for 15 cm spacing at 1 m). The
+        # correction assumes an on-axis tweeter; it is not a toe-in or
+        # vertical-offset model.
         driver_spacing_m=driver_spacing_m,
         driver_spacing_source=driver_spacing_source(draft),
         topology=topology,

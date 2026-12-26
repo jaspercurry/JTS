@@ -45,20 +45,11 @@ class _SavedDspRender:
     room_peq_count: int
 
 
-# The generated YAML header carries a cosmetic ``(id=<profile_id>)`` marker
-# (see ``jasper.sound.camilla_yaml.emit_sound_config`` — it is the ONLY place
-# ``profile_id`` reaches the emitted YAML). A wizard save stamps a wall-clock
-# ``time.time_ns()`` id; reconcile's dry-run stamps ``RECONCILE_PROFILE_ID``. So
-# the on-disk file and a freshly re-emitted candidate differ in this header
-# even when the DSP is byte-identical otherwise. Strip the marker on both sides
-# before the "is the config unchanged?" comparison so the no-op path can fire on
-# a redeploy.
-#
-# Anchored to the exact ``# Auto-generated JTS DSP config (id=...).`` header line
-# (group 1 is that line minus the marker) so a stray ``(id=...)`` substring
-# elsewhere in the YAML — e.g. inside a device name like
-# ``hw:CARD=x (id=realA)`` — is NEVER stripped. A genuine change to such a value
-# must still register as different, so no real change can be masked.
+# ``emit_sound_config`` puts a cosmetic ``(id=<profile_id>)`` in the YAML header,
+# and it differs between a wizard save and a reconcile. Strip it from both sides
+# of the "is the config unchanged?" compare. Anchored to the exact header line,
+# so an ``(id=...)`` elsewhere (a device name such as
+# ``hw:CARD=x (id=realA)``) still registers as a change.
 _CONFIG_ID_HEADER_RE = re.compile(
     r"^(# Auto-generated JTS DSP config) \(id=[^)]*\)\.$",
     re.MULTILINE,
@@ -66,13 +57,11 @@ _CONFIG_ID_HEADER_RE = re.compile(
 
 
 def _config_without_id_header(text: str) -> str:
-    """Return ``text`` with the cosmetic ``(id=...)`` header marker removed."""
-
     return _CONFIG_ID_HEADER_RE.sub(r"\1.", text)
 
 
 def _running_config_is_intent(current_path: str | Path, dry_yaml: str) -> bool:
-    """Compare the loaded bytes with the saved graph, ignoring the stereo render ID."""
+    """Whether the loaded bytes are the saved graph, header id aside."""
 
     try:
         running = Path(current_path).read_text(encoding="utf-8")
@@ -116,10 +105,9 @@ class StatefileCamillaController:
     """Use CamillaDSP's persisted config path while the daemon is down.
 
     The saved path still selects the carrier, including its driver protection.
-    Reconcile must re-emit that carrier to refresh transport format and geometry;
-    the recovery seeder proves graph safety but cannot perform that refresh.
-    If the statefile names no graph, selection belongs to
-    :mod:`jasper.active_speaker.graph_selector`.
+    Reconcile must re-emit that carrier to refresh transport format and
+    geometry, which the recovery seeder cannot do. When the statefile names no
+    graph, :mod:`jasper.active_speaker.graph_selector` selects one.
     """
 
     def __init__(self, statefile_path: str | Path | None = None) -> None:
@@ -152,13 +140,8 @@ def _render_saved_dsp_on_carrier(
     profile: SoundProfile | None = None,
     settings: SoundSettings | None = None,
 ) -> _SavedDspRender:
-    """Compose persisted program DSP onto ``base_config_path``.
-
-    This is the one render boundary shared by the reset-safe materializer and
-    reconcile's dry run. Carrier dispatch owns graph compatibility and room-PEQ
-    preservation; the sound profile/settings files own preference EQ and output
-    trim. ``write`` controls the DSP config file.
-    """
+    """Compose persisted program DSP onto ``base_config_path``. ``write``
+    controls the DSP config file; reconcile's dry run leaves it off."""
 
     from jasper.sound.graph_carrier import CarrierCannotHostEq, carrier_for_loaded_config
 
@@ -203,14 +186,11 @@ def materialise_saved_dsp_on_carrier(
 ) -> Path:
     """Write saved program DSP onto a proved carrier and return its path.
 
-    The carrier selects the destination for the atomic write. This
-    function deliberately does not acquire the DSP writer lock, ask CamillaDSP
-    to load the graph, or mutate the saved profile/settings. Its caller owns the
-    surrounding transaction and must re-prove the returned graph before load.
-
-    Carrier incompatibility raises
-    :class:`jasper.sound.graph_carrier.CarrierCannotHostEq`; I/O failures are
-    allowed to propagate. There is no flat-graph fallback.
+    This takes no DSP writer lock, does not ask CamillaDSP to load, and does not
+    change the saved profile/settings. The caller owns the transaction and must
+    re-prove the returned graph before load. An incompatible carrier raises
+    :class:`jasper.sound.graph_carrier.CarrierCannotHostEq`; there is no
+    flat-graph fallback.
     """
 
     return _render_saved_dsp_on_carrier(
@@ -233,13 +213,8 @@ async def load_profile_config(
     output_trim_db: float = 0.0,
     profile_id: str | None = None,
 ) -> tuple[Any, Path, SoundProfile]:
-    """Render and load ``profile`` on top of the currently loaded DSP graph.
-
-    This is the durable sibling of the browser's live-draft path: resolve the
-    current graph to a carrier, re-emit under the shared DSP writer lock, validate,
-    load, confirm, and optionally persist the saved profile.
-    """
-
+    """Render and load ``profile`` on top of the currently loaded DSP graph, and
+    optionally persist it."""
     from jasper.camilla.apply import apply_dsp_config
     from jasper.sound.camilla_yaml import (
         sound_audition_config_path,
@@ -354,15 +329,13 @@ async def reconcile_current_dsp(
 ) -> dict[str, Any]:
     """Refresh the current JTS-owned generated DSP graph from saved intent.
 
-    ``sound_profile.json`` and ``sound_settings.json`` are source of truth. The
-    CamillaDSP YAML is a derived artifact. This function deliberately skips
-    unknown or non-hostable graphs instead of trying to patch arbitrary YAML.
+    ``sound_profile.json`` and ``sound_settings.json`` are the source of truth;
+    the CamillaDSP YAML is derived. An unknown or non-hostable graph is skipped,
+    never patched.
 
-    A CamillaDSP that is DOWN does not abort the pass: the reconcile falls back
-    to :class:`StatefileCamillaController` and converges the graph the box will
-    boot instead (``transport=statefile`` on the result line). One bounded
-    fallback, no retry ladder — either the disk answers on the first read or the
-    ordinary skip result names why it could not.
+    While CamillaDSP is DOWN, the reconcile converges the graph the box will
+    boot instead, through :class:`StatefileCamillaController`
+    (``transport=statefile`` on the result line). There is no retry ladder.
     """
 
     from jasper.camilla.client import CamillaConfigRejected, CamillaUnavailable
@@ -387,17 +360,12 @@ async def reconcile_current_dsp(
             current_path = await cam.get_config_file_path(best_effort=False)
         except CamillaConfigRejected:
             # A LIVE daemon that rejected something is not an absent daemon.
-            # CamillaConfigRejected subclasses CamillaUnavailable, so catching
-            # the parent alone would divert a real config refusal down the
-            # disk path and answer it with a statefile write.
+            # CamillaConfigRejected subclasses CamillaUnavailable, so without
+            # this a config refusal would be answered with a statefile write.
             raise
         except CamillaUnavailable:
-            # The daemon is down, so there is no running graph to read — but
-            # there IS a next one, and the statefile names it. Converging that
-            # is the same job over a different transport; see
-            # StatefileCamillaController. Reassigning ``cam`` moves the whole
-            # remaining pass (dry run, apply, rollback, confirm) onto it, so no
-            # apply logic is duplicated for this branch.
+            # Moves the whole remaining pass (dry run, apply, rollback, confirm)
+            # onto the graph the next start loads.
             cam = StatefileCamillaController(statefile_path)
             transport = "statefile"
             current_path = await cam.get_config_file_path(best_effort=False)

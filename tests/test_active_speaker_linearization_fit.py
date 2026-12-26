@@ -462,8 +462,6 @@ def test_complex_correction_response_carries_minimum_phase():
 
 def test_complex_correction_response_phase_sensitivity_two_branch_sum():
     """#1667 regression — the exact failure shape."""
-    from jasper.audio_measurement.analysis import notch_excluded_tracking_error_db
-    from jasper.audio_measurement.program_analysis.model import VERIFY_NOTCH_EXCLUSION_DB
     from jasper.audio_measurement.program_analysis.response import predicted_branch_sum
 
     fc = 2000.0
@@ -487,14 +485,11 @@ def test_complex_correction_response_phase_sensitivity_two_branch_sum():
     true_db = to_db(predicted_branch_sum(w_branch * H_complex, t_branch, 0.0, 0.0, sign))
     zero_phase_db = to_db(predicted_branch_sum(w_branch * H_zero_phase, t_branch, 0.0, 0.0, sign))
 
-    # Compare each model's predicted summation against truth the SAME way the
-    # VERIFY gate does (notch-excluded max, so the deep-null bins — where any
-    # model is hypersensitive — don't dominate; the divergence measured here is
-    # the shoulder region, exactly what the live gate scored).
-    band = (fc / 2.0, fc * 2.0)
-    _, zero_phase_err = notch_excluded_tracking_error_db(
-        freqs, zero_phase_db, true_db, band,
-        notch_exclusion_db=VERIFY_NOTCH_EXCLUSION_DB, notch_reference_db=true_db)
+    # Judged off the crossover's own deep null, where any model is hypersensitive.
+    band = (freqs >= fc / 2.0) & (freqs <= fc * 2.0)
+    keep = band & (true_db >= np.median(true_db[band]) - 12.0)
+    error = (zero_phase_db - true_db)[keep]
+    zero_phase_err = float(np.max(np.abs(error - np.mean(error))))
     assert zero_phase_err > 1.0, f"zero-phase should mispredict by >1 dB, got {zero_phase_err}"
     # The complex model's exactness against the emitted-biquad truth is pinned
     # independently by the profile-level magnitude/phase parity tests
@@ -1166,6 +1161,17 @@ def test_cd_horn_taper_stays_trailing_when_the_lift_stage_boosts():
     assert slots[0] == "shelf"
     assert slots[-1] == "taper"
     assert slots.count("taper") == 1
+
+
+def test_a_fit_band_above_the_mic_ceiling_gets_no_horn_lift():
+    resp = _tweeter_response(_cd_horn_db(_NATIVE_FREQS_HZ))
+    envelope = compose_envelope(
+        "tweeter", resp, excited_band_hz=(2000.0, 20000.0), mic_tier="consumer",
+        driver_class="compression_horn", excluded_bands_hz=((13000.0, 16000.0),),
+    )
+    fit = fit_driver_linearization(resp, envelope, vocabulary=FitVocabulary(band_hz=(13000.0, 16000.0)))
+    assert fit.fit_band_hz[0] > _mic_ceiling_hz(envelope)
+    assert _hf_spend_db(fit) == 0.0
 
 
 def test_cd_horn_continuation_policy_covers_every_driver_class():

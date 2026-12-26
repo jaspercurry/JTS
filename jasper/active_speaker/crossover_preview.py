@@ -26,12 +26,8 @@ from .driver_protection import (
 
 SCHEMA_VERSION = 2
 CROSSOVER_PREVIEW_KIND = "jts_active_speaker_crossover_preview"
-#: What a candidate that declares no filter/slope is previewed and compiled as.
-#: Public because the /sound/ crossover editor must pre-select the SAME member
-#: of the offered vocabulary this module would fill in — a second default in the
-#: page would let the editor show one filter and the compiler build another.
-#: Both are members of the compiler's own vocabulary, pinned by
-#: ``tests/test_crossover_declaration.py``.
+#: What a candidate that declares no filter/slope is previewed and compiled as. Both are members of the compiler's own
+#: vocabulary.
 DEFAULT_FILTER_TYPE = "Linkwitz-Riley"
 DEFAULT_SLOPE_DB_PER_OCTAVE = 24.0
 
@@ -99,8 +95,6 @@ def _range_ceiling(driver: Mapping[str, Any] | None) -> float | None:
 
 
 def _driver_style_for_role(topology: OutputTopology, role: str) -> str | None:
-    """The topology-declared driver style for one role, or ``None``."""
-
     for group in topology.speaker_groups:
         for channel in group.channels:
             if channel.role == role and channel.driver_style:
@@ -188,13 +182,8 @@ def _build_crossover(
         )
 
     proposed_frequency = candidate_frequency
-    # #2491 disclosure. Preview is the household's confirm-and-commit surface,
-    # and it was silent about a candidate crossing below the upper driver's own
-    # confirmed protective high-pass floor. Preview stays advisory — the hard
-    # refusal for this condition lives on the apply path — but a blocker_count
-    # of 0 on a design the next gate must refuse is a dishonest green, so the
-    # conflict is named here at confirm time. Scoped to the tweeter: that is the
-    # role the apply gate refuses on.
+    # Preview stays advisory, but a zero blocker_count on a design the apply gate must refuse is a dishonest green, so
+    # the conflict is named here (#2491). Scoped to the tweeter: the role the apply gate refuses on.
     protection_floor = (
         declared_protection_highpass_floor_hz(upper_driver)
         if upper_role == "tweeter"
@@ -216,12 +205,8 @@ def _build_crossover(
                 ),
             )
         )
-    # Disclose-and-recommend, never nanny (#2603). A declared low limit BELOW
-    # its style's class default is legal and wins -- that is the ruling -- but
-    # the household confirms designs on this page, so the disagreement is named
-    # here rather than left for someone to discover. Never fires for a
-    # defaulted limit: only a number a human or a research reply actually
-    # declared can disagree with the default.
+    # Disclose, never refuse (#2603): a declared low limit BELOW its style's class default is legal and wins. Never
+    # fires for a defaulted limit.
     upper_style = _driver_style_for_role(topology, upper_role)
     upper_limit = resolve_driver_low_limit(
         upper_driver, role=upper_role, driver_style=upper_style
@@ -258,12 +243,7 @@ def _build_crossover(
             )
         )
 
-    # Disclose-and-recommend, the same rule as the low-limit warning above and
-    # the same number the round's own receipt discloses against
-    # (``TopologyPrescription.recommended_slope_db_per_octave``). Read from the
-    # constant rather than typed here, because a second spelling of a
-    # recommendation is how the design page and the receipt come to name two
-    # different floors for one build.
+    # The same number the round discloses against (``TopologyPrescription.recommended_slope_db_per_octave``).
     slope = _slope(candidate or {})
     if upper_role == "tweeter" and slope < PROTECTION_SLOPE_FLOOR_DB_PER_OCTAVE:
         issues.append(
@@ -317,12 +297,8 @@ def _build_crossover(
             },
         ]
 
-    # Persisted working-crossover values (Slice 0): copy polarity/delay from the
-    # candidate, absent-in -> absent-out. The candidate's own ``lower_polarity``/
-    # ``upper_polarity`` describe ``candidate["between_roles"][0]``/``[1]`` — the
-    # frozenset lookup above loses that order, so realign to THIS function's own
-    # (lower_role, upper_role) convention before copying, or a reversed candidate
-    # would silently swap which driver gets inverted.
+    # The candidate's polarities describe ``candidate["between_roles"]`` in ITS order, which the frozenset lookup
+    # above loses: realign to (lower_role, upper_role), or a reversed candidate would swap which driver gets inverted.
     lower_polarity: str | None = None
     upper_polarity: str | None = None
     delay_ms: float | None = None
@@ -371,8 +347,6 @@ def _build_crossover(
 def build_crossover_preview(
     design_draft: Mapping[str, Any],
 ) -> dict[str, Any]:
-    """Return a versioned crossover preview without hardware side effects."""
-
     issues: list[dict[str, str]] = []
     topology: OutputTopology | None = None
     topology_raw = _as_mapping(design_draft.get("topology"))
@@ -428,11 +402,9 @@ def build_crossover_preview(
     drivers, driver_issues = _driver_map(primary_inputs)
     issues.extend(driver_issues)
     if topology is not None:
-        # One owner, every consumer derives (#2603). Stamped HERE, before the
-        # per-crossover checks read a floor and before ``preview["drivers"]`` is
-        # frozen -- ``preset_binding`` compiles the preset from that payload, so
-        # this is what makes the emitted graph, the load gate, and this page's own
-        # disclosures agree on where each driver stops.
+        # Stamped before the per-crossover checks read a floor and before ``preview["drivers"]`` is frozen:
+        # ``preset_binding`` compiles the preset from that payload, so the emitted graph, the load gate and this page
+        # agree on where each driver stops (#2603).
         drivers = {
             role: apply_driver_low_limit(
                 driver,

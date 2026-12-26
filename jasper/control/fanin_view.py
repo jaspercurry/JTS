@@ -2,11 +2,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The speaker-wide fan-in view: jasper-fanin's STATUS shaped into the fixed,
-source-neutral block the audio-health composer reads.
-
-Every declared music source gets an input slot, so the view serves every
-source, not only AirPlay.
+"""jasper-fanin's STATUS shaped into the fixed, source-neutral block the
+audio-health composer reads. Every declared music source gets an input slot.
 """
 from __future__ import annotations
 
@@ -26,7 +23,6 @@ from jasper.local_sources.music_sources import MUSIC_SOURCE_SPECS, MusicSourceSp
 if TYPE_CHECKING:
     from jasper.platform.status_types import FaninStatus
 
-# The fields of each STATUS block the view keeps.
 _DIRECT_KEYS = (
     "present",
     "health",
@@ -48,8 +44,8 @@ _RESAMPLER_KEYS = (
     "silence_frames",
     "overrun_frames",
     "ratio_ppm",
-    # Inner-controller rail counters (#3464): the "ratio is railing" signal
-    # the ratio_ppm gauge alone only shows if polled at the right moment.
+    # Rail counters (#3464): the ratio_ppm gauge shows railing only if polled at
+    # the right moment.
     "clamp_count",
     "anti_windup_count",
     "lock_count",
@@ -59,9 +55,8 @@ _RESAMPLER_KEYS = (
     "held_target_frames",
     "decay",
 )
-# Ring A back-pressure: `occupancy` counts SLOTS (not frames), and
-# `full_waits` climbs once per publish that had to wait for a live
-# reader to drain one -- the "running too tight" signal (issue #4124).
+# `occupancy` counts SLOTS (not frames), and `full_waits` climbs once per publish
+# that had to wait for a live reader to drain one (issue #4124).
 _OUTPUT_RING_KEYS = (
     "occupancy",
     "slots",
@@ -75,7 +70,6 @@ _OUTPUT_RING_KEYS = (
 
 
 def _sum_or_none(block: Mapping[str, Any], keys: tuple[str, ...]) -> int | None:
-    """Sum of the named counters, or ``None`` unless every one of them is present."""
     total = 0
     for key in keys:
         value = as_int_or_none(block.get(key))
@@ -86,7 +80,6 @@ def _sum_or_none(block: Mapping[str, Any], keys: tuple[str, ...]) -> int | None:
 
 
 def _block(parent: Any, key: str) -> dict[str, Any] | None:
-    """``parent[key]`` when both are dicts, else None."""
     if not isinstance(parent, dict):
         return None
     child = parent.get(key)
@@ -94,7 +87,6 @@ def _block(parent: Any, key: str) -> dict[str, Any] | None:
 
 
 def _subset(block: dict[str, Any] | None, keys: tuple[str, ...]) -> dict[str, Any] | None:
-    """The named fields ``block`` carries, or None without a block."""
     if block is None:
         return None
     return {key: block.get(key) for key in keys if key in block}
@@ -115,8 +107,7 @@ def _lane_counters(inputs_by_label: Mapping[str, Any], key: str) -> dict[str, in
 def _counts(
     now: float, inputs_by_label: Mapping[str, Any], output: Mapping[str, Any],
 ) -> dict[str, Any]:
-    """The monotonic counters one STATUS carries, stamped ``now`` — what the
-    next sample's rates delta against."""
+    """The monotonic counters one STATUS carries, stamped ``now``."""
     airplay = inputs_by_label.get("airplay")
     output_ring = _block(output, "ring")
     return {
@@ -128,8 +119,8 @@ def _counts(
             as_int_or_none(output_ring.get("full_waits"))
             if output_ring is not None else None
         ),
-        # The ring's two loss counters, summed: both mean "a period the reader
-        # never took". An absent counter stays None — "not observed", not zero.
+        # Both loss counters mean "a period the reader never took". An absent
+        # counter stays None: "not observed", not zero.
         "output_ring_drops": (
             _sum_or_none(output_ring, ("stuck_reader_drops", "drop_no_reader"))
             if output_ring is not None else None
@@ -146,11 +137,9 @@ _PER_SOURCE_COUNTERS = ("input_frames", "input_xruns")
 
 
 def _rates(counts: dict[str, Any], prev: dict[str, Any] | None) -> dict[str, Any]:
-    """Each counter's per-second rate since ``prev`` (the previous sample's
-    ``_counts``), keyed as ``counts`` is.
-
-    None throughout without a previous sample, and None for a counter that
-    went backwards (a restart) or was not observed on both sides."""
+    """Each counter's per-second rate since the previous sample's ``_counts``.
+    None without a previous sample, and None for a counter that went backwards
+    (a restart) or was not observed on both sides."""
     if prev is None:
         return {
             **dict.fromkeys(_SCALAR_COUNTERS),
@@ -174,7 +163,6 @@ def _input_observation(
     entry: dict[str, Any] | None,
     rates: dict[str, Any],
 ) -> dict[str, Any]:
-    """One declared source's slot, present or not."""
     direct = _block(entry, "direct")
     frames_rate = rates["input_frames"][spec.id.value]
     xrun_rate = rates["input_xruns"][spec.id.value]
@@ -187,12 +175,6 @@ def _input_observation(
         "xrun_count": as_int(entry.get("xrun_count")) if isinstance(entry, dict) else 0,
         "xruns_per_sec": _rounded(xrun_rate, 3),
         "rms_dbfs": as_float(entry.get("rms_dbfs")) if isinstance(entry, dict) else None,
-        "muted": (
-            entry.get("muted")
-            if isinstance(entry, dict)
-            and isinstance(entry.get("muted"), bool)
-            else None
-        ),
         "health": direct.get("health") if direct is not None else None,
         "direct": _subset(direct, _DIRECT_KEYS),
         "resampler": _subset(_block(entry, "resampler"), _RESAMPLER_KEYS),
@@ -216,7 +198,6 @@ def _observation(
     counts: dict[str, Any],
     rates: dict[str, Any],
 ) -> dict[str, Any]:
-    """The fixed-shape block :attr:`FaninView.current` publishes."""
     watchdog = status.get("watchdog")
     if not isinstance(watchdog, dict):
         watchdog = {}
@@ -224,11 +205,7 @@ def _observation(
         "available": True,
         "input_buffer_frames": as_int(status.get("input_buffer_frames")),
         "selected_input": status.get("selected_input"),
-        # Fixed-shape, source-neutral observations for the outer audio-health
-        # composer. Keep only what explains health; /state retains the full
-        # fan-in STATUS for deep debugging. Every declared source gets a slot,
-        # even when its lane is absent, so adding a source extends the existing
-        # metadata seam rather than another dashboard conditional.
+        # Keep only what explains health; /state retains the full fan-in STATUS.
         "inputs": {
             spec.id.value: _input_observation(
                 spec, inputs_by_label.get(spec.fanin_label), rates,
@@ -265,9 +242,7 @@ def _observation(
 
 
 class FaninView:
-    """One fan-in STATUS read per :meth:`sample`, shaped into :attr:`current`.
-    Rates delta against the previous sample's counters.
-    """
+    """One fan-in STATUS read per :meth:`sample`, shaped into :attr:`current`."""
 
     def __init__(
         self, *, probe: Callable[[], FaninStatus | None] | None = None,

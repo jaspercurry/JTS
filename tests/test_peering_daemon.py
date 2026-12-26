@@ -11,23 +11,23 @@ import pytest
 import pytest_asyncio
 
 from jasper.peering import daemon as daemon_mod
-from jasper.peering.config import PeeringConfig, PeeringMode
+from jasper.peering.config import PeeringConfig
 from jasper.peering.rank import WakeReport
-from jasper.peering.state import TIMER_HEARTBEAT_SEND, PeerState
-from jasper.peering.transport import (
-    IncomingClaim,
-    IncomingEnd,
-    IncomingHeartbeat,
-    IncomingWake,
-    decode,
+from jasper.peering.state import (
+    TIMER_HEARTBEAT_SEND,
+    PeerClaim,
+    PeerEnd,
+    PeerHeartbeat,
+    PeerState,
+    PeerWake,
 )
+from jasper.peering.transport import decode, encode_claim, encode_wake
 from tests._async_wait import wait_signalled
 from tests._socket_paths import short_unix_socket_path as _short_socket_path
 
 
-def _cfg(mode=PeeringMode.ON, primary=False) -> PeeringConfig:
+def _cfg(primary=False) -> PeeringConfig:
     return PeeringConfig(
-        mode=mode,
         peer_id="alice-uuid",
         room="kitchen",
         primary=primary,
@@ -81,11 +81,8 @@ class _FakeTransport:
     async def send(self, payload: bytes) -> None:
         self.sent.append(payload)
 
-    async def inject(self, msg) -> None:
-        if self._on_message is not None:
-            result = self._on_message(msg)
-            if asyncio.iscoroutine(result):
-                await result
+    async def inject(self, raw: bytes) -> None:
+        self._on_message(decode(raw, asyncio.get_running_loop().time()))
 
 
 async def _await_pending_epoch(d, timeout: float = 2.0) -> None:
@@ -102,7 +99,7 @@ async def daemon_setup(monkeypatch):
     transport = _FakeTransport()
     monkeypatch.setattr(daemon_mod, "MulticastTransport", lambda **kw: transport)
 
-    d = daemon_mod.PeeringDaemon(_cfg(mode=PeeringMode.ON))
+    d = daemon_mod.PeeringDaemon(_cfg())
     await d.start()
     try:
         yield d, transport
@@ -146,7 +143,7 @@ async def test_start_failure_unwinds_exactly_what_it_acquired(
     if not bind_fails:
         monkeypatch.setattr(daemon_mod.uds, "serve", _boom)
 
-    d = daemon_mod.PeeringDaemon(_cfg(mode=PeeringMode.ON))
+    d = daemon_mod.PeeringDaemon(_cfg())
     if start_raises:
         with pytest.raises(OSError):
             await d.start()
@@ -176,7 +173,7 @@ async def test_retry_does_not_rerender_avahi_advert(monkeypatch):
     failing_transport = _FakeTransport(raise_on_start=OSError("address in use"))
     monkeypatch.setattr(daemon_mod, "MulticastTransport", lambda **kw: failing_transport)
 
-    d = daemon_mod.PeeringDaemon(_cfg(mode=PeeringMode.ON))
+    d = daemon_mod.PeeringDaemon(_cfg())
     with pytest.raises(OSError):
         await d.start()
     assert render_calls == [1]
@@ -215,7 +212,7 @@ async def test_cancel_during_uds_bind_still_lets_stop_close_the_socket(
 
     monkeypatch.setattr(daemon_mod.uds, "serve", fake_serve)
 
-    d = daemon_mod.PeeringDaemon(_cfg(mode=PeeringMode.ON))
+    d = daemon_mod.PeeringDaemon(_cfg())
     start_task = asyncio.create_task(d.start())
     await wait_signalled(bind_started, "bind_started", producer=start_task)
     start_task.cancel()
@@ -228,28 +225,6 @@ async def test_cancel_during_uds_bind_still_lets_stop_close_the_socket(
 
     await d.stop()
     assert closed.is_set()
-
-
-# ---------- mode=OFF: nothing happens ----------
-
-
-async def test_mode_off_start_is_noop(monkeypatch, avahi_uninstalls):
-    """An OFF household is the default: neither start() nor stop() may
-    reach the filesystem (render or remove the Avahi service file) on a
-    jasper-control restart."""
-    transport_constructed = []
-    monkeypatch.setattr(
-        daemon_mod, "MulticastTransport",
-        lambda **kw: transport_constructed.append(1) or _FakeTransport(),
-    )
-    d = daemon_mod.PeeringDaemon(_cfg(mode=PeeringMode.OFF))
-    await d.start()
-    # No transport, no UDS, nothing.
-    assert transport_constructed == []
-    assert d._uds_server is None
-    assert d._transport is None
-    await d.stop()  # safe to call even though start was a noop
-    assert avahi_uninstalls == []
 
 
 async def test_stop_cancels_retained_send_tasks(daemon_setup):
@@ -305,7 +280,7 @@ async def test_stop_refuses_send_spawned_while_cancellation_yields(daemon_setup)
     assert daemon._send_tasks == set()
 
 
-# ---------- mode=ON, solo arbitration ----------
+# ---------- solo arbitration ----------
 
 
 async def test_solo_arbitrate_wins(daemon_setup):
@@ -327,12 +302,12 @@ async def test_solo_arbitrate_broadcasts_wake_then_claim(daemon_setup):
         "score": 0.8, "snr_db": 18.0, "rms_dbfs": -22.0, "can_serve": True,
     })
     # Both should be in transport.sent. Verify by decoding.
-    parsed = [decode(p) for p in transport.sent]
-    assert any(isinstance(m, IncomingWake) for m in parsed)
-    assert any(isinstance(m, IncomingClaim) for m in parsed)
+    parsed = [decode(p, 0.0) for p in transport.sent]
+    assert any(isinstance(m, PeerWake) for m in parsed)
+    assert any(isinstance(m, PeerClaim) for m in parsed)
 
 
-# ---------- mode=ON, peer outbids us ----------
+# ---------- peer outbids us ----------
 
 
 async def test_peer_higher_confidence_makes_us_lose(daemon_setup):
@@ -354,7 +329,7 @@ async def test_peer_higher_confidence_makes_us_lose(daemon_setup):
         peer_id="bob-uuid", score=0.9, snr_db=22.0, rms_dbfs=-15.0,
         primary=False, can_serve=True,
     )
-    await transport.inject(IncomingWake(epoch=epoch, report=bob_report, ts_ns=0))
+    await transport.inject(encode_wake(epoch=epoch, report=bob_report, ts_ns=0))
 
     # Wait for arb window to close + dispatch to complete.
     result = await task
@@ -374,7 +349,7 @@ async def test_foreign_claim_makes_us_lose(daemon_setup):
     assert epoch is not None
 
     # Bob CLAIMs the session right away.
-    await transport.inject(IncomingClaim(epoch=epoch, peer_id="bob-uuid", ts_ns=0))
+    await transport.inject(encode_claim(epoch=epoch, peer_id="bob-uuid", ts_ns=0))
 
     result = await task
     assert result["result"] == "LOSE"
@@ -400,16 +375,16 @@ async def test_session_started_then_ended(daemon_setup):
     await d._handle_session_started(epoch)
     # Send is spawned as a fire-and-forget task — yield to let it run.
     await asyncio.sleep(0)
-    parsed = [decode(p) for p in transport.sent]
-    assert any(isinstance(m, IncomingHeartbeat) for m in parsed)
+    parsed = [decode(p, 0.0) for p in transport.sent]
+    assert any(isinstance(m, PeerHeartbeat) for m in parsed)
 
     transport.sent.clear()
     # Voice tells us the turn ended.
     await d._handle_session_ended(epoch, "user_silence")
     await asyncio.sleep(0)
-    parsed = [decode(p) for p in transport.sent]
+    parsed = [decode(p, 0.0) for p in transport.sent]
     assert any(
-        isinstance(m, IncomingEnd) and m.reason == "user_silence"
+        isinstance(m, PeerEnd) and m.reason == "user_silence"
         for m in parsed
     )
 
@@ -425,7 +400,7 @@ async def test_own_datagram_is_dropped_before_dispatch(daemon_setup):
     own = d._cfg.peer_id
     before = d._sm.state
 
-    await transport.inject(IncomingWake(
+    await transport.inject(encode_wake(
         epoch="ep-self",
         report=WakeReport(
             peer_id=own, score=0.99, snr_db=30.0,
@@ -433,7 +408,7 @@ async def test_own_datagram_is_dropped_before_dispatch(daemon_setup):
         ),
         ts_ns=0,
     ))
-    await transport.inject(IncomingClaim(epoch="ep-self", peer_id=own, ts_ns=0))
+    await transport.inject(encode_claim(epoch="ep-self", peer_id=own, ts_ns=0))
 
     assert d._sm.state is before
     assert d._pending_epoch is None
@@ -444,12 +419,12 @@ async def test_own_datagram_is_dropped_before_dispatch(daemon_setup):
 
 async def _arm_suppressed(d, transport):
     """A peer CLAIMed first, so we are SUPPRESSED for its session."""
-    await transport.inject(IncomingClaim(epoch="ep-bob", peer_id="bob-uuid", ts_ns=0))
+    await transport.inject(encode_claim(epoch="ep-bob", peer_id="bob-uuid", ts_ns=0))
 
 
 async def _arm_adopted_round(d, transport):
     """A peer heard the utterance first, so we are CANDIDATE in its round."""
-    await transport.inject(IncomingWake(
+    await transport.inject(encode_wake(
         epoch="ep-bob",
         report=WakeReport(
             peer_id="bob-uuid", score=0.7, snr_db=20.0,
@@ -462,7 +437,7 @@ async def _arm_adopted_round(d, transport):
 async def _claim_for_our_epoch(d, transport):
     await _await_pending_epoch(d)
     await transport.inject(
-        IncomingClaim(epoch=d._pending_epoch, peer_id="bob-uuid", ts_ns=0),
+        encode_claim(epoch=d._pending_epoch, peer_id="bob-uuid", ts_ns=0),
     )
 
 
@@ -532,9 +507,9 @@ async def test_a_wake_after_a_win_that_never_closed_is_answered(
     assert reply["epoch"] not in ("", old)
     # A round that closed by itself, not the RPC failing open.
     assert d._sm.state is PeerState.WINNER
-    sent = [decode(p) for p in transport.sent]
+    sent = [decode(p, 0.0) for p in transport.sent]
     assert [
-        (m.epoch, m.reason) for m in sent if isinstance(m, IncomingEnd)
+        (m.epoch, m.reason) for m in sent if isinstance(m, PeerEnd)
     ] == [(old, end_reason)]
     assert TIMER_HEARTBEAT_SEND not in d._timers
 
@@ -550,7 +525,7 @@ async def test_foreign_claim_for_another_epoch_leaves_us_arbitrating(daemon_setu
     }))
     await _await_pending_epoch(d)
     await transport.inject(
-        IncomingClaim(epoch="ep-other", peer_id="bob-uuid", ts_ns=0),
+        encode_claim(epoch="ep-other", peer_id="bob-uuid", ts_ns=0),
     )
 
     result = await asyncio.wait_for(rpc, timeout=daemon_mod.ARBITRATE_RPC_TIMEOUT_SEC * 2)

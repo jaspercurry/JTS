@@ -2,14 +2,9 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The env files the reconcile pass publishes: the outputd.env candidate it
-stages, validates and commits; fan-in's route keys and outputd's latency
-floor, both planned by :mod:`jasper.route.plan`; and the published
-files' group and mode.
-
-Each step takes the pass, whose state says where the stage is and what the
-steps before it wrote; ``Pass.execute`` decides the order.
-"""
+"""The env files the reconcile pass publishes: the staged outputd.env
+candidate, fan-in's route keys and outputd's latency floor (both planned by
+:mod:`jasper.route.plan`), and the published files' group and mode."""
 
 from __future__ import annotations
 
@@ -79,9 +74,8 @@ def stage_outputd_env(run: Pass) -> None:
             reason="stage_lock_unheld",
         )
     if held:
-        # Debris an earlier pass could not clean (a SIGKILL mid-stage).
-        # Gated on the hold: a refused hold means a live holder mid-stage,
-        # whose in-flight candidate this must not delete.
+        # Debris of a SIGKILL mid-stage. Gated on the hold: a refused hold
+        # means a live holder, whose in-flight candidate this must not delete.
         for stale in directory.glob(".outputd.env.candidate.*"):
             stale.unlink(missing_ok=True)
             Path(env_lock_path(str(stale))).unlink(missing_ok=True)
@@ -182,7 +176,7 @@ def commit_outputd_env_stage(run: Pass) -> bool:
 
 
 def apply_route_env(run: Pass) -> bool:
-    """Apply the route-owned fan-in env actions. Returns whether it moved."""
+    """Apply the route-owned fan-in env actions; whether the file moved."""
     # lazy: import cost — the route plan is a policy layer the --print-env
     # path never reaches (ADR-0226).
     from jasper.route.plan import resolve_audio_route_profile, route_owned_env_actions
@@ -216,14 +210,9 @@ def apply_route_env(run: Pass) -> bool:
 def apply_latency_floor_env(run: Pass, dac_id: str) -> None:
     """Apply the active DAC's codified latency floor into outputd.env.
 
-    The decisions come from jasper.route.plan (operator env >
-    profile floor > packaged default, in one policy layer); this only
-    performs the requested mutations and reports whether the file moved.
-
-    A probe that cannot answer leaves the floor keys ALONE, the same way
-    the DAC-format probe does: clearing them would silently drop a tuned box
-    to packaged defaults with no error anywhere, while a stale floor is the
-    loud option.
+    A probe that cannot answer leaves the floor keys ALONE: clearing them
+    would silently drop a tuned box to packaged defaults, while a stale floor
+    is the loud option.
     """
     # lazy: import cost — --print-env never reaches the floor policy (ADR-0226).
     from jasper.route.plan import outputd_floor_plan

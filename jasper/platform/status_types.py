@@ -2,17 +2,16 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The fan-in and outputd STATUS replies' shapes, read by
-:mod:`jasper.platform.status_socket`'s callers.
+"""The shapes of the fan-in and outputd STATUS replies.
 
-The key lists are the daemons' committed
-``rust/jasper-<daemon>/status-contract.json``; tests/test_wire_contracts.py
-pins these types to them. A block typed ``dict[str, Any]`` is one no reader
-indexes by name. ``NotRequired`` marks a key the daemon omits.
+The key lists are the daemons' committed ``rust/jasper-<daemon>/status-contract.json``;
+tests/test_wire_contracts.py compares these types with them. A block typed
+``dict[str, Any]`` is one no reader indexes by name. ``NotRequired`` marks a key the daemon
+omits.
 
-Runtime code imports this module only under ``TYPE_CHECKING``, so the small
-processes do not pay for building the classes. No ``from __future__ import
-annotations`` here: it would empty ``__optional_keys__`` at runtime.
+Import this only under ``TYPE_CHECKING``, so the small processes do not pay for building the
+classes. No ``from __future__ import annotations`` here: it would empty
+``__optional_keys__`` at runtime.
 """
 from typing import Any, NotRequired, TypedDict
 
@@ -68,7 +67,6 @@ class FaninInput(TypedDict):
     frames_read: float
     label: str
     last_xrun_age_ms: float | None
-    muted: bool
     pcm: str
     # Only on a lane whose resampler is armed (state.rs `input.resampler`).
     resampler: NotRequired[FaninResampler]

@@ -2,19 +2,15 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""systemd watchdog heartbeat with progress-sentinel guard.
+"""systemd watchdog heartbeat with progress-sentinel guard (ADR-0487).
 
-The watchdog rung of the resilience ladder (ADR-0487). Pairs with
-`Type=notify` + `WatchdogSec=N` in the daemon's unit: the work loop calls
-`Heartbeat.bump()` per unit of useful work, and a background thread notifies
-`WATCHDOG=1` every `interval_sec` ONLY if `now - last_progress` is under
-`stale_threshold_sec`. A wedged loop stops the pats, `WatchdogSec=` expires and
-`Restart=` brings the daemon back (see deploy/systemd/jasper-aec-bridge.service).
+Pairs with `Type=notify` + `WatchdogSec=N`: the work loop calls `Heartbeat.bump()` per unit
+of useful work, and a background thread notifies `WATCHDOG=1` every `interval_sec` ONLY if
+the last progress is under `stale_threshold_sec` old. A wedged loop stops the pats and
+`Restart=` brings the daemon back.
 
-A wedge inside a blocking C call can hold the GIL indefinitely, so Python's own
-signal handler never runs and SIGTERM does nothing; only the watchdog timer's
-recovery path gets the daemon back (see the watchdog comment block in that
-unit).
+A wedge inside a blocking C call can hold the GIL indefinitely, so Python's own signal
+handler never runs and SIGTERM does nothing; systemd's watchdog timer still recovers it.
 """
 from __future__ import annotations
 
@@ -32,8 +28,6 @@ logger = logging.getLogger("jasper.watchdog")
 
 
 class Heartbeat:
-    """Progress-sentinel-driven systemd watchdog notifier."""
-
     def __init__(
         self,
         stale_threshold_sec: float = 5.0,
@@ -47,10 +41,8 @@ class Heartbeat:
         self._last_progress = monotonic()
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
-        # `NOTIFY_SOCKET` unset means we're not running under `Type=notify`
-        # systemd (tests, a REPL, a manual `python -m` invocation) — the
-        # notify_* calls below already no-op on that themselves, so this
-        # only decides whether the heartbeat thread is worth starting.
+        # Unset outside `Type=notify` systemd (tests, a manual run); this decides only
+        # whether the heartbeat thread is worth starting.
         self._enabled = bool(os.environ.get("NOTIFY_SOCKET"))
 
     @property
@@ -58,13 +50,11 @@ class Heartbeat:
         return self._enabled
 
     def bump(self) -> None:
-        """Mark forward progress. Cheap; safe to call every frame."""
+        """Mark forward progress. Cheap enough for every frame."""
         self._last_progress = self._monotonic()
 
     def start(self) -> None:
-        """Send `READY=1` and start the heartbeat thread.
-
-        No-op outside systemd (`NOTIFY_SOCKET` unset)."""
+        """Send `READY=1` and start the heartbeat thread. No-op outside systemd."""
         if not self._enabled:
             return
         notify_ready()
@@ -74,10 +64,8 @@ class Heartbeat:
         self._thread.start()
 
     def stop(self) -> None:
-        """Signal STOPPING and join the heartbeat thread.
-
-        Idempotent. Daemon shutdown paths should call this in a
-        `finally:` block so systemd sees the clean exit signal."""
+        """Signal STOPPING and join the heartbeat thread. Idempotent; call it in a
+        `finally:` block so systemd sees the clean exit."""
         if not self._enabled:
             return
         self._stop.set()
@@ -89,9 +77,7 @@ class Heartbeat:
             self._thread.join(timeout=1.0)
 
     def _run(self) -> None:
-        # `Event.wait()` returns True if stop was set, False on timeout.
-        # Suppression is reported on its edges only: the tick cadence is not
-        # news, and systemd kills the unit while it holds.
+        # Suppression is reported on its edges only: systemd kills the unit while it holds.
         suppressed_ticks = 0
         while not self._stop.wait(self._interval):
             since = self._monotonic() - self._last_progress
@@ -103,8 +89,7 @@ class Heartbeat:
                 try:
                     notify_watchdog()
                 except Exception:  # noqa: BLE001
-                    # Don't crash the heartbeat thread on a transient
-                    # socket error -- try again next tick.
+                    # A transient socket error must not end the thread.
                     logger.exception("systemd WATCHDOG=1 notify failed")
             else:
                 if not suppressed_ticks:

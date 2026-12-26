@@ -15,6 +15,7 @@ import urllib.request
 import httpx
 import pytest
 
+from jasper.platform.systemd import make_http_server
 from jasper.tools import home_assistant_client as ha_mod
 from jasper.web import home_assistant_setup as ha_setup
 from jasper.control.service_restart import RestartOutcome
@@ -41,6 +42,8 @@ _REAL_VERIFY_SYNC = ha_setup.verify_sync
         ("https://my-ha.example.com", "https://my-ha.example.com"),
         ("https://my-ha.example.com:8443/api", "https://my-ha.example.com:8443"),
         ("  http://x:8123  ", "http://x:8123"),
+        ("HTTP://x:8123", "http://x:8123"),
+        ("ftp://x", ""),
         ("", ""),
         ("[::1", ""),
     ],
@@ -246,7 +249,9 @@ def wizard_server(tmp_path, monkeypatch):
     # mDNS scanner returns [] in tests (no live LAN browse).
     monkeypatch.setattr(ha_setup, "discover_sync", lambda timeout=None: [])
 
-    server = ha_setup.make_server(("127.0.0.1", 0), state_path=state_path)
+    server = make_http_server(
+        ("127.0.0.1", 0), ha_setup._make_handler({"state_path": state_path}),
+    )
     th = threading.Thread(target=server.serve_forever, daemon=True)
     th.start()
     port = server.server_address[1]
@@ -486,13 +491,16 @@ def test_save_with_invalid_token_keeps_url_drops_token(wizard_server, monkeypatc
         ha_setup, "verify_sync",
         lambda url, token, *, verify_ssl=True: {"ok": False, "error": "Token wasn't accepted."},
     )
-    status, _, loc = _post(f"{base_url}/save", {
+    status, body, _ = _post(f"{base_url}/save", {
         "url": "homeassistant.local",
         "token": "bad-token",
         "agent_id": "",
     })
-    assert status == 303
-    assert "Token wasn't accepted" in urllib.parse.unquote(loc)
+    # The answer is state 2: the URL is there and the token field is empty.
+    assert status == 422
+    assert "Token wasn&#x27;t accepted" in body
+    assert 'value="http://homeassistant.local:8123"' in body
+    assert "bad-token" not in body
     saved = _read_env(state_path)
     # URL persisted, token dropped, daemon NOT restarted
     assert saved[ha_setup.ENV_URL] == "http://homeassistant.local:8123"
@@ -500,21 +508,30 @@ def test_save_with_invalid_token_keeps_url_drops_token(wizard_server, monkeypatc
     assert restarts == []
 
 
-def test_save_rejects_garbage_url(wizard_server, monkeypatch):
+@pytest.mark.parametrize("url, shown", [
+    ("://not-a-url", "://not-a-url"),
+    ("ftp://homeassistant.local", "ftp://homeassistant.local"),
+    ("ftp://user:typed-token@homeassistant.local", ""),
+    ("ftp://homeassistant.local?api_password=typed-token", ""),
+    ("ftp://" + "typed-token" * 16, ""),
+])
+def test_save_rejects_garbage_url(wizard_server, monkeypatch, url, shown):
     base_url, state_path, _ = wizard_server
     # Make sure verify never runs for an unparseable URL
     monkeypatch.setattr(
         ha_setup, "verify_sync",
         lambda url, token, *, verify_ssl=True: pytest.fail("verify should not be called"),
     )
-    status, _, loc = _post(f"{base_url}/save", {
-        "url": "://not-a-url",
-        "token": "t",
+    status, body, _ = _post(f"{base_url}/save", {
+        "url": url,
+        "token": "typed-token",
         "agent_id": "",
     })
-    assert status == 303
-    msg = urllib.parse.unquote(loc)
-    assert "Couldn't parse" in msg or "URL" in msg
+    assert status == 422
+    assert "banner--danger" in body
+    assert f'value="{shown}"' in body
+    assert "typed-token" not in body
+    assert ha_setup.read_env_file(state_path) == {}
 
 
 def test_disconnect_clears_token_keeps_recent_urls(wizard_server):

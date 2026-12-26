@@ -6,8 +6,7 @@
 output variants, the sub crossover corner and measurement target ids.
 
 Stdlib-only and hardware-free, so the output topology, the active-speaker model
-and the tuning programs share one table without importing the DAC or fan-in
-bindings.
+and the tuning programs share one table without importing DAC or fan-in bindings.
 """
 
 from __future__ import annotations
@@ -24,6 +23,7 @@ MAIN_DRIVER_ROLES_BY_MODE = {
     "active_2_way": ("woofer", "tweeter"),
     "active_3_way": ("woofer", "mid", "tweeter"),
 }
+ACTIVE_MAIN_MODES = frozenset(MAIN_DRIVER_ROLES_BY_MODE) - {PASSIVE_MAIN_MODE}
 WAY_COUNT_BY_MAIN_MODE = {mode: len(roles) for mode, roles in MAIN_DRIVER_ROLES_BY_MODE.items()}
 ADJACENT_PAIRS_BY_MAIN_MODE = {
     mode: tuple(zip(roles, roles[1:])) for mode, roles in MAIN_DRIVER_ROLES_BY_MODE.items()
@@ -38,13 +38,11 @@ SUPPORTED_ROLES = {
 OUTPUT_VARIANT_SCHEMA_VERSION = 2
 SUPPORTED_OUTPUT_VARIANTS = {"primary", "rear"}
 
-# The local-DAC sub's bass-management crossover corner (Hz) and its legal
-# bounds (jasper.active_speaker.LocalSubwoofer): the sub output LR4 low-passes
-# here and the mains' lowest driver LR4 high-passes at the SAME corner. The
-# 200 Hz ceiling is load-bearing safety: the graph verifier refuses a sub
-# low-pass or a mains high-pass whose corner is outside these bounds, because a
-# "low-pass" at a high corner feeds a bass driver full-range energy.
-# LR4 (order 4) is the standard sub/main slope; both halves at order 4.
+# The local-DAC sub's bass-management crossover corner (Hz) and its legal bounds:
+# the sub output LR4 low-passes here and the mains' lowest driver LR4 high-passes
+# at the SAME corner. The 200 Hz ceiling is load-bearing safety: the graph verifier
+# refuses a sub low-pass or a mains high-pass whose corner is outside these bounds,
+# because a "low-pass" at a high corner feeds a bass driver full-range energy.
 DEFAULT_SUB_CROSSOVER_HZ = 80.0
 SUB_CROSSOVER_HZ_LO = 40.0
 SUB_CROSSOVER_HZ_HI = 200.0
@@ -54,9 +52,8 @@ SUB_CROSSOVER_ORDER = 4
 def measurement_target_id(role: str, output_variant: str = "primary") -> str:
     """One physical driver output's identity inside a speaker group.
 
-    A primary output's id IS its role, so every role-keyed measurement map on a
-    primary-only speaker is unchanged; a rear woofer adds ``woofer:rear``
-    (ADR-0316). :func:`physical_target_id` is the same id under its group.
+    A primary output's id IS its role; a rear woofer adds ``woofer:rear``
+    (ADR-0316).
     """
     return role if output_variant == "primary" else f"{role}:{output_variant}"
 
@@ -82,14 +79,10 @@ class CardioidCabinet(NamedTuple):
 
 
 def cardioid_cabinets(outputs: Iterable[tuple[str, str, str, int]]) -> dict[str, CardioidCabinet]:
-    """Each side's cardioid cabinet over ``(side, role, variant, index)``
-    outputs, or ``{}`` when any main side is not one.
-
-    The one answer to "is this a cardioid speaker" (ADR-0481): every main side
-    is exactly one rear output, one front output of the rear's role, and one
-    output of the other role. A subwoofer output is not a side and changes
-    nothing.
-    """
+    """Each side's cardioid cabinet over ``(side, role, variant, index)`` outputs,
+    or ``{}`` when any main side is not one (ADR-0481): exactly one rear output,
+    one front output of the rear's role, and one output of the other role. A
+    subwoofer output is not a side and changes nothing."""
     sides: dict[str, list[tuple[str, str, int]]] = {}
     for side, role, variant, index in outputs:
         if role != "subwoofer":

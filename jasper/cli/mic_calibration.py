@@ -15,9 +15,8 @@ import argparse
 from pathlib import Path
 from typing import Any
 
-# The model registry is the numpy-free leaf's, so `models` and the label
-# default cost nothing to import; everything else here reaches `calibration`
-# lazily because that module pulls numpy.
+# Numpy-free, so `models` and the label default cost nothing to import; `calibration` pulls
+# numpy, so everything else here imports it lazily.
 from jasper.audio_measurement.mic_identity import (
     DEFAULT_SIGN_CONVENTION,
     SUPPORTED_MODELS,
@@ -41,16 +40,13 @@ from ._refusal import (
     refuse_unreadable_paths,
 )
 
-#: The model/serial pair names no lookup the vendor fetchers can make: an
-#: unregistered model key, a serial with nothing in it, or a miniDSP serial
-#: with no digits.
+#: An unregistered model key, an empty serial, or a miniDSP serial with no digits.
 REFUSE_LOOKUP_INVALID = "mic_calibration_lookup_invalid"
 #: The vendor answered, and holds no calibration for that serial.
 REFUSE_VENDOR_NOT_FOUND = "mic_calibration_vendor_not_found"
 #: The vendor lookup could not be completed at all.
 REFUSE_VENDOR_UNREACHABLE = "mic_calibration_vendor_unreachable"
-#: The vendor sends the lookup somewhere other than its own https host (a link
-#: or redirect to cleartext, a LAN, loopback or another host).
+#: The vendor sends the lookup somewhere other than its own https host.
 REFUSE_VENDOR_LINK_OFF_HOST = "mic_calibration_vendor_link_off_host"
 #: No household microphone has been registered yet.
 REFUSE_NONE_REGISTERED = "mic_calibration_none_registered"
@@ -75,26 +71,20 @@ def _calibration_root() -> Path:
 
 
 def _store_detail(exc: OSError) -> str:
-    # The calibration root is root-owned, group `jasper`; the login account is
-    # in neither, so writing it needs sudo.
+    # The root is root-owned, group `jasper`; the login account is in neither.
     hint = " — run with sudo" if isinstance(exc, PermissionError) else ""
     return f"{_calibration_root()}: {exc}{hint}"
 
 
 def _label_for(model_key: str) -> str:
-    """How an unlabelled upload names its mic: the registry's label when the
-    model is one JTS knows, else the generic one."""
+    """How an unlabelled upload names its mic."""
     spec = SUPPORTED_MODELS.get(model_key) or {}
     return str(spec.get("label") or "Other calibrated mic")
 
 
 def _established(verb: str, record: Any, *, serial: str | None) -> int:
-    """Remember ``record`` as the household mic and answer with what it is.
-
-    The record is read back rather than echoed: :func:`save_household_mic` is
-    documented fail-soft, so what the household HAS is what the file says,
-    not what this asked for.
-    """
+    """Remember ``record`` as the household mic and answer with what it is. The record is read
+    back rather than echoed, because :func:`save_household_mic` is fail-soft."""
     save_household_mic(record, serial=serial)
     stored = read_household_mic(path=household_mic_path())
     return _answer(verb, record.public_metadata(), stored.to_dict() if stored is not None else None)
@@ -131,9 +121,8 @@ def _cmd_fetch(args: argparse.Namespace) -> int:
         lookup_invalid,
     )
 
-    # The lookup arguments are judged HERE so the ValueError left below is the
-    # vendor file failing to parse (store_calibration's, raised inside the
-    # fetch) and not an argument this could have named itself.
+    # Judged HERE so the ValueError left below is the vendor file failing to parse, and not an
+    # argument this could have named itself.
     problem = lookup_invalid(args.model, args.serial)
     if problem:
         return failed(EXIT_REFUSED, REFUSE_LOOKUP_INVALID, problem)
@@ -245,10 +234,8 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     upload.add_argument("--serial", default=None, help="the serial printed on the mic")
     upload.add_argument("--label", default=None, help="how this mic is named in reports")
     upload.add_argument("--orientation", default="unknown", help="0deg, 90deg or unknown")
-    # A measurement-mic calibration file states the mic's RESPONSE, which is
-    # what every model in SUPPORTED_MODELS declares; the correction is its
-    # negation. A caller that omits the flag gets that answer, not the
-    # opposite one.
+    # A measurement-mic calibration file states the mic's RESPONSE, which is what every model in
+    # SUPPORTED_MODELS declares; the correction is its negation.
     upload.add_argument(
         "--sign-convention", default=DEFAULT_SIGN_CONVENTION,
         choices=("response", "correction"),

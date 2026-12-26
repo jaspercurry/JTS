@@ -45,10 +45,8 @@ def _header(headers: HeadersLike, name: str) -> str:
 def normalize_host(value: str | None) -> str:
     """Return a lowercase host without port or trailing dot.
 
-    Accepts normal Host values (`jts.local:8780`), bracketed IPv6
-    (`[::1]:8780`), and bare IPv6 (`::1`). Invalid or empty inputs
-    normalize to the empty string, which callers treat as "no Host
-    header" rather than as an allowed hostname.
+    Accepts `jts.local:8780`, `[::1]:8780` and `::1`. Empty input normalizes to "", which
+    callers treat as "no Host header", never as an allowed hostname.
     """
     raw = (value or "").strip()
     if not raw:
@@ -59,8 +57,7 @@ def normalize_host(value: str | None) -> str:
             return raw.lower().rstrip(".")
         return raw[1:end].lower().rstrip(".")
     if "@" in raw:
-        # Host headers do not have userinfo. Return a value that will
-        # fail the allowlist instead of trying to salvage it.
+        # Host headers have no userinfo: return a value that fails the allowlist.
         return raw.lower().rstrip(".")
     if raw.count(":") == 1:
         raw = raw.rsplit(":", 1)[0]
@@ -109,18 +106,14 @@ def _is_private_or_loopback_ip(
 
 
 def _is_avahi_suffix_of_local_hostname(host: str) -> bool:
-    """True when ``host`` is Avahi's RFC 6762 collision rename of THIS
-    machine's hostname: ``jts`` → ``jts-2`` / ``jts-3`` / …, with or
-    without ``.local``.
+    """True when ``host`` is Avahi's RFC 6762 collision rename of THIS machine's hostname:
+    ``jts`` → ``jts-2`` / ``jts-3`` / …, with or without ``.local``.
 
-    When two devices claim the same name, Avahi silently renames the
-    loser; the OS hostname doesn't change, so the static allowlist
-    would reject the only name the speaker is still reachable as — a
-    full management-UI lockout with no self-heal. Accepting the
-    numeric-suffix family of *our own* hostname closes that window with
-    zero subprocess/file I/O: ``.local`` names can't be attacker
-    public-DNS names (RFC 6762 reserves them for mDNS), and a
-    non-numeric or foreign-base suffix still fails."""
+    When two devices claim the same name, Avahi silently renames the loser and the OS
+    hostname does not change, so the static allowlist would reject the only name the speaker
+    is still reachable as. Safe to accept: ``.local`` names can't be attacker public-DNS
+    names (RFC 6762 reserves them for mDNS), and a non-numeric or foreign-base suffix still
+    fails."""
     base = host[: -len(".local")] if host.endswith(".local") else host
     local = normalize_host(socket.gethostname())
     if local.endswith(".local"):
@@ -142,18 +135,15 @@ def is_allowed_management_host(
 ) -> bool:
     """Return True for hostnames/IPs a household should legitimately use.
 
-    ``extra_hosts`` yields normalized names the caller observed this
-    speaker actually answering to — the OS hostname and Avahi's
-    post-collision FQDN, which the static rules cannot derive once
-    ``hostname`` and the advertised name diverge. A callable, called only
-    once the static rules miss, so the common request pays no lookup;
-    ``jasper.identity.identity_state`` binds it (a ``stat()`` of identity.env) and
-    owns the composition — this module sits below it.
+    ``extra_hosts`` yields the normalized names this speaker was observed to answer to,
+    which the static rules cannot derive once ``hostname`` and the advertised name diverge.
+    A callable, called only once the static rules miss, so the common request pays no
+    lookup. ``jasper.identity.identity_state`` binds it.
     """
     normalized = normalize_host(host)
     if not normalized:
-        # HTTP/1.0 clients and a few tiny embedded clients omit Host.
-        # That is not a browser DNS-rebinding shape, so keep it working.
+        # HTTP/1.0 and tiny embedded clients omit Host; that is not a browser
+        # DNS-rebinding shape.
         return True
     if normalized in _configured_hostnames(configured_hostname):
         return True
@@ -233,13 +223,10 @@ def mutating_request_allowed(
     configured_hostname: str | None = None,
     extra_hosts: Callable[[], AbstractSet[str]] = frozenset,
 ) -> tuple[bool, str]:
-    """Validate Host/Origin for a state-changing management request.
+    """Validate Host, Fetch Metadata and Origin for a state-changing management request.
 
-    Returns `(allowed, reason)`, where `reason` is stable enough for
-    logs/tests. Browser requests with an Origin header must come from
-    the same normalized host as the target request. Non-browser clients
-    are allowed when their Host header is missing or on the management
-    allowlist.
+    Returns `(allowed, reason)`. An Origin must match the Host it targets; a missing Host or
+    Origin is allowed.
     """
     request_host = normalize_host(_header(headers, "Host"))
     if request_host and not is_allowed_management_host(

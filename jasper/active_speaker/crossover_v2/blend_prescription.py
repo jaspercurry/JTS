@@ -4,35 +4,30 @@
 
 """ONE blend-region shape correction, prescribed from outside this process.
 
-The model proposes; the harness disposes. Nothing here applies anything, loads
-a graph, or grades a round: it reads one JSON document as hostile data and
-returns a validated :class:`BlendPrescription` or a refusal naming which gate
-said no, by slug from :data:`BLEND_PRESCRIPTION_REFUSAL_REASONS` and never by
-prose. Refusals raise and are never clamped to the boundary.
-
-A prescription is cuts only: :func:`_check_bounds` refuses every positive
-gain, and :data:`BOOST_ROUTE_UNAVAILABLE` says why. The filter count and the
-crossover region are advisories in the receipt (ADR-0461).
+Nothing here applies anything, loads a graph, or grades a round: it reads one
+JSON document as hostile data and returns a validated
+:class:`BlendPrescription` or a refusal naming, by slug from
+:data:`BLEND_PRESCRIPTION_REFUSAL_REASONS`, which gate said no. Refusals raise
+and are never clamped to the boundary. The filter count and the crossover
+region are advisories (ADR-0461).
 """
 
 from __future__ import annotations
 
 from ._prescription_common import (
     PRESCRIPTION_MALFORMED as _PRESCRIPTION_MALFORMED,
-    Advisory, BlendPrescriptionRefused, advise, parse_peq, peq_list, refuse, read_prescriber,
-    read_rationale,
+    Advisory, BlendPrescriptionRefused, Header, advise, check_evaluable, check_header, parse_peq, peq_list, refuse,
+    read_prescriber, read_rationale,
 )
 
 import hashlib
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import partial
 from typing import Any
 
-# Leaf of the crossover_v2 DAG: no session, no flow, no web. Bounds are
-# imported from the ONE biquad evaluator and the deterministic solver, not
-# restated.
+# Leaf of the crossover_v2 DAG: no session, no flow, no web.
 from jasper.platform.biquad import EVALUABLE_HZ_MAX, EVALUABLE_HZ_MIN, EVALUABLE_Q_MAX, EVALUABLE_Q_MIN
 
 __all__ = [
@@ -46,11 +41,9 @@ __all__ = [
     "PRESCRIPTION_MAX_BYTES",
     "PRESCRIPTION_MAX_GAIN_DB",
     "PRESCRIPTION_SCHEMA_VERSION",
-    "PROHIBITED_PRESCRIPTION_KEYS",
     "BlendPrescription",
     "BlendPrescriptionRefused",
     "blend_prescription_to_candidate_fields",
-    "find_prohibited_keys",
     "prescription_response_format",
     "prescription_sha256",
     "read_blend_prescription",
@@ -58,47 +51,39 @@ __all__ = [
 ]
 
 
-#: A proposal naming a version this build does not speak is refused, never
-#: best-effort parsed.
 PRESCRIPTION_SCHEMA_VERSION = 1
 
-#: The ``kind`` discriminator. This reader is pointed at operator-supplied
-#: files and stdin, where "wrong file" is the likelier mistake.
+#: The ``kind`` discriminator: this reader is pointed at operator-supplied files
+#: and stdin, where "wrong file" is the likelier mistake.
 PRESCRIPTION_KIND = "jts_crossover_blend_prescription"
 
 PACKET_FINGERPRINT_FIELD = "packet_fingerprint"
 
 #: Byte ceiling on one proposal document, read before it is parsed. The
-#: largest legitimate proposal is under 1 KiB; the job is to stop a
-#: pathological input being parsed at all. It lives with the reader because a
-#: file, stdin and a POST body all reach here.
+#: largest legitimate proposal is under 1 KiB.
 PRESCRIPTION_MAX_BYTES = 64 * 1024
 
 
-#: How many Peaking cuts one blend correction should carry (an advisory, ADR-0461). Two, because the
-#: evidence does not support fine sculpting: one mono sweep per position, an
-#: honesty mask that removes bins inside the very window being corrected, and
-#: a null detector that is uncalibrated in this band.
+#: How many Peaking cuts one blend correction should carry (an advisory, ADR-0461).
+#: Two: one mono sweep per position, a mask that removes bins inside the window
+#: being corrected and an uncalibrated null detector do not support fine sculpting.
 BLEND_MAX_FILTERS = 2
 
-#: The highest gain one prescribed filter may carry, dB: cuts only
-#: (:data:`BOOST_ROUTE_UNAVAILABLE`).
+#: The highest gain one prescribed filter may carry, dB: cuts only.
 PRESCRIPTION_MAX_GAIN_DB = 0.0
 
 
 PRESCRIPTION_TOO_LARGE = "prescription_too_large"
-#: ``BLEND_PRESCRIPTION_`` prefixed so it does not collide with
-#: :mod:`.alignment_prescription`'s bare one. The VALUE is
-#: :data:`~._prescription_common.PRESCRIPTION_MALFORMED`, shared by the family.
+#: Prefixed so it does not collide with :mod:`.alignment_prescription`'s bare one.
 BLEND_PRESCRIPTION_MALFORMED = _PRESCRIPTION_MALFORMED
 PRESCRIPTION_SCHEMA_UNSUPPORTED = "prescription_schema_unsupported"
 PRESCRIPTION_PROHIBITED_FIELD = "prescription_prohibited_field"
 FILTER_MALFORMED = "filter_malformed"
 FILTER_COUNT_EXCEEDED = "filter_count_exceeded"
 FILTER_OUTSIDE_REGION = "filter_outside_region"
-#: These three are the room door's advisories (ADR-0461); this door refuses a
+#: The next three are the room door's advisories (ADR-0461); this door refuses a
 #: Q outside the evaluable range as :data:`FILTER_MALFORMED` and every boost as
-#: :data:`BOOST_ROUTE_UNAVAILABLE` instead.
+#: :data:`BOOST_ROUTE_UNAVAILABLE`.
 FILTER_Q_OUT_OF_RANGE = "filter_q_out_of_range"
 FILTER_BOOST_TOO_HIGH = "filter_boost_too_high"
 COMPOSED_BOOST_EXCEEDED = "composed_boost_exceeded"
@@ -121,13 +106,12 @@ BLEND_PRESCRIPTION_REFUSAL_REASONS = frozenset({
 #: The blend's taste rules: each is reported, never refused. See ADR-0461.
 BLEND_ADVISORY_CODES = frozenset({FILTER_COUNT_EXCEEDED, FILTER_OUTSIDE_REGION})
 
-#: The candidate field a cut-class prescription lands in: the flat, pre-split,
-#: common-mode list the deterministic solver writes.
+#: The candidate field a prescription lands in: a flat, pre-split, common-mode list.
 BLEND_CANDIDATE_FIELD = "blend_correction"
 
-#: Top-level fields a proposal may carry. Anything else is refused rather than
-#: ignored: a misspelled ``filters`` would be accepted as an empty prescription.
-_PRESCRIPTION_FIELDS = frozenset({
+#: A field the header does not list is refused rather than ignored: a misspelled
+#: ``filters`` would be accepted as an empty prescription.
+_HEADER = Header(PRESCRIPTION_KIND, PRESCRIPTION_SCHEMA_VERSION, frozenset({
     "artifact_schema_version",
     "kind",
     PACKET_FINGERPRINT_FIELD,
@@ -140,65 +124,30 @@ _PRESCRIPTION_FIELDS = frozenset({
     "prescription_class",
     "band_hz",
     "rationale_dropped_chars",
-})
-
-#: Keys no proposal may contain at any depth. Public because
-#: :mod:`.driver_prescription` gates the same class of attempt and a second
-#: blocklist would fall behind.
-PROHIBITED_PRESCRIPTION_KEYS = frozenset({
-    "audio_bytes",
-    "camilladsp_config",
-    "camilladsp_yaml",
-    "coefficients",
-    "command",
-    "dsp_yaml",
-    "execute",
-    "fir_coefficients",
-    "fir_taps",
-    "raw_audio",
-    "shell",
-    "set_config_file_path",
-    "set_volume",
-    "volume",
-    "volume_db",
-    "yaml",
-    # This domain's own two: the delay is `alignment_prescription`'s gate, and
-    # the blend region is common-mode by construction, so it names no role.
-    "delay_us",
-    "role_attenuations_db",
-})
+}), malformed=BLEND_PRESCRIPTION_MALFORMED, unsupported=PRESCRIPTION_SCHEMA_UNSUPPORTED,
+    prohibited=PRESCRIPTION_PROHIBITED_FIELD, evidence=frozenset({"unknown", "supported"}))
 
 
 @dataclass(frozen=True)
 class BlendPrescription:
-    """A validated blend-region correction and the evidence that justifies it.
+    """A validated blend-region correction. ``filters`` is a TOTAL, not a delta:
+    the whole correction the next round applies, incumbent included."""
 
-    ``filters`` is a TOTAL, not a delta — the whole correction the next round
-    applies, incumbent included.
-    """
-
-    #: The prescribed biquads, in emission order, normalized to the reduced
-    #: record the emitter reads.
     filters: tuple[dict[str, Any], ...]
-    #: Always ``"cut"``: the gate refuses every boost. The receipt's attribution
-    #: key, spelled as the driver and room classes are.
+    #: Always ``"cut"``: the gate refuses every boost.
     prescription_class: str
     packet_fingerprint: str
     prescriber_model: str
     prescriber_operator: str
-    #: The region the proposal was checked against, echoed from the packet; None when it names no band.
+    #: The region the proposal was checked against; None when the packet names no band.
     band_hz: tuple[float, float] | None
-    #: The prescriber's own words. NEVER parsed for behaviour — no branch here
-    #: or in any caller reads it.
+    #: The prescriber's own words. NEVER parsed for behaviour.
     rationale: str = ""
-    #: How many characters of the submitted rationale were dropped to fit
-    #: :data:`~._prescription_common.RATIONALE_MAX_CHARS`.
     rationale_dropped_chars: int = 0
     answers_packet: bool | None = None
     advisories: tuple[Advisory, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
-        """The receipt's view: what was prescribed, and what justifies it."""
         return {
             "artifact_schema_version": PRESCRIPTION_SCHEMA_VERSION,
             "kind": PRESCRIPTION_KIND,
@@ -236,28 +185,15 @@ def prescription_response_format() -> dict[str, Any]:
     }
 
 
-def find_prohibited_keys(value: Any, *, depth: int = 0) -> list[str]:
-    """Every blocked key anywhere in the document, at any depth.
-
-    Depth-bounded: the reader is pointed at operator-supplied files, and a
-    deeply nested document is a cheap way to spend a recursion limit.
-    """
-    if depth > 12:
-        return ["<nesting too deep>"]
-    found: list[str] = []
-    if isinstance(value, Mapping):
-        for key, child in value.items():
-            if str(key).strip().lower() in PROHIBITED_PRESCRIPTION_KEYS:
-                found.append(str(key).strip().lower())
-            found.extend(find_prohibited_keys(child, depth=depth + 1))
-    elif isinstance(value, Sequence) and not isinstance(value, (str, bytes)):
-        for child in value:
-            found.extend(find_prohibited_keys(child, depth=depth + 1))
-    return found
+def answers_packet(raw: Mapping[str, Any], packet_fingerprint: Any) -> bool | None:
+    """Whether the document echoes the packet it is judged on; ``None`` when it states no echo."""
+    if PACKET_FINGERPRINT_FIELD not in raw:
+        return None
+    echo = raw[PACKET_FINGERPRINT_FIELD]
+    return (echo.strip() if isinstance(echo, str) else "") == packet_fingerprint
 
 
 def _parse_filters(raw: Any) -> tuple[dict[str, Any], ...]:
-    """The filter list's SHAPE, and none of its bounds."""
     raw = peq_list(raw, reason=FILTER_MALFORMED)
     # Peaking only (the default): a shelf across the blend region re-levels it,
     # which is the trim's fact.
@@ -277,11 +213,7 @@ def _check_bounds(
     advisories = [_advise(FILTER_COUNT_EXCEEDED, {}, len(filters), BLEND_MAX_FILTERS, "filters")
                   ] if len(filters) > BLEND_MAX_FILTERS else []
     for position, entry in enumerate(filters):
-        freq = float(entry["freq"])
-        q = float(entry["q"])
-        gain = float(entry["gain"])
-        # First: a boost is refused as one whatever its other bounds say, and
-        # before the underflow probe below, which OVERFLOWS above ~+12330 dB.
+        freq, gain = float(entry["freq"]), float(entry["gain"])
         if gain > PRESCRIPTION_MAX_GAIN_DB:
             refuse(
                 BOOST_ROUTE_UNAVAILABLE,
@@ -291,154 +223,62 @@ def _check_bounds(
                 field=f"filters[{position}].gain",
                 value=gain, limit=PRESCRIPTION_MAX_GAIN_DB, unit="dB",
             )
-        # Past these edges the emitter refuses the corner and the evaluator
-        # clamps or loses the filter. See ADR-0374.
-        if not EVALUABLE_HZ_MIN <= freq <= EVALUABLE_HZ_MAX:
-            refuse(FILTER_MALFORMED, f"filter {position} at {freq:g} Hz is outside {EVALUABLE_HZ_MIN:g}-"
-                   f"{EVALUABLE_HZ_MAX:g} Hz, where this system builds and evaluates it",
-                   freq_hz=freq, evaluable_hz=[EVALUABLE_HZ_MIN, EVALUABLE_HZ_MAX])
-        if not EVALUABLE_Q_MIN <= q <= EVALUABLE_Q_MAX:
-            refuse(FILTER_MALFORMED, f"filter {position} Q {q:g} is outside {EVALUABLE_Q_MIN:g}-{EVALUABLE_Q_MAX:g}",
-                   q=q, evaluable_q=[EVALUABLE_Q_MIN, EVALUABLE_Q_MAX])
+        check_evaluable(entry, reason=FILTER_MALFORMED, where=f"filter {position}")
         if band_hz is not None and not band_hz[0] <= freq <= band_hz[1]:
             advisories.append(_advise(FILTER_OUTSIDE_REGION, {"filter": position, "freq_hz": freq},
                                       freq, min(max(freq, band_hz[0]), band_hz[1]), "Hz"))
-        # 10**(gain/40) is exactly 0.0 below ~-12960 dB, and `biquad_coeffs`
-        # divides by it — an uncaught ZeroDivisionError at evaluation time.
-        if 10.0 ** (gain / 40.0) == 0.0:
-            refuse(FILTER_MALFORMED, f"filter {position} gain {gain:g} dB underflows 64-bit arithmetic "
-                   "and cannot be evaluated or emitted")
     return advisories
 
 
-def _parse_prescription(
-    raw: Mapping[str, Any],
-) -> tuple[tuple[dict[str, Any], ...], str, str, str, str, int]:
-    """Shape, identity and provenance — and none of the bounds.
-
-    Shared whole between the request gate and the durable read-back.
-    """
-    if not isinstance(raw, Mapping):
-        refuse(
-            BLEND_PRESCRIPTION_MALFORMED,
-            f"a prescription must be a mapping, got {type(raw).__name__}",
-        )
-    # BEFORE the unknown-field check: every prohibited key is also an unknown
-    # one, so checking shape first would report a prescriber reaching for
-    # `volume_db` as a typo.
-    prohibited = sorted(set(find_prohibited_keys(raw)))
-    if prohibited:
-        refuse(
-            PRESCRIPTION_PROHIBITED_FIELD,
-            f"a prescription may not name {', '.join(prohibited)}: it supplies "
-            "numbers into a fixed shape, never configuration, coefficients, or "
-            "a per-role value",
-            prohibited=prohibited,
-        )
-    unknown = sorted(set(raw) - _PRESCRIPTION_FIELDS)
-    if unknown:
-        refuse(
-            BLEND_PRESCRIPTION_MALFORMED,
-            f"unknown prescription field(s): {', '.join(unknown)}",
-            unknown=unknown,
-        )
-    if raw.get("kind") != PRESCRIPTION_KIND:
-        refuse(
-            BLEND_PRESCRIPTION_MALFORMED,
-            f"a prescription must name kind={PRESCRIPTION_KIND!r}, got "
-            f"{raw.get('kind')!r}",
-        )
-    version = raw.get("artifact_schema_version")
-    if version != PRESCRIPTION_SCHEMA_VERSION:
-        refuse(
-            PRESCRIPTION_SCHEMA_UNSUPPORTED,
-            f"this build speaks prescription schema {PRESCRIPTION_SCHEMA_VERSION}, "
-            f"got {version!r}",
-            supported=PRESCRIPTION_SCHEMA_VERSION,
-        )
-    fingerprint = raw.get(PACKET_FINGERPRINT_FIELD, "")
-    fingerprint = fingerprint.strip() if isinstance(fingerprint, str) else ""
-    model, operator = read_prescriber(raw.get("prescriber"))
-    rationale, rationale_dropped = read_rationale(raw.get("rationale"), reason=BLEND_PRESCRIPTION_MALFORMED)
-    return (
-        _parse_filters(raw.get("filters")),
-        fingerprint,
-        model,
-        operator,
-        rationale,
-        rationale_dropped,
-    )
-
-
 def read_blend_prescription(
-    raw: Mapping[str, Any] | None,
+    raw: Mapping[str, Any],
     *,
     packet_fingerprint: Any,
     band_hz: tuple[float, float] | None,
     fc_hz: float | None,
-) -> BlendPrescription | None:
-    """THE request gate. One point, and the one place every bound is applied.
-
-    ``None`` when there is no prescription. Otherwise a validated
-    :class:`BlendPrescription`, or :class:`BlendPrescriptionRefused` naming
-    which gate said no.
+) -> BlendPrescription:
+    """THE request gate: a validated :class:`BlendPrescription`, or
+    :class:`BlendPrescriptionRefused` naming which gate said no.
 
     The keywords are the evidence's answers: the packet's fingerprint, the
-    blend contract's advisory band and the crossover corner. Taking VALUES keeps
-    this module a leaf of the DAG. All are required and undefaulted: a prescriber willing
-    to lie cannot forge them, and a caller that forgot one would lose the
-    evidence's opinion silently.
-
-    Order is deliberate (shape, identity, region, per-filter bounds): each
-    stage sends a prescriber somewhere different. The bounds are INCLUSIVE, so
-    legality does not turn on float noise.
+    blend contract's advisory band and the crossover corner. All are undefaulted,
+    so a caller cannot lose the evidence's opinion silently. The bounds are
+    INCLUSIVE, so legality does not turn on float noise.
     """
-    if raw is None:
-        return None
-    (
-        filters, fingerprint, model, operator, rationale, rationale_dropped,
-    ) = _parse_prescription(raw)
-
+    check_header(raw, _HEADER)
+    rationale, rationale_dropped = read_rationale(raw.get("rationale"), reason=BLEND_PRESCRIPTION_MALFORMED)
+    filters = _parse_filters(raw.get("filters"))
     if fc_hz is None:
         refuse(REGION_UNAVAILABLE, "the speaker has no crossover corner, so there is no blend region")
-    band = band_hz
-    advisories = _check_bounds(filters, band)
-
-    prescription = BlendPrescription(
+    advisories = _check_bounds(filters, band_hz)
+    model, operator = read_prescriber(raw.get("prescriber"))
+    return BlendPrescription(
         filters=filters,
         prescription_class="cut",
         packet_fingerprint=packet_fingerprint,
-        answers_packet=fingerprint == packet_fingerprint if PACKET_FINGERPRINT_FIELD in raw else None,
+        answers_packet=answers_packet(raw, packet_fingerprint),
         prescriber_model=model,
         prescriber_operator=operator,
-        band_hz=band,
+        band_hz=band_hz,
         rationale=rationale,
         rationale_dropped_chars=rationale_dropped,
         advisories=tuple(advisories),
     )
-    return prescription
 
 
-def blend_prescription_to_candidate_fields(
-    prescription: BlendPrescription | None,
-) -> dict[str, Any]:
+def blend_prescription_to_candidate_fields(prescription: BlendPrescription) -> dict[str, Any]:
     """The candidate fields a validated prescription contributes.
 
     The value must enter at CANDIDATE-BUILD time:
     ``MeasuredCrossoverCandidate.fingerprint`` is ``field(init=False)``, so a
     later application is invisible to it or refused as ``candidate_tampered``.
-    ``{}`` for ``None``.
     """
-    if prescription is None:
-        return {}
     return {BLEND_CANDIDATE_FIELD: [dict(f) for f in prescription.filters]}
 
 
 def read_prescription_bytes(payload: bytes) -> Mapping[str, Any]:
-    """Decode one proposal document, treating every byte as hostile.
-
-    The size cap is applied to the BYTES, before ``json.loads`` sees them.
-    """
+    """Decode one proposal document. The size cap is applied to the BYTES, before
+    ``json.loads`` sees them."""
     if len(payload) > PRESCRIPTION_MAX_BYTES:
         refuse(
             PRESCRIPTION_TOO_LARGE,
@@ -458,8 +298,7 @@ def read_prescription_bytes(payload: bytes) -> Mapping[str, Any]:
         )
     except RecursionError:
         # Deeply nested arrays exhaust the interpreter stack inside the parser,
-        # well under the byte cap: ~20 KB of `[[[[...]]]]` does it. A
-        # RecursionError is a RuntimeError, so it matches neither arm above.
+        # well under the byte cap: ~20 KB of `[[[[...]]]]` does it.
         refuse(
             BLEND_PRESCRIPTION_MALFORMED, "a prescription is nested too deeply to parse"
         )
@@ -472,6 +311,6 @@ def read_prescription_bytes(payload: bytes) -> Mapping[str, Any]:
 
 
 def prescription_sha256(payload: bytes) -> str:
-    """The digest of the bytes actually parsed — what was read, not what was
-    meant, so a later reader can prove which document produced a round."""
+    """The digest of the bytes actually parsed, so a later reader can prove which
+    document produced a round."""
     return hashlib.sha256(payload).hexdigest()

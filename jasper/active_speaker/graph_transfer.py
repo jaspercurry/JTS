@@ -2,10 +2,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Exact complex transfer of an applied CamillaDSP graph per output channel.
-
-Filters use their emitted parameters. The walker refuses what it cannot model
-exactly because its consumers make level and timing claims from the transfer.
+"""Exact complex transfer of an applied CamillaDSP graph per output channel. The walker refuses what it cannot model
+exactly, because its consumers make level and timing claims from the transfer.
 """
 
 from __future__ import annotations
@@ -175,9 +173,7 @@ def _pipeline_operations(
     allow_limiter_passthrough: bool = True,
     dynamic_bass_at_rest: bool = False,
 ) -> tuple[list[tuple[str, Any]], int]:
-    """The applied pipeline reduced to ordered spectrum operations, plus the ending channel
-    count (playback width requested output indexes are validated against).
-    """
+    """The applied pipeline reduced to ordered spectrum operations, plus the ending channel count."""
     filters = config.get("filters")
     filters = filters if isinstance(filters, Mapping) else {}
     mixers = config.get("mixers")
@@ -192,7 +188,6 @@ def _pipeline_operations(
         if not isinstance(step, Mapping):
             raise GraphTransferError(f"pipeline step {index} is not a mapping")
         if step.get("bypassed") is True:
-            # Refuse rather than trust a second bypass semantics to stay true.
             raise GraphTransferError(f"pipeline step {index} is bypassed")
         if dynamic_bass_at_rest and str(step.get("name", "")).startswith(DYNAMIC_BASS_PREFIX):
             continue
@@ -235,15 +230,13 @@ def complex_channel_transfer(
 ) -> dict[Any, Any]:
     """Complex transfer from one declared input mixture to named outputs.
 
-    ``input_weights`` states the signal actually driven on each capture
-    channel. A role-routed diagnostic uses one weight of ``1``; a coherent
-    stereo summed sweep uses ``{0: 1, 1: 1}``, so the active split mixer's two
-    -6.02 dB legs are both included.
+    ``input_weights`` states the signal actually driven on each capture channel: a role-routed diagnostic uses one
+    weight of ``1``; a coherent stereo summed sweep uses ``{0: 1, 1: 1}``, so the active split mixer's two -6.02 dB
+    legs are both included.
 
-    Limiters have no linear transfer. They refuse by default. A caller may
-    treat them as pass-through only after proving the compared graphs carry the
-    same limiter semantics and placement. ``dynamic_bass_at_rest`` excludes the
-    dynamic-bass block from a static comparison; admission charges its reserve.
+    Limiters have no linear transfer and refuse by default. A caller may treat them as pass-through only after proving
+    the compared graphs carry the same limiter semantics and placement. ``dynamic_bass_at_rest`` excludes the
+    dynamic-bass block; admission charges its reserve.
     """
     import numpy as np  # lazy: keep NumPy off admission/status imports until analysis is needed
 
@@ -319,9 +312,8 @@ def complex_channel_transfer(
 
 
 def _step_channels(step: Mapping[str, Any], width: int, index: int) -> tuple[int, ...]:
-    """A Filter step's channel list, in either CamillaDSP spelling: the ``channels: [..]`` list
-    JTS emits, or the scalar ``channel: N`` sugar CamillaDSP's readback adds. Absent
-    means "every channel" (CamillaDSP's own default).
+    """A Filter step's channel list, in either CamillaDSP spelling: the ``channels: [..]`` list JTS emits, or the
+    scalar ``channel: N`` sugar CamillaDSP's readback adds. Absent means every channel, CamillaDSP's own default.
     """
     raw = step.get("channels")
     if isinstance(raw, list):

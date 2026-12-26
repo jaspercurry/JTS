@@ -57,18 +57,16 @@ def _env_slug(value: str) -> str:
 
 
 def intent_env_key(subject: str | Source) -> str:
-    """Return the fixed env key for a source (or a legacy unit string).
+    """Return the fixed env key for a source, or for its intent unit's name.
 
-    Unit strings remain accepted because existing web/deploy callers use this
-    helper, and the three shipped systemd-backed key names are persisted on
-    deployed speakers.  Passing a :class:`Source` preserves those exact legacy
-    keys; Bluetooth, which has no single intent unit, uses its source id.
+    The shipped systemd-backed key names are persisted on deployed speakers.
+    Bluetooth, which has no single intent unit, uses its source id.
     """
 
     if subject == Source.BLUETOOTH:
-        # Deliberately outside the historical JASPER_SOURCE_INTENT_* namespace.
-        # Pre-Bluetooth-intent releases reject unknown keys in that namespace
-        # but ignore unrelated env keys, so a code rollback remains operable.
+        # Deliberately outside the JASPER_SOURCE_INTENT_* namespace: releases from
+        # before this key reject unknown keys there but ignore unrelated ones, so a
+        # code rollback stays operable.
         return _BLUETOOTH_INTENT_KEY
     if isinstance(subject, Source):
         lifecycle = local_source_lifecycle(subject)
@@ -79,8 +77,6 @@ def intent_env_key(subject: str | Source) -> str:
 
 
 def source_intent_sources() -> tuple[Source, ...]:
-    """The complete, fixed source-intent allowlist."""
-
     return tuple(lifecycle.source for lifecycle in local_source_lifecycles())
 
 
@@ -161,11 +157,9 @@ def parse_source_intents(
                     value=value,
                 )
             )
-    # An explicit malformed value must fail closed for that source. Returning
-    # desired=False lets the root coordinator tear down an already-running
-    # source; ``problems`` still makes the pass fail loudly/non-zero. Unknown
-    # keys have no Source and therefore never authorize arbitrary action.
-    # Other valid sources still reconcile independently.
+    # A malformed value fails closed for that source: desired=False lets the root
+    # coordinator tear down a running source, and ``problems`` still fails the pass.
+    # Other valid sources reconcile independently.
     for source in invalid_sources:
         intents[source] = False
     return intents, tuple(problems)
@@ -188,11 +182,9 @@ def source_intent_enabled(
 ) -> bool:
     """Read one source's intent with affected-source failure isolation.
 
-    A malformed value for ``source`` raises so its start gate fails closed.
-    Problems owned by another recognized source do not park this one, and an
-    unknown key cannot select this source or authorize an action. Full-map
-    consumers that need the global validity verdict use
-    :func:`read_source_intents`, which remains strict for every problem.
+    A malformed value for ``source`` raises so its start gate fails closed; a
+    problem owned by another source does not park this one.
+    :func:`read_source_intents` stays strict for every problem.
     """
 
     intents, problems = parse_source_intents(read_intent(env_path))
@@ -207,11 +199,8 @@ class _TargetStatus:
     exact: bool
     succeeded: bool
     detail: str
-    # The per-source outcomes THIS validated read saw, empty when the read
-    # never got that far. Handed out so a caller can attribute the pass
-    # without re-opening the file (see `_failed_siblings`).
-    # excluded from eq/hash: keeps the frozen dataclass hashable; consumers
-    # only field-access it
+    # Per-source outcomes of THIS validated read, empty when the read never got
+    # that far. compare=False keeps the frozen dataclass hashable.
     sources: Mapping[str, Any] = field(default_factory=dict, compare=False)
 
 
@@ -295,39 +284,27 @@ def _read_target_status(
     )
 
 
-# One sibling's reason must never crowd another sibling's NAME out of the
-# field. Capping per entry rather than only the joined string bounds the worst
-# case structurally: the fixed 4-source allowlist gives at most 3 siblings, so
-# 3 * (len("bluetooth") + len(": ") + 80) + 2 separators = 277 <= the 300-char
-# overall backstop below, and every failing source is always named.
+# Per entry, so one sibling's reason never crowds another's NAME out of the field:
+# the fixed 4-source list gives at most 3 siblings, so
+# 3 * (len("bluetooth") + len(": ") + 80) + 2 separators = 277, under the 300-char
+# overall cap below.
 _MAX_SIBLING_REASON_CHARS = 80
 
 
 def _failed_siblings(sources: Mapping[str, Any], source: Source) -> str:
     """Name the sources OTHER than ``source`` that failed the same pass.
 
-    Only called once the requested source has been proved converged, so the
-    aggregate's non-zero exit belongs to something else. The coordinator
-    already published a per-source outcome for every source; reading it turns
-    an opaque ``aggregate_error="rc=1"`` into the source that actually failed.
-    Issue #2175 is the cost of not doing this: a reader of the journal saw
-    Bluetooth reconcile ``result=ok`` and the request still log a warning
-    naming ``source=bluetooth``, and concluded the Bluetooth toggle had failed
-    — it was USB's gadget restart timing out.
+    Only called once the requested source has converged, so the aggregate's
+    non-zero exit belongs to something else (#2175).
 
-    Takes the ``sources`` mapping :func:`_read_target_status` already parsed
-    rather than re-reading the file. The re-read happened after the request
-    lock was released and skipped that function's fingerprint/monotonic
-    validation, so it could name a sibling from a DIFFERENT reconcile pass than
-    the ``aggregate_error`` it decorates. One validated read now backs both
-    fields.
+    Takes the mapping :func:`_read_target_status` validated: a second, unlocked
+    read could name a sibling from a DIFFERENT pass than the ``aggregate_error`` it
+    decorates.
 
-    Only declared sources are named, so an untrusted key in the status
-    document can never reach the journal. Best-effort and non-raising: this
-    decorates a warning, so an unexpected document reports nothing rather than
-    turning a converged request into a failed one. An empty result is honest —
-    the aggregate can also fail on a bad intent key or an unpublishable status,
-    neither of which is a sibling source.
+    Only declared sources are named, so an untrusted key in the status document
+    can never reach the journal. Never raises: this decorates a warning. An empty
+    result is honest, because the aggregate can also fail on a bad intent key or an
+    unpublishable status.
     """
 
     declared = {declared_source.value for declared_source in source_intent_sources()}
@@ -342,7 +319,6 @@ def _failed_siblings(sources: Mapping[str, Any], source: Source) -> str:
 
 
 def intent_fingerprint(text: str) -> str:
-    """The fingerprint web and the reconciler compare to agree on one intent file."""
     return sha256_text(text)
 
 
@@ -385,24 +361,19 @@ def request_source_intent(
 ) -> None:
     """Atomically record one source intent and synchronously reconcile it.
 
-    The write intentionally remains authoritative if convergence fails.  A
-    caller should then render desired-on/effective-degraded rather than rolling
-    the household's choice back to observed runtime state. Success requires a
-    fresh completion acknowledgement for the exact intent fingerprint and
-    target; a stale joined activation gets one bounded retry.
+    The write stays authoritative if convergence fails: the caller should render
+    desired-on/effective-degraded, not roll the household's choice back. Success
+    needs a fresh completion acknowledgement for this exact intent fingerprint and
+    target.
     """
 
     write = writer or _default_write_intent
     kick = kicker or kick_source_reconcile
     key = intent_env_key(source)
     value = _ENABLED if enabled else _DISABLED
-    # Serialize the complete write + synchronous apply transaction across the
-    # /sources and /bluetooth web processes.  Without this outer lock, two
-    # concurrent systemctl starts can join the same already-activating oneshot:
-    # the later write is durable, but the running reconciler may already have
-    # read the older file and both callers would incorrectly return success.
-    # The writer's own adjacent lock still protects generic read/modify/write
-    # callers; this request-only lock protects the larger transaction.
+    # One lock around write + apply, across the /sources and /bluetooth web
+    # processes: two concurrent systemctl starts can join the same activating
+    # oneshot, and the running reconciler may already have read the older file.
     request_lock_path = f"{env_path}.request.lock"
     response: Mapping[str, Any] = {"ok": False, "error": "not run"}
     target_status = _TargetStatus(False, False, "completion status was not read")
@@ -427,9 +398,9 @@ def request_source_intent(
                 raise RuntimeError(
                     f"could not verify recorded {source.value} {value} intent: {exc}"
                 ) from exc
-            # A start can join a oneshot that already read an older snapshot.
-            # Its status then has an old timestamp/fingerprint, so run exactly
-            # one fresh pass. A normal fresh acknowledgement stops after pass 1.
+            # A start can join a oneshot that already read an older snapshot; its
+            # status then carries an old timestamp/fingerprint, so allow exactly
+            # one more pass.
             for _ in range(2):
                 try:
                     response = kick()
@@ -495,10 +466,9 @@ def request_source_intent(
         )
         raise RuntimeError(f"could not apply {source.value} {value} intent: {detail}")
     if not response.get("ok"):
-        # The requested source converged; the aggregate did not. Name the
-        # sibling that failed so this warning cannot be read as "the toggle the
-        # household pressed failed" (#2175). Attributed from the same validated
-        # read that proved the target converged — not a fresh, unlocked one.
+        # The requested source converged; name the sibling that failed so this
+        # warning cannot be read as "the toggle the household pressed failed"
+        # (#2175).
         log_event(
             logger,
             "source.intent_sibling_failure",

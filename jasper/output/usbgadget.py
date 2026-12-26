@@ -2,14 +2,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Import-light composition intent and observed state for the USB gadget.
-
-The gadget owner binds ConfigFS to a Linux UDC; the kernel then exposes the
-host-side connection state below ``/sys/class/udc``.  Management surfaces use
-these helpers instead of depending on a second daemon to copy that kernel truth
-into a JSON file, and instead of re-implementing the shell truth table that
-decides which functions the gadget composes.
-"""
+"""Composition intent and observed state for the USB gadget. The kernel exposes the
+host-side connection state below ``/sys/class/udc``."""
 from __future__ import annotations
 
 import os
@@ -18,8 +12,7 @@ from pathlib import Path
 
 DEFAULT_UDC_CLASS_DIR = "/sys/class/udc"
 
-# The gadget's ConfigFS composition point and the ALSA card its uac2 function
-# registers once composed.
+# The ALSA card registers once the gadget's uac2 function is composed.
 GADGET_CONFIGFS_PATH = "/sys/kernel/config/usb_gadget/jts-usb-audio"
 UAC2_CARD_NAME = "UAC2Gadget"
 UAC2_CARD_PATH = f"/proc/asound/{UAC2_CARD_NAME}"
@@ -30,9 +23,9 @@ def udc_host_connected(
 ) -> bool:
     """Return whether any UDC reports the USB host as ``configured``.
 
-    A Pi normally exposes one UDC, but iterating all entries avoids coupling the
-    control plane to a controller name.  Missing/unreadable sysfs fails soft to
-    ``False``: absence of evidence must never be reported as a connected host.
+    Iterates all entries to avoid coupling the control plane to a controller name.
+    Missing/unreadable sysfs fails soft to ``False``: absence of evidence must never
+    be reported as a connected host.
     """
 
     root = Path(udc_class_dir)
@@ -52,22 +45,19 @@ def udc_host_connected(
 def network_wanted() -> bool:
     """Return whether the USB management network is wanted.
 
-    Unless ``JASPER_USB_NETWORK`` is the exact literal ``disabled``
-    (case-insensitive) the network is wanted. The value is NOT stripped,
-    matching the raw comparison in the shell truth table
+    Only the exact literal ``disabled`` (case-insensitive) turns it off. The value
+    is NOT stripped, matching the shell truth table
     (``deploy/usbsink/jasper-usbgadget-compose.sh``): a whitespace-decorated
-    ``" disabled"`` stays enabled on both sides, because a stray space must
-    never silently drop the fallback network. Read from ``os.environ`` on every
-    call — ``jasper.platform.env_load`` unions ``/etc/jasper/jasper.env`` into it at
-    startup, and a long-lived daemon is not restarted when the switch flips.
+    ``" disabled"`` stays enabled on both sides, because a stray space must never
+    silently drop the fallback network.
     """
 
     return os.environ.get("JASPER_USB_NETWORK", "enabled").lower() != "disabled"
 
 
 def uac2_card_present() -> bool:
-    """True iff the composite gadget's uac2 (audio) function is composed —
-    the host currently sees JTS as a USB audio device. Fail-soft to False."""
+    """True iff the composite gadget's uac2 (audio) function is composed — the
+    host currently sees JTS as a USB audio device."""
     try:
         return os.path.isdir(UAC2_CARD_PATH)
     except OSError:

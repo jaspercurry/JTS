@@ -28,16 +28,10 @@ from jasper.platform.systemd_probe import unit_state
 
 logger = logging.getLogger(__name__)
 
-# The USB low-latency combo the P3 default arms on a gadget box that ALSO has USB
-# audio turned on. Its feature flags fail safe off (only the literal ``enabled``
-# arms them — see rust/jasper-fanin/src/config.rs); the preset also owns the
-# explicit decay floor. The
-# reconciler is the SINGLE writer of this set (mirrors jasper-aec-reconcile owning
-# the mic-device vars). Off a combo box each feature is written the EXPLICIT off
-# literal ``disabled`` (NOT unset — an unset key
-# lets a stale ``enabled`` in /etc/jasper/jasper.env, loaded BEFORE fanin.env, win;
-# ``disabled`` in the later-loaded fanin.env overrides it and the Rust reader treats
-# any non-``enabled`` value as off).
+# The USB low-latency combo's feature flags; this module is their SINGLE writer.
+# Off a combo box each is written the EXPLICIT off literal, NOT unset: an unset
+# key lets a stale ``enabled`` in /etc/jasper/jasper.env, loaded BEFORE fanin.env,
+# win.
 USB_DIRECT_ENV_VAR = "JASPER_FANIN_USB_DIRECT"
 HOST_CLOCK_ENV_VAR = "JASPER_FANIN_HOST_CLOCK"
 USB_COMBO_ENABLED_VALUE = "enabled"
@@ -45,36 +39,25 @@ USB_COMBO_DISABLED_VALUE = "disabled"
 
 
 def combo_is_armed(*, gadget_present: bool, usb_intent_enabled: bool) -> bool:
-    """The P3 combo arms iff BOTH the gadget stack is available AND USB audio is
-    turned on by the household.
+    """The combo arms iff BOTH the gadget stack is available AND the household
+    turned USB audio on.
 
-    The shared resolver's strict gadget availability is a NECESSARY but not
-    SUFFICIENT signal — a peripheral overlay or currently active management
-    transport alone does not authorize audio on a shared-port Zero. The combo
-    also needs the household's persistent USB-audio intent from
-    ``/var/lib/jasper/source_intent.env``. The source coordinator resolves that
-    preference before this function is called; ``jasper-usbsink.service``
-    enablement is only the derived gadget-composition mirror. Gating on the
-    controller state alone would arm a split-brain combo.
+    Gadget availability alone is not SUFFICIENT: a peripheral overlay or an
+    active management transport does not authorize audio on a shared-port Zero,
+    and gating on the controller state alone would arm a split-brain combo.
     """
     return gadget_present and usb_intent_enabled
 
 
 def combo_armed_from_env(env: str | Mapping[str, str]) -> bool:
-    """The OBSERVED counterpart to ``combo_is_armed``'s INTENT.
-
-    Reads whether ``fanin.env`` content shows the combo already armed, rather
-    than recomputing the decision — the doctor needs this same read of the
-    reconciler's own output. Takes either raw env-file text or an
-    already-parsed mapping (e.g. a caller's cached read of the file).
-    """
+    """The OBSERVED counterpart to ``combo_is_armed``'s INTENT: does this
+    ``fanin.env`` content show the combo already armed?"""
     return switch_is_on(env_value(env, USB_DIRECT_ENV_VAR))
 
 
 def usb_combo_actions(
     *, armed: bool, latency_mode: str = DEFAULT_MODE,
 ) -> tuple[RuntimeEnvAction, ...]:
-    # Explicit off values override stale enabled keys in the earlier jasper.env.
     mode = normalize_mode(latency_mode)
     feature_value = USB_COMBO_ENABLED_VALUE if armed else USB_COMBO_DISABLED_VALUE
     return (
@@ -87,7 +70,7 @@ def usb_combo_actions(
 
 
 def read_usb_gadget_available() -> bool:
-    """Read the reconciler-owned capability used by every USB consumer."""
+    """The shared resolver's gadget availability; a failed read is False."""
 
     try:
         return current_usb_data_role().gadget_available
@@ -97,10 +80,8 @@ def read_usb_gadget_available() -> bool:
 
 
 def _usbsink_lifecycle_ready() -> bool:
-    """Return the coordinator-derived USB lifecycle readiness mirror.
-
-    Reads systemd's own ``is-enabled`` exit verdict, so a failed probe reads
-    as not ready."""
+    """The derived USB lifecycle mirror: systemd's own ``is-enabled`` verdict, so
+    a failed probe reads as not ready."""
 
     return unit_state("is-enabled", "jasper-usbsink.service", timeout=5.0).rc == 0
 
@@ -108,14 +89,11 @@ def _usbsink_lifecycle_ready() -> bool:
 def usbsink_effectively_enabled() -> bool:
     """True iff USB Audio is authorized and its lifecycle mirror is ready.
 
-    Canonical source intent remains the preference SSOT and is checked first,
-    followed by the same local-source role gate used by the source units.
-    Finally, the derived ``jasper-usbsink.service`` enablement must confirm the
-    coordinator completed the lifecycle transition. A desired-on USB source on
-    a bonded follower remains persisted On but its direct fan-in lane stays
-    disarmed until unparked. Desired-On with stale/failed derived enablement
-    also stays disarmed rather than opening capture for an unadvertised UAC2
-    function. A malformed or unreadable intent raises visibly.
+    A desired-on USB source on a bonded follower remains persisted On but its
+    direct fan-in lane stays disarmed until unparked. Desired-On with stale or
+    failed derived enablement also stays disarmed rather than opening capture for
+    an unadvertised UAC2 function. A malformed or unreadable intent raises
+    visibly.
     """
     from jasper.local_sources.markers import local_sources_allowed  # lazy: test patch boundary (tests/test_fanin_coupling_auto.py)
     from jasper.local_sources.source_intent import source_intent_enabled  # lazy: test patch boundary (tests/test_fanin_coupling_auto.py)
@@ -158,10 +136,9 @@ def converge_usb_combo(
         try:
             usb_intent = usbsink_effectively_enabled()
         except (OSError, UnicodeError, ValueError, RuntimeError) as exc:
-            # A previously armed fan-in process retains its DIRECT lane until
-            # this owner writes + applies the explicit-off combo plan. Treat the
-            # unreadable preference as effective False, complete the ordinary
-            # ordered write below, and only then return failure.
+            # A previously armed fan-in process retains its DIRECT lane until this
+            # owner writes + applies the explicit-off combo plan. So complete the
+            # ordinary ordered write below, and only then return failure.
             usb_intent = False
             usb_intent_failure = f"USB source intent invalid or unreadable: {exc}"[:500]
             log_event(

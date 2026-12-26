@@ -21,9 +21,8 @@ _MATCHES_SHOWN = 8
 
 
 def ids_named(typed: str, known: Iterable[str]) -> list[str]:
-    """The ids of ``known`` that ``typed`` names: itself when known, else each
-    that starts with it, and none when it is shorter than
-    :data:`MIN_PREFIX_CHARS`. One id is a match; more is :data:`ID_AMBIGUOUS`."""
+    """The ids of ``known`` that ``typed`` names: itself when known, else each that
+    starts with it. More than one is :data:`ID_AMBIGUOUS`."""
     ids = set(known)
     if typed in ids:
         return [typed]

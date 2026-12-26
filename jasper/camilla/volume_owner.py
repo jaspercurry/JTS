@@ -2,43 +2,26 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The one owner of CamillaDSP's main fader — three ranked level claims.
+"""The one owner of CamillaDSP's main fader level: three ranked claims.
 
-Every claim declares a LEVEL — an absolute dB the fader should read — and the
-kinds are totally ordered **household < session-measurement <
-commissioning**. The highest-ranked claim held is *the level in effect*. A
-lower-ranked claim held under a higher-ranked one is **recorded and not
-written**, and a release restores the next level OUTRIGHT, never clamped to the
-fader's reading. The graph-swap duck is not a claim here (ADR-0375).
+A claim declares a LEVEL, an absolute dB the fader should read. The kinds are
+totally ordered **household < session-measurement < commissioning**, and the
+highest-ranked claim held is *the level in effect*. A claim held under a higher
+one is **recorded and not written**, and a release restores the next level
+OUTRIGHT, never clamped to the fader's reading. The graph-swap duck is not a
+claim here (ADR-0375).
 
-**One declared level.** A claim's ``level_db`` is the only seat of truth: any
-level a caller derives arrives as an argument to
-:meth:`VolumeOwner.acquire_level`.
+The 0 dB ceiling is NOT this module's: ``devices.volume_limit`` stays ``0.0``
+and ``jasper.camilla.client._coerce_main_volume_db`` clamps every positive
+write, the owner's included. The owner refuses only *non-finite* numbers.
 
-**One confirm tolerance, and it is not minted here.**
-:data:`~jasper.camilla.volume_latch.READBACK_TOLERANCE_DB` via
-:func:`~jasper.camilla.volume_latch.fader_matches` is the repo's one
-*"do these two fader dB values agree?"* test. This module consumes it.
+The injected doors must not raise a transport error
+(:data:`~jasper.camilla.volume_latch.FADER_IO_ERRORS`). A claim's ledger entry
+unwinds on ANY escape, so a holder that breaks the contract loses its claim
+rather than stranding one.
 
-**The 0 dB ceiling is NOT this module's.** ``devices.volume_limit`` stays
-``0.0`` and ``jasper.camilla.client._coerce_main_volume_db`` clamps every positive
-write; the owner sits BEHIND that door as its only caller, never as its
-exception. It refuses only *non-finite* numbers, which is arithmetic integrity,
-not a safety clamp.
-
-**Every settle reads first**, which keeps arbitration from churning: re-deriving
-the whole target on every claim change would otherwise repeat writes CamillaDSP
-ramps over 400 ms.
-
-**Doors are injected and must not raise.** The setter and getter are the
-holder's to bind, and the contract is
-:data:`~jasper.camilla.volume_latch.FADER_IO_ERRORS`'s: report failure,
-never raise a transport error. A claim's ledger entry unwinds on ANY escape, so
-a holder that breaks the contract loses its claim rather than stranding one.
-
-**In-memory, per process.** Durable volume-safety state belongs to the claim
-holders that own it, and cross-daemon ordering to the leases that already
-provide it.
+In-memory, per process: durable volume-safety state belongs to the claim
+holders, and cross-daemon ordering to the leases that provide it.
 """
 
 from __future__ import annotations
@@ -80,10 +63,10 @@ SetFaderDb = Callable[[float], Awaitable[Any]]
 GetFaderDb = Callable[[], Awaitable[Any]]
 
 #: A release that waited longer than this (seconds) for the owner's lock is
-#: disclosed: until it lands, the fader holds the level being given up.
-#: **Removal condition:** delete when no owner operation can hold the lock
-#: across a fader round-trip — today an acquire can, bounded by
+#: disclosed: until it lands, the fader holds the level being given up. An
+#: acquire can hold the lock across a fader round-trip, bounded by
 #: ``CamillaController``'s 5 s attempt budget and its one retry.
+#: **Removal condition:** delete when no owner operation can.
 RELEASE_WAIT_DISCLOSE_S = 1.0
 
 # Only a contended acquire sleeps, so this latency is paid only under contention.
@@ -91,8 +74,6 @@ _LOCK_POLL_S = 0.01
 
 
 class ClaimKind(Enum):
-    """The three things that may claim the main fader."""
-
     HOUSEHOLD = "household"
     SESSION_MEASUREMENT = "session_measurement"
     COMMISSIONING = "commissioning"
@@ -115,11 +96,7 @@ class VolumeClaimConflict(VolumeClaimRefused):
 
 @dataclass(frozen=True)
 class VolumeClaimHandle:
-    """What a holder gets back, and hands to :meth:`VolumeOwner.release`.
-
-    Opaque by intent: a holder may read its own ``kind`` and ``level_db`` for
-    disclosure, but a handle carries no authority of its own.
-    """
+    """What a holder gets back, and hands to :meth:`VolumeOwner.release`."""
 
     kind: ClaimKind
     token: int
@@ -134,10 +111,8 @@ def _finite(value: Any, what: str) -> float:
 
 
 def _fmt_db(value: float | None) -> str:
-    """A dB field for a log line, EMPTY when there is no number.
-
-    The empty string is the discriminator :meth:`VolumeOwner._disclose` names;
-    an absent number must never render as one.
+    """A dB field for a log line, EMPTY when there is no number: an absent
+    number must never render as one.
     """
     return "" if value is None else f"{value:.6f}"
 
@@ -158,18 +133,12 @@ async def holding(lock: threading.Lock) -> AsyncIterator[None]:
 
 
 class VolumeOwner:
-    """Every fader write in this process, arbitrated by rank.
+    """The process's fader level claims, arbitrated by rank.
 
-    Constructed with the write door and the read door as injected coroutines —
-    in production ``CamillaController.set_volume_db`` and ``.get_volume_db``
-    bound with ``best_effort=True``, so every write passes
-    ``_coerce_main_volume_db``'s clamp and no transport error escapes into the
-    arbitration. Injection rather than a controller import keeps
-    ``jasper.camilla.client`` out of this module's imports, so camilla can import it
-    without a cycle.
-
-    There is no tolerance knob: ``READBACK_TOLERANCE_DB`` is the repo's one
-    confirm tolerance.
+    In production the doors are ``CamillaController.set_volume_db`` and
+    ``.get_volume_db`` bound with ``best_effort=True``, so every write passes
+    ``_coerce_main_volume_db``'s clamp. They are injected because
+    ``jasper.camilla.client`` imports this module.
     """
 
     def __init__(
@@ -187,38 +156,26 @@ class VolumeOwner:
         # its own asyncio.run.
         self._lock = threading.Lock()
 
-    # ---- the synchronous readers -----------------------------------------
-
     def declared_level_db(self) -> float | None:
-        """The level in effect: the highest-ranked claim held.
-
-        ``None`` means no claim is held at all, which is a fall-through and
-        not an error.
-        """
+        """The level in effect: the highest-ranked claim held, or ``None`` with
+        no claim at all."""
         top = self._top_level_claim()
         return None if top is None else top.level_db
 
     def holds(self, handle: VolumeClaimHandle) -> bool:
-        """Is this claim still held? False once released or never taken."""
         return self._claims.get(handle.token) == handle
-
-    # ---- taking and giving back claims -----------------------------------
 
     async def acquire_level(
         self, kind: ClaimKind, level_db: float,
     ) -> VolumeClaimHandle:
         """Take a LEVEL claim at ``level_db``, set the fader, and confirm it.
 
-        Fail-closed: an unconfirmable write raises
-        :class:`VolumeClaimRefused` and leaves no claim held, because a level
-        that could not be established is not a level anything may be admitted
-        against. The claim is unwound on EVERY exit that is not a completed
-        take — the refusal, a cancellation, or a raise from the injected door.
-        A claim that outranks what is currently in effect moves the fader; one
-        that does not is recorded and writes nothing.
-
-        ``ClaimKind.HOUSEHOLD`` is not taken here — see
-        :meth:`declare_household_level_db`, which is the standing claim.
+        Fail-closed: an unconfirmable write raises :class:`VolumeClaimRefused`,
+        because nothing may be admitted against a level that could not be
+        established. The claim is unwound on EVERY exit that is not a completed
+        take. A claim outranked by the one in effect is recorded and writes
+        nothing. The household level goes through
+        :meth:`declare_household_level_db`.
         """
         if kind is ClaimKind.HOUSEHOLD:
             raise VolumeClaimRefused(
@@ -252,17 +209,13 @@ class VolumeOwner:
     async def declare_household_level_db(self, level_db: float) -> bool:
         """The standing claim: what the speaker plays at when nothing else has it.
 
-        Idempotent in shape — declaring replaces the household level rather
-        than stacking a second one, because "the household level" is one fact.
-        Writes the fader only when household is the level in effect; under a
-        measurement or commissioning claim the new level is recorded and
-        becomes what that claim's release lands on.
+        A declaration replaces the household level and never stacks. Under a
+        measurement or commissioning claim it is recorded only, and becomes
+        what that claim's release lands on.
 
-        Returns whether the owner's intent is in effect: a write that
-        confirmed, or a legitimate deferral to a higher-ranked claim.
-        ``False`` means the fader could not be established at the household
-        level — the declaration still stands, and the next arbitration writes
-        it again.
+        Returns whether the owner's intent is in effect: a confirmed write, or
+        a deferral to a higher-ranked claim. After ``False`` the declaration
+        still stands, and the next arbitration writes it again.
         """
         target = _finite(level_db, "level_db")
         async with holding(self._lock):
@@ -277,11 +230,9 @@ class VolumeOwner:
             )
             if await self._establish(handle, context="declare:household"):
                 return True
-            # The prior household claim is already gone: a declaration
-            # replaces it, never stacks. So on an unconfirmable write the owner
-            # names a level the fader does not carry and the next release lands
-            # on the NEW one. Disclosed rather than rolled back — restoring a
-            # level nobody asked for would be the quieter mistake, not the
+            # The owner now names a level the fader does not carry, and the
+            # next release lands on it. Disclosed, not rolled back: restoring
+            # a level nobody asked for would be the quieter mistake, not the
             # smaller one.
             log_event(
                 logger,
@@ -297,9 +248,9 @@ class VolumeOwner:
     ) -> VolumeClaimHandle:
         """Replace a held level in one settle and return its new handle.
 
-        An incomplete move retains the original handle without another fader
-        write: releasing to household volume could raise a live tone. The
-        physical level may have moved before confirmation failed.
+        A failed move retains the original handle without another fader write:
+        releasing to household volume could raise a live tone. The physical
+        level may have moved before confirmation failed.
         """
         target = _finite(level_db, "level_db")
         async with holding(self._lock):
@@ -334,17 +285,11 @@ class VolumeOwner:
     async def _establish(
         self, handle: VolumeClaimHandle, *, context: str,
     ) -> bool:
-        """Seat ``handle`` and settle the fader on the new arbitration.
+        """Seat ``handle`` and settle the fader. Caller holds the lock.
 
-        The one claim-taking skeleton behind all three verbs. Caller holds the
-        lock.
-
-        ``True`` does not mean *"wrote something"*: a claim outranked by a
-        higher one is in effect the moment it is RECORDED, and recording cannot
-        fail, so such a claim is never refused for a write it never wanted.
-
-        On failure the ledger KEEPS ``handle`` — the callers give it back two
-        different ways, and :meth:`relevel`'s is not an unwind.
+        ``True`` also covers an outranked claim: it is in effect the moment it
+        is RECORDED, so it is never refused for a write it never wanted. On
+        failure the ledger KEEPS ``handle``, for the caller to give back.
         """
         self._claims[handle.token] = handle
         if self._top_level_claim() is not handle:
@@ -356,18 +301,12 @@ class VolumeOwner:
     ) -> None:
         """Take a half-taken claim out of the ledger and hand the fader back.
 
-        Reached from a ``finally`` guarded by a success flag, so it runs on
-        EVERY exit an acquire did not complete — a refusal, a cancellation, or a
-        raise from the injected door. That last one this owner cannot prevent:
-        ``CamillaUnavailable`` is not in
-        :data:`~jasper.camilla.volume_latch.FADER_IO_ERRORS`, and naming
-        it would mean importing ``jasper.camilla.client``, which imports this module.
-        The pop is synchronous and cannot fail, so the ledger is correct before
-        anything is awaited.
-
-        The fader hand-back is best-effort: if it is cancelled or the door raises
-        again, the ledger is already right and the next claim settles. It must
-        never mask the exception being unwound.
+        Runs on EVERY incomplete acquire, a raise from the injected door
+        included (``CamillaUnavailable`` is not in
+        :data:`~jasper.camilla.volume_latch.FADER_IO_ERRORS`). The pop is
+        synchronous and comes first, so the ledger is right even if the
+        best-effort fader hand-back is cancelled. The hand-back must never mask
+        the exception being unwound.
         """
         self._claims.pop(handle.token, None)
         try:
@@ -382,11 +321,8 @@ class VolumeOwner:
             )
 
     async def release(self, handle: VolumeClaimHandle) -> None:
-        """Give a claim back. Idempotent, and a no-op against nothing held.
-
-        Called on every path out of a holder's lifetime, including after an
-        acquire that raised and again if a first release raised.
-        """
+        """Give a claim back. Idempotent, and a no-op against nothing held, so
+        a holder may call it on every path out."""
         waited_from = time.monotonic()
         async with holding(self._lock):
             waited_s = time.monotonic() - waited_from
@@ -409,30 +345,17 @@ class VolumeOwner:
                 reference, context=f"release:{handle.kind.value}",
             )
 
-    # ---- proving a level is in effect -------------------------------------
-
     async def prove(self, handle: VolumeClaimHandle) -> float | None:
         """The fader reading, but only when it AGREES with this claim's level.
 
-        ``None`` means *not proven*, which refuses to BANK a capture — never to
-        play the stimulus and never to try again. Returning a drifted reading
-        instead would hand a caller a number to stamp into a record while the
-        speaker played at a different one.
+        ``None`` (released, preempted, unreadable or drifted) refuses to BANK a
+        capture; it never refuses to play the stimulus or to try again. Never
+        gated on a diagnostics flag (ADR-0009): the excitation-safety ledger
+        admitted the program against the declared level.
 
-        ``None`` for every way a level can fail to be in effect: the claim was
-        released, a higher-ranked claim preempted it, the fader could not be
-        read, or the reading disagrees. Never gated on a diagnostics flag
-        (ADR-0009) — the excitation-safety ledger admitted the program against
-        the declared level, so this is that ledger's own integrity rather than
-        samplable forensics.
-
-        **The read is UNCONDITIONAL**, taken before any verdict is decided, so
-        ``observed_db`` is a real observation on every line: short-circuiting a
-        refusal ahead of the read would report "the fader could not be read" for
-        a case where it was never asked.
-
-        Under the owner's lock for the whole body, so no claim change lands
-        between the reading and the verdict.
+        The read comes before any verdict, so ``observed_db`` is a real
+        observation on every line. The lock covers the whole body, so no claim
+        change lands between the reading and the verdict.
         """
         async with holding(self._lock):
             expected = handle.level_db
@@ -451,8 +374,6 @@ class VolumeOwner:
             self._disclose(handle, result=result, observed=observed)
             return None
 
-    # ---- internals --------------------------------------------------------
-
     def _top_level_claim(self) -> VolumeClaimHandle | None:
         return max(
             self._claims.values(),
@@ -470,18 +391,9 @@ class VolumeOwner:
     async def _settle(self, target_db: float, *, context: str) -> bool:
         """Put the fader on ``target_db`` and prove it, writing only if needed.
 
-        READ, then delegate to
-        :func:`~jasper.camilla.volume_latch.set_and_confirm_volume`. The
-        pre-read earns two things:
-
-        **Arbitration is not churn.** Every claim change re-derives the whole
-        target, so a household level re-declared unchanged, or a release landing
-        where the fader already sits, would otherwise repeat a write CamillaDSP
-        ramps over 400 ms.
-
-        **Drift is repaired, not patrolled for.** The pre-read puts back a fader
-        that drifted off a level nobody re-declared, so skipping a redundant
-        write never means skipping the check.
+        Every claim change re-derives the whole target, and CamillaDSP ramps a
+        repeated write over 400 ms, so read first. The read also repairs a
+        fader that drifted off an unchanged level.
         """
         target = float(target_db)
         if fader_matches(
@@ -510,11 +422,9 @@ class VolumeOwner:
     async def _disclose_release_without_level(
         self, handle: VolumeClaimHandle,
     ) -> None:
-        """A claim came back and nothing declares where the fader belongs.
-
-        The owner writes nothing — with no claim left it has no target — but
-        states the reading, so a fader parked far from anything does not go
-        unnoticed.
+        """A claim came back and nothing declares where the fader belongs:
+        write nothing, but state the reading, so a fader parked far from
+        anything does not go unnoticed.
         """
         observed = await self._read()
         log_event(
@@ -532,12 +442,9 @@ class VolumeOwner:
         result: str,
         observed: float | None,
     ) -> None:
-        """One vocabulary, one question, discriminated by ``result=``.
-
-        The positive ``result=held`` line is what makes the negative ones
-        readable as evidence: absence of a refusal is otherwise
-        indistinguishable from a proof that never ran. ``observed_db`` is EMPTY
-        only when the fader could not be read.
+        """One proof line per answer. ``result=held`` is logged too: otherwise a
+        missing refusal looks like a proof that never ran. ``observed_db`` is
+        EMPTY only when the fader could not be read.
         """
         expected = handle.level_db
         log_event(
@@ -552,32 +459,16 @@ class VolumeOwner:
         )
 
 
-# ---------------------------------------------------------------------------
-# The process registration, for the processes that have nowhere to inject from
-# ---------------------------------------------------------------------------
-
 _process_owner: VolumeOwner | None = None
 
 
 def install_volume_owner(owner: VolumeOwner | None) -> None:
     """Register this process's fader owner. ``None`` clears it.
 
-    **Two ways a holder reaches the owner.** A process that builds a long-lived
-    ``VolumeCoordinator`` hands that coordinator's ``volume_owner`` straight to
-    its holders. A process that builds no such coordinator has nothing to inject
-    from — the ``/sound/`` floor-tone audition, the crossover level lease and
-    the measurement volume guard run inside socket-activated wizards whose
-    request handlers are reached from a router. This is the same split
-    ``jasper.camilla.client.set_canonical_target_db_provider`` draws, for the same
-    processes.
-
-    ``tests/conftest.py``'s ``_isolate_process_volume_owner`` puts a
-    registration back between tests.
-
-    **The registration is THE owner for its process, not one of several.** A
-    process that registers must not also construct a second owner, and a process
-    that injects registers the same instance it injects, so
-    :func:`volume_owner` never answers ``None`` where an owner exists.
+    The registration is THE owner for its process: a process that registers
+    must not construct a second one, and a process that injects its
+    coordinator's owner registers the same instance. It serves holders with
+    nothing to inject from, such as a socket-activated wizard's handlers.
     """
     global _process_owner
     _process_owner = owner
@@ -585,8 +476,5 @@ def install_volume_owner(owner: VolumeOwner | None) -> None:
 
 def volume_owner() -> VolumeOwner | None:
     """This process's fader owner, or ``None`` where none was registered.
-
-    ``None`` is an honest answer, not a hole to plug: constructing an owner on
-    the spot would make it the second one over the fader.
-    """
+    Building one on the spot would make it the second one over the fader."""
     return _process_owner

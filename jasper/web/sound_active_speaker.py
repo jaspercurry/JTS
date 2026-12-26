@@ -44,22 +44,14 @@ from ..control.service_restart import bonded_follower_active
 from jasper.platform.log_event import log_event
 from jasper.platform import wire
 from jasper.platform.uds import mux_socket_command
-from jasper.output.topology import (
-    OutputHardware,
-    OutputTopology,
-    OutputTopologyError,
-)
+from jasper.output.topology import OutputTopology, OutputTopologyError
 from jasper.output.topology_store import (
     load_output_topology,
     new_topology_draft,
     load_output_topology_snapshot,
     output_topology_mutation,
-    topology_hardware_from_state,
 )
-from jasper.output.classify import (
-    detected_hardware_adoption_precondition,
-    load_state as load_output_hardware_state,
-)
+from jasper.output.classify import load_state as load_output_hardware_state
 from jasper.audio_hardware.output_topology_runtime import trigger_reconcile
 
 from .sound_profile_apply import _sound_state_write_lock
@@ -172,7 +164,7 @@ def _save_i2s_hat_payload(
                 reason="sound i2s hat setting",
                 no_block=False,
                 # Over the unit's TimeoutStartSec=50s, under the 65s
-                # proxy_read_timeout on /sound/speaker/ and /sound/output/.
+                # proxy_read_timeout on /sound/.
                 timeout=55.0,
             )
         except (OSError, RuntimeError) as exc:
@@ -248,9 +240,14 @@ def _save_output_topology_payload(raw: dict[str, Any]) -> dict[str, Any]:
     from jasper.audio_hardware.output_topology_runtime import RECONCILE_UNIT, trigger_reconcile
 
     with output_topology_mutation() as mutation:
-        snapshot = mutation.snapshot()
         raw_topology = raw.get("output_topology", raw)
         topology = OutputTopology.from_mapping(raw_topology)
+        replacement: OutputTopology | None = topology
+        try:
+            prior = mutation.snapshot().topology
+        except OutputTopologyError:
+            # A corrupt layout names no route that plays: always park, as a reset does.
+            prior, replacement = new_topology_draft(), None
         _refuse_duplicate_physical_outputs(topology)
         _refuse_undrivable_layout(topology)
         def commit_topology() -> OutputTopology:
@@ -258,7 +255,7 @@ def _save_output_topology_payload(raw: dict[str, Any]) -> dict[str, Any]:
             return topology
 
         runtime = park_and_commit_topology(
-            snapshot.topology, commit_topology, replacement=topology,
+            prior, commit_topology, replacement=replacement,
         )
         reconcile = trigger_reconcile(reason="output_topology_save")
         if not reconcile.get("ok"):
@@ -318,6 +315,16 @@ def _save_output_topology_payload(raw: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+_RESET_MESSAGES = {
+    "reset": "Speaker setup was reset. Audio is off until you choose a speaker layout.",
+    "converging": "Speaker setup was reset and is still applying. Check Status in a moment.",
+    "needs_attention": (
+        "Speaker setup was reset and audio is off. JTS could not finish "
+        "setup cleanup; open Status before continuing."
+    ),
+}
+
+
 def _reset_output_topology_payload(raw: Mapping[str, Any]) -> dict[str, Any]:
     """Clear speaker setup to a silent unconfigured topology.
 
@@ -327,95 +334,19 @@ def _reset_output_topology_payload(raw: Mapping[str, Any]) -> dict[str, Any]:
     Neither path loads a flat graph.
     """
 
-    from jasper.active_speaker.reset import clear_active_speaker_setup_state
-    from jasper.active_speaker.runtime_convergence import park_and_commit_topology
-    from jasper.audio_hardware.output_topology_runtime import trigger_reconcile
+    from jasper.audio_hardware.output_topology_runtime import reset_to_unconfigured
 
     if not isinstance(raw, Mapping):
         raise ValueError("reset request must be an object")
-
-    with output_topology_mutation() as mutation:
-        snapshot = mutation.snapshot()
-        setup_reset: dict[str, Any]
-        saved_revision: str
-
-        def commit_unconfigured() -> OutputTopology:
-            nonlocal saved_revision, setup_reset
-            observed = load_output_hardware_state()
-            if observed is not None and detected_hardware_adoption_precondition(
-                observed
-            )["allowed"]:
-                after = new_topology_draft(hardware=OutputHardware.from_mapping(
-                    topology_hardware_from_state(observed)
-                ))
-            else:
-                # Recovery remains possible without attached hardware. Preserve
-                # the last known DAC description only as topology metadata;
-                # zero groups means unconfigured and runtime stays parked.
-                after = new_topology_draft(hardware=snapshot.topology.hardware)
-            saved_revision = mutation.save(after)
-            try:
-                setup_reset = clear_active_speaker_setup_state()
-            except (OSError, RuntimeError, TypeError, ValueError) as exc:
-                # Cleanup follows the durable intent write. It may require
-                # attention, but it must never roll back that write or restore
-                # the prior audible graph.
-                setup_reset = {
-                    "status": "partial",
-                    "error": f"{type(exc).__name__}: {exc}",
-                }
-            return after
-
-        runtime = park_and_commit_topology(
-            snapshot.topology,
-            commit_unconfigured,
-        )
-        reconcile = trigger_reconcile(reason="output_topology_reset")
-    adoption = detected_hardware_adoption_precondition(load_output_hardware_state())
-    needs_attention_reset = {
-        "status": "needs_attention",
-        "message": (
-            "Speaker setup was reset and audio is off. JTS could not finish "
-            "setup cleanup; open Status before continuing."
-        ),
+    outcome = reset_to_unconfigured()
+    status = outcome["status"]
+    return {
+        **_output_topology_payload(),
+        "reset": {"status": status, "message": _RESET_MESSAGES[status]},
+        "saved": True,
+        "runtime_convergence": outcome["runtime_convergence"],
+        "reconcile": outcome["reconcile"],
     }
-    if setup_reset.get("status") == "partial" or not runtime.convergence.ok:
-        reset_result = needs_attention_reset
-    elif reconcile.get("converging"):
-        # The reconciler is still running past trigger_reconcile's own wait
-        # budget (#3094) -- not a failure, so it must not read as one.
-        reset_result = {
-            "status": "converging",
-            "message": (
-                "Speaker setup was reset and is still applying. "
-                "Check Status in a moment."
-            ),
-        }
-    elif not reconcile.get("ok"):
-        reset_result = needs_attention_reset
-    else:
-        reset_result = {
-            "status": "reset",
-            "message": "Speaker setup was reset. Audio is off until you choose a speaker layout.",
-        }
-    log_event(
-        logger,
-        "sound.output_topology_reset",
-        result=reset_result["status"],
-        topology_revision=saved_revision,
-        hardware_ready=str(bool(adoption["allowed"])),
-        cleanup_status=str(setup_reset.get("status")),
-        cleanup_error=setup_reset.get("error"),
-        runtime_convergence_ok=runtime.convergence.ok,
-        reconcile_ok=str(bool(reconcile.get("ok"))),
-        reconcile_converging=str(bool(reconcile.get("converging"))),
-    )
-    payload = _output_topology_payload()
-    payload["reset"] = reset_result
-    payload["saved"] = True
-    payload["runtime_convergence"] = runtime.convergence.to_dict()
-    payload["reconcile"] = reconcile
-    return payload
 
 
 def _active_speaker_tuning_handoff_payload(program_id: str = "speaker") -> dict[str, Any]:
@@ -505,12 +436,13 @@ async def _active_speaker_baseline_profile_apply_payload(
     )
     if (payload.get("apply") or {}).get("result") == "success":
         payload["reconcile"] = await asyncio.to_thread(trigger_reconcile, reason="baseline_apply")
-        if not payload["reconcile"].get("ok"):
+        if payload["reconcile"].get("ok"):
+            payload["source_selection_restore"] = await _active_speaker_restore_auto_source(
+                reason="baseline_apply",
+            )
+        else:
             issue = {"code": "output_route_not_ready", "message": "The configuration is saved, but the audio output is not ready. Try Save to speaker again."}
-            return {**payload, "status": "needs_attention", "issues": [*payload.get("issues", []), issue]}
-        payload["source_selection_restore"] = await _active_speaker_restore_auto_source(
-            reason="baseline_apply",
-        )
+            payload = {**payload, "status": "needs_attention", "issues": [*payload.get("issues", []), issue]}
     log_event(
         logger,
         "sound.active_speaker_baseline_profile",
@@ -519,35 +451,6 @@ async def _active_speaker_baseline_profile_apply_payload(
         apply_result=str((payload.get("apply") or {}).get("result")),
         issue_count=len(payload.get("issues") or []),
         source_restore=str((payload.get("source_selection_restore") or {}).get("status")),
-    )
-    return payload
-
-
-async def _active_speaker_finish_commissioning_payload(
-    *,
-    candidate: "MeasuredCrossoverCandidate | None" = None,
-    camilla_factory: Callable[[], Any],
-) -> dict[str, Any]:
-    """Backend-owned final handoff from commissioning to the active profile.
-
-    The browser expresses one intent — make the checked crossover the normal
-    active speaker profile — and the backend owns the whole
-    compile/validate/load/confirm sequence, so the UI cannot wedge itself
-    between "saved" and "applied".
-    """
-
-    payload = await _active_speaker_baseline_profile_apply_payload(
-        candidate=candidate,
-        camilla_factory=camilla_factory,
-    )
-    log_event(
-        logger,
-        "sound.active_speaker_finish_commissioning",
-        status=str(payload.get("status")),
-        apply_result=str((payload.get("apply") or {}).get("result")
-            if isinstance(payload.get("apply"), dict)
-        else None),
-        issue_count=len(payload.get("issues") or []),
     )
     return payload
 

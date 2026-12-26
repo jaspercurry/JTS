@@ -9,7 +9,7 @@ candidate — trims + optional delay/polarity — and its apply extension.
 from __future__ import annotations
 
 import pytest
-import yaml as yaml_lib
+import yaml
 
 from jasper.active_speaker.crossover_v2.contracts import POLARITY_INVERT, POLARITY_KEEP
 from jasper.active_speaker.measured_crossover_candidate import (
@@ -24,11 +24,13 @@ from jasper.active_speaker.measured_crossover_candidate import (
     driver_corrections,
     effective_preset,
     prove_candidate_config,
+    quantized_delay_ms,
     room_peqs_from_correction,
 )
 from jasper.active_speaker.profile import ActiveSpeakerPreset
 from jasper.audio_measurement.evidence_identity import json_fingerprint
 from jasper.audio_measurement.null_walk import MAX_DSP_DELAY_US
+from jasper.camilla.emit import fmt
 from jasper.platform.biquad import PeqFilter
 
 
@@ -452,7 +454,7 @@ def test_rear_calibration_rides_the_candidate_and_reaches_the_emitted_stage():
     assert reopened.rear_calibration == candidate.rear_calibration
     assert reopened.fingerprint == candidate.fingerprint
     assert _candidate(preset=preset).fingerprint != candidate.fingerprint
-    payload = yaml_lib.safe_load(
+    payload = yaml.safe_load(
         compile_candidate_config(candidate, playback_device="jts_ring_active_playback")
     )
     assert "rear_out2_output_gain" in payload["filters"]
@@ -821,7 +823,7 @@ def test_compile_emits_single_delay_filter_with_ms_conversion():
         )
     )
     yaml_text = compile_candidate_config(candidate, playback_device="hw:ActiveDAC")
-    parsed = yaml_lib.safe_load(yaml_text)
+    parsed = yaml.safe_load(yaml_text)
     assert parsed["filters"]["as_tweeter_delay"] == {
         "type": "Delay",
         "parameters": {"delay": 0.34, "unit": "ms"},
@@ -844,7 +846,7 @@ def test_compile_emits_inversion_via_gain_not_mixer_no_double_inversion():
     )
     preset = effective_preset(candidate)
     yaml_text = compile_candidate_config(candidate, playback_device="hw:ActiveDAC")
-    parsed = yaml_lib.safe_load(yaml_text)
+    parsed = yaml.safe_load(yaml_text)
 
     assert parsed["filters"]["as_tweeter_baseline_gain"]["parameters"]["inverted"] is True
     assert parsed["filters"]["as_woofer_baseline_gain"]["parameters"]["inverted"] is False
@@ -865,7 +867,7 @@ def test_compile_emits_inversion_via_gain_not_mixer_no_double_inversion():
 def test_compile_emits_trims():
     candidate = _candidate(trims={"woofer": -1.5, "tweeter": -6.0})
     yaml_text = compile_candidate_config(candidate, playback_device="hw:ActiveDAC")
-    parsed = yaml_lib.safe_load(yaml_text)
+    parsed = yaml.safe_load(yaml_text)
     assert parsed["filters"]["as_woofer_baseline_gain"]["parameters"]["gain"] == -1.5
     assert parsed["filters"]["as_tweeter_baseline_gain"]["parameters"]["gain"] == -6.0
 
@@ -906,7 +908,7 @@ def test_compile_with_linearization_emits_the_reduced_filters():
     }
     candidate = _candidate(linearization=payload)
     yaml_text = compile_candidate_config(candidate, playback_device="hw:ActiveDAC")
-    parsed = yaml_lib.safe_load(yaml_text)
+    parsed = yaml.safe_load(yaml_text)
 
     assert parsed["filters"]["as_woofer_linearization_peak_1"]["parameters"] == {
         "type": "Peaking", "freq": 900.0, "q": 3.0, "gain": -1.2,
@@ -947,7 +949,7 @@ def test_compile_linearization_reduction_drops_the_rich_fit_fields():
     assert "mic_tier" not in yaml_text
 
 
-# --- proofs: delay_graph + graph_safety -------------------------------------
+# --- proofs of the compiled graph -------------------------------------------
 
 
 def test_prove_candidate_config_passes_for_a_correctly_compiled_graph():
@@ -968,33 +970,48 @@ def test_prove_candidate_config_passes_for_trims_only_candidate():
     assert "as_tweeter_delay" in yaml_text
 
 
-def test_prove_candidate_config_rejects_tampered_delay_value():
-    candidate = _candidate(
-        alignment=MeasuredCrossoverAlignment(
-            delay_us=500.0, delay_role="tweeter", polarity="keep"
-        )
-    )
-    yaml_text = compile_candidate_config(candidate, playback_device="hw:ActiveDAC")
-    tampered = yaml_text.replace("delay: 0.5", "delay: 0.9")
+@pytest.mark.parametrize("change", [
+    lambda graph: graph["filters"]["as_tweeter_delay"]["parameters"].update(delay=0.9),
+    lambda graph: graph["filters"]["as_tweeter_delay"]["parameters"].update(unit="us"),
+    lambda graph: graph["filters"]["as_tweeter_delay"].update(type="Gain"),
+    lambda graph: graph["pipeline"][2]["names"].append(graph["pipeline"][3]["names"].pop(1)),
+    lambda graph: graph["pipeline"][2]["names"].append("as_tweeter_delay"),
+    lambda graph: graph["pipeline"][3]["names"].append("as_tweeter_delay"),
+    lambda graph: graph["pipeline"][3]["names"].remove("as_tweeter_delay"),
+], ids=["value", "unit", "not_a_delay", "channel", "second_step", "twice", "not_applied"])
+def test_prove_candidate_config_rejects_an_unbound_delay(change):
+    candidate = _candidate(alignment=MeasuredCrossoverAlignment(delay_us=500.0, delay_role="tweeter", polarity="keep"))
+    graph = yaml.safe_load(compile_candidate_config(candidate, playback_device="hw:ActiveDAC"))
+    prove_candidate_config(candidate, yaml.safe_dump(graph))
+    change(graph)
     with pytest.raises(MeasuredCrossoverCandidateError) as excinfo:
-        prove_candidate_config(candidate, tampered)
+        prove_candidate_config(candidate, yaml.safe_dump(graph))
     assert excinfo.value.code == "delay_graph_proof_failed"
 
 
+@pytest.mark.parametrize("delay_role", [None, "tweeter"])
+@pytest.mark.parametrize("limit,code", [
+    ("", "volume_limit_missing"), ("  volume_limit: 0.5\n", "volume_limit_positive"),
+    ("  volume_limit: 0.0\n  volume_limit: 0.0\n", "volume_limit_missing"),
+])
+def test_every_candidate_graph_must_keep_the_volume_ceiling(delay_role, limit, code):
+    candidate = _candidate(alignment=MeasuredCrossoverAlignment(delay_us=500.0, delay_role="tweeter", polarity="keep")
+                           ) if delay_role else _candidate()
+    text = compile_candidate_config(candidate, playback_device="hw:ActiveDAC")
+    assert "  volume_limit: 0.0\n" in text
+    with pytest.raises(MeasuredCrossoverCandidateError) as excinfo:
+        prove_candidate_config(candidate, text.replace("  volume_limit: 0.0\n", limit))
+    assert excinfo.value.code == code
+
+
 def test_high_precision_delay_round_trips_the_proof():
-    # Regression (adversarial gate S1): the candidate fold used
-    # round(µs/1000, 6) before the emitter's 4-decimal fmt while the proof
-    # used a single fmt over the raw µs — two quantizers that disagree on
-    # ~0.4% of the valid range. This exact value reproduced the spurious
-    # fail-closed refusal; quantized_delay_ms is now the one shared owner.
-    candidate = _candidate(
-        alignment=MeasuredCrossoverAlignment(
-            delay_us=11382.15006948647, delay_role="tweeter", polarity="keep"
-        )
-    )
-    yaml_text = compile_candidate_config(candidate, playback_device="hw:ActiveDAC")
-    prove_candidate_config(candidate, yaml_text)
-    assert "as_tweeter_delay" in yaml_text
+    # A value where round(µs/1000, 6) and one ``fmt`` pass quantize differently.
+    delay_us = 11382.15006948647
+    quantized = quantized_delay_ms(delay_us)
+    assert quantized == float(fmt(delay_us / 1000.0)) != float(fmt(round(delay_us / 1000.0, 6)))
+    assert quantized_delay_ms(quantized * 1000.0) == quantized
+    candidate = _candidate(alignment=MeasuredCrossoverAlignment(delay_us=delay_us, delay_role="tweeter", polarity="keep"))
+    prove_candidate_config(candidate, compile_candidate_config(candidate, playback_device="hw:ActiveDAC"))
 
 
 def test_randomized_delay_sweep_never_trips_the_proof():

@@ -31,7 +31,7 @@ everywhere this guide says `jts.local`.
 
 **Optional, and what costs money:**
 
-- **Voice assistant:** you need an API key from Gemini, OpenAI or Grok. The
+- **Voice assistant:** you need an API key from Google, OpenAI or xAI. The
   provider bills you for each conversation.
 - **Transit:** works only in New York City. Subway and Citi Bike need no key;
   bus needs a free MTA BusTime key; Citi Bike also covers Jersey City and
@@ -137,7 +137,8 @@ Open these pages from a device on the same Wi-Fi.
 - **`http://jts.local/sound/speaker/`** — required first. Choose mono or
   stereo, then passive or active. Audio stays off until you save a layout.
 - **`http://jts.local/assistant/voice/`** — required for the assistant. Pick
-  Gemini, OpenAI or Grok and paste your API key (paid; see above).
+  Gemini Live, OpenAI Realtime, OpenAI Live or Grok and paste your API key
+  (paid; see above).
 - **`http://jts.local/sources/`** — turn music sources on or off.
 - **`http://jts.local/sound/`** — sound and output hardware.
 - **`http://jts.local/assistant/weather/`** — optional. Set your home location

@@ -18,7 +18,7 @@ change if relevant.)
 
 - **Hardware**: (Pi 5 / something else? mic make+model? amp / speaker?)
 - **OS**: (Raspberry Pi OS version — `cat /etc/os-release | head -2`)
-- **Voice provider**: (gemini / openai / grok / none / unknown)
+- **Voice provider**: (gemini / openai / openai_live / grok / none / unknown)
 - **Build SHA**: (from `http://jts.local/system/` or
   `sudo cat /var/lib/jasper/build.txt`)
 

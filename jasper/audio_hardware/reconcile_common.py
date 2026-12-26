@@ -31,18 +31,15 @@ class _Abort(Exception):
 
 
 def _log_token(value: str) -> str:
-    """``jasper_asound_log_token``: a value reduced to one grep-safe token."""
+    """Match the shell renderer's ``jasper_asound_log_token``: one grep-safe token."""
     if not value:
         return "direct"
     return _LOG_TOKEN_UNSAFE.sub("_", value)
 
 
 def _ensure_dir(path: Path, mode: int) -> None:
-    """Create an absent directory at ``mode``; never re-mode an existing one.
-
-    The installer owns each env directory's mode/group, and a blanket re-mode
-    on every boot/udev reconcile re-strips them (#827).
-    """
+    """Create an absent directory at ``mode``; never re-mode an existing one:
+    the installer owns each env directory's mode and group."""
     if not path.is_dir():
         os.makedirs(path, exist_ok=True)
         os.chmod(path, mode)

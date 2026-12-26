@@ -1,34 +1,27 @@
 [Unit]
 Description=Jasper USB Audio Input readiness marker
-# This unit is deliberately a process-free lifecycle marker. jasper-fanin owns
-# the sole USB audio data plane by DIRECT-capturing hw:UAC2Gadget. The source
-# coordinator owns household intent and enables/disables this unit as derived
-# state; jasper-usbgadget reads that derived state when composing uac2.usb0.
+# A lifecycle marker without a process: jasper-fanin captures hw:UAC2Gadget itself.
+# The source coordinator owns household intent and enables or disables this unit.
 #
-# Reaching active (exited) means three bounded readiness gates passed: the
-# current role permits local USB audio, the gadget composed uac2.usb0, and the
-# kernel registered the UAC2Gadget ALSA card. It is not a liveness or activity
-# signal; fan-in STATUS owns both.
+# active (exited) means that three gates passed: the role permits local USB audio,
+# the gadget composed uac2.usb0, and the kernel registered the UAC2Gadget card. It
+# says nothing about activity; fan-in STATUS does.
 After=jasper-usbgadget.service jasper-fanin.service jasper-camilla.service sound.target
-Wants=jasper-fanin.service jasper-usbsink-volume.service
-# Restarting the gadget invalidates the prior readiness proof. PartOf makes the
-# marker stop/re-run with the gadget owner, including its wait-card barrier.
-# No Requires= on the gadget: PartOf= plus After= already carry both edges, and
-# a Requires= would pull a full gadget recompose into this marker's own start
-# transaction — a cost jasper.platform.source_intent_units' start budget for this unit
-# (_SOURCE_UNIT_START_DEPENDENCY_TIMEOUT_SEC) does not carry.
+Wants=jasper-fanin.service
+# A restart of the gadget makes the marker prove its gates again.
+# No Requires=: it would pull a full gadget recompose into this unit's own start,
+# which its start budget (_SOURCE_UNIT_START_DEPENDENCY_TIMEOUT_SEC in
+# jasper/platform/source_intent_units.py) does not carry.
 PartOf=jasper-usbgadget.service
 ConditionPathExists=/run/jasper-source-intent/allowed/usbsink
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-# ConfigFS bind returns before ALSA card registration. Keep the marker behind
-# the existing bounded poll so dependent units cannot race hw:UAC2Gadget.
+# The ConfigFS bind returns before the ALSA card is registered, and dependent units
+# must not race hw:UAC2Gadget.
 TimeoutStartSec=40s
-# The source coordinator budgets against this explicit PID1 ceiling. A stopped
-# oneshot normally exits immediately, but keeping the finite contract prevents a
-# future ExecStop addition from silently outrunning the coordinator client.
+# The source coordinator budgets against this value.
 TimeoutStopSec=5s
 User=jasper-recon
 Group=jasper

@@ -31,7 +31,6 @@ MANUAL_DRIVER_FIELDS = (
     "nominal_impedance_ohm",
     "driver_class",
     "radiating_diameter_mm",
-    "do_not_test_below_hz",
     "gain_offset_db",
     "gain_offset_db_provenance",
     "recommended_highpass_hz",
@@ -46,8 +45,9 @@ MANUAL_DRIVER_FIELDS = (
     "fit_budget",
     "notes", "pad", "installation", "source",
 )
+# Stored drafts and replies to older prompts hold the last three; a read accepts them and drops them.
 DRIVER_RESEARCH_FIELDS = frozenset(MANUAL_DRIVER_FIELDS) | {
-    "sources", "unknowns", "field_provenance",
+    "sources", "unknowns", "field_provenance", "do_not_test_below_hz",
 }
 REIMPORT_RESEARCH = "; import the research again at /sound/speaker/ with the current prompt"
 MINIMUM_CROSSOVER_LABEL = "Minimum crossover (Hz)"
@@ -101,6 +101,18 @@ class DriverFields(JsonFields):
         if limit is not None and len(out) > limit:
             raise self.error_type(f"{field_name} must contain <= {limit} items", code="field_too_many_items")
         return out
+
+    def _frequency_range(self, raw: Any, field_name: str) -> list[float] | None:
+        if raw is None:
+            return None
+        values = self._sequence(raw, field_name, limit=2)
+        if len(values) != 2:
+            raise self.error_type(f"{field_name} must contain two values")
+        low = self._positive_float(values[0], f"{field_name}[0]")
+        high = self._positive_float(values[1], f"{field_name}[1]")
+        if low is None or high is None or low >= high:
+            raise self.error_type(f"{field_name} must be an increasing range")
+        return [low, high]
 
     def _reject_unknown_keys(
         self, raw: Mapping[str, Any], field_name: str, allowed: Collection[str], remedy: str = "",

@@ -33,8 +33,7 @@ set -euo pipefail
 JTS_LIB_TARGET_OPTIONAL=1 . "$(dirname "$0")/_lib.sh"  # --help must not need a target
 
 usage() {
-    # Drop the SPDX license header (reuse inserts it at lines 2-6) so the
-    # extracted doc block is the original prose, not the license text.
+    # Without the SPDX header (lines 2-6), the first block is this file's usage text.
     sed '2,6d' "$0" | sed -n '2,/^$/p' | sed 's/^# \{0,1\}//' >&2
 }
 
@@ -78,7 +77,7 @@ prop_text="$(quote_args "${props[@]}")"
 if [[ -n "${JTS_DIAG_WORKDIR:-}" ]]; then
     prop_text+=" $(quote_args "--property=WorkingDirectory=${JTS_DIAG_WORKDIR}")"
 else
-    # Expanded by the remote login shell: PI_USER's home, where deploy rsyncs.
+    # The remote login shell expands ${HOME}: the deploy's checkout is there.
     prop_text+=' "--property=WorkingDirectory=${HOME}/jts"'
 fi
 
@@ -96,13 +95,9 @@ remote_systemd_run=(
 )
 
 remote_prefix="$(quote_args "${remote_systemd_run[@]}")"
-# One shell layer, quoted once: the exec "$@" script is fixed constant
-# text and every token of the caller's own "$@" is quoted exactly once
-# -- no re-quoting an already-quoted blob (the bug #4708 / 609625f43
-# fixed). scripts/fetch-pi-logs.sh's redaction keys on the literal
-# "-- /usr/bin/bash -lc " text this always produces, to strip
-# diagnostic command content from the Pi's sudo audit trail -- keep
-# both in sync.
+# One shell layer, and each word of the caller quoted once: a second quoting breaks it (#4708). Keep the
+# text "-- /usr/bin/bash -lc " in step with scripts/fetch-pi-logs.sh, which redacts the command after it
+# from the Pi's sudo log.
 remote_tail="$(quote_args -- /usr/bin/bash -lc 'exec "$@"' _ "$@")"
 
 exec ssh "${SSH_BATCH_OPTS[@]}" "${PI_USER}@${PI_HOST}" \

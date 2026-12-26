@@ -4,6 +4,7 @@
 
 """Relocate the accepted speaker graph onto the grouping input."""
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable
 
@@ -12,6 +13,7 @@ import yaml
 from jasper.active_speaker import baseline_profile, design_draft
 from jasper.active_speaker.output_contract import ACTIVE_DRIVER_DOMAIN_SOURCE
 from jasper.active_speaker.profile import ActiveSpeakerConfigError
+from jasper.camilla.graph_yaml import load_graph_yaml
 from jasper.platform.atomic_io import atomic_write_text
 from jasper.camilla.config_contract import DRIVER_DOMAIN_PAIR_TRIM_FILTER
 from jasper.camilla.emit import CHANNEL_SELECT_MIXER, emit_channel_select_mixer
@@ -38,15 +40,18 @@ def build_grouped_profile(
     }
     try:
         declaration = load_tuning_declaration(topology)
+        # Each later proof of this graph reads its rear stage from the applied record alone, so a pair with no
+        # applied tune keeps the rear muted (ADR-0509).
         candidate = (candidate_from_applied_profile(topology, applied) if applied is not None
-                     else candidate_from_design_draft(topology, design_draft.load_design_draft(topology=topology)))
+                     else replace(candidate_from_design_draft(topology, design_draft.load_design_draft(topology=topology)),
+                                  rear_calibration={}))
         text = compile_tuning_graph(declaration, candidate=candidate)
     except ActiveSpeakerConfigError:
         raise
     except (CandidateBankRefusal, OSError, ValueError) as exc:
         issues.append({"severity": "blocker", "code": getattr(exc, "code", "grouping_applied_compile_failed"), "message": str(exc)})
         return result
-    graph = yaml.safe_load(text)
+    graph = load_graph_yaml(text)
     # The current driver-domain verifier admits only channel selection and pair
     # trim before the split. Never drop a saved blend or boost allowance to fit
     # that contract; remove this refusal when it can prove those stages too.
@@ -72,7 +77,7 @@ def build_grouped_profile(
         "type": "Gain",
         "parameters": {"gain": min(0.0, float(trim_db)), "inverted": False, "mute": False},
     }
-    graph["mixers"].update(yaml.safe_load(emit_channel_select_mixer(program_channel)))
+    graph["mixers"].update(load_graph_yaml(emit_channel_select_mixer(program_channel)))
     graph["pipeline"][:1] = [
         {"type": "Mixer", "name": CHANNEL_SELECT_MIXER},
         {"type": "Filter", "channels": [0, 1], "names": [DRIVER_DOMAIN_PAIR_TRIM_FILTER]},

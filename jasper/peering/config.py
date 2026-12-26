@@ -15,7 +15,6 @@ import logging
 import os
 import uuid
 from dataclasses import dataclass
-from enum import Enum
 from typing import Mapping
 
 from jasper.platform.atomic_io import atomic_write_text
@@ -70,26 +69,16 @@ DEFAULT_HEARTBEAT_TIMEOUT_SEC = 2.0
 PEERING_UDS_PATH = "/run/jasper-control/peering.sock"
 
 
-class PeeringMode(str, Enum):
-    OFF = "off"
-    ON = "on"
-
-
 @dataclass(frozen=True)
 class PeeringConfig:
     """Construct via `load_config()`, which owns the env-file precedence and
     validation."""
 
-    mode: PeeringMode
     peer_id: str          # stable UUID, persists across reboots
     room: str             # human label, surfaced in /sound/pair/ UI and logs
     primary: bool         # wins ties inside the confidence band (rank.py tier 3)
     arb_window_ms: int    # arbitration collection window
     break_threshold: float  # local-wake confidence required to break a foreign session
-
-    @property
-    def enabled(self) -> bool:
-        return self.mode is PeeringMode.ON
 
 
 def read_state(path: str = PEERING_ENV_FILE) -> dict[str, str]:
@@ -99,9 +88,10 @@ def read_state(path: str = PEERING_ENV_FILE) -> dict[str, str]:
 
 
 def state_enabled(state: Mapping[str, str]) -> bool:
-    """Saved keys win, including blank values; absent keys use process env."""
+    """Saved keys win, including blank values; absent keys use process env.
+    A malformed value reads as off."""
     raw = state.get("JASPER_PEERING", os.environ.get("JASPER_PEERING", ""))
-    return _parse_mode(raw) is PeeringMode.ON
+    return parse_bool_value(raw) is True
 
 
 def state_primary(state: Mapping[str, str]) -> bool:
@@ -113,7 +103,8 @@ def _ensure_peer_id(path: str = PEER_ID_FILE) -> str:
     """The stable peer_id, created on first use.
 
     A UUID, not the MAC address, so `rm /var/lib/jasper/peer_id` or a re-imaged
-    SD card makes the fleet forget the old instance.
+    SD card makes the fleet forget the old instance. The install creates the
+    file; this creates it only when it is missing and peering is on.
     """
     try:
         existing = open(path).read().strip()
@@ -132,14 +123,6 @@ def _ensure_peer_id(path: str = PEER_ID_FILE) -> str:
     except OSError as e:
         logger.warning("could not write %s (%s); peer_id is ephemeral", path, e)
     return new_id
-
-
-def _parse_mode(raw: str) -> PeeringMode:
-    if parse_bool_value(raw) is True:
-        return PeeringMode.ON
-    # Anything else, a typo included, means off: a broken file must never leave
-    # peering ON.
-    return PeeringMode.OFF
 
 
 def _parse_int(raw: str, *, default: int, lo: int, hi: int) -> int:
@@ -167,15 +150,14 @@ def load_config(
     """Precedence (highest wins): `overrides` (tests), the wizard-owned env_file
     (read fresh on each call), the process environment, compiled defaults.
 
-    Malformed values fall back to defaults rather than crash the daemon; a broken
-    JASPER_PEERING means off.
+    Malformed values fall back to defaults rather than crash the daemon. Whether
+    peering is on is :func:`state_enabled`.
     """
     src = {k: v for k, v in os.environ.items() if k.startswith("JASPER_PEER")}
     src.update(read_state(env_file))
     if overrides:
         src.update(overrides)
 
-    mode = _parse_mode(src.get("JASPER_PEERING", "off"))
     room = default_room()
     primary = parse_bool_value(src.get("JASPER_PEER_PRIMARY")) is True
     arb_window_ms = _parse_int(
@@ -190,7 +172,6 @@ def load_config(
     )
 
     return PeeringConfig(
-        mode=mode,
         peer_id=_ensure_peer_id(peer_id_file),
         room=room,
         primary=primary,

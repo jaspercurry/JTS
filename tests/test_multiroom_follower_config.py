@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Active-follower CamillaDSP apply/restore arm (distributed-active Slice 3)."""
+"""Active-follower CamillaDSP apply/restore arm."""
 from __future__ import annotations
 
 from jasper.output.topology import OutputTopologyError
@@ -15,6 +15,7 @@ import pytest
 
 from tests._log_events import event_field_maps
 from tests.active_speaker_fixtures import isolated_candidate_bank as isolated_candidate_bank
+from tests.active_speaker_fixtures import mono_output_topology, standard_design_draft
 from tests.multiroom_reconcile_fixtures import _FakeCamilla
 
 pytestmark = pytest.mark.usefixtures("isolated_candidate_bank")
@@ -29,6 +30,7 @@ from jasper.active_speaker import graph_selector, graph_types
 import jasper.camilla.apply as dsp_apply_mod
 import jasper.output.topology_store as output_topology_mod
 from jasper.multiroom import follower_config as fc
+from jasper.multiroom import role_stash
 from jasper.grouping.config import GroupingConfig
 
 # Reuse the commissioning-evidence fixtures from the baseline-profile tests so
@@ -39,7 +41,10 @@ from tests.test_active_speaker_baseline_profile import (
     _dac8x_topology,
     _valid_config,
 )
+from jasper.active_speaker.candidate_parts import candidate_from_design_draft
 from jasper.active_speaker.crossover_preview import build_crossover_preview
+from jasper.active_speaker.layout import build_speaker_layout
+from jasper.audio_measurement import measurement_geometry
 
 # Clock-seam guard imports — the grouping ring is the follower's ingress and
 # snapclient is its sole rate-tracker (see the clock-seam tests at the end of
@@ -140,13 +145,13 @@ def test_apply_emits_reproves_applies_and_stashes(monkeypatch, tmp_path) -> None
     preview = build_crossover_preview(draft)
     _patch_evidence(monkeypatch, tmp_path, topology, draft, preview)
     monkeypatch.setattr(dsp_apply_mod, "apply_dsp_config", _fake_apply_dsp_config())
-    real_write_stash = fc._write_stash
+    real_write_stash = role_stash.write_stash
 
-    def write_stash_while_locked(value, *, path):
+    def write_stash_while_locked(value, path):
         assert dsp_apply_mod._DSP_LOCK_OWNERSHIP.get() is not None
-        real_write_stash(value, path=path)
+        real_write_stash(value, path)
 
-    monkeypatch.setattr(fc, "_write_stash", write_stash_while_locked)
+    monkeypatch.setattr(role_stash, "write_stash", write_stash_while_locked)
 
     cam = _FakeCamilla(current="/var/lib/camilladsp/configs/active_speaker_baseline.yml")
     asyncio.run(fc.precheck_active_follower(_cfg("left"), validate=_valid_config))
@@ -168,7 +173,7 @@ def test_apply_emits_reproves_applies_and_stashes(monkeypatch, tmp_path) -> None
     assert capture["format"] == GROUPING_RING_FORMAT
     assert "active_baseline_headroom" not in yaml_text  # no leader-baked program domain
     # The prior solo-active config was stashed for the unbond restore.
-    assert fc.read_stash(fc.FOLLOWER_PRIOR_STASH) == (
+    assert role_stash.read_stash(fc.FOLLOWER_PRIOR_STASH) == (
         "/var/lib/camilladsp/configs/active_speaker_baseline.yml"
     )
 
@@ -210,8 +215,22 @@ def test_apply_live_proof_failure_rolls_back_before_unlock(
 
     assert exc.value.reason == "graph_unprovable"
     assert cam.loaded == [fc.FOLLOWER_CONFIG_PATH, prior]
-    assert fc.read_stash(fc.FOLLOWER_PRIOR_STASH) is None
+    assert role_stash.read_stash(fc.FOLLOWER_PRIOR_STASH) is None
     assert dsp_apply_mod._DSP_LOCK_OWNERSHIP.get() is None
+
+
+def test_a_cardioid_with_nothing_applied_bonds_with_its_rear_muted(monkeypatch, tmp_path) -> None:
+    """The declared tune computes a rear stage that no applied record proves (ADR-0509)."""
+    topology = build_speaker_layout(mono_output_topology(),
+                                    {"layout": "mono", "crossover": "active", "channels": 3, "cardioid": True})
+    draft = standard_design_draft(topology)
+    _patch_evidence(monkeypatch, tmp_path, topology, draft, build_crossover_preview(draft))
+    monkeypatch.setattr(measurement_geometry, "DEFAULT_PATH", str(tmp_path / "geometry.json"))
+    measurement_geometry.DeclaredGeometry(cabinet_width_m=0.2, cabinet_height_m=0.35, cabinet_depth_m=0.22,
+                                          toe_in_degrees=0.0).save(tmp_path / "geometry.json")
+    assert candidate_from_design_draft(topology, draft).rear_calibration
+
+    assert asyncio.run(fc.precheck_active_follower(_cfg("left"), validate=_valid_config)) == fc.FOLLOWER_CONFIG_PATH
 
 
 def test_apply_threads_pair_trim_into_driver_domain(monkeypatch, tmp_path) -> None:
@@ -525,21 +544,21 @@ def test_restore_prefers_stash(monkeypatch, tmp_path) -> None:
     _patch_restore_reproof(monkeypatch, allowed=True)
     solo = tmp_path / "active_speaker_baseline.yml"
     solo.write_text("# solo active baseline\n", encoding="utf-8")
-    fc._write_stash(str(solo), path=fc.FOLLOWER_PRIOR_STASH)
-    real_clear_stash = fc._clear_stash
+    role_stash.write_stash(str(solo), fc.FOLLOWER_PRIOR_STASH)
+    real_clear_stash = role_stash.clear_stash
 
     def clear_stash_while_locked(path):
         assert dsp_apply_mod._DSP_LOCK_OWNERSHIP.get() is not None
         real_clear_stash(path)
 
-    monkeypatch.setattr(fc, "_clear_stash", clear_stash_while_locked)
+    monkeypatch.setattr(role_stash, "clear_stash", clear_stash_while_locked)
 
     cam = _FakeCamilla(current=fc.FOLLOWER_CONFIG_PATH)
     restored = asyncio.run(fc.restore_active_follower_solo(camilla_factory=lambda: cam))
 
     assert restored == str(solo)
     assert cam.loaded == [str(solo)]
-    assert fc.read_stash(fc.FOLLOWER_PRIOR_STASH) is None  # cleared on success
+    assert role_stash.read_stash(fc.FOLLOWER_PRIOR_STASH) is None  # cleared on success
 
 
 def test_restore_live_proof_failure_rolls_back_and_keeps_stash(
@@ -556,7 +575,7 @@ def test_restore_live_proof_failure_rolls_back_and_keeps_stash(
     _patch_restore_reproof(monkeypatch, allowed=True)
     solo = tmp_path / "active_speaker_baseline.yml"
     solo.write_text("# solo active baseline\n", encoding="utf-8")
-    fc._write_stash(str(solo), path=fc.FOLLOWER_PRIOR_STASH)
+    role_stash.write_stash(str(solo), fc.FOLLOWER_PRIOR_STASH)
 
     async def refuse(
         cam,
@@ -588,7 +607,7 @@ def test_restore_live_proof_failure_rolls_back_and_keeps_stash(
     # only one was pinned — this is that adjacency gap closed.
     assert "restore proof refused" in str(exc.value)
     assert cam.loaded == [str(solo), fc.FOLLOWER_CONFIG_PATH]
-    assert fc.read_stash(fc.FOLLOWER_PRIOR_STASH) == str(solo)
+    assert role_stash.read_stash(fc.FOLLOWER_PRIOR_STASH) == str(solo)
     assert dsp_apply_mod._DSP_LOCK_OWNERSHIP.get() is None
 
 
@@ -607,7 +626,7 @@ def test_restore_refuses_unprovable_candidate_never_loads_passive(
     _patch_restore_reproof(monkeypatch, allowed=False)  # candidate fails re-proof
     corrupt = tmp_path / "active_speaker_baseline.yml"
     corrupt.write_text("# a flat/passive config that slipped onto disk\n", encoding="utf-8")
-    fc._write_stash(str(corrupt), path=fc.FOLLOWER_PRIOR_STASH)
+    role_stash.write_stash(str(corrupt), fc.FOLLOWER_PRIOR_STASH)
 
     cam = _FakeCamilla(current=fc.FOLLOWER_CONFIG_PATH)
     restored = asyncio.run(fc.restore_active_follower_solo(camilla_factory=lambda: cam))
@@ -637,7 +656,7 @@ def test_restore_refuses_candidate_when_reproof_has_no_graph(
     )
     candidate = tmp_path / "active_speaker_baseline.yml"
     candidate.write_text("# candidate with unavailable proof\n", encoding="utf-8")
-    fc._write_stash(str(candidate), path=fc.FOLLOWER_PRIOR_STASH)
+    role_stash.write_stash(str(candidate), fc.FOLLOWER_PRIOR_STASH)
 
     cam = _FakeCamilla(current=fc.FOLLOWER_CONFIG_PATH)
     restored = asyncio.run(fc.restore_active_follower_solo(camilla_factory=lambda: cam))
@@ -685,7 +704,7 @@ def test_restore_fails_closed_on_unreadable_topology_never_loads(
     # A flat config sitting in the stash (what the filesystem-loss class leaves).
     flat = tmp_path / "active_speaker_baseline.yml"
     flat.write_text("# flat full-range config\n", encoding="utf-8")
-    fc._write_stash(str(flat), path=fc.FOLLOWER_PRIOR_STASH)
+    role_stash.write_stash(str(flat), fc.FOLLOWER_PRIOR_STASH)
 
     cam = _FakeCamilla(current=fc.FOLLOWER_CONFIG_PATH)
     restored = asyncio.run(fc.restore_active_follower_solo(camilla_factory=lambda: cam))

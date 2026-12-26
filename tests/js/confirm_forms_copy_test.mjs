@@ -77,7 +77,7 @@ const { copyText, wireCopyButtons } = await loadEsm(repoPath("deploy/assets/shar
 {
   const listeners = [];
   const btn = {
-    dataset: { copyTarget: "src" },
+    dataset: { copy: "src" },
     textContent: "Copy",
     addEventListener: (type, fn) => listeners.push(fn),
     closest: () => btn,

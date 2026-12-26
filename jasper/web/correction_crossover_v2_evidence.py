@@ -116,9 +116,8 @@ def bind_production_analyze(
 ) -> "AnalyzeCapture":
     """The real ``analyze`` seam: CaptureResult → ``analyze_program_capture``.
 
-    Design §5.6.4 applies the mic cal to every gated response, so this binding
-    resolves the calibration from the capture's phone-reported setup (the same
-    machinery the legacy flows use)
+    The mic cal applies to every gated response, so this binding
+    resolves the calibration from the capture's own setup reference
     and threads BOTH the resolved curve and the conductor's declared geometry
     into ``analyze_program_capture``. When no calibration resolves, the
     analysis still runs — relative timing/level stay valid per the design —
@@ -169,12 +168,6 @@ def bind_production_analyze(
             if isinstance(record, CalibrationCurve):
                 curve = record
         if curve is None:
-            # W6.13 round-5 diagnostic: name what the phone-reported setup
-            # actually held at resolve time so a live journal line
-            # distinguishes "the phone sent nothing" (setup_mode=absent)
-            # from "the phone sent a choice that didn't resolve"
-            # (setup_mode=none/stored/..., with its id). Redacted-safe —
-            # see _setup_calibration_observation.
             setup_mode, setup_calibration_id = _setup_calibration_observation(
                 setup
             )
@@ -198,11 +191,6 @@ def bind_production_analyze(
             calibration=curve,
             geometry=geometry,
             priors=priors,
-            # #2094: the phone's own frame counters, reconciled against the
-            # frames just decoded. This seam is the ONLY place both halves of
-            # the ledger exist — the page's account arrives on the status
-            # event channel, the received count comes out of the WAV — so it is
-            # the only place the comparison can be made.
             capture_report=getattr(result, "capture_integrity", None),
         )
         if (bass := bass_evidence(program, analysis, samples, curve)) is not None:

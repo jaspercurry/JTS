@@ -279,14 +279,13 @@ pub struct HostClockConfig {
 pub struct Obs {
     pub playing: bool,
     pub host_connected: bool,
-    pub preempted: bool,
     /// No DECLARED fill ramp is in progress: the lane's own machinery is not currently
     /// commanding its buffer toward a new depth.
     ///
     /// While a ramp IS in flight the rate correction is that commanded ramp, usually
     /// railed against the lane's own authority bound, and the fill is a slope rather
     /// than a level. Neither is a clock measurement, so the ladder HOLDS on `!steady`.
-    /// The probe's own gates deliberately do NOT consume it (see `settle_regime_ok`).
+    /// The probe's own gates deliberately do NOT consume it (see `tick_probe`).
     pub steady: bool,
     /// Lane fill in frames, relative to the read cursor.
     pub fill_frames: f64,
@@ -475,7 +474,7 @@ pub const PROBE_RETRY_SETTLE_SECS: u64 = 10;
 ///
 /// The largest deficit the tests pin (2000 frames) settles at ~85 s. A deficit this
 /// bound does cut off lands the baseline on a stationary correction rail, which is
-/// fail-biased (see `settle_regime_ok`), so the timeout cannot reopen the #4659 false
+/// fail-biased (see `tick_probe`), so the timeout cannot reopen the #4659 false
 /// pass. Re-derive it if the AwaitLock wait changes shape.
 pub const PROBE_FILL_SETTLE_TIMEOUT_SECS: u64 = 120;
 
@@ -637,7 +636,7 @@ impl HostClock {
             return Vec::new();
         }
 
-        let session = obs.host_connected && obs.playing && !obs.preempted;
+        let session = obs.host_connected && obs.playing;
         if obs.steady {
             self.smoothed.update(obs.fill_frames, obs.correction_ppm);
             self.hold_ticks = 0;
@@ -666,9 +665,7 @@ impl HostClock {
             }
         } else if !session && self.session_active {
             self.session_active = false;
-            let reason = if obs.preempted {
-                "preempted"
-            } else if !obs.host_connected {
+            let reason = if !obs.host_connected {
                 "host_disconnected"
             } else {
                 "stream_stop"
@@ -731,7 +728,7 @@ impl HostClock {
         }
 
         match self.ladder {
-            Ladder::Probing => self.tick_probe(obs, now_ms, &mut actions),
+            Ladder::Probing => self.tick_probe(now_ms, &mut actions),
             Ladder::L0Locked => self.tick_locked(obs, &mut actions),
             // L2 holds neutral until an epoch boundary re-probes.
             Ladder::Disabled | Ladder::L2Fallback => {}
@@ -820,42 +817,17 @@ impl HostClock {
         self.smoothed.correction_mean_ppm()
     }
 
-    /// Whether the pre-probe settle window accrues this tick. Lock-only: a rail check
-    /// here would be wrong.
-    ///
-    /// - A railed baseline is still measurable: the probe steps AWAY from the rail, so
-    ///   a compliant response is visible. Measured on a speaker: baseline 500 stepped
-    ///   to 258, `response_ratio=0.807`, PASS.
-    /// - A STATIONARY rail is fail-biased: a noncompliant host reads 500 → 500, a ratio
-    ///   near 0. A DECAYING rail can inflate the ratio, which is what
-    ///   [`HostClock::fill_ready`] waits out.
-    /// - A rail guard would deadlock a host beyond the ±500 ppm inner authority (one
-    ///   Mac runs ~+600 ppm fast): it rails under neutral pitch, only the servo can
-    ///   take it off the rail, and the servo waits for the probe.
-    ///
-    /// NOT [`Obs::steady`] either: a declared ramp is the same "railed but legitimate"
-    /// regime.
-    fn settle_regime_ok(&self, obs: Obs) -> bool {
-        obs.playing
-    }
-
     /// Whether the fill is at rest, the fill-side half of the AwaitLock gate (#4659).
     ///
     /// A startup deficit's recovery moves the fill tick over tick, overshoot and
     /// snap-back included, and swings the correction with it. A stationary rail reads
-    /// as ready, which `settle_regime_ok` shows is fail-biased.
+    /// as ready, which is fail-biased (see `tick_probe`).
     fn fill_ready(&self) -> bool {
         self.smoothed.fill_delta_frames().abs() <= FILL_READY_DELTA_FRAMES
     }
 
-    fn tick_probe(&mut self, obs: Obs, now_ms: u64, actions: &mut Vec<Action>) {
-        // A lane that stops ends the session before this runs, so this guards a
-        // measurement only against a caller that skips the session edge.
-        if !obs.playing && matches!(self.probe_phase, ProbePhase::Baseline | ProbePhase::Step) {
-            self.restart_probe_wait("lock_lost", actions);
-            return;
-        }
-
+    /// The lane is playing on every call: one that stops ends the session first.
+    fn tick_probe(&mut self, now_ms: u64, actions: &mut Vec<Action>) {
         let elapsed_ms = now_ms.saturating_sub(self.probe_started_ms);
         let baseline_ms = PROBE_BASELINE_SECS * 1000;
         let step_secs = CORRECTION_PROBE_STEP_SECS;
@@ -864,7 +836,12 @@ impl HostClock {
         match self.probe_phase {
             ProbePhase::RetryWait => {
                 if elapsed_ms >= PROBE_RETRY_SETTLE_SECS * 1000 {
-                    self.restart_probe_wait("retry_recovery_complete", actions);
+                    self.reset_probe_measurement(actions);
+                    log::info!(
+                        "event=fanin.host_clock_probe_wait reason=retry_recovery_complete settle_s={} attempt={}",
+                        PROBE_SETTLE_SECS,
+                        self.probe_attempt,
+                    );
                     log::info!(
                         "event=fanin.host_clock_probe_retry_start attempt={} max_attempts={} recovery_s={}",
                         self.probe_attempt,
@@ -873,41 +850,47 @@ impl HostClock {
                     );
                 }
             }
+            // Gated on neither the rail nor [`Obs::steady`]:
+            //
+            // - A railed baseline is still measurable: the probe steps AWAY from the
+            //   rail, so a compliant response is visible. Measured on a speaker:
+            //   baseline 500 stepped to 258, `response_ratio=0.807`, PASS.
+            // - A STATIONARY rail is fail-biased: a noncompliant host reads 500 → 500,
+            //   a ratio near 0. A DECAYING rail can inflate the ratio, which is what
+            //   [`HostClock::fill_ready`] waits out.
+            // - A rail guard would deadlock a host beyond the ±500 ppm inner authority
+            //   (one Mac runs ~+600 ppm fast): it rails under neutral pitch, only the
+            //   servo can take it off the rail, and the servo waits for the probe.
+            // - A declared ramp is the same "railed but legitimate" regime.
             ProbePhase::AwaitLock => {
-                if self.settle_regime_ok(obs) {
-                    let since = *self.lock_since_ms.get_or_insert(now_ms);
-                    let locked_for_ms = now_ms.saturating_sub(since);
+                let since = *self.lock_since_ms.get_or_insert(now_ms);
+                let locked_for_ms = now_ms.saturating_sub(since);
 
-                    // Bounded, so a fill that never comes to rest cannot deadlock here.
-                    if self.fill_ready() {
-                        self.fill_ready_since_ms.get_or_insert(now_ms);
-                    } else {
-                        self.fill_ready_since_ms = None;
-                    }
-                    let fill_ready_for_ms = self
-                        .fill_ready_since_ms
-                        .map_or(0, |since| now_ms.saturating_sub(since));
-                    let fill_ready = fill_ready_for_ms >= PROBE_SETTLE_SECS * 1000
-                        || elapsed_ms >= PROBE_FILL_SETTLE_TIMEOUT_SECS * 1000;
-
-                    if locked_for_ms >= PROBE_SETTLE_SECS * 1000 && fill_ready {
-                        // Drop the history, so the next tick's sample is the baseline's
-                        // first.
-                        self.probe_phase = ProbePhase::Baseline;
-                        self.probe_started_ms = now_ms;
-                        self.smoothed.rearm();
-                        log::info!(
-                            "event=fanin.host_clock_probe_start ppm={:.0} baseline_s={} step_s={} attempt={}",
-                            self.cfg.probe_ppm,
-                            PROBE_BASELINE_SECS,
-                            step_secs,
-                            self.probe_attempt,
-                        );
-                    }
+                // Bounded, so a fill that never comes to rest cannot deadlock here.
+                if self.fill_ready() {
+                    self.fill_ready_since_ms.get_or_insert(now_ms);
                 } else {
-                    // The settle window requires CONTINUOUS lock.
-                    self.lock_since_ms = None;
                     self.fill_ready_since_ms = None;
+                }
+                let fill_ready_for_ms = self
+                    .fill_ready_since_ms
+                    .map_or(0, |since| now_ms.saturating_sub(since));
+                let fill_ready = fill_ready_for_ms >= PROBE_SETTLE_SECS * 1000
+                    || elapsed_ms >= PROBE_FILL_SETTLE_TIMEOUT_SECS * 1000;
+
+                if locked_for_ms >= PROBE_SETTLE_SECS * 1000 && fill_ready {
+                    // Drop the history, so the next tick's sample is the baseline's
+                    // first.
+                    self.probe_phase = ProbePhase::Baseline;
+                    self.probe_started_ms = now_ms;
+                    self.smoothed.rearm();
+                    log::info!(
+                        "event=fanin.host_clock_probe_start ppm={:.0} baseline_s={} step_s={} attempt={}",
+                        self.cfg.probe_ppm,
+                        PROBE_BASELINE_SECS,
+                        step_secs,
+                        self.probe_attempt,
+                    );
                 }
             }
             ProbePhase::Baseline => {
@@ -935,18 +918,6 @@ impl HostClock {
         } else {
             self.cfg.probe_ppm
         }
-    }
-
-    /// Drop back to the AwaitLock wait at neutral, with the settle timer cleared. Stays
-    /// in [`Ladder::Probing`]: a lost lane is not a compliance failure.
-    fn restart_probe_wait(&mut self, wait_reason: &'static str, actions: &mut Vec<Action>) {
-        self.reset_probe_measurement(actions);
-        log::info!(
-            "event=fanin.host_clock_probe_wait reason={} settle_s={} attempt={}",
-            wait_reason,
-            PROBE_SETTLE_SECS,
-            self.probe_attempt,
-        );
     }
 
     fn finish_probe(&mut self, actions: &mut Vec<Action>) {
@@ -1356,7 +1327,6 @@ mod tests {
         Obs {
             playing,
             host_connected: host,
-            preempted: false,
             steady,
             fill_frames: fill,
             correction_ppm: 0.0,
@@ -1484,7 +1454,6 @@ mod tests {
             let obs = Obs {
                 playing: true,
                 host_connected: true,
-                preempted: false,
                 steady: true,
                 fill_frames: lane.fill,
                 correction_ppm: lane.published_ppm(),
@@ -1575,7 +1544,6 @@ mod tests {
                 let obs = Obs {
                     playing: true,
                     host_connected: true,
-                    preempted: false,
                     steady: true,
                     fill_frames: lane.fill,
                     correction_ppm: lane.published_ppm(),
@@ -2208,7 +2176,7 @@ mod tests {
     }
 
     #[test]
-    fn preempt_mid_measurement_aborts() {
+    fn disconnect_mid_measurement_aborts() {
         let mut hc = HostClock::new(enabled_cfg());
         hc.startup_neutralize();
         let mut t = 0u64;
@@ -2221,7 +2189,7 @@ mod tests {
         assert!(!hc.probe_waiting_for_lock(), "baseline is in flight");
         t += 1;
         let mut ob = obs(true, true, 400.0);
-        ob.preempted = true;
+        ob.host_connected = false;
         let actions = hc.tick(ob, t * 1000);
         assert_eq!(hc.probe_result(), ProbeResult::Aborted);
         assert!(
@@ -2240,7 +2208,7 @@ mod tests {
         assert!(hc.probe_waiting_for_lock(), "still in AwaitLock");
         assert_eq!(hc.probe_result(), ProbeResult::None);
         let mut ob = obs(true, true, 400.0);
-        ob.preempted = true;
+        ob.host_connected = false;
         let actions = hc.tick(ob, 2000);
         assert_eq!(
             hc.probe_result(),
@@ -2304,7 +2272,6 @@ mod tests {
         Obs {
             playing: true,
             host_connected: true,
-            preempted: false,
             steady: true,
             fill_frames: 400.0,
             correction_ppm,
@@ -2312,7 +2279,7 @@ mod tests {
     }
 
     /// A rail gate on the settle would deadlock a host beyond the ±500 ppm inner
-    /// authority (see `settle_regime_ok`).
+    /// authority (see `tick_probe`).
     #[test]
     fn correction_probe_settle_accrues_at_the_rail() {
         let mut hc = HostClock::new(enabled_cfg());

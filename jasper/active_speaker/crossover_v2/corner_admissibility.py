@@ -20,8 +20,8 @@ __all__ = [
     "recornered_preset",
 ]
 
-# A corner exactly AT the declared minimum recommended
-# crossover is a sanctioned operating point, so only strictly below is refused.
+# A corner exactly AT the declared minimum is a sanctioned operating point, so only
+# strictly below it is refused.
 FC_REJECT_BELOW_DECLARED_FLOOR = "below_declared_floor"
 FC_REJECT_ABOVE_LOWER_DRIVER_BAND = "above_lower_driver_band"
 

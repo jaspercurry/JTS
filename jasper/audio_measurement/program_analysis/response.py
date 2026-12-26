@@ -25,6 +25,7 @@ from jasper.audio_measurement.program import (
 )
 from jasper.audio_measurement.quality_model import DRIVER
 from jasper.audio_measurement.recorded_impulse import kept_end
+from jasper.audio_measurement.series_stats import magnitude_db
 from .model import (
     DRIVER_SNR_ALIGNMENT_KEY,
     DriverResponse,
@@ -312,7 +313,7 @@ def driver_response(
         if shift is not None:
             # Both windows open at the same sample, so one shift re-times both.
             ungated_tf = ungated_tf * shift
-    mag_db = 20.0 * np.log10(np.maximum(np.abs(H), 1e-12))
+    mag_db = magnitude_db(H)
 
     snr_block = _driver_snr_block(
         ambient_report=ambient_report, alignment_band_hz=alignment_band_hz,
@@ -424,7 +425,7 @@ def _ripple_db(freqs: np.ndarray, magnitude: np.ndarray, lo: float, hi: float) -
     if not np.any(mask):
         return float("inf")
     band = magnitude[mask]
-    band_db = 20.0 * np.log10(np.maximum(np.abs(band), 1e-12))
+    band_db = magnitude_db(band)
     return float(np.max(band_db) - np.min(band_db))
 
 
@@ -505,11 +506,7 @@ def solve_branch_trims(
     (w_lo, w_hi), (t_lo, t_hi) = branch_level_bands_hz(
         fc_hz, woofer_span_hz=woofer_span_hz, tweeter_span_hz=tweeter_span_hz,
     )
-    level_w = _band_average_db(
-        freqs, 20.0 * np.log10(np.maximum(np.abs(W), 1e-12)), w_lo, w_hi
-    )
-    level_t = _band_average_db(
-        freqs, 20.0 * np.log10(np.maximum(np.abs(T), 1e-12)), t_lo, t_hi
-    )
+    level_w = _band_average_db(freqs, magnitude_db(W), w_lo, w_hi)
+    level_t = _band_average_db(freqs, magnitude_db(T), t_lo, t_hi)
     target = min(level_w, level_t)  # attenuate the louder branch
     return target - level_w, target - level_t, level_w, level_t

@@ -63,7 +63,7 @@ The speaker needs nothing extra, and reads nothing this model writes.
 
 5. **Check the model.** Take each woofer alone, gated, 0.5 m from the front baffle and 0.5 m from
    the back panel, on the polar's axis (the origin in the case's `observations.json`). On the
-   speaker, check the plan silently with `--dry-run`, run it, and pull its view as in step 2. The
+   speaker, check the plan with `jts-tune plan` (it plays nothing), run it, and pull its view as in step 2. The
    check prints measured − model per woofer and side from the gate's 1/T (2.5/T beside it) to
    600 Hz, and `anchor_offset_db`, the absolute level miss. It passes within 1 dB on each front row.
 
@@ -107,8 +107,6 @@ Levels are predict.py's: per unit front drive, 0 dB = the front woofer alone, on
 - The view divides the played one-driver graph out with the repo's graph walker; that graph
   carries no bass boost.
 - Step 5 checks the model against gated takes from the gate's 1/T to 600 Hz only.
-
-Related: #5684 (near-field takes in the web flow), #5692 (shaped bass boost).
 
 ## The box rule (no Boundary Lab needed)
 

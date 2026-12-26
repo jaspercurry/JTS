@@ -69,7 +69,7 @@ RECONCILE_ONESHOT_TIMEOUTS = {
     "jasper-fanin-coupling-auto": str(
         int(units.COUPLING_AUTO_TIMEOUT_START_SEC)
     ),
-    "jasper-grouping-reconcile": "6194",
+    "jasper-grouping-reconcile": "3296",
     "jasper-source-intent-reconcile": str(int(units.RECONCILE_SYSTEMD_TIMEOUT_SECONDS)),
 }
 
@@ -244,14 +244,11 @@ def test_reconcile_oneshots_have_bounded_start_timeout(unit, path):
     blocking child sneaks in; timeout turns that into an observable failure."""
     pairs = set(_directives(path))
     assert ("Type", "oneshot") in pairs
-    # jasper-fanin-coupling-auto holds the #1252 entry lock across its full
-    # pass (worst case ~75s+: <=10s lock wait + usbsink/outputd restarts + the
-    # coordinated camilla stop->fanin->start sequence + a possible 15s
-    # audio-hardware-reconcile kick); a kill mid-sequence leaves CamillaDSP
-    # cleanly stopped where OnFailure cannot catch it, so its timeout must
-    # outlast the pass (review #1252 SF-1). Grouping may wait for one prior
-    # source activation before it queues a guaranteed-fresh role pass, and
-    # source intent owns its own complete multi-source transaction.
+    # jasper-fanin-coupling-auto holds the entry lock across its full pass, the
+    # outputd and fan-in restarts included, so its timeout must outlast the
+    # pass. Grouping may wait for one prior source activation before it queues a
+    # guaranteed-fresh role pass, and source intent owns its own complete
+    # multi-source transaction.
     # jasper-aec-reconcile starts jasper-aec-init blocking and inherits its whole
     # bounded runtime. Their finite outer bounds cover those declared child
     # budgets. The other reconcilers keep 60.

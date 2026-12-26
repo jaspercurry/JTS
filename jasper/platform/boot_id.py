@@ -14,7 +14,7 @@ MAX_BOOT_ID_BYTES = 128
 
 
 def normalise_boot_id(value: object) -> str:
-    """Return one canonical UUID boot id, or ``""`` for untrusted input."""
+    """One canonical UUID boot id, or ``""`` for untrusted input."""
 
     if not isinstance(value, str):
         return ""
@@ -22,17 +22,14 @@ def normalise_boot_id(value: object) -> str:
         parsed = uuid.UUID(value.strip())
     except (AttributeError, ValueError):
         return ""
-    # The all-zero UUID is not a real Linux boot identity. Rejecting it keeps a
-    # fabricated placeholder from turning a persistent grant into a fresh one.
+    # The all-zero UUID is not a real boot identity: a fabricated placeholder must
+    # not turn a persistent grant into a fresh one.
     return "" if parsed.int == 0 else str(parsed)
 
 
 def read_current_boot_id(path: str = BOOT_ID_FILE) -> str:
-    """Read Linux's current boot identity through the bounded safe reader.
-
-    The helper is total: unavailable, oversized, non-UTF-8, or malformed input
-    returns ``""``; callers treat that as "this boot is unproven".
-    """
+    """``""`` for unavailable, oversized, non-ASCII or malformed input; callers
+    treat that as "this boot is unproven"."""
 
     try:
         data = read_regular_bytes_nofollow(path, max_bytes=MAX_BOOT_ID_BYTES)

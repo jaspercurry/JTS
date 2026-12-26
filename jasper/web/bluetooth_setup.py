@@ -4,7 +4,7 @@
 
 """Bluetooth control panel backed by ``jasper.bluetooth.BluetoothEngine``.
 
-nginx strips /bluetooth/; ``jasper.bluetooth.engine_loop`` keeps BlueZ on one event loop.
+``jasper.bluetooth.engine_loop`` keeps BlueZ on one event loop.
 """
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from collections.abc import Callable
 from concurrent.futures import Future
 from dataclasses import dataclass, field
 from http import HTTPStatus
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from typing import Any, Mapping
 
 from dbus_next.errors import DBusError  # type: ignore
@@ -35,7 +35,10 @@ from jasper.local_sources.status import (
 )
 from ..control.service_restart import bonded_follower_active
 from ._common import (
+    JsonAnswer,
     JsonBodyError,
+    Refused,
+    RouteFn,
     WizardHandler,
     begin_request,
     close_awaitable,
@@ -46,9 +49,8 @@ from ._common import (
     RouteTable,
     route_path,
     send_html_response,
-    send_json_response,
 )
-from .chrome import canonical_header, canonical_page, toggle_html
+from .chrome import canonical_page, toggle_html
 from ..bluetooth.adapter import (
     set_discoverable,
     state as adapter_state,
@@ -198,13 +200,6 @@ def _bluetooth_state_snapshot() -> tuple[dict[str, Any], int]:
 # HTML
 # ============================================================
 
-# Page-specific stylesheet served static from /assets/ (the device list,
-# streaming pair card, adapter-toggle rows, and device glyphs that the shared
-# app.css doesn't cover). Shared chrome — .app-header, .page, .section,
-# .info-card, .btn--*, .toggle, .banner, the icon sprite — comes from app.css.
-PAGE_CSS_HREF = "/assets/bluetooth/bluetooth.css"
-
-
 def _landing_html(csrf_token: str = "") -> bytes:
     # Server-rendered chrome only — the live behaviour (adapter state polling,
     # device list, the full streaming pair flow) lives in the ES module
@@ -214,10 +209,7 @@ def _landing_html(csrf_token: str = "") -> bytes:
     # names never touch this server template — the module builds device rows
     # with dom.js h() (text nodes, never innerHTML) and a data-* delegated
     # handler.
-    body = f"""
-{canonical_header("Bluetooth devices")}
-<main class="page">
-  <p class="bt-intro">Pair phones for Bluetooth speaker playback, plus volume
+    body = f"""  <p class="bt-intro">Pair phones for Bluetooth speaker playback, plus volume
   knobs and other no-code Bluetooth accessories.</p>
 
   <section class="section">
@@ -262,30 +254,31 @@ def _landing_html(csrf_token: str = "") -> bytes:
   <p class="bt-footnote">
   Already paired devices stay paired even when Bluetooth is off; turning
   it back on lets them reconnect. Forget a device to wipe its pair record.
-  </p>
-</main>
-<script type="module" src="/assets/bluetooth/js/main.js"></script>
-"""
+  </p>"""
     return canonical_page(
-        "Bluetooth devices", body, csrf_token=csrf_token, page_css_href=PAGE_CSS_HREF,
+        "Bluetooth devices", body, csrf_token=csrf_token,
+        page_css_href="/assets/bluetooth/bluetooth.css",
+        back_href="/", module="/assets/bluetooth/js/main.js",
     )
 
 
-def _run_claimed(
-    handler: BaseHTTPRequestHandler, claim: bool, change: Callable[[], object],
-) -> bool:
+def _busy() -> Refused:
+    return Refused(
+        "another Bluetooth action is already running", HTTPStatus.CONFLICT, "device_busy",
+    )
+
+
+def _run_claimed(claim: bool, change: Callable[[], object]) -> None:
     """Run `change`, holding the adapter's one action slot when `claim`.
-    False, with `change` never run, once a busy slot is answered 409."""
+    A busy slot refuses, and `change` never runs."""
     owner = object() if claim else None
     if owner is not None and not _claim_bluetooth_action(owner):
-        send_json_response(handler, _device_busy_payload(), status=HTTPStatus.CONFLICT)
-        return False
+        raise _busy()
     try:
         change()
     finally:
         if owner is not None:
             _release_bluetooth_action(owner)
-    return True
 
 
 def _get_index(handler: BaseHTTPRequestHandler) -> None:
@@ -293,9 +286,8 @@ def _get_index(handler: BaseHTTPRequestHandler) -> None:
     send_html_response(handler, _landing_html(ctx["csrf_token"]))
 
 
-def _get_state(handler: BaseHTTPRequestHandler) -> None:
-    state, status = _bluetooth_state_snapshot()
-    send_json_response(handler, state, status=status)
+def _get_state(_handler: BaseHTTPRequestHandler) -> JsonAnswer:
+    return _bluetooth_state_snapshot()
 
 
 def _get_devices_stream(handler: Any) -> None:
@@ -340,33 +332,27 @@ _GET_ROUTES = {
 }
 
 
-def _prepare_action(handler: BaseHTTPRequestHandler, path: str) -> dict[str, Any] | None:
+def _prepare_action(handler: BaseHTTPRequestHandler, path: str) -> dict[str, Any]:
     try:
         body = read_json_object(handler, max_bytes=1_000_000)
     except (JsonBodyError, OSError):
         body = {}
     if path in {"/power", "/discoverable"} and not isinstance(body.get("on"), bool):
-        send_json_response(handler, {"error": "on must be true or false"}, status=400)
-        return None
+        raise Refused("on must be true or false")
     if path in {"/pair", "/connect", "/disconnect", "/forget"}:
         body["mac"] = _normalize_mac(body.get("mac"))
         if body["mac"] is None:
-            send_json_response(handler, {"error": "invalid mac"}, status=400)
-            return None
+            raise Refused("invalid mac")
     if path[1:] in _DEVICE_ACTIONS:
         body["mutationId"] = _normalize_mutation_id(body.get("mutationId"))
         if body["mutationId"] is None:
-            send_json_response(handler, {"error": "invalid mutation id"}, status=400)
-            return None
+            raise Refused("invalid mutation id")
     if bonded_follower_active():
-        send_json_response(
-            handler,
-            {"error": "Bluetooth is managed by the stereo pair "
-                      "while this speaker is a follower — unpair "
-                      "on /sound/pair/ to change it"},
-            status=HTTPStatus.CONFLICT,
+        raise Refused(
+            "Bluetooth is managed by the stereo pair while this speaker is a "
+            "follower — unpair on /sound/pair/ to change it",
+            HTTPStatus.CONFLICT,
         )
-        return None
     activates_radio = (
         (path == "/discoverable" and body.get("on") is True)
         or (path == "/scan" and body.get("action") == "start")
@@ -376,145 +362,98 @@ def _prepare_action(handler: BaseHTTPRequestHandler, path: str) -> dict[str, Any
         try:
             bluetooth_desired = source_intent_enabled(Source.BLUETOOTH)
         except RuntimeError as exc:
-            send_json_response(
-                handler,
-                {"error": f"Bluetooth intent is unavailable: {exc}"},
-                status=HTTPStatus.BAD_GATEWAY,
-            )
-            return None
+            raise Refused(
+                f"Bluetooth intent is unavailable: {exc}", HTTPStatus.BAD_GATEWAY,
+            ) from exc
         if not bluetooth_desired:
-            send_json_response(
-                handler,
-                {"error": "Bluetooth is turned off in Sources"},
-                status=HTTPStatus.CONFLICT,
-            )
-            return None
+            raise Refused("Bluetooth is turned off in Sources", HTTPStatus.CONFLICT)
     if (path == "/power" and body.get("on") is True) or activates_radio:
         blocker = enable_blocker(Source.BLUETOOTH)
         if blocker:
-            send_json_response(
-                handler,
-                {"error": blocker},
-                status=HTTPStatus.CONFLICT,
-            )
-            return None
+            raise Refused(blocker, HTTPStatus.CONFLICT)
     return body
 
 
-def _run_action(
-    handler: BaseHTTPRequestHandler, path: str, body: dict[str, Any],
-    fn: Callable[[dict[str, Any]], None],
-) -> None:
-    try:
-        fn(body)
-    except Exception as e:  # noqa: BLE001
-        logger.exception("POST %s failed", path)
-        payload: dict[str, Any] = {"error": str(e)}
-        if path == "/power":
-            # Intent persists before reconciliation; read back even if it fails.
-            state, _status = _bluetooth_state_snapshot()
-            payload["state"] = state
-        send_json_response(handler, payload, status=502)
+def _action(fn: Callable[[dict[str, Any]], JsonAnswer]) -> RouteFn:
+    """A POST that changes the adapter or a device: `fn` gets the checked body,
+    and what it raises answers 502."""
+    def route(handler: BaseHTTPRequestHandler) -> JsonAnswer:
+        path = route_path(handler.path)
+        body = _prepare_action(handler, path)
+        try:
+            return fn(body)
+        except Refused:
+            raise
+        except Exception as e:  # noqa: BLE001
+            logger.exception("POST %s failed", path)
+            payload: dict[str, Any] = {"error": str(e)}
+            if path == "/power":
+                # Intent persists before reconciliation; read back even if it fails.
+                payload["state"] = _bluetooth_state_snapshot()[0]
+            return payload, 502
+    return route
 
 
-def _post_power(handler: BaseHTTPRequestHandler) -> None:
-    body = _prepare_action(handler, "/power")
-    if body is None:
-        return
-
-    def apply(body: dict[str, Any]) -> None:
-        on = body["on"]
-        if _run_claimed(handler, on, lambda: request_source_intent(Source.BLUETOOTH, on)):
-            send_json_response(handler, {"ok": True, "desired": on})
-
-    _run_action(handler, "/power", body, apply)
+@_action
+def _post_power(body: dict[str, Any]) -> JsonAnswer:
+    on = body["on"]
+    _run_claimed(on, lambda: request_source_intent(Source.BLUETOOTH, on))
+    return {"ok": True, "desired": on}
 
 
-def _post_discoverable(handler: BaseHTTPRequestHandler) -> None:
-    body = _prepare_action(handler, "/discoverable")
-    if body is None:
-        return
-
-    def apply(body: dict[str, Any]) -> None:
-        on = body["on"]
-        if _run_claimed(handler, on, lambda: engine_loop.dispatch().run(
-            set_discoverable(on), timeout_sec=MUTATION_TIMEOUT_SEC,
-        )):
-            send_json_response(handler, {"ok": True})
-
-    _run_action(handler, "/discoverable", body, apply)
+@_action
+def _post_discoverable(body: dict[str, Any]) -> JsonAnswer:
+    on = body["on"]
+    _run_claimed(on, lambda: engine_loop.dispatch().run(
+        set_discoverable(on), timeout_sec=MUTATION_TIMEOUT_SEC,
+    ))
+    return {"ok": True}
 
 
-def _post_scan(handler: BaseHTTPRequestHandler) -> None:
-    body = _prepare_action(handler, "/scan")
-    if body is None:
-        return
-
-    def apply(body: dict[str, Any]) -> None:
-        action = (body.get("action") or "").strip()
-        if action == "start":
-            # BlueZ stops discovery when its client disconnects, so use the engine's bus.
-            if _run_claimed(handler, True, lambda: engine_loop.dispatch().run(
-                engine_loop.dispatch().engine.start_discovery(duration_s=SCAN_DURATION_SEC),
-                timeout_sec=MUTATION_TIMEOUT_SEC,
-            )):
-                send_json_response(handler, {"ok": True, "duration_s": SCAN_DURATION_SEC})
-        elif action == "stop":
-            engine_loop.dispatch().run(
-                engine_loop.dispatch().engine.stop_discovery(), timeout_sec=MUTATION_TIMEOUT_SEC,
-            )
-            send_json_response(handler, {"ok": True})
-        else:
-            send_json_response(handler, {"error": "action must be start or stop"}, status=400)
-
-    _run_action(handler, "/scan", body, apply)
-
-
-def _post_pair(handler: BaseHTTPRequestHandler) -> None:
-    body = _prepare_action(handler, "/pair")
-    if body is None:
-        return
-
-    def apply(body: dict[str, Any]) -> None:
-        if not _start_pair_stream(body["mac"]):
-            send_json_response(handler, _device_busy_payload(), status=HTTPStatus.CONFLICT)
-            return
-        send_json_response(handler, {"ok": True})
-
-    _run_action(handler, "/pair", body, apply)
-
-
-def _post_device_action(idle_hold: Any, action: str, handler: BaseHTTPRequestHandler) -> None:
-    path = f"/{action}"
-    body = _prepare_action(handler, path)
-    if body is None:
-        return
-
-    def apply(body: dict[str, Any]) -> None:
-        attempt, resumed = _start_device_mutation(
-            action, body["mac"], body["mutationId"], idle_hold=idle_hold,
+@_action
+def _post_scan(body: dict[str, Any]) -> JsonAnswer:
+    action = (body.get("action") or "").strip()
+    if action == "start":
+        # BlueZ stops discovery when its client disconnects, so use the engine's bus.
+        _run_claimed(True, lambda: engine_loop.dispatch().run(
+            engine_loop.dispatch().engine.start_discovery(duration_s=SCAN_DURATION_SEC),
+            timeout_sec=MUTATION_TIMEOUT_SEC,
+        ))
+        return {"ok": True, "duration_s": SCAN_DURATION_SEC}
+    if action == "stop":
+        engine_loop.dispatch().run(
+            engine_loop.dispatch().engine.stop_discovery(), timeout_sec=MUTATION_TIMEOUT_SEC,
         )
-        if attempt is None:
-            send_json_response(handler, _device_busy_payload(), status=HTTPStatus.CONFLICT)
-            return
-        send_json_response(
-            handler,
-            _device_mutation_payload(attempt, resumed=resumed), status=HTTPStatus.ACCEPTED,
-        )
-
-    _run_action(handler, path, body, apply)
+        return {"ok": True}
+    raise Refused("action must be start or stop")
 
 
-def _make_handler(*, idle_hold=systemd.no_hold) -> type[BaseHTTPRequestHandler]:
+@_action
+def _post_pair(body: dict[str, Any]) -> JsonAnswer:
+    if not _start_pair_stream(body["mac"]):
+        raise _busy()
+    return {"ok": True}
+
+
+def _post_device_action(idle_hold: Any, action: str, body: dict[str, Any]) -> JsonAnswer:
+    attempt, resumed = _start_device_mutation(
+        action, body["mac"], body["mutationId"], idle_hold=idle_hold,
+    )
+    if attempt is None:
+        raise _busy()
+    return _device_mutation_payload(attempt, resumed=resumed), HTTPStatus.ACCEPTED
+
+
+def _make_handler(*, idle_hold=systemd.no_hold) -> type[WizardHandler]:
     # The POST table stays local because device actions bind `idle_hold`.
     _POST_ROUTES: RouteTable = {
         "/power": _post_power,
         "/discoverable": _post_discoverable,
         "/scan": _post_scan,
         "/pair": _post_pair,
-        "/connect": functools.partial(_post_device_action, idle_hold, "connect"),
-        "/disconnect": functools.partial(_post_device_action, idle_hold, "disconnect"),
-        "/forget": functools.partial(_post_device_action, idle_hold, "forget"),
+        "/connect": _action(functools.partial(_post_device_action, idle_hold, "connect")),
+        "/disconnect": _action(functools.partial(_post_device_action, idle_hold, "disconnect")),
+        "/forget": _action(functools.partial(_post_device_action, idle_hold, "forget")),
     }
 
     class Handler(WizardHandler):
@@ -619,13 +558,6 @@ def _release_bluetooth_action(owner: object) -> None:
     with _DEVICE_COORDINATION_LOCK:
         if _ACTIVE_BLUETOOTH_ACTION is owner:
             _ACTIVE_BLUETOOTH_ACTION = None
-
-
-def _device_busy_payload() -> dict[str, Any]:
-    return {
-        "error": "another Bluetooth action is already running",
-        "code": "device_busy",
-    }
 
 
 def _device_mutation_status(attempt: _DeviceMutation) -> str:
@@ -1037,14 +969,3 @@ def _consume_pair_stream(mac: str):
             yield item
     finally:
         _release_pair_attempt(mac_u, attempt)
-
-
-# ============================================================
-# Entry point
-# ============================================================
-
-
-def make_server(target, *, idle_hold=systemd.no_hold) -> ThreadingHTTPServer:
-    """Build the /bluetooth server. `target` is a socket / (host, port) tuple
-    / int port per systemd.make_http_server's contract."""
-    return systemd.make_http_server(target, _make_handler(idle_hold=idle_hold))

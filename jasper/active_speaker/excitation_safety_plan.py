@@ -2,11 +2,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Driver excitation limits: resolve one driver's declared band, level and
-duration caps, and compare a segment against them (non-negotiable 2).
-
-Pure apart from the ``log_event`` audit lines in
-:func:`resolve_driver_excitation_ceilings` and :func:`driver_cap_dbfs`.
+"""Driver excitation limits: one driver's declared band, level and duration caps, and a segment compared against them
+(non-negotiable 2).
 """
 
 from __future__ import annotations
@@ -41,7 +38,7 @@ logger = logging.getLogger(__name__)
 
 
 class ExcitationSafetyPlanError(ValueError):
-    """The requested target/profile/plan cannot form a bounded preparation."""
+    """A target, profile or plan that cannot be bounded; ``code`` names why."""
 
     def __init__(self, code: str, *, detail: Mapping[str, Any] | None = None):
         super().__init__(code)
@@ -68,13 +65,12 @@ def excitation_refusals(
     cap_dbfs: float,
     duration_limit_s: float,
 ) -> tuple[tuple[str, ...], dict[str, dict[str, Any]]]:
-    """The refusal codes one segment earns against one driver's limits, and each
-    failed comparison's ``{"requested", "limit"}``.
+    """The refusal codes one segment earns against one driver's limits, and each failed comparison's
+    ``{"requested", "limit"}``.
 
-    The band verdict is the caller's: a driver segment must sit inside the
-    permitted band, a summed segment may cover the low edge with a declared
-    high-pass. Level and duration pass at ``<=``; the gain solver's
-    ``GAIN_CAP_BACKOFF_DB`` exists because one ulp over refuses.
+    The band verdict is the caller's: a driver segment must sit inside the permitted band, a summed segment may cover
+    the low edge with a declared high-pass. One ulp over a cap refuses, so the gain solver backs off by
+    ``GAIN_CAP_BACKOFF_DB``.
     """
     rows = (
         (ExcitationSafetyPlanRefusal.REQUEST_OUTSIDE_BAND, [band_hz[0], band_hz[1]],
@@ -92,15 +88,10 @@ def driver_excitation_limits(
     topology: OutputTopology, safety_profile: Mapping[str, Any], target_fingerprint: str,
     *, target_id: str,
 ) -> tuple[FrequencyBand, float, float]:
-    """``(permitted band, cap dBFS, sweep duration limit s)`` for the driver
-    target ``target_id`` (a measurement target id) on the proven-HP path
-    (``program_admission=True``).
+    """``(permitted band, cap dBFS, sweep duration limit s)`` for the measurement target ``target_id``.
 
-    Refuses ``MEASUREMENT_INPUTS_INVALID`` for an unusable profile and
-    ``TARGET_NOT_CURRENT`` for a target the profile or topology does not carry
-    exactly once, or whose topology role and variant are not ``target_id``:
-    the role map is read apart from this topology. Raises ``ValueError`` for a
-    cap above 0 dBFS or a duration limit that is not positive.
+    The profile's role map is read apart from this topology, so a fingerprint whose topology role and variant are not
+    ``target_id`` refuses as ``TARGET_NOT_CURRENT``.
     """
     if not isinstance(topology, OutputTopology):
         raise ExcitationSafetyPlanError("topology must be OutputTopology")
@@ -109,9 +100,7 @@ def driver_excitation_limits(
             ExcitationSafetyPlanRefusal.MEASUREMENT_INPUTS_INVALID.value
         )
     require_driver_measurement_inputs(safety_profile)
-    band, cap = resolve_driver_excitation_ceilings(
-        safety_profile, target_fingerprint, program_admission=True,
-    )
+    band, cap = resolve_driver_excitation_ceilings(safety_profile, target_fingerprint)
     duration = effective_sweep_duration_limit_s(safety_profile, target_fingerprint)
     if not (math.isfinite(cap) and cap <= 0.0) or not (math.isfinite(duration) and duration > 0.0):
         raise ValueError("a driver cap must be finite and at most 0 dBFS, its duration limit positive")
@@ -152,8 +141,7 @@ def _target_for_request(
 
 
 def _level_duration_limits(target: Mapping[str, Any]) -> Mapping[str, Any]:
-    """The target's declared ``level_duration_limits``; a full-range target may
-    declare none (ADR-0485)."""
+    """The declared ``level_duration_limits``; a full-range target may declare none (ADR-0485)."""
     limits = target.get("level_duration_limits")
     if limits is None and target.get("role") in FULL_RANGE_ROLES:
         return {}
@@ -167,18 +155,10 @@ def _level_duration_limits(target: Mapping[str, Any]) -> Mapping[str, Any]:
 def effective_sweep_duration_limit_s(
     safety_profile: Mapping[str, Any], target_fingerprint: str
 ) -> float:
-    """How long ONE sweep of this target may run: the tighter of the declared
-    ``level_duration_limits.max_sweep_duration_s`` and the code-side per-role
-    protocol duration (:func:`driver_sweep_duration_s`); a full-range target
-    that declares none takes the protocol duration (ADR-0485).
+    """How long ONE sweep of this target may run, s: the tighter of its declared limit and the protocol duration of its
+    role; a full-range target that declares none takes the protocol duration (ADR-0485).
 
-    The single owner of that ``min`` (#2921): program admission compares a
-    segment's realized duration against it, so anything COMPOSING a sweep meant
-    to pass that comparison must fit the SAME number.
-
-    Refuses ``TARGET_NOT_CURRENT`` for a fingerprint this profile does not carry
-    exactly once, and ``MEASUREMENT_INPUTS_INVALID`` when the target declares no
-    usable ``level_duration_limits``.
+    Admission compares a segment's realized duration with this, so a composer must fit the SAME number (#2921).
     """
     target = _target_for_request(safety_profile, target_fingerprint)
     role = str(target.get("role") or "")
@@ -194,10 +174,8 @@ def effective_sweep_duration_limit_s(
 
 
 def role_sensitivities(targets: list[Any]) -> tuple[dict[str, float], set[str]]:
-    """Each role's declared effective sensitivity, from its outputs' own figures,
-    and the roles whose outputs declare different figures, which get none.
-
-    An output declaring none takes its role's figure.
+    """Each role's declared effective sensitivity (an output that declares none takes its role's figure), and the roles
+    whose outputs declare different figures, which get none.
     """
 
     out: dict[str, float] = {}
@@ -218,25 +196,14 @@ def _derived_hf_ceiling_dbfs(
     safety_profile: Mapping[str, Any],
     hf_role: str,
 ) -> tuple[float, str, float]:
-    """``(ceiling, anchor provenance, anchor cap)`` for ``hf_role``.
+    """``(ceiling, anchor's cap source, anchor's cap)`` for ``hf_role``.
 
-    Refuses ``SENSITIVITY_UNDECLARED`` when ``hf_role`` or every low-frequency
-    role has no sensitivity (per :func:`role_sensitivities`; ADR-0382). Its
-    detail names the roles that declare none (``undeclared_roles``) apart from
-    those whose outputs declare different ones (``disagreeing_roles``).
+    Refuses ``SENSITIVITY_UNDECLARED`` when ``hf_role`` or every low-frequency role has no usable sensitivity
+    (ADR-0382). Across several low-frequency siblings (a 3-way's woofer AND mid) the MINIMUM wins, so the ceiling is
+    safe against each of them.
 
-    Conservative across multiple low-frequency siblings (a 3-way's woofer AND
-    mid): takes the MINIMUM derived candidate across every low-frequency
-    target whose role declares a sensitivity, so the high-frequency driver's
-    ceiling never exceeds what is safe against any one of them.
-
-    The anchor is returned, not just consumed, because it MOVES: this ceiling is
-    a delta from a low-frequency sibling's own cap, itself a
-    :func:`declared_level_ceiling_dbfs` answer. A woofer declaring no level
-    limit anchors at its class default, which for a low-frequency role is full
-    scale — so the same tweeter derives -30.8 under a woofer declaring -20 and
-    -10.8 under one declaring nothing. The caller names the anchor on its log
-    line rather than leaving an operator to infer the contract shape.
+    The anchor MOVES, so it is returned and logged: a woofer with no level limit anchors at its class default, full
+    scale, and the same tweeter derives -30.8 under a woofer declaring -20 and -10.8 under one declaring nothing.
     """
 
     targets = [target for target in safety_profile["targets"] if isinstance(target, Mapping)]
@@ -268,31 +235,23 @@ def _derived_hf_ceiling_dbfs(
             detail={"undeclared_roles": sorted(unusable - disagreeing),
                     "disagreeing_roles": sorted(unusable & disagreeing)},
         )
-    # ``min`` on the derived ceiling, with the anchor that PRODUCED it: another
-    # sibling's anchor beside the binding number names the wrong cause.
+    # With the anchor that PRODUCED it: another sibling's anchor beside this number names the wrong cause.
     return min(candidates, key=lambda item: item[0])
 
 
-#: How a target's effective-peak ceiling got its number, published as its
-#: ``cap_source`` (ADR-0382); a derived cap is ``sensitivity_delta:<its anchor's
-#: source>``. Provenance is recorded rather than inferred: comparing a value
-#: against a code figure to answer "who decided this?" is how a magic number
-#: ends up steering a derivation.
+#: How a target's effective-peak ceiling got its number, published as its ``cap_source`` (ADR-0382); a derived cap is
+#: ``sensitivity_delta:<its anchor's source>``. Recorded and not inferred: a declared value can equal a code figure.
 LEVEL_CEILING_DECLARED = "declared"
 LEVEL_CEILING_CLASS_DEFAULT = "class_default"
 LEVEL_CEILING_SENSITIVITY_DELTA = "sensitivity_delta"
 
 
 def declared_level_ceiling_dbfs(target: Mapping[str, Any]) -> tuple[float, str]:
-    """One target's effective-peak ceiling and where that number came from.
+    """One target's effective-peak ceiling, dBFS, and its source.
 
-    * **absent** — ``LEVEL_CEILING_CLASS_DEFAULT``: no published level limit for
-      this driver, exactly the no-level-intent the sensitivity derivation
-      answers on the program path. The class default stands everywhere else.
-    * **declared** — honoured verbatim, including a value equal to the class
-      figure, and never clamped down to it; the one surviving bound is digital
-      full scale, enforced where the value is parsed
-      (``driver_safety._normalise_level_duration_limits``).
+    With no declared limit the class default stands, except that a high-frequency role takes the sensitivity derivation
+    (:func:`driver_cap_dbfs`). A declared value is used as it is and never clamped to the class figure; digital full
+    scale bounds it where it is parsed (``driver_safety._normalise_level_duration_limits``).
     """
 
     profile_limits = _level_duration_limits(target)
@@ -327,30 +286,12 @@ def require_driver_measurement_inputs(safety_profile: Mapping[str, Any]) -> None
 def resolve_driver_excitation_ceilings(
     safety_profile: Mapping[str, Any],
     target_fingerprint: str,
-    *,
-    program_admission: bool = False,
 ) -> tuple[FrequencyBand, float]:
-    """The permitted band + maximum effective-peak ceiling for one
-    driver target.
+    """One driver target's permitted band and maximum effective peak, dBFS.
 
-    Shared math with no authority of its own: admission re-derives and
-    re-validates these same ceilings against each segment it plays.
-
-    ``program_admission`` marks the proven protective-HP path. Callers whose
-    excitation rides a graph carrying the driver's
-    crossover high-pass by construction pass ``True``, so a high-frequency
-    driver's ceiling derives from a low-frequency sibling's declared cap and the
-    two declared sensitivities rather than sitting at the naked-tone class
-    default; without them it refuses by name (ADR-0382). Every other caller
-    defaults to ``False``.
-
-    All but high-frequency roles start at ``MIN_DRIVER_TEST_FREQUENCY_HZ``; those
-    start at ``max(MIN_DRIVER_TEST_FREQUENCY_HZ, hard_band[0], measurement_band[0])``,
-    excluding ``measurement_band[0]`` only for proven-HP high-frequency roles.
-    High-frequency and full-range roles end at
-    ``min(MAX_DRIVER_TEST_FREQUENCY_HZ, AUDIO_BAND_TOP_HZ)``; other roles end at
-    ``min(MAX_DRIVER_TEST_FREQUENCY_HZ, hard_band[1])``. The declared analysis
-    window stays unchanged. See ADR-0328.
+    The excitation must ride a graph that carries the driver's crossover high-pass: the cap and the band both count on
+    it. Only a high-frequency role starts at its hard band's low edge, and high-frequency and full-range roles run to
+    the top of the audio band. The declared analysis window bounds neither edge. See ADR-0328.
     """
 
     target = _target_for_request(safety_profile, target_fingerprint)
@@ -380,44 +321,33 @@ def resolve_driver_excitation_ceilings(
     if isinstance(hard_band, list) and isinstance(measurement_band, list):
         if role in HIGH_FREQUENCY_ROLES:
             lower = max(lower, float(hard_band[0]))
-            if not program_admission:
-                lower = max(lower, float(measurement_band[0]))
-        if role in HIGH_FREQUENCY_ROLES and lower < float(measurement_band[0]):
-            log_event(
-                logger,
-                "active_speaker.excitation_floor_widened_to_hard_band",
-                target_id=target_id,
-                role=role,
-                declared_measurement_floor_hz=f"{float(measurement_band[0]):.1f}",
-                excitation_floor_hz=f"{lower:.1f}",
-            )
+            if lower < float(measurement_band[0]):
+                log_event(
+                    logger,
+                    "active_speaker.excitation_floor_widened_to_hard_band",
+                    target_id=target_id,
+                    role=role,
+                    declared_measurement_floor_hz=f"{float(measurement_band[0]):.1f}",
+                    excitation_floor_hz=f"{lower:.1f}",
+                )
         if role not in HIGH_FREQUENCY_ROLES | FULL_RANGE_ROLES:
             upper = min(MAX_DRIVER_TEST_FREQUENCY_HZ, float(hard_band[1]))
     permitted_band = FrequencyBand(lower, upper)
-    return permitted_band, driver_cap_dbfs(
-        safety_profile, target_fingerprint, program_admission=program_admission,
-    )[0]
+    return permitted_band, driver_cap_dbfs(safety_profile, target_fingerprint)[0]
 
 
-def driver_cap_dbfs(
-    safety_profile: Mapping[str, Any], target_fingerprint: str, *, program_admission: bool = False,
-) -> tuple[float, str]:
-    """One driver's maximum effective peak and its ``cap_source`` (ADR-0382).
-
-    Declared or derived, else refused by name (ADR-0227 §9): only on the
-    proven-HP path, and only for a high-frequency role that declares no level
-    limit. A declared value is always respected as-is.
+def driver_cap_dbfs(safety_profile: Mapping[str, Any], target_fingerprint: str) -> tuple[float, str]:
+    """One driver's maximum effective peak and its ``cap_source``. A high-frequency role that declares no limit derives
+    one from its low-frequency siblings, else refuses by name (ADR-0382, ADR-0227 §9).
     """
 
     target = _target_for_request(safety_profile, target_fingerprint)
     cap, source = declared_level_ceiling_dbfs(target)
     role = str(target.get("role") or "")
-    if not program_admission or role not in HIGH_FREQUENCY_ROLES or source == LEVEL_CEILING_DECLARED:
+    if role not in HIGH_FREQUENCY_ROLES or source == LEVEL_CEILING_DECLARED:
         return cap, source
     derived, anchor, anchor_cap = _derived_hf_ceiling_dbfs(safety_profile, role)
     if derived != cap:
-        # The ANCHOR's cap source rides the line: a low-frequency sibling
-        # declaring no level limit anchors at ITS class default, full scale.
         log_event(
             logger,
             "active_speaker.excitation_ceiling_superseded",
@@ -435,15 +365,8 @@ def driver_cap_dbfs(
 def resolve_driver_measurement_band_hz(
     safety_profile: Mapping[str, Any], target_fingerprint: str,
 ) -> tuple[float, float]:
-    """The computed ``measurement_band_hz`` for one driver target.
-
-    :func:`resolve_driver_excitation_ceilings` validates this field but does not
-    return it: its answer is the DERIVED EXCITATION ceiling, which deliberately
-    excludes ``measurement_band[1]``. Exposed separately for consumers that need
-    the declared analysis WINDOW itself.
-
-    Raises the SAME ``ExcitationSafetyPlanError(MEASUREMENT_INPUTS_INVALID)`` on the
-    identical malformed-shape check, both reading the computed profile.
+    """The computed ``measurement_band_hz`` of one driver target: the analysis WINDOW, which
+    :func:`resolve_driver_excitation_ceilings` checks and does not apply.
     """
     target = _target_for_request(safety_profile, target_fingerprint)
     measurement_band = target.get("measurement_band_hz")
@@ -462,31 +385,12 @@ def resolve_driver_measurement_band_hz(
 def resolve_driver_protection_slope_db_per_octave(
     safety_profile: Mapping[str, Any], target_fingerprint: str,
 ) -> float | None:
-    """The manufacturer's PUBLISHED high-pass slope condition, or ``None``.
+    """The manufacturer's PUBLISHED high-pass slope condition, dB/octave, or ``None`` when the profile carries none.
 
-    The slope half of the pair whose frequency half is
-    :func:`~jasper.active_speaker.driver_protection.declared_protection_highpass_floor_hz`.
-    One parse site each, so the two halves of one declaration cannot disagree.
-
-    The two halves read DIFFERENT fields, deliberately. The frequency half reads
-    a lossless projection; the slope beside it is
-    ``max(published, PROTECTION_SLOPE_FLOOR_DB_PER_OCTAVE)`` and so cannot tell
-    a published 24 from a published 12 raised to 24. This reads the OWNER field
-    (``recommended_highpass_slope_db_per_octave``), which a computed target
-    carries only when the manufacturer actually published one — reading the
-    projection instead made the topology gate refuse a DE250 at order 2 against
-    a code figure B&C never published.
-
-    Returns ``None`` rather than raising, unlike
-    :func:`resolve_driver_measurement_band_hz`: that band bounds a program about
-    to PLAY, so an unreadable one must stop the session.
-
-    ``None`` means no published condition ON THE RECORD, from either of two
-    causes: the maker prints no slope qualifier, or the profile predates the
-    field (in which case no driver on that speaker has one until the next
-    ``/sound/`` save). Both mean the same thing here — no published bound to
-    apply, never a guessed default — so a caller must never read ``None`` as
-    "the manufacturer publishes nothing".
+    Read from the OWNER field, not from ``required_protection_filters``: that slope is raised to
+    ``PROTECTION_SLOPE_FLOOR_DB_PER_OCTAVE``, so it cannot tell a published 24 from a published 12, and reading it
+    refused a DE250 at order 2 on a figure B&C never published. ``None`` is no bound to apply, not "the manufacturer
+    publishes nothing".
     """
     try:
         target = _target_for_request(safety_profile, target_fingerprint)

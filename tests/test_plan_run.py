@@ -765,7 +765,7 @@ def test_a_speaker_preset_walks_its_driver_stops_and_no_summed_stop_names_a_band
     (ADR-0328, ADR-0400)."""
     _, safety, targets = _profile_and_targets(woofer_floor=30)
     roles = tuple(RoleBand(role, channel, resolve_driver_excitation_ceilings(
-        safety, fingerprint, program_admission=True)[0])
+        safety, fingerprint)[0])
         for channel, (role, fingerprint) in enumerate(targets.items()))
     request = ac.request_for_preset(run_preset("speaker", poses="0,-20,20"), mover=ac.MOVER_ARM)
 

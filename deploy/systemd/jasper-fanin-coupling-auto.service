@@ -15,17 +15,14 @@ Wants=jasper-fanin.service jasper-outputd.service jasper-camilla.service
 [Service]
 Type=oneshot
 # COUPLING_AUTO_TIMEOUT_START_SEC in jasper/platform/source_intent_units.py owns
-# this value and its limits. A kill between camilla-stop and camilla-start leaves
-# CamillaDSP stopped until jasper-recover's sweep starts it (ADR-0501).
-TimeoutStartSec=682
+# this value and its limits.
+TimeoutStartSec=418
 # No fanin.env here: it is group-writable, and this process is root. The CLI
 # reads it itself.
 EnvironmentFile=-/etc/jasper/jasper.env
 Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 UnsetEnvironment=LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT GLIBC_TUNABLES PYTHONPATH PYTHONHOME
 ExecStart=/opt/jasper/.venv/bin/jasper-fanin-coupling-reconcile --auto --reason systemd
-StandardOutput=journal
-StandardError=journal
 
 [Install]
 WantedBy=multi-user.target

@@ -5,9 +5,8 @@
 """HTTP control surface (stdlib ``ThreadingHTTPServer``) for local and
 household-network clients.
 
-Volume dispatch builds a fresh ``VolumeCoordinator`` per call from the
-persisted volume state. This daemon runs no inbound volume observers; that is
-the voice daemon's job, and both converge through persistence.
+Volume dispatch builds a fresh ``VolumeCoordinator`` per call from the persisted
+volume state. Inbound volume observers run in jasper-mux (ADR-0455), not here.
 """
 from __future__ import annotations
 
@@ -133,8 +132,7 @@ def _control_install_profile() -> str:
             error=repr(str(e)),
             level=logging.WARNING,
         )
-        # Fail to the restricted profile so an unparseable marker can't
-        # accidentally widen the route surface.
+        # An unparseable marker must not widen the route surface.
         return STREAMBOX_INSTALL_PROFILE
 
 
@@ -162,9 +160,8 @@ CONTROL_OVERLOAD_LOG_INTERVAL_SEC = 5.0
 STATE_RESPONSE_CACHE_TTL_SEC = 1.0
 # How long a /state caller waits on someone else's in-flight aggregate before
 # it is served the last value instead. Admission is non-blocking and there are
-# eight request workers, so a longer wait starves every other route on one slow
-# compute. Retire if the cache stops bounding waiters, or the request pool
-# stops being bounded.
+# eight request workers, so a longer wait starves every other route. Retire if
+# the cache stops bounding waiters, or the request pool stops being bounded.
 STATE_RESPONSE_WAIT_SEC = 2.0
 
 
@@ -203,11 +200,8 @@ async def _with_coordinator(
 
 
 class VolumeOps:
-    """The volume operations one handler class serves.
-
-    Each mutating op runs on a fresh coordinator (`_with_coordinator`). `get`
-    reads the persisted state without building a coordinator or actuators.
-    """
+    """The volume operations one handler class serves. `get` reads the persisted
+    state without building a coordinator or actuators."""
 
     def __init__(self, camilla_host: str, camilla_port: int) -> None:
         self._camilla_host = camilla_host
@@ -232,15 +226,12 @@ class VolumeOps:
         *,
         initial: bool = False,
     ) -> tuple[VolumeState, bool]:
-        """Route a source-observed volume change (e.g. host slider on the USB
-        gadget) through the coordinator's echo-prevented observe path. Unknown
-        source names fall back to the authoritative set path so a client
-        posting a fresh source name doesn't silently no-op.
+        """Route a source-observed volume change (AirPlay's volume hook,
+        ADR-0206) through the coordinator's echo-prevented observe path. An
+        unknown source name falls back to the authoritative set path.
 
-        Returns the level the coordinator ended up at plus whether the
-        observation was accepted. That explicit acknowledgement lets a
-        long-lived observer retry an initial value that arrived before its
-        source became active, instead of reading HTTP 200 as applied.
+        Returns the level plus whether the observation was accepted: HTTP 200
+        alone does not say so.
         """
         try:
             source_enum = Source(source_name)
@@ -253,8 +244,6 @@ class VolumeOps:
                 percent,
                 initial=initial,
             )
-            # Return the one canonical state projection rather than asking
-            # this boundary to reinterpret mute.
             return coord.get_volume_state(), bool(applied)
         return await self._run(_op)
 
@@ -288,9 +277,7 @@ class _ControlHandler(
     PeeringRoutes,
     SystemRoutes,
 ):
-    """Request guards, JSON I/O and dispatch around the concern route
-    mixins; `_make_handler` subclasses it per server to bind the state
-    `ControlHandlerMixin` declares."""
+    """Request guards, JSON I/O and dispatch around the concern route mixins."""
 
     def log_message(self, fmt: str, *args: Any) -> None:  # noqa: A003
         logger.info("%s - %s", self.address_string(), fmt % args)
@@ -298,8 +285,8 @@ class _ControlHandler(
     def log_request(  # noqa: A003
         self, code: int | str = "-", size: int | str = "-",
     ) -> None:
-        # Every open page polls GETs, some of them each 500 ms. A read that
-        # worked is not an event; a refused read and every POST are.
+        # Every open page polls GETs, some of them each 500 ms, so log only a
+        # refused read and every POST.
         if code == 200 and self.command == "GET":
             return
         super().log_request(code, size)
@@ -314,11 +301,8 @@ class _ControlHandler(
         self.wfile.write(body)
 
     def _read_json(self) -> dict[str, Any]:
-        """Return a JSON object body; empty/malformed/non-object => {}.
-
-        The mutating-request guard owns Content-Length validation before
-        any POST handler reaches this helper.
-        """
+        """The JSON object body; empty/malformed/non-object => {}. The
+        mutating-request guard has already validated Content-Length."""
         length = int(self.headers.get("Content-Length") or "0")
         if length < 0 or length > CONTROL_MAX_POST_BYTES:
             raise ValueError("invalid body length")
@@ -346,11 +330,8 @@ class _ControlHandler(
                 _voice_socket_command(self._voice_socket_path, cmd, **kwargs),
             )
         except (OSError, asyncio.TimeoutError) as e:
-            # FileNotFoundError is an OSError subtype; it gets the
-            # caller's friendlier missing_error text where one is given,
-            # everything else (ConnectionRefusedError, read timeout, ...)
-            # the generic message. Both mean the same thing to a
-            # caller: the daemon could not be reached right now.
+            # All of these mean the daemon could not be reached right now; a
+            # missing socket gets the caller's friendlier missing_error text.
             error = (
                 missing_error
                 if isinstance(e, FileNotFoundError) and missing_error is not None
@@ -379,11 +360,8 @@ class _ControlHandler(
         voice_socket_path: str,
         audio_health_snapshot: Any = None,
     ) -> Any:
-        # A bare-name call, not `self._x` or a captured closure: this
-        # must re-look-up `_get_state` on every call so a test can
-        # monkeypatch the module attribute after the handler is built
-        # (server_with_coordinator builds it in the fixture, before the
-        # test body's own patch runs).
+        # A bare-name call: tests patch `_get_state` on the module after the
+        # handler is built.
         return _get_state(
             camilla_host=camilla_host,
             camilla_port=camilla_port,
@@ -479,17 +457,14 @@ class _ControlHandler(
         return False
 
     def _volume_payload(self, state: VolumeState) -> dict[str, Any]:
-        """Serialize the coordinator's one canonical volume projection.
+        """The coordinator's one canonical volume projection, as JSON.
 
-        ``percent`` and ``db`` are always the currently effective values,
-        so a temporary mute reports 0 while ``restore_percent`` preserves
-        its separate restore target — a client reading only ``percent``
-        stays correct, and no client has to infer mute.
+        ``percent`` and ``db`` are always the effective values: a temporary mute
+        reports 0 and ``restore_percent`` keeps the separate restore target, so
+        no client has to infer mute.
 
-        ``measurement`` is measurement_hold's own snapshot (the 409
-        body's shape; see ``_refuse_authoritative_write``) so every
-        volume response — not just the refused write — tells a poller
-        whether a measurement still owns the fader.
+        ``measurement`` is measurement_hold's own snapshot, so every volume
+        response tells a poller whether a measurement still owns the fader.
         """
         percent = int(state.effective_percent)
         return {
@@ -500,15 +475,12 @@ class _ControlHandler(
             "measurement": measurement_hold.snapshot(),
         }
 
-    # --- routes ---
-    #
-    # SECURITY ORDERING IS LOAD-BEARING: the management-read /
-    # mutating-request guard runs FIRST, then install-profile route
-    # scope, and the ordinary table lookup happens LAST. So an
-    # unknown path under a hostile Host/Origin is still rejected by
-    # the guard (403/400/413) BEFORE it can 404 — the inverse of the
-    # web-wizard "route-check before guard" convention, preserved here
-    # on purpose. Do not reorder lookup ahead of the guard.
+    # SECURITY ORDERING IS LOAD-BEARING: the management-read / mutating-request
+    # guard runs FIRST, then install-profile route scope, and the ordinary table
+    # lookup LAST. So an unknown path under a hostile Host/Origin is rejected by
+    # the guard (403/400/413) BEFORE it can 404, the inverse of the web-wizard
+    # "route-check before guard" convention. Do not reorder lookup ahead of the
+    # guard.
 
     def do_GET(self) -> None:  # noqa: N802
         if not self._guard_management_read():
@@ -539,11 +511,10 @@ class _ControlHandler(
     def _guard_household_credential(self) -> bool:
         """On a paired speaker, /grouping/set needs the household credential.
 
-        Every caller of /grouping/set (the /rooms fan-outs and the
-        autonomous re-group) reads the household secret from disk and sends
-        it as X-JTS-Household. An unpaired speaker has no secret and accepts
-        (the first bond distributes the secret over this route). Every other
-        route is open to the LAN. See SECURITY.md and ADR-0451.
+        Its callers read the household secret from disk and send it as
+        X-JTS-Household. An unpaired speaker has no secret and accepts: the first
+        bond distributes the secret over this route. Every other route is open to
+        the LAN. See SECURITY.md and ADR-0451.
         """
         if self.path != "/grouping/set" or household_credential.verify(
             self.headers.get("X-JTS-Household")
@@ -590,14 +561,11 @@ def _make_handler(
 class ControlHTTPServer(ThreadingHTTPServer):
     """Bounded ThreadingHTTPServer whose accept loop drives the watchdog.
 
-    `service_actions()` runs on every `serve_forever()` poll iteration
-    (~0.5 s cadence) **in the accept-loop thread itself**, so bumping the
-    heartbeat here ties `WATCHDOG=1` to the loop actually spinning: if the
-    accept loop wedges (blocked selector, interpreter deadlock), the bumps
-    stop, `jasper.platform.watchdog.Heartbeat`'s progress sentinel goes stale, pats
-    stop, and systemd's `WatchdogSec=` revives us with a fresh process.
-    Request handlers run on worker threads and intentionally don't gate the
-    heartbeat — a slow probe must not look like a dead daemon.
+    `service_actions()` runs on every `serve_forever()` poll (~0.5 s) **in the
+    accept-loop thread itself**, so a wedged accept loop stops the heartbeat
+    bumps, the `WATCHDOG=1` pats stop, and systemd restarts the process. Request
+    handlers run on worker threads and do not gate the heartbeat: a slow probe
+    must not look like a dead daemon.
 
     `heartbeat` stays None in tests/dev so the server runs standalone.
     """
@@ -776,33 +744,17 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
 
 
 def _start_companion_services() -> Any:
-    # The privileged restart broker: jasper-control is the single mediated
-    # systemctl boundary. jasper-web's wizard restarts, jasper-mux's librespot
-    # recovery, and the room-correction renderer pause ask it to run an
-    # allowlisted, closed-vocabulary restart over a SO_PEERCRED'd UNIX socket,
-    # so those daemons need no privilege of their own. Bind failure is
-    # non-fatal (logged): callers fall back to their fail-soft "restart didn't
-    # happen, logged" behaviour.
+    # The privileged restart broker: other daemons ask it to run an allowlisted,
+    # closed-vocabulary systemctl verb over a SO_PEERCRED'd UNIX socket, so they
+    # need no privilege of their own. A bind failure is non-fatal (logged).
     restart_broker_server = restart_broker.start_broker()
     reboot_record.take_over()
-    # Multi-device peering daemon. The coroutine always starts; it reads
-    # /var/lib/jasper/peering.env and returns immediately (no multicast
-    # socket) when JASPER_PEERING=off — the default. The /sound/pair/
-    # Speakers page writes that env file and restarts jasper-control to
-    # pick up the new mode.
+    # The /sound/pair/ page writes the peering mode and restarts jasper-control
+    # to pick it up.
     start_peering_daemon_if_enabled()
-    # Protocol-level liveness probe so a wedged shairport-sync AP2 control
-    # plane recovers without manual intervention.
     shairport_supervisor.start_supervisor()
-    # Userspace-liveness supervisor for the case where PID 1 still pats the
-    # kernel watchdog but userspace is dead. Probes a process start and
-    # /proc/loadavg; clean `systemctl reboot` after 3 consecutive failures,
-    # rate-limited to 1 reboot per 24 hours.
     system_supervisor.start_supervisor()
-    # Bonded-member runtime liveness between grouping reconciles: sustained
-    # dac_content starvation kicks the reconciler (rate-limited), and the
-    # leader's snapcast group→stream bindings are read-repaired every poll.
-    # Runs only on an active bond member; a solo speaker schedules nothing.
+    # Runs only on an active bond member.
     grouping_supervisor.sync_supervisor()
     return restart_broker_server
 
@@ -811,21 +763,18 @@ def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
 
     configure_logging()
-    # install() holds the jasper logger at DEBUG for the in-RAM ring, keeps
-    # the journal at INFO, applies the /system Debug card's toggle, and wires
-    # SIGUSR1 -> dump. See jasper/platform/flight_recorder.py.
+    # Holds the jasper logger at DEBUG for the in-RAM ring, keeps the journal at
+    # INFO, applies the /system Debug card's toggle, wires SIGUSR1 -> dump.
     flight_recorder.install("control")
 
     # The live pair-balance trim patches the graph from this process, so its
     # swap duck needs a canonical target to release to.
     install_env_canonical_target_provider()
 
-    # 5 s ring buffer for the /system dashboard; daemon thread.
     from .system_metrics import SystemSampler  # lazy: test patch boundary (tests/test_control_server.py)
     sampler = SystemSampler()
     sampler.start()
-    # The ONE resident audio-monitor thread: it composes the AirPlay probes
-    # with cheap outputd state and slow route-certification reads.
+    # The ONE resident audio-monitor thread; it runs the AirPlay probes too.
     from .audio_health_sampler import AudioHealthSampler  # lazy: test patch boundary (tests/test_control_server.py)
     audio_health_sampler = AudioHealthSampler(
         camilla_host=args.camilla_host,
@@ -844,11 +793,8 @@ def main(argv: list[str] | None = None) -> int:
         audio_health_sampler=audio_health_sampler,
     )
     restart_broker_server = _start_companion_services()
-    # systemd watchdog (Type=notify + WatchdogSec in the unit). READY=1 goes
-    # out here; serve_forever()'s poll loop bumps the progress sentinel via
-    # ControlHTTPServer.service_actions, so a wedged accept loop stops the
-    # WATCHDOG=1 pats and systemd restarts us. No-ops outside systemd
-    # (NOTIFY_SOCKET unset). See jasper/platform/watchdog.py.
+    # systemd Type=notify + WatchdogSec; the pats follow
+    # ControlHTTPServer.service_actions. No-ops when NOTIFY_SOCKET is unset.
     heartbeat = Heartbeat()
     server.heartbeat = heartbeat
     heartbeat.start()

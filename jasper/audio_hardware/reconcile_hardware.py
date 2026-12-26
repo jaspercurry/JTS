@@ -4,11 +4,7 @@
 
 """What the reconcile pass starts from: the classifier's record of the
 attached output hardware, the management-transport marker it publishes, and
-the role policy that turns the record into the pass's output DAC.
-
-Each step takes the pass and leaves its verdict in the pass's state for the
-steps after it; ``Pass.execute`` decides the order.
-"""
+the role policy that turns the record into the pass's output DAC."""
 
 from __future__ import annotations
 
@@ -33,8 +29,6 @@ def observe_output_hardware_state(run: Pass, *, write: bool) -> None:
         run.mark_degraded()
         run.log(f"state_{action}_failed", path=run.state_path)
         return
-    # A record missing either of the two facts the whole thing hangs off is
-    # not one anything below may read.
     if not observed.valid:
         run.observed = ObservedOutput()
         run.log(
@@ -51,8 +45,7 @@ def observe_output_hardware_state(run: Pass, *, write: bool) -> None:
         run.apple_dongle_present = True
     if write:
         # Never fatal: a full /run must not skip the DAC-role policy the
-        # caller runs next. --print-env promises no mutations, which is why
-        # this is gated on the write.
+        # caller runs next.
         try:
             publish_management_transport_marker(
                 run, observed.management_transport_available
@@ -69,10 +62,10 @@ def observe_output_hardware_state(run: Pass, *, write: bool) -> None:
 
 
 def publish_management_transport_marker(run: Pass, available: bool | None) -> None:
-    """Read by jasper-usbgadget's composition with ``test -e``. In /run so
-    a reboot clears it before the boot config it describes can change.
-    Truncated in place rather than replaced: an unlink would leave a window
-    where a true->true republish reads as false."""
+    """Read by jasper-usbgadget's composition with ``test -e``. In /run, so a
+    reboot clears it before the boot config it describes can change. Truncated
+    in place: an unlink would leave a window where a true->true republish reads
+    as false."""
     marker = run.management_transport_marker
     if not available:
         marker.unlink(missing_ok=True)
@@ -82,8 +75,8 @@ def publish_management_transport_marker(run: Pass, available: bool | None) -> No
 
 
 def apply_observed_single_policy(run: Pass) -> None:
-    """Consume the classifier's verdict for ordinary single devices, so a
-    newly registered DAC needs no second hardware rule here."""
+    """Take the classifier's verdict, so a newly registered DAC needs no second
+    hardware rule here."""
     if run.observed.status != "ready":
         return
     if not run.observed.selected_card_id:

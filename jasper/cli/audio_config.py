@@ -53,8 +53,7 @@ def _cmd_explain(args: argparse.Namespace) -> int:
             print(f"    operator: {setting.operator_value}")
         if setting.generated_value is not None:
             print(f"    generated: {setting.generated_value}")
-    # The settings above are POLICY; this is the OBSERVATION beside them (see
-    # AudioRuntimePlan.camilla_emitted). Both output modes carry it.
+    # The settings above are POLICY; this is the OBSERVATION beside them.
     emitted = plan.camilla_emitted
     if emitted is None:
         print("  camilla_emitted: unread")

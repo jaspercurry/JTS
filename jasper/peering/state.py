@@ -102,6 +102,10 @@ class PeerWake:
     report: WakeReport
     now: float
 
+    @property
+    def peer_id(self) -> str:
+        return self.report.peer_id
+
 
 @dataclass(frozen=True, slots=True)
 class PeerClaim:
@@ -146,8 +150,10 @@ class VoiceSessionEnded:
     now: float
 
 
+PeerMessage = PeerWake | PeerClaim | PeerHeartbeat | PeerEnd
+
 Event = (
-    LocalWake | PeerWake | PeerClaim | PeerHeartbeat | PeerEnd
+    LocalWake | PeerMessage
     | TimerFired | VoiceSessionStarted | VoiceSessionEnded
 )
 

@@ -8,7 +8,6 @@ from __future__ import annotations
 from jasper.control.service_restart import RestartResult
 
 import re
-import socket
 import threading
 import urllib.parse
 import urllib.request
@@ -18,6 +17,7 @@ import pytest
 
 import jasper.tools.location_state as ls
 from jasper.platform import env_file
+from jasper.platform.systemd import make_http_server
 from jasper.transit import geocode as geocode_mod
 from jasper.web import _common, weather_setup
 from jasper.control.service_restart import RestartOutcome
@@ -62,7 +62,6 @@ def _render(weather_state=None, csrf_token="x" * 43,
 
 def test_render_links_page_css():
     out = _render()
-    assert weather_setup.WEATHER_PAGE_CSS_HREF == "/assets/weather/weather.css"
     assert "/assets/weather/weather.css?v=" in out
 
 
@@ -162,12 +161,10 @@ def live_server(tmp_path, monkeypatch):
     monkeypatch.setattr(weather_setup, "restart_voice_daemon", lambda: RestartResult(RestartOutcome.RAN))
     state_path = str(tmp_path / "weather.env")
 
-    s = socket.socket()
-    s.bind(("127.0.0.1", 0))
-    port = s.getsockname()[1]
-    s.close()
-    server = weather_setup.make_server(("127.0.0.1", port), state_path=state_path)
-    base_url = f"http://127.0.0.1:{port}"
+    server = make_http_server(
+        ("127.0.0.1", 0), weather_setup._make_handler({"state_path": state_path}),
+    )
+    base_url = f"http://127.0.0.1:{server.server_port}"
     t = threading.Thread(target=server.serve_forever, daemon=True)
     t.start()
     try:
@@ -295,11 +292,10 @@ def test_apply_save_geocodes_and_writes_weather_location(monkeypatch):
         display_name="Tampa, Hillsborough County, Florida, United States",
         source="nominatim",
     ))
-    new, err = weather_setup._apply_save(
+    new = weather_setup._apply_save(
         {"location": "Tampa, FL", "units": "fahrenheit"},
         {},
     )
-    assert err is None
     assert new[weather_setup.LAT_ENV] == "27.951"
     assert new[weather_setup.LON_ENV] == "-82.457"
     assert "Tampa" in new[weather_setup.DISPLAY_NAME_ENV]
@@ -312,19 +308,16 @@ def test_manual_coordinates_bypass_geocoding(monkeypatch, lat, lon):
         pytest.fail("manual coords should not call geocode")
 
     monkeypatch.setattr(geocode_mod, "geocode", fail)
-    current = {"foo": "preserved"}
-    new, err = weather_setup._apply_save(
-        {"manual_lat": lat, "manual_lon": lon, "location": "unused"}, current,
-    )
+    form = {"manual_lat": lat, "manual_lon": lon, "location": "unused"}
     if lat == "40.758292":
-        assert err is None
+        new = weather_setup._apply_save(form, {"foo": "preserved"})
         assert new[weather_setup.LAT_ENV] == "40.758"
         assert new[weather_setup.LON_ENV] == "-73.985"
         assert new[weather_setup.DISPLAY_NAME_ENV] == "Manual: 40.758, -73.985"
         assert new["foo"] == "preserved"
     else:
-        assert err is not None
-        assert new is current
+        with pytest.raises(ValueError):
+            weather_setup._apply_save(form, {})
 
 
 def test_weather_handler_save_writes_env_and_restarts(monkeypatch, tmp_path):
@@ -341,7 +334,9 @@ def test_weather_handler_save_writes_env_and_restarts(monkeypatch, tmp_path):
     )
 
     state_path = tmp_path / "weather.env"
-    srv = weather_setup.make_server(("127.0.0.1", 0), state_path=str(state_path))
+    srv = make_http_server(
+        ("127.0.0.1", 0), weather_setup._make_handler({"state_path": str(state_path)}),
+    )
     thread = threading.Thread(target=srv.serve_forever, daemon=True)
     thread.start()
     try:

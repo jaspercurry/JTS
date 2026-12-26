@@ -4,18 +4,14 @@
 
 """Shared CamillaDSP config validation and apply lifecycle.
 
-Generated DSP configs are safety-critical: a bad reload can silence
-music, leave room correction half-applied, or make the UI lie about
-what the speaker is actually running. This module keeps the lifecycle
-small and explicit:
+A bad reload can silence music, leave a correction half-applied, or make the UI
+lie about what the speaker runs. The lifecycle is:
 
 1. validate the candidate without changing live audio
 2. load through CamillaDSP's runtime API
 3. confirm/persist only after the runtime accepted it
 4. roll back to the prior config on post-load failure
 5. write a compact last-result record for operators and doctor
-
-It intentionally has no heavy audio/science dependencies.
 """
 
 from __future__ import annotations
@@ -102,8 +98,6 @@ class ValidationStatus(str, Enum):
 
 @dataclass(frozen=True)
 class CamillaConfigValidationResult:
-    """Result of a no-side-effect CamillaDSP config preflight."""
-
     status: ValidationStatus
     path: str
     argv: list[str] = field(default_factory=list)
@@ -157,11 +151,8 @@ class DspApplyState:
 
 
 class DspApplyError(RuntimeError):
-    """Raised when a DSP apply transaction fails.
-
-    ``state`` contains the persisted failure details and is safe to expose
-    through status endpoints.
-    """
+    """A DSP apply transaction failed. ``state`` holds the persisted details
+    and is safe to expose through status endpoints."""
 
     def __init__(self, message: str, state: DspApplyState) -> None:
         super().__init__(message)
@@ -194,14 +185,11 @@ def _volume_limit_safety_error(cfg_path: Path) -> VolumeLimitViolation | None:
 
 
 def validate_camilla_config(path: str | Path) -> CamillaConfigValidationResult:
-    """Validate a config using CamillaDSP's CLI contract, plus the JTS
-    ``devices.volume_limit`` safety ceiling (which Camilla's own
-    ``--check`` does not enforce).
+    """Validate a config through CamillaDSP's CLI, plus the JTS
+    ``devices.volume_limit`` ceiling, which ``--check`` does not enforce.
 
-    CamillaDSP treats the config file as a positional argument and
-    ``-c``/``--check`` as the validation flag. Keep the exact argv tested:
-    a prior regression passed the config as ``-c``'s argument and then
-    passed ``--check`` again, making every generated config look invalid.
+    CamillaDSP takes the config file as a positional argument; ``-c`` and
+    ``--check`` are the same validation flag.
     """
 
     cfg_path = Path(path)
@@ -289,10 +277,8 @@ def record_dsp_apply_state(
     *,
     state_path: str | Path | None = None,
 ) -> None:
-    """Persist the latest DSP apply result.
-
-    Fail-soft: observability must never make an otherwise successful
-    audio apply fail.
+    """Persist the latest DSP apply result. Fail-soft: observability must never
+    make an otherwise successful audio apply fail.
     """
 
     path = resolve_state_path(
@@ -321,8 +307,6 @@ def last_dsp_apply_state(
 
 
 def dsp_write_epoch_from_state(state: dict[str, Any] | None) -> str:
-    """Return the durable DSP-write epoch encoded by the latest apply state."""
-
     if not state:
         return "none"
     op_id = state.get("op_id")
@@ -330,20 +314,16 @@ def dsp_write_epoch_from_state(state: dict[str, Any] | None) -> str:
 
 
 def dsp_write_epoch(*, state_path: str | Path | None = None) -> str:
-    """Return the current durable DSP-write epoch.
-
-    Live/non-durable DSP surfaces use this as a stale-write fence. Durable
-    applies record a new op_id, so a live request that was created before a
-    save or room-correction apply can be skipped before it touches audio.
+    """The current durable DSP-write epoch, a stale-write fence: every durable
+    apply records a new op_id, so a live request made before one is skipped
+    before it touches audio.
     """
 
     return dsp_write_epoch_from_state(last_dsp_apply_state(state_path=state_path))
 
 
-#: Proof-phase outcomes, as three DISTINCT results (#2519): no digest was
-#: recorded to compare against, the candidate file could not be read, or the
-#: digests disagree. Each names its own condition rather than collapsing into
-#: one "DSP candidate changed after validation and before load" message.
+#: Proof-phase refusals: no digest was recorded to compare against, the
+#: candidate file could not be read, or the digests disagree.
 DSP_PROOF_ANCHOR_MISSING = "anchor_missing"
 DSP_PROOF_CANDIDATE_UNREADABLE = "candidate_unreadable"
 DSP_PROOF_CANDIDATE_CHANGED = "candidate_changed"
@@ -359,40 +339,19 @@ def _sha256(path: Path) -> str | None:
 def same_config_file(
     left: str | Path | None, right: str | Path | None
 ) -> bool:
-    """Do two paths name ONE config file? (#2537)
+    """Do two paths name ONE config file? A missing path matches nothing.
 
-    Public because every caller asking "is this the same config" must get one
-    answer — the applied-profile record against CamillaDSP's statefile
-    (:func:`~jasper.active_speaker.baseline_profile.applied_profile_displacement`),
-    the reconcile deciding whether its write lands in place, the apply deciding
-    whether its rollback can be a re-load.
+    Resolved rather than string-compared: a statefile carries whatever
+    CamillaDSP was handed, which can be a symlinked spelling of the same file.
+    Callers sit on decision paths that may not raise, and pass ``json``-loaded
+    fields of any type, so an unresolvable pair answers "not the same".
 
-    **A missing path is not a match.** ``None`` means "nothing is loaded there",
-    which is never the same file as something; callers that used to guard the
-    falsy case themselves get the same answer from here.
-
-    **Resolved rather than string-compared.** A statefile carries whatever
-    CamillaDSP was handed and a record carries what the apply wrote, so a
-    symlinked or non-normalised spelling of the same file must not read as a
-    difference.
-
-    ``Path.resolve`` touches the filesystem and can raise on a path that no
-    longer exists — which is not a claim about whether these are the same file —
-    so an unresolvable pair answers "not the same" rather than raising. Callers
-    turn this into behaviour on decision paths (the confirm gate, the rollback's
-    in-place test, the reconcile's re-anchor destination), none of which may
-    raise: the arguments are ``json``-loaded statefile fields that can be any
-    type at all.
-
-    This answers only sameness of the FILE. Whether its bytes still match what
-    was recorded is the apply proof's sha256 question, and the callers ask
-    both because a same-fingerprint recompile can rewrite a file under its own
-    name.
+    This says nothing about the file's BYTES: a same-fingerprint recompile can
+    rewrite a file under its own name, so callers also check the sha256.
     """
     if not left or not right:
         return False
-    # ``resolve`` walks and stats every component; identical spellings are the
-    # common case at every call site and need none of it.
+    # ``resolve`` stats every component; the common case needs none of it.
     if str(left) == str(right):
         return True
     try:
@@ -406,12 +365,9 @@ def _proof_failure(
 ) -> tuple[str, str] | None:
     """The proof's ``(result, message)``, or ``None`` when the bytes match.
 
-    Ordered by what the caller can do about it. An absent expectation is a
-    caller defect — nothing was recorded to prove against, so the refusal is
-    unconditional. An unreadable candidate is an operator-actionable I/O or
-    permissions fault on a file whose bytes may be perfectly intact. Only a
-    digest that was computed and disagrees is the validate-to-load race the
-    third message describes.
+    An absent expectation is a caller defect. An unreadable candidate is an I/O
+    or permissions fault on bytes that may be intact. Only a computed digest
+    that disagrees is the validate-to-load race.
     """
     if not expected_sha256:
         return (
@@ -528,14 +484,10 @@ async def _dsp_apply_lock(
 
 
 def dsp_apply_lock_path(config_dir: str | Path) -> Path:
-    """Return the shared local lock path for generated CamillaDSP configs."""
-
     return Path(config_dir) / ".dsp_apply.lock"
 
 
 def _production_or_pytest_lock_path(config_dir: str | Path) -> Path:
-    """Return the canonical production lock or an injected pytest-local lock."""
-
     directory = Path(config_dir)
     if os.environ.get("PYTEST_CURRENT_TEST"):
         try:
@@ -548,8 +500,6 @@ def _production_or_pytest_lock_path(config_dir: str | Path) -> Path:
 
 
 def _default_apply_lock_path(candidate: Path) -> Path:
-    """Use the fixed production lock, retaining pytest temp-path injection."""
-
     return _production_or_pytest_lock_path(candidate.parent)
 
 
@@ -594,20 +544,17 @@ async def _maybe_call(fn: Callable[[], Any] | None) -> Any:
     return value
 
 
-# Phases from which CamillaDSP may already hold the candidate graph. Before
-# them there is nothing loaded, so no rollback verdict is meaningful.
+# Phases from which CamillaDSP may already hold the candidate graph.
 _PHASES_AFTER_LOAD_BEGINS = frozenset({"load", "confirm"})
 
 
 def _restore_candidate_bytes(candidate_restore: tuple[Path, str]) -> str | None:
-    """Put a candidate's pre-apply bytes back. Returns an error, or None on success.
+    """Put a candidate's pre-apply bytes back. Returns an error, or None.
 
-    ``preserve_target_stat`` because this rewrites a file the writing process
-    may not own, and ``durable`` because the file being repaired is what the box
-    loads at boot — a restore lost to a power cut leaves exactly the state the
-    restore exists to prevent.
+    ``preserve_target_stat`` because the writing process may not own this file;
+    ``durable`` because the box loads it at boot, and a power cut must not lose
+    the restore.
     """
-
     path, pristine = candidate_restore
     try:
         atomic_write_text(path, pristine, preserve_target_stat=True, durable=True)
@@ -620,11 +567,8 @@ def _abandon_candidate(
     state: DspApplyState, candidate_restore: tuple[Path, str] | None
 ) -> None:
     """A candidate refused before load: put the file back, claim no rollback.
-
-    Not ``rollback_attempted``: that is what ``cli/doctor/audio`` turns red,
-    and nothing was loaded to roll back.
+    Nothing was loaded to roll back, and the doctor turns a failed one red.
     """
-
     if candidate_restore is not None:
         state.rollback_error = _restore_candidate_bytes(candidate_restore)
 
@@ -638,19 +582,15 @@ async def _rollback(
 ) -> None:
     """Put the prior graph back, and say honestly whether it went back.
 
-    Re-loading ``prior_config_path`` is a rollback only while the candidate and
-    the prior graph are DIFFERENT FILES. When they are the same file — the
-    reconcile re-anchors by rewriting the candidate the box is already running —
-    ``prepare`` has overwritten what this would reload, so the reload would
-    re-apply the graph that just failed and then report itself failed.
-    ``cli/doctor/audio`` grades that report as a FAIL, so the box stays red.
+    Re-loading ``prior_config_path`` is a rollback only while the candidate is
+    a DIFFERENT FILE. The reconcile rewrites the file the box already runs:
+    there ``prepare`` has overwritten it, and a reload would re-apply the graph
+    that just failed.
 
-    ``candidate_restore`` is that file's pre-``prepare`` bytes. Only the
-    in-place shape uses them: anywhere else the candidate is the emitted graph
-    CamillaDSP rejected, which is the evidence, and reverting it would leave
-    ``config_sha256`` describing bytes no longer on disk.
+    ``candidate_restore`` is that file's pre-``prepare`` bytes, for the in-place
+    shape only: elsewhere the candidate is the graph CamillaDSP rejected, which
+    is the evidence, and ``config_sha256`` must keep describing it.
     """
-
     if candidate_restore is not None and same_config_file(
         prior_config_path, candidate_restore[0]
     ):
@@ -707,20 +647,15 @@ async def apply_dsp_config(
 ) -> DspApplyState:
     """Validate and load a generated CamillaDSP config.
 
-    The lock is local-process/file-system coordination for JTS writers
-    (`/sound/`, the crossover apply, and future DSP surfaces). CamillaDSP is
-    still the authority for whether the candidate can actually run.
+    CamillaDSP stays the authority on whether the candidate can run; the lock
+    serializes JTS writers.
 
-    ``lock_timeout_s`` bounds only admission to the shared writer boundary.
-    Once admitted, this function runs validation, mutation, confirmation, and
-    rollback to their terminal result without an outer transaction deadline.
+    ``lock_timeout_s`` bounds only admission to the shared writer boundary: an
+    admitted apply runs to its terminal result.
 
-    When ``expected_candidate_sha256`` is provided, the candidate is hashed
-    again after validation and immediately before load. A candidate the proof
-    cannot clear is refused without asking CamillaDSP to load it, under the
-    result that names WHY — :data:`DSP_PROOF_ANCHOR_MISSING`,
-    :data:`DSP_PROOF_CANDIDATE_UNREADABLE`, or
-    :data:`DSP_PROOF_CANDIDATE_CHANGED`.
+    With ``expected_candidate_sha256``, the candidate is hashed again just
+    before load, and one that the proof cannot clear is refused without a load,
+    under the ``DSP_PROOF_*`` result that names why.
     """
 
     candidate = Path(candidate_path)
@@ -748,14 +683,13 @@ async def apply_dsp_config(
         timeout_s=lock_timeout_s,
         source=source,
     ):
-        # Inside the lock: a repair racing another writer is what the lock
-        # exists to stop. Before the ``try`` so the ``finally`` can still see it.
+        # Read inside the lock, so a repair cannot race another writer. Bound
+        # before the ``try`` so the ``finally`` can see it.
         candidate_restore: tuple[Path, str] | None = None
         try:
-            # Keep the bytes while they are still the running graph's — an
-            # in-place apply has no other rollback (see ``_rollback``). Only
-            # when ``prepare`` is the writer, or the read captures bytes the
-            # caller already overwrote. An unknown prior path still reads;
+            # The bytes of the running graph: an in-place apply has no other
+            # rollback (see ``_rollback``). Without ``prepare`` the caller has
+            # already overwritten them. An unknown prior path still reads;
             # ``_rollback`` decides in-place once the answer exists.
             if prepare is not None and (
                 prior_config_path is None
@@ -793,8 +727,7 @@ async def apply_dsp_config(
                 except Exception as e:  # noqa: BLE001
                     state.result = "prepare_failed"
                     state.prepare_error = str(e)
-                    # Half a graph is not evidence the way a rejected one is,
-                    # so this restores in place or not.
+                    # Half a graph is no evidence, unlike a rejected one.
                     _abandon_candidate(state, candidate_restore)
                     state.finished_at = utc_now_iso()
                     record_dsp_apply_state(state, state_path=state_path)
@@ -922,19 +855,17 @@ async def apply_dsp_config(
             )
             return state
         finally:
-            # Reached only by an apply that never settled a result — cancelled,
-            # or an error class no handler names — so its own rollback never ran.
+            # Reached only by an apply that never settled a result (cancelled,
+            # or an error class no handler names), so no rollback ran.
             #
             # The FILE goes back; the box is NOT reloaded onto it. A reload
-            # re-enters this lock, and surviving the cancellation means spawning
-            # a task, which the re-entrancy gate (keyed on the CURRENT task)
-            # refuses — the child then blocks on its own process's flock until
-            # the admission timeout. Reloading here needs lock ownership to
-            # follow the task, which is its own change.
-            # Not at ``persist``: that phase is reached only after the load
-            # AND the confirm passed, so the graph on this file is proven and
-            # running. Putting the old bytes back would leave the file
-            # disagreeing with the box, and the next boot undoing a good apply.
+            # re-enters this lock, and surviving the cancellation needs a new
+            # task, which the re-entrancy gate (keyed on the CURRENT task)
+            # refuses: the child blocks on its own process's flock until the
+            # admission timeout.
+            # Not at ``persist``: the load and the confirm passed, so the graph
+            # on this file is running, and the old bytes would undo a good
+            # apply at the next boot.
             if (
                 candidate_restore is not None
                 and state.result == "in_progress"
@@ -944,8 +875,8 @@ async def apply_dsp_config(
                 restore_error = _restore_candidate_bytes(candidate_restore)
                 state.rollback_error = restore_error
                 if state.phase in _PHASES_AFTER_LOAD_BEGINS:
-                    # Unset on success deliberately: the file is back, which
-                    # is not the claim that the box is back on it.
+                    # Left unset on success: the file is back, but the box is
+                    # not back on it.
                     state.rollback_attempted = True
                     if restore_error is not None:
                         state.rollback_succeeded = False

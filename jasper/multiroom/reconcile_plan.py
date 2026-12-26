@@ -18,41 +18,28 @@ from jasper.route.dac_content_ring import DAC_CONTENT_RING_PCM
 from jasper.route.grouping_ring import GROUPING_RING_PCM
 from jasper.grouping.snapfifo import SNAPFIFO
 
-# ---------- Unit names plan() decides ----------
-
 
 SNAPSERVER_UNIT = "jasper-snapserver.service"
 SNAPCLIENT_UNIT = "jasper-snapclient.service"
 
 
-# ---------- Snapcast wiring constants ----------
-
-# Reconciler-owned runtime env file holding the DERIVED snapcast args (the argv
-# after argv[0], space-joined). The snapserver/snapclient units pick it up
-# through their only generated `EnvironmentFile=`; the root services never read
-# management-writable grouping.env directly.
+# Reconciler-owned env file holding the DERIVED snapcast args (the argv after argv[0],
+# space-joined). The root snapserver/snapclient units never read the
+# management-writable grouping.env.
 #
-# Deliberately NOT a unit RuntimeDirectory: that is reaped the moment its unit
-# stops, which would erase args a sibling unit (or a restart) still needs.
-# tmpfs-backed (/run), so it is recreated on every boot reconcile before the
-# units start.
+# Deliberately NOT a unit RuntimeDirectory: that is reaped the moment its unit stops,
+# which would erase args a sibling unit (or a restart) still needs. /run is tmpfs, so the
+# boot reconcile recreates it before the units start.
 ARGS_DIR = "/run/jasper-grouping"
 ARGS_FILE = ARGS_DIR + "/snapcast-args.env"
 
-# The two derived keys the units read (one line per key, empty-string to clear).
 _SERVER_ARGS_KEY = "JASPER_SNAPSERVER_ARGS"
 _CLIENT_ARGS_KEY = "JASPER_SNAPCLIENT_ARGS"
 
 
-# ---------- The leader's music-producer predicate ----------
-
-
 def desired_snapfifo_path(cfg: GroupingConfig) -> str:
-    """The FIFO path the leader's MUSIC PRODUCER must feed, or "" when this role
-    needs no producer. PURE.
-
-    Only a VALID LEADER hosts the synchronised stream. Drives the runtime-health
-    derive: a leader whose active CamillaDSP config does not write the pipe is
+    """The FIFO path the leader's CamillaDSP must feed, or "" when this role needs no
+    producer. PURE. A leader whose active CamillaDSP config does not write the pipe is
     degraded.
     """
     if cfg.enabled and cfg.error is None and cfg.role == "leader":
@@ -60,17 +47,10 @@ def desired_snapfifo_path(cfg: GroupingConfig) -> str:
     return ""
 
 
-# ---------- Plan types ----------
-
-
 @dataclass(frozen=True)
 class UnitIntent:
-    """A desired terminal state for one systemd unit.
-
-    `desired` is one of {"start", "stop"}; `reason` is a short human-readable
-    explanation for the log line. Source lifecycle verbs deliberately do not
-    exist here — ``jasper.local_sources.source_intent`` owns them.
-    """
+    """A desired terminal state for one systemd unit. Source lifecycle verbs do not exist
+    here: ``jasper.local_sources.source_intent`` owns them."""
 
     unit: str
     desired: str  # "start" | "stop"
@@ -79,31 +59,19 @@ class UnitIntent:
 
 @dataclass(frozen=True)
 class ReconcilePlan:
-    """The full set of unit intents plus a one-line summary.
-
-    `intents` is ordered stops-before-starts so a role flip tears the
-    old shape down before bringing the new one up.
-    """
+    """The full set of unit intents, ordered stops before starts so a role flip tears the
+    old shape down before bringing the new one up."""
 
     intents: tuple[UnitIntent, ...]
     summary: str
 
 
-# ---------- The pure decision function ----------
-
-
 def plan(cfg: GroupingConfig) -> ReconcilePlan:
-    """Decide the desired snapcast unit state from a GroupingConfig.
+    """Decide the desired snapcast unit state from a GroupingConfig. PURE and total.
 
-    PURE and total: no I/O, no subprocess, no clock. Same input always
-    yields the same plan. Intents are ordered stops-before-starts.
-
-    Cases:
-      - disabled                  => stop both (solo).
-      - enabled but cfg.error set => stop both (fail-safe: never run a
-                                     broken bond).
-      - enabled, valid, leader    => start snapserver + start snapclient.
-      - enabled, valid, follower  => stop snapserver + start snapclient.
+      - disabled, or enabled with cfg.error => stop both.
+      - enabled, valid, leader              => start snapserver + start snapclient.
+      - enabled, valid, follower            => stop snapserver + start snapclient.
     """
     if not cfg.enabled:
         return ReconcilePlan(
@@ -115,8 +83,7 @@ def plan(cfg: GroupingConfig) -> ReconcilePlan:
         )
 
     if cfg.error is not None:
-        # Fail-safe to SOLO behavior: a broken bond must not keep the
-        # household's sources parked on top of not playing.
+        # Fail-safe to SOLO: a broken bond must not also keep the household's sources parked.
         return ReconcilePlan(
             intents=(
                 UnitIntent(SNAPSERVER_UNIT, "stop", "config invalid"),
@@ -146,31 +113,20 @@ def plan(cfg: GroupingConfig) -> ReconcilePlan:
     )
 
 
-# ---------- Pure argv builders ----------
-
-
 def snapserver_argv(cfg: GroupingConfig) -> list[str]:
-    """Build the snapserver command line from a GroupingConfig.
-
-    PURE: a deterministic function of `cfg`. cfg.buffer_ms is the group/network
-    playout buffer, passed as the GLOBAL ``--stream.buffer``.
-    """
-    # sampleformat is PINNED, not left to snapserver's default: the whole chain
-    # is 48 kHz / S16 / stereo — CamillaDSP's File sink writes it and outputd's
-    # dac_content reader assumes it. mode=create is pinned because snapserver
-    # owning FIFO creation is load-bearing: it opens the read end first, so
-    # CamillaDSP's write-open cannot block.
+    """Build the snapserver command line. PURE."""
+    # sampleformat is PINNED, not left to snapserver's default: CamillaDSP's File sink
+    # writes 48 kHz / S16 / stereo. mode=create is pinned because snapserver must own FIFO
+    # creation: it opens the read end first, so CamillaDSP's write-open cannot block.
     source = (
         f"pipe://{SNAPFIFO}?name={SNAP_STREAM_ID}"
         f"&mode=create"
         f"&sampleformat=48000:16:2"
         f"&codec={cfg.codec}"
     )
-    # buffer_ms is the GLOBAL `--stream.buffer` flag (snapcast's end-to-end
-    # capture->playout latency), NOT a `pipe://?...&buffer_ms=` source-URL query
-    # param. snapcast's pipe-source parser reads only name/mode/sampleformat/
-    # codec/chunk_ms and SILENTLY IGNORES an unknown query key, so a
-    # `&buffer_ms=` there is inert and the bond runs snapcast's 1000 ms default.
+    # buffer_ms goes in the GLOBAL `--stream.buffer` flag (snapcast's end-to-end
+    # capture->playout latency), NOT in the source URL: snapcast's pipe-source parser
+    # SILENTLY IGNORES an unknown query key, and the bond would run its 1000 ms default.
     return [
         "snapserver",
         "--stream.source",
@@ -185,20 +141,10 @@ def snapclient_argv(
     *,
     player_alsa_device: str | None = None,
 ) -> list[str]:
-    """Build the snapclient command line from a GroupingConfig.
-
-    PURE: a deterministic function of `cfg` (+ the optional
-    ``player_alsa_device``). The host is the loopback when this speaker is the
-    leader (it runs its own server), otherwise the leader's address.
-
-    Channel selection (which of L/R/mono this client plays) is a CamillaDSP
-    or outputd concern and is intentionally NOT decided here.
-    """
-    # cfg.leader_addr is passed VERBATIM to snapclient --host. The bond wizard
-    # mints it as a STABLE mDNS .local handle (the leader's JASPER_HOSTNAME), not
-    # a raw DHCP IP, so a follower survives the leader changing IP: snapclient
-    # re-resolves the name via mDNS at connect/reconnect time. A literal IPv4 is
-    # also accepted — see config.GroupingConfig.leader_addr.
+    """Build the snapclient command line. PURE. Channel selection is a CamillaDSP or
+    outputd concern, not decided here."""
+    # leader_addr is passed VERBATIM: the bond wizard mints a stable mDNS .local name, which
+    # snapclient re-resolves at connect time, so a follower survives a new leader IP.
     host = "127.0.0.1" if cfg.role == "leader" else cfg.leader_addr
     argv = [
         "snapclient",
@@ -217,40 +163,28 @@ def assemble_args(
     *,
     active_endpoint: bool = False,
 ) -> dict[str, str]:
-    """Derive the {key: value} the units read, from a GroupingConfig.
+    """Derive the {key: value} the units read, from a GroupingConfig. PURE.
 
-    PURE: a deterministic function of `cfg`. Returns the two derived keys
-    (``JASPER_SNAPSERVER_ARGS`` / ``JASPER_SNAPCLIENT_ARGS``) whose values are
-    the argv AFTER argv[0] (the binary name, already in the unit's ExecStart),
-    space-joined. Both keys are ALWAYS present; a key is the EMPTY STRING when
-    its unit should not carry derived args (a follower runs no server; a
-    disabled or invalid config clears both). The units do not start in those
-    states, but clearing the derived args means a started unit can never pick up
+    The values are the argv AFTER argv[0], space-joined. Both keys are ALWAYS present: a key
+    is the EMPTY STRING when its unit should not run, so a started unit can never pick up
     STALE values.
-
-    Word-splitting safety: snapcast args must stay space-free, asserted in
-    ``_join_args`` — the units' unquoted ``$JASPER_SNAP*_ARGS`` would mangle a
-    space-containing arg.
     """
     if not cfg.enabled or cfg.error is not None:
         return {_SERVER_ARGS_KEY: "", _CLIENT_ARGS_KEY: ""}
 
     # The units invoke `/usr/bin/snap* $ARGS`, so persist only argv[1:].
     server = "" if cfg.role != "leader" else _join_args(snapserver_argv(cfg))
-    # ONE snapclient shape, two rings, told apart by which end READS them: an
-    # ACTIVE endpoint's own CamillaDSP captures GROUPING_RING_PCM to run Layer A
-    # in the bonded path, while a DUMB member's outputd reads
-    # DAC_CONTENT_RING_PCM as its sole content source. A member the lane
-    # decision refuses never reaches here bonded — `main` falls back to solo,
-    # which returns above on `cfg.enabled`.
+    # ONE snapclient shape, two rings, told apart by which end READS them: an ACTIVE
+    # endpoint's own CamillaDSP captures GROUPING_RING_PCM to run Layer A, while a DUMB
+    # member's outputd reads DAC_CONTENT_RING_PCM as its sole content source.
     player = GROUPING_RING_PCM if active_endpoint else DAC_CONTENT_RING_PCM
     client = _join_args(snapclient_argv(cfg, player_alsa_device=player))
     return {_SERVER_ARGS_KEY: server, _CLIENT_ARGS_KEY: client}
 
 
 def _join_args(argv: list[str]) -> str:
-    """Space-join argv[1:] (drop the binary name), asserting no element
-    contains whitespace — the units word-split the unquoted env var."""
+    """Space-join argv[1:]; no element may contain whitespace, because the units word-split
+    the unquoted env var."""
     tail = argv[1:]
     for a in tail:
         assert a == a.strip() and " " not in a and "\t" not in a, (

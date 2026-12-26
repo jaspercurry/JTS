@@ -44,20 +44,15 @@ I2S_HAT_BLOCK_END = "# END JTS I2S AUDIO HAT"
 
 
 def i2s_hat_intent_path() -> Path:
-    """The I2S HAT intent file's resolved path, honoring
-    ``JASPER_I2S_HAT_INTENT_FILE`` (the env var the reconciler resolves and
-    passes down to its own CLI invocation)."""
-
     return resolve_state_path(None, "JASPER_I2S_HAT_INTENT_FILE", DEFAULT_I2S_HAT_INTENT_PATH)
 
 
 def managed_i2s_hat_block_present(content: str) -> bool:
     """Whether a JTS-managed I2S HAT block is present in ``content``.
 
-    Delegates to the canonical block parser (:func:`_without_managed_i2s_hat`)
-    rather than a separate marker scan, so a block whose ``BEGIN`` line is
-    mangled while its ``dtoverlay=`` line is live raises ``ValueError`` here
-    too instead of being reported absent.
+    Uses the canonical block parser rather than a marker scan, so a block whose
+    ``BEGIN`` line is mangled while its ``dtoverlay=`` line is live raises
+    ``ValueError`` instead of being reported absent.
     """
     return _without_managed_i2s_hat(content)[1] is not None
 
@@ -89,8 +84,8 @@ def detected_i2s_hat_profile(
 ) -> DacProfile | None:
     """The fitted HAT's own declared profile, or None when nothing declares one.
 
-    The single reading of "JTS can detect this HAT": the reconciler applies it
-    without asking, and the wizard reports rather than offers it (ADR-0234).
+    The reconciler applies it without asking, and the wizard reports rather than
+    offers it (ADR-0234).
     """
 
     profile = profile_for_hat(read_hat_eeprom(hat_dir))
@@ -100,15 +95,9 @@ def detected_i2s_hat_profile(
 
 
 def hat_managed(detected_id: str | None, intent_path: str | Path | None) -> bool:
-    """Whether anything currently justifies JTS owning the I2S HAT boot
-    block: a detected HAT's profile id, or an intent file at ``intent_path``
-    the operator has written (the file's mere existence is what counts --
-    even one recording an explicit "None" choice).
-
-    The pure core: takes facts a caller already has rather than probing for
-    them, so ``reconcile_boot_config`` (which has already read the fitted
-    HAT) can reuse this without a second EEPROM read.
-    """
+    """Whether anything currently justifies JTS owning the I2S HAT boot block: a
+    detected HAT, or an intent file (its mere existence counts, even one recording
+    an explicit "None" choice)."""
     return detected_id is not None or (
         intent_path is not None and Path(intent_path).is_file()
     )
@@ -119,9 +108,7 @@ def i2s_hat_managed(
     intent_path: str | Path | None = None,
     hat_dir: str | Path = DEFAULT_HAT_DIR,
 ) -> bool:
-    """Whether anything currently justifies JTS owning the I2S HAT boot
-    block. Probes the fitted HAT and, when ``intent_path`` is not given,
-    resolves it through :func:`i2s_hat_intent_path` (``JASPER_I2S_HAT_INTENT_FILE``)."""
+    """:func:`hat_managed`, probing the fitted HAT and resolving the intent path."""
     detected = detected_i2s_hat_profile(hat_dir)
     resolved_intent = (
         intent_path if intent_path is not None else i2s_hat_intent_path()
@@ -134,9 +121,8 @@ def i2s_hat_managed(
 def selectable_i2s_hat_profiles() -> tuple[DacProfile, ...]:
     """The HATs an operator names by hand: boot-managed, no EEPROM of their own.
 
-    A profile declaring ``hat_products`` is resolved from the fitted HAT
-    instead, so it is neither offered by the wizard nor honoured in the intent
-    file (ADR-0234).
+    A profile declaring ``hat_products`` is resolved from the fitted HAT instead
+    (ADR-0234).
     """
 
     return tuple(
@@ -170,8 +156,7 @@ def read_i2s_hat_intent(
     if _registered_i2s_profile(choice) is None:
         raise ValueError("I2S HAT intent names an unsupported profile")
     # A HAT that declares its own EEPROM product is resolved from the fitted
-    # hardware only, so a saved intent naming one is void rather than an error
-    # -- the operator cannot write one, but an old file may say it.
+    # hardware only, so an old file that names one is void rather than an error.
     return choice if _selectable_i2s_profile(choice) is not None else None
 
 
@@ -181,12 +166,10 @@ def write_i2s_hat_intent(
 ) -> None:
     """Persist the desired I2S HAT profile, or an explicit "none" marker.
 
-    Only a HAT that cannot identify itself may be named here; a profile
-    declaring ``hat_products`` is refused because detection is its only
-    source (ADR-0234). ``profile_id=None`` writes the key with an empty value
-    rather than removing the file: an explicitly-saved "none" (the operator
-    chose unmanaged) is a distinct, persisted state from the file never
-    having existed at all.
+    Only a HAT that cannot identify itself may be named here (ADR-0234).
+    ``profile_id=None`` writes the key with an empty value rather than removing the
+    file: a saved "none" (the operator chose unmanaged) is a distinct state from
+    the file never having existed.
     """
     if profile_id is not None and _selectable_i2s_profile(profile_id) is None:
         raise ValueError(f"unsupported I2S audio-HAT profile: {profile_id!r}")
@@ -199,28 +182,21 @@ def write_i2s_hat_intent(
 
 @dataclass(frozen=True)
 class I2sHatCollision:
-    """A registered I2S overlay found outside JTS's managed block.
-
-    Surfaced instead of written: two competing I2S machine drivers on one
-    boot config is never a state JTS writes on its own initiative, so the
-    caller gets this back instead of a rendered change to apply.
-    """
+    """A registered I2S overlay found outside JTS's managed block: two competing
+    I2S machine drivers on one boot config is never a state JTS writes on its own
+    initiative."""
 
     managed_overlay: str
     colliding_overlays: tuple[str, ...]
 
 
 def _without_managed_i2s_hat(content: str) -> tuple[str, str | None]:
-    """Strip the JTS-owned I2S HAT block, whatever overlay it names.
+    """``(content_without_block, block_overlay)``: strip the JTS-owned I2S HAT
+    block, whatever overlay it names.
 
-    Returns ``(content_without_block, block_overlay)`` — the second element
-    is the overlay the removed block declared, or ``None`` if no managed
-    block was present. It is the one parser for the managed block: no
-    separate substring scan exists to drift out of sync with it.
-
-    Everything outside the ``BEGIN``/``END`` markers survives untouched —
-    a hand-written ``dtoverlay=`` line is never JTS's to delete, even one
-    naming the same overlay this block manages (#i2s-hat-intent).
+    Everything outside the ``BEGIN``/``END`` markers survives untouched — a
+    hand-written ``dtoverlay=`` line is never JTS's to delete, even one naming the
+    same overlay this block manages.
     """
     output: list[str] = []
     in_managed_block = False
@@ -259,8 +235,7 @@ def hand_written_family_member(content: str, profile_id: str) -> DacProfile | No
 
     One silicon on two driver stacks runs from either overlay (ADR-0448), so a
     single hand-written overlay of the family, with no JTS block, is the board
-    already enabled: nothing to write and nothing colliding. A row with no
-    family keeps the plain collision rule.
+    already enabled: nothing to write and nothing colliding.
     """
 
     family = {
@@ -282,18 +257,12 @@ def render_i2s_hat_boot_config(
 ) -> tuple[str, bool, I2sHatCollision | None]:
     """Render the managed I2S HAT block for ``profile_id`` (or remove it).
 
-    Returns ``(rendered_content, changed, collision)``. A hand-written
-    ``dtoverlay=`` line is never deleted. Enabling a profile (``profile_id``
-    not ``None``) while ANY registered I2S overlay -- the same one or a
-    different one -- already sits outside the managed block REFUSES rather
-    than writes: ``rendered_content`` comes back byte-identical to
-    ``content``, ``changed`` is ``False``, and ``collision`` names what
-    collided, for the caller to disclose without silently compounding a
-    hand-written line with a managed one. The one exception is
-    :func:`hand_written_family_member`: that line already enables the board,
-    so the content comes back unchanged with no collision. Clearing
-    (``profile_id=None``) never refuses -- removing JTS's own block cannot
-    create a collision.
+    Returns ``(rendered_content, changed, collision)``. Enabling a profile while
+    ANY registered I2S overlay — the same one or a different one — already sits
+    outside the managed block REFUSES rather than writes: the content comes back
+    unchanged and ``collision`` names what collided. The one exception is
+    :func:`hand_written_family_member`: that line already enables the board. Clearing
+    never refuses — removing JTS's own block cannot create a collision.
     """
     profile: DacProfile | None = None
     if profile_id is not None:

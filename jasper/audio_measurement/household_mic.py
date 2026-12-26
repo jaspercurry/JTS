@@ -330,7 +330,7 @@ def _wrong_mic(record: Any, device: Mapping[str, Any] | None) -> str | None:
         return None
     label = ""
     if isinstance(device, Mapping):
-        label = str(device.get("label") or device.get("browser_label") or "")
+        label = str(device.get("label") or "")
     if not label:
         return None
     token = _label_token(label)

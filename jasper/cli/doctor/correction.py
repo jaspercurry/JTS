@@ -71,12 +71,8 @@ def _correction_root() -> Path:
 
 @doctor_check()
 def check_correction_web_service() -> CheckResult:
-    """Socket activation is the liveness contract for the /sound/ pages.
-
-    The service itself is expected to be inactive after its idle
-    timeout; the socket must remain active so nginx can spawn the
-    wizard on demand.
-    """
+    """The /sound/ measurement service is socket-activated: it is expected to be
+    inactive after its idle timeout, and the socket must stay active."""
     socket_raw = evidence.unit_state("jasper-correction-web.socket")
     service_raw = evidence.unit_state("jasper-correction-web.service")
     if socket_raw is None or service_raw is None:
@@ -103,16 +99,11 @@ def check_correction_web_service() -> CheckResult:
         reason=REASON_WEB_INACTIVE,
     )
 
-# One rendered line from platform/systemd.py's _log_deferred_exit:
+# One line from platform/systemd.py's _log_deferred_exit:
 # "event=systemd.idle_exit_deferred active=2 idle_s=7530 busy_for_s=7530
-# threshold_s=600 holds=capture:crossover_v2:session" — at WARNING once
-# busy_for_s clears HOLD_LEAK_WARN_AFTER_SEC (the journalctl call below
-# already filters to `-p warning`, so a match here is always the escalated
-# case). Captures (busy_for_seconds, holds). The holds alternative tries a
-# logfmt-quoted value first — log_event.py (jasper/platform/log_event.py) quotes any
-# value containing a space — so a hold label with a space is captured whole
-# instead of truncating at the space; `_unquote_logfmt_value` below reverses
-# that quoting.
+# threshold_s=600 holds=capture:crossover_v2:session". Captures (busy_for_s, holds).
+# The holds alternative tries a logfmt-quoted value first: log_event quotes any value
+# containing a space, and `_unquote_logfmt_value` reverses that.
 _DEFERRED_HOLD_RE = re.compile(
     r'event=systemd\.idle_exit_deferred\b.*\bbusy_for_s=(\d+)\b.*'
     r'\bholds=("(?:[^"\\]|\\.)*"|\S+)'
@@ -122,14 +113,9 @@ _CORRECTION_WEB_UNIT = "jasper-correction-web.service"
 
 
 def _unquote_logfmt_value(raw: str) -> str:
-    """Reverse ``log_event``'s logfmt quoting for one captured field value.
-
-    A bare token (the common case) passes through unchanged. A quoted value
-    uses exactly the escape subset ``_escape_logfmt_text`` (jasper/platform/log_event.py)
-    emits — ``\\``, ``\\"``, ``\\n``, ``\\r``, ``\\t``, ``\\uXXXX`` — which is
-    also valid JSON string syntax, so ``json.loads`` decodes it without a
-    hand-rolled unescaper.
-    """
+    """Reverse ``log_event``'s logfmt quoting for one captured field value. The escapes
+    ``_escape_logfmt_text`` emits are also valid JSON string syntax, so ``json.loads``
+    decodes them."""
     if len(raw) >= 2 and raw[0] == '"' and raw[-1] == '"':
         try:
             return json.loads(raw)
@@ -139,11 +125,8 @@ def _unquote_logfmt_value(raw: str) -> str:
 
 
 def _latest_deferred_hold(journal_text: str) -> tuple[str, str] | None:
-    """``(busy_for_seconds, holds)`` from the LAST deferred-exit line, if any.
-
-    journalctl returns oldest-first, so the last match is the current one: a
-    resolved older leak must not outrank an outstanding newer one.
-    """
+    """``(busy_for_s, holds)`` from the LAST deferred-exit line, if any: journalctl
+    returns oldest-first, and a resolved older leak must not outrank a newer one."""
     latest: tuple[str, str] | None = None
     for line in journal_text.splitlines():
         if "event=systemd.idle_exit_deferred" not in line:
@@ -159,13 +142,10 @@ def check_correction_idle_exit_holds() -> CheckResult:
     """A leaked idle-exit hold must be visible here, not only in the journal.
 
     ``platform/systemd.py`` escalates its ``systemd.idle_exit_deferred`` event to
-    WARNING past ``HOLD_LEAK_WARN_AFTER_SEC``; this reads that escalation back. Read-only:
-    nothing may release a hold out from under a possibly-still-mutating
-    measurement (``correction_runtime.run_async``'s fail-closed invariant).
-
-    Scoped to ``jasper-correction-web.service``, the only wizard that threads a
-    real hold — the others pass ``_systemd.no_hold`` at every call site. See
-    issues #1854/#1856/#1860.
+    WARNING past ``HOLD_LEAK_WARN_AFTER_SEC``; this reads that escalation back, for
+    ``jasper-correction-web.service`` only. Read-only: nothing may release a hold out
+    from under a possibly-still-mutating measurement
+    (``correction_runtime.run_async``'s fail-closed invariant).
     """
     label = "correction idle-exit holds"
     active = evidence.unit_active(_CORRECTION_WEB_UNIT)
@@ -177,9 +157,8 @@ def check_correction_idle_exit_holds() -> CheckResult:
             reason=REASON_IDLE_HOLDS_SERVICE_INACTIVE,
         )
 
-    # The deferred-exit line repeats at most every DEFERRED_EXIT_LOG_PERIOD_SEC
-    # while the condition holds; doubling it comfortably spans one repeat
-    # without dragging in a long-resolved leak from hours ago.
+    # The line repeats at most every DEFERRED_EXIT_LOG_PERIOD_SEC while the condition
+    # holds, so double that spans one repeat without a long-resolved leak.
     since = (
         datetime.datetime.now(datetime.timezone.utc)
         - datetime.timedelta(seconds=DEFERRED_EXIT_LOG_PERIOD_SEC * 2)
@@ -221,24 +200,17 @@ def check_correction_idle_exit_holds() -> CheckResult:
     )
 
 
-# jasper-correction-web and jasper-web (WS1 drop) both run as this user; see
-# privsep.MANIFEST. Named here so a writability failure tells the operator
-# WHO is locked out, not just that the doctor's own check succeeded.
+# jasper-correction-web and jasper-web both run as this user. Named so a writability
+# failure tells the operator WHO is locked out.
 _CORRECTION_SERVICE_USER = "jasper-web"
 
 
 def _not_writable_by_group(
     paths: list[Path], *, expected_group: str = "jasper"
 ) -> list[str]:
-    """Which of ``paths`` (already confirmed to be existing directories) a
-    non-root, ``expected_group``-member service user could NOT write into.
-
-    ``os.access(p, os.W_OK)`` cannot answer this: ``jasper-doctor`` runs as
-    root, and ``os.access`` reports every path writable to the *caller* — root
-    can write regardless of a directory's actual mode — so a root:root 0700
-    directory reads as "ok" while the dropped ``jasper-web`` writer is locked
-    out. The predicate itself is ``_shared.group_writable_dir``; see its
-    docstring for the write+search+setgid reasoning."""
+    """Which of ``paths`` (existing directories) a non-root, ``expected_group``-member
+    service user could NOT write into, by ``_shared.group_writable_dir``.
+    ``os.access`` cannot answer this: jasper-doctor runs as root."""
     not_writable: list[str] = []
     for p in paths:
         try:
@@ -251,19 +223,16 @@ def _not_writable_by_group(
     return not_writable
 
 
-# Bounds the sign-review glob below to a fixed number of files per run — a
-# household's manual-upload calibrations are a handful, never tens of
-# thousands, so this is a guard against an unbounded walk, not a real limit.
+# A guard against an unbounded walk: a household's uploads are a handful.
 _UPLOADED_CALIBRATION_SIGN_SCAN_CAP = 5_000
 
 
 def _uploaded_calibrations_needing_sign_review() -> list[str]:
-    """Advisory: uploaded mic calibrations still claiming the "correction"
-    convention.
+    """Uploaded mic calibrations still claiming the "correction" convention.
 
-    A calibration file states the microphone's RESPONSE and JTS negates it.
-    An UPLOADED record carries the household's own declaration about a file JTS
-    never saw, so it is surfaced for review and never flipped silently.
+    A calibration file states the microphone's RESPONSE and JTS negates it. An UPLOADED
+    record carries the household's own declaration about a file JTS never saw, so it is
+    surfaced for review and never flipped silently.
     """
     from jasper.audio_measurement import calibration
 
@@ -332,12 +301,8 @@ def check_correction_state_dirs() -> CheckResult:
     )
 
 def active_camilla_config_path() -> tuple[Path, str | None]:
-    """Which statefile this box means, and the config it names (or ``None``).
-
-    The path comes from ``jasper.platform.paths``' one resolver and the parse from
-    ``active_speaker.environment``. The path is returned too so callers can
-    name it when the parse fails.
-    """
+    """Which statefile this box means, and the config it names (or ``None``). The path
+    is returned too so callers can name it when the parse fails."""
 
     statefile = camilla_statefile()
     return statefile, read_camilla_statefile_config_path(statefile)
@@ -362,10 +327,9 @@ def check_correction_current_config() -> CheckResult:
             reason=REASON_CURRENT_CONFIG_FLAT_BASE,
         )
     summary = classify_camilla_config_text(text)
-    # Provenance is a JTS name in the canonical config dir, a `# Source:`
-    # marker naming a JTS emitter, or the active-split structure — a CamillaDSP
-    # round-trip strips the marker, and an active-speaker graph is named for its
-    # role, so structure is all a reloaded one has left. A playback device JTS
+    # Provenance is a JTS name in the canonical config dir, a `# Source:` marker naming
+    # a JTS emitter, or the active-split structure: a CamillaDSP round-trip strips the
+    # marker, and an active-speaker graph is named for its role. A playback device JTS
     # also uses is NOT provenance: an operator config can name the same ring.
     if not (
         is_jts_generated_config(path, config_dir=CANONICAL_CAMILLA_CONFIG_DIR)
@@ -396,14 +360,11 @@ def check_correction_current_config() -> CheckResult:
 def check_measurement_hold() -> CheckResult:
     """A measurement hold that never lapses must be visible here.
 
-    A crashed holder recovers on ``MEASUREMENT_HOLD_TTL_SEC`` with no operator
-    step; what TTLs cannot catch is a holder that is alive and renewing but
-    whose session never ends (a measurement page left open, a wedged CLI) —
-    that reads as a permanently declined host slider with no visible cause.
-
-    The threshold is ``session_volume_plan.MAX_WALL_CLOCK_CEILING_S``, derived
-    so it cannot drift from the cap the flow itself enforces. Reads
-    ``held_for_s``, NOT ``expires_in_s``: the latter resets on every renewal.
+    A crashed holder recovers on ``MEASUREMENT_HOLD_TTL_SEC``. What the TTL cannot
+    catch is a holder that is alive and renewing but whose session never ends (a
+    measurement page left open, a wedged CLI): that reads as a source slider that does
+    nothing, with no visible cause. Reads ``held_for_s``, NOT ``expires_in_s``, which
+    resets on every renewal.
     """
     label = "measurement hold"
     from ...platform import control_client as control
@@ -419,25 +380,24 @@ def check_measurement_hold() -> CheckResult:
     if not hold.get("active"):
         return CheckResult(label, "ok", "no measurement in progress")
     owner = str(hold.get("owner") or "unknown")
-    mode = str(hold.get("mode") or "unknown")
     held_for = hold.get("held_for_s", "")
     try:
         held_for_s = float(held_for)
     except (TypeError, ValueError):
         return CheckResult(
             label, "warn",
-            f"held by {owner} (mode={mode}) but held_for_s is unreadable "
+            f"held by {owner} but held_for_s is unreadable "
             f"({held_for!r}) — a stuck hold could not be ruled out",
             reason=REASON_MEASUREMENT_HOLD_AGE_UNREADABLE,
         )
-    detail = f"held by {owner} (mode={mode}) for {held_for_s:.0f}s"
+    detail = f"held by {owner} for {held_for_s:.0f}s"
     if held_for_s > MAX_WALL_CLOCK_CEILING_S:
         return CheckResult(
             label, "warn",
             f"{detail}, past the {MAX_WALL_CLOCK_CEILING_S:.0f}s ceiling any "
-            "single measurement session may run. Host-slider volume changes "
-            "are being declined. Close the measurement page (or stop the CLI) "
-            "that owns it; the hold then lapses within "
+            "single measurement session may run. Volume changes from a source "
+            "wait or are declined until it ends. Close the measurement page "
+            "(or stop the CLI) that owns it; the hold then lapses within "
             f"{MEASUREMENT_HOLD_TTL_SEC:.0f}s.",
             reason=REASON_MEASUREMENT_HOLD_STUCK,
         )
@@ -448,15 +408,11 @@ def check_measurement_hold() -> CheckResult:
 def check_session_volume_unresolved() -> CheckResult:
     """An unresolved measurement volume must not be silent.
 
-    ``SessionVolumePlan.needs_recovery`` is the durable "a measurement left the
-    speaker's volume in a state that must be drained" latch; without this line
-    only the ``/sound/speaker/crossover/`` recovery screen knows about it.
-
-    Two shapes refuse a new session and need different words: a latched
-    ``unresolved`` state, and a durably ``active`` state with no live owner.
-    The second self-heals — past its ceiling a status read or session open drains
-    it (``enforce_session_volume_ceiling_if_stale``, ``recover_session_volume``) —
-    so it is reported as a crash remnant rather than as something to act on.
+    Two shapes refuse a new session: a latched ``unresolved`` state, and a durably
+    ``active`` state with no live owner. The second self-heals past its ceiling, where
+    a status read or session open drains it
+    (``enforce_session_volume_ceiling_if_stale``, ``recover_session_volume``), so it is
+    reported as a crash remnant rather than as something to act on.
     """
     label = "session measurement volume"
     plan = SessionVolumePlan(state_path=DEFAULT_SESSION_VOLUME_STATE_PATH)

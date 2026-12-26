@@ -2,12 +2,9 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""A2DP-sink handler: the speaker receives audio from a phone or tablet.
-
-Matches A2DP Sink (0x110b), A2DP Source (0x110a) or HFP Hands-Free (0x111e).
+"""A2DP handler: the speaker receives audio from a phone or tablet.
 ``bluealsa-aplay`` routes a connected source into jasper-fanin (its JTS
-drop-in), so the handler does no routing.
-"""
+drop-in), so the handler does no routing."""
 from __future__ import annotations
 
 from typing import AsyncIterator

@@ -27,7 +27,7 @@ from jasper.active_speaker.crossover_v2.corner_rank import rank_corners
 from jasper.active_speaker.crossover_v2.evidence_packet import (
     CrossoverEvidencePacketError, contract_currency, round_evidence,
 )
-from jasper.active_speaker.crossover_v2.contract_short import is_available, section_line, short_section
+from jasper.active_speaker.crossover_v2.contract_short import section_line, short_section
 from jasper.active_speaker.crossover_v2.prescription_contract import contract_programs
 from jasper.active_speaker.crossover_v2.refusal_copy import NEXT_CALLS
 from jasper.active_speaker.crossover_v2.prescription_document import (
@@ -56,7 +56,7 @@ from jasper.active_speaker.speaker_fit import few_position_boosts
 from jasper.active_speaker.tuning_calls import TUNE, program_call, tune_call
 from jasper.audio_measurement.bundles import BundleError
 from jasper.audio_measurement.evidence_reasons import (
-    REASON_UNREADABLE, REASON_UNWRITABLE, SET_REQUIRED, EvidenceUnavailable, evidence_code,
+    REASON_UNREADABLE, REASON_UNWRITABLE, SET_REQUIRED, EvidenceUnavailable, evidence_code, is_available,
 )
 from jasper.output.topology_store import load_output_topology
 from jasper.platform.atomic_io import atomic_write_json
@@ -85,7 +85,7 @@ def _next(*words: str, why: str) -> dict[str, str]:
 
 
 def _on(args: argparse.Namespace, read: Mapping[str, Any]) -> list[str]:
-    """The round, by its id, and the set a next call reads, as this call named them."""
+    """The round, by its id, and the set, as this call named them."""
     named = read.get("round_id") or getattr(args, "round_id", None) or args.round
     return [*(("--round", named) if args.round else ()), *(("--set", args.set) if args.set else ())]
 
@@ -482,7 +482,6 @@ def usage_error(args: argparse.Namespace) -> str | None:
 
 
 def run(args: argparse.Namespace) -> int:
-    """One parsed document call; a typed set id is expanded to its full id here, once."""
     try:
         inputs = round_inputs(Path(args.round)) if args.round else None
         args.round_id = subject(inputs).get("round_id") if inputs is not None else None

@@ -21,10 +21,8 @@ from jasper.fanin.coupling import RING_SLOT_FRAMES
 OUTPUTD_DAC_BUFFER_KEY = "JASPER_OUTPUTD_DAC_BUFFER_FRAMES"
 OUTPUTD_MIN_BUFFER_PERIOD_MULTIPLIER = 2
 DEFAULT_OUTPUTD_DAC_BUFFER_FRAMES = 3072
-# How the default above is NAMED to an operator: nothing writes it, so there is
-# no file to edit — it is outputd's own compile-time default
-# (rust/jasper-outputd/src/config.rs, pinned equal by
-# test_packaged_outputd_default_matches_the_rust_daemon).
+# How the default above is NAMED to an operator: it is outputd's own compile-time
+# default (rust/jasper-outputd/src/config.rs), so there is no file to edit.
 PACKAGED_OUTPUTD_DEFAULT_SOURCE = "packaged outputd default"
 FANIN_INPUT_BUFFER_KEY = "JASPER_FANIN_INPUT_BUFFER_FRAMES"
 DEFAULT_FANIN_INPUT_BUFFER_FRAMES = 4096
@@ -106,15 +104,9 @@ VALID_AUDIO_ROUTE_PROFILES = {
 
 
 class EmitSoundConfigKwargs(TypedDict, total=False):
-    """Subset of ``emit_sound_config`` kwargs owned by runtime routing."""
-
     room_peqs_right: Any
     channel_delays_ms: Any
     playback_pipe_path: str | None
-    # Ring (shm_ring) coupling names its CamillaDSP capture/playback devices via
-    # ALSA ioplug devices (jts_ring_capture, plus jts_ring_playback or — on an
-    # armed roleful box — jts_ring_active_playback), so BOTH device and format
-    # ride the coupling kwargs.
     capture_device: str
     capture_format: str
     playback_device: str
@@ -126,8 +118,6 @@ class EmitSoundConfigKwargs(TypedDict, total=False):
 
 @dataclass(frozen=True)
 class RuntimeSetting:
-    """One resolved runtime knob with provenance and drift notes."""
-
     key: str
     value: int | str
     source_kind: SourceKind
@@ -160,8 +150,6 @@ class RuntimeSetting:
 
 @dataclass(frozen=True)
 class RuntimeEnvAction:
-    """One reconciler env-file action decided by the runtime plan."""
-
     action: Literal["set", "unset"]
     key: str
     value: str = ""
@@ -205,17 +193,16 @@ def _buffer_provenance(
 
     - the reconciler UNSETS the key from ``outputd.env`` whenever ``jasper.env``
       owns it, so an operator told only "this key is wrong" looks in the
-      reconciler-owned file, finds the key absent, and is stuck;
+      reconciler-owned file and finds the key absent;
     - a value the LAB OVERRIDE STORE owns is WRITTEN INTO ``outputd.env`` by the
       latency-floor pass, so deleting that line is futile — the next reconcile
-      writes it straight back. The store entry's ``created_at`` and ``reason``
-      are quoted because they resolve the case on sight (#2489).
+      writes it straight back (#2489).
     """
 
     entry: RuntimeOverrideEntry | None = None
     if buffer_layer == OUTPUTD_ENV_LAYER:
-        # Attribution requires the value to match: a store entry that disagrees
-        # with what is on disk describes a DIFFERENT value.
+        # A store entry that disagrees with what is on disk describes a DIFFERENT
+        # value.
         candidate = override_entries.get(OUTPUTD_DAC_BUFFER_KEY)
         if candidate is not None and candidate.value.strip() == str(buffer_frames):
             entry = candidate
@@ -266,13 +253,9 @@ def outputd_env_buffer_pair_error(
     ``/etc/jasper/jasper.env``, then the reconciler-owned ``outputd.env``.
 
     Pass BOTH ``base_label`` and ``outputd_label`` — the paths the two mappings
-    were read from — to append :func:`_buffer_provenance`. With either omitted
-    the returned string stays the bare Rust mirror.
-
-    ``override_entries`` (the lab override store, keyed by env key) lets the
-    provenance tell a line an operator wrote in ``outputd.env`` from one the
-    latency-floor pass copied there out of the store. outputd never reads the
-    store; it is only the ORIGIN of some values that reach ``outputd.env``.
+    were read from — to append :func:`_buffer_provenance`. outputd never reads the
+    lab override store (``override_entries``); it is only the ORIGIN of some
+    values that reach ``outputd.env``.
     """
 
     values = [dict(base_env or {}), dict(outputd_env or {})]
@@ -326,10 +309,8 @@ def _effective_outputd_positive_int(
     """Resolve one integer knob across the env layers, highest-precedence first.
 
     Third element is the INDEX into ``layers`` that supplied the value, or
-    ``None`` when no layer stated it and the packaged default applies. The
-    caller needs that to tell an operator which file to edit — the value alone
-    cannot, and a refusal that names only the key is what left #2489 pointing
-    at the wrong file.
+    ``None`` when the packaged default applies: it tells an operator which file to
+    edit.
     """
     for index in reversed(range(len(layers))):
         raw_value = raw(layers[index], key)
@@ -344,8 +325,6 @@ def _effective_outputd_positive_int(
 
 @dataclass(frozen=True)
 class _PositiveIntPolicy:
-    """Policy-specific provenance and warning vocabulary for one integer knob."""
-
     value: int | None
     source_kind: SourceKind
     source: str
@@ -368,8 +347,6 @@ def _resolve_layered_policy_int(
     override_label: str,
     generated_label: str,
 ) -> RuntimeSetting:
-    """Resolve override/operator/policy/default precedence for a positive int."""
-
     operator_raw = raw(base_env, key)
     override_raw = raw(override_env, key)
     generated_raw = raw(generated_env, key)

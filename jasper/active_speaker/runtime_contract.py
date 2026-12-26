@@ -2,12 +2,9 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Runtime safety proofs for roleful active-speaker CamillaDSP graphs."""
-
 from __future__ import annotations
 
 from pathlib import Path
-from types import MappingProxyType
 from typing import (
     Any,
     Collection,
@@ -16,13 +13,14 @@ from typing import (
 
 import yaml
 
+from jasper.camilla.graph_yaml import load_graph_yaml
 from jasper.platform.json_fields import issue as _issue
+from jasper.sound.camilla_yaml import flat_graph_channel_plan
 from jasper.sound.flat_verifier import (
     _flat_graph_allowed,
     _flat_hard_muted_outputs,
     _flat_mono_fold_proved,
     _playback_is_program_bake_pipe,
-    _required_mono_fold_output,
 )
 
 from jasper.output.topology import OutputTopology
@@ -50,16 +48,7 @@ from .environment import (
 from .output_contract import (
     OutputContract,
     classify_output_contract,
-    flat_graph_program_dest_map,
 )
-
-# Explicit evidence for frozen in-memory tests/composition inputs that prove an
-# ordinary no-profile baseline. Production persisted hosts obtain the same shape
-# only through :func:`classify_bass_extension_graph`.
-NO_BASS_EXTENSION_PROFILE_SUMMARY: Mapping[str, Any] = MappingProxyType({
-    "authority_valid": True,
-    "runtime_block_required": False,
-})
 
 
 def _active_graph_allowed(
@@ -69,12 +58,11 @@ def _active_graph_allowed(
     *,
     config_path: str | None,
     summary: dict[str, Any],
-    bass_profile_summary: Mapping[str, Any] | None,
     rear_calibration: Mapping[str, Any] | None,
     excited_target_ids: Collection[str] = (),
 ) -> GraphSafety:
     evidence = _active_graph_evidence(
-        text, contract, summary, bass_profile_summary, rear_calibration,
+        text, contract, summary, rear_calibration,
         excited_target_ids=excited_target_ids,
     )
     allowed = evidence["safe"]
@@ -96,8 +84,6 @@ def _active_graph_allowed(
 
 
 def _required_output_width(contract: OutputContract) -> int:
-    """The narrowest playback width that reaches every assigned physical output."""
-
     indexes = [
         assignment.physical_output_index
         for assignment in contract.assignments
@@ -107,14 +93,9 @@ def _required_output_width(contract: OutputContract) -> int:
 
 
 def _parked_pipeline_is_exhaustive(payload: dict[str, Any], width: int) -> bool:
-    """True iff the pipeline is EXACTLY the parked shape and nothing more.
-
-    Whitelist, not blacklist: one leading ``Mixer``, then ``width`` ``Filter``
-    steps, step *i* naming exactly channel *i* and exactly that channel's mute
-    filter. Any surplus step, surplus name, missing step, reorder, or unexpected
-    step type fails. Reading the raw pipeline (not ``GraphView``) is deliberate —
-    ``GraphView`` keeps only ``Filter`` steps, so a ``Mixer``/``Dither``/
-    ``Processor`` appended after the mutes would be invisible to it.
+    """Whether the pipeline is EXACTLY the parked shape: one leading ``Mixer``, then ``width`` ``Filter`` steps, step
+    *i* naming exactly channel *i* and its mute filter. A whitelist on the raw pipeline, because ``GraphView``
+    keeps only ``Filter`` steps and would not show a ``Mixer``/``Dither``/``Processor`` appended after the mutes.
     """
 
     if width < 1:
@@ -142,37 +123,23 @@ def _parked_graph_allowed(
     config_path: str | None,
     summary: dict[str, Any],
 ) -> GraphSafety:
-    """Prove, independently of the emitter, that a PARKED graph is all-muted.
+    """Prove, independently of the emitter, that a PARKED graph is all-muted; no filename or marker is trusted. Four
+    facts, all read off the parsed graph:
 
-    A parked graph is accepted because this function CHECKS that it is silent,
-    never because verification is skipped for a trusted filename or marker. Four
-    structural facts, all read off the parsed graph:
+    1. ``devices.playback.type`` is ``File``: no DAC attached.
+    2. The pipeline is **exhaustively** the parked shape (:func:`_parked_pipeline_is_exhaustive`).
+    3. Every playback channel's mute is a real hard mute: a ``Gain`` at ``STARTUP_MUTE_GAIN_DB`` with ``mute: true``.
+    4. The playback width covers every physical output the topology assigns.
 
-    1. ``devices.playback.type`` is ``File`` — no DAC attached, so no driver can
-       be over-driven whatever the topology says.
-    2. The pipeline is **exhaustively** the parked shape: one leading ``Mixer``
-       step, then exactly ``width`` ``Filter`` steps, step *i* targeting channel
-       *i* alone with ``names`` equal to that channel's mute filter. No extra
-       step, no extra name inside a step, no reordering.
-    3. Every playback channel's mute is a real hard mute — a ``Gain`` at
-       ``STARTUP_MUTE_GAIN_DB`` with ``mute: true``.
-    4. The playback width covers every physical output the topology assigns, so
-       no declared driver sits outside the muted set.
-
-    Fact 2 must be exhaustive because fact 1 bounds the damage but does not
-    replace fact 3: a graph could be repointed at a DAC by a later edit while
-    the pipeline stayed generous. Requiring only that a mute be present
-    SOMEWHERE in each chain admits a ``+240 dB`` ``Gain`` appended as a fourth
-    step, the same gain injected into an existing mute step's ``names`` (filters
-    apply in order, so a gain after the mute re-amplifies), and an appended
-    ``Dither`` step, which generates signal into a muted channel.
-
-    Fails closed on every unmet fact and on an unparseable graph.
+    Fact 2 must be exhaustive, because a later edit could point the graph at a DAC. A check for a mute SOMEWHERE in
+    each chain would admit a ``+240 dB`` ``Gain`` as a fourth step or inside a mute step's ``names`` (filters apply in
+    order, so a gain after the mute re-amplifies), and an appended ``Dither`` step, which generates signal into a
+    muted channel.
     """
 
     issues: list[dict[str, str]] = []
     try:
-        payload = yaml.safe_load(text)
+        payload = load_graph_yaml(text)
     except (RecursionError, UnicodeError, ValueError, yaml.YAMLError):
         payload = None
     if not isinstance(payload, dict):
@@ -278,18 +245,13 @@ def classify_camilla_graph(
     topology: OutputTopology | None = None,
     *,
     text: str | None = None,
-    bass_profile_summary: Mapping[str, Any] | None = None,
     rear_calibration: Mapping[str, Any] | None = None,
     excited_target_ids: Collection[str] = (),
 ) -> GraphSafety:
-    """Return whether a CamillaDSP graph is legal for the saved topology."""
-
     topology = topology or load_output_topology_strict()
     contract = classify_output_contract(topology)
-    # The two issue sources are kept APART because the tail below gates the
-    # PARKED verdict on only one: ``topology_issues`` describe the saved speaker
-    # LAYOUT, ``graph_issues`` the CamillaDSP config TEXT in hand. Merged, a
-    # topology blocker refuses a graph it cannot make unsafe.
+    # Kept APART because the PARKED verdict below is gated on only one: ``topology_issues`` describe the saved speaker
+    # LAYOUT, ``graph_issues`` the config TEXT in hand.
     topology_issues: list[dict[str, str]] = list(contract.issues)
     graph_issues: list[dict[str, str]] = []
     path_s = str(config_path) if config_path is not None else None
@@ -319,24 +281,17 @@ def classify_camilla_graph(
             "jts_outputd_stereo",
             "jts_legacy_stereo",
             "jts_generated_stereo",
-            # The camilla#1 program bake is also a flat (no-Layer-A) program
-            # graph, and reaches the flat path so the File-sink exemption in
-            # _flat_graph_allowed can clear it regardless of topology.
+            # The camilla#1 program bake is a flat (no-Layer-A) graph too; the File-sink exemption in
+            # _flat_graph_allowed clears it regardless of topology.
             CAMILLA_CLASS_PROGRAM_BAKE,
         }
         # A split graph is judged by its text alone, under any file name.
         or (path_name == "outputd-cutover.yml" and camilla_class != "active_startup_candidate")
     )
     if is_flat:
-        # Detect the File/pipe playback ONCE here (this scope has the config
-        # text) so _flat_graph_allowed stays text-free; the exemption keys
-        # strictly on the File-pipe sink.
         program_bake_pipe = _playback_is_program_bake_pipe(text)
-        # Same text-free split for the mute set and the mono fold: the topology
-        # says whether a fold is owed, the text says whether it is there.
-        required_mono_fold = _required_mono_fold_output(
-            topology, playback_channels=summary.get("playback_channels")
-        )
+        # The topology says whether a fold is owed, the text whether it is there.
+        required_mono_fold = flat_graph_channel_plan(topology).mono_fold_output
         graph = _flat_graph_allowed(
             contract,
             config_path=path_s,
@@ -344,9 +299,6 @@ def classify_camilla_graph(
             program_bake_pipe=program_bake_pipe,
             hard_muted_outputs=_flat_hard_muted_outputs(
                 text, summary.get("playback_channels")
-            ),
-            program_dest_map=flat_graph_program_dest_map(
-                topology, contract, width=summary.get("playback_channels") or 0
             ),
             required_mono_fold=required_mono_fold,
             mono_fold_proved=(
@@ -361,13 +313,11 @@ def classify_camilla_graph(
             contract,
             config_path=path_s,
             summary=summary,
-            bass_profile_summary=bass_profile_summary,
             rear_calibration=rear_calibration,
             excited_target_ids=excited_target_ids,
         )
     elif camilla_class == CAMILLA_CLASS_ACTIVE_PARKED:
-        # A parked graph is derived from the saved topology alone. Its safety
-        # rests entirely on the structural all-muted proof.
+        # Judged by the structural all-muted proof alone.
         graph = _parked_graph_allowed(
             text,
             contract,
@@ -394,25 +344,14 @@ def classify_camilla_graph(
 
     issues = topology_issues + graph_issues
     if issues:
-        # A PROVED-PARKED graph is refused only by its OWN blockers.
+        # A PROVED-PARKED graph is refused only by its OWN blockers. Every other graph drives the DAC, and against a
+        # half-assigned topology it can send the wrong band to a tweeter. The parked graph cannot:
+        # `_parked_graph_allowed` just proved its bytes, and no topology blocker can falsify that, so refusing on one
+        # would only stop the box from parking. `topology_issues` are reported either way.
         #
-        # Every other classification is refused whenever anything is wrong,
-        # because every other graph drives the DAC: against a half-assigned
-        # topology it can send the wrong band to a tweeter. The parked graph
-        # cannot — its safety is STRUCTURAL and was just proved by
-        # `_parked_graph_allowed` against the graph's own bytes.
-        #
-        # The load-bearing pair is the pipeline exactness plus the hard mutes,
-        # NOT the File sink alone: a File sink can feed outputd's pipe, and
-        # outputd drives the DAC. None of those facts can be falsified by a
-        # topology blocker, so refusing on one only prevented the box from
-        # parking.
-        #
-        # Keyed on the VERDICT, not on the claimed input class, so a graph that
-        # merely CLAIMS the parked source marker and fails its proof cannot
-        # reach the exemption. `graph_issues` still gate — they describe this
-        # graph's own text — while `topology_issues` are reported either way, so
-        # the deploy proceeds LOUDLY.
+        # The pipeline exactness plus the hard mutes carry this, NOT the File sink alone: a File sink can feed
+        # outputd's pipe, and outputd drives the DAC. Keyed on the VERDICT, so a graph that merely CLAIMS the parked
+        # marker gets no exemption.
         parked_proof_holds = graph.classification == GRAPH_PARKED_ALL_MUTED
         gating = graph_issues if parked_proof_holds else issues
         return GraphSafety(

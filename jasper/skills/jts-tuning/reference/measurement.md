@@ -19,7 +19,7 @@ A pad's attenuation is entered apart. The tweeter's type must be saved on the
 speaker page before the datasheet research is pasted: with no type, the page
 refuses a low minimum crossover. Ask for the
 woofer-to-tweeter spacing (acoustic centre to acoustic centre), the timing's
-parallax correction: `driver_spacing_mm` under "Details and custom settings".
+parallax correction: the speaker page's "2. Driver details" has its field.
 A normal speaker needs none of this. A reset of the speaker setup clears the
 placement: enter every field again before the next run.
 

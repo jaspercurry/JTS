@@ -30,12 +30,8 @@ _source_availability_lock = threading.Lock()
 
 
 def _augment_source_payload(payload: dict[str, Any]) -> dict[str, Any]:
-    """Add on/off wizard availability to mux source status.
-
-    Mux knows audio policy; `/sources/` knows whether each renderer is
-    enabled/available. The landing selector needs both, but keeping the
-    merge here avoids teaching mux about systemd/DBus source toggles.
-    """
+    """Add on/off wizard availability to mux source status, so mux need not know
+    the `/sources/` systemd/DBus toggles."""
     sources = payload.get("sources")
     if not isinstance(sources, dict):
         return payload
@@ -126,7 +122,7 @@ class VolumeRoutes(ControlHandlerMixin):
     def _measurement_hold_decline(
         self, *, source: str, **fields: Any
     ) -> str | None:
-        """Count one declined source-observed write, and log it. Owner or None."""
+        """Count and log one declined source-observed write. Owner or None."""
         declined = measurement_hold.record_declined_observation()
         if declined is None:
             return None
@@ -145,10 +141,8 @@ class VolumeRoutes(ControlHandlerMixin):
     def _refuse_authoritative_write(self, *, kind: str, **fields: Any) -> bool:
         """Refuse a fader write the measurement owns; True once the 409 is sent.
 
-        Its own event and its own per-hold counter: `volume.observation_declined`
-        and `declined_observations` are the source-observed vocabulary. The
-        first line per hold is INFO and the rest DEBUG for the same reason that
-        one is — a slider drag and a spun HID knob repeat.
+        The first line per hold is INFO and the rest DEBUG: a slider drag and a
+        spun HID knob repeat.
         """
         refused = measurement_hold.record_refused_write()
         if refused is None:
@@ -234,8 +228,8 @@ class VolumeRoutes(ControlHandlerMixin):
         if self._refuse_unready_speaker():
             return
         body = self._read_json()
-        # Percent is the canonical listening-level unit. Keep absolute
-        # dB as a compatibility input for existing automation clients.
+        # Percent is the canonical listening-level unit; absolute dB is still
+        # accepted.
         if "percent" in body:
             try:
                 target_pct = int(body["percent"])
@@ -269,16 +263,13 @@ class VolumeRoutes(ControlHandlerMixin):
             )
             return
         # A live measurement OWNS the fader: it drives camilla's main_volume
-        # directly and never writes the persistence file, so the persisted
-        # household level says nothing about where the fader actually sits. A
-        # write of ANY size can therefore land a level far above the run's and
-        # take a driver above its declared cap for the playing stimulus. So
-        # every level write is refused for the life of the hold, and MUTE
-        # stays open as the emergency door.
-        # The two answers differ by contract, not by policy: a SOURCE-OBSERVED
-        # write gets the ESTABLISHED `observation_applied: false` 200 that the
-        # USB bridge already understands and retries against, while an
-        # AUTHORITATIVE one gets /measurement/hold's own 409 envelope.
+        # directly and never writes the persistence file, so the persisted level
+        # says nothing about where the fader sits. A write of ANY size can
+        # therefore land far above the run's level and take a driver above its
+        # declared cap for the playing stimulus. Every level write is refused for
+        # the life of the hold; MUTE stays open as the emergency door.
+        # A SOURCE-OBSERVED write gets a 200 with `observation_applied: false`;
+        # an AUTHORITATIVE one gets /measurement/hold's own 409 envelope.
         if measurement_hold.held():
             if not source_name:
                 if self._refuse_authoritative_write(
@@ -289,9 +280,8 @@ class VolumeRoutes(ControlHandlerMixin):
                 try:
                     state = self._volume.get()
                 except Exception as e:  # noqa: BLE001
-                    # Same shape as _get_volume's guard: this reads the
-                    # persisted projection, and a read failure is a 502, not a
-                    # silent 200 carrying a half-built payload.
+                    # A read failure of the persisted projection is a 502, not a
+                    # 200 with a half-built payload.
                     logger.exception("declined observation state read failed")
                     self._send_json({"error": str(e)}, status=502)
                     return
@@ -325,11 +315,8 @@ class VolumeRoutes(ControlHandlerMixin):
             source=source_name or "authoritative",
             observation_applied=observation_applied,
             client=self.address_string(),
-            # A declined observation is a no-op (state unchanged) — an
-            # inactive-source host slider can retry for hours, and INFO
-            # would spam the journal for something that changed nothing.
-            # Every other outcome (authoritative set, applied observation)
-            # is a real state change and stays at the default INFO level.
+            # DEBUG for a declined observation: a slider drag of an inactive
+            # source sends many of them, and nothing changed.
             level=(
                 logging.DEBUG if observation_applied is False
                 else logging.INFO
@@ -345,12 +332,8 @@ class VolumeRoutes(ControlHandlerMixin):
             return
         if self._refuse_unready_speaker():
             return
-        # Default is TOGGLE: muted → unmute (restore pre-mute
-        # level), unmuted → mute. Used by HID accessory clicks
-        # (jasper-input) and other one-shot toggle callers. An
-        # optional explicit {"muted": true|false} body sets the
-        # state idempotently — the shape voice's distinct
-        # mute/unmute intents need (additive; absent = toggle).
+        # An absent `muted` toggles: a mute, or a restore of the pre-mute level.
+        # {"muted": true|false} sets the state idempotently.
         body = self._read_json()
         explicit = body.get("muted")
         if explicit is not None and not isinstance(explicit, bool):
@@ -359,24 +342,24 @@ class VolumeRoutes(ControlHandlerMixin):
                 status=400,
             )
             return
-        # Unmuting restores the household listening level onto the fader the
-        # measurement is holding, so it is a level write like any other and is
-        # refused (see _post_volume_set). Muting is the emergency door and
-        # stays open in both its shapes — explicit and toggle-to-muted.
+        # Unmuting restores the household level onto the fader the measurement is
+        # holding, so it is a level write and is refused (see _post_volume_set).
+        # Muting is the emergency door and stays open in both its shapes, explicit
+        # and toggle-to-muted.
         if measurement_hold.held():
             resolves_unmuted = explicit is False
             if explicit is None:
                 try:
                     state = self._volume.get()
                 except Exception:  # noqa: BLE001
-                    # An unreadable latch must not close the emergency door:
-                    # the toggle proceeds as a MUTE, and toggle_mute's own
-                    # read under the coordinator's lock decides the direction.
+                    # An unreadable latch must not close the emergency door: the
+                    # toggle proceeds as a MUTE, and toggle_mute's own read under
+                    # the coordinator's lock decides the direction.
                     logger.exception("mute toggle state read failed")
                     resolves_unmuted = False
                 else:
-                    # The same latch toggle_mute itself branches on, so the
-                    # refusal cannot disagree with what the toggle would do.
+                    # The latch toggle_mute itself branches on, so the refusal
+                    # cannot disagree with what the toggle would do.
                     resolves_unmuted = state.restore_percent is not None
             if resolves_unmuted and self._refuse_authoritative_write(
                 kind="unmute", explicit=str(explicit),
@@ -402,11 +385,9 @@ class VolumeRoutes(ControlHandlerMixin):
         return
 
     def _post_transport(self) -> None:
-        # Bonded-follower: transport targets the PAIR. A remote paired
-        # to the follower sends play/pause here; with the local
-        # renderer stack parked (dumb-follower profile) the local
-        # mux has nothing to toggle — the leader owns playback, so
-        # the request forwards exactly like /volume*.
+        # Bonded-follower: transport targets the PAIR. The follower's own
+        # renderers are parked and the leader owns playback, so the request
+        # forwards like /volume*.
         if self._maybe_forward_pair_action_to_leader():
             return
         action = self.path.rsplit("/", 1)[1]  # toggle | next | previous
@@ -429,9 +410,8 @@ class VolumeRoutes(ControlHandlerMixin):
         return
 
     def _post_source_select(self) -> None:
-        # POST /source/select body: {"source": "airplay"} or
-        # {"source": "auto"}. The mux validates policy and
-        # forwards the low-level lane choice to fan-in.
+        # Body: {"source": "airplay"} or {"source": "auto"}. The mux validates
+        # policy and forwards the low-level lane choice to fan-in.
         if self._maybe_forward_pair_action_to_leader():
             return
         body = self._read_json()

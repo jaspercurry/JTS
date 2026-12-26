@@ -4,27 +4,14 @@
 
 """Persist + restore jasper-mux's source-selection mode across restarts.
 
-The landing page's Source selector can pin the speaker to one renderer
-lane (manual mode) instead of latest-source-wins (auto mode). That pin
-lived only in `Mux._manual_source` (in-memory), so it silently reverted
-to Auto on every jasper-mux restart — and mux restarts on every deploy
-(the unit has `Restart=always`). A household that pinned "AirPlay only"
-would find themselves back on Auto after the next code push, with no
-user-visible event. This module makes the pin durable.
-
-What's persisted: the mode (auto vs manual) and, when manual, the
-selected source label (`Source.value`, e.g. "airplay"). Auto mode
-persists as `{"mode": "auto"}` with no source.
-
-File format (JSON, atomic tmp+rename via jasper.platform.atomic_io):
+The landing page's Source selector can pin the speaker to one source (manual mode)
+instead of latest-source-wins (auto mode). File format:
 
     {"mode": "manual", "selected_source": "airplay"}
     {"mode": "auto"}
 
-Fail-open to Auto. A missing, unreadable, malformed, or unknown-source
-file resolves to `None` (auto / no pin) — exactly today's behaviour.
-Better to fall back to latest-source-wins than to refuse to start or
-get stuck pinned to a bogus source after one bad byte on disk.
+Fail-open to Auto: falling back to latest-source-wins is better than a refusal to
+start or a pin to a bogus source after one bad byte on disk.
 """
 from __future__ import annotations
 
@@ -39,19 +26,16 @@ from jasper.local_sources.music_sources import MUSIC_SOURCES, Source
 logger = logging.getLogger("jasper.mux_mode_persistence")
 
 
-# Persisted so a household's manual pin survives the Restart=always
-# deploy/restart cycle. RuntimeDirectory is wiped on restart, so this lives
-# under /var/lib/jasper, not /run.
+# Not under /run: the RuntimeDirectory is wiped on a restart, and mux restarts on
+# every deploy.
 DEFAULT_PATH = "/var/lib/jasper/mux_mode.json"
 
 
 def read_manual_source(path: str | Path) -> Source | None:
     """Return the persisted manual-pin source, or None for auto / no pin.
 
-    None means latest-source-wins (auto). It's returned for every
-    fail-open case: missing file, unreadable file, malformed JSON,
-    `mode != "manual"`, a missing/blank source, or a source label that
-    isn't a selectable music source. Callers treat None as "no pin".
+    None is also the answer for a missing, unreadable or malformed file and for a
+    source label that isn't a selectable music source.
     """
     p = Path(path)
     try:
@@ -73,7 +57,6 @@ def read_manual_source(path: str | Path) -> Source | None:
         )
         return None
     if data.get("mode") != "manual":
-        # Auto mode (or anything that isn't explicitly manual) → no pin.
         return None
     label = data.get("selected_source")
     if not isinstance(label, str) or not label:
@@ -102,10 +85,8 @@ def read_manual_source(path: str | Path) -> Source | None:
 
 
 def write_mode(path: str | Path, manual_source: Source | None) -> None:
-    """Best-effort atomic write of the current mode. Logs on failure but
-    does not raise — losing the persistence write must not crash a source
-    switch. Pass the manually-pinned source for manual mode, or None for
-    auto mode."""
+    """Best-effort atomic write of the current mode; None means auto. Logs on
+    failure but does not raise: a lost write must not crash a source switch."""
     payload: dict[str, Any] = {"mode": "auto"}
     if manual_source is not None:
         payload = {"mode": "manual", "selected_source": manual_source.value}

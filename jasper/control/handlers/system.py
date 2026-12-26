@@ -34,7 +34,9 @@ from ...local_sources.registry import (
     local_source_audio_refresh_units,
     local_source_park_units,
 )
+from jasper.identity.install_profile import BUILD_MANIFEST_FILE
 from jasper.platform import systemd_probe
+from jasper.platform.env_file import read_env_file
 from jasper.platform.log_event import log_event
 from jasper.platform.service_units import CAMILLA_SERVICE, JASPER_VOICE_SERVICE
 from jasper.platform.source_intent_units import USB_COUPLING_UNIT, unit_action_timeout_sec
@@ -54,22 +56,17 @@ _UNIT_NOT_FOUND_RC = 5
 
 _DIAGNOSTICS_UNIT = "jasper-doctor-json.service"
 _DIAGNOSTICS_CACHE_TTL_SECONDS = 60.0
-# Ceiling on how long a start can be treated as in flight. Sized to
-# `TimeoutStartSec=600` in deploy/systemd/jasper-doctor-json.service: systemd
-# cannot leave the oneshot activating longer, so an older start is over
-# whatever became of it. Within the ceiling the authority is systemd itself
-# (`_diagnostics_unit_in_flight`), and a run that lands clears the window
-# early — see `_start_diagnostics_refresh`.
+# Ceiling on how long a start can be treated as in flight: `TimeoutStartSec=600`
+# in deploy/systemd/jasper-doctor-json.service, past which systemd ends the
+# oneshot. A run that lands or dies clears the window early.
 _DIAGNOSTICS_REFRESH_WINDOW_SECONDS = 600.0
 _diagnostics_refresh_lock = threading.Lock()
 _diagnostics_refresh_started_at: float | None = None
 
 
 def _diagnostics_unit_in_flight() -> bool:
-    """Is the doctor oneshot still running? Asked of systemd, not inferred from
-    the elapsed time, so a run that died WITHOUT writing a report (OOM-killed,
-    crashed) reopens the window on the next request instead of holding it for
-    the whole `_DIAGNOSTICS_REFRESH_WINDOW_SECONDS`.
+    """Is the doctor oneshot still running? Asked of systemd, so a run that died
+    WITHOUT writing a report reopens the window on the next request.
 
     Unreadable answers hold the window: not knowing must not become a restart
     per request. A `oneshot` reads `activating` while it runs.
@@ -86,17 +83,16 @@ def _start_diagnostics_refresh(
     *,
     snapshot_age_seconds: float | None,
 ) -> tuple[bool, str]:
-    """Start the root doctor oneshot unless one this process started is
-    still running. Returns ``(refreshing, error)``, where `refreshing` is
-    true only when a start is genuinely in flight."""
+    """Start the root doctor oneshot unless one this process started is still
+    running. ``(refreshing, error)``: `refreshing` is true only when a start is
+    in flight."""
     global _diagnostics_refresh_started_at
     now = time.monotonic()
     with _diagnostics_refresh_lock:
         started_at = _diagnostics_refresh_started_at
-    # A snapshot younger than the elapsed run is that run's own output: it
-    # landed, so the window is over. Systemd is asked only when the cheap
-    # checks still allow a run to be in flight, and outside the lock — the
-    # probe is a subprocess.
+    # A snapshot younger than the elapsed run is that run's own output: the
+    # window is over. The systemd probe is a subprocess, so it runs last and
+    # outside the lock.
     if started_at is not None:
         elapsed = now - started_at
         if (
@@ -196,11 +192,9 @@ def _try_restart_each(
 ) -> dict[str, list[str]]:
     """``try-restart`` one unit per call, grouped by what systemd answered.
 
-    A batch is a single ``systemctl`` invocation, so it can only report one
-    verdict for the whole set: a unit this profile never installed (a
-    streambox without BlueALSA) fails the call, and a real failure hides
-    every renderer that did restart. ``--no-block`` returns in milliseconds,
-    so the handful of extra calls costs nothing the caller can feel.
+    One batch reports one verdict: a unit this profile never installed (a
+    streambox without BlueALSA) would fail it, and a real failure would hide
+    every renderer that did restart.
     """
     groups: dict[str, list[str]] = {
         "accepted_units": [],
@@ -221,14 +215,12 @@ def _try_restart_each(
 
 
 def _camilla_topology_gate_field(action: str) -> dict[str, Any]:
-    """``{"topology_gate": {...}}`` when jasper-camilla's start gate refused.
+    """``{"topology_gate": {...}}`` when jasper-camilla's start gate refused, for
+    the restart that includes it.
 
-    The restart is ``--no-block``, so this names the refusal the LAST
-    jasper-camilla start hit, not the one this start will hit. That is still
-    the fact the operator needs: a topology-gate refusal (ADR-0283) survives a
-    restart, so re-pressing the button cannot clear it and a bare 202 would
-    report success into a speaker that stays silent. Absent on every other
-    action, and absent when the gate did not refuse.
+    The restart is ``--no-block``, so this names the refusal the LAST start hit.
+    A topology-gate refusal (ADR-0283) survives a restart: a bare 202 would
+    report success for a speaker that stays silent.
     """
     if action != "restart-audio":
         return {}
@@ -306,10 +298,8 @@ def _safe_usb_latency_state(airplay_health: Any = None) -> dict[str, Any]:
 
 class SystemRoutes(ControlHandlerMixin):
     def _transport_park_reader(self) -> Callable[[], dict[str, Any]]:
-        """The park-verdict reader for /system/snapshot: the health sampler's
-        cached verdict when it has one, so every row in the payload is the
-        same observation; the module's own fail-soft read otherwise, because
-        the route must keep answering without a sampler."""
+        """The health sampler's cached park verdict when it has one, so every row
+        in the payload is the same observation; else a fail-soft read."""
         return getattr(
             self._audio_health_sampler, "transport_park_snapshot", None,
         ) or transport_eligibility.snapshot
@@ -318,14 +308,12 @@ class SystemRoutes(ControlHandlerMixin):
         self._send_json({"ok": True})
 
     def _get_debug(self) -> None:
-        # Runtime debug-logging state for the /system Debug card:
-        # per-subsystem on/off + the shared auto-expiry countdown.
         self._send_json(debug_control.snapshot())
 
     def _get_state(self) -> None:
-        # This daemon's own posture for jasper-doctor and ad-hoc `curl | jq`;
-        # the dashboard reads /system/snapshot instead. The aggregate builds
-        # every key on the wire — nothing is attached here (ADR-0270).
+        # For jasper-doctor and ad-hoc `curl | jq`; the dashboard reads
+        # /system/snapshot. Nothing is attached here: the aggregate builds every
+        # key on the wire (ADR-0270).
         try:
             state = self._state_response_cache.get_or_compute(
                 lambda: asyncio.run(
@@ -347,12 +335,8 @@ class SystemRoutes(ControlHandlerMixin):
         self._send_json(state)
 
     def _get_system_snapshot(self) -> None:
-        # Snapshot for the /system dashboard. Current values +
-        # 60-min ring buffers for the sparklines + build info +
-        # home_assistant connection status.
-        # Sampler may be None in tests / direct CLI invocation;
-        # surface an empty history rather than 500.
-        from ..system_metrics import read_build_info  # lazy: test patch boundary (tests/test_system_metrics.py)
+        # Without a sampler (tests, direct CLI) surface an empty history rather
+        # than a 500.
         from ...voice.provider_state import read_active_provider  # lazy: import cost, jasper.voice.* stays off control startup
 
         ha_status = state_aggregate.ha_status(self._ha_status_cache.snapshot)
@@ -363,8 +347,8 @@ class SystemRoutes(ControlHandlerMixin):
             return self._audio_health_sampler.airplay_snapshot()
 
         def _read_outputd_status() -> Any:
-            # The sampler's cached observation when there is one, so this
-            # route re-probes nothing (ADR-0233 rule 2); same shaper either way.
+            # The sampler's cached observation when there is one (ADR-0233
+            # rule 2); same shaper either way.
             cached = getattr(self._audio_health_sampler, "outputd_snapshot", None)
             if cached is None:
                 return asyncio.run(state_aggregate.outputd_status())
@@ -382,7 +366,7 @@ class SystemRoutes(ControlHandlerMixin):
         park_reader = self._transport_park_reader()
 
         payload: dict[str, Any] = {
-            "build": _safe("build info", read_build_info),
+            "build": _safe("build info", lambda: read_env_file(BUILD_MANIFEST_FILE)),
             "transport_park": _safe("transport park", park_reader),
             "metrics": (
                 self._sampler.snapshot() if self._sampler is not None else None
@@ -404,14 +388,10 @@ class SystemRoutes(ControlHandlerMixin):
         }
         self._send_json(payload)
 
-    # jasper-doctor is a ROOT tool (audio/mixer/journal/renderer probes + `sudo -u
-    # <renderer> aplay`), and jasper-control is now non-root — running the doctor
-    # in-process here would make ~7 hardware checks fail on permissions (false red on
-    # the dashboard). So the report is produced by the root jasper-doctor-json.service
-    # oneshot, which jasper-control starts through the restart broker (the unit is
-    # in MANAGED_UNITS). The HTTP path serves the latest cached report immediately
-    # and schedules stale/missing refreshes as a no-block start, so the dashboard
-    # never waits on a live run.
+    # jasper-doctor needs root (audio/mixer/journal probes, `sudo -u <renderer>
+    # aplay`), which this process does not have. So the root
+    # jasper-doctor-json.service oneshot writes the report, and HTTP serves the
+    # latest cached one while a stale one is refreshed in the background.
     def _get_system_diagnostics(self) -> None:
         body, read_error = _read_diagnostics_snapshot(
             DOCTOR_RESULT_PATH,
@@ -459,11 +439,8 @@ class SystemRoutes(ControlHandlerMixin):
         self._send_json(body)
 
     def _post_debug(self) -> None:
-        # /system Debug card: raise one subsystem to DEBUG
-        # logging. Additive-only + auto-expiring (jasper/
-        # debug_mode.py). Daemon subsystems restart to apply;
-        # control applies in-process. Non-blocking — the card's
-        # "Applying…" state is just UX.
+        # Raise one subsystem to DEBUG logging; auto-expires. Daemon subsystems
+        # restart to apply, control applies in-process.
         body = self._read_json()
         subsystem = str(body.get("subsystem") or "")
         enabled = body.get("enabled")
@@ -485,9 +462,8 @@ class SystemRoutes(ControlHandlerMixin):
             )
             return
         if restart_result is not None and not restart_result.get("ok"):
-            # debug.env is already written: the flag IS on, only its restart
-            # is missing. Without this the card reads the refusal as "nothing
-            # happened" and shows the toggle back off.
+            # debug.env is already written: the flag IS on, only its restart is
+            # missing. Without this the card would show the toggle back off.
             self._send_refused(
                 error=(
                     f"The {subsystem} debug flag was saved, but its "
@@ -563,15 +539,12 @@ class SystemRoutes(ControlHandlerMixin):
         return
 
     def _post_system_action(self) -> None:
-        # Broker refusal answers 502 with a `code`; broker ok answers 202 —
-        # the job is enqueued, and /state observes what actually came back.
-        # reboot/poweroff answer 202 too: the broker spawns them detached, so
-        # there is never a verdict to wait for.
+        # Broker refusal answers 502 with a `code`; broker ok answers 202: the
+        # job is enqueued, or, for reboot/poweroff, spawned detached.
         #
-        # Risk model: LAN-local + browser-origin guard
-        # (consistent with the wizards). Anyone already on the
-        # trusted WiFi can trigger these; the dashboard's
-        # confirm dialogs are UX, not security.
+        # Risk model: LAN-local + browser-origin guard, as the wizards. Anyone on
+        # the trusted WiFi can trigger these; the dashboard's confirm dialogs are
+        # UX, not security.
         parked = _peering.pair_follower_leader_addr() is not None
         restart_units: list[str] = []
         try_restart_units: list[str] = []
@@ -596,9 +569,8 @@ class SystemRoutes(ControlHandlerMixin):
             restart_units = list(CORE_AUDIO_RESTART_UNITS)
             try_restart_units = list(LOCAL_SOURCE_AUDIO_REFRESH_UNITS)
             if parked:
-                # Restart only the units the follower profile keeps
-                # alive — derived from the local-source lifecycle
-                # registry so it cannot drift from follower parking.
+                # Derived from the local-source lifecycle registry so it cannot
+                # drift from follower parking.
                 parked_units = set(local_source_park_units())
                 try_restart_units = [
                     u for u in try_restart_units if u not in parked_units
@@ -609,17 +581,14 @@ class SystemRoutes(ControlHandlerMixin):
             units = []  # systemctl reboot — no units
             action = "reboot"
         else:
-            # Reboot's terminal sibling: the speaker stays off until
-            # someone re-plugs power. It exists so a household changing
-            # hardware has a graceful alternative to yanking the cord,
-            # which can leave the NetworkManager keyfile unwritten.
+            # The speaker stays off until someone re-plugs power. A graceful
+            # alternative to yanking the cord, which can leave the
+            # NetworkManager keyfile unwritten.
             units = []  # systemctl poweroff — no units
             action = "poweroff"
-        # Audit BEFORE the action: reboot/poweroff take the system down, so
-        # a log-after might never flush. This is the line that
-        # distinguishes a dashboard-triggered restart/reboot/poweroff from a
-        # watchdog or crash reset when debugging "the speaker restarted on
-        # its own" (see AGENTS.md). No secrets — action + units + requester.
+        # Audit BEFORE the action: reboot/poweroff may never flush a log written
+        # after it. This line tells a dashboard-triggered restart from a watchdog
+        # or crash reset. No secrets: action + units + requester.
         log_event(
             logger,
             "system.action",
@@ -641,8 +610,8 @@ class SystemRoutes(ControlHandlerMixin):
                     failed_verb=action,
                 )
                 return
-        # Start-after-stop semantics for core services, as one batch: every
-        # profile installs them, so a refusal is a real failure.
+        # One batch: every profile installs these units, so a refusal is a real
+        # failure.
         accepted: list[str] = []
         if restart_units:
             result = restart_broker.manage_units(
@@ -662,9 +631,8 @@ class SystemRoutes(ControlHandlerMixin):
                 )
                 return
             accepted = list(restart_units)
-        # Local source daemons use try-restart so a dashboard audio restart
-        # never turns on a source the household disabled in /sources/ (USB
-        # would otherwise re-advertise its gadget).
+        # try-restart, so an audio restart never turns on a source the household
+        # disabled in /sources/ (USB would re-advertise its gadget).
         groups = _try_restart_each(try_restart_units, reason=action)
         groups["accepted_units"] = accepted + groups["accepted_units"]
         if groups["failed_units"]:

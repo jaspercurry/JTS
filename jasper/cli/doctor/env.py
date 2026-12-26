@@ -12,19 +12,14 @@ from jasper.platform.secret_redaction import SECRET_ENV_SUFFIX_RE
 from ._registry import doctor_check
 from ._shared import CheckResult
 
-# Machine-stable codes naming which branch of an env check produced a result
-# (AGENTS.md: tests pin status + reason, never detail prose).
 REASON_ENV_FILE_MISSING = "env_file_missing"
 REASON_ENV_FILE_UNREADABLE = "env_file_unreadable"
 REASON_SPEAKER_NAME_UNPARSEABLE = "speaker_name_unparseable"
 REASON_SECRET_IN_ENV_FILE = "secret_in_env_file"
 
 # The suffix rule alone, not `SECRET_ENV_NAME_RE`: that export also matches
-# `JASPER_MTA_BUSTIME_KEY`, a key `jasper/web/transit_setup.py` documents as
-# living in jasper.env (operator-pasted or migrated there by install.sh) —
-# not a compartment escapee. `fullmatch` at the call site anchors the match
-# to the whole key (an unanchored search would also flag e.g.
-# "GEMINI_API_KEYWORD").
+# `JASPER_MTA_BUSTIME_KEY`, a documented jasper.env key and not a compartment escapee.
+# `fullmatch` at the call site anchors it, or "GEMINI_API_KEYWORD" would match.
 _SECRET_KEY_RE = re.compile(rf"[A-Za-z_][A-Za-z0-9_]*{SECRET_ENV_SUFFIX_RE}")
 
 @doctor_check()
@@ -52,10 +47,8 @@ def check_env_file_secrets() -> CheckResult:
             reason=REASON_ENV_FILE_MISSING,
         )
     if state.status == "unreadable":
-        # jasper-doctor runs as root, so "unreadable" here means undecodable
-        # bytes or a real permission fault, not the ordinary absent-file
-        # case — systemd still exports every key from this file to every
-        # daemon regardless, so this is worth a warn, not a silent skip.
+        # The doctor runs as root, so this is undecodable bytes or a real permission
+        # fault, and systemd still exports every key from this file to every daemon.
         return CheckResult(
             "env file secrets", "warn", f"can't read {path}: {state.error}",
             reason=REASON_ENV_FILE_UNREADABLE,

@@ -30,18 +30,10 @@ from jasper.platform.json_fields import CodedFieldError, JsonFields
 
 SCHEMA_VERSION = 1
 ACTIVE_PRESET_KIND = "jts_active_speaker_preset"
-ACTIVE_BASELINE_KIND = "jts_speaker_baseline_profile"
 
-#: WHICH AXIS the level fact was matched on.
-#:
-#: Stated rather than assumed because where woofer beaming and horn directivity
-#: mismatch, the on-axis, listening-window and power-response ratios differ and
-#: **there is no single correct level**. A tool that matched one of them and did
-#: not say which has published a number whose meaning cannot be recovered.
-#:
-#: The value is derived, not chosen: the level fact is computed from the MEASURE
-#: capture's per-driver responses, taken at ``contracts.DESIGN_AXIS_DEG``. So the
-#: match is ON AXIS — neither the listening window nor the power response.
+#: WHICH AXIS the level fact was matched on: the MEASURE capture's per-driver responses are taken at
+#: ``contracts.DESIGN_AXIS_DEG``, so the match is ON AXIS, neither the listening window nor the power response. Where
+#: woofer beaming and horn directivity mismatch, those ratios differ and there is no single correct level.
 LEVEL_MATCH_AXIS = "design_axis_0deg"
 
 DRIVER_ROLES_BY_WAY: dict[int, tuple[str, ...]] = {
@@ -59,19 +51,13 @@ SIDES_BY_LAYOUT: dict[str, tuple[str, ...]] = {
 SUPPORTED_CROSSOVER_TYPES = {"LinkwitzRiley"}
 SUPPORTED_LR_ORDERS = {2, 4, 8}
 SUPPORTED_POLARITY = {"non-inverted", "inverted"}
-BASELINE_STATUSES = {
-    "draft",
-    "channel_safety_verified",
-    "measurement_in_progress",
-    "commissioned",
-    "rejected",
-}
+
+
 class ActiveSpeakerConfigError(CodedFieldError):
-    """Raised when an active-speaker preset or baseline is unsafe/invalid."""
+    """Raised when an active-speaker preset is unsafe/invalid."""
 
 
 def declared_role_delays(preset: ActiveSpeakerPreset) -> dict[str, float]:
-    """Declared branch delays in milliseconds, after preset validation."""
     return {
         region.delay_target_driver: region.delay_ms
         for region in preset.crossover_regions
@@ -87,10 +73,9 @@ def required_driver_roles(way_count: int) -> tuple[str, ...]:
 
 
 def lowest_driver_role(way_count: int) -> str:
-    """The role of the lowest (woofer / full-range) driver for ``way_count``.
-
-    This is the driver that carries the bass-management high-pass when a local
-    subwoofer is present — the only role with no lower crossover edge."""
+    """The role that carries the bass-management high-pass when a local subwoofer is present: the only role with no
+    lower crossover edge.
+    """
     try:
         return DRIVER_ROLES_BY_WAY[int(way_count)][0]
     except (KeyError, TypeError, ValueError) as e:
@@ -162,10 +147,9 @@ class DriverSpec:
     manufacturer: str
     model: str
     sensitivity_db: float | None = None
-    # The driver's own confirmed protective high-pass floor, carried on the
-    # preset so the emit gate and the apply gate read one object. ``None``
-    # means no floor was declared, and no gate invents one.
-    # Owner of the value: driver_protection.declared_protection_highpass_floor_hz.
+    # The driver's own confirmed protective high-pass floor, on the preset so the emit gate and the apply gate read
+    # one object. ``None`` means no floor was declared, and no gate invents one. Owner of the value:
+    # driver_protection.declared_protection_highpass_floor_hz.
     protection_highpass_floor_hz: float | None = None
 
     @classmethod
@@ -246,7 +230,7 @@ class OutputChannel:
 
 @dataclass(frozen=True)
 class ActiveChannelMap:
-    """Expected active output topology for a preset or baseline."""
+    """Expected active output topology for a preset."""
 
     layout: str
     outputs: tuple[OutputChannel, ...]
@@ -344,9 +328,7 @@ class CrossoverRegion:
     lower_polarity: str = "non-inverted"
     upper_polarity: str = "non-inverted"
     delay_target_driver: str | None = None
-    # The working (persisted, first-class) relative delay value for
-    # ``delay_target_driver`` — distinct from ``delay_range_ms`` below, which is
-    # only a SEARCH BOUND for a future measured delay walk, never a value.
+    # The working relative delay value; ``delay_range_ms`` below is only the search bound, never a value.
     delay_ms: float | None = None
     delay_range_ms: tuple[float, float] = (0.0, 1.0)
     null_depth_threshold_db: float = 25.0
@@ -445,8 +427,7 @@ class CrossoverRegion:
             "delay_range_ms": list(self.delay_range_ms),
             "null_depth_threshold_db": self.null_depth_threshold_db,
         }
-        # Emit only when set, so a region with no persisted working delay stays
-        # byte-identical to every pre-existing preset/region dict fixture.
+        # Emitted only when set, so a region with no working delay keeps its dict and its fingerprint.
         if self.delay_ms is not None:
             out["delay_ms"] = self.delay_ms
         return out
@@ -454,13 +435,9 @@ class CrossoverRegion:
 
 @dataclass(frozen=True)
 class LocalSubwoofer:
-    """A subwoofer on the speaker's OWN spare DAC output channel.
-
-    The local sub taps the same full-range program as the mains. It is the lower
-    half of one bass-management crossover at ``crossover_fc_hz``: the sub gets an
-    LR4 LOW-pass at that corner; each main's lowest driver gets a complementary
-    LR4 HIGH-pass at the SAME corner (the emitter folds the high-pass in). The sub
-    output is pinned to ``physical_output_index`` — the next contiguous CamillaDSP
+    """A subwoofer on the speaker's OWN spare DAC output channel: the lower half of one bass-management crossover at
+    ``crossover_fc_hz``. The sub gets an LR4 LOW-pass at that corner; each main's lowest driver gets a
+    complementary LR4 HIGH-pass at the SAME corner. ``physical_output_index`` is the next contiguous CamillaDSP
     channel after the main driver outputs.
     """
 
@@ -532,10 +509,8 @@ def ramp_bound_db_spl(stop_db_spl: float) -> float:
 class SafetyEnvelope:
     """Commissioning bounds that keep hardware bring-up conservative."""
 
-    # The commissioning SPL stop rides this dataclass default, and no
-    # construction site restates it: a restated stop once hid this one and
-    # cost a bench night. ``tests/test_active_speaker_safety_envelope_ssot.py``
-    # is the tripwire.
+    # The commissioning SPL stop rides this default, and no construction site may restate it: a restated stop hides
+    # this one. ``tests/test_active_speaker_safety_envelope_ssot.py`` guards it.
     max_commissioning_level_db_spl: float = 85.0
     require_physical_tweeter_protection: bool = True
     emergency_stop_required: bool = True
@@ -548,8 +523,7 @@ class SafetyEnvelope:
             raise ActiveSpeakerConfigError("safety must be an object")
         return cls(
             max_commissioning_level_db_spl=_finite_float(
-                # The dataclass default is the ONE owner of this value; a
-                # literal here would be a second.
+                # The dataclass default is the ONE owner of this value.
                 raw.get(
                     "max_commissioning_level_db_spl",
                     cls.max_commissioning_level_db_spl,
@@ -602,10 +576,6 @@ class ActiveSpeakerPreset:
     notes: str | None = None
     local_subwoofer: LocalSubwoofer | None = None
 
-    @property
-    def has_local_subwoofer(self) -> bool:
-        return self.local_subwoofer is not None
-
     def speaker_identity(self) -> tuple[Any, ...]:
         """Physical driver assignment; tuning and live caps vary (ADR-0303)."""
         drivers = {role: (spec.manufacturer, spec.model) for role, spec in self.drivers.items()}
@@ -638,8 +608,7 @@ class ActiveSpeakerPreset:
             crossover_regions=tuple(
                 CrossoverRegion.from_mapping(item)
                 for item in _sequence(
-                    # A 1-way (degenerate passive) main has no inter-driver
-                    # crossover region; absent defaults to an empty list.
+                    # A 1-way (passive) main has no inter-driver crossover region.
                     raw.get("crossover_regions", []), "crossover_regions"
                 )
             ),
@@ -683,8 +652,6 @@ class ActiveSpeakerPreset:
                     )
         if self.local_subwoofer is not None:
             self.local_subwoofer.validate()
-            # The sub output is the next contiguous CamillaDSP channel after the
-            # main driver outputs — the channel map is 0..N-1, the sub is N.
             main_output_count = len(self.channel_map.outputs)
             if self.local_subwoofer.physical_output_index != main_output_count:
                 raise ActiveSpeakerConfigError(
@@ -715,131 +682,3 @@ class ActiveSpeakerPreset:
         if self.local_subwoofer is not None:
             out["local_subwoofer"] = self.local_subwoofer.to_dict()
         return out
-
-
-@dataclass(frozen=True)
-class BaselineVerification:
-    """Acceptance evidence for a speaker baseline profile."""
-
-    all_paths_protected: bool = False
-    per_driver_measurements_captured: bool = False
-    crossover_nulls_captured: bool = False
-    gated_sum_captured: bool = False
-
-    @classmethod
-    def from_mapping(cls, raw: Any) -> "BaselineVerification":
-        if raw is None:
-            raw = {}
-        if not isinstance(raw, dict):
-            raise ActiveSpeakerConfigError("verification must be an object")
-        return cls(
-            all_paths_protected=_bool(
-                raw.get("all_paths_protected", False), "all_paths_protected"
-            ),
-            per_driver_measurements_captured=_bool(
-                raw.get("per_driver_measurements_captured", False),
-                "per_driver_measurements_captured",
-            ),
-            crossover_nulls_captured=_bool(
-                raw.get("crossover_nulls_captured", False),
-                "crossover_nulls_captured",
-            ),
-            gated_sum_captured=_bool(
-                raw.get("gated_sum_captured", False), "gated_sum_captured"
-            ),
-        )
-
-    def commissioned_ready(self) -> bool:
-        return all((
-            self.all_paths_protected,
-            self.per_driver_measurements_captured,
-            self.crossover_nulls_captured,
-            self.gated_sum_captured,
-        ))
-
-    def to_dict(self) -> dict[str, bool]:
-        return {
-            "all_paths_protected": self.all_paths_protected,
-            "per_driver_measurements_captured": self.per_driver_measurements_captured,
-            "crossover_nulls_captured": self.crossover_nulls_captured,
-            "gated_sum_captured": self.gated_sum_captured,
-        }
-
-
-@dataclass(frozen=True)
-class SpeakerBaselineProfile:
-    """Versioned speaker baseline state, distinct from room/preference EQ."""
-
-    baseline_id: str
-    preset_id: str
-    name: str
-    way_count: int
-    channel_map: ActiveChannelMap
-    status: str = "draft"
-    verification: BaselineVerification = field(default_factory=BaselineVerification)
-
-    @classmethod
-    def from_preset(
-        cls,
-        preset: ActiveSpeakerPreset,
-        *,
-        baseline_id: str,
-        status: str = "draft",
-        verification: BaselineVerification | None = None,
-    ) -> "SpeakerBaselineProfile":
-        profile = cls(
-            baseline_id=_require_id(baseline_id, "baseline_id"),
-            preset_id=preset.preset_id,
-            name=preset.name,
-            way_count=preset.way_count,
-            channel_map=preset.channel_map,
-            status=status,
-            verification=verification or BaselineVerification(),
-        )
-        profile.validate()
-        return profile
-
-    @classmethod
-    def from_mapping(cls, raw: Any) -> "SpeakerBaselineProfile":
-        if not isinstance(raw, dict):
-            raise ActiveSpeakerConfigError("baseline must be an object")
-        if raw.get("artifact_schema_version") not in {SCHEMA_VERSION, OUTPUT_VARIANT_SCHEMA_VERSION}:
-            raise ActiveSpeakerConfigError("unsupported baseline schema version")
-        if raw.get("kind") != ACTIVE_BASELINE_KIND:
-            raise ActiveSpeakerConfigError("unsupported baseline kind")
-        profile = cls(
-            baseline_id=_require_id(raw.get("baseline_id"), "baseline_id"),
-            preset_id=_require_id(raw.get("preset_id"), "preset_id"),
-            name=_require_text(raw.get("name"), "name"),
-            way_count=_integer(raw.get("way_count"), "way_count"),
-            channel_map=ActiveChannelMap.from_mapping(raw.get("channel_map")),
-            status=str(raw.get("status") or "draft"),
-            verification=BaselineVerification.from_mapping(raw.get("verification")),
-        )
-        profile.validate()
-        if raw["artifact_schema_version"] < profile.channel_map.schema_version:
-            raise ActiveSpeakerConfigError("rear output variants require schema version 2")
-        return profile
-
-    def validate(self) -> None:
-        required_driver_roles(self.way_count)
-        self.channel_map.validate_for_way(self.way_count)
-        if self.status not in BASELINE_STATUSES:
-            raise ActiveSpeakerConfigError("invalid baseline status")
-        if self.status == "commissioned" and not self.verification.commissioned_ready():
-            raise ActiveSpeakerConfigError(
-                "commissioned baseline requires channel, path, driver, null, and sum evidence"
-            )
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "artifact_schema_version": self.channel_map.schema_version,
-            "kind": ACTIVE_BASELINE_KIND,
-            "baseline_id": self.baseline_id,
-            "preset_id": self.preset_id,
-            "name": self.name,
-            "way_count": self.way_count,
-            "channel_map": self.channel_map.to_dict(),
-            "status": self.status,
-            "verification": self.verification.to_dict(),
-        }

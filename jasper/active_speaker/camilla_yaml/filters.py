@@ -56,8 +56,6 @@ PROGRAM_HEADROOM_BINDING = "program_headroom"
 
 
 class ProgramHeadroomExhausted(ActiveSpeakerConfigError):
-    """The program charge, ``charge_db``, is past :data:`MAX_PROGRAM_HEADROOM_DB` (#5909)."""
-
     code = PROGRAM_HEADROOM_EXHAUSTED
 
     def __init__(self, charge_db: float) -> None:
@@ -92,8 +90,6 @@ def _validated_driver_corrections(
     preset: ActiveSpeakerPreset,
     corrections: dict[str, dict[str, float | bool]] | None,
 ) -> dict[str, dict[str, float | bool]]:
-    """Normalize the final per-driver correction gate shared by both emitters."""
-
     safe_corrections: dict[str, dict[str, float | bool]] = {}
     for role, values in (corrections or {}).items():
         if role not in required_driver_roles(preset.way_count):
@@ -118,12 +114,8 @@ def _validated_driver_corrections(
     return safe_corrections
 
 
-# --- Layer-1a driver-linearization emission ----------------------------------
-#
-# Reduced shape only: {role: [{biquad_type, freq, q, gain}, ...]}. The richer
-# LinearizationFit.to_dict() is candidate/profile evidence, not emitter input;
-# linearization_fit.linearization_filters_by_role() reduces it before any caller
-# reaches this module.
+# The reduced shape only, {role: [{biquad_type, freq, q, gain}, ...]}: a full LinearizationFit.to_dict() is candidate
+# evidence, not emitter input.
 
 LINEARIZATION_BIQUAD_TYPES = frozenset({"Peaking", "Highshelf", "Lowshelf"})
 
@@ -131,14 +123,9 @@ LINEARIZATION_BIQUAD_TYPES = frozenset({"Peaking", "Highshelf", "Lowshelf"})
 def linearization_slot(
     index: int, count: int, filters: Sequence[Mapping[str, Any]],
 ) -> str:
-    """Classify one filter's role in a linearization chain by POSITION:
-    ``"shelf"`` (a leading Highshelf/Lowshelf at index 0), ``"taper"`` (a
-    trailing Highshelf after a Lowshelf lead), else ``"peak"``.
-
-    The single source of the shelf-first / taper-last rule, shared by the
-    validation gate, the chain namer and the definition emitter. It classifies
-    whatever order the input carries; enforcing that order is
-    ``_validate_linearization_shelf_structure``'s job.
+    """One filter's role in a linearization chain by POSITION: ``"shelf"`` (a leading Highshelf/Lowshelf), ``"taper"``
+    (a trailing Highshelf after a Lowshelf lead), else ``"peak"``. It classifies whatever order the input carries;
+    ``_validate_linearization_shelf_structure`` enforces the order.
     """
     biquad_type = filters[index]["biquad_type"]
     leading_is_lowshelf = count > 0 and filters[0]["biquad_type"] == "Lowshelf"
@@ -164,18 +151,9 @@ def _validated_biquad_entry(
 ) -> dict[str, Any]:
     """Re-validate ONE persisted biquad record, or raise.
 
-    Shared by every emitter gate that accepts a caller-supplied biquad list;
-    each list crosses a JSON round trip before it reaches this module, so this
-    is a never-trust-the-caller re-validation. Each caller keeps its own POLICY
-    (permitted types, gain ceiling, entry count, order); this owns the
-    per-entry field contract, and RAISES rather than clamping — a value out of
-    range means the record was not written by the code that claims to own it.
-
-    ``label`` names the owner in the message. The Nyquist refusal
-    (``freq >= sample_rate / 2``) is this module's own proof: a biquad at or
-    above Nyquist is not a realizable digital filter corner at all and
-    CamillaDSP refuses it at ``--check``, so admitting one would stage a config
-    guaranteed to fail load.
+    The list crossed a JSON round trip, so no value is trusted, and an out-of-range one RAISES rather than clamps: it
+    means the record was not written by the code that claims to own it. Types, gain ceiling, count and order are each
+    caller's policy. CamillaDSP refuses a biquad at or above Nyquist at ``--check``.
     """
 
     if not isinstance(entry, Mapping):
@@ -210,8 +188,6 @@ def _validated_linearization(
     preset: ActiveSpeakerPreset,
     linearization: Mapping[str, Sequence[Mapping[str, Any]]] | None,
 ) -> dict[str, list[dict[str, Any]]]:
-    """Validate per-driver filter shape; the composed chain owns headroom."""
-
     safe: dict[str, list[dict[str, Any]]] = {}
     for role, filters in (linearization or {}).items():
         if role not in required_driver_roles(preset.way_count):
@@ -234,11 +210,8 @@ def _validated_linearization(
     return safe
 
 
-# The blend correction is CUTS-ONLY. Two independent places hold that: the
-# solver cannot represent a boost, and this gate REFUSES one — between them sits
-# a JSON round trip through a persisted candidate, which is where a value the
-# solver never produced could appear. A refusal rather than a clamp, because a
-# positive gain means the record was not written by its claimed owner.
+# The blend correction is CUTS-ONLY. A refusal and not a clamp, because a positive gain means the persisted record was
+# not written by its claimed owner.
 MAX_BLEND_CORRECTION_GAIN_DB = 0.0
 
 _BLEND_CORRECTION_BIQUAD_TYPES = frozenset({"Peaking"})
@@ -247,16 +220,8 @@ _BLEND_CORRECTION_BIQUAD_TYPES = frozenset({"Peaking"})
 def _validated_blend_correction(
     blend_correction: Sequence[Mapping[str, Any]] | None,
 ) -> list[dict[str, Any]]:
-    """Normalize + independently re-validate the pre-split blend correction.
-
-    The crossover blend region's bounded shape correction, solved from the
-    summed at-the-mark measurement and emitted on the stereo program bus before
-    the split mixer. Per-entry fields go through ``_validated_biquad_entry``;
-    the policy this gate adds is stage-specific — Peaking only (a shelf across a
-    two-octave blend would re-level the region, which is the trim's job), and
-    every ``gain`` at or below :data:`MAX_BLEND_CORRECTION_GAIN_DB`.
-
-    An empty correction returns ``[]`` and emits no stage.
+    """Re-validate the crossover blend region's correction, emitted on the stereo program bus before the split mixer.
+    Peaking only: a shelf across a two-octave blend would re-level the region, which is the trim's job.
     """
 
     if blend_correction is None:
@@ -280,20 +245,12 @@ def _validated_blend_correction(
 def _validate_linearization_shelf_structure(
     role: str, role_filters: list[dict[str, Any]],
 ) -> None:
-    """Fail-closed structural gate on shelf placement.
-
-    The fit engine emits shelves in one of two shapes only: a single LEADING
-    shelf at position 0, and — only after a Lowshelf lead — a single TRAILING
-    Highshelf taper as the last entry. Any other placement means the persisted
-    candidate was corrupted or produced by something else, so it raises rather
-    than letting a duplicate filter name reach the graph. Peaking is always fine.
+    """Refuse a shelf outside the two legal places: one LEADING shelf, and, only after a Lowshelf lead, one TRAILING
+    Highshelf taper. Any other placement would put a duplicate filter name in the graph.
     """
     n = len(role_filters)
     for i, entry in enumerate(role_filters):
         biquad_type = entry["biquad_type"]
-        # A shelf-type entry is legal only where it occupies a shelf/taper slot;
-        # one that classifies as a "peak" slot (a shelf mid-chain, a second
-        # shelf, a taper without a Lowshelf lead, a taper not last) is invalid.
         if (
             biquad_type in SHELF_BIQUAD_TYPES
             and linearization_slot(i, n, role_filters) == "peak"
@@ -309,12 +266,7 @@ def _driver_linearization_chain_names(
     linearization: dict[str, list[dict[str, Any]]],
     role: str,
 ) -> list[str]:
-    """The filter-name list for ``role``'s linearization stage, IN INPUT ORDER.
-
-    Names whatever order the input carries and never reorders it; the
-    shelf-first / taper-last order is the fit engine's construction guarantee,
-    re-validated at the emitter boundary by
-    ``_validate_linearization_shelf_structure``."""
+    """The filter names of ``role``'s linearization stage, IN INPUT ORDER."""
 
     filters = linearization.get(role) or []
     names: list[str] = []
@@ -335,16 +287,11 @@ def _driver_linearization_chain_names(
 def _emit_driver_linearization_definitions(
     linearization: dict[str, list[dict[str, Any]]],
 ) -> list[str]:
-    """Definitions for every role's linearization filters, via the shared
-    ``emit_filter_spec`` leaf.
+    """Definitions for every role's linearization filters.
 
-    Shelf-type entries carry NO steepness on their ``FilterSpec``:
-    ``emit_filter_spec`` spells every shelf at the one Butterworth ``SHELF_Q``
-    the fit engine designed it at, and the entry's own ``q`` is dropped for the
-    same reason — honouring a stray value would emit a shelf no evaluator in the
-    fit loop can see. Position-aware naming mirrors
-    ``_driver_linearization_chain_names`` so definitions and pipeline names
-    cannot disagree.
+    A shelf entry's own ``q`` is dropped: ``emit_filter_spec`` spells every shelf at the one Butterworth ``SHELF_Q``
+    the fit engine designed it at, and honouring a stray value would emit a shelf no evaluator in the fit loop can
+    see. Names follow ``_driver_linearization_chain_names``, so definitions and pipeline names agree.
     """
 
     lines: list[str] = []
@@ -386,12 +333,6 @@ def _emit_baseline_driver_definitions(
     corrections: dict[str, dict[str, float | bool]],
     linearization: dict[str, list[dict[str, Any]]] | None = None,
 ) -> list[str]:
-    """The baseline graph's driver-domain (Layer A) filter definitions.
-
-    The per-region Linkwitz-Riley crossover pair, then each driver's [delay,
-    non-positive baseline gain, limiter] chain. The *intra-speaker*
-    half only — no program-domain headroom, no preference EQ.
-    """
     lines: list[str] = []
     for region in _ordered_regions(preset):
         lines.extend(emit_linkwitz_riley(
@@ -406,11 +347,7 @@ def _emit_baseline_driver_definitions(
             freq_hz=region.fc_hz,
             order=region.order,
         ))
-    # Layer-1a driver linearization: immediately after the crossover HP/LP
-    # definitions, before bass-management/bass-extension. Empty emits nothing.
     lines.extend(_emit_driver_linearization_definitions(linearization or {}))
-    # Bass-management high-pass on the lowest driver (the complementary upper half
-    # of the single sub crossover). Emitted only when a local sub is present.
     sub = preset.local_subwoofer
     lines.extend(_emit_bass_management_hp_definition(preset))
     for role in required_driver_roles(preset.way_count):
@@ -427,19 +364,13 @@ def _emit_baseline_driver_definitions(
             driver_baseline_limiter_name(role),
             clip_limit_db=BASELINE_LIMITER_CLIP_LIMIT_DB,
         ))
-    # The local-sub lane definitions: LR4 low-pass (band-limit) + non-positive
-    # baseline gain + limiter (excursion), same protection a main gets.
     if sub is not None:
         lines.extend(_emit_sub_baseline_definitions(sub.crossover_fc_hz))
     return lines
 
 
 def _emit_bass_management_hp_definition(preset: ActiveSpeakerPreset) -> list[str]:
-    """The LR4 bass-management high-pass filter def on the lowest driver, or [].
-
-    The complementary upper half of the single sub crossover at the sub corner.
-    Shared by every emitter so the HP corner +
-    order have ONE definition that cannot drift between them."""
+    """The LR4 high-pass on the lowest driver, the upper half of the one sub crossover."""
     sub = preset.local_subwoofer
     if sub is None:
         return []
@@ -452,12 +383,8 @@ def _emit_bass_management_hp_definition(preset: ActiveSpeakerPreset) -> list[str
 
 
 def _emit_sub_baseline_definitions(crossover_fc_hz: float) -> list[str]:
-    """The local-sub baseline filter definitions: LR4 low-pass + gain + limiter.
-
-    The durable graph's sub protection is this ``gain <= 0`` + limiter,
-    band-limited by the LR4 low-pass at the bass-management corner. The
-    commissioning-tone bounds (50 Hz floor / 300 ms) live in
-    ``driver_protection.driver_protection_profile('subwoofer')`` instead.
+    """The local sub's band-limit and protection: the LR4 low-pass at the bass-management corner, a ``gain <= 0`` and
+    the limiter.
     """
     return [
         *emit_linkwitz_riley(
@@ -495,9 +422,6 @@ def _emit_baseline_filter_definitions(
                 gain=peq.gain,
             )
         )
-    # Crossover blend correction — the same Peaking primitive the room PEQs use,
-    # wired beside them pre-split. Cuts only (``_validated_blend_correction``
-    # refuses a positive gain), netted into the charge like every stage.
     for i, entry in enumerate(blend_correction, start=1):
         lines.extend(
             emit_peaking_biquad(
@@ -507,17 +431,12 @@ def _emit_baseline_filter_definitions(
                 gain=float(entry["gain"]),
             )
         )
-    # The active graph's single place for common attenuation: the charge the
-    # emitter measures on its own final graph (`program_headroom.charge_db`,
-    # ADR-0385), which includes the household's output trim. Preference boosts
-    # ride at unity, matching the stereo /sound policy. It rides the PRE-SPLIT
-    # gain because every branch sees the same program. Every judge reads this
-    # charge back off the graph (#5909).
+    # The active graph's one place for common attenuation: the charge the emitter measures on its own final graph
+    # (`program_headroom.charge_db`, ADR-0385), the household's output trim included. PRE-SPLIT, because every branch
+    # sees the same program. Every judge reads this charge back off the graph (#5909).
     #
-    # A NUMBER, never a gate: `active_baseline_headroom` is always emitted, so
-    # folding the trim into its value keeps a flat-window crossing a parameter
-    # write rather than stepping the gain by the whole trim, un-ducked, the
-    # moment a band crosses ±0.05 dB. Matches the stereo path's `sound_preamp`.
+    # Always emitted, at 0 dB too: folding the trim into its value keeps a flat-window crossing a parameter write,
+    # where adding a filter would step the gain by the whole trim, un-ducked, the moment a band crosses ±0.05 dB.
     headroom_gain_db = 0.0 if headroom_db == 0 else -headroom_db
     lines.extend(
         emit_gain_filter(
@@ -530,9 +449,6 @@ def _emit_baseline_filter_definitions(
         corrections=corrections,
         linearization=linearization,
     ))
-    # Program-domain preference EQ (Layer C) definitions, via the shared
-    # emit_filter_spec leaf so the active and stereo paths spell a preference
-    # band identically. Wired pre-split — see _emit_baseline_pipeline.
     for spec in preference_filters:
         lines.extend(emit_filter_spec(spec))
     return "\n".join(lines)
@@ -542,9 +458,8 @@ def _emit_program_filter_definitions(
     preset: ActiveSpeakerPreset,
     protection_sections_by_role: Mapping[str, Sequence[CrossoverSection]],
 ) -> str:
-    # 0 dB: the session-volume plan and admission share main_volume + program
-    # peak as the effective peak, so the graph hides no attenuation. The sign
-    # stays because session records hash the emitted text.
+    # 0 dB: the session-volume plan and admission share main_volume + program peak as the effective peak, so the graph
+    # hides no attenuation. The sign stays because session records hash the graph.
     lines = emit_gain_filter("active_startup_headroom", -0.0)
     for role in required_driver_roles(preset.way_count):
         for index, section in enumerate(protection_sections_by_role[role]):

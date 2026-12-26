@@ -41,11 +41,10 @@ from ..platform.uds import local_status_json, mux_socket_command, voice_socket_c
 logger = logging.getLogger(__name__)
 _T = TypeVar("_T")
 
-# Per-probe ceiling for the CamillaDSP /state probe: a wedged-but-listening
-# DSP (TCP accepted, websocket read stalled) would otherwise hang the whole
-# aggregate indefinitely. On timeout the probe fails soft to its all-None
-# section, like its self-bounding siblings (voice 2 s, mux 1 s,
-# fan-in/outputd 2 s).
+# Per-probe ceiling for the CamillaDSP probe: a wedged-but-listening DSP (TCP
+# accepted, websocket read stalled) would otherwise spend the whole aggregate
+# budget and fail the payload. On timeout only its section goes all-None. The
+# sibling probes bound themselves (voice 2 s, mux 1 s, fan-in/outputd 2 s).
 _CAMILLA_PROBE_TIMEOUT_SEC = 2.0
 
 # Bump when the key sets pinned in tests/test_wire_contracts.py change shape,
@@ -53,9 +52,8 @@ _CAMILLA_PROBE_TIMEOUT_SEC = 2.0
 STATE_SCHEMA_VERSION = 8
 
 # One deadline for the whole payload: the daemon fan-out and every section
-# read spend from it. NOT a latency control — the normal path finishes well
-# inside it. It converts an unbounded hang into a bounded, logged failure so
-# the bounded-worker control plane is never parked on /state.
+# read spend from it. NOT a latency control: it converts a hang into a bounded,
+# logged failure, so /state never parks the bounded-worker control plane.
 _STATE_AGGREGATE_BUDGET_SEC = 20.0
 
 #: Deadline for the payload in flight; None means untimed. Retire it, the
@@ -124,7 +122,7 @@ _VOICE_STATUS_WITHHELD_KEYS = frozenset({
 def active_speaker_output_safety_snapshot(
     airplay_health: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    """Return the landing-page speaker-output safety state."""
+    """The landing-page speaker-output safety state."""
 
     current = airplay_health.get("current") if isinstance(airplay_health, dict) else {}
     camilla = current.get("camilla") if isinstance(current, dict) else {}
@@ -159,11 +157,8 @@ async def outputd_status(
     *,
     local_status_json: Callable[..., Any] = local_status_json,
 ) -> Mapping[str, Any] | None:
-    """Probe jasper-outputd's STATUS endpoint.
-
-    Missing socket is fail-soft here so /state remains available while
-    jasper-doctor owns the actionable cutover failure.
-    """
+    """jasper-outputd's STATUS body; None when its socket is missing, because
+    jasper-doctor owns the actionable failure."""
     return outputd_section(await local_status_json(OUTPUTD_STATUS_SOCKET))
 
 
@@ -176,8 +171,7 @@ async def _soft_read(
     """One /state section read, off the loop and inside the payload deadline.
 
     None is the section's "unavailable": the reader raised, or the deadline
-    passed first. A timed-out reader keeps running in its worker — nothing can
-    stop a blocking call — but the response stops waiting on it. The timeout
+    passed first. A timed-out reader keeps running in its worker. The timeout
     clause must precede ``exc``: TimeoutError is an OSError subclass, which
     several callers pass.
     """
@@ -199,7 +193,6 @@ async def _soft_read(
 
 
 def _read_listening_level() -> int | None:
-    """The persisted listening level, in percent."""
     record = VolumePersistence(volume_state_path()).load()
     return None if record is None else VolumeState.from_record(record).effective_percent
 
@@ -219,12 +212,8 @@ def _round_db(value: float | None) -> float | None:
 
 
 def _round_levels(levels: Sequence[float] | None) -> list[float | None] | None:
-    """Every channel the running graph carries, not just the front pair.
-
-    An active-crossover box plays four or more physical outputs, and a
-    stereo readout would hide entire drivers. The width comes from
-    CamillaDSP.
-    """
+    """Every channel the running graph carries, not just the front pair: an
+    active-crossover box plays four or more physical outputs."""
     if levels is None:
         return None
     return [_round_db(v) for v in levels]
@@ -321,16 +310,14 @@ async def get_state(
     local_status_json: Callable[..., Any] = local_status_json,
     audio_health_snapshot: Callable[[], dict[str, Any] | None] | None = None,
 ) -> dict[str, Any]:
-    """Build the whole GET /state payload — every key a client receives.
+    """Build the whole GET /state payload.
 
-    Thirteen keys, all of them this daemon's own posture (ADR-0270): its
-    in-process holds, its live CamillaDSP probe, and the daemon STATUS bodies
-    it passes through. Every other fact a consumer wants it reads from the
-    module that owns it.
+    Every key is this daemon's own posture (ADR-0270): its in-process holds, its
+    live CamillaDSP probe, and the daemon STATUS bodies it passes through. Any
+    other fact a consumer reads from the module that owns it.
 
-    Each section fails soft: voice unreachable, Camilla restarting or a read
-    that outlives the deadline reports null in that section instead of erroring
-    out the whole response. Slow probes fan out in parallel.
+    Each section fails soft: null for a daemon that is unreachable or a read
+    that outlives the deadline.
     """
     from datetime import datetime, timezone
 
@@ -339,10 +326,9 @@ async def get_state(
         read_barge_in_enabled,
     )
 
-    # Re-read the wizard-owned SSOT file fresh on every call: jasper-control
-    # is NOT restarted on a provider switch (only jasper-voice is), so
-    # os.environ here would pin the value to this daemon's start and show a
-    # stale provider. ("", None) when unconfigured; never a guessed default.
+    # Fresh on every call: a provider switch restarts jasper-voice, not
+    # jasper-control, so os.environ here would show a stale provider. ("", None)
+    # when unconfigured; never a guessed default.
     active_provider = read_active_provider_state()
 
     deadline = time.monotonic() + _STATE_AGGREGATE_BUDGET_SEC
@@ -360,8 +346,7 @@ async def get_state(
             timeout=_remaining(deadline),
         )
     except asyncio.TimeoutError:
-        # A probe blew past its own ceiling. Fail loud (the handler turns this
-        # into a 502) rather than hang a bounded worker forever.
+        # A probe blew past its own ceiling; the handler turns this into a 502.
         log_event(
             logger,
             "state.aggregate_timeout",
@@ -372,9 +357,8 @@ async def get_state(
     camilla, voice, fanin, outputd, mux = gathered
     voice_status = voice or {}
 
-    # One pass over every section read that depends on nothing still pending,
-    # so they share the pool instead of each waiting out the one before it —
-    # serial submission spends one worker and the deadline a read at a time.
+    # Together, so the reads share the pool instead of spending the deadline one
+    # after the other.
     listening_level, audio_health, output_hardware_state = await asyncio.gather(
         _soft_read("volume", _read_listening_level, exc=(OSError, ValueError)),
         _soft_read("audio_health", audio_health_snapshot or (lambda: None)),
@@ -413,9 +397,8 @@ async def get_state(
             },
             "reachable": voice is not None,
             # Disambiguates reachable:false: true means the AEC reconciler
-            # parked voice for a missing microphone ("intentionally idle, no
-            # mic", NOT "crashed"). jasper.voice.mic_presence owns the rich record;
-            # a consumer that wants it reads that module (ADR-0270).
+            # parked voice for a missing microphone. The rich record is
+            # jasper.voice.mic_presence's (ADR-0270).
             "parked_no_mic": mic_presence.parked,
         },
         "audio": {
@@ -431,38 +414,32 @@ async def get_state(
         # Mux decides which source plays (ADR-0150); null when it did not
         # answer. A voice session is `voice.session_active`.
         "active_source": as_mapping(mux).get("active_source"),
-        # Fan-in's UDS STATUS snapshot, flat and unwrapped. null only when
-        # the daemon/socket is unavailable.
+        # Fan-in's STATUS verbatim; null when the daemon or socket is unavailable.
         "fanin": fanin,
-        # Final-output owner; jasper-doctor owns the actionable failure.
         "outputd": outputd,
         "source_selection": mux,
-        # The three supervisors this process runs, plus the open parks, the
-        # recovery counts and the cause of the last boot (ADR-0487 decision 9).
+        # The supervisors' snapshots, plus the open parks, the recovery counts and
+        # the cause of the last boot (ADR-0487 decision 9).
         "resilience": {
             "open_parks": [asdict(park) for park in park_record.open_parks()],
             "counts": None if counts is None else asdict(counts),
             "last_boot": asdict(reboot_record.read_last_boot()),
             "shairport": shairport_supervisor.snapshot(),
-            # Bonded-member runtime liveness: dac_content starvation watch
-            # + snapcast binding read-repair. Not running when solo.
+            # `{"enabled": False}` on a speaker that is not a bond member.
             "grouping_supervisor": grouping_supervisor.snapshot(),
-            # Userspace-liveness supervisor: probes a process start and
-            # /proc/loadavg every 30 s and clean-reboots after 3 consecutive failures
-            # (rate-limited 1/24h).
+            # Probes every 30 s; clean-reboots after 3 consecutive failures, at
+            # most once per 24 h.
             "system_supervisor": system_supervisor.snapshot(),
         },
-        # Which subsystems are at DEBUG + the shared auto-expiry countdown.
         "debug": debug_control.snapshot(),
         # AudioCueManager.snapshot() verbatim; never the cue/dynamic text.
         "cues": voice_status.get("cues"),
-        # The open measurement window as this process sees it — an in-memory
-        # read of its own self-expiring copy, not a probe. `held_for_s` is
-        # what jasper-doctor's check_measurement_hold reads: `expires_in_s`
-        # resets on every renewal and so can never reveal a stuck hold.
+        # An in-memory read of this process's own self-expiring copy. `held_for_s`
+        # is what jasper-doctor's check_measurement_hold reads: `expires_in_s`
+        # resets on every renewal, so it can never reveal a stuck hold.
         "measurement": measurement_hold.snapshot(),
-        # The normalized health contract /system/snapshot renders. null when
-        # this daemon runs no sampler, so the key set is the same either way.
-        # Its own `sampled_at` is what a consumer ages, not this response.
+        # The normalized health contract /system/snapshot renders; null when this
+        # daemon runs no sampler. A consumer ages its own `sampled_at`, not this
+        # response.
         "audio_health": audio_health,
     }

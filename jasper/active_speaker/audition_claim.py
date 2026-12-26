@@ -2,11 +2,9 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Whether the running graph is an audition's, and forgetting the audition when
-another writer replaces it.
-
-A leaf, so the CamillaDSP controller can consult it on every graph swap without
-importing the audition machinery (see ADR-0193 and ADR-0329).
+"""Whether the running graph is an audition's, and forgetting the audition when another writer replaces it. A leaf, so
+the CamillaDSP controller can consult it on every graph swap without importing the audition machinery (ADR-0193,
+ADR-0329).
 """
 
 from __future__ import annotations
@@ -37,9 +35,7 @@ def clear_audition_state(path: str | Path | None = None) -> None:
     except FileNotFoundError:
         return
     except OSError as exc:
-        # The graph is already back; a stranded record only mis-reports. Loud
-        # rather than silent, because `/state` and doctor would keep
-        # claiming an audition.
+        # The graph is already back, but `/state` and doctor would keep claiming an audition.
         log_event(
             logger,
             "active_speaker.audition",

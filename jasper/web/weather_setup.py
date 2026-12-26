@@ -19,34 +19,27 @@ import functools
 import html
 import logging
 import urllib.parse
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from collections.abc import Mapping
+from http.server import BaseHTTPRequestHandler
 
 from jasper.control.service_restart import restart_voice_daemon
-from ..platform import systemd
 from jasper.tools import location_state
-from jasper.platform.atomic_io import locked_transform_env_file
 from ..transit import geocode as geocode_mod
 from jasper.platform.log_event import log_event
 from jasper.platform.env_file import read_env_file
 from jasper.platform.env_load import WEATHER_ENV_PATH
 from ._common import (
+    Flash,
+    Refused,
     WizardHandler,
     begin_request,
     csrf_field_html,
-    flash_error,
-    flash_saved,
     form_guarded,
+    save_env_edit,
     send_html_response,
-    send_rejected_form,
     value_for_env as _value_for,
 )
-from .chrome import (
-    canonical_banner,
-    canonical_header,
-    canonical_page,
-    return_to_href,
-    safe_back_href,
-)
+from .chrome import canonical_page, return_to_href, safe_back_href
 
 logger = logging.getLogger(__name__)
 
@@ -61,13 +54,7 @@ VALID_UNITS = {"celsius", "fahrenheit"}
 DEFAULT_BACK_HREF = "/assistant/"
 
 
-def _owned_env_keys() -> set[str]:
-    return {
-        LAT_ENV,
-        LON_ENV,
-        DISPLAY_NAME_ENV,
-        UNITS_ENV,
-    }
+_OWNED_KEYS = frozenset({LAT_ENV, LON_ENV, DISPLAY_NAME_ENV, UNITS_ENV})
 
 
 def _load_state(path: str = WEATHER_ENV_PATH) -> dict[str, str]:
@@ -79,51 +66,43 @@ def _units(state: dict[str, str]) -> str:
     return value if value in VALID_UNITS else "celsius"
 
 
-def _location_from_address(address: str) -> tuple[location_state.SavedLocation | None, str | None]:
+def _location_from_address(address: str) -> location_state.SavedLocation | None:
     if not address:
-        return None, None
+        return None
     try:
         result = geocode_mod.geocode(address)
     except geocode_mod.GeocodeError as e:
-        return None, f"Couldn't geocode that — {e}"
+        raise ValueError(f"Couldn't geocode that — {e}") from e
     return location_state.SavedLocation(
         lat=location_state.round_coord(result.lat),
         lon=location_state.round_coord(result.lon),
         display_name=result.display_name,
-    ), None
+    )
 
 
-def _apply_save(
-    form: dict[str, str],
-    current: dict[str, str],
-) -> tuple[dict[str, str], str | None]:
+def _apply_save(form: dict[str, str], current: dict[str, str]) -> dict[str, str]:
+    """`current` with the submitted location and units. ValueError says what to fix."""
     units = (form.get("units") or _units(current)).strip().lower()
     if units not in VALID_UNITS:
-        return current, "Choose Celsius or Fahrenheit."
+        raise ValueError("Choose Celsius or Fahrenheit.")
 
-    try:
-        loc = location_state.parse_manual_coordinates(
+    loc = (
+        location_state.parse_manual_coordinates(
             form.get("manual_lat") or "", form.get("manual_lon") or "",
         )
-    except location_state.CoordinateError as exc:
-        return current, str(exc)
+        or _location_from_address((form.get("location") or "").strip())
+        or location_state.parse_home_location(current)
+    )
     if loc is None:
-        loc, err = _location_from_address((form.get("location") or "").strip())
-        if err is not None:
-            return current, err
-    if loc is None:
-        loc = location_state.parse_home_location(current)
-    if loc is None:
-        return current, "Enter a location first."
-
-    new = dict(current)
-    for key in _owned_env_keys():
-        new.pop(key, None)
-    new.update(location_state.weather_env_for_location(loc, units=units))
-    return new, None
+        raise ValueError("Enter a location first.")
+    return {
+        **_without_owned(current),
+        **location_state.weather_env_for_location(loc, units=units),
+    }
 
 
-WEATHER_PAGE_CSS_HREF = "/assets/weather/weather.css"
+def _without_owned(state: dict[str, str]) -> dict[str, str]:
+    return {k: v for k, v in state.items() if k not in _OWNED_KEYS}
 
 
 def _current_location_html(weather_state: dict[str, str]) -> str:
@@ -173,11 +152,7 @@ def _index_html(
     units_options = _units_options_html(
         sub_units if sub_units in VALID_UNITS else _units(weather_state),
     )
-    body = f"""
-{canonical_header("Weather", back_href=back_href)}
-<main class="page">
-  {canonical_banner(status_msg)}
-  <p class="form-hint">Home location for weather questions that name no
+    body = f"""  <p class="form-hint">Home location for weather questions that name no
   place, travel time, and nearby transit stops.</p>
 
   <section class="section">
@@ -246,19 +221,18 @@ def _index_html(
     <div class="form-actions">
       <button type="submit" class="btn btn--danger">Clear weather default</button>
     </div>
-  </form>
-</main>
-<script type="module" src="/assets/weather/js/main.js"></script>
-"""
+  </form>"""
     return canonical_page(
-        "Weather",
-        body,
-        csrf_token=csrf_token,
-        page_css_href=WEATHER_PAGE_CSS_HREF,
+        "Weather", body, csrf_token=csrf_token,
+        page_css_href="/assets/weather/weather.css",
+        back_href=back_href, status_msg=status_msg,
+        module="/assets/weather/js/main.js",
     )
 
 
-def _make_handler(cfg: dict[str, str]) -> type[BaseHTTPRequestHandler]:
+def _make_handler(overrides: Mapping[str, str] | None = None) -> type[WizardHandler]:
+    cfg = {"state_path": WEATHER_ENV_PATH, **(overrides or {})}
+
     # The route tables live in this closure so the bodies can read `cfg`.
     def _get_index(handler: BaseHTTPRequestHandler) -> None:
         ctx = begin_request(handler)
@@ -269,75 +243,38 @@ def _make_handler(cfg: dict[str, str]) -> type[BaseHTTPRequestHandler]:
             back_href=return_to_href(handler.path, default=DEFAULT_BACK_HREF),
         ))
 
+    write = functools.partial(
+        save_env_edit, cfg["state_path"],
+        mode=WEATHER_FILE_MODE, owner=location_state.WEATHER_ENV_OWNER,
+    )
+
     @form_guarded
-    def _post_save(
-        handler: BaseHTTPRequestHandler, form: dict[str, str],
-    ) -> None:
+    def _post_save(handler: BaseHTTPRequestHandler, form: dict[str, str]) -> Flash:
         current = _load_state(cfg["state_path"])
         back = safe_back_href(form.get("return_to"), default=DEFAULT_BACK_HREF)
         page = functools.partial(
             _index_html, current, submitted=form, back_href=back,
         )
-        new, err = _apply_save(form, current)
-        if err is not None:
-            send_rejected_form(handler, page, flash=err)
-            return
-        # Recompute the owned keys under the flock, preserving whatever
-        # non-owned keys the in-lock file carries.
-        owned = _owned_env_keys()
-        owned_values = {k: v for k, v in new.items() if k in owned}
-
-        def _save_transform(current_locked: dict[str, str]) -> dict[str, str]:
-            result = {
-                k: v for k, v in current_locked.items() if k not in owned
-            }
-            result.update(owned_values)
-            return result
-
         try:
-            locked_transform_env_file(
-                cfg["state_path"], _save_transform, mode=WEATHER_FILE_MODE,
-                owner=location_state.WEATHER_ENV_OWNER,
-            )
-        except OSError as e:
-            logger.exception("could not write weather.env")
-            send_rejected_form(handler, page, flash=f"Could not save: {e}")
-            return
+            new = _apply_save(form, current)
+        except ValueError as exc:
+            raise Refused(str(exc), render=page) from exc
+        write(current, new, render=page)
         outcome = restart_voice_daemon().outcome
         # No coords in the log — they're the household's home location.
         log_event(logger, "weather.save", client=handler.address_string())
-        location = "./"
+        to = "./"
         if back != DEFAULT_BACK_HREF:
-            location += "?" + urllib.parse.urlencode({"return_to": back})
-        flash_saved(handler, "Saved.", outcome, location=location)
+            to += "?" + urllib.parse.urlencode({"return_to": back})
+        return Flash("Saved.", to=to, restart=outcome)
 
     @form_guarded
-    def _post_clear(
-        handler: BaseHTTPRequestHandler, _form: dict[str, str],
-    ) -> None:
-        owned = _owned_env_keys()
-
-        def _clear_transform(
-            current_locked: dict[str, str],
-        ) -> dict[str, str] | None:
-            remaining = {
-                k: v for k, v in current_locked.items() if k not in owned
-            }
-            # None => delete the file when nothing non-owned remains.
-            return remaining or None
-
-        try:
-            locked_transform_env_file(
-                cfg["state_path"], _clear_transform, mode=WEATHER_FILE_MODE,
-                owner=location_state.WEATHER_ENV_OWNER,
-            )
-        except OSError as e:
-            logger.exception("could not clear weather.env")
-            flash_error(handler, "Could not save", e)
-            return
+    def _post_clear(handler: BaseHTTPRequestHandler, _form: dict[str, str]) -> Flash:
+        current = _load_state(cfg["state_path"])
+        write(current, _without_owned(current))
         outcome = restart_voice_daemon().outcome
         log_event(logger, "weather.clear", client=handler.address_string())
-        flash_saved(handler, "Cleared weather default.", outcome)
+        return Flash("Cleared weather default.", restart=outcome)
 
     _GET_ROUTES = {"/": _get_index}
     _POST_ROUTES = {"/save": _post_save, "/clear": _post_clear}
@@ -348,12 +285,3 @@ def _make_handler(cfg: dict[str, str]) -> type[BaseHTTPRequestHandler]:
         post_guard = "per-body"
 
     return Handler
-
-
-def make_server(
-    target,
-    *,
-    state_path: str = WEATHER_ENV_PATH,
-) -> ThreadingHTTPServer:
-    cfg = {"state_path": state_path}
-    return systemd.make_http_server(target, _make_handler(cfg))

@@ -124,11 +124,10 @@ def _level_target(analysis: ProgramAnalysis, spl: Mapping[str, Any] | None,
 
 def _level_retake(level: _LevelTarget, *, probe: bool) -> TakeVerdict:
     """A retake at the gain that lands ``level`` just under its target (ADR-0364),
-    never more than one probe step over the gain its loudest reading solves; the
-    evidence names that reading when it sets the gain (ADR-0411). A probe's evidence
-    names how far its take's ceiling holds it under that gain (ADR-0365). A probe is
-    the take's own level step, never a failure: it names no fault, and the play that
-    follows it is free."""
+    never more than one probe step over the gain its loudest reading solves
+    (ADR-0411). A probe's evidence names how far its take's ceiling holds it
+    under that gain (ADR-0365). A probe is the take's own level step, never a
+    failure: it names no fault."""
     def solve(reading: LevelReading) -> float:
         return solve_gain(reading, target_db=level.target_db_spl,
                           tolerance_db=level.rule.tolerance_db, max_raise_db=level.rule.max_raise_db)
@@ -426,12 +425,8 @@ def _any_sweep_clipped(analysis: ProgramAnalysis) -> bool:
 
 
 def _unanchored_sweep_roles(analysis: ProgramAnalysis) -> frozenset[str | None]:
-    """Sweep roles a branch program's leading pilot pair does NOT anchor.
-
-    Empty for every other program, and whenever no pilot named a role at all,
-    which keeps both rungs below at their shared thresholds rather than
-    inventing an exemption.
-    """
+    """Sweep roles a branch program's leading pilot pair does NOT anchor. Empty
+    for every other program, and whenever no pilot named a role."""
     anchored = {pilot.role for pilot in analysis.pilots}
     if analysis.branch_diagnostic is None or not anchored:
         return frozenset()
@@ -459,12 +454,9 @@ def _sweep_schedule_ok(analysis: ProgramAnalysis, sample_rate_hz: int) -> bool:
 def _sweep_schedule_diag_fields(
     analysis: ProgramAnalysis, sample_rate_hz: int,
 ) -> tuple[float | None, float | None]:
-    """``(sweep_residual_ms_worst, sweep_locate_confidence_min)``: diagnostic
-    only, over the ``KIND_SWEEP`` domain the schedule check uses, never itself a
-    verdict. ``sweep_residual_ms_worst`` is the SIGNED residual of whichever
-    sweep has the largest absolute residual. ``(None, None)`` when there are no
-    sweeps to judge.
-    """
+    """The SIGNED residual, ms, of the sweep with the largest absolute residual,
+    and the lowest locate confidence, over the ``KIND_SWEEP`` sweeps; ``(None,
+    None)`` when there are none."""
     sweeps = [loc for loc in analysis.locations if loc.kind == KIND_SWEEP]
     if not sweeps:
         return None, None
@@ -482,15 +474,11 @@ LOCATE_MIN_CONFIDENCE = 0.1
 def _stimulus_locate_ok(analysis: ProgramAnalysis, program: ExcitationProgram | None = None) -> bool:
     """False when any ROLE's stimuli all failed the locate-confidence floor.
 
-    Per ROLE, not per SEGMENT and not a max() over the whole capture: a max()
-    is no floor on a multi-driver program (one located segment clears it while
-    an entire driver was inaudible), and per-SEGMENT is too strict (a two-level
+    Per ROLE: a max() over the whole capture clears on one located segment while
+    an entire driver was inaudible, and per SEGMENT is too strict (a two-level
     pilot pair's quiet side sits 10 dB under its loud side and locates more
-    coarsely). One confidently-located stimulus says "this driver was heard";
-    zero does not. Role-less stimuli (a summed sweep) group together.
-
-    A level probe reads exactly the bursts it heard at their anchors, so it was
-    heard when it read one (ADR-0442).
+    coarsely). Role-less stimuli (a summed sweep) group together. A level probe
+    was heard when it read a burst (ADR-0442).
     """
     if program is not None and is_level_probe(program):
         return bool(analysis.stimulus_levels)

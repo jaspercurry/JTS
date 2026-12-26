@@ -33,6 +33,11 @@ export function isStaleSessionRejection(err) {
   return !!(err && err.status === 403 && err.body === null);
 }
 
+// A page this young cannot be stale: another cause refuses it (blocked cookies,
+// a forwarded port), and a reload would repeat a request that the page sends by
+// itself at load, without end.
+const MIN_STALE_AGE_MS = 10000;
+
 const STALE_SESSION_MESSAGE = "This page went stale while idle — reloading…";
 
 // Show the stale-session copy and reload, so the next attempt runs against a
@@ -113,7 +118,7 @@ export async function postJSON(path, body, { keepalive = false } = {}) {
       method: "POST", headers: jsonHeaders(), body: payload, keepalive: !!keepalive,
     }));
   } catch (err) {
-    if (isStaleSessionRejection(err)) {
+    if (isStaleSessionRejection(err) && performance.now() > MIN_STALE_AGE_MS) {
       err.message = reloadForStaleSession();
     }
     throw err;

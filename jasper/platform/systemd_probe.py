@@ -2,16 +2,10 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Read-side ``systemctl`` probes: the one place that asks whether a unit runs.
+"""Read-side ``systemctl`` probes: ``is-active`` / ``is-enabled`` / ``is-failed``.
 
-The WRITE side (verbs, polkit roster, transition timeouts) belongs to
-:mod:`jasper.platform.restart_broker`; ``systemctl show`` records and
-properties belong to :mod:`jasper.platform.service_units`. This module owns the
-``is-active`` / ``is-enabled`` / ``is-failed`` reads.
-
-Callers keep their own semantics by parameter: ``timeout`` is theirs, and
-``activating_is_live`` picks the verdict a ``Type=oneshot`` still running its
-foreground command gets.
+Verbs belong to :mod:`jasper.platform.restart_broker`; ``systemctl show`` records and
+properties belong to :mod:`jasper.platform.service_units`.
 """
 from __future__ import annotations
 
@@ -22,20 +16,15 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import cast
 
-#: What a probe that could not reach systemd reports. ``systemctl is-active``
-#: never prints this for a unit it resolved, so it cannot collide with a real
-#: state word.
+#: What a probe that could not reach systemd reports. ``systemctl is-active`` never prints
+#: this for a unit it resolved.
 UNKNOWN = "unknown"
 
-#: ``systemctl is-active`` exits 0 for exactly these (systemd's own
-#: ``active_states[]``), which is the verdict the ``--quiet`` exit-code callers
-#: read before this module existed.
+#: ``systemctl is-active`` exits 0 for exactly these (systemd's own ``active_states[]``).
 _RUNNING = frozenset({"active", "reloading"})
 _RUNNING_OR_STARTING = _RUNNING | {"activating"}
 
-#: State words :func:`unit_query` classifies as True/False, keyed by query
-#: verb. Anything else it sees for that verb -- a word absent from both sets,
-#: or the query has no entry -- resolves to an unresolved (None) verdict.
+#: The state words :func:`unit_query` classifies as True/False, keyed by query verb.
 _QUERY_TRUE_STATES: dict[str, frozenset[str]] = {
     "is-active": frozenset({"active"}),
     "is-enabled": frozenset({"enabled", "enabled-runtime"}),
@@ -56,15 +45,11 @@ _QUERY_FALSE_STATES: dict[str, frozenset[str]] = {
 
 @dataclass(frozen=True)
 class UnitState:
-    """One ``systemctl <query> <unit>`` read: the state word, or why there
-    is none.
+    """One ``systemctl <query> <unit>`` read: the state word, or why there is none.
 
-    ``word`` is the lowercased state TEXT, and ``None`` ONLY when the spawn
-    itself failed -- then ``error`` carries it (``FileNotFoundError`` for a
-    box without systemctl, which callers distinguish from a real failure).
-    ``rc``/``stderr`` are the diagnostic for a probe that completed but whose
-    word no classifier recognises. No classifier here reads ``rc``: all three
-    queries exit non-zero for legitimate FALSE words, so a manager/D-Bus error
+    ``word`` is ``None`` ONLY when the spawn itself failed; then ``error`` carries it
+    (``FileNotFoundError`` for a box without systemctl). No classifier here reads ``rc``:
+    all three queries exit non-zero for legitimate FALSE words, so a manager/D-Bus error
     must not masquerade as disabled or inactive.
     """
 
@@ -76,9 +61,8 @@ class UnitState:
 
 
 def unit_state(query: str, unit: str, *, timeout: float) -> UnitState:
-    """Run one ``systemctl <query> <unit>`` (``is-active``, ``is-enabled``,
-    ``is-failed``). Fail-soft: a missing ``systemctl``, a timeout or a
-    manager error is reported, never raised."""
+    """Run one ``systemctl <query> <unit>``. A missing ``systemctl``, a timeout or a manager
+    error is reported, never raised."""
     try:
         proc = subprocess.run(
             ["systemctl", query, unit],
@@ -99,7 +83,7 @@ def unit_state(query: str, unit: str, *, timeout: float) -> UnitState:
 async def async_unit_probe(
     query: str, unit: str, *, timeout: float,
 ) -> subprocess.CompletedProcess[str] | None:
-    """Read a unit without blocking the loop; kill and reap on timeout/cancel."""
+    """:func:`unit_state` without blocking the loop; kill and reap on timeout/cancel."""
     args = ["systemctl", query, unit]
     try:
         proc = await asyncio.create_subprocess_exec(
@@ -127,13 +111,11 @@ async def async_unit_probe(
 
 
 def unit_states(units: Sequence[str], *, timeout: float) -> dict[str, str]:
-    """``systemctl is-active <units…>`` → ``{unit: state word}``.
+    """``systemctl is-active <units…>`` as ``{unit: state word}``, in one spawn: it prints
+    one line per argument, in order.
 
-    One spawn answers every unit: ``is-active`` prints one line per argument,
-    in argument order. Its exit code is non-zero whenever any unit is not
-    active — the normal case for a roster probe — so only stdout is read.
-    Fail-soft: absent systemd, a timeout, or a line-count mismatch resolves
-    every unit to :data:`UNKNOWN` rather than raising.
+    The exit code is non-zero whenever any unit is not active, so only stdout is read.
+    Absent systemd, a timeout or a line-count mismatch makes every unit :data:`UNKNOWN`.
     """
     if not units:
         return {}
@@ -153,22 +135,14 @@ def unit_states(units: Sequence[str], *, timeout: float) -> dict[str, str]:
 
 
 def state_is_live(state: str, *, activating_is_live: bool) -> bool:
-    """Whether an ``is-active`` word counts as running.
-
-    Split out of :func:`unit_active` for callers that already hold the word —
-    a batched read, or a probe whose failure they want to raise on.
-    """
+    """Whether an ``is-active`` word counts as running."""
     live = _RUNNING_OR_STARTING if activating_is_live else _RUNNING
     return state in live
 
 
 def unit_query(result: UnitState) -> bool | None:
-    """Tri-state truth for one :func:`unit_state` read. PURE.
-
-    True/False for a word :data:`_QUERY_TRUE_STATES`/:data:`_QUERY_FALSE_STATES`
-    classifies for that query, None when systemd could not be asked or answered
-    a word neither set recognises for it -- fail-soft, never guessed.
-    """
+    """Tri-state truth for one :func:`unit_state` read: None when systemd could not be asked,
+    or answered a word that neither table lists."""
     if result.word is None:
         return None
     if result.word in _QUERY_TRUE_STATES.get(result.query, frozenset()):
@@ -179,12 +153,11 @@ def unit_query(result: UnitState) -> bool | None:
 
 
 def unit_active(unit: str, *, timeout: float, activating_is_live: bool) -> bool:
-    """Whether ``unit`` counts as running.
+    """Whether ``unit`` counts as running. A failed probe is never live.
 
-    ``activating_is_live`` is the caller's verdict on a ``Type=oneshot`` whose
-    foreground command has not exited yet: a caller reading job liveness wants
-    True (a multi-minute install must not look interrupted), a caller reading
-    readiness wants False. A failed probe is never live.
+    ``activating_is_live`` is the verdict on a ``Type=oneshot`` whose foreground command has
+    not exited yet: True for job liveness (a multi-minute install must not look
+    interrupted), False for readiness.
     """
     state = unit_state("is-active", unit, timeout=timeout).word
     return state_is_live(state or UNKNOWN, activating_is_live=activating_is_live)

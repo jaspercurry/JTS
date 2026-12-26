@@ -4,9 +4,8 @@
 
 """Value objects for canonical volume intent.
 
-`jasper.volume.volume_coordinator` is the sole mutator of these; this module holds
-the frozen shapes so `jasper.control`, `jasper.mux`, and their tests can
-read the same contract without importing the coordinator class itself.
+They live apart so `jasper.control` can read the contract without importing the
+coordinator.
 """
 from __future__ import annotations
 
@@ -29,12 +28,10 @@ class OutboundStamp:
 class VolumeState:
     """One canonical interpretation of persisted speaker-volume intent.
 
-    ``listening_level`` is the level to restore after a temporary mute.
-    ``pre_mute_level`` being present is the temporary mute latch.  Every
-    external surface should render ``effective_percent`` rather than
-    interpreting those two persisted fields independently. ``mute_token`` is
-    internal transition identity: it prevents a push renderer's stale
-    pre-mute reading from being mistaken for a later user edit.
+    ``listening_level`` is the level to restore after a temporary mute, and a
+    present ``pre_mute_level`` is the mute latch. Render ``effective_percent``;
+    do not interpret those two fields independently. ``mute_token`` keeps a
+    push renderer's stale pre-mute reading from counting as a user edit.
     """
 
     listening_level: int
@@ -43,7 +40,6 @@ class VolumeState:
 
     @classmethod
     def from_record(cls, record: "VolumeRecord | None") -> "VolumeState":
-        """Project persistence through the one public volume-state contract."""
         if record is None:
             return cls(FIRST_BOOT_DEFAULT_PCT)
         level = (
@@ -63,8 +59,8 @@ class VolumeState:
 
     @property
     def muted(self) -> bool:
-        # Explicit 0% and temporary mute both assert the same final-output
-        # silence contract. Only temporary mute has a restore target.
+        # Explicit 0% and temporary mute assert the same final-output silence;
+        # only temporary mute has a restore target.
         return self.effective_percent == 0
 
     @property

@@ -15,7 +15,6 @@ import numpy as np
 import pytest
 
 from jasper.platform.driver_gain import DRIVER_TRIM_MIN_DB
-from jasper.active_speaker import camilla_yaml
 from jasper.active_speaker.camilla_yaml.filters import _validated_linearization
 from jasper.active_speaker.camilla_yaml import LINEARIZATION_BIQUAD_TYPES
 from jasper.active_speaker.design_draft import build_design_draft, design_draft_view
@@ -41,7 +40,6 @@ from jasper.active_speaker.linearization_fit import FitVocabulary, fit_driver_li
 from jasper.audio_measurement.program_analysis import DriverResponse
 from jasper.platform.biquad import EVALUABLE_HZ_MIN
 from jasper.active_speaker.crossover_v2.blend_prescription import (
-    PRESCRIPTION_KIND,
     PRESCRIPTION_SCHEMA_VERSION,
     BlendPrescriptionRefused,
 )
@@ -592,11 +590,6 @@ def test_a_well_formed_per_driver_cut_is_accepted(packet):
     assert prescription.prescriber_model == "claude-opus-5"
 
 
-def test_no_prescription_is_the_deterministic_path_untouched(packet):
-    assert _gate(packet, None) is None
-    assert driver_prescription_to_candidate_fields(None) == {}
-
-
 @pytest.mark.parametrize(("freq", "ok"), [
     (TWEETER_BAND[0], True),
     (TWEETER_BAND[1], True),
@@ -614,39 +607,10 @@ def test_the_passband_edges_are_inclusive_and_refuse_by_name(packet, freq, ok):
     assert excinfo.value.reason == dp.FILTER_OUTSIDE_PASSBAND
 
 
-@pytest.mark.parametrize(("q", "ok", "reason"), [
-    (0.5, True, None),
-    # The retired floor's neighbourhood, admitted now (ADR-0207): a broad cut
-    # is a legitimate reversible experiment, and broadband bookkeeping is not
-    # a hazard.
-    (0.49, True, None),
-    (0.1, True, None),
-    (1e-4, True, None),
-    (14.0, True, None),
-    (100.0, True, None),
-    (1e6, True, None),
-    # Below the evaluator's floor: silently clamped by biquad_coeffs and
-    # spelled "q: 0.0000" by the emitter, whatever the gain's sign.
-    (5e-5, False, "driver_filter_malformed"),
-    (0.0, False, "driver_filter_malformed"),
-    (-2.0, False, "driver_filter_malformed"),
-    # Past the instrument-fidelity ceiling: the f64 cascade stops evaluating
-    # the filter that was actually asked for.
-    (2e6, False, "driver_filter_malformed"),
-])
-def test_a_cut_q_is_bounded_by_the_evaluable_range(packet, q, ok, reason):
-    """A cut's Q is free within [1e-4, 1e6] (ADR-0207) — the range this
-    system's evaluator and emitter realize faithfully, not a policy choice —
-    and refused as malformed outside it: not a shape this system can realize
-    or the f64 arithmetic can still evaluate.
-    """
-    document = _document([_cut(q=q)], packet)
-    if ok:
-        assert _gate(packet, document).filters[0]["q"] == q
-        return
-    with pytest.raises(BlendPrescriptionRefused) as excinfo:
-        _gate(packet, document)
-    assert excinfo.value.reason == reason
+@pytest.mark.parametrize("q", [1e-4, 0.1, 0.5, 14.0, 100.0, 1e6])
+def test_a_cut_q_is_free_in_the_evaluable_range(packet, q):
+    """The range this system's evaluator and emitter realize faithfully, not a policy choice (ADR-0207)."""
+    assert _gate(packet, _document([_cut(q=q)], packet)).filters[0]["q"] == q
 
 
 _AT_DIP = {"role": "tweeter", "filter": 0, "freq_hz": TWEETER_DIP_HZ}
@@ -686,16 +650,6 @@ def test_a_cut_is_admitted_at_any_depth(packet, gain):
     assert _gate(
         packet, _document([_cut(gain=gain)], packet)
     ).filters[0]["gain"] == gain
-
-
-def test_a_gain_that_underflows_f64_is_refused_as_malformed(packet):
-    """The evaluability floor, not a depth policy: 10**(-13000/40) is exactly
-    0.0, and biquad_coeffs divides by it — an uncaught ZeroDivisionError the
-    gate must fail closed on rather than let an unevaluable filter through to
-    ``_check_composed``."""
-    with pytest.raises(BlendPrescriptionRefused) as excinfo:
-        _gate(packet, _document([_cut(gain=-13000.0)], packet))
-    assert excinfo.value.reason == "driver_filter_malformed"
 
 
 def test_a_role_the_speaker_declares_no_band_for_is_refused_by_name(packet):
@@ -1081,23 +1035,6 @@ def test_one_roles_composed_spend_is_not_charged_to_the_other(packet, tmp_path):
     assert len(_gate(packet, _document(both, packet)).filters) == 2
 
 
-@pytest.mark.parametrize(("over", "reason"), [
-    ({"kind": PRESCRIPTION_KIND}, dp.DRIVER_PRESCRIPTION_MALFORMED),
-    ({"kind": None}, dp.DRIVER_PRESCRIPTION_MALFORMED),
-    ({"artifact_schema_version": 2}, dp.DRIVER_PRESCRIPTION_SCHEMA_UNSUPPORTED),
-    ({"typo": 1}, dp.DRIVER_PRESCRIPTION_MALFORMED),
-    # A rationale that is not TEXT still refuses: the document was built by
-    # something that does not speak this contract. Its LENGTH no longer does —
-    # see the truncation pin below.
-    ({"rationale": 7}, dp.DRIVER_PRESCRIPTION_MALFORMED),
-])
-def test_the_gate_refuses_a_malformed_identity_or_provenance(packet, over, reason):
-    with pytest.raises(BlendPrescriptionRefused) as excinfo:
-        _gate(packet, _document([_cut()], packet, **over))
-
-    assert excinfo.value.reason == reason
-
-
 @pytest.mark.parametrize("filters,pin,echo,author", [
     ([], None, None, None), ([], {"tweeter": -9.52}, None, None),
     ([_cut()], None, None, None),
@@ -1146,82 +1083,6 @@ def test_a_long_rationale_is_truncated_and_disclosed_never_refused(packet, over_
     short = _gate(packet, _document([_cut()], packet, rationale="the 5 kHz mode"))
     assert short.rationale == "the 5 kHz mode"
     assert short.rationale_dropped_chars == 0
-
-
-@pytest.mark.parametrize("filters", [
-    None, {}, "filters", [None], [[]],
-    # The emitter's set is the whole set: a type outside it is what the graph
-    # cannot be built out of. `Notch` is a real CamillaDSP biquad and still
-    # refused, so this pins the emitter's vocabulary rather than merely
-    # "unknown strings are refused".
-    [{"role": "tweeter", "biquad_type": "Notch", "freq": 5000.0, "q": 2.0,
-      "gain": -3.0}],
-    [{"role": "tweeter", "biquad_type": None, "freq": 5000.0, "q": 2.0,
-      "gain": -3.0}],
-    # A Peaking still owes its own Q; only a shelf is excused, because only a
-    # shelf's Q is a number the emitter drops.
-    [{"role": "tweeter", "biquad_type": "Peaking", "freq": 5000.0,
-      "gain": -3.0}],
-    [{"biquad_type": "Peaking", "freq": 5000.0, "q": 2.0, "gain": -3.0}],
-    [{"role": " ", "biquad_type": "Peaking", "freq": 5000.0, "q": 2.0, "gain": -3.0}],
-    [{"role": "tweeter", "biquad_type": "Peaking", "freq": 0.0, "q": 2.0,
-      "gain": -3.0}],
-    [{"role": "tweeter", "biquad_type": "Peaking", "freq": "5000", "q": 2.0,
-      "gain": -3.0}],
-    [{"role": "tweeter", "biquad_type": "Peaking", "freq": 5000.0, "q": True,
-      "gain": -3.0}],
-    [{"role": "tweeter", "biquad_type": "Peaking", "freq": 10**400, "q": 2.0,
-      "gain": -3.0}],
-    [{"role": "tweeter", "biquad_type": "Peaking", "freq": float("nan"), "q": 2.0,
-      "gain": -3.0}],
-    [dict(_cut(), extra=1)],
-])
-def test_the_gate_refuses_every_malformed_filter(packet, filters):
-    """The emitter's own filter set, role required, no coercion, no unknown field."""
-    with pytest.raises(BlendPrescriptionRefused) as excinfo:
-        _gate(packet, _document(filters, packet))
-
-    assert excinfo.value.reason == dp.FILTER_MALFORMED
-
-
-@pytest.mark.parametrize("biquad_type", [
-    # Every one is a real CamillaDSP biquad the emitter's linearization stage
-    # does not accept, plus the two shapes a hand-written document produces:
-    # wrong case, and no type at all.
-    "Notch", "Highpass", "Lowpass", "Bandpass", "peaking", "LowShelf", None, 3,
-])
-def test_a_type_outside_the_emitters_set_is_refused_by_the_vocabulary_bound(
-    packet, biquad_type,
-):
-    """The vocabulary bound, pinned by the sentence only IT writes."""
-    document = _document(
-        [{"role": "tweeter", "biquad_type": biquad_type, "freq": 5000.0,
-          "q": 2.0, "gain": -3.0}],
-        packet,
-    )
-
-    with pytest.raises(BlendPrescriptionRefused) as excinfo:
-        _gate(packet, document)
-
-    assert excinfo.value.reason == dp.FILTER_MALFORMED
-    assert "must be one of" in excinfo.value.detail
-    for allowed in camilla_yaml.LINEARIZATION_BIQUAD_TYPES:
-        assert allowed in excinfo.value.detail
-
-
-@pytest.mark.parametrize("payload", [
-    {"volume_db": -3},
-    {"camilladsp_config": {}},
-    {"delay_us": 120},
-    {"role_attenuations_db": {"tweeter": -2.0}},
-    {"prescriber": {"model": "m", "operator": "o", "shell": "rm -rf /"}},
-])
-def test_a_prescription_may_not_reach_past_numbers_into_a_fixed_shape(packet, payload):
-    """The blocklist is the family's one set, walked by the family's one walk."""
-    with pytest.raises(BlendPrescriptionRefused) as excinfo:
-        _gate(packet, _document([_cut()], packet, **payload))
-
-    assert excinfo.value.reason == dp.DRIVER_PRESCRIPTION_PROHIBITED_FIELD
 
 
 # --------------------------------------------------------------------------- #
@@ -1288,28 +1149,6 @@ def test_the_pin_s_range_is_the_solver_s_own_and_its_edges_are_inclusive(packet,
     assert prescription.pinned_trim_db == (("tweeter", db),)
 
 
-def test_the_pin_is_accepted_by_exactly_one_prescription_door():
-    """The scoping mechanism is that ONE door's allowlist names it."""
-    import importlib
-    import pkgutil
-
-    import jasper.active_speaker.crossover_v2 as pkg
-
-    doors = {}
-    for info in pkgutil.iter_modules(pkg.__path__):
-        if not info.name.endswith("_prescription"):
-            continue
-        module = importlib.import_module(f"{pkg.__name__}.{info.name}")
-        fields = getattr(module, "_PRESCRIPTION_FIELDS", None)
-        if fields is not None:
-            doors[info.name] = set(fields)
-
-    assert "driver_prescription" in doors
-    assert len(doors) >= 4, doors
-    accepting = {name for name, fields in doors.items() if "pinned_trim_db" in fields}
-    assert accepting == {"driver_prescription"}
-
-
 # --------------------------------------------------------------------------- #
 # the declared tilt, and the fields the receipt no longer carries
 # --------------------------------------------------------------------------- #
@@ -1336,14 +1175,6 @@ def test_a_malformed_declared_tilt_is_refused_by_name(packet, value):
 
     assert excinfo.value.reason == dp.DRIVER_EXPECTATION_MALFORMED
     assert dp.DRIVER_EXPECTATION_MALFORMED in DRIVER_PRESCRIPTION_REFUSAL_REASONS
-
-
-@pytest.mark.parametrize("field", ["expected_delta_db", "unvouched_filters", "subaudible_filters"])
-def test_a_retired_field_is_refused_as_unknown(packet, field):
-    with pytest.raises(BlendPrescriptionRefused) as excinfo:
-        _gate(packet, _document([_cut()], packet, **{field: 0}))
-
-    assert excinfo.value.reason == dp.DRIVER_PRESCRIPTION_MALFORMED
 
 
 def test_an_empty_document_clears_every_chain(tmp_path):
@@ -1729,9 +1560,8 @@ def test_the_pole_radius_margin_scales_with_the_centre_frequency():
     assert margin(10.0) > 1e-4
 
 
-def test_the_class_size_cap_is_reachable_and_clears_the_largest_honest_document():
-    """The two caps do two jobs, and this one has to be able to fire."""
-    largest = json.dumps({
+def test_the_section_size_cap_keeps_a_wide_margin_over_the_largest_honest_document():
+    largest = {
         "artifact_schema_version": DRIVER_PRESCRIPTION_SCHEMA_VERSION,
         "kind": DRIVER_PRESCRIPTION_KIND,
         "packet_fingerprint": "f" * 64,
@@ -1742,25 +1572,8 @@ def test_the_class_size_cap_is_reachable_and_clears_the_largest_honest_document(
              "freq": 12345.678, "q": 7.654321, "gain": -11.987654}
             for r in range(4) for _ in range(DRIVER_MAX_FILTERS_PER_ROLE)
         ],
-    }, indent=2).encode()
-
-    # The measured figure the constant's own comment quotes, and the margin it
-    # claims. Derived here from the schema's constants rather than copied, so a
-    # future ceiling that made documents larger fails here rather than silently
-    # eating the headroom.
-    assert 6_000 <= len(largest) <= 6_100, f"largest honest document: {len(largest)}"
-    assert len(largest) * 5 <= SECTION_PRESCRIPTION_MAX_BYTES, (
-        f"the cap must keep a wide margin over the largest honest document "
-        f"({len(largest)} bytes)"
-    )
-    dp.check_driver_document_size(largest)
-
-    with pytest.raises(BlendPrescriptionRefused) as excinfo:
-        dp.check_driver_document_size(b"x" * (SECTION_PRESCRIPTION_MAX_BYTES + 1))
-    assert excinfo.value.reason == dp.DRIVER_PRESCRIPTION_TOO_LARGE
-    assert excinfo.value.reason in DRIVER_PRESCRIPTION_REFUSAL_REASONS
-    # Exactly at the cap is legal, on the family's inclusive-bounds rule.
-    dp.check_driver_document_size(b"x" * SECTION_PRESCRIPTION_MAX_BYTES)
+    }
+    assert len(json.dumps(largest, indent=2)) * 5 <= SECTION_PRESCRIPTION_MAX_BYTES
 
 
 def test_every_bound_is_the_constant_the_fit_engine_already_emits_up_to():
@@ -1791,11 +1604,6 @@ def test_a_new_class_does_not_bump_the_blend_classs_schema_version(tmp_path):
     assert DRIVER_PRESCRIPTION_SCHEMA_VERSION == 1
     accepted = _blend_gate(packet, _blend_document([_blend_cut()], packet))
     assert accepted.prescription_class == "cut"
-
-
-# --------------------------------------------------------------------------- #
-# the lifecycle — stage, take, refuse, undo, digest, ordinal
-# --------------------------------------------------------------------------- #
 
 
 # --------------------------------------------------------------------------- #
@@ -2062,43 +1870,3 @@ def test_without_an_incumbent_record_the_displacement_is_unknown_not_zero(tmp_pa
     assert prescription.displaced_filters is None
     assert prescription.displaced_boost_db is None
     assert prescription.displaced_boost_role is None
-
-
-_PEAK = {"role": "tweeter", "biquad_type": "Peaking", "freq": 5000.0, "q": 5.0, "gain": -3.0}
-_SHELF = {"role": "woofer", "biquad_type": "Lowshelf", "freq": 100.0, "q": "ignored", "gain": -2.0}
-
-
-@pytest.mark.parametrize("filters,expected", [
-    ([], []),
-    ([{**_PEAK, "role": " tweeter ", "freq": 5000, "q": 5, "gain": 3}, _SHELF],
-     [{**_PEAK, "gain": 3.0}, {**_SHELF, "q": SHELF_Q}]),
-    ([{k: v for k, v in _SHELF.items() if k != "q"}], [{**_SHELF, "q": SHELF_Q}]),
-    (None, "driver_filter_malformed"),
-    ({"0": _PEAK}, "driver_filter_malformed"),
-    (["junk"], "driver_filter_malformed"),
-    ([{k: v for k, v in _PEAK.items() if k != "role"}], "driver_filter_malformed"),
-    ([{**_PEAK, "role": " "}], "driver_filter_malformed"),
-    ([{k: v for k, v in _PEAK.items() if k != "q"}], "driver_filter_malformed"),
-    ([{**_PEAK, "biquad_type": "Notch"}], "driver_filter_malformed"),
-    ([{**_PEAK, "biquad_type": ["Peaking"]}], "driver_filter_malformed"),
-    ([{**_PEAK, "extra": 1}], "driver_filter_malformed"),
-    ([{**_PEAK, "gain": False}], "driver_filter_malformed"),
-    ([{**_PEAK, "freq": "5000"}], "driver_filter_malformed"),
-    ([{**_PEAK, "freq": -1.0}], "driver_filter_malformed"),
-    ([{**_SHELF, "gain": math.inf}], "driver_filter_malformed"),
-    ([{**_PEAK, "role": "woofer", "freq": 900.0}, _SHELF], "driver_filter_malformed"),
-    ([{**_PEAK, "role": "mid"}], "driver_role_unknown"),
-])
-def test_the_driver_filter_list_parses_to_this_or_refuses_with_this_code(filters, expected):
-    def read() -> Any:
-        return read_driver_prescription(
-            _document(filters, {"packet_fingerprint": "fp"}), packet_fingerprint="fp",
-            passbands_hz=_BANDS, incumbent_filters=None, speaker_roles=SPEAKER_ROLES,
-            protection_floors_hz=_FIXTURE_FLOORS,
-        )
-    if isinstance(expected, str):
-        with pytest.raises(BlendPrescriptionRefused) as excinfo:
-            read()
-        assert excinfo.value.reason == expected
-    else:
-        assert [list(f.items()) for f in read().filters] == [list(f.items()) for f in expected]

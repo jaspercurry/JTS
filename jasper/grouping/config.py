@@ -4,11 +4,11 @@
 
 """Multiroom grouping configuration: the ``/var/lib/jasper/grouping.env`` loader.
 
-The file is 0660 root:jasper and holds no secrets. Privileged reconcilers parse
-it as data and never import it into a root environment; the root Snapcast
-units read only the reconciler's derived argv file under ``/run``. A missing
-or malformed file is grouping OFF; an explicit ON that is inconsistent stays
-ON with an ``error`` string for the doctor.
+The file holds no secrets. Privileged reconcilers parse it as data and never
+import it into a root environment; the root Snapcast units read only the
+reconciler's derived argv file under ``/run``. A missing or malformed file is
+grouping OFF; an explicit ON that is inconsistent stays ON with an ``error``
+string for the doctor.
 """
 from __future__ import annotations
 
@@ -22,83 +22,59 @@ from jasper.platform.env_load import GROUPING_ENV_FILE, read_env_file_or_warn
 logger = logging.getLogger(__name__)
 
 
-# ---------- File layout ----------
-
-# The snapserver stream id — ONE definition: the argv builder names the pipe
-# source with it, the reconciler's binding pin re-binds persisted groups to it,
-# and the leader's runtime health checks clients against it. snapcast PERSISTS
-# group->stream assignments in server.json, so a stale binding silently mutes a
-# bond behind green health.
+# The snapserver stream id. snapcast PERSISTS group->stream assignments in server.json, so a
+# stale binding silently mutes a bond behind green health.
 SNAP_STREAM_ID = "jts"
 
 
-# ---------- Allowed value sets ----------
-
-# What this speaker plays out of its bond. "stereo" is the solo /
-# unsplit default; the rest are the channel-split assignments.
+# "stereo" is the solo / unsplit default.
 ALLOWED_CHANNELS = ("stereo", "left", "right", "mono")
 
-# This speaker's role in its bond. Empty string = unset.
+# Empty string = unset.
 ALLOWED_ROLES = ("leader", "follower")
 
-# snapclient playout buffer (ms). Higher = more drift headroom at the
-# cost of latency. Clamped, never an error.
+# snapcast playout buffer (ms). Higher = more drift headroom at the cost of latency.
+# Clamped, never an error.
 DEFAULT_BUFFER_MS = 400
 BUFFER_MS_LO = 150
 BUFFER_MS_HI = 1500
 
-# Snapcast client/output-path latency (ms). Distinct from the stream
-# buffer above: buffer_ms is the group/network playout budget; client
-# latency compensates a fixed PCM/DAC/backend path offset for one
-# snapclient. The shipped default COMPENSATES NOTHING: no measurement has
-# produced an offset that generalises across DACs, so a household that
-# hears its pair drift sets its own value rather than inheriting a wrong
-# one. Raising the default needs that measurement first.
+# Compensates one snapclient's fixed PCM/DAC/backend path offset (ms). The default
+# COMPENSATES NOTHING: no measurement has produced an offset that generalises across DACs,
+# so a household that hears its pair drift sets its own value.
 DEFAULT_CLIENT_LATENCY_MS = 0
 CLIENT_LATENCY_MS_LO = 0
 CLIENT_LATENCY_MS_HI = 1500
 
-# Leader-owned room/pair acoustic delay (ms), baked into the rendered
-# stereo stream by CamillaDSP. Positive-only: delay the early side to
-# meet the late side.
+# Leader-owned room/pair acoustic delay (ms), baked into the rendered stereo stream by
+# CamillaDSP. Positive-only: delay the early side to meet the late side.
 CHANNEL_DELAY_MS_LO = 0.0
 CHANNEL_DELAY_MS_HI = 100.0
 
-# Snapcast stream codec. "flac" is the lossless default (good drift
-# tolerance, modest CPU); "pcm" is uncompressed (lowest CPU, highest
-# bandwidth); "opus" is lossy (lowest bandwidth). A value outside this
-# set on an ENABLED config is fail-LOUD (sets `error`), never silently
-# corrected — an unknown codec would make snapserver refuse to start.
+# "flac" is lossless (good drift tolerance, modest CPU); "pcm" is uncompressed (lowest CPU,
+# highest bandwidth); "opus" is lossy (lowest bandwidth). An unknown codec is fail-LOUD,
+# never silently corrected, because snapserver would refuse to start.
 ALLOWED_CODECS = ("pcm", "flac", "opus")
 DEFAULT_CODEC = "flac"
 
-# Role-derived local-source parking. Keep this as a stable vocabulary
-# so reconcilers, web surfaces, and doctor checks can agree on *why*
-# local sources are unavailable without each re-deriving "role=follower".
 LOCAL_SOURCES_PARK_REASON_BONDED_FOLLOWER = "bonded_follower"
 
-# Per-member pair-balance trim (dB). Attenuate-only: balancing trims the
-# LOUDER speaker down — a boost would cost headroom and risk hearing
-# safety (enforced again fail-closed in outputd). The -24 floor marks
-# "misconfigured, not unbalanced" (industry trim ranges are ±10-15).
+# Pair-balance trim (dB). Attenuate-only: a boost would cost headroom and risk hearing
+# safety (outputd refuses it again). The -24 floor marks "misconfigured, not unbalanced"
+# (industry trim ranges are ±10-15).
 TRIM_DB_MIN = -24.0
 TRIM_DB_MAX = 0.0
 
-# A follower's leader_addr must be hostname/IPv4-shaped: it is consumed by
-# THREE surfaces (snapclient argv, the control-API volume forward's URL
-# build, the landing page's leader link) and a string with '/', '@', or
-# whitespace would reshape a URL rather than name a host. This is the same
-# hostname alphabet the browser local-web-host helper accepts before it
-# further rejects raw IPs for user-facing links.
+# hostname/IPv4-shaped, because leader_addr is also built into URLs (the control-API volume
+# forward, the landing page's leader link): a string with '/', '@' or whitespace would
+# reshape the URL. The same alphabet as deploy/assets/shared/js/local-web-host.js.
 _LEADER_ADDR_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]{0,253}$")
 
 
 def is_private_or_loopback_ipv4(value: str) -> bool:
-    """Whether ``value`` is a private/loopback IPv4 literal.
-
-    This is the one pure acceptance predicate shared by persisted bond-member
-    validation and the /rooms outbound SSRF guard. Hostnames and every IPv6
-    form fail closed; cross-speaker control URLs are deliberately IPv4-only.
+    """Whether ``value`` is a private/loopback IPv4 literal: the one acceptance predicate
+    shared by bond-member validation and the outbound SSRF guard. Hostnames and every IPv6
+    form fail closed.
     """
     try:
         ip = ipaddress.ip_address(value)
@@ -109,10 +85,8 @@ def is_private_or_loopback_ipv4(value: str) -> bool:
 
 @dataclass(frozen=True)
 class BondMember:
-    """One follower in a leader's bond roster: its LAN IPv4, directory
-    display name, and channel. Recorded on the LEADER at bond time so
-    :func:`jasper.web.rooms_setup._unbond` can disable EVERY member of an
-    N-member bond instead of only the single L/R sibling."""
+    """One follower in a leader's bond roster: its LAN IPv4, directory display name, and
+    channel."""
 
     addr: str
     name: str
@@ -121,58 +95,40 @@ class BondMember:
 
 @dataclass(frozen=True)
 class GroupingConfig:
-    """Resolved multiroom grouping configuration.
+    """Resolved multiroom grouping configuration; construct it via `load_config()`.
 
-    Construct via `load_config()` rather than directly so the env-file
-    parsing and validation happen in one place.
-
-    `error` is the fail-LOUD signal: it is non-None only when grouping
-    is enabled but the config is internally invalid. A disabled config
-    (or a valid enabled one) always has `error=None`.
+    `error` is the fail-LOUD signal: non-None only when grouping is enabled but the config is
+    internally invalid.
     """
 
     enabled: bool
     role: str            # "" | "leader" | "follower"
     channel: str         # one of ALLOWED_CHANNELS
     bond_id: str
-    # A follower's leader address. May be a literal IPv4 OR (preferred, and
-    # what the bond wizard now mints) a stable mDNS host like "jts3.local" —
-    # both are accepted because snapclient resolves either, and the .local
-    # handle survives the leader's DHCP IP churn (reconcile_plan.snapclient_argv).
+    # A follower's leader address: a literal IPv4 or an mDNS name like "jts3.local", which
+    # survives the leader's DHCP IP churn.
     leader_addr: str
     buffer_ms: int
     codec: str           # one of ALLOWED_CODECS
     error: str | None    # human-readable reason an ENABLED config is invalid; else None
-    # Pair-balance trim (TRIM_DB_MIN..0; 0 = none). Defaulted so the
-    # wide existing constructor surface (tests, fan-out payload builds)
-    # stays source-compatible — load_config always sets it explicitly.
+    # Pair-balance trim (TRIM_DB_MIN..0; 0 = none).
     trim_db: float = 0.0
     client_latency_ms: int = DEFAULT_CLIENT_LATENCY_MS
-    # Leader-owned rendered-channel acoustic delays for this room/pair.
-    # Followers persist but do not execute these; the leader's render
-    # graph consumes them when generating the shared stereo stream.
+    # Leader-owned: the leader's graph applies these to the shared stereo stream; a follower
+    # persists but does not execute them.
     left_delay_ms: float = 0.0
     right_delay_ms: float = 0.0
-    # The bond roster, LEADER only: who this leader's pair sibling IS,
-    # recorded at bond-forming time. peer_addr is the follower's LAN
-    # IPv4 (the cross-speaker control calls are IP-only by SSRF
-    # design); peer_name is its directory display name, kept so the
-    # peer can be re-found through discovery when DHCP moves its IP.
-    # Empty on followers and solo speakers (resolvers fall back to bond-id
-    # inference). Why a
-    # roster: inferring membership from "who on the LAN claims my
-    # bond_id" is ambiguous whenever a third device transiently claims
-    # the bond (every pair operation then fails with "found 2").
+    # LEADER only: its pair sibling, recorded at bond time, because inferring membership from
+    # "who on the LAN claims my bond_id" is ambiguous whenever a third device transiently
+    # claims it. peer_addr is an IPv4 (the cross-speaker calls are IP-only by SSRF design);
+    # peer_name lets discovery re-find the peer when DHCP moves its IP.
     peer_addr: str = ""
     peer_name: str = ""
-    # LEADER-only: every follower (addr/name/channel) recorded at bond
-    # time, so _unbond disables ALL members (not just the L/R sibling).
-    # Empty on followers and solo (the discovery fallback covers those).
+    # LEADER only: every follower recorded at bond time, so unbond disables ALL members.
     roster: tuple[BondMember, ...] = ()
 
 
-# The all-off, no-error config returned whenever the file is absent,
-# unreadable, or grouping is not explicitly ON.
+# Returned whenever the file is absent, unreadable, or grouping is not explicitly ON.
 _DISABLED = GroupingConfig(
     enabled=False,
     role="",
@@ -190,17 +146,13 @@ _DISABLED = GroupingConfig(
 
 
 def _parse_enabled(raw: str) -> bool:
-    """JASPER_GROUPING is ON only on an exact (trimmed, case-insensitive)
-    "on". Everything else — empty, "off", garbage — is OFF (fail-safe).
-    A broken value must never silently leave grouping ON.
-    """
+    """ON only on an exact (trimmed, case-insensitive) "on": a broken value must never leave
+    grouping ON."""
     return raw.strip().lower() == "on"
 
 
 def _parse_buffer_ms(raw: str) -> int:
-    """Parse the playout buffer; non-int falls back to the default,
-    then clamp into [BUFFER_MS_LO, BUFFER_MS_HI]. Never an error.
-    """
+    """Parse the playout buffer and clamp it; non-int falls back to the default."""
     try:
         val = int(raw.strip())
     except (ValueError, AttributeError):
@@ -241,30 +193,17 @@ def _parse_channel_delay_ms(raw: str, *, key: str) -> tuple[float, str | None]:
 
 
 def _scrub_roster_field(value: str) -> str:
-    """Replace the roster delimiters ("|" ",") and any control char (ord < 32)
-    with a space so an untrusted value can never RESHAPE the serialization — a
-    "|"/"," in the middle of a field would otherwise inject an extra member, and
-    a stray delimiter would split (drop) the record. Caller strips + length-caps.
-    A valid addr (IP/host) or channel (left/right/...) never contains these,
-    so scrubbing only ever neutralises a malformed/hostile value."""
+    """Replace the roster delimiters ("|" ",") and control chars with a space, so an untrusted
+    value cannot RESHAPE the serialization (inject, split or drop a member)."""
     return "".join(" " if (c in "|," or ord(c) < 32) else c for c in value)
 
 
 def format_roster(members) -> str:
-    """Serialize an iterable of :class:`BondMember` into the env-file value
-    for JASPER_GROUPING_ROSTER: ``addr|name|channel`` entries joined by ",".
+    """Serialize :class:`BondMember` entries for JASPER_GROUPING_ROSTER:
+    ``addr|name|channel`` joined by ",". Inverse of :func:`_parse_roster`.
 
-    PUBLIC (mirrors :func:`validate_grouping`): the cross-package write contract
-    used by jasper.control.handlers.grouping to build the env string — not a
-    private detail.
-
-    Members with an empty addr are skipped (a roster slot with no address is
-    meaningless). ALL THREE fields are sanitized via :func:`_scrub_roster_field`
-    — the "|"/"," delimiters and control chars become a space — then stripped and
-    length-capped, so NO untrusted field (addr, an mDNS directory name, or a
-    channel) can reshape the serialization (inject or drop a member). Sanitizing
-    is defence-in-depth under :func:`validate_grouping`, which the writer runs
-    whenever a roster is present. Inverse of :func:`_parse_roster`."""
+    A member with an empty addr is skipped. ALL THREE fields are scrubbed, stripped and
+    length-capped (the name is an untrusted mDNS directory name)."""
     out: list[str] = []
     for m in members:
         addr = _scrub_roster_field(str(m.addr)).strip()[:64]
@@ -277,14 +216,9 @@ def format_roster(members) -> str:
 
 
 def _parse_roster(raw: str) -> tuple[BondMember, ...]:
-    """Parse JASPER_GROUPING_ROSTER into a tuple of :class:`BondMember`.
-
-    TOTAL — never raises. Splits on "," into entries, each entry on "|"
-    into exactly ``addr|name|channel``; an entry without exactly three
-    parts, or with an empty addr, is silently skipped. Each field is
-    stripped. Inverse of :func:`format_roster`. Range/IP/channel
-    validation is the loud job of :func:`validate_grouping`, not this
-    parser."""
+    """Parse JASPER_GROUPING_ROSTER into a tuple of :class:`BondMember`. Never raises: an
+    entry without exactly three parts, or with an empty addr, is silently skipped; the loud
+    checks are :func:`validate_grouping`'s."""
     members: list[BondMember] = []
     for entry in (raw or "").split(","):
         parts = entry.split("|")
@@ -314,26 +248,12 @@ def validate_grouping(
     peer_name: str = "",
     roster: tuple[BondMember, ...] = (),
 ) -> str | None:
-    """The single grouping-validation rule for an ENABLED config.
+    """The single grouping-validation rule for an ENABLED config: an error string, or None
+    when valid. Used by :func:`load_config` on read AND by the ``/grouping/set`` endpoint
+    before it persists.
 
-    Returns a human-readable error string when the config is internally
-    inconsistent (the fail-LOUD reason the doctor/dashboard surface), or
-    None when valid. This is the ONE source of truth, used by
-    :func:`load_config` (validating a file on read) AND the
-    ``/grouping/set`` control endpoint (validating a write before it
-    persists) — so the two can never drift. Checked in order: bond_id,
-    channel, codec, role, follower-needs-leader_addr.
-
-    CODEC ASYMMETRY (intentional, not a bug): the ``/grouping/set`` endpoint
-    calls this WITHOUT a codec arg, so it validates against ``DEFAULT_CODEC``.
-    That is correct because the bond wizard never sets the codec — codec is an
-    operator-tuned knob (``JASPER_GROUPING_CODEC`` in grouping.env). The
-    control endpoint's read-modify-write (``_write_grouping``) does NOT touch
-    that key, so an operator's codec is PRESERVED across a wizard role change;
-    and :func:`load_config` re-validates the actually-persisted codec on read,
-    so a bad operator value still fails LOUD there. Validating the write path
-    against the default is thus safe: the write can never INTRODUCE a bad codec
-    (it never writes one), and the read path is the fail-loud backstop.
+    ``/grouping/set`` passes no ``codec``: it never writes that operator-tuned key, and
+    :func:`load_config` validates the persisted value.
     """
     if not bond_id:
         return "JASPER_GROUPING_BOND_ID is empty (grouping is on)"
@@ -390,26 +310,17 @@ def validate_grouping(
             "JASPER_GROUPING_PEER_NAME must be printable and at most "
             "64 characters"
         )
-    # Roster (leader only): delegate to validate_roster — the SAME rule the writer
-    # runs whenever a roster is present (including a DISABLED request), so an
-    # unvalidated member can never be persisted.
+    # The SAME rule the writer runs on a DISABLED request.
     return validate_roster(roster)
 
 
 def validate_roster(roster: tuple[BondMember, ...]) -> str | None:
-    """Validate a bond roster independently of the enabled-grouping fields.
+    """Validate a bond roster; an error naming the bad field, or None. An empty roster is
+    valid.
 
-    Every member's addr must be a private/loopback IPv4 (the SSRF-driven rule,
-    same as peer_addr), its channel a known one, its name bounded printable text.
-    Returns an error naming the bad field on the FIRST bad member, or None. An
-    empty roster is valid.
-
-    PUBLIC and standalone (NOT gated on enabled):
-    jasper.control.handlers.grouping calls this whenever a roster key is
-    present — including a `disabled` /grouping/set, whose
-    full validate_grouping is skipped — so a roster member with an injected foreign
-    addr or a malformed channel can never be persisted (it would otherwise become an
-    _unbond disable target, or — if a delimiter split it — an orphaned member)."""
+    Standalone, NOT gated on enabled: ``/grouping/set`` runs it whenever a roster key is
+    present, including a disabled request whose full :func:`validate_grouping` is skipped, so
+    an injected foreign addr can never be persisted as an unbond target."""
     for m in roster:
         if not is_private_or_loopback_ipv4(m.addr):
             return (
@@ -430,24 +341,11 @@ def validate_roster(roster: tuple[BondMember, ...]) -> str | None:
 
 
 def load_config(path: str = GROUPING_ENV_FILE) -> GroupingConfig:
-    """Load the GroupingConfig from the wizard-owned env file.
+    """Load the GroupingConfig from the wizard-owned env file. Never raises.
 
-    Pure except for the single read of `path`. Total — never raises on
-    a missing file or bad input.
-
-    Resolution:
-      - File absent / unreadable => the all-off config (error=None).
-      - JASPER_GROUPING not exactly "on" => disabled, error=None
-        (fail-safe to solo; a plain "off" is not an error).
-      - Enabled but internally inconsistent => enabled stays True and
-        `error` carries a specific reason (fail-LOUD; the doctor
-        surfaces it). Invalid cases, checked in order:
-          * bond_id empty
-          * channel not in ALLOWED_CHANNELS
-          * codec not in ALLOWED_CODECS
-          * role not in ALLOWED_ROLES
-          * role == "follower" and leader_addr empty
-      - buffer_ms is always parsed + clamped, never an error.
+    An absent/unreadable file, or JASPER_GROUPING not exactly "on", is the all-off config with
+    no error. An enabled config that :func:`validate_grouping` refuses keeps ``enabled=True``
+    and carries the reason in ``error``. buffer_ms is clamped, never an error.
     """
     src = read_env_file_or_warn(path, logger=logger)
 
@@ -526,41 +424,26 @@ def load_config(path: str = GROUPING_ENV_FILE) -> GroupingConfig:
 
 
 def is_active_member(cfg: GroupingConfig) -> bool:
-    """Is this speaker an ACTIVE member of a running bond — enabled AND valid?
+    """Is this speaker an ACTIVE member of a running bond — enabled AND valid? PURE.
 
-    A bond's snapcast units only run when the config is enabled and has no
-    `error` (the reconciler refuses to start a broken bond; see
-    :func:`jasper.multiroom.reconcile_plan.plan`). So "active member" = a speaker
-    whose local audio is actually part of a synced stream. PURE.
-
-    Distinct from ``cfg.enabled``, which is True even for a fail-LOUD
-    invalid config (nothing is streaming there, so it is NOT an active member).
+    Distinct from ``cfg.enabled``, which stays True for an invalid config, where nothing is
+    streaming.
     """
     return cfg.enabled and cfg.error is None
 
 
 def is_active_leader(cfg: GroupingConfig) -> bool:
-    """Is this speaker the ACTIVE LEADER of a running bond — an active member
-    whose role is leader? PURE; composed from :func:`is_active_member`,
-    mirroring :func:`follower_leader_addr`.
+    """Is this speaker the ACTIVE LEADER of a running bond? PURE.
 
-    The ONE predicate behind every "this speaker plays its own channel
-    through the Snapcast round-trip, so it must compensate that delay"
-    decision. It is shared on purpose so the WRITER of the bonded-leader
-    AirPlay offset (:func:`jasper.multiroom.reconcile.airplay_grouping_env`)
-    and the OBSERVERS of that state (the ``/state`` snapshot + doctor check in
-    :mod:`jasper.multiroom.airplay_latency` / the grouping doctor checks)
-    can never disagree about whether the offset is armed — a divergence would
-    make the observability lie about what the speaker is actually doing."""
+    Shared by the WRITER of the bonded-leader AirPlay offset
+    (:func:`jasper.multiroom.grouping_env.airplay_grouping_env`) and its OBSERVERS
+    (:mod:`jasper.multiroom.airplay_latency`, the doctor), so they cannot disagree about
+    whether the offset is armed."""
     return is_active_member(cfg) and cfg.role == "leader"
 
 
 def follower_leader_addr(cfg: GroupingConfig) -> str | None:
-    """The leader's handle when ``cfg`` is an ACTIVE bonded FOLLOWER, else
-    None. The one predicate behind every pair-forward gate (jasper-control's
-    /volume*, /transport/*, and /source/select proxy paths, plus the voice
-    tools' loopback reuse of it) — composed from :func:`is_active_member` so
-    bond-validity semantics can grow in one place. PURE."""
+    """The leader's handle when ``cfg`` is an ACTIVE bonded FOLLOWER, else None. PURE."""
     if is_active_member(cfg) and cfg.role == "follower" and cfg.leader_addr:
         return cfg.leader_addr
     return None
@@ -572,11 +455,8 @@ def is_bonded_follower(cfg: GroupingConfig) -> bool:
 
 
 def local_sources_park_reason(cfg: GroupingConfig) -> str | None:
-    """Why local music sources are parked for this config, else ``None``.
-
-    This is the role-policy single source of truth. It deliberately knows
-    nothing about systemd units, USB gadgets, or wizard toggles; those are
-    source-resource details consumed by the reconciler and UI/state layers.
+    """Why local music sources are parked for this config, else ``None``. The role policy
+    only; ``effective_role`` adds what actually landed.
     """
     if is_bonded_follower(cfg):
         return LOCAL_SOURCES_PARK_REASON_BONDED_FOLLOWER

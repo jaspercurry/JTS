@@ -2,12 +2,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The music-source label/unit tables shared across the audio-health leaves.
-
-A leaf on purpose (see ``_health_fields``'s docstring for the pattern): the
-composer, the source/timing cards and the incident-row builder all key off
-the same source id -> label and systemd-unit tables, and none of them may
-import another to get it.
+"""The music-source label and unit tables shared across the audio-health
+leaves (see ``_health_fields`` for why this is a leaf).
 """
 from __future__ import annotations
 
@@ -27,14 +23,14 @@ SOURCE_OFF_DRIFT_UNITS = {
     for lifecycle in local_source_lifecycles()
 }
 
-# The one household-facing sentence for a source whose renderer has failed.
-# Which unit failed and how belongs to doctor's per-renderer checks.
+# The household sentence for a source whose renderer has failed. Which unit
+# failed and how belongs to doctor's per-renderer checks.
 SOURCE_UNAVAILABLE_DETAIL = (
     f"JTS could not start this source. {RESTART_REMEDY} {DIAGNOSTICS_REMEDY}"
 )
 
-# ...and for a source still running after the household turned it Off. Saving
-# the choice again is what re-runs the reconciler that stops it.
+# For a source still running after the household turned it Off. Saving the
+# choice again re-runs the reconciler that stops it.
 SOURCE_OFF_DRIFT_DETAIL = (
     "It is still running even though Playback sources has it turned off. Set it "
     "to Off again in Playback sources to clear this."

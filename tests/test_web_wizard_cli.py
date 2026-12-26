@@ -110,8 +110,13 @@ def test_main_binds_the_execstart_defaults(
 def test_main_serves_the_inherited_listener_not_a_fresh_bind(
     wizard_harness, module, prog, default_port
 ):
-    inherited = object()
-    record = wizard_harness(module, [inherited])
+    """An install swaps the code before the ``.socket`` unit, so the unit may
+    still pass listeners of an older release: the port says which one is ours."""
+    other, inherited = (
+        SimpleNamespace(getsockname=lambda port=port: ("127.0.0.1", port))
+        for port in (default_port + 1, default_port)
+    )
+    record = wizard_harness(module, [other, inherited])
     assert module.main(["--host", "10.0.0.5", "--port", "1"]) == 0
     assert record["target"] is inherited
 

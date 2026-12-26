@@ -23,11 +23,11 @@ from jasper.audio_measurement.evidence_reasons import (
     TAKE_CURVES_NOT_BANKED,
 )
 from jasper.audio_measurement.seat_figures import band_indices, figure_level_db
+from jasper.audio_measurement.series_stats import magnitude_db
 from jasper.audio_measurement.sweep_levels import snr_trusted
 from jasper.platform.json_fields import finite_float
 
-#: Applied before the log so a bin that cancelled to exactly zero banks a number instead of
-#: ``-inf``, which is not JSON.
+#: Keeps a bin that cancelled to exactly zero out of a divisor.
 _MAGNITUDE_FLOOR = 1e-12
 
 #: Minimum search half-width; narrow bands need room outside the main lobe.
@@ -221,10 +221,6 @@ def gradient_residual_db(
         return None
     ideal = np.exp(-2j * np.pi * freqs[inside] * abs(float(arrival_gap_s)))
     return float(np.mean(magnitude_db(np.asarray(rear_stage_ratio, dtype=np.complex128)[inside] + ideal)))
-
-
-def magnitude_db(values: Any) -> np.ndarray:
-    return 20.0 * np.log10(np.maximum(np.abs(np.asarray(values)), _MAGNITUDE_FLOOR))
 
 
 def _third_octaves(freqs: np.ndarray,

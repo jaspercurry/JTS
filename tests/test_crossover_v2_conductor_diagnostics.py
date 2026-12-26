@@ -230,7 +230,6 @@ def test_jts3_derived_hf_ceiling_drives_production_conductor_composition(tmp_pat
         _band, cap = resolve_driver_excitation_ceilings(
             profile,
             fingerprint,
-            program_admission=True,
         )
         caps[role] = float(cap)
     # Probe (a): context caps == admission caps == the derived {-8, -33.2}.

@@ -103,67 +103,16 @@ def test_transport_failure_raises_control_error():
     assert not isinstance(excinfo.value, client.ControlResponseTooLarge)
 
 
-async def test_async_client_adjust_and_set_volume(server):
+async def test_async_client_adjusts_the_volume(server):
     c = client.AsyncControlClient(server)
     r1 = await c.adjust_volume(5)
     assert r1.json()["echo"] == {"delta_percent": 5}
-    r2 = await c.set_volume(
-        30,
-        source="usbsink",
-        observation_initial=True,
-    )
-    assert r2.json()["echo"] == {
-        "percent": 30,
-        "source": "usbsink",
-        "observation_initial": True,
-    }
 
 
 async def test_async_client_raises_control_error_when_down():
     c = client.AsyncControlClient("http://127.0.0.1:1", timeout=0.2)
     with pytest.raises(client.ControlError):
         await c.get("/state")
-
-
-async def test_async_client_post_threads_headers_to_request(monkeypatch):
-    """AsyncControlClient.post(headers=...) forwards the headers to _request —
-    the seam the autonomous re-grouping path (Phase D) uses to attach the
-    household credential (X-JTS-Household) on a daemon-side /grouping/set."""
-    seen: dict = {}
-
-    def fake_request(method, path, *, base_url=client.DEFAULT_BASE_URL,
-                     body=None, data=None, timeout=client.DEFAULT_TIMEOUT,
-                     headers=None, max_bytes=client.LOCAL_RESPONSE_MAX_BYTES):
-        seen.update(method=method, path=path, headers=headers)
-        return client.ControlResponse(200, b"{}")
-
-    monkeypatch.setattr(client, "_request", fake_request)
-    c = client.AsyncControlClient("http://127.0.0.1:8780")
-    r = await c.post(
-        "/grouping/set", {"enabled": True},
-        headers={"X-JTS-Household": "secret"},
-    )
-    assert r.status == 200
-    assert seen["method"] == "POST"
-    assert seen["path"] == "/grouping/set"
-    assert seen["headers"] == {"X-JTS-Household": "secret"}
-
-
-async def test_async_client_headers_default_none_is_backward_compatible(monkeypatch):
-    """headers defaults to None, so the existing positional callers (bridge.py
-    binds .request as a callable) keep working unchanged."""
-    seen: dict = {}
-
-    def fake_request(method, path, *, base_url=client.DEFAULT_BASE_URL,
-                     body=None, data=None, timeout=client.DEFAULT_TIMEOUT,
-                     headers=None, max_bytes=client.LOCAL_RESPONSE_MAX_BYTES):
-        seen["headers"] = headers
-        return client.ControlResponse(200, b"{}")
-
-    monkeypatch.setattr(client, "_request", fake_request)
-    c = client.AsyncControlClient("http://127.0.0.1:8780")
-    await c.request("GET", "/state")
-    assert seen["headers"] is None
 
 
 # ----------------------------------------------------------------------

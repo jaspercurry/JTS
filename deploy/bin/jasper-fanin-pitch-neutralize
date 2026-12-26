@@ -4,48 +4,22 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# Combo-mode host-slaved USB clock (C6) — belt-and-braces pitch neutralize.
+# Resets the gadget's "Capture Pitch 1000000" control to neutral. ExecStopPost= of
+# jasper-fanin.service: SIGKILL, an OOM kill and a watchdog abort skip the daemon's own
+# reset, and a host must never stay slaved to a dead daemon.
 #
-# Invoked from jasper-fanin.service's ExecStopPost. On SIGKILL / OOM-kill /
-# watchdog abort the daemon's in-process pitch neutralize is skipped, and a host
-# must never stay slaved to a command from a daemon that is no longer running.
-# This helper resets the gadget's "Capture Pitch 1000000" ctl to the neutral
-# value (1000000).
+# A script, not an inline `sh -c` in the unit: systemd reads `%%` as an escaped `%`, so
+# `${card%%,*}` would run as the SHORTEST match `${card%,*}`, which is wrong for a
+# `hw:Card,dev,subdev` device.
 #
-# WHY A SHIPPED HELPER, NOT INLINE `sh -c` IN THE UNIT: systemd consumes `%%`
-# in a unit's command line as a specifier escape, so an inline
-# `card="${card%%,*}"` runs as the SHORTEST-match `${card%,*}`, which is wrong
-# for any `hw:Card,dev,subdev` device. A shipped script has no `%` gymnastics
-# and is unit-testable on its own.
+# The gate is the daemon's own: it writes a pitch only when BOTH JASPER_FANIN_HOST_CLOCK
+# and JASPER_FANIN_USB_DIRECT are on, with the words of `jasper_env::env_switch` (1, true,
+# yes, on, enabled). A narrower gate would leave a box without this reset.
 #
-# The owner gate matches the daemon: fan-in writes a non-neutral pitch only when
-# BOTH JASPER_FANIN_HOST_CLOCK and JASPER_FANIN_USB_DIRECT are on in the
-# same env snapshot ExecStopPost sees. Requiring both flags avoids touching the
-# mixer control while direct USB capture is disarmed.
+# The card comes from JASPER_FANIN_USB_DIRECT_DEVICE, as in `ctl_card_from_capture`.
 #
-# "On" is the daemon's own switch vocabulary (`jasper_env::env_switch`:
-# 1, true, yes, on, enabled; trimmed, case-insensitive). A narrower gate would
-# leave a box the daemon armed running the servo without post-stop
-# neutralization.
-#
-# The card is derived from JASPER_FANIN_USB_DIRECT_DEVICE (default
-# hw:UAC2Gadget) so a device override redirects the belt to the right card (no
-# hardcoded card drift; the in-daemon actuator derives the same card via
-# `ctl_card_from_capture`). Strip a `plughw:`/`hw:` prefix and any `,dev,subdev`
-# tail down to the bare card token (e.g. `UAC2Gadget`), which is what
-# `amixer -c` takes.
-#
-# Fail-soft, in two layers:
-#   - Owner-gate mismatch (not the clock owner, or the flags aren't both enabled)
-#     exits 0 here — a clean no-op, no amixer invoked.
-#   - A missing card (combo off, gadget torn down) or an amixer error does NOT
-#     exit 0: the final line `exec`s amixer, so the script's exit status IS
-#     amixer's, which is non-zero on those cases. That is deliberately harmless
-#     because jasper-fanin.service invokes this with a leading `-` on the
-#     ExecStopPost line, so systemd treats any non-zero exit as non-fatal to the
-#     stop. (We keep `exec` rather than swallowing the code so a real amixer
-#     failure still surfaces its exit status in the journal for debugging, instead
-#     of being masked to a silent 0.)
+# A missing card or an amixer error gives a non-zero exit, so that the journal shows it. The
+# unit's leading `-` keeps that harmless.
 
 set -uo pipefail
 
@@ -65,15 +39,9 @@ is_on() {
     esac
 }
 
-# Owner gate: BOTH flags must be on. Anything else is not-the-owner → do
-# nothing (fail-soft exit 0).
 is_on "$HOST_CLOCK" || exit 0
 is_on "$USB_DIRECT" || exit 0
 
-# Derive the bare card token from the capture device: drop a plughw:/hw: prefix,
-# then drop any ,dev,subdev tail. Done with bash parameter expansion in a real
-# script (no systemd %-escaping to fight): the longest-match ${card%%,*} is safe
-# here.
 card="${DEVICE#plughw:}"
 card="${card#hw:}"
 card="${card%%,*}"

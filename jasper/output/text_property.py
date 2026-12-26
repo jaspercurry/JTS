@@ -5,9 +5,8 @@
 """Read one small board-identity text file, fail-soft.
 
 Devicetree publishes the board model and the fitted HAT's ID EEPROM as
-NUL-terminated string files under ``/proc/device-tree``; ``config.txt`` is
-ordinary text. Every caller here wants the same thing: absence and
-unreadability are ordinary answers about the hardware, not errors to raise.
+NUL-terminated string files under ``/proc/device-tree``. Absence and unreadability
+are ordinary answers about the hardware, not errors to raise.
 """
 from __future__ import annotations
 

@@ -40,18 +40,17 @@ def _unconfigured_status(values: Mapping[str, str]) -> dict[str, Any] | None:
 def _sampled(status: dict[str, Any]) -> dict[str, Any]:
     """Stamp a card with the wall-clock second it was observed.
 
-    ``time.time()``, not this cache's injected ``clock``: that one is
-    monotonic and paces the TTL, while ``sampled_at`` is aged by a ``/state``
-    consumer against its own wall clock.
+    ``time.time()``, not this cache's injected ``clock``: that one is monotonic
+    and paces the TTL, while the consumer ages ``sampled_at`` against its own
+    wall clock.
     """
     return {**status, "sampled_at": time.time()}
 
 
 def failed_status(error: str = "probe failed") -> dict[str, Any]:
     """The card for a probe this box could not make, stamped as observed now.
-
-    Shared with jasper-control's ``/state`` aggregator, which answers with it
-    when the cache itself raises — the same key set either way.
+    Also ``state_aggregate.ha_status``'s answer when the cache itself raises, so
+    the key set is the same either way.
     """
     return _sampled(home_assistant.failed_status(error))
 
@@ -81,11 +80,9 @@ class HomeAssistantStatusCache:
     checking/stale status immediately. An env file without usable credentials
     is answered with no probe at all.
 
-    Every card carries ``sampled_at``: the wall-clock second the cache
-    accepted the reading it is showing, or ``None`` before the first one.
-    A ``checking``/``stale`` card carries the stamp of the older reading it
-    still renders, so a ``/state`` consumer can age what it is looking at
-    rather than only learning that it is not fresh.
+    ``sampled_at`` is the wall-clock second of the reading the card shows, or
+    ``None`` before the first one. A ``checking``/``stale`` card keeps the stamp
+    of the older reading, so a consumer can age it.
     """
 
     def __init__(

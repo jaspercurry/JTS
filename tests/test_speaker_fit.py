@@ -17,7 +17,6 @@ from jasper.active_speaker.capture_schedule import prepare_plan_captures
 from jasper.active_speaker.crossover_envelope_v2 import _envelope
 from jasper.active_speaker.timing_status import timing_status_lines
 from jasper.active_speaker.baseline_profile import BASELINE_PROFILE_KIND, SCHEMA_VERSION
-from jasper.active_speaker.round_bank import bank_round
 from jasper.active_speaker.branch_chain import radiating_band_hz
 from jasper.active_speaker.crossover_section import sections_by_role
 from jasper.active_speaker.branch_target import branch_target
@@ -57,7 +56,7 @@ from jasper.audio_measurement.program_analysis.model import (
 )
 from jasper.active_speaker.tuning_calls import tune_call
 from jasper.cli import round_views, tune
-from tests.crossover_v2_banked_round import bank_executor_take, bank_measure_round
+from tests.crossover_v2_banked_round import bank_executor_take, bank_measure_round, bank_round_beside
 from tests.engine_twin import FakeRecords
 from jasper.active_speaker.crossover_v2.evidence_packet import EVIDENCE_KEY
 from jasper.active_speaker.round_packet import _fits, write_round_packet
@@ -899,7 +898,7 @@ def test_packet_fits_only_drivers_and_keeps_refusal_codes(speaker_round, tmp_pat
         groups.append(group)
     write_manifest(root, groups=groups)
     mark_state(inputs.session_dir, "applied")
-    banked = bank_round(inputs.session_dir, campaign_root=tmp_path / "bank", design_draft_path=root / "design-draft.json")
+    banked = bank_round_beside(inputs.session_dir, campaign_root=tmp_path / "bank", design_draft_path=root / "design-draft.json")
     packet = json.loads((banked.path / "packet.json").read_text())
     assert len(packet["fits"]) == 2
     fits = {fit["role"]: fit for fit in packet["fits"]}
@@ -964,7 +963,7 @@ def test_banked_speaker_packet_fits_every_selected_pose_and_role(
     applied_path.write_text(json.dumps({**_fixture_applied_profile(fc_hz=2400),
                                        "kind": BASELINE_PROFILE_KIND, "artifact_schema_version": SCHEMA_VERSION}))
     mark_state(inputs.session_dir, "applied")
-    banked = bank_round(inputs.session_dir, campaign_root=tmp_path / "bank", design_draft_path=root / "design-draft.json", applied_profile_path=applied_path,
+    banked = bank_round_beside(inputs.session_dir, campaign_root=tmp_path / "bank", design_draft_path=root / "design-draft.json", applied_profile_path=applied_path,
                         view_runner=round_views.run_bookkeeping)
     packet = json.loads((banked.path / "packet.json").read_text())
     expected = {(g["set_id"], t["take_id"], t["pose"]["azimuth_deg"], g["capture_basis"]["role"])
@@ -1056,7 +1055,7 @@ def test_first_speaker_round_banks_its_timing_read_and_no_candidate(
                                                 "pose": group["takes"][0]["pose"]}])
     write_manifest(root, groups=[older, group] if trial else [group, older])
     mark_state(inputs.session_dir, "applied")
-    banked = bank_round(inputs.session_dir, campaign_root=tmp_path / "bank", design_draft_path=root / "design-draft.json", applied_profile_path=tmp_path / "absent.json")
+    banked = bank_round_beside(inputs.session_dir, campaign_root=tmp_path / "bank", design_draft_path=root / "design-draft.json")
     packet = json.loads((banked.path / "packet.json").read_text())
     assert "commissioning" not in packet
     assert not (banked.path.parent / "commissioning.json").exists()

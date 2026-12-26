@@ -24,9 +24,9 @@ from jasper.volume.volume_state import VolumeState
 if TYPE_CHECKING:
     from jasper.local_sources.spotify_router import Router
 
-# Every `# lazy: import cost` below defers for one reason: jasper-control is
-# resident, so the coordinator/actuator graph (~16 modules, ~1.5 MB) must stay
-# off the resident set of a box that never reaches those endpoints.
+# Every `# lazy: import cost` below has one reason: jasper-control is resident, so
+# the coordinator/actuator graph (~16 modules, ~1.5 MB) must stay out of a
+# process that never reaches those endpoints.
 
 logger = logging.getLogger(__name__)
 
@@ -37,11 +37,9 @@ _spotify_router_lock = threading.Lock()
 
 
 def read_volume_state() -> "VolumeState":
-    """Read the canonical volume projection without constructing actuators.
-
-    GET /volume is polled by the visible landing page. Its read path therefore
-    stays persistence-only: no Camilla socket, renderer probe, Spotify account
-    registry, or OAuth client construction.
+    """The canonical volume projection, from persistence only: the visible
+    landing page polls GET /volume, so this must open no Camilla socket, renderer
+    probe or OAuth client.
     """
     persistence = VolumePersistence(volume_state_path())
     return VolumeState.from_record(persistence.load())
@@ -76,10 +74,7 @@ async def with_coordinator(
     camilla_port: int,
 ) -> Any:
     """Build a VolumeCoordinator for one operation, run `op(coord)`, dispose.
-
-    Per-request like `dispatch_transport`, so this stdlib HTTP server never
-    holds a long-lived asyncio loop. `op` is an async callable taking the live
-    coordinator and returning the request's result."""
+    Per request, so this stdlib HTTP server holds no long-lived asyncio loop."""
     from jasper.volume.volume_coordinator import build_volume_coordinator  # lazy: import cost, see module header
 
     coord = build_volume_coordinator(

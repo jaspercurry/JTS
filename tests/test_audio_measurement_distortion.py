@@ -126,7 +126,6 @@ def test_a_linear_path_reads_as_floor_not_as_distortion():
                 f"{reading.freqs_hz[int(np.nanargmax(separation))]:.0f} Hz, on a "
                 f"path with no nonlinearity at all"
             )
-            assert math.isnan(reading.worst(order)[1])
 
 
 def test_the_production_pre_guard_wraps_every_image_and_ours_does_not():

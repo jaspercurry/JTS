@@ -223,8 +223,7 @@ async def _run_solo_restore(tmp_path, monkeypatch) -> Path:
     # No stash — forces the re_emit arm (test_restore_action_re_emits_when_
     # stash_is_missing_gone_or_pipe_shaped pins the "stash=None -> re_emit"
     # decision this relies on).
-    monkeypatch.setattr(leader_config, "read_stash", lambda: None)
-    monkeypatch.setattr(leader_config, "_clear_stash", lambda: None)
+    monkeypatch.setattr(leader_config, "PRIOR_STASH", str(tmp_path / "no-stash.txt"))
 
     async def fake_apply_dsp_config(*, prepare=None, **kwargs):
         if prepare is not None:

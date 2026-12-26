@@ -2,8 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Evidence for roleful active-speaker CamillaDSP graphs."""
-
 from __future__ import annotations
 
 import logging
@@ -13,6 +11,7 @@ import yaml
 
 from jasper.camilla.config_contract import DRIVER_DOMAIN_PAIR_TRIM_FILTER as _DRIVER_DOMAIN_PAIR_TRIM
 from jasper.camilla.emit import mono_sum_sources
+from jasper.camilla.graph_yaml import load_graph_yaml
 from jasper.platform.biquad import PEAK_EPS_DB
 from jasper.platform.json_fields import as_float, finite_float, issue as _issue
 from jasper.platform.log_event import log_event
@@ -46,13 +45,10 @@ from ..graph_evidence import filter_params as _filter_params, filter_type as _fi
 from ..graph_safety import (
     TWEETER_PROTECTIVE_HP_MIN_CORNER_HZ,
     GraphView,
-    bass_extension_block_valid,
     bass_management_corner_matched,
-    mains_highpass_present,
     mixer_output_proved as _mixer_output_proved,
     output_terminally_muted,
     pipeline_contains_chain,
-    sub_guard_present,
     truthy_bool as _truthy_bool,
     view_from_yaml_dict,
 )
@@ -73,37 +69,25 @@ from ..rear_calibration import RearCalibrationError, compile_rear_stages, read_r
 
 logger = logging.getLogger(__name__)
 
-# The only split graphs this door can prove. Both run every output live through a
-# protective per-driver chain; they differ only in the pre-split prefix
-# (program-domain headroom + preference EQ vs inter-speaker channel-select).
+# The only split graphs this door can prove. They differ in the pre-split prefix alone: program-domain headroom +
+# preference EQ, or the inter-speaker channel-select.
 _PROVABLE_SOURCES = (ACTIVE_BASELINE_SOURCE, ACTIVE_DRIVER_DOMAIN_SOURCE)
 
 ACTIVE_SPLIT_MIXER_PREFIX = "split_active_"
 
 
-#: The one NUMERIC refusal in this walk, named apart from the shape refusals
-#: because two other seams key on it rather than re-deriving the condition. A
-#: shape refusal says the graph is not the emitter's; this one says the graph IS
-#: the emitter's and its arithmetic no longer holds — a different remedy
-#: (re-emit, not re-commission). It judges the whole graph; the string stays
-#: stable for the seams that key on it (#5909).
+#: The one NUMERIC refusal in this walk, named because graph selection and the statefile convergence key on it. A
+#: shape refusal says the graph is not the emitter's; this one says the graph IS the emitter's and its arithmetic no
+#: longer holds, so the remedy is a re-emit, not a new commissioning (#5909).
 LINEARIZATION_HEADROOM_UNPROVEN_CODE = "active_linearization_headroom_unproven"
 
-#: Journal name for the same event — a grep contract, so a rename is visible as
-#: one.
 EVENT_LINEARIZATION_HEADROOM_UNPROVEN = (
     "active_speaker.linearization_headroom_unproven"
 )
 
 
 def _pipeline_mixer_names(payload: dict[str, Any]) -> list[str]:
-    """The names of the ``Mixer`` pipeline steps in order (``Filter`` steps
-    excluded).
-
-    ``GraphView.pipeline_steps`` captures only ``Filter`` steps, so the
-    channel-select / split mixer ORDER — which the driver-domain arm must prove —
-    is read from the parsed payload here rather than from the shared view.
-    """
+    """The ``Mixer`` pipeline steps in order, read from the raw payload because ``GraphView`` drops them."""
     pipeline = payload.get("pipeline")
     if not isinstance(pipeline, list):
         return []
@@ -118,9 +102,7 @@ def _pipeline_mixer_names(payload: dict[str, Any]) -> list[str]:
 
 
 def _channel_select_precedes_split(mixer_names: list[str]) -> bool:
-    """True iff a ``channel_select`` Mixer step runs strictly before the
-    ``split_active_*`` Mixer step — the inter-speaker pick before the
-    intra-speaker driver split. Fails closed (missing either -> ``False``)."""
+    """Whether the inter-speaker pick runs strictly before the intra-speaker driver split."""
     if _channel_select_mixer_name not in mixer_names:
         return False
     select_idx = mixer_names.index(_channel_select_mixer_name)
@@ -132,12 +114,9 @@ def _channel_select_precedes_split(mixer_names: list[str]) -> bool:
 
 
 def _program_domain_filter_step_names(view: GraphView) -> tuple[str, ...]:
-    """Filter names wired to the stereo program bus ``[0, 1]``.
-
-    A driver-domain follower has no program-domain Filter step at all: it mixes
-    channel_select -> optional pair trim -> split_active, then filters physical
-    driver outputs. So a Filter step on exactly channels [0, 1] is Layer B/C
-    leaking onto the follower, except for the dedicated pair-balance trim.
+    """Filter names wired to the stereo program bus ``[0, 1]``, the pair-balance trim excepted. A driver-domain
+    follower mixes channel_select -> optional pair trim -> split_active and then filters physical driver outputs,
+    so any other step there is Layer B/C leaking onto the follower.
     """
     names: list[str] = []
     for step in view.pipeline_steps:
@@ -153,9 +132,9 @@ def _room_peq_filter_names(view: GraphView) -> tuple[str, ...]:
 
 
 def _program_layers_behind_headroom(view: GraphView) -> tuple[str, ...]:
-    """Room and blend filters wired at or behind the headroom gain, where
-    ``program_peak`` reads them as preference EQ, which rides uncharged
-    (ADR-0121)."""
+    """Room and blend filters wired at or behind the headroom gain, where ``program_peak`` reads them as preference
+    EQ, which rides uncharged (ADR-0121).
+    """
     behind: list[str] = []
     seen = False
     for step in view.pipeline_steps:
@@ -168,11 +147,7 @@ def _program_layers_behind_headroom(view: GraphView) -> tuple[str, ...]:
 def _driver_domain_pair_trim_between_select_and_split(
     payload: dict[str, Any],
 ) -> bool:
-    """Prove ``channel_select -> pair_balance_trim -> split_active_*`` order.
-
-    ``GraphView`` intentionally stores only Filter steps, so this raw-pipeline
-    check owns the mixed Mixer/Filter ordering proof for the optional pair trim.
-    """
+    """Prove ``channel_select -> pair_balance_trim -> split_active_*`` order."""
     pipeline = payload.get("pipeline")
     if not isinstance(pipeline, list):
         return False
@@ -264,17 +239,12 @@ def _rear_stage_evidence(
     contract: OutputContract,
     document: Mapping[str, Any] | None,
 ) -> tuple[dict[int, int], tuple[str, ...], str | None]:
-    """``(stage names to skip per channel, the stage's mixer names, unproven code)``.
+    """``(filters to skip per channel, the stage's mixer names, unproven code)``.
 
-    Every side's stage is proved by RECOMPILING it from the saved document
-    (ADR-0481) and requiring the graph's leading post-split fragment to EQUAL
-    the result: filters by name AND value, both branch mixers, the step order,
-    and each step's channels. A
-    name pattern proves nothing — the channel a step is pointed at, a filter's
-    parameters and the branch routing are all outside it.
-
-    No document means no fragment is tolerated: ``rear_out*`` names are then as
-    unrecognised as any other, exactly as before the stage existed.
+    Every side's stage is proved by RECOMPILING it from the saved document (ADR-0481) and requiring the graph's
+    leading post-split fragment to EQUAL the result. A name pattern proves nothing: the channel a step is pointed at,
+    a filter's parameters and the branch routing are all outside it. With no document, a ``rear_out*`` name is as
+    unrecognised as any other.
     """
     if not document:
         return {}, (), None
@@ -325,38 +295,9 @@ def _rear_stage_evidence(
     )
 
 
-def _pipeline_names_for_channels(
-    payload: dict[str, Any],
-    *,
-    channels: set[int],
-) -> tuple[str, ...]:
-    pipeline = payload.get("pipeline")
-    if not isinstance(pipeline, list):
-        return ()
-    out: list[str] = []
-    for raw_step in pipeline:
-        step = raw_step if isinstance(raw_step, dict) else {}
-        if step.get("type") != "Filter":
-            continue
-        step_channels = _filter_step_channels(step)
-        if step_channels is None:
-            continue
-        # A Camilla filter step may intentionally apply one role's baseline
-        # chain to multiple outputs at once, for example both stereo woofers.
-        # For per-output evidence we only need to prove that the requested
-        # output is covered by the chain.
-        if not channels.issubset(step_channels):
-            continue
-        out.extend(str(name) for name in step.get("names", []) if name is not None)
-    return tuple(out)
-
-
 def _post_split_gain_issues(payload: dict[str, Any]) -> list[dict[str, str]]:
-    """Gain filters after the active split must remain non-positive.
-
-    Program-domain preference EQ can legitimately boost before the split because
-    every driver limiter remains downstream. After the split, an added positive
-    Gain could sit behind that limiter and defeat the active-output ceiling.
+    """Program-domain preference EQ may boost before the split, because every driver limiter is downstream. After the
+    split, a positive Gain could sit behind that limiter and defeat the active-output ceiling.
     """
 
     pipeline = payload.get("pipeline")
@@ -552,16 +493,14 @@ def _baseline_gain_limiter_safe(
         and gain_params.get("mute") is False
         and _filter_type(payload, limiter_name) == "Limiter"
         and clip_limit is not None
-        and clip_limit <= 0.0
+        and clip_limit <= BASELINE_LIMITER_CLIP_LIMIT_DB
     )
 
 
 def _program_headroom_issues(payload: dict[str, Any]) -> list[dict[str, str]]:
-    """The numeric refusal: with its own headroom gain applied, the graph must
-    not lift any output above unity on the grid (#5909, ADR-0324).
-
-    Asked only of a graph whose shape already proved, so this code never rides
-    along with a shape refusal.
+    """With its own headroom gain applied, the graph must not lift any output above unity on the grid (#5909,
+    ADR-0324). Asked only of a graph whose shape already proved, so this code never rides along with a shape
+    refusal.
     """
     try:
         peak = program_peak(payload, charged=True)
@@ -587,7 +526,7 @@ def _linearization_filter_safe(
     name: str,
     biquad_types: tuple[str, ...],
 ) -> bool:
-    """Check slot shape and finite gain; the whole-graph check owns headroom."""
+    """Slot shape and a finite gain; the whole-graph check owns headroom."""
 
     if _filter_type(payload, name) != "Biquad":
         return False
@@ -604,17 +543,12 @@ def _consume_linearization_chain(
     payload: dict[str, Any],
     role: str,
 ) -> tuple[int, bool]:
-    """Advance ``cursor`` past a well-formed Layer-1a linearization run for
-    ``role``: an optional named leading shelf, then 0..N named peaking filters,
-    then an optional trailing Highshelf taper, in the emitter's own naming
-    convention.
+    """Advance ``cursor`` past ``role``'s linearization run: an optional leading shelf, 0..N peaking filters, an
+    optional trailing Highshelf taper, in the emitter's names.
 
-    Returns ``(new_cursor, ok)``; ``ok`` is False iff a recognized
-    linearization-named filter has the wrong Biquad subtype for its slot or a
-    non-finite gain. A name at ``cursor`` outside the convention is not an
-    error: zero filters are consumed and the caller's tail check decides whether
-    what remains is a legal chain. A boost is judged with the whole graph by
-    :func:`_program_headroom_issues`.
+    ``ok`` is False iff a filter with such a name has the wrong Biquad subtype for its slot or a non-finite gain. A
+    name outside the convention consumes nothing: the caller's tail check decides whether what remains is a legal
+    chain.
     """
 
     index = cursor
@@ -654,7 +588,7 @@ def _baseline_output_chain(
     bass_management_highpass: bool,
     rear_stage_lead: int = 0,
 ) -> tuple[tuple[str, str], ...] | None:
-    """Prove the exact emitter-owned chain before the canonical limiter."""
+    """Prove the exact emitter-owned chain up to its canonical limiter."""
 
     names = _post_split_filter_names(payload, channel=channel)[rear_stage_lead:]
     if assignment.role == "subwoofer":
@@ -717,8 +651,6 @@ def _baseline_output_chain(
             return None
         crossovers.append((direction, name))
         cursor += 1
-    # Layer-1a driver linearization: immediately after the crossover HP/LP,
-    # before bass-extension.
     cursor, linearization_ok = _consume_linearization_chain(
         chain, cursor, payload, assignment.role,
     )
@@ -770,15 +702,12 @@ def _excited_rear_protected(
     assignment: Any,
     index: int,
 ) -> bool:
-    """Whether an EXCITED rear output is protected without its pending mute.
+    """Whether an EXCITED rear output is protected without its pending mute, which would make a take that measures the
+    rear record silence.
 
-    A take that measures the rear drives it on its own program channel, so the
-    terminal mute ADR-0316 otherwise requires would record silence instead of a
-    sweep. What replaces the mute is proof that the signal reaching the rear
-    passes exactly the chain its role's primary output passes — the same
-    filters, in ONE grouped step over both outputs, carrying that role's
-    limiter. Never an authority for a household graph: the caller hands in the
-    take's own excited targets, which no saved file can claim.
+    What replaces the mute (ADR-0316) is proof that the rear passes exactly the chain its role's primary output
+    passes: the same filters, in ONE grouped step over both outputs, carrying that role's limiter. Never an authority
+    for a household graph: the caller hands in the take's own excited targets, which no saved file can claim.
     """
     role_outputs = {
         item.physical_output_index for item in contract.assignments
@@ -875,7 +804,6 @@ def _driver_domain_pair_trim_safe(
     payload: dict[str, Any],
     view: GraphView,
 ) -> bool:
-    """Optional pair-balance trim must be a non-positive Gain on the stereo bus."""
     present = (
         _DRIVER_DOMAIN_PAIR_TRIM in view.filters
         or any(_DRIVER_DOMAIN_PAIR_TRIM in step.names for step in view.pipeline_steps)
@@ -919,9 +847,9 @@ def _rear_output_issues(
     rear_lead: dict[int, int], rear_unproven: str | None,
     rear_calibration: Mapping[str, Any] | None, excited_target_ids: Collection[str],
 ) -> list[dict[str, str]]:
-    """A rear physical output plays only behind the calibration stage the SAVED
-    document compiles to (ADR-0318, ADR-0481). Anything else — no document, a stage that
-    is not that one, every emitter but the baseline's — must stay silent."""
+    """A rear physical output plays only behind the calibration stage the SAVED document compiles to (ADR-0318,
+    ADR-0481). Anything else must stay silent.
+    """
     issues: list[dict[str, str]] = []
     for assignment in contract.assignments:
         if assignment.output_variant == "rear" and assignment.physical_output_index is not None:
@@ -931,9 +859,8 @@ def _rear_output_issues(
                 mute_gain_db=STARTUP_MUTE_GAIN_DB,
             ):
                 continue
-            # The third arm: a measurement take that names this rear as one of
-            # its excited targets. It cannot be muted and has no document yet —
-            # it is being measured to author one — so the role chain proves it.
+            # A measurement take that names this rear as an excited target cannot be muted and has no document yet: it
+            # is measured to author one. The role chain proves it.
             if measurement_target_id(assignment.role, assignment.output_variant) in excited_target_ids:
                 if _excited_rear_protected(
                     payload, contract, assignment=assignment, index=index,
@@ -996,20 +923,17 @@ def _commission_mute_issues(view: GraphView) -> list[dict[str, str]]:
     )]
 
 
-def _bass_extension_issues(
-    view: GraphView, bass_profile_summary: Mapping[str, Any] | None,
-) -> list[dict[str, str]]:
-    if bass_profile_summary is None:
-        return [_issue(
-            "blocker", "bass_extension_evidence_missing",
-            "baseline-shaped graph requires explicit bass-extension profile evidence",
-        )]
-    bass_evidence = bass_extension_block_valid(view, bass_profile_summary)
-    if bass_evidence.valid:
+def _bass_extension_issues(view: GraphView) -> list[dict[str, str]]:
+    """A static graph carries no dynamic-bass filter: the snapshot door
+    (:func:`~.bass_extension.classify_bass_extension_graph`) strips the block it proved.
+    """
+    names = set(view.filters).union(*(step.names for step in view.pipeline_steps))
+    carried = sorted(name for name in names if name.startswith("bass_ext"))
+    if not carried:
         return []
     return [_issue(
-        "blocker", bass_evidence.reason,
-        "baseline-shaped graph does not match its evaluated bass-extension profile",
+        "blocker", "bass_extension_block_forbidden",
+        "the graph carries dynamic-bass filters the saved tune does not declare: " + ", ".join(carried),
     )]
 
 
@@ -1017,8 +941,8 @@ def _mixer_sequence_issues(
     mixer_names: list[str], expected_split: str | None, *,
     driver_domain: bool, rear_stage_mixers: tuple[str, ...],
 ) -> list[dict[str, str]]:
-    # A proven rear calibration stage adds exactly the branch mixers the
-    # recompiled fragment wires, in its order; nothing else is post-split.
+    # A proven rear stage adds exactly the branch mixers the recompiled fragment wires, in its order; nothing else is
+    # post-split.
     expected_mixers = (
         (_channel_select_mixer_name, expected_split)
         if driver_domain and expected_split is not None
@@ -1083,11 +1007,9 @@ def _program_prefix_issues(payload: dict[str, Any], view: GraphView) -> list[dic
 def _driver_domain_prefix_issues(
     payload: dict[str, Any], view: GraphView, mixer_names: list[str],
 ) -> list[dict[str, str]]:
-    """The leader baked Layer B/C, so a follower carries NO program-domain
-    prefix: its inter-speaker channel-select (a Mixer step, read from the
-    parsed pipeline order) runs strictly before the intra-speaker split, and
-    no program-domain headroom gain leaked in (its presence would mean an
-    un-relocated Layer B/C)."""
+    """The leader baked Layer B/C, so a follower carries NO program-domain prefix: a headroom gain here means an
+    un-relocated Layer B/C.
+    """
     issues: list[dict[str, str]] = []
     if _channel_select_mixer_name not in mixer_names:
         issues.append(_issue(
@@ -1145,139 +1067,42 @@ def _baseline_output_scope_issues(
 
 
 def _bass_management_issues(
-    payload: dict[str, Any], view: GraphView, *,
-    by_output: dict[int, OutputAssignment], sub_outputs: set[int], mains_low_outputs: set[int],
+    view: GraphView, *, by_output: dict[int, OutputAssignment],
+    sub_outputs: set[int], mains_low_outputs: set[int],
 ) -> list[dict[str, str]]:
-    """A sub topology DEMANDS the sub guard (the sub output is band-limited +
-    excursion-limited + gain<=0) AND the complementary mains high-pass on every
-    main's lowest driver — the two halves of one crossover. A half-present
-    crossover (sub LP without the mains HP, or a sub output missing its
-    low-pass) is fail-closed UNSAFE."""
-    issues: list[dict[str, str]] = []
-    for index in sorted(sub_outputs):
-        if not sub_guard_present(
-            view, channels={index}, lowpass_name=_sub_lowpass_name(),
-            gain_name=_sub_baseline_gain_name(), limiter_name=_sub_baseline_limiter_name(),
-            limiter_clip_ceiling_db=BASELINE_LIMITER_CLIP_LIMIT_DB,
-        ):
-            issues.append(_issue(
-                "blocker", "active_baseline_sub_guard_missing",
-                "active baseline subwoofer output is not band-limited, "
-                "excursion-limited, and non-positive-gain on DAC output "
-                f"{index + 1}",
-            ))
-    if not mains_low_outputs:
-        issues.append(_issue(
+    """The one crossover of a sub topology has both halves, at one corner. A sub low-pass at another corner than the
+    mains high-pass leaves the sub reproducing midrange, or a mid-band hole.
+    """
+    if len(sub_outputs) != 1 or not mains_low_outputs:
+        return [_issue(
             "blocker", "active_baseline_bass_mgmt_mains_missing",
-            "saved topology has a subwoofer but no main lowest-driver "
-            "output to carry the complementary bass-management high-pass",
-        ))
-    else:
-        # The emitter folds the bass-management HP into the lowest
-        # driver's role-grouped Filter step (one step targets all of that
-        # role's outputs), so the HP is proven once against the whole
-        # lowest-driver output set — woofer for active mains, full_range
-        # for passive.
-        low_role = next(
-            (by_output[index].role for index in sorted(mains_low_outputs) if index in by_output),
-            "full_range",
-        )
-        bass_highpass_name = _bass_management_hp_name(low_role)
-        if (
-            not mains_highpass_present(
-                view, channels=mains_low_outputs, highpass_name=bass_highpass_name,
-            )
-            or not _bass_management_filter_safe(
-                payload, name=bass_highpass_name, direction="highpass",
-            )
-        ):
-            issues.append(_issue(
-                "blocker", "active_baseline_bass_mgmt_highpass_missing",
-                "active baseline main lowest-driver outputs are missing "
-                "the complementary bass-management high-pass on DAC "
-                "outputs "
-                + ", ".join(str(index + 1) for index in sorted(mains_low_outputs))
-                + f" ({low_role})",
-            ))
-        elif not bass_management_corner_matched(
-            view, lowpass_name=_sub_lowpass_name(), highpass_name=bass_highpass_name,
-        ):
-            # Both halves exist, but at DIFFERENT corners — not two halves
-            # of one crossover. A split crossover (e.g. an 80 Hz mains HP
-            # under a 1000 Hz sub LP) leaves the sub reproducing midrange or
-            # a mid-band hole. The emitter drives both from one Fc, so this
-            # only fires on a corrupted/tampered statefile — fail closed.
-            issues.append(_issue(
-                "blocker", "active_baseline_bass_mgmt_corner_split",
-                "active baseline sub low-pass and mains bass-management "
-                "high-pass are at different corners — not two halves of "
-                "one crossover (the crossover Fc has been split)",
-            ))
-    return issues
-
-
-def _baseline_driver_filter_issues(
-    payload: dict[str, Any], *, channel: int, role: str, limiter_name: str, tweeter: bool,
-) -> list[dict[str, str]]:
-    issues: list[dict[str, str]] = []
-    gain_name = _baseline_gain_name(role)
-    names = _pipeline_names_for_channels(payload, channels={channel})
-    if limiter_name not in names or gain_name not in names:
-        issues.append(_issue(
-            "blocker", "active_baseline_driver_chain_missing",
-            "active baseline graph does not wire gain and limiter "
-            f"filters for DAC output {channel + 1} ({role})",
-        ))
-    limiter_params = _filter_params(payload, limiter_name)
-    limiter_clip = finite_float(limiter_params.get("clip_limit"))
-    if (
-        _filter_type(payload, limiter_name) != "Limiter"
-        or limiter_clip is None
-        or limiter_clip > 0.0
+            "bass management needs one subwoofer output and a main "
+            "lowest-driver output to carry the complementary high-pass",
+        )]
+    low_role = by_output[min(mains_low_outputs)].role
+    if bass_management_corner_matched(
+        view, lowpass_name=_sub_lowpass_name(),
+        highpass_name=_bass_management_hp_name(low_role),
     ):
-        issues.append(_issue(
-            "blocker", "active_baseline_limiter_invalid",
-            "active baseline limiter is missing or unsafe for "
-            f"DAC output {channel + 1} ({role})",
-        ))
-    gain = finite_float(_filter_params(payload, gain_name).get("gain"))
-    if gain is None or gain > 0.0:
-        issues.append(_issue(
-            "blocker", "active_baseline_gain_positive",
-            "active baseline driver gain is missing or positive for "
-            f"DAC output {channel + 1} ({role})",
-        ))
-    if tweeter:
-        highpass_names = [
-            name for name in names
-            if _filter_type(payload, name) == "BiquadCombo"
-            and str(_filter_params(payload, name).get("type") or "")
-            == "LinkwitzRileyHighpass"
-            and (as_float(_filter_params(payload, name).get("freq")) or 0.0)
-            > 0.0
-        ]
-        if not highpass_names:
-            issues.append(_issue(
-                "blocker", "active_baseline_tweeter_highpass_missing",
-                "active baseline tweeter output is missing a "
-                f"wired high-pass filter on DAC output {channel + 1}",
-            ))
-    return issues
+        return []
+    return [_issue(
+        "blocker", "active_baseline_bass_mgmt_corner_split",
+        "active baseline sub low-pass and mains bass-management "
+        "high-pass are not two halves of one crossover: a half is missing "
+        "or their corners differ",
+    )]
 
 
 def _baseline_driver_chain_issues(
     payload: dict[str, Any], contract: OutputContract, *,
     by_output: dict[int, OutputAssignment], rear_lead: dict[int, int],
-    mains_low_outputs: set[int], tweeter_outputs: set[int], way_counts: set[int],
+    mains_low_outputs: set[int], way_counts: set[int],
 ) -> list[dict[str, str]]:
     issues: list[dict[str, str]] = []
     crossovers_by_role: dict[str, tuple[tuple[str, str], ...]] = {}
     for index in sorted(by_output):
         assignment = by_output[index]
         role = assignment.role
-        # The sub output's protection is proven by _bass_management_issues
-        # (its gain/limiter names are sub-specific, not role-derived). Its
-        # post-limiter tail still needs the same fail-closed check as a main.
         limiter_name = (
             _sub_baseline_limiter_name() if role == "subwoofer" else _baseline_limiter_name(role)
         )
@@ -1315,11 +1140,6 @@ def _baseline_driver_chain_issues(
                 ))
         issues += _post_limiter_tail_issues(payload, channel=index, limiter_name=limiter_name)
         issues += _post_split_delay_issues(payload, channel=index)
-        if role != "subwoofer":
-            issues += _baseline_driver_filter_issues(
-                payload, channel=index, role=role, limiter_name=limiter_name,
-                tweeter=index in tweeter_outputs,
-            )
     for lower_role, upper_role in _mismatched_crossover_pairs(
         payload, crossovers_by_role, way_counts,
     ):
@@ -1335,17 +1155,11 @@ def _active_graph_evidence(
     text: str,
     contract: OutputContract,
     summary: dict[str, Any],
-    bass_profile_summary: Mapping[str, Any] | None,
     rear_calibration: Mapping[str, Any] | None = None,
     excited_target_ids: Collection[str] = (),
 ) -> dict[str, Any]:
-    # Parse the text ONCE. `payload` gives the two distinct parse-error codes
-    # callers branch on (which the shared view collapses to parsed_ok=False) and
-    # backs the baseline path's raw-dict accessors; the normalised view is built
-    # from that SAME dict via view_from_yaml_dict (list-only, like the candidate
-    # dialect), so the text is never yaml.safe_load-ed twice.
     try:
-        payload = yaml.safe_load(text)
+        payload = load_graph_yaml(text)
     except yaml.YAMLError as exc:
         return {"issues": [_issue(
             "blocker", "camilla_yaml_unparseable",
@@ -1393,7 +1207,7 @@ def _active_graph_evidence(
         else set(required_indexes)
     )
     issues += _commission_mute_issues(view)
-    issues += _bass_extension_issues(view, bass_profile_summary)
+    issues += _bass_extension_issues(view)
     mixer_names = _pipeline_mixer_names(payload)
     active_way_counts = {
         way_count
@@ -1415,10 +1229,8 @@ def _active_graph_evidence(
         for item in contract.protected_assignments
         if item.physical_output_index is not None and item.role == "tweeter"
     }
-    # All physical outputs the saved topology assigns (roleful drivers + sub +
-    # full-range passive mains). A bass-managed passive main is a full_range
-    # output — legitimately routed but NOT roleful — so the unknown-output
-    # guard below must treat it as known, not as an unexpected leak.
+    # A bass-managed passive main is a full_range output: routed, but NOT roleful. The unknown-output check must know
+    # it.
     known_indexes = {
         int(item.physical_output_index)
         for item in contract.assignments
@@ -1433,13 +1245,12 @@ def _active_graph_evidence(
     issues += _baseline_output_scope_issues(graph_indexes, known_indexes)
     if contract.subwoofer_present:
         issues += _bass_management_issues(
-            payload, view, by_output=by_output,
+            view, by_output=by_output,
             sub_outputs=sub_outputs, mains_low_outputs=mains_low_outputs,
         )
     issues += _baseline_driver_chain_issues(
         payload, contract, by_output=by_output, rear_lead=rear_lead,
-        mains_low_outputs=mains_low_outputs, tweeter_outputs=tweeter_outputs,
-        way_counts=active_way_counts,
+        mains_low_outputs=mains_low_outputs, way_counts=active_way_counts,
     )
     if not issues:
         issues.extend(_program_headroom_issues(payload))

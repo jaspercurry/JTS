@@ -23,11 +23,13 @@ from .model import (
     RepeatFit,
     SummedAlignmentReference,
     SummedFit,
-    VERIFY_TRACKING_SMOOTHING_FRACTION,
 )
 from .response import predicted_branch_sum, summed_model_residual_delay_us
 
 Score = Callable[[int, float], float]
+
+#: Both sums are smoothed over 1/6 octave before they are compared.
+SMOOTHING_FRACTION = 6
 
 
 def alignment_delay_grid(fc_hz, anchor_delay_us, seed_delay_us, delay_bounds_us):
@@ -45,15 +47,17 @@ def alignment_delay_grid(fc_hz, anchor_delay_us, seed_delay_us, delay_bounds_us)
 def summed_fit_comparator(W, T, reference, band_hz, anchor_delay_us) -> Score:
     """``W`` and ``T`` are on ``reference.freqs_hz``: every analysis FFT is :data:`ANALYSIS_NFFT` points."""
     # A 1/N-octave box has half-width 1/(2N) octaves. Retain its edge samples.
-    radius = 2 ** (0.5 / VERIFY_TRACKING_SMOOTHING_FRACTION)
+    radius = 2 ** (0.5 / SMOOTHING_FRACTION)
     lo, hi = band_hz
     axis = reference.freqs_hz
     mask = (axis >= lo / radius) & (axis <= hi * radius)
     axis, W, T = axis[mask], W[mask], T[mask]
-    band = analysis._band_mask(axis, band_hz)
-    measured = analysis.smooth_fractional_octave(axis, reference.magnitude_db[mask], VERIFY_TRACKING_SMOOTHING_FRACTION)[band]
+    band = (axis >= lo) & (axis <= hi)
+    if not np.any(band):
+        raise ValueError("the timing fit's band has no frequency bins")
+    measured = analysis.smooth_fractional_octave(axis, reference.magnitude_db[mask], SMOOTHING_FRACTION)[band]
     # smooth_fractional_octave's boxes, read in band only: the search scores thousands of delays (#6227).
-    first, last = analysis.fractional_octave_windows(axis, axis[band], VERIFY_TRACKING_SMOOTHING_FRACTION)
+    first, last = analysis.fractional_octave_windows(axis, axis[band], SMOOTHING_FRACTION)
 
     # The pooled fit and each repeat's fit revisit the same delays.
     @functools.cache
@@ -64,8 +68,10 @@ def summed_fit_comparator(W, T, reference, band_hz, anchor_delay_us) -> Score:
         )
         prefix = np.concatenate(([0.0], np.cumsum(predicted.real ** 2 + predicted.imag ** 2)))
         smoothed = 10 * np.log10(np.maximum((prefix[last] - prefix[first]) / (last - first), 1e-12))
-        rms, _ = analysis._offset_invariant_rms_and_max(measured, smoothed)
-        return rms
+        # Mean-centred: a gain difference (microphone, session volume) is no timing error.
+        error = measured - smoothed
+        error -= float(np.mean(error))
+        return float(np.sqrt(np.mean(error ** 2)))
 
     return score
 

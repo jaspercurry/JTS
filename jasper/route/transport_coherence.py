@@ -45,13 +45,9 @@ def transport_topology_for_coupling(
 ) -> TransportTopology:
     """Return the concrete transport topology this box's env implies.
 
-    The three shapes and what each is: see
-    :data:`jasper.fanin.coupling.TRANSPORT_SHAPES`' constants.
-    They are told apart by the two markers in ``outputd_env`` — see those
-    constants for why the observed playback device is not the discriminator.
-
-    THE FAN-IN -> CAMILLADSP HOP DOES NOT BRANCH: it is Ring A on every box
-    (ADR-0100).
+    Its three shapes (:data:`jasper.fanin.coupling.TRANSPORT_SHAPES`) are told
+    apart by the two markers in ``outputd_env``. THE FAN-IN -> CAMILLADSP HOP DOES
+    NOT BRANCH: it is Ring A on every box (ADR-0100).
 
     ``read_saved_topology`` replaces the saved-topology read the ACTIVE width
     needs, so one pass's consumers can share a single memoized read.
@@ -59,24 +55,16 @@ def transport_topology_for_coupling(
 
     fanin_values: Mapping[str, str] = fanin_env or {}
     outputd_values: Mapping[str, str] = outputd_env or {}
-    # The MARKER, not the observed device, selects the post-DSP shape. On an
-    # armed active endpoint the post-DSP hop is the ACTIVE ring: a different
-    # device, a different file, and a per-driver width the topology decides,
-    # where Ring B is a full-range stereo program.
     active_endpoint = ring_active_endpoint_armed(outputd_values)
     dac_content_lane = dac_content_lane_marker_armed(outputd_values)
-    # Read the saved topology ONLY where an axis actually depends on it: the
-    # ACTIVE ring's width, which only the ring arm publishes. Every other axis —
-    # the format, Ring A's width, Ring B's — is topology-free, so the other
-    # arms answer for the shipped geometry without touching the disk.
+    # Read the saved topology ONLY where an axis depends on it: the ACTIVE ring's
+    # width. The other arms answer for the shipped geometry without touching the
+    # disk.
     read = read_saved_topology or load_topology_for_wire
     wire = resolve_ring_wire(
         read() if active_endpoint and not dac_content_lane else None
     )
     wire_format = wire.sample_format
-    # Ring A (fan-in -> CamillaDSP, jts_ring_capture). Its wire comes from the
-    # one resolver every declaring end reads, so /state reports the geometry the
-    # ring is actually built to rather than a literal that can disagree with it.
     fanin_to_camilla: dict[str, Any] = {
         "transport": "shm_ring",
         "path": resolve_ring_path(fanin_values.get(RING_PATH_ENV_VAR)),
@@ -107,8 +95,6 @@ def transport_topology_for_coupling(
             # outputd's own STATUS spelling (`rust/jasper-outputd/src/snapshot.rs`).
             outputd_content_source="dac_content_ring",
         )
-    # Ring B (CamillaDSP -> outputd, jts_ring_playback), or the ACTIVE ring
-    # on an armed roleful box.
     post_dsp_path = resolve_outputd_ring_path(
         outputd_values.get(OUTPUTD_RING_PATH_ENV_VAR)
     )
@@ -130,12 +116,8 @@ def transport_topology_for_coupling(
             "channels": post_dsp_channels,
             "sample_rate": DEFAULT_SAMPLE_RATE,
         },
-        # NO latency geometry here. A transport shape is one answer for
-        # every ring box, and the graphs on those boxes carry different
-        # chunk/target (a floor clamped to the ring's capacity, or the
-        # certified pair on an end-to-end ring graph). The plan answers
-        # that axis twice, per box: `settings` for policy and
-        # `camilla_emitted` for what the loaded config declares.
+        # NO latency geometry here: a transport shape is one answer for every ring
+        # box, and the graphs on those boxes can carry different chunk/target.
         camilla={"capture_resampler": None},
         outputd_content_source="shm_ring",
     )
@@ -150,18 +132,10 @@ def transport_coherence_errors(
 ) -> tuple[str, ...]:
     """Return contradictions across the complete Camilla/outputd transport.
 
-    ``TransportTopology`` is the policy source. This function compares its two
-    runtime consumers without re-deriving endpoint strings in reconcilers or
-    doctor checks. Missing Camilla evidence is not itself an error; a concrete
-    contradiction is.
+    Missing Camilla evidence is not itself an error; a concrete contradiction is.
 
     ``allow_grouping_capture`` admits the paired crossover's Snapcast input.
     Other capture devices must still match the fan-in program ring.
-
-    Both ring SHAPES take the same branch: :data:`COUPLING_SHM_RING` and
-    :data:`TRANSPORT_SHM_RING_ACTIVE` differ in WHICH post-DSP endpoint they
-    expect, and the endpoint comparison reads that from the resolved topology
-    rather than re-deriving it.
     """
 
     outputd_values: Mapping[str, str] = outputd_env or {}
@@ -175,7 +149,6 @@ def transport_coherence_errors(
     errors: list[str] = []
 
     def _compare_lane_channels(lane: Mapping[str, Any], hop: str) -> None:
-        """Compare one hop's declared channel count against Camilla's loaded one."""
         expected_channels = lane.get("channels")
         observed = devices.get(f"{hop}_channels")
         if not isinstance(expected_channels, int) or not isinstance(observed, int):

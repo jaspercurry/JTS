@@ -21,8 +21,6 @@ if TYPE_CHECKING:
 
 
 def evaluate_output_topology(topology: OutputTopology) -> dict[str, Any]:
-    """Return deterministic safety/validity evidence for a topology."""
-
     blockers: list[dict[str, str]] = []
     warnings: list[dict[str, Any]] = []
     assigned: dict[int, tuple[str, str]] = {}
@@ -72,9 +70,8 @@ def evaluate_output_topology(topology: OutputTopology) -> dict[str, Any]:
             if fc is not None and not (
                 SUB_CROSSOVER_HZ_LO <= fc <= SUB_CROSSOVER_HZ_HI
             ):
-                # Fail LOUD: an out-of-range bass-management corner would emit
-                # an unsafe (or non-band-limiting) crossover, so it is a
-                # blocker, never a silent clamp.
+                # An out-of-range bass-management corner would emit an unsafe
+                # crossover, so it is a blocker, never a silent clamp.
                 blockers.append(
                     _issue(
                         "blocker",

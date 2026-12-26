@@ -19,14 +19,12 @@ from .offline_reads import FIELD_MALFORMED, SOURCE_UNREADABLE, absence, read_jso
 
 
 def read_applied_profile(path: Path | None) -> tuple[dict[str, Any] | None, str, str]:
-    """The applied-profile SSOT, or the code for why there is none and the sentence behind it.
+    """The applied profile, or the code for why there is none and the sentence behind it.
 
-    One owner for "what is this speaker playing":
-    :func:`~jasper.active_speaker.baseline_profile.load_applied_baseline_profile_state`,
-    which collapses every failure into ``None``, so the REASON is read
-    separately. A file that parsed but the loader rejected has three causes;
-    the sentence ECHOES the document's own three self-describing fields rather
-    than re-deriving that verdict.
+    :func:`~jasper.active_speaker.baseline_profile.load_applied_baseline_profile_state`
+    collapses every failure into ``None``, so the REASON is read separately. For a
+    file that parsed but was rejected, the sentence ECHOES the document's own three
+    self-describing fields rather than re-deriving that verdict.
     """
 
     if path is None:
@@ -47,7 +45,7 @@ def read_applied_profile(path: Path | None) -> tuple[dict[str, Any] | None, str,
 
 
 def applied_profile_source(path: Path | None) -> tuple[dict[str, Any] | None, str]:
-    """The applied-profile SSOT, and why there is none when there is none, in words."""
+    """The applied profile, and why there is none when there is none, in words."""
     profile, reason, detail = read_applied_profile(path)
     return profile, detail or reason
 
@@ -57,37 +55,24 @@ def _incumbent_block(
     profile_reason: str,
     profile_detail: str,
 ) -> dict[str, Any]:
-    """What the speaker is PLAYING: the applied profile's ``blend_correction``
-    (what the graph carried).
+    """What the speaker is PLAYING, off the applied profile.
 
-    ``linearization`` is the same question for the other prescription class,
-    read through
-    :func:`~jasper.active_speaker.baseline_profile.profile_linearization`,
-    which owns WHICH copy of that field is authoritative.
-
-    The applied-profile SSOT answers both halves; the flow state records no
-    applied graph and is arbitrarily behind after an apply through a door that
-    never touches v2 state. That is load-bearing: a per-driver prescription is a
-    TOTAL for every role it names, so a role's incumbent filters are DELETED by
-    any document that names the role and does not repeat them.
-
-    ``identity`` says WHICH profile the answer describes (``config.sha256``
-    names the graph; the packet excludes absolute paths).
-
-    ``trim`` answers LEVEL rather than shape: each role's applied ``gain_db``.
+    ``linearization`` is load-bearing: a per-driver prescription is a TOTAL for every
+    role it names, so a document that names a role and does not repeat its incumbent
+    filters DELETES them. ``identity`` says WHICH profile the answer describes
+    (``config.sha256`` names the graph; the packet excludes absolute paths).
+    ``trim`` is each role's applied ``gain_db``.
     """
 
-    # ``profile_blend_correction`` owns the same snapshot-first authority rule
-    # as ``profile_linearization``, and keeps ``None`` (no readable profile)
-    # apart from ``()`` (a profile that applied none).
+    # ``None`` (no readable profile) stays apart from ``()`` (a profile that applied
+    # none).
     from_profile = profile_blend_correction(profile)
     linearization = profile_linearization(profile)
     return {
         "from_applied_profile": (
             list(from_profile)
             if from_profile is not None
-            # ``()`` means a profile applied no blend, so ``None`` beside a
-            # READABLE profile is a malformed record, which ``absence``'s bare
+            # ``None`` beside a READABLE profile is a malformed record, which a bare
             # ``field_null`` would spell like a missing one.
             else absence(
                 profile_reason or FIELD_MALFORMED,
@@ -116,10 +101,9 @@ def _incumbent_block(
             "correction the next round should apply, incumbent included"
         ),
         "linearization": {
-            # Keyed on the PROFILE, not on what it holds: only a missing
-            # profile leaves the question unanswered. Filters are copied
-            # VERBATIM (`{biquad_type, freq, q, gain}`); rounding would cost a
-            # reader the ability to reproduce the cascade.
+            # Keyed on the PROFILE, not on what it holds: only a missing profile
+            # leaves the question unanswered. Filters are copied VERBATIM: rounding
+            # would cost a reader the ability to reproduce the cascade.
             "from_applied_profile": (
                 {
                     str(role): list(filters)

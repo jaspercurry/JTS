@@ -4,8 +4,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# Reader-less files and directories from earlier installs. REMOVAL
-# CONDITION: every box has taken one install after this lands.
+# Files and directories of earlier installs that nothing reads. Remove a row when every
+# box has taken one install with it.
 JASPER_RETIRED_FILES=(
     "/etc/systemd/system/jasper-dongle-recover.service"
     "/etc/systemd/system/jasper-headphone-monitor.service"
@@ -87,6 +87,8 @@ JASPER_RETIRED_FILES=(
     "/etc/systemd/system/jasper-grouping-reconcile-trailing.service"
     "/usr/local/sbin/jasper-grouping-reconcile-trailing"
     "/usr/local/sbin/jasper-camilla-crossover-guard"
+    "/etc/systemd/system/jasper-usbsink-volume.service"
+    "/etc/systemd/system/multi-user.target.wants/jasper-usbsink-volume.service"
     /opt/jasper/.venv/lib/python3*/site-packages/jasper_aec3
     /opt/jasper/.venv/lib/python3*/site-packages/jasper_aec3-*.dist-info
     /opt/jasper/.venv/lib/python3*/site-packages/apiclient
@@ -94,9 +96,8 @@ JASPER_RETIRED_FILES=(
     /opt/jasper/.venv/lib/python3*/site-packages/google_api_python_client-*.dist-info
 )
 
-# Units of earlier installs. Each is stopped and disabled before its file is
-# removed, so none stays running or failed. REMOVAL CONDITION: every box has
-# taken one install after this lands.
+# Units of earlier installs: stopped and disabled before the file goes, so that none stays
+# running or failed. Remove a row when every box has taken one install with it.
 JASPER_RETIRED_UNITS=(
     "jasper-dongle-recover.service"
     "jasper-headphone-monitor.service"
@@ -119,9 +120,10 @@ JASPER_RETIRED_UNITS=(
     "jasper-chat-web.service"
     "jasper-bluetooth-web.socket"
     "jasper-bluetooth-web.service"
+    "jasper-usbsink-volume.service"
 )
 
-# Lines of outputd.env that the daemon no longer reads. Same removal condition.
+# Lines of outputd.env that the daemon does not read. Same removal condition.
 JASPER_RETIRED_OUTPUTD_KEYS=(
     "JASPER_OUTPUTD_SINK"
     "JASPER_OUTPUTD_CONTENT_BRIDGE"

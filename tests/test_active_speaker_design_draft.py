@@ -97,7 +97,6 @@ def _research() -> dict:
                 "manufacturer": "Eminence",
                 "nominal_impedance_ohm": 8,
                 "recommended_highpass_hz": 2500,
-                "do_not_test_below_hz": 1200,
                 "gain_offset_db": -18.5,
                 "sources": ["https://example.test/tweeter"],
             },
@@ -257,7 +256,6 @@ def test_research_and_manual_drivers_share_field_normalisation() -> None:
         "usable_frequency_range_hz": [40, 4500],
         "recommended_highpass_hz": 35,
         "recommended_lowpass_hz": 2600,
-        "do_not_test_below_hz": 25,
         "gain_offset_db": -2.5,
         "notes": "same normalized fields",
         "sources": ["https://example.test/woofer"],
@@ -314,7 +312,6 @@ def test_manual_crossover_settings_can_replace_ai_research():
                     "role": "tweeter", "target_id": "mono:tweeter",
                     "model": "Eminence F110M-8",
                     "sensitivity_db_2v83_1m": 108.0,
-                    "do_not_test_below_hz": 1800,
                     "gain_offset_db": -24.7,
                 },
             ],
@@ -816,17 +813,12 @@ def test_driver_class_accepts_every_hoisted_value():
         assert payload["manual_settings"]["drivers"][0]["driver_class"] == value
 
 
-@pytest.mark.parametrize("shape", ["document", "driver", "candidate", "provenance"])
+@pytest.mark.parametrize("shape", ["document", "driver", "candidate"])
 def test_pasted_research_refuses_unknown_fields(shape):
     research, _ = current_research(_topology(), _research())
-    driver = research["drivers"][0]
-    driver["field_provenance"] = {"sensitivity_db_2v83_1m": {
-        "confidence": "high", "basis": "datasheet",
-    }}
     node = {
-        "document": research, "driver": driver,
+        "document": research, "driver": research["drivers"][0],
         "candidate": research["crossover_candidates"][0],
-        "provenance": driver["field_provenance"]["sensitivity_db_2v83_1m"],
     }[shape]
     node["typo"] = True
     with pytest.raises(CodedFieldError) as caught:
@@ -848,9 +840,7 @@ def test_extra_manual_keys_are_ignored(tmp_path):
                               path=tmp_path / "draft.json")
     assert "driver_fields" not in saved
     assert saved["operator_inputs"] == {"woofer": "A"}
-    assert saved["manual_settings"]["drivers"][0]["cabinet"] == {
-        "enclosure_kind": "sealed", "lf_reconstruction_capability": "refused_single_radiator_contract_not_proven",
-    }
+    assert saved["manual_settings"]["drivers"][0]["cabinet"] == {"enclosure_kind": "sealed"}
     assert "typo" not in saved["manual_settings"]
     assert "typo" not in saved["manual_settings"]["drivers"][0]
     assert "typo" not in saved["manual_settings"]["crossover_candidates"][0]

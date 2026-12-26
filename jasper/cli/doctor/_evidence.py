@@ -4,14 +4,12 @@
 
 """Per-run evidence cache for jasper-doctor (ADR-0233 rule 4).
 
-Each evidence source is read once per run; checks are functions over the
-cache. A reader here owns only the read and its fail-soft shape; the verdict
-stays in the check. ``run_async`` resets the cache at the start of every
-run; a test fixture resets it between tests.
+Each evidence source is read once per run; checks are functions over the cache. A reader
+here owns only the read and its fail-soft shape; the verdict stays in the check.
 
 Test seams: patch this module's reader functions (``read_status_socket``,
-``read_unit_states``, ``read_unit_property``) or ``evidence.seed(key, value)``
-a memo entry directly; the keys are the ones the public methods build.
+``read_unit_states``, ``read_unit_property``) or ``evidence.seed(key, value)`` a memo entry
+directly; the keys are the ones the public methods build.
 """
 from __future__ import annotations
 
@@ -56,11 +54,8 @@ class StatusRead(Generic[P]):
 
     payload: P | None
     error: BaseException | None = None
-    # Wall-clock time of the read that produced this value, for a caller
-    # (system_metrics_current) that must compare it against a sample
-    # timestamp in the payload. None for reads that carry no such
-    # timestamp, and for a value that entered the memo other than through
-    # a read (e.g. a test seeding the memo directly).
+    # Wall-clock time of the read, for a caller (system_metrics_current) that must compare
+    # it against a sample timestamp in the payload. None for every other read.
     fetched_at: float | None = None
 
     @property
@@ -69,9 +64,8 @@ class StatusRead(Generic[P]):
 
 
 def _read_status(path: str, timeout: float) -> StatusRead:
-    """One STATUS read, retried once after ``STATUS_RETRY_DELAY_SECONDS`` when
-    the socket is absent or refusing — a daemon restarting mid-run answers on
-    the second attempt, and the memo hands that result to every consumer."""
+    """One STATUS read, retried once after ``STATUS_RETRY_DELAY_SECONDS`` when the socket
+    is absent or refusing: a daemon restarting mid-run answers on the second attempt."""
     try:
         return StatusRead(read_status_socket(path, timeout=timeout))
     except (ConnectionRefusedError, FileNotFoundError):
@@ -85,14 +79,9 @@ def _read_status(path: str, timeout: float) -> StatusRead:
 
 
 def _loopback_substreams() -> dict[int, str]:
-    """Full status text per snd-aloop playback substream index, keyed by
-    substream number; a closed substream reads ``closed``.
-
-    Full text (not just the first ``state:``/``closed`` line) so a caller
-    that needs the second ``owner_pid`` line — the aloop ownership gate in
-    ``renderers._fanin_lane_busy_owner_matches`` — can read it from the same
-    cached fetch; a caller that only wants open/closed reads
-    ``text.splitlines()[0]`` off the same value."""
+    """Full status text per snd-aloop playback substream index; a closed substream reads
+    ``closed``. Full text because ``renderers._fanin_lane_busy_owner_matches`` needs the
+    ``owner_pid`` line after ``state:``."""
     import glob
     import re
 
@@ -110,9 +99,8 @@ def _loopback_substreams() -> dict[int, str]:
 
 
 def _read_asound_conf_text(path: Path) -> str | None:
-    """One ALSA config's text with its comment lines dropped, or None when it
-    could not be read. A commented-out block is not one the box resolves, so
-    every reader wants the same stripped view."""
+    """One ALSA config's text with its comment lines dropped, or None when it could not be
+    read. A commented-out block is not one the box resolves."""
     try:
         text = path.read_text()
     except OSError:
@@ -123,8 +111,7 @@ def _read_asound_conf_text(path: Path) -> str | None:
 
 
 def _read_env_mapping(path: str) -> dict[str, str] | None:
-    """One env file's parsed mapping, or None when it could not be read
-    (missing or unreadable)."""
+    """One env file's parsed mapping, or None when it is missing or unreadable."""
     try:
         text = Path(path).read_text(encoding="utf-8")
     except OSError:
@@ -133,12 +120,9 @@ def _read_env_mapping(path: str) -> dict[str, str] | None:
 
 
 def _parked_as_bonded_follower() -> bool:
-    """True when this speaker is an ACTIVE bonded multiroom FOLLOWER.
-
-    The dumb-follower profile parks the renderer/source stack while bonded, so
-    liveness checks must read that as ok rather than as a failure against
-    intended state. Fail-open to NOT-parked: a broken read must never mask a
-    real failure on a solo speaker."""
+    """True when this speaker is an ACTIVE bonded multiroom FOLLOWER, whose
+    renderer/source stack is parked on purpose. Fail-open to NOT-parked: a broken read
+    must never mask a real failure on a solo speaker."""
     try:
         from ...grouping.effective_role import (
             effective_local_sources_park_reason,
@@ -166,8 +150,8 @@ class Evidence:
             self._memo[key] = value
 
     def get(self, key: str, read: Callable[[], T]) -> T:
-        """The memoized value for ``key``, reading it once on first use. Checks
-        that run concurrently on one key wait for the single read."""
+        """The memoized value for ``key``. Checks that run concurrently on one key wait
+        for the single read."""
         with self._guard:
             if key in self._memo:
                 return self._memo[key]
@@ -181,7 +165,6 @@ class Evidence:
                 self._memo[key] = value
             return value
 
-    # -- daemon STATUS sockets ------------------------------------------
 
     def daemon_status(
         self, path: str, *, timeout: float = STATUS_TIMEOUT_SECONDS,
@@ -194,7 +177,6 @@ class Evidence:
     def outputd_status(self) -> StatusRead[OutputdStatus]:
         return cast("StatusRead[OutputdStatus]", self.daemon_status(OUTPUTD_STATUS_SOCKET))
 
-    # -- systemd -----------------------------------------------------------
 
     def unit_states(self) -> dict[str, dict[str, Any]] | None:
         """Every rostered unit's state from one ``systemctl show``; None when
@@ -207,14 +189,12 @@ class Evidence:
         )
 
     def unit_state(self, unit: str) -> dict[str, Any] | None:
-        """One unit's state (see ``service_units.parse_systemctl_show_units``
-        for the keys); a unit off the roster costs one extra read.
+        """One unit's state (see ``service_units.parse_systemctl_show_units`` for the
+        keys); a unit off the roster costs one extra read.
 
-        None means UNKNOWN, never "not installed": systemctl unavailable, or a
-        reply that carries no record under this name (an alias whose canonical
-        ``Id`` differs). A unit systemd genuinely does not know answers with a
-        record of its own carrying ``load_state == "not-found"``, so callers
-        can tell the two apart."""
+        None means UNKNOWN, never "not installed": systemctl unavailable, or a reply that
+        carries no record under this name (an alias whose canonical ``Id`` differs). A
+        unit systemd does not know answers with ``load_state == "not-found"``."""
         states = self.unit_states()
         if states is None:
             return None
@@ -236,10 +216,9 @@ class Evidence:
         return state.get("active_state") == "active"
 
     def unit_property(self, prop: str, units: tuple[str, ...]) -> list[str] | None:
-        """A property outside SHOW_PROPERTIES (OOMScoreAdjust, StartLimitAction,
-        User, ...) for several full unit names in one call, in input order;
-        None when systemctl is unavailable or the reply shape is not one value
-        per unit."""
+        """A property outside SHOW_PROPERTIES for several full unit names in one call, in
+        input order; None when systemctl is unavailable or the reply shape is not one
+        value per unit."""
         return self.get(
             f"prop:{prop}:{','.join(units)}",
             lambda: read_unit_property(
@@ -247,20 +226,14 @@ class Evidence:
             ),
         )
 
-    # -- files and readers shared by several checks ----------------------
 
     def mem_total_kb(self) -> int | None:
-        """``MemTotal``, in KiB, read once regardless of how many of
-        ``check_memory_headroom`` and the drift table's zram row consume it — safe to memoize because it is
-        a boot-time constant. ``None`` when ``/proc/meminfo`` is unreadable.
+        """``MemTotal``, in KiB, a boot-time constant. ``None`` when ``/proc/meminfo`` is
+        unreadable.
 
-        ``MemAvailable`` must NOT be memoized here: it moves second to
-        second, and ``check_memory_headroom`` samples it LIVE inside its own
-        ``memory-sample`` exclusive lane specifically so it is never
-        observed while ``voice.check_provider_importable`` (the same lane)
-        is transiently depressing it — a value captured here by an unlaned
-        caller (the drift table) could already be stale by the time that
-        lane's turn comes.
+        ``MemAvailable`` must NOT be memoized here: ``check_memory_headroom`` samples it
+        LIVE inside its ``memory-sample`` exclusive lane so it is never observed while
+        ``voice.check_provider_importable`` (the same lane) is transiently depressing it.
         """
         from jasper.platform.memory_policy import meminfo_kb
 
@@ -268,9 +241,8 @@ class Evidence:
 
     def system_metrics_current(self) -> dict[str, Any] | None:
         """The snapshot's ``metrics.current`` block when fresh within 2x
-        ``VCGENCMD_INTERVAL_SEC``; None when the snapshot or a fresh sample
-        is missing — jasper-control is the only vcgencmd poller (ADR-0226),
-        so a wedged sampler cannot report a supply-voltage verdict."""
+        ``VCGENCMD_INTERVAL_SEC``, else None. jasper-control is the only vcgencmd poller
+        (ADR-0226)."""
         snapshot = self.control_system_snapshot()
         metrics = nested_dict(snapshot.payload, "metrics")
         if metrics is None:
@@ -285,26 +257,23 @@ class Evidence:
         return current if isinstance(current, dict) else None
 
     def asound_conf_text(self, path: Path) -> str | None:
-        """``path``'s non-comment text, read once per run however many checks
-        ask for it. None when the file is missing or unreadable — a caller
-        that must tell those two apart tests ``path.exists()`` itself."""
+        """``path``'s non-comment text. None when the file is missing or unreadable; a
+        caller that must tell those two apart tests ``path.exists()`` itself."""
         return self.get(f"asound_conf:{path}", lambda: _read_asound_conf_text(path))
 
     def loopback_substreams(self) -> dict[int, str]:
         return self.get("loopback_substreams", _loopback_substreams)
 
     def fanin_env(self) -> dict[str, str] | None:
-        """``fanin.env``'s parsed mapping, read once per run. None when it
-        could not be read (missing or unreadable)."""
+        """``fanin.env``'s parsed mapping. None when it is missing or unreadable."""
         from jasper.platform.env_load import FANIN_ENV_PATH  # lazy: tests patch env_load.FANIN_ENV_PATH at call time
 
         return self.get("fanin_env", lambda: _read_env_mapping(FANIN_ENV_PATH))
 
     def outputd_env(self) -> dict[str, str] | None:
-        """``outputd.env``'s own parsed mapping — just that single-writer
-        file's text, NOT the merged ``outputd_reconciled_env`` three-layer
-        stack (see ``audio_runtime_outputd.outputd_reconciled_env``). None
-        when it could not be read."""
+        """``outputd.env``'s own parsed mapping, NOT the layered
+        ``audio_runtime_outputd.outputd_reconciled_env``. None when it could not be
+        read."""
         from jasper.platform.env_load import OUTPUTD_ENV_PATH  # lazy: tests patch env_load.OUTPUTD_ENV_PATH at call time
 
         return self.get("outputd_env", lambda: _read_env_mapping(OUTPUTD_ENV_PATH))
@@ -324,16 +293,16 @@ class Evidence:
         return self.get("saved_topology_for_wire", load_topology_for_wire)
 
     def camilla_config_path(self) -> str | None:
-        """The config path CamillaDSP's statefile names, read once; None when
-        the statefile is unreadable or names nothing."""
+        """The config path CamillaDSP's statefile names; None when the statefile is
+        unreadable or names nothing."""
         from .correction import active_camilla_config_path
 
         _statefile, path = self.get("camilla_config", active_camilla_config_path)
         return path
 
     def camilla_config_text(self) -> str | None:
-        """The loaded CamillaDSP config's text, read once; None when there is
-        no config path or it cannot be read."""
+        """The loaded CamillaDSP config's text; None when there is no config path or it
+        cannot be read."""
 
         def read() -> str | None:
             path = self.camilla_config_path()
@@ -348,8 +317,7 @@ class Evidence:
         return self.get("camilla_config_text", read)
 
     def boot_config_text(self) -> str | None:
-        """``config.txt``'s content, read once; None when it could not be
-        read."""
+        """``config.txt``'s content; None when it could not be read."""
         from ...output.config_txt import read_boot_config_or_none
 
         return self.get("boot_config_text", read_boot_config_or_none)
@@ -360,8 +328,7 @@ class Evidence:
         return self.get("output_hardware_state", load_state)
 
     def output_hardware_degraded(self) -> bool:
-        """Whether the reconciler's last pass hit a probe it depends on
-        being unavailable (the marker carries no other detail — see
+        """The reconciler's last pass found a probe it depends on unavailable (see
         ``output_hardware.degraded_marker_path``)."""
         from jasper.output.classify import degraded_marker_path
 
@@ -375,13 +342,9 @@ class Evidence:
         return self.get("output_topology", load_output_topology)
 
     def output_topology_strict(self) -> Any:
-        """The fail-closed topology load (ADR-0233 rule 4), read once per run.
-
-        Distinct from :meth:`output_topology`: that variant fails soft to an
-        empty draft, which a safety-authorizing caller must not do — it needs
-        to see (and fail on) a corrupt/unreadable saved topology, so
-        ``OutputTopologyError`` propagates here uncaught.
-        """
+        """The fail-closed topology load (ADR-0233 rule 4). :meth:`output_topology` fails
+        soft to an empty draft; a safety-authorizing caller needs to see a corrupt or
+        unreadable saved topology, so ``OutputTopologyError`` propagates here uncaught."""
         from jasper.output.topology_store import load_output_topology_strict
 
         return self.get("output_topology_strict", load_output_topology_strict)
@@ -409,7 +372,6 @@ class Evidence:
         )
 
     def control_state(self) -> StatusRead:
-        """jasper-control's /state, fetched once per run."""
 
         def read() -> StatusRead:
             from ...platform.control_client import get_state

@@ -7,13 +7,11 @@ from __future__ import annotations
 from tests.active_speaker_fixtures import isolated_candidate_bank as isolated_candidate_bank
 
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
 pytestmark = pytest.mark.usefixtures("isolated_candidate_bank")
 
-import jasper.active_speaker.applied_tune as applied_tune_mod
 import jasper.active_speaker.baseline_profile as baseline_mod
 import jasper.active_speaker.setup_status as setup_mod
 from jasper.output.topology import OutputTopology, OutputTopologyError
@@ -27,99 +25,11 @@ def _active_topology() -> OutputTopology:
     return mono_output_topology(topology_name="Bench mono")
 
 
-def _passive_topology() -> OutputTopology:
-    raw = _active_topology().to_dict()
-    raw["topology_id"] = "passive_stereo"
-    raw["speaker_groups"] = [
-        {
-            "id": "left",
-            "label": "Left speaker",
-            "kind": "left",
-            "mode": "full_range_passive",
-            "channels": [
-                {
-                    "role": "full_range",
-                    "physical_output_index": 0,
-                    "identity_verified": True,
-                }
-            ],
-        },
-        {
-            "id": "right",
-            "label": "Right speaker",
-            "kind": "right",
-            "mode": "full_range_passive",
-            "channels": [
-                {
-                    "role": "full_range",
-                    "physical_output_index": 1,
-                    "identity_verified": True,
-                }
-            ],
-        },
-    ]
-    raw["routing"] = {
-        "main_left_group_id": "left",
-        "main_right_group_id": "right",
-        "mono_group_id": None,
-        "subwoofer_group_ids": [],
-    }
-    return OutputTopology.from_mapping(raw)
-
-
-def _subwoofer_topology() -> OutputTopology:
-    raw = _active_topology().to_dict()
-    raw["topology_id"] = "subwoofer_only"
-    raw["speaker_groups"] = [
-        {
-            "id": "sub",
-            "label": "Subwoofer",
-            "kind": "subwoofer",
-            "mode": "subwoofer",
-            "channels": [
-                {
-                    "role": "subwoofer",
-                    "physical_output_index": 0,
-                    "identity_verified": True,
-                }
-            ],
-        }
-    ]
-    raw["routing"] = {
-        "main_left_group_id": None,
-        "main_right_group_id": None,
-        "mono_group_id": None,
-        "subwoofer_group_ids": ["sub"],
-    }
-    return OutputTopology.from_mapping(raw)
-
-
 def _save_topology(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, topology) -> Path:
     path = tmp_path / "output_topology.json"
     monkeypatch.setenv("JASPER_OUTPUT_TOPOLOGY_PATH", str(path))
     save_output_topology(topology, path)
     return path
-
-
-def _candidate(
-    *,
-    status: str,
-    config_path: Path,
-    issues: list[dict] | None = None,
-):
-    return {
-        "artifact_schema_version": 1,
-        "kind": "jts_active_speaker_baseline_profile_candidate",
-        "status": status,
-        "source": {"fingerprint": "source-fp"},
-        "config": {
-            "path": str(config_path),
-            "basename": config_path.name,
-            "exists": config_path.exists(),
-        },
-        "provisional": False,
-        "issues": list(issues or []),
-    }
 
 
 def test_active_config_path_from_statefile_reads_through_canonical_reader(
@@ -153,24 +63,6 @@ def test_active_config_path_from_statefile_none_becomes_empty_string(
     assert setup_mod.active_config_path_from_statefile() == ""
 
 
-def test_state_says_when_the_staging_candidate_is_the_applied_one(
-    tmp_path: Path, monkeypatch
-) -> None:
-    """The agreeing case: `matches_applied` is a real comparison, not a field
-    that is always False."""
-    status = setup_mod.read_active_speaker_setup_status(
-        active_config_path=str(tmp_path / "absent.yml"),
-        baseline_state_path=tmp_path / "absent_baseline.json",
-    )
-    baseline = status.get("baseline_profile")
-    if not isinstance(baseline, dict):  # unreadable topology — nothing to compare
-        return
-    # No applied profile at all is "nothing to compare against", never a
-    # disagreement — the same unknown-vs-zero rule the cloud blocks follow.
-    assert baseline["matches_applied"] is None
-    assert baseline["role"] == "staging_candidate"
-
-
 # --- C3b-2: the two documented fail-closed branches ---
 #
 # The module docstring promises "an unreadable topology OR unreadable baseline
@@ -200,79 +92,6 @@ def test_unreadable_topology_fails_closed(
     assert "output_topology_unreadable" in {
         issue["code"] for issue in status["issues"]
     }
-    # No topology was ever readable, so commissioning degrades to its fail-soft
-    # idle default.
-    assert status["commissioning"]["phase"] == "idle"
-
-
-# --- commissioning_summary (lane E, docs/active-crossover-information-design.md
-# "Runtime surface") — standalone phase-derivation table ---------------------
-#
-# These call commissioning_summary directly (not through
-# read_active_speaker_setup_status) with hand-built inputs, per state fixture,
-# to pin the phase-derivation priority order independent of whether today's
-# candidate-building code path can organically produce every input shape.
-
-
-def test_commissioning_summary_idle_with_no_evidence() -> None:
-    result = setup_mod.commissioning_summary(
-        SimpleNamespace(topology_id="bench_mono"),
-        profile=None,
-        applied_profile=None,
-    )
-    assert result == {
-        "phase": "idle",
-        "applied_profile_fingerprint": None,
-        "last_failure_code": None,
-    }
-
-
-def test_commissioning_summary_proposal_ready_when_may_compile() -> None:
-    result = setup_mod.commissioning_summary(
-        SimpleNamespace(topology_id="bench_mono"),
-        profile={"status": "ready_to_compile", "permissions": {"may_compile": True}},
-        applied_profile=None,
-    )
-    assert result["phase"] == "proposal_ready"
-
-
-def test_commissioning_summary_failed_surfaces_first_blocker_code() -> None:
-    result = setup_mod.commissioning_summary(
-        SimpleNamespace(topology_id="bench_mono"),
-        profile={
-            "status": "apply_failed",
-            "issues": [
-                {
-                    "severity": "warning",
-                    "code": "some_warning",
-                    "message": "not the one",
-                },
-                {
-                    "severity": "blocker",
-                    "code": "baseline_profile_apply_failed",
-                    "message": "camilladsp rejected the candidate",
-                },
-            ],
-        },
-        applied_profile=None,
-    )
-    assert result["phase"] == "failed"
-    assert result["last_failure_code"] == "baseline_profile_apply_failed"
-
-
-def test_commissioning_summary_is_fail_soft_never_raises() -> None:
-    class _ExplodesOnGet(dict):
-        def get(self, *_args, **_kwargs):
-            raise RuntimeError("boom: unreadable measurement state")
-
-    result = setup_mod.commissioning_summary(
-        SimpleNamespace(topology_id="bench_mono"),
-        profile=_ExplodesOnGet(),
-        applied_profile=None,
-    )
-
-    # Degrades to the safest phase rather than propagating the exception.
-    assert result["phase"] == "idle"
 
 
 def test_setup_binding_uses_the_banked_candidate_and_live_declaration(tmp_path, monkeypatch):
@@ -294,42 +113,22 @@ def test_setup_binding_uses_the_banked_candidate_and_live_declaration(tmp_path, 
                                     preference_filters=preference_filters, output_trim_db=trim_db)
     assert target.read_text() == expected
     binding = setup_mod._applied_layer_a_binding(topology, applied_profile=applied,
-        active_config_path=str(target), active_config_text=None)
+        active_config_path=str(target))
     assert binding["status"] == "current"
     assert binding["expected_fingerprint"] == binding["loaded_fingerprint"] == active_layer_a_fingerprint(expected)
 
 
-@pytest.mark.parametrize("applied,review_ready", [(False, False), (False, True), (True, False), (True, True), (False, None), (True, None)])
-def test_setup_reports_composer_review_and_applied_record(monkeypatch, tmp_path, applied, review_ready):
-    topology = _active_topology()
-    _save_topology(monkeypatch, tmp_path, topology)
+@pytest.mark.parametrize("applied", [False, True])
+def test_the_graph_binding_cannot_change_the_output_permission(monkeypatch, tmp_path, applied):
+    _save_topology(monkeypatch, tmp_path, _active_topology())
     path = tmp_path / "applied.yml"
     path.write_text("pipeline: []\n")
-    review = _candidate(status="ready_to_compile" if review_ready else "blocked", config_path=tmp_path / "candidate.yml",
-                        issues=[] if review_ready else [{"severity": "blocker", "code": "compose_refused"}])
-    review["candidate_fingerprint"] = "review-fp"
-    review["permissions"] = {"may_compile": review_ready}
     saved = {"status": "applied", "config": {"path": str(path)}, "candidate_fingerprint": "saved-fp"} if applied else None
-    def compile_review(**kwargs):
-        if review_ready is None:
-            raise OSError("diagnostics unavailable")
-        return review
-
-    monkeypatch.setattr(applied_tune_mod, "compile_commissioning_profile", compile_review)
     monkeypatch.setattr(baseline_mod, "load_applied_baseline_profile_state", lambda path=None: saved)
     status = setup_mod.read_active_speaker_setup_status(active_config_path=str(path))
     readiness = setup_mod.read_active_speaker_setup_status(
         active_config_path=str(path), include_diagnostics=False,
     )
-    for key in ("status", "configured", "volume_allowed", "grouping_allowed", "safety_muted"):
-        assert status[key] == readiness[key]
-    if review_ready is None:
-        assert status["volume_allowed"] is applied
-        assert status["baseline_profile"]["status"] == "unavailable"
-        return
-    assert status["volume_allowed"] is applied
-    assert status["grouping_allowed"] is applied
-    assert status["baseline_profile"]["status"] == review["status"]
-    assert status["baseline_profile"]["candidate_fingerprint"] == "review-fp"
-    assert [issue["code"] for issue in status["baseline_profile"]["issues"]] == ([] if review_ready else ["compose_refused"])
-    assert "linearization_outcome" not in status["protected_profile"]
+    assert status["protected_profile"].pop("layer_a_binding")["status"] == "unverifiable"
+    assert status == readiness
+    assert (status["volume_allowed"], status["grouping_allowed"]) == (applied, applied)

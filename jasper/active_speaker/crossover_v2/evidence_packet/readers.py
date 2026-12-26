@@ -15,10 +15,8 @@ from jasper.audio_measurement.evidence_identity import (
 from ..feature_classification import FeatureVerdict, read_feature_verdicts
 from ..round_inputs import CrossoverEvidencePacketError
 
-#: Bumped when a reader that understood the previous version would misread
-#: this one — never merely because the document grew. The
-#: EVIDENCE document's version only: a prescription answering this packet
-#: carries its own :data:`~.blend_prescription.PRESCRIPTION_SCHEMA_VERSION`.
+#: Bumped when a reader that understood the previous version would misread this
+#: one, never merely because the document grew.
 PACKET_SCHEMA_VERSION = 4
 
 PACKET_KIND = "jts_crossover_v2_evidence_packet"
@@ -39,9 +37,6 @@ def _fingerprint(packet: dict[str, Any]) -> str:
         return json_fingerprint(fingerprinted(packet), field_name="evidence_packet")
     except EvidenceIdentityError as exc:
         raise CrossoverEvidencePacketError(f"packet is not exact JSON data: {exc}") from exc
-
-
-# --- the readers the gate uses, so the packet owns its own shape ---
 
 
 def packet_driver_passbands_hz(packet: Any) -> dict[str, tuple[float, float]]:

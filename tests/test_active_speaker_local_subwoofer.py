@@ -23,20 +23,12 @@ from jasper.output.speaker_layout import DEFAULT_SUB_CROSSOVER_HZ
 from jasper.active_speaker.output_contract import classify_output_contract
 from jasper.active_speaker.graph_types import GRAPH_APPROVED_ACTIVE_RUNTIME
 from jasper.active_speaker.graph.bass_extension import classify_bass_extension_graph
-from jasper.active_speaker.runtime_contract import (
-    NO_BASS_EXTENSION_PROFILE_SUMMARY,
-    classify_camilla_graph as _classify_camilla_graph,
-)
+from jasper.active_speaker.runtime_contract import classify_camilla_graph
 from jasper.output.topology import OUTPUT_TOPOLOGY_KIND, OutputTopology
 from tests.test_active_speaker_runtime_contract import _dynamic_bass_descriptor
 from jasper.bass_extension.dynamic_graph import PREFIX, validated_base_graph
 
 ACTIVE_PCM = "hw:CARD=DAC8x,DEV=0"
-
-
-def classify_camilla_graph(*args, **kwargs):
-    kwargs.setdefault("bass_profile_summary", NO_BASS_EXTENSION_PROFILE_SUMMARY)
-    return _classify_camilla_graph(*args, **kwargs)
 
 
 def test_local_sub_owns_dynamic_bass_and_preserves_mains():
@@ -61,7 +53,7 @@ def test_local_sub_owns_dynamic_bass_and_preserves_mains():
         applied_baseline_state=applied,
     )
     assert not tampered.allowed
-    assert "active_baseline_sub_guard_missing" in {issue["code"] for issue in tampered.issues}
+    assert "active_output_driver_chain_unrecognized" in {issue["code"] for issue in tampered.issues}
 
 
 # --------------------------------------------------------------------------- #
@@ -278,7 +270,6 @@ def test_lowest_driver_role() -> None:
 
 def test_preset_round_trips_local_subwoofer() -> None:
     preset = _active_2way_sub_preset()
-    assert preset.has_local_subwoofer
     again = ActiveSpeakerPreset.from_mapping(preset.to_dict())
     assert again.local_subwoofer is not None
     assert again.local_subwoofer.physical_output_index == 4
@@ -408,219 +399,61 @@ def test_sub_baseline_reproof_allows_well_formed_graph(topology_fn, preset_fn) -
     assert graph.details["subwoofer_present"] is True
 
 
-def test_sub_baseline_reproof_blocks_filter_after_sub_limiter() -> None:
-    baseline = _baseline(_active_2way_sub_preset())
-    payload = yaml.safe_load(baseline)
-    payload["filters"]["forged_post_sub_limiter_peq"] = {
-        "type": "Biquad",
-        "parameters": {
-            "type": "Peaking",
-            "freq": 2000.0,
-            "q": 1.0,
-            "gain": 60.0,
-        },
+def _unwire(graph: dict, name: str) -> None:
+    for step in graph["pipeline"]:
+        if name in step.get("names", ()):
+            step["names"].remove(name)
+
+
+def _set(graph: dict, value: object, key: str, *names: str) -> None:
+    for name in names:
+        graph["filters"][name]["parameters"][key] = value
+
+
+def _filter_after_the_sub_limiter(graph: dict, _highpass: str) -> None:
+    graph["filters"]["forged_peq"] = {
+        "type": "Biquad", "parameters": {"type": "Peaking", "freq": 2000.0, "q": 1.0, "gain": 60.0},
     }
-    payload["pipeline"].append({
-        "type": "Filter",
-        "channels": [4],
-        "names": ["forged_post_sub_limiter_peq"],
+    graph["pipeline"].append({
+        "type": "Filter", "channels": [graph["devices"]["playback"]["channels"] - 1], "names": ["forged_peq"],
     })
-    source = next(
-        line for line in baseline.splitlines() if line.startswith("# Source:")
+
+
+@pytest.mark.parametrize("topology_fn,preset_fn,highpass", [
+    (_active_2way_sub_topology, _active_2way_sub_preset, "as_woofer_bass_mgmt_hp"),
+    (_passive_1way_sub_topology, _passive_1way_sub_preset, "as_full_range_bass_mgmt_hp"),
+])
+@pytest.mark.parametrize("change,code", [
+    pytest.param(change, code, id=name) for name, change, code in (
+        ("missing_sub_lowpass", lambda g, hp: _unwire(g, "as_sub_lowpass"), "active_output_driver_chain_unrecognized"),
+        ("missing_mains_highpass", lambda g, hp: _unwire(g, hp), "active_output_driver_chain_unrecognized"),
+        ("undefined_mains_highpass", lambda g, hp: g["filters"].pop(hp), "active_output_driver_chain_unrecognized"),
+        ("positive_sub_gain", lambda g, hp: _set(g, 3.0, "gain", "as_sub_baseline_gain"), "active_output_driver_chain_unrecognized"),
+        ("undefined_sub_limiter", lambda g, hp: g["filters"].pop("as_sub_baseline_limiter"), "active_output_driver_chain_unrecognized"),
+        # The mains half stays legal, so only the sub's own check can refuse.
+        ("sub_lowpass_alone_order_2", lambda g, hp: _set(g, 2, "order", "as_sub_lowpass"), "active_output_driver_chain_unrecognized"),
+        ("order_2", lambda g, hp: _set(g, 2, "order", "as_sub_lowpass", hp), "active_output_driver_chain_unrecognized"),
+        ("order_8", lambda g, hp: _set(g, 8, "order", "as_sub_lowpass", hp), "active_output_driver_chain_unrecognized"),
+        ("corner_39_hz", lambda g, hp: _set(g, 39.0, "freq", "as_sub_lowpass", hp), "active_output_driver_chain_unrecognized"),
+        ("corner_201_hz", lambda g, hp: _set(g, 201.0, "freq", "as_sub_lowpass", hp), "active_output_driver_chain_unrecognized"),
+        # Both halves stand, at two legal corners: not one crossover.
+        ("split_corner", lambda g, hp: _set(g, 150.0, "freq", "as_sub_lowpass"), "active_baseline_bass_mgmt_corner_split"),
+        ("filter_after_the_sub_limiter", _filter_after_the_sub_limiter, "active_output_post_limiter_filter_unsafe"),
+        ("positive_volume_limit", lambda g, hp: g["devices"].update(volume_limit=3.0), "volume_limit_positive"),
     )
-
-    graph = classify_camilla_graph(
-        topology=_active_2way_sub_topology(),
-        text=f"{source}\n{yaml.safe_dump(payload, sort_keys=False)}",
-    )
-
-    assert graph.allowed is False
-    assert "active_output_post_limiter_filter_unsafe" in {
-        issue["code"] for issue in graph.issues
-    }
-
-
-@pytest.mark.parametrize("corner_hz", [39.0, 201.0, 20_000.0])
-def test_sub_baseline_reproof_blocks_out_of_range_paired_corner(
-    corner_hz: float,
-) -> None:
-    baseline = _baseline(_active_2way_sub_preset())
+])
+def test_a_tampered_sub_baseline_is_refused(topology_fn, preset_fn, highpass, change, code) -> None:
+    baseline = _baseline(preset_fn())
     payload = yaml.safe_load(baseline)
-    for name in ("as_sub_lowpass", "as_woofer_bass_mgmt_hp"):
-        payload["filters"][name]["parameters"]["freq"] = corner_hz
-    source = next(
-        line for line in baseline.splitlines() if line.startswith("# Source:")
-    )
+    change(payload, highpass)
+    source = next(line for line in baseline.splitlines() if line.startswith("# Source:"))
 
     graph = classify_camilla_graph(
-        topology=_active_2way_sub_topology(),
-        text=f"{source}\n{yaml.safe_dump(payload, sort_keys=False)}",
+        topology=topology_fn(), text=f"{source}\n{yaml.safe_dump(payload, sort_keys=False)}",
     )
 
     assert graph.allowed is False
-    assert "active_output_driver_chain_unrecognized" in {
-        issue["code"] for issue in graph.issues
-    }
-
-
-@pytest.mark.parametrize("order", [2, 8])
-def test_sub_baseline_reproof_requires_canonical_crossover_order(order: int) -> None:
-    baseline = _baseline(_active_2way_sub_preset())
-    payload = yaml.safe_load(baseline)
-    for name in ("as_sub_lowpass", "as_woofer_bass_mgmt_hp"):
-        payload["filters"][name]["parameters"]["order"] = order
-    source = next(
-        line for line in baseline.splitlines() if line.startswith("# Source:")
-    )
-
-    graph = classify_camilla_graph(
-        topology=_active_2way_sub_topology(),
-        text=f"{source}\n{yaml.safe_dump(payload, sort_keys=False)}",
-    )
-
-    assert graph.allowed is False
-    assert "active_output_driver_chain_unrecognized" in {
-        issue["code"] for issue in graph.issues
-    }
-
-
-def test_passive_main_bass_management_requires_canonical_order() -> None:
-    baseline = _baseline(_passive_1way_sub_preset())
-    payload = yaml.safe_load(baseline)
-    payload["filters"]["as_full_range_bass_mgmt_hp"]["parameters"]["order"] = 2
-    source = next(
-        line for line in baseline.splitlines() if line.startswith("# Source:")
-    )
-
-    graph = classify_camilla_graph(
-        topology=_passive_1way_sub_topology(),
-        text=f"{source}\n{yaml.safe_dump(payload, sort_keys=False)}",
-    )
-
-    assert graph.allowed is False
-    assert "active_baseline_bass_mgmt_highpass_missing" in {
-        issue["code"] for issue in graph.issues
-    }
-
-
-@pytest.mark.parametrize(
-    "topology_fn,preset_fn",
-    [
-        (_active_2way_sub_topology, _active_2way_sub_preset),
-        (_passive_1way_sub_topology, _passive_1way_sub_preset),
-    ],
-)
-def test_sub_baseline_reproof_blocks_missing_sub_lowpass(topology_fn, preset_fn) -> None:
-    yaml_text = _baseline(preset_fn())
-    # Drop the sub low-pass from the sub's pipeline chain — an un-band-limited sub
-    # output (a full-range feed reaching the sub) MUST be blocked.
-    tampered = yaml_text.replace("as_sub_lowpass, ", "")
-    graph = classify_camilla_graph(topology=topology_fn(), text=tampered)
-    assert graph.allowed is False
-    assert "active_baseline_sub_guard_missing" in {i["code"] for i in graph.issues}
-
-
-@pytest.mark.parametrize(
-    "topology_fn,preset_fn,hp_name",
-    [
-        (_active_2way_sub_topology, _active_2way_sub_preset, "as_woofer_bass_mgmt_hp"),
-        (_passive_1way_sub_topology, _passive_1way_sub_preset, "as_full_range_bass_mgmt_hp"),
-    ],
-)
-def test_sub_baseline_reproof_blocks_missing_mains_highpass(
-    topology_fn, preset_fn, hp_name
-) -> None:
-    yaml_text = _baseline(preset_fn())
-    # Drop the complementary mains high-pass — the sub LP alone is half a
-    # crossover; the mains would still carry full bass. MUST be blocked.
-    tampered = yaml_text.replace(f"{hp_name}, ", "")
-    graph = classify_camilla_graph(topology=topology_fn(), text=tampered)
-    assert graph.allowed is False
-    assert "active_baseline_bass_mgmt_highpass_missing" in {
-        i["code"] for i in graph.issues
-    }
-
-
-@pytest.mark.parametrize(
-    "topology_fn,preset_fn",
-    [
-        (_active_2way_sub_topology, _active_2way_sub_preset),
-        (_passive_1way_sub_topology, _passive_1way_sub_preset),
-    ],
-)
-def test_sub_baseline_reproof_blocks_positive_sub_gain(topology_fn, preset_fn) -> None:
-    yaml_text = _baseline(preset_fn())
-    tampered = yaml_text.replace(
-        "  as_sub_baseline_gain:\n    type: Gain\n    parameters: { gain: 0.0000",
-        "  as_sub_baseline_gain:\n    type: Gain\n    parameters: { gain: 3.0000",
-    )
-    assert tampered != yaml_text
-    graph = classify_camilla_graph(topology=topology_fn(), text=tampered)
-    assert graph.allowed is False
-    assert "active_baseline_sub_guard_missing" in {i["code"] for i in graph.issues}
-
-
-@pytest.mark.parametrize(
-    "topology_fn,preset_fn",
-    [
-        (_active_2way_sub_topology, _active_2way_sub_preset),
-        (_passive_1way_sub_topology, _passive_1way_sub_preset),
-    ],
-)
-def test_sub_baseline_reproof_blocks_removed_sub_limiter(topology_fn, preset_fn) -> None:
-    yaml_text = _baseline(preset_fn())
-    # Rename the sub limiter DEF so the wired name no longer resolves to a
-    # Limiter — an unprotected (excursion-unbounded) sub MUST be blocked.
-    tampered = yaml_text.replace("as_sub_baseline_limiter:", "as_sub_baseline_limiter_x:", 1)
-    graph = classify_camilla_graph(topology=topology_fn(), text=tampered)
-    assert graph.allowed is False
-    assert "active_baseline_sub_guard_missing" in {i["code"] for i in graph.issues}
-
-
-@pytest.mark.parametrize(
-    "topology_fn,preset_fn",
-    [
-        (_active_2way_sub_topology, _active_2way_sub_preset),
-        (_passive_1way_sub_topology, _passive_1way_sub_preset),
-    ],
-)
-def test_sub_baseline_reproof_blocks_positive_volume_limit(topology_fn, preset_fn) -> None:
-    yaml_text = _baseline(preset_fn())
-    tampered = yaml_text.replace("volume_limit: 0.0", "volume_limit: 3.0")
-    graph = classify_camilla_graph(topology=topology_fn(), text=tampered)
-    assert graph.allowed is False
-    assert "volume_limit_positive" in {i["code"] for i in graph.issues}
-
-
-@pytest.mark.parametrize(
-    "topology_fn,preset_fn",
-    [
-        (_active_2way_sub_topology, _active_2way_sub_preset),
-        (_passive_1way_sub_topology, _passive_1way_sub_preset),
-    ],
-)
-def test_sub_baseline_reproof_blocks_split_crossover_corner(topology_fn, preset_fn) -> None:
-    # Both halves PRESENT but at DIFFERENT corners (the sub LP moved off the mains
-    # HP corner) — NOT two halves of one crossover; the sub would reproduce
-    # midrange / leave a mid-band hole. The emitter never writes this (one Fc
-    # drives both halves), but the re-proof must still reject a corrupted/tampered
-    # statefile that splits the crossover. Precise single-filter string mutation
-    # anchored on the unique as_sub_lowpass block (a plain "freq: 80" replace would
-    # also move the mains HP and keep them matched; a yaml round-trip reformats the
-    # graph enough that classify mis-parses it).
-    yaml_text = _baseline(preset_fn())
-    # Move ONLY the sub LP's freq (anchored on the unique as_sub_lowpass block;
-    # freq-agnostic since the two presets use different corners) off the mains HP.
-    tampered, n = re.subn(
-        r"(as_sub_lowpass:\n    type: BiquadCombo\n    parameters:\n"
-        r"      type: LinkwitzRileyLowpass\n      freq: )[0-9.]+",
-        r"\g<1>1234.0000",
-        yaml_text,
-    )
-    assert n == 1  # the anchor must have matched exactly once
-    graph = classify_camilla_graph(topology=topology_fn(), text=tampered)
-    assert graph.allowed is False
-    assert "active_baseline_bass_mgmt_corner_split" in {i["code"] for i in graph.issues}
+    assert code in {issue["code"] for issue in graph.issues}
 
 
 def test_every_limiter_needs_its_clip_limit_and_may_carry_either_clip_shape() -> None:
@@ -638,8 +471,7 @@ def test_every_limiter_needs_its_clip_limit_and_may_carry_either_clip_shape() ->
         return classify_camilla_graph(topology=_active_2way_sub_topology(), text=edited).allowed
 
     for limiter, emitted in limiters.items():
-        # The sub may not pass the emitted ceiling; a driver may not pass 0 dBFS.
-        too_high = emitted + 0.5 if limiter.startswith("as_sub_") else 1.0
+        too_high = emitted + 0.5
         for shape in ("      soft_clip: false\n", "      soft_clip: true\n", ""):
             assert allowed(limiter, shape, r"\g<2>"), (limiter, shape)
             assert not allowed(limiter, shape, f"      clip_limit: {too_high}\n"), (limiter, shape)

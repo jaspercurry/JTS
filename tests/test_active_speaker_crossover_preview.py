@@ -40,7 +40,6 @@ def _research() -> dict:
                 "role": "tweeter",
                 "model": "F110M-8",
                 "recommended_highpass_hz": 2500,
-                "do_not_test_below_hz": 1200,
                 "sources": ["https://example.test/tweeter"],
             },
         ],
@@ -227,7 +226,6 @@ def test_crossover_preview_prefers_manual_settings_over_imported_research() -> N
                         "role": "tweeter",
                         "target_id": "mono:tweeter",
                         "model": "Manual tweeter",
-                        "do_not_test_below_hz": 1800,
                     },
                 ],
                 "crossover_candidates": [
@@ -343,7 +341,6 @@ def _de250_research(
     *,
     candidate_hz: float,
     recommended_highpass_hz: float | None = 1600,
-    do_not_test_below_hz: float | None = None,
     confidence: str = "medium",
 ) -> dict:
     """The DE250, declared the way #2603 ruled it must be."""
@@ -355,8 +352,6 @@ def _de250_research(
     }
     if recommended_highpass_hz is not None:
         tweeter["recommended_highpass_hz"] = recommended_highpass_hz
-    if do_not_test_below_hz is not None:
-        tweeter["do_not_test_below_hz"] = do_not_test_below_hz
     return {
         "kind": DRIVER_RESEARCH_KIND,
         "drivers": [
@@ -424,38 +419,6 @@ def test_a_corner_exactly_at_the_declared_low_limit_is_legal() -> None:
     assert crossover["proposed_frequency_hz"] == 1600
     codes = {issue["code"] for issue in crossover["issues"]}
     assert "crossover_below_declared_protection_floor" not in codes
-
-
-def test_a_stored_do_not_test_below_hz_changes_nothing() -> None:
-    """The retirement, asserted as an absence rather than described as one."""
-
-    def draft(**extra: float) -> dict:
-        return research_design_draft(
-            _topology(),
-            _de250_research(candidate_hz=1800, **extra),
-            created_at="2026-06-19T12:00:00Z",
-        )
-
-    def preview(source: dict) -> dict:
-        return build_crossover_preview(source)
-
-    legacy_draft = draft(do_not_test_below_hz=1800)
-    # Positive control. Without this the test passes just as happily if the key
-    # were silently dropped on the way in, which would prove nothing about
-    # whether a stored value is inert.
-    assert "do_not_test_below_hz" in json.dumps(legacy_draft)
-
-    without = preview(draft())
-    with_legacy = preview(legacy_draft)
-
-    assert with_legacy["status"] == without["status"]
-    assert _crossover(with_legacy) == _crossover(without)
-    # …and the filter intent specifically, since dropping it was the retired
-    # blocker's whole payload.
-    assert [item["filter"] for item in _crossover(with_legacy)["filters"]] == [
-        "lowpass",
-        "highpass",
-    ]
 
 
 def test_a_corner_below_the_declared_low_limit_is_disclosed_here_and_refused_at_load() -> None:

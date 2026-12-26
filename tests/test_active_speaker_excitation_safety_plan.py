@@ -303,7 +303,7 @@ def test_the_level_ceiling_reports_where_its_number_came_from() -> None:
         declared_level_ceiling_dbfs({"role": "tweeter"})
 
 
-def test_an_undeclared_peak_delegates_the_hf_ceiling_on_the_proven_hp_path() -> None:
+def test_an_undeclared_peak_delegates_the_hf_ceiling() -> None:
     """Absence reaches the derivation, end to end through the real resolver."""
     _topology, profile, targets = _profile_and_targets(
         woofer_peak=-8, tweeter_peak=None, sensitivities=_JTS3_SENSITIVITIES,
@@ -311,18 +311,9 @@ def test_an_undeclared_peak_delegates_the_hf_ceiling_on_the_proven_hp_path() -> 
     _band, ceiling = resolve_driver_excitation_ceilings(
         profile,
         targets["tweeter"]["target_fingerprint"],
-        program_admission=True,
     )
     # woofer cap -8.0, sensitivity delta 25.2 dB -> -33.2.
     assert ceiling == pytest.approx(-33.2)
-
-    # And the naked-tone path still keeps the class default -- delegation is
-    # what the proven high-pass buys.
-    _band, naked = resolve_driver_excitation_ceilings(
-        profile,
-        targets["tweeter"]["target_fingerprint"],
-    )
-    assert naked == pytest.approx(-65.0)
 
 
 def test_a_declared_peak_louder_than_the_class_default_is_not_clamped() -> None:
@@ -330,16 +321,11 @@ def test_a_declared_peak_louder_than_the_class_default_is_not_clamped() -> None:
     _topology, profile, targets = _profile_and_targets(
         woofer_peak=-8, tweeter_peak=-50, sensitivities=_JTS3_SENSITIVITIES,
     )
-    for program_admission in (False, True):
-        _band, ceiling = resolve_driver_excitation_ceilings(
-            profile,
-            targets["tweeter"]["target_fingerprint"],
-            program_admission=program_admission,
-        )
-        assert ceiling == pytest.approx(-50.0)
+    _band, ceiling = resolve_driver_excitation_ceilings(profile, targets["tweeter"]["target_fingerprint"])
+    assert ceiling == pytest.approx(-50.0)
 
 
-def test_program_admission_path_derives_jts3_ceiling():
+def test_the_jts3_ceiling_is_derived():
     # The JTS3 worked example: woofer cap -8, sensitivities 83.3/108.5 ->
     # derived = -8 - 25.2 = -33.2. The provisional -35 hedge that used to clamp
     # this by a further 1.8 dB was retired 2026-08-20; the sensitivity
@@ -350,29 +336,25 @@ def test_program_admission_path_derives_jts3_ceiling():
     _band, ceiling = resolve_driver_excitation_ceilings(
         profile,
         targets["tweeter"]["target_fingerprint"],
-        program_admission=True,
     )
     assert ceiling == pytest.approx(-33.2)
     # The woofer itself is a low-frequency role: its own ceiling is untouched
-    # by the two-invariant HF derivation regardless of the flag.
+    # by the HF derivation.
     _woofer_band, woofer_ceiling = resolve_driver_excitation_ceilings(
         profile,
         targets["woofer"]["target_fingerprint"],
-        program_admission=True,
     )
     assert woofer_ceiling == pytest.approx(-8.0)
 
 
 def test_explicit_household_value_is_never_overridden():
-    # A typed value is always respected as-is, even on the proven-HP path with
-    # sensitivities declared.
+    # A typed value is always respected as-is, even with sensitivities declared.
     _topology, profile, targets = _profile_and_targets(
         woofer_peak=-8, tweeter_peak=-70, sensitivities=_JTS3_SENSITIVITIES,
     )
     _band, ceiling = resolve_driver_excitation_ceilings(
         profile,
         targets["tweeter"]["target_fingerprint"],
-        program_admission=True,
     )
     assert ceiling == pytest.approx(-70.0)
 
@@ -394,7 +376,6 @@ def test_three_way_shaped_variant_takes_the_conservative_candidate():
     _band, ceiling = resolve_driver_excitation_ceilings(
         profile,
         targets["tweeter"]["target_fingerprint"],
-        program_admission=True,
     )
     assert ceiling == pytest.approx(-38.5)
 
@@ -409,25 +390,14 @@ def test_ceiling_supersession_logs_event(caplog):
         resolve_driver_excitation_ceilings(
             profile,
             targets["tweeter"]["target_fingerprint"],
-            program_admission=True,
         )
     assert event_records(caplog, "active_speaker.excitation_ceiling_superseded")
-    caplog.clear()
-    with caplog.at_level(
-        logging.DEBUG, logger="jasper.active_speaker.excitation_safety_plan"
-    ):
-        resolve_driver_excitation_ceilings(
-            profile,
-            targets["tweeter"]["target_fingerprint"],
-        )
-    assert not event_records(caplog, "active_speaker.excitation_ceiling_superseded")
 
 
 @pytest.mark.parametrize("role", ["woofer", "mid", "subwoofer", "tweeter", "full_range"])
-@pytest.mark.parametrize("program_admission", [False, True])
 @pytest.mark.parametrize("hard_upper, expected_upper", [(12000, 12000), (20000, 20000), (30000, 23000)])
 @pytest.mark.parametrize("global_max", [18000, 23000])
-def test_excitation_band_uses_audio_edges_and_keeps_interior_limits(monkeypatch, role, program_admission, hard_upper, expected_upper, global_max):
+def test_excitation_band_uses_audio_edges_and_keeps_interior_limits(monkeypatch, role, hard_upper, expected_upper, global_max):
     monkeypatch.setattr("jasper.active_speaker.excitation_safety_plan.MAX_DRIVER_TEST_FREQUENCY_HZ", global_max)
     target = {
         "role": role, "target_id": f"mono:{role}", "target_fingerprint": "f" * 64,
@@ -435,10 +405,8 @@ def test_excitation_band_uses_audio_edges_and_keeps_interior_limits(monkeypatch,
         "measurement_band_hz": [60, 10000],
         "required_protection_filters": [], "level_duration_limits": {"max_effective_peak_dbfs": -30.0},
     }
-    band, _cap = resolve_driver_excitation_ceilings(
-        {"targets": [target]}, "f" * 64, program_admission=program_admission,
-    )
-    expected_lower = (45 if program_admission else 60) if role == "tweeter" else 20
+    band, _cap = resolve_driver_excitation_ceilings({"targets": [target]}, "f" * 64)
+    expected_lower = 45 if role == "tweeter" else 20
     assert (band.lower_hz, band.upper_hz) == (
         expected_lower, min(global_max, 20000 if role in {"tweeter", "full_range"} else expected_upper))
 
@@ -447,30 +415,19 @@ _JTS3_TWEETER = {"hard_band": [1600, 20_000], "measurement_band": [2000, 18_000]
                  "tweeter_low_limit_hz": 1600.0}
 
 
-def test_hf_proven_hp_sweep_floor_follows_the_declared_hard_band():
-    # THE change: on the proven-HP path the tweeter is swept from its declared
-    # HARD floor, not its narrower declared analysis window.
+def test_hf_sweep_floor_follows_the_declared_hard_band():
+    # The tweeter is swept from its declared HARD floor, not its narrower
+    # declared analysis window.
     _topology, profile, targets = _profile_and_targets(**_JTS3_TWEETER)
     band, _cap = resolve_driver_excitation_ceilings(
-        profile, targets["tweeter"]["target_fingerprint"], program_admission=True,
+        profile, targets["tweeter"]["target_fingerprint"],
     )
     # Follows hard_band[0], NOT measurement_band[0] (2000) and not a literal.
     assert band.lower_hz == pytest.approx(1600.0)
 
 
-def test_hf_naked_tone_sweep_floor_still_binds_at_the_declared_analysis_window():
-    # Negative 1: without the proven high-pass in the graph there is no filter
-    # between the driver and the sub-window region, so the analysis floor
-    # keeps binding. Same declaration, same role, only the path differs.
-    _topology, profile, targets = _profile_and_targets(**_JTS3_TWEETER)
-    band, _cap = resolve_driver_excitation_ceilings(
-        profile, targets["tweeter"]["target_fingerprint"],
-    )
-    assert band.lower_hz == pytest.approx(2000.0)
-
-
 def test_the_widened_floor_never_reaches_below_the_declared_hard_band():
-    # Negative 3 -- containment. The widening swaps WHICH declared floor binds;
+    # The widening swaps WHICH declared floor binds;
     # it never removes the hard band as the absolute floor. A declaration whose
     # hard floor sits above its analysis floor is still held at the hard floor.
     _topology, profile, targets = _profile_and_targets(
@@ -478,7 +435,7 @@ def test_the_widened_floor_never_reaches_below_the_declared_hard_band():
         tweeter_low_limit_hz=2500.0,
     )
     band, _cap = resolve_driver_excitation_ceilings(
-        profile, targets["tweeter"]["target_fingerprint"], program_admission=True,
+        profile, targets["tweeter"]["target_fingerprint"],
     )
     assert band.lower_hz == pytest.approx(2500.0)
 
@@ -489,7 +446,7 @@ def test_the_widened_floor_is_announced_when_it_moves(caplog):
     _topology, profile, targets = _profile_and_targets(**_JTS3_TWEETER)
     with caplog.at_level(logging.INFO):
         resolve_driver_excitation_ceilings(
-            profile, targets["tweeter"]["target_fingerprint"], program_admission=True,
+            profile, targets["tweeter"]["target_fingerprint"],
         )
     fields = event_fields(
         caplog, "active_speaker.excitation_floor_widened_to_hard_band"
@@ -506,7 +463,7 @@ def test_hard_band_widening_event_excludes_low_frequency_roles_and_unchanged_flo
     )
     with caplog.at_level(logging.INFO):
         resolve_driver_excitation_ceilings(
-            profile, targets[role]["target_fingerprint"], program_admission=True,
+            profile, targets[role]["target_fingerprint"],
         )
     assert not event_records(
         caplog, "active_speaker.excitation_floor_widened_to_hard_band"
@@ -617,7 +574,7 @@ def test_a_full_range_side_declares_nothing_and_a_declared_value_still_wins(topo
     assert profile["issues"] == []
     for target in profile["targets"]:
         fingerprint = target["target_fingerprint"]
-        band, ceiling = resolve_driver_excitation_ceilings(profile, fingerprint, program_admission=True)
+        band, ceiling = resolve_driver_excitation_ceilings(profile, fingerprint)
         assert ((band.lower_hz, band.upper_hz), ceiling) == ((20.0, 20000.0), cap)
-        assert driver_cap_dbfs(profile, fingerprint, program_admission=True) == (cap, source)
+        assert driver_cap_dbfs(profile, fingerprint) == (cap, source)
         assert effective_sweep_duration_limit_s(profile, fingerprint) == sweep_s

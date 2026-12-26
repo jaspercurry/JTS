@@ -2,19 +2,13 @@
 Description=Jasper smart-speaker web settings host (setup wizards, system dashboard, chat history, Bluetooth)
 # Socket-activated by jasper-web.socket — daemon exits after 10 min idle.
 Requires=jasper-web.socket
-After=jasper-web.socket network-online.target time-sync.target
-Wants=network-online.target time-sync.target
+After=jasper-web.socket network-online.target
+Wants=network-online.target
 # Socket-activated but recoverable: if a request arrives during transient
 # memory pressure and the daemon is OOM-killed repeatedly, do not park the
 # wizard surface after systemd's tiny default burst.
 StartLimitIntervalSec=600
 StartLimitBurst=20
-# time-sync.target gate: on first boot the clock can be in 1970 until NTP
-# catches up. The Spotify (and Google) token-exchange POSTs fail cert
-# validation when the system clock is too far off, and the user-visible
-# symptom would be "Auth exchange failed: certificate has expired" right at
-# the end of an otherwise-successful OAuth flow. Waiting on
-# time-sync.target makes that race impossible.
 
 [Service]
 # Type=notify — daemon sends READY=1 after binding so nginx's
@@ -24,26 +18,6 @@ Type=notify
 # Only the operator file: the pages read each wizard-owned file per request, and
 # a start-time copy would outlive a Clear and put the API keys in this environment.
 EnvironmentFile=/etc/jasper/jasper.env
-# Single Python process serves all wizards as separate threads:
-#   /spotify/            →  127.0.0.1:8765
-#   /assistant/voice/    →  127.0.0.1:8767
-#   /assistant/google/   →  127.0.0.1:8768
-#   /sources/            →  127.0.0.1:8773
-#   /assistant/wake/     →  127.0.0.1:8774
-#   /wifi/               →  127.0.0.1:8775
-#   /assistant/transit/  →  127.0.0.1:8777
-#   /assistant/ha/       →  127.0.0.1:8778
-#   /assistant/weather/  →  127.0.0.1:8779
-#   /speaker/            →  127.0.0.1:8783
-#   /sound/              →  127.0.0.1:8784
-#   /sound/pair/         →  127.0.0.1:8785
-#   /assistant/tools/    →  127.0.0.1:8786
-#   /system/             →  127.0.0.1:8772
-#   /assistant/chat/     →  127.0.0.1:8787
-#   /bluetooth/          →  127.0.0.1:8769
-# When socket-activated, all fds arrive via LISTEN_FDS and the
-# Python side disambiguates by getsockname()[1] (port). See
-# jasper/web/__main__.py for the wiring.
 ExecStart=/opt/jasper/.venv/bin/python -m jasper.web
 # Restart=on-failure (NOT always) so clean idle-exit stays exited —
 # the .socket re-spawns us on next request. Restart=always would

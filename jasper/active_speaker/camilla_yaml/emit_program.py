@@ -15,9 +15,8 @@ from jasper.camilla.config_contract import (
     DEFAULT_CAPTURE_DEVICE,
     DEFAULT_CAPTURE_FORMAT,
     DEFAULT_SAMPLE_RATE,
-    resolve_enable_rate_adjust,
 )
-from jasper.camilla.emit import emit_devices_block
+from jasper.camilla.graph_yaml import load_graph_yaml
 from jasper.fanin.coupling import DEFAULT_PLAYBACK_FORMAT
 from jasper.platform.log_event import log_event
 
@@ -28,15 +27,8 @@ from ..profile import ActiveSpeakerConfigError, ActiveSpeakerPreset, required_dr
 
 from ..crossover_section import CrossoverSection
 from .decorate_rear import _mute_unfitted_rear_outputs
-from .devices import (
-    _assert_ring_playback_width,
-    _camilla_latency,
-    _finite_float,
-    _positive_int,
-    _yaml_string,
-    forbidden_playback_token,
-)
-from .document import _atomic_write_text, logger
+from .devices import _finite_float, _playing_devices_block
+from .document import _graph_document, _read_graph, _write_graph, logger
 from .filters import (
     STARTUP_LIMITER_CLIP_LIMIT_DB,
     _emit_program_filter_definitions,
@@ -61,7 +53,7 @@ def protected_neutral_program_origin(
 ) -> bool | None:
     """Classify this emitter's namespace: exact, partial, or unrelated."""
     try:
-        config = yaml.safe_load(raw) if isinstance(raw, str) else raw
+        config = load_graph_yaml(raw) if isinstance(raw, str) else raw
     except yaml.YAMLError:
         return False if "program_protection_" in str(raw) else None
     if not isinstance(config, Mapping):
@@ -152,27 +144,19 @@ def emit_active_speaker_program_config(
     out_path: str | Path | None = None,
     outputs: Collection[int] | None = None,
 ) -> str:
-    """Emit the static channel-routed program graph for CHECK/MEASURE playback.
+    """The static channel-routed graph for CHECK/MEASURE playback.
 
-    ``role_channels`` maps each driver role to the program-WAV channel carrying
-    its stimulus (ch0 → woofer, ch1 → tweeter). The graph routes each program
-    channel to that driver's PHYSICAL output path through a role-routed mixer,
-    carries the caller-supplied confirmed role protection plus the per-driver
-    limiter, keeps the software volume ceiling non-positive, and stays static
-    (no reload mid-program). It omits configured crossover, delay,
-    linearization, bass, Room and preference filters. ``outputs``, when
-    given, are the only physical outputs that play (ADR-0484).
+    ``role_channels`` maps each driver role to the program-WAV channel carrying its stimulus, which a role-routed
+    mixer sends to that driver's PHYSICAL output behind the caller's confirmed role protection and the per-driver
+    limiter. It omits crossover, delay, linearization, bass, Room and preference filters, and nothing reloads
+    mid-program. ``outputs``, when given, are the only physical outputs that play (ADR-0484).
 
-    Two fail-closed gates run before the graph can leave: a build-time proof
-    that the tweeter protection high-pass corner clears the program floor (its
-    slope only discloses, ADR-0446), and :func:`_assert_program_graph_proven`
-    over the emitted text.
+    Two fail-closed gates run first: the tweeter protection high-pass corner must clear the program floor (its slope
+    only discloses, ADR-0446), and :func:`_assert_program_graph_proven` judges the emitted graph.
     """
 
     preset.validate()
-    # Scope gate: ONE program channel per declared driver role — a 1-way passive
-    # main or a 2-way. A 3-way needs a designed reshape (mid-band MESM schedule,
-    # per-region alignment), not a silent generalization of this emitter.
+    # ONE program channel per declared driver role: a 1-way passive main or a 2-way.
     if preset.way_count not in (1, 2):
         raise ActiveSpeakerConfigError(
             "the crossover-measurement program graph is scoped to 1- and 2-way "
@@ -180,19 +164,13 @@ def emit_active_speaker_program_config(
             "program reshape"
         )
     role_channels = _validate_program_role_channels(preset, role_channels, parked_target_ids)
-    playback_device = _yaml_string(playback_device, "playback_device")
-    forbidden_token = forbidden_playback_token(playback_device)
-    if forbidden_token:
-        raise ActiveSpeakerConfigError(
-            "active-speaker templates require an explicit active playback "
-            f"device, not the existing {forbidden_token} lane"
-        )
-    capture_device = _yaml_string(capture_device, "capture_device")
-    capture_format = _yaml_string(capture_format, "capture_format")
-    playback_format = _yaml_string(playback_format, "playback_format")
-    sample_rate = _positive_int(sample_rate, "sample_rate")
-    chunksize, target_level, queuelimit = _camilla_latency(
-        capture_device, playback_device, chunksize, target_level, queuelimit
+    program_channels = program_channel_count(role_channels)
+    output_count = _output_count(preset)
+    devices_yaml = _playing_devices_block(
+        playback_device=playback_device, output_count=output_count, capture_channels=program_channels,
+        capture_device=capture_device, capture_format=capture_format, playback_format=playback_format,
+        sample_rate=sample_rate, chunksize=chunksize, target_level=target_level, queuelimit=queuelimit,
+        enable_rate_adjust=enable_rate_adjust,
     )
     protective_hp_min_corner_hz = _finite_float(
         protective_hp_min_corner_hz, "protective_hp_min_corner_hz"
@@ -202,9 +180,7 @@ def emit_active_speaker_program_config(
     required_roles = set(required_driver_roles(preset.way_count))
     if set(protection_sections_by_role) != required_roles:
         raise ActiveSpeakerConfigError("program protection must cover every driver role")
-    # Asked of the role that DECLARES one: a 1-way main has no tweeter for
-    # a high-pass to protect, so the gate is absent, not waived
-    # (``_assert_program_graph_proven`` agrees from the emitted text).
+    # A 1-way main has no tweeter for a high-pass to protect, so the gate is absent there, not waived.
     if "tweeter" in required_roles:
         tweeter_hps = [
             (index, section)
@@ -231,77 +207,38 @@ def emit_active_speaker_program_config(
                 commissioning_floor_db_per_octave=f"{PROTECTION_SLOPE_FLOOR_DB_PER_OCTAVE:g}")
         tweeter_hp_name = program_protection_name("tweeter", hp_index)
 
-    output_count = _output_count(preset)
-    # The ring's width is one of its declaring ends — refuse a shear here
-    # rather than let the ioplug attach crash on it (see
-    # _assert_ring_playback_width).
-    _assert_ring_playback_width(playback_device, output_count)
-    program_channels = program_channel_count(role_channels)
-    filter_yaml = _emit_program_filter_definitions(preset, protection_sections_by_role)
-    mixer_yaml = _emit_role_routed_mixer(preset, role_channels, outputs)
-    pipeline_yaml = _emit_program_pipeline(
-        preset,
-        protection_sections_by_role=protection_sections_by_role,
-        capture_channels=program_channels,
-    )
-    metadata_yaml = "\n".join([
-        f"# preset_id={preset.preset_id}",
-        f"# role_channels={dict(sorted(role_channels.items()))}",
-        f"# program_channels={program_channels}",
-        "# filter_mode=protected_neutral",
-    ])
-
-    if enable_rate_adjust is None:
-        enable_rate_adjust = resolve_enable_rate_adjust(playback_device)
-    devices_yaml = emit_devices_block(
-        samplerate=sample_rate, chunksize=chunksize, queuelimit=queuelimit,
-        target_level=target_level, enable_rate_adjust=enable_rate_adjust,
-        capture_channels=program_channels, capture_device=capture_device,
-        capture_format=capture_format, playback_channels=output_count,
-        playback_target=playback_device, playback_format=playback_format,
-    )
-    yaml = f"""---
-# Auto-generated active-speaker crossover-measurement program config.
+    yaml = _graph_document(
+        f"""# Auto-generated active-speaker crossover-measurement program config.
 # Source: jasper.active_speaker.camilla_yaml.emit_active_speaker_program_config
-{metadata_yaml}
+# preset_id={preset.preset_id}
+# role_channels={dict(sorted(role_channels.items()))}
+# program_channels={program_channels}
+# filter_mode=protected_neutral
 # DO NOT HAND-EDIT. Static channel-routed program graph: program capture channel
 # c is routed to every physical output of role role_channels^-1(c), each carrying
 # its declared protection filter + limiter. Played once (no reload
 # mid-program) while a 2-channel program WAV sequences the driver stimuli by
-# channel. The software volume ceiling remains non-positive.
-
-{devices_yaml}
-
-filters:
-{filter_yaml}
-
-mixers:
-{mixer_yaml}
-
-pipeline:
-{pipeline_yaml}
-"""
-
-    # L0 emit gate (fail-closed): the shared per-output tweeter-protection re-proof.
-    # A rear target with its own program channel is the take's second branch;
-    # muting it would record silence. Every other rear output keeps the mute.
+# channel. The software volume ceiling remains non-positive.""",
+        devices=devices_yaml,
+        filters=_emit_program_filter_definitions(preset, protection_sections_by_role),
+        mixers=_emit_role_routed_mixer(preset, role_channels, outputs),
+        pipeline=_emit_program_pipeline(
+            preset, protection_sections_by_role=protection_sections_by_role, capture_channels=program_channels,
+        ),
+    )
+    # A rear target with its own program channel is the take's second branch; muting it would record silence.
     yaml = _mute_unfitted_rear_outputs(
         yaml, preset, excited_target_ids=frozenset(role_channels),
     )
-    _assert_tweeter_outputs_protected(yaml, preset)
-    # Build-and-prove the program graph's return contract against graph_safety.
+    graph = _read_graph(yaml)
+    _assert_tweeter_outputs_protected(graph, preset)
     _assert_program_graph_proven(
-        yaml, preset, min_corner_hz=protective_hp_min_corner_hz,
+        graph, preset, min_corner_hz=protective_hp_min_corner_hz,
         tweeter_hp_name=tweeter_hp_name,
     )
 
     if out_path is not None:
-        out_path = Path(out_path)
-        if not out_path.parent.exists():
-            raise FileNotFoundError(
-                f"parent directory does not exist: {out_path.parent}"
-            )
-        _atomic_write_text(out_path, yaml)
+        _write_graph(out_path, yaml)
         logger.info(
             "event=active_speaker_program_config_written "
             "path=%s preset_id=%s way_count=%d outputs=%d channels=%d",

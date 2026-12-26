@@ -27,15 +27,15 @@ def _float_from_state(
     state: dict[str, str],
     env_var: str,
     default: float,
-) -> tuple[float, str, str | None]:
+) -> tuple[float, str | None]:
     raw = _value_for(state, env_var, f"{default:g}").strip()
     try:
         value = float(raw)
     except (TypeError, ValueError):
-        return default, raw, f"{env_var} is not numeric; showing default {default:g}."
+        return default, f"{env_var} is not numeric; showing default {default:g}."
     if not math.isfinite(value):
-        return default, raw, f"{env_var} is not finite; showing default {default:g}."
-    return value, raw, None
+        return default, f"{env_var} is not finite; showing default {default:g}."
+    return value, None
 
 
 def fmt_env_money(value: float) -> str:
@@ -49,12 +49,12 @@ def fmt_env_float(value: float) -> str:
 
 
 def read_spend_cap_status(state: dict[str, str]) -> dict[str, Any]:
-    cap_usd, cap_raw, cap_error = _float_from_state(
+    cap_usd, cap_error = _float_from_state(
         state,
         "JASPER_DAILY_SPEND_CAP_USD",
         DEFAULT_DAILY_SPEND_CAP_USD,
     )
-    safety_multiplier, multiplier_raw, multiplier_error = _float_from_state(
+    safety_multiplier, multiplier_error = _float_from_state(
         state,
         "JASPER_DAILY_SPEND_CAP_SAFETY_MULTIPLIER",
         DEFAULT_DAILY_SPEND_CAP_SAFETY_MULTIPLIER,
@@ -89,9 +89,7 @@ def read_spend_cap_status(state: dict[str, str]) -> dict[str, Any]:
     padded_spend = spend_last_24h * safety_multiplier
     return {
         "cap_usd": cap_usd,
-        "cap_raw": cap_raw,
         "safety_multiplier": safety_multiplier,
-        "multiplier_raw": multiplier_raw,
         "errors": errors,
         "usage_db": usage_db,
         "usage_available": usage_available,

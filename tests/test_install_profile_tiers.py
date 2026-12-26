@@ -263,6 +263,7 @@ _ON_EVERY_PROFILE = (
     "usb_role",
     "wifi_airplay",
     "jasper",
+    "nginx_site",
     "secrets_perms",
     "intsecrets_perms",
     "output_hw_state",
@@ -284,7 +285,6 @@ _ON_EVERY_PROFILE = (
     "journald",
     "web_polkit",
     "web_writable_dirs",
-    "nginx_site",
     "control_env_modes",
     "build_manifest",
     "doctor",
@@ -325,10 +325,13 @@ _REQUIRED_ORDER = (
     ("intsecrets_perms", "systemd_units"),
     # The outputd readiness probe inside the unit install is non-fatal
     # (tests/test_install_outputd_ready_nonfatal.py) precisely because the
-    # operator's recovery surface -- the web UI and the doctor -- is wired
-    # after it.
-    ("systemd_units", "nginx_site"),
+    # doctor, one of the operator's recovery surfaces, runs after it.
     ("systemd_units", "doctor"),
+    # nginx passes the public paths that the installed jasper-web answers. A gap
+    # between the two is a gap in every settings page, and it stays if the
+    # install stops there (ADR-0520).
+    ("jasper", "nginx_site"),
+    ("nginx_site", "systemd_units"),
     # install_alsa renders /etc/asound.conf, which the daemons the unit
     # install restarts open.
     ("alsa", "systemd_units"),
@@ -484,8 +487,7 @@ def test_pyproject_base_install_stays_minimal():
     # A push-to-talk-only streambox runs the assistant, so it carries the
     # provider/tool SDKs; it never builds a wake detector or talks to the
     # XVF3800, so those runtimes stay full-only. pyalsaaudio is NOT one of
-    # them: a streambox installs jasper-usbsink-volume.service, whose bridge
-    # reads the gadget mixer through it.
+    # them: jasper-mux reads the USB gadget's mixer through it.
     # See docs/adr/0217-a-streambox-runs-the-assistant-only-while-a-mic-bearing-remote-is-paired.md
     assert set(streambox) < set(full)
     assert {_distribution_name(dep) for dep in set(full) - set(streambox)} == {

@@ -4,10 +4,9 @@
 
 """Log a steady-state fault on its TRANSITION, not on every poll (ADR-0196).
 
-The gate logs when the ``(key, signature)`` first appears and again only once a
-reminder window has lapsed. It is thread-safe (the correction web server is a
-``ThreadingHTTPServer``) and bounded (an adversarial spread of keys evicts the
-stalest, never the current one).
+Logs when ``(key, signature)`` first appears, and again once a reminder window has lapsed.
+Thread-safe (the correction web server is a ``ThreadingHTTPServer``) and bounded (an
+adversarial spread of keys evicts the stalest, never the current one).
 """
 from __future__ import annotations
 
@@ -17,8 +16,6 @@ from typing import Callable
 
 
 class TransitionLog:
-    """Per-key transition-or-due-reminder gate for a persistent fault."""
-
     def __init__(
         self,
         *,
@@ -26,13 +23,12 @@ class TransitionLog:
         max_keys: int = 8,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        # reminder_sec: re-state an unchanged fault once this long has passed.
         self._reminder_sec = reminder_sec
         self._max_keys = max_keys
         self._clock = clock
         self._lock = threading.Lock()
-        # key -> (signature, monotonic time it was last logged), ordered
-        # least-recently-logged first so eviction drops the stalest entry.
+        # key -> (signature, monotonic time last logged), least recently logged first, so
+        # eviction drops the stalest entry.
         self._state: dict[str, tuple[str, float]] = {}
 
     def should_log(self, key: str, signature: str) -> bool:
@@ -47,7 +43,7 @@ class TransitionLog:
                 and now - previous[1] < self._reminder_sec
             ):
                 return False
-            # Re-insert rather than assign so dict order stays recency order.
+            # Re-insert rather than assign, so dict order stays recency order.
             self._state.pop(key, None)
             self._state[key] = (signature, now)
             while len(self._state) > self._max_keys:

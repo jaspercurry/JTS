@@ -3,11 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Pi-side field contracts for jasper-fanin's ``STATUS`` JSON, kept once for
-every reader.
-
-Import-light, so the socket-activated wizard and CI without hardware can use
-it.
-"""
+every reader. Import-light for the socket-activated wizard."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -19,19 +15,17 @@ if TYPE_CHECKING:
     from jasper.platform.status_types import FaninInput, FaninStatus
 
 
-# The STATUS input-lane ``source`` value on the USB DIRECT lane. The vocabulary
-# is ``lane`` (an snd-aloop capture substream), ``direct`` (the gadget capture)
-# and ``disabled`` (a roster lane with no transport) —
-# rust/jasper-fanin/src/mixer.rs ``LaneSource``, pinned by its unit tests.
-# ``direct`` is the load-bearing USB signal: fan-in owns the gadget capture
-# directly as the sole live ingress owner.
+# The input lanes' ``source`` vocabulary is rust/jasper-fanin/src/mixer.rs
+# ``LaneSource``: ``lane`` (an snd-aloop capture substream), ``direct`` (the USB
+# gadget capture, which fan-in owns directly) and ``disabled`` (a roster lane
+# with no transport).
 FANIN_INPUT_SOURCE_DIRECT = "direct"
 USBSINK_INPUT_LABEL = "usbsink"
 
-# Stable ``direct.health`` tokens produced by rust/jasper-fanin.  Health is an
-# instantaneous observability signal owned by the capture process; cumulative
-# reopen counters describe successful self-heal activity and are deliberately
-# not interpreted here as permission to add or remove the USB function.
+# ``direct.health`` tokens produced by rust/jasper-fanin: an instantaneous signal
+# owned by the capture process. The cumulative reopen counters describe
+# successful self-heal activity and are deliberately not read here as permission
+# to add or remove the USB function.
 DIRECT_HEALTH_CAPTURING = "capturing"
 DIRECT_HEALTH_IDLE = "idle"
 DIRECT_HEALTH_BROKEN = "broken"
@@ -41,10 +35,9 @@ DIRECT_HEALTH_BROKEN = "broken"
 class DirectHealthSample:
     """The identity-bound USB DIRECT lane's status projection.
 
-    ``reopens`` and ``card_gen_reopens`` are telemetry: a climb means fan-in
-    closed and reopened a capture handle.  It does not mean the recovery failed.
-    Callers that need readiness use ``present`` plus ``health``; lifecycle intent
-    remains owned by the source coordinator.
+    A climb in ``reopens`` or ``card_gen_reopens`` means fan-in closed and
+    reopened a capture handle, not that the recovery failed; readiness is
+    ``present`` plus ``health``.
     """
 
     present: bool
@@ -66,9 +59,8 @@ def extract_direct_sample(
 ) -> DirectHealthSample | None:
     """Return the USB DIRECT lane's health projection, or ``None``.
 
-    The selection is bound to both ``label=usbsink`` and ``source=direct`` so an
-    ordinary ALoop lane or a future direct lane cannot be mistaken for this one.
-    Missing and malformed snapshots fail soft.
+    Bound to both ``label=usbsink`` and ``source=direct`` so an ordinary ALoop
+    lane or a future direct lane cannot be mistaken for this one.
     """
 
     entry = fanin_usbsink_input(fanin_status)
@@ -106,9 +98,7 @@ def fanin_inputs_by_label(
 ) -> dict[str, FaninInput]:
     """Project a raw fan-in STATUS's ``inputs`` list into ``{label: lane}``.
 
-    Fail-soft to ``{}`` — a missing / malformed STATUS, an absent ``inputs``,
-    and a lane with no string label all drop out rather than raising, so every
-    consumer keys off one projection.
+    Fail-soft: whatever is missing or malformed drops out rather than raising.
 
     Takes the raw STATUS only. Health snapshots that republish lanes key them
     by SOURCE ID, not by fan-in label (``bluealsa`` is the ``bluetooth``
@@ -130,27 +120,15 @@ def fanin_inputs_by_label(
 def fanin_usbsink_input(
     fanin_status: FaninStatus | None,
 ) -> FaninInput | None:
-    """Return fan-in's identity-bound USB input entry, if present.
-
-    Input order is not stable and other lanes may also use ``source=direct`` in
-    future.  Bind the selection to the canonical ``label=usbsink`` identity so
-    every Python consumer projects the same lane from one STATUS snapshot.
-    Malformed snapshots fail soft to ``None``.
-    """
+    """fan-in's USB input entry, bound to its label: input order is not stable,
+    and other lanes may also use ``source=direct`` in future."""
 
     return fanin_inputs_by_label(fanin_status).get(USBSINK_INPUT_LABEL)
 
 
 def fanin_usbsink_lane_is_direct(fanin_status: FaninStatus | None) -> bool:
-    """True when fan-in's ``usbsink`` input lane is in DIRECT capture mode.
-
-    Fan-in DIRECT-captures the UAC2 gadget when ``source=="direct"``.  That
-    identity-bound lane is the sole live USB ingress and the source for its
-    level, mute, resampler, and activity telemetry.
-
-    Fail-soft: a missing / malformed STATUS, an absent ``inputs`` array, or no
-    ``usbsink`` lane all return ``False``.
-    """
+    """True when fan-in DIRECT-captures the UAC2 gadget: that lane is then the
+    sole live USB ingress. A missing or malformed STATUS answers ``False``."""
 
     entry = fanin_usbsink_input(fanin_status)
     return bool(entry and entry.get("source") == FANIN_INPUT_SOURCE_DIRECT)

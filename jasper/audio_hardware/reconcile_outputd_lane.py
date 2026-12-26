@@ -4,13 +4,7 @@
 
 """outputd's runtime lane, as the reconcile pass writes it into the
 outputd.env stage: the DAC-edge format, the backend and PCM keys for a
-single or parked DAC, and the active-lane pair.
-The reconcile pass is the single writer of outputd.env.
-
-Each step takes the pass: it reads the role policy's verdict and the graph
-gate (Pass.active_graph_status) from it, and writes through
-Pass.set_env_file_var.
-"""
+single or parked DAC, and the active-lane pair."""
 
 from __future__ import annotations
 
@@ -33,10 +27,9 @@ def active_lane_channels_for_dac(run: Pass, dac_id: str) -> tuple[int | None, bo
     """A recognized single DAC's active-lane channel CAP, and whether the
     registry ITSELF answered "this DAC declares no active lane".
 
-    THREE-VALUED: ``(n, False)`` the cap, ``(None, True)`` the registry's
-    own "no active lane", and ``(None, False)`` no answer at all — the probe
-    itself failed. The last two need different remedies, so they must not
-    collapse."""
+    ``(n, False)`` the cap, ``(None, True)`` the registry's own "no active
+    lane", ``(None, False)`` no answer: the probe failed. The last two need
+    different remedies."""
     if not dac_id:
         return None, False
     try:
@@ -60,9 +53,8 @@ def active_lane_channels_for_dac(run: Pass, dac_id: str) -> tuple[int | None, bo
 
 
 def final_edge_format_for_dac(run: Pass, dac_id: str) -> str:
-    """A recognized DAC's declared final-edge ALSA format, resolved BY ID off
-    whichever profile the caller armed (ADR-0235 R1). Empty when the registry
-    cannot answer."""
+    """A recognized DAC's declared final-edge ALSA format (ADR-0235 R1). Empty
+    when the registry cannot answer."""
     if not dac_id:
         return ""
     try:
@@ -83,13 +75,12 @@ def dac_format_actions_for_recognized(
     run: Pass, dac_id: str
 ) -> tuple[list[EnvAction], str]:
     """A recognized DAC's declared edge format as env actions, plus the format
-    the file will state — or NO actions when the registry probe is unavailable.
+    the file will state. NO actions when the registry probe is unavailable.
 
     Empty is a MEANINGFUL value on the format key (outputd reads it as
     S16_LE), so writing it on a lost probe would silently NARROW a wide
-    edge with no error anywhere. Preserving the previous value is the loud
-    option: on a same-pass id change the stale value parks outputd at exit
-    78 rather than converting audio wrongly.
+    edge. Preserving the previous value is the loud option: on a same-pass id
+    change the stale value parks outputd at exit 78.
     """
     dac_format = final_edge_format_for_dac(run, dac_id)
     if not dac_format:
@@ -108,20 +99,13 @@ def dac_format_actions_for_recognized(
 
 
 def set_outputd_active_lane_pair(run: Pass, lane: str, endpoint_device: str) -> bool:
-    """THE SINGLE WRITER of the active-lane PAIR and of the ring path the
-    endpoint marker projects to.
+    """THE SINGLE WRITER of the active-lane pair and of the ring path the
+    endpoint marker projects to. Returns whether any key changed.
 
-    JASPER_OUTPUTD_ACTIVE_LANE and JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT are
-    ONE FACT with two consumers: outputd bails at startup on the incoherent
-    pair (marker set, lane clear), because that can only mean this writer
-    is broken. So every path that states one states the other, here, from
-    one decision. Positive equality against the named device, never "not
-    the ALSA lane": an unrecognized endpoint must resolve to NO marker,
-    which a negative test would invert into a spurious arm.
-
-    outputd also refuses a marker whose ring path has not followed it (exit
-    78), and this pass restarts outputd, so the path moves in this same write.
-    Returns whether any key changed.
+    outputd refuses the incoherent pair (marker set, lane clear) and a ring
+    path that does not match the marker, and this pass restarts outputd, so all
+    three move in one write. The test is equality with the named device, never
+    "not the ALSA lane": an unrecognized endpoint must resolve to NO marker.
     """
     ring_endpoint = (
         "1"
@@ -145,13 +129,12 @@ def apply_audio_runtime_env(run: Pass) -> bool:
 
 
 def _apply_single_runtime_env(run: Pass) -> bool:
-    """A coherent single DAC runs the active lane ONLY when it declares one
-    AND a legal active-speaker graph, of a layout saved for this DAC, whose
-    playback width fits within that cap is the live CamillaDSP config. We DRIVE WHAT WE USE: the gate
-    returns the config's ACTUAL width W, emitted as
-    JASPER_OUTPUTD_ACTIVE_CHANNELS so outputd opens the DAC at the first width the driver accepts at or above W and pads the rest with silence (`/state` `dac.channels` reports it).
-    Fail-closed: without a confirmed in-cap active graph the DAC stays
-    ordinary stereo."""
+    """A single DAC runs the active lane ONLY when it declares one AND the live
+    CamillaDSP config is a legal active-speaker graph, of a layout saved for
+    this DAC, whose width fits that cap. JASPER_OUTPUTD_ACTIVE_CHANNELS is the
+    config's ACTUAL width W: outputd opens the DAC at the first width the
+    driver accepts at or above W and pads the rest with silence (`/state`
+    `dac.channels` reports it). Otherwise fail closed to ordinary stereo."""
     target = run.outputd_env_target
     changed = False
     active_mode = False
@@ -161,13 +144,10 @@ def _apply_single_runtime_env(run: Pass) -> bool:
     active_lane_cap, declares_no_lane = active_lane_channels_for_dac(
         run, run.output_dac_id
     )
-    # Three outcomes, three remedies. All resolve passive (fail-closed);
-    # they differ only in what an operator reading the journal should do.
+    # Three outcomes, all passive; each needs a different remedy.
     if declares_no_lane:
-        # The registry answered: this DAC declares no active outputd lane,
-        # so the width gate never ran. Fixed only by choosing a different
-        # layout at /sound/speaker/. Same literal as that save-guard's
-        # refusal reason.
+        # The width gate never ran. Fixed only by a different layout at
+        # /sound/speaker/, whose save refuses with this same reason.
         graph_status = "dac_no_active_lane"
     elif active_lane_cap is not None:
         ok, payload = run.active_graph_status(active_lane_cap)
@@ -177,9 +157,8 @@ def _apply_single_runtime_env(run: Pass) -> bool:
         else:
             graph_status = payload
     else:
-        # No answer at all on a RECOGNIZED DAC: the lane-cap probe itself
-        # failed. Transient — the next pass converges — so this must NOT be
-        # reported as the permanent dac_no_active_lane.
+        # The lane-cap probe itself failed: transient, the next pass converges,
+        # so NOT the permanent dac_no_active_lane.
         graph_status = "lane_probe_failed"
     actions: list[EnvAction] = [
         ("JASPER_OUTPUTD_BACKEND", "alsa"),
@@ -194,11 +173,10 @@ def _apply_single_runtime_env(run: Pass) -> bool:
         run.outputd_active_channels = active_channels
         actions.append(("JASPER_OUTPUTD_ACTIVE_CHANNELS", active_channels))
         changed = run.set_env_file_var(target, actions)
-        # An active 2-way speaker is ALSO 2-channel, so outputd's bare
-        # content_channels==2 check would wrongly permit its post-crossover
-        # TTS mixer here. Mark the lane explicitly so
-        # those stereo-only features fail closed (full-range-to-tweeter
-        # safety). The endpoint travels with it, from the same decision.
+        # An active 2-way speaker is ALSO 2-channel, so outputd's channel count
+        # alone would permit its post-crossover TTS mixer here and send
+        # full-range speech to the tweeter. Mark the lane explicitly, with the
+        # endpoint from the same decision.
         changed = (
             set_outputd_active_lane_pair(run, "1", active_endpoint_device)
             or changed
@@ -216,9 +194,8 @@ def _apply_single_runtime_env(run: Pass) -> bool:
         return changed
     run.outputd_active_mode = False
     run.outputd_active_channels = ""
-    # Clear the width knob so outputd defaults to stereo, and the lane PAIR
-    # so a stale =1 cannot keep the stereo-only features fenced off on an
-    # ordinary passive DAC.
+    # Clear the lane PAIR too: a stale =1 would keep the stereo-only features
+    # fenced off on a passive DAC.
     actions.append(("JASPER_OUTPUTD_ACTIVE_CHANNELS", ""))
     changed = run.set_env_file_var(target, actions)
     changed = set_outputd_active_lane_pair(run, "", "") or changed
@@ -241,10 +218,8 @@ def _apply_parked_runtime_env(run: Pass) -> bool:
         [
             ("JASPER_OUTPUTD_BACKEND", "fake"),
             ("JASPER_OUTPUTD_DAC_PCM", "outputd_dac"),
-            # Unrecognized/parked: no profile to query, so clear rather than
-            # query. Explicit empty, not omitted: this reconciler-owned file
-            # always states a definitive value for every conditional key, so
-            # a hot-swap to an unrecognized card cannot leave a stale format.
+            # Explicit empty, not omitted: a hot-swap to an unrecognized card
+            # must not leave a stale format.
             ("JASPER_OUTPUTD_DAC_FORMAT", ""),
             ("JASPER_OUTPUTD_ACTIVE_CHANNELS", ""),
         ],

@@ -6,19 +6,28 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Any, Mapping
 
 import numpy as np
 
-from .band_ladders import SERIES_STATS_FLATNESS_BAND_HZ, SERIES_STATS_TILT_BAND_HZ
-from .spatial_combine import octave_bands_hz
+from .band_ladders import SERIES_STATS_FLATNESS_BAND_HZ, SERIES_STATS_TILT_BAND_HZ, octave_bands_hz
+
+#: What a band without a signal reads.
+SILENT_BAND_DB = -120.0
 
 
-def power_mean_db(values_db: np.ndarray) -> float:
-    """Power (energy) mean, NOT a linear average of dB values."""
+def magnitude_db(response: np.ndarray) -> np.ndarray:
+    """Floored at -240 dB so that a zero bin stays finite."""
+    return 20.0 * np.log10(np.maximum(np.abs(response), 1e-12))
+
+
+def power_mean_db(values_db: np.ndarray, floor_db: float = -math.inf) -> float:
+    """Power (energy) mean, NOT a linear average of dB values, and never below
+    ``floor_db``."""
     linear = np.power(10.0, values_db / 10.0)
-    return float(10.0 * np.log10(np.mean(linear)))
+    return max(float(10.0 * np.log10(np.mean(linear))), floor_db)
 
 
 def power_mean_across_db(stack_db: np.ndarray) -> np.ndarray:

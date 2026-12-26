@@ -31,7 +31,7 @@ from jasper.cli._refusal import EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE, tune_ans
 from jasper.cli.round_views._common import expand_ids
 from jasper.platform.id_prefix import ID_AMBIGUOUS
 from tests.active_speaker_fixtures import mono_output_topology, standard_design_draft
-from tests.crossover_v2_banked_round import bank_measure_round
+from tests.crossover_v2_banked_round import bank_measure_round, bank_round_beside
 from tests.run_manifest_fixture import manifest_set, write_manifest
 from tests.test_crossover_v2_candidate_republish import _publish, _two_sharing_a_start
 from tests.test_crossover_v2_round_frequency_view import summed_capture_bundle as summed_capture_bundle
@@ -59,7 +59,7 @@ def speaker(speaker_round, tmp_path) -> Path:
         groups.append(group)
     write_manifest(root, groups=groups)
     mark_state(inputs.session_dir, "applied")
-    return bank_round(inputs.session_dir, campaign_root=tmp_path / "bank", design_draft_path=root / "design-draft.json", view_runner=run_bookkeeping).path
+    return bank_round_beside(inputs.session_dir, campaign_root=tmp_path / "bank", design_draft_path=root / "design-draft.json", view_runner=run_bookkeeping).path
 
 
 @pytest.fixture

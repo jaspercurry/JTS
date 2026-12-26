@@ -4,9 +4,8 @@
 
 """System metrics sampler for jasper-control's ``/system`` dashboard.
 
-Cadence: 5 s for cheap ``/proc`` reads, 30 s for vcgencmd and thermal; history
-is a 60 min in-memory ring (about 35 KB), lost on restart. No psutil
-dependency.
+Cadence: 5 s for cheap ``/proc`` reads, 30 s for vcgencmd, thermal and systemd
+state; history is a 60 min in-memory ring (about 40 KB), lost on restart.
 """
 from __future__ import annotations
 
@@ -17,10 +16,8 @@ import subprocess
 import threading
 import time
 from array import array
-from pathlib import Path
 from typing import Any
 
-from jasper.identity.install_profile import BUILD_MANIFEST_FILE
 from jasper.platform.memory_policy import (
     disk_level,
     disk_usage,
@@ -38,74 +35,56 @@ from ._health_fields import read_int_file
 
 logger = logging.getLogger(__name__)
 
-# Sample cadences. 5 s = 720 points = 60-min ring buffer for the
-# sparklines. 30 s for vcgencmd (subprocess fork+exec cost) — temp
-# and throttled bits don't move fast enough to need 5 s resolution.
+# 30 s for vcgencmd (a subprocess): temp and throttled bits do not move fast
+# enough to need 5 s resolution.
 SAMPLE_INTERVAL_SEC = 5.0
 VCGENCMD_INTERVAL_SEC = 30.0
 SERVICE_STATE_INTERVAL_SEC = 30.0
 HISTORY_POINTS = 720  # 60 min @ 5 s
 
-# Lower bound on the pause between ticks. Without it a tick that runs
-# longer than SAMPLE_INTERVAL_SEC — exactly the memory/IO pressure the
-# dashboard exists to surface — collapses the loop into a ~10 Hz spin
-# that makes the pressure worse.
+# Lower bound on the pause between ticks. Without it a tick that overruns
+# SAMPLE_INTERVAL_SEC (memory or IO pressure) collapses the loop into a ~10 Hz
+# spin that makes the pressure worse.
 MIN_SLEEP_SEC = 1.0
 
-# Kernel thermal zone for SoC temperature. Prefer this over vcgencmd: it needs
-# no child process and no access to the firmware device (/dev/vcio).
+# Preferred over vcgencmd: no child process, no access to the firmware device
+# (/dev/vcio).
 THERMAL_ZONE_PATH = "/sys/class/thermal/thermal_zone0/temp"
 
-# Subprocess timeout for vcgencmd — if the GPU firmware is wedged
-# (rare but seen on overheating), we don't want to block the sampler.
+# A wedged GPU firmware (seen on overheating) must not block the sampler.
 VCGENCMD_TIMEOUT_SEC = 2.0
 
-# Where to look for the PWM fan. The `pwmfan` hwmon name is exposed by
-# the Pi 5's pwm-fan kernel driver when the official Active Cooler (or
-# any 4-pin PWM+tach fan wired to the fan header) is attached. Index
-# (hwmon0/1/2/…) isn't stable across boots; we scan by name.
+# The Pi 5's pwm-fan kernel driver exposes this name for any 4-pin PWM+tach fan on
+# the fan header. The index (hwmon0/1/...) is not stable across boots, so the
+# reader scans by name.
 HWMON_DIR = "/sys/class/hwmon"
 PWMFAN_HWMON_NAME = "pwmfan"
-# The pwm-fan driver expresses duty as 0-255. There is no `pwm1_max`
-# attribute to read, so hardcode the well-known max.
+# The pwm-fan driver expresses duty as 0-255 and has no `pwm1_max` attribute.
 PWMFAN_DUTY_MAX = 255
 
 # memory_policy level -> the dashboard's --status-* tone.
 _TONE = {"ok": "ok", "warn": "warn", "fail": "danger"}
 
-# cgroup-v2 unified hierarchy. systemd places .service cgroups under
-# /sys/fs/cgroup, including nested slices such as jts.slice/jts-audio.slice.
-# The dashboard samples a curated service inventory: every jasper-* unit plus
-# the audio renderers and system support daemons that explain most of the
-# "non-jasper" CPU gap during audio/debugging sessions.
+# cgroup-v2 unified hierarchy; .service cgroups can sit in nested slices such as
+# jts.slice/jts-audio.slice.
 CGROUP_ROOT = "/sys/fs/cgroup"
 SERVICE_PREFIX = "jasper-"
 SERVICE_SUFFIX = ".service"
 
-# How many ticks a cached cgroup walk survives before it is redone. The
-# walk is the sampler's single most expensive step (~0.8% of a core at
-# the 5 s cadence on a Pi 5), and the unit set only changes when a
-# service starts or stops. A stopped unit is caught immediately (its
-# cgroup directory is gone); a newly started one waits at most this many
-# ticks — 12 × 5 s ≈ 60 s.
+# How many ticks a cached cgroup walk survives. The walk is the sampler's most
+# expensive step (~0.8% of a core at the 5 s cadence on a Pi 5). A stopped unit is
+# caught at once (its cgroup directory is gone); a newly started one waits at
+# most this many ticks, 60 s.
 SERVICE_CGROUP_RESCAN_TICKS = 12
 
 
-# Memory cgroup controller probe. The Pi 5 device-tree blob injects
-# `cgroup_disable=memory` into the kernel cmdline by default; install.sh
-# overrides with `cgroup_enable=memory` in /boot/firmware/cmdline.txt
-# (reboot required). When the override hasn't taken effect, the
-# per-service memory.current files don't exist and memory reports blank.
-# The dashboard surfaces this state so the next person doesn't have
-# to ask why.
+# The Pi 5 device-tree blob injects `cgroup_disable=memory` into the kernel
+# cmdline; install.sh overrides it in /boot/firmware/cmdline.txt (reboot
+# required). Until then the per-service memory.current files do not exist.
 CGROUP_CONTROLLERS_FILE = "/sys/fs/cgroup/cgroup.controllers"
 CGROUP_MEMORY_CURRENT_FILE = "/sys/fs/cgroup/memory.current"
 CGROUP_MEMORY_STAT_FILE = "/sys/fs/cgroup/memory.stat"
 
-# /proc/stat per-core lines. Each "cpuN" line reports cumulative
-# jiffies in user/nice/system/idle/iowait/irq/softirq/steal/guest/
-# guest_nice columns; the dashboard wants active vs total to compute
-# a per-core utilization percentage.
 PROC_STAT = "/proc/stat"
 
 
@@ -140,9 +119,7 @@ def read_soc_temp_c(thermal_zone_path: str = THERMAL_ZONE_PATH) -> float | None:
 
 
 class SystemSampler:
-    """Background thread that snapshots /proc + vcgencmd into ring
-    buffers. Lock-free for readers: snapshot() takes a brief lock,
-    copies out the arrays, releases."""
+    """Background thread that samples /proc + vcgencmd into ring buffers."""
 
     def __init__(
         self,
@@ -163,7 +140,6 @@ class SystemSampler:
             ),
         )
         self._lock = threading.Lock()
-        # Ring buffers (5-second resolution).
         self._t = array("d")  # epoch seconds
         self._mem_available_mb = array("d")
         self._mem_used_mb = array("d")
@@ -172,8 +148,6 @@ class SystemSampler:
         self._fan_rpm = array("d")  # 0 when fan absent
         self._fan_pwm = array("d")  # 0 when fan absent
         self._temp_c_history = array("d")
-        # Current snapshot values that are not stored in the main
-        # 5-second ring buffers.
         self._mem_total_mb = 0
         self._mem_psi_some_avg60: float | None = None
         self._oom_kill: int | None = None
@@ -187,12 +161,7 @@ class SystemSampler:
         self._net_tx_bytes = 0
         self._uptime_sec = 0.0
         self._fan_present = False
-        # Per-service cgroup state.
-        #   _service_samples — internal: cgroup path -> (usage_usec, mono_ts)
-        #     used to compute the CPU% delta on the next tick. First
-        #     tick after a service appears yields cpu_pct=None because
-        #     we have no baseline.
-        #   _services_snapshot — public: list of dicts for snapshot().
+        # cgroup path -> (usage_usec, mono_ts), the baseline for the next CPU%.
         self._service_samples: dict[str, tuple[int, float]] = {}
         self._services_snapshot: list[dict[str, Any]] = []
         # Cached cgroup walk — see _service_cgroups().
@@ -201,15 +170,8 @@ class SystemSampler:
         self._service_cgroups_ticks = 0
         self._service_state_snapshot: dict[str, dict[str, Any]] = {}
         self._last_service_state_at = 0.0
-        # Per-core CPU state. Same delta pattern as per-service: first
-        # tick yields [] because we have no baseline.
-        #   _per_core_prev — internal: list of (active_jiffies, total_jiffies)
-        #     one entry per core, indexed by cpuN order in /proc/stat
-        #   _per_core_pct — public: list of floats, 0-100 per core
         self._per_core_prev: list[tuple[int, int]] = []
         self._per_core_pct: list[float] = []
-        # Memory-cgroup-controller state. None on non-Linux; True/False
-        # on Linux based on /sys/fs/cgroup/cgroup.controllers.
         self._memory_cgroup_enabled: bool | None = None
         self._memory_cgroup_snapshot: dict[str, float] | None = None
         self._last_sample_at: float | None = None
@@ -222,8 +184,7 @@ class SystemSampler:
             self._thread.start()
 
     def snapshot(self) -> dict[str, Any]:
-        """Return current values + ring-buffer history. Copies arrays
-        inside the lock so the caller can release before serializing."""
+        """Current values + ring-buffer history, copied under the lock."""
         with self._lock:
             mem_available = self._mem_available_mb[-1] if self._mem_available_mb else 0.0
             disk_used_pct = round(self._disk_used_pct, 1)
@@ -245,8 +206,7 @@ class SystemSampler:
                     "mem_total_mb": self._mem_total_mb,
                     "disk_used_pct": disk_used_pct,
                     "disk_total_gb": round(self._disk_total_gb, 1),
-                    # The /system tile tones, judged by memory_policy, the
-                    # same owner the doctor's rows read.
+                    # Judged by memory_policy, which the doctor's rows read too.
                     "mem_tone": _TONE[memory_headroom_level(mem_available, self._mem_total_mb)],
                     # An OOM kill this boot outranks any stall reading.
                     "mem_psi_tone": (
@@ -265,8 +225,7 @@ class SystemSampler:
                     "net_tx_bytes": self._net_tx_bytes,
                     "uptime_sec": round(self._uptime_sec, 1),
                     "fan_present": self._fan_present,
-                    # None (not 0) when absent — lets the dashboard hide
-                    # the tile cleanly instead of showing "0 RPM".
+                    # None (not 0) when absent, so the dashboard hides the tile.
                     "fan_rpm": (
                         int(self._fan_rpm[-1])
                         if self._fan_present and self._fan_rpm
@@ -278,17 +237,11 @@ class SystemSampler:
                         else None
                     ),
                     "fan_pwm_max": PWMFAN_DUTY_MAX,
-                    # Per-core CPU utilization, one entry per logical
-                    # CPU in cpuN order from /proc/stat. Each value
-                    # 0-100 (%). Empty list on the first tick (no
-                    # baseline yet) and on non-Linux systems.
+                    # 0-100 per logical CPU, in cpuN order. Empty on the first
+                    # tick and on non-Linux systems.
                     "per_core_cpu_pct": list(self._per_core_pct),
-                    # Memory cgroup controller availability — surfaces
-                    # the "memory shows '—' for every service" case. None
-                    # on non-Linux; False if the running kernel was
-                    # booted with `cgroup_disable=memory` and no
-                    # override; True when /sys/fs/cgroup/cgroup.controllers
-                    # lists "memory".
+                    # None on non-Linux; False when the running kernel was
+                    # booted with `cgroup_disable=memory`.
                     "memory_cgroup_enabled": self._memory_cgroup_enabled,
                     "memory_cgroup": (
                         dict(self._memory_cgroup_snapshot)
@@ -296,18 +249,13 @@ class SystemSampler:
                         else None
                     ),
                 },
-                # Per-service cgroup stats. List of
-                #   {"name": "jasper-voice", "group": "Voice",
-                #    "cpu_pct": 43.5, "memory_mb": 256.0}
-                # cpu_pct is None on the first tick a service appears
-                # (delta math needs two samples). memory_mb is cgroup-v2
-                # memory.current, not process RSS; None means unreadable
-                # (race with cgroup teardown). 100% = 1 core saturated.
+                # cpu_pct: 100% = 1 core saturated, None on the first tick a
+                # service appears. memory_mb is cgroup-v2 memory.current, not
+                # process RSS; None means unreadable.
                 "services": list(self._services_snapshot),
             }
-            # Omitted, not zeroed, when the kernel doesn't publish them —
-            # the dashboard must be able to tell "this kernel has no PSI"
-            # from "there is no memory pressure".
+            # Omitted, not zeroed, when the kernel does not publish them: "no
+            # PSI" is not "no memory pressure".
             if self._mem_psi_some_avg60 is not None:
                 snap["current"]["mem_psi_some_avg60"] = round(
                     self._mem_psi_some_avg60, 2,
@@ -317,9 +265,8 @@ class SystemSampler:
             return snap
 
     def pressure_snapshot(self) -> dict[str, Any]:
-        """The two host conditions that starve the audio path without leaving
-        a trace in it — SoC throttling and memory stall pressure — read off
-        this sampler's cache, without copying the history ring."""
+        """SoC throttling and memory stall pressure, off this sampler's cache,
+        without copying the history ring."""
         with self._lock:
             return {
                 "throttled_now": self._throttled_now,
@@ -328,12 +275,8 @@ class SystemSampler:
             }
 
     def service_states_snapshot(self) -> dict[str, dict[str, Any]]:
-        """Return the already-cached 30 s systemd state without re-probing.
-
-        Audio health uses this narrow view to distinguish an idle source from
-        a failed renderer. It intentionally shares this sampler's systemctl
-        work instead of adding another always-on subprocess cadence.
-        """
+        """The cached 30 s systemd state. Audio health reads it here instead of
+        adding another resident subprocess cadence."""
         with self._lock:
             return {
                 unit: dict(state)
@@ -347,9 +290,7 @@ class SystemSampler:
             try:
                 self._tick()
             except Exception:  # noqa: BLE001
-                # Sampler must never crash the daemon. Log and keep going.
                 logger.exception("system sampler tick failed")
-            # vcgencmd less frequently than the main sample loop.
             now_mono = time.monotonic()
             if now_mono - last_vcgencmd_at >= self._vcgencmd_interval:
                 try:
@@ -361,24 +302,19 @@ class SystemSampler:
             time.sleep(self._next_sleep_sec(elapsed))
 
     def _next_sleep_sec(self, elapsed: float) -> float:
-        """Pause before the next tick, floored so a slow tick can't spin.
-
-        The floor never exceeds the configured interval, so a sampler
-        constructed with a sub-second cadence still honours it.
-        """
+        """Pause before the next tick, floored so a slow tick can't spin. The
+        floor never exceeds the configured interval."""
         floor = min(MIN_SLEEP_SEC, self._sample_interval)
         return max(floor, self._sample_interval - elapsed)
 
     def _tick(self) -> None:
-        """Cheap-metric sample — /proc reads + statvfs + sysfs only."""
+        """The /proc, statvfs and sysfs sample; the systemd state only when due."""
         mem = self._read_meminfo()
         pressure = memory_pressure()
         load = self._read_loadavg_1m()
         net = self._read_net_dev()
         disk_used_pct, disk_total_gb = self._read_disk()
         uptime = self._read_uptime()
-        # _read_fan returns None when no pwm-fan hwmon device exists
-        # (dev machines, Pi without an Active Cooler attached).
         fan = self._read_fan()
         now_mono = time.monotonic()
         if now_mono - self._last_service_state_at >= self._service_state_interval:
@@ -402,9 +338,8 @@ class SystemSampler:
                 self._append(self._fan_pwm, fan["pwm"])
             else:
                 self._fan_present = False
-                # Still append (zeros) so history arrays stay aligned
-                # with `t` — the dashboard hides the tile via
-                # fan_present anyway.
+                # Zeros keep the history arrays aligned with `t`; the dashboard
+                # hides the tile on fan_present.
                 self._append(self._fan_rpm, 0.0)
                 self._append(self._fan_pwm, 0.0)
             self._mem_total_mb = mem["total_mb"]
@@ -422,9 +357,7 @@ class SystemSampler:
             self._last_sample_at = time.time()
 
     def _tick_vcgencmd(self) -> None:
-        """Slower thermal/throttling sample. Temperature prefers thermal
-        sysfs and falls back to vcgencmd; throttled bits still use vcgencmd.
-        Done every VCGENCMD_INTERVAL_SEC rather than every sample tick."""
+        """Slower thermal/throttling sample."""
         temp = read_soc_temp_c()
         throttled_now, throttled_history = self._read_throttled()
         with self._lock:
@@ -468,13 +401,11 @@ class SystemSampler:
         rx = tx = 0
         with open("/proc/net/dev") as f:
             lines = f.readlines()
-        # Skip the two-line header.
         for line in lines[2:]:
             parts = line.split()
             if not parts:
                 continue
             iface = parts[0].rstrip(":")
-            # Exclude loopback — local-only traffic isn't "outbound".
             if iface == "lo":
                 continue
             try:
@@ -486,8 +417,8 @@ class SystemSampler:
 
     @staticmethod
     def _read_disk() -> tuple[float, float]:
-        """Returns (used_pct, total_gb) for the root filesystem, (0.0, 0.0)
-        when it cannot be measured."""
+        """(used_pct, total_gb) for the root filesystem, (0.0, 0.0) when it
+        cannot be measured."""
         try:
             usage = disk_usage("/")
         except OSError:
@@ -503,13 +434,8 @@ class SystemSampler:
 
     @staticmethod
     def _read_fan(hwmon_dir: str = HWMON_DIR) -> dict[str, int] | None:
-        """Returns {'rpm': N, 'pwm': N} for the Pi's PWM fan, or None
-        if no `pwmfan` hwmon device is present (dev box, no Active
-        Cooler attached, etc.).
-
-        hwmon indices aren't stable across boots, so scan by name. Cost
-        is one listdir + one open of each hwmon's name file (typically
-        4-6 entries on a Pi 5) per 5-second tick — negligible."""
+        """{'rpm': N, 'pwm': N} for the Pi's PWM fan, or None without a
+        `pwmfan` hwmon device."""
         try:
             entries = os.listdir(hwmon_dir)
         except OSError:
@@ -537,20 +463,11 @@ class SystemSampler:
     ) -> list[dict[str, Any]]:
         """Sample per-service CPU + memory from cgroup-v2.
 
-        CPU% is computed as a delta of cpu.stat's usage_usec between
-        the previous tick and this one. Per-core convention — 100% is
-        one fully-saturated core, 400% the full Pi 5. New services
-        yield cpu_pct=None on the first sample (no baseline).
-
-        ``service_states`` is the cached, lower-cadence systemd unit
-        state. It lets the dashboard show failed/start-limited units
-        whose cgroup has already disappeared, without running
-        ``systemctl`` on every 5-second cgroup tick.
-
-        Services that disappeared since the last tick (one-shot
-        finished, manual stop) fall out automatically — cgroup walk gives
-        the live set, prev-sample entries we no longer see get dropped
-        when we rebuild the dict below."""
+        CPU% is the delta of cpu.stat's usage_usec since the previous tick, per
+        core: 400% is the full Pi 5. ``service_states`` is the cached systemd
+        state: it shows failed units whose cgroup has already disappeared
+        without running ``systemctl`` on every tick.
+        """
         now_mono = time.monotonic()
         services = self._service_cgroups(root_dir)
         prev = self._service_samples
@@ -566,8 +483,7 @@ class SystemSampler:
             usec = self._read_cgroup_cpu_usec_path(path)
             memory_bytes = read_int_file(os.path.join(path, "memory.current"))
             if usec is None and memory_bytes is None:
-                # Cgroup vanished between listdir and read — race
-                # with service teardown. Skip silently.
+                # Cgroup vanished between the walk and the read.
                 continue
             memory_mb = (
                 round(memory_bytes / (1024 * 1024), 1)
@@ -579,9 +495,7 @@ class SystemSampler:
                 wall_delta = now_mono - prev_mono
                 if wall_delta > 0:
                     pct = (usec - prev_usec) / (wall_delta * 1e6) * 100.0
-                    # Clock skew or cgroup counter reset can yield
-                    # tiny negatives. Floor at 0 so the dashboard
-                    # never shows a nonsense value.
+                    # Clock skew or a counter reset can yield tiny negatives.
                     cpu_pct = round(max(0.0, pct), 1)
             if usec is not None:
                 new_samples[sample_key] = (usec, now_mono)
@@ -664,11 +578,8 @@ class SystemSampler:
         cls,
         units: list[str] | None = None,
     ) -> dict[str, dict[str, Any]]:
-        """The selected systemd unit states in one bounded call.
-
-        A sampler reads "unknown" as "nothing to show", so systemctl being
-        unavailable collapses to ``{}`` here rather than the reader's None.
-        """
+        """The selected systemd unit states in one bounded call; ``{}`` when
+        systemctl is unavailable."""
         selected = units if units is not None else cls._tracked_service_units()
         if not selected:
             return {}
@@ -676,25 +587,18 @@ class SystemSampler:
 
     @staticmethod
     def _service_group(unit: str) -> str | None:
-        """Return the dashboard group for a unit, or None to omit it."""
         if unit.startswith(SERVICE_PREFIX) and unit.endswith(SERVICE_SUFFIX):
             return JASPER_SERVICE_GROUPS.get(unit, "JTS")
         return EXTRA_SERVICE_GROUPS.get(unit)
 
     def _service_cgroups(self, root_dir: str) -> list[dict[str, str]]:
-        """Cached ``_list_service_cgroups`` for the 5-second tick.
+        """Cached ``_list_service_cgroups`` for the 5-second tick, redone when a
+        cached cgroup directory is gone (one stat per unit) or after
+        SERVICE_CGROUP_RESCAN_TICKS.
 
-        The walk itself is the sampler's dominant cost, so keep its result
-        and re-derive it only when the unit set can have changed: a
-        vanished cgroup directory (checked with one stat per cached unit,
-        which is orders of magnitude cheaper than re-walking the tree) or
-        SERVICE_CGROUP_RESCAN_TICKS elapsed, which is what catches a
-        newly started unit.
-
-        An empty result is never cached: ``os.walk`` swallows its errors,
-        so "no services" is indistinguishable from "the walk failed", and
-        holding that for a minute would blank the table during exactly the
-        pressure event worth watching.
+        An empty result is never cached: ``os.walk`` swallows its errors, so
+        "no services" is indistinguishable from "the walk failed", and holding
+        that for a minute would blank the table during a pressure event.
         """
         cache = self._service_cgroups_cache
         if (
@@ -714,11 +618,7 @@ class SystemSampler:
     def _list_service_cgroups(
         cls, root_dir: str = CGROUP_ROOT,
     ) -> list[dict[str, str]]:
-        """Return service cgroups the dashboard should show.
-
-        Walks the unified hierarchy recursively so JTS services moved into
-        purpose-built slices (jts-audio, jts-mic, etc.) are still visible.
-        """
+        """Service cgroups the dashboard should show, from every slice."""
         out: list[dict[str, str]] = []
         for dirpath, _dirnames, filenames in os.walk(
             root_dir, onerror=lambda _err: None,
@@ -745,9 +645,8 @@ class SystemSampler:
 
     @staticmethod
     def _read_cgroup_cpu_usec_path(cgroup_dir: str) -> int | None:
-        """Total CPU time consumed by the cgroup, in microseconds, or
-        None if cpu.stat is unreadable. Cumulative since cgroup
-        creation — the delta over wall time is what's meaningful."""
+        """Total CPU time of the cgroup since its creation, in microseconds, or
+        None if cpu.stat is unreadable."""
         path = os.path.join(cgroup_dir, "cpu.stat")
         try:
             with open(path) as f:
@@ -762,17 +661,10 @@ class SystemSampler:
     def _read_memory_cgroup_enabled(
         controllers_file: str = CGROUP_CONTROLLERS_FILE,
     ) -> bool | None:
-        """Return True if the kernel's cgroup-v2 memory controller is
-        enabled, False if Linux + cgroup-v2 are present but memory is
-        disabled, None if /sys/fs/cgroup isn't there (non-Linux, or
-        cgroup-v1 system).
-
-        On the Pi 5, this surfaces the install.sh ↔ reboot gap: a
-        recent install.sh run will have appended `cgroup_enable=memory`
-        to /boot/firmware/cmdline.txt, but the running kernel honors
-        whatever it was booted with — so the dashboard can correctly
-        say "reboot to apply" instead of silently rendering "—" for
-        every service's memory column."""
+        """True if the running kernel's cgroup-v2 memory controller is enabled,
+        False if it is disabled, None without /sys/fs/cgroup (non-Linux, or
+        cgroup-v1). False after an install means "reboot to apply": the running
+        kernel honors the cmdline it was booted with."""
         try:
             with open(controllers_file) as f:
                 controllers = f.read().split()
@@ -841,24 +733,17 @@ class SystemSampler:
     def _tick_per_core(
         self, stat_path: str = PROC_STAT,
     ) -> list[float]:
-        """Per-core CPU utilization (%) computed as a delta of active
-        vs total jiffies between the previous tick and this one. One
-        entry per logical CPU in /proc/stat order; empty list on the
-        first tick (no baseline) and on non-Linux systems.
-
-        Pi 5 has 4 cores; htop-style per-core bars in the dashboard
-        let the user tell whether 'load 3.6' means 'four cores ~90%
-        busy' or 'one core pegged + others idle' (single-threaded
-        bottleneck — common shape for jasper-voice's Python GIL)."""
+        """Per-core CPU utilization (%) since the previous tick, one entry per
+        logical CPU in /proc/stat order; empty on the first tick and on
+        non-Linux systems. Per core, because 'load 3.6' can mean four busy
+        cores or one pegged core (jasper-voice's Python GIL)."""
         samples = self._read_per_core_jiffies(stat_path)
         if not samples:
             self._per_core_prev = []
             return []
         prev = self._per_core_prev
         out: list[float] = []
-        # If core count changed (kernel hot-plug, very rare on a Pi)
-        # OR we have no baseline yet, reset and yield empty — next
-        # tick will produce real values.
+        # No baseline yet, or the core count changed.
         if len(prev) != len(samples):
             self._per_core_prev = samples
             return []
@@ -866,8 +751,7 @@ class SystemSampler:
             active_delta = a_now - a_prev
             total_delta = t_now - t_prev
             if total_delta <= 0:
-                # Clock skew or counter reset — fall back to 0 rather
-                # than a nonsense negative.
+                # Clock skew or counter reset.
                 out.append(0.0)
                 continue
             pct = (active_delta / total_delta) * 100.0
@@ -879,14 +763,11 @@ class SystemSampler:
     def _read_per_core_jiffies(
         stat_path: str = PROC_STAT,
     ) -> list[tuple[int, int]]:
-        """Read /proc/stat per-core lines, return list of
-        (active_jiffies, total_jiffies) per core in cpuN order.
+        """(active_jiffies, total_jiffies) per core in cpuN order; [] on
+        non-Linux.
 
-        /proc/stat columns: user nice system idle iowait irq softirq
-        steal guest guest_nice. Total = all of them. Active = total -
-        idle - iowait (iowait is idle-with-pending-IO; counts as
-        non-busy for utilization purposes — matches `top`'s
-        convention). Returns [] on non-Linux."""
+        /proc/stat columns: user nice system idle iowait irq softirq steal guest
+        guest_nice. Active = total - idle - iowait (`top`'s convention)."""
         try:
             with open(stat_path) as f:
                 lines = f.readlines()
@@ -895,9 +776,7 @@ class SystemSampler:
         out: list[tuple[int, int]] = []
         for line in lines:
             parts = line.split()
-            # Per-core lines start with "cpuN" where N is a digit.
-            # The bare "cpu" aggregate line (no digit) is skipped so
-            # we don't double-count.
+            # Per-core lines are "cpuN"; the bare "cpu" line is the aggregate.
             if not parts or not parts[0].startswith("cpu"):
                 continue
             if parts[0] == "cpu":
@@ -913,9 +792,8 @@ class SystemSampler:
                 fields.append(0)
             user, nice, system, idle, iowait = fields[:5]
             irq, softirq, steal, guest, guest_nice = fields[5:10]
-            # guest / guest_nice are ALREADY included in user / nice
-            # (kernel accounting quirk — see kernel/sched/cputime.c).
-            # Don't double-count.
+            # guest / guest_nice are already included in user / nice (see
+            # kernel/sched/cputime.c).
             total = user + nice + system + idle + iowait + irq + softirq + steal
             active = total - idle - iowait
             out.append((active, total))
@@ -923,11 +801,9 @@ class SystemSampler:
 
     @staticmethod
     def _read_throttled() -> tuple[int, int] | tuple[None, None]:
-        """Returns (current_bits, history_bits) from vcgencmd get_throttled,
-        or (None, None) when the firmware did not answer.
-
-        Bits 0-3 are CURRENTLY happening; bits 16-19 are "happened
-        since boot." 0x0 = never throttled, all is well."""
+        """(current_bits, history_bits) from vcgencmd get_throttled, or
+        (None, None) when the firmware did not answer. Bits 0-3 are happening
+        now; bits 16-19 happened since boot."""
         try:
             out = subprocess.run(
                 ["vcgencmd", "get_throttled"],
@@ -939,25 +815,3 @@ class SystemSampler:
         except (subprocess.SubprocessError, OSError, IndexError, ValueError):
             return None, None
         return full & 0xF, (full >> 16) & 0xF
-
-
-def read_build_info(build_file: str | Path = BUILD_MANIFEST_FILE) -> dict[str, str]:
-    """Read the build manifest install.sh writes on every install.
-
-    Returns {} if the file isn't there (e.g. dev environment)."""
-    out: dict[str, str] = {}
-    try:
-        with open(build_file) as f:
-            for line in f:
-                line = line.strip()
-                if not line or line.startswith("#"):
-                    continue
-                if "=" in line:
-                    k, _, v = line.partition("=")
-                    out[k.strip()] = v.strip()
-    except FileNotFoundError:
-        return {}
-    except OSError as e:
-        logger.warning("build_info read failed: %s", e)
-        return {}
-    return out

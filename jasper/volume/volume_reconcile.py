@@ -29,17 +29,14 @@ logger = logging.getLogger("jasper.volume_reconcile")
 
 
 # The hold is read inside the cross-daemon mutation lease that every user
-# volume command also waits on; the control client's 2 s default would hold
-# them that long.
+# volume command also waits on; the control client's default is 2 s.
 MEASUREMENT_HOLD_READ_TIMEOUT_S = 0.5
 
 
 async def read_fader_hold() -> str | None:
     """``held`` or ``unreadable`` while jasper-control may hold the fader for
-    a measurement, else ``None``.
-
-    The rule for a fader write made without this process's own MEASURE_PAUSE:
-    the reconciler and the boot restore (ADR-0368, ADR-0455).
+    a measurement, else ``None``. For a fader write made without this
+    process's own MEASURE_PAUSE (ADR-0368, ADR-0455).
     """
     hold = await asyncio.to_thread(
         read_measurement_hold, timeout=MEASUREMENT_HOLD_READ_TIMEOUT_S,
@@ -71,11 +68,7 @@ def converged(
 
 
 class VolumeReconciler:
-    """The coordinator's 1 Hz Camilla backstop, with no cached volume intent.
-
-    Its inputs are the coordinator's own doors. The episode state — the
-    deferral reason and the two failure counters — lives only here.
-    """
+    """The coordinator's 1 Hz Camilla backstop, with no cached volume intent."""
 
     def __init__(
         self,
@@ -97,56 +90,42 @@ class VolumeReconciler:
         self._effective_level = effective_level
         self._mutation = mutation
         self._save_now = save_now
-        # Edge state for the three conditions this reconciler re-evaluates
-        # every tick; each is reported once per episode, never at 1 Hz.
+        # Edge state: each condition is reported once per episode, not at 1 Hz.
         self._reconcile_deferred: str | None = None
         self._write_failures: int = 0
         self._graph_probe_failures: int = 0
 
     async def maybe_reconcile_camilla(self, source: Source | None = None) -> None:
-        """Self-healing convergence: write `percent_to_db(listening_level)`
-        back to camilla when `main_volume_db` has drifted from it.
+        """Write `percent_to_db(listening_level)` back to Camilla when its
+        fader has drifted from it.
 
-        Pure resilience backstop: the normal write paths keep the two in
-        sync, and this catches the divergence some other writer or transient
-        left behind. Called from `VolumeObserver._tick` at 1 Hz, which passes
-        its own already-resolved ``source`` so the preflight below does not
-        re-probe `active_renderers()`; a candidate write still re-resolves
-        fresh once it holds the mutation lock (see below).
+        The normal write paths keep the two in sync; this repairs what some
+        other writer or transient left behind.
 
         Gates (all must pass for a write to land):
 
-        1. No correction measurement is active in this process (voice's
-           MEASURE_PAUSE, mux's test lane) — the measurement's ramp owns
-           camilla, and a write would clobber it.
-        2. Active source is camilla-as-master (every one but Spotify).
-           On a push-mode source camilla is pinned at 0 dB by design and
-           listening_level lives on the source's own slider.
-        3. `|main_volume_db − expected| > RECONCILE_DRIFT_DB` — a dead band
-           around camilla's normal jitter, the same in both directions: a dB
-           gap is no evidence of an owner (ADR-0177).
-        4. No DSP writer — a graph swap, or the volume-floor audition —
-           holds the graph-mutation lock (ADR-0213, ADR-0368). It defers a
-           mute correction too: an unmute mid-swap is the loud write the
-           graph-swap bracket exists to prevent (`_defer_for_dsp_writer`).
-        5. jasper-control's measurement hold, the backstop to gate 1: while
-           it is ``held`` no write lands in either direction; while it is
-           ``unreadable`` a write that makes the speaker louder waits and a
-           quieter one does not (`_defer_for_measurement_hold`, ADR-0455).
-
-        A write failure is non-fatal: WARN on the episode's first, then the
-        observer keeps ticking (`volume.reconcile_write_failed`).
+        1. No measurement is active in this process: the measurement's ramp
+           owns Camilla, and a write would clobber it.
+        2. The active source is camilla-master. On a push-mode source Camilla
+           is pinned at 0 dB and the source's slider carries the level.
+        3. The drift exceeds RECONCILE_DRIFT_DB — a dead band around Camilla's
+           jitter, the same in both directions: a dB gap is no evidence of an
+           owner (ADR-0177).
+        4. No DSP writer holds the graph-mutation lock (ADR-0213, ADR-0368).
+           This defers a mute correction too: an unmute mid-swap is the loud
+           write that the graph-swap bracket exists to prevent.
+        5. jasper-control's measurement hold, the backstop to gate 1: while it
+           is ``held`` no write lands; while it is ``unreadable`` only a louder
+           write waits (ADR-0455).
         """
-        # A deferral spans consecutive ticks; a tick that returns before the
-        # probes ends it, and a new reason opens a new episode.
+        # A tick that returns before the probes ends a deferral; a new reason
+        # opens a new episode.
         deferred, self._reconcile_deferred = self._reconcile_deferred, None
         if not await self._preflight(source, deferred=deferred):
             return
-        # The preflight above avoids taking the cross-daemon lease on every
-        # healthy 1 Hz tick; a candidate write then joins the same ordered
-        # writer set as user commands and mux handoffs, re-reading every
-        # routing/intent/physical fact inside both leases in case a
-        # control-daemon command landed while the preflight read was in flight.
+        # The preflight spares a healthy 1 Hz tick the cross-daemon lease. A
+        # candidate write re-reads every fact inside both leases: a command may
+        # have landed while the preflight read was in flight.
         async with self._mutation():
             async with self._measurement.write_lock:
                 await self._write_under_lease(deferred=deferred)
@@ -158,9 +137,8 @@ class VolumeReconciler:
         self._measurement.lapse_stranded()
         if self._measurement.active:
             return False
-        # Refresh from disk on every tick, push-mode sources too: a remote twist
-        # that landed via jasper-control must reach the coordinator's level (the
-        # voice daemon reads it for TTS loudness) and the expected dB below.
+        # On every tick, push-mode sources too: a remote twist that landed via
+        # jasper-control must reach the coordinator's cached level.
         self._refresh_from_disk()
         try:
             source = source if source is not None else await self._active_source()
@@ -172,9 +150,7 @@ class VolumeReconciler:
         expected_db = percent_to_db(expected_level)
         expected_mute = main_mute_for_level(expected_level)
         current_db, current_mute = await self._carrier.read_volume_and_mute()
-        # MEASURE_PAUSE can arrive while the Camilla read above is in flight.
-        # Re-check at the write boundary so an already-running observer tick
-        # cannot cross into the ramp after measurement has taken ownership.
+        # A measurement can start while the Camilla read is in flight.
         if self._measurement.active:
             return False
         if current_db is None:
@@ -214,8 +190,8 @@ class VolumeReconciler:
             louder=louder, reported=deferred,
         ):
             return
-        # Asked last, with no await before the write: a writer admitted
-        # while the hold was being read still holds the write off.
+        # Asked last, with no await before the write: a writer admitted while
+        # the hold was being read still holds the write off.
         if self._defer_for_dsp_writer(reported=deferred):
             return
         try:
@@ -227,9 +203,8 @@ class VolumeReconciler:
         except Exception as e:  # noqa: BLE001
             failure = f"{type(e).__name__}: {e}"
         if failure is not None:
-            # A camilla that refuses writes refuses them at 1 Hz, so
-            # the retry itself is not news; the episode's open and
-            # close are.
+            # A Camilla that refuses writes refuses them at 1 Hz: report the
+            # episode's open and close only.
             self._write_failures += 1
             if self._write_failures == 1:
                 log_event(logger, "volume.reconcile_write_failed",
@@ -243,7 +218,7 @@ class VolumeReconciler:
         log_event(
             logger,
             "volume.reconciled",
-            # `level` collides with log_event's level= param → fields=.
+            # `level` is a reserved log_event param, so the fields ride fields=.
             fields={
                 "source": source.value,
                 "level": f"{expected_level}%",
@@ -262,16 +237,14 @@ class VolumeReconciler:
     def _defer_for_dsp_writer(self, *, reported: str | None) -> bool:
         """Stand this tick down while a DSP writer owns CamillaDSP's graph.
 
-        The graph-swap bracket and the volume-floor audition take no claim
-        this coordinator's `VolumeOwner` can see, and run in whichever
-        process holds them — so the answer has to cross processes, and the
-        writer lock is the fact that already does (ADR-0213, ADR-0368).
-        Synchronous by contract, like the owner's own readers. Edge-reported:
-        the audition holds the lock for up to its 10-minute limit.
+        A graph swap and the volume-floor audition take no claim that this
+        coordinator's `VolumeOwner` can see, and may run in another process, so
+        the writer lock answers (ADR-0213, ADR-0368). The audition holds it for
+        up to 10 minutes.
 
-        Fails open — no probe, an unreadable lock, a raising controller —
-        because the loud-direction correction is a safety backstop and must
-        not go inert on an infrastructure problem (ADR-0177).
+        Fails open on no probe, an unreadable lock or a raising controller: the
+        loud-direction correction is a safety backstop and must not go inert on
+        an infrastructure problem (ADR-0177).
         """
         try:
             held = self._graph_mutation_in_progress()
@@ -297,8 +270,8 @@ class VolumeReconciler:
 
         ``held``: the measurement owns the fader, its SPL stop and its own
         restore, so no write lands in either direction. ``unreadable``: only a
-        louder write waits, so a lowering is never blocked by a daemon that is
-        down (ADR-0368, ADR-0455).
+        louder write waits, so a daemon that is down never blocks a lowering
+        (ADR-0368, ADR-0455).
         """
         hold = await read_fader_hold()
         if hold is None or (hold == "unreadable" and not louder):

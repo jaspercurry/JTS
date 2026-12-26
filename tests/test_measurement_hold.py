@@ -65,7 +65,7 @@ def test_a_hold_expires_without_renewal():
 
     clock.advance(1.0)
     assert hold.held() is False, "outlived its TTL with no renewal"
-    assert hold.owner() is None
+    assert hold.snapshot()["owner"] is None
 
 
 def test_renewal_keeps_a_long_measurement_alive():
@@ -96,7 +96,7 @@ def test_a_second_owner_is_refused_by_name():
     assert "correction-measurement" in str(excinfo.value)
 
     # The incumbent still holds it — a refused acquire must not disturb it.
-    assert hold.owner() == "correction-measurement"
+    assert hold.snapshot()["owner"] == "correction-measurement"
 
 
 def test_a_lapsed_hold_lets_the_next_measurement_in():
@@ -106,7 +106,7 @@ def test_a_lapsed_hold_lets_the_next_measurement_in():
     clock.advance(mh.MEASUREMENT_HOLD_TTL_SEC + 1.0)
 
     hold.acquire("seat-level")
-    assert hold.owner() == "seat-level"
+    assert hold.snapshot()["owner"] == "seat-level"
 
 
 def test_release_is_owner_scoped():
@@ -137,18 +137,6 @@ def test_releasing_nothing_is_a_no_op_success():
     assert state["active"] is False
 
 
-def test_only_implemented_modes_are_accepted():
-    """The surface may not advertise a mode whose behaviour does not exist."""
-    hold = mh.MeasurementHold(clock=Clock())
-    assert mh.MEASUREMENT_HOLD_MODES == frozenset({"gate"})
-
-    with pytest.raises(mh.MeasurementHoldRequestError):
-        hold.acquire("seat-level", "evict")
-    with pytest.raises(mh.MeasurementHoldRequestError):
-        hold.acquire("", "gate")
-    assert hold.held() is False
-
-
 def test_the_snapshot_reports_held_for_not_only_expiry():
     """``held_for_s`` is what a stuck hold is visible through."""
     clock = Clock()
@@ -162,7 +150,6 @@ def test_the_snapshot_reports_held_for_not_only_expiry():
     snap = hold.snapshot()
     assert snap["active"] is True
     assert snap["owner"] == "seat-level"
-    assert snap["mode"] == "gate"
     assert snap["expires_in_s"] == pytest.approx(mh.MEASUREMENT_HOLD_TTL_SEC)
     assert snap["held_for_s"] == pytest.approx(30 * MEASUREMENT_LEASE_REFRESH_SEC)
 
@@ -171,7 +158,6 @@ def test_an_idle_snapshot_names_no_owner():
     assert mh.MeasurementHold(clock=Clock()).snapshot() == {
         "active": False,
         "owner": None,
-        "mode": None,
         "expires_in_s": None,
         "held_for_s": None,
     }
@@ -266,7 +252,6 @@ def test_the_hold_route_acquires_renews_and_releases(control_server):
     assert status == 200
     assert body["measurement"]["active"] is True
     assert body["measurement"]["owner"] == "seat-level"
-    assert body["measurement"]["mode"] == "gate"
 
     # Idempotent for the incumbent — this IS the renewal path.
     status, body = _post(f"{base}/measurement/hold", {"owner": "seat-level"})
@@ -290,10 +275,9 @@ def test_a_second_acquire_is_a_409_naming_the_owner(control_server):
     assert body["measurement"]["owner"] == "correction-measurement"
 
 
-def test_the_hold_route_rejects_a_missing_owner_and_an_unknown_mode(control_server):
+def test_the_hold_route_rejects_a_missing_owner(control_server):
     base, _ = control_server
     assert _post(f"{base}/measurement/hold", {})[0] == 400
-    assert _post(f"{base}/measurement/hold", {"owner": "x", "mode": "evict"})[0] == 400
     assert _post(f"{base}/measurement/release", {})[0] == 400
 
 
@@ -303,9 +287,9 @@ def test_a_held_measurement_declines_source_observed_volume(control_server):
     _post(f"{base}/measurement/hold", {"owner": "seat-level"})
 
     status, body = _post(
-        f"{base}/volume/set", {"percent": 91, "source": "usbsink"},
+        f"{base}/volume/set", {"percent": 91, "source": "airplay"},
     )
-    assert status == 200, "the bridge's existing contract is 200 + a flag"
+    assert status == 200, "a source-observed write gets 200 + a flag"
     assert body["observation_applied"] is False
     assert body["percent"] == 60, "the fader must be reported untouched"
     assert all(call[0] != "set" for call in fake.calls), fake.calls
@@ -319,7 +303,7 @@ def test_repeated_declines_log_once_at_info_then_debug(control_server, caplog):
     with caplog.at_level(logging.DEBUG, logger="jasper.control"):
         for _ in range(5):
             status, body = _post(
-                f"{base}/volume/set", {"percent": 91, "source": "usbsink"},
+                f"{base}/volume/set", {"percent": 91, "source": "airplay"},
             )
             assert status == 200
             assert body["observation_applied"] is False
@@ -336,8 +320,8 @@ def test_a_new_hold_gets_its_own_info_line(control_server, caplog):
     with caplog.at_level(logging.DEBUG, logger="jasper.control"):
         for owner in ("seat-level", "correction-measurement"):
             _post(f"{base}/measurement/hold", {"owner": owner})
-            _post(f"{base}/volume/set", {"percent": 91, "source": "usbsink"})
-            _post(f"{base}/volume/set", {"percent": 92, "source": "usbsink"})
+            _post(f"{base}/volume/set", {"percent": 91, "source": "airplay"})
+            _post(f"{base}/volume/set", {"percent": 92, "source": "airplay"})
             _post(f"{base}/measurement/release", {"owner": owner})
 
     records = event_records(caplog, "volume.observation_declined")
@@ -353,9 +337,9 @@ def test_a_renewal_does_not_re_announce(control_server, caplog):
     _post(f"{base}/measurement/hold", {"owner": "seat-level"})
 
     with caplog.at_level(logging.DEBUG, logger="jasper.control"):
-        _post(f"{base}/volume/set", {"percent": 91, "source": "usbsink"})
+        _post(f"{base}/volume/set", {"percent": 91, "source": "airplay"})
         _post(f"{base}/measurement/hold", {"owner": "seat-level"})  # renewal
-        _post(f"{base}/volume/set", {"percent": 92, "source": "usbsink"})
+        _post(f"{base}/volume/set", {"percent": 92, "source": "airplay"})
 
     assert [
         r.levelno for r in event_records(caplog, "volume.observation_declined")
@@ -369,7 +353,7 @@ def test_the_release_line_reports_what_the_demotion_suppressed(control_server, c
     base, _ = control_server
     _post(f"{base}/measurement/hold", {"owner": "seat-level"})
     for _ in range(4):
-        _post(f"{base}/volume/set", {"percent": 91, "source": "usbsink"})
+        _post(f"{base}/volume/set", {"percent": 91, "source": "airplay"})
 
     with caplog.at_level(
         logging.DEBUG, logger="jasper.measurement_window.hold",
@@ -395,7 +379,7 @@ def test_a_declined_state_read_failure_is_a_502(control_server, monkeypatch):
     monkeypatch.setattr(srv_mod, "_read_volume_state", exploding_read)
 
     status, body = _post(
-        f"{base}/volume/set", {"percent": 91, "source": "usbsink"},
+        f"{base}/volume/set", {"percent": 91, "source": "airplay"},
     )
     assert status == 502
     assert "persistence unreadable" in body["error"]
@@ -527,14 +511,14 @@ def test_both_end_of_hold_lines_report_the_refusals(caplog):
 
 
 def test_the_observation_applies_once_the_hold_is_released(control_server):
-    """The USB bridge's own retry re-applies the household slider afterwards."""
+    """A sender's slider moves the speaker again."""
     base, fake = control_server
     _post(f"{base}/measurement/hold", {"owner": "seat-level"})
-    _post(f"{base}/volume/set", {"percent": 91, "source": "usbsink"})
+    _post(f"{base}/volume/set", {"percent": 91, "source": "airplay"})
     _post(f"{base}/measurement/release", {"owner": "seat-level"})
 
     status, body = _post(
-        f"{base}/volume/set", {"percent": 91, "source": "usbsink"},
+        f"{base}/volume/set", {"percent": 91, "source": "airplay"},
     )
     assert status == 200
     assert body["observation_applied"] is True
@@ -595,7 +579,7 @@ async def test_the_window_takes_and_releases_the_hold(monkeypatch):
         skip_voice_pause=True, skip_music_isolation=True, gate_owner="seat-level",
     ):
         assert calls == [
-            ("/measurement/hold", {"owner": "seat-level", "mode": "gate"}),
+            ("/measurement/hold", {"owner": "seat-level"}),
         ]
 
     assert calls[-1] == ("/measurement/release", {"owner": "seat-level"})

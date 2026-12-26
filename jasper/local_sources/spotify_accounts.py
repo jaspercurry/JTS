@@ -4,52 +4,33 @@
 
 """Multi-user Spotify account registry.
 
-The speaker is a household device. More than one person may want to
-issue voice commands and have those commands hit the right Spotify
-account. Spotify's auth model is per-account — there is no shared
-family token. So we maintain one OAuth refresh token per household
-member and route commands to the right one by cross-referencing the
-AirPlay-pushed track title against each account's currently-playing
-Spotify track (see `jasper.local_sources.spotify_router`).
+Spotify's auth model is per account, with no shared family token, so there is one
+OAuth refresh token per household member; `jasper.local_sources.spotify_router`
+picks the account for a command.
 
-State layout on disk:
+State on disk, under /var/lib/jasper-intsecrets/spotify/:
 
-    /var/lib/jasper-intsecrets/spotify/
-        accounts.json              — registry index (this file)
-        caches/<name>.json         — spotipy OAuth cache (one per user)
+    accounts.json              registry index (this module)
+    caches/<name>.json         spotipy OAuth cache, one per account
 
 `accounts.json` shape:
 
     {
       "version": 1,
-      "default": "jasper",
+      "default": "alice",
       "accounts": [
         {
-          "name": "jasper",
-          "cache_path": "/var/lib/jasper-intsecrets/spotify/caches/jasper.json"
-        },
-        ...
+          "name": "alice",
+          "cache_path": "/var/lib/jasper-intsecrets/spotify/caches/alice.json",
+          "playlists": {"spotify:playlist:<id>": "Discover Weekly"}
+        }
       ]
     }
 
-Naming intentionally generic. "jasper" is the speaker project codename;
-account names here are whatever each household member calls themselves.
-A second household using this code might have accounts named "alice"
-and "bob" — no code change needed.
-
-Older registry files may carry a `client_name_patterns` field. It's
-ignored — the title-match resolver supersedes the pattern model — but
-left in JSON files in place so out-of-band tooling that wrote it
-doesn't have to be updated immediately.
-
-Each account also carries a `playlists` map: `uri → display_name`.
-This is the "personal-playlist" config map populated via the web UI
-to work around Spotify's 2026 Web API restrictions, which hide
-algorithmic playlists (Discover Weekly, Release Radar, Daily Mix N)
-from both `current_user_playlists` and catalog search owner-filter.
-The map keys are full `spotify:playlist:<id>` URIs, the values are
-the canonical Spotify-fetched names. Matching at voice time happens
-against the names; the URIs feed straight into `start_playback`.
+`playlists` is filled in from the web UI: Spotify's Web API hides algorithmic
+playlists (Discover Weekly, Release Radar, Daily Mix N) from both
+`current_user_playlists` and the catalog search. Voice matches against the names;
+the URIs go straight into `start_playback`.
 """
 from __future__ import annotations
 
@@ -66,35 +47,27 @@ DEFAULT_CACHE_DIR = "/var/lib/jasper-intsecrets/spotify/caches"
 
 
 def registry_path() -> str:
-    """JASPER_SPOTIFY_ACCOUNTS_PATH override, or DEFAULT_REGISTRY_PATH."""
     return os.environ.get("JASPER_SPOTIFY_ACCOUNTS_PATH", DEFAULT_REGISTRY_PATH)
 
 
-# The OAuth token cache jasper-voice persists must be READABLE by the non-root
-# jasper-control (the /transport title-match Spotify router), jasper-mux, and
-# jasper-web (the /spotify wizard status) — readers sharing the
-# `jasper-intsecrets` group need 0640, widening spotipy's stock
-# CacheFileHandler default of 0600 owner-only.
+# jasper-voice, jasper-control, jasper-mux and jasper-web share the
+# `jasper-intsecrets` group and all read the token cache; spotipy's own default is
+# 0600, owner-only.
 SPOTIFY_CACHE_FILE_MODE = 0o640
 
 _CACHE_HANDLER_CLS = None
 
 
 def build_cache_handler(cache_path: str):
-    """Return a spotipy ``CacheFileHandler`` that publishes token caches
-    atomically at 0640 (group-readable), so every dropped non-root Spotify
-    reader can read refreshed tokens. Pass it to
-    ``SpotifyPKCE(cache_handler=...)`` in place of ``cache_path=...``.
+    """Return a spotipy ``CacheFileHandler`` that publishes token caches atomically
+    at 0640. Pass it as ``SpotifyPKCE(cache_handler=...)``.
 
-    We intentionally do not call spotipy's stock in-place writer. Existing
-    cache files may be owned by a different service user (or by root after a
-    migration) and mode 0640, so another jasper-intsecrets member can read but
-    cannot truncate them. Publishing a fresh tempfile into the group-writable
-    setgid cache directory preserves the final 0640 mode while letting voice,
-    control, mux, and web all refresh tokens.
+    Not spotipy's in-place writer: the cache may belong to another service user, so
+    another group member can read but not truncate it. A fresh tempfile published
+    into the group-writable setgid cache directory lets every daemon refresh tokens.
 
-    spotipy is imported lazily (the wheel is absent in some hardware-free test
-    envs); the subclass is built once and memoized on the module."""
+    spotipy is imported lazily (absent in some test envs), and the subclass is built
+    once."""
     global _CACHE_HANDLER_CLS
     if _CACHE_HANDLER_CLS is None:
         from spotipy.cache_handler import CacheFileHandler
@@ -115,8 +88,7 @@ def build_cache_handler(cache_path: str):
 class Account:
     name: str
     cache_path: str = ""
-    # uri → display name, populated via the web UI. Empty for accounts
-    # that haven't configured any (the common case).
+    # uri → display name
     playlists: dict[str, str] = field(default_factory=dict)
 
 
@@ -128,8 +100,7 @@ class Registry(RecordRegistry[Account]):
     @classmethod
     def _record_from_dict(cls, a: dict) -> Account:
         raw_playlists = a.get("playlists") or {}
-        # Defensive: only keep entries that are str→str. Tolerant of
-        # hand-edited JSON or older files that don't have this field.
+        # Tolerant of hand-edited JSON.
         playlists = {
             str(uri): str(name)
             for uri, name in raw_playlists.items()
@@ -149,19 +120,16 @@ class Registry(RecordRegistry[Account]):
         else:
             if account.cache_path:
                 existing.cache_path = account.cache_path
-            # A re-OAuth hands us a freshly-constructed Account whose
-            # playlists default is {}; only real data replaces the map.
+            # A re-OAuth hands us a fresh Account with an empty map; only real data
+            # replaces it.
             if account.playlists:
                 existing.playlists = account.playlists
         if make_default or not self.default_name:
             self.default_name = account.name
 
     def add_playlist(self, account_name: str, uri: str, display_name: str) -> bool:
-        """Attach a Spotify playlist URI to an account by URI. Returns
-        True on success, False if the account doesn't exist. Existing
-        entries with the same URI are overwritten (so a re-fetched name
-        replaces the old one). Caller is responsible for normalising
-        the URI via `parse_playlist_uri`."""
+        """Attach (or rename) a playlist. False if the account doesn't exist. The
+        caller normalises the URI via `parse_playlist_uri`."""
         a = self.get(account_name)
         if a is None:
             return False

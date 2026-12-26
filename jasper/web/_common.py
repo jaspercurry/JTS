@@ -21,6 +21,22 @@ A wizard is one `WizardHandler` subclass holding two route tables of bare
         get_routes = _GET_ROUTES
         post_routes = _POST_ROUTES
 
+`_make_handler()` returns that class, and one `Page` row in `__main__.PAGES`
+gives it its public path (docs/web-ia.md §6). A route sees its path without that
+prefix.
+
+A route returns its answer and the seam writes it. A JSON route returns the
+payload, or `(payload, status)`. A form route returns
+`Flash(text, tone, to, restart)`: a 303 with a banner on the page it lands on.
+Either kind stops with `raise Refused(message, status, code)`, which a JSON
+route answers as `{"error": message}` and a form route as a danger banner, or as
+the page again with what the person typed when it names a `render`. None means
+the route wrote its own answer (a page, a stream).
+
+A file write belongs in `saving()` or `save_env_edit()`, which refuse with "Could
+not save". Put nothing else inside: `URLError` and `TimeoutError` are `OSError`s,
+and a network fault must never read as a failed save.
+
 Unknown paths 404 before any guard, never revealing CSRF state. `route_path`
 makes `/save`, `/save/` and `/save?x=1` one key. A prefix family such as
 `/pair/<addr>/stream` sets `get_resolve`, a `path -> callable or None` hook that
@@ -45,8 +61,8 @@ then uses `jsonHeaders()` or `csrfHeaders({...})` on state-changing POSTs. A
 POST that nginx sends to jasper-control needs no token. See ADR-0451.
 
 DO NOT:
-* redirect to `./?msg=Saved…`, which pollutes browser history. Use
-  `send_see_other(self, "./", flash="Saved.")`.
+* redirect to `./?msg=Saved…`, which pollutes browser history. Return
+  `Flash("Saved.")`.
 * roll your own `_redirect` or `_send_html`; `send_see_other` /
   `send_html_response` emit `Cache-Control: no-store`, the CSRF cookie and the
   flash-clear cookie consistently.
@@ -64,6 +80,7 @@ See `tests/test_web_common.py` for the helpers' behavior contracts.
 """
 from __future__ import annotations
 
+import contextlib
 import functools
 import html
 import http
@@ -72,8 +89,10 @@ import logging
 import os
 import re
 import secrets
+import traceback
 import urllib.parse
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler
 from typing import Any, ClassVar, Literal, get_args
 
@@ -82,6 +101,7 @@ from ..control.service_restart import (
     bonded_follower_active,
 )
 from ..identity.identity_state import management_read_allowed, mutating_request_allowed
+from jasper.platform.atomic_io import locked_transform_env_file
 from jasper.platform.log_event import log_event
 from ..grouping import config as grouping_config, effective_role
 from jasper.platform.secret_redaction import redact_secrets
@@ -676,60 +696,166 @@ def reject_csrf(handler: BaseHTTPRequestHandler) -> None:
     handler.wfile.write(body)
 
 
+# A JSON route's answer: the body, or the body and a status that is not 200.
+JsonAnswer = dict[str, Any] | tuple[dict[str, Any], int]
+
+
+@dataclass(frozen=True)
+class Flash:
+    """A form route's answer: a 303 to `to`, which shows `text` as a banner.
+    `restart` adds what the voice daemon did about a landed save."""
+
+    text: str = ""
+    tone: FlashTone = "ok"
+    to: str = "./"
+    restart: RestartOutcome | None = None
+
+
+class Refused(Exception):
+    """A route stops here. `to` and `render` are for a form route: where the
+    danger banner shows, or the page's own render function bound to the
+    submitted values (`send_rejected_form`)."""
+
+    def __init__(
+        self, message: str, status: int = http.HTTPStatus.BAD_REQUEST, code: str = "",
+        *, to: str = "./", render: Callable[..., bytes] | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.message, self.status, self.code = message, status, code
+        self.to, self.render = to, render
+
+
+# Cap on the provider/OS text a failure flash quotes: the whole message is
+# percent-quoted into one Set-Cookie header value, so keep it far short of any
+# header-size limit.
+_FLASH_DETAIL_CAP = 220
+
+
+def failure_text(text: str, exc: BaseException | str) -> str:
+    """`text`, and what `exc` says.
+
+    A provider token-endpoint rejection, an `OSError`, or a raw
+    provider-echoed query value (e.g. an OAuth callback's `error=`) can
+    quote the very credential it was handed, so `exc` is scrubbed and
+    bounded before it reaches a flash cookie or a rendered banner."""
+    return f"{text}: {redact_secrets(str(exc))[:_FLASH_DETAIL_CAP]}"
+
+
+@contextlib.contextmanager
+def saving(
+    text: str = "Could not save", *, to: str = "./",
+    render: Callable[..., bytes] | None = None,
+) -> Iterator[None]:
+    """Refuse with `text` when the file write inside fails. Only a file write:
+    see the module docstring. ValueError is a value the file cannot hold."""
+    try:
+        yield
+    except (OSError, ValueError) as exc:
+        logger.error(
+            "settings file write failed\n%s", redact_secrets(traceback.format_exc()),
+        )
+        raise Refused(
+            failure_text(text, exc), http.HTTPStatus.INTERNAL_SERVER_ERROR,
+            to=to, render=render,
+        ) from exc
+
+
+def save_env_edit(
+    path: str, before: Mapping[str, str], after: Mapping[str, str], *,
+    mode: int, owner: str, belongs: Callable[[str], bool] | None = None,
+    **refusal: Any,
+) -> None:
+    """Apply the edit `before` → `after` to an env file as it is inside its
+    lock: a key another writer added meanwhile survives, and an emptied file is
+    deleted. `belongs` splits one edited view over two files: a key it refuses
+    leaves this file, and a key of `after` that this file lacks joins it.
+    A failed write refuses as `saving(**refusal)` does."""
+
+    def transform(fresh: dict[str, str]) -> dict[str, str] | None:
+        result = {
+            k: v for k, v in fresh.items()
+            if (k in after or k not in before) and (belongs is None or belongs(k))
+        }
+        for key, value in after.items():
+            if belongs is None:
+                write = before.get(key) != value
+            else:
+                write = belongs(key) and (before.get(key) != value or key not in result)
+            if write:
+                result[key] = value
+        return result or None
+
+    with saving(**refusal):
+        locked_transform_env_file(path, transform, mode=mode, owner=owner)
+
+
+def flash_refusals(fn: Callable[..., Flash | None]) -> Callable[..., Flash | None]:
+    """Answer a `Refused` as a browser navigation needs it: a banner, not JSON.
+    `form_guarded` wears it; so does a GET that ends in a banner."""
+    @functools.wraps(fn)
+    def route(handler: BaseHTTPRequestHandler, *args: Any) -> Flash | None:
+        try:
+            return fn(handler, *args)
+        except Refused as exc:
+            if exc.render is None:
+                return Flash(exc.message, "danger", exc.to)
+            send_rejected_form(handler, exc.render, flash=exc.message)
+            return None
+    return route
+
+
 def form_guarded(
-    fn: Callable[[BaseHTTPRequestHandler, dict[str, str]], None],
-) -> Callable[[BaseHTTPRequestHandler], None]:
+    fn: Callable[[BaseHTTPRequestHandler, dict[str, str]], Flash | None],
+) -> Callable[[BaseHTTPRequestHandler], Flash | None]:
     """Wrap a form route body as the bare `handler_fn(handler)` a wizard
     route table holds. A form wizard's CSRF token rides in the body, so the
     read has to happen before the guard; doing it here means no route body
     can be written that mutates without one."""
+    answered = flash_refusals(fn)
+
     @functools.wraps(fn)
-    def route(handler: BaseHTTPRequestHandler) -> None:
+    def route(handler: BaseHTTPRequestHandler) -> Flash | None:
         form = read_form(handler)
         if not guard_mutating_request(handler, form):
             reject_csrf(handler)
-            return
-        fn(handler, form)
+            return None
+        return answered(handler, form)
     return route
 
 
 def read_guarded(
-    fn: Callable[[BaseHTTPRequestHandler], None],
-) -> Callable[[BaseHTTPRequestHandler], None]:
+    fn: Callable[[BaseHTTPRequestHandler], Any],
+) -> Callable[[BaseHTTPRequestHandler], Any]:
     """`form_guarded`'s sibling for a POST that only reads: no CSRF token,
     but the read guard runs with cross-site top-level navigations refused,
     so a cross-site auto-submitting form cannot reach the body. The
     permissive default exists for links and OAuth redirect-follows into a
     GET page; a POST has neither."""
     @functools.wraps(fn)
-    def route(handler: BaseHTTPRequestHandler) -> None:
+    def route(handler: BaseHTTPRequestHandler) -> Any:
         if not guard_read_request(handler, allow_cross_site_navigation=False):
-            return
-        fn(handler)
+            return None
+        return fn(handler)
     return route
 
 
-def json_body(fn: Callable[[Any, dict[str, Any]], None]) -> Callable[[Any], None]:
+def json_body(fn: Callable[[Any, dict[str, Any]], Any]) -> Callable[[Any], Any]:
     """Wrap a JSON route body as the bare `handler_fn(handler)` a wizard
-    route table holds. The handler's `_read_json()` returns the parsed
-    object, or None once it has already answered the client itself; a wizard
-    may instead coerce a bad body to {} (wifi_setup, sources_setup)."""
+    route table holds. The handler's `_read_json()` refuses a bad body; a
+    wizard may instead coerce it to {} (wifi_setup, sources_setup)."""
     @functools.wraps(fn)
-    def route(handler: Any) -> None:
-        body = handler._read_json()
-        if body is None:
-            return
-        fn(handler, body)
+    def route(handler: Any) -> Any:
+        return fn(handler, handler._read_json())
     route.reads_json_body = True  # type: ignore[attr-defined]
     return route
 
 
 # The handler is `Any`: a table typed against `BaseHTTPRequestHandler` fails
 # contravariance against each wizard's own narrower `_Handler`.
-RouteFn = Callable[[Any], None]
+RouteFn = Callable[[Any], Any]
 RouteTable = Mapping[str, RouteFn]
 Resolver = Callable[[str], RouteFn | None]
-Runner = Callable[[Any, RouteFn, str], None]
+Runner = Callable[[Any, RouteFn, str], Any]
 
 
 def resolve_samples(samples: RouteTable) -> Callable[[Resolver], Resolver]:
@@ -783,13 +909,34 @@ def _route_for(
     return route, path
 
 
+def _answer(handler: Any, route: RouteFn) -> None:
+    """Run `route` and write what it returned (see the module docstring)."""
+    try:
+        answer = route(handler)
+    except Refused as exc:
+        answer = {"error": exc.message}, exc.status
+        if exc.code:
+            answer[0]["code"] = exc.code
+    if isinstance(answer, Flash):
+        text, tone = answer.text, answer.tone
+        if answer.restart is not None:
+            text += RESTART_CLAUSE[answer.restart]
+            if answer.restart is RestartOutcome.REFUSED:
+                tone = "danger"
+        send_see_other(handler, answer.to, flash=text, tone=tone)
+    elif isinstance(answer, tuple):
+        send_json_response(handler, answer[0], status=answer[1])
+    elif answer is not None:
+        send_json_response(handler, answer)
+
+
 def dispatch_get(
     handler: Any, table: RouteTable, *, resolve: Resolver | None = None,
 ) -> None:
     """Route a wizard GET. Unknown paths 404 before the read guard runs."""
     route, _ = _route_for(handler, table, resolve)
     if route is not None and guard_read_request(handler):
-        route(handler)
+        _answer(handler, route)
 
 
 def dispatch_post(
@@ -808,8 +955,8 @@ def dispatch_post(
     `run=` is the guarded-call hook for a dispatcher that owns a policy no
     route body can (sound_setup blocks content DSP on a bonded
     follower): it is handed
-    `(handler, route, path)` after the header guard and calls the route
-    itself. It pairs with `guard="header"` only — under `guard="per-body"`
+    `(handler, route, path)` after the header guard, calls the route itself and
+    returns its answer. It pairs with `guard="header"` only — under `guard="per-body"`
     there is no dispatcher guard for it to run behind, so the pairing is
     refused rather than silently unguarded."""
     if run is not None and guard != "header":
@@ -821,17 +968,17 @@ def dispatch_post(
         reject_csrf(handler)
         return
     if run is not None:
-        run(handler, route, path)
+        _answer(handler, lambda h: run(h, route, path))
         return
-    route(handler)
+    _answer(handler, route)
 
 
 class WizardHandler(BaseHTTPRequestHandler):
-    """One wizard page's handler. Each page declares its OWN subclass and never
-    shares it: `systemd.install_request_idle_bump` patches the class per
-    server. Callables are read off the class, so a function attribute stays
-    unbound."""
+    """One wizard page's handler. Callables are read off the class, so a function
+    attribute stays unbound."""
 
+    #: The public prefix this request came in under; `path` starts after it.
+    mount = "/"
     get_routes: ClassVar[RouteTable] = {}
     post_routes: ClassVar[RouteTable] = {}
     post_guard: ClassVar[Literal["header", "per-body"]] = "header"
@@ -852,14 +999,11 @@ class WizardHandler(BaseHTTPRequestHandler):
             self, self.post_routes, guard=self.post_guard, run=type(self).post_run,
         )
 
-    def _read_json(self) -> dict[str, Any] | None:
-        """The body `json_body` hands a route, or None after answering 400."""
+    def _read_json(self) -> dict[str, Any]:
+        """The body `json_body` hands a route."""
         parsed, err = read_json_body(self, max_bytes=self.max_json_bytes)
-        if err is not None:
-            send_json_response(
-                self, {"error": err}, status=http.HTTPStatus.BAD_REQUEST,
-            )
-            return None
+        if parsed is None:
+            raise Refused(err or "")
         return parsed
 
 
@@ -944,44 +1088,6 @@ def send_see_other(
     handler.end_headers()
 
 
-def flash_saved(
-    handler: BaseHTTPRequestHandler,
-    text: str,
-    outcome: RestartOutcome,
-    *,
-    location: str = "./",
-) -> None:
-    """Redirect after a landed save, with what the voice daemon did about it."""
-    send_see_other(
-        handler, location, flash=text + RESTART_CLAUSE[outcome],
-        tone="danger" if outcome is RestartOutcome.REFUSED else "ok",
-    )
-
-
-# Cap on the provider/OS text a failure flash quotes: the whole message is
-# percent-quoted into one Set-Cookie header value, so keep it far short of any
-# header-size limit.
-_FLASH_DETAIL_CAP = 220
-
-
-def flash_error(
-    handler: BaseHTTPRequestHandler,
-    text: str,
-    exc: BaseException | str | None = None,
-    *,
-    location: str = "./",
-) -> None:
-    """Redirect with a failure banner: `text`, and what `exc` says if given.
-
-    A provider token-endpoint rejection, an `OSError`, or a raw
-    provider-echoed query value (e.g. an OAuth callback's `error=`) can
-    quote the very credential it was handed, so `exc` is scrubbed and
-    bounded before it reaches the flash cookie and the rendered banner."""
-    if exc is not None:
-        text = f"{text}: {redact_secrets(str(exc))[:_FLASH_DETAIL_CAP]}"
-    send_see_other(handler, location, flash=text, tone="danger")
-
-
 def send_rejected_form(
     handler: BaseHTTPRequestHandler,
     render: Callable[..., bytes],
@@ -999,13 +1105,21 @@ def send_rejected_form(
     `canonical_banner(status_msg)`.
 
     Never bind a key, PSK, or token into `render` — leave that field
-    blank and say in `flash` that it needs re-entering."""
+    blank and say in `flash` that it needs re-entering. `typed_back` puts a
+    text field back."""
     ctx = begin_request(handler)
     send_html_response(
         handler,
         render(csrf_token=ctx["csrf_token"], status_msg=toned_flash(flash, "danger")),
         status=http.HTTPStatus.UNPROCESSABLE_ENTITY,
     )
+
+
+def typed_back(submitted: Mapping[str, str] | None, name: str) -> str:
+    """The text a rejected form had in field `name`, not escaped; blank when it
+    has the shape of a credential."""
+    value = (submitted or {}).get(name, "")
+    return value if redact_secrets(value) == value else ""
 
 
 def mask_secret(value: str) -> str:
@@ -1050,32 +1164,3 @@ def send_json_response(
     """Serialize a local payload and send the canonical JSON response."""
     body = json.dumps(payload).encode("utf-8")
     send_proxy_json(handler, body, status=status)
-
-
-def send_route_failure(
-    send_json: Callable[..., None],
-    exc: BaseException,
-    *,
-    logger: logging.Logger,
-    event: str,
-    **fields: Any,
-) -> None:
-    """Log a JSON route's failure as a structured error event, then answer
-    the canonical ``{"error": …}`` body with 502.
-
-    ``send_json`` is the handler's own JSON writer (``self._send_json``)
-    rather than ``send_json_response``, so whatever bookkeeping a wizard
-    wraps around the write still runs — the sound wizard records that a
-    response has started so its dispatch-level catch-all never writes a
-    second body. ``fields`` forwards extra structured fields to
-    ``log_event``; the caller keeps its own ``except`` clause, so which
-    exception types reach here stays a per-route decision."""
-    log_event(
-        logger,
-        event,
-        level=logging.ERROR,
-        exc_info=True,
-        result="error",
-        **fields,
-    )
-    send_json({"error": str(exc)}, status=502)

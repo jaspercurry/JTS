@@ -50,12 +50,8 @@ ACCESSORY_RECONCILE_ERRORS = (OSError,)
 
 
 async def _default_accessory_reconcile(reason: str) -> object:
-    """Request one accessory pass from its root owner.
-
-    This engine runs inside jasper-web, which holds no systemd privilege: it
-    publishes a request file that jasper-accessory-reconcile.path acts on. One
-    small atomic write, so it stays inline on the request's own task.
-    """
+    """Request one accessory pass from its root owner: jasper-web holds no
+    systemd privilege."""
     request_reconcile(reason)
     return None
 
@@ -76,7 +72,7 @@ async def _await_with_timeout(
 
 
 def _stop_discovery_already_idle(err: DBusError) -> bool:
-    """Return whether BlueZ proved StopDiscovery is already satisfied."""
+    """Whether this error says the adapter is not discovering anyway."""
 
     if err.type == "org.bluez.Error.NotReady":
         return True
@@ -95,24 +91,18 @@ def _stop_discovery_already_idle(err: DBusError) -> bool:
 
 @contextlib.asynccontextmanager
 async def _bondable_for_pair(adapter: str):
-    """Raise the adapter's bondable flag for one pairing request.
+    """Raise the adapter's bondable flag for one pairing request (why:
+    `adapter.set_discoverable`), then restore it, so a pair does not leave the
+    speaker admitting inbound pairings outside its own window.
 
-    BlueZ reads `Pairable` when it builds the SMP pairing request, and with
-    it low the request carries "No bonding": the pair succeeds, no long-term
-    key is stored, and the bond dies on the next disconnect. Restored
-    afterwards so a pair does not leave the speaker admitting inbound
-    pairings outside its own window.
-
-    Best-effort on both edges. A speaker that cannot raise the flag should
-    still attempt the pair -- unbonded is how it behaved before this existed,
-    and `untrust_unbonded` keeps that from stranding the device.
+    Best-effort on both edges. A speaker that cannot raise the flag still
+    attempts the pair; `untrust_unbonded` keeps that from stranding the device.
     """
     from .adapter import set_pairable, state as adapter_state  # lazy: test patch boundary (tests/test_bluetooth_engine.py)
 
-    # Tri-state on purpose. `False` and "could not read" are different
-    # answers: treating an unreadable adapter as "was off" makes the restore
-    # lower Pairable under a pairing window the user opened, leaving
-    # Discoverable=yes with Pairable=no -- which the floor watch never heals,
+    # Tri-state on purpose: treating an unreadable adapter as "was off" would
+    # lower Pairable under a pairing window the user opened. That leaves
+    # Discoverable=yes with Pairable=no, which the floor watch never heals,
     # because it only closes a window that is still pairable.
     was_pairable: bool | None = None
     try:
@@ -141,9 +131,7 @@ async def _bondable_for_pair(adapter: str):
 
 
 class BluetoothEngine:
-    """Owns the bus connection + observer. Singleton on the
-    daemon. Pair streams progress events; connect, disconnect, and forget
-    return one structured result."""
+    """Owns the long-lived bus and the device observer; one per process."""
 
     def __init__(
         self,
@@ -156,26 +144,21 @@ class BluetoothEngine:
         self._observer = DeviceObserver()
         self._accessory_reconcile = accessory_reconcile or _default_accessory_reconcile
         self._closing = False
-        # Set only when this engine deliberately disconnects its discovery
-        # owner bus to prove an ambiguous scan terminal. The next operation
-        # that needs the shared engine bus may establish one bounded
-        # replacement; an engine that simply has not started yet remains a
-        # no-op for backwards compatibility.
+        # Armed when start() could not reach the bus, or when this engine drops
+        # its discovery owner bus to end an ambiguous scan. The next request
+        # that needs the bus then connects one replacement; an engine that was
+        # never started stays a no-op.
         self._bus_recovery_required = False
-        # Pair/connect requests can arrive together after a failed scan cleanup.
-        # Only one request may replace the shared long-lived bus.
+        # Requests can arrive together; only one may replace the shared bus.
         self._bus_recovery_lock = asyncio.Lock()
-        # Active scan auto-stop task. bluez auto-stops discovery when
-        # the initiating bus client disconnects, so the engine owns
-        # discovery on its long-lived bus. A short-lived adapter helper
-        # would lose the scan the moment its ephemeral bus closed.
+        # Active scan auto-stop task.
         self._scan_task: asyncio.Task | None = None
         # BlueZ discovery is adapter-global, while scan requests and their
-        # expiry tasks are concurrent. Keep StartDiscovery + deadline refresh,
-        # natural expiry, and manual stop as one serialized state transition.
+        # expiry tasks are concurrent: start + deadline refresh, natural
+        # expiry and manual stop each run as one transition under this lock.
         self._scan_lock = asyncio.Lock()
-        # First-only latch for observer_restart_failed: WARN once, DEBUG
-        # while the underlying BlueZ outage persists, reset on success.
+        # observer_restart_failed logs at WARNING once per BlueZ outage, then
+        # at DEBUG; a success resets it.
         self._observer_restart_warned = False
 
     @property
@@ -185,11 +168,8 @@ class BluetoothEngine:
     async def start(self) -> None:
         """Bring up the shared bus and the observer's live device list.
 
-        Total worst-case budget 15 s: 5 s for this bus (BUS_CONNECT_TIMEOUT_SEC)
-        plus the observer's own 5 s connect and 5 s ObjectManager snapshot. That
-        has to stay well under systemd's DefaultTimeoutStartSec (90 s), or a
-        bluetoothd that owns org.bluez but never answers costs the unit its
-        READY=1 and it is SIGTERMed into the restart loop this bound exists for.
+        Worst case 15 s: 5 s for this bus (BUS_CONNECT_TIMEOUT_SEC) plus the
+        observer's own 5 s connect and 5 s ObjectManager snapshot.
         """
         self._closing = False
         try:
@@ -200,11 +180,10 @@ class BluetoothEngine:
                 bus, BUS_CONNECT_TIMEOUT_SEC, site="engine_start",
             )
         except BLUEZ_ERRORS:
-            # dbus-daemon itself is unreachable, wedged, or refusing us. A
-            # bootstrap that loses that race must not cost the daemon its bus
-            # for good: arm the lazy recovery the request paths run. (A BlueZ
-            # that is merely late does not land here — the broker answers Hello
-            # regardless; late BlueZ surfaces below, out of observer.start().)
+            # dbus-daemon itself is unreachable, wedged, or refusing us: arm
+            # the lazy recovery the request paths run. (A late BlueZ surfaces
+            # below, out of observer.start(); the broker answers Hello
+            # regardless.)
             self._bus_recovery_required = True
             raise
         self._bus = bus
@@ -212,9 +191,8 @@ class BluetoothEngine:
         await self._observer.start()
 
     async def stop(self) -> None:
-        # Publish shutdown intent before waiting for an in-flight StartDiscovery
-        # transition. Its post-call check must not install a fresh timer while
-        # stop() is queued behind it on the same lock.
+        # Published before the lock wait: an in-flight StartDiscovery must not
+        # install a fresh timer while stop() is queued behind it.
         self._closing = True
         scan_task: asyncio.Task | None = None
         async with self._scan_lock:
@@ -234,14 +212,11 @@ class BluetoothEngine:
     # ------------- discovery (scan) -----------------
 
     async def start_discovery(self, *, duration_s: float = 30.0) -> None:
-        """Start bluez discovery on our long-lived bus and auto-stop
-        after `duration_s`. Idempotent — if a scan is already running
-        the existing auto-stop deadline is replaced by a fresh one.
+        """Start BlueZ discovery and stop it after `duration_s`. A call during
+        a scan replaces that deadline.
 
-        Discovery MUST run on the engine's bus, not a fresh ephemeral
-        connection: bluez tracks discovery per-client and auto-stops
-        when the originating bus disconnects, so a short-lived bus
-        would cancel the scan within a millisecond of starting it."""
+        Discovery MUST run on the engine's long-lived bus: BlueZ tracks it
+        per client and stops it when the originating bus disconnects."""
         prior_task: asyncio.Task | None = None
         async with self._scan_lock:
             await self._recover_bus_if_required()
@@ -275,13 +250,11 @@ class BluetoothEngine:
             except asyncio.CancelledError:
                 return
             async with self._scan_lock:
-                # A refreshed or manually-stopped scan replaced/cleared us
-                # while we waited for the lock. It owns the adapter now.
+                # A refreshed or manually stopped scan replaced us while we
+                # waited for the lock.
                 if self._scan_task is not this_task:
                     return
-                # IMPORTANT: don't call stop_discovery() here — that would
-                # cancel `self._scan_task`, and `self._scan_task` IS us.
-                # Drive the BlueZ call directly instead.
+                # stop_discovery() would cancel `self._scan_task`, which IS us.
                 try:
                     await self._call_bluez_stop_discovery()
                 except SCAN_OPERATION_ERRORS as e:
@@ -292,9 +265,8 @@ class BluetoothEngine:
                         error=str(e),
                         level=logging.WARNING,
                     )
-                    # This expiry was the final deadline. If StopDiscovery is
-                    # ambiguous, disconnect the initiating client: BlueZ's
-                    # per-client ownership rule then proves discovery ended.
+                    # This expiry was the final deadline. Disconnecting the
+                    # initiating client ends its discovery in BlueZ.
                     self._release_scan_owner_bus(
                         self._bus,
                         reason="auto-stop-failed",
@@ -305,17 +277,15 @@ class BluetoothEngine:
                 self._scan_task = None
 
     async def stop_discovery(self) -> None:
-        """External entry point. Cancels the auto-stop task (we're
-        stopping early) and tells bluez to stop discovery."""
+        """Stop the scan now, and its auto-stop task."""
         scan_task: asyncio.Task | None = None
         async with self._scan_lock:
             scan_task = self._scan_task
             try:
                 await self._call_bluez_stop_discovery()
             except SCAN_OPERATION_ERRORS:
-                # Keep a live expiry armed when manual stop fails. If no live
-                # deadline exists, release the owner bus now so discovery
-                # cannot remain active indefinitely.
+                # A live expiry stays armed when manual stop fails. Without
+                # one, release the owner bus so discovery cannot run forever.
                 if scan_task is None or scan_task.done():
                     self._release_scan_owner_bus(
                         self._bus,
@@ -344,7 +314,7 @@ class BluetoothEngine:
         *,
         reason: str,
     ) -> None:
-        """Fail closed by releasing BlueZ's per-client discovery owner."""
+        """End discovery by dropping the BlueZ client that owns it."""
 
         if bus is None or self._bus is not bus:
             return
@@ -362,24 +332,18 @@ class BluetoothEngine:
         )
 
     async def _recover_bus_if_required(self) -> None:
-        """Bound and serialize recovery after a fail-closed or deferred start.
-
-        Every bus-using request runs this first, so it is also the only place a
-        deferred bootstrap (see `jasper.bluetooth.engine_loop`) can get the
-        observer's live device list back.
-        """
+        """Every bus-using request runs this first, so it is also the only
+        place a deferred bootstrap (see `jasper.bluetooth.engine_loop`) can get
+        the observer's live device list back."""
 
         await self._reconnect_shared_bus()
         await self._restart_observer_if_stalled()
 
     async def _restart_observer_if_stalled(self) -> None:
-        """Retry an observer whose init never completed.
-
-        `start()` is the only other caller of `observer.start()`, so without
-        this a deferred bootstrap leaves the device list empty for the life of
-        the process. Best-effort: the shared bus is already back and a request
-        must not fail because BlueZ still is not answering ObjectManager.
-        """
+        """Retry an observer whose init never completed; without this a
+        deferred bootstrap leaves the device list empty for the life of the
+        process. Best-effort: a request must not fail because BlueZ still is
+        not answering ObjectManager."""
 
         if self._closing or self._observer.started:
             return
@@ -468,9 +432,8 @@ class BluetoothEngine:
             )
         except asyncio.TimeoutError as start_error:
             # The method may have reached BlueZ before its reply was lost. A
-            # bounded StopDiscovery proves the adapter idle; if that cleanup
-            # also fails, releasing the owner bus is BlueZ's final session-level
-            # guarantee that discovery cannot continue without an auto-stop.
+            # bounded StopDiscovery proves the adapter idle; if that also
+            # fails, releasing the owner bus ends the discovery.
             try:
                 await self._call_bluez_stop_discovery()
             except SCAN_OPERATION_ERRORS as cleanup_error:
@@ -490,9 +453,8 @@ class BluetoothEngine:
             ) from start_error
 
     async def _call_bluez_stop_discovery(self) -> None:
-        """The actual bluez StopDiscovery call. Pulled out of
-        stop_discovery() so the auto-stop task can use it without
-        cancelling itself mid-await."""
+        """The BlueZ call alone, so the auto-stop task can use it without
+        cancelling itself."""
         bus = self._bus
         if bus is None:
             return
@@ -533,7 +495,7 @@ class BluetoothEngine:
           {"stage": "paired"}
           {"stage": "trusting"}
           {"stage": "connecting"}
-          {"stage": "wiring", "detail": ...}    (handler-specific)
+          {"stage": "wiring", "detail": ...}
           {"stage": "ready", "detail": ...}     (terminal — success)
           {"stage": "error", "message": ...}    (terminal — failure)
         """
@@ -550,8 +512,6 @@ class BluetoothEngine:
             yield {"stage": "error", "message": "bluetooth engine not started"}
             return
 
-        # Find the device. The observer cache is updated continuously,
-        # so a recently-scanned MAC will be there.
         dev = self._observer.get_by_mac(mac)
         if dev is None:
             yield {
@@ -588,11 +548,9 @@ class BluetoothEngine:
 
         yield {"stage": "paired", "address": dev.address}
 
-        # Only a bonded device may be trusted — why:
-        # `NoCodeAgent._trust_device`. Here the bond is guaranteed by
-        # position: Pair() has returned successfully. Set before the
-        # connect/handler stages so trust survives the user closing the
-        # browser tab mid-flow. Doesn't grant Connect — separate call below.
+        # Only a bonded device may be trusted (`adapter.untrust_unbonded`), and
+        # Pair() has returned successfully. Before the connect and handler
+        # stages, so trust survives the user closing the browser tab mid-flow.
         yield {"stage": "trusting"}
         try:
             await dev_props.call_set(
@@ -603,22 +561,22 @@ class BluetoothEngine:
         except DBusError as e:
             logger.warning("Trust set failed (continuing): %s", e)
 
-        # Re-fetch device props post-pair so connection / uuid lists
-        # reflect post-pairing state.
+        # The device's connection and UUID lists change with the pairing.
         dev = await self._refresh_device(dev.path) or dev
 
-        # Connect for device classes that support it.
         yield {"stage": "connecting"}
         try:
-            await dev_iface.call_connect()
+            await _await_with_timeout(
+                dev_iface.call_connect(),
+                CONNECT_TIMEOUT_S,
+                "org.bluez.Error.Failed",
+                "connect-timeout",
+            )
         except DBusError as e:
-            # Some devices (BLE-only sensors, GATT peripherals)
-            # may not support a generic Connect — record the
-            # error but continue to the handler. The handler can
-            # decide whether to retry or accept partial setup.
+            # Some devices (BLE-only sensors, GATT peripherals) do not support
+            # a generic Connect.
             logger.info("connect failed (continuing): %s", e)
 
-        # Per-class post-pair routing.
         dev = await self._refresh_device(dev.path) or dev
         handler = pick(dev)
         reconciled = False
@@ -704,12 +662,8 @@ class BluetoothEngine:
             return _device_action_error(e)
 
     async def forget(self, mac: str) -> BluetoothActionResult:
-        """Remove a known device from bluez.
-
-        This clears pair/link-key state for paired devices and also removes
-        stale BLE cache records for devices that are connected/trusted but no
-        longer paired.
-        """
+        """Remove a known device from BlueZ: its pair and link-key state, or
+        the stale BLE cache record of one that is no longer paired."""
         from .adapter import remove_device  # lazy: test patch boundary (tests/test_bluetooth_engine.py)
 
         try:
@@ -749,9 +703,7 @@ class BluetoothEngine:
             return False
 
     async def _refresh_device(self, path: str) -> BluetoothDevice | None:
-        """Re-read a device's properties from bluez after state-
-        changing calls (Pair, Connect). Used to keep the handler
-        view in sync with reality."""
+        """Re-read a device's properties from BlueZ."""
         if self._bus is None:
             return None
         try:

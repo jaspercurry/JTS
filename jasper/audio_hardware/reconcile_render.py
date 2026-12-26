@@ -3,12 +3,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """What the reconcile pass renders from its verdict: asound.conf, the shm-ring
-conf.d slot period, the flat cutover graph, and the boot statefile the graph
-selector proves for the saved topology.
-
-Each step takes the pass and states its result on the pass's journal line;
-``Pass.execute`` decides the order.
-"""
+conf.d wire, the flat cutover graph, and the boot statefile the graph
+selector proves for the saved topology."""
 
 from __future__ import annotations
 
@@ -34,9 +30,8 @@ def render_asound_if_needed(run: Pass) -> bool:
     try:
         return _publish_asound(run, source, Path(run.asound_conf))
     except OSError as exc:
-        # Fails the unit for the same reason as a rejected candidate:
-        # nothing has been stopped or restarted yet, while continuing would
-        # restart outputd against an asound.conf naming a different DAC
+        # Fails the unit: nothing has been restarted yet, and continuing would
+        # restart outputd against an asound.conf that names a different DAC
         # than the outputd.env this pass already committed.
         raise _Abort(
             run.rejected_stage_exit(
@@ -57,8 +52,8 @@ def _publish_asound(run: Pass, source: Path, destination: Path) -> bool:
     )
     os.close(handle)
     run.asound_conf_temp = tmp
-    # Render and validate BEFORE replacing the live asound.conf: a card-less
-    # recognized DAC makes the shared renderer fail closed, and an ignored
+    # Render and validate BEFORE replacing the live asound.conf: the shared
+    # renderer fails closed on a recognized DAC with no card, and an ignored
     # failure would clobber the working file with an empty one.
     rendered = subprocess.run(
         [
@@ -105,13 +100,11 @@ def _publish_asound(run: Pass, source: Path, destination: Path) -> bool:
 
 
 def render_ring_conf_if_needed(run: Pass) -> None:
-    """Render the shm-ring conf.d slot period from the ACTIVE DAC's
-    DECLARED latency floor. Narrow on purpose: an unrecognized DAC, a DAC
-    with no declared floor, and a floor whose period is not fan-in's
-    compile-time RING_SLOT_FRAMES all leave the shipped conf.d untouched.
+    """Render the shm-ring conf.d wire for the saved topology. An unrecognized
+    DAC, or one with no declared latency floor, keeps the shipped conf.d.
 
-    Triggers NO restart and feeds no restart flag: ALSA reads the conf.d at
-    the next PCM open, and arming is owned by the coupling reconciler.
+    Restarts nothing: ALSA reads the conf.d at the next PCM open, and the
+    coupling reconciler owns arming.
     """
     from jasper.route.ring_assets import ring_conf_wire_report  # lazy: --print-env skips it (ADR-0226)
 
@@ -154,15 +147,12 @@ def render_ring_conf_if_needed(run: Pass) -> None:
 def render_flat_cutover_if_needed(run: Pass) -> None:
     """Render the flat cutover startup graph for the saved topology.
 
-    The RUNTIME sibling of install's render, through the same single writer
-    so there is no second spelling. It belongs here because the graph is
-    width-matched to the saved topology and goes stale whenever that
-    changes — and both paths that change it run inside jasper-web's
-    sandbox, which has no /etc/camilladsp write path (WS1-deliberate).
+    The graph is width-matched to that topology, and the web pages that change
+    it run in jasper-web's sandbox, which cannot write /etc/camilladsp.
     Write-on-change; a failed render leaves the previous bytes.
     """
-    # lazy: import cost — the YAML emitters are the pass's second heaviest
-    # import and the --print-env path never reaches them (ADR-0226).
+    # lazy: import cost: the --print-env path never reaches the YAML emitters
+    # (ADR-0226).
     from jasper.output.topology import OutputTopologyError
     from jasper.sound.camilla_yaml import render_flat_cutover_configs
 
@@ -189,14 +179,10 @@ def render_flat_cutover_if_needed(run: Pass) -> None:
 def open_runtime_graph_attempt(run: Pass) -> None:
     """Stamp "this pass is working on THIS topology, unproved" before it acts.
 
-    :func:`converge_runtime_graph` closes the stamp when it writes, so what
-    survives a pass names the topology whose boot graph nobody proved. It is
-    opened HERE, before the pass mutates anything, rather than inside the
-    convergence: EVERY exit from this point on — an i2s apply error, the
-    rejected outputd candidate, an OOM kill — is equally a pass that proved
-    no graph, and the gate has to see them. (The unreadable-asound abort
-    in ``Pass.execute`` is deliberately outside: it precedes every mutation,
-    so the box is exactly as the previous pass left it.)
+    :func:`converge_runtime_graph` closes the stamp when it writes. Opened
+    before the pass mutates anything, because EVERY later exit (an i2s apply
+    error, a rejected outputd candidate, an OOM kill) also proved no graph, and
+    jasper-camilla-topology-gate must see that.
     """
     topology = run.saved_topology()
     if topology is None:
@@ -211,13 +197,10 @@ def open_runtime_graph_attempt(run: Pass) -> None:
 def converge_runtime_graph(run: Pass) -> bool:
     """Seed the proved boot statefile for the saved topology.
 
-    The graph selector is the single owner of topology -> CamillaDSP
-    safety. This hardware owner never mutates live CamillaDSP: web
-    save/reset owns immediate locked convergence and coupling
-    reconciliation owns ordered live route transitions.
+    Never mutates live CamillaDSP: web save/reset owns the immediate locked
+    convergence, and coupling reconciliation the live route transitions.
     """
-    # lazy: the contract behind this is the pass's heaviest import and the
-    # --print-env path never reaches it (ADR-0226).
+    # lazy: import cost: the --print-env path never reaches it (ADR-0226).
     from jasper.active_speaker.runtime_convergence import converge_boot_statefile
 
     try:
@@ -231,7 +214,7 @@ def converge_runtime_graph(run: Pass) -> bool:
             write_statefile=True,
         )
     # noqa reason: a convergence that cannot decide fails the pass through its
-    # own return, which is what blocks CamillaDSP at boot.
+    # own return, and the unproved stamp blocks CamillaDSP at boot.
     except Exception as exc:  # noqa: BLE001
         run.mark_degraded()
         run.log(

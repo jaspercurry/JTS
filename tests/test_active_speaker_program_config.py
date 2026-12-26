@@ -25,7 +25,7 @@ from jasper.active_speaker.graph_safety import (
     output_highpass_protected,
     tweeter_guard_present,
     unprotected_tweeter_outputs,
-    view_from_emitted_text,
+    view_from_yaml_dict,
 )
 
 # Reuse the canonical preset fixtures (mono 2-way == JTS3 single cabinet:
@@ -123,7 +123,7 @@ def test_protected_neutral_program_config_contains_only_declared_safety_shaping(
     assert parsed["mixers"]["split_active_2way"]["mapping"][1]["sources"][0][
         "inverted"
     ] is False
-    view = view_from_emitted_text(out)
+    view = view_from_yaml_dict(yaml_lib.safe_load(out))
     assert tweeter_guard_present(
         view, channels={1}, hp_name="as_tweeter_program_protection_0",
         limiter_name="as_tweeter_startup_limiter", limiter_clip_ceiling_db=-12.0,
@@ -159,7 +159,7 @@ def test_program_config_stereo_routes_both_woofers_and_both_tweeters():
     }
     # Both woofer outputs take program ch0; both tweeter outputs take ch1.
     assert routing == {0: 0, 1: 1, 2: 0, 3: 1}
-    view = view_from_emitted_text(out)
+    view = view_from_yaml_dict(yaml_lib.safe_load(out))
     assert unprotected_tweeter_outputs(view, tweeter_channels={1, 3}) == ()
 
 
@@ -307,7 +307,7 @@ _PRESPLIT_PIPELINE = f"""pipeline:
 
 
 def test_routed_hp_variant_passes_both_proofs():
-    view = view_from_emitted_text(_FILTERS_BLOCK + "\n" + _ROUTED_PIPELINE)
+    view = view_from_yaml_dict(yaml_lib.safe_load(_FILTERS_BLOCK + "\n" + _ROUTED_PIPELINE))
     assert output_highpass_protected(view, channel=1, allowed_channels={1})
     assert tweeter_guard_present(
         view,
@@ -319,7 +319,7 @@ def test_routed_hp_variant_passes_both_proofs():
 
 
 def test_pre_split_hp_variant_rejected_by_tweeter_guard():
-    view = view_from_emitted_text(_FILTERS_BLOCK + "\n" + _PRESPLIT_PIPELINE)
+    view = view_from_yaml_dict(yaml_lib.safe_load(_FILTERS_BLOCK + "\n" + _PRESPLIT_PIPELINE))
     # output_highpass_protected alone false-PASSES the coincident-channel HP...
     assert output_highpass_protected(view, channel=1, allowed_channels={1})
     # ...but tweeter_guard_present rejects it: no single step wires HP + limiter
@@ -343,5 +343,5 @@ def test_build_and_prove_refuses_pre_split_hp_graph():
     )
     with pytest.raises(ActiveSpeakerConfigError, match="provably high-pass"):
         _assert_program_graph_proven(
-            doctored, preset, min_corner_hz=400.0, tweeter_hp_name=_TWEETER_HP,
+            yaml_lib.safe_load(doctored), preset, min_corner_hz=400.0, tweeter_hp_name=_TWEETER_HP,
         )

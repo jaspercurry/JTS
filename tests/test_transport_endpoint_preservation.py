@@ -178,16 +178,15 @@ async def test_a_sound_save_preserves_the_boxs_endpoint(
 # --------------------------------------------------------------------------
 
 
-def _layer_a_binding(topology, applied, text: str) -> dict:
+def _layer_a_binding(topology, applied, text: str, tmp_path: Path) -> dict:
     from jasper.active_speaker.setup_status import _applied_layer_a_binding
 
     # No statefile is staged on purpose: this check reads the graph it was
     # HANDED, and nothing else.
+    graph = tmp_path / "handed.yml"
+    graph.write_text(text, encoding="utf-8")
     return _applied_layer_a_binding(
-        topology,
-        applied_profile=applied,
-        active_config_path=None,
-        active_config_text=text,
+        topology, applied_profile=applied, active_config_path=str(graph),
     )
 
 
@@ -201,7 +200,7 @@ def _layer_a_binding(topology, applied, text: str) -> dict:
     ],
 )
 async def test_the_layer_a_binding_judges_crossover_never_the_transport(
-    applied_box, mutation, status,
+    applied_box, tmp_path, mutation, status,
 ):
     """Arming a box is not crossover drift and must not block room correction."""
     topology, applied = applied_box
@@ -217,7 +216,7 @@ async def test_the_layer_a_binding_judges_crossover_never_the_transport(
         text = ring_graph.replace(RING_ACTIVE_PLAYBACK_DEVICE, RING_PLAYBACK_DEVICE)
     assert (text != ring_graph) is (mutation != "none")
 
-    binding = _layer_a_binding(topology, applied, text)
+    binding = _layer_a_binding(topology, applied, text, tmp_path)
 
     assert binding["status"] == status, binding
     assert binding["matches"] is (status == "current")
@@ -237,8 +236,8 @@ async def test_the_drift_check_includes_the_transport_axis(
     topology, applied = applied_box
     graph = _graph_for(topology, applied, RING_ACTIVE_PLAYBACK_DEVICE)
     changed = graph.replace(RING_ACTIVE_PLAYBACK_DEVICE, DEFAULT_PLAYBACK_DEVICE)
-    assert _layer_a_binding(topology, applied, graph)["matches"] is True
-    assert _layer_a_binding(topology, applied, changed)["matches"] is False
+    assert _layer_a_binding(topology, applied, graph, tmp_path)["matches"] is True
+    assert _layer_a_binding(topology, applied, changed, tmp_path)["matches"] is False
 
 
 # --------------------------------------------------------------------------

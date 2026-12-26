@@ -2,16 +2,10 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""What ONE driver branch's emitted chain does to the program (#1808, #1809).
-
-Pure computation: where the driver radiates (:func:`radiating_band_hz`, the fit's band
-bound) and how much the branch puts above unity
-(:func:`branch_chain_peak_db`/:func:`branch_headroom_db`, what the emitter must absorb
-ahead of the split). One module because the CHARGE (``camilla_yaml``) and the PROOF
-(``runtime_contract``) must agree bit for bit. Everything models the DIGITAL filter the
-graph runs except :func:`radiating_band_hz`, a policy threshold.
-``camilla_yaml``/``active_verifier`` import this LAZILY (neither pulls numpy today,
-both load on a 1 GB Pi).
+"""What ONE driver branch's emitted chain does to the program (#1808, #1809): where the driver radiates
+(:func:`radiating_band_hz`), how much the branch puts above unity (:func:`branch_chain_peak_db`), and the evaluators and
+grid that ``program_headroom`` and the graph proofs read. Everything models the DIGITAL filter the graph runs, except
+:func:`radiating_band_hz`, a policy threshold. It imports numpy, so callers that must start fast import it lazily.
 """
 from __future__ import annotations
 
@@ -26,47 +20,34 @@ from jasper.platform.biquad import (
     FilterSpec,
     filter_response_complex, freq_trig, headroom_charge_db,
 )
+from jasper.audio_measurement.series_stats import magnitude_db
 from jasper.camilla.config_contract import DEFAULT_SAMPLE_RATE
 
 from .crossover_section import CrossoverSection
 from .rear_calibration import BRANCHES as REAR_BRANCHES, direct_allpass_filters, read_rear_calibration, rear_is_silent
 
-# How far down its own crossover a driver is still considered RADIATING, dB (#1809). An
-# ATTENUATION threshold, not Fc: at Fc an LR4 branch is already 6 dB down. 3 dB
-# (half-power) puts an LR4 woofer's edge at 0.801*Fc, tweeter's at 1.248*Fc.
+# How far down its own crossover a driver still counts as RADIATING, dB (#1809). An ATTENUATION, not Fc: at Fc an LR4
+# branch is already 6 dB down. 3 dB puts an LR4 woofer's edge at 0.801*Fc and a tweeter's at 1.248*Fc.
 CROSSOVER_EDGE_ATTENUATION_DB: float = 3.0
 
-# What ``biquad.HEADROOM_MARGIN_DB`` covers on this grid: worst measured residue 0.1913 dB
-# between filter centres. ``CHAIN_GRID_HZ``'s linear tail closes the #2850 under-read
-# from 14 kHz to 22 kHz to <=0.18 dB residue; from ~22 kHz to Nyquist the residue still
-# EXCEEDS the margin (1.04 dB at the fit engine's own rails, 3.77 dB with unbounded Q,
-# which the runtime contract does not bound), and the -1.0 dB per-driver limiters
-# REMAIN the backstop there. A shelf cornered outside the audible band is
-# charged against its own asymptote sample (#2846).
+# What ``biquad.HEADROOM_MARGIN_DB`` covers on this grid: the worst measured residue between filter centres is 0.1913
+# dB, and <=0.18 dB from 14 to 22 kHz with the linear tail. From ~22 kHz to Nyquist the residue EXCEEDS the margin (1.04
+# dB at the fit engine's own rails, 3.77 dB with unbounded Q, which the runtime contract does not bound): the -1.0 dB
+# per-driver limiters are the backstop there.
 
-# Above this corner the background switches from 1/48 octave to a LINEAR tail of
-# ``_GRID_HF_TAIL_STEP_HZ`` (#2850). A constant fraction of an octave is a step that
-# GROWS in absolute Hz -- 315.6 Hz at 21.7 kHz -- and a close mixed-sign Peaking pair up
-# there puts its extremum between two background bins AND outside the hull of its own
-# centres, so neither the unioned centres nor the adjacent-pair midpoints reach it.
-# #2850's published worst case (+10.01 dB Q 3.67 at 23632.6 Hz with -9.53 dB Q 5.58 at
-# 23648.1 Hz, true peak 4.0576 dB) read 2.4460 dB on the pure geometric background --
-# a 1.6116 dB residue, EXCEEDING ``HEADROOM_MARGIN_DB``. With this tail it reads
-# 3.7695 dB, a 0.2881 dB residue. The corner is 14 kHz, not 18 kHz, because the
-# mechanism is continuous in frequency and the 0.25 dB crossing sits nearer 14 kHz
-# (worst 0.4910 dB at a 16.96 kHz centre over 2,500 in-band trials).
+# Above this corner the background steps linearly (#2850). A constant fraction of an octave GROWS in Hz (315.6 Hz at
+# 21.7 kHz), and a close mixed-sign Peaking pair up there peaks between two bins AND outside the hull of its own
+# centres. #2850's worst case (+10.01 dB Q 3.67 at 23632.6 Hz with -9.53 dB Q 5.58 at 23648.1 Hz, true peak 4.0576 dB)
+# reads 2.4460 dB on a geometric background, a residue over ``HEADROOM_MARGIN_DB``, and 3.7695 dB with the tail. The
+# corner is 14 kHz and not 18 kHz because the residue passes 0.25 dB nearer 14 kHz (worst 0.4910 dB at a 16.96 kHz
+# centre over 2,500 in-band trials).
 _GRID_HF_TAIL_FROM_HZ: float = 14000.0
 _GRID_HF_TAIL_STEP_HZ: float = 25.0
 
-# Grid every chain peak is evaluated on: 1/48 octave to ``_GRID_HF_TAIL_FROM_HZ``, then a
-# linear tail, EDGE TO EDGE. That background is NOT what makes a narrow filter's own peak
-# visible -- ``_evaluation_grid`` unions each filter's exact frequency in for that. NOT the
-# fit's own 150 Hz-floored ``DEFAULT_ENVELOPE_GRID_HZ``: this grid is read by the runtime
-# contract against an untrusted graph and must see a boost placed at 60 Hz. Full domain,
-# not the audio band, is a correctness requirement (#2758): a shipped-band example peaks
-# 6.8728 dB at 21500.6 Hz, which a 20 Hz-20 kHz background read as 0.8596. Roughly 10 ms
-# per branch for a full 8-filter chain; the cut-only short-circuit below means an ordinary
-# graph pays none of it.
+# The background every chain peak is read on, over the full domain and not the audio band (#2758): a real example peaks
+# 6.8728 dB at 21500.6 Hz and read 0.8596 on a 20 Hz-20 kHz background. Not the fit's 150 Hz-floored
+# ``DEFAULT_ENVELOPE_GRID_HZ``: the graph proof reads this grid on an untrusted graph and must see a boost at 60 Hz.
+# :func:`_evaluation_grid` adds each filter's own frequency, which is what makes a narrow filter's peak visible.
 CHAIN_GRID_HZ: np.ndarray = np.unique(np.concatenate([
     np.geomspace(
         EVALUABLE_HZ_MIN,
@@ -80,27 +61,23 @@ CHAIN_GRID_HZ: np.ndarray = np.unique(np.concatenate([
 ]))
 CHAIN_GRID_HZ.flags.writeable = False
 
-# A shelf's extremum is its ASYMPTOTE, which sits past its corner rather than at it, so
-# a shelf cornered near a domain edge has no grid sample anywhere near its own extreme
-# (#2846: a +12 dB Lowshelf at 1.8 Hz read 10.7063 dB, and at or below 1.0 Hz read
-# exactly half its gain). Each shelf therefore contributes ``freq / K`` (Lowshelf) or
-# ``freq * K`` (Highshelf) to the grid. K = 32 holds the worst residual approach under
-# 1e-4 dB across Q 0.05-50 and |gain| <= 24 dB -- an order below ``PEAK_EPS_DB``.
+# A shelf's extremum is its ASYMPTOTE, past its corner, so a shelf near a domain edge has no sample near its own
+# extreme (#2846: a +12 dB Lowshelf at 1.8 Hz read 10.7063 dB, and at or below 1.0 Hz half its gain). Each shelf adds
+# ``freq / K`` (Lowshelf) or ``freq * K`` (Highshelf). K = 32 holds the worst residual under 1e-4 dB across Q 0.05-50
+# and |gain| <= 24 dB, an order below ``PEAK_EPS_DB``.
 _SHELF_ASYMPTOTE_RATIO: float = 32.0
 
 
 def _evaluation_grid(
     filters: Sequence[Mapping[str, Any]], grid_hz: np.ndarray | None,
 ) -> np.ndarray:
-    """``grid_hz`` (or :data:`CHAIN_GRID_HZ`) unioned with every filter's own centre frequency
-    and the two domain edges, because a shelf's extreme is at an EDGE, not its corner (a
-    20 Hz/20 kHz grid reads a +12 dB Lowshelf at 30 Hz as 9.69 dB). Tamper hardening, not
-    optional: a peak on a fixed log grid is blind to anything narrower than its spacing (a
-    +12 dB Q-2000 Peaking filter between two bins reads -0.0 dB). A centre goes in at its
-    OWN frequency up to NYQUIST, not merely :data:`~jasper.platform.biquad.EVALUABLE_HZ_MAX`; one at
-    or above Nyquist is left to the background grid, reading the mirrored extremum to
-    within 0.103 dB. Each adjacent centre pair's geometric midpoint goes in too -- centres
-    alone under-read a between-centres peak by up to 0.58 dB.
+    """``grid_hz`` (or :data:`CHAIN_GRID_HZ`) with every filter's own centre, the midpoint of each adjacent centre
+    pair, the shelf asymptotes and the two domain edges.
+
+    Tamper hardening, not optional: a fixed log grid is blind to anything narrower than its spacing (a +12 dB Q-2000
+    Peaking filter between two bins reads -0.0 dB), and centres alone under-read a between-centres peak by up to 0.58
+    dB. A centre goes in up to NYQUIST, not only up to :data:`~jasper.platform.biquad.EVALUABLE_HZ_MAX`; past it the
+    background reads the mirrored extremum to within 0.103 dB.
     """
     base = CHAIN_GRID_HZ if grid_hz is None else np.asarray(grid_hz, dtype=np.float64)
     extra = [EVALUABLE_HZ_MIN, EVALUABLE_HZ_MAX]
@@ -117,12 +94,11 @@ def _evaluation_grid(
 
 
 def _shelf_asymptotes(filters: Sequence[Mapping[str, Any]]) -> list[float]:
-    """One sample per shelf, out past its corner where its extremum actually is (#2846).
+    """One sample per shelf, past its corner where its extremum is (#2846).
 
-    Below ``EVALUABLE_HZ_MIN`` for a Lowshelf, which is legal and deliberate: a grid
-    point is a place to evaluate the digital cascade, not a claim about the domain. A
-    Highshelf's sample is capped at Nyquist, where the bilinear transform lands its
-    infinite-frequency asymptote exactly.
+    A Lowshelf's may sit below ``EVALUABLE_HZ_MIN``: a grid point is a place to evaluate, not a claim about the
+    domain. A Highshelf's stops at Nyquist, where the bilinear transform puts its infinite-frequency asymptote
+    exactly.
     """
     out: list[float] = []
     for entry in filters:
@@ -140,9 +116,8 @@ def _shelf_asymptotes(filters: Sequence[Mapping[str, Any]]) -> list[float]:
 class RoleProtectionDisagrees(ValueError):
     """Two outputs of one role confirm different protection sections.
 
-    The emitted role chain is ONE grouped pipeline step over every output of
-    the role, so it cannot carry a per-output corner. Refused rather than
-    unioned: a union would apply a rear-only high-pass to the front driver.
+    The emitted role chain is ONE grouped pipeline step over every output of the role. A union would apply a rear-only
+    high-pass to the front driver, so this refuses.
     """
 
     code = "role_protection_sections_disagree"
@@ -155,7 +130,6 @@ class RoleProtectionDisagrees(ValueError):
 def confirmed_protection_sections(
     safety_profile: Mapping[str, Any], role_targets: Mapping[str, str] | None = None,
 ) -> dict[str, tuple[CrossoverSection, ...]]:
-    """Resolve confirmed role protection; unrepresentable shapes fail closed."""
     targets = safety_profile.get("targets")
     if not isinstance(targets, list):
         raise ValueError("confirmed safety profile has no target list")
@@ -163,9 +137,8 @@ def confirmed_protection_sections(
     requested = (role_targets.items() if role_targets is not None else (
         (target["role"], target["target_fingerprint"]) for target in targets
     ))
-    # Matched on the fingerprint alone: it already identifies ONE physical
-    # target, and a role carries more than one of them on a cardioid speaker
-    # (ADR-0316), whose rear rides its role's protection chain.
+    # The fingerprint alone identifies ONE physical target; a cardioid speaker's role carries more than one (ADR-0316),
+    # and its rear rides the role's protection chain.
     for key, fingerprint in sorted(requested):
         matches = [
             target for target in targets
@@ -199,12 +172,8 @@ def confirmed_protection_sections(
 def crossover_response_db(
     freqs_hz: np.ndarray, sections: Sequence[CrossoverSection],
 ) -> np.ndarray:
-    """The magnitude, in dB, that ``sections`` apply across ``freqs_hz``. LR order N is two
-    cascaded Butterworth passes of N/2, built as the DIGITAL sections CamillaDSP
-    realizes. The analog closed form under-reads a branch's true output by up to 1.02 dB
-    (LR4) / 1.58 dB (LR2) at a 10 kHz crossover. Never positive: a Butterworth pass is
-    monotonic and never exceeds unity, so a cut-only chain is known to sit at or below
-    it without evaluating.
+    """The magnitude ``sections`` apply, dB, from the DIGITAL sections CamillaDSP realizes: the analog closed form
+    under-reads a branch's output by up to 1.02 dB (LR4) / 1.58 dB (LR2) at a 10 kHz crossover. Never positive.
     """
     freqs = np.asarray(freqs_hz, dtype=np.float64)
     total_db = np.zeros(freqs.shape, dtype=np.float64)
@@ -219,11 +188,10 @@ def crossover_response_db(
 def crossover_response_complex(
     freqs_hz: np.ndarray, sections: Sequence[CrossoverSection],
 ) -> np.ndarray:
-    """Exact complex response of the digital Linkwitz-Riley ``sections``."""
+    """Exact complex response of the digital Linkwitz-Riley ``sections``: order N is two Butterworth passes of N/2."""
     freqs = np.asarray(freqs_hz, dtype=np.float64)
     total = np.ones(freqs.shape, dtype=np.complex128)
     for section in sections:
-        # Butterworth order per pass; the pass runs twice, hence the doubling.
         pass_response = butterworth_response(
             freqs,
             fc_hz=section.fc_hz,
@@ -237,12 +205,8 @@ def crossover_response_complex(
 def butterworth_response(
     freqs_hz: np.ndarray, *, fc_hz: float, order: int, highpass: bool,
 ) -> np.ndarray:
-    """Exact complex response of ONE digital Butterworth pass of ``order``.
-
-    The sections CamillaDSP's ``ButterworthHighpass``/``ButterworthLowpass``
-    combos realise: ``order // 2`` biquads at the Butterworth pole Qs, plus the
-    leftover real pole when ``order`` is odd. A Linkwitz-Riley section is two of
-    these cascaded, so both spellings evaluate through one implementation.
+    """Exact complex response of ONE digital Butterworth pass, as CamillaDSP's ``ButterworthHighpass`` and
+    ``ButterworthLowpass`` combos realise it: ``order // 2`` biquads, plus the leftover real pole when ``order`` is odd.
     """
     fc = max(float(fc_hz), 1e-9)
     response = chain_response(
@@ -263,8 +227,8 @@ def butterworth_response(
 
 
 def _butterworth_qs(order: int) -> list[float]:
-    """The pole Qs of a Butterworth filter of ``order``, one per biquad section. An odd order's
-    leftover real pole is :func:`_first_order_response`'s, not in this list.
+    """The pole Qs of a Butterworth filter, one per biquad; an odd order's real pole is
+    :func:`_first_order_response`'s.
     """
     return [
         1.0 / (2.0 * math.sin(math.pi * (2 * k + 1) / (2 * order)))
@@ -275,9 +239,7 @@ def _butterworth_qs(order: int) -> list[float]:
 def _first_order_response(
     freqs_hz: np.ndarray, *, fc_hz: float, highpass: bool,
 ) -> np.ndarray:
-    """One first-order digital section's complex response, the same ``tan`` prewarp
-    ``biquad_coeffs`` uses. Reached only for an odd Butterworth order.
-    """
+    """One first-order digital section, with the ``tan`` prewarp ``biquad_coeffs`` uses."""
     k = math.tan(math.pi * fc_hz / RESPONSE_SAMPLE_RATE_HZ)
     b0 = (k / (1.0 + k)) if not highpass else (1.0 / (1.0 + k))
     b1 = b0 if not highpass else -b0
@@ -294,14 +256,11 @@ def radiating_band_hz(
     *,
     edge_attenuation_db: float = CROSSOVER_EDGE_ATTENUATION_DB,
 ) -> tuple[float, float]:
-    """The span where this branch is within ``edge_attenuation_db`` of full output -- the band
-    a linearization fit is allowed to claim (#1809). Solved in closed form from the
-    ANALOG LR prototype, not the digital filter :func:`crossover_response_db` builds:
-    deliberately places the edge slightly INSIDE the real filter's 3 dB point (measured
-    at LR4: -2.98 dB at 2 kHz, -2.43 at 10 kHz), so the fit may add level over slightly
-    less of the spectrum, never more. ``(0.0, inf)`` for no sections. A mid squeezed
-    between two crossovers closer than their own edges returns an EMPTY (``lo > hi``)
-    band. A non-positive ``edge_attenuation_db`` raises.
+    """The span, Hz, where this branch is within ``edge_attenuation_db`` of full output (#1809); ``(0.0, inf)`` for no
+    sections, EMPTY (``lo > hi``) for a mid between two crossovers closer than their own edges.
+
+    Solved from the ANALOG LR prototype on purpose: it puts the edge slightly INSIDE the digital filter's 3 dB point
+    (LR4: -2.98 dB at 2 kHz, -2.43 at 10 kHz), so the fit may add level over slightly less of the spectrum, never more.
     """
     if edge_attenuation_db <= 0.0:
         raise ValueError(
@@ -322,11 +281,8 @@ def radiating_band_hz(
 def chain_response(
     filters: Sequence[Mapping[str, Any]], freqs_hz: np.ndarray,
 ) -> np.ndarray:
-    """The COMPLEX response a cascade of emitted biquads applies at ``freqs_hz``. ``filters``
-    are plain ``{biquad_type, freq, q, gain}`` records, the shape the emitter, runtime
-    contract and ``LinearizationFilter.to_dict`` all speak. Every entry goes through the
-    one shared biquad evaluator. A record carrying no ``q`` declares no width, so the
-    evaluator applies the width the emitter writes for that shape.
+    """The COMPLEX response a cascade of ``{biquad_type, freq, q, gain}`` records applies at ``freqs_hz``. A record
+    with no ``q`` gets the width the emitter writes for that shape.
     """
     freqs = np.asarray(freqs_hz, dtype=np.float64)
     trig = freq_trig(freqs)
@@ -339,16 +295,14 @@ def chain_response(
             biquad_type=biquad_type,
             freq=float(entry.get("freq") or 0.0),
             gain=float(entry.get("gain") or 0.0),
-            # ``emit_filter_spec`` DROPS a record's shelf q and writes SHELF_Q,
-            # so a stray one must not be evaluated -- the shelf that reaches the
-            # speaker is the emitted one.
+            # ``emit_filter_spec`` DROPS a record's shelf q and writes SHELF_Q.
             q=None if biquad_type in SHELF_BIQUAD_TYPES or not q else float(q),
         )
         total = total * np.array(filter_response_complex(spec, freqs, trig))
     return total
 
 
-#: CamillaDSP ``BiquadCombo`` shapes, mapped to whether the pass is a high-pass.
+#: CamillaDSP ``BiquadCombo`` shapes: is the pass a high-pass?
 _COMBO_HIGHPASS: dict[str, bool] = {
     "ButterworthHighpass": True,
     "ButterworthLowpass": False,
@@ -356,29 +310,22 @@ _COMBO_HIGHPASS: dict[str, bool] = {
     "LinkwitzRileyLowpass": False,
 }
 
-#: ``Biquad`` shapes the shared RBJ evaluator spells directly.
 _RBJ_BIQUAD_TYPES: frozenset[str] = frozenset(
     {"Lowpass", "Highpass", "Notch", "Peaking", "Lowshelf", "Highshelf"}
 )
 
 
-#: Extra samples placed either side of every filter centre, in octave fractions.
-#: The background grid steps 1/48 octave, which resolves a filter's own peak but
-#: not an extremum of a SUM of branches: a narrow all-pass rotates one branch
-#: through 360 degrees across a span of order ``fc / q``, and the summed peak
-#: lands beside the centre, not on it. Sampling out to 1/12 octave either side
-#: holds an all-pass at the document's q ceiling to within 0.05 dB of a
-#: 400k-point reference.
+#: Samples either side of every filter centre, octaves. The 1/48 octave background does not resolve the extremum of a
+#: SUM of branches: a narrow all-pass rotates one branch through 360 degrees across a span of order ``fc / q``, and
+#: the summed peak lands beside the centre. 1/12 octave holds an all-pass at the document's q ceiling to within 0.05
+#: dB of a 400k-point reference.
 _CENTRE_NEIGHBOUR_OCTAVES: tuple[float, ...] = (1.0 / 48.0, 1.0 / 24.0, 1.0 / 12.0)
 
 
 def camilla_evaluation_grid(filters: Sequence[Mapping[str, Any]]) -> np.ndarray:
-    """:data:`CHAIN_GRID_HZ` unioned with what ``filters`` put between its points.
+    """:func:`_evaluation_grid` plus :data:`_CENTRE_NEIGHBOUR_OCTAVES` either side of each centre.
 
-    :func:`_evaluation_grid`'s centres, adjacent-pair midpoints, shelf asymptotes
-    and domain edges, plus :data:`_CENTRE_NEIGHBOUR_OCTAVES` either side of each
-    centre. Pass EVERY filter of every chain that will be summed: one grid for
-    all of them, because the sum's extremum can sit at any one chain's feature.
+    Pass EVERY filter of every chain that will be summed: the sum's extremum can sit at any one chain's feature.
     """
     records = [
         {
@@ -405,22 +352,14 @@ def camilla_evaluation_grid(filters: Sequence[Mapping[str, Any]]) -> np.ndarray:
 def camilla_filter_response(
     filters: Sequence[Mapping[str, Any]], freqs_hz: np.ndarray,
 ) -> np.ndarray:
-    """Complex response of an emitted ``Biquad``/``BiquadCombo`` filter list.
+    """Complex response of CamillaDSP ``Biquad``/``BiquadCombo`` definitions (``{"type", "parameters"}``).
 
-    ``filters`` are CamillaDSP definitions (``{"type", "parameters"}``), the
-    shape the rear calibration document carries and ``compile_rear_stage``
-    copies verbatim into the graph. Every shape lands on the one shared RBJ
-    evaluator, so a filter is modelled here exactly as the graph realises it. An
-    unmodelled type raises rather than evaluating as unity: a silently skipped
-    filter would UNDER-report a peak.
+    An unmodelled type raises: a silently skipped filter would UNDER-report a peak. Not via :func:`chain_response`: that
+    record's shelf ``q`` is dropped for ``SHELF_Q``, while a shelf defined here runs, and is charged, at its declared
+    ``q``.
 
-    Not via :func:`chain_response`, deliberately: that speaks the LINEARIZATION
-    record, whose shelf ``q`` the emitter drops in favour of ``SHELF_Q``. These
-    definitions are copied into the graph byte for byte, so a shelf's declared
-    ``q`` is the one CamillaDSP runs and the one charged.
-
-    ``Allpass`` has no coefficient set of its own: over the shared RBJ
-    denominator ``2*Notch - 1`` is the allpass numerator term for term.
+    ``Allpass`` has no coefficient set of its own: over the shared RBJ denominator ``2*Notch - 1`` is the allpass
+    numerator term for term.
     """
     freqs = np.asarray(freqs_hz, dtype=np.float64)
     trig = freq_trig(freqs)
@@ -459,11 +398,7 @@ def camilla_filter_response(
 def rear_stage_chain_response(
     chain: Mapping[str, Any], freqs: np.ndarray,
 ) -> np.ndarray:
-    """One rear branch's complex response: gain, polarity, delay, filters.
-
-    Mirrors the ``emit_chain`` helper in ``rear_calibration.compile_rear_stage``,
-    which is what puts those four into one CamillaDSP Filter step.
-    """
+    """One rear branch's complex response, as ``rear_calibration.compile_rear_stage`` emits it."""
     if chain["muted"]:
         return np.zeros(freqs.shape, dtype=np.complex128)
     scale = 10.0 ** (float(chain["gain_db"]) / 20.0)
@@ -482,10 +417,8 @@ def rear_stage_response(
 ) -> tuple[np.ndarray, np.ndarray]:
     """``(rear sum, direct path)`` of a validated rear calibration document.
 
-    The one evaluator of :func:`~.rear_calibration.compile_rear_stage`. The
-    direct path is the product of the all-pass sections, the same on the front
-    woofer and the tweeter, so its magnitude is 1 (ADR-0480). A muted rear sums
-    to zero: the compiled stage's own output gain carries the mute.
+    The direct path is the all-pass sections alone, the same on the front woofer and the tweeter, so its magnitude is 1
+    (ADR-0480). A muted rear sums to zero: the compiled stage's own output gain carries the mute.
     """
     summed = np.zeros(freqs.shape, dtype=np.complex128)
     if not rear_is_silent(document):
@@ -496,10 +429,9 @@ def rear_stage_response(
 
 
 def rear_excess(rear: Mapping[str, Any] | None, detector_hz: float, floor_hz: float) -> dict[str, Any]:
-    """How far the rear woofer's output runs over the front's, from ``floor_hz`` to the detector's corner: its
-    peak in dB, never below 0, and where. The detector reads the front and the amplifier clips on the louder
-    channel, so the bass threshold gives this much up. ``None`` or an empty ``rear`` is no rear stage; a rear
-    document in any other shape raises :class:`~.rear_calibration.RearCalibrationError`. See ADR-0480."""
+    """How far the rear woofer's output runs over the front's from ``floor_hz`` to the detector's corner: its peak, dB,
+    never below 0, and where. The detector reads the front and the amplifier clips on the louder channel, so the bass
+    threshold gives this much up (ADR-0480). ``None`` or an empty ``rear`` is no rear stage."""
     if not rear:
         return {"db": 0.0, "at_hz": None}
     freqs = np.geomspace(floor_hz, max(floor_hz, detector_hz), 64)
@@ -515,13 +447,9 @@ def branch_chain_peak_db(
     sections: Sequence[CrossoverSection] = (),
     trim_db: float = 0.0,
 ) -> float:
-    """The evaluated peak of ``crossover ⊗ linearization ⊗ trim``, dB (#1808). The real gain
-    this branch applies to the program at its loudest frequency; positive means the
-    pre-split headroom has to absorb it. Replaces the per-branch SUM of positive filter
-    gains, which on a real JTS3 profile charged 22.458 dB against a realized
-    peak of +4.00 dB. ``trim_db`` is the branch's own attenuation (always <= 0), added
-    exactly. Cut-only short-circuit: with no positive filter gain the answer is ``min(0,
-    trim_db)`` without evaluating anything (numpy-free).
+    """The peak of ``crossover ⊗ linearization ⊗ trim``, dB (#1808): the gain this branch applies to the program at its
+    loudest frequency. The SUM of the positive filter gains is no substitute: a real JTS3 profile sums to 22.458 dB and
+    peaks at +4.00 dB. ``trim_db`` is <= 0.
     """
     return branch_chain_peak(filters, sections=sections, trim_db=trim_db)[0]
 
@@ -532,20 +460,15 @@ def branch_chain_peak(
     sections: Sequence[CrossoverSection] = (),
     trim_db: float = 0.0,
 ) -> tuple[float, float]:
-    """:func:`branch_chain_peak_db`'s answer AND the frequency it occurs at. WHERE a chain
-    peaks says whether it is the requested boost or an unpredicted cascade extremum
-    (#2758's peak sits at 21.5 kHz). ``nan`` on the cut-only short-circuit, never 0.0
-    (which would read as DC).
+    """:func:`branch_chain_peak_db` AND the frequency of that peak; ``nan`` for a chain with no positive gain, never
+    0.0, which would read as DC.
     """
     if not any(float(f.get("gain") or 0.0) > 0.0 for f in filters):
         return min(0.0, float(trim_db)), math.nan
     grid = _evaluation_grid(filters, None)
-    magnitude_db = 20.0 * np.log10(
-        np.maximum(np.abs(chain_response(filters, grid)), 1e-12)
-    )
-    magnitude_db = magnitude_db + crossover_response_db(grid, sections) + float(trim_db)
-    index = int(np.argmax(magnitude_db))
-    return float(magnitude_db[index]), float(grid[index])
+    level_db = magnitude_db(chain_response(filters, grid)) + crossover_response_db(grid, sections) + float(trim_db)
+    index = int(np.argmax(level_db))
+    return float(level_db[index]), float(grid[index])
 
 
 def branch_headroom_db(
@@ -554,10 +477,7 @@ def branch_headroom_db(
     sections: Sequence[CrossoverSection] = (),
     trim_db: float = 0.0,
 ) -> float:
-    """One branch's headroom charge: :func:`headroom_charge_db` of its
-    :func:`branch_chain_peak_db`. The number the household is told, the emitter
-    attenuates by, and the runtime contract proves.
-    """
+    """:func:`headroom_charge_db` of :func:`branch_chain_peak_db`."""
     return headroom_charge_db(
         branch_chain_peak_db(filters, sections=sections, trim_db=trim_db)
     )

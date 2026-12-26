@@ -46,10 +46,9 @@ DFU_FLASH_TIMEOUT_SEC = 120.0
 REENUMERATION_TIMEOUT_SEC = 30.0
 RECONCILE_TIMEOUT_SEC = 45.0
 PROFILE_POLL_INTERVAL_SEC = 1.0
-# The systemd unit's outer timeout must exceed this whole post-download path.
-# The second reconcile is the handled failure path when the first reconcile
-# itself times out. The poll interval covers the re-enumeration loop's final
-# sleep overshoot.
+# The systemd unit's outer timeout must exceed this whole post-download path. The second
+# reconcile is the failure path when the first one times out; the poll interval covers the
+# re-enumeration loop's final sleep overshoot.
 POST_DOWNLOAD_TIMEOUT_BUDGET_SEC = (
     STOP_UNITS_TIMEOUT_SEC
     + DFU_FLASH_TIMEOUT_SEC
@@ -67,7 +66,7 @@ EXPECTED_UPDATE_ERRORS = (
 
 
 class _DownloadDeadlineExpired(BaseException):
-    """Signal sentinel kept outside Exception/OSError catch hierarchies."""
+    """Kept outside the Exception/OSError catch hierarchies."""
 
 
 def _require_pre_flash_budget(update_started_at: float) -> None:
@@ -135,8 +134,8 @@ def _run_dfu_flash(firmware_path: Path) -> subprocess.CompletedProcess[str]:
     transcript = f"{result.stdout}\n{result.stderr}"
     if result.returncode == 0:
         return result
-    # With -R the chip can disappear during USB reset after a successful
-    # manifest. dfu-util then returns nonzero even though the flash completed.
+    # With -R the chip can disappear during USB reset after a successful manifest, and dfu-util
+    # then returns nonzero even though the flash completed.
     if "Download done." in transcript and "Done!" in transcript:
         return result
     raise subprocess.CalledProcessError(
@@ -149,20 +148,16 @@ def _run_dfu_flash(firmware_path: Path) -> subprocess.CompletedProcess[str]:
 
 @contextlib.contextmanager
 def _download_deadline():
-    """Bound the entire pre-flash download, not each socket operation alone.
-
-    The updater is a Linux systemd service running on the main thread, so a
-    real-time interval timer can interrupt DNS/connect/read stalls without
-    leaving a worker behind. Preserve any caller-owned alarm for test and
-    embedding hygiene even though the production CLI owns its process.
+    """Bound the entire pre-flash download, not each socket operation alone. The updater runs on
+    the main thread, so a real-time interval timer can interrupt DNS/connect/read stalls without
+    leaving a worker behind. A caller-owned alarm is preserved.
     """
 
     timeout_s = DOWNLOAD_TOTAL_TIMEOUT_SEC
 
     def _expired(_signum, _frame) -> None:
-        # TimeoutError is also OSError, which urllib/socket internals may catch
-        # and swallow. This private BaseException must cross that boundary;
-        # _download_and_verify translates it after signal state is restored.
+        # TimeoutError is also OSError, which urllib/socket internals may catch and swallow.
+        # _download_and_verify translates this one after signal state is restored.
         raise _DownloadDeadlineExpired
 
     previous_handler = signal.signal(signal.SIGALRM, _expired)

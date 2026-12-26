@@ -10,7 +10,7 @@ and USB Audio pickers. This is deliberately separate from
 (``JASPER_HOSTNAME``, e.g. ``jts.local``) used to reach it. The hint
 shows this speaker's actual configured hostname, not a hardcoded one.
 
-URL surface (after nginx strips /speaker/):
+URL surface (without the /speaker/ prefix):
   GET  /         page render
   POST /save     validate, duplicate-check, write state, restart services
 """
@@ -21,13 +21,13 @@ import asyncio
 import functools
 import html
 import logging
+import os
 import re
 from collections.abc import Mapping
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import Any
 
-from ..platform import systemd
 from ..identity.speaker_name import (
     DEFAULT_SPEAKER_NAME,
     MAX_SPEAKER_NAME_CHARS,
@@ -46,16 +46,16 @@ from jasper.platform.log_event import log_event
 from ..identity.speaker_name_discovery import NameConflict, find_name_conflicts
 from jasper.local_sources.source_intent import kick_source_reconcile
 from ._common import (
+    Flash,
+    Refused,
     WizardHandler,
     begin_request,
     csrf_field_html,
-    flash_error,
     form_guarded,
+    saving,
     send_html_response,
-    send_rejected_form,
-    send_see_other,
 )
-from .chrome import canonical_banner, canonical_header, canonical_page
+from .chrome import canonical_page
 from jasper.platform.service_units import (
     FANIN_SERVICE,
     JASPER_VOICE_SERVICE,
@@ -398,11 +398,7 @@ def _index_html(
     default_attr = html.escape(DEFAULT_SPEAKER_NAME, quote=True)
     default_text = html.escape(DEFAULT_SPEAKER_NAME)
     host_text = html.escape(hostname)
-    body = f"""
-{canonical_header("Speaker name")}
-<main class="page">
-  {canonical_banner(status_msg)}
-  <p class="form-hint">Change the name shown in AirPlay, Spotify Connect,
+    body = f"""  <p class="form-hint">Change the name shown in AirPlay, Spotify Connect,
   Bluetooth, and USB Audio. The address stays <code>{host_text}</code>.</p>
 
   <form method="post" action="./save" id="speaker-name-form"
@@ -427,14 +423,19 @@ def _index_html(
     <div class="form-actions">
       <button type="submit" class="btn btn--primary">Save and restart</button>
     </div>
-  </form>
-</main>
-<script type="module" src="/assets/speaker/js/main.js"></script>
-"""
-    return canonical_page("Speaker name", body, csrf_token=csrf_token)
+  </form>"""
+    return canonical_page(
+        "Speaker name", body, csrf_token=csrf_token, status_msg=status_msg,
+        back_href="/", module="/assets/speaker/js/main.js",
+    )
 
 
-def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
+def _make_handler(overrides: Mapping[str, Any] | None = None) -> type[WizardHandler]:
+    cfg = {
+        "state_path": os.environ.get("JASPER_SPEAKER_NAME_FILE", SPEAKER_NAME_ENV_PATH),
+        **(overrides or {}),
+    }
+
     def _get_index(handler: BaseHTTPRequestHandler) -> None:
         ctx = begin_request(handler)
         state = read_state(cfg["state_path"])
@@ -450,9 +451,7 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
         )
 
     @form_guarded
-    def _post_save(
-        handler: BaseHTTPRequestHandler, form: dict[str, str],
-    ) -> None:
+    def _post_save(_handler: BaseHTTPRequestHandler, form: dict[str, str]) -> Flash:
         name = form.get("name", "")
         room = form.get("room", "")
         page = functools.partial(
@@ -467,14 +466,12 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
             # Room is optional; "" is a valid "unset" answer, not an error.
             requested_room = validate_room(room)
         except SpeakerNameError as e:
-            send_rejected_form(handler, page, flash=str(e))
-            return
+            raise Refused(str(e), render=page) from e
 
         state = read_state(cfg["state_path"])
         current = state.name
         if requested == current and requested_room == state.room:
-            send_see_other(handler, "./", flash="Name unchanged.", tone="info")
-            return
+            return Flash("Name unchanged.", "info")
 
         # Conflict-check only the renderer-visible name. The room label
         # is local-only (no AirPlay/Bluetooth collision), so a room-only
@@ -490,22 +487,15 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
                         f"{c.protocol}:{c.detail}" for c in conflicts
                     ),
                 )
-                send_rejected_form(
-                    handler, page, flash=_format_conflicts(conflicts),
-                )
-                return
+                raise Refused(_format_conflicts(conflicts), render=page)
 
-        try:
+        with saving(render=page):
             saved = write_state(
                 requested,
                 requested_room,
                 path=cfg["state_path"],
                 mode=0o644,
             )
-        except (OSError, SpeakerNameError) as e:
-            logger.exception("speaker name save failed")
-            send_rejected_form(handler, page, flash=f"Could not save: {e}")
-            return
 
         log_event(
             logger,
@@ -515,17 +505,13 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
             saved=repr(saved),
             room=repr(requested_room),
         )
-        if _apply_name(saved, name_changed=(saved != current)):
-            send_see_other(
-                handler, "./",
-                flash=f'Saved. Speaker renamed to "{saved}". Services restarting.',
-            )
-        else:
-            flash_error(
-                handler,
+        if not _apply_name(saved, name_changed=(saved != current)):
+            return Flash(
                 f'Saved the name "{saved}", but some audio sources could '
                 "not restart. Try again or check System status.",
+                "danger",
             )
+        return Flash(f'Saved. Speaker renamed to "{saved}". Services restarting.')
 
     _GET_ROUTES = {"/": _get_index}
     _POST_ROUTES = {"/save": _post_save}
@@ -536,8 +522,3 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
         post_guard = "per-body"
 
     return Handler
-
-
-def make_server(target, *, state_path: str = SPEAKER_NAME_ENV_PATH) -> ThreadingHTTPServer:
-    cfg = {"state_path": state_path}
-    return systemd.make_http_server(target, _make_handler(cfg))

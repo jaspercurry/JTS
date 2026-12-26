@@ -2,12 +2,9 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Bounded audio-incident persistence and current-session accounting.
-
-This module owns the two small state machines behind the audio dashboard:
-durable incident lifecycles and process-local playback-session totals. It has
-no probes; the session accumulator returns its small presentation-ready rollup,
-while the audio-health composer owns incident and source presentation.
+"""Bounded audio-incident persistence and current-session accounting: durable
+incident lifecycles and process-local playback-session totals. It has no
+probes, and presentation belongs to the audio-health composer.
 """
 from __future__ import annotations
 
@@ -50,8 +47,7 @@ _INCIDENT_NUMBER_FIELDS = frozenset({
     "observed_seconds",
 })
 
-# The AirPlay link rates frozen with an AirPlay incident: airplay_health's
-# `link` block.
+# The AirPlay link rates frozen with an AirPlay incident.
 LINK_EVIDENCE_FIELDS = (
     "rx_bytes_per_sec",
     "rx_bytes_per_sec_baseline",
@@ -239,7 +235,7 @@ def issue_row(
     source_id: str | None = None,
 ) -> dict[str, Any]:
     """One issue in the shape :class:`IssueTracker` and :class:`IncidentStore`
-    both expect — the composer's sole way to build one."""
+    both expect."""
     return {
         "key": key,
         "scope": scope,
@@ -389,9 +385,8 @@ class IssueTracker:
             if key in seen:
                 continue
             if key in preserved:
-                # The condition is temporarily unobservable. Retain its stable
-                # identity, but clear the duration anchor so the next valid
-                # observation cannot count this gap as time degraded.
+                # Temporarily unobservable. Keep its identity, but clear the
+                # duration anchor so the gap is not counted as time degraded.
                 self._observed_at.pop(key, None)
                 continue
             record = self._active.pop(key)

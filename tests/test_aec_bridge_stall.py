@@ -181,7 +181,7 @@ class _Sockets:
 @pytest.fixture
 def quiet_loop(monkeypatch):
     monkeypatch.setenv("JASPER_AEC_STALL_RESTART_SEC", "0")
-    monkeypatch.delenv("JASPER_AEC_MIC_GAIN_DB", raising=False)
+    monkeypatch.setenv("JASPER_AEC_MIC_GAIN_DB", "0")
     monkeypatch.delenv("JASPER_MIC_DEVICE_CHIP_AEC_150", raising=False)
     monkeypatch.delenv("JASPER_MIC_DEVICE_CHIP_AEC_210", raising=False)
     return _Sockets(monkeypatch)

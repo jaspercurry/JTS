@@ -4,14 +4,12 @@
 
 """Shipped chip-AEC alignment proofs, keyed by hardware class.
 
-Static data, IO-free like ``jasper.output.dac``: each row banks the
-``K`` and ``SYS_DELAY`` one commissioned box measured for a hardware class, so
-a fresh install on recognized hardware starts from that proof and discloses
-instead of parking on an absent artifact (ADR-0101, #2984).
+Each row banks the ``K`` and ``SYS_DELAY`` one commissioned box measured for a
+hardware class, so a fresh install on recognized hardware starts from that proof
+and discloses, instead of parking on an absent artifact (ADR-0101).
 
-Rows are harvested off commissioned hardware with
-``jasper-aec-commission --emit-class-entry``, which prints one ready to paste.
-A per-unit artifact, once commissioned, always wins over a row here.
+``jasper-aec-commission --emit-class-entry`` prints a row ready to paste. A
+per-unit artifact, once commissioned, always wins over a row here.
 """
 from __future__ import annotations
 
@@ -33,16 +31,12 @@ class ShippedAlignment:
     """One hardware class's alignment, as measured on a commissioned box."""
 
     label: str
-    # Exactly HARDWARE_CLASS_IDENTITY_FIELDS: the alignment identity minus
-    # the per-unit fields and the recorded-only forensics fields — just the
-    # 8 that name the hardware class. K is a property of the class, so a row
-    # that carried a serial would claim a proof it cannot transfer.
+    # Exactly HARDWARE_CLASS_IDENTITY_FIELDS: K is a property of the class, so a
+    # row that carried a serial would claim a proof it cannot transfer.
     identity: Mapping[str, Any]
     k_samples: int
     sys_delay: int
-    # Derived from `identity` where the row is validated, so a lookup over the
-    # registry does not rebuild them per row. Out of == and repr: they say
-    # nothing `identity` does not.
+    # Derived from `identity`, so out of == and repr.
     class_identity: AlignmentIdentity = field(init=False, repr=False, compare=False)
     class_key: tuple[Any, ...] = field(init=False, repr=False, compare=False)
 
@@ -58,14 +52,13 @@ class ShippedAlignment:
         )
 
     def divergence(self, identity: AlignmentIdentity) -> tuple[str, ...]:
-        """Return the class fields this row disagrees with a live box on."""
+        """The class fields this row disagrees with a live box on."""
 
         return identity_divergence(
             self.class_identity, identity, fields=HARDWARE_CLASS_IDENTITY_FIELDS
         )
 
 
-# Harvested rows are pasted here.
 REGISTRY: tuple[ShippedAlignment, ...] = (
     # Measured on jts.local: K reproducible ±3 frames over 4 runs.
     ShippedAlignment(
@@ -87,10 +80,7 @@ REGISTRY: tuple[ShippedAlignment, ...] = (
 
 
 def _refuse_duplicate_classes(entries: Sequence[ShippedAlignment]) -> None:
-    """Refuse two rows for one class; the second would shadow the first.
-
-    Checked at import, where the DAC profile registry refuses a duplicate id.
-    """
+    """Refuse two rows for one class; the second would shadow the first."""
 
     if len({entry.class_key for entry in entries}) != len(entries):
         raise ValueError("two shipped alignment rows share one hardware class")
@@ -100,19 +90,18 @@ _refuse_duplicate_classes(REGISTRY)
 
 
 def for_identity(identity: AlignmentIdentity) -> ShippedAlignment | None:
-    """Return what this box's hardware class ships, or None if unrecognized."""
+    """What this box's hardware class ships, or None if unrecognized."""
 
     key = hardware_class_key(identity)
     return next((entry for entry in REGISTRY if entry.class_key == key), None)
 
 
 def render_entry(identity: AlignmentIdentity, k_samples: int, sys_delay: int) -> str:
-    """Render one commissioned alignment as a REGISTRY entry, ready to paste.
+    """One commissioned alignment as a REGISTRY entry, ready to paste.
 
-    The per-unit and recorded-only fields are dropped here — that stripping,
-    down to exactly the 8 HARDWARE_CLASS_IDENTITY_FIELDS, is what makes the
-    proof transferable to a sibling box.  The label is a starting point for
-    whoever pastes it, not derived data anything reads back.
+    Dropping the per-unit and recorded-only fields is what makes the proof
+    transferable to a sibling box. The label is a starting point for whoever
+    pastes it.
     """
 
     fields = "".join(

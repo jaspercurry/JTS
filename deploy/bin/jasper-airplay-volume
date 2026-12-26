@@ -4,56 +4,45 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# jasper-airplay-volume — shairport-sync's volume hooks, and the one inbound
-# path from an AirPlay sender's volume control to the JTS master fader
-# (ADR-0206). Two invocations, both wired from the rendered config:
+# shairport-sync's volume hooks: the path from an AirPlay sender's slider to the JTS master
+# fader (ADR-0206). The rendered config wires two calls:
 #
 #   jasper-airplay-volume <db>             general.run_this_when_volume_is_set
 #   jasper-airplay-volume --session-start  sessioncontrol.run_this_before_play_begins
 #
-# An optional second argument overrides the jasper-control base URL, which
-# only tests pass; shairport never does.
+# A second argument replaces the jasper-control base URL; only tests pass it.
 #
-# shairport waits for publication so sender messages cannot overtake each
-# other. HTTP delivery runs detached: audio startup never waits for the
-# control daemon or the settling loop. Every failure path exits 0. Delivery to
-# jasper-control's /volume/set as a SOURCE-ATTRIBUTED observation, so the
-# coordinator's active-source gate, echo window, measurement hold and the
-# CamillaDSP clamps all apply unchanged. This script never touches a fader.
+# shairport waits while this publishes the value, so that messages cannot overtake each
+# other. The HTTP delivery is detached, so that audio never waits for the control daemon.
+# Each failure exits 0. The value goes to /volume/set as an observation with a source, so the
+# coordinator's gates and the CamillaDSP clamps all apply. This script never touches a fader.
 
 set -u
 
-# systemd exports RUNTIME_DIRECTORY for shairport-sync.service's
-# RuntimeDirectory=shairport-sync and the hook inherits it; the literal is
-# the fallback for a hand-run invocation.
+# systemd exports RUNTIME_DIRECTORY; the literal is for a run by hand.
 runtime_dir="${RUNTIME_DIRECTORY:-/run/shairport-sync}"
 [ -d "$runtime_dir" ] || exit 0
 state="${runtime_dir}/airplay-volume.pct"
-# The level a new session restores audio at: the last non-zero percent this
-# hook delivered, which is the last level the owner actually listened at.
+# The last non-zero percent that was delivered. A new session starts at this level.
 restore_state="${runtime_dir}/airplay-restore.pct"
 lock="${runtime_dir}/airplay-volume.lock"
 session_start="${runtime_dir}/airplay-session-start"
-# jasper-control is always localhost on jasper/platform/control_client.py's
-# CONTROL_PORT — the one module that owns this contract.
+# The port is CONTROL_PORT in jasper/platform/control_client.py.
 url="${2:-http://127.0.0.1:8780}/volume/set"
-# Settle-loop poll period; test-only override, like the base-URL argument
-# above. The pass ceiling below counts 4 ticks per pass (200 ms at this
-# default), so a scaled poll scales that ceiling with it.
+# Only tests change it. The pass ceiling below counts 4 ticks per pass (200 ms at this
+# default), so it scales with this value.
 settle_poll_s="${AIRPLAY_VOLUME_SETTLE_POLL_S:-0.05}"
 
-# shairport fires this before the connect-time volume push, so the volume
-# invocation that follows can tell a session snapshot from a user's nudge.
+# shairport calls this before it sends the volume of a new connection, so the next volume
+# call can tell a session start from a nudge by a person.
 if [ "${1:-}" = "--session-start" ]; then
     : > "$session_start" 2>/dev/null || true
     exit 0
 fi
 
-# AirPlay carries volume as dB over [-30, 0]. -144 is its mute sentinel and
-# needs no branch of its own: it clamps to -30 dB, which is 0%, which is the
-# coordinator's content mute (CamillaDSP main_mute is asserted at level 0).
-# A sender's mute button therefore actually silences the speaker. LC_ALL=C
-# keeps the decimal separator a dot whatever locale the service inherits.
+# AirPlay sends dB over [-30, 0], and -144 for mute. That clamps to -30 dB = 0%, which is the
+# coordinator's mute (it sets CamillaDSP main_mute at level 0). LC_ALL=C keeps a dot as the
+# decimal separator.
 pct="$(
     LC_ALL=C awk -v raw="${1:-}" 'BEGIN {
         if (raw !~ /^-?[0-9]+(\.[0-9]+)?$/) exit 1
@@ -69,17 +58,13 @@ pct="$(
 printf '%s\n' "$pct" > "${state}.tmp.$$" 2>/dev/null || exit 0
 mv -f "${state}.tmp.$$" "$state" 2>/dev/null || exit 0
 
-# Claim before detaching: burst losers publish but start no delivery process.
+# Claim before the detach: in a burst, a loser publishes and starts no delivery.
 exec 9>"$lock" || exit 0
 flock -n 9 || exit 0
 
-# Deliver one level, $2 carrying any extra JSON fields. `last` advances only
-# on a 2xx. A 409 (active-speaker output not ready) or a timeout therefore
-# retries the same value on the next pass instead of being recorded as
-# delivered, and three straight rejections is a daemon that is not going to
-# take this write: stop quietly instead of hammering it for the rest of the
-# tenure — a lost nudge is the accepted failure mode, and the next volume
-# message starts a fresh holder anyway.
+# Deliver one level; $2 holds extra JSON fields. `last` moves only on a 2xx, so a 409 or a
+# timeout tries the same value again on the next pass. After three refusals in a row this
+# stops: a lost nudge is acceptable, and the next volume message starts a new holder.
 post() {
     if curl -fsS --max-time 0.4 \
         -H 'Content-Type: application/json' \
@@ -87,8 +72,7 @@ post() {
         "$url" >/dev/null 2>&1; then
         last="$1"
         failures=0
-        # Zero is a mute, never a level to come back to, so it never becomes
-        # the restore point.
+        # Zero is a mute, not a level to come back to.
         if [ "$1" -gt 0 ] &&
             printf '%s\n' "$1" > "${restore_state}.tmp.$$" 2>/dev/null; then
             mv -f "${restore_state}.tmp.$$" "$restore_state" 2>/dev/null || true
@@ -103,63 +87,46 @@ post() {
 (
 last=""
 attempt=0
-# Three tenures is the ceiling. A tenure ends either settled (nothing left to
-# post) or at its own pass ceiling, and only an unsettled hand-off starts
-# another — so a drag longer than one tenure keeps tracking, while a
-# jasper-control that refuses every write still stops in bounded time.
+# At most three tenures. A tenure ends settled or at its pass ceiling, and only an unsettled
+# one starts another: a long drag stays tracked, and a daemon that refuses each write is
+# left alone after a bounded time.
 while [ "$attempt" -lt 3 ]; do
     attempt=$((attempt + 1))
-    # One poster at a time. A slider drag or a held volume key fires a burst
-    # of these; every loser has already published its value above, so
-    # dropping it costs nothing — the holder re-reads the file each pass and
-    # ends on the newest value. flock's lock is released by the kernel when
-    # the holder dies, so an OOM kill cannot strand it.
-    # Every external command forked below, while fd 9 is open, inherits it
-    # and is safe ONLY because it runs foreground-synchronous: backgrounding
-    # ANY of them would hold the flock past this tenure and silently
-    # self-block the next acquire.
+    # One poster at a time. The losers of a burst already published their value, and the
+    # holder reads the file again on each pass. The kernel releases the flock when the holder
+    # dies.
+    # Each command below inherits fd 9. Keep all of them in the FOREGROUND: a background one
+    # would hold the flock after this tenure and block the next acquire.
     if [ "$attempt" -gt 1 ]; then
         exec 9>"$lock" || exit 0
         flock -n 9 || exit 0
     fi
-    # 25 passes x 200 ms covers a five-second drag. 200 ms is half
-    # CamillaDSP's 400 ms fader ramp, so a held key reads as one continuous
-    # ramp instead of a ramp restarted per message.
+    # 25 passes x 200 ms cover a five-second drag. 200 ms is half of CamillaDSP's 400 ms fader
+    # ramp, so a held key gives one continuous ramp.
     passes=0
     failures=0
     while [ "$passes" -lt 25 ]; do
         read -r pct 2>/dev/null < "$state" || break
         initial=""
-        # A session start is not a drag. macOS animates the sender's slider up
-        # from the bottom of its scale to the real level — measured on jts3 as
-        # ~10 messages 200 ms apart, 6 % to 63 % over ~2 s — so replaying the
-        # burst dips the speaker tens of dB before it swells back, while
-        # merely waiting the animation out leaves the speaker muted for two
-        # seconds after content is already flowing (a session teardown's -144
-        # left it at 0 %). So restore audio first, at the level the owner last
-        # listened at, and only then hold the animation, adopting the level it
-        # settles on. Normally the two are the same value and the settled post
-        # is skipped as already delivered.
-        # `rm` succeeds only for the process that actually removes the marker,
-        # so consuming it IS the claim on this session start. Both of a
-        # session's posts carry `observation_initial`, which makes the
-        # coordinator defer them while a mute is latched at the speaker — the
-        # same flag USBSINK's bridge uses. A user's nudge carries no marker
-        # and still tracks the slider step by step.
+        # macOS animates the sender's slider up to the real level at a session start: ~10
+        # messages, 200 ms apart, 6 % to 63 % over ~2 s (measured on jts3). To follow them
+        # dips the speaker tens of dB; to wait leaves it muted for two seconds of content.
+        # So restore the last level first, then wait for the level that the animation settles
+        # on. It is normally the same, and then nothing is posted again.
+        #
+        # `rm` succeeds only for the process that removes the marker: that IS the claim on
+        # this session start. Both posts carry `observation_initial`, so that the coordinator
+        # defers them while a mute is latched at the speaker.
         if rm "$session_start" 2>/dev/null; then
             initial=", \"observation_initial\": true"
             restore="$(cat "$restore_state" 2>/dev/null)" || restore=""
             if [ -n "$restore" ] && [ "$restore" != "$last" ]; then
                 post "$restore" "$initial"
             fi
-            # Settled means 20 x 50 ms = 1 s of unchanged reads, nearly 4x
-            # the 220-270 ms the animation's own messages arrive at: a stall
-            # has to swallow three whole message intervals before this reads
-            # as the end of the ramp. The 200 ms poll it replaces needed two
-            # unchanged reads, aliased with that same spacing, sampled one
-            # not-yet-updated rung twice and posted mid-ramp (#4334). Four
-            # ticks spend one of the 200 ms passes counted above, so the
-            # 25-pass ceiling still bounds this loop.
+            # Settled = 20 x 50 ms = 1 s without a change, nearly 4x the 220-270 ms between
+            # the animation's messages. A 200 ms poll with two equal reads aliased with that
+            # spacing and posted in the middle of the ramp (#4334). Four ticks count as one
+            # pass, so the 25-pass ceiling also bounds this loop.
             settled=0
             ticks=0
             while [ "$settled" -lt 20 ] && [ "$passes" -lt 25 ]; do
@@ -180,11 +147,8 @@ while [ "$attempt" -lt 3 ]; do
         passes=$((passes + 1))
         sleep 0.2
     done
-    # Release, THEN re-read. A value published between this tenure's last
-    # read and its break would otherwise never be posted: the writer that
-    # published it has already exited after failing to acquire the lock. Any
-    # writer arriving after this point acquires the now-free lock itself, so
-    # losing the re-acquire below means the value is in better hands.
+    # Release, THEN read again: the writer of a value that came after this tenure's last read
+    # has already failed to get the lock and gone. A later writer gets the free lock itself.
     exec 9>&-
     newest="$(cat "$state" 2>/dev/null)" || exit 0
     [ "$newest" = "$last" ] && exit 0

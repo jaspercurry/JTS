@@ -66,7 +66,7 @@ def round_choices(status: Mapping[str, Any], selected_id: str = "") -> list[dict
 
     from .commissioning_coordinator import load_commissioning_view  # lazy: setup is read only when choosing a default
 
-    view = load_commissioning_view()
+    view = load_commissioning_view(review=False)
     programs = view["programs"]
     targets = view["near_field_drivers"]
     rows = [preset(name) for name in available_presets()]

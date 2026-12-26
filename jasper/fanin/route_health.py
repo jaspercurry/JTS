@@ -16,13 +16,12 @@ ROUTE_SURFACES = ("fanin", "outputd")
 # Numeric leaves that change between any two snapshots by design, not counters.
 _IGNORED_DELTA_LEAF_KEYS = frozenset({"captured_at_monotonic_ns", "uptime_seconds"})
 
-# Counters whose nonzero change means the route glitched during a window: stable
-# paths, and fan-in lane counters matched under any lane index since lanes
-# reorder with the topology. Every name is cross-checked against the Rust STATUS
-# serializers by tests/test_route_health_counter_contract.py.
-# A measurement take's set, read on the measurement lane: the only lane that sounds
-# during a take, where one catch-up drops ~70 ms of sweep. Idle lanes catch up on
-# their own clocks, and only the USB direct lane has a resampler.
+# Counters whose nonzero change means the route glitched during a measurement
+# take. The suffixes match a fan-in lane counter under any lane index, since lanes
+# reorder with the topology; the caller reads them on the measurement lane, the
+# only lane that sounds during a take, where one catch-up drops ~70 ms of sweep.
+# Idle lanes catch up on their own clocks. Every name is cross-checked against the
+# Rust STATUS serializers by tests/test_route_health_counter_contract.py.
 TAKE_FAULT_COUNTER_PATHS: tuple[tuple[str, ...], ...] = (
     ("outputd", "dac", "xrun_count"),
     ("outputd", "shm_ring", "empty_reads"),
