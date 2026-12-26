@@ -8,7 +8,7 @@
 import { h, svg } from "/assets/shared/js/dom.js";
 import { appHeader } from "/assets/shared/js/chrome.js";
 
-export { badge, actionButton, titledCard, livePill } from "/assets/shared/js/ui.js";
+export { badge, actionButton, titledCard, livePill, renderSection } from "/assets/shared/js/ui.js";
 
 export function statCard({ label, value, sub, tone = "ok", chart }) {
   const card = h("div.stat-card", null,
@@ -100,23 +100,4 @@ export function header({
       if (announce) announcement.textContent = `${view === "audio" ? "Audio" : "System"} view selected`;
     },
   };
-}
-
-// Refresh one poll-driven section: a malformed block must not blank the page. The JSON memo
-// preserves text selection when a slice is unchanged.
-export function renderSection(refs, key, container, data, build) {
-  let json = null;
-  try { json = JSON.stringify(data); } catch { /* unserialisable -> always render */ }
-  if (json === undefined) json = null;
-  if (json !== null && refs._memo[key] === json) return;
-  try {
-    const out = build();
-    container.replaceChildren(...(Array.isArray(out) ? out : [out]));
-    refs._memo[key] = json;
-  } catch (e) {
-    console.error(`status: rendering section '${key}' failed`, e);
-    refs._memo[key] = null;
-    container.replaceChildren(
-      h("p.info-card__note", null, "Couldn't render this section — see the console."));
-  }
 }

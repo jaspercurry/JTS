@@ -4,7 +4,7 @@
 
 import { h } from "/assets/shared/js/dom.js";
 import { appHeader } from "/assets/shared/js/chrome.js";
-import { actionButton, livePill, titledCard } from "/assets/shared/js/ui.js";
+import { actionButton, livePill, renderSection, titledCard } from "/assets/shared/js/ui.js";
 
 const NO_USER_TRANSCRIPT = "No user transcript captured for this turn.";
 const NO_ASSISTANT_TRANSCRIPT = "No transcript for this turn.";
@@ -279,22 +279,6 @@ function newestFirst(turns) {
     if (ts !== 0) return ts;
     return textOrEmpty(b.id).localeCompare(textOrEmpty(a.id));
   });
-}
-
-function renderSection(refs, key, container, data, build) {
-  let memo = null;
-  try { memo = JSON.stringify(data); } catch (_) { /* render every time */ }
-  if (memo !== null && refs._memo[key] === memo) return;
-  try {
-    const out = build();
-    container.replaceChildren(...(Array.isArray(out) ? out : [out]));
-    refs._memo[key] = memo;
-  } catch (e) {
-    console.error(`chat: rendering section '${key}' failed`, e);
-    refs._memo[key] = null;
-    container.replaceChildren(
-      h("p.info-card__note", null, "Couldn't render this section; see the console."));
-  }
 }
 
 function formatTimestamp(value) {
