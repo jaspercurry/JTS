@@ -44,6 +44,7 @@ def test_bluetooth_device_reports_battery(resolved, battery_props, battery) -> N
     assert payload["servicesResolved"] is resolved
     assert payload["battery"] == battery
     assert payload["batteryCapable"] is True
+    assert payload["hid"] is True
 
 
 def test_bluetooth_device_uses_input_icon_for_hogp_without_bluez_hint() -> None:

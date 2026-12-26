@@ -156,20 +156,9 @@ function failureText(what, err) {
     : 'Network error talking to the Bluetooth backend.';
 }
 
-// HID profile fragments: 0x1124 (BR/EDR HID) and 0x1812 (BLE HOGP). VK-01-class knobs
-// advertise HOGP only. Mirrors jasper.bluetooth.models.is_hid_uuids.
-const HID_UUID_FRAGMENTS = ['00001124-', '00001812-'];
-
 function pairedHidNames() {
-  const names = [];
-  for (const d of devices.values()) {
-    if (!d.paired) continue;
-    const uu = (d.uuids || []).join(' ').toLowerCase();
-    if (HID_UUID_FRAGMENTS.some(f => uu.includes(f))) {
-      names.push(d.name || 'Unknown device');
-    }
-  }
-  return names;
+  return [...devices.values()].filter(d => d.paired && d.hid)
+    .map(d => d.name || 'Unknown device');
 }
 
 async function togglePower() {

@@ -26,6 +26,7 @@ async function openPage() {
       return { stream: body.mutationId };
     },
     __jtsAlert: async (message) => { page.alerts.push(message); },
+    __jtsConfirm: async (message) => { page.asked = message; return false; },
     __startPolling: () => () => {},
     __getJSON: async () => page.state || {powered: true, desired: true},
     __setTimeout: (fn) => page.timers.push(fn),
@@ -38,13 +39,13 @@ async function openPage() {
     stripImports: true,
     guardNoImports: true,
     prelude: aliasGlobals([
-      "h", "appendChildren", "cssIdSafe", "postJSON", "jtsAlert", "startPolling", "getJSON",
-      "setTimeout", "EventSource",
+      "h", "appendChildren", "cssIdSafe", "postJSON", "jtsAlert", "jtsConfirm", "startPolling",
+      "getJSON", "setTimeout", "EventSource",
     // Node caches a module by its text, and each page needs a fresh one.
     ]) + `// page ${pagesOpened += 1}\n`,
     truncateBefore: "// -------- bootstrap --------",
     exportNames: ["applyDeviceEvent", "deviceActionDisabled", "deviceSection", "devices",
-      "fetchState", "renderDevices", "startPair", "visibleDeviceRows"],
+      "fetchState", "renderDevices", "startPair", "togglePower", "visibleDeviceRows"],
   });
   const text = (node) => (node && node.children
     ? flatten(node.children).map(text).join(" ") : String(node));
@@ -258,6 +259,19 @@ for (const lost of [new TypeError("lost"), Object.assign(new Error("HTTP 502"), 
     === JSON.stringify(["start", "stop", "start"]), "the wrong scan action was sent");
   assert(page.alerts.length === 1 && page.alerts[0].includes(page.refusal.message),
     "the reason for the refused scan did not show");
+}
+
+{
+  // A paired remote stops with Bluetooth, so the page asks first.
+  const page = await openPage();
+  await page.fetchState();
+  page.applyDeviceEvent({action: "add",
+    device: {path: "/device/1", address: "AA:00:00:00:00:01", name: "Knob", paired: true, hid: true}});
+  const power = page.elements.get("sw-power");
+  power.checked = false;
+  await page.togglePower();
+  assert(page.asked.includes("Knob") && power.checked && page.posts.length === 0,
+    "Bluetooth went off under a paired remote without a question");
 }
 
 console.log(JSON.stringify({ ok: true }));
