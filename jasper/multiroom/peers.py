@@ -114,8 +114,7 @@ def _discover_speakers(timeout: float = DISCOVERY_TIMEOUT_SEC) -> list[dict]:
     """Best-effort mDNS-SD browse of `_jasper-control._tcp`, at most one
     {name, hostname, room, address} dict per service name. [] on any failure.
 
-    Self is NOT filtered here. `room` is "": the avahi advert publishes no `room=` TXT
-    record."""
+    Self is NOT filtered here. `room` is "" for a speaker without a typed room."""
     out: list[dict] = []
     for svc in browse_once(CONTROL_MDNS_TYPE, timeout=timeout):
         if not svc.addresses:
