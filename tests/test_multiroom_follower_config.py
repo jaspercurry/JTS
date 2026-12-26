@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Active-follower CamillaDSP apply/restore arm."""
 from __future__ import annotations
 
 from jasper.output.topology import OutputTopologyError
@@ -33,9 +32,7 @@ from jasper.multiroom import follower_config as fc
 from jasper.multiroom import role_stash
 from jasper.grouping.config import GroupingConfig
 
-# Reuse the commissioning-evidence fixtures from the baseline-profile tests so
-# the follower arm is exercised against the SAME evidence shape the solo apply
-# uses (the only difference is driver_domain + the loopback capture).
+# The same evidence that the solo apply uses.
 from tests.test_active_speaker_baseline_profile import (
     _draft,
     _dac8x_topology,
@@ -46,9 +43,6 @@ from jasper.active_speaker.crossover_preview import build_crossover_preview
 from jasper.active_speaker.layout import build_speaker_layout
 from jasper.audio_measurement import measurement_geometry
 
-# Clock-seam guard imports — the grouping ring is the follower's ingress and
-# snapclient is its sole rate-tracker (see the clock-seam tests at the end of
-# this file).
 from jasper.active_speaker.profile import ActiveSpeakerPreset
 from jasper.active_speaker.camilla_yaml import active_emit_devices
 from jasper.camilla.config_contract import DEFAULT_CHUNKSIZE
@@ -107,7 +101,7 @@ def _patch_evidence(monkeypatch, tmp_path, topology, draft, preview):
 
     monkeypatch.setattr("jasper.active_speaker.measurement_emit.load_tuning_declaration",
                         lambda topology: declared_graph_fixture(topology, draft)[0])
-    # The re-proof uses the STRICT loader (fail-closed); patch that.
+    # The re-proof uses the strict, fail-closed loader.
     monkeypatch.setattr(
         output_topology_mod, "load_output_topology_strict", lambda *a, **k: topology
     )
@@ -159,20 +153,16 @@ def test_apply_emits_reproves_applies_and_stashes(monkeypatch, tmp_path) -> None
         fc.apply_prebuilt_follower_config(camilla_factory=lambda: cam)
     )
 
-    # The driver-domain config was emitted, re-proven, and loaded into CamillaDSP.
     assert applied == fc.FOLLOWER_CONFIG_PATH
     assert cam.loaded == [fc.FOLLOWER_CONFIG_PATH]
     yaml_text = Path(fc.FOLLOWER_CONFIG_PATH).read_text(encoding="utf-8")
     assert "emit_active_speaker_driver_domain_config" in yaml_text
     assert "# program_channel=left" in yaml_text
-    # BOTH capture halves, because the precheck passes both and a wrong FORMAT
-    # is not a wrong-sounding graph, it is a negotiation failure at open: the
-    # ring PCM is raw (single-valued hw_params, no `plug` in front of it).
+    # Both halves: the ring PCM is raw, with no `plug`, so a wrong format fails at open.
     capture = yaml.safe_load(yaml_text)["devices"]["capture"]
     assert capture["device"] == GROUPING_RING_PCM
     assert capture["format"] == GROUPING_RING_FORMAT
     assert "active_baseline_headroom" not in yaml_text  # no leader-baked program domain
-    # The prior solo-active config was stashed for the unbond restore.
     assert role_stash.read_stash(fc.FOLLOWER_PRIOR_STASH) == (
         "/var/lib/camilladsp/configs/active_speaker_baseline.yml"
     )
@@ -234,8 +224,7 @@ def test_a_cardioid_with_nothing_applied_bonds_with_its_rear_muted(monkeypatch, 
 
 
 def test_apply_threads_pair_trim_into_driver_domain(monkeypatch, tmp_path) -> None:
-    """Active followers clear outputd's dac_content trim lane, so grouping trim
-    must be emitted into the relocated driver-domain graph."""
+    """Active followers clear outputd's trim lane, so the graph must carry the grouping trim."""
     topology = _dac8x_topology()
     draft = _draft(topology)
     preview = build_crossover_preview(draft)
@@ -253,8 +242,7 @@ def test_apply_threads_pair_trim_into_driver_domain(monkeypatch, tmp_path) -> No
 
 
 def test_apply_refuses_unprovable_graph_no_emit(monkeypatch, tmp_path) -> None:
-    """Invariant 5 (re-proof path): if the EMITTED driver-only graph cannot be
-    re-proven, refuse to bond — CamillaDSP is never loaded."""
+    """A graph that the re-proof refuses never reaches CamillaDSP."""
     topology = _dac8x_topology()
     draft = _draft(topology)
     preview = build_crossover_preview(draft)
@@ -284,11 +272,8 @@ def test_apply_refuses_unprovable_graph_no_emit(monkeypatch, tmp_path) -> None:
 def test_apply_emit_gate_refusal_surfaces_as_follower_error(
     monkeypatch, tmp_path
 ) -> None:
-    """L0 emit-gate seam: if the driver-domain emit REFUSES an unprotected tweeter,
-    the gate's ActiveSpeakerConfigError (a ValueError) is converted to
-    ActiveFollowerError (a RuntimeError) so the reconciler's `except RuntimeError`
-    fail-safe-to-solo path catches it (test_main_active_follower_precheck_failure_
-    falls_back_to_solo) instead of the oneshot crashing."""
+    """The L0 emit gate refuses an unprotected tweeter with a ValueError. It must become a
+    RuntimeError, the only type on which the reconciler falls back to solo."""
     import jasper.active_speaker.camilla_yaml.pipeline as camilla_yaml
 
     topology = _dac8x_topology()
@@ -296,8 +281,7 @@ def test_apply_emit_gate_refusal_surfaces_as_follower_error(
     preview = build_crossover_preview(draft)
     _patch_evidence(monkeypatch, tmp_path, topology, draft, preview)
     monkeypatch.setattr(dsp_apply_mod, "apply_dsp_config", _fake_apply_dsp_config())
-    # Provoke the L0 gate: strip the tweeter high-pass from the baseline chain the
-    # driver-domain emitter uses, so the emitted graph is an unprotected tweeter.
+    # Strip the tweeter high-pass, so that the emitted graph has an unprotected tweeter.
     original = camilla_yaml._driver_baseline_filter_chain
 
     def _hp_stripped(preset, role, *args):
@@ -315,7 +299,6 @@ def test_apply_emit_gate_refusal_surfaces_as_follower_error(
 
 
 def _patch_restore_reproof(monkeypatch, *, allowed: bool):
-    """Stub the topology load + the graph re-proof for restore tests."""
     monkeypatch.setattr(
         output_topology_mod, "load_output_topology_strict", lambda *a, **k: object()
     )
@@ -417,8 +400,6 @@ def test_live_proof_waits_for_reload_to_replace_the_previous_graph(monkeypatch):
 
 
 def test_live_proof_failure_carries_the_boundary_message(monkeypatch) -> None:
-    """The raised error must carry the issue MESSAGE, not just its code."""
-
     monkeypatch.setattr(
         output_topology_mod,
         "load_output_topology_strict",
@@ -461,8 +442,6 @@ def test_reconcile_logs_the_boundary_reason_not_just_the_code(
     tmp_path,
     caplog,
 ) -> None:
-    """END TO END: the boundary's reason must reach the journal line."""
-
     monkeypatch.setattr(
         fc,
         "FOLLOWER_CONFIG_PATH",
@@ -475,8 +454,7 @@ def test_reconcile_logs_the_boundary_reason_not_just_the_code(
         "load_output_topology_strict",
         lambda: object(),
     )
-    # Hop 1: the real boundary declines with its coarse code and a specific
-    # message. Every distinct cause reports this same code.
+    # Each distinct cause reports this same code, so only the message names the cause.
     reason = "the running CamillaDSP graph does not match the statefile-selected config"
 
     async def classify(*_args, **_kwargs):
@@ -497,8 +475,7 @@ def test_reconcile_logs_the_boundary_reason_not_just_the_code(
         "classify_active_bass_extension_graph",
         classify,
     )
-    # Hops 2 and 3 are production code: the REAL prover (restored over the
-    # autouse stub) and the REAL apply, which is where the re-wrap happens.
+    # The real prover, over the autouse stub.
     monkeypatch.setattr(
         fc,
         "prove_live_bass_extension_graph",
@@ -516,9 +493,8 @@ def test_reconcile_logs_the_boundary_reason_not_just_the_code(
 
     assert caught.value.reason == "graph_unprovable"
 
-    # Hop 4: render it the way reconcile does. `error=<exception>` is rendered
-    # by log_event as str(exception) — so if the detail is not IN the message
-    # it is not in the journal, full stop.
+    # log_event renders `error=` as str(exception), so a detail that is not in the message does
+    # not reach the journal.
     logger = logging.getLogger("jasper.multiroom.reconcile")
     with caplog.at_level(logging.ERROR, logger=logger.name):
         log_event(
@@ -600,11 +576,7 @@ def test_restore_live_proof_failure_rolls_back_and_keeps_stash(
         asyncio.run(fc.restore_active_follower_solo(camilla_factory=lambda: cam))
 
     assert exc.value.reason == "restore_graph_unprovable"
-    # The reason TOKEN alone is not enough: reconcile logs `error=e`, which
-    # renders str(e) and never walks __cause__, so a cause that lives only on
-    # `from exc` is invisible to an operator. Asserted here as well as at the
-    # apply site because the identical edit was made at three raise sites and
-    # only one was pinned — this is that adjacency gap closed.
+    # reconcile logs str(e) and never walks __cause__, so the cause must be in the message.
     assert "restore proof refused" in str(exc.value)
     assert cam.loaded == [str(solo), fc.FOLLOWER_CONFIG_PATH]
     assert role_stash.read_stash(fc.FOLLOWER_PRIOR_STASH) == str(solo)
@@ -614,16 +586,13 @@ def test_restore_live_proof_failure_rolls_back_and_keeps_stash(
 def test_restore_refuses_unprovable_candidate_never_loads_passive(
     monkeypatch, tmp_path,
 ) -> None:
-    """The 'never a passive graph' promise enforced AT LOAD: if the stashed /
-    durable candidate cannot be re-proven (corrupt / replaced with a flat
-    config — the filesystem-loss class), restore REFUSES to load it onto the
-    active sink and leaves CamillaDSP on its current safe graph."""
+    """A corrupt or flat stash must never be loaded onto the active sink."""
     monkeypatch.setattr(fc, "FOLLOWER_CONFIG_PATH", str(tmp_path / "grouping_follower.yml"))
     monkeypatch.setattr(fc, "FOLLOWER_PRIOR_STASH", str(tmp_path / "stash.txt"))
     monkeypatch.setattr(dsp_apply_mod, "apply_dsp_config", _fake_apply_dsp_config())
-    # No durable baseline on disk → only the (unprovable) stash candidate.
+    # No durable baseline on disk, so the stash is the only candidate.
     monkeypatch.setenv("JASPER_ACTIVE_SPEAKER_BASELINE_CONFIG_PATH", str(tmp_path / "no_durable_baseline.yml"))
-    _patch_restore_reproof(monkeypatch, allowed=False)  # candidate fails re-proof
+    _patch_restore_reproof(monkeypatch, allowed=False)
     corrupt = tmp_path / "active_speaker_baseline.yml"
     corrupt.write_text("# a flat/passive config that slipped onto disk\n", encoding="utf-8")
     role_stash.write_stash(str(corrupt), fc.FOLLOWER_PRIOR_STASH)
@@ -632,7 +601,7 @@ def test_restore_refuses_unprovable_candidate_never_loads_passive(
     restored = asyncio.run(fc.restore_active_follower_solo(camilla_factory=lambda: cam))
 
     assert restored is None
-    assert cam.loaded == []  # NEVER loaded the unprovable config onto the active sink
+    assert cam.loaded == []
 
 
 def test_restore_refuses_candidate_when_reproof_has_no_graph(
@@ -690,9 +659,7 @@ def test_precheck_fails_closed_on_unreadable_topology(monkeypatch, tmp_path) -> 
 def test_restore_fails_closed_on_unreadable_topology_never_loads(
     monkeypatch, tmp_path,
 ) -> None:
-    """On an unreadable topology, restore must NOT re-prove against a fail-soft
-    empty draft (where a flat stash would pass) — it loads NOTHING and leaves
-    CamillaDSP on its current safe graph."""
+    """The fail-soft loader returns an empty draft, against which a flat stash would pass."""
     monkeypatch.setattr(fc, "FOLLOWER_CONFIG_PATH", str(tmp_path / "grouping_follower.yml"))
     monkeypatch.setattr(fc, "FOLLOWER_PRIOR_STASH", str(tmp_path / "stash.txt"))
     monkeypatch.setattr(dsp_apply_mod, "apply_dsp_config", _fake_apply_dsp_config())
@@ -701,7 +668,6 @@ def test_restore_fails_closed_on_unreadable_topology_never_loads(
         raise OutputTopologyError("topology.json corrupt")
 
     monkeypatch.setattr(output_topology_mod, "load_output_topology_strict", _boom)
-    # A flat config sitting in the stash (what the filesystem-loss class leaves).
     flat = tmp_path / "active_speaker_baseline.yml"
     flat.write_text("# flat full-range config\n", encoding="utf-8")
     role_stash.write_stash(str(flat), fc.FOLLOWER_PRIOR_STASH)
@@ -710,12 +676,11 @@ def test_restore_fails_closed_on_unreadable_topology_never_loads(
     restored = asyncio.run(fc.restore_active_follower_solo(camilla_factory=lambda: cam))
 
     assert restored is None
-    assert cam.loaded == []  # never loaded a config under a blind topology
+    assert cam.loaded == []
 
 
 def test_restore_noop_when_solo_box(monkeypatch, tmp_path) -> None:
-    """A solo-active box that was never an active follower must not churn
-    CamillaDSP (no stash, not on the follower config)."""
+    """There is no stash and the box is not on the follower config."""
     monkeypatch.setattr(fc, "FOLLOWER_CONFIG_PATH", str(tmp_path / "grouping_follower.yml"))
     monkeypatch.setattr(fc, "FOLLOWER_PRIOR_STASH", str(tmp_path / "stash.txt"))
     monkeypatch.setattr(dsp_apply_mod, "apply_dsp_config", _fake_apply_dsp_config())
@@ -727,34 +692,11 @@ def test_restore_noop_when_solo_box(monkeypatch, tmp_path) -> None:
     assert cam.loaded == []
 
 
-# --- follower clock-seam guard -----------------------------------------------
-# SNAPCLIENT IS THE SOLE TRACKER. It steers its own playback rate against the
-# server clock, and the grouping ring it writes reports a real
-# `snd_pcm_delay` (occupancy slots x period + the staged remainder), so the
-# tracking loop it needs is closed on its side of the ring. CamillaDSP's
-# `enable_rate_adjust` cannot be a second tracker here whatever it is set to: a
-# ring PCM is an ioplug, so `snd_pcm_info.card` is -1, CamillaDSP builds no
-# HCtl, finds neither the Loopback nor the UAC2-gadget mixer element, and the
-# request is a silent no-op. The emitted value follows the SINK the endpoint
-# plays into (`active_emit_devices`), which is what these guards read it from.
-#
-# THE CHUNK AND THE RING SLOT ARE ONE NUMBER. On the ring branch the chunk is
-# RING_CAMILLA_CHUNKSIZE and the grouping ring's slot is
-# GROUPING_RING_PERIOD_FRAMES; one chunk is one slot, the relationship every
-# other ring in the tree ships. The 1024 floor that used to sit on this path
-# was an snd-aloop EPIPE artifact and is deleted — it would now put a chunk
-# FOUR TIMES the playback ring's whole 2-slot buffer (128 x 2 = 256 frames;
-# eight times one slot) into the graph.
-#
-# THE RING BRANCH IS THE ONLY PRODUCTION ONE. `resolve_output_layout` returns
-# RING_ACTIVE_PLAYBACK_DEVICE unconditionally for any profile with an active
-# outputd lane (jasper/output/topology.py — "the ACTIVE ring, unconditionally
-# … OUTPUTD_LEGAL_ENDPOINT_DEVICES is one member"), so a bonded active endpoint
-# plays into the active ring whatever its coupling says. The DAC branch is
-# reached only by the explicit lab/CI override (the `playback_device` argument
-# or JASPER_ACTIVE_SPEAKER_PLAYBACK_DEVICE); its pins below are LAB GUARDS —
-# they hold the pre-ring emit byte-identical on a bench box — not a second
-# shipped shape.
+# snapclient is the only rate tracker, because the grouping ring reports a real `snd_pcm_delay`.
+# A ring PCM is an ioplug (`snd_pcm_info.card` is -1), so CamillaDSP's `enable_rate_adjust` on
+# it does nothing. One CamillaDSP chunk is one ring slot.
+# A bonded active endpoint always plays into the active ring: only a lab or CI override of the
+# playback device reaches the DAC branch.
 
 _PLAYBACK_BRANCHES = ("hw:CARD=DAC8x,DEV=0", RING_ACTIVE_PLAYBACK_DEVICE)
 
@@ -778,12 +720,11 @@ def _follower_driver_domain_devices(playback_device: str) -> dict:
 
 
 def test_follower_clock_seam_chunk_is_the_ring_slot() -> None:
-    # Ring branch: one chunk is one grouping-ring slot, and nothing floors it.
     assert (
         _follower_driver_domain_devices(RING_ACTIVE_PLAYBACK_DEVICE)["chunksize"]
         == GROUPING_RING_PERIOD_FRAMES
     )
-    # DAC branch: the sink has no opinion, so the shared default stands.
+    # The DAC sink has no opinion, so the shared default stands.
     assert (
         _follower_driver_domain_devices("hw:CARD=DAC8x,DEV=0")["chunksize"]
         == DEFAULT_CHUNKSIZE
@@ -792,25 +733,19 @@ def test_follower_clock_seam_chunk_is_the_ring_slot() -> None:
 
 @pytest.mark.parametrize("playback_device", _PLAYBACK_BRANCHES)
 def test_follower_clock_seam_no_resampler(playback_device: str) -> None:
-    # Capture rate == playback rate on both branches, so there is nothing to
-    # resample — and an async resampler is the documented half of the
-    # rate-adjust oscillation trap (CamillaDSP #207).
+    # One rate on both branches. An async resampler with rate adjust oscillates (CamillaDSP #207).
     devices = _follower_driver_domain_devices(playback_device)
     assert "resampler" not in devices
     assert "resampler_type" not in devices
 
 
 def test_follower_clock_seam_rate_adjust_follows_the_sink() -> None:
-    # Ring sink: OFF. A blocking slot handshake gives the rate controller
-    # nothing to adjust to, and on a ring capture the request cannot be
-    # actuated at all — snapclient is the tracker.
     assert (
         _follower_driver_domain_devices(RING_ACTIVE_PLAYBACK_DEVICE)[
             "enable_rate_adjust"
         ]
         is False
     )
-    # DAC sink: unchanged from the pre-ring emit.
     assert (
         _follower_driver_domain_devices("hw:CARD=DAC8x,DEV=0")["enable_rate_adjust"]
         is True
@@ -819,9 +754,8 @@ def test_follower_clock_seam_rate_adjust_follows_the_sink() -> None:
 
 @pytest.mark.parametrize("playback_device", _PLAYBACK_BRANCHES)
 def test_follower_capture_is_the_raw_grouping_ring(playback_device: str) -> None:
-    # The ring PCM is opened directly: a `plug` wrapper would insert a
-    # conversion in front of a single-valued hw_params, and the format has to
-    # be the one the conf.d block declares or the open fails at negotiation.
+    # A `plug` wrapper would convert in front of single-valued hw_params, and any format but the
+    # conf.d one fails at open.
     assert "plug" not in GROUPING_RING_PCM
     assert GROUPING_RING_FORMAT == "S16_LE"
     devices = _follower_driver_domain_devices(playback_device)

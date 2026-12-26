@@ -35,9 +35,6 @@ from tests._log_events import event_fields
 from tests._playout import FakeTts
 
 
-# --- Fakes ---
-
-
 class _FakeBackend:
     def __init__(self, samples_24k: int = 240, pcm: bytes | None = None) -> None:
         self._pcm = pcm if pcm is not None else b"\x00\x00" * samples_24k
@@ -63,17 +60,12 @@ def _tone_pcm(
 
 
 def _hand_write_wav(path: str, pcm_24k: bytes) -> None:
-    """Helper: write a valid 24kHz mono 16-bit WAV at `path` (matches
-    the format the generator now writes)."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with wave.open(path, "wb") as f:
         f.setnchannels(WAV_CHANNELS)
         f.setsampwidth(WAV_SAMPLE_WIDTH)
         f.setframerate(WAV_RATE)
         f.writeframes(pcm_24k)
-
-
-# --- regenerate ---
 
 
 def test_regenerate_skips_when_cached(tmp_path):
@@ -86,7 +78,6 @@ def test_regenerate_skips_when_cached(tmp_path):
     )
     written1 = mgr.regenerate()
     assert set(written1) == {c.slug for c in CUES}
-    # Second pass: everything cached → no new writes.
     backend.calls.clear()
     written2 = mgr.regenerate()
     assert written2 == []
@@ -139,9 +130,6 @@ def test_regenerate_without_backend_raises(tmp_path):
 
 
 def test_regenerate_after_hostname_change_writes_new_file_and_prunes(tmp_path):
-    """The whole point of content-addressable caching: editing
-    JASPER_MANAGEMENT_URL → next regenerate writes a new file with a
-    different hash AND prunes the old one."""
     backend = _FakeBackend()
     mgr_old = AudioCueManager(
         sounds_dir=str(tmp_path), hostname="old.local",
@@ -160,14 +148,10 @@ def test_regenerate_after_hostname_change_writes_new_file_and_prunes(tmp_path):
     new_file = cue_filename(cue, "new.local", "Aoede")
     assert (tmp_path / new_file).exists()
     assert old_file != new_file
-    # Stale file pruned.
     assert not (tmp_path / old_file).exists()
 
 
 class _FailOnFirstBackend:
-    """Raises on the first synthesise call, then succeeds — models a
-    text-specific TTS failure that should NOT abort the whole batch."""
-
     def __init__(self, samples_24k: int = 240) -> None:
         self._pcm = b"\x00\x00" * samples_24k
         self.calls: list[str] = []
@@ -180,8 +164,6 @@ class _FailOnFirstBackend:
 
 
 def test_regenerate_isolates_per_cue_failure(tmp_path, caplog):
-    """One cue's exhausted-retry synthesis failure must not abort the
-    batch — every sibling cue still gets synthesised on the same pass."""
     backend = _FailOnFirstBackend()
     mgr = AudioCueManager(
         sounds_dir=str(tmp_path),
@@ -193,21 +175,15 @@ def test_regenerate_isolates_per_cue_failure(tmp_path, caplog):
     with caplog.at_level(_logging.WARNING):
         written = mgr.regenerate()
 
-    # The failing cue is the first CUES entry; all the rest succeeded.
     failed_slug = CUES[0].slug
     assert failed_slug not in written
     assert set(written) == {c.slug for c in CUES if c.slug != failed_slug}
     assert len(written) == len(CUES) - 1
 
-    # Failed cue is not on disk; a sibling is.
     assert not mgr.is_cached(CUES[0])
     assert mgr.is_cached(CUES[1])
 
-    # Failure is observable, not swallowed silently.
     assert event_fields(caplog, "cue.regenerate_failed")["slug"] == failed_slug
-
-
-# --- introspection ---
 
 
 def test_status_reports_cached_and_not_cached(tmp_path):
@@ -221,19 +197,14 @@ def test_status_reports_cached_and_not_cached(tmp_path):
     mgr.regenerate()
     s_after = mgr.status()
     assert all(entry["cached"] is True for entry in s_after)
-    # Each entry has the rendered text and expected filename.
     for entry in s_after:
         assert entry["expected_filename"].startswith(entry["slug"] + "-")
         assert entry["rendered_text"]
         assert entry["description"]
 
 
-# --- play ---
-
-
 def _assert_outcome(mgr, outcome, reason, *, slug, count=1):
-    """The whole `last` record plus that outcome's count — one play()
-    attempt records exactly once, whatever path it took."""
+    """One play() records exactly once, whatever path it took."""
     snap = mgr.snapshot()
     assert snap["last"] == {
         "outcome": outcome, "reason": reason, "slug": slug,
@@ -255,8 +226,7 @@ def test_play_queues_pcm_to_tts_playout_when_cached(tmp_path):
     assert ok is True
     assert len(tts.writes) == 1
     assert tts.drain_calls == 1
-    # WAVs are at Gemini's native 24kHz mono — 240 samples = 480 bytes.
-    # TtsPlayout upsamples to 48k internally; the manager doesn't.
+    # 240 samples at 24 kHz mono are 480 bytes. TtsPlayout upsamples to 48 kHz, not the manager.
     assert len(tts.writes[0]) == 480
 
     _assert_outcome(mgr, "delivered", "ok", slug="spend_cap_reached")
@@ -310,9 +280,6 @@ def test_speak_text_passes_measured_dynamic_source_profile(tmp_path):
     assert profile.source_lufs < 0.0
     assert profile.source_peak_dbfs < 0.0
     assert profile.confidence == 1.0
-
-
-# --- speak_text outcome recording ---
 
 
 class _RaisingSynthesisBackend:
@@ -469,11 +436,8 @@ def test_play_unknown_slug_returns_false(tmp_path):
 
 
 def test_play_falls_back_to_stale_when_expected_hash_missing(tmp_path):
-    """If the expected hash file is missing but a stale-hash file
-    exists for the same slug, play that. Stale > silent."""
+    """A stale cue is better than silence."""
     cue = find("spend_cap_reached")
-    # Hand-write a "stale" file under a hash that doesn't match the
-    # current (hostname, voice) inputs.
     stale_path = tmp_path / f"{cue.slug}-stale01.wav"
     _hand_write_wav(str(stale_path), b"\x00\x00" * 100)
 
@@ -482,7 +446,6 @@ def test_play_falls_back_to_stale_when_expected_hash_missing(tmp_path):
         sounds_dir=str(tmp_path), hostname="current.local", voice="Aoede",
         tts_playout=tts,
     )
-    # Sanity: expected path is a different filename.
     assert mgr.expected_path(cue) != str(stale_path)
     ok = asyncio.run(mgr.play("spend_cap_reached"))
     assert ok is True
@@ -493,9 +456,7 @@ def test_play_falls_back_to_stale_when_expected_hash_missing(tmp_path):
 
 
 def test_play_returns_false_when_no_cache_and_no_stale(tmp_path):
-    """Empty sounds dir + no stale fallback → silent failure but no
-    exception. Same UX we have today, but the warning surfaces in
-    logs / jasper-doctor so an operator can see the cause."""
+    """No exception, and the recorded outcome shows an operator the cause of the silence."""
     tts = FakeTts()
     mgr = AudioCueManager(
         sounds_dir=str(tmp_path), hostname="jts.local", voice="Aoede",
@@ -534,8 +495,6 @@ def test_cue_write_failure_is_reported(tmp_path, operation, failure):
 
 
 def test_play_records_failed_on_wav_read_error(tmp_path):
-    """A cached file that isn't a readable WAV (truncated write, disk
-    corruption) fails closed with a read_error outcome, never raises."""
     cue = find("spend_cap_reached")
     mgr = AudioCueManager(
         sounds_dir=str(tmp_path), hostname="jts.local", voice="Aoede",
@@ -595,12 +554,8 @@ async def test_cue_manager_defers_repeated_cancellation_through_drain(
         await playing
 
 
-# --- TTS-model change invalidation ---
-
-
 class _ModelledBackend(_FakeBackend):
-    """Fake exposing the `.model` property the three shipped generators
-    (Gemini/OpenAI/Grok) have — what `backend_model()` reads."""
+    """The three shipped generators have the `.model` property that `backend_model()` reads."""
 
     def __init__(self, model: str) -> None:
         super().__init__()
@@ -608,10 +563,6 @@ class _ModelledBackend(_FakeBackend):
 
 
 def test_regenerate_after_model_change_writes_new_file_and_prunes(tmp_path):
-    """Flipping the TTS model (JASPER_GEMINI_TTS_MODEL, or a provider
-    default bump) must invalidate baked WAVs exactly like a hostname or
-    voice change: next regenerate writes a new hash and prunes the old
-    one."""
     from jasper.voice.cues.generator import cue_path
 
     cue = find("spend_cap_reached")
@@ -627,18 +578,16 @@ def test_regenerate_after_model_change_writes_new_file_and_prunes(tmp_path):
         sounds_dir=str(tmp_path), hostname="jts.local",
         voice="Aoede", backend=_ModelledBackend("model-new"),
     )
-    assert mgr_new.is_cached(cue) is False  # model change busts the cache
+    assert mgr_new.is_cached(cue) is False
     mgr_new.regenerate(slug="spend_cap_reached")
     new_path = cue_path(str(tmp_path), cue, "jts.local", "Aoede", "model-new")
     assert os.path.isfile(new_path)
     assert new_path != old_path
-    assert not os.path.isfile(old_path)  # stale model's WAV pruned
+    assert not os.path.isfile(old_path)
 
 
 def test_model_change_invalidates_for_each_provider_backend(tmp_path):
-    """Per-backend check against the real generator classes (no
-    network at construction): for each of Gemini/OpenAI/Grok, a manager
-    built with model A does not consider model B's bake cached."""
+    """The real generator classes: construction makes no network call."""
     from jasper.voice.cues.generator import (
         GeminiTTSGenerator,
         GrokTTSGenerator,
@@ -659,9 +608,6 @@ def test_model_change_invalidates_for_each_provider_backend(tmp_path):
 
 
 def test_speak_text_cache_keyed_on_backend_model(tmp_path):
-    """Dynamic-text WAVs are model-keyed too: the same phrase under a
-    different model synthesises fresh instead of reusing the old
-    model's audio."""
     text = "Your timer is up."
     tts = FakeTts()
     backend_a = _ModelledBackend("model-a")
@@ -671,7 +617,6 @@ def test_speak_text_cache_keyed_on_backend_model(tmp_path):
     )
     assert asyncio.run(mgr_a.speak_text(text)) is True
     assert backend_a.calls == [text]
-    # Same model: cache hit, no second synthesis.
     assert asyncio.run(mgr_a.speak_text(text)) is True
     assert backend_a.calls == [text]
 
@@ -681,7 +626,7 @@ def test_speak_text_cache_keyed_on_backend_model(tmp_path):
         voice="Aoede", backend=backend_b, tts_playout=tts,
     )
     assert asyncio.run(mgr_b.speak_text(text)) is True
-    assert backend_b.calls == [text]  # re-synthesised under the new model
+    assert backend_b.calls == [text]
 
 
 @pytest.mark.parametrize(
@@ -707,16 +652,13 @@ def test_play_uses_fallback_cue_when_remedy_cue_is_not_baked(
     assert asyncio.run(mgr.play(slug)) is True
     assert len(tts.writes) == 1
 
-    # One user-visible attempt, one record: the delegated cue is not
-    # counted a second time as "delivered".
+    # One attempt, one record: the delegated cue does not also count as "delivered".
     _assert_outcome(mgr, "fallback", "ok", slug=slug)
     assert mgr.snapshot()["counts"]["delivered"] == 0
 
 
 def test_play_reports_the_delegates_failure_when_the_fallback_is_unbaked(tmp_path):
-    """Nothing baked at all: the attempt is one silent failure, reported
-    with the DELEGATE's slug and reason rather than a delivered-looking
-    fallback — regenerating the delegate is what would fix the silence."""
+    """The record names the delegate: to bake the delegate is what ends the silence."""
     mgr = AudioCueManager(
         sounds_dir=str(tmp_path), hostname="jts.local", voice="Aoede",
         backend=_FakeBackend(), tts_playout=FakeTts(),
@@ -729,8 +671,6 @@ def test_play_reports_the_delegates_failure_when_the_fallback_is_unbaked(tmp_pat
 
 
 def test_play_terminates_on_a_fallback_cycle(tmp_path, monkeypatch):
-    """A registry whose fallbacks loop records one failure instead of
-    recursing until RecursionError."""
     cycle = {
         "a_cue": CueDef(
             slug="a_cue", template="a", description="d", fallback="b_cue",
@@ -751,8 +691,7 @@ def test_play_terminates_on_a_fallback_cycle(tmp_path, monkeypatch):
 
 
 def test_play_records_cancellation_and_re_raises(tmp_path):
-    """Barge-in cancels the drain wait on the busiest cue path. The attempt
-    is a recorded skip; the cancellation still reaches the caller."""
+    """Barge-in cancels the drain wait."""
 
     async def cancel_drain() -> None:
         raise asyncio.CancelledError
@@ -770,9 +709,7 @@ def test_play_records_cancellation_and_re_raises(tmp_path):
 
 
 def test_play_records_an_unexpected_error_and_returns_false(tmp_path, monkeypatch):
-    """An exception the play path does not classify (a sounds-dir listdir
-    that raises, say) must not escape into a failure handler, and must not
-    leave the attempt unrecorded."""
+    """An unclassified error must not escape into a failure handler, and must leave a record."""
     mgr = AudioCueManager(
         sounds_dir=str(tmp_path), hostname="jts.local", voice="Aoede",
         tts_playout=FakeTts(),

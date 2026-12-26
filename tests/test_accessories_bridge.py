@@ -36,8 +36,7 @@ from jasper.platform.control_client import ControlError, ControlResponse
 from ._async_wait import wait_until
 
 
-# Window short enough that tests finish quickly but long enough that
-# the asyncio scheduler can resolve event ordering deterministically.
+# Long enough for the scheduler to order the events, short enough for a fast test.
 WINDOW_MS = 30
 WINDOW_SEC = WINDOW_MS / 1000.0
 
@@ -107,9 +106,6 @@ async def test_unmapped_tap_count_is_silent():
 
 
 async def test_http_error_does_not_break_subsequent_taps():
-    """If one dispatch fails (jasper-control down → ControlError), the
-    counter must keep working for later taps. We've been bitten by "one
-    failure poisons the supervisor" in async code before."""
     calls: List[str] = []
     state = {"fail_next": True}
 
@@ -117,9 +113,6 @@ async def test_http_error_does_not_break_subsequent_taps():
         calls.append(path)
         if state["fail_next"]:
             state["fail_next"] = False
-            # jasper-control is down: the control client raises ControlError
-            # when the localhost connect is refused. The bridge catches it
-            # via `except ControlError`. Must not crash the reader task.
             raise ControlError("simulated: jasper-control down")
         return ControlResponse(200, b"")
 
@@ -130,19 +123,13 @@ async def test_http_error_does_not_break_subsequent_taps():
     tc = _TapCounter(post, action, "fake", "KEY_FAKE")
     tc.hit()
     await asyncio.sleep(WINDOW_SEC * 2)
-    # First fired and was caught — call recorded, no exception.
     assert calls == ["/transport/toggle"]
-    # Second works.
     tc.hit()
     await asyncio.sleep(WINDOW_SEC * 2)
     assert calls == ["/transport/toggle", "/transport/toggle"]
 
 
 async def test_post_once_failure_emits_canonical_event(caplog):
-    """Pin the migrated knob.action.failed emit: the canonical
-    log_event helper must render the device/key/err fields in logfmt,
-    quoting the free-text error (spaces + colon force quoting)."""
-
     async def post(method: str, path: str, body: Optional[dict]) -> ControlResponse:
         raise ControlError("simulated: jasper-control down")
 
@@ -155,17 +142,11 @@ async def test_post_once_failure_emits_canonical_event(caplog):
     )
 
 
-# A device label is an untrusted, host-provided string (the kernel's
-# device name, which a BT accessory can advertise with spaces). The
-# `+`-signed coalesced delta is the most plausible byte-diff site if a
-# future refactor changed the render. Both get pinned below.
+# A Bluetooth accessory chooses its own name, so a device label is untrusted and can have spaces.
 _SPACED_DEVICE = "Anti cater VK-01"
 
 
 async def test_coalescer_adjust_emits_canonical_event(caplog):
-    """Pin the migrated knob.adjust emit (success path in _Coalescer):
-    the untrusted device label is quoted because it contains spaces,
-    and the signed delta renders unquoted as a bare `+N` token."""
     calls: List[str] = []
 
     async def post(method: str, path: str, body: Optional[dict]) -> ControlResponse:
@@ -179,7 +160,6 @@ async def test_coalescer_adjust_emits_canonical_event(caplog):
     with caplog.at_level(logging.INFO, logger="jasper.accessories.bridge"):
         cz.hit()
         cz.hit()
-        # Wait past the coalesce window so the deferred flush fires.
         await asyncio.sleep(COALESCE_WINDOW_SEC * 2)
     assert calls == ["/volume/adjust"]
     assert caplog.records[-1].getMessage() == (
@@ -188,8 +168,6 @@ async def test_coalescer_adjust_emits_canonical_event(caplog):
 
 
 async def test_coalescer_flush_timer_is_not_pushed_out_by_burst(monkeypatch):
-    """A second hit shortly before the window ends should join the
-    first batch without delaying it."""
     monkeypatch.setattr(bridge_mod, "COALESCE_WINDOW_SEC", 0.05)
     calls: List[int] = []
 
@@ -204,15 +182,12 @@ async def test_coalescer_flush_timer_is_not_pushed_out_by_burst(monkeypatch):
     cz.hit()
     await asyncio.sleep(0.04)
     cz.hit()
-    # Total time is past the first hit's window, but before the old
-    # idle-after-second-hit deadline. This should already have moved.
+    # Past the first hit's window, but inside a window that the second hit would restart.
     await asyncio.sleep(0.03)
     assert calls == [4]
 
 
 async def test_coalescer_flushes_hits_that_arrive_during_post(monkeypatch):
-    """If the control HTTP call is slow, hits during that POST must not
-    be stranded forever behind the in-flight flush task."""
     monkeypatch.setattr(bridge_mod, "COALESCE_WINDOW_SEC", 0.01)
     calls: List[int] = []
     first_post_started = asyncio.Event()
@@ -239,10 +214,6 @@ async def test_coalescer_flushes_hits_that_arrive_during_post(monkeypatch):
 
 
 async def test_tap_failure_emits_canonical_event(caplog):
-    """Pin the migrated knob.tap.failed emit: the untrusted device
-    label and free-text error are both quoted (spaces force quoting),
-    proving the dispatch-error path no longer corrupts logfmt."""
-
     async def post(method: str, path: str, body: Optional[dict]) -> ControlResponse:
         raise ControlError("simulated: jasper-control down")
 
@@ -262,9 +233,7 @@ async def test_tap_failure_emits_canonical_event(caplog):
 
 
 def _install_fake_evdev(monkeypatch, *, input_device, devices: tuple = ()) -> None:
-    """Inject a minimal fake `evdev` module so _read_device imports
-    cleanly on dev hosts that lack the Linux-only package.
-    """
+    """``evdev`` is Linux-only, so a dev host does not have it."""
     fake = types.ModuleType("evdev")
     fake.InputDevice = input_device
     fake.list_devices = lambda: list(devices)
@@ -302,8 +271,7 @@ _CAP = ControlResponse(503, b'{"result":"CAP"}')
 
 
 async def _play_key(monkeypatch, action, script, reply) -> None:
-    """Run one key through the real reader: ints are event values, floats are
-    waits, an exception ends the read loop."""
+    """In ``script`` an int is an event value, a float is a wait, an exception ends the read loop."""
     class _FakeDev:
         name = "WiiM Remote 2"
         info = types.SimpleNamespace(bustype=5, vendor=0x2717, product=0x32B9)
@@ -409,9 +377,7 @@ def test_is_retryable_hold_start_matrix():
     assert bridge_mod._is_retryable_hold_start(
         start, ControlResponse(503, unreachable_body),
     )
-    # A genuine refusal (spend cap, muted, paused, measuring) is also a
-    # 503 but carries no voice_daemon_unreachable reason -- must not be
-    # retried, since a fast retry cannot fix any of those.
+    # A refusal (spend cap, muted, paused, measuring) is also a 503, but a retry cannot fix it.
     assert not bridge_mod._is_retryable_hold_start(
         start, ControlResponse(503, b'{"result":"CAP"}'),
     )
@@ -419,15 +385,13 @@ def test_is_retryable_hold_start_matrix():
         start, ControlResponse(200, b'{"result":"OK"}'),
     )
     assert not bridge_mod._is_retryable_hold_start(start, None)
-    # Same status/body on a different path or method never retries.
     assert not bridge_mod._is_retryable_hold_start(
         end, ControlResponse(503, unreachable_body),
     )
 
 
 async def test_hold_retry_rechecks_pressed_after_retry_timer(monkeypatch):
-    """If release lands just as the retry timer fires, don't start a
-    fresh manual session after the user has let go."""
+    """The user can let go just as the retry timer fires."""
     calls: List[tuple[str, str, Optional[dict]]] = []
     controller = bridge_mod._HoldController(
         post=lambda method, path, body: _record_hold_call(
@@ -466,10 +430,6 @@ async def _record_hold_call(
 
 
 async def test_read_device_open_failure_emits_canonical_event(caplog, monkeypatch):
-    """Pin the migrated knob.open.failed emit through the real
-    _read_device path: when InputDevice() raises OSError, the device
-    label and error are escaped (both carry spaces)."""
-
     def _raises(path):
         raise OSError("simulated: no such device")
 
@@ -495,11 +455,6 @@ async def test_read_device_open_failure_emits_canonical_event(caplog, monkeypatc
 
 
 async def test_read_device_close_emits_canonical_event(caplog, monkeypatch):
-    """Pin the migrated knob.close emit through the real _read_device
-    path: when the read loop raises OSError (unplug / BT out of range),
-    the device label and free-text reason are escaped (both carry
-    spaces)."""
-
     class _FakeDev:
         def __init__(self, path):
             self.info = types.SimpleNamespace(
@@ -529,7 +484,6 @@ async def test_read_device_close_emits_canonical_event(caplog, monkeypatch):
 
     with caplog.at_level(logging.INFO, logger="jasper.accessories.bridge"):
         await _read_device("/dev/input/event9", device, post)
-    # The last line is knob.close; knob.open is emitted first (INFO).
     assert caplog.records[-1].getMessage() == (
         'event=knob.close device="Anti cater VK-01" profile=anticater_vk01 '
         'reason="simulated: device disconnected"'
@@ -547,7 +501,7 @@ def _crashing_bridge(attempts: List[str], name: str):
 def _healthy_bridge(started: asyncio.Event):
     async def bridge() -> None:
         started.set()
-        await asyncio.Event().wait()  # runs until cancelled
+        await asyncio.Event().wait()
 
     return bridge
 
@@ -650,9 +604,8 @@ async def test_bridge_backoff_stays_bounded_through_long_failure_runs(
 async def test_last_error_means_parked_in_backoff_right_now(
     backoff_sec: float, last_error: Optional[str], tmp_path,
 ):
-    """The unit stays `active` either way, so this file is what tells a wedged
-    bridge from one that crashed once and is running again: `last_error` holds
-    only while the bridge waits out its backoff, `restarts` keeps the history."""
+    """The unit stays `active` either way, so only this file tells a bridge in backoff from one
+    that crashed once and runs again."""
     status_path = tmp_path / "status.json"
     retried = asyncio.Event()
     attempts: List[str] = []
@@ -732,8 +685,7 @@ def test_a_mic_is_ready_only_while_its_adapter_is_connected_and_subscribed(
 async def test_a_mic_adapter_publishes_its_link_under_its_source_id(
     monkeypatch, tmp_path,
 ):
-    """Readers find an adapter's readiness in the status entry named by its
-    source id; a link registered anywhere else reads as `adapter_down`."""
+    """A link under any other name reads as `adapter_down`."""
     status_path = tmp_path / "status.json"
 
     async def adapter(link) -> None:
@@ -766,8 +718,6 @@ async def test_a_mic_adapter_publishes_its_link_under_its_source_id(
 
 
 def _install_fake_pyudev(monkeypatch, observers: Optional[List] = None) -> None:
-    """Inject a minimal fake `pyudev` so the HID bridge's discovery and
-    hot-plug loop run on dev hosts."""
     fake = types.ModuleType("pyudev")
     fake.Context = lambda: None
     fake.Monitor = types.SimpleNamespace(
@@ -791,7 +741,6 @@ def _install_fake_pyudev(monkeypatch, observers: Optional[List] = None) -> None:
 
 
 async def _fire_udev(observers: List, action: str, node: str) -> None:
-    """Deliver one udev action to the bridge, once its observer is up."""
     loop = asyncio.get_running_loop()
     deadline = loop.time() + 5.0
     while not observers:
@@ -827,10 +776,8 @@ async def test_a_dead_reader_is_reported_and_re_armed(
     rearm_sec: float, starts: int, state: str,
     last_error: Optional[str], restarts: int,
 ):
-    """A reader that ends on anything but OSError (an evdev lookup, a
-    ControlError escaping the tap path) leaves the knob dead while the
-    bridge coroutine is still healthy — so the per-device entry, not the
-    bridge's own, is what says so."""
+    """A reader that ends on an error other than OSError leaves the knob dead while the bridge
+    coroutine is healthy, so only the per-device entry shows it."""
     node = "/dev/input/event9"
     device = _profile(keymap={})
     attempts: List[str] = []
@@ -879,10 +826,6 @@ async def test_a_dead_reader_is_reported_and_re_armed(
 
 
 async def test_opening_a_reader_emits_a_structured_event(monkeypatch, caplog):
-    """`_ReaderHealth.opened` must reach the journal (event=knob.opened), not
-    just the in-memory status dict `register` publishes — a log-tailing tool
-    or jasper-doctor has no other way to see a reader come up.
-    """
     node = "/dev/input/event9"
     device = _profile(keymap={})
     opened = asyncio.Event()
@@ -918,10 +861,8 @@ async def test_opening_a_reader_emits_a_structured_event(monkeypatch, caplog):
 
 
 def test_udev_drop_storm_coalesces_into_one_forced_publish(monkeypatch):
-    """`udev_event_dropped` runs on the loop thread the queue bound protects,
-    so a storm of drops must not each do a synchronous `atomic_write_json` —
-    the counter accumulates, and only the first drop in the throttle window
-    forces a publish."""
+    """`udev_event_dropped` runs on the loop thread, so a storm must not do one synchronous
+    `atomic_write_json` for each drop."""
     readers = bridge_mod._ReaderHealth()
     publishes: List[int] = []
     readers.register(lambda: publishes.append(readers.udev_queue["dropped"]))
@@ -936,9 +877,6 @@ def test_udev_drop_storm_coalesces_into_one_forced_publish(monkeypatch):
 async def test_udev_queue_overflow_drops_and_counts_instead_of_growing(
     monkeypatch,
 ):
-    """A hot-plug storm must not grow the udev queue without bound: once the
-    consumer is busy and the bound is full, `_udev_cb` drops the event and
-    counts it via `_ReaderHealth` rather than growing the queue further."""
     device = _profile(keymap={})
 
     class _NeverWiredUp(_FakeInputDevice):
@@ -949,8 +887,7 @@ async def test_udev_queue_overflow_drops_and_counts_instead_of_growing(
     _install_fake_evdev(monkeypatch, input_device=_NeverWiredUp)
     _install_fake_pyudev(monkeypatch, observers)
     monkeypatch.setattr(bridge_mod, "lookup", lambda _vid, _pid: device)
-    # Long enough that the settle ladder never finishes during the test, so
-    # the consumer stays stuck processing the first "add" for the duration.
+    # The settle ladder never ends in this test, so the consumer stays on the first "add".
     monkeypatch.setattr(bridge_mod, "UDEV_SETTLE_SEC", 3600.0)
     monkeypatch.setattr(bridge_mod, "UDEV_QUEUE_MAXSIZE", 1)
 
@@ -959,12 +896,10 @@ async def test_udev_queue_overflow_drops_and_counts_instead_of_growing(
         bridge_mod._run_hid_bridge("http://127.0.0.1:8780", readers),
     )
     try:
-        # Consumed immediately (the queue starts empty), which stalls the
-        # consumer in its settle sleep for the rest of the test.
+        # The consumer takes this one and stalls.
         await _fire_udev(observers, "add", "/dev/input/event9")
-        # Fills the bound (maxsize=1)...
+        # This one fills the queue, and the next three overflow it.
         await _fire_udev(observers, "add", "/dev/input/event10")
-        # ...and these three overflow it.
         for extra in ("event11", "event12", "event13"):
             await _fire_udev(observers, "add", f"/dev/input/{extra}")
 
@@ -982,7 +917,6 @@ async def test_udev_queue_overflow_drops_and_counts_instead_of_growing(
 async def test_an_unplug_drops_the_reader_instead_of_counting_a_restart(
     monkeypatch, caplog,
 ):
-    """A clean unplug is not a failure."""
     node = "/dev/input/event9"
     device = _profile(keymap={})
     opened = asyncio.Event()
@@ -1027,9 +961,8 @@ async def test_an_unplug_drops_the_reader_instead_of_counting_a_restart(
 async def test_a_node_that_is_not_openable_yet_is_retried_until_it_settles(
     monkeypatch,
 ):
-    """udev fires "add" before the kernel finishes wiring up
-    /dev/input/event*, so the open is retried on the settle ladder. The
-    reader that finally opens is a first open, not a restart."""
+    """udev fires "add" before the kernel has wired up /dev/input/event*, so the open is retried.
+    The reader that then opens is a first open, not a restart."""
     node = "/dev/input/event9"
     device = _profile(keymap={})
     opened = asyncio.Event()
@@ -1073,9 +1006,7 @@ async def test_a_node_that_is_not_openable_yet_is_retried_until_it_settles(
 
 
 def test_every_declared_adapter_mic_has_an_in_process_adapter():
-    """The registry's adapter profiles and this process's adapters are one
-    fact: a profile whose published source id nothing here produces would
-    reconcile clean and stream nothing."""
+    """A profile whose source id nothing here produces would reconcile clean and stream nothing."""
     published = {
         profile.mic.capture_profile_id
         for profile in KNOWN_PROFILES
@@ -1088,7 +1019,6 @@ def test_every_declared_adapter_mic_has_an_in_process_adapter():
 def test_unreadable_published_sources_still_leave_the_button_bridge_running(
     tmp_path,
 ):
-    """Volume and push-to-talk must not depend on the mic half being readable."""
     corrupt = tmp_path / "accessory-adapters.env"
     corrupt.write_text("JASPER_MANUAL_MIC_SOURCES=nonsense\n", encoding="utf-8")
 
@@ -1096,7 +1026,7 @@ def test_unreadable_published_sources_still_leave_the_button_bridge_running(
 
 
 def test_the_reconcilers_plan_selects_its_adapter(tmp_path):
-    """The host runs what the adapter plan names, header and all (ADR-0372)."""
+    """See ADR-0372."""
     plan = tmp_path / "accessory-adapters.env"
     plan.write_text(
         render_manual_mic_env(
@@ -1111,10 +1041,8 @@ def test_the_reconcilers_plan_selects_its_adapter(tmp_path):
 async def test_a_termination_signal_runs_every_bridge_teardown_to_completion(
     monkeypatch, tmp_path,
 ):
-    """Every pair/forget `try-restart`s this unit, and the bridges release real
-    resources in their own finally blocks — GATT StopNotify and the D-Bus
-    socket, the udev observer thread, the evdev fds.
-    """
+    """Each pair or forget runs `try-restart` on this unit, and the bridges release their GATT,
+    D-Bus, udev and evdev handles in their finally blocks."""
     started = asyncio.Event()
     torn_down: List[str] = []
     running = 0
@@ -1154,7 +1082,7 @@ async def test_a_termination_signal_runs_every_bridge_teardown_to_completion(
     await asyncio.wait_for(started.wait(), timeout=5.0)
 
     assert set(handlers) == {signal.SIGINT, signal.SIGTERM}
-    handlers[signal.SIGTERM]()  # what the kernel's signal would reach
+    handlers[signal.SIGTERM]()
 
     await asyncio.wait_for(task, timeout=5.0)
     assert sorted(torn_down) == ["hid", "mic"]
