@@ -14,7 +14,7 @@ from typing import Any, Mapping
 from jasper.platform.log_event import log_event
 from jasper.active_speaker.run.capture_source import SESSION_ENDED_STATUSES
 from jasper.active_speaker.refusals import FAILURE_SCOPE_DAEMON, REASON_GRAPH_RESTORE_FAILED
-from . import correction_capture, correction_runtime
+from . import correction_capture, correction_crossover_v2_state, correction_runtime
 from .chrome import canonical_page
 
 logger = logging.getLogger(__name__)
@@ -93,7 +93,7 @@ def render_page(hostname: str, csrf_token: str = "") -> bytes:
 def handle_status(
     *, capture: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], HTTPStatus]:
-    from . import correction_crossover_backend as backend
+    from . import correction_crossover_backend as backend  # lazy: import cost
 
     payload = backend.status_payload()
     payload["capture"] = dict(capture) if capture else None
@@ -104,7 +104,7 @@ def handle_status(
 
 
 def _build_envelope_logged(status: Mapping[str, Any]) -> dict[str, Any]:
-    from jasper.active_speaker.run.mover_screens import build_crossover_envelope_v2
+    from jasper.active_speaker.run.mover_screens import build_crossover_envelope_v2  # lazy: import cost
 
     envelope = build_crossover_envelope_v2(status)
     log_event(
@@ -131,7 +131,7 @@ def handle_envelope(
     envelope = _build_envelope_logged(status)
     live = status.get("capture") or {}
     if envelope["screen"] in {"awaiting_plan", "finished"} and (not live or live.get("status") in SESSION_ENDED_STATUSES):
-        from jasper.active_speaker.run.plan_choices import round_choices  # lazy: planning reads measurement
+        from jasper.active_speaker.run.plan_choices import round_choices  # lazy: import cost
 
         envelope["round_choices"] = round_choices(status, selected_program)
     return envelope, HTTPStatus.OK
@@ -144,9 +144,7 @@ def handle_reset(
     screen. Driver research and the applied crossover are untouched. The caller has
     already asked a running capture to stop; ``capture`` is only the snapshot for the
     response."""
-    from .correction_crossover_v2_state import reset_v2_journey_state
-
-    reset_v2_journey_state()
+    correction_crossover_v2_state.reset_v2_journey_state()
 
     status, _ = handle_status(capture=capture)
     envelope = _build_envelope_logged(status)

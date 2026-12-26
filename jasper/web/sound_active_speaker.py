@@ -40,10 +40,12 @@ from jasper.output.i2s_hat import (
 )
 from jasper.active_speaker.rear.audition import AUDITION_LAYER_REAR_COMPARE, audition_summary
 from jasper.active_speaker.rear.compare import rear_compare_level
-from jasper.active_speaker.graph.rear_stage import REAR_CALIBRATION_INVALID, RearCalibrationError, read_rear_calibration, rear_is_silent
+from jasper.active_speaker.graph.rear_stage import (
+    REAR_CALIBRATION_INVALID, RearCalibrationError, read_rear_calibration, rear_is_silent,
+)
 from ..control.service_restart import bonded_follower_active
 from jasper.platform.log_event import log_event
-from jasper.platform import wire
+from jasper.platform import restart_broker, wire
 from jasper.platform.paths import I2S_HAT_REBOOT_REQUIRED_PATH
 from jasper.platform.uds import mux_socket_command
 from jasper.output.topology import OutputTopology, OutputTopologyError
@@ -54,7 +56,7 @@ from jasper.output.topology_store import (
     output_topology_mutation,
 )
 from jasper.output.classify import load_state as load_output_hardware_state
-from jasper.audio_hardware.output_topology_runtime import trigger_reconcile
+from jasper.audio_hardware.output_topology_runtime import RECONCILE_UNIT, reset_to_unconfigured, trigger_reconcile
 
 from .sound_profile_apply import _sound_state_write_lock
 
@@ -142,15 +144,13 @@ def _i2s_hat_payload(
 def _save_i2s_hat_payload(
     profile_id: str | None,
 ) -> tuple[dict[str, Any], Mapping[str, Any]]:
-    from jasper.platform.restart_broker import manage_units
-
     with _sound_state_write_lock:
         status = _i2s_hat_payload()
         if not status["available"]:
             raise ValueError(status["reason"] or "I²S HAT setup is unavailable")
         write_i2s_hat_intent(profile_id)
         try:
-            result = manage_units(
+            result = restart_broker.manage_units(
                 I2S_HAT_RECONCILE_UNIT,
                 verb="start",
                 reason="sound i2s hat setting",
@@ -228,8 +228,7 @@ def _refuse_duplicate_physical_outputs(topology: OutputTopology) -> None:
 def _save_output_topology_payload(raw: dict[str, Any]) -> dict[str, Any]:
     """Save speaker intent, parking audio when the layout changes."""
 
-    from jasper.active_speaker.tune.apply.converge import park_and_commit_topology
-    from jasper.audio_hardware.output_topology_runtime import RECONCILE_UNIT, trigger_reconcile
+    from jasper.active_speaker.tune.apply.converge import park_and_commit_topology  # lazy: import cost
 
     with output_topology_mutation() as mutation:
         raw_topology = raw.get("output_topology", raw)
@@ -320,8 +319,6 @@ _RESET_MESSAGES = {
 def _reset_output_topology_payload(raw: Mapping[str, Any]) -> dict[str, Any]:
     """Clear speaker setup to a silent unconfigured topology. No flat graph loads."""
 
-    from jasper.audio_hardware.output_topology_runtime import reset_to_unconfigured
-
     if not isinstance(raw, Mapping):
         raise ValueError("reset request must be an object")
     outcome = reset_to_unconfigured()
@@ -389,8 +386,8 @@ async def _active_speaker_restore_auto_source(*, reason: str) -> dict[str, Any]:
 
 
 def _active_speaker_baseline_profile_payload() -> dict[str, Any]:
-    from jasper.active_speaker.tune.review import compile_commissioning_profile  # lazy: graph compilation imports NumPy
-    from jasper.active_speaker.tune.applied import load_applied_baseline_profile_state  # lazy: graph compilation imports NumPy
+    from jasper.active_speaker.tune.review import compile_commissioning_profile  # lazy: import cost
+    from jasper.active_speaker.tune.applied import load_applied_baseline_profile_state  # lazy: import cost
 
     topology = load_output_topology()
     payload = compile_commissioning_profile(applied_profile=load_applied_baseline_profile_state(), topology=topology)
@@ -413,7 +410,7 @@ async def _active_speaker_baseline_profile_apply_payload(
 ) -> dict[str, Any]:
     """Apply the active-speaker baseline profile through DSP apply."""
 
-    from .correction_crossover_v2_apply import apply_candidate  # lazy: graph compilation imports NumPy
+    from .correction_crossover_v2_apply import apply_candidate  # lazy: import cost
 
     payload = await apply_candidate(
         candidate,
@@ -449,7 +446,9 @@ def _applied_rear_reason(section: Any) -> str:
 
 
 def _cardioid_compare_payload(*, cached_only: bool = False) -> dict[str, Any]:
-    from jasper.active_speaker.tune.applied import applied_layer_names, load_applied_baseline_profile_state  # lazy: numpy startup cost
+    from jasper.active_speaker.tune.applied import (  # lazy: import cost
+        applied_layer_names, load_applied_baseline_profile_state,
+    )
     from jasper.active_speaker.rounds.status import rear_basis_stale  # lazy: import cost
 
     applied = load_applied_baseline_profile_state()

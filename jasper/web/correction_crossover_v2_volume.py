@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from jasper.active_speaker.capture import session_volume
 from jasper.active_speaker.refusals import CrossoverV2Refused
 from jasper.active_speaker.capture.volume_claim import OwnerVolumeDoor, camilla_fader_reader
 
@@ -16,6 +17,7 @@ import threading
 from typing import TYPE_CHECKING, Any
 
 from jasper.active_speaker.capture.session_volume import SessionVolumeRestoreResult
+from jasper.camilla.volume_owner import volume_owner
 from jasper.platform.log_event import log_event
 
 if TYPE_CHECKING:
@@ -30,15 +32,11 @@ _volume_plan: Any = None
 def session_volume_plan() -> Any:
     """The one durable-state-backed SessionVolumePlan this process owns."""
     global _volume_plan
-    from jasper.active_speaker.capture.session_volume import (
-        DEFAULT_SESSION_VOLUME_STATE_PATH,
-        SessionVolumePlan,
-    )
 
     with _volume_plan_lock:
         if _volume_plan is None:
-            _volume_plan = SessionVolumePlan(
-                state_path=DEFAULT_SESSION_VOLUME_STATE_PATH
+            _volume_plan = session_volume.SessionVolumePlan(
+                state_path=session_volume.DEFAULT_SESSION_VOLUME_STATE_PATH
             )
         return _volume_plan
 
@@ -61,7 +59,9 @@ def _refuse_without_a_volume_owner(where: str) -> "CrossoverV2Refused":
     copy comes from the registry because the wizard's 500 arm renders an unmapped
     exception's own string, and internals are not household copy.
     """
-    from jasper.active_speaker.refusals import REASON_INTERNAL_ERROR, REASON_REGISTRY
+    from jasper.active_speaker.refusals import (  # lazy: test boundary (tests/test_crossover_v2_refusal_copy.py)
+        REASON_INTERNAL_ERROR, REASON_REGISTRY,
+    )
 
     log_event(
         logger,
@@ -89,8 +89,6 @@ def _volume_door(
     fader per stimulus against the level the PLAN declares, not against a household
     level.
     """
-    from jasper.camilla.volume_owner import volume_owner
-
     owner = volume_owner()
     if owner is None:
         raise _refuse_without_a_volume_owner(reason)

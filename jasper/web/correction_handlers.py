@@ -19,7 +19,7 @@ from jasper.active_speaker.refusals import ARM_STOP_REASONS, CrossoverV2Refused,
 from jasper.platform.log_event import log_event
 from ..platform.systemd import no_hold
 
-from . import correction_capture, correction_runtime
+from . import correction_capture, correction_crossover_flow, correction_runtime
 from .correction_capture import (
     CaptureKind,
     _session_lock,
@@ -111,7 +111,9 @@ def _handle_crossover_v2_capture(
 ) -> dict[str, Any]:
     raw = correction_runtime.read_json_body(handler)
 
-    from . import correction_crossover_backend, correction_crossover_v2 as v2host, correction_crossover_v2_volume as v2volume  # lazy: avoid measurement-stack import cost on unused paths
+    from . import (  # lazy: import cost
+        correction_crossover_backend, correction_crossover_v2 as v2host, correction_crossover_v2_volume as v2volume,
+    )
 
     status = correction_crossover_backend.status_payload()
     if v2volume.v2_volume_recovery_active():
@@ -145,7 +147,7 @@ def _handle_crossover_v2_capture(
 
 
 def _handle_crossover_v2_apply(handler: BaseHTTPRequestHandler) -> dict[str, Any]:
-    from .correction_crossover_v2_apply import handle_v2_apply  # lazy: apply-only graph compiler
+    from .correction_crossover_v2_apply import handle_v2_apply  # lazy: import cost
 
     return handle_v2_apply(
         correction_runtime.read_json_body(handler),
@@ -162,8 +164,6 @@ def _handle_crossover_reset() -> tuple[dict[str, Any], HTTPStatus]:
         correction_capture._request_capture_stop("crossover_v2:")
     except ValueError:
         pass
-
-    from . import correction_crossover_flow
 
     correction_capture._clear_terminal_capture("crossover_v2:")
     return correction_crossover_flow.handle_reset(

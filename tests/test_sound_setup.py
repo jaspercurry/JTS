@@ -1096,10 +1096,8 @@ RECONCILE_FAILED = {"ok": False, "error": "private backend detail"}
 
 
 def _stub_reconcile(monkeypatch, result: dict) -> None:
-    monkeypatch.setattr(
-        "jasper.audio_hardware.output_topology_runtime.trigger_reconcile",
-        lambda **_kwargs: result,
-    )
+    for owner in ("jasper.audio_hardware.output_topology_runtime", "jasper.web.sound_active_speaker"):
+        monkeypatch.setattr(f"{owner}.trigger_reconcile", lambda **_kwargs: result)
 
 
 @pytest.mark.parametrize(

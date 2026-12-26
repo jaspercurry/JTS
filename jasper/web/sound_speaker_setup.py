@@ -12,6 +12,7 @@ from typing import Any, Callable, Mapping, TypedDict
 
 from jasper.active_speaker.rounds import setup_steps
 from jasper.active_speaker.declaration import draft as declaration_draft
+from jasper.active_speaker.declaration.crossover_preview import build_crossover_preview
 from jasper.active_speaker.declaration.driver_fields import MINIMUM_CROSSOVER_LABEL
 from jasper.active_speaker.declaration.draft_inputs import drivers_by_target, resolve_design_inputs
 from jasper.active_speaker.declaration.driver_pad import PAD_KINDS
@@ -28,7 +29,9 @@ from jasper.output.speaker_layout import physical_target_id
 from jasper.output.topology import OutputTopologyError
 from jasper.output.topology_store import load_output_topology, load_output_topology_strict
 from jasper.active_speaker.declaration.layout import build_speaker_layout, layout_choices
+from jasper.audio_measurement.geometry import rig
 from jasper.platform.json_fields import CodedFieldError, issue
+from jasper.web.correction_crossover_v2_state import reset_v2_journey_state
 
 from . import sound_active_speaker
 
@@ -104,8 +107,7 @@ def _research_refuses(research: Any) -> bool:
 def _geometry_view(topology) -> dict[str, Any]:
     """The declared rig, and the fields of it that this layout uses; an unreadable one opens with the values it
     still names (ADR-0388)."""
-    from jasper.active_speaker.tune.rear_recipe import DECLARED_INPUTS  # lazy: numpy; sound_setup imports numpy-free
-    from jasper.audio_measurement.geometry import rig  # lazy: numpy; sound_setup imports numpy-free
+    from jasper.active_speaker.tune.rear_recipe import DECLARED_INPUTS  # lazy: import cost
 
     cabinet = list(DECLARED_INPUTS) if topology_rear_cabinets(topology) else []
     placement = list(rig.PLACEMENT_FIELDS) if PURPOSE_SPEAKER in programs_for_topology(topology) else []
@@ -127,7 +129,7 @@ def _geometry_view(topology) -> dict[str, Any]:
 def _cardioid_view(topology, profile: Mapping[str, Any] | None) -> dict[str, Any] | None:
     """Whether the applied ``profile`` plays the rear woofer, and whether a save would, or which sizes it lacks
     (ADR-0509); ``None`` when the speaker is not a cardioid."""
-    from jasper.active_speaker.tune.rear_recipe import declared_rear  # lazy: numpy; sound_setup imports numpy-free
+    from jasper.active_speaker.tune.rear_recipe import declared_rear  # lazy: import cost
     from jasper.active_speaker.rounds.status import rear_basis_stale  # lazy: import cost
 
     declared = declared_rear(topology)
@@ -177,7 +179,7 @@ def _layout_issues() -> list[dict[str, Any]]:
 
 def _run_refusals(topology) -> list[dict[str, Any]]:
     """What the run door refuses in this declaration, each refusal before the driver issues it lists."""
-    from jasper.active_speaker.plan.speaker_inputs import declaration_refusals  # lazy: refusal copy imports NumPy; sound_setup imports numpy-free
+    from jasper.active_speaker.plan.speaker_inputs import declaration_refusals  # lazy: import cost
 
     profile = declaration_draft.load_design_draft(topology=topology).get("driver_safety_profile") or {}
     return [entry for refusal in declaration_refusals(profile)
@@ -190,7 +192,7 @@ def _programs(topology, layers, next_program: str | None = None) -> list[dict[st
 
 def _normal_setup_view(topology, layers) -> SpeakerSetupView:
     """A normal speaker gets the whole signal: its page asks for the layout only (ADR-0485)."""
-    from jasper.active_speaker.tune.applied import applied_previous, load_baseline_profile_state  # lazy: graph domain
+    from jasper.active_speaker.tune.applied import applied_previous, load_baseline_profile_state  # lazy: import cost
 
     return {
         "kind": "normal", "stage": "tune", "layout": layout_view(topology),
@@ -203,8 +205,7 @@ def _normal_setup_view(topology, layers) -> SpeakerSetupView:
 
 
 def load_setup_view() -> SpeakerSetupView:
-    from jasper.active_speaker.tune.applied import applied_layers, load_applied_baseline_profile_state  # lazy: graph domain
-    from jasper.active_speaker.declaration.crossover_preview import build_crossover_preview  # lazy: graph domain
+    from jasper.active_speaker.tune.applied import applied_layers, load_applied_baseline_profile_state  # lazy: import cost
 
     topology = load_output_topology()
     profile = load_applied_baseline_profile_state()
@@ -330,8 +331,6 @@ def save_layout(raw: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def save_geometry(raw: Mapping[str, Any]) -> None:
-    from jasper.audio_measurement.geometry import rig  # lazy: numpy; sound_setup imports numpy-free
-
     # A form posts the fields a person changed, a cleared one as null; `jts-tune` can store others meanwhile.
     stored = _geometry_view(load_output_topology())["values"]
     try:
@@ -344,7 +343,7 @@ def save_geometry(raw: Mapping[str, Any]) -> None:
 
 
 def apply_draft(camilla_factory: Callable[[], Any]) -> dict[str, Any]:
-    from jasper.active_speaker.tune.base import candidate_from_design_draft  # lazy: graph compilation
+    from jasper.active_speaker.tune.base import candidate_from_design_draft  # lazy: import cost
 
     topology = load_output_topology()
     candidate = candidate_from_design_draft(topology, declaration_draft.load_design_draft(topology=topology))
@@ -353,8 +352,6 @@ def apply_draft(camilla_factory: Callable[[], Any]) -> dict[str, Any]:
 
 
 def reset(raw: Mapping[str, Any]) -> dict[str, Any]:
-    from .correction_crossover_v2_state import reset_v2_journey_state  # lazy: import cost on the socket-activated sound host's start
-
     result = sound_active_speaker._reset_output_topology_payload(raw)
     # Else the measure page shows the old run's failure until a new run is staged.
     reset_v2_journey_state()

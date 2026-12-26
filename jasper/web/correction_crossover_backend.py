@@ -17,8 +17,10 @@ from jasper.active_speaker.crossover.applied_verdict import crossover_snapshot_s
 from jasper.active_speaker.tune.apply.status import conductor_status
 from jasper.active_speaker.takes.round_inputs import latest_banked_rounds
 from jasper.active_speaker.crossover.timing_status import timing_status_lines
+from jasper.active_speaker.declaration.draft import load_design_draft
 from jasper.output.topology import topology_config_fingerprint
 from jasper.output.topology_store import load_output_topology
+from jasper.web.correction_crossover_v2_status import crossover_v2_status_block
 
 logger = logging.getLogger(__name__)
 
@@ -29,8 +31,6 @@ def status_payload() -> dict[str, Any]:
     identity = applied_identity(applied)
     payload = conductor_status()
     if payload["active"]:
-        from jasper.active_speaker.declaration.draft import load_design_draft
-
         topology = load_output_topology()
         payload["setup"]["applied_crossover"] = crossover_snapshot_state(
             applied, expected_topology_id=topology.topology_id,
@@ -49,8 +49,6 @@ def status_payload() -> dict[str, Any]:
     payload["timing"] = timing_status_lines(applied, recent.get("speaker"))
     # An unreadable v2 state must never take down the whole status surface.
     try:
-        from .correction_crossover_v2_status import crossover_v2_status_block
-
         v2_block = crossover_v2_status_block()
     except (OSError, RuntimeError, TypeError, ValueError):
         logger.warning("crossover v2 status block unavailable", exc_info=True)

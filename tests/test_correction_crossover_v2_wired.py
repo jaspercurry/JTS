@@ -1153,7 +1153,7 @@ def test_host_aims_only_check_at_the_first_spots_target(monkeypatch, caplog, sen
     target = sensitivity.dbfs_from_db_spl(80.0) + SWEEP_PEAK_TO_RMS_DB if sensitivity is not None else None
     with caplog.at_level(logging.INFO):
         door, analyze, _assessor = correction_run_host.bind_run_door(
-            host=SimpleNamespace(session_volume_plan=lambda: None),
+            stimulus_capture=Mock(),
             device=_device(), evidence_store=None, manifest=SimpleNamespace(calibration={}, capture_record=dict),
             production=SimpleNamespace(graph=None), conductor=conductor, refs={},
             ceiling_s=30, ceiling_db_spl=85, camilla_factory=None,
@@ -1205,7 +1205,7 @@ def test_each_banked_curve_carries_the_band_its_window_trusts(monkeypatch, caplo
     monkeypatch.setattr(correction_run_host, "predictive_program_for_spec", lambda _context: None)
     monkeypatch.setattr(correction_run_host, "load_declared_geometry", declared_room)
     correction_run_host.bind_run_door(
-        host=SimpleNamespace(session_volume_plan=lambda: None),
+        stimulus_capture=Mock(),
         device=_device(), evidence_store=None, manifest=SimpleNamespace(calibration={}, capture_record=dict),
         production=SimpleNamespace(graph=None), conductor=conductor,
         refs={}, ceiling_s=30, ceiling_db_spl=85, camilla_factory=None,

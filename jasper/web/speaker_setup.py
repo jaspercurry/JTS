@@ -31,6 +31,7 @@ from ..identity.speaker_name import (
     validate_room,
     write_state,
 )
+from jasper.bluetooth import adapter as bluetooth_adapter
 from jasper.platform.atomic_io import atomic_write_text
 from jasper.platform.env_load import SPEAKER_NAME_ENV_PATH
 from ..identity.reader import resolve_hostname
@@ -284,9 +285,7 @@ def _apply_name(name: str) -> bool:
     _write_bluez_main_conf_name(name)
     bluetooth_alias_applied = False
     try:
-        from ..bluetooth.adapter import set_alias as set_bluetooth_alias  # lazy: optional dbus-next
-
-        asyncio.run(set_bluetooth_alias(name))
+        asyncio.run(bluetooth_adapter.set_alias(name))
         bluetooth_alias_applied = True
         log_event(logger, "speaker_name.bluetooth_alias", name=repr(name), result="ok")
     except Exception as e:  # noqa: BLE001

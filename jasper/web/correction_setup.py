@@ -29,7 +29,7 @@ from urllib.parse import parse_qs, urlparse
 
 
 from jasper.active_speaker.capture import session_volume as volume_plan
-from jasper.active_speaker.refusals import REASON_GRAPH_RESTORE_FAILED
+from jasper.active_speaker.refusals import CrossoverV2Refused, REASON_GRAPH_RESTORE_FAILED
 from jasper.active_speaker.state_paths import DEFAULT_CAMPAIGN_ROOT
 from jasper.camilla.client import CamillaUnavailable
 from jasper.volume.volume_process import install_env_canonical_target_provider
@@ -49,13 +49,15 @@ from ._common import (
     route_path,
     send_html_response,
 )
-from . import correction_capture, correction_handlers, correction_runtime
+from . import _wizard_cli, correction_capture, correction_crossover_flow, correction_handlers, correction_runtime
 from .correction_runtime import (
     BadRequest,
     logger,
     refusal_envelope,
 )
 from jasper.active_speaker import state_paths
+from jasper.camilla import apply as dsp_apply
+from jasper.platform import systemd
 
 
 class _Handler(WizardHandler):
@@ -206,7 +208,6 @@ def _dispatch_crossover(handler: _Handler) -> None:
         except ValueError as e:
             # A refusal or a malformed body is the caller being told no: WARNING.
             # Anything else is the speaker faulting on its own apply path: ERROR.
-            from jasper.active_speaker.refusals import CrossoverV2Refused
             if isinstance(e, (BadRequest, CrossoverV2Refused)):
                 log_event(
                     logger,
@@ -304,7 +305,6 @@ def _dispatch_crossover(handler: _Handler) -> None:
 
 
 def _get_crossover(handler: _Handler) -> None:
-    from . import correction_crossover_flow
     ctx = begin_request(handler)
     handler._send_html(
         correction_crossover_flow.render_page(
@@ -314,7 +314,7 @@ def _get_crossover(handler: _Handler) -> None:
 
 
 def _get_measurements(handler: _Handler) -> None:
-    from . import correction_measurements
+    from . import correction_measurements  # lazy: import cost
     ctx = begin_request(handler)
     handler._send_html(
         correction_measurements.render_page(
@@ -324,7 +324,7 @@ def _get_measurements(handler: _Handler) -> None:
 
 
 def _get_measurements_data(handler: _Handler) -> None:
-    from . import correction_measurements
+    from . import correction_measurements  # lazy: import cost
 
     query = parse_qs(urlparse(handler.path).query)
     run_a_id = (query.get("a") or [""])[0] or None
@@ -346,8 +346,6 @@ def _get_measurements_data(handler: _Handler) -> None:
 
 
 def _get_crossover_status(handler: _Handler) -> None:
-    from . import correction_crossover_flow
-
     def _crossover_status(_handler):
         # Status reads enforce the session's wall-clock ceiling (an in-memory
         # check first).
@@ -360,8 +358,6 @@ def _get_crossover_status(handler: _Handler) -> None:
 
 
 def _get_crossover_envelope(handler: _Handler) -> None:
-    from . import correction_crossover_flow
-
     def _crossover_envelope(_handler):
         # As in `_get_crossover_status`: the wizard and remote driver poll here.
         correction_capture._enforce_session_volume_ceiling(v2volume)
@@ -435,7 +431,6 @@ def make_server(
     """``idle_hold`` is ``IdleShutdownTracker.hold``: it lets a route keep the
     socket-activated process alive across background work it starts but does not
     await."""
-    from ..platform import systemd
     return systemd.make_http_server(
         target, _make_handler_class(hostname=hostname, idle_hold=idle_hold),
     )
@@ -444,13 +439,12 @@ def make_server(
 async def _restore_protected_neutral_program_graph() -> None:
     """Restore an owned temporary graph while its retained anchor still matches."""
 
-    from jasper.active_speaker.graph.emit.program import protected_neutral_program_origin
-    from jasper.active_speaker.capture.wiring import confirm_graph_is_live
-    from jasper.active_speaker.capture.session_graph import temporary_graph_anchor
-    from jasper.camilla.apply import dsp_writer_lock
+    from jasper.active_speaker.graph.emit.program import protected_neutral_program_origin  # lazy: import cost
+    from jasper.active_speaker.capture.wiring import confirm_graph_is_live  # lazy: import cost
+    from jasper.active_speaker.capture.session_graph import temporary_graph_anchor  # lazy: import cost
 
     cam = correction_runtime.camilla_controller()
-    async with dsp_writer_lock(source="crossover_v2_program_startup_recovery"):
+    async with dsp_apply.dsp_writer_lock(source="crossover_v2_program_startup_recovery"):
         live = await cam.get_active_config_raw(best_effort=True)
         origin = protected_neutral_program_origin(live)
         scoped_anchor = await temporary_graph_anchor(cam, live) if origin is None else None
@@ -559,7 +553,6 @@ def _start(args, tracker) -> dict[str, Any]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    from . import _wizard_cli
     # Crossover applies swap the live graph from this process, so their
     # swap duck needs a canonical target to release to.
     install_env_canonical_target_provider()
