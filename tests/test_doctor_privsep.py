@@ -2,21 +2,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Hardware-free behaviour tests for the privsep readability check core.
-
-The check runs as root on the Pi (so it can't use os.access — that would read
-everything) and reasons about a daemon's identity vs each file's mode. These
-tests exercise the pure, identity-parameterized core with tmp files and
-synthetic identities — no systemctl, no real jasper users:
-
-- the headline contract: a non-root daemon's input at 0600-root-style (owner
-  bits only, daemon owns neither uid nor group) FAILS; the same file at 0640
-  group-`jasper` (daemon shares the group) PASSES;
-- glob expansion flags only the unreadable member;
-- absent inputs are not flagged (absent != the present-but-unreadable bug);
-- the household_secret verdict: present-but-unreadable = gate fail-safe-OPENED,
-  present-and-readable = gate enforced, absent = not paired.
-"""
+"""The check runs as root on the Pi, where os.access would read everything, so it
+reasons about a daemon's identity against each file's mode instead."""
 from __future__ import annotations
 
 import os
@@ -36,9 +23,6 @@ def _make(path: Path, mode: int) -> os.stat_result:
     return path.stat()
 
 
-# --------------------------------------------------------------------------- #
-# process_can_read — POSIX owner/group/other precedence
-# --------------------------------------------------------------------------- #
 @pytest.mark.parametrize(
     "mode, as_owner, shares_group, readable",
     [
@@ -63,14 +47,10 @@ def test_process_can_read_follows_posix_precedence(
     assert privsep.process_can_read(st, uid, gids) is readable
 
 
-# --------------------------------------------------------------------------- #
-# _classify_readable_inputs — the headline 0600-fails / 0640-passes contract
-# --------------------------------------------------------------------------- #
 def test_input_at_0640_group_jasper_passes(tmp_path: Path):
     f = tmp_path / "voice_provider.env"
     st = _make(f, 0o640)
-    # Daemon shares the file's group but does not own it (the real scenario:
-    # jasper-control reading a jasper-web-written, group-`jasper` file).
+    # jasper-control reads a file that jasper-web wrote with group `jasper`.
     result = privsep._classify_readable_inputs(
         "daemon reads: jasper-control",
         (str(f),),
@@ -85,7 +65,6 @@ def test_input_at_0640_group_jasper_passes(tmp_path: Path):
 def test_input_at_0600_root_fails_naming_file_and_mode(tmp_path: Path):
     f = tmp_path / "voice_provider.env"
     _make(f, 0o600)
-    # 0600 owned by someone the daemon is not, group not shared -> unreadable.
     result = privsep._classify_readable_inputs(
         "daemon reads: jasper-control",
         (str(f),),
@@ -98,7 +77,6 @@ def test_input_at_0600_root_fails_naming_file_and_mode(tmp_path: Path):
 
 
 def test_wrong_group_0640_fails(tmp_path: Path):
-    """0640 but the daemon shares neither uid nor the file's group -> unreadable."""
     f = tmp_path / "sound_settings.json"
     _make(f, 0o640)
     result = privsep._classify_readable_inputs(
@@ -158,9 +136,7 @@ def test_mixed_present_and_absent_only_checks_present(tmp_path: Path):
     assert result.reason == privsep.REASON_INPUTS_READABLE
 
 
-# --------------------------------------------------------------------------- #
-# household_secret verdict — the fail-safe-open observability case
-# --------------------------------------------------------------------------- #
+# A household secret that is present but unreadable leaves the gate fail-safe OPEN.
 def test_household_secret_present_unreadable_fails_gate_open(tmp_path: Path):
     secret = tmp_path / "household_secret"
     st = _make(secret, 0o600)
@@ -182,8 +158,7 @@ def test_household_secret_present_readable_ok_gate_enforced(tmp_path: Path):
 
 
 def test_household_secret_absent_is_skipped(tmp_path, monkeypatch):
-    """Absent secret = not paired, nothing to verify (skipped). This path
-    returns before any systemctl call, so it is fully hardware-free."""
+    """An absent secret means not paired."""
     from jasper.multiroom import household_credential
 
     monkeypatch.setattr(
@@ -194,12 +169,8 @@ def test_household_secret_absent_is_skipped(tmp_path, monkeypatch):
     assert result.reason == privsep.REASON_HOUSEHOLD_SECRET_ABSENT
 
 
-# --------------------------------------------------------------------------- #
-# unit_runtime_identity — the evidence-cache seams
-# --------------------------------------------------------------------------- #
 def test_unit_runtime_identity_batches_user_group_across_daemons(monkeypatch):
-    """User/Group/SupplementaryGroups are read once for the whole manifest,
-    not once per daemon queried (ADR-0233 rule 4)."""
+    """See ADR-0233 rule 4."""
     from jasper.cli.doctor import _evidence
 
     calls: list[tuple[str, tuple[str, ...]]] = []
@@ -223,9 +194,7 @@ def test_unit_runtime_identity_batches_user_group_across_daemons(monkeypatch):
 
 
 def test_unit_runtime_identity_is_none_when_a_property_is_unreadable(monkeypatch):
-    """A LoadState success with a broken User/Group/SupplementaryGroups read
-    must not misclassify as 'not installed' — it is
-    unknown, like a full systemctl failure."""
+    """Unknown, like a full systemctl failure; never "not installed"."""
     from jasper.cli.doctor import _evidence
 
     def fake_unit_states(units, *, timeout):
@@ -239,9 +208,6 @@ def test_unit_runtime_identity_is_none_when_a_property_is_unreadable(monkeypatch
     assert privsep.unit_runtime_identity("jasper-control") is None
 
 
-# --------------------------------------------------------------------------- #
-# check_daemon_readable_inputs — rolls every unit's verdict into one row.
-# --------------------------------------------------------------------------- #
 @pytest.mark.parametrize(
     "overrides, expected_status, expected_reason",
     [
@@ -271,11 +237,8 @@ def test_unit_runtime_identity_is_none_when_a_property_is_unreadable(monkeypatch
 def test_merged_check_rolls_up_the_manifest(
     monkeypatch, overrides, expected_status, expected_reason
 ):
-    """One row for the whole spec table: `ok` unless a unit's declared inputs
-    are unreadable (`warn`, naming every such unit); a unit skipped for this
-    profile (not installed, user not resolvable, ...) never fails the row alone. When
-    every unit is skipped (e.g. no systemctl), the row itself reports skipped
-    rather than ok (ADR-0233 rule 3: a check that did not run says skipped)."""
+    """A unit skipped for this profile never fails the row alone. When every unit
+    is skipped, the row says skipped, not ok (ADR-0233 rule 3)."""
     def fake_check_daemon(unit: str) -> CheckResult:
         status, reason = overrides.get(unit, ("ok", privsep.REASON_INPUTS_READABLE))
         return CheckResult(f"daemon reads: {unit}", status, unit, reason=reason)
@@ -287,9 +250,6 @@ def test_merged_check_rolls_up_the_manifest(
 
 
 def test_merged_check_is_total_without_systemctl(monkeypatch):
-    """With systemctl unavailable, every real per-daemon check resolves to a
-    skip, and the merged row stays skipped rather than raising or reporting
-    ok — mirrors the pre-merge per-daemon total-without-systemctl guarantee."""
     monkeypatch.setattr(privsep, "unit_runtime_identity", lambda unit: None)
 
     result = privsep.check_daemon_readable_inputs()
@@ -298,7 +258,6 @@ def test_merged_check_is_total_without_systemctl(monkeypatch):
 
 
 def test_classify_warn_overflow_truncates(tmp_path: Path):
-    """Many unreadable files -> detail truncates with a (+N more) marker."""
     paths = []
     for i in range(9):
         f = tmp_path / f"f{i}.env"
@@ -313,21 +272,15 @@ def test_classify_warn_overflow_truncates(tmp_path: Path):
     )
     assert result.status == "warn"
     assert result.reason == privsep.REASON_INPUTS_UNREADABLE
-    # Pure formatting behavior: the shown-list caps at 6 with an overflow marker.
     assert "(+3 more)" in result.detail
 
 
-# --------------------------------------------------------------------------- #
-# MANIFEST vs the committed systemd units
-#
-# MANIFEST hardcodes each non-root daemon's runtime identity and the files it
-# reads. The check resolves identity from the LIVE unit, so a unit edit that
-# desyncs the manifest would make it reason about the wrong identity.
-# --------------------------------------------------------------------------- #
+# MANIFEST hardcodes each non-root daemon's identity and read set. The check takes
+# the identity from the live unit, so a unit edit that desyncs the manifest would
+# make it reason about the wrong one.
 ROOT = Path(__file__).resolve().parents[1]
 
-# The non-root daemons whose read sets this privsep guard covers. Removing one from the
-# manifest should be a conscious edit, not a silent drop.
+# To drop a daemon from the manifest must be a conscious edit.
 _EXPECTED_MANIFEST_UNITS = frozenset(
     {
         "jasper-control",
@@ -340,15 +293,14 @@ _EXPECTED_MANIFEST_UNITS = frozenset(
     }
 )
 
-# The check only reasons about the single `jasper` group dimension, so every
-# declared read must live under a group-`jasper` state tree.
+# The check reasons only about the `jasper` group, so every declared read must
+# live under a group-`jasper` state tree.
 _ALLOWED_PATH_PREFIXES = ("/var/lib/jasper/", "/var/lib/camilladsp/")
 
 
 def _unit_identity(unit_file: Path) -> tuple[str, str, frozenset[str]]:
-    """(User, Group, {SupplementaryGroups}) from a unit file. User/Group take the
-    last assignment (systemd's last-wins); SupplementaryGroups accumulate across
-    every line (systemd unions them)."""
+    """User and Group take the last assignment; SupplementaryGroups accumulate, as
+    in systemd."""
     unit_text = unit_file.read_text()
     return (
         value_for(unit_text, "User") or "",
@@ -381,9 +333,7 @@ def test_each_spec_identity_mirrors_its_unit_file():
 
 
 def test_every_nonroot_jasper_unit_is_classified():
-    """Enumerate every deploy unit declaring User=jasper-*; each must be in the
-    manifest or the explicit out-of-scope set. Catches a new non-root daemon
-    added without a scope decision."""
+    """A new non-root daemon needs a scope decision."""
     manifest_units = {s.unit for s in MANIFEST}
     nonroot: dict[str, str] = {}
     for unit_file in sorted(ROOT.glob("deploy/**/*.service")):
@@ -415,8 +365,6 @@ def test_manifest_paths_stay_in_group_jasper_trees():
 
 
 def test_out_of_scope_units_are_real_and_nonroot():
-    """The out-of-scope allowlist must not rot: each entry must be a real deploy
-    unit that actually runs as a non-root jasper user."""
     for unit in OUT_OF_SCOPE_NONROOT_UNITS:
         matches = list(ROOT.glob(f"deploy/**/{unit}.service"))
         assert matches, f"out-of-scope unit {unit} has no deploy unit file"

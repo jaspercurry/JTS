@@ -2,8 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for the jasper-doctor jasper-outputd checks."""
-
 import json
 
 import pytest
@@ -27,20 +25,14 @@ def _patch_ring_coupled_box(
     active_endpoint: bool = False,
     active_channels: int | None = None,
 ):
-    """Write the outputd.env of a converged box.
-
-    ``active_endpoint=True`` adds the reconciler's endpoint marker, which is
-    what selects the ACTIVE-ring transport shape rather than the full-range
-    stereo Ring B — the marker, never the observed device.
-    """
+    """``active_endpoint`` adds the reconciler's marker, which selects the
+    active-ring transport."""
     env_lines = []
     if active_channels is not None:
         env_lines.append(f"JASPER_OUTPUTD_ACTIVE_CHANNELS={active_channels}")
     if active_endpoint:
-        # An armed box's two facts travel together: the marker, and the ring
-        # PATH it must read. outputd bails at startup on the crossed pair, so a
-        # fixture that armed the marker over Ring B's path would model a box
-        # that cannot boot.
+        # The marker and its ring path travel together: outputd refuses the crossed
+        # pair at startup.
         env_lines.append("JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT=1")
         env_lines.append(
             f"JASPER_OUTPUTD_SHM_RING_PATH={DEFAULT_OUTPUTD_ACTIVE_RING_PATH}"
@@ -53,13 +45,7 @@ def _patch_ring_coupled_box(
 def test_the_doctor_reads_outputd_env_through_the_units_own_layering(
     monkeypatch, tmp_path
 ):
-    """The LAST EnvironmentFile wins, exactly as it does for outputd itself.
-
-    jasper-outputd.service names outputd.env then grouping-outputd.env, so a
-    bonded box's grouping pin overrides the base file. Reading only the base
-    layer reported such a box on an env it is not running — which is what made
-    the transport checks contradict the grouping doctor.
-    """
+    """The last EnvironmentFile wins, as it does for outputd itself."""
     from jasper.fanin.coupling import DAC_CONTENT_LANE_ENV
 
     base = tmp_path / "outputd.env"
@@ -77,12 +63,6 @@ def test_the_doctor_reads_outputd_env_through_the_units_own_layering(
 
 
 def test_outputd_content_bridge_detail_reports_every_mode():
-    """The surviving `/state.content_bridge` readout is a plain mode string.
-
-    Both modes are pinned because one alone would pass if the function hardcoded
-    it, and the malformed shapes prove it degrades to `missing` rather than
-    raising inside a doctor check.
-    """
     from jasper.cli.doctor.audio_runtime_outputd import _outputd_content_bridge_detail
 
     assert (
@@ -104,9 +84,6 @@ def _outputd_aec_clock_payload(
     aec_clock: dict | None = None,
     chip_ref_active: bool = True,
 ) -> bytes:
-    """An outputd STATUS payload whose reference_outputs carries a chip-ref
-    and (optionally) an aec_clock block — the surface check_aec_clock_drift
-    reads."""
     payload = json.loads(_outputd_status_payload().decode())
     payload["reference_outputs"]["chip_ref_pcm"] = chip_ref_pcm
     if chip_ref_pcm is not None:
@@ -142,8 +119,7 @@ def _aec_clock_block(*, verdict: str, status: str, ppm) -> dict:
     [
         _aec_clock_block(verdict="coherent", status="locked", ppm=1.2),
         _aec_clock_block(verdict="compensable", status="locked", ppm=42.0),
-        # The initial lock window. Warning here would cry wolf on every boot,
-        # before the estimator has enough samples.
+        # The initial lock window: the estimator has too few samples yet.
         _aec_clock_block(verdict="fallback", status="observing", ppm=None),
     ],
 )
@@ -200,18 +176,13 @@ def test_aec_clock_drift_stands_down_without_a_chip_reference(monkeypatch):
     assert r.reason == audio_runtime_outputd.REASON_AEC_CLOCK_CHIP_REF_NOT_CONFIGURED
 
 
-# --- the outputd buffer-health check's RING-WIRE branches --------------------
-#
-# `_outputd_buffer_health` validates the shm_ring content geometry and then
-# compares the wire outputd ATTACHED to (published in its top-level `shm_ring`
-# block) against the wire this box's resolver answers. Those are two independent
-# sources, so a disagreement is a real shear — outputd reading a geometry nobody
-# declared — and it is a `fail`, not a detail line. Both axes are pinned because
-# they fail for different reasons and print different remedies.
+# The ring-wire branches of `_outputd_buffer_health`: the wire that outputd
+# attached to, against the wire that this box's resolver answers. The two sources
+# are independent, so a disagreement is a real shear and a `fail`.
 
 
 def _outputd_ring_status(*, fmt="S16_LE", channels=2, period=128, slots=2):
-    """A STATUS payload for an ATTACHED shm_ring outputd, per rust state.rs."""
+    """An attached shm_ring outputd, as rust state.rs publishes it."""
     return {
         "content": {
             "source": "shm_ring",
@@ -242,7 +213,6 @@ def _buffer_health(data):
 
 
 def test_buffer_health_passes_when_the_attached_wire_matches():
-    """An attached wide ring with matching geometry passes."""
     result = _buffer_health(_outputd_ring_status(fmt="S32_LE"))
     assert isinstance(result, str), result
     assert "shm_ring_wire=S32_LE/2ch" in result
@@ -252,11 +222,9 @@ def test_buffer_health_passes_when_the_attached_wire_matches():
 @pytest.mark.parametrize(
     "status_kwargs, reason",
     [
-        # S16_LE is the mismatching FORMAT token: the resolver's default went
-        # WIDE, so an undeclared box's wire IS S32_LE.
+        # The resolver's default is S32_LE.
         ({"fmt": "S16_LE"}, audio_runtime_outputd.REASON_OUTPUTD_RING_FORMAT_SHEAR),
-        # The channels axis has teeth independently of the format axis, so the
-        # format is pinned to the box's default to isolate it.
+        # The default format, to isolate the channels axis.
         (
             {"fmt": "S32_LE", "channels": 6},
             audio_runtime_outputd.REASON_OUTPUTD_RING_CHANNELS_SHEAR,
@@ -275,13 +243,8 @@ def test_buffer_health_fails_on_an_attached_wire_the_box_does_not_declare(
 
 
 def test_buffer_health_skips_the_wire_comparison_before_attach():
-    """Only checked once ATTACHED.
-
-    Before the attach outputd publishes its own DECLARATION, which proves
-    nothing about a ring that does not exist yet. Comparing there would fail a
-    box that is merely starting up — and it would do so with the shear remedy,
-    sending an operator to clear a ring file that is not the problem.
-    """
+    """Before the attach outputd publishes its own declaration, which proves
+    nothing about a ring that does not exist yet."""
     data = _outputd_ring_status(fmt="S32_LE", channels=6)
     data["shm_ring"]["attached"] = False
     result = _buffer_health(data)
@@ -290,13 +253,8 @@ def test_buffer_health_skips_the_wire_comparison_before_attach():
 
 
 def test_buffer_health_resolves_the_wire_with_the_boxs_topology(monkeypatch):
-    """The comparison asks the SAME question the reconciler's gates ask.
-
-    ``ring_b_channels`` is the one per-topology axis in the wire, so resolving it
-    without the topology answers the shipped stereo declaration and would report
-    a shear on a box whose Ring B legitimately carries a different width — the
-    doctor contradicting the reconciler that armed it.
-    """
+    """``ring_b_channels`` is the one per-topology axis of the wire. Resolved
+    without the topology, the doctor contradicts the reconciler."""
     import jasper.route.ring_readiness as rh
     import jasper.fanin.coupling as fc
     import jasper.route.ring_wire as ring_wire
@@ -315,19 +273,13 @@ def test_buffer_health_resolves_the_wire_with_the_boxs_topology(monkeypatch):
         )
 
     monkeypatch.setattr(ring_wire, "resolve_ring_wire", _resolve)
-    # 6 channels is a SHEAR against the shipped resolver and a MATCH against this
-    # topology-derived one, so a passing result proves the topology was threaded.
+    # 6 channels is a shear for the shipped resolver and a match for this one.
     result = _buffer_health(_outputd_ring_status(channels=6))
     assert seen == [sentinel], "the buffer-health wire must be topology-resolved"
     assert isinstance(result, str), result
 
 
-# ===========================================================================
-# _outputd_xrun_rate_warning — the outputd xrun-rate WARN tier
-# ===========================================================================
-
 def _xrun_section(rate_per_hour, last_xrun_age_ms, xrun_count=2):
-    """Minimal outputd STATUS DAC section for the xrun-rate helper."""
     return {
         "xrun_count": xrun_count,
         "xrun_rate_per_hour": rate_per_hour,
@@ -336,14 +288,13 @@ def _xrun_section(rate_per_hour, last_xrun_age_ms, xrun_count=2):
 
 
 def test_outputd_xrun_warning_none_when_no_recent_xrun():
-    """last_xrun_age_ms=null (no xrun ever) → never warn, regardless of rate."""
+    """``last_xrun_age_ms`` is null when there was never an xrun."""
     quiet = _xrun_section(rate_per_hour=0.0, last_xrun_age_ms=None)
     assert audio_runtime_outputd._outputd_xrun_rate_warning(quiet) is None
 
 
 def test_outputd_xrun_warning_suppressed_for_stale_burst():
-    """A high all-time rate whose last xrun is OLD (a cleared deploy-time
-    burst) must NOT warn — the WARN is for a sustained, *current* problem."""
+    """A cleared deploy-time burst is not a current problem."""
     stale = _xrun_section(
         rate_per_hour=50.0,
         last_xrun_age_ms=audio_runtime_outputd._OUTPUTD_XRUN_RECENT_AGE_MS + 1,
@@ -357,15 +308,11 @@ def test_outputd_xrun_warning_suppressed_for_stale_burst():
     (142.1, 1),
 ])
 def test_outputd_xrun_warning_suppressed_for_recent_blip(rate_per_hour, xrun_count):
-    """A recent xrun below the sustained rate, or a single xrun at any rate,
-    is a transient and must not warn."""
     blip = _xrun_section(rate_per_hour, last_xrun_age_ms=1000, xrun_count=xrun_count)
     assert audio_runtime_outputd._outputd_xrun_rate_warning(blip) is None
 
 
 def test_outputd_xrun_warning_fires_on_recent_sustained_rate():
-    """Recent xrun AND a sustained rate at/above threshold → warn, naming the
-    offending lane and both fields."""
     hot = _xrun_section(
         rate_per_hour=audio_runtime_outputd._OUTPUTD_XRUN_RATE_WARN_PER_HOUR,
         last_xrun_age_ms=2000,
@@ -377,16 +324,8 @@ def test_outputd_xrun_warning_fires_on_recent_sustained_rate():
     assert "last_xrun_age_ms" in reason
 
 
-# --- the dac-content marker reaches the doctor's content-source expectation --
-
-
 def _transport_health(env: dict[str, str], *, content_source: str):
-    """Run the doctor's transport-health helper over one env + STATUS pairing.
-
-    Returns the helper's own value: a ``CheckResult`` when it refused, or its
-    4-tuple when it got through. Nothing here reads a message string — the
-    discrimination is the RETURN SHAPE, which is what the caller branches on.
-    """
+    """Returns a ``CheckResult`` on a refusal, else the helper's 4-tuple."""
     payload = json.loads(_outputd_status_payload(content_source=content_source))
     return audio_runtime_outputd._outputd_transport_health(
         payload,
@@ -401,11 +340,7 @@ _LANE_ARMED = {"JASPER_OUTPUTD_DAC_CONTENT_LANE": "1"}
 
 
 def test_a_marker_armed_member_expects_the_source_outputd_publishes():
-    """THE doctor half of the cutover: a bonded member must not FAIL.
-
-    The marker selects the return ring, so outputd publishes
-    `dac_content_ring`, not the central ring's `shm_ring`.
-    """
+    """The marker selects the return ring, so outputd publishes `dac_content_ring`."""
     from jasper.cli.doctor._shared import CheckResult
 
     assert not isinstance(
@@ -414,12 +349,7 @@ def test_a_marker_armed_member_expects_the_source_outputd_publishes():
 
 
 def test_a_marker_armed_member_still_refuses_a_central_ring_source():
-    """The narrowing is not a blanket pass: the marker names ONE expectation.
-
-    A daemon reporting `shm_ring` under an armed marker is running an env older
-    than the file it was given — the exact staleness this check exists to
-    catch — so it must still refuse.
-    """
+    """`shm_ring` under an armed marker means that the daemon runs an older env."""
     from jasper.cli.doctor._shared import CheckResult
 
     result = _transport_health(_LANE_ARMED, content_source="shm_ring")
@@ -428,7 +358,6 @@ def test_a_marker_armed_member_still_refuses_a_central_ring_source():
 
 
 def test_an_unbonded_box_keeps_expecting_the_central_ring():
-    """The shipped verdict where no marker is armed, both ways round."""
     from jasper.cli.doctor._shared import CheckResult
 
     assert not isinstance(
@@ -477,8 +406,7 @@ _OUTPUTD_DAC_NULL = "pcm.outputd_dac {\n    type null\n}\n"
             audio_runtime_outputd.REASON_OUTPUTD_DAC_RENDER_UNRESOLVED,
         ),
         (
-            # outputd opens some other PCM, not outputd_dac, so the check must
-            # skip without ever reading /etc/asound.conf.
+            # outputd opens another PCM, so /etc/asound.conf says nothing about it.
             "alsa",
             "hw:CARD=Other,DEV=0",
             _OUTPUTD_DAC_NULL,
@@ -498,8 +426,7 @@ _OUTPUTD_DAC_NULL = "pcm.outputd_dac {\n    type null\n}\n"
 def test_outputd_dac_render_reads_the_rendered_alsa_config(
     monkeypatch, tmp_path, backend, dac_pcm_env, conf, status, reason
 ):
-    """A null-rendered DAC PCM is invisible in outputd's STATUS (#4605), so the
-    row keys on the rendered /etc/asound.conf instead."""
+    """A null-rendered DAC PCM is invisible in outputd's STATUS (#4605)."""
     env_path = tmp_path / "outputd.env"
     lines = [f"JASPER_OUTPUTD_DAC_PCM={dac_pcm_env}"]
     if backend is not None:
@@ -514,15 +441,6 @@ def test_outputd_dac_render_reads_the_rendered_alsa_config(
     r = audio_runtime_outputd.check_outputd_dac_render()
 
     assert (r.status, r.reason) == (status, reason), r.detail
-
-
-# ===========================================================================
-# check_outputd_service — one seed/patch setup per behavior, one status+reason
-# (/ speaker_silent / detail substring) assertion tail (AGENTS.md: one
-# altitude per behavior, prefer one parametrized test over an example
-# cluster). Test ids equal the old per-behavior function names so
-# `pytest -k` and CI history keep working.
-# ===========================================================================
 
 
 def _case_disabled(monkeypatch, tmp_path):
