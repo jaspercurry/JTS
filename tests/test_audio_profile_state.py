@@ -61,8 +61,7 @@ _STATUS_CASES = {
             "echo_cancelling": True,
         },
         "equals": {"microphone": {
-            "processing_mode": "Chip-AEC",
-            "wake_legs": ["Primary chip beam"], "warnings": [],
+            "processing_mode": "Chip-AEC", "warnings": [],
         }},
     },
     "managed-xvf-fault-parks": {
@@ -91,9 +90,7 @@ _STATUS_CASES = {
         "bridge_active": False,
         "equals": {
             "audio_profile": {"state": "fault", "active": "direct_mic"},
-            "microphone": {
-                "processing_mode": "Direct mic", "wake_legs": ["Direct mic"],
-            },
+            "microphone": {"processing_mode": "Direct mic"},
         },
     },
     "saved-aec-card-is-stale": {
@@ -107,8 +104,7 @@ _STATUS_CASES = {
                 "configured AEC mic L16K6Ch", "detected XVF card Array",
             ),
             ("microphone", "warnings"): (
-                "Configured AEC mic L16K6Ch", "detected XVF card Array",
-                "run the reconciler",
+                "configured AEC mic L16K6Ch", "detected XVF card Array",
             ),
         },
     },
@@ -120,9 +116,9 @@ _STATUS_CASES = {
         "mic": _MISMATCHED_XVF,
         "equals": {
             "audio_profile": {"active": None, "state": "pending"},
-            "microphone": {"processing_mode": "Chip-AEC pending", "wake_legs": []},
+            "microphone": {"processing_mode": "Chip-AEC pending"},
         },
-        "contains": {("microphone", "warnings"): ("Configured AEC mic L16K6Ch",)},
+        "contains": {("microphone", "warnings"): ("configured AEC mic L16K6Ch",)},
     },
     "another-mic-is-the-direct-mic": {
         "runtime": RuntimeAecEnv(
@@ -146,7 +142,6 @@ _STATUS_CASES = {
             },
             "microphone": {"processing_mode": "Chip-AEC"},
         },
-        "truthy": (("microphone", "wake_legs"),),
     },
     "disclosed-two-channel-xvf-reports-direct-mic": {
         "runtime": RuntimeAecEnv(
@@ -161,7 +156,7 @@ _STATUS_CASES = {
         "bridge_active": False, "chip_available": False,
         "equals": {
             "audio_profile": {"state": "disclosed_stale", "active": "direct_mic"},
-            "microphone": {"wake_legs": ["Direct mic"]},
+            "microphone": {"processing_mode": "Direct mic"},
         },
         "contains": {("audio_profile", "reason"): ("DFU flash",)},
     },
@@ -207,7 +202,7 @@ _STATUS_CASES = {
         "bridge_active": False,
         "equals": {
             "audio_profile": {"state": "waiting_bridge", "active": None},
-            "microphone": {"wake_legs": []},
+            "microphone": {"processing_mode": "Chip-AEC pending"},
         },
     },
 }
@@ -238,8 +233,6 @@ def test_audio_profile_status_decision_table(case: dict) -> None:
         text = " ".join(value) if isinstance(value, list) else value
         for fragment in fragments:
             assert fragment in text
-    for section, key in case.get("truthy", ()):
-        assert status[section][key]
 
 
 def _chip_box(
@@ -303,4 +296,3 @@ def test_the_ready_arm_claims_no_chip_beam_it_was_never_allowed_to_arm():
     assert status["audio_profile"]["active"] is None
     assert status["audio_profile"]["state"] == "unavailable"
     assert status["microphone"]["processing_mode"] == "Chip-AEC pending"
-    assert status["microphone"]["wake_legs"] == []

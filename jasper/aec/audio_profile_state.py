@@ -10,7 +10,7 @@ touches the XVF chip. `probe_xvf_mic` reads /proc/asound identity only.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Mapping
+from typing import Any, Mapping, NamedTuple
 
 from jasper.chip_aec.health import (
     ACTION_RECOMMISSION, ENV_KEYS, STATUS_DISCLOSED_STALE, STATUS_READY,
@@ -53,12 +53,6 @@ class MicProbe:
     chip_beam_plan: str = ""
     chip_aec_supported: bool = False
     probe_error: str | None = None
-
-
-def chip_aec_requested(mic: MicProbe) -> bool:
-    """A present XVF always asks for chip AEC, whatever it ends up running."""
-
-    return mic.xvf_present or mic.chip_aec_supported
 
 
 def env_value(
@@ -132,56 +126,35 @@ def _direct_mic_configured(runtime: RuntimeAecEnv) -> bool:
     )
 
 
-# processing_mode, session_source, wake_legs, active profile.
-_Engine = tuple[str, str, list[str], str]
+class _Engine(NamedTuple):
+    mode: str
+    source: str
+    profile: str | None
 
 
-def _chip_engine() -> _Engine:
-    return (
-        "Chip-AEC",
-        "Chip AEC 150 beam via :9876",
-        ["Primary chip beam"],
-        PROFILE_XVF_CHIP_AEC,
-    )
+_CHIP_ENGINE = _Engine("Chip-AEC", "Chip AEC 150 beam via :9876", PROFILE_XVF_CHIP_AEC)
+_NO_BEAM_PLAN = (
+    "Chip-AEC needs a validated XVF3800 chip beam plan for the detected mic geometry."
+)
 
 
 def _direct_mic_engine(runtime: RuntimeAecEnv) -> _Engine:
-    return (
-        "Direct mic",
-        mic_source_label(runtime.primary_device),
-        ["Direct mic"],
-        PROFILE_DIRECT_MIC,
-    )
+    return _Engine("Direct mic", mic_source_label(runtime.primary_device), PROFILE_DIRECT_MIC)
 
 
 def _wake_engine(
-    runtime: RuntimeAecEnv,
-    mic: MicProbe,
-    *,
-    aec_auto: bool,
-    bridge_active: bool,
-    chip_claimable: bool,
+    runtime: RuntimeAecEnv, *, bridge_active: bool, chip_claimable: bool,
 ) -> _Engine | None:
-    """The engine carrying the wake path right now, or None if none is.
+    """The engine carrying the wake path of an XVF box right now, or None if none is.
 
-    The one answer for every arm that names an engine. ADR-0101 makes
-    `disclosed_stale` a RUNNING state, so it is claimed only on live evidence: a
-    chip beam on the bridge's carrier, or a real card.
+    ADR-0101 makes `disclosed_stale` a RUNNING state, so it is claimed only on live
+    evidence: a chip beam on the bridge's carrier, or a real card.
     """
 
-    if not aec_auto:
-        return _direct_mic_engine(runtime)
     carrier = runtime.primary_device.startswith("udp:")
     if chip_claimable and runtime.chip_enabled and bridge_active and carrier:
-        return _chip_engine()
-    if (
-        runtime.primary_device
-        and not carrier
-        # `Array` in both device keys is the never-configured default; a probed
-        # chip behind it is the deliberate handover the reconciler makes with the
-        # bridge down.
-        and (_direct_mic_configured(runtime) or mic.xvf_present)
-    ):
+        return _CHIP_ENGINE
+    if runtime.primary_device and not carrier:
         return _direct_mic_engine(runtime)
     return None
 
@@ -209,6 +182,71 @@ def _firmware_status(mic: MicProbe) -> dict[str, Any]:
     }
 
 
+def _classify(
+    runtime: RuntimeAecEnv,
+    mic: MicProbe,
+    *,
+    bridge_active: bool,
+    chip_available: bool,
+    card_mismatch: str,
+) -> tuple[_Engine, str, str, str]:
+    """(engine on the wake path, state, reason, action). First match wins."""
+
+    if not mic.xvf_present:
+        return (
+            _direct_mic_engine(runtime), "disabled",
+            "This mic has no chip AEC; it is captured directly.", "",
+        )
+    alignment = runtime.chip_aec_alignment
+    status = alignment.status
+    stale = status == STATUS_DISCLOSED_STALE
+    # A device mismatch means the bridge is not capturing the detected XVF. The
+    # beam plan says whether chip-AEC may arm, not what the bridge is carrying, so
+    # it gates the ready arm alone.
+    engine = _wake_engine(
+        runtime,
+        bridge_active=bridge_active,
+        chip_claimable=not card_mismatch
+        and (stale or (chip_available and alignment.echo_cancelling)),
+    )
+    direct = engine is not None and engine.profile == PROFILE_DIRECT_MIC
+    pending = _Engine("Chip-AEC pending", "waiting for AEC runtime", None)
+    if status and status != STATUS_READY and not stale:
+        # A chip fault degrades to the direct mic (ADR-0450).
+        return (
+            engine if engine is not None and direct
+            else _Engine("Chip-AEC parked", "parked pending chip-AEC alignment", None),
+            status,
+            alignment.reason or "Managed XVF chip-AEC alignment is not ready.",
+            alignment.action,
+        )
+    if stale and engine is not None:
+        # ADR-0101: disclosed_stale is a RUNNING state, so name the engine the wake
+        # path has; the reconciler's reason/action say what chip-AEC lost.
+        if not direct and not alignment.echo_cancelling:
+            engine = engine._replace(mode=pending.mode)
+        return (
+            engine, status,
+            alignment.reason or "Chip-AEC is not fully armed.", alignment.action,
+        )
+    if engine is not None and not direct:
+        return engine, "active", "Chip-AEC runtime env is applied.", ""
+    if card_mismatch:
+        return (
+            pending, "pending" if bridge_active else "waiting_bridge",
+            f"AEC bridge is not using the detected XVF card because {card_mismatch}.", "",
+        )
+    if not bridge_active:
+        return pending, "waiting_bridge", "AEC bridge is not active yet.", ""
+    if not chip_available:
+        return pending, "unavailable", _NO_BEAM_PLAN, ""
+    return (
+        pending, "pending",
+        "Hardware echo cancellation is selected; waiting for the reconciler to apply "
+        "and verify commissioned chip-AEC.", "",
+    )
+
+
 def build_audio_profile_status(
     runtime: RuntimeAecEnv,
     mic: MicProbe,
@@ -219,12 +257,7 @@ def build_audio_profile_status(
     """Classify observed runtime facts into the `/aec` `audio_profile` and
     `microphone` objects."""
 
-    managed_xvf = mic.xvf_present
-    hardware_requested = chip_aec_requested(mic)
     direct_mic_configured = _direct_mic_configured(runtime)
-    mic_variant = runtime.mic_variant or mic.variant_id
-    mic_geometry = runtime.mic_geometry or mic.geometry
-    chip_beam_plan = runtime.chip_beam_plan or mic.chip_beam_plan
     if mic.xvf_present:
         mic_name = runtime.mic_display_name or mic.display_name
     elif direct_mic_configured:
@@ -234,185 +267,59 @@ def build_audio_profile_status(
     else:
         mic_name = "No supported mic detected"
 
-    warnings: list[str] = []
-    configured_aec_device = (runtime.aec_device or "").strip()
-    detected_aec_device = (mic.alsa_card_name or "").strip()
-    aec_device_mismatch = bool(
-        mic.xvf_present
-        and configured_aec_device
-        and detected_aec_device
-        and configured_aec_device != detected_aec_device
+    configured, detected = runtime.aec_device.strip(), mic.alsa_card_name.strip()
+    card_mismatch = (
+        f"configured AEC mic {configured} does not match detected XVF card {detected}"
+        if mic.xvf_present and configured and detected and configured != detected
+        else ""
     )
-    aec_device_mismatch_reason = (
-        f"configured AEC mic {configured_aec_device} does not match "
-        f"detected XVF card {detected_aec_device}"
-        if aec_device_mismatch else ""
-    )
-
-    alignment = runtime.chip_aec_alignment
-    alignment_status = alignment.status
-    chip_cancelling = alignment.echo_cancelling
-    # A device mismatch means the bridge is not capturing the detected XVF. The
-    # beam plan says whether chip-AEC may arm, not what the bridge is carrying, so
-    # it gates the ready arm alone.
-    chip_claimable = bool(
-        not aec_device_mismatch
-        and (
-            (chip_available and chip_cancelling)
-            or alignment_status == STATUS_DISCLOSED_STALE
-        )
-    )
-    running_engine = _wake_engine(
+    engine, state, reason, action = _classify(
         runtime,
         mic,
-        aec_auto=hardware_requested,
         bridge_active=bridge_active,
-        chip_claimable=chip_claimable,
+        chip_available=chip_available,
+        card_mismatch=card_mismatch,
     )
-    running_profile = running_engine[3] if running_engine is not None else None
-    disclosed_engine = (
-        running_engine
-        if hardware_requested
-        and alignment_status == STATUS_DISCLOSED_STALE
-        else None
-    )
-    direct_engine = (
-        running_engine
-        if not managed_xvf
-        and (not hardware_requested or running_profile == PROFILE_DIRECT_MIC)
-        else None
-    )
-    chip_engine = (
-        running_engine
-        if chip_cancelling
-        and running_profile == PROFILE_XVF_CHIP_AEC
-        else None
+    echo_cancelling = (
+        runtime.chip_aec_alignment.echo_cancelling
+        and engine.profile == PROFILE_XVF_CHIP_AEC
     )
 
-    profile_action = ""
-    if (
-        managed_xvf
-        and alignment_status
-        and alignment_status not in {STATUS_READY, STATUS_DISCLOSED_STALE}
-    ):
-        wake_legs: list[str]
-        active_profile: str | None
-        if running_engine is not None and running_profile == PROFILE_DIRECT_MIC:
-            # A chip fault degrades to the direct mic (ADR-0450).
-            processing_mode, session_source, wake_legs, active_profile = running_engine
-        else:
-            processing_mode = "Chip-AEC parked"
-            session_source = "parked pending chip-AEC alignment"
-            wake_legs = []
-            active_profile = None
-        profile_state = alignment_status
-        profile_reason = (
-            alignment.reason or "Managed XVF chip-AEC alignment is not ready."
-        )
-        profile_action = alignment.action
-    elif disclosed_engine is not None:
-        # ADR-0101: disclosed_stale is a RUNNING state, so name the engine the wake
-        # path has; the reconciler's reason/action say what chip-AEC lost.
-        processing_mode, session_source, wake_legs, active_profile = disclosed_engine
-        if active_profile == PROFILE_XVF_CHIP_AEC and not chip_cancelling:
-            processing_mode = "Chip-AEC pending"
-        profile_state = STATUS_DISCLOSED_STALE
-        profile_reason = alignment.reason or "Chip-AEC is not fully armed."
-        profile_action = alignment.action
-    elif direct_engine is not None:
-        processing_mode, session_source, wake_legs, active_profile = direct_engine
-        profile_state = "disabled"
-        profile_reason = "This mic has no chip AEC; it is captured directly."
-    elif chip_engine is not None:
-        processing_mode, session_source, wake_legs, active_profile = chip_engine
-        profile_state = "active"
-        profile_reason = "Chip-AEC runtime env is applied."
-    else:
-        processing_mode = "Chip-AEC pending" if hardware_requested else "Pending"
-        session_source = "waiting for AEC runtime"
-        wake_legs = []
-        active_profile = None
-        if aec_device_mismatch:
-            profile_state = "pending" if bridge_active else "waiting_bridge"
-            profile_reason = (
-                "AEC bridge is not using the detected XVF card because "
-                f"{aec_device_mismatch_reason}."
-            )
-        elif not bridge_active:
-            profile_state = "waiting_bridge"
-            profile_reason = "AEC bridge is not active yet."
-        elif hardware_requested and not chip_available:
-            # ADR-0101: the state follows the engine the wake path actually has.
-            profile_reason = (
-                "Chip-AEC needs a validated XVF3800 chip beam plan for "
-                "the detected mic geometry."
-            )
-            profile_state = (
-                "unavailable" if active_profile is None else STATUS_DISCLOSED_STALE
-            )
-        elif hardware_requested:
-            profile_state = "pending"
-            profile_reason = (
-                "Hardware echo cancellation is selected; waiting for the "
-                "reconciler to apply and verify commissioned chip-AEC."
-            )
-        else:
-            profile_state = "pending"
-            profile_reason = "Waiting for runtime state."
-
-    if hardware_requested and not bridge_active:
+    warnings: list[str] = []
+    if mic.xvf_present and not bridge_active:
         warnings.append("AEC bridge is not active yet.")
-    if aec_device_mismatch:
+    if card_mismatch:
         warnings.append(
-            f"Configured AEC mic {configured_aec_device} does not match "
-            f"detected XVF card {detected_aec_device}; run the reconciler "
-            "to update derived mic state."
+            f"The {card_mismatch}; run the reconciler to update derived mic state."
         )
-    if hardware_requested and not chip_available:
-        warnings.append(
-            "Chip-AEC needs a validated XVF3800 chip beam plan for the "
-            "detected mic geometry."
-        )
-    if (
-        hardware_requested
-        and chip_available
-        and bridge_active
-        and chip_engine is None
-    ):
+    if mic.xvf_present and not chip_available:
+        warnings.append(_NO_BEAM_PLAN)
+    if mic.xvf_present and chip_available and bridge_active and not echo_cancelling:
         warnings.append(
             "Chip-AEC is selected but the reconciler has not applied it yet."
         )
-    if not mic.xvf_present and hardware_requested:
-        warnings.append("XVF3800 mic is not detected.")
     if mic.probe_error:
         warnings.append(f"Microphone probe failed: {mic.probe_error}")
 
-    audio_profile: dict[str, Any] = {
-        "active": active_profile,
-        "state": profile_state,
-        "reason": profile_reason,
-        "action": profile_action,
-        # A boolean, so UI surfaces don't match prose.
-        "commission_recommended": profile_action == ACTION_RECOMMISSION,
-        "echo_cancelling": bool(
-            chip_cancelling and active_profile == PROFILE_XVF_CHIP_AEC
-        ),
-    }
-
     return {
-        "audio_profile": audio_profile,
+        "audio_profile": {
+            "active": engine.profile,
+            "state": state,
+            "reason": reason,
+            "action": action,
+            # A boolean, so UI surfaces don't match prose.
+            "commission_recommended": action == ACTION_RECOMMISSION,
+            "echo_cancelling": echo_cancelling,
+        },
         "microphone": {
             "detected": mic.xvf_present or direct_mic_configured,
             "name": mic_name,
-            "primary_device": runtime.primary_device,
-            "aec_device": runtime.aec_device,
             "firmware": _firmware_status(mic),
-            "processing_mode": processing_mode,
-            "session_source": session_source,
-            "wake_legs": wake_legs,
-            "variant_id": mic_variant,
-            "geometry": mic_geometry,
-            "chip_beam_plan": chip_beam_plan,
+            "processing_mode": engine.mode,
+            "session_source": engine.source,
+            "variant_id": runtime.mic_variant or mic.variant_id,
+            "geometry": runtime.mic_geometry or mic.geometry,
+            "chip_beam_plan": runtime.chip_beam_plan or mic.chip_beam_plan,
             "warnings": warnings,
         },
     }
