@@ -85,6 +85,27 @@ def test_two_migrations_dont_clobber_each_others_reason(tmp_path: Path) -> None:
     assert "cmdline updated" not in r.stdout
 
 
+def test_the_kernel_command_line_is_on_the_card_before_it_replaces_the_old_one(
+    tmp_path: Path,
+) -> None:
+    """The firmware partition has no journal: an empty cmdline.txt does not boot."""
+    cmdline = tmp_path / "cmdline.txt"
+    cmdline.write_text("console=tty1 cgroup_disable=memory rootwait\n", encoding="utf-8")
+    script = (
+        f"export JTS_BOOT_CMDLINE_FILE={shlex.quote(str(cmdline))}; "
+        'sync() { echo "sync [${*##*/}] $(cat "$JTS_BOOT_CMDLINE_FILE")"; }; '
+        "migrate_cgroup_memory_enabled; migrate_cgroup_memory_enabled"
+    )
+    r = _run(script, tmp_path / "reboot_required")
+    assert r.returncode == 0, r.stderr
+    new = "console=tty1 rootwait cgroup_enable=memory cgroup_memory=1 psi=1"
+    assert [line for line in r.stdout.splitlines() if line.startswith("sync")] == [
+        "sync [-- cmdline.txt.tmp] console=tty1 cgroup_disable=memory rootwait",
+        f"sync [] {new}",
+    ]
+    assert cmdline.read_text(encoding="utf-8") == f"{new}\n"
+
+
 def test_install_in_progress_marker_survives_the_window_and_the_exit_trap_clears_it(
     tmp_path: Path,
 ) -> None:

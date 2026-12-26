@@ -1472,6 +1472,7 @@ def _run_reconcile_headless_boot_config(cfg_path: Path) -> None:
         "dtoverlay=vc4-kms-v3d,cma-256\ngpu_mem=64\n[pi5]\ngpu_mem=128\n",
         "dtparam=audio  # bare form means on\ngpu_mem_512=64\n",
         "dtparam=audio=on # codec\ndtoverlay=vc4-kms-v3d  # display\n",
+        "arm_64bit=1\nusb_max_current_enable=0\n",
         "arm_64bit=1",
     ],
 )
@@ -1489,6 +1490,9 @@ def test_reconcile_headless_boot_config_owns_directives_and_is_idempotent(
 
     lines = [line.strip() for line in once.splitlines()]
     assert lines.count("gpu_mem=16") == 1
+    assert [line for line in lines if line.startswith("usb_max_current_enable=")] == [
+        "usb_max_current_enable=1"
+    ]
     assert lines.count("dtparam=audio=off") == 1
     assert lines.count("dtoverlay=") == 1
     assert lines.index("dtoverlay=") == lines.index("dtparam=audio=off") - 1
@@ -1535,7 +1539,7 @@ def _run_reconcile_usb_data_role(
     return result.stdout
 
 
-def test_reconcile_usb_data_role_keeps_pi5_peripheral_and_power_fix(tmp_path):
+def test_reconcile_usb_data_role_keeps_pi5_peripheral(tmp_path):
     cfg = tmp_path / "config.txt"
     cfg.write_text("# stock\ndtparam=audio=on\n", encoding="utf-8")
     _run_reconcile_usb_data_role(
@@ -1544,7 +1548,6 @@ def test_reconcile_usb_data_role_keeps_pi5_peripheral_and_power_fix(tmp_path):
     )
     text = cfg.read_text(encoding="utf-8")
     assert "dtoverlay=dwc2,dr_mode=peripheral" in text
-    assert "usb_max_current_enable=1" in text
 
 
 def test_reconcile_usb_data_role_migrates_zero_to_output_safe_host(tmp_path):
@@ -1560,7 +1563,6 @@ def test_reconcile_usb_data_role_migrates_zero_to_output_safe_host(tmp_path):
     text = cfg.read_text(encoding="utf-8")
     assert "dtoverlay=dwc2,dr_mode=host" in text
     assert "dtoverlay=dwc2,dr_mode=peripheral" not in text
-    assert "usb_max_current_enable=1" in text
 
 
 def test_reconcile_usb_data_role_zero_i2s_keeps_peripheral(tmp_path):
@@ -1583,7 +1585,6 @@ def test_reconcile_usb_data_role_is_idempotent(tmp_path):
     twice = cfg.read_text(encoding="utf-8")
     assert once == twice
     assert twice.count("dtoverlay=dwc2,dr_mode=peripheral") == 1
-    assert twice.count("usb_max_current_enable=1") == 1
 
 
 def test_install_enables_wifi_recover_timer_with_now():

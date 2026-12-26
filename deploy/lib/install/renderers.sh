@@ -110,8 +110,11 @@ reconcile_headless_boot_config() {
 # JTS install — headless speaker: no desktop, no HDMI audio. The bare
 # dtoverlay= returns dtparam scope to the base DTB, which a preceding
 # overlay line would otherwise capture. Reboot required to apply.
+# usb_max_current_enable: a Pi 5 behind a USB-C power/data splitter gets no 5 A
+# PD answer, and must boot with full USB current without it.
 [all]
 gpu_mem=16
+usb_max_current_enable=1
 dtoverlay=
 dtparam=audio=off
 # END JTS HEADLESS BOOT
@@ -119,6 +122,7 @@ EOF
         sed -E \
             -e '/^[[:space:]]*# BEGIN JTS HEADLESS BOOT[[:space:]]*$/,/^[[:space:]]*# END JTS HEADLESS BOOT[[:space:]]*$/d' \
             -e '/^[[:space:]]*gpu_mem(_256|_512|_1024)?=[0-9]+[[:space:]]*(#.*)?$/d' \
+            -e '/^[[:space:]]*usb_max_current_enable=[0-9]+[[:space:]]*(#.*)?$/d' \
             -e '/^[[:space:]]*dtparam=audio(=[A-Za-z0-9]+)?[[:space:]]*(#.*)?$/d' \
             -e 's/^([[:space:]]*dtoverlay=vc4-kms-v3d)(,cma-[A-Za-z0-9]+)?([[:space:]]+#.*)?[[:space:]]*$/\1,cma-64\3/' \
             "$cfg"
@@ -151,22 +155,6 @@ reconcile_usb_data_role() {
         echo "  $cfg not present; skipping USB data-role reconciliation."
         return 0
     fi
-    if grep -qE '^[[:space:]]*usb_max_current_enable=1' "$cfg"; then
-        echo "  usb_max_current_enable already present in $cfg."
-    else
-        cat >> "$cfg" <<'EOF'
-
-# JTS install — allow full USB current without 5A PD confirmation so a Pi 5
-# gadget box boots when powered through a USB-C power/data splitter (which
-# doesn't pass PD negotiation). No-op with a normal PD supply; safe with a
-# capable supply — undervoltage protection still guards a marginal one.
-# Reboot required to take effect. See reconcile_usb_data_role().
-[all]
-usb_max_current_enable=1
-EOF
-        echo "  usb_max_current_enable=1 added to $cfg (reboot required to apply)."
-    fi
-
     # Last in the file, so that the parser sees one final [all] decision.
     local python="${JASPER_SYSTEM_PYTHON:-python3}"
     # Not fatal: exit 74 already wrote the file, and the boot service runs this
