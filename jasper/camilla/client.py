@@ -435,7 +435,8 @@ class CamillaController:
         self, *, best_effort: bool = False,
     ) -> tuple[float, float] | None:
         """(left, right) RMS of CamillaDSP's playback signal in dBFS, after every
-        attenuation stage. Silence is ``(-inf, -inf)``."""
+        attenuation stage. CamillaDSP reports digital silence as -1000.0; ``-inf``
+        means that it sent no level."""
         def read(c):
             return _level_pair(c.levels.playback_rms())
         with _best_effort("get_playback_rms", best_effort):
@@ -591,7 +592,8 @@ class CamillaController:
                 before_db is None
                 or before_db - GRAPH_SWAP_DUCK_DB <= MIN_MAIN_VOLUME_DB
             ):
-                # Unreadable, or so quiet that the duck would clamp: nothing
+                # Only a test double gives None: a strict read raises. Otherwise
+                # the fader is so low that the duck would clamp, and nothing
                 # audible can step.
                 yield
                 return
@@ -827,7 +829,8 @@ def primary_controller() -> CamillaController:
 
 def crossover_controller() -> CamillaController:
     """The endpoint-crossover CamillaDSP (camilla#2) of an active leader. The
-    multiroom reconciler starts and stops its unit; nothing enables it at boot."""
+    multiroom reconciler enables and disables its unit; while the unit is enabled,
+    it also starts at boot."""
     host = os.environ.get("JASPER_CAMILLA2_HOST", "127.0.0.1")
     port = int(os.environ.get("JASPER_CAMILLA2_PORT", "1235"))
     return CamillaController(host, port)
