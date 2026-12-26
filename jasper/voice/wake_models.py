@@ -340,15 +340,6 @@ class WakeModelRefused(ValueError):
         self.reason = reason
 
 
-@dataclass(frozen=True)
-class WakeSelection:
-    """``threshold`` is the sensitivity the file still carries (``""`` when
-    unset)."""
-
-    entry: WakeModelEntry
-    threshold: str
-
-
 def read_wake_threshold() -> float:
     value = merged_env_files((env_file_path(), WAKE_MODEL_FILE)).get("JASPER_WAKE_THRESHOLD", "")
     try:
@@ -369,8 +360,8 @@ def select_wake_threshold(value: float, *, via: str, client: str | None = None) 
 
 
 def select_wake_model(
-    key: str, *, via: str, client: str | None = None, path: str | None = None, threshold: float | None = None,
-) -> WakeSelection:
+    key: str, *, via: str, client: str | None = None, threshold: float | None = None,
+) -> WakeModelEntry:
     """Select the registry entry ``key`` names.
 
     Refuses a key outside the registry and a model not on this speaker. The
@@ -390,8 +381,8 @@ def select_wake_model(
             f"{entry.label} isn't downloaded yet on this speaker. Re-run "
             "`bash scripts/deploy-to-pi.sh` to fetch it, then try again.",
         )
-    state = locked_update_env_file(
-        path or WAKE_MODEL_FILE,
+    locked_update_env_file(
+        WAKE_MODEL_FILE,
         {"JASPER_WAKE_MODEL": entry.model, **(_threshold_update(threshold) if threshold is not None else {})},
         mode=0o644,
         owner=WAKE_MODEL_ENV_OWNER,
@@ -399,7 +390,7 @@ def select_wake_model(
     if threshold is not None:
         log_event(logger, "wake.threshold", value=f"{threshold:.2f}", via=via, client=client)
     log_event(logger, "wake.model", model=entry.model, via=via, client=client)
-    return WakeSelection(entry, state.get("JASPER_WAKE_THRESHOLD", ""))
+    return entry
 
 
 # jasper.voice.model_downloads is a leaf, so this registry builds its own

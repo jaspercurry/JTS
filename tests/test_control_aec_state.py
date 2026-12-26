@@ -115,8 +115,8 @@ def _stub_xvf_runtime(
 def test_wake_model_and_threshold_interleaved_writers_preserve_both_keys(
     wake_model_file, monkeypatch,
 ):
-    """select_wake_model (the /assistant/wake/ form) and jasper-control's
-    sensitivity endpoint both read-modify-write wake_model.env."""
+    """select_wake_model and select_wake_threshold both read-modify-write
+    wake_model.env."""
     real_atomic_write = atomic_io.atomic_write_text
     model_write_paused = threading.Event()
     release_model_write = threading.Event()
@@ -130,9 +130,7 @@ def test_wake_model_and_threshold_interleaved_writers_preserve_both_keys(
 
     def write_model():
         try:
-            wake_models.select_wake_model(
-                "hey_mycroft", via="wizard", path=str(wake_model_file),
-            )
+            wake_models.select_wake_model("hey_mycroft", via="wizard")
         except BaseException as e:  # noqa: BLE001
             errors.append(e)
 

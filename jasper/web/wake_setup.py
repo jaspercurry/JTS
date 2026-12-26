@@ -370,12 +370,11 @@ def _make_handler() -> type[WizardHandler]:
             )
             if key:
                 try:
-                    picked = wake_models.select_wake_model(
+                    saved = wake_models.select_wake_model(
                         key, via="wizard", client=client, threshold=threshold,
-                    )
+                    ).label
                 except wake_models.WakeModelRefused as e:
                     raise Refused(str(e), render=page) from e
-                saved = picked.entry.label
             elif threshold is not None:
                 # A Custom model's radio renders disabled, so the browser posts none.
                 wake_models.select_wake_threshold(threshold, via="wizard", client=client)
