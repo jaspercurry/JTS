@@ -346,6 +346,20 @@ for (const c of AVAIL_CASES) {
   }
 }
 
+// ---- names that differ only in punctuation keep their own rows ----
+{
+  const names = ["Home-5G", "Home 5G"];
+  fixtureScan = { networks: names.map((ssid) => (
+    { ssid, secured: true, channel: 36, signal: 60, inUse: false })), scan: {} };
+  await rescan();
+  for (const name of names) {
+    openConnect(name);
+    const open = elements.availList.children.map((row) => findAll(row, (n) => hasClass(n, "panel")).length);
+    assert.deepEqual(open, names.map((n) => (n === name ? 1 : 0)), `${name}: the panel opens under its own row`);
+    closeConnect(name);
+  }
+}
+
 // ---- connect failure renders errorPanel() ----
 const CONNECT_FAILURE_CASES = [
   { name: "server-rejects-connect", response: { ok: false, message: "nope" } },
