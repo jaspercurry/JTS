@@ -42,7 +42,9 @@ class CandidateBankRefusal(LookupError):
 
 @dataclass(frozen=True)
 class BankedCandidate:
-    """``bundle_session_id`` and ``capture_session_id`` together are the ONLY way back to this artifact."""
+    """``bundle_session_id`` names the bundle that holds the artifact; ``capture_session_id`` the session that minted
+    it.
+    """
 
     candidate: Any
     bundle_session_id: str
