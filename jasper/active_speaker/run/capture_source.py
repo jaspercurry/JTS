@@ -2,12 +2,17 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The capture-source seam (ADR-0231 §1): what one capture answers with, and how a
-run holds, refuses or stops one."""
+"""The capture-source seam (ADR-0231 §1): what one capture answers with, how a run
+holds, refuses or stops one, and the states a capture ends in."""
 
 from __future__ import annotations
 
 from typing import Any, Mapping, Protocol, runtime_checkable
+
+CAPTURE_COMPLETE = "complete"
+CAPTURE_STOPPED = "stopped"
+CAPTURE_FAILED = "failed"
+SESSION_ENDED_STATUSES = frozenset({CAPTURE_COMPLETE, CAPTURE_STOPPED, CAPTURE_FAILED})
 
 
 class CaptureBeginRefused(RuntimeError):

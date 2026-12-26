@@ -21,7 +21,8 @@ from jasper.audio_measurement.stimulus.program import build_measure_program, Rol
 from jasper.audio_measurement.stimulus.frequency_band import FrequencyBand
 from tests.crossover_v2_fixtures import _measure_analysis
 from tests.engine_twin import FakeSeams, FakeRecords
-from tests.test_plan_run import _run_gated, _walk, AnsweredGate
+from tests.engine_twin import AnsweredGate
+from tests.test_plan_run import _run_gated, _walk
 from tests.crossover_v2_banked_round import bank_measure_round
 from tests.run_manifest_fixture import write_manifest
 

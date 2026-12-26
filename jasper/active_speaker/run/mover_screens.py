@@ -14,7 +14,7 @@ from jasper.active_speaker.refusals import (
     REASON_VOLUME_UNRESOLVED, TEMPLATE_FIX_AND_RETRY, TEMPLATE_HARD_STOP, TEMPLATE_SESSION_RESTART,
     TEMPLATE_SILENT_AUTO_RETRY, TIMING_RESET_NOTE, failure_message,
 )
-from jasper.active_speaker.run.capture_status import CAPTURE_COMPLETE, CAPTURE_FAILED, SESSION_ENDED_STATUSES
+from jasper.active_speaker.run.capture_source import CAPTURE_COMPLETE, CAPTURE_FAILED, SESSION_ENDED_STATUSES
 from jasper.active_speaker.run.plan_choices import round_capture, run_door
 from jasper.active_speaker.run.position_gate import RETAKE_ENDPOINT
 from jasper.active_speaker.run.wizard_client import APPLY_PATH

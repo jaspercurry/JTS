@@ -17,6 +17,7 @@ from jasper.platform.json_fields import parse_utc_iso
 from tests.test_active_speaker_commissioning_coordinator import _applied_anchor
 from tests.test_active_speaker_measured_crossover_candidate import _candidate
 from tests.test_crossover_v2_room_prescription import MEDIAN_SHA256, _document as room_document, _room_median
+from jasper.active_speaker.takes import round_inputs
 from jasper.active_speaker.takes.round_inputs import latest_banked_rounds, packet_purposes, take_artifact_name
 from jasper.active_speaker.plan.programs import REGIME_SUMMED, RUNNABLE_PROGRAMS, cleared_layers, run_purpose
 from jasper.active_speaker import state_paths
@@ -230,6 +231,25 @@ def test_rewriting_old_packet_preserves_banked_order_and_next_action(tmp_path, m
     assert after == before
     assert tuple(after) == tuple(before)
     assert next_program_action(profile, after, programs=RUNNABLE_PROGRAMS) == action
+
+
+def test_a_bank_is_parsed_again_only_when_it_changed(tmp_path, monkeypatch):
+    """The open page polls in the process that reads the microphone (#5632)."""
+    monkeypatch.setattr(state_paths, "sessions_dir", lambda: tmp_path / "sessions")
+    identity = applied_identity(_applied_anchor(layers=RUNNABLE_PROGRAMS))
+    directory = tmp_path / "campaigns" / "speaker"
+    _bank_packet(directory, identity, "speaker")
+    # A file system may count a directory's time in steps of a few milliseconds.
+    os.utime(directory, (1.0, 1.0))
+    reads, read = [], round_inputs._read_json_mapping
+    monkeypatch.setattr(round_inputs, "_read_json_mapping", lambda path: reads.append(path.name) or read(path))
+
+    assert latest_banked_rounds(identity) == latest_banked_rounds(identity)
+    assert reads == ["packet.json", "provenance.json"]
+
+    packet = directory / "packet.json"
+    atomic_write_json(packet, {**json.loads(packet.read_text()), "result": "rewritten"})
+    assert latest_banked_rounds(identity)["speaker"]["status"] == "rewritten"
 
 
 @pytest.mark.parametrize("drivers,counts", [(("woofer", "tweeter"), False), (("woofer", ""), True)],

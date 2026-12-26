@@ -649,7 +649,7 @@ _EVIDENCE_COPY: dict[tuple[str, ...], dict[str, str]] = {
     },
 }
 
-#: The evidence store's failure codes. ``run.runner.failure_reason`` keeps the registered code of an exception that
+#: The evidence store's failure codes. ``run.runner._failure_reason`` keeps the registered code of an exception that
 #: stops a run, so the household reads these, and the failure envelope answers a session restart with Start over.
 _STORE_COPY: dict[str, str] = {
     "commissioning_evidence_insufficient_space": "The speaker has too little free space to save this measurement, so free "

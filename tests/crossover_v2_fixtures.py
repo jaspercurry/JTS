@@ -866,9 +866,9 @@ _MINTED_CAPTURE_SESSION_ID = "wired-minted_by_this_stage"
 def _open_prepared(monkeypatch, prepared: Any, run=None) -> tuple[Any, dict[str, Any]]:
     captured: dict[str, Any] = {}
 
-    def _fake_mint(_device):
+    def _fake_mint(device, session_id):
         from jasper.web.correction_crossover_v2_wired import WiredOpened, WiredCaptureSession
-        return WiredOpened(WiredCaptureSession(_MINTED_CAPTURE_SESSION_ID, _device))
+        return WiredOpened(WiredCaptureSession(session_id, device))
 
     def _fake_runner(conductor, **_kwargs):
         captured["conductor"] = conductor

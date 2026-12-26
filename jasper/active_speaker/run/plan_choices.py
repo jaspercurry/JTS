@@ -10,7 +10,7 @@ from jasper.active_speaker.plan.movers import MOVER_ARM
 from jasper.active_speaker.plan.programs import (
     Preset, available_presets, first_plan, named_layout, offered_here, plan_poses, preset, run_preset,
 )
-from jasper.active_speaker.run.capture_status import SESSION_ENDED_STATUSES
+from jasper.active_speaker.run.capture_source import SESSION_ENDED_STATUSES
 from jasper.active_speaker.run.wizard_client import CAPTURE_CANCEL_PATH, SESSION_PATH
 from jasper.active_speaker.run.words import round_lines, round_verdict, status_lines
 

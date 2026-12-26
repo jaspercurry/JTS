@@ -41,7 +41,8 @@ from tests.crossover_v2_fixtures import (
     _measure_analysis,
     _snr_pilot,
 )
-from tests.test_plan_run import AnsweredGate, _run_gated, _walk
+from tests.engine_twin import AnsweredGate
+from tests.test_plan_run import _run_gated, _walk
 from tests._log_events import event_field_maps
 
 PHASES = ("check", "measure", "verify")
