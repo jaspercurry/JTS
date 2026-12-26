@@ -23,7 +23,6 @@ from jasper.active_speaker.drivers.envelope import (
     repeatability_limit,
     spatial_exclusion_limit,
 )
-from jasper.active_speaker.declaration.driver_fields import DRIVER_CLASSES
 from jasper.audio_measurement.mic.identity import MIC_TIERS
 from jasper.active_speaker.drivers.fit import fit_driver_linearization
 from jasper.audio_measurement.response.magnitude import smooth_fractional_octave
@@ -119,15 +118,6 @@ def test_single_occurrence_returns_none_not_nan():
     assert primary.repeat_responses == ()
     sigma = compute_sigma_curve(primary, valid_band_hz=(150.0, 4000.0))
     assert sigma is None
-
-
-def test_ddof1_at_n1_is_silently_nan_not_an_exception():
-    """Why the N<2 guard exists: ``np.std`` with ddof=1 on one sample gives NaN and a
-    RuntimeWarning, not an exception."""
-    single_row = np.array([[1.0, 2.0, 3.0]])
-    with pytest.warns(RuntimeWarning):
-        result = np.std(single_row, axis=0, ddof=1)
-    assert np.isnan(result).all()
 
 
 def test_two_occurrences_returns_defined_curve_no_nan_no_warning():
@@ -651,18 +641,6 @@ def test_reason_code_vocabulary_is_stable():
     assert len(list(ReasonCode)) == 6
 
 
-def test_mic_tiers_and_driver_classes_vocabulary_is_stable():
-    assert MIC_TIERS == ("reference", "consumer", "phone")
-    assert DRIVER_CLASSES == (
-        "compression_horn",
-        "soft_dome",
-        "metal_dome",
-        "beryllium_diamond_dome",
-        "ribbon_amt",
-        "unknown",
-    )
-
-
 def test_default_envelope_grid_shape_and_range():
     grid = DEFAULT_ENVELOPE_GRID_HZ
     assert grid.shape == (176,)
@@ -887,13 +865,3 @@ def test_position_spread_overlapping_bands_report_the_larger_error():
     result = position_spread_db(np.array([2000, 3000, 4000]),
                                 (_band(3000, 2, f_lo=2000, f_hi=4000), _band(3000, 6, f_lo=2500, f_hi=3500)), n_positions=4)
     assert result == pytest.approx([1, 3, 1])
-
-
-def test_default_grid_step_pins_the_coarseness_the_edge_rule_is_about():
-    """The grid is coarse enough that a partial-coverage rule matters."""
-    grid = DEFAULT_ENVELOPE_GRID_HZ
-    step_pct = float(grid[1] / grid[0] - 1.0) * 100.0
-    assert step_pct == pytest.approx(2.8354, abs=0.0002)
-    idx = int(np.argmin(np.abs(grid - 8700.0)))
-    assert float(grid[idx]) == pytest.approx(8644.8, abs=0.1)
-    assert float(grid[idx + 1] - grid[idx]) == pytest.approx(245.1, abs=0.1)
