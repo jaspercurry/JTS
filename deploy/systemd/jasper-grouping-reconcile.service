@@ -20,9 +20,9 @@ Type=oneshot
 StateDirectory=jasper-grouping
 StateDirectoryMode=0755
 # Room for the longest pass: two starts of the source reconciler (drain a prior
-# activation, then converge the new role, 2032 s each), the first Snapcast
+# activation, then converge the new role, 1113 s each), the first Snapcast
 # install (420 s of apt), and the bounded unit actions between them.
-TimeoutStartSec=5134
+TimeoutStartSec=3296
 EnvironmentFile=-/etc/jasper/jasper.env
 # grouping.env is wizard-owned data, not a process environment. The Python
 # reconciler parses that fixed file itself; importing it here would let a

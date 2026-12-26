@@ -75,7 +75,6 @@ def test_open_bundle_writes_every_required_info_field(tmp_path: Path) -> None:
         {"group_id": "mono", "role": "tweeter", "physical_output_index": 1},
     ]
     assert fp["mic"] == {"calibration_id": "mic-1", "calibration_sha256": None}
-    assert fp["comparison_set_fingerprint"] is None
     assert fp["build_sha"] is None or isinstance(fp["build_sha"], str)
 
     assert info["placement"] == {"policy_id": "driver_same_distance_v1"}

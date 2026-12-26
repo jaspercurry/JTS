@@ -512,8 +512,7 @@ class ResolvedStop:
 
 
 def _screen_policy(request: AngleCaptureRequest, prompt: CloudPositionPrompt) -> dict[str, str]:
-    """One stop's advance policy and, for an arm, its target position; :func:`position_angle_deg` refuses a vertical
-    row. A hand-guided stop declares no target.
+    """One stop's advance policy and, for an arm, its target position. A hand-guided stop declares no target.
     """
     if not request.externally_positioned:
         return {"auto_advance": AUTO_ADVANCE_TAP}

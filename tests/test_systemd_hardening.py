@@ -69,7 +69,7 @@ RECONCILE_ONESHOT_TIMEOUTS = {
     "jasper-fanin-coupling-auto": str(
         int(units.COUPLING_AUTO_TIMEOUT_START_SEC)
     ),
-    "jasper-grouping-reconcile": "5134",
+    "jasper-grouping-reconcile": "3296",
     "jasper-source-intent-reconcile": str(int(units.RECONCILE_SYSTEMD_TIMEOUT_SECONDS)),
 }
 

@@ -31,7 +31,7 @@ def main(argv: "list[str] | None" = None) -> int:
     """``jasper-fanin-coupling-reconcile shm_ring`` is an operator asking for the ring
     convergence now; ``--auto`` is the unattended boot/deploy pass, which also converges the USB
     combo from household intent. Both run under the shared entry flock
-    (:func:`_acquire_entry_lock`), so two passes can never interleave their ordered daemon
+    (:data:`ENTRY_LOCK_PATH`), so two passes can never interleave their ordered daemon
     convergences.
     """
     # Without a configured handler the root logger falls back to Python's lastResort handler

@@ -174,8 +174,7 @@ def unit_action_timeout_sec(unit: str, verb: str) -> float:
 
 # A maximally cold On pass blocks once on each of these; the gadget recompose also waits for
 # its dependencies. The outer budget below adds every enablement pre/action/post sequence, the
-# state probes, the owner barriers, bounded BlueZ/RF-kill work, direct-lane settling, and
-# the failed-USB rollback.
+# state probes, the owner barriers, bounded BlueZ/RF-kill work and direct-lane settling.
 _WORST_CASE_ORDINARY_START_ACTIONS = (
     (SHAIRPORT_SYNC_SERVICE, "start"),
     (LIBRESPOT_SERVICE, "start"),
@@ -214,30 +213,14 @@ _USB_DIRECT_WAIT_BUDGET_SEC = (
     USB_DIRECT_SETTLE_ATTEMPTS * USB_DIRECT_PROBE_TIMEOUT_SEC
     + (USB_DIRECT_SETTLE_ATTEMPTS - 1) * USB_DIRECT_SETTLE_SECONDS
 )
-# The failed-On rollback, in the call order of the USB applier's except-branch: stop the
-# derived unit (an active probe either side of the stop, then one failed-state reset
-# sequence), disable it (an enablement probe either side), recompose the gadget to NCM-only,
-# stop the gadget when audio survived that, and start the coupling owner to disarm the
-# direct lane. The non-systemd budget carries the live-state probes between those steps.
-_USB_FAILED_ON_CLEANUP_BUDGET_SEC = (
-    2 * UNIT_STATE_QUERY_TIMEOUT_SEC
-    + unit_action_timeout_sec("jasper-usbsink.service", "stop")
-    + (2 * UNIT_STATE_QUERY_TIMEOUT_SEC + _RESET_FAILED_ACTION_TIMEOUT_SEC)
-    + _ENABLEMENT_TRANSITION_BUDGET_SEC
-    + unit_action_timeout_sec(USBGADGET_SERVICE, "restart")
-    + unit_action_timeout_sec(USBGADGET_SERVICE, "stop")
-    + _OWNER_UNIT_ACTION_TIMEOUT_SEC[USB_COUPLING_UNIT]
-)
 _RECONCILE_TIMEOUT_MARGIN_SEC = 11.25
 _NON_OWNER_RECONCILE_BUDGET_SEC = (
     _NON_SYSTEMD_RECONCILE_BUDGET_SEC
     + _MAX_ENABLEMENT_TRANSITIONS * _ENABLEMENT_TRANSITION_BUDGET_SEC
     + _FAILED_RESET_BUDGET_SEC
     + _ACTIVE_TRANSITION_BUDGET_SEC
-    + unit_action_timeout_sec(USBGADGET_SERVICE, "restart")
     + _BLUETOOTH_CONTROL_BUDGET_SEC
     + _USB_DIRECT_WAIT_BUDGET_SEC
-    + _USB_FAILED_ON_CLEANUP_BUDGET_SEC
 )
 RECONCILE_SYSTEMD_TIMEOUT_SECONDS = (
     _NON_OWNER_RECONCILE_BUDGET_SEC

@@ -373,26 +373,6 @@ def test_owner_client_bounds_mirror_their_shipped_unit_ceilings() -> None:
         assert client == declared + 5.0, (unit, client, declared)
 
 
-def test_failed_usb_on_cleanup_budget_matches_its_enumerated_waits() -> None:
-    """The rollback budget is its own blocking waits, not a hand-picked floor."""
-
-    gadget = "jasper-usbgadget.service"
-    query = units.UNIT_STATE_QUERY_TIMEOUT_SEC
-    enumerated = (
-        # _ensure_active(usbsink, False): probe, stop, probe, failed-state reset
-        2 * query
-        + units.unit_action_timeout_sec("jasper-usbsink.service", "stop")
-        + (2 * query + units._RESET_FAILED_ACTION_TIMEOUT_SEC)
-        # _ensure_enabled(usbsink, False): probe, disable, probe
-        + units._ENABLEMENT_TRANSITION_BUDGET_SEC
-        # recompose the gadget, stop it if audio survived, disarm coupling
-        + units.unit_action_timeout_sec(gadget, "restart")
-        + units.unit_action_timeout_sec(gadget, "stop")
-        + units._OWNER_UNIT_ACTION_TIMEOUT_SEC[units.USB_COUPLING_UNIT]
-    )
-    assert units._USB_FAILED_ON_CLEANUP_BUDGET_SEC == enumerated
-
-
 def test_usb_direct_settle_budget_prices_the_reconciler_probe(monkeypatch) -> None:
     """Each settle attempt is one fan-in STATUS read at the timeout the budget
     prices, then a settle sleep before the next attempt."""
@@ -439,10 +419,8 @@ def test_source_action_budget_keeps_outer_ceiling_honest() -> None:
         + enablement
         + units._FAILED_RESET_BUDGET_SEC
         + units._ACTIVE_TRANSITION_BUDGET_SEC
-        + units.unit_action_timeout_sec("jasper-usbgadget.service", "restart")
         + units._BLUETOOTH_CONTROL_BUDGET_SEC
         + units._USB_DIRECT_WAIT_BUDGET_SEC
-        + units._USB_FAILED_ON_CLEANUP_BUDGET_SEC
     )
     assert (
         units._NON_SYSTEMD_RECONCILE_BUDGET_SEC + enablement + stops

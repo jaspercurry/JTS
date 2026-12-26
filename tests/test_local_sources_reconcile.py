@@ -66,9 +66,7 @@ class _FakeHost:
             self.failed_units.discard(unit)
         elif unit == "jasper-usbgadget.service" and verb == "restart":
             self.usb_audio = bool(
-                self.enabled.get("jasper-usbsink.service", False)
-                and self.allowed
-                and self.usb_direct
+                self.enabled.get("jasper-usbsink.service", False) and self.allowed
             )
         elif unit == "jasper-usbgadget.service" and verb == "stop":
             self.usb_audio = False
@@ -852,28 +850,16 @@ def test_usb_desired_on_parks_and_restores_through_one_source_owner(tmp_path):
     assert host.active["jasper-usbsink.service"] is True
 
 
-def test_usb_enable_withdraws_stale_uac2_before_arming_direct_lane(tmp_path):
+def test_usb_on_arms_a_lost_direct_lane_and_leaves_the_host_endpoint(tmp_path):
+    """The gadget keeps its audio function while intent is On (ADR-0191), so only
+    the coupling pass can bring the lane back."""
     host = _FakeHost(usb_audio=True, usb_direct=False)
     env = _write(tmp_path, f"{_key(Source.USBSINK)}=enabled\n")
 
     assert reconcile.reconcile(env_path=env, ops=host.ops()) == 0
 
-    usb_calls = [
-        call
-        for call in host.calls
-        if any(
-            token in str(part)
-            for part in call
-            for token in ("usbsink", "usbgadget", "coupling")
-        )
-    ]
-    assert usb_calls == [
-        ("enable", "jasper-usbsink.service"),
-        ("restart", "jasper-usbgadget.service"),
-        ("start", units.USB_COUPLING_UNIT),
-        ("restart", "jasper-usbgadget.service"),
-        ("start", "jasper-usbsink.service"),
-    ]
+    assert ("start", units.USB_COUPLING_UNIT) in host.calls
+    assert ("restart", "jasper-usbgadget.service") not in host.calls
     assert host.usb_audio is True
     assert host.usb_direct is True
 

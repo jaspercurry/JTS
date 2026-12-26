@@ -517,17 +517,6 @@ def _reconcile_usbsink(
             # bounded reopen loop can wait for the card; this guarantees a
             # consumer is already standing by before the gadget advertises the
             # host-visible endpoint.
-            if ops.usb_audio_present() and not ops.usb_direct_present():
-                # Repair an unsafe pre-coordinator/old-boot state first. The
-                # gadget's three-way gate now suppresses UAC2 while the live
-                # direct lane is absent, so this restart withdraws audio but
-                # preserves the NCM management link.
-                rc, detail = ops.run_unit(gadget, "restart")
-                _check_result(rc, detail, f"systemctl restart {gadget}")
-                if ops.usb_audio_present():
-                    raise RuntimeError(
-                        "USB audio remained advertised without a direct consumer"
-                    )
             if not ops.usb_direct_present():
                 # The owner's exit also covers DSP self-heal; verify the USB
                 # lane separately below. See ADR-0191.

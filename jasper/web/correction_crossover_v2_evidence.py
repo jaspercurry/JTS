@@ -116,7 +116,7 @@ def bind_production_analyze(
 ) -> "AnalyzeCapture":
     """The real ``analyze`` seam: CaptureResult → ``analyze_program_capture``.
 
-    Design §5.6.4 applies the mic cal to every gated response, so this binding
+    The mic cal applies to every gated response, so this binding
     resolves the calibration from the capture's own setup reference
     and threads BOTH the resolved curve and the conductor's declared geometry
     into ``analyze_program_capture``. When no calibration resolves, the
