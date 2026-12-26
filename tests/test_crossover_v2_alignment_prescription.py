@@ -2,11 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Covers the request gate (shape, provenance, and the one derivation of the
-bound), the analysis publish site, the single-owner claim end to end into the
-emitted graph and its proof, and the receipt's provenance.
-"""
-
 from __future__ import annotations
 
 import dataclasses
@@ -43,20 +38,14 @@ from jasper.audio_measurement.program_analysis.model import (
 
 from tests.test_active_speaker_profile import _two_way_preset
 
-# --------------------------------------------------------------------------- #
-# The series-2 rig, as the banked state records it.
-# --------------------------------------------------------------------------- #
-
-#: The commissioned corner on jts3, from ``series2-state-r1b.json``'s
-#: ``recomposition_snapshot.preset.crossover_regions[0].fc_hz``.
+#: The commissioned corner on jts3.
 FC_HZ = 1648.7
-#: The measured inter-driver arrival gap: the woofer arrives 405.7 µs EARLIER,
-#: so the alignment-correcting delay is negative (it delays the woofer).
-#: −405.7 ± 3.3 µs over n = 33, diagnosis §2.2.
+#: The measured arrival gap: the woofer arrives 405.7 µs (± 3.3, n = 33) earlier,
+#: so the delay that aligns is negative (it delays the woofer).
 BASIS_US = -405.7
-#: The diagnosis's corrected candidate set (§3), including the ``0`` control.
+#: Includes the ``0`` control.
 ARMS_US = (0.0, -250.0, -350.0, -450.0, -550.0)
-#: Every corner the banked r1b ``fc_selection`` actually swept.
+#: Every corner that the banked ``fc_selection`` swept.
 SWEPT_CORNERS_HZ = (1600.0, 1648.7, 1658.6, 1719.4, 1782.4, 1847.7)
 ARTIFACTS = (
     "captures/xover-series2-2026-08-17/diagnosis/landscape_delay_polarity_r1b.json",
@@ -64,13 +53,10 @@ ARTIFACTS = (
 )
 
 
-#: Tonight's speaker's declared delay window: `preview-default-2way` carries
-#: ``delay_range_ms = [0.0, 1.0]`` (verified in ``series2-state-r1b.json``),
-#: which ``alignment_delay_search_bounds_us`` margin-expands by 0.1 ms to
-#: 0–1100 µs. Every candidate is representable here.
+#: A declared ``delay_range_ms`` of [0.0, 1.0], which
+#: ``alignment_delay_search_bounds_us`` expands by 0.1 ms.
 TONIGHT_WINDOW_US = (0.0, 1100.0)
-#: A horn that declares ``[0.05, 0.3]`` ms → 0–400 µs, so the two best
-#: candidates are outside the hardware's own declaration.
+#: A horn that declares [0.05, 0.3] ms, so the two longest arms are outside.
 HORN_WINDOW_US = (0.0, 400.0)
 
 
@@ -81,7 +67,6 @@ def _read(
     declared_bounds_us=TONIGHT_WINDOW_US,
     way_count: int | None = None,
 ):
-    """The gate as the request boundary calls it, on tonight's rig."""
     return read_alignment_prescription(
         body,
         fc_hz=fc_hz,
@@ -91,7 +76,6 @@ def _read(
 
 
 def _arm(arm_us: float, **overrides: object) -> dict:
-    """One candidate as the session POST body carries it."""
     body = {
         "kind": ALIGNMENT_PRESCRIPTION_KIND,
         "artifact_schema_version": ALIGNMENT_PRESCRIPTION_SCHEMA_VERSION,
@@ -102,11 +86,6 @@ def _arm(arm_us: float, **overrides: object) -> dict:
     }
     body.update(overrides)
     return body
-
-
-# --------------------------------------------------------------------------- #
-# 1. The bound — one derivation, and it is edge-exact
-# --------------------------------------------------------------------------- #
 
 
 def test_the_bound_is_a_half_period_at_fc_and_nothing_else():
@@ -187,53 +166,41 @@ def test_missing_or_unusable_context_is_disclosed(mutation, fc_hz):
 
 
 def test_a_way_one_speaker_refuses_the_door_rather_than_blaming_its_corner():
-    """``full_range_passive`` has no crossover region at all, so this door does
-    not apply to it — and saying so is a different answer from "the corner is
-    unusable", which sends a prescriber to re-derive an impossible number."""
+    """``full_range_passive`` has no crossover region. "The corner is unusable"
+    would send a prescriber to re-derive an impossible number."""
     with pytest.raises(AlignmentPrescriptionRefused) as excinfo:
         _read(_arm(-450.0), way_count=1)
     assert excinfo.value.reason == ALIGNMENT_NO_CROSSOVER_REGION
-    # Two remedies, so two slugs — they may never be collapsed into one.
+    # Two remedies, so two slugs.
     assert ALIGNMENT_NO_CROSSOVER_REGION != PRESCRIPTION_FC_UNKNOWN
-    # A real two-way is untouched: the fact is the topology's, not the request's.
     assert _read(_arm(-450.0), way_count=2) is not None
 
 
-# --------------------------------------------------------------------------- #
-# 2b. the optional basin pin — the field, and the words it admits
-# --------------------------------------------------------------------------- #
-#
-# Why the field exists at all, from the 2026-08-19 linearization night: three
-# successive stage-1 fits at ONE physical configuration solved three different
-# basins — (tweeter +34 µs, keep), (woofer +314 µs, invert), (woofer +314 µs,
-# keep). The second measured best off axis (2.37 vs 3.10 dB pooled) and was
-# kept; the third is the anti-phase notch (3.86 on axis, auto-rolled back). A
-# staged EQ round could not hold the measured-best basin, so a one-variable
-# round was not expressible.
+# Why the basin pin exists: three stage-1 fits at one physical configuration solved
+# three different basins, so a staged EQ round could not hold the measured-best
+# one.
 
 
 @pytest.mark.parametrize(
     ("word", "sign"), [(POLARITY_KEEP, 1), (POLARITY_INVERT, -1)],
 )
 def test_a_pinned_basin_survives_the_gate_as_a_word_and_a_sign(word, sign):
-    """Both directions: the bug is symmetric, so the pin has to be."""
     prescription = _read(_arm(-450.0, polarity=word))
 
     assert prescription.polarity == word
     assert prescription.polarity_sign == sign
-    # …and the bound is unaffected: pinning a basin is not a delay excursion.
+    # Pinning a basin is not a delay excursion.
     assert prescription.residual_us == pytest.approx(-44.3)
 
 
 def test_an_unpinned_prescription_is_the_automatic_path_for_the_polarity():
-    """Absent and explicit ``null`` are one answer, and it is "do not pin"."""
+    """Absent and ``null`` both mean "do not pin"."""
     assert _read(_arm(-450.0)).polarity is None
     assert _read(_arm(-450.0)).polarity_sign is None
     assert _read(_arm(-450.0, polarity=None)).polarity_sign is None
 
 
 def test_the_pinnable_basins_are_exactly_the_ones_a_candidate_admits():
-    """One vocabulary, pinned as a contract rather than as two literals."""
     from jasper.active_speaker import measured_crossover_candidate as mcc
     from jasper.active_speaker.crossover_v2 import alignment_prescription as ap
 
@@ -241,8 +208,8 @@ def test_the_pinnable_basins_are_exactly_the_ones_a_candidate_admits():
 
 
 def test_the_declared_window_advises_and_the_dsp_reach_refuses():
-    """ADR-0461: the window is a search preference, so a delay past it is
-    accepted with its number; past the DSP delay's reach is shape."""
+    """ADR-0461: the window is a search preference, so a delay past it is accepted
+    with an advisory. Only a delay past the DSP's reach is refused."""
     advisories = {arm_us: _read(_arm(arm_us), declared_bounds_us=HORN_WINDOW_US).to_dict()["advisories"]
                   for arm_us in ARMS_US}
     assert {arm_us: [(a["code"], a["value"], a["limit"]) for a in rows] for arm_us, rows in advisories.items()} == {
@@ -257,33 +224,19 @@ def test_the_declared_window_advises_and_the_dsp_reach_refuses():
 
 
 def test_a_preset_that_declares_no_window_discloses_the_lobe():
-    """``None`` is ``alignment_delay_search_bounds_us``'s own answer for a
-    preset with no ``delay_range_ms``, and it means nothing to gate on — the
-    same posture ``alignment_delay_plausible`` takes.
-    """
+    """``None`` is ``alignment_delay_search_bounds_us``'s answer for a preset with
+    no ``delay_range_ms``: nothing to gate on."""
     assert _read(_arm(-450.0), declared_bounds_us=None) is not None
 
 
-# --------------------------------------------------------------------------- #
-# 3. Discoverability: the response format and the closed vocabulary
-# --------------------------------------------------------------------------- #
-
-
 def test_the_receipt_carries_kind_and_schema_version():
-    """The envelope, on the established shape."""
     prescription = _read(_arm(-450.0), fc_hz=FC_HZ)
     record = prescription.to_dict()
     assert record["kind"] == ALIGNMENT_PRESCRIPTION_KIND
     assert record["artifact_schema_version"] == ALIGNMENT_PRESCRIPTION_SCHEMA_VERSION
 
 
-# --------------------------------------------------------------------------- #
-# 6. ONE field, ONE owner — end to end into the emitted graph
-# --------------------------------------------------------------------------- #
-
-
 def _candidate_for(delay_us: float) -> MeasuredCrossoverCandidate:
-    """A candidate whose alignment came from a prescribed delay."""
     estimate = AlignmentEstimate(
         delay_us=delay_us,
         raw_delay_us=delay_us,
@@ -309,14 +262,12 @@ def _candidate_for(delay_us: float) -> MeasuredCrossoverCandidate:
 
 
 def test_a_prescribed_delay_reaches_the_graph_as_the_one_delay_field():
-    """The single-owner claim, at the far end of the chain."""
     candidate = _candidate_for(-450.0)
     assert candidate.alignment.delay_us == 450.0
     assert candidate.alignment.delay_role == "woofer"
     assert candidate.alignment.polarity == POLARITY_KEEP
 
     yaml_text = compile_candidate_config(candidate, playback_device="hw:ActiveDAC")
-    # Exactly one non-zero delay in the emitted graph, and it is the candidate.
     delays = [
         float(line.split(":", 1)[1])
         for line in yaml_text.splitlines()
@@ -326,7 +277,6 @@ def test_a_prescribed_delay_reaches_the_graph_as_the_one_delay_field():
 
 
 def test_moving_the_prescription_moves_that_field_and_nothing_else():
-    """Mutation-pinned one-owner: two candidates, one changed line."""
     a = compile_candidate_config(_candidate_for(-350.0), playback_device="hw:ActiveDAC")
     b = compile_candidate_config(_candidate_for(-450.0), playback_device="hw:ActiveDAC")
     changed = [
@@ -338,14 +288,9 @@ def test_moving_the_prescription_moves_that_field_and_nothing_else():
 
 
 def test_a_prescribed_arm_is_proved_by_the_ordinary_derivation():
-    """No bypass: the candidate goes through the same compile-and-prove every
-    automatic candidate does, including the headroom recompute and the static
-    delay binding proof.
-    """
     candidate = _candidate_for(-450.0)
     yaml_text = compile_candidate_config(candidate, playback_device="hw:ActiveDAC")
     prove_candidate_config(candidate, yaml_text)
-    # The headroom recompute ran on THIS candidate's graph.
     assert "active_baseline_headroom" in yaml_text
 
     tampered = yaml_text.replace("delay: 0.45", "delay: 0.35")
@@ -355,13 +300,7 @@ def test_a_prescribed_arm_is_proved_by_the_ordinary_derivation():
     assert excinfo.value.code == "delay_graph_proof_failed"
 
 
-# --------------------------------------------------------------------------- #
-# 7. The receipt names the measured basis
-# --------------------------------------------------------------------------- #
-
-
 def test_the_receipt_names_what_its_timing_rests_on():
-    """The receipt has to carry the provenance, not just the number."""
     prescription = _read(_arm(-450.0), fc_hz=FC_HZ)
     banked = prescription.to_dict()
     assert banked["delay_us"] == -450.0
@@ -369,28 +308,23 @@ def test_the_receipt_names_what_its_timing_rests_on():
     assert banked["residual_us"] == pytest.approx(-44.3)
     assert banked["basis_artifacts"] == list(ARTIFACTS)
     assert "n=33" in banked["basis_note"]
-    # …and what the residual was checked against, so a reader is not left
-    # guessing which corner's lobe 44.3 µs cleared.
+    # The corner whose lobe the residual was checked against.
     assert banked["checked_at_fc_hz"] == pytest.approx(FC_HZ)
     assert banked["lobe_us"] == pytest.approx(half_period_us(FC_HZ))
-    # A delay-only candidate banks an explicit "no basin was pinned", which is
-    # a different fact from a receipt written before the field existed.
+    # An explicit "no basin was pinned".
     assert banked["polarity"] is None
 
 
 @pytest.mark.parametrize("word", (POLARITY_KEEP, POLARITY_INVERT))
 def test_a_pinned_arms_receipt_banks_the_basin_in_the_operators_own_words(word):
-    """What the round ASKED for, in the vocabulary it was asked in."""
     prescription = _read(_arm(-450.0, polarity=word), fc_hz=FC_HZ)
     banked = prescription.to_dict()
 
     assert banked["polarity"] == word
-    # The pin does not change what the candidate asked of the timing.
     assert banked["delay_us"] == -450.0
 
 
 def test_the_record_is_frozen():
-    """A prescription cannot be edited after the gate accepted it."""
     prescription = _read(_arm(-450.0), fc_hz=FC_HZ)
     assert isinstance(prescription, AlignmentPrescription)
     with pytest.raises(dataclasses.FrozenInstanceError):

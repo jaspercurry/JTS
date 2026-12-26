@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Session-scoped fixed measurement volume + fail-closed latch (Wave 2 C)."""
+"""Session-scoped fixed measurement volume and its fail-closed latch."""
 from __future__ import annotations
 
 import asyncio
@@ -42,12 +42,10 @@ def _profile_and_targets(*, woofer_peak: float = -30.0, tweeter_peak: float = -7
             "hard_excitation_band_hz": [500, 20_000],
             "measurement_band_hz": [500, 10_000],
             # #2603: the tweeter declares its low limit once; its hard floor and
-            # protective high-pass derive from it, instead of sharing the
-            # woofer's 500 Hz floor under a 5000 Hz protective high-pass.
+            # protective high-pass derive from it.
             **({"recommended_highpass_hz": 1500} if role == "tweeter" else {}),
             "level_duration_limits": {
-                # ``None`` omits the key: since 2026-08-23 that is the ordinary
-                # shape, and it means "this maker publishes no level limit".
+                # ``None`` omits the key: this maker publishes no level limit.
                 **({} if peak is None else {"max_effective_peak_dbfs": peak}),
                 "max_sweep_duration_s": 6,
             },
@@ -90,7 +88,7 @@ class FakeVolume:
 
     def __init__(self, *, initial=-6.0, confirm_targets=None, on_set=None):
         self.value = initial
-        self.confirm_targets = confirm_targets  # None => confirm everything
+        self.confirm_targets = confirm_targets
         self.order: list = []
         self._on_set = on_set
 
@@ -141,11 +139,8 @@ def test_the_hf_ceiling_moves_with_its_ANCHOR_contract_shape(
     fields = event_fields(caplog, "active_speaker.excitation_ceiling_superseded")
     assert fields["anchor"] == anchor
     assert fields["anchor_cap_dbfs"] == f"{expected_woofer_cap:.1f}"
-    # The shift is exactly the anchor's own shift, and nothing else.
+    # -10.8 dB is the sensitivity difference (90.0 - 100.8).
     assert expected_tweeter_cap - expected_woofer_cap == pytest.approx(-10.8)
-
-
-# --- latch: intent before mutation ------------------------------------------
 
 
 def test_open_writes_active_intent_before_first_mutation(tmp_path):
@@ -160,16 +155,12 @@ def test_open_writes_active_intent_before_first_mutation(tmp_path):
 
     result = asyncio.run(plan.open(-12.0, owner_door(vol.set, vol.get)))
     assert result is SessionVolumeOpenResult.OPENED
-    # The durable state was already 'active' at the moment of the first set.
     assert statuses_seen and statuses_seen[0] == "active"
     on_disk = json.loads(p.read_text())
     assert on_disk["status"] == "active"
     assert "opened_at" in on_disk
     assert plan.measurement_volume_db == -12.0
     plan.assert_ready()
-
-
-# --- latch: restore-once idempotence ----------------------------------------
 
 
 def test_restore_is_exact_and_once():
@@ -179,31 +170,26 @@ def test_restore_is_exact_and_once():
     assert vol.value == -12.0
     first = asyncio.run(plan.close(owner_door(vol.set, vol.get)))
     assert first is SessionVolumeRestoreResult.EXACT_RESTORED
-    assert vol.value == -6.0  # original restored
+    assert vol.value == -6.0
     set_calls = sum(1 for e in vol.order if e[0] == "set")
     again = asyncio.run(plan.close(owner_door(vol.set, vol.get)))
     assert again is SessionVolumeRestoreResult.ALREADY_RESOLVED
-    # Idempotent: a second close performs no further volume mutation.
     assert sum(1 for e in vol.order if e[0] == "set") == set_calls
     assert plan.unresolved_volume_safety is None
 
 
-# --- latch: readback-confirm failure ----------------------------------------
-
-
 def test_open_confirm_failure_falls_back_to_emergency():
-    # Neither the measurement volume nor the original confirms; emergency does.
+    # Only the emergency floor confirms.
     vol = FakeVolume(initial=-6.0, confirm_targets={-60.0})
     plan = SessionVolumePlan()
     result = asyncio.run(plan.open(-12.0, owner_door(vol.set, vol.get)))
     assert result is SessionVolumeOpenResult.EMERGENCY_ATTENUATED
-    assert vol.value == -60.0  # emergency floor
-    # Emergency confirmed => resolved (no lingering unresolved risk).
+    assert vol.value == -60.0
+    # A confirmed emergency level leaves no open risk.
     assert plan.unresolved_volume_safety is None
 
 
 def test_open_confirm_failure_no_fallback_latches_unresolved(tmp_path):
-    # Nothing confirms -> measurement, exact, AND emergency all fail.
     p = tmp_path / "sv.json"
     vol = FakeVolume(initial=-6.0, confirm_targets=set())
     plan = SessionVolumePlan(state_path=p)
@@ -215,9 +201,6 @@ def test_open_confirm_failure_no_fallback_latches_unresolved(tmp_path):
     assert json.loads(p.read_text())["status"] == "unresolved"
 
 
-# --- ceiling force-drain (live + hydration) ---------------------------------
-
-
 def test_wall_clock_ceiling_force_drains_stale_active(tmp_path):
     p = tmp_path / "sv.json"
     vol = FakeVolume(initial=-6.0)
@@ -225,7 +208,7 @@ def test_wall_clock_ceiling_force_drains_stale_active(tmp_path):
     asyncio.run(opener.open(-12.0, owner_door(vol.set, vol.get)))
     assert vol.value == -12.0
 
-    # A fresh process hydrates the durable state well past the ceiling.
+    # A new process, well past the ceiling.
     later = SessionVolumePlan(state_path=p, wall_clock_ceiling_s=10.0, clock=lambda: 5000.0)
     assert later.stale_active() is True
     with pytest.raises(SessionVolumePlanError):
@@ -237,11 +220,7 @@ def test_wall_clock_ceiling_force_drains_stale_active(tmp_path):
 
 
 def test_set_wall_clock_ceiling_stamps_the_next_open_and_stays_bounded(tmp_path):
-    """The ceiling is a property of the measurement about to run — a full
-    crossover-cloud commission legitimately outlasts the 3-entry flow's
-    default — so the caller that built the plan sets it, and the OPEN
-    session's own recorded value is what ``stale_active`` reads.
-    """
+    """A full crossover-cloud commission legitimately outlasts the default ceiling."""
     p = tmp_path / "sv.json"
     vol = FakeVolume(initial=-6.0)
     plan = SessionVolumePlan(state_path=p, clock=lambda: 1000.0)
@@ -250,11 +229,9 @@ def test_set_wall_clock_ceiling_stamps_the_next_open_and_stays_bounded(tmp_path)
     plan.set_wall_clock_ceiling_s(3360.0)
     asyncio.run(plan.open(-12.0, owner_door(vol.set, vol.get)))
     assert json.loads(p.read_text())["wall_clock_ceiling_s"] == 3360.0
-    # A session that would have been stale under the 1800 s default is not
-    # stale under the ceiling this plan actually opened with...
+    # Stale under the 1800 s default, but not under its own ceiling.
     fresh = SessionVolumePlan(state_path=p, clock=lambda: 1000.0 + 3000.0)
     assert fresh.stale_active() is False
-    # ...and still retires once its own ceiling passes.
     late = SessionVolumePlan(state_path=p, clock=lambda: 1000.0 + 3400.0)
     assert late.stale_active() is True
 
@@ -273,10 +250,7 @@ def test_enforce_ceiling_noop_when_fresh(tmp_path):
     fresh = SessionVolumePlan(state_path=p, wall_clock_ceiling_s=1800.0, clock=lambda: 1001.0)
     assert fresh.stale_active() is False
     assert asyncio.run(fresh.enforce_ceiling(owner_door(vol.set, vol.get))) is None
-    assert vol.value == -12.0  # untouched
-
-
-# --- crash hydration is fail-closed -----------------------------------------
+    assert vol.value == -12.0
 
 
 def test_crash_hydrated_active_is_not_ready_until_recovered(tmp_path):
@@ -285,31 +259,27 @@ def test_crash_hydrated_active_is_not_ready_until_recovered(tmp_path):
     opener = SessionVolumePlan(state_path=p, wall_clock_ceiling_s=1800.0, clock=lambda: 1000.0)
     asyncio.run(opener.open(-12.0, owner_door(vol.set, vol.get)))
 
-    # Simulate a restart: new instance hydrates the SAME durable active state,
-    # still within the ceiling. The status is NOT flipped to unresolved...
+    # A restart within the ceiling: the status does not become unresolved.
     reborn = SessionVolumePlan(state_path=p, wall_clock_ceiling_s=1800.0, clock=lambda: 1005.0)
     assert reborn.unresolved_volume_safety is None
     assert reborn.stale_active() is False
-    # ...but the volume is not owned by this process, so it is not usable.
+    # This process does not own the volume, so the plan is not usable.
     with pytest.raises(SessionVolumePlanError):
         reborn.assert_ready()
-    # recover_unresolved drains it (unlike the lease, this does not refuse active).
     recovered = asyncio.run(reborn.recover_unresolved(owner_door(vol.set, vol.get)))
     assert recovered is SessionVolumeRestoreResult.EXACT_RESTORED
     assert vol.value == -6.0
 
 
 def test_needs_recovery_true_for_unresolved_and_foreign_active(tmp_path):
-    # Branch 1: latched unresolved -> needs_recovery (and surfaced payload).
     p1 = tmp_path / "sv1.json"
     vol = FakeVolume(initial=-6.0, confirm_targets=set())
     plan1 = SessionVolumePlan(state_path=p1)
-    asyncio.run(plan1.open(-12.0, owner_door(vol.set, vol.get)))  # nothing confirms
+    asyncio.run(plan1.open(-12.0, owner_door(vol.set, vol.get)))
     assert plan1.unresolved_volume_safety is not None
     assert plan1.needs_recovery is True
 
-    # Branch 2: crash-hydrated active within the ceiling -> needs_recovery is
-    # the ONLY surfaced signal (unresolved_volume_safety stays None).
+    # Crash-hydrated active within the ceiling: needs_recovery is the ONLY signal.
     p2 = tmp_path / "sv2.json"
     vol2 = FakeVolume(initial=-6.0)
     opener = SessionVolumePlan(
@@ -323,11 +293,9 @@ def test_needs_recovery_true_for_unresolved_and_foreign_active(tmp_path):
     assert reborn.unresolved_volume_safety is None
     assert reborn.needs_recovery is True
 
-    # Draining resolves both signals.
     asyncio.run(reborn.recover_unresolved(owner_door(vol2.set, vol2.get)))
     assert reborn.needs_recovery is False
 
-    # No state at all -> nothing to recover.
     assert SessionVolumePlan().needs_recovery is False
 
 
@@ -349,24 +317,15 @@ def test_open_refuses_over_unresolved_state(tmp_path):
         asyncio.run(plan.open(-12.0, owner_door(vol.set, vol.get)))
 
 
-# --- the injected door -------------------------------------------------------
-#
-# Its one contract: every verb answers about the FADER, not about a write
-# having been attempted.
-
-
-#: EVERY ``VolumeDoor`` binding this repo ships, as ``(id, factory)``, so the pins
-#: below gate the door rather than one implementation. A door added here must answer
-#: for the FADER, not for an owner's intent: ``VolumeOwner.declare_household_level_db``
-#: returns ``True`` for a deferral to a higher-ranked claim that wrote nothing, and a
-#: door passing that through would let ``plan.close`` clear the durable intent over a
-#: speaker still at measurement level.
+#: EVERY ``VolumeDoor`` that this repo ships. A door must answer for the FADER, not
+#: for an owner's intent: ``VolumeOwner.declare_household_level_db`` returns ``True``
+#: for a deferral that wrote nothing, and a door that passes that on lets
+#: ``plan.close`` clear the intent with the speaker still at measurement level.
 DOOR_FACTORIES = [pytest.param(lambda vol: owner_door(vol.set, vol.get), id="owner")]
 
 
 @pytest.mark.parametrize("door_factory", DOOR_FACTORIES)
 def test_establish_is_true_only_when_the_fader_confirms(door_factory):
-    """The open verb answers readback, never "the setter was called"."""
     confirms = FakeVolume(initial=-6.0)
     drifts = FakeVolume(initial=-6.0, confirm_targets=set())
     establish = "establish_measurement_level_db"
@@ -378,7 +337,6 @@ def test_establish_is_true_only_when_the_fader_confirms(door_factory):
 def test_restore_lands_or_fails_but_never_reports_an_unwritten_level(
     door_factory,
 ):
-    """The drain verb answers readback too — and has a THIRD answer."""
     confirms = FakeVolume(initial=-6.0)
     drifts = FakeVolume(initial=-6.0, confirm_targets=set())
     restore = "restore_household_level_db"
@@ -394,7 +352,6 @@ def test_restore_lands_or_fails_but_never_reports_an_unwritten_level(
 def test_the_door_reads_the_household_level_the_fader_actually_carries(
     door_factory,
 ):
-    """The snapshot is a reading, not a declaration."""
     vol = FakeVolume(initial=-6.0)
     assert asyncio.run(door_factory(vol).read_household_level_db()) == -6.0
 
@@ -403,7 +360,7 @@ def test_the_door_reads_the_household_level_the_fader_actually_carries(
 def test_a_door_that_cannot_confirm_either_candidate_latches_unresolved(
     tmp_path, door_factory,
 ):
-    """The ladder rides the door: exact, then emergency, then the latch."""
+    """The order: exact, then emergency, then the latch."""
     opener = FakeVolume(initial=-6.0, confirm_targets={-12.0})
     plan = SessionVolumePlan(state_path=tmp_path / "sv.json")
     assert asyncio.run(
