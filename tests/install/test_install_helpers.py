@@ -1463,11 +1463,15 @@ def _run_reconcile_headless_boot_config(cfg_path: Path) -> None:
     result = run_bash(
         [
             "-c",
-            f"source {_RENDERERS_LIB} >/dev/null 2>&1; "
+            f"source {_INSTALL_SH} >/dev/null 2>&1; "
             "reconcile_headless_boot_config",
         ],
         timeout=15,
-        env={**os.environ, "JTS_BOOT_CONFIG_FILE": str(cfg_path)},
+        env={
+            **os.environ,
+            "JTS_BOOT_CONFIG_FILE": str(cfg_path),
+            "JTS_REBOOT_REQUIRED_MARKER": str(cfg_path.with_name("reboot_required")),
+        },
     )
     assert result.returncode == 0, result.stderr
 

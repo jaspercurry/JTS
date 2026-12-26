@@ -255,7 +255,6 @@ migrate_memory_resilience() {
 # psi=1 feeds the memory-pressure tile of /system/. Other tokens stay as they are.
 migrate_cgroup_memory_enabled() {
     local cmdline_file="${JTS_BOOT_CMDLINE_FILE:-/boot/firmware/cmdline.txt}"
-    _set_reboot_required_reason cgroup_memory ""
     if [[ ! -f "${cmdline_file}" ]]; then
         echo "  cgroup_memory: WARN — ${cmdline_file} missing (not RPi OS?); skipped"
         _print_reboot_required_marker

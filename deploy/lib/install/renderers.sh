@@ -143,6 +143,7 @@ EOF
         return 0
     fi
     sync
+    _set_reboot_required_reason headless_boot "config.txt changed"
     echo "  headless boot directives written to $cfg (reboot required to apply)."
 }
 
