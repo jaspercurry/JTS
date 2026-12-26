@@ -103,6 +103,10 @@ def test_a_setting_takes_its_first_valid_layer(
 
     setting = plan.setting(key)
     assert (setting.value, (setting.source_kind, setting.source)) == (value, origin)
+    # `jasper-audio-config explain` prints what each layer holds.
+    assert (
+        setting.override_value, setting.operator_value, setting.generated_value
+    ) == (override if origin == _OVERRIDE else None, operator, generated)
     assert len(setting.warnings) == warnings
     assert set(setting.warnings) <= set(plan.warnings)
 
