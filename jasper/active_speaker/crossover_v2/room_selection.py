@@ -77,13 +77,9 @@ def purpose_take_records(
     bundle_dir: Path, *, purpose: str = PURPOSE_ROOM,
 ) -> list[tuple[Measurement, Mapping[str, Any]]]:
     """This round's kept lateral take records of ONE purpose, exactly as banked.
-
-    No analyzer, because not every take has one to run: a branch take's program
-    is two-channel and ``candidate_branches``-scoped, which
-    :func:`~jasper.active_speaker.measurement_analysis.analyzed_measurements`
-    refuses outright. A reader that needs only what the take already banked
-    reads it here instead of paying for an analysis it cannot have.
-    """
+    :func:`~jasper.active_speaker.measurement_analysis.analyzed_measurements` refuses
+    a branch take (two channels, ``candidate_branches`` scope), so its readers come
+    here."""
     return list(kept_measurements(bundle_dir, phases=(PHASE_LATERAL,), purposes=(purpose,)))
 
 
@@ -142,7 +138,7 @@ def select_seat_takes(
         item[0].captured_at or "", finite_float(item[1].get("attempt")) or 0, item[0].path,
     ), reverse=True)
     latest: dict[str, SeatTake] = {}
-    # The analyzer skips a capture with no WAV; disclose it within its selected group.
+    # The reader passes over a take with no WAV; disclose it within its selected group.
     omitted = []
     repeats: list[str] = []
     for row, record, take in rows:

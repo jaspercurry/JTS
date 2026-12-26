@@ -26,8 +26,7 @@ from jasper.audio_measurement.program_analysis import DriverResponse
 
 @dataclass(frozen=True)
 class BankedRound:
-    """One round — banked or still live on the box — read once, ready for every
-    view below."""
+    """One round, banked or still live on the box, read once for every view."""
 
     round_dir: Path
     inputs: RoundInputs
@@ -40,16 +39,13 @@ class BankedRound:
 
 
 def load_banked_round(round_dir: Path) -> BankedRound:
-    """Read one round (banked tree or LIVE session bundle) into a
-    :class:`BankedRound`, its packet read through :func:`~.evidence_packet.round_evidence`.
+    """Read one round (banked tree or LIVE session bundle) and its packet.
 
-    Which of the two it is, and so where its inputs come from, is
-    :func:`~.round_inputs.round_inputs`' answer; they ride on
-    :attr:`BankedRound.inputs`. Raises :class:`RoundViewsError` when the
-    directory is neither shape, when a banked tree holds more than one session,
-    when a packet built on read finds no crossover-v2 bundle, or when a banked
-    tree stored no packet evidence; it keeps the packet reader's ``code``. It
-    does NOT judge what the round banked: what a view needs, the view says.
+    Raises :class:`RoundViewsError`, with the packet reader's ``code``, when the
+    directory is neither shape, when a banked tree holds more than one session, when a
+    packet built on read finds no crossover-v2 bundle, or when a banked tree stored no
+    packet evidence. It does NOT judge what the round banked: what a view needs, the
+    view says.
     """
     round_dir = Path(round_dir)
     inputs = round_inputs(round_dir)
@@ -63,15 +59,11 @@ def load_banked_round(round_dir: Path) -> BankedRound:
 def response_from_banked_curve(curve: Mapping[str, Any]) -> tuple[DriverResponse, tuple[float, float]]:
     """One banked MEASURE curve as ``(DriverResponse, driven_band_hz)``.
 
-    Level, transfer function and band come back through the shipped inverse of
-    :func:`~.spatial.pose_curve_record`, so they mean here what they mean to the
-    delay landscape and the forward model. ``band_hz`` is optional on a banked curve and that parser
-    falls back to the grid extent, so it is never read off the mapping directly.
-
-    A curve, or one of its repeats, without ``validity_floor_hz`` or
-    ``repeat_curves`` refuses :data:`TAKE_CURVES_NOT_BANKED` by that field. A
-    present ``None`` floor is "no floor was resolved", which ``compose_envelope``
-    handles itself. A curve it cannot read raises :class:`RoundViewsError`.
+    ``band_hz`` is optional on a banked curve and the parser falls back to the grid
+    extent, so it is never read off the mapping directly. A curve, or one of its
+    repeats, without ``validity_floor_hz`` or ``repeat_curves`` refuses
+    :data:`TAKE_CURVES_NOT_BANKED` by that field; a present ``None`` floor is "no
+    floor was resolved". A curve it cannot read raises :class:`RoundViewsError`.
     """
     role = str(curve.get("role") or "")
     level, parsed = position_cycle.parse_curve_magnitude(curve), position_cycle.parse_curve_complex(curve)

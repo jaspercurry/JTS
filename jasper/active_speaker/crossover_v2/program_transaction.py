@@ -4,11 +4,9 @@
 
 """The play seam filled: one stimulus, played and RECORDED.
 
-:class:`~.playback_transaction.PlaybackTransaction` over
-:func:`~..program_playback.play_program`. ``played`` gates BANKING, so each arm
-states it from what it observed, never a default. ``wav_path`` comes from the
-injected ``StimulusCapture``; ``play_program``'s result names the STIMULUS
-emitted, not what the room heard.
+``played`` gates BANKING, so each arm states it from what it observed, never a
+default. ``wav_path`` names the recording: ``play_program``'s result names the
+STIMULUS emitted, not what the room heard.
 """
 
 from __future__ import annotations
@@ -55,17 +53,14 @@ __all__ = [
 STIMULUS_LEVEL_NOT_READY = "session_level_not_ready"
 #: Fresh re-admission refused the program before any audio. See ADR-0231 §3.
 STIMULUS_ADMISSION_REFUSED = "program_admission_refused"
-#: The program was admitted and the lock taken, and ``play_program``'s OWN
-#: family refused past that point. Kept apart from the mechanics family below:
-#: the host renders this one as the program-unplayable refusal, and folding the
-#: mechanics in would send a dead aplay to the household as safety copy.
+#: The program was admitted, and ``play_program``'s OWN family refused past that
+#: point. Kept apart from the mechanics below, so a dead aplay never reaches the
+#: household as safety copy.
 STIMULUS_PLAY_FAILED = "program_play_failed"
 #: The program was admitted and the emission MECHANISM failed (an aplay death,
-#: a vanished device, an I/O fault: ``PlaybackError``/``OSError``). The host
-#: answers ``internal_error`` (fix-and-retry), never safety copy.
+#: a vanished device, an I/O fault: ``PlaybackError``/``OSError``).
 STIMULUS_EMISSION_FAILED = "stimulus_emission_failed"
-#: The host could not assemble a program at all, so ``play_program`` was never
-#: called.
+#: No program could be assembled, so ``play_program`` was never called.
 STIMULUS_NOT_COMPOSED = "program_not_composed"
 #: A bound capture half produced no evidence. Not played: the recorder never
 #: rolled. Played: the recording could not be finished or placed (banked with an
@@ -79,18 +74,15 @@ def admission_incident(refused: ProgramPlaybackRefused) -> str:
 
 @dataclass(frozen=True)
 class ProgramForStimulus:
-    """What one stimulus plays, assembled by the host.
-
-    ``seams`` is the keyword mapping ``play_program`` consumes, which is what
-    ``composition.bind_program_playback_seams`` already returns.
-    """
+    """What one stimulus plays; ``seams`` is the keyword mapping ``play_program``
+    consumes."""
 
     program: Any
     seams: Mapping[str, Any]
 
 
 #: Host-supplied: this stimulus, as a program plus the seams bound around it.
-#: Takes what the seam's ``run`` takes. May be sync or async.
+#: May be sync or async.
 Compose = Callable[..., "ProgramForStimulus | Any"]
 playback_observer: ContextVar[Callable[[Any, Callable[[], Awaitable[Any]]], Awaitable[Any]] | None] = ContextVar(
     "playback_observer", default=None,
@@ -98,14 +90,10 @@ playback_observer: ContextVar[Callable[[Any, Callable[[], Awaitable[Any]]], Awai
 
 
 class StimulusCaptureError(RuntimeError):
-    """A bound capture half could not mint evidence for one stimulus.
-
-    The capture half's ONE error type, narrow on purpose: this adapter's
-    ``except`` arms classify by the types ``play_program`` raises, so an
-    ``OSError`` escaping a recorder would be reported as a failed play. A
-    capture half wraps its own faults in this and re-raises the play's own
-    exception untouched.
-    """
+    """A bound capture half could not mint evidence for one stimulus. A capture
+    half wraps its own faults in this and re-raises the play's own exception
+    untouched: an ``OSError`` escaping a recorder would be reported as a failed
+    play."""
 
 
 class StimulusCaptureStopped(StimulusCaptureError):
@@ -123,13 +111,12 @@ class StimulusCapture(Protocol):
     async def around(
         self, play: "Callable[[], Awaitable[None]]", *, program: Any,
     ) -> str:
-        """Roll, run ``play()``, stop, and return the capture's path.
+        """Roll, run ``play()``, stop, and return the capture's bundle-relative path.
 
-        The recorder is armed BEFORE ``play()`` (the pre-roll guarantee, hence
-        one act rather than two seams). ``program`` is handed over so the half
-        can size its budget from the schedule. Returns the **bundle-relative**
-        path of what was heard; raises :class:`StimulusCaptureError` when it
-        cannot mint one, and lets ``play()``'s own exception through.
+        The recorder is armed BEFORE ``play()`` (the pre-roll guarantee).
+        ``program`` lets the half size its budget from the schedule. Raises
+        :class:`StimulusCaptureError` when it cannot mint a path, and lets
+        ``play()``'s own exception through.
         """
         raise NotImplementedError
 
@@ -137,11 +124,9 @@ class StimulusCapture(Protocol):
 class ProgramPlaybackTransaction:
     """``PlaybackTransaction`` over ``play_program``, one stimulus per call.
 
-    ``session_volume_plan`` is the plan ``play_program`` asserts against. It is
-    NOT this transaction's to open or close — the level window's claim owns
-    the level (ADR-0510).
-
-    ``capture`` plays every stimulus under its SPL stop (non-negotiable 1).
+    ``session_volume_plan`` is NOT this transaction's to open or close: the level
+    window's claim owns the level (ADR-0510). ``capture`` plays every stimulus
+    under its SPL stop (non-negotiable 1).
     """
 
     def __init__(
@@ -156,11 +141,8 @@ class ProgramPlaybackTransaction:
         self._capture = capture
 
     async def run(self, *, spec: "MeasureSpec", level_db: float) -> PlaybackOutcome:
-        """Play one stimulus and record it.
-
-        Recoverable failures return a reason. Terminal capture stops propagate
-        so the session restores without playing another stimulus.
-        """
+        """Recoverable failures return a reason. Terminal capture stops propagate so
+        the session restores without playing another stimulus."""
         try:
             prepared = await _resolve(self._compose(spec=spec, level_db=level_db))
         except asyncio.CancelledError as exc:
@@ -233,7 +215,6 @@ class ProgramPlaybackTransaction:
 
 
 async def _resolve(value: Any) -> ProgramForStimulus:
-    """Allow a host to compose synchronously or not, without two seams."""
     if inspect.isawaitable(value):
         return await value
     return value

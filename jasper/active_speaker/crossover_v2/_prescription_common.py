@@ -17,8 +17,7 @@ from jasper.platform.biquad import EVALUABLE_HZ_MAX, EVALUABLE_HZ_MIN, EVALUABLE
 RATIONALE_MAX_CHARS = 1_200
 
 #: The byte ceiling on ONE driver or room section, applied once its class is
-#: known: a CONTENT bound, unlike the family's
-#: :data:`~.blend_prescription.PRESCRIPTION_MAX_BYTES` (64 KiB), which runs
+#: known; :data:`~.blend_prescription.PRESCRIPTION_MAX_BYTES` (64 KiB) runs
 #: before the document names its kind. 32 KiB is five times the largest
 #: legitimate driver document (8 filters x 4 roles, full provenance and a
 #: 1,200-character rationale: ~6 KiB pretty-printed).
@@ -28,10 +27,8 @@ SECTION_PRESCRIPTION_MAX_BYTES = 32 * 1024
 PEQ_FIELDS = frozenset({"biquad_type", "freq", "q", "gain"})
 _PEAKING_ONLY = frozenset({"Peaking"})
 
-#: The shape refusal every judge in this family raises under its own prefixed
-#: name (``ALIGNMENT_PRESCRIPTION_MALFORMED``, ``BLEND_PRESCRIPTION_MALFORMED``,
-#: ...). One string, one owner, so a caller comparing codes across doors is
-#: comparing the same value rather than two literals that happened to match.
+#: The shape refusal of the document and of its alignment, blend and room
+#: sections.
 PRESCRIPTION_MALFORMED = "prescription_malformed"
 
 
@@ -109,11 +106,8 @@ PROHIBITED_PRESCRIPTION_KEYS = frozenset({
 
 
 def find_prohibited_keys(value: Any, *, depth: int = 0) -> list[str]:
-    """Every blocked key anywhere in the document, at any depth.
-
-    Depth-bounded: the reader is pointed at operator-supplied files, and a
-    deeply nested document is a cheap way to spend a recursion limit.
-    """
+    """Every blocked key in the document. Depth-bounded: a deeply nested operator
+    file is a cheap way to spend the recursion limit."""
     if depth > 12:
         return ["<nesting too deep>"]
     found: list[str] = []
@@ -169,20 +163,15 @@ def check_section_size(raw: Mapping[str, Any], *, reason: str) -> None:
 
 
 def finite_number(value: Any, *, reason: str, field: str) -> float:
-    """One numeric field, strictly — no coercion, ever.
-
-    ``bool`` is refused because it is an ``int`` and ``gain=True`` would read as
-    a +1 dB boost; strings because ``float("1900")`` succeeds.
-    """
+    """One numeric field, never coerced: ``bool`` is an ``int``, so ``gain=True``
+    would read as a +1 dB boost, and ``float("1900")`` succeeds on text."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         refuse(reason, f"{field} must be a number, got {type(value).__name__}")
     try:
         number = float(value)
     except OverflowError:
-        # `10 ** 400` is a legal JSON number and a legal Python int that passes
-        # the isinstance check, and `float()` raises rather than returning inf.
-        # Refusing here keeps it inside the closed vocabulary instead of
-        # escaping the gate as an OverflowError.
+        # `10 ** 400` is a legal JSON number and a legal Python int, and `float()`
+        # raises on it rather than returning inf.
         refuse(reason, f"{field} is too large to be a filter coefficient")
     if not math.isfinite(number):
         refuse(reason, f"{field} must be finite, got {number!r}")
@@ -267,11 +256,8 @@ def read_artifacts(value: Any) -> tuple[str, ...]:
 
 
 def read_rationale(raw: Any, *, reason: str) -> tuple[str, int]:
-    """The prescriber's own words, banked to the ceiling, and what was dropped.
-
-    Truncates rather than refusing (ADR-0207), counting the loss onto
-    :attr:`BlendPrescription.rationale_dropped_chars`. Still strictly TEXT.
-    """
+    """The prescriber's own words, truncated to the ceiling rather than refused
+    (ADR-0207), and how many characters were dropped."""
     if raw is None:
         return "", 0
     if not isinstance(raw, str):

@@ -1,14 +1,10 @@
 # SPDX-FileCopyrightText: 2026 Jasper Curry
 # SPDX-License-Identifier: Apache-2.0
 
-"""Each take's measured impulses, kept in its bundle beside the recording.
-
-A take's analysis deconvolves every sweep it played; this keeps those
-impulses so a later reader derives magnitude, phase, group delay or decay
-from what was measured instead of from a coarse curve. One ``.npz`` per take
-holds the arrays; the take record's ``impulses`` block indexes them, and the
-bundle's artifact manifest carries the file's hash. See ADR-0354.
-"""
+"""Each take's measured impulses, kept in its bundle beside the recording, so a later
+reader derives magnitude, phase, group delay or decay from what was measured. One
+``.npz`` per take holds the arrays; the take record's ``impulses`` block indexes them,
+and the bundle's artifact manifest carries the file's hash. See ADR-0354."""
 
 from __future__ import annotations
 
@@ -40,8 +36,6 @@ class TakeImpulsesUnreadable(ValueError):
 
 @dataclass(frozen=True)
 class TakeImpulse:
-    """One response's impulse within a take: its role, which occurrence, the samples."""
-
     role: str
     repeat_index: int
     impulse: RecordedImpulse
@@ -100,10 +94,8 @@ def write_take_impulses(
 
 
 def take_impulses(bundle_dir: Path, document: Mapping[str, Any]) -> tuple[TakeImpulse, ...]:
-    """The impulses a take record names, read back and checked against its hash.
-
-    Empty when the take kept none (banked before impulses were kept, or a CHECK).
-    """
+    """The impulses a take record names, read back and checked against its hash. Empty
+    when the take kept none."""
     block = document.get(IMPULSES_KEY)
     if not isinstance(block, Mapping):
         return ()

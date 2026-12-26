@@ -2,12 +2,9 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Shared metadata and role loading for banked captures.
-
-A take reads from its record and the impulses it kept; no recording or
-program is opened (ADR-0397). Pose identity uses declared coordinates, never
-a seat index. Analysis remains outside this reader.
-"""
+"""Banked captures: each read from its take's record and the impulses it kept,
+with no recording or program opened (ADR-0397). Pose identity uses declared
+coordinates, never a seat index."""
 
 from __future__ import annotations
 
@@ -80,11 +77,7 @@ class PoseCapture:
 
 
 def doc_pose_key(doc: Mapping[str, Any]) -> str:
-    """The pose a take record declares, keyed as :attr:`PoseCapture.pose_key`.
-
-    Readable before the capture is read, so a reader that filters poses on the
-    record can still name the ones it passed over.
-    """
+    """The pose a take record declares, keyed as :attr:`PoseCapture.pose_key`."""
     return _pose_key(
         finite_float(doc.get("position_deg")),
         finite_float(doc.get("vertical_deg")),
@@ -131,7 +124,6 @@ def _pose_key(
     key = "az{}_el{}_d{}".format(
         _pose_field(azimuth_deg), _pose_field(vertical_deg), _pose_field(mark_distance_m)
     )
-    # A bearing keys as it did before poses had a kind.
     if kind != POSE_KIND_BEARING:
         key = f"{kind}_{key}"
     if seat_offset_m is not None:
@@ -154,7 +146,6 @@ ON_AXIS_KEY_PREFIX = f"az{_pose_field(0.0)}_el{_pose_field(0.0)}_"
 
 
 def _declared_program_sha(doc: Mapping[str, Any]) -> str | None:
-    """The program hash the take's provenance recorded, or ``None``."""
     provenance = doc.get("provenance")
     stimulus = provenance.get("stimulus") if isinstance(provenance, Mapping) else None
     if not isinstance(stimulus, Mapping):
@@ -166,12 +157,9 @@ def _declared_program_sha(doc: Mapping[str, Any]) -> str | None:
 
 
 def radiated_band_of(doc: Mapping[str, Any]) -> tuple[float, float] | None:
-    """The band this capture's DUT actually radiates, from its own curves.
-
-    Public because :mod:`.feature_classifier` asks the same question of the
-    records it loads itself. Absent yields ``None``, not a default span: the
-    un-intersected band priced a tweeter from 357 Hz where it has no output.
-    """
+    """The band this capture's DUT actually radiates, from its own curves. Absent
+    yields ``None``, not a default span: an un-intersected band priced a tweeter
+    from 357 Hz, where it has no output."""
     los: list[float] = []
     his: list[float] = []
     for curve in doc.get("curves") or ():
@@ -246,11 +234,11 @@ def discover_captures(
     """Read a round or bundle through its take records.
 
     ``select`` runs first, on the record alone, so an unrequested capture is
-    never checked or read; an empty filtered result is valid. A selected record
-    whose kept impulse for ``role`` fails is never analyzed: it is appended to
-    ``omitted`` as ``capture_id``, ``sidecar`` and ``reason``, and the rest
-    answer. Raises :class:`EvidenceUnavailable` for missing or conflicting round
-    input, and under the first failure's reason when every capture failed.
+    never checked or read. A selected record whose kept impulse for ``role``
+    fails lands in ``omitted`` as ``capture_id``, ``sidecar`` and ``reason``, and
+    the rest answer. Raises :class:`EvidenceUnavailable` for missing or
+    conflicting round input, and under the first failure's reason when every
+    capture failed.
     """
     captures, skipped = _discover_captures(round_dir, select=select, roles=(role,))
     if omitted is not None:
@@ -354,8 +342,7 @@ def _role_band(curve: Mapping[str, Any]) -> tuple[float, float] | None:
 def _capture_response(
     role: str, wav: Path, *, kept: tuple[TakeImpulse, ...] | None, curve: Mapping[str, Any],
 ) -> tuple[np.ndarray, int, tuple[float, float] | None, dict[str, Any]]:
-    """The impulse the take kept for one role, on the take's recording clock.
-    Nothing is rebuilt from its recording."""
+    """The impulse the take kept for one role, on the take's recording clock."""
     if kept is None:
         raise EvidenceUnavailable(TAKE_CURVES_NOT_BANKED, {"capture": str(wav), "field": IMPULSES_KEY, "role": role})
     stored = impulse_for(kept, role)
@@ -379,13 +366,8 @@ def select_capture(
     round_dir: Path, *, capture_id: str, role: str = "summed",
     omitted: list[dict[str, str]] | None = None,
 ) -> PoseCapture:
-    """The one capture a single-capture reader takes out of ``round_dir``.
-
-    ``capture_id`` selects by the capture's own id or its WAV stem. Raises
-    :class:`EvidenceUnavailable` rather than guessing. Chosen on each record, so
-    discarded takes are never checked or read; a chosen one that fails lands in
-    ``omitted`` as :func:`discover_captures` says.
-    """
+    """The one capture ``capture_id`` names, by the capture's own id or its WAV
+    stem. Raises :class:`EvidenceUnavailable` rather than guessing."""
     return select_capture_roles(round_dir, capture_id=capture_id, roles=(role,), omitted=omitted)[role]
 
 
@@ -432,7 +414,6 @@ def select_capture_roles(
 
 
 def capture_row(capture: PoseCapture) -> dict[str, Any]:
-    """What a report says about a capture it read."""
     return {
         "capture_id": capture.capture_id,
         "phase": capture.phase,

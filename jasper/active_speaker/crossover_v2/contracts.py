@@ -3,12 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Crossover-v2 domain contracts: its refusal errors, a candidate's acoustic
-context, and the engine's shared vocabulary.
-
-Every fingerprinted value uses
-:mod:`jasper.audio_measurement.evidence_identity`'s ``_core()`` payload and
-``json_fingerprint``: one canonicalizer, one digest domain.
-"""
+context, and the engine's shared vocabulary."""
 
 from __future__ import annotations
 
@@ -50,36 +45,23 @@ SCHEMA_VERSION = 3
 
 
 class CrossoverV2FlowError(RuntimeError):
-    """The v2 session could not form a safe phase transition.
-
-    Here rather than in the flow because two modules raise it and neither may
-    import the other. Callers can catch all flow refusals at this boundary.
-    """
+    """The v2 session could not form a safe phase transition. Callers can catch
+    all flow refusals at this boundary."""
 
 
 class CrossoverV2ContractError(ValueError):
     """A crossover-v2 contract value is malformed, ambiguous, or inconsistent.
+    ``refusal_reason`` is part of the contract; the message is not."""
 
-    Carries the refusal code a raise means, so a caller reads an attribute set
-    at the raise site instead of parsing the message. The reason is part of the
-    contract; the message may be reworded freely.
-    """
-
-    #: Overridden by the subclasses below; the generic default is honest.
     refusal_reason = "contract_invalid"
 
 
 class NoCrossoverSectionsError(CrossoverV2ContractError):
-    """A candidate context was asked for from no crossover sections at all."""
-
     refusal_reason = "no_crossover_sections"
 
 
 class CandidateFcDisagreementError(CrossoverV2ContractError):
-    """Sections in one candidate context name more than one crossover corner.
-
-    The dual-Fc defect's shape, refused at construction.
-    """
+    """Sections in one candidate context name more than one crossover corner."""
 
     refusal_reason = "candidate_fc_disagreement"
 
@@ -102,14 +84,10 @@ def _text(value: Any, *, field_name: str) -> str:
 class CandidateAcousticContext(FingerprintedRecord):
     """One candidate preset's crossover corner and the sections that realize it.
 
-    A context owns the corner AND the sections together, so a planner holding
-    one cannot ask a second question about which crossover it is planning.
-
-    Agreement is checked at construction and is EXACT, not toleranced: these
-    sections are built in-process from a single float, so any inequality is a
-    real disagreement. A role with no sections is legitimate (a driver with no
-    crossover region runs full range), but at least one section must exist
-    overall.
+    Agreement is EXACT, not toleranced: these sections are built in-process from
+    a single float, so any inequality is a real disagreement. A role with no
+    sections is legitimate (a driver with no crossover region runs full range),
+    but at least one section must exist overall.
     """
 
     fc_hz: float
@@ -141,8 +119,6 @@ class CandidateAcousticContext(FingerprintedRecord):
                     raise CrossoverV2ContractError(
                         f"sections for role {name!r} must be CrossoverSection values"
                     )
-                # A section cornered anywhere other than this context's Fc is
-                # the mixed-Fc defect; it fails closed, never re-cornered.
                 if float(section.fc_hz) != corner:
                     raise CandidateFcDisagreementError(
                         "candidate section Fc "
@@ -166,12 +142,8 @@ class CandidateAcousticContext(FingerprintedRecord):
     def from_sections(
         cls, sections_by_role: Mapping[str, Sequence[CrossoverSection]]
     ) -> "CandidateAcousticContext":
-        """Derive the corner from the sections themselves — the safest entry.
-
-        A caller holding one candidate's sections has no reason to also carry an
-        Fc, and carrying one is how a session corner reaches candidate planning.
-        The sections must be unanimous; a split set fails closed.
-        """
+        """Derive the corner from the sections themselves, which must be
+        unanimous."""
 
         corners = {
             float(section.fc_hz)
@@ -191,8 +163,6 @@ class CandidateAcousticContext(FingerprintedRecord):
 
     @property
     def sections_by_role(self) -> dict[str, tuple[CrossoverSection, ...]]:
-        """A fresh mapping each call — the stored value stays immutable."""
-
         return {role: sections for role, sections in self._sections}
 
     @property
@@ -218,14 +188,8 @@ class CandidateAcousticContext(FingerprintedRecord):
         }
 
 
-# The engine's measure/analyze parameter vocabulary (ruling S12, ADR-0228).
-# Declared here, not beside `MeasureSpec`, because quoting the vocabulary from
-# its owning modules costs ~1,100 modules of import.
-# `tests/test_crossover_v2_engine_skeleton.py` pins every one equal to its
-# owner's spelling.
-#: The three parameterizations of the one `measure` verb (ruling S1). A
-#: baseline, a candidate check and a re-measure differ by this word and by
-#: nothing else in the code that runs them.
+# The engine's measure/analyze parameter vocabulary (ADR-0228). Declared here
+# so that a spec costs no NumPy import.
 MEASURE_KIND_BASELINE = "baseline"
 MEASURE_KIND_CANDIDATE = "candidate"
 MEASURE_KIND_VERIFY = "verify"
@@ -235,24 +199,21 @@ MEASURE_KINDS = (
     MEASURE_KIND_VERIFY,
 )
 
-#: ``kind`` on the speaker's own per-take record, stamped by
-#: `record_store.BankedRecordStore.bank`. Records without it are not a take
-#: reader's input. Here because `record_store` writes it and `record_index`
-#: reads it; either owning it would put a cycle in the package graph.
+#: ``kind`` on the speaker's own per-take record. Records without it are not a
+#: take reader's input. Here because `record_store` writes it and
+#: `record_index` reads it; either owning it would put a cycle in the package
+#: graph.
 POSITION_EVIDENCE_KIND = "jts_crossover_v2_position_evidence"
 
-#: Where `bank` publishes one JSON record per accepted take, RELATIVE to the
-#: evidence store's artifacts root. A record does not land at the relative path
-#: its writer passes: `publish_json_artifact` prefixes
+#: Where the per-take JSON records land, RELATIVE to the evidence store's
+#: artifacts root: `publish_json_artifact` prefixes
 #: `{EVIDENCE_ROOT}/artifacts/`. A wrong glob matches nothing, silently.
 BANKED_TAKE_GLOB = "crossover_v2/*/positions/*.json"
 
-#: The key a banked file carries its MEASUREMENT kind under. A record's own
-#: `kind` is its ARTIFACT kind, which the record index gates on; a
-#: take selection filters by the measurement kind.
+#: The key a banked file carries its MEASUREMENT kind under; a record's own
+#: `kind` is its ARTIFACT kind.
 MEASURE_KIND_KEY = "measure_kind"
 
-#: Candidate polarity names the action.
 POLARITY_KEEP = "keep"
 POLARITY_INVERT = "invert"
 
@@ -261,17 +222,14 @@ DRIVER_ROLE_WOOFER = "woofer"
 DRIVER_ROLE_TWEETER = "tweeter"
 DRIVER_ROLES = (DRIVER_ROLE_WOOFER, DRIVER_ROLE_TWEETER)
 
-#: A pose whose stated displacement from the mark lies in the HORIZONTAL
-#: plane. Names where the pose's STATED offset lies, not a promise that
-#: nothing else moved: a compound move records its extra rise in
+#: A pose whose STATED displacement from the mark lies in the HORIZONTAL plane.
+#: A compound move records its extra rise in
 #: `spatial.PositionGeometry.vertical_deg`, never in `axis`.
 POSITION_AXIS_HORIZONTAL = "horizontal"
 
 #: A pose stated as a move ABOVE or BELOW mark height. Nothing rotates in
-#: elevation, so such a pose commands no horizontal bearing
-#: (`spatial.PositionGeometry.degrees` is `None`), a different fact from
-#: "0 deg". Where it was raised to is `spatial.PositionGeometry.vertical_deg`.
+#: elevation, so such a pose commands no horizontal bearing: its
+#: `spatial.PositionGeometry.degrees` is `None`, a different fact from "0 deg".
 POSITION_AXIS_VERTICAL = "vertical"
 
-#: Every axis a pose can be stated on, so a reader can CHECK the value.
 POSITION_AXES = (POSITION_AXIS_HORIZONTAL, POSITION_AXIS_VERTICAL)

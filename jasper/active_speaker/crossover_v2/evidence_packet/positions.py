@@ -12,16 +12,11 @@ from jasper.audio_measurement.evidence_reasons import unavailable
 from ..journey import PHASE_LATERAL
 from ..record_index import Measurement, whole_degrees
 
-#: Where a round banks one JSON record per accepted take, inside the round
-#: directory :func:`round_artifact_dir` returns:
-#: :meth:`~.record_store.BankedRecordStore.bank` publishes
-#: ``crossover_v2/{capture}/positions/{take_id}.json`` under
-#: ``{EVIDENCE_ROOT}/artifacts/``.
+#: Where a round banks one JSON record per take, inside the round directory
+#: :func:`round_artifact_dir` returns.
 POSITIONS_SUBDIR = "positions"
 
-#: What a lateral take contributes: the identity, the pose, the verifier and
-#: the candidate. ``candidate_id`` tells apart the takes a cycled pose measures
-#: at ONE bearing.
+#: ``candidate_id`` tells apart the takes a cycled pose measures at ONE bearing.
 _TAKE_FIELDS = ("index", "attempt", "take_id", "position_deg", "role",
                 "wav_sha256", "vertical_deg", "candidate_id")
 
@@ -41,15 +36,12 @@ def _distinct_degrees(takes: list[Any], field: str) -> list[int]:
 
 
 def _lateral_poses_block(takes_read: Iterable[tuple[Measurement, Mapping[str, Any]]]) -> dict[str, Any]:
-    """The signed bearings a lateral walk banked, one row per accepted take.
+    """The signed bearings a lateral walk banked, one row per banked take, superseded
+    ones included. Membership is by phase: takes of other phases stamp
+    ``position_deg`` too.
 
-    The rule is phase, not bearing presence: a banked cloud position also
-    stamps ``position_deg``, but is a summed sweep judged by gating and ripple.
-
-    ``position_deg`` is the SIGNED whole-degree bearing, negative LEFT of the
-    design axis: a commanded pose recorded verbatim, so this block publishes no
-    uncertainty. Survivors and superseded takes are both listed, since the
-    speaker keeps both on disk deliberately.
+    ``position_deg`` is the SIGNED whole-degree bearing, negative LEFT of the design
+    axis: a commanded pose recorded verbatim, so this block publishes no uncertainty.
     """
     takes = [{field: document.get(field) for field in _TAKE_FIELDS}
              for row, document in takes_read if row.phase == PHASE_LATERAL]
@@ -63,15 +55,14 @@ def _lateral_poses_block(takes_read: Iterable[tuple[Measurement, Mapping[str, An
             )),
             "n_takes": 0,
         }
-    # Coerced rather than cast: a hand-edited sidecar with a non-numeric index
-    # sorts first instead of raising.
+    # Coerced: a hand-edited sidecar with a non-numeric index sorts first instead of
+    # raising.
     takes.sort(key=lambda take: (_ordinal(take["index"]), _ordinal(take["attempt"])))
     return {
         "status": "available",
         "n_takes": len(takes),
         "takes": takes,
-        # ``bool`` subclasses ``int``, so a ``true`` in either field would
-        # otherwise publish 1 as a degree.
+        # ``bool`` subclasses ``int``: a ``true`` would otherwise publish 1 degree.
         "angles_deg": _distinct_degrees(takes, "position_deg"),
         "elevations_deg": _distinct_degrees(takes, "vertical_deg"),
         "source": f"{POSITIONS_SUBDIR}/<take_id>.json",

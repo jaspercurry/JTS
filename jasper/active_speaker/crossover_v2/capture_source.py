@@ -2,15 +2,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The capture-source seam: what a capture provider owes the conductor.
-
-See ADR-0231 §1.
-
-Two ownership rules: the provider mints the session identity (the bundle id
-is canonical for ATTRIBUTION; the provider's rides as each take's
-``capture_session_id``), and the host owns the persisted-code
-mapping, frozen because hydration and incident replay depend on it.
-"""
+"""The capture-source seam (ADR-0231 §1): what one capture answers with, and how a
+run holds, refuses or stops one."""
 
 from __future__ import annotations
 
@@ -18,10 +11,8 @@ from typing import Any, Mapping, Protocol, runtime_checkable
 
 
 class CaptureBeginRefused(RuntimeError):
-    """The run refused to begin a capture.
-
-    Admission is never the provider's (ADR-0231 §1). ``code`` is the stable
-    machine reason; ``user_message`` is the operator-facing copy."""
+    """The run refused to begin a capture. ``code`` is the stable machine reason;
+    ``user_message`` is the operator-facing copy."""
 
     def __init__(self, code: str, user_message: str = "") -> None:
         super().__init__(user_message or code)
@@ -30,13 +21,8 @@ class CaptureBeginRefused(RuntimeError):
 
 
 class CaptureBeginDeferred(RuntimeError):
-    """A NON-terminal soft-hold on a ``begin_capture``.
-
-    Distinct from :class:`CaptureBeginRefused`: the plan stays alive and the
-    provider holds the capture in the SAME ``awaiting_begin`` phase, so the
-    identical ``begin_capture {index, attempt}`` retries without spending the
-    attempt budget.
-    The runner dedupes retries on the (index, code) transition."""
+    """A NON-terminal hold: the capture may not begin yet, and the caller asks
+    again for the same (index, attempt) without spending the attempt budget."""
 
     def __init__(self, code: str, user_message: str = "") -> None:
         super().__init__(user_message or code)
@@ -51,32 +37,22 @@ class CaptureStopped(RuntimeError):
 @runtime_checkable
 class CaptureAnswer(Protocol):
     """One capture, answered: the WAV plus the metadata the session consumes.
+    Structural on purpose. Every field but ``wav`` is ``None`` when the source
+    cannot state it: *not reported*, never a clean default."""
 
-    Attribute contract, structural on purpose: an answer is any object
-    carrying the same four facts. Every field but ``wav`` is ``None`` when the
-    source cannot state it; ``None`` means *not reported*, never a clean
-    default.
-    """
-
-    #: The captured audio, complete WAV bytes (the analyzer decodes format and
-    #: rate from the container itself).
+    #: Complete WAV bytes; the container carries the format and the rate.
     wav: bytes
 
-    #: The microphone identity as the source observed it
-    #: (``{"label", "device_id", ...}``). The session's calibration
-    #: resolver checks it against the calibration choice so a
-    #: curve is never applied to a different microphone than the one that
-    #: recorded.
+    #: The microphone as the source observed it (``label``, ``usb_id``, ``model_key``,
+    #: ...). The calibration resolver checks it against ``setup``, so a curve is never
+    #: applied to a different microphone than the one that recorded.
     device: Mapping[str, Any] | None
 
-    #: The mic/cal identity REFERENCE — which calibration the operator chose
-    #: (mode, calibration id, serial). Resolved into a stored record by the
-    #: session's injected resolver; the answer only carries the reference.
-    #: Injected at
-    #: ``jasper.web.correction_crossover_v2.bind_production_analyze(resolve_calibration=...)``.
+    #: WHICH calibration applies (mode, calibration id, model): a reference, resolved
+    #: into a stored record by
+    #: ``jasper.web.correction_crossover_v2_evidence.bind_production_analyze``.
     setup: Mapping[str, Any] | None
 
-    #: The source's own per-take account of the recording, carrying the loss
-    #: counters that
+    #: The source's own account of the recording, with the loss counters
     #: ``jasper.audio_measurement.frame_ledger.reconcile_capture_frames`` reads.
     capture_integrity: Mapping[str, Any] | None

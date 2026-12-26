@@ -28,11 +28,9 @@ def tuning_scope_fingerprint(graph_text: str | None) -> str:
     """Hash one CamillaDSP graph's tuning layers, preference slots excluded.
 
     ``graph_text`` is a config FILE's contents or a live readback, which differ:
-    ``set_active_config_raw`` leaves the persisted ``config_file_path`` alone,
-    so a live-only change is invisible to a caller hashing the file. Raises
-    :class:`~..commissioning_admission.ActiveCommissioningAdmissionError` on a
-    graph that will not parse, rather than hashing an empty document that would
-    compare equal to every other one.
+    ``set_active_config_raw`` leaves the persisted ``config_file_path`` alone. Raises
+    :class:`~..commissioning_admission.ActiveCommissioningAdmissionError` on a graph
+    that will not parse: hashed as empty, it would compare equal to every other one.
     """
 
     return json_fingerprint(
@@ -41,11 +39,8 @@ def tuning_scope_fingerprint(graph_text: str | None) -> str:
 
 
 def _without_preference_layer(graph: Mapping[str, Any]) -> dict[str, Any]:
-    """The same graph with every preference-EQ slot taken out.
-
-    Both blocks must be scrubbed: ``filters`` carries the slots' parameters,
-    ``pipeline`` carries which of them are wired.
-    """
+    """The same graph with every preference-EQ slot taken out of both blocks:
+    ``filters`` carries the slots' parameters, ``pipeline`` which are wired."""
 
     slots = sound_filter_slot_names()
     scoped = dict(graph)
@@ -65,12 +60,9 @@ def _without_preference_layer(graph: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _step_without_slots(step: Any, slots: frozenset[str]) -> Any | None:
-    """One pipeline step with the preference names dropped, or ``None``.
-
-    ``None`` means the step was nothing but the preference layer; it must
-    vanish rather than survive with an empty ``names`` list, so the hash does
-    not move with the household's profile.
-    """
+    """One pipeline step with the preference names dropped. ``None`` when the step was
+    nothing but the preference layer: an empty ``names`` list left behind would move
+    the hash with the household's profile."""
 
     if not isinstance(step, Mapping):
         return step

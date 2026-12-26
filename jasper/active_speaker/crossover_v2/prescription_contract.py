@@ -489,15 +489,10 @@ def _rear_combo_shape(kinds: set[str], *, even: bool) -> dict[str, Any]:
 
 
 def _rear_filter() -> dict[str, Any]:
-    """One filter entry, ``{type, parameters}``, split into exact per-kind shapes.
-
-    Every kind's own key set and numeric caps match ``rear_calibration``'s
-    validator exactly (see ``MAX_RESONANT_Q``/``MAX_ALLPASS_Q`` for Biquad,
-    ``MAX_COMBO_ORDER`` and LinkwitzRiley's even-order rule for BiquadCombo).
-    ``freq``'s Nyquist ceiling depends on the document's own declared
-    ``sample_rate_hz`` and is not a schema constant; see
-    ``bounds.freq_hz_upper_bound_rule``.
-    """
+    """One filter entry, ``{type, parameters}``, split into exact per-kind shapes: each
+    kind's key set and numeric caps match ``rear_calibration``'s validator. ``freq``'s
+    Nyquist ceiling depends on the document's own ``sample_rate_hz``, so it is not a
+    schema constant; see ``bounds.freq_hz_upper_bound_rule``."""
     resonant_capped = rear_calibration.BIQUADS - rear_calibration.SHELVING - {"Allpass"}
     shelf_capped = rear_calibration.SHELVING - {"Peaking"}
     linkwitz_riley = {kind for kind in rear_calibration.COMBOS if kind.startswith("LinkwitzRiley")}
@@ -636,11 +631,9 @@ _NOT_EVALUATED = {'vertical_plane_response': 'no claim in this packet reads an e
 _SNR_ROLE_SUFFIXES: tuple[tuple[str, str], ...] = tuple(sorted(((shape.removeprefix('<role>'), shape) for shape in _SNR_NOT_AN_UNCERTAINTY if shape.startswith('<role>')), key=lambda pair: len(pair[0]), reverse=True))
 
 def snr_shape(column: str) -> str | None:
-    """Which declared shape ``column`` is an instance of, or ``None``.
-
-    ``None`` names the field in the block's ``undeclared_fields`` rather than
-    letting it travel as a figure no reader was told the kind of.
-    """
+    """Which declared shape ``column`` is an instance of, or ``None``, which names the
+    field in the block's ``undeclared_fields`` rather than letting it travel as a
+    figure of no stated kind."""
     if column in _SNR_NOT_AN_UNCERTAINTY:
         return column
     for suffix, shape in _SNR_ROLE_SUFFIXES:

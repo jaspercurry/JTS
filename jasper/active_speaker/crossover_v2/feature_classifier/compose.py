@@ -37,9 +37,7 @@ from ..feature_classification import (
 #: is the departure a property of the speaker or of which seat was measured.
 FEATURE_STABILITY_Z = 3.0
 
-#: ...and this far from flat regardless. Below a tenth of a dB the per-driver
-#: seam's narrowest admissible filter is larger, so a smaller "feature" can only
-#: produce a refusal downstream.
+#: ...and this far from flat, dB, regardless.
 FEATURE_MIN_DEPARTURE_DB = 0.10
 
 #: Two extrema closer together than half a feature band are one feature.
@@ -65,17 +63,11 @@ FRAC_NMP_NON_MIN_PHASE = 0.50
 #: must sit before it is a feature of the response rather than of the noise.
 Z_LOCAL_FLAT = 3.0
 
-# The room/speaker thresholds are :mod:`.gate_sweep`'s; this module maps its
-# three-word verdict into the register (:func:`_gate_call`).
-
 
 def classifiable_band_hz(trusted_band_hz: tuple[float, float]) -> tuple[float, float]:
-    """Where a verdict can be about the SPEAKER rather than about the band edge.
-
-    A feature is read against its own +/-1/3-octave neighbourhood, which must
-    fit inside the trusted band, else :func:`egd_excursion` reports
-    ``clean=False``. Bounds detection AND an explicitly requested frequency.
-    """
+    """Where a verdict can be about the SPEAKER rather than about the band edge: a
+    feature's +/-1/3-octave neighbourhood must fit inside the trusted band, else
+    :func:`egd_excursion` reports ``clean=False``."""
     lo, hi = trusted_band_hz
     return lo * 2**NEIGHBOURHOOD_OCT, hi * 2**-NEIGHBOURHOOD_OCT
 
@@ -90,12 +82,11 @@ def _detect_features(
 
     Three things must hold at once:
 
-    * **Two-sided prominence in the RAW pooled curve.** A real peak falls away
-      on BOTH sides; the shoulder of a large resonance does not. Removing the
-      broad tilt MANUFACTURES shoulders (a 1-octave baseline under a +3 dB
-      resonance leaves a -0.7 dB trough on each flank), so prominence is read
-      before the detrend. ``scipy``'s topographic prominence, bounded to the
-      neighbourhood width so a distant feature cannot supply the col.
+    * **Two-sided prominence in the RAW pooled curve.** Removing the broad tilt
+      MANUFACTURES shoulders (a 1-octave baseline under a +3 dB resonance leaves
+      a -0.7 dB trough on each flank), so prominence is read before the detrend,
+      bounded to the neighbourhood width so a distant feature cannot supply the
+      col.
     * **A trend-removed size of the same sign.**
     * **Stability across the round's captures**, :data:`FEATURE_STABILITY_Z`
       standard errors above the capture-to-capture scatter.
@@ -156,7 +147,6 @@ def _compose(
     controls_ok: bool,
     timing_available: bool,
 ) -> dict[str, Any]:
-    """One feature's row: the two component verdicts, the composed one, and why."""
     excursion = egd["pooled_excursion_us"]
     nmp_scale = abs(control_pair["nmp_delta_us"])
     frac = abs(excursion) / nmp_scale if nmp_scale else float("nan")
@@ -196,7 +186,6 @@ def _compose(
         egd_verdict == EGD_NON_MIN_PHASE and frac > 0.75
     )
     resolved_gates = gate["resolved_gates"]
-    # The three words are quality_model's shared TrustLevel.
     confidence: TrustLevel
     if classification == UNRESOLVED:
         confidence = "low"
@@ -240,11 +229,8 @@ def _compose(
 
 
 def summary_lines(artifact: Mapping[str, Any]) -> list[str]:
-    """One line per classified feature, under the round's controls disclosure.
-
-    Here so the columns and the artifact they read stay in one module: an exit-0
-    round whose known-answer controls failed must not read as a clean one.
-    """
+    """One line per classified feature, under the round's controls disclosure: a
+    round whose known-answer controls failed must not read as a clean one."""
     lines = []
     if artifact["controls_disclosure"] is not None:
         lines.append(f"  controls: {artifact['controls_disclosure']}")

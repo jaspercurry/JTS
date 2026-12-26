@@ -4,15 +4,12 @@
 
 """ONE blend-region shape correction, prescribed from outside this process.
 
-The model proposes; the harness disposes. Nothing here applies anything, loads
-a graph, or grades a round: it reads one JSON document as hostile data and
-returns a validated :class:`BlendPrescription` or a refusal naming which gate
-said no, by slug from :data:`BLEND_PRESCRIPTION_REFUSAL_REASONS` and never by
-prose. Refusals raise and are never clamped to the boundary.
-
-A prescription is cuts only: :func:`_check_bounds` refuses every positive
-gain, and :data:`BOOST_ROUTE_UNAVAILABLE` says why. The filter count and the
-crossover region are advisories in the receipt (ADR-0461).
+Nothing here applies anything, loads a graph, or grades a round: it reads one
+JSON document as hostile data and returns a validated
+:class:`BlendPrescription` or a refusal naming, by slug from
+:data:`BLEND_PRESCRIPTION_REFUSAL_REASONS`, which gate said no. Refusals raise
+and are never clamped to the boundary. The filter count and the crossover
+region are advisories (ADR-0461).
 """
 
 from __future__ import annotations
@@ -30,9 +27,7 @@ from dataclasses import dataclass
 from functools import partial
 from typing import Any
 
-# Leaf of the crossover_v2 DAG: no session, no flow, no web. Bounds are
-# imported from the ONE biquad evaluator and the deterministic solver, not
-# restated.
+# Leaf of the crossover_v2 DAG: no session, no flow, no web.
 from jasper.platform.biquad import EVALUABLE_HZ_MAX, EVALUABLE_HZ_MIN, EVALUABLE_Q_MAX, EVALUABLE_Q_MIN
 
 __all__ = [
@@ -56,47 +51,39 @@ __all__ = [
 ]
 
 
-#: A proposal naming a version this build does not speak is refused, never
-#: best-effort parsed.
 PRESCRIPTION_SCHEMA_VERSION = 1
 
-#: The ``kind`` discriminator. This reader is pointed at operator-supplied
-#: files and stdin, where "wrong file" is the likelier mistake.
+#: The ``kind`` discriminator: this reader is pointed at operator-supplied files
+#: and stdin, where "wrong file" is the likelier mistake.
 PRESCRIPTION_KIND = "jts_crossover_blend_prescription"
 
 PACKET_FINGERPRINT_FIELD = "packet_fingerprint"
 
 #: Byte ceiling on one proposal document, read before it is parsed. The
-#: largest legitimate proposal is under 1 KiB; the job is to stop a
-#: pathological input being parsed at all. It lives with the reader because a
-#: file, stdin and a POST body all reach here.
+#: largest legitimate proposal is under 1 KiB.
 PRESCRIPTION_MAX_BYTES = 64 * 1024
 
 
-#: How many Peaking cuts one blend correction should carry (an advisory, ADR-0461). Two, because the
-#: evidence does not support fine sculpting: one mono sweep per position, an
-#: honesty mask that removes bins inside the very window being corrected, and
-#: a null detector that is uncalibrated in this band.
+#: How many Peaking cuts one blend correction should carry (an advisory, ADR-0461).
+#: Two: one mono sweep per position, a mask that removes bins inside the window
+#: being corrected and an uncalibrated null detector do not support fine sculpting.
 BLEND_MAX_FILTERS = 2
 
-#: The highest gain one prescribed filter may carry, dB: cuts only
-#: (:data:`BOOST_ROUTE_UNAVAILABLE`).
+#: The highest gain one prescribed filter may carry, dB: cuts only.
 PRESCRIPTION_MAX_GAIN_DB = 0.0
 
 
 PRESCRIPTION_TOO_LARGE = "prescription_too_large"
-#: ``BLEND_PRESCRIPTION_`` prefixed so it does not collide with
-#: :mod:`.alignment_prescription`'s bare one. The VALUE is
-#: :data:`~._prescription_common.PRESCRIPTION_MALFORMED`, shared by the family.
+#: Prefixed so it does not collide with :mod:`.alignment_prescription`'s bare one.
 BLEND_PRESCRIPTION_MALFORMED = _PRESCRIPTION_MALFORMED
 PRESCRIPTION_SCHEMA_UNSUPPORTED = "prescription_schema_unsupported"
 PRESCRIPTION_PROHIBITED_FIELD = "prescription_prohibited_field"
 FILTER_MALFORMED = "filter_malformed"
 FILTER_COUNT_EXCEEDED = "filter_count_exceeded"
 FILTER_OUTSIDE_REGION = "filter_outside_region"
-#: These three are the room door's advisories (ADR-0461); this door refuses a
+#: The next three are the room door's advisories (ADR-0461); this door refuses a
 #: Q outside the evaluable range as :data:`FILTER_MALFORMED` and every boost as
-#: :data:`BOOST_ROUTE_UNAVAILABLE` instead.
+#: :data:`BOOST_ROUTE_UNAVAILABLE`.
 FILTER_Q_OUT_OF_RANGE = "filter_q_out_of_range"
 FILTER_BOOST_TOO_HIGH = "filter_boost_too_high"
 COMPOSED_BOOST_EXCEEDED = "composed_boost_exceeded"
@@ -119,8 +106,7 @@ BLEND_PRESCRIPTION_REFUSAL_REASONS = frozenset({
 #: The blend's taste rules: each is reported, never refused. See ADR-0461.
 BLEND_ADVISORY_CODES = frozenset({FILTER_COUNT_EXCEEDED, FILTER_OUTSIDE_REGION})
 
-#: The candidate field a cut-class prescription lands in: the flat, pre-split,
-#: common-mode list the deterministic solver writes.
+#: The candidate field a prescription lands in: a flat, pre-split, common-mode list.
 BLEND_CANDIDATE_FIELD = "blend_correction"
 
 #: A field the header does not list is refused rather than ignored: a misspelled
@@ -144,34 +130,24 @@ _HEADER = Header(PRESCRIPTION_KIND, PRESCRIPTION_SCHEMA_VERSION, frozenset({
 
 @dataclass(frozen=True)
 class BlendPrescription:
-    """A validated blend-region correction and the evidence that justifies it.
+    """A validated blend-region correction. ``filters`` is a TOTAL, not a delta:
+    the whole correction the next round applies, incumbent included."""
 
-    ``filters`` is a TOTAL, not a delta — the whole correction the next round
-    applies, incumbent included.
-    """
-
-    #: The prescribed biquads, in emission order, normalized to the reduced
-    #: record the emitter reads.
     filters: tuple[dict[str, Any], ...]
-    #: Always ``"cut"``: the gate refuses every boost. The receipt's attribution
-    #: key, spelled as the driver and room classes are.
+    #: Always ``"cut"``: the gate refuses every boost.
     prescription_class: str
     packet_fingerprint: str
     prescriber_model: str
     prescriber_operator: str
-    #: The region the proposal was checked against, echoed from the packet; None when it names no band.
+    #: The region the proposal was checked against; None when the packet names no band.
     band_hz: tuple[float, float] | None
-    #: The prescriber's own words. NEVER parsed for behaviour — no branch here
-    #: or in any caller reads it.
+    #: The prescriber's own words. NEVER parsed for behaviour.
     rationale: str = ""
-    #: How many characters of the submitted rationale were dropped to fit
-    #: :data:`~._prescription_common.RATIONALE_MAX_CHARS`.
     rationale_dropped_chars: int = 0
     answers_packet: bool | None = None
     advisories: tuple[Advisory, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
-        """The receipt's view: what was prescribed, and what justifies it."""
         return {
             "artifact_schema_version": PRESCRIPTION_SCHEMA_VERSION,
             "kind": PRESCRIPTION_KIND,
@@ -218,7 +194,6 @@ def answers_packet(raw: Mapping[str, Any], packet_fingerprint: Any) -> bool | No
 
 
 def _parse_filters(raw: Any) -> tuple[dict[str, Any], ...]:
-    """The filter list's SHAPE, and none of its bounds."""
     raw = peq_list(raw, reason=FILTER_MALFORMED)
     # Peaking only (the default): a shelf across the blend region re-levels it,
     # which is the trim's fact.
@@ -239,7 +214,6 @@ def _check_bounds(
                   ] if len(filters) > BLEND_MAX_FILTERS else []
     for position, entry in enumerate(filters):
         freq, gain = float(entry["freq"]), float(entry["gain"])
-        # First: a boost is refused as one whatever its other bounds say.
         if gain > PRESCRIPTION_MAX_GAIN_DB:
             refuse(
                 BOOST_ROUTE_UNAVAILABLE,
@@ -263,20 +237,13 @@ def read_blend_prescription(
     band_hz: tuple[float, float] | None,
     fc_hz: float | None,
 ) -> BlendPrescription:
-    """THE request gate. One point, and the one place every bound is applied.
-
-    A validated :class:`BlendPrescription`, or :class:`BlendPrescriptionRefused`
-    naming which gate said no.
+    """THE request gate: a validated :class:`BlendPrescription`, or
+    :class:`BlendPrescriptionRefused` naming which gate said no.
 
     The keywords are the evidence's answers: the packet's fingerprint, the
-    blend contract's advisory band and the crossover corner. Taking VALUES keeps
-    this module a leaf of the DAG. All are required and undefaulted: a prescriber willing
-    to lie cannot forge them, and a caller that forgot one would lose the
-    evidence's opinion silently.
-
-    Order is deliberate (shape, identity, region, per-filter bounds): each
-    stage sends a prescriber somewhere different. The bounds are INCLUSIVE, so
-    legality does not turn on float noise.
+    blend contract's advisory band and the crossover corner. All are undefaulted,
+    so a caller cannot lose the evidence's opinion silently. The bounds are
+    INCLUSIVE, so legality does not turn on float noise.
     """
     check_header(raw, _HEADER)
     rationale, rationale_dropped = read_rationale(raw.get("rationale"), reason=BLEND_PRESCRIPTION_MALFORMED)
@@ -310,10 +277,8 @@ def blend_prescription_to_candidate_fields(prescription: BlendPrescription) -> d
 
 
 def read_prescription_bytes(payload: bytes) -> Mapping[str, Any]:
-    """Decode one proposal document, treating every byte as hostile.
-
-    The size cap is applied to the BYTES, before ``json.loads`` sees them.
-    """
+    """Decode one proposal document. The size cap is applied to the BYTES, before
+    ``json.loads`` sees them."""
     if len(payload) > PRESCRIPTION_MAX_BYTES:
         refuse(
             PRESCRIPTION_TOO_LARGE,
@@ -333,8 +298,7 @@ def read_prescription_bytes(payload: bytes) -> Mapping[str, Any]:
         )
     except RecursionError:
         # Deeply nested arrays exhaust the interpreter stack inside the parser,
-        # well under the byte cap: ~20 KB of `[[[[...]]]]` does it. A
-        # RecursionError is a RuntimeError, so it matches neither arm above.
+        # well under the byte cap: ~20 KB of `[[[[...]]]]` does it.
         refuse(
             BLEND_PRESCRIPTION_MALFORMED, "a prescription is nested too deeply to parse"
         )
@@ -347,6 +311,6 @@ def read_prescription_bytes(payload: bytes) -> Mapping[str, Any]:
 
 
 def prescription_sha256(payload: bytes) -> str:
-    """The digest of the bytes actually parsed — what was read, not what was
-    meant, so a later reader can prove which document produced a round."""
+    """The digest of the bytes actually parsed, so a later reader can prove which
+    document produced a round."""
     return hashlib.sha256(payload).hexdigest()

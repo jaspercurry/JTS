@@ -3,12 +3,11 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The session's fader claim, and ``SessionVolumePlan``'s door onto the same
-``VolumeOwner``. Adapts the handle-free ``session_seams.VolumeClaim`` seam
-onto the handle-carrying owner: one ``VolumeClaimHandle`` held between three
-calls. ``SESSION_MEASUREMENT`` ranks 1 (household 0, commissioning 2); a
-stale rank-1 taker sharing this process makes ``acquire_level`` raise
+``VolumeOwner``. ``SESSION_MEASUREMENT`` ranks 1 (household 0, commissioning 2);
+a stale rank-1 taker sharing this process makes ``acquire_level`` raise
 ``VolumeClaimConflict``. Nothing here clamps: ``devices.volume_limit`` stays
-``0.0``; ``camilla._coerce_main_volume_db`` clamps every positive write.
+``0.0``, and ``jasper.camilla.client._coerce_main_volume_db`` clamps every
+positive write.
 """
 
 from __future__ import annotations
@@ -49,9 +48,8 @@ def camilla_fader_reader(camilla_factory: Callable[[], Any]) -> GetMainVolumeDb:
 class MeasurementVolumeClaim:
     """One session-measurement claim, taken and given back through the owner.
 
-    Construct with the process's owner
-    (:func:`~jasper.camilla.volume_owner.volume_owner`), never a freshly minted one: a
-    second owner over one fader defeats the arbitration.
+    Construct with the process's owner, never a freshly minted one: a second
+    owner over one fader defeats the arbitration.
     """
 
     def __init__(self, owner: VolumeOwner) -> None:
@@ -61,11 +59,8 @@ class MeasurementVolumeClaim:
     async def acquire(self, level_db: float) -> None:
         """Ensure this session's ONE claim is established at ``level_db``.
 
-        Idempotent for the same level; raises
-        :class:`~jasper.camilla.volume_owner.VolumeClaimRefused` on a
-        re-acquire at a different level (moving a held claim is
-        :meth:`~jasper.camilla.volume_owner.VolumeOwner.relevel`). The
-        handle is stored only once ``acquire_level`` returns one, so a raised
+        Idempotent for the same level; refuses a re-acquire at a different one.
+        The handle is stored only once ``acquire_level`` returns one, so a raised
         acquire leaves nothing held.
         """
         held = self._handle
@@ -82,10 +77,8 @@ class MeasurementVolumeClaim:
         )
 
     async def prove(self) -> float | None:
-        """The fader reading, but only when it agrees with the declared level.
-
-        Delegated whole to the owner; ``None`` before an acquire.
-        """
+        """The fader reading, but only when it agrees with the declared level;
+        ``None`` before an acquire."""
         if self._handle is None:
             return None
         return await self._owner.prove(self._handle)
@@ -93,9 +86,7 @@ class MeasurementVolumeClaim:
     async def release(self) -> None:
         """Give the claim back. Idempotent, and a no-op against nothing held.
 
-        Lands the fader on the standing household level; the plan's drain runs
-        after this and re-asserts its own durable snapshot on top.
-        """
+        Lands the fader on the standing household level."""
         if self._handle is None:
             return
         await self._owner.release(self._handle)
@@ -103,12 +94,10 @@ class MeasurementVolumeClaim:
 
 
 class OwnerVolumeDoor:
-    """``SessionVolumePlan``'s door onto the owner: the plan stops writing.
+    """``SessionVolumePlan``'s door onto the owner.
 
-    Implements :class:`~jasper.active_speaker.session_volume_plan.VolumeDoor`.
-    Restore ordering is load-bearing: the level window releases the claim
-    first, the plan declares its durable snapshot second, and the snapshot wins by
-    being last.
+    Restore ordering is load-bearing: the claim is released first, the plan
+    declares its durable snapshot second, and the snapshot wins by being last.
     """
 
     def __init__(
@@ -131,12 +120,10 @@ class OwnerVolumeDoor:
         return await read_fader_db(self._read_fader)
 
     async def establish_measurement_level_db(self, level_db: float) -> bool:
-        """Take the session's claim at ``level_db``; confirmed?
-
-        ``True`` is a fader that read back at the declared level. Any refusal is
-        ``False``, never a raise. A door constructed without a claim (the
-        restore-only drains) always answers ``False``.
-        """
+        """Take the session's claim at ``level_db``. ``True`` is a fader that read
+        back at the declared level; any refusal is ``False``, never a raise. A
+        door constructed without a claim (the restore-only drains) always
+        answers ``False``."""
         if self._claim is None:
             log_event(
                 logger,
@@ -148,9 +135,7 @@ class OwnerVolumeDoor:
         try:
             await self._claim.acquire(level_db)
         except VolumeClaimRefused as exc:
-            # ``reason=`` separates a conflict from an unconfirmed write;
-            # ``kind=`` is the claim this door tried to take; ``holder=`` is the
-            # owner's free-text message (it keeps no holder identity).
+            # ``reason=`` separates a conflict from an unconfirmed write.
             log_event(
                 logger,
                 "correction.session_volume_claim_refused",
@@ -167,10 +152,8 @@ class OwnerVolumeDoor:
         """Declare the household level, then say what actually became of it.
 
         ``declare_household_level_db`` answers ``True`` both for a written
-        fader and for a level merely RECORDED behind a higher-ranked claim; the
-        discriminator is
-        :meth:`~jasper.camilla.volume_owner.VolumeOwner.declared_level_db`.
-        The recorded case is ``DEFERRED``, not ``FAILED``, so the drain does not
+        fader and for a level merely RECORDED behind a higher-ranked claim. The
+        recorded case is ``DEFERRED``, not ``FAILED``, so the drain does not
         fall to its -60 dB emergency rung.
         """
         if not await self._owner.declare_household_level_db(level_db):

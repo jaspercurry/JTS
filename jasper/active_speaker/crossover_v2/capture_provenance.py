@@ -26,12 +26,9 @@ def analysis_blocks(
     analysis: Any, program: ExcitationProgram, bands: Mapping[str, Mapping[str, Any]] | None,
 ) -> dict[str, Any]:
     """What one analysis leaves on its banked take, beside its provenance: its
-    ``curves`` and ``analysis``, which a round's readers read from the take
-    itself (ADR-0395). Each curve carries the trusted band of its window from
-    ``bands`` (:func:`take_trusted_bands`); none when the take has none. The
-    evidence packet's ``capture_snr`` block publishes the SNR columns of
-    ``diagnostic``.
-    """
+    ``curves`` and ``analysis``, which a round's readers read from the take itself
+    (ADR-0395). Each curve carries the trusted band of its window from ``bands``
+    (:func:`take_trusted_bands`); none when the take has none."""
     curves = analysis_curve_records(analysis, program)
     return finite_json({
         "curves": [{**curve, "trusted_band": bands[curve["window"]]} for curve in curves] if bands else curves,

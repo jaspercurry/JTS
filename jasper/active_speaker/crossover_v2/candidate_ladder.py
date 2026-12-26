@@ -29,8 +29,7 @@ __all__ = [
     "candidate_ladder",
 ]
 
-#: Published when no pose in the round played two candidates — including a
-#: round that walked none at all, which the detail's own counts tell apart.
+#: No pose in the round played two candidates.
 REFUSE_NO_LADDER = "candidates_no_ladder"
 
 
@@ -61,11 +60,8 @@ class _Read(NamedTuple):
 
 def _read_poses(session_dir: Path) -> _Read:
     """Latest retained curve per pose, role, window and named candidate, from
-    every lateral take the round kept, of any purpose.
-
-    A take's pose is keyed from its own record by :func:`doc_pose_key`, the
-    rear views' key, so seats at one bearing stay apart.
-    """
+    every lateral take the round kept, of any purpose. A take's pose is keyed by
+    :func:`doc_pose_key`, so seats at one bearing stay apart."""
     read = _Read({}, [], [], [])
     for row, record in kept_measurements(session_dir, phases=(PHASE_LATERAL,), purposes=PURPOSES):
         take_id = document_capture_id(record) or Path(row.path).stem
@@ -95,12 +91,9 @@ def _read_poses(session_dir: Path) -> _Read:
             freqs_hz, magnitude_db = freqs_hz[finite], magnitude_db[finite]
             by_role.setdefault((role, str(curve.get("window") or "")), {})[row.candidate_id] = _Curve(
                 take_id, row.path, freqs_hz, magnitude_db,
-                # The band the take can speak for, above its trusted floor,
-                # clamped to the bins actually banked. What the intersection
-                # below spans is then covered by every curve's own bins, so
-                # resampling one onto another can never reach past its
-                # measured span -- where ``np.interp`` holds the endpoint
-                # value and would publish an invented difference.
+                # The band the take can speak for, clamped to the bins actually
+                # banked: past a curve's measured span ``np.interp`` holds the
+                # endpoint value and would publish an invented difference.
                 (max(band_hz[0], float(freqs_hz.min())),
                  min(band_hz[1], float(freqs_hz.max()))),
                 finite_float(curve.get("gate_window_ms")) is not None,
@@ -127,15 +120,8 @@ def _own_deviation(curve: _Curve, band_hz: tuple[float, float]) -> dict[str, Any
 def _pair_delta(
     a: _Curve, b: _Curve, band_hz: tuple[float, float]
 ) -> dict[str, Any] | None:
-    """``a`` minus ``b`` on ``a``'s grid, level offset removed and published.
-
-    The level comes off by
-    :func:`~jasper.audio_measurement.series_stats.curve_difference`: the raw
-    offset between two graphs is a level difference, and the shape difference
-    is what a ladder is asking about.
-    ``level_offset_db`` is what was removed, read on ``a``'s grid, so it is not
-    the two published ``median_db`` values differenced.
-    """
+    """``a`` minus ``b`` on ``a``'s grid, level offset removed and published:
+    the raw offset between two graphs is a level difference, not a shape one."""
     difference = curve_difference(a.freqs_hz, a.magnitude_db, b.freqs_hz, b.magnitude_db, band_hz=band_hz)
     if difference is None:
         return None
@@ -146,7 +132,6 @@ def _pair_delta(
 
 
 def _named(by_role: _Roles) -> list[str]:
-    """Every candidate one pose named, whatever role it was read through."""
     return sorted({
         candidate_id
         for by_candidate in by_role.values()
@@ -156,11 +141,7 @@ def _named(by_role: _Roles) -> list[str]:
 
 def _role_table(by_candidate: dict[str, _Curve]) -> dict[str, Any] | None:
     """One role at one pose: the shared band, each candidate on it, each pair.
-
-    The band is every participating candidate's swept span intersected, so the
-    per-candidate scalars and the pairwise ones are read over ONE span rather
-    than each over its own.
-    """
+    Every scalar is read over the ONE intersected span."""
     band_hz = (
         max(curve.band_hz[0] for curve in by_candidate.values()),
         min(curve.band_hz[1] for curve in by_candidate.values()),
@@ -203,10 +184,8 @@ def _tables(poses: _Poses) -> list[dict[str, Any]]:
             "seat_offset_m": pose["seat_offset_m"],
             "distance_m": pose["mark_distance_m"],
             "played": _named(by_role),
-            # A role whose candidates share no measured band yields nothing to
-            # difference and is absent; the pose still publishes, because two
-            # configs WERE played here and refusing that as "no ladder" would
-            # send the operator to an instrument for a different question.
+            # A role whose candidates share no measured band is absent; the pose
+            # still publishes, because two configs WERE played here.
             "roles": [
                 {"role": role, **({"window": window} if window else {}), **table}
                 for role, window in sorted(by_role)
@@ -221,9 +200,7 @@ def _worst(tables: list[dict[str, Any]]) -> dict[str, Any]:
 
     A pair with a curve its gate did not window keeps the room and the sweep's
     edges, so it is counted in ``pairs`` but never headlines. Empty values
-    when no trusted pair shared a role: two candidates measured at one pose
-    through different roles have nothing to difference, which is an answer
-    rather than a refusal.
+    when no trusted pair shared a role.
     """
     deltas = [
         (delta, table, role)
@@ -270,15 +247,8 @@ def _left_out(read: _Read, tables: list[dict[str, Any]]) -> dict[str, Any]:
 def candidate_ladder(round_dir: Path, inputs: RoundInputs) -> dict[str, Any]:
     """The round's ladder as one publishable document: ``summary``, ``tables``.
 
-    ``summary`` carries only scalars and run-bounded lists, so a caller can
-    print it whole; the curves it was reduced from stay in the round. A take
-    no table compares is listed under why: ``omitted`` with a reason,
-    ``superseded_take_ids`` for an earlier take of one candidate at one pose,
-    ``takes_naming_no_candidate`` for a take that names none.
-
-    Raises :class:`EvidenceUnavailable` when no pose played two candidates,
-    carrying the counts that tell a round which walked no ladder apart from one
-    whose takes named no config.
+    ``superseded_take_ids`` lists an earlier take of one candidate at one pose.
+    Raises :class:`EvidenceUnavailable` when no pose played two candidates.
     """
     read = _read_poses(inputs.session_dir)
     tables = _tables(read.poses)

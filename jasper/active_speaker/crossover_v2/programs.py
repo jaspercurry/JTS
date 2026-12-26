@@ -2,11 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Compose bounded per-driver and summed measurement programs.
-
-Summed sweeps use the tightest driver cap and duration. Scoped playback also
-re-admits the rendered artifact against its protected graph.
-"""
+"""Compose bounded per-driver and summed measurement programs."""
 
 from __future__ import annotations
 
@@ -38,23 +34,22 @@ from .measure_spec import branch_channels_for, solo_target
 from .journey import PHASE_CHECK
 
 
-#: The gain solver backs off this far below each driver's exact cap: admission's
-#: level check (refuse at ``>``, in ``excitation_refusals``) can refuse an
-#: exactly-at-cap plan by one ulp.
+#: The gain solver backs off this far below each driver's exact cap: admission
+#: refuses at ``>`` and can refuse an exactly-at-cap plan by one ulp.
 GAIN_CAP_BACKOFF_DB = 0.01
 
 # Without a graph-to-anchor gain reference, blind pilots keep a conservative cut.
 CHECK_PROBE_BACKOFF_DB = 12.0
 
-#: A level probe's first burst plays this loud at the output, its fader plus its
-#: digital gain (ADR-0405).
+#: A level probe's first burst at the output: its fader plus its digital gain
+#: (ADR-0405).
 LEVEL_PROBE_START_OUTPUT_DBFS = -60.0
 
 #: A driver's take plays up to digital full scale, under its cap and the run's
-#: fader: the seat-equivalent cap is removed (ADR-0403 §4).
+#: fader (ADR-0403 §4).
 DRIVER_TAKE_CEILING_DBFS = 0.0
 
-#: The two pilot levels are this far apart (matches the CHECK behavioral check).
+#: The two pilot levels are this far apart.
 PILOT_LEVEL_DELTA_DB = abs(DEFAULT_PILOT_LEVELS_DB[1] - DEFAULT_PILOT_LEVELS_DB[0])
 
 
@@ -64,27 +59,21 @@ def leading_pilot_role(roles: Sequence[RoleBand]) -> str:
 
 
 def pilot_gains(hi_gain_db: float) -> tuple[float, float]:
-    """The ``(lo, hi)`` pilot pair at a given level, delta preserved."""
     return (hi_gain_db - PILOT_LEVEL_DELTA_DB, hi_gain_db)
 
 
 def back_off_gain(gain_db: float, session_volume_db: float, cap_dbfs: float) -> float:
-    """Clamp a per-driver digital gain so its effective peak stays under the cap.
-
-    The effective peak folded through the session volume is
-    ``gain_db + session_volume_db``, and admission caps it at the driver's
-    ``cap_dbfs``; :data:`GAIN_CAP_BACKOFF_DB` is why an at-cap solve stays
-    admissible.
-    """
+    """Clamp a per-driver digital gain so its effective peak
+    (``gain_db + session_volume_db``) stays under the driver's ``cap_dbfs``."""
     ceiling = cap_dbfs - session_volume_db - GAIN_CAP_BACKOFF_DB
     return min(float(gain_db), ceiling)
 
 
 def _scope_backoff_db(spec: Any) -> float:
-    """The dB a summed take plays under the seat-equivalent level: how far its
-    graph plays over the level anchor's, never negative. A branch take counts its
-    own targets, but not a rear woofer whose layer it clears: the anchor plays
-    that woofer through its rear stage, the take without it (ADR-0386)."""
+    """How far, dB, a summed take's graph plays over the level anchor's, never
+    negative. A branch take counts its own targets, but not a rear woofer whose
+    layer it clears: the anchor plays that woofer through its rear stage, the
+    take without it (ADR-0386)."""
     counted = [target for target in spec.branch_target_ids if not (
         "rear_calibration" in spec.cleared_layers and measurement_target_parts(target)[1] == "rear")]
     return max(0.0, max((gain for role, gain in (spec.scope_gains_db or {}).items()
@@ -154,14 +143,12 @@ def _solo_sweeps(spec: Any, role: str) -> dict[str, Any]:
 def compose_target_program(excitation: SessionExcitation, spec: Any,
                            stimulus_dbfs: float | None = None) -> ExcitationProgram:
     """A one-driver take's program: the one target its spec names, alone, its
-    pilots and its ``sweeps_per_take`` bit-identical sweeps on its own channel at
-    its own band, cap and duration limit.
+    pilots and its ``sweeps_per_take`` bit-identical sweeps at its own band, cap
+    and duration limit.
 
-    The program is as wide as the graph that plays it
-    (:func:`~jasper.active_speaker.camilla_yaml.program_channel_count`), so every
-    channel but the target's is written silent rather than left to the ring.
-    ``stimulus_dbfs`` is the peak a take asks for, never above its ceiling
-    (ADR-0403 §4).
+    The program is as wide as the graph that plays it, so every channel but the
+    target's is written silent rather than left to the ring. ``stimulus_dbfs``
+    is the peak a take asks for, never above its ceiling (ADR-0403 §4).
     """
     band, ceiling, channels = _solo_take(excitation, spec)
     gain = ceiling if stimulus_dbfs is None else min(ceiling, stimulus_dbfs)
@@ -214,7 +201,7 @@ def compose_level_probe(excitation: SessionExcitation, spec: Any) -> ExcitationP
 
 
 def compose_summed_probe(excitation: SessionExcitation, spec: Any) -> ExcitationProgram:
-    """A driverless summed take's level probe: the same bursts, of the band its take sweeps, up to the
+    """A driverless summed take's level probe: bursts of the band its take sweeps, up to the
     summed gain its take plays at when no level is asked (ADR-0403)."""
     return build_summed_level_probe_program(
         _probe_gains(excitation.session_volume_db, excitation._summed_gain(_scope_backoff_db(spec))),
@@ -224,12 +211,7 @@ def compose_summed_probe(excitation: SessionExcitation, spec: Any) -> Excitation
 
 
 def measurement_band_hz(roles: Sequence[RoleBand]) -> tuple[float, float]:
-    """The summed system's swept band — the union of every declared
-    ``RoleBand.band``, which for ONE declaration is that declaration itself.
-
-    Each ``RoleBand.band`` is one driver's own excitation-ceiling band; no other
-    function composes across roles.
-    """
+    """The summed system's swept band: the union of every declared ``RoleBand.band``."""
     return (
         min(float(rb.band.lower_hz) for rb in roles),
         max(float(rb.band.upper_hz) for rb in roles),
@@ -238,31 +220,26 @@ def measurement_band_hz(roles: Sequence[RoleBand]) -> tuple[float, float]:
 
 @dataclass(frozen=True)
 class SessionExcitation:
-    """What one session may play, how loud, and for how long — its declarations,
-    bundled so a subset that could drift cannot compose a program at one level
-    and budget it at another. Construction copies both mappings behind read-only
-    views.
-    """
+    """What one session may play, how loud, and for how long. Construction copies
+    the mappings behind read-only views."""
 
-    #: The driver role/band declarations, lowest first. Two on a 2-way; one on
-    #: a 1-way passive main, whose single declaration is its own hull.
+    #: Lowest first. Two on a 2-way; one on a 1-way passive main.
     roles: tuple[RoleBand, ...]
-    #: Per-role excitation ceiling, dBFS. The min across roles is what clamps a
-    #: summed signal, which reaches every driver.
+    #: Per-role excitation ceiling, dBFS. The min across roles clamps a summed
+    #: signal, which reaches every driver.
     caps_dbfs: Mapping[str, float]
-    #: The session's own output level, which every per-driver gain folds through.
+    #: The session's own output level, dB, which every gain folds through.
     session_volume_db: float
     #: The declared crossover corner, for the summed sweep's shape. ``None`` on
     #: a 1-way main, whose summed sweep takes its shape from the declared band.
     fc_hz: float | None
-    #: Per-target longest admissible ONE sweep, seconds — the resolver's
-    #: ``effective_sweep_duration_limit_s``, which is also what the admission
-    #: gate compares each composed segment against. A role absent here composes
-    #: at its nominal.
+    #: Per-target longest admissible ONE sweep, seconds: the
+    #: ``effective_sweep_duration_limit_s`` admission compares each segment
+    #: against. A role absent here composes at its nominal.
     sweep_duration_limits_s: Mapping[str, float]
     summed_sweep_band_hz: tuple[float, float] | None = None
     #: Per-target permitted band, measurement target id -> band, for a take
-    #: that plays one target alone; the roles above carry the primary ones'.
+    #: that plays one target alone.
     target_bands: Mapping[str, Any] = MappingProxyType({})
 
     def __post_init__(self) -> None:
@@ -272,11 +249,9 @@ class SessionExcitation:
 
     @property
     def leading_pilot_role(self) -> str:
-        """This session's leading pilot role."""
         return leading_pilot_role(self.roles)
 
     def pilot_gains(self, hi_gain_db: float) -> tuple[float, float]:
-        """This session's pilot pair."""
         return pilot_gains(hi_gain_db)
 
     def check_program(self, *, courtesy_prelude: bool, extra_backoff_db: float = 0.0,
@@ -391,7 +366,6 @@ def program_for_spec(spec: Any, excitation: SessionExcitation, gain_plan_db: Map
 
 
 def excitation_from_context(context: Any) -> SessionExcitation:
-    """The session's declarations as the conductor context resolved them."""
     return SessionExcitation(context.roles_bands, context.driver_caps_dbfs, 0.0, context.fc_hz,
                              context.driver_sweep_duration_limits_s, target_bands=context.driver_bands)
 

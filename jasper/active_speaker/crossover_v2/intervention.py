@@ -2,12 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Fit a crossover's branches and anchor their trims, as pure functions.
-
-Assembles this repository's existing pure DSP primitives; no fitter, solver or
-estimator is reimplemented here. Must never import anything under
-:mod:`jasper.web`.
-"""
+"""Fit a crossover's branches and anchor their trims, as pure functions."""
 
 from __future__ import annotations
 
@@ -53,22 +48,14 @@ __all__ = [
 
 
 class PlannerError(CrossoverV2ContractError):
-    """The planner cannot plan from these inputs — a refusal, not a crash.
-
-    A subclass of :class:`~.contracts.CrossoverV2ContractError` so it inherits
-    that base's :attr:`refusal_reason`.
-    """
+    """The planner cannot plan from these inputs: a refusal, not a crash."""
 
 
 class PlannerInputError(PlannerError):
-    """A required planner input is missing or malformed."""
-
     refusal_reason = "contract_invalid"
 
 
 class NonFiniteTrimError(PlannerError):
-    """A fitted trim term is NaN or infinite, so no trim is resolved."""
-
     refusal_reason = "trim_not_finite"
 
 
@@ -86,22 +73,12 @@ def compose_sigma_db(
     valid_band_hz: tuple[float, float],
     grid_hz: np.ndarray = DEFAULT_ENVELOPE_GRID_HZ,
 ) -> np.ndarray | None:
-    """The σ-composition policy: the paired-N gate plus the per-tier floor.
+    """``own``'s live σ(f), dB, floored at the tier's tolerable value.
 
-    ``own``/``sibling`` are the two
-    :class:`~jasper.audio_measurement.program_analysis.DriverResponse` of a
-    crossover pair. Refuses :data:`REASON_FIT_TOO_FEW_SWEEPS` when EITHER
-    driver has fewer than :data:`LINEARIZATION_MIN_PAIRED_OCCURRENCES`
-    occurrences (primary + repeats): an under-repeated sibling voids the pair's
-    trust (ADR-0435). Raises :class:`PlannerInputError` for a tier outside the
-    closed set.
-
-    Otherwise computes ``own``'s live σ(f) and floors it at the tier's own
-    tolerable value: ``sigma_eff = max(sigma_tolerable(tier), live)``. That
-    floor is BEHAVIORALLY INERT at its current value:
-    ``repeatability_limit`` is ``D_cap * min(1, sigma_tolerable / max(sigma,
-    eps))``, which already saturates at ``D_cap`` for ``live <=
-    sigma_tolerable``. It is a seam for a policy that sets the floor HIGHER.
+    ``own``/``sibling`` are a crossover pair. Refuses
+    :data:`REASON_FIT_TOO_FEW_SWEEPS` when EITHER driver has fewer than
+    :data:`LINEARIZATION_MIN_PAIRED_OCCURRENCES` occurrences (primary +
+    repeats): an under-repeated sibling voids the pair's trust (ADR-0435).
     """
     occurrences = {response.role: 1 + len(response.repeat_responses) for response in (own, sibling)}
     if min(occurrences.values()) < LINEARIZATION_MIN_PAIRED_OCCURRENCES:
@@ -114,8 +91,6 @@ def compose_sigma_db(
     try:
         floor_db = SIGMA_TOLERABLE_DB[tier]
     except KeyError as exc:
-        # A tier outside the closed set is a caller error, not a measurement
-        # outcome; name it rather than let a bare ``KeyError`` escape.
         raise PlannerInputError(
             f"unknown mic tier {tier!r}; expected one of "
             f"{sorted(SIGMA_TOLERABLE_DB)}"
@@ -125,13 +100,7 @@ def compose_sigma_db(
 
 @dataclass(frozen=True)
 class CloudFitTerms:
-    """What a closed spatial cloud contributes to the correction envelope.
-
-    The three optional arguments of
-    :func:`~jasper.active_speaker.linearization_envelope.compose_envelope`,
-    travelling together as one value so the fit cannot be handed a
-    half-supplied pair.
-    """
+    """What a closed spatial cloud contributes to the correction envelope."""
 
     excluded_bands_hz: tuple[tuple[float, float], ...] = ()
     band_spread: tuple[Any, ...] = ()
@@ -143,10 +112,9 @@ class CloudFitTerms:
 class DriverEvidence:
     """One driver's measured response and the two bands that bound its fit.
 
-    ``excited_band_hz`` is the declared sweep span for this role — the band its
-    stimulus actually radiated in, which bounds σ-composition and the
-    envelope's validity. ``driver_class`` is the envelope's per-class depth
-    table key.
+    ``excited_band_hz`` is the band its stimulus actually radiated in, which
+    bounds σ-composition and the envelope's validity. ``driver_class`` is the
+    envelope's per-class depth table key.
     """
 
     role: str
@@ -162,19 +130,15 @@ def anchor_trims(
     anchor_base_db: Mapping[str, float],
     giveback_db: Mapping[str, float],
 ) -> tuple[dict[str, float], float]:
-    """Place the anchored trim pair and normalize it non-positive.
-
-    Returns ``(anchored_db, normalize_shift_db)``. The anchor is
-    ``base + giveback``: no third term, no branch, no threshold.
-    ``anchor_base_db`` is the raw measured trim — the number the branch solve
-    measured — so there is nothing to arbitrate here.
+    """``base + giveback`` per role, normalized non-positive; returns
+    ``(anchored_db, normalize_shift_db)``. ``anchor_base_db`` is the raw measured
+    trim.
 
     **The non-positive normalize is the hearing-safety invariant here.** Every
     returned trim is ``<= 0``: a branch whose own cuts give back more than its
     raw attenuation would otherwise land POSITIVE (a boost), which the emitter
     refuses and the hardware must never see. The shift is subtracted from every
-    role identically, so it preserves relative leveling exactly and is honest
-    extra ledger rather than a tonal change.
+    role identically, so it preserves relative leveling exactly.
     """
 
     unnormalized = {
@@ -239,8 +203,7 @@ def fit_branches(
     for driver in drivers:
         role, response = driver.role, driver.response
         role_cloud = clouds.get(role)
-        # The σ gate reads each branch's REPEAT count against its sibling's; a lone
-        # branch is its OWN sibling, reducing the paired-N gate to its own count.
+        # A lone branch is its OWN sibling, reducing the paired gate to its own count.
         sibling = next((other for name, other in responses.items() if name != role), response)
         try:
             sigma = compose_sigma_db(response, sibling, tier=mic_tiers[role], valid_band_hz=driver.excited_band_hz)
