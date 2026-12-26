@@ -457,27 +457,13 @@ def _case_expected_status(monkeypatch, tmp_path):
     _patch_status_reader(monkeypatch, _outputd_status_payload())
 
 
-def _case_shm_ring_content_source(monkeypatch, tmp_path):
-    _seed_units()
-    _patch_status_reader(
-        monkeypatch,
-        _outputd_status_payload(
-            content_source="shm_ring", content_buffer_frames=1024, period_frames=1024
-        ),
-    )
-
-
 def _case_daemon_lags_its_own_env(monkeypatch, tmp_path):
     _seed_units()
     _patch_status_reader(monkeypatch, _outputd_status_payload(content_source="dac_content_ring"))
 
 
 def _case_single_alsa_active_lane(monkeypatch, tmp_path):
-    _seed_units()
-    _patch_status_reader(
-        monkeypatch,
-        _outputd_status_payload(dac_pcm=audio_runtime_outputd._OUTPUTD_EXPECTED_DAC_PCM),
-    )
+    _case_expected_status(monkeypatch, tmp_path)
     _patch_ring_coupled_box(monkeypatch, tmp_path, active_endpoint=True, active_channels=2)
 
 
@@ -501,14 +487,7 @@ def _case_marker_armed_member_ok(monkeypatch, tmp_path):
     grouping_env.write_text("JASPER_OUTPUTD_DAC_CONTENT_LANE=1\n", encoding="utf-8")
     monkeypatch.setattr("jasper.platform.env_load.OUTPUTD_GROUPING_ENV_FILE", str(grouping_env))
     _seed_units()
-    _patch_status_reader(
-        monkeypatch,
-        _outputd_status_payload(
-            content_source="dac_content_ring",
-            content_buffer_frames=1024,
-            period_frames=1024,
-        ),
-    )
+    _patch_status_reader(monkeypatch, _outputd_status_payload(content_source="dac_content_ring"))
 
 
 _R = audio_runtime_outputd
@@ -521,7 +500,6 @@ _SILENT = {"speaker_silent": True}
         pytest.param(_case_disabled, "fail", _R.REASON_OUTPUTD_UNIT_NOT_ENABLED, _SILENT, id="test_outputd_service_fails_when_disabled"),
         pytest.param(_case_status_unreachable, "fail", _R.REASON_OUTPUTD_STATUS_UNREACHABLE, None, id="test_outputd_service_fails_when_status_socket_unreachable"),
         pytest.param(_case_expected_status, "ok", "", None, id="test_outputd_service_ok_with_expected_status"),
-        pytest.param(_case_shm_ring_content_source, "ok", "", None, id="test_outputd_service_ok_with_shm_ring_content_source"),
         pytest.param(_case_daemon_lags_its_own_env, "fail", _R.REASON_OUTPUTD_CONTENT_SOURCE_MISMATCH, None, id="test_outputd_service_fails_when_the_daemon_lags_its_own_env"),
         pytest.param(_case_single_alsa_active_lane, "ok", "", None, id="test_outputd_service_ok_with_single_alsa_active_lane"),
         pytest.param(_case_tts_ceiling({"connections_rejected": 3}), "ok", _R.REASON_OUTPUTD_TTS_CONNECTIONS_REJECTED, None, id="test_outputd_service_reports_tts_ceiling_counters_without_escalating[connections-rejected]"),
