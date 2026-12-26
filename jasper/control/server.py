@@ -21,6 +21,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable
 
+from jasper.control.system_metrics import SystemSampler
 from jasper.platform.http_json import Refused, RequestFailureAnswer, answer_json
 from jasper.platform.log_event import log_event
 from jasper.platform import flight_recorder
@@ -45,6 +46,7 @@ from . import reboot_record
 from jasper.platform import restart_broker
 from jasper.volume.volume_process import install_env_canonical_target_provider
 from jasper.platform.watchdog import Heartbeat
+from .audio_health_sampler import AudioHealthSampler
 from .audio_incidents import IncidentStore
 from .ha_status_cache import HomeAssistantStatusCache
 from .handlers._base import CONTROL_MAX_POST_BYTES
@@ -520,11 +522,9 @@ def main(argv: list[str] | None = None) -> int:
     # swap duck needs a canonical target to release to.
     install_env_canonical_target_provider()
 
-    from .system_metrics import SystemSampler  # lazy: test patch boundary (tests/test_control_server.py)
     sampler = SystemSampler()
     sampler.start()
     # The ONE resident audio-monitor thread; it runs the AirPlay probes too.
-    from .audio_health_sampler import AudioHealthSampler  # lazy: test patch boundary (tests/test_control_server.py)
     audio_health_sampler = AudioHealthSampler(
         service_probe=sampler.service_states_snapshot,
         system_probe=sampler.pressure_snapshot,

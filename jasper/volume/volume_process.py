@@ -9,15 +9,15 @@ A process that swaps the CamillaDSP graph needs both;
 """
 from __future__ import annotations
 
+from jasper.camilla import client as camilla_client
 from jasper.volume.volume_carrier import CamillaCarrier
 from jasper.camilla.volume_owner import install_volume_owner
 
 
 async def env_canonical_target_db() -> float:
-    from jasper.camilla.client import primary_controller  # lazy: test patch boundary (tests/test_volume_coordinator.py)
-    from jasper.volume.volume_coordinator import load_one_shot_coordinator  # lazy: import cost, the actuator graph loads only when a swap releases its duck
+    from jasper.volume.volume_coordinator import load_one_shot_coordinator  # lazy: import cost
 
-    return await load_one_shot_coordinator(primary_controller()).get_camilla_target_db()
+    return await load_one_shot_coordinator(camilla_client.primary_controller()).get_camilla_target_db()
 
 
 def install_env_canonical_target_provider() -> None:
@@ -38,7 +38,5 @@ def install_env_canonical_target_provider() -> None:
     ``tests/test_canonical_target_registration.py`` pins which processes call
     this.
     """
-    from jasper.camilla.client import primary_controller, set_canonical_target_db_provider  # lazy: test patch boundary (tests/test_volume_coordinator.py)
-
-    set_canonical_target_db_provider(env_canonical_target_db)
-    install_volume_owner(CamillaCarrier(camilla=primary_controller()).volume_owner)
+    camilla_client.set_canonical_target_db_provider(env_canonical_target_db)
+    install_volume_owner(CamillaCarrier(camilla=camilla_client.primary_controller()).volume_owner)

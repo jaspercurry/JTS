@@ -48,7 +48,7 @@ def rear_compare_level(*, cached_only: bool = False) -> dict[str, Any]:
     level: dict[str, Any] = {**unavailable("level_error"), "trim_db": None, "louder": None,
                              "round_id": None, "banked_at": None}
     try:
-        from jasper.active_speaker.tune.applied import load_applied_baseline_profile_state  # lazy: numpy startup cost
+        from jasper.active_speaker.tune.applied import load_applied_baseline_profile_state  # lazy: import cost
 
         applied = load_applied_baseline_profile_state() or {}
         section = (applied.get("recomposition_snapshot") or {}).get("rear_calibration")
@@ -70,13 +70,11 @@ def rear_compare_level(*, cached_only: bool = False) -> dict[str, Any]:
             return {**level, "reason": "cache_miss"}
         with _lock:
             if key not in _levels:
-                from jasper.active_speaker.rear.pair_round import newest_rear_pair_round  # lazy: cold preview only
-                from jasper.active_speaker.rear.preview import (  # lazy: numpy startup cost
+                from jasper.active_speaker.rear.pair_round import newest_rear_pair_round  # lazy: import cost
+                from jasper.active_speaker.rear.preview import (  # lazy: import cost
                     preview_rear_section, rear_compare_delta_db,
                 )
-                from jasper.active_speaker.takes.round_inputs import (  # lazy: cold preview only
-                    read_run_manifest, round_inputs,
-                )
+                from jasper.active_speaker.takes.round_inputs import read_run_manifest, round_inputs  # lazy: import cost
 
                 try:
                     pair = newest_rear_pair_round()

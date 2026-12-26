@@ -19,9 +19,11 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable
 
+from jasper.active_speaker.capture import session_volume
 from jasper.active_speaker.graph.rear_stage import rear_output_gains
 from jasper.active_speaker.tune.apply.live_edit import plan_live_edit_for
 from jasper.active_speaker.tune.apply.restore_wait import attempt_graph_restore, resilient_restore
+from jasper.camilla import apply as dsp_apply
 from jasper.camilla.audition_claim import AUDITION_WRITE, audition_state_path, clear_audition_state
 from jasper.camilla.client import CamillaUnavailable
 from jasper.camilla.graph_yaml import dump_graph_yaml, load_graph_yaml
@@ -126,20 +128,14 @@ def _refuse_if_graph_is_claimed() -> None:
     out from under a running capture.
     """
 
-    from jasper.active_speaker.capture.session_volume import (  # lazy: import cost — jasper-control and jasper-web load this module
-        live_measurement_session,
-    )
-
-    refusal = live_measurement_session(action="auditioning")
+    refusal = session_volume.live_measurement_session(action="auditioning")
     if refusal is not None:
         raise AuditionRefused(REFUSE_MEASUREMENT_ACTIVE, refusal)
 
 
 async def _swap_running_graph(cam: Any, yaml_text: str, *, refusal: str) -> None:
     """Write through the controller's admission door (ADR-0211)."""
-    from jasper.active_speaker.capture.wiring import (  # lazy: keeps NumPy out of jasper-control and jasper-web
-        confirm_graph_is_live,
-    )
+    from jasper.active_speaker.capture.wiring import confirm_graph_is_live  # lazy: import cost
 
     plan = await plan_live_edit_for(cam, yaml_text)
     token = AUDITION_WRITE.set(True)
@@ -229,7 +225,6 @@ async def start_audition(
     from jasper.active_speaker.tune.applied import (  # lazy: import cost — jasper-control and jasper-web load this module
         applied_profile_displacement, load_applied_baseline_profile_state,
     )
-    from jasper.camilla.apply import dsp_writer_lock  # lazy: test_active_speaker_audition patches dsp_apply.dsp_writer_lock
 
     _refuse_if_graph_is_claimed()
     applied = load_applied_baseline_profile_state()
@@ -248,7 +243,7 @@ async def start_audition(
         )
 
     # The ordinary apply's own writer boundary, so an audition and a /sound save serialize against each other.
-    async with dsp_writer_lock(source="active_speaker_audition_start"):
+    async with dsp_apply.dsp_writer_lock(source="active_speaker_audition_start"):
         _refuse_if_graph_is_claimed()
         anchor = await _durable_anchor(cam)
         anchor_text = Path(anchor).read_text(encoding="utf-8")
@@ -315,11 +310,9 @@ async def stop_audition(
     read still means the speaker is not on its applied graph.
     """
 
-    from jasper.camilla.apply import dsp_writer_lock  # lazy: test_active_speaker_audition patches dsp_apply.dsp_writer_lock
-
     if not audition_state_path(state_path).exists():
         return {"status": "not_auditioning", "layer": AUDITION_LAYER_FULL}
-    async with dsp_writer_lock(source="active_speaker_audition_stop"):
+    async with dsp_apply.dsp_writer_lock(source="active_speaker_audition_stop"):
         if expect_token is not None:
             live = read_audition_state(state_path)
             if live is None or live.get("token") != expect_token:

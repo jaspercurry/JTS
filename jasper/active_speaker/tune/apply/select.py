@@ -15,7 +15,7 @@ from typing import Any
 import yaml
 
 from jasper.active_speaker.declaration.preset import ActiveSpeakerConfigError
-from jasper.active_speaker.graph.emit.parked import PARKED_CONFIG_NAME
+from jasper.active_speaker.graph.emit.parked import PARKED_CONFIG_NAME, emit_active_speaker_parked_config
 from jasper.active_speaker.graph.output_contract import (
     CONTRACT_UNCONFIGURED, OutputContract, classify_output_contract, topology_allows_flat_dac_graph,
 )
@@ -28,6 +28,7 @@ from jasper.active_speaker.graph.proof.verdict import (
     GRAPH_APPROVED_ACTIVE_RUNTIME, GRAPH_PARKED_ALL_MUTED, GRAPH_PROGRAM_BAKE_PIPE, GraphSafety,
 )
 from jasper.active_speaker.state_paths import baseline_profile_state_path
+from jasper.camilla import apply as dsp_apply
 from jasper.output.topology import OutputTopology, OutputTopologyError
 from jasper.output.topology_store import load_output_topology_strict, stamp_statefile_topology
 from jasper.platform import paths
@@ -134,10 +135,6 @@ def build_parked_muted_graph(
     """Build the PARKED graph from the saved topology alone. No disk write. The text comes only with the verifier's
     verdict, so no caller can persist parked bytes that were not proved safe.
     """
-
-    from jasper.active_speaker.graph.emit.parked import (  # lazy: test_active_speaker_runtime_contract patches graph.emit.parked
-        emit_active_speaker_parked_config,
-    )
 
     contract = classify_output_contract(topology)
     # A stereo capture feeds the mixer: a 1-output topology (a lone subwoofer) would emit a 2->1 graph whose extra
@@ -472,10 +469,6 @@ def _materialise_parked_muted_config(
 
     import tempfile
 
-    from jasper.camilla.apply import (  # lazy: test_active_speaker_runtime_contract patches camilla.apply.validate_camilla_config
-        validate_camilla_config,
-    )
-
     topology = topology or load_output_topology_strict()
     text, graph = build_parked_muted_graph(topology, config_path=config_path)
     if text is None or not graph.allowed:
@@ -501,7 +494,7 @@ def _materialise_parked_muted_config(
     probe = Path(probe_name)
     try:
         atomic_write_text(probe, text, mode=0o640)
-        validation = validate_camilla_config(probe)
+        validation = dsp_apply.validate_camilla_config(probe)
     finally:
         probe.unlink(missing_ok=True)
     if not validation.ok_to_apply:

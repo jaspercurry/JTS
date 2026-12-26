@@ -156,7 +156,7 @@ def filter_transfer(
     """Complex transfer of a named filter chain at the supplied frequencies."""
     import numpy as np  # lazy: NumPy cost belongs to numerical analysis
 
-    from jasper.active_speaker.graph.branch_chain import camilla_filter_response  # lazy: numerical analysis
+    from jasper.active_speaker.graph.branch_chain import camilla_filter_response  # lazy: import cost
 
     biquads, scale, delay_s = _filter_records(
         names, filters, allow_limiter_passthrough=allow_limiter_passthrough,

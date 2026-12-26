@@ -20,6 +20,7 @@ import sys
 from .factory import build_env_cue_manager
 from .park import PARK_CUE_DEFERRED, play_park_cue
 from .registry import find as find_cue
+from jasper.platform import control_client as control
 from jasper.platform.logging_setup import configure_logging
 
 # deploy/bin/jasper-recover keeps the cue owed on this exit.
@@ -87,8 +88,6 @@ def _cmd_play(args) -> int:
     if cue is None:
         print(f"error: unknown cue slug: {args.slug!r}", file=sys.stderr)
         return 2
-
-    from jasper.platform import control_client as control
 
     url = f"{control.DEFAULT_BASE_URL}/cue/play"
     try:

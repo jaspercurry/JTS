@@ -412,7 +412,7 @@ def _build_active_seed_backend(
     max_attempts: int | None = None,
     retry_backoff_sec: float | None = None,
 ) -> Any | None:
-    from jasper.voice.cues.factory import build_provider_tts_backend  # lazy: cycle (cues.factory imports voice.config and cues.manager, which import this module); import cost of the voice config stack
+    from jasper.voice.cues.factory import build_provider_tts_backend  # lazy: cycle
 
     backend, _voice_label = build_provider_tts_backend(
         cfg,

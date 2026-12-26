@@ -10,7 +10,7 @@ from dataclasses import replace
 import asyncio
 import logging
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from jasper.active_speaker.plan.stimuli import program_for_spec, predictive_program_for_spec
 from jasper.active_speaker.capture.wiring import bind_engine_seams
@@ -33,6 +33,7 @@ from jasper.platform.log_event import log_event
 from jasper.active_speaker.run.take_verdict import assess
 from jasper.active_speaker.plan.phases import PHASE_CHECK, PHASE_MEASURE, PHASE_TIMING
 from jasper.active_speaker.refusals import REASON_INTERNAL_ERROR, TakeVerdict
+from jasper.active_speaker.rounds.bank import finish_round
 from jasper.audio_measurement.stimulus.program import ExcitationProgram
 
 logger = logging.getLogger(__name__)
@@ -179,7 +180,7 @@ def compose_plan_program(conductor: Any, spec: Any, stimulus_dbfs: float | None)
     return program
 
 
-def bind_run_door(*, host: Any, device: Any, evidence_store: Any,
+def bind_run_door(*, stimulus_capture: Callable[..., Any], device: Any, evidence_store: Any,
                   manifest: Any, production: Any, conductor: Any, refs: Any,
                   ceiling_s: float, ceiling_db_spl: float | None,
                   camilla_factory: Any, context: Any, provenance: Any = None) -> tuple[RunDoor, Any, Any]:
@@ -197,7 +198,7 @@ def bind_run_door(*, host: Any, device: Any, evidence_store: Any,
                                           check_target_capture_dbfs=check_target, context=context)
 
     def build(door: Any, allocate_take_id: Any) -> TuningSession:
-        capture = host._wired_stimulus_capture(device, evidence_store, spl_monitor=door.spl_monitor)
+        capture = stimulus_capture(device, evidence_store, spl_monitor=door.spl_monitor)
         records.capture = capture
         conductor.set_excitation(replace(conductor.excitation, session_volume_db=door.measurement_volume_db))
         return TuningSession(
@@ -218,8 +219,6 @@ def bind_run_door(*, host: Any, device: Any, evidence_store: Any,
 
 
 async def publish_round_packet(bundle: Path, gate: Any) -> None:
-    from jasper.active_speaker.rounds.bank import finish_round  # lazy: packet analysis
-
     progress = gate.published().get("run") or {}
     banked, _ = await asyncio.to_thread(finish_round, bundle)
     gate.publish({**progress, **({"round_dir": str(banked.path)} if banked else {"packet_error": "packet_save_failed"})})

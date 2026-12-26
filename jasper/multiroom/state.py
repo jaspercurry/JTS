@@ -19,13 +19,12 @@ from jasper.platform.systemd_probe import unit_states
 from jasper.grouping import config
 from jasper.grouping.config import SNAP_STREAM_ID, GroupingConfig
 from jasper.grouping.effective_role import read_effective_role_status
+from jasper.multiroom import provision as snapcast_provision, snapcast_rpc
+from jasper.multiroom.reconcile_plan import desired_snapfifo_path, plan
 from jasper.route.grouping_ring import GROUPING_RING_FILE, GROUPING_RING_PCM
 
 if TYPE_CHECKING:
     from jasper.platform.status_types import OutputdStatus
-
-# `.reconcile_plan` is imported inside the bonded-only branches below, never here: every
-# box imports this module, but only a bonded one needs the plan.
 
 # Seconds. Bounded so a wedged systemd can't stall a page.
 _PROBE_TIMEOUT_SEC = 5
@@ -121,8 +120,6 @@ def derive_grouping_runtime(
         return {"health": "off", "detail": "grouping off (solo)", "units": {}}
     if cfg.error is not None:
         return {"health": "invalid", "detail": cfg.error, "units": {}}
-
-    from .reconcile_plan import desired_snapfifo_path, plan  # lazy: import cost on solo boxes
 
     expected = {it.unit: it.desired for it in plan(cfg).intents}
     units: dict[str, dict[str, str]] = {}
@@ -319,13 +316,11 @@ def read_grouping_state(
         tap = ""
         stream_clients: Any = None
         if cfg.error is None:
-            from .reconcile_plan import plan  # lazy: import cost on solo boxes
-
             reader = unit_state_reader or read_unit_active_states
             states = reader([it.unit for it in plan(cfg).intents])
             if cfg.role == "leader":
                 if tap_path_reader is None:
-                    from .leader_config import active_leader_pipe_path
+                    from .leader_config import active_leader_pipe_path  # lazy: import cost
                     tap_path_reader = active_leader_pipe_path
                 tap = tap_path_reader()
                 # An RPC failure maps to the explicit "unreachable" verdict: an
@@ -333,8 +328,7 @@ def read_grouping_state(
                 if stream_clients_reader is None:
                     # The CACHED probe: open pages poll, and a hung snapserver costs the
                     # RPC timeout per probe. The doctor uses the FRESH variant.
-                    from .snapcast_rpc import read_stream_clients_cached
-                    stream_clients_reader = read_stream_clients_cached
+                    stream_clients_reader = snapcast_rpc.read_stream_clients_cached
                 stream_clients = stream_clients_reader()
                 if stream_clients is None:
                     stream_clients = "unreachable"
@@ -374,9 +368,7 @@ def read_grouping_state(
 
         # The first-enable apt install, so the wizard can show "Installing Snapcast…".
         # Present only once the reconciler has written a status.
-        from .provision import read_provision_status
-
-        provision = read_provision_status()
+        provision = snapcast_provision.read_provision_status()
         if provision.get("state"):
             snapshot["provision"] = provision
 

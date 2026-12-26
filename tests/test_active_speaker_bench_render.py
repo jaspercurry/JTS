@@ -141,7 +141,7 @@ def test_bass_replay_cli_passes_the_optional_preset(tmp_path, monkeypatch, with_
         calls.append(kwargs)
         return {"output": str(tmp_path / "output.f64le")}
 
-    monkeypatch.setattr(replay_bass, "replay_bass", replay)
+    monkeypatch.setattr(dsp_replay, "replay_bass", replay)
     parser = argparse.ArgumentParser()
     dsp_replay.add_parser(parser.add_subparsers(dest="command"))
     args = parser.parse_args([

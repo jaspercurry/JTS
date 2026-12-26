@@ -16,9 +16,15 @@ from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any, Mapping
 
 from ..output.dac import by_id as _dac_by_id, output_identity_id
+from jasper.active_speaker.graph.output_contract import (
+    CONTRACT_NORMAL_MONO_FULL_RANGE, active_ring_channels_for_topology, classify_output_contract,
+    ring_channels_for_topology,
+)
+from jasper.fanin.coupling import ring_active_endpoint_armed
 from jasper.platform.env_load import outputd_reconciled_env
 from jasper.output.classify import load_state as _load_output_hardware_state
 from jasper.output.topology_store import load_output_topology_strict
+from jasper.route import ring_readiness
 
 if TYPE_CHECKING:
     from jasper.output.topology import OutputTopology
@@ -128,16 +134,11 @@ def _endpoint_graph_refusal() -> str | None:
     Answers only when it positively read a graph: an unreadable one is unknown,
     not a refusal.
     """
-    from ..route.ring_readiness import (  # lazy: import cost, ring_readiness stays out of jasper-doctor; test patch boundary (tests/test_transport_eligibility.py)
-        graph_at_active_ring_endpoint,
-        read_loaded_camilla_graph,
-    )
-
     try:
-        graph = read_loaded_camilla_graph()
+        graph = ring_readiness.read_loaded_camilla_graph()
         if graph.note:
             return None
-        converged, detail = graph_at_active_ring_endpoint(graph)
+        converged, detail = ring_readiness.graph_at_active_ring_endpoint(graph)
     except Exception:  # noqa: BLE001 - an optional signal must not mask the parks
         return None
     if converged:
@@ -153,16 +154,6 @@ def _assess(
     topology: "OutputTopology | None",
     env: Mapping[str, str] | None,
 ) -> _Assessment:
-    from jasper.active_speaker.graph.output_contract import (  # lazy: import cost
-        CONTRACT_NORMAL_MONO_FULL_RANGE,
-        active_ring_channels_for_topology,
-        classify_output_contract,
-        ring_channels_for_topology,
-    )
-    from jasper.fanin.coupling import (  # lazy: test patch boundary (tests/test_ring_active_endpoint.py)
-        ring_active_endpoint_armed,
-    )
-
     if topology is None:
         # STRICT, not the fail-soft loader: that one degrades a corrupt or
         # unreadable topology to an empty draft, which would report the box as

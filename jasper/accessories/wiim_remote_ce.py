@@ -370,8 +370,7 @@ def apply_reservation(
 async def _bluez_managed_objects(
     timeout: float,
 ) -> Mapping[str, Mapping[str, Mapping[str, Any]]]:
-    # lazy: import cost, on the paths that never get this far
-    from jasper.bluetooth.adapter import managed_objects
+    from jasper.bluetooth.adapter import managed_objects  # lazy: import cost
 
     return await asyncio.wait_for(managed_objects(), timeout)
 

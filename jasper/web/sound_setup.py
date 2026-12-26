@@ -185,7 +185,7 @@ def _error_body(exc: BaseException) -> dict[str, Any]:
 
 def _eq_carrier_block(*, config_dir: str | Path, camilla_factory: Callable[[], Any]) -> Any:
     """An unavailable controller leaves the editor open; writes still validate."""
-    from jasper.active_speaker.tune.apply.carrier import eq_block_for_loaded_config
+    from jasper.active_speaker.tune.apply.carrier import eq_block_for_loaded_config  # lazy: import cost
 
     try:
         current_path = asyncio.run(

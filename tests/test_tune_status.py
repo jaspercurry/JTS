@@ -29,7 +29,7 @@ from jasper.active_speaker.takes.bundle import open_bundle
 from jasper.active_speaker.state_paths import SESSIONS_DIR_ENV
 from jasper.active_speaker.rounds.setup_steps import build_commissioning_view
 from jasper.active_speaker.takes import round_inputs as round_inputs_mod
-from jasper.active_speaker.rounds.evidence import document as evidence_packet_document, readers
+from jasper.active_speaker.rounds.evidence import document as evidence_packet_document
 from jasper.active_speaker.plan.vocabulary import POLARITY_INVERT
 from jasper.active_speaker.takes.round_inputs import CLASSIFICATION_ARTIFACT
 from jasper.active_speaker.refusals import (
@@ -317,7 +317,7 @@ def test_a_bank_input_the_currency_check_cannot_read_is_a_gap_with_a_registered_
 def test_each_state_comes_from_the_named_reader_its_gate_uses(tmp_path, monkeypatch, reader, replacement, section, expected):
     """The packet owns its layout; status asks it through the named readers."""
     session = _speaker_dirs(tmp_path, classification=_classification())
-    monkeypatch.setattr(readers, reader, replacement)
+    monkeypatch.setattr(rounds_status, reader, replacement)
 
     assert section(rounds_status.round_status(session)[1]) == expected
 

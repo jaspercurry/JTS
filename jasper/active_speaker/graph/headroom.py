@@ -96,7 +96,7 @@ def program_peak(graph: Mapping[str, Any], *, charged: bool = False) -> ProgramP
         return ProgramPeak(0.0, None, math.nan)
     import numpy as np  # lazy: import cost, see the docstring
 
-    from jasper.active_speaker.graph.branch_chain import camilla_evaluation_grid  # lazy: imports numpy
+    from jasper.active_speaker.graph.branch_chain import camilla_evaluation_grid  # lazy: import cost
 
     specs = [
         spec for step in (pipeline if isinstance(pipeline, list) else [])

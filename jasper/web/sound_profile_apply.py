@@ -17,6 +17,10 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
+from jasper.active_speaker.graph.ring_wire import capture_kwargs_for_coupling
+from jasper.active_speaker.tune.apply.live_edit import does_live_edits, plan_live_edit_for
+from jasper.camilla import client as camilla_client
+from jasper.camilla.apply import dsp_write_epoch, dsp_write_epoch_from_state, dsp_writer_lock, last_dsp_apply_state
 from jasper.platform.log_event import log_event
 from jasper.sound.profile import (
     ADVANCED_GAIN_LIMIT_DB,
@@ -74,9 +78,7 @@ _SOUND_SETTINGS_FIELDS = frozenset({
 
 
 def _camilla():
-    from jasper.camilla.client import primary_controller
-
-    return primary_controller()
+    return camilla_client.primary_controller()
 
 
 def _state_payload(
@@ -90,8 +92,6 @@ def _state_payload(
     ),
     eq_block: Any = _EQ_CARRIER_NOT_PROBED,
 ) -> dict[str, Any]:
-    from jasper.camilla.apply import dsp_write_epoch_from_state, last_dsp_apply_state
-
     if last_dsp_apply_snapshot is _LAST_DSP_APPLY_SNAPSHOT_UNSET:
         last_dsp_apply = last_dsp_apply_state()
     elif last_dsp_apply_snapshot is None:
@@ -230,7 +230,7 @@ def _carrier_refusal(exc: BaseException):
     and as the ``__cause__`` of a ``DspApplyError`` from the in-lock re-check. Both
     map to a typed 200 body instead of a 502.
     """
-    from jasper.active_speaker.tune.apply.carrier import CarrierCannotHostEq
+    from jasper.active_speaker.tune.apply.carrier import CarrierCannotHostEq  # lazy: import cost
 
     if isinstance(exc, CarrierCannotHostEq):
         return exc
@@ -326,8 +326,6 @@ async def _apply_settings(
             apply_state, out_path, _ = apply_result
             last_dsp_apply_snapshot = apply_state.to_dict()
         else:
-            from jasper.camilla.apply import last_dsp_apply_state
-
             last_dsp_apply_snapshot = last_dsp_apply_state()
 
     payload = _state_payload(
@@ -364,7 +362,7 @@ async def _reconcile_volume_curve_after_settings(
     DSP writer or, before a louder write, a measurement; the floor then lands
     on jasper-mux's next reconcile tick (ADR-0368, ADR-0455).
     """
-    from jasper.volume.volume_coordinator import load_one_shot_coordinator  # lazy: import cost, the actuator graph loads only when a floor is saved
+    from jasper.volume.volume_coordinator import load_one_shot_coordinator  # lazy: import cost
 
     coord = load_one_shot_coordinator(camilla_factory())
     await coord.maybe_reconcile_camilla()
@@ -384,10 +382,7 @@ async def _live_draft_profile(
     The low-latency editing path: no profile persistence, no config-file pointer
     change, no shared apply-state mutation. `_apply_profile` is the durable one.
     """
-    from jasper.camilla.apply import dsp_write_epoch, dsp_writer_lock
-    from jasper.active_speaker.graph.ring_wire import capture_kwargs_for_coupling
-    from jasper.active_speaker.tune.apply.carrier import carrier_for_loaded_config
-    from jasper.active_speaker.tune.apply.live_edit import does_live_edits, plan_live_edit_for
+    from jasper.active_speaker.tune.apply.carrier import carrier_for_loaded_config  # lazy: import cost
 
     cam = camilla_factory()
     config_path = Path(config_dir)
@@ -486,7 +481,7 @@ async def _load_profile_config(
     persist_profile: bool,
     output_trim_db: float = 0.0,
 ) -> tuple[Any, Path, SoundProfile]:
-    from jasper.active_speaker.tune.apply.preference_eq import load_profile_config
+    from jasper.active_speaker.tune.apply.preference_eq import load_profile_config  # lazy: import cost
 
     return await load_profile_config(
         profile,

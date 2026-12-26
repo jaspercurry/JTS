@@ -147,7 +147,7 @@ def _calibration_sha256(calibration_id: str) -> str | None:
     if not calibration_id:
         return None
     try:
-        from jasper.audio_measurement.mic.calibration import load_calibration_record  # lazy: keeps NumPy out of jasper-web
+        from jasper.audio_measurement.mic.calibration import load_calibration_record  # lazy: import cost
 
         record = load_calibration_record(calibration_id)
     except (FileNotFoundError, ValueError, OSError, KeyError, TypeError):

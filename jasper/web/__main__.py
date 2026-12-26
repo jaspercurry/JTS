@@ -50,6 +50,7 @@ from . import (
     tools_setup,
     transit_setup,
     voice_setup,
+    wake_setup,
     weather_setup,
     wifi_setup,
 )
@@ -83,12 +84,6 @@ class Page:
         return install_profile_has_capability(role, self.requires)
 
 
-def _make_wake_handler() -> type[WizardHandler]:
-    from . import wake_setup  # lazy: only a wake-detection tier builds it
-
-    return wake_setup._make_handler()
-
-
 PAGES: tuple[Page, ...] = (
     Page(("/spotify/",), spotify_setup._make_handler, requires=None),
     Page(("/sources/",), sources_setup._make_handler, requires=None),
@@ -103,7 +98,7 @@ PAGES: tuple[Page, ...] = (
     Page(("/sound/pair/",), rooms_setup._make_handler, requires=None),
     Page(("/assistant/voice/",), voice_setup._make_handler, requires=None),
     Page(
-        ("/assistant/wake/",), _make_wake_handler,
+        ("/assistant/wake/",), wake_setup._make_handler,
         requires=Capability.WAKE_DETECTION,
     ),
     Page(("/assistant/tools/",), tools_setup._make_handler, requires=None),

@@ -216,14 +216,10 @@ def _set_bluetooth_rfkill_blocked(blocked: bool) -> tuple[int, str]:
 
 
 def _read_bluez_powered() -> bool | None:
-    from dbus_next.errors import (
-        DBusError,
-    )  # lazy: import cost, dbus_next must stay out of the resident daemons (ADR-0226)
+    from dbus_next.errors import DBusError  # lazy: import cost, dbus_next (ADR-0226)
 
     try:
-        from jasper.bluetooth.adapter import (
-            state,
-        )  # lazy: import cost, dbus_next must stay out of the resident daemons (ADR-0226)
+        from jasper.bluetooth.adapter import state  # lazy: import cost, dbus_next (ADR-0226)
 
         snapshot = asyncio.run(
             asyncio.wait_for(
@@ -237,14 +233,10 @@ def _read_bluez_powered() -> bool | None:
 
 
 def _set_bluez_powered(enabled: bool) -> tuple[int, str]:
-    from dbus_next.errors import (
-        DBusError,
-    )  # lazy: import cost, dbus_next must stay out of the resident daemons (ADR-0226)
+    from dbus_next.errors import DBusError  # lazy: import cost, dbus_next (ADR-0226)
 
     try:
-        from jasper.bluetooth.adapter import (
-            set_powered,
-        )  # lazy: import cost, dbus_next must stay out of the resident daemons (ADR-0226)
+        from jasper.bluetooth.adapter import set_powered  # lazy: import cost, dbus_next (ADR-0226)
 
         asyncio.run(
             asyncio.wait_for(

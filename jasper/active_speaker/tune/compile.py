@@ -11,7 +11,11 @@ from typing import Any, Literal, Mapping, Sequence
 
 import yaml
 
+from jasper.active_speaker.declaration import draft as declaration_draft
+from jasper.active_speaker.declaration.commission_preset import resolve_commission_preset
+from jasper.active_speaker.declaration.crossover_preview import build_crossover_preview
 from jasper.active_speaker.declaration.driver_fields import MeasurementGraphRefused
+from jasper.active_speaker.declaration.driver_safety import driver_floor_issues
 from jasper.active_speaker.declaration.driver_targets import side_outputs
 from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset, required_driver_roles
 from jasper.active_speaker.graph.emit import (
@@ -55,22 +59,9 @@ class MeasurementGraphProfile:
 def load_tuning_declaration(
     topology: Any = None, *, design_draft: Mapping[str, Any] | None = None, playback_device: str | None = None,
 ) -> MeasurementGraphProfile:
-    from jasper.active_speaker.declaration.commission_preset import (  # lazy: commissioning consumes measurement graphs
-        resolve_commission_preset,
-    )
-    from jasper.active_speaker.declaration.crossover_preview import (  # lazy: declaration compilation imports baseline readers
-        build_crossover_preview,
-    )
-    from jasper.active_speaker.declaration.draft import (  # lazy: declaration compilation imports baseline readers
-        design_draft_view, load_design_draft,
-    )
-    from jasper.active_speaker.declaration.driver_safety import (  # lazy: declaration compilation imports baseline readers
-        driver_floor_issues,
-    )
-
     topology = topology if topology is not None else load_output_topology_strict()
-    draft = (design_draft_view(design_draft, topology=topology) if design_draft is not None
-             else load_design_draft(topology=topology))
+    draft = (declaration_draft.design_draft_view(design_draft, topology=topology) if design_draft is not None
+             else declaration_draft.load_design_draft(topology=topology))
     safety = draft.get("driver_safety_profile", {})
     issues = driver_floor_issues(safety)
     if issues:

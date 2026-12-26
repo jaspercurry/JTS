@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from jasper.active_speaker.graph import ring_wire
+from jasper.active_speaker.tune.bank import CandidateBankRefusal
 from jasper.route import ring_assets
 from jasper.fanin import ring_conf
 from jasper.camilla.config_contract import (
@@ -131,7 +132,7 @@ def load_topology_for_wire():
     """The saved output topology, or None on every error: ``resolve_ring_wire(None)``
     answers the shipped stereo geometry."""
     try:
-        from jasper.output.topology import OutputTopologyError  # lazy: import cost
+        from jasper.output.topology import OutputTopologyError  # lazy: test boundary (tests/test_audio_runtime_plan.py)
         from jasper.output.topology_store import load_output_topology_strict  # lazy: import cost
     except ImportError:
         return None
@@ -439,10 +440,11 @@ def graph_at_active_ring_endpoint(
 
 def ring_roleful_unattended_ready() -> tuple[bool, str]:
     """Admit an applied candidate that matches the live declaration."""
-    from jasper.active_speaker.tune.bank import CandidateBankRefusal  # lazy: candidate lookup boundary
     from jasper.active_speaker.tune.applied import load_applied_baseline_profile_state  # lazy: import cost
     from jasper.active_speaker.tune.base import candidate_from_applied_profile  # lazy: import cost
-    from jasper.active_speaker.tune.compile import load_tuning_declaration, require_candidate_speaker_identity  # lazy: import cost
+    from jasper.active_speaker.tune.compile import (  # lazy: import cost
+        load_tuning_declaration, require_candidate_speaker_identity,
+    )
     from jasper.active_speaker.graph.output_contract import classify_output_contract  # lazy: import cost
     from jasper.output.topology import OutputTopologyError  # lazy: import cost
     from jasper.output.topology_store import load_output_topology_strict  # lazy: import cost

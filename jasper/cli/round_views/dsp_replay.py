@@ -11,6 +11,7 @@ import wave
 from pathlib import Path
 
 from jasper.active_speaker.declaration.preset import load_active_speaker_preset
+from jasper.active_speaker.diagnosis.replay.bass import bass_replay_levels, replay_bass
 from jasper.active_speaker.diagnosis.replay.levels import replay_graph, replay_levels
 from jasper.active_speaker.diagnosis.replay.render import RenderError
 from jasper.active_speaker.diagnosis.view_catalog import ARTIFACT_BY_VIEW
@@ -22,7 +23,6 @@ from jasper.cli.round_views._common import _ROUND_TOOL_ERRORS, _write
 def _cmd_replay(args: argparse.Namespace) -> int:
     def replay():
         if args.bass_descriptor is not None:
-            from jasper.active_speaker.diagnosis.replay.bass import replay_bass  # lazy: native bass attribution
             return replay_bass(args.graph, args.stimulus, args.out, main_db=args.main_db,
                 descriptor=json.loads(args.bass_descriptor.read_text()), channels=tuple(args.bass_channels),
                 preset=load_active_speaker_preset(args.preset) if args.preset is not None else None)
@@ -60,7 +60,6 @@ def _cmd_levels(args: argparse.Namespace) -> int:
     def levels():
         manifest = json.loads(args.manifest.read_text())
         if 'bass_attribution' in manifest:
-            from jasper.active_speaker.diagnosis.replay.bass import bass_replay_levels  # lazy: laptop native bass comparison
             return bass_replay_levels(manifest, args.raw, tuple(args.window_s))
         return replay_levels(manifest, args.raw, tuple(args.window_s))
     payload = stage(EXIT_UNREADABLE, _ROUND_TOOL_ERRORS, levels)

@@ -9,6 +9,8 @@ import logging
 from typing import TYPE_CHECKING
 
 from .registry import tool
+from jasper.grouping import config as grouping_config
+from jasper.grouping.effective_role import effective_follower_leader_addr
 from jasper.platform.log_event import log_event
 from ..platform.control_client import AsyncControlClient, ControlError
 
@@ -32,10 +34,7 @@ def _get_control_client() -> AsyncControlClient:
 def _pair_follower_active() -> bool:
     """Read fresh: bonded content bypasses a follower's local DSP, so volume
     writes must go to the audible leader through the control API."""
-    from ..grouping.config import load_config  # lazy: import cost, grouping stays out of jasper-voice until a volume tool runs; test patch boundary (tests/test_tools_audio.py)
-    from ..grouping.effective_role import effective_follower_leader_addr  # lazy: import cost, grouping stays out of jasper-voice until a volume tool runs
-
-    return effective_follower_leader_addr(load_config()) is not None
+    return effective_follower_leader_addr(grouping_config.load_config()) is not None
 
 
 async def _pair_volume(path: str, body: dict | None = None) -> dict | None:

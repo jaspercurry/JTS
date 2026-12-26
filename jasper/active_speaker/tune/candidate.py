@@ -716,7 +716,7 @@ def alignment_to_candidate_fields(
     non-negative magnitude plus the delayed role. ``(None, None, None)`` when no
     alignment is trustworthy or there is a lone branch.
     """
-    from jasper.audio_measurement.program_analysis.model import ALIGNMENT_OK, TIMING_NEEDS_MEASUREMENT  # lazy: NumPy
+    from jasper.audio_measurement.program_analysis.model import ALIGNMENT_OK, TIMING_NEEDS_MEASUREMENT  # lazy: import cost
 
     if timing.get("timing_verdict") == TIMING_NEEDS_MEASUREMENT:
         return None, None, None

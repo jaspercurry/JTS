@@ -93,7 +93,7 @@ class _NycSubway:
         station_id = env.get("JASPER_SUBWAY_STATION_ID", "")
         if not station_id:
             return None
-        from ..subway import SubwayClient  # lazy: keep the wizard light
+        from ..subway import SubwayClient  # lazy: import cost
 
         return SubwayClient(
             station_id, env.get("JASPER_SUBWAY_DEFAULT_DIRECTION", ""),

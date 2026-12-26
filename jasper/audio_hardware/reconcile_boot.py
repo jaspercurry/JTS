@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from jasper.audio_hardware.reconcile_common import _Abort, _ensure_dir
+from jasper.output import usb_port_role
 from jasper.platform.log_event import log_event
 
 if TYPE_CHECKING:
@@ -23,12 +24,6 @@ def reconcile_i2s_hat_boot(run: Pass, logger: logging.Logger) -> None:
     """``logger`` is the pass module's: every journal line names its logger
     (``jasper.platform.logging_setup.LOG_FORMAT``), and under ``python -m`` that is
     ``__main__``, so the boot role events are logged through it."""
-    # lazy: patch target — the tests replace it on the source module, which
-    # only a per-call import sees.
-    from jasper.output.usb_port_role import (
-        reconcile_boot_config, boot_role_events,
-    )
-
     try:
         (
             state,
@@ -37,7 +32,7 @@ def reconcile_i2s_hat_boot(run: Pass, logger: logging.Logger) -> None:
             desired_profile,
             durability_failed,
             hat_collision,
-        ) = reconcile_boot_config(
+        ) = usb_port_role.reconcile_boot_config(
             model_path=run.model_path,
             boot_config_path=run.boot_config_path,
             udc_class_dir=run.udc_class_dir,
@@ -48,7 +43,7 @@ def reconcile_i2s_hat_boot(run: Pass, logger: logging.Logger) -> None:
     except Exception:  # noqa: BLE001
         run.log("i2s_hat_apply", result="error", action="preserve_boot_config")
         raise _Abort(66) from None
-    for name, fields in boot_role_events(
+    for name, fields in usb_port_role.boot_role_events(
         state,
         boot_config_changed=boot_changed,
         hat_profile=desired_profile or "",

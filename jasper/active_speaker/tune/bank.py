@@ -167,7 +167,7 @@ def bank_candidate(
 
 def publish_authored_candidate(candidate: Any, *, root: Path | None = None) -> BankedCandidate:
     """Publish an idempotent authored bundle; do not open or abandon a capture."""
-    from jasper.audio_measurement.bundles import (  # lazy: authoring-only writer
+    from jasper.audio_measurement.bundles import (  # lazy: import cost
         BUNDLE_FILE_MODE, BUNDLE_SCHEMA_VERSION, write_json_artifact,
     )
 
@@ -212,7 +212,7 @@ def _identity_from_path(path: Path) -> tuple[str, str]:
 
 def load_candidate_artifact(path: Path) -> Any | None:
     """``None`` for an artifact that is unreadable, oversized, malformed, or fails its fingerprint."""
-    from jasper.active_speaker.tune.candidate import (  # lazy: keeps NumPy out of jasper-control
+    from jasper.active_speaker.tune.candidate import (  # lazy: import cost
         MeasuredCrossoverCandidate, MeasuredCrossoverCandidateError,
     )
 

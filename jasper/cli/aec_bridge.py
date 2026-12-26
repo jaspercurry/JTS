@@ -64,9 +64,11 @@ from jasper.aec.bridge_telemetry import (
     logger,
 )
 from jasper.aec.wake_ports import AEC_ON_PORT, AEC_UDP_HOST
+from jasper.platform import flight_recorder
 from jasper.usbsink.usb_mic import USB_HOST_MIC_UDP_PORT, USB_MIC_RAW_XVF_LEG
 from ..mics import xvf3800 as _mic_profile
 from jasper.platform.logging_setup import configure_logging
+from jasper.voice.cues.registry import VOICE_ASSETS_MISSING_CUE_SLUG
 
 OUT_RATE = 16000
 
@@ -544,8 +546,7 @@ def _park(code: int, reason: str, detail: str) -> int:
     )
     if code == os.EX_NOINPUT:
         return code
-    from ..voice.cues.park import announce_park  # lazy: config-fault cue stack is not needed by the steady-state bridge
-    from ..voice.cues.registry import VOICE_ASSETS_MISSING_CUE_SLUG  # lazy: config-fault cue stack is not needed by the steady-state bridge
+    from ..voice.cues.park import announce_park  # lazy: import cost
 
     announce_park(VOICE_ASSETS_MISSING_CUE_SLUG, event="aec_bridge.park_cue", logger=logger)
     return code
@@ -553,7 +554,6 @@ def _park(code: int, reason: str, detail: str) -> int:
 
 def main() -> int:
     configure_logging()
-    from jasper.platform import flight_recorder
     flight_recorder.install("aec")
     config = BridgeConfig.from_env()
     _bridge_stats.reset()

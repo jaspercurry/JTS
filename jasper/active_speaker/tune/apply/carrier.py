@@ -23,8 +23,10 @@ from jasper.active_speaker.graph.emit.flat import (
     flat_graph_channel_plan, is_base_config, is_jts_generated_config, sound_config_path,
 )
 from jasper.active_speaker.state_paths import baseline_candidate_config_path, baseline_config_path
+from jasper.active_speaker.tune.bank import CandidateBankRefusal
 from jasper.fanin.coupling import capture_half
 from jasper.platform.atomic_io import CONFIG_FILE_MODE, atomic_write_text
+from jasper.sound.profile import build_sound_filter_slots
 
 if TYPE_CHECKING:
     from jasper.active_speaker.tune.review import AppliedTune
@@ -103,9 +105,7 @@ class _StereoHostCarrier:
         # A stereo-host graph is a 2-channel passthrough, so on a protected
         # tweeter role full-range program would reach a compression driver;
         # prepare_eq() refuses.
-        from jasper.active_speaker.graph.proof.flat import (  # lazy: test_sound_graph_carrier patches the topology refusal
-            flat_program_graph_block,
-        )
+        from jasper.active_speaker.graph.proof.flat import flat_program_graph_block  # lazy: import cost
 
         self._eq_block = flat_program_graph_block() if guard_flat_topology else None
         self.can_host_eq = self._eq_block is None
@@ -128,7 +128,7 @@ class _StereoHostCarrier:
         # None reads the grouping state from disk; the bonded-leader bake passes
         # its already-resolved kwargs.
         if member_kwargs is None:
-            from jasper.grouping.member_config import member_camilla_kwargs
+            from jasper.grouping.member_config import member_camilla_kwargs  # lazy: import cost
 
             member_kwargs = member_camilla_kwargs()
         return member_kwargs
@@ -153,7 +153,7 @@ class _StereoHostCarrier:
 
     def prepare_eq(self, *, member_kwargs: dict | None = None) -> dict:
         if self._eq_block is not None:
-            from jasper.active_speaker.graph.proof.flat import (  # lazy: keep graph verification off the base emitter import path
+            from jasper.active_speaker.graph.proof.flat import (  # lazy: import cost
                 FLAT_PROGRAM_GRAPH_NOT_AUTHORIZED, FLAT_PROGRAM_GRAPH_PROTECTED_TWEETER,
                 FLAT_PROGRAM_GRAPH_UNCONFIGURED,
             )
@@ -390,9 +390,7 @@ class _ParkedCarrier(_UnknownCarrier):
     kind = "parked"
 
     def prepare_eq(self) -> NoReturn:
-        from jasper.active_speaker.tune.apply.select import (  # lazy: import cost, the graph tree loads only for a parked graph
-            parked_muted_exits,
-        )
+        from jasper.active_speaker.tune.apply.select import parked_muted_exits  # lazy: import cost
 
         raise CarrierCannotHostEq(
             "speaker_parked",
@@ -404,14 +402,13 @@ class _ParkedCarrier(_UnknownCarrier):
 def _bonded_active_member() -> bool:
     """True when this speaker is an ACTIVE member of a running bond, read fresh.
     The lazy import keeps grouping state off the wizard's base path."""
-    from jasper.grouping.config import is_active_member, load_config
+    from jasper.grouping.config import is_active_member, load_config  # lazy: import cost
 
     return is_active_member(load_config())
 
 
 def _load_active_tune_for_eq() -> AppliedTune:
-    from jasper.active_speaker.tune.bank import CandidateBankRefusal  # lazy: candidate lookup boundary
-    from jasper.active_speaker.tune.review import load_applied_tune  # lazy: active graph owner
+    from jasper.active_speaker.tune.review import load_applied_tune  # lazy: import cost
 
     try:
         return load_applied_tune()
@@ -420,8 +417,7 @@ def _load_active_tune_for_eq() -> AppliedTune:
 
 
 def _compile_active_baseline_with_eq(profile, *, output_trim_db: float = 0.0, tune: AppliedTune | None = None) -> ReemitResult:
-    from jasper.active_speaker.tune.review import compile_applied_tune  # lazy: active graph owner
-    from jasper.sound.profile import build_sound_filter_slots  # lazy: profile DSP imports NumPy
+    from jasper.active_speaker.tune.review import compile_applied_tune  # lazy: import cost
 
     tune = tune if tune is not None else _load_active_tune_for_eq()
     try:
@@ -444,7 +440,7 @@ def _classify_loaded_config(current_path: str | Path) -> dict | None:
     fail-closed unknown carrier. The lazy import keeps the classifier's deps
     out of the socket-activated wizard process.
     """
-    from jasper.active_speaker.graph.proof.loaded_graph import classify_camilla_config_text
+    from jasper.active_speaker.graph.proof.loaded_graph import classify_camilla_config_text  # lazy: import cost
 
     try:
         text = Path(current_path).read_text()
@@ -454,7 +450,7 @@ def _classify_loaded_config(current_path: str | Path) -> dict | None:
 
 
 def _restamp_program_bake_source(yaml: str) -> str:
-    from jasper.active_speaker.graph.emit.program_bake import ACTIVE_PROGRAM_BAKE_SOURCE
+    from jasper.active_speaker.graph.emit.program_bake import ACTIVE_PROGRAM_BAKE_SOURCE  # lazy: import cost
 
     program_source_line = f"# Source: {ACTIVE_PROGRAM_BAKE_SOURCE}"
     if program_source_line in yaml:
@@ -488,12 +484,12 @@ def carrier_for_loaded_config(current_path, *, config_dir):
         return _BaseFlatCarrier(current_path)
     summary = _classify_loaded_config(current_path)
     if summary and summary.get("classification") == "active_startup_candidate":
-        from jasper.active_speaker.graph.output_contract import ACTIVE_BASELINE_SOURCE
+        from jasper.active_speaker.graph.output_contract import ACTIVE_BASELINE_SOURCE  # lazy: import cost
 
         is_baseline = summary.get("source") == ACTIVE_BASELINE_SOURCE
         return _ActiveGraphCarrier(current_path, is_baseline=is_baseline)
     if summary:
-        from jasper.active_speaker.graph.proof.loaded_graph import (  # lazy: import cost, as _classify_loaded_config
+        from jasper.active_speaker.graph.proof.loaded_graph import (  # lazy: import cost
             CAMILLA_CLASS_ACTIVE_PARKED, CAMILLA_CLASS_PROGRAM_BAKE,
         )
 

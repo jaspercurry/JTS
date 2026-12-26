@@ -18,6 +18,7 @@ from collections.abc import Mapping
 from http.server import BaseHTTPRequestHandler
 from typing import Any
 
+from jasper.camilla.client import primary_controller
 from jasper.platform.http_json import JsonBodyError, read_json_object
 from jasper.platform.log_event import log_event
 
@@ -45,10 +46,8 @@ class BadRequest(ValueError):
 def refusal_envelope(
     exc: BaseException | None = None, *, code: str | None = None, message: str | None = None,
 ) -> dict[str, Any]:
-    from jasper.active_speaker.refusals import (  # lazy: numpy import cost
-        CrossoverV2Refused, refusal_copy_for,
-    )
-    from jasper.active_speaker.capture.failures import classify_program_failure  # lazy: numpy import cost
+    from jasper.active_speaker.refusals import CrossoverV2Refused, refusal_copy_for  # lazy: import cost
+    from jasper.active_speaker.capture.failures import classify_program_failure  # lazy: import cost
 
     if exc is not None:
         code = getattr(exc, "code", None) or getattr(exc, "reason", None)
@@ -174,5 +173,4 @@ def read_json_body(
 def camilla_controller() -> "Any":
     """A CamillaController against the configured host/port. Never memoized:
     concurrent requests each own their own controller."""
-    from jasper.camilla.client import primary_controller
     return primary_controller()

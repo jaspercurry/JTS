@@ -29,11 +29,11 @@ BLUEZ_PROBE_TIMEOUT_SEC = 2.0
 async def _bluez_objects(session: BluezSession | None = None) -> dict[str, Any] | None:
     """One bounded object-tree read; None when BlueZ failed."""
     try:
-        # lazy: import cost. dbus_next behind .adapter is ~10 MB RSS that the
+        # dbus_next behind .adapter is ~10 MB RSS that the
         # resident daemons importing this module must not hold.
         # Guarded: an absent dbus_next is an unreachable bus, not a raise into
         # mux's probe gather, and BLUEZ_ERRORS below is unbound if it fails.
-        from .adapter import BLUEZ_ERRORS, managed_objects  # lazy
+        from .adapter import BLUEZ_ERRORS, managed_objects  # lazy: import cost
     except ImportError as exc:
         logger.debug("dbus_next unavailable: %s", exc)
         return None

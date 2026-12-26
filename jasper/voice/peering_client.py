@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import logging
 
+from jasper.peering import uds as peering_uds
 from ..peering.config import ARBITRATE_RPC_TIMEOUT_SEC, PEERING_UDS_PATH
 
 logger = logging.getLogger(__name__)
@@ -39,11 +40,7 @@ class PeeringClient:
         if not self._enabled:
             return None
         try:
-            from ..peering.uds import send_request  # lazy: optional transport stays fail-open (ADR-0128)
-        except ImportError:
-            return None
-        try:
-            return await send_request(
+            return await peering_uds.send_request(
                 self._socket_path, cmd, timeout=timeout,
             )
         except FileNotFoundError:

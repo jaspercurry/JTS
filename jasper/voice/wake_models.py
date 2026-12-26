@@ -399,7 +399,7 @@ def openwakeword_stage_assets(
     *,
     active_model: str | None = None,
 ) -> list[StageAsset]:
-    from jasper.voice.model_downloads import StageAsset  # lazy: pulls ssl/urllib into runtime importers
+    from jasper.voice.model_downloads import StageAsset  # lazy: import cost (ssl and urllib)
 
     required_by_key = {asset.key for asset in required_openwakeword_assets()}
     if active_model:
@@ -422,7 +422,7 @@ def openwakeword_stage_assets(
 
 
 def wake_model_stage_assets(*, required: bool) -> list[StageAsset]:
-    from jasper.voice.model_downloads import StageAsset  # lazy: pulls ssl/urllib into runtime importers
+    from jasper.voice.model_downloads import StageAsset  # lazy: import cost (ssl and urllib)
 
     return [
         StageAsset(

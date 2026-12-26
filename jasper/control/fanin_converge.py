@@ -92,7 +92,7 @@ def converge_active_endpoint(*, reason: str = "converge") -> str:
 
     # "" means the record is what CamillaDSP is playing; anything else means an
     # unattended re-emit would publish a graph the speaker is not playing.
-    from jasper.active_speaker.tune.applied import (  # lazy: import cost, pulls scipy via bass_extension (ADR-0226)
+    from jasper.active_speaker.tune.applied import (  # lazy: import cost (ADR-0226)
         applied_profile_displacement,
         load_applied_baseline_profile_state,
     )
@@ -135,7 +135,7 @@ def _reemit_graph_at_ring() -> tuple[bool, str]:
     ``applied_profile_displacement`` reads, so the divergence check and the
     re-emit name one statefile.
     """
-    from jasper.cli import active_speaker as cli  # lazy: import cost, the whole CLI tree (ADR-0226)
+    from jasper.cli import active_speaker as cli  # lazy: import cost (ADR-0226)
 
     statefile = str(camilla_statefile())
     argv = ["baseline-reemit", "--endpoint", "ring", "--statefile", statefile]

@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Collection, Iterable, Iterator, Mapping, Sequence, TypeVar
 
 from jasper.active_speaker.rounds import bank as rounds_bank
-from jasper.active_speaker.refusals import NEXT_CALLS
+from jasper.active_speaker.refusals import NEXT_CALLS, REASON_REGISTRY, SETUP_CALLS
 from jasper.active_speaker.state_paths import baseline_profile_state_path
 from jasper.active_speaker.tuning_calls import TUNE, program_call
 from jasper.active_speaker.run.wizard_client import error_of
@@ -195,8 +195,6 @@ def answer(
 
 def _registered_action(*codes: str | None) -> Mapping[str, Any] | None:
     """The next action ``REASON_REGISTRY`` holds for the first of ``codes`` that has one (ADR-0300)."""
-    from jasper.active_speaker.refusals import REASON_REGISTRY  # lazy: import cost (NumPy, ADR-0393)
-
     return next((spec.next_action for code in codes if code and (spec := REASON_REGISTRY.get(code)) and spec.next_action), None)
 
 
@@ -209,8 +207,6 @@ def _tune_record(
     never empty, whose ``person`` says what the person must confirm, give or do on a page of the speaker before that call
     (ADR-0460 §6). A code that means setup is missing names its setup call, whatever the caller offered: no run
     starts without it."""
-    from jasper.active_speaker.refusals import NEXT_CALLS, REASON_REGISTRY, SETUP_CALLS  # lazy: import cost (NumPy)
-
     detail, reason = record["detail"], record["reason"]
     facts = (dict(detail) if isinstance(detail, Mapping) else {} if isinstance(detail, str) else {"detail": detail})
     sentence = detail if isinstance(detail, str) else facts.pop("error", None) or facts.pop("message", None)

@@ -93,9 +93,7 @@ def validate_outputd_env(
     if devices and devices.get("playback_device") in _ACTIVE_ENDPOINT_DEVICES:
         dac_id = str(base.values.get("JASPER_AUDIO_DAC_ID") or "")
         active_cap = active_outputd_lane_channels_for(dac_id)
-        from jasper.route.outputd_lane import (  # lazy: active-endpoint import cost (ADR-0226)
-            outputd_active_lane_decision,
-        )
+        from jasper.route.outputd_lane import outputd_active_lane_decision  # lazy: import cost (ADR-0226)
 
         decision = (
             outputd_active_lane_decision(
@@ -141,7 +139,7 @@ def output_endpoint_evidence_from_statefiles(
     and select the first recognized output endpoint.
     """
 
-    from jasper.active_speaker.graph.proof.loaded_graph import (  # lazy: import cost, keeps the plan off the active-speaker tree (ADR-0226)
+    from jasper.active_speaker.graph.proof.loaded_graph import (  # lazy: import cost
         active_graph_is_parked,
         parse_camilla_statefile_config_path,
     )
