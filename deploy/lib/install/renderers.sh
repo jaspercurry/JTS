@@ -137,7 +137,7 @@ EOF
     fi
     # The firmware partition is vfat with no journal, and a reboot comes next.
     mode="$(stat -c '%a' "$cfg" 2>/dev/null || stat -f '%Lp' "$cfg" 2>/dev/null || true)"
-    if ! { chmod "${mode:-644}" "$tmp" && mv -f "$tmp" "$cfg"; }; then
+    if ! { chmod "${mode:-644}" "$tmp" && sync -- "$tmp" && mv -f "$tmp" "$cfg"; }; then
         rm -f "$tmp"
         echo "  WARN: could not publish $cfg; boot config left as packaged."
         return 0
