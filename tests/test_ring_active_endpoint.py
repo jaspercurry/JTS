@@ -55,8 +55,7 @@ from jasper.fanin.coupling import (
     DEFAULT_FANIN_RING_SLOTS,
     DEFAULT_OUTPUTD_ACTIVE_RING_PATH,
     DEFAULT_OUTPUTD_RING_PATH,
-    OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR,
-    OUTPUTD_RING_PATH_ENV_VAR,
+    OUTPUTD_ACTIVE_LANE_ENV_VAR,
     RING_ACTIVE_PLAYBACK_DEVICE,
     RING_CAMILLA_CHUNKSIZE,
     RING_CAMILLA_QUEUELIMIT,
@@ -78,11 +77,7 @@ from jasper.platform.env_file import read_env_file
 from jasper.platform.json_fields import sha256_text
 from jasper.route import coupling, ring_assets, ring_readiness
 from jasper.route.observe import output_endpoint_evidence_from_statefiles, validate_outputd_env
-from jasper.route.outputd_lane import (
-    OUTPUTD_LEGAL_ENDPOINT_DEVICES,
-    OutputdActiveLaneDecision,
-    _outputd_endpoint_width,
-)
+from jasper.route.outputd_lane import _outputd_endpoint_width
 from jasper.active_speaker.graph.ring_wire import capture_kwargs_for_coupling, resolve_ring_wire
 from jasper.route.transport_coherence import transport_coherence_errors, transport_topology_for_coupling
 from jasper.active_speaker.graph.proof.flat import FLAT_PROGRAM_GRAPH_PROTECTED_TWEETER, flat_program_graph_block
@@ -162,25 +157,26 @@ def test_the_active_ring_name_does_not_contain_the_stereo_rings_name():
     )
 
 
-def test_no_legal_active_endpoint_holds_a_forbidden_token():
+def test_the_active_endpoint_holds_no_forbidden_token():
     """An active graph carries per-driver channels, so the full-range stereo ring is a forbidden
     target."""
-    assert OUTPUTD_LEGAL_ENDPOINT_DEVICES == {RING_ACTIVE_PLAYBACK_DEVICE}
     assert RING_PLAYBACK_DEVICE in FORBIDDEN_ACTIVE_PLAYBACK_TOKENS
     assert not [token for token in FORBIDDEN_ACTIVE_PLAYBACK_TOKENS
                 if token.lower() in RING_ACTIVE_PLAYBACK_DEVICE.lower()]
 
 
-def test_the_active_ring_is_spelled_identically_everywhere():
+def test_both_post_dsp_rings_are_spelled_identically_everywhere():
     """outputd names the PATH, not the PCM: it never resolves ALSA names."""
     conf = RING_CONF.read_text(encoding="utf-8")
-    assert f"pcm.{RING_ACTIVE_PLAYBACK_DEVICE} {{" in conf
+    config_rs = OUTPUTD_CONFIG_RS.read_text(encoding="utf-8")
+    for device, constant, path in (
+        (RING_PLAYBACK_DEVICE, "DEFAULT_SHM_RING_PATH", DEFAULT_OUTPUTD_RING_PATH),
+        (RING_ACTIVE_PLAYBACK_DEVICE, "DEFAULT_ACTIVE_SHM_RING_PATH", DEFAULT_OUTPUTD_ACTIVE_RING_PATH),
+    ):
+        block = conf.split(f"pcm.{device} {{", 1)[1].split("}", 1)[0]
+        assert f'path "{path}"' in block
+        assert f'{constant}: &str = "{path}"' in config_rs
     assert ring_conf.RING_ACTIVE_CONF_PCM == RING_ACTIVE_PLAYBACK_DEVICE
-    assert f'path "{DEFAULT_OUTPUTD_ACTIVE_RING_PATH}"' in conf
-    assert (
-        f'DEFAULT_ACTIVE_SHM_RING_PATH: &str = "{DEFAULT_OUTPUTD_ACTIVE_RING_PATH}"'
-        in OUTPUTD_CONFIG_RS.read_text(encoding="utf-8")
-    )
     assert ring_assets.RING_ACTIVE_CONTENT_FILE == DEFAULT_OUTPUTD_ACTIVE_RING_PATH != DEFAULT_OUTPUTD_RING_PATH
 
 
@@ -191,7 +187,7 @@ def test_the_active_ring_is_spelled_identically_everywhere():
 def test_armed_vocabulary_is_the_daemons_switch_vocabulary(armed, values):
     """"Armed" means what ``jasper_env::env_switch`` arms."""
     for raw in values:
-        env = {} if raw is None else {OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR: raw}
+        env = {} if raw is None else {OUTPUTD_ACTIVE_LANE_ENV_VAR: raw}
         assert ring_active_endpoint_armed(env) is armed, raw
 
 
@@ -223,12 +219,12 @@ def test_the_resolved_wire_carries_the_active_width_as_its_own_field():
 
 
 @pytest.mark.parametrize(("device", "channels", "cap", "answer"), [
-    (RING_ACTIVE_PLAYBACK_DEVICE, 2, 8, (2, None, RING_ACTIVE_PLAYBACK_DEVICE)),
-    (RING_ACTIVE_PLAYBACK_DEVICE, 6, 2, (None, "active_graph_width_out_of_range got=6 cap=2", None)),
+    (RING_ACTIVE_PLAYBACK_DEVICE, 2, 8, (2, None)),
+    (RING_ACTIVE_PLAYBACK_DEVICE, 6, 2, (None, "active_graph_width_out_of_range got=6 cap=2")),
     # Its full-range stereo program would open a per-driver DAC lane.
-    (RING_PLAYBACK_DEVICE, 2, 8, (None, "active_outputd_lane_missing", None)),
+    (RING_PLAYBACK_DEVICE, 2, 8, (None, "active_outputd_lane_missing")),
     # The graph that a box commissioned before ADR-0100 still has on disk.
-    (ACTIVE_OUTPUTD_PLAYBACK_DEVICE, 2, 8, (None, "active_outputd_lane_missing", None)),
+    (ACTIVE_OUTPUTD_PLAYBACK_DEVICE, 2, 8, (None, "active_outputd_lane_missing")),
 ], ids=["active-ring", "wider-than-the-dac", "stereo-ring", "retired-aloop-lane"])
 def test_outputd_accepts_only_the_active_ring_within_the_dacs_width(device, channels, cap, answer):
     graph = GraphSafety(classification=GRAPH_APPROVED_ACTIVE_RUNTIME, allowed=True,
@@ -236,65 +232,56 @@ def test_outputd_accepts_only_the_active_ring_within_the_dacs_width(device, chan
     assert _outputd_endpoint_width(graph, cap) == answer
 
 
-def test_the_accepted_device_rides_the_decision_so_the_marker_derives_from_it():
-    """The marker derives from this decision, never from a second classification."""
-    decision = OutputdActiveLaneDecision(ok=True, width=2, reason="x", endpoint_device=RING_ACTIVE_PLAYBACK_DEVICE)
-    assert decision.to_dict()["endpoint_device"] == RING_ACTIVE_PLAYBACK_DEVICE
-    assert OutputdActiveLaneDecision(ok=False, width=None, reason="x").endpoint_device is None
-
-
-@pytest.mark.parametrize(
-    "recognized,endpoint,lane,marker",
-    [
-        pytest.param(True, RING_ACTIVE_PLAYBACK_DEVICE, "1", "1", id="single-active"),
-        pytest.param(True, None, "", "", id="single-passive"),
-        pytest.param(False, None, "", "", id="parked"),
-        pytest.param(True, "unknown", "1", "", id="single-unknown"),
-        pytest.param(True, "", "1", "", id="single-empty"),
-        pytest.param(True, RING_PLAYBACK_DEVICE, "1", "", id="single-stereo-ring"),
-    ],
-)
-def test_runtime_env_writes_both_lane_keys_from_the_accepted_endpoint(
-    tmp_path, monkeypatch, recognized, endpoint, lane, marker,
+@pytest.mark.parametrize(("recognized", "sink", "channels", "lane"), [
+    (True, RING_ACTIVE_PLAYBACK_DEVICE, "2", "1"),
+    (False, RING_ACTIVE_PLAYBACK_DEVICE, "", ""),
+    (True, RING_PLAYBACK_DEVICE, "", ""),
+    (True, ACTIVE_OUTPUTD_PLAYBACK_DEVICE, "", ""),
+    (True, "unknown", "", ""),
+    (True, "", "", ""),
+], ids=["active-ring", "unrecognized-dac", "stereo-ring", "retired-aloop-lane", "unknown", "empty"])
+def test_only_an_approved_graph_on_the_active_ring_turns_the_lane_on(
+    tmp_path, monkeypatch, recognized, sink, channels, lane,
 ):
+    """The REAL proof and writer. An old width or lane never outlives the graph that earned it."""
+    topology = _active_topology("mono", "active_2_way")
+    graph = _emit_active_baseline(_mono_two_way_preset(), RING_ACTIVE_PLAYBACK_DEVICE, topology=topology)
+    graph = graph.replace(f'"{RING_ACTIVE_PLAYBACK_DEVICE}"', f'"{sink}"')
+    assert parse_camilla_devices_config(graph).get("playback_device", "") == sink
+    (tmp_path / "graph.yml").write_text(graph, encoding="utf-8")
+    (tmp_path / "statefile.yml").write_text(f"config_path: {tmp_path / 'graph.yml'}\n", encoding="utf-8")
+    save_output_topology(topology, path=tmp_path / "output_topology.json")
     target = tmp_path / "outputd.env"
-    expected_path = DEFAULT_OUTPUTD_ACTIVE_RING_PATH if marker else DEFAULT_OUTPUTD_RING_PATH
-    stale_path = DEFAULT_OUTPUTD_RING_PATH if marker else DEFAULT_OUTPUTD_ACTIVE_RING_PATH
-    target.write_text(
-        f"JASPER_OUTPUTD_ACTIVE_LANE={'0' if lane else '1'}\n"
-        f"JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT={'0' if marker else '1'}\n"
-        f"{OUTPUTD_RING_PATH_ENV_VAR}={stale_path}\n"
-    )
-    monkeypatch.setenv("JASPER_OUTPUTD_ENV_FILE", str(target))
+    target.write_text(f"JASPER_OUTPUTD_ACTIVE_CHANNELS=6\n{OUTPUTD_ACTIVE_LANE_ENV_VAR}={'' if lane else '1'}\n")
+    for key, value in {
+        "JASPER_OUTPUTD_ENV_FILE": target,
+        "JASPER_CAMILLA_STATEFILE": tmp_path / "statefile.yml",
+        "JASPER_OUTPUT_TOPOLOGY_PATH": tmp_path / "output_topology.json",
+    }.items():
+        monkeypatch.setenv(key, str(value))
     run = audio_hardware_reconcile.Pass(reason="test", print_env=False)
     run.output_dac_recognized = recognized
-    run.output_dac_id = "hifiberry_dac8x"
-    monkeypatch.setattr(
-        run, "active_graph_status",
-        lambda cap: (False, "active_graph_missing") if endpoint is None
-        else (True, ("2", endpoint)),
-    )
+    run.output_dac_id = topology.hardware.device_id
+
     assert reconcile_outputd_lane.apply_audio_runtime_env(run)
+
     values = read_env_file(target)
-    assert values["JASPER_OUTPUTD_ACTIVE_LANE"] == lane
-    assert values[OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR] == marker
-    # outputd refuses a marker whose path has not followed it (exit 78), and this pass restarts
-    # outputd before the coupling pass runs.
-    assert values[OUTPUTD_RING_PATH_ENV_VAR] == expected_path
+    assert (values["JASPER_OUTPUTD_ACTIVE_CHANNELS"], values[OUTPUTD_ACTIVE_LANE_ENV_VAR]) == (channels, lane)
     assert not reconcile_outputd_lane.apply_audio_runtime_env(run)
 
 
-def test_the_marker_selects_the_transport_shape():
+def test_the_lane_keys_select_the_transport_shape():
     """The observed Camilla device is not an input: no comparison may derive its expectation from
     the value it checks. The third shape is a DUMB bonded member's."""
     shapes = {
-        marker: transport_topology_for_coupling(outputd_env={marker: "1"} if marker else {})
-        for marker in (None, OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR, DAC_CONTENT_LANE_ENV)
+        lane: transport_topology_for_coupling(outputd_env={lane: "1"} if lane else {})
+        for lane in (None, OUTPUTD_ACTIVE_LANE_ENV_VAR, DAC_CONTENT_LANE_ENV)
     }
     assert {shape.name for shape in shapes.values()} == set(TRANSPORT_SHAPES)
-    assert [(shapes[marker].name, shapes[marker].camilla_to_outputd["camilla_playback_device"])
-            for marker in (None, OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR)] == [
-        (COUPLING_SHM_RING, RING_PLAYBACK_DEVICE), (TRANSPORT_SHM_RING_ACTIVE, RING_ACTIVE_PLAYBACK_DEVICE)]
+    hops = [(shapes[lane].name, shapes[lane].camilla_to_outputd) for lane in (None, OUTPUTD_ACTIVE_LANE_ENV_VAR)]
+    assert [(name, hop["camilla_playback_device"], hop["path"]) for name, hop in hops] == [
+        (COUPLING_SHM_RING, RING_PLAYBACK_DEVICE, DEFAULT_OUTPUTD_RING_PATH),
+        (TRANSPORT_SHM_RING_ACTIVE, RING_ACTIVE_PLAYBACK_DEVICE, DEFAULT_OUTPUTD_ACTIVE_RING_PATH)]
 
 
 def test_the_active_ring_is_a_recognized_output_endpoint(tmp_path):
@@ -483,9 +470,9 @@ def test_the_flat_lane_is_refused_on_a_roleful_box_so_its_ring_kwargs_cannot_sto
     assert flat_program_graph_block(_full_range_stereo()) is None
 
 
-# The arm sequence, end to end, on the REAL functions. The marker derives from the graph and the
-# graph's device from the marker, so a pin on one step alone can hold in a state that no writer
-# produces. Steps: baseline-reemit --endpoint ring, jasper-audio-hardware-reconcile (the marker
+# The arm sequence, end to end, on the REAL functions. The lane derives from the graph and the
+# graph's device from the lane, so a pin on one step alone can hold in a state that no writer
+# produces. Steps: baseline-reemit --endpoint ring, jasper-audio-hardware-reconcile (the lane
 # becomes 1), jasper-fanin-coupling-reconcile shm_ring. There is no rollback: arm again.
 
 
@@ -612,18 +599,18 @@ def test_every_emit_devices_field_reaches_the_emitter(tmp_path, monkeypatch):
             assert expected.items() <= seen.items(), label
 
 
-def _derived_marker(graph_yaml, topology, *, cap=8):
-    """The REAL marker derivation: graph bytes, classification, device."""
+def _derived_lane(graph_yaml, topology, *, cap=8):
+    """The REAL lane derivation: graph bytes, classification, width."""
     graph = classify_bass_extension_graph(
         topology, evidence_source="desired", graph_text=graph_yaml, applied_baseline_state={})
-    return _outputd_endpoint_width(graph, cap)[2]
+    return _outputd_endpoint_width(graph, cap)
 
 
 def test_the_arm_sequence_completes_from_an_unarmed_roleful_box(tmp_path, monkeypatch):
-    """From the state a real box is in: marker ABSENT."""
+    """From the state a real box is in: lane ABSENT."""
     topology, preset = _active_topology("mono", "active_2_way"), _mono_two_way_preset()
     with monkeypatch.context() as patch:
-        # The marker is unreadable throughout: a re-emit that resolves its own endpoint still
+        # The lane is unreadable throughout: a re-emit that resolves its own endpoint still
         # reaches the ring.
         patch.setattr("jasper.fanin.coupling.ring_active_endpoint_armed", _never)
         assert resolve_output_layout(topology).playback_device == RING_ACTIVE_PLAYBACK_DEVICE
@@ -633,8 +620,8 @@ def test_the_arm_sequence_completes_from_an_unarmed_roleful_box(tmp_path, monkey
         ring_graph = _emit_active_baseline(preset, armed_device, topology=topology)
         _assert_ring_contract(ring_graph, topology)
 
-        # Step 2: the hardware reconciler derives the marker FROM that graph.
-        assert _derived_marker(ring_graph, topology) == RING_ACTIVE_PLAYBACK_DEVICE
+        # Step 2: the hardware reconciler derives the lane FROM that graph.
+        assert _derived_lane(ring_graph, topology) == (2, None)
 
     # The validator of that reconciler accepts the candidate.
     ok, lines = _validate_outputd_env(tmp_path, graph_yaml=ring_graph, topology=topology)
@@ -662,9 +649,7 @@ def test_the_arm_sequence_completes_from_an_unarmed_roleful_box(tmp_path, monkey
 ], ids=["armed-pair", "retired-capture", "retired-playback"])
 def test_coherence_names_only_the_end_that_is_off_the_ring(armed, capture, playback, named):
     errors = transport_coherence_errors(
-        outputd_env={"JASPER_OUTPUTD_ACTIVE_LANE": "1", "JASPER_OUTPUTD_CONTENT_PCM": "outputd_active_content_capture"}
-        | ({OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR: "1", OUTPUTD_RING_PATH_ENV_VAR: DEFAULT_OUTPUTD_ACTIVE_RING_PATH}
-           if armed else {}),
+        outputd_env={OUTPUTD_ACTIVE_LANE_ENV_VAR: "1"} if armed else {},
         camilla_devices={"capture_device": capture, "capture_channels": 2,
                          "playback_device": playback, "playback_channels": 2},
     )
@@ -674,13 +659,13 @@ def test_coherence_names_only_the_end_that_is_off_the_ring(armed, capture, playb
 
 
 def _validate_outputd_env(tmp_path, *, graph_yaml: str, topology) -> tuple[bool, str]:
-    """The REAL validator of the audio-hardware reconciler, marker armed."""
+    """The REAL validator of the audio-hardware reconciler, lane armed."""
     paths = {}
     for name, text in (
         ("graph", graph_yaml),
         ("camilla_statefile", f"config_path: {tmp_path / 'graph'}\n"),
         ("base_env", "JASPER_AUDIO_DAC_ID=hifiberry_dac8x\n"),
-        ("outputd_env", f"JASPER_OUTPUTD_ACTIVE_LANE=1\n{OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR}=1\n"),
+        ("outputd_env", f"{OUTPUTD_ACTIVE_LANE_ENV_VAR}=1\n"),
     ):
         (tmp_path / name).write_text(text, encoding="utf-8")
         paths[name] = str(tmp_path / name)
@@ -691,7 +676,7 @@ def _validate_outputd_env(tmp_path, *, graph_yaml: str, topology) -> tuple[bool,
     return ok, "\n".join(lines)
 
 
-def test_an_armed_marker_over_a_graph_off_the_active_ring_fails(tmp_path, monkeypatch):
+def test_an_armed_lane_over_a_graph_off_the_active_ring_fails(tmp_path, monkeypatch):
     topology = _active_topology("mono", "active_2_way")
     monkeypatch.setattr(ring_readiness, "load_topology_for_wire", lambda: topology)
 

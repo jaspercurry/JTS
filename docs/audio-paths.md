@@ -91,8 +91,9 @@ Ring B one DAC-sized slot at a time. A roleful (active-crossover) box has a
 ring of its own, carrying POST-crossover per-driver channels rather than a
 full-range stereo program. That role rides the device NAME because it cannot
 ride the width — on a 2-way speaker both rings are 2 channels — so outputd
-admits the ACTIVE ring only when the hardware reconciler's
-`JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT` marker says so. The snd-aloop route
+reads the ACTIVE ring only when the hardware reconciler arms
+`JASPER_OUTPUTD_ACTIVE_LANE`
+([ADR-0529](adr/0529-one-key-arms-outputds-active-ring.md)). The snd-aloop route
 between those three daemons, and the machinery that migrated a live box between
 the two, were retired under [ADR-0100](adr/0100-one-audio-transport.md).
 

@@ -50,7 +50,7 @@ pub const DAC_PCM: &str = "outputd_dac";
 /// the wire is [`CONTENT_FORMAT`].
 pub const DEFAULT_SHM_RING_PATH: &str = "/dev/shm/jts-ring/content.ring";
 /// The ACTIVE ring's file: a roleful (crossover) box's POST-crossover per-driver hop.
-/// Only the allowlist in `Config::from_env` reads it; outputd never defaults to it.
+/// Only an armed `JASPER_OUTPUTD_ACTIVE_LANE` selects it. See ADR-0529.
 /// tests/test_ring_active_endpoint.py pins it equal to the Python and conf.d literals.
 pub const DEFAULT_ACTIVE_SHM_RING_PATH: &str = "/dev/shm/jts-ring/active-content.ring";
 
@@ -137,18 +137,19 @@ impl Config {
         let (dac_content_trim_db, dac_content_channel) = parse_dac_content()?;
         let tts_socket_path = env_optional("JASPER_OUTPUTD_TTS_SOCKET");
         let tts_program_duck_db = jasper_tts_protocol::program_duck_db_from_env()?;
-        let (active_lane, ring_active) = parse_active_lane()?;
+        let active_lane = env_switch("JASPER_OUTPUTD_ACTIVE_LANE", false)?;
         validate_stereo_lanes(
             content_channels,
             active_lane,
-            ring_active,
             tts_socket_path.is_some(),
             dac_content_armed,
         )?;
         let content_source = if dac_content_armed {
             ContentSource::DacContent(dac_content_channel)
+        } else if active_lane {
+            ContentSource::Ring(DEFAULT_ACTIVE_SHM_RING_PATH.to_string())
         } else {
-            ContentSource::Ring(parse_shm_ring(ring_active)?)
+            ContentSource::Ring(DEFAULT_SHM_RING_PATH.to_string())
         };
         Ok(Self {
             backend,
@@ -234,43 +235,23 @@ fn parse_dac_content() -> Result<(f32, ChannelPick)> {
     Ok((dac_content_trim_db, dac_content_channel))
 }
 
-/// The reconciler's two markers: an active-crossover sink, and the ACTIVE ring as its
-/// post-DSP endpoint. The second one never stands without the first.
-fn parse_active_lane() -> Result<(bool, bool)> {
-    let active_lane = env_switch("JASPER_OUTPUTD_ACTIVE_LANE", false)?;
-    let ring_active = env_switch("JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT", false)?;
-    if ring_active && !active_lane {
-        anyhow::bail!(
-            "JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT is set without \
-             JASPER_OUTPUTD_ACTIVE_LANE; jasper-audio-hardware-reconcile writes \
-             both from one decision, so an incoherent pair is a writer fault, \
-             never a state — refusing to start rather than guess which half is \
-             right"
-        );
-    }
-    Ok((active_lane, ring_active))
-}
-
 /// An active 2-way speaker (woofer/tweeter) is also 2-channel, so the channel count alone
 /// would arm the full-range features (the TTS mixer and the round-trip lane) on it, which
 /// sends full-range audio to the tweeter.
 fn validate_stereo_lanes(
     content_channels: u16,
     active_lane: bool,
-    ring_active: bool,
     tts_armed: bool,
     dac_content_armed: bool,
 ) -> Result<()> {
     let is_full_range_stereo_lr_sink = content_channels == 2 && !active_lane;
 
-    if !dac_content_armed && !is_full_range_stereo_lr_sink && !ring_active {
+    if content_channels != 2 && !active_lane {
         anyhow::bail!(
-            "the central stereo ring requires a full-range stereo L/R sink: \
-             JASPER_OUTPUTD_ACTIVE_CHANNELS=2 and JASPER_OUTPUTD_ACTIVE_LANE unset \
-             (on an active-crossover lane it would feed full-range audio to the \
-             tweeter) — OR an armed ACTIVE-ring endpoint \
-             (JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT with JASPER_OUTPUTD_ACTIVE_LANE), \
-             whose ring carries the POST-crossover per-driver program"
+            "JASPER_OUTPUTD_ACTIVE_CHANNELS={} requires JASPER_OUTPUTD_ACTIVE_LANE: \
+             without it outputd reads the central stereo ring, which would feed \
+             full-range audio to every driver of an active-crossover speaker",
+            content_channels
         );
     }
     if tts_armed && !is_full_range_stereo_lr_sink {
@@ -292,24 +273,6 @@ fn validate_stereo_lanes(
         );
     }
     Ok(())
-}
-
-fn parse_shm_ring(ring_active: bool) -> Result<String> {
-    let shm_ring = env_str("JASPER_OUTPUTD_SHM_RING_PATH", DEFAULT_SHM_RING_PATH);
-    let is_active_path = shm_ring == DEFAULT_ACTIVE_SHM_RING_PATH;
-    if is_active_path != ring_active {
-        anyhow::bail!(
-            "the active ring path ({}) may be read ONLY by an armed active \
-             endpoint, and an armed active endpoint may read ONLY that path: \
-             JASPER_OUTPUTD_SHM_RING_PATH={:?} (active_path={}), \
-             JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT={}",
-            DEFAULT_ACTIVE_SHM_RING_PATH,
-            shm_ring,
-            is_active_path,
-            ring_active,
-        );
-    }
-    Ok(shm_ring)
 }
 
 fn validate_buffer(
@@ -433,18 +396,6 @@ mod tests {
         );
     }
 
-    /// The channel pick would send a full-range channel to the tweeter.
-    #[test]
-    fn the_return_ring_is_refused_on_an_active_crossover_lane() {
-        with_env(
-            &[
-                ("JASPER_OUTPUTD_DAC_CONTENT_LANE", Some("1")),
-                ("JASPER_OUTPUTD_ACTIVE_LANE", Some("1")),
-            ],
-            || assert!(Config::from_env().is_err()),
-        );
-    }
-
     #[test]
     fn rejects_unknown_dac_content_channel() {
         with_env(
@@ -458,39 +409,36 @@ mod tests {
         );
     }
 
+    /// The width cannot tell the two rings apart: an active 2-way speaker is also
+    /// 2-channel. The TTS mixer and the return ring's channel pick are full range, and
+    /// the active ring feeds a tweeter with no crossover behind it.
     #[test]
-    fn active_sink_is_a_legit_bonded_member_without_dac_content() {
-        // An active bonded member re-enters through CamillaDSP, which owns the channel
-        // pick, so the reconciler clears the dac_content env.
-        with_env(
-            &[
-                ("JASPER_OUTPUTD_ACTIVE_CHANNELS", Some("4")),
-                ("JASPER_OUTPUTD_ACTIVE_LANE", Some("1")),
-                ("JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT", Some("1")),
-                (
-                    "JASPER_OUTPUTD_SHM_RING_PATH",
-                    Some(DEFAULT_ACTIVE_SHM_RING_PATH),
-                ),
-            ],
-            || {
-                let cfg = Config::from_env().unwrap();
-                assert_eq!(cfg.content_channels, 4);
-                assert_eq!(cfg.content_source, ring(DEFAULT_ACTIVE_SHM_RING_PATH));
-            },
-        );
-    }
-
-    /// The full-range program would be split to the tweeter. The width cannot
-    /// tell the two shapes apart: an active 2-way speaker is also 2-channel.
-    #[test]
-    fn an_active_lane_or_a_wide_sink_refuses_the_central_stereo_ring() {
-        for shape in [
-            ("JASPER_OUTPUTD_ACTIVE_LANE", Some("1")),
-            ("JASPER_OUTPUTD_ACTIVE_CHANNELS", Some("8")),
-        ] {
-            with_env(&[shape], || {
-                assert!(Config::from_env().is_err(), "{shape:?}");
-            });
+    fn the_active_lane_alone_reads_the_active_ring_and_bars_full_range_features() {
+        for width in ["", "2", "4", "8"] {
+            for lane in ["", "0", "1"] {
+                let shape = [
+                    ("JASPER_OUTPUTD_ACTIVE_CHANNELS", Some(width)),
+                    ("JASPER_OUTPUTD_ACTIVE_LANE", Some(lane)),
+                ];
+                let full_range = lane != "1" && matches!(width, "" | "2");
+                let source = match lane {
+                    "1" => Some(ring(DEFAULT_ACTIVE_SHM_RING_PATH)),
+                    _ => full_range.then(|| ring(DEFAULT_SHM_RING_PATH)),
+                };
+                with_env(&shape, || {
+                    let got = Config::from_env().ok().map(|cfg| cfg.content_source);
+                    assert_eq!(got, source, "{shape:?}");
+                });
+                for feature in [
+                    ("JASPER_OUTPUTD_TTS_SOCKET", Some("/run/x.sock")),
+                    ("JASPER_OUTPUTD_DAC_CONTENT_LANE", Some("1")),
+                ] {
+                    with_env(&[shape[0], shape[1], feature], || {
+                        let accepted = Config::from_env().is_ok();
+                        assert_eq!(accepted, full_range, "{shape:?} {feature:?}");
+                    });
+                }
+            }
         }
     }
 
@@ -513,91 +461,6 @@ mod tests {
                 );
             },
         );
-    }
-
-    /// Env for an ARMED active-ring endpoint, the shape the reconciler writes.
-    fn armed_active_ring_env() -> Vec<(&'static str, Option<&'static str>)> {
-        vec![
-            ("JASPER_OUTPUTD_ACTIVE_CHANNELS", Some("2")),
-            ("JASPER_OUTPUTD_ACTIVE_LANE", Some("1")),
-            ("JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT", Some("1")),
-            (
-                "JASPER_OUTPUTD_SHM_RING_PATH",
-                Some(DEFAULT_ACTIVE_SHM_RING_PATH),
-            ),
-        ]
-    }
-
-    #[test]
-    fn an_armed_active_ring_endpoint_is_accepted_at_two_channels() {
-        // An active lane can itself be 2 channels, so the MARKER admits it, never the
-        // width.
-        with_env(&armed_active_ring_env(), || {
-            let cfg = Config::from_env().unwrap();
-            assert_eq!(cfg.content_source, ring(DEFAULT_ACTIVE_SHM_RING_PATH));
-        });
-    }
-
-    #[test]
-    fn the_active_ring_path_is_refused_without_the_endpoint_marker() {
-        // A failed output_topology.json read clears both markers and content_channels
-        // falls back to 2, so the sink looks full-range stereo. Without the allowlist
-        // outputd would attach the ACTIVE ring and open its post-crossover TTS mixer
-        // onto a compression driver.
-        with_env(
-            &[
-                ("JASPER_OUTPUTD_ACTIVE_CHANNELS", Some("2")),
-                (
-                    "JASPER_OUTPUTD_SHM_RING_PATH",
-                    Some(DEFAULT_ACTIVE_SHM_RING_PATH),
-                ),
-            ],
-            || {
-                let err = Config::from_env().unwrap_err().to_string();
-                assert!(err.contains("active ring path"), "{err}");
-                assert!(err.contains("armed active endpoint"), "{err}");
-            },
-        );
-    }
-
-    #[test]
-    fn an_armed_active_endpoint_is_refused_on_the_stereo_ring_path() {
-        // The allowlist's OTHER direction.
-        let mut env = armed_active_ring_env();
-        env.retain(|(k, _)| *k != "JASPER_OUTPUTD_SHM_RING_PATH");
-        env.push(("JASPER_OUTPUTD_SHM_RING_PATH", Some(DEFAULT_SHM_RING_PATH)));
-        with_env(&env, || {
-            let err = Config::from_env().unwrap_err().to_string();
-            assert!(err.contains("may read ONLY that path"), "{err}");
-        });
-    }
-
-    #[test]
-    fn the_endpoint_marker_without_the_active_lane_is_a_writer_fault() {
-        // An incoherent pair means the reconciler is broken.
-        with_env(
-            &[
-                ("JASPER_OUTPUTD_ACTIVE_CHANNELS", Some("2")),
-                ("JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT", Some("1")),
-            ],
-            || {
-                let err = Config::from_env().unwrap_err().to_string();
-                assert!(err.contains("incoherent pair"), "{err}");
-            },
-        );
-    }
-
-    #[test]
-    fn an_armed_active_ring_still_refuses_the_post_crossover_tts_mixer() {
-        // Active-mode voice rides fan-in upstream of the crossover; speech mixed in
-        // post-crossover would send full-range audio to the tweeter.
-        let mut env = armed_active_ring_env();
-        env.push(("JASPER_OUTPUTD_TTS_SOCKET", Some("/run/x.sock")));
-        with_env(&env, || {
-            let err = Config::from_env().unwrap_err().to_string();
-            assert!(err.contains("JASPER_OUTPUTD_TTS_SOCKET"), "{err}");
-            assert!(err.contains("full-range stereo L/R sink"), "{err}");
-        });
     }
 
     #[test]
@@ -654,7 +517,6 @@ mod tests {
         for key in [
             "JASPER_OUTPUTD_DAC_CONTENT_LANE",
             "JASPER_OUTPUTD_ACTIVE_LANE",
-            "JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT",
         ] {
             for bad in ["maybe", "2"] {
                 with_env(&[(key, Some(bad))], || {
@@ -721,17 +583,11 @@ mod tests {
 
     #[test]
     fn single_sink_takes_active_channels_width() {
-        // A wide coherent sink (DAC8x) is a ROLEFUL box, so it carries the active
-        // markers.
+        // A wide coherent sink (DAC8x) is a ROLEFUL box, so its lane is armed.
         with_env(
             &[
                 ("JASPER_OUTPUTD_ACTIVE_CHANNELS", Some("8")),
                 ("JASPER_OUTPUTD_ACTIVE_LANE", Some("1")),
-                ("JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT", Some("1")),
-                (
-                    "JASPER_OUTPUTD_SHM_RING_PATH",
-                    Some(DEFAULT_ACTIVE_SHM_RING_PATH),
-                ),
             ],
             || {
                 let cfg = Config::from_env().unwrap();

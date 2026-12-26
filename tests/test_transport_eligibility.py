@@ -17,7 +17,7 @@ from jasper.control import transport_eligibility
 from jasper.control.audio_signal_path import SIGNAL_PATH_CODES, transport_park_signal
 from jasper.control.audio_state_issues import state_issues
 from jasper.control.transport_eligibility import PARK_MONO_FULL_RANGE, PARK_ROLEFUL_ACTIVE_ENDPOINT_UNCONVERGED
-from jasper.fanin.coupling import DAC_CONTENT_LANE_ENV, OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR
+from jasper.fanin.coupling import DAC_CONTENT_LANE_ENV, OUTPUTD_ACTIVE_LANE_ENV_VAR
 from jasper.grouping.snapfifo import SNAPFIFO
 from jasper.output import topology_store
 from jasper.output.classify import OutputHardwareState, write_state
@@ -35,10 +35,10 @@ from tests.output_topology_fixtures import saved_group, saved_hardware, saved_to
 
 # A renamed key must fail here: outputd reads this one.
 LANE_ENV = "JASPER_OUTPUTD_DAC_CONTENT_LANE"
-ARMED = {OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR: "1"}
+ARMED = {OUTPUTD_ACTIVE_LANE_ENV_VAR: "1"}
 CANNED = SIGNAL_PATH_CODES["transport_unservable"]
 # Both steps: the first moves the graph, and only the reconciler writes the
-# marker that the park reads.
+# lane key that the park reads.
 REEMIT = ("sudo /opt/jasper/.venv/bin/jasper-active-speaker baseline-reemit "
           "--endpoint ring && sudo systemctl start jasper-audio-hardware-reconcile")
 

@@ -32,7 +32,7 @@ PARK_ROLEFUL_ACTIVE_ENDPOINT_UNCONVERGED = "roleful_active_endpoint_unconverged"
 ISSUE_MONO_ON_RING = "#3117"
 
 #: The operator remedy for an unconverged ACTIVE endpoint. Both steps:
-#: ``baseline-reemit --endpoint ring`` moves the graph, but the endpoint marker
+#: ``baseline-reemit --endpoint ring`` moves the graph, but the active lane key
 #: this park reads has one writer, ``jasper-audio-hardware-reconcile``, which
 #: derives it from that graph. The first step alone leaves the park standing.
 #: The doctor's content transport coherence check adds its own third step.
@@ -107,19 +107,19 @@ class _Assessment:
     #: The wide ring resolves a width, nothing has armed the endpoint that would
     #: carry it, and no park class covers the gap (ADR-0184).
     unproven_endpoint: bool
-    #: Why the loaded graph is not at the endpoint its ARMED marker claims, or
+    #: Why the loaded graph is not at the endpoint its ARMED lane claims, or
     #: ``None``. See :func:`_endpoint_graph_refusal`.
     converge_refused: str | None
-    #: A width resolves, the marker IS armed, and the layout declares no
+    #: A width resolves, the lane IS armed, and the layout declares no
     #: active-crossover mode (ADR-0189).
     endpoint_armed_without_active_modes: bool
 
 
 def _endpoint_graph_refusal() -> str | None:
-    """Why the loaded graph is not at the endpoint its marker claims, or ``None``.
+    """Why the loaded graph is not at the endpoint its lane claims, or ``None``.
 
     The shape the named classes and ADR-0184's seam all miss: a box the ring can
-    serve, whose endpoint marker is armed, whose program was never moved onto
+    serve, whose active lane is armed, whose program was never moved onto
     that endpoint. :mod:`jasper.control.fanin_converge` refuses such a box on
     every unattended pass and leaves it as it found it. Not a park class: the
     graph already loaded keeps running, so "this box emits nothing" would be
@@ -143,7 +143,7 @@ def _endpoint_graph_refusal() -> str | None:
     if converged:
         return None
     return (
-        "outputd's active-ring endpoint marker is armed, but the loaded "
+        "outputd's active lane is armed, but the loaded "
         f"CamillaDSP graph is not at that endpoint ({detail}), so the converge "
         "pass refuses every time and leaves the box as it found it"
     )
@@ -211,7 +211,7 @@ def _assess(
                 remedy=active_endpoint_remedy(topology),
                 detail=(
                     f"this active-crossover box resolves a {active_ring}-channel "
-                    "ACTIVE ring, but its endpoint marker has not converged onto "
+                    "ACTIVE ring, but outputd's active lane has not converged onto "
                     "it, so nothing carries the post-crossover program"
                 ),
             )
@@ -223,7 +223,7 @@ def _assess(
         active_ring is not None and not contract.active_modes and not endpoint_armed
     )
 
-    # Only an armed marker on an active-crossover box reads the graph; any other
+    # Only an armed lane on an active-crossover box reads the graph; any other
     # box pays nothing for this.
     converge_refused = (
         _endpoint_graph_refusal()
@@ -231,7 +231,7 @@ def _assess(
         else None
     )
 
-    # The marker's writer arms it for an accepted active-speaker graph, so on a
+    # The lane's writer arms it for an accepted active-speaker graph, so on a
     # box with no active mode it means reconfiguration lag (the hardware
     # reconciler disarms on its next pass) or a genuine mismatch (ADR-0189).
     endpoint_armed_without_active_modes = bool(

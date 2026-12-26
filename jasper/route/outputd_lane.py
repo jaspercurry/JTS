@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 from jasper.platform import paths
 from jasper.active_speaker.graph.proof.loaded_graph import parse_camilla_statefile_config_path
@@ -25,12 +24,6 @@ from jasper.output.topology import OutputTopology
 from jasper.output.topology_store import load_output_topology_strict
 from jasper.fanin.coupling import RING_ACTIVE_PLAYBACK_DEVICE
 
-# The ACTIVE RING is the only transport carrying POST-crossover per-driver
-# channels to outputd. The endpoint width probe must reject everything outside
-# this set, notably the STEREO ring (ADR-0100).
-OUTPUTD_LEGAL_ENDPOINT_DEVICES = frozenset((
-    RING_ACTIVE_PLAYBACK_DEVICE,
-))
 OUTPUTD_ENDPOINT_GRAPH_CLASSIFICATIONS = frozenset((
     GRAPH_APPROVED_ACTIVE_RUNTIME,
     GRAPH_DRIVER_DOMAIN_BASELINE,
@@ -41,36 +34,11 @@ OUTPUTD_ENDPOINT_GRAPH_CLASSIFICATIONS = frozenset((
 
 @dataclass(frozen=True)
 class OutputdActiveLaneDecision:
-    """Whether outputd may open its active content lane, and at what width.
-
-    ``endpoint_device`` exists so the reconciler's ring-endpoint marker derives
-    from THIS decision rather than from a second read of the same graph: two
-    independent classifications of one graph is how the marker and the width would
-    come to describe different things.
-    """
+    """Whether outputd may open its active content lane, and at what width."""
 
     ok: bool
     width: int | None
     reason: str
-    source: str | None = None
-    primary_graph: GraphSafety | None = None
-    endpoint_graph: GraphSafety | None = None
-    endpoint_device: str | None = None
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "ok": self.ok,
-            "width": self.width,
-            "reason": self.reason,
-            "source": self.source,
-            "endpoint_device": self.endpoint_device,
-            "primary_graph": (
-                self.primary_graph.to_dict() if self.primary_graph else None
-            ),
-            "endpoint_graph": (
-                self.endpoint_graph.to_dict() if self.endpoint_graph else None
-            ),
-        }
 
 
 def _config_path_from_statefile_with_reason(
@@ -104,27 +72,23 @@ def _outputd_endpoint_width(
     cap_channels: int,
     *,
     classifications: frozenset[str] = OUTPUTD_ENDPOINT_GRAPH_CLASSIFICATIONS,
-    devices: frozenset[str] = OUTPUTD_LEGAL_ENDPOINT_DEVICES,
-) -> tuple[int | None, str | None, str | None]:
-    """``(width, problem, device)``: the width outputd should open, plus WHICH
-    endpoint device was accepted."""
+) -> tuple[int | None, str | None]:
+    """``(width, problem)``: the width that outputd should open, or why not."""
     if not graph.allowed:
         issue = graph.issues[0]["code"] if graph.issues else graph.classification
-        return None, f"active_graph_unsafe:{issue}", None
+        return None, f"active_graph_unsafe:{issue}"
     if graph.classification not in classifications:
-        return None, f"active_graph_not_outputd_endpoint:{graph.classification}", None
-    device = graph.playback_device
-    if device not in devices:
-        return None, "active_outputd_lane_missing", None
+        return None, f"active_graph_not_outputd_endpoint:{graph.classification}"
+    # The ACTIVE RING is the only transport carrying POST-crossover per-driver
+    # channels to outputd. Any other sink is refused, notably the STEREO ring
+    # (ADR-0100).
+    if graph.playback_device != RING_ACTIVE_PLAYBACK_DEVICE:
+        return None, "active_outputd_lane_missing"
 
     got = int(graph.playback_channels or 0)
     if got < 2 or got > cap_channels:
-        return (
-            None,
-            f"active_graph_width_out_of_range got={got} cap={cap_channels}",
-            None,
-        )
-    return got, None, device
+        return None, f"active_graph_width_out_of_range got={got} cap={cap_channels}"
+    return got, None
 
 
 def outputd_active_lane_decision(
@@ -181,16 +145,12 @@ def outputd_active_lane_decision(
         statefile_path=primary_statefile,
         applied_baseline_path=baseline_path,
     )
-    width, problem, endpoint_device = _outputd_endpoint_width(primary_graph, cap)
+    width, problem = _outputd_endpoint_width(primary_graph, cap)
     if width is not None:
         return OutputdActiveLaneDecision(
             ok=True,
             width=width,
             reason="active_outputd_endpoint",
-            source="primary_statefile",
-            primary_graph=primary_graph,
-            endpoint_graph=primary_graph,
-            endpoint_device=endpoint_device,
         )
 
     if primary_graph.classification != GRAPH_PROGRAM_BAKE_PIPE:
@@ -208,7 +168,6 @@ def outputd_active_lane_decision(
             ok=False,
             width=None,
             reason=problem or f"active_graph_not_outputd_endpoint:{primary_graph.classification}",
-            primary_graph=primary_graph,
         )
 
     crossover_statefile = paths.crossover_statefile(crossover_statefile_path)
@@ -235,10 +194,9 @@ def outputd_active_lane_decision(
             ok=False,
             width=None,
             reason=f"program_bake_pipe_without_active_crossover:{crossover_problem}",
-            primary_graph=primary_graph,
         )
 
-    width, problem, endpoint_device = _outputd_endpoint_width(
+    width, problem = _outputd_endpoint_width(
         crossover_graph,
         cap,
         classifications=frozenset((GRAPH_DRIVER_DOMAIN_BASELINE,)),
@@ -248,16 +206,10 @@ def outputd_active_lane_decision(
             ok=False,
             width=None,
             reason=f"program_bake_pipe_without_active_crossover:{problem}",
-            primary_graph=primary_graph,
-            endpoint_graph=crossover_graph,
         )
 
     return OutputdActiveLaneDecision(
         ok=True,
         width=width,
         reason="active_leader_crossover_endpoint",
-        source="crossover_statefile",
-        primary_graph=primary_graph,
-        endpoint_graph=crossover_graph,
-        endpoint_device=endpoint_device,
     )

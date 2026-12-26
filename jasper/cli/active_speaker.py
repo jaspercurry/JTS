@@ -374,7 +374,7 @@ def build_parser() -> argparse.ArgumentParser:
         description=(
             f"Re-emit '{GRAPH_APPROVED_ACTIVE_RUNTIME}' from its applied snapshot; "
             "other graph classes are refused. Use --endpoint ring before hardware "
-            "and fan-in coupling reconciliation: the endpoint marker follows the "
+            "and fan-in coupling reconciliation: outputd's active lane follows the "
             "loaded graph. No rollback endpoint is supported."
         ),
     )

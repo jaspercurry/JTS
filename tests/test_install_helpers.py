@@ -3073,6 +3073,9 @@ def test_retire_leftovers_removes_only_listed_paths_and_is_idempotent(tmp_path):
         "JASPER_OUTPUTD_CONTENT_FORMAT=S32_LE\n"
         "JASPER_OUTPUTD_DAC_PCM=outputd_dac\n"
         "JASPER_OUTPUTD_DAC_FORMAT=S24_LE\n"
+        "JASPER_OUTPUTD_ACTIVE_LANE=1\n"
+        "JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT=1\n"
+        "JASPER_OUTPUTD_SHM_RING_PATH=/dev/shm/jts-ring/active-content.ring\n"
     )
     result = run_bash(
         [
@@ -3090,7 +3093,7 @@ def test_retire_leftovers_removes_only_listed_paths_and_is_idempotent(tmp_path):
     assert result.returncode == 0, result.stderr
     assert not any(p.exists() for p in paths)
     assert current.read_text() == "current"
-    assert outputd_env.read_text() == "JASPER_OUTPUTD_DAC_FORMAT=S24_LE\n"
+    assert outputd_env.read_text() == "JASPER_OUTPUTD_DAC_FORMAT=S24_LE\nJASPER_OUTPUTD_ACTIVE_LANE=1\n"
 
 
 def test_every_retired_unit_file_has_its_unit_stopped_first():

@@ -7,9 +7,6 @@ import json
 import pytest
 
 from jasper.cli.doctor import audio_runtime_outputd
-from jasper.fanin.coupling import (
-    DEFAULT_OUTPUTD_ACTIVE_RING_PATH,
-)
 
 from ._doctor_audio_runtime_fixtures import (
     _outputd_status_payload,
@@ -25,18 +22,12 @@ def _patch_ring_coupled_box(
     active_endpoint: bool = False,
     active_channels: int | None = None,
 ):
-    """``active_endpoint`` adds the reconciler's marker, which selects the
-    active-ring transport."""
+    """``active_endpoint`` arms the lane, which selects the active-ring transport."""
     env_lines = []
     if active_channels is not None:
         env_lines.append(f"JASPER_OUTPUTD_ACTIVE_CHANNELS={active_channels}")
     if active_endpoint:
-        # The marker and its ring path travel together: outputd refuses the crossed
-        # pair at startup.
-        env_lines.append("JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT=1")
-        env_lines.append(
-            f"JASPER_OUTPUTD_SHM_RING_PATH={DEFAULT_OUTPUTD_ACTIVE_RING_PATH}"
-        )
+        env_lines.append("JASPER_OUTPUTD_ACTIVE_LANE=1")
     env_path = tmp_path / "outputd.env"
     env_path.write_text("\n".join(env_lines) + "\n", encoding="utf-8")
     monkeypatch.setenv("JASPER_OUTPUTD_ENV_FILE", str(env_path))
