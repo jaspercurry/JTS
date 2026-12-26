@@ -169,7 +169,7 @@ async def test_a_conversation_goes_on_only_while_home_assistant_asks_and_for_a_t
 
 
 @pytest.mark.parametrize("token", ["ha-secret-marker\ninvalid", "ha-secret-marker\u2603"])
-@pytest.mark.parametrize("operation", ["probe_health", "process", "config", "list_agents", "verify", "ready"])
+@pytest.mark.parametrize("operation", ["probe_health", "process", "config", "list_agents", "verify"])
 def test_malformed_token_absent_from_logs_and_responses(token, operation, monkeypatch, caplog):
     transport = httpx.AsyncHTTPTransport()
     transport._pool = httpcore.AsyncConnectionPool(network_backend=httpcore.AsyncMockBackend([]))
@@ -186,8 +186,8 @@ def test_malformed_token_absent_from_logs_and_responses(token, operation, monkey
             await client.aclose()
 
     with caplog.at_level(logging.DEBUG, logger="jasper"):
-        if operation in ("verify", "ready"):
-            result = getattr(home_assistant_setup, f"{operation}_sync")(URL, token)
+        if operation == "verify":
+            result = home_assistant_setup.verify_sync(URL, token)
             assert result["ok"] is False
         else:
             result = asyncio.run(request())

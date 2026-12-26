@@ -482,7 +482,6 @@ TABLED_GET_ROUTES = [
 # Read-only probes: the read guard protects them, not CSRF.
 _READ_GUARDED_POST_ROUTES = frozenset({
     ("home_assistant_setup", "/discover"),
-    ("home_assistant_setup", "/ready"),
     ("home_assistant_setup", "/verify"),
 })
 TABLED_POST_ROUTES = [
