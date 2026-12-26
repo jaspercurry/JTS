@@ -36,21 +36,17 @@ from jasper.platform.env_load import BASE_ENV_PATH, WAKE_MODEL_ENV_PATH
 from ._common import (
     pair_banner_html,
     WizardHandler,
+    Flash,
+    Refused,
     begin_request,
     csrf_field_html,
-    flash_error,
-    flash_saved,
     form_guarded,
+    saving,
     send_html_response,
 )
-from .chrome import canonical_banner, canonical_header, canonical_page, toggle_html
+from .chrome import canonical_page, toggle_html
 
 logger = logging.getLogger(__name__)
-
-
-# Cache-busted link to this page's own stylesheet. canonical_page() links
-# app.css itself; page CSS rides in via page_css_href.
-WAKE_PAGE_CSS_HREF = "/assets/wake/wake.css"
 
 
 # ----------------------------------------------------------------------
@@ -305,12 +301,7 @@ def _index_html(state: dict[str, str], csrf_token: str = "", *, status_msg: str 
             is_active=(active_entry is entry),
             available=wake_models.is_available(entry),
         ))
-    body = f"""
-{canonical_header("Wake word", back_href="/assistant/", back_label="Assistant")}
-{pair_banner_html()}
-<main class="page">
-  {canonical_banner(status_msg)}
-  {_mic_status_card_html()}
+    body = f"""  {_mic_status_card_html()}
 
   {_echo_card_html()}
 
@@ -326,7 +317,7 @@ def _index_html(state: dict[str, str], csrf_token: str = "", *, status_msg: str 
     {_sensitivity_html()}
 
     <form method="post" action="save" id="wake-form">
-      {csrf_field_html(csrf_token) if csrf_token else ''}
+      {csrf_field_html(csrf_token)}
       {''.join(rows)}
       <div class="form-actions">
         <button type="submit" class="btn btn--primary" id="wake-save">Save and restart voice</button>
@@ -334,13 +325,13 @@ def _index_html(state: dict[str, str], csrf_token: str = "", *, status_msg: str 
     </form>
 
     {_privacy_disclosure_html()}
-  </section>
-</main>
-<script type="module" src="/assets/wake/js/main.js"></script>
-"""
+  </section>"""
     return canonical_page(
         "Wake word", body,
-        page_css_href=WAKE_PAGE_CSS_HREF,
+        page_css_href="/assets/wake/wake.css",
+        back_href="/assistant/", back_label="Assistant",
+        status_msg=status_msg, notice_html=pair_banner_html(),
+        module="/assets/wake/js/main.js",
     )
 
 
@@ -358,29 +349,22 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
         ))
 
     @form_guarded
-    def _post_save(
-        handler: BaseHTTPRequestHandler, form: dict[str, str],
-    ) -> None:
+    def _post_save(handler: BaseHTTPRequestHandler, form: dict[str, str]) -> Flash:
         key = (form.get("model") or "").strip()
         if not key:
             # A Custom model's radio renders disabled, so the browser posts none.
-            flash_error(handler, "No model selected.")
-            return
-        try:
-            picked = wake_models.select_wake_model(
-                key, via="wizard", client=handler.address_string(),
-                path=cfg["state_path"],
-            )
-        except wake_models.WakeModelRefused as e:
-            flash_error(handler, str(e))
-            return
-        except OSError as e:
-            logger.exception("could not write wake-model env file")
-            flash_error(handler, "Could not save", e)
-            return
+            raise Refused("No model selected.")
+        with saving():
+            try:
+                picked = wake_models.select_wake_model(
+                    key, via="wizard", client=handler.address_string(),
+                    path=cfg["state_path"],
+                )
+            except wake_models.WakeModelRefused as e:
+                raise Refused(str(e)) from e
         outcome = restart_voice_daemon().outcome
         extra = f" (sensitivity {picked.threshold})" if picked.threshold else ""
-        flash_saved(handler, f"Saved {picked.entry.label}{extra}.", outcome)
+        return Flash(f"Saved {picked.entry.label}{extra}.", restart=outcome)
 
     _GET_ROUTES = {"/": _get_index}
     _POST_ROUTES = {"/save": _post_save}

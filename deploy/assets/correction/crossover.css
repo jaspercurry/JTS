@@ -35,7 +35,6 @@
    crossover_envelope.py's `_step_payload` says "active", and app.css's
    contract recognises both .active and .current. */
 
-.wizard-nudges { display: flex; flex-direction: column; gap: 0.45rem; }
 .wizard-nudge {
   margin: 0;
   padding: 0.55rem 0.7rem;
@@ -50,40 +49,6 @@
 .wizard-nudge.warn {
   background: color-mix(in oklab, var(--status-warn) 12%, transparent);
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--status-warn) 38%, transparent);
-}
-
-.measurement-list {
-  display: grid;
-  gap: 0.7rem;
-  margin-top: 0.8rem;
-}
-
-.measurement-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 0.8rem;
-  align-items: center;
-  padding: 0.75rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--surface);
-}
-
-.measurement-row__title {
-  margin: 0;
-  font-family: var(--font-display);
-  font-size: 0.95rem;
-  font-weight: 600;
-}
-
-/* Title + Recommended badge, gap 0.6rem — mirrors wake_setup.py's
- * `.wake-row__head` convention (deploy/assets/wake/wake.css) rather than a
- * zero-gap badge nested inside the title paragraph (S2 fix, adversarial
- * review of PR #1780, crossover/js/main.js's `wrapChoice`). */
-.measurement-row__head {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
 }
 
 .measurement-row__meta,
@@ -101,21 +66,6 @@
   gap: 0.5rem;
   justify-content: flex-end;
   flex-wrap: wrap;
-}
-
-/* The microphone_check tier chooser (flow-simplification PR-U3): two
- * `.measurement-row` choice cards as first-class, equal-weight peers — one
- * column, equal width, flush-left at every breakpoint (S1 fix, adversarial
- * review of PR #1780). `#crossover-action`'s own `.measurement-row__actions`
- * flex row sizes children to their own content and right-aligns them, which
- * rendered the shorter card (often the Recommended one) narrower and
- * visibly indented next to the other — this dedicated grid container is
- * `main.js`'s `renderActions()` routing choice-card actions into instead. */
-.tier-choices {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 0.6rem;
-  width: 100%;
 }
 
 .action-form {
@@ -203,27 +153,17 @@
   text-align: center;
 }
 
-.capture-status[data-tone="bad"],
-#mic-support[data-tone="bad"] .form-hint {
+.capture-status[data-tone="bad"] {
   color: var(--status-danger);
   font-weight: 600;
 }
 
-.capture-status[data-tone="ok"],
-#mic-support[data-tone="ok"] .form-hint {
+.capture-status[data-tone="ok"] {
   color: var(--status-ok);
   font-weight: 600;
 }
 
 @media (max-width: 620px) {
-  .measurement-row {
-    grid-template-columns: 1fr;
-  }
-
-  .measurement-row .btn {
-    width: 100%;
-  }
-
   .measurement-row__actions {
     justify-content: stretch;
   }

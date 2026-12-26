@@ -36,18 +36,20 @@ from jasper.tools import location_state
 from ..transit.base import TransitProvider
 from ..transit.bus import parse_bus_stops
 from ..transit.registry import all_env_keys, by_id
-from jasper.platform.atomic_io import locked_transform_env_file, write_env_file
 from jasper.platform.secret_redaction import redact_secrets
 from jasper.platform.log_event import log_event
+from jasper.platform.atomic_io import write_env_file
 from jasper.platform.env_file import delete_env_file, read_env_file
 from jasper.platform.env_load import TRANSIT_ENV_PATH, WEATHER_ENV_PATH, GOOGLE_ROUTES_ENV_PATH
 from ._common import (
+    Flash,
+    Refused,
     WizardHandler,
     api_key_token_is_valid,
     begin_request,
-    flash_error,
-    flash_saved,
     form_guarded,
+    save_env_edit,
+    saving,
     send_html_response,
     SECRET_ENV_MODE,
     value_for_env as _value_for,
@@ -61,7 +63,7 @@ from .transit_page import (
     GOOGLE_ROUTES_API_KEY_ENV,
     TRAVEL_DEFAULT_MODE_ENV,
     index_html,
-    wrap_transit_page,
+    transit_page,
 )
 
 logger = logging.getLogger(__name__)
@@ -90,29 +92,6 @@ def _owned_env_keys() -> set[str]:
 
 def _load_state(path: str = TRANSIT_ENV_PATH) -> dict[str, str]:
     return read_env_file(path)
-
-
-def _locked_apply(state_path: str, current: dict[str, str], new: dict[str, str]) -> None:
-    """Serialize a transit.env read-modify-write under the flock.
-
-    Replays only the (``current`` -> ``new``) diff onto the file as re-read
-    INSIDE the lock, so a concurrent request's keys and foreign keys
-    survive. Deletes the file when the merged result is empty.
-    """
-    changed = {k: v for k, v in new.items() if current.get(k) != v}
-    dropped = [k for k in current if k not in new]
-
-    def _transform(locked: dict[str, str]) -> dict[str, str] | None:
-        result = dict(locked)
-        for k in dropped:
-            result.pop(k, None)
-        result.update(changed)
-        return result or None
-
-    locked_transform_env_file(
-        state_path, _transform, mode=TRANSIT_FILE_MODE,
-        owner=TRANSIT_ENV_OWNER,
-    )
 
 
 def _validate_google_routes_key(key: str) -> str | None:
@@ -293,8 +272,7 @@ def _get_index(cfg: dict[str, Any], handler: BaseHTTPRequestHandler) -> None:
         )
     except Exception as e:  # noqa: BLE001
         logger.exception("transit wizard render failed")
-        body = wrap_transit_page(
-            "Transit",
+        body = transit_page(
             f'<div class="banner banner--danger" role="status">'
             f'Couldn\'t render the page: {html.escape(str(e))}. '
             f'Check the daemon logs for the full traceback '
@@ -303,55 +281,53 @@ def _get_index(cfg: dict[str, Any], handler: BaseHTTPRequestHandler) -> None:
     send_html_response(handler, body)
 
 
+def _save(cfg: dict[str, Any], current: dict[str, str], new: dict[str, str]) -> None:
+    save_env_edit(
+        cfg["state_path"], current, new,
+        mode=TRANSIT_FILE_MODE, owner=TRANSIT_ENV_OWNER,
+    )
+
+
 def _publish_routes_secret(path: str, values: dict[str, str]) -> None:
-    """Write the Routes secret file, or delete it when nothing is left.
-    Raises OSError when the file can't be written or deleted."""
-    if values:
-        write_env_file(path, values, mode=SECRET_ENV_MODE, owner=TRANSIT_ENV_OWNER)
-    else:
-        delete_env_file(path)
+    """Replace the Routes secret file, or delete it when nothing is left. This
+    page owns the whole file, so one it cannot read can still be cleared."""
+    with saving():
+        if values:
+            write_env_file(path, values, mode=SECRET_ENV_MODE, owner=TRANSIT_ENV_OWNER)
+        else:
+            delete_env_file(path)
 
 
 def _post_save(
     cfg: dict[str, Any], handler: BaseHTTPRequestHandler, form: dict[str, str],
-) -> None:
+) -> Flash:
     current = _load_state(cfg["state_path"])
     new, err = _apply_save(form, current)
     if err is not None:
-        flash_error(handler, err)
-        return
+        raise Refused(err)
     routes_current = read_env_file(cfg["routes_secret_path"])
     routes_new, routes_err = _apply_routes_save(form, routes_current)
     if routes_err is not None:
-        flash_error(handler, routes_err)
-        return
-    try:
-        _locked_apply(cfg["state_path"], current, new)
+        raise Refused(routes_err)
+    _save(cfg, current, new)
+    # An unreadable key file reads as {}: a clear must still delete it, and a
+    # save that does not touch the key must not.
+    if routes_new or form.get("google_routes_clear_key", "").strip():
         _publish_routes_secret(cfg["routes_secret_path"], routes_new)
-    except OSError as e:
-        logger.exception("could not write transit.env after save")
-        flash_error(handler, "Could not save", e)
-        return
     # No station/stop/dock IDs in the log — those reveal the
     # household's home location. Record only that a save landed.
     log_event(logger, "transit.save", client=handler.address_string())
-    flash_saved(handler, "Saved.", restart_voice_daemon().outcome)
+    return Flash("Saved.", restart=restart_voice_daemon().outcome)
 
 
 def _post_clear(
     cfg: dict[str, Any], handler: BaseHTTPRequestHandler, _form: dict[str, str],
-) -> None:
+) -> Flash:
     current = _load_state(cfg["state_path"])
-    new = _apply_clear(current)
-    try:
-        _locked_apply(cfg["state_path"], current, new)
-        _publish_routes_secret(cfg["routes_secret_path"], {})
-    except OSError as e:
-        logger.exception("could not write transit.env after clear")
-        flash_error(handler, "Could not save", e)
-        return
+    _save(cfg, current, _apply_clear(current))
+    _publish_routes_secret(cfg["routes_secret_path"], {})
     log_event(logger, "transit.clear", client=handler.address_string())
-    flash_saved(handler, "Cleared transit settings.", restart_voice_daemon().outcome)
+    return Flash("Cleared transit settings.", restart=restart_voice_daemon().outcome)
 
 
 def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:

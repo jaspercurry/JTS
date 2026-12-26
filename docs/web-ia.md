@@ -23,8 +23,9 @@ say the **same words**, and the back link targets the manifest parent. If they
 disagree the row label wins — it is what the user tapped. Name the surface,
 never the daemon or the module. No "— JTS speaker" suffix.
 
-`canonical_page()` + `canonical_header()` from `jasper/web/chrome.py` own the
-shell; a client-rendered page renders the same `.app-header`. A deep-linked
+`canonical_page(title, body, back_href=…)` from `jasper/web/chrome.py` owns the
+shell: header, `<main>`, banner, page script. A client-rendered page leaves out
+`back_href` and renders the same `.app-header`. A deep-linked
 page passes `?return_to=`, which the target resolves via `return_to_href()`
 (same module).
 
@@ -35,15 +36,16 @@ Grep before adding a class or a helper. A second implementation is a defect.
 | Concept | Owner |
 |---|---|
 | page shell, header, banner, toggle, JSON island | `jasper/web/chrome.py` |
-| flash and its tone (`flash_saved`, `flash_error`), 303, rejected-POST re-render (`send_rejected_form`) | `jasper/web/_common.py` |
+| what a route returns: a dict (JSON), `Flash` (303 and banner), or `raise Refused` (error JSON, danger banner, or the form again with `render=`) | `jasper/web/_common.py` |
+| a settings write and its "could not save" answer (`saving`, `save_env_edit`) | `jasper/web/_common.py` |
 | route dispatch, 404-before-guard ordering, POST CSRF chokepoint placement (`dispatch_get`/`dispatch_post`) | `jasper/web/_common.py` |
 | wizard handler base: access log (query string dropped), GET/POST hand-over to dispatch, JSON body cap (`WizardHandler`; one subclass per page) | `jasper/web/_common.py` |
-| button, info-card, badge, segmented, field, form-actions, spinner, dialog | `deploy/assets/app.css` |
+| button, info-card, badge, segmented, field, form-actions, copy row, numbered steps, spinner, dialog | `deploy/assets/app.css` |
 | CSRF fetch, stale-session reload, polling with hidden-tab backoff (`startPolling`), confirm / alert, element building, escaping, page header (client-rendered), confirm before submit, copy to clipboard, badge/action-button/titled-card/live-pill primitives | `deploy/assets/shared/js/`: `http.js`, `dialog.js`, `dom.js`, `escape.js`, `chrome.js` (`appHeader`), `confirm-forms.js` (`data-confirm`), `copy.js` (`data-copy`), `ui.js` (`badge`, `actionButton`, `titledCard`, `livePill`) |
 | capability gating (`[data-requires]`) + live `status-*` sublabels | `deploy/assets/shared/js/settings-status.js` (`initSettingsStatus`) |
 
 Page CSS is a static sheet under `deploy/assets/<page>/` passed as
-`page_css_href=`, never an inline `page_css=`, and never re-declares an
+`page_css_href=`, never an inline `<style>`, and never re-declares an
 `app.css` selector. Page behaviour is one ES module, never an inline
 `<script>`. Build DOM with `dom.js`, not `innerHTML`; hide with `hidden`, not
 `display:none` or a `.hidden` class; no inline `style=`.
@@ -51,8 +53,9 @@ Page CSS is a static sheet under `deploy/assets/<page>/` passed as
 ## 4. Two submit models. Pick one per page; never mix silently
 
 - **Form → POST → 303 → flash → `canonical_banner`**, for pages that are a
-  form. If you `send_see_other(flash=…)` the page **must** render it; a
-  rejected POST re-renders with the user's values, never a bare flash.
+  form. If a route returns `Flash(…)` the page **must** render it; a rejected
+  POST re-renders with the user's values (`Refused(…, render=…)`), never a bare
+  flash.
 - **fetch + JSON + in-place update**, for live surfaces. The click disables its
   control and says what is happening, re-enabling on failure with what to do
   next. Anything that polls backs off when `document.hidden`.

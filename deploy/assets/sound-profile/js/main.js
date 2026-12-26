@@ -41,13 +41,11 @@ import {
   ACTIVE_GAIN_EPSILON_DB,
   el,
   eqEditor,
-  followerMode,
-  pageMode,
   resetEqEditor,
   status,
 } from "/assets/sound-profile/js/state.js";
 (function() {
-  initCardioidCompare(pageMode === 'eq' && !followerMode ? el('now-playing') : null);
+  initCardioidCompare(el('now-playing'));
   var LIMIT_DEFAULTS = {
     simple_gain_db: 12, advanced_gain_db: 12, max_parametric_bands: 8,
     min_freq_hz: 20, max_freq_hz: 20000, min_q: 0.2, max_q: 10, cut_max_q: 1.4,
@@ -71,7 +69,6 @@ import {
   var dspWriteEpoch = 'none';
   var applying = false;
   var liveSourceSeq = 0, liveSourcePending = false, liveSourceOptions = {};
-  var previewTimer = null, previewSeq = 0;
   var liveTimer = null, liveSeq = 0, liveInFlight = false, livePending = false;
   var ZERO_DETENT_DB = 0.1;
   function zeroSimple() {
@@ -185,13 +182,7 @@ import {
     return lead + eqEditor.editing.name + (draftModified() ? ' · edited' : '');
   }
 
-  // ---- preview math ---------------------------------------------------
-  // Optimistic client mirror of jasper/sound/profile.py's response math,
-  // for instant graph feedback before /preview returns (and for graphing a
-  // saved profile without a round-trip). Both sides are deliberately
-  // illustrative approximations; CamillaDSP owns the real biquads, and the
-  // authoritative /preview payload overwrites this within ~90 ms. Keep the
-  // two shelf/peak formulas in sync.
+  // ---- response math --------------------------------------------------
   function previewFreqs() {
     var out = [];
     for (var i = 0; i <= 120; i += 1) {
@@ -212,14 +203,11 @@ import {
               q: b.type === 'Peaking' ? 1.0 : undefined};
     });
   }
-  function previewPayload(profile) {
+  function responsePoints(profile) {
     profile = normalizeProfile(profile);
-    var freqs = previewFreqs();
-    if (profile.enabled === false) {
-      return {preview: [], off: true};
-    }
+    if (!profile.enabled) return [];
     var all = curveSpecs(profile).concat(simpleSpecs(profile), advancedSpecs(profile));
-    return {preview: pointsFor(all, freqs, false)};
+    return pointsFor(all, previewFreqs(), false);
   }
 
   // ---- graph rendering ------------------------------------------------
@@ -256,7 +244,7 @@ import {
     if (eqEditor.view !== 'draft' || eqEditor.mode !== 'peq' || allCollapsed || eqEditor.activeBand < 0) return -1;
     return eqEditor.activeBand;
   }
-  function renderGraph(payload, enabled) {
+  function renderGraph(points, enabled) {
     var svg = el('plot');
     if (!svg) return;
     svg.classList.toggle('off', !enabled);
@@ -275,15 +263,15 @@ import {
     // One line only: the summed response. The selected band is marked by its
     // on-curve dot + width shading (drawBandMarkers), not a second curve.
     if (enabled) {
-      html += drawArea(payload.preview || []);
+      html += drawArea(points);
     }
     var curvePts = enabled
-      ? (payload.preview || [])
+      ? points
       : [{freq_hz: 20, db: 0}, {freq_hz: 20000, db: 0}];
     html += drawPath(curvePts, 'curve');
     if (enabled) html += drawBandMarkers(curvePts);
     svg.innerHTML = html;
-    var peak = (payload.preview || []).reduce(function(m, p) { return Math.max(m, p.db); }, 0);
+    var peak = points.reduce(function(m, p) { return Math.max(m, p.db); }, 0);
     var summary = el('plot-summary');
     if (summary) {
       summary.textContent = enabled
@@ -296,8 +284,8 @@ import {
     var profile = liveProfile();
     if (!el('live-label')) return;
     el('live-label').textContent = liveLabel();
-    if (!profile) { renderGraph({preview: []}, false); return; }
-    renderGraph(previewPayload(profile), profile.enabled !== false);
+    if (!profile) { renderGraph([], false); return; }
+    renderGraph(responsePoints(profile), profile.enabled !== false);
   }
 
   // ---- view rendering -------------------------------------------------
@@ -557,23 +545,6 @@ import {
   }
 
   // ---- backend integration -------------------------------------------
-  function schedulePreview() {
-    renderLiveGraph();          // optimistic local graph
-    window.clearTimeout(previewTimer);
-    previewTimer = window.setTimeout(preview, 90);
-  }
-  async function preview() {
-    var seq = ++previewSeq;
-    try {
-      var payload = await postJSON('./preview',
-        liveProfile() || Object.assign(FLAT(), {enabled: false}));
-      if (seq !== previewSeq) return;
-      var profile = liveProfile();
-      renderGraph(payload, profile ? profile.enabled !== false : false);
-    } catch (e) {
-      if (seq === previewSeq) status('Could not preview EQ: ' + e.message, true);
-    }
-  }
   function scheduleLiveDraft(immediate) {
     liveSeq += 1; livePending = true;
     window.clearTimeout(liveTimer);
@@ -716,8 +687,8 @@ import {
     eqEditor.activeBand = 0; resetEqEditor(); eqEditor.view = 'draft';
     status('Editing ' + entry.name + '.'); render(); requestLiveSource({immediate: true});
   }
-  // Body re-render + optimistic graph (via schedulePreview) + live audio.
-  function onDraftChanged(immediate) { renderDraft(); schedulePreview(); requestLiveSource({immediate: immediate}); }
+  // Body re-render + graph + live audio.
+  function onDraftChanged(immediate) { renderDraft(); renderLiveGraph(); requestLiveSource({immediate: immediate}); }
   function refreshDraftActionState() {
     var dirty = draftModified();
     el('view-body').querySelectorAll('[data-dirty-action]').forEach(function(btn) {
@@ -749,12 +720,9 @@ import {
   }
 
   // ---- events ---------------------------------------------------------
-  // The Off/Saved/Draft tabs only exist on the solo page; a follower omits them.
-  if (!followerMode && pageMode === 'eq') {
-    ['off', 'saved', 'draft'].forEach(function(v) {
-      el('tab-' + v).addEventListener('click', function() { if (eqEditor.view !== v) setView(v); });
-    });
-  }
+  ['off', 'saved', 'draft'].forEach(function(v) {
+    el('tab-' + v).addEventListener('click', function() { if (eqEditor.view !== v) setView(v); });
+  });
   el('back').addEventListener('click', function(e) { e.preventDefault(); window.location.href = '/sound/'; });
 
   el('view-body').addEventListener('click', function(ev) {
@@ -813,7 +781,7 @@ import {
     var field = ev.target.getAttribute('data-field');
     var range = ev.target.getAttribute('data-range');
     // Continuous drag (this 'input' stream, one event per tick): update the
-    // draft and the instant local/optimistic graph, but do not send a live
+    // draft and the local graph, but do not send a live
     // draft — that would duck audio once per tick (#3309 rejected skipping
     // the duck itself; this skips the redundant sends instead). The single
     // live-draft send fires on 'change' (release/keyboard-step commit) below.
@@ -824,7 +792,7 @@ import {
       positionThumb(ev.target);
       refreshActiveCount();
       refreshDraftActionState();
-      schedulePreview();
+      renderLiveGraph();
     } else if (range) {
       var row = ev.target.closest('.band-row');
       var bi = Number(row.getAttribute('data-index'));
@@ -838,7 +806,7 @@ import {
       if (ro) ro.textContent = range === 'freq' ? fmtFreq(band.freq_hz) : (range === 'gain' ? fmtDb(band.gain_db) + ' dB' : fmtQ(band.q));
       positionThumb(ev.target);
       refreshDraftActionState();
-      schedulePreview();
+      renderLiveGraph();
     }
   });
   el('view-body').addEventListener('input', function(ev) {
@@ -857,7 +825,7 @@ import {
       positionThumb(ev.target);
       refreshActiveCount();
       refreshDraftActionState();
-      schedulePreview(); requestLiveSource({immediate: false});
+      renderLiveGraph(); requestLiveSource({immediate: false});
       return;
     }
     // Advanced EQ band sliders (data-range): the 'input' stream above already
@@ -865,7 +833,7 @@ import {
     // audio. The drag has now ended (or a keyboard step committed) — send
     // the one live-draft for it.
     if (range) {
-      schedulePreview(); requestLiveSource({immediate: false});
+      renderLiveGraph(); requestLiveSource({immediate: false});
     }
   });
   el('view-body').addEventListener('keydown', function(ev) {

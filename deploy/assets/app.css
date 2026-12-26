@@ -10,9 +10,9 @@
      * THIS file = design TOKENS + base reset + fonts + shared
        component PRIMITIVES (.page, .eyebrow, .segmented, .btn, …).
        Anything used by more than one page belongs here.
-     * Page-specific components live in each page's own <style>
-       block (passed as page_css to canonical_page) — e.g. the
-       sound page's EQ graph and band editor. Don't add
+     * Page-specific components live in each page's own sheet,
+       /assets/<page>/<page>.css (canonical_page's page_css_href) —
+       e.g. the sound page's EQ graph and band editor. Don't add
        single-page rules here.
 
    This file is the single source of truth for the design tokens,
@@ -791,26 +791,31 @@ svg { display: block; }
   border-radius: var(--radius-sm);
   background: var(--foreground-005);
 }
+/* A numbered how-to list: <ol class="steps">. */
+ol.steps { padding-left: 1.3em; margin: 8px 0; }
+ol.steps > li { margin-bottom: 8px; line-height: 1.5; }
+/* A read-only value beside its data-copy button (shared/js/copy.js). */
+.copy-row { display: flex; gap: 8px; align-items: stretch; flex-wrap: wrap; }
+.copy-row input {
+  flex: 1 1 14em; min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--foreground);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+}
 /* One line of live status text: <p class="status-line" role="status"
-   aria-live="polite">…</p>. An optional leading dot
-   (<span class="status-line__dot">) reads currentColor, so it tints with
-   --err. --boot is the full-page "module hasn't rendered yet" placeholder a
-   client-rendered page shows until its ES module graph replaces it. */
+   aria-live="polite">…</p>. --boot is the full-page "module hasn't rendered
+   yet" placeholder a client-rendered page shows until its ES module graph
+   replaces it. */
 .status-line {
   min-height: 1.3em;
   margin-top: 16px;
   padding: 0 4px;
   font-size: 12px;
   color: var(--muted);
-}
-.status-line__dot {
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  margin-right: 6px;
-  border-radius: 9999px;
-  background: currentColor;
-  vertical-align: middle;
 }
 .status-line--err { color: var(--danger); }
 .status-line--boot { padding: 3rem 1.5rem; text-align: center; }

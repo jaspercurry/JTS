@@ -62,7 +62,6 @@ def _render(weather_state=None, csrf_token="x" * 43,
 
 def test_render_links_page_css():
     out = _render()
-    assert weather_setup.WEATHER_PAGE_CSS_HREF == "/assets/weather/weather.css"
     assert "/assets/weather/weather.css?v=" in out
 
 
@@ -295,11 +294,10 @@ def test_apply_save_geocodes_and_writes_weather_location(monkeypatch):
         display_name="Tampa, Hillsborough County, Florida, United States",
         source="nominatim",
     ))
-    new, err = weather_setup._apply_save(
+    new = weather_setup._apply_save(
         {"location": "Tampa, FL", "units": "fahrenheit"},
         {},
     )
-    assert err is None
     assert new[weather_setup.LAT_ENV] == "27.951"
     assert new[weather_setup.LON_ENV] == "-82.457"
     assert "Tampa" in new[weather_setup.DISPLAY_NAME_ENV]
@@ -312,19 +310,16 @@ def test_manual_coordinates_bypass_geocoding(monkeypatch, lat, lon):
         pytest.fail("manual coords should not call geocode")
 
     monkeypatch.setattr(geocode_mod, "geocode", fail)
-    current = {"foo": "preserved"}
-    new, err = weather_setup._apply_save(
-        {"manual_lat": lat, "manual_lon": lon, "location": "unused"}, current,
-    )
+    form = {"manual_lat": lat, "manual_lon": lon, "location": "unused"}
     if lat == "40.758292":
-        assert err is None
+        new = weather_setup._apply_save(form, {"foo": "preserved"})
         assert new[weather_setup.LAT_ENV] == "40.758"
         assert new[weather_setup.LON_ENV] == "-73.985"
         assert new[weather_setup.DISPLAY_NAME_ENV] == "Manual: 40.758, -73.985"
         assert new["foo"] == "preserved"
     else:
-        assert err is not None
-        assert new is current
+        with pytest.raises(ValueError):
+            weather_setup._apply_save(form, {})
 
 
 def test_weather_handler_save_writes_env_and_restarts(monkeypatch, tmp_path):

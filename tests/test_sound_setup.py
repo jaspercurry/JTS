@@ -716,8 +716,6 @@ def test_index_html_renders_the_page_shell_for_its_mode(page_mode, title):
     assert "/assets/sound-profile/sound.css?v=" in html  # linked, not inlined
     assert "<style>" not in html
     assert f'class="app-header__title">{title}' in html
-    assert 'id="sound-page-data"' in html
-    assert f'"mode": "{page_mode}"' in html
     # The editor is a static ES module (served + revalidated by nginx), the
     # same delivery model as /system/, with no inline logic left in the page.
     module = {"eq": "main", "speaker": "speaker", "output": "output"}[page_mode]
@@ -759,21 +757,6 @@ def test_the_page_mode_header_picks_the_page(tmp_path: Path, header, title):
 
     assert f"<title>{title}</title>" in html
     assert f'class="app-header__title">{title}' in html
-
-
-def _island_payload(html: str, element_id="sound-page-data") -> dict:
-    marker = f'id="{element_id}"'
-    start = html.index(">", html.index(marker)) + 1
-    return json.loads(html[start : html.index("</script>", start)])
-
-
-@pytest.mark.parametrize("follower", [False, True])
-@pytest.mark.parametrize("page_mode", ["eq", "speaker", "output"])
-def test_sound_page_island_carries_page_identity(monkeypatch, follower, page_mode):
-    monkeypatch.setattr(sound_setup, "bonded_follower_active", lambda: follower)
-    assert _island_payload(sound_setup._index_html(page_mode=page_mode).decode()) == {
-        "mode": page_mode, "follower": follower,
-    }
 
 
 @pytest.mark.parametrize("manual,code", [
@@ -2182,7 +2165,7 @@ def test_the_sound_module_passes_its_harness_scenario(sound_harness_out, scenari
     assert {scenario: True} in sound_harness_out["results"]
 
 
-def test_state_payload_contains_stock_curves_profiles_and_preview(tmp_path: Path):
+def test_state_payload_contains_stock_curves_and_profiles(tmp_path: Path):
     payload = sound_setup._state_payload(
         SoundProfile(curve_id="harman"),
         library_path=tmp_path / "sound_profiles.json",
@@ -2196,7 +2179,6 @@ def test_state_payload_contains_stock_curves_profiles_and_preview(tmp_path: Path
         "stock:bk",
     ]
     assert payload["profile"]["curve_id"] == "harman"
-    assert payload["preview"]
     assert "components" not in payload  # single-line graph: no per-band overlay data
     assert payload["limits"]["max_parametric_bands"] == 8
     # Cut-filter Q ceiling is exposed so the UI's Width slider can bound HP/LP.

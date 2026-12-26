@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Render harness for /wifi/ (deploy/assets/wifi/js/main.js). Loads the real
-// module (dom.js/escape.js run for real; only the network-touching
-// http.js/dialog.js imports are stubbed), drives its exported
+// module (dom.js/escape.js/http.js run for real over a fetch stub; only
+// dialog.js is stubbed), drives its exported
 // fetchState()/rescan() with fixture /state and /scan payloads, and asserts
 // the resulting DOM *structure* (tags, classes, ids, data-* attrs, child
 // counts) — never copy/prose, which changes for reasons unrelated to
@@ -82,6 +82,7 @@ globalThis.document = {
   createElementNS: (_ns, tag) => new El(tag),
   createTextNode: (text) => ({ nodeType: 3, textContent: String(text) }),
   getElementById: (id) => BY_ID.get(id) || null,
+  querySelector: () => null,
   addEventListener() {},
 };
 
@@ -109,9 +110,6 @@ function findAll(node, pred, out = []) {
 function hasClass(node, cls) { return !!(node && node.classList && node.classList.contains(cls)); }
 
 // ---- load the real module ----
-// jsonHeaders/jtsConfirm/jtsAlert are network/dialog-touching; every path
-// this harness exercises (fetchState, rescan with radioOn already true)
-// either never reaches them or only needs a harmless stand-in.
 let fixtureState = null;
 let fixtureScan = null;
 // Set by the connect-failure and state-fetch-failure cases below; both
@@ -123,31 +121,34 @@ globalThis.fetch = async (url) => {
     if (stateFetchShouldThrow) throw new Error("network down");
     return { ok: true, json: async () => fixtureState };
   }
-  if (url === "./scan") return { ok: true, json: async () => fixtureScan };
+  if (url === "./scan") {
+    const ok = fixtureScan.ok !== false;
+    return { ok, status: ok ? 200 : 502, json: async () => fixtureScan };
+  }
   if (url === "./connect") return { ok: true, json: async () => connectResponse || {} };
   return { ok: true, json: async () => ({}) };
 };
 
+const httpUrl = pathToFileURL(repoPath("deploy/assets/shared/js/http.js")).href;
 const domUrl = pathToFileURL(repoPath("deploy/assets/shared/js/dom.js")).href;
 const escapeUrl = pathToFileURL(repoPath("deploy/assets/shared/js/escape.js")).href;
 const modulePath = process.argv[2] || repoPath("deploy/assets/wifi/js/main.js");
 
-const { fetchState, rescan, openConnect, submitConnect } = await loadEsm(modulePath, {
+const { fetchState, rescan, openConnect, closeConnect, togglePw, submitConnect } = await loadEsm(modulePath, {
   rewrite: [
-    [/^import \{ jsonHeaders, startPolling \} from "\/assets\/shared\/js\/http\.js";\n/m, ""],
+    [/"\/assets\/shared\/js\/http\.js"/, `"${httpUrl}"`],
     [/^import \{ jtsConfirm, jtsAlert \} from "\/assets\/shared\/js\/dialog\.js";\n/m, ""],
     [/"\/assets\/shared\/js\/escape\.js"/, `"${escapeUrl}"`],
     [/"\/assets\/shared\/js\/dom\.js"/, `"${domUrl}"`],
   ],
   prelude:
-    "const jsonHeaders = () => ({});\n" +
     "const jtsConfirm = async () => true;\n" +
     "const jtsAlert = async () => {};\n",
   // The delegated click handler + startPolling(fetchState, ...) boot call —
   // this harness calls fetchState()/rescan() directly and never wants the
   // module reaching for a real network timer.
   truncateBefore: "\n// Bootstrap",
-  exportNames: ["fetchState", "rescan", "openConnect", "submitConnect"],
+  exportNames: ["fetchState", "rescan", "openConnect", "closeConnect", "togglePw", "submitConnect"],
 });
 
 // ---- current-network card + radio toggle, parametrized over states ----
@@ -264,6 +265,11 @@ const SCAN_HEALTH_CASES = [
     scan: { degraded: false, suspect: true, debug: {} },
     note: ["scan-note"],
   },
+  {
+    name: "refused",
+    answer: { ok: false, message: "nope" },
+    note: ["scan-note", "warn"],
+  },
 ];
 
 // rescan() no-ops unless the module's internal state already has radioOn —
@@ -275,7 +281,7 @@ fixtureState = {
 await fetchState();
 
 for (const c of SCAN_HEALTH_CASES) {
-  fixtureScan = {
+  fixtureScan = c.answer || {
     networks: [{ ssid: "N", secured: false, channel: 1, signal: 50, inUse: false }],
     scan: c.scan,
   };
@@ -324,6 +330,20 @@ for (const c of AVAIL_CASES) {
     assert.ok(head, `${c.name}: ${n.ssid} has a .head`);
     assert.equal(head.getAttribute("data-action"), "open-connect", `${c.name}: head data-action`);
     assert.equal(head.getAttribute("data-ssid"), n.ssid, `${c.name}: head data-ssid`);
+    assert.equal(head.tagName, "button", `${c.name}: head takes the keyboard`);
+    const expanded = () => head.getAttribute("aria-expanded");
+    assert.equal(expanded(), "false", `${c.name}: ${n.ssid} starts closed`);
+    openConnect(n.ssid);
+    assert.equal(expanded(), "true", `${c.name}: ${n.ssid} opens`);
+    const [showPw] = findAll(row, (r) => hasClass(r, "show-pw"));
+    assert.equal(showPw ? showPw.tagName : null, n.secured ? "button" : null);
+    if (showPw) {
+      togglePw(showPw);
+      assert.equal(document.getElementById(showPw.getAttribute("aria-controls")).type, "text");
+      assert.equal(showPw.getAttribute("aria-pressed"), "true");
+    }
+    closeConnect(n.ssid);
+    assert.equal(expanded(), "false", `${c.name}: ${n.ssid} closes`);
     const badges = findAll(row, (r) => hasClass(r, "badge") && hasClass(r, "badge--ok"));
     assert.equal(badges.length > 0, !!n.inUse, `${c.name}: ${n.ssid} "Connected" badge matches inUse`);
   }

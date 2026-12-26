@@ -5,6 +5,7 @@
 """Page rendering for the /assistant/transit/ wizard."""
 from __future__ import annotations
 
+import functools
 import html
 import logging
 import os
@@ -21,7 +22,7 @@ from ..transit.bus import parse_bus_stops
 from jasper.platform.env_load import BASE_ENV_PATH, TRANSIT_ENV_PATH, parse_bool_value, GOOGLE_ROUTES_ENV_PATH
 from jasper.platform.secret_redaction import redact_secrets
 from ._common import csrf_field_html, mask_secret, value_for_env as _value_for
-from .chrome import canonical_banner, canonical_header, canonical_page
+from .chrome import canonical_page
 
 logger = logging.getLogger(__name__)
 
@@ -89,43 +90,14 @@ def _badge_html(configured: bool) -> str:
 # ----------------------------------------------------------------------
 
 
-# Page-specific CSS for the picker rows, cluster headings, locked-bus card,
-# home location panel, and no-coverage card lives in the static stylesheet
-# served from /assets/ (cache-busted by build SHA via canonical_page). Shared
-# primitives (cards, fields, buttons, badges, banner, toggle) come from
-# app.css.
-TRANSIT_CSS_HREF = "/assets/transit/transit.css"
-
-
-def wrap_transit_page(
-    title: str,
-    body_main: str,
-    *,
-    status_msg: str = "",
-    back_href: str = "/assistant/",
+def transit_page(
+    body: str, *, status_msg: str = "", back_href: str = "/assistant/",
 ) -> bytes:
-    """Assemble the canonical document shell around the page's <main> content.
-
-    ``body_main`` is the inner HTML of ``<main class="page">`` (everything
-    below the sticky header and the flash banner). This helper prepends the
-    canonical header + banner, wraps the content in ``<main>``, appends the
-    page's ES module, and hands the lot to ``canonical_page`` so the shared
-    stylesheet, CSRF meta tag, and icon sprite are emitted once."""
-    body = (
-        canonical_header(title, back_href=back_href)
-        + '\n<main class="page">\n'
-        + canonical_banner(status_msg)
-        + body_main
-        + '\n</main>\n'
-        + '<script type="module" src="/assets/transit/js/main.js"></script>'
-    )
-    # csrf_token is woven into the forms via csrf_field_html already; the meta
-    # tag is unused by this page's module (it posts via real forms, not fetch)
-    # but canonical_page only emits it when a token is passed, so pass "" and
-    # rely on the hidden form fields for CSRF. Page CSS rides as a real,
-    # lintable static file (page_css_href), the preferred canonical form.
+    """No CSRF meta tag: the page posts real forms, each with its own field."""
     return canonical_page(
-        title, body, page_css_href=TRANSIT_CSS_HREF,
+        "Transit", body, page_css_href="/assets/transit/transit.css",
+        back_href=back_href, status_msg=status_msg,
+        module="/assets/transit/js/main.js",
     )
 
 
@@ -698,21 +670,22 @@ def index_html(
     back_href: str = "/assistant/",
 ) -> bytes:
     routes_state = routes_state or {}
+    page = functools.partial(
+        transit_page, status_msg=status_msg, back_href=back_href,
+    )
 
     if home is None:
         body = f"""
 <p class="form-hint">Configure travel and transit settings for the speaker.</p>
 {_home_section_html(home)}"""
-        return wrap_transit_page(
-            "Transit", body, status_msg=status_msg, back_href=back_href,
-        )
+        return page(body)
 
     coords = (home.lat, home.lon)
     providers_covering = covering(*coords)
     if not providers_covering:
         save_form = f"""
 <form method="post" action="save" id="save-form">
-  {csrf_field_html(csrf_token) if csrf_token else ''}
+  {csrf_field_html(csrf_token)}
   <p class="eyebrow">Travel options</p>
   {_travel_routes_card_html(state, routes_state)}
 
@@ -727,9 +700,7 @@ def index_html(
 {save_form}
 {_no_coverage_html()}
 {_advanced_section_html(state)}"""
-        return wrap_transit_page(
-            "Transit", body, status_msg=status_msg, back_href=back_href,
-        )
+        return page(body)
 
     # Per-provider card dispatch. Discovery (bbox + find_stops_near
     # + validate_credentials) is data-driven from the REGISTRY, but
@@ -760,7 +731,7 @@ def index_html(
 
     save_form = f"""
 <form method="post" action="save" id="save-form">
-  {csrf_field_html(csrf_token) if csrf_token else ''}
+  {csrf_field_html(csrf_token)}
   <p class="eyebrow">Travel and transit options</p>
   {''.join(cards)}
 
@@ -785,9 +756,7 @@ def index_html(
 <form method="post" action="clear" id="clear-form" class="clear-form"
       data-confirm="Clear all saved transit settings? Subway and bus tools will stop responding until reconfigured."
       data-confirm-danger="1">
-  {csrf_field_html(csrf_token) if csrf_token else ''}
+  {csrf_field_html(csrf_token)}
   <button type="submit" class="btn btn--danger">Clear all transit settings</button>
 </form>"""
-    return wrap_transit_page(
-        "Transit", body, status_msg=status_msg, back_href=back_href,
-    )
+    return page(body)

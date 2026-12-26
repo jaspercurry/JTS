@@ -21,14 +21,15 @@ from jasper.platform.log_event import log_event
 from jasper.local_sources.music_sources import MUSIC_SOURCE_SPECS, Source
 from jasper.local_sources.source_intent import request_source_intent, source_intent_enabled
 from ._common import (
+    JsonAnswer,
     JsonBodyError,
+    Refused,
     WizardHandler,
     begin_request,
     read_json_object,
     send_html_response,
-    send_json_response,
 )
-from .chrome import canonical_banner, canonical_header, canonical_page, toggle_html
+from .chrome import canonical_page, toggle_html
 
 logger = logging.getLogger(__name__)
 
@@ -148,11 +149,7 @@ def _index_html(csrf_token: str = "", *, status_msg: str = "") -> bytes:
             ),
         ),
     ])
-    body = f"""
-{canonical_header("Playback sources")}
-<main class="page">
-  {canonical_banner(status_msg)}
-  <p class="form-hint">Turn each playback source on or off. Every choice
+    body = f"""  <p class="form-hint">Turn each playback source on or off. Every choice
   persists across reboots, including Bluetooth. USB Audio Input is off by
   default — flip it on to use JTS as a USB audio output
   for a computer plugged into the Pi's USB data/OTG port through a
@@ -163,13 +160,11 @@ def _index_html(csrf_token: str = "", *, status_msg: str = "") -> bytes:
     <div class="sources" id="sources">
       {state_error}{pair_note}{rows}
     </div>
-  </section>
-</main>
-<script type="module" src="/assets/sources/js/main.js"></script>
-"""
+  </section>"""
     return canonical_page(
-        "Playback sources", body, csrf_token=csrf_token,
+        "Playback sources", body, csrf_token=csrf_token, status_msg=status_msg,
         page_css_href="/assets/sources/sources.css",
+        back_href="/", module="/assets/sources/js/main.js",
     )
 
 
@@ -181,40 +176,31 @@ def _get_index(handler: _Handler) -> None:
     )
 
 
-def _get_state(handler: _Handler) -> None:
+def _get_state(_handler: _Handler) -> dict[str, Any]:
     try:
-        send_json_response(handler, source_status.read_source_status())
+        return source_status.read_source_status()
     except Exception as e:  # noqa: BLE001
         logger.exception("/state failed")
-        send_json_response(handler, {"error": str(e)}, status=502)
+        raise Refused(str(e), 502) from e
 
 
-def _post_set(handler: _Handler) -> None:
+def _post_set(handler: _Handler) -> JsonAnswer:
     body = handler._read_json()
     source = str(body.get("source") or "")
     if source not in VALID_SOURCES:
-        send_json_response(handler, {"error": f"unknown source {source!r}"}, status=400)
-        return
+        raise Refused(f"unknown source {source!r}")
     enabled_value = body.get("enabled")
     if not isinstance(enabled_value, bool):
-        send_json_response(
-            handler, {"error": "enabled must be true or false"}, status=400,
-        )
-        return
+        raise Refused("enabled must be true or false")
     enabled = enabled_value
     if source_status.sources_parked():
         # The pair owns its input surface while bonded. Keep a follower
         # from accumulating hidden member-local desired changes that
         # would surprise the household on unpair.
-        send_json_response(
-            handler,
-            {"error": "sources are managed by the stereo "
-                      "pair while this speaker is a "
-                      "follower — unpair on /sound/pair/ to "
-                      "change local sources"},
-            status=409,
+        raise Refused(
+            "sources are managed by the stereo pair while this speaker is a "
+            "follower — unpair on /sound/pair/ to change local sources", 409,
         )
-        return
     try:
         _apply(source, enabled)
     except Exception as e:  # noqa: BLE001
@@ -237,10 +223,8 @@ def _post_set(handler: _Handler) -> None:
             else:
                 payload["desired"] = durable_desired
                 payload["intentRecorded"] = durable_desired is enabled
-            send_json_response(handler, payload, status=502)
-        else:
-            send_json_response(handler, {"error": str(e), "state": state}, status=502)
-        return
+            return payload, 502
+        return {"error": str(e), "state": state}, 502
     log_event(
         logger,
         "sources.set",
@@ -255,32 +239,23 @@ def _post_set(handler: _Handler) -> None:
         state = source_status.read_source_status()
     except Exception as e:  # noqa: BLE001
         logger.exception("/set readback failed")
-        send_json_response(
-            handler,
-            {"error": str(e), "desired": enabled, "intentRecorded": True},
-            status=502,
-        )
-        return
-    send_json_response(handler, state)
+        return {"error": str(e), "desired": enabled, "intentRecorded": True}, 502
+    return state
 
 
-def _post_reset_airplay(handler: _Handler) -> None:
+def _post_reset_airplay(_handler: _Handler) -> JsonAnswer:
     try:
         result = asyncio.run(mux_socket_command(
             wire.mux_preempt(Source.AIRPLAY.value), timeout=6.0,
         ))
-    except (OSError, RuntimeError):
+    except (OSError, RuntimeError) as e:
         logger.exception("AirPlay session reset unavailable")
-        send_json_response(
-            handler, {"error": "Could not reach AirPlay controls. Try again."},
-            status=503,
-        )
-        return
+        raise Refused("Could not reach AirPlay controls. Try again.", 503) from e
     cleanup = result.get("airplay_session_cleanup", {})
     confirmed = cleanup.get("status") == "ok"
     if not confirmed:
         result["error"] = "AirPlay reset was not confirmed. Try again."
-    send_json_response(handler, result, status=200 if confirmed else 502)
+    return result, 200 if confirmed else 502
 
 
 _GET_ROUTES = {"/": _get_index, "/state": _get_state}

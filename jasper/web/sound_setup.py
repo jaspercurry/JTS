@@ -5,9 +5,9 @@
 """Shared backend for three Sound pages: /sound/eq/, /sound/speaker/, /sound/output/.
 
 nginx names the page in ``X-JTS-Sound-Page`` and strips the public prefix, so
-the routes this server answers are the bare paths listed in
-``do_GET``/``do_POST`` below. EQ owns preference profiles, Speaker setup owns
-the driver/layout domain, Output owns the I2S HAT and volume shaping.
+the routes this server answers are the bare paths of the tables below. EQ owns
+preference profiles, Speaker setup owns the driver/layout domain, Output owns
+the I2S HAT and volume shaping.
 
 The page is built on the canonical design system (jasper.web.chrome.
 canonical_page + /assets/app.css). The view's Off / Saved / Draft tabs
@@ -21,12 +21,11 @@ lives in the backend and is untouched here.
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import os
-import sys
 import time
 import urllib.parse
+from collections.abc import Coroutine
 from contextlib import AbstractContextManager
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -53,37 +52,30 @@ from jasper.sound.settings import load_sound_settings
 
 from ..control.service_restart import bonded_follower_active
 from ._common import (
-    JsonBodyError,
+    JsonAnswer,
+    Refused,
+    RouteFn,
+    WizardHandler,
     begin_request,
     bonded_follower_leader_web_url,
-    dispatch_get,
-    dispatch_post,
+    json_body,
     read_json_object,
     route_path,
     send_html_response,
-    send_json_response,
-    send_route_failure,
 )
 from .chrome import (
-    canonical_header,
     canonical_page,
     follower_delegation_page,
-    json_island,
 )
 from .volume_floor_tone import VOLUME_FLOOR_TONE_SESSION
 from . import sound_speaker_setup
 from .sound_active_speaker import (
-    _cardioid_compare_payload,
-    _save_i2s_hat_payload,
-)
-
-# Builders are resolved by name so route calls use the current module binding.
-from .sound_active_speaker import (  # noqa: F401 - resolved by name
     _active_speaker_baseline_profile_payload,
     _active_speaker_tuning_handoff_payload,
+    _cardioid_compare_payload,
     _output_topology_payload,
+    _save_i2s_hat_payload,
 )
-
 from .sound_profile_apply import (
     _EQ_CARRIER_NOT_PROBED,
     _apply_profile,
@@ -123,8 +115,29 @@ def _coerce_page_mode(page_mode: str) -> str:
     return page_mode if page_mode in _PAGE_PATHS else "eq"
 
 
-def _sound_page_island(*, page_mode: str, follower: bool) -> str:
-    return json_island("sound-page-data", {"mode": page_mode, "follower": follower})
+PAGE_CSS_HREF = "/assets/sound-profile/sound.css"
+_VIEW_BODY = """
+  <div id="view-body"></div>
+  <div class="status-line" id="status" role="status" aria-live="polite"></div>
+"""
+_EQ_TABS = (
+    '<div><div class="segmented" role="tablist" aria-label="Sound source">'
+    '<button class="segmented__btn" id="tab-off" data-view="off" aria-pressed="true">Off</button>'
+    '<button class="segmented__btn" id="tab-saved" data-view="saved" aria-pressed="false">Saved</button>'
+    '<button class="segmented__btn" id="tab-draft" data-view="draft" aria-pressed="false">Draft</button>'
+    '</div></div>'
+)
+_NOW_PLAYING = """  <section class="now-playing" id="now-playing">
+    <div class="row-between">
+      <h2 class="eyebrow">Now playing</h2>
+      <span class="now-playing__label" id="live-label">Bypass</span>
+    </div>
+    <div class="graph-card">
+      <svg class="eq-graph" id="plot" viewBox="0 0 620 200" preserveAspectRatio="none"
+           role="img" aria-label="EQ response preview"></svg>
+    </div>
+    <div class="sr-only" id="plot-summary" aria-live="polite"></div>
+  </section>"""
 
 
 def _follower_sound_html(
@@ -132,35 +145,24 @@ def _follower_sound_html(
 ) -> bytes:
     """Content controls belong to the leader; local driver setup stays usable."""
     page_mode = _coerce_page_mode(page_mode)
-    local_setup = (
-        '<div id="view-body"></div>'
-        '<div class="status-line" id="status" role="status" aria-live="polite"></div>'
-        '<script type="module" src="/assets/sound-profile/js/speaker.js"></script>'
-        if page_mode == "speaker"
-        else ""
-    )
-    local_setup_link = (
-        '<a class="btn" href="/sound/speaker/">Open local speaker setup</a>'
-        if page_mode != "speaker"
-        else ""
-    )
+    local = page_mode == "speaker"
     return follower_delegation_page(
         title,
-        canonical_header(
-            title, back_href="/sound/", back_label="Sound", back_id="back"
-        ),
         "Sound is controlled by the pair leader",
         """This speaker is an active follower, so content EQ,
     room correction, and volume shaping are rendered by the leader while the
     pair is active. Local crossover and driver-protection work stays with the
     speaker that owns the DAC path.""",
-        csrf_token=csrf_token,
         leader_url=bonded_follower_leader_web_url(_PAGE_PATHS[page_mode]),
         leader_label="Open leader sound",
-        extra_actions=[local_setup_link],
-        main_extra=f"\n  {local_setup}\n",
-        page_extra=f"\n{_sound_page_island(page_mode=page_mode, follower=True)}",
-        css_href="/assets/sound-profile/sound.css",
+        extra_actions=[] if local else [
+            '<a class="btn" href="/sound/speaker/">Open local speaker setup</a>',
+        ],
+        main_extra=_VIEW_BODY if local else "",
+        csrf_token=csrf_token,
+        page_css_href=PAGE_CSS_HREF,
+        back_href="/sound/", back_label="Sound", back_id="back",
+        module="/assets/sound-profile/js/speaker.js" if local else "",
     )
 
 
@@ -175,77 +177,16 @@ def _index_html(csrf_token: str = "", *, page_mode: str = "eq") -> bytes:
     )
     if bonded_follower_active():
         return _follower_sound_html(csrf_token, page_mode=page_mode, title=title)
-    eq_tabs_html = (
-        '<div><div class="segmented" role="tablist" aria-label="Sound source">'
-        '<button class="segmented__btn" id="tab-off" data-view="off" aria-pressed="true">Off</button>'
-        '<button class="segmented__btn" id="tab-saved" data-view="saved" aria-pressed="false">Saved</button>'
-        '<button class="segmented__btn" id="tab-draft" data-view="draft" aria-pressed="false">Draft</button>'
-        '</div></div>'
-    )
-    editor_chrome = (
-        canonical_header(
-            title, back_href="/sound/", back_label="Sound", back_id="back",
-            tabs_html=eq_tabs_html, tabs_id="eq-tabs",
-        )
-        + """
-<main class="page">
-  <section class="now-playing" id="now-playing">
-    <div class="row-between">
-      <h2 class="eyebrow">Now playing</h2>
-      <span class="now-playing__label" id="live-label">Bypass</span>
-    </div>
-    <div class="graph-card">
-      <svg class="eq-graph" id="plot" viewBox="0 0 620 200" preserveAspectRatio="none"
-           role="img" aria-label="EQ response preview"></svg>
-    </div>
-    <div class="sr-only" id="plot-summary" aria-live="polite"></div>
-  </section>
-  <div id="view-body"></div>
-  <div class="status-line" id="status" role="status" aria-live="polite"></div>
-</main>
-"""
-        if page_mode == "eq"
-        else canonical_header(title, back_href="/sound/", back_label="Sound", back_id="back")
-        + """
-<main class="page">
-  <div id="view-body"></div>
-  <div class="status-line" id="status" role="status" aria-live="polite"></div>
-
-</main>
-"""
-    )
-    page_island = _sound_page_island(page_mode=page_mode, follower=False)
-    script = "main" if page_mode == "eq" else page_mode
-    body = editor_chrome + page_island + f'<script type="module" src="/assets/sound-profile/js/{script}.js"></script>'
+    is_eq = page_mode == "eq"
     return canonical_page(
         title,
-        body,
+        _NOW_PLAYING + _VIEW_BODY if is_eq else _VIEW_BODY,
         csrf_token=csrf_token,
-        page_css_href="/assets/sound-profile/sound.css",
+        page_css_href=PAGE_CSS_HREF,
+        back_href="/sound/", back_label="Sound", back_id="back",
+        tabs_html=_EQ_TABS if is_eq else "", tabs_id="eq-tabs",
+        module=f"/assets/sound-profile/js/{'main' if is_eq else page_mode}.js",
     )
-
-
-_GET_ROUTES = {
-    "/": None,
-    "/setup": None,
-    "/state": None,
-    "/output-topology": ("_output_topology_payload", "sound.output_topology"),
-    "/cardioid-compare": ("_cardioid_compare_payload", "sound.cardioid_compare"),
-    "/active-speaker/baseline-profile": (
-        "_active_speaker_baseline_profile_payload",
-        "sound.active_speaker_baseline_profile",
-    ),
-    "/active-speaker/tuning-handoff": (
-        "_active_speaker_tuning_handoff_payload",
-        "sound.active_speaker_tuning_handoff",
-    ),
-}
-
-
-def _json_route_payload(builder: str) -> dict[str, Any]:
-    """Call one :data:`_GET_ROUTES` builder, resolved at call time."""
-    fn: Callable[[], dict[str, Any]] = getattr(sys.modules[__name__], builder)
-    return fn()
 
 
 def _requested_page_mode(headers: Any) -> str:
@@ -277,6 +218,93 @@ def _eq_carrier_block(*, config_dir: str | Path, camilla_factory: Callable[[], A
         return _EQ_CARRIER_NOT_PROBED
 
 
+def _logged_view(event: str, view: Callable[[Any], JsonAnswer]) -> RouteFn:
+    """A read-only JSON route whose failure is one `event` record and a 502."""
+    def route(handler: Any) -> JsonAnswer:
+        try:
+            return view(handler)
+        except Exception as e:  # noqa: BLE001
+            log_event(logger, event, level=logging.ERROR, exc_info=True, result="error")
+            return {"error": str(e)}, 502
+    return route
+
+
+def _tuning_handoff(handler: BaseHTTPRequestHandler) -> JsonAnswer:
+    query = urllib.parse.parse_qs(urllib.parse.urlparse(handler.path).query)
+    try:
+        return _active_speaker_tuning_handoff_payload(query.get("program", ["speaker"])[0])
+    except ValueError as e:
+        return _error_body(e), HTTPStatus.BAD_REQUEST
+
+
+def _run_post_route(handler: Any, route: RouteFn, path: str) -> JsonAnswer:
+    """The seam's guarded-call hook (`post_run`). Content-DSP POSTs are the
+    pair leader's while this speaker is a bonded follower."""
+    if path in _FOLLOWER_BLOCKED_CONTENT_DSP_POSTS and bonded_follower_active():
+        log_event(
+            logger,
+            "sound.follower_content_dsp_blocked",
+            path=path,
+        )
+        raise Refused(
+            "sound profile is controlled on the pair leader "
+            "while this speaker is a follower",
+            HTTPStatus.CONFLICT,
+        )
+    try:
+        return route(handler)
+    except ValueError as e:
+        return _error_body(e), 400
+    except (OSError, RuntimeError) as e:
+        log_event(
+            logger,
+            "sound.post_dispatch_failed",
+            path=path,
+            error_type=type(e).__name__,
+            level=logging.ERROR,
+            exc_info=True,
+        )
+        return _error_body(e), 502
+
+
+def _write_profile(path: str, write: Coroutine[Any, Any, dict[str, Any]]) -> JsonAnswer:
+    try:
+        return asyncio.run(write)
+    except Exception as e:  # noqa: BLE001
+        refusal = _carrier_refusal(e)
+        if refusal is None:
+            logger.exception("sound profile apply failed")
+            return _error_body(e), 502
+        # The loaded graph cannot host EQ: a known, handled state, not a
+        # server error. 200 with a typed body, NOT the 409 used for the
+        # follower-block — the page reads reason_code/message from the body,
+        # and a 4xx would be swallowed by its `if (!resp.ok) throw` into a
+        # generic error, losing the honest reason.
+        log_event(logger, "sound.eq_blocked", path=path, reason=refusal.reason_code)
+        return refusal.to_payload()
+
+
+def _play_volume_floor(tone: Coroutine[Any, Any, dict[str, Any]]) -> JsonAnswer:
+    try:
+        return asyncio.run(tone)
+    except (OSError, RuntimeError, ValueError, TypeError) as e:
+        logger.exception("volume floor tone failed")
+        return _error_body(e), 502
+
+
+@json_body
+def _post_i2s_hat(_handler: Any, body: dict[str, Any]) -> JsonAnswer:
+    profile_id = body.get("profile_id")
+    if profile_id is not None and not isinstance(profile_id, str):
+        raise Refused("profile_id must be a string or null")
+    payload, result = _save_i2s_hat_payload(profile_id)
+    if result.get("ok"):
+        return payload
+    error = result.get("error") or result.get("stderr")
+    payload["error"] = str(error or "hardware apply failed")
+    return payload, 502
+
+
 def _make_handler(
     *,
     profile_path: str | Path,
@@ -285,361 +313,189 @@ def _make_handler(
     camilla_factory: Callable[[], Any] = _camilla,
     idle_hold: Callable[[str], AbstractContextManager[Any]] = no_hold,
 ) -> type[BaseHTTPRequestHandler]:
-    class Handler(BaseHTTPRequestHandler):
-        def log_message(self, fmt: str, *args: Any) -> None:  # noqa: A003
-            logger.info("%s - %s", self.address_string(), fmt % args)
+    # The routes live in this closure so the bodies can read the paths.
+    def _state(**fields: Any) -> dict[str, Any]:
+        return _state_payload(
+            load_profile(profile_path),
+            library_path=library_path,
+            include_library=True,
+            **fields,
+        )
 
-        def _send_html(self, body: bytes, *, status: int = 200) -> None:
-            send_html_response(self, body, status=status)
+    def _get_index(handler: BaseHTTPRequestHandler) -> None:
+        ctx = begin_request(handler)
+        send_html_response(handler, _index_html(
+            ctx["csrf_token"], page_mode=_requested_page_mode(handler.headers),
+        ))
 
-        def _send_json(self, payload: dict[str, Any], *, status: int = 200) -> None:
-            self._json_response_started = True
-            send_json_response(self, payload, status=status)
-
-        def _read_json(self, *, max_bytes: int = MAX_JSON_BYTES) -> dict[str, Any]:
-            return read_json_object(self, max_bytes=max_bytes)
-
-        def do_GET(self) -> None:  # noqa: N802
-            dispatch_get(self, get_routes)
-
-        def _dispatch_get_route(self) -> None:
-            path = route_path(self.path)
-            if path == "/":
-                ctx = begin_request(self)
-                self._send_html(
-                    _index_html(
-                        ctx["csrf_token"],
-                        page_mode=_requested_page_mode(self.headers),
-                    )
-                )
-                return
-            if path == "/state":
-                profile = load_profile(profile_path)
-                settings = load_sound_settings()
-                eq_block: Any = _EQ_CARRIER_NOT_PROBED
-                if _requested_page_mode(self.headers) == "eq":
-                    eq_block = _eq_carrier_block(
-                        config_dir=config_dir,
-                        camilla_factory=camilla_factory,
-                    )
-                self._send_json(
-                    _state_payload(
-                        profile,
-                        library_path=library_path,
-                        include_library=True,
-                        settings_snapshot=settings,
-                        eq_block=eq_block,
-                    )
-                )
-                return
-            if path == "/setup":
-                self._send_json(dict(sound_speaker_setup.load_setup_view()))
-                return
-            json_route = _GET_ROUTES.get(path)
-            if json_route is not None:
-                builder, event = json_route
-                if path == "/active-speaker/tuning-handoff":
-                    query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-                    try:
-                        self._send_json(_active_speaker_tuning_handoff_payload(
-                            query.get("program", ["speaker"])[0]))
-                    except ValueError as e:
-                        self._send_json(_error_body(e), status=HTTPStatus.BAD_REQUEST)
-                    except Exception as e:  # noqa: BLE001
-                        send_route_failure(
-                            self._send_json, e, logger=logger, event=event,
-                        )
-                    return
-                try:
-                    self._send_json(_json_route_payload(builder))
-                except Exception as e:  # noqa: BLE001
-                    send_route_failure(
-                        self._send_json, e, logger=logger, event=event,
-                    )
-                return
-            self.send_error(HTTPStatus.NOT_FOUND)
-
-        def do_POST(self) -> None:  # noqa: N802
-            self._json_response_started = False
-            dispatch_post(self, _POST_ROUTES, guard="header", run=_run_post_route)
-
-        def _dispatch_post_route(self) -> None:
-            path = route_path(self.path)
-            try:
-                raw = self._read_json(max_bytes=MAX_JSON_BYTES)
-                if path.startswith("/setup/"):
-                    self._send_json(sound_speaker_setup.update_setup(path, raw, camilla_factory=camilla_factory))
-                    return
-                if path == "/cardioid-compare":
-                    try:
-                        requested = str(raw.get("state", ""))
-                        compare = _cardioid_compare_payload(cached_only=True)
-                        if requested != "normal" and not compare["available"]:
-                            raise AuditionRefused("cardioid_compare_unavailable", "This tune cannot compare the rear output.")
-                        level = compare.get("level_match", {})
-                        trim = level.get("trim_db") if requested == level.get("louder") else 0.0
-                        state = asyncio.run(set_compare_state(requested, cam=camilla_factory(), trim_db=trim or 0.0))
-                        if state["status"] == "auditioning":
-                            start_web_audition_holder(state, camilla_factory,
-                                                     lambda: idle_hold("speaker audition"))
-                    except AuditionRefused as e:
-                        self._send_json({"error": e.reason, "message": e.detail},
-                                        status=502 if e.reason in {REFUSE_LOAD, REFUSE_RESTORE} else 409)
-                    except Exception as e:  # noqa: BLE001 - holder failures must answer after restore (ADR-0329)
-                        log_event(logger, "sound.cardioid_compare", result="error",
-                                  level=logging.ERROR, exc_info=True, error=type(e).__name__)
-                        self._send_json({"error": REFUSE_LOAD, "message": str(e)}, status=400 if isinstance(e, ValueError) else 502)
-                    else:
-                        active = state["status"] == "auditioning"
-                        self._send_json({**compare, "state": requested if active else "normal",
-                                         "expires_in_s": max(0, int(state["deadline_at"] - time.time())) if active else None})
-                    return
-                if path == "/i2s-hat":
-                    profile_id = raw.get("profile_id")
-                    if profile_id is not None and not isinstance(profile_id, str):
-                        self._send_json(
-                            {"error": "profile_id must be a string or null"},
-                            status=400,
-                        )
-                        return
-                    try:
-                        payload, result = _save_i2s_hat_payload(profile_id)
-                    except ValueError as e:
-                        self._send_json(_error_body(e), status=HTTPStatus.BAD_REQUEST)
-                        return
-                    except (OSError, RuntimeError) as e:
-                        self._send_json(_error_body(e), status=502)
-                        return
-                    if not result.get("ok"):
-                        error = result.get("error") or result.get("stderr")
-                        payload["error"] = str(error or "hardware apply failed")
-                    self._send_json(payload, status=200 if result.get("ok") else 502)
-                    return
-                if path == "/settings":
-                    try:
-                        payload = asyncio.run(
-                            _apply_settings(
-                                raw,
-                                profile_path=profile_path,
-                                library_path=library_path,
-                                config_dir=config_dir,
-                                camilla_factory=camilla_factory,
-                            )
-                        )
-                    except OSError as e:
-                        logger.exception("sound settings save failed")
-                        self._send_json(_error_body(e), status=502)
-                        return
-                    self._send_json(payload)
-                    return
-                if path == "/volume-floor/audition":
-                    try:
-                        self._send_json(
-                            asyncio.run(
-                                VOLUME_FLOOR_TONE_SESSION.start_or_update(
-                                    raw,
-                                    camilla_factory=camilla_factory,
-                                )
-                            )
-                        )
-                    except (OSError, RuntimeError, ValueError, TypeError) as e:
-                        logger.exception("volume floor audition failed")
-                        self._send_json(_error_body(e), status=502)
-                    return
-                if path == "/volume-floor/stop":
-                    try:
-                        self._send_json(
-                            asyncio.run(
-                                VOLUME_FLOOR_TONE_SESSION.stop(
-                                    camilla_factory=camilla_factory,
-                                    reason=str(raw.get("reason") or "stop"),
-                                )
-                            )
-                        )
-                    except (OSError, RuntimeError, ValueError, TypeError) as e:
-                        logger.exception("volume floor tone stop failed")
-                        self._send_json(_error_body(e), status=502)
-                    return
-                if path.startswith("/profiles/"):
-                    try:
-                        if path == "/profiles/save":
-                            requested_id = str(raw.get("id") or "")
-                            entry = save_named_profile(
-                                SoundProfile.from_mapping(raw.get("profile")),
-                                name=raw.get("name"),
-                                path=library_path,
-                                profile_id=requested_id,
-                            )
-                            action = "update" if requested_id == entry.id else "create"
-                            log_event(
-                                logger,
-                                "sound.profile_library",
-                                action=action,
-                                profile_id=entry.id,
-                                curve=entry.profile.curve_id,
-                                bands=len(entry.profile.parametric_bands),
-                            )
-                            payload = _state_payload(
-                                load_profile(profile_path),
-                                library_path=library_path,
-                                include_library=True,
-                            )
-                            payload["profile_entry"] = entry.to_payload()
-                        elif path == "/profiles/rename":
-                            entry = rename_named_profile(
-                                str(raw.get("id") or ""),
-                                name=str(raw.get("name") or ""),
-                                path=library_path,
-                            )
-                            log_event(
-                                logger,
-                                "sound.profile_library",
-                                action="rename",
-                                profile_id=entry.id,
-                                curve=entry.profile.curve_id,
-                                bands=len(entry.profile.parametric_bands),
-                            )
-                            payload = _state_payload(
-                                load_profile(profile_path),
-                                library_path=library_path,
-                                include_library=True,
-                            )
-                            payload["profile_entry"] = entry.to_payload()
-                        else:
-                            deleted_id = str(raw.get("id") or "")
-                            delete_named_profile(deleted_id, path=library_path)
-                            log_event(
-                                logger,
-                                "sound.profile_library",
-                                action="delete",
-                                profile_id=deleted_id,
-                            )
-                            payload = _state_payload(
-                                load_profile(profile_path),
-                                library_path=library_path,
-                                include_library=True,
-                            )
-                            payload["deleted_profile_id"] = deleted_id
-                    except OSError as e:
-                        logger.exception("sound profile library update failed")
-                        self._send_json(_error_body(e), status=502)
-                        return
-                    self._send_json(payload)
-                    return
-                if path == "/live-draft":
-                    raw_profile = raw.get("profile", raw)
-                else:
-                    raw_profile = raw
-                profile = SoundProfile.from_mapping(raw_profile)
-            except (JsonBodyError, UnicodeDecodeError, json.JSONDecodeError, ValueError) as e:
-                self._send_json(_error_body(e), status=400)
-                return
-            except (OSError, RuntimeError) as e:
-                if self._json_response_started:
-                    raise
-                log_event(
-                    logger,
-                    "sound.post_dispatch_failed",
-                    path=path,
-                    error_type=type(e).__name__,
-                    level=logging.ERROR,
-                    exc_info=True,
-                )
-                self._send_json(_error_body(e), status=502)
-                return
-            if path == "/preview":
-                self._send_json(_state_payload(profile))
-                return
-            try:
-                if path == "/live-draft":
-                    expected_epoch = raw.get("dsp_write_epoch")
-                    if not isinstance(expected_epoch, str) or not expected_epoch:
-                        self._send_json(
-                            {"error": "missing dsp_write_epoch"},
-                            status=400,
-                        )
-                        return
-                    payload = asyncio.run(
-                        _live_draft_profile(
-                            profile,
-                            expected_dsp_write_epoch=expected_epoch,
-                            config_dir=config_dir,
-                            profile_path=profile_path,
-                            camilla_factory=camilla_factory,
-                        )
-                    )
-                else:
-                    payload = asyncio.run(
-                        _apply_profile(
-                            profile,
-                            profile_path=profile_path,
-                            library_path=library_path,
-                            config_dir=config_dir,
-                            camilla_factory=camilla_factory,
-                        )
-                    )
-            except Exception as e:  # noqa: BLE001
-                refusal = _carrier_refusal(e)
-                if refusal is not None:
-                    # The loaded graph cannot host EQ: a known, handled state,
-                    # not a server error. 200 with a typed body, NOT the 409
-                    # used for the follower-block — the page reads
-                    # reason_code/message from the body, and a 4xx would be
-                    # swallowed by its `if (!resp.ok) throw` into a generic
-                    # error, losing the honest reason.
-                    log_event(
-                        logger,
-                        "sound.eq_blocked",
-                        path=path,
-                        reason=refusal.reason_code,
-                    )
-                    self._send_json(refusal.to_payload())
-                    return
-                logger.exception("sound profile apply failed")
-                self._send_json(_error_body(e), status=502)
-                return
-            self._send_json(payload)
-
-    def _run_post_route(
-        handler: Any, route: Callable[[Any], None], path: str,
-    ) -> None:
-        """The seam's guarded-call hook (`run=`). Content-DSP POSTs are the
-        pair leader's while this speaker is a bonded follower."""
-        if path in _FOLLOWER_BLOCKED_CONTENT_DSP_POSTS and bonded_follower_active():
-            log_event(
-                logger,
-                "sound.follower_content_dsp_blocked",
-                path=path,
+    def _get_state(handler: BaseHTTPRequestHandler) -> dict[str, Any]:
+        eq_block: Any = _EQ_CARRIER_NOT_PROBED
+        if _requested_page_mode(handler.headers) == "eq":
+            eq_block = _eq_carrier_block(
+                config_dir=config_dir, camilla_factory=camilla_factory,
             )
-            handler._send_json(
-                {
-                    "error": (
-                        "sound profile is controlled on the pair leader "
-                        "while this speaker is a follower"
-                    ),
-                },
-                status=HTTPStatus.CONFLICT,
-            )
-            return
-        route(handler)
+        return _state(settings_snapshot=load_sound_settings(), eq_block=eq_block)
 
-    get_routes = dict.fromkeys(_GET_ROUTES, Handler._dispatch_get_route)
+    def _get_setup(_handler: BaseHTTPRequestHandler) -> dict[str, Any]:
+        return dict(sound_speaker_setup.load_setup_view())
 
-    _POST_ROUTES = {
-        **dict.fromkeys(("/setup/layout", "/setup/save-layout", "/setup/details", "/setup/research", "/setup/geometry",
-                         "/setup/apply", "/setup/reset"), Handler._dispatch_post_route),
-        "/cardioid-compare": Handler._dispatch_post_route,
-        "/apply": Handler._dispatch_post_route,
-        "/live-draft": Handler._dispatch_post_route,
-        "/preview": Handler._dispatch_post_route,
-        "/settings": Handler._dispatch_post_route,
-        "/volume-floor/audition": Handler._dispatch_post_route,
-        "/volume-floor/stop": Handler._dispatch_post_route,
-        "/profiles/save": Handler._dispatch_post_route,
-        "/profiles/rename": Handler._dispatch_post_route,
-        "/profiles/delete": Handler._dispatch_post_route,
-        "/i2s-hat": Handler._dispatch_post_route,
+    @json_body
+    def _post_setup(handler: BaseHTTPRequestHandler, body: dict[str, Any]) -> dict[str, Any]:
+        return sound_speaker_setup.update_setup(
+            route_path(handler.path), body, camilla_factory=camilla_factory,
+        )
+
+    @json_body
+    def _post_cardioid_compare(_handler: Any, body: dict[str, Any]) -> JsonAnswer:
+        try:
+            requested = str(body.get("state", ""))
+            compare = _cardioid_compare_payload(cached_only=True)
+            if requested != "normal" and not compare["available"]:
+                raise AuditionRefused("cardioid_compare_unavailable", "This tune cannot compare the rear output.")
+            level = compare.get("level_match", {})
+            trim = level.get("trim_db") if requested == level.get("louder") else 0.0
+            state = asyncio.run(set_compare_state(requested, cam=camilla_factory(), trim_db=trim or 0.0))
+            if state["status"] == "auditioning":
+                start_web_audition_holder(state, camilla_factory,
+                                         lambda: idle_hold("speaker audition"))
+        except AuditionRefused as e:
+            return ({"error": e.reason, "message": e.detail},
+                    502 if e.reason in {REFUSE_LOAD, REFUSE_RESTORE} else 409)
+        except Exception as e:  # noqa: BLE001 - holder failures must answer after restore (ADR-0329)
+            log_event(logger, "sound.cardioid_compare", result="error",
+                      level=logging.ERROR, exc_info=True, error=type(e).__name__)
+            return {"error": REFUSE_LOAD, "message": str(e)}, 400 if isinstance(e, ValueError) else 502
+        active = state["status"] == "auditioning"
+        return {**compare, "state": requested if active else "normal",
+                "expires_in_s": max(0, int(state["deadline_at"] - time.time())) if active else None}
+
+    @json_body
+    def _post_apply(_handler: Any, body: dict[str, Any]) -> JsonAnswer:
+        return _write_profile("/apply", _apply_profile(
+            SoundProfile.from_mapping(body),
+            profile_path=profile_path,
+            library_path=library_path,
+            config_dir=config_dir,
+            camilla_factory=camilla_factory,
+        ))
+
+    @json_body
+    def _post_live_draft(_handler: Any, body: dict[str, Any]) -> JsonAnswer:
+        profile = SoundProfile.from_mapping(body.get("profile", body))
+        expected_epoch = body.get("dsp_write_epoch")
+        if not isinstance(expected_epoch, str) or not expected_epoch:
+            raise Refused("missing dsp_write_epoch")
+        return _write_profile("/live-draft", _live_draft_profile(
+            profile,
+            expected_dsp_write_epoch=expected_epoch,
+            config_dir=config_dir,
+            profile_path=profile_path,
+            camilla_factory=camilla_factory,
+        ))
+
+    @json_body
+    def _post_settings(_handler: Any, body: dict[str, Any]) -> dict[str, Any]:
+        return asyncio.run(_apply_settings(
+            body,
+            profile_path=profile_path,
+            library_path=library_path,
+            config_dir=config_dir,
+            camilla_factory=camilla_factory,
+        ))
+
+    @json_body
+    def _post_volume_floor_audition(_handler: Any, body: dict[str, Any]) -> JsonAnswer:
+        return _play_volume_floor(VOLUME_FLOOR_TONE_SESSION.start_or_update(
+            body, camilla_factory=camilla_factory,
+        ))
+
+    @json_body
+    def _post_volume_floor_stop(_handler: Any, body: dict[str, Any]) -> JsonAnswer:
+        return _play_volume_floor(VOLUME_FLOOR_TONE_SESSION.stop(
+            camilla_factory=camilla_factory, reason=str(body.get("reason") or "stop"),
+        ))
+
+    def _entry_saved(entry: Any, action: str) -> dict[str, Any]:
+        log_event(
+            logger,
+            "sound.profile_library",
+            action=action,
+            profile_id=entry.id,
+            curve=entry.profile.curve_id,
+            bands=len(entry.profile.parametric_bands),
+        )
+        return {**_state(), "profile_entry": entry.to_payload()}
+
+    @json_body
+    def _post_profile_save(_handler: Any, body: dict[str, Any]) -> dict[str, Any]:
+        requested_id = str(body.get("id") or "")
+        entry = save_named_profile(
+            SoundProfile.from_mapping(body.get("profile")),
+            name=body.get("name"),
+            path=library_path,
+            profile_id=requested_id,
+        )
+        return _entry_saved(entry, "update" if requested_id == entry.id else "create")
+
+    @json_body
+    def _post_profile_rename(_handler: Any, body: dict[str, Any]) -> dict[str, Any]:
+        entry = rename_named_profile(
+            str(body.get("id") or ""), name=str(body.get("name") or ""), path=library_path,
+        )
+        return _entry_saved(entry, "rename")
+
+    @json_body
+    def _post_profile_delete(_handler: Any, body: dict[str, Any]) -> dict[str, Any]:
+        deleted_id = str(body.get("id") or "")
+        delete_named_profile(deleted_id, path=library_path)
+        log_event(logger, "sound.profile_library", action="delete", profile_id=deleted_id)
+        return {**_state(), "deleted_profile_id": deleted_id}
+
+    _GET_ROUTES = {
+        "/": _get_index,
+        "/setup": _get_setup,
+        "/state": _get_state,
+        "/output-topology": _logged_view(
+            "sound.output_topology", lambda _: _output_topology_payload(),
+        ),
+        "/cardioid-compare": _logged_view(
+            "sound.cardioid_compare", lambda _: _cardioid_compare_payload(),
+        ),
+        "/active-speaker/baseline-profile": _logged_view(
+            "sound.active_speaker_baseline_profile",
+            lambda _: _active_speaker_baseline_profile_payload(),
+        ),
+        "/active-speaker/tuning-handoff": _logged_view(
+            "sound.active_speaker_tuning_handoff", _tuning_handoff,
+        ),
     }
+    _POST_ROUTES = {
+        "/setup/layout": _post_setup,
+        "/setup/save-layout": _post_setup,
+        "/setup/details": _post_setup,
+        "/setup/research": _post_setup,
+        "/setup/geometry": _post_setup,
+        "/setup/apply": _post_setup,
+        "/setup/reset": _post_setup,
+        "/cardioid-compare": _post_cardioid_compare,
+        "/apply": _post_apply,
+        "/live-draft": _post_live_draft,
+        "/settings": _post_settings,
+        "/volume-floor/audition": _post_volume_floor_audition,
+        "/volume-floor/stop": _post_volume_floor_stop,
+        "/profiles/save": _post_profile_save,
+        "/profiles/rename": _post_profile_rename,
+        "/profiles/delete": _post_profile_delete,
+        "/i2s-hat": _post_i2s_hat,
+    }
+
+    class Handler(WizardHandler):
+        get_routes = _GET_ROUTES
+        post_routes = _POST_ROUTES
+        post_run = _run_post_route
+
+        def _read_json(self) -> dict[str, Any]:
+            return read_json_object(self, max_bytes=MAX_JSON_BYTES)
 
     return Handler
 

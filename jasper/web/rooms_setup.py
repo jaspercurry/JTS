@@ -26,7 +26,6 @@ GET /grouping; POST /grouping/set rechecks the same target-side guard.
 """
 from __future__ import annotations
 
-import asyncio  # noqa: F401 — kept so tests can patch rooms_setup.asyncio.run
 import logging
 import math
 import time
@@ -46,6 +45,7 @@ from jasper.platform.atomic_io import locked_transform_env_file
 from ..multiroom import peers as rooms_peers
 from ..control.service_restart import restart_systemd_units
 from ._common import (
+    JsonAnswer,
     WizardHandler,
     begin_request,
     local_web_host,
@@ -53,12 +53,10 @@ from ._common import (
     send_html_response,
     send_json_response,
 )
-from .chrome import canonical_header, canonical_page
+from .chrome import canonical_page
 
 logger = logging.getLogger(__name__)
 
-
-ROOMS_PAGE_CSS_HREF = "/assets/rooms/rooms.css"
 
 # Short so a powered-off paired speaker cannot stall the 7 s /rooms.json poll.
 # Mutations keep the full control timeout; the snapshot only needs
@@ -237,22 +235,14 @@ def _render_page(*, csrf_token: str = "") -> bytes:
     # `id="app"` is the mount contract with the ES module, which clears the
     # placeholder on first render so a failed module load degrades to a
     # message rather than a blank page.
-    #
-    # canonical_page emits the CSRF <meta name="jts-csrf"> tag the ES module
-    # reads (via http.js jsonHeaders()) for the wake-response POST /peering.
-    body = f"""
-{canonical_header("Stereo pair", back_href="/sound/", back_label="Sound")}
-<main class="page">
-  <div id="app" aria-busy="true">
+    body = """  <div id="app" aria-busy="true">
     <p class="rooms-loading">Looking for speakers on this network…</p>
-  </div>
-</main>
-<script type="module" src="/assets/rooms/js/main.js"></script>
-"""
+  </div>"""
     return canonical_page(
-        "Stereo pair", body,
-        csrf_token=csrf_token,
-        page_css_href=ROOMS_PAGE_CSS_HREF,
+        "Stereo pair", body, csrf_token=csrf_token,
+        page_css_href="/assets/rooms/rooms.css",
+        back_href="/sound/", back_label="Sound",
+        module="/assets/rooms/js/main.js",
     )
 
 
@@ -266,7 +256,7 @@ def _render_page(*, csrf_token: str = "") -> bytes:
 _PEERING_BODY_LIMIT = 4096
 
 
-def _save_peering(handler: BaseHTTPRequestHandler) -> None:
+def _save_peering(handler: BaseHTTPRequestHandler) -> JsonAnswer:
     """Handle POST /peering: write the wake-response state into peering.env
     and restart voice + jasper-control so both daemons pick it up.
 
@@ -282,8 +272,7 @@ def _save_peering(handler: BaseHTTPRequestHandler) -> None:
     parsed, err = read_json_body(handler, max_bytes=_PEERING_BODY_LIMIT)
     if parsed is None:
         log_event(logger, "rooms.peering.save.reject", reason=err, level=logging.WARNING)
-        send_json_response(handler, {"ok": False, "error": err}, status=HTTPStatus.BAD_REQUEST)
-        return
+        return {"ok": False, "error": err}, HTTPStatus.BAD_REQUEST
 
     enabled = bool(parsed.get("enabled"))
     primary = bool(parsed.get("primary"))
@@ -307,11 +296,7 @@ def _save_peering(handler: BaseHTTPRequestHandler) -> None:
         )
     except OSError as e:
         log_event(logger, "rooms.peering.save.error", level=logging.ERROR, exc_info=True)
-        send_json_response(
-            handler, {"ok": False, "error": f"write failed: {e}"},
-            status=HTTPStatus.INTERNAL_SERVER_ERROR,
-        )
-        return
+        return {"ok": False, "error": f"write failed: {e}"}, HTTPStatus.INTERNAL_SERVER_ERROR
 
     log_event(
         logger,
@@ -326,10 +311,7 @@ def _save_peering(handler: BaseHTTPRequestHandler) -> None:
     restart_voice_daemon()
     restart_systemd_units("jasper-control")
 
-    send_json_response(
-        handler,
-        {"ok": True, "peering": {"enabled": enabled, "primary": primary}},
-    )
+    return {"ok": True, "peering": {"enabled": enabled, "primary": primary}}
 
 
 def _save_bond(handler: BaseHTTPRequestHandler) -> None:
@@ -1127,8 +1109,8 @@ def _set_member_trim(handler: BaseHTTPRequestHandler) -> None:
     _set_pair_balance(handler, parsed)
 
 
-def _get_rooms_json(handler: BaseHTTPRequestHandler) -> None:
-    send_json_response(handler, _build_rooms_payload())
+def _get_rooms_json(_handler: BaseHTTPRequestHandler) -> dict:
+    return _build_rooms_payload()
 
 
 def _get_index(handler: BaseHTTPRequestHandler) -> None:

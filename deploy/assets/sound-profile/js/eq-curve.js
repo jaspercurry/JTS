@@ -22,9 +22,6 @@ function isGainless(s) { return GAINLESS_TYPES.indexOf(bandType(s)) >= 0; }
 function specActive(s) {
   return isGainless(s) || Math.abs(Number(s.gain_db || 0)) >= ACTIVE_GAIN_EPSILON_DB;
 }
-// Real RBJ biquad magnitude (shared eq-math.js, byte-equivalent to the
-// Python preview). Replaces the old exp() approximation; required for the
-// cut/notch types, which have no closed-form approximation.
 function responseDb(spec, freq) {
   return magnitudeDb(
     bandType(spec),

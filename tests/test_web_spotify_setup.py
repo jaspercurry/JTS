@@ -16,7 +16,6 @@ import urllib.parse
 from email.message import Message
 from html.parser import HTMLParser
 from io import BytesIO
-from unittest import mock
 
 import pytest
 
@@ -134,7 +133,7 @@ def test_redirect_uri_page_renders_copy_row_without_inline_js():
     ).decode()
     assert_canonical_page(out)
     # Copy button drives the clipboard via data-* + delegated handler.
-    assert 'data-copy-target="redirect-uri"' in out
+    assert 'data-copy="redirect-uri"' in out
     assert "onclick=" not in out
     # The redirect URI itself is escaped into the readonly input.
     assert "https://example.test/cb?host=jts.local" in out
@@ -398,7 +397,9 @@ def test_remove_deletes_the_account_and_its_token_cache(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("route", ["/reset-credentials", "/remove"])
-def test_a_clear_whose_delete_fails_flashes_a_failure(monkeypatch, tmp_path, route):
+def test_a_clear_whose_delete_fails_flashes_a_failure(
+    monkeypatch, tmp_path, caplog, route,
+):
     token = "y" * 64
     restarts = []
     monkeypatch.setattr(spotify_setup, "_invalidate_health_cache", lambda: None)
@@ -406,32 +407,31 @@ def test_a_clear_whose_delete_fails_flashes_a_failure(monkeypatch, tmp_path, rou
         spotify_setup, "_restart_spotify_consumers",
         lambda: restarts.append(None) or RestartOutcome.RAN,
     )
-    flash_error = mock.Mock(wraps=spotify_setup.flash_error)
-    monkeypatch.setattr(spotify_setup, "flash_error", flash_error)
     registry = spotify_setup.Registry(path=str(tmp_path / "accounts.json"))
-    cache = tmp_path / "jasper.cache.json"
+    cache = tmp_path / "housemate.cache.json"
     cache.write_text("{}")
-    registry.add_or_update(spotify_setup.Account(name="jasper", cache_path=str(cache)))
+    registry.add_or_update(spotify_setup.Account(name="housemate", cache_path=str(cache)))
     registry.save()
 
-    def unlink_fails(*_a, **_k):
-        raise PermissionError(13, "Permission denied")
+    def unlink_fails(path, *_a, **_k):
+        raise PermissionError(13, "Permission denied", str(path))
 
     monkeypatch.setattr(spotify_setup.os, "unlink", unlink_fails)
-    body = urllib.parse.urlencode({"csrf_token": token, "name": "jasper"}).encode()
+    body = urllib.parse.urlencode({"csrf_token": token, "name": "housemate"}).encode()
     h = _Request(
         _handler_cls(registry_path=registry.path), route, body=body,
         cookies="jts_csrf=" + token,
     )
     h.do_POST()
 
-    flash_error.assert_called_once()
     assert h.status == int(http.HTTPStatus.SEE_OTHER)
     assert h.header_values("Location") == ["./"]
+    assert any(c.startswith("jts_flash=danger") for c in h.header_values("Set-Cookie"))
     assert restarts == []
     assert cache.exists()
     remaining = spotify_setup.Registry.load(registry.path).accounts
-    assert [a.name for a in remaining] == ["jasper"]
+    assert [a.name for a in remaining] == ["housemate"]
+    assert not leaked_lines(caplog, "housemate")
 
 
 def test_get_root_unconfigured_renders_setup_wizard():
