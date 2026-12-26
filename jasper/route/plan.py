@@ -668,10 +668,8 @@ def build_audio_runtime_plan(
             default=DEFAULT_FANIN_INPUT_BUFFER_FRAMES,
             default_source="packaged fan-in default",
             base_env=base_values,
-            override_env=override_values,
             generated_env=fanin_values,
             base_label=base_env_label,
-            override_label=override_label,
             generated_label=fanin_env_label,
             generated_wins=True,
         ),
@@ -682,8 +680,6 @@ def build_audio_runtime_plan(
                 key=FANIN_USB_DIRECT_PERIOD_KEY,
                 default=DEFAULT_FANIN_USB_DIRECT_PERIOD_FRAMES,
                 default_source="packaged fan-in default",
-                # No lab override: nothing writes the override store into an env
-                # file that fan-in reads.
                 base_env=base_values,
                 generated_env=fanin_values,
                 base_label=base_env_label,

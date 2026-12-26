@@ -48,9 +48,9 @@ OUTPUTD_LATENCY_KEYS = (
     "JASPER_CAMILLA_TARGET_LEVEL",
     OUTPUTD_DAC_BUFFER_KEY,
 )
-AUDIO_RUNTIME_OVERRIDE_KEYS = frozenset(
-    OUTPUTD_LATENCY_KEYS + (FANIN_INPUT_BUFFER_KEY,)
-)
+# The override store reaches a daemon only through outputd.env, so it takes no
+# fan-in key.
+AUDIO_RUNTIME_OVERRIDE_KEYS = frozenset(OUTPUTD_LATENCY_KEYS)
 
 
 SourceKind = Literal[
@@ -77,6 +77,7 @@ BASE_ENV_PROCESS_FALLBACK_KEYS = frozenset(
     AUDIO_RUNTIME_OVERRIDE_KEYS
     | {
         AUDIO_ROUTE_PROFILE_KEY,
+        FANIN_INPUT_BUFFER_KEY,
         FANIN_USB_DIRECT_PERIOD_KEY,
     }
 )

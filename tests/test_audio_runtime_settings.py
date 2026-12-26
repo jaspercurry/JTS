@@ -76,6 +76,8 @@ _OVERRIDE = ("lab_override", DEFAULT_AUDIO_RUNTIME_OVERRIDES_PATH)
         (FANIN_INPUT_BUFFER_KEY, None, "8192", "6144", 6144, _FANIN_ENV, 1),
         (FANIN_INPUT_BUFFER_KEY, None, "8192", "bad", 8192, _OPERATOR, 2),
         (FANIN_INPUT_BUFFER_KEY, None, None, None, 4096, _FANIN_PACKAGED, 0),
+        # No daemon reads an override of a fan-in key, so the plan shows none.
+        (FANIN_INPUT_BUFFER_KEY, "8192", None, None, 4096, _FANIN_PACKAGED, 0),
         # The period has the bounds of the Rust daemon.
         (FANIN_USB_DIRECT_PERIOD_KEY, None, None, "31", 256, _FANIN_PACKAGED, 1),
         (FANIN_USB_DIRECT_PERIOD_KEY, None, None, "32", 32, _FANIN_ENV, 0),
