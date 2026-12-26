@@ -32,11 +32,11 @@ import html
 import json
 import logging
 import urllib.parse
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from collections.abc import Mapping
+from http.server import BaseHTTPRequestHandler
 from typing import Any
 
 from jasper.control.service_restart import restart_voice_daemon
-from ..platform import systemd
 from jasper.tools import home_assistant_client as _ha_mod
 from ..net import mdns
 from jasper.platform.log_event import log_event
@@ -57,6 +57,7 @@ from ._common import (
     saving,
     send_html_response,
     SECRET_ENV_MODE,
+    typed_back,
 )
 from .chrome import canonical_page, json_island, return_to_href
 
@@ -369,14 +370,15 @@ def _render_index(
     *,
     status_msg: str = "",
     back_href: str = "/assistant/",
+    submitted: Mapping[str, str] | None = None,
 ) -> bytes:
     machine = _state_machine(state)
     if machine == "connected":
-        body = _state_connected_html(state, csrf_token)
+        body = _state_connected_html(state, csrf_token, submitted)
     elif machine == "partial":
         body = _state_partial_html(state, csrf_token)
     else:
-        body = _state_none_html(state, csrf_token)
+        body = _state_none_html(state, csrf_token, submitted)
     return canonical_page(
         "Home Assistant", body,
         page_css_href="/assets/home-assistant/home-assistant.css",
@@ -385,7 +387,10 @@ def _render_index(
     )
 
 
-def _state_none_html(state: dict[str, str], csrf_token: str = "") -> str:
+def _state_none_html(
+    state: dict[str, str], csrf_token: str = "",
+    submitted: Mapping[str, str] | None = None,
+) -> str:
     """Render state 1: no URL set. Discover + manual entry side-by-side
     plus any recent URLs the user previously connected to.
 
@@ -406,6 +411,10 @@ def _state_none_html(state: dict[str, str], csrf_token: str = "") -> str:
         <div class="recent-urls">
           <span class="eyebrow">Recent</span> {chips}
         </div>"""
+    typed_url = typed_back(submitted, "url")
+    if "@" in typed_url or len(typed_url) > 100:
+        # A login in the URL, or a token (about 180 characters) in this field.
+        typed_url = ""
     return f"""
 <p class="form-hint">Connect your speaker to Home Assistant so it can control
 your smart-home devices when you ask (lights, switches, thermostats,
@@ -426,6 +435,7 @@ scenes, scripts, automations).</p>
   <div class="field">
     <label for="url">Or enter the URL manually</label>
     <input type="text" name="url" id="url" placeholder="http://homeassistant.local:8123"
+           value="{html.escape(typed_url)}"
            autocomplete="off" autocapitalize="off" spellcheck="false">
     <p class="form-hint">Common values: <code>homeassistant.local:8123</code>,
     <code>192.168.1.42:8123</code>, or whatever address you use to open
@@ -756,7 +766,10 @@ what you find before proposing.
 """
 
 
-def _state_connected_html(state: dict[str, str], csrf_token: str = "") -> str:
+def _state_connected_html(
+    state: dict[str, str], csrf_token: str = "",
+    submitted: Mapping[str, str] | None = None,
+) -> str:
     """Render state 3: URL + token both set. We optimistically display
     the connection as healthy; the user can hit "Test connection" to
     verify against the live HA. Includes an advanced agent picker
@@ -777,7 +790,7 @@ def _state_connected_html(state: dict[str, str], csrf_token: str = "") -> str:
     # json_island() owns the dumps + `<`/`>`/`&` escaping that keeps a
     # stored `</script>` payload from closing the island early.
     page_data_island = json_island("ha-page-data", {
-        "currentAgent": agent_id,
+        "currentAgent": (submitted or {}).get("agent_id", agent_id),
         "voicePackPrompt": VOICE_PACK_PROMPT,
     })
     return f"""
@@ -978,12 +991,17 @@ def _post_save(
     else:
         verify_ssl = _ha_mod.verify_ssl_from_state(existing)
 
+    page = functools.partial(
+        _render_index,
+        {**existing, ENV_VERIFY_SSL: "1" if verify_ssl else "0"}, submitted=form,
+    )
     normalized_url = _normalize_url(raw_url)
     if not normalized_url:
         raise Refused(
             "That address can't be Home Assistant. Use one that starts with "
             "http:// or https://, such as 'http://homeassistant.local:8123' or "
             "'http://192.168.1.42:8123'.",
+            render=page,
         )
 
     write = functools.partial(_write_url, cfg["state_path"], normalized_url, existing)
@@ -995,7 +1013,7 @@ def _post_save(
     if not raw_token and (
         not existing_token or existing.get(ENV_URL, "") != normalized_url
     ):
-        with saving():
+        with saving(render=page):
             write()
         return Flash()
 
@@ -1008,11 +1026,15 @@ def _post_save(
         # Keep the URL in the env file so the user lands in state
         # 2 with a still-valid URL on the next render — only the
         # token gets dropped.
-        with saving():
+        with saving(render=page):
             write(verify_ssl=verify_ssl)
-        raise Refused(result.get("error", "Connection failed."))
+        raise Refused(
+            result.get("error", "Connection failed.")
+            + " Paste the token again.",
+            render=functools.partial(_render_index, read_env_file(cfg["state_path"])),
+        )
 
-    with saving():
+    with saving(render=page):
         write(token=token, agent_id=agent_id, verify_ssl=verify_ssl)
 
     outcome = restart_voice_daemon().outcome
@@ -1041,7 +1063,8 @@ def _post_disconnect(
     return Flash("Disconnected.", restart=outcome)
 
 
-def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
+def _make_handler(overrides: Mapping[str, Any] | None = None) -> type[WizardHandler]:
+    cfg = {"state_path": HA_ENV_FILE, **(overrides or {})}
     # The tables live in this closure because they bind each route body to
     # `cfg`. Two POST guards sit side by side, so each entry wears its own.
     _GET_ROUTES: RouteTable = {
@@ -1062,11 +1085,3 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
         post_guard = "per-body"
 
     return Handler
-
-
-def make_server(target, *, state_path: str = HA_ENV_FILE) -> ThreadingHTTPServer:
-    """Used by jasper.web.__main__ to colocate this server with the
-    other settings wizards inside one process. `target` is a
-    socket/tuple/int per systemd.make_http_server's contract."""
-    cfg = {"state_path": state_path}
-    return systemd.make_http_server(target, _make_handler(cfg))

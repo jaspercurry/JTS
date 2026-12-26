@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""CLI lifecycle for socket-activated wizards."""
+"""CLI lifecycle for the two socket-activated web processes."""
 from __future__ import annotations
 
 import argparse
@@ -31,10 +31,14 @@ def run_wizard_cli(
     detail: Callable[[argparse.Namespace], str] | None = None,
     configure: Callable[[], None] = configure_logging,
 ) -> int:
-    """Run one wizard and release its listener and timer on exit.
+    """Run one web process and release its listener and timer on exit.
 
-    ``start`` precedes socket adoption so correction's startup recovery
-    runs before any request. Callers must keep ``detail`` safe for the journal.
+    systemd's listener on ``default_port`` wins over ``--port``. It is found by
+    port because an install swaps the code before the ``.socket`` unit, which may
+    still pass others.
+
+    ``start`` precedes socket adoption so startup recovery runs before any
+    request. Callers must keep ``detail`` safe for the journal.
     ``configure`` remains overridable for the correction_setup exception in
     tests/test_logging_setup.py's _ALLOWLIST until that set is empty.
     """
@@ -53,14 +57,17 @@ def run_wizard_cli(
     tracker = systemd.IdleShutdownTracker()
     kwargs = start(args, tracker) if start is not None else {}
 
-    sockets = systemd.adopt_systemd_sockets()
-    target = sockets[0] if sockets else (args.host, args.port)
+    adopted = next((
+        sock for sock in systemd.adopt_systemd_sockets()
+        if sock.getsockname()[1] == default_port
+    ), None)
+    target = (args.host, args.port) if adopted is None else adopted
     server = make_server(target, **kwargs)
     try:
         systemd.install_request_idle_bump(server.RequestHandlerClass, tracker)
         tracker.start()
         note = f" ({detail(args)})" if detail is not None else ""
-        if sockets:
+        if adopted is not None:
             logger.info("%s adopting systemd fd%s", prog, note)
         else:
             logger.info(

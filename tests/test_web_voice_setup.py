@@ -17,6 +17,7 @@ from html.parser import HTMLParser
 import pytest
 
 from jasper.platform import atomic_io, env_file
+from jasper.platform.systemd import make_http_server
 from jasper.voice.catalog import PROVIDERS
 from jasper.web import chrome, voice_setup
 
@@ -116,8 +117,6 @@ def test_voice_flash_is_routed_through_canonical_banner():
 def _handler_cls(tmp_path):
     return voice_setup._make_handler({
         "state_path": str(tmp_path / "voice.env"),
-        # WS1 Phase 4a — the split-out keys file (mirrors make_server's cfg);
-        # point it at the tempdir so handlers never touch /var/lib/jasper-secrets.
         "keys_path": str(tmp_path / "voice_keys.env"),
         "discovery_cache_path": str(tmp_path / "discovery.json"),
         "discovery_http_client": None,
@@ -196,12 +195,7 @@ def test_post_save_rejects_bad_csrf(tmp_path):
     """A POST whose form token doesn't match the cookie token is rejected
     before any save logic runs."""
     state_path = tmp_path / "voice_provider.env"
-    server = voice_setup.make_server(
-        ("127.0.0.1", 0),
-        state_path=str(state_path),
-        discovery_cache_path=str(tmp_path / "discovery.json"),
-        pricing_path=str(tmp_path / "pricing.json"),
-    )
+    server = make_http_server(("127.0.0.1", 0), _handler_cls(tmp_path))
     base = f"http://127.0.0.1:{server.server_address[1]}"
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()

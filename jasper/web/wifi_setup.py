@@ -6,11 +6,9 @@
 from __future__ import annotations
 
 import logging
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 from jasper.net import wifi
-from jasper.platform import systemd
 from jasper.platform.log_event import log_event
 from ._common import (
     JsonAnswer, JsonBodyError, Refused, RouteFn, WizardHandler, begin_request,
@@ -208,12 +206,5 @@ class _Handler(WizardHandler):
             return {}
 
 
-def _make_handler() -> type[BaseHTTPRequestHandler]:
+def _make_handler() -> type[WizardHandler]:
     return _Handler
-
-
-def make_server(target) -> ThreadingHTTPServer:
-    """Used by jasper.web.__main__ to colocate this server with the
-    other settings wizards inside one process. `target` is a
-    socket/tuple/int per systemd.make_http_server's contract."""
-    return systemd.make_http_server(target, _make_handler())

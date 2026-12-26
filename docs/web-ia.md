@@ -68,3 +68,19 @@ Page CSS is a static sheet under `deploy/assets/<page>/` passed as
   IA, on that section's owner-approval path.
 - A row a user cannot find, a page with no way back, or a save with no
   acknowledgement is a finding; a grouping you'd have made differently is not.
+
+## 6. Add a page
+
+1. Write `jasper/web/<page>_setup.py`: one `WizardHandler` subclass and a
+   `_make_handler()` that returns it. The conventions are at the top of
+   `jasper/web/_common.py`. Its routes are paths without the public prefix; a
+   handler that serves more than one page reads `handler.mount`.
+2. Add one row to `PAGES` in `jasper/web/__main__.py`: the public path, the
+   factory and the capability the page needs. That row alone makes the page
+   reachable under `/assistant/` and `/sound/`.
+3. Add its row to `jasper/web/nav.py`, with the same capability.
+4. Only a page outside those two areas, or one that needs its own timeout or log
+   rule, gets a block in `deploy/nginx/jts-routes-common.conf`.
+
+There is no port to choose, no unit to change and no server to build. See
+ADR-0520.

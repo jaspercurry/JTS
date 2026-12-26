@@ -348,15 +348,28 @@ def test_post_bad_csrf_rejected(patched_common):
     assert not wcf.called  # the route body never ran
 
 
-def test_setup_credentials_rejects_bad_client_id(patched_common):
+@pytest.mark.parametrize("client_id, shown", [
+    ("123456789012-abc.apps.google.com", "123456789012-abc.apps.google.com"),
+    # The two fields swapped: a new and an old form of Client Secret.
+    ("GOCSPX-in_the_wrong_field", ""),
+    ("in_the_wrong_field_aB3", ""),
+    # Both pasted in one field.
+    ("123456789012-abc.apps.googleusercontent.com GOCSPX-in_the_wrong_field", ""),
+    ("123456789012-abc.apps.googleusercontent.comin_the_wrong_field_aB3", ""),
+])
+def test_setup_credentials_rejects_bad_client_id(patched_common, client_id, shown):
     fake = _post_handler(_cfg(), "/setup-credentials", {
-        "client_id": "not-a-google-id", "client_secret": "GOCSPX-abc",
+        "client_id": client_id, "client_secret": "GOCSPX-typed_secret",
     })
     with mock.patch.object(google_setup, "_write_creds_file") as wcf:
         fake.do_POST()
-    # Redirected with a validation message; creds NOT persisted.
-    assert patched_common.send_see_other.called
     assert not wcf.called
+    assert fake.status == 422
+    page = fake.wfile.getvalue().decode()
+    assert f'value="{shown}"\n                     placeholder="123456789012' in page
+    assert '<li class="setup-step" data-step="4">\n    <details open>' in page
+    assert "typed_secret" not in page
+    assert "in_the_wrong_field" not in page
 
 
 def test_setup_credentials_persists_and_restarts(patched_common, tmp_path):
@@ -401,18 +414,21 @@ def test_reset_credentials_describes_the_restart_it_actually_got(
     assert flash == "Credentials cleared." + web_common.RESTART_CLAUSE[outcome]
 
 
-def test_setup_credentials_failure_flashes_instead_of_raising(patched_common, tmp_path):
+def test_setup_credentials_failure_shows_the_form_again(patched_common, tmp_path):
     # `write_env_file` refuses a value carrying a newline (it would split the
     # file into a bogus second line), so a pasted secret can reach the save
     # site as a ValueError, not only an OSError.
     creds = tmp_path / "creds.env"
     cfg = _cfg(creds_path=str(creds))
-    _post_handler(cfg, "/setup-credentials", {
+    fake = _post_handler(cfg, "/setup-credentials", {
         "client_id": GOOD_CLIENT_ID, "client_secret": "abc\ndef",
-    }).do_POST()
+    })
+    fake.do_POST()
 
-    assert patched_common.send_see_other.call_args.args[1] == "./"
-    assert _flash(patched_common.send_see_other)
+    assert fake.status == 422
+    page = fake.wfile.getvalue().decode()
+    assert f'value="{GOOD_CLIENT_ID}"' in page
+    assert "abc\ndef" not in page
     assert not creds.exists()
     assert not patched_common.restart_voice_daemon.called
 
@@ -487,17 +503,15 @@ def test_start_uses_creds_rewritten_under_a_running_server(patched_common, tmp_p
     # edit) must be visible without restarting jasper-web.
     creds = tmp_path / "creds.env"
     _write_creds(creds)
-    server = google_setup.make_server(
-        ("127.0.0.1", 0),
-        registry_path=str(tmp_path / "accounts.json"),
-        redirect_uri=REDIRECT,
-        creds_path=str(creds),
-    )
-    server.server_close()
+    handler_cls = google_setup._make_handler({
+        "registry_path": str(tmp_path / "accounts.json"),
+        "redirect_uri": REDIRECT,
+        "creds_path": str(creds),
+    })
     rotated = "999999999999-rotated.apps.googleusercontent.com"
     _write_creds(creds, client_id=rotated)
     fake = _bind(
-        server.RequestHandlerClass, "/start",
+        handler_cls, "/start",
         body=_form_body({"name": "jasper"}), cookie=CSRF,
     )
     with mock.patch.object(google_setup.GoogleRegistry, "load",
@@ -515,7 +529,8 @@ def test_start_rejects_bad_name(patched_common, tmp_path):
     cfg = _cfg(creds_path=_write_creds(tmp_path / "creds.env"))
     fake = _post_handler(cfg, "/start", {"name": "has spaces!"})
     fake.do_POST()
-    assert "Invalid name" in _flash(patched_common.send_see_other)
+    assert fake.status == 422
+    assert 'value="has spaces!"' in fake.wfile.getvalue().decode()
 
 
 def _linked_registry(tmp_path, *names: str) -> str:

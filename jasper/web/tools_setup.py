@@ -37,12 +37,11 @@ import os
 import threading
 import time
 import urllib.parse
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import replace
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from typing import Any
 
-from ..platform import systemd
 from jasper.platform import atomic_io
 from jasper.platform.env_load import TOOL_STATE_ENV_PATH
 from jasper.platform.log_event import log_event
@@ -570,12 +569,17 @@ def _post_apply(cfg: dict[str, Any], handler: Any) -> dict[str, Any]:
     }
 
 
-def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
+def _make_handler(overrides: Mapping[str, Any] | None = None) -> type[WizardHandler]:
+    cfg = {
+        "catalog_path": DEFAULT_CATALOG_PATH,
+        "state_path": TOOL_STATE_ENV_PATH,
+        "prompt_overrides_path": PROMPT_OVERRIDES_FILE,
+        **(overrides or {}),
+    }
     cfg.setdefault(
         "apply_ts_path",
         os.path.join(os.path.dirname(cfg["state_path"]), "tools_apply.ts"),
     )
-    cfg.setdefault("prompt_overrides_path", PROMPT_OVERRIDES_FILE)
 
     # The tables stay local to this closure because they bind each route
     # body to `cfg`. GET's detail route (/pack/<id>) carries a path parameter,
@@ -594,8 +598,6 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
         "/apply": functools.partial(_post_apply, cfg),
     }
 
-    # nginx strips the /assistant/tools/ prefix so we see paths like "/"
-    # and "/catalog.json".
     class Handler(WizardHandler):
         # Abort a connection whose client stalls mid-request (e.g. a lying
         # Content-Length that never sends the body) instead of pinning a
@@ -608,26 +610,3 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
         max_json_bytes = _JSON_BODY_LIMIT
 
     return Handler
-
-
-def make_server(
-    target,
-    *,
-    catalog_path: str = DEFAULT_CATALOG_PATH,
-    state_path: str = TOOL_STATE_ENV_PATH,
-    prompt_overrides_path: str = PROMPT_OVERRIDES_FILE,
-    apply_ts_path: str | None = None,
-) -> ThreadingHTTPServer:
-    """Build the tools wizard server. `target` is a socket / (host, port)
-    tuple / int port per systemd.make_http_server's contract."""
-    if apply_ts_path is None:
-        apply_ts_path = os.path.join(os.path.dirname(state_path), "tools_apply.ts")
-    return systemd.make_http_server(
-        target,
-        _make_handler({
-            "catalog_path": catalog_path,
-            "state_path": state_path,
-            "prompt_overrides_path": prompt_overrides_path,
-            "apply_ts_path": apply_ts_path,
-        }),
-    )

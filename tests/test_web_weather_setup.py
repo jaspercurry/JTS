@@ -8,7 +8,6 @@ from __future__ import annotations
 from jasper.control.service_restart import RestartResult
 
 import re
-import socket
 import threading
 import urllib.parse
 import urllib.request
@@ -18,6 +17,7 @@ import pytest
 
 import jasper.tools.location_state as ls
 from jasper.platform import env_file
+from jasper.platform.systemd import make_http_server
 from jasper.transit import geocode as geocode_mod
 from jasper.web import _common, weather_setup
 from jasper.control.service_restart import RestartOutcome
@@ -161,12 +161,10 @@ def live_server(tmp_path, monkeypatch):
     monkeypatch.setattr(weather_setup, "restart_voice_daemon", lambda: RestartResult(RestartOutcome.RAN))
     state_path = str(tmp_path / "weather.env")
 
-    s = socket.socket()
-    s.bind(("127.0.0.1", 0))
-    port = s.getsockname()[1]
-    s.close()
-    server = weather_setup.make_server(("127.0.0.1", port), state_path=state_path)
-    base_url = f"http://127.0.0.1:{port}"
+    server = make_http_server(
+        ("127.0.0.1", 0), weather_setup._make_handler({"state_path": state_path}),
+    )
+    base_url = f"http://127.0.0.1:{server.server_port}"
     t = threading.Thread(target=server.serve_forever, daemon=True)
     t.start()
     try:
@@ -336,7 +334,9 @@ def test_weather_handler_save_writes_env_and_restarts(monkeypatch, tmp_path):
     )
 
     state_path = tmp_path / "weather.env"
-    srv = weather_setup.make_server(("127.0.0.1", 0), state_path=str(state_path))
+    srv = make_http_server(
+        ("127.0.0.1", 0), weather_setup._make_handler({"state_path": str(state_path)}),
+    )
     thread = threading.Thread(target=srv.serve_forever, daemon=True)
     thread.start()
     try:

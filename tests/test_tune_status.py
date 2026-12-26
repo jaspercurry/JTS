@@ -45,6 +45,7 @@ from jasper.cli._refusal import EXIT_REFUSED, EXIT_UNREADABLE
 from jasper.identity.reader import CROSSOVER_PAGE_PATH, SPEAKER_SETUP_PAGE_PATH
 from jasper.output.topology import OutputTopology
 from jasper.platform.json_fields import parse_utc_iso
+from jasper.web import __main__ as web_main
 from tests import nginx_site
 from tests.active_speaker_fixtures import mono_output_topology, standard_design_draft
 from tests.crossover_v2_banked_round import store_banked_evidence
@@ -391,9 +392,12 @@ def test_the_handoff_page_is_the_one_the_household_actually_opens():
     assert entry(CROSSOVER_PAGE_PATH).label == "Measurement"
 
 
-@pytest.mark.parametrize("path", [CROSSOVER_PAGE_PATH, SPEAKER_SETUP_PAGE_PATH])
-def test_every_path_status_prints_is_a_route_nginx_serves(path):
-    assert f"location {path} {{" in nginx_site.conf_text("full")
+def test_every_path_status_prints_is_a_page_the_speaker_serves():
+    assert nginx_site.upstream("full", CROSSOVER_PAGE_PATH)
+    assert nginx_site.upstream("full", SPEAKER_SETUP_PAGE_PATH) == (
+        f"127.0.0.1:{web_main.PORT}{SPEAKER_SETUP_PAGE_PATH}"
+    )
+    assert any(SPEAKER_SETUP_PAGE_PATH in page.paths for page in web_main.PAGES)
 
 
 def _no_call_is_status_itself(answer: dict[str, Any]) -> None:

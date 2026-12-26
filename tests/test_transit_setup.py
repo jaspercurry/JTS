@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 from jasper.platform import atomic_io, env_file
+from jasper.platform.systemd import make_http_server
 from jasper.tools.location_state import SavedLocation
 from jasper.web import transit_page, transit_setup
 from jasper.control.service_restart import RestartOutcome
@@ -391,11 +392,9 @@ def wizard_server(tmp_path: Path, monkeypatch):
         transit_setup, "restart_voice_daemon",
         lambda: RestartResult(restarts.append(None) or RestartOutcome.RAN),
     )
-    server = transit_setup.make_server(
-        ("127.0.0.1", 0),
-        state_path=state_path,
-        weather_path=weather_path,
-    )
+    server = make_http_server(("127.0.0.1", 0), transit_setup._make_handler({
+        "state_path": state_path, "weather_path": weather_path,
+    }))
     th = threading.Thread(target=server.serve_forever, daemon=True)
     th.start()
     try:

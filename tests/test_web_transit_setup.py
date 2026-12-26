@@ -466,11 +466,88 @@ def test_post_clear_removes_routes_secret_file(tmp_path, monkeypatch):
     assert not (tmp_path / "google_routes.env").exists()
 
 
+def test_a_refused_save_shows_the_form_as_posted_but_no_key(
+    tmp_path, monkeypatch, stub_gbfs,
+):
+    monkeypatch.setattr(
+        nyc_bus.PROVIDER, "validate_credentials", lambda _creds: {"KEY": "rejected"},
+    )
+    monkeypatch.setattr(nyc_bus.PROVIDER, "find_stops_near", lambda *_a, **_k: [NEAR_BUS_STOP])
+    monkeypatch.setattr(nyc_bus.PROVIDER, "enumerate_live_routes", lambda *_a, **_k: ())
+    atomic_io.write_env_file(str(tmp_path / "weather.env"), NYC_STATE, mode=0o640)
+    atomic_io.write_env_file(str(tmp_path / "transit.env"), SAVED_STOPS, mode=0o640)
+    atomic_io.write_env_file(
+        str(tmp_path / "google_routes.env"),
+        {"GOOGLE_ROUTES_API_KEY": "AIzaSySynthetic-Kept_Key"}, mode=0o640,
+    )
+
+    def page(method, path, body=b""):
+        h, _ = make_real_handler(
+            _handler_cls(tmp_path), path, body=body,
+            headers={"Cookie": "jts_csrf=" + TOKEN},
+        )
+        getattr(h, method)()
+        return h.status, h.wfile.getvalue().decode()
+
+    form = _Form(page("do_GET", "/")[1]).fields
+    del form[transit_page.BUS_PICK + "MTA_100001"]
+    form |= {
+        "travel_default_mode": "drive",
+        "nyc_subway_direction": "downtown",
+        "nyc_subway_stop_manual": "R20",
+        "nyc_bus_stops_manual": "300003|Mine",
+        "citibike_ebike_only": "on",
+        "google_routes_clear_key": "1",
+        "nyc_bus_key": "typed-bus-key",
+        "google_routes_key": "AIzaSySynthetic-Typed_Key",
+    }
+    status, answer = page("do_POST", "/save", urllib.parse.urlencode(form).encode())
+
+    assert status == 422
+    assert _Form(answer).fields == form | {"nyc_bus_key": "", "google_routes_key": ""}
+    assert "typed-bus-key" not in answer
+    assert "Typed_Key" not in answer
+    assert transit_setup._load_state(str(tmp_path / "transit.env")) == SAVED_STOPS
+
+
+@pytest.mark.parametrize("saved, picks, configured", [
+    (SAVED_STOPS, {}, 3),
+    ({"JASPER_MTA_BUSTIME_KEY": "saved-key"}, {
+        "nyc_subway_stop": "R20",
+        transit_page.BUS_PICK + "MTA_300003": "Picked",
+        transit_page.CITIBIKE_PICK + "picked": "Picked",
+    }, 0),
+], ids=["unticked", "picked"])
+def test_a_refused_save_calls_only_saved_stops_configured(
+    tmp_path, monkeypatch, feeds, saved, picks, configured,
+):
+    monkeypatch.setattr(
+        nyc_bus.PROVIDER, "validate_credentials", lambda _creds: {"KEY": "rejected"},
+    )
+    atomic_io.write_env_file(str(tmp_path / "weather.env"), NYC_STATE, mode=0o640)
+    atomic_io.write_env_file(str(tmp_path / "transit.env"), saved, mode=0o640)
+    form = {
+        "csrf_token": TOKEN, "nyc_bus_key": "typed-bus-key",
+        "nyc_bus_stops_manual": "", "citibike_card": "1", **picks,
+    }
+    h, _ = make_real_handler(
+        _handler_cls(tmp_path), "/save", body=urllib.parse.urlencode(form).encode(),
+        headers={"Cookie": "jts_csrf=" + TOKEN},
+    )
+    h.do_POST()
+
+    page = h.wfile.getvalue().decode()
+    assert h.status == 422
+    assert picks.items() <= _Form(page).fields.items()
+    assert page.count("badge badge--ok") == configured
+    assert page.count('<span class="meta">saved</span>') == bool(configured)
+
+
 @pytest.mark.parametrize("route, fields", [
     ("/clear", {}),
     ("/save", {"travel_default_mode": "transit", "google_routes_clear_key": "1"}),
 ])
-def test_a_routes_key_clear_whose_delete_fails_flashes_a_failure(
+def test_a_routes_key_clear_whose_delete_fails_reports_a_failure(
     tmp_path, monkeypatch, route, fields,
 ):
     restarts: list[None] = []
@@ -500,9 +577,10 @@ def test_a_routes_key_clear_whose_delete_fails_flashes_a_failure(
     )
     h.do_POST()
 
-    assert h.status == int(http.HTTPStatus.SEE_OTHER)
-    assert h.header_values("Location") == ["./"]
-    assert h.header_values("Set-Cookie")[0].startswith("jts_flash=danger")
+    if route == "/save":
+        assert h.status == 422
+    else:
+        assert h.header_values("Set-Cookie")[0].startswith("jts_flash=danger")
     assert restarts == []
     assert secret.exists()
 
@@ -564,7 +642,7 @@ def _fake_bus_provider(exc: Exception) -> SimpleNamespace:
 def test_bus_card_scrubs_key_from_error_banner():
     provider = _fake_bus_provider(RuntimeError(f"boom {_LEAKY_URL}"))
     state = {"JASPER_MTA_BUSTIME_KEY": _SECRET_KEY}
-    html_out = transit_page._bus_card_html(provider, state, NYC_COORDS)
+    html_out = transit_page._bus_card_html(provider, state, NYC_COORDS, state)
     assert _SECRET_KEY not in html_out
     assert html.escape(transit_page.redact_secrets(_LEAKY_URL)) in html_out
 
@@ -587,7 +665,7 @@ def test_bus_card_scrubs_key_from_log(caplog):
     provider = _fake_bus_provider(RuntimeError(f"boom {_LEAKY_URL}"))
     state = {"JASPER_MTA_BUSTIME_KEY": _SECRET_KEY}
     with caplog.at_level("WARNING"):
-        transit_page._bus_card_html(provider, state, NYC_COORDS)
+        transit_page._bus_card_html(provider, state, NYC_COORDS, state)
     _assert_one_scrubbed_warning(caplog, transit_page.logger.name)
 
 
@@ -612,6 +690,6 @@ def test_citibike_card_scrubs_url_from_error_banner(monkeypatch):
         credentials=[],
         find_stops_near=_raise,
     )
-    html_out = transit_page._citibike_card_html(provider, {}, NYC_COORDS)
+    html_out = transit_page._citibike_card_html(provider, {}, NYC_COORDS, {})
     assert _SECRET_KEY not in html_out
     assert html.escape(transit_page.redact_secrets(_LEAKY_URL)) in html_out

@@ -8,10 +8,8 @@ from __future__ import annotations
 import urllib.parse
 from dataclasses import asdict
 from http import HTTPStatus
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
-from ..platform import systemd
 from jasper.voice.conversation_history import ConversationStore, read_settings, write_settings
 from ._common import (
     Refused,
@@ -146,22 +144,11 @@ _GET_ROUTES = {"/": _get_index, "/data.json": _get_data}
 _POST_ROUTES = {"/capture": _post_capture, "/clear": _post_clear}
 
 
-# nginx strips the /assistant/chat/ prefix so we see "/" and "/data.json".
 class _Handler(WizardHandler):
     get_routes = _GET_ROUTES
     post_routes = _POST_ROUTES
     max_json_bytes = MAX_JSON_BYTES
 
 
-def _make_handler() -> type[BaseHTTPRequestHandler]:
+def _make_handler() -> type[WizardHandler]:
     return _Handler
-
-
-def make_server(target) -> ThreadingHTTPServer:
-    """Build the /chat server.
-
-    ``target`` is a socket / ``(host, port)`` tuple / int port per
-    ``systemd.make_http_server``'s contract.
-    """
-
-    return systemd.make_http_server(target, _make_handler())

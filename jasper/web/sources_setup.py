@@ -11,10 +11,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
-from ..platform import systemd, wire
+from ..platform import wire
 from ..platform.uds import mux_socket_command
 from ..local_sources import status as source_status
 from jasper.platform.log_event import log_event
@@ -273,12 +272,5 @@ class _Handler(WizardHandler):
             return {}
 
 
-def _make_handler() -> type[BaseHTTPRequestHandler]:
+def _make_handler() -> type[WizardHandler]:
     return _Handler
-
-
-def make_server(target) -> ThreadingHTTPServer:
-    """Used by jasper.web.__main__ to colocate this server with the
-    other settings wizards inside one process. `target` is a
-    socket/tuple/int per systemd.make_http_server's contract."""
-    return systemd.make_http_server(target, _make_handler())

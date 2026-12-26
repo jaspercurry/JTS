@@ -193,6 +193,10 @@ INSTALL_STEPS=(
     "wifi_airplay|both|tune_wifi_for_airplay|disable WiFi power-save on the active wlan0 connection"
     "jasper|full|install_jasper|copy the Python package and build the full-tier venv"
     "jasper|streambox|install_streambox_jasper|copy the Python package and build the streambox venv"
+    # nginx and jasper-web share one table of public paths, so the routes follow
+    # the code at once: an install that stops further down keeps its pages.
+    "nginx_site|full|install_nginx_site|install the full-tier nginx route set"
+    "nginx_site|streambox|install_streambox_nginx_site|install the streambox nginx route set"
     # install_jasper has jasper-cues on PATH by now, and this has to land
     # before systemd_units: jasper-aec-reconcile (inside install_systemd_units)
     # can restart jasper-voice, whose no-provider park would otherwise fire
@@ -225,8 +229,6 @@ INSTALL_STEPS=(
     "journald|both|install_journald_persistent_storage|enable persistent journald storage"
     "web_polkit|both|install_jasper_web_polkit|install the jasper-web NetworkManager polkit rules"
     "web_writable_dirs|both|widen_jasper_web_writable_dirs|widen /etc/bluetooth and the camilladsp configs for jasper-web"
-    "nginx_site|full|install_nginx_site|install the full-tier nginx route set"
-    "nginx_site|streambox|install_streambox_nginx_site|install the streambox nginx route set"
     "control_env_modes|both|widen_control_secret_env_modes|widen the config/state files jasper-control reads"
     # ADR-0172: the manifest is the LAST mutation, so reaching it proves every
     # row above succeeded under set -e. The doctor row after it is read-only.

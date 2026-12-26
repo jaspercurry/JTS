@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import socket
 import threading
 import urllib.request
 
@@ -12,6 +11,7 @@ import pytest
 
 from jasper.identity.speaker_name import read_state
 from jasper.identity.speaker_name_discovery import NameConflict
+from jasper.platform.systemd import make_http_server
 from jasper.web import speaker_setup
 
 from ._web_test_helpers import post_with_csrf
@@ -28,13 +28,10 @@ def server_with_state(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(speaker_setup, "_find_conflicts", lambda name: [])
 
-    s = socket.socket()
-    s.bind(("127.0.0.1", 0))
-    port = s.getsockname()[1]
-    s.close()
-
-    server = speaker_setup.make_server(("127.0.0.1", port), state_path=state_path)
-    base_url = f"http://127.0.0.1:{port}"
+    server = make_http_server(
+        ("127.0.0.1", 0), speaker_setup._make_handler({"state_path": state_path}),
+    )
+    base_url = f"http://127.0.0.1:{server.server_port}"
     t = threading.Thread(target=server.serve_forever, daemon=True)
     t.start()
     try:

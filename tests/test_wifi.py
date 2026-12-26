@@ -144,7 +144,6 @@ def test_nginx_outlasts_the_worst_connect_path(monkeypatch):
             for _ports, locations in nginx_site.servers(nginx_site.conf_text(profile))
             if ("", "/wifi/") in locations
         ]
-        assert "proxy_pass http://127.0.0.1:8775/;" in block
         proxy_timeout = re.search(r"proxy_read_timeout (\d+)s;", block)
         assert proxy_timeout and int(proxy_timeout[1]) >= sum(timeouts) + 20
 

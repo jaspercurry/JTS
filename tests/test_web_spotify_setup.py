@@ -588,20 +588,71 @@ def test_post_setup_credentials_saves_and_restarts(monkeypatch):
     assert calls["restart"] == [True]
 
 
-def test_post_setup_credentials_rejects_malformed_client_id(monkeypatch):
+@pytest.mark.parametrize("client_id, shown", [
+    ("nothex", "nothex"),
+    # A Client Secret beside the Client ID: both are 32 hex characters.
+    ("0123456789abcdef" * 4, ""),
+    ("client_id " + "0123456789ABCDEF" * 2, ""),
+])
+def test_post_setup_credentials_rejects_malformed_client_id(
+    monkeypatch, client_id, shown,
+):
     token = "y" * 64
     wrote = []
     monkeypatch.setattr(
         spotify_setup, "_write_creds_file",
         lambda cid, mode, path: wrote.append((cid, mode)),
     )
-    # Too short / not 32 hex -> redirect with error flash, no write.
-    body = ("csrf_token=" + token + "&client_id=nothex&mode=bounce").encode()
+    body = f"csrf_token={token}&client_id={client_id}&mode=manual".encode()
     h = _Request(_handler_cls(), "/setup-credentials", body=body,
                  cookies="jts_csrf=" + token)
     h.do_POST()
-    assert h.status == int(http.HTTPStatus.SEE_OTHER)
+    assert h.status == 422
+    page = h.wfile.getvalue().decode()
+    assert f'value="{shown}"\n           placeholder="32 hex' in page
+    assert "0123456789" not in page
+    assert 'value="manual" checked' in page
     assert wrote == []
+
+
+_CALLBACK_URL = "http://127.0.0.1:8888/callback?code=typed-code&state=x"
+
+
+@pytest.mark.parametrize("path, form, status, shown", [
+    ("/start", {"name": "two words"}, 422, 'value="two words"'),
+    ("/start", {"name": _CALLBACK_URL}, 422, None),
+    ("/playlist-add", {"account": "guest", "url_or_uri": "not a list"},
+     422, 'id="pl-add-guest">'),
+    ("/playlist-add", {"account": "guest", "url_or_uri": _CALLBACK_URL}, 422, None),
+    ("/paste-callback", {"pasted": _CALLBACK_URL}, 303, None),
+])
+def test_a_refused_account_form_shows_what_was_typed(
+    monkeypatch, tmp_path, path, form, status, shown,
+):
+    """All but a pasted callback URL: the code in it is a credential."""
+    monkeypatch.setattr(spotify_setup, "_probe_all_health", lambda cfg: None)
+    registry = spotify_setup.Registry(path=str(tmp_path / "accounts.json"))
+    for name in ("owner", "guest"):
+        registry.add_or_update(spotify_setup.Account(
+            name=name, cache_path=str(tmp_path / name),
+        ))
+    registry.save()
+    token = "y" * 64
+    h = _Request(
+        _handler_cls(_creds(tmp_path), registry.path), path,
+        body=urllib.parse.urlencode({"csrf_token": token, **form}).encode(),
+        cookies="jts_csrf=" + token,
+    )
+    h.do_POST()
+
+    page = h.wfile.getvalue().decode()
+    assert h.status == status
+    assert "typed-code" not in page + str(h.sent_headers)
+    if shown is None:
+        return
+    assert shown in page
+    assert page.count(f'value="{[*form.values()][-1]}"') == 1
+    assert "banner--danger" in page
 
 
 def test_oauth_callback_exchange_failure_redirects_error(monkeypatch, tmp_path):

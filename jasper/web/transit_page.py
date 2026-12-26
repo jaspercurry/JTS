@@ -9,7 +9,7 @@ import functools
 import html
 import logging
 import os
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 
 from jasper.tools import google_routes
@@ -21,7 +21,7 @@ from ..transit.registry import covering
 from ..transit.bus import parse_bus_stops
 from jasper.platform.env_load import BASE_ENV_PATH, TRANSIT_ENV_PATH, parse_bool_value, GOOGLE_ROUTES_ENV_PATH
 from jasper.platform.secret_redaction import redact_secrets
-from ._common import csrf_field_html, mask_secret, value_for_env as _value_for
+from ._common import csrf_field_html, mask_secret, typed_back, value_for_env as _value_for
 from .chrome import canonical_page
 
 logger = logging.getLogger(__name__)
@@ -135,13 +135,16 @@ def _pick_row_html(
 </label>"""
 
 
-def _saved_rows_html(prefix: str, picks: Iterable[tuple[str, str]]) -> str:
-    """Checked rows for the saved picks no fetched row stands for: a pick
-    without a row is a pick the next save drops."""
+def _unlisted_rows_html(
+    prefix: str, picks: Iterable[tuple[str, str]], saved_ids: set[str],
+) -> str:
+    """Checked rows for the picks no fetched row stands for: a pick without a
+    row is a pick the next save drops."""
     return "".join(
         _pick_row_html(
             "checkbox", prefix + pick_id, label,
-            name=label or pick_id, metas=("saved",), checked=True,
+            name=label or pick_id, metas=("saved",) * (pick_id in saved_ids),
+            checked=True,
         )
         for pick_id, label in picks
     )
@@ -149,6 +152,7 @@ def _saved_rows_html(prefix: str, picks: Iterable[tuple[str, str]]) -> str:
 
 def _subway_card_html(
     provider: TransitProvider, state: dict[str, str], coords: Coords,
+    saved: dict[str, str],
 ) -> str:
     stops = provider.find_stops_near(*coords, count=5)
     if stops and stops[0].distance_mi > MAX_NEAREST_STOP_MILES:
@@ -173,7 +177,8 @@ def _subway_card_html(
     if active_dir not in ("uptown", "downtown"):
         active_dir = "both"
 
-    badge = _badge_html(bool(active_stop))
+    saved_stop = _value_for(saved, "JASPER_SUBWAY_STATION_ID")
+    badge = _badge_html(bool(saved_stop))
     rows_html = "".join(
         _pick_row_html(
             "radio", "nyc_subway_stop", s.stop_id, name=s.display_name,
@@ -185,7 +190,8 @@ def _subway_card_html(
         station = stations_by_id().get(active_stop)
         rows_html += _pick_row_html(
             "radio", "nyc_subway_stop", active_stop,
-            name=station.name if station else active_stop, metas=("saved",), checked=True,
+            name=station.name if station else active_stop,
+            metas=("saved",) * (active_stop == saved_stop), checked=True,
         )
     dir_options = [
         ("uptown", "Uptown (Manhattan-bound at most stations)"),
@@ -219,6 +225,7 @@ def _subway_card_html(
 
 def _bus_card_html(
     provider: TransitProvider, state: dict[str, str], coords: Coords,
+    saved: dict[str, str],
 ) -> str:
     key_source = _bus_key_source(state)
 
@@ -289,12 +296,13 @@ def _bus_card_html(
                 siri_routes_by_stop[sid] = routes
 
     # Keyed by bare id: a saved stop may lack the MTA_ prefix a fetched one has.
-    saved_picks = {
+    picks = {
         sid.removeprefix("MTA_"): (sid, label)
         for sid, label in parse_bus_stops(_value_for(state, "JASPER_BUS_STOPS"))
     }
+    saved_ids = {sid for sid, _ in parse_bus_stops(_value_for(saved, "JASPER_BUS_STOPS"))}
 
-    badge = _badge_html(bool(saved_picks))
+    badge = _badge_html(bool(saved_ids))
 
     error_html = ""
     if error:
@@ -382,7 +390,7 @@ def _bus_card_html(
                 direction_rows.append(_pick_row_html(
                     "checkbox", BUS_PICK + s.stop_id, f"{name} {dir_label}",
                     name=dir_label, metas=metas, nested=True,
-                    checked=s.stop_id.removeprefix("MTA_") in saved_picks,
+                    checked=s.stop_id.removeprefix("MTA_") in picks,
                 ))
             cluster_html.append(
                 heading + "\n" + "\n".join(direction_rows),
@@ -390,8 +398,8 @@ def _bus_card_html(
         rows_html = "\n".join(cluster_html)
 
     fetched = {s.stop_id.removeprefix("MTA_") for s in stops}
-    rows_html += _saved_rows_html(
-        BUS_PICK, [pick for bare, pick in saved_picks.items() if bare not in fetched],
+    rows_html += _unlisted_rows_html(
+        BUS_PICK, [pick for bare, pick in picks.items() if bare not in fetched], saved_ids,
     )
 
     return f"""
@@ -422,6 +430,7 @@ def _bus_card_html(
 
 def _citibike_card_html(
     provider: TransitProvider, state: dict[str, str], coords: Coords,
+    saved: dict[str, str],
 ) -> str:
     """Citi Bike picker card.
 
@@ -445,13 +454,17 @@ def _citibike_card_html(
         logger.warning("citibike stops fetch raised: %s", safe)
         error = f"unexpected error: {safe}"
 
-    saved_picks = citibike.parse_saved_stations(_value_for(state, "JASPER_CITIBIKE_STATIONS"))
-    saved_ids = {sid for sid, _ in saved_picks}
+    picks = citibike.parse_saved_stations(_value_for(state, "JASPER_CITIBIKE_STATIONS"))
+    picked_ids = {sid for sid, _ in picks}
+    saved_ids = {
+        sid for sid, _ in
+        citibike.parse_saved_stations(_value_for(saved, "JASPER_CITIBIKE_STATIONS"))
+    }
     ebike_only = parse_bool_value(
         _value_for(state, "JASPER_CITIBIKE_EBIKE_ONLY", ""),
     ) is True
 
-    badge = _badge_html(bool(saved_picks))
+    badge = _badge_html(bool(saved_ids))
 
     error_html = ""
     if error:
@@ -492,13 +505,13 @@ def _citibike_card_html(
         _pick_row_html(
             "checkbox", CITIBIKE_PICK + s.stop_id, s.display_name, name=s.display_name,
             metas=(" · ".join([f"{s.distance_mi:.2f}&nbsp;mi", *map(html.escape, s.lines)]),),
-            checked=s.stop_id in saved_ids,
+            checked=s.stop_id in picked_ids,
         )
         for s in stops
     )
     fetched = {s.stop_id for s in stops}
-    rows_html += _saved_rows_html(
-        CITIBIKE_PICK, [pick for pick in saved_picks if pick[0] not in fetched],
+    rows_html += _unlisted_rows_html(
+        CITIBIKE_PICK, [pick for pick in picks if pick[0] not in fetched], saved_ids,
     )
 
     # citibike_card tells _apply_save the card was drawn. Out of coverage it
@@ -525,6 +538,7 @@ def _citibike_card_html(
 def _travel_routes_card_html(
     state: dict[str, str],
     routes_state: dict[str, str],
+    submitted: Mapping[str, str] | None = None,
 ) -> str:
     badge = _badge_html(bool(_routes_key_value(routes_state)))
     current_mode = _value_for(
@@ -570,8 +584,9 @@ def _travel_routes_card_html(
   <p class="form-hint">Restrict this key to the Google Routes API. Saving does not call Google; the voice tool validates it on use.</p>
 </div>"""
     if saved_key:
+        clear = bool(typed_back(submitted, "google_routes_clear_key"))
         key_input_html = f"""
-<details class="replace-key">
+<details class="replace-key"{" open" * clear}>
   <summary>Replace API key</summary>
   {saved_key_html}
   <div class="field">
@@ -584,7 +599,7 @@ def _travel_routes_card_html(
     <p class="form-hint">The full key is never shown again after save.</p>
   </div>
   <label class="stop-row">
-    <input type="checkbox" name="google_routes_clear_key" form="save-form" value="1">
+    <input type="checkbox" name="google_routes_clear_key" form="save-form" value="1"{" checked" * clear}>
     <span class="name">Clear saved Google Routes key</span>
   </label>
 </details>"""
@@ -623,7 +638,10 @@ def _no_coverage_html() -> str:
 </section>"""
 
 
-def _advanced_section_html(state: dict[str, str], covered: frozenset[str] = frozenset()) -> str:
+def _advanced_section_html(
+    state: dict[str, str], covered: frozenset[str] = frozenset(),
+    submitted: Mapping[str, str] | None = None,
+) -> str:
     """Manual stop IDs, behind a `<details>`.
 
     Each saved stop is in the form once: as a row of its provider's card, or,
@@ -632,8 +650,12 @@ def _advanced_section_html(state: dict[str, str], covered: frozenset[str] = froz
     bus_picker = "nyc_bus" in covered and _bus_key_source(state) != "none"
     sub_stop = "" if "nyc_subway" in covered else _value_for(state, "JASPER_SUBWAY_STATION_ID")
     bus_stops_raw = "" if bus_picker else _value_for(state, "JASPER_BUS_STOPS")
+    if submitted is not None:
+        sub_stop = typed_back(submitted, "nyc_subway_stop_manual")
+        bus_stops_raw = typed_back(submitted, "nyc_bus_stops_manual")
+    is_open = submitted is not None and bool(sub_stop or bus_stops_raw)
     return f"""
-<details class="disclosure advanced-stops">
+<details class="disclosure advanced-stops"{" open" * is_open}>
   <summary>Advanced — enter stop IDs manually</summary>
   <div class="disclosure__body">
     <p class="form-hint">Useful if your stop didn't show up in the nearest list.</p>
@@ -668,8 +690,13 @@ def index_html(
     routes_state: dict[str, str] | None = None,
     status_msg: str = "",
     back_href: str = "/assistant/",
+    submitted: Mapping[str, str] | None = None,
+    saved: dict[str, str] | None = None,
 ) -> bytes:
+    """`state` fills the form. `saved` is what the speaker uses, where a refused
+    form differs from it: the badges follow it."""
     routes_state = routes_state or {}
+    saved = state if saved is None else saved
     page = functools.partial(
         transit_page, status_msg=status_msg, back_href=back_href,
     )
@@ -687,7 +714,7 @@ def index_html(
 <form method="post" action="save" id="save-form">
   {csrf_field_html(csrf_token)}
   <p class="eyebrow">Travel options</p>
-  {_travel_routes_card_html(state, routes_state)}
+  {_travel_routes_card_html(state, routes_state, submitted)}
 
   <div class="save-row">
     <button type="submit" class="btn btn--primary">Save and restart voice</button>
@@ -699,7 +726,7 @@ def index_html(
 {_home_section_html(home)}
 {save_form}
 {_no_coverage_html()}
-{_advanced_section_html(state)}"""
+{_advanced_section_html(state, submitted=submitted)}"""
         return page(body)
 
     # Per-provider card dispatch. Discovery (bbox + find_stops_near
@@ -711,14 +738,14 @@ def index_html(
     # fallback below keeps the page rendering while the contributor
     # wires up theirs. See jasper/transit/registry.py for the full
     # contribution checklist.
-    cards: list[str] = [_travel_routes_card_html(state, routes_state)]
+    cards: list[str] = [_travel_routes_card_html(state, routes_state, submitted)]
     for p in providers_covering:
         if p.id == "nyc_subway":
-            cards.append(_subway_card_html(p, state, coords))
+            cards.append(_subway_card_html(p, state, coords, saved))
         elif p.id == "nyc_bus":
-            cards.append(_bus_card_html(p, state, coords))
+            cards.append(_bus_card_html(p, state, coords, saved))
         elif p.id == "citibike":
-            cards.append(_citibike_card_html(p, state, coords))
+            cards.append(_citibike_card_html(p, state, coords, saved))
         else:
             cards.append(f"""
 <section class="info-card provider-card">
@@ -751,7 +778,7 @@ def index_html(
 
 {save_form}
 
-{_advanced_section_html(state, frozenset(p.id for p in providers_covering))}
+{_advanced_section_html(state, frozenset(p.id for p in providers_covering), submitted)}
 
 <form method="post" action="clear" id="clear-form" class="clear-form"
       data-confirm="Clear all saved transit settings? Subway and bus tools will stop responding until reconfigured."

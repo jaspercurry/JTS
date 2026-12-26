@@ -131,6 +131,9 @@ install_nginx_site_conf() {
     rm -rf "${prev}"
     systemctl enable --now nginx 2>/dev/null || true
     systemctl reload nginx
+    # A running jasper-web has the routes of the old code; its .socket starts the
+    # new one.
+    systemctl stop jasper-web.service 2>/dev/null || true
 }
 
 NGINX_PUBLIC_SURFACE="http://<host>/{,sources/,sound/,assistant/,system/} are live"

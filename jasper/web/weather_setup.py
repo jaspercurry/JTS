@@ -19,10 +19,10 @@ import functools
 import html
 import logging
 import urllib.parse
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from collections.abc import Mapping
+from http.server import BaseHTTPRequestHandler
 
 from jasper.control.service_restart import restart_voice_daemon
-from ..platform import systemd
 from jasper.tools import location_state
 from ..transit import geocode as geocode_mod
 from jasper.platform.log_event import log_event
@@ -230,7 +230,9 @@ def _index_html(
     )
 
 
-def _make_handler(cfg: dict[str, str]) -> type[BaseHTTPRequestHandler]:
+def _make_handler(overrides: Mapping[str, str] | None = None) -> type[WizardHandler]:
+    cfg = {"state_path": WEATHER_ENV_PATH, **(overrides or {})}
+
     # The route tables live in this closure so the bodies can read `cfg`.
     def _get_index(handler: BaseHTTPRequestHandler) -> None:
         ctx = begin_request(handler)
@@ -283,12 +285,3 @@ def _make_handler(cfg: dict[str, str]) -> type[BaseHTTPRequestHandler]:
         post_guard = "per-body"
 
     return Handler
-
-
-def make_server(
-    target,
-    *,
-    state_path: str = WEATHER_ENV_PATH,
-) -> ThreadingHTTPServer:
-    cfg = {"state_path": state_path}
-    return systemd.make_http_server(target, _make_handler(cfg))

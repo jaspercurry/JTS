@@ -243,7 +243,7 @@ On the speaker, in the integration-secret compartment:
 In the repo:
 
 ```
-jasper/web/spotify_setup.py               the wizard (127.0.0.1:8765, behind nginx /spotify/)
+jasper/web/spotify_setup.py               the wizard (/spotify/)
 jasper/local_sources/spotify_accounts.py  account registry and token cache
 jasper/local_sources/spotify_router.py    account choice: resolve_for_transport, active
 jasper/local_sources/spotify_routing.py   device choice for "play X", title normalizing

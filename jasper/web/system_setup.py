@@ -16,9 +16,8 @@ start apply.
 """
 from __future__ import annotations
 
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 
-from ..platform import systemd
 from ._common import (
     WizardHandler,
     route_path,
@@ -53,14 +52,8 @@ def _get_index(handler: BaseHTTPRequestHandler) -> None:
 _GET_ROUTES = {"/": _get_index, "/audio": _get_index}
 
 
-def _make_handler() -> type[BaseHTTPRequestHandler]:
+def _make_handler() -> type[WizardHandler]:
     class Handler(WizardHandler):
         get_routes = _GET_ROUTES
 
     return Handler
-
-
-def make_server(target) -> ThreadingHTTPServer:
-    """Build the dashboard server. `target` is a socket / (host, port)
-    tuple / int port per systemd.make_http_server's contract."""
-    return systemd.make_http_server(target, _make_handler())

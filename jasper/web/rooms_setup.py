@@ -30,10 +30,9 @@ import logging
 import math
 import time
 from http import HTTPStatus
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 
 from jasper.control.service_restart import restart_voice_daemon
-from ..platform import systemd
 from ..identity import reader as identity
 from ..multiroom import household_credential
 from ..multiroom.airplay_latency import with_airplay_latency_fit
@@ -1139,19 +1138,5 @@ class _Handler(WizardHandler):
     post_routes = _POST_ROUTES
 
 
-def _make_handler():
-    """Return the request handler class (kept as a function for the
-    existing call convention; _Handler captures no per-call state)."""
+def _make_handler() -> type[WizardHandler]:
     return _Handler
-
-
-# ----------------------------------------------------------------------
-# Server setup.
-# ----------------------------------------------------------------------
-
-
-def make_server(target) -> ThreadingHTTPServer:
-    """Build a ThreadingHTTPServer. `target` is either an (host, port)
-    tuple (direct bind) or an already-bound socket (from systemd socket
-    activation — see jasper/web/__main__.py)."""
-    return systemd.make_http_server(target, _make_handler())

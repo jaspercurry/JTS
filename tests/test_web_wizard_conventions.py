@@ -650,25 +650,22 @@ def test_a_malformed_json_body_never_reaches_a_route_body(
     assert req.status == int(http.HTTPStatus.BAD_REQUEST)
 
 
-# correction_setup runs as its own service, outside WIZARD_SPECS.
-_WIZARD_HANDLER_PAGES = [
-    *((s.label, s.make_server) for s in web_main.WIZARD_SPECS),
-    ("/correction", correction_setup.make_server),
+# The host logs the requests that no page gets.
+_WIZARD_HANDLER_FACTORIES = [
+    *((page.paths[0], page.make_handler) for page in web_main.PAGES),
+    ("host", lambda: web_main._make_host({})),
+    ("correction", lambda: correction_setup._Handler),
 ]
 
 
 @pytest.mark.parametrize(
-    ("label", "make_server"), _WIZARD_HANDLER_PAGES,
-    ids=[label for label, _ in _WIZARD_HANDLER_PAGES],
+    "make_handler", [factory for _, factory in _WIZARD_HANDLER_FACTORIES],
+    ids=[label for label, _ in _WIZARD_HANDLER_FACTORIES],
 )
-def test_page_access_log_drops_the_query_under_the_page_logger(
-    label, make_server, caplog,
-):
+def test_page_access_log_drops_the_query_under_the_page_logger(make_handler, caplog):
     """An OAuth callback carries its single-use `?code=` on the request line,
     which the stdlib hands to `log_message` verbatim (non-negotiable 3)."""
-    server = make_server(("127.0.0.1", 0))
-    server.server_close()
-    handler_cls = server.RequestHandlerClass
+    handler_cls = make_handler()
     h = handler_cls.__new__(handler_cls)
     h.address_string = lambda: "127.0.0.1"
     with caplog.at_level(logging.INFO):
@@ -757,15 +754,6 @@ def test_every_wizard_mutating_handler_uses_the_csrf_chokepoint():
     for path, name, seg in handlers:
         if path.name in body_guarded:
             continue
-        if path.name == "__main__.py":
-            # The colocated-server router only delegates to the per-wizard
-            # handlers (which each guard themselves) — assert it stays a
-            # pure delegator rather than growing unguarded routes.
-            assert "_delegate" in seg, (
-                f"{path}::{name} no longer delegates — it must call "
-                "guard_mutating_request() itself"
-            )
-            continue
         # AST Call, not a substring — a comment naming the guard must not
         # satisfy the chokepoint.
         handler_fn = ast.parse(textwrap.dedent(seg)).body[0]
@@ -790,8 +778,6 @@ def test_mutating_handlers_route_check_before_csrf_guard():
     branch_re = re.compile(r"^\s*(?:if|elif)\b")
     offenders = []
     for path, name, seg in _mutating_handlers():
-        if path.name == "__main__.py":
-            continue  # pure delegator, asserted above
         if "dispatch_post(" in seg:
             continue  # on the seam; ordering is the seam's, pinned there
         for line in seg.splitlines():

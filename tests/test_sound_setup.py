@@ -50,6 +50,7 @@ from jasper.output.dac import (
     all_profiles as dac_all_profiles,
 )
 from jasper.platform.biquad import PeqFilter
+from jasper.platform.systemd import make_http_server
 from jasper.camilla.client import CamillaController, CamillaUnavailable
 from jasper.measurement_window import hold as measurement_hold
 from jasper.camilla.apply import (
@@ -469,16 +470,18 @@ _NODE = shutil.which("node")
 
 
 @contextmanager
-def sound_server(tmp_path: Path):
-    """Serve the real ``/sound/`` handler on loopback; yield its base URL."""
+def sound_server(tmp_path: Path, *, mount: str = "/sound/"):
+    """Serve the real sound handler on loopback as the page at ``mount``; yield
+    its base URL."""
 
+    handler_cls = sound_setup._make_handler(
+        profile_path=tmp_path / "sound_profile.json",
+        library_path=tmp_path / "sound_profiles.json",
+        config_dir=tmp_path / "configs",
+    )
+    handler_cls.mount = mount
     try:
-        server = sound_setup.make_server(
-            ("127.0.0.1", 0),
-            profile_path=tmp_path / "sound_profile.json",
-            library_path=tmp_path / "sound_profiles.json",
-            config_dir=tmp_path / "configs",
-        )
+        server = make_http_server(("127.0.0.1", 0), handler_cls)
     except PermissionError:
         pytest.skip("environment does not allow loopback test server bind")
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -734,26 +737,18 @@ def test_index_html_renders_the_page_shell_for_its_mode(page_mode, title):
 
 
 @pytest.mark.parametrize(
-    ("header", "title"),
+    ("mount", "title"),
     [
-        ("eq", "EQ"),
-        ("speaker", "Speaker setup"),
-        ("output", "Output"),
-        # nginx sets the header on every page block, so an absent or unknown
-        # value only reaches the daemon by a hand-typed request: answer with
-        # the one page every profile serves rather than guessing.
-        ("", "EQ"),
-        ("setup", "EQ"),
+        ("/sound/eq/", "EQ"),
+        ("/sound/speaker/", "Speaker setup"),
+        ("/sound/output/", "Output"),
+        ("/sound/", "EQ"),
     ],
 )
-def test_the_page_mode_header_picks_the_page(tmp_path: Path, header, title):
-    """`X-JTS-Sound-Page` is the whole seam between one daemon and three URLs
-    (ADR-0253 §3): nginx sets it per location block and strips the prefix."""
-    with sound_server(tmp_path) as base:
-        request = urllib.request.Request(base + "/")
-        if header:
-            request.add_header("X-JTS-Sound-Page", header)
-        html = urllib.request.urlopen(request, timeout=5).read().decode()
+def test_the_public_path_picks_the_page(tmp_path: Path, mount, title):
+    """One handler answers four public paths."""
+    with sound_server(tmp_path, mount=mount) as base:
+        html = urllib.request.urlopen(base + "/", timeout=5).read().decode()
 
     assert f"<title>{title}</title>" in html
     assert f'class="app-header__title">{title}' in html
@@ -2261,9 +2256,9 @@ def test_state_falls_open_when_camilla_cannot_be_read(
     assert payload["eq_carrier"] == {"status": "unknown"}
 
 
-@pytest.mark.parametrize("header", ["speaker", "output"])
+@pytest.mark.parametrize("mount", ["/sound/speaker/", "/sound/output/"])
 def test_state_skips_the_carrier_probe_off_the_eq_page(
-    tmp_path: Path, monkeypatch, header,
+    tmp_path: Path, monkeypatch, mount,
 ):
     """The probe is a dry-run recompose of the loaded graph. Only /sound/eq/
     renders the editor, so no other page pays for it."""
@@ -2279,12 +2274,8 @@ def test_state_skips_the_carrier_probe_off_the_eq_page(
         "jasper.sound.graph_carrier.eq_block_for_loaded_config", _must_not_probe,
     )
 
-    with sound_server(tmp_path) as base:
-        with urllib.request.urlopen(
-            urllib.request.Request(
-                f"{base}/state", headers={"X-JTS-Sound-Page": header},
-            )
-        ) as resp:
+    with sound_server(tmp_path, mount=mount) as base:
+        with urllib.request.urlopen(f"{base}/state") as resp:
             assert resp.status == 200
             payload = json.loads(resp.read().decode("utf-8"))
 
@@ -4135,61 +4126,14 @@ def test_cardioid_compare_uses_follower_post_guard(tmp_path, monkeypatch, caplog
     ]
 
 
-def test_sound_server_construction_starts_no_thread(tmp_path, monkeypatch):
-    import threading
-    from types import SimpleNamespace
-    from unittest.mock import Mock
-    from jasper.platform import systemd
-
+def test_making_the_sound_page_starts_no_thread(tmp_path, monkeypatch):
     start = Mock(side_effect=AssertionError())
     monkeypatch.setattr(threading.Thread, "start", start)
-    monkeypatch.setattr(systemd, "make_http_server", lambda target, handler: SimpleNamespace(RequestHandlerClass=handler))
-    sound_setup.make_server(("127.0.0.1", 0), profile_path=tmp_path / "profile.json",
-                            library_path=tmp_path / "library.json", config_dir=tmp_path)
+    sound_setup._make_handler(
+        profile_path=tmp_path / "profile.json",
+        library_path=tmp_path / "library.json", config_dir=tmp_path,
+    )
     start.assert_not_called()
-
-
-def test_web_startup_recovers_after_installing_idle_hold(monkeypatch):
-    from dataclasses import replace
-    from types import SimpleNamespace
-    from contextlib import contextmanager
-    from jasper.web import __main__ as web_main
-
-    events = []
-    holds = []
-    class Tracker:
-        @contextmanager
-        def hold(self, label):
-            events.append("hold")
-            try:
-                yield
-            finally:
-                events.append("release")
-        def start(self):
-            events.append("tracker_start")
-    tracker = Tracker()
-    server = SimpleNamespace(RequestHandlerClass=object, serve_forever=lambda: events.append("serve"))
-    def make_server(target, *, idle_hold):
-        holds.append(idle_hold)
-        return server
-    spec = replace(next(s for s in web_main.WIZARD_SPECS if s.label == "/sound"),
-                   make_server=make_server)
-    async def recover(cam):
-        assert holds == [tracker.hold]
-        assert events == ["hold"]
-        events.append("recover")
-    monkeypatch.setattr(web_main, "recover_web_audition", recover)
-    monkeypatch.setattr(web_main, "primary_controller", lambda: object())
-    monkeypatch.setattr(web_main, "_specs_for_role", lambda role: (spec,))
-    monkeypatch.setattr(web_main, "_active_install_role", lambda: "speaker")
-    monkeypatch.setattr("jasper.volume.volume_process.install_env_canonical_target_provider", lambda: None)
-    monkeypatch.setattr(web_main._systemd, "IdleShutdownTracker", lambda: tracker)
-    monkeypatch.setattr(web_main._systemd, "adopt_systemd_sockets", lambda: [])
-    monkeypatch.setattr(web_main._systemd, "install_request_idle_bump", lambda *args: None)
-    monkeypatch.setattr(web_main._systemd, "notify_ready", lambda: None)
-    monkeypatch.setattr(web_main._systemd, "notify_stopping", lambda: None)
-    assert web_main.main() == 0
-    assert events == ["hold", "recover", "release", "tracker_start", "serve"]
 
 
 async def test_live_draft_retires_compare_record(tmp_path, monkeypatch):

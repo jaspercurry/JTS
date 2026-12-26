@@ -27,7 +27,6 @@ from __future__ import annotations
 import contextlib
 import logging
 import os
-import select
 import socket
 import sys
 import threading
@@ -127,60 +126,6 @@ def make_http_server(target, handler_cls) -> ThreadingHTTPServer:
         f"make_http_server: target must be socket or (host, port) tuple; "
         f"got {type(target).__name__}"
     )
-
-
-def drain_unclaimed_listeners(
-    sockets: list[socket.socket],
-) -> threading.Thread | None:
-    """Accept-and-close on inherited listeners no wizard serves.
-
-    The static .socket units bind every port a tier COULD host, while jasper.web.__main__
-    serves only the wizards this tier's capabilities grant. A connection to an ungranted
-    port would sit in the backlog, so nginx waits out proxy_read_timeout, and it keeps
-    systemd's copy of the fd readable, so the daemon idle-exits and systemd re-triggers it
-    at once, forever.
-
-    Closing our own fd does NOT fix that: systemd still holds the original, so the queued
-    connection survives the close (measured). Accepting and closing empties the backlog, and
-    nginx answers 502 at once.
-
-    Does NOT touch the idle tracker: a refused connection is not activity.
-    """
-    if not sockets:
-        return None
-    thread = threading.Thread(
-        target=_drain_forever,
-        args=(list(sockets),),
-        name="jasper-web-drain",
-        daemon=True,
-    )
-    thread.start()
-    return thread
-
-
-def _drain_forever(sockets: list[socket.socket]) -> None:
-    while True:
-        try:
-            ready, _, _ = select.select(sockets, [], [])
-        except (OSError, ValueError):
-            return  # a socket was closed under us; the process is going away
-        for sock in ready:
-            try:
-                conn, _ = sock.accept()
-            except OSError:
-                continue
-            try:
-                # The close IS the refusal: nothing may run before it, or a
-                # raise there leaves the client hanging on a leaked fd.
-                conn.close()
-                port = sock.getsockname()[1]
-            except OSError:
-                continue
-            logger.info(
-                "jasper-web refused a connection on unserved port %d "
-                "(no capability grants this wizard on this tier)",
-                port,
-            )
 
 
 def _notify(message: str) -> None:

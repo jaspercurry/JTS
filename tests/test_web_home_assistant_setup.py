@@ -364,9 +364,10 @@ def test_post_save_persistence(branch, recent, verify_ssl, write_fails, tmp_path
     if recent and not connected:
         expected[ha.ENV_RECENT_URLS] = json.dumps(recent)
     writer.assert_called_once_with(str(path), expected, mode=ha.SECRET_ENV_MODE, owner=ha.HA_ENV_OWNER)
-    assert h.status == int(http.HTTPStatus.SEE_OTHER)
+    assert h.status == (422 if write_fails or branch == "rejected" else 303)
     assert restart.call_count == int(connected and not write_fails)
-    assert h.header_values("Location") == ["./?restarting=1" if connected and not write_fails else "./"]
+    if h.status == 303:
+        assert h.header_values("Location") == ["./?restarting=1" if connected else "./"]
     if branch in ("url-only", "changed-url"):
         verifier.assert_not_called()
     else:

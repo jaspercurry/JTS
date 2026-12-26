@@ -4,8 +4,8 @@
 
 """Shared backend for three Sound pages: /sound/eq/, /sound/speaker/, /sound/output/.
 
-nginx names the page in ``X-JTS-Sound-Page`` and strips the public prefix, so
-the routes this server answers are the bare paths of the tables below. EQ owns
+One handler answers all three, and its ``mount`` says which page a request is
+for; the routes are the bare paths of the tables below. EQ owns
 preference profiles, Speaker setup owns the driver/layout domain, Output owns
 the I2S HAT and volume shaping.
 
@@ -28,7 +28,7 @@ import urllib.parse
 from collections.abc import Coroutine
 from contextlib import AbstractContextManager
 from http import HTTPStatus
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import Any, Callable
 
@@ -102,17 +102,11 @@ _FOLLOWER_BLOCKED_CONTENT_DSP_POSTS = frozenset({
 DEFAULT_CONFIG_DIR = str(CANONICAL_CAMILLA_CONFIG_DIR)
 MAX_JSON_BYTES = 64 * 1024
 
-#: The public path of each ``X-JTS-Sound-Page`` mode nginx may set. Any other
-#: header value renders EQ, the one page every profile serves.
 _PAGE_PATHS = {
     "eq": "/sound/eq/",
     "speaker": "/sound/speaker/",
     "output": "/sound/output/",
 }
-
-
-def _coerce_page_mode(page_mode: str) -> str:
-    return page_mode if page_mode in _PAGE_PATHS else "eq"
 
 
 PAGE_CSS_HREF = "/assets/sound-profile/sound.css"
@@ -144,7 +138,6 @@ def _follower_sound_html(
     csrf_token: str = "", *, page_mode: str, title: str
 ) -> bytes:
     """Content controls belong to the leader; local driver setup stays usable."""
-    page_mode = _coerce_page_mode(page_mode)
     local = page_mode == "speaker"
     return follower_delegation_page(
         title,
@@ -167,7 +160,6 @@ def _follower_sound_html(
 
 
 def _index_html(csrf_token: str = "", *, page_mode: str = "eq") -> bytes:
-    page_mode = _coerce_page_mode(page_mode)
     # One title chain for both renderers: the §5.1 conventions guard reads
     # these literals out of the scope that calls the page shell.
     title = (
@@ -189,9 +181,11 @@ def _index_html(csrf_token: str = "", *, page_mode: str = "eq") -> bytes:
     )
 
 
-def _requested_page_mode(headers: Any) -> str:
-    """Which split page a request is for: nginx sets the header per location."""
-    return _coerce_page_mode(headers.get("X-JTS-Sound-Page", "eq"))
+def _page_mode(handler: WizardHandler) -> str:
+    """Which split page a request is for. `/sound/` itself answers as EQ."""
+    return next(
+        (mode for mode, path in _PAGE_PATHS.items() if path == handler.mount), "eq",
+    )
 
 
 def _error_body(exc: BaseException) -> dict[str, Any]:
@@ -307,30 +301,32 @@ def _post_i2s_hat(_handler: Any, body: dict[str, Any]) -> JsonAnswer:
 
 def _make_handler(
     *,
-    profile_path: str | Path,
-    library_path: str | Path,
-    config_dir: str | Path,
+    profile_path: str | Path | None = None,
+    library_path: str | Path = PROFILE_LIBRARY_PATH,
+    config_dir: str | Path = DEFAULT_CONFIG_DIR,
     camilla_factory: Callable[[], Any] = _camilla,
     idle_hold: Callable[[str], AbstractContextManager[Any]] = no_hold,
-) -> type[BaseHTTPRequestHandler]:
+) -> type[WizardHandler]:
     # The routes live in this closure so the bodies can read the paths.
+    profile_file = profile_path or os.environ.get("JASPER_SOUND_PROFILE_PATH", PROFILE_PATH)
+
     def _state(**fields: Any) -> dict[str, Any]:
         return _state_payload(
-            load_profile(profile_path),
+            load_profile(profile_file),
             library_path=library_path,
             include_library=True,
             **fields,
         )
 
-    def _get_index(handler: BaseHTTPRequestHandler) -> None:
+    def _get_index(handler: WizardHandler) -> None:
         ctx = begin_request(handler)
         send_html_response(handler, _index_html(
-            ctx["csrf_token"], page_mode=_requested_page_mode(handler.headers),
+            ctx["csrf_token"], page_mode=_page_mode(handler),
         ))
 
-    def _get_state(handler: BaseHTTPRequestHandler) -> dict[str, Any]:
+    def _get_state(handler: WizardHandler) -> dict[str, Any]:
         eq_block: Any = _EQ_CARRIER_NOT_PROBED
-        if _requested_page_mode(handler.headers) == "eq":
+        if _page_mode(handler) == "eq":
             eq_block = _eq_carrier_block(
                 config_dir=config_dir, camilla_factory=camilla_factory,
             )
@@ -373,7 +369,7 @@ def _make_handler(
     def _post_apply(_handler: Any, body: dict[str, Any]) -> JsonAnswer:
         return _write_profile("/apply", _apply_profile(
             SoundProfile.from_mapping(body),
-            profile_path=profile_path,
+            profile_path=profile_file,
             library_path=library_path,
             config_dir=config_dir,
             camilla_factory=camilla_factory,
@@ -389,7 +385,7 @@ def _make_handler(
             profile,
             expected_dsp_write_epoch=expected_epoch,
             config_dir=config_dir,
-            profile_path=profile_path,
+            profile_path=profile_file,
             camilla_factory=camilla_factory,
         ))
 
@@ -397,7 +393,7 @@ def _make_handler(
     def _post_settings(_handler: Any, body: dict[str, Any]) -> dict[str, Any]:
         return asyncio.run(_apply_settings(
             body,
-            profile_path=profile_path,
+            profile_path=profile_file,
             library_path=library_path,
             config_dir=config_dir,
             camilla_factory=camilla_factory,
@@ -498,28 +494,3 @@ def _make_handler(
             return read_json_object(self, max_bytes=MAX_JSON_BYTES)
 
     return Handler
-
-
-def make_server(
-    target,
-    *,
-    profile_path: str | Path | None = None,
-    library_path: str | Path | None = None,
-    config_dir: str | Path | None = None,
-    idle_hold: Callable[[str], AbstractContextManager[Any]] = no_hold,
-) -> ThreadingHTTPServer:
-    from ..platform import systemd
-
-    return systemd.make_http_server(
-        target,
-        _make_handler(
-            profile_path=profile_path
-            or os.environ.get(
-                "JASPER_SOUND_PROFILE_PATH",
-                PROFILE_PATH,
-            ),
-            library_path=library_path or PROFILE_LIBRARY_PATH,
-            config_dir=config_dir or DEFAULT_CONFIG_DIR,
-            idle_hold=idle_hold,
-        ),
-    )

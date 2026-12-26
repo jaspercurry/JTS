@@ -22,14 +22,15 @@ Behaviour lives in deploy/assets/wake/js/main.js; there is no inline
 """
 from __future__ import annotations
 
+import functools
 import html
 import logging
 import os
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from collections.abc import Mapping
+from http.server import BaseHTTPRequestHandler
 from typing import Any
 
 from jasper.control.service_restart import restart_voice_daemon
-from ..platform import systemd
 from jasper.voice import wake_models
 from jasper.platform.env_file import read_env_file
 from jasper.platform.env_load import BASE_ENV_PATH, WAKE_MODEL_ENV_PATH
@@ -192,6 +193,7 @@ def _row_html(
     entry: wake_models.WakeModelEntry,
     *,
     is_active: bool,
+    is_picked: bool,
     available: bool,
 ) -> str:
     """Render one model row. Disabled state shows a "not downloaded"
@@ -212,7 +214,7 @@ def _row_html(
         badges.append('<span class="badge badge--idle">not downloaded</span>')
 
     radio_attrs = ['type="radio"', 'name="model"', f'value="{html.escape(entry.key)}"']
-    if is_active:
+    if is_picked:
         radio_attrs.append("checked")
     if not available:
         radio_attrs.append("disabled")
@@ -287,9 +289,15 @@ def _privacy_disclosure_html() -> str:
 </details>"""
 
 
-def _index_html(state: dict[str, str], csrf_token: str = "", *, status_msg: str = "") -> bytes:
+def _index_html(
+    state: dict[str, str], csrf_token: str = "", *,
+    status_msg: str = "", submitted: Mapping[str, str] | None = None,
+) -> bytes:
     active = _active_model(state)
     active_entry = wake_models.by_model(active)
+    picked = wake_models.by_key((submitted or {}).get("model", ""))
+    if picked is None or not wake_models.is_available(picked):
+        picked = active_entry
     rows: list[str] = []
     if active_entry is None and active:
         # Custom row at the top so the household sees what's currently
@@ -299,6 +307,7 @@ def _index_html(state: dict[str, str], csrf_token: str = "", *, status_msg: str 
         rows.append(_row_html(
             entry,
             is_active=(active_entry is entry),
+            is_picked=(picked is entry),
             available=wake_models.is_available(entry),
         ))
     body = f"""  {_mic_status_card_html()}
@@ -340,7 +349,9 @@ def _index_html(state: dict[str, str], csrf_token: str = "", *, status_msg: str 
 # ----------------------------------------------------------------------
 
 
-def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
+def _make_handler(overrides: Mapping[str, Any] | None = None) -> type[WizardHandler]:
+    cfg = {"state_path": WAKE_MODEL_ENV_PATH, **(overrides or {})}
+
     def _get_index(handler: BaseHTTPRequestHandler) -> None:
         state = _load_state(cfg["state_path"])
         ctx = begin_request(handler)
@@ -350,18 +361,21 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
 
     @form_guarded
     def _post_save(handler: BaseHTTPRequestHandler, form: dict[str, str]) -> Flash:
+        page = functools.partial(
+            _index_html, _load_state(cfg["state_path"]), submitted=form,
+        )
         key = (form.get("model") or "").strip()
         if not key:
             # A Custom model's radio renders disabled, so the browser posts none.
-            raise Refused("No model selected.")
-        with saving():
+            raise Refused("No model selected.", render=page)
+        with saving(render=page):
             try:
                 picked = wake_models.select_wake_model(
                     key, via="wizard", client=handler.address_string(),
                     path=cfg["state_path"],
                 )
             except wake_models.WakeModelRefused as e:
-                raise Refused(str(e)) from e
+                raise Refused(str(e), render=page) from e
         outcome = restart_voice_daemon().outcome
         extra = f" (sensitivity {picked.threshold})" if picked.threshold else ""
         return Flash(f"Saved {picked.entry.label}{extra}.", restart=outcome)
@@ -375,16 +389,3 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
         post_guard = "per-body"
 
     return Handler
-
-
-# ----------------------------------------------------------------------
-# Entry points.
-# ----------------------------------------------------------------------
-
-
-def make_server(
-    target,
-    *,
-    state_path: str = WAKE_MODEL_ENV_PATH,
-) -> ThreadingHTTPServer:
-    return systemd.make_http_server(target, _make_handler({"state_path": state_path}))

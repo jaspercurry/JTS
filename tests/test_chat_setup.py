@@ -17,6 +17,7 @@ from pathlib import Path
 
 import pytest
 
+from jasper.platform.systemd import make_http_server
 from jasper.voice.conversation_history import (
     CAPTURE_ENABLED_ENV,
     ConversationStore,
@@ -240,7 +241,7 @@ def chat_server(tmp_path, monkeypatch):
     )
     store.close()
 
-    srv = chat_setup.make_server(("127.0.0.1", 0))
+    srv = make_http_server(("127.0.0.1", 0), chat_setup._make_handler())
     t = threading.Thread(target=srv.serve_forever, daemon=True)
     t.start()
     base = f"http://127.0.0.1:{srv.server_port}"
@@ -304,7 +305,7 @@ def test_capture_enable_writes_settings_file_and_initializes_db(
     settings_path = tmp_path / "conversation_history.env"
     monkeypatch.setenv("JASPER_CONVERSATION_HISTORY_FILE", str(settings_path))
     monkeypatch.setenv(DB_PATH_ENV, str(db_path))
-    srv = chat_setup.make_server(("127.0.0.1", 0))
+    srv = make_http_server(("127.0.0.1", 0), chat_setup._make_handler())
     t = threading.Thread(target=srv.serve_forever, daemon=True)
     t.start()
     base = f"http://127.0.0.1:{srv.server_port}"
@@ -339,7 +340,7 @@ def test_capture_enable_does_not_persist_when_db_initialization_fails(
     settings_path = tmp_path / "conversation_history.env"
     monkeypatch.setenv("JASPER_CONVERSATION_HISTORY_FILE", str(settings_path))
     monkeypatch.setenv(DB_PATH_ENV, str(db_path))
-    srv = chat_setup.make_server(("127.0.0.1", 0))
+    srv = make_http_server(("127.0.0.1", 0), chat_setup._make_handler())
     t = threading.Thread(target=srv.serve_forever, daemon=True)
     t.start()
     base = f"http://127.0.0.1:{srv.server_port}"
@@ -420,7 +421,7 @@ def test_data_json_missing_db_is_unavailable_not_created(tmp_path, monkeypatch) 
         encoding="utf-8",
     )
     monkeypatch.setenv("JASPER_CONVERSATION_HISTORY_FILE", str(settings_path))
-    srv = chat_setup.make_server(("127.0.0.1", 0))
+    srv = make_http_server(("127.0.0.1", 0), chat_setup._make_handler())
     t = threading.Thread(target=srv.serve_forever, daemon=True)
     t.start()
     try:
