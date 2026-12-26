@@ -3,11 +3,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{
-    frames_to_ms_opt, rate_per_hour, unpack_optional_u64, OutputdState, CHIP_REF_RECENT_WRITES,
+    frames_to_ms, rate_per_hour, unpack_optional_u64, OutputdState, CHIP_REF_RECENT_WRITES,
 };
 use crate::aec_clock::{verdict_reason_for, AecClockVerdict, SroStatus};
-use crate::config::CONTENT_FORMAT;
+use crate::config::{
+    ContentSource, CHIP_REF_BUFFER_FRAMES, CHIP_REF_PERIOD_FRAMES, CHIP_REF_SAMPLE_RATE,
+    CONTENT_FORMAT, DEFAULT_DAC_CONTENT_RING_PATH,
+};
 use jasper_daemon::json::{event_age_ms, round_to};
+use jasper_pcm::SAMPLE_RATE;
 use jasper_tts_protocol::loudness::render_assistant_loudness;
 use serde_json::{json, Value};
 use std::sync::atomic::Ordering;
@@ -55,10 +59,9 @@ impl OutputdState {
     }
 
     fn content_source(&self) -> &'static str {
-        if self.dac_content_lane.is_some() {
-            "dac_content_ring"
-        } else {
-            "shm_ring"
+        match self.content_source {
+            ContentSource::Ring(_) => "shm_ring",
+            ContentSource::DacContent(_) => "dac_content_ring",
         }
     }
 
@@ -69,7 +72,7 @@ impl OutputdState {
             "consecutive_empty_periods": self.content_consecutive_empty_periods,
             "deaf": self.content_deaf,
         });
-        if self.shm_ring_path.is_some() {
+        if matches!(self.content_source, ContentSource::Ring(_)) {
             let ring = self.shm_ring.read();
             content["ring"] = json!({
                 "slots": ring.n_slots,
@@ -81,7 +84,7 @@ impl OutputdState {
     }
 
     fn shm_ring_json(&self) -> Value {
-        let Some(path) = &self.shm_ring_path else {
+        let ContentSource::Ring(path) = &self.content_source else {
             return json!({ "enabled": false });
         };
         let ring = self.shm_ring.read();
@@ -113,15 +116,15 @@ impl OutputdState {
     }
 
     fn dac_content_json(&self) -> Value {
-        let Some(ring) = &self.dac_content_lane else {
+        let ContentSource::DacContent(channel) = &self.content_source else {
             return json!({ "enabled": false });
         };
         let metrics = self.dac_content.read();
         json!({
             "enabled": true,
             "transport": "ring",
-            "ring": ring,
-            "channel": self.dac_content_channel,
+            "ring": DEFAULT_DAC_CONTENT_RING_PATH,
+            "channel": channel.as_str(),
             "trim_db": round_to(self.dac_content_trim_db().into(), 1),
             "serving_fifo": metrics.serving_fifo,
             "fifo_periods": metrics.fifo_periods,
@@ -152,7 +155,6 @@ impl OutputdState {
     }
 
     fn dac_json(&self, uptime_ms: u64) -> Value {
-        let sample_rate = self.sample_rate.load(Ordering::Relaxed);
         let delay_frames =
             unpack_optional_u64(self.dac_snd_pcm_delay_frames.load(Ordering::Relaxed));
         let xrun_count = self.dac_xrun_count.load(Ordering::Relaxed);
@@ -169,12 +171,12 @@ impl OutputdState {
                 .negotiated_dac_channels
                 .get()
                 .map_or(self.declared_content_channels, |channels| u64::from(*channels)),
-            "sample_rate": sample_rate,
+            "sample_rate": SAMPLE_RATE,
             "period_frames": self.dac_period_frames,
             "buffer_frames": self.dac_buffer_frames,
             "frames_written": self.dac_frames_written,
             "snd_pcm_delay_frames": delay_frames,
-            "snd_pcm_delay_ms": frames_to_ms_opt(delay_frames, sample_rate),
+            "snd_pcm_delay_ms": delay_frames.map(|frames| frames_to_ms(frames, SAMPLE_RATE)),
             "snd_pcm_delay_sample_age_ms":
                 event_age_ms(uptime_ms, self.dac_snd_pcm_delay_sample_ms.load(Ordering::Relaxed)),
             "xrun_count": xrun_count,
@@ -185,7 +187,6 @@ impl OutputdState {
     }
 
     fn chip_ref_writer_json(&self, uptime_ms: u64) -> Value {
-        let sample_rate = self.chip_ref_sample_rate.load(Ordering::Relaxed);
         let delay_frames =
             unpack_optional_u64(self.chip_ref_snd_pcm_delay_frames.load(Ordering::Relaxed));
         let last_written = unpack_optional_u64(
@@ -243,7 +244,8 @@ impl OutputdState {
             "queued_frames": self.chip_ref_queued_frames,
             "frames_written": self.chip_ref_frames_written,
             "snd_pcm_delay_frames": delay_frames,
-            "snd_pcm_delay_ms": frames_to_ms_opt(delay_frames, sample_rate),
+            "snd_pcm_delay_ms":
+                delay_frames.map(|frames| frames_to_ms(frames, CHIP_REF_SAMPLE_RATE)),
             "snd_pcm_delay_sample_age_ms": event_age_ms(
                 uptime_ms,
                 self.chip_ref_snd_pcm_delay_sample_ms.load(Ordering::Relaxed),
@@ -276,12 +278,12 @@ impl OutputdState {
             "speaker_reference_is_fallback": false,
             "speaker_reference_active": self.chip_ref_writer_active.load(Ordering::Relaxed)
                 || self.reference_udp_active.load(Ordering::Relaxed),
-            "speaker_reference_sample_rate": self.sample_rate,
+            "speaker_reference_sample_rate": SAMPLE_RATE,
             "speaker_reference_channels": jasper_pcm::CHANNELS,
             "chip_ref_pcm": self.chip_ref_pcm,
-            "chip_ref_sample_rate": self.chip_ref_sample_rate,
-            "chip_ref_period_frames": self.chip_ref_period_frames,
-            "chip_ref_buffer_frames": self.chip_ref_buffer_frames,
+            "chip_ref_sample_rate": CHIP_REF_SAMPLE_RATE,
+            "chip_ref_period_frames": CHIP_REF_PERIOD_FRAMES,
+            "chip_ref_buffer_frames": CHIP_REF_BUFFER_FRAMES,
             "chip_ref_writer": self.chip_ref_writer_json(uptime_ms),
             "udp_target": self.reference_udp_target,
             "udp_active": self.reference_udp_active,
@@ -304,7 +306,6 @@ impl OutputdState {
         } else {
             verdict_reason_for(status, sro_ppm)
         };
-        let sample_rate = self.sample_rate.load(Ordering::Relaxed);
         let dac_delay_frames =
             unpack_optional_u64(self.dac_snd_pcm_delay_frames.load(Ordering::Relaxed));
         json!({
@@ -313,14 +314,13 @@ impl OutputdState {
             "verdict": verdict.as_str(),
             "verdict_reason": verdict_reason,
             "latency": {
-                "dac_presentation_ms": frames_to_ms_opt(dac_delay_frames, sample_rate),
-                "playback_queue_ms": frames_to_ms_opt(
-                    Some(self.dac_buffer_frames.load(Ordering::Relaxed)),
-                    sample_rate,
-                ),
-                "chip_ref_queue_ms": frames_to_ms_opt(
-                    Some(self.chip_ref_queued_frames.load(Ordering::Relaxed)),
-                    self.chip_ref_sample_rate.load(Ordering::Relaxed),
+                "dac_presentation_ms":
+                    dac_delay_frames.map(|frames| frames_to_ms(frames, SAMPLE_RATE)),
+                "playback_queue_ms":
+                    frames_to_ms(self.dac_buffer_frames.load(Ordering::Relaxed), SAMPLE_RATE),
+                "chip_ref_queue_ms": frames_to_ms(
+                    self.chip_ref_queued_frames.load(Ordering::Relaxed),
+                    CHIP_REF_SAMPLE_RATE,
                 ),
             },
         })

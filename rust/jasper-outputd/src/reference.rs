@@ -14,7 +14,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use jasper_pcm::{ProgramSample, CHANNELS};
 
-use crate::chip_ref::{spawn_chip_ref_writer, ChipRefDownsampler, ChipRefLink};
+use crate::chip_ref::{spawn_chip_ref_writer, ChipRefLink};
 use crate::config::Config;
 use crate::state::OutputdState;
 use crate::types::{i16_bytes, narrow_period};
@@ -71,31 +71,14 @@ impl ReferenceSideOutputs {
             }
         });
 
-        let chip_downsampler = if config.chip_ref_pcm.is_some() {
-            // `Config::from_env` already validated this ratio; a failure still must not
-            // be fatal here.
-            match ChipRefDownsampler::new(config.sample_rate, config.chip_ref_sample_rate) {
-                Ok(downsampler) => Some(downsampler),
-                Err(e) => {
-                    state.mark_chip_ref_open_error();
-                    state.mark_chip_ref_terminal_failure();
-                    log::warn!(
-                        "event=outputd.chip_ref.unavailable action=continue_without_reference reason=downsampler_config detail={e:#}"
-                    );
-                    None
-                }
-            }
-        } else {
-            None
-        };
-
-        let chip_ref = if let (Some(downsampler), Some(pcm_name)) =
-            (chip_downsampler, config.chip_ref_pcm.as_ref())
-        {
+        if let (Some(_), Some(target)) = (&udp_socket, udp_target) {
+            log::info!("event=outputd.reference_udp.enabled target={target}");
+        }
+        let chip_ref = config.chip_ref_pcm.as_ref().and_then(|pcm_name| {
+            log::info!("event=outputd.chip_ref.desired pcm={pcm_name}");
             match spawn_chip_ref_writer(
                 pcm_name.clone(),
-                config,
-                downsampler,
+                config.period_frames,
                 Arc::clone(shutdown),
                 Arc::clone(&state),
             ) {
@@ -109,16 +92,7 @@ impl ReferenceSideOutputs {
                     None
                 }
             }
-        } else {
-            None
-        };
-
-        if let (Some(_), Some(target)) = (&udp_socket, udp_target) {
-            log::info!("event=outputd.reference_udp.enabled target={target}");
-        }
-        if let Some(pcm) = &config.chip_ref_pcm {
-            log::info!("event=outputd.chip_ref.desired pcm={pcm}");
-        }
+        });
 
         // Allocated only when a tap will consume it: outputd runs `mlockall`, so an
         // unused staging would stay resident.
@@ -185,8 +159,8 @@ impl ReferenceSideOutputs {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::BackendMode;
-    use crate::types::SampleFormat;
+    use crate::chip_ref::ChipRefDownsampler;
+    use crate::state::tests::test_config;
     use jasper_pcm::widen_i16_to_i32 as w;
     use std::time::Duration;
 
@@ -206,10 +180,7 @@ mod tests {
         let config = Config {
             period_frames: PERIOD_FRAMES,
             reference_udp_target: Some(target.to_string()),
-            // The chip-ref leg would spawn a writer against a PCM that does not exist
-            // here.
-            chip_ref_pcm: None,
-            ..chip_ref_test_config()
+            ..test_config()
         };
         let state = Arc::new(OutputdState::new(&config));
         let shutdown = Arc::new(AtomicBool::new(false));
@@ -253,8 +224,7 @@ mod tests {
         let config = Config {
             period_frames: PERIOD_FRAMES,
             reference_udp_target: Some(receiver.local_addr().unwrap().to_string()),
-            chip_ref_pcm: None,
-            ..chip_ref_test_config()
+            ..test_config()
         };
         let state = Arc::new(OutputdState::new(&config));
         let shutdown = Arc::new(AtomicBool::new(false));
@@ -275,44 +245,14 @@ mod tests {
             .collect();
         // The chip tap must be derivable from the wire bytes, not from the spine.
         let mut from_wire = Vec::new();
-        ChipRefDownsampler::new(48_000, 16_000)
-            .unwrap()
-            .process(&decoded, &mut from_wire);
+        ChipRefDownsampler::default().process(&decoded, &mut from_wire);
         let mut staging = vec![0i16; period.len()];
         narrow_period(&period, &mut staging).unwrap();
         let mut from_staging = Vec::new();
-        ChipRefDownsampler::new(48_000, 16_000)
-            .unwrap()
-            .process(&staging, &mut from_staging);
+        ChipRefDownsampler::default().process(&staging, &mut from_staging);
         assert_eq!(
             from_wire, from_staging,
             "the two taps must see identical S16 samples"
         );
-    }
-
-    fn chip_ref_test_config() -> Config {
-        Config {
-            backend: BackendMode::Alsa,
-            content_channels: 2,
-            dac_pcm: "outputd_dac".to_string(),
-            declared_dac_format: SampleFormat::S16Le,
-            sample_rate: 48_000,
-            period_frames: 128,
-            dac_buffer_frames: 256,
-            shm_ring: None,
-            chip_ref_pcm: Some("test-unavailable-chip-ref".to_string()),
-            chip_ref_sample_rate: 16_000,
-            chip_ref_period_frames: crate::config::CHIP_REF_PERIOD_FRAMES,
-            chip_ref_buffer_frames: crate::config::CHIP_REF_BUFFER_FRAMES,
-            reference_udp_target: None,
-            control_socket_path: None,
-            dac_content_ring: None,
-            dac_content_channel: crate::dac_content::ChannelPick::Stereo,
-            dac_content_trim_db: 0.0,
-            tts_socket_path: None,
-            tts_program_duck_db: -25.0,
-            active_lane: false,
-            ring_active_endpoint: false,
-        }
     }
 }

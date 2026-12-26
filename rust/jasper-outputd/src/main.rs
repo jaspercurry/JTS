@@ -20,7 +20,8 @@ use jasper_outputd::alsa_backend::{
     prime_periods, AlsaBackend, FinalSinkStartupConfigError, IoCounters,
 };
 use jasper_outputd::config::{
-    BackendMode, Config, ASSISTANT_REFERENCE_PATH, CONTENT_FORMAT, DAC_CONTENT_RING_SLOTS,
+    BackendMode, Config, ContentSource, ASSISTANT_REFERENCE_PATH, CONTENT_FORMAT,
+    DAC_CONTENT_RING_SLOTS, DEFAULT_DAC_CONTENT_RING_PATH,
 };
 use jasper_outputd::content_fill::{ContentFill, ContentFillEdge};
 use jasper_outputd::core::OutputCore;
@@ -36,11 +37,10 @@ use jasper_tts_protocol::loudness::AssistantLoudnessConfig;
 use signal_hook::consts::signal::{SIGINT, SIGTERM};
 use signal_hook::flag;
 
-enum ContentSource {
-    /// The bond's program coming back out of the sync engine (round-trip lane).
+/// The attached reader of the configured [`ContentSource`].
+enum ContentReader {
+    Ring(ShmRingSource),
     DacContent(DacContentSource),
-    /// The central CamillaDSP -> outputd ring (ADR-0100).
-    ShmRing(ShmRingSource),
 }
 
 /// Outputd's `event=` and helper-thread prefix for shared code.
@@ -213,11 +213,8 @@ fn run_alsa(
     let mut content_buf = vec![0 as ProgramSample; content_period_samples];
     let mut reference_buf =
         vec![0 as ProgramSample; (config.period_frames as usize) * (CHANNELS as usize)];
-    // `Some` only when the round-trip marker is not armed, so a box on the other source
-    // stages nothing under `mlockall`. See `classify_ring_attach_error` for the failure
-    // split.
-    let shm_ring = match config.shm_ring.as_ref() {
-        Some(path) => {
+    let mut content = match &config.content_source {
+        ContentSource::Ring(path) => {
             log::info!(
                 "event=outputd.shm_ring.enabled path={} slots={} slot_frames={} channels={} format={} sample_rate={}",
                 path,
@@ -225,7 +222,7 @@ fn run_alsa(
                 config.period_frames,
                 config.content_channels,
                 CONTENT_FORMAT.as_str(),
-                config.sample_rate,
+                SAMPLE_RATE,
             );
             let src = ShmRingSource::new(
                 path,
@@ -235,48 +232,29 @@ fn run_alsa(
                 jasper_ring::RING_SLOTS,
             )
             .map_err(|e| classify_ring_attach_error("shm_ring", path, e))?;
-            Some(src)
+            state.mark_shm_ring(src.metrics());
+            state.mark_shm_ring_wire(src.wire_format(), src.channels());
+            ContentReader::Ring(src)
         }
-        None => None,
-    };
-    if let Some(src) = shm_ring.as_ref() {
-        state.mark_shm_ring(src.metrics());
-        state.mark_shm_ring_wire(src.wire_format(), src.channels());
-    }
-    // An armed lane is the sole content source (ADR-0220).
-    let dac_content = match config.dac_content_ring.as_deref() {
-        Some(path) => {
+        ContentSource::DacContent(channel) => {
+            let path = DEFAULT_DAC_CONTENT_RING_PATH;
             log::info!(
                 "event=outputd.dac_content.enabled transport=ring path={} channel={}",
                 path,
-                config.dac_content_channel.as_str(),
+                channel.as_str(),
             );
-            Some(
+            ContentReader::DacContent(
                 DacContentSource::ring(
                     path,
-                    config.dac_content_channel,
+                    *channel,
                     config.period_frames,
                     DAC_CONTENT_RING_SLOTS,
                 )
                 .map_err(|e| classify_ring_attach_error("dac_content", path, e))?,
             )
         }
-        None => None,
     };
-    // `Config::from_env` resolves exactly one upstream.
-    let mut content = match (dac_content, shm_ring) {
-        (Some(src), _) => ContentSource::DacContent(src),
-        (None, Some(src)) => ContentSource::ShmRing(src),
-        // Not expressible: an unarmed marker always carries the central ring.
-        // Park-class rather than a panic, which would restart-loop into
-        // StartLimitAction=reboot.
-        (None, None) => {
-            return Err(
-                anyhow::anyhow!("PARKED: no content upstream").context(FinalSinkStartupConfigError)
-            )
-        }
-    };
-    let on_dac_content = matches!(content, ContentSource::DacContent(_));
+    let on_dac_content = matches!(content, ContentReader::DacContent(_));
 
     // Bonded-member TTS: constructed ONLY when the reconciler set the socket env. Voice
     // mixes at the FINAL output stage: downstream of the round trip, upstream of the
@@ -353,7 +331,7 @@ fn run_alsa(
         // Both arms publish their counters BEFORE the fatal-fault `?`, so `/state`'s
         // last sample stays honest.
         let period_served = match &mut content {
-            ContentSource::DacContent(src) => {
+            ContentReader::DacContent(src) => {
                 let filled = src.fill_period(&mut content_buf);
                 let metrics = src.metrics();
                 state.mark_dac_content(metrics);
@@ -362,7 +340,7 @@ fn run_alsa(
             }
             // Never blocks; a ring fault degrades to silence + counters. The `?` is the
             // staging-length contract.
-            ContentSource::ShmRing(src) => {
+            ContentReader::Ring(src) => {
                 let read = src.read_period(&mut content_buf);
                 state.mark_shm_ring(src.metrics());
                 read? > 0

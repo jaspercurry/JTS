@@ -10,9 +10,11 @@ use alsa::Direction;
 use anyhow::{Context, Result};
 use jasper_pcm::hw::{is_xrun_errno, prepare_hw_params, BufferSize, HwRequest};
 
-use crate::config::{Config, CONTENT_FORMAT};
+use crate::config::{
+    Config, CHIP_REF_BUFFER_FRAMES, CHIP_REF_PERIOD_FRAMES, CHIP_REF_SAMPLE_RATE, CONTENT_FORMAT,
+};
 use crate::types::{narrow_period, narrow_period_i24_le, SampleFormat};
-use jasper_pcm::{ProgramSample, CHANNELS};
+use jasper_pcm::{ProgramSample, CHANNELS, SAMPLE_RATE};
 
 const MAX_RECOVERIES_PER_PERIOD: u32 = 3;
 
@@ -124,7 +126,7 @@ impl AlsaBackend {
                 role: "dac",
                 pcm_name: &config.dac_pcm,
                 pcm: &dac,
-                sample_rate: config.sample_rate,
+                sample_rate: SAMPLE_RATE,
                 period_frames: config.period_frames,
                 channels: config.content_channels,
                 negotiate_channels: true,
@@ -547,12 +549,12 @@ fn i24_packed_staging(format: SampleFormat, period_frames: u32, channels: u32) -
 
 fn validate_chip_ref_geometry(pcm_name: &str, actual: PcmGeometry) -> Result<()> {
     let required = PcmGeometry {
-        sample_rate: 16_000,
+        sample_rate: CHIP_REF_SAMPLE_RATE,
         channels: 2,
         format: Format::S16LE,
         access: Access::RWInterleaved,
-        period_frames: 128,
-        buffer_frames: 256,
+        period_frames: CHIP_REF_PERIOD_FRAMES,
+        buffer_frames: CHIP_REF_BUFFER_FRAMES,
     };
     if actual != required {
         anyhow::bail!(

@@ -19,7 +19,7 @@ use anyhow::{Context, Result};
 
 use crate::aec_clock::SroEstimator;
 use crate::alsa_backend::{IoCounters, NegotiatedPcm};
-use crate::config::Config;
+use crate::config::{Config, ContentSource, CHIP_REF_SAMPLE_RATE};
 use crate::dac_content::DacContentMetrics;
 use crate::tts::TtsMetrics;
 use crate::types::SampleFormat;
@@ -161,11 +161,9 @@ pub struct OutputdState {
     // so a full send buffer drops the period, and only this count shows the hole
     // (#3509).
     reference_udp_dropped_count: AtomicU64,
-    sample_rate: AtomicU64,
     dac_period_frames: AtomicU64,
     dac_buffer_frames: AtomicU64,
-    // Some iff the content source is the central ring.
-    shm_ring_path: Option<String>,
+    content_source: ContentSource,
     shm_ring: GaugeCell<RingMetrics>,
     /// The attached ring's wire (format, channels), from the reader via
     /// [`Self::mark_shm_ring_wire`]. ONE cell, so a snapshot never mixes an attached
@@ -176,15 +174,9 @@ pub struct OutputdState {
     /// served before `run_alsa` builds the reader, and the fake backend never builds
     /// one.
     shm_ring_wire: OnceLock<(&'static str, u64)>,
-    /// The armed round-trip lane's ring path. `None` = solo.
-    dac_content_lane: Option<String>,
-    dac_content_channel: String,
     dac_content_trim_db_tenths: AtomicI32,
     dac_content_trim_gain_bits: AtomicU32,
     dac_content: GaugeCell<DacContentMetrics>,
-    chip_ref_sample_rate: AtomicU64,
-    chip_ref_period_frames: AtomicU64,
-    chip_ref_buffer_frames: AtomicU64,
     dac_snd_pcm_delay_frames: AtomicU64,
     dac_snd_pcm_delay_sample_ms: AtomicU64,
     chip_ref_queue_depth_periods: AtomicU64,
@@ -289,26 +281,20 @@ impl OutputdState {
             reference_udp_active: AtomicBool::new(false),
             reference_udp_error_count: AtomicU64::new(0),
             reference_udp_dropped_count: AtomicU64::new(0),
-            sample_rate: AtomicU64::new(config.sample_rate as u64),
             dac_period_frames: AtomicU64::new(config.period_frames as u64),
             dac_buffer_frames: AtomicU64::new(config.dac_buffer_frames as u64),
-            shm_ring_path: config.shm_ring.clone(),
+            content_source: config.content_source.clone(),
             shm_ring: GaugeCell(Mutex::new(RingMetrics {
                 n_slots: jasper_ring::RING_SLOTS,
                 slot_frames: config.period_frames,
                 ..Default::default()
             })),
             shm_ring_wire: OnceLock::new(),
-            dac_content_lane: config.dac_content_ring.clone(),
-            dac_content_channel: config.dac_content_channel.as_str().to_string(),
             dac_content_trim_db_tenths: AtomicI32::new(trim_db_tenths(config.dac_content_trim_db)),
             dac_content_trim_gain_bits: AtomicU32::new(trim_gain_bits(trim_db_tenths(
                 config.dac_content_trim_db,
             ))),
             dac_content: GaugeCell::default(),
-            chip_ref_sample_rate: AtomicU64::new(config.chip_ref_sample_rate as u64),
-            chip_ref_period_frames: AtomicU64::new(config.chip_ref_period_frames as u64),
-            chip_ref_buffer_frames: AtomicU64::new(config.chip_ref_buffer_frames as u64),
             dac_snd_pcm_delay_frames: AtomicU64::new(OPTIONAL_U64_NONE),
             dac_snd_pcm_delay_sample_ms: AtomicU64::new(NEVER_MS),
             chip_ref_queue_depth_periods: AtomicU64::new(0),
@@ -361,7 +347,7 @@ impl OutputdState {
     }
 
     pub fn set_dac_content_trim_db(&self, trim_db: f32) -> Result<f32> {
-        if self.dac_content_lane.is_none() {
+        if !matches!(self.content_source, ContentSource::DacContent(_)) {
             anyhow::bail!("dac_content lane is not enabled");
         }
         let tenths = validate_trim_db_tenths(trim_db)?;
@@ -373,8 +359,6 @@ impl OutputdState {
     }
 
     pub fn set_negotiated(&self, dac: NegotiatedPcm) {
-        self.sample_rate
-            .store(dac.sample_rate as u64, Ordering::Relaxed);
         self.dac_period_frames
             .store(dac.period_frames as u64, Ordering::Relaxed);
         self.dac_buffer_frames
@@ -548,7 +532,6 @@ impl OutputdState {
                 let dac_delay =
                     unpack_optional_u64(self.dac_snd_pcm_delay_frames.load(Ordering::Relaxed));
                 let chip_ref_written = self.chip_ref_frames_written.load(Ordering::Relaxed);
-                let chip_ref_rate = self.chip_ref_sample_rate.load(Ordering::Relaxed) as u32;
                 // Without a DAC delay sample the pair is incomplete.
                 if let Some(dac_delay) = dac_delay {
                     // Feed the estimator at the ~1 Hz its window is tuned for: faster
@@ -557,7 +540,7 @@ impl OutputdState {
                     // this gate, so it needs no compare-and-swap. A STATUS read holding
                     // the estimator defers the sample to the next write: `sro_last_fed`
                     // only advances on a feed.
-                    let interval = u64::from(chip_ref_rate.max(1));
+                    let interval = u64::from(CHIP_REF_SAMPLE_RATE);
                     let last_fed = self.sro_last_fed_chip_ref_frames.load(Ordering::Relaxed);
                     if chip_ref_written.saturating_sub(last_fed) >= interval {
                         match self.sro_estimator.try_lock() {
@@ -569,7 +552,7 @@ impl OutputdState {
                                     dac_delay,
                                     chip_ref_written,
                                     delay_frames,
-                                    chip_ref_rate,
+                                    CHIP_REF_SAMPLE_RATE,
                                 );
                             }
                             Err(_) => {
@@ -681,12 +664,9 @@ fn unpack_optional_u64(value: u64) -> Option<u64> {
     }
 }
 
-/// Milliseconds at three decimals, `None` while the sample rate is unknown.
-fn frames_to_ms_opt(frames: Option<u64>, sample_rate: u64) -> Option<f64> {
-    if sample_rate == 0 {
-        return None;
-    }
-    frames.map(|frames| round_to(frames as f64 * 1000.0 / sample_rate as f64, 3))
+/// Milliseconds at three decimals.
+fn frames_to_ms(frames: u64, sample_rate: u32) -> f64 {
+    round_to(frames as f64 * 1000.0 / f64::from(sample_rate), 3)
 }
 
 fn subtract_saturating(value: &AtomicU64, delta: u64) {
@@ -705,7 +685,8 @@ fn rate_per_hour(count: u64, uptime_ms: u64) -> f64 {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::config::{BackendMode, Config};
+    use crate::config::{BackendMode, DEFAULT_ACTIVE_SHM_RING_PATH, DEFAULT_SHM_RING_PATH};
+    use crate::dac_content::ChannelPick;
     use serde_json::Value;
 
     pub(crate) fn test_config() -> Config {
@@ -714,24 +695,15 @@ pub(crate) mod tests {
             content_channels: 2,
             dac_pcm: "outputd_dac".to_string(),
             declared_dac_format: SampleFormat::S16Le,
-            sample_rate: 48_000,
             period_frames: 1024,
             dac_buffer_frames: 3072,
-            // Left UNATTACHED so the default-off blocks below are reachable.
-            shm_ring: None,
+            content_source: ContentSource::Ring(DEFAULT_SHM_RING_PATH.to_string()),
             chip_ref_pcm: None,
-            chip_ref_sample_rate: 16_000,
-            chip_ref_period_frames: crate::config::CHIP_REF_PERIOD_FRAMES,
-            chip_ref_buffer_frames: crate::config::CHIP_REF_BUFFER_FRAMES,
             reference_udp_target: None,
             control_socket_path: None,
-            dac_content_ring: None,
-            dac_content_channel: crate::dac_content::ChannelPick::Stereo,
             dac_content_trim_db: 0.0,
             tts_socket_path: None,
             tts_program_duck_db: -25.0,
-            active_lane: false,
-            ring_active_endpoint: false,
         }
     }
 
@@ -779,7 +751,6 @@ pub(crate) mod tests {
     fn negotiated_dac_channels_leave_the_ring_at_the_lane_width() {
         let state = OutputdState::new(&Config {
             content_channels: 3,
-            shm_ring: Some("/dev/shm/jts-ring/active-content.ring".to_string()),
             ..test_config()
         });
         let before = status(&state);
@@ -802,20 +773,14 @@ pub(crate) mod tests {
         for cfg in [
             test_config(),
             Config {
-                shm_ring: Some("/dev/shm/jts-ring/content.ring".to_string()),
-                ..test_config()
-            },
-            Config {
-                dac_content_ring: Some("/dev/shm/jts-ring/dac-content.ring".to_string()),
-                dac_content_channel: crate::dac_content::ChannelPick::Right,
+                content_source: ContentSource::DacContent(ChannelPick::Right),
                 dac_content_trim_db: -3.5,
                 ..test_config()
             },
             Config {
-                shm_ring: Some("/dev/shm/jts-ring/active-content.ring".to_string()),
+                content_source: ContentSource::Ring(DEFAULT_ACTIVE_SHM_RING_PATH.to_string()),
                 chip_ref_pcm: Some("hw:CARD=Array,DEV=0".to_string()),
                 reference_udp_target: Some("127.0.0.1:18200".to_string()),
-                ring_active_endpoint: true,
                 content_channels: 4,
                 ..test_config()
             },
@@ -972,8 +937,7 @@ pub(crate) mod tests {
     #[test]
     fn state_server_wire_contract_returns_valid_json_for_status_trim_and_errors() {
         let cfg = Config {
-            dac_content_ring: Some(crate::config::DEFAULT_DAC_CONTENT_RING_PATH.to_string()),
-            dac_content_channel: crate::dac_content::ChannelPick::Left,
+            content_source: ContentSource::DacContent(ChannelPick::Left),
             ..test_config()
         };
         let state = Arc::new(OutputdState::new(&cfg));
@@ -1029,10 +993,7 @@ pub(crate) mod tests {
     /// A reader that has not attached reports no geometry; the configured one stands.
     #[test]
     fn an_unattached_ring_keeps_the_configured_geometry() {
-        let state = OutputdState::new(&Config {
-            shm_ring: Some("/dev/shm/jts-ring/content.ring".to_string()),
-            ..test_config()
-        });
+        let state = OutputdState::new(&test_config());
         state.mark_shm_ring(RingMetrics {
             writer_heartbeat_age_ms: 12,
             ..RingMetrics::default()
@@ -1046,12 +1007,7 @@ pub(crate) mod tests {
     /// The ring wire is what the reader reported, not what was declared.
     #[test]
     fn snapshot_json_shm_ring_reports_a_wide_wire_as_the_reader_holds_it() {
-        let cfg = Config {
-            content_channels: 2,
-            shm_ring: Some("/dev/shm/jts-ring/content.ring".to_string()),
-            ..test_config()
-        };
-        let state = OutputdState::new(&cfg);
+        let state = OutputdState::new(&test_config());
         state.mark_shm_ring_wire(SampleFormat::S32Le, 6);
         state.mark_shm_ring(RingMetrics {
             attached: true,
@@ -1075,9 +1031,7 @@ pub(crate) mod tests {
     #[test]
     fn dac_content_trim_can_update_live_without_restarting_outputd() {
         let cfg = Config {
-            dac_content_ring: Some(crate::config::DEFAULT_DAC_CONTENT_RING_PATH.to_string()),
-            dac_content_channel: crate::dac_content::ChannelPick::Right,
-            dac_content_trim_db: 0.0,
+            content_source: ContentSource::DacContent(ChannelPick::Right),
             ..test_config()
         };
         let state = OutputdState::new(&cfg);
@@ -1099,8 +1053,7 @@ pub(crate) mod tests {
         assert!(state.set_dac_content_trim_db(-1.0).is_err());
 
         let cfg = Config {
-            dac_content_ring: Some(crate::config::DEFAULT_DAC_CONTENT_RING_PATH.to_string()),
-            dac_content_channel: crate::dac_content::ChannelPick::Left,
+            content_source: ContentSource::DacContent(ChannelPick::Left),
             ..test_config()
         };
         let state = OutputdState::new(&cfg);

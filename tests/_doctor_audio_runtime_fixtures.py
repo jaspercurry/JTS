@@ -123,7 +123,6 @@ def _outputd_status_payload(
         snapshot
         for snapshot in map(json.loads, _OUTPUTD_SNAPSHOTS.read_text().splitlines())
         if snapshot["content"]["source"] == content_source
-        and snapshot["shm_ring"]["enabled"] is (content_source == "shm_ring")
     )
     status["backend"] = backend
     status["watchdog"]["last_progress_age_ms"] = 2
