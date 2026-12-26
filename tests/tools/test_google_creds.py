@@ -147,21 +147,14 @@ def test_save_token_writes_mode_0640(tmp_path):
     assert payload["scopes"] == ["https://www.googleapis.com/auth/gmail.readonly"]
 
 
-_STATE_AND_SECRETS_SH = (
-    Path(__file__).resolve().parents[2]
-    / "deploy/lib/install/state-and-secrets.sh"
-)
-
-
 def test_install_creates_google_dir_setgid():
-    """The Google tree's group access (so non-root voice + web can read/write OAuth tokens) is
-    set authoritatively by install as root, setgid so tokens the /assistant/google/ wizard writes
-    inherit the group directly."""
-    sh = _STATE_AND_SECRETS_SH.read_text()
-    assert "install -d -m 2770 -g jasper-secrets" in sh and "google" in sh, (
-        "state-and-secrets.sh must create the jasper-secrets Google tree setgid + "
-        "group jasper-secrets (install -d -m 2770 -g jasper-secrets ...)"
-    )
+    """Secrets (ADR-0351): voice and web, which are not root, read and write the OAuth
+    tokens, and setgid gives a token that the wizard writes the group."""
+    spec = Path(__file__).resolve().parents[2] / "deploy/tmpfiles/jts-secrets.conf"
+    rows = [line.split() for line in spec.read_text().splitlines()]
+    for folder in ("google", "google/tokens"):
+        path = f"/var/lib/jasper-secrets/{folder}"
+        assert ["d", path, "2770", "root", "jasper-secrets", "-"] in rows, path
 
 
 def test_save_token_atomic_replace_on_existing_file(tmp_path):

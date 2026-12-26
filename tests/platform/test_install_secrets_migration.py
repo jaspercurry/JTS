@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 from jasper.cli.doctor.secret_compartments import COMPARTMENTS
+from jasper.net.wifi_guardian_persistence import DEFAULT_PATH as WIFI_STASH
 from jasper.platform.env_file import read_env_file
 from tests._lock_holder import spawn_lock_holder
 
@@ -146,11 +147,12 @@ def test_the_tmpfiles_spec_repairs_each_secret_that_the_doctor_checks(compartmen
     for spec in ("jts-secrets.conf", "jts-intsecrets.conf"):
         for line in (ROOT / "deploy/tmpfiles" / spec).read_text().splitlines():
             if line and not line.startswith("#"):
-                kind, path, mode, _user, group, _age = line.split()
-                rows[path] = (kind, mode, group)
-    assert rows[compartment.directory] == ("d", "2770", compartment.group)
+                kind, path, *row, _age = line.split()
+                rows[path] = [kind, *row]
     for path, _may_glob in compartment.resolved_files():
-        assert rows[path] == ("z", "0640", compartment.group)
+        assert rows[path] == ["z", "0640", "-", compartment.group]
+        assert rows[str(Path(path).parent)] == ["d", "2770", "root", compartment.group]
+    assert rows[WIFI_STASH] == ["z", "0600", "jasper-web", "jasper-secrets"]
 
 
 @pytest.mark.skipif(

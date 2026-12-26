@@ -10,6 +10,8 @@ from pathlib import Path
 
 from jasper.platform.atomic_io import write_env_file
 from jasper.web import _common
+from tests.install_surface import JASPER_GROUP_STUBS
+from tests.shell_runner import run_bash
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -53,3 +55,42 @@ def test_secret_wizards_use_secret_env_mode():
             f"{rel} still writes a secret env file at 0o600 — widen to "
             "SECRET_ENV_MODE so the non-root jasper-control can read it."
         )
+
+
+def test_install_widens_secret_env_on_upgrade():
+    """Secrets (ADR-0351): the one step that opens files to group `jasper` names what
+    jasper-control reads from disk, and no file of a secret compartment."""
+    proc = run_bash(["-c", f"""
+set -euo pipefail
+{JASPER_GROUP_STUBS}
+/usr/bin/python3() {{ shift 2; printf '%s\\n' "$@"; }}
+source {ROOT}/deploy/lib/install/state-and-secrets.sh
+STATE_DIR=/var/lib/jasper ENV_DIR=/etc/jasper CAMILLA_CONFIGS_DIR=/nonexistent
+SECRETS_DIR=/var/lib/jasper-secrets INTSECRETS_DIR=/var/lib/jasper-intsecrets
+heal_shared_state_modes
+"""], timeout=30)
+    assert proc.returncode == 0, proc.stderr
+    modes = {
+        path: mode
+        for _kind, mode, path in (row.split(":", 2) for row in proc.stdout.splitlines())
+    }
+    for path in (
+        "/etc/jasper/jasper.env",
+        "/var/lib/jasper/voice_provider.env",
+        "/var/lib/jasper/household_secret",
+        "/var/lib/jasper/sound_profile.json",
+        "/var/lib/jasper/sound_settings.json",
+        "/var/lib/jasper/transit.env",
+        "/var/lib/jasper/weather.env",
+    ):
+        assert modes.get(path) == "0640", path
+    assert modes.get("/var/lib/jasper/.wake_model.env.lock") == "0660"
+    # jasper-control derives the SSID without the Wi-Fi password.
+    assert not {Path(path).name for path in modes} & {
+        "wifi_guardian.env", "google_credentials.env", "google_routes.env",
+        "spotify_credentials.env", "home_assistant.env",
+    }
+    assert not [
+        path for path in modes
+        if path.startswith(("/var/lib/jasper-secrets", "/var/lib/jasper-intsecrets"))
+    ]

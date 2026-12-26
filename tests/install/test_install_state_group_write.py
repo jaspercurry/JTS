@@ -18,13 +18,9 @@ ROOT = Path(__file__).resolve().parents[2]
 LIB = ROOT / "deploy" / "lib" / "install" / "state-and-secrets.sh"
 MODEL_STAGING = ROOT / "deploy" / "lib" / "install" / "model-staging.sh"
 
-# getent stubbed to succeed so the `getent group jasper` guard passes; chgrp is a
-# no-op (no such group on CI) — the file MODE is what we assert, and chmod runs
-# for real.
-_STUBS = r"""
-getent() { printf 'jasper:x:%s:\n' "$(id -g)"; }
-chgrp() { :; }
-"""
+# A group of the test user, and not the one of its new files where it has a second one.
+_GID = [os.getgid(), *os.getgroups()][-1]
+_STUBS = f"getent() {{ echo jasper:x:{_GID}:; }}\n"
 
 
 def _extract(name: str, lib: Path = LIB) -> str:
@@ -210,7 +206,7 @@ def test_heal_repairs_a_file_and_refuses_a_link_in_its_place(tmp_path, name, mod
     path.unlink()
     _mk(path, 0o600)
     _run_heal(tmp_path)
-    assert _mode(path) == mode
+    assert (_mode(path), path.stat().st_gid) == (mode, _GID)
 
 
 def test_heal_refuses_source_intent_fifo_without_blocking(tmp_path):

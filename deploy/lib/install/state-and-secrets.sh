@@ -67,6 +67,7 @@ heal_shared_state_modes() {
         "f:0660:${STATE_DIR}/.source_intent.env.lock"
         "f:0660:${STATE_DIR}/source_intent.env.request.lock"
         "f:0660:${STATE_DIR}/source_intent.env.reconcile.lock"
+        "f:0660:${STATE_DIR}/.wake_model.env.lock"
         "d:0770:${STATE_DIR}/wake-events"
         # jasper-control reads these from disk as group `jasper`: it is not restarted when
         # a page saves, so systemd's EnvironmentFile= gives it old values.
