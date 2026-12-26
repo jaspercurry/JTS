@@ -272,7 +272,6 @@ def build_crossover_preview(
     candidates = _candidate_map(design_inputs)
 
     groups: list[dict[str, Any]] = []
-    active_crossover_count = 0
     if topology is not None:
         for blocker in topology.evaluation().get("blockers", []):
             if isinstance(blocker, Mapping):
@@ -301,7 +300,6 @@ def build_crossover_preview(
                 )
                 for lower_role, upper_role in pairs
             ]
-            active_crossover_count += len(crossovers)
             groups.append({
                 "group_id": group.id,
                 "kind": group.kind,
@@ -309,7 +307,7 @@ def build_crossover_preview(
                 "crossovers": crossovers,
             })
 
-    if topology is not None and active_crossover_count == 0:
+    if topology is not None and not groups:
         issues.append(_issue("warning", "active_crossover_not_applicable",
             "saved output topology has no active 2-way or 3-way speaker groups"))
 
@@ -321,7 +319,7 @@ def build_crossover_preview(
     ]
     all_issues = issues + crossover_issues
     status = ("blocked" if any(issue["severity"] == "blocker" for issue in all_issues) else
-              "not_applicable" if active_crossover_count == 0 else "ready")
+              "ready" if groups else "not_applicable")
     return {
         "kind": CROSSOVER_PREVIEW_KIND,
         "status": status,
