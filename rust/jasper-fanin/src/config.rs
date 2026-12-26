@@ -91,8 +91,9 @@ pub struct Config {
 
     pub period_frames: u32,
 
-    /// ALSA input buffer in frames, for each renderer lane. It must hold the catch-up
-    /// high-water of the mixer, or a stall of the audio thread ends in an xrun.
+    /// ALSA input buffer in frames, for each renderer lane. Below the catch-up
+    /// high-water of the mixer it cannot hold the steered fill and a stall of the audio
+    /// thread. See ADR-0521.
     pub input_buffer_frames: u32,
 
     pub control_socket_path: String,
@@ -225,13 +226,11 @@ fn parse_capture_geometry() -> Result<(u32, u32, u32)> {
     let period_frames = PERIOD_FRAMES;
     let input_buffer_frames = env_u32("JASPER_FANIN_INPUT_BUFFER_FRAMES", 4096)?;
 
-    let min_buffer_frames = period_frames.saturating_mul(2);
+    let min_buffer_frames = period_frames * crate::mixer::CATCHUP_HIGH_WATER_PERIODS as u32;
     if input_buffer_frames < min_buffer_frames {
         anyhow::bail!(
-            "JASPER_FANIN_INPUT_BUFFER_FRAMES={} must be >= 2 × the {}-frame period \
-             (minimum ALSA jitter-absorption convention)",
-            input_buffer_frames,
-            period_frames,
+            "JASPER_FANIN_INPUT_BUFFER_FRAMES={input_buffer_frames} must be >= \
+             {min_buffer_frames}, the catch-up high-water of a lane",
         );
     }
     Ok((sample_rate, period_frames, input_buffer_frames))
@@ -637,13 +636,6 @@ mod tests {
     }
 
     #[test]
-    fn input_buffer_must_be_at_least_twice_period() {
-        with_env(&[("JASPER_FANIN_INPUT_BUFFER_FRAMES", Some("511"))], || {
-            Config::from_env().expect_err("buffer < 2×period must error");
-        });
-    }
-
-    #[test]
     fn usb_direct_period_defaults_to_the_proven_open_envelope() {
         with_env(&[("JASPER_FANIN_USB_DIRECT_PERIOD_FRAMES", None)], || {
             let cfg = Config::from_env().expect("defaults must parse");
@@ -894,7 +886,7 @@ mod tests {
     fn every_config_rejection_parks_the_unit() {
         for vars in [
             vec![("JASPER_FANIN_INPUT_BUFFER_FRAMES", Some("not-a-number"))],
-            vec![("JASPER_FANIN_INPUT_BUFFER_FRAMES", Some("511"))],
+            vec![("JASPER_FANIN_INPUT_BUFFER_FRAMES", Some("3583"))],
             vec![("JASPER_FANIN_USB_DIRECT_PERIOD_FRAMES", Some("1025"))],
             vec![("JASPER_DUCK_DB", Some("3.0"))],
             vec![("JASPER_FANIN_RING_SLOTS", Some("1"))],

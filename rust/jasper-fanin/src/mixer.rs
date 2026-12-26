@@ -74,7 +74,7 @@ const CATCHUP_TARGET_PERIODS: i64 = 1;
 /// steered fill (~5.1 periods at 120 ppm) on top of a ~36.8 ms scheduling stall of OUR
 /// drain (~6.9 periods, stressed stock Pi 5). Upper bound: below the input buffer (16
 /// periods / 4096 frames), so the resync fires before overrun. 14 periods is ~75 ms.
-const CATCHUP_HIGH_WATER_PERIODS: i64 = 14;
+pub(crate) const CATCHUP_HIGH_WATER_PERIODS: i64 = 14;
 
 /// Hard cap on whole periods discarded in a single resync, so a pathological `avail`
 /// (driver fault) cannot turn the read-and-drop into an unbounded syscall spin inside
@@ -373,7 +373,7 @@ pub struct Input {
     /// other lane.
     direct_scratch: Vec<i32>,
     pub obs: Arc<LaneObservability>,
-    /// USB capture crosses the host/DAC clock boundary; aloop lanes do not.
+    /// `Some` only on the USB DIRECT lane.
     resampler: Option<LaneResampler>,
     /// `Some` only on the USB DIRECT lane.
     direct_obs: Option<Arc<DirectObservability>>,

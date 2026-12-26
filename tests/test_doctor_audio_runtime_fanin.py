@@ -206,8 +206,7 @@ def test_one_doctor_pass_opens_the_fanin_status_socket_once(monkeypatch):
     assert opens == [FANIN_STATUS_SOCKET]
 
 
-def _shrink_the_buffer_and_wedge_the_work_loop(payload: dict) -> None:
-    payload["input_buffer_frames"] = 2048
+def _wedge_the_work_loop(payload: dict) -> None:
     payload["watchdog"]["last_progress_age_ms"] = 60_000
 
 
@@ -655,12 +654,6 @@ def _fanin_case_status_socket_unreachable(monkeypatch, tmp_path):
     return audio_runtime_fanin.check_fanin_service()
 
 
-def _fanin_case_small_runtime_input_buffer(monkeypatch, tmp_path):
-    _seed_units()
-    _patch_status_reader(monkeypatch, _fanin_status_payload(input_buffer_frames=2048))
-    return audio_runtime_fanin.check_fanin_service()
-
-
 def _fanin_case_mutated(mutator):
     def _case(monkeypatch, tmp_path):
         _seed_units()
@@ -683,8 +676,7 @@ _SILENT = {"speaker_silent": True}
         pytest.param(_fanin_case_no_output_block, "fail", _F.REASON_FANIN_STATUS_MALFORMED, None, id="test_check_fanin_service_fails_when_status_carries_no_output_block"),
         pytest.param(_fanin_case_invalid_status_json, "fail", _F.REASON_FANIN_STATUS_MALFORMED, None, id="test_check_fanin_service_fails_on_invalid_status_json"),
         pytest.param(_fanin_case_status_socket_unreachable, "fail", _F.REASON_FANIN_STATUS_UNREACHABLE, _SILENT, id="test_check_fanin_service_fails_when_status_socket_unreachable"),
-        pytest.param(_fanin_case_small_runtime_input_buffer, "warn", _F.REASON_FANIN_INPUT_BUFFER_UNDERSIZED, None, id="test_check_fanin_service_warns_on_small_runtime_input_buffer"),
-        pytest.param(_fanin_case_mutated(_shrink_the_buffer_and_wedge_the_work_loop), "warn", _F.REASON_FANIN_PROGRESS_STALE, None, id="test_check_fanin_service_wedged_work_loop_is_not_masked_by_a_buffer_fault"),
+        pytest.param(_fanin_case_mutated(_wedge_the_work_loop), "warn", _F.REASON_FANIN_PROGRESS_STALE, None, id="test_check_fanin_service_warns_on_a_wedged_work_loop"),
     ],
 )
 def test_check_fanin_service_status(monkeypatch, tmp_path, setup, expected_status, expected_reason, extra):

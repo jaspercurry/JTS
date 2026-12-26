@@ -59,7 +59,6 @@ _FANIN_RING_BLOCK = {
 
 def _fanin_status_payload(
     *,
-    input_buffer_frames: int = 4096,
     progress_age_ms: int = 2,
 ) -> bytes:
     """A fan-in STATUS payload of the shape a live daemon reports."""
@@ -70,7 +69,7 @@ def _fanin_status_payload(
     }
     return json.dumps(
         {
-            "input_buffer_frames": input_buffer_frames,
+            "input_buffer_frames": 4096,
             "output": output,
             "inputs": [
                 {"label": label, "pcm": pcm, "xrun_count": 0}
