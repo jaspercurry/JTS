@@ -22,6 +22,7 @@ CAMILLA = "jasper-camilla.service"
 OUTPUTD = "jasper-outputd.service"
 VOICE = "jasper-voice.service"
 BRIDGE = "jasper-aec-bridge.service"
+HARDWARE_PASS = "jasper-audio-hardware-reconcile.service"
 PARK_CUE = "park voice_assets_missing"
 MUX = "jasper-mux.service"
 UPTIME_S = 10_000
@@ -248,7 +249,7 @@ def test_sweep_waits_out_an_install(box: Box, sign: str):
         ("jasper-source-intent-reconcile.service", {"type_": "oneshot"}, True),
         ("jasper-aec-reconcile.service", {"type_": "oneshot"}, True),
         # 143: the pass's own exit on systemd's TimeoutStartSec= SIGTERM.
-        ("jasper-audio-hardware-reconcile.service", {"type_": "oneshot", "status": 143}, True),
+        (HARDWARE_PASS, {"type_": "oneshot", "status": 143}, True),
         ("jasper-dac-init.service", {"type_": "oneshot"}, True),
         ("jasper-recover@jasper-camilla.service.service", {}, False),
         ("jasper-recover.service", {}, False),
@@ -329,7 +330,7 @@ def test_a_cleanly_stopped_core_unit_is_started_through_camilla(
 
 
 @pytest.mark.parametrize("hold", [
-    "just_stopped", "disabled", "running", "topology_gate", "outputd_park", "no_dac",
+    "just_stopped", "disabled", "running", "topology_gate",
 ])
 def test_a_core_unit_that_is_down_on_purpose_stays_down(box: Box, hold: str):
     _stopped_core(
@@ -339,15 +340,47 @@ def test_a_core_unit_that_is_down_on_purpose_stays_down(box: Box, hold: str):
     )
     if hold == "running":
         _stopped_core(box, outputd="active")
-    elif hold in {"topology_gate", "outputd_park"}:
+    elif hold == "topology_gate":
         (box.root / hold).write_text("reason=x\n")
-    elif hold == "no_dac":
-        (box.root / "outputd.env").write_text(
-            "JASPER_OUTPUTD_BACKEND=fake\n")
 
     box.run("--sweep")
 
     assert box.calls() == []
+
+
+def test_a_parked_outputd_keeps_its_record_after_a_reset(box: Box):
+    """reset-failed takes the unit off the list of failed units and keeps its last exit.
+    The start gate stays closed."""
+    _stopped_core(box, camilla="inactive", stopped_for_s=3600)
+    box.unit(OUTPUTD, "inactive", status=78, result="success", stopped_for_s=3600)
+    (box.root / "outputd_park").touch()
+
+    parked = [stderr_events(box.run("--sweep").stderr, "recovery.parked") for _ in range(2)]
+
+    assert [[e["unit"] for e in events] for events in parked] == [[OUTPUTD], []]
+    assert (box.record(OUTPUTD)["kind"], box.record(OUTPUTD)["exit_status"]) == ("deliberate", 78)
+    assert box.calls() == []
+
+
+@pytest.mark.parametrize(
+    ("state", "status", "calls"),
+    [("inactive", 0, [f"--no-block start -- {HARDWARE_PASS}"]),
+     ("activating", 0, []),
+     ("failed", 1, [f"start -- {HARDWARE_PASS}"]),
+     ("failed", 78, [])],
+)
+def test_without_a_dac_the_sweep_asks_only_for_the_hardware_pass(
+    box: Box, state: str, status: int, calls: list[str],
+):
+    """A card that comes back while the pass that parks the output still runs gets no
+    pass of its own: its start merges into the running oneshot."""
+    _stopped_core(box, camilla="inactive", stopped_for_s=3600)
+    (box.root / "outputd.env").write_text("JASPER_OUTPUTD_BACKEND=fake\n")
+    box.unit(HARDWARE_PASS, state, type_="oneshot", status=status)
+
+    box.run("--sweep")
+
+    assert box.calls() == calls
 
 
 def test_open_parks_and_counts_follow_a_park_through_recovery(box: Box):

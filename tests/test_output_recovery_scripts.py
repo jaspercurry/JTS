@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from jasper.platform import park_record
 from tests.reconcile_fixtures import fake_systemctl, systemctl_log
 from tests.systemd_unit_helpers import values_for
 
@@ -148,5 +149,6 @@ def test_the_stop_hook_writes_the_marker_that_closes_the_units_start_gate() -> N
     for script in (FAILURE_RECONCILE, UNPARK, HARDWARE_RECONCILE, RECOVER):
         assert default in script.read_text(encoding="utf-8"), script.name
     assert f'"{marker}"' in INSTALL_UNITS.read_text(encoding="utf-8")
+    assert park_record.OUTPUTD_PARK_MARKER == marker
     # systemd deletes RuntimeDirectory= at the stop that this marker reports.
     assert not marker.startswith("/run/jasper-outputd/")

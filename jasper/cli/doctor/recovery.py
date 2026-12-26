@@ -21,6 +21,7 @@ from jasper.platform.service_units import (
     OUTPUTD_SERVICE,
     USB_HCD_RECOVER_UNIT,
     read_manager_properties,
+    unit_active,
     unit_failed,
     unit_unstable,
 )
@@ -156,8 +157,8 @@ def check_camilla_recover_park() -> CheckResult:
 
 @doctor_check(core=True)
 def check_outputd_runtime_state() -> CheckResult:
-    """outputd is neither failed nor stuck between states, and a failed one names its
-    park. ``units.UNITS`` leaves the audio daemons out. A stuck unit warns: it is not
+    """outputd is neither failed, parked nor stuck between states, and a failed one names
+    its park. ``units.UNITS`` leaves the audio daemons out. A stuck unit warns: it is not
     silent yet."""
     label = "outputd runtime state"
     state = evidence.unit_state(OUTPUTD_SERVICE)
@@ -167,12 +168,15 @@ def check_outputd_runtime_state() -> CheckResult:
         f"{OUTPUTD_SERVICE} is {state.get('active_state') or '?'}/"
         f"{state.get('sub_state') or '?'}"
     )
-    if unit_failed(state):
+    # After a reset-failed a parked unit reads `inactive`, not `failed`.
+    parked = park_record.outputd_gate_closed() and not unit_active(state)
+    if parked or unit_failed(state):
         # jasper-recover writes the record up to 3 minutes after the exit.
         record = park_record.read_unit(OUTPUTD_SERVICE)
         return CheckResult(
             label, "fail",
             f"{seen}, result={state.get('result') or '?'}"
+            + ("; parked: a start of the unit does nothing" if parked else "")
             + (f"; {_park_seen(record)}" if record["parked"] else ""),
             speaker_silent=silence_unobserved(),
             reason=REASON_OUTPUTD_UNIT_FAILED, unit=OUTPUTD_SERVICE,

@@ -286,24 +286,34 @@ _OUTPUTD_PARK = json.dumps({
 
 
 @pytest.mark.parametrize(
-    "record, unit, status, reason, silent",
+    "record, gate_closed, unit, status, reason, silent",
     [
-        (None, {"active_state": "active", "result": "success"}, "ok", "", False),
-        (_OUTPUTD_PARK, {"active_state": "active", "result": "success"}, "ok", "", False),
-        (None, {"active_state": "failed", "result": "exit-code"},
+        (None, False, {"active_state": "active", "result": "success"}, "ok", "", False),
+        (_OUTPUTD_PARK, False, {"active_state": "active", "result": "success"}, "ok", "", False),
+        (None, False, {"active_state": "failed", "result": "exit-code"},
          "fail", recovery.REASON_OUTPUTD_UNIT_FAILED, True),
-        (_OUTPUTD_PARK, {"active_state": "failed", "result": "exit-code"},
+        (_OUTPUTD_PARK, True, {"active_state": "failed", "result": "exit-code"},
          "fail", recovery.REASON_OUTPUTD_UNIT_FAILED, True),
-        (None, {"active_state": "activating", "sub_state": "start", "result": "success"},
+        # reset-failed hides the failure, and the gate still stops each start.
+        (None, True, {"active_state": "inactive", "result": "success"},
+         "fail", recovery.REASON_OUTPUTD_UNIT_FAILED, True),
+        (None, False, {"active_state": "activating", "sub_state": "start", "result": "success"},
          "warn", recovery.REASON_OUTPUTD_UNIT_UNSTABLE, False),
-        (None, None, "skipped", REASON_SYSTEMCTL_UNAVAILABLE, False),
+        (None, False, None, "skipped", REASON_SYSTEMCTL_UNAVAILABLE, False),
     ],
-    ids=["healthy", "running-again", "failed", "parked", "unstable", "no-systemctl"],
+    ids=["healthy", "running-again", "failed", "parked", "parked-then-reset", "unstable",
+         "no-systemctl"],
 )
-def test_outputd_runtime_state_verdicts(monkeypatch, record, unit, status, reason, silent):
+def test_outputd_runtime_state_verdicts(
+    monkeypatch, tmp_path, record, gate_closed, unit, status, reason, silent,
+):
     """outputd owns the DAC write loop, so a failed one proves silence, here with
     jasper-control unreachable. check_service_runtime_state does not track it."""
     _seed_signal_path(None)
+    marker = tmp_path / "outputd.park"
+    monkeypatch.setenv("JASPER_OUTPUTD_RECONCILE_PARK_STATE", str(marker))
+    if gate_closed:
+        marker.touch()
     if record is not None:
         (_park_dir() / "jasper-outputd.service.json").write_text(record)
     monkeypatch.setattr(

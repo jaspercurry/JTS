@@ -24,6 +24,10 @@ from jasper.platform.paths import resolve_state_path
 #: Must equal ``PARK_DIR``'s default in ``deploy/bin/jasper-recover``.
 PARK_DIR = "/run/jasper-park"
 
+#: The closed start gate of jasper-outputd.service (ADR-0527). Must equal the path in
+#: that unit's ``ConditionPathExists=``.
+OUTPUTD_PARK_MARKER = "/run/jasper-outputd-failure-reconcile.park"
+
 #: What ``deploy/bin/jasper-recover`` writes in every record.
 UNIT_RECORD_KEYS = frozenset(
     {"unit", "parked_utc", "result", "exit_status", "kind", "retries"}
@@ -55,6 +59,13 @@ def read(path: str) -> tuple[dict[str, Any] | None, dict[str, str]]:
     except Exception:  # noqa: BLE001 - a malformed record must not raise here
         fields = {}
     return None, fields
+
+
+def outputd_gate_closed() -> bool:
+    """Whether systemd skips each start of outputd, without an error."""
+    return resolve_state_path(
+        None, "JASPER_OUTPUTD_RECONCILE_PARK_STATE", OUTPUTD_PARK_MARKER
+    ).exists()
 
 
 def _park_dir() -> Path:

@@ -21,7 +21,9 @@
 - **Consequences:** The copy of the last ended park (`.last`), its reader, and the outputd reason codes
   for a parked, a stale and an earlier park are deleted. `event=recovery.recovered` in the journal says
   that a park ended and how long it was. The record comes up to 3 minutes after the stop, because the
-  sweep writes it; the doctor fails the failed unit at once and names the park when the record is there.
+  sweep writes it. A hardware pass or an install can run `reset-failed` on the parked unit, which then
+  reads `inactive`. So the sweep records outputd while the marker exists and the unit is `inactive`, and
+  the doctor fails the unit at once when it is failed, or when the marker exists and it does not run.
   outputd cannot reach READY while the marker exists, so its `ExecStartPost=` and the installer step that
   removed an old marker are deleted too. Rejected: `OnFailure=jasper-recover@` on outputd, for a prompt
   record. That hook is for a unit with a class action (ADR-0487 decision 2), and it would run at each
