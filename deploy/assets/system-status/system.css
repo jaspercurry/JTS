@@ -247,7 +247,7 @@ code {
   color: var(--text);
 }
 .incident-row:first-child { border-top: 0; }
-.incident-row > summary { list-style: none; cursor: pointer; }
+.incident-row > summary { list-style: none; cursor: pointer; padding-block: 0; }
 .incident-row > summary::-webkit-details-marker { display: none; }
 .incident-row__summary {
   display: grid;
