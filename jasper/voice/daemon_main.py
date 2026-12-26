@@ -48,6 +48,7 @@ from .cues.registry import (
 from jasper.tools.google_creds import GoogleClients, build_google_clients
 from jasper.tools.google_routes import build_google_routes_client
 from jasper.tools.home_assistant_client import HAClient, build_ha_client
+from jasper.identity.reader import speaker_url
 from jasper.identity.install_profile import (
     install_profile_supports_wake_detection,
     read_install_profile,
@@ -206,10 +207,6 @@ def _build_cues_manager(
 ) -> AudioCueManager:
     """`tts` may be None: cue-aware tools (timer pre-render) register before
     the TtsPlayout opens, and `attach_tts` wires it later."""
-    import urllib.parse
-    hostname = (
-        urllib.parse.urlparse(cfg.management_url).hostname or "this speaker"
-    )
     backend, voice = build_cue_tts_backend(cfg)
     if backend is not None:
         logger.info(
@@ -218,7 +215,7 @@ def _build_cues_manager(
         )
     return AudioCueManager(
         sounds_dir=cfg.sounds_dir,
-        hostname=hostname,
+        hostname=cfg.hostname,
         voice=voice,
         backend=backend,
         tts_playout=tts,
@@ -300,7 +297,7 @@ def _build_router(cfg: Config) -> Router | None:
             logger,
             "spotify.startup_empty",
             statuses=[(s.name, s.state) for s in router.statuses],
-            setup_url=cfg.spotify_setup_url,
+            setup_url=speaker_url("/spotify/"),
         )
     return router
 
@@ -329,8 +326,8 @@ def _build_registry(
         router=spotify_router,
         weather=weather,
         spotify_device_name=cfg.spotify_device_name,
-        spotify_setup_url=cfg.spotify_setup_url,
-        google_setup_url=cfg.google_setup_url,
+        spotify_setup_url=speaker_url("/spotify/"),
+        google_setup_url=speaker_url("/assistant/google/"),
         transit_tools=transit_tools,
         google_routes=google_routes,
         ha=ha,
@@ -556,7 +553,7 @@ async def _open_integrations(
             logger.info(
                 "google: CLIENT_ID/SECRET configured but no accounts "
                 "linked yet — visit %s to add one",
-                cfg.google_setup_url,
+                speaker_url("/assistant/google/"),
             )
     return _Integrations(
         weather=weather,

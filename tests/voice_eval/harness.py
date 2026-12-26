@@ -23,6 +23,7 @@ from typing import Literal
 from jasper.tools.transit_pack import active_transit
 from jasper.voice.mic_capture import MicCapture
 from jasper.camilla.client import CamillaController
+from jasper.identity.reader import speaker_url
 from jasper.voice.config import Config
 from jasper.tools.google_creds import build_google_clients
 from jasper.tools.google_routes import build_google_routes_client
@@ -215,8 +216,8 @@ def _build_test_registry(
         router=router,
         weather=weather,
         spotify_device_name=cfg.spotify_device_name,
-        spotify_setup_url=cfg.spotify_setup_url,
-        google_setup_url=cfg.google_setup_url,
+        spotify_setup_url=speaker_url("/spotify/"),
+        google_setup_url=speaker_url("/assistant/google/"),
         transit_tools=active.tools,
         google_routes=google_routes,
         ha=ha,

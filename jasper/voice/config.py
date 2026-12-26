@@ -303,7 +303,7 @@ def _parse_usage_env() -> dict[str, Any]:
     )
 
 
-def _parse_spotify_env(hostname: str) -> dict[str, Any]:
+def _parse_spotify_env() -> dict[str, Any]:
     return dict(
         spotify_client_id=_env("SPOTIFY_CLIENT_ID"),
         # Manual mode uses http://127.0.0.1:8888/callback, Spotify's loopback exception.
@@ -313,35 +313,16 @@ def _parse_spotify_env(hostname: str) -> dict[str, Any]:
         spotify_device_name=_speaker_runtime_name(),
         # See jasper.local_sources.spotify_accounts for the household-account registry shape.
         spotify_accounts_path=registry_path(),
-        # Override for a reverse proxy with a different hostname or path.
-        spotify_setup_url=_env(
-            "JASPER_SPOTIFY_SETUP_URL", f"http://{hostname}/spotify"
-        ),
     )
 
 
-def _parse_google_env(hostname: str) -> dict[str, Any]:
+def _parse_google_env() -> dict[str, Any]:
     return dict(
         # One OAuth client serves all household members; tokens stay per account.
         google_client_id=_env("GOOGLE_CLIENT_ID"),
         google_client_secret=_env("GOOGLE_CLIENT_SECRET"),
         google_redirect_uri=resolved_google_redirect_uri(),
         google_accounts_path=google_registry_path(),
-        google_setup_url=_env(
-            "JASPER_GOOGLE_SETUP_URL", f"http://{hostname}/assistant/google/",
-        ),
-    )
-
-
-def _parse_local_services_env(hostname: str) -> dict[str, Any]:
-    return dict(
-        # Cues use this hostname when directing users to a wake-blocking failure.
-        management_url=_env(
-            "JASPER_MANAGEMENT_URL", f"http://{hostname}",
-        ),
-        sounds_dir=_env(
-            "JASPER_SOUNDS_DIR", SOUNDS_DIR,
-        ),
     )
 
 
@@ -477,16 +458,11 @@ class Config:
     spotify_redirect_uri: str
     spotify_device_name: str
     spotify_accounts_path: str
-    spotify_setup_url: str
 
     google_client_id: str
     google_client_secret: str = field(repr=False)
     google_redirect_uri: str
     google_accounts_path: str
-    google_setup_url: str
-
-    # Cue templates take the hostname from this URL.
-    management_url: str
 
     sounds_dir: str
 
@@ -536,11 +512,10 @@ class Config:
         gemini_key = _env("GEMINI_API_KEY")
         openai_key = _env("OPENAI_API_KEY")
         grok_key = _env("XAI_API_KEY")
-        hostname = resolve_hostname()
         weather_lat, weather_lon, weather_name = _weather_defaults()
         return _validate(cls(
             voice_provider=provider,
-            hostname=hostname,
+            hostname=resolve_hostname(),
             **_parse_provider_env(gemini_key, openai_key, grok_key),
             **_parse_wake_input_env(),
             **_parse_tts_env(),
@@ -550,9 +525,9 @@ class Config:
             librespot_state_path=_env(
                 "JASPER_LIBRESPOT_STATE", DEFAULT_LIBRESPOT_STATE,
             ),
-            **_parse_spotify_env(hostname),
-            **_parse_google_env(hostname),
-            **_parse_local_services_env(hostname),
+            **_parse_spotify_env(),
+            **_parse_google_env(),
+            sounds_dir=_env("JASPER_SOUNDS_DIR", SOUNDS_DIR),
             weather_default_lat=weather_lat,
             weather_default_lon=weather_lon,
             weather_default_display_name=weather_name,

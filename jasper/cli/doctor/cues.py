@@ -10,7 +10,6 @@ running daemon publishes at /state.cues.
 """
 from __future__ import annotations
 
-import urllib.parse
 from collections import defaultdict
 
 from ...voice.config import Config
@@ -62,8 +61,7 @@ def _cue_state(
 @doctor_check(label="cue cache", needs_cfg=True, probe=True)
 def check_cue_cache(cfg: Config) -> CheckResult:
     backend, voice = build_cue_tts_backend(cfg)
-    hostname = urllib.parse.urlparse(cfg.management_url).hostname or "this speaker"
-    manager = AudioCueManager(cfg.sounds_dir, hostname, voice, backend)
+    manager = AudioCueManager(cfg.sounds_dir, cfg.hostname, voice, backend)
     by_slug = {cue.slug: cue for cue in CUES}
     memo: dict[str, str] = {}
     buckets: dict[str, list[str]] = defaultdict(list)

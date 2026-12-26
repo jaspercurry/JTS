@@ -27,10 +27,12 @@ def test_env_cue_manager_bakes_and_plays_a_chime_with_no_provider_configured(
     for key in ("GEMINI_API_KEY", "OPENAI_API_KEY", "XAI_API_KEY"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("JASPER_SOUNDS_DIR", str(tmp_path))
-    monkeypatch.setenv("JASPER_MANAGEMENT_URL", "https://jts.local")
+    monkeypatch.setenv("JASPER_HOSTNAME", "jts3.local")
     monkeypatch.setattr("jasper.voice.cues.factory.load_env_files", lambda *_: None)
 
     mgr = build_env_cue_manager(warn=lambda _msg, **_kw: None)
+    texts = {row["slug"]: row["rendered_text"] for row in mgr.status()}
+    assert "jts3.local" in texts[VOICE_NOT_SET_UP_CUE_SLUG]
 
     # The chime's cache-key model is its own token, distinct from any real
     # provider's — so configuring a provider later misses this cache entry
@@ -71,7 +73,6 @@ def test_env_cue_manager_does_not_chime_for_a_config_error_other_than_no_provide
     monkeypatch.setenv("GEMINI_API_KEY", "fake-key-for-tests")
     monkeypatch.setenv("JASPER_WAKE_THRESHOLD", "2.0")  # outside [0.0, 1.0]
     monkeypatch.setenv("JASPER_SOUNDS_DIR", str(tmp_path))
-    monkeypatch.setenv("JASPER_MANAGEMENT_URL", "https://jts.local")
     monkeypatch.setattr("jasper.voice.cues.factory.load_env_files", lambda *_: None)
 
     cue = find_cue("cant_connect")

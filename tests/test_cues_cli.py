@@ -34,7 +34,7 @@ def cli_env(tmp_path, monkeypatch):
     hostname/voice, fake API key (so the factory builds a backend),
     and monkey-patched factory that doesn't hit the network."""
     monkeypatch.setenv("JASPER_SOUNDS_DIR", str(tmp_path))
-    monkeypatch.setenv("JASPER_MANAGEMENT_URL", "https://test.local")
+    monkeypatch.setenv("JASPER_HOSTNAME", "test.local")
     monkeypatch.setenv("JASPER_VOICE_PROVIDER", "gemini")
     monkeypatch.setenv("JASPER_GEMINI_VOICE", "Aoede")
     monkeypatch.setenv("GEMINI_API_KEY", "fake-key-for-tests")
@@ -119,7 +119,7 @@ def test_regenerate_without_api_key_bakes_chime_cues(tmp_path, monkeypatch):
     must still produce audible cue WAVs via the provider-free chime
     backend rather than fail (AGENTS.md non-negotiable 6, issue #4814)."""
     monkeypatch.setenv("JASPER_SOUNDS_DIR", str(tmp_path))
-    monkeypatch.setenv("JASPER_MANAGEMENT_URL", "https://test.local")
+    monkeypatch.setenv("JASPER_HOSTNAME", "test.local")
     monkeypatch.delenv("JASPER_VOICE_PROVIDER", raising=False)
     # All three provider keys must be absent for the factory to fall all
     # the way through to the chime — otherwise a fallback path picks one.

@@ -12,6 +12,7 @@ from contextlib import closing
 from pathlib import Path
 from ...transit.bus import parse_bus_stops
 from ...voice.config import Config
+from jasper.identity.reader import speaker_url
 from jasper.platform.env_load import bounded_env_int, parse_bool_value
 from jasper.platform.paths import VOICE_PROVIDER_IDS_FILE, WAKE_EVENTS_DIR
 from jasper.voice.wake_events import DEFAULT_MAX_AUDIO_BYTES
@@ -662,10 +663,11 @@ def check_google_tokens(cfg: Config) -> CheckResult:
     tools are silently unregistered; an account that fails to refresh is likely revoked
     or password-changed, and the user needs to re-link."""
     label = "Google OAuth"
+    setup_url = speaker_url("/assistant/google/")
     if not cfg.google_enabled:
         return CheckResult(
             label, "skipped",
-            f"not configured — visit {cfg.google_setup_url} "
+            f"not configured — visit {setup_url} "
             f"to enable Calendar + Gmail tools",
             reason=REASON_GOOGLE_TOKENS_NOT_CONFIGURED,
         )
@@ -675,7 +677,7 @@ def check_google_tokens(cfg: Config) -> CheckResult:
         return CheckResult(
             label, "warn",
             f"CLIENT_ID/SECRET set but no accounts linked. Visit "
-            f"{cfg.google_setup_url} to link a household member's "
+            f"{setup_url} to link a household member's "
             f"Calendar + Gmail.",
             reason=REASON_GOOGLE_TOKENS_NO_ACCOUNTS,
         )
@@ -695,7 +697,7 @@ def check_google_tokens(cfg: Config) -> CheckResult:
         return CheckResult(
             label, "warn",
             f"refresh failed for {broken}; healthy: {healthy or 'none'}. "
-            f"Re-link the broken account(s) at {cfg.google_setup_url}.",
+            f"Re-link the broken account(s) at {setup_url}.",
             reason=REASON_GOOGLE_TOKENS_REFRESH_FAILED,
         )
     return CheckResult(
