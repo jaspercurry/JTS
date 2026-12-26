@@ -23,8 +23,9 @@ DEPLOY = ROOT / "scripts" / "deploy-to-pi.sh"
 ONBOARD = ROOT / "scripts" / "onboard.sh"
 LIB = ROOT / "scripts" / "_lib.sh"
 USE = ROOT / "scripts" / "use"
+RENAME = ROOT / "scripts" / "rename-speaker.sh"
 ENV_LOCAL = ROOT / ".env.local"
-ISOLATED_SCRIPTS = (DEPLOY, ONBOARD, LIB, USE)
+ISOLATED_SCRIPTS = (DEPLOY, ONBOARD, LIB, USE, RENAME)
 # Catches a hung script, not a slow one: a run takes ~1.5 s alone, over 10 s on a
 # crowded CI runner.
 SCRIPT_RUN_TIMEOUT_S = 30
@@ -444,7 +445,7 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
             )
 
     def test_laptop_onboarding_scripts_are_valid_bash(self):
-        for script in (LIB, ONBOARD, DEPLOY, USE):
+        for script in ISOLATED_SCRIPTS:
             subprocess.run(["bash", "-n", str(script)], check=True)
 
     def test_onboard_help_leads_with_adopt_beginner_path(self):
@@ -1449,6 +1450,38 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
                         [line for line in lines if line.startswith("PI_PEER_ID=")],
                         [record] if kept else [],
                     )
+
+    def test_a_rename_keeps_the_identity_that_its_deploy_checks(self):
+        """The new name can resolve to another speaker; without the record, the deploy
+        that follows would accept it."""
+        renamed, other = fake_peer_id("jts3.local"), fake_peer_id("jts4.local")
+        for label, env, answers, recorded in (
+            ("the renamed speaker answers", {}, renamed, renamed),
+            ("another speaker answers", {}, other, renamed),
+            ("not the speaker on record", {"PI_HOST": "jts9.local"}, other, other),
+        ):
+            with self.subTest(label):
+                fake = FakeRemote(self)
+                with isolated_checkout(
+                    f"PI_HOST=jts3.local\nPI_USER=pi\nPI_PEER_ID={renamed}\n"
+                ) as checkout:
+                    result = subprocess.run(
+                        ["bash", str(checkout / "scripts" / "rename-speaker.sh"), "jts4"],
+                        cwd=checkout,
+                        env=fake.env(FAKE_PEER_ID=answers, SKIP_INSTALL="1", **env),
+                        capture_output=True,
+                        text=True,
+                        timeout=SCRIPT_RUN_TIMEOUT_S,
+                    )
+                    state = (checkout / ".env.local").read_text(encoding="utf-8")
+
+                accepted = answers == recorded
+                self.assertEqual(
+                    result.returncode == 0, accepted, result.stdout + result.stderr
+                )
+                self.assertEqual("RSYNC" in fake.calls(), accepted)
+                self.assertIn("PI_HOST=jts4.local\n", state)
+                self.assertIn(f"PI_PEER_ID={recorded}\n", state)
 
 
 if __name__ == "__main__":

@@ -663,10 +663,9 @@ preflight_sudo
 #
 # A caller who names a host other than .env.local's gets no state file: to record that peer_id would
 # make the checkout's next plain deploy abort against its own Pi.
-identity_env_file="${REPO_ROOT}/.env.local"
-if [[ "${JTS_TARGET_FROM:-}" == "caller" \
-    && "$PI_HOST" != "${JTS_TARGET_FILE_HOST:-}" ]]; then
-    identity_env_file=""
+identity_env_file=""
+if target_is_on_record; then
+    identity_env_file="${REPO_ROOT}/.env.local"
 fi
 publish_root_facts pre
 remote_peer_id="$(read_pi_file peer_id 2>/dev/null | tail -n1 || true)"

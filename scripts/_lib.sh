@@ -37,6 +37,9 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 # usual, which is how onboard.sh creates the record. A DIFFERENT host is a redirect, and
 # deploy-to-pi.sh then gives the guard no state file: to read it would bless the wrong Pi, and to
 # write it would corrupt the checkout's own record.
+target_is_on_record() {
+    [[ "${JTS_TARGET_FROM:-}" != "caller" || "$PI_HOST" == "${JTS_TARGET_FILE_HOST:-}" ]]
+}
 
 # A script whose --help runs AFTER the source sets JTS_LIB_TARGET_OPTIONAL=1 and calls this once
 # it knows that it needs a speaker.
@@ -171,12 +174,14 @@ normalize_speaker_hostname() {
     printf '%s\n' "$host"
 }
 
-# write_laptop_state SSH_TARGET USER ALIAS [SPEAKER_HOSTNAME]
+# write_laptop_state SSH_TARGET USER ALIAS [SPEAKER_HOSTNAME] [PEER_ID]
 # Write .env.local and CLAUDE.local.md, both gitignored. ALIAS is empty for a raw IP;
-# SPEAKER_HOSTNAME is optional when only an IP is known.
+# SPEAKER_HOSTNAME is optional when only an IP is known. PEER_ID is the identity on record, from a
+# caller who knows that this is still the same speaker; without it, the next deploy records whichever
+# speaker answers (verify_or_record_peer_id).
 write_laptop_state() {
     local host="$1" usr="$2" alias="$3"
-    local speaker_hostname="${4:-}"
+    local speaker_hostname="${4:-}" peer_id="${5:-}"
     local active_line ssh_guidance speaker_line env_speaker_line
     if [[ -z "$speaker_hostname" ]]; then
         speaker_hostname="$(normalize_speaker_hostname "$host" 2>/dev/null || true)"
@@ -201,7 +206,8 @@ write_laptop_state() {
         "# (full setup) or scripts/use (quick target switch)." \
         "PI_HOST=${host}" \
         "PI_USER=${usr}" \
-        "${env_speaker_line}" > "${REPO_ROOT}/.env.local"
+        "${env_speaker_line}" \
+        ${peer_id:+"PI_PEER_ID=${peer_id}"} > "${REPO_ROOT}/.env.local"
     printf '%s\n' \
         "# Active speaker for this checkout (gitignored)" \
         "" "${active_line}" \

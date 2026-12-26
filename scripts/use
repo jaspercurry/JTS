@@ -38,39 +38,34 @@ else
     ALIAS="${HOST%%.*}"
 fi
 
-SPEAKER_HOSTNAME=""
-if [[ -n "$SPEAKER_HOSTNAME_ARG" ]]; then
-    if ! SPEAKER_HOSTNAME="$(normalize_speaker_hostname "$SPEAKER_HOSTNAME_ARG")"; then
-        echo "use: speaker-hostname must be a hostname, not an IP: ${SPEAKER_HOSTNAME_ARG}" >&2
-        exit 2
-    fi
+# Empty for an IP without a name.
+SPEAKER_HOSTNAME="$(normalize_speaker_hostname "${SPEAKER_HOSTNAME_ARG:-$HOST}" || true)"
+if [[ -n "$SPEAKER_HOSTNAME_ARG" && -z "$SPEAKER_HOSTNAME" ]]; then
+    echo "use: speaker-hostname must be a hostname, not an IP: ${SPEAKER_HOSTNAME_ARG}" >&2
+    exit 2
 fi
 
-ENV_LOCAL="${REPO_ROOT}/.env.local"
-env_local_value() {
-    { grep -E "^$1=" "$ENV_LOCAL" 2>/dev/null || true; } | tail -n1 | cut -d= -f2- | tr -d '[:space:]'
-}
-named_speaker() { printf '%s %s\n' "$(env_local_value PI_HOST)" "$(env_local_value JASPER_HOSTNAME)"; }
-OLD_SPEAKER="$(named_speaker)"
-OLD_PEER_ID="$(env_local_value PI_PEER_ID)"
-
-write_laptop_state "$HOST" "$USR" "$ALIAS" "$SPEAKER_HOSTNAME"
+# The identity on record describes the speaker that the file names, by host and hostname.
+OLD_STATE="$(cat "${REPO_ROOT}/.env.local" 2>/dev/null || true)"
+OLD_PEER_ID="$(build_manifest_value "$OLD_STATE" PI_PEER_ID)"
+PEER_ID=""
+if [[ "$(build_manifest_value "$OLD_STATE" PI_HOST)" == "$HOST" \
+    && "$(build_manifest_value "$OLD_STATE" JASPER_HOSTNAME)" == "$SPEAKER_HOSTNAME" ]]; then
+    PEER_ID="$OLD_PEER_ID"
+fi
+write_laptop_state "$HOST" "$USR" "$ALIAS" "$SPEAKER_HOSTNAME" "$PEER_ID"
 
 if [[ -n "$ALIAS" ]]; then
     echo "==> active: ssh ${ALIAS}  (${USR}@${HOST})"
 else
     echo "==> active: ssh ${USR}@${HOST}"
 fi
-if [[ -n "$SPEAKER_HOSTNAME" ]]; then
+if [[ -n "$SPEAKER_HOSTNAME_ARG" ]]; then
     echo "    speaker hostname: ${SPEAKER_HOSTNAME}"
 fi
-if [[ -n "$OLD_PEER_ID" ]]; then
-    # The record describes the speaker the file names (_lib.sh verify_or_record_peer_id).
-    if [[ "$(named_speaker)" == "$OLD_SPEAKER" ]]; then
-        printf 'PI_PEER_ID=%s\n' "$OLD_PEER_ID" >> "$ENV_LOCAL"
-        echo "    speaker identity: kept (same speaker)"
-    else
-        echo "    speaker identity: cleared (new speaker; the next deploy records it)"
-    fi
+if [[ -n "$PEER_ID" ]]; then
+    echo "    speaker identity: kept (same speaker)"
+elif [[ -n "$OLD_PEER_ID" ]]; then
+    echo "    speaker identity: cleared (new speaker; the next deploy records it)"
 fi
 echo "    .env.local + CLAUDE.local.md updated"
