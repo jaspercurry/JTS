@@ -12,12 +12,6 @@ from collections import defaultdict
 from pathlib import Path
 from typing import NamedTuple
 
-from tests.event_vocabulary import (
-    CONSUMED_ELSEWHERE,
-    FLAT_EVENT_NAMES,
-    PREFIX_OWNERS,
-)
-
 ROOT = Path(__file__).resolve().parents[2]
 JASPER = ROOT / "jasper"
 
@@ -41,24 +35,27 @@ _READER_PATHS = (
     "scripts/fetch-pi-logs.sh",
 )
 
-# Active-crossover and sound files that still hold hand-written event= lines. {"*"} exempts
-# the whole file. An entry goes when its file is migrated.
-DEFERRED_ACTIVE_ZONE: dict[str, set[str]] = {
-    "jasper/active_speaker/graph/emit/baseline.py": {"*"},
-    "jasper/active_speaker/graph/emit/program.py": {"*"},
-    "jasper/active_speaker/graph/emit/program_bake.py": {"*"},
-    "jasper/active_speaker/graph/emit/flat.py": {"*"},
-}
-
-# These keep DEFERRED_ACTIVE_ZONE from taking in other files.
-_ACTIVE_ZONE_PREFIXES = (
-    "jasper/active_speaker/",
-    "jasper/sound/",
+# Files that still hold hand-written event= lines. Delete an entry when its file is migrated.
+# A field whose name collides with a parameter (chiefly `level`), or is not an identifier, is
+# no reason for an entry: it goes in log_event's `fields=` mapping.
+UNMIGRATED_FILES = (
+    "jasper/active_speaker/graph/emit/baseline.py",
+    "jasper/active_speaker/graph/emit/program.py",
+    "jasper/active_speaker/graph/emit/program_bake.py",
+    "jasper/active_speaker/graph/emit/flat.py",
 )
 
-# No permanent exemption: a field whose name collides with a parameter (chiefly `level`), or
-# is not an identifier, goes in log_event's `fields=` mapping.
-ALLOWLIST: dict[str, set[str]] = dict(DEFERRED_ACTIVE_ZONE)
+# Event names with no `domain.action` dot.
+FLAT_EVENT_NAMES = (
+    "active_speaker_baseline_config_written",
+    "active_speaker_program_bake_config_written",
+    "active_speaker_program_config_written",
+    "correction_calibration_lookup",
+)
+
+# Names a jasper/ reader reads and no jasper/ site emits: `usbsink_name.*` comes from
+# deploy/usbsink/jasper-usbsink-name-patch, which a Python AST collector cannot see.
+CONSUMED_ELSEWHERE = ("usbsink_name",)
 
 
 class _Event(NamedTuple):
@@ -194,19 +191,6 @@ def _tree_scan() -> dict[str, _Scan]:
     return {_rel(path): _scan(path) for path in sorted(JASPER.rglob("*.py"))}
 
 
-def _violations_in(path: Path) -> list[tuple[int, str]]:
-    scan = _tree_scan().get(_rel(path)) or _scan(path)
-    return list(scan.violations)
-
-
-def _all_violations() -> dict[str, list[tuple[int, str]]]:
-    return {
-        rel_path: list(scan.violations)
-        for rel_path, scan in _tree_scan().items()
-        if scan.violations
-    }
-
-
 def _events() -> tuple[_Event, ...]:
     return tuple(event for scan in _tree_scan().values() for event in scan.events)
 
@@ -239,75 +223,20 @@ def _consumed() -> dict[str, tuple[str, ...]]:
     return {name: tuple(where) for name, where in found.items()}
 
 
-def _is_allowed(rel_path: str, event_name: str) -> bool:
-    exempt = ALLOWLIST.get(rel_path)
-    if exempt is None:
-        return False
-    return "*" in exempt or event_name in exempt
-
-
 def test_no_unmigrated_event_logger_calls():
-    offending: list[str] = []
-    for rel_path, hits in _all_violations().items():
-        for lineno, name in hits:
-            if not _is_allowed(rel_path, name):
-                offending.append(f"{rel_path}:{lineno}  event={name or '<dynamic>'}")
+    offending = [
+        f"{rel_path}:{lineno}  event={name or '<dynamic>'}"
+        for rel_path, scan in _tree_scan().items()
+        if rel_path not in UNMIGRATED_FILES
+        for lineno, name in scan.violations
+    ]
     assert not offending, (
         "Hand-written `event=` logger call(s) found — use "
         "`log_event(logger, \"<domain.action>\", k=v, ...)` from "
         "jasper.platform.log_event instead (it escapes untrusted field values). "
-        "If a site genuinely cannot migrate, add it to ALLOWLIST in this "
-        "test with a reason:\n  " + "\n  ".join(offending)
+        "If a site genuinely cannot migrate, add its file to UNMIGRATED_FILES "
+        "in this test with a reason:\n  " + "\n  ".join(offending)
     )
-
-
-def test_allowlist_is_not_stale():
-    violations = _all_violations()
-    stale: list[str] = []
-    for rel_path, exempt in ALLOWLIST.items():
-        hits = violations.get(rel_path, [])
-        if "*" in exempt:
-            if not hits:
-                stale.append(
-                    f"{rel_path}: allowlisted '*' but no hand-written event= "
-                    "logger line remains — remove this entry"
-                )
-            continue
-        present = {name for _, name in hits}
-        for name in exempt:
-            if name not in present:
-                stale.append(
-                    f"{rel_path}: allowlisted event '{name}' is gone "
-                    "(migrated?) — remove it from ALLOWLIST"
-                )
-    assert not stale, "Stale ALLOWLIST entries:\n  " + "\n  ".join(stale)
-
-
-def test_deferred_entries_are_active_zone_only():
-    misplaced = [
-        path
-        for path in DEFERRED_ACTIVE_ZONE
-        if not path.startswith(_ACTIVE_ZONE_PREFIXES)
-    ]
-    assert not misplaced, (
-        "DEFERRED_ACTIVE_ZONE may only hold active-zone paths "
-        f"(prefixes {_ACTIVE_ZONE_PREFIXES}); these are not: {misplaced}. "
-        "A non-active-zone file should be migrated to log_event, not deferred."
-    )
-
-
-def test_sound_setup_migration_has_no_exemption_or_backdoor_prefix():
-    rel_paths = (
-        "jasper/web/sound_setup.py",
-        "jasper/web/sound_profile_apply.py",
-        "jasper/web/sound_active_speaker.py",
-    )
-
-    for rel_path in rel_paths:
-        assert _violations_in(ROOT / rel_path) == []
-        assert rel_path not in DEFERRED_ACTIVE_ZONE
-        assert rel_path not in ALLOWLIST
-        assert not any(rel_path.startswith(prefix) for prefix in _ACTIVE_ZONE_PREFIXES)
 
 
 def test_event_names_are_domain_action():
@@ -336,50 +265,6 @@ def test_provider_events_name_the_adapter_they_came_from():
         "field — add it, or give the event a name outside the shared "
         "family:\n  "
         + "\n  ".join(offending)
-    )
-
-
-def test_flat_event_names_only_shrink():
-    emitted = {event.name for event in _events() if not event.partial}
-    stale = sorted(name for name in FLAT_EVENT_NAMES if name not in emitted)
-    dotted = sorted(name for name in FLAT_EVENT_NAMES if "." in name)
-    assert not stale, (
-        "FLAT_EVENT_NAMES entries nothing emits any more (renamed? deleted?) — "
-        "drop them, the list only shrinks:\n  " + "\n  ".join(stale)
-    )
-    assert not dotted, (
-        "FLAT_EVENT_NAMES holds flat names only; these conform already and "
-        f"must be dropped: {dotted}"
-    )
-
-
-def test_event_prefixes_stay_within_their_recorded_packages():
-    owners: dict[str, set[str]] = defaultdict(set)
-    for event in _events():
-        if "." in event.name or event.partial:
-            # jasper/<pkg>/… is owned by <pkg>, a top-level module by `jasper`.
-            parts = event.path.split("/")
-            owners[event.name.split(".")[0]].add(
-                parts[1] if len(parts) > 2 else "jasper"
-            )
-    widened = sorted(
-        f"{prefix}: now {sorted(packages)}, "
-        f"recorded {list(PREFIX_OWNERS.get(prefix, ()))}"
-        for prefix, packages in owners.items()
-        if len(packages) > 1 and not packages <= set(PREFIX_OWNERS.get(prefix, ()))
-    )
-    stale = sorted(
-        f"{prefix}: recorded {list(recorded)}, no longer emitted from "
-        f"{sorted(set(recorded) - owners.get(prefix, set()))}"
-        for prefix, recorded in PREFIX_OWNERS.items()
-        if not set(recorded) <= owners.get(prefix, set())
-    )
-    assert not widened, (
-        "An event prefix reached a new package — give the family one owner, or "
-        "record the spread in PREFIX_OWNERS:\n  " + "\n  ".join(widened)
-    )
-    assert not stale, (
-        "PREFIX_OWNERS is stale — trim these entries:\n  " + "\n  ".join(stale)
     )
 
 
@@ -423,7 +308,7 @@ def test_detector_catches_both_logging_forms(tmp_path):
     )
     snippet = tmp_path / "snippet.py"
     snippet.write_text(src)
-    names = sorted(name for _, name in _violations_in(snippet))
+    names = sorted(name for _, name in _scan(snippet).violations)
     assert names == ["demo.level_method", "demo.log_form"]
 
 

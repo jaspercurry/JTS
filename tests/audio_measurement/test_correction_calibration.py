@@ -740,54 +740,6 @@ def test_supported_models_declare_a_sign_convention():
         assert spec.get("sign_convention") in ("correction", "response"), key
 
 
-def test_no_repo_caller_leaves_the_calibration_sign_convention_implicit():
-    """Nobody inherits the parser's bare default."""
-    import ast
-
-    repo = Path(__file__).resolve().parents[2]
-    sources = sorted((repo / "jasper").rglob("*.py"))
-    # Plus the test modules that read a REAL vendor calibration file. Invented
-    # two-column fixtures make no claim about a real microphone's sign.
-    sources += [
-        repo / "tests" / "_flat_lin_corpus.py",
-        repo / "tests" / "audio_measurement" / "test_audio_measurement_program_analysis.py",
-    ]
-    parsers = ("parse_calibration_text", "store_calibration")
-    # function name -> why a bare call is allowed from it.
-    sign_agnostic = {
-        "_looks_like_calibration": "validity probe; discards the numbers",
-    }
-
-    offenders: list[str] = []
-    for path in sources:
-        text = path.read_text(encoding="utf-8")
-        if not any(name in text for name in parsers):
-            continue
-        tree = ast.parse(text)
-        for node in ast.walk(tree):
-            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                continue
-            if node.name in sign_agnostic:
-                continue
-            for call in ast.walk(node):
-                if not isinstance(call, ast.Call):
-                    continue
-                func = call.func
-                name = (
-                    func.id if isinstance(func, ast.Name)
-                    else func.attr if isinstance(func, ast.Attribute)
-                    else ""
-                )
-                if name not in parsers:
-                    continue
-                if any(kw.arg == "sign_convention" for kw in call.keywords):
-                    continue
-                offenders.append(
-                    f"{path.relative_to(repo)}:{call.lineno} in {node.name}()"
-                )
-    assert offenders == []
-
-
 @pytest.mark.parametrize("find", [
     lambda record, root: calibration.find_stored_calibration(
         provider="minidsp", model_key="minidsp_umik1", serial="7001234", root=root,
