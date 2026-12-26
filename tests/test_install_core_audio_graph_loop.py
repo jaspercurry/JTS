@@ -1209,6 +1209,11 @@ def test_a_streambox_stages_a_subset_of_the_full_unit_generation(tmp_path):
     streambox = _destinations(tmp_path / "streambox", "_stage_unit_files streambox")
     assert streambox < full, streambox - full
     assert {
+        "/etc/polkit-1/rules.d/49-jasper-control.rules",
+        "/etc/polkit-1/rules.d/49-jasper-web.rules",
+        "/usr/local/bin/jasper-librespot-event",
+    } <= streambox
+    assert {
         f"/systemd/{name}"
         for name in (
             "nginx.service.d/jts-recovery.conf",
