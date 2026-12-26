@@ -15,7 +15,7 @@
   border-radius: var(--radius-sm); background: var(--foreground-005);
 }
 .source-reset {
-  position: relative; height: 28px; min-width: 48px; padding: 0 8px;
+  position: relative; min-height: 28px; min-width: 48px; padding: 0 8px;
   text-transform: none;
 }
 .source-reset::after { content: ""; position: absolute; inset: -8px 0; }

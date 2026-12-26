@@ -368,7 +368,7 @@ def _connection_details_html(client_id: str) -> str:
 
     <h3>OAuth client</h3>
     <p>Client ID: <code id="client-id-display">{masked}</code>
-       <button type="button" id="reveal-client-id" class="btn btn--default reveal-btn"
+       <button type="button" id="reveal-client-id" class="btn btn--default"
                data-action="reveal-client-id" data-full="{full_attr}">Show full</button>
     </p>
     <p>Client Secret: hidden. Rotate it in Cloud Console, then reset credentials here.</p>

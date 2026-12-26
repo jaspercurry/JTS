@@ -163,11 +163,7 @@ li.setup-step.done button.mark-done {
   border-top: 1px dashed var(--border);
 }
 
-.wizard-progress-reset {
-  float: right;
-  font-size: 0.82em;
-  padding: 0.25em 0.6em;
-}
+.wizard-progress-reset { float: right; margin-left: 12px; }
 
 .callout {
   background: color-mix(in oklch, var(--status-warn) 12%, var(--surface));
@@ -196,10 +192,6 @@ li.setup-step.done button.mark-done {
 
 .redirect-hint {
   margin-top: 0.6em;
-}
-
-.reveal-btn {
-  padding: 0.2em 0.7em;
 }
 
 .reset-credentials-form {

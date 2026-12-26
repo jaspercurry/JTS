@@ -118,7 +118,9 @@
   color: var(--muted);
   margin: 8px 0 5px;
 }
-.show-pw { align-self: flex-start; padding: 0; }
+.show-pw { position: relative; align-self: flex-start; padding: 0; }
+/* The tap area grows down, not up: the field is 6px above. */
+.show-pw::after { content: ""; position: absolute; inset: -6px 0 auto; height: 40px; }
 .panel .show-pw {
   display: inline-block;
   margin-top: 6px;
@@ -128,7 +130,7 @@
 }
 .panel .show-pw:hover { color: var(--text); }
 .panel .open-note { margin: 6px 0; }
-.panel .btns { display: flex; gap: 8px; margin-top: 14px; }
+.panel .btns { display: flex; gap: 8px; margin-top: 20px; }
 .panel .hint { color: var(--muted); font-size: 13px; }
 
 .panel > .banner { margin-bottom: 8px; }

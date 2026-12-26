@@ -391,9 +391,10 @@ article.incident-row .incident-row__summary {
 }
 
 .collapsible__toggle {
-  display: flex; align-items: center; gap: 8px;
+  position: relative; display: flex; align-items: center; gap: 8px;
   width: 100%; padding: 0 0.25rem; text-align: left;
 }
+.collapsible__toggle::after { content: ""; position: absolute; inset: -13px 0; }
 .collapsible__toggle svg {
   width: 14px; height: 14px; flex: 0 0 auto;
   color: var(--muted); transition: transform 150ms ease;
