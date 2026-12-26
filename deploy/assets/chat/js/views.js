@@ -215,7 +215,7 @@ function historyContent(snap, turns) {
 function turnCard(turn) {
   const metadata = parseDataJson(turn && turn.data_json);
   const provider = h("div.chat-provider", null,
-    h("span.chat-provider__name", null, providerLabel(turn.provider)));
+    h("span.chat-provider__name", null, turn.provider_label || "Unknown"));
   return h("article.chat-turn-card", null,
     h("div.chat-turn-card__meta", null,
       h("time", { dateTime: textOrEmpty(turn.ts_utc) }, formatTimestamp(turn.ts_utc)),
@@ -309,11 +309,6 @@ function formatTimestamp(value) {
     hour: "numeric",
     minute: "2-digit",
   });
-}
-
-function providerLabel(value) {
-  const raw = textOrEmpty(value);
-  return raw || "Unknown";
 }
 
 function textOrEmpty(value) {

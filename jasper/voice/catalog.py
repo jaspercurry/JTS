@@ -359,6 +359,12 @@ def provider_by_id(provider_id: str) -> ProviderCatalogEntry | None:
     return None
 
 
+def provider_label(provider_id: str) -> str:
+    """The name a page shows. An id that is not in the catalog shows as it is."""
+    provider = provider_by_id(provider_id)
+    return provider.label if provider else provider_id
+
+
 def resolve(path: str) -> Any:
     """``path`` is a catalog "module:attr" path."""
     module, _, attr = path.partition(":")

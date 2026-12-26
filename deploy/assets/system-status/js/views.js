@@ -149,6 +149,6 @@ export function update(refs, snap) {
   }
 
   renderSection(refs, "software", refs.software,
-    { b: snap.build, u: cur.uptime_sec, p: snap.voice_provider }, () => softwareList(snap, cur));
+    { b: snap.build, u: cur.uptime_sec, p: snap.voice_provider_label }, () => softwareList(snap, cur));
   renderSection(refs, "ha", refs.ha, snap.home_assistant, () => haBody(snap.home_assistant));
 }

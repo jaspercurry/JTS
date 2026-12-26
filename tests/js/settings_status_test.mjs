@@ -119,7 +119,7 @@ async function gating_fails_closed_without_a_capability_map() {
 async function a_snapshot_fills_the_status_sublabels() {
   snapshot = {
     speaker_name: { name: "Kitchen" },
-    voice_provider: "openai",
+    voice_provider_label: "OpenAI Live",
     home_assistant: { configured: true, connected: true, instance_name: "Home" },
     build: { JASPER_GIT_SHA: "abcdef1234567", JASPER_GIT_BRANCH: "main" },
     metrics: {
@@ -137,7 +137,7 @@ async function a_snapshot_fills_the_status_sublabels() {
   check(delays[0] === 20000, "and scheduled on the 20 s settings cadence");
   check(text("status-speaker-name") === "Kitchen", "speaker name");
   check(document.title === "Kitchen", "the tab takes the speaker's name");
-  check(text("status-voice") === "OpenAI", "provider is title-cased");
+  check(text("status-voice") === "OpenAI Live", "the provider's name");
   check(text("status-ha") === "Home", "a connected HA shows its instance");
   check(text("status-software") === "abcdef1 · main", "short sha + branch");
   check(text("system-summary") === "20% CPU · 44 C · 13% disk", "metrics summary");
