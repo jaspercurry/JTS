@@ -1197,8 +1197,8 @@ NEXT_CALLS: dict[str, tuple[tuple[str, ...], str]] = {
     "round_no_captures": _PRESETS,
     "crossover_below_declared_protection_floor": ((TUNE, "schema", "topology"), "a corner's bounds, the floor among them"),
     REASON_SAVED_TUNE_UNAVAILABLE: ((TUNE, "apply", "--reset", "all"),
-                                    "the tune that plays cannot be read (older software saved it): this plays the "
-                                    "declared starting tune; the rounds stay"),
+                                    "the tune that plays cannot be read: this plays the declared starting tune; the "
+                                    "rounds stay"),
 }
 
 

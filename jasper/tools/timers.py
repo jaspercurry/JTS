@@ -22,6 +22,8 @@ import uuid
 from dataclasses import dataclass
 from typing import Awaitable, Callable
 
+from jasper.platform.log_event import log_event
+
 logger = logging.getLogger("jasper.timers")
 
 
@@ -72,17 +74,36 @@ class TimerStore:
         parent = os.path.dirname(db_path)
         if parent:
             os.makedirs(parent, exist_ok=True)
+        if not self._open():
+            log_event(
+                logger, "timers.store_replaced", level=logging.WARNING, path=db_path,
+            )
+            self.close()
+            os.unlink(db_path)
+            self._open()
+
+    def _open(self) -> bool:
+        """False when SQLite calls the file damaged. A busy, read-only or full
+        disk raises instead: the timers in that file are still good."""
         # isolation_level=None is autocommit.
-        self._conn = sqlite3.connect(db_path, isolation_level=None)
-        self._conn.execute(
-            "CREATE TABLE IF NOT EXISTS timers ("
-            "  id TEXT PRIMARY KEY,"
-            "  label TEXT,"
-            "  fire_at REAL NOT NULL,"
-            "  total_seconds INTEGER NOT NULL,"
-            "  created_at REAL NOT NULL"
-            ")"
-        )
+        self._conn = sqlite3.connect(self._db_path, isolation_level=None)
+        try:
+            self._conn.execute(
+                "CREATE TABLE IF NOT EXISTS timers ("
+                "  id TEXT PRIMARY KEY,"
+                "  label TEXT,"
+                "  fire_at REAL NOT NULL,"
+                "  total_seconds INTEGER NOT NULL,"
+                "  created_at REAL NOT NULL"
+                ")"
+            )
+            # Reads the data and index pages too, which CREATE does not.
+            return self._conn.execute("PRAGMA integrity_check(1)").fetchone() == ("ok",)
+        except sqlite3.DatabaseError as e:
+            # The low byte is the primary result code.
+            if e.sqlite_errorcode & 0xFF in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB):
+                return False
+            raise
 
     def add(self, timer: Timer) -> None:
         self._conn.execute(
@@ -172,7 +193,7 @@ class TimerScheduler:
                 continue
             self._timers[t.id] = t
             self._tasks[t.id] = asyncio.create_task(
-                self._run(t), name=f"timer-{t.id}",
+                self._run(t, restored=True), name=f"timer-{t.id}",
             )
             self._kick_pre_render(t)
             logger.info(
@@ -330,8 +351,12 @@ class TimerScheduler:
         new_timer = self.add(new_seconds, label=old.label)
         return True, [old], new_timer
 
-    async def _run(self, timer: Timer) -> None:
+    async def _run(self, timer: Timer, *, restored: bool = False) -> None:
         try:
+            # The Pi has no battery clock: after a power cut the time sync can
+            # move the clock under a restored timer. A new timer is a duration.
+            while restored and timer.fire_at - time.time() > 30:
+                await asyncio.sleep(30)
             remaining = max(0.0, timer.fire_at - time.time())
             await asyncio.sleep(remaining)
         except asyncio.CancelledError:

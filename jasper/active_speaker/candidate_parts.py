@@ -21,7 +21,7 @@ from .candidate_bank import (
     publish_authored_candidate,
 )
 from .applied_identity import layer_fingerprints
-from .baseline_profile import load_applied_baseline_profile_state
+from .baseline_profile import applied_record_unreadable, load_applied_baseline_profile_state
 from .baseline_record import recomposition_snapshot_for
 from .crossover_v2.refusal_copy import REASON_MEASUREMENT_BASELINE_UNAVAILABLE, REASON_SAVED_TUNE_UNAVAILABLE
 from .crossover_v2.topology_prescription import apply_topology_pin
@@ -137,6 +137,9 @@ def tuning_base(*, bank: bool = True) -> tuple[BankedCandidate, Mapping[str, Any
     code = REASON_MEASUREMENT_BASELINE_UNAVAILABLE
     try:
         topology, state = load_output_topology_strict(), load_applied_baseline_profile_state()
+        if state is None and applied_record_unreadable():
+            code = REASON_SAVED_TUNE_UNAVAILABLE
+            raise ValueError("the applied tune's record cannot be read")
         if state is not None:
             code = REASON_SAVED_TUNE_UNAVAILABLE
             applied = candidate_from_applied_profile(topology, state)

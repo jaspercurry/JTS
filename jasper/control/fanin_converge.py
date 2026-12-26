@@ -97,15 +97,7 @@ def converge_active_endpoint(*, reason: str = "converge") -> str:
         load_applied_baseline_profile_state,
     )
 
-    try:
-        applied = load_applied_baseline_profile_state()
-    except (OSError, ValueError) as exc:
-        return _emit(
-            "preflight_refused",
-            reason=reason,
-            detail=f"the applied active-speaker record could not be read ({exc})",
-        )
-    verdict = applied_profile_displacement(applied)
+    verdict = applied_profile_displacement(load_applied_baseline_profile_state())
     if verdict:
         return _emit(
             "applied_record_diverged",

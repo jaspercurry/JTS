@@ -38,6 +38,10 @@ def build_grouped_profile(
         "status": "blocked", "permissions": {"may_apply": False}, "issues": issues,
         "recomposition_snapshot": (applied or {}).get("recomposition_snapshot"),
     }
+    if applied is None and baseline_profile.applied_record_unreadable():
+        issues.append({"severity": "blocker", "code": "grouping_applied_record_unreadable",
+                       "message": "The applied tune's record cannot be read. Apply a tune again."})
+        return result
     try:
         declaration = load_tuning_declaration(topology)
         # Each later proof of this graph reads its rear stage from the applied record alone, so a pair with no

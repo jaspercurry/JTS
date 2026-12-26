@@ -21,5 +21,4 @@ def test_openwakeword_onnx_group_covers_ci_helper_deps() -> None:
     assert _pyproject()["dependency-groups"]["openwakeword-onnx"] == [
         "requests",
         "tqdm",
-        "scikit-learn>=1,<2",
     ]

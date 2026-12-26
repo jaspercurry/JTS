@@ -33,7 +33,7 @@ def read_mic_muted(path: str | os.PathLike) -> bool:
         text = p.read_text(encoding="utf-8")
     except FileNotFoundError:
         return False
-    except OSError as e:
+    except (OSError, UnicodeError) as e:
         logger.warning("mic mute persistence: read %s failed (%s)", p, e)
         return False
     v = read_value(text, _KEY)

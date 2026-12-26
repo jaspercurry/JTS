@@ -94,6 +94,17 @@ JASPER_RETIRED_FILES=(
     /opt/jasper/.venv/lib/python3*/site-packages/apiclient
     /opt/jasper/.venv/lib/python3*/site-packages/googleapiclient
     /opt/jasper/.venv/lib/python3*/site-packages/google_api_python_client-*.dist-info
+    /opt/jasper/.venv/lib/python3*/site-packages/sklearn
+    /opt/jasper/.venv/lib/python3*/site-packages/scikit_learn-*.dist-info
+    /opt/jasper/.venv/lib/python3*/site-packages/scikit_learn.libs
+    /opt/jasper/.venv/lib/python3*/site-packages/joblib
+    /opt/jasper/.venv/lib/python3*/site-packages/joblib-*.dist-info
+    /opt/jasper/.venv/lib/python3*/site-packages/narwhals
+    /opt/jasper/.venv/lib/python3*/site-packages/narwhals-*.dist-info
+    /opt/jasper/.venv/lib/python3*/site-packages/cloudpickle
+    /opt/jasper/.venv/lib/python3*/site-packages/cloudpickle-*.dist-info
+    /opt/jasper/.venv/lib/python3*/site-packages/threadpoolctl.py
+    /opt/jasper/.venv/lib/python3*/site-packages/threadpoolctl-*.dist-info
 )
 
 # Units of earlier installs: stopped and disabled before the file goes, so that none stays

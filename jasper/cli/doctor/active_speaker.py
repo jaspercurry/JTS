@@ -327,12 +327,14 @@ def check_dsp_apply_state() -> CheckResult:
 def check_active_speaker_applied_graph() -> CheckResult:
     """The durable anchor agrees with the applied profile (ADR-0193)."""
 
-    from ...active_speaker.baseline_profile import load_applied_baseline_profile_state  # lazy: baseline imports measurement
+    from ...active_speaker.baseline_profile import applied_record_unreadable, load_applied_baseline_profile_state  # lazy: baseline imports measurement
 
     label = "active speaker applied graph"
     try:
         status = evidence.active_speaker_setup_status()
         identity = applied_identity(load_applied_baseline_profile_state())
+        if identity is None and applied_record_unreadable():
+            raise ValueError("the applied tune's record cannot be read; apply a tune again")
     except (OSError, RuntimeError, TypeError, ValueError, KeyError) as exc:
         return CheckResult(
             label, "warn", f"could not read speaker setup: {exc}",

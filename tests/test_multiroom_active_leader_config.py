@@ -250,6 +250,24 @@ def test_precheck_fails_closed_on_a_corrupt_topology(monkeypatch, tmp_path) -> N
     assert not Path(alc.CROSSOVER_CONFIG_PATH).exists()
 
 
+@pytest.mark.parametrize("record", [b"\xff\xfe\x80", b"{cut off"])
+def test_a_damaged_applied_record_does_not_pair_on_the_declared_tune(monkeypatch, tmp_path, record) -> None:
+    """The declared tune carries none of the measured trims, so it can play a driver louder than the tune in the
+    paired graph that is already there."""
+    topology = _dac8x_topology()
+    draft = _draft(topology)
+    _patch_evidence(monkeypatch, tmp_path, topology, draft, build_crossover_preview(draft))
+    (tmp_path / "baseline.json").write_bytes(record)
+    monkeypatch.setenv("JASPER_ACTIVE_SPEAKER_BASELINE_PROFILE_STATE", str(tmp_path / "baseline.json"))
+    Path(alc.CROSSOVER_CONFIG_PATH).write_text("the paired graph")
+
+    with pytest.raises(alc.ActiveLeaderError) as exc:
+        asyncio.run(alc.precheck_active_leader(_cfg("left"), validate=_valid_config))
+
+    assert (exc.value.reason, exc.value.issues) == ("baseline_not_ready", ("grouping_applied_record_unreadable",))
+    assert Path(alc.CROSSOVER_CONFIG_PATH).read_text() == "the paired graph"
+
+
 def test_precheck_threads_pair_trim_into_leader_crossover(
     monkeypatch, tmp_path,
 ) -> None:

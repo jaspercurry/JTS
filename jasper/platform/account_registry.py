@@ -74,7 +74,7 @@ class RecordRegistry(Generic[RecordT]):
                 data = json.load(f)
         except FileNotFoundError:
             return cls(path=path)
-        except (OSError, json.JSONDecodeError) as e:
+        except (OSError, ValueError) as e:
             logger.warning("%s %s unreadable (%s); starting empty", cls.__name__, path, e)
             return cls(path=path)
         accounts = [cls._record_from_dict(a) for a in data.get("accounts", [])]

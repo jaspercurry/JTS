@@ -167,7 +167,7 @@ async def load_credentials(
     try:
         with open(account.token_path) as f:
             raw = json.load(f)
-    except (FileNotFoundError, OSError, json.JSONDecodeError) as e:
+    except (OSError, ValueError) as e:
         logger.info(
             "google account %s token unreadable at %s: %s",
             account.name, account.token_path, e,

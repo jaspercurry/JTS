@@ -39,16 +39,11 @@ def read_manual_source(path: str | Path) -> Source | None:
     """
     p = Path(path)
     try:
-        raw = p.read_text(encoding="utf-8")
+        data = json.loads(p.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return None
-    except OSError as e:
+    except (OSError, ValueError) as e:
         logger.warning("mux mode persistence: read %s failed (%s)", p, e)
-        return None
-    try:
-        data = json.loads(raw)
-    except json.JSONDecodeError as e:
-        logger.warning("mux mode persistence: parse %s failed (%s)", p, e)
         return None
     if not isinstance(data, dict):
         logger.warning(
