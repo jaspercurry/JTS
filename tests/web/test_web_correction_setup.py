@@ -641,6 +641,7 @@ def test_failed_graph_restore_serves_in_recovery_and_refuses_other_doors(monkeyp
                         lambda handler, idle_hold: opened.append("session") or {"ok": True})
     monkeypatch.setattr(correction_handlers, "_handle_crossover_capture_cancel",
                         lambda raw: {"status": "stopping"})
+    monkeypatch.setattr(correction_handlers, "_handle_crossover_reset", lambda: ({"status": "cleared"}, 200))
     monkeypatch.setattr(correction_crossover_backend, "status_payload", lambda: {"crossover_v2": {}})
     correction_setup._recover_crossover_state()
     status, _ = correction_crossover_flow.handle_status()
@@ -657,6 +658,7 @@ def test_failed_graph_restore_serves_in_recovery_and_refuses_other_doors(monkeyp
     finally:
         v2volume.set_volume_plan_for_tests(None)
     assert post("/crossover/capture-cancel") == (200, {"status": "stopping"})
+    assert post("/crossover/reset") == (200, {"status": "cleared"})
     code, body = post("/crossover/v2/session")
     assert (code, body["code"], opened) == (409, refusals.REASON_GRAPH_RESTORE_FAILED, [])
     camilla["up"] = True

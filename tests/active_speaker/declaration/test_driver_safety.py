@@ -42,7 +42,7 @@ from jasper.active_speaker.declaration.excitation_limits import (
 )
 from jasper.active_speaker.declaration.driver_targets import active_driver_targets
 from jasper.active_speaker.tune.compile import load_tuning_declaration
-from jasper.active_speaker.declaration.driver_fields import MeasurementGraphRefused
+from jasper.active_speaker.declaration.driver_fields import DRIVER_CLASSES, MeasurementGraphRefused
 from jasper.active_speaker.declaration.sweep_bounds import DEFAULT_DRIVER_SWEEP_DURATION_S, DRIVER_SWEEP_DURATIONS_S
 from jasper.output.topology import OutputTopology
 from tests.active_speaker_fixtures import mono_output_topology
@@ -322,6 +322,8 @@ def test_prompt_asks_only_for_fields_with_a_consumer() -> None:
         "sources",
     ):
         assert f'"{kept}"' in result_shape
+    # The saver refuses a reply with any other class word.
+    assert set(json.loads(result_shape)["drivers"][0]["driver_class"].split("|")) == set(DRIVER_CLASSES)
     assert "max_sweep_duration_s" in result_shape
     # A level in the shape teaches the assistant to send it, and a level in a reply
     # reads as a declaration.
