@@ -823,7 +823,7 @@ def _fit_rear(args: argparse.Namespace, raw_brief: Any) -> int:
         missing = recipe["detail"]["missing"]
         return failed(EXIT_REFUSED, recipe["reason"], f"declare {', '.join(missing)}: the recipe computes from them",
                       code=recipe["reason"], evidence=recipe["detail"],
-                      next_call=(set_words(geometry, missing), "declares the cabinet; set keeps every other stored field"))
+                      next_call=(set_words(missing), "declares the cabinet; set keeps every other stored field"))
     base, _ = _document_base({"base": args.base} if args.base else {}, Path(args.root) if args.root else None)
     basis = recipe["basis"]
     document = _fit_document(args, "rear", raw_brief or {}, {"rear_calibration": recipe})
