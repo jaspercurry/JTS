@@ -191,7 +191,6 @@ class PeeringStateMachine:
         # Set while SUPPRESSED, so we know which heartbeats are relevant.
         self._foreign_epoch: Optional[str] = None
         self._foreign_peer: Optional[str] = None
-        self._foreign_last_heartbeat: float = 0.0
 
     @property
     def state(self) -> PeerState:
@@ -304,7 +303,6 @@ class PeeringStateMachine:
         self._state = PeerState.SUPPRESSED
         self._foreign_epoch = ev.epoch
         self._foreign_peer = ev.peer_id
-        self._foreign_last_heartbeat = ev.now
         actions.append(ScheduleTimer(
             timer_id=TIMER_HEARTBEAT_TIMEOUT,
             at_monotonic=ev.now + self._p.heartbeat_timeout_sec,
@@ -317,7 +315,6 @@ class PeeringStateMachine:
             and ev.epoch == self._foreign_epoch
             and ev.peer_id == self._foreign_peer
         ):
-            self._foreign_last_heartbeat = ev.now
             return [ScheduleTimer(
                 timer_id=TIMER_HEARTBEAT_TIMEOUT,
                 at_monotonic=ev.now + self._p.heartbeat_timeout_sec,
@@ -346,7 +343,7 @@ class PeeringStateMachine:
         if ev.timer_id == TIMER_HEARTBEAT_SEND:
             return self._send_heartbeat_and_reschedule(ev.now)
         if ev.timer_id == TIMER_HEARTBEAT_TIMEOUT:
-            return self._on_heartbeat_timeout(ev.now)
+            return self._on_heartbeat_timeout()
         return []
 
     def _on_voice_started(self, ev: VoiceSessionStarted) -> list[Action]:
@@ -442,7 +439,6 @@ class PeeringStateMachine:
             self._state = PeerState.SUPPRESSED
             self._foreign_epoch = epoch
             self._foreign_peer = winner_id
-            self._foreign_last_heartbeat = now
             actions.append(ScheduleTimer(
                 timer_id=TIMER_HEARTBEAT_TIMEOUT,
                 at_monotonic=now + self._p.heartbeat_timeout_sec,
@@ -460,21 +456,17 @@ class PeeringStateMachine:
             ),
         ]
 
-    def _on_heartbeat_timeout(self, now: float) -> list[Action]:
-        if self._state is not PeerState.SUPPRESSED:
-            return []
-        gap = now - self._foreign_last_heartbeat
-        if gap >= self._p.heartbeat_timeout_sec:
+    def _on_heartbeat_timeout(self) -> list[Action]:
+        # Each heartbeat replaces the timer, so a timer that fires is a real
+        # silence of the winner.
+        if self._state is PeerState.SUPPRESSED:
             log_event(
                 logger,
                 "peering.session.heartbeat_missed",
                 peer=self._foreign_peer,
-                after_ms=int(gap * 1000),
             )
             self._clear_foreign_session()
             self._state = PeerState.IDLE
-        # Otherwise a heartbeat arrived between scheduling and firing, and its
-        # handler already rescheduled.
         return []
 
     def _reset_epoch(self) -> None:
@@ -483,4 +475,3 @@ class PeeringStateMachine:
     def _clear_foreign_session(self) -> None:
         self._foreign_epoch = None
         self._foreign_peer = None
-        self._foreign_last_heartbeat = 0.0
