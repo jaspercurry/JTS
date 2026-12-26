@@ -40,6 +40,7 @@ from jasper.active_speaker.measurement import active_driver_targets
 from jasper.active_speaker.commissioning_coordinator import build_commissioning_view
 from jasper.active_speaker.design_draft import declared_driver_spacing_m, load_design_draft
 from jasper.active_speaker.design_inputs import resolve_design_inputs
+from jasper.active_speaker.layout import build_speaker_layout, layout_choices
 from jasper.active_speaker.tuning_handoff import build_tuning_handoff
 from jasper.audio_measurement import measurement_geometry
 from jasper.audio_measurement.program_analysis.model import MeasurementGeometry
@@ -4176,8 +4177,6 @@ async def test_live_draft_retires_compare_record(tmp_path, monkeypatch):
     ('mono', 'active', 3, True, 3), ('stereo', 'active', 3, True, 6),
 ])
 def test_setup_layout_choices_build_distinct_driver_outputs(layout, crossover, channels, cardioid, count):
-    from jasper.active_speaker.layout import build_speaker_layout, layout_choices
-
     choices = dict(layout=layout, crossover=crossover, channels=channels, cardioid=cardioid)
     topology = build_speaker_layout(mono_output_topology(), choices)
     targets = [channel.target_id(group.id) for group in topology.speaker_groups for channel in group.channels]
@@ -4447,6 +4446,22 @@ def test_a_speaker_in_use_lists_what_the_run_door_refuses(monkeypatch, shape, re
         'tune', [{'severity': 'blocker', 'code': refused.value.code, 'message': str(refused.value)}, *listed])
 
 
+def test_the_apply_stage_says_each_blocker_once_and_names_both_tweeters(tmp_path, monkeypatch):
+    from tests.active_speaker_fixtures import research_design_draft, standard_driver_research
+    from tests.test_correction_crossover_v2_endpoints import _seed_baseline_apply_environment
+
+    _seed_baseline_apply_environment(monkeypatch, tmp_path)
+    topology = build_speaker_layout(mono_output_topology(), dict(layout='stereo', crossover='active', channels=2, cardioid=False))
+    save_output_topology(topology)
+    research = standard_driver_research()
+    del research['drivers'][1]['recommended_highpass_hz']
+    (tmp_path / 'design_draft.json').write_text(json.dumps(research_design_draft(topology, research)))
+    view = sound_speaker_setup.load_setup_view()
+    assert view['stage'] == 'apply'
+    assert [issue['target_id'] for issue in view['issues'] if issue['code'] == 'tweeter:required_highpass_missing'] == [
+        'left:tweeter', 'right:tweeter']
+
+
 def test_setup_apply_uses_declared_base_instead_of_the_incumbent(tmp_path, monkeypatch):
     from jasper.web import sound_speaker_setup as setup
     from tests.test_correction_crossover_v2_endpoints import _seed_baseline_apply_environment
@@ -4523,8 +4538,6 @@ def test_a_refused_reset_keeps_the_stored_run(tmp_path, monkeypatch):
 
 
 def _cardioid_layout():
-    from jasper.active_speaker.layout import build_speaker_layout
-
     return build_speaker_layout(mono_output_topology(), dict(layout='mono', crossover='active', channels=3, cardioid=True))
 
 

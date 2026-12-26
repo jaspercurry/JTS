@@ -129,7 +129,8 @@ class MeasurementGraphRefused(ValueError):
     def __init__(self, reason: str, detail: Any) -> None:
         self.reason = reason
         self.detail = detail
-        super().__init__(f"{reason}: {detail}")
+        message = detail.get("message") if isinstance(detail, Mapping) else None
+        super().__init__(message or f"{reason}: {detail}")
 
     @property
     def code(self) -> str:

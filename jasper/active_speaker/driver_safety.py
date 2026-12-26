@@ -53,6 +53,8 @@ SUPPORTED_ENCLOSURE_KINDS = {
     "unknown",
 }
 SUPPORTED_PROTECTION_KINDS = {"highpass", "lowpass"}
+#: The field and its place on /sound/speaker/, for a message that sends a person there.
+_MINIMUM_CROSSOVER_FIELD = f'"{MINIMUM_CROSSOVER_LABEL}" in "2. Driver details", under "More driver details"'
 
 
 class DriverSafetyProfileError(CodedFieldError):
@@ -676,7 +678,7 @@ _ISSUE_MESSAGES = {
     "level_duration_limits_missing": "Set the driver's maximum sweep duration.",
     "max_sweep_duration_s_missing": "Set the driver's maximum sweep duration.",
     "measurement_band_outside_hard_band": "Keep the measurement range inside the hard excitation range.",
-    "required_highpass_missing": "Declare the {role}'s minimum crossover frequency.",
+    "required_highpass_missing": f"Type the {{role}}'s {_MINIMUM_CROSSOVER_FIELD}.",
     "required_lowpass_missing": "Declare the {role}'s protective low-pass frequency.",
     "highpass_cutoff_outside_hard_band": "Keep the high-pass frequency inside the hard excitation range.",
     "lowpass_cutoff_outside_hard_band": "Keep the low-pass frequency inside the hard excitation range.",

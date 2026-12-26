@@ -1658,6 +1658,7 @@ def test_apply_requires_only_the_floor_but_measurement_requires_its_inputs(missi
         load_tuning_declaration(topology, design_draft=draft)
     assert refused.value.code == "tweeter:required_highpass_missing"
     assert refused.value.detail["target_id"] == "mono:tweeter"
+    assert str(refused.value) == refused.value.detail["message"]
     manual["drivers"][1]["recommended_highpass_hz"] = 5000
     draft = build_design_draft(topology, manual_settings=manual)
     applied = load_tuning_declaration(topology, design_draft=draft)

@@ -224,6 +224,9 @@ def load_setup_view() -> SpeakerSetupView:
         prompt = build_driver_research_prompt(context)
     drivers = preview.get("drivers") or {}
     gains, provenance, _, _ = declared_driver_gains(tuple(drivers), drivers)
+    issues = refused or [
+        *(coordinator["review"]["issues"] if stage == "apply" else ()),
+        *(_run_refusals(topology) if stage in ("apply", "tune") else ())]
     return {
         "kind": "active", "stage": stage, "layout": layout_view(topology),
         "draft": {"operator_inputs": draft.get("operator_inputs") or {},
@@ -238,9 +241,8 @@ def load_setup_view() -> SpeakerSetupView:
         "applied": {**applied, "layers": layers}, "next_action": {"id": action[0], "label": action[1]},
         "programs": _programs(topology, layers),
         "geometry": _geometry_view(topology), "cardioid": _cardioid_view(topology, profile),
-        "issues": _layout_issues() if stage == "layout" else refused or [
-            *(coordinator["review"]["issues"] if stage == "apply" else ()),
-            *(_run_refusals(topology) if stage in ("apply", "tune") else ())],
+        # The save and the measurement door name one fact in the same words: a person reads it once.
+        "issues": _layout_issues() if stage == "layout" else list({entry["message"]: entry for entry in issues}.values()),
     }
 
 
