@@ -7,7 +7,9 @@ from dataclasses import replace
 from typing import Any, Mapping
 
 from .capture_status import SESSION_ENDED_STATUSES
-from .measurement_programs import Preset, available_presets, first_plan, offered_here, plan_poses, preset, run_preset
+from .measurement_programs import (
+    Preset, available_presets, first_plan, named_layout, offered_here, plan_poses, preset, run_preset,
+)
 from .movers import MOVER_ARM
 from .round_copy import round_lines, round_verdict, status_lines
 from .wizard_client import CAPTURE_CANCEL_PATH, SESSION_PATH
@@ -102,6 +104,7 @@ def round_choices(status: Mapping[str, Any], selected_id: str = "") -> list[dict
                     issue = mover_unavailable_issue(request.program)
                     choice.update(code=issue.code, lines=[issue.detail], next_action=issue.next_action,
                                   evidence=dict(issue.evidence))
+            choice["lines"] = [plan.description, named_layout(plan.layout).description, *choice["lines"]]
         choices.append(choice)
     if refused:
         copy, _ = refusal_copy_for(REASON_MEASUREMENT_PROGRAM_NOT_OFFERED)

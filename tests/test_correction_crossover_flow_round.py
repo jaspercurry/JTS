@@ -7,7 +7,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from jasper.active_speaker.measurement_programs import RUNNABLE_PROGRAMS, plan_poses, run_preset
+from jasper.active_speaker.measurement_programs import (
+    RUNNABLE_PROGRAMS, available_presets, named_layout, plan_poses, run_preset,
+)
 from jasper.active_speaker.round_copy import pose_line, round_lines
 from jasper.active_speaker.timing_status import timing_status_lines
 
@@ -22,7 +24,6 @@ from jasper.active_speaker.crossover_v2.refusal_copy import (
     refusal_copy_for,
 )
 from jasper.web import correction_crossover_flow as flow
-from jasper.active_speaker.measurement_programs import available_presets
 from tests.crossover_v2_fixtures import _roles
 
 
@@ -52,6 +53,7 @@ def test_choices_use_registry_and_engine_counts(monkeypatch):
     assert [(c["poses"], c["captures"]) for c in choices] == [(row.mic_move_count, row.capture_count) for row in walked]
     selected = next(c for c in choices if c["id"] == "room/seat@seat_cube")
     assert selected["action"]["body"] == {"request": {"program": "room/seat", "layout": "seat_cube"}}
+    assert selected["lines"][:2] == [run_preset("room/seat").description, named_layout("seat_cube").description]
 
 
 @pytest.mark.parametrize(("selected", "arm", "code", "asks", "reads"), [
@@ -104,7 +106,9 @@ def test_a_branches_row_discloses_its_refusal_beside_a_startable_row(monkeypatch
     for row in ("front_rear/express", "branches/express"):
         assert picked[row]["code"] == REASON_MEASUREMENT_CANDIDATE_REQUIRED
         assert "action" not in picked[row]
-        assert picked[row]["lines"]
+        plan = run_preset(row)
+        assert picked[row]["lines"][:2] == [plan.description, named_layout(plan.layout).description]
+        assert picked[row]["lines"][2:]
     assert picked["speaker/mark"]["action"]["id"] == "run_program"
     assert "code" not in picked["speaker/mark"]
 
