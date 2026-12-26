@@ -16,7 +16,7 @@ the cabinet's front face (the seat model's reference). Two gates run first:
 
     .venv/bin/python scripts/cabinet-model/bem-transfer.py \\
         --case "$CAD/build/workbench/boundary_lab_mac/system-24mm-compound" --out transfer.npz \\
-        --measured-step front=-2.37 --measured-step rear=-2.27
+        --measured-step front=<step_db> --measured-step rear=<step_db>
 
 Boundary Lab 0.4.2 stores exp(-i w t) phasors; the cabinet tools conjugate on read.
 """
