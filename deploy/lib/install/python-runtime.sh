@@ -173,16 +173,28 @@ python_env_key() {
 # See ADR-0252. This IS the dependency install: the editable install after the
 # publish takes --no-deps.
 install_staged_dependencies() {
-    local profile="$1" venv="${INSTALL_DIR}/.venv"
+    local profile="$1" venv="${INSTALL_DIR}/.venv" rebuild=""
+    local stamp="${venv}/pyvenv.cfg.jts-key"
     park_units_before_build
+    [[ -s "${stamp}" ]] || rebuild=1
+    "${venv}/bin/pip" --version >/dev/null 2>&1 || rebuild=1
     # First, so that an install that stops halfway leaves no stamp.
-    rm -f "${venv}/pyvenv.cfg.jts-key"
-    "${venv}/bin/pip" --version >/dev/null 2>&1 || python3 -m venv "${venv}"
-    "${venv}/bin/pip" install --upgrade "${PYTHON_BUILD_TOOLS[@]}"
-    if [[ "${profile}" == full ]]; then
-        "${venv}/bin/pip" install --no-deps "${OPENWAKEWORD_REQUIREMENT}"
+    rm -f "${stamp}"
+    # A power cut can leave empty files, also in pip, and pip compares names and
+    # versions only. Not `venv --clear`: a deploy that then fails would leave no
+    # package at all.
+    if [[ -n "${rebuild}" ]]; then
+        rm -rf "${venv}"/lib/python3*/site-packages/{pip,pip-*.dist-info}
+        python3 -m venv "${venv}"
+        # pip refuses to replace a package without a RECORD.
+        find "${venv}"/lib/python3*/site-packages -maxdepth 1 -name '*.dist-info' \
+            ! -exec test -s '{}/RECORD' ';' -exec rm -rf '{}' +
     fi
-    "${venv}/bin/pip" install --require-hashes --no-deps --no-build-isolation \
+    "${venv}/bin/pip" install ${rebuild:+--force-reinstall} --upgrade "${PYTHON_BUILD_TOOLS[@]}"
+    if [[ "${profile}" == full ]]; then
+        "${venv}/bin/pip" install ${rebuild:+--force-reinstall} --no-deps "${OPENWAKEWORD_REQUIREMENT}"
+    fi
+    "${venv}/bin/pip" install ${rebuild:+--force-reinstall} --require-hashes --no-deps --no-build-isolation \
         -r "$(python_requirements_file "${profile}")"
 }
 

@@ -681,6 +681,10 @@ def _run_install_jasper_on_a_streambox(
         f"STATE_DIR={shlex.quote(str(paths['state']))}",
         f"ENV_DIR={shlex.quote(str(paths['env']))}",
         f"INSTALL_DIR={shlex.quote(str(paths['install']))}",
+        # `-m venv` would put a real pip over the stub.
+        'python3() { case "$2" in'
+        ' venv) mkdir -p "$3/lib/python3.13/site-packages" ;;'
+        ' *) command python3 "$@" ;; esac; }',
         "trap '_call_if_defined remove_staged_install_tree' EXIT",
     ]
     run = "install_jasper streambox >/dev/null"
@@ -2220,7 +2224,8 @@ done
 @pytest.mark.skipif(shutil.which("rsync") is None, reason="requires rsync")
 def test_pip_runs_only_for_a_new_input_or_a_damaged_venv(tmp_path):
     """`reverted`: a failed run changed the venv, so the stamp of the old lock is
-    not true any more."""
+    not true any more. A run with no stamp makes pip again and installs each package
+    again: after a power cut, pip takes empty files for installed."""
     (tmp_path / "repo/jasper").mkdir(parents=True)
     (tmp_path / "repo/deploy").mkdir()
     # An install that stopped while it made the venv.
@@ -2231,6 +2236,7 @@ def test_pip_runs_only_for_a_new_input_or_a_damaged_venv(tmp_path):
 site="$ROOT/opt/.venv/lib/python3.13/site-packages"
 case "$*" in
     --version) exit ;;
+    *--force-reinstall*" -r "*) echo "event locked_again"; mkdir -p "$site/dep-1.dist-info" ;;
     *" -r "*) echo "event locked"; mkdir -p "$site/dep-1.dist-info" ;;
     *" -e "*) echo "event editable"; [[ ! -e "$ROOT/fail" ]] || exit 1
               touch "$ROOT/opt/.venv/bin/jasper-voice" ;;
@@ -2282,7 +2288,7 @@ ls "$venv/lib/python3.13/site-packages" | sed 's/^/event /'
     ]
     ran = ["park", "locked", "editable"]
     assert events == [
-        "first", "park", "venv", "locked", "editable",
+        "first", "park", "venv", "locked_again", "editable",
         "unchanged",
         "source",
         "lock", *ran,
@@ -2292,7 +2298,7 @@ ls "$venv/lib/python3.13/site-packages" | sed 's/^/event /'
         "package", *ran,
         "script", *ran,
         "failed", *ran, "rc=1",
-        "reverted", *ran,
+        "reverted", "park", "venv", "locked_again", "editable",
         "dep-1.dist-info",
     ]
 
