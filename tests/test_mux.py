@@ -308,8 +308,9 @@ async def test_preempt_control_command_serves_airplay_only(mux, command):
     ids=["alerted", "lost-alert-inside-window", "lost-alert-repaired"],
 )
 async def test_a_start_is_noticed_by_its_event_or_within_the_repair_window(
-    mux, probes, mux_clock, alerted, elapsed_sec, winner,
+    mux, probes, mux_clock, caplog, alerted, elapsed_sec, winner,
 ):
+    caplog.set_level(logging.INFO, logger="jasper.mux")
     _stub_pauses(mux)
     await mux._reconcile(trigger="patrol", dirty_sources=set())
 
@@ -322,6 +323,10 @@ async def test_a_start_is_noticed_by_its_event_or_within_the_repair_window(
     await mux._reconcile(trigger="alert" if dirty else "patrol", dirty_sources=dirty)
 
     assert mux._winner is winner
+    assert [
+        (fields["dirty"], fields["changed"])
+        for fields in event_field_maps(caplog, "mux.source_reconcile")
+    ] == ([("airplay" if alerted else "none", "true")] if winner else [])
 
 
 async def test_idle_patrols_defer_the_subprocess_backed_probes(
@@ -850,6 +855,19 @@ async def test_a_held_test_gate_keeps_the_lane_whatever_plays(mux, probes, pin):
     mux._fanin_select_label.assert_awaited_with("correction", reason=ANY)
 
 
+async def _tick_queued_behind(mux, probes, first) -> list[str]:
+    """The gate commands of ``first`` and of a tick that has already observed the
+    sources and passed its first checks when ``first`` gets the lock."""
+    async with mux._transition_lock:
+        ahead = asyncio.create_task(first)
+        await asyncio.sleep(0)
+        tick = asyncio.create_task(mux._tick())
+        while not probes[U].await_count or mux._observation_lock.locked():
+            await asyncio.sleep(0)
+    await asyncio.gather(ahead, tick)
+    return [c.args[0] for c in mux_module.fanin_command.await_args_list]
+
+
 @pytest.mark.parametrize(
     ("pin", "winner", "playing"),
     [(S, S, (S,)), (None, S, (S,)), (None, A, (S,)), (None, S, ()), (None, A, ())],
@@ -858,26 +876,29 @@ async def test_a_held_test_gate_keeps_the_lane_whatever_plays(mux, probes, pin):
 async def test_a_tick_queued_behind_a_test_claim_leaves_the_lane_alone(
     mux, probes, pin, winner, playing,
 ):
-    """The tick passed its first gate check before the owner's claim landed."""
     _stub_pauses(mux)
     mux._manual_source, mux._winner = pin, winner
     mux._state.playing = {source: source is winner for source in MUSIC_SOURCES}
     probes.play(*playing)
 
-    async with mux._transition_lock:
-        claim = asyncio.create_task(
-            mux.select_test_fanin_label("correction", "correction-measurement"),
-        )
-        await asyncio.sleep(0)
-        tick = asyncio.create_task(mux._tick())
-        while not probes[U].await_count or mux._observation_lock.locked():
-            await asyncio.sleep(0)
-    await asyncio.gather(claim, tick)
+    claim = mux.select_test_fanin_label("correction", "correction-measurement")
 
-    assert [c.args[0] for c in mux_module.fanin_command.await_args_list] == [
-        "SELECT correction",
-    ]
+    assert await _tick_queued_behind(mux, probes, claim) == ["SELECT correction"]
     assert mux._volume_coordinator.events == []
+
+
+@pytest.mark.parametrize(
+    ("picked", "command"), [(B, "SELECT bluealsa"), (A, "SELECT airplay")],
+    ids=["another-source", "the-stopped-source"],
+)
+async def test_an_idle_tick_queued_behind_a_manual_pick_leaves_its_gate_open(
+    mux, probes, picked, command,
+):
+    mux._winner = A
+    mux._state.playing[A] = True
+
+    assert await _tick_queued_behind(mux, probes, mux.select_source(picked)) == [command]
+    assert mux._winner is picked
 
 
 @pytest.mark.parametrize(
