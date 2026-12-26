@@ -844,6 +844,7 @@ def test_a_second_pass_only_starts_what_should_run(tmp_path: Path, layout_moved:
         *PIN_START, "--no-block start jasper-outputd.service", *KICK]}
     complete = stderr_event(second.stderr, "audio_hardware_reconcile.complete")
     assert (complete["env_changed"], complete["outputd_committed"]) == ("0", "0")
+    assert stderr_event(second.stderr, "audio_hardware_reconcile.coupling_kick")["result"] == "started"
 
 
 @pytest.mark.parametrize(
@@ -1027,6 +1028,8 @@ def test_the_cutover_render_precedes_convergence_which_precedes_the_unit_gate(
 
     assert result.returncode == 0, result.stderr
     assert order == ["render_cutover", "converge", "gate"]
+    (call,) = result.converge_calls
+    assert call["write_statefile"] is True
 
 
 def _statusless_observation(*args: Any, **kwargs: Any) -> tuple[Any, Any, bool]:
@@ -1627,6 +1630,8 @@ def test_an_armed_active_lane_stands_only_on_the_dac_its_layout_was_saved_for(
         found.get("active_graph")
         for found in stderr_events(result.stderr, "audio_hardware_reconcile.runtime_env")
     } == {None if armed else "saved_hardware_mismatch"}
+    complete = stderr_event(result.stderr, "audio_hardware_reconcile.complete")
+    assert complete["outputd_active_mode"] == ("1" if armed else "0")
 
 
 def test_reconcile_publishes_the_management_transport_verdict_as_a_marker(

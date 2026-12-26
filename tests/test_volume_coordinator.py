@@ -120,6 +120,7 @@ async def test_adjusting_moves_from_the_current_level_and_stays_in_range(make, p
     coord, cam, _ = make(active=active, level=50)
     levels = [await coord.adjust_listening_level(delta) for delta in (15, 200, -300, 4)]
     assert levels == [65, 100, 0, 4]
+    assert coord.get_listening_level() == 4
     assert pushes.spotify == (levels if active else [])
     if not active:
         assert cam.set_calls == [_db(level) for level in levels]

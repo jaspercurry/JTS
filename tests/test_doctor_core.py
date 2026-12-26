@@ -136,6 +136,7 @@ def test_blocking_checks_run_side_by_side_up_to_the_limit_and_keep_their_order(r
         with lock:
             active += 1
             most = max(most, active)
+        time.sleep(0.05)  # else a check over the limit starts too late to be counted
         together.wait(10)
         with lock:
             active -= 1

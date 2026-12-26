@@ -92,7 +92,7 @@ def _check(monkeypatch, state):
 
 def _household_rows(state) -> dict[str, str]:
     rows = state_issues({"warmup_active": True}, None, {}, {}, None, transport_park=state)
-    return {row["key"]: row["detail"] for row in rows if row["key"].startswith("path.transport_park")}
+    return {row["key"]: row["detail"] for row in rows}
 
 
 @pytest.mark.parametrize(("topology", "env", "status", "signal"), BOXES.values(), ids=BOXES)

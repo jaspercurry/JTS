@@ -457,6 +457,7 @@ def test_source_age_window_reset_clears_prior_session(monkeypatch, make_sink) ->
     monkeypatch.setattr(mic_relay.time, "time", lambda: 200.0)
     sink.reset_source_age_window()
     assert sink.source_age_snapshot() == SourceAgeSnapshot((), 4, 200.0)
+    assert set(_source_age_percentiles(sink.source_age_snapshot().samples_ms).values()) == {None}
 
 
 # --- the relay --------------------------------------------------------------------

@@ -155,7 +155,7 @@ def test_a_connection_hands_its_own_key_to_the_redaction():
 async def test_a_close_that_fails_is_reported_without_the_key(caplog, phase, close, level):
     class Broken:
         async def close(self, *_exc):
-            raise RuntimeError(f"close rejected: OPENAI_API_KEY={SECRET}")
+            raise RuntimeError(f"close rejected: {SECRET}")
 
         __aexit__ = close
 
