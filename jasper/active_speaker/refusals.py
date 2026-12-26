@@ -14,6 +14,7 @@ from jasper.active_speaker.tuning_calls import TUNE
 from jasper.audio_measurement import evidence_reasons
 from jasper.audio_measurement.geometry.rig import DECLARED_GEOMETRY_UNREADABLE
 from jasper.audio_measurement.mic.frame_ledger import LOST_AT_CAPTURE_OVERRUN
+from jasper.audio_measurement.mic.identity import SUPPORTED_MODELS
 from jasper.audio_measurement.mic.wired_capture import CODE_CAPTURE_GAIN_UNVERIFIED
 from jasper.audio_measurement.response.gating import SEARCH_T_MAX_MS
 from jasper.audio_measurement.stimulus.ramp import SPL_CEILING_EXCEEDED
@@ -654,16 +655,16 @@ _REASONS: tuple[ReasonSpec, ...] = (
           ("baseline_graph_safety_proof_failed", "speaker_setup", "Review the protected speaker graph."),
           ("baseline_config_validation_failed", "speaker_setup", "Review the protected speaker graph."),
       )),
-    ReasonSpec("wired_mic_missing", TEMPLATE_HARD_STOP, "Connect the measurement microphone.",
+    ReasonSpec("wired_mic_missing", TEMPLATE_HARD_STOP,
+        # The recorder finds a microphone only by the USB id its registry row declares.
+        f"Connect a {' or a '.join(model['label'] for model in SUPPORTED_MODELS.values() if model['usb_ids'])} "
+        "to the speaker.",
         own_action={"id": "connect_mic", "label": "Connect the measurement microphone", "href": "/sound/speaker/crossover/"},
     ),
     ReasonSpec(CODE_CAPTURE_GAIN_UNVERIFIED, TEMPLATE_HARD_STOP,
         "JTS could not set the measurement microphone's input level to full, so it cannot check the sound level. "
         "Reconnect the microphone, then measure again.",
         own_action={"id": "connect_mic", "label": "Reconnect the measurement microphone", "href": "/sound/speaker/crossover/"},
-    ),
-    ReasonSpec("measurement_mic_unidentified", TEMPLATE_HARD_STOP, "Select a known measurement microphone.",
-        own_action={"id": "identify_mic", "label": "Select a known measurement microphone", "href": "/sound/speaker/crossover/"},
     ),
     ReasonSpec("measure_box_not_ready", TEMPLATE_HARD_STOP, "Finish the protected speaker setup.",
         own_action={"id": "speaker_setup", "label": "Finish the protected speaker setup", "href": SPEAKER_SETUP_PAGE_PATH},
