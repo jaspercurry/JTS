@@ -37,14 +37,14 @@ from jasper.active_speaker.drivers.brief import door_judge
 from jasper.active_speaker.tune.section_rules import RATIONALE_MAX_CHARS, SECTION_PRESCRIPTION_MAX_BYTES
 from jasper.active_speaker.graph.branch_target import SIGNIFICANT_GAIN_DB, STOPBAND_GAIN_MARGIN_OCTAVES, branch_target
 from jasper.active_speaker.drivers.envelope import compose_envelope
-from jasper.active_speaker.drivers.fit import FitVocabulary, fit_driver_linearization
+from jasper.active_speaker.drivers.fit import (
+    MAX_FILTERS_PER_DRIVER, PEAKING_Q_MAX, FitVocabulary, LinearizationFilter, fit_driver_linearization,
+)
 from jasper.audio_measurement.program_analysis.model import DriverResponse
 from jasper.platform.biquad import EVALUABLE_HZ_MIN
 from jasper.active_speaker.crossover.blend_prescription import PRESCRIPTION_SCHEMA_VERSION
 from jasper.active_speaker.tune.section_rules import BlendPrescriptionRefused
 from jasper.active_speaker.drivers.prescription import (
-    DRIVER_MAX_BOOST_Q,
-    DRIVER_MAX_FILTERS_PER_ROLE,
     DRIVER_PRESCRIPTION_KIND,
     DRIVER_PRESCRIPTION_REFUSAL_REASONS,
     DRIVER_PRESCRIPTION_SCHEMA_VERSION,
@@ -70,7 +70,6 @@ from jasper.active_speaker.diagnosis.feature_verdicts import (
 )
 from jasper.active_speaker.declaration.driver_safety import driver_passbands_from_safety_profile
 from jasper.active_speaker.tune.candidate import linearization_filters_by_role
-from jasper.active_speaker.drivers.fit import MAX_FILTERS_PER_DRIVER, LinearizationFilter
 from jasper.platform.biquad import RESPONSE_SAMPLE_RATE_HZ, SHELF_Q
 from jasper.platform.json_fields import as_mapping
 
@@ -560,15 +559,15 @@ _ABOVE_BAND = TWEETER_BAND[1] + 0.1
 
 
 @pytest.mark.parametrize(("filters", "advisory"), [
-    pytest.param([_boost(q=DRIVER_MAX_BOOST_Q)], None, id="boost at the Q threshold"),
+    pytest.param([_boost(q=PEAKING_Q_MAX)], None, id="boost at the Q threshold"),
     pytest.param([_cut(q=14.0)], None, id="narrow cut"),
-    pytest.param([_boost(q=14.0)], (dp.FILTER_Q_OUT_OF_RANGE, _AT_DIP, 14.0, DRIVER_MAX_BOOST_Q, "Q"),
+    pytest.param([_boost(q=14.0)], (dp.FILTER_Q_OUT_OF_RANGE, _AT_DIP, 14.0, PEAKING_Q_MAX, "Q"),
                  id="narrow boost"),
     pytest.param([_boost(freq=_ABOVE_BAND)],
                  (dp.BOOST_ABOVE_PASSBAND, {**_AT_DIP, "freq_hz": _ABOVE_BAND}, _ABOVE_BAND, TWEETER_BAND[1], "Hz"),
                  id="boost above the band"),
     pytest.param([_cut(freq=2000.0 + 400.0 * i) for i in range(9)],
-                 (dp.FILTER_COUNT_EXCEEDED, {"role": "tweeter"}, 9, DRIVER_MAX_FILTERS_PER_ROLE, "filters"),
+                 (dp.FILTER_COUNT_EXCEEDED, {"role": "tweeter"}, 9, MAX_FILTERS_PER_DRIVER, "filters"),
                  id="nine filters on one role"),
 ])
 def test_a_driver_taste_threshold_is_an_advisory_not_a_refusal(packet, filters, advisory):
@@ -1372,8 +1371,8 @@ def test_the_prescribed_field_enters_at_candidate_build_and_is_tamper_protected(
 
 @pytest.mark.parametrize("freq_hz", [40.0, 60.0, 100.0, 1000.0, 5000.0, 20000.0])
 @pytest.mark.parametrize(("q", "gain_db"), [
-    (DRIVER_MAX_BOOST_Q, -12.0),
-    (DRIVER_MAX_BOOST_Q, -0.5),
+    (PEAKING_Q_MAX, -12.0),
+    (PEAKING_Q_MAX, -0.5),
     (0.5, -12.0),
     # A sample, not a corner: a cut has no upper Q bound.
     (14.0, -12.0),
@@ -1406,7 +1405,7 @@ def test_the_pole_radius_margin_scales_with_the_centre_frequency():
     def margin(freq_hz: float) -> float:
         amplitude = 10.0 ** (-12.0 / 40.0)
         w0 = 2.0 * math.pi * freq_hz / 48_000.0
-        alpha = math.sin(w0) / (2.0 * DRIVER_MAX_BOOST_Q)
+        alpha = math.sin(w0) / (2.0 * PEAKING_Q_MAX)
         radius = math.sqrt(abs((1.0 - alpha / amplitude) / (1.0 + alpha / amplitude)))
         return 1.0 - radius
 
@@ -1427,18 +1426,10 @@ def test_the_section_size_cap_keeps_a_wide_margin_over_the_largest_honest_docume
         "filters": [
             {"role": f"role{r}", "biquad_type": "Peaking",
              "freq": 12345.678, "q": 7.654321, "gain": -11.987654}
-            for r in range(4) for _ in range(DRIVER_MAX_FILTERS_PER_ROLE)
+            for r in range(4) for _ in range(MAX_FILTERS_PER_DRIVER)
         ],
     }
     assert len(json.dumps(largest, indent=2)) * 5 <= SECTION_PRESCRIPTION_MAX_BYTES
-
-
-def test_every_bound_is_the_constant_the_fit_engine_already_emits_up_to():
-    """Restated, not imported, so that drift fails here."""
-    from jasper.active_speaker.drivers.fit import _PEAKING_Q_MAX
-
-    assert DRIVER_MAX_BOOST_Q == _PEAKING_Q_MAX
-    assert DRIVER_MAX_FILTERS_PER_ROLE == MAX_FILTERS_PER_DRIVER
 
 
 def test_a_new_class_does_not_bump_the_blend_classs_schema_version(tmp_path):

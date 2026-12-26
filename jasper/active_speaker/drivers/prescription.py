@@ -24,6 +24,7 @@ from typing import Any
 import numpy as np
 
 from jasper.active_speaker.crossover.blend_prescription import PACKET_FINGERPRINT_FIELD, answers_packet
+from jasper.active_speaker.drivers.fit import MAX_FILTERS_PER_DRIVER, PEAKING_Q_MAX
 from jasper.active_speaker.graph.branch_chain import (
     CHAIN_GRID_HZ, _evaluation_grid, branch_chain_peak_db, chain_response,
 )
@@ -54,12 +55,6 @@ DECLARED_TILT_FIELD = "declared_tilt_db_per_octave"
 
 #: Unit check, dB/octave: a larger slope is a value in the wrong slot.
 DECLARED_TILT_BOUND_DB_PER_OCTAVE = 3.0
-
-
-#: Advisory thresholds (ADR-0461): a boost's Q, and the filters one role
-#: carries — the fit engine's own ``_PEAKING_Q_MAX`` and ``MAX_FILTERS_PER_DRIVER``.
-DRIVER_MAX_BOOST_Q = 8.0
-DRIVER_MAX_FILTERS_PER_ROLE = 8
 
 
 # Codes apart from the blend gate's: `FILTER_OUTSIDE_REGION` and
@@ -311,9 +306,9 @@ def check_driver_bounds(
     :func:`check_protection_floor`'s.
     """
     advisories = [
-        _advise(FILTER_COUNT_EXCEEDED, {"role": role}, count, DRIVER_MAX_FILTERS_PER_ROLE, "filters")
+        _advise(FILTER_COUNT_EXCEEDED, {"role": role}, count, MAX_FILTERS_PER_DRIVER, "filters")
         for role, count in Counter(str(entry["role"]) for entry in filters).items()
-        if count > DRIVER_MAX_FILTERS_PER_ROLE
+        if count > MAX_FILTERS_PER_DRIVER
     ]
     for position, entry in enumerate(filters):
         role = str(entry["role"])
@@ -345,8 +340,8 @@ def check_driver_bounds(
             advisories.append(_advise(BOOST_BELOW_PASSBAND, at, freq, lo, "Hz"))
         if freq > hi:
             advisories.append(_advise(BOOST_ABOVE_PASSBAND, at, freq, hi, "Hz"))
-        if q > DRIVER_MAX_BOOST_Q:
-            advisories.append(_advise(FILTER_Q_OUT_OF_RANGE, at, q, DRIVER_MAX_BOOST_Q, "Q"))
+        if q > PEAKING_Q_MAX:
+            advisories.append(_advise(FILTER_Q_OUT_OF_RANGE, at, q, PEAKING_Q_MAX, "Q"))
     return ("boost" if any(float(e["gain"]) > 0.0 for e in filters) else "cut"), advisories
 
 
@@ -637,8 +632,8 @@ def driver_prescription_response_format() -> dict[str, Any]:
             ),
         },
         "advisory_thresholds": {
-            "max_filters_per_role": DRIVER_MAX_FILTERS_PER_ROLE,
-            "q_max_boost": DRIVER_MAX_BOOST_Q,
+            "max_filters_per_role": MAX_FILTERS_PER_DRIVER,
+            "q_max_boost": PEAKING_Q_MAX,
         },
         "advisory_codes": sorted(DRIVER_ADVISORY_CODES),
     }

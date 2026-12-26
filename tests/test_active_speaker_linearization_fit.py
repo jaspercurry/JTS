@@ -32,7 +32,7 @@ from jasper.active_speaker.drivers.fit import (
     _HF_TAPER_CORNER_RATIO,
     _HF_TAPER_NYQUIST_HZ,
     _MIN_FILTER_GAIN_DB,
-    _PEAKING_Q_MAX,
+    PEAKING_Q_MAX,
     _PEAKING_Q_MIN,
     FitVocabulary,
     LinearizationFilter,
@@ -1170,14 +1170,14 @@ def test_the_action_region_depends_on_q_alone_not_on_how_big_the_boost_is():
         return float(np.log2(inside.max() / inside.min()))
 
     widths = {}
-    for q in (0.5, 1.0, 2.0, 4.0, _PEAKING_Q_MAX):
+    for q in (0.5, 1.0, 2.0, 4.0, PEAKING_Q_MAX):
         at_gain = [action_region_octaves(q, g) for g in (1.0, 6.0, 12.0)]
         assert max(at_gain) - min(at_gain) < 1e-6, (q, at_gain)
         widths[q] = at_gain[0]
 
     # The span is wide enough that the criterion can tell filters apart.
     assert sorted(widths, key=lambda q: widths[q], reverse=True) == sorted(widths)
-    assert widths[0.5] > 2.0 > widths[_PEAKING_Q_MAX]
+    assert widths[0.5] > 2.0 > widths[PEAKING_Q_MAX]
 
 
 #: Half-gain reach of a peaking bell, in octaves EITHER SIDE of centre, by Q.

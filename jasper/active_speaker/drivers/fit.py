@@ -57,7 +57,7 @@ HELD_BY_EXCLUSION = "boost_aimed_at_excluded_band"
 
 _MIN_FILTER_GAIN_DB: float = MIN_FILTER_GAIN_DB
 
-_PEAKING_Q_MAX: float = 8.0
+PEAKING_Q_MAX: float = 8.0
 
 # Lowest Q, so the WIDEST bell: a boost's half-gain radius sets how far from an excluded band it is still dropped
 # (#1967; Q 1.0 -> +/-0.68 octaves, Q 0.5 -> +/-1.25, Q 0.3 -> +/-1.85).
@@ -139,7 +139,7 @@ class FitVocabulary:
     #: A boost's own ceiling, dB; None: ``max_gain_db``, which bounds a cut.
     max_boost_db: float | None = None
     #: A peaking filter's Q bounds and the residual RMS at which a peaking stage stops, dB.
-    q_range: tuple[float, float] = (_PEAKING_Q_MIN, _PEAKING_Q_MAX)
+    q_range: tuple[float, float] = (_PEAKING_Q_MIN, PEAKING_Q_MAX)
     stop_at_db: float = _PEAKING_FLATNESS_TARGET_DB
     #: False: the measured-target and moving-feature bounds hold no boost back (#2599, #1967).
     boost_checks: bool = True
