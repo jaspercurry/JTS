@@ -209,6 +209,9 @@ def _isolate_host_state_paths(tmp_path_factory, monkeypatch):
     for env_var, name in _HOST_STATE_FILES:
         monkeypatch.setenv(env_var, str(scratch / name))
     (scratch / "reboot").mkdir()
+    monkeypatch.setattr(
+        "jasper.camilla.apply.CANONICAL_DSP_WRITER_LOCK_PATH", scratch / ".dsp_apply.lock"
+    )
 
 
 @pytest.fixture(autouse=True)

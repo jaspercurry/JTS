@@ -59,7 +59,7 @@ from jasper.camilla.apply import (
     DspApplyError,
     DspApplyState,
     ValidationStatus,
-    camilla_graph_mutation,
+    dsp_writer_lock,
     dsp_write_epoch,
     last_dsp_apply_state,
     record_dsp_apply_state,
@@ -121,7 +121,6 @@ from ._web_test_helpers import (
     make_csrf_session,
 )
 from jasper.output.topology import (
-    OUTPUT_TOPOLOGY_KIND,
     OutputTopology,
     OutputTopologyError,
 )
@@ -140,6 +139,12 @@ from .volume_coordinator_fixtures import (
     _real_controller,
 )
 from .test_active_speaker_runtime_contract import _active_baseline_yaml, _program_bake_yaml
+from tests.output_topology_fixtures import (
+    saved_group,
+    saved_hardware,
+    saved_layout,
+    saved_topology,
+)
 
 
 class _RuntimeStep:
@@ -260,30 +265,7 @@ def _configure_passive_layout_for_eq(
 
     topology_path = tmp_path / "output_topology.json"
     monkeypatch.setenv("JASPER_OUTPUT_TOPOLOGY_PATH", str(topology_path))
-    save_output_topology(OutputTopology.from_mapping({
-        "artifact_schema_version": 1,
-        "kind": OUTPUT_TOPOLOGY_KIND,
-        "topology_id": "eq_passive",
-        "name": "EQ passive speaker",
-        "status": "draft",
-        "hardware": {
-            "device_id": "hifiberry_dac8x",
-            "device_label": "HiFiBerry DAC8x",
-            "physical_output_count": 8,
-        },
-        "speaker_groups": [{
-            "id": "main",
-            "label": "Main speaker",
-            "kind": "mono",
-            "mode": "full_range_passive",
-            "channels": [{
-                "role": "full_range",
-                "physical_output_index": 0,
-                "identity_verified": True,
-            }],
-        }],
-        "routing": {"mono_group_id": "main"},
-    }), path=topology_path)
+    save_output_topology(saved_topology(saved_group("mono")), path=topology_path)
 
 
 def _record_dsp_epoch(path: Path, op_id: str) -> None:
@@ -373,8 +355,6 @@ class FakeVolumeFloorToneRunner:
 
 @pytest.fixture
 def floor_tone(tmp_path: Path, monkeypatch) -> volume_floor_tone.VolumeFloorToneSession:
-    """A session holding the lock `_real_controller(..., tmp_path)` probes:
-    dsp_apply's writer lock resolves to one inside a temp dir under pytest."""
     monkeypatch.setenv("JASPER_SOUND_SETTINGS_PATH", str(tmp_path / "settings.json"))
     monkeypatch.setenv("JASPER_VOLUME_FLOOR_TONE_DIR", str(tmp_path / "tones"))
     FakeVolumeFloorToneRunner.instances.clear()
@@ -397,11 +377,9 @@ async def _stop(session, camilla, reason: str = "stop") -> dict:
     return await session.stop(camilla_factory=lambda: camilla, reason=reason)
 
 
-def _writer_lock_held(tmp_path: Path) -> Callable[[], bool | None]:
+def _writer_lock_held() -> Callable[[], bool | None]:
     """The reconciler's own probe of that lock (ADR-0213)."""
-    return _real_controller(
-        _MinimalCamillaClient(db=0.0), tmp_path,
-    ).graph_mutation_in_progress
+    return _real_controller(_MinimalCamillaClient(db=0.0)).graph_mutation_in_progress
 
 
 class _WitnessCamilla(_FakeCamilla):
@@ -444,7 +422,7 @@ def _household_fader(
     tmp_path: Path, monkeypatch,
 ) -> tuple[_MinimalCamillaClient, CamillaController, measurement_hold.MeasurementHold]:
     """A camilla-master fader at the persisted 70%, behind a real controller
-    probing tmp_path's writer lock, with a real jasper-control hold served
+    on the DSP writer lock, with a real jasper-control hold served
     where `read_measurement_hold` asks for it."""
     monkeypatch.setenv("JASPER_VOLUME_STATE_PATH", str(tmp_path / "volume.json"))
     monkeypatch.setattr(
@@ -458,7 +436,7 @@ def _household_fader(
         70, mark_user_change=True,
     )
     client = _MinimalCamillaClient(db=percent_to_db(70))
-    return client, _real_controller(client, tmp_path), hold
+    return client, _real_controller(client), hold
 
 
 _SOUND_MODULE = (
@@ -952,71 +930,14 @@ def test_i2s_hat_save_reuses_start_only_reconcile_broker(monkeypatch):
     assert failed == {"ok": False, "error": "broker unavailable"}
 
 
-def _active_speaker_mono_topology_payload(
-    *,
-    card_id: str | None = "DAC8",
-    identity_verified: bool = False,
-) -> dict:
-    woofer: dict = {"role": "woofer", "physical_output_index": 0}
-    tweeter: dict = {
-        "role": "tweeter",
-        "physical_output_index": 1,
-        "startup_muted": True,
-        "protection_required": True,
-    }
-    if identity_verified:
-        woofer["identity_verified"] = True
-        tweeter["identity_verified"] = True
-    return {
-        "artifact_schema_version": 1,
-        "kind": OUTPUT_TOPOLOGY_KIND,
-        "topology_id": "bench_mono",
-        "name": "Bench mono",
-        "status": "draft",
-        "hardware": {
-            "device_id": "hifiberry_dac8x",
-            "device_label": "HiFiBerry DAC8x",
-            "physical_output_count": 8,
-            "card_id": card_id,
-        },
-        "speaker_groups": [
-            {
-                "id": "mono",
-                "label": "Mono cabinet",
-                "kind": "mono",
-                "mode": "active_2_way",
-                "channels": [woofer, tweeter],
-            }
-        ],
-        "routing": {"mono_group_id": "mono"},
-    }
+def _active_speaker_mono_topology_payload() -> dict:
+    return saved_layout(
+        saved_group("mono", "active_2_way"), hardware=saved_hardware(card_id="DAC8"))
 
 
 def _passive_left_topology_payload() -> dict:
     """One unverified passive full-range lane on DAC output 1."""
-
-    return {
-        "artifact_schema_version": 1,
-        "kind": OUTPUT_TOPOLOGY_KIND,
-        "topology_id": "living_room",
-        "name": "Living room",
-        "status": "draft",
-        "hardware": {
-            "device_id": "hifiberry_dac8x",
-            "device_label": "HiFiBerry DAC8x",
-            "physical_output_count": 8,
-        },
-        "speaker_groups": [
-            {
-                "id": "left",
-                "label": "Left speaker",
-                "kind": "left",
-                "mode": "full_range_passive",
-                "channels": [{"role": "full_range", "physical_output_index": 0}],
-            }
-        ],
-        "routing": {"main_left_group_id": "left"},
-    }
+    return saved_layout(saved_group("left"))
 
 
 _ACTIVE_SPEAKER_STATE_FILENAMES = {
@@ -1055,66 +976,11 @@ def _passive_stereo_with_sub_topology_payload(
 ) -> dict:
     """Passive stereo mains + one local subwoofer on the next contiguous output."""
 
-    sub_channel: dict = {
-        "role": "subwoofer",
-        "physical_output_index": 2,
-        "identity_verified": True,
-    }
-    if crossover_fc_hz is not None:
-        sub_channel["crossover_fc_hz"] = crossover_fc_hz
-    return {
-        "artifact_schema_version": 1,
-        "kind": OUTPUT_TOPOLOGY_KIND,
-        "topology_id": "bench_stereo_sub",
-        "name": "Bench stereo + sub",
-        "status": "draft",
-        "hardware": {
-            "device_id": "hifiberry_dac8x",
-            "device_label": "HiFiBerry DAC8x",
-            "physical_output_count": 8,
-            "card_id": "DAC8",
-        },
-        "speaker_groups": [
-            {
-                "id": "left",
-                "label": "Left",
-                "kind": "left",
-                "mode": "full_range_passive",
-                "channels": [
-                    {
-                        "role": "full_range",
-                        "physical_output_index": 0,
-                        "identity_verified": True,
-                    }
-                ],
-            },
-            {
-                "id": "right",
-                "label": "Right",
-                "kind": "right",
-                "mode": "full_range_passive",
-                "channels": [
-                    {
-                        "role": "full_range",
-                        "physical_output_index": 1,
-                        "identity_verified": True,
-                    }
-                ],
-            },
-            {
-                "id": "sub",
-                "label": "Subwoofer",
-                "kind": "subwoofer",
-                "mode": "subwoofer",
-                "channels": [sub_channel],
-            },
-        ],
-        "routing": {
-            "main_left_group_id": "left",
-            "main_right_group_id": "right",
-            "subwoofer_group_ids": ["sub"],
-        },
-    }
+    corner = {} if crossover_fc_hz is None else {"crossover_fc_hz": crossover_fc_hz}
+    return saved_layout(
+        saved_group("left"), saved_group("right", first=1), saved_group("subwoofer", first=2, **corner),
+        hardware=saved_hardware(card_id="DAC8"),
+    )
 
 
 def _sub_channel_from_saved(saved: dict) -> dict:
@@ -1128,135 +994,35 @@ INNOMAKER_DEVICE_ID = "innomaker_hifi_amp_pro"
 INNOMAKER_DEVICE_LABEL = "InnoMaker HiFi AMP Pro"
 
 
-def _innomaker_topology_payload(*, active: bool, subwoofer: bool = False) -> dict:
+def _innomaker_topology_payload(
+    *, active: bool, subwoofer: bool = False, hardware: dict | None = None,
+) -> dict:
     """A save posted against the two-output InnoMaker HiFi AMP Pro."""
 
     if subwoofer:
-        groups = [
-            {
-                "id": "mono",
-                "label": "Mono cabinet",
-                "kind": "mono",
-                "mode": "full_range_passive",
-                "channels": [
-                    {
-                        "role": "full_range",
-                        "physical_output_index": 0,
-                        "identity_verified": True,
-                    }
-                ],
-            },
-            {
-                "id": "sub",
-                "label": "Subwoofer",
-                "kind": "subwoofer",
-                "mode": "subwoofer",
-                "channels": [
-                    {
-                        "role": "subwoofer",
-                        "physical_output_index": 1,
-                        "identity_verified": True,
-                    }
-                ],
-            },
-        ]
-        routing = {"mono_group_id": "mono", "subwoofer_group_ids": ["sub"]}
+        groups = [saved_group("mono"), saved_group("subwoofer", first=1)]
     elif active:
-        groups = [
-            {
-                "id": "main",
-                "label": "Main active speaker",
-                "kind": "mono",
-                "mode": "active_2_way",
-                "channels": [
-                    {
-                        "role": "woofer",
-                        "physical_output_index": 0,
-                        "identity_verified": True,
-                    },
-                    {
-                        "role": "tweeter",
-                        "physical_output_index": 1,
-                        "identity_verified": True,
-                        "startup_muted": True,
-                        "protection_required": True,
-                    },
-                ],
-            }
-        ]
-        routing = {"mono_group_id": "main"}
+        groups = [saved_group("mono", "active_2_way")]
     else:
-        groups = [
-            {
-                "id": "left",
-                "label": "Left",
-                "kind": "left",
-                "mode": "full_range_passive",
-                "channels": [
-                    {
-                        "role": "full_range",
-                        "physical_output_index": 0,
-                        "identity_verified": True,
-                    }
-                ],
-            },
-            {
-                "id": "right",
-                "label": "Right",
-                "kind": "right",
-                "mode": "full_range_passive",
-                "channels": [
-                    {
-                        "role": "full_range",
-                        "physical_output_index": 1,
-                        "identity_verified": True,
-                    }
-                ],
-            },
-        ]
-        routing = {"main_left_group_id": "left", "main_right_group_id": "right"}
-    return {
-        "artifact_schema_version": 1,
-        "kind": OUTPUT_TOPOLOGY_KIND,
-        "topology_id": "default",
-        "name": "Bench InnoMaker",
-        "status": "draft",
-        "hardware": {
-            "device_id": INNOMAKER_DEVICE_ID,
-            "device_label": INNOMAKER_DEVICE_LABEL,
-            "physical_output_count": 2,
-            "card_id": "sndrpimerusamp",
-        },
-        "speaker_groups": groups,
-        "routing": routing,
-    }
+        groups = [saved_group("left"), saved_group("right", first=1)]
+    return saved_layout(
+        *groups, hardware=hardware or saved_hardware(INNOMAKER_DEVICE_ID, card_id="sndrpimerusamp"))
 
 
 def _no_lane_topology_payload(*, active: bool, subwoofer: bool = False) -> dict:
     """The same roleful shapes, posted against a DAC that declares NO lane."""
 
-    payload = _innomaker_topology_payload(active=active, subwoofer=subwoofer)
-    payload["name"] = PASSIVE_ONLY_DAC_LABEL
-    payload["hardware"] = {
-        "device_id": PASSIVE_ONLY_DAC_ID,
-        "device_label": PASSIVE_ONLY_DAC_LABEL,
-        "physical_output_count": 2,
-        "card_id": "benchpassive",
-    }
-    return payload
+    return _innomaker_topology_payload(active=active, subwoofer=subwoofer, hardware=saved_hardware(
+        PASSIVE_ONLY_DAC_ID, device_label=PASSIVE_ONLY_DAC_LABEL,
+        physical_output_count=2, card_id="benchpassive",
+    ))
 
 
 @pytest.mark.parametrize("output_index", [0, None])
 def test_duplicate_dac_outputs_are_refused_and_unassigned_ones_save(tmp_path, output_index):
     topo_path = tmp_path / "output_topology.json"
     payload = _passive_left_topology_payload()
-    payload["speaker_groups"].append({
-        "id": "right",
-        "label": "Right speaker",
-        "kind": "right",
-        "mode": "full_range_passive",
-        "channels": [{"role": "full_range", "physical_output_index": output_index}],
-    })
+    payload["speaker_groups"].append(saved_group("right", physical_output_index=output_index))
     payload["routing"]["main_right_group_id"] = "right"
 
     if output_index is None:
@@ -1306,11 +1072,8 @@ def test_layout_save_refuses_active_route_over_capacity(monkeypatch, tmp_path, c
     payload = _active_speaker_mono_topology_payload()
     payload["hardware"]["device_id"] = "hifiberry_dac8x"
     payload["hardware"]["physical_output_count"] = 8
-    payload["speaker_groups"] = [{
-        "id": side, "label": side, "kind": side, "mode": "active_3_way",
-        "channels": [{"role": role, "physical_output_index": index + offset}
-                     for index, role in enumerate(("woofer", "mid", "tweeter"))],
-    } for side, offset in (("left", 0), ("right", 3))]
+    payload["speaker_groups"] = [
+        saved_group("left", "active_3_way"), saved_group("right", "active_3_way", 3)]
     payload["routing"] = {"main_left_group_id": "left", "main_right_group_id": "right"}
     if not assigned:
         # A half-assigned layout is a supported stored state (#2145); it still
@@ -1498,8 +1261,7 @@ def test_topology_save_parks_before_replacing_saved_layout(
 
 @pytest.mark.parametrize("applied", [False, True])
 def test_topology_resave_converges_without_parking(monkeypatch, tmp_path, caplog, applied):
-    raw = _active_speaker_mono_topology_payload(
-    )
+    raw = _active_speaker_mono_topology_payload()
     save_output_topology(OutputTopology.from_mapping(raw))
     prior_path = str(tmp_path / "baseline.yml")
     Path(prior_path).write_text(_active_baseline_yaml("mono", 2))
@@ -3053,13 +2815,13 @@ async def test_volume_floor_stop_stops_runner_before_slow_update_restore(floor_t
 
 @pytest.mark.parametrize("ending", ["stop", "max_duration"])
 async def test_floor_tone_moves_the_fader_only_under_the_dsp_writer_lock(
-    floor_tone, tmp_path: Path, ending: str,
+    floor_tone, ending: str,
 ):
     """Every audition write lands under the lock every reconciler probes, and
     the lock goes once the fader is back: on the page's (pagehide) stop, and on
     the runner's 10-minute limit, which ends a tone whose page vanished
     (ADR-0368)."""
-    held = _writer_lock_held(tmp_path)
+    held = _writer_lock_held()
     fake = _owned(_WitnessCamilla(held))
 
     await _play(floor_tone, fake)
@@ -3097,7 +2859,7 @@ async def test_a_floor_tone_that_cannot_start_leaves_fader_and_lock_as_found(
     won, or a dead lock thread refuses before the fader moves; whatever else a
     start raises lets the lock go, only after the restore funnel once the fader
     moved."""
-    held = _writer_lock_held(tmp_path)
+    held = _writer_lock_held()
     fake = _owned(_WitnessCamilla(held, breaks={
         "camilla_unreadable": "read",
         "camilla_unavailable": "unmute",
@@ -3117,9 +2879,7 @@ async def test_a_floor_tone_that_cannot_start_leaves_fader_and_lock_as_found(
                 broken.setattr(
                     volume_floor_tone, "DEFAULT_DSP_WRITER_LOCK_TIMEOUT_S", 0.05,
                 )
-                await writer.enter_async_context(camilla_graph_mutation(
-                    source="test.swap", lock_path=tmp_path / ".dsp_apply.lock",
-                ))
+                await writer.enter_async_context(dsp_writer_lock(source="test.swap"))
             start = asyncio.create_task(floor_tone.start_or_update(
                 {"volume_floor_db": -24.0},
                 camilla_factory=(
@@ -3154,16 +2914,14 @@ async def test_a_floor_tone_that_cannot_start_leaves_fader_and_lock_as_found(
 
 @pytest.mark.parametrize("interruption", ["cancel", "stop"])
 async def test_a_floor_tone_interrupted_while_it_waits_never_plays(
-    floor_tone, tmp_path: Path, interruption: str,
+    floor_tone, interruption: str,
 ):
     """A start cancelled, or answered by a stop, while it waits for the lock
     never moves the fader, and lets go of the lock its thread wins after."""
-    held = _writer_lock_held(tmp_path)
+    held = _writer_lock_held()
     fake = _owned(_WitnessCamilla(held))
 
-    async with camilla_graph_mutation(
-        source="test.swap", lock_path=tmp_path / ".dsp_apply.lock",
-    ):
+    async with dsp_writer_lock(source="test.swap"):
         start = asyncio.create_task(_play(floor_tone, fake))
         await asyncio.sleep(0.1)
         if interruption == "cancel":
@@ -3186,13 +2944,13 @@ async def test_a_floor_tone_interrupted_while_it_waits_never_plays(
 
 @pytest.mark.parametrize("runner_stop", ["returns", "raises"])
 async def test_a_stop_between_publishing_and_starting_the_runner_still_restores(
-    floor_tone, tmp_path: Path, runner_stop: str,
+    floor_tone, runner_stop: str,
 ):
     """A page's stop that lands after the session published its runner and
     before the runner started — the real one, whose thread cannot be joined
     yet — restores the fader and releases the lock whatever the runner's stop
     does, and the next audition plays."""
-    held = _writer_lock_held(tmp_path)
+    held = _writer_lock_held()
     fake = _owned(_WitnessCamilla(held))
     stop_called = threading.Event()
     stoppers: list[threading.Thread] = []
@@ -3244,7 +3002,7 @@ async def test_no_reconciler_corrects_the_floor_tone_up_but_each_repairs_it_afte
     household_db = client.db
     _owned(web)
     voice = VolumeCoordinator(
-        camilla=_real_controller(client, tmp_path),
+        camilla=_real_controller(client),
         persistence=VolumePersistence(configured_path()),
         backend=_FakeBackend(selected="idle"),
     )
@@ -4152,7 +3910,7 @@ async def test_live_draft_retires_compare_record(tmp_path, monkeypatch):
     assert sound_active_speaker._cardioid_compare_payload()["state"] == "off"
     client = _FakeClient()
     client.parse_yaml = lambda text: text
-    cam = _controller(client, tmp_path)
+    cam = _controller(client)
     async def anchor(**kwargs):
         return str(current)
     monkeypatch.setattr(cam, "get_config_file_path", anchor)

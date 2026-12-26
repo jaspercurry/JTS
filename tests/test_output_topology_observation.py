@@ -17,7 +17,7 @@ from jasper.output.classify import (
 )
 from jasper.output.topology_observation import declared_hardware_mismatch
 from jasper.output.topology_store import new_topology_draft
-from tests.output_topology_fixtures import _topology
+from tests.output_topology_fixtures import _topology, saved_group, saved_topology
 
 
 def _dac8x_observation() -> OutputHardwareState:
@@ -31,22 +31,7 @@ def _dac8x_observation() -> OutputHardwareState:
 
 
 def _dac8x_active_topology():
-    def group(group_id: str, kind: str, woofer: int, tweeter: int) -> dict:
-        return {
-            "id": group_id,
-            "label": group_id.title(),
-            "kind": kind,
-            "mode": "active_2_way",
-            "channels": [
-                {"role": "woofer", "physical_output_index": woofer},
-                {"role": "tweeter", "physical_output_index": tweeter},
-            ],
-        }
-
-    return _topology(
-        groups=[group("left", "left", 0, 1), group("right", "right", 2, 3)],
-        routing={"main_left_group_id": "left", "main_right_group_id": "right"},
-    )
+    return saved_topology(saved_group("left", "active_2_way"), saved_group("right", "active_2_way", 2))
 
 
 def test_declared_hardware_mismatch_is_none_when_declared_matches_observed() -> None:

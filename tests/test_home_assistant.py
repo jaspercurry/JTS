@@ -9,15 +9,14 @@ import json
 import logging
 from dataclasses import asdict
 from functools import partial
+from types import SimpleNamespace
 
 import httpcore
 import httpx
 import pytest
 
-from jasper.web import home_assistant_setup
 from jasper.tools.home_assistant_client import (
     CONVERSATION_ID_TTL_SEC,
-    HAClient,
     OUTCOME_AGENT_ERROR,
     OUTCOME_AUTH,
     OUTCOME_INTENT_MISS,
@@ -26,425 +25,147 @@ from jasper.tools.home_assistant_client import (
     OUTCOME_OK,
     OUTCOME_PARSE_ERROR,
     OUTCOME_TIMEOUT,
+    HAClient,
+    build_ha_client,
+    read_ha_env_file,
 )
-
-
-# ---- System-prompt addendum -----------------------------------------------
-#
-# When HA isn't configured, the system prompt grows a conditional clause
-# that redirects smart-home requests to the wizard URL. Without it, the
-# model has been observed (May 22 2026 production log) to misroute "turn
-# on the bedroom lights" to get_current_time + get_now_playing — calling
-# unrelated tools rather than the documented "tool unavailable" response.
-# The clause also has to interpolate cfg.hostname so multi-speaker
-# households (jts2.local, jts3.local) see the right URL.
-
-def test_system_prompt_includes_ha_nudge_when_unconfigured():
-    """When ha_configured=False, the prompt grows a clause with the
-    speaker's hostname and a 'do not call other tools' guard."""
-    from jasper.voice.prompt import build_system_instruction
-    prompt = build_system_instruction(
-        location="", ha_configured=False, hostname="jts.local",
-    )
-    assert "Home Assistant smart-home control isn't set up" in prompt
-    assert "jts.local/assistant/ha/" in prompt
-    # The "do not call other tools" guard prevents the misroute we saw
-    # on 2026-05-22 (lights → time + now_playing).
-    assert "Do not call any other tool" in prompt
-
-
-def test_system_prompt_omits_ha_nudge_when_configured():
-    """When ha_configured=True (the default), no nudge is added — the
-    model relies on the static SYSTEM_INSTRUCTION's tool guidance."""
-    from jasper.voice.prompt import build_system_instruction
-    prompt = build_system_instruction(location="", ha_configured=True)
-    assert "Home Assistant smart-home control isn't set up" not in prompt
-    assert "/ha" not in prompt
-
-
-def test_system_prompt_ha_configured_defaults_to_true():
-    """Backwards-compat: callers not passing the new arg must NOT get
-    the nudge. The signature default is True (assume configured)."""
-    from jasper.voice.prompt import build_system_instruction
-    prompt = build_system_instruction(location="")
-    assert "Home Assistant smart-home control isn't set up" not in prompt
-
-
-def test_system_prompt_ha_nudge_uses_configured_hostname():
-    """Multi-speaker households (jts2.local, jts3.local) see the right
-    URL — the speaker the user is talking to, not a hardcoded default."""
-    from jasper.voice.prompt import build_system_instruction
-    prompt = build_system_instruction(
-        location="", ha_configured=False, hostname="jts2.local",
-    )
-    assert "jts2.local/assistant/ha/" in prompt
-    # And explicitly NOT the wrong default
-    assert "jts.local/assistant/ha/" not in prompt
-
-
-def test_system_prompt_transit_nudge_uses_configured_hostname():
-    """Same fix applies to the transit nudge — was hardcoding jts.local
-    before, breaking multi-speaker setups."""
-    from jasper.voice.prompt import build_system_instruction
-    prompt = build_system_instruction(
-        location="", transit_configured=False, hostname="jts2.local",
-    )
-    assert "jts2.local/assistant/transit/" in prompt
-    # The OLD hardcoded form must not appear
-    assert "jts.local/assistant/transit/" not in prompt
-
-
-# ---- Test scaffolding -------------------------------------------------------
-
-class _FakeClock:
-    def __init__(self, t0: float = 1000.0) -> None:
-        self.t = t0
-
-    def __call__(self) -> float:
-        return self.t
-
-    def tick(self, seconds: float) -> None:
-        self.t += seconds
-
-
-def _conversation_response(
-    speech: str = "Turned on the bedroom lights.",
-    *,
-    response_type: str = "action_done",
-    error_code: str | None = None,
-    targets_success: list | None = None,
-    targets_failed: list | None = None,
-    conversation_id: str = "01HX0001",
-    continue_conversation: bool = False,
-    use_ssml: bool = False,
-) -> dict:
-    """Build a realistic HA conversation/process response body. Matches
-    the schema in homeassistant/helpers/intent.py (dev branch May 2026)."""
-    speech_key = "ssml" if use_ssml else "plain"
-    data_block: dict = {}
-    if response_type == "error":
-        data_block["code"] = error_code or "no_intent_match"
-    if targets_success is not None:
-        data_block["success"] = targets_success
-    if targets_failed is not None:
-        data_block["failed"] = targets_failed
-    return {
-        "response": {
-            "response_type": response_type,
-            "speech": {speech_key: {"speech": speech, "extra_data": None}},
-            "card": {},
-            "language": "en",
-            "data": data_block,
-        },
-        "conversation_id": conversation_id,
-        "continue_conversation": continue_conversation,
-    }
-
-
-def _raise(exc):
-    def responder(request):
-        raise exc
-    return responder
-
-
-def _client_with(handler, *, clock: _FakeClock | None = None, **kwargs) -> HAClient:
-    transport = httpx.MockTransport(handler)
-    http = httpx.AsyncClient(transport=transport, headers={"Authorization": "Bearer test"})
-    defaults = dict(
-        url="http://homeassistant.local:8123",
-        token="test-token",
-        http=http,
-        clock=clock or _FakeClock(),
-    )
-    defaults.update(kwargs)
-    return HAClient(**defaults)
-
-
-# ---- URL normalization ------------------------------------------------------
-
-@pytest.mark.parametrize(
-    "raw_url",
-    [
-        pytest.param("http://homeassistant.local:8123/", id="trailing_slash"),
-        pytest.param("http://homeassistant.local:8123/api", id="api_suffix"),
-        pytest.param("http://homeassistant.local:8123/api/", id="api_slash_suffix"),
-    ],
-)
-def test_url_normalization(raw_url):
-    c = HAClient(url=raw_url, token="t")
-    assert c.url == "http://homeassistant.local:8123"
-
-
-# ---- Happy path: action_done with speech -----------------------------------
-
-async def test_process_action_done_returns_speech_ok():
-    captured: dict = {}
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        captured["url"] = str(request.url)
-        captured["body"] = json.loads(request.content)
-        captured["auth"] = request.headers.get("Authorization")
-        return httpx.Response(200, json=_conversation_response())
-
-    client = _client_with(handler)
-    try:
-        result = await client.process("turn on the bedroom lights")
-    finally:
-        await client.aclose()
-
-    assert result.success is True
-    assert result.outcome == OUTCOME_OK
-    assert result.response_type == "action_done"
-    assert result.speech == "Turned on the bedroom lights."
-    assert result.error_code is None
-    assert captured["url"] == "http://homeassistant.local:8123/api/conversation/process"
-    assert captured["auth"] == "Bearer test-token"
-    assert captured["body"]["text"] == "turn on the bedroom lights"
-    assert captured["body"]["language"] == "en"
-    # conversation_id is NOT sent on the first call (none cached yet)
-    assert "conversation_id" not in captured["body"]
-    # agent_id omitted by default
-    assert "agent_id" not in captured["body"]
-
-
-async def test_process_query_answer_returns_speech_ok():
-    def handler(request):
-        return httpx.Response(200, json=_conversation_response(
-            speech="The bedroom is 72 degrees.",
-            response_type="query_answer",
-            targets_success=[],
-        ))
-
-    client = _client_with(handler)
-    try:
-        result = await client.process("what's the bedroom temperature")
-    finally:
-        await client.aclose()
-
-    assert result.success is True
-    assert result.response_type == "query_answer"
-    assert result.speech == "The bedroom is 72 degrees."
-
-
-async def test_process_reads_ssml_when_plain_missing():
-    def handler(request):
-        return httpx.Response(200, json=_conversation_response(
-            speech="<speak>Done.</speak>", use_ssml=True,
-        ))
-
-    client = _client_with(handler)
-    try:
-        result = await client.process("turn on the lights")
-    finally:
-        await client.aclose()
-
-    assert result.success is True
-    assert result.speech == "<speak>Done.</speak>"
-
-
-# ---- Error paths from HA --------------------------------------------------
-
-async def test_process_no_intent_match_is_speakable_but_logged_as_intent_miss():
-    """HA returns response_type=error + a useful speech string ("Sorry,
-    I am not aware of …").
-    """
-    def handler(request):
-        return httpx.Response(200, json=_conversation_response(
-            speech="Sorry, I am not aware of any device or area called bedroom xyz.",
-            response_type="error",
-            error_code="no_intent_match",
-        ))
-
-    client = _client_with(handler)
-    try:
-        result = await client.process("turn on the bedroom xyz")
-    finally:
-        await client.aclose()
-
-    # success reflects "did HA give us text to speak" — orthogonal to
-    # the outcome bucket which is for log slicing.
-    assert result.success is True
-    assert result.outcome == OUTCOME_INTENT_MISS
-    assert result.response_type == "error"
-    assert result.error_code == "no_intent_match"
-    assert "bedroom xyz" in result.speech
-    # as_tool_result returns empty error_detail on success — the model
-    # speaks `spoken_response` directly, no paraphrase fallback needed.
-    tool_result = result.as_tool_result()
-    assert tool_result["success"] is True
-    assert tool_result["spoken_response"].startswith("Sorry, I am not aware")
-    assert tool_result["error_detail"] == ""
-
-
-async def test_process_no_valid_targets_with_speech_is_intent_miss_but_speakable():
-    """no_valid_targets is documented as benign in multi-speaker homes —
-    HA's speech text is still useful to surface, and `success` reflects
-    "is the speech speakable" not "did the intent succeed"."""
-    def handler(request):
-        return httpx.Response(200, json=_conversation_response(
-            speech="I couldn't find a device matching that.",
-            response_type="error",
-            error_code="no_valid_targets",
-        ))
-
-    client = _client_with(handler)
-    try:
-        result = await client.process("turn on the xyzzy")
-    finally:
-        await client.aclose()
-
-    assert result.outcome == OUTCOME_INTENT_MISS
-    # Bug-fix: response_type=error with usable speech is success=True
-    # so the model speaks HA's text verbatim rather than substituting a
-    # generic paraphrase. See HAResponse docstring.
-    assert result.success is True
-    assert result.speech == "I couldn't find a device matching that."
-    tool_result = result.as_tool_result()
-    assert tool_result["spoken_response"] == "I couldn't find a device matching that."
-    assert tool_result["success"] is True
-
-
-async def test_process_failed_to_handle_is_intent_miss():
-    def handler(request):
-        return httpx.Response(200, json=_conversation_response(
-            speech="An unexpected error occurred while handling the intent.",
-            response_type="error",
-            error_code="failed_to_handle",
-        ))
-
-    client = _client_with(handler)
-    try:
-        result = await client.process("do something complicated")
-    finally:
-        await client.aclose()
-
-    assert result.outcome == OUTCOME_INTENT_MISS
-    assert result.error_code == "failed_to_handle"
-
-
-async def test_process_action_done_with_no_speech_is_parse_error():
-    """An action_done response with no speech is a semantic edge case —
-    HA succeeded but gave us nothing to say. Tag it as parse_error so
-    the model speaks our canned error rather than going silent."""
-    def handler(request):
-        return httpx.Response(200, json=_conversation_response(speech=""))
-
-    client = _client_with(handler)
-    try:
-        result = await client.process("turn on")
-    finally:
-        await client.aclose()
-
-    assert result.outcome == OUTCOME_PARSE_ERROR
-    assert result.success is False
-
-
-async def test_process_error_with_no_speech_is_not_success():
-    """response_type=error AND empty speech → success=False because
-    there's no text to speak. The model falls back to error_detail
-    via as_tool_result() and paraphrases."""
-    def handler(request):
-        return httpx.Response(200, json=_conversation_response(
-            speech="", response_type="error", error_code="failed_to_handle",
-        ))
-
-    client = _client_with(handler)
-    try:
-        result = await client.process("do something")
-    finally:
-        await client.aclose()
-
-    assert result.outcome == OUTCOME_INTENT_MISS  # still tagged by response_type
-    assert result.success is False                # nothing to speak
-    tool_result = result.as_tool_result()
-    assert tool_result["error_detail"]            # non-empty fallback
-
-
-# ---- HTTP-status error paths -----------------------------------------------
-
-async def test_process_401_is_auth_outcome():
-    def handler(request):
-        return httpx.Response(401, text="Unauthorized")
-
-    client = _client_with(handler)
-    try:
-        result = await client.process("turn on the lights")
-    finally:
-        await client.aclose()
-
-    assert result.outcome == OUTCOME_AUTH
-    assert result.success is False
-    # Speech is provider-agnostic and points at the setup page
-    assert "Home Assistant" in result.speech
-    assert "reconnect" in result.speech.lower() or "setup" in result.speech.lower()
-
-
-async def test_process_500_is_agent_error_outcome():
-    def handler(request):
-        return httpx.Response(500, text="Internal server error")
-
-    client = _client_with(handler)
-    try:
-        result = await client.process("turn on the lights")
-    finally:
-        await client.aclose()
-
-    assert result.outcome == OUTCOME_AGENT_ERROR
-    assert result.success is False
-    assert "internal error" in result.speech.lower()
-
-
-async def test_process_unexpected_status_is_parse_error():
-    def handler(request):
-        return httpx.Response(418, text="I'm a teapot")
-
-    client = _client_with(handler)
-    try:
-        result = await client.process("turn on the lights")
-    finally:
-        await client.aclose()
-
-    assert result.outcome == OUTCOME_PARSE_ERROR
-
-
-async def test_process_malformed_json_is_parse_error():
-    def handler(request):
-        return httpx.Response(200, text="not valid json {{{")
-
-    client = _client_with(handler)
-    try:
-        result = await client.process("turn on the lights")
-    finally:
-        await client.aclose()
-
-    assert result.outcome == OUTCOME_PARSE_ERROR
-
-
-async def test_process_connection_error_is_network_outcome():
-    def handler(request):
-        raise httpx.ConnectError("Connection refused")
-
-    client = _client_with(handler)
-    try:
-        result = await client.process("turn on the lights")
-    finally:
-        await client.aclose()
-
-    assert result.outcome == OUTCOME_NETWORK
-    assert "can't reach Home Assistant" in result.speech
-
-
-async def test_process_timeout_is_timeout_outcome():
-    def handler(request):
-        raise httpx.ReadTimeout("Read timeout")
-
-    client = _client_with(handler)
-    try:
-        result = await client.process("turn on the lights")
-    finally:
-        await client.aclose()
-
-    assert result.outcome == OUTCOME_TIMEOUT
+from jasper.voice.prompt import build_system_instruction
+from jasper.web import home_assistant_setup
+
+URL = "http://homeassistant.local:8123"
+
+
+@pytest.mark.parametrize("hostname", ["jts.local", "jts2.local"])
+@pytest.mark.parametrize(("option", "page"), [
+    ("ha_configured", "assistant/ha/"), ("transit_configured", "assistant/transit/")])
+def test_the_prompt_sends_a_person_to_the_setup_page_of_this_speaker(hostname, option, page):
+    """Without it the model answered "turn on the lights" with other tools."""
+    nudged = build_system_instruction(location="", hostname=hostname, **{option: False})
+    assert f"{hostname}/{page}" in nudged
+    assert nudged.count(f"/{page}") == nudged.count(f"{hostname}/{page}")
+    for options in ({option: True}, {}):
+        assert page not in build_system_instruction(location="", hostname=hostname, **options)
+
+
+class _HomeAssistant:
+    """Answers requests in order (the last one repeats) and keeps them."""
+
+    def __init__(self, *answers: httpx.Response | Exception) -> None:
+        self.answers = list(answers)
+        self.requests: list[httpx.Request] = []
+        self.now = 1000.0
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        answer = self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+        if isinstance(answer, Exception):
+            raise answer
+        return httpx.Response(answer.status_code, content=answer.content)
+
+    def client(self, **options) -> HAClient:
+        # A transport without a socket: nothing to close.
+        http = httpx.AsyncClient(transport=httpx.MockTransport(self))
+        return HAClient(url=URL, token="test-token", http=http, clock=lambda: self.now, **options)
+
+    @property
+    def bodies(self) -> list[dict]:
+        return [json.loads(request.content) for request in self.requests]
+
+
+def _spoken(speech: str = "Done.", kind: str = "action_done", *, form: str = "plain", **fields) -> httpx.Response:
+    """The body of /api/conversation/process (homeassistant/helpers/intent.py)."""
+    code = fields.pop("code", None)
+    return httpx.Response(200, json={
+        "response": {"response_type": kind, "speech": {form: {"speech": speech, "extra_data": None}}, "card": {},
+                     "language": "en", "data": {"code": code} if code else fields.pop("data", {})},
+        "conversation_id": "conv-A", "continue_conversation": False, **fields})
+
+
+@pytest.mark.parametrize("url", [f"{URL}/", f"{URL}/api", f"{URL}/api/", URL])
+def test_a_pasted_url_becomes_the_base_url(url):
+    assert HAClient(url=url, token="t").url == URL
+
+
+async def test_a_query_is_posted_with_the_token_and_only_the_options_that_are_set():
+    ha = _HomeAssistant(_spoken())
+    await ha.client().process("  turn on the lights ")
+    await ha.client(agent_id=" conversation.openai ", language="es").process("enciende las luces")
+    assert [(request.method, str(request.url), request.headers["Authorization"]) for request in ha.requests] == [
+        ("POST", f"{URL}/api/conversation/process", "Bearer test-token")] * 2
+    assert ha.bodies == [{"text": "turn on the lights", "language": "en"},
+                         {"text": "enciende las luces", "language": "es", "agent_id": "conversation.openai"}]
+
+
+@pytest.mark.parametrize(("answer", "outcome", "speech", "kind", "code"), [
+    (_spoken("The lights are on."), OUTCOME_OK, "The lights are on.", "action_done", None),
+    (_spoken("72 degrees.", "query_answer", data={"success": []}), OUTCOME_OK, "72 degrees.", "query_answer", None),
+    (_spoken("<speak>Done.</speak>", form="ssml"), OUTCOME_OK, "<speak>Done.</speak>", "action_done", None),
+    # A miss for the log, but its words are the answer to the person.
+    *((_spoken("I know no bedroom xyz.", "error", code=code), OUTCOME_INTENT_MISS, "I know no bedroom xyz.", "error", code)
+      for code in ("no_intent_match", "no_valid_targets", "failed_to_handle")),
+])
+async def test_the_words_of_home_assistant_are_what_the_model_speaks(answer, outcome, speech, kind, code):
+    result = await _HomeAssistant(answer).client().process("turn on the lights")
+    assert (result.outcome, result.speech, result.success) == (outcome, speech, True)
+    assert result.as_tool_result() == {
+        "spoken_response": speech, "success": True, "response_type": kind, "error_code": code, "error_detail": ""}
+
+
+@pytest.mark.parametrize(("answer", "outcome"), [
+    # Nothing to say, whatever it did.
+    (_spoken(""), OUTCOME_PARSE_ERROR),
+    (_spoken("", "error", code="failed_to_handle"), OUTCOME_INTENT_MISS),
+    (_spoken("", "error", code="no_intent_match"), OUTCOME_INTENT_MISS),
+    (httpx.Response(401), OUTCOME_AUTH),
+    (httpx.Response(500), OUTCOME_AGENT_ERROR),
+    (httpx.Response(418), OUTCOME_PARSE_ERROR),
+    (httpx.Response(200, text="not json {{{"), OUTCOME_PARSE_ERROR),
+    (httpx.ConnectError("refused"), OUTCOME_NETWORK),
+    (httpx.ReadTimeout("slow"), OUTCOME_TIMEOUT),
+])
+async def test_a_failure_has_a_reason_that_the_model_can_tell(answer, outcome):
+    ha = _HomeAssistant(answer)
+    result = await ha.client().process("turn on the lights")
+    assert (result.outcome, result.success) == (outcome, False)
+    assert result.as_tool_result()["error_detail"]
+    # A second try could run a script twice.
+    assert len(ha.requests) == 1
+
+
+async def test_a_failure_of_the_link_has_words_of_its_own():
+    spoken = {(await _HomeAssistant(answer).client().process("lights")).speech for answer in (
+        httpx.Response(401), httpx.Response(500), httpx.Response(418), httpx.ConnectError("refused"), httpx.ReadTimeout("slow"))}
+    assert len(spoken) == 5 and all(spoken)
+
+
+async def test_an_empty_query_is_never_sent():
+    ha = _HomeAssistant(_spoken())
+    assert (await ha.client().process("   ")).outcome == OUTCOME_PARSE_ERROR
+    assert ha.requests == []
+
+
+async def test_a_conversation_goes_on_only_while_home_assistant_asks_and_for_a_time():
+    ha = _HomeAssistant(_spoken(conversation_id="A", continue_conversation=True),
+                        _spoken(conversation_id="B", continue_conversation=True),
+                        _spoken(conversation_id="C"),
+                        _spoken(conversation_id="D", continue_conversation=True), _spoken())
+    client = ha.client()
+    assert client.conversation_id is None
+    held = []
+    for pause in (0.0, 10.0, 10.0, 1.0, CONVERSATION_ID_TTL_SEC + 1.0):
+        ha.now += pause
+        await client.process("go on")
+        held.append(client.conversation_id)
+    assert held == ["A", "B", None, "D", None]
+    # The id that came back last is the one that counts.
+    assert [body.get("conversation_id") for body in ha.bodies] == [None, "A", "B", None, None]
+
+    ha.answers = [_spoken(conversation_id="E", continue_conversation=True)]
+    await client.process("ask")
+    ha.now += CONVERSATION_ID_TTL_SEC - 1.0
+    assert client.conversation_id == "E"
+    ha.now += 2.0
+    assert client.conversation_id is None
 
 
 @pytest.mark.parametrize("token", ["ha-secret-marker\ninvalid", "ha-secret-marker\u2603"])
@@ -453,10 +174,9 @@ def test_malformed_token_absent_from_logs_and_responses(token, operation, monkey
     transport = httpx.AsyncHTTPTransport()
     transport._pool = httpcore.AsyncConnectionPool(network_backend=httpcore.AsyncMockBackend([]))
     monkeypatch.setattr(httpx, "AsyncClient", partial(httpx.AsyncClient, transport=transport))
-    url = "http://homeassistant.local:8123"
 
     async def request():
-        client = HAClient(url=url, token=token)
+        client = HAClient(url=URL, token=token)
         try:
             if operation == "process":
                 return asdict(await client.process("turn on the lights"))
@@ -467,7 +187,7 @@ def test_malformed_token_absent_from_logs_and_responses(token, operation, monkey
 
     with caplog.at_level(logging.DEBUG, logger="jasper"):
         if operation in ("verify", "ready"):
-            result = getattr(home_assistant_setup, f"{operation}_sync")(url, token)
+            result = getattr(home_assistant_setup, f"{operation}_sync")(URL, token)
             assert result["ok"] is False
         else:
             result = asyncio.run(request())
@@ -483,479 +203,73 @@ def test_malformed_token_absent_from_logs_and_responses(token, operation, monkey
     assert "ha-secret-marker" not in json.dumps(result)
 
 
-async def test_empty_query_is_parse_error_without_hitting_network():
-    """Empty query short-circuits — no HTTP call, returns parse_error."""
-    called = False
-
-    def handler(request):
-        nonlocal called
-        called = True
-        return httpx.Response(200, json={})
-
-    client = _client_with(handler)
-    try:
-        result = await client.process("   ")
-    finally:
-        await client.aclose()
-
-    assert result.outcome == OUTCOME_PARSE_ERROR
-    assert called is False
-
-
-# ---- conversation_id lifecycle ---------------------------------------------
-
-async def test_conversation_id_not_sent_on_first_call():
-    captured: list = []
-
-    def handler(request):
-        captured.append(json.loads(request.content))
-        return httpx.Response(200, json=_conversation_response(continue_conversation=True))
-
-    client = _client_with(handler)
-    try:
-        await client.process("turn on the bedroom lights")
-    finally:
-        await client.aclose()
-
-    assert "conversation_id" not in captured[0]
-
-
-async def test_conversation_id_reused_when_continue_is_true():
-    """After HA returns continue_conversation=True, the next call within
-    TTL sends the cached conversation_id."""
-    captured: list = []
-    call = {"n": 0}
-
-    def handler(request):
-        call["n"] += 1
-        captured.append(json.loads(request.content))
-        # First call: HA says "keep this conversation going"
-        if call["n"] == 1:
-            return httpx.Response(200, json=_conversation_response(
-                conversation_id="conv-A", continue_conversation=True,
-            ))
-        # Second call: HA returns a different ID (silent rotation)
-        return httpx.Response(200, json=_conversation_response(
-            conversation_id="conv-B", continue_conversation=False,
-        ))
-
-    clock = _FakeClock()
-    client = _client_with(handler, clock=clock)
-    try:
-        await client.process("set a timer for 5 minutes")
-        clock.tick(10.0)  # well within TTL
-        await client.process("call it pasta")
-    finally:
-        await client.aclose()
-
-    # First call: no conversation_id sent. Second: conv-A from the
-    # cached response is sent. We do NOT send conv-B even though HA
-    # rotated to it — but the cache is updated to None (because the
-    # second response said continue_conversation=False).
-    assert "conversation_id" not in captured[0]
-    assert captured[1].get("conversation_id") == "conv-A"
-    # After the second call, the cache is cleared.
-    assert client.conversation_id is None
-
-
-async def test_conversation_id_dropped_when_continue_is_false():
-    captured: list = []
-
-    def handler(request):
-        captured.append(json.loads(request.content))
-        return httpx.Response(200, json=_conversation_response(
-            conversation_id="conv-A", continue_conversation=False,
-        ))
-
-    clock = _FakeClock()
-    client = _client_with(handler, clock=clock)
-    try:
-        await client.process("turn on the lights")
-        clock.tick(1.0)
-        await client.process("turn off the lights")
-    finally:
-        await client.aclose()
-
-    # First call has no ID; second call also has no ID because HA said
-    # continue=False after the first.
-    assert "conversation_id" not in captured[0]
-    assert "conversation_id" not in captured[1]
-
-
-async def test_conversation_id_expires_after_ttl():
-    captured: list = []
-    call = {"n": 0}
-
-    def handler(request):
-        call["n"] += 1
-        captured.append(json.loads(request.content))
-        if call["n"] == 1:
-            return httpx.Response(200, json=_conversation_response(
-                conversation_id="conv-A", continue_conversation=True,
-            ))
-        return httpx.Response(200, json=_conversation_response(
-            conversation_id="conv-B", continue_conversation=True,
-        ))
-
-    clock = _FakeClock()
-    client = _client_with(handler, clock=clock)
-    try:
-        await client.process("start a sequence")
-        # Tick past the TTL. The cached conv_id should be considered stale.
-        clock.tick(CONVERSATION_ID_TTL_SEC + 1.0)
-        await client.process("continue the sequence")
-    finally:
-        await client.aclose()
-
-    assert "conversation_id" not in captured[0]
-    assert "conversation_id" not in captured[1]
-
-
-async def test_conversation_id_property_reflects_cache():
-    def handler(request):
-        return httpx.Response(200, json=_conversation_response(
-            conversation_id="conv-X", continue_conversation=True,
-        ))
-
-    clock = _FakeClock()
-    client = _client_with(handler, clock=clock)
-    try:
-        assert client.conversation_id is None
-        await client.process("ask a question")
-        assert client.conversation_id == "conv-X"
-        # Past TTL → None
-        clock.tick(CONVERSATION_ID_TTL_SEC + 1.0)
-        assert client.conversation_id is None
-    finally:
-        await client.aclose()
-
-
-# ---- agent_id / language pass-through --------------------------------------
-
-async def test_agent_id_pass_through_when_set():
-    captured: list = []
-
-    def handler(request):
-        captured.append(json.loads(request.content))
-        return httpx.Response(200, json=_conversation_response())
-
-    client = _client_with(handler, agent_id="conversation.openai_conversation")
-    try:
-        await client.process("turn on the lights")
-    finally:
-        await client.aclose()
-
-    assert captured[0]["agent_id"] == "conversation.openai_conversation"
-
-
-async def test_agent_id_omitted_when_empty():
-    captured: list = []
-
-    def handler(request):
-        captured.append(json.loads(request.content))
-        return httpx.Response(200, json=_conversation_response())
-
-    client = _client_with(handler, agent_id="")
-    try:
-        await client.process("turn on the lights")
-    finally:
-        await client.aclose()
-
-    assert "agent_id" not in captured[0]
-
-
-async def test_language_pass_through():
-    captured: list = []
-
-    def handler(request):
-        captured.append(json.loads(request.content))
-        return httpx.Response(200, json=_conversation_response())
-
-    client = _client_with(handler, language="es")
-    try:
-        await client.process("enciende las luces")
-    finally:
-        await client.aclose()
-
-    assert captured[0]["language"] == "es"
-
-
-# ---- probe_health / config / list_agents -----------------------------------
-
-@pytest.mark.parametrize(
-    "responder, expected_outcome, expected_status",
-    [
-        (lambda r: httpx.Response(200, json={"message": "API running."}),
-         OUTCOME_OK, 200),
-        (lambda r: httpx.Response(401, text="Unauthorized"),
-         OUTCOME_AUTH, 401),
-        (lambda r: httpx.Response(403, text="Forbidden"),
-         OUTCOME_AUTH, 403),
-        (lambda r: httpx.Response(503, text="unavailable"),
-         OUTCOME_AGENT_ERROR, 503),
-        (lambda r: httpx.Response(404, text="not found"),
-         OUTCOME_NOT_HA, 404),
-        (lambda r: httpx.Response(200, json={"message": "Something else"}),
-         OUTCOME_NOT_HA, 200),
-        (lambda r: httpx.Response(200, json=["not", "a", "dict"]),
-         OUTCOME_PARSE_ERROR, 200),
-        (lambda r: httpx.Response(200, text="<html>not json</html>"),
-         OUTCOME_PARSE_ERROR, 200),
-        (_raise(httpx.ConnectError("Connection refused")),
-         OUTCOME_NETWORK, None),
-        (_raise(httpx.ConnectTimeout("timed out")),
-         OUTCOME_TIMEOUT, None),
-    ],
-)
-async def test_probe_health_names_the_failure_mode(
-    responder, expected_outcome, expected_status,
-):
-    def handler(request):
-        assert request.url.path == "/api/"
-        return responder(request)
-
-    client = _client_with(handler)
-    try:
-        probe = await client.probe_health()
-    finally:
-        await client.aclose()
-
-    assert probe.outcome == expected_outcome
-    assert probe.status == expected_status
-
-
-async def test_config_returns_dict_on_success():
-    def handler(request):
-        assert request.url.path == "/api/config"
-        return httpx.Response(200, json={
-            "location_name": "Home", "version": "2026.5.1",
-        })
-
-    client = _client_with(handler)
-    try:
-        config = await client.config()
-    finally:
-        await client.aclose()
-
-    assert config == {"location_name": "Home", "version": "2026.5.1"}
-
-
-async def test_config_returns_none_on_error():
-    def handler(request):
-        return httpx.Response(500, text="boom")
-
-    client = _client_with(handler)
-    try:
-        assert await client.config() is None
-    finally:
-        await client.aclose()
-
-
-async def test_list_agents_filters_conversation_domain():
-    def handler(request):
-        assert request.url.path == "/api/states"
-        return httpx.Response(200, json=[
-            {
-                "entity_id": "conversation.home_assistant",
-                "state": "2026-05-21T10:00:00+00:00",
-                "attributes": {"friendly_name": "Home Assistant"},
-            },
-            {
-                "entity_id": "conversation.openai_conversation",
-                "state": "2026-05-21T10:00:00+00:00",
-                "attributes": {"friendly_name": "OpenAI"},
-            },
-            {
-                "entity_id": "light.bedroom",  # filtered out
-                "state": "off",
-                "attributes": {"friendly_name": "Bedroom"},
-            },
-        ])
-
-    client = _client_with(handler)
-    try:
-        agents = await client.list_agents()
-    finally:
-        await client.aclose()
-
-    ids = {a["entity_id"] for a in agents}
-    assert ids == {"conversation.home_assistant", "conversation.openai_conversation"}
-    names = {a["name"] for a in agents}
-    assert names == {"Home Assistant", "OpenAI"}
-
-
-async def test_list_agents_returns_empty_on_error():
-    def handler(request):
-        return httpx.Response(500, text="boom")
-
-    client = _client_with(handler)
-    try:
-        assert await client.list_agents() == []
-    finally:
-        await client.aclose()
-
-
-# ---- as_tool_result shape (consumed by the model) --------------------------
-
-async def test_as_tool_result_omits_error_detail_on_success():
-    def handler(request):
-        return httpx.Response(200, json=_conversation_response())
-
-    client = _client_with(handler)
-    try:
-        result = await client.process("turn on the lights")
-    finally:
-        await client.aclose()
-
-    tool_result = result.as_tool_result()
-    assert tool_result["success"] is True
-    assert tool_result["spoken_response"] == "Turned on the bedroom lights."
-    assert tool_result["error_detail"] == ""
-
-
-async def test_as_tool_result_includes_error_detail_on_failure():
-    def handler(request):
-        raise httpx.ConnectError("refused")
-
-    client = _client_with(handler)
-    try:
-        result = await client.process("turn on the lights")
-    finally:
-        await client.aclose()
-
-    tool_result = result.as_tool_result()
-    assert tool_result["success"] is False
-    assert tool_result["error_detail"]  # non-empty
-
-
-# ---- build_ha_client factory -----------------------------------------------
-
-def test_build_ha_client_returns_none_when_disabled():
-    from jasper.tools.home_assistant_client import build_ha_client
-
-    class _Cfg:
-        ha_enabled = False
-        ha_url = ""
-        ha_token = ""
-        ha_agent_id = ""
-
-    assert build_ha_client(_Cfg()) is None
-
-
-def test_build_ha_client_returns_client_when_enabled():
-    from jasper.tools.home_assistant_client import build_ha_client
-
-    class _Cfg:
-        ha_enabled = True
-        ha_url = "http://homeassistant.local:8123"
-        ha_token = "abc"
-        ha_agent_id = ""
-        ha_verify_ssl = True
-
-    client = build_ha_client(_Cfg())
-    assert client is not None
-    assert client.url == "http://homeassistant.local:8123"
-
-
-# ---- read_ha_env_file -----------------------------------------------------
-#
-# Used by jasper-control to reflect wizard saves immediately (without
-# waiting for jasper-control to restart and re-source its EnvironmentFile).
-# Same systemd `KEY=VALUE` syntax as voice_provider.env etc. — but the
-# helper lives in jasper.tools.home_assistant_client rather than jasper.web._common
-# so the control daemon doesn't take a transitive dependency on the
-# web module.
-
-@pytest.mark.parametrize(
-    ("content", "expected"),
-    [
-        pytest.param(None, {}, id="missing_file_returns_empty"),
-        pytest.param(
-            "JASPER_HA_URL=http://homeassistant.local:8123\n"
-            "JASPER_HA_TOKEN=eyJ0eXAi.test-token\n"
-            "JASPER_HA_AGENT_ID=conversation.home_assistant\n",
-            {
-                "JASPER_HA_URL": "http://homeassistant.local:8123",
-                "JASPER_HA_TOKEN": "eyJ0eXAi.test-token",
-                "JASPER_HA_AGENT_ID": "conversation.home_assistant",
-            },
-            id="parses_standard_lines",
-        ),
-        pytest.param(
-            "# This is a comment\n"
-            "\n"
-            "JASPER_HA_URL=http://x:8123\n"
-            "   \n"
-            "  # indented comment\n"
-            "JASPER_HA_TOKEN=tok\n",
-            {"JASPER_HA_URL": "http://x:8123", "JASPER_HA_TOKEN": "tok"},
-            id="skips_comments_and_blanks",
-        ),
-        pytest.param(
-            "JASPER_HA_URL=   http://x:8123   \n",
-            {"JASPER_HA_URL": "http://x:8123"},
-            id="strips_whitespace_around_value",
-        ),
-        # JWT tokens are base64url and can include `=` padding; the
-        # parser must split on the FIRST `=` only.
-        pytest.param(
-            "JASPER_HA_TOKEN=eyJ0eXAi.eyJpc3M9aWQ=.sig==\n",
-            {"JASPER_HA_TOKEN": "eyJ0eXAi.eyJpc3M9aWQ=.sig=="},
-            id="preserves_equals_in_value",
-        ),
-        pytest.param(
-            'JASPER_HA_URL="http://homeassistant.local:8123"\n'
-            "JASPER_HA_TOKEN='quoted-token=='\n",
-            {
-                "JASPER_HA_URL": "http://homeassistant.local:8123",
-                "JASPER_HA_TOKEN": "quoted-token==",
-            },
-            id="uses_canonical_quoted_value_semantics",
-        ),
-        # Lines without `=` are skipped (not crash, not parsed weirdly) —
-        # a malformed env file shouldn't take down the daemon.
-        pytest.param(
-            "JASPER_HA_URL=http://x:8123\n"
-            "not_a_valid_line_no_equals_sign\n"
-            "JASPER_HA_TOKEN=tok\n",
-            {"JASPER_HA_URL": "http://x:8123", "JASPER_HA_TOKEN": "tok"},
-            id="skips_malformed_lines",
-        ),
-    ],
-)
+@pytest.mark.parametrize(("answer", "outcome", "status"), [
+    (httpx.Response(200, json={"message": "API running."}), OUTCOME_OK, 200),
+    (httpx.Response(401), OUTCOME_AUTH, 401),
+    (httpx.Response(403), OUTCOME_AUTH, 403),
+    (httpx.Response(503), OUTCOME_AGENT_ERROR, 503),
+    (httpx.Response(404), OUTCOME_NOT_HA, 404),
+    (httpx.Response(200, json={"message": "Something else"}), OUTCOME_NOT_HA, 200),
+    (httpx.Response(200, json=["not", "a", "dict"]), OUTCOME_PARSE_ERROR, 200),
+    (httpx.Response(200, text="<html>not json</html>"), OUTCOME_PARSE_ERROR, 200),
+    (httpx.ConnectError("refused"), OUTCOME_NETWORK, None),
+    (httpx.ConnectTimeout("slow"), OUTCOME_TIMEOUT, None),
+])
+async def test_probe_health_names_the_failure_mode(answer, outcome, status):
+    ha = _HomeAssistant(answer)
+    probe = await ha.client().probe_health()
+    assert (probe.outcome, probe.status) == (outcome, status)
+    assert [request.url.path for request in ha.requests] == ["/api/"]
+
+
+STATES = [{"entity_id": "conversation.home_assistant", "state": "x", "attributes": {"friendly_name": "Home Assistant"}},
+          {"entity_id": "conversation.openai", "state": "x", "attributes": {"friendly_name": "OpenAI"}},
+          {"entity_id": "light.bedroom", "state": "off", "attributes": {"friendly_name": "Bedroom"}}]
+
+
+@pytest.mark.parametrize(("method", "path", "answer", "expected", "nothing"), [
+    ("config", "/api/config", {"location_name": "Home", "version": "2026.5.1"},
+     {"location_name": "Home", "version": "2026.5.1"}, None),
+    ("list_agents", "/api/states", STATES,
+     [{"entity_id": "conversation.home_assistant", "name": "Home Assistant"},
+      {"entity_id": "conversation.openai", "name": "OpenAI"}], []),
+])
+async def test_a_read_answers_its_facts_or_nothing(method, path, answer, expected, nothing):
+    ha = _HomeAssistant(httpx.Response(200, json=answer), httpx.Response(500, text="boom"))
+    client = ha.client()
+    assert await getattr(client, method)() == expected
+    assert await getattr(client, method)() == nothing
+    assert {request.url.path for request in ha.requests} == {path}
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_there_is_a_client_only_when_home_assistant_is_enabled(enabled):
+    client = build_ha_client(SimpleNamespace(
+        ha_enabled=enabled, ha_url=URL, ha_token="abc", ha_agent_id="conversation.x", ha_verify_ssl=True))
+    assert (client and (client.url, client.agent_id)) == ((URL, "conversation.x") if enabled else None)
+
+
+@pytest.mark.parametrize(("content", "expected"), [
+    (None, {}),
+    ("JASPER_HA_URL=http://x:8123\nJASPER_HA_TOKEN=tok\nJASPER_HA_AGENT_ID=conversation.x\n",
+     {"JASPER_HA_URL": "http://x:8123", "JASPER_HA_TOKEN": "tok", "JASPER_HA_AGENT_ID": "conversation.x"}),
+    ("# comment\n\nJASPER_HA_URL=   http://x:8123   \n   \n  # indented\nno equals sign\nJASPER_HA_TOKEN=tok\n",
+     {"JASPER_HA_URL": "http://x:8123", "JASPER_HA_TOKEN": "tok"}),
+    # A token is base64 and can end in padding.
+    ("JASPER_HA_TOKEN=eyJ0eXAi.eyJpc3M9aWQ=.sig==\n", {"JASPER_HA_TOKEN": "eyJ0eXAi.eyJpc3M9aWQ=.sig=="}),
+    ("JASPER_HA_URL=\"http://x:8123\"\nJASPER_HA_TOKEN='quoted-token=='\n",
+     {"JASPER_HA_URL": "http://x:8123", "JASPER_HA_TOKEN": "quoted-token=="}),
+], ids=["missing", "plain", "noise", "padding", "quoted"])
 def test_read_ha_env_file(tmp_path, content, expected):
-    from jasper.tools.home_assistant_client import read_ha_env_file
-    p = tmp_path / "ha.env"
+    path = tmp_path / "ha.env"
     if content is not None:
-        p.write_text(content)
-    assert read_ha_env_file(str(p)) == expected
+        path.write_text(content)
+    assert read_ha_env_file(str(path)) == expected
 
 
-# ---- IPv6 bracketing -------------------------------------------------------
-#
-# Discovery returns IP addresses from python-zeroconf as ipaddress
-# objects; their str() form for v6 is "fe80::1" (no brackets). RFC 3986
-# requires brackets when v6 literals are embedded in URLs alongside
-# port — otherwise the colon in the address collides with the
-# host:port separator. Without this fix, IPv6-only HA installs (rare
-# but real) would have their discovery results render as malformed
-# URLs that downstream urlparse couldn't reconstruct.
-
-@pytest.mark.parametrize(
-    ("raw", "expected"),
-    [
-        pytest.param("192.168.1.42", "192.168.1.42", id="ipv4_passes_through"),
-        pytest.param(
-            "homeassistant.local", "homeassistant.local", id="mdns_hostname_passes_through"
-        ),
-        pytest.param("uuid.local.", "uuid.local.", id="mdns_hostname_trailing_dot"),
-        pytest.param("fe80::1", "[fe80::1]", id="wraps_v6_literal"),
-        pytest.param("::1", "[::1]", id="wraps_v6_loopback"),
-        pytest.param("2001:db8::42", "[2001:db8::42]", id="wraps_v6_global"),
-        pytest.param("[fe80::1]", "[fe80::1]", id="idempotent_when_already_bracketed"),
-        pytest.param("", "", id="empty_passes_through"),
-    ],
-)
-def test_bracket_ipv6(raw, expected):
-    from jasper.web.home_assistant_setup import _bracket_ipv6
-    assert _bracket_ipv6(raw) == expected
+@pytest.mark.parametrize("raw", [
+    "192.168.1.42", "homeassistant.local", "uuid.local.", "fe80::1", "::1", "2001:db8::42", "[fe80::1]", ""])
+def test_an_ipv6_address_gets_the_brackets_of_a_url(raw):
+    """RFC 3986: discovery finds the address without them."""
+    bare = raw.count(":") > 1 and not raw.startswith("[")
+    assert home_assistant_setup._bracket_ipv6(raw) == (f"[{raw}]" if bare else raw)

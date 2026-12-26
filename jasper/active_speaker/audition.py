@@ -27,7 +27,7 @@ from jasper.platform.log_event import log_event
 from jasper.sound.live_edit import plan_live_edit_for
 from jasper.active_speaker.rear_calibration import rear_output_gains
 from jasper.active_speaker.audition_claim import AUDITION_WRITE, clear_audition_state
-from jasper.active_speaker.state_paths import audition_state_path, baseline_config_path
+from jasper.active_speaker.state_paths import audition_state_path
 
 logger = logging.getLogger(__name__)
 
@@ -258,9 +258,7 @@ async def start_audition(
         )
 
     # The ordinary apply's own writer boundary, so an audition and a /sound save serialize against each other.
-    async with dsp_writer_lock(
-        baseline_config_path().parent, source="active_speaker_audition_start"
-    ):
+    async with dsp_writer_lock(source="active_speaker_audition_start"):
         _refuse_if_graph_is_claimed()
         anchor = await _durable_anchor(cam)
         anchor_text = Path(anchor).read_text(encoding="utf-8")
@@ -331,9 +329,7 @@ async def stop_audition(
 
     if not audition_state_path(state_path).exists():
         return {"status": "not_auditioning", "layer": AUDITION_LAYER_FULL}
-    async with dsp_writer_lock(
-        baseline_config_path().parent, source="active_speaker_audition_stop"
-    ):
+    async with dsp_writer_lock(source="active_speaker_audition_stop"):
         if expect_token is not None:
             live = read_audition_state(state_path)
             if live is None or live.get("token") != expect_token:

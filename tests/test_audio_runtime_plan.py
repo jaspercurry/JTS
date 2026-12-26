@@ -5,17 +5,43 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
+import subprocess
+import sys
 
 import pytest
 
-from jasper.route import settings as audio_settings
-from jasper.route import plan as audio_plan
-from jasper.route import transport_coherence
-from jasper.output.dac import (
-    APPLE_USB_C_DONGLE_ID,
-    HIFIBERRY_DAC8X_ID,
+from jasper.active_speaker import output_contract as oc
+from jasper.active_speaker.camilla_yaml import emit_active_speaker_parked_config
+from jasper.fanin import coupling as fc
+from jasper.fanin.coupling import (
+    COUPLING_SHM_RING,
+    RING_ACTIVE_PLAYBACK_DEVICE,
+    RING_CAPTURE_DEVICE,
+    RING_PLAYBACK_DEVICE,
+    TRANSPORT_DAC_CONTENT_RING,
 )
+from jasper.grouping.config import GroupingConfig, is_active_member
+from jasper.multiroom.grouping_env import (
+    LANE_REFUSED_ACTIVE_ENDPOINT,
+    LANE_REFUSED_FLAT_OUTPUT_DENIED,
+    member_lane_decision,
+    outputd_grouping_env,
+)
+from jasper.output.dac import APPLE_USB_C_DONGLE_ID, HIFIBERRY_DAC8X_ID
+from jasper.platform.env_load import EnvFileState
+from jasper.route import plan as audio_plan
+from jasper.route import ring_readiness, transport_coherence
+from jasper.route.dac_content_ring import DAC_CONTENT_RING_FILE, DAC_CONTENT_RING_PCM
+from jasper.route.observe import output_endpoint_evidence_from_statefiles, validate_outputd_env
+from jasper.route.plan import (
+    apply_capture_precedence,
+    build_audio_runtime_plan,
+    build_audio_runtime_plan_from_system,
+    outputd_latency_floor,
+    resolve_audio_route_profile,
+    route_owned_env_actions,
+)
+from jasper.route.ring_wire import capture_kwargs_for_coupling
 from jasper.route.settings import (
     AUDIO_ROUTE_PROFILE_KEY,
     FANIN_USB_DIRECT_PERIOD_KEY,
@@ -23,344 +49,104 @@ from jasper.route.settings import (
     ROUTE_CORRECTED_48K,
     ROUTE_USB_LOW_LATENCY_48K,
 )
-from jasper.route.observe import output_endpoint_evidence_from_statefiles, validate_outputd_env
-from jasper.route.plan import (
-    apply_capture_precedence,
-    build_audio_runtime_plan,
-    outputd_latency_floor,
-    resolve_audio_route_profile,
-    route_owned_env_actions,
-)
-from jasper.route.transport_coherence import (
-    transport_coherence_errors,
-    transport_topology_for_coupling,
-)
-from jasper.platform.env_load import EnvFileState
-from jasper.active_speaker.camilla_yaml import emit_active_speaker_parked_config
-from jasper.fanin.coupling import (
-    COUPLING_SHM_RING,
-    RING_ACTIVE_PLAYBACK_DEVICE,
-    RING_CAPTURE_DEVICE,
-    TRANSPORT_DAC_CONTENT_RING,
-)
-from jasper.route.ring_wire import capture_kwargs_for_coupling
+from jasper.route.transport_coherence import transport_coherence_errors, transport_topology_for_coupling
+
+CHUNK, TARGET = "JASPER_CAMILLA_CHUNKSIZE", "JASPER_CAMILLA_TARGET_LEVEL"
+LOW_LATENCY = {AUDIO_ROUTE_PROFILE_KEY: ROUTE_USB_LOW_LATENCY_48K}
+MEMBER_LANE = {"JASPER_OUTPUTD_DAC_CONTENT_LANE": "1"}
+
+
+def _graph(capture: str = RING_CAPTURE_DEVICE, playback: str = RING_PLAYBACK_DEVICE, geometry: str = "") -> str:
+    return (f"devices:\n  samplerate: 48000\n{geometry}"
+            f"  capture:\n    type: Alsa\n    device: {capture}\n"
+            f"  playback:\n    type: Alsa\n    device: {playback}\n")
+
+
+def _statefile(tmp_path, name: str, graph: str | None):
+    """A CamillaDSP statefile that names a graph; ``None`` leaves the graph out."""
+    config, statefile = tmp_path / f"{name}.yml", tmp_path / f"{name}-statefile.yml"
+    if graph is not None:
+        config.write_text(graph, encoding="utf-8")
+    statefile.write_text(f"config_path: {config}\n", encoding="utf-8")
+    return statefile
+
+
+# --- the plan ---------------------------------------------------------------
 
 
 def test_plan_reports_the_emitted_geometry_the_config_declares(tmp_path):
     """POLICY and EMITTED are two facts, and the plan reports both."""
     config = tmp_path / "sound_current.yml"
-    config.write_text(
-        "devices:\n"
-        "  samplerate: 48000\n"
-        "  chunksize: 256\n"
-        "  target_level: 1536\n"
-        "  capture:\n"
-        "    type: Alsa\n"
-        '    device: "jts_ring_capture"\n'
-        "  playback:\n"
-        "    type: Alsa\n"
-        '    device: "jts_ring_playback"\n'
-    )
+    config.write_text(_graph(geometry="  chunksize: 256\n  target_level: 1536\n"))
 
     plan = build_audio_runtime_plan(
-        route_mode="solo",
-        outputd_env={
-            "JASPER_CAMILLA_CHUNKSIZE": "1024",
-            "JASPER_CAMILLA_TARGET_LEVEL": "2048",
-        },
-        correction_config_path=str(config),
-    )
+        route_mode="solo", outputd_env={CHUNK: "1024", TARGET: "2048"}, correction_config_path=str(config))
 
-    assert plan.setting("JASPER_CAMILLA_CHUNKSIZE").value == 1024
-    assert plan.setting("JASPER_CAMILLA_TARGET_LEVEL").value == 2048
-    emitted = plan.camilla_emitted
-    assert emitted is not None
-    assert emitted.to_dict() == {
+    assert [plan.setting(key).value for key in (CHUNK, TARGET)] == [1024, 2048]
+    assert plan.to_dict()["camilla_emitted"] == plan.camilla_emitted.to_dict() == {
         "config_path": str(config),
         "chunksize": 256,
         "target_level": 1536,
-        "capture_device": "jts_ring_capture",
-        "playback_device": "jts_ring_playback",
+        "capture_device": RING_CAPTURE_DEVICE,
+        "playback_device": RING_PLAYBACK_DEVICE,
     }
-    assert plan.to_dict()["camilla_emitted"] == emitted.to_dict()
     # No config to read is reported as no observation, never as a guess.
-    assert (
-        build_audio_runtime_plan(
-            route_mode="solo",
-        ).camilla_emitted
-        is None
-    )
+    assert build_audio_runtime_plan(route_mode="solo").camilla_emitted is None
 
 
-def test_outputd_latency_floor_set_profile_floor_when_no_operator_env():
+# No profile declares the two Camilla keys: a graph with a ring end takes
+# RING_CAMILLA_GEOMETRY.
+@pytest.mark.parametrize(("profile_id", "base_env", "outputd_env", "overrides", "written"), [
+    (APPLE_USB_C_DONGLE_ID, {}, {}, {}, {OUTPUTD_DAC_BUFFER_KEY: "256"}),
+    (HIFIBERRY_DAC8X_ID, {}, {}, {}, {OUTPUTD_DAC_BUFFER_KEY: "256"}),
+    # An operator key wins by removing the generated one.
+    (APPLE_USB_C_DONGLE_ID, {OUTPUTD_DAC_BUFFER_KEY: "512"}, {OUTPUTD_DAC_BUFFER_KEY: "256"}, {}, {}),
+    ("unknown", {}, {CHUNK: "256", TARGET: "1536"}, {}, {}),
+    (APPLE_USB_C_DONGLE_ID, {CHUNK: "512"}, {}, {CHUNK: "384"}, {CHUNK: "384", OUTPUTD_DAC_BUFFER_KEY: "256"}),
+], ids=["apple-dongle", "dac8x", "operator-owned", "unrecognized-dac", "lab-override"])
+def test_the_latency_floor_writes_what_the_dac_declares_and_removes_the_rest(
+        profile_id, base_env, outputd_env, overrides, written):
     _, actions = outputd_latency_floor(
-        profile_id=APPLE_USB_C_DONGLE_ID,
-        base_env={},
-        outputd_env={},
-    )
-
-    # The two Camilla keys are dropped whatever the DAC: a graph with a ring
-    # end takes RING_CAMILLA_GEOMETRY, so no profile declares them any more.
-    assert [(a.action, a.key, a.value) for a in actions] == [
-        ("unset", "JASPER_CAMILLA_CHUNKSIZE", ""),
-        ("unset", "JASPER_CAMILLA_TARGET_LEVEL", ""),
-        ("set", "JASPER_OUTPUTD_DAC_BUFFER_FRAMES", "256"),
-    ]
+        profile_id=profile_id, base_env=base_env, outputd_env=outputd_env, overrides=overrides)
+    assert [(action.action, action.key, action.value) for action in actions] == [
+        ("set", key, written[key]) if key in written else ("unset", key, "")
+        for key in (CHUNK, TARGET, OUTPUTD_DAC_BUFFER_KEY)]
 
 
-def test_validate_outputd_env_reads_the_override_store(tmp_path):
-    base_env = tmp_path / "jasper.env"
-    base_env.write_text("", encoding="utf-8")
-    outputd_env = tmp_path / "outputd.env"
-    outputd_env.write_text(f"{OUTPUTD_DAC_BUFFER_KEY}=200\n", encoding="utf-8")
-    store = tmp_path / "audio_runtime_overrides.json"
-    store.write_text(
-        json.dumps(
-            {
-                "kind": "jts_audio_runtime_overrides",
-                "schema_version": 1,
-                "overrides": {
-                    OUTPUTD_DAC_BUFFER_KEY: {
-                        "value": "200",
-                        "created_at": "2026-07-02T00:00:00Z",
-                        "reason": "latency-tuning-outputd-dac-buffer-200-verified-floor",
-                    }
-                },
-            }
-        ),
-        encoding="utf-8",
-    )
+@pytest.mark.parametrize(("env", "route_id", "low_latency", "warns"), [
+    ({}, ROUTE_CORRECTED_48K, False, False),
+    ({AUDIO_ROUTE_PROFILE_KEY: "fastish"}, ROUTE_CORRECTED_48K, False, True),
+    (LOW_LATENCY, ROUTE_USB_LOW_LATENCY_48K, True, False),
+], ids=["default", "invalid", "usb-low-latency"])
+def test_the_route_profile_claims_low_latency_only_with_direct_capture(env, route_id, low_latency, warns):
+    profile = resolve_audio_route_profile(env)
+    assert (profile.route_id, bool(profile.warnings)) == (route_id, warns)
+    assert (profile.low_latency_claim, profile.fanin_usb_direct_required, profile.fanin_input_resampler_required) == (
+        (low_latency,) * 3)
 
-    ok, lines = validate_outputd_env(
-        base_env=str(base_env),
-        outputd_env=str(outputd_env),
-        camilla_statefile=str(tmp_path / "statefile.yml"),
-        camilla2_statefile=str(tmp_path / "statefile.yml"),
-        overrides=str(store),
-    )
+    actions = {action.key: action for action in route_owned_env_actions(profile)}
+    assert not any(key.startswith("JASPER_USBSINK_") for key in actions)
+    assert {action.action for action in actions.values()} == ({"set"} if low_latency else {"unset"})
+    assert actions["JASPER_FANIN_INPUT_RESAMPLER_WARMUP_CUSHION_FRAMES"].value == ("1536" if low_latency else "")
 
-    assert ok is False
-    printed = "\n".join(lines)
-    assert "minimum ALSA jitter margin" in printed
-    assert str(store) in printed
-    assert "created_at=2026-07-02T00:00:00Z" in printed
-    assert "reason=latency-tuning-outputd-dac-buffer-200-verified-floor" in printed
+    plan = build_audio_runtime_plan(base_env=env, route_mode="solo")
+    assert plan.to_dict()["route_profile"]["route_id"] == route_id
+    # The coherent ring pair must not turn a shipped low-latency claim red.
+    assert plan.route_policy_errors == ()
 
 
-def test_validate_outputd_env_accepts_a_parked_box(tmp_path):
-    """The parked graph plays into a File sink, so it has no ring end for an
-    outputd.env candidate to match: its 3 muted outputs are not a 3-channel
-    ring writer (#6113)."""
-    base_env = tmp_path / "jasper.env"
-    base_env.write_text("", encoding="utf-8")
-    outputd_env = tmp_path / "outputd.env"
-    outputd_env.write_text("", encoding="utf-8")
-    parked = tmp_path / "active_speaker_parked.yml"
-    parked.write_text(emit_active_speaker_parked_config(output_count=3), encoding="utf-8")
-    statefile = tmp_path / "statefile.yml"
-    statefile.write_text(f"config_path: {parked}\n", encoding="utf-8")
+def test_the_route_identity_and_its_hash_carry_every_latency_input(tmp_path):
+    config = tmp_path / "camilla.yml"
+    config.write_text("filters: {}\n", encoding="utf-8")
 
-    ok, lines = validate_outputd_env(
-        base_env=str(base_env),
-        outputd_env=str(outputd_env),
-        camilla_statefile=str(statefile),
-        camilla2_statefile=str(statefile),
-        overrides=str(tmp_path / "audio_runtime_overrides.json"),
-    )
+    def plan(**inputs):
+        return build_audio_runtime_plan(base_env=LOW_LATENCY, profile_id=APPLE_USB_C_DONGLE_ID, route_mode="solo",
+                                        correction_config_path=str(config), **inputs)
 
-    assert ok is True, lines
-
-
-def test_audio_runtime_plan_import_does_not_load_runtime_contract():
-    """The active-endpoint validator keeps its heavy imports lazy (ADR-0226)."""
-    import subprocess
-    import sys
-
-    heavy = ("jasper.active_speaker.runtime_contract", "jasper.output.topology")
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            "import sys, jasper.route.plan, jasper.route.observe; "
-            f"print([m for m in {heavy!r} if m in sys.modules])",
-        ],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    assert result.stdout.strip() == "[]"
-
-
-def test_outputd_latency_floor_unset_when_operator_env_owns_key():
-    _, actions = outputd_latency_floor(
-        profile_id=APPLE_USB_C_DONGLE_ID,
-        base_env={OUTPUTD_DAC_BUFFER_KEY: "512"},
-        outputd_env={OUTPUTD_DAC_BUFFER_KEY: "256"},
-    )
-
-    by_key = {action.key: action for action in actions}
-    assert by_key[OUTPUTD_DAC_BUFFER_KEY].action == "unset"
-
-
-def test_outputd_latency_floor_unset_for_an_unrecognized_dac():
-    # No recognized profile drops every generated floor key so the packaged
-    # defaults apply.
-    _, actions = outputd_latency_floor(
-        profile_id="unknown",
-        base_env={},
-        outputd_env={
-            "JASPER_CAMILLA_CHUNKSIZE": "256",
-            "JASPER_CAMILLA_TARGET_LEVEL": "1536",
-        },
-    )
-
-    assert {action.action for action in actions} == {"unset"}
-
-
-def test_outputd_latency_floor_set_the_dac8x_soak_floor():
-    # The R7a hardware-validated floor reaches outputd.env through the same
-    # writer-side policy the Apple dongle uses: dac_buffer 256.
-    _, actions = outputd_latency_floor(
-        profile_id=HIFIBERRY_DAC8X_ID,
-        base_env={},
-        outputd_env={},
-    )
-
-    by_key = {action.key: action for action in actions}
-    assert by_key[OUTPUTD_DAC_BUFFER_KEY].action == "set"
-    assert by_key[OUTPUTD_DAC_BUFFER_KEY].value == "256"
-
-
-def test_outputd_latency_floor_use_lab_override():
-    _, actions = outputd_latency_floor(
-        profile_id=APPLE_USB_C_DONGLE_ID,
-        base_env={"JASPER_CAMILLA_CHUNKSIZE": "512"},
-        outputd_env={},
-        overrides={"JASPER_CAMILLA_CHUNKSIZE": "384"},
-    )
-
-    by_key = {action.key: action for action in actions}
-    assert by_key["JASPER_CAMILLA_CHUNKSIZE"].action == "set"
-    assert by_key["JASPER_CAMILLA_CHUNKSIZE"].value == "384"
-
-
-def test_audio_route_profile_defaults_to_corrected_safe_path():
-    plan = build_audio_runtime_plan(route_mode="solo")
-
-    assert plan.route_profile.route_id == ROUTE_CORRECTED_48K
-    assert plan.route_profile.low_latency_claim is False
-    assert plan.route_config_hash
-    assert plan.to_dict()["route_profile"]["route_id"] == ROUTE_CORRECTED_48K
-
-
-def test_system_plan_warns_and_uses_process_route_when_base_env_unreadable(
-    monkeypatch,
-    tmp_path: Path,
-):
-    """jasper-control must not silently downgrade /state on EACCES."""
-
-    def fake_read(path: str) -> EnvFileState:
-        if path == "base.env":
-            return EnvFileState(
-                path,
-                {},
-                "unreadable",
-                "PermissionError: [Errno 13] Permission denied",
-            )
-        return EnvFileState(path, {}, "missing")
-
-    monkeypatch.setattr(audio_plan, "read_env_file_state", fake_read)
-    monkeypatch.setenv(AUDIO_ROUTE_PROFILE_KEY, ROUTE_USB_LOW_LATENCY_48K)
-
-    plan = audio_plan.build_audio_runtime_plan_from_system(
-        base_env_path="base.env",
-        outputd_env_path="outputd.env",
-        fanin_env_path="fanin.env",
-        grouping_env_path=str(tmp_path / "grouping.env"),
-        overrides_path=str(tmp_path / "overrides.json"),
-        output_hardware_state_path=str(tmp_path / "output_hardware.json"),
-    )
-
-    assert plan.route_profile.route_id == ROUTE_USB_LOW_LATENCY_48K
-    assert any(
-        "unreadable audio runtime base env file base.env" in warning
-        for warning in plan.warnings
-    )
-
-
-def test_the_system_plan_reads_both_of_outputds_env_layers(tmp_path):
-    """The planner sees a bonded member's marker, which lives in the SECOND file."""
-    outputd_env = tmp_path / "outputd.env"
-    outputd_env.write_text("", encoding="utf-8")
-    grouping_env = tmp_path / "grouping-outputd.env"
-    grouping_env.write_text("JASPER_OUTPUTD_DAC_CONTENT_LANE=1\n", encoding="utf-8")
-
-    plan = audio_plan.build_audio_runtime_plan_from_system(
-        base_env_path=str(tmp_path / "base.env"),
-        outputd_env_path=str(outputd_env),
-        outputd_grouping_env_path=str(grouping_env),
-        fanin_env_path=str(tmp_path / "fanin.env"),
-        grouping_env_path=str(tmp_path / "grouping.env"),
-        overrides_path=str(tmp_path / "overrides.json"),
-        output_hardware_state_path=str(tmp_path / "output_hardware.json"),
-    )
-
-    assert plan.transport_topology.name == TRANSPORT_DAC_CONTENT_RING
-    assert plan.outputd_env["JASPER_OUTPUTD_DAC_CONTENT_LANE"] == "1"
-
-
-def test_a_setting_is_never_attributed_to_the_grouping_env_layer(tmp_path):
-    """PROVENANCE. The settings resolve from `outputd.env` alone, so a value the
-    grouping layer happened to carry can never be reported as coming from the
-    file an operator would go and edit."""
-
-    def buffer(**kw):
-        return audio_plan.build_audio_runtime_plan(
-            profile_id="hifiberry_dac8x",
-            outputd_env={OUTPUTD_DAC_BUFFER_KEY: "256"},
-            outputd_env_label="/var/lib/jasper/outputd.env",
-            **kw,
-        ).setting(OUTPUTD_DAC_BUFFER_KEY)
-
-    alone = buffer()
-    with_grouping = buffer(grouping_outputd_env={OUTPUTD_DAC_BUFFER_KEY: "999"})
-
-    assert alone == with_grouping
-    assert with_grouping.value == 256
-    assert "999" not in str(with_grouping)
-
-
-def test_invalid_audio_route_profile_falls_back_with_warning():
-    profile = resolve_audio_route_profile({AUDIO_ROUTE_PROFILE_KEY: "fastish"})
-
-    assert profile.route_id == ROUTE_CORRECTED_48K
-    assert any("invalid" in warning for warning in profile.warnings)
-
-
-def test_usb_low_latency_route_requires_direct_fanin_resampler_and_reference():
-    profile = resolve_audio_route_profile(
-        {AUDIO_ROUTE_PROFILE_KEY: ROUTE_USB_LOW_LATENCY_48K}
-    )
-    actions = route_owned_env_actions(profile)
-    by_key = {action.key: action for action in actions}
-
-    assert profile.low_latency_claim is True
-    assert profile.fanin_usb_direct_required is True
-    assert profile.fanin_input_resampler_required is True
-    assert all(not key.startswith("JASPER_USBSINK_") for key in by_key)
-    assert by_key["JASPER_FANIN_INPUT_RESAMPLER_WARMUP_CUSHION_FRAMES"].value == "1536"
-
-
-def test_usb_low_latency_route_identity_carries_direct_capture_and_resampler():
-    plan = build_audio_runtime_plan(
-        base_env={AUDIO_ROUTE_PROFILE_KEY: ROUTE_USB_LOW_LATENCY_48K},
-        profile_id=APPLE_USB_C_DONGLE_ID,
-        route_mode="solo",
-    )
-    identity = plan.route_latency_identity()
-
+    first = plan()
+    identity = first.route_latency_identity()
     assert identity["dac_profile_id"] == APPLE_USB_C_DONGLE_ID
-    assert identity["route_config_hash"] == plan.route_config_hash
+    assert identity["route_config_hash"] == first.route_config_hash
     assert identity["fanin_resampler_config"] == {
         "enabled": True,
         "lane": "usbsink",
@@ -380,536 +166,277 @@ def test_usb_low_latency_route_identity_carries_direct_capture_and_resampler():
     assert identity["outputd_config"][OUTPUTD_DAC_BUFFER_KEY] == 256
     assert identity["uac2_gadget_attrs"]["c_sync"] == "async"
 
-
-def test_route_config_hash_includes_fanin_direct_period():
-    base_env = {AUDIO_ROUTE_PROFILE_KEY: ROUTE_USB_LOW_LATENCY_48K}
-    default_plan = build_audio_runtime_plan(base_env=base_env, route_mode="solo")
-
-    changed_plan = build_audio_runtime_plan(
-        base_env=base_env,
-        fanin_env={FANIN_USB_DIRECT_PERIOD_KEY: "128"},
-        route_mode="solo",
-    )
-
-    assert (
-        changed_plan.route_latency_identity()["fanin_direct_config"]["period_frames"]
-        == 128
-    )
-    assert changed_plan.route_config_hash != default_plan.route_config_hash
-
-
-def test_route_config_hash_includes_active_camilla_config_hash(tmp_path):
-    config = tmp_path / "camilla.yml"
-    base_env = {AUDIO_ROUTE_PROFILE_KEY: ROUTE_USB_LOW_LATENCY_48K}
-    config.write_text("filters: {}\n", encoding="utf-8")
-    first = build_audio_runtime_plan(
-        base_env=base_env,
-        route_mode="solo",
-        correction_config_path=str(config),
-    )
-
+    shorter = plan(fanin_env={FANIN_USB_DIRECT_PERIOD_KEY: "128"})
+    assert shorter.route_latency_identity()["fanin_direct_config"]["period_frames"] == 128
     config.write_text("filters:\n  peq:\n    type: Biquad\n", encoding="utf-8")
-    second = build_audio_runtime_plan(
-        base_env=base_env,
-        route_mode="solo",
-        correction_config_path=str(config),
-    )
-
-    assert first.camilla_config_hash != second.camilla_config_hash
-    assert first.route_config_hash != second.route_config_hash
+    retuned = plan()
+    assert retuned.camilla_config_hash != first.camilla_config_hash
+    assert len({first.route_config_hash, shorter.route_config_hash, retuned.route_config_hash}) == 3
 
 
-def test_non_low_latency_route_clears_fanin_resampler_knobs_only():
-    actions = route_owned_env_actions(ROUTE_CORRECTED_48K)
-    by_key = {action.key: action for action in actions}
-
-    assert all(action.action == "unset" for action in actions)
-    assert all(not key.startswith("JASPER_USBSINK_") for key in by_key)
-
-
-def test_capture_precedence_applies_shm_ring_when_no_stronger_topology():
-    base = {"playback_pipe_path": None}
-    coupling = capture_kwargs_for_coupling()
-
-    merged = apply_capture_precedence(
-        base,
-        coupling,
-        member_kwargs=base,
-    )
-
-    assert merged["capture_device"] == "jts_ring_capture"
-    assert merged["playback_device"] == "jts_ring_playback"
-    # The coupling carries the DEVICE axis only, so it adds exactly its four
-    # keys and touches nothing the caller brought.
-    assert merged == {**base, **coupling}
-    assert base == {"playback_pipe_path": None}
-
-
-def test_capture_precedence_grouped_sink_keeps_the_capture_half_only():
-    """A grouped pipe SINK owns playback — and ONLY playback."""
-    coupling = {
-        "capture_device": "jts_ring_capture",
-        "capture_format": "S32LE",
-        "playback_device": "jts_ring_playback",
-        "playback_format": "S32LE",
-    }
-    grouped = {"playback_pipe_path": "/run/snapfifo"}
-
-    grouped_result = apply_capture_precedence(
-        grouped,
-        coupling,
-        member_kwargs=grouped,
-    )
-    assert grouped_result["playback_pipe_path"] == "/run/snapfifo"
-    assert grouped_result["capture_device"] == "jts_ring_capture"
-    assert grouped_result["capture_format"] == "S32LE"
-    # The PLAYBACK half must never cross: Ring B is a different sink from the
-    # SNAPFIFO pipe, and naming it here strands the bond.
-    assert "playback_device" not in grouped_result
-    assert "playback_format" not in grouped_result
-
-
-def test_capture_half_is_one_owner_shared_by_both_sink_owning_callers():
-    """`capture_half` is the single answer to "which keys are the capture half"."""
-    from jasper.fanin.coupling import CAPTURE_HALF_KEYS, capture_half
-
-    full = capture_kwargs_for_coupling()
-    assert set(CAPTURE_HALF_KEYS) == {"capture_device", "capture_format"}
-    assert set(capture_half(full)) == set(CAPTURE_HALF_KEYS)
-    # No coercion: the resolver's values cross unchanged, so a future type change
-    # surfaces instead of being silently stringified.
-    assert capture_half(full) == {k: full[k] for k in CAPTURE_HALF_KEYS}
-    assert capture_half({}) == {}
-
-
-# --------------------------------------------------------------------------
-# The dumb-member lane rule, DERIVED rather than parametrized. Every cell is a
-# real `GroupingConfig` put through `member_lane_decision`, so the table cannot
-# pin a combination the system cannot be in — the failure a free-boolean matrix
-# has. `test_t5_cells_are_reachable` re-derives the two constraints that bound
-# the table rather than trusting the comment on it.
-# --------------------------------------------------------------------------
-
-
-def _grouping_cfg(**kw):
-    from jasper.grouping.config import GroupingConfig
-
-    base = dict(
-        enabled=False,
-        role="",
-        channel="stereo",
-        bond_id="",
-        leader_addr="",
-        buffer_ms=400,
-        codec="flac",
-        error=None,
-    )
-    base.update(kw)
-    return GroupingConfig(**base)
-
-
-_SOLO = _grouping_cfg()
-_VALID_LEADER = _grouping_cfg(enabled=True, role="leader", channel="left", bond_id="b")
-_VALID_FOLLOWER = _grouping_cfg(
-    enabled=True,
-    role="follower",
-    channel="right",
-    bond_id="b",
-    leader_addr="jts.local",
-)
-_INVALID = _grouping_cfg(
-    enabled=True,
-    role="",
-    channel="left",
-    bond_id="",
-    error="JASPER_GROUPING_BOND_ID is empty",
-)
-
-#: (label, cfg, active_endpoint, flat_output_allowed, expected_marker_armed).
-#:
-#: REACHABLE CELLS ONLY. Two constraints bound the input space, and
-#: `test_t5_cells_are_reachable` re-derives both rather than trusting this
-#: comment:
-#:
-#:   1. `active_endpoint` is `is_active_member(cfg) and box_is_active`, so a
-#:      solo or invalid config can NEVER be an active endpoint.
-#:   2. `topology_allows_flat_dac_graph` is true only for a saved NORMAL
-#:      full-range layout, and an ACTIVE box is roleful, so
-#:      `active_endpoint=True` forces `flat_output_allowed=False`.
-#:
-#: `flat_output_allowed=False` on a PASSIVE box is not exotic: an unsaved
-#: layout classifies CONTRACT_UNCONFIGURED, which the writer treats exactly
-#: like a roleful one — the lane stays cleared because nothing has declared a
-#: speaker to send a flat program to.
-_T5_CELLS = [
-    ("solo, flat-capable", _SOLO, False, True, False),
-    ("solo, no flat graph", _SOLO, False, False, False),
-    ("passive leader (DUMB member)", _VALID_LEADER, False, True, True),
-    ("passive leader, no flat graph", _VALID_LEADER, False, False, False),
-    ("ACTIVE-speaker leader", _VALID_LEADER, True, False, False),
-    ("passive follower (DUMB member)", _VALID_FOLLOWER, False, True, True),
-    ("passive follower, no flat graph", _VALID_FOLLOWER, False, False, False),
-    ("ACTIVE follower", _VALID_FOLLOWER, True, False, False),
-    ("invalid grouping, flat-capable", _INVALID, False, True, False),
-    ("invalid grouping, no flat graph", _INVALID, False, False, False),
-]
-
-
-def _t5_decision(cfg, active_endpoint: bool, flat_output_allowed: bool):
-    from jasper.multiroom.grouping_env import member_lane_decision
-
-    return member_lane_decision(
-        cfg,
-        active_endpoint=active_endpoint,
-        flat_output_allowed=flat_output_allowed,
-    )
-
-
-def test_t5_cells_are_reachable():
-    """Guard the table itself: every row must be a state the system can be in."""
-    from jasper.active_speaker import output_contract as oc
-    from jasper.grouping.config import is_active_member
-
-    for label, cfg, endpoint, flat, _expected in _T5_CELLS:
-        # (1) an active endpoint is an active MEMBER on an active box.
-        if endpoint:
-            assert is_active_member(cfg) is True, label
-            # (2) an active box is roleful, and no roleful contract is
-            #     flat-permitted (re-derived below).
-            assert flat is False, label
-
-    # Sweep EVERY classification the contract module declares through the
-    # permission function, rather than hand-picking two: this is what pins
-    # "an ACTIVE topology can never be flat_output_allowed" against a future
-    # classification being added to the accept-set.
-    permitted = set()
-    for name in dir(oc):
-        if not name.startswith("CONTRACT_"):
-            continue
-        classification = getattr(oc, name)
-        contract = oc.OutputContract(
-            classification=classification,
-            topology_configured=True,
-            main_layout="stereo",
+@pytest.fixture
+def system_plan(tmp_path):
+    def build(**texts):
+        for name, text in texts.items():
+            (tmp_path / name).write_text(text, encoding="utf-8")
+        return build_audio_runtime_plan_from_system(
+            base_env_path=str(tmp_path / "base"),
+            outputd_env_path=str(tmp_path / "outputd"),
+            outputd_grouping_env_path=str(tmp_path / "grouping_outputd"),
+            fanin_env_path=str(tmp_path / "fanin"),
+            grouping_env_path=str(tmp_path / "grouping"),
+            overrides_path=str(tmp_path / "overrides.json"),
+            output_hardware_state_path=str(tmp_path / "output_hardware.json"),
         )
-        if oc.topology_allows_flat_dac_graph(contract):
-            permitted.add(name)
-    assert permitted == {
-        "CONTRACT_NORMAL_STEREO_FULL_RANGE",
-        "CONTRACT_NORMAL_MONO_FULL_RANGE",
-    }, sorted(permitted)
-    assert not any(name.startswith("CONTRACT_ACTIVE_") for name in permitted)
-    # An unsaved layout is not flat-permitted either — that is the cell where a
-    # PASSIVE box legitimately carries flat_output_allowed=False.
-    assert "CONTRACT_UNCONFIGURED" not in permitted
+
+    return build
 
 
-def test_the_lane_arms_on_exactly_the_dumb_member_cells():
-    """Exactly the two DUMB-member rows arm; the other eight clear."""
-    from jasper.fanin.coupling import dac_content_lane_marker_armed
-    from jasper.multiroom.grouping_env import outputd_grouping_env
+def test_system_plan_warns_and_uses_process_route_when_base_env_unreadable(monkeypatch, tmp_path, system_plan):
+    """jasper-control must not silently downgrade /state on EACCES."""
+    base = str(tmp_path / "base")
+    monkeypatch.setattr(audio_plan, "read_env_file_state", lambda path: EnvFileState(
+        path, {}, *(("unreadable", "PermissionError: [Errno 13]") if path == base else ("missing",))))
+    monkeypatch.setenv(AUDIO_ROUTE_PROFILE_KEY, ROUTE_USB_LOW_LATENCY_48K)
 
-    for label, cfg, endpoint, flat, expected_armed in _T5_CELLS:
-        assert _t5_decision(cfg, endpoint, flat).armed is expected_armed, label
-        written = outputd_grouping_env(
-            cfg,
-            active_endpoint=endpoint,
-            flat_output_allowed=flat,
-        )
-        assert dac_content_lane_marker_armed(written) is expected_armed, label
+    plan = system_plan()
+
+    assert plan.route_profile.route_id == ROUTE_USB_LOW_LATENCY_48K
+    assert any(base in warning for warning in plan.warnings)
 
 
-def test_each_unarmed_member_cell_names_which_condition_refused_it():
-    """The reason token is what the reconciler's bond refusal and the doctor
-    branch on, so each unarmed MEMBER cell must carry the right one — and a
-    non-member (solo, invalid) carries none, because it was never refused."""
-    from jasper.multiroom.grouping_env import (
-        LANE_REFUSED_ACTIVE_ENDPOINT,
-        LANE_REFUSED_FLAT_OUTPUT_DENIED,
-    )
-
-    for label, cfg, endpoint, flat, expected_armed in _T5_CELLS:
-        decision = _t5_decision(cfg, endpoint, flat)
-        if expected_armed:
-            assert decision.reason == "", label
-        elif not (cfg.enabled and cfg.error is None):
-            assert decision.reason == "", label
-        elif endpoint:
-            assert decision.reason == LANE_REFUSED_ACTIVE_ENDPOINT, label
-        else:
-            assert decision.reason == LANE_REFUSED_FLAT_OUTPUT_DENIED, label
+def test_the_system_plan_reads_both_of_outputds_env_layers(system_plan):
+    """A bonded member's marker lives in the SECOND file."""
+    plan = system_plan(outputd="", grouping_outputd="JASPER_OUTPUTD_DAC_CONTENT_LANE=1\n")
+    assert plan.transport_topology.name == TRANSPORT_DAC_CONTENT_RING
+    assert plan.outputd_env.items() >= MEMBER_LANE.items()
 
 
-def test_an_unwritten_box_is_the_ring():
-    """The defect this replaced: an unset key resolved to a route ADR-0100
-    deleted, so a healthy box the reconciler had not written yet was described
-    as running one. Undeclared IS the ring."""
-    assert transport_topology_for_coupling().name == COUPLING_SHM_RING
+def test_a_setting_is_never_attributed_to_the_grouping_env_layer():
+    """PROVENANCE. The settings resolve from `outputd.env` alone, so a value the
+    grouping layer happened to carry can never be reported as coming from the
+    file an operator would go and edit."""
+    alone, with_grouping = (
+        build_audio_runtime_plan(
+            profile_id=HIFIBERRY_DAC8X_ID, outputd_env={OUTPUTD_DAC_BUFFER_KEY: "256"},
+            outputd_env_label="/var/lib/jasper/outputd.env", **layer).setting(OUTPUTD_DAC_BUFFER_KEY)
+        for layer in ({}, {"grouping_outputd_env": {OUTPUTD_DAC_BUFFER_KEY: "999"}}))
+    assert alone == with_grouping
+    assert with_grouping.value == 256
+
+
+def test_the_route_policy_names_a_wrong_device_and_the_bond(tmp_path):
+    config = tmp_path / "camilla.yml"
+    config.write_text(_graph("wrong_ring_capture", "wrong_ring_playback"), encoding="utf-8")
+    capture, playback = build_audio_runtime_plan(
+        base_env=LOW_LATENCY, route_mode="solo", correction_config_path=str(config)).route_policy_errors
+    assert "wrong_ring_capture" in capture and "wrong_ring_playback" in playback
+
+    # A bonded member has no CENTRAL ring, so the measured pair is unavailable.
+    assert build_audio_runtime_plan(
+        base_env=LOW_LATENCY, grouping_outputd_env=MEMBER_LANE,
+    ).route_policy_reason_codes == (audio_plan.ROUTE_POLICY_BONDED_MEMBER,)
+
+
+def test_audio_runtime_plan_import_does_not_load_runtime_contract():
+    """The active-endpoint validator keeps its heavy imports lazy (ADR-0226)."""
+    heavy = ("jasper.active_speaker.runtime_contract", "jasper.output.topology")
+    result = subprocess.run(
+        [sys.executable, "-c", "import sys, jasper.route.plan, jasper.route.observe; "
+                               f"print([m for m in {heavy!r} if m in sys.modules])"],
+        capture_output=True, text=True, check=True)
+    assert result.stdout.strip() == "[]"
+
+
+# --- what outputd is about to run, and what CamillaDSP holds -----------------
+
+
+@pytest.mark.parametrize(("graph", "override", "ok"), [
+    # The parked graph plays into a File sink: its 3 muted outputs are not a
+    # 3-channel ring writer (#6113).
+    (emit_active_speaker_parked_config(output_count=3), None, True),
+    (None, {"value": "200", "created_at": "2026-07-02T00:00:00Z", "reason": "verified-floor"}, False),
+], ids=["parked", "override-under-the-alsa-floor"])
+def test_validate_outputd_env_reads_the_graph_and_the_override_store(tmp_path, graph, override, ok):
+    statefile, store = _statefile(tmp_path, "primary", graph), tmp_path / "audio_runtime_overrides.json"
+    (tmp_path / "jasper.env").write_text("", encoding="utf-8")
+    (tmp_path / "outputd.env").write_text(
+        f"{OUTPUTD_DAC_BUFFER_KEY}={override['value']}\n" if override else "", encoding="utf-8")
+    if override:
+        store.write_text(json.dumps({
+            "kind": "jts_audio_runtime_overrides", "schema_version": 1,
+            "overrides": {OUTPUTD_DAC_BUFFER_KEY: override}}), encoding="utf-8")
+
+    accepted, lines = validate_outputd_env(
+        base_env=str(tmp_path / "jasper.env"), outputd_env=str(tmp_path / "outputd.env"),
+        camilla_statefile=str(statefile), camilla2_statefile=str(statefile), overrides=str(store))
+
+    assert accepted is ok, lines
+    # The refusal names the store and the entry to remove.
+    for named in (str(store), override["created_at"], override["reason"]) if override else ():
+        assert named in "\n".join(lines)
+
+
+RING = _graph(playback=RING_ACTIVE_PLAYBACK_DEVICE)
+PIPE = "devices:\n  capture:\n    type: Alsa\n    device: plug:jasper_capture\n" \
+       "  playback:\n    type: File\n    device: /run/jasper-grouping/program.pipe\n"
+PARKED = emit_active_speaker_parked_config(output_count=3)
+
+
+@pytest.mark.parametrize(("primary", "crossover", "parked", "devices", "recognized"), [
+    (RING, None, False, True, True),
+    # A graph whose sink is not an output endpoint is evidence of no endpoint.
+    (PIPE, None, False, True, False),
+    # A reset box (#6113): camilla#1 is parked while camilla#2's install-seeded
+    # statefile still names an old ring graph, which is not the live endpoint.
+    (PARKED, RING, True, False, False),
+    # A parked camilla#2 seed parks nothing: it is inert.
+    (None, PARKED, False, True, False),
+], ids=["ring", "pipe", "parked", "parked-crossover-seed"])
+def test_endpoint_evidence_follows_the_primary_statefile(
+        tmp_path, primary, crossover, parked, devices, recognized):
+    evidence = output_endpoint_evidence_from_statefiles(
+        _statefile(tmp_path, "primary", primary), _statefile(tmp_path, "crossover", crossover))
+    assert (evidence.parked, evidence.devices is not None, evidence.endpoint_recognized) == (
+        parked, devices, recognized)
 
 
 def test_output_endpoint_evidence_preserves_missing_statefile_reason(tmp_path):
-    missing = tmp_path / "missing-statefile.yml"
-
-    evidence = output_endpoint_evidence_from_statefiles(missing)
-
+    evidence = output_endpoint_evidence_from_statefiles(tmp_path / "missing.yml")
     assert evidence.devices is None
-    assert evidence.errors
-    assert str(missing) in evidence.errors[0]
+    assert str(tmp_path / "missing.yml") in evidence.errors[0]
 
 
-def test_output_endpoint_evidence_marks_non_output_graph_unknown(tmp_path):
-    config = tmp_path / "program-bake.yml"
-    config.write_text(
-        "devices:\n"
-        "  capture:\n"
-        "    type: Alsa\n"
-        "    device: plug:jasper_capture\n"
-        "  playback:\n"
-        "    type: File\n"
-        "    device: /run/jasper-grouping/program.pipe\n",
-        encoding="utf-8",
-    )
-    statefile = tmp_path / "outputd-statefile.yml"
-    statefile.write_text(f"config_path: {config}\n", encoding="utf-8")
-
-    evidence = output_endpoint_evidence_from_statefiles(statefile)
-
-    assert evidence.devices is not None
-    assert evidence.endpoint_recognized is False
+# --- who owns which half of the capture/playback pair ------------------------
 
 
-@pytest.mark.parametrize(("primary_graph", "crossover_graph", "parked"), [("parked", "ring", True), ("missing", "parked", False)])
-def test_only_a_parked_primary_statefile_parks_the_endpoint_evidence(
-    tmp_path, primary_graph, crossover_graph, parked
-):
-    """A reset box (#6113): camilla#1 holds the parked graph while camilla#2's
-    install-seeded statefile still names an old ring graph, which is not the
-    live endpoint. A parked camilla#2 seed parks nothing: it is inert."""
-    graphs = {
-        "parked": emit_active_speaker_parked_config(output_count=3),
-        "ring": "devices:\n"
-        f"  capture:\n    type: Alsa\n    device: {RING_CAPTURE_DEVICE}\n"
-        f"  playback:\n    type: Alsa\n    device: {RING_ACTIVE_PLAYBACK_DEVICE}\n",
-    }
-    statefiles = []
-    for name, graph in (("primary", primary_graph), ("crossover", crossover_graph)):
-        config = tmp_path / f"{name}.yml"
-        if graph in graphs:
-            config.write_text(graphs[graph], encoding="utf-8")
-        statefile = tmp_path / f"{name}-statefile.yml"
-        statefile.write_text(f"config_path: {config}\n", encoding="utf-8")
-        statefiles.append(statefile)
+def test_a_sink_that_owns_playback_keeps_the_capture_half_only():
+    """Ring B is a different sink from the SNAPFIFO pipe: naming it on a
+    grouped graph strands the bond, and dropping the capture half too would
+    capture a device that nobody writes."""
+    full = capture_kwargs_for_coupling()
+    half = {"capture_device": RING_CAPTURE_DEVICE, "capture_format": full["capture_format"]}
+    assert fc.capture_half(full) == half
+    assert fc.capture_half({}) == {}
 
-    evidence = output_endpoint_evidence_from_statefiles(*statefiles)
-
-    assert evidence.parked is parked
-    if parked:
-        assert evidence.devices is None
-        assert evidence.endpoint_recognized is False
+    for pipe, crosses in ((None, full), ("/run/snapfifo", half)):
+        member = {"playback_pipe_path": pipe}
+        assert apply_capture_precedence(member, full, member_kwargs=member) == {**member, **crosses}
+        assert member == {"playback_pipe_path": pipe}
+    assert full["playback_device"] == RING_PLAYBACK_DEVICE
 
 
-# --- shm_ring route policy + transport topology (P2) -------------------------
+# --- the dumb-member lane rule, over real configs ----------------------------
 
 
-def test_usb_low_latency_accepts_coherent_shm_ring_pair():
-    # The coherent ring pair (Ring A + Ring B) must NOT error the plan — else a
-    # ring-armed box's shipped low-latency claim goes permanently red (gap 8).
-    plan = build_audio_runtime_plan(
-        base_env={AUDIO_ROUTE_PROFILE_KEY: ROUTE_USB_LOW_LATENCY_48K},
-        route_mode="solo",
-    )
-    assert plan.route_policy_errors == ()
+def _member(**fields) -> GroupingConfig:
+    return GroupingConfig(**{
+        "enabled": True, "role": "", "channel": "left", "bond_id": "b", "leader_addr": "", "buffer_ms": 400,
+        "codec": "flac", "error": None, **fields})
 
 
-def test_coherent_shm_ring_preserves_camilla_device_mismatch_errors(tmp_path):
-    config = tmp_path / "camilla.yml"
-    config.write_text(
-        "devices:\n"
-        "  capture:\n"
-        "    type: Alsa\n"
-        "    device: wrong_ring_capture\n"
-        "  playback:\n"
-        "    type: Alsa\n"
-        "    device: wrong_ring_playback\n",
-        encoding="utf-8",
-    )
+_SOLO = _member(enabled=False, channel="stereo", bond_id="")
+_LEADER = _member(role="leader")
+_FOLLOWER = _member(role="follower", channel="right", leader_addr="jts.local")
+_INVALID = _member(bond_id="", error="JASPER_GROUPING_BOND_ID is empty")
 
-    plan = build_audio_runtime_plan(
-        base_env={AUDIO_ROUTE_PROFILE_KEY: ROUTE_USB_LOW_LATENCY_48K},
-        route_mode="solo",
-        correction_config_path=str(config),
-    )
 
-    assert len(plan.route_policy_errors) == 2
-    assert any("wrong_ring_capture" in error for error in plan.route_policy_errors)
-    assert any("wrong_ring_playback" in error for error in plan.route_policy_errors)
+@pytest.mark.parametrize(("cfg", "active_endpoint", "flat_output_allowed", "armed", "reason"), [
+    # Not a member, so never refused.
+    (_SOLO, False, True, False, ""), (_SOLO, False, False, False, ""),
+    (_INVALID, False, True, False, ""), (_INVALID, False, False, False, ""),
+    (_LEADER, False, True, True, ""), (_FOLLOWER, False, True, True, ""),
+    # An unsaved layout declares no speaker to send a flat program to.
+    (_LEADER, False, False, False, LANE_REFUSED_FLAT_OUTPUT_DENIED),
+    (_FOLLOWER, False, False, False, LANE_REFUSED_FLAT_OUTPUT_DENIED),
+    (_LEADER, True, False, False, LANE_REFUSED_ACTIVE_ENDPOINT),
+    (_FOLLOWER, True, False, False, LANE_REFUSED_ACTIVE_ENDPOINT),
+])
+def test_the_lane_arms_on_exactly_the_dumb_member_cells(cfg, active_endpoint, flat_output_allowed, armed, reason):
+    """Reachable cells only: an active endpoint is a member on a roleful box,
+    and no roleful contract permits a flat graph (the test below)."""
+    if active_endpoint:
+        assert is_active_member(cfg) and not flat_output_allowed
+    inputs = {"active_endpoint": active_endpoint, "flat_output_allowed": flat_output_allowed}
+    decision = member_lane_decision(cfg, **inputs)
+    assert (decision.armed, decision.reason) == (armed, reason)
+    assert fc.dac_content_lane_marker_armed(outputd_grouping_env(cfg, **inputs)) is armed
+
+
+def test_only_a_normal_full_range_contract_permits_a_flat_graph():
+    permitted = {
+        name for name in dir(oc) if name.startswith("CONTRACT_") and oc.topology_allows_flat_dac_graph(
+            oc.OutputContract(classification=getattr(oc, name), topology_configured=True, main_layout="stereo"))}
+    assert permitted == {"CONTRACT_NORMAL_STEREO_FULL_RANGE", "CONTRACT_NORMAL_MONO_FULL_RANGE"}
+
+
+# --- the transport shape ----------------------------------------------------
 
 
 def test_transport_topology_for_shm_ring_names_both_ring_devices():
-    topo = transport_topology_for_coupling(fanin_env={}, outputd_env={}).to_dict()
-    assert topo["name"] == COUPLING_SHM_RING
-    assert topo["fanin_to_camilla"]["transport"] == "shm_ring"
-    assert topo["fanin_to_camilla"]["camilla_capture_device"] == "jts_ring_capture"
-    assert topo["camilla_to_outputd"]["transport"] == "shm_ring"
-    assert topo["camilla_to_outputd"]["camilla_playback_device"] == "jts_ring_playback"
-    # The transport shape names DEVICES, never a latency geometry: one answer
-    # for every ring box cannot describe a per-box chunk/target. The plan
-    # answers that axis twice instead (settings = policy, camilla_emitted =
-    # what the loaded config declares).
+    """An undeclared box IS the ring (ADR-0100)."""
+    topo = transport_topology_for_coupling().to_dict()
+    assert (topo["name"], topo["outputd_content_source"]) == (COUPLING_SHM_RING, "shm_ring")
+    # Spelled out: the ALSA configuration names the same devices.
+    for hop, key, device in (("fanin_to_camilla", "camilla_capture_device", "jts_ring_capture"),
+                             ("camilla_to_outputd", "camilla_playback_device", "jts_ring_playback")):
+        assert (topo[hop]["transport"], topo[hop][key]) == ("shm_ring", device)
+    # The shape names DEVICES, never a latency geometry: one answer for every
+    # ring box cannot describe a per-box chunk and target.
     assert set(topo["camilla"]) == {"capture_resampler"}
-    assert topo["outputd_content_source"] == "shm_ring"
-
-
-# --- shm_ring transport WIRE: resolved, and compared against per-end evidence --
 
 
 def test_shm_ring_transport_reports_the_resolved_wire_not_a_literal(monkeypatch):
-    """/state names the geometry the ring is built to."""
-    import jasper.fanin.coupling as fc
-
-    monkeypatch.setattr(
-        "jasper.route.transport_coherence.resolve_ring_wire",
-        lambda topology=None: fc.RingWire(
-            sample_format="S32_LE",
-            ring_a_channels=2,
-            ring_b_channels=6,
-            period_frames=fc.RING_SLOT_FRAMES,
-        ),
-    )
+    monkeypatch.setattr(transport_coherence, "resolve_ring_wire", lambda topology=None: fc.RingWire(
+        sample_format="S32_LE", ring_a_channels=2, ring_b_channels=6, period_frames=fc.RING_SLOT_FRAMES))
     topo = transport_topology_for_coupling().to_dict()
-    assert topo["fanin_to_camilla"]["format"] == "S32_LE"
-    assert topo["fanin_to_camilla"]["channels"] == 2
-    assert topo["camilla_to_outputd"]["format"] == "S32_LE"
-    assert topo["camilla_to_outputd"]["channels"] == 6
-
-
-def test_shm_ring_channel_axis_fails_on_a_sheared_camilla_config():
-    # The ring header's channel count is compared field-by-field at attach, so a
-    # Camilla config declaring another width fails the ioplug open.
-    errors = transport_coherence_errors(
-        camilla_devices={
-            "capture_device": "jts_ring_capture",
-            "playback_device": "jts_ring_playback",
-            "capture_channels": 2,
-            "playback_channels": 6,
-        },
-    )
-    assert len(errors) == 1
-    assert "playback channels=2" in errors[0]
-    assert "declares 6" in errors[0]
-
-
-def test_shm_ring_channel_axis_is_quiet_when_camilla_agrees():
-    assert (
-        transport_coherence_errors(
-            camilla_devices={
-                "capture_device": "jts_ring_capture",
-                "playback_device": "jts_ring_playback",
-                "capture_channels": 2,
-                "playback_channels": 2,
-            },
-        )
-        == ()
-    )
-
-
-_MARKER_ARMED_ENV = {"JASPER_OUTPUTD_DAC_CONTENT_LANE": "1"}
+    assert [(topo[hop]["format"], topo[hop]["channels"]) for hop in ("fanin_to_camilla", "camilla_to_outputd")] == [
+        ("S32_LE", 2), ("S32_LE", 6)]
 
 
 def test_a_bonded_member_resolves_its_own_shape_and_declares_no_ring_b():
-    """A bonded member is a shape of its own."""
-    from jasper.route.dac_content_ring import (
-        DAC_CONTENT_RING_FILE,
-        DAC_CONTENT_RING_PCM,
-    )
-
-    topology = transport_coherence.transport_topology_for_coupling(
-        outputd_env=_MARKER_ARMED_ENV
-    )
-
-    assert topology.name == TRANSPORT_DAC_CONTENT_RING
-    assert topology.outputd_content_source == "dac_content_ring"
+    topology, solo = (transport_topology_for_coupling(outputd_env=env) for env in (MEMBER_LANE, {}))
+    assert (topology.name, topology.outputd_content_source) == (TRANSPORT_DAC_CONTENT_RING, "dac_content_ring")
     assert "camilla_playback_device" not in topology.camilla_to_outputd
     assert topology.camilla_to_outputd["path"] == DAC_CONTENT_RING_FILE
     assert topology.camilla_to_outputd["outputd_capture_pcm"] == DAC_CONTENT_RING_PCM
-    # Ring A is UNCHANGED on this box: fan-in serves it here like anywhere else.
-    assert (
-        topology.fanin_to_camilla["camilla_capture_device"]
-        == transport_coherence.transport_topology_for_coupling(
-            outputd_env={}
-        ).fanin_to_camilla["camilla_capture_device"]
-    )
+    # Fan-in serves Ring A here like anywhere else.
+    assert topology.fanin_to_camilla["camilla_capture_device"] == solo.fanin_to_camilla["camilla_capture_device"]
 
 
-def test_a_bonded_member_keeps_ring_a_checked_and_claims_no_post_dsp_pair():
-    """The coherence report's branch for the bonded shape."""
-    from jasper.fanin.coupling import RING_CAPTURE_DEVICE
-
-    healthy = transport_coherence.transport_coherence_errors(
-        outputd_env=_MARKER_ARMED_ENV,
-        camilla_devices={
-            "capture_device": RING_CAPTURE_DEVICE,
-            "playback_device": "jts_ring_playback",
-        },
-    )
-    assert healthy == ()
-
-    # The SAME call with only the capture device changed: the one error is
-    # produced by that difference and nothing else.
-    stranded = transport_coherence.transport_coherence_errors(
-        outputd_env=_MARKER_ARMED_ENV,
-        camilla_devices={
-            "capture_device": "jasper_content_capture",
-            "playback_device": "jts_ring_playback",
-        },
-    )
-    assert len(stranded) == 1, stranded
-
-
-def test_the_low_latency_route_names_the_bond():
-    """A bonded member has no CENTRAL ring, so the measured pair is unavailable."""
-    plan = audio_plan.build_audio_runtime_plan(
-        base_env={audio_settings.AUDIO_ROUTE_PROFILE_KEY: ROUTE_USB_LOW_LATENCY_48K},
-        grouping_outputd_env={"JASPER_OUTPUTD_DAC_CONTENT_LANE": "1"},
-    )
-
-    assert plan.route_policy_reason_codes == (audio_plan.ROUTE_POLICY_BONDED_MEMBER,), (
-        plan.route_policy_errors
-    )
+@pytest.mark.parametrize(("outputd_env", "camilla", "named"), [
+    ({}, {"capture_channels": 2, "playback_channels": 2}, ()),
+    # The ring header's channel count is compared field by field at attach, so
+    # a graph that declares another width fails the ioplug open.
+    ({}, {"capture_channels": 2, "playback_channels": 6}, ("playback channels=2", "declares 6")),
+    # A bonded member keeps Ring A checked and claims no post-DSP pair.
+    (MEMBER_LANE, {}, ()),
+    (MEMBER_LANE, {"capture_device": "jasper_content_capture"}, ("jasper_content_capture",)),
+], ids=["agrees", "sheared-width", "bonded", "bonded-stranded"])
+def test_coherence_names_the_one_end_that_disagrees(outputd_env, camilla, named):
+    errors = transport_coherence_errors(outputd_env=outputd_env, camilla_devices={
+        "capture_device": RING_CAPTURE_DEVICE, "playback_device": RING_PLAYBACK_DEVICE, **camilla})
+    assert len(errors) == int(bool(named))
+    assert all(text in errors[0] for text in named)
 
 
 def test_a_shared_topology_reader_reads_once_and_changes_no_verdict(monkeypatch):
     """The pass-scoped saved-topology reader is an optimization, not a verdict."""
-    import jasper.route.ring_readiness as rh
-
-    outputd_env = {
+    armed = {
         "JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT": "1",
         "JASPER_OUTPUTD_SHM_RING_PATH": "/dev/shm/jts-ring/active-content.ring",
     }
     reads: list[int] = []
+    # Built BEFORE the patch: the reader must look its loader up when it reads,
+    # not capture the one that existed when it was made.
+    read_saved_topology = ring_readiness.saved_topology_reader()
+    for module in (transport_coherence, ring_readiness):
+        monkeypatch.setattr(module, "load_topology_for_wire", lambda: reads.append(1))
 
-    def _load():
-        reads.append(1)
-        return None
-
-    # Built BEFORE the patch on purpose: the reader must look its loader up
-    # when it reads, not capture the one that existed when it was made.
-    read_saved_topology = rh.saved_topology_reader()
-    monkeypatch.setattr(transport_coherence, "load_topology_for_wire", _load)
-    monkeypatch.setattr(rh, "load_topology_for_wire", _load)
-
-    unshared = transport_coherence.transport_coherence_errors(outputd_env=outputd_env)
+    unshared = transport_coherence_errors(outputd_env=armed)
     assert len(reads) == 1
 
     reads.clear()
-    shared = transport_coherence.transport_coherence_errors(
-        outputd_env=outputd_env,
-        read_saved_topology=read_saved_topology,
-    )
-    transport_coherence.transport_topology_for_coupling(
-        outputd_env=outputd_env,
-        read_saved_topology=read_saved_topology,
-    )
-
-    assert shared == unshared
+    assert transport_coherence_errors(outputd_env=armed, read_saved_topology=read_saved_topology) == unshared
+    transport_topology_for_coupling(outputd_env=armed, read_saved_topology=read_saved_topology)
     assert len(reads) == 1

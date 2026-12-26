@@ -21,9 +21,9 @@ from jasper.active_speaker.playback_route import (
     MISSING_SOURCE,
 )
 from jasper.output.topology import (
-    OUTPUT_TOPOLOGY_KIND,
     OutputTopology,
 )
+from tests.output_topology_fixtures import saved_topology
 
 
 GENERIC_SINGLE_DAC = "generic_single_dac"
@@ -45,16 +45,7 @@ def _topology(
         hardware["card_id"] = card_id
     if children:
         hardware["child_devices"] = children
-    return OutputTopology.from_mapping({
-        "artifact_schema_version": 1,
-        "kind": OUTPUT_TOPOLOGY_KIND,
-        "topology_id": "t",
-        "name": "n",
-        "status": "draft",
-        "hardware": hardware,
-        "speaker_groups": [],
-        "routing": {},
-    })
+    return saved_topology(hardware=hardware)
 
 
 def test_dac8x_resolves_to_the_active_ring() -> None:

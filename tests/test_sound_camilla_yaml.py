@@ -14,6 +14,7 @@ from jasper.sound.camilla_yaml import (
     extract_room_peqs_from_config_text,
 )
 from jasper.sound.profile import SimpleEq, SoundProfile, build_sound_filters
+from tests.output_topology_fixtures import saved_group, saved_hardware, saved_topology
 
 
 def test_sound_config_preserves_room_peqs_before_preference_eq():
@@ -589,65 +590,18 @@ def test_the_flat_startup_graph_names_both_ring_devices_s32le(monkeypatch):
     assert "volume_limit: 0.0" in yaml
 
 
-def _mono_topology(output_index: int):
-    from jasper.output.topology import OutputTopology
-
-    return OutputTopology.from_mapping({
-        "artifact_schema_version": 1,
-        "kind": "jts_output_topology",
-        "topology_id": "mono",
-        "name": "Mono passive output",
-        "status": "verified",
-        "hardware": {
-            "device_id": "innomaker_hifi_amp_pro",
-            "device_label": "InnoMaker HiFi AMP Pro",
-            "card_id": "sndrpimerusamp",
-            "physical_output_count": 2,
-        },
-        "speaker_groups": [{
-            "id": "main",
-            "label": "Main speaker",
-            "kind": "mono",
-            "mode": "full_range_passive",
-            "channels": [{
-                "role": "full_range",
-                "physical_output_index": output_index,
-                "identity_verified": True,
-            }],
-        }],
-        "routing": {"mono_group_id": "main"},
-    })
+def _mono_topology(output_index: int, hardware: dict | None = None):
+    return saved_topology(
+        saved_group("mono", first=output_index),
+        hardware=hardware or saved_hardware("innomaker_hifi_amp_pro", card_id="sndrpimerusamp"),
+    )
 
 
 def _stereo_topology():
-    from jasper.output.topology import OutputTopology
-
-    return OutputTopology.from_mapping({
-        "artifact_schema_version": 1,
-        "kind": "jts_output_topology",
-        "topology_id": "stereo",
-        "name": "Stereo passive output",
-        "status": "verified",
-        "hardware": {
-            "device_id": "innomaker_hifi_amp_pro",
-            "device_label": "InnoMaker HiFi AMP Pro",
-            "card_id": "sndrpimerusamp",
-            "physical_output_count": 2,
-        },
-        "speaker_groups": [
-            {
-                "id": "left", "label": "Left", "kind": "left",
-                "mode": "full_range_passive",
-                "channels": [{"role": "full_range", "physical_output_index": 0}],
-            },
-            {
-                "id": "right", "label": "Right", "kind": "right",
-                "mode": "full_range_passive",
-                "channels": [{"role": "full_range", "physical_output_index": 1}],
-            },
-        ],
-        "routing": {"main_left_group_id": "left", "main_right_group_id": "right"},
-    })
+    return saved_topology(
+        saved_group("left"), saved_group("right", first=1),
+        hardware=saved_hardware("innomaker_hifi_amp_pro", card_id="sndrpimerusamp"),
+    )
 
 
 def _room_prefix(yaml_text: str, channel: int = 0) -> list[str]:
@@ -722,27 +676,7 @@ def _unconfigured_draft():
 
 def _mono_past_the_graph_topology():
     """A mono cabinet on output 5 of a wide DAC: a claim no graph channel reaches."""
-    from jasper.output.topology import OutputTopology
-
-    return OutputTopology.from_mapping({
-        "artifact_schema_version": 1,
-        "kind": "jts_output_topology",
-        "topology_id": "far",
-        "name": "Mono on a high output",
-        "status": "verified",
-        "hardware": {
-            "device_id": "hifiberry_dac8x",
-            "device_label": "HiFiBerry DAC8x",
-            "physical_output_count": 8,
-            "card_id": "DAC8",
-        },
-        "speaker_groups": [{
-            "id": "main", "label": "Main speaker", "kind": "mono",
-            "mode": "full_range_passive",
-            "channels": [{"role": "full_range", "physical_output_index": 5}],
-        }],
-        "routing": {"mono_group_id": "main"},
-    })
+    return _mono_topology(5, saved_hardware(card_id="DAC8"))
 
 
 def _master_gain_mapping(doc) -> dict[int, list[dict]]:

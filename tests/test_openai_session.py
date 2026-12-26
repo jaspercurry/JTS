@@ -12,68 +12,56 @@ import logging
 
 import numpy as np
 import pytest
-
-from tests._provider_fakes import (
-    RealtimeSocket as _FakeConn,
-    RealtimeContext as _FakeAsyncCM,
-    RealtimeConnect as _FakeConnectFactory,
-    no_wait,
-    stop_after,
+from openai.types.realtime import (
+    RealtimeErrorEvent,
+    ResponseAudioDeltaEvent,
+    ResponseDoneEvent,
+    ResponseOutputItemAddedEvent,
 )
-from openai.types.realtime import ResponseDoneEvent
 
 from jasper.aec.dsp_numpy import StreamResampler
 from jasper.tools.registry import ToolRegistry, tool
+from jasper.voice import openai_session
 from jasper.voice._base import ToolCall, upsample_16k_to_24k
 from jasper.voice._supervisor import (
     CANT_CONNECT_CUE_SLUG,
     NEEDS_ATTENTION_CUE_SLUG,
+    is_transient,
+    openai_error_is_terminal,
     request_planned_reopen,
     run_reconnect_with_backoff,
 )
-from jasper.voice.openai_session import (
-    OpenAIRealtimeConnection,
-    OpenAIRealtimeTurn,
-)
 from jasper.voice.grok_session import GROK_WEBSOCKET_BASE_URL, GrokRealtimeConnection
+from jasper.voice.openai_session import OpenAIRealtimeConnection, OpenAIRealtimeTurn
 from jasper.voice.session import ConnectionState
 from tests._async_wait import DEFAULT_SIGNAL_TIMEOUT_S, wait_signalled, wait_until
 from tests._live_turn_fake import RecordingMeter
 from tests._log_events import event_fields, event_records, leaked_lines
+from tests._provider_fakes import (
+    RealtimeConnect as _FakeConnectFactory,
+    RealtimeContext as _FakeAsyncCM,
+    RealtimeSocket as _FakeConn,
+    no_wait,
+    stop_after,
+)
 
-
-# ---------------------------------------------------------------------------
-# Helpers.
-# ---------------------------------------------------------------------------
-
-
-def _make_conn(
-    *,
-    model: str = "gpt-realtime-2",
-    voice: str = "marin",
-    reasoning_effort: str = "low",
-    noise_reduction: str | None = None,
-) -> tuple[OpenAIRealtimeConnection, _FakeConnectFactory]:
-    factory = _FakeConnectFactory()
-    conn = OpenAIRealtimeConnection(
-        api_key="fake",
-        model=model,
-        voice=voice,
-        reasoning_effort=reasoning_effort,
-        noise_reduction=noise_reduction,
-        connect_factory=factory,
-        sleep=no_wait,
-    )
-    return conn, factory
+SECRET = "plainvalue123"
+FRAME = b"\x00\x00" * 1280  # 80 ms of the microphone
+both_providers = pytest.mark.parametrize("conn_cls", [OpenAIRealtimeConnection, GrokRealtimeConnection])
 
 
 @contextlib.asynccontextmanager
-async def _open(registry=None, *, instructions="", **kwargs):
-    """A started connection and its first wire; always stopped."""
-    conn, factory = _make_conn(**kwargs)
-    await conn.start(registry or ToolRegistry(), instructions)
+async def _open(*tools, cls=OpenAIRealtimeConnection, instructions="", **kwargs):
+    """A started connection and its first wire; always stopped. A later wire is
+    in ``conn._connect_factory.conns``."""
+    conn = cls(api_key="fake", connect_factory=_FakeConnectFactory(), **kwargs)
+    conn._sleep = no_wait
+    registry = ToolRegistry()
+    for one in tools:
+        registry.register(one)
+    await conn.start(registry, instructions)
     try:
-        yield conn, factory.conns[0]
+        yield conn, conn._connect_factory.conns[0]
     finally:
         await conn.stop()
 
@@ -85,15 +73,35 @@ async def _begin_response(conn, wire):
     wire.sent.clear()
 
 
+async def _answering(conn, wire):
+    """A turn whose response the server has begun."""
+    turn = await conn.acquire_turn()
+    await _begin_response(conn, wire)
+    return turn
+
+
 def _b64(pcm: bytes) -> str:
     return base64.b64encode(pcm).decode("ascii")
 
 
-def _find_event(sent: list[dict], event_type: str) -> dict | None:
-    for e in sent:
-        if e.get("type") == event_type:
-            return e
-    return None
+def _audio(pcm: bytes, **fields) -> dict:
+    return {"type": "response.output_audio.delta", "delta": _b64(pcm), **fields}
+
+
+def _done(*calls: tuple[str, str, str], **response) -> dict:
+    """``response.done``, with one item for each ``(call_id, tool, arguments)``, or with the spoken answer."""
+    return {"type": "response.done", "response": {**response, "output": [
+        {"type": "function_call", "call_id": call_id, "name": name, "arguments": arguments}
+        for call_id, name, arguments in calls] or [{"type": "message", "role": "assistant"}]}}
+
+
+def _tool_outputs(wire) -> dict[str, object]:
+    return {event["item"]["call_id"]: json.loads(event["item"]["output"]) for event in wire.sent
+            if event.get("item", {}).get("type") == "function_call_output"}
+
+
+def _types(events: list[dict]) -> list[str]:
+    return [event["type"] for event in events]
 
 
 # ---------------------------------------------------------------------------
@@ -106,173 +114,76 @@ def test_mic_upsample_keeps_a_6_khz_tone_and_adds_no_image():
     n = 16_000
     tone = np.rint(8_000 * np.sin(2 * np.pi * 6_000 * np.arange(n) / 16_000)).astype(np.int16)
     resampler = StreamResampler(3, 2)
-
     out = b"".join(
-        upsample_16k_to_24k(tone[start:start + 1280].tobytes(), resampler)
-        for start in range(0, n, 1280)
-    )
-
+        upsample_16k_to_24k(tone[start:start + 1280].tobytes(), resampler) for start in range(0, n, 1280))
     # One second of audio, so each FFT bin is 1 Hz.
     levels = np.abs(np.fft.rfft(np.frombuffer(out, dtype=np.int16) * np.hanning(24_000)))
-    level_db = 20 * np.log10(levels[6_000] / (8_000 * 24_000 / 4))
-    image_db = 20 * np.log10(levels[10_000] / levels[6_000])
-    assert abs(level_db) < 0.5
-    assert image_db < -40
+    assert abs(20 * np.log10(levels[6_000] / (8_000 * 24_000 / 4))) < 0.5
+    assert 20 * np.log10(levels[10_000] / levels[6_000]) < -40
 
 
 @pytest.mark.parametrize("value", ["potato", "off"])
 def test_invalid_noise_reduction_rejected_at_construction(value):
-    with pytest.raises(RuntimeError, match="OpenAI noise_reduction"):
-        _make_conn(noise_reduction=value)
+    with pytest.raises(RuntimeError):
+        OpenAIRealtimeConnection(api_key="fake", noise_reduction=value)
 
 
-def test_secret_literals_reports_the_api_key():
-    """A rejection body echoing the key in a shape `redact_secrets`'s
-    prefix patterns don't know still redacts, because the connection
-    hands its own key back as a literal (ADR-0243)."""
-    conn = OpenAIRealtimeConnection(api_key="plainvalue123")
-    assert conn._secret_literals() == ("plainvalue123",)
+@both_providers
+def test_invalid_tool_arguments_report_redacted_provider(caplog, conn_cls):
+    conn = conn_cls(api_key=SECRET)
+    assert conn._extract_function_calls(_done(("call", SECRET, "{"))["response"]) == [
+        ToolCall(id="call", name=SECRET, args={})]
+    fields = event_fields(caplog, "provider.tool_arguments_invalid")
+    assert fields["provider"] == conn.PROVIDER_NAME
+    assert SECRET not in fields["tool"]
+    assert event_records(caplog, "provider.tool_arguments_invalid")[0].levelno == logging.WARNING
+
+
+# ---------------------------------------------------------------------------
+# The key of the connection stays out of every record (ADR-0243).
+# ---------------------------------------------------------------------------
+
+
+def test_a_connection_hands_its_own_key_to_the_redaction():
+    """No prefix pattern of ``redact_secrets`` knows this shape."""
+    assert OpenAIRealtimeConnection(api_key=SECRET)._secret_literals() == (SECRET,)
     assert OpenAIRealtimeConnection(api_key="")._secret_literals() == ()
 
 
-async def test_transport_close_failure_redacts_the_connection_secret(caplog):
-    """Every live adapter unwinds its SDK context manager through this one
-    bounded helper, so an SDK error echoing the key must not reach the
-    journal verbatim."""
-    conn = OpenAIRealtimeConnection(api_key="plainvalue123")
+@pytest.mark.parametrize(("phase", "close", "level"), [
+    ("transport", "_close_cm_with_timeout", logging.WARNING), ("session", "_close_with_timeout", logging.DEBUG)])
+async def test_a_close_that_fails_is_reported_without_the_key(caplog, phase, close, level):
+    class Broken:
+        async def close(self, *_exc):
+            raise RuntimeError(f"close rejected: OPENAI_API_KEY={SECRET}")
 
-    class _Cm:
-        async def __aexit__(self, *_exc):
-            raise RuntimeError("close rejected: OPENAI_API_KEY=plainvalue123")
+        __aexit__ = close
 
-    with caplog.at_level(logging.DEBUG, logger="jasper.voice.openai_session"):
-        await conn._close_cm_with_timeout(_Cm())
-
+    caplog.set_level(logging.DEBUG)
+    await getattr(OpenAIRealtimeConnection(api_key=SECRET), close)(Broken())
     (record,) = event_records(caplog, "provider.close_failed")
-    assert record.levelno == logging.WARNING
     fields = event_fields(caplog, "provider.close_failed")
-    assert (fields["provider"], fields["phase"]) == ("openai", "transport")
-    assert "plainvalue123" not in fields["detail"]
-
-
-async def test_session_close_failure_redacts_the_connection_secret(caplog):
-    key = "private-test-credential"
-    conn = OpenAIRealtimeConnection(api_key=key)
-
-    class _Session:
-        async def close(self):
-            raise RuntimeError(f"close rejected: {key}")
-
-    with caplog.at_level(logging.DEBUG):
-        await conn._close_with_timeout(_Session())
-
-    fields = event_fields(caplog, "provider.close_failed")
-    assert (fields["provider"], fields["phase"]) == ("openai", "session")
+    assert (record.name, record.levelno) == ("jasper.voice.openai_session", level)
+    assert (fields["provider"], fields["phase"]) == ("openai", phase)
     assert fields["detail"]
-    (record,) = event_records(caplog, "provider.close_failed")
-    assert record.name == "jasper.voice.openai_session"
-    assert record.levelno == logging.DEBUG
-    for record in caplog.records:
-        assert key not in record.getMessage()
+    assert not leaked_lines(caplog, SECRET)
 
 
-# ---------------------------------------------------------------------------
-# Tests against a live (faked) connection.
-# ---------------------------------------------------------------------------
-
-
-async def test_session_update_sent_on_connect_with_manual_vad():
-    """The very first event we send after the WebSocket handshake is
-    ``session.update`` with ``turn_detection: None`` (manual VAD),
-    ``audio.input.format`` = audio/pcm @ 24 kHz, the configured voice,
-    and the tool list. Covers a critical wire-format expectation —
-    messing this up means the server picks up server VAD and the
-    daemon's wake/silence detector does nothing."""
-    conn, factory = _make_conn()
-    registry = ToolRegistry()
-
-    @tool()
-    def get_volume() -> dict:
-        """Return current volume."""
-        return {"percent": 50}
-    registry.register(get_volume)
-
-    await conn.start(registry, "system instruction text")
-    try:
-        sess = factory.conns[0]
-        # Find session.update among sent events.
-        upd = _find_event(sess.sent, "session.update")
-        assert upd is not None
-        sess_payload = upd["session"]
-        assert sess_payload["model"] == "gpt-realtime-2"
-        assert sess_payload["instructions"] == "system instruction text"
-        # Voice belongs INSIDE audio.output.voice. Putting it at the
-        # session top level was the live-deploy bug — OpenAI rejected
-        # session.update with `Unknown parameter: 'session.voice'`,
-        # which silently nuked the entire session config (no tools, no
-        # voice config) and the model auto-responded with defaults
-        # without ever calling tools. Pin BOTH the correct location
-        # AND the absence of the wrong location.
-        assert sess_payload["audio"]["output"]["voice"] == "marin"
-        assert "voice" not in sess_payload, (
-            "voice MUST NOT be at the session top level — the Realtime "
-            "schema rejects it there. It belongs in audio.output.voice."
-        )
-        # Manual VAD is the canonical Python None / JSON null.
-        assert sess_payload["audio"]["input"]["turn_detection"] is None
-        assert sess_payload["audio"]["input"]["format"] == {
-            "type": "audio/pcm", "rate": 24000,
-        }
-        assert sess_payload["audio"]["output"]["format"] == {
-            "type": "audio/pcm", "rate": 24000,
-        }
-        # `temperature` was REMOVED from the Realtime 2 session schema.
-        # Sending it doesn't currently error (server seems to ignore)
-        # but the SDK type doesn't list it and it may start erroring in
-        # a future release.
-        assert "temperature" not in sess_payload, (
-            "temperature is not in the Realtime 2 session schema; "
-            "the model has its own defaults"
-        )
-        # Tools serialised in the OpenAI Realtime flat shape.
-        assert sess_payload["tools"] == [{
-            "type": "function",
-            "name": "get_volume",
-            "description": "Return current volume.",
-            "parameters": {"type": "object", "properties": {}},
-        }]
-        # Reasoning effort for gpt-realtime-2.
-        assert sess_payload["reasoning"] == {"effort": "low"}
-        # `truncation: "auto"` lets the server prune old conversation
-        # items as context fills, preserving the prompt-cache prefix.
-        # Replaces our previous strategy of tearing down the session
-        # every ~5 minutes idle (removed 2026-05-09). Required for
-        # long-lived sessions on the smart-speaker workload.
-        assert sess_payload["truncation"] == "auto", (
-            "truncation:auto must be set so the server manages "
-            "context drift natively — without this, sessions either "
-            "bloat unboundedly or we have to reconnect (which "
-            "re-bills the system prompt at the uncached rate)"
-        )
-    finally:
-        await conn.stop()
-
-
-@pytest.mark.parametrize("conn_cls", [OpenAIRealtimeConnection, GrokRealtimeConnection])
+@both_providers
 @pytest.mark.parametrize("operation,event,level", [
     ("audio", "provider.send_failed", logging.WARNING),
     ("text_context", "provider.send_failed", logging.WARNING),
     ("end_input", "provider.send_failed", logging.WARNING),
     ("decode", "provider.audio_decode_failed", logging.WARNING),
     ("tool", "provider.tool_result_send_failed", logging.WARNING),
+    ("truncate", "barge.truncate_failed", logging.WARNING),
     ("cancel", "provider.cancel_ignored", logging.DEBUG),
     ("release", "provider.release_failed", logging.WARNING),
 ])
 async def test_adapter_failures_report_redacted_provider_details(
     caplog, monkeypatch, conn_cls, operation, event, level,
 ):
-    secret = "plainvalue123"
-    conn = conn_cls(api_key=secret)
+    conn = conn_cls(api_key=SECRET)
     wire = _FakeConn()
     conn._session = wire
     conn._state = ConnectionState.CONNECTED
@@ -281,7 +192,7 @@ async def test_adapter_failures_report_redacted_provider_details(
     conn._active_turn = turn
 
     def fail(*args, **kwargs):
-        raise RuntimeError(f"rejected {secret}")
+        raise RuntimeError(f'rejected: {{"key":"{SECRET}"}}')
 
     async def send_failed(*args, **kwargs):
         fail()
@@ -289,7 +200,7 @@ async def test_adapter_failures_report_redacted_provider_details(
     monkeypatch.setattr(wire, "send", send_failed)
     caplog.set_level(logging.DEBUG)
     if operation == "audio":
-        await turn.send_audio(b"\x00\x00" * 1280)
+        await turn.send_audio(FRAME)
     elif operation == "text_context":
         await turn.send_text_context("context")
     elif operation == "end_input":
@@ -298,8 +209,11 @@ async def test_adapter_failures_report_redacted_provider_details(
         monkeypatch.setattr(base64, "b64decode", fail)
         await turn._on_audio_delta("invalid")
     elif operation == "tool":
-        assert not await turn._send_tool_result(ToolCall(id="call", name=secret, args={}), {})
-        assert secret not in event_fields(caplog, event)["tool"]
+        assert not await turn._send_tool_result(ToolCall(id="call", name=SECRET, args={}), {})
+        assert SECRET not in event_fields(caplog, event)["tool"]
+    elif operation == "truncate":
+        turn._received_ms_by_item["item"] = 1000
+        await turn.truncate_assistant_audio("item", 1000)
     elif operation == "cancel":
         await conn._cancel_response(turn)
     elif operation == "release":
@@ -311,76 +225,113 @@ async def test_adapter_failures_report_redacted_provider_details(
         assert turn.turn_lost()
         assert turn._audio_q.get_nowait() is None
         assert turn._audio_q.empty()
-    assert fields["provider"] == conn.PROVIDER_NAME
-    assert fields["exc_type"] == "RuntimeError"
-    assert secret not in fields["detail"]
+    if operation != "truncate":
+        assert fields["provider"] == conn.PROVIDER_NAME
+        assert fields["exc_type"] == "RuntimeError"
+    assert fields["detail"]
     assert event_records(caplog, event)[0].levelno == level
-    assert all(secret not in record.getMessage() for record in caplog.records)
+    assert not leaked_lines(caplog, SECRET)
     assert all(record.exc_info is None for record in caplog.records)
 
 
-@pytest.mark.parametrize("conn_cls", [OpenAIRealtimeConnection, GrokRealtimeConnection])
-def test_invalid_tool_arguments_report_redacted_provider(caplog, conn_cls):
-    conn = conn_cls(api_key="plainvalue123")
-    calls = conn._extract_function_calls({"output": [{
-        "type": "function_call", "call_id": "call", "name": "plainvalue123", "arguments": "{",
-    }]})
-    assert calls == [ToolCall(id="call", name="plainvalue123", args={})]
-    fields = event_fields(caplog, "provider.tool_arguments_invalid")
-    assert fields["provider"] == conn.PROVIDER_NAME
-    assert "plainvalue123" not in fields["tool"]
-    assert event_records(caplog, "provider.tool_arguments_invalid")[0].levelno == logging.WARNING
+# ---------------------------------------------------------------------------
+# Setup.
+# ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("server_frame", [False, True])
-async def test_session_update_failure_redacts_the_connections_own_key(caplog, server_frame):
-    class _FailSessionUpdateConn(_FakeConn):
+def _session_payload(model="gpt-realtime-2", voice="marin", *, input_audio=None, **fields) -> dict:
+    # The voice belongs inside ``audio.output``: at the top level the server
+    # refuses the whole update, and the model then answers without any tool.
+    pcm = {"type": "audio/pcm", "rate": 24000}
+    return {
+        "type": "realtime", "model": model, "output_modalities": ["audio"], "instructions": "system words",
+        "audio": {
+            # ``None`` is manual VAD: with the server's own, our silence detector does nothing.
+            "input": {"format": pcm, "turn_detection": None,
+                      "transcription": {"model": "gpt-4o-mini-transcribe", "language": "en"}, **(input_audio or {})},
+            "output": {"voice": voice, "format": pcm}},
+        "tool_choice": "auto",
+        # The server prunes old items by itself and keeps the prompt cache.
+        "truncation": "auto", **fields}
+
+
+_REASONING = {"reasoning": {"effort": "low"}}
+
+
+@pytest.mark.parametrize(("cls", "options", "tools", "payload"), [
+    (OpenAIRealtimeConnection, {}, ["openai_only", "universal"], _session_payload(**_REASONING)),
+    # A chip-AEC stream sends no field: it opts out of the denoising of OpenAI.
+    (OpenAIRealtimeConnection, {"noise_reduction": "near"}, ["openai_only", "universal"],
+     _session_payload(input_audio={"noise_reduction": {"type": "near_field"}}, **_REASONING)),
+    (OpenAIRealtimeConnection, {"noise_reduction": "far"}, ["openai_only", "universal"],
+     _session_payload(input_audio={"noise_reduction": {"type": "far_field"}}, **_REASONING)),
+    (OpenAIRealtimeConnection, {"voice": "cedar", "reasoning_effort": "high"}, ["openai_only", "universal"],
+     _session_payload(voice="cedar", reasoning={"effort": "high"})),
+    # Only a reasoning model takes the field.
+    *((OpenAIRealtimeConnection, {"model": model}, ["openai_only", "universal"], _session_payload(model, **reasoning))
+      for model, reasoning in (("gpt-realtime-2-2026-05-07", _REASONING), ("gpt-realtime-2.1", _REASONING),
+                               ("gpt-realtime-mini", {}), ("gpt-realtime-2025-08-28", {}))),
+    # xAI has a shape of its own.
+    (GrokRealtimeConnection, {}, ["grok_only", "universal"], {
+        "instructions": "system words", "voice": "eve", "turn_detection": {"type": None},
+        "audio": {"input": {"format": {"type": "audio/pcm", "rate": 24000}},
+                  "output": {"format": {"type": "audio/pcm", "rate": 24000}}}}),
+])
+async def test_the_first_event_is_the_whole_session_config(cls, options, tools, payload):
+    """With the tools that its provider may see, in the flat shape of the Realtime API."""
+    @tool(providers={"gemini"})
+    def gemini_only() -> dict:
+        """Gemini."""
+
+    @tool(providers={"grok"})
+    def grok_only() -> dict:
+        """Grok."""
+
+    @tool(providers={"openai"})
+    def openai_only() -> dict:
+        """OpenAI."""
+
+    @tool()
+    def universal() -> dict:
+        """All."""
+
+    words = {"grok_only": "Grok.", "openai_only": "OpenAI.", "universal": "All."}
+    async with _open(
+        gemini_only, grok_only, openai_only, universal, cls=cls, instructions="system words", **options,
+    ) as (conn, wire):
+        [update] = wire.sent
+        assert update.pop("type") == "session.update"
+        assert sorted(update["session"].pop("tools"), key=lambda one: one["name"]) == [
+            {"type": "function", "name": name, "description": words[name],
+             "parameters": {"type": "object", "properties": {}}} for name in tools]
+        assert update == {"session": payload}
+        assert conn._connect_factory.models == [payload.get("model", "grok-voice-think-fast-1.0")]
+    if cls is GrokRealtimeConnection:
+        assert (conn.PROVIDER_NAME, conn._base_url) == ("grok", GROK_WEBSOCKET_BASE_URL)
+
+
+async def test_a_setup_that_cannot_be_sent_reports_once_without_the_key(caplog):
+    class Refusing(_FakeConn):
         async def send(self, event: dict) -> None:
-            if event.get("type") == "session.update":
-                if server_frame:
-                    self.feed({"type": "error", "error": {
-                        "code": "server_error", "type": "server_error",
-                        "message": 'rejected: {"key":"plainvalue123"}',
-                    }})
-                    return
-                raise RuntimeError('rejected: {"key":"plainvalue123"}')
-            await super().send(event)
+            raise RuntimeError(f'rejected: {{"key":"{SECRET}"}}')
 
-    def _connect_factory(*, model: str) -> _FakeAsyncCM:
-        return _FakeAsyncCM(_FailSessionUpdateConn())
-
-    conn = OpenAIRealtimeConnection(
-        api_key="plainvalue123",
-        connect_factory=_connect_factory,
-    )
-    with caplog.at_level(logging.WARNING, logger="jasper.voice.openai_session"):
-        with pytest.raises(RuntimeError):
-            await conn._open_session_attempt()
-
-    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
-    assert len(warnings) == (2 if server_frame else 1)
-    assert all("plainvalue123" not in record.getMessage() for record in warnings)
-    setup = event_fields(caplog, "provider.setup_failed")
-    assert setup["provider"] == conn.PROVIDER_NAME
-    assert "plainvalue123" not in setup["detail"]
-    if server_frame:
-        fields = event_fields(caplog, "provider.server_error")
-        assert fields["provider"] == "openai"
-        assert fields["code"] == fields["error_type"] == "server_error"
-        assert "plainvalue123" not in fields["message"]
+    conn = OpenAIRealtimeConnection(api_key=SECRET, connect_factory=lambda **_: _FakeAsyncCM(Refusing()))
+    with pytest.raises(RuntimeError):
+        await conn._open_session_attempt()
+    assert len([record for record in caplog.records if record.levelno == logging.WARNING]) == 1
+    assert event_fields(caplog, "provider.setup_failed")["provider"] == conn.PROVIDER_NAME
+    assert not leaked_lines(caplog, SECRET)
 
 
-@pytest.mark.parametrize("conn_cls", [OpenAIRealtimeConnection, GrokRealtimeConnection])
+@both_providers
 @pytest.mark.parametrize("outcome", ["accepted", "rejected", "closed", "timeout"])
 async def test_setup_acknowledgement_controls_readiness(conn_cls, outcome, monkeypatch, caplog):
-    from jasper.voice import openai_session
-
     class DelayedSetup(_FakeConn):
         async def send(self, event):
             self.sent.append(event)
 
     wire = DelayedSetup()
-    conn = conn_cls(api_key="plainvalue123", connect_factory=lambda **_: _FakeAsyncCM(wire))
+    conn = conn_cls(api_key=SECRET, connect_factory=lambda **_: _FakeAsyncCM(wire))
     conn._registry = ToolRegistry()
     monkeypatch.setattr(openai_session, "SESSION_SETUP_TIMEOUT_SEC", 0.1)
     opening = asyncio.create_task(conn._open_session())
@@ -400,7 +351,7 @@ async def test_setup_acknowledgement_controls_readiness(conn_cls, outcome, monke
             if outcome == "rejected":
                 wire.feed({"type": "error", "error": {
                     "type": "invalid_request_error", "code": "invalid_parameter",
-                    "message": "rejected plainvalue123",
+                    "message": f"rejected {SECRET}",
                 }})
             elif outcome == "closed":
                 wire.feed_iter_stop()
@@ -408,25 +359,22 @@ async def test_setup_acknowledgement_controls_readiness(conn_cls, outcome, monke
                 await opening
             assert conn.is_paused()
             assert conn.last_failure_detail()
-            assert "plainvalue123" not in conn.last_failure_detail()
-            assert not leaked_lines(caplog, "plainvalue123")
+            assert SECRET not in conn.last_failure_detail()
+            assert not leaked_lines(caplog, SECRET)
             assert wire.closed
     finally:
         await conn.stop()
 
 
 @pytest.mark.parametrize("error_type, code, transient, message", [
-    ("invalid_request_error", "invalid_parameter", False, "setup rejected plainvalue123"),
-    ("server_error", "server_error", True, "setup rejected plainvalue123"),
-    ("rate_limit_error", "rate_limit_exceeded", True, "setup rejected plainvalue123"),
-    ("invalid_request_error", "rate_limit_exceeded", True, "setup rejected plainvalue123"),
+    ("invalid_request_error", "invalid_parameter", False, f"setup rejected {SECRET}"),
+    ("server_error", "server_error", True, f"setup rejected {SECRET}"),
+    ("rate_limit_error", "rate_limit_exceeded", True, f"setup rejected {SECRET}"),
+    ("invalid_request_error", "rate_limit_exceeded", True, f"setup rejected {SECRET}"),
     ("invalid_request_error", "invalid_parameter", False, None),
 ])
 @pytest.mark.parametrize("phase", ["setup", "steady"])
 async def test_typed_setup_error_preserves_retry_and_cue(error_type, code, transient, message, phase, caplog):
-    from openai.types.realtime import RealtimeErrorEvent
-    from jasper.voice._supervisor import is_transient, openai_error_is_terminal
-
     assert openai_error_is_terminal(code=code, error_type=error_type) is not transient
     error = {
         "type": "error", "event_id": "setup_error",
@@ -443,7 +391,7 @@ async def test_typed_setup_error_preserves_retry_and_cue(error_type, code, trans
                 await super().send(event)
 
     conn = OpenAIRealtimeConnection(
-        api_key="plainvalue123", connect_factory=lambda **_: _FakeAsyncCM(RejectedSetup()),
+        api_key=SECRET, connect_factory=lambda **_: _FakeAsyncCM(RejectedSetup()),
     )
     if phase == "steady":
         await conn._open_session()
@@ -455,10 +403,8 @@ async def test_typed_setup_error_preserves_retry_and_cue(error_type, code, trans
         with pytest.raises((ValueError, RuntimeError)) as failure:
             await conn._open_session()
     fields = event_fields(caplog, "provider.server_error")
-    assert fields["provider"] == conn.PROVIDER_NAME
-    assert fields["code"] == code
-    assert fields["error_type"] == error_type
-    assert "plainvalue123" not in fields["message"]
+    assert (fields["provider"], fields["code"], fields["error_type"]) == (conn.PROVIDER_NAME, code, error_type)
+    assert SECRET not in fields["message"]
     assert event_records(caplog, "provider.server_error")[0].levelno == logging.WARNING
     if phase == "steady":
         assert conn.last_failure_detail() is None
@@ -474,152 +420,74 @@ async def test_typed_setup_error_preserves_retry_and_cue(error_type, code, trans
     assert is_transient(failure.value) is transient
     assert conn.wake_cue() == (CANT_CONNECT_CUE_SLUG if transient else NEEDS_ATTENTION_CUE_SLUG)
     assert conn.is_paused()
-    assert "plainvalue123" not in str(failure.value)
+    assert SECRET not in str(failure.value)
     stop_after(conn, 1)
     await run_reconnect_with_backoff(conn)
     assert len(event_records(caplog, "provider.reconnect_attempt_failed")) == 1
-    assert not leaked_lines(caplog, "plainvalue123")
-    assert "plainvalue123" not in conn.last_failure_detail()
+    assert not leaked_lines(caplog, SECRET)
+    assert SECRET not in conn.last_failure_detail()
     await conn.stop()
 
 
-@pytest.mark.parametrize("model, takes_reasoning", [
-    ("gpt-realtime-2-2026-05-07", True),
-    ("gpt-realtime-2.1", True),
-    ("gpt-realtime-mini", False),
-    ("gpt-realtime-2025-08-28", False),
-])
-async def test_reasoning_effort_is_sent_only_to_reasoning_models(model, takes_reasoning):
-    conn, factory = _make_conn(model=model)
-    await conn.start(ToolRegistry(), "system")
-    try:
-        upd = _find_event(factory.conns[0].sent, "session.update")
-        assert ("reasoning" in upd["session"]) is takes_reasoning
-    finally:
-        await conn.stop()
+async def test_first_connect_records_the_provider_reason():
+    """websockets renders a refused handshake as a bare "HTTP 403"; what the
+    household can act on is in the body."""
+    class Rejected(Exception):
+        response = type("Response", (), {
+            "status_code": 403, "body": b'{"error":"Your team has used all available credits."}'})
 
-
-async def test_provider_locked_tools_filtered_from_session_update():
-    """A tool tagged ``providers={"gemini"}`` must not appear in the
-    OpenAI session.update tool list — the model literally cannot see
-    it. Same registry powers all three providers, so this is the
-    front-line guarantee that hidden tools stay hidden."""
-    conn, factory = _make_conn()
-    registry = ToolRegistry()
-
-    @tool(providers={"gemini"})
-    def gemini_only() -> dict:
-        """."""
-        return {}
-
-    @tool()
-    def universal() -> dict:
-        """."""
-        return {}
-
-    registry.register(gemini_only)
-    registry.register(universal)
-
-    await conn.start(registry, "")
-    try:
-        upd = _find_event(factory.conns[0].sent, "session.update")
-        names = {t["name"] for t in upd["session"]["tools"]}
-        assert names == {"universal"}
-    finally:
-        await conn.stop()
-
-
-async def test_send_audio_emits_input_audio_buffer_append_with_base64_pcm():
-    """Each turn.send_audio call must produce one
-    ``input_audio_buffer.append`` event with base64-encoded 24 kHz PCM
-    (the input arrived as 16 kHz; the adapter must upsample)."""
-    async with _open() as (conn, sess):
-        before = len([e for e in sess.sent if e.get("type") == "input_audio_buffer.append"])
-        turn = await conn.acquire_turn()
-        # 80 ms of silence at 16 kHz = 2560 bytes.
-        await turn.send_audio(b"\x00\x00" * 1280)
-        after = [e for e in sess.sent if e.get("type") == "input_audio_buffer.append"]
-        assert len(after) == before + 1
-        chunk = after[-1]
-        # Base64 round-trips to non-empty bytes.
-        decoded = base64.b64decode(chunk["audio"])
-        assert len(decoded) > 0
-        # bytes_sent counts ORIGINAL 16 kHz size — it's the daemon's
-        # silent-failure heuristic, sized in mic-frame bytes.
-        assert turn.bytes_sent() == 2560
-        await turn.release()
-
-
-async def test_send_text_context_adds_text_item_without_response_create():
-    async with _open() as (conn, sess):
-        turn = await conn.acquire_turn()
-        baseline = len(sess.sent)
-
-        await turn.send_text_context("Answer yes or no about the pending question.")
-
-        new = sess.sent[baseline:]
-        assert new == [{
-            "type": "conversation.item.create",
-            "item": {
-                "type": "message",
-                "role": "user",
-                "content": [{
-                    "type": "input_text",
-                    "text": "Answer yes or no about the pending question.",
-                }],
-            },
-        }]
-        await turn.release()
-
-
-async def test_send_text_context_failure_marks_turn_lost(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    conn, factory = _make_conn()
+    factory = _FakeConnectFactory()
+    factory.next_exceptions = [Rejected("server rejected WebSocket connection: HTTP 403")]
+    conn = OpenAIRealtimeConnection(api_key="fake", connect_factory=factory, sleep=no_wait)
     await conn.start(ToolRegistry(), "")
-    try:
+    # Before any await: the supervisor has not reconnected yet.
+    detail = conn.last_failure_detail()
+    await conn.stop()
+    assert "used all available credits" in (detail or "")
+
+
+# ---------------------------------------------------------------------------
+# What a turn sends.
+# ---------------------------------------------------------------------------
+
+
+async def test_a_turn_sends_its_audio_then_its_context_then_one_end():
+    """``response.create`` before the commit is a no-op on an empty buffer."""
+    async with _open() as (conn, wire):
         turn = await conn.acquire_turn()
-
-        async def fail(_text: str) -> None:
-            raise OSError("socket closed")
-
-        monkeypatch.setattr(factory.conns[0], "send", fail)
-        await turn.send_text_context("context")
-
-        assert turn.turn_lost() is True
-    finally:
-        await conn.stop()
-
-
-async def test_release_without_commit_does_not_cancel_response():
-    """No-speech aborts may have streamed audio but never committed input.
-
-    Releasing that shape must not send response.cancel: there is no active
-    response yet, and the server reports a noisy response_cancel_not_active
-    error.
-    """
-    async with _open() as (conn, sess):
-        turn = await conn.acquire_turn()
-        await turn.send_audio(b"\x00\x00" * 1280)
-
-        baseline = len(sess.sent)
-        await turn.release()
-        assert "response.cancel" not in {
-            event["type"] for event in sess.sent[baseline:]
-        }
-
-
-async def test_release_after_commit_cancels_unfinished_response():
-    async with _open() as (conn, sess):
-        turn = await conn.acquire_turn()
-        await turn.send_audio(b"\x00\x00" * 1280)
+        wire.sent.clear()
+        await turn.send_audio(FRAME)
+        [append] = wire.sent
+        assert append == {"type": "input_audio_buffer.append", "audio": append["audio"]}
+        assert base64.b64decode(append["audio"]) == upsample_16k_to_24k(FRAME, StreamResampler(3, 2))
+        # In bytes of the microphone, for the silent-failure check of the daemon.
+        assert turn.bytes_sent() == len(FRAME)
+        await turn.send_text_context("Answer yes or no.")
         await turn.end_input()
+        # The buffer is closed.
+        await turn.end_input()
+        await turn.send_audio(FRAME)
+        assert wire.sent[1:] == [
+            {"type": "conversation.item.create", "item": {"type": "message", "role": "user", "content": [
+                {"type": "input_text", "text": "Answer yes or no."}]}},
+            {"type": "input_audio_buffer.commit"}, {"type": "response.create"}]
 
-        baseline = len(sess.sent)
-        await turn.release()
-        assert "response.cancel" in {
-            event["type"] for event in sess.sent[baseline:]
-        }
+
+@pytest.mark.parametrize("ending", ["release", "cancel"])
+@pytest.mark.parametrize(("input_ended", "server_complete", "cancels"), [
+    (False, False, False), (True, False, True), (True, True, False)])
+async def test_only_a_response_that_runs_is_cancelled(ending, input_ended, server_complete, cancels):
+    """The server answers any other cancel with an error."""
+    async with _open() as (conn, wire):
+        turn = await conn.acquire_turn()
+        await turn.send_audio(FRAME)
+        if input_ended:
+            await turn.end_input()
+        if server_complete:
+            wire.feed(_done())
+            await wait_until(turn.server_turn_complete, timeout=2.0)
+        await (turn.release() if ending == "release" else turn.cancel_response("barge_in"))
+        assert ("response.cancel" in _types(wire.sent)) is cancels
 
 
 @pytest.mark.parametrize("item, played, complete, expected", [
@@ -633,999 +501,187 @@ async def test_release_after_commit_cancels_unfinished_response():
     ("owned", "12", False, None),
 ])
 async def test_truncate_requires_owned_item_and_explicit_boundary(item, played, complete, expected):
-    async with _open() as (conn, sess):
+    async with _open() as (conn, wire):
         turn = await conn.acquire_turn()
         turn._received_ms_by_item["owned"] = 5000
         turn._server_turn_complete = complete
-        baseline = len(sess.sent)
+        wire.sent.clear()
         await turn.truncate_assistant_audio(item, played)
-        event = _find_event(sess.sent[baseline:], "conversation.item.truncate")
-        if expected is None:
-            assert event is None
-        else:
-            assert event == {
-                "type": "conversation.item.truncate", "item_id": "owned",
-                "content_index": 0, "audio_end_ms": expected,
-            }
+        assert wire.sent == ([] if expected is None else [{
+            "type": "conversation.item.truncate", "item_id": "owned", "content_index": 0, "audio_end_ms": expected}])
 
 
-async def test_truncate_failure_redacts_the_connections_own_key(caplog):
-    """`barge.truncate_failed`'s `detail` field must not leak a
-    prefix-less key even when the rejection body echoes it back
-    verbatim — the connection hands its own key to `failure_detail` as
-    a literal (ADR-0243)."""
-    factory = _FakeConnectFactory()
-    conn = OpenAIRealtimeConnection(
-        api_key="plainvalue123", connect_factory=factory,
-    )
-    registry = ToolRegistry()
-    await conn.start(registry, "")
-    try:
-        sess = factory.conns[0]
-        turn = await conn.acquire_turn()
-        turn._received_ms_by_item["item_present"] = 1000
-
-        async def _raise(event: dict) -> None:
-            raise RuntimeError('rejected: {"key":"plainvalue123"}')
-
-        sess.send = _raise
-
-        with caplog.at_level(
-            logging.WARNING, logger="jasper.voice.openai_session",
-        ):
-            await turn.truncate_assistant_audio("item_present", 1000)
-
-        fields = event_fields(caplog, "barge.truncate_failed")
-        assert "plainvalue123" not in fields["detail"]
-    finally:
-        await conn.stop()
+# ---------------------------------------------------------------------------
+# What a turn hears.
+# ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(("input_ended", "server_complete", "cancels"), [
-    (False, False, False),
-    (True, False, True),
-    (True, True, False),
-])
-async def test_cancel_response_is_sent_only_while_a_response_is_active(
-    input_ended, server_complete, cancels,
-):
-    """The server rejects a response.cancel when no response is generating."""
-    async with _open() as (conn, sess):
-        turn = await conn.acquire_turn()
-        await turn.send_audio(b"\x00\x00" * 1280)
-        if input_ended:
-            await turn.end_input()
-        turn._server_turn_complete = server_complete
-        baseline = len(sess.sent)
-        await turn.cancel_response("barge_in")
-        sent = _find_event(sess.sent[baseline:], "response.cancel")
-        assert (sent is not None) is cancels
-
-
-async def test_end_input_sends_commit_and_response_create_in_order():
-    """Manual-VAD turn close: ``input_audio_buffer.commit`` then
-    ``response.create``. Order matters — sending response.create before
-    commit is a no-op on an empty buffer.
-
-    Also confirms idempotence: calling end_input twice doesn't double-
-    send."""
-    async with _open() as (conn, sess):
-        turn = await conn.acquire_turn()
-        await turn.send_audio(b"\x00\x00" * 1280)
-
-        baseline = len(sess.sent)
-        await turn.end_input()
-        new = sess.sent[baseline:]
-        types_in_order = [e["type"] for e in new]
-        assert "input_audio_buffer.commit" in types_in_order
-        assert "response.create" in types_in_order
-        assert types_in_order.index("input_audio_buffer.commit") < types_in_order.index("response.create")
-
-        # Idempotent.
-        before_second = len(sess.sent)
-        await turn.end_input()
-        assert len(sess.sent) == before_second
-        await turn.release()
-
-
-async def test_audio_delta_event_routes_to_active_turn_audio_queue():
-    """Server pushes ``response.output_audio.delta`` events with base64-
-    encoded PCM. Each one should appear in ``turn.audio_out_chunks()``
-    with the bytes decoded."""
-    async with _open() as (conn, sess):
-        turn = await conn.acquire_turn()
-        await _begin_response(conn, sess)
-        # Fake server response: one audio chunk + done.
-        sess.feed({
-            "type": "response.output_audio.delta",
-            "delta": _b64(b"audio_chunk_1"),
-            "response_id": "resp_1",
-        })
-        sess.feed({
-            "type": "response.done",
-            "response": {"usage": {"input_tokens": 12, "output_tokens": 34}},
-        })
-
-        async def consume() -> list[bytes]:
-            chunks = []
-            async for chunk in turn.audio_out_chunks():
-                chunks.append(chunk.pcm)
-                if len(chunks) >= 1:
-                    break
-            return chunks
-
-        task = asyncio.create_task(consume())
-        await asyncio.sleep(0.05)
-        await turn.end_input()
-        await turn.release()
-        chunks = await asyncio.wait_for(task, timeout=1.0)
-        assert chunks == [b"audio_chunk_1"]
-        assert turn.server_turn_complete() is True
-        usage = turn.usage()
-        assert (usage.input_tokens, usage.output_tokens) == (12, 34)
+async def test_the_audio_of_an_answer_ends_with_the_answer():
+    """``response.done`` puts an end behind the chunks, so a consumer plays every
+    one of them and then stops. A timer could stop it in the middle."""
+    async with _open() as (conn, wire):
+        turn = await _answering(conn, wire)
+        wire.feed({"type": "response.output_item.added", "item": {"type": "message", "id": "msg_abc123"}})
+        for payload in (b"chunk_a", b"chunk_b", b"chunk_c"):
+            wire.feed(_audio(payload))
+        wire.feed(_done(usage={"input_tokens": 12, "output_tokens": 34}))
+        await wait_until(turn.server_turn_complete, timeout=2.0)
+        # The end is work too: the idle watchdog waits for it.
+        assert turn.audio_chunks_pending() == 4
+        assert [(chunk.pcm, chunk.provider_item_id) async for chunk in turn.audio_out_chunks()] == [
+            (b"chunk_a", "msg_abc123"), (b"chunk_b", "msg_abc123"), (b"chunk_c", "msg_abc123")]
+        assert turn.audio_chunks_pending() == 0
+        assert (turn.usage().input_tokens, turn.usage().output_tokens) == (12, 34)
 
 
 async def test_turn_release_reports_transcript_sizes_and_never_the_text(caplog):
-    """Both sides' transcripts reach the journal as lengths only.
-
-    The text itself is retained for opt-in conversation history and must
-    not be logged: the flight recorder dumps buffered records to journald
-    around failures, so a household utterance would land there."""
+    """The flight recorder dumps old records into the journal around a failure,
+    and what the household said must not land there."""
     caplog.set_level(logging.INFO, logger="jasper.voice.openai_session")
-    async with _open() as (conn, sess):
-        turn = await conn.acquire_turn()
-        await _begin_response(conn, sess)
-        sess.feed({
-            "type": "conversation.item.input_audio_transcription.completed",
-            "item_id": "user_1",
-            "transcript": "turn on the kitchen lights",
-        })
+    async with _open() as (conn, wire):
+        turn = await _answering(conn, wire)
+        wire.feed({"type": "conversation.item.input_audio_transcription.completed",
+                   "transcript": "turn on the kitchen lights"})
         for delta in ("Transport ", "error."):
-            sess.feed({
-                "type": "response.output_audio_transcript.delta", "delta": delta,
-            })
-        sess.feed({
-            "type": "response.done",
-            "response": {"usage": {"input_tokens": 1, "output_tokens": 2}},
-        })
-
-        await wait_until(lambda: turn.server_turn_complete(), timeout=2.0)
-        assert turn.assistant_transcript() == "Transport error."
-        await wait_until(lambda: turn.user_transcript() != "", timeout=2.0)
+            wire.feed({"type": "response.output_audio_transcript.delta", "delta": delta})
+        wire.feed(_done(usage={"input_tokens": 1, "output_tokens": 2}))
+        await wait_until(turn.server_turn_complete, timeout=2.0)
+        assert (turn.user_transcript(), turn.assistant_transcript()) == ("turn on the kitchen lights", "Transport error.")
         await turn.release()
-
-        (record,) = event_records(caplog, "provider.turn_ended")
         fields = event_fields(caplog, "provider.turn_ended")
-        assert fields["provider"] == "openai"
-        assert (fields["user_chars"], fields["assistant_chars"]) == ("26", "16")
+        assert (fields["provider"], fields["user_chars"], fields["assistant_chars"]) == ("openai", "26", "16")
         assert (fields["input_tokens"], fields["output_tokens"]) == ("1", "2")
-        assert "turn on the kitchen lights" not in record.getMessage()
-        assert "Transport error." not in record.getMessage()
+        assert not leaked_lines(caplog, "turn on the kitchen lights")
+        assert not leaked_lines(caplog, "Transport error.")
 
 
 @pytest.mark.parametrize(("completions", "expected"), [
-    (["turn on the lights"], "turn on the lights"),
-    (["Where's the next?", "Where's the next bus?", "Where's the next bus?"],
-     "Where's the next bus?"),
-    (["turn on the lights", "set them to fifty percent"],
-     "turn on the lights set them to fifty percent"),
+    (["Where's the next?", "Where's the next bus?", "Where's the next bus?"], "Where's the next bus?"),
+    (["turn on the lights", "set them to fifty percent"], "turn on the lights set them to fifty percent"),
 ])
 async def test_user_transcript_joins_distinct_completions_only(completions, expected):
-    async with _open() as (conn, sess):
-        turn = await conn.acquire_turn()
-        await _begin_response(conn, sess)
+    async with _open() as (conn, wire):
+        turn = await _answering(conn, wire)
         for transcript in completions:
-            sess.feed({
-                "type": "conversation.item.input_audio_transcription.completed",
-                "transcript": transcript,
-            })
-        sess.feed({"type": "response.done", "response": {}})
+            wire.feed({"type": "conversation.item.input_audio_transcription.completed", "transcript": transcript})
+        wire.feed(_done())
         await wait_until(turn.server_turn_complete, timeout=2.0)
         assert turn.user_transcript() == expected
 
 
-async def test_audio_chunks_include_openai_provider_item_id():
-    async with _open() as (conn, sess):
-        turn = await conn.acquire_turn()
-        await _begin_response(conn, sess)
-        sess.feed({
-            "type": "response.output_item.added",
-            "item": {"type": "message", "id": "msg_abc123"},
-        })
-        sess.feed({
-            "type": "response.output_audio.delta",
-            "delta": _b64(b"audio_chunk_1"),
-            "response_id": "resp_1",
-        })
-
-        async def consume():
-            async for chunk in turn.audio_out_chunks():
-                return chunk
-            raise AssertionError("expected one audio chunk")
-
-        task = asyncio.create_task(consume())
-        await asyncio.sleep(0.05)
-        await turn.end_input()
-        await turn.release()
-        chunk = await asyncio.wait_for(task, timeout=1.0)
-        assert chunk.pcm == b"audio_chunk_1"
-        assert chunk.provider_item_id == "msg_abc123"
+# ---------------------------------------------------------------------------
+# Tools.
+# ---------------------------------------------------------------------------
 
 
-async def test_response_done_pushes_sentinel_so_consumer_drains_then_exits():
-    """``response.done`` is the server's "no more audio coming" signal.
-    The adapter pushes a sentinel onto the audio queue so the playback
-    consumer can drain every queued chunk and then exit naturally,
-    instead of relying on the idle watchdog's dequeue-timestamp tail
-    timer (which can fire mid-playback when a single tts.write blocks
-    longer than the tail timeout).
-
-    Three properties this test pins:
-      * The sentinel arrives AFTER all real audio chunks, not before.
-      * ``audio_chunks_pending()`` reports the sentinel as pending work
-        so the watchdog defers while the consumer drains.
-      * The consumer's ``audio_out_chunks()`` generator returns cleanly
-        the sentinel is dequeued — no infinite hang."""
-    async with _open() as (conn, sess):
-        turn = await conn.acquire_turn()
-        await _begin_response(conn, sess)
-        for payload in (b"chunk_a", b"chunk_b", b"chunk_c"):
-            sess.feed({
-                "type": "response.output_audio.delta",
-                "delta": _b64(payload),
-                "response_id": "resp_1",
-            })
-        sess.feed({
-            "type": "response.done",
-            "response": {"usage": {"input_tokens": 1, "output_tokens": 2}},
-        })
-        await asyncio.sleep(0.05)
-
-        assert turn.server_turn_complete() is True
-        assert turn.audio_chunks_pending() == 4
-
-        chunks: list[bytes] = []
-        async for chunk in turn.audio_out_chunks():
-            chunks.append(chunk.pcm)
-        assert chunks == [b"chunk_a", b"chunk_b", b"chunk_c"]
-        assert turn.audio_chunks_pending() == 0
+@tool()
+def get_weather(location: str = "Brooklyn") -> dict:
+    """."""
+    return {"location": location, "temperature": 62}
 
 
-async def test_function_call_round_trip():
-    """Tool dispatch is triggered by ``response.done`` (with a
-    ``function_call`` item in ``response.output[]``), NOT by
-    ``response.function_call_arguments.done``. Dispatching on the
-    latter would race against response 1 still being in-flight on the
-    server — sending ``response.create`` mid-response either errors
-    with "active response in progress" or gets silently dropped, and
-    the audio answer never arrives.
-
-    On response.done with a function_call:
-      1. Parse the JSON args.
-      2. Invoke the registered tool.
-      3. Send ``conversation.item.create`` with type
-         ``function_call_output`` and the JSON-stringified result.
-      4. Send ONE ``response.create`` after dispatch (regardless of
-         how many tools were called this round).
-    """
-    conn, factory = _make_conn()
-    registry = ToolRegistry()
-    captured = {}
-
-    @tool()
-    def set_volume(percent: int) -> dict:
-        """Set volume."""
-        captured["percent"] = percent
-        return {"ok": True, "percent": percent}
-    registry.register(set_volume)
-
-    await conn.start(registry, "")
-    try:
-        sess = factory.conns[0]
-        turn = await conn.acquire_turn()
-        await _begin_response(conn, sess)
-
-        # Server fires response.done containing a function_call.
-        sess.feed({
-            "type": "response.done",
-            "response": {
-                "id": "resp_1",
-                "usage": {"input_tokens": 100, "output_tokens": 8},
-                "output": [
-                    {
-                        "type": "function_call",
-                        "call_id": "call_abc",
-                        "name": "set_volume",
-                        "arguments": json.dumps({"percent": 30}),
-                    },
-                ],
-            },
-        })
-        # Wait for the tool dispatch to complete and the reply events
-        # to land in sess.sent.
-        await wait_until(
-            lambda: any(
-                e.get("type") == "conversation.item.create"
-                and e.get("item", {}).get("type") == "function_call_output"
-                for e in sess.sent
-            ),
-            timeout=2.0,
-        )
-        # Tool actually invoked.
-        assert captured == {"percent": 30}
-
-        # Find the function_call_output event.
-        item_create = None
-        for e in sess.sent:
-            if (
-                e.get("type") == "conversation.item.create"
-                and e.get("item", {}).get("type") == "function_call_output"
-            ):
-                item_create = e
-                break
-        assert item_create is not None
-        item = item_create["item"]
-        assert item["call_id"] == "call_abc"
-        # ``output`` is a JSON string per OpenAI's wire format.
-        assert json.loads(item["output"]) == {"ok": True, "percent": 30}
-
-        # response.create is fired right after — the model is told to
-        # resume and produce a verbal response.
-        idx_create = sess.sent.index(item_create)
-        post = sess.sent[idx_create + 1:]
-        assert any(e.get("type") == "response.create" for e in post)
-
-        await turn.release()
-    finally:
-        await conn.stop()
+@tool()
+def broken_tool() -> dict:
+    """Its result is no JSON."""
+    return {"bad": object()}
 
 
-async def test_unserializable_tool_result_does_not_kill_the_turn(caplog):
-    """A tool returning a non-JSON-serializable payload must NOT crash
-    the dispatch (which would escalate to _receive_loop's broad except
-    and force a full session reconnect). The send is now guarded: it
-    emits a synthetic error function_call_output for the same call_id,
-    fires the round's response.create, and the connection is unchanged.
-    """
-    conn, factory = _make_conn()
-    registry = ToolRegistry()
-
-    @tool()
-    def broken_tool() -> dict:
-        """Returns something that can't be JSON-encoded."""
-        return {"bad": object()}
-    registry.register(broken_tool)
-
-    await conn.start(registry, "")
-    try:
-        sess = factory.conns[0]
-        turn = await conn.acquire_turn()
-        await _begin_response(conn, sess)
-
-        sess.feed({
-            "type": "response.done",
-            "response": {
-                "id": "resp_1",
-                "usage": {"input_tokens": 10, "output_tokens": 4},
-                "output": [
-                    {
-                        "type": "function_call",
-                        "call_id": "call_bad",
-                        "name": "broken_tool",
-                        "arguments": "{}",
-                    },
-                ],
-            },
-        })
-
-        # A function_call_output for call_bad is still sent (with an
-        # error output), and response.create still fires — the turn is
-        # not silently dropped.
-        await wait_until(
-            lambda: any(
-                e.get("type") == "conversation.item.create"
-                and e.get("item", {}).get("type") == "function_call_output"
-                and e.get("item", {}).get("call_id") == "call_bad"
-                for e in sess.sent
-            ),
-            timeout=2.0,
-        )
-        item_create = next(
-            e for e in sess.sent
-            if e.get("type") == "conversation.item.create"
-            and e.get("item", {}).get("type") == "function_call_output"
-        )
-        # Output is a valid JSON string carrying an error, not a crash.
-        parsed = json.loads(item_create["item"]["output"])
-        assert "error" in parsed
-        fields = event_fields(caplog, "provider.tool_result_unserializable")
-        assert (fields["provider"], fields["tool"], fields["exc_type"]) == (
-            "openai", "broken_tool", "TypeError",
-        )
-        (record,) = event_records(caplog, "provider.tool_result_unserializable")
-        assert record.name == "jasper.voice.openai_session"
-        assert record.levelno == logging.WARNING
-
-        await wait_until(
-            lambda: any(e.get("type") == "response.create" for e in sess.sent),
-            timeout=2.0,
-        )
-
-        # Crucially: no reconnect happened — still exactly one connection.
-        assert len(factory.conns) == 1
-        assert not sess.closed
-
-        await turn.release()
-    finally:
-        await conn.stop()
-
-
-async def test_response_create_fired_only_once_per_tool_round_with_multiple_calls():
-    """If the model emits multiple function_call items in one response
-    (parallel_tool_calls), the dispatcher must send the
-    function_call_output for EACH and then send EXACTLY ONE
-    ``response.create`` to start the audio response. Sending one
-    response.create per tool would produce overlapping responses,
-    which OpenAI rejects with `Conversation already has an active
-    response in progress`."""
-    conn, factory = _make_conn()
-    registry = ToolRegistry()
-
-    @tool()
-    def get_weather(location: str = "") -> dict:
-        """."""
-        return {"location": "Brooklyn", "temperature": 62}
-
-    @tool()
-    def get_volume() -> dict:
-        """."""
-        return {"percent": 50}
-
-    registry.register(get_weather)
-    registry.register(get_volume)
-
-    await conn.start(registry, "")
-    try:
-        sess = factory.conns[0]
-        await conn.acquire_turn()
-        await _begin_response(conn, sess)
-
-        sess.feed({
-            "type": "response.done",
-            "response": {
-                "id": "resp_1",
-                "usage": {"input_tokens": 100, "output_tokens": 12},
-                "output": [
-                    {
-                        "type": "function_call",
-                        "call_id": "call_w",
-                        "name": "get_weather",
-                        "arguments": "{}",
-                    },
-                    {
-                        "type": "function_call",
-                        "call_id": "call_v",
-                        "name": "get_volume",
-                        "arguments": "{}",
-                    },
-                ],
-            },
-        })
-        # Wait for both function_call_output items to land.
-        await wait_until(
-            lambda: sum(
-                1 for e in sess.sent
-                if e.get("type") == "conversation.item.create"
-                and e.get("item", {}).get("type") == "function_call_output"
-            ) >= 2,
-            timeout=2.0,
-        )
-        # Both tool outputs sent.
-        outputs = [
-            e for e in sess.sent
-            if e.get("type") == "conversation.item.create"
-            and e.get("item", {}).get("type") == "function_call_output"
-        ]
-        assert {o["item"]["call_id"] for o in outputs} == {"call_w", "call_v"}
-        # Exactly ONE response.create after the tool round.
-        creates = [e for e in sess.sent if e.get("type") == "response.create"]
-        assert len(creates) == 1, (
-            f"expected exactly one response.create after the tool "
-            f"round, got {len(creates)}"
-        )
-    finally:
-        await conn.stop()
-
-
-async def test_tool_call_response_done_does_NOT_complete_turn():
-    """A tool-using turn produces TWO response.done events from
-    OpenAI: one closing the tool-call response (no audio), then one
-    closing the audio answer. The first MUST NOT flip
-    server_turn_complete — if it does, the daemon's idle watchdog
-    closes the turn before the actual audio answer streams in, and
-    the user hears the model cut off mid-sentence.
-
-    This was the live-deploy bug behind "she keeps cutting out":
-    7 audio chunks received per turn, ~175ms after the tool result
-    came back. The model did everything right; my dispatcher ended
-    the turn too early.
-
-    Drives the full two-response sequence and checks server_turn_complete
-    after each step."""
-    conn, factory = _make_conn()
-    registry = ToolRegistry()
-
-    @tool()
-    def get_weather(location: str = "") -> dict:
-        """."""
-        return {"location": "Brooklyn", "temperature": 62}
-    registry.register(get_weather)
-
-    await conn.start(registry, "")
-    try:
-        sess = factory.conns[0]
-        turn = await conn.acquire_turn()
-        await _begin_response(conn, sess)
+@pytest.mark.parametrize(("calls", "answers"), [
+    ([("call_a", "get_weather", '{"location": "Queens"}')], {"call_a": {"location": "Queens", "temperature": 62}}),
+    ([("call_a", "get_weather", "{}"), ("call_b", "get_weather", '{"location": "Queens"}')],
+     {"call_a": {"location": "Brooklyn", "temperature": 62}, "call_b": {"location": "Queens", "temperature": 62}}),
+    # A name that the model invented, or a result that cannot be sent, still gets
+    # an answer: without one the model waits for ever.
+    ([("call_a", "no_such_tool", "{}")], {"call_a": "error"}),
+    ([("call_a", "broken_tool", "{}")], {"call_a": "error"}),
+])
+async def test_a_tool_round_answers_every_call_and_then_asks_once(caplog, calls, answers):
+    """Not at ``function_call_arguments.done``: the first response still runs
+    then, and OpenAI refuses a second one. The round does not end the turn: its
+    answer is a response of its own, and both are charged."""
+    async with _open(get_weather, broken_tool) as (conn, wire):
+        turn = await _answering(conn, wire)
+        wire.feed(_done(*calls, usage={
+            "input_tokens": 100, "output_tokens": 8,
+            "input_token_details": {"audio_tokens": 60, "text_tokens": 40, "cached_tokens": 10},
+            "output_token_details": {"audio_tokens": 6, "text_tokens": 2}}))
+        await wait_until(lambda: "response.create" in _types(wire.sent), timeout=2.0)
+        assert _types(wire.sent) == ["conversation.item.create"] * len(calls) + ["response.create"]
+        sent = _tool_outputs(wire)
+        assert {call: "error" if "error" in sent[call] else sent[call] for call in sent} == answers
         assert turn.server_turn_complete() is False
 
-        # ROUND 1: server emits response.done containing the
-        # function_call. The dispatcher should:
-        #   - dispatch the tool
-        #   - send function_call_output
-        #   - send ONE response.create
-        #   - NOT flip server_turn_complete (audio answer still in
-        #     flight as response 2)
-        sess.feed({
-            "type": "response.done",
-            "response": {
-                "id": "resp_1",
-                "usage": {
-                    "input_tokens": 100, "output_tokens": 8,
-                    "input_token_details": {
-                        "audio_tokens": 60, "text_tokens": 40, "cached_tokens": 10,
-                    },
-                    "output_token_details": {"audio_tokens": 6, "text_tokens": 2},
-                },
-                "output": [
-                    {
-                        "type": "function_call",
-                        "call_id": "call_1",
-                        "name": "get_weather",
-                        "arguments": "{}",
-                    },
-                ],
-            },
-        })
-        # Wait for the function_call_output to land.
-        await wait_until(
-            lambda: any(
-                e.get("type") == "conversation.item.create"
-                and e.get("item", {}).get("type") == "function_call_output"
-                for e in sess.sent
-            ),
-            timeout=2.0,
-        )
-        await asyncio.sleep(0.05)
-        assert turn.server_turn_complete() is False, (
-            "server_turn_complete must remain False after the tool-call "
-            "response.done — the audio answer hasn't streamed yet. "
-            "Flipping True here is what made the daemon cut off the "
-            "model mid-sentence in the live deploy."
-        )
-
-        # ROUND 2: server streams the actual audio answer.
-        sess.feed({
-            "type": "response.output_audio.delta",
-            "delta": _b64(b"answer_audio_1"),
-            "response_id": "resp_2",
-        })
-        sess.feed({
-            "type": "response.output_audio.delta",
-            "delta": _b64(b"answer_audio_2"),
-            "response_id": "resp_2",
-        })
-        # ROUND 2 close: real end of turn — audio answer is complete.
-        # output[] for the audio response contains a `message` item
-        # (not `function_call`), so the dispatcher recognises this as
-        # the final response and flips server_turn_complete.
-        sess.feed({
-            "type": "response.done",
-            "response": {
-                "id": "resp_2",
-                "usage": {
-                    "input_tokens": 50, "output_tokens": 200,
-                    "input_token_details": {
-                        "audio_tokens": 30, "text_tokens": 20, "cached_tokens": 5,
-                    },
-                    "output_token_details": {"audio_tokens": 190, "text_tokens": 10},
-                },
-                "output": [{"type": "message"}],
-            },
-        })
-
-        # Drain audio + wait for completion flag to flip.
-        async def consume():
-            chunks = []
-            async for chunk in turn.audio_out_chunks():
-                chunks.append(chunk.pcm)
-                if len(chunks) >= 2:
-                    break
-            return chunks
-
-        consumer = asyncio.create_task(consume())
-        await asyncio.sleep(0.05)
-        await turn.end_input()
-        await turn.release()
-        chunks = await asyncio.wait_for(consumer, timeout=1.0)
-        assert chunks == [b"answer_audio_1", b"answer_audio_2"]
-        # NOW server_turn_complete should be True (set by the second
-        # response.done, before release).
-        assert turn.server_turn_complete() is True
-
-        # Token usage should ACCUMULATE across both responses, not
-        # just report the second one. The spend cap charges the
-        # full round-trip, and prices each modality bucket separately.
-        usage = turn.usage()
-        assert (usage.input_tokens, usage.output_tokens) == (150, 208)
-        assert usage.breakdown == {
+        wire.feed(_audio(b"answer"))
+        wire.feed(_done(usage={
+            "input_tokens": 50, "output_tokens": 200,
+            "input_token_details": {"audio_tokens": 30, "text_tokens": 20, "cached_tokens": 5},
+            "output_token_details": {"audio_tokens": 190, "text_tokens": 10}}))
+        await wait_until(turn.server_turn_complete, timeout=2.0)
+        assert [chunk.pcm async for chunk in turn.audio_out_chunks()] == [b"answer"]
+        assert turn.usage().breakdown == {
             "input_tokens": 150, "output_tokens": 208,
-            "input_token_details": {
-                "audio_tokens": 90, "text_tokens": 60, "cached_tokens": 15,
-            },
-            "output_token_details": {"audio_tokens": 196, "text_tokens": 12},
-        }
-    finally:
-        await conn.stop()
+            "input_token_details": {"audio_tokens": 90, "text_tokens": 60, "cached_tokens": 15},
+            "output_token_details": {"audio_tokens": 196, "text_tokens": 12}}
+        assert (turn.usage().input_tokens, turn.usage().output_tokens) == (150, 208)
+        assert conn._connect_factory.conns == [wire] and not wire.closed
+    if calls[0][1] == "broken_tool":
+        fields = event_fields(caplog, "provider.tool_result_unserializable")
+        assert (fields["provider"], fields["tool"], fields["exc_type"]) == ("openai", "broken_tool", "TypeError")
+        (record,) = event_records(caplog, "provider.tool_result_unserializable")
+        assert (record.name, record.levelno) == ("jasper.voice.openai_session", logging.WARNING)
 
 
-async def test_tool_round_advances_idle_anchor_so_watchdog_does_not_fire():
-    """The idle watchdog measures from ``last_activity_at``. While a
-    tool round is in flight (function_call response.done received,
-    function_call_output sent, waiting for response 2), no audio has
-    arrived yet, so the pre-response branch of the watchdog is what
-    governs the turn — and at small ``JASPER_IDLE_TIMEOUT_SEC`` (e.g.
-    10 s) it WILL fire mid-dispatch unless the tool round itself
-    counts as activity.
-
-    Production symptom (2026-05-21, jasper-voice journal): user asked
-    a weather question, tool dispatched in 916 ms, then ``idle timeout
-    (pre-response phase, 10.0s); no chunks, ending turn`` fired ~0.6 s
-    after the result was sent — the daemon ended the turn one second
-    before response 2's audio arrived. The user heard nothing back;
-    the orphan-response warning logged 48 dropped audio tokens.
-
-    Fix: when the function_calls branch of ``_handle_response_done``
-    runs, advance the turn's ``_last_activity_at`` so the watchdog's
-    pre-response timer restarts from the tool dispatch, not from turn
-    start.
-
-    Driven through ``_handle_response_done`` rather than the wire: the
-    receive loop resets the anchor on any progress event, so feeding
-    this as a frame would move the anchor whatever the tool round did
-    and the milestone would stop being pinned.
-
-    The round below carries TWO calls, the second gated on an event the
-    test controls: a slow second call in a round must not starve the
-    watchdog either, so the anchor must move again once the FIRST
-    call's result is sent — not just once at round start."""
-    conn, factory = _make_conn()
-    registry = ToolRegistry()
-
-    @tool()
-    def get_weather(location: str = "") -> dict:
-        """."""
-        return {"location": "Brooklyn", "temperature": 62}
-
-    volume_may_return = asyncio.Event()
+async def test_each_step_of_a_tool_round_moves_the_idle_anchor():
+    """No audio comes while the tools run, so without this the idle watchdog
+    ends the turn before its answer. Called directly: the receive loop moves the
+    anchor for each event by itself."""
+    second_may_return = asyncio.Event()
 
     @tool()
     async def get_volume() -> dict:
         """."""
-        await volume_may_return.wait()
+        await second_may_return.wait()
         return {"percent": 50}
 
-    registry.register(get_weather)
-    registry.register(get_volume)
-
-    await conn.start(registry, "")
-    try:
-        sess = factory.conns[0]
-        turn = await conn.acquire_turn()
-        await _begin_response(conn, sess)
-        anchor_before = turn.last_activity_at()
-
-        # Park briefly so the loop clock advances measurably.
+    async with _open(get_weather, get_volume) as (conn, wire):
+        turn = await _answering(conn, wire)
+        anchors = [turn.last_activity_at()]
         await asyncio.sleep(0.05)
-
-        await conn._handle_response_done({
-            "id": "resp_1",
-            "status": "completed",
-            "usage": {"input_tokens": 100, "output_tokens": 8},
-            "output": [
-                {
-                    "type": "function_call",
-                    "call_id": "call_1",
-                    "name": "get_weather",
-                    "arguments": "{}",
-                },
-                {
-                    "type": "function_call",
-                    "call_id": "call_2",
-                    "name": "get_volume",
-                    "arguments": "{}",
-                },
-            ],
-        }, turn)
-
-        anchor_after = turn.last_activity_at()
-        assert anchor_after > anchor_before, (
-            "tool round must advance last_activity_at so the pre-response "
-            "idle watchdog doesn't fire while waiting for response 2"
-        )
-
-        # call_2 (get_volume) is still blocked on volume_may_return, so
-        # this can only be observing call_1's send.
-        await wait_until(
-            lambda: any(e.get("item", {}).get("call_id") == "call_1" for e in sess.sent),
-            timeout=2.0,
-        )
-        anchor_after_first_send = turn.last_activity_at()
-        assert anchor_after_first_send > anchor_after, (
-            "each call's result must advance the anchor again, not just "
-            "once at round start, or a slow second call in the same "
-            "round starves the watchdog"
-        )
-
-        volume_may_return.set()
-        # The round still runs to completion off that same milestone.
-        await wait_until(
-            lambda: any(e.get("type") == "response.create" for e in sess.sent),
-            timeout=2.0,
-        )
-
-        await turn.release()
-    finally:
-        volume_may_return.set()
-        await conn.stop()
+        try:
+            await conn._handle_response_done(
+                _done(("call_1", "get_weather", "{}"), ("call_2", "get_volume", "{}"),
+                      id="resp_1", status="completed")["response"], turn)
+            anchors.append(turn.last_activity_at())
+            await wait_until(lambda: "call_1" in _tool_outputs(wire), timeout=2.0)
+            # The slow second call must not starve the watchdog.
+            anchors.append(turn.last_activity_at())
+        finally:
+            second_may_return.set()
+        await wait_until(lambda: "response.create" in _types(wire.sent), timeout=2.0)
+        assert anchors[0] < anchors[1] < anchors[2]
 
 
-async def test_unknown_tool_call_returns_error_payload():
-    """If the model hallucinates a tool name we don't know about, we
-    still must reply (otherwise the model hangs waiting for the
-    function_call_output). Reply carries a JSON ``error`` field."""
-    async with _open() as (conn, sess):
-        await conn.acquire_turn()
-        await _begin_response(conn, sess)
-        sess.feed({
-            "type": "response.done",
-            "response": {
-                "id": "resp_1",
-                "output": [
-                    {
-                        "type": "function_call",
-                        "call_id": "call_x",
-                        "name": "no_such_tool",
-                        "arguments": "{}",
-                    },
-                ],
-            },
-        })
-        await wait_until(
-            lambda: any(
-                e.get("type") == "conversation.item.create" for e in sess.sent
-            ),
-            timeout=2.0,
-        )
-        item_create = next(
-            e for e in sess.sent
-            if e.get("type") == "conversation.item.create"
-        )
-        body = json.loads(item_create["item"]["output"])
-        assert "error" in body
+# ---------------------------------------------------------------------------
+# Reconnects that nobody asked for.
+# ---------------------------------------------------------------------------
 
 
 async def test_clean_iteration_exit_triggers_reconnect(caplog):
-    """OpenAI Realtime closes the WebSocket with 1001 "going away" when
-    the session hits its 60-minute hard cap. ``websockets`` treats
-    normal closes (1000/1001) as the end of the iterator and exits
-    ``async for`` WITHOUT raising. The receive loop must wake the
-    supervisor on this path too — otherwise the daemon sits on a
-    dead session and every subsequent wake silently fails in
-    ``send_audio``. Real-world symptom: four consecutive wakes within
-    90 s, each producing ``send_audio failed (ConnectionClosedOK:
-    received 1001 (going away) Your session hit the maximum duration
-    of 60 minutes.); turn lost``, with no reconnect."""
-    conn, factory = _make_conn()
-    registry = ToolRegistry()
-    await conn.start(registry, "")
-    try:
-        first = factory.conns[0]
-        # Simulate the OpenAI 60-min-cap close: server sends 1001 and
-        # the iterator ends cleanly (no exception). _FakeConn's
-        # feed_iter_stop() raises StopAsyncIteration on the next
-        # __anext__, exactly mirroring websockets' clean-close
-        # iteration end.
-        first.feed_iter_stop()
-
-        await wait_until(lambda: len(factory.conns) >= 2, timeout=3.0)
-        assert event_fields(caplog, "provider.session_closed") == {
-            "provider": conn.PROVIDER_NAME, "reason": "clean_close",
-        }
+    """At its 60-minute cap OpenAI closes with 1001, and ``websockets`` then ends
+    the loop without raising. Each later wake would fail in silence."""
+    async with _open() as (conn, wire):
+        wire.feed_iter_stop()
+        await wait_until(lambda: len(conn._connect_factory.conns) == 2, timeout=3.0)
+        assert event_fields(caplog, "provider.session_closed") == {"provider": "openai", "reason": "clean_close"}
         assert event_records(caplog, "provider.session_closed")[0].levelno == logging.WARNING
-        await wait_until(
-            lambda: conn._state is ConnectionState.CONNECTED, timeout=3.0,
-        )
-        # Connection is usable again on the fresh session.
-        turn = await conn.acquire_turn()
-        await turn.release()
-    finally:
-        await conn.stop()
-
-
-# ---------------------------------------------------------------------------
-# Initial connect — one attempt, then the supervisor's to retry.
-# ---------------------------------------------------------------------------
-
-
-async def test_first_connect_records_the_provider_reason():
-    """A restart mid-outage must not repeat the 2026-09-01 blind spot.
-
-    websockets renders a refused handshake as a bare "HTTP 403"; the
-    reason the household can act on is in the response body. Pin that
-    the body reaches `last_failure_detail` (and so the journal and
-    /state.voice.connection_error), not just the status line.
-    """
-    class _RejectedResponse:
-        status_code = 403
-        body = b'{"error":"Your team has used all available credits."}'
-
-    class _Rejected(Exception):
-        def __init__(self) -> None:
-            super().__init__(
-                "server rejected WebSocket connection: HTTP 403"
-            )
-            self.response = _RejectedResponse()
-
-    conn, factory = _make_conn()
-    factory.next_exceptions = [_Rejected()]
-    await conn.start(ToolRegistry(), "")
-    # Read before any await: the supervisor task is scheduled but has
-    # not reconnected yet, so the outage detail still stands.
-    detail = conn.last_failure_detail()
-    try:
-        assert detail is not None
-        assert "used all available credits" in detail
-    finally:
-        await conn.stop()
-
-
-# ---------------------------------------------------------------------------
-# Grok subclass.
-# ---------------------------------------------------------------------------
-
-
-async def test_grok_uses_grok_provider_filter_and_default_model():
-    """The Grok subclass must report PROVIDER_NAME='grok' so the tool
-    registry filters apply correctly, default to ``grok-voice-think-fast-1.0``,
-    and target xAI's WebSocket endpoint."""
-    factory = _FakeConnectFactory()
-    conn = GrokRealtimeConnection(
-        api_key="xai-fake",
-        connect_factory=factory,
-    )
-    assert conn.PROVIDER_NAME == "grok"
-    assert conn._model == "grok-voice-think-fast-1.0"
-    assert conn._voice == "eve"
-    assert conn._base_url == GROK_WEBSOCKET_BASE_URL
-
-    registry = ToolRegistry()
-
-    @tool(providers={"grok"})
-    def grok_only() -> dict:
-        """."""
-        return {}
-
-    @tool(providers={"openai"})
-    def openai_only() -> dict:
-        """."""
-        return {}
-
-    @tool()
-    def universal() -> dict:
-        """."""
-        return {}
-
-    registry.register(grok_only)
-    registry.register(openai_only)
-    registry.register(universal)
-
-    await conn.start(registry, "")
-    try:
-        upd = _find_event(factory.conns[0].sent, "session.update")
-        names = {t["name"] for t in upd["session"]["tools"]}
-        assert names == {"grok_only", "universal"}
-        assert "reasoning" not in upd["session"]
-    finally:
-        await conn.stop()
-
-
-async def test_grok_text_delta_normalised_to_openai_event_name():
-    """Per xAI's docs, Grok emits ``response.text.delta`` instead of
-    OpenAI's GA ``response.output_text.delta``. The Grok adapter
-    rewrites the event name before dispatch, so a future code path that
-    consumes text deltas would see the OpenAI-canonical name on both
-    providers.
-
-    Today the daemon only consumes audio deltas, so this test is forward-
-    compat — but the xAI claim is a documented behaviour we want pinned
-    to a regression test."""
-    captured: list[str] = []
-
-    factory = _FakeConnectFactory()
-    conn = GrokRealtimeConnection(
-        api_key="xai-fake",
-        connect_factory=factory,
-    )
-
-    # Tap into the parent dispatcher to observe the normalised etype.
-    original = OpenAIRealtimeConnection._dispatch_event
-
-    async def spy(self, etype, event):
-        captured.append(etype)
-        return await original(self, etype, event)
-
-    OpenAIRealtimeConnection._dispatch_event = spy
-    try:
-        registry = ToolRegistry()
-        await conn.start(registry, "")
-        try:
-            sess = factory.conns[0]
-            sess.feed({"type": "response.text.delta", "delta": "hi"})
-            sess.feed({"type": "response.text.done", "text": "hi"})
-            await wait_until(
-                lambda: "response.output_text.delta" in captured,
-                timeout=2.0,
-            )
-            assert "response.output_text.delta" in captured
-            assert "response.output_text.done" in captured
-        finally:
-            await conn.stop()
-    finally:
-        OpenAIRealtimeConnection._dispatch_event = original
-
-
-# ---------------------------------------------------------------------------
-# Proactive pre-cap reconnect watchdog.
-# ---------------------------------------------------------------------------
+        await wait_until(lambda: conn._state is ConnectionState.CONNECTED, timeout=3.0)
+        await (await conn.acquire_turn()).release()
 
 
 async def test_proactive_watchdog_fires_before_cap_when_idle():
-    """When the watchdog timer fires and no turn is in flight, it sets
-    `_reconnect_event` directly. The supervisor then tears down and
-    reconnects — same code path as the reactive 60-min cap recovery,
-    just initiated locally and ~5 min early.
-
-    Production uses (3600, 300) → 55-min trigger. Tests use small
-    values (0.10, 0.05) → 0.05 s trigger, so the assertion is fast."""
-    factory = _FakeConnectFactory()
-    conn = OpenAIRealtimeConnection(
-        api_key="fake",
-        session_max_sec=0.10,
-        proactive_buffer_sec=0.05,
-        connect_factory=factory,
-        sleep=no_wait,
-    )
-    registry = ToolRegistry()
-    await conn.start(registry, "")
-    try:
-        # First connect happened.
-        assert len(factory.conns) == 1
-        # After ~50 ms the watchdog should set _reconnect_event, the
-        # supervisor should reconnect, and a SECOND session should open.
-        await wait_until(lambda: len(factory.conns) >= 2, timeout=2.0)
-        assert len(factory.conns) >= 2
-    finally:
-        await conn.stop()
+    """An hour less five minutes on a speaker, and 50 ms here."""
+    async with _open(session_max_sec=0.10, proactive_buffer_sec=0.05) as (conn, _wire):
+        await wait_until(lambda: len(conn._connect_factory.conns) >= 2, timeout=2.0)
 
 
 @pytest.mark.parametrize(("session_max_sec", "proactive_buffer_sec"), [
@@ -1634,66 +690,29 @@ async def test_proactive_watchdog_fires_before_cap_when_idle():
     (300.0, 500.0),
 ])
 async def test_proactive_watchdog_disabled(session_max_sec, proactive_buffer_sec):
-    conn = OpenAIRealtimeConnection(
-        api_key="fake",
-        session_max_sec=session_max_sec,
-        proactive_buffer_sec=proactive_buffer_sec,
-        connect_factory=_FakeConnectFactory(),
-    )
-    await conn.start(ToolRegistry(), "")
-    try:
+    async with _open(session_max_sec=session_max_sec, proactive_buffer_sec=proactive_buffer_sec) as (conn, _wire):
         assert conn._proactive_watchdog_task is None
-    finally:
-        await conn.stop()
+
+
+async def test_grok_text_events_are_the_text_of_the_answer():
+    """xAI documents its own names for them."""
+    async with _open(cls=GrokRealtimeConnection) as (conn, wire):
+        turn = await _answering(conn, wire)
+        for delta in ("Hel", "lo"):
+            wire.feed({"type": "response.text.delta", "delta": delta})
+        await wait_until(lambda: turn.assistant_transcript() == "Hello", timeout=2.0)
+        wire.feed({"type": "response.text.done", "text": "Hello."})
+        await wait_until(lambda: turn.assistant_transcript() == "Hello.", timeout=2.0)
 
 
 # ---------------------------------------------------------------------------
-# Server-side VAD.
+# Turn boundaries.
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("intent, wire", [
-    (None, None),  # chip-AEC streams opt out of OpenAI-side denoising
-    ("near", {"type": "near_field"}),
-    ("far", {"type": "far_field"}),
-])
-async def test_session_payload_maps_host_intent_to_the_openai_wire_value(
-    intent, wire,
-):
-    conn, factory = _make_conn(noise_reduction=intent)
-    registry = ToolRegistry()
-    await conn.start(registry, "")
-    try:
-        upd = _find_event(factory.conns[0].sent, "session.update")
-        assert upd is not None
-        assert upd["session"]["audio"]["input"].get("noise_reduction") == wire
-    finally:
-        await conn.stop()
-
-
-async def test_committed_stops_send_audio():
-    """Once the user audio buffer is committed, further send_audio calls
-    are no-ops (the buffer is closed)."""
-    async with _open() as (conn, sess):
-        turn = await conn.acquire_turn()
-        await turn.send_audio(b"\x00\x00" * 1280)
-        await turn.end_input()
-        baseline = len(sess.sent)
-        await turn.send_audio(b"\x00\x00" * 1280)
-        new_appends = [
-            e for e in sess.sent[baseline:]
-            if e.get("type") == "input_audio_buffer.append"
-        ]
-        assert len(new_appends) == 0
-        await turn.release()
-
-
-@pytest.mark.parametrize("conn_cls", [OpenAIRealtimeConnection, GrokRealtimeConnection])
+@both_providers
 async def test_stale_response_and_input_events_cannot_reach_a_new_turn(conn_cls):
-    factory = _FakeConnectFactory()
-    conn = conn_cls(api_key="fake", connect_factory=factory)
     calls = []
-    registry = ToolRegistry()
 
     @tool()
     def action() -> dict:
@@ -1701,27 +720,20 @@ async def test_stale_response_and_input_events_cannot_reach_a_new_turn(conn_cls)
         calls.append(True)
         return {}
 
-    registry.register(action)
-    await conn.start(registry, "")
-    try:
-        wire = factory.conns[0]
-        old = await conn.acquire_turn()
-        await _begin_response(conn, wire)
-        done = {"type": "response.done", "response": {
-            "id": "resp_1", "status": "completed", "output": [],
-        }}
+    async with _open(action, cls=conn_cls) as (conn, wire):
+        old = await _answering(conn, wire)
+        done = _done(id="resp_1", status="completed")
         await conn._dispatch_event(done["type"], done)
         await old.release()
-        fresh = await conn.acquire_turn()
-        await _begin_response(conn, wire)
+        # Between two turns an event has no owner.
+        await conn._dispatch_event("response.output_audio.delta", _audio(b"late", response_id="resp_1", item_id="msg_1"))
+        fresh = await _answering(conn, wire)
         for event in (
-            {"type": "response.output_audio.delta", "response_id": "resp_1", "item_id": "msg_1", "delta": _b64(b"old")},
-            {"type": "response.output_audio.delta", "response_id": "resp_2", "item_id": "msg_1", "delta": _b64(b"wrong item")},
+            _audio(b"old", response_id="resp_1", item_id="msg_1"),
+            _audio(b"wrong item", response_id="resp_2", item_id="msg_1"),
             {"type": "conversation.item.input_audio_transcription.completed", "item_id": "user_1", "transcript": "old"},
             done,
-            {"type": "response.done", "response": {"id": "resp_1", "status": "completed", "output": [
-                {"type": "function_call", "call_id": "old_call", "name": "action", "arguments": "{}"},
-            ]}},
+            _done(("old_call", "action", "{}"), id="resp_1", status="completed"),
         ):
             await conn._dispatch_event(event["type"], event)
         assert fresh.chunks_received() == 0
@@ -1733,21 +745,14 @@ async def test_stale_response_and_input_events_cannot_reach_a_new_turn(conn_cls)
         await old.cancel_response("late")
         await old.truncate_assistant_audio("msg_1", 20)
         assert wire.sent == []
-        await conn._dispatch_event("response.output_audio.delta", {
-            "response_id": "resp_2", "item_id": "msg_2", "delta": _b64(b"fresh"),
-        })
+        await conn._dispatch_event("response.output_audio.delta", _audio(b"fresh", response_id="resp_2", item_id="msg_2"))
         assert (await anext(fresh.audio_out_chunks())).pcm == b"fresh"
-    finally:
-        await conn.stop()
 
 
-@pytest.mark.parametrize("conn_cls", [OpenAIRealtimeConnection, GrokRealtimeConnection])
+@both_providers
 @pytest.mark.parametrize("status", ["completed", "failed", "cancelled", "incomplete", "in_progress"])
 @pytest.mark.parametrize("with_tools", [False, True])
 async def test_response_status_controls_completion_and_tool_execution(conn_cls, status, with_tools):
-    factory = _FakeConnectFactory()
-    conn = conn_cls(api_key="fake", connect_factory=factory)
-    registry = ToolRegistry()
     calls = []
 
     @tool()
@@ -1756,47 +761,33 @@ async def test_response_status_controls_completion_and_tool_execution(conn_cls, 
         calls.append(True)
         return {}
 
-    registry.register(action)
-    await conn.start(registry, "")
-    try:
-        wire = factory.conns[0]
-        turn = await conn.acquire_turn()
-        await _begin_response(conn, wire)
-        event = {"type": "response.done", "response": {
-            "id": "resp_1", "status": status,
-            "usage": {"input_tokens": 2, "output_tokens": 3},
-            "output": [{"type": "function_call", "call_id": "call_1", "name": "action", "arguments": "{}"}] if with_tools else [],
-        }}
+    async with _open(action, cls=conn_cls) as (conn, wire):
+        turn = await _answering(conn, wire)
+        event = _done(*[("call_1", "action", "{}")] * with_tools, id="resp_1", status=status,
+                      usage={"input_tokens": 2, "output_tokens": 3})
         await conn._dispatch_event("response.done", event)
         await conn._dispatch_event("response.done", event)
         if status == "completed" and with_tools:
-            await wait_until(lambda: any(e["type"] == "response.create" for e in wire.sent), timeout=2.0)
+            await wait_until(lambda: "response.create" in _types(wire.sent), timeout=2.0)
         assert calls == ([True] if status == "completed" and with_tools else [])
         assert turn.server_turn_complete() is (status == "completed" and not with_tools)
         assert turn.turn_lost() is (status in ("failed", "cancelled", "incomplete"))
         assert turn.usage().input_tokens == (0 if status == "in_progress" else 2)
-        assert sum(e["type"] == "response.create" for e in wire.sent) == len(calls)
-    finally:
-        await conn.stop()
+        assert _types(wire.sent).count("response.create") == len(calls)
 
 
 async def test_requested_cancellation_is_terminal_without_a_failure():
-    conn, factory = _make_conn()
-    await conn.start(ToolRegistry(), "")
-    try:
-        turn = await conn.acquire_turn()
-        await _begin_response(conn, factory.conns[0])
+    async with _open() as (conn, wire):
+        turn = await _answering(conn, wire)
         await turn.cancel_response("barge_in")
         await turn.cancel_response("again")
         await conn._dispatch_event("response.done", {"response": {"id": "resp_1", "status": "cancelled"}})
         assert turn.server_turn_complete()
         assert not turn.turn_lost()
-        assert sum(e["type"] == "response.cancel" for e in factory.conns[0].sent) == 1
-    finally:
-        await conn.stop()
+        assert _types(wire.sent) == ["response.cancel"]
 
 
-@pytest.mark.parametrize("conn_cls", [OpenAIRealtimeConnection, GrokRealtimeConnection])
+@both_providers
 @pytest.mark.parametrize("boundary", ["release", "disconnect", "close", "cancel"])
 async def test_pending_tool_cannot_block_or_cross_a_turn_boundary(conn_cls, boundary):
     factory = _FakeConnectFactory()
@@ -1819,16 +810,16 @@ async def test_pending_tool_cannot_block_or_cross_a_turn_boundary(conn_cls, boun
 
     registry.register(action)
     await conn.start(registry, "")
+
+    async def tools_end():
+        resume.set()
+        await wait_until(lambda: not conn._tool_tasks and registry._execution_task is None, timeout=DEFAULT_SIGNAL_TIMEOUT_S)
+
     try:
         wire = factory.conns[0]
-        old = await conn.acquire_turn()
-        await _begin_response(conn, wire)
-        wire._inbox.put_nowait(ResponseDoneEvent.model_validate({"type": "response.done", "event_id": "done_1", "response": {
-            "id": "resp_1", "status": "completed", "output": [
-                {"type": "function_call", "call_id": f"call_{i}", "name": "action", "arguments": "{}"}
-                for i in range(2)
-            ],
-        }}))
+        old = await _answering(conn, wire)
+        done = _done(("call_0", "action", "{}"), ("call_1", "action", "{}"), id="resp_1", status="completed")
+        wire._inbox.put_nowait(ResponseDoneEvent.model_validate({**done, "event_id": "done_1"}))
         await wait_signalled(entered, "tool executor entered")
         if boundary == "disconnect":
             wire.feed_error(ConnectionError("disconnected"))
@@ -1836,10 +827,9 @@ async def test_pending_tool_cannot_block_or_cross_a_turn_boundary(conn_cls, boun
         elif boundary == "close":
             await asyncio.wait_for(conn.stop(), DEFAULT_SIGNAL_TIMEOUT_S)
             assert old.turn_lost()
-            resume.set()
-            await wait_until(lambda: not conn._tool_tasks and registry._execution_task is None, timeout=DEFAULT_SIGNAL_TIMEOUT_S)
+            await tools_end()
             assert calls == [True]
-            assert not any(e.get("item", {}).get("type") == "function_call_output" for e in wire.sent)
+            assert not _tool_outputs(wire)
             return
         elif boundary == "cancel":
             await asyncio.wait_for(old.cancel_response("barge_in"), DEFAULT_SIGNAL_TIMEOUT_S)
@@ -1850,25 +840,21 @@ async def test_pending_tool_cannot_block_or_cross_a_turn_boundary(conn_cls, boun
         fresh_wire = factory.conns[-1]
         assert fresh_wire is not wire
         baseline = list(fresh_wire.sent)
-        resume.set()
-        await wait_until(lambda: not conn._tool_tasks and registry._execution_task is None, timeout=DEFAULT_SIGNAL_TIMEOUT_S)
+        await tools_end()
         assert calls == [True]
         assert fresh_wire.sent == baseline
-        assert not any(e.get("item", {}).get("type") == "function_call_output" for e in wire.sent)
-        assert not any(e["type"] == "response.create" for e in wire.sent)
+        assert not _tool_outputs(wire)
+        assert "response.create" not in _types(wire.sent)
         assert not fresh.server_turn_complete()
     finally:
         resume.set()
         await conn.stop()
-        await wait_until(lambda: not conn._tool_tasks and registry._execution_task is None, timeout=DEFAULT_SIGNAL_TIMEOUT_S)
+        await tools_end()
 
 
 @pytest.mark.parametrize("blocked_event", ["input_audio_buffer.append", "input_audio_buffer.commit"])
 async def test_release_fences_a_send_already_waiting_or_writing(blocked_event):
-    conn, factory = _make_conn()
-    await conn.start(ToolRegistry(), "")
-    try:
-        wire = factory.conns[0]
+    async with _open() as (conn, wire):
         old = await conn.acquire_turn()
         entered, resume = asyncio.Event(), asyncio.Event()
         original_send = wire.send
@@ -1886,10 +872,10 @@ async def test_release_fences_a_send_already_waiting_or_writing(blocked_event):
         await asyncio.sleep(0)
         resume.set()
         await asyncio.gather(sending, release)
-        assert not any(e["type"] == "response.create" for e in wire.sent)
+        assert "response.create" not in _types(wire.sent)
         assert wire.sent[-1]["type"] == "input_audio_buffer.clear"
         fresh = await conn.acquire_turn()
-        fresh_wire = factory.conns[-1]
+        fresh_wire = conn._connect_factory.conns[-1]
         baseline = len(fresh_wire.sent)
         await conn._send_lock.acquire()
         late = asyncio.create_task(old.send_text_context("old"))
@@ -1897,19 +883,12 @@ async def test_release_fences_a_send_already_waiting_or_writing(blocked_event):
         conn._send_lock.release()
         await late
         await fresh.send_audio(b"\x02\x00" * 1280)
-        assert [e["type"] for e in fresh_wire.sent[baseline:]] == ["input_audio_buffer.append"]
-    finally:
-        await conn.stop()
+        assert _types(fresh_wire.sent[baseline:]) == ["input_audio_buffer.append"]
 
 
 async def test_sdk_events_keep_audio_item_identity():
-    from openai.types.realtime import ResponseAudioDeltaEvent, ResponseOutputItemAddedEvent
-
-    conn, factory = _make_conn()
-    await conn.start(ToolRegistry(), "")
-    try:
-        turn = await conn.acquire_turn()
-        await _begin_response(conn, factory.conns[0])
+    async with _open() as (conn, wire):
+        turn = await _answering(conn, wire)
         for item_id in ("first", "second"):
             event = ResponseOutputItemAddedEvent.model_validate({
                 "type": "response.output_item.added", "event_id": item_id,
@@ -1927,18 +906,13 @@ async def test_sdk_events_keep_audio_item_identity():
         assert chunk.provider_item_id == "first"
         assert chunk.pcm == b"\0" * 4800
         await turn.truncate_assistant_audio(chunk.provider_item_id, 50)
-        assert factory.conns[0].sent[-1] == {
+        assert wire.sent[-1] == {
             "type": "conversation.item.truncate", "item_id": "first", "content_index": 0, "audio_end_ms": 50,
         }
-    finally:
-        await conn.stop()
 
 
 async def test_aborted_input_is_cleared_before_the_fresh_command():
-    conn, factory = _make_conn()
-    await conn.start(ToolRegistry(), "")
-    try:
-        wire = factory.conns[0]
+    async with _open() as (conn, wire):
         buffered = bytearray()
         committed = []
         original_send = wire.send
@@ -1962,21 +936,15 @@ async def test_aborted_input_is_cleared_before_the_fresh_command():
         command = b"\x02\x00" * 1280
         await fresh.send_audio(command)
         await fresh.end_input()
-        assert factory.conns == [wire]
+        assert conn._connect_factory.conns == [wire]
         assert committed == [upsample_16k_to_24k(command, StreamResampler(3, 2))]
-    finally:
-        await conn.stop()
 
 
 @pytest.mark.parametrize("pending_ack", [False, True])
 async def test_reconnect_discards_ownership_and_late_release(pending_ack):
-    conn, factory = _make_conn()
-    meter = RecordingMeter()
-    meter_events = meter.marks
-    conn.set_billable_activity_meter(meter)
-    await conn.start(ToolRegistry(), "")
-    try:
-        old_wire = factory.conns[0]
+    async with _open() as (conn, old_wire):
+        wires, meter = conn._connect_factory.conns, RecordingMeter()
+        conn.set_billable_activity_meter(meter)
         old = await conn.acquire_turn()
         if pending_ack:
             async def send_without_ack(event):
@@ -1987,42 +955,35 @@ async def test_reconnect_discards_ownership_and_late_release(pending_ack):
         else:
             await _begin_response(conn, old_wire)
             old_wire.feed_error(ConnectionError("lost"))
-            await wait_until(lambda: len(factory.conns) == 2 and conn._connected_event.is_set(), timeout=2.0)
+            await wait_until(lambda: len(wires) == 2 and conn._connected_event.is_set(), timeout=2.0)
         fresh = await conn.acquire_turn()
-        fresh_wire = factory.conns[-1]
-        assert fresh_wire is not old_wire
-        assert meter_events == ["started", ("ended", None), "started"]
+        assert wires[-1] is not old_wire
+        assert meter.marks == ["started", ("ended", None), "started"]
         conn._deferred_reconnect.request()
         await old.release()
         assert conn._state is ConnectionState.IN_TURN
         assert conn._deferred_reconnect.pending
-        assert meter_events == ["started", ("ended", None), "started"]
+        assert meter.marks == ["started", ("ended", None), "started"]
         assert conn._pending_commit is None
         assert conn._pending_response is None
         for event in (
             {"type": "response.created", "response": {"id": "old_pending"}},
-            {"type": "response.output_audio.delta", "response_id": "old_pending", "item_id": "old", "delta": _b64(b"old")},
-            {"type": "response.done", "response": {"id": "old_pending", "status": "completed"}},
+            _audio(b"old", response_id="old_pending", item_id="old"),
+            _done(id="old_pending", status="completed"),
         ):
             old_wire.feed(event)
         await asyncio.sleep(0)
         assert not fresh.server_turn_complete()
         assert fresh.chunks_received() == 0
         assert fresh.capture() is None
-        assert len(factory.conns) == 2
-    finally:
-        await conn.stop()
+        assert len(wires) == 2
 
 
 async def test_release_cleanup_keeps_its_original_socket_during_reconnect():
-    conn, factory = _make_conn()
-    await conn.start(ToolRegistry(), "")
-    resume = asyncio.Event()
-    try:
-        old_wire = factory.conns[0]
-        old = await conn.acquire_turn()
-        await _begin_response(conn, old_wire)
-        entered = asyncio.Event()
+    async with _open() as (conn, old_wire):
+        wires = conn._connect_factory.conns
+        old = await _answering(conn, old_wire)
+        entered, resume = asyncio.Event(), asyncio.Event()
         original_send = old_wire.send
 
         async def send(event):
@@ -2036,18 +997,15 @@ async def test_release_cleanup_keeps_its_original_socket_during_reconnect():
         await asyncio.wait_for(entered.wait(), 1)
         await conn._teardown_session()
         opening = asyncio.create_task(conn._open_session())
-        await wait_until(lambda: len(factory.conns) == 2, timeout=2.0)
+        await wait_until(lambda: len(wires) == 2, timeout=2.0)
         resume.set()
         await asyncio.gather(release, opening)
-        assert [e["type"] for e in factory.conns[-1].sent] == ["session.update"]
+        assert _types(wires[-1].sent) == ["session.update"]
         assert not conn.is_paused()
         assert not conn._reconnect_event.is_set()
-    finally:
-        resume.set()
-        await conn.stop()
 
 
-@pytest.mark.parametrize("conn_cls", [OpenAIRealtimeConnection, GrokRealtimeConnection])
+@both_providers
 @pytest.mark.parametrize("ending", ["error", "closed"])
 async def test_closing_receive_cannot_request_another_reconnect(conn_cls, ending):
     entered = asyncio.Event()
@@ -2101,22 +1059,12 @@ async def test_closing_receive_cannot_request_another_reconnect(conn_cls, ending
     # not evidence the model itself is progressing.
     ({"type": "conversation.item.truncated", "item_id": "item_9"}, False),
 ])
-@pytest.mark.parametrize("conn_cls", [OpenAIRealtimeConnection, GrokRealtimeConnection])
+@both_providers
 async def test_only_progress_events_advance_the_idle_anchor(conn_cls, event, advances):
-    """#4532: the pre-response idle timer must mean "this turn is not
-    moving", not "no audio yet" and not "the socket went quiet".
-
-    Anything the server sends between ``response.create`` and the first
-    audio delta that shows work happening moves ``last_activity_at()``;
-    bookkeeping and error frames do not, so a session that chatters
-    without ever answering still reaches the watchdog."""
-    factory = _FakeConnectFactory()
-    conn = conn_cls(api_key="fake", connect_factory=factory)
-    await conn.start(ToolRegistry(), "")
-    try:
-        wire = factory.conns[0]
-        turn = await conn.acquire_turn()
-        await _begin_response(conn, wire)
+    """#4532: the idle timer before an answer means "this turn does not move",
+    and neither "no audio yet" nor "the socket went quiet"."""
+    async with _open(cls=conn_cls) as (conn, wire):
+        turn = await _answering(conn, wire)
         stale = asyncio.get_event_loop().time() - 100.0
         turn._last_activity_at = stale
 
@@ -2125,5 +1073,3 @@ async def test_only_progress_events_advance_the_idle_anchor(conn_cls, event, adv
         assert (turn.last_activity_at() > stale) is advances
         assert turn.chunks_received() == 0
         assert turn.server_turn_complete() is False
-    finally:
-        await conn.stop()

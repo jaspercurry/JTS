@@ -220,7 +220,6 @@ def bind_measurement_graph(
     profile: MeasurementGraphProfile,
     *,
     camilla_factory: Callable[[], Any],
-    config_dir: str | Path,
     candidate: MeasuredCrossoverCandidate | None = None,
 ) -> Any:
     """Bind neutral driver and complete tuning graphs to one session owner."""
@@ -266,9 +265,7 @@ def bind_measurement_graph(
         emit=partial(emit_measurement_graph, profile),
         emit_scoped=emit_scoped,
         cam_factory=camilla_factory,
-        writer_lock=lambda: dsp_writer_lock(
-            str(config_dir), source="crossover_v2_session_graph"
-        ),
+        writer_lock=lambda: dsp_writer_lock(source="crossover_v2_session_graph"),
         confirm_live=confirm_graph_is_live,
     )
     if candidate is not None:

@@ -6,336 +6,290 @@ from __future__ import annotations
 
 import asyncio
 import time
-from unittest.mock import AsyncMock
 
 import pytest
 
 import jasper.mux as mux_module
 from jasper.measurement_window import window as coordinator
-from jasper.measurement_window.window import (
-    MeasurementWindowError,
-    measurement_window,
-)
+from jasper.measurement_window.window import MeasurementWindowError, measurement_window
 
-from ._async_wait import wait_signalled
+from ._async_wait import wait_signalled, wait_until
 
 REAL_ACQUIRE_MEASUREMENT_GATE = coordinator._acquire_measurement_gate
 REAL_RELEASE_MEASUREMENT_GATE = coordinator._release_measurement_gate
 
-
-@pytest.fixture(autouse=True)
-def _stub_measurement_gate(monkeypatch):
-    async def acquire_gate(**_kwargs) -> None:
-        return None
-
-    async def release_gate(**_kwargs) -> None:
-        return None
-
-    monkeypatch.setattr(
-        coordinator,
-        "_acquire_measurement_gate",
-        acquire_gate,
-    )
-    monkeypatch.setattr(
-        coordinator,
-        "_release_measurement_gate",
-        release_gate,
-    )
+DEFAULT_OWNER = "correction-measurement"
+OWNER = "doctor-aec-probe"
+PAUSED = {"result": "ok", "drained": True}
 
 
-@pytest.fixture(autouse=True)
-def hold_calls(monkeypatch):
-    calls: list[tuple[str, dict]] = []
+class _Doors:
+    """The voice socket, the mux gate and the volume hold of a window, in the
+    order it used them. The last reply listed for a door repeats."""
 
-    async def fake_hold_command(path: str, body: dict) -> tuple[int, dict]:
-        calls.append((path, body))
+    def __init__(self) -> None:
+        self.events: list[str] = []
+        self.holds: list[str] = []
+        self.replies: dict[str, list] = {
+            "STATUS": [{"state": "WAKE"}], "MEASURE_PAUSE": [PAUSED], "MEASURE_RESUME": [{"result": "ok"}],
+            "acquire": [None], "release": [None]}
+
+    def _answer(self, door: str, event: str):
+        self.events.append(event)
+        replies = self.replies[door]
+        reply = replies.pop(0) if len(replies) > 1 else replies[0]
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    async def voice(self, _path, cmd, **_kwargs):
+        return self._answer(cmd, cmd)
+
+    async def acquire(self, *, gate_owner):
+        self._answer("acquire", f"acquire:{gate_owner}")
+
+    async def release(self, *, gate_owner, allow_other_owner):
+        self._answer("release", f"release:{gate_owner}:{allow_other_owner}")
+
+    async def hold(self, path: str, body: dict) -> tuple[int, dict]:
+        self.holds.append(path)
         return 200, {"measurement": {"active": True, "owner": body.get("owner")}}
 
-    monkeypatch.setattr(coordinator, "_measurement_hold_command", fake_hold_command)
-    return calls
+
+@pytest.fixture(autouse=True)
+def doors(monkeypatch):
+    doors = _Doors()
+    monkeypatch.setattr(coordinator, "_voice_uds_command", doors.voice)
+    monkeypatch.setattr(coordinator, "_acquire_measurement_gate", doors.acquire)
+    monkeypatch.setattr(coordinator, "_release_measurement_gate", doors.release)
+    monkeypatch.setattr(coordinator, "_measurement_hold_command", doors.hold)
+    yield doors
+    # Every window left the slot free for the next one.
+    assert coordinator._window_active is False
 
 
-async def test_skip_both_leaves_only_the_volume_hold(monkeypatch, hold_calls):
-    """With voice and music isolation skipped, no UDS traffic happens."""
-    uds_calls: list[str] = []
+def _lost(reason: str) -> MeasurementWindowError:
+    return MeasurementWindowError("response lost", reason=reason)
 
-    async def fake_uds(path, cmd, **kw):
-        uds_calls.append(cmd)
-        return {"result": "ok"}
 
-    monkeypatch.setattr(coordinator, "_voice_uds_command", fake_uds)
+async def _refused(reason: str, **window) -> None:
+    with pytest.raises(MeasurementWindowError) as exc:
+        async with measurement_window(**window):
+            pytest.fail("the window must not open")
+    assert exc.value.reason == reason
 
-    async with measurement_window(
-        skip_voice_pause=True, skip_music_isolation=True,
-    ):
+
+# --- a window around its body --------------------------------------------------
+
+
+@pytest.mark.parametrize("ending", ["returns", "raises", "is-cancelled"])
+@pytest.mark.parametrize(("window", "before", "after"), [
+    ({}, ["STATUS", f"acquire:{DEFAULT_OWNER}", "MEASURE_PAUSE"], ["MEASURE_RESUME", f"release:{DEFAULT_OWNER}:False"]),
+    ({"gate_owner": OWNER}, ["STATUS", f"acquire:{OWNER}", "MEASURE_PAUSE"], ["MEASURE_RESUME", f"release:{OWNER}:False"]),
+    # The one mux gate is the complete music-isolation boundary.
+    ({"skip_voice_pause": True}, [f"acquire:{DEFAULT_OWNER}"], [f"release:{DEFAULT_OWNER}:False"]),
+    ({"skip_music_isolation": True}, ["STATUS", "MEASURE_PAUSE"], ["MEASURE_RESUME"]),
+    ({"skip_voice_pause": True, "skip_music_isolation": True}, [], []),
+], ids=["whole", "custom-owner", "no-voice", "no-music", "volume-hold-only"])
+async def test_a_window_restores_what_it_isolated_however_its_body_ends(doors, window, before, after, ending):
+    """A crash inside the measurement does not leave the speaker silent."""
+    entered = asyncio.Event()
+
+    async def measure():
+        async with measurement_window(**window):
+            doors.events.append("body")
+            entered.set()
+            if ending == "raises":
+                raise RuntimeError("boom")
+            if ending == "is-cancelled":
+                await asyncio.Event().wait()
+
+    task = asyncio.create_task(measure())
+    await wait_signalled(entered, "window entry", producer=task)
+    if ending == "is-cancelled":
+        task.cancel()
+    (result,) = await asyncio.gather(task, return_exceptions=True)
+
+    assert type(result) is {
+        "returns": type(None), "raises": RuntimeError, "is-cancelled": asyncio.CancelledError}[ending]
+    assert doors.events == [*before, "body", *after]
+    assert doors.holds == ["/measurement/hold", "/measurement/release"]
+
+
+@pytest.mark.parametrize(("window", "refresh", "lease", "restored"), [
+    # Human capture setup may outlast the voice daemon's auto-clear timer.
+    ({"skip_music_isolation": True}, "MEASUREMENT_LEASE_REFRESH_SEC", "MEASURE_PAUSE", "MEASURE_RESUME"),
+    ({"skip_voice_pause": True, "gate_owner": OWNER}, "MEASUREMENT_GATE_REFRESH_SEC", f"acquire:{OWNER}",
+     f"release:{OWNER}:False"),
+], ids=["voice", "mux"])
+async def test_a_long_window_renews_each_lease_until_it_closes(monkeypatch, doors, window, refresh, lease, restored):
+    """The body waits for the renewal itself: a fixed wall-clock window races
+    the real refresh loop (#1909)."""
+    monkeypatch.setattr(coordinator, refresh, 0.01)
+    async with measurement_window(**window):
+        await wait_until(lambda: doors.events.count(lease) >= 2)
+    assert doors.events[-1] == restored
+
+
+# --- a window that cannot open -------------------------------------------------
+
+
+@pytest.mark.parametrize("status,reason", [
+    (FileNotFoundError("no voice daemon"), "voice_status_unavailable"),
+    (RuntimeError("empty response"), "voice_status_unavailable"),
+    ({}, "voice_status_invalid"),
+    ({"state": "UNKNOWN"}, "voice_status_invalid"),
+    # Yanking a session would orphan the user's turn.
+    ({"state": "SESSION", "spend_allowed": True}, "voice_session_active"),
+], ids=["unreachable", "malformed", "missing", "unknown", "session"])
+async def test_a_voice_status_that_is_not_idle_refuses_before_the_mux_gate(doors, status, reason):
+    doors.replies["STATUS"] = [status, {"state": "WAKE"}]
+    await _refused(reason)
+    assert doors.events == ["STATUS"]
+    # A refusal frees the window for the next measurement.
+    async with measurement_window():
         pass
 
-    assert uds_calls == []
-    assert [path for path, _ in hold_calls] == [
-        "/measurement/hold", "/measurement/release",
-    ]
+
+@pytest.mark.parametrize("pause_reply", [
+    FileNotFoundError("no voice daemon"), RuntimeError("empty response"), {}, {"result": "BUSY"}, {"result": "ok"},
+    {"result": "ok", "drained": False},
+], ids=["unreachable", "malformed", "missing", "busy", "missing-drain-proof", "drain-timeout"])
+async def test_pause_failure_resumes_and_releases_exact_owner(doors, pause_reply):
+    doors.replies["MEASURE_PAUSE"] = [pause_reply]
+    await _refused("voice_pause_failed", gate_owner=OWNER)
+    assert doors.events == [
+        "STATUS", f"acquire:{OWNER}", "MEASURE_PAUSE", "MEASURE_RESUME", f"release:{OWNER}:False"]
 
 
-async def test_long_window_renews_voice_measurement_lease(monkeypatch):
-    """Human capture setup may outlast the voice daemon's auto-clear timer."""
-    uds_calls: list[str] = []
-    lease_renewed = asyncio.Event()
-
-    async def fake_uds(path, cmd, **kw):
-        uds_calls.append(cmd)
-        if cmd == "STATUS":
-            return {"state": "WAKE"}
-        if cmd == "MEASURE_PAUSE" and uds_calls.count("MEASURE_PAUSE") >= 2:
-            lease_renewed.set()
-        return {"result": "ok", "drained": True}
-
-    monkeypatch.setattr(coordinator, "_voice_uds_command", fake_uds)
-    monkeypatch.setattr(coordinator, "MEASUREMENT_LEASE_REFRESH_SEC", 0.01)
-
-    # The refresh loop is real (the interval above is just shrunk to keep the
-    # test fast) — wait on the observable the assertion names (a 2nd
-    # MEASURE_PAUSE, i.e. one lease renewal) instead of a fixed wall-clock
-    # window racing that loop. That fixed-window shape is what flaked under
-    # load in the sibling lease-refresh test (#1909): scheduling jitter could
-    # close the window before the renewal landed. The bound here is a
-    # hang-breaker, not a timing assertion — see tests/_async_wait.py.
-    async with measurement_window(skip_music_isolation=True):
-        await wait_signalled(lease_renewed, "voice measurement lease renewal")
-
-    assert uds_calls.count("MEASURE_PAUSE") >= 2
-    assert uds_calls[-1] == "MEASURE_RESUME"
+@pytest.mark.parametrize(("window", "owner"), [({}, DEFAULT_OWNER), ({"gate_owner": OWNER}, OWNER)])
+async def test_an_indeterminate_acquire_runs_owner_scoped_cleanup(doors, window, owner):
+    doors.replies["acquire"] = [_lost("gate_acquire_failed")]
+    await _refused("gate_acquire_failed", skip_voice_pause=True, **window)
+    assert doors.events == [f"acquire:{owner}", f"release:{owner}:True"]
 
 
-async def test_measurement_gate_uses_mux_owned_diagnostic_selection(monkeypatch):
-    command = AsyncMock(return_value={
-        "active_source": "correction",
-        "test_source": "correction",
-        "test_owner": "correction-measurement",
-    })
-    monkeypatch.setattr(coordinator, "_mux_socket_command", command)
-
-    await REAL_ACQUIRE_MEASUREMENT_GATE()
-
-    command.assert_awaited_once_with(
-        "TEST_SELECT correction correction-measurement",
-        timeout=3.0,
-    )
+async def test_a_failed_gate_release_surfaces_and_frees_the_window(doors):
+    doors.replies["release"] = [_lost("gate_release_failed"), None]
+    with pytest.raises(MeasurementWindowError) as exc:
+        async with measurement_window(skip_voice_pause=True):
+            pass
+    assert exc.value.reason == "gate_release_failed"
+    async with measurement_window(skip_voice_pause=True):
+        pass
 
 
-async def test_measurement_gate_threads_custom_owner_through_acquire_and_release(
-    monkeypatch,
-):
-    replies = iter([
-        {
-            "active_source": "correction",
-            "test_source": "correction",
-            "test_owner": "doctor-aec-probe",
-        },
-        {"active_source": "idle", "test_source": None, "test_owner": None},
-    ])
-    commands: list[str] = []
-
-    async def command(value, **_kwargs):
-        commands.append(value)
-        return next(replies)
-
-    monkeypatch.setattr(coordinator, "_mux_socket_command", command)
-
-    await REAL_ACQUIRE_MEASUREMENT_GATE(gate_owner="doctor-aec-probe")
-    await REAL_RELEASE_MEASUREMENT_GATE(gate_owner="doctor-aec-probe")
-
-    assert commands == [
-        "TEST_SELECT correction doctor-aec-probe",
-        "TEST_RELEASE doctor-aec-probe",
-    ]
+# --- one window at a time ------------------------------------------------------
 
 
-async def test_measurement_gate_refuses_unconfirmed_selection(monkeypatch):
-    async def wrong_gate(*_args, **_kwargs):
-        return {"active_source": "airplay", "test_source": None}
+async def test_a_second_window_is_refused_until_the_first_has_restored(monkeypatch, doors):
+    """Whichever exits first would send MEASURE_RESUME and release the mux gate
+    while the other still measures."""
+    restoring, release = asyncio.Event(), asyncio.Event()
 
-    monkeypatch.setattr(coordinator, "_mux_socket_command", wrong_gate)
+    async def slow_gate_release(**_kwargs):
+        restoring.set()
+        await release.wait()
 
+    monkeypatch.setattr(coordinator, "_release_measurement_gate", slow_gate_release)
+
+    async def first():
+        async with measurement_window(skip_voice_pause=True):
+            await _refused("measurement_in_progress", skip_voice_pause=True, skip_music_isolation=True)
+
+    task = asyncio.create_task(first())
+    await wait_signalled(restoring, "the first window's mux-gate release entered", producer=task)
+    await _refused("measurement_in_progress", skip_voice_pause=True, skip_music_isolation=True)
+
+    release.set()
+    await task
+    async with measurement_window(skip_voice_pause=True, skip_music_isolation=True):
+        pass
+
+
+# --- the mux socket behind the gate --------------------------------------------
+
+
+@pytest.fixture
+def mux(monkeypatch):
+    """The mux socket: canned replies, and the commands sent."""
+    def arm(*replies) -> list[tuple[str, dict]]:
+        left, sent = list(replies), []
+
+        async def command(value, **kwargs):
+            sent.append((value, kwargs))
+            reply = left.pop(0)
+            if isinstance(reply, Exception):
+                raise reply
+            return reply
+
+        monkeypatch.setattr(coordinator, "_mux_socket_command", command)
+        monkeypatch.setattr(coordinator, "MEASUREMENT_GATE_RETRY_SEC", 0)
+        return sent
+
+    return arm
+
+
+def _held_by(owner: str | None) -> dict:
+    return {"active_source": "correction" if owner else "idle", "test_source": "correction" if owner else None,
+            "test_owner": owner}
+
+
+@pytest.mark.parametrize(("gate", "owner"), [({}, DEFAULT_OWNER), ({"gate_owner": OWNER}, OWNER)])
+async def test_measurement_gate_uses_mux_owned_diagnostic_selection(mux, gate, owner):
+    sent = mux(_held_by(owner), _held_by(owner), _held_by(None))
+    await REAL_ACQUIRE_MEASUREMENT_GATE(**gate)
+    assert sent == [(f"TEST_SELECT correction {owner}", {"timeout": 3.0})]
+
+    # A release is asked for until the gate reads clear.
+    await REAL_RELEASE_MEASUREMENT_GATE(**gate)
+    assert [value for value, _kwargs in sent[1:]] == [f"TEST_RELEASE {owner}"] * 2
+
+
+async def test_measurement_gate_refuses_unconfirmed_selection(mux):
+    mux({"active_source": "airplay", "test_source": None})
     with pytest.raises(MeasurementWindowError) as exc:
         await REAL_ACQUIRE_MEASUREMENT_GATE()
     assert exc.value.reason == "gate_not_confirmed"
 
 
-async def test_measurement_gate_release_retries_until_explicitly_clear(monkeypatch):
-    replies = iter([
-        {
-            "active_source": "correction",
-            "test_source": "correction",
-            "test_owner": "correction-measurement",
-        },
-        {"active_source": "idle", "test_source": None, "test_owner": None},
-    ])
-    calls: list[str] = []
-
-    async def command(value, **_kwargs):
-        calls.append(value)
-        return next(replies)
-
-    monkeypatch.setattr(coordinator, "_mux_socket_command", command)
-    monkeypatch.setattr(coordinator, "MEASUREMENT_GATE_RETRY_SEC", 0)
-
-    await REAL_RELEASE_MEASUREMENT_GATE()
-
-    assert calls == [
-        "TEST_RELEASE correction-measurement",
-        "TEST_RELEASE correction-measurement",
-    ]
+@pytest.mark.parametrize(("owner", "foreign"), [
+    (DEFAULT_OWNER, "active-speaker-commissioning"), (OWNER, DEFAULT_OWNER)])
+async def test_indeterminate_acquire_cleanup_never_releases_other_owner(mux, owner, foreign):
+    sent = mux(RuntimeError(f"owned by {foreign}"), _held_by(foreign))
+    await REAL_RELEASE_MEASUREMENT_GATE(gate_owner=owner, allow_other_owner=True)
+    assert [value for value, _kwargs in sent] == [f"TEST_RELEASE {owner}", "STATUS"]
 
 
-async def test_indeterminate_acquire_cleanup_never_releases_other_owner(monkeypatch):
-    calls: list[str] = []
-
-    async def command(value, **_kwargs):
-        calls.append(value)
-        if value == "STATUS":
-            return {
-                "active_source": "correction",
-                "test_source": "correction",
-                "test_owner": "active-speaker-commissioning",
-            }
-        raise RuntimeError("owned by active-speaker-commissioning")
-
-    monkeypatch.setattr(coordinator, "_mux_socket_command", command)
-
-    await REAL_RELEASE_MEASUREMENT_GATE(allow_other_owner=True)
-
-    assert calls == ["TEST_RELEASE correction-measurement", "STATUS"]
+# --- a lease that is lost --------------------------------------------------------
 
 
-async def test_custom_owner_indeterminate_cleanup_never_releases_foreign_owner(
-    monkeypatch,
-):
-    calls: list[str] = []
-
-    async def command(value, **_kwargs):
-        calls.append(value)
-        if value == "STATUS":
-            return {
-                "active_source": "correction",
-                "test_source": "correction",
-                "test_owner": "correction-measurement",
-            }
-        raise RuntimeError("response lost")
-
-    monkeypatch.setattr(coordinator, "_mux_socket_command", command)
-
-    await REAL_RELEASE_MEASUREMENT_GATE(
-        gate_owner="doctor-aec-probe",
-        allow_other_owner=True,
-    )
-
-    assert calls == ["TEST_RELEASE doctor-aec-probe", "STATUS"]
-
-
-async def test_indeterminate_acquire_always_runs_owner_scoped_cleanup(monkeypatch):
-    cleanup_modes: list[bool] = []
-
-    async def acquire(**_kwargs) -> None:
-        raise MeasurementWindowError("response lost", reason="gate_acquire_failed")
-
-    async def release(*, allow_other_owner: bool, **_kwargs) -> None:
-        cleanup_modes.append(allow_other_owner)
-
-    monkeypatch.setattr(coordinator, "_acquire_measurement_gate", acquire)
-    monkeypatch.setattr(coordinator, "_release_measurement_gate", release)
-
+async def test_voice_renewal_failure_aborts_and_restores(monkeypatch, doors):
+    doors.replies["MEASURE_PAUSE"] = [PAUSED, RuntimeError("renewal lost")]
+    monkeypatch.setattr(coordinator, "MEASUREMENT_LEASE_REFRESH_SEC", 0.005)
     with pytest.raises(MeasurementWindowError) as exc:
-        async with measurement_window(
-            skip_voice_pause=True,
-        ):
-            pytest.fail("an indeterminate acquire must not open the window")
-    assert exc.value.reason == "gate_acquire_failed"
-
-    assert cleanup_modes == [True]
+        async with measurement_window(gate_owner=OWNER):
+            await asyncio.sleep(1.0)
+    assert exc.value.reason == "voice_lease_lost"
+    assert doors.events.count("MEASURE_PAUSE") >= 2
+    assert {"MEASURE_RESUME", f"release:{OWNER}:False"} <= set(doors.events)
 
 
-async def test_long_window_renews_mux_gate_even_without_voice_pause(monkeypatch):
-    gate_calls: list[str] = []
-    gate_renewed = asyncio.Event()
+async def test_sustained_mux_renewal_failure_aborts_before_lease_expiry(monkeypatch, doors):
+    doors.replies["acquire"] = [None, _lost("gate_acquire_failed")]
+    monkeypatch.setattr(coordinator, "MEASUREMENT_GATE_REFRESH_SEC", 0.005)
+    monkeypatch.setattr(coordinator, "MEASUREMENT_LEASE_RETRY_SEC", 0.005)
+    monkeypatch.setattr(coordinator, "MEASUREMENT_GATE_ABORT_SEC", 0.02)
 
-    async def acquire(**_kwargs) -> None:
-        gate_calls.append("acquire")
-        if gate_calls.count("acquire") >= 2:
-            gate_renewed.set()
-
-    async def release(**_kwargs) -> None:
-        gate_calls.append("release")
-
-    monkeypatch.setattr(coordinator, "_acquire_measurement_gate", acquire)
-    monkeypatch.setattr(coordinator, "_release_measurement_gate", release)
-    monkeypatch.setattr(coordinator, "MEASUREMENT_GATE_REFRESH_SEC", 0.01)
-
-    # Mux-gate twin of test_long_window_renews_voice_measurement_lease: wait on
-    # the observable the assertion names (a 2nd acquire, i.e. one gate renewal)
-    # rather than racing the real refresh loop with a fixed wall-clock window.
-    # See that test and tests/_async_wait.py for the pattern, and #1918 for
-    # this test's exposure: the shape #1909 recorded flaking on other tests,
-    # never observed failing here.
-    async with measurement_window(
-        skip_voice_pause=True,
-    ):
-        await wait_signalled(gate_renewed, "mux measurement gate renewal")
-
-    assert gate_calls.count("acquire") >= 2
-    assert gate_calls[-1] == "release"
-
-
-async def test_custom_owner_is_used_for_acquire_renew_and_release(monkeypatch):
-    gate_calls: list[str] = []
-    renewed = asyncio.Event()
-
-    async def acquire(*, gate_owner):
-        gate_calls.append(f"acquire:{gate_owner}")
-        if gate_calls.count("acquire:doctor-aec-probe") >= 2:
-            renewed.set()
-
-    async def release(*, gate_owner, allow_other_owner):
-        gate_calls.append(f"release:{gate_owner}:{allow_other_owner}")
-
-    monkeypatch.setattr(coordinator, "_acquire_measurement_gate", acquire)
-    monkeypatch.setattr(coordinator, "_release_measurement_gate", release)
-    monkeypatch.setattr(coordinator, "MEASUREMENT_GATE_REFRESH_SEC", 0.01)
-
-    async with measurement_window(
-        gate_owner="doctor-aec-probe",
-        skip_voice_pause=True,
-    ):
-        await wait_signalled(renewed, "doctor mux lease renewal")
-
-    assert gate_calls[:2] == [
-        "acquire:doctor-aec-probe",
-        "acquire:doctor-aec-probe",
-    ]
-    assert gate_calls[-1] == "release:doctor-aec-probe:False"
-
-
-async def test_custom_owner_lost_acquire_runs_owner_scoped_cleanup(monkeypatch):
-    releases: list[tuple[str, bool]] = []
-
-    async def acquire(*, gate_owner):
-        assert gate_owner == "doctor-aec-probe"
-        raise MeasurementWindowError("response lost", reason="gate_acquire_failed")
-
-    async def release(*, gate_owner, allow_other_owner):
-        releases.append((gate_owner, allow_other_owner))
-
-    monkeypatch.setattr(coordinator, "_acquire_measurement_gate", acquire)
-    monkeypatch.setattr(coordinator, "_release_measurement_gate", release)
-
+    started = time.monotonic()
     with pytest.raises(MeasurementWindowError) as exc:
-        async with measurement_window(
-            gate_owner="doctor-aec-probe",
-            skip_voice_pause=True,
-        ):
-            pytest.fail("an indeterminate acquire must not open the window")
-    assert exc.value.reason == "gate_acquire_failed"
+        async with measurement_window(skip_voice_pause=True):
+            await asyncio.sleep(1.0)
 
-    assert releases == [("doctor-aec-probe", True)]
+    assert exc.value.reason == "gate_lease_lost"
+    assert time.monotonic() - started < 0.5
+    assert len(doors.events) >= 3
+    assert [event for event in doors.events if event.startswith("release")] == [f"release:{DEFAULT_OWNER}:False"]
 
 
 def test_mux_gate_abort_ladder_fires_before_mux_lease_expiry():
@@ -390,10 +344,7 @@ def _simulate_gate_abort(monkeypatch, acquire_costs: tuple[float, ...]) -> float
         if calls["n"] == 1:
             return  # the enter-path acquire succeeds; the lease starts here
         clock["t"] += acquire_costs[(calls["n"] - 2) % len(acquire_costs)]
-        raise MeasurementWindowError("mux unavailable", reason="gate_acquire_failed")
-
-    async def release(**_kwargs) -> None:
-        return None
+        raise _lost("gate_acquire_failed")
 
     async def hold_unavailable(path: str, body: dict) -> tuple[int, dict]:
         # This simulation is about the MUX ladder; the volume hold is not part
@@ -405,7 +356,6 @@ def _simulate_gate_abort(monkeypatch, acquire_costs: tuple[float, ...]) -> float
         coordinator, "_measurement_hold_command", hold_unavailable,
     )
     monkeypatch.setattr(coordinator, "_acquire_measurement_gate", acquire)
-    monkeypatch.setattr(coordinator, "_release_measurement_gate", release)
     monkeypatch.setattr(coordinator, "time", _Clock)
     monkeypatch.setattr(asyncio, "sleep", fake_sleep)
     monkeypatch.setattr(asyncio, "create_task", tracking_create_task)
@@ -461,422 +411,6 @@ def test_gate_abort_ladder_stays_inside_its_modelled_bound(
     assert abort_at >= coordinator.MEASUREMENT_GATE_ABORT_SEC
     assert abort_at < bound
     assert abort_at < mux_module.FANIN_TEST_LEASE_SEC
-
-
-async def test_sustained_mux_renewal_failure_aborts_before_lease_expiry(monkeypatch):
-    acquire_calls = 0
-    released: list[bool] = []
-
-    async def acquire(**_kwargs) -> None:
-        nonlocal acquire_calls
-        acquire_calls += 1
-        if acquire_calls > 1:
-            raise MeasurementWindowError("mux unavailable", reason="gate_acquire_failed")
-
-    async def release(**_kwargs) -> None:
-        released.append(True)
-
-    monkeypatch.setattr(coordinator, "_acquire_measurement_gate", acquire)
-    monkeypatch.setattr(coordinator, "_release_measurement_gate", release)
-    monkeypatch.setattr(coordinator, "MEASUREMENT_GATE_REFRESH_SEC", 0.005)
-    monkeypatch.setattr(coordinator, "MEASUREMENT_LEASE_RETRY_SEC", 0.005)
-    monkeypatch.setattr(coordinator, "MEASUREMENT_GATE_ABORT_SEC", 0.02)
-
-    started = time.monotonic()
-    with pytest.raises(MeasurementWindowError) as exc:
-        async with measurement_window(skip_voice_pause=True):
-            await asyncio.sleep(1.0)
-    assert exc.value.reason == "gate_lease_lost"
-
-    assert time.monotonic() - started < 0.5
-    assert acquire_calls >= 2
-    assert released == [True]
-
-
-async def test_measurement_gate_wraps_body_without_source_process_churn(monkeypatch):
-    """The one mux gate is the complete music-isolation boundary."""
-
-    events: list[str] = []
-
-    async def acquire(**_kwargs) -> None:
-        events.append("gate-acquire")
-
-    async def release(**_kwargs) -> None:
-        events.append("gate-release")
-
-    monkeypatch.setattr(coordinator, "_acquire_measurement_gate", acquire)
-    monkeypatch.setattr(coordinator, "_release_measurement_gate", release)
-
-    async with measurement_window(skip_voice_pause=True):
-        events.append("body")
-
-    assert events == [
-        "gate-acquire",
-        "body",
-        "gate-release",
-    ]
-
-
-async def test_gate_release_failure_surfaces(monkeypatch):
-    async def release(**_kwargs) -> None:
-        raise MeasurementWindowError("gate stuck", reason="gate_release_failed")
-
-    monkeypatch.setattr(coordinator, "_release_measurement_gate", release)
-
-    with pytest.raises(MeasurementWindowError) as exc:
-        async with measurement_window(skip_voice_pause=True):
-            pass
-    assert exc.value.reason == "gate_release_failed"
-
-
-async def test_measurement_releases_mux_gate_after_body_exception(monkeypatch):
-    restored: list[bool] = []
-
-    async def acquire(**_kwargs) -> None:
-        return None
-
-    async def release(**_kwargs) -> None:
-        restored.append(True)
-
-    monkeypatch.setattr(coordinator, "_acquire_measurement_gate", acquire)
-    monkeypatch.setattr(coordinator, "_release_measurement_gate", release)
-
-    with pytest.raises(RuntimeError, match="boom"):
-        async with measurement_window(
-            skip_voice_pause=True,
-        ):
-            raise RuntimeError("boom")
-
-    assert restored == [True]
-
-
-async def test_resume_runs_even_on_exception(monkeypatch):
-    """The whole point of the finally clause: a crash inside the
-    measurement should not leave the speaker silent."""
-    uds_calls: list[str] = []
-
-    async def fake_uds(path, cmd, **kw):
-        uds_calls.append(cmd)
-        if cmd == "STATUS":
-            return {"state": "WAKE"}
-        return {"result": "ok", "drained": True}
-
-    monkeypatch.setattr(coordinator, "_voice_uds_command", fake_uds)
-
-    with pytest.raises(RuntimeError, match="boom"):
-        async with measurement_window():
-            raise RuntimeError("boom")
-
-    assert "MEASURE_RESUME" in uds_calls
-
-
-async def test_active_voice_session_blocks_window(monkeypatch):
-    """Refuse to start a measurement if a voice session is active —
-    yanking it would orphan the user's turn."""
-    async def fake_uds(path, cmd, **kw):
-        if cmd == "STATUS":
-            return {"state": "SESSION", "spend_allowed": True}
-        return {"result": "ok"}
-
-    monkeypatch.setattr(coordinator, "_voice_uds_command", fake_uds)
-
-    with pytest.raises(MeasurementWindowError) as exc:
-        async with measurement_window():
-            pass
-    assert exc.value.reason == "voice_session_active"
-
-@pytest.mark.parametrize(
-    "status,reason",
-    [
-        (FileNotFoundError("no voice daemon"), "voice_status_unavailable"),
-        (RuntimeError("empty response"), "voice_status_unavailable"),
-        ({}, "voice_status_invalid"),
-        ({"state": "UNKNOWN"}, "voice_status_invalid"),
-        ({"state": "SESSION"}, "voice_session_active"),
-    ],
-    ids=["unreachable", "malformed", "missing", "unknown", "session"],
-)
-async def test_voice_status_failure_refuses_before_mux_acquire(monkeypatch, status, reason):
-    acquired: list[bool] = []
-
-    async def fake_uds(_path, cmd, **_kwargs):
-        assert cmd == "STATUS"
-        if isinstance(status, Exception):
-            raise status
-        return status
-
-    async def acquire(*, gate_owner):
-        acquired.append(True)
-
-    monkeypatch.setattr(coordinator, "_voice_uds_command", fake_uds)
-    monkeypatch.setattr(coordinator, "_acquire_measurement_gate", acquire)
-
-    with pytest.raises(MeasurementWindowError) as exc:
-        async with measurement_window(
-            gate_owner="doctor-aec-probe",
-        ):
-            pytest.fail("a STATUS failure must not open the window")
-
-    assert exc.value.reason == reason
-    assert acquired == []
-
-
-@pytest.mark.parametrize(
-    "pause_reply",
-    [
-        FileNotFoundError("no voice daemon"),
-        RuntimeError("empty response"),
-        {},
-        {"result": "BUSY"},
-        {"result": "ok"},
-        {"result": "ok", "drained": False},
-    ],
-    ids=[
-        "unreachable", "malformed", "missing", "busy",
-        "missing-drain-proof", "drain-timeout",
-    ],
-)
-async def test_pause_failure_resumes_and_releases_exact_owner(
-    monkeypatch, pause_reply
-):
-    events: list[str] = []
-
-    async def fake_uds(_path, cmd, **_kwargs):
-        events.append(cmd)
-        if cmd == "STATUS":
-            return {"state": "WAKE"}
-        if cmd == "MEASURE_PAUSE":
-            if isinstance(pause_reply, Exception):
-                raise pause_reply
-            return pause_reply
-        return {"result": "ok"}
-
-    async def acquire(*, gate_owner):
-        events.append(f"acquire:{gate_owner}")
-
-    async def release(*, gate_owner, allow_other_owner):
-        events.append(f"release:{gate_owner}:{allow_other_owner}")
-
-    monkeypatch.setattr(coordinator, "_voice_uds_command", fake_uds)
-    monkeypatch.setattr(coordinator, "_acquire_measurement_gate", acquire)
-    monkeypatch.setattr(coordinator, "_release_measurement_gate", release)
-
-    with pytest.raises(MeasurementWindowError) as exc:
-        async with measurement_window(
-            gate_owner="doctor-aec-probe",
-        ):
-            pytest.fail("a PAUSE failure must not open the window")
-
-    assert exc.value.reason == "voice_pause_failed"
-    assert events == [
-        "STATUS",
-        "acquire:doctor-aec-probe",
-        "MEASURE_PAUSE",
-        "MEASURE_RESUME",
-        "release:doctor-aec-probe:False",
-    ]
-
-
-async def test_window_orders_isolation_around_body(monkeypatch):
-    events: list[str] = []
-
-    async def fake_uds(_path, cmd, **_kwargs):
-        events.append(cmd)
-        if cmd == "STATUS":
-            return {"state": "WAKE"}
-        if cmd == "MEASURE_PAUSE":
-            return {"result": "ok", "drained": True}
-        return {"result": "ok"}
-
-    async def acquire(*, gate_owner):
-        events.append(f"acquire:{gate_owner}")
-
-    async def release(*, gate_owner, allow_other_owner):
-        events.append(f"release:{gate_owner}:{allow_other_owner}")
-
-    monkeypatch.setattr(coordinator, "_voice_uds_command", fake_uds)
-    monkeypatch.setattr(coordinator, "_acquire_measurement_gate", acquire)
-    monkeypatch.setattr(coordinator, "_release_measurement_gate", release)
-
-    async with measurement_window(
-        gate_owner="doctor-aec-probe",
-    ):
-        events.append("body")
-
-    assert events == [
-        "STATUS",
-        "acquire:doctor-aec-probe",
-        "MEASURE_PAUSE",
-        "body",
-        "MEASURE_RESUME",
-        "release:doctor-aec-probe:False",
-    ]
-
-
-async def test_voice_renewal_failure_aborts_and_restores(monkeypatch):
-    events: list[str] = []
-    pause_calls = 0
-
-    async def fake_uds(_path, cmd, **_kwargs):
-        nonlocal pause_calls
-        events.append(cmd)
-        if cmd == "STATUS":
-            return {"state": "WAKE"}
-        if cmd == "MEASURE_PAUSE":
-            pause_calls += 1
-            if pause_calls > 1:
-                raise RuntimeError("renewal lost")
-            return {"result": "ok", "drained": True}
-        return {"result": "ok"}
-
-    async def acquire(*, gate_owner):
-        events.append(f"acquire:{gate_owner}")
-
-    async def release(*, gate_owner, allow_other_owner):
-        events.append(f"release:{gate_owner}:{allow_other_owner}")
-
-    monkeypatch.setattr(coordinator, "_voice_uds_command", fake_uds)
-    monkeypatch.setattr(coordinator, "_acquire_measurement_gate", acquire)
-    monkeypatch.setattr(coordinator, "_release_measurement_gate", release)
-    monkeypatch.setattr(coordinator, "MEASUREMENT_LEASE_REFRESH_SEC", 0.005)
-
-    with pytest.raises(MeasurementWindowError) as exc:
-        async with measurement_window(
-            gate_owner="doctor-aec-probe",
-        ):
-            await asyncio.sleep(1.0)
-    assert exc.value.reason == "voice_lease_lost"
-
-    assert pause_calls >= 2
-    assert "MEASURE_RESUME" in events
-    assert "release:doctor-aec-probe:False" in events
-
-
-async def test_window_cancellation_restores_voice_and_mux(monkeypatch):
-    events: list[str] = []
-    entered = asyncio.Event()
-
-    async def fake_uds(_path, cmd, **_kwargs):
-        events.append(cmd)
-        if cmd == "STATUS":
-            return {"state": "WAKE"}
-        if cmd == "MEASURE_PAUSE":
-            return {"result": "ok", "drained": True}
-        return {"result": "ok"}
-
-    async def acquire(*, gate_owner):
-        events.append(f"acquire:{gate_owner}")
-
-    async def release(*, gate_owner, allow_other_owner):
-        events.append(f"release:{gate_owner}:{allow_other_owner}")
-
-    async def hold_window():
-        async with measurement_window(
-            gate_owner="doctor-aec-probe",
-        ):
-            entered.set()
-            await asyncio.Event().wait()
-
-    monkeypatch.setattr(coordinator, "_voice_uds_command", fake_uds)
-    monkeypatch.setattr(coordinator, "_acquire_measurement_gate", acquire)
-    monkeypatch.setattr(coordinator, "_release_measurement_gate", release)
-
-    task = asyncio.create_task(hold_window())
-    await wait_signalled(entered, "window entry", producer=task)
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
-
-    assert events[-2:] == [
-        "MEASURE_RESUME",
-        "release:doctor-aec-probe:False",
-    ]
-
-
-async def test_concurrent_measurement_window_is_rejected(monkeypatch):
-    """Only one window may be open. A second concurrent window would let
-    whichever exits first send MEASURE_RESUME + release the mux gate while the
-    other is still measuring, corrupting its capture."""
-    monkeypatch.setattr(coordinator, "_window_active", False)  # clean slate
-
-    async with measurement_window(skip_voice_pause=True, skip_music_isolation=True):
-        with pytest.raises(MeasurementWindowError) as exc:
-            async with measurement_window(
-                skip_voice_pause=True, skip_music_isolation=True,
-            ):
-                pass
-        assert exc.value.reason == "measurement_in_progress"
-
-    # Flag released after the outer window closed — a later window opens fine.
-    assert coordinator._window_active is False
-    async with measurement_window(skip_voice_pause=True, skip_music_isolation=True):
-        pass
-
-
-async def test_window_flag_released_when_precondition_fails(monkeypatch):
-    """A precondition failure (active voice session) must clear the window
-    flag, or every later measurement would falsely report 'already in
-    progress'."""
-    monkeypatch.setattr(coordinator, "_window_active", False)
-
-    async def fake_uds(path, cmd, **kw):
-        return {"state": "SESSION"}  # active voice session
-
-    monkeypatch.setattr(coordinator, "_voice_uds_command", fake_uds)
-
-    with pytest.raises(MeasurementWindowError) as exc:
-        async with measurement_window(skip_music_isolation=True):
-            pass
-    assert exc.value.reason == "voice_session_active"
-    assert coordinator._window_active is False
-
-
-async def test_window_flag_released_even_if_gate_release_raises(monkeypatch):
-    """A failed gate release must not wedge the in-process mutex."""
-    monkeypatch.setattr(coordinator, "_window_active", False)
-
-    async def release(**_kwargs):
-        raise MeasurementWindowError("gate stuck", reason="gate_release_failed")
-
-    monkeypatch.setattr(coordinator, "_release_measurement_gate", release)
-
-    with pytest.raises(MeasurementWindowError) as exc:
-        async with measurement_window(skip_voice_pause=True):
-            pass
-    assert exc.value.reason == "gate_release_failed"
-    assert coordinator._window_active is False
-
-
-async def test_window_b_blocked_while_window_a_restore_in_flight(monkeypatch):
-    """The mutex stays held until window A's mux-gate release completes."""
-    monkeypatch.setattr(coordinator, "_window_active", False)
-    entered_restore = asyncio.Event()
-    release = asyncio.Event()
-
-    async def slow_gate_release(**_kwargs):
-        entered_restore.set()
-        await release.wait()
-
-    monkeypatch.setattr(coordinator, "_release_measurement_gate", slow_gate_release)
-
-    async def window_a():
-        async with measurement_window(skip_voice_pause=True):
-            pass
-
-    task_a = asyncio.create_task(window_a())
-    await wait_signalled(entered_restore, "window A mux-gate release entered", producer=task_a)
-
-    # B must be refused while A's restore is still in flight.
-    with pytest.raises(MeasurementWindowError) as exc:
-        async with measurement_window(
-            skip_voice_pause=True, skip_music_isolation=True,
-        ):
-            pass
-    assert exc.value.reason == "measurement_in_progress"
-
-    release.set()
-    await task_a
-    assert coordinator._window_active is False
 
 
 def test_every_deferred_relative_import_resolves():

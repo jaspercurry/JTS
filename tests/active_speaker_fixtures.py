@@ -32,9 +32,9 @@ from jasper.camilla.config_contract import DRIVER_DOMAIN_PAIR_TRIM_FILTER
 from jasper.camilla.emit import CHANNEL_SELECT_MIXER, emit_channel_select_mixer, emit_gain_filter
 from jasper.camilla.apply import CamillaConfigValidationResult, ValidationStatus
 from jasper.output.topology import (
-    OUTPUT_TOPOLOGY_KIND,
     OutputTopology,
 )
+from tests.output_topology_fixtures import saved_group, saved_hardware, saved_topology
 
 
 #: A bookshelf cardioid cabinet, its front panel 0.5 m from the wall.
@@ -70,112 +70,28 @@ def full_band_rear_document(bass: dict, cancellation: dict) -> dict:
 
 def _topology(groups: list[dict], routing: dict | None = None, *,
               device_label: str = "HiFiBerry DAC8x") -> OutputTopology:
-    return OutputTopology.from_mapping({
-        "artifact_schema_version": 1,
-        "kind": OUTPUT_TOPOLOGY_KIND,
-        "topology_id": "bench",
-        "name": "Bench speaker",
-        "status": "draft",
-        "hardware": {
-            "device_id": "hifiberry_dac8x",
-            "device_label": device_label,
-            "physical_output_count": 8,
-            "card_id": "DAC8",
-        },
-        "speaker_groups": groups,
-        "routing": routing or {},
-    })
+    return saved_topology(
+        *groups, routing=routing or {}, hardware=saved_hardware(card_id="DAC8", device_label=device_label))
 
 
 def _full_range_stereo() -> OutputTopology:
-    return _topology(
-        [
-            {
-                "id": "left",
-                "label": "Left speaker",
-                "kind": "left",
-                "mode": "full_range_passive",
-                "channels": [{"role": "full_range", "physical_output_index": 0}],
-            },
-            {
-                "id": "right",
-                "label": "Right speaker",
-                "kind": "right",
-                "mode": "full_range_passive",
-                "channels": [{"role": "full_range", "physical_output_index": 1}],
-            },
-        ],
-        {"main_left_group_id": "left", "main_right_group_id": "right"},
-    )
+    return saved_topology(saved_group("left"), saved_group("right", first=1), hardware=saved_hardware(card_id="DAC8"))
 
 
 def _full_range_mono() -> OutputTopology:
-    return _topology(
-        [
-            {
-                "id": "mono",
-                "label": "Mono speaker",
-                "kind": "mono",
-                "mode": "full_range_passive",
-                "channels": [{"role": "full_range", "physical_output_index": 0}],
-            }
-        ],
-        {"mono_group_id": "mono"},
-    )
-
-
-def _active_group(kind: str, mode: str, start: int) -> dict:
-    roles = ("woofer", "tweeter") if mode == "active_2_way" else (
-        "woofer",
-        "mid",
-        "tweeter",
-    )
-    channels = []
-    for offset, role in enumerate(roles):
-        channel = {
-            "role": role,
-            "physical_output_index": start + offset,
-            "identity_verified": True,
-        }
-        if role == "tweeter":
-            channel.update({
-                "startup_muted": True,
-                "protection_required": True,
-            })
-        channels.append(channel)
-    return {
-        "id": kind,
-        "label": f"{kind.title()} speaker",
-        "kind": kind,
-        "mode": mode,
-        "channels": channels,
-    }
+    return saved_topology(saved_group("mono"), hardware=saved_hardware(card_id="DAC8"))
 
 
 def _active_topology(layout: str, mode: str) -> OutputTopology:
-    if layout == "mono":
-        return _topology([_active_group("mono", mode, 0)], {"mono_group_id": "mono"})
-    step = 2 if mode == "active_2_way" else 3
-    return _topology(
-        [_active_group("left", mode, 0), _active_group("right", mode, step)],
-        {"main_left_group_id": "left", "main_right_group_id": "right"},
-    )
+    groups = [saved_group("mono", mode)]
+    if layout != "mono":
+        groups = [saved_group("left", mode), saved_group("right", mode, 2 if mode == "active_2_way" else 3)]
+    return saved_topology(*groups, hardware=saved_hardware(card_id="DAC8"))
 
 
 def _subwoofer_topology(*, device_label: str = "HiFiBerry DAC8x") -> OutputTopology:
-    return _topology(
-        [
-            {
-                "id": "sub",
-                "label": "Subwoofer",
-                "kind": "subwoofer",
-                "mode": "subwoofer",
-                "channels": [{"role": "subwoofer", "physical_output_index": 0}],
-            }
-        ],
-        {"subwoofer_group_ids": ["sub"]},
-        device_label=device_label,
-    )
+    return saved_topology(
+        saved_group("subwoofer"), hardware=saved_hardware(card_id="DAC8", device_label=device_label))
 
 
 def driver_domain_graph(preset, *, playback_device, program_channel, pair_trim_db=0.0,
@@ -207,153 +123,31 @@ def mono_output_topology(
     *,
     mode: str = "active_2_way",
     with_subwoofer: bool = False,
-    identity_verified: bool = True,
-    tweeter_verified: bool | None = None,
     tweeter_output: int | None = None,
-    topology_id: str = "bench_mono",
     topology_name: str = "Bench mono cabinet",
-    group_label: str = "Mono cabinet",
-    sub_label: str = "Subwoofer",
     device_id: str = "hifiberry_dac8x",
-    device_label: str = "HiFiBerry DAC8x",
-    physical_output_count: int = 8,
     card_id: str | None = "DAC8",
 ) -> OutputTopology:
     """Build the suite's guarded mono topology with evidence-backed variants."""
 
-    resolved_tweeter_verified = (
-        identity_verified if tweeter_verified is None else tweeter_verified
-    )
-    if mode == "active_2_way":
-        channels = [
-            {
-                "role": "woofer",
-                "physical_output_index": 0,
-                "identity_verified": identity_verified,
-            },
-            {
-                "role": "tweeter",
-                "physical_output_index": 1
-                if tweeter_output is None
-                else tweeter_output,
-                "identity_verified": resolved_tweeter_verified,
-                "startup_muted": True,
-                "protection_required": True,
-            },
-        ]
-    elif mode == "active_3_way":
-        channels = [
-            {
-                "role": "woofer",
-                "physical_output_index": 0,
-                "identity_verified": identity_verified,
-            },
-            {
-                "role": "mid",
-                "physical_output_index": 1,
-                "identity_verified": identity_verified,
-            },
-            {
-                "role": "tweeter",
-                "physical_output_index": 2
-                if tweeter_output is None
-                else tweeter_output,
-                "identity_verified": resolved_tweeter_verified,
-                "startup_muted": True,
-                "protection_required": True,
-            },
-        ]
-    elif mode == "full_range_passive":
-        channels = [
-            {
-                "role": "full_range",
-                "physical_output_index": 0,
-                "identity_verified": identity_verified,
-            }
-        ]
-    else:
-        raise ValueError(f"unsupported mono output topology mode: {mode}")
-
-    speaker_groups = [
-        {
-            "id": "mono",
-            "label": group_label,
-            "kind": "mono",
-            "mode": mode,
-            "channels": channels,
-        }
-    ]
-    routing: dict[str, object] = {"mono_group_id": "mono"}
+    groups = [saved_group("mono", mode)]
+    if tweeter_output is not None:
+        groups[0]["channels"][-1]["physical_output_index"] = tweeter_output
     if with_subwoofer:
-        speaker_groups.append(
-            {
-                "id": "sub",
-                "label": sub_label,
-                "kind": "subwoofer",
-                "mode": "subwoofer",
-                "channels": [
-                    {
-                        "role": "subwoofer",
-                        "physical_output_index": 3 if mode == "active_3_way" else 2,
-                        "identity_verified": True,
-                        "startup_muted": True,
-                    }
-                ],
-            }
-        )
-        routing["subwoofer_group_ids"] = ["sub"]
-
-    hardware = {
-        "device_id": device_id,
-        "device_label": device_label,
-        "physical_output_count": physical_output_count,
-    }
-    if card_id is not None:
-        hardware["card_id"] = card_id
-
-    topology = OutputTopology.from_mapping(
-        {
-            "artifact_schema_version": 1,
-            "kind": OUTPUT_TOPOLOGY_KIND,
-            "topology_id": topology_id,
-            "name": topology_name,
-            "status": "draft",
-            "hardware": hardware,
-            "speaker_groups": speaker_groups,
-            "routing": routing,
-        }
+        groups.append(saved_group("subwoofer", first=3 if mode == "active_3_way" else 2))
+    return saved_topology(
+        *groups, topology_id="bench_mono", name=topology_name,
+        hardware={**saved_hardware(card_id=card_id), "device_id": device_id},
     )
-    return topology
 
 
 def passive_stereo_output_topology() -> OutputTopology:
     """Full-range passive left+right mains with no subwoofer."""
-    return OutputTopology.from_mapping({
-        "artifact_schema_version": 1,
-        "kind": OUTPUT_TOPOLOGY_KIND,
-        "topology_id": "bench_stereo_passive",
-        "name": "Bench stereo passive",
-        "status": "draft",
-        "hardware": {
-            "device_id": "hifiberry_dac8x",
-            "device_label": "HiFiBerry DAC8x",
-            "physical_output_count": 8,
-            "card_id": "DAC8",
-        },
-        "speaker_groups": [
-            {
-                "id": side, "label": side.title(), "kind": side,
-                "mode": "full_range_passive",
-                "channels": [{
-                    "role": "full_range",
-                    "physical_output_index": index,
-                    "identity_verified": True,
-                }],
-            }
-            for index, side in enumerate(("left", "right"))
-        ],
-        "routing": {"main_left_group_id": "left", "main_right_group_id": "right"},
-    })
+    return saved_topology(
+        saved_group("left"), saved_group("right", first=1),
+        hardware=saved_hardware(card_id="DAC8"),
+        topology_id="bench_stereo_passive", name="Bench stereo passive",
+    )
 
 
 PASSIVE_ONLY_DAC_ID = "bench_passive_only_dac"

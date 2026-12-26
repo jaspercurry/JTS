@@ -22,6 +22,7 @@ from jasper.route.ring_assets import (
 from jasper.grouping.config import local_sources_parked
 from tests._bonded_member import bonded_grouping_env
 from tests._log_events import event_field_maps, event_fields, event_records
+from tests.active_speaker_fixtures import _full_range_stereo
 from tests.multiroom_reconcile_fixtures import (
     _disabled,
     _follower,
@@ -30,6 +31,7 @@ from tests.multiroom_reconcile_fixtures import (
     _patch_active_leader,
     _patch_main_io,
 )
+from tests.output_topology_fixtures import saved_group, saved_hardware, saved_topology
 
 from jasper.platform import systemd_probe
 from jasper.platform.env_load import AIRPLAY_BONDED_EXTRA_DELAY_ENV
@@ -507,54 +509,18 @@ def test_topology_changes_revoke_dac_bypass_without_deleting_bond_intent():
     assert assemble_args(bonded, active_endpoint=True)[CLIENT_KEY]
 
 
-def _passive_channel(role: str, index: int, **extra) -> dict:
-    channel = {"role": role, "physical_output_index": index, "identity_verified": True}
-    channel.update(extra)
-    return channel
-
-
-def _mains(*, protected: bool = False) -> list[dict]:
-    left = _passive_channel(
-        "full_range",
-        0,
-        **(
-            {"protection_required": True,
-             }
-            if protected
-            else {}
-        ),
-    )
-    return [
-        {"id": "left", "label": "Left", "kind": "left",
-         "mode": "full_range_passive", "channels": [left]},
-        {"id": "right", "label": "Right", "kind": "right",
-         "mode": "full_range_passive", "channels": [_passive_channel("full_range", 1)]},
-    ]
-
-
-_MAIN_ROUTING = {"main_left_group_id": "left", "main_right_group_id": "right"}
-
-
 def _topology_passive_stereo():
-    from tests.active_speaker_fixtures import _topology
-
-    return _topology(_mains(), _MAIN_ROUTING)
+    return _full_range_stereo()
 
 
 def _topology_subwoofer_with_passive_mains():
-    from tests.active_speaker_fixtures import _topology
-
-    groups = _mains() + [
-        {"id": "sub", "label": "Sub", "kind": "subwoofer", "mode": "subwoofer",
-         "channels": [_passive_channel("subwoofer", 2)]},
-    ]
-    return _topology(groups, {**_MAIN_ROUTING, "subwoofer_group_ids": ["sub"]})
+    return saved_topology(saved_group("left"), saved_group("right", first=1), saved_group("subwoofer", first=2),
+                          hardware=saved_hardware(card_id="DAC8"))
 
 
 def _topology_protected_full_range():
-    from tests.active_speaker_fixtures import _topology
-
-    return _topology(_mains(protected=True), _MAIN_ROUTING)
+    return saved_topology(saved_group("left", protection_required=True), saved_group("right", first=1),
+                          hardware=saved_hardware(card_id="DAC8"))
 
 
 def _topology_active_2way():

@@ -202,10 +202,7 @@ async def apply_active_leader_bake(*, camilla_factory=role_stash.camilla) -> str
     from jasper.camilla.apply import apply_dsp_config, dsp_writer_lock
 
     cam = camilla_factory()
-    async with dsp_writer_lock(
-        Path(LEADER_BAKE_CONFIG_PATH).parent,
-        source=REGEN_SOURCE,
-    ):
+    async with dsp_writer_lock(source=REGEN_SOURCE):
         current = await cam.get_config_file_path(best_effort=True)
         await apply_dsp_config(
             source=REGEN_SOURCE,

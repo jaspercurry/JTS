@@ -1067,12 +1067,11 @@ def test_recover_session_volume_routes_to_the_plan(monkeypatch):
 
 def test_web_binding_carries_declared_protection_and_the_same_graph(monkeypatch, tmp_path):
     from jasper.active_speaker.crossover_v2 import composition, door
-    from jasper.platform.paths import CANONICAL_CAMILLA_CONFIG_DIR
 
     bound = {}
     graph = SimpleNamespace(installed_graph_yaml=lambda: "graph", level_reference_yaml="graph")
     def bind_graph(profile, **kwargs):
-        bound["profile"], bound["graph_dir"] = profile, kwargs["config_dir"]
+        bound["profile"] = profile
         return graph
     def bind_compose(**kwargs):
         bound["composer"] = kwargs
@@ -1089,7 +1088,6 @@ def test_web_binding_carries_declared_protection_and_the_same_graph(monkeypatch,
     )
     assert play.graph is graph and play.compose == "composer"
     assert bound["profile"].protection_sections_by_role is protection
-    assert bound["graph_dir"] == bound["composer"]["config_dir"] == str(CANONICAL_CAMILLA_CONFIG_DIR)
     assert bound["composer"]["graph_yaml"]() == "graph"
 
 
@@ -1574,6 +1572,15 @@ def test_a_restore_result_landing_inside_a_state_rewrite_is_kept(monkeypatch, tm
     [write_ended] = writes
     assert write_ended(10)
     assert read()["execution"] == {"volume_restore": "exact_restored"}
+
+
+def test_a_new_session_does_not_inherit_the_execution_of_the_one_before():
+    v2state.save_v2_state({"session_id": "s1", "execution": {"volume_restore": "exact_restored"}})
+    v2state.persist_conductor_state(_StubConductor("s2"), failure_code=None)
+
+    state = v2state.load_v2_state()
+    assert state["session_id"] == "s2"
+    assert "execution" not in state
 
 
 def test_an_apply_does_not_wait_for_the_run_state(monkeypatch, tmp_path):

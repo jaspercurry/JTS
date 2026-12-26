@@ -29,7 +29,7 @@ from jasper.voice.openai_session import OpenAIRealtimeConnection
 from jasper.voice.turn_playback import play_responses
 from tests._async_wait import wait_signalled, wait_until
 from tests._wake_loop import wake_loop_for_tests
-from tests.test_gemini_connection import _FakeConnect
+from tests._provider_fakes import GeminiConnect
 from tests.test_openai_session import _FakeConnectFactory
 from tests.voice_replay import RecordingPlayout
 
@@ -38,7 +38,7 @@ from tests.voice_replay import RecordingPlayout
 async def provider(request, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     name = request.param
-    factory = _FakeConnect() if name == "gemini" else _FakeConnectFactory()
+    factory = GeminiConnect() if name == "gemini" else _FakeConnectFactory()
     cls = {"gemini": GeminiLiveConnection, "openai": OpenAIRealtimeConnection,
            "grok": GrokRealtimeConnection}[name]
     connection = cls(api_key="offline-replay", model="offline-model", connect_factory=factory)

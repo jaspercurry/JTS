@@ -308,7 +308,6 @@ class _WriterLockHold:
     async def _hold(self) -> None:
         try:
             async with dsp_writer_lock(
-                self._config_dir,
                 source="volume_floor_tone",
                 timeout_s=DEFAULT_DSP_WRITER_LOCK_TIMEOUT_S,
             ):

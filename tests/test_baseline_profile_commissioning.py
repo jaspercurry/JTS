@@ -36,7 +36,7 @@ def commissioning_box(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("applied", [False, True], ids=["declared", "banked"])
-async def test_accepted_candidate_can_compile_without_a_banked_candidate_id(tmp_path, monkeypatch, commissioning_box, applied):
+async def test_accepted_candidate_can_compile_without_a_banked_candidate_id(monkeypatch, commissioning_box, applied):
     from dataclasses import replace
     from jasper.active_speaker import baseline_profile
     from jasper.platform.json_fields import sha256_text
@@ -71,7 +71,7 @@ async def test_accepted_candidate_can_compile_without_a_banked_candidate_id(tmp_
         }
     lookup = Mock(side_effect=AssertionError("accepted candidate went to the bank"))
     monkeypatch.setattr(door, "find_banked_candidate", lookup)
-    graph = door.bind_measurement_graph(profile, candidate=candidate, camilla_factory=Mock(), config_dir=tmp_path)
+    graph = door.bind_measurement_graph(profile, candidate=candidate, camilla_factory=Mock())
     assert graph.graph_yaml() == compile_tuning_graph(profile, scope="candidate", candidate=candidate)
     assert reviewed["config"]["sha256"] == sha256_text(graph.graph_yaml())
     result = await web._active_speaker_baseline_profile_apply_payload(camilla_factory=lambda: cam)

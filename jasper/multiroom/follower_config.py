@@ -163,10 +163,7 @@ async def apply_prebuilt_follower_config(*, camilla_factory=role_stash.camilla) 
     from jasper.route.grouping_ring import GROUPING_RING_PCM
 
     cam = camilla_factory()
-    async with dsp_writer_lock(
-        Path(FOLLOWER_CONFIG_PATH).parent,
-        source=REGEN_SOURCE,
-    ):
+    async with dsp_writer_lock(source=REGEN_SOURCE):
         current = await cam.get_config_file_path(best_effort=True)
         await apply_dsp_config(
             source=REGEN_SOURCE,
@@ -242,10 +239,7 @@ async def restore_active_camilla_solo(
     from jasper.output.topology_store import load_output_topology_strict  # lazy: test_multiroom_follower_config pins the store lookup
 
     cam = camilla_factory()
-    async with dsp_writer_lock(
-        Path(own_config_path).parent,
-        source=apply_source,
-    ):
+    async with dsp_writer_lock(source=apply_source):
         current = await cam.get_config_file_path(best_effort=True)
         stash = role_stash.read_stash(stash_path)
 
