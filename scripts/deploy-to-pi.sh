@@ -44,10 +44,6 @@ DEPLOY_DIRECTION=""
 
 cd "$REPO_ROOT"
 
-ssh_remote_tty() {
-    ssh -tt "${SSH_BATCH_OPTS[@]}" "$SSH_TARGET" "$@"
-}
-
 run_remote_sudo() {
     local command="$1"
     if [[ "$SUDO_INTERACTIVE" == "1" ]]; then
@@ -159,50 +155,6 @@ EOF
         exit 1
     fi
     REMOTE_REPO_DIR="${remote_home}/jts"
-}
-
-resolve_speaker_hostname() {
-    local normalized remote_hostname
-    if [[ -n "${JASPER_HOSTNAME:-}" ]]; then
-        if ! normalized="$(normalize_speaker_hostname "$JASPER_HOSTNAME")"; then
-            echo "deploy-to-pi: JASPER_HOSTNAME must be a hostname, not an IP: ${JASPER_HOSTNAME}" >&2
-            exit 2
-        fi
-        HOSTNAME_FOR_INSTALL="$normalized"
-        return 0
-    fi
-
-    if ! is_ipv4_host "$PI_HOST"; then
-        HOSTNAME_FOR_INSTALL="$(normalize_speaker_hostname "$PI_HOST")"
-        return 0
-    fi
-
-    echo "==> Resolving speaker hostname from ${SSH_TARGET}"
-    if ! remote_hostname="$(ssh_remote 'hostname -s 2>/dev/null || hostname')"; then
-        cat <<EOF >&2
-deploy-to-pi: PI_HOST is an IP address and the Pi hostname could not be queried.
-
-Set the speaker identity explicitly so the IP address is not used for
-JASPER_HOSTNAME:
-
-    PI_HOST=${PI_HOST} JASPER_HOSTNAME=jts.local bash scripts/deploy-to-pi.sh
-EOF
-        exit 1
-    fi
-    remote_hostname="${remote_hostname%%$'\n'*}"
-    if ! normalized="$(normalize_speaker_hostname "$remote_hostname")"; then
-        cat <<EOF >&2
-deploy-to-pi: PI_HOST is an IP address and the Pi reported an unusable hostname:
-    ${remote_hostname}
-
-Set the speaker identity explicitly:
-
-    PI_HOST=${PI_HOST} JASPER_HOSTNAME=jts.local bash scripts/deploy-to-pi.sh
-EOF
-        exit 1
-    fi
-    HOSTNAME_FOR_INSTALL="$normalized"
-    echo "    speaker hostname: ${HOSTNAME_FOR_INSTALL} (from remote hostname '${remote_hostname}')"
 }
 
 preflight_sudo() {
@@ -645,7 +597,12 @@ fi
 
 resolve_remote_repo_dir
 if [[ "${SKIP_INSTALL:-}" != "1" ]]; then
-    resolve_speaker_hostname
+    HOSTNAME_FOR_INSTALL="$(resolve_speaker_hostname "${JASPER_HOSTNAME:-}")" || {
+        rc=$?
+        echo "deploy-to-pi: set the speaker's name explicitly:" >&2
+        echo "    PI_HOST=${PI_HOST} JASPER_HOSTNAME=jts.local bash scripts/deploy-to-pi.sh" >&2
+        exit "$rc"
+    }
 fi
 
 echo "==> deploy-to-pi: ${SSH_TARGET}"

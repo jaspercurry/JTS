@@ -100,6 +100,11 @@ ssh_remote() {
     ssh "${SSH_BATCH_OPTS[@]}" "${PI_USER}@${PI_HOST}" "$@"
 }
 
+# With a terminal on the Pi, for a sudo that asks for a password.
+ssh_remote_tty() {
+    ssh -tt "${SSH_BATCH_OPTS[@]}" "${PI_USER}@${PI_HOST}" "$@"
+}
+
 die() {
     printf '%s\n' "$*" >&2
     exit 1
@@ -172,6 +177,31 @@ normalize_speaker_hostname() {
         host="${host}.local"
     fi
     printf '%s\n' "$host"
+}
+
+# resolve_speaker_hostname [NAME]
+# Print the speaker's name: NAME, else PI_HOST, else, for an IP, the hostname that the Pi reports. An
+# IP is never the name. On failure, say why and return 2 (NAME is wrong) or 1 (the Pi's answer is).
+resolve_speaker_hostname() {
+    local name="${1:-}" reported
+    if [[ -n "$name" ]] || ! is_ipv4_host "$PI_HOST"; then
+        if ! normalize_speaker_hostname "${name:-$PI_HOST}"; then
+            echo "The speaker's name must be a hostname, not an IP: ${name}" >&2
+            return 2
+        fi
+        return 0
+    fi
+    echo "==> Resolving speaker hostname from ${PI_USER}@${PI_HOST}" >&2
+    if ! reported="$(ssh_remote 'hostname -s 2>/dev/null || hostname')"; then
+        echo "The target is an IP address, and the Pi's hostname could not be queried." >&2
+        return 1
+    fi
+    reported="${reported%%$'\n'*}"
+    if ! normalize_speaker_hostname "$reported"; then
+        echo "The target is an IP address, and the Pi reported an unusable hostname: ${reported}" >&2
+        return 1
+    fi
+    echo "    remote hostname: ${reported}" >&2
 }
 
 # write_laptop_state SSH_TARGET USER ALIAS [SPEAKER_HOSTNAME] [PEER_ID]
