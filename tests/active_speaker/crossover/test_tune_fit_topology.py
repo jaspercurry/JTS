@@ -33,7 +33,7 @@ from jasper.audio_measurement.response.evidence_grid import evidence_bins
 from jasper.audio_measurement.stimulus.program import ExcitationProgram
 from jasper.audio_measurement.program_analysis.model import DriverResponse
 from jasper.cli import tune
-from jasper.cli.tune_fit import round_preset
+from jasper.active_speaker.drivers.corner_evidence import round_preset
 from jasper.cli.tune_document import _document_base
 from tests.active_speaker_fixtures import mono_output_topology
 from tests.measurement_session_fixtures import _preset, smooth_pose_curve

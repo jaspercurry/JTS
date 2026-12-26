@@ -14,7 +14,7 @@ from typing import Any
 
 from jasper.active_speaker.graph.output_contract import topology_rear_cabinets
 from jasper.active_speaker.graph.rear_stage import KIND, SCHEMA, chain, combo
-from jasper.active_speaker.tune.section_rules import Advisory, BriefRefused, advise
+from jasper.active_speaker.tune.section_rules import Advisory, BriefRefused, advise, brief_fields
 from jasper.audio_measurement.evidence_reasons import unavailable
 from jasper.audio_measurement.geometry import rig
 from jasper.audio_measurement.geometry.rig import DeclaredGeometry
@@ -93,7 +93,7 @@ def rear_recipe(geometry: DeclaredGeometry | None, *, sides: int | None, sample_
     level is the median rear-over-front level of the bands centred in the hand-over to top, held at 0 dB
     or lower. A brief of the wrong shape raises :class:`BriefRefused`.
     """
-    brief = _brief({} if brief is None else brief)
+    brief = _brief(brief)
     seat_deg = DEFAULT_SEAT_ANGLE_DEGREES[sides] if sides is not None else None
     computed_path_m = _declared_path_m(geometry)
     measured_path_m = None if measured is None else measured.path_m
@@ -219,11 +219,7 @@ def _same(was: Any, now: Any) -> bool:
 
 def _brief(raw: Any) -> dict[str, float]:
     """Each brief value a finite real number, and a path or corner above 0; nothing else is judged (ADR-0461)."""
-    if not isinstance(raw, Mapping):
-        raise BriefRefused("brief", "a brief must be a JSON object")
-    if unknown := sorted(set(raw) - BRIEF_KEYS):
-        raise BriefRefused(unknown[0], f"unknown brief field(s): {', '.join(map(str, unknown))}",
-                           {"valid": sorted(BRIEF_KEYS)})
+    raw = brief_fields(raw, sorted(BRIEF_KEYS))
     for key, value in raw.items():
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
             raise BriefRefused(key, f"{key} must be a finite number")

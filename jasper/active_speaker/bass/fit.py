@@ -17,7 +17,7 @@ from jasper.active_speaker.declaration.draft_inputs import declared_by_target
 from jasper.active_speaker.graph.output_contract import bass_extension_output_indexes, classify_output_contract
 from jasper.active_speaker.room.fit import From
 from jasper.active_speaker.takes.curves import curve_band, measured_curve_band
-from jasper.active_speaker.tune.section_rules import BriefRefused
+from jasper.active_speaker.tune.section_rules import BriefRefused, brief_fields
 from jasper.audio_measurement.evidence_reasons import REASON_COVERAGE_SHORT, unavailable
 from jasper.audio_measurement.geometry.trusted_band import TrustedBand, within_trusted
 from jasper.audio_measurement.response.band_ladders import BASS_ALIGNMENT_BAND_HZ, BASS_BANDS_HZ
@@ -154,11 +154,7 @@ _LADDER_ROWS = 5
 
 def bass_brief(raw: Any) -> dict[str, Any]:
     """The brief as typed, its type and sign checked, ``source`` and ``target_q`` filled; the door judges the rest."""
-    raw = {} if raw is None else raw
-    if not isinstance(raw, Mapping):
-        raise BriefRefused("brief", "a brief must be a JSON object", {"valid": list(BASS_BRIEF)})
-    if unknown := sorted(set(raw) - set(BASS_BRIEF)):
-        raise BriefRefused(unknown[0], f"unknown brief field(s): {', '.join(map(str, unknown))}", {"valid": list(BASS_BRIEF)})
+    raw = brief_fields(raw, BASS_BRIEF)
     brief = {"source": raw.get("source", "median"), "target_q": raw.get("target_q", BASS_BRIEF["target_q"][1]),
              **{key: raw[key] for key in BASS_BRIEF if key in raw and key not in ("source", "target_q")}}
     source = brief["source"]
