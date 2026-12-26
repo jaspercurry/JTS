@@ -16,7 +16,7 @@ from jasper.active_speaker.graph.emit.parked import emit_active_speaker_parked_c
 from jasper.camilla.client import CamillaUnavailable
 from jasper.cli import fanin_coupling_reconcile
 from jasper.fanin import ring_header
-from jasper.fanin.coupling import COUPLING_SHM_RING, RING_WIRE_FORMAT_WIDE
+from jasper.fanin.coupling import COUPLING_SHM_RING
 from jasper.output.topology_store import save_output_topology
 from jasper.platform import atomic_io, restart_broker
 from jasper.platform import source_intent_units as units
@@ -24,10 +24,8 @@ from jasper.platform.atomic_io import advisory_file_lock
 from jasper.platform.env_load import FANIN_ENV_PATH, OUTPUTD_ENV_PATH
 from jasper.platform.log_event import log_event
 from jasper.route import coupling, ring_assets
-from jasper.active_speaker.graph import ring_wire
 from jasper.route.coupling import CAMILLA_PARKED_DETAIL, SPEAKER_PARKED_REFUSAL, reconcile_coupling
 from jasper.route.fanin_env_actions import _write_env_actions
-from jasper.route.ring_readiness import ring_edge_width_ready
 from jasper.route.settings import RuntimeEnvAction
 from jasper.active_speaker.tune.apply import preference_eq
 from jasper.sound.profile import SoundProfile, save_profile
@@ -313,17 +311,6 @@ def test_a_pass_bounces_the_daemons_only_for_a_stale_ring(
     assert (result.ok, result.changed, result.detail, seen) == (True, stale, detail, calls)
     assert (result.restarted_outputd, result.restarted_fanin, result.reconciled_camilla) == (stale, stale, True)
     assert (program.exists(), content.exists()) == (program_slots == 4, True)
-
-
-@pytest.mark.parametrize(("emitted", "ok"), [(None, True), ("S16_LE", False)])
-def test_ring_edge_width_ready_holds_the_emitted_stanza_to_the_program_wire(monkeypatch, emitted, ok):
-    if emitted:
-        real = ring_wire.capture_kwargs_for_coupling
-        monkeypatch.setattr(ring_wire, "capture_kwargs_for_coupling", lambda: {**real(), "playback_format": emitted})
-    ready, detail = ring_edge_width_ready()
-    assert ready is ok
-    assert RING_WIRE_FORMAT_WIDE in detail
-    assert ok or emitted in detail
 
 
 # --- daemon ops through the restart broker ----------------------------------

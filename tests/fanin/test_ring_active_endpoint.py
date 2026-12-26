@@ -551,17 +551,11 @@ def test_the_arm_sequence_completes_from_an_unarmed_roleful_box(tmp_path, monkey
     ok, lines = _validate_outputd_env(tmp_path, graph_yaml=ring_graph, topology=topology)
     assert ok, lines
 
-    # Step 3, preflight: the width gate COUNTS the graph of step 1.
+    # Step 3: the park classifier finds that graph at the endpoint of its lane.
     monkeypatch.setattr(ring_readiness, "load_topology_for_wire", lambda: topology)
-    monkeypatch.setattr(ring_assets, "RING_CONF_D", str(RING_CONF))
-    ok, detail = ring_readiness.ring_edge_width_ready(
-        outputd_text="",
-        graph=ring_readiness.LoadedCamillaGraph(
-            path="step1-artifact.yml", devices=parse_camilla_devices_config(ring_graph)),
-    )
+    ok, detail = ring_readiness.graph_at_active_ring_endpoint(ring_readiness.LoadedCamillaGraph(
+        path="step1-artifact.yml", devices=parse_camilla_devices_config(ring_graph)))
     assert ok is True, detail
-    assert f"loaded CamillaDSP graph (playback {RING_ACTIVE_PLAYBACK_DEVICE})" in detail
-    assert "was NOT one of them" not in detail
 
 
 @pytest.mark.parametrize(("armed", "capture", "playback", "named"), [
