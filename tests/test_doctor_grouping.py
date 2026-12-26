@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for the jasper-doctor grouping domain."""
 from __future__ import annotations
 
 from types import SimpleNamespace
@@ -35,7 +34,6 @@ _FOLLOWER = dict(
 
 
 def _patch_grouping(monkeypatch, cfg, *, unit_states=None):
-    """Stub the grouping check's IO."""
     import jasper.grouping.config as mr_config
 
     overrides = {u: {"active_state": s} for u, s in (unit_states or {}).items()}
@@ -44,21 +42,13 @@ def _patch_grouping(monkeypatch, cfg, *, unit_states=None):
         _evidence, "read_unit_states",
         _make_unit_states_fake(overrides, default_active_state="inactive"),
     )
-    # No producer-feed stubbing: check_grouping injects leader_tap_path=""
-    # unconditionally (no music producer exists yet), so a bonded leader
-    # honestly derives degraded.
-
-
-# ------------------------------------------------------------ snapcast install
 
 
 @pytest.mark.parametrize(
     "cfg_kwargs, installed, status, reason",
     [
         (_LEADER, True, "ok", ""),
-        # The JTS5 root state (2026-06-23): grouping enabled, binaries still
-        # absent because provisioning failed or was skipped. The FAIL carries
-        # the install command so that cannot stay invisible.
+        # Provisioning failed or was skipped: grouping is on, but the binaries are absent.
         (_LEADER, False, "fail", grouping.REASON_SNAPCAST_BINARY_MISSING),
     ],
     ids=["present", "missing"],
@@ -77,17 +67,13 @@ def test_check_grouping_snapcast_installed_verdicts(
     assert r.reason == reason
 
 
-# --------------------------------------------------------- household credential
-
-
 @pytest.mark.parametrize(
     "cfg_kwargs, secret_present, status, reason",
     [
         # Solo short-circuits before reading the secret file.
         ({"enabled": False}, False, "skipped", grouping.REASON_NOT_APPLICABLE),
         (_LEADER, True, "ok", ""),
-        # RECOVERY drift: bonded but the secret was lost, so /grouping/set is
-        # fail-safe-open and the doctor is the only place that loss is visible.
+        # The secret was lost: /grouping/set is then fail-safe-open, and only the doctor shows it.
         (_FOLLOWER, False, "warn", grouping.REASON_HOUSEHOLD_CREDENTIAL_MISSING),
     ],
     ids=["solo", "bonded-paired", "bonded-unpaired"],
@@ -109,13 +95,8 @@ def test_check_grouping_household_credential_verdicts(
     assert r.reason == reason
 
 
-# --------------- leader pipe (+ folded-in AirPlay-latency fit finding) ---------
-
-
 def _wired_leader_config_text() -> str:
-    """A real File->SNAPFIFO leader bake, satisfying ``playback_is_pipe`` the
-    same way ``jasper.active_speaker``'s emitter does (see
-    test_active_speaker_program_bake.py)."""
+    """A real emitted bake, so that ``playback_is_pipe`` accepts it."""
     from jasper.active_speaker.camilla_yaml.emit_program_bake import (
         emit_active_speaker_program_bake_config,
     )
@@ -154,10 +135,9 @@ def test_check_grouping_leader_pipe_warns_when_not_wired(monkeypatch, tmp_path):
 @pytest.mark.parametrize(
     "frames, reason",
     [
-        # Absence => the default ~2.0 s budget (the free regime).
+        # No value gives the default budget, ~2.0 s.
         (None, ""),
-        # A short sender-notified budget makes the fold-in's own reason win
-        # the row — the pipe being wired is not itself a finding.
+        # A short budget sets the row's reason: a wired pipe is not a finding.
         (5000, grouping.REASON_AIRPLAY_LATENCY_TIGHT),
     ],
     ids=["fits", "tight"],
@@ -177,12 +157,7 @@ def test_check_grouping_leader_pipe_folds_in_airplay_latency_fit(
     assert r.reason == reason
 
 
-# --- camilla#2 endpoint-crossover unit (Stage B B1, INERT) ----------------
-
-
 def _active_leader_topology(monkeypatch, tmp_path):
-    """An ACTIVE-LEADER context: a roleful/protected output topology plus a
-    bonded-leader grouping config. Leaves `grouping.run` patchable."""
     import jasper.grouping.config as mr_config
     from tests.active_speaker_fixtures import _active_topology
 
@@ -202,8 +177,6 @@ def _active_leader_topology(monkeypatch, tmp_path):
 def test_check_crossover_unit_skips_when_not_an_active_leader(
     monkeypatch, cfg_kwargs
 ):
-    """Not an active member, or an active follower (not the leader half of the
-    pair): both skip before touching topology or systemd."""
     _patch_grouping(monkeypatch, _grouping_cfg(**cfg_kwargs))
 
     r = grouping.check_crossover_unit_installed()
@@ -213,8 +186,7 @@ def test_check_crossover_unit_skips_when_not_an_active_leader(
 
 
 def test_check_crossover_unit_skips_for_a_passive_leader(monkeypatch, tmp_path):
-    """A bonded LEADER whose topology has NO roleful/protected outputs runs no
-    per-driver crossover, so camilla#2 is n/a."""
+    """Without protected outputs there is no per-driver crossover, so camilla#2 is not needed."""
     from tests.active_speaker_fixtures import _topology
 
     topology_path = tmp_path / "output_topology.json"
@@ -231,13 +203,11 @@ def test_check_crossover_unit_skips_for_a_passive_leader(monkeypatch, tmp_path):
 @pytest.mark.parametrize(
     "returncode, systemd_analyze, status, reason",
     [
-        # `systemctl cat` nonzero: the unit is not installed, so the reconciler
-        # would have nothing to arm.
+        # Without the unit, the reconciler has nothing to arm.
         (1, "/usr/bin/systemd-analyze", "warn",
          grouping.REASON_CROSSOVER_UNIT_MISSING),
         (0, "/usr/bin/systemd-analyze", "ok", ""),
-        # No systemd-analyze on a dev box: skipped with an explicit note,
-        # never a false warn.
+        # A dev box has no systemd-analyze.
         (0, None, "skipped", grouping.REASON_CROSSOVER_UNIT_UNVERIFIED),
     ],
     ids=["not-installed", "installed", "no-systemd-analyze"],
@@ -273,9 +243,6 @@ def test_check_crossover_unit_active_leader_verdicts(
     assert r.reason == reason
 
 
-# ------------------------------------------------------------- check_grouping
-
-
 def test_check_grouping_invalid_config_warns(monkeypatch):
     cfg = _grouping_cfg(
         enabled=True,
@@ -294,11 +261,8 @@ def test_check_grouping_invalid_config_warns(monkeypatch):
 def test_check_grouping_leader_reads_degraded_when_config_not_piped(
     monkeypatch, tmp_path
 ):
-    """Increment 5 honest state: with both snap units active but the leader's
-    ACTIVE CamillaDSP config not writing the snapserver pipe (the bond apply
-    did not land), the bond is silent."""
-    # Pin the statefile to a missing path so a dev machine with real CamillaDSP
-    # state cannot flip the result.
+    # Both snap units run, but the leader's CamillaDSP config does not write the snapserver
+    # pipe, so the bond is silent. The missing path keeps a dev machine's own state out.
     monkeypatch.setenv("JASPER_CAMILLA_STATEFILE", str(tmp_path / "absent.yml"))
     _patch_grouping(
         monkeypatch,
@@ -327,8 +291,7 @@ def test_check_grouping_leader_reads_degraded_when_config_not_piped(
             "active", {"enabled": True, "serving_fifo": False}, "warn",
             grouping.REASON_RUNTIME_DEGRADED,
         ),
-        # An active endpoint: CamillaDSP owns the DAC path, so outputd's
-        # bonded lane is off on purpose.
+        # CamillaDSP owns the DAC path of an active endpoint, so outputd's bonded lane is off.
         ("active", {"enabled": False}, "ok", ""),
     ],
     ids=[
@@ -358,13 +321,10 @@ def test_check_grouping_follower_verdicts(
 
 
 def _solo_tts_lane(monkeypatch, voice_env_path):
-    """Run the TTS-lane check on a solo box, with the systemctl surface
-    limited to the unit's inline `Environment=` directive — all it can ever
-    report, since it never reads `EnvironmentFile=` layers."""
+    """``systemctl show`` reports the inline `Environment=` only, never an `EnvironmentFile=`."""
     import jasper.grouping.config as mr_config
 
-    # Imported BEFORE the patch below: it copies env_load's constant at import
-    # time, so importing it inside the patched window would bake in the tmp path.
+    # Before the patch below: this module copies env_load's constant at import time.
     import jasper.multiroom.reconcile  # noqa: F401
 
     monkeypatch.setattr(mr_config, "load_config", lambda *a, **k: _grouping_cfg())
@@ -412,8 +372,7 @@ def test_grouping_gate_says_off_only_on_positive_evidence(
 def test_grouping_off_still_reports_a_leftover_park_flag_in_the_built_report(
     monkeypatch, tmp_path,
 ):
-    """The TTS-lane check sits in the gate's ``runs_when_off``: a solo box with a
-    stale VOICE_PARK=1 is a deaf speaker, not a calm "grouping off"."""
+    """A stale VOICE_PARK=1 makes a solo box deaf, so this check also runs with grouping off."""
     from jasper.cli.doctor import _harness
 
     voice_env = tmp_path / "grouping-voice.env"
@@ -447,8 +406,7 @@ def test_grouping_off_still_reports_a_leftover_park_flag_in_the_built_report(
             grouping.REASON_TTS_SOCKET_DRIFT,
         ),
         (f"{VOICE_PARK_ENV}=1\n", grouping.REASON_TTS_PARK_FLAG_DRIFT),
-        # Present-but-empty resolves to an empty socket path, which breaks
-        # playout exactly like a wrong one — key ABSENCE is the only no-drift.
+        # An empty value gives an empty socket path; only an absent key is no drift.
         (f"{VOICE_TTS_SOCKET_ENV}=\n", grouping.REASON_TTS_SOCKET_DRIFT),
     ],
     ids=["stale-socket-override", "stale-park-flag", "present-but-empty-socket"],
@@ -456,9 +414,7 @@ def test_grouping_off_still_reports_a_leftover_park_flag_in_the_built_report(
 def test_check_grouping_tts_lane_reads_the_environmentfile_authority(
     monkeypatch, tmp_path, grouping_env_text, reason
 ):
-    """`systemctl show -p Environment` reports inline `Environment=` directives
-    only, so a solo box whose reconciler-owned grouping-voice.env still carries
-    a bonded override read green through both solo guards (#2387)."""
+    """``systemctl show -p Environment`` does not see grouping-voice.env. See #2387."""
     env_file = tmp_path / "grouping-voice.env"
     env_file.write_text(grouping_env_text)
 
@@ -471,8 +427,7 @@ def test_check_grouping_tts_lane_reads_the_environmentfile_authority(
 def test_check_grouping_tts_lane_warns_when_the_authority_is_unreadable(
     monkeypatch, tmp_path
 ):
-    """An unreadable grouping-voice.env must not fail soft into the inline env:
-    that reprints the #2387 false green."""
+    """A fall back to the inline env would show the false green of #2387."""
     unreadable = tmp_path / "grouping-voice.env"
     unreadable.mkdir()
 
