@@ -252,8 +252,30 @@ for (const [stage, answer, asked, applied] of [['tune', false, 1, 0], ['tune', t
     await flush();
     await ui.button('Save to speaker').click();
     assert.equal(asks, asked);
-    assert.deepEqual(ui.requests.map(request => request.path), Array(applied).fill('./setup/apply'));
+    assert.deepEqual(ui.requests.map(request => request.path), applied ? ['./setup/details', './setup/apply'] : []);
   });
+
+test('a value that a person typed stays through a placement save and is stored before the apply', async () => {
+  const stored = state('tune');
+  const ui = setup(state('tune'), async () => ({result: {status: 'applied'}, setup: stored}));
+  await flush();
+  const input = label => nodes(nodes(ui.root).find(n => n.tag === 'label' && text(n) === label)).find(n => n.tag === 'input');
+  const editor = () => nodes(ui.root).find(n => n['aria-label'] === 'Custom driver and crossover settings');
+  input('Manufacturer and model').on.input({target: {value: 'W7'}});
+  input('Speaker height (m)').on.input({target: {value: '1.2'}});
+  editor().on.input({target: {value: '{"crossover_candidates": []}'}});
+  stored.geometry.values = {speaker_height_m: 1.2};
+  await ui.button('Save placement').click();
+  assert.deepEqual([input('Speaker height (m)').value, input('Manufacturer and model').value, editor().value],
+    [1.2, 'W7', '{"crossover_candidates": []}']);
+  await ui.button('Save to speaker').click();
+  assert.deepEqual(ui.requests.splice(0).map(request => request.path), ['./setup/geometry']);
+  await ui.button('Save custom settings').click();
+  input('Manufacturer and model').on.input({target: {value: 'W8'}});
+  await ui.button('Save to speaker').click();
+  assert.deepEqual(ui.requests.map(request => [request.path, request.body.operator_inputs?.target_models]),
+    [['./setup/details', {'main:woofer': 'W7'}], ['./setup/details', {'main:woofer': 'W8'}], ['./setup/apply', undefined]]);
+});
 
 test('failed import keeps pasted text; failed apply never reports an active setup', async () => {
   const ui = setup(undefined, async () => { throw new Error('Wrong driver target'); });

@@ -9,7 +9,7 @@ import { jtsConfirm } from '/assets/shared/js/dialog.js';
 
 const root = document.getElementById('view-body');
 const status = document.getElementById('status');
-let view, layout, inputs, manual, driverStyles, geometry, busy = false;
+let view, layout, inputs, manual, driverStyles, geometry, customText, busy = false;
 const openSections = new Map();
 
 function adopt(next) {
@@ -22,6 +22,7 @@ function adopt(next) {
   driverStyles = Object.fromEntries(view.draft.targets.filter(t => t.role === 'tweeter').map(t => [t.target_id, t.driver_style || '']));
   manual = structuredClone(view.draft.manual_settings);
   manual.drivers ||= [];
+  customText = null;
   geometry = structuredClone(view.geometry.values);
   render();
 }
@@ -183,6 +184,12 @@ const issueLines = () => view.issues.map(issue => h('p.form-hint', {}, issue.mes
 // In use, the issues are what a measurement run refuses; its refusal links to this card.
 const detailsIssues = () => ['details', 'tune'].includes(view.stage);
 
+async function postDetails() {
+  const sizes = geometryEdits(view.geometry.cabinet_fields);
+  if (Object.keys(sizes).length) await postJSON('./setup/geometry', sizes);
+  return postJSON('./setup/details', { operator_inputs: inputs, manual_settings: manual, driver_styles: driverStyles });
+}
+
 function detailsCard() {
   const cabinet = view.geometry.cabinet_fields;
   const card = section('2. Driver details', view.stage === 'details' || (detailsIssues() && view.issues.length > 0),
@@ -192,11 +199,7 @@ function detailsCard() {
       value => edit(manual, 'driver_spacing_mm', value), { type: 'number' }),
     cabinet.length > 0 && cabinetCard(),
     field('Build notes (optional)', inputs.notes, value => { inputs.notes = value; }),
-    button('Save details', () => run(async () => {
-      const sizes = geometryEdits(cabinet);
-      if (Object.keys(sizes).length) await postJSON('./setup/geometry', sizes);
-      return postJSON('./setup/details', { operator_inputs: inputs, manual_settings: manual, driver_styles: driverStyles });
-    }, 'Details saved.'), true));
+    button('Save details', () => run(postDetails, 'Details saved.'), true));
   card.id = 'driver-safety-issues';
   return card;
 }
@@ -265,7 +268,8 @@ function baseSummary() {
 }
 
 function advancedSettings() {
-  const editor = h('textarea', { className: 'speaker-textarea', rows: 12, value: JSON.stringify(manual, null, 2), 'aria-label': 'Custom driver and crossover settings' });
+  const editor = h('textarea', { className: 'speaker-textarea', rows: 12, value: customText ?? JSON.stringify(manual, null, 2),
+    oninput: event => { customText = event.target.value; }, 'aria-label': 'Custom driver and crossover settings' });
   return h('details', {}, h('summary', {}, 'Details and custom settings'),
     h('p.form-hint', {}, 'Blank driver fields use research. Custom values take priority. Remove a custom value to use research again.'),
     h('details', {}, h('summary', {}, 'All resolved values'), h('pre', {}, JSON.stringify(view.draft.resolved, null, 2))),
@@ -285,10 +289,17 @@ function startingCard() {
 }
 
 async function saveToSpeaker() {
+  if (customText !== null) return message('The custom settings have changes. Press “Save custom settings” first.', true);
   // setup/apply rebuilds the declared base without its measured layers (#5925).
   if (view.stage === 'tune' && !await jtsConfirm('This removes all corrections that came from your measurements. The speaker then uses the starting values on this page.',
     { title: 'Save to speaker?', confirmLabel: 'Save to speaker', danger: true })) return;
   return run(async () => {
+    // The server applies the stored details, so what a person typed is stored first.
+    if (view.draft.targets.length) {
+      const saved = await postDetails();
+      adopt(saved.setup);
+      if (saved.result?.save?.status === 'needs_attention') return saved;
+    }
     const response = await postJSON('./setup/apply', {});
     if (response.result?.status !== 'applied') {
       if (response.setup) adopt(response.setup);
@@ -309,7 +320,14 @@ function placementForm() {
       missing.length > 0 && h('p.form-hint', {}, `Not set: ${missing.join(', ')}. A measurement uses them to separate the speaker’s sound from the first room echo. Without them it uses a fixed time.`),
       h('p.form-hint', {}, [placement.length && 'Heights are from the floor to the speaker centre and to the microphone.', !cabinet.length && TOE_IN].filter(Boolean).join(' ')),
       geometryFields(keys),
-      button('Save placement', () => run(() => postJSON('./setup/geometry', geometryEdits(keys)), 'Placement saved.'))));
+      button('Save placement', () => run(async () => {
+        const { setup } = await postJSON('./setup/geometry', geometryEdits(keys));
+        // Only the placement is stored: the open edits of the other cards stay.
+        geometry = { ...setup.geometry.values, ...geometryEdits(cabinet) };
+        view.geometry = setup.geometry;
+        render();
+        return {};
+      }, 'Placement saved.'))));
 }
 
 function tuningCard() {
