@@ -104,10 +104,14 @@ def gate_role_services(run: Pass) -> None:
 
 
 def park_output_audio(run: Pass) -> None:
+    # Voice only on a full box, where the AEC reconcile starts it again. Elsewhere
+    # jasper-accessory-reconcile owns it, and no DAC event starts that (ADR-0217).
+    full = install_profile(run.install_profile_file) == "full"
+    units = (VOICE_UNIT, OUTPUTD_UNIT) if full else (OUTPUTD_UNIT,)
     # Blocking, in one transaction, so the reset finds both stopped and the
     # sweep leaves them off: voice's TimeoutStopSec=14s bounds it (outputd's is
     # 5s), inside this unit's TimeoutStartSec=50s.
-    stop_for_change(VOICE_UNIT, OUTPUTD_UNIT, timeout=None, executable=run.systemctl)
+    stop_for_change(*units, timeout=None, executable=run.systemctl)
     run.log(
         "output_parked",
         output_dac_id=run.output_dac_id,

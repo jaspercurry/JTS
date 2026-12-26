@@ -806,6 +806,10 @@ _EDGE_FORMAT_PROBE_FAILS = {"jasper.output.dac.final_edge_format_for": _GONE}
               ("unreadable", None, _NO_BRAIN, pytest.mark.skipif(
                   os.geteuid() == 0, reason="root bypasses the mode bits this asserts")),
           )),
+        # Nothing here starts voice again on a box where the accessory pass owns it (ADR-0217).
+        pytest.param("", _profile("streambox\n"), {}, {
+            "calls": [*PIN_RESTART, "stop jasper-outputd.service", "reset-failed jasper-outputd.service"]},
+                     id="no-dac-on-a-streambox"),
     ],
 )
 def test_one_pass_leaves_the_whole_role(tmp_path: Path, listing: str, stage, fixtures, left):
