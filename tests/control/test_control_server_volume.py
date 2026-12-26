@@ -600,7 +600,7 @@ def test_source_payload_adds_sources_wizard_availability(monkeypatch):
     monkeypatch.setattr(source_status, "read_source_status", lambda: {
         "airplay": {"available": True, "enabled": True},
         "bluetooth": {"available": False, "enabled": False},
-        "spotify_connect": {"available": True, "enabled": True},
+        "spotify": {"available": True, "enabled": True},
         "usbsink": {"available": False, "enabled": False},
     })
     payload = {
@@ -634,7 +634,7 @@ def test_source_availability_probe_runs_outside_cache_lock(monkeypatch):
         return {
             "airplay": {"available": True, "enabled": True},
             "bluetooth": {"available": False, "enabled": False},
-            "spotify_connect": {"available": True, "enabled": True},
+            "spotify": {"available": True, "enabled": True},
             "usbsink": {"available": True, "enabled": True},
         }
 

@@ -5,7 +5,7 @@
 """Smart Spotify-target resolver: decides which device_id to send start_playback
 to, and what (if anything) needs to stop first.
 
-- Spotify is being AirPlayed from a phone to the Pi (aplactive=1 and the AirPlay
+- Spotify is being AirPlayed from a phone to the Pi (AirPlay is active and the AirPlay
   and Spotify titles match): target the phone, so the song change rides the
   existing AirPlay stream and the phone's volume buttons keep working.
 - AirPlay with something other than Spotify, or Bluetooth A2DP: stop that source,
@@ -21,7 +21,7 @@ import re
 from dataclasses import dataclass, field
 
 from jasper.bluetooth.avrcp import bluetooth_avrcp_call
-from jasper.local_sources.music_sources import SOURCE_TO_ACTIVE_KEY, Source
+from jasper.local_sources.music_sources import Source
 from jasper.platform import wire
 from jasper.platform.uds import mux_socket_command
 
@@ -89,7 +89,7 @@ async def resolve_target(
     async def _spotify_devices():
         return await asyncio.to_thread(sp.devices)
 
-    renderers: dict[str, bool] | BaseException
+    renderers: dict[Source, bool] | BaseException
     playback: dict | None | BaseException
     devices: dict | BaseException
     song: dict | BaseException
@@ -112,7 +112,7 @@ async def resolve_target(
         logger.debug("get_currentsong failed: %s", song)
         song = {}
 
-    airplay = renderers.get(SOURCE_TO_ACTIVE_KEY[Source.AIRPLAY])
+    airplay = renderers.get(Source.AIRPLAY)
     if airplay and playback and _match_track(song, playback):
         return Resolution(
             device_id=playback["device"]["id"],
@@ -130,7 +130,7 @@ async def resolve_target(
             reason="airplay carrying non-spotify",
         )
 
-    if renderers.get(SOURCE_TO_ACTIVE_KEY[Source.BLUETOOTH]):
+    if renderers.get(Source.BLUETOOTH):
         return Resolution(
             device_id=librespot_id,
             stop_renderers=["bluetooth"],
@@ -142,7 +142,7 @@ async def resolve_target(
         stop_renderers=[],
         reason=(
             "librespot active or idle"
-            if renderers.get(SOURCE_TO_ACTIVE_KEY[Source.SPOTIFY])
+            if renderers.get(Source.SPOTIFY)
             else "idle"
         ),
     )

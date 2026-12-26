@@ -25,7 +25,7 @@ from jasper.local_sources import librespot_state
 from jasper.local_sources.markers import marker_path
 from jasper.platform.busctl import system_busctl
 from jasper.local_sources.music_sources import (
-    MUSIC_SOURCE_VALUES, MUSIC_SOURCES, SOURCE_TO_ACTIVE_KEY, Source,
+    MUSIC_SOURCE_VALUES, MUSIC_SOURCES, Source,
 )
 from jasper.platform import wire
 from jasper.platform.uds import mux_socket_command
@@ -72,10 +72,10 @@ class RendererClient:
         self._selected_in_process = selected_source
 
 
-    async def active_renderers(self) -> dict[str, bool]:
-        """Return raw renderer activity by its public key.
+    async def active_renderers(self) -> dict[Source, bool]:
+        """Return raw renderer activity.
 
-        ``usbsinkactive`` is the arbitration predicate mux uses, so a caller
+        The USB entry is the arbitration predicate mux uses, so a caller
         falling back to these probes cannot pick a different winner than mux did.
         """
         spot, ap, bt, usb = await asyncio.gather(
@@ -86,10 +86,10 @@ class RendererClient:
             return_exceptions=False,
         )
         return {
-            SOURCE_TO_ACTIVE_KEY[Source.AIRPLAY]: ap,
-            SOURCE_TO_ACTIVE_KEY[Source.BLUETOOTH]: bt,
-            SOURCE_TO_ACTIVE_KEY[Source.SPOTIFY]: spot,
-            SOURCE_TO_ACTIVE_KEY[Source.USBSINK]: usb,
+            Source.AIRPLAY: ap,
+            Source.BLUETOOTH: bt,
+            Source.SPOTIFY: spot,
+            Source.USBSINK: usb,
         }
 
     async def _mux_status(self) -> dict[str, Any]:
@@ -186,7 +186,7 @@ async def audible_source(renderer: RendererClient) -> Source:
         logger.debug("active_renderers() failed (%s); treating as idle", e)
         return Source.IDLE
     for source in PROBE_ORDER:
-        if active.get(SOURCE_TO_ACTIVE_KEY[source]):
+        if active.get(source):
             return source
     return Source.IDLE
 

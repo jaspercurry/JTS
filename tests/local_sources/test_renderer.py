@@ -63,11 +63,11 @@ async def test_active_renderers_all_inactive(renderer):
     ):
         result = await renderer.active_renderers()
     assert result == {
-        "aplactive": False,
-        "btactive": False,
-        "spotactive": False,
+        "airplay": False,
+        "bluetooth": False,
+        "spotify": False,
         # The fixture pins fan-in USB activity inactive.
-        "usbsinkactive": False,
+        "usbsink": False,
     }
 
 
@@ -78,7 +78,7 @@ async def test_active_renderers_reports_fanin_usb_activity(renderer):
     ):
         result = await renderer.active_renderers()
 
-    assert result["usbsinkactive"] is True
+    assert result["usbsink"] is True
 
 
 @pytest.mark.parametrize(
@@ -176,9 +176,9 @@ async def test_active_renderers_spotify_playing(renderer):
         new=_mock_subprocess(stdout=b""),
     ):
         result = await renderer.active_renderers()
-    assert result["spotactive"] is True
-    assert result["aplactive"] is False
-    assert result["btactive"] is False
+    assert result["spotify"] is True
+    assert result["airplay"] is False
+    assert result["bluetooth"] is False
 
 
 async def test_active_renderers_bluetooth_playing(renderer, monkeypatch):
@@ -191,8 +191,8 @@ async def test_active_renderers_bluetooth_playing(renderer, monkeypatch):
         new=_mock_subprocess(stdout=b""),
     ):
         result = await renderer.active_renderers()
-    assert result["btactive"] is True
-    assert result["spotactive"] is False
+    assert result["bluetooth"] is True
+    assert result["spotify"] is False
 
 
 async def test_active_renderers_resilient_to_missing_state_file(renderer):
@@ -205,7 +205,7 @@ async def test_active_renderers_resilient_to_missing_state_file(renderer):
         new=_mock_subprocess(stdout=b""),
     ):
         result = await renderer.active_renderers()
-    assert result["spotactive"] is False
+    assert result["spotify"] is False
 
 
 # ----------------------------------------------------------------------
@@ -273,15 +273,15 @@ async def test_currentsong_follows_the_audible_source(
 @pytest.mark.parametrize(
     ("renderer_kwargs", "expected"),
     [
-        pytest.param({"renderers": {"aplactive": True}}, Source.AIRPLAY, id="airplay"),
-        pytest.param({"renderers": {"spotactive": True}}, Source.SPOTIFY, id="spotify"),
-        pytest.param({"renderers": {"btactive": True}}, Source.BLUETOOTH, id="bluetooth"),
+        pytest.param({"renderers": {"airplay": True}}, Source.AIRPLAY, id="airplay"),
+        pytest.param({"renderers": {"spotify": True}}, Source.SPOTIFY, id="spotify"),
+        pytest.param({"renderers": {"bluetooth": True}}, Source.BLUETOOTH, id="bluetooth"),
         pytest.param(
             {"renderers": {}}, Source.IDLE, id="idle_when_no_renderer_active",
         ),
         pytest.param(
             {
-                "renderers": {"aplactive": True, "spotactive": True},
+                "renderers": {"airplay": True, "spotify": True},
                 "selected_source": None,
             },
             Source.AIRPLAY,
@@ -289,14 +289,14 @@ async def test_currentsong_follows_the_audible_source(
         ),
         pytest.param(
             {
-                "renderers": {"aplactive": True, "spotactive": True},
+                "renderers": {"airplay": True, "spotify": True},
                 "selected_source": "spotify",
             },
             Source.SPOTIFY,
             id="prefers_mux_selected_source",
         ),
         pytest.param(
-            {"renderers": {"usbsinkactive": True}}, Source.USBSINK, id="supports_usbsink",
+            {"renderers": {"usbsink": True}}, Source.USBSINK, id="supports_usbsink",
         ),
         pytest.param(
             {"renderers": {}, "selected_source": "usbsink"}, Source.USBSINK,
@@ -304,19 +304,19 @@ async def test_currentsong_follows_the_audible_source(
         ),
         pytest.param(
             {
-                "renderers": {"btactive": True},
+                "renderers": {"bluetooth": True},
                 "selected_source_error": OSError("mux socket unavailable"),
             },
             Source.BLUETOOTH,
             id="falls_back_when_mux_unavailable",
         ),
         pytest.param(
-            {"renderers": {"btactive": True}, "selected_source": "idle"},
+            {"renderers": {"bluetooth": True}, "selected_source": "idle"},
             Source.IDLE,
             id="mux_idle_outranks_probes",
         ),
         pytest.param(
-            {"renderers": {"btactive": True}, "selected_source": "tts"},
+            {"renderers": {"bluetooth": True}, "selected_source": "tts"},
             Source.BLUETOOTH,
             id="mux_lane_label_falls_back_to_probes",
         ),
@@ -371,5 +371,5 @@ async def test_active_renderers_when_busctl_missing(renderer):
     ):
         result = await renderer.active_renderers()
     # All probes return False on FileNotFoundError; nothing crashes.
-    assert result["aplactive"] is False
-    assert result["btactive"] is False
+    assert result["airplay"] is False
+    assert result["bluetooth"] is False

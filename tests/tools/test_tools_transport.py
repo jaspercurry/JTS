@@ -133,7 +133,7 @@ def test_native_transport_commands(source, tool_name, method):
 
 
 def test_dispatch_airplay_no_match_no_dacp_returns_error():
-    renderer = FakeRenderer(renderers={"aplactive": True})
+    renderer = FakeRenderer(renderers={"airplay": True})
     router = FakeRouter(transport_match=None)
     tools = _by_name(make_transport_tools(renderer, router))
 
@@ -156,7 +156,7 @@ def test_dispatch_airplay_no_match_no_dacp_returns_error():
 
 
 def test_dispatch_airplay_no_router_falls_back_to_dacp():
-    renderer = FakeRenderer(renderers={"aplactive": True})
+    renderer = FakeRenderer(renderers={"airplay": True})
     tools = _by_name(make_transport_tools(renderer, None))
 
     with patch(
@@ -182,7 +182,7 @@ def test_dispatch_spotify_without_an_account_speaks_the_spotify_tools_answer(
     monkeypatch, router,
 ):
     monkeypatch.setattr("jasper.tools.transport.resolve_hostname", lambda: "jts.local")
-    renderer = FakeRenderer(renderers={"spotactive": True})
+    renderer = FakeRenderer(renderers={"spotify": True})
     tools = _by_name(make_transport_tools(renderer, router))
     result = asyncio.run(tools["pause"]())
     assert result == {"error": no_account_msg(router, "jts.local/spotify")}
@@ -192,7 +192,7 @@ def test_dispatch_spotify_lazy_rebuild_recovers():
     """The wizard re-link landed mid-call: voice command issued while
     router.clients is empty triggers refresh_if_empty, which now finds
     a usable client. Transport routes to the rebuilt account."""
-    renderer = FakeRenderer(renderers={"spotactive": True})
+    renderer = FakeRenderer(renderers={"spotify": True})
     sp = FakeSpotify(devices=_TWO_DEVICES)
     rebuilt = FakeAccountClient("jasper", sp)
     router = FakeRouter(
@@ -217,7 +217,7 @@ def test_dispatch_no_source_returns_nothing_playing_error():
 
 
 def test_dispatch_failures_return_error_dict():
-    renderer = FakeRenderer(renderers={"aplactive": True})
+    renderer = FakeRenderer(renderers={"airplay": True})
     sp = FakeSpotify(devices=_TWO_DEVICES)
     sp.next_track = MagicMock(side_effect=RuntimeError("network down"))
     matched = FakeAccountClient("jasper", sp)
@@ -317,7 +317,7 @@ def test_a_resume_leaves_an_account_that_moved_to_a_second_speaker_alone(source,
 
 
 def test_dispatch_bluetooth_avrcp_failure_returns_error():
-    renderer = FakeRenderer(renderers={"btactive": True})
+    renderer = FakeRenderer(renderers={"bluetooth": True})
     dispatch = make_transport_dispatcher(renderer, None)
     with patch(
         "jasper.tools.transport._bluetooth_call",
@@ -329,7 +329,7 @@ def test_dispatch_bluetooth_avrcp_failure_returns_error():
 
 
 def test_dispatch_usbsink_returns_host_owned_error():
-    renderer = FakeRenderer(renderers={"usbsinkactive": True})
+    renderer = FakeRenderer(renderers={"usbsink": True})
     dispatch = make_transport_dispatcher(renderer, None)
     result = asyncio.run(dispatch("pause"))
     assert result["source"] == "usbsink"
@@ -340,7 +340,7 @@ def test_dispatch_usbsink_returns_host_owned_error():
 
 
 def test_get_now_playing_routes_to_airplay_mpris_when_no_match():
-    renderer = FakeRenderer(renderers={"aplactive": True})
+    renderer = FakeRenderer(renderers={"airplay": True})
     router = FakeRouter(transport_match=None)
     tools = _by_name(make_transport_tools(renderer, router))
     with patch(

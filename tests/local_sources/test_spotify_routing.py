@@ -140,7 +140,7 @@ async def test_resolve_airplay_carrying_spotify_targets_phone():
         devices=_devices(("iPhone", "phone-id"), ("JTS jasper", "renderer-id")),
     )
     renderer = _FakeRenderer(
-        renderers={"aplactive": True},
+        renderers={"airplay": True},
         song={"title": "Hey Jude", "artist": "The Beatles"},
     )
     r = await resolve_target(sp, renderer, "JTS")
@@ -155,7 +155,7 @@ async def test_resolve_airplay_non_spotify_stops_airplay_targets_librespot():
         devices=_devices(("JTS jasper", "renderer-id")),
     )
     renderer = _FakeRenderer(
-        renderers={"aplactive": True},
+        renderers={"airplay": True},
         song={"title": "Some Apple Music Track", "artist": "Some Artist"},
     )
     r = await resolve_target(sp, renderer, "JTS")
@@ -165,7 +165,7 @@ async def test_resolve_airplay_non_spotify_stops_airplay_targets_librespot():
 
 async def test_resolve_bluetooth_stops_bluetooth_targets_librespot():
     sp = _FakeSp(playback=None, devices=_devices(("JTS jasper", "renderer-id")))
-    renderer = _FakeRenderer(renderers={"btactive": True}, song={})
+    renderer = _FakeRenderer(renderers={"bluetooth": True}, song={})
     r = await resolve_target(sp, renderer, "JTS")
     assert r.device_id == "renderer-id"
     assert r.stop_renderers == ["bluetooth"]
@@ -188,7 +188,7 @@ async def test_resolve_treats_a_cancelled_fetch_as_nothing_known():
         playback={"is_playing": True, "device": {"id": "phone-id"}, "item": {"name": "Hey Jude"}},
         devices=_devices(("JTS jasper", "renderer-id")),
     )
-    renderer = _CancelledRenderer(renderers={"aplactive": True}, song={})
+    renderer = _CancelledRenderer(renderers={"airplay": True}, song={})
     r = await resolve_target(sp, renderer, "JTS")
     assert r.device_id == "renderer-id"
     assert r.stop_renderers == ["airplay"]
@@ -206,7 +206,7 @@ async def test_resolve_librespot_active_no_stop():
         devices=_devices(("JTS jasper", "renderer-id")),
     )
     renderer = _FakeRenderer(
-        renderers={"spotactive": True},
+        renderers={"spotify": True},
         song={"state": "play", "file": "spotify:track:..."},
     )
     r = await resolve_target(sp, renderer, "JTS")
