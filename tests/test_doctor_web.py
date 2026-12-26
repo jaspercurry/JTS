@@ -2,11 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for the jasper-doctor web domain.
-
-Verdicts plus the remediation targets a reader acts on (the missing path
-and the guard's error code). Detail prose is not pinned.
-"""
 from __future__ import annotations
 
 import re
@@ -31,8 +26,6 @@ from .doctor_test_support import _make_unit_states_fake, _registered_check_names
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# ------------------------------------------------------- web design assets
-
 
 def _assets(tmp_path: Path, *, manifest=None, app_css=True, present=()) -> Path:
     assets = tmp_path / "assets"
@@ -51,8 +44,7 @@ def _assets(tmp_path: Path, *, manifest=None, app_css=True, present=()) -> Path:
 @pytest.mark.parametrize(
     "manifest, app_css, present, status, reason",
     [
-        # No manifest: the tree is unverifiable, so warn rather than pass a
-        # partial deploy from a stale built-in list.
+        # With no manifest the tree cannot be checked, so warn.
         (None, True, (), "warn", doctor_web.REASON_WEB_ASSETS_MANIFEST_MISSING),
         (
             ["wifi/wifi.css", "wifi/js/main.js", "shared/js/escape.js"],
@@ -68,8 +60,7 @@ def _assets(tmp_path: Path, *, manifest=None, app_css=True, present=()) -> Path:
             "warn",
             doctor_web.REASON_WEB_ASSETS_MISSING,
         ),
-        # Blank/comment/absolute/traversal manifest rows are dropped, so only
-        # app.css plus the one sane entry are counted.
+        # Blank, comment, absolute and traversal rows are dropped.
         (
             ["", "# comment", "/etc/passwd", "a/../../escape", "voice/js/main.js"],
             True,
@@ -114,9 +105,6 @@ def test_web_design_assets_skips_when_not_installed(monkeypatch, tmp_path: Path)
     assert r.reason == doctor_web.REASON_WEB_ASSETS_NOT_INSTALLED
 
 
-# ----------------------------------------------------------- tool catalog
-
-
 @pytest.mark.parametrize(
     "provider, summary, status, reason",
     [
@@ -158,9 +146,6 @@ def test_tool_catalog_verdicts(monkeypatch, provider, summary, status, reason):
     assert r.reason == reason
 
 
-# ---------------------------------------------------- management surface
-
-
 def test_management_surface_skips_when_nginx_site_not_installed(
     monkeypatch, tmp_path
 ):
@@ -169,9 +154,6 @@ def test_management_surface_skips_when_nginx_site_not_installed(
     r = doctor_web.check_management_surface()
     assert r.status == "skipped"
     assert r.reason == doctor_web.REASON_MANAGEMENT_NOT_INSTALLED
-
-
-# ------------------------------------------------------ conversation history
 
 
 def _history_settings(monkeypatch, tmp_path, *, enabled: str, db_path=None) -> Path:
@@ -187,8 +169,8 @@ def _history_settings(monkeypatch, tmp_path, *, enabled: str, db_path=None) -> P
 def test_conversation_history_is_ok_when_capture_is_intentionally_off(
     monkeypatch, tmp_path,
 ):
-    """Capture off is the operator's own setting and it WAS observed, so the
-    row is `ok` carrying the fact — not a skip (ADR-0233 rule 3)."""
+    """Capture off is the operator's own setting, and it was observed, so the row is `ok` and
+    not a skip (ADR-0233 rule 3)."""
     _history_settings(monkeypatch, tmp_path, enabled="0")
 
     r = doctor_web.check_conversation_history()
@@ -229,17 +211,8 @@ def test_conversation_history_ok_with_existing_db(monkeypatch, tmp_path):
     assert r.status == "ok"
 
 
-# ------------------------------------------- wizard socket start limits
-#
-# #2134/#2216 established the shape on jasper-correction-web; #2465 is the
-# rest of the family, which had no doctor coverage at all — a start-limited
-# wizard hung every socket connection while doctor read clean.
-#
-# `systemctl show` bodies below are the states MEASURED on lab Pi jts4
-# (systemd 257 / Debian Trixie) by the PR #2216 adversarial gate, driving
-# transient units that mirror deploy/systemd/jasper-correction-web.{service,socket} —
-# not hand-written states chosen to match an assumption, which is precisely
-# how the first revision of this check shipped blind to its own failure mode.
+# A start-limited wizard socket hangs every connection (#2134, #2465). The unit states below were
+# measured on systemd 257, not written to match an assumption.
 
 def _installer_wizard_units() -> set[str]:
     text = (ROOT / "deploy/lib/install/systemd-units.sh").read_text(
@@ -250,11 +223,8 @@ def _installer_wizard_units() -> set[str]:
     return {line.strip() for line in match.group(1).splitlines() if line.strip()}
 
 
-# The family these tests demand coverage of, read from the installer rather
-# than from the constant under test: parametrizing over doctor_web.WIZARD_UNITS
-# would make narrowing that tuple DESELECT the cases instead of failing them,
-# so the sweep could be reverted to one wizard with every per-unit case still
-# green.
+# From the installer, not from doctor_web.WIZARD_UNITS: a narrowed constant would deselect these
+# cases instead of failing them.
 _WIZARDS = sorted(_installer_wizard_units())
 
 _BOUND = {"active_state": "active", "result": "success"}
@@ -264,20 +234,13 @@ _NOT_INSTALLED = {"active_state": "inactive", "result": "success", "load_state":
 
 
 def _socket_states(overrides=None):
-    """Table-driven double for ``_evidence.read_unit_states`` serving every
-    wizard socket's state, so a check that queries something unmodelled
-    still resolves (every wizard socket below defaults healthy)."""
+    """Every wizard socket's state, healthy unless overridden."""
     over = {f"{unit}.socket": body for unit, body in (overrides or {}).items()}
     return _make_unit_states_fake(over)
 
 
 @pytest.mark.parametrize("unit", _WIZARDS)
 def test_start_limited_wizard_socket_fails_with_its_own_remedy(monkeypatch, unit):
-    """Each wizard's wedged socket is named, with the command that clears it.
-
-    Parametrized from the installer's family, so narrowing the sweep back to
-    jasper-correction-web FAILS the rest rather than deselecting them.
-    """
     monkeypatch.setattr(
         _evidence, "read_unit_states", _socket_states({unit: _START_LIMITED}),
     )
@@ -321,12 +284,8 @@ def test_healthy_wizard_sockets_are_ok(monkeypatch, body, why):
 def test_any_failed_wizard_socket_fails_not_just_the_start_limit_marker(
     monkeypatch,
 ):
-    """``Result`` is reported, never gated on.
-
-    #2216 nit 2: narrowing the predicate from ``ActiveState == "failed"`` to
-    one literal ``Result`` string is what created the original blind spot. A
-    socket killed by ``trigger-limit-hit`` is just as unbound.
-    """
+    """A match on one literal ``Result`` was a blind spot (#2216): a socket killed by
+    ``trigger-limit-hit`` is just as unbound."""
     monkeypatch.setattr(
         _evidence, "read_unit_states",
         _socket_states({
@@ -341,9 +300,7 @@ def test_any_failed_wizard_socket_fails_not_just_the_start_limit_marker(
 
 
 def test_unreadable_wizard_socket_probe_fails(monkeypatch):
-    """A socket whose ActiveState cannot be determined at all — an
-    unparseable or otherwise degraded reply from the shared unit-state
-    batch — is a failed read, never rendered healthy (#2216 should-fix 2)."""
+    """A socket whose state cannot be read is a failed read, never healthy (#2216)."""
     known = {f"{unit}.socket": _BOUND for unit in _WIZARDS if unit != "jasper-web"}
 
     def fake(units, *, timeout):
@@ -358,7 +315,6 @@ def test_unreadable_wizard_socket_probe_fails(monkeypatch):
 
 
 def test_wizard_socket_start_limits_skips_without_systemctl(monkeypatch):
-    """Dev host: no systemd to be unhealthy. Matches every sibling's wording."""
     monkeypatch.setattr(
         _evidence, "read_unit_states", lambda units, *, timeout: None,
     )
@@ -370,22 +326,14 @@ def test_wizard_socket_start_limits_skips_without_systemctl(monkeypatch):
 
 
 def test_swept_units_match_the_installers_wizard_family():
-    """One source of truth: the installer's WIZARD_UNITS array.
-
-    A wizard added there — and therefore installed, enabled, and parked as one
-    — cannot silently drop out of this sweep.
-    """
+    """The installer's WIZARD_UNITS array is the source of truth."""
     assert set(doctor_web.WIZARD_UNITS) == _installer_wizard_units()
 
 
 def test_every_shipped_wizard_socket_is_swept():
-    """And a wizard socket shipped in deploy/systemd/ cannot skip the sweep either."""
     shipped = {p.stem for p in (ROOT / "deploy" / "systemd").glob("jasper-*.socket")}
 
     assert shipped == set(doctor_web.WIZARD_UNITS)
-
-
-# -------------------------------------------------------------- registry
 
 
 @pytest.mark.parametrize(

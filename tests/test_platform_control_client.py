@@ -13,9 +13,7 @@ import pytest
 from jasper.control.server import _GET_ROUTES, _POST_ROUTES
 from jasper.platform import control_client as client
 
-# Every control path this client (and its callers) targets. Keep in sync with
-# the client's methods + the migrated call sites; the test below proves each
-# exists in the server.
+# Every control path that the client and its callers target: keep it in step with both.
 CLIENT_PATHS = [
     "/state",
     "/system/snapshot",
@@ -27,15 +25,13 @@ CLIENT_PATHS = [
 
 
 def test_client_paths_exist_in_server_route_table():
-    """Contract guard: each path the client targets must be a real route in
-    jasper/control/server.py, so renaming a server route fails this test
-    instead of silently breaking a daemon at runtime."""
+    """A renamed server route must fail here, not break a daemon at run time."""
     missing = [p for p in CLIENT_PATHS if p not in {*_GET_ROUTES, *_POST_ROUTES}]
     assert not missing, f"client targets paths the server does not serve: {missing}"
 
 
 class _Echo(BaseHTTPRequestHandler):
-    def log_message(self, *a):  # silence test server
+    def log_message(self, *a):
         pass
 
     def _send(self, payload: dict, status: int = 200):
@@ -88,7 +84,6 @@ def test_raw_data_is_forwarded_verbatim(server):
 
 
 def test_non_2xx_is_not_an_error(server):
-    # A 404 comes back as a ControlResponse, not a ControlError.
     resp = client.get("/nope", base_url=server)
     assert resp.status == 404
     assert resp.ok is False
@@ -97,8 +92,6 @@ def test_non_2xx_is_not_an_error(server):
 def test_transport_failure_raises_control_error():
     with pytest.raises(client.ControlError) as excinfo:
         client.get("/state", base_url="http://127.0.0.1:1", timeout=0.2)
-    # Nothing answered, so there is no status — the attribute is always
-    # present so a caller need not branch on hasattr.
     assert excinfo.value.status is None
     assert not isinstance(excinfo.value, client.ControlResponseTooLarge)
 
@@ -115,17 +108,8 @@ async def test_async_client_raises_control_error_when_down():
         await c.get("/state")
 
 
-# ----------------------------------------------------------------------
-# _connect_host — bind-address vs connect-address mapping
-# ----------------------------------------------------------------------
-#
-# JASPER_CONTROL_HOST is primarily the *server bind* address; its code
-# default is 0.0.0.0 so household clients and LAN automation can reach 8780,
-# and nothing seeds it into jasper.env any more.
-# The client must connect via loopback instead: connecting to 0.0.0.0
-# "works" on Linux but carries `Host: 0.0.0.0:8780`, which the
-# management-host guard rejects — the 2026-06-11 regression where every
-# /system/ dashboard poll 403ed.
+# JASPER_CONTROL_HOST is the server's bind address, 0.0.0.0 by default. A client that connects to
+# it sends `Host: 0.0.0.0:8780`, which the management-host guard rejects, so it must use loopback.
 
 
 def test_connect_host_maps_unspecified_bind_to_loopback():
@@ -143,9 +127,6 @@ def test_connect_host_preserves_explicit_overrides():
 
 
 def test_default_base_url_passes_management_host_guard():
-    """Compose-guard for the 2026-06-11 regression: the Host header a
-    request to DEFAULT_BASE_URL carries must be accepted by the
-    management-read guard."""
     from urllib.parse import urlsplit
 
     from jasper.net.http_security import management_read_allowed
@@ -156,10 +137,6 @@ def test_default_base_url_passes_management_host_guard():
 
 
 def test_guarded_server_accepts_client_built_from_bind_address():
-    """End-to-end shape of the fixed bug: a server enforcing the
-    management-read guard (as jasper-control does on every GET) must
-    answer 200 to a client whose base URL was derived from the seeded
-    bind value 0.0.0.0."""
     from jasper.net.http_security import management_read_allowed
 
     class _Guarded(_Echo):
@@ -182,16 +159,11 @@ def test_guarded_server_accepts_client_built_from_bind_address():
         srv.server_close()
 
 
-# ----------------------------------------------------------------------
-# Caller header forwarding (the household credential on a peer /grouping/set).
-#
-# _request must add caller `headers` (additive) without clobbering
-# Content-Type.
-# ----------------------------------------------------------------------
+# `_request` adds the caller's headers, such as the household credential on a peer /grouping/set.
 
 
 class _HeaderEcho(BaseHTTPRequestHandler):
-    def log_message(self, *a):  # silence test server
+    def log_message(self, *a):
         pass
 
     def _reply(self):
@@ -233,7 +205,6 @@ def test_post_forwards_x_jts_household_header(header_server):
     )
     echoed = resp.json()
     assert echoed["x_jts_household"] == "the-secret"
-    # A JSON body still carries Content-Type — the extra header is additive.
     assert echoed["content_type"] == "application/json"
 
 
@@ -243,7 +214,7 @@ def test_caller_header_cannot_clobber_content_type(header_server):
         headers={"Content-Type": "text/evil", "X-JTS-Household": "tok"},
     )
     echoed = resp.json()
-    assert echoed["content_type"] == "application/json"  # not overridden
+    assert echoed["content_type"] == "application/json"
     assert echoed["x_jts_household"] == "tok"
 
 
@@ -260,20 +231,13 @@ def test_no_headers_sends_no_x_jts_household(header_server):
     assert resp.json()["x_jts_household"] is None
 
 
-# ----------------------------------------------------------------------
-# Bounded reads and redirects (#4281, #4282).
-#
-# The Pi Zero 2 W has 415 MB, so no response body may be read unbounded —
-# a wedged handler on either end would otherwise take the caller down with
-# it. And `http.client` never follows a 3xx, which is why the peer paths
-# route through this client: `urllib`'s default opener replays every request
-# header to the redirect target, including the household credential, past
-# the SSRF guard that only ever saw the first hop.
-# ----------------------------------------------------------------------
+# The Pi Zero 2 W has 415 MB, so no response body may be read without a bound. `http.client` never
+# follows a 3xx; `urllib` would replay the household credential to the redirect target, past the
+# SSRF guard (#4281, #4282).
 
 
 class _Flood(BaseHTTPRequestHandler):
-    def log_message(self, *a):  # silence test server
+    def log_message(self, *a):
         pass
 
     def do_GET(self):  # noqa: N802
@@ -302,8 +266,7 @@ def test_a_body_at_the_cap_is_read_and_one_byte_over_is_an_error(flood_server):
 
 
 def test_an_over_cap_body_reports_the_status_the_target_answered(flood_server):
-    """The target ANSWERED — a caller mapping this to operator text must be
-    able to say so rather than render "unreachable"."""
+    """The target answered, so a caller must be able to say so and not "unreachable"."""
     cap = client.PEER_RESPONSE_MAX_BYTES
     with pytest.raises(client.ControlResponseTooLarge) as excinfo:
         client.get(f"/{cap + 1}", base_url=flood_server, max_bytes=cap)
@@ -312,9 +275,7 @@ def test_an_over_cap_body_reports_the_status_the_target_answered(flood_server):
 
 
 def test_the_local_default_cap_admits_a_body_over_the_peer_cap(flood_server):
-    """This box's own aggregates (/state, /system/snapshot) measure well past
-    the peer cap, so the default must be the local one — a peer caller opts
-    into the smaller cap explicitly."""
+    """This box's own aggregates (/state, /system/snapshot) are larger than the peer cap."""
     assert client.LOCAL_RESPONSE_MAX_BYTES > client.PEER_RESPONSE_MAX_BYTES
     over_peer = client.PEER_RESPONSE_MAX_BYTES + 1
     assert len(client.get(f"/{over_peer}", base_url=flood_server).body) == over_peer
@@ -322,8 +283,7 @@ def test_the_local_default_cap_admits_a_body_over_the_peer_cap(flood_server):
 
 @pytest.fixture()
 def redirect_pair():
-    """A server that 302s every POST to a second server, plus that second
-    server's request log — an empty log proves nothing rode the second hop."""
+    """A server that 302s every POST to a second server, and that second server's request log."""
     hits: list[dict[str, str]] = []
 
     class _Sink(BaseHTTPRequestHandler):

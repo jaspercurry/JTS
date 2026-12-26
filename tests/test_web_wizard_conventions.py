@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Static guardrails for web wizard UI/security conventions."""
 from __future__ import annotations
 
 import ast
@@ -45,9 +44,7 @@ from jasper.web import __main__ as web_main
 from jasper.web._common import CSRF_COOKIE_NAME
 from jasper.web.nav import NAV, hub_paths, render_hub
 
-# Every handler factory below points its state and secret files here. A fixed
-# /tmp path is shared by every concurrent lane on one machine; one directory
-# per process cannot collide.
+# One directory per process: a fixed /tmp path collides when two lanes run at the same time.
 _SCRATCH = Path(tempfile.mkdtemp(prefix="jts-wizard-conventions-"))
 
 
@@ -111,14 +108,8 @@ def test_local_json_responses_use_the_shared_response_helper():
     assert not offenders
 
 
-# --- Mutating-request chokepoint: every wizard POST/DELETE handler funnels
-# through the shared CSRF seam, and route-checks unknown paths FIRST.
-#
-# Wizard convention: every state-changing handler calls
-# guard_mutating_request(), and "Route-check unknown POST paths before
-# guard_mutating_request() so bogus paths return 404 without revealing CSRF
-# state" (the convention block at the top of jasper/web/_common.py says the
-# same).
+# A state-changing handler checks the route first, so an unknown path returns 404 and does
+# not reveal the CSRF state. Then it calls the shared guard.
 
 _CSRF_GUARD_CALL_RE = re.compile(
     r"\bguard_mutating_request\s*\(|\bguard_mutating_host\s*\("
@@ -126,8 +117,6 @@ _CSRF_GUARD_CALL_RE = re.compile(
 
 
 def _call_target_name(call: ast.Call) -> str | None:
-    """Resolve a Call's target name, bare (`f(...)`) or attribute
-    (`mod.f(...)`)."""
     func = call.func
     if isinstance(func, ast.Name):
         return func.id
@@ -137,9 +126,7 @@ def _call_target_name(call: ast.Call) -> str | None:
 
 
 def _mutating_handlers():
-    """Yield (path, func_name, source_segment) for every do_POST/do_DELETE
-    defined under jasper/web (AST-walked, so docstring examples like the
-    convention block in _common.py don't count)."""
+    """AST, so that the docstring examples in _common.py do not count."""
     for path in WEB_PY_FILES:
         text = path.read_text()
         for node in ast.walk(ast.parse(text)):
@@ -185,7 +172,6 @@ class _WizardRequest:
         self._handler = h
 
     def _record_status(self, status, *args, **kwargs):  # noqa: ANN001
-        """Latch the FIRST status, and refuse a second."""
         if self.status is not None:
             raise AssertionError(
                 f"handler responded twice: {self.status} then {int(status)} "
@@ -369,12 +355,8 @@ def test_oauth_callbacks_still_reject_cross_site_fetch_reads():
         assert b"cross_site_request" in req.wfile.getvalue()
 
 
-# --- Route tables, pinned at the request surface --------------------------
-#
-# Every converged wizard dispatches the same five steps: normalise the path,
-# look it up in a table, 404 if absent, guard, call. These pins drive real
-# handler instances instead of reading a dispatcher's source, so a wizard is
-# free to hold its table in a closure, on the class, or at module level.
+# These pins drive real handlers, so a wizard may hold its route table in a closure, on the
+# class or at module level.
 
 # Syntactically valid double-submit token (base64url, 32..128 chars).
 _VALID_CSRF_TOKEN = "A" * 43
@@ -431,9 +413,8 @@ _TABLED_WIZARD_FACTORIES = {
     "wifi_setup": wifi_setup._make_handler,
 }
 
-# Wizards whose CSRF token rides in a header, so the guard runs before any
-# body read. The rest are form wizards, which cannot guard before reading
-# the body the token is in. Shrinks as a wizard moves to header CSRF.
+# The CSRF token is in a header, so the guard runs before any body read. The other wizards
+# are form wizards: their token is in the body.
 _HEADER_CSRF_WIZARDS = frozenset({
     "bluetooth_setup",
     "chat_setup",
@@ -447,10 +428,7 @@ _HEADER_CSRF_WIZARDS = frozenset({
 
 
 def _route_table_paths(source_path: Path) -> dict[str, list[str]]:
-    """The paths a wizard's `_GET_ROUTES` / `_POST_ROUTES` dict literals
-    declare, annotated or not, wherever in the module they are assigned —
-    AST, not import, so a closure-local table counts the same as a
-    module-level one."""
+    """AST, not import, so that a table local to a closure also counts."""
     tables: dict[str, list[str]] = {"_GET_ROUTES": [], "_POST_ROUTES": []}
     for node in ast.walk(ast.parse(source_path.read_text())):
         if isinstance(node, ast.Assign):
@@ -476,7 +454,6 @@ def _sample_paths(handler_cls) -> list[str]:
 
 
 def _tabled_wizards():
-    """(module name, handler class, GET paths, POST paths) per tabled wizard."""
     out = []
     for source_path in sorted(WEB_SETUP_FILES):
         tables = _route_table_paths(source_path)
@@ -502,9 +479,7 @@ TABLED_WIZARDS = _tabled_wizards()
 TABLED_GET_ROUTES = [
     (name, cls, path) for name, cls, gets, _ in TABLED_WIZARDS for path in gets
 ]
-# POST routes guarded by the READ guard rather than by CSRF: read-only
-# probes that change no state. A missing CSRF token is not what rejects
-# them, so they are pinned against a cross-site read instead.
+# Read-only probes: the read guard protects them, not CSRF.
 _READ_GUARDED_POST_ROUTES = frozenset({
     ("home_assistant_setup", "/discover"),
     ("home_assistant_setup", "/ready"),
@@ -523,15 +498,10 @@ TABLED_POST_WIZARDS = [
 ]
 
 
-# wifi_setup's `_read_json` coerces a malformed body to {} on purpose, so its
-# routes run their bodies instead of the decorator's 400 — pinned in
-# tests/test_web_wifi_setup.py, excluded here.
+# `_read_json` turns a malformed body into {} here, on purpose. See tests/test_web_wifi_setup.py.
 _COERCES_MALFORMED_BODY = frozenset({"wifi_setup"})
 
 
-# POST routes whose body parses through `_common.json_body` — the decorator
-# marks its wrapper, so this tracks the routes themselves rather than a
-# hand-kept wizard list.
 _JSON_BODY_POST_ROUTES = [
     (name, cls, path)
     for name, cls, _, posts in TABLED_WIZARDS
@@ -555,8 +525,7 @@ def test_tabled_post_route_without_a_csrf_token_is_forbidden(
     req.do_POST()
     assert req.status == int(http.HTTPStatus.FORBIDDEN)
     if module_name in _HEADER_CSRF_WIZARDS:
-        # The guard runs before any body read, so a rejected POST leaves the
-        # request body unconsumed and cannot have mutated anything.
+        # The guard runs before any body read, so a rejected POST cannot have changed anything.
         assert req.rfile.tell() == 0
 
 
@@ -577,8 +546,6 @@ def test_tabled_wizard_unknown_post_path_404s_with_or_without_a_token(
         )
         req.do_POST()
         assert req.status == int(http.HTTPStatus.NOT_FOUND)
-        # The seam 404s through the stdlib error page, so the miss carries a
-        # body and a content type rather than a bare status line.
         assert any(
             name == "Content-Type" and value.startswith("text/html")
             for name, value in req.sent_headers
@@ -635,9 +602,6 @@ def test_tabled_get_route_rejects_cross_site_reads(module_name, handler_cls, pat
 def test_a_malformed_json_body_never_reaches_a_route_body(
     module_name, handler_cls, path,
 ):
-    """`json_body` parses before it dispatches: a token-bearing POST whose
-    body is not a JSON object is answered 400 by the wizard's `_read_json`,
-    so the route body never runs."""
     req = _WizardRequest(
         handler_cls,
         path,
@@ -677,24 +641,16 @@ def test_page_access_log_drops_the_query_under_the_page_logger(make_handler, cap
     assert "/callback" in record.getMessage()
 
 
-# --- Wizards not yet on a route table ------------------------------------
-#
-# The tabled wizards are pinned at the request surface above. Until the rest
-# join them these two source-level tripwires are the only thing holding the
-# read guard and the guard-before-work ordering in their hand-rolled
-# dispatchers.
-#
-# Removal condition: delete once every wizard is in
-# _TABLED_WIZARD_FACTORIES (routes part A).
+# Source-level tripwires for the wizards that have no route table.
+# Removal condition: delete them when every wizard is in _TABLED_WIZARD_FACTORIES.
 
 UNTABLED_WIZARD_FILES = [
     path for path in sorted(WEB_SETUP_FILES)
     if path.stem not in _TABLED_WIZARD_FACTORIES
 ]
 
-# The first thing a do_POST does with the request that is not the CSRF guard's
-# own input. `read_form` is deliberately absent: a form wizard's token rides in
-# the body, so reading it is how the guard gets called at all.
+# `read_form` is absent on purpose: a form wizard's token is in the body, so the guard
+# needs that read first.
 _POST_WORK_MARKERS = (
     "self._read_json(",
     "self._handle_",
@@ -733,15 +689,12 @@ def test_untabled_wizard_dispatchers_guard_reads_and_guard_before_work(path):
     )
 
 
-# The chokepoint reach a do_POST may have: the guard called in the
-# dispatcher, or the shared `dispatch_post` seam that calls it there.
+# `dispatch_post` calls the guard itself.
 _CHOKEPOINT_CALLS = ("guard_mutating_request", "dispatch_post")
 
 
 def test_every_wizard_mutating_handler_uses_the_csrf_chokepoint():
-    """A form wizard's guard lives in the route body — it must read the
-    body to find the token — so it is pinned behaviourally above instead.
-    Every other do_POST still reaches the chokepoint itself."""
+    """A form wizard's guard runs in the route body, so the request tests above cover it."""
     handlers = list(_mutating_handlers())
     assert handlers, "expected wizard do_POST handlers to scan"
     body_guarded = {
@@ -752,8 +705,7 @@ def test_every_wizard_mutating_handler_uses_the_csrf_chokepoint():
     for path, name, seg in handlers:
         if path.name in body_guarded:
             continue
-        # AST Call, not a substring — a comment naming the guard must not
-        # satisfy the chokepoint.
+        # An AST call, not a substring: a comment that names the guard must not count.
         handler_fn = ast.parse(textwrap.dedent(seg)).body[0]
         if not any(
             isinstance(node, ast.Call)
@@ -769,15 +721,11 @@ def test_every_wizard_mutating_handler_uses_the_csrf_chokepoint():
 
 
 def test_mutating_handlers_route_check_before_csrf_guard():
-    """The first conditional in a hand-rolled do_POST/do_DELETE must be
-    routing, never the CSRF guard: 'Route-check unknown POST paths before
-    guard_mutating_request() so bogus paths return 404 without revealing
-    CSRF state' (AGENTS.md / jasper/web/_common.py)."""
     branch_re = re.compile(r"^\s*(?:if|elif)\b")
     offenders = []
     for path, name, seg in _mutating_handlers():
         if "dispatch_post(" in seg:
-            continue  # on the seam; ordering is the seam's, pinned there
+            continue  # the seam owns this order
         for line in seg.splitlines():
             if not branch_re.match(line):
                 continue
@@ -800,17 +748,11 @@ def test_wizards_do_not_reintroduce_json_posts_without_csrf_helper():
     ) == []
 
 
-# Wizard convention: "Do not put untrusted strings into
-# generated inline JavaScript such as onclick=\"handler('...')\". Prefer
-# escaped data-* attributes with a delegated click handler." The fixed
-# risky-handler list above only catches names it knows about; these two
-# tripwires catch the *shape* — an inline on<event>= attribute whose value
-# interpolates a runtime value — wherever it next appears. (There is no
-# HTML-attribute-safe way to embed an arbitrary string inside inline JS;
-# every current page uses data-* + delegation, so the clean state is zero.)
+# No HTML escape makes an untrusted string safe inside an inline on<event>= attribute. Use
+# an escaped data-* attribute and a delegated handler. The list above knows only some handler
+# names; these two find the shape.
 
-# Python f-string interpolation into an inline handler attribute:
-#   onclick="forget('{name}')"  /  onclick='forget("{name}")'
+# Python f-string:  onclick="forget('{name}')"
 _PY_INLINE_HANDLER_INTERP_RE = re.compile(
     r"""\bon[a-z]+=(?:"[^"\n]*\{[^"\n]*"|'[^'\n]*\{[^'\n]*')"""
 )
@@ -829,8 +771,7 @@ def test_wizard_python_does_not_interpolate_into_inline_handler_js():
     )
 
 
-# Template-literal interpolation into an inline handler attribute built by
-# an ES module:  el.innerHTML = `... onclick="forget('${name}')" ...`
+# JS template literal:  onclick="forget('${name}')"
 _JS_INLINE_HANDLER_INTERP_RE = re.compile(
     r"""\bon[a-z]+=(?:\\?"[^"\n]*\$\{|\\?'[^'\n]*\$\{)"""
 )
@@ -852,15 +793,11 @@ def test_static_modules_do_not_interpolate_into_inline_handler_js():
     )
 
 
-# Redesigned pages deliver their behaviour as static ES modules under
-# deploy/assets/<page>/js/** — outside the *_setup.py scan above.
 WEB_MODULE_FILES = tuple(Path("deploy/assets").glob("*/js/**/*.js"))
 
 
 def test_static_modules_do_not_reintroduce_json_posts_without_csrf_helper():
-    """The CSRF-helper rule follows the JS to its new home: JSON POSTs from a
-    module go through jsonHeaders() (which attaches X-CSRF-Token), never a raw
-    inline Content-Type header."""
+    """JSON POSTs go through jsonHeaders(), which attaches X-CSRF-Token."""
     assert WEB_MODULE_FILES, "expected web ES modules to scan"
     rx = re.compile(
         r"headers:\s*\{\s*['\"]Content-Type['\"]\s*:\s*"
@@ -870,17 +807,12 @@ def test_static_modules_do_not_reintroduce_json_posts_without_csrf_helper():
     assert offenders == []
 
 
-# Native browser dialogs — confirm()/alert()/prompt() — are being retired
-# across the UI in favour of the shared <dialog> helper exported from
-# /assets/shared/js/dialog.js (jtsConfirm / jtsAlert). The browser can suppress
-# the native popups ("prevent this page from creating more dialogs"), which
-# silently defeated the speaker's restart/reboot guards. The canonical ES
-# modules must not reintroduce them.
+# A browser can suppress native dialogs ("prevent this page from creating more dialogs"),
+# which defeats the restart and reboot guards. Use /assets/shared/js/dialog.js.
 _NATIVE_DIALOG_RE = re.compile(r"(?<![\w.$])(?:window\.)?(?:confirm|alert|prompt)\s*\(")
 
 
 def _is_comment_line(line: str) -> bool:
-    """True for whole-line JS comments (// …, /* …, or a * continuation)."""
     stripped = line.lstrip()
     return stripped.startswith(("//", "*", "/*"))
 
@@ -901,14 +833,8 @@ def test_static_modules_do_not_use_native_browser_dialogs():
     )
 
 
-# The same retirement applies to any Python-rendered wizard strings. Dialog
-# interactions belong in static ES modules that import
-# /assets/shared/js/dialog.js, not in inline JavaScript inside *_setup.py.
-
-# A native call: the name not preceded by an identifier char or dot (excludes
-# jtsConfirm, obj.alert, respond_prompt) and opening immediately on a string /
-# template-literal argument (excludes prose like "the confirm() dialog" in
-# docstrings/comments, which carries no quote after the paren).
+# No identifier character or dot before the name, and a string argument after it: that keeps
+# out jtsConfirm, obj.alert and prose.
 _NATIVE_DIALOG_CALL_RE = re.compile(
     r"(?<![\w.$])(?:window\.)?(?:confirm|alert|prompt)\s*\(\s*['\"`]"
 )
@@ -929,7 +855,6 @@ def test_wizards_do_not_use_native_browser_dialogs():
 
 
 def test_wizard_python_strings_do_not_inline_dialog_helper_calls():
-    """Dialog helper calls live in static ES modules, not Python strings."""
     uses_helper = re.compile(r"\bjts(?:Confirm|Alert|ConfirmSubmit)\s*\(")
     offenders = []
     for path in WEB_SETUP_FILES:
@@ -945,15 +870,8 @@ def test_wizard_python_strings_do_not_inline_dialog_helper_calls():
     )
 
 
-# app.css's only hiding rule is the native ATTRIBUTE selector,
-# `[hidden] { display: none !important; }` — there is no `.hidden` CLASS
-# rule in the shared stylesheet. A page that hides an element with
-# `class="... hidden ..."` or `classList.add('hidden')` instead of the
-# `hidden` attribute renders the control fully visible; app.css never wires
-# a class named "hidden" to anything. This shipped invisibly on the
-# crossover page (hardware-confirmed 2026-07-16): the retired "Open phone
-# capture" / "Stop measurement" controls stayed on screen on every step
-# because crossover.css carries no local `.hidden` rule either.
+# app.css hides only the `[hidden]` attribute. It has no `.hidden` class rule, so an element
+# that is hidden by class stays visible.
 _HIDDEN_CLASSLIST_RE = re.compile(
     r"classList\.(?:add|remove|toggle)\(\s*['\"]hidden['\"]"
 )
@@ -989,41 +907,15 @@ def test_wizard_markup_hides_elements_with_the_attribute_not_a_class():
     )
 
 
-# The HTML-entity escaper (the five-char & < > " ' table) was copied across the
-# wifi/bluetooth/sound-profile/correction modules under two names
-# (escapeHtml / escapeText) before it was promoted to the shared module at
-# /assets/shared/js/escape.js (same shared-by-promotion path as dialog.js /
-# http.js). Pages now import escapeHtml (and the escapeAttr alias / cssIdSafe)
-# from there. This test keeps the duplication from creeping back: no canonical
-# module may declare its own escapeHtml/escapeText again — escape.js is the one
-# home.
 _SHARED_ESCAPE_MODULE = Path("deploy/assets/shared/js/escape.js")
 _LOCAL_ESCAPER_DEF_RE = re.compile(r"function\s+(?:escapeHtml|escapeText)\b")
 
 
-# The text-node DOM builder (h() / svg()) is the entire basis of the
-# "untrusted strings never reach innerHTML" safety argument: string children
-# become text nodes, so transcripts, provider names, device labels, etc. are
-# escaped by the DOM. It was copy-pasted across the /assistant/chat/ and
-# /system/ module graphs (and had already drifted — `catch (_)` vs `catch`,
-# divergent comments) before it was promoted to the shared module at
-# /assets/shared/js/dom.js (same shared-by-promotion path as dialog.js /
-# escape.js / http.js). Pages now import
-# h/svg from there. This test keeps the duplication from creeping back: no
-# canonical module may re-declare its own h()/svg() builder again — dom.js is
-# the one home for the XSS-safety primitive.
+# h() and svg() make untrusted strings into text nodes, so this XSS defence has one home.
 _SHARED_DOM_MODULE = Path("deploy/assets/shared/js/dom.js")
 _LOCAL_DOM_BUILDER_DEF_RE = re.compile(r"function\s+(?:h|svg)\b")
 
 
-# The CSRF/JSON fetch helpers (csrfHeaders / jsonHeaders) were promoted to the
-# shared module at /assets/shared/js/http.js (same shared-by-promotion path as
-# escape.js / dialog.js). The /sound/ editor used to carry a local copy; it now
-# imports from http.js. This test keeps the duplication from creeping back: no
-# canonical module may re-declare its own csrfHeaders/jsonHeaders again — http.js
-# is the one home. Mirrors the escapeHtml drift guard above. (Matches function
-# declarations and var/let/const assignments, NOT the `import { csrfHeaders,
-# jsonHeaders }` statement, so importing the shared helpers stays allowed.)
 _SHARED_HTTP_MODULE = Path("deploy/assets/shared/js/http.js")
 _LOCAL_HTTP_HELPER_DEF_RE = re.compile(
     r"(?:function\s+(?:csrfHeaders|jsonHeaders)\b"
@@ -1059,9 +951,6 @@ _LOCAL_HTTP_HELPER_DEF_RE = re.compile(
     ],
 )
 def test_modules_do_not_redefine_a_shared_js_primitive(shared_module, local_def_re, label):
-    """No deploy/assets module re-declares a primitive that was promoted to a
-    shared module (escape.js / dom.js / http.js) — pages import it instead.
-    The shared module itself is the canonical definition and is exempt."""
     assert WEB_MODULE_FILES, "expected web ES modules to scan"
     offenders = []
     for path in WEB_MODULE_FILES:
@@ -1075,13 +964,6 @@ def test_modules_do_not_redefine_a_shared_js_primitive(shared_module, local_def_
     )
 
 
-# docs/UX-AUDIT-2026-09-03.md §5.5 — no inline style= in jasper/web/*.py HTML.
-#
-# Shrink-only: each entry is today's real style="/style=' count for that
-# module. The test fails if a count GROWS (a new inline style=) and fails
-# if a count SHRINKS without this table being lowered to match — a fix must
-# update the allowlist in the same PR, never pass by accident. Delete an
-# entry outright once its module reaches 0.
 # Shrink-only ratchet: a new page never adds an entry (ADR-0253 section 4).
 _INLINE_STYLE_ALLOWLIST = {}
 
@@ -1101,11 +983,8 @@ def test_web_pages_inline_style_counts_match_the_shrink_only_allowlist():
     )
 
 
-# §5.1: a row's label is its page's <title> and its header title, and the page
-# goes back to the row's parent. Pages are scanned, not rendered — most need a
-# live daemon; a page whose header is client-rendered (`chrome.js`) is checked
-# on its <title> alone. A hub has no module: it is rendered (no daemon) and
-# read back the same way.
+# Pages are scanned, not rendered, because most need a live daemon. A page with a
+# client-rendered header (`chrome.js`) is checked on its <title> only.
 _PAGE_MODULE = {
     "/sources/": "sources_setup",
     "/spotify/": "spotify_setup",
@@ -1129,18 +1008,12 @@ _PAGE_MODULE = {
     "/speaker/": "speaker_setup",
 }
 
-# Shrink-only: every row whose page disagrees with its label today, against
-# the ledger row (issue #4635) that retires the entry. Drop an entry when its
-# page is fixed; never add one without a ledger row. A `back`
-# entry is B.2 re-parenting: the row now hangs under a hub while its page still
-# links Home, and the Phase C row that moves the page fixes the link.
 # Shrink-only ratchet: a new page never adds an entry (ADR-0253 section 4).
 _TITLE_ALLOWLIST = {}
 
 
 def _scope(fn: ast.FunctionDef) -> tuple[dict, list]:
-    """What `fn`'s names can be, and the title and back link of each
-    `canonical_page()` it draws; with a back link the page has a header."""
+    """The nodes each name in `fn` can hold, and (title, back link) of each `canonical_page()`."""
     args = fn.args
     positional = [*args.posonlyargs, *args.args]
     names: dict[str, list] = {}
@@ -1164,8 +1037,7 @@ def _scope(fn: ast.FunctionDef) -> tuple[dict, list]:
 
 
 def _literals(names: dict, node, resolve: bool = True) -> set[str]:
-    """Strings `node` can be. An interpolated part becomes NUL, so an f-string
-    URL still yields a comparable path."""
+    """An interpolated part becomes NUL, so an f-string URL still gives a comparable path."""
     if isinstance(node, ast.Constant):
         return {node.value} if isinstance(node.value, str) else set()
     if isinstance(node, ast.JoinedStr):
@@ -1207,7 +1079,6 @@ def _page_strings(module: str) -> tuple[frozenset, frozenset, frozenset]:
 
 @functools.lru_cache(maxsize=None)
 def _hub_strings(path: str) -> tuple[frozenset, frozenset, frozenset]:
-    """The same three strings, read off a rendered hub page."""
     page = render_hub(path, caps={}, app_css_version="testsha")
     return (
         frozenset(re.findall(r"<title>([^<]*)</title>", page)),
