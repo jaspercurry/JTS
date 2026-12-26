@@ -711,7 +711,7 @@ REASON_REGISTRY: dict[str, ReasonSpec] = {
     ),
     "measure_box_not_ready": ReasonSpec(
         "measure_box_not_ready", TEMPLATE_HARD_STOP, 0, "Finish the protected speaker setup.",
-        own_action={"id": "speaker_setup", "label": "Finish the protected speaker setup", "href": "/sound/speaker/crossover/"},
+        own_action={"id": "speaker_setup", "label": "Finish the protected speaker setup", "href": SPEAKER_SETUP_PAGE_PATH},
     ),
     DECLARED_GEOMETRY_UNREADABLE: ReasonSpec(
         DECLARED_GEOMETRY_UNREADABLE, TEMPLATE_HARD_STOP, 0,
@@ -1056,8 +1056,8 @@ REASON_REGISTRY: dict[str, ReasonSpec] = {
     ),
     REASON_MEASURE_SPL_CALIBRATION_REQUIRED: ReasonSpec(
         REASON_MEASURE_SPL_CALIBRATION_REQUIRED, TEMPLATE_HARD_STOP, 0,
-        'JTS needs microphone calibration to check the sound level during this measurement. '
-        'Register calibration with microphone sensitivity, then measure again.',
+        "JTS needs the measurement microphone's calibration to check the sound level. Your AI assistant registers it. "
+        "Give your assistant the microphone's model and serial number, then measure again.",
         own_action={"id": 'register_mic_calibration', "label": 'Register microphone calibration',
                     "href": '/sound/speaker/crossover/'},
     ),

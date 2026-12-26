@@ -100,8 +100,9 @@ function setStatus(message, tone = '', action = null) {
   fetchErrorCovered = null;
   statusShown = [message, tone, action];
   els.status.dataset.tone = tone;
-  const href = (action && action.href) || '';
-  if (!href) {
+  const href = action?.href || '';
+  // A link to this page only reloads it and loses the message.
+  if (!href || href === '/sound/speaker/crossover/') {
     els.status.textContent = message || '';
     return;
   }

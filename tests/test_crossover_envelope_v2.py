@@ -24,6 +24,7 @@ from jasper.active_speaker.crossover_v2.refusal_copy import (
     REASON_COMPLETE_REQUESTED,
     REASON_GRAPH_RESTORE_FAILED,
     REASON_LOCATE_FAILED,
+    REASON_MEASUREMENT_BASELINE_UNAVAILABLE,
     REASON_REGISTRY,
     exception_detail,
     reason_message,
@@ -349,16 +350,16 @@ def test_retaking_a_failure_requires_a_live_run(capture_status, expected_action)
 
 @pytest.mark.parametrize("terminal, fault", [
     ("complete", ""), ("stopped", ""),
-    ("failed", "measurement_graph_unavailable"), ("failed", "unregistered_fault"),
+    ("failed", "measurement_graph_unavailable"), ("failed", REASON_MEASUREMENT_BASELINE_UNAVAILABLE),
+    ("failed", "unregistered_fault"),
 ])
 def test_finished_run_uses_the_registry_action_and_reset(terminal, fault):
     env = build_crossover_envelope_v2(_status({"status": terminal, "run": {"status": terminal, "fault": fault}}))
     reset = {"id": "reset", "label": "New measurement" if terminal == "complete" else "Start over",
              "endpoint": "/sound/speaker/crossover/reset", "body": {}}
-    spec = REASON_REGISTRY.get(fault)
-    action = dict(spec.own_action) if spec and spec.own_action else None
     assert env["screen"] == "finished"
-    assert env["next_action"] == (action or reset)
+    assert env["next_action"] == (dict(REASON_REGISTRY[fault].own_action) if fault == REASON_MEASUREMENT_BASELINE_UNAVAILABLE
+                                  else reset)
     assert env["alternate_actions"] == []
     assert env["terminal_status"] == terminal
     assert env["capture"] is None

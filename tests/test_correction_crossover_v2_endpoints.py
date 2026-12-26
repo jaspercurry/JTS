@@ -1967,7 +1967,8 @@ def test_a_branch_pair_this_box_never_declared_refuses_by_name(monkeypatch, tmp_
     with pytest.raises(refusal_copy.CrossoverV2Refused) as exc:
         _inline_prepared(monkeypatch, tmp_path, {"request": {"program": "rear/pair"}})
     assert exc.value.code == "walk_branch_pair_undeclared"
-    assert refusal_copy_for(exc.value.code)[1]
+    message, action = refusal_copy_for(exc.value.code)
+    assert str(exc.value) == message and action
 
 
 @pytest.mark.parametrize(("arm", "word", "code"), [

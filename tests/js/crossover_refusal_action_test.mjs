@@ -128,7 +128,16 @@ assert.ok(
   `the plain refusal copy must still show, got: ${statusText()}`,
 );
 
-// --- 4b: a later plain status clears a stale control ------------------------
+// --- 4b: an action that points at this page is no way on, so only the message shows
+postRejection = refusal(MEASUREMENT_COPY, {
+  ok: false, error: MEASUREMENT_COPY,
+  next_action: { id: "connect_mic", label: "Connect the measurement microphone", href: "/sound/speaker/crossover/" },
+});
+await runAction(START_SESSION, element("btn"));
+assert.equal(statusLink(), null);
+assert.equal(statusText(), MEASUREMENT_COPY);
+
+// --- 4c: a later plain status clears a stale control ------------------------
 postRejection = refusal(MEASUREMENT_COPY, {
   ok: false, error: MEASUREMENT_COPY, next_action: MEASUREMENT_ACTION,
 });
@@ -152,4 +161,4 @@ postAnswer = { status: "needs_attention", issues: [{ message: NOT_LOADED }] };
 await runAction(START_SESSION, element("btn"));
 assert.deepEqual([statusText(), statusEl.dataset.tone], [NOT_LOADED, "bad"]);
 
-console.log(JSON.stringify({ ok: true, passed: 13 }));
+console.log(JSON.stringify({ ok: true, passed: 15 }));
