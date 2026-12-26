@@ -4,9 +4,9 @@
 
 //! Adaptive resampler for the fan-in lane that reads the USB gadget.
 //!
-//! The fan-in work loop runs at the local DAC's clock. A renderer writes its snd-aloop
-//! lane at the speed fan-in drains it, so that lane needs no rate work. The USB gadget
-//! is filled at the host's clock instead, so a small rate gap accumulates in its
+//! The fan-in work loop runs at the local DAC's clock. The kernel moves the snd-aloop
+//! lanes at that rate, because [`crate::lane_clock`] steers them (ADR-0521). The USB
+//! gadget is filled at the host's clock instead, so a small rate gap accumulates in its
 //! buffer. This windowed-sinc resampler reconciles the host rate to the DAC rate at the
 //! lane's input edge without dropping a frame, which is also what lets CamillaDSP stay
 //! DAC-paced without `rate_adjust`. The control law lives entirely inside

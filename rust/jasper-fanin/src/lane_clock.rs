@@ -162,8 +162,8 @@ mod tests {
         }
     }
 
-    /// The rule against the kernel's own arithmetic (`aloop.c`, 250 Hz tick) for two
-    /// hours at each DAC offset: no drop, no short read, and a control that stands still.
+    /// The rule against the kernel's 250 Hz tick for two hours at each DAC offset: no
+    /// drop, no short read, and a control that stands still.
     #[test]
     fn the_rule_holds_the_fill_for_two_hours_at_any_crystal_offset() {
         const HZ: f64 = 250.0;

@@ -71,7 +71,7 @@ pub struct InputSnapshotSource {
     /// `Some` only on the USB DIRECT lane.
     pub direct: Option<Arc<DirectObservability>>,
     pub obs: Arc<LaneObservability>,
-    /// `Some` only on the USB DIRECT lane; aloop lanes cross no clock boundary.
+    /// `Some` only on the USB DIRECT lane.
     pub resampler: Option<Arc<LaneResamplerObservability>>,
 }
 
