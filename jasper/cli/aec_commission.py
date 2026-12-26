@@ -660,7 +660,7 @@ class SystemIO:
         return IsolationLease(COMMISSION_GATE_OWNER)
 
     def reset_once(self, hardware: Hardware):
-        from jasper.xvf import xvf_host
+        from jasper.xvf import xvf_host  # lazy: optional dependency (libusb)
 
         old = xvf_host.find()
         if old is None:

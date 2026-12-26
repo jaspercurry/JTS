@@ -14,10 +14,13 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from jasper.active_speaker.graph.emit.flat import render_flat_cutover_configs
 from jasper.platform.log_event import log_event
 from jasper.sound.profile import PROFILE_PATH
 from jasper.platform.paths import CANONICAL_CAMILLA_CONFIG_DIR as DEFAULT_CONFIG_DIR
 from jasper.active_speaker.tune.apply.preference_eq import reconcile_current_dsp
+from jasper.camilla.config_contract import parse_camilla_devices_config
+from jasper.platform.env_load import load_env_files
 from jasper.platform.logging_setup import configure_logging
 
 logger = logging.getLogger(__name__)
@@ -87,9 +90,7 @@ def _cmd_render_flat_cutover(args: argparse.Namespace) -> int:
     (see jasper.active_speaker.graph.emit.flat.flat_graph_channel_plan).
     """
 
-    from jasper.camilla.config_contract import parse_camilla_devices_config
-    from jasper.output.topology import OutputTopologyError
-    from jasper.active_speaker.graph.emit.flat import render_flat_cutover_configs
+    from jasper.output.topology import OutputTopologyError  # lazy: import cost
 
     try:
         result = render_flat_cutover_configs(config_dir=args.config_dir)
@@ -186,8 +187,6 @@ def main(argv: list[str] | None = None) -> int:
     # The CLI and install.sh do not pre-source the wizard-owned env files, and the emit consults
     # the live env for the persisted chunksize / target-level keys. setdefault keeps an explicit
     # shell override winning.
-    from jasper.platform.env_load import load_env_files
-
     load_env_files()
     parser = build_parser()
     args = parser.parse_args(argv)
