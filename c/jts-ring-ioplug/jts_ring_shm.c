@@ -2,8 +2,8 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 //
-// Create/attach, writer and reader halves of the JTS SHM ring (pure, no ALSA,
-// so test_ring_core.c runs on any host). See jts_ring_shm.h for the contract.
+// Create/attach, writer, reader and capture parts of the JTS SHM ring (pure, no
+// ALSA, so test_ring_core.c runs on any host). See jts_ring_shm.h for the contract.
 
 #include "jts_ring_shm.h"
 
@@ -1022,19 +1022,18 @@ int jts_ring_reader_open(const char *path, const jts_ring_geometry_t *expected,
     return 0;
 }
 
-int jts_ring_reader_resync_if_overrun(jts_ring_reader_t *r) {
+// A reader that wedged past the liveness window falls behind while the writer
+// free-runs drop-oldest: go to the tip, never read a slot the writer may be
+// mid-overwriting. It fires only once the writer has lapped the reader, so it
+// never discards readable data.
+static void reader_resync_if_overrun(jts_ring_reader_t *r) {
     jts_ring_header_t *h = rdr_hdr(r);
     uint64_t wseq = atomic_load_explicit(&h->write_seq, memory_order_acquire);
-    uint64_t rr = r->read_seq;
-    // A wedged reader falls behind while the writer free-runs drop-oldest: go
-    // to the tip, never read a slot the writer may be mid-overwriting.
-    if (wseq - rr > (uint64_t)r->geometry.n_slots) {
+    if (wseq - r->read_seq > (uint64_t)r->geometry.n_slots) {
         r->read_seq = wseq;
         atomic_store_explicit(&h->read_seq, wseq, memory_order_release);
         r->reader_resyncs++;
-        return 1;
     }
-    return 0;
 }
 
 jts_ring_slot_read_t jts_ring_reader_consume(jts_ring_reader_t *r, void *out) {
@@ -1050,7 +1049,7 @@ jts_ring_slot_read_t jts_ring_reader_consume(jts_ring_reader_t *r, void *out) {
         r->epoch_resets++;
     }
 
-    jts_ring_reader_resync_if_overrun(r);
+    reader_resync_if_overrun(r);
 
     uint64_t wseq = atomic_load_explicit(&h->write_seq, memory_order_acquire);
     uint64_t rr = r->read_seq;
@@ -1090,12 +1089,10 @@ uint64_t jts_ring_reader_occupancy_slots(const jts_ring_reader_t *r) {
     return wseq - r->read_seq;
 }
 
-int jts_ring_reader_writer_is_live(const jts_ring_reader_t *r) {
-    const jts_ring_header_t *h = (const jts_ring_header_t *)r->base;
-    uint64_t now = jts_ring_monotonic_ns();
+static int writer_is_live(const jts_ring_header_t *h, uint64_t now_ns) {
     uint64_t pid = atomic_load_explicit(&h->writer_pid, memory_order_relaxed);
     uint64_t hb = atomic_load_explicit(&h->writer_heartbeat_ns, memory_order_relaxed);
-    return peer_is_live(pid, hb, now);
+    return peer_is_live(pid, hb, now_ns);
 }
 
 void jts_ring_reader_close(jts_ring_reader_t *r) {
@@ -1111,4 +1108,86 @@ void jts_ring_reader_close(jts_ring_reader_t *r) {
     if (r->fd >= 0) close(r->fd);
     r->base = NULL;
     r->fd = -1;
+}
+
+// WALL-CLOCK PACED: one period at most, and only after one period of REAL time
+// since the last. Without that pacing an unpaced consumer (arecord re-polls
+// immediately) drains fabricated silence at multiples of realtime, so a writer
+// that returns mid-capture finds its audio window already consumed as silence
+// and no live reader.
+//
+// THE PACING ERROR IS IN THE SAFE (SLOW) DIRECTION. `now_ns` is sampled only on
+// a wake, and last_silence_ns re-anchors to that wake and not to the ideal
+// period boundary, so silence runs slightly SLOW of realtime (measured ~14% at
+// the period/4 cadence: 4 s of silence ~= 4.66 s wall). Slow silence never
+// over-drains. Do NOT advance last_silence_ns past `now_ns` to catch up: the
+// fast direction consumes a returning writer's real audio as silence.
+void jts_ring_capture_service(jts_ring_capture_t *c, jts_ring_reader_t *r, uint64_t now_ns) {
+    const uint32_t period_frames = r->geometry.period_frames;
+    // SELF-HEAL an out-of-range occupancy here, not only in consume: at avail 0
+    // alsa-lib never calls transfer, so consume's own resync never runs and a
+    // reader that stalled past the 2 s liveness window stays silent for good
+    // against a LIVE writer.
+    reader_resync_if_overrun(r);
+    int writer_live = writer_is_live(rdr_hdr(r), now_ns);
+    // Bounded in case the resync above raced a further writer advance.
+    uint64_t occ = jts_ring_capture_occupancy_bounded(jts_ring_reader_occupancy_slots(r),
+                                                      r->geometry.n_slots);
+    int real_empty = (occ == 0) && (c->stage_frames == 0);
+    if (writer_live || !real_empty || c->pending_silence_frames >= period_frames) return;
+    // The first period after real data arms immediately so there is no period of
+    // dead air.
+    if (c->last_silence_ns == 0 ||
+        now_ns - c->last_silence_ns >= jts_ring_period_ns(period_frames, JTS_RING_RATE_HZ)) {
+        c->pending_silence_frames = period_frames;
+        c->last_silence_ns = now_ns;
+    }
+}
+
+// Refill the empty stage with one slot. Returns 0 if there is nothing to serve.
+//
+// ARMED silence is served FIRST, then real ring data. `pointer` has already
+// REPORTED an armed period to ALSA as readable and the reported position is
+// forward-only, so it is a delivery COMMITMENT: discarding it when the writer's
+// first slot races in leaves hw_ptr one period ahead of anything this function
+// can serve. ALSA's rw loop only poll-waits at avail == 0, so that phantom
+// avail turns every genuinely-empty moment into a hot 0-frame-transfer spin
+// (the RLIMIT_RTTIME SIGKILL). Arming needs a dead writer AND an empty ring, so
+// the extra 128-frame period (~2.7 ms) of zeros extends the gap that just
+// ended, never steady-state music.
+static int capture_refill(jts_ring_capture_t *c, jts_ring_reader_t *r) {
+    const uint32_t period_frames = r->geometry.period_frames;
+    if (c->pending_silence_frames >= period_frames) {
+        // Nothing else clears the stage, which still holds the previous slot's
+        // audio.
+        memset(c->stage, 0, r->slot_bytes);
+        c->pending_silence_frames -= period_frames;
+        c->silence_periods++;
+    } else if (jts_ring_reader_consume(r, c->stage) == JTS_RING_SLOT_FILLED) {
+        // Real data flowed: let a later writer-death gap arm its FIRST silence
+        // period immediately.
+        c->last_silence_ns = 0;
+    } else {
+        return 0;
+    }
+    c->stage_frames = period_frames;
+    return 1;
+}
+
+size_t jts_ring_capture_read(jts_ring_capture_t *c, jts_ring_reader_t *r, void *dst,
+                             size_t frames) {
+    const size_t period_frames = r->geometry.period_frames;
+    const size_t frame_bytes = r->slot_bytes / period_frames;
+    size_t delivered = 0;
+    while (delivered < frames) {
+        if (c->stage_frames == 0 && !capture_refill(c, r)) break;
+        size_t origin = period_frames - c->stage_frames; // frames already read
+        size_t want = frames - delivered;
+        size_t take = want < c->stage_frames ? want : c->stage_frames;
+        memcpy((uint8_t *)dst + delivered * frame_bytes, c->stage + origin * frame_bytes,
+               take * frame_bytes);
+        c->stage_frames -= take;
+        delivered += take;
+    }
+    return delivered;
 }
