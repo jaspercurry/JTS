@@ -220,25 +220,13 @@ _seed_full_env() {
         echo "starting jasper-voice — there is no default."
         echo
     fi
-    if [[ -n "${OUTPUT_DAC_ID:-}" ]]; then
-        jasper_env_file_set "${ENV_DIR}/jasper.env" \
-            JASPER_AUDIO_DAC_ID "${OUTPUT_DAC_ID}" 0640 0750
-        echo "  audio DAC id: ${OUTPUT_DAC_ID}"
-    fi
 }
 
 _seed_streambox_env() {
     if [[ ! -f "${ENV_DIR}/jasper.env" ]]; then
-        cat > "${ENV_DIR}/jasper.env" <<EOF
-JASPER_HOSTNAME=${JASPER_HOSTNAME:-$(hostname).local}
-JASPER_INSTALL_PROFILE=streambox
-EOF
+        echo "JASPER_HOSTNAME=${JASPER_HOSTNAME:-$(hostname).local}" > "${ENV_DIR}/jasper.env"
         chmod 0640 "${ENV_DIR}/jasper.env"
         echo "  streambox env: created ${ENV_DIR}/jasper.env"
-    else
-        jasper_env_file_set "${ENV_DIR}/jasper.env" \
-            JASPER_INSTALL_PROFILE streambox 0640 0750
-        echo "  streambox env: refreshed streambox defaults"
     fi
 }
 

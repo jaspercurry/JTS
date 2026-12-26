@@ -570,8 +570,6 @@ def _run_install_jasper_on_a_streambox(
     *,
     stubs: tuple[str, ...] = ("install",),
     state_dir_mode: int | None = None,
-    env_file_text: str | None = None,
-    epilogue: str = "",
     checkout: str | None = _MANIFEST,
     pip_rc: int = 0,
     failed_staged_entries: tuple[str, ...] = (),
@@ -610,10 +608,6 @@ def _run_install_jasper_on_a_streambox(
         encoding="utf-8",
     )
     pip.chmod(0o755)
-    if env_file_text is not None:
-        env_file = paths["env"] / "jasper.env"
-        env_file.write_text(env_file_text, encoding="utf-8")
-        env_file.chmod(0o600)
     (venv_bin / "python").symlink_to(sys.executable)
     if orphaned_done_tree:
         truncated = paths["install"] / ".staging.done/jasper.prev"
@@ -688,11 +682,8 @@ def _run_install_jasper_on_a_streambox(
         "ensure_secrets_dir() { :; }; ensure_intsecrets_dir() { :; }",
         "trap '_call_if_defined remove_staged_install_tree' EXIT",
     ]
-    run = "install_jasper streambox >/dev/null"
-    if epilogue:
-        run = f'{run}; rc=$?; {epilogue}; exit "$rc"'
     result = run_bash(
-        ["-c", " && ".join(steps) + "\n" + run],
+        ["-c", " && ".join(steps) + "\ninstall_jasper streambox >/dev/null"],
         timeout=60,
         env=env,
     )
@@ -744,25 +735,6 @@ install_jasper {profile}
     assert result.returncode == 23
     assert stat.S_IMODE(env_dir.stat().st_mode) == 0o755
     assert stat.S_IMODE(env_file.stat().st_mode) == 0o640
-
-
-def test_streambox_env_refresh_writes_the_profile_through_the_shared_lib(tmp_path):
-    """systemd reads jasper.env through EnvironmentFile=, so the key must never be
-    absent from it."""
-    result, paths = _run_install_jasper_on_a_streambox(
-        tmp_path,
-        env_file_text="JASPER_HOSTNAME=jts.local\nJASPER_INSTALL_PROFILE=full\n",
-        epilogue=(
-            'source "$ENV_DIR/jasper.env" && '
-            'printf "%s|%s" "$JASPER_INSTALL_PROFILE" "$JASPER_HOSTNAME"'
-        ),
-    )
-
-    assert result.returncode == 0, result.stderr
-    assert result.stdout == "streambox|jts.local"
-    env_file = paths["env"] / "jasper.env"
-    assert stat.S_IMODE(env_file.stat().st_mode) == 0o640
-    assert not list(paths["env"].glob(".JASPER_INSTALL_PROFILE.*"))
 
 
 @pytest.mark.skipif(shutil.which("rsync") is None, reason="requires rsync")

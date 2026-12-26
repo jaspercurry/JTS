@@ -92,7 +92,6 @@ def test_install_consumes_reconciled_output_without_reusing_dongle_mixer_card():
     assert "jasper-audio-hardware-reconcile\" --print-env" in install_sh
     assert "jasper_asound_render_template" in install_sh
     assert "asoundrc.jasper.source" in install_sh
-    assert "JASPER_AUDIO_DAC_ID" in install_sh
     assert "OUTPUT_DAC_ROUTE" not in installer_text()
 
 
