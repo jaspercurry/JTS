@@ -490,8 +490,8 @@ def solve_branch_trims(
     after the target filters, the two driver traces are equal at Fc and each sits
     -6 dB against the summed target (the Linkwitz-Riley unity condition), NOT
     passband-average sensitivity. With LR4 the level-error sensitivity
-    concentrates AT Fc, so +/-1 octave is right. The levels are read on the
-    design axis (0 degrees), neither the listening window nor the power response.
+    concentrates AT Fc, so +/-1 octave is right. Where woofer/horn directivity
+    mismatch no single correct level exists: the levels are read on the design
     axis (0 degrees), neither the listening window nor the power response.
 
     Each ``*_span_hz`` is that branch's own validity span (default Fc +/- 1

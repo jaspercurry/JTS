@@ -56,7 +56,7 @@ _SESSION_VOLUME_DRAIN_TIMEOUT_S = 15.0
 def _refuse_without_a_volume_owner(where: str) -> "CrossoverV2Refused":
     """The one refusal for a process with no fader owner.
 
-    ``jasper.web.__main__`` installs an owner before serving, so a process without
+    ``correction_setup.main`` installs an owner before serving, so a process without
     one is a REGISTRATION defect: there is no second authority to fall back to. The
     copy comes from the registry because the wizard's 500 arm renders an unmapped
     exception's own string, and internals are not household copy.

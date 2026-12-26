@@ -27,8 +27,8 @@ function initVolume() {
   var flushing = false;
   var safetyMuted = false;
   // The owner of a measurement hold (jasper-control refuses the write with 409; see
-  // measurement_window/hold.py). Set from /volume's own `measurement` field, never from a
-  // local deadline.
+  // measurement_window/hold.py). Set by that 409 or by poll(); only poll(), from /volume's
+  // own `measurement` field, clears it, never a local deadline.
   var heldOwner = null;
   var desiredPct = null;
   var ignorePollUntil = 0;

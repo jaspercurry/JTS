@@ -151,6 +151,8 @@ def _follower_sound_html(
 
 
 def _index_html(csrf_token: str = "", *, page_mode: str = "eq") -> bytes:
+    # Literals in this scope: test_web_wizard_conventions reads the title from the
+    # function that calls canonical_page().
     title = (
         "EQ" if page_mode == "eq"
         else "Speaker setup" if page_mode == "speaker"

@@ -401,7 +401,7 @@ def _citibike_card_html(
     except TransitError as e:
         error = str(e)
     except Exception as e:  # noqa: BLE001
-            # Keyless, but scrubbed like the bus path.
+        # Keyless, but scrubbed like the bus path.
         safe = redact_secrets(repr(e))
         logger.warning("citibike stops fetch raised: %s", safe)
         error = f"unexpected error: {safe}"

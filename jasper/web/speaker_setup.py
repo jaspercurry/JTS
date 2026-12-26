@@ -313,14 +313,15 @@ def _apply_name(name: str) -> bool:
             timeout=_BLOCKING_RESTART_TIMEOUT_SEC,
         )
 
-    # Then re-assert canonical source state, so inactive/Off sources stay Off and a
-    # restarted Bluetooth control plane cannot leave desired-On dependents down.
+    # Refresh the active source advertisements.
     _restart_units(
         SOURCE_TRY_RESTART_UNITS,
         verb="try-restart",
         no_block=False,
         timeout=_BLOCKING_RESTART_TIMEOUT_SEC,
     )
+    # Then re-assert canonical source state, so inactive/Off sources stay Off and a
+    # restarted Bluetooth control plane cannot leave desired-On dependents down.
     # Twice: a start can join a source oneshot that was already activating before the
     # refresh. The first bounded call drains that one; the second pass began after the
     # Bluetooth mutations above.
