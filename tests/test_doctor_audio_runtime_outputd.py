@@ -181,27 +181,11 @@ def test_aec_clock_drift_stands_down_without_a_chip_reference(monkeypatch):
 # are independent, so a disagreement is a real shear and a `fail`.
 
 
-def _outputd_ring_status(*, fmt="S16_LE", channels=2, period=128, slots=2):
-    """An attached shm_ring outputd, as rust state.rs publishes it."""
-    return {
-        "content": {
-            "source": "shm_ring",
-            "buffer_frames": period,
-            "ring": {
-                "slots": slots,
-                "slot_frames": period,
-                "capacity_frames": slots * period,
-            },
-        },
-        "shm_ring": {
-            "enabled": True,
-            "attached": True,
-            "slots": slots,
-            "format": fmt,
-            "channels": channels,
-            "occupancy": 1,
-        },
-    }
+def _outputd_ring_status(*, fmt="S16_LE", channels=2):
+    """The daemon's own shm_ring reply, attached to a ring with this wire."""
+    status = json.loads(_outputd_status_payload())
+    status["shm_ring"].update(attached=True, format=fmt, channels=channels)
+    return status
 
 
 def _buffer_health(data):
