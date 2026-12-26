@@ -189,9 +189,8 @@ fn run() -> Result<()> {
     let host_clock_fragment = Arc::new(std::sync::Mutex::new(crate::usb_clock::initial_fragment(
         config.usb_direct_enabled,
     )));
-    // `enabled` without signals means the resampler construction failed: no thread.
-    let host_clock_thread = match (config.usb_direct_enabled, host_clock_signals) {
-        (true, Some(signals)) => {
+    let host_clock_thread = match host_clock_signals {
+        Some(signals) => {
             // The `AlsaPitchCtl` handle is `!Send`, so it must be opened inside the
             // thread.
             let ctl_card =
@@ -214,16 +213,7 @@ fn run() -> Result<()> {
                 .context("spawning fanin-host-clock thread")?,
             )
         }
-        (true, None) => {
-            warn!("event=fanin.host_clock.noop reason=no_direct_resampler");
-            // The fragment was seeded from the enabled config and no thread will update
-            // it, so `/state.fanin.host_clock.enabled` would read `true` forever.
-            *host_clock_fragment
-                .lock()
-                .unwrap_or_else(|p| p.into_inner()) = crate::usb_clock::initial_fragment(false);
-            None
-        }
-        (false, _) => None,
+        None => None,
     };
 
     // The unit asks for SCHED_FIFO process-wide; a box that lost RT scheduling says so

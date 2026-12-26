@@ -34,10 +34,7 @@ use serde_json::{json, Value};
 use crate::config::RING_PATH;
 use crate::lane_resampler::{DecayFrozenReason, LaneResamplerObservability, LatencyMode};
 use crate::mixer::ring_output::RingObservability;
-use crate::mixer::{
-    direct_health_str_from_obs, event_stamp_ms, DirectObservability, LaneObservability, LaneSource,
-    Mixer,
-};
+use crate::mixer::{event_stamp_ms, DirectObservability, LaneObservability, Mixer, ALOOP_SOURCE};
 use crate::tts::TtsMetrics;
 
 /// The timeout defends the single server thread against a client that connects and
@@ -69,7 +66,7 @@ pub struct InputSnapshotSource {
     pub label: String,
     pub pcm_name: String,
     /// Published verbatim as STATUS `source`.
-    pub source: LaneSource,
+    pub source: &'static str,
     /// `Some` only on the USB DIRECT lane.
     pub direct: Option<Arc<DirectObservability>>,
     pub obs: Arc<LaneObservability>,
@@ -104,10 +101,10 @@ impl StateServer {
             .map(|inp| InputSnapshotSource {
                 label: inp.label.clone(),
                 pcm_name: inp.pcm_name.clone(),
-                source: inp.lane_source(),
-                direct: inp.direct_observability(),
+                source: inp.source(),
+                direct: inp.direct().map(|direct| Arc::clone(&direct.obs)),
                 obs: Arc::clone(&inp.obs),
-                resampler: inp.resampler_observability(),
+                resampler: inp.direct().map(|direct| direct.resampler.observability()),
             })
             .collect();
         Self {
@@ -293,7 +290,7 @@ fn input_json(input: &InputSnapshotSource, now_ms: u64) -> Value {
     let mut lane = json!({
         "label": input.label,
         "pcm": input.pcm_name,
-        "source": input.source.as_str(),
+        "source": input.source,
         "frames_read": obs.frames_read,
         "rms_dbfs":
             round_to(f64::from(obs.rms_dbfs_x100.load(Ordering::Relaxed)) / 100.0, 2),
@@ -302,7 +299,7 @@ fn input_json(input: &InputSnapshotSource, now_ms: u64) -> Value {
         "catchup_resync_frames": obs.catchup_resync_frames,
         "catchup_events": obs.catchup_events,
     });
-    if input.source == LaneSource::Lane {
+    if input.source == ALOOP_SOURCE {
         let rate_shift = obs.rate_shift.load(Ordering::Relaxed);
         lane["lane_clock"] = json!({
             "fill_frames": obs.mean_fill_frames,
@@ -371,7 +368,7 @@ fn direct_json(d: &DirectObservability) -> Value {
         "stream_stops": d.stream_stops,
         "notify_attempts": d.notify_attempts,
         "notify_failures": d.notify_failures,
-        "health": direct_health_str_from_obs(d),
+        "health": d.health(),
         "opens": d.opens,
         "retries": d.retries,
         "reopen_pending": d.reopen_pending,
@@ -428,7 +425,7 @@ mod tests {
                 InputSnapshotSource {
                     label: "spotify".to_string(),
                     pcm_name: "hw:Loopback,1,0".to_string(),
-                    source: LaneSource::Lane,
+                    source: ALOOP_SOURCE,
                     direct: None,
                     obs: Arc::new(LaneObservability {
                         frames_read: AtomicU64::new(12345),
@@ -442,7 +439,7 @@ mod tests {
                 InputSnapshotSource {
                     label: "airplay".to_string(),
                     pcm_name: "hw:Loopback,1,1".to_string(),
-                    source: LaneSource::Lane,
+                    source: ALOOP_SOURCE,
                     direct: None,
                     obs: Arc::new(LaneObservability {
                         xrun_count: AtomicU64::new(2),
@@ -473,7 +470,7 @@ mod tests {
                 InputSnapshotSource {
                     label: "usbsink".to_string(),
                     pcm_name: "hw:UAC2Gadget".to_string(),
-                    source: LaneSource::Direct,
+                    source: "direct",
                     direct: Some(Arc::new(DirectObservability {
                         device: "hw:UAC2Gadget".to_string(),
                         period_frames: 256,

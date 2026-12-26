@@ -28,12 +28,7 @@ pub(super) fn resolve_direct_buffer_frames(period: u32) -> u32 {
     floor.div_ceil(period).saturating_mul(period)
 }
 
-pub(super) fn open_input(
-    pcm_name: &str,
-    label: &str,
-    config: &Config,
-    resampler: Option<LaneResampler>,
-) -> Result<Input> {
+pub(super) fn open_aloop_capture(pcm_name: &str, config: &Config) -> Result<PCM> {
     // Non-blocking, so a silent renderer's substream cannot stall the work loop.
     let pcm = PCM::new(pcm_name, Direction::Capture, true)
         .with_context(|| format!("opening capture PCM {}", pcm_name))?;
@@ -42,138 +37,7 @@ pub(super) fn open_input(
     // Reads would block forever in the PREPARED state.
     pcm.start()
         .with_context(|| format!("starting capture PCM {}", pcm_name))?;
-    Ok(lane_input(
-        Some(pcm),
-        pcm_name,
-        label,
-        config.period_frames,
-        config.sample_rate,
-        resampler,
-    ))
-}
-
-/// The USB lane with `JASPER_FANIN_USB_DIRECT` off: no capture device. It renders
-/// silence and keeps its roster slot, because mux addresses lanes by label.
-pub(super) fn disabled_input(
-    label: &str,
-    config: &Config,
-    resampler: Option<LaneResampler>,
-) -> Input {
-    lane_input(
-        None,
-        "",
-        label,
-        config.period_frames,
-        config.sample_rate,
-        resampler,
-    )
-}
-
-/// `pcm_name` is what STATUS reports as this lane's device; empty when the lane opens
-/// none.
-pub(super) fn lane_input(
-    pcm: Option<PCM>,
-    pcm_name: &str,
-    label: &str,
-    period_frames: u32,
-    sample_rate: u32,
-    resampler: Option<LaneResampler>,
-) -> Input {
-    let period_samples = (period_frames as usize) * (CHANNELS as usize);
-    Input {
-        pcm,
-        direct: None,
-        direct_opener: None,
-        label: label.to_string(),
-        pcm_name: pcm_name.to_string(),
-        read_buf: vec![0i32; period_samples],
-        direct_scratch: Vec::new(),
-        obs: Arc::default(),
-        resampler,
-        direct_obs: None,
-        lane_fade: LaneFade::for_lane(label, sample_rate),
-        xrun_log_suppressed: AtomicU64::new(0),
-    }
-}
-
-/// Build the USB DIRECT lane. On a failed open the lane starts `Absent` and renders
-/// silence with a bounded reopen retry, so a gadget-absent box never fails the daemon:
-/// the "every input required" contract is exempted for this lane alone.
-pub(super) fn open_direct_input(
-    label: &str,
-    config: &Config,
-    resampler: Option<LaneResampler>,
-) -> Input {
-    let device = config.usb_direct_device.clone();
-    let open_period = config.usb_direct_period_frames;
-    let obs = Arc::new(DirectObservability {
-        device: device.clone(),
-        period_frames: open_period,
-        ..Default::default()
-    });
-    // Seeded from the request and overwritten with the negotiated size on a successful
-    // open; advisory while `present=false`.
-    obs.buffer_frames.store(
-        resolve_direct_buffer_frames(open_period) as u64,
-        Ordering::Relaxed,
-    );
-    let direct = match open_direct_capture(&device, open_period) {
-        Ok((pcm, negotiated_buffer)) => {
-            obs.present.store(true, Ordering::Relaxed);
-            obs.opens.fetch_add(1, Ordering::Relaxed);
-            obs.buffer_frames
-                .store(negotiated_buffer as u64, Ordering::Relaxed);
-            info!(
-                "event=fanin.usb_direct.present device={} period_frames={} buffer_frames={} (initial open) opens=1 retries=0",
-                device, open_period, negotiated_buffer,
-            );
-            DirectCapture::Present(pcm)
-        }
-        Err(e) => {
-            // The source is not advertised yet, the host is unplugged, or another
-            // process holds hw:UAC2Gadget.
-            warn!(
-                "event=fanin.usb_direct.absent device={} errno={} detail={:#} (startup; will retry ~every {}s)",
-                device,
-                errno_of(&e),
-                e,
-                DIRECT_REOPEN_RETRY_PERIODS * (config.period_frames as u64) / (config.sample_rate.max(1) as u64),
-            );
-            DirectCapture::Absent {
-                periods_until_retry: DIRECT_REOPEN_RETRY_PERIODS,
-            }
-        }
-    };
-    // Spawned before `main` calls `mlockall`. A spawn failure leaves the lane WITHOUT
-    // self-heal rather than run a `snd_pcm_open` inside the render loop's 5.33 ms
-    // period budget (#2533).
-    let direct_opener = match direct_capture::DirectOpener::spawn(Arc::clone(&obs)) {
-        Ok(opener) => Some(opener),
-        Err(e) => {
-            warn!(
-                "event=fanin.usb_direct.opener_unavailable device={} detail={} — the gadget \
-                 capture will NOT be reopened after a loss until fan-in restarts (audio \
-                 unaffected; the lane renders silence)",
-                device, e,
-            );
-            None
-        }
-    };
-    let base = lane_input(
-        None,
-        &device,
-        label,
-        config.period_frames,
-        config.sample_rate,
-        resampler,
-    );
-    Input {
-        direct: Some(direct),
-        direct_opener,
-        direct_obs: Some(obs),
-        direct_scratch: vec![0i32; direct_narrow_scratch_samples()],
-        ..base
-    }
+    Ok(pcm)
 }
 
 /// Open the USB DIRECT capture PCM with the hardware-validated gadget envelope,
@@ -254,10 +118,6 @@ pub(super) fn direct_open_params_ok(
         return Err(format!("buffer {buffer} not period-aligned to {period}"));
     }
     Ok(())
-}
-
-pub(super) fn errno_of(e: &alsa::Error) -> i32 {
-    e.errno()
 }
 
 fn configure_pcm(pcm: &PCM, config: &Config, buffer_frames: u32) -> Result<()> {

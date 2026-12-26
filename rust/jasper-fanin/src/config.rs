@@ -339,7 +339,7 @@ fn feature_switch(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mixer::{planned_lane_source, LaneSource};
+    use crate::mixer::LaneTransport;
 
     use std::sync::Mutex;
 
@@ -462,47 +462,27 @@ mod tests {
         );
     }
 
+    /// No test machine has these devices, so an aloop lane fails its open and the USB
+    /// lane starts without its gadget.
     #[test]
-    fn usb_direct_default_off_is_inert() {
-        with_env(&[("JASPER_FANIN_USB_DIRECT", None)], || {
-            let cfg = Config::from_env().unwrap();
-            assert!(!cfg.usb_direct_enabled);
-            assert!(
-                planned_lane_source(&cfg, "") != LaneSource::Direct,
-                "no resampler on any lane with direct off"
-            );
-        });
-    }
-
-    #[test]
-    fn usb_direct_implies_resampler_on_the_usbsink_lane() {
-        // Only the direct lane owns a resampler.
-        with_env(&[("JASPER_FANIN_USB_DIRECT", Some("enabled"))], || {
-            let cfg = Config::from_env().unwrap();
-            assert!(cfg.usb_direct_enabled);
-            assert!(
-                planned_lane_source(&cfg, "") == LaneSource::Direct,
-                "direct mode must imply a resampler on the usbsink lane"
-            );
-            assert!(
-                planned_lane_source(&cfg, "hw:Loopback,1,1") != LaneSource::Direct,
-                "only direct capture needs a resampler"
-            );
-        });
-    }
-
-    #[test]
-    fn planned_lane_source_follows_pcm_and_direct_enablement() {
+    fn only_the_usb_lane_opens_without_its_device() {
         for (direct, pcm, expected) in [
-            (None, "", LaneSource::Disabled),
-            (Some("enabled"), "", LaneSource::Direct),
-            (None, "hw:Loopback,1,1", LaneSource::Lane),
-            (Some("enabled"), "hw:Loopback,1,1", LaneSource::Lane),
+            (None, "", Some("disabled")),
+            (Some("enabled"), "", Some("direct")),
+            (None, "hw:JtsAbsentLoopback,1,1", None),
+            (Some("enabled"), "hw:JtsAbsentLoopback,1,1", None),
         ] {
-            with_env(&[("JASPER_FANIN_USB_DIRECT", direct)], || {
-                let cfg = Config::from_env().unwrap();
-                assert_eq!(planned_lane_source(&cfg, pcm), expected);
-            });
+            with_env(
+                &[
+                    ("JASPER_FANIN_USB_DIRECT", direct),
+                    ("JASPER_FANIN_USB_DIRECT_DEVICE", Some("hw:JtsAbsentGadget")),
+                ],
+                || {
+                    let cfg = Config::from_env().unwrap();
+                    let lane = LaneTransport::open("any", pcm, &cfg).ok();
+                    assert_eq!(lane.map(|lane| lane.as_str()), expected);
+                },
+            );
         }
     }
 

@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 
 
 # The input lanes' ``source`` vocabulary is rust/jasper-fanin/src/mixer.rs
-# ``LaneSource``: ``lane`` (an snd-aloop capture substream), ``direct`` (the USB
+# ``LaneTransport``: ``lane`` (an snd-aloop capture substream), ``direct`` (the USB
 # gadget capture, which fan-in owns directly) and ``disabled`` (a roster lane
 # with no transport).
 FANIN_INPUT_SOURCE_DIRECT = "direct"
