@@ -552,18 +552,22 @@ def test_remove_deletes_the_account_and_only_its_token(
     assert patched_common.restart_voice_daemon.called is (name == "jasper")
 
 
-def test_remove_whose_token_delete_fails_keeps_the_account(patched_common, tmp_path):
-    path = _linked_registry(tmp_path, "jasper")
-    failure = PermissionError(13, "Permission denied")
+def test_remove_whose_token_delete_fails_keeps_the_account(
+    patched_common, tmp_path, caplog,
+):
+    path = _linked_registry(tmp_path, "housemate")
+    token = tmp_path / "housemate.token.json"
+    failure = PermissionError(13, "Permission denied", str(token))
     with mock.patch("os.unlink", side_effect=failure):
-        _post_handler(_cfg(registry_path=path), "/remove", {"name": "jasper"}).do_POST()
+        _post_handler(_cfg(registry_path=path), "/remove", {"name": "housemate"}).do_POST()
 
     assert patched_common.send_see_other.call_count == 1
     assert patched_common.send_see_other.call_args.args[1] == "./"
     assert patched_common.send_see_other.call_args.kwargs["tone"] == "danger"
-    assert (tmp_path / "jasper.token.json").exists()
-    assert [a.name for a in google_setup.GoogleRegistry.load(path).accounts] == ["jasper"]
+    assert token.exists()
+    assert [a.name for a in google_setup.GoogleRegistry.load(path).accounts] == ["housemate"]
     assert not patched_common.restart_voice_daemon.called
+    assert not leaked_lines(caplog, "housemate")
 
 
 def test_callback_exchanges_code_and_restarts(patched_common, tmp_path):

@@ -38,7 +38,8 @@ from ..transit.bus import parse_bus_stops
 from ..transit.registry import all_env_keys, by_id
 from jasper.platform.secret_redaction import redact_secrets
 from jasper.platform.log_event import log_event
-from jasper.platform.env_file import read_env_file
+from jasper.platform.atomic_io import write_env_file
+from jasper.platform.env_file import delete_env_file, read_env_file
 from jasper.platform.env_load import TRANSIT_ENV_PATH, WEATHER_ENV_PATH, GOOGLE_ROUTES_ENV_PATH
 from ._common import (
     Flash,
@@ -48,6 +49,7 @@ from ._common import (
     begin_request,
     form_guarded,
     save_env_edit,
+    saving,
     send_html_response,
     SECRET_ENV_MODE,
     value_for_env as _value_for,
@@ -279,18 +281,21 @@ def _get_index(cfg: dict[str, Any], handler: BaseHTTPRequestHandler) -> None:
     send_html_response(handler, body)
 
 
-def _save(
-    cfg: dict[str, Any], current: dict[str, str], new: dict[str, str],
-    routes_current: dict[str, str], routes_new: dict[str, str],
-) -> None:
+def _save(cfg: dict[str, Any], current: dict[str, str], new: dict[str, str]) -> None:
     save_env_edit(
         cfg["state_path"], current, new,
         mode=TRANSIT_FILE_MODE, owner=TRANSIT_ENV_OWNER,
     )
-    save_env_edit(
-        cfg["routes_secret_path"], routes_current, routes_new,
-        mode=SECRET_ENV_MODE, owner=TRANSIT_ENV_OWNER,
-    )
+
+
+def _publish_routes_secret(path: str, values: dict[str, str]) -> None:
+    """Replace the Routes secret file, or delete it when nothing is left. This
+    page owns the whole file, so one it cannot read can still be cleared."""
+    with saving():
+        if values:
+            write_env_file(path, values, mode=SECRET_ENV_MODE, owner=TRANSIT_ENV_OWNER)
+        else:
+            delete_env_file(path)
 
 
 def _post_save(
@@ -304,7 +309,11 @@ def _post_save(
     routes_new, routes_err = _apply_routes_save(form, routes_current)
     if routes_err is not None:
         raise Refused(routes_err)
-    _save(cfg, current, new, routes_current, routes_new)
+    _save(cfg, current, new)
+    # An unreadable key file reads as {}: a clear must still delete it, and a
+    # save that does not touch the key must not.
+    if routes_new or form.get("google_routes_clear_key", "").strip():
+        _publish_routes_secret(cfg["routes_secret_path"], routes_new)
     # No station/stop/dock IDs in the log — those reveal the
     # household's home location. Record only that a save landed.
     log_event(logger, "transit.save", client=handler.address_string())
@@ -315,8 +324,8 @@ def _post_clear(
     cfg: dict[str, Any], handler: BaseHTTPRequestHandler, _form: dict[str, str],
 ) -> Flash:
     current = _load_state(cfg["state_path"])
-    routes_current = read_env_file(cfg["routes_secret_path"])
-    _save(cfg, current, _apply_clear(current), routes_current, {})
+    _save(cfg, current, _apply_clear(current))
+    _publish_routes_secret(cfg["routes_secret_path"], {})
     log_event(logger, "transit.clear", client=handler.address_string())
     return Flash("Cleared transit settings.", restart=restart_voice_daemon().outcome)
 

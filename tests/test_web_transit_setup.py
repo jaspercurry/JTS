@@ -507,6 +507,37 @@ def test_a_routes_key_clear_whose_delete_fails_flashes_a_failure(
     assert secret.exists()
 
 
+@pytest.mark.parametrize("route, fields, left", [
+    ("/clear", {}, None),
+    ("/save", {"google_routes_clear_key": "1"}, None),
+    ("/save", {"google_routes_key": "AIzaSySynthetic-New_Key"}, "AIzaSySynthetic-New_Key"),
+    ("/save", {"travel_default_mode": "transit"}, "damaged"),
+])
+def test_a_damaged_routes_key_file_goes_only_when_the_person_acts_on_the_key(
+    tmp_path, monkeypatch, route, fields, left,
+):
+    monkeypatch.setattr(
+        transit_setup, "restart_voice_daemon", lambda: RestartResult(RestartOutcome.RAN),
+    )
+    secret = tmp_path / "google_routes.env"
+    damaged = b"GOOGLE_ROUTES_API_KEY=\xff\n"
+    secret.write_bytes(damaged)
+    token = "z" * 64
+    h, _ = make_real_handler(
+        _handler_cls(tmp_path), route,
+        body=urllib.parse.urlencode({"csrf_token": token, **fields}).encode(),
+        headers={"Cookie": "jts_csrf=" + token},
+    )
+    h.do_POST()
+
+    assert h.header_values("Set-Cookie")[0].startswith("jts_flash=ok")
+    if left == "damaged":
+        assert secret.read_bytes() == damaged
+    else:
+        assert secret.exists() is (left is not None)
+        assert transit_setup.read_env_file(str(secret)).get("GOOGLE_ROUTES_API_KEY") == left
+
+
 # ---- Secret scrubbing on broad-except paths (DA-0035) ---------------------
 # An unanticipated (non-TransitError) exception whose repr embeds the live
 # BusTime key in a ?key=... URL must be scrubbed before it reaches either the

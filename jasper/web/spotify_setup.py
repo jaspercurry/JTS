@@ -1004,8 +1004,11 @@ def _handle_remove(
     removed = registry.remove(name)
     if removed is None:
         raise Refused("Account not found")
-    with saving(f"Could not remove {name}"):
+    # Not `saving()`: its log would quote the path, which holds the account name.
+    try:
         delete_env_file(removed.cache_path)
+    except OSError as e:
+        raise Refused(failure_text(f"Could not remove {name}", e)) from e
     registry.save()
     _invalidate_health_cache()
     outcome = _restart_spotify_consumers()

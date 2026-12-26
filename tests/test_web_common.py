@@ -330,6 +330,15 @@ def test_an_env_edit_keeps_what_another_writer_added(tmp_path):
     assert not path.exists()
 
 
+def test_an_env_edit_refuses_a_file_that_reads_as_empty(tmp_path):
+    path = tmp_path / "damaged.env"
+    path.write_bytes(b"MINE=\xff\n")
+    before = read_env_file(str(path))
+    assert before == {}
+    with pytest.raises(_common.Refused):
+        _common.save_env_edit(str(path), before, {}, mode=0o640, owner="t")
+
+
 # ----------------------------------------------------------------------
 # CSRF: cookie minting + verification
 # ----------------------------------------------------------------------

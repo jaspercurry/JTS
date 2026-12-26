@@ -766,8 +766,6 @@ def save_env_edit(
     deleted. `belongs` splits one edited view over two files: a key it refuses
     leaves this file, and a key of `after` that this file lacks joins it.
     A failed write refuses as `saving(**refusal)` does."""
-    if belongs is None and before == after:
-        return
 
     def transform(fresh: dict[str, str]) -> dict[str, str] | None:
         result = {
