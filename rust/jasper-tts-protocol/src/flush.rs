@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-//! FLUSH_SYNC transport; ledger accounting stays with each playout owner.
+//! The FLUSH_SYNC transport and its answer.
 
 use std::io::{BufReader, Write};
 use std::os::unix::net::UnixStream;

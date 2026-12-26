@@ -60,8 +60,8 @@ pub const DEFAULT_DAC_CONTENT_RING_PATH: &str = "/dev/shm/jts-ring/dac-content.r
 pub const DAC_CONTENT_RING_SLOTS: u32 = 16;
 
 /// Learned assistant loudness for the bonded-member mix. A separate file from fan-in's,
-/// so a box that flips between solo and bonded never mixes the two engines' learned
-/// offsets.
+/// so a box that flips between solo and bonded never mixes the offsets learned before
+/// and after the DSP.
 pub const ASSISTANT_REFERENCE_PATH: &str =
     "/var/lib/jasper/outputd_assistant_volume_reference.json";
 
@@ -102,7 +102,7 @@ pub struct Config {
     /// When set, outputd serves the jasper-voice TTS protocol and mixes assistant audio
     /// at the final output stage. `None` on solo, where fanin owns TTS.
     pub tts_socket_path: Option<String>,
-    /// Program duck applied to CONTENT while voice requests it
+    /// Program duck under assistant speech, or while voice asks for it
     /// (PROGRAM_DUCK_ON). Negative dB; the same `JASPER_DUCK_DB` fan-in reads.
     pub tts_program_duck_db: f32,
 }
