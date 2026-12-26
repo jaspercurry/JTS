@@ -58,7 +58,7 @@ from .chrome import (
     follower_delegation_page,
 )
 from .volume_floor_tone import VOLUME_FLOOR_TONE_SESSION
-from . import sound_speaker_setup
+from . import correction_runtime, sound_speaker_setup
 from .sound_active_speaker import (
     _active_speaker_baseline_profile_payload,
     _active_speaker_tuning_handoff_payload,
@@ -267,7 +267,7 @@ def _write_profile(path: str, write: Coroutine[Any, Any, dict[str, Any]]) -> Jso
 
 def _play_volume_floor(tone: Coroutine[Any, Any, dict[str, Any]]) -> JsonAnswer:
     try:
-        return asyncio.run(tone)
+        return correction_runtime.run_async(tone)
     except (OSError, RuntimeError, ValueError, TypeError) as e:
         logger.exception("volume floor tone failed")
         return _error_body(e), 502
@@ -394,9 +394,9 @@ def _make_handler(
 
     @json_body
     def _post_volume_floor_stop(_handler: Any, body: dict[str, Any]) -> JsonAnswer:
-        return _play_volume_floor(VOLUME_FLOOR_TONE_SESSION.stop(
-            camilla_factory=camilla_factory, reason=str(body.get("reason") or "stop"),
-        ))
+        return _play_volume_floor(
+            VOLUME_FLOOR_TONE_SESSION.stop(reason=str(body.get("reason") or "stop")),
+        )
 
     def _entry_saved(entry: Any, action: str) -> dict[str, Any]:
         log_event(
