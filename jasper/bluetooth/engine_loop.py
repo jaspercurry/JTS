@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import queue
 import threading
 from concurrent.futures import Future
 from typing import Any
@@ -103,34 +104,39 @@ class AsyncDispatcher:
             coro.close()
             raise
 
-    def stream(self, coro_gen):
+    def stream(self, coro_gen, *, idle_sec: float):
         """Submit an async generator and yield its items synchronously, for the
-        SSE endpoints."""
+        SSE endpoints, and None after each `idle_sec` with no item: only a write
+        shows that the browser is gone. The generator ends with this one."""
         if self._loop is None:
             raise RuntimeError("dispatcher not started")
-        q: "asyncio.Queue[tuple[str, Any]]" = asyncio.Queue()
-        SENTINEL = ("done", None)
+        items: queue.SimpleQueue[tuple[str, Any]] = queue.SimpleQueue()
 
         async def _drive():
             try:
                 async for item in coro_gen:
-                    await q.put(("item", item))
+                    items.put(("item", item))
             except Exception as e:  # noqa: BLE001
-                await q.put(("error", e))
+                items.put(("error", e))
             finally:
-                await q.put(SENTINEL)
+                items.put(("done", None))
 
-        asyncio.run_coroutine_threadsafe(_drive(), self._loop)
-
-        while True:
-            fut: Future = asyncio.run_coroutine_threadsafe(q.get(), self._loop)
-            kind, payload = fut.result()
-            if kind == "item":
-                yield payload
-            elif kind == "error":
-                raise payload  # type: ignore[misc]
-            else:
-                return
+        drive = asyncio.run_coroutine_threadsafe(_drive(), self._loop)
+        try:
+            while True:
+                try:
+                    kind, payload = items.get(timeout=idle_sec)
+                except queue.Empty:
+                    yield None
+                    continue
+                if kind == "item":
+                    yield payload
+                elif kind == "error":
+                    raise payload
+                else:
+                    return
+        finally:
+            drive.cancel()
 
     @property
     def engine(self) -> BluetoothEngine:

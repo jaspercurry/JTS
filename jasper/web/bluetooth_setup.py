@@ -77,6 +77,8 @@ _MAC_ADDRESS_RE = re.compile(r"^(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$")
 PAIR_STREAM_TTL_SEC = 120.0
 DEVICE_MUTATION_TTL_SEC = 120.0
 DEVICE_MUTATION_HEARTBEAT_SEC = 10.0
+# A closed browser holds back the idle exit of jasper-web for at most this long.
+_DEVICE_STREAM_IDLE_SEC = 60.0
 _DEVICE_ACTIONS = frozenset({"connect", "disconnect", "forget"})
 _MUTATION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 
@@ -470,11 +472,11 @@ def _make_handler(*, idle_hold=systemd.no_hold) -> type[WizardHandler]:
             self.send_header("X-Accel-Buffering", "no")
             self.end_headers()
 
-        def _sse_write(self, payload: dict) -> bool:
+        def _sse_write(self, payload: dict | None) -> bool:
+            """None writes a comment line, which EventSource ignores."""
+            line = ": idle" if payload is None else f"data: {json.dumps(payload)}"
             try:
-                self.wfile.write(
-                    f"data: {json.dumps(payload)}\n\n".encode("utf-8"),
-                )
+                self.wfile.write(f"{line}\n\n".encode("utf-8"))
                 self.wfile.flush()
                 return True
             except (BrokenPipeError, ConnectionResetError):
@@ -494,7 +496,9 @@ def _make_handler(*, idle_hold=systemd.no_hold) -> type[WizardHandler]:
                         }
 
             try:
-                for event in engine_loop.dispatch().stream(_drive()):
+                for event in engine_loop.dispatch().stream(
+                    _drive(), idle_sec=_DEVICE_STREAM_IDLE_SEC,
+                ):
                     if not self._sse_write(event):
                         return
             except Exception as e:  # noqa: BLE001
