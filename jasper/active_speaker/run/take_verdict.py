@@ -20,7 +20,7 @@ from jasper.audio_measurement.mic.wired_capture import WIRED_POST_ROLL_S
 from jasper.audio_measurement.program_analysis.check import alignment_snr_gain_adjustment
 from jasper.audio_measurement.program_analysis.model import (
     DRIVER_SNR_ALIGNMENT_KEY, GAIN_MAX_DIGITAL_PEAK_DBFS, INTEGRITY_CHECK_SWEEP_HEARD, PILOT_MIN_SNR_DB,
-    SWEEP_LOCATE_CONFIDENCE_FLOOR, SWEEP_SCHEDULE_RESIDUAL_CEILING_MS, ProgramAnalysis,
+    SWEEP_LOCATE_CONFIDENCE_FLOOR, SWEEP_SCHEDULE_RESIDUAL_CEILING_MS, DriverResponse, ProgramAnalysis,
 )
 from jasper.audio_measurement.program_analysis.summary import driver_alignment_snr_verdict, driver_snr_verdict
 from jasper.audio_measurement.response.level import LevelReading, solve_gain
@@ -93,13 +93,12 @@ def _stop_gain(analysis: ProgramAnalysis, program: ExcitationProgram) -> float |
     return max(started)[1] if started else None
 
 
-def _level_target(analysis: ProgramAnalysis, spl: Mapping[str, Any] | None,
+def _level_target(analysis: ProgramAnalysis, spl: Mapping[str, Any],
                   program: ExcitationProgram | None, rule: PoseLevel) -> _LevelTarget | None:
     """The play's highest located sweep in dB SPL and its loudest one (ADR-0364,
     ADR-0411), held to its pose's target, never above the admission bound under its
     own stop (ADR-0361). A stopped probe leaves out the burst its stop cut short,
     unless it is the only one (ADR-0365, ADR-0411)."""
-    spl = spl or {}
     sens_factor_db = finite_float(spl.get("sens_factor_db"))
     stop = finite_float(spl.get("ceiling_db_spl"))
     peak = stimulus_peak_dbfs(program) if program is not None else None
@@ -164,13 +163,16 @@ def pilot_screens(analysis: ProgramAnalysis, *, program: ExcitationProgram | Non
 
 
 def assess(
-    analysis: ProgramAnalysis, *, level_verdict: TakeVerdict | None = None,
+    analysis: ProgramAnalysis, *, phase: str, program: ExcitationProgram | None = None,
+    spl: Mapping[str, Any] | None = None, spl_stop_db_spl: float | None = None,
+    gain_ceiling_db: Mapping[str, float] | None = None, caps_dbfs: Mapping[str, float] | None = None,
+    session_volume_db: float = 0.0, raise_rides_next: bool = False, reads_timing: bool = True,
+    level_verdict: TakeVerdict | None = None, prior_verdict: TakeVerdict | None = None,
     pose_level: PoseLevel | None = None, level_asked_dbfs: float | None = None,
-    prior_verdict: TakeVerdict | None = None, **kwargs: Any,
 ) -> TakeVerdict:
-    program = kwargs.get("program")
+    spl = spl or {}
     probe = program is not None and is_level_probe(program)
-    level = _level_target(analysis, kwargs.get("spl"), program, pose_level) if pose_level is not None else None
+    level = _level_target(analysis, spl, program, pose_level) if pose_level is not None else None
     # A take the microphone heard is levelled before its recording is judged; one it did
     # not hear is judged, never levelled blind; one its ceiling held under the peak it
     # asked for is kept too quiet, since a louder retake would replay it (ADR-0361). A
@@ -186,7 +188,10 @@ def assess(
             prior_verdict = TakeVerdict(False, fault=reasons.REASON_SNR_FLOOR, next="fix_and_retake", charge="operator")
         elif level is not None and (probe or (abs(level.gap_db) > level.rule.tolerance_db and not capped)):
             prior_verdict = _level_retake(level, probe=probe)
-    verdict = prior_verdict if prior_verdict is not None else _assess_recording(analysis, **kwargs)
+    verdict = prior_verdict if prior_verdict is not None else _assess_recording(
+        analysis, phase=phase, program=program, spl=spl, spl_stop_db_spl=spl_stop_db_spl,
+        gain_ceiling_db=gain_ceiling_db or {}, caps_dbfs=caps_dbfs, session_volume_db=session_volume_db,
+        raise_rides_next=raise_rides_next, reads_timing=reads_timing)
     # Removal condition: see the output mute guard in preflight.py.
     if prior_verdict is None and verdict.fault == reasons.REASON_LOCATE_FAILED:
         output_volume = read_output_volume()
@@ -196,7 +201,7 @@ def assess(
                               next="stop", charge="none", next_gain_db=None,
                               evidence={**verdict.evidence, **output_volume})
     if (probe and verdict.fault in (reasons.REASON_SNR_FLOOR, reasons.REASON_LOCATE_FAILED)
-            and (kwargs.get("spl") or {}).get("stopped_at_db_spl") is None):
+            and spl.get("stopped_at_db_spl") is None):
         verdict = replace(verdict, fault="level_unreachable", next="stop", charge="none")
     verdict = replace(verdict, screens=[] if verdict.fault == reasons.REASON_MEASUREMENT_OUTPUT_MUTED
                       else pilot_screens(analysis, program=program))
@@ -218,52 +223,19 @@ def assess(
     return verdict
 
 
-def _assess_recording(
-    analysis: ProgramAnalysis, *, phase: str,
-    program: ExcitationProgram | None = None,
-    gain_ceiling_db: Mapping[str, float] | None = None,
-    caps_dbfs: Mapping[str, float] | None = None,
-    session_volume_db: float = 0.0,
-    spl_stop_db_spl: float | None = None,
-    spl: Mapping[str, Any] | None = None,
-    raise_rides_next: bool = False,
-    reads_timing: bool = True,
-) -> TakeVerdict:
-    if phase not in {"check", "measure", "verify"}:
-        raise ValueError(f"unsupported assessment phase: {phase}")
-    gains = {seg.role or "summed": seg.gain_db for seg in program.segments
-             if seg.kind in STIMULUS_KINDS} if program is not None else {}
-    ceilings = gain_ceiling_db or {}
-    if caps_dbfs is not None:
-        ceilings = capped_gain_ceilings(caps_dbfs, session_volume_db, ceilings)
-    anchor, drift, alignment = analysis.anchor, analysis.drift, analysis.alignment
-    sample_rate = program.sample_rate_hz if program else REQUIRED_SAMPLE_RATE_HZ
-    schedule_residual_ms, sweep_confidence_min = _sweep_schedule_diag_fields(analysis, sample_rate)
-    stimuli = []
+def _capture_evidence(analysis: ProgramAnalysis, schedule_residual_ms: float | None) -> dict[str, float | bool | str]:
+    """What the capture read as a whole: its meter, anchor, clock, schedule and levels."""
+    anchor, drift = analysis.anchor, analysis.drift
+    stimuli = [loc for loc in analysis.locations if loc.kind in STIMULUS_KINDS]
     locate_confidences: dict[str, float] = {}
-    for loc in analysis.locations:
-        if loc.kind in STIMULUS_KINDS:
-            stimuli.append(loc)
+    for loc in stimuli:
         if loc.kind == KIND_SWEEP:
             key = f"locate_confidence.{loc.role or 'summed'}"
             locate_confidences[key] = min(locate_confidences.get(key, loc.confidence), loc.confidence)
-    evidence: dict[str, float | bool | str] = {
-        "mic_meter_status": analysis.mic_meter_status or "unmeasured",
-        "pilot_ambient": analysis.pilot_ambient,
-        "anchor_ambiguous": analysis.anchor_ambiguous or bool(anchor and anchor.ambiguous),
-        "glitch_detected": bool(analysis.glitch_detected),
-        "frame_loss": _frames_lost(analysis),
-        "glitch_inputs": ",".join(drift.glitch_inputs) if drift else "",
-    }
     figures = {
-        "anchor_presence": anchor.presence if anchor else None,
-        "anchor_confidence": anchor.confidence if anchor else None,
-        "anchor_runner_up_presence": anchor.runner_up_presence if anchor else None,
-        "anchor_runner_up_confidence": anchor.runner_up_confidence if anchor else None,
-        "anchor_pair_presence": anchor.pair_presence if anchor else None,
-        "anchor_pair_runner_up_presence": anchor.pair_runner_up_presence if anchor else None,
-        "anchor_witnesses_tried": anchor.witnesses_tried if anchor else None,
-        "anchor_corroborated": anchor.corroborated if anchor else None,
+        **{f"anchor_{name}": getattr(anchor, name, None) for name in (
+            "presence", "confidence", "runner_up_presence", "runner_up_confidence", "pair_presence",
+            "pair_runner_up_presence", "witnesses_tried", "corroborated")},
         "epsilon_ppm": drift.epsilon_ppm if drift else None,
         "max_residual_samples": drift.max_residual_samples if drift else None,
         "schedule_residual_ms_worst": schedule_residual_ms,
@@ -274,131 +246,161 @@ def _assess_recording(
         "sweep_over_ambient_db": analysis.sweep_over_ambient_db,
         **locate_confidences,
     }
-    evidence.update({key: value if isinstance(value, bool) else float(value)
-                     for key, value in figures.items() if value is not None})
-    responses = (*analysis.driver_responses, *((analysis.summed_response,) if analysis.summed_response else ()))
-    for response in responses:
-        for decision, snr_verdict in (("magnitude", driver_snr_verdict(response)),
-                                      (DRIVER_SNR_ALIGNMENT_KEY, driver_alignment_snr_verdict(response))):
-            block = (response.snr or {}) if decision == "magnitude" else (response.snr or {}).get(DRIVER_SNR_ALIGNMENT_KEY, {})
-            worst = block.get("worst_relevant") or {}
-            band: Mapping[str, Any] = next((row for row in block.get("bands", ())
-                         if row.get("band_id") == worst.get("band_id")), {})
-            prefix = f"snr.{response.role}.{decision}"
-            if worst.get("band_id") is not None:
-                evidence[f"{prefix}.band_id"] = str(worst["band_id"])
-            for key in ("estimated_snr_db", "shortfall_db"):
-                value = finite_float(band.get(key))
-                if value is not None:
-                    evidence[f"{prefix}.{key}"] = value
-            evidence[f"{prefix}.verdict"] = snr_verdict or "unknown"
-    if alignment is not None:
-        evidence.update(alignment_status=alignment.status, delay_us=float(alignment.delay_us))
+    return {
+        "mic_meter_status": analysis.mic_meter_status or "unmeasured",
+        "pilot_ambient": analysis.pilot_ambient,
+        "anchor_ambiguous": analysis.anchor_ambiguous or bool(anchor and anchor.ambiguous),
+        "glitch_detected": bool(analysis.glitch_detected),
+        "frame_loss": _frames_lost(analysis),
+        "glitch_inputs": ",".join(drift.glitch_inputs) if drift else "",
+        **{key: value if isinstance(value, bool) else float(value) for key, value in figures.items() if value is not None},
+    }
 
-    verdict = TakeVerdict(True, evidence=evidence)
 
-    def program_peak(targets: Mapping[str, float]) -> float | None:
-        return max({**gains, **targets}.values()) if targets else None
+def _snr_evidence(response: DriverResponse, decision: str) -> dict[str, float | bool | str]:
+    """The band that decides one of a response's two SNR verdicts, and the verdict."""
+    snr = response.snr or {}
+    block, verdict = ((snr, driver_snr_verdict(response)) if decision == "magnitude" else
+                      (snr.get(DRIVER_SNR_ALIGNMENT_KEY, {}), driver_alignment_snr_verdict(response)))
+    band_id = (block.get("worst_relevant") or {}).get("band_id")
+    band: Mapping[str, Any] = next((row for row in block.get("bands", ()) if row.get("band_id") == band_id), {})
+    figures = {"band_id": None if band_id is None else str(band_id),
+               **{key: finite_float(band.get(key)) for key in ("estimated_snr_db", "shortfall_db")},
+               "verdict": verdict or "unknown"}
+    return {f"snr.{response.role}.{decision}.{key}": value for key, value in figures.items() if value is not None}
 
-    def refuse(code: str, *, next: TakeNext = "fix_and_retake", charge: TakeCharge = "operator",
-               targets: Mapping[str, float] | None = None, ok: bool = False) -> TakeVerdict:
-        targets = targets or {}
-        return replace(verdict, ok=ok, fault=code, next=next, charge=charge,
-                       next_gain_db=program_peak(targets),
-                       evidence={**evidence, **{f"next_gain_db.{role}": float(gain)
-                                               for role, gain in targets.items()}})
 
-    def quiet(code: str, *, charge: TakeCharge = "operator") -> TakeVerdict:
-        adjusted, levels = alignment_snr_gain_adjustment(analysis.driver_responses, gains, ceilings)
-        evidence.update(levels)
-        return refuse(code, next="retake_louder" if adjusted else "fix_and_retake",
-                      charge="speaker" if adjusted else charge, targets=adjusted)
+class _Recording:
+    """One take's recording: its evidence, and the gains and ceilings its retakes start from."""
 
-    if evidence["frame_loss"]:
-        return refuse(reasons.REASON_CAPTURE_OVERRUN, next="retake_same", charge="speaker")
-    over_ambient = analysis.sweep_over_ambient_db
-    if _pilots_heard(analysis) is True and over_ambient is not None and over_ambient < SWEEP_OVER_AMBIENT_MIN_DB:
-        return refuse(reasons.REASON_SWEEP_MISSING, next="retake_same", charge="speaker")
-    if not _stimulus_locate_ok(analysis, program):
-        return quiet(reasons.REASON_LOCATE_FAILED)
-    if evidence["anchor_ambiguous"]:
-        return refuse(reasons.REASON_ANCHOR_AMBIGUOUS)
-    if analysis.delta_implausible:
-        return (refuse(reasons.REASON_PILOT_STEP_IMPLAUSIBLE) if analysis.pilot_snr_ok is True
-                else quiet(reasons.REASON_SNR_FLOOR))
-    if phase == "check" and analysis.channel_map_ok is False:
-        evidence.update({f"{reasons.CHANNEL_MAP_FAILED_PREFIX}{pilot.role}": True
-                         for pilot in analysis.pilots if pilot.channel_map_ok is False})
-        return refuse(reasons.REASON_CHANNEL_MAP_MISMATCH, next="stop", charge="none", ok=True)
-    if _pilots_heard(analysis) is False:
-        return quiet(reasons.REASON_SNR_FLOOR if phase == "check" else reasons.REASON_PILOT_LEVEL_COLLAPSE)
-    # Retire when locate can resolve the timeline without a corroborating witness.
-    if anchor is not None and anchor.corroborated is False:
-        return quiet(reasons.REASON_ANCHOR_TOO_QUIET, charge="speaker" if gains else "operator")
-    schedule_ok = _sweep_schedule_ok(analysis, sample_rate)
-    if not schedule_ok and sweep_confidence_min is not None and sweep_confidence_min < SWEEP_LOCATE_CONFIDENCE_FLOOR:
-        return quiet(reasons.REASON_LOCATE_FAILED)
-    integrity = analysis.capture_integrity
-    if integrity is not None and INTEGRITY_CHECK_SWEEP_HEARD in integrity.failed:
-        return quiet(reasons.REASON_LOCATE_FAILED)
-    if _any_sweep_clipped(analysis):
-        targets = {role: gain - CLIP_RETRY_BACKOFF_DB for role, gain in gains.items()}
-        return refuse(reasons.REASON_CLIPPED, next="retake_quieter", charge="speaker", targets=targets)
-    if analysis.glitch_detected or (analysis.discontinuity_samples or 0) != 0 or (integrity and integrity.failed):
-        return refuse(reasons.REASON_DRIFT_BASELINES_DISAGREE, next="retake_same", charge="speaker")
-    if not schedule_ok:
-        evidence["guard"] = "sweep_schedule"
-        return refuse(reasons.REASON_DRIFT_BASELINES_DISAGREE, next="retake_same", charge="speaker")
-    if analysis.linearity_ok is False:
-        code = (reasons.REASON_NOISY_ROOM_LINEARITY if phase == "check" and analysis.gain_plan
-                and not analysis.gain_plan.snr_floor_ok else reasons.REASON_AGC_BEHAVIORAL_FAIL)
-        return refuse(code)
-    if phase == "check" and not (analysis.gain_plan and analysis.gain_plan.snr_floor_ok):
-        return quiet(reasons.REASON_SNR_FLOOR)
-    spl = spl or {}
-    peak_spl = finite_float(spl.get("max_window_db_spl"))
-    stop = finite_float(spl.get("ceiling_db_spl"))
+    def __init__(self, analysis: ProgramAnalysis, *, phase: str, program: ExcitationProgram | None,
+                 ceilings: Mapping[str, float]) -> None:
+        self.analysis, self.phase, self.program, self.ceilings = analysis, phase, program, ceilings
+        self.gains = {seg.role or "summed": seg.gain_db for seg in program.segments
+                      if seg.kind in STIMULUS_KINDS} if program is not None else {}
+        self.sample_rate = program.sample_rate_hz if program else REQUIRED_SAMPLE_RATE_HZ
+        schedule_residual_ms, self.sweep_confidence_min = _sweep_schedule_diag_fields(analysis, self.sample_rate)
+        self.evidence = _capture_evidence(analysis, schedule_residual_ms)
+        self.responses = (*analysis.driver_responses, *((analysis.summed_response,) if analysis.summed_response else ()))
+        for response in self.responses:
+            for decision in ("magnitude", DRIVER_SNR_ALIGNMENT_KEY):
+                self.evidence.update(_snr_evidence(response, decision))
+        if analysis.alignment is not None:
+            self.evidence.update(alignment_status=analysis.alignment.status, delay_us=float(analysis.alignment.delay_us))
+
+    def _asking(self, targets: Mapping[str, float]) -> dict[str, Any]:
+        """A retake at ``targets``: its program peak, and each role's gain in the evidence."""
+        return {"next_gain_db": max({**self.gains, **targets}.values()) if targets else None,
+                "evidence": {**self.evidence, **{f"next_gain_db.{role}": float(gain) for role, gain in targets.items()}}}
+
+    def _refuse(self, code: str, *, next: TakeNext = "fix_and_retake", charge: TakeCharge = "operator",
+                targets: Mapping[str, float] | None = None, ok: bool = False) -> TakeVerdict:
+        return TakeVerdict(ok, fault=code, next=next, charge=charge, **self._asking(targets or {}))
+
+    def _quiet(self, code: str, *, charge: TakeCharge = "operator") -> TakeVerdict:
+        adjusted, levels = alignment_snr_gain_adjustment(self.analysis.driver_responses, self.gains, self.ceilings)
+        self.evidence.update(levels)
+        return self._refuse(code, next="retake_louder" if adjusted else "fix_and_retake",
+                            charge="speaker" if adjusted else charge, targets=adjusted)
+
+    def fault(self) -> TakeVerdict | None:
+        """The first fault of the recording, in the order a cause hides the ones after it; ``None`` when it reads."""
+        analysis, check, integrity = self.analysis, self.phase == "check", self.analysis.capture_integrity
+        if self.evidence["frame_loss"]:
+            return self._refuse(reasons.REASON_CAPTURE_OVERRUN, next="retake_same", charge="speaker")
+        over_ambient = analysis.sweep_over_ambient_db
+        if _pilots_heard(analysis) is True and over_ambient is not None and over_ambient < SWEEP_OVER_AMBIENT_MIN_DB:
+            return self._refuse(reasons.REASON_SWEEP_MISSING, next="retake_same", charge="speaker")
+        if not _stimulus_locate_ok(analysis, self.program):
+            return self._quiet(reasons.REASON_LOCATE_FAILED)
+        if self.evidence["anchor_ambiguous"]:
+            return self._refuse(reasons.REASON_ANCHOR_AMBIGUOUS)
+        if analysis.delta_implausible:
+            return (self._refuse(reasons.REASON_PILOT_STEP_IMPLAUSIBLE) if analysis.pilot_snr_ok is True
+                    else self._quiet(reasons.REASON_SNR_FLOOR))
+        if check and analysis.channel_map_ok is False:
+            self.evidence.update({f"{reasons.CHANNEL_MAP_FAILED_PREFIX}{pilot.role}": True
+                                  for pilot in analysis.pilots if pilot.channel_map_ok is False})
+            return self._refuse(reasons.REASON_CHANNEL_MAP_MISMATCH, next="stop", charge="none", ok=True)
+        if _pilots_heard(analysis) is False:
+            return self._quiet(reasons.REASON_SNR_FLOOR if check else reasons.REASON_PILOT_LEVEL_COLLAPSE)
+        # Retire when locate can resolve the timeline without a corroborating witness.
+        if analysis.anchor is not None and analysis.anchor.corroborated is False:
+            return self._quiet(reasons.REASON_ANCHOR_TOO_QUIET, charge="speaker" if self.gains else "operator")
+        schedule_ok = _sweep_schedule_ok(analysis, self.sample_rate)
+        if (not schedule_ok and self.sweep_confidence_min is not None
+                and self.sweep_confidence_min < SWEEP_LOCATE_CONFIDENCE_FLOOR):
+            return self._quiet(reasons.REASON_LOCATE_FAILED)
+        if integrity is not None and INTEGRITY_CHECK_SWEEP_HEARD in integrity.failed:
+            return self._quiet(reasons.REASON_LOCATE_FAILED)
+        if any(loc.clipped for loc in analysis.locations if loc.kind in STIMULUS_KINDS):
+            return self._refuse(reasons.REASON_CLIPPED, next="retake_quieter", charge="speaker",
+                                targets={role: gain - CLIP_RETRY_BACKOFF_DB for role, gain in self.gains.items()})
+        if analysis.glitch_detected or (analysis.discontinuity_samples or 0) != 0 or (integrity and integrity.failed):
+            return self._refuse(reasons.REASON_DRIFT_BASELINES_DISAGREE, next="retake_same", charge="speaker")
+        if not schedule_ok:
+            self.evidence["guard"] = "sweep_schedule"
+            return self._refuse(reasons.REASON_DRIFT_BASELINES_DISAGREE, next="retake_same", charge="speaker")
+        level_solved = analysis.gain_plan is not None and analysis.gain_plan.snr_floor_ok
+        if analysis.linearity_ok is False:
+            return self._refuse(reasons.REASON_NOISY_ROOM_LINEARITY if check and analysis.gain_plan and not level_solved
+                                else reasons.REASON_AGC_BEHAVIORAL_FAIL)
+        if check and not level_solved:
+            return self._quiet(reasons.REASON_SNR_FLOOR)
+        return None
+
+    def accept(self, *, headroom_db: float | None, alignment_ceiling_db: Mapping[str, float] | None,
+               raise_rides_next: bool, reads_timing: bool) -> TakeVerdict:
+        """The recording is kept; its drivers' alignment SNR may ask a raise, by up to ``headroom_db`` (ADR-0433)."""
+        drivers = self.analysis.driver_responses
+        alignment_only = (self.phase == "measure" and bool(self.responses)
+                          and all(driver_snr_verdict(response) != "insufficient" for response in self.responses))
+        ceiling_db = alignment_ceiling_db if alignment_only and headroom_db is not None else None
+        adjusted, levels = alignment_snr_gain_adjustment(
+            drivers, self.gains, self.ceilings, alignment_ceiling_db=ceiling_db,
+            alignment_limit_reason=("spl_unobserved" if headroom_db is None else "ceiling_unavailable")
+                                   if alignment_only and ceiling_db is None else None,
+            max_raise_db=headroom_db or 0.0,
+        )
+        self.evidence.update(levels)
+        kept = TakeVerdict(True, evidence=self.evidence)
+        # No decision reads the timing of a take off the mark, so its alignment asks no raise.
+        if not adjusted or (alignment_only and not reads_timing):
+            return kept
+
+        def short_at_raise(role: str) -> bool:
+            # In the same room, a replay reads a role's alignment SNR higher by its raise.
+            shortfall = finite_float(levels.get(f"alignment.{role}.alignment_snr_shortfall_db")) or 0.0
+            return shortfall > (adjusted[role] - self.gains[role] if role in adjusted else 0.0)
+
+        asked = self._asking(adjusted)
+        if alignment_only and (raise_rides_next or any(short_at_raise(response.role) for response in drivers)):
+            # The raise rides the run's later takes, or a replay at it could not reach the floor.
+            return replace(kept, evidence=asked["evidence"])
+        return replace(kept, next="retake_louder", charge="speaker", **asked)
+
+
+def _assess_recording(
+    analysis: ProgramAnalysis, *, phase: str, program: ExcitationProgram | None,
+    spl: Mapping[str, Any], spl_stop_db_spl: float | None,
+    gain_ceiling_db: Mapping[str, float], caps_dbfs: Mapping[str, float] | None,
+    session_volume_db: float, raise_rides_next: bool, reads_timing: bool,
+) -> TakeVerdict:
+    if phase not in {"check", "measure", "verify"}:
+        raise ValueError(f"unsupported assessment phase: {phase}")
+    digital_ceiling_db = None
+    if caps_dbfs is not None:
+        gain_ceiling_db = capped_gain_ceilings(caps_dbfs, session_volume_db, gain_ceiling_db)
+        digital_ceiling_db = capped_gain_ceilings(caps_dbfs, session_volume_db,
+                                                  dict.fromkeys(caps_dbfs, GAIN_MAX_DIGITAL_PEAK_DBFS))
+    recording = _Recording(analysis, phase=phase, program=program, ceilings=gain_ceiling_db)
+    if (fault := recording.fault()) is not None:
+        return fault
+    peak_spl, stop = (finite_float(spl.get(key)) for key in ("max_window_db_spl", "ceiling_db_spl"))
     headroom = (max(0.0, spl_raise_bound_db_spl(spl_stop_db_spl, measured_stop_db_spl=stop) - peak_spl)
                 if peak_spl is not None and stop is not None and spl_stop_db_spl is not None else None)
-    alignment_only = (phase == "measure" and bool(responses)
-                      and all(driver_snr_verdict(response) != "insufficient" for response in responses))
-    alignment_ceiling_db = (capped_gain_ceilings(caps_dbfs, session_volume_db,
-                            dict.fromkeys(caps_dbfs, GAIN_MAX_DIGITAL_PEAK_DBFS))
-                            if alignment_only and headroom is not None and caps_dbfs is not None else None)
-    adjusted, levels = alignment_snr_gain_adjustment(
-        analysis.driver_responses, gains, ceilings,
-        alignment_ceiling_db=alignment_ceiling_db,
-        alignment_limit_reason=("spl_unobserved" if headroom is None else "ceiling_unavailable")
-                               if alignment_only and alignment_ceiling_db is None else None,
-        max_raise_db=headroom or 0.0,
-    )
-    evidence.update(levels)
-
-    def short_at_raise(role: str) -> bool:
-        # In the same room, a replay reads a role's alignment SNR higher by its raise.
-        shortfall = finite_float(levels.get(f"alignment.{role}.alignment_snr_shortfall_db")) or 0.0
-        return shortfall > (adjusted[role] - gains[role] if role in adjusted else 0.0)
-
-    if adjusted:
-        if alignment_only and not reads_timing:
-            # No decision reads the timing of a take off the mark, so its alignment asks no raise (ADR-0433).
-            return verdict
-        raised = {**evidence, **{f"next_gain_db.{role}": gain for role, gain in adjusted.items()}}
-        if alignment_only and (raise_rides_next or any(short_at_raise(r.role) for r in analysis.driver_responses)):
-            # The raise rides the run's later takes, or a replay at it could not reach the floor (ADR-0433).
-            return replace(verdict, evidence=raised)
-        return replace(verdict, next="retake_louder", next_gain_db=program_peak(adjusted), charge="speaker",
-                       evidence=raised)
-    return verdict
-
-
-def _clipped_stimulus_peaks(analysis: ProgramAnalysis) -> list[float]:
-    return [float(loc.peak_dbfs) for loc in analysis.locations
-            if loc.kind in STIMULUS_KINDS and loc.clipped]
-
-
-def _any_sweep_clipped(analysis: ProgramAnalysis) -> bool:
-    return bool(_clipped_stimulus_peaks(analysis))
+    return recording.accept(headroom_db=headroom, alignment_ceiling_db=digital_ceiling_db,
+                            raise_rides_next=raise_rides_next, reads_timing=reads_timing)
 
 
 def _unanchored_sweep_roles(analysis: ProgramAnalysis) -> frozenset[str | None]:
