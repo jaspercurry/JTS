@@ -34,9 +34,9 @@ tune_nginx_worker_processes() {
     #
     # Rewritten in nginx.conf, not in a file under modules-enabled/: nginx rejects a
     # second main-context worker_processes as a duplicate, and `nginx -t` would then
-    # fail each install. nginx.conf is a dpkg conffile, so a package upgrade reports it
-    # as changed and keeps this copy. To undo, put `worker_processes auto;` back by
-    # hand.
+    # fail each install. nginx.conf is a dpkg conffile: a package upgrade that also
+    # changes it stops at the prompt, and the next deploy keeps this copy. To undo, put
+    # `worker_processes auto;` back by hand.
     #
     # Every failure below leaves the packaged value and does not fail the deploy.
     local main="${JTS_NGINX_MAIN_CONF:-/etc/nginx/nginx.conf}"

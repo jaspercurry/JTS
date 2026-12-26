@@ -38,8 +38,8 @@ PROVISION_STATUS_FILE = "/run/jasper-grouping/provision-status.json"
 _DISTRO_UNITS = ("snapserver.service", "snapclient.service")
 
 # apt is bounded so a stuck apt never wedges the reconcile. The index refresh covers a
-# stale package index (a spurious "Unable to locate package"); the lock wait covers
-# unattended-upgrades, which holds the dpkg lock daily. Offline, both fail fast.
+# stale package index (a spurious "Unable to locate package"); the lock wait covers a
+# deploy that runs at the same time. Offline, both fail fast.
 _APT_UPDATE_TIMEOUT_SEC = 120  # best-effort index refresh; result IGNORED
 _APT_LOCK_TIMEOUT_SEC = 120    # apt waits this long for the dpkg lock
 _APT_TIMEOUT_SEC = 300         # install subprocess ceiling (covers the lock wait)
