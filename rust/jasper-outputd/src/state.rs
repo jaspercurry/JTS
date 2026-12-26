@@ -11,7 +11,7 @@
 mod snapshot;
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -97,7 +97,6 @@ pub struct OutputdState {
     /// one.
     shm_ring_wire: OnceLock<(&'static str, u64)>,
     dac_content_trim_db_tenths: AtomicI32,
-    dac_content_trim_gain_bits: AtomicU32,
     dac_content: GaugeCell<DacContentMetrics>,
     dac_snd_pcm_delay_frames: AtomicU64,
     dac_snd_pcm_delay_sample_ms: AtomicU64,
@@ -138,16 +137,6 @@ fn validate_trim_db_tenths(trim_db: f32) -> Result<i32> {
     Ok(tenths)
 }
 
-fn trim_gain_bits(trim_db_tenths: i32) -> u32 {
-    let trim_db = trim_db_tenths as f32 / 10.0;
-    let gain = if trim_db < 0.0 {
-        10f32.powf(trim_db / 20.0)
-    } else {
-        1.0
-    };
-    gain.to_bits()
-}
-
 impl OutputdState {
     pub fn latch_sched_policy(&self, policy: String) {
         let _ = self.sched_policy.set(policy);
@@ -183,9 +172,6 @@ impl OutputdState {
             })),
             shm_ring_wire: OnceLock::new(),
             dac_content_trim_db_tenths: AtomicI32::new(trim_db_tenths(config.dac_content_trim_db)),
-            dac_content_trim_gain_bits: AtomicU32::new(trim_gain_bits(trim_db_tenths(
-                config.dac_content_trim_db,
-            ))),
             dac_content: GaugeCell::default(),
             dac_snd_pcm_delay_frames: AtomicU64::new(OPTIONAL_U64_NONE),
             dac_snd_pcm_delay_sample_ms: AtomicU64::new(NEVER_MS),
@@ -207,10 +193,6 @@ impl OutputdState {
         let _ = self.tts.set((socket, metrics));
     }
 
-    pub fn dac_content_trim_gain(&self) -> f32 {
-        f32::from_bits(self.dac_content_trim_gain_bits.load(Ordering::Relaxed))
-    }
-
     pub fn dac_content_trim_db(&self) -> f32 {
         self.dac_content_trim_db_tenths.load(Ordering::Relaxed) as f32 / 10.0
     }
@@ -222,8 +204,6 @@ impl OutputdState {
         let tenths = validate_trim_db_tenths(trim_db)?;
         self.dac_content_trim_db_tenths
             .store(tenths, Ordering::Relaxed);
-        self.dac_content_trim_gain_bits
-            .store(trim_gain_bits(tenths), Ordering::Relaxed);
         Ok(tenths as f32 / 10.0)
     }
 
@@ -717,13 +697,10 @@ pub(crate) mod tests {
         let state = OutputdState::new(&cfg);
 
         assert_eq!(state.dac_content_trim_db(), 0.0);
-        assert_eq!(state.dac_content_trim_gain(), 1.0);
 
         assert_eq!(state.set_dac_content_trim_db(-3.54).unwrap(), -3.5);
 
-        let expected_gain = 10f32.powf(-3.5 / 20.0);
         assert_eq!(state.dac_content_trim_db(), -3.5);
-        assert!((state.dac_content_trim_gain() - expected_gain).abs() < 0.000_001);
         assert_eq!(status(&state)["dac_content"]["trim_db"], -3.5);
     }
 

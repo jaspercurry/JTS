@@ -31,7 +31,7 @@ use jasper_outputd::tts::{spawn_tts_server, tts_channels, TtsBridge};
 use jasper_pcm::{ProgramSample, CHANNELS, SAMPLE_RATE};
 use jasper_tts_protocol::assistant_reference;
 use jasper_tts_protocol::flush::MAX_PENDING_FRAMES;
-use jasper_tts_protocol::loudness::AssistantLoudnessConfig;
+use jasper_tts_protocol::loudness::{AssistantLoudnessConfig, GainRamp};
 use signal_hook::consts::signal::{SIGINT, SIGTERM};
 use signal_hook::flag;
 
@@ -282,9 +282,7 @@ fn run_alsa(
     } else {
         None
     };
-    // Pair-balance trim on the round-trip path, starved periods included so a
-    // starvation transition has no level jump. <= 0 dB is enforced at config/control
-    // parse.
+    let mut trim = GainRamp::new();
     let zero_period = vec![0 as ProgramSample; content_period_samples];
     let dac_negotiated = sink.dac_negotiated;
     let mut content_fill = ContentFill::new(
@@ -350,26 +348,17 @@ fn run_alsa(
             content_fill.consecutive_empty_periods(),
             content_fill.deaf(),
         );
-        let trim = if on_dac_content {
-            state.dac_content_trim_gain()
-        } else {
-            1.0
-        };
-        if trim < 1.0 {
+        if on_dac_content {
             // Before duck/mix/publish: the AEC reference must equal the final DAC
-            // content.
-            apply_linear_gain(&mut content_buf, f64::from(trim));
+            // content. Starved periods included, so a starvation transition has no level
+            // jump.
+            apply_trim(&mut content_buf, &mut trim, state.dac_content_trim_db());
         }
         if let Some((core, bridge)) = tts.as_mut() {
             // Duck the CONTENT before the mix so the reference carries the ducked
             // program too.
             bridge.drain(core);
-            for frame in content_buf.chunks_exact_mut(CHANNELS as usize) {
-                let gain = bridge.next_duck_gain();
-                if gain < 1.0 {
-                    apply_linear_gain(frame, f64::from(gain));
-                }
-            }
+            apply_frame_gains(&mut content_buf, || bridge.next_duck_gain());
             core.prepare_period_with_content(&content_buf);
             sink.write_dac_period(core.output_period())?;
             let dac_delay_frames = observe_dac_delay(&sink, state, &mut dac_delay_warning_logged);
@@ -476,6 +465,24 @@ fn apply_linear_gain(samples: &mut [ProgramSample], gain: f64) {
     }
 }
 
+/// One gain per stereo frame; a gain of 1.0 leaves its frame untouched.
+fn apply_frame_gains(samples: &mut [ProgramSample], mut next_gain: impl FnMut() -> f32) {
+    for frame in samples.chunks_exact_mut(CHANNELS as usize) {
+        let gain = next_gain();
+        if gain < 1.0 {
+            apply_linear_gain(frame, f64::from(gain));
+        }
+    }
+}
+
+/// Pair-balance trim on the round-trip path; <= 0 dB is enforced at config/control parse.
+/// The balance slider saves while it is dragged, and a level step in one sample is a
+/// click, so a change ramps.
+fn apply_trim(content: &mut [ProgramSample], ramp: &mut GainRamp, trim_db: f32) {
+    ramp.retarget(trim_db);
+    apply_frame_gains(content, || ramp.next_frame());
+}
+
 fn notify_ready(config: &Config, state: &OutputdState) -> Result<()> {
     jasper_daemon::notify(NotifyState::Ready).context("notifying systemd READY=1")?;
     log::info!(
@@ -517,6 +524,7 @@ fn period_duration(period_frames: u32) -> Duration {
 mod tests {
     use super::*;
     use jasper_outputd::types::SampleFormat;
+    use jasper_tts_protocol::loudness::LIVE_VOLUME_RAMP_FRAMES;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
@@ -696,6 +704,21 @@ mod tests {
         assert_eq!(count_full_scale_samples(&[ProgramSample::MAX - 65_536]), 0);
         assert_eq!(count_full_scale_samples(&[ProgramSample::MIN + 65_535]), 1);
         assert_eq!(count_full_scale_samples(&[ProgramSample::MIN + 65_536]), 0);
+    }
+
+    #[test]
+    fn a_live_trim_change_ramps_and_the_first_trim_does_not() {
+        let level = |db: f64| (f64::from(w(8000)) * 10f64.powf(db / 20.0)) as ProgramSample;
+        let near = |a: ProgramSample, b: ProgramSample| (a - b).abs() < SPINE_S16_LSB;
+        let mut ramp = GainRamp::new();
+        let mut content = vec![w(8000); 256 + 2 * LIVE_VOLUME_RAMP_FRAMES as usize];
+        let (before, after) = content.split_at_mut(256);
+        apply_trim(before, &mut ramp, -3.0);
+        apply_trim(after, &mut ramp, -9.0);
+
+        assert!(near(content[0], level(-3.0)));
+        assert!(content.windows(2).all(|pair| near(pair[0], pair[1])));
+        assert!(near(*content.last().unwrap(), level(-9.0)));
     }
 
     #[test]
