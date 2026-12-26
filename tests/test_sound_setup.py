@@ -1887,15 +1887,6 @@ def test_sound_output_topology_get_route_serves_the_draft(tmp_path: Path):
     assert payload["output_topology"]["status"] == "draft"
 
 
-def _apple_dongle_detected() -> None:
-    write_output_hardware_state(OutputHardwareState(
-        profile_id=APPLE_USB_C_DONGLE_ID,
-        profile_label="Apple USB-C audio adapter",
-        status="ready",
-        physical_output_count=2,
-    ))
-
-
 def test_reset_after_a_normal_save_clears_the_layout(monkeypatch):
     monkeypatch.setattr(
         "jasper.active_speaker.reset.clear_active_speaker_setup_state",

@@ -91,7 +91,6 @@
   /* Extra foreground opacity steps used by page-level components
      (e.g. the sound page's slider tracks). Same hue as the verbatim
      landing-page tokens above, just more steps. */
-  --foreground-008: oklch(0.22 0.005 80 / 0.08);
   --foreground-010: oklch(0.22 0.005 80 / 0.1);
   --foreground-020: oklch(0.22 0.005 80 / 0.2);
 
@@ -110,11 +109,9 @@
   --muted: var(--muted-foreground);
   --muted-faint: color-mix(in oklab, var(--muted) 60%, transparent);
   --accent-strong: var(--primary);
-  --accent-soft: var(--accent);
   --accent-faint: var(--primary-010);
   --success: var(--primary);
   --danger: oklch(0.46 0.16 28);
-  --danger-soft: oklch(0.97 0.018 28);
 
   /* Status tones — the single source of truth for every health colour
      on a dashboard (sparklines, dots, badges). A component sets

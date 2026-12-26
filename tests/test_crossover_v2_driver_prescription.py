@@ -1870,7 +1870,3 @@ def test_without_an_incumbent_record_the_displacement_is_unknown_not_zero(tmp_pa
     assert prescription.displaced_filters is None
     assert prescription.displaced_boost_db is None
     assert prescription.displaced_boost_role is None
-
-
-_PEAK = {"role": "tweeter", "biquad_type": "Peaking", "freq": 5000.0, "q": 5.0, "gain": -3.0}
-_SHELF = {"role": "woofer", "biquad_type": "Lowshelf", "freq": 100.0, "q": "ignored", "gain": -2.0}

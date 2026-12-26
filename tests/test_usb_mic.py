@@ -537,7 +537,7 @@ def test_writer_writes_each_source_frame_as_two_exact_periods(monkeypatch) -> No
         audio[:ALSA_PERIOD_BYTES],
         audio[ALSA_PERIOD_BYTES:],
     ]
-    assert sink.source_ages_ms() == (50.0,)
+    assert sink.source_age_snapshot().samples_ms == (50.0,)
     assert sink.source_age_snapshot().samples_appended == 1
     sink.close()
 
@@ -876,7 +876,7 @@ def test_relay_parses_v2_header_and_measures_age(monkeypatch) -> None:
         pcm[:ALSA_PERIOD_BYTES],
         pcm[ALSA_PERIOD_BYTES:],
     ]
-    assert _source_age_percentiles(sink.source_ages_ms()) == {
+    assert _source_age_percentiles(sink.source_age_snapshot().samples_ms) == {
         "source_age_ms_p50": 50.0,
         "source_age_ms_p95": 50.0,
         "source_age_ms_p99": 50.0,

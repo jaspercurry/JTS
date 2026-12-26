@@ -655,6 +655,3 @@ def test_the_producers_spatial_support_sets_the_disclosed_cut_floor(tmp_path, n_
     # One position earns only the -6 dB envelope floor; three earn the -10 dB one.
     beyond = [entry.get("cut_beyond_spread_db") for entry in accepted.to_dict()["sides"]["mono"]]
     assert beyond == [pytest.approx(-6.0 - gain * count, abs=0.01) if discloses else None] * count
-
-
-_CUT = {"freq": MODE_HZ, "q": 3.0, "gain": -2.0}

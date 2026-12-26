@@ -21,7 +21,6 @@ from .environment import read_camilla_statefile_config_path
 SCHEMA_VERSION = 1
 BASELINE_PROFILE_KIND = "jts_active_speaker_baseline_profile_candidate"
 
-PROVENANCE_MANUAL = "manual"
 PROVENANCE_MEASURED = "measured"
 PROVENANCE_AUTHORED_BY_MODEL = "authored_by_model"
 PROVENANCE_SET_BY_USER = "set_by_user"

@@ -701,9 +701,6 @@ class AlsaGadgetSink:
         with self._progress_lock:
             return self.last_progress_monotonic
 
-    def source_ages_ms(self) -> tuple[float, ...]:
-        return self.source_age_snapshot().samples_ms
-
     def source_age_snapshot(self) -> SourceAgeSnapshot:
         """Return samples plus the reset generation that owns them."""
 
