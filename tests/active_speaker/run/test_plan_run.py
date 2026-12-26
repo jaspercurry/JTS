@@ -1696,6 +1696,13 @@ async def test_a_take_banks_the_purposes_its_stop_names(name, layout, banked):
     assert {(take["measurement_purpose"], tuple(take["purposes"])) for take in _takes(result.joined())} == banked
 
 
+@pytest.mark.parametrize("name,layout,distance_m", [("speaker/mark", "speaker_mark", 1.0), ("room/seat", "seat_express", None)])
+async def test_a_pose_states_its_mark_distance_and_a_seat_has_none(name, layout, distance_m):
+    result, _, _ = await _run_found(ac.request_for_preset(run_preset(name, layout)),
+                                    caps={"woofer": 0.0, "tweeter": -6.0}, chain_db={"bearing": 100.0, "seat": 100.0})
+    assert {take["mark_distance_m"] for take in _takes(result.joined())} == {distance_m}
+
+
 @pytest.mark.parametrize("purpose,purposes", [("room", ("rear", "room")), ("rear", ("rear", "rear"))])
 def test_a_stop_names_its_purpose_first_and_each_purpose_once(purpose, purposes):
     pose = replace(run_preset("rear/seat", "seat_express").poses[0], repeats=1)
