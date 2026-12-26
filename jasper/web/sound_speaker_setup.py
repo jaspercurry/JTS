@@ -12,7 +12,7 @@ from typing import Any, Mapping, TypedDict
 
 from jasper.active_speaker import commissioning_coordinator, design_draft
 from jasper.active_speaker._common import MINIMUM_CROSSOVER_LABEL
-from jasper.active_speaker.design_inputs import resolve_design_inputs
+from jasper.active_speaker.design_inputs import drivers_by_target, resolve_design_inputs
 from jasper.active_speaker.driver_pad import PAD_KINDS
 from jasper.active_speaker.driver_safety import (
     build_driver_research_context, driver_research_targets, SUPPORTED_ENCLOSURE_KINDS,
@@ -23,6 +23,7 @@ from jasper.active_speaker.level_trim import declared_driver_gains
 from jasper.active_speaker.measurement_programs import PURPOSE_SPEAKER, program_entries, programs_for_topology
 from jasper.active_speaker.output_contract import topology_rear_cabinets
 from jasper.audio_measurement.evidence_reasons import is_available
+from jasper.output.speaker_layout import physical_target_id
 from jasper.output.topology import OutputTopologyError
 from jasper.output.topology_store import load_output_topology, load_output_topology_strict
 from jasper.active_speaker.layout import build_speaker_layout, layout_choices
@@ -139,6 +140,29 @@ def _cardioid_view(topology, profile: Mapping[str, Any] | None) -> dict[str, Any
     }
 
 
+def _share_cards(topology, targets: list[dict[str, Any]], manual: Mapping[str, Any]) -> None:
+    """One card holds both sides of a pair while nothing that a person typed differs (ADR-0477): the right side names
+    the card of the left one. A rear woofer names the card that fills what is left empty in its own."""
+    by_id, rows = {target["target_id"]: target for target in targets}, drivers_by_target(manual)
+
+    def typed(target: Mapping[str, Any]) -> tuple[Any, ...]:
+        row = rows.get(target["target_id"], {})
+        return (target["model"], target["driver_style"],
+                {key: value for key, value in row.items() if key not in ("target_id", "role", "source")})
+
+    left = next((group.id for group in topology.speaker_groups if group.kind == "left"), "")
+    for group in topology.speaker_groups:
+        for channel in group.channels:
+            target = by_id.get(channel.target_id(group.id))
+            card = by_id.get(physical_target_id(left, channel.role, channel.output_variant))
+            front = by_id.get(physical_target_id(group.id, channel.role))
+            if group.kind == "right" and target and card and typed(target) == typed(card):
+                target["same_as"] = card["target_id"]
+                card["label"] = target["label"].replace(group.label, "Both speakers", 1)
+            elif channel.output_variant == "rear" and target and front:
+                target["front"] = front.get("same_as") or front["target_id"]
+
+
 def _layout_issues() -> list[dict[str, Any]]:
     """Why a speaker opens with no layout, when its stored one cannot be read."""
     try:
@@ -217,6 +241,7 @@ def load_setup_view() -> SpeakerSetupView:
                             "model": models.get(target_id) or values.get("model") or
                                      (draft.get("operator_inputs") or {}).get(channel.role, ""),
                             "values": values})
+    _share_cards(topology, targets, manual)
     has_models = bool(targets) and all(target["model"] for target in targets)
     # A refused draft opens where its fix lives: a new import, or the driver cards (#2902).
     stage = ("layout" if not topology.speaker_groups else

@@ -78,6 +78,27 @@ function edit(object, path, value) {
   else parent[key] = value;
 }
 
+const SAME_AS_FRONT = 'Same as the front woofer';
+
+// What is stored: one entry for each output. A card holds both sides of a pair, and a rear woofer
+// without a model or an enclosure gets those of the front woofer.
+function driverDetails() {
+  const models = { ...inputs.target_models }, styles = { ...driverStyles };
+  const rows = Object.fromEntries(structuredClone(manual.drivers).map(row => [row.target_id, row]));
+  for (const { target_id: id, same_as: card, front } of view.draft.targets) {
+    if (card) {
+      models[id] = models[card];
+      if (card in styles) styles[id] = styles[card];
+      rows[id] = { ...rows[card], target_id: id };
+    } else if (front) {
+      models[id] ||= models[front];
+      const enclosure = rows[id].cabinet?.enclosure_kind || rows[front]?.cabinet?.enclosure_kind;
+      if (enclosure) edit(rows[id], 'cabinet.enclosure_kind', enclosure);
+    }
+  }
+  return { operator_inputs: { ...inputs, target_models: models }, manual_settings: { ...manual, drivers: Object.values(rows) }, driver_styles: styles };
+}
+
 function driverEdits(target) {
   let driver = manual.drivers.find(item => item.target_id === target.target_id);
   if (!driver) {
@@ -137,12 +158,14 @@ function driverCard(target) {
   const driver = driverEdits(target);
   const pad = driver.pad || { kind: 'none' };
   return h('fieldset', {}, h('legend', {}, target.label),
-    field('Manufacturer and model', inputs.target_models[target.target_id], value => { inputs.target_models[target.target_id] = value; }),
+    field('Manufacturer and model', inputs.target_models[target.target_id], value => { inputs.target_models[target.target_id] = value; },
+      { placeholder: target.front ? SAME_AS_FRONT : '' }),
     target.role === 'tweeter' && field('High-frequency driver type', driverStyles[target.target_id],
       value => { driverStyles[target.target_id] = value; render(); }, { options: [
         { value: '', label: 'Choose a type' }, ...layout.driver_styles] }),
-    target.role !== 'tweeter' && field('Enclosure', driver.cabinet?.enclosure_kind || 'unknown',
-      value => { edit(driver, 'cabinet.enclosure_kind', value); render(); }, { options: view.draft.enclosures }),
+    target.role !== 'tweeter' && field('Enclosure', driver.cabinet?.enclosure_kind || (target.front ? '' : 'unknown'),
+      value => { edit(driver, 'cabinet.enclosure_kind', value); render(); },
+      { options: [...(target.front ? [{ value: '', label: SAME_AS_FRONT }] : []), ...view.draft.enclosures] }),
     driverStyles[target.target_id] === 'compression_driver' && field('Horn or waveguide (if known)', driver.installation?.horn_model,
       value => edit(driver, 'installation.horn_model', value)),
     field('Resistor or L-pad', pad.kind, value => { driver.pad = { kind: value }; render(); }, { options: view.draft.pads }),
@@ -187,14 +210,14 @@ const detailsIssues = () => ['details', 'tune'].includes(view.stage);
 async function postDetails() {
   const sizes = geometryEdits(view.geometry.cabinet_fields);
   if (Object.keys(sizes).length) await postJSON('./setup/geometry', sizes);
-  return postJSON('./setup/details', { operator_inputs: inputs, manual_settings: manual, driver_styles: driverStyles });
+  return postJSON('./setup/details', driverDetails());
 }
 
 function detailsCard() {
   const cabinet = view.geometry.cabinet_fields;
   const card = section('2. Driver details', view.stage === 'details' || (detailsIssues() && view.issues.length > 0),
     detailsIssues() && issueLines(),
-    view.draft.targets.map(driverCard),
+    view.draft.targets.filter(target => !target.same_as).map(driverCard),
     field('Distance between woofer and tweeter centres (mm)', manual.driver_spacing_mm,
       value => edit(manual, 'driver_spacing_mm', value), { type: 'number' }),
     cabinet.length > 0 && cabinetCard(),
@@ -274,7 +297,7 @@ function advancedSettings() {
     h('p.form-hint', {}, 'Blank driver fields use research. Custom values take priority. Remove a custom value to use research again.'),
     h('details', {}, h('summary', {}, 'All resolved values'), h('pre', {}, JSON.stringify(view.draft.resolved, null, 2))),
     editor, button('Save custom settings', () => run(() => postJSON('./setup/details', {
-      operator_inputs: inputs, manual_settings: JSON.parse(editor.value)
+      operator_inputs: driverDetails().operator_inputs, manual_settings: JSON.parse(editor.value)
     }), 'Custom settings saved.')));
 }
 

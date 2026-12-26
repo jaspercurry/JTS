@@ -120,6 +120,31 @@ for (const [source, values, drivers, shown] of [
   assert.deepEqual(row.children.map(text), ['Usable range', shown]);
 });
 
+test('one card stores both sides of a pair, and an empty rear woofer gets the model and enclosure of the front one', async () => {
+  const initial = state('details'), woofer = (target_id, model, card) => ({target_id, role: 'woofer', label: target_id, model, values: {}, ...card});
+  Object.assign(initial.draft, {
+    targets: [woofer('left:woofer', 'W5'), woofer('left:woofer:rear', '', {front: 'left:woofer'}),
+      woofer('right:woofer', 'W5', {same_as: 'left:woofer'}), woofer('right:woofer:rear', '', {same_as: 'left:woofer:rear'})],
+    manual_settings: {drivers: ['left:woofer', 'right:woofer'].map(target_id => ({target_id, role: 'woofer', gain_offset_db: -2}))},
+    enclosures: [{value: 'sealed', label: 'Sealed'}, {value: 'unknown', label: 'Unknown'}], driver_fields: {gain_offset_db: 'Trim'},
+  });
+  const ui = setup(initial, async () => ({setup: initial}));
+  await flush();
+  const front = () => nodes(ui.root).filter(n => n.tag === 'legend').map(text);
+  assert.deepEqual(front().filter(label => label.includes('woofer')), ['left:woofer', 'left:woofer:rear']);
+  const type = (label, event, value) => nodes(nodes(ui.root).find(n => n.tag === 'label' && text(n).startsWith(label)))
+    .find(n => ['input', 'select'].includes(n.tag)).on[event]({target: {value}});
+  type('Manufacturer and model', 'input', 'W6');
+  type('Trim', 'input', '');
+  type('Enclosure', 'change', 'sealed');
+  await ui.button('Save details').click();
+  const {operator_inputs: {target_models}, manual_settings: {drivers}} = ui.requests[0].body;
+  const ids = initial.draft.targets.map(target => target.target_id);
+  assert.deepEqual(target_models, Object.fromEntries(ids.map(id => [id, 'W6'])));
+  assert.deepEqual(Object.fromEntries(drivers.map(({target_id, ...row}) => [target_id, row])),
+    Object.fromEntries(ids.map(id => [id, {role: 'woofer', cabinet: {enclosure_kind: 'sealed'}}])));
+});
+
 const off = {on: false, source: null, stale: false}, on = {on: true, source: 'geometry', stale: false};
 for (const [name, stage, applied, declared, shows, hides] of [
   ['a save turns it on', 'apply', off, {on: true, missing: []}, [/is OFF/, /turns it on/, /not measured/], [/is ON/]],

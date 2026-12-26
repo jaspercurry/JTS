@@ -3928,6 +3928,30 @@ def test_setup_asks_a_normal_speaker_for_its_layout_only_and_keeps_an_active_spe
     assert setup.load_setup_view() == before
 
 
+@pytest.mark.parametrize('rows,own_cards', [
+    ([], set()),
+    ([{'target_id': f'{side}:tweeter', 'role': 'tweeter', 'gain_offset_db': -2} for side in ('left', 'right')], set()),
+    ([{'target_id': 'left:tweeter', 'role': 'tweeter', 'gain_offset_db': -2}], {'right:tweeter'}),
+    ([{'target_id': 'right:woofer', 'role': 'woofer', 'pad': {'kind': 'direct_db', 'attenuation_db': -3}}], {'right:woofer'}),
+], ids=['nothing_typed', 'equal', 'left_only', 'right_only'])
+def test_a_pair_shares_a_card_while_its_typed_values_are_equal(tmp_path, monkeypatch, rows, own_cards):
+    from tests.active_speaker_fixtures import standard_design_draft
+    from tests.test_correction_crossover_v2_endpoints import _seed_baseline_apply_environment
+
+    _seed_baseline_apply_environment(monkeypatch, tmp_path)
+    topology = build_speaker_layout(mono_output_topology(), dict(layout='stereo', crossover='active', channels=3, cardioid=True))
+    save_output_topology(topology)
+    (tmp_path / 'design_draft.json').write_text(json.dumps(
+        {**standard_design_draft(topology), 'manual_settings': {'drivers': rows}}))
+    targets = {target['target_id']: target for target in sound_speaker_setup.load_setup_view()['draft']['targets']}
+    outputs = ('woofer', 'tweeter', 'woofer:rear')
+    assert {target_id: target.get('same_as') for target_id, target in targets.items()} == {
+        **{f'left:{output}': None for output in outputs},
+        **{f'right:{output}': None if f'right:{output}' in own_cards else f'left:{output}' for output in outputs}}
+    assert {target_id: target['front'] for target_id, target in targets.items() if 'front' in target} == {
+        'left:woofer:rear': 'left:woofer'}
+
+
 def test_setup_opens_a_high_pass_without_its_owner_in_its_driver_card(tmp_path, monkeypatch):
     setup, _topology, inputs, _research, path = _stored_setup(tmp_path, monkeypatch, stereo=False)
     _store(path, rows=[{'role': 'tweeter', 'target_id': 'mono:tweeter', 'required_protection_filters': [
