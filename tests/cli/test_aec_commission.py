@@ -67,7 +67,6 @@ def _status(counter: int = 0) -> dict:
                 "write_underrun_count": 0,
                 "write_xrun_count": 0,
                 "write_error_count": 0,
-                "write_recovery_count": 0,
                 "dropped_periods_due_to_full_queue": 0,
                 "dropped_periods_due_to_disconnected_writer": 0,
                 "dropped_periods_while_unavailable": 0,

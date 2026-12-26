@@ -100,7 +100,6 @@ REFERENCE_WRITER_COUNTER_NAMES = (
     "write_underrun_count",
     "write_xrun_count",
     "write_error_count",
-    "write_recovery_count",
     "dropped_periods_due_to_full_queue",
     "dropped_periods_due_to_disconnected_writer",
     "dropped_periods_while_unavailable",

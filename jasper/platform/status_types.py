@@ -164,7 +164,6 @@ class OutputdChipRefWriter(TypedDict):
     snd_pcm_delay_sample_age_ms: float | None
     status: str
     write_error_count: float
-    write_recovery_count: float
     write_underrun_count: float
     write_xrun_count: float
 

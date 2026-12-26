@@ -550,13 +550,8 @@ impl TtsMixer {
         self.publish_pending();
         let summary = FlushSummary::new(requests, flushed, events);
         info!(
-            "event={}.tts_flush requests={} pending_frames={} flushed_frames={} segments={} max_audio_played_ms={}",
-            self.daemon,
-            requests,
-            summary.pending_frames,
-            flushed,
-            summary.segments,
-            summary.max_audio_played_ms,
+            "event={}.tts_flush requests={} flushed_frames={} segments={} max_audio_played_ms={}",
+            self.daemon, requests, flushed, summary.segments, summary.max_audio_played_ms,
         );
         for ack in ack_txs {
             let _ = ack.send(summary.clone());
@@ -1132,7 +1127,7 @@ mod tests {
     }
 
     #[test]
-    fn flush_sync_ack_reports_pending_frames() {
+    fn flush_sync_ack_reports_the_dropped_frames() {
         let mut h = Harness::new();
         h.audio(2);
         h.mixer.drain_commands();
@@ -1142,7 +1137,6 @@ mod tests {
         h.mix(2);
 
         let ack = answer.try_recv().unwrap();
-        assert_eq!(ack.pending_frames, 2);
         assert_eq!(ack.flushed_frames, 2);
     }
 

@@ -26,7 +26,6 @@ pub struct ChipRefWrite {
     pub reference_sequence: u64,
     pub underruns: u64,
     pub xruns: u64,
-    pub recoveries: u64,
     pub write_failed: bool,
 }
 
@@ -74,7 +73,6 @@ pub struct ChipRefStats {
     snd_pcm_delay_sample_ms: AtomicU64,
     write_underruns: AtomicU64,
     write_xruns: AtomicU64,
-    write_recoveries: AtomicU64,
     write_errors: AtomicU64,
     /// Oldest first. Holds its full capacity from the start: the writer thread is
     /// real-time and must not reach the allocator.
@@ -114,7 +112,6 @@ impl ChipRefStats {
             snd_pcm_delay_sample_ms: AtomicU64::new(NEVER_MS),
             write_underruns: AtomicU64::new(0),
             write_xruns: AtomicU64::new(0),
-            write_recoveries: AtomicU64::new(0),
             write_errors: AtomicU64::new(0),
             recent_writes: Mutex::new(VecDeque::with_capacity(CHIP_REF_RECENT_WRITES)),
             sro_estimator: Mutex::new(SroEstimator::new()),
@@ -181,7 +178,6 @@ impl ChipRefStats {
     ) {
         add(&self.write_underruns, write.underruns);
         add(&self.write_xruns, write.xruns);
-        add(&self.write_recoveries, write.recoveries);
         add(&self.write_errors, u64::from(write.write_failed));
         if write.frames_written == 0 {
             return;
@@ -292,7 +288,6 @@ impl ChipRefStats {
                 event_age_ms(uptime_ms, self.snd_pcm_delay_sample_ms.load(Ordering::Relaxed)),
             "write_underrun_count": self.write_underruns,
             "write_xrun_count": self.write_xruns,
-            "write_recovery_count": self.write_recoveries,
             "write_error_count": write_errors,
             "dropped_periods_due_to_full_queue": self.dropped_full_periods,
             "dropped_periods_due_to_disconnected_writer": self.dropped_disconnected_periods,

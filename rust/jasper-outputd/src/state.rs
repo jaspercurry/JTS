@@ -529,7 +529,6 @@ pub(crate) mod tests {
                 reference_sequence: 37,
                 underruns: 3,
                 xruns: 5,
-                recoveries: 7,
                 write_failed: false,
             };
             state.chip_ref.mark_write(write, 119_000, 12288, Some(257));

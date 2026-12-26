@@ -47,7 +47,6 @@ pub struct FlushEvent {
 pub struct FlushSummary {
     ok: bool,
     pub requests: u64,
-    pub pending_frames: u64,
     pub segments: usize,
     pub flushed_frames: u64,
     pub max_audio_played_ms: u64,
@@ -61,7 +60,6 @@ impl FlushSummary {
         Self {
             ok: true,
             requests,
-            pending_frames: flushed_frames,
             segments: events.len(),
             flushed_frames,
             max_audio_played_ms: frames_to_ms(played.unwrap_or(0)),
@@ -120,7 +118,6 @@ mod tests {
             let summary = FlushSummary {
                 ok: true,
                 requests: 7,
-                pending_frames: 12,
                 segments: 1,
                 flushed_frames: 9,
                 max_audio_played_ms: 23,
@@ -137,7 +134,7 @@ mod tests {
             assert_eq!(
                 serde_json::to_value(&summary).unwrap(),
                 json!({
-                    "ok": true, "requests": 7, "pending_frames": 12, "segments": 1,
+                    "ok": true, "requests": 7, "segments": 1,
                     "flushed_frames": 9, "max_audio_played_ms": 23,
                     "events": [{"segment": 4, "kind": "assistant", "provider_item_id": id,
                         "queued_frames": 12, "written_frames": 5, "drained_frames": 3,
@@ -148,7 +145,7 @@ mod tests {
         assert_eq!(
             serde_json::to_value(FlushSummary::new(1, 0, vec![])).unwrap(),
             json!({
-                "ok": true, "requests": 1, "pending_frames": 0, "segments": 0,
+                "ok": true, "requests": 1, "segments": 0,
                 "flushed_frames": 0, "max_audio_played_ms": 0, "events": [],
             })
         );
@@ -174,7 +171,7 @@ mod tests {
         BufReader::new(client).read_line(&mut line).unwrap();
         assert!(server.join().unwrap());
         assert_eq!(
-            serde_json::from_str::<Value>(&line).unwrap()["pending_frames"],
+            serde_json::from_str::<Value>(&line).unwrap()["flushed_frames"],
             8
         );
     }
