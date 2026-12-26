@@ -134,8 +134,7 @@ pub struct LaneResampler {
 
 impl LaneResampler {
     /// `ring_frames` MUST hold `target_fill_frames` + `warmup_cushion_frames` + one
-    /// render period + the kernel radius, or the prefill could never seat. A
-    /// construction failure must degrade to "no resampler", never crash the daemon.
+    /// render period + the kernel radius, or the prefill could never seat.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         channels: usize,
