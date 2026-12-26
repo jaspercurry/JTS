@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping, NamedTuple
 
+import numpy as np
+
 from jasper.active_speaker.takes.curves import PoseCurvePair, parse_curve_complex
 from jasper.active_speaker.takes.round_inputs import round_artifact_dir
 from jasper.audio_measurement.response.magnitude import (
@@ -123,100 +125,46 @@ def _shoulders(lower_freqs, lower_band, upper_band, *, crossover_fc_hz: float):
 
 
 def _resample(freqs_out, freqs_in, tf):
-    import numpy as np
-
     magnitude = np.interp(freqs_out, freqs_in, np.abs(tf))
     phase = np.interp(freqs_out, freqs_in, np.unwrap(np.angle(tf)))
     return magnitude * np.exp(1j * phase)
 
 
-def predicted_null_depth_db(
-    lower_curve: Mapping[str, Any],
-    upper_curve: Mapping[str, Any],
-    *,
-    crossover_fc_hz: float,
-    relative_delay_us: float,
-    inverted_role: str,
-    lower_role: str,
-    upper_role: str,
-) -> float:
-    """The null depth a coordinate would produce, from the two banked transfers.
+class _Branches(NamedTuple):
+    """Two banked branch transfers on the grid their sum is taken on, and the shoulders its depth is read at."""
 
-    One branch is sign-reversed and one delayed; the sum's notch at Fc is read
-    at the shoulders :func:`curve_shoulder_span` derives. A positive
-    ``relative_delay_us`` delays the UPPER branch.
-    """
+    freqs_hz: Any
+    lower: Any
+    upper: Any
+    span: ShoulderSpan
 
-    import numpy as np
 
-    if crossover_fc_hz <= 0.0 or not math.isfinite(crossover_fc_hz):
-        raise DelayLandscapeError("crossover_fc_hz must be positive and finite")
-    if inverted_role not in {lower_role, upper_role}:
-        raise DelayLandscapeError("the inverted role must be one of the two branches")
-
+def _branches(lower_curve: Mapping[str, Any], upper_curve: Mapping[str, Any], *, spec: NullWalkSpec) -> _Branches:
     lower_freqs, lower_tf, lower_band = _curve(
-        lower_curve, field_name="lower curve", expected_role=lower_role
-    )
+        lower_curve, field_name="lower curve", expected_role=spec.negative_delay_target)
     upper_freqs, upper_tf, upper_band = _curve(
-        upper_curve, field_name="upper curve", expected_role=upper_role
-    )
-
-    freqs, span = _shoulders(
-        lower_freqs, lower_band, upper_band, crossover_fc_hz=crossover_fc_hz
-    )
-
+        upper_curve, field_name="upper curve", expected_role=spec.positive_delay_target)
+    freqs, span = _shoulders(lower_freqs, lower_band, upper_band, crossover_fc_hz=spec.crossover_fc_hz)
     # Resampled in POLAR form: a driver transfer at ~1 m carries milliseconds of
     # acoustic delay, so its phasor turns a full circle every few hundred hertz
     # and interpolating real and imaginary parts would cut the chord, not the
     # arc.
-    lower = _resample(freqs, lower_freqs, lower_tf)
-    upper = _resample(freqs, upper_freqs, upper_tf)
+    return _Branches(freqs, _resample(freqs, lower_freqs, lower_tf), _resample(freqs, upper_freqs, upper_tf), span)
 
+
+def _null_depth_db(branches: _Branches, *, fc_hz: float, relative_delay_us: float) -> float:
+    """The notch depth at Fc with one branch reversed: a positive ``relative_delay_us`` delays the UPPER branch."""
+    freqs, lower, upper, span = branches
     delay_s = float(relative_delay_us) * 1e-6
     if delay_s >= 0.0:
         upper = upper * np.exp(-2j * np.pi * freqs * delay_s)
     else:
         lower = lower * np.exp(2j * np.pi * freqs * delay_s)
-    if inverted_role == upper_role:
-        upper = -upper
-    else:
-        lower = -lower
-
-    return crossover_null_depth_db(
-        freqs, magnitude_db(lower + upper), crossover_fc_hz, shoulders_hz=span.used_hz
-    )
+    # Which branch is reversed turns the whole sum, never its magnitude.
+    return crossover_null_depth_db(freqs, magnitude_db(lower - upper), fc_hz, shoulders_hz=span.used_hz)
 
 
-def curve_shoulder_span(
-    lower_curve: Mapping[str, Any],
-    upper_curve: Mapping[str, Any],
-    *,
-    crossover_fc_hz: float,
-    lower_role: str,
-    upper_role: str,
-) -> ShoulderSpan:
-    """The span a pair of banked curves can carry a null depth over."""
-
-    lower_freqs, _, lower_band = _curve(
-        lower_curve, field_name="lower curve", expected_role=lower_role
-    )
-    _, _, upper_band = _curve(
-        upper_curve, field_name="upper curve", expected_role=upper_role
-    )
-    _, span = _shoulders(
-        lower_freqs, lower_band, upper_band, crossover_fc_hz=crossover_fc_hz
-    )
-    return span
-
-
-def _phase_overlay(
-    lower_curve: Mapping[str, Any],
-    upper_curve: Mapping[str, Any],
-    *,
-    crossover_fc_hz: float,
-    lower_role: str,
-    upper_role: str,
-) -> dict[str, Any]:
+def _phase_overlay(branches: _Branches) -> dict[str, Any]:
     """dphi(f) between the two branches' OWN banked curves: diagnostic only.
 
     No delay and no inversion applied, read on the shared grid across the corner
@@ -224,56 +172,23 @@ def _phase_overlay(
     ``implied_summation_db`` is the two-EQUAL-LEVEL-phasor figure
     ``20*log10(2*cos(dphi/2))``, magnitude-agnostic by construction.
     """
-
-    import numpy as np
-
-    lower_freqs, lower_tf, lower_band = _curve(
-        lower_curve, field_name="lower curve", expected_role=lower_role
-    )
-    upper_freqs, upper_tf, upper_band = _curve(
-        upper_curve, field_name="upper curve", expected_role=upper_role
-    )
-    freqs, span = _shoulders(
-        lower_freqs, lower_band, upper_band, crossover_fc_hz=crossover_fc_hz
-    )
-    lower = _resample(freqs, lower_freqs, lower_tf)
-    upper = _resample(freqs, upper_freqs, upper_tf)
-
+    freqs, lower, upper, span = branches
     lo_hz, hi_hz = span.used_hz
     band = (freqs >= lo_hz) & (freqs <= hi_hz)
-    band_freqs_hz = freqs[band]
-
-    wrapped = (np.angle(upper[band]) - np.angle(lower[band]) + np.pi) % (
-        2 * np.pi
-    ) - np.pi
+    wrapped = (np.angle(upper[band]) - np.angle(lower[band]) + np.pi) % (2 * np.pi) - np.pi
     delta_phase_deg = np.degrees(wrapped)
+    apart = np.abs(delta_phase_deg)
     # wrapped is in (-pi, pi], so the only floor needed is against the exact
     # zero at |dphi| = 180 deg.
-    implied_summation_db = 20.0 * np.log10(
-        np.maximum(2.0 * np.cos(wrapped / 2.0), 1e-12)
-    )
-
-    if delta_phase_deg.size:
-        max_abs_deg = float(np.max(np.abs(delta_phase_deg)))
-        fraction_within_60 = float(
-            np.mean(np.abs(delta_phase_deg) <= PHASE_OVERLAY_TIGHT_DEG)
-        )
-        fraction_within_120 = float(
-            np.mean(np.abs(delta_phase_deg) <= PHASE_OVERLAY_ADDITIVE_DEG)
-        )
-    else:
-        max_abs_deg = float("nan")
-        fraction_within_60 = float("nan")
-        fraction_within_120 = float("nan")
-
+    implied_summation_db = 20.0 * np.log10(np.maximum(2.0 * np.cos(wrapped / 2.0), 1e-12))
     return {
         "band_hz": [float(lo_hz), float(hi_hz)],
-        "freqs_hz": [float(f) for f in band_freqs_hz],
+        "freqs_hz": [float(f) for f in freqs[band]],
         "delta_phase_deg": [float(v) for v in delta_phase_deg],
         "implied_summation_db": [float(v) for v in implied_summation_db],
-        "max_abs_delta_phase_deg": max_abs_deg,
-        "fraction_within_60deg": fraction_within_60,
-        "fraction_within_120deg": fraction_within_120,
+        "max_abs_delta_phase_deg": float(np.max(apart)),
+        "fraction_within_60deg": float(np.mean(apart <= PHASE_OVERLAY_TIGHT_DEG)),
+        "fraction_within_120deg": float(np.mean(apart <= PHASE_OVERLAY_ADDITIVE_DEG)),
     }
 
 
@@ -331,32 +246,11 @@ def compute_landscape(
     except NullWalkError as exc:
         raise DelayLandscapeError(str(exc)) from exc
 
-    span = curve_shoulder_span(
-        lower_curve,
-        upper_curve,
-        crossover_fc_hz=spec.crossover_fc_hz,
-        lower_role=spec.negative_delay_target,
-        upper_role=spec.positive_delay_target,
-    )
-    overlay = _phase_overlay(
-        lower_curve,
-        upper_curve,
-        crossover_fc_hz=spec.crossover_fc_hz,
-        lower_role=spec.negative_delay_target,
-        upper_role=spec.positive_delay_target,
-    )
-    depths = tuple(
-        predicted_null_depth_db(
-            lower_curve,
-            upper_curve,
-            crossover_fc_hz=spec.crossover_fc_hz,
-            relative_delay_us=coordinate,
-            inverted_role=inverted_role,
-            lower_role=spec.negative_delay_target,
-            upper_role=spec.positive_delay_target,
-        )
-        for coordinate in coordinates
-    )
+    if inverted_role not in {spec.negative_delay_target, spec.positive_delay_target}:
+        raise DelayLandscapeError("the inverted role must be one of the two branches")
+    branches = _branches(lower_curve, upper_curve, spec=spec)
+    depths = tuple(_null_depth_db(branches, fc_hz=spec.crossover_fc_hz, relative_delay_us=coordinate)
+                   for coordinate in coordinates)
     best_index = max(
         range(len(coordinates)),
         key=lambda i: (depths[i], -abs(coordinates[i] - spec.geometry_seed_us)),
@@ -376,8 +270,8 @@ def compute_landscape(
         best_coordinate_us=coordinates[best_index],
         best_predicted_null_depth_db=depths[best_index],
         confirmation_coordinates_us=neighbours,
-        shoulders=span,
-        phase_overlay=overlay,
+        shoulders=branches.span,
+        phase_overlay=_phase_overlay(branches),
     )
 
 

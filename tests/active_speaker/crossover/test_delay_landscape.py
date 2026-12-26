@@ -14,7 +14,6 @@ from jasper.active_speaker.crossover.delay_landscape import (
     REFUSAL_SHOULDER_RUN_UP,
     DelayLandscapeError,
     compute_landscape,
-    predicted_null_depth_db,
 )
 from jasper.active_speaker.crossover.delay_sweep import sweep_spec
 
@@ -146,11 +145,7 @@ def test_a_level_mismatch_between_branches_still_locates_the_optimum():
 )
 def test_an_unreadable_curve_refuses_rather_than_inventing_a_landscape(curve):
     with pytest.raises(DelayLandscapeError):
-        predicted_null_depth_db(
-            curve, _curve("tweeter", arrival_us=0.0),
-            crossover_fc_hz=FC_HZ, relative_delay_us=0.0,
-            inverted_role="tweeter", lower_role="woofer", upper_role="tweeter",
-        )
+        compute_landscape(curve, _curve("tweeter", arrival_us=0.0), spec=_spec(), inverted_role="tweeter")
 
 
 def _banded(
@@ -297,7 +292,7 @@ def test_phase_overlay_reads_the_clamp_360_deg_away_the_same():
 
 
 def test_phase_overlay_clamps_into_the_measured_overlap_like_the_shoulders():
-    """The same clamp as :func:`curve_shoulder_span`, on the reference speaker's bands."""
+    """The same clamp as the shoulders, on the reference speaker's bands."""
     fc_hz = 2500.0
     lower = _banded("woofer", JTS3_BANDS[0], fc_hz=fc_hz, arrival_us=100.0)
     upper = _banded("tweeter", JTS3_BANDS[1], fc_hz=fc_hz)
