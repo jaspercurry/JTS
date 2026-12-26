@@ -144,11 +144,11 @@ blockers fixed before merge
   `lint-imports` layers contract and then the lenient, baselined `mypy`
   gate (pyproject.toml config) as steps before pytest, then the
   hardware-free suite in parallel (paid `tests/voice_eval` is never collected
-  by default).
-  Full CI's `pytest` job runs this lane in three shards.
-- **Python static checks** — `ruff check .` runs in the first `pytest` shard,
-  in `scripts/test-fast` and in `pre-commit`; `mypy` runs in
-  `scripts/test-merge`. Existing type debt is baselined; a new error fails.
+  by default). A call with arguments runs pytest alone.
+  Full CI's `pytest` job runs this lane in three shards, by file name.
+- **Python static checks** — CI's `python policy` job runs `ruff check .`,
+  `lint-imports` and `mypy` once. `scripts/test-fast` and `pre-commit` also run
+  ruff. Existing type debt is baselined; a new error fails.
 - **Rust gate** — `scripts/check-rust.sh` owns the pinned-toolchain formatting
   and Clippy pass for the whole workspace, on Linux and on macOS; use it before
   you push a Rust edit. The `rust` CI job runs it, then the Rust unit tests,

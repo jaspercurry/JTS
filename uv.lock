@@ -823,9 +823,6 @@ streambox = [
 ]
 
 [package.dev-dependencies]
-ci-policy = [
-    { name = "pyyaml" },
-]
 dev = [
     { name = "import-linter" },
     { name = "mypy" },
@@ -885,7 +882,6 @@ requires-dist = [
 provides-extras = ["plots", "streambox", "full"]
 
 [package.metadata.requires-dev]
-ci-policy = [{ name = "pyyaml", specifier = "==6.0.3" }]
 dev = [
     { name = "import-linter", specifier = ">=2.15,<2.16" },
     { name = "mypy", specifier = ">=2.3.0,<2.4" },

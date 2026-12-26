@@ -31,18 +31,23 @@ cleanup() {
 trap cleanup EXIT
 
 pytest_bin="$(resolve_lane_tool test-merge pytest PYTEST)" || exit 1
-mypy_bin="$(resolve_lane_tool test-merge mypy MYPY)" || exit 1
-lint_imports_bin="$(resolve_lane_tool test-merge lint-imports LINT_IMPORTS)" || exit 1
 
-# Every tool is resolved before any runs (#1836). Cheapest first: lint-imports takes ~0.2 s, mypy
-# minutes.
-echo "==> lint-imports (layers contract from pyproject.toml)"
-"${lint_imports_bin}"
+# A call with arguments, such as a CI shard, tests a part of the suite. The static gates judge the whole
+# tree, so CI runs them once, in the `python policy` job.
+if (( $# == 0 )); then
+  # Every tool is resolved before any runs (#1836). Cheapest first.
+  mypy_bin="$(resolve_lane_tool test-merge mypy MYPY)" || exit 1
+  lint_imports_bin="$(resolve_lane_tool test-merge lint-imports LINT_IMPORTS)" || exit 1
 
-# No flags, as in CI: pyproject.toml's [tool.mypy] has the version, the files and the baseline. A
-# failure of either gate ends the lane before pytest starts.
-echo "==> mypy (lenient baseline; config from pyproject.toml)"
-"${mypy_bin}"
+  echo "==> lint-imports (layers contract from pyproject.toml)"
+  "${lint_imports_bin}"
+
+  # No flags, as in CI: pyproject.toml's [tool.mypy] has the version, the files and the baseline.
+  echo "==> mypy (lenient baseline; config from pyproject.toml)"
+  "${mypy_bin}"
+else
+  echo "==> lint-imports and mypy skipped: only a call without arguments runs them"
+fi
 
 export JASPER_VOICE_PROVIDER="${JASPER_VOICE_PROVIDER:-gemini}"
 

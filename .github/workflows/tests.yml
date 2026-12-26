@@ -69,11 +69,6 @@ jobs:
           fetch-depth: 0
 
       - uses: ./.github/actions/setup-python-uv
-        # Registered doc-contract tests import jasper packages that pull in
-        # sounddevice, so the docs lane installs what the merge lane can
-        # import rather than curating a second dependency subset.
-        with:
-          install-full: "true"
 
       - name: Cheap syntax and policy validation
         run: |
@@ -167,41 +162,30 @@ jobs:
           echo "shellcheck --severity=warning clean"
 
   python-policy:
+    # The static gates, once for the whole tree: scripts/test-merge leaves lint-imports and mypy out when
+    # its call names targets, as the `pytest` shards do.
     name: python policy
     needs: classify
     if: ${{ needs.classify.outputs.lane == 'full' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-    env:
-      JASPER_VOICE_PROVIDER: gemini
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - uses: ./.github/actions/setup-python-uv
 
-      - name: Install the locked policy test toolchain
-        run: uv sync --locked --group ci-policy
+      - name: Lint (ruff)
+        run: .venv/bin/ruff check .
 
-      - name: Gate pytest on CI-routing policy
-        run: |
-          set -euo pipefail
-          routing_policy_output="$(
-            python3 scripts/ci-classify.py --routing-policy-pytest-targets
-          )"
-          routing_policy_tests=()
-          while IFS= read -r target; do
-            [[ -n "${target}" ]] && routing_policy_tests+=("${target}")
-          done <<< "${routing_policy_output}"
-          if (( ${#routing_policy_tests[@]} == 0 )); then
-            echo "CI routing policy returned no pytest targets" >&2
-            exit 1
-          fi
-          printf 'routing policy: %s\n' "${routing_policy_tests[@]}"
-          .venv/bin/pytest -q --tb=short "${routing_policy_tests[@]}"
+      - name: Import layers (lint-imports)
+        run: .venv/bin/lint-imports
+
+      - name: Types (mypy)
+        run: .venv/bin/mypy
 
   pytest:
     name: pytest (${{ matrix.shard }})
-    needs: [classify, python-policy]
+    needs: classify
     if: ${{ needs.classify.outputs.lane == 'full' }}
     runs-on: ubuntu-latest
     # About twice a slow shard.
@@ -219,14 +203,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - uses: ./.github/actions/setup-python-uv
-        with:
-          install-full: "true"
-
-      - name: Lint (ruff)
-        # Runs before the suite for fast feedback on undefined names /
-        # dead imports.
-        if: strategy.job-index == 0
-        run: .venv/bin/ruff check .
 
       - name: Test (hardware-free)
         env:

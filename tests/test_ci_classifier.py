@@ -483,8 +483,11 @@ def test_workflow_keeps_one_fail_closed_required_aggregate() -> None:
     assert triggers["pull_request"] is None
     assert triggers["push"] == {"branches": ["main"]}
 
-    for flag in ("docs-pytest-targets", "routing-policy-pytest-targets"):
-        assert f"python3 scripts/ci-classify.py --{flag}" in workflow
+    assert "python3 scripts/ci-classify.py --docs-pytest-targets" in workflow
+    # The pytest shards leave the static gates to this job.
+    static = "\n".join(step.get("run", "") for step in jobs["python-policy"]["steps"])
+    for gate in ("ruff check .", "lint-imports", "mypy"):
+        assert f".venv/bin/{gate}" in static
 
     # Branch protection requires the check named `ci`, and it must be able to
     # observe every conditional lane and preflight.
@@ -499,11 +502,9 @@ def test_workflow_keeps_one_fail_closed_required_aggregate() -> None:
         "js",
         "rust",
     ]
-    for job in ("docs", "shell", "python-policy", "js", "rust"):
+    for job in jobs.keys() - {"classify", "ci"}:
         assert jobs[job]["needs"] == "classify", job
         assert "needs.classify.outputs.lane ==" in jobs[job]["if"], job
-    assert jobs["pytest"]["needs"] == ["classify", "python-policy"]
-    assert "needs.classify.outputs.lane ==" in jobs["pytest"]["if"]
 
 
 def test_every_workflow_run_script_parses() -> None:
