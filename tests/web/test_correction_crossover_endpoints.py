@@ -1705,9 +1705,7 @@ def test_graph_refusal_reaches_the_http_client_with_its_code_and_action(
         raise MeasurementGraphRefused("measurement_candidate_required", "candidate-1")
 
     monkeypatch.setattr(correction_handlers, "_handle_crossover_v2_" + handler_name, refuse)
-    handler_cls = correction_setup._make_handler_class(
-        hostname="jts.local", idle_hold=contextlib.nullcontext,
-    )
+    handler_cls = correction_setup._make_handler_class(idle_hold=contextlib.nullcontext)
     handler = handler_cls.__new__(handler_cls)
     handler.path = "/crossover/v2/" + route
     responses = []

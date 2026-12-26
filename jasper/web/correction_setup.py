@@ -18,7 +18,6 @@ from __future__ import annotations
 from jasper.web import correction_crossover_v2_volume as v2volume
 
 import logging
-import os
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from http import HTTPStatus
@@ -62,7 +61,6 @@ from jasper.platform import systemd
 
 class _Handler(WizardHandler):
     #: Bound per server by :func:`_make_handler_class`.
-    hostname: str
     idle_hold: Callable[[str], AbstractContextManager[Any]]
 
     def _send_json(
@@ -306,21 +304,13 @@ def _dispatch_crossover(handler: _Handler) -> None:
 
 def _get_crossover(handler: _Handler) -> None:
     ctx = begin_request(handler)
-    handler._send_html(
-        correction_crossover_flow.render_page(
-            handler.hostname, ctx["csrf_token"],
-        )
-    )
+    handler._send_html(correction_crossover_flow.render_page(ctx["csrf_token"]))
 
 
 def _get_measurements(handler: _Handler) -> None:
     from . import correction_measurements  # lazy: import cost
     ctx = begin_request(handler)
-    handler._send_html(
-        correction_measurements.render_page(
-            handler.hostname, ctx["csrf_token"],
-        )
-    )
+    handler._send_html(correction_measurements.render_page(ctx["csrf_token"]))
 
 
 def _get_measurements_data(handler: _Handler) -> None:
@@ -405,9 +395,7 @@ _POST_ROUTES = {
 
 
 def _make_handler_class(
-    *,
-    hostname: str,
-    idle_hold: Callable[[str], AbstractContextManager[Any]],
+    *, idle_hold: Callable[[str], AbstractContextManager[Any]],
 ) -> type[_Handler]:
     """`idle_hold` is wrapped in `staticmethod` because a plain function stored as
     a class attribute would receive the handler as its first argument."""
@@ -417,23 +405,18 @@ def _make_handler_class(
         post_routes = _POST_ROUTES
         post_run = _run_post_route
 
-    _BoundHandler.hostname = hostname
     _BoundHandler.idle_hold = staticmethod(idle_hold)
     return _BoundHandler
 
 
 def make_server(
     target,
-    *,
-    hostname: str = "jts.local",
-    idle_hold: Callable[[str], AbstractContextManager[Any]] = no_hold,
+    *, idle_hold: Callable[[str], AbstractContextManager[Any]] = no_hold,
 ) -> ThreadingHTTPServer:
     """``idle_hold`` is ``IdleShutdownTracker.hold``: it lets a route keep the
     socket-activated process alive across background work it starts but does not
     await."""
-    return systemd.make_http_server(
-        target, _make_handler_class(hostname=hostname, idle_hold=idle_hold),
-    )
+    return systemd.make_http_server(target, _make_handler_class(idle_hold=idle_hold))
 
 
 async def _restore_protected_neutral_program_graph() -> None:
@@ -546,10 +529,10 @@ def _restore_program_graph() -> bool:
     return True
 
 
-def _start(args, tracker) -> dict[str, Any]:
+def _start(_args, tracker) -> dict[str, Any]:
     # Socket Accept=no + one ExecStart make this the sole recovery owner.
     _recover_crossover_state()
-    return {"hostname": args.hostname, "idle_hold": tracker.hold}
+    return {"idle_hold": tracker.hold}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -563,13 +546,7 @@ def main(argv: list[str] | None = None) -> int:
         8770,
         argv,
         make_server=make_server,
-        extra=lambda parser: parser.add_argument(
-            "--hostname",
-            default=os.environ.get("JASPER_HOSTNAME", "jts.local"),
-            help="speaker hostname used in the cert-download fallback link",
-        ),
         start=_start,
-        detail=lambda args: f"hostname={args.hostname}",
         configure=configure_logging,
     )
 

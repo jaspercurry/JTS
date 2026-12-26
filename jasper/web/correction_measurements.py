@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import html
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -46,7 +45,7 @@ class MeasurementViewRequestError(ValueError):
     """A requested retained measurement is unavailable."""
 
 
-def render_page(hostname: str, csrf_token: str = "") -> bytes:
+def render_page(csrf_token: str = "") -> bytes:
     body = """  <section class="info-card info-card--accent">
     <p class="eyebrow">Saved measurements</p>
     <h2 class="section__title">Frequency response</h2>
@@ -73,7 +72,7 @@ def render_page(hostname: str, csrf_token: str = "") -> bytes:
         body,
         csrf_token=csrf_token,
         page_css_href="/assets/correction/measurements.css",
-        back_href=f"http://{html.escape(hostname, quote=True)}/sound/",
+        back_href="/sound/",
         back_label="Sound",
         main_class="page measurements-page",
         module="/assets/correction/js/measurements.js",

@@ -210,7 +210,7 @@ def test_frequency_view_adds_optional_run_b_without_changing_run_a():
 
 
 def test_measurement_page_uses_the_canonical_shell_and_static_module():
-    page = correction_measurements.render_page("jts.local", "csrf-token").decode()
+    page = correction_measurements.render_page("csrf-token").decode()
 
     assert page.startswith("<!doctype html>")
     assert "/assets/correction/measurements.css?v=" in page

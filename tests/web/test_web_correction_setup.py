@@ -47,20 +47,11 @@ def _saved_passive_layout(tmp_path, monkeypatch):
     save_output_topology(_full_range_stereo(), path)
 
 
-def _render() -> str:
-    return correction_setup._render_page(
-        "jts.local",
-        csrf_token="tok-correction-123456789012345678901234",
-    ).decode("utf-8")
-
-
 def _drive(path: str, method: str = "GET", *, headers=None, body: bytes = b"", wfile=None):
     """Drives one request through the wizard's Handler with no socket. Returns the
     raw response bytes."""
     # A route that spawns background work reads the idle-exit hold off the class.
-    Handler = correction_setup._make_handler_class(
-        hostname="jts.local", idle_hold=nullcontext,
-    )
+    Handler = correction_setup._make_handler_class(idle_hold=nullcontext)
 
     request_line = f"{method} {path} HTTP/1.1\r\n".encode()
     header_lines = b"Host: jts.local\r\n"
@@ -101,7 +92,7 @@ def test_get_crossover_subpath_renders_secure_capture_ui():
 def test_the_crossover_page_shell_copy_is_hardware_blind():
     """No speaker part or room furniture is named: household copy speaks of measured
     evidence, not of device types."""
-    page = correction_crossover_flow.render_page("jts.local").decode().lower()
+    page = correction_crossover_flow.render_page().decode().lower()
     for noun in (
         "horn", "rim", "baffle", "cabinet", "waveguide", "dome", "tweeter",
         "woofer", "driver", "enclosure", "port", "desk", "wall", "floor",
@@ -121,8 +112,15 @@ def test_the_crossover_page_serves_its_active_only_parts_hidden():
             if any(name == "data-active-only" for name, _ in attrs):
                 parts.append(dict(attrs))
 
-    Parts().feed(correction_crossover_flow.render_page("jts.local").decode())
+    Parts().feed(correction_crossover_flow.render_page().decode())
     assert len(parts) == 4 and all("hidden" in attrs for attrs in parts)
+
+
+@pytest.mark.parametrize(("path", "parent"), [
+    ("/crossover/", b"/sound/speaker/"), ("/measurements/", b"/sound/"),
+])
+def test_the_back_links_stay_on_the_address_the_person_opened(path, parent):
+    assert set(re.findall(rb'<a [^>]*href="([^"]*)"', _drive(path))) == {parent}
 
 
 def test_get_measurements_renders_independent_history_page():
@@ -477,7 +475,7 @@ def test_an_apply_400_is_always_recorded_fault_as_error_refusal_as_warning(
 
 
 def test_make_server_smoke():
-    srv = correction_setup.make_server(("127.0.0.1", 0), hostname="jts.local")
+    srv = correction_setup.make_server(("127.0.0.1", 0))
     try:
         assert srv is not None
     finally:

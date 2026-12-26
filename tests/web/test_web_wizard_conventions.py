@@ -368,9 +368,7 @@ _CSRF_HEADERS = {
 _TABLED_WIZARD_FACTORIES = {
     "bluetooth_setup": lambda: bluetooth_setup._make_handler(),
     "chat_setup": chat_setup._make_handler,
-    "correction_setup": lambda: correction_setup._make_handler_class(
-        hostname="jts.local", idle_hold=nullcontext,
-    ),
+    "correction_setup": lambda: correction_setup._make_handler_class(idle_hold=nullcontext),
     "google_setup": _google_handler_cls,
     "home_assistant_setup": lambda: home_assistant_setup._make_handler(
         {"state_path": str(_SCRATCH / "ha.env")},
