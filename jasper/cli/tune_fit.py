@@ -495,12 +495,13 @@ def _fit_bass(args: argparse.Namespace, raw_brief: Any) -> int:
         facts = {"takes": [], "alignment": {}}
     source = bass_source(brief["source"], [(take["take"], take["fit"]) for take in facts["takes"]
                                            if "source_q" in take["fit"]])
+    unfitted = {take["take"]: take["fit"] for take in facts["takes"] if "source_q" not in take["fit"]}
     if source is None:
         return failed(EXIT_REFUSED, NO_BASS_FIT, "this round holds no bass take whose curve fits a corner",
-                      code=NO_BASS_FIT, evidence={"takes": len(facts["takes"])}, next_call=_box_lead(args))
+                      code=NO_BASS_FIT, evidence={"takes": len(facts["takes"]), "unfitted": unfitted}, next_call=_box_lead(args))
     spread = {key: value for key, value in facts["alignment"].get("spread", {}).items() if key != "n_fits"}
-    if source["from"] == "median" and spread:
-        source["spread"] = spread
+    if source["from"] == "median":
+        source.update({key: value for key, value in (("spread", spread), ("unfitted", unfitted)) if value})
     needs = [key for key in BASS_CHOICES if key not in brief]
     try:
         table, stopped = bass_ladder(source, brief)

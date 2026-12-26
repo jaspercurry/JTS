@@ -28,11 +28,11 @@ from tests.test_tune_walk import DOCUMENT, _Walk, _speaker, _status
 _FITS = ((60.0, 0.9), (64.0, 1.0))
 
 
-def _with_bass(bank: Path) -> Path:
+def _with_bass(bank: Path, fits: tuple[tuple[float, float], ...] = _FITS) -> Path:
     """The banked round, its packet holding one bass set of a seat take per fit."""
     packet = json.loads((bank / PACKET_FILENAME).read_text())
     packet["bass"] = [{"set_id": "bass-set", "takes": [_bass_take(f"b{index}", corner, q, "seat")
-                                                       for index, (corner, q) in enumerate(_FITS)]}]
+                                                       for index, (corner, q) in enumerate(fits)]}]
     (bank / PACKET_FILENAME).write_text(json.dumps(packet))
     return bank
 
@@ -93,6 +93,17 @@ def test_a_typed_source_q_above_the_ceiling_is_the_doors_refusal_and_leads_to_th
         {"value": 1.8, "limit": 1.5, "unit": "Q"})
     assert plan[:2] == ["plan", "--program"] and tune.build_parser(resolve_rounds=False).parse_args(plan)
     assert preset(plan[2]).purposes == (PURPOSE_REFERENCE,) and all(pose.near_field for pose in preset(plan[2]).poses)
+
+
+def test_a_take_the_median_leaves_out_is_named_with_its_reason(tmp_path, capsys):
+    bank, root, base = _room_round(tmp_path, _FLAT)
+    left_out = {"b1": {"reason": "coverage_short", "at_bound": ["source_q"]}}
+
+    _, prices = _fit(capsys, (_with_bass(bank, (*_FITS[:1], (101.0, 1.88))), root, base))
+    _, refused = _fit(capsys, (_with_bass(bank, ((101.0, 1.88),)), root, base))
+
+    assert (prices["source"]["n_fits"], prices["source"]["unfitted"]) == (1, left_out)
+    assert (refused["code"], refused["evidence"]["unfitted"]) == ("fit_no_bass_fit", {"b0": left_out["b1"]})
 
 
 def test_the_section_is_the_one_a_person_writes_by_hand(capsys, bass_round):

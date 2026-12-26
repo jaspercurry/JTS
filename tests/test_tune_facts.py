@@ -263,14 +263,18 @@ def test_the_bass_block_carries_each_takes_fit_its_spread_and_the_box(
                                            if advisory else None)
 
 
-def test_a_take_whose_curve_cannot_place_a_corner_names_why_and_counts_in_no_spread():
-    take = _bass_take("b0", 84.0, 1.0, "seat")
-    take["frequency_curve"] = {**take["frequency_curve"], "trusted_band": None}
+@pytest.mark.parametrize("q,banked,fit", [
+    (1.0, {"trusted_band": None}, {"reason": "take_curves_not_banked"}),
+    (1.8, {}, {"reason": "coverage_short", "at_bound": ["source_q"]}),
+], ids=["no trusted band", "a Q above what the transform takes"])
+def test_a_take_whose_curve_cannot_place_a_corner_names_why_and_counts_in_no_spread(q, banked, fit):
+    take = _bass_take("b0", 84.0, q, "seat")
+    take["frequency_curve"] = {**take["frequency_curve"], **banked}
     packet = {"round_id": "r", "preset": "room/seat", "bass": [{"set_id": "s", "takes": [take]}]}
 
     facts = round_facts(packet, banked_at=None, stage="bass")["facts"]
 
-    assert facts["takes"][0]["fit"] == {"reason": "take_curves_not_banked"}
+    assert facts["takes"][0]["fit"] == fit
     assert facts["alignment"]["spread"] == {"n_fits": 0}
 
 

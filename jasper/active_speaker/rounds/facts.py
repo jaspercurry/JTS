@@ -360,7 +360,8 @@ def _bass(packet: Mapping[str, Any], round_id: str, unviewed: Mapping[str, str],
 
 
 def _take_fit(record: Mapping[str, Any], take: Mapping[str, Any]) -> dict[str, Any]:
-    """The sealed-box corner and Q the take's curve fits as played, or the reason it fits none."""
+    """The sealed-box corner and Q the take's curve fits as played, or the reason it fits none and which of the two
+    stopped on the fit's bound."""
     try:
         fit = take_alignment(record, take.get("frequency_curve") or {}, take.get("bands") or ())
     except EvidenceUnavailable as exc:
@@ -368,7 +369,8 @@ def _take_fit(record: Mapping[str, Any], take: Mapping[str, Any]) -> dict[str, A
     except ValueError:
         return {"reason": REASON_UNREADABLE}
     if fit["status"] != "available":
-        return {"reason": fit["reason"]}
+        at_bound = fit["detail"].get("at_bound")
+        return {"reason": fit["reason"], **({"at_bound": at_bound} if at_bound else {})}
     return {key: fit[key] for key in ("source_hz", "source_q", "residual_db", "band_hz")}
 
 
