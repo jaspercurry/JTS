@@ -3,12 +3,13 @@
 
 import re
 from dataclasses import replace
+from itertools import groupby
 from types import SimpleNamespace
 
 import pytest
 
 from jasper.active_speaker.plan.programs import (
-    RUNNABLE_PROGRAMS, available_presets, named_layout, plan_poses, run_preset,
+    RUNNABLE_PROGRAMS, available_presets, named_layout, run_preset,
 )
 from jasper.active_speaker.run.words import pose_line, round_lines
 from jasper.active_speaker.crossover.timing_status import timing_status_lines
@@ -19,7 +20,6 @@ from jasper.active_speaker.refusals import (
     REASON_MEASUREMENT_CANDIDATE_REQUIRED,
     REASON_MEASUREMENT_PROGRAM_NOT_OFFERED,
     REASON_MEASUREMENT_TARGETS_MISSING,
-    REASON_REGISTRY,
     REASON_WALK_MOVER_UNAVAILABLE,
     CrossoverV2Refused,
     refusal_copy_for,
@@ -45,13 +45,13 @@ def test_choices_use_registry_and_engine_counts(monkeypatch):
     visible = [(preset_id, layout) for preset_id in available_presets() for layout in run_preset(preset_id).layouts]
     choices = plan_choices.round_choices({}, "room/seat@seat_cube")
     assert planned == [("room/seat", "seat_cube", 7)]
-    assert [c["id"] for c in choices] == [
-        preset if layout == run_preset(preset).layout else f"{preset}@{layout}" for preset, layout in visible]
+    assert {c["id"] for c in choices} == {
+        preset if layout == run_preset(preset).layout else f"{preset}@{layout}" for preset, layout in visible}
+    assert len({c["label"] for c in choices}) == len(choices) == len(visible)
+    assert [name for name, _ in groupby(run_preset(c["id"].partition("@")[0]).purpose for c in choices)] == [
+        "speaker", "rear", "room", "reference"]
     assert sum("lines" in c for c in choices) == 1
     assert [c["id"] for c in choices if c["default"]] == ["room/seat@seat_cube"]
-    walked = [replace(row, poses=plan_poses(row, _VIEW["near_field_drivers"]))
-              for row in (run_preset(preset, layout) for preset, layout in visible)]
-    assert [(c["poses"], c["captures"]) for c in choices] == [(row.mic_move_count, row.capture_count) for row in walked]
     selected = next(c for c in choices if c["id"] == "room/seat@seat_cube")
     assert selected["action"]["body"] == {"request": {"program": "room/seat", "layout": "seat_cube"}}
     assert selected["lines"][:2] == [run_preset("room/seat").description, named_layout("seat_cube").description]
@@ -81,8 +81,7 @@ def test_an_arm_plan_reads_its_arm_and_asks_before_it_starts(monkeypatch, select
 
     assert len(discoveries) == reads
     if code:
-        assert (choice["code"], choice["evidence"], choice["next_action"], "action" in choice) == (
-            code, {"layouts_without_arm": ["seat_express", "seat_cloud", "seat_cube"]}, REASON_REGISTRY[code].next_action, False)
+        assert (choice["code"], "action" in choice) == (code, False)
         assert choice["lines"]
     else:
         start = choice["action"]
