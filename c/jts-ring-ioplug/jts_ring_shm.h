@@ -157,7 +157,6 @@ typedef struct {
     jts_ring_geometry_t geometry;
     uint64_t write_seq;  // local mirror of the header write_seq
     size_t slot_bytes;
-    size_t samples_per_slot;
     uint64_t published_slots;
     uint64_t drop_no_reader;   // no live reader
     uint64_t full_waits;       // publishes that had to wait for space
@@ -175,7 +174,6 @@ typedef struct {
 typedef enum {
     JTS_RING_PUBLISH_OK = 0,      // published into the ring
     JTS_RING_PUBLISH_DROPPED = 1, // no live reader: free-ran, dropped the frames
-    JTS_RING_PUBLISH_ERROR = -1,  // fatal (should not happen mid-run)
 } jts_ring_publish_result_t;
 
 // The reader's attached ring (Ring A capture). The writer borrows read_seq only
@@ -189,15 +187,12 @@ typedef struct {
     uint64_t read_seq;   // local mirror of the header read_seq
     uint64_t last_epoch; // last-observed writer_epoch; a change = writer reattach
     size_t slot_bytes;
-    size_t samples_per_slot;
     int saw_filled;      // 0 until the first Filled read (startup-vs-steady empty split)
     uint64_t frames_read_slots;
     uint64_t empty_reads;        // ring-empty reads AFTER the first fill
     uint64_t startup_empty_reads; // ring-empty reads BEFORE the first fill
     uint64_t reader_resyncs;     // W - R > n_slots; should be 0
-    uint64_t attach_resyncs;     // resyncs at attach (1 iff write_seq > 0)
     uint64_t epoch_resets;       // writer reattached
-    uint64_t occupancy;          // W - R at the last read
 } jts_ring_reader_t;
 
 typedef enum {

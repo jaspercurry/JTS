@@ -318,14 +318,12 @@ typedef struct {
     jts_ring_geometry_t geometry;
     uint64_t read_seq;
     size_t slot_bytes;
-    size_t samples_per_slot;
 } test_reader_t;
 
 static void reader_attach(test_reader_t *r, const jts_ring_writer_t *w) {
     r->base = w->base;
     r->geometry = w->geometry;
     r->slot_bytes = w->slot_bytes;
-    r->samples_per_slot = w->samples_per_slot;
     jts_ring_header_t *h = (jts_ring_header_t *)r->base;
     // Resync to the writer tip, as the Rust reader's attach does.
     uint64_t wseq = atomic_load_explicit(&h->write_seq, memory_order_acquire);
@@ -526,7 +524,8 @@ static void test_wide_slot_publish_consume_roundtrip(void) {
     // corrupts samples_per_slot must fail the CHECK below, not undersize this
     // malloc into a heap overflow.
     size_t n = 128 * 6; // period_frames * channels == 768 i32 samples
-    CHECK(w.samples_per_slot == n, "wide writer samples_per_slot == 128 * 6");
+    CHECK(jts_ring_samples_per_slot(&w.geometry) == n,
+          "wide writer samples_per_slot == 128 * 6");
     int32_t *payload = malloc(n * sizeof(int32_t));
     // Values outside the i16 range in every channel: a narrow copy path
     // truncates them, and the per-channel offset makes a channel-stride bug
@@ -566,7 +565,7 @@ static void test_publish_consume_roundtrip(void) {
     test_reader_t r;
     reader_attach(&r, &w);
 
-    size_t n = w.samples_per_slot;
+    size_t n = jts_ring_samples_per_slot(&w.geometry);
     int16_t *payload = malloc(n * sizeof(int16_t));
     for (size_t i = 0; i < n; i++) payload[i] = (int16_t)(i * 3 - 5);
 
@@ -594,7 +593,7 @@ static void test_ping_pong_bounding(void) {
     test_reader_t r;
     reader_attach(&r, &w);
 
-    size_t n = w.samples_per_slot;
+    size_t n = jts_ring_samples_per_slot(&w.geometry);
     int16_t *s = calloc(n, sizeof(int16_t));
     for (size_t i = 0; i < n; i++) s[i] = 1;
 
@@ -628,7 +627,7 @@ static void test_no_reader_free_run_drop(void) {
     jts_ring_writer_t w;
     CHECK(jts_ring_writer_open(path, &g, &w) == 0, "writer open");
 
-    size_t n = w.samples_per_slot;
+    size_t n = jts_ring_samples_per_slot(&w.geometry);
     int16_t *s = calloc(n, sizeof(int16_t));
     int ok = 0, dropped = 0;
     for (int i = 0; i < 10; i++) {
@@ -734,7 +733,7 @@ static void test_no_reader_pointer_keeps_advancing(void) {
     jts_ring_writer_t w;
     CHECK(jts_ring_writer_open(path, &g, &w) == 0, "writer open");
 
-    size_t n = w.samples_per_slot;
+    size_t n = jts_ring_samples_per_slot(&w.geometry);
     int16_t *s = calloc(n, sizeof(int16_t));
     const uint32_t period = g.period_frames;
 
@@ -777,7 +776,7 @@ static void test_gate_faithful_dead_ring_opens_without_publish(void) {
     jts_ring_writer_t w;
     CHECK(jts_ring_writer_open(path, &g, &w) == 0, "writer open");
 
-    size_t n = w.samples_per_slot;
+    size_t n = jts_ring_samples_per_slot(&w.geometry);
     int16_t *s = calloc(n, sizeof(int16_t));
     const uint32_t period = g.period_frames;
 
@@ -824,7 +823,7 @@ static void test_reader_attach_midplay_hw_ptr_monotonic(void) {
     jts_ring_writer_t w;
     CHECK(jts_ring_writer_open(path, &g, &w) == 0, "writer open");
 
-    size_t n = w.samples_per_slot;
+    size_t n = jts_ring_samples_per_slot(&w.geometry);
     int16_t *s = calloc(n, sizeof(int16_t));
     int16_t *out = calloc(n, sizeof(int16_t));
     const uint32_t period = g.period_frames;
@@ -911,7 +910,7 @@ static void test_alias_live_reader_drain_gap(void) {
     test_reader_t r;
     reader_attach(&r, &w);
 
-    size_t n = w.samples_per_slot;
+    size_t n = jts_ring_samples_per_slot(&w.geometry);
     int16_t *s = calloc(n, sizeof(int16_t));
     int16_t *out = calloc(n, sizeof(int16_t));
     const uint32_t period = g.period_frames;
@@ -970,7 +969,7 @@ static void test_alias_dead_flip_at_full_ring(void) {
     test_reader_t r;
     reader_attach(&r, &w);
 
-    size_t n = w.samples_per_slot;
+    size_t n = jts_ring_samples_per_slot(&w.geometry);
     int16_t *s = calloc(n, sizeof(int16_t));
     const uint32_t period = g.period_frames;
     ioplug_model_t m = ioplug_model_new(&g);
@@ -985,9 +984,13 @@ static void test_alias_dead_flip_at_full_ring(void) {
     uint64_t raw_before = m.ptr.last_reported;
     uint64_t hw_before = m.alsa_hw_ptr;
 
+    jts_ring_header_t *h = (jts_ring_header_t *)w.base;
+    atomic_store_explicit(&h->reader_heartbeat_ns,
+                          jts_ring_monotonic_ns() + 1000000000ull, memory_order_relaxed);
+    CHECK(jts_ring_writer_reader_is_live(&w), "a heartbeat ahead of the clock sample is live");
+
     // The reader DIES: read_seq does not change, so the discount is the only
     // thing that moves.
-    jts_ring_header_t *h = (jts_ring_header_t *)w.base;
     atomic_store_explicit(&h->reader_heartbeat_ns, 1, memory_order_relaxed);
     CHECK(!jts_ring_writer_reader_is_live(&w), "reader now dead (stale heartbeat)");
 
@@ -1032,7 +1035,7 @@ static void test_alias_dead_to_live_recovery(void) {
     jts_ring_writer_t w;
     CHECK(jts_ring_writer_open(path, &g, &w) == 0, "writer open");
 
-    size_t n = w.samples_per_slot;
+    size_t n = jts_ring_samples_per_slot(&w.geometry);
     int16_t *s = calloc(n, sizeof(int16_t));
     int16_t *out = calloc(n, sizeof(int16_t));
     const uint32_t period = g.period_frames;
@@ -1089,7 +1092,7 @@ static void test_reader_returns_after_free_run_resyncs(void) {
     jts_ring_writer_t w;
     CHECK(jts_ring_writer_open(path, &g, &w) == 0, "writer open");
 
-    size_t n = w.samples_per_slot;
+    size_t n = jts_ring_samples_per_slot(&w.geometry);
     int16_t *s = calloc(n, sizeof(int16_t));
     int16_t *out = calloc(n, sizeof(int16_t));
 
@@ -1749,7 +1752,7 @@ static void test_can_accept_semantics(void) {
     jts_ring_writer_t w;
     CHECK(jts_ring_writer_open(path, &g, &w) == 0, "writer open");
 
-    size_t n = w.samples_per_slot;
+    size_t n = jts_ring_samples_per_slot(&w.geometry);
     int16_t *s = calloc(n, sizeof(int16_t));
 
     CHECK(jts_ring_writer_can_accept(&w) == 1, "empty ring accepts");
@@ -1786,7 +1789,7 @@ static void test_deep_ring_16_slots(void) {
     test_reader_t r;
     reader_attach(&r, &w);
 
-    size_t n = w.samples_per_slot;
+    size_t n = jts_ring_samples_per_slot(&w.geometry);
     int16_t *s = calloc(n, sizeof(int16_t));
     int16_t *out = calloc(n, sizeof(int16_t));
 
@@ -1822,7 +1825,7 @@ static void test_occupancy_tracks_reader_drain(void) {
     test_reader_t r;
     reader_attach(&r, &w);
 
-    size_t n = w.samples_per_slot;
+    size_t n = jts_ring_samples_per_slot(&w.geometry);
     int16_t *s = calloc(n, sizeof(int16_t));
     int16_t *out = calloc(n, sizeof(int16_t));
 
@@ -1869,7 +1872,7 @@ static void test_drain_flush_partial_slot(void) {
     test_reader_t r;
     reader_attach(&r, &w);
 
-    size_t n = w.samples_per_slot;            // frames*channels
+    size_t n = jts_ring_samples_per_slot(&w.geometry);            // frames*channels
     const uint32_t period = g.period_frames;
     // A PARTIAL stage: k real frames, the rest zero-padded as jts_ring_drain
     // does.
@@ -1922,7 +1925,7 @@ static void test_reader_roundtrip_vs_writer(void) {
     jts_ring_reader_t r;
     CHECK(jts_ring_reader_open(path, &g, &r) == 0, "reader open");
 
-    size_t n = w.samples_per_slot;
+    size_t n = jts_ring_samples_per_slot(&w.geometry);
     int16_t *s = calloc(n, sizeof(int16_t));
     int16_t *out = calloc(n, sizeof(int16_t));
 
@@ -1959,7 +1962,7 @@ static void test_reader_attach_resync_drops_stale(void) {
     jts_ring_writer_t w;
     CHECK(jts_ring_writer_open(path, &g, &w) == 0, "writer open");
 
-    size_t n = w.samples_per_slot;
+    size_t n = jts_ring_samples_per_slot(&w.geometry);
     int16_t *s = calloc(n, sizeof(int16_t));
     for (int i = 0; i < 10; i++) {
         mark_slot(s, n, (int16_t)(i * 10));
@@ -1972,7 +1975,6 @@ static void test_reader_attach_resync_drops_stale(void) {
     jts_ring_reader_t r;
     CHECK(jts_ring_reader_open(path, &g, &r) == 0, "reader attach after writer ran ahead");
     CHECK(r.read_seq == wseq_at_attach, "reader resynced read_seq = write_seq");
-    CHECK(r.attach_resyncs == 1, "counted one attach resync");
     int16_t *out = calloc(n, sizeof(int16_t));
     CHECK(jts_ring_reader_consume(&r, out) == JTS_RING_SLOT_EMPTY,
           "post-resync ring is EMPTY (stale slots dropped, no replay)");
@@ -1996,7 +1998,7 @@ static void test_reader_defensive_resync_on_overrun(void) {
     jts_ring_reader_t r;
     CHECK(jts_ring_reader_open(path, &g, &r) == 0, "reader open");
 
-    size_t n = w.samples_per_slot;
+    size_t n = jts_ring_samples_per_slot(&w.geometry);
     int16_t *s = calloc(n, sizeof(int16_t));
     int16_t *out = calloc(n, sizeof(int16_t));
 
@@ -2057,6 +2059,10 @@ static void test_reader_ebusy_second_reader(void) {
           "dead foreign reader does not block a fresh attach");
     CHECK(atomic_load_explicit(&h->reader_pid, memory_order_relaxed) == (uint64_t)getpid(),
           "fresh attach took ownership (our pid)");
+    jts_ring_reader_t r4;
+    CHECK(jts_ring_reader_open(path, &g, &r4) == 0,
+          "our own live pid does not block a re-prepare");
+    jts_ring_reader_close(&r4);
 
     (void)pid1;
     jts_ring_reader_close(&r3);
@@ -2174,6 +2180,13 @@ static void test_writer_ebusy_second_writer(void) {
               == (uint64_t)getpid(),
           "the fresh attach took ownership from the dead foreign writer");
     jts_ring_writer_close(&w5);
+
+    // (6) Our OWN pid, with the heartbeat that w5 just stamped, does not block.
+    atomic_store_explicit(&hf->writer_pid, (uint64_t)getpid(), memory_order_relaxed);
+    jts_ring_writer_t w6;
+    CHECK(jts_ring_writer_open(path, &g, &w6) == 0,
+          "our own live pid does not block a fresh attach");
+    jts_ring_writer_close(&w6);
 
     jts_ring_reader_close(&rr);
     unlink(path);
@@ -2451,7 +2464,7 @@ static void test_capture_pointer_advances_on_publish(void) {
     jts_ring_reader_t r;
     CHECK(jts_ring_reader_open(path, &g, &r) == 0, "reader open");
     cap_model_t m = cap_model_new(&g);
-    size_t n = w.samples_per_slot;
+    size_t n = jts_ring_samples_per_slot(&w.geometry);
     int16_t *s = calloc(n, sizeof(int16_t));
     int16_t *out = calloc(n, sizeof(int16_t));
 
@@ -2488,7 +2501,7 @@ static void test_capture_alias_writer_burst_gap(void) {
     jts_ring_reader_t r;
     CHECK(jts_ring_reader_open(path, &g, &r) == 0, "reader open");
     cap_model_t m = cap_model_new(&g);
-    size_t n = w.samples_per_slot;
+    size_t n = jts_ring_samples_per_slot(&w.geometry);
     int16_t *s = calloc(n, sizeof(int16_t));
 
     (void)cap_model_avail(&m, &r);
@@ -2533,7 +2546,7 @@ static void test_capture_alias_writer_death_flip(void) {
     jts_ring_reader_t r;
     CHECK(jts_ring_reader_open(path, &g, &r) == 0, "reader open");
     cap_model_t m = cap_model_new(&g);
-    size_t n = w.samples_per_slot;
+    size_t n = jts_ring_samples_per_slot(&w.geometry);
     int16_t *s = calloc(n, sizeof(int16_t));
     int16_t *out = calloc(n, sizeof(int16_t));
 
@@ -2578,7 +2591,7 @@ static void test_capture_alias_dead_to_live_recovery(void) {
     jts_ring_reader_t r;
     CHECK(jts_ring_reader_open(path, &g, &r) == 0, "reader open");
     cap_model_t m = cap_model_new(&g);
-    size_t n = w1.samples_per_slot;
+    size_t n = jts_ring_samples_per_slot(&w1.geometry);
     int16_t *s = calloc(n, sizeof(int16_t));
     int16_t *out = calloc(n, sizeof(int16_t));
 
@@ -2639,7 +2652,7 @@ static void test_capture_silence_mode_entry_exit(void) {
     jts_ring_reader_t r;
     CHECK(jts_ring_reader_open(path, &g, &r) == 0, "reader open");
     cap_model_t m = cap_model_new(&g);
-    size_t n = w.samples_per_slot;
+    size_t n = jts_ring_samples_per_slot(&w.geometry);
     int16_t *s = calloc(n, sizeof(int16_t));
     int16_t *out = calloc(n, sizeof(int16_t));
 
@@ -2732,7 +2745,7 @@ static void test_capture_armed_silence_commitment_no_phantom_avail(void) {
     jts_ring_reader_t r;
     CHECK(jts_ring_reader_open(path, &g, &r) == 0, "reader open");
     cap_model_t m = cap_model_new(&g);
-    size_t n = w.samples_per_slot;
+    size_t n = jts_ring_samples_per_slot(&w.geometry);
     int16_t *s = calloc(n, sizeof(int16_t));
     int16_t *out = calloc(n, sizeof(int16_t));
     jts_ring_header_t *h = (jts_ring_header_t *)w.base;
@@ -2794,7 +2807,7 @@ static void test_capture_avail_implies_deliverable(void) {
     jts_ring_reader_t r;
     CHECK(jts_ring_reader_open(path, &g, &r) == 0, "reader open");
     cap_model_t m = cap_model_new(&g);
-    size_t n = w.samples_per_slot;
+    size_t n = jts_ring_samples_per_slot(&w.geometry);
     int16_t *s = calloc(n, sizeof(int16_t));
     int16_t *out = calloc(n, sizeof(int16_t));
     jts_ring_header_t *h = (jts_ring_header_t *)w.base;
@@ -2856,7 +2869,7 @@ static void test_capture_occupancy_clamp_prevents_phantom_avail(void) {
     jts_ring_reader_t r;
     CHECK(jts_ring_reader_open(path, &g, &r) == 0, "reader open");
     cap_model_t m = cap_model_new(&g);
-    size_t n = w.samples_per_slot;
+    size_t n = jts_ring_samples_per_slot(&w.geometry);
     int16_t *s = calloc(n, sizeof(int16_t));
     int16_t *out = calloc(n, sizeof(int16_t));
     jts_ring_header_t *h = (jts_ring_header_t *)w.base;
@@ -2901,7 +2914,7 @@ static void test_capture_destage_partial_reads(void) {
     CHECK(jts_ring_writer_open(path, &g, &w) == 0, "writer open");
     jts_ring_reader_t r;
     CHECK(jts_ring_reader_open(path, &g, &r) == 0, "reader open");
-    size_t spp = w.samples_per_slot; // 128 * 2 = 256
+    size_t spp = jts_ring_samples_per_slot(&w.geometry); // 128 * 2 = 256
     int16_t *s = calloc(spp, sizeof(int16_t));
     for (size_t f = 0; f < g.period_frames; f++) {
         s[f * 2 + 0] = (int16_t)(f + 1);       // L
@@ -3558,7 +3571,7 @@ static void test_pace_readerless_writer_is_clock_paced_not_free_running(void) {
     g.n_slots = 16;
     jts_ring_writer_t w;
     CHECK(jts_ring_writer_open(path, &g, &w) == 0, "writer open");
-    size_t n = w.samples_per_slot;
+    size_t n = jts_ring_samples_per_slot(&w.geometry);
     int16_t *s = calloc(n, sizeof(int16_t));
 
     ioplug_model_t m = ioplug_model_new(&g);
