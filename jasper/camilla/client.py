@@ -34,60 +34,42 @@ from jasper.camilla.volume_owner import volume_owner
 if TYPE_CHECKING:
     from camilladsp import CamillaClient
 
-# `camilladsp` is a Pi-side runtime dep (pycamilladsp wraps the Rust binary's
-# websocket API). Lazy-imported in `CamillaController._ensure` — the only
-# place it's used at runtime — so this module can be imported on a dev
-# machine without camilladsp in the venv. Parallel to the sounddevice /
-# openwakeword treatment in mic_capture.py and wake.py. The `CamillaClient`
-# type annotations on `_client` and `_ensure`'s return are strings thanks
-# to `from __future__ import annotations`, so they need nothing at import
-# time. (Production code instantiates CamillaController in voice_daemon /
-# web setup / control server; tests use fakes.)
+# `camilladsp` is a Pi-side runtime dependency that a dev machine may lack, so
+# `CamillaController._ensure` imports it lazily.
 
 logger = logging.getLogger(__name__)
 
 MIN_MAIN_VOLUME_DB = -150.0
 MAX_MAIN_VOLUME_DB = DEFAULT_VOLUME_LIMIT_DB
 
-# pycamilladsp's pinned websocket-client transport does not pass a timeout to
-# ``create_connection``. websocket-client copies its process-wide default onto
-# each new WebSocket's socket, so changing that default around connect is the
-# narrowest seam that bounds both the handshake/GetVersion exchange and every
-# later command/recv on that connection. The setting is global; serialize the
-# temporary override across every CamillaController instance and restore it on
-# every exit path.
+# Seconds. The pinned pycamilladsp passes no timeout to ``create_connection``,
+# and websocket-client copies its process-wide default onto each new socket. So
+# setting that default around connect bounds the handshake and every later
+# command on the connection. The default is global: the lock serializes the
+# override across controllers.
 CAMILLA_OPERATION_TIMEOUT_S = 2.0
 CAMILLA_ATTEMPT_BUDGET_S = 5.0
 # Seconds after a failed call during which the transport is presumed still
 # wedged, so the zero-delay reconnect retry is skipped. Remove this memory if
-# event=camilla.call_abandoned stops appearing in a month of jts3/jts4 logs
-# after the outputd-side camilla recovery lands.
+# event=camilla.call_abandoned stops appearing in a month of speaker logs.
 CAMILLA_FAILURE_MEMORY_S = 1.0
 _WEBSOCKET_DEFAULT_TIMEOUT_LOCK = threading.Lock()
 
-# CamillaDSP ramps main volume changes over `volume_ramp_time`, which is
-# 400 ms when a config leaves it unset — as every JTS config does, pinned by
-# `tests/test_camilla_volume_ramp_default.py`. Hold the duck slightly past
-# that so the fade has finished.
+# CamillaDSP ramps a main-volume change over `volume_ramp_time`: 400 ms unset,
+# as in every JTS config. The hold is slightly longer, so the fade has finished.
 MAIN_VOLUME_RAMP_SETTLE_S = 0.45
 
-# How far a graph mutation ducks the main fader before swapping. The reload
-# discontinuity itself is not what sizes this: an un-ducked swap measured
-# 7-8 dB below the ambient floor's own sample-to-sample delta. What the duck
-# covers is the broadband gain step between two DIFFERENT graphs, whose size
-# is the headroom charge the outgoing graph carried — 22.5 dB is the largest
-# a shipped profile has been measured to hold. 25 dB clears that, and is the
-# shipped `JASPER_DUCK_DB`, so out of the box a swap and a cue duck by the
-# same amount. See ADR-0213.
+# How far a graph mutation ducks the main fader before the swap. It covers the
+# broadband gain step between two graphs: the outgoing graph's headroom charge,
+# at most 22.5 dB measured on a shipped profile. See ADR-0213.
 GRAPH_SWAP_DUCK_DB = 25.0
 
 _T = TypeVar("_T")
 
-# "What the fader should read right now, ignoring any duck." `VolumeCoordinator`
-# owns that fact and is not constructible from here (it needs persistence and
-# the renderer backend), so a process that has one registers it. Per process
-# rather than per controller: graph swaps run on ad-hoc `primary_controller()`
-# instances no coordinator ever sees.
+# What the fader should read now, ignoring any duck. `VolumeCoordinator` owns
+# that fact and cannot be constructed here, so a process that has one registers
+# it. Per process, not per controller: graph swaps run on short-lived
+# `primary_controller()` instances that no coordinator sees.
 CanonicalTargetDbProvider = Callable[[], Awaitable[float]]
 
 _canonical_target_db_provider: CanonicalTargetDbProvider | None = None
@@ -96,7 +78,6 @@ _canonical_target_db_provider: CanonicalTargetDbProvider | None = None
 def set_canonical_target_db_provider(
     provider: CanonicalTargetDbProvider | None,
 ) -> None:
-    """Register this process's canonical main_volume target."""
     global _canonical_target_db_provider
     _canonical_target_db_provider = provider
 
@@ -112,9 +93,8 @@ class _ThreadAttempt:
 def _coerce_main_volume_db(db: float) -> float:
     """Validate and clamp Camilla's process-wide main fader.
 
-    CamillaDSP itself can accept positive gain unless the loaded YAML
-    has `devices.volume_limit` set. This wrapper is the runtime
-    defense-in-depth boundary for every Python caller.
+    CamillaDSP accepts positive gain unless the loaded YAML sets
+    `devices.volume_limit`, so every Python write passes this clamp too.
     """
     try:
         value = float(db)
@@ -135,7 +115,8 @@ def _coerce_main_volume_db(db: float) -> float:
 
 
 def _level_pair(levels: Sequence[float | None] | None) -> tuple[float, float]:
-    """Normalize Camilla's channel-meter return shape."""
+    """(left, right) in dBFS. A right channel with no value repeats the left one; a
+    left channel with no value is ``-inf``."""
     if not levels:
         return float("-inf"), float("-inf")
     left = float(levels[0]) if levels[0] is not None else float("-inf")
@@ -148,44 +129,30 @@ def _level_pair(levels: Sequence[float | None] | None) -> tuple[float, float]:
 
 
 def _level_list(levels: Sequence[float | None] | None) -> list[float]:
-    """List analog of `_level_pair`: normalizes Camilla's full per-channel
-    meter return shape without truncating or mirroring down to a stereo
-    pair. Every channel Camilla reports is preserved, in order.
-
-    Per-element ``None`` (an individual channel Camilla reports as silent
-    or unavailable) normalizes to ``float("-inf")``, exactly like
-    `_level_pair`. An empty or missing ``levels`` (no channel data at all)
-    returns an empty list — the list analog of `_level_pair`'s
-    ``(-inf, -inf)`` sentinel pair.
-    """
+    """Every channel in dBFS, in order. A channel Camilla reports as ``None`` is
+    ``-inf``; no channel data at all is an empty list."""
     if not levels:
         return []
     return [float(v) if v is not None else float("-inf") for v in levels]
 
 
 class CamillaUnavailable(Exception):
-    """CamillaDSP websocket can't be reached after a reconnect attempt.
+    """CamillaDSP's websocket can't be reached after a reconnect attempt.
 
-    Raised by CamillaController._call when both the initial attempt
-    and the reconnect retry fail. Public methods accept ``best_effort=
-    True`` to convert this into a None return / no-op so callers that
-    should keep working through a camilla restart blip (cue playback,
-    volume coordinator dispatch) don't have to scatter
-    try/except CamillaUnavailable boilerplate.
+    Public methods take ``best_effort=True`` to turn this into a None or False
+    result, for callers that must keep working through a CamillaDSP restart.
     """
 
 
 class CamillaConfigRejected(CamillaUnavailable):
     """CamillaDSP was reachable and answered, but refused the config itself.
 
-    A subclass so every ``except CamillaUnavailable`` site keeps its control
-    flow; the failure loggers key off ``reason=type(exc).__name__``, so the
-    class name alone tells a refused config from an unreachable daemon.
+    A subclass, so every ``except CamillaUnavailable`` site keeps its control
+    flow; the class name in the failure logs tells the two apart.
     """
 
 
 def _transport_error(exc: BaseException) -> CamillaUnavailable:
-    """Classify a failed call: config rejected by a live daemon, or unreachable."""
     try:
         from camilladsp.exceptions import ConfigValidationError  # lazy: camilladsp is optional on dev machines
     except ImportError:
@@ -208,11 +175,8 @@ def _best_effort(op: str, enabled: bool, level: int = logging.DEBUG) -> Iterator
 
 
 class CamillaController:
-    """Thin wrapper around pycamilladsp for ducking + volume tools.
-
-    pycamilladsp is sync; we offload calls to a thread so we don't block the
-    asyncio loop. Reconnect on failure rather than raising into the daemon.
-    """
+    """Async wrapper around the synchronous pycamilladsp client: each call runs in
+    a worker thread, bounded in time, with one reconnect retry."""
 
     def __init__(self, host: str, port: int) -> None:
         from jasper.camilla.apply import CANONICAL_DSP_WRITER_LOCK_PATH
@@ -223,8 +187,7 @@ class CamillaController:
         self._lock = asyncio.Lock()
         self._failed_at: float | None = None
         self._abandon_logged = False
-        # One fixed production lock; tests may replace this instance attribute
-        # with a temporary path (there is intentionally no env/config override).
+        # Tests replace this attribute; there is no env or config override.
         self._graph_mutation_lock_path = CANONICAL_DSP_WRITER_LOCK_PATH
 
     def _ensure(
@@ -236,8 +199,8 @@ class CamillaController:
             import websocket
 
             client = CamillaClient(self._host, self._port)
-            # Publish before connect: cancellation must be able to reach the
-            # WebSocket while connect's GetVersion recv is in flight.
+            # Publish before connect: a cancellation must reach the websocket
+            # while connect's GetVersion recv is in flight.
             self._client = client
             try:
                 with _WEBSOCKET_DEFAULT_TIMEOUT_LOCK:
@@ -260,12 +223,8 @@ class CamillaController:
         fn: Callable[[CamillaClient], _T],
         attempt: _ThreadAttempt,
     ) -> _T:
-        """Run one operation wholly in a worker thread.
-
-        In particular, ``_ensure`` belongs here rather than in the event-loop
-        argument evaluation for ``asyncio.to_thread``: a cold websocket
-        handshake must never block the loop.
-        """
+        """Run one operation in a worker thread, the cold websocket handshake
+        included: that handshake must never block the event loop."""
         attempt.started.set()
         if attempt.cancelled.is_set():
             raise asyncio.CancelledError
@@ -275,12 +234,11 @@ class CamillaController:
         return fn(client)
 
     def _abort_active_websocket(self) -> None:
-        """Wake a pinned pycamilladsp worker blocked in send/recv.
+        """Wake a worker blocked in send/recv.
 
-        ``disconnect()`` takes pycamilladsp's own query lock, so calling it
-        while another thread is blocked in ``recv`` can deadlock. The
-        underlying websocket-client ``abort`` method is explicitly designed
-        to wake a recv in another thread and does not take that lock.
+        ``disconnect()`` takes pycamilladsp's own query lock, so calling it while
+        another thread is blocked in ``recv`` can deadlock. websocket-client's
+        ``abort`` wakes a recv in another thread and does not take that lock.
         """
         client = self._client
         websocket = getattr(client, "_ws", None)
@@ -289,15 +247,14 @@ class CamillaController:
             try:
                 abort()
             except Exception:  # noqa: BLE001
-                # The worker may have cleared/replaced _ws between the lookup
-                # and abort. Its fixed socket timeout remains the backstop.
+                # The worker may have replaced _ws since the lookup. Its socket
+                # timeout is the backstop.
                 pass
 
     async def _run_attempt(
         self,
         fn: Callable[[CamillaClient], _T],
     ) -> _T:
-        """Run, shield, and cancellation-drain one worker attempt."""
         attempt = _ThreadAttempt()
         worker = asyncio.create_task(asyncio.to_thread(self._invoke, fn, attempt))
         loop = asyncio.get_running_loop()
@@ -323,8 +280,8 @@ class CamillaController:
                 except BaseException:  # noqa: BLE001
                     break
             if worker.done() and not worker.cancelled():
-                # Retrieve a failed worker's exception to avoid an asyncio
-                # "exception was never retrieved" diagnostic.
+                # Retrieve the exception, or asyncio reports it as never
+                # retrieved.
                 try:
                     worker.result()
                 except BaseException:  # noqa: BLE001
@@ -335,9 +292,7 @@ class CamillaController:
             if attempt.started.is_set():
                 self._abort_active_websocket()
             else:
-                # A to_thread coroutine still queued in asyncio's executor can
-                # be cancelled before it owns a thread. This avoids waiting for
-                # unrelated executor work merely to run the cancellation check.
+                # Still queued in the executor, so it owns no thread yet.
                 worker.cancel()
 
         try:
@@ -348,10 +303,8 @@ class CamillaController:
             if worker in done:
                 return worker.result()
 
-            # A socket timeout bounds each individual recv. This watchdog
-            # initiates abort for a composite operation (cold connect plus
-            # multiple commands) at five seconds; the worker is then drained
-            # before the controller lock is released.
+            # The socket timeout bounds one recv; this budget bounds a composite
+            # operation (cold connect plus several commands).
             task = asyncio.current_task()
             cancellations_before_drain = task.cancelling() if task else 0
             stop_worker()
@@ -380,9 +333,9 @@ class CamillaController:
                 port=self._port,
             )
 
-            # asyncio cancellation does not stop a running thread. Keep the
-            # controller lock until that worker has exited; otherwise a later
-            # caller could overlap a mutation with the abandoned one.
+            # Cancellation does not stop a running thread. Keep the controller
+            # lock until the worker has exited, or a later caller could overlap
+            # a mutation with the abandoned one.
             await drain_worker()
             self._client = None
             raise cancelled
@@ -391,11 +344,8 @@ class CamillaController:
             budget.cancel()
 
     async def close(self) -> None:
-        """Disconnect the cached client without reconnecting it.
-
-        Ephemeral probes use this for deterministic file-descriptor cleanup.
-        Long-running controllers intentionally keep their websocket cached.
-        """
+        """Disconnect the cached client, so that a short-lived controller frees its
+        file descriptor."""
         async with self._lock:
             if self._client is None:
                 return
@@ -421,8 +371,8 @@ class CamillaController:
             except Exception as e:  # noqa: BLE001
                 self._client = None
                 error = _transport_error(e)
-                # Age from before the attempt: a timeout-class failure needs
-                # CAMILLA_OPERATION_TIMEOUT_S to surface, outliving the window.
+                # Age from before the attempt: a timeout takes longer to surface
+                # than this window lasts.
                 armed_at = None if isinstance(error, CamillaConfigRejected) else self._failed_at
                 age_s = math.inf if armed_at is None else started - armed_at
                 if age_s < CAMILLA_FAILURE_MEMORY_S:
@@ -439,10 +389,8 @@ class CamillaController:
                             operation=getattr(fn, "__qualname__", "?"),
                         )
                     raise error from e
-                # Retry once: a first-attempt failure is usually a camilla
-                # restart blip. DEBUG, not WARNING — best_effort call sites
-                # log the action-level warning, and a sustained camilla-down
-                # window is polled at ~4 Hz.
+                # Retry once: a first failure is usually a CamillaDSP restart.
+                # DEBUG, because callers poll at ~4 Hz while CamillaDSP is down.
                 log_event(
                     logger,
                     "camilla.operation_retry",
@@ -475,12 +423,8 @@ class CamillaController:
     async def get_volume_and_mute(
         self, *, best_effort: bool = False,
     ) -> tuple[float, bool] | None:
-        """Single round-trip read of main_volume + main_mute.
-
-        Used by VolumeCoordinator to reconcile the content/music carrier:
-        the dB value alone is not converged at 0% unless Camilla's final
-        mute flag is asserted too.
-        """
+        """main_volume and main_mute, read together: at 0% the dB value alone does
+        not say that the speaker is silent."""
         def read(c):
             return float(c.volume.main_volume()), bool(c.volume.main_mute())
         with _best_effort("get_volume_and_mute", best_effort):
@@ -490,18 +434,8 @@ class CamillaController:
     async def get_playback_rms(
         self, *, best_effort: bool = False,
     ) -> tuple[float, float] | None:
-        """Per-channel RMS of CamillaDSP's playback signal in dBFS — the
-        level just before the DAC, AFTER every attenuation stage on the
-        music chain (source track loudness, AirPlay sender volume,
-        Spotify Connect sender volume, Camilla main_volume,
-        room correction filters, etc). This is what the TTS gain
-        tracker uses to size TTS to the actual perceived music level
-        instead of guessing at any single attenuation stage.
-
-        Returns (left_db, right_db). Returns (-inf, -inf) on silence
-        — pycamilladsp may report None / very negative numbers when
-        the chunk has no signal. Returns None if ``best_effort=True``
-        and camilla is unreachable."""
+        """(left, right) RMS of CamillaDSP's playback signal in dBFS, after every
+        attenuation stage. Silence is ``(-inf, -inf)``."""
         def read(c):
             return _level_pair(c.levels.playback_rms())
         with _best_effort("get_playback_rms", best_effort):
@@ -511,15 +445,8 @@ class CamillaController:
     async def get_playback_rms_all(
         self, *, best_effort: bool = False,
     ) -> list[float] | None:
-        """Full per-channel playback RMS in dBFS. Unlike
-        `get_playback_rms`, which truncates and mirrors to a stereo pair
-        via `_level_pair`, this returns every channel CamillaDSP reports,
-        in order. Same `c.levels.playback_rms()` websocket call.
-
-        `get_playback_rms` stays the stereo-master surface the TTS gain
-        tracker reads; this is for readers that must see every driver on an
-        active-crossover box (`/state`'s per-driver level readout).
-        """
+        """Playback RMS in dBFS of every channel, in order: each driver of an
+        active crossover."""
         def read(c):
             return _level_list(c.levels.playback_rms())
         with _best_effort("get_playback_rms_all", best_effort):
@@ -529,26 +456,8 @@ class CamillaController:
     async def get_playback_peak_all(
         self, *, best_effort: bool = False,
     ) -> list[float] | None:
-        """Full per-channel playback peak in dBFS for the last processed
-        chunk.
-
-        Serves readers that must see a channel beyond a stereo pair:
-        multi-channel owner metering (the bass-extension bench R10 live
-        cross-check reads this once per owner channel — see
-        `cross_check.py` under `jasper/bass_extension/bench/`, whose
-        admissibility rule is a per-entry index check, not a topology
-        restriction) and `/state`'s per-driver playback level readout on
-        an active-crossover box. It returns every channel CamillaDSP
-        reports, in channel order, with no truncation and no mirroring.
-
-        Reports the last processed chunk: it is the `c.levels.playback_peak()`
-        websocket call, unaggregated.
-
-        Returns an empty list when Camilla reports no channel data at all;
-        an individual channel Camilla reports as ``None`` normalizes to
-        ``float("-inf")``. Returns None if ``best_effort=True`` and camilla
-        is unreachable.
-        """
+        """Playback peak in dBFS of every channel, in order, for the last processed
+        chunk."""
         def read(c):
             return _level_list(c.levels.playback_peak())
         with _best_effort("get_playback_peak_all", best_effort):
@@ -558,7 +467,7 @@ class CamillaController:
     async def get_clipped_samples(
         self, *, best_effort: bool = False,
     ) -> int | None:
-        """Number of clipped samples since the current config was loaded."""
+        """Clipped samples since the current config was loaded."""
         with _best_effort("get_clipped_samples", best_effort):
             return int(await self._call(lambda c: c.status.clipped_samples()))
         return None
@@ -566,21 +475,15 @@ class CamillaController:
     async def get_runtime_status(
         self, *, best_effort: bool = False,
     ) -> dict[str, Any] | None:
-        """Small CamillaDSP health snapshot for measurement evidence.
-
-        Correction bundles use this around sweeps to preserve the DSP
-        state that is cheap and useful to know later. Missing fields are
-        omitted rather than treated as failures because CamillaDSP
-        command availability varies across versions.
-        """
+        """A health snapshot. A field whose command this CamillaDSP version does not
+        have is omitted."""
 
         def read(c):
             out: dict[str, Any] = {}
             try:
                 out["clipped_samples"] = int(c.status.clipped_samples())
             except OSError:
-                # Transport loss must escape so _call reconnects once. Only
-                # command/version differences are optional in this snapshot.
+                # Transport loss must escape, so that _call reconnects.
                 raise
             except Exception:  # noqa: BLE001
                 pass
@@ -630,12 +533,8 @@ class CamillaController:
     async def set_main_mute(
         self, muted: bool, *, best_effort: bool = False,
     ) -> bool:
-        """Set CamillaDSP's process-wide main mute flag.
-
-        This is separate from `main_volume`: `0%` content/music volume
-        uses this flag for a true final-output mute while keeping the
-        normal 1-100% listening curve intact.
-        """
+        """Set CamillaDSP's process-wide main mute flag, which makes 0% volume a true
+        mute without moving the 1-100% curve."""
         target = bool(muted)
         with _best_effort(f"set_main_mute({target})", best_effort, logging.WARNING):
             await self._call(lambda c: c.volume.set_main_mute(target))
@@ -645,8 +544,6 @@ class CamillaController:
     async def get_config_file_path(
         self, *, best_effort: bool = False,
     ) -> str | None:
-        """Currently-loaded YAML path, e.g. the branch base config or
-        `sound_current.yml` after a /sound save."""
         with _best_effort("get_config_file_path", best_effort):
             return str(await self._call(lambda c: c.config.file_path()))
         return None
@@ -658,12 +555,10 @@ class CamillaController:
         (:func:`jasper.camilla.apply.camilla_graph_mutation`); ``None`` means
         "cannot say". See ADR-0213.
 
-        A missing lock file means no writer has ever taken it, hence
-        ``missing=False``. The read-only, create-nothing probe shape is
-        load-bearing here: jasper-voice runs under ``ProtectSystem=strict``
-        with ``/var/lib/camilladsp`` outside its ``ReadWritePaths``, so the
-        writers' own ``O_RDWR|O_CREAT`` open would raise there and every
-        probe would answer "cannot say".
+        The probe must stay read-only and create nothing: jasper-voice runs under
+        ``ProtectSystem=strict`` with ``/var/lib/camilladsp`` outside its
+        ``ReadWritePaths``, where the writers' own ``O_RDWR|O_CREAT`` open would
+        raise. A missing lock file means that no writer has ever taken it.
         """
         return flock_held(self._graph_mutation_lock_path, missing=False)
 
@@ -671,26 +566,16 @@ class CamillaController:
     async def _graph_mutation(self, source: str, *, duck: bool = True):
         """Admit one CamillaDSP graph mutation, ducked across the swap.
 
-        A mutation can move the graph's own gain by tens of dB while the
-        volume setting is unchanged — loudest when a boosted correction is
-        removed and the headroom attenuation it carried goes away. Ducking the
-        main fader by :data:`GRAPH_SWAP_DUCK_DB` turns that instant step into a
-        fade down and a fade back up, because CamillaDSP ramps a volume change
-        instead of applying it at once and keeps the fader as process state
-        that survives the reload.
+        A swap can move the graph's own gain by tens of dB at an unchanged
+        volume, most when a boosted correction and its headroom attenuation go
+        away. CamillaDSP ramps a volume change and keeps the fader across a
+        reload, so ducking by :data:`GRAPH_SWAP_DUCK_DB` turns that step into a
+        fade down and up. The held writer lock is what keeps the 1 Hz volume
+        reconciler off the fader meanwhile (ADR-0213).
 
-        The duck deliberately rides ``main_volume`` rather than ``main_mute``:
-        the release algebra (ADR-0004) is stated in dB and a mute has none, and
-        it keeps the two existing ``main_mute`` writers — the coordinator and the
-        floor-tone audition — the only ones. What keeps the 1 Hz reconciler
-        off the fader for the length of this bracket is the writer lock it
-        probes (`CamillaController.graph_mutation_in_progress`), not the
-        depth of the drop (ADR-0213).
-
-        ``duck=False`` keeps the writer-lock serialization and drops the fader
-        bracket, for a write with no gain step to hide. The callers that may
-        ask for it make that case themselves (:meth:`set_active_config_raw`,
-        :meth:`patch_config`).
+        The duck rides ``main_volume``, not ``main_mute``: the release algebra
+        (ADR-0004) is stated in dB. ``duck=False`` keeps the lock and drops the
+        fader bracket, for a write with no gain step to hide.
         """
         from jasper.camilla.apply import camilla_graph_mutation
 
@@ -706,9 +591,8 @@ class CamillaController:
                 before_db is None
                 or before_db - GRAPH_SWAP_DUCK_DB <= MIN_MAIN_VOLUME_DB
             ):
-                # Unreadable (only a test double returns None from a strict
-                # read), or already so quiet the duck would clamp: nothing
-                # audible can step, so swap without one.
+                # Unreadable, or so quiet that the duck would clamp: nothing
+                # audible can step.
                 yield
                 return
             await self.set_volume_db(before_db - GRAPH_SWAP_DUCK_DB)
@@ -716,16 +600,12 @@ class CamillaController:
                 await asyncio.sleep(MAIN_VOLUME_RAMP_SETTLE_S)
                 yield
             finally:
-                # Shielded because an interrupted release leaves the
-                # speaker ducked, and the reconciler is not guaranteed to
-                # walk a drop this deep back (ADR-0213).
+                # Shielded: an interrupted release leaves the speaker ducked,
+                # and the reconciler may not repair a drop this deep (ADR-0213).
                 await asyncio.shield(self._release_graph_swap_duck(before_db))
 
     async def _release_graph_swap_duck(self, before_db: float) -> None:
-        """Let the swap duck go, best-effort, and say so when it does not.
-
-        Where it lands: ADR-0004.
-        """
+        """Release the swap duck, best-effort. Where it lands: ADR-0004."""
         current_db = await self.get_volume_db(best_effort=True)
         reference_db = before_db
         provider = _canonical_target_db_provider
@@ -746,8 +626,7 @@ class CamillaController:
             depth_db=GRAPH_SWAP_DUCK_DB,
             entry_db=before_db,
         )
-        # Best-effort so a release failure cannot mask the mutation's own
-        # error; the event is what keeps a stranded quiet fader visible.
+        # Best-effort: a release failure must not mask the mutation's own error.
         if not await self.set_volume_db(target_db, best_effort=True):
             log_event(
                 logger,
@@ -765,9 +644,8 @@ class CamillaController:
     ) -> bool:
         """Never install this graph; ``False`` for a best-effort caller.
 
-        Raising elsewhere is deliberate: a graph that breaks the ceiling is a
-        caller/emitter programming error, not a daemon-availability condition,
-        so the ``except CamillaUnavailable`` sites must not swallow it.
+        Not a :class:`CamillaUnavailable`: a graph that breaks the ceiling is a
+        programming error, which those ``except`` sites must not swallow.
         """
         log_event(
             logger,
@@ -834,20 +712,14 @@ class CamillaController:
         self, config: str, *, best_effort: bool = False,
         duck: bool = True,
     ) -> bool:
-        """Upload and apply a complete YAML config without changing the
-        persisted config file path.
-
-        This is intentionally separate from ``set_config_file_path``: a live
-        audition surface, or a durable save rewriting the file already loaded,
-        can install a graph without moving the durable rollback anchor.
+        """Apply a complete YAML config and leave the persisted config path alone.
 
         ``duck=False`` skips the fader bracket and keeps the writer lock. Two
-        callers may ask for it: a graph CamillaDSP will update in place, which
-        the caller proves by comparing the running graph against the wanted one
-        (:func:`jasper.sound.live_edit.plan_live_edit`, where a moved trim
-        lands as a level step, accepted by ADR-0219); and the measurement
-        session graph, installed ONCE into a session that already holds the
-        fader with voice paused. Every other caller ducks.
+        callers may ask for it: a graph that CamillaDSP updates in place, proved
+        by :func:`jasper.sound.live_edit.plan_live_edit` against the running one
+        (a moved trim lands as a level step, ADR-0219); and the measurement
+        session graph, installed once into a session that already holds the fader
+        with voice paused. Every other caller ducks.
         """
         if not isinstance(config, str) or not config.strip():
             if best_effort:
@@ -869,15 +741,11 @@ class CamillaController:
     async def get_active_config_raw(
         self, *, best_effort: bool = False,
     ) -> str | None:
-        """Return the RUNNING CamillaDSP graph as a raw YAML string.
+        """The RUNNING graph, as CamillaDSP re-serializes it: a normalized,
+        default-filled superset of the text that was written.
 
-        The read-back counterpart to :meth:`set_active_config_raw`: it reports
-        the config CamillaDSP is actually running right now (CamillaDSP's own
-        re-serialization of the active graph), not the persisted file path. Use
-        this — not :meth:`get_config_file_path` — to verify a live audition that
-        was applied with ``set_active_config_raw``, because that loader
-        deliberately leaves the persisted ``config_file_path`` unchanged, so the
-        path would still report the durable anchor rather than what is running.
+        :meth:`set_active_config_raw` leaves the persisted path unchanged, so
+        :meth:`get_config_file_path` cannot verify a live audition; this can.
         """
         with _best_effort("get_active_config_raw", best_effort):
             raw = await self._call(lambda c: c.config.active_raw())
@@ -887,33 +755,14 @@ class CamillaController:
     async def normalize_config_raw(
         self, config: str, *, best_effort: bool = False,
     ) -> str | None:
-        """Return ``config`` as CamillaDSP itself canonicalizes it.
+        """``config`` as CamillaDSP itself canonicalizes it, without applying it: the
+        text to compare with :meth:`get_active_config_raw`.
 
-        ``ReadConfig`` parses, validates, and default-fills WITHOUT applying, so
-        a live load compares THIS against :meth:`get_active_config_raw` rather
-        than the caller's own text (the readback is a normalized superset).
-
-        **Must NOT take ``camilla_graph_mutation``.** Its neighbours
-        :meth:`set_active_config_raw` and :meth:`patch_config` both do, through
-        :meth:`_graph_mutation`, so "make it match its siblings" is the tempting
-        wrong edit — but this call mutates nothing, and the live-graph boundary
-        (``graph.bass_extension.classify_active_bass_extension_graph``) invokes it
-        from *inside* that lock on live paths — among them
-        ``multiroom.follower_config``'s
-        ``apply_prebuilt_follower_config`` / ``restore_active_camilla_solo``.
-        Those are examples, not an exhaustive set.
-
-        What taking the lock would actually cost, stated precisely because an
-        earlier version of this note overstated it as a hang: the writer lock is
-        re-entrant per *task*, and the boundary reaches this method through an
-        ``asyncio.gather`` child — a NEW task — so re-entry does not apply and
-        it contends on the underlying flock instead. That is bounded by
-        ``dsp_apply.DEFAULT_DSP_WRITER_LOCK_TIMEOUT_S`` (10 s), after which
-        ``DspWriterLockTimeout`` is raised and logged at WARNING. So the real
-        damage is a ~10 s stall mid-commissioning ending in a spurious
-        canonicalization failure — loud and bounded, not a deadlock. Still
-        worth forbidding: it turns a working live re-proof into a timeout on a
-        box that is fine. Pinned by ``tests/test_camilla_controller.py``.
+        **Must NOT take ``camilla_graph_mutation``**, unlike its neighbours. It
+        mutates nothing, and ``classify_active_bass_extension_graph`` calls it
+        under that lock from an ``asyncio.gather`` child. The lock is re-entrant
+        per task and that child is a new task, so it would wait the full
+        ``DEFAULT_DSP_WRITER_LOCK_TIMEOUT_S`` and then fail a healthy proof.
         """
         import yaml
 
@@ -927,28 +776,15 @@ class CamillaController:
     async def patch_config(
         self, patch: dict[str, Any], *, best_effort: bool = False,
     ) -> bool:
-        """Apply a CamillaDSP partial-config patch to the active config.
+        """Write parameters of filters that are already running.
 
-        CamillaDSP 4.1 exposes ``PatchConfig`` for focused updates such
-        as changing a filter gain/frequency. pyCamillaDSP does not wrap
-        that command as a first-class helper in the pinned version, but
-        its client exposes the underlying ``query`` call. Keeping that
-        escape hatch here prevents raw websocket command names from
-        spreading through product code.
+        CamillaDSP 4.1 has ``PatchConfig``; the pinned pycamilladsp does not wrap
+        it, so this goes through ``query``.
 
-        **Serialized but NOT ducked.** The swap duck exists because replacing
-        the pipeline can move the graph's own gain by tens of dB at an
-        unchanged volume — the headroom a boosted correction carried vanishes
-        with it. A patch does not replace anything: it writes declared
-        parameters of filters that are already running.
-
-        **That safety is a property of the CALLERS, not of ``PatchConfig``.**
-        A patch that rewrote a whole filter chain would step like any swap, so
-        every caller must bound what it patches (a clamped trim, one limiter
-        value) and stay off this method for anything structural.
-
-        The writer lock stays: a patch still mutates the running graph and must
-        serialize against every other DSP writer.
+        Serialized with every other DSP writer, but NOT ducked. Nothing in
+        ``PatchConfig`` makes that safe: a patch that rewrote a filter chain would
+        step like any swap. So every caller must bound what it patches (a clamped
+        trim, one limiter value) and never patch anything structural.
         """
         if not isinstance(patch, dict) or not patch:
             if best_effort:
@@ -958,8 +794,7 @@ class CamillaController:
 
         source = "camilla.patch_config"
         if "devices" in patch:
-            # `devices` is where the hearing ceiling lives (ADR-0313); a patch
-            # may only write parameters of filters that are already running.
+            # `devices` is where the hearing ceiling lives (ADR-0313).
             return self._refuse_graph(
                 VolumeLimitViolation(
                     "config patch must not write devices",
@@ -982,31 +817,17 @@ def _primary_endpoint() -> tuple[str, int]:
 
 
 def primary_controller() -> CamillaController:
-    """Return the always-on primary CamillaDSP controller (camilla#1).
+    """The always-on CamillaDSP (camilla#1).
 
-    Read only the two controller-specific environment values rather than
-    constructing :class:`jasper.voice.config.Config`, whose unrelated provider
-    validation must not block low-level DSP recovery and setup paths.
+    Does not build :class:`jasper.voice.config.Config`, whose provider validation
+    must not block DSP recovery and setup.
     """
     return CamillaController(*_primary_endpoint())
 
 
 def crossover_controller() -> CamillaController:
-    """A :class:`CamillaController` bound to camilla#2 — the endpoint-crossover
-    CamillaDSP instance (``:1235``) on an active leader.
-
-    This is :func:`primary_controller`'s camilla#2 analogue: it reads the
-    matching ``JASPER_CAMILLA2_HOST`` / ``JASPER_CAMILLA2_PORT`` values
-    (defaults ``127.0.0.1`` / ``1235``) without constructing ``Config``.
-
-    Constructed in production by the live pair-balance-trim path
-    (:func:`jasper.multiroom.runtime_balance._active_endpoint_camilla`, when
-    ``cfg.role == "leader"``), reached from ``apply_local_trim`` /
-    ``apply_live_grouping_trim`` in ``jasper/control/handlers/grouping.py``.
-    ``jasper-camilla-crossover.service`` itself is not boot-enabled — the
-    multiroom reconciler arms/tears it down per-reconcile
-    (``_systemctl_crossover_unit`` in ``jasper/multiroom/reconcile.py``) as an
-    active-speaker leader gains or loses that role."""
+    """The endpoint-crossover CamillaDSP (camilla#2) of an active leader. The
+    multiroom reconciler starts and stops its unit; nothing enables it at boot."""
     host = os.environ.get("JASPER_CAMILLA2_HOST", "127.0.0.1")
     port = int(os.environ.get("JASPER_CAMILLA2_PORT", "1235"))
     return CamillaController(host, port)
@@ -1019,13 +840,8 @@ class CamillaVolumeError(RuntimeError):
 async def _with_primary_controller(
     work: Callable[[CamillaController], Awaitable[float | None]],
 ) -> float | None:
-    """Run one fader operation on a short-lived primary controller.
-
-    :class:`CamillaController` brings its own bounds — a 2 s socket timeout per
-    exchange, a 5 s composite attempt budget that aborts a wedged websocket,
-    and one transparent retry — so a synchronous caller needs no watchdog of
-    its own.
-    """
+    """Run one fader operation on a short-lived primary controller. Its own time
+    bounds and one retry apply, so a synchronous caller needs no watchdog."""
     controller = primary_controller()
     try:
         return await work(controller)
@@ -1038,9 +854,8 @@ async def _with_primary_controller(
 def read_main_volume_db() -> float:
     """Read the main fader, for a synchronous one-shot CLI.
 
-    Raises :class:`CamillaVolumeError` rather than returning a sentinel: a
-    caller bracketing an audible measurement needs the exact number it saw or
-    a refusal, never a guess.
+    Raises :class:`CamillaVolumeError` instead of returning a sentinel: a caller
+    that brackets an audible measurement needs the exact number or a refusal.
     """
 
     async def read(controller: CamillaController) -> float | None:
@@ -1053,23 +868,18 @@ def read_main_volume_db() -> float:
 
 
 def declare_main_volume_db(db: float) -> None:
-    """Declare the main fader's level through the tree's one owner, then
-    confirm it by readback.
+    """Declare the main fader's level through its one owner, then confirm it by
+    readback.
 
-    The write goes through :meth:`VolumeOwner.declare_household_level_db`,
-    which lands on :meth:`CamillaController.set_volume_db` and therefore on
-    :func:`_coerce_main_volume_db`'s ceiling clamp — this is not a second
-    write door. A request above the ceiling lands AT the ceiling and the
-    confirm below then refuses, rather than the caller believing a level the
-    speaker never played.
+    The write still passes :func:`_coerce_main_volume_db`'s ceiling clamp: a
+    request above the ceiling lands AT the ceiling, and the readback then refuses.
 
-    A DECLARATION rather than a claim because the callers are one-shot
-    operator CLIs whose duck and restore straddle two separate
-    ``asyncio.run`` calls: a claim held between them would outlive the loop it
-    was taken on, and nothing else writes the fader in such a process.
+    A declaration, not a claim: the callers are one-shot operator CLIs whose duck
+    and restore straddle two ``asyncio.run`` calls, and a claim held between them
+    would outlive the loop it was taken on.
 
-    The owner must already be registered in this process
-    (``install_env_canonical_target_provider``); without it this refuses.
+    Refuses when no owner is registered in this process
+    (``install_env_canonical_target_provider``).
     """
     if not math.isfinite(db):
         raise CamillaVolumeError(f"refusing non-finite Camilla volume: {db!r}")
@@ -1084,9 +894,6 @@ def declare_main_volume_db(db: float) -> None:
         return await controller.get_volume_db()
 
     async def write() -> float | None:
-        # The write is the owner's; the readback stays a direct read, because
-        # a read is not a writer and this function's contract is to name the
-        # exact number it saw.
         await owner.declare_household_level_db(db)
         return await _with_primary_controller(read_back)
 
