@@ -57,7 +57,7 @@ PARKED_MUTED_REASON = (
     "roleful/protected topology has no legal active-speaker graph yet; "
     "parked with every output muted"
 )
-# The two exits out of parked, shared by the CLI and jasper-doctor.
+# The two exits out of parked, one text for every surface that names them.
 PARKED_MUTED_EXITS = (
     "save the driver values and press Save to speaker at /sound/speaker/, "
     "or reset output setup and choose an explicit passive layout"

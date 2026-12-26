@@ -169,6 +169,7 @@ def format_protection_hz(value: float) -> str:
 #: manufacturer's published condition, :attr:`DriverLowLimit.slope_db_per_octave`, may refuse a corner.
 PROTECTION_SLOPE_FLOOR_DB_PER_OCTAVE = 24.0
 
+#: How far a DECLARED low limit may sit from its style's default before it stops being believed. A factor of 4 admits
 #: every published datasheet (large-format compression drivers go as low as 500-800 Hz, small ones as high as 8 kHz) and
 #: still catches a transposed digit or a woofer's number in a tweeter row. ``driver_safety`` owns what happens then: a
 #: research reply is refused, a human-typed value saves under a warning.

@@ -38,7 +38,8 @@ class ReasonCode(StrEnum):
     OUT_OF_BAND = "envelope_out_of_band"
 
 
-# Log spacing; 176 points is >=4x finer than the smoothing ladder's finest step (1/6 oct).
+# Log spacing from 150 Hz, the gated-measurement validity floor (ADR-0192), to 20 kHz; 176 points is >=4x finer than the
+# smoothing ladder's finest step (1/6 oct).
 DEFAULT_ENVELOPE_GRID_HZ: np.ndarray = np.geomspace(150.0, 20_000.0, 176)
 # Read-only: it is a frozen-dataclass default, so an in-place mutation would corrupt every caller.
 DEFAULT_ENVELOPE_GRID_HZ.flags.writeable = False

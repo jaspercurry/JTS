@@ -229,7 +229,8 @@ def validated_capture_purpose(purpose: str | None, regime: str) -> str:
 def validated_pose_driver(pose: Pose, *, regime: str, purpose: str) -> None:
     """A pose of any purpose but bass may name the one driver it plays alone, at any kind and distance (ADR-0366 §1);
     the bass view reads the whole speaker (ADR-0360, ADR-0260 §3). A pose within its driver's near-field distance
-    is reference evidence, which no tuning reader admits (ADR-0360 §2).
+    is reference evidence, which no tuning reader admits (ADR-0360 §2), until a far-field check proves the near-field
+    model (#5926 session C).
     """
     if pose.driver and purpose == PURPOSE_BASS:
         raise ValueError(f"a {PURPOSE_BASS} pose plays the whole speaker, not one driver")

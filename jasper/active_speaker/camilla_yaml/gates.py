@@ -140,9 +140,6 @@ def _assert_parked_outputs_muted(graph: Any, output_count: int) -> None:
     )
 
 
-# maps each program capture channel to its driver's PHYSICAL output path.
-
-
 def preset_target_ids(preset: ActiveSpeakerPreset) -> frozenset[str]:
     return frozenset(
         measurement_target_id(output.driver_role, output.output_variant)
