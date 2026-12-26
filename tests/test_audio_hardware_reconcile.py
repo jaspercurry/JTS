@@ -1509,11 +1509,13 @@ def test_outputd_env_stage_refused_hold_publishes_without_touching_foreign_candi
     foreign_content = "JASPER_OUTPUTD_BACKEND=inflight\n"
     foreign_candidate.write_text(foreign_content, encoding="utf-8")
 
-    # Held for the whole reconciler run — spawn_lock_holder's __exit__ kills
-    # the holder instead of waiting hold_seconds out — so it always outlasts
-    # both stages' `flock -w 10`, no matter how loaded the box is.
+    # Held for the whole reconciler run: spawn_lock_holder's __exit__ kills
+    # the holder instead of waiting hold_seconds out.
     with spawn_lock_holder(outputd_env, hold_seconds=300):
-        result = _run_reconcile(tmp_path, APPLE_LISTING, "--reason", "test")
+        result = _run_reconcile(tmp_path, APPLE_LISTING, "--reason", "test", patches={
+            "jasper.audio_hardware.reconcile_env_files.ENV_FILE_LOCK_TIMEOUT_SECONDS": 0.05,
+            "jasper.platform.atomic_io.ENV_FILE_LOCK_TIMEOUT_SECONDS": 0.05,
+        })
 
     assert result.returncode == 0, result.stderr
     unheld = stderr_events(

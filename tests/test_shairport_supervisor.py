@@ -465,18 +465,17 @@ async def test_default_probe_returns_false_when_server_never_responds():
     """The wedge signature: server accepts the connection but never
     sends a response. Probe must time out and return False — and within
     the configured `probe_timeout_sec`, not the OS default."""
-    accepted = asyncio.Event()
+    accepted, probed = asyncio.Event(), asyncio.Event()
 
-    async def hang_forever(reader, writer):
+    async def hang(reader, writer):
         accepted.set()
-        try:
-            await asyncio.sleep(5.0)
-        finally:
-            writer.close()
+        await probed.wait()
+        writer.close()
 
-    async with _fake_rtsp_server(hang_forever) as port:
+    async with _fake_rtsp_server(hang) as port:
         sup = ShairportSupervisor(port=port, probe_timeout_sec=0.2)
-        result = await sup.probe()
+        result = await asyncio.wait_for(sup.probe(), 5)
+        probed.set()
     assert accepted.is_set()  # confirms we measured a hang, not a refusal
     assert result is False
 
