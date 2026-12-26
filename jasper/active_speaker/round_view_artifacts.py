@@ -270,7 +270,9 @@ CATALOG: dict[str, CatalogRow] = {
 
 
 def view_rows(view: str, prog: str = PROG) -> dict[str, CatalogRow]:
-    """The catalog rows of one subcommand of ``prog`` (``jts-tune view`` unless named), by command, one per mode it answers in."""
+    """The catalog rows of one subcommand of ``prog`` (``jts-tune view`` unless named), by command, one per mode it
+    answers in.
+    """
     words = [*prog.split(), view]
     return {command: row for command, row in CATALOG.items() if command.split()[:len(words)] == words}
 
