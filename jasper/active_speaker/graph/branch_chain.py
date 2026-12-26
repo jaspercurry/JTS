@@ -22,7 +22,7 @@ from jasper.audio_measurement.response.series_stats import magnitude_db
 from jasper.camilla.config_contract import DEFAULT_SAMPLE_RATE
 from jasper.platform.biquad import (
     EVALUABLE_HZ_MAX, EVALUABLE_HZ_MIN, RESPONSE_GRID_POINTS_PER_OCTAVE, RESPONSE_NYQUIST_HZ, RESPONSE_SAMPLE_RATE_HZ,
-    SHELF_BIQUAD_TYPES, FilterSpec, filter_response_complex, freq_trig, headroom_charge_db,
+    SHELF_BIQUAD_TYPES, FilterSpec, biquad_coeffs, headroom_charge_db,
 )
 
 # How far down its own crossover a driver still counts as RADIATING, dB (#1809). An ATTENUATION, not Fc: at Fc an LR4
@@ -277,6 +277,19 @@ def radiating_band_hz(
     return lo_hz, hi_hz
 
 
+def _biquad_response(spec: FilterSpec, freqs: np.ndarray) -> np.ndarray:
+    """:func:`~jasper.platform.biquad.filter_response_complex` over a numpy grid."""
+    b0, b1, b2, a0, a1, a2 = biquad_coeffs(spec.biquad_type, spec.freq, spec.gain, spec.q)
+    w = 2.0 * np.pi * np.maximum(freqs, 1e-6) / RESPONSE_SAMPLE_RATE_HZ
+    # Two exponentials on purpose: the terms of each sum cancel near DC, where a Horner form in one of them moves a low,
+    # narrow filter by up to 2e-4 dB.
+    z1, z2 = np.exp(-1j * w), np.exp(-2j * w)
+    num = b0 + b1 * z1 + b2 * z2
+    den = a0 + a1 * z1 + a2 * z2
+    # A filter centred on Nyquist can read 0/0 there: unity, as in the scalar evaluator.
+    return np.divide(num, den, out=np.ones_like(num), where=den != 0)
+
+
 def chain_response(
     filters: Sequence[Mapping[str, Any]], freqs_hz: np.ndarray,
 ) -> np.ndarray:
@@ -284,7 +297,6 @@ def chain_response(
     with no ``q`` gets the width the emitter writes for that shape.
     """
     freqs = np.asarray(freqs_hz, dtype=np.float64)
-    trig = freq_trig(freqs)
     total = np.ones(freqs.shape, dtype=np.complex128)
     for entry in filters:
         q = entry.get("q")
@@ -297,7 +309,7 @@ def chain_response(
             # ``emit_filter_spec`` DROPS a record's shelf q and writes SHELF_Q.
             q=None if biquad_type in SHELF_BIQUAD_TYPES or not q else float(q),
         )
-        total = total * np.array(filter_response_complex(spec, freqs, trig))
+        total = total * _biquad_response(spec, freqs)
     return total
 
 
@@ -361,13 +373,10 @@ def camilla_filter_response(
     numerator term for term.
     """
     freqs = np.asarray(freqs_hz, dtype=np.float64)
-    trig = freq_trig(freqs)
     total = np.ones(freqs.shape, dtype=np.complex128)
 
     def biquad(shape: str, freq: float, q: float, gain: float = 0.0) -> np.ndarray:
-        return np.array(
-            filter_response_complex(FilterSpec("chain", shape, freq, gain, q), freqs, trig)
-        )
+        return _biquad_response(FilterSpec("chain", shape, freq, gain, q), freqs)
 
     for spec in filters:
         params = spec["parameters"]
