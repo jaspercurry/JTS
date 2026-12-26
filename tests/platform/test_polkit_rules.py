@@ -32,9 +32,11 @@ DRIVER = """
 const [path, user, asks] = process.argv.slice(1); let rule;
 const polkit = { Result: { YES: "yes", NO: "no", NOT_HANDLED: "not_handled" }, addRule: (f) => { rule = f; } };
 new Function("polkit", require("fs").readFileSync(path, "utf8"))(polkit);
-// A daemon has no session, and polkit gives undefined for a detail that is not there.
-const subject = { user, active: false, local: false };
-const ask = ([id, unit]) => rule({ id, lookup: (key) => (key === "unit" && unit) || undefined }, subject);
+// A daemon has no session; an SSH login is active and not local. The answer must not depend on it.
+const sessions = [[false, false], [false, true], [true, false], [true, true]];
+// polkit gives undefined for a detail that is not there.
+const ask = ([id, unit]) => [...new Set(sessions.map(([active, local]) =>
+  rule({ id, lookup: (key) => (key === "unit" && unit) || undefined }, { user, active, local })))].join(" or ");
 console.log(JSON.stringify(JSON.parse(asks).map(ask)));
 """
 
