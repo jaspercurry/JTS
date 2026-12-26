@@ -167,9 +167,9 @@ def _round_source(root: Path) -> tuple[dict, Any]:
     inputs = round_inputs(root)
     source = next(record for _, record in measurement_documents(inputs.session_dir))
     store = _reopen(root)
-    return {key: value for key, value in source.items()
-            # The store writes these two and refuses a record that carries them.
-            if key not in ("schema_version", "capture_session_id")}, store
+    return {**{key: value for key, value in source.items()
+               # The store writes these two and refuses a record that carries them.
+               if key not in ("schema_version", "capture_session_id")}, "kind": source["measure_kind"]}, store
 
 
 def _round_environment(root: Path, *, applied: Mapping[str, Any] | None) -> None:

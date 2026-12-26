@@ -18,7 +18,7 @@ import pytest
 from jasper.active_speaker.takes.evidence_store import CommissioningEvidenceStore
 from jasper.active_speaker.crossover.candidate_ladder import candidate_ladder
 from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable
-from jasper.active_speaker.plan.vocabulary import POSITION_EVIDENCE_KIND
+from jasper.active_speaker.plan.vocabulary import MEASURE_KIND_CANDIDATE, POSITION_EVIDENCE_KIND
 from jasper.active_speaker.diagnosis.features.captures import load_round_pose_curves
 from jasper.active_speaker.plan.phases import (
     PHASE_CHECK,
@@ -91,8 +91,8 @@ async def test_a_banked_walk_pose_carries_the_candidate_it_measured(store):
             claim=TakeClaim(candidate_id=candidate_id),
         )
 
-    first = await store.bank(_pose_record(1, "fp-a"))
-    second = await store.bank(_pose_record(2, "fp-b"))
+    first = await store.bank({"kind": MEASURE_KIND_CANDIDATE, **_pose_record(1, "fp-a")})
+    second = await store.bank({"kind": MEASURE_KIND_CANDIDATE, **_pose_record(2, "fp-b")})
 
     found = _found(store, phase=PHASE_LATERAL)
 

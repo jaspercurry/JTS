@@ -185,9 +185,7 @@ def test_position_retention_survives_a_retake_through_the_real_evidence_store(
         "position_id": position_id, "phase": PHASE_VERIFY, "index": 10,
         "wide": False, "role": "onax", "captured_at": 1.0,
         "session_id": "cap_retake_session",
-        # The store routes a take by this. Empty means that its graph names no
-        # fingerprint, and the take must still bank.
-        "measure_kind": "",
+        "kind": "verify",
         "gate_window_ms": 8.0, "validity_floor_hz": 140.0,
         "gating_applied": True, "summed_ripple_db": 1.0,
         "glitch_detected": False,
@@ -255,7 +253,7 @@ def test_retained_position_is_recorded_in_the_bundle_it_was_written_into(
     bank_id = bank(
         WiredCaptureAnswer(wav=take),
         {"position_id": f"{PHASE_VERIFY}_04",
-         "take_id": f"{PHASE_VERIFY}_04_a04", "measure_kind": "",
+         "take_id": f"{PHASE_VERIFY}_04_a04", "kind": "verify",
          "phase": PHASE_VERIFY, "index": 4, "attempt": 4,
          "wide": False, "role": "onax", "captured_at": 1.0,
          "session_id": "cap_record_session", "prompt": "on the mark",
