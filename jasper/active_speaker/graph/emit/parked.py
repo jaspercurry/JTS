@@ -54,7 +54,7 @@ def emit_active_speaker_parked_config(
     It is silent twice over: the sink is a ``File`` (:data:`PARKED_SINK_PATH`), its ``format`` ALWAYS
     ``DEFAULT_PIPE_SINK_FORMAT``; and every physical output carries a ``Gain`` at :data:`STARTUP_MUTE_GAIN_DB` with
     ``mute: true``, while the mixer feeds every destination at that same -120 dB floor, so even a defeated boolean
-    mute is inaudible. ``runtime_contract._parked_graph_allowed`` re-proves both before this graph may be selected.
+    mute is inaudible. ``proof.classify._parked_graph_allowed`` re-proves both before this graph may be selected.
     """
 
     capture_device = _yaml_string(capture_device, "capture_device")

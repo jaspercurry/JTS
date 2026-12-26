@@ -265,7 +265,7 @@ def test_failed_schedule_routes_by_sweep_confidence_and_available_gain(
 
 @pytest.mark.parametrize("diagnostic", [None, {"responses": [{"role": "woofer:rear"}]}])
 def test_a_round_banks_the_branch_diagnostic_its_analysis_carried(diagnostic):
-    """``round_captures._capture_response`` refuses every non-``summed`` role without it, and the
+    """``takes.captures._capture_response`` refuses every non-``summed`` role without it, and the
     take record is banked write-once after ``enrich``."""
     conductor = _conductor(FakeSeams(measure=lambda program: replace(
         _measure_analysis(program), branch_diagnostic=diagnostic)),

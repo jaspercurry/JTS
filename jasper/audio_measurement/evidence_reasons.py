@@ -5,7 +5,7 @@
 and the one shape of a gap inside a document.
 
 Each code's household sentence and next action live in
-``refusal_copy.REASON_REGISTRY`` (ADR-0300).
+``refusals.REASON_REGISTRY`` (ADR-0300).
 """
 
 import json

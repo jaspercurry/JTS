@@ -38,7 +38,7 @@ def _assert_tweeter_crossover_honours_declared_floor(
     The *bound* half of tweeter protection; :func:`_assert_tweeter_outputs_protected` is the *structural* half. A
     graph can carry a textbook-correct high-pass whose corner the driver's manufacturer forbids. *At* the floor is
     legal, a declared floor with no readable crossover corner is refused, and a driver declaring NO floor is honoured
-    unchanged. The apply path asks the same rule (``crossover_declaration.assert_crossover_honours_declared_floor``).
+    unchanged. The apply path asks the same rule (``declaration.crossover.assert_crossover_honours_declared_floor``).
     """
     floor_hz = declared_protection_floor_hz(preset, "tweeter")
     crossover_hz = strictest_crossover_highpass_hz(preset, "tweeter")

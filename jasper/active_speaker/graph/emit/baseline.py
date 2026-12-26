@@ -66,7 +66,7 @@ def emit_active_speaker_baseline_config(
     Every program-domain layer is emitted on channels [0, 1] strictly BEFORE the split mixer, upstream of every
     crossover, limiter and tweeter high-pass:
 
-    * ``room_peqs`` (Layer B): charged with every other stage (``program_headroom.charge_db``).
+    * ``room_peqs`` (Layer B): charged with every other stage (``graph.headroom.charge_db``).
     * ``preference_filters`` (Layer C): emitted VERBATIM, because the live editing draft needs its idle slots.
       Preference boosts ride at unity.
     * ``output_trim_db``: the household's manual headroom + loudness-match attenuation, added to the same headroom

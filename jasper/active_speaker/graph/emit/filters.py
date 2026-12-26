@@ -410,7 +410,7 @@ def _emit_baseline_filter_definitions(
             )
         )
     # The active graph's one place for common attenuation: the charge the emitter measures on its own final graph
-    # (`program_headroom.charge_db`, ADR-0385), the household's output trim included. PRE-SPLIT, because every branch
+    # (`graph.headroom.charge_db`, ADR-0385), the household's output trim included. PRE-SPLIT, because every branch
     # sees the same program. Every judge reads this charge back off the graph (#5909).
     #
     # Always emitted, at 0 dB too: folding the trim into its value keeps a flat-window crossing a parameter write,

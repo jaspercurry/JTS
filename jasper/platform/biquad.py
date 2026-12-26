@@ -239,7 +239,7 @@ PEAK_EPS_DB: float = 1e-3
 # Added to a netted peak over PEAK_EPS_DB when charging headroom, dB: the grid's
 # between-sample residue plus the emitter's 4-decimal rounding. Equals the active
 # graph's -1 dBFS limiter threshold
-# (``camilla_yaml.BASELINE_LIMITER_CLIP_LIMIT_DB``).
+# (``graph.emit.filters.BASELINE_LIMITER_CLIP_LIMIT_DB``).
 HEADROOM_MARGIN_DB: float = 1.0
 
 # Points per octave of the log response grid.

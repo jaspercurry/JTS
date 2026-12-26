@@ -245,7 +245,7 @@ def _parse_filters(raw: Any) -> tuple[dict[str, Any], ...]:
 
 def check_shelf_placement(filters: Sequence[dict[str, Any]]) -> None:
     """WHERE a shelf may sit, PER ROLE in document order: leading the chain, or a
-    trailing ``Highshelf`` taper after a ``Lowshelf`` lead. ``camilla_yaml``
+    trailing ``Highshelf`` taper after a ``Lowshelf`` lead. ``graph.emit``
     raises on any other placement, and its ``linearization_slot`` is the rule."""
     for role in dict.fromkeys(str(entry["role"]) for entry in filters):
         indexed = [

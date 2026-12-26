@@ -40,7 +40,7 @@ GRID = np.geomspace(280.0, 16000.0, 90)
 
 
 def _make_round_dir(tmp_path: Path, name: str, *, take: bool = False) -> Path:
-    """The tree that ``round_bank.bank_round`` makes; ``take`` adds one design-axis take."""
+    """The tree that ``rounds.bank.bank_round`` makes; ``take`` adds one design-axis take."""
     round_dir = tmp_path / name
     session_dir = round_dir / "bundle" / "sess1"
     capture_dir = session_dir / "evidence/v1/artifacts/crossover_v2" / "cap1"

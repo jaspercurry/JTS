@@ -22,7 +22,7 @@ DEFAULT_BASELINE_CONFIG_PATH = CANONICAL_CAMILLA_CONFIG_DIR / "active_speaker_ba
 SESSIONS_DIR_ENV = "JASPER_ACTIVE_SPEAKER_SESSIONS_DIR"
 DEFAULT_SESSIONS_DIR = Path("/var/lib/jasper/active_speaker/sessions")
 #: The on-box campaign home: banked rounds, one directory each. A sibling of ``DEFAULT_SESSIONS_DIR``, so
-#: session retention (``bundles.enforce_retention``) never walks over a banked round.
+#: session retention (``takes.bundle.enforce_retention``) never walks over a banked round.
 DEFAULT_CAMPAIGN_ROOT = Path("/var/lib/jasper/active_speaker/campaigns")
 
 

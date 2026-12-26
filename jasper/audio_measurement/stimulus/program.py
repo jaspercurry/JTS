@@ -61,7 +61,7 @@ KNOWN_AUDIBLE_KINDS = STIMULUS_KINDS | frozenset({KIND_COURTESY_TONE})
 # Looked up by program_analysis for the pilot SNR guard.
 AMBIENT_SEGMENT_ID = "ambient"
 
-# [150 Hz, 23 kHz]; the upper edge equals test_signal_plan.MAX_DRIVER_TEST_FREQUENCY_HZ
+# [150 Hz, 23 kHz]; the upper edge equals declaration.sweep_bounds.MAX_DRIVER_TEST_FREQUENCY_HZ
 # (#1668).
 MEASURE_SWEEP_F_LO_HZ = 150.0
 MEASURE_SWEEP_F_HI_HZ = 23_000.0

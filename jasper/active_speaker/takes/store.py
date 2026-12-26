@@ -118,7 +118,7 @@ class BankedRecordStore:
 
     Keyed on ``capture_session_id``, not the bundle id: every reader globs
     ``evidence/v1/artifacts/crossover_v2/{capture}/…`` and
-    ``evidence_packet.round_artifact_dir`` reports that directory's name AS the
+    ``takes.round_inputs.round_artifact_dir`` reports that directory's name AS the
     capture id.
     """
 

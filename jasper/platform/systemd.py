@@ -55,7 +55,7 @@ DEFERRED_EXIT_LOG_PERIOD_SEC = 300.0
 
 # Past this much CONTINUOUS busy time with nothing inbound, a hold is reported at WARNING:
 # no legitimate work runs this long, so the process is stuck and cannot idle-exit. Twice
-# `session_volume_plan.MAX_WALL_CLOCK_CEILING_S` (3600 s, the cap on correction-web's
+# `capture.session_volume.MAX_WALL_CLOCK_CEILING_S` (3600 s, the cap on correction-web's
 # capture session), because a hold may stand a little past that cap through its terminal
 # drain. Nothing reaps the process: `correction_runtime.run_async` fails closed, so a
 # terminal response never releases measurement ownership while the graph/volume finalizer

@@ -4,7 +4,7 @@
 measured candidate's :class:`~jasper.active_speaker.declaration.preset.CrossoverRegion` spells the same fact as ``fc_hz`` /
 ``target_type`` / ``order``. This is the one place the two are compared.
 
-``measurement_emit.require_candidate_speaker_identity`` compares the candidate's ``source_preset``, crossover regions
+``tune.compile.require_candidate_speaker_identity`` compares the candidate's ``source_preset``, crossover regions
 included, with the preset recompiled *now* from the saved declaration. So a candidate measured at a crossover the
 declaration does not carry can be applied only after the declaration carries it. The change is derived from the
 candidate, never from a recommendation about it, so the declaration and the emitted graph cannot disagree. Nothing
@@ -31,7 +31,7 @@ from jasper.platform.json_fields import finite_float, issue
 FC_SAME_HZ_TOL = 0.05
 
 #: Slopes this close are the same declared slope. Tighter than the frequency tolerance on purpose:
-#: ``declaration_vocabulary._slope_to_lr_order`` compiles exactly 12 / 24 / 48 dB/octave and refuses anything 0.01
+#: ``declaration.vocabulary._slope_to_lr_order`` compiles exactly 12 / 24 / 48 dB/octave and refuses anything 0.01
 #: away, so a looser tolerance could call two slopes the same that compile to different orders.
 SLOPE_SAME_DB_TOL = 0.005
 

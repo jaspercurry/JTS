@@ -374,7 +374,7 @@ class MeasurementPriors:
     a decision; its presence permits verification only.
 
     ``mic_tier`` is the correction-envelope trust tier
-    (``mic_identity.MIC_TIERS``); ``None`` means "no tier known".
+    (``mic.identity.MIC_TIERS``); ``None`` means "no tier known".
     """
 
     crossover_fc_hz: float | None = None

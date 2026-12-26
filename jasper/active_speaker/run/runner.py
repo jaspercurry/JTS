@@ -118,7 +118,7 @@ class _Work:
     entry: Any
     #: The rule this take is levelled and graded by; ``None`` plays at the fader or carries its set's level.
     pose_level: PoseLevel | None
-    #: The take whose landed level this take's set shares (``angle_capture.level_sets``).
+    #: The take whose landed level this take's set shares (``run.stops.level_sets``).
     level_set: int | None
 
 

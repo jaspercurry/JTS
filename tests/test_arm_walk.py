@@ -36,6 +36,10 @@ ROOT = Path(__file__).resolve().parents[1]
 TURNTABLE_SCRIPT = ROOT / "jasper" / "turntable" / "jts_turntable.py"
 
 
+def test_the_mover_runs_the_vendored_turntable_script():
+    assert aw.DEFAULT_TOOL_PATH == TURNTABLE_SCRIPT
+
+
 @pytest.mark.parametrize("initial_s,expected", [
     (3.0, [3, 6, 12, 15, 15, 3, 6]),
     (5.0, [5, 10, 15, 15, 15, 5, 10]),

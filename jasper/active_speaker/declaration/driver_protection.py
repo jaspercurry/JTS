@@ -229,7 +229,7 @@ def driver_low_limit_plausible(
     driver_style: Any = None,
 ) -> bool:
     """Whether a declared low limit is believable for this driver style: a garbage catcher, not a judgement on whether a
-    published number is wise. The protective high-pass, ``graph_safety.TWEETER_PROTECTIVE_HP_MIN_CORNER_HZ``, the
+    published number is wise. The protective high-pass, ``graph.predicates.TWEETER_PROTECTIVE_HP_MIN_CORNER_HZ``, the
     declared-floor gates and the excitation ceilings protect the driver at a low figure.
     """
 

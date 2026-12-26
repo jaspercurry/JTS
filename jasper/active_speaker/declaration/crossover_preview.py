@@ -99,7 +99,7 @@ def _driver_style_for_role(topology: OutputTopology, role: str) -> str | None:
 
 
 # A corner below the declared protection floor is DISCLOSED here and REFUSED at
-# apply (#2491): ``crossover_declaration.assert_crossover_honours_declared_floor``
+# apply (#2491): ``declaration.crossover.assert_crossover_honours_declared_floor``
 # and the baseline emit gate.
 
 

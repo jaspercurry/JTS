@@ -639,7 +639,7 @@ def build_capture_integrity_report(recording: WiredRecording) -> dict[str, Any]:
 @dataclass(frozen=True)
 class WiredCaptureAnswer:
     """The seam's :class:`CaptureAnswer`. ``wav_path``/``wav_sha256`` stay empty until
-    ``active_speaker.crossover_v2.wired_stimulus.place_wired_answer`` fills them."""
+    ``active_speaker.capture.wired_stimulus.place_wired_answer`` fills them."""
 
     wav: bytes
     device: Mapping[str, Any] | None = None
@@ -666,7 +666,7 @@ def mint_wired_answer(
     """One recording as the seam's full answer.
 
     ``setup`` is the calibration reference ALREADY resolved by the caller
-    (``household_mic.stored_setup_reference``); without it the take is uncalibrated.
+    (``mic.household.stored_setup_reference``); without it the take is uncalibrated.
     """
     declared_channel = SUPPORTED_MODELS.get(device.model_key, {}).get(
         "capture_channel"

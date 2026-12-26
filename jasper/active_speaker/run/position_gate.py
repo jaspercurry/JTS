@@ -68,7 +68,7 @@ class PositionGate:
     repeated index, changed pose or abandoned hold needs a fresh grant.
 
     A hold's ``attempt`` is the caller's grant sequence, not a take count:
-    ``plan_run`` passes the index plus its count of re-grants, and logs name
+    ``run.runner`` passes the index plus its count of re-grants, and logs name
     it ``grant``. The take's attempt is the run progress's ``attempt``.
     """
     def __init__(self, *, mover: str = MOVER_HUMAN, clock: Callable[[], float] | None = None) -> None:

@@ -303,7 +303,7 @@ def _repeat_driver_responses(
     alignment_band_hz: tuple[float, float] | None = None,
     geometry: MeasurementGeometry = MeasurementGeometry(),
 ) -> tuple[DriverResponse, ...]:
-    """Per-repeat responses for ``linearization_envelope.compute_sigma_curve``."""
+    """Per-repeat responses for ``drivers.envelope.compute_sigma_curve``."""
     out: list[DriverResponse] = []
     for repeat_index, loc in enumerate(occurrences[1:], start=1):
         seg = program.segment(loc.segment_id)

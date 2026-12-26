@@ -33,7 +33,7 @@ MAX_EVIDENCE_ARTIFACT_BYTES = 5 * 1024 * 1024
 MAX_NON_ARTIFACT_READ_BYTES = 32 * 1024 * 1024
 # Free space a durable evidence publish must leave behind, as headroom for the run still in progress: open/current
 # bundles are retention-protected, so retention alone cannot rescue a filesystem that fills while a run grows.
-# Deliberately NOT ``bundles.DEFAULT_SESSIONS_MAX_BYTES``, which answers how much history to keep.
+# Deliberately NOT ``takes.bundle.DEFAULT_SESSIONS_MAX_BYTES``, which answers how much history to keep.
 MIN_FREE_SPACE_AFTER_PUBLISH_BYTES = 256 * 1024 * 1024
 
 

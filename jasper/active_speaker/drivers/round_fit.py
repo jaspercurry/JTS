@@ -81,7 +81,7 @@ def design_clouds(
             ) else None,
         )
         cloud = CloudFitTerms(n_positions=len(bearings))
-        # Standard error needs two positions; see linearization_envelope.position_spread_db.
+        # Standard error needs two positions; see drivers.envelope.position_spread_db.
         if len(bearings) >= CLOUD_MIN_POSITIONS:
             try:
                 responses = []

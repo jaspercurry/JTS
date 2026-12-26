@@ -50,7 +50,7 @@ def strictest_crossover_highpass_hz(
 ) -> float | None:
     """The strictest (highest) crossover corner that high-passes ``role``: the one derivation the emit gate
     (``graph.emit.gates._assert_tweeter_crossover_honours_declared_floor``) and the apply check
-    (``crossover_declaration.assert_crossover_honours_declared_floor``) both compare.
+    (``declaration.crossover.assert_crossover_honours_declared_floor``) both compare.
     """
 
     role_id = str(role or "").strip().lower()

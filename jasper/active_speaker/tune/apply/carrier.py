@@ -437,7 +437,7 @@ def _compile_active_baseline_with_eq(profile, *, output_trim_db: float = 0.0, tu
 
 def _classify_loaded_config(current_path: str | Path) -> dict | None:
     """Classify the loaded config text with the active-speaker safety classifier,
-    the one ``runtime_contract.classify_camilla_graph`` keys on, so the carrier
+    the one ``proof.classify.classify_camilla_graph`` keys on, so the carrier
     and the verifier cannot drift.
 
     A roleful graph is recognised by its per-driver split mixer, not by a

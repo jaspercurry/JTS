@@ -55,7 +55,7 @@ UNCONFIGURED_PARKED_EXIT = (
     "choose and save a mono or stereo speaker layout before turning audio on"
 )
 # On a DAC with no active outputd lane the first exit is IMPOSSIBLE: commissioning can never produce a graph that
-# reaches hardware there (``playback_route.active_lane_capability_gap``).
+# reaches hardware there (``graph.output_route.active_lane_capability_gap``).
 PARKED_MUTED_EXITS_NO_ACTIVE_LANE = (
     "reset output setup at /sound/speaker/, then choose an explicit passive "
     "layout (passive sends full-range to every output and requires a built-in "

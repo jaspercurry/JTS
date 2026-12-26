@@ -34,7 +34,7 @@ GRAPH_SCOPES = (GRAPH_SCOPE_DRIVERS, *sorted(CANDIDATE_SCOPES))
 #   ONAX  — inside the design-axis window (lateral offset < WIDE_OFFSET_MIN_CM)
 #   OFFAX — out at the coverage edge (lateral offset >= WIDE_OFFSET_MIN_CM)
 #   XOVR  — vertical offset: the axis the woofer/tweeter crossover lobes on;
-#           ``angle_capture.pose_at_angle`` never assigns it
+#           ``run.stops.pose_at_angle`` never assigns it
 #
 # An absent role is unsampled, never null evidence.
 POSITION_ROLE_ONAX = "onax"

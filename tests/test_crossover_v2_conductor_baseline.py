@@ -150,7 +150,7 @@ def test_conductor_threads_geometry_and_result_to_analyze():
     assert isinstance(geometry, MeasurementGeometry)
     assert geometry.driver_spacing_m == pytest.approx(0.15)
     # This literal is the only tripwire for
-    # ``crossover_v2_flow.MEASUREMENT_DISTANCE_M``, which nothing in the tree
+    # ``run.analysis_session.MEASUREMENT_DISTANCE_M``, which nothing in the tree
     # imports — importing it here would make the assertion pass at any value.
     assert geometry.mic_distance_m == pytest.approx(1.0)
     assert geometry.parallax_us() > 0.0

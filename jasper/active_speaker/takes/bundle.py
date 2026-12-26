@@ -42,7 +42,7 @@ BUNDLE_KIND = "jts_active_speaker_commissioning_bundle"
 
 # Sized for twelve sessions of one ~1-2 MiB capture WAV per prompted position, around 30 MB each. A RETENTION budget
 # only; the publish-time free-space precondition is
-# ``commissioning_evidence_store.MIN_FREE_SPACE_AFTER_PUBLISH_BYTES``.
+# ``takes.evidence_store.MIN_FREE_SPACE_AFTER_PUBLISH_BYTES``.
 DEFAULT_SESSIONS_MAX_BYTES = 1024 * 1024 * 1024
 SESSIONS_MAX_BYTES_ENV = "JASPER_ACTIVE_SPEAKER_SESSIONS_MAX_BYTES"
 DEFAULT_SESSIONS_MAX_BUNDLES = 12

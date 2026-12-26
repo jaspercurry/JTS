@@ -172,9 +172,7 @@ MEASURE_KINDS = (
 )
 
 #: ``kind`` on the speaker's own per-take record. Records without it are not a
-#: take reader's input. Here because `record_store` writes it and
-#: `record_index` reads it; either owning it would put a cycle in the package
-#: graph.
+#: take reader's input. `takes.store` writes it and `takes.index` reads it.
 POSITION_EVIDENCE_KIND = "jts_crossover_v2_position_evidence"
 
 #: Where the per-take JSON records land, RELATIVE to the evidence store's
@@ -189,19 +187,19 @@ MEASURE_KIND_KEY = "measure_kind"
 POLARITY_KEEP = "keep"
 POLARITY_INVERT = "invert"
 
-#: A 2-way's driver branches. Owner: `profile.DRIVER_ROLES_BY_WAY[2]`.
+#: A 2-way's driver branches. Owner: `declaration.preset.DRIVER_ROLES_BY_WAY[2]`.
 DRIVER_ROLE_WOOFER = "woofer"
 DRIVER_ROLE_TWEETER = "tweeter"
 DRIVER_ROLES = (DRIVER_ROLE_WOOFER, DRIVER_ROLE_TWEETER)
 
 #: A pose whose STATED displacement from the mark lies in the HORIZONTAL plane.
 #: A compound move records its extra rise in
-#: `spatial.PositionGeometry.vertical_deg`, never in `axis`.
+#: `plan.spec.PositionGeometry.vertical_deg`, never in `axis`.
 POSITION_AXIS_HORIZONTAL = "horizontal"
 
 #: A pose stated as a move ABOVE or BELOW mark height. Nothing rotates in
 #: elevation, so such a pose commands no horizontal bearing: its
-#: `spatial.PositionGeometry.degrees` is `None`, a different fact from "0 deg".
+#: `plan.spec.PositionGeometry.degrees` is `None`, a different fact from "0 deg".
 POSITION_AXIS_VERTICAL = "vertical"
 
 POSITION_AXES = (POSITION_AXIS_HORIZONTAL, POSITION_AXIS_VERTICAL)

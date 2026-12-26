@@ -318,7 +318,7 @@ def position_screen_keys(
 
 def wall_clock_ceiling_s(capture_target: int) -> float:
     """The walked-away volume ceiling for a plan of ``capture_target`` captures;
-    ``session_volume_plan.MAX_WALL_CLOCK_CEILING_S`` owns the hard cap."""
+    ``capture.session_volume.MAX_WALL_CLOCK_CEILING_S`` owns the hard cap."""
 
     extra = max(0, capture_target - CAPTURE_PLAN_TARGET)
     return min(

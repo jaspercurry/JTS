@@ -127,7 +127,6 @@ def test_an_action_links_to_the_page_its_label_names(code, href):
     ('jasper.active_speaker.rear.views', ('REASON_', 'REFUSE_')),
     ('jasper.active_speaker.diagnosis.features.classify', ('NO_ADMISSIBLE_', 'NO_FEATURES_', 'ROUND_SHAPE_')),
     ('jasper.active_speaker.rounds.verdicts', 'REASON_'),
-    ('jasper.active_speaker.diagnosis.view_catalog', 'REASON_'),
     ('jasper.cli.round_views._common', 'REASON_'),
     ('jasper.cli.round_views.repeat', 'REASON_'),
     ('jasper.active_speaker.drivers.directivity', 'REASON_'),

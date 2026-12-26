@@ -26,7 +26,7 @@ class PlaybackOutcome:
     ``played`` gates banking: the stimulus played to its end, whatever came of
     its recording. ``incident`` is a reason code, ``""`` for none, never a
     sentence. ``wav_path`` is not derivable from the take id
-    (``bundles.capture_artifact_relpath`` appends a ``uuid4`` hex); an empty one on
+    (``takes.bundle.capture_artifact_relpath`` appends a ``uuid4`` hex); an empty one on
     a stimulus that played must name an incident.
     """
 

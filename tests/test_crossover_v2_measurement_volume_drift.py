@@ -321,8 +321,7 @@ def test_a_drain_that_confirmed_but_could_not_persist_still_holds_nothing(
     def boom(payload):
         raise OSError("read-only file system")
 
-    with caplog.at_level(logging.CRITICAL, logger="jasper.active_speaker"
-                         ".session_volume_plan"):
+    with caplog.at_level(logging.CRITICAL, logger="jasper.active_speaker.capture.session_volume"):
         monkey = plan._persist
         plan._persist = boom  # the marker write fails after the fader is set
         try:

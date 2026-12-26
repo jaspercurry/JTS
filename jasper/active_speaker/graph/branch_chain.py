@@ -4,7 +4,7 @@
 
 """What ONE driver branch's emitted chain does to the program (#1808, #1809): where the driver radiates
 (:func:`radiating_band_hz`), how much the branch puts above unity (:func:`branch_chain_peak_db`), and the evaluators and
-grid that ``program_headroom`` and the graph proofs read. Everything models the DIGITAL filter the graph runs, except
+grid that ``graph.headroom`` and the graph proofs read. Everything models the DIGITAL filter the graph runs, except
 :func:`radiating_band_hz`, a policy threshold. It imports numpy, so callers that must start fast import it lazily.
 """
 from __future__ import annotations
@@ -397,7 +397,7 @@ def camilla_filter_response(
 def rear_stage_chain_response(
     chain: Mapping[str, Any], freqs: np.ndarray,
 ) -> np.ndarray:
-    """One rear branch's complex response, as ``rear_calibration.compile_rear_stage`` emits it."""
+    """One rear branch's complex response, as ``graph.rear_stage.compile_rear_stage`` emits it."""
     if chain["muted"]:
         return np.zeros(freqs.shape, dtype=np.complex128)
     scale = 10.0 ** (float(chain["gain_db"]) / 20.0)

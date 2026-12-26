@@ -300,7 +300,7 @@ class MeasuredCrossoverCandidate:
     """A measured-crossover proposal: required trims and optional layers. An optional field joins the fingerprint only
     when it is not empty.
 
-    ``linearization`` entries come in two shapes: a FITTED role (``linearization_fit.LinearizationFit.to_dict``) and a
+    ``linearization`` entries come in two shapes: a FITTED role (``drivers.fit.LinearizationFit.to_dict``) and a
     COMPOSED role (``filters`` only, from ``candidate_parts.compose_candidate``), so a reader must treat a fit-quality
     key as OPTIONAL.
 

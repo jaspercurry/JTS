@@ -72,6 +72,6 @@ def run_probe_index(takes: Sequence[tuple[str, bool]]) -> int | None:
     """The take a run probes to find its fader: its first summed take that plays
     at the run's fader, or ``None`` when every take levels itself (ADR-0403 §4).
     Each take is its graph scope and whether it shares a level
-    (``angle_capture.level_sets``)."""
+    (``run.stops.level_sets``)."""
     return next((index for index, (scope, levelled) in enumerate(takes)
                  if scope in CANDIDATE_SCOPES and not levelled), None)

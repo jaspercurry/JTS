@@ -16,7 +16,7 @@ from jasper.platform.json_fields import as_mapping
 
 #: The substring that identifies a signal-to-noise field in a banked take's
 #: flat ``diagnostic`` block. A substring, not a name list: the producer
-#: (:func:`~jasper.audio_measurement.program_analysis.analysis_diagnostic_summary`)
+#: (:func:`~jasper.audio_measurement.program_analysis.summary.analysis_diagnostic_summary`)
 #: composes most names onto a ROLE the packet cannot know.
 _DIAGNOSTIC_SNR_MARKER = "snr"
 

@@ -636,7 +636,7 @@ class NoCornerTake(Exception):
 
 def round_preset(draft: Mapping[str, Any]) -> tuple[Any, Corner]:
     """The preset MEASURE composed into the round's driver curves: the crossover compiled from the design draft the
-    round banked, by the function the measurement used (``conductor_context.resolve_conductor_context``)."""
+    round banked, by the function the measurement used (``plan.speaker_inputs.resolve_conductor_context``)."""
     try:
         topology = OutputTopology.from_mapping(draft.get("topology"))
         preset = resolve_commission_preset(topology, build_crossover_preview(

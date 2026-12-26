@@ -222,7 +222,7 @@ class RetryableReasonCopy:
 
 _RETAKE = {"id": "crossover_v2_retake", "label": "Record the last spot again", "href": "/sound/speaker/crossover/"}
 #: What a row with no action of its own offers, as an id, a household label and a page: the button its template's
-#: failure screen shows (``crossover_envelope_v2._failure_envelope``). A silent auto-retry has none.
+#: failure screen shows (``run.mover_screens._failure_envelope``). A silent auto-retry has none.
 _TEMPLATE_ACTIONS: dict[str, Mapping[str, Any]] = {
     TEMPLATE_HARD_STOP: {"id": "speaker_setup", "label": "Back to speaker setup", "href": "/sound/speaker/"},
     TEMPLATE_SESSION_RESTART: {"id": "restart_session", "label": "Start over", "href": "/sound/speaker/crossover/"},
@@ -480,7 +480,7 @@ _EVIDENCE_COPY: dict[tuple[str, ...], dict[str, str]] = {
     ("review_candidate", "Review the candidate graph and driver declaration."): {
         "audition_rear_muted_in_tune": "The applied tune mutes the rear output, so there is nothing to compare.",
         "authored_status_required": "Only an unmeasured candidate can be authored.",
-        # ``measured_crossover_candidate``'s field checks. The code and the detail name the field, so one sentence serves.
+        # ``tune.candidate``'s field checks. The code and the detail name the field, so one sentence serves.
         **{code: "The candidate holds a value that is malformed, out of range or not supported." for code in (
             "alignment_invalid", "alignment_malformed", "alignment_partial", "analysis_invalid", "attenuation_out_of_range",
             "bass_extension_invalid", "bass_extension_malformed", "blend_correction_invalid", "blend_correction_malformed",

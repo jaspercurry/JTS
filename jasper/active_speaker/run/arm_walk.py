@@ -30,7 +30,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Mapping, Protocol, Sequence
+from typing import Any, Callable, Mapping, Protocol
 
 from jasper.active_speaker.plan.movers import MOVER_ARM
 from jasper.active_speaker.refusals import (
@@ -67,7 +67,7 @@ DEFAULT_STUCK_ALARM_S = 300.0
 #: clears.
 DEFAULT_UNREADABLE_CEILING_S = 60.0
 
-DEFAULT_TOOL_PATH = Path(__file__).resolve().parents[1] / "turntable" / "jts_turntable.py"
+DEFAULT_TOOL_PATH = Path(__file__).resolve().parents[2] / "turntable" / "jts_turntable.py"
 
 # #2516: the vendor adapter retries offset, probe and position itself. A second stop is safe because it is idempotent
 # before the absolute position re-homes.
@@ -869,47 +869,3 @@ def poll_from_status(status: Mapping[str, Any] | None) -> Poll:
         session_id=str(capture.get("session_id") or ""),
         capture=capture,
     )
-
-
-__all__: Sequence[str] = (
-    "ARM_ENVELOPE_DEG",
-    "POSITION_READY_PATH",
-    "ArmWalk",
-    "ArmWalkRefused",
-    "LoopbackSession",
-    "DEFAULT_IDLE_CEILING_S",
-    "DEFAULT_SETTLE_S",
-    "DEFAULT_STUCK_ALARM_S",
-    "DEFAULT_TOOL_PATH",
-    "EXIT_HANGUP_PARKED",
-    "EXIT_IDLE_CEILING",
-    "EXIT_INTERRUPTED_PARKED",
-    "EXIT_MOVE_FAILED",
-    "EXIT_NAMES",
-    "EXIT_OK",
-    "EXIT_POWER_VOID",
-    "EXIT_REFUSED",
-    "EXIT_SESSION_FAILED",
-    "EXIT_SESSION_STOPPED",
-    "EXIT_SETTLE_FLOOR",
-    "EXIT_STUCK",
-    "EXIT_TERMINATED_PARKED",
-    "PARK_ON_SIGNALS",
-    "PARK_SETTLE_S",
-    "PARK_TOLERANCE_DEG",
-    "SESSION_ENDED_STATUSES",
-    "SETTLE_FLOOR_S",
-    "SIGNAL_EXIT_BASE",
-    "Mover",
-    "Pending",
-    "Poll",
-    "PowerVerdict",
-    "Session",
-    "Trail",
-    "TurntableMover",
-    "WalkConfig",
-    "mover_present",
-    "parse_power",
-    "pending_from_capture",
-    "poll_from_status",
-)
