@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 from typing import Any, Literal
 
@@ -127,13 +128,7 @@ async def _spotify_owned_playlist_match(
     """Best catalog playlist owned by Spotify itself (Discover Weekly, Release
     Radar, Daily Mix N, curated playlists), or None. Strangers' playlists that
     share keywords with the query are filtered out."""
-    try:
-        results = await asyncio.to_thread(
-            sp.search, q=query, type="playlist", limit=10
-        )
-    except Exception as e:  # noqa: BLE001
-        logger.warning("public playlist search failed: %s", e)
-        return None
+    results = await asyncio.to_thread(sp.search, q=query, type="playlist", limit=10)
     items = ((results or {}).get("playlists") or {}).get("items") or []
     if not items:
         logger.info(
@@ -191,13 +186,9 @@ async def _resolve_query(
     return await _resolve_auto(sp, query, configured_playlists)
 
 
-async def _safe_search(sp, q: str, type_: str):
-    """The top-hit search for one type; None, logged, when it fails."""
-    try:
-        return await asyncio.to_thread(sp.search, q=q, type=type_, limit=1)
-    except Exception as e:  # noqa: BLE001
-        logger.warning("%s search failed: %s", type_, e)
-        return None
+async def _search(sp, q: str, type_: str):
+    """The top-hit search for one type."""
+    return await asyncio.to_thread(sp.search, q=q, type=type_, limit=1)
 
 
 def _field_query(kind: str, text: str) -> str:
@@ -265,7 +256,7 @@ async def _resolve_playlist(
 
 
 async def _resolve_named(sp, query: str, kind: str) -> "tuple[str, str, str] | None":
-    top = _top_hit(await _safe_search(sp, _field_query(kind, query), kind), kind)
+    top = _top_hit(await _search(sp, _field_query(kind, query), kind), kind)
     if top is None:
         return None
     return top["uri"], kind, top.get("name") or query
@@ -273,7 +264,7 @@ async def _resolve_named(sp, query: str, kind: str) -> "tuple[str, str, str] | N
 
 async def _resolve_track(sp, query: str) -> "tuple[str, str, str] | None":
     """An unqualified search (preserves "X by Y" phrasing)."""
-    top = _top_hit(await _safe_search(sp, query, "track"), "track")
+    top = _top_hit(await _search(sp, query, "track"), "track")
     if top is None:
         return None
     name = top.get("name") or ""
@@ -303,34 +294,38 @@ def _top_candidate(results, type_: str, q_lower: str) -> "tuple[str, str, str, i
 async def _resolve_auto(
     sp, query: str, configured_playlists: "dict[str, str] | None",
 ) -> "tuple[str, str, str] | None":
-    artist_res, track_res, album_res, lib_match = await asyncio.gather(
-        _safe_search(sp, _field_query("artist", query), "artist"),
-        _safe_search(sp, query, "track"),
-        _safe_search(sp, _field_query("album", query), "album"),
+    lib_match, searches = await asyncio.gather(
         _user_library_match(sp, query, configured=configured_playlists),
+        asyncio.gather(
+            _search(sp, _field_query("artist", query), "artist"),
+            _search(sp, query, "track"),
+            _search(sp, _field_query("album", query), "album"),
+            return_exceptions=True,
+        ),
     )
 
     q_lower = query.lower()
-    tops = (
-        _top_candidate(artist_res, "artist", q_lower),
-        _top_candidate(track_res, "track", q_lower),
-        _top_candidate(album_res, "album", q_lower),
-    )
-    candidates: list[tuple[str, str, str, int]] = [c for c in tops if c is not None]
+    candidates: list[tuple[str, str, str, int]] = []
+    faults: list[Exception] = []
+    for type_, result in zip(("artist", "track", "album"), searches):
+        if isinstance(result, Exception):
+            logger.warning("%s search failed: %s", type_, result)
+            faults.append(result)
+        elif (top := _top_candidate(result, type_, q_lower)) is not None:
+            candidates.append(top)
     if lib_match is not None:
         candidates.append((lib_match[0], "playlist", lib_match[1], lib_match[2]))
 
-    if not candidates:
-        return None
-
     candidates.sort(key=lambda c: -c[3])
-    top_score = candidates[0][3]
+    top_score = candidates[0][3] if candidates else 0
     if top_score < _PLAY_THRESHOLD:
         logger.info(
             "spotify_play: no candidate above threshold %d for %r — top=%s",
             _PLAY_THRESHOLD, query,
             [(c[1], c[2], c[3]) for c in candidates[:4]],
         )
+        if len(faults) == len(searches):
+            raise faults[0]
         return None
 
     close = [c for c in candidates if c[3] >= top_score - _TIEBREAK_GAP]
@@ -374,6 +369,31 @@ def _device_not_linked_error(librespot_name: str) -> dict[str, str]:
             f"and select {librespot_name} once. Then try again."
         ),
     }
+
+
+def spotify_error(exc: Exception) -> dict[str, str]:
+    """The answer when a Spotify call raised. The traceback goes to the log; the
+    model speaks the sentence."""
+    logger.warning("Spotify error: %s", exc, exc_info=exc)
+    if getattr(exc, "reason", None) == "PREMIUM_REQUIRED":
+        return {
+            "error": (
+                "Spotify only does that with a Premium account. "
+                "Link one on the speaker's Spotify page."
+            ),
+        }
+    return {"error": "Couldn't reach Spotify just now. Try again in a moment."}
+
+
+def _speaks_spotify_errors(fn):
+    @functools.wraps(fn)
+    async def wrapped(*args, **kwargs) -> dict:
+        try:
+            return await fn(*args, **kwargs)
+        except Exception as e:  # noqa: BLE001
+            return spotify_error(e)
+
+    return wrapped
 
 
 async def ensure_clients(router) -> bool:
@@ -468,26 +488,22 @@ def _play_confirm(kind: str, name: str, shuffle: bool) -> str:
 
 async def _find_artist(sp, artist: str) -> "tuple[str, str] | None":
     """(id, name) of the top field-qualified artist match, or None."""
-    top = _top_hit(await _safe_search(sp, _field_query("artist", artist), "artist"), "artist")
+    top = _top_hit(await _search(sp, _field_query("artist", artist), "artist"), "artist")
     if top is None or not top.get("id"):
         return None
     return top["id"], top.get("name") or artist
 
 
-async def _artist_releases(sp, artist_id: str, artist_name: str) -> "list[dict] | None":
-    """The artist's singles and albums, or None when the first page fails.
+async def _artist_releases(sp, artist_id: str, artist_name: str) -> "list[dict]":
+    """The artist's singles and albums.
 
     The live endpoint returns HTTP 400 'Invalid limit' above 10 per page
     (spotipy's own default of 20 is stale), and the sort order is undocumented,
     so the newest release may not be on the first page. Capped at 100 items."""
     releases: list[dict] = []
-    try:
-        page = await asyncio.to_thread(
-            sp.artist_albums, artist_id, include_groups="single,album", limit=10,
-        )
-    except Exception as e:  # noqa: BLE001
-        logger.warning("artist_albums failed for %s: %s", artist_name, e)
-        return None
+    page = await asyncio.to_thread(
+        sp.artist_albums, artist_id, include_groups="single,album", limit=10,
+    )
     while page:
         releases.extend(page.get("items") or [])
         if not page.get("next") or len(releases) >= 100:
@@ -514,6 +530,7 @@ def _release_date_key(release: dict) -> str:
 
 def _make_spotify_play(router, renderer, librespot_name: str, setup_url: str):
     @tool(labels=("music", "spotify"), llm_description=SPOTIFY_PLAY_LLM_DESCRIPTION)
+    @_speaks_spotify_errors
     async def spotify_play(
         query: str,
         kind: Literal["auto", "artist", "track", "album", "playlist"] = "auto",
@@ -600,6 +617,7 @@ def _make_spotify_play(router, renderer, librespot_name: str, setup_url: str):
 
 def _make_spotify_play_latest_by_artist(router, renderer, librespot_name: str, setup_url: str):
     @tool(labels=("music", "spotify"))
+    @_speaks_spotify_errors
     async def spotify_play_latest_by_artist(artist: str) -> dict:
         """Find a named artist's most recent release (single or album)
         and start playback.
@@ -637,8 +655,6 @@ def _make_spotify_play_latest_by_artist(router, renderer, librespot_name: str, s
             return {"error": _NOT_UNDERSTOOD}
         artist_id, artist_name = found
         releases = await _artist_releases(sp, artist_id, artist_name)
-        if releases is None:
-            return {"error": _NOT_UNDERSTOOD}
         if not releases:
             return {"error": f"couldn't find any releases for {artist_name}."}
 
@@ -672,6 +688,7 @@ def _make_spotify_play_latest_by_artist(router, renderer, librespot_name: str, s
 
 def _make_spotify_queue(router, renderer, librespot_name: str, setup_url: str):
     @tool(labels=("music", "spotify", "queue"))
+    @_speaks_spotify_errors
     async def spotify_queue(query: str) -> dict:
         """Search Spotify for a track and add it to the playback
         queue.

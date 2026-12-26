@@ -283,7 +283,7 @@ def test_dispatch_bluetooth_avrcp_failure_returns_error():
     ):
         result = asyncio.run(dispatch("pause"))
     assert "error" in result
-    assert "no player" in result["error"]
+    assert "no player" not in result["error"]
 
 
 def test_dispatch_usbsink_returns_host_owned_error():

@@ -17,7 +17,7 @@ from jasper.local_sources.music_sources import Source
 from ..bluetooth.avrcp import bluetooth_avrcp_call as _bluetooth_call
 from jasper.local_sources.renderer import airplay_now_playing, audible_source
 from .registry import tool
-from .spotify import ensure_clients, no_account_msg
+from .spotify import ensure_clients, no_account_msg, spotify_error
 from jasper.local_sources.spotify_router import airplay_client_name
 
 logger = logging.getLogger(__name__)
@@ -139,7 +139,10 @@ async def _dispatch_airplay(action: str, router, hostname: str, *, paused: bool)
     if matched is not None and (
         not paused or device.get("type") in _AIRPLAY_SENDER_TYPES
     ):
-        await _spotify_call(matched.sp, action, device.get("id"))
+        try:
+            await _spotify_call(matched.sp, action, device.get("id"))
+        except Exception as e:  # noqa: BLE001
+            return spotify_error(e)
         logger.info(
             "airplay+spotify: %s routed to account=%s device_id=%s",
             action, matched.account.name, device.get("id"),
@@ -213,8 +216,15 @@ def make_transport_dispatcher(renderer, router):
                 }
             return _NOTHING_PLAYING
         except Exception as e:  # noqa: BLE001
+            if source == "spotify":
+                return spotify_error(e)
             logger.warning("transport %s/%s failed: %s", source, action, e)
-            return {"error": f"transport failed: {e}"}
+            return {
+                "error": (
+                    "The device that plays the music did not answer. "
+                    "Use the controls on that device."
+                ),
+            }
 
 
     return _dispatch
@@ -274,7 +284,10 @@ def make_transport_tools(renderer, router):
 
         Voice answer style: '<title> by <artist>.' or '<title> by
         <artist> from <album>' for richer queries. If `title` is
-        empty, say "Nothing is playing right now."
+        empty, `source` decides the answer. 'none': "Nothing is
+        playing right now." 'bluetooth': "I can't see the title over
+        Bluetooth." 'usbsink': "I can't see the title over USB." Any
+        other: "I can't see the title right now."
         """
         source = await _detect_source(renderer)
         try:
@@ -314,6 +327,9 @@ def make_transport_tools(renderer, router):
             return {"title": "", "artist": "", "album": "", "source": source}
         except Exception as e:  # noqa: BLE001
             logger.warning("get_now_playing(%s) failed: %s", source, e)
-            return {"title": "", "artist": "", "album": "", "source": source, "error": str(e)}
+            return {
+                "title": "", "artist": "", "album": "", "source": source,
+                "error": "I can't see the title right now. Try again in a moment.",
+            }
 
     return [next_track, previous_track, pause, resume, get_now_playing]

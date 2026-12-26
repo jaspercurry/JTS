@@ -9,7 +9,9 @@ import pytest
 import asyncio
 from unittest.mock import MagicMock, patch
 
-from jasper.tools.spotify import format_name_list, make_spotify_tools
+from jasper.tools.registry import ToolRegistry, dispatch_tool
+from jasper.tools.spotify import format_name_list, make_spotify_tools, spotify_error
+from jasper.tools.transport import make_transport_tools
 from tests._spotify_tool_fakes import (
     FakeAccountClient,
     FakeRenderer,
@@ -874,6 +876,46 @@ def test_no_device_id_returns_device_error_before_search():
     assert sp.last_search_q is None
 
 
+class _SpotifyFault(Exception):
+    def __init__(self, reason=None):
+        super().__init__("http status: 403 https://api.spotify.com/v1/me/player")
+        self.reason = reason
+
+
+@pytest.mark.parametrize("reason", [None, "PREMIUM_REQUIRED"])
+@pytest.mark.parametrize(
+    ("tool", "args", "failing"),
+    [
+        ("spotify_play", {"query": "X"}, "devices"),
+        ("spotify_play", {"query": "X"}, "search"),
+        ("spotify_play", {"query": "X", "kind": "playlist"}, "search"),
+        ("spotify_play", {"query": "X", "kind": "artist"}, "start_playback"),
+        ("spotify_play_latest_by_artist", {"artist": "X"}, "artist_albums"),
+        ("spotify_queue", {"query": "X"}, "add_to_queue"),
+        ("next_track", {}, "next_track"),
+    ],
+)
+def test_a_spotify_fault_is_spoken_as_a_spotify_fault(tool, args, failing, reason):
+    fault = _SpotifyFault(reason)
+    sp = FakeSpotify(
+        devices={"devices": [{"id": "pi", "name": "JTS"}]},
+        search_results={"artist": ("spotify:artist:x", "X"), "track": ("spotify:track:x", "X")},
+    )
+    setattr(sp, failing, MagicMock(side_effect=fault))
+    router = FakeRouter(active_account=FakeAccountClient("jasper", sp))
+    renderer = FakeRenderer(selected_source="spotify")
+    registry = ToolRegistry()
+    for fn in (
+        *make_spotify_tools(router, renderer, "JTS"), *make_transport_tools(renderer, router),
+    ):
+        registry.register(fn)
+
+    result = asyncio.run(dispatch_tool(registry, tool, args))
+
+    assert result == spotify_error(fault)
+    assert "api.spotify.com" not in result["error"]
+
+
 # ============================================================
 # spotify_queue — hermetic dispatch and error contracts
 # ============================================================
@@ -1198,10 +1240,7 @@ def test_latest_limit_must_not_exceed_api_max_of_10():
     renderer = FakeRenderer(renderers={}, currentsong={})
 
     tools = _by_name(make_spotify_tools(router, renderer, "JTS"))
-    # If the tool passed limit > 10, the fake's artist_albums would
-    # raise ValueError, the tool would catch it as a generic Exception
-    # and return the _NOT_UNDERSTOOD error — i.e. test would observe
-    # error instead of ok=True.
+    # Above 10 the fake's artist_albums raises, and the tool answers with an error.
     result = asyncio.run(
         tools["spotify_play_latest_by_artist"](artist="X"),
     )
