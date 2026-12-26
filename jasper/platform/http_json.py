@@ -20,6 +20,7 @@ from jasper.platform.log_event import log_event
 logger = logging.getLogger(__name__)
 
 
+# A JSON route's answer: the body, or the body and a status that is not 200.
 JsonAnswer = dict[str, Any] | tuple[dict[str, Any], int]
 
 

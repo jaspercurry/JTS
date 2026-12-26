@@ -484,7 +484,6 @@ def reject_csrf(handler: BaseHTTPRequestHandler) -> None:
     handler.wfile.write(body)
 
 
-# A JSON route's answer: the body, or the body and a status that is not 200.
 @dataclass(frozen=True)
 class Flash:
     """A form route's answer: a 303 to `to`, which shows `text` as a banner.

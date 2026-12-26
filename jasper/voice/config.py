@@ -258,11 +258,6 @@ def _parse_tts_env() -> dict[str, Any]:
     )
 
 
-def _parse_camilla_env() -> dict[str, Any]:
-    return dict(
-    )
-
-
 def _parse_session_env() -> dict[str, Any]:
     return dict(
         # Pre-response timeout measures progress, not socket activity:
@@ -563,7 +558,6 @@ class Config:
             **_parse_provider_env(gemini_key, openai_key, grok_key),
             **_parse_wake_input_env(),
             **_parse_tts_env(),
-            **_parse_camilla_env(),
             **_parse_session_env(),
             **_parse_usage_env(),
             librespot_state_path=_env(
