@@ -10,7 +10,7 @@ StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
-# activate_chip runs jasper-aec-init BLOCKING up to twice per pass: 55 s at most
+# activate_chip runs jasper-aec-init BLOCKING up to twice per pass: 59 s at most
 # (OUTPUTD_ENV_SETTLE_SEC in jasper/aec/chip_init.py) and, after an
 # outputd_env_stale exit, 90 s (its TimeoutStartSec). With 60 s for the rest that
 # is <= 210. A SIGTERM here leaves voice stopped behind the chip_aec_validating

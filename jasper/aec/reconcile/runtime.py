@@ -95,7 +95,7 @@ class Reconcile:
         print(f"jasper-aec-reconcile[{self.reason}]: {text}", file=sys.stderr)
 
     def system(self, *args: str) -> bool:
-        # Init can take ~55s. Lifecycle waits retain reconcile.service/commission
+        # Init can take ~59s. Lifecycle waits retain reconcile.service/commission
         # caller deadlines; manual calls intentionally have no Python deadline.
         timeout = SYSTEMCTL_TIMEOUT_SEC if args[0] in {"is-active", "is-enabled", "reset-failed"} else None
         try:
