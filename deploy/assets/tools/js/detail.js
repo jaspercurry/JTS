@@ -9,14 +9,17 @@ import { getJSON, postJSON } from "/assets/shared/js/http.js";
 import { jtsAlert } from "/assets/shared/js/dialog.js";
 import { escapeHtml } from "/assets/shared/js/escape.js";
 import { createToolActions } from "./actions.js";
-import { packDetail, toolDetail } from "./render.js";
+import { EMPTY_CATALOG, nextCatalog } from "./catalog.js";
+import {
+  packActions, packDetail, toolControl, toolRow, toolsForPack, toolTitle,
+} from "./render.js";
 
 const mount = document.getElementById("tool-detail");
 const statusEl = document.getElementById("status");
 const applyBar = document.getElementById("tools-apply");
 const applyBtn = document.getElementById("tools-apply-btn");
 
-let catalog = { tools: [], packs: [], pending: false, unavailable: true };
+let catalog = EMPTY_CATALOG;
 
 function requestedPackId() {
   const island = document.getElementById("tool-detail-data");
@@ -29,14 +32,6 @@ function requestedPackId() {
   }
 }
 
-function toolsOf(c) {
-  return c && Array.isArray(c.tools) ? c.tools : [];
-}
-
-function packsOf(c) {
-  return c && Array.isArray(c.packs) ? c.packs : [];
-}
-
 function unavailable(message) {
   return (
     '<div class="info-card tool-empty">' +
@@ -46,53 +41,56 @@ function unavailable(message) {
 }
 
 function render() {
-  const id = requestedPackId();
-  if (!id) {
-    mount.innerHTML = unavailable("Tool pack not found.");
-    return;
-  }
-  if (catalog.unavailable) {
-    mount.innerHTML = unavailable("Tool catalog is not ready yet.");
-    return;
-  }
-  const pack = packsOf(catalog).find((p) => p && p.id === id);
-  if (pack) {
-    const names = new Set((pack && pack.tool_names) || []);
-    const tools = toolsOf(catalog).filter((t) => names.has(t.name));
-    mount.innerHTML = packDetail(pack, tools);
-  } else if (id.startsWith("tool:")) {
-    const name = id.slice(5);
-    mount.innerHTML = toolDetail(toolsOf(catalog).find((t) => t && t.name === name));
-  } else {
-    mount.innerHTML = packDetail(null, []);
-  }
   applyBar.hidden = !catalog.pending;
+  const id = requestedPackId();
+  const pack = catalog.packs.find((p) => p.id === id);
+  if (!pack) {
+    mount.innerHTML = unavailable(catalog.unavailable
+      ? "Tool catalog is not ready yet." : "Tool pack not found.");
+    return;
+  }
+  const tools = toolsForPack(catalog, pack);
+  const actions = mount.querySelector(".tool-detail__actions");
+  if (!actions) {
+    mount.innerHTML = packDetail(pack, tools);
+    return;
+  }
+  // Only the switches and badges: a prompt editor on the page may hold typed text.
+  actions.innerHTML = packActions(pack);
+  for (const tool of tools) {
+    const row = rowFor(tool.name);
+    if (!row) continue;
+    row.querySelector(".tool-row__summary-title").innerHTML = toolTitle(tool);
+    row.querySelector(".tool-row__actions").innerHTML = toolControl(tool);
+  }
 }
 
-async function load({ keepStale = false } = {}) {
-  if (!mount) return null;
+async function load() {
   try {
     const next = await getJSON("/assistant/tools/catalog.json");
-    if (next && next.unavailable && keepStale && toolsOf(catalog).length) {
-      catalog = { ...catalog, pending: !!next.pending };
-    } else {
-      catalog = {
-        tools: toolsOf(next),
-        packs: packsOf(next),
-        pending: !!(next && next.pending),
-        unavailable: !!(next && next.unavailable),
-      };
-    }
+    catalog = nextCatalog(catalog, next, true);
     render();
     return next;
   } catch (err) {
-    mount.innerHTML = unavailable(
-      "Could not load the tool catalog (" + err.message + ").",
-    );
+    if (catalog.unavailable) {
+      mount.innerHTML = unavailable("Could not load the tool catalog (" + err.message + ").");
+    }
     return null;
   } finally {
     mount.removeAttribute("aria-busy");
   }
+}
+
+function rowFor(toolName) {
+  return mount.querySelector('[data-tool-row="' + CSS.escape(toolName) + '"]');
+}
+
+// A saved or reset prompt changes its own row only.
+async function reloadRow(toolName) {
+  const view = await load();
+  if (!view || view.unavailable) return;
+  rowFor(toolName).outerHTML = toolRow(catalog.tools.find((t) => t.name === toolName));
+  rowFor(toolName).querySelector(".tool-row__details").open = true;
 }
 
 function editorFor(toolName) {
@@ -156,7 +154,7 @@ async function onPromptClick(e) {
     try {
       await postJSON("/assistant/tools/prompt", { name: tool, prompt });
       statusEl.textContent = "Saved prompt override - Apply to restart the assistant.";
-      await load();
+      await reloadRow(tool);
     } catch (err) {
       btn.disabled = false;
       await jtsAlert("Couldn't save prompt: " + err.message);
@@ -167,7 +165,7 @@ async function onPromptClick(e) {
     try {
       await postJSON("/assistant/tools/prompt-reset", { name: tool });
       statusEl.textContent = "Reset prompt override - Apply to restart the assistant.";
-      await load();
+      await reloadRow(tool);
     } catch (err) {
       await jtsAlert("Couldn't reset prompt: " + err.message);
     }

@@ -6,12 +6,12 @@ import { buildFunction } from "./_loader.mjs";
 
 const stripImports = [/^\s*import\s.*$/gm, ""];
 
-const { toolRow, toolDetail, toolList } = buildFunction(
+const { toolRow, packDetail, toolList } = buildFunction(
   [
     process.argv[2],
     { path: process.argv[3], rewrite: [stripImports] },
   ],
-  { stripExports: true, returns: ["toolRow", "toolDetail", "toolList"] },
+  { stripExports: true, returns: ["toolRow", "packDetail", "toolList"] },
 )();
 globalThis.location = new URL("http://jts.local/assistant/tools/pack/spotify/");
 
@@ -111,9 +111,10 @@ const html =
   toolRow(noUrl) +
   defaultPromptCard +
   customPromptCard +
-  toolDetail(safeUrl) +
-  toolDetail(configuredWithSetup) +
-  toolDetail(evil);
+  [safeUrl, configuredWithSetup, evil].map((tool) => packDetail(
+    tool.pack || { id: "tool:" + tool.name, title: tool.name, status: tool.status, setup_url: tool.setup_url },
+    [tool],
+  )).join("");
 
 // Pull every href the card markup produced and RESOLVE each against a fixed
 // same-origin base, asserting none escape that origin. Node's URL parser
@@ -160,8 +161,7 @@ console.log(JSON.stringify({
   noDeadToggle: !/<input[^>]+data-tool="no_setup_tool"/.test(html),
   // Active/off state is conveyed by toggles now, not redundant status pills.
   noOnOffBadges: !/>On<\/span>/.test(html) && !/>Off<\/span>/.test(html),
-  // Top-level pack cards are row-sized navigation targets.
-  packCardsClickable: html.includes("data-pack-href="),
+  packCardsAreLinks: html.includes('href="/assistant/tools/pack/evil-pack/"'),
   // Tool counts are compact title-row metadata now, not a separate card footer.
   toolCountInTitleRow: html.includes("tool-count tool-count--title"),
   // Pack detail already has canonical header back navigation; don't duplicate it.

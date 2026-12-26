@@ -2,18 +2,9 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-// Exercises the /assistant/tools/ detail prompt editor state machine without a browser.
-//
-//   node tools_detail_harness.mjs deploy/assets/tools/js/actions.js \
-//     deploy/assets/tools/js/detail.js
-//
-// The harness strips imports and the final load() call, then evaluates the
-// module against a tiny DOM surface. It intentionally covers only the prompt
-// editor controls; render.js has its own HTML/XSS harness.
-import { buildFunction } from "./_loader.mjs";
-
-const actionsPath = process.argv[2];
-const detailPath = process.argv[3];
+// Exercises the pack page of /assistant/tools/ without a browser: the prompt editor state
+// machine, and what a later catalog read may change. render.js has its own HTML/XSS harness.
+import { buildFunction, repoPath } from "./_loader.mjs";
 
 function fail(message, extra = {}) {
   throw new Error(message + " " + JSON.stringify(extra));
@@ -57,48 +48,56 @@ function makeEditor() {
   return { editor, view, textarea, nodes };
 }
 
+const rows = { spotify_play: { title: {}, actions: {} }, spotify_next: { title: {}, actions: {} } };
+const packActionsEl = {};
 const mount = {
   listeners: {},
-  querySelector() { return current.editor; },
+  builds: 0,
+  set innerHTML(_html) { this.builds += 1; },
+  querySelector(selector) {
+    if (selector === ".tool-detail__actions") return this.builds ? packActionsEl : null;
+    const row = rows[(selector.match(/^\[data-tool-row="(.*)"\]$/) || [])[1]];
+    if (!row) return current.editor;
+    return { querySelector: (part) => (part === ".tool-row__actions" ? row.actions : row.title) };
+  },
   addEventListener(event, fn) { this.listeners[event] = fn; },
   removeAttribute() {},
 };
-const statusEl = { textContent: "" };
-const applyBar = { hidden: true };
-const applyBtn = { disabled: false, addEventListener() {} };
-const document = {
-  getElementById(id) {
-    if (id === "tool-detail") return mount;
-    if (id === "status") return statusEl;
-    if (id === "tools-apply") return applyBar;
-    if (id === "tools-apply-btn") return applyBtn;
-    return null;
-  },
+const elements = {
+  "tool-detail": mount,
+  "tool-detail-data": { textContent: '{"pack_id": "spotify"}' },
+  "status": {},
+  "tools-apply": { hidden: true },
+  "tools-apply-btn": { addEventListener() {} },
 };
-const CSS = { escape: (s) => String(s).replace(/"/g, '\\"') };
-const getJSON = async () => ({ tools: [], packs: [], pending: false });
+const document = { getElementById: (id) => elements[id] };
+const CSS = { escape: (s) => String(s) };
+const catalog = {
+  tools: Object.keys(rows).map((name) => ({ name, status: "active", description: "Original prompt" })),
+  packs: [{ id: "spotify", title: "Spotify", status: "active", tool_names: Object.keys(rows) }],
+  pending: false,
+};
+const getJSON = async () => catalog;
 const postJSON = async () => ({});
 const jtsAlert = async () => {};
-const escapeHtml = (s) => String(s);
-const packDetail = () => "";
-const toolDetail = () => "";
 
 const current = makeEditor();
+const page = (name) => repoPath(`deploy/assets/tools/js/${name}.js`);
 const api = buildFunction(
   [
-    { path: actionsPath, rewrite: [[/^\s*import\s.*$/gm, ""]] },
-    { path: detailPath, rewrite: [[/^\s*import\s.*$/gm, ""], [/\nload\(\);\s*$/m, "\n"]] },
+    repoPath("deploy/assets/shared/js/escape.js"),
+    page("catalog"), page("actions"), page("render"),
+    { path: page("detail"), rewrite: [[/\nload\(\);\s*$/m, "\n"]] },
   ],
   {
+    stripImports: true,
     stripExports: true,
-    params: [
-      "document", "CSS", "getJSON", "postJSON", "jtsAlert", "escapeHtml",
-      "packDetail", "toolDetail",
-    ],
-    returns: ["onPromptClick", "onPromptInput"],
+    params: ["document", "CSS", "getJSON", "postJSON", "jtsAlert"],
+    returns: ["load", "onPromptClick", "onPromptInput"],
   },
-)(document, CSS, getJSON, postJSON, jtsAlert, escapeHtml, packDetail, toolDetail);
+)(document, CSS, getJSON, postJSON, jtsAlert);
 
+await api.load();
 await api.onPromptClick({ target: current.nodes['[data-action="edit-prompt"]'] });
 if (!current.view.hidden) fail("view should hide in edit mode");
 if (current.textarea.hidden) fail("textarea should show in edit mode");
@@ -130,5 +129,15 @@ if (current.nodes['[data-action="reset-prompt"]'].hidden) fail("reset should sho
 if (!current.nodes['[data-action="save-prompt"]'].hidden) fail("save should hide after cancel");
 if (!current.nodes['[data-action="cancel-prompt"]'].hidden) fail("cancel should hide after cancel");
 if (current.textarea.value !== "Original prompt") fail("cancel should restore the original prompt");
+
+// Typed prompt text is in the page's own nodes: a switch must not build the page again.
+catalog.pending = true;
+catalog.tools[1].status = "off";
+await mount.listeners.change({
+  target: { matches: () => true, checked: false, dataset: { tool: "spotify_next" } },
+});
+if (mount.builds !== 1) fail("a switch replaced the page and its typed text");
+if (/ checked/.test(rows.spotify_next.actions.innerHTML)) fail("the switched tool should show off");
+if (elements["tools-apply"].hidden) fail("a staged change should show Apply");
 
 console.log(JSON.stringify({ ok: true }));
