@@ -57,17 +57,15 @@ def _coupling_fence_paths(tmp_path: Path) -> str:
     )
 
 
-def test_the_two_park_lists_overlap_only_by_the_crossover(tmp_path):
+def test_the_build_park_list_has_no_core_graph_unit(tmp_path):
     """Both parks write one record, and forget_core_graph_park_record drops every
-    core-graph name. That is safe for jasper-camilla-crossover, because the
-    grouping reconciler starts it again. No other unit in the overlap has such an
-    owner."""
+    core-graph name from it."""
     r = subprocess.run(
         [
             "bash",
             "-c",
             f'REPO_DIR="{ROOT}"; SYSTEMD_DIR="{tmp_path}"; source "{FRAGMENT}"; '
-            'printf "%s\\n" "${JASPER_CORE_GRAPH_PARK_UNITS[@]}"; '
+            'printf "%s\\n" "${JASPER_CORE_GRAPH_RESTART_TARGETS[@]}" "${JASPER_CORE_GRAPH_PARK_UNITS[@]}"; '
             'echo "---"; '
             'printf "%s\\n" "${JASPER_LOW_MEMORY_BUILD_PARK_UNITS[@]}"',
         ],
@@ -79,7 +77,7 @@ def test_the_two_park_lists_overlap_only_by_the_crossover(tmp_path):
     core_block, _, build_block = r.stdout.partition("---\n")
     core = {ln.strip() for ln in core_block.splitlines() if ln.strip()}
     build = {ln.strip() for ln in build_block.splitlines() if ln.strip()}
-    assert core & build == {"jasper-camilla-crossover.service"}
+    assert core and build and not core & build
 
 
 def _stateful_systemctl(tmp_path: Path) -> str:
