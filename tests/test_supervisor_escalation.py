@@ -12,6 +12,7 @@ import contextlib
 import errno
 import logging
 import socket
+import ssl
 import warnings
 from typing import AsyncIterator
 
@@ -135,6 +136,7 @@ def _wrapped(inner: BaseException) -> Exception:
         (Rejected(403, b""), False),
         (Rejected(500, b""), True),
         (OSError("network blip"), True),
+        (ssl.SSLCertVerificationError(1, "not yet valid"), True),
         (ValueError("bad config"), False),
         (TypeError("wrong shape"), False),
         (_Coded(1002), False),

@@ -10,6 +10,7 @@ import errno
 import logging
 import re
 import socket
+import ssl
 import time
 from typing import TYPE_CHECKING, Callable
 
@@ -160,6 +161,10 @@ def is_transient(exc: BaseException) -> bool:
     """Whether retrying this failure can plausibly fix it. If not, a human
     must act. A 409 is a race against a recently closed prior session. See
     ADR-0215."""
+    # Ahead of ValueError, which a certificate error also is: the Pi has no
+    # battery clock, so a good certificate fails until the time sync.
+    if isinstance(exc, ssl.SSLError):
+        return True
     # Local-validation errors.
     if isinstance(exc, (TypeError, ValueError, ImportError, AttributeError)):
         return False
