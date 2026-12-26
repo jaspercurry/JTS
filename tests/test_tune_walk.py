@@ -130,7 +130,7 @@ def test_a_first_session_walks_to_its_tune_by_next_alone(stage, topology, first_
 
     assert walk.verbs == ["status", "facts", "fit", "fit", "check", "save", "apply", "status"]
     assert (status["base"]["source"], status["stages"][stage]["stale"]) == ("declared", False)
-    assert [shlex.split(one["call"])[2] for one in saved["next"]] == ["measure", "apply"]
+    assert [shlex.split(one["call"])[2] for one in saved["next"]] == ["apply", "measure"]
     if stage == "speaker":
         assert {role["take"] for role in facts["facts"]["roles"].values()} == {fit["take"]}
 
@@ -166,7 +166,8 @@ def test_a_reset_with_nothing_applied_changes_no_stage_of_the_declared_tune(tmp_
     answer = json.loads(capsys.readouterr().out)
 
     assert (answer["changed"], answer["base"]) == ([], {"source": "declared"})
-    assert [shlex.split(one["call"])[2:] for one in answer["next"]] == [["plan", "--program", first_plan("room").preset]]
+    assert [shlex.split(one["call"])[2:] for one in answer["next"]] == [
+        ["status"], ["plan", "--program", first_plan("room").preset]]
 
 
 def _status(capsys: pytest.CaptureFixture[str]) -> dict[str, Any]:

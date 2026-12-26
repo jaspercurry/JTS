@@ -332,7 +332,9 @@ class _Speaker:
         program = str(action.get("program"))
         setup = [*mic, *geometry]
         if action["reason_code"] == "complete":
-            tail = [_call("status", "--rounds", why="every program is applied: the banked rounds")]
+            done = "every program is applied" if self.layers.get(PURPOSE_BASS) else \
+                "every program is applied but the bass boost, which is optional"
+            tail = [_call("status", "--rounds", why=f"{done}: the banked rounds")]
         elif action.get("round_dir"):
             tail = []
         elif program == PURPOSE_REAR:

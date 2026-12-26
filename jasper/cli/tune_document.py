@@ -422,9 +422,10 @@ def _cmd_document(args: argparse.Namespace) -> int:
                 fields["out"] = publish_authored_candidate(candidate, root=root).path
             except (OSError, BundleError) as exc:
                 raise PrescriptionDocumentRefused(REASON_UNWRITABLE, None, str(exc)) from exc
-            fields["next"] = [_spelled(((TUNE, "measure", "--tune", candidate.fingerprint), "trials it beside base in a round")),
-                              {**_spelled(((TUNE, "apply", candidate.fingerprint), "apply it without a trial")),
-                               "person": "hears the speaker change: tell them what will change and get a yes first"}]
+            fields["next"] = [{**_spelled(((TUNE, "apply", candidate.fingerprint), "apply it without a trial")),
+                               "person": "hears the speaker change: tell them what will change and get a yes first"},
+                              _spelled(((TUNE, "measure", "--tune", candidate.fingerprint),
+                                        "only when it can change your choice: trials it beside base in a round"))]
     except PrescriptionDocumentRefused as exc:
         return _document_failure(args, exc, base_id=document.get("base"))
     except RoundSetRefused as exc:
