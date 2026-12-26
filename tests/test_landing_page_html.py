@@ -637,18 +637,13 @@ def test_both_nginx_profiles_mount_the_same_locations() -> None:
         )
 
 
-def test_every_proxying_block_includes_the_shared_proxy_headers() -> None:
-    include = "include /etc/nginx/snippets/jts-proxy-headers.conf;"
-    for path in (_NGINX_PATH, _STREAMBOX_NGINX_PATH):
-        missing = sorted(
-            f"{sorted(ports)} " + f"{modifier} {location}".strip()
-            for ports, locations in _nginx_servers(_nginx_conf(path))
-            for (modifier, location), body in locations.items()
-            if "proxy_pass" in body and include not in body
-        )
-        assert not missing, (
-            f"{path.name} blocks proxy without the shared headers: {missing}"
-        )
+@pytest.mark.parametrize("profile", tuple(nginx_site.PROFILE_CONFS))
+def test_every_location_keeps_the_shared_proxy_headers(profile) -> None:
+    """A location with a proxy_set_header of its own inherits none from the server."""
+    conf = nginx_site.conf_text(profile)
+    [(_ports, locations)] = nginx_site.servers(conf)
+    assert "\nproxy_set_header Host $host;" in conf
+    assert [key for key, body in locations.items() if "proxy_set_header" in body] == []
 
 
 _WEB_UPSTREAM = "127.0.0.1:8772/"
