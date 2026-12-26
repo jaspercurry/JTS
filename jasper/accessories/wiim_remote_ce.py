@@ -487,7 +487,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     _parse_args(argv)
-    # INFO floor, not configure_verbose_logging's WARNING: "applied" is the only success line.
+    # INFO: "applied" is the only success line.
     configure_logging()
     return run()
 

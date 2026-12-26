@@ -337,62 +337,6 @@ def parse_calibration_sensitivity(text: str) -> MicSensitivity | None:
     )
 
 
-def _resolve_calibration_source(
-    *,
-    calibration_file: str | Path | None,
-    mic_serial: str | None,
-    mic_provider: str,
-    mic_model: str,
-) -> tuple[Path, str, str] | None:
-    """``(path, text, sign convention)`` for this run's mic, or ``None``.
-
-    An explicit file wins; otherwise the stored record for this serial is used, with the
-    convention it recorded. An explicit file has no record behind it, so the model registry's
-    declaration is the best available statement of which way its second column points.
-    """
-    path: Path | None = None
-    convention = str(
-        (SUPPORTED_MODELS.get(mic_model) or {}).get("sign_convention")
-        or DEFAULT_SIGN_CONVENTION
-    )
-    if calibration_file:
-        path = Path(calibration_file)
-    elif mic_serial:
-        record = find_stored_calibration(
-            provider=mic_provider, model_key=mic_model, serial=mic_serial
-        )
-        if record is not None:
-            path = Path(record.raw_path)
-            convention = record.sign_convention
-    if path is None:
-        return None
-    try:
-        return path, path.read_text(encoding="utf-8", errors="replace"), convention
-    except OSError:
-        return None
-
-
-def resolve_mic_sensitivity(
-    *,
-    calibration_file: str | Path | None = None,
-    mic_serial: str | None = None,
-    mic_provider: str = "minidsp",
-    mic_model: str = "minidsp_umik2",
-) -> MicSensitivity | None:
-    """The mic's absolute reference, from an explicit file or the stored record.
-
-    ``None`` when no calibration can be read, and the caller refuses: a guessed
-    sensitivity would silently mis-scale every SPL decision.
-    """
-    source = _resolve_calibration_source(
-        calibration_file=calibration_file,
-        mic_serial=mic_serial,
-        mic_provider=mic_provider,
-        mic_model=mic_model,
-    )
-    return parse_calibration_sensitivity(source[1]) if source is not None else None
-
-
 def apply_calibration_curve(
     freqs_hz: np.ndarray,
     magnitude_db: np.ndarray,

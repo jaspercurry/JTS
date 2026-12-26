@@ -50,7 +50,7 @@ from jasper.active_speaker.output_contract import (
     classify_output_contract,
 )
 from jasper.route.outputd_lane import OUTPUTD_ENDPOINT_GRAPH_CLASSIFICATIONS
-from jasper.sound.flat_verifier import FLAT_PROGRAM_GRAPH_PROTECTED_TWEETER, FLAT_PROGRAM_GRAPH_UNCONFIGURED, flat_program_graph_block, flat_program_graph_blocked_reason
+from jasper.sound.flat_verifier import FLAT_PROGRAM_GRAPH_NOT_AUTHORIZED, FLAT_PROGRAM_GRAPH_PROTECTED_TWEETER, FLAT_PROGRAM_GRAPH_UNCONFIGURED, flat_program_graph_block
 from jasper.active_speaker.graph_types import (
     GRAPH_APPROVED_ACTIVE_RUNTIME,
     GRAPH_DRIVER_DOMAIN_BASELINE,
@@ -2766,8 +2766,9 @@ def test_preserve_current_uses_exact_persisted_boot_snapshot(
 # --------------------------------------------------------------------------- #
 
 
-def test_flat_program_graph_blocked_for_stereo_active_tweeter() -> None:
-    block = flat_program_graph_block(_active_topology("stereo", "active_2_way"))
+@pytest.mark.parametrize("layout", ["mono", "stereo"])
+def test_flat_program_graph_blocked_for_an_active_tweeter(layout: str) -> None:
+    block = flat_program_graph_block(_active_topology(layout, "active_2_way"))
     assert block is not None
     code, detail = block
     assert code == FLAT_PROGRAM_GRAPH_PROTECTED_TWEETER
@@ -2775,45 +2776,35 @@ def test_flat_program_graph_blocked_for_stereo_active_tweeter() -> None:
     assert "tweeter" in detail
 
 
-def test_flat_program_graph_blocked_for_mono_active_tweeter() -> None:
-    assert (
-        flat_program_graph_blocked_reason(_active_topology("mono", "active_2_way"))
-        is not None
-    )
-
-
 def test_flat_program_graph_allowed_for_full_range_stereo() -> None:
     # The common passive-stereo speaker: no protected tweeter -> not blocked.
-    assert flat_program_graph_blocked_reason(_full_range_stereo()) is None
+    assert flat_program_graph_block(_full_range_stereo()) is None
 
 
 def test_flat_program_graph_is_blocked_for_unconfigured_topology() -> None:
-    assert flat_program_graph_block(_topology([])) == (
-        FLAT_PROGRAM_GRAPH_UNCONFIGURED,
-        "no speaker layout is configured",
-    )
-    assert flat_program_graph_blocked_reason(_topology([])) == (
-        "no speaker layout is configured"
-    )
+    block = flat_program_graph_block(_topology([]))
+    assert block is not None and block[0] == FLAT_PROGRAM_GRAPH_UNCONFIGURED
 
 
 def test_flat_program_graph_is_blocked_for_subwoofer_only_topology() -> None:
     # Flat DAC playback requires an explicit passive main layout, not merely a
     # topology without a protected tweeter.
-    assert flat_program_graph_blocked_reason(_subwoofer_topology()) is not None
+    block = flat_program_graph_block(_subwoofer_topology())
+    assert block is not None and block[0] == FLAT_PROGRAM_GRAPH_NOT_AUTHORIZED
 
 
 def test_flat_program_graph_fail_closed_on_corrupt_topology(
     tmp_path: Path, monkeypatch
 ) -> None:
-    # Fail-closed: an unreadable/corrupt saved topology blocks (returns a reason)
+    # Fail-closed: an unreadable/corrupt saved topology blocks
     # rather than raising or reading "safe", so a caller can never emit a flat
     # graph over a topology it could not load.
     corrupt = tmp_path / "output_topology.json"
     corrupt.write_text("{not valid json", encoding="utf-8")
     monkeypatch.setenv("JASPER_OUTPUT_TOPOLOGY_PATH", str(corrupt))
 
-    assert flat_program_graph_blocked_reason() is not None
+    block = flat_program_graph_block()
+    assert block is not None and block[0] == FLAT_PROGRAM_GRAPH_NOT_AUTHORIZED
 
 
 # --- Slice 2 keystone (invariant 3): the driver-domain-only follower graph ----
