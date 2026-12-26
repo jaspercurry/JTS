@@ -675,11 +675,25 @@ def _hf_continuation_stage(
 
 
 # 24 halvings take a 12 dB range well under a micro-dB.
-_CUT_REDUCTION_BISECTION_STEPS: int = 24
+_BISECTION_STEPS: int = 24
 
 # Slack, dB, on the permitted-headroom test. Not float noise: at 1e-6 one far-field bin at -0.0034 dB headroom vetoed a
 # whole shrink (0.00 of a wanted 4.00 dB delivered).
 _CUT_REDUCTION_EPS_DB: float = ENVELOPE_NONZERO_EPS_DB
+
+
+def _largest_that_fits(fits: Callable[[float], bool], hi: float) -> float:
+    """The largest value in 0..``hi`` that ``fits``, by bisection; 0.0 when none does."""
+    if fits(hi):
+        return hi
+    lo = 0.0
+    for _ in range(_BISECTION_STEPS):
+        mid = 0.5 * (lo + hi)
+        if fits(mid):
+            lo = mid
+        else:
+            hi = mid
+    return lo
 
 
 def reduce_cuts_for_lift(
@@ -710,7 +724,6 @@ def reduce_cuts_for_lift(
         if not np.any(wanted > 0.0):
             break
         base_db = response_db((original,), grid)
-        budget = -float(original.gain)
 
         def _delivered(shrink_db: float, _base=base_db, _f=original) -> np.ndarray:
             return response_db((replace(_f, gain=_f.gain + shrink_db),), grid) - _base
@@ -722,17 +735,7 @@ def reduce_cuts_for_lift(
                 )
             )
 
-        if _fits(budget):
-            shrink = budget
-        else:
-            lo, hi = 0.0, budget
-            for _ in range(_CUT_REDUCTION_BISECTION_STEPS):
-                mid = 0.5 * (lo + hi)
-                if _fits(mid):
-                    lo = mid
-                else:
-                    hi = mid
-            shrink = lo
+        shrink = _largest_that_fits(_fits, -float(original.gain))
         if shrink < _MIN_FILTER_GAIN_DB:
             continue
         gained = np.maximum(_delivered(shrink), 0.0)
@@ -941,16 +944,10 @@ def _limit_giveback(
     def spend(scale: float) -> float:
         return before - _power_band_average_db(measured_db + response_db(scaled(scale), grid_hz), level_mask)
 
-    if not filters or spend(1.0) <= cap_db:
+    scale = _largest_that_fits(lambda part: spend(part) <= cap_db, 1.0) if filters else 1.0
+    if scale == 1.0:
         return list(filters), 1.0
-    lo, hi = 0.0, 1.0
-    for _ in range(_CUT_REDUCTION_BISECTION_STEPS):
-        mid = (lo + hi) / 2.0
-        if spend(mid) <= cap_db:
-            lo = mid
-        else:
-            hi = mid
-    return [f for f in scaled(lo) if abs(f.gain) >= _MIN_FILTER_GAIN_DB], lo
+    return [f for f in scaled(scale) if abs(f.gain) >= _MIN_FILTER_GAIN_DB], scale
 
 
 def fit_driver_linearization(
