@@ -22,9 +22,8 @@ from jasper.active_speaker.declaration.driver_safety import DRIVER_RESEARCH_KIND
 from jasper.active_speaker.declaration.draft import build_design_draft
 from jasper.active_speaker.declaration.driver_safety import driver_research_targets
 from jasper.active_speaker.graph.output_contract import ACTIVE_BASELINE_SOURCE, ACTIVE_DRIVER_DOMAIN_SOURCE
-from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset, required_driver_roles
+from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset, load_active_speaker_preset, required_driver_roles
 from jasper.active_speaker.tune.rear_recipe import rear_recipe
-from jasper.active_speaker.declaration.preset_file import load_active_speaker_preset
 from jasper.audio_measurement.geometry.rig import DeclaredGeometry
 from jasper.output import dac as dac_registry
 from jasper.cli import tune_document

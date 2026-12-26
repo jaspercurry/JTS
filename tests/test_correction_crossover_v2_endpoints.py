@@ -56,7 +56,6 @@ from jasper.web import correction_crossover_v2 as v2host
 from jasper.web import correction_crossover_backend, correction_runtime, correction_setup
 from jasper.web import correction_crossover_v2_apply as v2apply
 from jasper.active_speaker.plan.speaker_inputs import ensure_crossover_preview_ready
-from jasper.web import correction_crossover_v2_status as v2status
 from jasper.audio_measurement.mic.wired_capture import WiredCaptureAnswer
 
 from tests._lock_holder import spawn_lock_holder
@@ -845,7 +844,7 @@ def test_the_status_block_is_the_stored_failure_and_the_recovery_flag():
 
     v2volume.set_volume_plan_for_tests(_NeedsRecovery())
     v2state.save_v2_state({"session_id": "cap_x", "failure": {"code": "clipped"}})
-    assert v2status.crossover_v2_status_block() == {"failure": {"code": "clipped"}, "needs_recovery": True}
+    assert correction_crossover_backend.crossover_v2_status_block() == {"failure": {"code": "clipped"}, "needs_recovery": True}
 
 
 def test_enforce_ceiling_drains_a_stale_active_and_is_cheap_otherwise(monkeypatch):
