@@ -4,11 +4,9 @@
 
 """Policy and status for exporting a selected JTS mic source over USB.
 
-The first shipped slice deliberately reuses the existing UAC2 function: USB
-Audio Input must already be enabled, then this feature adds the reverse
-(Pi-to-host) mono direction. ``jasper-usbgadget`` owns descriptor composition;
-``jasper-usbmic`` owns the relay; this module owns durable intent and its
-backend-facing state. Source selection stays downstream of JTS voice/wake routing.
+USB Audio Input must already be on; this feature adds the reverse (Pi-to-host) mono
+direction to the same UAC2 function. ``jasper-usbgadget`` owns descriptor composition,
+``jasper-usbmic`` the relay, this module the durable intent and its state.
 """
 from __future__ import annotations
 
@@ -44,9 +42,8 @@ RELAY_STATUS_PATH = "/run/jasper-usbmic/status.json"
 USBGADGET_UNIT = USBGADGET_SERVICE
 USBMIC_UNIT = "jasper-usbmic.service"
 USB_HOST_MIC_UDP_PORT = 9894
-# The dedicated USB-host mic leg carries bridge-emit timing metadata. This is
-# intentionally not used by the wake/session legs, whose raw PCM wire contract
-# is frozen. The timestamp is bridge emit time, not physical capture time.
+# This header is only on the USB-host mic leg: the wake/session legs' raw PCM wire contract is
+# frozen. The timestamp is bridge emit time, not physical capture time.
 USB_MIC_PACKET_MAGIC = b"JM"
 USB_MIC_PACKET_VERSION = 2
 USB_MIC_HEADER_STRUCT = "<2sBBIQ"
@@ -68,8 +65,7 @@ class IntentState:
     enabled: bool
     valid: bool
     detail: str = ""
-    # True only when the intent file has never been written — the factory
-    # default (disabled) rather than a corrupt/present-but-invalid file.
+    # The intent file has never been written: the factory default, not a corrupt file.
     absent: bool = False
 
 
@@ -159,12 +155,9 @@ def write_usb_mic_leg(
 def usb_mic_leg_choices(env: Mapping[str, str]) -> list[dict[str, Any]]:
     """Return user-selectable export sources for the active chip-beam plan.
 
-    ``primary`` is feature vocabulary: it follows the stream JTS itself uses
-    for voice. The existing physical ``raw0`` capture is offered only when an
-    XVF chip-beam plan proves that six-channel capture is active; it remains a
-    USB-only comparison source and is never voice/wake fallback vocabulary.
-    Concrete beam tokens come only from the active hardware plan, so a future
-    geometry can add its own choices without changing this host.
+    ``primary`` follows the stream JTS itself uses for voice. The physical ``raw0`` capture is
+    offered only when an XVF chip-beam plan proves that six-channel capture is active, and it
+    is never a voice/wake fallback.
     """
 
     choices: list[dict[str, Any]] = [{
@@ -221,8 +214,7 @@ def _status_text(value: Any) -> str:
     return str(value or "")
 
 
-# The relay's own status fields the switch payload carries through, in payload
-# order, each read the way the relay writes it.
+# The relay's own status fields the switch payload carries through, in payload order.
 _RELAY_REPORT_FIELDS: tuple[tuple[str, Callable[[Any], Any]], ...] = (
     ("source_age_basis", _status_text),
     ("source_age_scope", _status_text),

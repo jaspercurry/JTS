@@ -4,11 +4,9 @@
 
 """Best-effort duplicate checks for speaker display names.
 
-Deliberately NOT routed through ``jasper.net.mdns.browse_once``: this needs
-names only, across MULTIPLE service types (``_spotify-connect._tcp``,
-``_airplay._tcp``, ``_raop._tcp``), and must include instances that do not
-resolve to an address (the name still collides). ``browse_once`` is
-single-type and intentionally DROPS address-less instances.
+NOT through ``jasper.net.mdns.browse_once``: this browses MULTIPLE service types and must
+include instances that do not resolve to an address (the name still collides), which
+``browse_once`` drops.
 """
 from __future__ import annotations
 
@@ -137,11 +135,8 @@ async def find_bluetooth_conflicts(
     timeout: float = 3.0,
     adapter: str = "hci0",
 ) -> list[NameConflict]:
-    """Scan BlueZ's visible/cached devices for a matching friendly name.
-
-    Bluetooth discovery is inherently best-effort: devices that are not
-    discoverable during this short scan may not appear.
-    """
+    """Scan BlueZ's visible/cached devices for a matching friendly name. A device that is not
+    discoverable during this short scan may not appear."""
     target = _key(requested_name)
     try:
         from dbus_next import BusType  # type: ignore

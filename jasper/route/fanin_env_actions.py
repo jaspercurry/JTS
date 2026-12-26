@@ -16,10 +16,9 @@ def _write_env_actions(
 ) -> tuple[str, bool]:
     """Fold ``build_actions`` onto ``path`` under its per-file advisory lock.
 
-    The shared text-preserving writer, in this module's ``RuntimeEnvAction``
-    vocabulary. Returns ``(text, changed)``; an empty result deletes the file
-    instead of publishing zero bytes. Raises ``OSError`` on a write failure or
-    a lock-acquire timeout (``TimeoutError`` is one).
+    Returns ``(text, changed)``; an empty result deletes the file instead of
+    publishing zero bytes. Raises ``OSError`` on a write failure or a lock-acquire
+    timeout (``TimeoutError`` is one).
     """
     return locked_upsert_env_file(
         path,
@@ -38,7 +37,6 @@ def _apply_action(text: str, action: RuntimeEnvAction) -> tuple[str, bool]:
 def _apply_actions(
     text: str, actions: tuple[RuntimeEnvAction, ...]
 ) -> tuple[str, bool]:
-    """Fold a sequence of env actions onto ``text``; changed = any moved the file."""
     changed = False
     for action in actions:
         text, moved = _apply_action(text, action)

@@ -25,10 +25,10 @@ logger = logging.getLogger("jasper.tts_playout")
 
 FLUSH_ACK_TIMEOUT_SEC = 3.0
 # All IPC is local to the Pi. Healthy connects and control writes complete in
-# milliseconds, while one second tolerates scheduler pressure without letting
-# a dead owner or full Unix-socket buffer strand voice teardown indefinitely.
-# Lock waits use the same ceiling: their owner is itself bounded by the socket
-# timeout, and a timed-out waiter poisons the socket to wake that owner.
+# milliseconds; one second tolerates scheduler pressure without letting a dead
+# owner or a full Unix-socket buffer strand voice teardown. Lock waits use the
+# same ceiling: their owner is itself bounded by the socket timeout, and a
+# timed-out waiter poisons the socket to wake that owner.
 CONNECT_TIMEOUT_SEC = 1.0
 IO_TIMEOUT_SEC = 1.0
 LOCK_TIMEOUT_SEC = 1.0
@@ -139,9 +139,8 @@ class TtsStream:
 
     @property
     def poison_reason(self) -> str | None:
-        """Why `_poison` closed this stream (e.g. "cancelled", "lock",
-        "send", "send_error", "flush_timeout", "flush_error", "peer_closed") —
-        attribution for a reconnect logged far from the close."""
+        """Why `_poison` closed this stream (e.g. "cancelled", "flush_timeout",
+        "peer_closed"): attribution for a reconnect logged far from the close."""
         return self._poison_reason
 
     def drop_if_peer_closed(self) -> bool:
@@ -169,7 +168,6 @@ class TtsStream:
             self._lock.release()
 
     def _readline_locked(self, timeout_sec: float) -> bytes:
-        """Read one daemon response line while the caller holds _lock."""
         deadline = time.monotonic() + timeout_sec
         while True:
             newline_at = self._recv_buffer.find(b"\n")
@@ -282,8 +280,8 @@ class TtsStream:
             raise
         acquired = self._lock.acquire(timeout=timeout_sec)
         if not acquired:
-            # Only the owning worker can release this lock. Closing the
-            # socket makes that worker fail within its current I/O slice.
+            # Only the owning worker can release this lock. Closing the socket
+            # makes that worker fail within its current I/O slice.
             self._poison(reason="lock", timeout_sec=timeout_sec)
             raise TimeoutError(
                 "TTS IPC adapter lock timed out after "

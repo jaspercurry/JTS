@@ -30,31 +30,21 @@ from jasper.output.topology import OutputTopologyError
 
 logger = logging.getLogger(__name__)
 
-# camilla#1's program bake + camilla#2's driver-domain config + its (throwaway)
-# compile state. DELIBERATELY leader-specific paths so neither clobbers the
-# solo baseline profile state at
-# state_paths.DEFAULT_BASELINE_PROFILE_STATE_PATH — that record must survive
-# the bond so the unbond restore can re-apply the solo
-# active baseline — and so neither collides with the active-FOLLOWER arm's files
-# (a box is a leader xor a follower at a time, but separate files keep the two
-# arms from ever fighting over one path).
+# Leader-specific paths, so nothing here clobbers the solo baseline profile state at
+# state_paths.DEFAULT_BASELINE_PROFILE_STATE_PATH (the unbond restore re-applies that
+# baseline) or the active-FOLLOWER arm's files.
 LEADER_BAKE_CONFIG_PATH = str(CANONICAL_CAMILLA_CONFIG_DIR / "grouping_active_leader_bake.yml")
 CROSSOVER_CONFIG_PATH = str(
     CANONICAL_CAMILLA_CONFIG_DIR / "grouping_active_leader_crossover.yml"
 )
 CROSSOVER_STATE_PATH = "/var/lib/jasper/active_leader_crossover_profile.json"
 
-# Persistent prior-config stash for camilla#1's solo-active baseline (NOT /run:
-# a bond survives reboots, and the unwind may happen many boots after the bond
-# formed). Cleared only on a successful restore. Carries a config PATH, never a
-# secret. Separate from follower_config.FOLLOWER_PRIOR_STASH so the two arms
-# never fight over one file.
+# Persistent prior-config stash for camilla#1's solo-active baseline. NOT /run: the
+# unwind may happen many boots after the bond formed. A config PATH, never a secret.
 LEADER_BAKE_PRIOR_STASH = "/var/lib/jasper/grouping-active-leader-prior-camilla.txt"
 
 REGEN_SOURCE = "grouping-active-leader-bake"
 RESTORE_SOURCE = "grouping-active-leader-restore"
-# Tags the shared restore ladder's structured ``result`` lines so the leader arm
-# stays distinguishable from the follower arm in the journal.
 RESTORE_LOG_KIND = "active_leader"
 
 
@@ -65,23 +55,16 @@ class ActiveLeaderError(RuntimeError):
         self.issues = issues
 
 
-# ---------- the fail-closed GATE: build + re-prove BOTH instances ----------
-
 async def precheck_active_leader(
     cfg: GroupingConfig, *, validate=None,
 ) -> tuple[str, str]:
-    """Emit + RE-PROVE camilla#1's program bake AND camilla#2's driver-domain
-    config — the fail-closed GATE, with no CamillaDSP I/O and no systemctl.
+    """Emit + RE-PROVE camilla#1's program bake AND camilla#2's driver-domain config:
+    the fail-closed GATE, with no CamillaDSP I/O and no systemctl.
 
-    Returns ``(bake_path, crossover_path)``; raises :class:`ActiveLeaderError` on
-    any fail-closed condition (bad channel, box not commissioned, unreadable
-    topology, or either emitted graph cannot be re-proven). The reconciler runs
-    this BEFORE it tears down the solo path, so a leader that cannot be made safe
-    never bonds — it falls back to solo active so the box keeps playing its own
-    content (invariant 5 + self-recovery). The companion late steps
-    (:func:`apply_active_leader_bake`, :func:`seed_crossover_statefile`, and the
-    reconciler's ``systemctl enable --now`` of the crossover unit) run only after
-    snapserver + snapclient are up.
+    Returns ``(bake_path, crossover_path)``; raises :class:`ActiveLeaderError` on any
+    fail-closed condition. The reconciler runs this BEFORE it tears down the solo
+    path, so a leader that cannot be made safe falls back to solo active and keeps
+    playing its own content.
     """
     from .active_profile import build_grouped_profile  # lazy: optional tuning dependencies
     from jasper.active_speaker.camilla_yaml import (
@@ -95,23 +78,17 @@ async def precheck_active_leader(
     from jasper.sound.profile import load_profile
     from jasper.sound.settings import load_sound_settings, output_trim_db
 
-    # program_channel_for is the SHARED single-box channel pick; re-raise its
-    # follower-flavoured error as the leader error so this arm raises a single
-    # consistent type (the ``reason`` token is role-neutral, preserved verbatim).
+    # Re-raise the shared channel pick's follower-flavoured error as this arm's type;
+    # the ``reason`` token is role-neutral.
     try:
         program_channel = program_channel_for(cfg.channel)
     except follower_config.ActiveFollowerError as exc:
         raise ActiveLeaderError(exc.reason, str(exc)) from exc
 
-    # Snapcast precondition (fail-closed). An active leader HOSTS the wire
-    # (snapserver) AND plays its own channel through the round-trip (snapclient);
-    # without those binaries there is no FIFO reader for camilla#1's bake, so the
-    # bake cannot release the DAC — and arming camilla#2 onto the DAC would then
-    # fight camilla#1 and exhaust its recovery budget.
-    # Refuse the bond UP FRONT (the box stays solo-active) rather than commit to a
-    # two-instance setup the hardware cannot support. The reconciler's step-5
-    # gates (snapserver-actually-active + arm-only-if-bake-succeeded) are the
-    # belt-and-suspenders runtime backstop.
+    # Without snapserver there is no FIFO reader for camilla#1's bake, so the bake
+    # cannot release the active-content ring, and an armed camilla#2 would fight
+    # camilla#1 for it. Refuse up front; the reconciler's step-5 gates are the
+    # runtime backstop.
     for binary in ("snapserver", "snapclient"):
         if shutil.which(binary) is None:
             raise ActiveLeaderError(
@@ -120,23 +97,9 @@ async def precheck_active_leader(
                 "wireless pair; refusing to bond (no camilla#1/#2 DAC conflict)",
             )
 
-    # STRICT topology load (fail-closed). Both re-proofs below pass this topology
-    # explicitly to classify_camilla_graph, so a fail-SOFT loader would hand them
-    # an empty draft (requires_roleful_graph=False) on a corrupt topology.json —
-    # and a flat full-range graph would then RE-PROVE allowed (the tweeter guard
-    # is keyed on a roleful topology). Filesystem loss
-    # corrupts topology.json too, so refuse to bond on an unreadable topology.
-    #
-    # ORDERED BEFORE THE COUPLING CHECK, and that PRECEDENCE IS DELIBERATE. The
-    # coupling check now needs this topology (it derives whether this box is an
-    # active endpoint, which is what decides the dac_content lane), so checking
-    # coupling first would mean guessing. In the one cell where a box is both
-    # ring-armed and has an unreadable topology.json, the operator-visible reason
-    # therefore changes from the coupling support reason to `topology_unreadable`.
-    # Both outcomes are fail-closed, so there is no safety change, and
-    # `topology_unreadable` is the more specific and more actionable blocker —
-    # the operator fixes the real thing instead of chasing the coupling and then
-    # meeting the topology error on the retry.
+    # STRICT topology load: on a corrupt topology a fail-SOFT loader would hand both
+    # re-proofs an empty draft (requires_roleful_graph=False), and a flat full-range
+    # graph would then RE-PROVE as allowed.
     try:
         topology = load_output_topology_strict()
     except OutputTopologyError as exc:
@@ -195,32 +158,16 @@ async def precheck_active_leader(
             f"issues={codes}); refusing to bond (no full-range emit)",
         )
 
-    # 2. camilla#1 program bake (Layer B/C + headroom, File -> SNAPFIFO,
-    #    enable_rate_adjust=False). The initial bond bake is emitted and re-proved
-    #    here. Once this graph is loaded, /sound may re-emit its
-    #    program domain through the graph carrier, but only while grouping state
-    #    still resolves to the same pipe sink; roleful active graphs keep the
-    #    eq_on_active_bonded_member fence.
-    #    Inputs mirror the passive leader's apply_bonded_leader_config: the saved
-    #    SoundProfile (Layer C preference EQ + headroom) and the output trim.
-    #    room_peqs is empty: an active speaker does NOT embed Layer B room
-    #    correction in its baseline today (it rides Layer C/preference + headroom
-    #    only — see emit_active_speaker_baseline_config), so the faithful bake of
-    #    today's solo-active program domain carries no room PEQs. When active room
-    #    correction lands, source them here so the wire stays in sync with what
-    #    the speaker applies solo. (On-device Step-1 gate confirms the followers
-    #    hear the same correction the leader does solo.)
+    # 2. camilla#1 program bake (Layer C + headroom, File -> SNAPFIFO,
+    #    enable_rate_adjust=False). Once this graph is loaded, /sound may re-emit its
+    #    program domain through the graph carrier, but only while grouping state still
+    #    resolves to the same pipe sink. room_peqs is empty because a tune with room
+    #    filters never gets here: build_grouped_profile refuses every filter before
+    #    the split but the headroom.
     profile = load_profile()
     settings = load_sound_settings()
-    # THE BAKE'S CAPTURE FOLLOWS THE LIVE COUPLING. Without this the emitter's
-    # default binds `plug:jasper_capture`, the snd-aloop tap that fan-in stops
-    # feeding under `shm_ring` — and camilla#1 is the producer of the WHOLE
-    # BOND's audio, so that is a silent group with every daemon healthy and no
-    # cue. The resolver reads the token file-fresh and returns {} under
-    # `loopback` — byte-identical to today. CAPTURE HALF ONLY, through the shared
-    # `capture_half` owner: this sink is a `File` at SNAPFIFO, and the emitter
-    # declares no playback parameter at all, so an unfiltered splat is a
-    # TypeError rather than a silent redirect.
+    # CAPTURE HALF ONLY: this sink is a `File` at SNAPFIFO and the emitter takes no
+    # playback parameter.
     bake_capture_kwargs = capture_half(capture_kwargs_for_coupling())
     emit_active_speaker_program_bake_config(
         profile,
@@ -245,14 +192,12 @@ async def precheck_active_leader(
     return LEADER_BAKE_CONFIG_PATH, CROSSOVER_CONFIG_PATH
 
 
-# ---------- late applies (after snapserver + snapclient are up) ----------
-
 async def apply_active_leader_bake(*, camilla_factory=role_stash.camilla) -> str:
-    """Swap camilla#1 to the pre-checked program bake (the wire feed) + stash the
-    prior solo-active config for the unwind. Call ONLY after
-    :func:`precheck_active_leader` has built + re-proven it, and after snapserver
-    is up (the pipe's reader exists — a FIFO write-open blocks until a reader
-    exists, exactly like the passive leader's apply_bonded_leader_config).
+    """Swap camilla#1 to the pre-checked program bake (the wire feed) + stash the prior
+    solo-active config for the unwind.
+
+    Call ONLY after :func:`precheck_active_leader`, and after snapserver is up: a FIFO
+    write-open blocks until a reader exists.
     """
     from jasper.camilla.apply import apply_dsp_config, dsp_writer_lock
 
@@ -290,15 +235,12 @@ async def apply_active_leader_bake(*, camilla_factory=role_stash.camilla) -> str
                 )
             raise ActiveLeaderError(
                 "bake_graph_unprovable",
-                # Interpolated, not just chained: reconcile logs these as
-                # `error=<exception>`, which renders str(e) and never walks
-                # __cause__. See the sibling raise in
-                # `follower_config.apply_prebuilt_follower_config`.
+                # Interpolated, not just chained: reconcile logs `error=<exception>`,
+                # which renders str(e) and never walks __cause__.
                 "active leader program-bake graph failed canonical live "
                 f"re-proof: {exc}",
             ) from exc
-        # Stash the prior solo-active config for the unwind — but only a
-        # genuinely different (solo) config, never the bake itself.
+        # Never the bake itself.
         if current and current != LEADER_BAKE_CONFIG_PATH:
             role_stash.write_stash(current, LEADER_BAKE_PRIOR_STASH)
     log_event(
@@ -314,20 +256,11 @@ async def apply_active_leader_bake(*, camilla_factory=role_stash.camilla) -> str
 def seed_crossover_statefile(
     *, config_path: str | None = None, statefile: str | None = None,
 ) -> str:
-    """RE-SEED camilla#2's statefile to load the re-proven driver-domain config,
-    then the reconciler ``systemctl enable --now``-s the crossover unit.
+    """RE-SEED camilla#2's statefile to load the re-proven driver-domain config, before
+    the reconciler ``systemctl enable --now``-s the crossover unit.
 
-    The install seed is flat on a non-active box, so the never-flat (never
-    full-range to a tweeter) guarantee for an ARMED camilla#2 rests on THIS
-    arm-time re-seed pointing the statefile at the re-proven driver-domain
-    (Layer-A-intact) graph. Reuses the canonical
-    :func:`jasper.active_speaker.graph_selector.write_camilla_statefile` (the
-    same writer install.sh + the runtime contract use), which preserves any
-    existing statefile fields, writes ``config_path`` + muted/unity slots, mode
-    0644. Returns the statefile path written.
-
-    Paths read from the module globals / env at CALL time (the reconcile idiom),
-    overridable for tests.
+    The install seed can be flat, so the never-full-range-to-a-tweeter guarantee for
+    an ARMED camilla#2 rests on THIS re-seed. Returns the statefile path written.
     """
     from jasper.active_speaker.graph_selector import write_camilla_statefile
 
@@ -344,24 +277,11 @@ def seed_crossover_statefile(
     return target_statefile
 
 
-# ---------- unbond restore (camilla#1 config; the reconciler disables the unit) ----------
-
 async def restore_active_leader_solo(*, camilla_factory=role_stash.camilla) -> str | None:
-    """Unwind an active leader's camilla#1 back to its solo-active baseline.
-
-    Thin wrapper over
+    """Unwind an active leader's camilla#1 back to its solo-active baseline, through
     :func:`jasper.multiroom.follower_config.restore_active_camilla_solo` with the
-    leader's stash + bake-config paths (read from the module globals HERE, at
-    call time, and passed explicitly — never left to the primitive's def-time
-    defaults — so a test redirect is honoured). Both arms restore the SAME
-    always-on camilla#1 to the SAME re-proven active baseline (never passive — a
-    flat config on an active sink is the full-range-to-tweeter hazard); only the
-    stashed-prior path and the own-config to exclude differ.
-
-    Disabling the camilla#2 UNIT (``systemctl disable --now``) is the
-    reconciler's job — it owns every unit's lifecycle — and is gated there on the
-    unit being enabled (the signal "this box WAS an active leader"), so the
-    untouched active-FOLLOWER restore path stays byte-identical.
+    leader's paths, read from the module globals at call time so a test redirect is
+    honoured. The reconciler owns disabling the camilla#2 UNIT.
     """
     return await follower_config.restore_active_camilla_solo(
         camilla_factory=camilla_factory,
@@ -371,8 +291,6 @@ async def restore_active_leader_solo(*, camilla_factory=role_stash.camilla) -> s
         log_kind=RESTORE_LOG_KIND,
     )
 
-
-# ---------- sync wrappers for the oneshot reconciler ----------
 
 def precheck_active_leader_sync(cfg: GroupingConfig) -> tuple[str, str]:
     return asyncio.run(precheck_active_leader(cfg))

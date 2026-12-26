@@ -35,8 +35,7 @@ class Station:
 
 @functools.lru_cache(maxsize=1)
 def load_stations() -> tuple[Station, ...]:
-    """Parse `jasper/data/mta_stations.csv` once. Memoised so the
-    second caller reuses the tuple."""
+    """Parse `jasper/data/mta_stations.csv` once."""
     try:
         path = resources.files("jasper.data").joinpath("mta_stations.csv")
         with path.open("r", encoding="utf-8") as f:

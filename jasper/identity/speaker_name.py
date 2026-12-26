@@ -2,13 +2,9 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Canonical speaker display-name state.
-
-This is the user-facing name shown by renderer surfaces such as
-Spotify Connect, AirPlay, Bluetooth, and USB Audio. It is intentionally
-separate from ``JASPER_HOSTNAME``: the address stays ``jts.local`` while
-the display name can be something like ``Kitchen``.
-"""
+"""Canonical speaker display-name state: the name the renderers show (Spotify Connect,
+AirPlay, Bluetooth, USB Audio). Separate from ``JASPER_HOSTNAME``: the address stays
+``jts.local`` while the display name can be ``Kitchen``."""
 from __future__ import annotations
 
 import os
@@ -25,14 +21,12 @@ ENV_VAR = "JASPER_SPEAKER_NAME"
 # Empty means "unset": the readers then take default_room().
 ENV_VAR_ROOM = "JASPER_SPEAKER_ROOM"
 
-# AirPlay's documented ceiling is 50 characters. JTS uses a shorter
-# cross-renderer limit so Bluetooth / USB / app pickers stay tidy.
+# AirPlay's documented ceiling is 50 characters; shorter keeps Bluetooth / USB / app pickers
+# tidy.
 MAX_SPEAKER_NAME_CHARS = 32
 
-# Conservative printable-ASCII subset for names that travel through
-# mDNS, BlueZ, ConfigFS USB descriptors, shell-sourced env files, and
-# libconfig strings. Includes the punctuation people naturally use in
-# room/device names without inviting quoting or path-like surprises.
+# Printable-ASCII subset that is safe in mDNS, BlueZ, ConfigFS USB descriptors, shell-sourced
+# env files and libconfig strings.
 ALLOWED_PUNCTUATION = " .,'&()+-_#"
 _ALLOWED_RE = re.compile(rf"^[A-Za-z0-9{re.escape(ALLOWED_PUNCTUATION)}]+$")
 _ROOM_FALLBACK_RE = re.compile(r"[^a-z0-9_-]+")
@@ -41,11 +35,8 @@ _ROOM_FALLBACK_RE = re.compile(r"[^a-z0-9_-]+")
 def default_room(hostname: str | None = None) -> str:
     """The hostname-derived room label, for a box whose room is unset.
 
-    "jts-bedroom" -> "bedroom"; a bare "jts" or a non-conforming hostname ->
-    "default". Non-mDNS-safe characters collapse to a single dash, so
-    "Living Room" -> "living-room". Lives beside the room state it backstops
-    so peering's ``load_config`` and :func:`jasper.identity.reader.read_identity`
-    cannot drift apart.
+    "jts-bedroom" -> "bedroom"; a bare "jts" or a non-conforming hostname -> "default".
+    Non-mDNS-safe characters collapse to a single dash: "Living Room" -> "living-room".
     """
     raw = (hostname if hostname is not None else socket.gethostname()).lower()
     if raw.startswith("jts-"):
@@ -62,31 +53,19 @@ class SpeakerNameError(ValueError):
 
 @dataclass(frozen=True)
 class SpeakerNameState:
-    # `name` stays first so positional construction (SpeakerNameState(name))
-    # keeps working for any caller. `room` joins the identity home (this
-    # state is now name + room); it defaults to "" (unset). `source` records
-    # which layer the name came from ("state"/"default").
+    # `source` records which layer the name came from ("state"/"default").
     name: str
     room: str = ""
     source: str = ""
 
 
 def normalize_name(raw: str) -> str:
-    """Trim and collapse whitespace before validation/persistence."""
     return " ".join((raw or "").strip().split())
 
 
 def initial_name_from_hostname(raw: str) -> str:
-    """Derive the one-time fresh-install display name from a hostname.
-
-    The persisted ``speaker_name.env`` remains authoritative after creation;
-    this helper owns only the installer seed.  Hostnames are reduced to their
-    first DNS label, separators become spaces, and the common JTS-number shape
-    keeps its acronym casing (``jts4.local`` -> ``JTS4``).  Unexpected input is
-    reduced to the same conservative ASCII subset accepted by
-    :func:`validate_name`, with the established ``JTS`` default as the final
-    fallback.
-    """
+    """Derive the one-time fresh-install display name from a hostname (``jts4.local`` ->
+    ``JTS4``). ``speaker_name.env`` is authoritative once it exists."""
 
     hostname = (raw or "").strip().rstrip(".")
     label = hostname.split(".", 1)[0]
@@ -100,10 +79,8 @@ def initial_name_from_hostname(raw: str) -> str:
     else:
         candidate = " ".join(word[:1].upper() + word[1:].lower() for word in words)
 
-    # Linux hostnames may be longer than the cross-renderer display-name cap.
-    # Keep the readable prefix rather than making a valid host fall all the way
-    # back to the generic name; trimming trailing punctuation preserves the
-    # validator's start/end contract.
+    # Linux hostnames may be longer than the display-name cap: keep the readable prefix, and
+    # trim trailing punctuation for the validator's start/end contract.
     candidate = candidate[:MAX_SPEAKER_NAME_CHARS].rstrip(ALLOWED_PUNCTUATION)
     try:
         return validate_name(candidate)
@@ -130,15 +107,8 @@ def validate_name(raw: str) -> str:
 
 
 def validate_room(raw: str) -> str:
-    """Return a normalized room label, or "" for an unset room.
-
-    A room is optional, so the empty string (after normalization) is a
-    valid "unset" answer rather than an error. A non-empty room reuses the
-    exact same normalize/validate rules as the display name — the name
-    validator's allowed punctuation comment already anticipates room names
-    like ``Living Room #2``, so there is no second character policy to keep
-    in sync.
-    """
+    """Return a normalized room label, or "" for an unset room. A non-empty room follows the
+    display name's rules."""
     if not normalize_name(raw):
         return ""
     return validate_name(raw)
@@ -165,11 +135,8 @@ def read_state(path: str = SPEAKER_NAME_ENV_PATH) -> SpeakerNameState:
 def runtime_name(
     *, environ: dict[str, str] | None = None, path: str = SPEAKER_NAME_ENV_PATH
 ) -> str:
-    """Resolve the name for runtime code.
-
-    Systemd services source ``speaker_name.env`` into the environment on
-    start. Dev/test processes may not, so fall back to reading the file.
-    """
+    """Resolve the name for runtime code. Systemd services source ``speaker_name.env`` into
+    the environment; dev/test processes may not, so fall back to reading the file."""
     env = os.environ if environ is None else environ
     if env.get(ENV_VAR):
         return validate_name(env[ENV_VAR])
@@ -179,21 +146,15 @@ def runtime_name(
 def runtime_room(
     *, environ: dict[str, str] | None = None, path: str = SPEAKER_NAME_ENV_PATH
 ) -> str:
-    """Resolve the room label for runtime code, or "" when unset.
-
-    Same precedence shape as ``runtime_name``: the env var
-    (``JASPER_SPEAKER_ROOM``, sourced by systemd) wins, then the state
-    file, then "". An empty/whitespace env value is treated as unset and
-    falls through to the file rather than masking it.
-    """
+    """Resolve the room label for runtime code, or "" when unset. Precedence as
+    ``runtime_name``; an empty/whitespace env value falls through to the file."""
     env = os.environ if environ is None else environ
     if env.get(ENV_VAR_ROOM, "").strip():
         return validate_room(env[ENV_VAR_ROOM])
     return read_state(path).room
 
 
-# Sentinel so callers can pass room=None to mean "preserve whatever is on
-# disk" without colliding with room="" which explicitly clears the room.
+# room="" clears the room, so "keep what is on disk" needs a sentinel.
 _PRESERVE_ROOM = object()
 
 

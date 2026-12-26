@@ -25,11 +25,9 @@ from jasper.output.topology import OutputTopology
 from jasper.output.topology_store import load_output_topology_strict
 from jasper.fanin.coupling import RING_ACTIVE_PLAYBACK_DEVICE
 
-# Every playback device a legal outputd ENDPOINT graph may name. ONE member: the
-# ACTIVE RING is the only transport carrying POST-crossover per-driver channels
-# to outputd. A frozenset rather than a single `==` because membership is the
-# seam the endpoint width probe reads — it must reject everything outside the
-# set, notably the STEREO ring and the retired snd-aloop lane (ADR-0100).
+# The ACTIVE RING is the only transport carrying POST-crossover per-driver
+# channels to outputd. The endpoint width probe must reject everything outside
+# this set, notably the STEREO ring (ADR-0100).
 OUTPUTD_LEGAL_ENDPOINT_DEVICES = frozenset((
     RING_ACTIVE_PLAYBACK_DEVICE,
 ))
@@ -37,8 +35,7 @@ OUTPUTD_ENDPOINT_GRAPH_CLASSIFICATIONS = frozenset((
     GRAPH_APPROVED_ACTIVE_RUNTIME,
     GRAPH_DRIVER_DOMAIN_BASELINE,
     # GRAPH_PARKED_ALL_MUTED is deliberately ABSENT: a parked graph's sink is a
-    # File, not the active outputd lane, so it is not an outputd endpoint and
-    # outputd must not open the DAC's active lane for it.
+    # File, so outputd must not open the DAC's active lane for it.
 ))
 
 
@@ -46,12 +43,10 @@ OUTPUTD_ENDPOINT_GRAPH_CLASSIFICATIONS = frozenset((
 class OutputdActiveLaneDecision:
     """Whether outputd may open its active content lane, and at what width.
 
-    ``endpoint_device`` names WHICH legal endpoint the accepted graph targets —
-    the ALSA active lane or the active ring. It exists so the reconciler's
-    ring-endpoint marker derives from THIS decision rather than from a second
-    read of the same graph: two independent classifications of one graph is how
-    the marker and the width would come to describe different things. ``None``
-    whenever the decision is not ``ok`` (there is no accepted endpoint to name).
+    ``endpoint_device`` exists so the reconciler's ring-endpoint marker derives
+    from THIS decision rather than from a second read of the same graph: two
+    independent classifications of one graph is how the marker and the width would
+    come to describe different things.
     """
 
     ok: bool
@@ -111,14 +106,8 @@ def _outputd_endpoint_width(
     classifications: frozenset[str] = OUTPUTD_ENDPOINT_GRAPH_CLASSIFICATIONS,
     devices: frozenset[str] = OUTPUTD_LEGAL_ENDPOINT_DEVICES,
 ) -> tuple[int | None, str | None, str | None]:
-    """The width outputd should open, plus WHICH endpoint device was accepted.
-
-    Returns ``(width, problem, device)``. The device is what makes the
-    reconciler's ring-endpoint marker derive from THIS classification rather
-    than a second, independent read of the graph — one classification, one
-    answer, so the marker and the width can never disagree about the graph they
-    describe.
-    """
+    """``(width, problem, device)``: the width outputd should open, plus WHICH
+    endpoint device was accepted."""
     if not graph.allowed:
         issue = graph.issues[0]["code"] if graph.issues else graph.classification
         return None, f"active_graph_unsafe:{issue}", None
@@ -150,10 +139,9 @@ def outputd_active_lane_decision(
 ) -> OutputdActiveLaneDecision:
     """Decide whether outputd may open its active content lane.
 
-    This does not select or load a CamillaDSP graph. It only proves that the
-    layout was saved for ``dac_id``, the attached DAC, and that the graph
-    already live in the relevant CamillaDSP statefile(s) is an outputd endpoint
-    graph, then returns the width outputd should open. See ADR-0508.
+    Selects and loads no CamillaDSP graph. It only proves that the layout was
+    saved for ``dac_id``, the attached DAC, and that the graph already live in the
+    CamillaDSP statefile(s) is an outputd endpoint graph. See ADR-0508.
     """
 
     try:

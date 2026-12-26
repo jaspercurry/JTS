@@ -4,11 +4,9 @@
 
 """Static DAC profile registry for JTS output hardware.
 
-This module is deliberately IO-free. It describes known output hardware
-capabilities and quirks; it does not probe ALSA, read env files, render
-system config, or restart services. Runtime ownership stays with
-``jasper.output.topology``, ``jasper.output.classify``,
-``jasper-audio-hardware-reconcile``, and ``jasper-outputd``.
+Deliberately IO-free: it describes known output hardware capabilities and quirks,
+and does not probe ALSA, read env files, render system config, or restart
+services.
 """
 from __future__ import annotations
 
@@ -25,21 +23,17 @@ HIFIBERRY_DAC8X_STUDIO_ID = "hifiberry_dac8x_studio"
 INNOMAKER_HIFI_AMP_PRO_ID = "innomaker_hifi_amp_pro"
 GENERIC_USB_STEREO_ID = "generic_usb_stereo"
 
-# Apple's assigned vendor:product id for the USB-C -> 3.5mm dongle. udev cannot import a
-# Python constant, so deploy/udev/99-jasper-apple-dongle.rules (padded
-# "05ac"/"110a" ATTR match) and deploy/udev/99-jasper-audio-hardware-
-# reconcile.rules (unpadded "5ac/110a" PRODUCT-env match on remove, see that
-# file's own comment) and systemd-units.sh's
-# pin_attached_apple_dongle_power_control carry their own copies; pinned
-# together by test_dac_profiles.py::test_apple_dongle_usb_id_matches_udev_rules.
+# udev and the installer cannot import a Python constant, so
+# deploy/udev/99-jasper-apple-dongle.rules, the remove rule in
+# deploy/udev/99-jasper-audio-hardware-reconcile.rules (unpadded "5ac/110a") and
+# systemd-units.sh's pin_attached_apple_dongle_power_control carry their own
+# copies; tests/test_dac_profiles.py pins them to this.
 APPLE_DONGLE_USB_ID = "05ac:110a"
 
 DacConnection = Literal["usb", "i2s"]
 _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$")
 
-# The only values ``DacProfile.__post_init__`` accepts for ``final_edge_format``.
-# tests/test_dac_profiles.py imports this directly to compare against
-# outputd's own config.rs parse arms.
+# The words outputd's config.rs accepts for JASPER_OUTPUTD_DAC_FORMAT.
 FINAL_EDGE_FORMATS: tuple[str, ...] = ("S16_LE", "S24_3LE", "S32_LE")
 
 
@@ -47,19 +41,14 @@ FINAL_EDGE_FORMATS: tuple[str, ...] = ("S16_LE", "S24_3LE", "S32_LE")
 class MixerControl:
     """A mixer control policy a runtime owner may enforce.
 
-    The registry only declares intent. ``jasper-dac-init`` and the Apple
-    dongle's udev rule are what apply it.
-
     Exactly one target is declared, and the target KIND also picks the ALSA
     namespace ``name`` is resolved in — the two are not independent knobs.
-    ``target_percent`` (with optional ``unmute``) names a SIMPLE mixer
-    element, the alsa-lib abstraction ``amixer sset`` addresses, whose name is
-    the kcontrol name minus its " Playback Volume"/" Playback Switch" suffix.
-    ``target_db`` and ``target_enum`` name a raw kcontrol exactly as the
-    driver declares it, which is what ``amixer cget``/``cset name=`` and
-    ``amixer contents`` use; the dB target is converted to the control's own
-    index through the TLV the control publishes, so no scale data is
-    duplicated here.
+    ``target_percent`` (with optional ``unmute``) names a SIMPLE mixer element
+    (``amixer sset``), whose name is the kcontrol name minus its
+    " Playback Volume"/" Playback Switch" suffix. ``target_db`` and
+    ``target_enum`` name a raw kcontrol exactly as the driver declares it
+    (``amixer cget``/``cset name=``); the dB target is converted to the control's
+    own index through the TLV the control publishes.
     """
 
     name: str
@@ -91,14 +80,11 @@ class MixerControl:
 
 @dataclass(frozen=True)
 class LatencyFloor:
-    """A DAC's measured stable outputd DAC-buffer floor.
+    """The smallest jasper-outputd DAC buffer a board runs xrun-free, measured.
 
-    The smallest jasper-outputd DAC buffer a board runs xrun-free, captured as
-    DATA on the profile so a fresh box reproduces it with no per-user config.
     outputd's period is not here: it is the ring slot
-    (:data:`~jasper.fanin.coupling.RING_SLOT_FRAMES`) on every DAC.
-    CamillaDSP's own buffering is not here either: it crosses the ring, whose
-    geometry is a transport constant
+    (:data:`~jasper.fanin.coupling.RING_SLOT_FRAMES`) on every DAC. Nor is
+    CamillaDSP's own buffering, a transport constant
     (:data:`~jasper.fanin.coupling.RING_CAMILLA_GEOMETRY`).
     """
 
@@ -116,9 +102,8 @@ class LatencyFloor:
 class DacProfile:
     """One supported final-output DAC shape.
 
-    ``supported_card_matches`` are case-insensitive regex fragments used
-    by detector/reconciler code to recognize ALSA card listings. They
-    are data hints, not active probes.
+    ``supported_card_matches`` are case-insensitive regex fragments over ALSA card
+    listings: data hints, not active probes.
     """
 
     id: str
@@ -136,8 +121,7 @@ class DacProfile:
     # case-insensitively — a substring test would let "StudioDAC8xPro" satisfy
     # "StudioDAC8x".
     hat_products: tuple[str, ...] = ()
-    # Physical host interface consumed by the final-output DAC. USB-role
-    # resolution reads this declaration; it must not infer I2S from the
+    # USB-role resolution reads this declaration; it must not infer I2S from the
     # temporary absence of a USB device.
     connection: DacConnection = "usb"
     usb_ids: tuple[str, ...] = ()
@@ -145,31 +129,18 @@ class DacProfile:
     active_outputd_lane_channels: int | None = None
     mixer_controls: tuple[MixerControl, ...] = ()
     dtoverlay: str | None = None
-    # The DECLARED sample format the DAC's hw device should open at, at the
-    # final ALSA edge, and it is now what outputd ASKS ALSA for.
-    # jasper-audio-hardware-reconcile shells into final_edge_format_for() to
-    # emit this as JASPER_OUTPUTD_DAC_FORMAT, which jasper-outputd READS: it
-    # accepts exactly {S16_LE, S24_3LE, S32_LE} and parks at exit 78 otherwise,
-    # requests that format on its DAC PCM, and reports what its client edge
-    # negotiated as STATUS dac.format, which the chip-AEC alignment identity
-    # records for forensics only — ADR-0190 excludes it from comparison, so
-    # changing a profile's declared format never nags a fleet's disclosure.
-    # A declaration the hardware cannot install now parks the speaker instead
-    # of being silently converted, so this field is load-bearing.
+    # The sample format outputd ASKS ALSA for at the final edge
+    # (JASPER_OUTPUTD_DAC_FORMAT). A declaration the hardware cannot install
+    # parks the speaker (outputd exit 78) instead of being silently converted.
+    # The chip-AEC alignment identity records the format for forensics only —
+    # ADR-0190 excludes it from comparison.
     #
     # S24_3LE is 24 bits in three PACKED bytes — not ALSA's 4-byte-word S24_LE,
-    # which is NOT accepted. `AlsaBackend::write_dac_period`'s packed arm stages
-    # bytes and writes through `io_bytes()`.
+    # which is NOT accepted.
     final_edge_format: str = "S16_LE"
-    # The DAC's measured stable buffer floor, or None to use the global
-    # default (non-breaking: an undeclared DAC keeps shipping the conservative
-    # global default). The reconciler emits this profile floor into the
-    # wizard-owned env, so a fresh box reproduces the tuned floor with no
-    # per-user config (#27).
+    # None uses the global default: an undeclared DAC keeps the conservative one.
     latency_floor: LatencyFloor | None = None
-    # The row this one is the same silicon as, on another driver stack. State
-    # stored against the DAC names that row (output_identity_id), so a switch
-    # between the two overlays keeps it valid (ADR-0448).
+    # The row this one is the same silicon as, on another driver stack (ADR-0448).
     family_id: str = ""
 
     def __post_init__(self) -> None:
@@ -243,10 +214,9 @@ APPLE_HEADPHONE_CONTROL = MixerControl(
 # gain stage and writes NO defaults into it: the level after a boot is whatever
 # the board's MCU happens to hold, and "Master Playback Volume" reaches +24 dB.
 # JTS owns gain in CamillaDSP, so this profile pins its stages at unity and
-# unmuted. Names are the driver's kcontrol names verbatim (what
-# `amixer -c0 contents` prints). The driver registers one Output Ch control per
-# output channel the board's EEPROM reports, so these eight are this profile's
-# board, not a driver constant.
+# unmuted. The driver registers one Output Ch control per output channel the
+# board's EEPROM reports, so these eight are this profile's board, not a driver
+# constant.
 HIFIBERRY_STUDIO_MIXER_CONTROLS = (
     MixerControl(name="Master Playback Volume", target_db=0.0),
     *(
@@ -265,8 +235,7 @@ APPLE_USB_C_DONGLE = DacProfile(
     supported_card_matches=("usb-c to 3.5mm",),
     usb_ids=(APPLE_DONGLE_USB_ID,),
     mixer_controls=(APPLE_HEADPHONE_CONTROL,),
-    # A single Apple dongle can carry a mono active 2-way graph over the same
-    # width-aware single-ALSA active lane used by wider coherent DACs.
+    # Enough for a mono active 2-way.
     supports_active_outputd_lane=True,
     active_outputd_lane_channels=2,
     # Measured on Apple-dongle lab boxes at outputd period 128. Period 64 with
@@ -274,20 +243,10 @@ APPLE_USB_C_DONGLE = DacProfile(
     latency_floor=LatencyFloor(
         outputd_dac_buffer_frames=256,
     ),
-    # Hardware evidence: on jts.local's Apple dongle,
-    # `aplay -D hw:A --dump-hw-params` reports FORMAT `S16_LE S24_3LE` at
-    # CHANNELS 2 / RATE 48000 — the device advertises exactly two widths and
-    # S24_3LE is the wider — and a live `aplay -D hw:A -f S24_3LE -c 2 -r 48000`
-    # open succeeded, with outputd stopped for the probe and recovering active
-    # afterwards at zero DAC xruns.
-    # The dongle exposes no 32-bit width at all, so S24_3LE is the widest edge
-    # this silicon has: declaring it moves outputd's i32 program spine to within
-    # 8 bits of the wire instead of 16, quantizing once to 24 significant bits
-    # (round-to-nearest, saturating) rather than to 16.
-    #
-    # Consequence: `AlignmentIdentity.output_format` records this field for
-    # forensics only — ADR-0190 excludes it from comparison, so it never
-    # diverges or nags a fleet holding the old S16_LE edge.
+    # Measured on a lab speaker's Apple dongle: `aplay -D hw:A --dump-hw-params`
+    # reports FORMAT `S16_LE S24_3LE` at CHANNELS 2 / RATE 48000, and a live
+    # S24_3LE 2ch 48000 open succeeded. The dongle exposes no 32-bit width, so
+    # S24_3LE is the widest edge this silicon has.
     final_edge_format="S24_3LE",
 )
 
@@ -298,61 +257,32 @@ HIFIBERRY_DAC8X = DacProfile(
     coherent_clock_domain=True,
     clock_domain_label="Single HiFiBerry DAC8x device clock",
     connection="i2s",
-    # Exactly the one string the kernel emits for this board, and nothing
-    # fuzzier. `rpi-simple-soundcard.c` binds compatible
-    # `hifiberry,hifiberry-dac8x` to `drvdata_hifiberry_dac8x`, whose
-    # `.card_name` is this literal; the ADC8x-detected path renames only the
-    # DAI, never the card. So no kernel produces a bare "DAC8x" or a loose
-    # "hifiberry … dac8x" card label for this profile.
-    #
-    # The previous family patterns (`hifiberry.*dac8x`, `\bdac8x\b`) matched
-    # labels no driver emits while swallowing every real Studio label: a
-    # trailing `(?!.*studio)` only excludes "studio" AFTER the match, and the
-    # kernel puts "Studio" BEFORE "DAC8x" ("HiFiBerry Studio DAC8x"). That
-    # ordering mismatch is what routed real Studio silicon into this profile,
-    # which pins none of the Studio driver's gain stages (#2250). Narrowing to
-    # the emitted literal removes the whole fuzzy-family class rather than
-    # adding a second lookahead to it.
+    # The one string the kernel emits for this board (`rpi-simple-soundcard.c`,
+    # `drvdata_hifiberry_dac8x` `.card_name`); the ADC8x-detected path renames only
+    # the DAI, never the card. A fuzzier `dac8x` pattern would swallow the Studio
+    # labels, and this row pins none of the Studio driver's gain stages (#2250).
     supported_card_matches=(r"\bsnd_rpi_hifiberry_dac8x\b",),
     supports_active_outputd_lane=True,
     active_outputd_lane_channels=8,
     dtoverlay="hifiberry-dac8x",
-    # HiFiBerry's own datasheet prescribes this overlay for DAC8x Studio boards
-    # too, so the evidence below is Studio silicon running the base driver. It
-    # is also the Studio row's evidence: one silicon, one set of values
+    # Measured on Studio silicon running this base driver, at outputd period 128:
+    # a 30-minute soak on the live active 2-way with real program material gave
+    # zero DAC xruns and zero DAC-clock unlock, at 5.167 ms DAC presentation
+    # latency. It is also the Studio row's evidence: one silicon, one set of values
     # (ADR-0448).
-    #
-    # Hardware evidence: measured on this I2S silicon at outputd period 128,
-    # not transferred from the Apple dongle. A 30-minute soak on the live
-    # active 2-way with real program material gave zero DAC xruns and zero
-    # DAC-clock unlock, at 5.167 ms DAC presentation latency.
     latency_floor=LatencyFloor(
         outputd_dac_buffer_frames=256,
     ),
-    # Hardware evidence: `aplay --dump-hw-params` on a lab speaker — Studio silicon
-    # under this base overlay/driver — reports FORMAT
-    # S16_LE/S24_LE/S32_LE at rates up to 192 kHz, and a raw `hw:` S32_LE
-    # 2ch open succeeded with a clean recovery. The DAC8x uses four
-    # 192kHz/24-bit Burr-Brown DAC chips (HiFiBerry's published
-    # datasheet); the S32_LE word's bottom byte beyond that 24-bit
-    # resolution spans <= -138.5 dBFS — sub-analog at any plausible silicon
-    # depth, so this datasheet inference is not load-bearing for safety even
-    # if the chip's real resolution differs from spec. What the probe did NOT
-    # cover is width: this profile's CAPABILITY is 8 channels
-    # (`active_outputd_lane_channels` above), while the one lab box on it runs
-    # a 2-channel active 2-way (`JASPER_OUTPUTD_ACTIVE_CHANNELS=2`), so no
-    # channel count above 2 has been paired with S32_LE on this silicon. That
-    # pairing fails closed at the ALSA open rather than being pre-verified: if
-    # (S32_LE, 8ch) turns out not to be jointly satisfiable, outputd parks at
-    # exit 78 instead of converting silently.
+    # Measured on a lab speaker, Studio silicon under this base overlay/driver:
+    # `aplay --dump-hw-params` reports FORMAT S16_LE/S24_LE/S32_LE at rates up to
+    # 192 kHz, and a raw `hw:` S32_LE 2ch open succeeded with a clean recovery. The
+    # DAC8x uses four 192kHz/24-bit Burr-Brown DAC chips (HiFiBerry's published
+    # datasheet); the S32_LE word's bottom byte beyond that 24-bit resolution spans
+    # <= -138.5 dBFS — sub-analog at any plausible silicon depth.
     #
-    # Declaring S32_LE here lets outputd's i32 program spine reach the DAC
-    # edge with zero narrowing — the intended fix for the horn-lane
-    # undithered-16-bit-requantization crackle.
-    #
-    # Consequence: `AlignmentIdentity.output_format` records this field for
-    # forensics only — ADR-0190 excludes it from comparison, so it never
-    # diverges or nags a fleet holding the old S16_LE edge.
+    # The probe covered 2 channels only, not this profile's 8. A width not jointly
+    # satisfiable with S32_LE parks outputd at exit 78 instead of converting
+    # silently.
     final_edge_format="S32_LE",
 )
 
@@ -368,50 +298,32 @@ HIFIBERRY_DAC8X_STUDIO = replace(
     id=HIFIBERRY_DAC8X_STUDIO_ID,
     label="HiFiBerry DAC8x Studio",
     family_id=HIFIBERRY_DAC8X_ID,
-    # Both token orders, because the kernel and HiFiBerry disagree on it: the
-    # driver emits "HiFiBerry Studio DAC8x" (studio first) while HiFiBerry's
-    # own product naming is "DAC8x Studio". Deliberately NOT `\b`-bounded
-    # around the tokens, so the run-together slug forms both match
-    # ("StudioDAC8x", "DAC8XStudio"). (The ALSA card-id's
-    # own alphanumeric-stripped, length-capped shorthand — "HiFiBerryStudio"
-    # in this file's own test fixture — is a DIFFERENT, shorter string that
-    # matches neither pattern; it needs no accommodation here because the
-    # joined `/proc/asound/cards` line carries the full "HiFiBerry Studio
-    # DAC8x" long name alongside it, which these patterns already catch.)
+    # Both token orders: the driver emits "HiFiBerry Studio DAC8x" while
+    # HiFiBerry's own product naming is "DAC8x Studio". Deliberately NOT
+    # `\b`-bounded, so the run-together slug forms match too ("StudioDAC8x",
+    # "DAC8XStudio").
     #
-    # `(?!.*pro)` excludes the Studio DAC8x PRO on purpose, and is
-    # deliberately NOT `\b`-bounded either: a `\b`-bounded `(?!.*\bpro\b)`
-    # cannot see "pro" in the run-together slug form "StudioDAC8xPro" — "x"
-    # and "P" are both word characters, so no boundary exists between them,
-    # and the exclusion silently failed to fire for exactly the slug shape
-    # this profile deliberately matches. The Pro is a different board with
-    # its own overlay (`hifiberry-studio-dac8x-pro`) and the OPPOSITE clock
-    # role — its overlay targets `i2s_clk_consumer` and sets `clk-provider`,
-    # so the CARD drives the I2S clocks rather than the Pi. Matching it here
-    # would hand it this row's clock-domain contract and overlay, which is
-    # the same silent-inheritance defect as #2250 one board over. No Pro
-    # exists in the fleet, so it routes to "unknown" and parks loudly
-    # instead of being quietly approximated.
+    # `(?!.*pro)` excludes the Studio DAC8x PRO on purpose, and is NOT `\b`-bounded
+    # either: a `\bpro\b` cannot see "pro" in "StudioDAC8xPro". The Pro is a
+    # different board with its own overlay (`hifiberry-studio-dac8x-pro`) and the
+    # OPPOSITE clock role — its overlay targets `i2s_clk_consumer` and sets
+    # `clk-provider`, so the CARD drives the I2S clocks rather than the Pi. It
+    # routes to "unknown" and parks loudly instead of being quietly approximated.
     supported_card_matches=(
         r"^(?!.*pro).*studio.*dac8x",
         r"^(?!.*pro).*dac8x.*studio",
     ),
     # rpi-6.18.y's `hifiberry_studio.c` names EVERY Studio-family card
-    # "Hifiberry Studio Soundcard" — the DAC8x token and the width are both
-    # gone from the label, so a 2-channel Studio Digi presents the same string
-    # as this 8-channel board. That name is claimable only alongside the HAT
-    # EEPROM product below, which does carry the board identity; with no
-    # EEPROM it stays unroutable and the speaker parks (#2258).
+    # "Hifiberry Studio Soundcard", so a 2-channel Studio Digi presents the same
+    # string as this 8-channel board. That name is claimable only alongside the
+    # HAT EEPROM product below; with no EEPROM it stays unroutable and the speaker
+    # parks (#2258).
     eeprom_gated_card_matches=(r"^(?!.*pro).*hifiberry.*studio.*soundcard",),
     hat_products=("StudioDAC8x",),
-    # Its own overlay: `hifiberry-studio-dac8x-overlay.dts` binds compatible
-    # `hifiberry,hifiberry-studio-dac8x` to a dedicated machine driver
-    # (`sound/soc/bcm/hifiberry_studio_dac8x.c`). HiFiBerry's StudioDAC8x
-    # datasheet still prints the base row's `dtoverlay=hifiberry-dac8x`, and
-    # either overlay runs this board. The reconciler writes this one only
-    # when no hand-written DAC8x overlay is configured (ADR-0234). It is also in
-    # `configured_i2s_overlays()`, the registered set USB port-role
-    # resolution reads.
+    # HiFiBerry's StudioDAC8x datasheet still prints the base row's
+    # `dtoverlay=hifiberry-dac8x`, and either overlay runs this board. The
+    # reconciler writes this one only when no hand-written DAC8x overlay is
+    # configured (ADR-0234).
     dtoverlay="hifiberry-studio-dac8x",
     mixer_controls=HIFIBERRY_STUDIO_MIXER_CONTROLS,
 )
@@ -427,45 +339,28 @@ INNOMAKER_HIFI_AMP_PRO = DacProfile(
         r"\bsnd_rpi_merus_amp\b",
         r"\bmerus audio amp ma120x0p-amp-0\b",
     ),
-    # Why this board declares S32_LE: the kernel DAI (ma120x0p.c)
-    # advertises only S24_LE|S32_LE at continuous 44.1-192 kHz rates — a
-    # driver-advertisement limit, not a documented silicon one (the driver's own
-    # hw_params has an unadvertised S16 branch) — and JTS pins 48 kHz/2ch.
-    #
-    # It carries the active-output lane, on the same width-2 shape the
-    # single Apple USB-C dongle runs (one coherent ALSA device, one
-    # mono active 2-way, identity channel map). outputd asks ALSA for the
-    # declared S32_LE itself and opens the card RAW —
+    # The kernel DAI (ma120x0p.c) advertises only S24_LE|S32_LE at continuous
+    # 44.1-192 kHz rates — a driver-advertisement limit, not a documented silicon
+    # one (the driver's own hw_params has an unadvertised S16 branch).
     # deploy/lib/jasper-asound-render.sh renders `outputd_dac` as a plain
-    # `type hw` alias like every other registered single DAC — so no
-    # conversion layer sits at the final edge and
-    # outputd's own client-edge readback IS the hardware edge. That edge is
-    # self-proving at runtime rather than assumed: outputd parks at exit 78 if
-    # the device installs a format other than the one requested, so a box that
-    # is playing is a box whose native S32 open succeeded.
+    # `type hw` alias, so no conversion layer sits at the final edge.
     #
-    # Declaring the lane is not arming it. jasper-audio-hardware-reconcile
-    # enters active mode only when a LEGAL active graph is already the live
-    # CamillaDSP config (active_graph_status -> outputd_active_lane_decision),
-    # which only commissioning produces — so this flag makes the layout
-    # SELECTABLE at /sound/speaker/ and leaves a running box byte-identically
-    # passive until it is commissioned.
+    # Declaring the lane is not arming it: it makes the layout SELECTABLE at
+    # /sound/speaker/, and the reconciler enters active mode only when a LEGAL
+    # active graph is already the live CamillaDSP config.
     supports_active_outputd_lane=True,
     active_outputd_lane_channels=2,
     final_edge_format="S32_LE",
-    # Hardware evidence, measured on a Pi Zero 2 W + InnoMaker HiFi AMP Pro.
-    # A 440 Hz -20 dBFS tone through the correction lane at period
-    # 128 / dac_buffer 256 — the pair BOTH other declaring profiles use — took 1
-    # DAC xrun in 5 minutes on this board, so 256 is not the floor here. At period
-    # 128 / dac_buffer 512: zero DAC xruns in 5 minutes, and zero again in a
-    # 3-minute run through the armed ring. DAC presentation latency 10.58 ms. The
-    # deeper DAC ring is this board's own result and not a transfer: the Zero 2 W
-    # is a 4x-slower quad-A53 than the Pi 5 the other two profiles were measured
-    # on, and the writer needs more than two periods of slack to stay ahead of it.
+    # Measured on a Pi Zero 2 W + InnoMaker HiFi AMP Pro. A 440 Hz -20 dBFS tone
+    # through the correction lane at period 128 / dac_buffer 256 took 1 DAC xrun in
+    # 5 minutes. At period 128 / dac_buffer 512: zero DAC xruns in 5 minutes, and
+    # zero again in a 3-minute run through the armed ring. DAC presentation latency
+    # 10.58 ms. The Zero 2 W is a 4x-slower quad-A53 than the Pi 5 the other
+    # profiles were measured on, and the writer needs more than two periods of
+    # slack to stay ahead of it.
     latency_floor=LatencyFloor(
         outputd_dac_buffer_frames=512,
     ),
-    # Boot overlay SSOT consumed by the root audio-hardware reconciler.
     dtoverlay="merus-amp",
 )
 
@@ -507,41 +402,29 @@ _BY_ID = _build_index(REGISTRY)
 
 
 def all_profiles() -> tuple[DacProfile, ...]:
-    """Return all known DAC profiles in stable display order."""
-
     return REGISTRY
 
 
 def is_boot_managed_i2s_profile(profile: DacProfile) -> bool:
-    """Whether a profile is an I2S HAT eligible for the boot overlay line.
-
-    ``dtoverlay`` is required alongside ``connection == "i2s"``: a profile
-    can declare the I2S interface without owning a boot line (none do
-    today, but the two fields are independent, not implied by each other).
-    """
+    """Whether a profile is an I2S HAT eligible for the boot overlay line."""
 
     return profile.connection == "i2s" and bool(profile.dtoverlay)
 
 
 def by_id(profile_id: str) -> DacProfile | None:
-    """Lookup a DAC profile by stable id."""
-
     return _BY_ID.get(profile_id)
 
 
 def is_known_profile_id(profile_id: str) -> bool:
-    """Return True when ``profile_id`` is a registered DAC profile."""
-
     return profile_id in _BY_ID
 
 
 def output_identity_id(profile_id: str) -> str:
     """The id state stored against this DAC names: its family row's, else its own.
 
-    The saved topology's device match and the chip-AEC output identity compare
-    through this, so moving a board between two driver stacks of one silicon
-    keeps both valid (ADR-0448). The classified row stays the raw id: it picks
-    the mixer pins and the boot overlay.
+    Moving a board between two driver stacks of one silicon keeps that state valid
+    (ADR-0448). The classified row stays the raw id: it picks the mixer pins and
+    the boot overlay.
     """
 
     profile = by_id(profile_id)
@@ -558,8 +441,6 @@ def family_profiles(profile_id: str) -> tuple[DacProfile, ...]:
 
 
 def physical_output_count_for(profile_id: str) -> int | None:
-    """Return the declared physical output count for a known profile."""
-
     profile = by_id(profile_id)
     if profile is None:
         return None
@@ -567,8 +448,6 @@ def physical_output_count_for(profile_id: str) -> int | None:
 
 
 def label_for(profile_id: str) -> str | None:
-    """Return the display label for a known profile."""
-
     profile = by_id(profile_id)
     if profile is None:
         return None
@@ -576,8 +455,6 @@ def label_for(profile_id: str) -> str | None:
 
 
 def clock_domain_label_for(profile_id: str) -> str | None:
-    """Return the clock-domain label for a known profile."""
-
     profile = by_id(profile_id)
     if profile is None:
         return None
@@ -602,12 +479,9 @@ def profile_for_card_label(
 ) -> DacProfile | None:
     """Return the first single-device profile matching an ALSA/sysfs label.
 
-    ``hat`` is the fitted HAT's EEPROM identity when one was read. It unlocks
-    nothing but ``eeprom_gated_card_matches``, and only after every unambiguous
-    label pattern in the registry has already failed — so a label a driver
-    emits for exactly one board keeps routing by label alone, EEPROM or not,
-    and an EEPROM can never redirect a card away from the profile its own
-    driver stack names.
+    ``hat`` unlocks nothing but ``eeprom_gated_card_matches``, and only after every
+    unambiguous label pattern in the registry has already failed, so an EEPROM can
+    never redirect a card away from the profile its own driver stack names.
     """
 
     text = label.strip()
@@ -629,9 +503,8 @@ def profile_for_card_label(
 def profile_for_hat(hat: HatEeprom | None) -> DacProfile | None:
     """Return the profile whose ``hat_products`` claims a fitted HAT.
 
-    The EEPROM product is the board's own declaration of what it is, so a
-    match identifies the fitted HAT before any driver has bound a card --
-    which is what lets the boot overlay be resolved from it (ADR-0234).
+    This identifies the HAT before any driver has bound a card, which is what lets
+    the boot overlay be resolved from it (ADR-0234).
     """
 
     if hat is None:
@@ -649,10 +522,8 @@ def profile_for_hat(hat: HatEeprom | None) -> DacProfile | None:
 def active_outputd_lane_channels_for(profile_id: str) -> int | None:
     """Return the profile-declared active outputd transport width.
 
-    This is the protected transport capacity between CamillaDSP and outputd for
-    the current implementation. It is deliberately separate from physical DAC
-    outputs: a DAC can expose more analog lanes than outputd can safely consume
-    through the active-speaker handoff today.
+    Deliberately separate from physical DAC outputs: a DAC can expose more analog
+    lanes than outputd can safely consume through the active-speaker handoff.
     """
 
     profile = by_id(profile_id)
@@ -662,16 +533,7 @@ def active_outputd_lane_channels_for(profile_id: str) -> int | None:
 
 
 def final_edge_format_for(profile_id: str) -> str | None:
-    """Return the profile-declared final-edge ALSA sample format, or None.
-
-    The reconciler shells out to this (mirroring
-    :func:`active_outputd_lane_channels_for`) to emit the recognized DAC's
-    format into the wizard-owned env as JASPER_OUTPUTD_DAC_FORMAT. None means
-    an unrecognized profile id — every known profile declares a format
-    (default "S16_LE"), so unlike :func:`latency_floor_for`'s None (which
-    also covers "no floor declared"), None here is purely an unknown-id
-    signal.
-    """
+    """The profile's final-edge ALSA sample format; None is an unknown profile id."""
 
     profile = by_id(profile_id)
     if profile is None:
@@ -680,13 +542,7 @@ def final_edge_format_for(profile_id: str) -> str | None:
 
 
 def latency_floor_for(profile_id: str) -> LatencyFloor | None:
-    """Return the profile-declared stable buffer floor, or None.
-
-    The reconciler shells out to this (mirroring
-    :func:`active_outputd_lane_channels_for`) to emit the active DAC's floor
-    into the wizard-owned env. None means "use the global default" — the
-    non-breaking path for any DAC that has not declared a measured floor.
-    """
+    """The profile's measured buffer floor; None means "use the global default"."""
 
     profile = by_id(profile_id)
     if profile is None:
@@ -695,7 +551,7 @@ def latency_floor_for(profile_id: str) -> LatencyFloor | None:
 
 
 def mixer_controls_for(profile_id: str) -> tuple[MixerControl, ...]:
-    """Return the mixer policy a known profile declares (empty if unknown)."""
+    """The mixer policy a known profile declares (empty if unknown)."""
 
     profile = by_id(profile_id)
     return profile.mixer_controls if profile is not None else ()

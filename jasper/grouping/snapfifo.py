@@ -5,9 +5,7 @@
 """Where the grouped program reaches snapserver. A leaf, so a graph door can
 name the pipe without importing the grouping planner (ADR-0226)."""
 
-# The FIFO the fan-in chain writes the mixed stereo program into and snapserver
-# reads as its pipe source. Lives in snapserver's OWN per-unit runtime dir
-# (RuntimeDirectory=jasper-snapserver): a unit's RuntimeDirectory is reaped when
-# it stops, so a shared one would let snapserver stopping destroy another
-# daemon's sockets. tmpfs-backed, recreated each boot.
+# The leader's CamillaDSP writes it (File sink) and snapserver reads it as its pipe source.
+# Lives in snapserver's OWN per-unit runtime dir: a RuntimeDirectory is reaped when its unit
+# stops, so a shared one would let snapserver stopping destroy another daemon's sockets.
 SNAPFIFO = "/run/jasper-snapserver/snapfifo"

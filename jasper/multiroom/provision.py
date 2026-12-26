@@ -2,13 +2,14 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Snapcast install on the grouping opt-in; ``install.sh`` ships only the units.
+"""Snapcast install on the grouping opt-in.
 
-Snapcast (GPL-3.0) is installed from the distro repos and runs as a separate
-process: never bundled or linked into a JTS artifact. A present install is a
-fast no-op. A failed install records a ``failed`` status and never raises;
-the snap units then fail to start and the box stays solo-safe. The next
-reconcile or boot retries.
+The full-speaker install ships only the JTS units; the streambox install also puts the two
+binaries there (``install_streambox_deps`` in ``deploy/lib/install/deps.sh``).
+
+Snapcast (GPL-3.0) is installed from the distro repos and runs as a separate process:
+never bundled or linked into a JTS artifact. A failed install records a ``failed`` status
+and never raises; the snap units then fail to start and the next reconcile retries.
 """
 from __future__ import annotations
 
@@ -23,47 +24,34 @@ from jasper.platform.log_event import log_event
 
 logger = logging.getLogger(__name__)
 
-# The two binaries grouping needs: snapserver (the leader's timing master) and
-# snapclient (every member's player). Both are in Trixie's apt repos
-# (`snapserver` / `snapclient`). Deliberately unpinned: a pin would turn a
-# routine Trixie point release into a failed install.
+# snapserver is the leader's timing master, snapclient every member's player. Both are in
+# Trixie's apt repos, and deliberately unpinned: a pin would turn a routine Trixie point
+# release into a failed install.
 SNAPCAST_BINARIES = ("snapserver", "snapclient")
 
-# Live progress status for the /sound/pair/ wizard. /run (transient) — the durable
-# truth is the binaries themselves (the doctor reads those directly); this file
-# only carries the "installing…/installed/failed" progress for the live UI, and
-# is recreated each boot in the reconciler-owned ARGS_DIR.
+# Install progress for the /sound/pair/ page. The durable truth is the binaries themselves.
 PROVISION_STATUS_FILE = "/run/jasper-grouping/provision-status.json"
 
-# The distro's snapserver/snapclient apt packages ship enabled-by-default units
-# that squat :1704 + advertise _snapcast._tcp — a rogue second server JTS never
-# manages. install.sh neutralises them; a live apt-install re-enables them, so
-# we must neutralise again here (mirror systemd-units.sh).
+# The distro packages ship enabled-by-default units that squat :1704 and advertise
+# _snapcast._tcp: a rogue second server JTS never manages. systemd-units.sh disables them
+# at install time; a live apt install enables them again.
 _DISTRO_UNITS = ("snapserver.service", "snapclient.service")
 
-# apt is bounded so a stuck apt never wedges the reconcile (a timeout is a soft
-# failure → status=failed → the next reconcile retries). Two robustness knobs
-# address the two most common Pi apt failures: a best-effort `apt-get update`
-# first refreshes a stale package index (the #1 cause of a spurious "Unable to
-# locate package"), and the install waits out the dpkg lock
-# (`DPkg::Lock::Timeout` — unattended-upgrades holds it daily) instead of
-# instantly failing. Offline, BOTH fail fast (the update can't reach the mirrors,
-# the install finds no index), so a misprovisioned + offline boot never sits in
-# a multi-minute hang — the install error is the actionable one.
+# apt is bounded so a stuck apt never wedges the reconcile. The index refresh covers a
+# stale package index (a spurious "Unable to locate package"); the lock wait covers
+# unattended-upgrades, which holds the dpkg lock daily. Offline, both fail fast.
 _APT_UPDATE_TIMEOUT_SEC = 120  # best-effort index refresh; result IGNORED
 _APT_LOCK_TIMEOUT_SEC = 120    # apt waits this long for the dpkg lock
 _APT_TIMEOUT_SEC = 300         # install subprocess ceiling (covers the lock wait)
 
 
 def snapcast_present(*, which=shutil.which) -> bool:
-    """True when BOTH snapcast binaries resolve on PATH. ``which`` is injectable
-    for tests; production uses :func:`shutil.which` (the same check the doctor +
-    the active-leader precheck use, so they can't disagree)."""
+    """True when BOTH snapcast binaries resolve on PATH."""
     return all(which(b) is not None for b in SNAPCAST_BINARIES)
 
 
 def read_provision_status(path: str = PROVISION_STATUS_FILE) -> dict[str, str]:
-    """Fresh-read the provision progress for the wizard, or ``{}`` when absent/unreadable. Total + fail-soft; never raises."""
+    """The provision progress for the wizard, or ``{}`` when absent/unreadable."""
     raw = atomic_io.read_json_mapping(path)
     if raw is None:
         return {}
@@ -74,8 +62,8 @@ def read_provision_status(path: str = PROVISION_STATUS_FILE) -> dict[str, str]:
 
 
 def _write_status(path: str, state: str, detail: str) -> None:
-    """Atomically record the install progress. Fail-soft — a lost status write
-    must not affect the install or the reconcile (the binaries are the truth)."""
+    """Atomically record the install progress. Fail-soft: a lost status write must not
+    affect the install or the reconcile."""
     try:
         atomic_io.atomic_write_text(
             path,
@@ -93,9 +81,8 @@ def _write_status(path: str, state: str, detail: str) -> None:
 
 
 def _neutralise_distro_units(runner) -> bool:
-    """Disable the distro's auto-enabled snapserver/snapclient units (mirror
-    install.sh). Best-effort — a failure here does not fail the install (JTS owns
-    jasper-snapserver/-snapclient; the distro units are merely dead weight)."""
+    """Disable the distro's auto-enabled units. Best-effort: a failure here does not fail
+    the install."""
     try:
         result = runner(
             ["systemctl", "disable", "--now", *_DISTRO_UNITS],
@@ -128,10 +115,8 @@ def _neutralise_distro_units(runner) -> bool:
 
 
 def _apt_update(runner, *, timeout) -> None:
-    """Best-effort ``apt-get update`` — refresh a stale package index (the #1
-    cause of a spurious "Unable to locate package"). Bounded + fail-soft: its
-    result is IGNORED (the index may already be fresh; offline it fails fast and
-    the install's own error is the actionable one)."""
+    """Best-effort ``apt-get update``. Its result is IGNORED: the install's own error is the
+    actionable one."""
     try:
         runner(
             ["apt-get", "update"],
@@ -156,17 +141,10 @@ def ensure_snapcast_installed(
     apt_update_timeout: int = _APT_UPDATE_TIMEOUT_SEC,
     apt_lock_timeout: int = _APT_LOCK_TIMEOUT_SEC,
 ) -> dict[str, str]:
-    """Install the snapcast binaries if missing — the grouping opt-in.
+    """Install the snapcast binaries if missing. Never raises.
 
-    TOTAL + FAIL-SOFT: never raises. Returns ``{"state": ..., "detail": ...}``
-    where ``state`` is one of ``present`` (already installed, no-op), ``installed``
-    (just installed OK), or ``failed`` (apt error / missing after install — the
-    detail carries the reason). Idempotent: a present install short-circuits to
-    a ``snapcast_present`` check with no apt call. Writes the live progress to
-    ``status_path`` for the ``/sound/pair/`` wizard.
-
-    ``runner`` / ``which`` / ``status_path`` / ``apt_timeout`` are injectable for
-    tests; production drives real ``apt-get`` + ``shutil.which``.
+    Returns ``{"state": ..., "detail": ...}``; ``state`` is ``present`` (no apt call),
+    ``installed`` or ``failed``. Writes the live progress to ``status_path``.
     """
     if snapcast_present(which=which):
         _write_status(status_path, "present", "snapserver + snapclient already installed")
@@ -174,8 +152,6 @@ def ensure_snapcast_installed(
 
     _write_status(status_path, "installing", "installing snapserver + snapclient (~1-2 min)")
     log_event(logger, "multiroom.provision.snapcast_install_start")
-    # Refresh a stale index first (best-effort), then install — waiting out the
-    # dpkg lock rather than failing instantly if unattended-upgrades holds it.
     _apt_update(runner, timeout=apt_update_timeout)
     try:
         result = runner(
@@ -215,8 +191,7 @@ def ensure_snapcast_installed(
         )
         return {"state": "failed", "detail": detail}
 
-    # apt-get returned 0 — but verify the binaries actually resolve (a partial
-    # index / held package can exit 0 without providing the binary).
+    # apt-get can exit 0 without providing the binary (partial index, held package).
     if not snapcast_present(which=which):
         detail = "apt-get succeeded but snapserver/snapclient are still not on PATH"
         _write_status(status_path, "failed", detail)

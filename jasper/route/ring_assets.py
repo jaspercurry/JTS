@@ -21,53 +21,34 @@ from jasper.platform.json_fields import sha256_file
 if TYPE_CHECKING:
     from jasper.output.topology import OutputTopology
 
-# The aarch64 ALSA plugin dir the ioplug ``.so`` installs into. Canonical home
-# for the value — do not re-spell it as a literal elsewhere. Build and install
-# path: ``deploy/lib/install/ring-platform.sh``.
+# The aarch64 ALSA plugin dir the ioplug ``.so`` installs into
+# (``deploy/lib/install/ring-platform.sh``).
 RING_ALSA_PLUGIN_DIR = "/usr/lib/aarch64-linux-gnu/alsa-lib"
 RING_IOPLUG_SO = "libasound_module_pcm_jts_ring.so"
 RING_CONF_D = "/etc/alsa/conf.d/60-jts-ring.conf"
-# The tmpfs directory the ring files live in (``deploy/tmpfiles/jts-ring.conf``,
-# mode 3775 root:jts-ring — sticky + setgid + group-write). Mirrored by value in
-# ``rust/jasper-fanin/src/config.rs`` (``RING_SHM_DIR``).
+# tmpfs; ``deploy/tmpfiles/jts-ring.conf`` owns its mode and group.
 RING_SHM_DIR = "/dev/shm/jts-ring"
-# Ring A (fan-in -> CamillaDSP program) and Ring B (CamillaDSP -> outputd content)
-# on-disk ring files under RING_SHM_DIR. Basenames match the conf.d ``path``
-# values (``jts_ring_capture`` -> program.ring, ``jts_ring_playback`` ->
-# content.ring) and the Rust defaults. Ring A is the one whose slot geometry the
-# fan-in ``JASPER_FANIN_RING_SLOTS`` env and the conf.d ``jts_ring_capture``
-# ``n_slots`` must agree on.
+# Basenames match the conf.d ``path`` values and the Rust defaults.
 RING_A_PROGRAM_FILE = os.path.join(RING_SHM_DIR, "program.ring")
 RING_B_CONTENT_FILE = os.path.join(RING_SHM_DIR, "content.ring")
-# The ACTIVE ring's on-disk file — the roleful box's post-crossover per-driver
-# hop. A THIRD file beside the two above, never a re-use of Ring B's: the two
-# rings coexist on an armed roleful box and carry different programs at
-# different widths.
+# A THIRD file, never a re-use of Ring B's: the two rings coexist on an armed
+# roleful box and carry different programs at different widths.
 RING_ACTIVE_CONTENT_FILE = os.path.join(RING_SHM_DIR, "active-content.ring")
 # The adjacent lock file whose EXCLUSIVE ``flock`` a C ioplug WRITER holds for
 # the life of its mapping — ``JTS_RING_WRITER_LOCK_SUFFIX`` in
-# ``c/jts-ring-ioplug/jts_ring_shm.h``, pinned against the generated ring ABI
-# (``rust/jasper-ring/layout.json``) at both ends so they cannot drift.
-# Python is a reader of this lock (the grouping reconciler's active-content
-# release barrier).
+# ``c/jts-ring-ioplug/jts_ring_shm.h``.
 #
-# DISTINCT from ``.open.lock`` (``JTS_RING_OPEN_LOCK_SUFFIX``), which is a
-# TRANSACTION lock released as soon as create-or-attach completes. Only the
-# writer lock answers "does a live writer own this ring": the Rust
-# ``RingWriter`` and ``RingReader`` take the ``.open.lock`` and never this one
-# (``rust/jasper-ring/src/lib.rs`` ``OpenTransactionLock``), so an fd on a
-# ``.writer.lock`` is a C writer and nothing else.
+# DISTINCT from ``.open.lock``, a TRANSACTION lock released as soon as
+# create-or-attach completes. Only the writer lock answers "does a live writer
+# own this ring": the Rust ``RingWriter`` and ``RingReader`` take the
+# ``.open.lock`` and never this one, so an fd on a ``.writer.lock`` is a C writer
+# and nothing else.
 RING_WRITER_LOCK_SUFFIX = ".writer.lock"
 
 
 def ring_writer_lock_path(ring_path: str) -> str:
-    """The writer-lock file that guards ``ring_path``.
-
-    Mirrors ``acquire_writer_lock``'s own construction in
-    ``c/jts-ring-ioplug/jts_ring_shm.c`` — the ring path with
-    :data:`RING_WRITER_LOCK_SUFFIX` appended, no directory indirection — so a
-    Python prober contends on exactly the inode the ioplug's writer holds.
-    """
+    """The writer-lock file that guards ``ring_path``: exactly the inode
+    ``acquire_writer_lock`` (``c/jts-ring-ioplug/jts_ring_shm.c``) holds."""
     return f"{ring_path}{RING_WRITER_LOCK_SUFFIX}"
 
 
@@ -75,9 +56,8 @@ def ring_ioplug_so_path(*, plugin_dir: str | None = None) -> str:
     """Absolute path of the installed ioplug ``.so``.
 
     ``plugin_dir=None`` resolves :data:`RING_ALSA_PLUGIN_DIR` at CALL time, not
-    as a bound default, so a caller that repoints the module constant is honored
-    instead of silently reading the original path. Every ``None`` default in
-    this module follows that rule.
+    as a bound default, so a caller that repoints the module constant is honored.
+    Every ``None`` default in this module follows that rule.
     """
     return os.path.join(
         RING_ALSA_PLUGIN_DIR if plugin_dir is None else plugin_dir, RING_IOPLUG_SO
@@ -97,7 +77,6 @@ class RingAssetPresence:
         return self.so_present and self.conf_present and self.shm_dir_present
 
     def missing(self) -> tuple[str, ...]:
-        """Human-readable list of the absent assets (empty when all present)."""
         out: list[str] = []
         if not self.so_present:
             out.append(f"ioplug .so absent ({ring_ioplug_so_path()})")
@@ -114,10 +93,6 @@ def ring_asset_presence(
     conf_d: str | None = None,
     shm_dir: str | None = None,
 ) -> RingAssetPresence:
-    """Snapshot which of the three ring-platform assets are present on disk.
-
-    Pure filesystem stat — no ALSA open, no subprocess, leaves no residue.
-    """
     return RingAssetPresence(
         so_present=os.path.exists(ring_ioplug_so_path(plugin_dir=plugin_dir)),
         conf_present=os.path.exists(RING_CONF_D if conf_d is None else conf_d),
@@ -125,40 +100,32 @@ def ring_asset_presence(
     )
 
 
-# ---------------------------------------------------------------------------
 # ioplug PROVENANCE — what the .so that is INSTALLED can actually parse.
 #
 # Presence is not capability. The ioplug build is deliberately DEGRADE-TO-WARN
 # (``deploy/lib/install/ring-platform.sh``): when the compile fails the install
 # continues and the PREVIOUS ``.so`` stays in place beside freshly-installed Rust
-# daemons. Presence-only checks — and the doctor's open-probe, which a stale but
-# structurally-valid ioplug passes — cannot see that. The failure this record
-# closes is specific: a conf.d rendered with a ``format`` / ``channels`` key the
-# old ``.so`` does not know is refused at ``open()`` with ``-EINVAL``
-# ("jts_ring: unknown field %s"), so CamillaDSP cannot start against the ring.
+# daemons. A conf.d rendered with a ``format`` / ``channels`` key that ``.so``
+# does not know is refused at ``open()`` with ``-EINVAL``, so CamillaDSP cannot
+# start against the ring.
 #
-# So the installer records what it installed and the reconciler COMPARES
-# records; it never opens a PCM to find out, because an open-probe against a
-# live ring hits the ioplug's SPSC guard and probing from the arm path is the
-# disturbance the doctor's armed-skip exists to avoid.
+# The installer records what it installed and readers COMPARE records; they never
+# open a PCM to find out, because an open-probe against a live ring hits the
+# ioplug's SPSC guard.
 RING_IOPLUG_PROVENANCE = "/var/lib/jasper/ring-ioplug.provenance"
 
-# The capability VOCABULARY: one token per conf.d field the ioplug must parse
-# for a wire that declares it to be openable. Not version numbers — the record
-# names what is supported rather than when it was built.
+# One token per conf.d field the ioplug must parse for a wire that declares it to
+# be openable.
 RING_CAP_WIRE_FORMAT = "wire_format"
 RING_CAP_WIRE_CHANNELS = "wire_channels"
-#: ``pace_nominal`` — the grouping ring's playback rate limiter. In the vocabulary
-#: for the same reason as the two above: a conf.d declaring the field against an
-#: older ``.so`` is refused at ``open()`` with ``-EINVAL``, so the record has to be
-#: able to name it. No ``RingWire`` implies it (the grouping ring is its own
-#: conf.d, not part of the ring_a/ring_b/ring_active wire), so
-#: :func:`ring_wire_capabilities` never asks for it — the record simply carries it.
+#: ``pace_nominal`` — the grouping ring's playback rate limiter. No ``RingWire``
+#: implies it (the grouping ring is its own conf.d), so
+#: :func:`ring_wire_capabilities` never asks for it.
 RING_CAP_PACE_NOMINAL = "pace_nominal"
 RING_IOPLUG_CAPS = (RING_CAP_WIRE_FORMAT, RING_CAP_WIRE_CHANNELS, RING_CAP_PACE_NOMINAL)
 
-# The provenance file's keys (a plain ``KEY=value`` text file, mode 0644, written
-# by ``record_ring_ioplug_provenance`` in ring-platform.sh).
+# Keys of the plain ``KEY=value`` file ``record_ring_ioplug_provenance``
+# (ring-platform.sh) writes.
 RING_PROVENANCE_SHA_KEY = "JTS_RING_IOPLUG_SHA256"
 RING_PROVENANCE_CAPS_KEY = "JTS_RING_IOPLUG_CAPS"
 
@@ -167,10 +134,7 @@ RING_PROVENANCE_CAPS_KEY = "JTS_RING_IOPLUG_CAPS"
 class RingIoplugProvenance:
     """What the installer recorded about the ioplug ``.so`` it installed.
 
-    ``recorded`` is False when the file is absent or carries no usable sha. That
-    is not an error condition by itself: a wire needing no capability beyond the
-    ioplug's own defaults never consults this record at all (see
-    :func:`ring_ioplug_wire_supported`).
+    ``recorded`` is False when the file is absent or carries no usable sha.
     """
 
     recorded: bool
@@ -183,9 +147,8 @@ def read_ring_ioplug_provenance(
 ) -> RingIoplugProvenance:
     """Read the installer's ioplug provenance record. Never raises.
 
-    Unparseable / absent / sha-less content answers ``recorded=False`` rather
-    than a partial record: a record that cannot name WHICH ``.so`` it describes
-    cannot vouch for the one on disk, so there is nothing to trust.
+    A sha-less record answers ``recorded=False`` rather than a partial one: it
+    cannot vouch for WHICH ``.so`` is on disk.
     """
     path = RING_IOPLUG_PROVENANCE if path is None else path
     try:
@@ -193,8 +156,7 @@ def read_ring_ioplug_provenance(
             text = fh.read()
     except (OSError, UnicodeDecodeError):
         # UnicodeDecodeError is a ValueError, not an OSError: a truncated or
-        # non-text file at this path must answer "no record", not explode inside
-        # an arm preflight.
+        # non-text file must answer "no record", not raise.
         return RingIoplugProvenance(recorded=False)
     values: dict[str, str] = {}
     for line in text.splitlines():
@@ -215,7 +177,6 @@ def read_ring_ioplug_provenance(
 
 
 def ring_ioplug_so_sha256(*, plugin_dir: str | None = None) -> str | None:
-    """SHA-256 of the installed ioplug ``.so``, or ``None`` if unreadable."""
     try:
         return sha256_file(ring_ioplug_so_path(plugin_dir=plugin_dir))
     except OSError:
@@ -225,10 +186,8 @@ def ring_ioplug_so_sha256(*, plugin_dir: str | None = None) -> str | None:
 def ring_wire_capabilities(wire: RingWire) -> frozenset[str]:
     """The ioplug capabilities this wire needs beyond its compiled-in defaults.
 
-    Format and Ring A/B channels are compared with the renderer's defaults.
-    The ACTIVE channel count is separate: a roleful box can keep A/B stereo
-    while driving four or more channels through its ACTIVE block. Its fallback
-    mirrors render_ring_conf_wire so the two agree on which keys are emitted.
+    The ACTIVE channel count is compared separately: a roleful box can keep A/B
+    stereo while driving four or more channels through its ACTIVE block.
 
     This predicate weighs the requested wire, not declarations on disk.
     """
@@ -264,18 +223,9 @@ def ring_ioplug_wire_supported(
 
     A RECORD COMPARE, never a probe: hash the installed ``.so`` and check the
     installer's record both describes THAT file and claims the capabilities the
-    wire needs. Three fail-closed shapes, each with its own remediation:
-
-    - **no record** — nothing describes the installed ``.so``; redeploy;
-    - **stale record** — the recorded sha is not the installed file's, so the
-      ``.so`` was replaced (or survived a failed rebuild) after the record was
-      written and the record vouches for a different binary;
-    - **missing capability** — the record describes this ``.so`` and says it
-      cannot parse a field the wire needs.
-
-    Short-circuits to ``ok`` when the wire needs nothing
-    (:func:`ring_wire_capabilities` is empty) — no file is read and no hash is
-    computed on that path. The fixed S32 program wire requires a format record.
+    wire needs. Three fail-closed shapes, each with its own remediation: no
+    record, a stale record (it vouches for a different binary), and a missing
+    capability. A wire that needs nothing reads no file.
     """
     provenance_path = (
         RING_IOPLUG_PROVENANCE if provenance_path is None else provenance_path
@@ -412,12 +362,9 @@ def ring_conf_wire_report(
 class RingHeaderCoherence:
     """Whether an ON-DISK ring file's header matches what the ioplug will attach.
 
-    ``present`` is False when there is no coherent ring file to judge (absent,
-    magic-less, or a layout version this parser does not describe) — NOT a
-    mismatch: the writer reclaims such a file itself.
-
-    ``ok`` is only meaningful when ``present``. ``axis`` names the FIRST axis
-    that disagreed, so a caller can log which one without re-deriving it.
+    ``present`` is False when there is no coherent ring file to judge — NOT a
+    mismatch: the writer reclaims such a file itself. ``ok`` is only meaningful
+    when ``present``. ``axis`` names the FIRST axis that disagreed.
     """
 
     present: bool
@@ -440,18 +387,10 @@ def ring_header_matches_conf(
     field-by-field. A guard reading only slots and period would call a file
     coherent that the ioplug then refuses at arm.
 
-    ONE COMPARATOR, three callers (the stale-file delete, the CONFIRM-path
-    self-heal predicate, and the doctor's coherence check) so "coherent" cannot
-    mean three things. Axes are checked in the order a reader thinks about them:
-    depth, then timing, then the wire.
-
-    ``expected_n_slots`` overrides the conf.d's own value for the caller that
-    has a better answer (the stale-file guard falls back to fan-in's resolved
-    env when the conf.d is unreadable). An axis whose EXPECTED value is
-    indeterminate is SKIPPED rather than guessed — the conf.d parsers already
-    fold an omitted ``format``/``channels`` into the ioplug's documented
-    default, so indeterminate here means the file or block could not be read at
-    all, which is not evidence of a shear.
+    ``expected_n_slots`` overrides the conf.d's own value for the caller that has
+    a better answer. An axis whose EXPECTED value is indeterminate is SKIPPED
+    rather than guessed: the file or block could not be read at all, which is not
+    evidence of a shear.
     """
     header = ring_header.read_ring_header(path)
     if not header.valid:

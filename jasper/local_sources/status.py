@@ -5,8 +5,8 @@
 """Single owner of local-source availability, enabled and effective status.
 
 ``read_source_status()`` is a wire format: the exact JSON body of the
-``/sources/`` wizard's ``GET /state``, and the shape jasper-control's
-mux-status augmenter reads ``available`` and ``enabled`` from.
+``/sources/`` wizard's ``GET /state``. jasper-control's mux status reads
+``available`` and ``enabled`` from it.
 """
 from __future__ import annotations
 
@@ -54,9 +54,9 @@ def _single_unit(units: tuple[str, ...], label: str) -> str:
     return units[0]
 
 
-# jasper-usbsink.service is the derived USB lifecycle unit; canonical intent is
-# owned by jasper.local_sources.source_intent. The composite gadget unit owns the host-visible
-# ConfigFS gadget (default-on network where hardware permits + user-toggled audio).
+# The derived USB lifecycle unit; jasper.local_sources.source_intent owns the
+# intent. The composite gadget unit owns the host-visible ConfigFS gadget (USB
+# network plus user-toggled audio).
 USBSINK_UNIT = _intent_unit(Source.USBSINK)
 USBSINK_GADGET_UNIT = _single_unit(
     local_source_lifecycle(Source.USBSINK).advertise_units,
@@ -77,12 +77,10 @@ SOURCE_UNAVAILABLE = {
     ),
 }
 
-# read_unit_states() returning None means systemctl itself is unreachable,
-# timed out, or answered nothing -- not that no JTS units are installed.
-# Every systemd-backed source (AirPlay, Spotify, USB, and Bluetooth's
-# activation-unit check) reports this distinct reason instead of the
-# per-source SOURCE_UNAVAILABLE message, so the UI suggests retrying rather
-# than re-running install.sh on a speaker that is actually fine.
+# read_unit_states() returning None means systemctl itself is unreachable, timed
+# out or answered nothing, not that no JTS units are installed. Every source then
+# reports this instead of its SOURCE_UNAVAILABLE message, so the UI suggests a
+# retry rather than a re-run of install.sh on a speaker that is fine.
 UNIT_STATE_UNAVAILABLE_REASON = (
     "systemd unit state is unavailable right now; retry shortly."
 )
@@ -100,8 +98,6 @@ _STATE_UNITS = tuple(dict.fromkeys((
 
 
 def _usbsink_capability() -> tuple[bool, str]:
-    """Read the shared hardware role instead of re-parsing boot config."""
-
     try:
         state = current_usb_data_role()
     except (OSError, RuntimeError, ValueError) as exc:
@@ -128,9 +124,8 @@ def _source_state(
     else:
         effective = "on" if observed else "off"
     state: dict[str, bool | str] = {
-        # `enabled` is retained as the compatibility name consumed by the
-        # existing UI. Both fields are the persisted desired state, never an
-        # inference from a process that may have crashed.
+        # The sources page reads `enabled`. Both fields are the persisted desired
+        # state, never an inference from a process that may have crashed.
         "enabled": bool(desired),
         "desired": bool(desired),
         "effective": effective,
@@ -155,13 +150,9 @@ def _source_availability(
 ) -> tuple[bool, str]:
     """Whether ``source`` may run now, and the reason it may not ("" when it may).
 
-    One derivation for the status snapshot (which passes its unit-record batch
-    and Bluetooth probe) and for the turn-on precondition (which probes only
-    what its one source needs). Precedence: the unit-state read itself
-    (``records`` is None when systemctl was unreachable or answered nothing:
-    that is not "not installed"), then the source's units (USB: main unit, then
-    gadget unit), then hardware (USB data role; Bluetooth adapter and units
-    together).
+    Precedence: the unit-state read itself (``records`` is None when systemctl was
+    unreachable, which is not "not installed"), then the source's units, then
+    hardware (USB data role; Bluetooth adapter and units together).
     """
     wizard_key = SOURCE_SPECS[source].wizard_key
     if records is None:
@@ -197,9 +188,7 @@ def _systemd_source_state(
 ) -> dict[str, bool | str]:
     lifecycle = local_source_lifecycle(source)
     available, unavailable_reason = _source_availability(source, records=records)
-    # ``records`` is None when the shared batch read was unavailable:
-    # _source_availability already turned that into UNIT_STATE_UNAVAILABLE_REASON
-    # above, so every unit here reads as "not observed active" -- unknown,
+    # With ``records`` None every unit reads as "not observed active": unknown,
     # never a fabricated "still active" degradation.
     records_map = records or {}
     active = {
@@ -225,14 +214,11 @@ def _systemd_source_state(
 
 
 async def _bt_state() -> tuple[bool | None, bool]:
-    """Return (powered, has_paired_hid) from the BlueZ control plane;
-    powered is None when BlueZ cannot be read.
+    """Return (powered, has_paired_hid) from the BlueZ control plane; powered is
+    None when BlueZ cannot be read.
 
-    Hardware availability is probed independently so an intentionally RF-killed
-    adapter remains available to turn back on. ``has_paired_hid`` is true when
-    a wireless remote (volume knob etc.) is paired — the wizard surfaces this
-    as a confirm-before-off prompt so toggling BT doesn't silently kill the
-    remote."""
+    ``has_paired_hid``: a wireless remote is paired. The wizard confirms before
+    Bluetooth goes off, so the toggle doesn't silently kill the remote."""
     try:
         # Both lazy: dbus-next costs ~11 MB RSS, and jasper-control imports this
         # module at startup; only a Bluetooth probe should pay for it. Inside
@@ -246,19 +232,17 @@ async def _bt_state() -> tuple[bool | None, bool]:
         try:
             hid = await has_paired_hid()
         except Exception as e:  # noqa: BLE001
-            # Non-fatal: the powered toggle still works, we just lose
-            # the warning. Logged in case the helper itself breaks.
+            # Non-fatal: the powered toggle still works, only the warning is lost.
             logger.debug("has_paired_hid probe failed: %s", e)
         return powered, hid
     except Exception as e:  # noqa: BLE001
-        # A stopped/wedged control plane is unknown, not proof that the
-        # hardware is absent. The independent sysfs/unit probe owns available.
+        # A stopped or wedged control plane is unknown, not proof that the
+        # hardware is absent.
         logger.debug("bluetooth state probe failed: %s", e)
         return None, False
 
 
 def _bluetooth_units() -> tuple[str, ...]:
-    """The units Bluetooth's activation-availability check reads."""
     lifecycle = local_source_lifecycle(Source.BLUETOOTH)
     return (BLUETOOTH_CONTROL_PLANE_UNIT, *lifecycle.runtime_units)
 
@@ -266,19 +250,14 @@ def _bluetooth_units() -> tuple[str, ...]:
 def _bluetooth_availability(
     records: Mapping[str, dict[str, Any]],
 ) -> BluetoothAvailability:
-    """Adapter and activation-unit availability over one ``read_unit_states``
-    batch that covers ``_bluetooth_units()``."""
     return probe_bluetooth_availability(lambda unit: unit_loaded(records.get(unit)))
 
 
 def bonded_follower_park_reason() -> str:
-    """Bounded presentation reason local sources (and Bluetooth) are parked,
-    or "" when not parked.
+    """The bounded reason local sources (and Bluetooth) are parked, "" when not.
 
-    One of two values: ``"bonded_follower"`` (this speaker is an active
-    bonded follower) or ``"role_transition_in_progress"`` (any other
-    reconciler-reported reason, collapsed so no client sees the reconciler's
-    internal `blocked_reason` vocabulary).
+    ``"bonded_follower"``, or ``"role_transition_in_progress"`` for every other
+    reason, so no client sees the reconciler's internal vocabulary.
     """
     allowed, reason = local_sources_allowed()
     if allowed:
@@ -295,13 +274,12 @@ def bluetooth_state(
     records: Mapping[str, dict[str, Any]] | None,
     parked: bool,
 ) -> tuple[dict[str, bool | str], tuple[str, ...]]:
-    """The one Bluetooth verdict: the ``/sources/`` state row and every
-    reason it is degraded.
+    """The one Bluetooth verdict: the ``/sources/`` state row and every reason it
+    is degraded.
 
-    ``powered`` is None when BlueZ cannot be read; ``records`` is one
-    ``read_unit_states`` batch over ``_bluetooth_units()`` (None when
-    systemctl was unreachable). Every desired-vs-observed mismatch is a
-    reason, so observed equals desired exactly when there is none.
+    ``powered`` is None when BlueZ cannot be read; ``records`` is a
+    ``read_unit_states`` batch over ``_bluetooth_units()``. Every desired-vs-observed
+    mismatch is a reason, so observed equals desired exactly when there is none.
     """
     records_map = records or {}
     availability = _bluetooth_availability(records_map)
@@ -348,28 +326,19 @@ def bluetooth_state(
 
 
 def sources_parked() -> bool:
-    """True while the reconciler-facing role verdict parks local sources
-    (an active bonded follower, or a role transition still in flight).
-
-    Deliberately the markers role verdict
-    (:func:`jasper.local_sources.markers.local_sources_allowed`), not
-    ``jasper.control.service_restart.bonded_follower_active``: on a config read failure
-    the verdict here honours a prior reconciler deny (stays parked) where
-    ``_common`` fails open.
-    """
+    """True while the role verdict parks local sources: an active bonded follower,
+    or a role transition still in flight. A config read failure honours a prior
+    reconciler deny."""
     return not local_sources_allowed()[0]
 
 
 def read_source_status() -> dict[str, dict[str, bool | str]]:
-    """One-shot snapshot of all four sources. The BT branch runs an
-    asyncio task because dbus-next is async-only; the rest share one
-    ``systemctl show`` batch via :func:`jasper.platform.service_units.read_unit_states`."""
+    """One-shot snapshot of all four sources. asyncio only for Bluetooth, whose
+    dbus-next is async-only."""
     intents = read_source_intents()
-    # None (not {}) is preserved past this point: it means the batch itself
-    # is unavailable (systemctl unreachable/timed out), which every
-    # systemd-backed source must report as UNIT_STATE_UNAVAILABLE_REASON, not
-    # as "every unit not-found". ``records_map`` below is the None-safe {}
-    # fallback for direct .get() reads of observed (not availability) state.
+    # None (not {}) means the batch itself was unavailable, which every source must
+    # report as UNIT_STATE_UNAVAILABLE_REASON, not as "every unit not-found".
+    # ``records_map`` is only for reads of observed state.
     records = read_unit_states(_STATE_UNITS, timeout=5.0)
     records_map = records or {}
     try:
@@ -388,10 +357,8 @@ def read_source_status() -> dict[str, dict[str, bool | str]]:
         Source.USBSINK, records=records,
     )
     usbsink_main_active = unit_active(records_map.get(USBSINK_UNIT))
-    # Host-visible audio device presence is the uac2 ALSA card, NOT gadget-unit
-    # activity: the composite gadget can outlive audio (it also carries the USB
-    # management network), so its being active does not imply audio is
-    # advertised. The card exists iff the uac2 function is composed.
+    # Host-visible audio is the uac2 ALSA card, NOT gadget-unit activity: the
+    # composite gadget also carries the USB management network and outlives audio.
     usbsink_card_present = uac2_card_present()
     usbsink_starting = unit_activating(records_map.get(USBSINK_UNIT))
     fanin_status = read_fanin_status()
@@ -404,10 +371,9 @@ def read_source_status() -> dict[str, dict[str, bool | str]]:
         in {DIRECT_HEALTH_IDLE, DIRECT_HEALTH_CAPTURING}
     )
     usbsink_desired = intents[Source.USBSINK]
-    # jasper-usbsink is the process-free lifecycle-readiness marker; fan-in is
-    # the real PCM consumer. Desired-On therefore requires all three boundaries:
-    # readiness proof, advertised UAC2 card, and a healthy direct fan-in lane.
-    # Desired-Off treats any surviving boundary as drift.
+    # jasper-usbsink is a process-free readiness marker; fan-in is the real PCM
+    # consumer. Desired-On therefore requires all three boundaries; Desired-Off
+    # treats any surviving one as drift.
     usbsink_effectively_on = (
         (usbsink_main_active or usbsink_starting)
         and usbsink_card_present
@@ -455,10 +421,8 @@ def read_source_status() -> dict[str, dict[str, bool | str]]:
         parked=parked,
     )
     return {
-        # Sibling key, not a source: the JS iterates a fixed SOURCES list,
-        # so this rides alongside safely. Bonded followers are parked by the
-        # grouping reconciler. The page disables toggles and explains; POST
-        # /set 409s.
+        # Not a source: the page iterates a fixed SOURCES list. It disables the
+        # toggles while parked, and POST /set answers 409.
         "pair": {"parked": parked},
         "airplay": _systemd_source_state(
             Source.AIRPLAY,
@@ -483,8 +447,7 @@ def read_source_status() -> dict[str, dict[str, bool | str]]:
 
 
 def enable_blocker(source: Source) -> str:
-    """Return "" when ``source`` may be turned on now, else the reason the
-    /sources/ wizard raises as a ``RuntimeError`` on a blocked ``POST /set``."""
+    """Return "" when ``source`` may be turned on now, else the reason."""
     units = (
         _bluetooth_units() if source == Source.BLUETOOTH
         else local_source_lifecycle(source).health_units

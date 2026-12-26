@@ -48,11 +48,9 @@ def _set_marker(label: str, allowed: bool) -> None:
 def local_sources_allowed() -> tuple[bool, str | None]:
     """Return whether this speaker may run/advertise local sources.
 
-    Unexpected config read/parse failures normally fail open. An existing
-    reconciler-owned deny remains authoritative, though: losing the requested
-    config must not reopen sources midway through a role transition. Missing or
-    untrusted status still fails open so a solo speaker is not bricked because
-    this check could not read state.
+    A config read failure fails open so a solo speaker is not bricked, except that
+    an existing reconciler-owned deny stays authoritative: losing the requested
+    config must not reopen sources midway through a role transition.
     """
     try:
         cfg = load_config()
@@ -110,8 +108,8 @@ def _source_allowed(source: Source) -> tuple[bool, str | None]:
 def publish_allowed_markers() -> dict[str, tuple[bool, str | None]]:
     """Mirror every start verdict into ``MARKER_DIR`` and return the verdicts.
 
-    Call before the coordinator's apply loop: a marker states intent and role,
-    never whether an apply later succeeded (ADR-0191).
+    Call before the coordinator's apply loop: a marker states intent and role, never
+    whether an apply later succeeded (ADR-0191).
     """
 
     Path(MARKER_DIR).mkdir(mode=0o755, parents=True, exist_ok=True)

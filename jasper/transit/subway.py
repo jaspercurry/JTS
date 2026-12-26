@@ -7,8 +7,8 @@
 Subway Now (api.subwaynow.app) indexes every feed by station, so it shows
 trains rerouted off their normal line. The direct GTFS-RT fallback polls only
 the station's own line-group feeds and cannot see reroutes; that is an
-accepted degradation. A feed older than ``STALE_AFTER_SEC`` is an error, not an
-answer.
+accepted degradation. A direct feed older than ``STALE_AFTER_SEC`` counts as
+unreachable.
 """
 from __future__ import annotations
 
@@ -534,7 +534,7 @@ class SubwayClient:
         line_filter: str,
     ) -> list[dict] | None:
         """Reroutes from other lines are NOT visible here. None means every feed
-        was unreachable."""
+        was unreachable or stale."""
         if self._station is None:
             return None
 

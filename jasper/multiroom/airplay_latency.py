@@ -22,61 +22,39 @@ from dataclasses import dataclass
 from jasper.grouping import config
 from jasper.grouping.config import GroupingConfig
 
-# --- shairport / AP2 contract constants ---
 
-# shairport logs the line _NOTIFIED_RE matches only when the negotiated
-# value differs from this default (verified against rtp.c's `!= 77175`
-# gate) — so ABSENCE of a match reliably means the default budget was
-# used, not that the read failed or is unknown.
+# shairport logs the line _NOTIFIED_RE matches only when the negotiated value differs
+# from this default (rtp.c's `!= 77175` gate), so ABSENCE of a match reliably means the
+# default budget was used.
 AP2_DEFAULT_NOTIFIED_FRAMES = 77175
-# Fixed term shairport adds inside the PTP anchor (the value the backend
-# latency offset lives inside): rtp.c's
-# ap2_realttime_stream_latency_fudge_factor, used as
-# set_ptp_anchor_info(..., frame_1 - ap2_realttime_stream_latency_fudge_factor,
-# ...). 77175 + 11025 = 88200 = exactly 2.000 s at 44100 Hz.
+# Fixed term shairport adds inside the PTP anchor, where the backend latency offset
+# also lives: rtp.c's ap2_realttime_stream_latency_fudge_factor. 77175 + 11025 = 88200 =
+# exactly 2.000 s at 44100 Hz.
 SHAIRPORT_FIXED_ADD_FRAMES = 11025
 # AP2 RTP audio frame clock.
 AIRPLAY_FRAME_RATE_HZ = 44100
-# The solo speaker's fixed downstream delay above the AP2 anchor baseline
-# (Ring A + CamillaDSP + Ring B + outputd). On the shipped ring topology's
-# only checked-in config (deploy/camilladsp/outputd-cutover.yml: chunksize
-# = target_level = 128) the derived solo offset is ~-0.0212 s
-# (512 + 128 + 128 + a live outputd DAC delay of ~248 frames, all / 48000).
-# 0.165 is a documented round-number estimate, deliberately NOT that
-# per-box figure: it bounds the WORST CASE across every term's own
-# last-tier fallback default (deploy/bin/jasper-apply-airplay-mode's
-# DEFAULT_RING_A_LATENCY_FRAMES=512, DEFAULT_RING_B_LATENCY_FRAMES=128,
-# DEFAULT_OUTPUTD_DAC_BUFFER_FRAMES=3072) at the large chunksize/target_level
-# shape tests/test_airplay_render.py already exercises (chunksize=1024,
-# target_level=4096): (512 + 4096 + 128 + 3072) / 48000 = 0.162667 s. 0.165
-# rounds that up with a hair of headroom. First-order on purpose — this
-# surface flags the regime, it does not re-derive the offset, and it is the
-# UNDER-warn direction that matters: a bound below the true worst case would
-# silently pass a leader that is actually tight. GROUND TRUTH for the real
-# per-box value: derive_audio_backend_latency_offset in
-# deploy/bin/jasper-apply-airplay-mode (a live sum of Ring A/Camilla/Ring
-# B/outputd frames). Re-check this constant if those pipeline buffer
-# defaults change materially.
+# The solo speaker's downstream delay above the AP2 anchor baseline (Ring A + CamillaDSP
+# + Ring B + outputd), as a round-number WORST CASE: the per-box offset on the shipped
+# config (chunksize = target_level = 128) is only ~0.0212 s. The bound takes the
+# last-tier defaults of deploy/bin/jasper-apply-airplay-mode at chunksize=1024,
+# target_level=4096: (512 + 4096 + 128 + 3072) / 48000 = 0.162667 s. High on purpose: a
+# bound below the true worst case would silently pass a leader that is actually tight.
+# Re-check it if those buffer defaults change.
 PIPELINE_FIXED_DELAY_SEC = 0.165
 # shairport's own desired output backend buffer
-# (audio_backend_buffer_desired_length_in_seconds in
-# deploy/shairport-sync.conf.template) — it sits ALONGSIDE the offset inside
-# the AP2 budget. shairport refuses (and DROPS) the whole latency offset when
-# budget < |offset| + this buffer, so the bonded-leader need must clear
-# need + this term, not just need. Verified against shairport-sync rtp.c
-# (rtp_ap2_control_receiver: net_latency<=0 → "too short" + offset dropped).
+# (audio_backend_buffer_desired_length_in_seconds in deploy/shairport-sync.conf.template)
+# sits ALONGSIDE the offset inside the AP2 budget: shairport DROPS the whole latency
+# offset when budget < |offset| + this buffer (rtp.c, rtp_ap2_control_receiver:
+# net_latency<=0 → "too short").
 SHAIRPORT_BACKEND_BUFFER_SEC = 0.045
 
 # Float slack so an exactly-fits budget is not reported as tight.
 _FIT_EPSILON_SEC = 1e-6
 
-# How far back to look for the sender's most-recent notified latency. A
-# bond is long-lived; a 30-minute window comfortably covers the current /
-# most-recent AirPlay session without scanning the whole journal.
+# Covers the most recent AirPlay session without scanning the whole journal.
 _JOURNAL_LOOKBACK = "-30min"
-# Matches airplay_health.SUBPROCESS_TIMEOUT_SEC: the read returns tiny
-# server-side-filtered output (-g) and never legitimately needs longer, so a
-# 2 s cap bounds the worst-case cold-window page stall.
+# The read returns tiny server-side-filtered output (-g); this bounds the worst-case
+# cold-window page stall.
 _JOURNAL_TIMEOUT_SEC = 2
 
 _NOTIFIED_RE = re.compile(r"Stream-specified latency is (\d+) frames")
@@ -90,10 +68,10 @@ class BondedAirplayLatencyFit:
     negotiated_frames: int
     budget_source: str  # "journal" (a Notified-latency line) | "default"
     budget_sec: float  # AP2 latency budget the sender authored
-    need_sec: float  # ~150 ms pipeline + buffer_ms the offset must hide
+    need_sec: float  # downstream delay + buffer_ms the offset must hide
     tight: bool  # budget cannot fit need + shairport's backend buffer
-    # When tight, shairport DROPS the whole offset, so the entire need is
-    # uncompensated → realized lip-sync lag == need_sec (not the shortfall).
+    # shairport DROPS the whole offset when tight, so the realized lip-sync lag is
+    # need_sec, not the shortfall.
     residual_lag_sec: float
 
     def to_dict(self) -> dict[str, object]:
@@ -111,20 +89,9 @@ class BondedAirplayLatencyFit:
 def assess_fit(buffer_ms: int, notified_frames: int | None) -> BondedAirplayLatencyFit:
     """Does the bonded-leader downstream delay fit the AP2 budget? PURE.
 
-    ``notified_frames`` is the sender-notified latency in frames, or None
-    (see ``AP2_DEFAULT_NOTIFIED_FRAMES`` for what absence means). A
-    non-positive value is treated as absent — the same fail-safe direction as
-    ``jasper-apply-airplay-mode``'s offset clamp: never assume a smaller
-    budget than the default from a garbage reading.
-
-    The tight condition mirrors shairport's own (verified against
-    rtp.c ``rtp_ap2_control_receiver``): shairport applies the negative
-    backend offset only while ``budget >= |offset| + backend_buffer``; below
-    that it DROPS the offset entirely. So this surface flags tight at
-    ``budget < need + SHAIRPORT_BACKEND_BUFFER_SEC`` and, because the offset
-    is dropped wholesale when that happens, reports the realized lag as the
-    FULL ``need`` (the whole pipeline+buffer delay goes uncompensated), not
-    the shortfall.
+    ``notified_frames`` is the sender-notified latency in frames, or None (see
+    ``AP2_DEFAULT_NOTIFIED_FRAMES``). A non-positive value is treated as absent: never
+    assume a smaller budget than the default from a garbage reading.
     """
     if notified_frames is None or notified_frames <= 0:
         frames = AP2_DEFAULT_NOTIFIED_FRAMES
@@ -148,9 +115,7 @@ def assess_fit(buffer_ms: int, notified_frames: int | None) -> BondedAirplayLate
 
 
 def _default_journal_run(unit: str, lookback: str) -> subprocess.CompletedProcess:
-    # `-g` filters server-side so the read stays cheap even over a 30-min
-    # window; jasper-control has the systemd-journal supplementary group, so
-    # this resolves the shairport (system unit) journal without sudo.
+    # `-g` filters server-side so the read stays cheap even over a 30-min window.
     return subprocess.run(
         [
             "journalctl",
@@ -177,15 +142,12 @@ def read_notified_frames(
     lookback: str = _JOURNAL_LOOKBACK,
     runner: Callable[[str, str], subprocess.CompletedProcess] | None = None,
 ) -> int | None:
-    """Most-recent sender-notified AP2 latency (frames) from shairport's
-    journal within ``lookback``, or None when no such line exists.
+    """Most-recent sender-notified AP2 latency (frames) from shairport's journal within
+    ``lookback``, or None when no such line exists.
 
-    None is the documented "default budget" signal, NOT an error sentinel:
-    shairport only logs the line for a non-default value, so absence
-    genuinely means the default ~2.0 s budget. Thin IO, bounded (one
-    filtered journalctl read, no follow/poll), and fail-soft — any error
-    (no journalctl, timeout, permission) resolves to None so the caller
-    assumes the default (comfortable) budget rather than a false warning.
+    None means the default ~2.0 s budget (see ``AP2_DEFAULT_NOTIFIED_FRAMES``). Any
+    error also resolves to None, so the caller assumes the comfortable budget rather
+    than a false warning.
     """
     run = runner or _default_journal_run
     try:
@@ -201,17 +163,11 @@ def read_notified_frames(
     return frames
 
 
-# Short TTL cache over the journal read. The negotiated budget changes only
-# per AirPlay session (minutes apart), while the page re-polls
-# /rooms.json every 7 s, each poll concurrent on its ThreadingHTTPServer.
-# Without this, an active bonded leader would spawn a `journalctl` scanning a
-# verbose 30-min journal on every poll, during bonded playback on a 1 GB Pi.
-# The fail-soft None is cached too, so a wedged journalctl is not hammered.
-# Deliberately NOT keyed on bond identity: the is_active_leader gate in
-# bonded_airplay_latency_snapshot suppresses reads entirely while solo/follower,
-# so the only staleness window is a sub-TTL unbond→rebond, whose worst case is a
-# fail-soft, safe-direction value for <=30 s — not worth a cache-invalidation
-# hook on every bond transition.
+# The negotiated budget changes only per AirPlay session, while the page re-polls
+# /rooms.json every 7 s; without a cache an active bonded leader would spawn a
+# `journalctl` over a verbose 30-min journal on every poll, during playback on a 1 GB
+# Pi. The fail-soft None is cached too. Not keyed on bond identity: the worst case is a
+# safe-direction value for <=30 s after an unbond and rebond.
 _NOTIFIED_FRAMES_TTL_SEC = 30.0
 _notified_frames_cache: tuple[float, int | None] | None = None
 _notified_frames_lock = threading.Lock()
@@ -222,19 +178,15 @@ def cached_notified_frames(
     now: Callable[[], float] = time.monotonic,
     reader: Callable[[], int | None] = read_notified_frames,
 ) -> int | None:
-    """:func:`read_notified_frames` behind a per-process TTL cache (monotonic
-    clock; the cache is module-global, so each daemon that imports this keeps
-    its own). The lock guards the cache slot only; the reader runs OUTSIDE the
-    lock so a slow journalctl cannot serialize concurrent requests — so
-    concurrent callers may double-read on a cold window (harmless). ``now`` /
-    ``reader`` are injectable for tests."""
+    """:func:`read_notified_frames` behind a per-process TTL cache (monotonic clock).
+
+    The reader runs OUTSIDE the lock so a slow journalctl cannot serialize concurrent
+    requests; a double read on a cold window is harmless."""
     global _notified_frames_cache
     with _notified_frames_lock:
         cached = _notified_frames_cache
         if cached is not None and now() - cached[0] < _NOTIFIED_FRAMES_TTL_SEC:
             return cached[1]
-    # Read outside the lock: the subprocess must not serialize concurrent
-    # requests. A rare double-read during a cold window is harmless.
     value = reader()
     with _notified_frames_lock:
         _notified_frames_cache = (now(), value)
@@ -248,17 +200,12 @@ def bonded_airplay_latency_snapshot(
 ) -> dict[str, object] | None:
     """Fail-soft snapshot of the bonded-leader AirPlay latency fit.
 
-    Returns ``{"applicable": False}`` on solo / follower / invalid configs —
-    the common case — WITHOUT reading the journal (the bonded-leader gate is
-    one tiny env-file parse). Only an active bonded leader triggers the
-    journal read (TTL-cached, see :func:`cached_notified_frames`) and returns
-    the full fit. Returns None only if the read itself errors. Total: never
-    raises.
+    ``{"applicable": False}`` on solo / follower / invalid configs, WITHOUT reading the
+    journal; None only if the read itself errors. Never raises.
 
-    Gated on the SAME :func:`jasper.grouping.config.is_active_leader` the
-    reconciler uses to WRITE the bonded offset (airplay_grouping_env), so the
-    surface can never claim "applicable" when the offset is not armed (or
-    vice versa).
+    Gated on the SAME :func:`jasper.grouping.config.is_active_leader` that arms the
+    bonded offset (grouping_env.airplay_grouping_env), so this can never claim
+    "applicable" when the offset is not armed.
     """
     load = config_loader or config.load_config
     try:
@@ -275,13 +222,11 @@ def bonded_airplay_latency_snapshot(
 def with_airplay_latency_fit(
     grouping_state: dict[str, object] | None,
 ) -> dict[str, object] | None:
-    """Attach ``airplay_latency_fit`` to a grouping snapshot dict, returning a
-    NEW dict (the canonical reader's return is never mutated). No-op for a
-    non-dict (a fail-soft ``None`` grouping read passes straight through).
+    """Attach ``airplay_latency_fit`` to a NEW copy of a grouping snapshot dict; a
+    fail-soft ``None`` grouping read passes straight through.
 
-    Only ``/rooms.json`` wraps ``read_grouping_state()`` with it: the consumers
-    of ``GET /grouping`` (the follower's pair-channel check, ``/unbond``
-    discovery) do not need the journal read behind it.
+    Only ``/rooms.json`` wraps ``read_grouping_state()`` with it: the consumers of
+    ``GET /grouping`` do not need the journal read behind it.
     """
     if not isinstance(grouping_state, dict):
         return grouping_state

@@ -2,10 +2,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The CamillaDSP config path that each grouping arm restores on unbond.
-
-Each arm (`leader_config`, `follower_config`, `active_leader_config`) keeps its
-own persistent stash file, so the arms never share one."""
+"""The CamillaDSP config path that each grouping arm restores on unbond, one
+persistent stash file per arm."""
 from __future__ import annotations
 
 import os
@@ -22,8 +20,7 @@ def camilla():
 
 
 def read_stash(path: str) -> str | None:
-    """The stashed prior config path at ``path``, or None (no stash /
-    unreadable)."""
+    """The stashed prior config path at ``path``, or None (no stash / unreadable)."""
     try:
         text = Path(path).read_text().strip()
     except OSError:

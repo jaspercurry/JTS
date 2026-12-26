@@ -4,14 +4,13 @@
 
 """Best-effort wake hints for the source arbiter.
 
-These adapters never decide which source should play. They translate native
-producer notifications into ``notify(source, via)`` hints; :mod:`jasper.mux`
-then re-reads every authoritative source state and runs its one policy path.
-Notifications may be duplicated, stale, or lost. The mux coalesces duplicates
-and its fixed 1 Hz patrol repairs lost alerts.
+These adapters translate native producer notifications into ``notify(source, via)``
+hints and never decide which source should play; :mod:`jasper.mux` re-reads every
+source state itself. Notifications may be duplicated, stale or lost: the mux
+coalesces duplicates and its fixed 1 Hz patrol repairs lost ones.
 
-A Bluetooth phone's volume is the one value taken from a signal: bluealsa
-sends it with each change (ADR-0503). A lost one waits for the next move.
+A Bluetooth phone's volume is the one value taken from a signal: bluealsa sends it
+with each change (ADR-0503). A lost one waits for the next move.
 """
 from __future__ import annotations
 
@@ -52,18 +51,15 @@ _BLUEALSA_PHONE_PCM_SUFFIX = "/a2dpsnk/source"
 _BT_INTERFACES = frozenset({"org.bluez.MediaTransport1", _BLUEALSA_PCM_IFACE})
 _DBUS_IFACE = "org.freedesktop.DBus"
 # A producer that dies mid-stream emits no PropertiesChanged and no
-# InterfacesRemoved; its bus name simply loses its owner. Without these the
-# only detector is the reconciler's slow repair probe.
+# InterfacesRemoved; its bus name simply loses its owner.
 _PRODUCER_BUS_NAMES = {
     MPRIS_DEST: Source.AIRPLAY,
     "org.bluealsa": Source.BLUETOOTH,
 }
 _RETRY_INITIAL_SEC = 1.0
 _RETRY_MAX_SEC = 30.0
-# A wedged system D-Bus daemon can accept the socket without ever answering
-# Hello, hanging this adapter's only retry loop forever. Its own constant, not
-# jasper.bluetooth.adapter's: dbus_next is optional here (see the lazy import
-# below), and that module imports it at module scope.
+# A wedged system D-Bus daemon can accept the socket without ever answering Hello,
+# hanging this adapter's only retry loop forever.
 _BUS_CONNECT_TIMEOUT_SEC = 5.0
 
 
@@ -76,8 +72,7 @@ def classify_source_signal(
 ) -> tuple[Source, ...]:
     """Classify a system-D-Bus signal into source hints, with no I/O.
 
-    The classifier deliberately ignores the value carried by a signal. A value
-    is only a reason to wake; the subsequent reconciler probe is authoritative.
+    Ignores the value the signal carries: it is only a reason to wake.
     """
     if interface == _PROPERTIES_IFACE and member == "PropertiesChanged":
         if not body or not isinstance(body[0], str):
@@ -173,7 +168,6 @@ def inotify_changed_names(data: bytes) -> tuple[str, ...]:
 
 
 async def watch_spotify_state(path: str, notify: Notify) -> None:
-    """Watch librespot's atomic state-file replacement with Linux inotify."""
     delay = _RETRY_INITIAL_SEC
     warned = False
     while True:
@@ -184,8 +178,8 @@ async def watch_spotify_state(path: str, notify: Notify) -> None:
         except asyncio.CancelledError:
             raise
         except OSError as exc:
-            # A missing RuntimeDirectory is normal while Spotify is disabled;
-            # keep retrying quietly so enabling it later self-heals.
+            # Normal while Spotify is disabled; keep retrying quietly so enabling
+            # it later self-heals.
             if isinstance(exc, FileNotFoundError):
                 level = logging.DEBUG
             else:
@@ -266,8 +260,8 @@ async def watch_dbus_sources(
     while True:
         bus = None
         try:
-            # lazy: optional dependency — a box without dbus_next retries
-            # below instead of failing every source-event task at import.
+            # lazy: optional dependency. A box without dbus_next retries below
+            # instead of failing every source-event task at import.
             from dbus_next import BusType, Message, MessageType  # type: ignore
             from dbus_next.aio import MessageBus  # type: ignore
             from dbus_next.errors import AuthError, DBusError  # type: ignore
@@ -372,10 +366,9 @@ def start_source_event_tasks(
 ) -> list[asyncio.Task[None]]:
     """Start optional wake adapters; callers own cancellation and awaiting.
 
-    Expected resource failures retry inside each adapter. An unexpected task
-    exit cannot break mux policy (the patrol remains authoritative), but it is
-    surfaced as one stable ERROR event instead of becoming an unobserved task
-    exception.
+    Expected resource failures retry inside each adapter. An unexpected task exit
+    cannot break mux policy, but it is surfaced as one ERROR event instead of an
+    unobserved task exception.
     """
     tasks = [
         asyncio.create_task(

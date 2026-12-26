@@ -4,11 +4,9 @@
 
 """Live multiroom pair-balance application.
 
-The grouping reconciler remains the owner for structural changes: role,
-channel, crossover, snapcast, and outputd wiring. Pair balance is different: it
-is a scalar gain on the already-running endpoint path, and the UI needs that to
-move at slider speed. This module owns only that live gain boundary; persisted
-truth still lives in ``grouping.env``.
+Pair balance is a scalar gain on the already-running endpoint path, so the UI can move it
+at slider speed without a reconcile. The persisted truth is ``grouping.env``; the grouping
+reconciler owns every structural change.
 """
 
 from __future__ import annotations
@@ -80,7 +78,6 @@ def active_endpoint(cfg: GroupingConfig, *, active_box_reader: Callable[[], bool
 
 
 def camilla_patch_for_trim(trim_db: float) -> dict[str, Any]:
-    """Patch only the named pair-balance gain stage."""
     trim = coerce_trim_db(trim_db)
     return {
         "filters": {

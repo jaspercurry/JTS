@@ -5,10 +5,9 @@
 """Resolve the USB data-port role and reconcile it via
 ``reconcile_boot_config`` (ADR-0235).
 
-The resolver is pure once its observed inputs are supplied.  It deliberately
-does not infer an I2S output from a missing USB device: on a Zero-class board,
-the shared OTG port stays in host mode through transient DAC removal so the DAC
-can reconnect without operator intervention.
+The resolver deliberately does not infer an I2S output from a missing USB device:
+on a Zero-class board, the shared OTG port stays in host mode through transient DAC
+removal so the DAC can reconnect without operator intervention.
 """
 
 from __future__ import annotations
@@ -326,9 +325,8 @@ def reconcile_boot_config(
     i2s_hat_intent_path: str | Path | None = None,
     hat_dir: str | Path = DEFAULT_HAT_DIR,
 ) -> tuple[UsbPortRoleState, bool, bool, str | None, bool, I2sHatCollision | None]:
-    # ADR-0234: with neither a detected HAT nor a declared intent file (the
-    # intent FILE must exist, not just the path argument), NOTHING is
-    # touched, managed block included (see the jts3 incident this guards).
+    # ADR-0234: with neither a detected HAT nor an intent file on disk, NOTHING is
+    # touched, managed block included.
     detected = detected_i2s_hat_profile(hat_dir)
     detected_id = detected.id if detected is not None else None
     intent_declared = i2s_hat_intent_path is not None and Path(
@@ -432,9 +430,9 @@ def boot_role_events(
             )
         )
     if hat_changed:
-        # No `reboot_required` here: whether the running kernel already
-        # carries this overlay is desired-vs-observed, which only the
-        # reconciler's I2S reboot marker can decide (ADR-0233 one owner).
+        # No `reboot_required` here: whether the running kernel already carries this
+        # overlay is desired-vs-observed, which only the reconciler's I2S reboot
+        # marker can decide.
         events.append(
             (
                 "hardware.i2s_hat_boot_config_changed",
