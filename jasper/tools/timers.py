@@ -28,6 +28,11 @@ logger = logging.getLogger("jasper.timers")
 
 
 DEFAULT_DB_PATH = "/var/lib/jasper/timers.db"
+_DISK_REFUSED = frozenset({
+    sqlite3.SQLITE_BUSY, sqlite3.SQLITE_CANTOPEN, sqlite3.SQLITE_FULL,
+    sqlite3.SQLITE_IOERR, sqlite3.SQLITE_LOCKED, sqlite3.SQLITE_NOMEM,
+    sqlite3.SQLITE_PERM, sqlite3.SQLITE_READONLY,
+})
 
 
 @dataclass
@@ -70,23 +75,28 @@ class TimerStore:
     """Single-threaded: the asyncio scheduler is the only caller."""
 
     def __init__(self, db_path: str = DEFAULT_DB_PATH):
-        self._db_path = db_path
-        parent = os.path.dirname(db_path)
-        if parent:
-            os.makedirs(parent, exist_ok=True)
-        if not self._open():
+        try:
+            os.makedirs(os.path.dirname(db_path) or ".", exist_ok=True)
+            if not self._open(db_path):
+                log_event(
+                    logger, "timers.store_replaced", level=logging.WARNING, path=db_path,
+                )
+                self.close()
+                os.unlink(db_path)
+                self._open(db_path)
+        except (OSError, sqlite3.Error) as e:
+            # Voice must start. New timers ring, but a restart loses them.
             log_event(
-                logger, "timers.store_replaced", level=logging.WARNING, path=db_path,
+                logger, "timers.store_in_memory", level=logging.WARNING,
+                path=db_path, error=e,
             )
-            self.close()
-            os.unlink(db_path)
-            self._open()
+            self._open(":memory:")
 
-    def _open(self) -> bool:
-        """False when SQLite calls the file damaged. A busy, read-only or full
-        disk raises instead: the timers in that file are still good."""
+    def _open(self, db_path: str) -> bool:
+        """False when the file is damaged. A busy, read-only or full disk raises
+        instead: the timers in that file are still good."""
         # isolation_level=None is autocommit.
-        self._conn = sqlite3.connect(self._db_path, isolation_level=None)
+        self._conn = sqlite3.connect(db_path, isolation_level=None)
         try:
             self._conn.execute(
                 "CREATE TABLE IF NOT EXISTS timers ("
@@ -97,16 +107,30 @@ class TimerStore:
                 "  created_at REAL NOT NULL"
                 ")"
             )
-            # Reads the data and index pages too, which CREATE does not.
+            # The check reads every page. It does not read the text or the types.
+            self.all()
             return self._conn.execute("PRAGMA integrity_check(1)").fetchone() == ("ok",)
-        except sqlite3.DatabaseError as e:
-            # The low byte is the primary result code.
-            if e.sqlite_errorcode & 0xFF in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB):
-                return False
-            raise
+        except sqlite3.Error as e:
+            # The low byte is the primary result code. The sqlite3 module sets
+            # none on its own errors, such as text that is not UTF-8.
+            if getattr(e, "sqlite_errorcode", 0) & 0xFF in _DISK_REFUSED:
+                raise
+            return False
+        except (TypeError, ValueError):
+            return False
+
+    def _write(self, sql: str, params: tuple) -> None:
+        """A disk that refuses the write must not stop a timer: it still rings,
+        and only a restart shows the old rows."""
+        try:
+            self._conn.execute(sql, params)
+        except sqlite3.Error as e:
+            log_event(
+                logger, "timers.store_write_failed", level=logging.WARNING, error=e,
+            )
 
     def add(self, timer: Timer) -> None:
-        self._conn.execute(
+        self._write(
             "INSERT INTO timers (id, label, fire_at, total_seconds, "
             "created_at) VALUES (?, ?, ?, ?, ?)",
             (
@@ -116,7 +140,7 @@ class TimerStore:
         )
 
     def remove(self, timer_id: str) -> None:
-        self._conn.execute("DELETE FROM timers WHERE id = ?", (timer_id,))
+        self._write("DELETE FROM timers WHERE id = ?", (timer_id,))
 
     def all(self) -> list[Timer]:
         rows = self._conn.execute(
@@ -125,8 +149,8 @@ class TimerStore:
         ).fetchall()
         return [
             Timer(
-                id=r[0], label=r[1], fire_at=r[2],
-                total_seconds=r[3], created_at=r[4],
+                id=r[0], label=r[1], fire_at=float(r[2]),
+                total_seconds=int(r[3]), created_at=float(r[4]),
             )
             for r in rows
         ]
@@ -319,12 +343,7 @@ class TimerScheduler:
         if task is not None:
             task.cancel()
         self._timers.pop(timer.id, None)
-        try:
-            self._store.remove(timer.id)
-        except sqlite3.Error as e:
-            logger.warning(
-                "timer: store.remove failed (id=%s): %s", timer.id, e,
-            )
+        self._store.remove(timer.id)
         logger.info(
             "timer: cancelled id=%s label=%r", timer.id, timer.label,
         )
@@ -365,14 +384,7 @@ class TimerScheduler:
         # against the in-flight announcement.
         self._timers.pop(timer.id, None)
         self._tasks.pop(timer.id, None)
-        try:
-            self._store.remove(timer.id)
-        except sqlite3.Error as e:
-            logger.warning(
-                "timer: store.remove on fire failed (id=%s): %s — "
-                "will replay if daemon restarts before announcement",
-                timer.id, e,
-            )
+        self._store.remove(timer.id)
         if self._on_fire is None:
             logger.warning(
                 "timer fired but no on_fire callback wired — silent "

@@ -77,7 +77,7 @@ _MAC_ADDRESS_RE = re.compile(r"^(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$")
 PAIR_STREAM_TTL_SEC = 120.0
 DEVICE_MUTATION_TTL_SEC = 120.0
 DEVICE_MUTATION_HEARTBEAT_SEC = 10.0
-# A closed browser holds back the idle exit of jasper-web for at most this long.
+# A closed browser holds back the idle exit of jasper-web for about twice this long.
 _DEVICE_STREAM_IDLE_SEC = 60.0
 _DEVICE_ACTIONS = frozenset({"connect", "disconnect", "forget"})
 _MUTATION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")

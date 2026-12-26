@@ -882,18 +882,24 @@ def test_locked_upsert_preserves_the_targets_owner_and_surrounding_text(
     )
 
 
-def test_locked_upsert_reports_a_non_utf8_target_as_an_os_error(tmp_path):
-    """SD-card bit rot must reach the caller's designed write-failure path, not
-    escape as a UnicodeDecodeError traceback; the file is left alone."""
-
+@pytest.mark.parametrize("write", [
+    pytest.param(lambda p: locked_update_env_file(p, {"NEW": "1"}), id="update"),
+    pytest.param(
+        lambda p: locked_transform_env_file(p, lambda cur: {**cur, "NEW": "1"}),
+        id="transform",
+    ),
+    pytest.param(lambda p: locked_upsert_env_file(p, lambda _cur: [("NEW", "1")]), id="upsert"),
+    pytest.param(lambda p: locked_upsert_env_file(p, lambda _cur: [("KEEP", "yes")]), id="no-edit"),
+])
+def test_every_env_writer_repairs_a_byte_that_is_not_utf8(tmp_path, write):
+    """systemd ignores the whole file for one such byte."""
     path = tmp_path / "outputd.env"
-    path.write_bytes(b"KEEP=\xff\xfe\n")
+    path.write_bytes(b"KEEP=yes\nBAD=a\xffb\n")
 
-    with pytest.raises(OSError) as caught:
-        locked_upsert_env_file(path, lambda _cur: [("NEW", "1")])
+    write(path)
 
-    assert not isinstance(caught.value, UnicodeError)
-    assert path.read_bytes() == b"KEEP=\xff\xfe\n"
+    env = parse_env_mapping(path.read_text(encoding="utf-8"))
+    assert (env["KEEP"], env["BAD"]) == ("yes", "a\ufffdb")
 
 
 def test_locked_upsert_publishes_an_emptied_file_unless_asked_to_delete_it(tmp_path):

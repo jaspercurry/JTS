@@ -1315,17 +1315,22 @@ def test_oversized_utf8_intent_is_rejected_by_bytes(tmp_path, caplog):
         rc = reconcile.reconcile(env_path=str(path), ops=host.ops())
     assert rc == 1
     assert host.calls == []
+    assert host.published_markers
     fields = event_fields(caplog, "source_intent.read_failed")
     assert set(fields) == {"error"}
     assert str(path) in fields["error"]
 
 
-def test_invalid_utf8_intent_is_rejected_before_hardware_actions(tmp_path):
+def test_a_damaged_off_stays_off_and_a_save_for_another_source_repairs_the_file(tmp_path):
     path = tmp_path / "source_intent.env"
-    path.write_bytes(b"\xff")
+    path.write_bytes(f"{_key(Source.AIRPLAY)}=dis".encode() + b"\xffbled\n")
+    source_intent._default_write_intent(str(path), {_key(Source.SPOTIFY): "enabled"})
+    path.read_text(encoding="utf-8")
+
     host = _FakeHost()
     assert reconcile.reconcile(env_path=str(path), ops=host.ops()) == 1
-    assert host.calls == []
+    assert host.active.get("shairport-sync.service", False) is False
+    assert host.active["librespot.service"] is True
 
 
 def test_main_returns_reconcile_exit_code(tmp_path, monkeypatch):

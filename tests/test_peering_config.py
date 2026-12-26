@@ -13,6 +13,7 @@ import pytest
 from jasper.peering.config import (
     DEFAULT_ARB_WINDOW_MS,
     DEFAULT_BREAK_THRESHOLD,
+    _ensure_peer_id,
     load_config,
     read_state,
     state_enabled,
@@ -233,6 +234,13 @@ def test_peer_id_generated_and_persisted(tmp_path, monkeypatch):
         peer_id_file=str(peer_id_file),
     )
     assert cfg1.peer_id == cfg2.peer_id
+
+
+def test_a_damaged_peer_id_is_replaced(tmp_path):
+    peer_id_file = tmp_path / "peer_id"
+    peer_id_file.write_bytes(b"\xff\n")
+    new_id = _ensure_peer_id(str(peer_id_file))
+    assert peer_id_file.read_text().strip() == new_id
 
 
 def test_peer_id_pre_existing_respected(tmp_path, monkeypatch):

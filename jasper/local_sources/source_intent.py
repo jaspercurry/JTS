@@ -97,10 +97,8 @@ def read_intent(env_path: str) -> str:
         return ""
     except OSError as exc:
         raise RuntimeError(f"cannot read {env_path}: {exc}") from exc
-    try:
-        return data.decode("utf-8")
-    except UnicodeDecodeError as exc:
-        raise RuntimeError(f"{env_path} is not valid UTF-8: {exc}") from exc
+    # A damaged value then fails closed for its own source, not for all of them.
+    return data.decode("utf-8", errors="replace")
 
 
 @dataclass(frozen=True)
@@ -168,12 +166,11 @@ def parse_source_intents(
 def read_source_intents(
     env_path: str = SOURCE_INTENT_ENV,
 ) -> dict[Source, bool]:
-    """Read the strict desired-state map, filling absent keys from defaults."""
+    """The desired-state map, with the defaults for absent keys. A malformed
+    value reads as Off, which is what the coordinator makes of it, so that the
+    /sources page stays usable and can write a good one."""
 
-    intents, problems = parse_source_intents(read_intent(env_path))
-    if problems:
-        raise RuntimeError("; ".join(problem.message for problem in problems))
-    return intents
+    return parse_source_intents(read_intent(env_path))[0]
 
 
 def source_intent_enabled(
@@ -184,7 +181,6 @@ def source_intent_enabled(
 
     A malformed value for ``source`` raises so its start gate fails closed; a
     problem owned by another source does not park this one.
-    :func:`read_source_intents` stays strict for every problem.
     """
 
     intents, problems = parse_source_intents(read_intent(env_path))

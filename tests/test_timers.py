@@ -168,16 +168,45 @@ async def test_scheduler_starts_empty_on_a_damaged_store(db_path, page):
         assert [t.id for t in store.all()] == [added.id]
 
 
-def test_a_busy_store_is_not_replaced(db_path, monkeypatch):
+@pytest.mark.parametrize("sql", [
+    pytest.param("UPDATE timers SET label = CAST(x'ff' AS TEXT)", id="label"),
+    pytest.param("UPDATE timers SET fire_at = 'soon'", id="time"),
+    pytest.param("ALTER TABLE timers RENAME COLUMN label TO l_bel", id="column"),
+])
+def test_a_store_with_damage_that_sqlite_calls_good_is_replaced(db_path, sql):
+    with closing(TimerStore(db_path)) as store:
+        store.add(Timer(id="abc", label="tea", fire_at=1.0, total_seconds=1, created_at=0.0))
+    with closing(sqlite3.connect(db_path, isolation_level=None)) as other:
+        other.execute(sql)
+    with closing(TimerStore(db_path)) as store:
+        assert store.all() == []
+
+
+async def test_a_busy_store_is_kept_and_timers_run_from_memory(db_path, monkeypatch):
     with closing(TimerStore(db_path)) as store:
         store.add(Timer(id="abc", label=None, fire_at=1.0, total_seconds=1, created_at=0.0))
     with closing(sqlite3.connect(db_path)) as other:
         other.execute("BEGIN EXCLUSIVE")
         monkeypatch.setattr(sqlite3, "connect", partial(sqlite3.connect, timeout=0))
-        with pytest.raises(sqlite3.OperationalError):
-            TimerStore(db_path)
+        sched = TimerScheduler(db_path=db_path)
+        await sched.start()
+        added = sched.add(60)
+        assert sched.list_active() == [added]
+        await sched.stop()
     with closing(TimerStore(db_path)) as store:
         assert [t.id for t in store.all()] == ["abc"]
+
+
+async def test_a_disk_that_refuses_writes_stops_no_timer(db_path):
+    with closing(TimerStore(db_path)) as store:
+        store.add(Timer(id="old", label=None, fire_at=1.0, total_seconds=1, created_at=0.0))
+        store._conn.execute("PRAGMA query_only = ON")
+        sched = TimerScheduler(store=store)
+        await sched.start()
+        added = sched.add(60)
+        assert sched.list_active() == [added]
+        assert sched.cancel(added.id)[0]
+        await sched.stop()
 
 
 # --- TimerScheduler -----------------------------------------------
