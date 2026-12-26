@@ -24,7 +24,7 @@ from jasper.voice.openai_session import (
 from jasper.voice.session import Interruptible, LiveConnection, LiveTurn, ProviderTurn
 from jasper.voice.openai_live_session import OpenAILiveConnection, OpenAILiveTurn
 from tests._async_wait import DEFAULT_SIGNAL_TIMEOUT_S, wait_signalled, wait_until
-from tests.test_gemini_connection import _FakeConnect
+from tests._provider_fakes import GeminiConnect
 from tests.test_openai_session import _FakeConnectFactory
 
 
@@ -150,7 +150,7 @@ def test_grok_inherits_openai_seam():
 ])
 async def test_repeated_turns_bound_cancelled_tool_work_and_preserve_action_order(conn_cls, boundary, result_fails):
     gemini = conn_cls is GeminiLiveConnection
-    factory = _FakeConnect() if gemini else _FakeConnectFactory()
+    factory = GeminiConnect() if gemini else _FakeConnectFactory()
     conn = conn_cls(api_key="fake", model="fake-model", connect_factory=factory)
     entered, completed = asyncio.Event(), asyncio.Event()
     finish_thread = threading.Event()
@@ -209,7 +209,7 @@ async def test_repeated_turns_bound_cancelled_tool_work_and_preserve_action_orde
         await old.cancel_response("barge_in")
         await old.release()
         if boundary == "other_connection":
-            factory = _FakeConnect() if gemini else _FakeConnectFactory()
+            factory = GeminiConnect() if gemini else _FakeConnectFactory()
             conn = conn_cls(api_key="fake", model="fake-model", connect_factory=factory)
             connections.append(conn)
             factories.append(factory)

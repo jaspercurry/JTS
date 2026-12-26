@@ -477,9 +477,9 @@ async def test_supervisor_speaks_once_then_recovers_silently() -> None:
     without a second cue and clears the /state failure detail."""
     from jasper.tools.registry import ToolRegistry
     from jasper.voice.gemini_session import GeminiLiveConnection
-    from tests.test_gemini_connection import _FakeConnect
+    from tests._provider_fakes import GeminiConnect
 
-    factory = _FakeConnect()
+    factory = GeminiConnect()
     conn = GeminiLiveConnection(
         api_key="fake",
         model="fake-model",
