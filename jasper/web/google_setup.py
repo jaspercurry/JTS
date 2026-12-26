@@ -758,10 +758,9 @@ def _post_default(
         raise Refused("Account not found")
     with saving():
         registry.save()
-    # jasper-voice keeps the registry it loaded at start, so the new default
-    # applies from its next restart.
+    outcome = restart_voice_daemon().outcome
     log_event(logger, "google.default", client=handler.address_string())
-    return Flash(f"Default set to {name}")
+    return Flash(f"Default set to {name}.", restart=outcome)
 
 
 def _exchange_code(

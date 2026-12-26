@@ -511,6 +511,8 @@ def test_default_sets_default_when_account_exists(patched_common, tmp_path):
     path = _linked_registry(tmp_path, "jasper", "britt")
     _post_handler(_cfg(registry_path=path), "/default", {"name": "britt"}).do_POST()
     assert google_setup.GoogleRegistry.load(path).default_name == "britt"
+    # jasper-voice reads the registry only at start.
+    assert patched_common.restart_voice_daemon.called
 
 
 @pytest.mark.parametrize("name, kept", [
