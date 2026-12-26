@@ -90,9 +90,8 @@ def _classify_bass_extension_snapshot(
         config_path,
         topology,
         text=graph_text,
-        # The rear calibration section travels in the SAME saved snapshot the
-        # bass descriptor does, and is the only authority the stage is proved
-        # against. Absent, a rear output must be terminally muted.
+        # The saved snapshot's rear section is the only authority the stage is proved against. Absent, a rear output
+        # must be terminally muted.
         rear_calibration=(
             snapshot.get("rear_calibration")
             if isinstance(snapshot.get("rear_calibration"), Mapping)
@@ -166,11 +165,9 @@ def prove_desired_graph(
     snapshot: Mapping[str, Any] | None,
     excited_target_ids: Collection[str] = (),
 ) -> GraphSafety:
-    """The proof a graph this box compiled must pass before it is written or loaded.
-
-    ``snapshot`` is the saved tune's ``recomposition_snapshot``, the one part of
-    an applied record the proof reads. :func:`desired_graph_approved` says
-    whether the answer lets the graph run."""
+    """The proof a graph this box compiled must pass before it is written or loaded. ``snapshot`` is the saved tune's
+    ``recomposition_snapshot``. :func:`desired_graph_approved` says whether the answer lets the graph run.
+    """
     return classify_bass_extension_graph(
         topology, evidence_source="desired", graph_text=graph_text,
         applied_baseline_state={"recomposition_snapshot": snapshot},
@@ -194,12 +191,9 @@ def classify_bass_extension_graph(
     applied_baseline_state: Mapping[str, Any] | None = None,
     excited_target_ids: Collection[str] = (),
 ) -> GraphSafety:
-    """Canonical synchronous graph/evidence boundary.
-
-    ``excited_target_ids`` is a live measurement take's own evidence and is
-    honoured on the ``desired`` source ALONE: it travels in memory from the
-    admission call that holds the DSP writer lock, never from a saved file a
-    tampered statefile could author.
+    """The synchronous graph/evidence boundary. ``excited_target_ids`` is a live measurement take's own evidence and
+    is honoured on the ``desired`` source ALONE: it travels in memory from the admission call that holds the DSP
+    writer lock, never from a saved file a tampered statefile could author.
     """
 
     if evidence_source == "desired":
@@ -259,19 +253,12 @@ async def classify_active_bass_extension_graph(
     canonicalize_graph_text: Callable[[str], Awaitable[str | None]],
     applied_baseline_path: Path,
 ) -> GraphSafety:
-    """Canonical live-active boundary with readback inside the sandwich.
+    """The live-graph boundary, with the readback between two equal reads of the authority.
 
-    Both sides of the fingerprint comparison MUST come from CamillaDSP.
-    ``read_active_graph_text`` is its own re-serialization of the running graph,
-    which default-fills every omitted key; the statefile-selected file is
-    JTS-authored text that leaves defaults out, so it goes through CamillaDSP's
-    ``ReadConfig`` (``canonicalize_graph_text``) before being fingerprinted.
-    Comparing the raw file against the readback can never match and fails
-    CLOSED, so the whole gate would silently refuse everything.
-
-    ``canonicalize_graph_text`` is a REQUIRED caller-injected seam: injected so
-    CamillaDSP stays the single authority on its own schema, required so a new
-    caller cannot re-open the same silent trap by omitting it.
+    Both sides of the fingerprint comparison MUST come from CamillaDSP: ``read_active_graph_text`` is its own
+    re-serialization, which default-fills every omitted key, while the statefile-selected file leaves defaults out, so
+    that file goes through CamillaDSP's ``ReadConfig`` (``canonicalize_graph_text``) first. Compared raw, the two can
+    never match and the gate refuses everything.
     """
 
     reason = "live graph authority could not be proved"
@@ -286,11 +273,9 @@ async def classify_active_bass_extension_graph(
             reason = "the CamillaDSP statefile names no config"
             continue
 
-        # Both CamillaDSP queries share the ONE await window this sandwich
-        # brackets, so the authority re-read below still covers every await.
-        # Safe to gather: every caller hands both callables the SAME
-        # CamillaController, whose `_call` holds its lock for the whole call, so
-        # these serialize rather than interleaving on one websocket.
+        # Both queries sit in the ONE await window the two authority reads bracket. Safe to gather: the caller hands
+        # both callables the SAME CamillaController, whose lock is held for a whole call, so they serialize on one
+        # websocket.
         active_result, canonical_result = await asyncio.gather(
             read_active_graph_text(),
             canonicalize_graph_text(authority.graph_text),
