@@ -71,7 +71,7 @@ def test_install_widens_secret_env_on_upgrade():
     loop_match = re.search(r"for entry in (?P<items>.*?); do", mig, flags=re.S)
     assert loop_match is not None, "widening must iterate an explicit file list"
     # ONE loop over `name:mode` pairs: the env files jasper-control reads and
-    # the env-file locks a second unit acquires O_RDWR need different modes.
+    # the env-file locks a second unit acquires need different modes.
     healed = dict(
         item.split(":", 1)
         for item in loop_match.group("items").replace("\\", " ").split()
@@ -118,7 +118,7 @@ def test_install_widens_secret_env_on_upgrade():
     assert '[[ -L "${path}" ]]' in mig, (
         "widening must refuse symlinks in the group-writable state directory"
     )
-    # An env-file lock is acquired O_RDWR by a second unit: 0644 EACCESes it.
+    # The mode that jasper.platform.atomic_io asserts on a shared lock.
     assert healed.get(".wake_model.env.lock") == "0660", (
         "lock heal must make .wake_model.env.lock group-writable"
     )

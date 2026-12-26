@@ -662,8 +662,8 @@ class CamillaController:
         ``missing=False``. The read-only, create-nothing probe shape is
         load-bearing here: jasper-voice runs under ``ProtectSystem=strict``
         with ``/var/lib/camilladsp`` outside its ``ReadWritePaths``, so the
-        writers' own ``O_RDWR|O_CREAT`` open would raise there and every
-        probe would answer "cannot say".
+        writers' own creating open would raise there on a missing lock and
+        the probe would answer "cannot say".
         """
         return flock_held(self._graph_mutation_lock_path, missing=False)
 

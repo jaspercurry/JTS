@@ -5,7 +5,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # The jts_ring transport (ADR-0100, docs/audio-paths.md): the ALSA ioplug, its
-# conf.d PCMs and the /dev/shm/jts-ring directory. For deploy/install.sh.
+# conf.d PCMs and the /dev/shm directories. For deploy/install.sh.
 
 JTS_RING_IOPLUG_SO="libasound_module_pcm_jts_ring.so"
 # The Debian arm64 directory that alsa-lib dlopen()s plugins from.
@@ -96,13 +96,14 @@ install_jts_ring_conf_assets() {
         "0644 deploy/alsa/conf.d/60-jts-ring.conf /etc/alsa/conf.d/60-jts-ring.conf" \
         "0644 deploy/alsa/conf.d/62-jts-ring-grouping.conf /etc/alsa/conf.d/62-jts-ring-grouping.conf" \
         "0644 deploy/alsa/conf.d/63-jts-ring-dac-content.conf /etc/alsa/conf.d/63-jts-ring-dac-content.conf" \
-        "0644 deploy/tmpfiles/jts-ring.conf /etc/tmpfiles.d/jts-ring.conf"
+        "0644 deploy/tmpfiles/jts-ring.conf /etc/tmpfiles.d/jts-ring.conf" \
+        "0644 deploy/tmpfiles/jts-volume.conf /etc/tmpfiles.d/jts-volume.conf"
     # A failure here heals at the next boot.
     local reason
-    if ! reason="$(systemd-tmpfiles --create --prefix=/dev/shm/jts-ring 2>&1)"; then
-        echo "  WARN: /dev/shm/jts-ring waits for the next boot: ${reason//$'\n'/ }" >&2
+    if ! reason="$(systemd-tmpfiles --create --prefix=/dev/shm/jts-ring --prefix=/dev/shm/jts-volume 2>&1)"; then
+        echo "  WARN: a /dev/shm directory waits for the next boot: ${reason//$'\n'/ }" >&2
     fi
-    echo "  Installed the jts_ring PCM definitions and /dev/shm/jts-ring"
+    echo "  Installed the jts_ring PCM definitions, /dev/shm/jts-ring and /dev/shm/jts-volume"
 }
 
 install_jts_ring_platform() {

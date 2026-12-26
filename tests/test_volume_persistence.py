@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 
@@ -103,6 +104,56 @@ def test_load_ignores_retired_loudness_anchor_fields(tmp_path):
     assert rec.main_volume_db == -20.0
     assert "loudness_anchor_dbfs" not in rewritten
     assert "loudness_anchor_updated_at" not in rewritten
+
+
+@pytest.mark.parametrize(("spare", "level"), [
+    pytest.param({"revision": 8, "listening_level": 20}, 20, id="newer-although-its-clock-is-behind"),
+    pytest.param({"revision": 8, "listening_level": 80}, 80, id="newer-and-louder"),
+    pytest.param({"revision": 6, "listening_level": 20}, 50, id="older"),
+    pytest.param({"revision": 7, "listening_level": 20}, 20, id="tie-quieter"),
+    pytest.param({"revision": 7, "listening_level": 80}, 50, id="tie-louder"),
+    pytest.param({"revision": 7, "listening_level": 80, "pre_mute_level": 80, "mute_token": "m"}, 80, id="tie-muted"),
+    pytest.param({"revision": "damaged", "listening_level": 20}, 50, id="damaged-revision"),
+    pytest.param({"main_volume_db": 50.0, "revision": 8}, 50, id="damaged"),
+])
+def test_the_newer_of_the_card_and_the_spare_record_answers(tmp_path, monkeypatch, spare, level):
+    monkeypatch.setattr(VolumePersistence, "SPARE_DIR", tmp_path / "ram")
+    for path, fields in [
+        (tmp_path / "card.json", {"revision": 7, "listening_level": 50, "updated_at": "2026-05-05T10:00:00Z"}),
+        (tmp_path / "ram" / "card.json", {"updated_at": "2026-05-05T09:00:00Z", **spare}),
+    ]:
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(json.dumps({"main_volume_db": -20.0, **fields}))
+
+    persistence = VolumePersistence(str(tmp_path / "card.json"))
+    record = persistence.load()
+    assert (record.listening_level, record.pre_mute_level) == (level, spare.get("pre_mute_level"))
+
+    # The card takes the next record, and its revision tops both.
+    persistence.save_now(-10.0)
+    assert not list((tmp_path / "ram").iterdir())
+    assert json.loads(persistence.path.read_text())["revision"] == max(7, record.revision) + 1
+
+
+def test_a_card_write_between_the_two_reads_does_not_bring_back_the_old_level(tmp_path, monkeypatch):
+    """A duck release reads the record without a lock, and would land the fader on it."""
+    monkeypatch.setattr(VolumePersistence, "SPARE_DIR", tmp_path / "ram")
+    writer = VolumePersistence(_path(tmp_path))
+    writer.save_listening_level(60)
+    (tmp_path / "ram").mkdir()
+    (tmp_path / "ram" / writer.path.name).write_text(
+        json.dumps({"revision": 2, "main_volume_db": -40.0, "listening_level": 20}))
+    real_read = Path.read_text
+
+    def read_then_write(path, **kwargs):
+        text = real_read(path, **kwargs)
+        monkeypatch.setattr(Path, "read_text", real_read)
+        writer.save_listening_level(20)
+        return text
+
+    monkeypatch.setattr(Path, "read_text", read_then_write)
+
+    assert VolumePersistence(_path(tmp_path)).load().listening_level == 20
 
 
 def test_load_handles_missing_field(tmp_path):

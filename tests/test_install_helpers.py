@@ -1105,6 +1105,7 @@ _AUDIO_PATH_SITES = [
     ("ring-platform.sh", _RING_CONF_SITE, "etc/alsa/conf.d/62-jts-ring-grouping.conf", 0o644),
     ("ring-platform.sh", _RING_CONF_SITE, "etc/alsa/conf.d/63-jts-ring-dac-content.conf", 0o644),
     ("ring-platform.sh", _RING_CONF_SITE, "etc/tmpfiles.d/jts-ring.conf", 0o644),
+    ("ring-platform.sh", _RING_CONF_SITE, "etc/tmpfiles.d/jts-volume.conf", 0o644),
     ("alsa.sh", _ALSA_SITE, "etc/modules-load.d/snd-aloop.conf", 0o644),
     ("alsa.sh", _ALSA_SITE, "etc/modprobe.d/snd-aloop.conf", 0o644),
     ("alsa.sh", _ALSA_SITE, "etc/jasper/asoundrc.jasper.source", 0o644),

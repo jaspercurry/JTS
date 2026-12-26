@@ -5,8 +5,10 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import json
 import logging
+import os
 import threading
 import time
 from datetime import datetime, timezone
@@ -390,6 +392,49 @@ async def test_a_record_that_becomes_unreadable_does_not_reset_the_level(make):
     persistence.path.write_bytes(b"\xff")
     assert await coord.adjust_listening_level(5) == 15
     assert cam._db == _db(15)
+
+
+@pytest.mark.parametrize("refusal", [errno.EROFS, errno.ENOSPC], ids=errno.errorcode.get)
+async def test_the_speaker_obeys_while_the_card_takes_no_record(tmp_path, monkeypatch, refusal):
+    """The 1 Hz tick writes the recorded level back to Camilla, so a record that is lost undoes the command."""
+    ram = tmp_path / "ram"
+    monkeypatch.setattr(VolumePersistence, "SPARE_DIR", ram)
+    mux, cam, record = _real_coord(tmp_path / "card", handoff_settle_sec=0.0)
+    await mux.set_listening_level(60)
+    card_refuses = True
+    real_open = os.open
+
+    def card_open(path, flags, *args, **kwargs):
+        on_card = card_refuses and str(path).startswith(str(record.path.parent))
+        creates = flags & os.O_CREAT and on_card and not os.path.exists(path)
+        if creates or (on_card and refusal == errno.EROFS and flags & (os.O_RDWR | os.O_WRONLY)):
+            raise OSError(refusal, "refused", str(path))
+        return real_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", card_open)
+
+    async def command(name: str, *args) -> None:
+        # jasper-control builds a coordinator for each request.
+        control = VolumeCoordinator(camilla=cam, persistence=VolumePersistence(str(record.path)), backend=_FakeBackend())
+        control.load_persisted_level()
+        await getattr(control, name)(*args)
+        await mux.maybe_reconcile_camilla()
+
+    for name, args, level in [
+        ("set_listening_level", (20,), 20), ("adjust_listening_level", (-5,), 15), ("mute", (), 0),
+        ("unmute", (), 15), ("set_listening_level", (70,), 70), ("mute", (), 0),
+    ]:
+        await command(name, *args)
+        assert (cam._db, cam.muted) == (_db(level), level == 0), name
+    async with mux.source_handoff_operation():
+        handoff = await mux.prepare_source_handoff(Source.IDLE, Source.AIRPLAY, reason="test")
+        assert handoff.ok and await mux.finalize_source_handoff(handoff)
+    assert list(ram.iterdir()) and json.loads(record.path.read_text())["listening_level"] == 60
+
+    card_refuses = False
+    await command("set_listening_level", 30)
+    assert cam._db == _db(30) and not cam.muted
+    assert not list(ram.iterdir()) and json.loads(record.path.read_text())["listening_level"] == 30
 
 
 @pytest.mark.parametrize("hold_state", ["free", "held", "unreadable"])
