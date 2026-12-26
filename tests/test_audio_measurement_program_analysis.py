@@ -1098,7 +1098,7 @@ def test_measure_no_drift_delay_is_tight():
     assert res.drift.epsilon_ppm == pytest.approx(0.0, abs=2.0)
 
 
-# sweep-composition PR-A (#1668): N-repeat exposure
+# The repeated sweeps of one driver (#1668)
 
 
 @pytest.mark.parametrize("sweeps", [1, 2, 3])
