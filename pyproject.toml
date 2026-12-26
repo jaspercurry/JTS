@@ -329,6 +329,20 @@ layers = [
 ]
 
 [[tool.importlinter.contracts]]
+name = "The facts of the tuning engine do not read the running CamillaDSP"
+type = "forbidden"
+source_modules = [
+  "jasper.active_speaker.declaration",
+  "jasper.active_speaker.drivers",
+  "jasper.active_speaker.graph",
+  "jasper.active_speaker.state_paths",
+  "jasper.active_speaker.tune.applied",
+  "jasper.active_speaker.tune.applied_record",
+  "jasper.active_speaker.tune.apply.load",
+]
+forbidden_modules = ["jasper.camilla.client"]
+
+[[tool.importlinter.contracts]]
 name = "Audio measurement layers"
 type = "layers"
 containers = ["jasper.audio_measurement"]
