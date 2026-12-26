@@ -8,6 +8,7 @@
 use alsa::pcm::{Access, Format, HwParams, State, IO, PCM};
 use alsa::Direction;
 use anyhow::{Context, Result};
+use jasper_daemon::ConfigClassError;
 use jasper_pcm::hw::{is_xrun_errno, prepare_hw_params, BufferSize, HwRequest};
 
 use crate::config::{
@@ -87,20 +88,6 @@ pub struct AlsaBackend {
     dac_pack_buf: Vec<u8>,
 }
 
-/// Marker for a startup fault that a restart cannot repair (a final sink that refuses the
-/// declared format, or a box that declared no ring); `main` downcasts it into the
-/// EX_CONFIG 78 park instead of restart-looping into `StartLimitAction=reboot`.
-#[derive(Debug)]
-pub struct FinalSinkStartupConfigError;
-
-impl std::fmt::Display for FinalSinkStartupConfigError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "final sink startup configuration fault")
-    }
-}
-
-impl std::error::Error for FinalSinkStartupConfigError {}
-
 fn alsa_errno(error: &anyhow::Error) -> Option<i32> {
     error.downcast_ref::<alsa::Error>().map(alsa::Error::errno)
 }
@@ -110,7 +97,7 @@ fn alsa_errno(error: &anyhow::Error) -> Option<i32> {
 /// which a restart or a reboot can clear. See ADR-0487.
 fn final_sink_startup<T>(result: Result<T>) -> Result<T> {
     result.map_err(|error| match alsa_errno(&error) {
-        None | Some(libc::EINVAL | libc::ENOENT) => error.context(FinalSinkStartupConfigError),
+        None | Some(libc::EINVAL | libc::ENOENT) => error.context(ConfigClassError),
         Some(_) => error,
     })
 }
@@ -716,9 +703,7 @@ mod tests {
             assert_eq!(tried, widths_tried, "errno={errno}");
             assert_eq!(alsa_errno(&error), Some(errno));
             assert_eq!(
-                error
-                    .downcast_ref::<FinalSinkStartupConfigError>()
-                    .is_some(),
+                error.downcast_ref::<ConfigClassError>().is_some(),
                 parks,
                 "errno={errno}"
             );
@@ -753,9 +738,7 @@ mod tests {
         )))
         .unwrap_err();
 
-        assert!(error
-            .downcast_ref::<FinalSinkStartupConfigError>()
-            .is_some());
+        assert!(error.downcast_ref::<ConfigClassError>().is_some());
     }
 
     #[test]
@@ -941,9 +924,7 @@ mod tests {
         ))
         .unwrap_err();
 
-        assert!(error
-            .downcast_ref::<FinalSinkStartupConfigError>()
-            .is_some());
+        assert!(error.downcast_ref::<ConfigClassError>().is_some());
     }
 
     #[test]

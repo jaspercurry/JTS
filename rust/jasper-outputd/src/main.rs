@@ -15,10 +15,8 @@ use std::thread;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use jasper_daemon::{ConfigClassError, NotifyState, EXIT_CONFIG};
-use jasper_outputd::alsa_backend::{
-    prime_periods, AlsaBackend, FinalSinkStartupConfigError, IoCounters,
-};
+use jasper_daemon::{config_class_exit_code, ConfigClassError, NotifyState, EXIT_CONFIG};
+use jasper_outputd::alsa_backend::{prime_periods, AlsaBackend, IoCounters};
 use jasper_outputd::config::{
     BackendMode, Config, ContentSource, ASSISTANT_REFERENCE_PATH, CONTENT_FORMAT,
     DAC_CONTENT_RING_SLOTS, DEFAULT_DAC_CONTENT_RING_PATH,
@@ -93,7 +91,7 @@ fn main() -> Result<()> {
     // (RestartPreventExitStatus=78) rather than reboot-looping: a restart cannot repair
     // it.
     if let Err(e) = &result {
-        if let Some(exit_code) = runtime_error_exit_code(e) {
+        if let Some(exit_code) = config_class_exit_code(e) {
             log::error!("event=outputd.config_invalid_runtime detail={e:#}");
             std::process::exit(exit_code);
         }
@@ -130,18 +128,6 @@ fn classify_ring_attach_error(lane: &str, path: &str, e: io::Error) -> anyhow::E
 fn notify_best_effort(state: NotifyState<'_>, event: &str) {
     if let Err(e) = jasper_daemon::notify(state) {
         log::warn!("event={event} detail={e}");
-    }
-}
-
-fn runtime_error_exit_code(error: &anyhow::Error) -> Option<i32> {
-    if error.downcast_ref::<ConfigClassError>().is_some()
-        || error
-            .downcast_ref::<FinalSinkStartupConfigError>()
-            .is_some()
-    {
-        Some(EXIT_CONFIG)
-    } else {
-        None
     }
 }
 
@@ -535,12 +521,11 @@ mod tests {
 
     #[test]
     fn final_sink_startup_fault_uses_configuration_exit() {
-        let error =
-            anyhow::anyhow!("synthetic sink open failure").context(FinalSinkStartupConfigError);
+        let error = anyhow::anyhow!("synthetic sink open failure").context(ConfigClassError);
 
-        assert_eq!(runtime_error_exit_code(&error), Some(EXIT_CONFIG));
+        assert_eq!(config_class_exit_code(&error), Some(EXIT_CONFIG));
         assert_eq!(
-            runtime_error_exit_code(&anyhow::anyhow!("transient runtime fault")),
+            config_class_exit_code(&anyhow::anyhow!("transient runtime fault")),
             None
         );
     }
@@ -581,7 +566,7 @@ mod tests {
         assert_eq!(io_error.kind(), io::ErrorKind::InvalidData);
         let error = classify_ring_attach_error("shm_ring", &path, io_error);
 
-        assert_eq!(runtime_error_exit_code(&error), Some(EXIT_CONFIG));
+        assert_eq!(config_class_exit_code(&error), Some(EXIT_CONFIG));
 
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_dir(&dir);
@@ -603,7 +588,7 @@ mod tests {
                 io::Error::new(kind, "synthetic attach failure"),
             );
             assert_eq!(
-                runtime_error_exit_code(&error),
+                config_class_exit_code(&error),
                 None,
                 "{kind:?} must not park the unit"
             );
@@ -615,7 +600,7 @@ mod tests {
             "/dev/shm/jts-ring/content.ring",
             io::Error::from_raw_os_error(5),
         );
-        assert_eq!(runtime_error_exit_code(&raw), None);
+        assert_eq!(config_class_exit_code(&raw), None);
 
         // The config-class kinds still do.
         for kind in [io::ErrorKind::InvalidInput, io::ErrorKind::InvalidData] {
@@ -625,7 +610,7 @@ mod tests {
                 io::Error::new(kind, "synthetic declaration fault"),
             );
             assert_eq!(
-                runtime_error_exit_code(&error),
+                config_class_exit_code(&error),
                 Some(EXIT_CONFIG),
                 "{kind:?} must park the unit"
             );
