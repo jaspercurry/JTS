@@ -96,24 +96,14 @@ def test_asoundrc_declares_no_snd_aloop_central_hop():
 
 def test_renderer_units_use_private_lanes():
     librespot = (REPO / "deploy" / "systemd" / "librespot.service").read_text()
-    # Since U3 / P6a the device is an indirection so a per-box ring flip is one
-    # env write rather than a unit edit — but the in-unit DEFAULT is still the
-    # private aloop lane, which is what this test is actually about: a box with
-    # no lane map writes librespot_substream, byte-identically to before.
-    assert "--device ${JASPER_LIBRESPOT_DEVICE}" in librespot
-    assert 'Environment="JASPER_LIBRESPOT_DEVICE=librespot_substream"' in librespot
+    assert "--device librespot_substream" in librespot
     assert "audio_topology.env" not in librespot
 
     bluealsa = (
         REPO / "deploy" / "systemd" / "bluealsa-aplay.service.d"
         / "jts-output.conf"
     ).read_text()
-    # Since U3/P6b the device is an indirection so a per-box ring flip is one
-    # env write rather than a unit edit — but the in-unit DEFAULT is still the
-    # private aloop lane, which is what this test is about: a box with no lane
-    # map writes bluealsa_substream, byte-identically to before.
-    assert "--pcm=${JASPER_BLUEALSA_DEVICE}" in bluealsa
-    assert 'Environment="JASPER_BLUEALSA_DEVICE=bluealsa_substream"' in bluealsa
+    assert "--pcm=bluealsa_substream" in bluealsa
     assert "audio_topology.env" not in bluealsa
 
     # USB is NOT a loopback-writing renderer: the usbsink unit is a process-free

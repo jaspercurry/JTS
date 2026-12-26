@@ -33,7 +33,6 @@ from ._shared import (
     PROBE_FRAMES,
     exception_detail,
     parked_follower_result,
-    parse_systemd_environment,
     redacted_detail,
     run,
     systemctl_unavailable_result,
@@ -110,16 +109,12 @@ class LaneOwner:
 
 @dataclass(frozen=True)
 class RendererProbe:
-    """One renderer's device, the user it was probed as, and the verdict.
-
-    ``device`` is post-``${VAR}`` substitution, ``declared_device`` what the
-    config literally carried. Both are empty when the renderer is not configured.
-    """
+    """One renderer's device, the user it was probed as, and the verdict. ``device``
+    is empty when the renderer is not configured."""
 
     name: str
     user: str = ""
     device: str = ""
-    declared_device: str = ""
     outcome: str = PROBE_NOT_CONFIGURED
     detail: str = ""
 
@@ -694,9 +689,9 @@ _RENDERER_UNITS = (
 )
 
 
-def _renderer_unit_property(prop: str, unit: str) -> Optional[str]:
-    """One systemd property for one renderer unit, from one ``systemctl show`` for
-    the whole roster (ADR-0233 rule 4).
+def _renderer_unit_user(unit: str) -> Optional[str]:
+    """The ``User=`` of one renderer unit, from one ``systemctl show`` for the whole
+    roster (ADR-0233 rule 4).
 
     A batched reply whose block count does not match the roster answers None for
     EVERY unit, and a None ``User`` would make the renderer probe run as the
@@ -704,12 +699,12 @@ def _renderer_unit_property(prop: str, unit: str) -> Optional[str]:
     5). So a failed batch is re-read per unit.
     """
     units = _RENDERER_UNITS if unit in _RENDERER_UNITS else (unit,)
-    values = evidence.unit_property(prop, units)
+    values = evidence.unit_property("User", units)
     if values is not None:
         return values[units.index(unit)]
     if units == (unit,):
         return None
-    values = evidence.unit_property(prop, (unit,))
+    values = evidence.unit_property("User", (unit,))
     return values[0] if values is not None else None
 
 
@@ -722,55 +717,8 @@ def _systemd_unit_user(unit: str) -> tuple[Optional[str], str]:
     """
     state = evidence.unit_state(unit)
     load_state = (state or {}).get("load_state") or "unknown"
-    return _renderer_unit_property("User", unit) or None, load_state
+    return _renderer_unit_user(unit) or None, load_state
 
-def _unit_runtime_environ(unit: str) -> dict[str, str]:
-    """The FULLY RESOLVED environment the running unit was exec'd with, from
-    `/proc/<MainPID>/environ`; `{}` when the unit has no MainPID or the environ
-    cannot be read."""
-    pid = (evidence.unit_state(unit) or {}).get("main_pid") or 0
-    if pid <= 0:
-        return {}
-    try:
-        raw = Path(f"/proc/{pid}/environ").read_bytes()
-    except OSError:
-        return {}
-    out: dict[str, str] = {}
-    for entry in raw.split(b"\0"):
-        if not entry or b"=" not in entry:
-            continue
-        name, _, value = entry.partition(b"=")
-        out[name.decode("utf-8", "replace")] = value.decode("utf-8", "replace")
-    return out
-
-
-def _resolve_systemd_env_vars(device: str, unit: str) -> str:
-    """Expand `${VAR}` references in a device string to what the renderer actually
-    writes; aplay on the literal would fail with "Unknown PCM ${VAR}", a false
-    positive.
-
-    `/proc/<MainPID>/environ` wins: it carries the complete `EnvironmentFile=`
-    chain, where the JTS runtime overrides live, and `systemctl show -p Environment`
-    returns the unit's own `Environment=` directives ONLY. That one still answers
-    for a unit that is not running.
-
-    A reference nothing can resolve stays as it is, so the aplay probe fails loudly.
-    """
-    if "${" not in device:
-        return device
-
-    env_map: dict[str, str] = {}
-    # Least authoritative first.
-    env_map.update(parse_systemd_environment(
-        _renderer_unit_property("Environment", unit) or ""
-    ))
-    env_map.update(_unit_runtime_environ(unit))
-
-    def _sub(match: re.Match[str]) -> str:
-        name = match.group(1)
-        return env_map.get(name, match.group(0))
-
-    return re.sub(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}", _sub, device)
 
 #: `timeout(1)`'s kill guard over a `PROBE_FRAMES` burst. A kill (124) is a
 #: FAILURE: a probe that never finished proved nothing.
@@ -945,30 +893,26 @@ def renderer_probes() -> tuple[RendererProbe, ...]:
                 RendererProbe(
                     name,
                     device=device,
-                    declared_device=device,
                     outcome=PROBE_UNIT_NOT_LOADED,
                     detail=f"{unit} is {load_state}, not loaded",
                 )
             )
             continue
-        # What the running daemon opened, not the literal ${VAR}.
-        resolved_device = _resolve_systemd_env_vars(device, unit)
-        outcome, detail = _probe_open_as_user(resolved_device, user)
+        outcome, detail = _probe_open_as_user(device, user)
         verdict, why = PROBE_RESOLVED, ""
         if outcome is ProbeOutcome.BUSY:
-            owner = _fanin_lane_busy_owner_matches(resolved_device, unit)
+            owner = _fanin_lane_busy_owner_matches(device, unit)
             verdict = PROBE_RESOLVED if owner.ok else PROBE_UNRESOLVABLE
             why = owner.detail
         elif outcome is not ProbeOutcome.OPENED:
             verdict, why = PROBE_UNRESOLVABLE, detail
-        if verdict == PROBE_RESOLVED and resolved_device != lane:
+        if verdict == PROBE_RESOLVED and device != lane:
             verdict, why = PROBE_OFF_LANE, f"expected {lane}"
         probes.append(
             RendererProbe(
                 name,
                 user=user or "root",
-                device=resolved_device,
-                declared_device=device,
+                device=device,
                 outcome=verdict,
                 detail=why,
             )
@@ -977,16 +921,10 @@ def renderer_probes() -> tuple[RendererProbe, ...]:
 
 
 def _probe_line(probe: RendererProbe) -> str:
-    """One renderer's line in the check's detail. Shows the declared and the
-    resolved device when they differ, so a misconfigured env file is visible."""
+    """One renderer's line in the check's detail."""
     if not probe.device or probe.outcome == PROBE_UNIT_NOT_LOADED:
         return f"{probe.name}: {probe.detail}"
-    display = (
-        probe.device
-        if probe.device == probe.declared_device
-        else f"{probe.device} (from {probe.declared_device})"
-    )
-    line = f"{probe.name}({probe.user})→{display}"
+    line = f"{probe.name}({probe.user})→{probe.device}"
     if not probe.detail:
         return line
     sep = " " if probe.outcome == PROBE_RESOLVED else ": "
