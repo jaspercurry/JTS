@@ -777,425 +777,139 @@ def test_persisted_boundary_refuses_embedded_nul_locator_without_raising(
     assert graph.issues[0]["code"] == "bass_extension_snapshot_unstable"
 
 
-async def test_live_boundary_keeps_readback_inside_whole_snapshot_sandwich(
-    tmp_path: Path,
-) -> None:
-    topology = _active_topology("mono", "active_2_way")
-    text = _active_baseline_yaml("mono", 2)
-    authority = _persisted_boundary(
-        tmp_path,
-        topology=topology,
-        graph_text=text,
-    )
-    callback_count = 0
+_LIVE_UNSTABLE = "bass_extension_active_snapshot_unstable"
 
-    async def active_readback() -> str:
-        nonlocal callback_count
-        callback_count += 1
-        authority["statefile_path"].write_text(
-            f"config_path: {authority['config']}\nvolume: -21.0\nmute: false\n",
-            encoding="utf-8",
-        )
-        return camilla_default_filled(text)
+
+def _select(box: dict, path: object, *, volume: float = -18.0) -> None:
+    box["statefile_path"].write_text(
+        f"config_path: {path}\nvolume: {volume}\nmute: false\n", encoding="utf-8")
+
+
+async def _classify_live(tmp_path: Path, live, *, graph_text=None, before=None, canonicalize=camilla_canonicalize):
+    """Classify a persisted baseline while ``live(box, read)`` answers the running graph."""
+    topology = _active_topology("mono", "active_2_way")
+    text = graph_text or _active_baseline_yaml("mono", 2)
+    box = _persisted_boundary(tmp_path, topology=topology, graph_text=text)
+    box.update(text=text, alternate=tmp_path / "alternate-active-speaker-baseline.yml")
+    box["alternate"].write_text(text, encoding="utf-8")
+    if before:
+        before(box)
+    reads = 0
+
+    async def read_live():
+        nonlocal reads
+        reads += 1
+        return live(box, reads)
 
     graph = await classify_active_bass_extension_graph(
         topology,
-        statefile_path=authority["statefile_path"],
-        read_active_graph_text=active_readback,
-        canonicalize_graph_text=camilla_canonicalize,
-        applied_baseline_path=authority["applied_baseline_path"],
+        statefile_path=box["statefile_path"],
+        read_active_graph_text=read_live,
+        canonicalize_graph_text=canonicalize,
+        applied_baseline_path=box["applied_baseline_path"],
     )
-
-    assert callback_count == 1
-    assert graph.allowed is True
+    return graph, reads, box
 
 
-async def test_live_boundary_refuses_an_authority_mutation_across_await(
-    tmp_path: Path,
-) -> None:
-    topology = _active_topology("mono", "active_2_way")
-    text = _active_baseline_yaml("mono", 2)
-    authority = _persisted_boundary(
-        tmp_path,
-        topology=topology,
-        graph_text=text,
-    )
-    alternate = tmp_path / "alternate-active-speaker-baseline.yml"
-    alternate.write_text(text, encoding="utf-8")
-    callback_count = 0
-
-    async def active_readback() -> str:
-        nonlocal callback_count
-        callback_count += 1
-        applied = dict(authority["applied"])
-        applied["config"] = {
-            "path": str(alternate if callback_count % 2 else authority["config"])
-        }
-        authority["applied_baseline_path"].write_text(json.dumps(applied), encoding="utf-8")
-        return camilla_default_filled(text)
-
-    graph = await classify_active_bass_extension_graph(
-        topology,
-        statefile_path=authority["statefile_path"],
-        read_active_graph_text=active_readback,
-        canonicalize_graph_text=camilla_canonicalize,
-        applied_baseline_path=authority["applied_baseline_path"],
-    )
-
-    assert callback_count == 2
-    assert graph.allowed is False
-    assert graph.issues[0]["code"] == "bass_extension_active_snapshot_unstable"
+def _live_same(box, _read):
+    return camilla_default_filled(box["text"])
 
 
-async def test_live_boundary_refuses_mismatched_live_yaml_as_unstable(
-    tmp_path: Path,
-) -> None:
-    topology = _active_topology("mono", "active_2_way")
-    text = _active_baseline_yaml("mono", 2)
-    authority = _persisted_boundary(
-        tmp_path,
-        topology=topology,
-        graph_text=text,
-    )
-    live_payload = yaml.safe_load(text)
-    live_payload["devices"]["samplerate"] += 1
-    mismatched_live = yaml.safe_dump(live_payload, sort_keys=False)
-    callback_count = 0
-
-    async def active_readback() -> str:
-        nonlocal callback_count
-        callback_count += 1
-        return mismatched_live
-
-    graph = await classify_active_bass_extension_graph(
-        topology,
-        statefile_path=authority["statefile_path"],
-        read_active_graph_text=active_readback,
-        canonicalize_graph_text=camilla_canonicalize,
-        applied_baseline_path=authority["applied_baseline_path"],
-    )
-
-    assert callback_count == 2
-    assert graph.allowed is False
-    assert graph.issues[0]["code"] == "bass_extension_active_snapshot_unstable"
-    # The code is coarse — every way of declining reports the same one — so the
-    # MESSAGE is the only thing that says which way. Reporting "unstable" for a
-    # mismatch is what cost a hardware debugging session.
-    assert "does not match" in graph.issues[0]["message"]
+def _live_while_the_volume_moves(box, _read):
+    _select(box, box["config"], volume=-21.0)
+    return camilla_default_filled(box["text"])
 
 
-@pytest.mark.parametrize(
-    "live_result",
-    [None, b"not-text", "filters: [\n"],
-    ids=["none", "non-text", "malformed-yaml"],
-)
-async def test_live_boundary_refuses_invalid_live_result_with_stable_selected_file(
-    tmp_path: Path,
-    live_result,
-) -> None:
-    topology = _active_topology("mono", "active_2_way")
-    authority = _persisted_boundary(
-        tmp_path,
-        topology=topology,
-        graph_text=_active_baseline_yaml("mono", 2),
-    )
-    callback_count = 0
-
-    async def active_readback():
-        nonlocal callback_count
-        callback_count += 1
-        return live_result
-
-    graph = await classify_active_bass_extension_graph(
-        topology,
-        statefile_path=authority["statefile_path"],
-        read_active_graph_text=active_readback,
-        canonicalize_graph_text=camilla_canonicalize,
-        applied_baseline_path=authority["applied_baseline_path"],
-    )
-
-    assert callback_count == 2
-    assert graph.allowed is False
-    assert graph.issues[0]["code"] == "bass_extension_active_snapshot_unstable"
+def _live_while_the_applied_record_moves(box, read):
+    config = {"path": str(box["alternate"] if read % 2 else box["config"])}
+    box["applied_baseline_path"].write_text(json.dumps({**box["applied"], "config": config}), encoding="utf-8")
+    return camilla_default_filled(box["text"])
 
 
-async def test_live_boundary_refuses_changed_selector_as_unstable(
-    tmp_path: Path,
-) -> None:
-    topology = _active_topology("mono", "active_2_way")
-    text = _active_baseline_yaml("mono", 2)
-    authority = _persisted_boundary(
-        tmp_path,
-        topology=topology,
-        graph_text=text,
-    )
-    alternate = tmp_path / "alternate-active-speaker-baseline.yml"
-    alternate.write_text(text, encoding="utf-8")
-    callback_count = 0
-
-    async def active_readback() -> str:
-        nonlocal callback_count
-        callback_count += 1
-        selected = alternate if callback_count % 2 else authority["config"]
-        authority["statefile_path"].write_text(
-            f"config_path: {selected}\nvolume: -18.0\nmute: false\n",
-            encoding="utf-8",
-        )
-        return camilla_default_filled(text)
-
-    graph = await classify_active_bass_extension_graph(
-        topology,
-        statefile_path=authority["statefile_path"],
-        read_active_graph_text=active_readback,
-        canonicalize_graph_text=camilla_canonicalize,
-        applied_baseline_path=authority["applied_baseline_path"],
-    )
-
-    assert callback_count == 2
-    assert graph.allowed is False
-    assert graph.issues[0]["code"] == "bass_extension_active_snapshot_unstable"
+def _live_while_the_selector_moves(box, read):
+    _select(box, box["alternate"] if read % 2 else box["config"])
+    return camilla_default_filled(box["text"])
 
 
-async def test_live_boundary_refuses_changed_selected_file_as_unstable(
-    tmp_path: Path,
-) -> None:
-    topology = _active_topology("mono", "active_2_way")
-    text = _active_baseline_yaml("mono", 2)
-    authority = _persisted_boundary(
-        tmp_path,
-        topology=topology,
-        graph_text=text,
-    )
-    selected_path = authority["config"]
-    callback_count = 0
-
-    async def active_readback() -> str:
-        nonlocal callback_count
-        callback_count += 1
-        before = selected_path.read_text(encoding="utf-8")
-        after = text if before != text else text + "# snapshot churn\n"
-        selected_path.write_text(after, encoding="utf-8")
-        return before
-
-    graph = await classify_active_bass_extension_graph(
-        topology,
-        statefile_path=authority["statefile_path"],
-        read_active_graph_text=active_readback,
-        canonicalize_graph_text=camilla_canonicalize,
-        applied_baseline_path=authority["applied_baseline_path"],
-    )
-
-    assert callback_count == 2
-    assert graph.allowed is False
-    assert graph.issues[0]["code"] == "bass_extension_active_snapshot_unstable"
+def _live_while_the_selected_file_moves(box, _read):
+    before = box["config"].read_text(encoding="utf-8")
+    after = box["text"] if before != box["text"] else box["text"] + "# snapshot churn\n"
+    box["config"].write_text(after, encoding="utf-8")
+    return before
 
 
-async def test_live_boundary_refuses_unparseable_selected_file_as_unstable(
-    tmp_path: Path,
-) -> None:
-    topology = _active_topology("mono", "active_2_way")
-    authority = _persisted_boundary(
-        tmp_path,
-        topology=topology,
-        graph_text=_active_baseline_yaml("mono", 2),
-    )
-    broken = "filters: [\n"
-    authority["config"].write_text(broken, encoding="utf-8")
-    callback_count = 0
-
-    async def active_readback() -> str:
-        nonlocal callback_count
-        callback_count += 1
-        return broken
-
-    graph = await classify_active_bass_extension_graph(
-        topology,
-        statefile_path=authority["statefile_path"],
-        read_active_graph_text=active_readback,
-        canonicalize_graph_text=camilla_canonicalize,
-        applied_baseline_path=authority["applied_baseline_path"],
-    )
-
-    assert callback_count == 2
-    assert graph.allowed is False
-    assert graph.issues[0]["code"] == "bass_extension_active_snapshot_unstable"
+def _live_at_another_rate(box, _read):
+    payload = yaml.safe_load(box["text"])
+    payload["devices"]["samplerate"] += 1
+    return yaml.safe_dump(payload, sort_keys=False)
 
 
-async def test_live_boundary_refuses_embedded_nul_locator_without_raising(
-    tmp_path: Path,
-) -> None:
-    topology = _active_topology("mono", "active_2_way")
-    authority = _persisted_boundary(
-        tmp_path,
-        topology=topology,
-        graph_text=_active_baseline_yaml("mono", 2),
-    )
-    authority["statefile_path"].write_text(
-        "config_path: bad\x00path\nvolume: -18.0\nmute: false\n",
-        encoding="utf-8",
-    )
-    callback_count = 0
-
-    async def active_readback() -> str:
-        nonlocal callback_count
-        callback_count += 1
-        return _active_baseline_yaml("mono", 2)
-
-    graph = await classify_active_bass_extension_graph(
-        topology,
-        statefile_path=authority["statefile_path"],
-        read_active_graph_text=active_readback,
-        canonicalize_graph_text=camilla_canonicalize,
-        applied_baseline_path=authority["applied_baseline_path"],
-    )
-
-    assert callback_count == 0
-    assert graph.allowed is False
-    assert graph.issues[0]["code"] == "bass_extension_active_snapshot_unstable"
+def _live_reader_fails(_box, _read):
+    raise LookupError("untrusted live-reader failure")
 
 
-async def test_live_boundary_refuses_recursive_yaml_without_raising(
-    tmp_path: Path,
-) -> None:
-    topology = _active_topology("mono", "active_2_way")
-    recursive = "graph: &graph [*graph]\n"
-    authority = _persisted_boundary(
-        tmp_path,
-        topology=topology,
-        graph_text=recursive,
-    )
-    callback_count = 0
+@pytest.mark.parametrize(("live", "case", "reads", "mismatch"), [
+    pytest.param(_live_while_the_applied_record_moves, {}, 2, False, id="applied_record_moves"),
+    pytest.param(_live_at_another_rate, {}, 2, True, id="another_graph"),
+    pytest.param(lambda _box, _read: None, {}, 2, False, id="none"),
+    pytest.param(lambda _box, _read: b"not-text", {}, 2, False, id="non_text"),
+    pytest.param(lambda _box, _read: "filters: [\n", {}, 2, True, id="malformed_yaml"),
+    pytest.param(_live_while_the_selector_moves, {}, 2, False, id="selector_moves"),
+    pytest.param(_live_while_the_selected_file_moves, {}, 2, False, id="selected_file_moves"),
+    pytest.param(
+        lambda _box, _read: "filters: [\n",
+        {"before": lambda box: box["config"].write_text("filters: [\n", encoding="utf-8")},
+        2, False, id="unparseable_selected_file"),
+    pytest.param(
+        lambda box, _read: box["text"], {"before": lambda box: _select(box, "bad\x00path")},
+        0, False, id="embedded_nul_locator"),
+    pytest.param(
+        lambda box, _read: box["text"], {"graph_text": "graph: &graph [*graph]\n"}, 2, True, id="recursive_yaml"),
+    pytest.param(_live_reader_fails, {}, 2, False, id="reader_error"),
+])
+async def test_live_boundary_refuses_what_it_cannot_hold_still(tmp_path: Path, live, case, reads, mismatch) -> None:
+    graph, seen, _box = await _classify_live(tmp_path, live, **case)
 
-    async def active_readback() -> str:
-        nonlocal callback_count
-        callback_count += 1
-        return recursive
-
-    graph = await classify_active_bass_extension_graph(
-        topology,
-        statefile_path=authority["statefile_path"],
-        read_active_graph_text=active_readback,
-        canonicalize_graph_text=camilla_canonicalize,
-        applied_baseline_path=authority["applied_baseline_path"],
-    )
-
-    assert callback_count == 2
-    assert graph.allowed is False
-    assert graph.issues[0]["code"] == "bass_extension_active_snapshot_unstable"
+    assert (graph.allowed, graph.issues[0]["code"], seen) == (False, _LIVE_UNSTABLE, reads)
+    # Every refusal has the one code, so only the message tells a mismatch from a moving snapshot.
+    assert ("does not match" in graph.issues[0]["message"]) is mismatch
 
 
-async def test_live_boundary_preserves_stable_selected_classifier_issue(
-    tmp_path: Path,
-) -> None:
-    topology = _active_topology("mono", "active_2_way")
-    selected_text = "\n".join(
-        line
-        for line in _active_baseline_yaml("mono", 2).splitlines()
-        if not line.startswith("# Source:")
-    ) + "\n"
-    authority = _persisted_boundary(
-        tmp_path,
-        topology=topology,
-        graph_text=selected_text,
-    )
+async def test_live_boundary_keeps_readback_inside_whole_snapshot_sandwich(tmp_path: Path) -> None:
+    graph, reads, _box = await _classify_live(tmp_path, _live_while_the_volume_moves)
 
+    assert (graph.allowed, reads) == (True, 1)
+
+
+async def test_live_boundary_preserves_stable_selected_classifier_issue(tmp_path: Path) -> None:
+    active, _reads, box = await _classify_live(
+        tmp_path, _live_same, graph_text=_from_source(_active_baseline_yaml("mono", 2), None))
     synchronous = classify_bass_extension_graph(
-        topology,
+        _active_topology("mono", "active_2_way"),
         evidence_source="persisted_boot",
-        statefile_path=authority["statefile_path"],
-        applied_baseline_path=authority["applied_baseline_path"],
-    )
-    active = await classify_active_bass_extension_graph(
-        topology,
-        statefile_path=authority["statefile_path"],
-        read_active_graph_text=lambda: asyncio.sleep(
-            0, result=camilla_default_filled(selected_text)
-        ),
-        canonicalize_graph_text=camilla_canonicalize,
-        applied_baseline_path=authority["applied_baseline_path"],
+        statefile_path=box["statefile_path"],
+        applied_baseline_path=box["applied_baseline_path"],
     )
 
-    assert synchronous.allowed is False
-    assert active.allowed is False
-    assert active.issues[0]["code"] == synchronous.issues[0]["code"]
-    assert active.issues[0]["code"] != "bass_extension_active_snapshot_unstable"
+    assert (synchronous.allowed, active.allowed) == (False, False)
+    assert active.issues[0]["code"] == synchronous.issues[0]["code"] != _LIVE_UNSTABLE
 
 
-async def test_live_boundary_fails_closed_on_arbitrary_reader_error(
-    tmp_path: Path,
-) -> None:
-    topology = _active_topology("mono", "active_2_way")
-    authority = _persisted_boundary(
-        tmp_path,
-        topology=topology,
-        graph_text=_active_baseline_yaml("mono", 2),
-    )
-    callback_count = 0
+@pytest.mark.parametrize("cancelled", ["reader", "canonicalizer"])
+async def test_live_boundary_propagates_a_cancellation(tmp_path: Path, cancelled: str) -> None:
+    """A cancelled await must cancel, not be swallowed into a refusal."""
 
-    async def active_readback() -> str:
-        nonlocal callback_count
-        callback_count += 1
-        raise LookupError("untrusted live-reader failure")
-
-    graph = await classify_active_bass_extension_graph(
-        topology,
-        statefile_path=authority["statefile_path"],
-        read_active_graph_text=active_readback,
-        canonicalize_graph_text=camilla_canonicalize,
-        applied_baseline_path=authority["applied_baseline_path"],
-    )
-
-    assert callback_count == 2
-    assert graph.allowed is False
-    assert graph.issues[0]["code"] == "bass_extension_active_snapshot_unstable"
-
-
-async def test_live_boundary_propagates_reader_cancellation(tmp_path: Path) -> None:
-    topology = _active_topology("mono", "active_2_way")
-    authority = _persisted_boundary(
-        tmp_path,
-        topology=topology,
-        graph_text=_active_baseline_yaml("mono", 2),
-    )
-
-    async def active_readback() -> str:
+    def cancel(*_args):
         raise asyncio.CancelledError
-
-    with pytest.raises(asyncio.CancelledError):
-        await classify_active_bass_extension_graph(
-            topology,
-            statefile_path=authority["statefile_path"],
-            read_active_graph_text=active_readback,
-            canonicalize_graph_text=camilla_canonicalize,
-            applied_baseline_path=authority["applied_baseline_path"],
-        )
-
-
-async def test_live_boundary_propagates_canonicalizer_cancellation(
-    tmp_path: Path,
-) -> None:
-    """A cancelled canonicalizer must cancel, not be swallowed into a refusal."""
-
-    topology = _active_topology("mono", "active_2_way")
-    authority = _persisted_boundary(
-        tmp_path,
-        topology=topology,
-        graph_text=_active_baseline_yaml("mono", 2),
-    )
 
     async def canonicalize(_text: str) -> str:
-        raise asyncio.CancelledError
+        cancel()
 
     with pytest.raises(asyncio.CancelledError):
-        await classify_active_bass_extension_graph(
-            topology,
-            statefile_path=authority["statefile_path"],
-            read_active_graph_text=lambda: asyncio.sleep(
-                0, result=_active_baseline_yaml("mono", 2)
-            ),
-            canonicalize_graph_text=canonicalize,
-            applied_baseline_path=authority["applied_baseline_path"],
-        )
+        if cancelled == "reader":
+            await _classify_live(tmp_path, cancel)
+        else:
+            await _classify_live(tmp_path, _live_same, canonicalize=canonicalize)
 
 
 def test_no_topology_refuses_flat_outputd_cutover() -> None:
@@ -1902,412 +1616,139 @@ def test_the_flat_graphs_file_name_does_not_prove_a_split_graph() -> None:
     assert (proved.classification, proved.allowed) == (GRAPH_APPROVED_ACTIVE_RUNTIME, True)
 
 
-@pytest.mark.parametrize(
-    "old,new,code",
-    [
-        pytest.param(
-            "names: [active_baseline_headroom]",
-            "names: []",
-            "active_baseline_headroom_unwired",
-            id="headroom_unwired",
-        ),
-        pytest.param(
-            "active_baseline_headroom:\n    type: Gain\n"
-            "    parameters: { gain: 0.0000,",
-            "active_baseline_headroom:\n    type: Gain\n"
-            "    parameters: { gain: 2.0000,",
-            "active_baseline_headroom_invalid",
-            id="positive_headroom_gain",
-        ),
-        pytest.param(
-            "names: [as_woofer_woofer_tweeter_lp, as_woofer_delay, "
-            "as_woofer_baseline_gain, as_woofer_baseline_limiter]",
-            "names: [as_woofer_woofer_tweeter_lp, as_woofer_delay]",
-            "active_output_driver_chain_unrecognized",
-            id="missing_driver_chain",
-        ),
-        pytest.param(
-            "as_woofer_baseline_gain:\n    type: Gain\n"
-            "    parameters: { gain: 0.0000,",
-            "as_woofer_baseline_gain:\n    type: Gain\n"
-            "    parameters: { gain: 3.0000,",
-            "active_output_driver_chain_unrecognized",
-            id="positive_driver_gain",
-        ),
-        pytest.param(
-            "as_woofer_baseline_limiter:\n    type: Limiter\n"
-            "    parameters:\n      soft_clip: false\n      clip_limit: -1.0000",
-            "as_woofer_baseline_limiter:\n    type: Limiter\n"
-            "    parameters:\n      soft_clip: false\n      clip_limit: 1.0000",
-            "active_output_driver_chain_unrecognized",
-            id="positive_limiter_clip",
-        ),
-        pytest.param(
-            "as_tweeter_baseline_limiter:\n    type: Limiter\n"
-            "    parameters:\n      soft_clip: false\n      clip_limit: -1.0000",
-            "as_tweeter_baseline_limiter:\n    type: Limiter\n"
-            "    parameters:\n      soft_clip: false\n      clip_limit: 6.0000",
-            "active_output_driver_chain_unrecognized",
-            id="positive_tweeter_limiter_clip",
-        ),
-        pytest.param(
-            "channels: { in: 2, out: 2 }",
-            "channels: { in: 2, out: 3 }",
-            "active_baseline_routes_unknown_outputs",
-            id="unknown_output_routed",
-        ),
-        pytest.param(
-            "as_woofer_baseline_limiter:\n    type: Limiter",
-            "as_woofer_baseline_limiter:\n    type: Gain",
-            "active_output_driver_chain_unrecognized",
-            id="non_limiter_drive_protection",
-        ),
-        pytest.param(
-            "names: [as_tweeter_woofer_tweeter_hp, as_tweeter_delay, "
-            "as_tweeter_baseline_gain, as_tweeter_baseline_limiter]",
-            "names: [as_tweeter_delay, as_tweeter_baseline_gain, "
-            "as_tweeter_baseline_limiter]",
-            "active_output_driver_chain_unrecognized",
-            id="tweeter_without_highpass",
-        ),
-    ],
-)
-def test_a_tampered_baseline_is_blocked(old: str, new: str, code: str) -> None:
-    base = _active_baseline_yaml("mono", 2)
-    tampered = base.replace(old, new)
-    assert tampered != base
-    graph = _classify_baseline(tampered)
-
-    assert graph.allowed is False
-    assert code in _baseline_codes(graph)
+def _put(*path, to):
+    def edit(payload: dict) -> None:
+        node = payload
+        for key in path[:-1]:
+            node = node[key]
+        node[path[-1]] = to
+    return edit
 
 
-@pytest.mark.parametrize("gain", [60.0, float("nan")], ids=["positive", "nan"])
-def test_baseline_appended_unsafe_post_split_gain_is_blocked(gain: float) -> None:
-    base = _active_baseline_yaml("mono", 2)
-    payload = yaml.safe_load(base)
-    payload["filters"]["forged_post_limiter_gain"] = {
-        "type": "Gain",
-        "parameters": {"gain": gain, "inverted": False, "mute": False},
-    }
-    payload["pipeline"].append(
-        {
-            "type": "Filter",
-            "channels": [0, 1],
-            "names": ["forged_post_limiter_gain"],
-        }
-    )
-    graph = _classify_baseline(_dump_baseline(base, payload))
-
-    assert graph.allowed is False
-    assert "active_output_gain_positive" in _baseline_codes(graph)
+def _tail(channels: list, *names: str, **filters: dict):
+    """Define ``filters`` and run them (or the ``names`` given) as the last pipeline step."""
+    def edit(payload: dict) -> None:
+        payload["filters"].update(copy.deepcopy(filters))
+        payload["pipeline"].append({"type": "Filter", "channels": channels, "names": [*names, *filters]})
+    return edit
 
 
-def test_baseline_appended_post_limiter_peq_is_blocked() -> None:
-    base = _active_baseline_yaml("mono", 2)
-    payload = yaml.safe_load(base)
-    payload["filters"]["forged_post_limiter_peq"] = {
-        "type": "Biquad",
-        "parameters": {
-            "type": "Peaking",
-            "freq": 2000.0,
-            "q": 1.0,
-            "gain": 60.0,
-        },
-    }
-    payload["pipeline"].append(
-        {
-            "type": "Filter",
-            "channels": [0, 1],
-            "names": ["forged_post_limiter_peq"],
-        }
-    )
-    graph = _classify_baseline(_dump_baseline(base, payload))
-
-    assert graph.allowed is False
-    assert "active_output_post_limiter_filter_unsafe" in _baseline_codes(graph)
+def _before(name: str, step: int, forged: object, definition: dict | None = None):
+    """Put ``forged`` just before ``name`` in one pipeline step."""
+    def edit(payload: dict) -> None:
+        if definition:
+            payload["filters"][forged] = definition
+        names = payload["pipeline"][step]["names"]
+        names.insert(names.index(name), forged)
+    return edit
 
 
-def test_baseline_tweeter_boost_inserted_before_limiter_is_blocked() -> None:
-    base = _active_baseline_yaml("mono", 2)
-    payload = yaml.safe_load(base)
-    payload["filters"]["forged_tweeter_low_boost"] = {
-        "type": "Biquad",
-        "parameters": {
-            "type": "Peaking",
-            "freq": 100.0,
-            "q": 1.0,
-            "gain": 60.0,
-        },
-    }
-    tweeter_names = payload["pipeline"][3]["names"]
-    tweeter_names.insert(
-        tweeter_names.index("as_tweeter_baseline_limiter"),
-        "forged_tweeter_low_boost",
-    )
-
-    graph = _classify_baseline(_dump_baseline(base, payload))
-
-    assert graph.allowed is False
-    assert "active_output_driver_chain_unrecognized" in _baseline_codes(graph)
+def _limiter_before_the_split(payload: dict) -> None:
+    payload["pipeline"][2]["names"].remove("as_woofer_baseline_limiter")
+    payload["pipeline"].insert(1, {"type": "Filter", "channels": [0], "names": ["as_woofer_baseline_limiter"]})
+    _tail([0], forged=_peak(2000.0))(payload)
 
 
-def test_baseline_canonical_delay_with_wrong_filter_type_is_blocked() -> None:
-    base = _active_baseline_yaml("mono", 2)
-    payload = yaml.safe_load(base)
-    payload["filters"]["as_tweeter_delay"] = {
-        "type": "Gain",
-        "parameters": {"gain": -3.0, "inverted": False, "mute": False},
-    }
-
-    graph = _classify_baseline(_dump_baseline(base, payload))
-
-    assert graph.allowed is False
-    assert "active_output_driver_chain_unrecognized" in _baseline_codes(graph)
-
-
-def test_baseline_huge_integer_delay_is_blocked_without_raising() -> None:
-    base = _active_baseline_yaml("mono", 2)
-    payload = yaml.safe_load(base)
-    payload["filters"]["as_tweeter_delay"]["parameters"]["delay"] = 10**400
-
-    graph = _classify_baseline(_dump_baseline(base, payload))
-
-    assert graph.allowed is False
-    assert "active_output_driver_chain_unrecognized" in _baseline_codes(graph)
-
-
-def test_baseline_non_string_chain_name_is_blocked() -> None:
-    base = _active_baseline_yaml("mono", 2)
-    payload = yaml.safe_load(base)
-    tweeter_names = payload["pipeline"][3]["names"]
-    tweeter_names.insert(
-        tweeter_names.index("as_tweeter_baseline_limiter"),
-        123,
-    )
-
-    graph = _classify_baseline(_dump_baseline(base, payload))
-
-    assert graph.allowed is False
-    assert "active_output_driver_chain_unrecognized" in _baseline_codes(graph)
-
-
-@pytest.mark.parametrize("position", ["between", "after"])
-def test_baseline_second_active_split_mixer_is_blocked(position: str) -> None:
-    base = _active_baseline_yaml("mono", 2)
-    payload = yaml.safe_load(base)
-    forged = {"type": "Mixer", "name": "split_active_2way"}
-    if position == "between":
-        payload["pipeline"].insert(3, forged)
-    else:
-        payload["pipeline"].append(forged)
-
-    graph = _classify_baseline(_dump_baseline(base, payload))
-
-    assert graph.allowed is False
-    assert "active_graph_mixer_sequence_invalid" in _baseline_codes(graph)
-
-
-@pytest.mark.parametrize(("name", "definition"), [
-    ("as_out0_rear_pending_mute", {"type": "Gain", "parameters": {"gain": False, "inverted": False, "mute": False}}),
-    ("as_out0_rear_pending_mute", {"type": "Gain", "parameters": {"gain": "0", "inverted": False, "mute": False}}),
-    ("as_out0_rear_pending_mute", {"type": "Delay", "parameters": {"delay": 1.0, "unit": "ms"}}),
-    ("as_out1_rear_pending_mute", {"type": "Gain", "parameters": {"gain": 0.0, "inverted": False, "mute": True}}),
-    ("as_commission_trim", {"type": "Gain", "parameters": {"gain": -3.0, "inverted": False, "mute": False}}),
-], ids=["gain_bool", "gain_string", "a_delay", "another_output", "another_name"])
-def test_only_an_exact_rear_pending_mute_may_follow_the_limiter(name: str, definition: dict) -> None:
-    base = _active_baseline_yaml("mono", 2)
-    payload = yaml.safe_load(base)
-    payload["filters"][name] = definition
-    payload["pipeline"].append({"type": "Filter", "channels": [0], "names": [name]})
-
-    graph = _classify_baseline(_dump_baseline(base, payload))
-
-    assert graph.allowed is False
-    assert "active_output_post_limiter_filter_unsafe" in _baseline_codes(graph)
-
-
-def test_baseline_limiter_moved_before_split_is_blocked() -> None:
-    base = _active_baseline_yaml("mono", 2)
-    payload = yaml.safe_load(base)
-    limiter = "as_woofer_baseline_limiter"
-    payload["pipeline"][2]["names"].remove(limiter)
-    payload["pipeline"].insert(
-        1,
-        {"type": "Filter", "channels": [0], "names": [limiter]},
-    )
-    payload["filters"]["forged_post_split_peq"] = {
-        "type": "Biquad",
-        "parameters": {
-            "type": "Peaking",
-            "freq": 2000.0,
-            "q": 1.0,
-            "gain": 60.0,
-        },
-    }
-    payload["pipeline"].append({
-        "type": "Filter",
-        "channels": [0],
-        "names": ["forged_post_split_peq"],
-    })
-
-    graph = _classify_baseline(_dump_baseline(base, payload))
-
-    assert graph.allowed is False
-    assert "active_output_limiter_order_invalid" in _baseline_codes(graph)
-
-
-def test_baseline_duplicate_post_split_limiter_is_blocked() -> None:
-    base = _active_baseline_yaml("mono", 2)
-    payload = yaml.safe_load(base)
-    payload["pipeline"].append({
-        "type": "Filter",
-        "channels": [0],
-        "names": ["as_woofer_baseline_limiter"],
-    })
-
-    graph = _classify_baseline(_dump_baseline(base, payload))
-
-    assert graph.allowed is False
-    assert "active_output_limiter_order_invalid" in _baseline_codes(graph)
-
-
-def test_baseline_stacked_post_split_delays_exceeding_ceiling_are_blocked() -> None:
-    base = _active_baseline_yaml("mono", 2)
-    payload = yaml.safe_load(base)
-    for index in (1, 2):
-        payload["filters"][f"forged_delay_{index}"] = {
-            "type": "Delay",
-            "parameters": {"delay": 15.0, "unit": "ms"},
-        }
-    payload["pipeline"].append({
-        "type": "Filter",
-        "channels": [0],
-        "names": [
-            "forged_delay_1",
-            "forged_delay_2",
-        ],
-    })
-
-    graph = _classify_baseline(_dump_baseline(base, payload))
-
-    assert graph.allowed is False
-    assert "active_output_delay_ceiling_exceeded" in _baseline_codes(graph)
-
-
-def test_baseline_delay_plus_runtime_tail_exceeding_ceiling_is_blocked() -> None:
-    base = _active_baseline_yaml("mono", 2)
-    payload = yaml.safe_load(base)
+def _delay_and_tail(payload: dict) -> None:
     payload["filters"]["as_woofer_delay"]["parameters"]["delay"] = 10.0
-    payload["filters"]["forged_delay"] = {
-        "type": "Delay",
-        "parameters": {"delay": 15.0, "unit": "ms"},
-    }
-    payload["pipeline"].append({
-        "type": "Filter",
-        "channels": [0],
-        "names": ["forged_delay"],
-    })
-
-    graph = _classify_baseline(_dump_baseline(base, payload))
-
-    assert graph.allowed is False
-    assert "active_output_delay_ceiling_exceeded" in _baseline_codes(graph)
+    _tail([0], forged=_delay(15.0))(payload)
 
 
-def test_baseline_oversize_delay_before_limiter_is_blocked() -> None:
-    base = _active_baseline_yaml("mono", 2)
-    payload = yaml.safe_load(base)
-    payload["filters"]["forged_pre_limiter_delay"] = {
-        "type": "Delay",
-        "parameters": {"delay": 30.0, "unit": "ms"},
-    }
-    payload["pipeline"][2]["names"].insert(0, "forged_pre_limiter_delay")
-
-    graph = _classify_baseline(_dump_baseline(base, payload))
-
-    assert graph.allowed is False
-    assert "active_output_delay_ceiling_exceeded" in _baseline_codes(graph)
-
-
-def test_baseline_quoted_channel_cannot_evade_post_limiter_check() -> None:
-    base = _active_baseline_yaml("mono", 2)
-    payload = yaml.safe_load(base)
-    payload["filters"]["forged_post_limiter_peq"] = {
-        "type": "Biquad",
-        "parameters": {
-            "type": "Peaking",
-            "freq": 2000.0,
-            "q": 1.0,
-            "gain": 60.0,
-        },
-    }
-    payload["pipeline"].append({
-        "type": "Filter",
-        "channels": ["0"],
-        "names": ["forged_post_limiter_peq"],
-    })
-
-    graph = _classify_baseline(_dump_baseline(base, payload))
-
-    assert graph.allowed is False
-    assert "active_output_post_limiter_filter_unsafe" in _baseline_codes(graph)
-
-
-def test_baseline_mismatched_crossover_pair_is_blocked() -> None:
-    base = _active_baseline_yaml("mono", 2)
-    payload = yaml.safe_load(base)
-    payload["filters"]["as_tweeter_woofer_tweeter_hp"]["parameters"][
-        "freq"
-    ] = 1200.0
-
-    graph = _classify_baseline(_dump_baseline(base, payload))
-
-    assert graph.allowed is False
-    assert "active_output_crossover_pair_mismatch" in _baseline_codes(graph)
-
-
-def test_baseline_role_chain_must_remain_grouped() -> None:
-    base = _active_baseline_yaml("stereo", 2)
-    payload = yaml.safe_load(base)
+def _ungrouped_role(payload: dict) -> None:
     woofer_step = payload["pipeline"][2]
     assert woofer_step["channels"] == [0, 2]
     woofer_step["channels"] = [0]
-    payload["pipeline"].insert(
-        3,
-        {
-            "type": "Filter",
-            "channels": [2],
-            "names": list(woofer_step["names"]),
-        },
-    )
-
-    graph = classify_camilla_graph(
-        topology=_active_topology("stereo", "active_2_way"),
-        text=_dump_baseline(base, payload),
-    )
-
-    assert graph.allowed is False
-    assert "active_output_driver_chain_not_grouped" in _baseline_codes(graph)
+    payload["pipeline"].insert(3, {**woofer_step, "channels": [2]})
 
 
-@pytest.mark.parametrize(
-    "channels",
-    [["0", "2"], [0.9, 2.9], [0, 0]],
-    ids=["quoted", "fractional", "duplicate"],
-)
-def test_baseline_grouped_chain_requires_exact_integer_channels(channels) -> None:
-    base = _active_baseline_yaml("stereo", 2)
+def _gain(gain: object, *, mute: bool = False) -> dict:
+    return {"type": "Gain", "parameters": {"gain": gain, "inverted": False, "mute": mute}}
+
+
+def _delay(ms: float) -> dict:
+    return {"type": "Delay", "parameters": {"delay": ms, "unit": "ms"}}
+
+
+def _peak(freq: float) -> dict:
+    return {"type": "Biquad", "parameters": {"type": "Peaking", "freq": freq, "q": 1.0, "gain": 60.0}}
+
+
+_CHAIN = "active_output_driver_chain_unrecognized"
+_TAIL = "active_output_post_limiter_filter_unsafe"
+_ORDER = "active_output_limiter_order_invalid"
+_CEILING = "active_output_delay_ceiling_exceeded"
+_SPLIT_AGAIN = {"type": "Mixer", "name": "split_active_2way"}
+
+
+@pytest.mark.parametrize(("edit", "code"), [
+    pytest.param(edit, code, id=name) for name, edit, code in [
+        ("headroom_unwired", _put("pipeline", 0, "names", to=[]), "active_baseline_headroom_unwired"),
+        ("positive_headroom_gain", _put("filters", "active_baseline_headroom", "parameters", "gain", to=2.0),
+         "active_baseline_headroom_invalid"),
+        ("missing_driver_chain",
+         _put("pipeline", 2, "names", to=["as_woofer_woofer_tweeter_lp", "as_woofer_delay"]), _CHAIN),
+        ("positive_driver_gain", _put("filters", "as_woofer_baseline_gain", "parameters", "gain", to=3.0), _CHAIN),
+        ("positive_limiter_clip",
+         _put("filters", "as_woofer_baseline_limiter", "parameters", "clip_limit", to=1.0), _CHAIN),
+        ("positive_tweeter_limiter_clip",
+         _put("filters", "as_tweeter_baseline_limiter", "parameters", "clip_limit", to=6.0), _CHAIN),
+        ("unknown_output_routed", _put("mixers", "split_active_2way", "channels", "out", to=3),
+         "active_baseline_routes_unknown_outputs"),
+        ("non_limiter_drive_protection", _put("filters", "as_woofer_baseline_limiter", "type", to="Gain"), _CHAIN),
+        ("tweeter_without_highpass", _put("pipeline", 3, "names", to=[
+            "as_tweeter_delay", "as_tweeter_baseline_gain", "as_tweeter_baseline_limiter"]), _CHAIN),
+        ("post_split_gain", _tail([0, 1], forged=_gain(60.0)), "active_output_gain_positive"),
+        ("post_split_nan_gain", _tail([0, 1], forged=_gain(float("nan"))), "active_output_gain_positive"),
+        ("post_limiter_peq", _tail([0, 1], forged=_peak(2000.0)), _TAIL),
+        ("post_limiter_peq_on_a_quoted_channel", _tail(["0"], forged=_peak(2000.0)), _TAIL),
+        ("rear_mute_gain_bool", _tail([0], as_out0_rear_pending_mute=_gain(False)), _TAIL),
+        ("rear_mute_gain_string", _tail([0], as_out0_rear_pending_mute=_gain("0")), _TAIL),
+        ("rear_mute_is_a_delay", _tail([0], as_out0_rear_pending_mute=_delay(1.0)), _TAIL),
+        ("rear_mute_of_another_output", _tail([0], as_out1_rear_pending_mute=_gain(0.0, mute=True)), _TAIL),
+        ("a_commission_trim", _tail([0], as_commission_trim=_gain(-3.0)), _TAIL),
+        ("tweeter_boost_before_limiter",
+         _before("as_tweeter_baseline_limiter", 3, "forged", _peak(100.0)), _CHAIN),
+        ("delay_of_the_wrong_type", _put("filters", "as_tweeter_delay", to=_gain(-3.0)), _CHAIN),
+        ("huge_integer_delay", _put("filters", "as_tweeter_delay", "parameters", "delay", to=10**400), _CHAIN),
+        ("non_string_chain_name", _before("as_tweeter_baseline_limiter", 3, 123), _CHAIN),
+        ("second_split_between", lambda payload: payload["pipeline"].insert(3, _SPLIT_AGAIN),
+         "active_graph_mixer_sequence_invalid"),
+        ("second_split_after", lambda payload: payload["pipeline"].append(_SPLIT_AGAIN),
+         "active_graph_mixer_sequence_invalid"),
+        ("limiter_before_the_split", _limiter_before_the_split, _ORDER),
+        ("second_limiter", _tail([0], "as_woofer_baseline_limiter"), _ORDER),
+        ("stacked_delays", _tail([0], forged_1=_delay(15.0), forged_2=_delay(15.0)), _CEILING),
+        ("delay_plus_tail", _delay_and_tail, _CEILING),
+        ("oversize_delay", _before("as_woofer_woofer_tweeter_lp", 2, "forged", _delay(30.0)), _CEILING),
+        ("mismatched_crossover_pair",
+         _put("filters", "as_tweeter_woofer_tweeter_hp", "parameters", "freq", to=1200.0),
+         "active_output_crossover_pair_mismatch"),
+    ]
+])
+def test_a_tampered_baseline_is_blocked(edit, code: str) -> None:
+    _assert_tamper_is_blocked("mono", edit, code)
+
+
+@pytest.mark.parametrize("edit", [
+    pytest.param(_ungrouped_role, id="ungrouped"),
+    pytest.param(_put("pipeline", 2, "channels", to=["0", "2"]), id="quoted"),
+    pytest.param(_put("pipeline", 2, "channels", to=[0.9, 2.9]), id="fractional"),
+    pytest.param(_put("pipeline", 2, "channels", to=[0, 0]), id="duplicate"),
+])
+def test_a_stereo_role_chain_must_stay_grouped_on_exact_channels(edit) -> None:
+    _assert_tamper_is_blocked("stereo", edit, "active_output_driver_chain_not_grouped")
+
+
+def _assert_tamper_is_blocked(layout: str, edit, code: str) -> None:
+    base = _active_baseline_yaml(layout, 2)
     payload = yaml.safe_load(base)
-    payload["pipeline"][2]["channels"] = channels
-
+    edit(payload)
+    assert payload != yaml.safe_load(base)
     graph = classify_camilla_graph(
-        topology=_active_topology("stereo", "active_2_way"),
-        text=_dump_baseline(base, payload),
-    )
+        topology=_active_topology(layout, "active_2_way"), text=_dump_baseline(base, payload))
 
     assert graph.allowed is False
-    assert "active_output_driver_chain_not_grouped" in _baseline_codes(graph)
+    assert code in _baseline_codes(graph)
 
 
 # --- PR-3: preference EQ rides at unity in the active baseline, pre-split ---
