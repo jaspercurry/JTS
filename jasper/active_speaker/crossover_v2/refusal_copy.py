@@ -658,12 +658,9 @@ _STORE_COPY: dict[str, str] = {
     "commissioning_evidence_invalid_path": "A saved measurement file has a path the speaker does not accept.",
     "commissioning_evidence_malformed": "A saved measurement file is not valid.",
     "commissioning_evidence_missing": "A saved measurement file is missing.",
-    "commissioning_evidence_not_canonical": "A saved measurement file is not in the exact form the speaker writes.",
-    "commissioning_evidence_not_regular": "A saved measurement entry is a link or another kind of entry, not a regular file.",
     "commissioning_evidence_path_conflict": "A saved measurement file already holds different data, and a saved file is "
                                             "written only once.",
     "commissioning_evidence_persist_failed": "The speaker could not save this measurement.",
-    "commissioning_evidence_persist_outcome_unknown": "The speaker could not confirm that this measurement was saved.",
     "commissioning_evidence_too_large": "A saved measurement file is larger than its size limit.",
     "commissioning_evidence_wrong_authority": "The saved measurements belong to another session, or the session cannot "
                                               "be opened.",

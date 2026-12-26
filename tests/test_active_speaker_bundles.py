@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import logging
+import uuid
 from pathlib import Path
 
 import pytest
@@ -14,12 +15,6 @@ import pytest
 from jasper.active_speaker import bundles
 from jasper.active_speaker import bundles as active_bundles
 from jasper.audio_measurement import bundles as shared_bundles
-from jasper.audio_measurement.admission.excitation_artifacts import (
-    ADMISSION_AUTHORITY_MARKER,
-    AdmissionArtifactError,
-    AdmissionArtifactErrorCode,
-    create_admission_authority,
-)
 from jasper.audio_measurement.bundles import read_artifact_manifest
 from tests._log_events import event_fields
 from tests.active_speaker_fixtures import mono_output_topology
@@ -101,42 +96,28 @@ def test_open_bundle_info_json_is_a_manifest_artifact(tmp_path: Path) -> None:
     assert entry["byte_size"] == (bundle_dir / "info.json").stat().st_size
 
 
-def test_new_bundle_is_reopenable_production_admission_authority(
-    tmp_path: Path,
-) -> None:
+def test_an_older_build_can_open_a_new_bundle(tmp_path: Path, monkeypatch) -> None:
+    """A rolled-back speaker reads a round only when this file has these exact bytes."""
+    monkeypatch.setattr(bundles.uuid, "uuid4", lambda: uuid.UUID("0123456789ab4def8123456789abcdef"))
     info = _open(tmp_path)
-    bundle_dir = Path(info["bundle_dir"])
 
-    first = bundles.open_bundle_admission_authority(
-        bundle_dir,
-        expected_session_id=info["session_id"],
-    )
-    second = bundles.open_bundle_admission_authority(
-        bundle_dir,
-        expected_session_id=info["session_id"],
+    assert (Path(info["bundle_dir"]) / "admission_authority.json").read_bytes() == (
+        b'{"admission_artifact_contract_version":1,"bundle_id":"0123456789ab",'
+        b'"bundle_kind":"jts_active_speaker_commissioning_bundle",'
+        b'"fingerprint":"4e0f2c31410bdc6875426143e56fa042abdae2cdee0432576eb02b7ee1d44e20",'
+        b'"kind":"jts_excitation_admission_authority","schema_version":1}'
     )
 
-    assert first == second
-    assert first.directory == bundle_dir
-    assert first.marker.relative_path == ADMISSION_AUTHORITY_MARKER
 
+@pytest.mark.parametrize("before, after", [(0o2750, 0o2750), (0o700, 0o750)])
+def test_directory_mode_keeps_an_inherited_setgid_bit(tmp_path: Path, before: int, after: int) -> None:
+    directory = tmp_path / "session"
+    directory.mkdir()
+    directory.chmod(before)
 
-def test_historical_bundle_without_marker_is_never_upgraded(
-    tmp_path: Path,
-) -> None:
-    info = _open(tmp_path)
-    bundle_dir = Path(info["bundle_dir"])
-    marker = bundle_dir / ADMISSION_AUTHORITY_MARKER
-    marker.unlink()
+    bundles.ensure_directory_mode(directory)
 
-    with pytest.raises(AdmissionArtifactError) as raised:
-        bundles.open_bundle_admission_authority(
-            bundle_dir,
-            expected_session_id=info["session_id"],
-        )
-
-    assert raised.value.code is AdmissionArtifactErrorCode.AUTHORITY_MISSING
-    assert not marker.exists()
+    assert directory.stat().st_mode & 0o7777 == after
 
 
 def test_open_bundle_mints_a_fresh_session_each_call(tmp_path: Path) -> None:
@@ -340,16 +321,11 @@ def test_enforce_retention_deletes_oldest_first_by_started_at(
     assert Path(newest["bundle_dir"]).exists()
 
 
-def test_enforce_retention_counts_and_deletes_partial_authority_dirs(
+def test_enforce_retention_counts_and_deletes_partial_dirs(
     tmp_path: Path,
 ) -> None:
     partial = tmp_path / "partial-session"
-    create_admission_authority(
-        partial,
-        bundle_kind=bundles.BUNDLE_KIND,
-        bundle_id=partial.name,
-    )
-    assert not (partial / "info.json").exists()
+    partial.mkdir()
 
     bundles.enforce_retention(tmp_path, max_bytes=0, max_bundles=0)
 
