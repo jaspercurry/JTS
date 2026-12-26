@@ -15,7 +15,6 @@ import subprocess
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -90,7 +89,6 @@ _BLUETOOTH_SETTLE_SECONDS = 0.25
 _BLUETOOTH_DBUS_TIMEOUT_SEC = 0.75
 _BLUETOOTH_BLUEZ_ATTEMPTS = 3
 
-StatusWriter = Callable[[str, Mapping[str, Any]], None]
 SystemctlRunner = Callable[[str, bool], tuple[int, str]]
 UnitRunner = Callable[[str, str], tuple[int, str]]
 UnitProbe = Callable[[str], bool | None]
@@ -109,17 +107,16 @@ def _publish_reconcile_status(
     path: str | None,
     intent_fingerprint: str,
     outcomes: Mapping[str, Mapping[str, str]],
-    writer: StatusWriter | None,
 ) -> bool:
     if path is None:
         return True
-    payload: Mapping[str, Any] = {
+    payload = {
         "completed_monotonic_ns": time.monotonic_ns(),
         "intent_fingerprint": intent_fingerprint,
         "sources": dict(outcomes),
     }
     try:
-        (writer or _default_write_status)(path, payload)
+        _default_write_status(path, payload)
     except (OSError, RuntimeError, TypeError, ValueError) as exc:
         log_event(
             logger,
@@ -295,6 +292,11 @@ def _check_result(rc: int, detail: str, operation: str) -> None:
         raise RuntimeError(f"{operation} failed: {detail or f'rc={rc}'}")
 
 
+def _systemctl(ops: ReconcileOps, unit: str, verb: str) -> None:
+    rc, detail = ops.run_unit(unit, verb)
+    _check_result(rc, detail, f"systemctl {verb} {unit}")
+
+
 def _ensure_enabled(ops: ReconcileOps, unit: str, desired: bool) -> bool:
     current = ops.unit_enabled(unit)
     if current is desired:
@@ -311,17 +313,15 @@ def _ensure_active(
     unit: str,
     desired: bool,
     *,
-    force: bool = False,
     failed_state_preflighted: bool = False,
 ) -> bool:
     current = ops.unit_active(unit)
-    if current is desired and not force:
+    if current is desired:
         return _reset_failed_if_needed(ops, unit) if not desired else False
     if desired and not failed_state_preflighted:
         _reset_failed_if_needed(ops, unit)
     verb = "start" if desired else "stop"
-    rc, detail = ops.run_unit(unit, verb)
-    _check_result(rc, detail, f"systemctl {verb} {unit}")
+    _systemctl(ops, unit, verb)
     if ops.unit_active(unit) is not desired:
         raise RuntimeError(f"{unit} active state did not converge to {desired}")
     if not desired:
@@ -337,28 +337,30 @@ def _reset_failed_if_needed(ops: ReconcileOps, unit: str) -> bool:
         raise RuntimeError(f"could not determine whether {unit} is failed")
     if not failed:
         return False
-    rc, detail = ops.run_unit(unit, "reset-failed")
-    _check_result(rc, detail, f"systemctl reset-failed {unit}")
+    _systemctl(ops, unit, "reset-failed")
     if ops.unit_failed(unit) is not False:
         raise RuntimeError(f"{unit} failed state did not reset to inactive")
     return True
 
 
-def _attempt_teardown(
-    errors: list[str],
-    operation: str,
-    action: Callable[[], object],
-) -> None:
-    """Run one safe teardown step and retain a bounded error for the caller."""
+class _Teardown:
+    """Off and parking are safety transitions: a failed step never prevents a later
+    one, and :meth:`finish` raises every failure as one error."""
 
-    from dbus_next.errors import (
-        DBusError,
-    )  # lazy: import cost, dbus_next must stay out of the resident daemons (ADR-0226)
+    def __init__(self) -> None:
+        self.errors: list[str] = []
 
-    try:
-        action()
-    except (DBusError, OSError, RuntimeError, TimeoutError, ValueError) as exc:
-        errors.append(f"{operation}: {exc}")
+    def attempt(self, step: str, action: Callable[..., Any], *args: object) -> Any:
+        """The action's result; None when it failed."""
+        try:
+            return action(*args)
+        except (OSError, RuntimeError, TimeoutError, ValueError) as exc:
+            self.errors.append(f"{step}: {exc}")
+            return None
+
+    def finish(self) -> None:
+        if self.errors:
+            raise RuntimeError("; ".join(self.errors))
 
 
 def _reconcile_systemd_source(
@@ -372,62 +374,30 @@ def _reconcile_systemd_source(
         raise RuntimeError(f"{source.value} has no systemd intent unit")
     if lifecycle.intent_unit not in lifecycle.runtime_units:
         raise RuntimeError(f"{source.value} lifecycle declaration is incomplete")
-    effective_on = desired and allowed
     # All source-owned runtime units mirror the same persisted intent. Leaving
     # AirPlay's nqptp companion enabled would let a boot or a later
     # role-restoration pass revive part of a source the household turned off.
-    if effective_on:
+    if not (desired and allowed):
+        teardown = _Teardown()
         for unit in lifecycle.runtime_units:
-            _ensure_enabled(ops, unit, True)
-        # Clear every owned latch before the first start: the intent unit may pull
-        # companions in through Requires=, so resetting a companion only when its
-        # own verification turn arrives is too late.
-        for unit in lifecycle.runtime_units:
-            _reset_failed_if_needed(ops, unit)
-    else:
-        # Off and follower parking are safety transitions: a failed unit-file
-        # mutation must not prevent later resources from being stopped.
-        teardown_errors: list[str] = []
-        for unit in lifecycle.runtime_units:
-            _attempt_teardown(
-                teardown_errors,
-                f"set {unit} enabled={desired}",
-                partial(_ensure_enabled, ops, unit, desired),
+            teardown.attempt(
+                f"set {unit} enabled={desired}", _ensure_enabled, ops, unit, desired,
             )
         for unit in lifecycle.runtime_units:
-            _attempt_teardown(
-                teardown_errors,
-                f"stop {unit}",
-                partial(
-                    _ensure_active,
-                    ops,
-                    unit,
-                    False,
-                    force=False,
-                ),
-            )
-        if teardown_errors:
-            raise RuntimeError("; ".join(teardown_errors))
+            teardown.attempt(f"stop {unit}", _ensure_active, ops, unit, False)
+        teardown.finish()
         return "parked" if desired else "off"
 
-    # Stop the intent unit first so it releases its companions cleanly; start it
-    # first so systemd's Requires=/After= graph establishes them.
-    _ensure_active(
-        ops,
-        lifecycle.intent_unit,
-        effective_on,
-        force=False,
-        failed_state_preflighted=True,
-    )
     for unit in lifecycle.runtime_units:
-        if unit != lifecycle.intent_unit:
-            _ensure_active(
-                ops,
-                unit,
-                effective_on,
-                force=False,
-                failed_state_preflighted=True,
-            )
+        _ensure_enabled(ops, unit, True)
+    # Clear every owned latch before the first start: the intent unit may pull
+    # companions in through Requires=, so resetting a companion only when its
+    # own verification turn arrives is too late.
+    for unit in lifecycle.runtime_units:
+        _reset_failed_if_needed(ops, unit)
+    # The intent unit first, so systemd's Requires=/After= graph establishes them.
+    for unit in sorted(lifecycle.runtime_units, key=lambda u: u != lifecycle.intent_unit):
+        _ensure_active(ops, unit, True, failed_state_preflighted=True)
     return "on"
 
 
@@ -449,55 +419,35 @@ def _reconcile_usbsink(
     # keep the management transport alive so a deploy running over NCM cannot sever
     # itself. Stable host/unsupported states stop the composite owner completely.
     if not usb_role.gadget_available:
-        hardware_teardown_errors: list[str] = []
-        _attempt_teardown(
-            hardware_teardown_errors,
-            f"disable {unit} while USB gadget unavailable",
-            lambda: _ensure_enabled(ops, unit, False),
+        teardown = _Teardown()
+        teardown.attempt(
+            f"disable {unit} while USB gadget unavailable", _ensure_enabled, ops, unit, False,
         )
-        _attempt_teardown(
-            hardware_teardown_errors,
-            f"stop {unit} while USB gadget unavailable",
-            lambda: _ensure_active(ops, unit, False, force=False),
+        teardown.attempt(
+            f"stop {unit} while USB gadget unavailable", _ensure_active, ops, unit, False,
         )
-        if usb_role.management_transport_available:
-            if ops.usb_audio_present():
-                _attempt_teardown(
-                    hardware_teardown_errors,
-                    f"recompose {gadget} to management-only while role changes",
-                    lambda: _check_result(
-                        *ops.run_unit(gadget, "restart"),
-                        f"systemctl restart {gadget}",
-                    ),
-                )
-        else:
-            _attempt_teardown(
-                hardware_teardown_errors,
+        if not usb_role.management_transport_available:
+            teardown.attempt(
                 f"stop {gadget} while USB gadget unavailable",
-                lambda: _ensure_active(ops, gadget, False, force=False),
+                _ensure_active, ops, gadget, False,
+            )
+        elif ops.usb_audio_present():
+            teardown.attempt(
+                f"recompose {gadget} to management-only while role changes",
+                _systemctl, ops, gadget, "restart",
             )
         if ops.usb_audio_present():
-            hardware_teardown_errors.append(
-                "USB audio function remained after gadget withdrawal"
-            )
+            teardown.errors.append("USB audio function remained after gadget withdrawal")
         else:
-            _attempt_teardown(
-                hardware_teardown_errors,
-                f"start {USB_COUPLING_UNIT}",
-                lambda: _check_result(
-                    *ops.run_unit(USB_COUPLING_UNIT, "start"),
-                    f"systemctl start {USB_COUPLING_UNIT}",
-                ),
+            teardown.attempt(
+                f"start {USB_COUPLING_UNIT}", _systemctl, ops, USB_COUPLING_UNIT, "start",
             )
-        if hardware_teardown_errors:
-            raise RuntimeError("; ".join(hardware_teardown_errors))
+        teardown.finish()
         if not desired:
             return "off"
         return "unavailable" if allowed else "parked"
 
-    effective_on = desired and allowed
-
-    if effective_on:
+    if desired and allowed:
         try:
             _ensure_enabled(ops, unit, True)
             # Arm fan-in's direct lane before the gadget advertises the
@@ -508,8 +458,7 @@ def _reconcile_usbsink(
                 # lane separately below. See ADR-0191.
                 ops.run_unit(USB_COUPLING_UNIT, "start")
             if not ops.usb_audio_present():
-                rc, detail = ops.run_unit(gadget, "restart")
-                _check_result(rc, detail, f"systemctl restart {gadget}")
+                _systemctl(ops, gadget, "restart")
             _ensure_active(ops, unit, True)
             if not ops.usb_audio_present():
                 raise RuntimeError("USB audio function did not appear after recompose")
@@ -527,58 +476,31 @@ def _reconcile_usbsink(
             # Preserve the NCM management link on failed On; see ADR-0191.
             raise RuntimeError(f"USB On transition failed: {exc}") from exc
 
-    # Off and follower parking are safety transitions. Keep going through stop,
-    # NCM-only recompose and coupling disarm even if the enablement mirror cannot
-    # be repaired.
-    teardown_errors: list[str] = []
-
-    _attempt_teardown(
-        teardown_errors,
-        f"set {unit} enabled={desired}",
-        lambda: _ensure_enabled(ops, unit, desired),
+    # Even if the enablement mirror cannot be repaired: stop, NCM-only recompose and
+    # coupling disarm still run.
+    teardown = _Teardown()
+    teardown.attempt(
+        f"set {unit} enabled={desired}", _ensure_enabled, ops, unit, desired,
     )
-    _attempt_teardown(
-        teardown_errors,
-        f"stop {unit}",
-        lambda: _ensure_active(ops, unit, False, force=False),
-    )
+    teardown.attempt(f"stop {unit}", _ensure_active, ops, unit, False)
     if ops.usb_audio_present():
-        _attempt_teardown(
-            teardown_errors,
-            f"recompose {gadget}",
-            lambda: _check_result(
-                *ops.run_unit(gadget, "restart"),
-                f"systemctl restart {gadget}",
-            ),
+        teardown.attempt(f"recompose {gadget}", _systemctl, ops, gadget, "restart")
+    if ops.usb_audio_present():
+        teardown.attempt(
+            f"stop {gadget} after failed UAC2 withdrawal", _systemctl, ops, gadget, "stop",
         )
     if ops.usb_audio_present():
-        _attempt_teardown(
-            teardown_errors,
-            f"stop {gadget} after failed UAC2 withdrawal",
-            lambda: _check_result(
-                *ops.run_unit(gadget, "stop"),
-                f"systemctl stop {gadget}",
-            ),
-        )
-    audio_withdrawn = not ops.usb_audio_present()
-    if not audio_withdrawn:
-        teardown_errors.append(
+        teardown.errors.append(
             "USB audio function remained after recompose; direct capture left armed"
         )
-    # Even when the unit is already Off and the live fan-in probe is absent: a
-    # stale JASPER_FANIN_USB_DIRECT=enabled can survive a down daemon and re-arm on
-    # a later start despite Off or follower parking.
-    if audio_withdrawn:
-        _attempt_teardown(
-            teardown_errors,
-            f"start {USB_COUPLING_UNIT}",
-            lambda: _check_result(
-                *ops.run_unit(USB_COUPLING_UNIT, "start"),
-                f"systemctl start {USB_COUPLING_UNIT}",
-            ),
+    else:
+        # Even when the unit is already Off and the live fan-in probe is absent: a
+        # stale JASPER_FANIN_USB_DIRECT=enabled can survive a down daemon and re-arm
+        # on a later start despite Off or follower parking.
+        teardown.attempt(
+            f"start {USB_COUPLING_UNIT}", _systemctl, ops, USB_COUPLING_UNIT, "start",
         )
-    if teardown_errors:
-        raise RuntimeError("; ".join(teardown_errors))
+    teardown.finish()
     return "parked" if desired else "off"
 
 
@@ -650,117 +572,58 @@ def _reconcile_bluetooth(
     ops: ReconcileOps,
 ) -> str:
     lifecycle = local_source_lifecycle(Source.BLUETOOTH)
-    effective_on = desired and allowed
     start_order = (
         "bluealsa.service",
         "bluealsa-aplay.service",
         "bt-agent.service",
     )
-    stop_order = tuple(reversed(start_order))
     if set(start_order) != set(lifecycle.runtime_units):
         raise RuntimeError("Bluetooth lifecycle declaration is incomplete")
 
     # Household intent on all three units preserves boot state; role park/restore
     # comes back through this same coordinator.
-    teardown_errors: list[str] = []
-
-    if effective_on:
+    if desired and allowed:
         for unit in start_order:
             _ensure_enabled(ops, unit, True)
-    else:
-        for unit in start_order:
-            _attempt_teardown(
-                teardown_errors,
-                f"set {unit} enabled={desired}",
-                partial(_ensure_enabled, ops, unit, desired),
-            )
-
-    def reconcile_accessories() -> None:
-        # The owner's freshness barrier is the request file it claims, see
-        # jasper.bluetooth.accessory_request.request_reconcile.
-        request_reconcile("source-intent")
-
-    if desired and not allowed:
-        # Parking suppresses local playback/advertising, not the shared radio.
-        # In particular, do not create a new RF-kill block that grouping's
-        # ordinary start-if-enabled restore has no authority to clear.
-        for unit in stop_order:
-            _attempt_teardown(
-                teardown_errors,
-                f"stop {unit}",
-                partial(
-                    _ensure_active,
-                    ops,
-                    unit,
-                    False,
-                    force=False,
-                ),
-            )
-        _attempt_teardown(
-            teardown_errors,
-            "reconcile Bluetooth accessories",
-            reconcile_accessories,
-        )
-        if teardown_errors:
-            raise RuntimeError("; ".join(teardown_errors))
-        return "parked"
-
-    if effective_on:
         _ensure_active(ops, BLUETOOTH_SERVICE, True)
         _wait_for_bluetooth_radio(ops)
         _rfkill_converge(ops, False)
         _bluez_power_converge(ops, True)
         for unit in start_order:
             _ensure_active(ops, unit, True)
-        reconcile_accessories()
+        request_reconcile("source-intent")
         return "on"
 
-    # Off is fail-closed: attempt every teardown step even if an earlier service
-    # refuses to stop. RF-kill is the strongest final guard, so a bluealsa or BlueZ
-    # failure must never prevent that attempt.
-    for unit in stop_order:
-        _attempt_teardown(
-            teardown_errors,
-            f"stop {unit}",
-            partial(
-                _ensure_active,
-                ops,
-                unit,
-                False,
-                force=False,
-            ),
+    teardown = _Teardown()
+    for unit in start_order:
+        teardown.attempt(
+            f"set {unit} enabled={desired}", _ensure_enabled, ops, unit, desired,
         )
-    _attempt_teardown(
-        teardown_errors,
-        f"start {BLUETOOTH_SERVICE} control plane",
-        lambda: _ensure_active(ops, BLUETOOTH_SERVICE, True),
+    for unit in reversed(start_order):
+        teardown.attempt(f"stop {unit}", _ensure_active, ops, unit, False)
+    # Parking suppresses local playback/advertising, not the shared radio. In
+    # particular, do not create a new RF-kill block that grouping's ordinary
+    # start-if-enabled restore has no authority to clear.
+    if not desired:
+        teardown.attempt(
+            f"start {BLUETOOTH_SERVICE} control plane",
+            _ensure_active, ops, BLUETOOTH_SERVICE, True,
+        )
+        # RF-kill is the strongest final guard, so a bluealsa or BlueZ failure must
+        # never prevent that attempt. A conclusively absent adapter is already
+        # safe-Off, and must not make a household Off request fail.
+        radio: BluetoothRfkillState | None = teardown.attempt(
+            "wait for Bluetooth radio",
+            lambda: _wait_for_bluetooth_radio(ops, required=False),
+        )
+        if radio is not None and radio.present:
+            teardown.attempt("set BlueZ Powered=false", _bluez_power_converge, ops, False)
+            teardown.attempt("RF-kill Bluetooth", _rfkill_converge, ops, True)
+    teardown.attempt(
+        "reconcile Bluetooth accessories", request_reconcile, "source-intent",
     )
-    radio_state: BluetoothRfkillState | None = None
-    try:
-        # A conclusively absent adapter is already safe-Off, and must not make a
-        # household Off request fail.
-        radio_state = _wait_for_bluetooth_radio(ops, required=False)
-    except (OSError, RuntimeError, TimeoutError, ValueError) as exc:
-        teardown_errors.append(f"wait for Bluetooth radio: {exc}")
-    if radio_state is not None and radio_state.present:
-        _attempt_teardown(
-            teardown_errors,
-            "set BlueZ Powered=false",
-            lambda: _bluez_power_converge(ops, False),
-        )
-        _attempt_teardown(
-            teardown_errors,
-            "RF-kill Bluetooth",
-            lambda: _rfkill_converge(ops, True),
-        )
-    _attempt_teardown(
-        teardown_errors,
-        "reconcile Bluetooth accessories",
-        reconcile_accessories,
-    )
-    if teardown_errors:
-        raise RuntimeError("; ".join(teardown_errors))
-    return "off"
+    teardown.finish()
+    return "parked" if desired else "off"
 
 
 def _apply_source(
@@ -794,12 +657,7 @@ def _reconcile_once(
     env_path: str = SOURCE_INTENT_ENV,
     ops: ReconcileOps | None = None,
     status_path: str | None = None,
-    status_writer: StatusWriter | None = None,
 ) -> int:
-    from dbus_next.errors import (
-        DBusError,
-    )  # lazy: import cost, dbus_next must stay out of the resident daemons (ADR-0226)
-
     operations = ops or default_reconcile_ops()
 
     failures = 0
@@ -840,7 +698,6 @@ def _reconcile_once(
             path=status_path,
             intent_fingerprint="",
             outcomes=failure_outcomes,
-            writer=status_writer,
         )
         return 1
 
@@ -875,77 +732,34 @@ def _reconcile_once(
             if desired
             else "disabled"
         )
+        ok, reason = source not in invalid_sources, ""
         try:
             effective = _apply_source(source, desired, allowed, operations)
-        except (
-            DBusError,
-            OSError,
-            RuntimeError,
-            TimeoutError,
-            ValueError,
-        ) as exc:
+            if not ok:
+                reason = "invalid_intent_fail_closed"
+            elif source == Source.USBSINK and effective == "unavailable":
+                reason = operations.usb_port_role().reason
+            applied += 1
+        except (OSError, RuntimeError, TimeoutError, ValueError) as exc:
             failures += 1
-            failure_reason = str(exc)[:300]
-            outcomes[source.value] = {
-                "desired": desired_label,
-                "effective": "degraded",
-                "result": "failed",
-                "reason": failure_reason,
-            }
-            log_event(
-                logger,
-                "source.reconcile",
-                source=source.value,
-                desired=desired_label,
-                effective="degraded",
-                result="failed",
-                reason=failure_reason,
-                level=logging.WARNING,
-            )
-            continue
-        applied += 1
-        if source in invalid_sources:
-            outcomes[source.value] = {
-                "desired": "invalid",
-                "effective": effective,
-                "result": "failed",
-                "reason": "invalid_intent_fail_closed",
-            }
-            log_event(
-                logger,
-                "source.reconcile",
-                source=source.value,
-                desired="invalid",
-                effective=effective,
-                result="failed",
-                reason="invalid_intent_fail_closed",
-                level=logging.WARNING,
-            )
-        else:
-            success_reason = ""
-            if source == Source.USBSINK and effective == "unavailable":
-                success_reason = operations.usb_port_role().reason
-            outcomes[source.value] = {
-                "desired": desired_label,
-                "effective": effective,
-                "result": "ok",
-                "reason": success_reason,
-            }
-            log_event(
-                logger,
-                "source.reconcile",
-                source=source.value,
-                desired=desired_label,
-                effective=effective,
-                result="ok",
-                reason=success_reason,
-            )
+            ok, effective, reason = False, "degraded", str(exc)[:300]
+        outcomes[source.value] = {
+            "desired": desired_label,
+            "effective": effective,
+            "result": "ok" if ok else "failed",
+            "reason": reason,
+        }
+        log_event(
+            logger,
+            "source.reconcile",
+            level=logging.INFO if ok else logging.WARNING,
+            fields={"source": source.value, **outcomes[source.value]},
+        )
 
     if not _publish_reconcile_status(
         path=status_path,
         intent_fingerprint=fingerprint,
         outcomes=outcomes,
-        writer=status_writer,
     ):
         failures += 1
     log_event(
@@ -979,7 +793,6 @@ def reconcile(
     env_path: str = SOURCE_INTENT_ENV,
     ops: ReconcileOps | None = None,
     status_path: str | None = None,
-    status_writer: StatusWriter | None = None,
     invalidate_status_before: bool = False,
 ) -> int:
     """Serialize and converge every source to the latest persisted intent.
@@ -1007,7 +820,6 @@ def reconcile(
                 env_path=env_path,
                 ops=ops,
                 status_path=status_path,
-                status_writer=status_writer,
             )
     except TimeoutError as exc:
         if invalidate_status_before and status_path is not None:
