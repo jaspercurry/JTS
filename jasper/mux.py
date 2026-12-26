@@ -564,7 +564,8 @@ class Mux:
 
         if target is not None and target != self._winner:
             async with self._transition_lock:
-                if self._manual_source is not None:
+                # A manual pick or a test gate may have taken the lock first.
+                if self._manual_source is not None or self._test_fanin_label is not None:
                     return
                 prev_winner = self._winner or Source.IDLE
                 selected = await self._transition_to_source_locked(
@@ -602,7 +603,11 @@ class Mux:
                     # Camilla sits at the push pin; hand it the idle level
                     # through the same handoff as any switch.
                     async with self._transition_lock:
-                        if self._manual_source is not None or self._winner != stopped:
+                        if (
+                            self._manual_source is not None
+                            or self._test_fanin_label is not None
+                            or self._winner != stopped
+                        ):
                             return
                         await self._transition_to_source_locked(
                             stopped,
@@ -985,7 +990,7 @@ class Mux:
     async def _reassert_manual_source(self) -> None:
         async with self._transition_lock:
             source = self._manual_source
-            if source is None:
+            if source is None or self._test_fanin_label is not None:
                 return
             with contextlib.suppress(Exception):
                 await self._fanin_select(source, reason="manual_tick")
@@ -996,7 +1001,7 @@ class Mux:
         self, current: dict[Source, bool],
     ) -> None:
         async with self._transition_lock:
-            if self._manual_source is not None:
+            if self._manual_source is not None or self._test_fanin_label is not None:
                 return
             winner = self._winner
             if winner is None or not current.get(winner, False):

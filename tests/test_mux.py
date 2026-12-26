@@ -861,6 +861,36 @@ async def test_a_held_test_gate_keeps_the_lane_whatever_plays(mux, probes, pin):
 
 
 @pytest.mark.parametrize(
+    ("pin", "winner", "playing"),
+    [(S, S, (S,)), (None, S, (S,)), (None, A, (S,)), (None, S, ())],
+    ids=["manual", "winner-plays-on", "switch", "push-winner-stopped"],
+)
+async def test_a_tick_queued_behind_a_test_claim_leaves_the_lane_alone(
+    mux, probes, pin, winner, playing,
+):
+    """The tick passed its first gate check before the owner's claim landed."""
+    _stub_pauses(mux)
+    mux._manual_source, mux._winner = pin, winner
+    mux._state.playing = {source: source is winner for source in MUSIC_SOURCES}
+    probes.play(*playing)
+
+    async with mux._transition_lock:
+        claim = asyncio.create_task(
+            mux.select_test_fanin_label("correction", "correction-measurement"),
+        )
+        await asyncio.sleep(0)
+        tick = asyncio.create_task(mux._tick())
+        while not probes[U].await_count or mux._observation_lock.locked():
+            await asyncio.sleep(0)
+    await asyncio.gather(claim, tick)
+
+    assert [c.args[0] for c in mux_module.fanin_command.await_args_list] == [
+        "SELECT correction",
+    ]
+    assert mux._volume_coordinator.events == []
+
+
+@pytest.mark.parametrize(
     ("pin", "recorded"), [(A, True), (None, False)],
     ids=["restores-the-pin", "unrecorded-owner-restores-idle"],
 )
