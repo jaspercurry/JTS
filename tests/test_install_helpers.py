@@ -788,11 +788,15 @@ def test_the_live_source_tree_changes_only_on_a_finished_install(
         else ""
     )
     requirements = paths["repo"] / "deploy/.requirements-streambox.txt"
-    editable = f"--no-deps -e {install_dir}[streambox]"
-    staged_requirements = f"--require-hashes --no-deps -r {requirements}"
+    editable = f"--no-deps --no-build-isolation -e {install_dir}[streambox]"
+    staged_requirements = (
+        f"--require-hashes --no-deps --no-build-isolation -r {requirements}"
+    )
 
     if scenario in ("published", "orphaned_done_tree"):
         assert result.returncode == 0, result.stdout + result.stderr
+        tools = pip_calls.split("install --upgrade ")[1].splitlines()[0].split()
+        assert all("==" in tool for tool in tools), tools
         assert f"install {staged_requirements}" in pip_calls
         assert f"install {editable}" in pip_calls
         assert {p.name for p in install_dir.iterdir()} == {".venv", *_LIVE_ENTRIES}
@@ -1775,16 +1779,6 @@ def test_install_curl_fetches_are_bounded_and_retried():
                 assert "--max-time" in stripped, (path, stripped)
 
 
-def test_pip_toolchain_bootstrap_is_exact_pinned():
-    """An unpinned `--upgrade pip wheel` resolves a new toolchain on every deploy."""
-    text = "\n".join(_installer_shell_texts().values())
-    assert re.search(
-        r'pip" install --upgrade pip==\d+\.\d+(\.\d+)? wheel==\d+\.\d+(\.\d+)?',
-        text,
-    )
-    assert 'install --upgrade pip wheel' not in text
-
-
 @pytest.mark.parametrize("exported", [True, False])
 def test_install_stops_without_the_exported_requirements(tmp_path, exported):
     """There is no fallback to open version ranges."""
@@ -2194,42 +2188,29 @@ def test_a_low_memory_host_parks_its_audio_once(tmp_path, memtotal_kb, calls):
 
 
 @pytest.mark.parametrize(
-    ("source", "artifact", "step", "did"),
+    ("source", "artifact", "step"),
     [
         (
             "rust/src",
             "cache/target/release/jasper-fanin",
             "build_install_rust_daemon jasper-fanin $ROOT/cache",
-            ["park", "build"],
         ),
         (
             "c/jts-ring-ioplug/src",
             "cache/libasound_module_pcm_jts_ring.so",
             "build_install_jts_ring_ioplug $ROOT/cache",
-            ["park", "build"],
-        ),
-        (
-            "deploy/.requirements-full.txt",
-            "opt/.venv/pyvenv.cfg",
-            "install_staged_dependencies full",
-            ["park"],
         ),
     ],
 )
 def test_only_an_unchanged_source_and_artifact_skip_the_build_and_the_park(
-    tmp_path, source, artifact, step, did
+    tmp_path, source, artifact, step
 ):
     """`replaced`: another installer built into the same path without a stamp."""
     inputs = tmp_path / "repo" / source
     inputs.parent.mkdir(parents=True)
     inputs.write_text("one\n", encoding="utf-8")
-    pip = tmp_path / "opt/.venv/bin/pip"
-    pip.parent.mkdir(parents=True)
-    pip.write_text("#!/bin/sh\n", encoding="utf-8")
-    pip.chmod(0o755)
-    (tmp_path / "opt/.venv/pyvenv.cfg").touch()
     script = f"""
-ROOT={shlex.quote(str(tmp_path))}; REPO_DIR=$ROOT/repo; INSTALL_DIR=$ROOT/opt
+ROOT={shlex.quote(str(tmp_path))}; REPO_DIR=$ROOT/repo
 JTS_RING_IOPLUG_PROVENANCE=$ROOT/record; JTS_RING_ALSA_PLUGIN_DIR=$ROOT; FANIN_BIN=$ROOT/bin/fanin
 artifact=$ROOT/{artifact}
 chown() {{ :; }}; install_file_atomic() {{ :; }}; record_ring_ioplug_provenance() {{ :; }}
@@ -2252,7 +2233,80 @@ done
         for line in result.stdout.splitlines()
         if line.startswith("event ")
     ]
+    did = ["park", "build"]
     assert events == ["first", *did, "unchanged", "changed", *did, "replaced", *did]
+
+
+@pytest.mark.skipif(shutil.which("rsync") is None, reason="requires rsync")
+def test_pip_runs_only_for_a_new_input_or_a_damaged_venv(tmp_path):
+    """`reverted`: a failed run changed the venv, so the stamp of the old lock is
+    not true any more."""
+    (tmp_path / "repo/jasper").mkdir(parents=True)
+    (tmp_path / "repo/deploy").mkdir()
+    # An install that stopped while it made the venv.
+    (tmp_path / "opt/.venv/bin").mkdir(parents=True)
+    fake_pip = tmp_path / "pip"
+    fake_pip.write_text(
+        """#!/usr/bin/env bash
+site="$ROOT/opt/.venv/lib/python3.13/site-packages"
+case "$*" in
+    --version) exit ;;
+    *" -r "*) echo "event locked"; mkdir -p "$site/dep-1.dist-info" ;;
+    *" -e "*) echo "event editable"; [[ ! -e "$ROOT/fail" ]] || exit 1
+              touch "$ROOT/opt/.venv/bin/jasper-voice" ;;
+esac
+""",
+        encoding="utf-8",
+    )
+    fake_pip.chmod(0o755)
+    script = f"""
+export ROOT={shlex.quote(str(tmp_path))}; REPO_DIR=$ROOT/repo; INSTALL_DIR=$ROOT/opt; ENV_DIR=$ROOT/etc
+venv=$INSTALL_DIR/.venv; lock=$REPO_DIR/deploy/.requirements-streambox.txt
+echo one >"$lock"; echo one >"$REPO_DIR/pyproject.toml"
+for step in ensure_state_dir ensure_secrets_dir ensure_intsecrets_dir _seed_streambox_env; do
+    eval "$step() {{ :; }}"
+done
+install() {{ mkdir -p "${{@: -1}}"; }}
+python3() {{
+    [[ "$2" == venv ]] || return 0
+    echo "event venv"; cp "$ROOT/pip" "$3/bin/pip"; touch "$3/pyvenv.cfg"
+}}
+park_units_before_build() {{ echo "event park"; }}
+for pass in first unchanged source lock pyproject package script failed reverted; do
+    echo "event $pass"
+    case $pass in
+        source) echo new >"$REPO_DIR/jasper/new.py" ;;
+        lock) echo two >"$lock" ;;
+        pyproject) echo two >"$REPO_DIR/pyproject.toml" ;;
+        package) rm -r "$venv"/lib/python3.13/site-packages/dep-1.dist-info ;;
+        script) rm "$venv/bin/jasper-voice" ;;
+        failed) echo three >"$lock"; touch "$ROOT/fail" ;;
+        reverted) echo two >"$lock"; rm "$ROOT/fail" ;;
+    esac
+    ( set -e; install_jasper streambox ); rc=$?; (( rc == 0 )) || echo "event rc=$rc"
+done
+"""
+
+    result = _run_contained_build(f"{{ set +e; {script} }}")
+
+    assert result.returncode == 0, result.stderr
+    events = [
+        line.split()[1]
+        for line in result.stdout.splitlines()
+        if line.startswith("event ")
+    ]
+    ran = ["park", "locked", "editable"]
+    assert events == [
+        "first", "park", "venv", "locked", "editable",
+        "unchanged",
+        "source",
+        "lock", *ran,
+        "pyproject", *ran,
+        "package", *ran,
+        "script", *ran,
+        "failed", *ran, "rc=1",
+        "reverted", *ran,
+    ]
 
 
 def test_a_failed_rust_build_installs_and_stamps_nothing(tmp_path):

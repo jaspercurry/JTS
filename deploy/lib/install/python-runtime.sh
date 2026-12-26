@@ -7,6 +7,16 @@
 # Python runtime install steps. They assume install.sh's globals and
 # `set -euo pipefail`.
 
+# The source packages build with this setuptools: a build in isolation downloads
+# the newest one.
+PYTHON_BUILD_TOOLS=(pip==26.1.2 wheel==0.47.0 setuptools==84.2.1)
+# Not in uv.lock: openwakeword requires tflite-runtime, which has no Python
+# 3.13 wheel. The lock's openwakeword-onnx group has the deps it does use.
+OPENWAKEWORD_REQUIREMENT="openwakeword==0.6.0"
+# An installed wheel is never read from the cache again, and the cache is as big
+# as the venv.
+export PIP_NO_CACHE_DIR=1
+
 seed_speaker_name_env() {
     # The /speaker wizard owns this file after the first install: an existing
     # path stays byte for byte. It runs before install_renderers, which renders
@@ -145,15 +155,35 @@ require_python_requirements() {
     return 1
 }
 
-# See ADR-0252. This IS the dependency install — the editable install after
-# the publish takes --no-deps.
+# What the venv is made from, and the names in it: when a package, a console
+# script or the interpreter is gone, the key changes and pip runs again. The
+# source tree is not an input, because the editable install only points at it.
+python_env_key() {
+    local venv="${INSTALL_DIR}/.venv"
+    {
+        printf '%s\n' "$1" "${PYTHON_BUILD_TOOLS[@]}" "${OPENWAKEWORD_REQUIREMENT}"
+        cat "$(python_requirements_file "$1")" "${REPO_DIR}/pyproject.toml"
+        readlink -f "${venv}/bin/python3" || true
+        # An import can add __pycache__.
+        { LC_ALL=C ls "${venv}/bin" "${venv}"/lib/python3*/site-packages 2>/dev/null || true; } \
+            | sed '/^__pycache__$/d'
+    } | sha256sum | cut -d' ' -f1
+}
+
+# See ADR-0252. This IS the dependency install: the editable install after the
+# publish takes --no-deps.
 install_staged_dependencies() {
-    local requirements key venv="${INSTALL_DIR}/.venv"
-    requirements="$(python_requirements_file "$1")"
-    key="$(sha256sum <"${requirements}" | cut -d' ' -f1)"
-    artifact_is_current "${venv}/pyvenv.cfg" "${key}" || park_units_before_build
-    "${venv}/bin/pip" install --require-hashes --no-deps -r "${requirements}"
-    stamp_artifact "${venv}/pyvenv.cfg" "${key}"
+    local profile="$1" venv="${INSTALL_DIR}/.venv"
+    park_units_before_build
+    # First, so that an install that stops halfway leaves no stamp.
+    rm -f "${venv}/pyvenv.cfg.jts-key"
+    "${venv}/bin/pip" --version >/dev/null 2>&1 || python3 -m venv "${venv}"
+    "${venv}/bin/pip" install --upgrade "${PYTHON_BUILD_TOOLS[@]}"
+    if [[ "${profile}" == full ]]; then
+        "${venv}/bin/pip" install --no-deps "${OPENWAKEWORD_REQUIREMENT}"
+    fi
+    "${venv}/bin/pip" install --require-hashes --no-deps --no-build-isolation \
+        -r "$(python_requirements_file "${profile}")"
 }
 
 _seed_full_env() {
@@ -213,19 +243,17 @@ install_jasper() {
     stage_install_tree
     copy_install_sources
 
-    if [[ ! -d "${INSTALL_DIR}/.venv" ]]; then
-        python3 -m venv "${INSTALL_DIR}/.venv"
+    local venv="${INSTALL_DIR}/.venv" current=1
+    artifact_is_current "${venv}/pyvenv.cfg" "$(python_env_key "${profile}")" || current=0
+    if (( current )); then
+        echo "  Python packages: the lock and the venv are unchanged; no pip run"
+        publish_staged_install_tree
+    else
+        install_staged_dependencies "${profile}"
+        publish_staged_install_tree
+        "${venv}/bin/pip" install --no-deps --no-build-isolation -e "${INSTALL_DIR}[${profile}]"
+        stamp_artifact "${venv}/pyvenv.cfg" "$(python_env_key "${profile}")"
     fi
-    "${INSTALL_DIR}/.venv/bin/pip" install --upgrade pip==26.1.2 wheel==0.47.0
-    if [[ "${profile}" == full ]]; then
-        # Not in uv.lock: openwakeword requires tflite-runtime, which has no Python
-        # 3.13 wheel. The lock's openwakeword-onnx group has the deps it does use.
-        "${INSTALL_DIR}/.venv/bin/pip" install --no-deps openwakeword==0.6.0
-    fi
-
-    install_staged_dependencies "${profile}"
-    publish_staged_install_tree
-    "${INSTALL_DIR}/.venv/bin/pip" install --no-deps -e "${INSTALL_DIR}[${profile}]"
 
     if [[ "${profile}" == full ]]; then
         stage_openwakeword_assets
