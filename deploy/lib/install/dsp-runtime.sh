@@ -106,64 +106,32 @@ install_camilladsp() {
         "${CAMILLA_CONF}/outputd-cutover.yml"
 }
 
-run_captured_command() {
-    # <output-variable> <command...>: print the combined output, keep it in the
-    # variable and return the command's status.
-    local output_variable="$1"
-    shift
-    local command_output
-    if ! command_output="$("$@" 2>&1)"; then
-        printf -v "${output_variable}" '%s' "${command_output}"
-        printf '%s\n' "${command_output}"
-        return 1
-    fi
-    printf -v "${output_variable}" '%s' "${command_output}"
-    printf '%s\n' "${command_output}"
-}
-
 ensure_output_hardware_state() {
     # Before the startup graph: without this file its generator uses the global
     # 1024/2048 default.
-    local output
     echo "  Writing output hardware state before Camilla statefile seed"
-    if ! run_captured_command output env \
-        JASPER_OUTPUT_HARDWARE_STATE_PATH=/run/jasper-output-hardware/output_hardware.json \
+    JASPER_OUTPUT_HARDWARE_STATE_PATH=/run/jasper-output-hardware/output_hardware.json \
         JASPER_APLAY="${JASPER_APLAY:-aplay}" \
-        /opt/jasper/.venv/bin/python -m jasper.cli.output_hardware --write; then
-        return 1
-    fi
+        /opt/jasper/.venv/bin/python -m jasper.cli.output_hardware --write
 }
 
 render_outputd_cutover_config() {
     # The reconciler and jasper-output-topology-reset call this same command, so
     # one writer owns the graph that a box boots.
-    local output
     echo "  Rendering outputd flat startup config (ring geometry)"
-    if ! run_captured_command output \
-        /opt/jasper/.venv/bin/jasper-sound render-flat-cutover; then
-        return 1
-    fi
+    /opt/jasper/.venv/bin/jasper-sound render-flat-cutover
 }
 
 ensure_outputd_camilla_statefile() {
     # The flat graph sends full range to the DAC. The active-speaker contract
     # picks it only for a declared passive mono or stereo layout; anything else
     # parks.
-    local output
     echo "  Checking outputd Camilla statefile against active-speaker runtime contract"
-    if ! run_captured_command output install_run_bounded 60 -- \
+    install_run_bounded 60 -- \
         /opt/jasper/.venv/bin/jasper-active-speaker runtime-safe-graph \
         --statefile /var/lib/camilladsp/outputd-statefile.yml \
         --flat-config "${CAMILLA_CONF}/outputd-cutover.yml" \
-        --write-statefile; then
-        return 1
-    fi
-    if [[ "${JASPER_RESTART_CAMILLA_ON_STATEFILE_REPAIR:-0}" == "1" ]] \
-       && [[ "${output}" == *"statefile written: yes"* ]]; then
-        echo "  Restarting jasper-camilla.service after statefile repair"
-        systemctl restart jasper-camilla.service 2>/dev/null || \
-            echo "  WARN: jasper-camilla restart failed after statefile repair. Check logs with: journalctl -u jasper-camilla -e"
-    fi
+        --write-statefile
 }
 
 reconcile_sound_dsp_state() {
@@ -196,14 +164,10 @@ ensure_crossover_camilla_statefile() {
     # The same contract as above, so a box with a tweeter gets a driver-domain or
     # a parked (silent) graph and never the flat one. Nothing starts camilla#2
     # here: the grouping reconciler repoints this file before it does.
-    local output
     echo "  Seeding camilla#2 crossover statefile via active-speaker runtime contract"
-    if ! run_captured_command output install_run_bounded 60 -- \
+    install_run_bounded 60 -- \
         /opt/jasper/.venv/bin/jasper-active-speaker runtime-safe-graph \
         --statefile /var/lib/camilladsp/crossover-statefile.yml \
         --flat-config "${CAMILLA_CONF}/outputd-cutover.yml" \
-        --write-statefile; then
-        return 1
-    fi
+        --write-statefile
 }
-

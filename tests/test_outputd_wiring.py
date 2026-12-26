@@ -17,7 +17,6 @@ from jasper.fanin.tts_routing import (
     VOICE_TTS_SOCKET_ENV,
 )
 from tests.install_surface import INSTALL_LIB_DIR, installer_text
-from tests.reconcile_fixtures import fake_systemctl
 
 
 REPO = Path(__file__).resolve().parents[1]
@@ -279,12 +278,11 @@ def test_shipped_cutover_seed_is_byte_identical_to_the_emitter(monkeypatch, tmp_
 
 
 def _run_ensure_outputd_camilla_statefile(
-    tmp_path, *, graph_output: str, graph_status: int = 0, restart_knob: str = "0",
-) -> tuple[subprocess.CompletedProcess[str], list[str], list[str]]:
+    tmp_path, *, graph_output: str, graph_status: int = 0,
+) -> tuple[subprocess.CompletedProcess[str], list[str]]:
     """Run install.sh's statefile step with its graph command stubbed out."""
     workdir = tmp_path / f"run{sum(1 for _ in tmp_path.iterdir())}"
     workdir.mkdir()
-    _systemctl, systemctl_log = fake_systemctl(workdir)
     graph_log = workdir / "graph.log"
     step = _bash_function(INSTALL_LIB_DIR / "dsp-runtime.sh", "ensure_outputd_camilla_statefile")
     result = subprocess.run(
@@ -293,7 +291,6 @@ def _run_ensure_outputd_camilla_statefile(
             "-c",
             "set -uo pipefail\n"
             f'CAMILLA_CONF="{workdir}/camilladsp"\n'
-            f"{_bash_function(INSTALL_LIB_DIR / 'dsp-runtime.sh', 'run_captured_command')}\n"
             "install_run_bounded() {\n"
             "  shift 2\n"
             f'  printf "%s\\n" "$*" >> "{graph_log}"\n'
@@ -303,25 +300,20 @@ def _run_ensure_outputd_camilla_statefile(
             f"{step}\nensure_outputd_camilla_statefile",
         ],
         env={
-            "PATH": f"{workdir}:/usr/bin:/bin",
-            "JASPER_SYSTEMCTL_LOG": str(systemctl_log),
-            "JASPER_RESTART_CAMILLA_ON_STATEFILE_REPAIR": restart_knob,
+            "PATH": "/usr/bin:/bin",
         },
         capture_output=True,
         text=True,
         timeout=10,
     )
-    def lines(path: Path) -> list[str]:
-        return path.read_text().splitlines() if path.exists() else []
-
-    return result, lines(graph_log), lines(systemctl_log)
+    return result, graph_log.read_text().splitlines()
 
 
 def test_install_seeds_the_separate_outputd_statefile_through_the_runtime_contract(
     tmp_path,
 ):
     """Runtime graph selection belongs to jasper.active_speaker, not install.sh."""
-    result, graph, systemctl = _run_ensure_outputd_camilla_statefile(
+    result, graph = _run_ensure_outputd_camilla_statefile(
         tmp_path, graph_output="statefile written: no",
     )
     assert result.returncode == 0, result.stderr
@@ -334,21 +326,8 @@ def test_install_seeds_the_separate_outputd_statefile_through_the_runtime_contra
     )
     assert argv[argv.index("--flat-config") + 1].endswith("/outputd-cutover.yml")
     assert "--ring-flat-config" not in argv
-    assert systemctl == []
 
-    refused, _graph, systemctl = _run_ensure_outputd_camilla_statefile(
+    refused, _graph = _run_ensure_outputd_camilla_statefile(
         tmp_path, graph_output="", graph_status=1,
     )
     assert refused.returncode != 0
-    assert systemctl == []
-
-
-def test_install_restarts_camilla_only_when_it_repaired_the_statefile(tmp_path):
-    def bounces(*, written: str, knob: str) -> list[str]:
-        return _run_ensure_outputd_camilla_statefile(
-            tmp_path, graph_output=f"statefile written: {written}", restart_knob=knob,
-        )[2]
-
-    assert bounces(written="no", knob="1") == []
-    assert bounces(written="yes", knob="0") == []
-    assert bounces(written="yes", knob="1") == ["restart jasper-camilla.service"]

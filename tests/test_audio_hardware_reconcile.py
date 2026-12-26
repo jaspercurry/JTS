@@ -314,7 +314,7 @@ def test_read_only_reconcile_modes_never_release_an_outputd_park(tmp_path, args)
 
 
 def _log_token(value: str) -> str:
-    """Mirror `jasper_asound_log_token`'s `tr -c 'A-Za-z0-9_.:,-' '_'`."""
+    """The token that the reconciler logs for a non-empty value."""
     return re.sub(r"[^A-Za-z0-9_.:,-]", "_", value)
 
 

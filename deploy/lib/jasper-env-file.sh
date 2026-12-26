@@ -44,11 +44,9 @@ jasper_env_quote_value() {
     esac
 }
 
-# The parser of both readers below. With `key`: print that key's LAST value (rc 1
-# when absent). With an empty `key`: print every key as NAME, then its last value on
-# the next line. One matched quote pair is stripped, systemd's escapes and '\''
-# splices are undone. Nothing is evaluated.
-# readonly: a second guard behind the `_JASPER_` skip in it.
+# The parser of jasper_env_file_get: print the LAST value of `key`, rc 1 when absent.
+# One matched quote pair is stripped, systemd's escapes and '\'' splices are undone.
+# Nothing is evaluated.
 readonly _JASPER_ENV_FILE_AWK='
     BEGIN { sq = "\047"; dq = "\042"; splice = sq "\\" sq sq }
     function unquote(v,   len, q, out, i, c) {
@@ -89,28 +87,13 @@ readonly _JASPER_ENV_FILE_AWK='
         k = substr(line, 1, eq - 1)
         sub(/^[ \t\r\v\f]+/, "", k)
         sub(/[ \t\r\v\f]+$/, "", k)
-        if (key != "") {
-            if (k != key) next
-            found = 1
-            val = substr(line, eq + 1)
-            next
-        }
-        if (k !~ /^[A-Za-z_][A-Za-z0-9_]*$/) next
-        # _JASPER_-prefixed keys belong to the lib itself (include guard,
-        # parser); jasper_env_file_export must never re-export one, or a
-        # child that later sources the lib would find the guard already set
-        # and define nothing.
-        if (k ~ /^_JASPER_/) next
-        if (!(k in all)) order[++cnt] = k
-        all[k] = substr(line, eq + 1)
+        if (k != key) next
+        found = 1
+        val = substr(line, eq + 1)
     }
     END {
-        if (key != "") {
-            if (!found) exit 1
-            print unquote(val)
-            exit 0
-        }
-        for (i = 1; i <= cnt; i++) print order[i] "\n" unquote(all[order[i]])
+        if (!found) exit 1
+        print unquote(val)
     }
 '
 
@@ -120,32 +103,9 @@ readonly _JASPER_ENV_FILE_AWK='
 jasper_env_file_get() {
     local file="$1" key="$2" format="${3:-systemd}" value
 
-    # An empty key would print the whole file with rc 0.
-    [[ -n "$key" ]] || return 1
     [[ -r "$file" ]] || return 1
     value="$(awk -v key="$key" -v format="$format" "$_JASPER_ENV_FILE_AWK" "$file")" || return 1
     printf '%s\n' "$value"
-}
-
-# jasper_env_file_export FILE
-# Export every `KEY=value` of FILE, WITHOUT the shell ever seeing the values: a
-# `$(...)`, backtick, space or `#` in a value is data, not code. No-op when FILE is
-# absent. Skips a key that is not a plain identifier, and a `_JASPER_` key.
-# The locals are `_jef_`-prefixed: bash scopes dynamically, so a local with the name of
-# a key would catch its `export KEY=`.
-jasper_env_file_export() {
-    local _jef_file="$1" _jef_key _jef_value _jef_parsed
-
-    [[ -r "$_jef_file" ]] || return 0
-    # Captured, not process-substituted: `pipefail` cannot see into a process
-    # substitution, so an awk that died would give rc 0 and an empty environment. The
-    # `printf x` keeps the last newline from $(), so that an empty LAST value still
-    # arrives as two lines.
-    _jef_parsed="$(awk -v key="" "$_JASPER_ENV_FILE_AWK" "$_jef_file" && printf x)" \
-        || return 1
-    while IFS= read -r _jef_key && IFS= read -r _jef_value; do
-        export "${_jef_key}=${_jef_value}"
-    done <<<"${_jef_parsed%x}"
 }
 
 # jasper_env_lock_path FILE
@@ -356,20 +316,6 @@ _jasper_env_file_upsert() {
     fi
     exec 9>&-
     return "$rc"
-}
-
-# jasper_env_file_repair_permissions FILE [FILE_MODE]
-# Repair mode and group only: the non-root daemons cannot read a root:root file, and /state
-# then differs from the doctor.
-jasper_env_file_repair_permissions() {
-    local file="$1"
-    local file_mode="${2:-0600}"
-    local dir
-
-    [[ -f "$file" ]] || return 0
-    dir="$(dirname "$file")"
-    chgrp --reference="$dir" "$file" 2>/dev/null || true
-    chmod "$file_mode" "$file"
 }
 
 # jasper_env_file_unset FILE KEY [FILE_MODE]
