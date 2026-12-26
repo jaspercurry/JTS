@@ -67,10 +67,10 @@ LE_LINK = 0x80
 CONN_INTERVAL_MIN = 0x0009      # 11.25 ms (units of 1.25 ms)
 CONN_INTERVAL_MAX = 0x0009      # 11.25 ms
 CONN_LATENCY = 0x0000           # measured NOT to be the lever; keep it at 0
-# 6000 ms (units of 10 ms). UNVERIFIED: Linux's default outgoing LE supervision timeout is
-# 420 ms. If that is what this link negotiated, forcing 6000 ms makes link-loss detection
-# ~14x slower and delays reconnect. Do not change it before the negotiated value is measured
-# (btmon).
+# 6000 ms (units of 10 ms). PENDING HARDWARE MEASUREMENT: Linux's default outgoing LE
+# supervision timeout is 420 ms. If that is what this link negotiated, forcing 6000 ms makes
+# link-loss detection ~14x slower and delays reconnect. Do not change it before the
+# negotiated value is measured (btmon).
 #
 # Pi 4/5 never had the CE starvation but carry this timeout too: HCI_LE_Connection_Update
 # sends all seven parameters together, and a mis-detecting hardware gate would silently
