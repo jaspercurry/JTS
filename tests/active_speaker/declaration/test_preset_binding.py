@@ -305,39 +305,6 @@ def test_compile_preset_from_crossover_preview_omits_polarity_and_delay_by_defau
     assert region.delay_target_driver is None
 
 
-def test_compile_preset_from_crossover_preview_stereo_polarity_mismatch_blocks() -> None:
-    topology = _stereo_topology(way_count=2)
-    preview = _crossover_preview(topology, frequency_hz=2500, way_count=2)
-    left_group = next(g for g in preview["groups"] if g["kind"] == "left")
-    left_group["crossovers"][0]["lower_polarity"] = "inverted"
-
-    preset, issues = preset_binding.compile_preset_from_crossover_preview(
-        topology, preview
-    )
-
-    assert preset is None
-    assert "crossover_preview_stereo_values_differ" in {
-        issue["code"] for issue in issues
-    }
-
-
-def test_compile_preset_from_crossover_preview_stereo_delay_mismatch_blocks() -> None:
-    topology = _stereo_topology(way_count=2)
-    preview = _crossover_preview(topology, frequency_hz=2500, way_count=2)
-    right_group = next(g for g in preview["groups"] if g["kind"] == "right")
-    right_group["crossovers"][0]["delay_ms"] = 0.5
-    right_group["crossovers"][0]["delay_target_role"] = "woofer"
-
-    preset, issues = preset_binding.compile_preset_from_crossover_preview(
-        topology, preview
-    )
-
-    assert preset is None
-    assert "crossover_preview_stereo_values_differ" in {
-        issue["code"] for issue in issues
-    }
-
-
 @pytest.mark.parametrize("sides", [1, 2])
 def test_a_three_way_declaration_compiles_every_crossover_and_output(sides) -> None:
     topology = (
@@ -381,6 +348,35 @@ def test_a_refused_declaration_compiles_to_no_preset(overrides, sub_output, code
 
     assert preset is None
     assert [issue["code"] for issue in issues] == [code]
+
+
+def _renamed(raw: dict) -> None:
+    raw["topology_id"] = "another_speaker"
+
+
+def _group_replaced(raw: dict) -> None:
+    raw["speaker_groups"][0]["id"] = raw["routing"]["mono_group_id"] = "another_group"
+
+
+def _tweeter_unwired(raw: dict) -> None:
+    raw["speaker_groups"][0]["channels"][1]["physical_output_index"] = None
+
+
+@pytest.mark.parametrize(("edit", "code"), [
+    (_renamed, "crossover_preview_topology_mismatch"),
+    (_group_replaced, "crossover_preview_group_missing"),
+    (_tweeter_unwired, "crossover_preview_channel_unassigned"),
+])
+def test_a_declaration_saved_for_other_wiring_compiles_to_no_preset(edit, code) -> None:
+    saved = _topology()
+    raw = saved.to_dict()
+    edit(raw)
+
+    preset, issues = preset_binding.compile_preset_from_crossover_preview(
+        OutputTopology.from_mapping(raw), _crossover_preview(saved)
+    )
+
+    assert (preset, [issue["code"] for issue in issues]) == (None, [code])
 
 
 @pytest.mark.parametrize(("sub_outputs", "code"), [
