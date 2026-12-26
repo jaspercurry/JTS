@@ -14,13 +14,6 @@ from jasper.active_speaker.declaration.preset import (
 )
 from jasper.platform.json_fields import as_mapping
 
-TUNING_OWNERS = frozenset({"manual", "automatic"})
-
-
-def _snapshot_owner(profile: Mapping[str, Any], snapshot: Mapping[str, Any]) -> str:
-    owner = str(snapshot.get("tuning_owner") or profile.get("tuning_owner") or "")
-    return owner if owner in TUNING_OWNERS else "manual"
-
 
 def crossover_snapshot_state(
     profile: Mapping[str, Any] | None,
@@ -31,7 +24,6 @@ def crossover_snapshot_state(
     """Validate immutable Layer-A ownership and return one stable verdict."""
     profile = as_mapping(profile)
     snapshot = as_mapping(profile.get("recomposition_snapshot"))
-    owner = _snapshot_owner(profile, snapshot) if snapshot else None
     reason: str | None = None
     detail: str
 
@@ -88,12 +80,11 @@ def crossover_snapshot_state(
                         reason = "active_applied_profile_snapshot_invalid"
                         detail = "The applied crossover snapshot has no playback device."
                     else:
-                        detail = f"The applied {owner} crossover snapshot is valid."
+                        detail = "The applied crossover snapshot is valid."
 
     return {
         "valid": reason is None,
         "reason": reason,
         "detail": detail,
-        "owner": owner,
-        "snapshot_available": bool(snapshot),
+        "owner": profile.get("tuning_owner"),
     }
