@@ -1,7 +1,7 @@
 [Unit]
 Description=Jasper renderer source-arbiter (auto/manual source selection)
 # No Wants= on a renderer: it would start a source that /sources/ turned off. The
-# source-intent coordinator is the only owner of the renderers' lifecycle.
+# source-intent coordinator owns the renderers' lifecycle.
 After=jasper-fanin.service
 Wants=jasper-fanin.service
 # A long window, so that mux does not park while the box still reclaims memory.

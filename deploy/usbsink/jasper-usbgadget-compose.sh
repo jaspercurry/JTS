@@ -7,7 +7,7 @@
 # Sourced, never executed; the shebang only tells the static linter "bash".
 #
 # The one truth table for the composite USB gadget, shared by
-# jasper-usbgadget-wanted, -up (the only ConfigFS writer) and -converge.
+# jasper-usbgadget-wanted, -up (which builds the gadget) and -converge.
 # jasper-usbsink-name-patch sources it for the speaker name only.
 #
 #   jasper_usbgadget_desired  -> DESIRED composition, from live intent

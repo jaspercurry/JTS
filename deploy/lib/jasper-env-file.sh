@@ -224,7 +224,7 @@ jasper_env_file_set() {
 
 # _jasper_env_file_publish TMP FILE FILE_MODE
 # The owner and group of FILE, or the group of its directory for a new file; then the mode;
-# then the rename. Every writer publishes through this.
+# then the rename. The writers of this library publish through it.
 _jasper_env_file_publish() {
     local tmp="$1" file="$2" file_mode="$3"
     if [[ -e "$file" ]]; then
