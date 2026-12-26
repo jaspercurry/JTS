@@ -310,9 +310,11 @@ verify_or_record_peer_id() {
 # build_manifest_value <text> <key>
 # The last KEY=value of a text, or "": .env.local, a build.txt, or a `systemctl show` reply, whose
 # properties come in D-Bus order, not in the order asked for. `ssh -tt` rewrites line endings to
-# CRLF. No match is not an error under pipefail.
+# CRLF. No match is not an error under pipefail. In a UTF-8 locale, the tr and sed of macOS stop at a
+# byte that is not UTF-8, and the lines after it would be lost.
 build_manifest_value() {
     local manifest="$1" key="$2"
+    local -x LC_ALL=C
     printf '%s\n' "$manifest" | tr -d '\r' \
         | sed -n "s/^${key}=//p" | tail -n1 | tr -d '[:space:]'
     return 0
