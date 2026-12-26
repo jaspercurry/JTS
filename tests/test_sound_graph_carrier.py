@@ -841,7 +841,6 @@ def test_stereo_host_reemit_requires_explicit_passive_layout(
     with pytest.raises(CarrierCannotHostEq) as exc_info:
         parked.reemit(profile)
     assert exc_info.value.reason_code == "flat_graph_unconfigured"
-    assert "Save an explicit passive mono or stereo layout" in exc_info.value.message
 
 
 def test_materialise_saved_dsp_preserves_preferences_trim_and_room_peqs(

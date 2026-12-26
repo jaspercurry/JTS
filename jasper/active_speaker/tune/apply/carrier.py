@@ -163,7 +163,7 @@ class _StereoHostCarrier:
                 raise CarrierCannotHostEq(
                     block_code,
                     "No speaker layout is configured, so sound EQ cannot be "
-                    "applied. Save an explicit passive mono or stereo layout, "
+                    "applied. Save a Normal speaker layout at /sound/speaker/, "
                     "or finish the protected active-speaker setup first. Audio "
                     "remains parked.",
                 )
@@ -173,15 +173,15 @@ class _StereoHostCarrier:
                     "This speaker is running a flat full-range setup with no "
                     f"crossover, so it can't safely host sound EQ: "
                     f"{block_detail}. Adjusting EQ would send full-range "
-                    "audio to a protected tweeter. Save an explicit passive "
-                    "layout only if the speaker has a built-in passive crossover, "
+                    "audio to a protected tweeter. Save a Normal speaker "
+                    "layout only if the speaker has a built-in crossover, "
                     "or finish the protected active-speaker setup. Your driver "
                     "protection is unchanged.",
                 )
             raise CarrierCannotHostEq(
                 FLAT_PROGRAM_GRAPH_NOT_AUTHORIZED,
                 "The saved speaker layout does not authorize a flat sound "
-                f"graph: {block_detail}. Save an explicit passive mono or stereo "
+                f"graph: {block_detail}. Save a Normal speaker "
                 "layout, or finish the protected active-speaker setup first.",
             )
         member_kwargs = self._resolve_member_kwargs(member_kwargs)

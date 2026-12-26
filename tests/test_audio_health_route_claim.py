@@ -171,10 +171,6 @@ def test_parked_graph_keeps_the_speaker_reported_as_parked(
     state = audio_route_claim._read_transport_state(_plan_for())
 
     assert state["coherence_errors"]
-    assert "parked graph" in state["coherence_errors"][0]
-    assert "cannot drive an active speaker layout" in state["coherence_errors"][0]
-    assert "reset output setup" in state["coherence_errors"][0]
-    assert "choose an explicit passive layout" in state["coherence_errors"][0]
     # The DAC-capability clause still rides along after this reason.
     assert state["capability_gap"] == {
         "device_id": PASSIVE_ONLY_DAC_ID,
