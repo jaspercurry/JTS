@@ -17,7 +17,7 @@
 #
 # The only writer of /var/lib/jasper/identity.env, which is written only on a change, to
 # spare the SD card. Each good run touches CHECKED_FILE; its mtime proves to the doctor that
-# the timer runs. Readers: jasper.identity.identity_state (the allowlist) and the doctor.
+# the timer runs. The readers go through jasper.identity.identity_state.
 #
 # Only an observer: it never edits jasper.env, renames the host or restarts a daemon, because
 # that could fight a person who renames the speaker (scripts/rename-speaker.sh).

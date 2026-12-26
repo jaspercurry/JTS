@@ -16,9 +16,9 @@ RuntimeDirectoryMode=0755
 # of the relay CLI costs ~25 MB against MemoryMax=48M.
 #
 # The intent match follows jasper.usbsink.usb_mic.read_intent (last assignment wins,
-# whitespace and quotes stripped) without its 4 KiB and UTF-8 limits. That is safe
-# only because jasper-usbgadget-up applies those limits when it composes p_chmask: a
-# file that Python calls corrupt reaches here as p_chmask=0.
+# whitespace and quotes stripped), but it has no 4 KiB limit and it accepts an
+# unbalanced quote. jasper-usbgadget-up refuses both when it composes p_chmask, so
+# such a file reaches here as p_chmask=0. No shell reader has Python's UTF-8 check.
 #
 # \\47\\42 is doubled, so that the quote pair reaches printf whether or not systemd
 # resolves escapes inside single quotes.

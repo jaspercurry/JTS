@@ -30,9 +30,10 @@ SystemCallFilter=@system-service
 
 # No PrivateDevices=: it would hide the input nodes that this process reads.
 ProtectSystem=strict
-# The only write is status.json, which jasper-voice and the doctor read. A mkdir
-# under /run fails with ProtectSystem=strict, so the directory comes from here,
-# and its removal on stop keeps the file from outliving the process.
+# The only write is status.json; 0750 lets its readers in the group `jasper` in
+# (jasper-voice, and jasper-control for /state). A mkdir under /run fails with
+# ProtectSystem=strict, so the directory comes from here, and its removal on stop
+# keeps the file from outliving the process.
 RuntimeDirectory=jasper-input
 RuntimeDirectoryMode=0750
 ProtectHome=true

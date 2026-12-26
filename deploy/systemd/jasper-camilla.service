@@ -45,9 +45,9 @@ Nice=-10
 IOSchedulingClass=realtime
 IOSchedulingPriority=4
 
-# CamillaDSP v4.1.3 promotes only its ALSA thread within LimitRTPRIO; FIFO here
-# puts the main thread at RT too. Keep 25 < 30 < 35: jasper-fanin (30) and
-# jasper-outputd (35) must win a starved CPU.
+# CamillaDSP v4.1.3 promotes its ALSA and processing threads within LimitRTPRIO;
+# FIFO here puts the main thread at RT too. Keep 25 < 30 < 35: jasper-fanin (30)
+# and jasper-outputd (35) must win a starved CPU.
 CPUSchedulingPolicy=fifo
 CPUSchedulingPriority=25
 LimitRTPRIO=99

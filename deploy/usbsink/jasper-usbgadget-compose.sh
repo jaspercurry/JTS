@@ -95,11 +95,11 @@ _jasper_usbgadget_env_usb_network() {
 }
 
 jasper_usbgadget_usb_mic_enabled() {
-    # On only for an explicit `enabled`; missing or corrupt is Off, which keeps
-    # p_chmask=0. 4096 is _MAX_ENV_BYTES of jasper.usbsink.usb_mic, whose
-    # read_intent gives the same answer except for an UNBALANCED quote
-    # (`="enabled`): Off here, and the doctor's usbsink check reports it.
-    # jasper-usbmic.service's inline ExecCondition reads this key too.
+    # On only for an explicit `enabled`; a missing file, one over the cap or an
+    # unbalanced quote is Off, which keeps p_chmask=0. 4096 is _MAX_ENV_BYTES of
+    # jasper.usbsink.usb_mic, whose read_intent also refuses a file that is not
+    # UTF-8; this does not. jasper-usbmic.service's inline ExecCondition reads
+    # this key too.
     local raw
     raw="$(_jasper_usbgadget_env_value "${USB_MIC_INTENT_FILE}" JASPER_USB_MIC 4096)"
     [[ "${raw}" == "enabled" ]]

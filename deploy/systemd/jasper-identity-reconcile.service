@@ -4,8 +4,9 @@ Description=Snapshot the speaker's effective mDNS identity to /var/lib/jasper/id
 # back to the OS hostname.
 After=avahi-daemon.service
 Wants=avahi-daemon.service
-# Both read this snapshot once, at start, and keep the answer for the life of the
-# process: voice in Config.from_env, control in its management-host allowlist.
+# jasper-voice reads this snapshot once, at start, and keeps the hostname
+# (Config.from_env). The allowlist of jasper-control looks at the file again on
+# each request, so there the order covers only the first requests after a boot.
 Before=jasper-voice.service jasper-control.service
 
 [Service]

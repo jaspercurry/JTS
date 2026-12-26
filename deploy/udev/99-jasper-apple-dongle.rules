@@ -3,9 +3,10 @@
 # 1. At each enumeration, pin the Headphone control to 100%: the dongle's firmware starts at
 #    80/120 (-20 dB). It enumerates again when a plug goes into the 3.5 mm jack (without an
 #    analog load it drops its UAC interfaces), after a failed autosuspend resume, and on xHCI
-#    quirks of the Pi 5. jasper-dac-init does not run for that, and the `90-alsa-restore.rules`
-#    of Trixie's alsa-utils 1.2.14-1 is broken (Debian bug #1093057), so `alsactl restore` does
-#    not run on a hotplug. SUBSYSTEM=="sound" fires after the ALSA controls exist.
+#    quirks of the Pi 5. This is the immediate repair: jasper-dac-init runs again only after the
+#    hardware reconciler records a change of DAC or card, and the `90-alsa-restore.rules` of
+#    Trixie's alsa-utils 1.2.14-1 is broken (Debian bug #1093057), so `alsactl restore` does not
+#    run on a hotplug. SUBSYSTEM=="sound" fires after the ALSA controls exist.
 #
 # 2. No USB autosuspend: a failed resume enumerates the device again and resets its mixer. Match
 #    only the usb_device node: the interface children inherit the ids through ATTRS{} but have no

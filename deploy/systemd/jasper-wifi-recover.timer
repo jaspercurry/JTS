@@ -3,7 +3,8 @@ Description=Periodically check whether JTS Wi-Fi needs recovery
 
 # Every 3 minutes is enough: connection.autoconnect-retries=0 (retry forever, on each
 # JTS profile) covers an ordinary AP or ISP loss, and the guardian covers the boot.
-# Only this timer covers the rare brcmfmac scan-suppression wedge.
+# This timer is for the rare brcmfmac scan-suppression wedge, which a scan from the
+# Wi-Fi page also repairs.
 [Timer]
 OnBootSec=2min
 OnUnitActiveSec=3min
