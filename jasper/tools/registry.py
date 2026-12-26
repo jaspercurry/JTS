@@ -23,7 +23,7 @@ from typing import Any, Awaitable, Callable, Iterable, Protocol
 
 from jasper.platform.log_event import log_event
 
-logger = logging.getLogger("jasper.tools")
+logger = logging.getLogger(__name__)
 
 
 _PY_TO_JSON = {

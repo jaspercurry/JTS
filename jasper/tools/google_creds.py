@@ -49,7 +49,7 @@ from jasper.platform.log_event import log_event
 if TYPE_CHECKING:
     import httpx
 
-logger = logging.getLogger("jasper.google_creds")
+logger = logging.getLogger(__name__)
 
 
 # reassert_secrets_compartment_perms re-narrows ownership/modes on every deploy.

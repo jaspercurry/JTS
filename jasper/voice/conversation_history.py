@@ -19,7 +19,7 @@ from jasper.platform.env_file import read_env_file
 from jasper.platform.env_load import parse_bool_value, read_env_file_state, CONVERSATION_HISTORY_ENV_PATH
 from jasper.platform.sqlite_store import open_or_replace
 
-logger = logging.getLogger("jasper.conversation_history")
+logger = logging.getLogger(__name__)
 
 DEFAULT_DB_PATH = "/var/lib/jasper/conversation_history.db"
 DEFAULT_SETTINGS_PATH = CONVERSATION_HISTORY_ENV_PATH

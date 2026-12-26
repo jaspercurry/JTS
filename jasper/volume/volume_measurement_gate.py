@@ -18,7 +18,7 @@ from jasper.platform.log_event import log_event
 from jasper.measurement_window import voice_lease as voice_measurement
 from jasper.camilla.volume_owner import VolumeClaimRefused
 
-logger = logging.getLogger("jasper.volume_measurement_gate")
+logger = logging.getLogger(__name__)
 
 
 class MeasurementGate:

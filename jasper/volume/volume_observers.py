@@ -40,7 +40,7 @@ from jasper.volume.volume_coordinator import VolumeCoordinator
 from jasper.volume.volume_reconcile import read_fader_hold
 from jasper.volume.volume_scales import BT_VOLUME_MAX, bt_volume_to_listening_level
 
-logger = logging.getLogger("jasper.volume_observers")
+logger = logging.getLogger(__name__)
 
 # How long a USB host's move waits for USB to become the active source: as
 # long as the longest guided measurement

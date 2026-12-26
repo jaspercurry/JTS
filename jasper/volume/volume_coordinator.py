@@ -73,7 +73,7 @@ if TYPE_CHECKING:
     from jasper.volume.volume_handoff import SourceHandoff
     from jasper.camilla.client import CamillaController
 
-logger = logging.getLogger("jasper.volume_coordinator")
+logger = logging.getLogger(__name__)
 
 
 class VolumeCoordinator:

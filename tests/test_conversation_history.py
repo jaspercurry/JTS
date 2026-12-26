@@ -193,7 +193,7 @@ def test_read_only_store_can_suppress_query_warnings(tmp_path, caplog):
     conn = sqlite3.connect(str(db_path))
     conn.close()
 
-    caplog.set_level(logging.WARNING, logger="jasper.conversation_history")
+    caplog.set_level(logging.WARNING, logger="jasper.voice.conversation_history")
     reader = ConversationStore(
         str(db_path),
         read_only=True,

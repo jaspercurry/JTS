@@ -23,7 +23,7 @@ from jasper.identity.reader import DEFAULT_HOSTNAME, resolve_hostname
 from jasper.platform.log_event import log_event
 from jasper.tools.untrusted import fence_untrusted
 
-logger = logging.getLogger("jasper.google_routes")
+logger = logging.getLogger(__name__)
 
 GOOGLE_ROUTES_ENDPOINT = "https://routes.googleapis.com/directions/v2:computeRoutes"
 GOOGLE_ROUTES_API_KEY_ENV = "GOOGLE_ROUTES_API_KEY"

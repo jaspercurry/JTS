@@ -273,7 +273,7 @@ async def test_get_weather_retries_transient_forecast_timeout_once(open_meteo):
 @pytest.mark.parametrize(("reply", "cause", "asked"), [
     (httpx.ReadTimeout(""), "ReadTimeout", 2), (httpx.Response(200, content=b"not json"), "JSONDecodeError", 1)])
 async def test_an_upstream_failure_names_its_cause_and_has_words_to_say(open_meteo, caplog, reply, cause, asked):
-    caplog.set_level("WARNING", logger="jasper.weather")
+    caplog.set_level("WARNING", logger="jasper.tools.weather_client")
     open_meteo.forecasts = [reply]
     result = await open_meteo.client(**HOME).get_weather()
     assert cause in result["error"]

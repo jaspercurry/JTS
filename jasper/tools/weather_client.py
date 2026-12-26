@@ -22,7 +22,7 @@ from rapidfuzz import fuzz
 
 from jasper.platform.log_event import log_event
 
-logger = logging.getLogger("jasper.weather")
+logger = logging.getLogger(__name__)
 
 GEOCODE_URL = "https://geocoding-api.open-meteo.com/v1/search"
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"

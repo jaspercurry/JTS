@@ -287,7 +287,7 @@ async def test_redacted_tool_payload_omits_body_text_from_info_logs(caplog):
         }
 
     reg = _registry(read_private_message)
-    with caplog.at_level(logging.INFO, logger="jasper.tools"):
+    with caplog.at_level(logging.INFO, logger="jasper.tools.registry"):
         out = await dispatch_tool(reg, "read_private_message", {})
 
     assert out["body"] == "Your appointment is Tuesday at 9."
@@ -305,7 +305,7 @@ async def test_redacted_tool_args_omit_user_text_from_info_logs(caplog):
         return {"ok": True}
 
     reg = _registry(relay_user_phrase)
-    with caplog.at_level(logging.INFO, logger="jasper.tools"):
+    with caplog.at_level(logging.INFO, logger="jasper.tools.registry"):
         out = await dispatch_tool(
             reg,
             "relay_user_phrase",
@@ -320,7 +320,7 @@ async def test_redacted_tool_args_omit_user_text_from_info_logs(caplog):
 
 
 async def test_unknown_tool_args_are_value_redacted(caplog):
-    with caplog.at_level(logging.WARNING, logger="jasper.tools"):
+    with caplog.at_level(logging.WARNING, logger="jasper.tools.registry"):
         out = await dispatch_tool(
             ToolRegistry(),
             "missing_tool",

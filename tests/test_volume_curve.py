@@ -131,14 +131,14 @@ def test_configured_floor_logs_unexpected_settings_failure_once(
         raise RuntimeError("settings reader exploded")
 
     monkeypatch.setattr(sound_settings, "load_sound_settings", boom)
-    caplog.set_level(logging.WARNING, logger="jasper.volume_curve")
+    caplog.set_level(logging.WARNING, logger="jasper.volume.volume_curve")
 
     assert configured_volume_floor_db() == DEFAULT_VOLUME_FLOOR_DB
     assert configured_volume_floor_db() == DEFAULT_VOLUME_FLOOR_DB
 
     warnings = [
         record for record in caplog.records
-        if record.name == "jasper.volume_curve"
+        if record.name == "jasper.volume.volume_curve"
         and "using default floor" in record.getMessage()
     ]
     assert len(warnings) == 1

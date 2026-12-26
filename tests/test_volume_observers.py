@@ -107,7 +107,7 @@ async def test_read_spotify_percent_handles_missing_state_file(tmp_path, caplog)
         _FakeCoordinator(),
         librespot_state_path=str(tmp_path / "missing.env"),
     )
-    with caplog.at_level("DEBUG", logger="jasper.librespot_state"):
+    with caplog.at_level("DEBUG", logger="jasper.local_sources.librespot_state"):
         assert await obs._read_spotify_percent() is None
     assert caplog.records == []
 
@@ -661,7 +661,7 @@ async def test_tick_continues_when_reconciler_raises(tmp_path, caplog):
         librespot_state_path=str(tmp_path / "missing.env"),
     )
 
-    caplog.set_level(logging.WARNING, logger="jasper.volume_observers")
+    caplog.set_level(logging.WARNING, logger="jasper.volume.volume_observers")
     # Must not raise out of _tick.
     await obs._tick()
     assert any(
@@ -678,7 +678,7 @@ async def test_tick_failure_speaks_on_its_edges_not_every_second(
     """
     import logging
 
-    caplog.set_level(logging.INFO, logger="jasper.volume_observers")
+    caplog.set_level(logging.INFO, logger="jasper.volume.volume_observers")
     obs = VolumeObserver(
         _FakeCoordinator(), librespot_state_path=str(tmp_path / "missing.env"),
     )

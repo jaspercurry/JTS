@@ -28,7 +28,7 @@ from jasper.platform.log_event import log_event
 from jasper.fanin import tts_client
 from jasper.fanin.tts_routing import FANIN_TTS_SOCKET
 
-logger = logging.getLogger("jasper.tts_playout")
+logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable

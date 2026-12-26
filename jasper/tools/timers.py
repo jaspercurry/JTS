@@ -24,7 +24,7 @@ from typing import Awaitable, Callable
 from jasper.platform.log_event import log_event
 from jasper.platform.sqlite_store import open_or_replace
 
-logger = logging.getLogger("jasper.timers")
+logger = logging.getLogger(__name__)
 
 
 DEFAULT_DB_PATH = "/var/lib/jasper/timers.db"

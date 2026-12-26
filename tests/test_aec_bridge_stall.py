@@ -233,7 +233,7 @@ def test_aec_loop_forwards_the_primary_chip_beam_only(monkeypatch, quiet_loop):
 
 
 def test_aec_loop_skips_a_frame_with_no_primary_beam(quiet_loop, caplog):
-    caplog.set_level(logging.WARNING, logger="jasper.aec_bridge")
+    caplog.set_level(logging.WARNING, logger="jasper.aec.bridge_telemetry")
 
     _run_loop(_frames(1), chip150=[], chip210=_frames(2000))
 
@@ -271,7 +271,7 @@ def test_chip_rms_window_reports_the_raw_capture_level(quiet_loop, raw0_supplied
 def test_rms_window_writes_its_journal_line_only_for_a_fault(
     monkeypatch, caplog, starved, out_clipped, ref_clipped, lines,
 ):
-    caplog.set_level(logging.INFO, logger="jasper.aec_bridge")
+    caplog.set_level(logging.INFO, logger="jasper.aec.bridge_telemetry")
     monkeypatch.setattr(aec_bridge, "ref_clip_percent", lambda: float(ref_clipped))
     window = aec_bridge._RmsWindow(chip_primary_leg="chip_aec_150")
     window.add(_pcm(1), _pcm(1), _pcm(1), b"")
@@ -488,7 +488,7 @@ def test_permanent_faults_park_on_a_code_the_unit_holds(
     spy = _arm_park_cue(monkeypatch)
     shape(monkeypatch, tmp_path)
 
-    with caplog.at_level(logging.INFO, logger="jasper.aec_bridge"):
+    with caplog.at_level(logging.INFO, logger="jasper.aec.bridge_telemetry"):
         assert aec_bridge.main() == expected_code
 
     fields = event_fields(caplog, "aec_bridge.park")
@@ -508,7 +508,7 @@ def test_a_park_cue_that_cannot_play_still_parks_on_the_same_code(
     _arm_park_cue(monkeypatch, cue_result=OSError("no output path"))
     _shape_no_beam_plan(monkeypatch, tmp_path)
 
-    with caplog.at_level(logging.INFO, logger="jasper.aec_bridge"):
+    with caplog.at_level(logging.INFO, logger="jasper.aec.bridge_telemetry"):
         assert aec_bridge.main() == os.EX_CONFIG
 
     assert event_fields(caplog, "aec_bridge.park_cue")["result"] == "play_error"

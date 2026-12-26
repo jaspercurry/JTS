@@ -122,7 +122,7 @@ def _publish_reconcile_status(
         (writer or _default_write_status)(path, payload)
     except (OSError, RuntimeError, TypeError, ValueError) as exc:
         log_event(
-            logging.getLogger("jasper.source_intent"),
+            logger,
             "source_intent.status_write_failed",
             path=path,
             error=str(exc),

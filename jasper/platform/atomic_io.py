@@ -37,7 +37,7 @@ from jasper.platform.env_file import remove as env_remove
 from jasper.platform.env_file import upsert as env_upsert
 from jasper.platform.log_event import log_event
 
-logger = logging.getLogger("jasper.atomic_io")
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "CONFIG_FILE_MODE",

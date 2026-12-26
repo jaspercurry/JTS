@@ -20,7 +20,7 @@ from typing import Any
 
 from jasper.platform.env_file import parse_env_lines
 
-logger = logging.getLogger("jasper.librespot_state")
+logger = logging.getLogger(__name__)
 
 DEFAULT_PATH = "/run/librespot/state.env"
 

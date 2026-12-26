@@ -29,7 +29,7 @@ from jasper.usbsink.usb_mic import (
 
 # The bridge's own logger name, so journald log tooling finds these lines beside the
 # rest of its output.
-logger = logging.getLogger("jasper.aec_bridge")
+logger = logging.getLogger(__name__)
 
 # 80 ms, the chunk voice consumes: four 320-sample capture frames per UDP packet,
 # ~12.5 pps.

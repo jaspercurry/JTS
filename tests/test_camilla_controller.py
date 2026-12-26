@@ -1199,7 +1199,7 @@ async def test_failed_duck_release_logs_a_named_event(caplog) -> None:
 
     fake.volume.set_main_volume = fail_on_release  # type: ignore[method-assign]
 
-    with caplog.at_level(logging.WARNING, logger="jasper.camilla"):
+    with caplog.at_level(logging.WARNING, logger="jasper.camilla.client"):
         assert await cam.set_active_config_raw(CEILING_GRAPH)
 
     fields = event_fields(caplog, "camilla.graph_swap_duck_restore_failed")

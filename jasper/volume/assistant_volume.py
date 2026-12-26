@@ -43,7 +43,7 @@ from jasper.volume.volume_state import VolumeState
 if TYPE_CHECKING:
     from jasper.volume.volume_persistence import VolumeRecord
 
-logger = logging.getLogger("jasper.assistant_volume")
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)

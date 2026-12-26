@@ -24,7 +24,7 @@ from jasper.platform.env_load import bounded_env_int
 from jasper.fanin.coupling import RING_CAMILLA_GEOMETRY, RING_PCM_DEVICES
 from jasper.platform.log_event import log_event
 
-logger = logging.getLogger("jasper.camilla_latency")
+logger = logging.getLogger(__name__)
 
 _OPERATOR_KNOBS = ("JASPER_CAMILLA_CHUNKSIZE", "JASPER_CAMILLA_TARGET_LEVEL")
 # A sanity cap on the operator knobs; CamillaDSP itself rejects an unusable

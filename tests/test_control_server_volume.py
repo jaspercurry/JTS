@@ -259,7 +259,7 @@ def test_volume_set_event_log_level_tracks_state_change(
 
     # Applied observation -> INFO (state changed: the coordinator adopted
     # the observed value).
-    with caplog.at_level(logging.DEBUG, logger="jasper.control"):
+    with caplog.at_level(logging.DEBUG, logger="jasper.control.handlers._base"):
         status, body = _post(
             f"{base}/volume/set", {"percent": 42, "source": "airplay"},
         )
@@ -277,7 +277,7 @@ def test_volume_set_event_log_level_tracks_state_change(
         return False
 
     fake.observe_source_volume = _decline
-    with caplog.at_level(logging.DEBUG, logger="jasper.control"):
+    with caplog.at_level(logging.DEBUG, logger="jasper.control.handlers._base"):
         status, body = _post(
             f"{base}/volume/set", {"percent": 43, "source": "airplay"},
         )
@@ -294,7 +294,7 @@ def test_volume_set_event_log_level_tracks_state_change(
 
     # Authoritative set (no `source`, observation_applied stays None) ->
     # INFO — always a real state change.
-    with caplog.at_level(logging.DEBUG, logger="jasper.control"):
+    with caplog.at_level(logging.DEBUG, logger="jasper.control.handlers._base"):
         status, body = _post(f"{base}/volume/set", {"percent": 50})
     assert status == 200
     records = event_records(caplog, "volume.set")

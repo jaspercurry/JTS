@@ -302,7 +302,7 @@ def test_build_router_reads_the_accounts_file_or_the_registry_it_is_given(tmp_pa
 
 @pytest.fixture
 def failure_log(monkeypatch, caplog) -> dict:
-    caplog.set_level(logging.DEBUG, logger="jasper.spotify_router")
+    caplog.set_level(logging.DEBUG, logger="jasper.local_sources.spotify_router")
     cache: dict = {}
     monkeypatch.setattr(spotify_router, "_ACCOUNT_FAILURE_LOG_CACHE", cache)
     return cache

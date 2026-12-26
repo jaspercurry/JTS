@@ -45,7 +45,7 @@ from jasper.platform.json_fields import finite_float, sha256_file, utc_now_iso
 from jasper.platform.log_event import log_event
 from jasper.platform.paths import CANONICAL_CAMILLA_CONFIG_DIR, resolve_state_path
 
-logger = logging.getLogger("jasper.dsp_apply")
+logger = logging.getLogger(__name__)
 
 DEFAULT_DSP_APPLY_STATE_PATH = Path("/var/lib/jasper/dsp_apply_state.json")
 DEFAULT_DSP_WRITER_LOCK_TIMEOUT_S = 10.0

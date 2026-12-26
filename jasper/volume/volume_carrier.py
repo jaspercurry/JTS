@@ -19,7 +19,7 @@ from jasper.camilla.volume_owner import VolumeOwner
 if TYPE_CHECKING:
     from jasper.camilla.client import CamillaController
 
-logger = logging.getLogger("jasper.volume_carrier")
+logger = logging.getLogger(__name__)
 
 
 async def write_main_mute(

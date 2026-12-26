@@ -14,7 +14,7 @@ if TYPE_CHECKING:
     from ..server import VolumeOps
 
 # Not `__name__`: one journal name for every route body, not one per mixin.
-logger = logging.getLogger("jasper.control")
+logger = logging.getLogger(__name__)
 
 
 class ControlHandlerMixin(BaseHTTPRequestHandler):

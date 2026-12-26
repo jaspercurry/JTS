@@ -343,7 +343,7 @@ async def test_unexpected_adapter_exit_is_observable(monkeypatch, caplog):
 
     monkeypatch.setattr(source_events, "watch_spotify_state", crash)
     monkeypatch.setattr(source_events, "watch_dbus_sources", crash)
-    with caplog.at_level(logging.ERROR, logger="jasper.source_events"):
+    with caplog.at_level(logging.ERROR, logger="jasper.local_sources.source_events"):
         tasks = source_events.start_source_event_tasks(
             lambda source, via: None,
             lambda pcm, volume: None,

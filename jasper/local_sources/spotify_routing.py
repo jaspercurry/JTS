@@ -25,7 +25,7 @@ from jasper.local_sources.music_sources import SOURCE_TO_ACTIVE_KEY, Source
 from jasper.platform import wire
 from jasper.platform.uds import mux_socket_command
 
-logger = logging.getLogger("jasper.spotify_routing")
+logger = logging.getLogger(__name__)
 
 
 @dataclass

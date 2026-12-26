@@ -35,7 +35,7 @@ from jasper.platform.log_event import log_event
 from jasper.local_sources.music_sources import Source
 from jasper.platform.source_intent_units import RECONCILE_BROKER_TIMEOUT_SECONDS, RECONCILE_UNIT
 
-logger = logging.getLogger("jasper.source_intent")
+logger = logging.getLogger(__name__)
 
 SOURCE_STATUS_PATH = "/run/jasper-source-intent/status.json"
 

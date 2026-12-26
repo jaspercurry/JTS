@@ -42,7 +42,7 @@ from jasper.platform.log_event import log_event
 if TYPE_CHECKING:
     from jasper.voice.model_downloads import StageAsset
 
-logger = logging.getLogger("jasper.voice.wake_models")
+logger = logging.getLogger(__name__)
 
 
 # The jasper-voice unit sources this AFTER /etc/jasper/jasper.env, so

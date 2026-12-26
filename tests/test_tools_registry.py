@@ -154,7 +154,7 @@ def test_a_tool_that_blocks_the_voice_loop_is_named_at_registration(caplog, coro
         """."""
         return {}
 
-    with caplog.at_level("WARNING", logger="jasper.tools"):
+    with caplog.at_level("WARNING", logger="jasper.tools.registry"):
         build_tool(bare if coroutine else blocking)
     if coroutine:
         assert not event_records(caplog, "tool.sync_fn")

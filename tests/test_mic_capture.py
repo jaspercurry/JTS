@@ -219,7 +219,7 @@ def test_absent_mic_capture_failure_logs_one_warning_not_a_cascade(monkeypatch, 
         "jasper.voice.mic_capture.read_mic_presence",
         lambda: SimpleNamespace(absent_confirmed=True),
     )
-    with caplog.at_level(logging.WARNING, logger="jasper.mic_capture"):
+    with caplog.at_level(logging.WARNING, logger="jasper.voice.mic_capture"):
         mic_capture._log_audio_open_failure("MicCapture", "hw:1,0", RuntimeError("boom"))
     assert [r.levelno for r in caplog.records] == [logging.WARNING]
 

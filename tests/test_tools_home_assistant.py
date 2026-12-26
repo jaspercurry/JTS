@@ -155,7 +155,7 @@ async def test_dispatch_logs_redact_household_phrase(caplog):
     for fn in make_home_assistant_tools(fake):
         registry.register(fn)
 
-    with caplog.at_level(logging.INFO, logger="jasper.tools"):
+    with caplog.at_level(logging.INFO, logger="jasper.tools.registry"):
         result = await dispatch_tool(
             registry,
             "home_assistant",

@@ -15,7 +15,7 @@ from jasper.platform.atomic_io import atomic_write_text
 
 from ..profile import ActiveSpeakerConfigError
 
-logger = logging.getLogger("jasper.active_speaker.camilla_yaml")
+logger = logging.getLogger(__name__)
 
 
 def _graph_document(header: str, *, devices: str, filters: str, mixers: str, pipeline: str) -> str:

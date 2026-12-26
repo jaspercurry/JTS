@@ -37,7 +37,7 @@ from jasper.local_sources.source_state import (
     usbsink_streaming,
 )
 
-logger = logging.getLogger("jasper.renderer")
+logger = logging.getLogger(__name__)
 
 
 async def airplay_now_playing() -> dict[str, str]:

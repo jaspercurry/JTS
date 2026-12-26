@@ -14,7 +14,7 @@ from typing import Any, ClassVar, Generic, Protocol, Self, TypeVar
 
 from jasper.platform.atomic_io import atomic_write_text
 
-logger = logging.getLogger("jasper.accounts")
+logger = logging.getLogger(__name__)
 
 
 # `\-`, not a bare `-`: browsers compile an input's `pattern=` with the `v`

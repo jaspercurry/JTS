@@ -23,7 +23,7 @@ from typing import Any
 from jasper.platform.atomic_io import atomic_write_text
 from jasper.local_sources.music_sources import MUSIC_SOURCES, Source
 
-logger = logging.getLogger("jasper.mux_mode_persistence")
+logger = logging.getLogger(__name__)
 
 
 # Not under /run: the RuntimeDirectory is wiped on a restart, and mux restarts on

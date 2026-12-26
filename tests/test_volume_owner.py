@@ -172,7 +172,7 @@ async def test_each_proof_says_that_it_ran_and_what_it_saw(box, caplog, spoil, r
         fader.db = None
     elif spoil == "raises":
         fader.read_error = RuntimeError("fader unreachable")
-    with caplog.at_level(logging.INFO, logger="jasper.volume_owner"):
+    with caplog.at_level(logging.INFO, logger="jasper.camilla.volume_owner"):
         assert (await owner.prove(claim) is not None) is (spoil is None)
     fields = event_fields(caplog, "volume.claim_proof")
     assert (fields["result"], fields["observed_db"]) == (result, observed)

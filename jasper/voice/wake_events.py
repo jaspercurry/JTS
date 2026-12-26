@@ -24,7 +24,7 @@ from jasper.platform.atomic_io import atomic_write_bytes
 from jasper.platform.log_event import log_event
 from jasper.platform.sqlite_store import open_or_replace
 
-logger = logging.getLogger("jasper.wake_events")
+logger = logging.getLogger(__name__)
 
 
 # Mic capture emits 16 kHz mono int16. One six-second clip retains 192 KB.

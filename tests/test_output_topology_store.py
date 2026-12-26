@@ -139,7 +139,7 @@ def test_load_output_topology_warns_once_for_a_repeated_failure(
     path = tmp_path / "output_topology.json"
     path.write_text("{not json", encoding="utf-8")
 
-    with caplog.at_level(logging.WARNING, logger="jasper.output_topology_store"):
+    with caplog.at_level(logging.WARNING, logger="jasper.output.topology_store"):
         for _ in range(5):
             assert load_output_topology(path).status == "draft"
 
@@ -153,7 +153,7 @@ def test_load_output_topology_rewarns_when_the_failure_changes(
     path = tmp_path / "output_topology.json"
     path.write_text("{not json", encoding="utf-8")
 
-    with caplog.at_level(logging.WARNING, logger="jasper.output_topology_store"):
+    with caplog.at_level(logging.WARNING, logger="jasper.output.topology_store"):
         load_output_topology(path)
         load_output_topology(path)
         # A different corruption is a different failure: it must not inherit
@@ -172,7 +172,7 @@ def test_load_output_topology_rewarns_after_the_reminder_window(
     clock = [1_000.0]
     monkeypatch.setattr(output_topology_mod, "_now", lambda: clock[0])
 
-    with caplog.at_level(logging.WARNING, logger="jasper.output_topology_store"):
+    with caplog.at_level(logging.WARNING, logger="jasper.output.topology_store"):
         load_output_topology(path)
         clock[0] += output_topology_mod.LOAD_FAILURE_REMINDER_SEC - 1.0
         load_output_topology(path)
@@ -189,7 +189,7 @@ def test_load_output_topology_logs_recovery_once_after_a_logged_failure(
     path = tmp_path / "output_topology.json"
     path.write_text("{not json", encoding="utf-8")
 
-    with caplog.at_level(logging.INFO, logger="jasper.output_topology_store"):
+    with caplog.at_level(logging.INFO, logger="jasper.output.topology_store"):
         load_output_topology(path)
         save_output_topology(new_topology_draft(), path)
         load_output_topology(path)
@@ -204,7 +204,7 @@ def test_load_output_topology_is_silent_when_it_never_failed(
     path = tmp_path / "output_topology.json"
     save_output_topology(new_topology_draft(), path)
 
-    with caplog.at_level(logging.INFO, logger="jasper.output_topology_store"):
+    with caplog.at_level(logging.INFO, logger="jasper.output.topology_store"):
         load_output_topology(path)
         load_output_topology(path)
 

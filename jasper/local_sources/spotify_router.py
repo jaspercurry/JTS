@@ -30,7 +30,7 @@ from jasper.platform.log_event import log_event
 from jasper.local_sources.source_state import GNOME_DEST, GNOME_PATH, GNOME_REMOTE_IFACE
 from jasper.local_sources.spotify_routing import normalise
 
-logger = logging.getLogger("jasper.spotify_router")
+logger = logging.getLogger(__name__)
 
 SPOTIFY_SCOPE = (
     "user-modify-playback-state user-read-playback-state "

@@ -20,7 +20,7 @@ from jasper.platform.atomic_io import atomic_write_text
 from jasper.platform.env_file import read_value
 from jasper.platform.env_load import parse_bool_value
 
-logger = logging.getLogger("jasper.mic_mute_persistence")
+logger = logging.getLogger(__name__)
 
 
 DEFAULT_PATH = "/var/lib/jasper/mic_mute.env"

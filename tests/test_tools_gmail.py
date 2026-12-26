@@ -356,7 +356,7 @@ async def test_read_thread_dispatch_redacts_message_content_from_info_logs(
     for fn in make_gmail_tools(clients):
         registry.register(fn)
 
-    with caplog.at_level(logging.INFO, logger="jasper.tools"):
+    with caplog.at_level(logging.INFO, logger="jasper.tools.registry"):
         out = await dispatch_tool(
             registry,
             "gmail_read_thread",

@@ -27,7 +27,7 @@ from pathlib import Path
 from jasper.platform.log_event import log_event
 from jasper.platform.sqlite_store import open_or_replace
 
-logger = logging.getLogger("jasper.usage")
+logger = logging.getLogger(__name__)
 
 DEFAULT_DAILY_SPEND_CAP_USD = 1.0
 DEFAULT_DAILY_SPEND_CAP_SAFETY_MULTIPLIER = 1.25

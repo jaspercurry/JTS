@@ -34,7 +34,7 @@ from jasper.platform.service_units import (
     unit_activating,
 )
 
-logger = logging.getLogger("jasper.output_topology_runtime")
+logger = logging.getLogger(__name__)
 
 RECONCILE_UNIT = AUDIO_HARDWARE_RECONCILE_UNIT
 GROUPING_RECONCILE_UNIT = GROUPING_RECONCILE_SERVICE

@@ -21,7 +21,7 @@ from jasper.platform.log_event import log_event
 if TYPE_CHECKING:
     from jasper.volume.assistant_volume import EffectiveVolumeContext
 
-logger = logging.getLogger("jasper.tts_playout")
+logger = logging.getLogger(__name__)
 
 FLUSH_ACK_TIMEOUT_SEC = 3.0
 # All IPC is local to the Pi. Healthy connects and control writes complete in

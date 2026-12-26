@@ -24,7 +24,7 @@ from typing import Optional
 from jasper.platform.log_event import log_event
 from jasper.platform.systemd import notify_ready, notify_stopping, notify_watchdog
 
-logger = logging.getLogger("jasper.watchdog")
+logger = logging.getLogger(__name__)
 
 
 class Heartbeat:

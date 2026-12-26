@@ -46,7 +46,7 @@ from jasper.camilla.volume_latch import (
 from jasper.platform.json_fields import require_finite
 from jasper.platform.log_event import log_event
 
-logger = logging.getLogger("jasper.volume_owner")
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "ClaimKind",

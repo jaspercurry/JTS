@@ -148,7 +148,7 @@ def test_a_chain_the_fit_cannot_make_is_refused(filters):
 
 def test_baseline_write_logs_the_shelf_realization(tmp_path, caplog):
     out = tmp_path / "baseline.yml"
-    with caplog.at_level("INFO", logger="jasper.active_speaker.camilla_yaml"):
+    with caplog.at_level("INFO", logger="jasper.active_speaker.camilla_yaml.document"):
         text = _emit(out_path=out, linearization={
             "tweeter": [_lowshelf(), _peak(6000.0, -4.0), _taper()], "woofer": [_peak(300.0, -2.0)]})
     assert out.read_text() == text

@@ -209,7 +209,7 @@ def test_a_reboot_is_recorded_and_works_without_the_broker(monkeypatch, post, ca
         # The fallback has the same gate as the broker.
         monkeypatch.setattr(restart_broker, "_power_verb_uids", lambda: (os.geteuid(),))
 
-    with caplog.at_level(logging.INFO, logger="jasper.control"):
+    with caplog.at_level(logging.INFO, logger="jasper.control.handlers._base"):
         status, body = post(f"/system/{verb}")
 
     assert (status, body["action"], body["status"]) == (202, verb, "accepted")

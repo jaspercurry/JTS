@@ -28,7 +28,7 @@ from ._common import (
 
 #: Shared with correction_setup and correction_capture, so their event= lines keep the
 #: journal name operators already grep.
-logger = logging.getLogger("jasper.web.correction_setup")
+logger = logging.getLogger(__name__)
 
 # nginx's default client_max_body_size (1 MB) stays above this, so the app,
 # not a raw 413, refuses an oversized body.
