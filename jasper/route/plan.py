@@ -51,8 +51,7 @@ from jasper.route.settings import (
     OUTPUTD_LATENCY_KEYS,
     RuntimeEnvAction,
     RuntimeSetting,
-    resolve_fanin_int,
-    resolve_profile_floor_int,
+    resolve_layered_int,
 )
 from jasper.camilla.config_contract import (
     DEFAULT_CHUNKSIZE,
@@ -664,34 +663,36 @@ def build_audio_runtime_plan(
             override_label=override_label,
             generated_label=outputd_env_label,
         ),
-        resolve_fanin_int(
+        resolve_layered_int(
             key=FANIN_INPUT_BUFFER_KEY,
             default=DEFAULT_FANIN_INPUT_BUFFER_FRAMES,
+            default_source="packaged fan-in default",
             base_env=base_values,
             override_env=override_values,
-            fanin_env=fanin_values,
+            generated_env=fanin_values,
             base_label=base_env_label,
             override_label=override_label,
-            fanin_label=fanin_env_label,
+            generated_label=fanin_env_label,
+            generated_wins=True,
         ),
     ]
     if route_profile.fanin_usb_direct_required:
         settings.append(
-            resolve_fanin_int(
+            resolve_layered_int(
                 key=FANIN_USB_DIRECT_PERIOD_KEY,
                 default=DEFAULT_FANIN_USB_DIRECT_PERIOD_FRAMES,
+                default_source="packaged fan-in default",
+                # No lab override: nothing writes the override store into an env
+                # file that fan-in reads.
                 base_env=base_values,
-                # This lever is read by fan-in from its environment; the lab
-                # override artifact has no writer for it and must not create a
-                # plan-only value that the daemon never receives.
-                override_env={},
-                fanin_env=fanin_values,
+                generated_env=fanin_values,
                 base_label=base_env_label,
-                override_label=override_label,
-                fanin_label=fanin_env_label,
-                operator_env_allowed=True,
-                min_value=MIN_FANIN_USB_DIRECT_PERIOD_FRAMES,
-                max_value=MAX_FANIN_USB_DIRECT_PERIOD_FRAMES,
+                generated_label=fanin_env_label,
+                generated_wins=True,
+                bounds=(
+                    MIN_FANIN_USB_DIRECT_PERIOD_FRAMES,
+                    MAX_FANIN_USB_DIRECT_PERIOD_FRAMES,
+                ),
             )
         )
     camilla_devices = read_camilla_devices_config(correction_config_path)
@@ -754,10 +755,11 @@ def _latency_settings(
         ),
     )
     return tuple(
-        resolve_profile_floor_int(
+        resolve_layered_int(
             key=key,
             default=default,
-            floor_value=floor_value,
+            default_source="packaged systemd/Camilla default",
+            floor=floor_value,
             base_env=base_env,
             override_env=override_env,
             generated_env=generated_env,
