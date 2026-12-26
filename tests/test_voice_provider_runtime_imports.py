@@ -2,9 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Guards for ``ProviderCatalogEntry.runtime_imports`` and the doctor check
-that consumes it.
-"""
+"""Guards for ``ProviderCatalogEntry.runtime_imports`` and its doctor check."""
 from __future__ import annotations
 
 import ast
@@ -23,14 +21,8 @@ from jasper.voice.provider_state import ActiveProviderState
 ROOT = Path(__file__).resolve().parents[1]
 
 
-# ---------------------------------------------------------------------------
-# Every lazily-imported third-party module is declared.
-# ---------------------------------------------------------------------------
-
-
 def _lazy_third_party_imports(module_path: Path) -> set[str]:
-    """Root names of non-stdlib, non-first-party modules imported inside a
-    function body in ``module_path``."""
+    """Root names of third-party modules imported inside a function body."""
     tree = ast.parse(module_path.read_text())
     top_level = set(tree.body)
     lazy: set[str] = set()
@@ -38,9 +30,9 @@ def _lazy_third_party_imports(module_path: Path) -> set[str]:
         if not isinstance(node, (ast.Import, ast.ImportFrom)):
             continue
         if node in top_level:
-            continue  # module-top import — covered by importing the adapter
+            continue  # module-top import: covered by importing the adapter
         if isinstance(node, ast.ImportFrom):
-            if node.level:  # relative — first-party
+            if node.level:  # relative, so first-party
                 continue
             names = [node.module or ""]
         else:
@@ -49,9 +41,7 @@ def _lazy_third_party_imports(module_path: Path) -> set[str]:
             root = name.split(".")[0]
             if not root or root == "jasper":
                 continue
-            # A lazily-imported stdlib module needs no declaration — it
-            # cannot be missing from the venv, which is the only thing
-            # runtime_imports exists to detect.
+            # A stdlib module cannot be missing from the venv, so it needs no declaration.
             if root in sys.stdlib_module_names:
                 continue
             lazy.add(root)
@@ -60,7 +50,6 @@ def _lazy_third_party_imports(module_path: Path) -> set[str]:
 
 @pytest.mark.parametrize("entry", PROVIDERS, ids=lambda e: e.id)
 def test_lazy_sdk_imports_are_declared(entry: ProviderCatalogEntry):
-    """Any third-party module an adapter imports lazily must be declared."""
     adapter = entry.runtime_imports[0]
     path = ROOT / Path(*adapter.split(".")).with_suffix(".py")
     assert path.exists(), f"{adapter} does not resolve to a file"
@@ -74,17 +63,11 @@ def test_lazy_sdk_imports_are_declared(entry: ProviderCatalogEntry):
 
 
 def test_grok_inherits_the_openai_adapters_lazy_sdk():
-    """grok_session subclasses the OpenAI adapter, so it reaches the same
-    deferred ``openai`` import through inherited code its own AST never
-    shows."""
+    """grok_session subclasses the OpenAI adapter, so it reaches the deferred
+    ``openai`` import through inherited code that its own AST never shows."""
     grok = next(e for e in PROVIDERS if e.id == "grok")
     openai = next(e for e in PROVIDERS if e.id == "openai")
     assert set(openai.runtime_imports[1:]) <= set(grok.runtime_imports[1:])
-
-
-# ---------------------------------------------------------------------------
-# The doctor check
-# ---------------------------------------------------------------------------
 
 
 def _state(status: str, provider: str = "") -> ActiveProviderState:
@@ -95,8 +78,7 @@ def _state(status: str, provider: str = "") -> ActiveProviderState:
 
 @pytest.fixture
 def probe(monkeypatch):
-    """Capture the argv the check hands its import probe, and control the
-    result, without spawning a real interpreter."""
+    """Capture the argv of the import probe without a real interpreter."""
     calls: list[list[str]] = []
     timeouts: list[float] = []
     box: dict[str, object] = {
@@ -137,9 +119,7 @@ def test_no_probe_when_ssot_file_missing(monkeypatch, probe):
 
 
 def test_does_not_probe_when_the_selection_is_unreadable(monkeypatch, probe):
-    """A non-root doctor that cannot traverse /var/lib/jasper knows nothing
-    about the provider's imports, so it must spawn nothing. The verdict
-    itself is pinned in tests/test_doctor_voice.py."""
+    """A non-root doctor that cannot traverse /var/lib/jasper must spawn nothing."""
     monkeypatch.setattr(
         doctor_voice, "read_active_provider_state", lambda: _state("unreadable"),
     )
@@ -156,8 +136,7 @@ def test_probes_exactly_the_declared_modules(monkeypatch, probe):
     result = doctor_voice.check_provider_importable()
     assert result.status == "ok"
     openai = next(e for e in PROVIDERS if e.id == "openai")
-    # argv is <python> <flags…> -c <probe source> <module…>; the module list
-    # is everything after the probe source.
+    # argv is <python> <flags> -c <probe source> <module...>.
     argv = probe["calls"][0]
     assert argv[argv.index("-c") + 2:] == list(openai.runtime_imports)
     assert "not a live-session probe" in result.detail
@@ -195,9 +174,7 @@ def test_falls_back_to_stderr_when_probe_dies_without_output(monkeypatch, probe)
 
 
 def test_child_output_is_redacted_before_it_reaches_the_report(monkeypatch, probe):
-    """The failure line is arbitrary text from a child's traceback. It goes
-    through the doctor's own redaction policy, not straight into a report an
-    operator pastes into an issue."""
+    """The failure line is arbitrary child text that an operator may paste into an issue."""
     monkeypatch.setattr(
         doctor_voice,
         "read_active_provider_state",
@@ -214,7 +191,7 @@ def test_child_output_is_redacted_before_it_reaches_the_report(monkeypatch, prob
 
 
 def test_child_output_is_length_capped(monkeypatch, probe):
-    """A runaway traceback line must not flood the flat report."""
+    """A runaway traceback line must not flood the report."""
     monkeypatch.setattr(
         doctor_voice,
         "read_active_provider_state",
@@ -240,17 +217,11 @@ def test_probe_timeout_warns(monkeypatch, probe):
     assert result.reason == doctor_voice.REASON_PROVIDER_IMPORTS_TIMEOUT
 
 
-# ---------------------------------------------------------------------------
-# The probe must die before the doctor's per-row guard does
-# ---------------------------------------------------------------------------
-
-
 def test_the_probe_outlasts_a_default_row_and_ends_inside_its_own(
     monkeypatch, probe,
 ):
-    """The import child needs longer than a default row guard on a Pi Zero
-    2 W, so the check registers its own guard — and the timeout reaching
-    subprocess.run stays strictly below it."""
+    """The import child needs longer than a default row guard on a Pi Zero 2 W, and
+    must still end before its own row guard does."""
     [entry] = [
         c for c in registered_checks()
         if c.func is doctor_voice.check_provider_importable
@@ -267,17 +238,10 @@ def test_the_probe_outlasts_a_default_row_and_ends_inside_its_own(
     assert doctor_pkg.DOCTOR_CHECK_TIMEOUT_SECONDS < timeout < entry.timeout_s
 
 
-# ---------------------------------------------------------------------------
-# The probe must not import from the caller's cwd
-# ---------------------------------------------------------------------------
-
-
 def test_probe_does_not_put_cwd_on_sys_path(tmp_path):
-    """`python -c` sets sys.path[0] = '' — so without `-P` a doctor run
-    started from the rsync checkout imports `jasper.voice.*` from there
-    instead of /opt/jasper, and reports the checkout green while the daemon
-    still loads the old runtime.
-    """
+    """`python -c` puts the cwd on sys.path. Without `-P`, a doctor run from the rsync
+    checkout imports `jasper.voice.*` from there instead of /opt/jasper, and reports
+    green while the daemon still loads the old runtime."""
     (tmp_path / "jts_probe_cwd_marker.py").write_text("VALUE = 1\n")
 
     def run(flags):
@@ -287,8 +251,7 @@ def test_probe_does_not_put_cwd_on_sys_path(tmp_path):
             cwd=tmp_path, capture_output=True, text=True, timeout=60,
         )
 
-    # Control: without the flag the cwd module is importable, which is the
-    # hazard. If this ever stops being true the guard below is vacuous.
+    # Control: without the flag the cwd module is importable, which is the hazard.
     assert run(()).returncode == 0, (
         "control failed: cwd is not on sys.path, so this test proves nothing"
     )
@@ -306,7 +269,7 @@ def test_check_uses_the_cwd_isolating_flags(monkeypatch, probe):
     doctor_voice.check_provider_importable()
     argv = probe["calls"][0]
     assert argv[0] == sys.executable
-    # Without this the loop below is vacuous when the tuple is emptied.
+    # An empty tuple would make the loop below prove nothing.
     assert doctor_voice._PROBE_INTERPRETER_FLAGS, "no cwd-isolating flags left"
     for flag in doctor_voice._PROBE_INTERPRETER_FLAGS:
         assert flag in argv[: argv.index("-c")], (
@@ -320,9 +283,8 @@ def test_check_is_registered_in_the_doctor_registry():
 
 
 def test_import_probe_cannot_perturb_the_memory_headroom_check():
-    """The import child is the biggest allocation the doctor makes — measured
-    at ~70 MB of MemAvailable for the gemini adapter, against a 100 MB warn
-    threshold on a 1 GB Pi."""
+    """The import child is the doctor's biggest allocation: about 70 MB of MemAvailable
+    for the gemini adapter, against a 100 MB warn threshold on a 1 GB Pi."""
     lanes = {
         c.func.__name__: c.exclusive_group
         for c in registered_checks()
@@ -335,8 +297,7 @@ def test_import_probe_cannot_perturb_the_memory_headroom_check():
 
 
 def test_import_probe_reports_the_first_failing_module_end_to_end():
-    """The probe source itself, run for real: a good module then a bad one
-    exits non-zero and names the bad one on stdout."""
+    """The real probe source: it names the failing module on stdout."""
     proc = subprocess.run(
         [sys.executable, "-c", doctor_voice._IMPORT_PROBE, "json", "jts_no_such_mod"],
         capture_output=True, text=True, timeout=60,

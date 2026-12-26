@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Deploy artifact, unit and socket contracts."""
 from __future__ import annotations
 
 import math
@@ -23,13 +22,7 @@ _DEPLOY = _REPO / "deploy"
 _INSTALL_SCRIPTS = installer_shell_paths()
 
 
-# ----------------------------------------------------------------------
-# 1 — orphan-artifact guard (shipped deploy file ↔ install step)
-# ----------------------------------------------------------------------
-
-# deploy/ subtrees whose files are install-owned artifacts: each file
-# must be staged onto the Pi by an install step. Docs-only or laptop-side
-# content stays out of scope.
+# deploy/ subtrees whose every file must be staged onto the Pi by an install step.
 _SHIPPED_GLOBS = (
     "systemd/**/*",
     "udev/*.rules",
@@ -38,28 +31,19 @@ _SHIPPED_GLOBS = (
     "nginx/*.conf",
 )
 
-# Shipped files intentionally NOT installed by install.sh. Empty today;
-# an entry here must carry a reason. Stale entries fail (two-sided).
+# Each entry must carry a reason. Stale entries fail.
 _NOT_INSTALLED_ALLOWLIST: dict[str, str] = {}
 
 _INSTALL_REF_RE = re.compile(r'\$\{REPO_DIR\}"?/(deploy/[^"\'\s)]+)')
 
-# The install-rows-table idiom: a bash array of `"<octal-mode> deploy/<src>
-# <dest>"` rows consumed by a loop that stages each source via
-# `install -m "${mode}" "${REPO_DIR}/${src}" "${dst}"` (e.g.
-# _install_file_rows in deploy/lib/install/systemd-units.sh).
-# The `deploy/...` source is a bare middle token there — `${REPO_DIR}/` is only
-# prepended at the call site — so _INSTALL_REF_RE (which needs a literal
-# `${REPO_DIR}/deploy/...`) misses it, and a file installed ONLY through such a
-# table would look orphaned. This second matcher recognizes that row shape so the
-# source counts as installed. Anchored on the leading octal mode inside a quoted
-# row to avoid matching arbitrary `deploy/...` mentions in prose/comments.
+# An install-rows table (_install_file_rows in deploy/lib/install/systemd-units.sh)
+# holds bash rows of `"<octal-mode> deploy/<src> <dest>"` and prepends
+# `${REPO_DIR}/` only at the call site, so _INSTALL_REF_RE misses them.
 _INSTALL_ROW_REF_RE = re.compile(r'"[0-7]{3,4}\s+(deploy/[^"\'\s]+)\s')
 
 
-# Referenced deploy paths that legitimately may not exist in the tree:
-# the install script guards them with an existence check and no-ops.
-# Stale entries (no longer referenced, or now committed) fail.
+# Referenced deploy paths that may be absent: the install script checks for
+# them and no-ops. Stale entries fail.
 _OPTIONAL_INSTALL_REFS: dict[str, str] = {}
 
 
@@ -88,7 +72,6 @@ def _shipped_files() -> list[Path]:
 def test_every_shipped_deploy_artifact_has_an_install_step(tmp_path):
     refs = _install_refs(tmp_path)
 
-    # Expand each reference into the set of repo files it stages.
     covered: set[Path] = set()
     for ref in refs:
         rel = ref.rstrip("/")
@@ -153,10 +136,6 @@ def test_every_install_deploy_reference_resolves(tmp_path):
     )
 
 
-# ----------------------------------------------------------------------
-# 2 — wizard-env precedence ("wizard file wins")
-# ----------------------------------------------------------------------
-
 _ENV_FILE_RE = re.compile(r"^EnvironmentFile=-?(\S+)", re.MULTILINE)
 
 
@@ -165,13 +144,8 @@ def _unit_files() -> list[Path]:
 
 
 def test_wizard_env_files_load_after_jasper_env():
-    """In every unit, /var/lib/jasper/*.env must come after jasper.env.
-
-    systemd applies EnvironmentFile= directives in order, later wins.
-    The wizard-owned /var/lib/jasper files are documented to override
-    operator-managed /etc/jasper/jasper.env; sourcing them first would
-    silently invert that (the stale-provider bug class).
-    """
+    """systemd applies EnvironmentFile= directives in order and the later one
+    wins: the wizard-owned files must override jasper.env."""
     violations = []
     for unit in _unit_files():
         paths = _ENV_FILE_RE.findall(unit.read_text())
@@ -186,10 +160,6 @@ def test_wizard_env_files_load_after_jasper_env():
         f"values would override the wizard's: {violations}"
     )
 
-
-# ----------------------------------------------------------------------
-# 3 — udev SYSTEMD_WANTS targets must be shipped units
-# ----------------------------------------------------------------------
 
 _WANTS_RE = re.compile(r'SYSTEMD_WANTS\}\+="([^"]+)"')
 
@@ -212,10 +182,6 @@ def test_udev_systemd_wants_units_are_shipped():
     )
 
 
-# ----------------------------------------------------------------------
-# 4 — wizard-socket ListenStream ↔ nginx proxy_pass parity
-# ----------------------------------------------------------------------
-
 # Socket-backed ports with deliberately no nginx route. Stale entries fail.
 _SOCKET_ONLY_PORTS: dict[int, str] = {}
 
@@ -230,14 +196,8 @@ _PROXY_RE = re.compile(r"proxy_pass\s+http://127\.0\.0\.1:(\d+)")
 
 
 def test_wizard_socket_ports_match_nginx_upstreams():
-    """The PR #118 bug class: a wizard port live on one side only.
-
-    Every ListenStream in the wizard sockets (deploy/systemd/jasper-*.socket) needs an
-    nginx proxy_pass or it's an unreachable backend; every 127.0.0.1
-    proxy_pass needs a socket (or jasper-control) behind it or the
-    route 502s. Both directions enforced; intentional exceptions live
-    in the allowlists above and fail when they go stale.
-    """
+    """A ListenStream with no proxy_pass is an unreachable backend; a proxy_pass
+    with no socket (or jasper-control) behind it is a 502."""
     socket_ports: dict[int, str] = {}
     for sock in sorted(_DEPLOY.glob("systemd/jasper-*.socket")):
         for port in _LISTEN_RE.findall(sock.read_text()):
@@ -275,11 +235,6 @@ def test_wizard_socket_ports_match_nginx_upstreams():
     )
 
 
-# ----------------------------------------------------------------------
-# 4b — OAuth callbacks stay out of nginx's logs
-# ----------------------------------------------------------------------
-
-
 def _location_matches(mod: str, path: str, uri: str) -> bool:
     path = path.strip("\"'")  # nginx accepts quoted location paths
     if mod in ("", "^~"):
@@ -296,9 +251,9 @@ def test_oauth_callbacks_are_never_logged(profile, callback):
     servers = nginx_site.servers(nginx_site.conf_text(profile))
     assert {frozenset({80})} <= {ports for ports, _ in servers}
     for ports, locations in servers:
-        # An exact match wins outright, and it proxies the code, so an upstream
-        # failure would also log it at error level. Otherwise nginx picks one
-        # of the matching prefix or regex locations, so each must be unlogged.
+        # An exact match wins outright and proxies the code, so an upstream failure
+        # would also log it at error level. Otherwise nginx picks one of the matching
+        # locations, so each must be unlogged.
         exact = ("=", callback) in locations
         candidates = (
             [("=", callback)]
@@ -316,22 +271,17 @@ def test_oauth_callbacks_are_never_logged(profile, callback):
                 ), (ports, key, error_logs)
 
 
-# ----------------------------------------------------------------------
-# 5 — recoverable service policy
-# ----------------------------------------------------------------------
-
 def test_librespot_backs_off_below_its_start_limit():
-    """A start Spotify refuses (librespot-org/librespot#1771) keeps retrying.
+    """A start that Spotify refuses (librespot-org/librespot#1771) must keep
+    retrying: a start limit would park the renderer until someone restarts it.
 
-    systemd's ``service_restart_usec_next`` grows the delay from ``RestartSec``
-    to ``RestartMaxDelaySec`` over ``RestartSteps`` auto-restarts, so failing
-    starts never reach ``StartLimitBurst`` inside ``StartLimitIntervalSec``,
-    which would park the renderer until someone restarts it.
+    systemd grows the delay from ``RestartSec`` to ``RestartMaxDelaySec`` over
+    ``RestartSteps`` auto-restarts.
     """
     text = (_DEPLOY / "systemd" / "librespot.service").read_text(encoding="utf-8")
     interval = seconds_for(text, "StartLimitIntervalSec", default=10.0)
     if math.isinf(interval):
-        return  # StartLimitIntervalSec=0: no start limit, nothing to park at
+        return  # no start limit, nothing to park at
     burst = int(value_for(text, "StartLimitBurst") or 5)
     # RestartSec=0 means "at once", not the "no timeout" seconds_for reads it as.
     first = seconds_for(text, "RestartSec", default=0.1)
@@ -351,25 +301,16 @@ def test_librespot_backs_off_below_its_start_limit():
     assert busiest < burst
 
 
-# ----------------------------------------------------------------------
-# 6 — shell-dialect portability (docstring invariant 5)
-# ----------------------------------------------------------------------
-
-# Two spellings each turned every macOS lane red regardless of the diff
-# under test: GNU-only `sed -i` (issue #3021) and bash-4 builtins (#3015,
-# reached once a test started executing deploy/bin helpers). Each has a
-# replacement that behaves identically under GNU sed / bash 5 on the Pi, so
-# the ban costs nothing there. Drop this guard if no lane ever executes
-# deploy/ shell outside the Pi's dialect again.
+# Each spelling turned every macOS lane red: GNU-only `sed -i` (#3021) and
+# bash-4 builtins (#3015). Drop this guard if no lane executes deploy/ shell
+# outside the Pi's dialect.
 _NON_PORTABLE_SPELLINGS = (
     (
         "GNU-only in-place sed — BSD sed reads `-i`'s backup suffix as the "
         "NEXT ARGUMENT, so it parses the sed program as the suffix",
-        # Scan sed's own argument run only (stop at a pipe/`;`/`&`), so a
-        # `grep -i` further down the line is not sed's; `-i` anywhere in that
-        # run counts, quoted-empty suffix (`-i''`) included, because the shell
-        # strips the quotes before sed ever sees them. `-i.bak` is the one
-        # accepted spelling.
+        # Only sed's own arguments (stop at a pipe, `;` or `&`), so a later
+        # `grep -i` does not count. The shell strips the quotes of `-i''`, so
+        # that counts too. `-i.bak` is the one accepted spelling.
         re.compile(r"\bsed\b[^\n|;&]*?\s(?:-i(?=['\"]|[\s\\]|$)|--in-place)"),
         "sed_inplace FILE EXPRESSION... from deploy/lib/jasper-sed-inplace.sh "
         "— but only install-time shell can source it from the deploy checkout; "
@@ -419,10 +360,8 @@ _SYSTEMD = _REPO / "deploy" / "systemd"
     "reader", ["jasper-voice.service", "jasper-control.service"],
 )
 def test_start_time_hostname_readers_order_behind_the_identity_oneshot(reader):
-    """These two resolve the speaker's name ONCE at start and keep it — voice
-    through Config.from_env, control through the management-host allowlist's
-    env arm. Before= alone orders only units already in the transaction, so
-    each reader must also pull the oneshot in."""
+    """Both resolve the speaker's name ONCE at start. Before= orders only units
+    already in the transaction, so each reader must also pull the oneshot in."""
     assert _IDENTITY_ONESHOT in values_for(
         (_SYSTEMD / reader).read_text(encoding="utf-8"), "Wants",
     )
@@ -431,19 +370,12 @@ def test_start_time_hostname_readers_order_behind_the_identity_oneshot(reader):
     )
 
 
-# ----------------------------------------------------------------------
-# 7 — asynchronously activated units are gated on the install marker
-# ----------------------------------------------------------------------
-
 # Remove when the installer stops mutating /opt/jasper in place.
 _INSTALL_MARKER_GATE = "!/run/jasper-install/in_progress"
 
-# Async-activated units that deliberately carry NO gate, with the reason each
-# is safe enough on a half-synced tree. Explicit rather than derived from "does
-# the ExecStart name /opt/jasper", because an ExecStart can be a bash wrapper
-# that execs venv Python (jasper-wifi-recover does exactly that) — the
-# derivation would silently under-report. Stale entries fail: an ungated unit
-# that stops being async-activated has to leave this list too.
+# Async-activated units that carry no gate, each with the reason. Explicit,
+# because an ExecStart can be a bash wrapper that execs venv Python
+# (jasper-wifi-recover). Stale entries fail.
 _UNGATED_ASYNC_UNITS = {
     "jasper-identity-reconcile.service": "pure bash; no /opt/jasper reference",
     "jasper-recover.service": "pure bash; skips its sweep on the marker itself, "
@@ -455,12 +387,10 @@ _UNGATED_ASYNC_UNITS = {
 
 
 def _async_activated_units() -> set[str]:
-    """Units something other than the installer can start mid-install.
+    """Units that something other than the installer can start mid-install.
 
-    udev SYSTEMD_WANTS targets and every timer's service. Path-activated
-    services are excluded: a Condition there leaves the level-triggered .path
-    re-triggering until TriggerLimitBurst fails it, so the installer stops
-    those units instead.
+    Path-activated services are excluded: a Condition there leaves the .path
+    re-triggering until TriggerLimitBurst fails it, so the installer stops them.
     """
     units: set[str] = set()
     for rules in sorted(_DEPLOY.glob("udev/*.rules")):
@@ -478,11 +408,9 @@ def _async_activated_units() -> set[str]:
 
 
 def test_async_activated_units_are_gated_on_the_install_marker():
-    """A new udev rule or timer added without the gate is the recurrence risk
-    this pin exists for — not the units that carry it today."""
+    """The recurrence risk is a new udev rule or timer without the gate."""
     async_units = _async_activated_units()
-    # The #4123 unit reaches the set only through the udev chain, so its
-    # absence means the derivation broke rather than the units regressing.
+    # In the set only through the udev chain (#4123): its absence means a broken derivation.
     assert "jasper-audio-hardware-reconcile.service" in async_units
     assert _UNGATED_ASYNC_UNITS.keys() <= async_units
     gated = {

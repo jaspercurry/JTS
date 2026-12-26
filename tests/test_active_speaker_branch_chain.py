@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The emitted branch chain: radiating band (#1809) and headroom charge (#1808)."""
 from __future__ import annotations
 
 import math
@@ -37,16 +36,8 @@ from jasper.platform.biquad import (
 )
 from tests.test_rear_output_foundation import _rear_document
 
-# --------------------------------------------------------------------------- #
-# the 2026-07-28 JTS3 profile, verbatim
-# --------------------------------------------------------------------------- #
-#
-# Read from /var/lib/camilladsp/configs/
-# active_speaker_baseline_candidate_6a832c3ae8b2.yml on jts3.local (the graph
-# the speaker ran, applied 2026-07-28T12:46:52Z). Crossover: LR4 at 2000 Hz.
-# Emitted program-domain attenuation: active_baseline_headroom = -22.4581 dB,
-# which is exactly the woofer branch's sum of positive gains
-# (11.6155 + 5.9619 + 4.8807).
+# The woofer branch of a graph that a JTS3 speaker ran: LR4 at 2000 Hz. Its
+# emitted headroom of -22.4581 dB is the sum of the positive gains.
 
 
 def _peaking(freq: float, q: float, gain: float) -> dict[str, float | str]:
@@ -59,9 +50,9 @@ JTS3_20260728_WOOFER: tuple[dict[str, float | str], ...] = (
     _peaking(1328.0267, 2.0000, -1.0859),
     _peaking(262.3864, 2.0000, -1.0447),
     _peaking(574.0260, 2.0000, -0.6195),
-    _peaking(2747.3374, 8.0000, 11.6155),   # 750 Hz into its own stopband
-    _peaking(2196.7060, 2.0518, 5.9619),    # also above Fc
-    _peaking(377.3931, 2.9666, 4.8807),     # the only in-band boost
+    _peaking(2747.3374, 8.0000, 11.6155),  # 750 Hz into its own stopband
+    _peaking(2196.7060, 2.0518, 5.9619),  # also above Fc
+    _peaking(377.3931, 2.9666, 4.8807),  # the only in-band boost
 )
 JTS3_20260728_WOOFER_SECTIONS = (
     CrossoverSection(fc_hz=2000.0, order=4, highpass=False),
@@ -70,15 +61,8 @@ JTS3_20260728_WOOFER_TRIM_DB = 0.0
 JTS3_20260728_APPLIED_HEADROOM_DB = 22.4581
 
 
-# --------------------------------------------------------------------------- #
-# the crossover model
-# --------------------------------------------------------------------------- #
-
-
 def test_linkwitz_riley_is_six_db_down_at_its_own_corner():
-    """The defining property of an LR pair, and the one that makes both halves
-    of this module correct: each branch is exactly half-power at Fc, so the two
-    sum to unity."""
+    """Each branch of an LR pair is half-power at Fc, so the two sum to unity."""
     for order in (2, 4, 8):
         for highpass in (False, True):
             at_fc = crossover_response_db(
@@ -140,9 +124,8 @@ def test_confirmed_protection_sections_bind_exact_current_role_targets():
 
 
 def test_two_outputs_of_one_role_may_not_confirm_different_protection():
-    """The emitted role chain is ONE grouped pipeline step over every output of
-    the role, so a rear-only corner cannot be represented — and unioning it
-    would apply the rear's high-pass to the front driver."""
+    """The emitted role chain is ONE pipeline step over every output of the role:
+    a union would apply the rear's high-pass to the front driver."""
     def _profile(rear_cutoff_hz):
         return {"targets": [
             {"role": "woofer", "target_fingerprint": "w",
@@ -163,22 +146,17 @@ def test_two_outputs_of_one_role_may_not_confirm_different_protection():
 
 
 def test_crossover_attenuation_reproduces_the_jts3_stopband_numbers():
-    """#1809's own evidence: the two woofer boosts sat where the emitted LR4
-    lowpass removes 13.3 and 7.8 dB of them."""
+    """The emitted LR4 lowpass takes 13.3 and 7.8 dB from the two stopband boosts (#1809)."""
     freqs = np.array([2747.3374, 2196.7060, 377.3931])
     attenuation = crossover_response_db(freqs, JTS3_20260728_WOOFER_SECTIONS)
-    # To a hundredth of a dB, because the model is the digital filter the
-    # graph runs rather than the analog prototype — the closed form this
-    # function used for one review cycle landed these at -13.18 / -7.80.
+    # A hundredth of a dB, because the model is the digital filter that the graph runs.
     assert attenuation[0] == pytest.approx(-13.32, abs=0.01)
     assert attenuation[1] == pytest.approx(-7.83, abs=0.01)
-    # …while the one in-band boost is untouched by it.
     assert attenuation[2] == pytest.approx(0.0, abs=0.05)
 
 
 def test_a_crossover_section_never_passes_more_than_unity():
-    """The property the cut-only short-circuit rests on: a chain of cuts behind
-    a Linkwitz-Riley section cannot reach unity, so it needs no evaluation."""
+    """So a cut-only chain behind a crossover cannot reach unity and needs no evaluation."""
     for order in (2, 4, 8):
         for highpass in (False, True):
             response = crossover_response_db(
@@ -193,12 +171,10 @@ def test_radiating_band_is_the_three_db_span_and_mirrors_about_fc():
     assert lo_w == 0.0 and hi_t == float("inf")
     assert hi_w == pytest.approx(1602.9, abs=0.5)
     assert lo_t == pytest.approx(2495.5, abs=0.5)
-    # Mirrored about Fc in log frequency — the same mirroring PR-L3's own
-    # level bands use, so neither driver is given more of the handoff.
+    # Mirrored about Fc in log frequency: neither driver gets more of the handoff.
     assert hi_w * lo_t == pytest.approx(2000.0 ** 2, rel=1e-6)
-    # …and the edges really are the declared attenuation, to within the
-    # analog-prototype-vs-digital-filter difference the band solve accepts on
-    # purpose (the CHARGE does not accept it — see the pair-sum test below).
+    # The tolerance is the analog-prototype-vs-digital-filter difference that the
+    # band solve accepts; the CHARGE does not accept it.
     for band_hz, sections in (
         (hi_w, JTS3_20260728_WOOFER_SECTIONS),
         (lo_t, (CrossoverSection(2000.0, 4, highpass=True),)),
@@ -212,11 +188,9 @@ def test_radiating_band_is_the_three_db_span_and_mirrors_about_fc():
 @pytest.mark.parametrize("order", [2, 4, 8])
 @pytest.mark.parametrize("highpass", [False, True])
 def test_the_band_edge_is_conservative_at_every_corner(fc_hz, order, highpass):
-    """The band is solved from the ANALOG prototype while the response is the
-    digital filter, so the edge does not land at exactly -3 dB — and the gap
-    GROWS with the corner (LR4: -2.98 dB at 2 kHz, -2.87 at 5 kHz, -2.43 at
-    10 kHz; -2.08 for the high-pass edge there).
-    """
+    """The band comes from the ANALOG prototype and the response is the digital
+    filter, so the edge misses -3 dB by more as the corner rises: LR4 low-pass
+    -2.98 dB at 2 kHz, -2.87 at 5 kHz, -2.43 at 10 kHz (high-pass -2.08)."""
     sections = (CrossoverSection(fc_hz, order, highpass=highpass),)
     lo_hz, hi_hz = radiating_band_hz(sections)
     edge_hz = lo_hz if highpass else hi_hz
@@ -234,8 +208,7 @@ def test_radiating_band_of_a_three_way_mid_is_bounded_on_both_sides():
 
 
 def test_a_mid_squeezed_between_two_crossovers_gets_an_empty_band():
-    """It never reaches full output anywhere, so it honestly gets no lift
-    band rather than an invented one. The caller's mask is simply empty."""
+    """It reaches full output nowhere, so it gets no lift band."""
     lo, hi = radiating_band_hz((
         CrossoverSection(400.0, 4, highpass=True),
         CrossoverSection(500.0, 4, highpass=False),
@@ -244,8 +217,7 @@ def test_a_mid_squeezed_between_two_crossovers_gets_an_empty_band():
 
 
 def test_a_branch_with_no_crossover_radiates_everywhere():
-    """A one-way box's summed chain, and the default for any caller with no
-    topology to declare."""
+    """A one-way box, and any caller with no topology to declare."""
     assert radiating_band_hz(()) == (0.0, float("inf"))
 
 
@@ -254,13 +226,8 @@ def test_radiating_band_refuses_a_zero_edge():
         radiating_band_hz(JTS3_20260728_WOOFER_SECTIONS, edge_attenuation_db=0.0)
 
 
-# --------------------------------------------------------------------------- #
-# the headroom charge (#1808)
-# --------------------------------------------------------------------------- #
-
-
 def test_the_jts3_profile_charged_five_times_its_realized_peak():
-    """**The keystone.** The applied 2026-07-28 woofer branch, evaluated."""
+    """The #1808 keystone, on the applied woofer branch."""
     sum_of_positives = sum(
         float(f["gain"]) for f in JTS3_20260728_WOOFER if float(f["gain"]) > 0.0
     )
@@ -271,9 +238,6 @@ def test_the_jts3_profile_charged_five_times_its_realized_peak():
         sections=JTS3_20260728_WOOFER_SECTIONS,
         trim_db=JTS3_20260728_WOOFER_TRIM_DB,
     )
-    # +4.00 dB is the number #1808's own decomposition reports. This re-derives
-    # it from the emitted graph rather than from that analysis, and since the
-    # crossover term became the digital filter the two agree to 0.001 dB.
     assert peak_db == pytest.approx(4.00, abs=0.005)
     charge = branch_headroom_db(
         JTS3_20260728_WOOFER,
@@ -281,14 +245,11 @@ def test_the_jts3_profile_charged_five_times_its_realized_peak():
         trim_db=JTS3_20260728_WOOFER_TRIM_DB,
     )
     assert charge == pytest.approx(peak_db + HEADROOM_MARGIN_DB)
-    # 17.4 dB of maximum level, handed back to the household.
     assert JTS3_20260728_APPLIED_HEADROOM_DB - charge == pytest.approx(17.46, abs=0.05)
 
 
 def test_the_realized_peak_sits_at_the_only_in_band_boost():
-    """Not an arithmetic coincidence: the chain peaks at 377 Hz, the one boost
-    the crossover does not attenuate. The other two are worth ~nothing
-    acoustically and were worth 17.58 dB of charge."""
+    """The chain peaks at 377 Hz, the one boost that the crossover does not attenuate."""
     magnitude_db = 20.0 * np.log10(
         np.abs(chain_response(JTS3_20260728_WOOFER, CHAIN_GRID_HZ))
     ) + crossover_response_db(CHAIN_GRID_HZ, JTS3_20260728_WOOFER_SECTIONS)
@@ -298,23 +259,18 @@ def test_the_realized_peak_sits_at_the_only_in_band_boost():
 
 
 def test_the_crossover_term_is_what_makes_the_stopband_boosts_free():
-    """Charge the same filters with no crossover declared and the answer is the
-    +11.6 dB filter itself — the conservative fallback for a caller with no
-    topology to hand, never a louder one."""
+    """With no crossover declared the charge is higher: the conservative fallback."""
     naked = branch_chain_peak_db(JTS3_20260728_WOOFER)
     behind_crossover = branch_chain_peak_db(
         JTS3_20260728_WOOFER, sections=JTS3_20260728_WOOFER_SECTIONS,
     )
     assert naked > behind_crossover
-    # The two stopband bells overlap, so the naked cascade reaches past either
-    # of them on its own — and still only 14.3 of the 22.458 dB charged.
+    # The two stopband bells overlap, so the cascade is higher than either bell alone.
     assert naked == pytest.approx(14.34, abs=0.1)
 
 
 def test_the_trim_lowers_the_charge_exactly():
-    """A branch already attenuated by its own trim needs that much less
-    program-domain headroom — the arithmetic that makes ``normalize_shift_db``
-    net-neutral in the flow."""
+    """This is why ``normalize_shift_db`` is net-neutral in the flow."""
     peak = branch_chain_peak_db(
         JTS3_20260728_WOOFER, sections=JTS3_20260728_WOOFER_SECTIONS,
     )
@@ -327,9 +283,6 @@ def test_the_trim_lowers_the_charge_exactly():
 
 
 def test_a_common_trim_shift_is_net_neutral():
-    """Why ``crossover_v2_flow``'s ``normalize_shift_db`` costs nothing under
-    this rule, and why it was left exactly as it was.
-    """
     def _system_level(trim_db: float) -> float:
         charge = branch_headroom_db(
             JTS3_20260728_WOOFER,
@@ -340,27 +293,21 @@ def test_a_common_trim_shift_is_net_neutral():
     baseline = _system_level(0.0)
     for shift_db in (0.5, 2.478, 3.9):
         assert _system_level(-shift_db) == pytest.approx(baseline, abs=1e-9)
-    # …and the one case it is NOT neutral, stated rather than hidden: once the
-    # whole chain sits below unity the charge floors at 0 and cannot fall
-    # further, so a shift past that point is real, disclosed ledger.
+    # NOT neutral once the chain is below unity: the charge floors at 0.
     assert _system_level(-8.0) < baseline
 
 
 def test_a_cut_only_chain_costs_nothing_and_needs_no_evaluation():
-    """Every graph before PR-L5, and every follower graph. The short-circuit is
-    the reason neither the emitter nor the runtime contract imports numpy for
-    the ordinary case."""
+    """With no positive gain the peak is known, so no grid is evaluated."""
     cuts = tuple(f for f in JTS3_20260728_WOOFER if float(f["gain"]) < 0.0)
     assert branch_chain_peak_db(cuts, sections=JTS3_20260728_WOOFER_SECTIONS) == 0.0
     assert branch_headroom_db(cuts, sections=JTS3_20260728_WOOFER_SECTIONS) == 0.0
-    # …and a trimmed cut-only branch reports its trim, not a fabricated 0.
+    # A trimmed cut-only branch reports its trim, not a false 0.
     assert branch_chain_peak_db(cuts, trim_db=-3.0) == -3.0
     assert branch_headroom_db((), trim_db=-3.0) == 0.0
 
 
 def test_the_short_circuit_agrees_with_the_evaluator_it_skips():
-    """The shortcut is an optimisation, not a second rule: evaluate the same
-    cut-only chain the long way and it lands at or below unity too."""
     cuts = tuple(f for f in JTS3_20260728_WOOFER if float(f["gain"]) < 0.0)
     evaluated = float(np.max(
         20.0 * np.log10(np.abs(chain_response(cuts, CHAIN_GRID_HZ)))
@@ -370,8 +317,6 @@ def test_the_short_circuit_agrees_with_the_evaluator_it_skips():
 
 
 def test_a_chain_that_cannot_clip_is_charged_nothing():
-    """The doctrine, stated arithmetically: no possible clip, no lost
-    loudness."""
     buried = (_peaking(2747.3374, 8.0, 6.0),)
     assert branch_chain_peak_db(
         buried, sections=JTS3_20260728_WOOFER_SECTIONS
@@ -380,17 +325,14 @@ def test_a_chain_that_cannot_clip_is_charged_nothing():
 
 
 def test_overlapping_boosts_at_one_frequency_still_add():
-    """The case the retired sum-of-positives rule existed to survive. A
-    bin-by-bin evaluation already contains it — two coincident +3 dB bells
-    charge as +6 dB, not as +3."""
+    """Two coincident +3 dB bells charge as +6 dB, not as +3."""
     stacked = (_peaking(800.0, 2.0, 3.0), _peaking(800.0, 2.0, 3.0))
     assert branch_chain_peak_db(stacked) == pytest.approx(6.0, abs=0.05)
 
 
 def test_the_margin_lands_the_loudest_bin_on_the_limiter_threshold():
-    """Why 1.0 dB and not an arbitrary number: the per-driver
-    limiters sit at -1.0 dBFS, so a fully-charged correction's loudest bin
-    arrives exactly at the backstop rather than into it."""
+    """The per-driver limiters sit at -1.0 dBFS, so the loudest bin of a fully
+    charged correction arrives at the backstop, not into it."""
     assert HEADROOM_MARGIN_DB == pytest.approx(-BASELINE_LIMITER_CLIP_LIMIT_DB)
 
 
@@ -404,10 +346,8 @@ def test_charge_above_unity_is_peak_plus_margin():
 
 
 def test_the_grid_spans_the_whole_domain_the_peak_is_taken_over():
-    """Deliberately wider than the fit's own 150 Hz-floored envelope grid: the
-    runtime contract reads this against a graph it does not trust, and a grid
-    that starts at 150 Hz cannot see a boost tampered in at 60 Hz.
-    """
+    """Wider than the fit's 150 Hz-floored grid: the runtime contract reads a
+    graph it does not trust, and must see a boost at 60 Hz."""
     assert float(CHAIN_GRID_HZ[0]) == pytest.approx(EVALUABLE_HZ_MIN)
     assert float(CHAIN_GRID_HZ[-1]) == pytest.approx(EVALUABLE_HZ_MAX)
     assert branch_chain_peak_db(
@@ -416,16 +356,12 @@ def test_the_grid_spans_the_whole_domain_the_peak_is_taken_over():
 
 
 def test_the_background_resolution_is_never_coarser_than_it_was():
-    """The span widened and #2850 added a linear HF tail; the resolution the
-    tamper-hardening rests on only ever got FINER.
-    """
     grid = np.asarray(CHAIN_GRID_HZ)
     assert float(np.max(np.diff(np.log2(grid)))) <= 1.0 / 48.0 + 1e-4
 
     tail = grid[grid >= _GRID_HF_TAIL_FROM_HZ]
     assert float(np.max(np.diff(tail))) <= _GRID_HF_TAIL_STEP_HZ + 1e-6
-    # The geometric half is untouched: below the corner the spacing is exactly
-    # 1/48 octave, not merely no coarser.
+    # Below the corner the spacing is exactly 1/48 octave.
     head = np.log2(grid[grid < _GRID_HF_TAIL_FROM_HZ])
     assert float(np.min(np.diff(head))) == pytest.approx(1.0 / 48.0, abs=1e-4)
 
@@ -452,10 +388,8 @@ def test_the_background_resolution_is_never_coarser_than_it_was():
 def test_a_cascade_peaking_outside_the_audio_band_is_charged_for_it(
     filters, sections, sweep_hz, was_read_db,
 ):
-    """#2758: a MIXED-SIGN cascade's extremum can sit outside the hull of its
-    own centres AND outside the audio band, where a 20 Hz - 20 kHz background
-    grid had no sample at all.
-    """
+    """#2758: the peak of a MIXED-SIGN cascade can sit outside the hull of its
+    own centres and outside the audio band."""
     dense = np.geomspace(*sweep_hz, 400_000)
     true_peak_db = float(np.max(
         20.0 * np.log10(np.abs(chain_response(filters, dense)))
@@ -469,45 +403,35 @@ def test_a_cascade_peaking_outside_the_audio_band_is_charged_for_it(
 
 
 def test_a_filter_centred_in_the_nyquist_sliver_is_read_at_its_full_gain():
-    """The 4.8 Hz between ``EVALUABLE_HZ_MAX`` and Nyquist is a place a filter
-    can SIT, and the background grid's top is not a bound on that.
-    """
+    """A filter can sit in the 4.8 Hz between ``EVALUABLE_HZ_MAX`` and Nyquist,
+    above the top of the background grid."""
     sliver = (_peaking(23_999.0, 8.0, 12.0),)
 
     assert EVALUABLE_HZ_MAX < 23_999.0 < 0.5 * RESPONSE_SAMPLE_RATE_HZ
     assert branch_chain_peak_db(sliver) == pytest.approx(12.0, abs=1e-6)
-    # ...and the edge sample alone is the under-read this closes, so the pin
-    # cannot pass by the grid happening to be dense up there.
+    # Premise: the edge sample alone under-reads.
     assert float(np.max(20.0 * np.log10(np.abs(
         chain_response(sliver, np.asarray([EVALUABLE_HZ_MAX]))
     )))) < 0.05
 
 
 def test_a_centre_above_nyquist_is_read_by_the_background_it_mirrors_into():
-    """The other side of the same boundary, pinned so the rule above is not
-    mistaken for "clamp everything".
-    """
+    """The other side of the same boundary: the rule above is not "clamp everything"."""
     above = (_peaking(30_000.0, 8.0, 12.0),)
     assert branch_chain_peak_db(above) == pytest.approx(12.0, abs=0.11)
 
 
 def test_the_peak_accessor_names_where_the_chain_peaks():
-    """``branch_chain_peak`` is one evaluation reporting two facts, and the
-    frequency is the half a refusal cannot be acted on without."""
+    """A refusal is not actionable without the frequency."""
     peak_db, peak_hz = branch_chain_peak(_ULTRASONIC_CASCADE, sections=_HP_1600)
 
     assert peak_db == pytest.approx(branch_chain_peak_db(
         _ULTRASONIC_CASCADE, sections=_HP_1600,
     ))
     assert peak_hz == pytest.approx(21_500.0, abs=200.0)
-    # The cut-only short-circuit evaluates no grid, so it has no frequency to
-    # name — nan rather than 0.0, which would read as DC.
+    # The cut-only path evaluates no grid: nan, because 0.0 would read as DC.
     assert math.isnan(branch_chain_peak((_peaking(1000.0, 2.0, -3.0),))[1])
 
-
-# --------------------------------------------------------------------------- #
-# how much of a peak the grid can miss near and past the band edges
-# --------------------------------------------------------------------------- #
 
 _HP_1600 = (CrossoverSection(1600.0, 4, highpass=True),)
 _ULTRASONIC_CASCADE = (
@@ -518,14 +442,10 @@ _SUBSONIC_CASCADE = (
 )
 
 #: Where `HEADROOM_MARGIN_DB` stops covering the grid's sampling residue, Hz.
-#:
-#: The 25 Hz linear tail (#2850) closed the residue from 14 kHz to 22 kHz to
-#: <=0.18 dB. Above ~22 kHz it still exceeds the margin (0.18 dB at 22 kHz,
-#: 1.04 dB at the fit engine's own rails near 23.5 kHz, 3.77 dB with unbounded
-#: Q -- the runtime contract bounds none), and the -1.0 dB per-driver
-#: limiters are the backstop instead. Stated as ~22 kHz in
-#: `branch_chain`'s note on what `HEADROOM_MARGIN_DB` covers on its grid, which
-#: is the owner of the number; this is the test-side name for it.
+#: The residue is <=0.18 dB from 14 to 22 kHz. Above that it exceeds the margin
+#: (1.04 dB at the fit engine's rails near 23.5 kHz, 3.77 dB with unbounded Q),
+#: and the -1.0 dB per-driver limiters are the backstop (#2850). The number
+#: belongs to `branch_chain`'s note on `HEADROOM_MARGIN_DB`.
 _HEADROOM_UNDER_READ_FLOOR_HZ = 22_000.0
 
 
@@ -555,10 +475,9 @@ def _background_only_read_db(filters) -> float:
         ("Lowshelf", 1.8, 12.0),
         ("Lowshelf", 1.0, 12.0),
         ("Lowshelf", 0.5, 12.0),
-        # The high edge sits essentially AT Nyquist, so its gap is a fixed
-        # FRACTION of the shelf gain (6.5 %) rather than the low edge's runaway
-        # — it needs a taller shelf to clear the margin, and a tampered graph
-        # can carry one (`_validated_biquad_entry` bounds only ``freq > 0``).
+        # At Nyquist the gap is a fixed 6.5 % of the shelf gain, so this row needs a
+        # taller shelf to clear the margin. `_validated_biquad_entry` accepts any
+        # positive ``freq`` below Nyquist, so a tampered graph can carry one.
         ("Highshelf", 23_990.0, 20.0),
     ],
 )
@@ -579,7 +498,6 @@ def test_a_shelf_is_charged_at_its_asymptote_not_at_the_domain_edge(
 
 
 def test_the_ultrasonic_mixed_sign_residue_sits_under_the_headroom_margin():
-    """#2850's published worst case, end to end."""
     filters = [
         {"biquad_type": "Peaking", "freq": 23_632.6, "q": 3.67, "gain": 10.01},
         {"biquad_type": "Peaking", "freq": 23_648.1, "q": 5.58, "gain": -9.53},
@@ -596,7 +514,7 @@ def test_the_ultrasonic_mixed_sign_residue_sits_under_the_headroom_margin():
 
 
 def test_the_shared_grid_only_ever_reads_a_chain_higher():
-    """Both #2846 and #2850 add SAMPLES; neither removes one."""
+    """The shape-aware samples add to the grid; they remove none."""
     corpus = (
         list(JTS3_20260728_WOOFER),
         [{"biquad_type": "Lowshelf", "freq": 1.8, "q": 0.7071, "gain": 12.0}],
@@ -610,20 +528,18 @@ def test_the_shared_grid_only_ever_reads_a_chain_higher():
 
 
 def test_the_classifier_cannot_vouch_into_the_under_read_band():
-    """The tripwire for the ONE thing keeping the honest loop out of the
-    still-open ~22 kHz-Nyquist under-read band.
-    """
+    """The one thing that keeps the honest loop out of the open under-read band
+    from about 22 kHz to Nyquist."""
     from jasper.active_speaker.crossover_v2.feature_classifier import (
         TRUSTED_CEILING_HZ, classifiable_band_hz,
     )
 
-    # The floor is irrelevant to the ceiling this bounds; any value does.
+    # The floor does not matter here; any value does.
     classifiable_hi_hz = classifiable_band_hz((100.0, TRUSTED_CEILING_HZ))[1]
     # One smoothing width, a sixth of an octave: a filter aimed at the top feature can sit this far above it.
     highest_vouchable_hz = classifiable_hi_hz * 2 ** (1 / 6)
 
-    # The safety assertion FIRST, so a ceiling change fails with the message
-    # that says what to do rather than with a drifted-decimal mismatch.
+    # First, so that a ceiling change fails with the message that says what to do.
     assert highest_vouchable_hz < _HEADROOM_UNDER_READ_FLOOR_HZ, (
         f"the classifier can now vouch up to {highest_vouchable_hz:.1f} Hz, "
         f"into the >= {_HEADROOM_UNDER_READ_FLOOR_HZ:.0f} Hz band where the "
@@ -636,14 +552,12 @@ def test_the_classifier_cannot_vouch_into_the_under_read_band():
         "TRUSTED_CEILING_HZ back down, or close the "
         "~22 kHz-Nyquist residue"
     )
-    # Today's values, pinned after it so the margin above is legible rather
-    # than mysterious: 14254.4 Hz against a 22000 Hz floor is ~7.7 kHz of room.
     assert classifiable_hi_hz == pytest.approx(12_699.2084, abs=1e-3)
     assert highest_vouchable_hz == pytest.approx(14_254.3795, abs=1e-3)
 
 
 def test_a_rails_legal_pair_near_nyquist_still_under_reads_past_the_margin():
-    """The residual #2850 band, pinned rather than left to the tripwire alone."""
+    """The open #2850 band itself."""
     filters = [
         {"biquad_type": "Peaking", "freq": 23_549.9982, "q": 6.8434, "gain": 11.3035},
         {"biquad_type": "Peaking", "freq": 23_531.7808, "q": 8.0, "gain": -11.8646},
@@ -670,7 +584,6 @@ def test_a_rails_legal_pair_near_nyquist_still_under_reads_past_the_margin():
 def test_a_cascade_that_peaks_outside_the_audible_band_is_charged_in_full(
     filters, sweep_hz,
 ):
-    """The charge covers the true continuous peak with margin to spare."""
     sections = _HP_1600 if sweep_hz[0] > 100.0 else (
         CrossoverSection(1600.0, 4, highpass=False),
     )
@@ -684,15 +597,8 @@ def test_a_cascade_that_peaks_outside_the_audible_band_is_charged_in_full(
     assert truth_db < charge_db < truth_db + HEADROOM_MARGIN_DB
 
 
-# --------------------------------------------------------------------------- #
-# grid RESOLUTION, not just span — tamper hardening
-# --------------------------------------------------------------------------- #
-
-
 def _between_grid_bins_hz() -> float:
-    """The worst place to hide a narrow filter: the geometric midpoint of two
-    ADJACENT ``CHAIN_GRID_HZ`` bins near 1 kHz.
-    """
+    """The worst place to hide a narrow filter: midway between two ADJACENT bins near 1 kHz."""
     grid = np.asarray(CHAIN_GRID_HZ)
     index = int(np.searchsorted(grid, 1000.0))
     return float(math.sqrt(grid[index - 1] * grid[index]))
@@ -700,12 +606,8 @@ def _between_grid_bins_hz() -> float:
 
 @pytest.mark.parametrize("q", [0.5, 8.0, 50.0, 500.0, 2000.0, 20000.0])
 def test_a_boost_is_read_at_its_full_gain_at_any_q(q):
-    """**The span test above is not enough.** A fixed log grid is blind to
-    anything narrower than its own spacing, and the prover reads graphs it does
-    not trust: a +12 dB Peaking filter at Q 2000, parked at the midpoint
-    between two 1/48-octave bins, read -0.0 dB before this — it would have
-    proved SAFE against a graph that charged nothing for it.
-    """
+    """Tamper hardening: a fixed log grid is blind to anything narrower than its
+    spacing, so a +12 dB Q 2000 filter between two bins would read 0 dB."""
     assert branch_chain_peak_db(
         (_peaking(_between_grid_bins_hz(), q, 12.0),)
     ) == pytest.approx(12.0, abs=1e-6)
@@ -715,9 +617,8 @@ def test_a_boost_is_read_at_its_full_gain_at_any_q(q):
     ("biquad_type", "freq"), [("Lowshelf", 30.0), ("Highshelf", 18_000.0)],
 )
 def test_a_shelf_is_read_at_its_full_gain_past_the_band_edges(biquad_type, freq):
-    """A shelf's extreme is at an EDGE, not at its corner. A +12 dB Lowshelf
-    cornered at 30 Hz has only reached 9.69 dB by 20 Hz, so a grid stopping
-    there under-read it by 2.3 dB — past the margin, in the loud direction."""
+    """A shelf's extreme is past its corner: a +12 dB Lowshelf at 30 Hz has
+    reached only 9.69 dB by 20 Hz."""
     assert branch_chain_peak_db(
         ({"biquad_type": biquad_type, "freq": freq, "q": 0.7071, "gain": 12.0},)
     ) == pytest.approx(12.0, abs=0.01)
@@ -726,10 +627,8 @@ def test_a_shelf_is_read_at_its_full_gain_past_the_band_edges(biquad_type, freq)
 @pytest.mark.parametrize("q", [0.5, 8.0, 30.0, 200.0])
 @pytest.mark.parametrize("separation", [1.001, 1.01, 1.06, 1.25])
 def test_a_cascade_peak_between_two_centres_is_not_missed(q, separation):
-    """Sampling each filter's own centre is not sufficient on its own: two
-    near-coincident bells reach more TOGETHER in the middle than either does
-    at the other's centre.
-    """
+    """Two near-coincident bells reach more TOGETHER in the middle than either
+    does at the other's centre."""
     filters = (
         _peaking(1000.0, q, 6.0),
         _peaking(1000.0 * separation, q, 6.0),
@@ -742,9 +641,7 @@ def test_a_cascade_peak_between_two_centres_is_not_missed(q, separation):
 
 
 def test_the_honest_emitters_worst_case_was_already_inside_the_margin():
-    """Stated so the hardening is not mistaken for a bug fix in the charge: at
-    the fit engine's own Q ceiling the grid error never reached the margin.
-    This is about tampered graphs, not about what the emitter writes."""
+    """At the fit engine's own Q ceiling the grid error stays inside the margin."""
     from jasper.active_speaker.linearization_fit import _PEAKING_Q_MAX
 
     filters = (_peaking(_between_grid_bins_hz(), _PEAKING_Q_MAX, 12.0),)
@@ -754,19 +651,9 @@ def test_the_honest_emitters_worst_case_was_already_inside_the_margin():
     assert 12.0 - on_the_fixed_grid < HEADROOM_MARGIN_DB
 
 
-# --------------------------------------------------------------------------- #
-# the analytic LR model vs the digital filter the graph realizes
-# --------------------------------------------------------------------------- #
-
-
 @pytest.mark.parametrize("order", [2, 4, 8])
 @pytest.mark.parametrize("fc_hz", [200.0, 2000.0, 6000.0, 10_000.0])
 def test_a_linkwitz_riley_pair_sums_to_unity_at_every_frequency(order, fc_hz):
-    """**The defining property, and the strongest correctness check there is
-    for this model.** A Linkwitz-Riley pair is chosen precisely because its
-    two branches sum flat — that is what makes it a crossover rather than two
-    filters.
-    """
     freqs = np.geomspace(20.0, 20_000.0, 1000)
     low = crossover_response_db(
         freqs, (CrossoverSection(fc_hz, order, highpass=False),)
@@ -776,8 +663,6 @@ def test_a_linkwitz_riley_pair_sums_to_unity_at_every_frequency(order, fc_hz):
     )
     summed_db = 20.0 * np.log10(np.abs(10.0 ** (low / 20.0) + 10.0 ** (high / 20.0)))
     assert float(np.max(np.abs(summed_db))) < 0.01
-    # …and neither branch ever passes more than unity, the property the
-    # cut-only short-circuit rests on.
     assert float(np.max(low)) <= 1e-9 and float(np.max(high)) <= 1e-9
 
 
@@ -786,12 +671,8 @@ def test_a_linkwitz_riley_pair_sums_to_unity_at_every_frequency(order, fc_hz):
 def test_the_model_is_the_butterworth_biquad_cascade_the_graph_realizes(
     order, highpass,
 ):
-    """The decomposition itself, pinned against the SHARED evaluator rather
-    than against this module's own arithmetic: LR(N) is two cascaded
-    Butterworth passes of order N/2, and for the biquad-expressible orders
-    that is a spelled-out list of RBJ sections through
-    :func:`chain_response`.
-    """
+    """LR(N) is two cascaded Butterworth passes of order N/2, checked against the
+    SHARED evaluator."""
     fc_hz, butterworth_order = 2000.0, order // 2
     qs = [
         1.0 / (2.0 * math.sin(math.pi * (2 * k + 1) / (2 * butterworth_order)))
@@ -800,7 +681,7 @@ def test_the_model_is_the_butterworth_biquad_cascade_the_graph_realizes(
     expected_sections = [
         {"biquad_type": "Highpass" if highpass else "Lowpass",
          "freq": fc_hz, "q": q, "gain": 0.0}
-        for q in qs for _ in range(2)   # the Butterworth pass, run twice
+        for q in qs for _ in range(2)  # the Butterworth pass, run twice
     ]
     freqs = np.geomspace(20.0, 20_000.0, 400)
     expected_db = 20.0 * np.log10(np.abs(chain_response(expected_sections, freqs)))
@@ -811,7 +692,6 @@ def test_the_model_is_the_butterworth_biquad_cascade_the_graph_realizes(
 
 
 def _chain(**overrides) -> dict:
-    """An open, flat, undelayed rear branch."""
     return {"gain_db": 0.0, "inverted": False, "delay_ms": 0.0, "muted": False,
             "filters": [], **overrides}
 
@@ -856,8 +736,7 @@ _STAGE_DOCUMENTS = {
 
 @pytest.mark.parametrize("name", sorted(_STAGE_DOCUMENTS))
 def test_the_compiled_stage_plays_what_the_evaluator_says(name):
-    """The graph walker over the compiled stage alone and the document evaluator agree: the front woofer
-    and the tweeter carry the direct path, the rear woofer the branch sum."""
+    """The front woofer and the tweeter carry the direct path, the rear woofer the branch sum."""
     document = read_rear_calibration(_STAGE_DOCUMENTS[name], sample_rate=RESPONSE_SAMPLE_RATE_HZ)
     stage = compile_rear_stage(document, front_channel=0, rear_channel=2, tweeter_channel=1, channel_count=3)
     graph = {"devices": {"samplerate": RESPONSE_SAMPLE_RATE_HZ, "capture": {"channels": 3},
@@ -872,11 +751,8 @@ def test_the_compiled_stage_plays_what_the_evaluator_says(name):
 
 
 def test_a_narrow_allpass_peak_cannot_hide_between_grid_points():
-    """An all-pass rotates one branch past the other; at the vocabulary's q
-    ceiling the summed peak is narrow enough that a background grid alone
-    misses it. The evaluation grid the charge reads catches it; truth here is a
-    400k-point reference, not another grid.
-    """
+    """At the q ceiling an all-pass makes a summed peak so narrow that a
+    background grid alone misses it."""
     document = _branches(cancellation=_chain(inverted=True, filters=[_biquad("Allpass", freq=200.0, q=MAX_ALLPASS_Q)]))
     dense = np.geomspace(1.0, 23995.2, 400_000)
     truth = 20.0 * np.log10(np.max(np.abs(rear_stage_response(document, dense)[0])))

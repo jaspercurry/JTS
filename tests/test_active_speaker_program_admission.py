@@ -399,7 +399,7 @@ def test_asymmetric_caps_woofer_reaches_reference_while_tweeter_lands_at_cap():
     # Woofer: effective ≈ V - guard = -26 dBFS, far above the old -70.
     assert by_id["sweep_w"].effective_peak_dbfs == pytest.approx(sv - 6.0)
     assert by_id["sweep_w"].execution_allowed
-    # Tweeter: digitally attenuated to land exactly at its own -65 cap.
+    # The tweeter lands exactly at its own -65 cap.
     assert by_id["sweep_t"].effective_peak_dbfs == pytest.approx(-65.0)
     assert by_id["sweep_t"].execution_allowed
     facts = {c.role: c for c in adm.channels}
@@ -409,18 +409,15 @@ def test_asymmetric_caps_woofer_reaches_reference_while_tweeter_lands_at_cap():
 
 
 def test_jts3_derived_ceiling_flows_through_production_composition_and_admission():
-    """W6.5: the JTS3 shape (woofer cap -8, the tweeter declaring no level
-    limit) with the DECLARED sensitivities (woofer 83.3 dB, tweeter 108.5 dB --
-    25.2 dB delta).
-    """
+    """A tweeter with no declared level limit gets its cap from the declared
+    sensitivities: 83.3 vs 108.5 dB, a 25.2 dB delta."""
     from jasper.active_speaker.crossover_v2.programs import back_off_gain
     from jasper.audio_measurement.program import BASE_STIMULUS_PEAK_DBFS
 
     topology, profile, targets = _profile_and_targets(
         woofer_peak=-8.0, tweeter_peak=None, sensitivities={"woofer": 83.3, "tweeter": 108.5},
     )
-    # The production context-site resolution (probe a: these ARE the caps
-    # admission enforces below — one derivation, two consumers).
+    # The caps that admission enforces below: one derivation, two consumers.
     caps = {}
     for role, fingerprint in targets.items():
         _band, cap = resolve_driver_excitation_ceilings(
@@ -430,11 +427,8 @@ def test_jts3_derived_ceiling_flows_through_production_composition_and_admission
         caps[role] = float(cap)
     assert caps == {"woofer": -8.0, "tweeter": pytest.approx(-33.2)}
     sv = SESSION_VOLUME_DB
-    # The production composition clamp (the same call SessionExcitation.measure_program
-    # makes): nominal reference gain backed off against each resolved cap. The
-    # tweeter's composed level is cap-DRIVEN: -33.2 - sv - 0.01 = -13.21 dB
-    # digital -> -33.21 dBFS effective. Under the old -65 cap this program
-    # would have been refused as CHANNEL_PEAK_OVER_CAP.
+    # The clamp that SessionExcitation.measure_program makes. The cap sets the
+    # tweeter's level: -33.2 - sv - 0.01.
     gains = {
         role: back_off_gain(BASE_STIMULUS_PEAK_DBFS, sv, caps[role])
         for role in caps
@@ -452,7 +446,7 @@ def test_jts3_derived_ceiling_flows_through_production_composition_and_admission
     assert facts["tweeter"].cap_dbfs == pytest.approx(-33.2)
     assert facts["tweeter"].effective_true_peak_dbfs == pytest.approx(-33.2, abs=0.1)
     assert facts["tweeter"].peak_within_cap
-    # The woofer's own cap is untouched (low-frequency role): still -8.
+    # The woofer's own cap is untouched.
     assert facts["woofer"].cap_dbfs == pytest.approx(-8.0)
 
 
@@ -461,8 +455,7 @@ def test_channel_manifest_peak_mismatch_refuses():
     sv = SESSION_VOLUME_DB
     prog = _measure_program(sv)
     pcm = render_program_pcm(prog)
-    # Inflate the woofer channel's peak far above its declared -6 dBFS, but keep
-    # it quiet enough (effective still <= cap) to isolate the manifest mismatch.
+    # Far above the declared peak, but under the cap, to isolate the manifest mismatch.
     pcm[prog.segment("sweep_w").start_sample, 0] = 0.9
     adm = _admit(
         prog, topology=topology, safety_profile=profile,
@@ -472,16 +465,8 @@ def test_channel_manifest_peak_mismatch_refuses():
     assert ProgramAdmissionRefusal.MANIFEST_PEAK_MISMATCH in adm.refusals
 
 
-# --- courtesy-tone prelude (issue #1677) --------------------------------------
-#
-# test_readmit_courtesy_prelude_wav_is_admitted (below) already pins the
-# false-positive-refusal fix -- a prelude-bearing program is allowed -- through
-# the production door; these two cover paths it does not.
-
-
 def test_courtesy_prelude_still_catches_energy_outside_both_stimulus_and_tone():
-    """The fix narrows the mask to the tone's own window -- it must not
-    accidentally silence the out-of-segment check altogether."""
+    """The mask covers only the tone's own window (#1677)."""
     topology, profile, targets = _profile_and_targets()
     sv = SESSION_VOLUME_DB
     prog = _measure_program(sv, courtesy_prelude=True)
@@ -497,17 +482,13 @@ def test_courtesy_prelude_still_catches_energy_outside_both_stimulus_and_tone():
 
 
 def test_courtesy_prelude_tampered_louder_than_cap_is_refused():
-    """Defense in depth: the whole-file per-channel peak check reads the
-    ACTUAL rendered bytes regardless of segment kind, so an (impossible via
-    the real composer, but defensively tested) over-loud tone is still
-    caught the same way a tampered stimulus would be."""
+    """The per-channel peak check reads the RENDERED bytes of every segment kind,
+    so it catches a tone louder than its driver cap."""
     topology, profile, targets = _profile_and_targets()
     sv = SESSION_VOLUME_DB
     prog = _measure_program(sv, courtesy_prelude=True)
     pcm = render_program_pcm(prog)
     tone1 = prog.segment("courtesy_tone_ch1")
-    # Inflate the tweeter tone's own rendered samples to full scale -- far
-    # above its admitted -65 dB cap even after the session-volume fold.
     pcm[tone1.start_sample:tone1.start_sample + tone1.n_samples, 1] = 0.99
     adm = _admit(
         prog, topology=topology, safety_profile=profile,
@@ -519,8 +500,7 @@ def test_courtesy_prelude_tampered_louder_than_cap_is_refused():
 
 
 def test_readmit_courtesy_prelude_wav_is_admitted(tmp_path):
-    """Play-time re-admission (the ACTUAL seam ``play_program`` uses) also
-    admits a prelude-bearing program cleanly from a fresh WAV byte readback."""
+    """The WAV readback is the seam that ``play_program`` uses."""
     topology, profile, targets = _profile_and_targets()
     sv = SESSION_VOLUME_DB
     prog = _measure_program(sv, courtesy_prelude=True)
@@ -556,9 +536,6 @@ def test_verify_program_not_admitted_here():
         )
 
 
-# --- play-time re-admission from the rendered WAV bytes ----------------------
-
-
 def test_readmit_clean_wav_is_admitted(tmp_path):
     topology, profile, targets = _profile_and_targets()
     sv = SESSION_VOLUME_DB
@@ -579,7 +556,7 @@ def test_readmit_tampered_wav_is_refused(tmp_path):
     wav = tmp_path / "prog.wav"
     write_program_wav(wav, prog)
     rate, data = wavfile.read(str(wav))
-    # Tamper: leak full-scale energy into the leading guard silence (ch0).
+    # Put loud energy in the leading guard silence of channel 0.
     data = data.copy()
     data[0:2000, 0] = 20000
     wavfile.write(str(wav), rate, data)
@@ -596,7 +573,6 @@ def test_readmit_wrong_shape_wav_is_refused(tmp_path):
     sv = SESSION_VOLUME_DB
     prog = _measure_program(sv)
     wav = tmp_path / "mono.wav"
-    # A 1-channel WAV where the program expects 2 channels.
     wavfile.write(str(wav), prog.sample_rate_hz, np.zeros(prog.total_samples, dtype=np.int16))
     adm = readmit_program_from_wav(
         prog, wav, topology=topology, safety_profile=profile,
@@ -607,24 +583,19 @@ def test_readmit_wrong_shape_wav_is_refused(tmp_path):
 
 
 def test_solved_gain_at_a_deep_driver_cap_is_admitted_in_the_effective_frame():
-    """A solved MEASURE gain NUMERICALLY above a driver's cap is admissible."""
+    """The cap applies to the effective level, not to the digital gain."""
     from jasper.active_speaker.crossover_v2.programs import back_off_gain
 
     topology, profile, targets = _profile_and_targets(woofer_peak=-8.0)
     session_volume_db = -12.5
-    # The solve tonight produced these; the composer clamps each against that
-    # role's cap in the effective frame, exactly as
-    # `SessionExcitation.measure_program` does.
+    # The composer clamps each solved gain to its cap, as `SessionExcitation.measure_program` does.
     solved = {"woofer": -6.0, "tweeter": -24.656}
     caps = {"woofer": -8.0, "tweeter": -65.0}
     gains = {
         role: back_off_gain(solved[role], session_volume_db, caps[role])
         for role in solved
     }
-    # The woofer's cap does NOT bind here: its ceiling in the digital frame is
-    # -8.0 + 12.5 - 0.01, well above the solved -6.0, so the solve rides
-    # through untouched. The tweeter's -65 cap DOES bind, and the composer —
-    # not the solver — is what lowers it.
+    # Only the tweeter's cap binds: the woofer's digital ceiling is -8.0 + 12.5 - 0.01.
     assert gains["woofer"] == pytest.approx(-6.0)
     assert gains["tweeter"] < solved["tweeter"]
 
@@ -668,11 +639,8 @@ def test_refused_program_publishes_binding_comparison(caplog):
 def test_declared_sweep_duration_equal_to_the_composed_length_refuses_every_measure():
     topology, profile, targets = _profile_and_targets(max_sweep_duration_s=4)
     sv = SESSION_VOLUME_DB
-    # A woofer band whose phase-closing round lands ABOVE the 4 s request. The
-    # rounding is a property of the band ratio, so which side of the limit a
-    # given band falls on is incidental — the module default (500-1600) happens
-    # to round DOWN to 3.9989 s and would pass. On jts3 the woofer's real
-    # 150-4000 Hz band rounds UP to 4.0058 s.
+    # The phase-closing round lands ABOVE 4 s for this band. The default band
+    # (500-1600) rounds down to 3.9989 s and would pass.
     prog = _measure_program(sv, roles=_roles(woofer_band=(500.0, 2000.0)))
     adm = _admit(
         prog, topology=topology, safety_profile=profile,
@@ -681,7 +649,7 @@ def test_declared_sweep_duration_equal_to_the_composed_length_refuses_every_meas
     assert not adm.allowed
     assert ProgramAdmissionRefusal.SEGMENT_OUTSIDE_LIMITS in adm.refusals
     refused = {s.segment_id for s in adm.segments if s.refusals}
-    # The woofer's 4.0 s sweep overshoots; the tweeter's 3.0 s one does not.
+    # The tweeter's sweep is 3.0 s.
     assert "sweep_w" in refused
     assert "sweep_t" not in refused
     woofer = next(s for s in adm.segments if s.segment_id == "sweep_w")
@@ -980,9 +948,8 @@ def test_summed_admission_proves_the_candidate_rear_stage(tmp_path, evidence_cha
 
 @pytest.mark.parametrize("evidence_cleared,allowed", [(("room_correction", "bass_extension"), True), ((), False)])
 def test_a_take_is_admitted_only_against_the_layers_it_plays(tmp_path, evidence_cleared, allowed):
-    """A bass run's base plays its candidate with room and bass cleared; the
-    admission proves that graph against evidence cleared the same way and
-    refuses evidence still carrying the bass layer (ADR-0370)."""
+    """A bass run's base plays with room and bass cleared, so its evidence must
+    be cleared the same way (ADR-0370)."""
     topology, safety, targets = _profile_and_targets(woofer_floor=40, woofer_highpass=40, max_sweep_duration_s=4)
     profile = MeasurementGraphProfile(
         _preset(), topology, {"woofer": 0, "tweeter": 1}, ACTIVE_PCM,
@@ -1081,7 +1048,7 @@ def test_cardioid_timing_graph_plays_only_the_front_drivers_at_the_candidate_lev
     assert not np.any(timing["woofer:rear"]) and np.any(household["woofer:rear"])
     for target in ("woofer", "tweeter"):
         assert timing[target] == pytest.approx(household[target], rel=1e-4)
-    # The same graphs through the prediction's own reader: only a live rear is a graph mismatch.
+    # The prediction's own reader: only a live rear is a graph mismatch.
     configured, signs = configured_crossover_transfers(effective_preset(candidate))
     for scope, unmodelled in (("timing", ()), ("candidate", ("woofer:rear",))):
         reference = reference_from_graph(
@@ -1160,9 +1127,7 @@ _WOOFERS = ("left:woofer", "left:woofer:rear", "right:woofer", "right:woofer:rea
 ], ids=["tweeter-undeclared", "woofer-undeclared", "none-declared", "woofers-disagree", "tweeters-disagree",
         "tweeter-undeclared-woofers-disagree"])
 def test_a_tweeter_that_cannot_derive_its_cap_refuses_naming_what_to_fix(figures, undeclared, disagreeing):
-    """ADR-0382: declared or derived, else refused. The detail names the roles
-    declaring no sensitivity apart from those whose outputs declare different
-    ones."""
+    """ADR-0382: a cap is declared or derived, else the take is refused."""
     _topology, safety, _targets = _profile_and_targets(
         rear=True, layout="stereo", woofer_peak=-30, tweeter_peak=None, woofer_floor=40, woofer_highpass=40,
         sensitivities={"woofer": 84.0, "tweeter": 109.2},
@@ -1200,8 +1165,8 @@ def test_each_driver_publishes_its_cap_and_where_it_came_from(shape, caps):
 
 
 def test_a_tweeter_without_a_declared_sensitivity_refuses_by_name_before_it_plays(monkeypatch):
-    """The session door refuses before composing anything, naming the driver to
-    declare, and the dry run and the web door both render its registry row."""
+    """The session door refuses before it composes anything; the dry run and the
+    web door both render the registry row."""
     topology, safety, _targets = _profile_and_targets(tweeter_peak=None, sensitivities={"woofer": 83.3})
     monkeypatch.setattr(design_draft, "load_design_draft", lambda **kw: {"driver_safety_profile": safety})
     monkeypatch.setattr(conductor_context, "ensure_crossover_preview_ready", lambda draft: None)
@@ -1215,9 +1180,8 @@ def test_a_tweeter_without_a_declared_sensitivity_refuses_by_name_before_it_play
 
 
 def _cardioid_solo_take(monkeypatch, target, *, rear_peak=None, stimulus_dbfs=0.0):
-    """A one-driver take composed the production way: the real conductor
-    context of a cardioid cabinet, its session excitation, the plan host.
-    See ADR-0365."""
+    """A one-driver take on a cardioid cabinet, through the real conductor
+    context and the plan host. See ADR-0365."""
     from jasper.active_speaker.crossover_v2.journey import PHASE_LATERAL
     from jasper.web.correction_run_host import compose_plan_program
 
@@ -1244,11 +1208,8 @@ def _cardioid_solo_take(monkeypatch, target, *, rear_peak=None, stimulus_dbfs=0.
 
 @pytest.mark.parametrize("target", ["woofer", "woofer:rear", "tweeter"])
 def test_a_one_driver_take_is_composed_from_its_own_target_and_admitted(tmp_path, monkeypatch, target):
-    """The PRODUCTION composer on a cardioid cabinet: a one-driver take plays
-    its pilots and three bit-identical sweeps on its target alone, on channel
-    0 of a program as wide as its graph's capture, inside the band and
-    duration limit the conductor resolved for THAT target, and is admitted
-    against that target's own declared caps, as is the pose's level probe."""
+    """The production composer: the target's band, duration limit and declared
+    caps bound the take, and its level probe."""
     from jasper.audio_measurement.excitation import NEAR_FIELD_SILENCE_S
 
     topology, safety, context, spec, _excitation, program = _cardioid_solo_take(monkeypatch, target)
@@ -1285,9 +1246,8 @@ def test_a_one_driver_take_is_composed_from_its_own_target_and_admitted(tmp_path
 
 @pytest.mark.parametrize("target", ["woofer", "woofer:rear"])
 def test_a_branch_probe_sweeps_its_drivers_whole_band_and_is_admitted(tmp_path, monkeypatch, target):
-    """The production composer on a cardioid cabinet: a front and rear branch
-    take's probe of one branch sweeps that driver's whole band, from its floor,
-    and is admitted against that driver's own caps (ADR-0403 §3)."""
+    """A branch probe sweeps from the driver's floor and is judged against that
+    driver's own caps (ADR-0403 §3)."""
     from jasper.active_speaker.crossover_v2.journey import PHASE_LATERAL
     from jasper.web.correction_run_host import compose_plan_program
 
@@ -1309,9 +1269,8 @@ def test_a_branch_probe_sweeps_its_drivers_whole_band_and_is_admitted(tmp_path, 
 
 
 def test_a_rear_take_is_refused_when_only_the_rear_ceiling_is_lowered(tmp_path, monkeypatch):
-    """Admission judges a one-driver take against the target it plays, never
-    its role and never the composer's own numbers: lowering the rear woofer's
-    declared ceiling alone, after composition, refuses the rear take."""
+    """Admission judges the target the take plays, never its role and never the
+    composer's own numbers."""
     topology, safety, context, _, _, program = _cardioid_solo_take(monkeypatch, "woofer:rear")
     wav = tmp_path / "rear.wav"
     write_program_wav(wav, program)
@@ -1422,8 +1381,7 @@ def _rear_take_inputs(branch_channels, *, layout="mono"):
         rear=True, layout=layout, woofer_floor=40, woofer_highpass=40, max_sweep_duration_s=4,
     )
     preset = _rear_pair(layout)[0]
-    # ``role_channels`` is empty on purpose: a branch take's pair reaches the
-    # emitter as the take's own argument, never from the box's acoustic roles.
+    # ``role_channels`` is empty: a branch take's pair is the take's own argument.
     graph_profile = MeasurementGraphProfile(
         preset, topology, {}, ACTIVE_PCM,
         protection_sections_by_role=confirmed_protection_sections(safety, targets),
@@ -1456,9 +1414,7 @@ def _admit_rear_take(tmp_path, branch_channels, *, graph=None, layout="mono"):
 
 
 def test_rear_declared_topology_is_admitted_with_the_rear_parked(tmp_path):
-    """A rear woofer is a THIRD physical target of a two-way speaker, so the
-    admission map is 1:1 over targets and the crossover take is no longer
-    refused as unmapped."""
+    """A rear woofer is a THIRD physical target of a two-way speaker."""
     targets, program, admission = _admit_rear_take(tmp_path, CROSSOVER_TAKE)
     assert set(targets) == {"woofer", "tweeter", "woofer:rear"}
     assert admission.allowed, admission.to_dict()
@@ -1475,8 +1431,8 @@ def test_rear_declared_topology_is_admitted_with_the_rear_parked(tmp_path):
 
 
 def test_a_graph_that_feeds_a_parked_target_is_refused(tmp_path):
-    """The other half of the routing contract: a parked dest must carry no
-    source, so a graph cannot quietly excite a driver the take parked."""
+    """A parked dest must carry no source, or the graph would excite a driver
+    that the take parked."""
     graph = yaml.safe_load(_rear_take_inputs(CARDIOID_TAKE)[3])
     parked, = [entry for entry in graph["mixers"]["split_active_2way"]["mapping"] if entry["dest"] == 1]
     parked["sources"] = [{"channel": 0, "gain": 0, "inverted": False}]
@@ -1485,8 +1441,7 @@ def test_a_graph_that_feeds_a_parked_target_is_refused(tmp_path):
 
 
 def _two_sided_take(shape, *, branches=False, layout="stereo", declared=True):
-    """A whole-speaker take, by default on a speaker with two sides. ``role_targets``
-    names one output of each role, as the session's map does."""
+    """``role_targets`` names one output of each role, as the session's map does."""
     topology, safety, targets = _profile_and_targets(
         rear=shape == "cardioid", passive=shape == "passive", layout=layout,
         woofer_floor=40, woofer_highpass=40, max_sweep_duration_s=4, declared=declared,
@@ -1530,8 +1485,8 @@ def _with_pipeline(graph, change):
     ("active", False), ("active", True), ("passive", False), ("cardioid", False), ("cardioid", True),
 ])
 def test_a_two_sided_speaker_is_admitted_output_by_output(tmp_path, shape, branches):
-    """A map naming one output of each role admits a take on both sides, and the
-    record names every output it judged (ADR-0478)."""
+    """The map names one output of each role; the record names every output it
+    judged (ADR-0478)."""
     take = _two_sided_take(shape, branches=branches)
     admission = _admit_summed(tmp_path, *take)
     assert admission.allowed, admission.to_dict()
@@ -1547,7 +1502,7 @@ def test_a_two_sided_speaker_is_admitted_output_by_output(tmp_path, shape, branc
     ("stereo", {"left:full_range", "right:full_range"}), ("mono", {"full_range"}),
 ])
 def test_a_normal_speaker_with_nothing_declared_is_admitted_on_every_output(tmp_path, layout, judged):
-    """ADR-0485: a full-range side declares nothing; its whole-speaker take is admitted, each output judged."""
+    """ADR-0485: a full-range side declares nothing."""
     admission = _admit_summed(tmp_path, *_two_sided_take("passive", layout=layout, declared=False))
     assert admission.allowed, admission.to_dict()
     assert {segment.role for segment in admission.segments} == judged
@@ -1590,9 +1545,8 @@ def _feed_from_woofer_channel(output):
     ("routing", ProgramAdmissionRefusal.GRAPH_NOT_PROVEN),
 ])
 def test_one_output_outside_its_own_numbers_refuses_the_take(tmp_path, monkeypatch, side, fault, code):
-    """Each output is judged on its own driver data and its own place in the graph:
-    the map names the right side, and either side failing refuses the take. The graph
-    door refuses a chain that differs by side first; past it, the admission still does."""
+    """Each output is judged on its own driver data and its own place in the graph.
+    The graph door refuses a chain that differs by side; past it, admission still does."""
     if fault == "chain_past_the_door":
         monkeypatch.setattr("jasper.active_speaker.program_admission.desired_graph_approved", lambda _graph: True)
     topology, safety, targets, graph, program = _two_sided_take("active", branches=fault == "routing")
@@ -1621,8 +1575,7 @@ _MAPS = {
 @pytest.mark.parametrize("layout", ["stereo", "mono"])
 @pytest.mark.parametrize("change", sorted(_MAPS))
 def test_a_map_names_every_role_and_only_outputs_of_this_speaker_under_their_own_role(tmp_path, layout, change):
-    """Complete in both directions (ADR-0478 decision 2): on one side the misnamed entry
-    first was admitted and the stray entry raised before; both now refuse."""
+    """The map must be complete in both directions (ADR-0478 decision 2)."""
     topology, safety, targets, graph, program = _two_sided_take("active", layout=layout)
     admission = _admit_summed(tmp_path, topology, safety, _MAPS[change](targets), graph, program)
     assert admission.refusals == (ProgramAdmissionRefusal.TARGET_NOT_MAPPED,)
@@ -1630,13 +1583,12 @@ def test_a_map_names_every_role_and_only_outputs_of_this_speaker_under_their_own
 
 @pytest.mark.parametrize("names_the_rear", [True, False])
 def test_a_rear_the_take_excites_is_emitted_and_admitted_un_muted(tmp_path, names_the_rear):
-    """End to end on the REAL emitter path. A take measuring the rear drives it
-    on its own program channel, so ADR-0316's terminal mute would record
-    silence, and there is no document yet — the take exists to author one."""
+    """ADR-0316's terminal mute would record silence on the rear that this take
+    measures, and the take exists to author the missing document."""
     topology, safety, targets, graph = _rear_take_inputs(CARDIOID_TAKE)
     assert "as_out2_rear_pending_mute" not in yaml.safe_load(graph)["filters"]
     if not names_the_rear:
-        # What the same emitter produces for a take that does not name the rear.
+        # What the emitter produces for a take that does not name the rear.
         graph = _mute_unfitted_rear_outputs(graph, _rear_pair("mono")[0])
         assert "as_out2_rear_pending_mute" in yaml.safe_load(graph)["filters"]
     program = _rear_take_program(CARDIOID_TAKE)
@@ -1660,9 +1612,8 @@ def test_a_rear_the_take_excites_is_emitted_and_admitted_un_muted(tmp_path, name
 
 
 def test_an_excited_rear_outside_its_role_chain_is_still_refused(tmp_path):
-    """The evidence unlocks a PROOF, not the mute: a rear whose protection step
-    no longer groups with its role's primary output is refused even when the
-    take names it."""
+    """The evidence unlocks a PROOF, not the mute: the rear's protection step
+    must still group with its role's primary output."""
     topology, _safety, _targets, emitted = _rear_take_inputs(CARDIOID_TAKE)
     payload = yaml.safe_load(emitted)
     step = next(s for s in payload["pipeline"]
@@ -1679,8 +1630,7 @@ def test_an_excited_rear_outside_its_role_chain_is_still_refused(tmp_path):
 
 
 def test_a_measurement_program_graph_is_refused_by_its_own_name(tmp_path):
-    """The protected-neutral emit is not baseline-shaped, so this door refuses
-    it under one true code."""
+    """The protected-neutral emit is not baseline-shaped."""
     from jasper.active_speaker.measurement_emit import emit_measurement_graph
 
     topology, safety, targets = _profile_and_targets(
@@ -1700,8 +1650,8 @@ def test_a_measurement_program_graph_is_refused_by_its_own_name(tmp_path):
 
 
 def _fresh_cardioid(monkeypatch, *, rear_calibration=None, woofer_peak=-30.0, tweeter_peak=-30.0):
-    """A cardioid declared afresh, as after "Reset speaker setup": with no rear
-    tune, its rear output ends in the pending mute (ADR-0316, #6113)."""
+    """As after "Reset speaker setup": with no rear tune, the rear output ends in
+    the pending mute (ADR-0316, #6113)."""
     topology, safety, targets = _profile_and_targets(
         rear=True, woofer_peak=woofer_peak, tweeter_peak=tweeter_peak, woofer_floor=20, woofer_highpass=20,
         woofer_upper=4000, max_sweep_duration_s=8)
@@ -1722,15 +1672,12 @@ _BASS_BASE_CLEARS = ("room_correction", "bass_extension")
 
 
 def _shipped_take(program, candidate_id):
-    """The first take of a shipped preset on one named candidate, built as a run
-    builds it, so what it clears is its program's (ADR-0436)."""
+    """The first take of a shipped preset, built as a run builds it, so it clears
+    what its program clears (ADR-0436)."""
     return prepare_plan_captures(request_for_preset(preset(program), candidates=(candidate_id,)))[0].spec
 
 
-#: Each program's takes on a fresh cardioid base, and the targets each excites:
-#: speaker (check, measure, timing), every summed take (speaker candidates,
-#: rear/express, rear/seat, room) and its probe, the branch takes,
-#: front_rear/express, rear/pair and its probes, near-field and one-driver takes.
+#: Each program's take on a fresh cardioid base, and the targets it excites.
 FRESH_CARDIOID_TAKES = {
     "speaker_check": (dict(graph_scope="drivers", program_phase="check"), _FRONT),
     "speaker_measure": (dict(graph_scope="drivers", program_phase="measure"), _FRONT),
@@ -1766,8 +1713,7 @@ def _fresh_take(shape, candidate_id):
 
 
 def _production_composer(tmp_path, fader, fresh, graph, reference):
-    """The run host's composer over ``graph``, bound as a run binds it, and the
-    artifacts it renders."""
+    """The run host's composer over ``graph``, and the artifacts it renders."""
     from jasper.web.correction_run_host import compose_plan_program  # lazy: the web host imports the engine under test
 
     topology, safety, context, candidate = fresh
@@ -1794,9 +1740,7 @@ def _split_sources(graph_text, output_index):
 @pytest.mark.parametrize("take", sorted(FRESH_CARDIOID_TAKES))
 @pytest.mark.asyncio
 async def test_a_fresh_cardioid_base_admits_every_take_with_its_muted_rear_parked(tmp_path, monkeypatch, take):
-    """#6113: on a cardioid whose rear stays muted until cardioid tuning is
-    applied, each program's take is built, composed and admitted the production
-    way."""
+    """#6113: the rear stays muted until cardioid tuning is applied."""
     topology, safety, context, profile, candidate = _fresh_cardioid(monkeypatch)
     shape, excited = FRESH_CARDIOID_TAKES[take]
     spec = _fresh_take(shape, candidate.fingerprint)
@@ -1825,24 +1769,22 @@ async def test_a_fresh_cardioid_base_admits_every_take_with_its_muted_rear_parke
 
 _BASS_RESERVE_DB = dynamic_bass_gain_reserve_db(BASS_EXTENSION)
 _BASS = {"bass_extension": BASS_EXTENSION}
-#: A branch take on a cardioid: its (woofer, tweeter) caps and fader, the level each
-#: branch asks alone and the sum asks, the layers its candidate carries, and where
-#: each branch alone and the sum then play.
+#: A branch take on a cardioid: (woofer, tweeter) caps, fader, the level each branch
+#: and the sum ask, the candidate's layers, and where each branch and the sum play.
 ALONE_CEILINGS = {
     # The tweeter's tighter cap holds a crossover take's woofer alone.
     "crossover, fixture caps": ("branches", (0.0, -65.0), -20.0, (-40.0, -50.0), -56.0, {}, (-45.01, -50.0), -56.0),
     "crossover, jts3-like caps": ("branches", (0.0, -25.0), 0.0, (-22.0, -40.0), -46.0, {}, (-25.01, -40.0), -46.0),
     # The rear pair shares its limits: the tweeter it does not play holds neither branch.
     "rear pair": ("rear_pair", (0.0, -65.0), -20.0, (-40.0, -30.0), -46.0, {}, (-40.0, -30.0), -46.0),
-    # rear/pair clears the bass layer (ADR-0436); a pair take that keeps it, as
-    # front_rear/express does, holds both branches to the boost its graph keeps on both
-    # woofers (ADR-0359), and, where no other cap holds it lower, the sum too (ADR-0408).
+    # A pair take that keeps the bass layer holds both branches to the boost its graph
+    # keeps on both woofers (ADR-0359) and, with no lower cap, the sum too (ADR-0408).
     "front/rear pair, bass boost": ("front_rear", (-20.0, -25.0), 0.0, (-12.0, -12.0), -46.0, _BASS,
                                     (-20.01 - _BASS_RESERVE_DB,) * 2, -46.0),
     "front/rear pair, bass boost, a high probe": ("front_rear", (-20.0, -20.0), 0.0, (-12.0, -12.0), -18.0, _BASS,
                                                   (-20.01 - _BASS_RESERVE_DB,) * 2, -20.01 - _BASS_RESERVE_DB),
-    # A re-tune: the rear stage the take clears plays the rear woofer far under the
-    # raw rear the take plays, and holds neither branch under its probe (#6275).
+    # The rear stage that the take clears is far quieter than the raw rear the take
+    # plays, so it must not hold either branch under its probe (#6275).
     "rear pair, rear tune applied": ("rear_pair", (0.0, -25.0), 0.0, (-28.0, -14.0), -34.0,
                                      {"rear_calibration": _rear_document()}, (-28.0, -14.0), -34.0),
 }
@@ -1851,10 +1793,8 @@ ALONE_CEILINGS = {
 @pytest.mark.parametrize("case", sorted(ALONE_CEILINGS))
 @pytest.mark.asyncio
 async def test_each_branch_alone_plays_under_the_ceiling_admission_holds_its_take_to(tmp_path, monkeypatch, case):
-    """ADR-0407: a branch take composed and admitted the production way plays each
-    branch alone at its own level, under the tightest cap of the take's two
-    branches less the bass reserve each output keeps.
-    See ADR-0408, ADR-0386."""
+    """ADR-0407: the ceiling is the tightest cap of the take's two branches less
+    the bass reserve that each output keeps. See ADR-0408, ADR-0386."""
     take, (woofer_cap, tweeter_cap), fader, levels, sum_dbfs, layers, alone, summed = ALONE_CEILINGS[case]
     topology, safety, context, profile, candidate = _fresh_cardioid(
         monkeypatch, woofer_peak=woofer_cap, tweeter_peak=tweeter_cap)
@@ -1876,9 +1816,8 @@ async def test_each_branch_alone_plays_under_the_ceiling_admission_holds_its_tak
 
 
 def test_a_summed_take_that_feeds_its_muted_rear_still_refuses_and_names_it(tmp_path, monkeypatch):
-    """The gate holds (#6113): the household's own graph feeds the rear it keeps
-    muted, so a summed take through it refuses, and the refusal names the output
-    it found muted, under its own incident and action."""
+    """#6113: the household's own graph feeds the rear that it keeps muted, and
+    the refusal must name that output."""
     topology, safety, context, profile, candidate = _fresh_cardioid(monkeypatch)
     graph = compile_tuning_graph(profile, candidate, scope="timing")
     program = replace(excitation_from_context(context), session_volume_db=-30.0).verify_program(courtesy_prelude=True)
@@ -1899,9 +1838,7 @@ def test_a_summed_take_that_feeds_its_muted_rear_still_refuses_and_names_it(tmp_
 
 @pytest.mark.parametrize("scope, cleared", [("timing", ()), ("candidate", ()), ("candidate", _BASS_BASE_CLEARS)])
 def test_the_park_changes_only_the_muted_rears_split_entry(monkeypatch, scope, cleared):
-    """Parking the muted rear (#6113) empties its split entry and nothing else:
-    the graph still passes its proof, and it carries its own charge, which is
-    the unparked graph's (ADR-0385)."""
+    """The parked graph keeps its proof and the unparked graph's charge (#6113, ADR-0385)."""
     topology, _safety, _context, profile, candidate = _fresh_cardioid(monkeypatch)
     unparked = compile_tuning_graph(profile, candidate, scope=scope, cleared_layers=cleared)
     parked = park_muted_outputs(unparked)
@@ -1918,8 +1855,8 @@ def test_the_park_changes_only_the_muted_rears_split_entry(monkeypatch, scope, c
 
 
 def _shipped_scoped_variants(topology, roles_bands, candidate_id):
-    """Every scoped graph the shipped presets this speaker offers play, at each
-    layout they offer: its scope, branch pair and cleared layers."""
+    """Every scoped graph that this speaker's shipped presets play: scope, branch
+    pair and cleared layers."""
     targets = tuple(measurement_target_id(target["role"], target.get("output_variant") or "primary")
                     for target in active_driver_targets(topology))
     variants = set()
@@ -1939,9 +1876,7 @@ def _shipped_scoped_variants(topology, roles_bands, candidate_id):
 
 @pytest.mark.parametrize("base", ["rear_tuned_cardioid", "two_way"])
 def test_a_base_that_mutes_nothing_parks_nothing_for_any_shipped_take(monkeypatch, base):
-    """#6113: a cardioid with its rear tune applied, or a two-way, has no output
-    a take routes into a terminal mute, so every scoped graph of every shipped
-    preset and layout is the one the door emitted before the park."""
+    """#6113: neither base has an output that a take routes into a terminal mute."""
     if base == "two_way":
         topology, safety, targets = _profile_and_targets(woofer_floor=20, woofer_highpass=20)
         profile = MeasurementGraphProfile(_preset(), topology, {"woofer": 0, "tweeter": 1}, ACTIVE_PCM,

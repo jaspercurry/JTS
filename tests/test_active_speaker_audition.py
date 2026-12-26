@@ -2,8 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Behaviour pins for the audition door."""
-
 from __future__ import annotations
 
 from tests.active_speaker_fixtures import compile_applied_fixture, isolated_candidate_bank as isolated_candidate_bank
@@ -40,7 +38,7 @@ from tests.active_speaker_fixtures import _active_topology
 
 ACTIVE_PCM = "hw:CARD=DAC8x,DEV=0"
 
-# One boosting shelf and one cut peak per role, plus a cuts-only blend filter.
+# One boosting shelf and one cut peak per role; the blend filter only cuts.
 LINEARIZATION = {
     "woofer": [
         {"biquad_type": "Lowshelf", "freq": 200.0, "q": 0.7071067811865476,
@@ -57,7 +55,7 @@ BLEND = [{"biquad_type": "Peaking", "freq": 1900.0, "q": 2.0, "gain": -2.5}]
 
 
 def _applied_profile(topology: Any) -> dict[str, Any]:
-    """An APPLIED record carrying both measured-correction stages."""
+    """An APPLIED record with both measured-correction stages."""
 
     preset = ActiveSpeakerPreset.from_mapping(_two_way_preset("mono"))
     return {
@@ -78,11 +76,6 @@ def _applied_profile(topology: Any) -> dict[str, Any]:
             "blend_correction": BLEND,
         },
     }
-
-
-# --------------------------------------------------------------------------- #
-# the graph comes back, and the durable anchor never moved
-# --------------------------------------------------------------------------- #
 
 
 class _Cam:
@@ -199,10 +192,8 @@ def _exit_by_deadline(cam, full_text, monkeypatch):
 
 
 def _exit_by_expired_deadline(cam, full_text, monkeypatch):
-    # `stop_audition` re-reads the record, so a `start` landing between the
-    # hold's "is this record mine" check and that re-read would be un-swapped
-    # and un-recorded unless the hold's OWN token travels with the call. The
-    # stale-token-stop row pins what stop does with it; this pins it is given.
+    # `stop_audition` re-reads the record, so the hold must pass its OWN token, or a
+    # `start` that lands in between is undone with no record of it.
     from jasper.active_speaker import audition as audition_module
 
     started = _arm(cam, full_text)
@@ -228,9 +219,8 @@ def _exit_by_expired_deadline(cam, full_text, monkeypatch):
 
 
 def _exit_by_cancellation(cam, full_text, monkeypatch):
-    # Ctrl-C, an SSH drop, or any raise inside the wait: the restore must
-    # complete BEFORE the cancellation propagates, or the speaker is stranded
-    # on a graph nobody chose — the failure this door exists to make impossible.
+    # Ctrl-C, an SSH drop or a raise inside the wait: the restore must complete BEFORE
+    # the cancellation propagates, or the speaker is stranded on a graph nobody chose.
     started = _arm(cam, full_text)
     reached = asyncio.Event()
 
@@ -252,9 +242,8 @@ def _exit_by_cancellation(cam, full_text, monkeypatch):
 
 
 def _exit_by_unrecordable_arm(cam, full_text, monkeypatch):
-    # Swapped-but-unrecorded is the one state nothing else would ever repair:
-    # no owner, no deadline, no /state disclosure. `start` must put the applied
-    # graph back before the error escapes.
+    # Nothing else repairs swapped-but-unrecorded: it has no owner, no deadline and no
+    # /state disclosure. `start` must put the applied graph back before the error escapes.
     from jasper.active_speaker import audition as audition_module
 
     def _cannot_write(*_args, **_kwargs):
@@ -267,10 +256,8 @@ def _exit_by_unrecordable_arm(cam, full_text, monkeypatch):
 
 
 def _exit_by_stale_token_stop(cam, full_text, monkeypatch):
-    # The check-then-act window between "is this record mine" and the restore:
-    # a `start` landing in that gap must survive the previous owner walking
-    # out, or the speaker plays the applied graph while the record and the live
-    # owner both still say it is reduced.
+    # A `start` in the gap between "is this record mine" and the restore must survive
+    # the old owner, or the speaker plays the applied graph while the record says reduced.
     leaving = _arm(cam, full_text)
     replacement = _arm(cam, full_text)
     outcome = asyncio.run(stop_audition(cam=cam, expect_token=leaving["token"]))
@@ -279,8 +266,7 @@ def _exit_by_stale_token_stop(cam, full_text, monkeypatch):
 
 
 def _exit_by_displacement(cam, full_text, monkeypatch):
-    # The displaced owner stands down rather than restoring somebody else's
-    # swap out from under them.
+    # The displaced owner must not restore over somebody else's swap.
     first = _arm(cam, full_text)
     second = _arm(cam, full_text)
     assert first["token"] != second["token"]
@@ -304,9 +290,7 @@ def _exit_by_displacement(cam, full_text, monkeypatch):
 def test_every_exit_path_leaves_the_graph_where_the_record_says(
     compare_box, exit_path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """(b) + (c): however an audition ends, the live graph and the record agree
-    and the durable anchor never moved.
-    """
+    """The live graph and the record agree, and the durable anchor never moved."""
 
     cam, anchor, full_text, state = compare_box
     before = anchor.read_bytes()
@@ -327,8 +311,7 @@ def test_every_exit_path_leaves_the_graph_where_the_record_says(
 def test_an_undo_that_also_fails_is_loud_and_keeps_the_real_error(
     compare_box, monkeypatch: pytest.MonkeyPatch, caplog,
 ) -> None:
-    """The worst branch: the swap took, the record could not be written, and
-    the put-back failed too."""
+    """The swap took, the record could not be written, and the put-back failed too."""
 
     import logging as _logging
 
@@ -352,16 +335,10 @@ def test_an_undo_that_also_fails_is_loud_and_keeps_the_real_error(
     assert [r for r in caplog.records if "undo_failed_arm" in r.getMessage()]
 
 
-# --------------------------------------------------------------------------- #
-# (d) the interlock
-# --------------------------------------------------------------------------- #
-
-
 def test_start_is_refused_while_a_measurement_session_holds_the_graph(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A tuning session owns the graph and the fader. Swapping under it would
-    measure through a graph nobody chose, so the door refuses by name."""
+    """A swap under a tuning session would measure through a graph nobody chose."""
 
     from jasper.active_speaker.session_volume_plan import (
         SCHEMA_VERSION,
@@ -369,10 +346,8 @@ def test_start_is_refused_while_a_measurement_session_holds_the_graph(
     )
 
     session_state = tmp_path / "session_volume.json"
-    # OPENED NOW, deliberately: a session past its own wall-clock ceiling is the
-    # crashed shape `live_measurement_session` refuses to treat as live, so a
-    # zero timestamp here would test the wrong branch and pass for the wrong
-    # reason.
+    # Opened NOW: `live_measurement_session` does not treat a session past its own
+    # wall-clock ceiling as live, so a zero timestamp would test the wrong branch.
     session_state.write_text(
         json.dumps({
             "kind": STATE_KIND,
@@ -399,7 +374,7 @@ def test_start_is_refused_while_a_measurement_session_holds_the_graph(
 def test_start_is_refused_by_a_control_hold_with_no_volume_statefile(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The interlock's real shape: a measurement sweep."""
+    """A measurement sweep holds control and writes no volume statefile."""
 
     monkeypatch.setattr(
         "jasper.active_speaker.session_volume_plan.DEFAULT_SESSION_VOLUME_STATE_PATH",
@@ -417,9 +392,8 @@ def test_start_is_refused_by_a_control_hold_with_no_volume_statefile(
 
 
 def test_state_path_is_runtime_only(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The audition record must not survive a reboot: an audition is a live
-    listening pass, not durable intent, and the durable anchor already wins on
-    every restart."""
+    """An audition is a live listening pass, so its record must not survive a reboot:
+    the durable anchor wins on every restart."""
 
     monkeypatch.delenv("JASPER_ACTIVE_SPEAKER_AUDITION_STATE", raising=False)
     assert audition_state_path().is_relative_to(Path("/run"))
@@ -428,9 +402,8 @@ def test_state_path_is_runtime_only(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_a_restore_that_raises_outside_the_old_tuple_is_still_a_refusal(
     compare_box, monkeypatch: pytest.MonkeyPatch, caplog,
 ) -> None:
-    """A truncated durable anchor makes `set_active_config_raw` raise
-    `ValueError`, and a non-UTF-8 one makes `read_text` raise
-    `UnicodeDecodeError` — a `ValueError` too."""
+    """A truncated anchor makes `set_active_config_raw` raise `ValueError`; a non-UTF-8
+    one makes `read_text` raise `UnicodeDecodeError`, which is a `ValueError` too."""
 
     import logging as _logging
 
@@ -452,7 +425,7 @@ def test_a_restore_that_raises_outside_the_old_tuple_is_still_a_refusal(
 
     assert refusal.value.reason == audition_module.REFUSE_RESTORE
     assert [r for r in caplog.records if "action=stop" in r.getMessage()]
-    # The record stays: /state keeps disclosing, and the next stop can retry.
+    # The record stays, so /state keeps disclosing and the next stop can retry.
     assert read_audition_state() is not None
 
 
@@ -480,7 +453,7 @@ def test_rear_compare_changes_only_the_rear_mutes_and_the_headroom(muted, trim, 
 
 
 def test_rear_compare_yaml_writes_a_dumpable_graph_for_a_numpy_trim():
-    """A numpy scalar passes the bound check; the YAML dumper cannot represent it."""
+    """A numpy scalar passes the bound check, but the YAML dumper cannot represent it."""
     import numpy as np
 
     from jasper.active_speaker.audition import rear_compare_yaml
@@ -599,7 +572,7 @@ def test_displaced_token_is_checked_after_writer_lock(compare_box, monkeypatch):
 
 @pytest.mark.parametrize("layer", ["baseline", "rear_compare"])
 def test_audition_summary_excludes_ownership_fields(audition_box, monkeypatch, layer):
-    """A record of a layer no writer makes (a stale ``baseline`` file from an older build) reads as no audition."""
+    """A layer that no writer makes reads as no audition."""
     from jasper.active_speaker import audition
 
     _, _, _, path = audition_box

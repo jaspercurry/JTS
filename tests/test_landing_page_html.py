@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Regression checks for the static landing page."""
 from __future__ import annotations
 
 import json
@@ -37,8 +36,7 @@ _PROFILE_BY_CONF = {v: k for k, v in nginx_site.PROFILE_CONFS.items()}
 
 
 def _index_html() -> str:
-    """The document nginx serves: the template with install.sh's placeholders
-    (icon sprite, caps island, nav groups) substituted."""
+    """The template with install.sh's placeholders substituted, as nginx serves it."""
     return render_landing(
         _INDEX_PATH.read_text(encoding="utf-8"),
         app_css_version="testsha",
@@ -58,10 +56,7 @@ _nginx_servers = nginx_site.servers
 
 
 def _nginx_location_block(nginx: str, location: str) -> str:
-    """The body of the first block matching an `location [<mod> ]<path>` header.
-
-    Same parse as `_nginx_servers` — this is the by-header lookup on top of it.
-    """
+    """The body of the first block with a `location [<mod> ]<path>` header."""
     modifier, _, path = location.removeprefix("location").strip().rpartition(" ")
     key = (modifier.strip(), path)
     for _ports, locations in _nginx_servers(nginx):
@@ -86,10 +81,7 @@ def _volume_slider_script(js: str) -> str:
 
 
 def _volume_slider_dom_harness() -> str:
-    """JS preamble shared by the volume-slider Node harnesses below: a
-    minimal #vol-control/#vol-fill/#vol-percent DOM stand-in plus
-    pointer-event/assert/delay helpers.
-    """
+    """A minimal DOM stand-in for the volume-slider Node harnesses below."""
     return """
 function makeElement(id) {
   const el = {
@@ -166,8 +158,7 @@ def test_volume_slider_pointer_drag_updates_from_bar_coordinates(tmp_path: Path)
     if node is None:
         pytest.skip("node is required for the landing-page pointer harness")
 
-    # The slider is a named init function in the module; the harness runs the
-    # slice, then boots it exactly as main.js does.
+    # The harness runs a slice of the module, then boots it as main.js does.
     slider = _volume_slider_script(_landing_js()) + "\ninitVolume();\n"
     harness = textwrap.dedent(
         f"""
@@ -308,11 +299,8 @@ def test_volume_slider_pointer_drag_updates_from_bar_coordinates(tmp_path: Path)
 
 
 def test_volume_slider_lock_state_machine(tmp_path: Path) -> None:
-    """Each refused write (409, jasper/control/handlers/volume.py) locks the
-    fader for the reason the server gave, and only the server clears it: a
-    /volume poll ends a measurement hold, a /system snapshot ends the
-    speaker-setup lock.
-    """
+    """Each refused write (409, jasper/control/handlers/volume.py) locks the fader
+    for the reason the server gave, and only the server clears it."""
     node = shutil.which("node")
     if node is None:
         pytest.skip("node is required for the landing-page pointer harness")
@@ -467,8 +455,7 @@ def test_volume_slider_lock_state_machine(tmp_path: Path) -> None:
 
 
 def test_volume_slider_asks_slowly_at_rest_and_follows_a_moving_level(tmp_path: Path) -> None:
-    """At rest the open page asks once in 2 s; a level another control moves
-    shows within that time and is then followed on every 500 ms tick."""
+    """At rest the page asks once in 2 s; it follows a moving level every 500 ms."""
     node = shutil.which("node")
     if node is None:
         pytest.skip("node is required for the landing-page pointer harness")
@@ -515,13 +502,9 @@ def test_volume_slider_asks_slowly_at_rest_and_follows_a_moving_level(tmp_path: 
 
 
 def test_landing_page_data_requires_match_capability_map() -> None:
-    # Every data-requires="X" gate on the landing page and hubs must have a
-    # key X in the capability map (system_capabilities_for_profile) —
-    # otherwise initSettingsStatus reads caps["X"] === undefined, fails
-    # closed, and the section is hidden forever with no error — and the map
-    # bakes nothing no page gates on. (Cap keys are profile-independent —
-    # only the boolean values differ — so checking one profile's keys is
-    # enough.)
+    # A gate with no key in the capability map is undefined in initSettingsStatus,
+    # fails closed, and hides the section forever with no error. The keys do not
+    # depend on the profile.
     pages = [_index_html()] + [
         render_hub(hub, caps={}, app_css_version="testsha") for hub in hub_paths()
     ]
@@ -533,16 +516,13 @@ def test_landing_page_data_requires_match_capability_map() -> None:
 
 @pytest.mark.parametrize("profile", ["full", "streambox"])
 def test_a_profile_shows_no_link_that_it_cannot_serve(profile) -> None:
-    # A capability grant is what unhides a section, so widening one can
-    # reveal rows linking to pages that profile never serves: the household
-    # taps "Voice" and gets a 404. The hubs hold most of those rows now, so
-    # they are walked too.
+    # A capability grant unhides a section, so widening one can reveal rows whose
+    # pages that profile never serves. The hubs hold most of those rows.
     caps = system_capabilities_for_profile(profile)
     [(_ports, locations)] = nginx_site.servers(nginx_site.conf_text(profile))
-    # An exact-match block serves that one path (`= /` is the landing page,
-    # `= /sound/` the hub). A prefix block serves everything under it, except
-    # the `/` catch-all, which is exactly what a dead link falls to, and the
-    # blocks of jasper-web, which serves only its pages.
+    # An exact-match block serves that one path. A prefix block serves everything
+    # under it, except the `/` catch-all, where a dead link falls, and the blocks
+    # of jasper-web, which serves only its pages.
     exact = {path for mod, path in locations if mod == "="}
     served = tuple(
         path for (mod, path), body in locations.items()
@@ -596,8 +576,7 @@ def test_a_profile_shows_no_link_that_it_cannot_serve(profile) -> None:
     "conf_path", (_NGINX_PATH, _STREAMBOX_NGINX_PATH), ids=lambda p: p.stem,
 )
 def test_nginx_has_no_tls_listener_and_no_ca_route(conf_path: Path) -> None:
-    """Every page, the measurement pages included, is plain HTTP: no :443
-    server, no certificate, no CA download route."""
+    """Every page is plain HTTP, the measurement pages included."""
     nginx = _nginx_conf(conf_path)
     servers = _nginx_servers(nginx)
 
@@ -624,14 +603,12 @@ def test_both_nginx_profiles_have_canonical_sound_route_parity() -> None:
             assert f"proxy_pass http://127.0.0.1:8770/{backend_prefix};" in block
             assert "proxy_read_timeout 600s;" in block
 
-        # The alias namespace is deleted for good (audit §2, decision 4).
+        # The /correction alias namespace is deleted for good.
         assert not re.search(r"location\s+=?\s*/correction", nginx)
 
 
-# The streambox profile ships no wake stack, so its conf mounts none of the
-# wake surfaces; every other `location` must exist in both, on the same
-# listener. Keyed by listener ports: both are plain-HTTP mounts.
-# Removal condition and the rest of the rule: ADR-0253 §7, ADR-0268.
+# The streambox profile ships no wake stack, so its conf mounts no wake surface.
+# Keyed by listener ports. Removal condition and the full rule: ADR-0253 §7, ADR-0268.
 _CONF_LOCATION_DIFF_ALLOWLIST = {
     frozenset({80}): frozenset({
         "/aec",
@@ -661,7 +638,6 @@ def test_both_nginx_profiles_mount_the_same_locations() -> None:
 
 
 def test_every_proxying_block_includes_the_shared_proxy_headers() -> None:
-    """A block that proxies carries the shared header snippet, not its own."""
     include = "include /etc/nginx/snippets/jts-proxy-headers.conf;"
     for path in (_NGINX_PATH, _STREAMBOX_NGINX_PATH):
         missing = sorted(
@@ -731,8 +707,7 @@ def test_nginx_waits_for_the_usb_latency_verdict() -> None:
     wait = re.search(
         r"proxy_read_timeout (\d+)s;", locations[("=", "/system/usb-latency")],
     )
-    # jasper-control waits this long for the unit's start; the margin covers the
-    # broker socket.
+    # The unit's start time, plus a margin for the broker socket.
     assert wait and int(wait.group(1)) >= (
         unit_action_timeout_sec(USB_COUPLING_UNIT, "start") + 20
     )
@@ -752,9 +727,8 @@ def test_the_registered_oauth_callbacks_reach_their_page(profile) -> None:
 
 @pytest.mark.parametrize("path", hub_paths())
 def test_both_nginx_profiles_serve_the_hubs_from_disk(path: str) -> None:
-    # A hub is a static page rendered at install time, so its exact-match
-    # block reads from disk like `location = /` — and only the exact match,
-    # or the `/sound/` prefix proxy would stop serving the pages under it.
+    # A hub is a static page. Only the exact match may read from disk, or the
+    # `/sound/` prefix proxy would stop serving the pages under it.
     for conf in (_NGINX_PATH, _STREAMBOX_NGINX_PATH):
         nginx = _nginx_conf(conf)
         hub = _nginx_location_block(nginx, f"location = {path}")
@@ -782,7 +756,7 @@ def test_nginx_serves_static_management_assets() -> None:
     ["/assistant/chat", "/sound/speaker", "/sound/output", "/sound/speaker/crossover"],
 )
 def test_a_bare_page_path_gets_its_trailing_slash(profile, path) -> None:
-    """A 308 for the bare path (ADR-0253 §3)."""
+    """See ADR-0253 §3."""
     [(_ports, locations)] = nginx_site.servers(nginx_site.conf_text(profile))
     assert locations[("=", path)].strip() == f"return 308 {path}/;"
 
@@ -791,7 +765,6 @@ def test_a_bare_page_path_gets_its_trailing_slash(profile, path) -> None:
     "conf_path", (_NGINX_PATH, _STREAMBOX_NGINX_PATH), ids=lambda p: p.stem,
 )
 def test_no_conf_still_mounts_the_old_sync_path(conf_path: Path) -> None:
-    """The move is a move: no redirect and no compat block left behind."""
     stale = [
         (mod, path)
         for _ports, locations in _nginx_servers(_nginx_conf(conf_path))
@@ -803,10 +776,8 @@ def test_no_conf_still_mounts_the_old_sync_path(conf_path: Path) -> None:
 
 
 def test_landing_page_stereo_pair_banner_wiring() -> None:
-    """The pair banner: hidden by default, fed by GET /grouping (proxied by
-    nginx to jasper-control), DOM-written via textContent only (untrusted
-    leader_addr/channel never reach innerHTML), and the leader link is
-    gated on a hostname-shaped value."""
+    """leader_addr and channel are untrusted: they must never reach innerHTML, and
+    the leader link needs a hostname-shaped value."""
     html = _index_html()
     js = _landing_js()
     assert '<section class="control-section pair-banner" id="pair-banner" hidden>' in html
@@ -818,13 +789,11 @@ def test_landing_page_stereo_pair_banner_wiring() -> None:
     assert 'from "/assets/shared/js/local-web-host.js"' in js
     assert "leaderLink.href = 'http://' + leaderHost + '/';" in js
     assert "leaderLink.href = 'http://' + g.leader_addr" not in js
-    # The banner script writes text, never markup.
     pair_js = js.split("Stereo-pair banner", 1)[1].split("Source selector", 1)[0]
     assert "HOST_RE" not in pair_js
     assert "IPV4_RE" not in pair_js
     assert "function localWebHost" not in pair_js
     assert "innerHTML" not in pair_js
-    # nginx exposes GET /grouping on the landing origin.
     nginx = _nginx_conf(_NGINX_PATH)
     assert "location = /grouping" in nginx
 

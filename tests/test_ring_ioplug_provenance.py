@@ -2,8 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The ioplug provenance record: what the installer built, and what it can parse."""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -18,9 +16,9 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent
 _RING_PLATFORM_SH = _REPO_ROOT / "deploy" / "lib" / "install" / "ring-platform.sh"
 _IOPLUG_C = _REPO_ROOT / "c" / "jts-ring-ioplug" / "pcm_jts_ring.c"
 
-# The two capability markers the installer greps the built .so for. Each is a
-# diagnostic literal emitted at the parse site of the conf.d field it proves, so
-# it is present in the binary exactly when that field is understood.
+# The installer greps the built .so for each marker: a diagnostic literal at the
+# parse site of the conf.d field, so it is in the binary only when that field is
+# understood.
 _CAP_MARKERS = {
     ring_assets.RING_CAP_WIRE_FORMAT: "format %s unsupported (S16_LE|S32_LE)",
     ring_assets.RING_CAP_WIRE_CHANNELS: "channels out of range 2..=8",
@@ -29,7 +27,7 @@ _CAP_MARKERS = {
 
 
 def _wire(sample_format="S16_LE", ring_a=2, ring_b=2, ring_active=None) -> RingWire:
-    """A generic protocol wire; defaults mirror the C ioplug, not the program writer."""
+    """The defaults mirror the C ioplug, not the program writer."""
     return RingWire(
         sample_format=sample_format,
         ring_a_channels=ring_a,
@@ -45,16 +43,11 @@ def _sh_text() -> str:
     return _RING_PLATFORM_SH.read_text(encoding="utf-8")
 
 
-# --- the ioplug-default wire, which needs nothing ---------------------------
-
-
 def test_the_ioplug_default_wire_needs_no_capability():
-    """The generic C baseline forces no conf.d field beyond the plugin defaults."""
     assert ring_assets.ring_wire_capabilities(_wire()) == frozenset()
 
 
 def test_the_ioplug_default_wire_is_supported_without_any_record(tmp_path):
-    """No record + no plugin on disk still passes on the plugin's own wire."""
     support = ring_assets.ring_ioplug_wire_supported(
         _wire(),
         plugin_dir=str(tmp_path / "nonexistent"),
@@ -76,7 +69,7 @@ def test_the_ioplug_default_wire_is_supported_without_any_record(tmp_path):
 def test_the_plugin_dir_is_resolved_at_call_time_not_bound_at_import(
     call, monkeypatch, tmp_path
 ):
-    """A repointed :data:`RING_ALSA_PLUGIN_DIR` must actually be read."""
+    """A def-time binding would ignore a repointed :data:`RING_ALSA_PLUGIN_DIR`."""
     plugin_dir = tmp_path / "elsewhere"
     plugin_dir.mkdir()
     (plugin_dir / ring_assets.RING_IOPLUG_SO).write_bytes(b"\x7fELF repointed")
@@ -94,7 +87,7 @@ def test_the_plugin_dir_is_resolved_at_call_time_not_bound_at_import(
 def test_the_wire_support_predicate_also_resolves_the_plugin_dir_at_call_time(
     monkeypatch, tmp_path
 ):
-    """The same rule at the predicate that HASHES the plugin."""
+    """The same rule for the predicate that HASHES the plugin."""
     plugin_dir = tmp_path / "elsewhere"
     plugin_dir.mkdir()
     so_bytes = b"\x7fELF repointed"
@@ -110,8 +103,7 @@ def test_the_wire_support_predicate_also_resolves_the_plugin_dir_at_call_time(
         _wire(sample_format="S32_LE"), provenance_path=str(provenance)
     )
 
-    # It hashed the plugin in the REPOINTED dir; a def-time binding would have
-    # hashed the real system path (absent here) and reported "could not be read".
+    # A def-time binding would hash the real system path and report a read failure.
     assert support.ok is True, support.detail
 
 
@@ -121,9 +113,7 @@ def test_the_wire_support_predicate_also_resolves_the_plugin_dir_at_call_time(
         (_wire(sample_format="S32_LE"), {ring_assets.RING_CAP_WIRE_FORMAT}),
         (_wire(ring_b=6), {ring_assets.RING_CAP_WIRE_CHANNELS}),
         (_wire(ring_a=4), {ring_assets.RING_CAP_WIRE_CHANNELS}),
-        # THE ACTIVE AXIS. Each disjunct alone must be sufficient, or the
-        # predicate reads as covered while one block's `channels` key is
-        # unweighed — which is exactly the state this axis was added to fix.
+        # The active axis: each disjunct alone must be sufficient.
         (_wire(ring_active=4), {ring_assets.RING_CAP_WIRE_CHANNELS}),
         (_wire(ring_active=8), {ring_assets.RING_CAP_WIRE_CHANNELS}),
         (
@@ -148,7 +138,7 @@ def test_off_default_wires_need_the_matching_capability(wire, expected):
 
 @pytest.mark.parametrize("ring_active", [None, 2])
 def test_a_stereo_or_absent_active_ring_forces_no_channels_key(ring_active):
-    """The ACTIVE axis must not fire on the two shapes that declare nothing."""
+    """The active axis must not fire on the two shapes that declare nothing."""
     assert ring_assets.ring_wire_capabilities(_wire(ring_active=ring_active)) == (
         frozenset()
     )
@@ -167,17 +157,12 @@ def test_the_active_axis_is_read_from_the_block_the_renderer_writes():
 
     ring_conf.render_ring_conf_wire(wire, conf_d=str(tmp))
 
-    # The renderer put `channels` in the ACTIVE block and NOWHERE else...
     assert ring_conf.ring_conf_channels(ring_conf.RING_ACTIVE_CONF_PCM, str(tmp)) == 4
     assert ring_conf.ring_conf_channels(ring_conf.RING_A_CONF_PCM, str(tmp)) == 2
     assert ring_conf.ring_conf_channels(ring_conf.RING_B_CONF_PCM, str(tmp)) == 2
-    # ...so the predicate must demand the capability that block now needs.
     assert ring_assets.RING_CAP_WIRE_CHANNELS in ring_assets.ring_wire_capabilities(
         wire
     )
-
-
-# --- the three fail-closed shapes -------------------------------------------
 
 
 def _install_plugin(tmp_path, content=b"\x7fELF-pretend-ioplug"):
@@ -202,9 +187,8 @@ def _write_record(tmp_path, *, sha, caps):
     ("record_caps", "same_so", "wire_kwargs", "expected_ok", "expected_detail"),
     [
         pytest.param(None, True, {}, False, ("no provenance record", "-EINVAL"), id="wide_wire_without_a_record_is_refused"),
-        # The sha binds the claim to a binary: a record for a DIFFERENT .so
-        # must not vouch for the one on disk (the degraded-deploy shape),
-        # even though it claims the needed capability.
+        # The sha binds the claim to a binary: a record for a DIFFERENT .so must not
+        # vouch for the one on disk (the degraded-deploy shape).
         pytest.param("wire_format,wire_channels", False, {}, False, ("STALE ioplug",), id="wide_wire_with_a_record_for_a_DIFFERENT_so_is_refused_as_stale"),
         pytest.param("wire_channels", True, {}, False, ("cannot parse [wire_format]",), id="wide_wire_with_a_matching_record_lacking_the_cap_is_refused"),
         pytest.param("wire_format,wire_channels", True, {"ring_b": 6}, True, (), id="wide_wire_with_a_matching_capable_record_is_allowed"),
@@ -251,7 +235,7 @@ def test_reader_never_raises_on_garbage(tmp_path):
 
 
 def test_sha_tracks_content(tmp_path):
-    """Not a hashlib test — a proof the helper reads THIS file, not a cached one."""
+    """The helper must read THIS file, not a cached hash."""
     plugin_dir = _install_plugin(tmp_path, content=b"first")
     first = ring_assets.ring_ioplug_so_sha256(plugin_dir=str(plugin_dir))
     (plugin_dir / ring_assets.RING_IOPLUG_SO).write_bytes(b"second")
@@ -260,11 +244,7 @@ def test_sha_tracks_content(tmp_path):
     assert ring_assets.ring_ioplug_so_sha256(plugin_dir=str(tmp_path / "gone")) is None
 
 
-# --- cross-language pins ----------------------------------------------------
-
-
 def test_installer_and_python_agree_on_the_record_path_and_keys():
-    """One spelling per fact, across the shell writer and the Python reader."""
     text = _sh_text()
     assert f'JTS_RING_IOPLUG_PROVENANCE:-{ring_assets.RING_IOPLUG_PROVENANCE}' in text
     assert f"{ring_assets.RING_PROVENANCE_SHA_KEY}=" in text
@@ -272,11 +252,10 @@ def test_installer_and_python_agree_on_the_record_path_and_keys():
 
 
 def test_installer_emits_exactly_the_capability_tokens_python_knows():
-    """A token the installer writes that Python cannot name is a silent refusal."""
+    """A token that the installer writes and Python cannot name is a silent refusal."""
     text = _sh_text()
     for token in ring_assets.RING_IOPLUG_CAPS:
         assert f'caps+=("{token}")' in text, token
-    # ...and no OTHER token is emitted.
     emitted = {
         line.split('caps+=("', 1)[1].split('"', 1)[0]
         for line in text.splitlines()
@@ -333,9 +312,8 @@ def _sha_of(data: bytes) -> str:
 
 
 def test_provenance_check_skips_when_the_so_is_absent(monkeypatch, tmp_path):
-    """ONE absent file, ONE reason. ``check_ring_platform_assets`` owns the
-    missing-asset verdict; a second refusal here would bury the one that names
-    the fix."""
+    """``check_ring_platform_assets`` owns the missing-asset verdict; a second refusal
+    here would bury the one that names the fix."""
     from jasper.cli.doctor import audio_runtime_ring as audio
 
     _doctor_env(monkeypatch, tmp_path)
@@ -347,7 +325,7 @@ def test_provenance_check_skips_when_the_so_is_absent(monkeypatch, tmp_path):
 def test_provenance_check_names_an_unvouched_plugin(
     monkeypatch, tmp_path, _wire_unavailable
 ):
-    """Unavailable topology evidence leaves an absent record informational."""
+    """Without topology evidence, an absent record is only informational."""
     from jasper.cli.doctor import audio_runtime_ring as audio
 
     _doctor_env(monkeypatch, tmp_path, so_bytes=b"\x7fELF plugin")
@@ -359,7 +337,7 @@ def test_provenance_check_names_an_unvouched_plugin(
 def test_provenance_check_names_a_stale_installed_so(
     monkeypatch, tmp_path, _wire_unavailable
 ):
-    """Unavailable topology evidence still distinguishes a stale installed plugin."""
+    """Without topology evidence, a stale plugin is still named."""
     from jasper.cli.doctor import audio_runtime_ring as audio
 
     _doctor_env(
@@ -376,9 +354,6 @@ def test_provenance_check_names_a_stale_installed_so(
 def test_provenance_check_reports_the_caps_when_the_record_matches(
     monkeypatch, tmp_path
 ):
-    """The vouched path. The capability list is the operationally useful part —
-    it is what the reconciler's gate compares a wide wire against — so it is
-    printed rather than reduced to 'ok'."""
     from jasper.cli.doctor import audio_runtime_ring as audio
 
     so_bytes = b"\x7fELF the real plugin"
@@ -398,7 +373,6 @@ def test_provenance_check_reports_the_caps_when_the_record_matches(
 def test_provenance_check_reports_a_vouched_plugin_with_no_capabilities(
     monkeypatch, tmp_path, _wire_unavailable
 ):
-    """Unavailable topology evidence reports a matching record without claiming wire support."""
     from jasper.cli.doctor import audio_runtime_ring as audio
 
     so_bytes = b"\x7fELF an old but freshly-installed plugin"
@@ -419,7 +393,7 @@ def _resolved_capabilities():
 
 
 def test_the_wire_is_resolved_through_the_arm_gates_own_two_calls(monkeypatch):
-    """Doctor must pass the saved topology to the same resolver the arm gate uses."""
+    """The doctor must use the same resolver as the arm gate."""
     from jasper.cli.doctor import audio_runtime_ring as audio
 
     topology = object()
@@ -440,7 +414,6 @@ def test_the_wire_is_resolved_through_the_arm_gates_own_two_calls(monkeypatch):
 def test_an_undeclared_box_now_needs_the_capability_so_the_verdict_is_a_failure(
     monkeypatch, tmp_path, _wire_topology
 ):
-    """The fixed wide wire requires a format capability record."""
     from jasper.cli.doctor import audio_runtime_ring as audio
 
     _doctor_env(monkeypatch, tmp_path, so_bytes=b"\x7fELF plugin")
@@ -453,7 +426,7 @@ def test_an_undeclared_box_now_needs_the_capability_so_the_verdict_is_a_failure(
 def test_the_arm_gate_itself_refuses_an_undeclared_box_with_no_record(
     monkeypatch, tmp_path, _wire_topology
 ):
-    """§10.4(13): the capability gate is LIVE, asserted at the gate, not the doctor."""
+    """The capability gate is asserted at the gate itself, not at the doctor."""
     import jasper.route.ring_readiness as rr
     from jasper.cli.doctor import audio_runtime_ring as audio
 
@@ -466,13 +439,12 @@ def test_the_arm_gate_itself_refuses_an_undeclared_box_with_no_record(
 
     assert ok is False
     assert "no provenance record" in detail
-    # The doctor plumbs the gate's own verdict through, not a second one it
-    # derives itself.
+    # The doctor reports the gate's own verdict, not a second one.
     doctor_res = audio.check_ring_ioplug_provenance()
     assert doctor_res.status == "fail"
     assert doctor_res.reason == audio.REASON_RING_IOPLUG_WIRE_UNSUPPORTED
 
-    # A stale record is the other refusing shape, and it names a different fix.
+    # A stale record names a different fix.
     (tmp_path / "ring-ioplug.provenance").write_text(
         _record_text(_sha_of(b"\x7fELF a different plugin"), "wire_format"),
         encoding="utf-8",
@@ -481,8 +453,7 @@ def test_the_arm_gate_itself_refuses_an_undeclared_box_with_no_record(
     assert ok is False
     assert "STALE ioplug" in detail
 
-    # And a record that vouches for THIS plugin with the capability admits it —
-    # the positive control, so the two refusals above are not just "always False".
+    # The positive control: the refusals above are not just "always False".
     (tmp_path / "ring-ioplug.provenance").write_text(
         _record_text(_sha_of(b"\x7fELF plugin"), ring_assets.RING_CAP_WIRE_FORMAT),
         encoding="utf-8",
@@ -494,7 +465,6 @@ def test_the_arm_gate_itself_refuses_an_undeclared_box_with_no_record(
 def test_a_declared_wide_wire_with_no_record_is_a_failure(
     monkeypatch, tmp_path, _wire_topology
 ):
-    """A missing capability record refuses the fixed program wire."""
     from jasper.cli.doctor import audio_runtime_ring as audio
 
     _doctor_env(monkeypatch, tmp_path, so_bytes=b"\x7fELF plugin")
@@ -526,7 +496,7 @@ def test_a_declared_wide_wire_with_a_stale_record_is_a_failure(
 def test_a_vouched_plugin_that_cannot_parse_the_wire_is_a_failure(
     monkeypatch, tmp_path, _wire_topology
 ):
-    """The shape a severity keyed on the RECORD alone cannot see."""
+    """A severity keyed on the RECORD alone cannot see this shape."""
     from jasper.cli.doctor import audio_runtime_ring as audio
 
     so_bytes = b"\x7fELF an old but freshly-installed plugin"
@@ -544,8 +514,6 @@ def test_a_vouched_plugin_that_cannot_parse_the_wire_is_a_failure(
 def test_a_declared_wide_wire_the_record_covers_is_ok(
     monkeypatch, tmp_path, _wire_topology
 ):
-    """The armed wide box (jts.local's shape): the escalation must not fire on
-    a plugin whose record vouches for exactly this wire."""
     from jasper.cli.doctor import audio_runtime_ring as audio
 
     so_bytes = b"\x7fELF the real plugin"
@@ -562,9 +530,7 @@ def test_a_declared_wide_wire_the_record_covers_is_ok(
 def test_an_absent_so_still_defers_even_when_the_wire_is_wide(
     monkeypatch, tmp_path, _wire_topology
 ):
-    """The missing-asset deferral stays ahead of the wire escalation: one absent
-    file must not also produce a capability verdict about the file that is not
-    there."""
+    """One absent file must not also produce a capability verdict about it."""
     from jasper.cli.doctor import audio_runtime_ring as audio
 
     _doctor_env(monkeypatch, tmp_path)

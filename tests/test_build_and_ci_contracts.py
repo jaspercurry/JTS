@@ -59,15 +59,9 @@ def _uv_update_entry() -> dict:
 
 
 def test_dependabot_dev_tooling_group_covers_every_dev_dependency() -> None:
-    """Every dev dependency must match the dev-tooling group, not the catch-all.
-
-    Otherwise a new dev tool (pre-commit, coverage, a types-* stub) silently
-    drops into `python-runtime` and defeats the split's stated purpose —
-    holding a runtime SDK update behind lint work.
-
-    `dependency-type: development` would be the declarative seam, but GitHub
-    documents it for bundler/composer/mix/maven/npm/pip and NOT for `uv`, so
-    the name enumeration is forced and needs a guard instead.
+    """A dev tool outside the group drops into `python-runtime` and can hold a
+    runtime SDK update back. GitHub does not support `dependency-type:
+    development` for `uv`, so the names must be enumerated.
     """
 
     import fnmatch
@@ -89,8 +83,6 @@ def test_dependabot_dev_tooling_group_covers_every_dev_dependency() -> None:
 
 
 def _requirement_name(requirement: str) -> str:
-    """Strip version specifiers/extras from a PEP 508 requirement string."""
-
     name = requirement.strip()
     for separator in ("[", ">", "<", "=", "!", "~", ";", " "):
         name = name.split(separator, 1)[0]
@@ -98,11 +90,7 @@ def _requirement_name(requirement: str) -> str:
 
 
 def test_dependabot_dev_tooling_group_precedes_the_catch_all() -> None:
-    """Dependabot assigns a dependency to the FIRST group it matches.
-
-    So `python-dev-tooling` must be declared before the `["*"]` catch-all;
-    reordering them would silently make the narrow group dead with no signal.
-    """
+    """Dependabot assigns a dependency to the FIRST group that it matches."""
 
     groups = list(_uv_update_entry()["groups"])
 
@@ -111,13 +99,8 @@ def test_dependabot_dev_tooling_group_precedes_the_catch_all() -> None:
 
 
 def test_dependabot_groups_leave_security_updates_ungrouped() -> None:
-    """No group may claim security updates.
-
-    `applies-to` defaults to "version-updates"; setting it to
-    "security-updates" (or "all") on any group would fold CVE fixes into a
-    batched PR that a single unrelated broken bump can hold up. Security
-    updates are also exempt from open-pull-requests-limit, so they must stay
-    on their own channel.
+    """`applies-to` defaults to "version-updates". Any other value would fold CVE
+    fixes into a batched PR that one unrelated broken bump can hold up.
     """
 
     for entry in _dependabot()["updates"]:
@@ -156,19 +139,11 @@ def test_rust_workspace_owns_packages_resolution_and_release_profile() -> None:
 
 
 def test_hang_backstop_is_configured_and_uses_the_signal_method() -> None:
-    """The suite must fail a hang, never block on one.
+    """An unbounded await whose producer dies must fail a test, not block the suite.
 
-    An unbounded await whose producer dies never returns; one such test
-    blocked the entire local suite with no failing test to point at. The
-    backstop turns that into a reported failure, so removing it is a
-    deliberate act, not a silent config drift.
-
-    `signal` is load-bearing and not interchangeable with `thread`:
-    measured, `thread` kills the whole pytest process (every result after
-    the stuck test is lost), while `signal` fails only that test and lets
-    the run continue. The floor on the value keeps someone from "fixing" a
-    slow test by tightening the backstop — it is a hang-breaker, not a
-    timing assertion, and the slowest healthy test measures ~15s.
+    `thread` kills the whole pytest process; `signal` fails only that test. The
+    floor on the value is there because this is a hang-breaker, not a timing
+    assertion.
     """
 
     ini = _pyproject()["tool"]["pytest"]["ini_options"]
@@ -193,8 +168,7 @@ def _workflow_action_refs(
                 and path[0] == "jobs"
                 and path[2:] == ("steps", "[]")
             )
-            # A composite action.yml has no `jobs:` wrapper: its steps live
-            # directly under `runs.steps`.
+            # A composite action.yml has its steps directly under `runs.steps`.
             is_composite_step_action = path == ("runs", "steps", "[]")
             if key == "uses" and (
                 is_job_action or is_step_action or is_composite_step_action
@@ -242,12 +216,8 @@ def test_workflow_action_refs_follow_yaml_structure(
 
 
 def test_workflow_actions_are_sha_pinned() -> None:
-    """Third-party actions must resolve to an immutable commit SHA.
-
-    A tag (`@v9`) is mutable upstream, so a compromised re-tag would reach
-    CI with no diff here. The SHA VALUE is Dependabot's to move: restating
-    one in a test made every `setup-uv` bump fail on the assertion rather
-    than on anything real (#2713), so this pins the shape, not the value.
+    """A tag is mutable upstream, so a re-tag would reach CI with no diff here.
+    Dependabot moves the SHA value, so this pins the shape, not the value (#2713).
     """
     unpinned: list[str] = []
     workflow_paths = (
@@ -259,7 +229,7 @@ def test_workflow_actions_are_sha_pinned() -> None:
     for path in sorted(workflow_paths):
         workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
         for ref in _workflow_action_refs(workflow):
-            # `./…` is an in-repo action; it carries no upstream supply chain.
+            # An in-repo action has no upstream supply chain.
             if ref.startswith("./"):
                 continue
             _, _, rev = ref.rpartition("@")
@@ -287,7 +257,7 @@ def test_local_action_steps_follow_a_checkout_in_the_same_job() -> None:
 
 
 def test_ci_pytest_gate_is_parallel_and_hardware_free(tmp_path: Path) -> None:
-    """The shards run each hardware-free test file once and no paid voice-eval."""
+    """Each hardware-free test file runs once, and no paid voice-eval test runs."""
 
     job = yaml.safe_load(TESTS_WORKFLOW.read_text(encoding="utf-8"))["jobs"]["pytest"]
     [gate] = [step for step in job["steps"] if "test-merge" in step.get("run", "")]
@@ -317,8 +287,6 @@ def test_ci_pytest_gate_is_parallel_and_hardware_free(tmp_path: Path) -> None:
 
 
 def test_test_lane_scripts_are_agent_facing_and_executable() -> None:
-    """Agents should have stable commands instead of inventing test strategy."""
-
     for relpath in (
         "scripts/test-fast",
         "scripts/test-merge",
@@ -348,7 +316,7 @@ def test_fast_lane_routes_untracked_tests_before_staging(tmp_path: Path) -> None
 
 
 def test_linux_only_c_extensions_have_platform_markers() -> None:
-    """Keep macOS contributor installs from trying to build Linux-only wheels."""
+    """macOS contributor installs must not try to build Linux-only wheels."""
 
     data = _pyproject()
     dependencies = list(data["project"]["dependencies"])
@@ -359,8 +327,7 @@ def test_linux_only_c_extensions_have_platform_markers() -> None:
         "evdev": "evdev>=2.0; sys_platform == 'linux'",
     }
 
-    # A package may appear in more than one extra (evdev is in both install
-    # profiles); every occurrence must carry the marker verbatim.
+    # evdev is in both install profiles, and every occurrence must carry the marker.
     for package, requirement in expected.items():
         matches = [dep for dep in dependencies if dep.startswith(f"{package}>=")]
         assert matches, package
@@ -368,31 +335,15 @@ def test_linux_only_c_extensions_have_platform_markers() -> None:
 
 
 def test_documented_venv_build_commands_install_test_runtime_extras() -> None:
-    """Every contributor-facing "build your test venv" instruction must install
-    the runtime extras the hardware-free suite imports (numpy, httpx, scipy, ...).
+    """A bare `uv sync` installs only the dev tools, and uv has no
+    `default-extras` setting, so every surface must spell the extras out.
 
-    A bare `uv sync` installs only the dev tools,
-    so pytest dies with dozens of ModuleNotFoundError on a clean checkout. uv
-    0.11 has no `[tool.uv] default-extras` knob to fix that from config, so the
-    docs and help spell the extras out explicitly. Pin ALL THREE surfaces — the
-    .github/CONTRIBUTING.md quick start, the conftest wrong-Python rebuild hint, and the
-    test lanes' unresolvable-interpreter FATAL block — so the front door can't
-    silently re-break (the 2026-06 OSS due-diligence finding, which regressed
-    once because only one surface was fixed).
-
-    `--all-groups` is called out by name because it is the plausible-looking
-    wrong answer, and a *destructive* one: it syncs dependency GROUPS, so it
-    uninstalls the `full`/`streambox` extras that carry the packages the suite
-    imports. Following it leaves pytest resolvable — silencing the #1836 guard
-    — on top of a suite that now dies at collection. That is the same
-    false-green one layer down, so the ban is asserted, not just the command.
+    `--all-groups` is the plausible wrong answer: it syncs dependency GROUPS and
+    uninstalls the `full`/`streambox` extras that the suite imports, after which
+    pytest still resolves (#1836).
     """
 
-    # Token-based, not an exact-substring match, so a future reformat of the
-    # command (line wraps, flag reordering) doesn't false-fail as long as it
-    # still invokes `uv sync` with both extras. The behavioural end-to-end check
-    # (run the documented command and collect) belongs in CI; it's omitted here
-    # only to avoid editing a workflow file from a non-`workflow`-scoped token.
+    # Tokens, not the exact command, so that a reformat does not fail.
     surfaces = {
         ".github/CONTRIBUTING.md": (ROOT / ".github/CONTRIBUTING.md").read_text(encoding="utf-8"),
         "tests/conftest.py": (ROOT / "tests" / "conftest.py").read_text(encoding="utf-8"),
@@ -411,5 +362,5 @@ def test_documented_venv_build_commands_install_test_runtime_extras() -> None:
             "dependency groups and uninstalls the extras the suite imports"
         )
 
-    # The conftest pip fallback must also pull the extras, not only the dev group.
+    # The conftest pip fallback must also pull the extras.
     assert "'.[full]' --group dev" in surfaces["tests/conftest.py"]

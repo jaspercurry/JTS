@@ -2,9 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for jasper.local_sources.source_state — the three async probes that report
-which renderer is currently producing audio.
-"""
 from __future__ import annotations
 
 import asyncio
@@ -22,8 +19,7 @@ def _mock_subprocess(
     returncode: int = 0,
     stderr: bytes = b"",
 ):
-    """Build an asyncio.create_subprocess_exec replacement that returns
-    a mock proc with .communicate() pre-canned."""
+    """An asyncio.create_subprocess_exec replacement with pre-canned output."""
     proc = MagicMock()
     proc.communicate = AsyncMock(return_value=(stdout, stderr))
     proc.returncode = returncode
@@ -35,10 +31,7 @@ def _mock_subprocess(
 
 
 def _mock_busctl_router(responses: dict[bytes, tuple[bytes, int]]):
-    """Like _mock_subprocess but routes by which busctl property is
-    requested. Lets a single test cover both PlaybackStatus and
-    Metadata calls with different responses each.
-    """
+    """Like _mock_subprocess, but routes by the busctl property requested."""
     async def fake(*args, **kwargs):
         args_blob = b" ".join(
             a.encode() if isinstance(a, str) else a for a in args
@@ -57,14 +50,8 @@ def _mock_busctl_router(responses: dict[bytes, tuple[bytes, int]]):
     return fake
 
 
-# ----------------------------------------------------------------------
-# spotify_playing — reads the librespot --onevent state file
-# ----------------------------------------------------------------------
-
 async def test_spotify_playing_missing_state_file(tmp_path):
-    """librespot writes the state file lazily (first --onevent fires
-    after the first session). Before that, the probe must report
-    not-playing rather than raising."""
+    """librespot writes the state file only after its first session."""
     path = tmp_path / "librespot.state.env"
     assert await source_state.spotify_playing(str(path)) is False
 
@@ -78,8 +65,6 @@ async def test_spotify_playing_state_file_says_playing(tmp_path):
 
 
 async def test_spotify_playing_state_file_says_paused(tmp_path):
-    """A paused session is not active. is_playing's contract is "playing,
-    not paused, not stopped" — make sure paused state surfaces correctly."""
     path = write_librespot_state(
         tmp_path / "librespot.state.env",
         playing=False, paused=True, stopped=False,
@@ -91,22 +76,14 @@ async def test_spotify_observation_distinguishes_bad_read_from_stopped(tmp_path)
     path = tmp_path / "librespot.state.env"
     path.write_text("{not-an-assignment")
     assert await source_state.spotify_playing_observed(str(path)) is None
-    # Existing callers retain the historical fail-soft bool contract.
+    # The bool probe stays fail-soft.
     assert await source_state.spotify_playing(str(path)) is False
 
 
-# ----------------------------------------------------------------------
-# airplay_playing — busctl Get PlaybackStatus AND Metadata on shairport
-#
-# Contract: BOTH PlaybackStatus=="Playing" AND a non-empty xesam:title
-# in Metadata are required. Phantom AirPlay SETUPs from idle Apple
-# devices set PlaybackStatus=Playing but carry empty Metadata; genuine
-# sessions populate xesam:title with the sender's track title.
-# ----------------------------------------------------------------------
+# AirPlay is active only with PlaybackStatus=="Playing" AND a non-empty xesam:title.
+# A phantom SETUP from an idle Apple device reports Playing with empty Metadata.
 
-# Sample busctl payloads. The Metadata one is a real shape captured
-# from a populated session — the regex in source_state.py matches the
-# `"xesam:title" s "..."` substring.
+# The real shape, captured from a populated session.
 _METADATA_GENUINE = (
     b'v a{sv} 5 "mpris:trackid" o "/org/.../A" '
     b'"xesam:title" s "Some Track" '
@@ -118,7 +95,6 @@ _METADATA_PHANTOM = b"v a{sv} 0\n"
 
 
 async def test_airplay_playing_genuine_session_passes_both_checks():
-    """Genuine AirPlay: PlaybackStatus=Playing AND metadata has title."""
     with patch(
         "asyncio.create_subprocess_exec",
         new=_mock_busctl_router({
@@ -130,8 +106,7 @@ async def test_airplay_playing_genuine_session_passes_both_checks():
 
 
 async def test_airplay_playing_phantom_session_returns_false():
-    """Phantom SETUP from macOS: Playing reported but Metadata empty.
-    Without the metadata gate, this case caused volume-routing flap
+    """Without the metadata gate, a phantom SETUP from macOS made volume routing flap
     every ~30 s during Spotify Connect playback."""
     with patch(
         "asyncio.create_subprocess_exec",
@@ -144,9 +119,7 @@ async def test_airplay_playing_phantom_session_returns_false():
 
 
 async def test_airplay_playing_returns_false_when_paused():
-    """Paused short-circuits before the metadata probe — no point
-    checking the title when PlaybackStatus alone disqualifies the
-    session. (Also a perf nicety: one busctl call instead of two.)"""
+    """PlaybackStatus alone disqualifies the session, so there is no second busctl call."""
     with patch(
         "asyncio.create_subprocess_exec",
         new=_mock_busctl_router({
@@ -157,8 +130,6 @@ async def test_airplay_playing_returns_false_when_paused():
 
 
 async def test_airplay_playing_handles_busctl_missing():
-    """If busctl isn't on PATH (unlikely on Trixie but possible on a
-    stripped image), the probe must return False rather than raise."""
     with patch(
         "asyncio.create_subprocess_exec",
         side_effect=FileNotFoundError("busctl"),
@@ -175,7 +146,7 @@ async def test_airplay_observation_reports_transport_failure_as_unknown():
 
 
 async def test_airplay_playing_handles_busctl_nonzero_returncode():
-    """An unclassified nonzero is unknown to mux but fail-soft to callers."""
+    """An unclassified nonzero exit is unknown to mux but fail-soft to callers."""
     with patch(
         "asyncio.create_subprocess_exec",
         new=_mock_subprocess(stdout=b"", returncode=1),
@@ -210,7 +181,6 @@ async def test_airplay_metadata_transport_failure_is_unknown_to_mux():
             proc.communicate = AsyncMock(return_value=(b'v s "Playing"\n', b""))
             proc.returncode = 0
             return proc
-        # Metadata call fails
         raise asyncio.TimeoutError()
 
     with patch("asyncio.create_subprocess_exec", side_effect=router):
@@ -218,9 +188,7 @@ async def test_airplay_metadata_transport_failure_is_unknown_to_mux():
         assert await source_state.airplay_playing() is False
 
 
-# ----------------------------------------------------------------------
-# usbsink state — fan-in DIRECT is the sole live USB ingress owner
-# ----------------------------------------------------------------------
+# Fan-in DIRECT is the sole live USB ingress owner.
 
 
 @pytest.mark.parametrize("streaming", [True, False])
@@ -257,10 +225,6 @@ def test_usbsink_direct_streaming_reads_new_fanin_edge_state():
     del status["inputs"][0]["direct"]["streaming"]
     assert source_state.usbsink_direct_streaming(status) is None
 
-
-# ----------------------------------------------------------------------
-# bluetooth_playing — fail-soft bool over the tri-state BlueZ probe
-# ----------------------------------------------------------------------
 
 @pytest.mark.parametrize(
     ("observed", "expected"), [(True, True), (False, False), (None, False)],
