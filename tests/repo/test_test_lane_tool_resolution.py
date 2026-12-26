@@ -34,8 +34,7 @@ _SCRIPTS = _REPO / "scripts"
 # The tools that the lanes call themselves. The FATAL block needs none: it uses the
 # `printf` builtin, so that a broken $PATH cannot hide it.
 _SANDBOX_TOOLS = (
-    "git", "dirname", "python3", "mktemp", "rm", "awk", "sort", "sed", "find", "tee",
-    "grep", "tail",
+    "git", "dirname", "python3", "mktemp", "rm", "sort", "sed", "tee", "grep", "tail",
 )
 
 _LANES = ("test-fast", "test-merge")
@@ -219,104 +218,94 @@ def test_fatal_headline_survives_tail_truncation(
 
 
 @pytest.mark.parametrize(
-    ("changed_path", "routed_tests", "test_contents", "absent"),
+    ("changed_path", "routed", "absent"),
     [
-        (
+        pytest.param(
             "scripts/_test_lane.sh",
-            (
-                "tests/repo/test_test_lane_tool_resolution.py",
-                "tests/repo/test_dependency_groups.py",
-            ),
-            None,
-            (),
+            {"tests/repo/test_dependency_groups.py": "",
+             "tests/repo/test_test_lane_tool_resolution.py": ""},
+            {},
+            id="guarded path",
         ),
-        (
-            # A changed helper in tests/ selects the tests that contain its stem.
-            "tests/widget_fixtures.py",
-            (
-                "tests/test_widget_a.py",
-                "tests/test_widget_b.py",
-                "tests/test_widget_c.py",
-            ),
-            {
-                name: "from tests.widget_fixtures import x\n"
-                for name in (
-                    "tests/test_widget_a.py",
-                    "tests/test_widget_b.py",
-                    "tests/test_widget_c.py",
-                )
-            },
-            (),
+        pytest.param(
+            # Issue #3142: a module one directory deeper than its tests.
+            "jasper/cli/doctor/widget.py",
+            {"tests/cli/test_doctor_widget_rows.py": "",
+             "tests/web/test_a.py": "from jasper.cli.doctor.widget import x\n",
+             "tests/web/test_b.py": "def f():\n    from jasper.cli.doctor import (\n        env,\n        widget,\n    )\n",
+             "tests/web/test_c.py": "setattr('jasper.cli.doctor.widget.x', 1)\n"},
+            {"tests/cli/test_doctor_env.py": "from jasper.cli.doctor import env\n",
+             "tests/web/test_widget.py": "from jasper.web.widget import x\n",
+             "tests/voice_eval/regression/test_widget.py": "from jasper.cli.doctor import widget\n"},
+            id="product module",
         ),
-        (
-            # Issue #3142: a module one directory deeper than its package.
-            # test_doctor_env.py comes only from the glob for the whole family.
-            "jasper/cli/doctor/audio_runtime_camilla.py",
-            (
-                "tests/test_audio_runtime_camilla.py",
-                "tests/test_cli.py",
-                "tests/cli/test_doctor_audio_runtime_camilla.py",
-                "tests/cli/test_doctor_env.py",
-            ),
-            None,
-            (),
+        pytest.param(
+            "jasper/cli/doctor/widget.py",
+            {"tests/cli/test_env.py": "", "tests/cli/test_rows.py": ""},
+            {"tests/web/test_a.py": ""},
+            id="product module that no test imports or is named after",
         ),
-        (
-            # Selects the tests that name the script, and the tests that import a
-            # helper that names it.
+        pytest.param(
+            "tests/_widget.py",
+            {"tests/cli/test_a.py": "from tests._widget import x\n",
+             "tests/web/test_b.py": "from tests import _widget\n",
+             "tests/web/test_c.py": "from tests._gadget import y\n"},
+            {"tests/_gadget.py": "from tests._widget import x\n",
+             "tests/web/test_d.py": "x = '_widget'\n"},
+            id="test helper",
+        ),
+        pytest.param(
+            "tests/cli/test_widget.py",
+            {"tests/cli/test_widget.py": "",
+             "tests/web/test_a.py": "from tests.cli.test_widget import x\n"},
+            {"tests/web/test_b.py": "# as in test_widget.py\n"},
+            id="test that lends a name",
+        ),
+        pytest.param(
+            "tests/voice_eval/regression/test_widget.py",
+            {},
+            {"tests/voice_eval/regression/test_widget.py": ""},
+            id="paid test",
+        ),
+        pytest.param(
             "scripts/widget.sh",
-            ("tests/test_basename.py", "tests/test_via_helper.py"),
-            {
-                "tests/test_basename.py": "widget.sh\n",
-                "tests/test_via_helper.py": "from ._h import x\n",
-                "tests/_h.py": "widget.sh\n",
-                "tests/test_unrelated.py": "gadget.sh\n",
-            },
-            ("tests/_h.py", "tests/test_unrelated.py"),
+            {"tests/cli/test_basename.py": "widget.sh\n",
+             "tests/web/test_via_helper.py": "from tests._h import x\n"},
+            {"tests/_h.py": "widget.sh\n", "tests/web/test_unrelated.py": "gadget.sh\n"},
+            id="script",
         ),
-        (
-            "scripts/lonely.sh",
-            (),
-            {"tests/test_unrelated.py": "gadget.sh\n"},
-            ("tests/test_unrelated.py",),
+        pytest.param(
+            # A bare word needs its quotes.
+            "scripts/use",
+            {"tests/cli/test_a.py": "SCRIPTS / \"use\"\n"},
+            {"tests/cli/test_b.py": "x = 'use it'\n"},
+            id="script with a bare word as its name",
         ),
-        (
-            # The tests of an installer lib mostly name install.sh, which sources it.
+        pytest.param(
+            "deploy/bin/jasper-widget",
+            {"tests/net/test_a.py": "BIN / 'jasper-widget'\n"},
+            {"tests/net/test_b.py": "jasper-gadget\n"},
+            id="deploy/bin script",
+        ),
+        pytest.param(
+            # install.sh sources it, and most tests of an installer lib name install.sh.
             "deploy/lib/install/widget.sh",
-            ("tests/test_basename.py", "tests/test_via_installer.py"),
-            {
-                "tests/test_basename.py": "widget.sh\n",
-                "tests/test_via_installer.py": "deploy/install.sh\n",
-                "tests/test_unrelated.py": "gadget.sh\n",
-            },
-            ("tests/test_unrelated.py",),
+            {"tests/install/test_basename.py": "widget.sh\n",
+             "tests/install/test_via_installer.py": "deploy/install.sh\n"},
+            {"tests/install/test_unrelated.py": "gadget.sh\n"},
+            id="installer lib",
         ),
     ],
-    ids=(
-        "lane-resolver",
-        "wake-feature-bank-fixtures",
-        "doctor-nested-module",
-        "add-tests-naming-basename-and-helper-importer",
-        "add-tests-naming-names-nothing",
-        "installer-lib-also-names-install-sh",
-    ),
 )
-def test_fast_lane_routes_internal_support_files_to_their_guards(
-    tmp_path: Path,
-    changed_path: str,
-    routed_tests: tuple[str, ...],
-    test_contents: dict[str, str] | None,
-    absent: tuple[str, ...],
+def test_fast_lane_routes_a_changed_file_to_its_tests(
+    tmp_path: Path, changed_path: str, routed: dict[str, str], absent: dict[str, str],
 ) -> None:
     selected = fast_lane_selected_tests(
-        tmp_path,
-        changed_path=changed_path,
-        routed_tests=routed_tests + absent,
-        test_contents=test_contents,
+        tmp_path, changed_path=changed_path, files={**routed, **absent}
     )
 
-    assert set(routed_tests) <= selected, selected
-    assert not (set(absent) & selected), selected
+    assert routed.keys() <= selected, selected
+    assert not (absent.keys() & selected), selected
 
 
 def _load_ci_classifier():
@@ -349,9 +338,7 @@ def test_fast_lane_routes_deploy_index_html_to_the_landing_bundle(
     )
 
     selected = fast_lane_selected_tests(
-        tmp_path,
-        changed_path="deploy/index.html",
-        routed_tests=stub_files,
+        tmp_path, changed_path="deploy/index.html", files=dict.fromkeys(stub_files, "")
     )
 
     assert set(landing_test_files) <= selected, selected
@@ -694,18 +681,14 @@ def test_fast_lane_coalesces_targets_after_policy_and_prunes_stale_failures(
 ) -> None:
     repo = scratch_lane_repo(tmp_path)
     always_on = {
-        "tests/repo/test_dependency_groups.py", "tests/repo/test_lint_contracts.py",
-        "tests/install/test_deploy_wiring_guards.py", "tests/repo/test_shell_awk_environ_convention.py",
-        "tests/platform/test_shell_env_source_convention.py",
-        "tests/audio_measurement/test_audio_measurement_boundary_ssot.py",
-        "tests/repo/test_runtime_import_closure.py", "tests/repo/test_log_event_conventions.py",
-        *_ci_classifier.ROUTING_POLICY_PYTEST_TARGETS,
+        *_ci_classifier.ALWAYS_ON_TEST_FILES, *_ci_classifier.ROUTING_POLICY_PYTEST_TARGETS,
     }
     selected, requested, previous, untouched = (
-        f"tests/test_{name}.py" for name in ("selected", "requested", "previous", "untouched")
+        f"tests/web/test_{name}.py" for name in ("selected", "requested", "previous", "untouched")
     )
     test_files = always_on | {selected, requested, previous, untouched}
     for name in test_files:
+        (repo / name).parent.mkdir(exist_ok=True)
         (repo / name).write_text(
             "import pytest\n"
             "@pytest.mark.parametrize('value', [0, 1])\n"
@@ -874,40 +857,3 @@ def test_test_merge_gate_failure_stops_before_pytest_and_fails_the_lane(
     ran = calls.read_text(encoding="utf-8").splitlines()
     assert ran[-1] == failing_gate, ran
     assert "pytest" not in ran, "pytest must never run once a gate fails"
-
-
-@pytest.mark.parametrize(
-    ("script", "routed_tests", "expected"),
-    (
-        (
-            "jasper-recover",
-            ("tests/platform/test_recover_script.py",),
-            "named",
-        ),
-        ("jasper-apply-airplay-mode", ("tests/fanin/test_airplay_render.py",), "grep"),
-        (
-            # Issue #3846: a second test file for one script must also run.
-            "jasper-aec-reconcile",
-            ("tests/aec/test_aec_reconcile.py", "tests/test_aec_reconcile_rule_pins.py"),
-            "glob",
-        ),
-    ),
-)
-def test_fast_lane_routes_deploy_bin_scripts_to_their_tests(
-    tmp_path: Path,
-    script: str,
-    routed_tests: tuple[str, ...],
-    expected: str,
-) -> None:
-    selected = fast_lane_selected_tests(
-        tmp_path,
-        changed_path=f"deploy/bin/{script}",
-        routed_tests=routed_tests,
-        test_contents=(
-            {routed_tests[0]: f"# exercises {script}\n"}
-            if expected == "grep"
-            else None
-        ),
-    )
-
-    assert set(routed_tests) <= selected, selected

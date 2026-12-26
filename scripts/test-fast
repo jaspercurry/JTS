@@ -18,7 +18,6 @@ source "${_lane_dir}/_test_lane.sh"
 # Registered before resolve_lane_tool runs, so that every exit gives one verdict (#1850). The names
 # are set empty, because the trap can fire under `set -u` before their mktemp lines.
 phase_tmp=""
-changed_file_tmp=""
 selected_test_tmp=""
 _lane_passed_total=0
 # Set true as the LAST statement: see lane_emit_verdict.
@@ -28,7 +27,7 @@ cleanup() {
   local exit_status=$?
   # `|| true`: under `set -e` a missing `rm` would end this function before the verdict. The test
   # sandbox has no coreutils on PATH.
-  rm -f "${phase_tmp}" "${changed_file_tmp}" "${selected_test_tmp}" 2>/dev/null || true
+  rm -f "${phase_tmp}" "${selected_test_tmp}" 2>/dev/null || true
   lane_emit_verdict test-fast "${exit_status}"
 }
 trap cleanup EXIT
@@ -60,7 +59,6 @@ _lane_passed_total=$(( _lane_passed_total + $(lane_extract_passed_count "${phase
 
 ruff_bin="$(resolve_lane_tool test-fast ruff RUFF)" || exit 1
 
-changed_file_tmp="$(mktemp "${TMPDIR:-/tmp}/jts-test-fast-files.XXXXXX")"
 selected_test_tmp="$(mktemp "${TMPDIR:-/tmp}/jts-test-fast-tests.XXXXXX")"
 
 collect_changed_files() {
@@ -72,249 +70,9 @@ collect_changed_files() {
   git ls-files --others --exclude-standard
 }
 
-collect_changed_files | awk 'NF' | sort -u > "${changed_file_tmp}"
-
-add_test_if_present() {
-  local target="$1"
-  local file="${target%%::*}"
-  if [[ -f "${file}" ]]; then
-    printf '%s\n' "${target}" >> "${selected_test_tmp}"
-  fi
-}
-
-# The list is ci-classify.py's, where a guard keeps it equal to the tests that read the landing page
-# (#1973). One subprocess per run.
-#
-# A checked variable, not `done < <(...)`: that loop cannot see the exit code of a failed
-# ci-classify.py, and the lane would go green with no landing test.
-_landing_tests_added=false
-add_landing_tests_if_needed() {
-  if [[ "${_landing_tests_added}" == true ]]; then
-    return
-  fi
-  _landing_tests_added=true
-  local landing_output
-  if ! landing_output="$(
-    python3 scripts/ci-classify.py --landing-pytest-targets
-  )"; then
-    echo "FATAL: could not resolve landing-page pytest targets" >&2
-    exit 1
-  fi
-  local landing_targets=()
-  while IFS= read -r landing_target; do
-    [[ -n "${landing_target}" ]] && landing_targets+=("${landing_target}")
-  done <<< "${landing_output}"
-  if (( ${#landing_targets[@]} == 0 )); then
-    echo "FATAL: ci-classify.py --landing-pytest-targets returned no pytest targets" >&2
-    exit 1
-  fi
-  for landing_target in "${landing_targets[@]}"; do
-    add_test_if_present "${landing_target}"
-  done
-}
-
-add_globbed_tests() {
-  local pattern="$1"
-  local matched=false
-  local path
-  while IFS= read -r path; do
-    matched=true
-    printf '%s\n' "${path}" >> "${selected_test_tmp}"
-  done < <(find tests -maxdepth 1 -type f -name "${pattern}" | sort)
-  [[ "${matched}" == true ]]
-}
-
-# add_tests_naming <path-or-name>
-# Selects the tests that contain a fixed string: the stem of a .py path (tests import these), the
-# bare name of a file with another suffix, and the argument as it is when it has no suffix (a bare
-# word such as "use" is in most test files). It also searches the helpers tests/*.py and then selects
-# the tests that import a match, because pytest collects only tests/test_*.py. Returns whether
-# anything matched.
-add_tests_naming() {
-  local changed="$1"
-  local base="${changed##*/}"
-  local literal
-  case "${base}" in
-    *.py) literal="${base%.py}" ;;
-    *.*) literal="${base}" ;;
-    *) literal="${changed}" ;;
-  esac
-
-  local matched=false
-  local f
-  while IFS= read -r f; do
-    [[ -n "${f}" ]] || continue
-    add_test_if_present "${f}"
-    matched=true
-  done < <(grep -l -F -- "${literal}" tests/test_*.py 2>/dev/null || true)
-
-  local helper mod
-  while IFS= read -r helper; do
-    [[ -n "${helper}" ]] || continue
-    grep -q -F -- "${literal}" "${helper}" 2>/dev/null || continue
-    mod="${helper##*/}"
-    mod="${mod%.py}"
-    while IFS= read -r f; do
-      [[ -n "${f}" ]] || continue
-      add_test_if_present "${f}"
-      matched=true
-    done < <(grep -lE "^(from|import) .*\\b${mod}\\b" tests/test_*.py 2>/dev/null || true)
-  done < <(find tests -maxdepth 1 -type f -name '*.py' ! -name 'test_*.py' ! -name 'conftest.py' 2>/dev/null)
-
-  [[ "${matched}" == true ]]
-}
-
-# add_tests_importing <module-stem>
-# Selects the tests that import the module, lazy imports included. Not the fixed-string search of
-# add_tests_naming: a stem such as "config" or "nav" is a common word, in hundreds of test files.
-# Returns whether anything matched.
-add_tests_importing() {
-  local module="$1"
-  local matched=false
-  local f
-  while IFS= read -r f; do
-    [[ -n "${f}" ]] || continue
-    add_test_if_present "${f}"
-    matched=true
-  done < <(grep -lE "^[[:space:]]*(from|import) .*\b${module}\b" tests/test_*.py 2>/dev/null || true)
-
-  [[ "${matched}" == true ]]
-}
-
-while IFS= read -r changed; do
-  case "${changed}" in
-    tests/test_*.py)
-      add_test_if_present "${changed}"
-      ;;
-    tests/voice_eval/*)
-      # Before the tests/*.py arm: voice_eval opens paid realtime-LLM sessions, so never select it by
-      # content.
-      ;;
-    tests/*.py)
-      # A helper under tests/: run the tests that name it. pytest loads conftest.py and __init__.py
-      # by itself, so a mention of those says nothing.
-      case "${changed}" in
-        tests/conftest.py|tests/__init__.py) ;;
-        *) add_tests_naming "${changed}" || echo "==> no test names ${changed}" ;;
-      esac
-      ;;
-    .env.example)
-      add_tests_naming "${changed}" || echo "==> no test names ${changed}"
-      ;;
-    jasper/platform/secret_redaction.py|scripts/_diagnostic_redaction.sh|scripts/tail-pi-logs.sh|scripts/fetch-pi-logs.sh|scripts/pi-bundle.sh|scripts/pi-run-diagnostic.sh)
-      # The Python and the bash redactor share one case table, so an edit to either runs the tests of
-      # both.
-      add_test_if_present "tests/platform/test_secret_redaction.py"
-      add_test_if_present "tests/cli/test_diagnostic_redaction_scripts.py"
-      # These run redact_secrets on the surfaces of non-negotiable 3, or pin its key vocabulary
-      # (test_doctor_env.py).
-      add_test_if_present "tests/platform/test_logging_setup.py"
-      add_test_if_present "tests/platform/test_flight_recorder.py"
-      add_test_if_present "tests/voice/test_failure_detail.py"
-      add_test_if_present "tests/cli/test_doctor_core.py"
-      add_test_if_present "tests/cli/test_doctor_env.py"
-      add_test_if_present "tests/net/test_wifi.py"
-      add_test_if_present "tests/web/test_web_wifi_setup.py"
-      add_test_if_present "tests/web/test_voice_setup.py"
-      add_test_if_present "tests/web/test_web_transit_setup.py"
-      # Also whatever else names this script (#4194, #4248).
-      case "${changed}" in
-        *.sh) add_tests_naming "${changed}" || echo "==> no test names ${changed}" ;;
-      esac
-      ;;
-    jasper/turntable/*)
-      add_test_if_present "tests/turntable/test_turntable.py"
-      add_test_if_present "tests/active_speaker/run/test_arm_walk.py"
-      ;;
-    jasper/*/*.py)
-      # `parent` is the directory of the file. For a nested package `package` alone would miss the
-      # tests, such as tests/test_doctor_<module>.py of jasper/cli/doctor/ (#3142).
-      package="${changed#jasper/}"
-      package="${package%%/*}"
-      module="${changed##*/}"
-      module="${module%.py}"
-      parent="${changed%/*}"
-      parent="${parent##*/}"
-      add_test_if_present "tests/test_${module}.py"
-      add_test_if_present "tests/test_${package}.py"
-      add_test_if_present "tests/test_${parent}_${module}.py"
-      add_test_if_present "tests/test_${parent}.py"
-      add_globbed_tests "test_${package}_*.py" >/dev/null || true
-      add_globbed_tests "test_${module}_*.py" >/dev/null || true
-      add_globbed_tests "test_${parent}_*.py" >/dev/null || true
-      # A *_page.py that was split off a *_setup.py shares its tests.
-      if [[ "${module}" == *_page ]]; then
-        sibling="${module%_page}"
-        add_test_if_present "tests/test_${sibling}_setup.py"
-        add_test_if_present "tests/test_web_${sibling}_setup.py"
-      fi
-      # Also whatever imports this module: jasper/web/chrome.py, for one, is pinned by
-      # tests/web/test_web_landing.py, which no name above reaches.
-      add_tests_importing "${module}" || echo "==> no test imports ${changed}"
-      ;;
-    jasper/*.py)
-      module="${changed#jasper/}"
-      module="${module%.py}"
-      add_test_if_present "tests/test_${module}.py"
-      add_globbed_tests "test_${module}_*.py" >/dev/null || true
-      ;;
-    .github/workflows/tests.yml|pyproject.toml|uv.lock|.github/CONTRIBUTING.md|AGENTS.md|scripts/test-*|scripts/_test_lane.sh|scripts/check-rust.sh|scripts/ci-classify.py)
-      add_test_if_present "tests/repo/test_dependency_groups.py"
-      add_test_if_present "tests/repo/test_check_rust_script.py"
-      # `scripts/test-*` does not match _test_lane.sh, whose own guard this is (#1836).
-      add_test_if_present "tests/repo/test_test_lane_tool_resolution.py"
-      # Also whatever else names the changed script (#4194, #4248). Not for AGENTS.md or
-      # pyproject.toml, which dozens of test docstrings name.
-      case "${changed}" in
-        scripts/*) add_tests_naming "${changed}" || echo "==> no test names ${changed}" ;;
-      esac
-      ;;
-    deploy/assets/*/js/*.js|tests/js/*.mjs)
-      add_test_if_present "tests/web/test_dialog_helper.py"
-      add_test_if_present "tests/web/test_local_web_host_js.py"
-      ;;
-    deploy/index.html|deploy/assets/*)
-      # After the js/*.js arm: `case` runs the first match only, so a page module keeps its own tests.
-      add_landing_tests_if_needed
-      ;;
-    deploy/bin/*)
-      # Run by subprocess, so no import selects a test. The glob finds a test by its name (#3846), and
-      # the search always runs too (#4194, #4248). It gets the bare basename: tests spell the path as
-      # `REPO / "deploy" / "bin" / "jasper-x"`.
-      raw_base="${changed##*/}"
-      script_module="${raw_base#jasper-}"
-      script_module="${script_module//-/_}"
-      add_test_if_present "tests/test_${script_module}.py"
-      add_test_if_present "tests/test_${script_module}_script.py"
-      add_globbed_tests "test_${script_module}_*.py" || true
-      add_tests_naming "${raw_base}" || echo "==> no test names ${changed}"
-      ;;
-    deploy/lib/install/*.sh)
-      # Before the generic arm: install.sh sources these files, and most of their tests name
-      # install.sh.
-      add_tests_naming "${changed}" || true
-      add_tests_naming "install.sh" || echo "==> no test names ${changed}"
-      ;;
-    scripts/*|deploy/*.sh)
-      # Run by subprocess too (#4194, #4248). A name without a suffix is also tried in quotes.
-      case "${changed##*/}" in
-        *.*) add_tests_naming "${changed}" || echo "==> no test names ${changed}" ;;
-        *) add_tests_naming "${changed}" || add_tests_naming "\"${changed##*/}\"" || echo "==> no test names ${changed}" ;;
-      esac
-      ;;
-    deploy/systemd/jasper-wifi-guardian*)
-      # The tests of the guardian's unit are in the test file of its script.
-      add_test_if_present "tests/net/test_wifi_guardian_script.py"
-      ;;
-    rust/*)
-      # The static guards of the Rust sources are Python tests, because not every machine can run
-      # cargo.
-      add_test_if_present "tests/repo/test_rust_runtime_panic_freedom.py"
-      add_test_if_present "tests/fanin/test_outputd_wiring.py"
-      add_test_if_present "tests/fanin/test_route_health_counter_contract.py"
-      ;;
-  esac
-done < "${changed_file_tmp}"
+# ci-classify.py owns the rules that lead from a changed file to its tests.
+collect_changed_files \
+  | python3 scripts/ci-classify.py --changed-pytest-targets > "${selected_test_tmp}"
 
 echo "==> ruff"
 "${ruff_bin}" check .
@@ -391,17 +149,6 @@ if (( ${#resolved_lastfailed_ids[@]} > 0 )); then
 else
   echo "no last-failed tests recorded"
 fi
-
-# Scanners of the whole repository. No source file owns one, so no arm above can select it.
-# test_lazy_imports is also one, but slow: test-merge runs it. The routing-policy phase above runs
-# test_ci_classifier.
-printf '%s\n' \
-  tests/repo/test_dependency_groups.py tests/repo/test_lint_contracts.py \
-  tests/install/test_deploy_wiring_guards.py tests/repo/test_shell_awk_environ_convention.py \
-  tests/platform/test_shell_env_source_convention.py \
-  tests/audio_measurement/test_audio_measurement_boundary_ssot.py \
-  tests/repo/test_runtime_import_closure.py tests/repo/test_log_event_conventions.py \
-  >> "${selected_test_tmp}"
 
 sort -u "${selected_test_tmp}" -o "${selected_test_tmp}"
 echo "==> pytest selected tests and always-on fast guards"

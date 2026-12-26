@@ -301,8 +301,8 @@ def test_fast_lane_routes_untracked_tests_before_staging(tmp_path: Path) -> None
     """Brand-new files must affect the fast lane before an agent stages them."""
 
     repo = scratch_lane_repo(tmp_path)
-    (repo / "tests" / "repo" / "test_dependency_groups.py").write_text("", encoding="utf-8")
-    (repo / "tests" / "test_new_feature.py").write_text("", encoding="utf-8")
+    (repo / "tests" / "web").mkdir()
+    (repo / "tests" / "web" / "test_new_feature.py").write_text("", encoding="utf-8")
 
     pytest_calls = repo / "pytest-calls.jsonl"
     recorder = write_recording_pytest(repo / "recording-pytest")
@@ -312,7 +312,7 @@ def test_fast_lane_routes_untracked_tests_before_staging(tmp_path: Path) -> None
         json.loads(line)
         for line in pytest_calls.read_text(encoding="utf-8").splitlines()
     ]
-    assert any("tests/test_new_feature.py" in call for call in calls), calls
+    assert any("tests/web/test_new_feature.py" in call for call in calls), calls
 
 
 def test_linux_only_c_extensions_have_platform_markers() -> None:

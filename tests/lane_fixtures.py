@@ -74,20 +74,16 @@ def scratch_lane_repo(tmp_path: Path) -> Path:
 
 
 def fast_lane_selected_tests(
-    tmp_path: Path,
-    *,
-    changed_path: str,
-    routed_tests: tuple[str, ...],
-    test_contents: dict[str, str] | None = None,
+    tmp_path: Path, *, changed_path: str, files: dict[str, str]
 ) -> set[str]:
-    """Runs scripts/test-fast in a scratch repo with `changed_path` edited."""
+    """Runs scripts/test-fast in a scratch repo of ``files`` with `changed_path` edited."""
 
     repo = scratch_lane_repo(tmp_path)
-    for relative in (changed_path, *routed_tests):
+    for relative, text in {changed_path: "", **files}.items():
         path = repo / relative
         if not path.exists():
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text((test_contents or {}).get(relative, ""), encoding="utf-8")
+            path.write_text(text, encoding="utf-8")
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", "content")
     changed = repo / changed_path

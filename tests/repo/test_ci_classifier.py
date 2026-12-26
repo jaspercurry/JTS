@@ -398,12 +398,19 @@ def test_hand_registered_readers_are_exactly_what_discovery_cannot_see() -> None
     )
 
 
-def test_docs_bundle_is_sorted_unique_and_present_on_disk() -> None:
-    assert list(ci_classifier.DOCS_TEST_FILES) == sorted(
-        set(ci_classifier.DOCS_TEST_FILES)
+def test_each_test_has_a_folder_and_each_registry_names_tests_that_exist() -> None:
+    flat = sorted(path.name for path in (ROOT / "tests").glob("test_*.py"))
+    assert not flat, f"move into the folder of the package, such as tests/web/: {flat}"
+
+    registries = (
+        ci_classifier.DOCS_TEST_FILES,
+        ci_classifier.ALWAYS_ON_TEST_FILES,
+        *(targets for _, targets in ci_classifier.GUARDED_PATHS),
     )
-    for path in ci_classifier.DOCS_TEST_FILES:
-        assert (ROOT / path).is_file(), path
+    for registry in registries:
+        assert len(set(registry)) == len(registry)
+        for target in registry:
+            assert (ROOT / target.partition("::")[0]).is_file(), target
 
 
 def test_the_registration_guard_is_a_bundle_member_not_a_companion() -> None:
@@ -430,7 +437,6 @@ def test_cli_target_flags_print_their_registry(
     """scripts/test-fast and the workflow consume these flags verbatim."""
 
     for flag, targets in (
-        ("--landing-pytest-targets", ci_classifier.LANDING_PYTEST_TARGETS),
         ("--docs-pytest-targets", ci_classifier.DOCS_TEST_FILES),
         (
             "--routing-policy-pytest-targets",
