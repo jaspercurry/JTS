@@ -44,11 +44,8 @@ def _read_graph(text: str) -> Any:
 
 
 def _reserialize_keeping_header(text: str, payload: Mapping[str, Any]) -> str:
-    """``payload`` re-serialised under ``text``'s own comment header.
-
-    The header carries the source marker every graph door reads the emitter's
-    identity from; CamillaDSP's dialect below it is what a decorated graph is
-    then proved in.
+    """``payload`` re-serialised under ``text``'s own comment header, which carries the source marker every graph door
+    reads.
     """
     header = "\n".join(line for line in text.splitlines() if line.startswith("#"))
     return header + "\n" + yaml.safe_dump(dict(payload), sort_keys=False)
@@ -58,6 +55,5 @@ def _write_graph(out_path: str | Path, text: str) -> None:
     out_path = Path(out_path)
     if not out_path.parent.exists():
         raise FileNotFoundError(f"parent directory does not exist: {out_path.parent}")
-    # Active-speaker configs are read by both root-owned CamillaDSP helpers and
-    # the non-root jasper-web commissioning route. Keep them group-readable.
+    # Group-readable: root-owned CamillaDSP helpers and the non-root jasper-web both read these.
     atomic_write_text(out_path, text, mode=0o640)
