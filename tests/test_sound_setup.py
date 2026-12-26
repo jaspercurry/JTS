@@ -33,7 +33,7 @@ import numpy as np
 import pytest
 
 from jasper.active_speaker.measurement_programs import RUNNABLE_PROGRAMS, programs_for_topology
-from jasper.active_speaker import commission_wiring, playback_route
+from jasper.active_speaker import baseline_profile, commission_wiring, playback_route
 from jasper.active_speaker.crossover_v2 import conductor_context
 from jasper.active_speaker.crossover_v2.refusal_copy import CrossoverV2Refused
 from jasper.active_speaker.measurement import active_driver_targets
@@ -3891,7 +3891,6 @@ def test_tuning_handoff_route_serves_the_minted_payload(tmp_path, monkeypatch):
                                     "rear_muted_in_tune", "rear_calibration_invalid"])
 def test_cardioid_compare_availability_contract(tmp_path, monkeypatch, reason):
     from types import SimpleNamespace
-    from jasper.active_speaker import baseline_profile
 
     applied = {"applied_at": "2026-09-21T12:00:00Z", "recomposition_snapshot": {
         "rear_calibration": {"schema": 1} if reason == "rear_calibration_invalid"
@@ -4006,7 +4005,6 @@ def test_unavailable_level_never_blocks_compare(compare_evidence, tmp_path, monk
     elif failure == "selector":
         monkeypatch.setattr(readers, "newest_rear_pair_round", Mock(side_effect=LookupError()))
     else:
-        from jasper.active_speaker import baseline_profile
         monkeypatch.setattr(baseline_profile, "load_applied_baseline_profile_state", Mock(side_effect=OSError()))
     level = rear_compare.rear_compare_level()
     assert (level["status"], level["reason"], level["trim_db"], level["louder"]) == ("unavailable", reason, None, None)
@@ -4233,7 +4231,6 @@ def test_setup_research_import_uses_one_draft_writer_and_preserves_edits(tmp_pat
 
 def _stored_setup(tmp_path, monkeypatch, *, stereo):
     from jasper.web import sound_speaker_setup as setup
-    from jasper.active_speaker import baseline_profile
     from jasper.active_speaker.design_draft import save_design_draft
     from jasper.active_speaker.driver_safety import build_driver_research_context
     from tests.test_active_speaker_driver_safety import (
@@ -4342,6 +4339,10 @@ def test_setup_asks_a_normal_speaker_for_its_layout_only_and_keeps_an_active_spe
     assert (view['kind'], view['stage'], view['issues'], view['draft'], view['base_preview']) == (
         'normal', 'tune', [], {'operator_inputs': {}, 'manual_settings': {}, 'targets': []}, {})
     assert [program['id'] for program in view['programs']] == list(programs_for_topology(normal))
+    assert not view['applied']['has_previous']
+    monkeypatch.setattr(baseline_profile, 'load_baseline_profile_state', lambda: {
+        'status': 'applied', 'previous': {'tune': 'f' * 64, 'at': '2026-12-01T08:30:00Z'}})
+    assert setup.load_setup_view()['applied']['has_previous']
 
     monkeypatch.setattr(setup, 'load_output_topology', lambda: active)
     assert setup.load_setup_view() == before
@@ -4363,7 +4364,6 @@ def test_setup_opens_a_high_pass_without_its_owner_in_its_driver_card(tmp_path, 
 
 def test_setup_saves_details_on_a_layout_with_a_subwoofer(tmp_path, monkeypatch):
     from jasper.web import sound_speaker_setup as setup
-    from jasper.active_speaker import baseline_profile
 
     topology = mono_output_topology(mode='full_range_passive', with_subwoofer=True)
     monkeypatch.setenv('JASPER_ACTIVE_SPEAKER_DESIGN_DRAFT_STATE', str(tmp_path / 'draft.json'))
@@ -4383,7 +4383,6 @@ def test_setup_saves_details_on_a_layout_with_a_subwoofer(tmp_path, monkeypatch)
 @pytest.mark.parametrize('style', ['', 'compression_driver'])
 def test_setup_partial_details_return_research_action_without_measurement_errors(tmp_path, monkeypatch, style):
     from jasper.web import sound_speaker_setup as setup
-    from jasper.active_speaker import baseline_profile
     from tests.test_active_speaker_driver_safety import _operator_inputs
 
     topology = mono_output_topology()

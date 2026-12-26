@@ -164,10 +164,13 @@ def _programs(topology, layers) -> list[dict[str, Any]]:
 
 def _normal_setup_view(topology, layers) -> SpeakerSetupView:
     """A normal speaker gets the whole signal: its page asks for the layout only (ADR-0485)."""
+    from jasper.active_speaker.baseline_profile import applied_previous, load_baseline_profile_state  # lazy: graph domain
+
     return {
         "kind": "normal", "stage": "tune", "layout": layout_view(topology),
         "draft": {"operator_inputs": {}, "manual_settings": {}, "targets": []},
-        "base_preview": {}, "applied": {"layers": layers},
+        "base_preview": {},
+        "applied": {"layers": layers, "has_previous": applied_previous(load_baseline_profile_state()) is not None},
         "next_action": {"id": "tune", "label": "Tune the speaker"},
         "programs": _programs(topology, layers), "geometry": _geometry_view(topology), "cardioid": None,
         "issues": [],

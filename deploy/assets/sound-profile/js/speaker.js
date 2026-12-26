@@ -323,6 +323,7 @@ function tuningCard() {
       h('div.speaker-program', {}, h('h3', {}, program.title), h('p', {}, program.description),
         program.applied && h('p.form-hint', {}, 'Correction applied'),
         promptCopy(() => getJSON(`./active-speaker/tuning-handoff?program=${program.id}`)))),
+    view.kind === 'normal' && view.applied.has_previous && button('Undo the last tune', () => location.assign('crossover/')),
     view.kind === 'normal' && view.programs.some(program => program.applied) && button('Remove tuning', saveToSpeaker));
 }
 
