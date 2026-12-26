@@ -469,14 +469,11 @@ def _refused_program(
     program: ExcitationProgram, session_volume_db: float,
     reason: ProgramAdmissionRefusal, *, muted_output: Mapping[str, Any] | None = None,
 ) -> ProgramAdmission:
-    log_event(
-        logger, "active_speaker.program_admission", level=logging.WARNING,
-        result="refused", stimulus_id=program.stimulus_id, phase=program.phase,
-        refusals=reason.value,
-    )
-    return ProgramAdmission(
+    admission = ProgramAdmission(
         program.stimulus_id, program.phase, session_volume_db, (), (), (reason,), muted_output,
     )
+    _log_program_refusal(admission)
+    return admission
 
 
 def readmit_summed_program_from_wav(

@@ -254,8 +254,6 @@ def test_pilot_linearity_requires_usable_ambient(phase, keep_fraction, snr_valid
     fault = (refusals.REASON_AGC_BEHAVIORAL_FAIL if snr_valid is True else
              refusals.REASON_SNR_FLOOR if not level_solved else None)
     assert (verdict.ok, verdict.fault, verdict.next) == (fault is None, fault, "fix_and_retake" if fault else "accept")
-    if phase == "check" and snr_valid is None:
-        assert verdict.capabilities["level_solve"] is level_solved
     assert res.pilot_ambient == summary["pilot_ambient"] == verdict.evidence["pilot_ambient"] == (
         "present" if snr_valid is True else "unavailable")
     assert verdict.screens == []

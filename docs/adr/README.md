@@ -415,7 +415,7 @@ later records' Status lines too.
 | [0296](0296-one-executor-lives-in-the-daemon.md) | One executor lives in the daemon; every mover is a client of one gate | `jasper-measure` paragraph superseded by 0342 |
 | [0297](0297-the-plan-is-posted-in-the-run-body.md) | The plan is posted in the run body; the staged spool is deleted | accepted |
 | [0298](0298-tiers-and-stages-retire.md) | Tiers and stages retire; the program registry is the only pose vocabulary | amended by 0366 |
-| [0299](0299-one-evidence-manifest-per-run.md) | One evidence manifest per run, written by the executor | per-take content list superseded by 0395 |
+| [0299](0299-one-evidence-manifest-per-run.md) | One evidence manifest per run, written by the executor | per-take content list superseded by 0395, its capabilities by 0530 |
 | [0300](0300-one-fault-registry.md) | One fault registry: code, household copy, next action, retriable | accepted |
 | [0301](0301-an-intact-trial-capture-is-the-measured-requirement.md) | The listening flag retires; an intact trial capture is the measured requirement; verification is advice | accepted |
 | [0305](0305-the-measurement-hold-spans-a-whole-run.md) | The measurement hold spans a whole run from the mover's join | accepted |
@@ -503,6 +503,7 @@ later records' Status lines too.
 | [0507](0507-a-banked-magnitude-is-the-twelfth-octave-mean.md) | A banked magnitude is the 1/12-octave mean | accepted |
 | [0510](0510-one-owner-holds-the-fader-and-the-graph-during-a-measurement.md) | One owner holds the fader and the graph during a measurement | accepted; amends 0179 and 0198 |
 | [0511](0511-a-take-banks-its-impulse-one-time.md) | A take banks its impulse one time | accepted; amends 0397 |
+| [0530](0530-a-take-verdict-has-no-capabilities-list-and-no-delay-check.md) | A take verdict has no capabilities list and no delay check | accepted; amends 0299 |
 
 
 ## Superseded

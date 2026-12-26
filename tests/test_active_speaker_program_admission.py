@@ -1819,7 +1819,7 @@ async def test_each_branch_alone_plays_under_the_ceiling_admission_holds_its_tak
     assert played.program.segment("sweep_verify").gain_db == pytest.approx(summed)
 
 
-def test_a_summed_take_that_feeds_its_muted_rear_still_refuses_and_names_it(tmp_path, monkeypatch):
+def test_a_summed_take_that_feeds_its_muted_rear_still_refuses_and_names_it(tmp_path, monkeypatch, caplog):
     """#6113: the household's own graph feeds the rear that it keeps muted, and
     the refusal must name that output."""
     topology, safety, context, profile, candidate = _fresh_cardioid(monkeypatch)
@@ -1835,6 +1835,9 @@ def test_a_summed_take_that_feeds_its_muted_rear_still_refuses_and_names_it(tmp_
 
     assert admission.refusals == (ProgramAdmissionRefusal.GRAPH_NOT_PROVEN,)
     assert admission.to_dict()["muted_output"] == {"target_id": _REAR, "output_index": 2}
+    fields, = event_field_maps(caplog, "active_speaker.program_admission")
+    assert (fields["refusals"], fields["session_volume_db"]) == (
+        ProgramAdmissionRefusal.GRAPH_NOT_PROVEN.value, "-30.0")
     assert admission_incident(ProgramPlaybackRefused(admission)) == REASON_PROGRAM_OUTPUT_MUTED
     action = REASON_REGISTRY[REASON_PROGRAM_OUTPUT_MUTED].next_action
     assert (action["id"], action["href"]) == ("measure_rear_woofer", "/sound/speaker/")

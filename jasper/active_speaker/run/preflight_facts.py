@@ -87,7 +87,6 @@ def read_preflight_facts(
         rig_clear_attested=rig_clear_attested, mover_available=mover_available,
         output_volume=output_volume,
         candidates=candidates, mic_present=device is not None,
-        mic_identified=bool(device is not None and device.model_key),
         mic_sensitivity=resolved_household_sensitivity(device) if device is not None else None,
         geometry_unreadable=_geometry_unreadable(),
         commissioning_stop_db_spl=stop, mover=plan.mover, issues=tuple(issues),
