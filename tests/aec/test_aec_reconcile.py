@@ -43,7 +43,6 @@ from jasper.usbsink.usb_mic import (
     write_usb_mic_enabled,
     write_usb_mic_leg,
 )
-from jasper.voice.catalog import VALID_PROVIDER_IDS, provider_ids_manifest_text
 from tests._log_events import stderr_event, stderr_events
 from tests.reconcile_fixtures import (
     fake_systemctl as _fake_systemctl,
@@ -140,7 +139,6 @@ def _run_reconcile(
         {
             "JASPER_ENV_FILE": str(tmp_path / "jasper.env"),
             "JASPER_VOICE_PROVIDER_FILE": str(tmp_path / "voice_provider.env"),
-            "JASPER_VOICE_PROVIDER_IDS_FILE": str(tmp_path / "voice_provider_ids"),
             "JASPER_GROUPING_VOICE_ENV_FILE": str(
                 tmp_path / "grouping-voice.env"
             ),
@@ -195,7 +193,6 @@ def _write_env(
         (tmp_path / "voice_provider.env").write_text(
             f"JASPER_VOICE_PROVIDER={voice_provider}\n"
         )
-    (tmp_path / "voice_provider_ids").write_text(provider_ids_manifest_text())
     return env_file
 
 
@@ -1040,12 +1037,16 @@ def test_mixer_repair_failure_is_one_event_per_invocation(
     assert "JASPER_MIC_DEVICE=udp:9876" in (tmp_path / "jasper.env").read_text()
 
 
-@pytest.mark.parametrize("provider_id", sorted(VALID_PROVIDER_IDS))
-def test_reconcile_accepts_catalog_provider_ids(
-    tmp_path: Path,
-    provider_id: str,
+@pytest.mark.parametrize(
+    ("provider", "in_jasper_env"),
+    [("grok", ""), ("not-an-id", ""), ("", "JASPER_VOICE_PROVIDER=grok\n")],
+    ids=("known", "unknown", "in-jasper-env"),
+)
+def test_reconcile_starts_voice_for_each_set_provider(
+    tmp_path: Path, provider: str, in_jasper_env: str
 ) -> None:
-    _stage(tmp_path, "Array", voice_provider=provider_id, channels=6)
+    """The daemon must start to play voice_not_set_up before parking on 78 (non-negotiable 6)."""
+    _stage(tmp_path, "Array", extra=in_jasper_env, voice_provider=provider, channels=6)
 
     result = _run_reconcile(tmp_path, "--reason", "test")
 
@@ -1055,35 +1056,17 @@ def test_reconcile_accepts_catalog_provider_ids(
     assert VOICE_RESTART_CMD in commands
 
 
-def _no_provider_manifest(tmp_path: Path) -> None:
-    (tmp_path / "voice_provider_ids").unlink()
-
-
-def _short_provider_manifest(tmp_path: Path) -> None:
-    (tmp_path / "voice_provider_ids").write_text("gemini\nopenai\n")
-
-
-@pytest.mark.parametrize(
-    ("provider", "stage_manifest"),
-    [
-        ("", None),
-        ("bad-provider", None),
-        ("gemini", _no_provider_manifest),
-        ("grok", _short_provider_manifest),
-    ],
-    ids=("unset", "not-an-id", "no-manifest", "not-in-manifest"),
-)
-def test_reconcile_leaves_an_unusable_provider_to_the_daemon(
-    tmp_path: Path,
-    provider: str,
-    stage_manifest: Callable[[Path], None] | None,
+@pytest.mark.parametrize("provider_file", [None, "JASPER_VOICE_PROVIDER=\n"], ids=("no-file", "empty"))
+def test_reconcile_leaves_an_unset_provider_to_the_daemon(
+    tmp_path: Path, provider_file: str | None
 ) -> None:
-    """The daemon must start to play voice_not_set_up before parking on 78 (non-negotiable 6)."""
+    """An empty line in voice_provider.env hides the value in jasper.env, as in the unit."""
     env_file = _stage(
-        tmp_path, "Array", voice_provider=provider, channels=6
+        tmp_path, "Array", extra="JASPER_VOICE_PROVIDER=grok\n" if provider_file else "",
+        voice_provider="", channels=6,
     )
-    if stage_manifest is not None:
-        stage_manifest(tmp_path)
+    if provider_file:
+        (tmp_path / "voice_provider.env").write_text(provider_file)
 
     result = _run_reconcile(tmp_path, "--reason", "test")
 

@@ -173,7 +173,7 @@ later records' Status lines too.
 | [0157](0157-untrusted-tool-text-is-fenced-and-consequential-actions-are-confirmed.md) | Untrusted tool-result text is fenced and consequential actions are confirmed — two layers, neither sufficient alone | accepted |
 | [0158](0158-per-provider-prompt-divergence-is-a-shared-base-plus-an-additive-delta.md) | Per-provider prompt divergence is a shared base plus an additive delta, never separate prompts | accepted |
 | [0159](0159-a-provider-failure-never-falls-back-to-another-provider.md) | A provider failure never falls back to another provider — the speaker says it cannot reach the cloud and stays put | accepted |
-| [0160](0160-the-model-catalog-is-curated-metadata-not-a-runtime-allow-list.md) | The model catalog is curated metadata, not a runtime allow-list | accepted |
+| [0160](0160-the-model-catalog-is-curated-metadata-not-a-runtime-allow-list.md) | The model catalog is curated metadata, not a runtime allow-list | amended by 0532 |
 | [0161](0161-an-unpriced-model-costs-zero-and-says-so.md) | An unpriced model costs zero and says so — a rate is never inferred | accepted |
 | [0162](0162-the-pre-response-idle-anchor-stays-turn-open.md) | The pre-response idle anchor stays turn-open; a new endpointer derives its own bound instead | accepted |
 | [0166](0166-a-resumption-handle-is-dropped-on-the-first-failure.md) | A session-resumption handle is dropped on the first failure of any kind | accepted |
@@ -193,6 +193,7 @@ later records' Status lines too.
 | [0338](0338-tools-share-one-boundary-and-defer-untrusted-distribution.md) | Tools share one boundary and defer untrusted distribution | its `CityPack` clause superseded by 0459 |
 | [0456](0456-live-talk-over-is-measured-before-it-flushes.md) | Live talk-over is measured before it flushes | accepted; decision 5's gate amended by 0453 |
 | [0459](0459-transit-has-one-enablement-owner.md) | Transit has one enablement owner | accepted |
+| [0532](0532-the-voice-gate-reads-the-provider-key-not-a-generated-list.md) | The voice gate reads the provider key, not a generated list | accepted; amends 0160 |
 
 ### Wake, mic & AEC
 

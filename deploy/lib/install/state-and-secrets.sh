@@ -4,9 +4,9 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# State directory, secret compartments and the voice-provider manifest, for
-# deploy/install.sh. Only the installer sources this. The functions need its path
-# variables and `set -euo pipefail` from the sourcing shell.
+# State directory and secret compartments, for deploy/install.sh. Only the installer
+# sources this. The functions need its path variables and `set -euo pipefail` from the
+# sourcing shell.
 
 ensure_state_dir() {
     # `install -d -m` re-chmods an EXISTING directory: a 0770 dir would go to 0750
@@ -160,29 +160,6 @@ reassert_intsecrets_compartment_perms() {
     ensure_intsecrets_dir
     chown -R root:jasper-intsecrets "${INTSECRETS_DIR}" 2>/dev/null || true
     systemd-tmpfiles --create /etc/tmpfiles.d/jts-intsecrets.conf
-}
-
-render_voice_provider_ids_manifest() {
-    local provider_ids_file="${STATE_DIR}/voice_provider_ids"
-    local python_bin="${JASPER_INSTALL_PYTHON:-${INSTALL_DIR}/.venv/bin/python}"
-    local tmp
-
-    ensure_state_dir
-    tmp="$(mktemp "${STATE_DIR}/.voice_provider_ids.XXXXXX")"
-    if ! "${python_bin}" - <<'PY' > "${tmp}"
-from jasper.voice.catalog import provider_ids_manifest_text
-
-print(provider_ids_manifest_text(), end="")
-PY
-    then
-        rm -f "${tmp}" "${provider_ids_file}"
-        echo "  warning: could not generate ${provider_ids_file}"
-        echo "  jasper-voice will remain parked until a successful install regenerates it"
-        return 0
-    fi
-    chmod 0644 "${tmp}"
-    mv "${tmp}" "${provider_ids_file}"
-    echo "  voice provider id manifest: ${provider_ids_file}"
 }
 
 # An operator can still put a key into jasper.env; the setup pages own the compartments.

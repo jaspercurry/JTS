@@ -262,7 +262,6 @@ install_jasper() {
         stage_wake_models
         seed_default_wake_model_env
         _seed_full_env
-        render_voice_provider_ids_manifest
     else
         _seed_streambox_env
     fi

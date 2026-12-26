@@ -21,7 +21,7 @@ from jasper.voice.config import Config
 from jasper.voice.mic_presence import MicPresence
 from jasper.local_sources.spotify_router import ACCOUNT_OK, AccountStatus, BuildResult
 from jasper.tools.packs import TOOL_PACKS
-from jasper.voice.catalog import PROVIDERS, default_model_id, provider_ids_manifest_text
+from jasper.voice.catalog import PROVIDERS, default_model_id
 
 from tests.doctor_test_support import _fresh_cfg
 
@@ -188,31 +188,6 @@ def test_provider_imports_status_when_it_probed_nothing(
 
     r = doctor_voice.check_provider_importable()
 
-    assert r.status == status
-    assert r.reason == reason
-
-
-# The manifest gates jasper-aec-reconcile's start of jasper-voice, so a
-# missing or stale one is deafness (AGENTS.md non-negotiable 6), not a finding.
-@pytest.mark.parametrize(
-    "body, status, reason",
-    [
-        (None, "fail", doctor_voice.REASON_MANIFEST_MISSING),
-        ("gemini\n", "fail", doctor_voice.REASON_MANIFEST_STALE),
-        ("\n".join(reversed(provider_ids_manifest_text().splitlines())) + "\n", "ok", doctor_voice.REASON_MANIFEST_NONCANONICAL),
-        (provider_ids_manifest_text(), "ok", doctor_voice.REASON_MANIFEST_CURRENT),
-    ],
-    ids=["absent", "stale", "reordered", "current"],
-)
-def test_voice_provider_ids_manifest_verdicts(
-    monkeypatch, tmp_path: Path, body, status, reason
-):
-    manifest = tmp_path / "voice_provider_ids"
-    if body is not None:
-        manifest.write_text(body)
-    monkeypatch.setenv("JASPER_VOICE_PROVIDER_IDS_FILE", str(manifest))
-
-    r = doctor_voice.check_voice_provider_ids_manifest()
     assert r.status == status
     assert r.reason == reason
 
@@ -515,16 +490,13 @@ def _mic(accessory: bool) -> MicPresence:
     )
 
 
-def _gated_check_rows(monkeypatch, tmp_path: Path):
+def _gated_check_rows(monkeypatch):
     """(check, not-gated status, not-gated reason)."""
     monkeypatch.setattr(
         doctor_voice, "read_active_provider_state", lambda: _state("missing"),
     )
     monkeypatch.setattr(doctor_voice, "_voice_tool_packs_runtime", lambda: None)
     monkeypatch.setattr(doctor_voice.evidence, "voice_state", lambda: None)
-    manifest = tmp_path / "voice_provider_ids"
-    manifest.write_text(provider_ids_manifest_text())
-    monkeypatch.setenv("JASPER_VOICE_PROVIDER_IDS_FILE", str(manifest))
     return [
         (doctor_voice.check_provider_importable,
          "ok", doctor_voice.REASON_PROVIDER_IMPORTS_NOT_CONFIGURED),
@@ -534,19 +506,7 @@ def _gated_check_rows(monkeypatch, tmp_path: Path):
          "skipped", "wake_event_storage_unavailable"),
         (doctor_voice.check_pricing,
          "ok", doctor_voice.REASON_PRICING_MODEL_NOT_CONFIGURED),
-        (doctor_voice.check_voice_provider_ids_manifest,
-         "ok", doctor_voice.REASON_MANIFEST_CURRENT),
     ]
-
-
-def _expected_gate_reason(check, profile: str, accessory: bool) -> str | None:
-    streambox = profile == "streambox"
-    if check is doctor_voice.check_voice_provider_ids_manifest:
-        return doctor_voice.REASON_MANIFEST_NOT_RENDERED if streambox else None
-    return (
-        doctor_voice.REASON_VOICE_UNIT_NOT_FULL_PROFILE
-        if streambox and not accessory else None
-    )
 
 
 @pytest.mark.parametrize(
@@ -554,17 +514,16 @@ def _expected_gate_reason(check, profile: str, accessory: bool) -> str | None:
     [("full", False), ("streambox", False), ("streambox", True)],
     ids=["full", "streambox-no-accessory", "streambox-with-accessory"],
 )
-def test_voice_checks_gate_on_streambox_without_accessory(
-    monkeypatch, tmp_path: Path, profile, accessory,
-):
-    evidence.seed("install_profile_is_streambox", profile == "streambox")
+def test_voice_checks_gate_on_streambox_without_accessory(monkeypatch, profile, accessory):
+    streambox = profile == "streambox"
+    evidence.seed("install_profile_is_streambox", streambox)
     evidence.seed("mic_presence", _mic(accessory))
 
-    for check, off_status, off_reason in _gated_check_rows(monkeypatch, tmp_path):
+    for check, off_status, off_reason in _gated_check_rows(monkeypatch):
         result = check()
-        gate_reason = _expected_gate_reason(check, profile, accessory)
         expected = (
-            ("skipped", gate_reason) if gate_reason else (off_status, off_reason)
+            ("skipped", doctor_voice.REASON_VOICE_UNIT_NOT_FULL_PROFILE)
+            if streambox and not accessory else (off_status, off_reason)
         )
         assert (result.status, result.reason) == expected, check.__name__
 
