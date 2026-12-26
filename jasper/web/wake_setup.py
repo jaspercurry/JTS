@@ -25,11 +25,11 @@ from __future__ import annotations
 import html
 import logging
 import os
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from collections.abc import Mapping
+from http.server import BaseHTTPRequestHandler
 from typing import Any
 
 from jasper.control.service_restart import restart_voice_daemon
-from ..platform import systemd
 from jasper.voice import wake_models
 from jasper.platform.env_file import read_env_file
 from jasper.platform.env_load import BASE_ENV_PATH, WAKE_MODEL_ENV_PATH
@@ -340,7 +340,9 @@ def _index_html(state: dict[str, str], csrf_token: str = "", *, status_msg: str 
 # ----------------------------------------------------------------------
 
 
-def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
+def _make_handler(overrides: Mapping[str, Any] | None = None) -> type[WizardHandler]:
+    cfg = {"state_path": WAKE_MODEL_ENV_PATH, **(overrides or {})}
+
     def _get_index(handler: BaseHTTPRequestHandler) -> None:
         state = _load_state(cfg["state_path"])
         ctx = begin_request(handler)
@@ -375,16 +377,3 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
         post_guard = "per-body"
 
     return Handler
-
-
-# ----------------------------------------------------------------------
-# Entry points.
-# ----------------------------------------------------------------------
-
-
-def make_server(
-    target,
-    *,
-    state_path: str = WAKE_MODEL_ENV_PATH,
-) -> ThreadingHTTPServer:
-    return systemd.make_http_server(target, _make_handler({"state_path": state_path}))

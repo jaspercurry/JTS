@@ -15,6 +15,7 @@ import urllib.request
 import httpx
 import pytest
 
+from jasper.platform.systemd import make_http_server
 from jasper.tools import home_assistant_client as ha_mod
 from jasper.web import home_assistant_setup as ha_setup
 from jasper.control.service_restart import RestartOutcome
@@ -248,7 +249,9 @@ def wizard_server(tmp_path, monkeypatch):
     # mDNS scanner returns [] in tests (no live LAN browse).
     monkeypatch.setattr(ha_setup, "discover_sync", lambda timeout=None: [])
 
-    server = ha_setup.make_server(("127.0.0.1", 0), state_path=state_path)
+    server = make_http_server(
+        ("127.0.0.1", 0), ha_setup._make_handler({"state_path": state_path}),
+    )
     th = threading.Thread(target=server.serve_forever, daemon=True)
     th.start()
     port = server.server_address[1]

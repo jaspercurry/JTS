@@ -250,8 +250,9 @@ later records' Status lines too.
 |---|---|---|
 | [0120](0120-one-management-frontend-gated-by-capability.md) | One management frontend for every install profile, gated by capability | accepted |
 | [0187](0187-park-presentation-is-the-system-screen-only.md) | Park presentation is the system screen, not a banner | accepted |
-| [0253](0253-web-ia-manifest-and-url-policy.md) | Web IA — manifest ownership, hub scope, and URL-move policy | §7 amended by 0268 |
+| [0253](0253-web-ia-manifest-and-url-policy.md) | Web IA — manifest ownership, hub scope, and URL-move policy | §7 amended by 0268; §3 amended by 0520 |
 | [0268](0268-the-conf-parity-exception-set-lives-in-the-test.md) | The conf-parity exception set lives in the test | accepted |
+| [0520](0520-one-web-server-picks-the-page-by-its-public-path.md) | One web server picks the page by its public path: one listener, one table, 404 for a page this speaker type lacks; nginx passes the public path on | accepted |
 
 ### Tuning & measurement
 

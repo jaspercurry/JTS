@@ -26,11 +26,11 @@ import functools
 import html
 import logging
 import re
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from collections.abc import Mapping
+from http.server import BaseHTTPRequestHandler
 from typing import Any
 
 from jasper.control.service_restart import restart_voice_daemon
-from ..platform import systemd
 from jasper.tools import google_routes
 from jasper.tools import location_state
 from ..transit.base import TransitProvider
@@ -330,13 +330,12 @@ def _post_clear(
     return Flash("Cleared transit settings.", restart=restart_voice_daemon().outcome)
 
 
-def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
-    """Build the request handler closed over `cfg` (state-file path).
-    Tests pass a tmpdir-based path; production uses TRANSIT_ENV_PATH."""
+def _make_handler(overrides: Mapping[str, Any] | None = None) -> type[WizardHandler]:
     cfg = {
-        "state_path": cfg.get("state_path", TRANSIT_ENV_PATH),
-        "routes_secret_path": cfg.get("routes_secret_path", GOOGLE_ROUTES_SECRET_FILE),
-        "weather_path": cfg.get("weather_path", WEATHER_ENV_PATH),
+        "state_path": TRANSIT_ENV_PATH,
+        "routes_secret_path": GOOGLE_ROUTES_SECRET_FILE,
+        "weather_path": WEATHER_ENV_PATH,
+        **(overrides or {}),
     }
 
     # The tables live in this closure because they bind each route body to `cfg`.
@@ -352,18 +351,3 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
         post_guard = "per-body"
 
     return Handler
-
-
-# ----------------------------------------------------------------------
-# Entry points.
-# ----------------------------------------------------------------------
-
-
-def make_server(
-    target,
-    *,
-    state_path: str = TRANSIT_ENV_PATH,
-    weather_path: str = WEATHER_ENV_PATH,
-) -> ThreadingHTTPServer:
-    cfg = {"state_path": state_path, "weather_path": weather_path}
-    return systemd.make_http_server(target, _make_handler(cfg))

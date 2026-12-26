@@ -12,8 +12,9 @@ from __future__ import annotations
 
 import logging
 import os
+from collections.abc import Mapping
 from functools import partial
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -54,7 +55,6 @@ from jasper.platform.secret_redaction import redact_secrets
 
 from jasper.platform.atomic_io import atomic_write_json
 from jasper.platform.env_file import read_env_file
-from ..platform import systemd
 from ._common import (
     Flash,
     Refused,
@@ -227,11 +227,20 @@ def _apply_clear(form: dict[str, str], current: dict[str, str]) -> tuple[dict[st
 # ----------------------------------------------------------------------
 
 
-def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
-    """Returns a request handler class closed over the config dict.
-    `cfg` carries the persisted-state file path so tests can swap a
-    tempdir. The route tables live in this closure so the bodies can
-    read `cfg`."""
+def _make_handler(overrides: Mapping[str, Any] | None = None) -> type[WizardHandler]:
+    """Tests move the paths through `overrides`. `pricing_path` is the file the
+    daemon reads, so an edit lands where it looks."""
+    cfg = {
+        "state_path": os.environ.get("JASPER_VOICE_PROVIDER_FILE", VOICE_PROVIDER_ENV_PATH),
+        "keys_path": KEYS_FILE,
+        "discovery_cache_path": DEFAULT_CACHE_PATH,
+        "pricing_path": os.environ.get("JASPER_PRICING_FILE", DEFAULT_PRICING_FILE),
+        "assistant_loudness_profile_path": os.environ.get(
+            "JASPER_ASSISTANT_LOUDNESS_PROFILE_PATH", DEFAULT_LOUDNESS_PROFILE_PATH,
+        ),
+        "loudness_seed_fn": ensure_seed_profile,
+        **(overrides or {}),
+    }
 
     def _page(state: dict[str, str], selected: str | None = None):
         return partial(
@@ -531,46 +540,3 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
         post_guard = "per-body"
 
     return Handler
-
-
-# ----------------------------------------------------------------------
-# Entry points.
-# ----------------------------------------------------------------------
-
-
-def make_server(
-    target,
-    *,
-    state_path: str = VOICE_PROVIDER_ENV_PATH,
-    keys_path: str = KEYS_FILE,
-    discovery_cache_path: str = DEFAULT_CACHE_PATH,
-    discovery_http_client: Any | None = None,
-    pricing_path: str | None = None,
-    assistant_loudness_profile_path: str | None = None,
-    loudness_seed_fn: Any | None = None,
-) -> ThreadingHTTPServer:
-    """Build a configured server. `target` is one of:
-      - `socket.socket` — pre-bound listener handed off by systemd
-      - `(host, port)` tuple — explicit bind
-      - `int` — port, binds 127.0.0.1
-    The shared signature lets jasper.web.__main__ construct the wizard.
-    `pricing_path` defaults to the same
-    JASPER_PRICING_FILE the daemon reads, so edits land where it looks."""
-    cfg = {
-        "state_path": state_path,
-        "keys_path": keys_path,
-        "discovery_cache_path": discovery_cache_path,
-        "discovery_http_client": discovery_http_client,
-        "pricing_path": pricing_path or os.environ.get(
-            "JASPER_PRICING_FILE", DEFAULT_PRICING_FILE,
-        ),
-        "assistant_loudness_profile_path": (
-            assistant_loudness_profile_path
-            or os.environ.get(
-                "JASPER_ASSISTANT_LOUDNESS_PROFILE_PATH",
-                DEFAULT_LOUDNESS_PROFILE_PATH,
-            )
-        ),
-        "loudness_seed_fn": loudness_seed_fn or ensure_seed_profile,
-    }
-    return systemd.make_http_server(target, _make_handler(cfg))

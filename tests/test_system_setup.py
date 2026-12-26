@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 
+from jasper.platform.systemd import make_http_server
 from jasper.web import system_setup
 
 
@@ -91,7 +92,7 @@ def test_transport_park_card_runtime_contract() -> None:
 
 @pytest.fixture
 def dashboard_server():
-    srv = system_setup.make_server(("127.0.0.1", 0))
+    srv = make_http_server(("127.0.0.1", 0), system_setup._make_handler())
     t = threading.Thread(target=srv.serve_forever, daemon=True)
     t.start()
     try:

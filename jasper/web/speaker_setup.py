@@ -10,7 +10,7 @@ and USB Audio pickers. This is deliberately separate from
 (``JASPER_HOSTNAME``, e.g. ``jts.local``) used to reach it. The hint
 shows this speaker's actual configured hostname, not a hardcoded one.
 
-URL surface (after nginx strips /speaker/):
+URL surface (without the /speaker/ prefix):
   GET  /         page render
   POST /save     validate, duplicate-check, write state, restart services
 """
@@ -21,13 +21,13 @@ import asyncio
 import functools
 import html
 import logging
+import os
 import re
 from collections.abc import Mapping
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import Any
 
-from ..platform import systemd
 from ..identity.speaker_name import (
     DEFAULT_SPEAKER_NAME,
     MAX_SPEAKER_NAME_CHARS,
@@ -430,7 +430,12 @@ def _index_html(
     )
 
 
-def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
+def _make_handler(overrides: Mapping[str, Any] | None = None) -> type[WizardHandler]:
+    cfg = {
+        "state_path": os.environ.get("JASPER_SPEAKER_NAME_FILE", SPEAKER_NAME_ENV_PATH),
+        **(overrides or {}),
+    }
+
     def _get_index(handler: BaseHTTPRequestHandler) -> None:
         ctx = begin_request(handler)
         state = read_state(cfg["state_path"])
@@ -517,8 +522,3 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
         post_guard = "per-body"
 
     return Handler
-
-
-def make_server(target, *, state_path: str = SPEAKER_NAME_ENV_PATH) -> ThreadingHTTPServer:
-    cfg = {"state_path": state_path}
-    return systemd.make_http_server(target, _make_handler(cfg))

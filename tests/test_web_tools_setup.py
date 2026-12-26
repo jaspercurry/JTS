@@ -937,22 +937,3 @@ def test_catalog_overlays_fresh_disabled_set(tmp_path):
     by_name = {t["name"]: t for t in payload["tools"]}
     assert by_name["get_weather"]["status"] == "off"
     assert payload["pending"] is True
-
-
-def test_make_server_binds_a_tuple_target(tmp_path):
-    """make_server((host, 0)) returns a live server bound to an ephemeral
-    port; the tools handler is its RequestHandlerClass. _make_handler is
-    exercised throughout this file already."""
-    server = tools_setup.make_server(
-        ("127.0.0.1", 0),
-        catalog_path=str(tmp_path / "tools.json"),
-        state_path=str(tmp_path / "state.env"),
-        prompt_overrides_path=str(tmp_path / "overrides.json"),
-    )
-    try:
-        assert server.server_address[0] == "127.0.0.1"
-        assert server.server_address[1] != 0
-        assert hasattr(server.RequestHandlerClass, "do_GET")
-        assert hasattr(server.RequestHandlerClass, "do_POST")
-    finally:
-        server.server_close()

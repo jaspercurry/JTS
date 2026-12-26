@@ -9,7 +9,7 @@ playlists or transport routing. One index page renders one of three states: no
 CLIENT_ID/SECRET (guided setup), creds but no accounts (redirect-URI
 instructions + add-account form), or the management UI.
 
-Routes are the paths the app sees AFTER nginx strips the /assistant/google/
+Routes are the paths the page sees, without the /assistant/google/
 prefix. All page behaviour lives in the ES module
 `/assets/google/js/main.js`; there is no inline `<script>`.
 """
@@ -22,11 +22,11 @@ import logging
 import re
 import urllib.parse
 import urllib.request
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from collections.abc import Mapping
+from http.server import BaseHTTPRequestHandler
 from typing import Any
 
 from jasper.control.service_restart import restart_voice_daemon
-from ..platform import systemd
 from jasper.platform.account_registry import ACCOUNT_NAME_PATTERN, valid_account_name
 from jasper.platform.atomic_io import write_env_file
 from jasper.platform.env_file import delete_env_file, read_env_file
@@ -36,6 +36,7 @@ from jasper.tools.google_creds import (
     GoogleAccount,
     GoogleRegistry,
     default_token_path_for,
+    registry_path,
     save_token,
 )
 from jasper.tools.google_oauth import resolved_google_redirect_uri
@@ -866,8 +867,14 @@ def _exchange_code(
         registry.save()
 
 
-def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
-    """Returns a request handler class closed over the config dict."""
+def _make_handler(overrides: Mapping[str, Any] | None = None) -> type[WizardHandler]:
+    """Tests move the paths through `overrides`."""
+    cfg = {
+        "creds_path": CREDS_FILE,
+        "redirect_uri": resolved_google_redirect_uri(),
+        "registry_path": registry_path(),
+        **(overrides or {}),
+    }
     # The tables live in this closure because they bind each route body to `cfg`.
     _GET_ROUTES: RouteTable = {
         "/": functools.partial(_get_index, cfg),
@@ -887,25 +894,3 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
         post_guard = "per-body"
 
     return Handler
-
-
-# ----------------------------------------------------------------------
-# Entry points.
-# ----------------------------------------------------------------------
-
-
-def make_server(
-    target,
-    *,
-    registry_path: str,
-    redirect_uri: str | None = None,
-    creds_path: str = CREDS_FILE,
-) -> ThreadingHTTPServer:
-    """Build a configured server. `target` is socket/tuple/int per
-    systemd.make_http_server's contract."""
-    cfg = {
-        "creds_path": creds_path,
-        "redirect_uri": redirect_uri or resolved_google_redirect_uri(),
-        "registry_path": registry_path,
-    }
-    return systemd.make_http_server(target, _make_handler(cfg))

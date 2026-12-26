@@ -32,11 +32,11 @@ import html
 import json
 import logging
 import urllib.parse
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from collections.abc import Mapping
+from http.server import BaseHTTPRequestHandler
 from typing import Any
 
 from jasper.control.service_restart import restart_voice_daemon
-from ..platform import systemd
 from jasper.tools import home_assistant_client as _ha_mod
 from ..net import mdns
 from jasper.platform.log_event import log_event
@@ -1041,7 +1041,8 @@ def _post_disconnect(
     return Flash("Disconnected.", restart=outcome)
 
 
-def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
+def _make_handler(overrides: Mapping[str, Any] | None = None) -> type[WizardHandler]:
+    cfg = {"state_path": HA_ENV_FILE, **(overrides or {})}
     # The tables live in this closure because they bind each route body to
     # `cfg`. Two POST guards sit side by side, so each entry wears its own.
     _GET_ROUTES: RouteTable = {
@@ -1062,11 +1063,3 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
         post_guard = "per-body"
 
     return Handler
-
-
-def make_server(target, *, state_path: str = HA_ENV_FILE) -> ThreadingHTTPServer:
-    """Used by jasper.web.__main__ to colocate this server with the
-    other settings wizards inside one process. `target` is a
-    socket/tuple/int per systemd.make_http_server's contract."""
-    cfg = {"state_path": state_path}
-    return systemd.make_http_server(target, _make_handler(cfg))

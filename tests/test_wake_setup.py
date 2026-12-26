@@ -17,6 +17,7 @@ import pytest
 
 from jasper.control import aec_endpoints
 from jasper.platform import atomic_io
+from jasper.platform.systemd import make_http_server
 from jasper.voice import wake_models
 from jasper.voice.config import Config
 from jasper.web import wake_setup
@@ -393,7 +394,9 @@ def running_server(tmp_path: Path):
     so a request against it goes through the real handler — same
     coverage shape as test_voice_setup."""
     state_path = str(tmp_path / "wake_model.env")
-    server = wake_setup.make_server(("127.0.0.1", 0), state_path=state_path)
+    server = make_http_server(
+        ("127.0.0.1", 0), wake_setup._make_handler({"state_path": state_path}),
+    )
     port = server.server_address[1]
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()

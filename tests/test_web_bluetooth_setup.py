@@ -1011,7 +1011,7 @@ def test_a_pair_stream_has_one_consumer_and_its_disconnect_cancels_the_driver(mo
     assert driver_future.cancelled is True
 
 
-def test_the_dispatcher_starts_on_first_dispatch_not_with_the_server(monkeypatch):
+def test_the_dispatcher_starts_on_first_dispatch_not_with_the_page(monkeypatch):
     started: list[object] = []
 
     class _CountingDispatcher:
@@ -1021,7 +1021,7 @@ def test_the_dispatcher_starts_on_first_dispatch_not_with_the_server(monkeypatch
     monkeypatch.setattr(engine_loop, "DISPATCH", None)
     monkeypatch.setattr(engine_loop, "AsyncDispatcher", _CountingDispatcher)
 
-    bluetooth_setup.make_server(("127.0.0.1", 0)).server_close()
+    bluetooth_setup._make_handler()
     assert started == []
 
     first = engine_loop.dispatch()

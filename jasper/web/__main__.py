@@ -2,47 +2,38 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Entry point for the jasper-web systemd unit.
+"""Entry point for the jasper-web systemd unit: one server for every settings page.
 
-Starts the setup wizards for this install profile in a single process, one
-ThreadingHTTPServer per nginx route, sharing /var/lib/jasper and routing
-restarts through jasper-control's restart broker. Which wizards a tier hosts is
-derived from that tier's ``Capability`` grants, never from its name (see
-``WizardSpec.requires``).
+nginx passes a request on with its public path. The host picks the page with the
+longest matching prefix, takes the prefix off and hands the request to that
+page's handler. `PAGES` is the only list of pages, and a page this install
+profile lacks the ``Capability`` for answers 404. See ADR-0520.
 
-When started by `jasper-web.socket`, the listening sockets arrive via
-LISTEN_FDS and are matched to wizards by `getsockname()` port; after 10 min
-without a request on any wizard the process exits and the .socket resumes
-listening (~60-90 MB Pss saved). It binds directly when launched by hand.
-
-If any server fails to bind, the process exits non-zero so systemd restarts the
-unit. A partial start would show a 502 on the broken page, more confusing than
-the whole settings host restarting.
+`jasper-web.socket` holds the listener. After 10 min without a request the
+process exits and the .socket resumes listening (~60-90 MB Pss saved).
 """
 from __future__ import annotations
 
+import argparse
 import asyncio
 import logging
-import os
-import threading
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from http.server import ThreadingHTTPServer
+from http import HTTPStatus
+from typing import Any
+
+from jasper.active_speaker.audition import recover_web_audition
+from jasper.camilla.client import primary_controller
 from jasper.identity.install_profile import (
     VALID_INSTALL_PROFILES,
     Capability,
     install_profile_has_capability,
     read_install_profile,
 )
-from jasper.volume import volume_process
 from jasper.platform.log_event import log_event
-from jasper.active_speaker.audition import recover_web_audition
-from jasper.camilla.client import primary_controller
+from jasper.volume import volume_process
 
-from jasper.local_sources.spotify_accounts import registry_path as spotify_registry_path
-from jasper.platform.env_load import SPEAKER_NAME_ENV_PATH, VOICE_PROVIDER_ENV_PATH
-from jasper.tools.google_creds import registry_path as google_registry_path
-from ..platform import systemd as _systemd
+from ..platform import systemd
 from . import (
     bluetooth_setup,
     chat_setup,
@@ -60,31 +51,33 @@ from . import (
     weather_setup,
     wifi_setup,
 )
-from jasper.platform.logging_setup import configure_logging
+from ._common import WizardHandler
+from ._wizard_cli import run_wizard_cli
 
 logger = logging.getLogger(__name__)
 
+PORT = 8772
+
 
 @dataclass(frozen=True)
-class WizardSpec:
-    """One socket-activated settings surface hosted by jasper-web."""
+class Page:
+    """One handler and the public paths it answers."""
 
-    label: str
-    port: int
-    make_server: Callable[..., ThreadingHTTPServer]
+    paths: tuple[str, ...]
+    make_handler: Callable[..., type[WizardHandler]]
     requires: Capability | None
     # The handler starts work a request never awaits, so it takes the idle
     # tracker's hold (issue #1854).
     idle_hold: bool = False
 
     def available_for(self, role: str) -> bool:
-        """Whether this tier hosts the wizard.
+        """Whether this tier hosts the page.
 
-        ``requires`` has no default on purpose: ``None`` — every valid
-        tier hosts it — must be chosen, not inherited. The membership
-        guard is what fails an unreadable marker closed
-        (``_active_install_role`` hands us a non-profile token), and it
-        keeps ``install_profile_has_capability`` off its raising paths.
+        ``requires`` has no default on purpose: ``None`` (every valid tier
+        hosts it) must be chosen, not inherited. The membership guard is what
+        fails an unreadable marker closed (``_active_install_role`` hands us a
+        non-profile token), and it keeps ``install_profile_has_capability`` off
+        its raising paths.
         """
         if role not in VALID_INSTALL_PROFILES:
             return False
@@ -93,74 +86,35 @@ class WizardSpec:
         return install_profile_has_capability(role, self.requires)
 
 
-def _serve_forever(server, label: str) -> None:
-    try:
-        server.serve_forever()
-    except Exception:  # noqa: BLE001
-        logger.exception("jasper-web %s worker crashed", label)
-
-
-def _make_spotify_server(target: object) -> ThreadingHTTPServer:
-    return spotify_setup.make_server(
-        target,
-        registry_path=spotify_registry_path(),
-    )
-
-
-def _make_voice_server(target: object) -> ThreadingHTTPServer:
-    return voice_setup.make_server(
-        target,
-        state_path=os.environ.get(
-            "JASPER_VOICE_PROVIDER_FILE",
-            VOICE_PROVIDER_ENV_PATH,
-        ),
-    )
-
-
-def _make_google_server(target: object) -> ThreadingHTTPServer:
-    return google_setup.make_server(target, registry_path=google_registry_path())
-
-
-def _make_speaker_server(target: object) -> ThreadingHTTPServer:
-    return speaker_setup.make_server(
-        target,
-        state_path=os.environ.get(
-            "JASPER_SPEAKER_NAME_FILE",
-            SPEAKER_NAME_ENV_PATH,
-        ),
-    )
-
-
-def _make_wake_server(target: object) -> ThreadingHTTPServer:
+def _make_wake_handler() -> type[WizardHandler]:
     from . import wake_setup  # lazy: only a wake-detection tier builds it
 
-    return wake_setup.make_server(target)
+    return wake_setup._make_handler()
 
 
-# `requires` is the tier gate: WAKE_DETECTION for the always-on wake/mic/AEC
-# pages, None for the pages every tier hosts. Nothing here names a profile.
-WIZARD_SPECS: tuple[WizardSpec, ...] = (
-    WizardSpec("/spotify", 8765, _make_spotify_server, requires=None),
-    WizardSpec("/voice", 8767, _make_voice_server, requires=None),
-    WizardSpec("/google", 8768, _make_google_server, requires=None),
-    WizardSpec("/sources", 8773, sources_setup.make_server, requires=None),
-    WizardSpec("/wake", 8774, _make_wake_server, requires=Capability.WAKE_DETECTION),
-    WizardSpec("/wifi", 8775, wifi_setup.make_server, requires=None),
-    WizardSpec("/transit", 8777, transit_setup.make_server, requires=None),
-    WizardSpec("/ha", 8778, home_assistant_setup.make_server, requires=None),
-    WizardSpec("/weather", 8779, weather_setup.make_server, requires=None),
-    WizardSpec("/speaker", 8783, _make_speaker_server, requires=None),
-    WizardSpec(
-        "/sound", 8784, sound_setup.make_server, requires=None, idle_hold=True,
+PAGES: tuple[Page, ...] = (
+    Page(("/spotify/",), spotify_setup._make_handler, requires=None),
+    Page(("/sources/",), sources_setup._make_handler, requires=None),
+    Page(("/bluetooth/",), bluetooth_setup._make_handler, requires=None, idle_hold=True),
+    Page(("/wifi/",), wifi_setup._make_handler, requires=None),
+    Page(("/speaker/",), speaker_setup._make_handler, requires=None),
+    Page(("/system/",), system_setup._make_handler, requires=None),
+    Page(
+        ("/sound/", "/sound/eq/", "/sound/speaker/", "/sound/output/"),
+        sound_setup._make_handler, requires=None, idle_hold=True,
     ),
-    WizardSpec("/rooms", 8785, rooms_setup.make_server, requires=None),
-    WizardSpec("/tools", 8786, tools_setup.make_server, requires=None),
-    WizardSpec("/system", 8772, system_setup.make_server, requires=None),
-    WizardSpec("/chat", 8787, chat_setup.make_server, requires=None),
-    WizardSpec(
-        "/bluetooth", 8769, bluetooth_setup.make_server, requires=None,
-        idle_hold=True,
+    Page(("/sound/pair/",), rooms_setup._make_handler, requires=None),
+    Page(("/assistant/voice/",), voice_setup._make_handler, requires=None),
+    Page(
+        ("/assistant/wake/",), _make_wake_handler,
+        requires=Capability.WAKE_DETECTION,
     ),
+    Page(("/assistant/tools/",), tools_setup._make_handler, requires=None),
+    Page(("/assistant/chat/",), chat_setup._make_handler, requires=None),
+    Page(("/assistant/google/",), google_setup._make_handler, requires=None),
+    Page(("/assistant/ha/",), home_assistant_setup._make_handler, requires=None),
+    Page(("/assistant/transit/",), transit_setup._make_handler, requires=None),
+    Page(("/assistant/weather/",), weather_setup._make_handler, requires=None),
 )
 
 
@@ -178,119 +132,73 @@ def _active_install_role() -> str:
         return "invalid"
 
 
-def _specs_for_role(role: str) -> tuple[WizardSpec, ...]:
-    specs = tuple(spec for spec in WIZARD_SPECS if spec.available_for(role))
-    if specs:
-        return specs
-    log_event(
-        logger,
-        "jasper_web.no_wizards_for_role",
-        role=role,
-        action="fail_closed",
-        level=logging.ERROR,
-    )
-    return ()
+def _handlers_for(
+    role: str, tracker: systemd.IdleShutdownTracker,
+) -> dict[str, type[WizardHandler]]:
+    """Public path to handler, for each page this tier hosts."""
+    handlers = {}
+    for page in PAGES:
+        if page.available_for(role):
+            hold = {"idle_hold": tracker.hold} if page.idle_hold else {}
+            handlers.update(dict.fromkeys(page.paths, page.make_handler(**hold)))
+    return handlers
 
 
-def main() -> int:
-    configure_logging()
+def _make_host(pages: Mapping[str, type[WizardHandler]]) -> type[WizardHandler]:
+    class Host(WizardHandler):
+        def parse_request(self) -> bool:
+            if not super().parse_request():
+                return False
+            path, mark, query = self.path.partition("?")
+            if f"{path}/" in pages:
+                self.send_response(HTTPStatus.MOVED_PERMANENTLY)
+                self.send_header("Location", f"{path}/{mark}{query}")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return False
+            mount = max(filter(path.startswith, pages), key=len, default="")
+            if not mount:
+                self.send_error(HTTPStatus.NOT_FOUND)
+                return False
+            self.mount = mount
+            self.path = self.path[len(mount) - 1:]
+            # The rest of this request is the page's own: its methods, logger,
+            # body reader and socket timeout.
+            self.__class__ = pages[mount]  # type: ignore[assignment]
+            self.connection.settimeout(self.timeout)
+            return True
+
+    return Host
+
+
+def _start(
+    _args: argparse.Namespace, tracker: systemd.IdleShutdownTracker,
+) -> dict[str, Any]:
     # `/sound/eq/` and `/sound/` apply generated DSP configs from this process, so
     # their graph swaps need a canonical target to release the swap duck to.
     volume_process.install_env_canonical_target_provider()
-
-    # Port assignments mirror deploy/nginx/*.conf and deploy/systemd/jasper-web.socket
-    # (no per-wizard CLI). The registry above is the local source of truth
-    # for this host: adding a wizard should add one WizardSpec, one
-    # factory, and one ListenStream in deploy/systemd/jasper-web.socket.
-    #
-    # With socket activation, we still bind these *logically* via the
-    # .socket unit's ListenStream= directives; the per-port match below
-    # maps fds to wizards regardless of the order systemd passed them.
-    by_port = {
-        sock.getsockname()[1]: sock for sock in _systemd.adopt_systemd_sockets()
-    }
-
-    def target_for(port: int) -> object:
-        return by_port.get(port, ("127.0.0.1", port))
-
-    host_default = "127.0.0.1"  # only used for logging if no systemd fd
-
     role = _active_install_role()
-    specs = _specs_for_role(role)
-    log_event(
-        logger,
-        "jasper_web.profile",
-        role=role,
-        wizards=",".join(spec.label for spec in specs),
+    pages = _handlers_for(role, tracker)
+    log_event(logger, "jasper_web.profile", role=role, pages=",".join(pages))
+    if not pages:
+        log_event(
+            logger,
+            "jasper_web.no_wizards_for_role",
+            role=role,
+            action="fail_closed",
+            level=logging.ERROR,
+        )
+        raise SystemExit(1)
+    with tracker.hold("speaker audition recovery"):
+        asyncio.run(recover_web_audition(primary_controller()))
+    return {"handler_cls": _make_host(pages)}
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    return run_wizard_cli(
+        "jasper-web", "JTS settings pages", PORT, argv,
+        make_server=systemd.make_http_server, start=_start,
     )
-
-    # Built before the servers so /sound's handler can hold the process up
-    # across audition work a request starts but never awaits (issue #1854).
-    tracker = _systemd.IdleShutdownTracker()
-    servers: list[tuple[WizardSpec, int, ThreadingHTTPServer]] = []
-    for spec in specs:
-        port = spec.port
-        hold = {"idle_hold": tracker.hold} if spec.idle_hold else {}
-        servers.append((spec, port, spec.make_server(target_for(port), **hold)))
-
-    # The .socket unit is static and binds ports this tier's capabilities may
-    # not grant. Left unaccepted they hang nginx and re-trigger the unit
-    # forever — see _systemd.drain_unclaimed_listeners.
-    claimed_ports = {port for _, port, _ in servers}
-    _systemd.drain_unclaimed_listeners(
-        [sock for port, sock in by_port.items() if port not in claimed_ports]
-    )
-
-    # Idle-exit triggers when NO wizard sees a request for the window.
-    # Each wizard's handler class is a `local` subclass produced inside
-    # `_make_handler()` for that wizard, so they're distinct types —
-    # patch each one's log_request to bump the shared tracker.
-    for spec, _, server in servers:
-        if spec.label == "/sound":
-            with tracker.hold("speaker audition recovery"):
-                asyncio.run(recover_web_audition(primary_controller()))
-        _systemd.install_request_idle_bump(server.RequestHandlerClass, tracker)
-    tracker.start()
-
-    for spec, port, _ in servers:
-        if port in by_port:
-            logger.info(
-                "jasper-web %s adopting systemd fd for port %d",
-                spec.label,
-                port,
-            )
-        else:
-            logger.info(
-                "jasper-web %s listening on http://%s:%d",
-                spec.label,
-                host_default,
-                port,
-            )
-
-    # Worker-thread wizards plus one foreground server: the first
-    # role-available wizard. Signal handling stays in the main thread
-    # either way.
-    if not servers:
-        logger.error("jasper-web no wizards available for role=%s", role)
-        return 1
-    main_server = servers[0][2]
-    for spec, _, server in servers:
-        if server is main_server:
-            continue
-        threading.Thread(
-            target=_serve_forever,
-            args=(server, spec.label),
-            name=f"jasper-web-{spec.label.strip('/')}",
-            daemon=True,
-        ).start()
-
-    _systemd.notify_ready()
-    try:
-        main_server.serve_forever()
-    except KeyboardInterrupt:
-        pass
-    _systemd.notify_stopping()
-    return 0
 
 
 if __name__ == "__main__":

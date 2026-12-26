@@ -24,13 +24,13 @@ Class is the unit's restart class (see [Restart classes](#restart-classes)). Run
 | [`jasper-usbmic.service`](../deploy/systemd/jasper-usbmic.service) | Sends the mic to a USB host (†) | `jasper.usbsink.mic_relay` | see unit | jasper-usbmic | `default` |
 | [`jasper-usbnet-dhcp.service`](../deploy/systemd/jasper-usbnet-dhcp.service) | DHCP on the USB network | dnsmasq | see unit | root | `default` |
 | [`jasper-voice.service`](../deploy/systemd/jasper-voice.service) | Wake word, live LLM, tools (†) | `jasper.voice.daemon_main` | `/run/jasper/voice.sock`; UDP 9876 mic in | jasper-voice | `default` |
-| [`jasper-web.service`](../deploy/systemd/jasper-web.service) | Setup wizards, System, Chat history, Bluetooth (‡) | `jasper.web` | 127.0.0.1: 8765, 8767-8769, 8772-8775, 8777-8779, 8783-8787 (socket) | jasper-web | `default` |
+| [`jasper-web.service`](../deploy/systemd/jasper-web.service) | Setup wizards, System, Chat history, Bluetooth (‡) | `jasper.web` | 127.0.0.1:8772 (socket) | jasper-web | `default` |
 | [`librespot.service`](../deploy/systemd/librespot.service) | Spotify Connect renderer | librespot (`/usr/bin/librespot`) | see unit | librespot | `default` |
 | [`nqptp.service`](../deploy/systemd/nqptp.service) | PTP clock for AirPlay 2 | nqptp (`/usr/local/bin/nqptp`) | see unit | root | `default` |
 | [`shairport-sync.service`](../deploy/systemd/shairport-sync.service) | AirPlay 2 renderer | shairport-sync (`/usr/local/bin/shairport-sync`) | see unit | shairport-sync | `default` |
 
 † Parked on a streambox: jasper-voice, jasper-aec-bridge, jasper-usbmic (and the oneshots jasper-aec-init and jasper-aec-reconcile). See `park_streambox_brain_units` in [`systemd-units.sh`](../deploy/lib/install/systemd-units.sh).
-‡ A streambox runs the same unit and socket; it serves no page on port 8774 (`/wake`).
+‡ A streambox runs the same unit and socket; it has no `/assistant/wake/` page.
 
 Web pages listen on loopback only. nginx (`:80`, [`nginx-jasper.conf`](../deploy/nginx-jasper.conf), [`nginx-jasper-streambox.conf`](../deploy/nginx-jasper-streambox.conf)) is the front door.
 
@@ -67,7 +67,7 @@ Web pages listen on loopback only. nginx (`:80`, [`nginx-jasper.conf`](../deploy
 | [`jasper-wiim-remote-ce.service`](../deploy/systemd/jasper-wiim-remote-ce.service) | on demand | Reserve BLE time for the WiiM remote mic |
 | [`jasper-xvf-firmware-update.service`](../deploy/systemd/jasper-xvf-firmware-update.service) | on demand | Update XVF3800 mic firmware |
 | [`jasper-correction-web.socket`](../deploy/systemd/jasper-correction-web.socket) | connect to 127.0.0.1:8770 | Starts jasper-correction-web |
-| [`jasper-web.socket`](../deploy/systemd/jasper-web.socket) | connect to a wizard port (16 ports) | Starts jasper-web |
+| [`jasper-web.socket`](../deploy/systemd/jasper-web.socket) | connect to 127.0.0.1:8772 | Starts jasper-web |
 
 Two slices hold memory limits for the audio and mic paths: [`jts-audio.slice`](../deploy/systemd/jts-audio.slice) and [`jts-mic.slice`](../deploy/systemd/jts-mic.slice).
 Drop-ins for third-party units live in `deploy/systemd/<unit>.d/`: `NetworkManager`, `bluealsa`, `bluealsa-aplay`, `bluetooth`, `nginx` and `ssh`.

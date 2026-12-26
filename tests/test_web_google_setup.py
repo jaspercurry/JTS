@@ -487,17 +487,15 @@ def test_start_uses_creds_rewritten_under_a_running_server(patched_common, tmp_p
     # edit) must be visible without restarting jasper-web.
     creds = tmp_path / "creds.env"
     _write_creds(creds)
-    server = google_setup.make_server(
-        ("127.0.0.1", 0),
-        registry_path=str(tmp_path / "accounts.json"),
-        redirect_uri=REDIRECT,
-        creds_path=str(creds),
-    )
-    server.server_close()
+    handler_cls = google_setup._make_handler({
+        "registry_path": str(tmp_path / "accounts.json"),
+        "redirect_uri": REDIRECT,
+        "creds_path": str(creds),
+    })
     rotated = "999999999999-rotated.apps.googleusercontent.com"
     _write_creds(creds, client_id=rotated)
     fake = _bind(
-        server.RequestHandlerClass, "/start",
+        handler_cls, "/start",
         body=_form_body({"name": "jasper"}), cookie=CSRF,
     )
     with mock.patch.object(google_setup.GoogleRegistry, "load",

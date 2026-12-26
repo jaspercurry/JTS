@@ -22,6 +22,7 @@ import pytest
 
 from jasper.control import service_restart
 from jasper.platform import atomic_io, env_file
+from jasper.platform.systemd import make_http_server
 from jasper.voice import catalog
 from jasper.voice import model_discovery
 from jasper.web import _common, voice_cost_page, voice_costs, voice_settings, voice_setup
@@ -414,20 +415,17 @@ def _start_server(
     loudness_seed_fn=None,
 ) -> tuple[ThreadingHTTPServer, str, threading.Thread]:
     state_path = str(tmp_path / "voice_provider.env")
-    server = voice_setup.make_server(
-        ("127.0.0.1", 0),
-        state_path=state_path,
-        # WS1 Phase 4a — point the split-out keys file at the tempdir too, so the
-        # e2e save/clear paths never touch the real /var/lib/jasper-secrets.
-        keys_path=str(tmp_path / "voice_keys.env"),
-        discovery_cache_path=str(tmp_path / "voice_model_discovery.json"),
-        discovery_http_client=discovery_http_client,
-        pricing_path=str(tmp_path / "pricing.json"),
-        assistant_loudness_profile_path=str(
+    server = make_http_server(("127.0.0.1", 0), voice_setup._make_handler({
+        "state_path": state_path,
+        "keys_path": str(tmp_path / "voice_keys.env"),
+        "discovery_cache_path": str(tmp_path / "voice_model_discovery.json"),
+        "discovery_http_client": discovery_http_client,
+        "pricing_path": str(tmp_path / "pricing.json"),
+        "assistant_loudness_profile_path": str(
             tmp_path / "assistant_loudness_profiles.json",
         ),
-        loudness_seed_fn=loudness_seed_fn,
-    )
+        "loudness_seed_fn": loudness_seed_fn,
+    }))
     port = server.server_address[1]
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()

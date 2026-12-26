@@ -4,7 +4,7 @@
 
 """Bluetooth control panel backed by ``jasper.bluetooth.BluetoothEngine``.
 
-nginx strips /bluetooth/; ``jasper.bluetooth.engine_loop`` keeps BlueZ on one event loop.
+``jasper.bluetooth.engine_loop`` keeps BlueZ on one event loop.
 """
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from collections.abc import Callable
 from concurrent.futures import Future
 from dataclasses import dataclass, field
 from http import HTTPStatus
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from typing import Any, Mapping
 
 from dbus_next.errors import DBusError  # type: ignore
@@ -444,7 +444,7 @@ def _post_device_action(idle_hold: Any, action: str, body: dict[str, Any]) -> Js
     return _device_mutation_payload(attempt, resumed=resumed), HTTPStatus.ACCEPTED
 
 
-def _make_handler(*, idle_hold=systemd.no_hold) -> type[BaseHTTPRequestHandler]:
+def _make_handler(*, idle_hold=systemd.no_hold) -> type[WizardHandler]:
     # The POST table stays local because device actions bind `idle_hold`.
     _POST_ROUTES: RouteTable = {
         "/power": _post_power,
@@ -969,14 +969,3 @@ def _consume_pair_stream(mac: str):
             yield item
     finally:
         _release_pair_attempt(mac_u, attempt)
-
-
-# ============================================================
-# Entry point
-# ============================================================
-
-
-def make_server(target, *, idle_hold=systemd.no_hold) -> ThreadingHTTPServer:
-    """Build the /bluetooth server. `target` is a socket / (host, port) tuple
-    / int port per systemd.make_http_server's contract."""
-    return systemd.make_http_server(target, _make_handler(idle_hold=idle_hold))

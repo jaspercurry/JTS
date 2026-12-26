@@ -21,6 +21,10 @@ A wizard is one `WizardHandler` subclass holding two route tables of bare
         get_routes = _GET_ROUTES
         post_routes = _POST_ROUTES
 
+`_make_handler()` returns that class, and one `Page` row in `__main__.PAGES`
+gives it its public path (docs/web-ia.md §6). A route sees its path without that
+prefix.
+
 A route returns its answer and the seam writes it. A JSON route returns the
 payload, or `(payload, status)`. A form route returns
 `Flash(text, tone, to, restart)`: a 303 with a banner on the page it lands on.
@@ -970,11 +974,11 @@ def dispatch_post(
 
 
 class WizardHandler(BaseHTTPRequestHandler):
-    """One wizard page's handler. Each page declares its OWN subclass and never
-    shares it: `systemd.install_request_idle_bump` patches the class per
-    server. Callables are read off the class, so a function attribute stays
-    unbound."""
+    """One wizard page's handler. Callables are read off the class, so a function
+    attribute stays unbound."""
 
+    #: The public prefix this request came in under; `path` starts after it.
+    mount = "/"
     get_routes: ClassVar[RouteTable] = {}
     post_routes: ClassVar[RouteTable] = {}
     post_guard: ClassVar[Literal["header", "per-body"]] = "header"

@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tiny self-contained HTTP service for adding household Spotify accounts
-(http://jts.local/spotify/, reverse-proxied by nginx to 127.0.0.1:8765).
+"""The page for adding household Spotify accounts (http://jts.local/spotify/).
 
 Auth is Spotify Authorization Code with PKCE; the Client Secret is not used and
 the user pastes only the Client ID. Spotify's post-2025 rules require HTTPS for
@@ -27,7 +26,7 @@ verifier/challenge pair. The nonce is Spotify's `state` parameter; on callback
 unknown or expired nonces are rejected. The PKCE pair is process-local because
 Spotipy's token cache does not persist it.
 
-Routes are the paths the app sees AFTER nginx strips the /spotify/ prefix.
+Routes are the paths the page sees, without the /spotify/ prefix.
 """
 from __future__ import annotations
 
@@ -38,11 +37,11 @@ import os
 import re
 import time
 import urllib.parse
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from collections.abc import Mapping
+from http.server import BaseHTTPRequestHandler
 from typing import Any
 
 from jasper.control.service_restart import restart_voice_daemon
-from ..platform import systemd
 from jasper.platform.env_load import SPOTIFY_CREDENTIALS_ENV_PATH
 from jasper.platform.account_registry import ACCOUNT_NAME_PATTERN, valid_account_name
 from jasper.local_sources.spotify_accounts import (
@@ -50,6 +49,7 @@ from jasper.local_sources.spotify_accounts import (
     Registry,
     build_cache_handler,
     default_cache_path_for,
+    registry_path,
 )
 from jasper.local_sources.spotify_router import (
     ACCOUNT_NEEDS_OAUTH,
@@ -1095,8 +1095,15 @@ def _handle_playlist_remove(
     )
 
 
-def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
-    """Returns a request handler class closed over the config dict."""
+def _make_handler(overrides: Mapping[str, Any] | None = None) -> type[WizardHandler]:
+    """Tests move the paths through `overrides`."""
+    cfg = {
+        "creds_path": SPOTIFY_CREDENTIALS_ENV_PATH,
+        "registry_path": registry_path(),
+        "bounce_redirect_uri": resolved_spotify_redirect_uri(),
+        "manual_redirect_uri": DEFAULT_MANUAL_REDIRECT_URI,
+        **(overrides or {}),
+    }
     _GET_ROUTES: RouteTable = {
         "/": functools.partial(_get_index, cfg),
         "/playlist-preview": functools.partial(_get_playlist_preview, cfg),
@@ -1119,24 +1126,3 @@ def _make_handler(cfg: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
         post_guard = "per-body"
 
     return Handler
-
-
-def make_server(
-    target,
-    *,
-    registry_path: str,
-    creds_path: str = SPOTIFY_CREDENTIALS_ENV_PATH,
-    bounce_redirect_uri: str | None = None,
-    manual_redirect_uri: str = DEFAULT_MANUAL_REDIRECT_URI,
-) -> ThreadingHTTPServer:
-    """Build a configured server. `target` is either a pre-bound
-    socket.socket (systemd handoff), an (host, port) tuple, or an
-    int port (legacy 127.0.0.1 bind). Mirrors voice_setup.make_server
-    so jasper.web.__main__ can drive both uniformly."""
-    cfg = {
-        "creds_path": creds_path,
-        "registry_path": registry_path,
-        "bounce_redirect_uri": bounce_redirect_uri or resolved_spotify_redirect_uri(),
-        "manual_redirect_uri": manual_redirect_uri,
-    }
-    return systemd.make_http_server(target, _make_handler(cfg))
