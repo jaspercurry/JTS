@@ -241,16 +241,7 @@ class Mux:
         # and wake this event; `_reconcile` is the single policy entry point.
         self._reconcile_wake = asyncio.Event()
         self._dirty_sources: set[Source] = set()
-        self._notification_received = {s: 0 for s in MUSIC_SOURCES}
-        self._notification_coalesced = {s: 0 for s in MUSIC_SOURCES}
-        self._notification_last: dict[Source, tuple[str, float] | None] = {
-            s: None for s in MUSIC_SOURCES
-        }
-        self._reconcile_seq = 0
         self._probe_due_at = {s: 0.0 for s in event_backed_probes()}
-        self._patrol_count = 0
-        self._patrol_repairs = 0
-        self._last_reconcile: dict[str, Any] | None = None
         self._last_alert_reconcile_at = 0.0
         # True when the last landed gate command was NONE, so steady idle
         # re-asserts nothing at the 1 Hz tick. SELECT clears it before its
@@ -369,11 +360,7 @@ class Mux:
         """Record a wake hint without making or applying a routing decision."""
         if source not in MUSIC_SOURCES:
             return
-        self._notification_received[source] += 1
-        if source in self._dirty_sources:
-            self._notification_coalesced[source] += 1
         self._dirty_sources.add(source)
-        self._notification_last[source] = (via, time.monotonic())
         self._reconcile_wake.set()
         logger.debug("source alert source=%s via=%s", source.value, via)
 
@@ -387,26 +374,10 @@ class Mux:
         started = time.monotonic()
         before = (self._winner, tuple(self._state.playing.items()))
         await self._tick(defer_probes=self._deferrable_probes(dirty_sources))
-        after = (self._winner, tuple(self._state.playing.items()))
-        elapsed_ms = round((time.monotonic() - started) * 1000, 1)
-        changed = before != after
-        patrol = "patrol" in trigger
-        if patrol:
-            self._patrol_count += 1
-            if changed and not dirty_sources:
-                self._patrol_repairs += 1
-        self._reconcile_seq += 1
+        changed = before != (self._winner, tuple(self._state.playing.items()))
         if dirty_sources:
             self._last_alert_reconcile_at = asyncio.get_running_loop().time()
-        self._last_reconcile = {
-            "id": self._reconcile_seq,
-            "trigger": trigger,
-            "dirty_sources": sorted(s.value for s in dirty_sources),
-            "changed": changed,
-            "winner": self._winner.value if self._winner else None,
-            "elapsed_ms": elapsed_ms,
-        }
-        if dirty_sources or (patrol and changed):
+        if dirty_sources or ("patrol" in trigger and changed):
             log_event(
                 logger,
                 "mux.source_reconcile",
@@ -415,7 +386,7 @@ class Mux:
                 dirty=",".join(sorted(s.value for s in dirty_sources)) or "none",
                 changed=changed,
                 winner=self._winner.value if self._winner else "idle",
-                elapsed_ms=elapsed_ms,
+                elapsed_ms=round((time.monotonic() - started) * 1000, 1),
             )
 
     def _deferrable_probes(
@@ -863,43 +834,15 @@ class Mux:
             "last_handoff": self._last_handoff,
             "airplay_session_cleanup": self._airplay_session.snapshot(),
             "sources": {
-                source.value: self._source_status_payload(source, current)
+                source.value: {
+                    "playing": bool(current.get(source, False)),
+                    "observation": self._state.observations[source],
+                    # Process-local, monotonic evidence for latest-start-wins. Zero
+                    # means no confirmed inactive→active edge has been observed.
+                    "started_seq": self._state.started_seq[source],
+                }
                 for source in MUSIC_SOURCES
             },
-            "reconciler": {
-                "patrol_interval_sec": self.POLL_INTERVAL_SEC,
-                "event_backed_probe_sec": EVENT_BACKED_PROBE_SEC,
-                "patrols": self._patrol_count,
-                "patrol_repairs": self._patrol_repairs,
-                "pending_sources": sorted(
-                    source.value for source in self._dirty_sources
-                ),
-                "last": self._last_reconcile,
-            },
-        }
-
-    def _source_status_payload(
-        self,
-        source: Source,
-        current: dict[Source, bool],
-    ) -> dict[str, Any]:
-        last_notification = self._notification_last[source]
-        return {
-            "playing": bool(current.get(source, False)),
-            "observation": self._state.observations[source],
-            "notifications": self._notification_received[source],
-            "notifications_coalesced": self._notification_coalesced[source],
-            "last_notification_via": (
-                last_notification[0] if last_notification is not None else None
-            ),
-            "last_notification_age_ms": (
-                round((time.monotonic() - last_notification[1]) * 1000)
-                if last_notification is not None
-                else None
-            ),
-            # Process-local, monotonic evidence for latest-start-wins. Zero
-            # means no confirmed inactive→active edge has been observed.
-            "started_seq": self._state.started_seq[source],
         }
 
     def _active_source_name(self, current: dict[Source, bool]) -> str:
