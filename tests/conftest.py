@@ -108,10 +108,11 @@ def real_savefig():
 
 
 @pytest.fixture(autouse=True)
-def _fake_savefig(request, monkeypatch):
+def _stub_savefig(request, monkeypatch):
     """The layout and the raster are nearly all the cost of a graph, and most tests that
     bank a round draw one or more. matplotlib loads lazily, so the first test of a
-    process that draws one stays real."""
+    process that draws one stays real. pytest sets autouse fixtures up in name order: a name
+    before `_isolate_*` would undo monkeypatch after those fixtures restore their state."""
     figure = sys.modules.get("matplotlib.figure")
     if figure is not None and "real_savefig" not in request.fixturenames:
         monkeypatch.setattr(
