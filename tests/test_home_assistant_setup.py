@@ -512,6 +512,7 @@ def test_save_with_invalid_token_keeps_url_drops_token(wizard_server, monkeypatc
     ("://not-a-url", "://not-a-url"),
     ("ftp://homeassistant.local", "ftp://homeassistant.local"),
     ("ftp://user:typed-token@homeassistant.local", ""),
+    ("ftp://homeassistant.local?api_password=typed-token", ""),
     ("ftp://" + "typed-token" * 16, ""),
 ])
 def test_save_rejects_garbage_url(wizard_server, monkeypatch, url, shown):

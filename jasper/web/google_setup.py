@@ -165,10 +165,10 @@ def _setup_wizard_body(
               <input id="step4-redirect" type="text" readonly value="{redirect_safe}" data-select-on-click>
               <button type="button" class="btn btn--default" data-copy="step4-redirect">Copy</button>
             </div>"""
-        # A Client Secret in this field must not come back, and an old one has
-        # no shape that `redact_secrets` knows.
+        # Only a whole client ID comes back: a Client Secret can be in this field
+        # too, and an old one has no shape that `redact_secrets` knows.
         typed_id = (submitted or {}).get("client_id", "").strip()
-        if _project_number_from_client_id(typed_id) is None:
+        if not re.fullmatch(r"[0-9]+-[a-z0-9]+(\.[a-z]+)*", typed_id):
             typed_id = ""
         creds_form = f"""<div class="creds-form-wrap">
           <form method="post" action="setup-credentials">

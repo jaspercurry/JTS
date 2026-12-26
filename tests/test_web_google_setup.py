@@ -353,6 +353,9 @@ def test_post_bad_csrf_rejected(patched_common):
     # The two fields swapped: a new and an old form of Client Secret.
     ("GOCSPX-in_the_wrong_field", ""),
     ("in_the_wrong_field_aB3", ""),
+    # Both pasted in one field.
+    ("123456789012-abc.apps.googleusercontent.com GOCSPX-in_the_wrong_field", ""),
+    ("123456789012-abc.apps.googleusercontent.comin_the_wrong_field_aB3", ""),
 ])
 def test_setup_credentials_rejects_bad_client_id(patched_common, client_id, shown):
     fake = _post_handler(_cfg(), "/setup-credentials", {

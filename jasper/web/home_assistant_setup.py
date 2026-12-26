@@ -57,6 +57,7 @@ from ._common import (
     saving,
     send_html_response,
     SECRET_ENV_MODE,
+    typed_back,
 )
 from .chrome import canonical_page, json_island, return_to_href
 
@@ -410,7 +411,7 @@ def _state_none_html(
         <div class="recent-urls">
           <span class="eyebrow">Recent</span> {chips}
         </div>"""
-    typed_url = (submitted or {}).get("url", "")
+    typed_url = typed_back(submitted, "url")
     if "@" in typed_url or len(typed_url) > 100:
         # A login in the URL, or a token (about 180 characters) in this field.
         typed_url = ""

@@ -197,6 +197,10 @@ def _setup_wizard_html(
     """State 1: no CLIENT_ID configured. Walk the user through creating
     a Spotify Developer App and pasting the credentials."""
     csrf = csrf_field_html(csrf_token)
+    # A Client Secret in this field must not come back; it looks like a Client ID.
+    typed_id = typed_back(submitted, "client_id")
+    if re.search(r"(?i)[0-9a-f]{32}", typed_id):
+        typed_id = ""
     body = f"""
 <p class="form-hint">Add the Spotify app identity JTS uses for voice playback.</p>
 
@@ -217,7 +221,7 @@ def _setup_wizard_html(
     <label for="client_id">Client ID</label>
     <input id="client_id" name="client_id" type="text" required
            autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"
-           value="{html.escape(typed_back(submitted, "client_id"))}"
+           value="{html.escape(typed_id)}"
            placeholder="32 hex characters, e.g. 1a2b3c&hellip;">
     <p class="form-hint">Stored locally on the speaker. The Client Secret is not needed.</p>
   </div>
