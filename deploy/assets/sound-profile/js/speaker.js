@@ -24,7 +24,7 @@ function adopt(next) {
   manual = structuredClone(view.draft.manual_settings);
   manual.drivers ||= [];
   customText = null;
-  geometry = structuredClone(view.geometry.values);
+  geometry = shownGeometry();
   render();
 }
 
@@ -190,18 +190,24 @@ function driverCard(target) {
 
 const TOE_IN = 'Toe-in is 0 when the speaker faces straight out from the wall.';
 
+// The page shows the cabinet in millimetres; the speaker stores metres.
+const inMillimetres = (key, value) => typeof value === 'number' && view.geometry.millimetre_fields.includes(key);
+const shown = (key, value) => inMillimetres(key, value) ? Math.round(value * 1e4) / 10 : value;
+const shownGeometry = () => Object.fromEntries(Object.entries(view.geometry.values).map(([key, value]) => [key, shown(key, value)]));
+const edited = keys => keys.filter(key => geometry[key] !== shown(key, view.geometry.values[key]));
+
 function geometryFields(keys) {
   return keys.map(key => field(view.geometry.fields[key], geometry[key], value => edit(geometry, key, value), { type: 'number' }));
 }
 
 // The fields a person changed; the server keeps the others, which an assistant can store while the page is open.
 function geometryEdits(keys) {
-  return Object.fromEntries(keys.filter(key => geometry[key] !== view.geometry.values[key]).map(key => [key, geometry[key] ?? null]));
+  return Object.fromEntries(edited(keys).map(key => [key, inMillimetres(key, geometry[key]) ? geometry[key] / 1000 : geometry[key] ?? null]));
 }
 
 const cabinetCard = () => h('fieldset', {}, h('legend', {}, 'Cabinet'),
   view.geometry.issue && h('p.form-hint', {}, view.geometry.issue.message),
-  h('p.form-hint', {}, 'JTS computes the cardioid from the outside sizes. No microphone is necessary. Type metres: 220 mm is 0.22. ' + TOE_IN),
+  h('p.form-hint', {}, 'JTS computes the cardioid from the outside sizes. No microphone is necessary. ' + TOE_IN),
   geometryFields(view.geometry.cabinet_fields));
 
 const issueLines = () => view.issues.map(issue => h('p.form-hint', {}, issue.message));
@@ -349,8 +355,9 @@ function placementForm() {
       button('Save placement', () => run(async () => {
         const { setup } = await postJSON('./setup/geometry', geometryEdits(keys));
         // Only the placement is stored: the open edits of the other cards stay.
-        geometry = { ...setup.geometry.values, ...geometryEdits(cabinet) };
+        const open = edited(cabinet).map(key => [key, geometry[key]]);
         view.geometry = setup.geometry;
+        geometry = { ...shownGeometry(), ...Object.fromEntries(open) };
         render();
         return {};
       }, 'Placement saved.'))));

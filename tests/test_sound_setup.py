@@ -4149,8 +4149,8 @@ _CABINET = {'cabinet_width_m': 0.2, 'cabinet_height_m': 0.35, 'cabinet_depth_m':
 
 @pytest.mark.parametrize('stored,rear_on,missing', [
     (json.dumps(_CABINET), True, []),
-    (json.dumps({**_CABINET, 'cabinet_depth_m': None}), False, ['Cabinet depth (m)']),
-    (None, False, ['Cabinet width (m)', 'Cabinet height (m)', 'Cabinet depth (m)', 'Toe-in (degrees)']),
+    (json.dumps({**_CABINET, 'cabinet_depth_m': None}), False, ['Cabinet depth (mm)']),
+    (None, False, ['Cabinet width (mm)', 'Cabinet height (mm)', 'Cabinet depth (mm)', 'Toe-in (degrees)']),
     ('{', False, []),
 ], ids=['sizes', 'one_size_missing', 'no_file', 'unreadable'])
 def test_save_to_speaker_plays_the_computed_cardioid_or_keeps_the_rear_muted(tmp_path, monkeypatch, stored, rear_on, missing):
@@ -4219,5 +4219,6 @@ def test_setup_placement_declares_the_rig_through_its_one_writer(tmp_path, monke
         json_post_with_csrf(base, '/setup/geometry', {'side_wall_m': None})
     assert saved['setup']['geometry'] == {
         'fields': {name: sound_speaker_setup.GEOMETRY_FIELDS[name] for name in fields}, 'cabinet_fields': cabinet,
+        'millimetre_fields': list(sound_speaker_setup.MILLIMETRE_FIELDS),
         'placement_fields': placement, 'values': rig}
     assert measurement_geometry.load_declared_geometry(path).to_dict() == {k: v for k, v in rig.items() if k != 'side_wall_m'}

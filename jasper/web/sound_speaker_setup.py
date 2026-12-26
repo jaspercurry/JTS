@@ -56,19 +56,20 @@ DRIVER_STYLES = (
     ("amt_tweeter", "AMT tweeter"), ("ribbon_tweeter", "Ribbon tweeter"),
     ("planar_tweeter", "Planar tweeter"), ("supertweeter", "Supertweeter"),
 )
-#: Every field of the declared rig, in its stored units.
+#: Every field of the declared rig, in the units of ``jasper-declare-geometry``. The rig stores metres.
 GEOMETRY_FIELDS = {
     "speaker_height_m": "Speaker height (m)",
     "mic_height_m": "Microphone height (m)",
     "distance_m": "Speaker to microphone (m)",
-    "cabinet_back_wall_m": "Cabinet back to wall (m)",
-    "cabinet_depth_m": "Cabinet depth (m)",
-    "cabinet_width_m": "Cabinet width (m)",
-    "cabinet_height_m": "Cabinet height (m)",
+    "cabinet_back_wall_m": "Cabinet back to wall (mm)",
+    "cabinet_depth_m": "Cabinet depth (mm)",
+    "cabinet_width_m": "Cabinet width (mm)",
+    "cabinet_height_m": "Cabinet height (mm)",
     "toe_in_degrees": "Toe-in (degrees)",
     "ceiling_height_m": "Ceiling height (m)",
     "side_wall_m": "Nearest side wall (m)",
 }
+MILLIMETRE_FIELDS = ("cabinet_back_wall_m", "cabinet_depth_m", "cabinet_width_m", "cabinet_height_m")
 
 
 def _label(value: str) -> str:
@@ -110,7 +111,7 @@ def _geometry_view(topology) -> dict[str, Any]:
     unused = {*(() if cabinet else ("cabinet_width_m", "cabinet_height_m")),
               *(() if placement else (*rig.PLACEMENT_FIELDS, "ceiling_height_m"))}
     view: dict[str, Any] = {"fields": {name: label for name, label in GEOMETRY_FIELDS.items() if name not in unused},
-                            "placement_fields": placement, "cabinet_fields": cabinet}
+                            "placement_fields": placement, "cabinet_fields": cabinet, "millimetre_fields": MILLIMETRE_FIELDS}
     declared, error = rig.read_declared_geometry(rig.DEFAULT_PATH)
     if error is not None:
         field = getattr(error, "field", None) or type(error).__name__
