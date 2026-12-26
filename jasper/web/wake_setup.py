@@ -319,12 +319,13 @@ def _index_html(
       again in about 4 seconds. Re-run deploy to retry models marked
       <em>not downloaded</em>.
     </p>
-    <form method="post" action="save" id="wake-form">
+    <form method="post" action="save">
       {csrf_field_html(csrf_token)}
       {_sensitivity_html(position)}
       {''.join(rows)}
       <div class="form-actions">
-        <button type="submit" class="btn btn--primary" id="wake-save">Save and restart voice</button>
+        <button type="submit" class="btn btn--primary"
+                data-busy-label="Saving…">Save and restart voice</button>
       </div>
     </form>
 

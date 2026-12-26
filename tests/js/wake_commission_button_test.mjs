@@ -51,7 +51,7 @@ const { applyEchoStatus, applyState, postUsbMic, pollDetection } = await loadEsm
     stripImports: true,
     guardNoImports: true,
     prelude: aliasGlobals(["jtsConfirm", "jtsAlert", "getJSON", "postJSON"]),
-    truncateBefore: "\n// Model-picker form:",
+    truncateBefore: "\nwireConfirmForms();",
     exportNames: ["applyEchoStatus", "applyState", "postUsbMic", "pollDetection"],
   },
 );

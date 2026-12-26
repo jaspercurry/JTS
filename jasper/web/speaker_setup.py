@@ -224,18 +224,14 @@ def _find_conflicts(name: str) -> list[NameConflict]:
         return []
 
 
-def _refresh_gadget_consumers_after_rebuild(name_changed: bool) -> bool:
-    """Rebuild the USB gadget for a name change, then refresh the consumers a
+def _refresh_gadget_consumers_after_rebuild() -> bool:
+    """Rebuild the USB gadget for a new name, then refresh the consumers a
     real rebuild leaves stale.
 
     The composite USB gadget owns the host-visible device strings (product =
-    speaker name; the name-patch reruns as its ExecStartPre). Only a NAME
-    change touches those strings -- room is display-only and never reaches
-    the name-patch (deploy/usbsink/jasper-usbgadget-compose.sh's identity
-    reader resolves ``JASPER_SPEAKER_NAME`` alone), so a room-only edit must
-    never pay for a gadget rebuild plus a fan-in/usbmic bounce. The audio
-    label re-applies on a bound gadget's restart
-    only once the module index already names the override, which is the
+    speaker name; the name-patch reruns as its ExecStartPre). The audio label
+    re-applies on a bound gadget's restart only once the module index already
+    names the override, which is the
     steady state on any box that has composed USB audio before. On a box
     where it does not yet (first enable, first boot after a kernel update)
     the 10.3 s depmod runs out of band in jasper-usbsink-name-index.service
@@ -257,11 +253,10 @@ def _refresh_gadget_consumers_after_rebuild(name_changed: bool) -> bool:
     rename-start is not pinned to its state now.
 
     Returns False only when a rebuild was attempted and failed; True when
-    nothing needed doing (room-only edit, or gadget not active) or the
-    rebuild succeeded, so the caller can fold this straight into its own
-    success return.
+    the gadget is not active or the rebuild succeeded, so the caller can fold
+    this straight into its own success return.
     """
-    if not name_changed or not _unit_active(USBGADGET_SERVICE):
+    if not _unit_active(USBGADGET_SERVICE):
         return True
     # Blocking, like the bluetooth restart in _apply_name: the caller must
     # know the rebuild actually finished -- not merely that systemd accepted
@@ -296,7 +291,7 @@ def _refresh_gadget_consumers_after_rebuild(name_changed: bool) -> bool:
     return True
 
 
-def _apply_name(name: str, *, name_changed: bool) -> bool:
+def _apply_name(name: str) -> bool:
     units = list(RESTART_UNITS)
 
     _write_bluez_main_conf_name(name)
@@ -339,7 +334,6 @@ def _apply_name(name: str, *, name_changed: bool) -> bool:
         logger,
         "speaker_name.restart",
         units=",".join(units),
-        name_changed=name_changed,
         try_restart_units=",".join(SOURCE_TRY_RESTART_UNITS),
     )
     # A successful D-Bus alias update needs no bluetoothd restart. If it failed,
@@ -377,7 +371,7 @@ def _apply_name(name: str, *, name_changed: bool) -> bool:
             level=logging.WARNING,
         )
 
-    gadget_ok = _refresh_gadget_consumers_after_rebuild(name_changed)
+    gadget_ok = _refresh_gadget_consumers_after_rebuild()
 
     # Core services restart separately because jasper-control's broker has
     # special self-restart handling for the ordinary non-blocking restart verb.
@@ -421,7 +415,7 @@ def _index_html(
       Leave blank to clear.</p>
     </div>
     <div class="form-actions">
-      <button type="submit" class="btn btn--primary">Save and restart</button>
+      <button type="submit" class="btn btn--primary" data-busy-label="Saving…">Save</button>
     </div>
   </form>"""
     return canonical_page(
@@ -473,9 +467,8 @@ def _make_handler(overrides: Mapping[str, Any] | None = None) -> type[WizardHand
         if requested == current and requested_room == state.room:
             return Flash("Name unchanged.", "info")
 
-        # Conflict-check only the renderer-visible name. The room label
-        # is local-only (no AirPlay/Bluetooth collision), so a room-only
-        # edit skips the network probe.
+        # The room is only shown on this speaker's own pages: no conflict check,
+        # and no restart below.
         if requested != current:
             conflicts = _find_conflicts(requested)
             if conflicts:
@@ -505,7 +498,9 @@ def _make_handler(overrides: Mapping[str, Any] | None = None) -> type[WizardHand
             saved=repr(saved),
             room=repr(requested_room),
         )
-        if not _apply_name(saved, name_changed=(saved != current)):
+        if saved == current:
+            return Flash("Saved the room.")
+        if not _apply_name(saved):
             return Flash(
                 f'Saved the name "{saved}", but some audio sources could '
                 "not restart. Try again or check System status.",

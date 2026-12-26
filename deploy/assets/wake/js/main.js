@@ -4,6 +4,7 @@
 
 import { getJSON, postJSON, startPolling } from "/assets/shared/js/http.js";
 import { jtsConfirm, jtsAlert } from "/assets/shared/js/dialog.js";
+import { wireConfirmForms } from "/assets/shared/js/confirm-forms.js";
 
 const POLL_MS = 3000;
 
@@ -362,17 +363,5 @@ if (commissionButtonEl) {
   });
 }
 
-// Model-picker form: disable submit so the restart-in-progress is visible
-// before the redirect (the redirect fires before the daemon is back up).
-const wakeForm = document.getElementById("wake-form");
-if (wakeForm) {
-  wakeForm.addEventListener("submit", () => {
-    const btn = document.getElementById("wake-save");
-    if (btn) {
-      btn.disabled = true;
-      btn.textContent = "Saving…";
-    }
-  });
-}
-
+wireConfirmForms();
 startPolling(pollDetection, { intervalMs: POLL_MS });
