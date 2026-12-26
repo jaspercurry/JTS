@@ -269,6 +269,9 @@ _REQUIRED_ORDER = (
     # another graph before it goes (ADR-0504).
     ("outputd_statefile", "retired"),
     ("crossover_statefile", "retired"),
+    # The step drops outputd.env lines that an older outputd exits 78 without, so the
+    # new binary must be in place first (ADR-0529).
+    ("outputd", "retired"),
     # Before service_users the compartment re-assert is a silent no-op; before the
     # python step there is no jasper.env to sweep a key out of; after the unit
     # install the daemons that read the compartments already run.
