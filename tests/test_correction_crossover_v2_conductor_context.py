@@ -298,7 +298,7 @@ def test_driver_spacing_m_resolver_default_pins_todays_unknown_behavior(monkeypa
 
 
 def test_declared_driver_spacing_reaches_the_conductor_context(monkeypatch):
-    from jasper.audio_measurement.program_analysis import MeasurementGeometry
+    from jasper.audio_measurement.program_analysis.model import MeasurementGeometry
 
     topo = _topology(HIFIBERRY_DAC8X.id, 8, card_id="DAC8")
     _patch_topology(monkeypatch, topo)

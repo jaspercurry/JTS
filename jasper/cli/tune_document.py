@@ -24,9 +24,8 @@ from jasper.active_speaker.candidate_parts import named_base, program_charge_db
 from jasper.active_speaker.commissioning_coordinator import programs_for_topology
 from jasper.active_speaker.crossover_v2.blend_prescription import BlendPrescriptionRefused, read_prescription_bytes
 from jasper.active_speaker.crossover_v2.corner_rank import rank_corners
-from jasper.active_speaker.crossover_v2.evidence_packet import (
-    CrossoverEvidencePacketError, contract_currency, round_evidence,
-)
+from jasper.active_speaker.crossover_v2.round_inputs import CrossoverEvidencePacketError
+from jasper.active_speaker.crossover_v2.evidence_packet.document import contract_currency, round_evidence
 from jasper.active_speaker.crossover_v2.contract_short import section_line, short_section
 from jasper.active_speaker.crossover_v2.prescription_contract import contract_programs
 from jasper.active_speaker.crossover_v2.refusal_copy import NEXT_CALLS

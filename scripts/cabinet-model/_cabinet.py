@@ -30,7 +30,7 @@ from jasper.active_speaker.graph_transfer import complex_channel_transfer
 from jasper.audio_measurement.deconv import apply_arrival_window, direct_arrival_window
 from jasper.audio_measurement.excess_phase import minimum_phase
 from jasper.audio_measurement.gating import TAPER_FRACTION, build_gate_window
-from jasper.audio_measurement.program_analysis import IR_POST_MS, IR_PRE_MS
+from jasper.audio_measurement.program_analysis.model import IR_POST_MS, IR_PRE_MS
 
 C = 343.0
 FS = 48000

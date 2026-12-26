@@ -14,8 +14,8 @@ from jasper.active_speaker.camilla_yaml.emit_program import emit_active_speaker_
 from jasper.active_speaker.crossover_section import sections_by_role
 from jasper.active_speaker.profile import ActiveSpeakerConfigError, ActiveSpeakerPreset, required_driver_roles
 from jasper.active_speaker.camilla_yaml import decorate_dynamic_bass, emit_baseline, emit_program, pipeline
-import jasper.active_speaker.camilla_yaml as camilla_yaml
-from jasper.active_speaker.camilla_yaml import emit_active_speaker_parked_config
+from jasper.active_speaker.camilla_yaml import emit_program as camilla_yaml_emit_program
+from jasper.active_speaker.camilla_yaml.emit_parked import emit_active_speaker_parked_config
 from jasper.active_speaker.camilla_yaml.document import _read_graph
 from jasper.active_speaker.camilla_yaml.gates import (
     _assert_parked_outputs_muted, _assert_pipeline_references_closed, _assert_tweeter_outputs_protected,
@@ -504,7 +504,7 @@ _PARK_TEST_REAR_PAIR = _rear_pair("mono")[0]
 ])
 def test_a_program_take_may_park_a_role_only_by_naming_it(preset, role_channels, parked, capture_channels):
     """A role with no program channel is refused, unless the take names it as parked."""
-    emit = lambda: camilla_yaml.emit_active_speaker_program_config(
+    emit = lambda: camilla_yaml_emit_program.emit_active_speaker_program_config(
         preset, role_channels=role_channels, playback_device=ACTIVE_PCM,
         protection_sections_by_role=_program_protection(preset), parked_target_ids=parked,
     )

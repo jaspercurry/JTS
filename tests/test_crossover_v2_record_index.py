@@ -21,7 +21,7 @@ from jasper.active_speaker.commissioning_evidence_store import (
 from jasper.active_speaker.crossover_v2.candidate_ladder import candidate_ladder
 from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable
 from jasper.active_speaker.crossover_v2.contracts import POSITION_EVIDENCE_KIND
-from jasper.active_speaker.crossover_v2.feature_classifier import load_round_pose_curves
+from jasper.active_speaker.crossover_v2.feature_classifier.captures import load_round_pose_curves
 from jasper.active_speaker.crossover_v2.journey import (
     PHASE_CHECK,
     PHASE_TIMING,

@@ -46,12 +46,9 @@ def test_a_contract_only_answer_satisfies_the_production_analyze_seam(
     monkeypatch,
 ):
     """The analyze seam reads NOTHING beyond the contract's four attributes."""
-    from jasper.audio_measurement import program_analysis as pa_mod
+    from jasper.audio_measurement.program_analysis import dispatch as pa_mod_dispatch
     from jasper.audio_measurement.program import build_verify_program
-    from jasper.audio_measurement.program_analysis import (
-        MeasurementGeometry,
-        MeasurementPriors,
-    )
+    from jasper.audio_measurement.program_analysis.model import MeasurementGeometry, MeasurementPriors
 
     seen: dict[str, Any] = {}
 
@@ -60,7 +57,7 @@ def test_a_contract_only_answer_satisfies_the_production_analyze_seam(
         seen.update(rate=rate, capture_report=capture_report)
         return "analysis"
 
-    monkeypatch.setattr(pa_mod, "analyze_program_capture", spy)
+    monkeypatch.setattr(pa_mod_dispatch, "analyze_program_capture", spy)
     monkeypatch.setattr(v2evidence, "bass_evidence", lambda *_args: None)
 
     resolved: list = []

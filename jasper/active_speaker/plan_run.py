@@ -21,7 +21,7 @@ from typing import Any, Awaitable, Callable, Mapping, Sequence
 from jasper.platform.log_event import log_event
 from jasper.audio_measurement.mic_identity import SUPPORTED_MODELS
 from jasper.audio_measurement.program import ExcitationProgram, KIND_PILOT, KIND_SUMMED_SWEEP, KIND_SWEEP, is_level_probe
-from jasper.audio_measurement.program_analysis import ProgramAnalysis
+from jasper.audio_measurement.program_analysis.model import ProgramAnalysis
 from jasper.audio_measurement.wired_capture import WIRED_POST_ROLL_S, WiredSplMonitor
 from jasper.measurement_window.window import MeasurementWindowError
 

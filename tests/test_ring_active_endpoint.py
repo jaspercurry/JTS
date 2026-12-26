@@ -9,15 +9,20 @@ import contextlib
 import inspect
 import struct
 from functools import partial
+from importlib import import_module
 from pathlib import Path
+from pkgutil import walk_packages
 from types import SimpleNamespace
 
 import pytest
 import yaml
 
-from jasper.active_speaker import applied_tune, baseline_profile, measured_crossover_candidate
-from jasper.active_speaker import camilla_yaml as active_camilla_yaml
-from jasper.active_speaker.camilla_yaml import active_emit_devices
+from jasper.active_speaker import applied_tune, baseline_profile, camilla_yaml, measured_crossover_candidate
+from jasper.active_speaker.camilla_yaml import devices as active_camilla_yaml_devices
+from jasper.active_speaker.camilla_yaml import emit_baseline as active_camilla_yaml_emit_baseline
+from jasper.active_speaker.camilla_yaml import emit_parked as active_camilla_yaml_emit_parked
+from jasper.active_speaker.camilla_yaml import emit_program as active_camilla_yaml_emit_program
+from jasper.active_speaker.camilla_yaml.devices import active_emit_devices
 from jasper.active_speaker.camilla_yaml.devices import (
     FORBIDDEN_ACTIVE_PLAYBACK_TOKENS,
     _assert_ring_playback_width,
@@ -141,14 +146,14 @@ def test_the_active_ring_name_does_not_contain_the_stereo_rings_name():
     assert RING_PLAYBACK_DEVICE not in RING_ACTIVE_PLAYBACK_DEVICE
     # This near-miss would block itself.
     assert RING_PLAYBACK_DEVICE in "jts_ring_playback_active"
-    assert active_camilla_yaml.forbidden_playback_token(
+    assert active_camilla_yaml_devices.forbidden_playback_token(
         RING_ACTIVE_PLAYBACK_DEVICE
     ) is None
-    assert active_camilla_yaml.forbidden_playback_token(RING_PLAYBACK_DEVICE) == (
+    assert active_camilla_yaml_devices.forbidden_playback_token(RING_PLAYBACK_DEVICE) == (
         RING_PLAYBACK_DEVICE
     )
     assert (
-        active_camilla_yaml.forbidden_playback_token("jts_ring_playback_active")
+        active_camilla_yaml_devices.forbidden_playback_token("jts_ring_playback_active")
         == RING_PLAYBACK_DEVICE
     )
 
@@ -413,18 +418,20 @@ _TWO_WAY_ROLES = {"woofer": 0, "tweeter": 1}
 def _active_emitters(preset):
     """(name, emit) for the two emitters that take the ring queue pair."""
     return {
-        "program": partial(active_camilla_yaml.emit_active_speaker_program_config, preset,
+        "program": partial(active_camilla_yaml_emit_program.emit_active_speaker_program_config, preset,
                            role_channels=_TWO_WAY_ROLES,
                            protection_sections_by_role=sections_by_role(preset.crossover_regions)),
-        "baseline": partial(active_camilla_yaml.emit_active_speaker_baseline_config, preset),
+        "baseline": partial(active_camilla_yaml_emit_baseline.emit_active_speaker_baseline_config, preset),
     }
 
 
 def test_the_emitters_default_to_the_aloop_queue_and_carry_the_rings_when_asked():
     emitters = _active_emitters(_mono_two_way_preset())
+    modules = [import_module(module.name) for module in walk_packages(camilla_yaml.__path__, f"{camilla_yaml.__name__}.")]
     assert len(emitters) == sum(
         "queuelimit" in inspect.signature(emit).parameters
-        for name, emit in vars(active_camilla_yaml).items() if name.startswith("emit_active_speaker_"))
+        for module in modules for name, emit in vars(module).items()
+        if name.startswith("emit_active_speaker_") and emit.__module__ == module.__name__)
     for name, emit in emitters.items():
         default = emit(playback_device=ACTIVE_OUTPUTD_PLAYBACK_DEVICE)
         assert default == emit(
@@ -437,7 +444,7 @@ def test_the_emitters_default_to_the_aloop_queue_and_carry_the_rings_when_asked(
 
 def test_the_parked_emitter_takes_its_queue_from_its_governing_device():
     """Its capture-rate window is an hour, see #6148."""
-    parked = active_camilla_yaml.emit_active_speaker_parked_config
+    parked = active_camilla_yaml_emit_parked.emit_active_speaker_parked_config
     assert "queuelimit" not in inspect.signature(parked).parameters
     devices = yaml.safe_load(parked(output_count=2))["devices"]
     assert (devices["queuelimit"], devices["enable_rate_adjust"], devices["rate_measure_interval"]) == (
@@ -485,7 +492,7 @@ def _never(*_args, **_kwargs):
 def _emit_active_baseline(preset, device, *, topology=None):
     """The complete device contract for this fixture."""
     flat = {"gain_db": 0.0, "delay_ms": 0.0}
-    return active_camilla_yaml.emit_active_speaker_baseline_config(
+    return active_camilla_yaml_emit_baseline.emit_active_speaker_baseline_config(
         preset, playback_device=device, **vars(active_emit_devices(device, topology=topology)),
         corrections={"woofer": flat, "tweeter": flat},
     )
@@ -498,17 +505,15 @@ def _ring_composer_box(monkeypatch, tmp_path):
     return topology, _FakeApplyCam()
 
 
-def _recorded_emit_kwargs(monkeypatch, call_site, emitter):
+def _recorded_emit_kwargs(monkeypatch, call_site, module, emitter):
     seen: list[dict] = []
-    real = getattr(active_camilla_yaml, emitter)
+    real = getattr(module, emitter)
 
     def recorder(preset, **kwargs):
         seen.append(kwargs)
         return real(preset, **kwargs)
 
-    for module in (active_camilla_yaml, measured_crossover_candidate):
-        if hasattr(module, emitter):
-            monkeypatch.setattr(module, emitter, recorder)
+    monkeypatch.setattr(module, emitter, recorder)
     call_site()
     return seen
 
@@ -585,7 +590,8 @@ def test_every_emit_devices_field_reaches_the_emitter(tmp_path, monkeypatch):
     expected = vars(active_emit_devices(RING_ACTIVE_PLAYBACK_DEVICE, topology=topology))
     assert expected
     # In order: the applied-profile sites read what apply_candidate wrote.
-    baseline, program = "emit_active_speaker_baseline_config", "emit_active_speaker_program_config"
+    baseline = (measured_crossover_candidate, "emit_active_speaker_baseline_config")
+    program = (active_camilla_yaml_emit_program, "emit_active_speaker_program_config")
     for label, call_site, emitter in (
         ("build_grouped_profile(declared)", _grouping_site(topology, tmp_path), baseline),
         ("apply_candidate", _commissioning_apply_site(cam), baseline),
@@ -596,7 +602,7 @@ def test_every_emit_devices_field_reaches_the_emitter(tmp_path, monkeypatch):
         ("emit_measurement_graph", lambda: _measurement_graph(topology), program),
     ):
         with monkeypatch.context() as patch:
-            records = _recorded_emit_kwargs(patch, call_site, emitter)
+            records = _recorded_emit_kwargs(patch, call_site, *emitter)
         assert records, label
         for seen in records:
             assert expected.items() <= seen.items(), label

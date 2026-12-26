@@ -37,7 +37,7 @@ from jasper.audio_measurement.admission.excitation_admission import FrequencyBan
 from jasper.audio_measurement.piston import beaming_onset_hz
 from jasper.audio_measurement.program import RoleBand, build_measure_program
 from jasper.active_speaker import candidate_parts
-from jasper.active_speaker.camilla_yaml import ProgramHeadroomExhausted
+from jasper.active_speaker.camilla_yaml.filters import ProgramHeadroomExhausted
 from jasper.active_speaker.measured_crossover_candidate import (
     MeasuredCrossoverCandidate, MeasuredCrossoverCandidateError,
 )

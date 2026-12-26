@@ -24,7 +24,8 @@ from jasper.active_speaker import measurement_programs as mp
 from jasper.active_speaker.plan_run import prepare_plan_captures
 from jasper.active_speaker.crossover_v2 import capture_plan
 from jasper.active_speaker.crossover_v2 import contracts
-from jasper.active_speaker.crossover_v2 import spatial
+from jasper.active_speaker.crossover_v2 import measure_spec as spatial_measure_spec
+from jasper.active_speaker import measurement_programs as spatial_measurement_programs
 from jasper.active_speaker.crossover_v2.journey import PHASE_LATERAL
 from jasper.active_speaker.crossover_v2.capture_plan import (
     POSITION_BATCH_CONFIG_KEY,
@@ -81,8 +82,8 @@ def test_pose_role_derives_from_the_shipped_wide_class() -> None:
     inside = ac.pose_at_angle(mp.Pose(7, 0))
     outside = ac.pose_at_angle(mp.Pose(22, 0))
     assert inside.offset_cm < capture_plan.WIDE_OFFSET_MIN_CM <= outside.offset_cm
-    assert inside.role == spatial.POSITION_ROLE_ONAX and not inside.wide
-    assert outside.role == spatial.POSITION_ROLE_OFFAX and outside.wide
+    assert inside.role == spatial_measure_spec.POSITION_ROLE_ONAX and not inside.wide
+    assert outside.role == spatial_measure_spec.POSITION_ROLE_OFFAX and outside.wide
 
 
 @pytest.mark.parametrize("bad", [90, -90, 81, -81, 180])
@@ -177,11 +178,11 @@ def test_a_resolved_stop_banks_in_the_shipped_record_shape() -> None:
     )
     assert record["take_id"] == "angle_01_a01"
     assert record["wide"] is True
-    assert record["role"] == spatial.POSITION_ROLE_OFFAX
+    assert record["role"] == spatial_measure_spec.POSITION_ROLE_OFFAX
     assert record["prompt"] == stop.prompt.text and record["prompt"]
     assert record["position_deg"] == capture_plan.position_angle_deg(stop.prompt) == 22
     assert record["position_axis"] == "horizontal"
-    assert record["mark_distance_m"] == spatial.MARK_DISTANCE_M
+    assert record["mark_distance_m"] == spatial_measurement_programs.MARK_DISTANCE_M
 
 
 def test_a_resolved_stop_is_actually_frozen() -> None:
@@ -196,10 +197,10 @@ def test_a_resolved_stop_is_actually_frozen() -> None:
 def test_the_arc_removes_the_inverse_square_confound() -> None:
     for degrees in (0, 7, -7, 22, -22, 45):
         pose = ac.pose_at_angle(mp.Pose(degrees, 0))
-        radius_m = math.hypot(pose.offset_cm / 100.0, spatial.MARK_DISTANCE_M)
-        chord_radius_m = math.hypot(0.40, spatial.MARK_DISTANCE_M)
+        radius_m = math.hypot(pose.offset_cm / 100.0, spatial_measurement_programs.MARK_DISTANCE_M)
+        chord_radius_m = math.hypot(0.40, spatial_measurement_programs.MARK_DISTANCE_M)
         assert radius_m == pytest.approx(
-            spatial.MARK_DISTANCE_M / math.cos(math.radians(abs(degrees))), abs=1e-9
+            spatial_measurement_programs.MARK_DISTANCE_M / math.cos(math.radians(abs(degrees))), abs=1e-9
         )
         # The confound: a 40 cm sideways slide changes the radius.
         assert chord_radius_m == pytest.approx(1.077, abs=0.001)
@@ -211,7 +212,7 @@ def test_elevation_round_trips_and_leaves_the_bearing_alone(angle_deg: int) -> N
         pose = ac.pose_at_angle(mp.Pose(angle_deg, elevation))
         assert capture_plan.position_elevation_deg(pose) == elevation, elevation
         assert capture_plan.position_angle_deg(pose) == angle_deg, elevation
-        assert pose.role != spatial.POSITION_ROLE_XOVR
+        assert pose.role != spatial_measure_spec.POSITION_ROLE_XOVR
 
 
 @pytest.mark.parametrize(

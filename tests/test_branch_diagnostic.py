@@ -13,9 +13,8 @@ from jasper.active_speaker.crossover_v2.take_impulses import analysis_impulses
 from jasper.audio_measurement.branch_program import build_branch_program
 from jasper.audio_measurement.program import build_verify_program, segment_stimulus
 from jasper.active_speaker.measurement_programs import POSE_KIND_SEAT
-from jasper.audio_measurement.program_analysis import (
-    MeasurementGeometry, MeasurementPriors, analyze_program_capture,
-)
+from jasper.audio_measurement.program_analysis.model import MeasurementGeometry, MeasurementPriors
+from jasper.audio_measurement.program_analysis.dispatch import analyze_program_capture
 from jasper.audio_measurement.program_analysis import branches as branches_mod, locate as locate_mod
 from tests._log_events import event_fields
 from tests.test_audio_measurement_program_analysis import SR, _band_impulse, _synthesize

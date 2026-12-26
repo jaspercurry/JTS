@@ -12,15 +12,13 @@ from pathlib import Path
 import pytest
 
 from jasper.active_speaker.crossover_v2.contracts import POSITION_EVIDENCE_KIND
-from jasper.active_speaker.crossover_v2.evidence_packet import build_crossover_evidence_packet
+from jasper.active_speaker.crossover_v2.evidence_packet.document import build_crossover_evidence_packet
 from jasper.active_speaker.crossover_v2.journey import PHASE_LATERAL
 from jasper.active_speaker.crossover_v2.position_cycle import select_pose_curve_pair
 from jasper.active_speaker.measurement_programs import PURPOSE_SPEAKER
-from jasper.active_speaker.crossover_v2.spatial import (
-    MARK_DISTANCE_M,
-    POSITION_AXIS_HORIZONTAL,
-    PositionGeometry,
-)
+from jasper.active_speaker.measurement_programs import MARK_DISTANCE_M
+from jasper.active_speaker.crossover_v2.contracts import POSITION_AXIS_HORIZONTAL
+from jasper.active_speaker.crossover_v2.measure_spec import PositionGeometry
 from tests.crossover_v2_banked_round import (
     LateralPose,
     TakeClaim,

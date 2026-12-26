@@ -27,7 +27,7 @@ from jasper.active_speaker.camilla_yaml.emit_program_bake import (
     emit_active_speaker_program_bake_config,
 )
 from jasper.active_speaker.profile import ActiveSpeakerConfigError, ActiveSpeakerPreset
-from jasper.active_speaker.camilla_yaml import BASELINE_LIMITER_CLIP_LIMIT_DB
+from jasper.active_speaker.camilla_yaml.filters import BASELINE_LIMITER_CLIP_LIMIT_DB
 from jasper.active_speaker.camilla_names import STARTUP_MUTE_GAIN_DB
 from jasper.active_speaker.camilla_names import driver_linearization_shelf_name, driver_linearization_taper_name
 from jasper.active_speaker.environment import (
@@ -2952,15 +2952,15 @@ def test_blocked_path_still_dedupes_topology_issues_when_parking_fails(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from jasper.active_speaker import camilla_yaml
+    from jasper.active_speaker.camilla_yaml import emit_parked as camilla_yaml_emit_parked
 
-    real_emit = camilla_yaml.emit_active_speaker_parked_config
+    real_emit = camilla_yaml_emit_parked.emit_active_speaker_parked_config
 
     def _too_narrow(*, output_count: int, topology_id: str) -> str:
         return real_emit(output_count=1, topology_id=topology_id)
 
     monkeypatch.setattr(
-        camilla_yaml, "emit_active_speaker_parked_config", _too_narrow
+        camilla_yaml_emit_parked, "emit_active_speaker_parked_config", _too_narrow
     )
 
     broken = _topology_with_unmuted_tweeter()
@@ -3447,7 +3447,7 @@ def test_an_apply_that_writes_no_statefile_stamps_nothing(tmp_path: Path) -> Non
 
 def test_parked_config_format_stays_pinned_regardless_of_playback_format():
     """The /dev/null File sink always has DEFAULT_PIPE_SINK_FORMAT."""
-    from jasper.active_speaker.camilla_yaml import emit_active_speaker_parked_config
+    from jasper.active_speaker.camilla_yaml.emit_parked import emit_active_speaker_parked_config
 
     yaml = emit_active_speaker_parked_config(output_count=2)
     # The playback block only: the capture block always has S32_LE.
@@ -3459,9 +3459,9 @@ def test_parked_config_format_stays_pinned_regardless_of_playback_format():
 def test_parked_config_format_stays_pinned_after_the_default_rebinds(
     monkeypatch,
 ):
-    import jasper.active_speaker.camilla_yaml as camilla_yaml
+    from jasper.active_speaker.camilla_yaml import emit_parked as camilla_yaml_emit_parked
 
     monkeypatch.setattr("jasper.fanin.coupling.DEFAULT_PLAYBACK_FORMAT", "S32_LE")
-    yaml = camilla_yaml.emit_active_speaker_parked_config(output_count=2)
+    yaml = camilla_yaml_emit_parked.emit_active_speaker_parked_config(output_count=2)
     playback_block = yaml.split("playback:", 1)[1]
     assert "format: S16_LE" in playback_block  # DEFAULT_PIPE_SINK_FORMAT

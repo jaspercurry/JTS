@@ -15,13 +15,10 @@ import argparse
 from pathlib import Path
 from typing import Any
 
-from jasper.active_speaker.crossover_v2.feature_classifier import (
-    DEFAULT_GATE_MS,
-    classify_round,
-    load_kept_captures,
-    load_round_pose_curves,
-    summary_lines,
-)
+from jasper.active_speaker.crossover_v2.feature_classifier.classify import DEFAULT_GATE_MS, classify_round
+from jasper.active_speaker.crossover_v2.feature_classifier.takes import load_kept_captures
+from jasper.active_speaker.crossover_v2.feature_classifier.captures import load_round_pose_curves
+from jasper.active_speaker.crossover_v2.feature_classifier.compose import summary_lines
 from jasper.active_speaker.crossover_v2.round_inputs import banked_round_of, round_inputs
 from jasper.cli._refusal import EXIT_UNREADABLE, stage
 

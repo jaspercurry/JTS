@@ -23,7 +23,7 @@ from jasper.active_speaker.commissioning_evidence_store import (
     CommissioningEvidenceStoreError,
     CommissioningEvidenceStoreErrorCode,
 )
-from jasper.active_speaker.crossover_v2 import spatial
+from jasper.active_speaker.crossover_v2.spatial import records as spatial_records
 from jasper.active_speaker.crossover_v2.contracts import POSITION_EVIDENCE_KIND
 from jasper.active_speaker.crossover_v2.contracts import (
     MEASURE_KIND_BASELINE,
@@ -147,7 +147,7 @@ def _measure_analysis(*, floors_hz: tuple[float, ...]):
     import numpy as np
 
     from jasper.audio_measurement.program import KIND_SWEEP
-    from jasper.audio_measurement.program_analysis import DriverResponse
+    from jasper.audio_measurement.program_analysis.model import DriverResponse
 
     freqs = np.geomspace(20.0, 20_000.0, 256)
 
@@ -178,7 +178,7 @@ async def test_a_measure_takes_fit_inputs_reach_the_bytes_on_disk(real_store):
 
     record_id = await real_store.bank({
         **_take(kind=MEASURE_KIND_CANDIDATE),
-        "curves": spatial.analysis_curve_records(analysis, program),
+        "curves": spatial_records.analysis_curve_records(analysis, program),
     })
 
     (curve,) = _banked_file(real_store, record_id)["curves"]

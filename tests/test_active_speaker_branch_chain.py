@@ -27,7 +27,7 @@ from jasper.active_speaker.branch_chain import (
     rear_stage_response,
 )
 from jasper.active_speaker.crossover_section import CrossoverSection
-from jasper.active_speaker.camilla_yaml import BASELINE_LIMITER_CLIP_LIMIT_DB
+from jasper.active_speaker.camilla_yaml.filters import BASELINE_LIMITER_CLIP_LIMIT_DB
 from jasper.active_speaker.graph_transfer import complex_channel_transfer
 from jasper.active_speaker.rear_calibration import MAX_ALLPASS_Q, compile_rear_stage, read_rear_calibration
 from jasper.platform.biquad import (
@@ -530,9 +530,8 @@ def test_the_shared_grid_only_ever_reads_a_chain_higher():
 def test_the_classifier_cannot_vouch_into_the_under_read_band():
     """The one thing that keeps the honest loop out of the open under-read band
     from about 22 kHz to Nyquist."""
-    from jasper.active_speaker.crossover_v2.feature_classifier import (
-        TRUSTED_CEILING_HZ, classifiable_band_hz,
-    )
+    from jasper.active_speaker.crossover_v2.feature_classifier.classify import TRUSTED_CEILING_HZ
+    from jasper.active_speaker.crossover_v2.feature_classifier.compose import classifiable_band_hz
 
     # The floor does not matter here; any value does.
     classifiable_hi_hz = classifiable_band_hz((100.0, TRUSTED_CEILING_HZ))[1]

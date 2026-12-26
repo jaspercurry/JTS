@@ -24,7 +24,8 @@ from jasper.active_speaker.crossover_v2.take_impulses import (
 )
 from jasper.audio_measurement.bundles import read_artifact_manifest
 from jasper.audio_measurement.program import DEFAULT_VERIFY_TAIL_S, build_measure_program, build_verify_program
-from jasper.audio_measurement.program_analysis import MeasurementPriors, analyze_program_capture
+from jasper.audio_measurement.program_analysis.model import MeasurementPriors
+from jasper.audio_measurement.program_analysis.dispatch import analyze_program_capture
 from jasper.audio_measurement.excitation import DECONV_PRE_GUARD_S
 from jasper.audio_measurement.recorded_impulse import RecordedImpulse
 from jasper.audio_measurement.program_analysis.response import recorded_impulse

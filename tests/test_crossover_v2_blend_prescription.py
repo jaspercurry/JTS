@@ -26,16 +26,12 @@ from jasper.active_speaker.crossover_v2.blend_prescription import (
     read_blend_prescription,
     read_prescription_bytes,
 )
-from jasper.active_speaker.crossover_v2.evidence_packet import (
-    PACKET_SCHEMA_VERSION,
-    CrossoverEvidencePacketError,
-    build_crossover_evidence_packet,
-)
-from jasper.active_speaker.crossover_v2.spatial import (
-    MARK_DISTANCE_M,
-    POSITION_AXIS_HORIZONTAL,
-    PositionGeometry,
-)
+from jasper.active_speaker.crossover_v2.evidence_packet.readers import PACKET_SCHEMA_VERSION
+from jasper.active_speaker.crossover_v2.round_inputs import CrossoverEvidencePacketError
+from jasper.active_speaker.crossover_v2.evidence_packet.document import build_crossover_evidence_packet
+from jasper.active_speaker.measurement_programs import MARK_DISTANCE_M
+from jasper.active_speaker.crossover_v2.contracts import POSITION_AXIS_HORIZONTAL
+from jasper.active_speaker.crossover_v2.measure_spec import PositionGeometry
 from tests.crossover_v2_banked_round import (
     LateralPose,
     lateral_pose_record,

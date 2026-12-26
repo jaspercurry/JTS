@@ -67,9 +67,7 @@ async def precheck_active_leader(
     playing its own content.
     """
     from .active_profile import build_grouped_profile  # lazy: optional tuning dependencies
-    from jasper.active_speaker.camilla_yaml import (
-        emit_active_speaker_program_bake_config,
-    )
+    from jasper.active_speaker.camilla_yaml.emit_program_bake import emit_active_speaker_program_bake_config
     from jasper.active_speaker.profile import ActiveSpeakerConfigError
     from jasper.active_speaker.graph.bass_extension import classify_bass_extension_graph
     from jasper.fanin.coupling import capture_half

@@ -25,11 +25,9 @@ from jasper.active_speaker.round_bank import bank_round
 from jasper.active_speaker.crossover_v2.round_inputs import round_inputs, view_path
 
 from jasper.active_speaker.crossover_v2 import harmonic_evidence as he
-from jasper.active_speaker.crossover_v2.evidence_packet import (
-    DERIVED_VIEWS,
-    HARMONICS_ARTIFACT,
-    build_crossover_evidence_packet,
-)
+from jasper.active_speaker.crossover_v2.evidence_packet.readers import DERIVED_VIEWS
+from jasper.active_speaker.crossover_v2.evidence_packet.offline_reads import HARMONICS_ARTIFACT
+from jasper.active_speaker.crossover_v2.evidence_packet.document import build_crossover_evidence_packet
 from jasper.active_speaker.crossover_v2.measure_spec import branch_target_ids_for
 from jasper.active_speaker.crossover_v2.programs import pilot_gains
 from jasper.active_speaker.crossover_v2.record_index import measurement_documents, measurement_reader, record_path
@@ -43,7 +41,8 @@ from jasper.audio_measurement.program import (
     KIND_SWEEP, ExcitationProgram, FrequencyBand, RoleBand, build_level_probe_program, build_measure_program,
     build_verify_program, render_program_pcm,
 )
-from jasper.audio_measurement.program_analysis import MeasurementPriors, analyze_program_capture
+from jasper.audio_measurement.program_analysis.model import MeasurementPriors
+from jasper.audio_measurement.program_analysis.dispatch import analyze_program_capture
 from jasper.audio_measurement.sweep import synchronized_sweep_metadata
 from jasper.audio_measurement.wired_capture import decode_wav_to_mono
 

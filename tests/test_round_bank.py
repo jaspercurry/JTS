@@ -25,8 +25,9 @@ from jasper.active_speaker.bundles import mark_state
 from jasper.active_speaker.candidate_bank import publish_authored_candidate
 from jasper.active_speaker.frequency_reference import band_limited_curve
 from jasper.active_speaker.frequency_view import FrequencyRun, build_frequency_view, frequency_series
-from jasper.active_speaker.crossover_v2 import evidence_packet
-from jasper.active_speaker.crossover_v2.evidence_packet import EVIDENCE_KEY, EVIDENCE_NOT_BANKED
+from jasper.active_speaker.crossover_v2.evidence_packet import document as evidence_packet_document
+from jasper.active_speaker.crossover_v2.evidence_packet.document import EVIDENCE_KEY
+from jasper.audio_measurement.evidence_reasons import EVIDENCE_NOT_BANKED
 from jasper.cli import tune
 from jasper.active_speaker.round_bookkeeping import run_bookkeeping
 from jasper.active_speaker.crossover_v2.round_inputs import take_artifact_path
@@ -518,12 +519,12 @@ def test_a_round_answers_with_the_packet_its_bank_stored(tmp_path, monkeypatch, 
     banked = bank_round_beside(session, campaign_root=tmp_path / "campaigns")
     path = banked.path / "packet.json"
     packet = json.loads(path.read_text())
-    monkeypatch.setattr(evidence_packet, "build_crossover_evidence_packet", Mock(side_effect=AssertionError))
+    monkeypatch.setattr(evidence_packet_document, "build_crossover_evidence_packet", Mock(side_effect=AssertionError))
     if stored_evidence is not True:
         path.write_text(json.dumps({**packet, "schema": "jts_round_packet/3"} if stored_evidence else
                                    {key: value for key, value in packet.items() if key != EVIDENCE_KEY}))
         with pytest.raises(RoundViewsError) as refused:
-            evidence_packet.round_evidence(round_inputs(banked.path))
+            evidence_packet_document.round_evidence(round_inputs(banked.path))
         assert refused.value.code == EVIDENCE_NOT_BANKED
         assert tune.main(["status", "--detail", "--round", str(banked.path)]) == 0
         status = json.loads(capsys.readouterr().out)

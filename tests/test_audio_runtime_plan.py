@@ -11,7 +11,7 @@ import sys
 import pytest
 
 from jasper.active_speaker import output_contract as oc
-from jasper.active_speaker.camilla_yaml import emit_active_speaker_parked_config
+from jasper.active_speaker.camilla_yaml.emit_parked import emit_active_speaker_parked_config
 from jasper.fanin import coupling as fc
 from jasper.fanin.coupling import (
     COUPLING_SHM_RING,

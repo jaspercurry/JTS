@@ -19,7 +19,7 @@ from .program_admission import ProgramAdmissionError, ProgramAdmissionRefusal
 from .program_playback import ProgramPlaybackError, ProgramPlaybackRefused
 from .session_volume_plan import SessionVolumePlanError
 from .fader_hold import MeasurementFaderDrift
-from jasper.audio_measurement.program_analysis import ConfiguredPathConditioningError
+from jasper.audio_measurement.program_analysis.model import ConfiguredPathConditioningError
 from jasper.audio_measurement.wired_capture import WiredSplCeilingExceeded
 
 

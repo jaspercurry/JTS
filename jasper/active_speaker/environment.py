@@ -27,11 +27,9 @@ from jasper.camilla.graph_yaml import load_graph_yaml
 from jasper.platform.json_fields import issue as _issue
 from jasper.platform.paths import camilla_statefile
 
-from .camilla_yaml import (
-    ACTIVE_PARKED_SOURCE,
-    ACTIVE_PROGRAM_BAKE_SOURCE,
-    forbidden_playback_token,
-)
+from jasper.active_speaker.camilla_yaml.emit_parked import ACTIVE_PARKED_SOURCE
+from jasper.active_speaker.camilla_yaml.emit_program_bake import ACTIVE_PROGRAM_BAKE_SOURCE
+from jasper.active_speaker.camilla_yaml.devices import forbidden_playback_token
 
 SCHEMA_VERSION = 2
 ENVIRONMENT_REPORT_KIND = "jts_active_speaker_environment_report"

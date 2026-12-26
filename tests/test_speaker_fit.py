@@ -32,8 +32,8 @@ from jasper.active_speaker.crossover_v2.refusal_copy import TakeVerdict, excepti
 from jasper.active_speaker.crossover_v2.round_inputs import (
     RoundViewsError, prescription_sources, read_run_manifest, round_artifact_dir, round_inputs, with_records,
 )
-from jasper.active_speaker.crossover_v2.round_views import response_from_banked_curve
-from jasper.active_speaker.crossover_v2.spatial import primary_sweep_bands, analysis_curve_records
+from jasper.active_speaker.crossover_v2.round_views.banked import response_from_banked_curve
+from jasper.active_speaker.crossover_v2.spatial.records import primary_sweep_bands, analysis_curve_records
 from jasper.active_speaker.linearization_envelope import compose_envelope
 from jasper.active_speaker.linearization_fit import (
     FitVocabulary, LinearizationFilter, complex_correction_response, fit_driver_linearization,
@@ -46,7 +46,7 @@ from jasper.audio_measurement.evidence_reasons import REASON_FIT_TOO_FEW_SWEEPS,
 from jasper.audio_measurement.gating import FLOOR_SEARCH_BOUND, f_trusted_floor_hz
 from jasper.audio_measurement.program import RoleBand, build_measure_program
 from jasper.audio_measurement.timing_verification import TIMING_RESIDUAL_FLOOR_DB, timing_verification
-from jasper.audio_measurement.program_analysis import ALIGNMENT_OK, DriverResponse, ProgramAnalysis
+from jasper.audio_measurement.program_analysis.model import ALIGNMENT_OK, DriverResponse, ProgramAnalysis
 from jasper.audio_measurement.program_analysis.model import (
     AlignmentEstimate,
     AppliedAlignment,
@@ -58,7 +58,7 @@ from jasper.active_speaker.tuning_calls import tune_call
 from jasper.cli import round_views, tune
 from tests.crossover_v2_banked_round import bank_executor_take, bank_measure_round, bank_round_beside
 from tests.engine_twin import FakeRecords
-from jasper.active_speaker.crossover_v2.evidence_packet import EVIDENCE_KEY
+from jasper.active_speaker.crossover_v2.evidence_packet.document import EVIDENCE_KEY
 from jasper.active_speaker.round_packet import _fits, write_round_packet
 from jasper.active_speaker.speaker_fit import (
     TakeFitTerms, _fit_vocabularies, design_clouds, fit_feature_curves, fit_take, solved_trims, speaker_fit,

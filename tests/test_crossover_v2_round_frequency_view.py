@@ -30,7 +30,8 @@ from jasper.audio_measurement.evidence_reasons import REASON_COVERAGE_SHORT, TAK
 from jasper.active_speaker.measurement_programs import POSE_KIND_BEARING, POSE_KIND_SEAT, gate_exemption
 from jasper.audio_measurement.household_mic import resolve_setup_calibration
 from jasper.audio_measurement.program import ExcitationProgram, build_verify_program, render_program_pcm
-from jasper.audio_measurement.program_analysis import MeasurementGeometry, analyze_program_capture
+from jasper.audio_measurement.program_analysis.model import MeasurementGeometry
+from jasper.audio_measurement.program_analysis.dispatch import analyze_program_capture
 from jasper.audio_measurement.wired_capture import WiredMicDevice, WiredRecording, WiredSplMonitor, decode_wav_to_mono
 from tests.test_wired_capture import _Sensitivity
 from tests.active_speaker_fixtures import mono_output_topology

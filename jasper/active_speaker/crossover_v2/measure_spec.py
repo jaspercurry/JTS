@@ -12,6 +12,7 @@ from typing import Any, Mapping, Sequence
 
 from jasper.audio_measurement.excitation import SWEEPS_PER_TAKE
 from jasper.platform.json_fields import finite_float
+from jasper.audio_measurement.design_axis import DESIGN_AXIS_DEG
 from jasper.output.speaker_layout import measurement_target_id
 
 from ..measurement_programs import (
@@ -19,7 +20,6 @@ from ..measurement_programs import (
 )
 from ..test_signal_plan import MAX_DRIVER_TEST_FREQUENCY_HZ, MIN_DRIVER_TEST_FREQUENCY_HZ
 from .contracts import (
-    DESIGN_AXIS_DEG,
     DRIVER_ROLE_WOOFER,
     MEASURE_KIND_CANDIDATE,
     MEASURE_KINDS,

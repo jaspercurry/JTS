@@ -26,9 +26,10 @@ from jasper.active_speaker.applied_identity import applied_identity
 from jasper.active_speaker.bundles import open_bundle
 from jasper.active_speaker.state_paths import SESSIONS_DIR_ENV
 from jasper.active_speaker.commissioning_coordinator import build_commissioning_view
-from jasper.active_speaker.crossover_v2 import evidence_packet, round_inputs as round_inputs_mod
+from jasper.active_speaker.crossover_v2 import round_inputs as round_inputs_mod
+from jasper.active_speaker.crossover_v2.evidence_packet import document as evidence_packet_document, readers
 from jasper.active_speaker.crossover_v2.contracts import POLARITY_INVERT
-from jasper.active_speaker.crossover_v2.evidence_packet import CLASSIFICATION_ARTIFACT
+from jasper.active_speaker.crossover_v2.evidence_packet.offline_reads import CLASSIFICATION_ARTIFACT
 from jasper.active_speaker.crossover_v2.refusal_copy import (
     REASON_MEASURE_SPL_CALIBRATION_REQUIRED, REASON_MEASUREMENT_BASELINE_UNAVAILABLE, REASON_REGISTRY, SETUP_CALLS,
 )
@@ -173,7 +174,7 @@ def test_a_fully_evidenced_round_reports_each_section_from_its_own_evidence(tmp_
     draft, applied = tmp_path / "draft.json", tmp_path / "applied-profile.json"
     draft.write_text(json.dumps(_draft()))
     applied.write_text(json.dumps(applied_profile(blend=[{"freq": 1000.0}])))
-    packet = evidence_packet.build_crossover_evidence_packet(session, driver_draft_path=draft,
+    packet = evidence_packet_document.build_crossover_evidence_packet(session, driver_draft_path=draft,
                                                             applied_profile_path=applied)
 
     sections = tuning_status.round_sections(packet, None)
@@ -187,13 +188,13 @@ def test_a_fully_evidenced_round_reports_each_section_from_its_own_evidence(tmp_
 def test_a_live_round_is_built_from_the_resolvers_defaults(tmp_path, monkeypatch):
     session = _speaker_dirs(tmp_path, live=True)
     seen: dict[str, Any] = {}
-    build = evidence_packet.build_crossover_evidence_packet
+    build = evidence_packet_document.build_crossover_evidence_packet
 
     def _spy(session_dir: Path, **kwargs: Any) -> dict[str, Any]:
         seen.update(kwargs, session_dir=session_dir)
         return build(session_dir, **kwargs)
 
-    monkeypatch.setattr(evidence_packet, "build_crossover_evidence_packet", _spy)
+    monkeypatch.setattr(evidence_packet_document, "build_crossover_evidence_packet", _spy)
     _, answer = tuning_status.round_status(session)
 
     assert seen == {
@@ -226,7 +227,7 @@ def test_the_drivers_and_applied_profile_defaults_are_read(tmp_path, monkeypatch
 def test_a_round_status_reads_the_builder_the_doors_read(tmp_path, monkeypatch):
     """Move the builder, and the status moves with it."""
     session = _speaker_dirs(tmp_path)
-    monkeypatch.setattr(evidence_packet, "round_evidence", lambda *a, **k: {"session": {"bundle_session_id": "built"}})
+    monkeypatch.setattr(evidence_packet_document, "round_evidence", lambda *a, **k: {"session": {"bundle_session_id": "built"}})
 
     assert tuning_status.round_status(session)[1]["banked"]["bundle_session_id"] == "built"
 
@@ -283,7 +284,7 @@ def test_a_bank_input_the_currency_check_cannot_read_is_a_gap_with_a_registered_
     def unreadable(*_args, **_kwargs):
         raise OSError("no such design draft")
 
-    monkeypatch.setattr(evidence_packet, "_contract_digests", unreadable)
+    monkeypatch.setattr(evidence_packet_document, "_contract_digests", unreadable)
     _, answer = tuning_status.round_status(session, detail=True)
 
     gap = answer["packet_contracts"]["error"]
@@ -299,7 +300,7 @@ def test_a_bank_input_the_currency_check_cannot_read_is_a_gap_with_a_registered_
 def test_each_state_comes_from_the_named_reader_its_gate_uses(tmp_path, monkeypatch, reader, replacement, section, expected):
     """The packet owns its layout; status asks it through the named readers."""
     session = _speaker_dirs(tmp_path, classification=_classification())
-    monkeypatch.setattr(evidence_packet, reader, replacement)
+    monkeypatch.setattr(readers, reader, replacement)
 
     assert section(tuning_status.round_status(session)[1]) == expected
 
@@ -312,7 +313,7 @@ def test_a_speaker_with_no_crossover_has_the_one_door_it_has(tmp_path):
         "drivers": [{"role": "full_range", "target_id": "mono:full_range", "measurement_band_hz": [45, 18000],
                      "hard_excitation_band_hz": [40, 20000], "required_protection_filters": []}]})))
     session = _speaker_dirs(tmp_path, classification=_classification())
-    packet = evidence_packet.build_crossover_evidence_packet(session, driver_draft_path=draft)
+    packet = evidence_packet_document.build_crossover_evidence_packet(session, driver_draft_path=draft)
 
     sections = tuning_status.round_sections(packet, None)
 
@@ -487,7 +488,7 @@ def test_status_reports_stages_tune_and_next(tmp_path, monkeypatch, capsys, rear
         recent[name] = {"round_dir": str(directory), "started_at": timestamp, "stale": stale,
                         "stale_by": ["speaker"] if stale else [], "base_stale_by": ["speaker"] if stale else []}
     packet_builder: list[Any] = []
-    monkeypatch.setattr(evidence_packet, "round_evidence", lambda *a, **kw: packet_builder.append(kw))
+    monkeypatch.setattr(evidence_packet_document, "round_evidence", lambda *a, **kw: packet_builder.append(kw))
     before = _tree(tmp_path)
 
     code, answer = _tune([], capsys)

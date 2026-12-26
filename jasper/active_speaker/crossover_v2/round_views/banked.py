@@ -13,7 +13,7 @@ from jasper.active_speaker.crossover_v2.round_inputs import (
     RoundViewsError,
 )
 from jasper.audio_measurement.evidence_reasons import TAKE_CURVES_NOT_BANKED, EvidenceUnavailable
-from jasper.audio_measurement.program_analysis import DriverResponse
+from jasper.audio_measurement.program_analysis.model import DriverResponse
 
 
 def response_from_banked_curve(curve: Mapping[str, Any]) -> tuple[DriverResponse, tuple[float, float]]:

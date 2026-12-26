@@ -39,7 +39,7 @@ from jasper.audio_measurement.trusted_band import TrustedBand, within_trusted
 from ..graph_transfer import GraphTransferError, complex_channel_transfer
 from .pose_curve import WINDOW_GATED, WINDOW_UNGATED
 from .position_cycle import curve_band, curve_level, take_curve
-from .spatial import MARK_DISTANCE_M
+from jasper.active_speaker.measurement_programs import MARK_DISTANCE_M
 
 #: Where the distance step is read: above a port, below cone breakup, and
 #: inside both placements' trusted bands (ADR-0366).

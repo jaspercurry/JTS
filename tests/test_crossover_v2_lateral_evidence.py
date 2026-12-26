@@ -20,9 +20,7 @@ from jasper.active_speaker.crossover_v2.journey import (
 from jasper.audio_measurement import evidence_grid
 from jasper.audio_measurement.evidence_grid import lateral_evidence_grid_hz
 from jasper.active_speaker.plan_run import prepare_plan_captures
-from jasper.audio_measurement.program_analysis import (
-    DriverResponse,
-)
+from jasper.audio_measurement.program_analysis.model import DriverResponse
 
 from tests.crossover_v2_fixtures import (
     FakeSeams,

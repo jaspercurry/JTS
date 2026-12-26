@@ -16,7 +16,12 @@ from jasper.platform.biquad import FilterSpec
 from jasper.output.topology_store import load_output_topology_strict
 from jasper.active_speaker._common import MeasurementGraphRefused
 from jasper.active_speaker.playback_route import resolve_active_playback_device
-from jasper.active_speaker import camilla_yaml, candidate_bank
+from jasper.active_speaker import candidate_bank
+from jasper.active_speaker.camilla_yaml import devices as camilla_yaml_devices
+from jasper.active_speaker.camilla_yaml import emit_program as camilla_yaml_emit_program
+from jasper.active_speaker.camilla_yaml import gates as camilla_yaml_gates
+from jasper.active_speaker.camilla_yaml import pipeline as camilla_yaml_pipeline
+from jasper.active_speaker.camilla_yaml import topology as camilla_yaml_topology
 from jasper.active_speaker.crossover_v2._prescription_common import BlendPrescriptionRefused
 from jasper.active_speaker.crossover_v2.measure_spec import (
     CANDIDATE_SCOPES,
@@ -91,7 +96,7 @@ def load_tuning_declaration(
     return MeasurementGraphProfile(
         preset, topology, {},
         playback_device=str(resolve_active_playback_device(
-            topology, playback_device=playback_device, required_output_count=camilla_yaml._output_count(preset),
+            topology, playback_device=playback_device, required_output_count=camilla_yaml_topology._output_count(preset),
         )[0]),
         protection_sections_by_role=protection,
     )
@@ -213,7 +218,7 @@ def compile_tuning_graph(
         if len(branches) != 2 or not all(branches) or set(branches.values()) != {0, 1}:
             raise MeasurementGraphRefused("measurement_branch_channels", branch_channels)
         excited_target_ids = tuple(branches)
-    devices = camilla_yaml.active_emit_devices(profile.playback_device, topology=profile.topology)
+    devices = camilla_yaml_devices.active_emit_devices(profile.playback_device, topology=profile.topology)
     candidate_text = compile_candidate_config(
         candidate, playback_device=profile.playback_device,
         preference_filters=preference_filters or (), output_trim_db=output_trim_db,
@@ -226,7 +231,7 @@ def compile_tuning_graph(
     _judge_boosts_with_todays_floors(candidate)
     if scope == "candidate_branches":
         mixers = load_graph_yaml(candidate_text)["mixers"]
-        mixers.update(load_graph_yaml(camilla_yaml._emit_role_routed_mixer(
+        mixers.update(load_graph_yaml(camilla_yaml_pipeline._emit_role_routed_mixer(
             candidate.source_preset, branches, side_outputs(profile.topology, side))))
         return _with_mixers(candidate_text, mixers)
     return candidate_text
@@ -269,10 +274,10 @@ def emit_measurement_graph(
     if excited_channels:
         profile = replace(
             profile, role_channels=dict(excited_channels),
-            parked_target_ids=tuple(sorted(camilla_yaml.preset_target_ids(profile.preset) - set(excited_channels))),
+            parked_target_ids=tuple(sorted(camilla_yaml_gates.preset_target_ids(profile.preset) - set(excited_channels))),
         )
-    devices = camilla_yaml.active_emit_devices(profile.playback_device, topology=profile.topology)
-    return camilla_yaml.emit_active_speaker_program_config(
+    devices = camilla_yaml_devices.active_emit_devices(profile.playback_device, topology=profile.topology)
+    return camilla_yaml_emit_program.emit_active_speaker_program_config(
         profile.preset,
         role_channels=dict(profile.role_channels),
         playback_device=profile.playback_device,

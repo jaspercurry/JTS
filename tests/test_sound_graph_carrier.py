@@ -79,7 +79,7 @@ def _real_active_applied_baseline(tmp_path):
 
 
 def _program_bake_yaml() -> str:
-    from jasper.active_speaker.camilla_yaml import ACTIVE_PROGRAM_BAKE_SOURCE
+    from jasper.active_speaker.camilla_yaml.emit_program_bake import ACTIVE_PROGRAM_BAKE_SOURCE
 
     return f"""---
 # Source: {ACTIVE_PROGRAM_BAKE_SOURCE}
@@ -153,7 +153,7 @@ def test_parked_graph_is_never_reemitted_as_a_stereo_sound_config(tmp_path):
     # install.sh runs `jasper-sound reconcile-current-dsp --fail-open` right after
     # the statefile seed. A stereo carrier would re-emit a flat full-range graph
     # over the parked one (#2135).
-    from jasper.active_speaker.camilla_yaml import emit_active_speaker_parked_config
+    from jasper.active_speaker.camilla_yaml.emit_parked import emit_active_speaker_parked_config
 
     config_dir = tmp_path / "configs"
     config_dir.mkdir()

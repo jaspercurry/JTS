@@ -27,7 +27,7 @@ from .branch_target import (
     BranchTarget,
     octave_scaled,
 )
-from .camilla_yaml import MAX_PROGRAM_HEADROOM_DB
+from jasper.active_speaker.camilla_yaml.ledger import MAX_PROGRAM_HEADROOM_DB
 from .linearization_budget import DEFAULT_FIT_BUDGET, normalise_fit_budget
 from .linearization_envelope import (
     ENVELOPE_CEILING_SENTINEL_DB,
@@ -37,7 +37,7 @@ from .linearization_envelope import (
 )
 
 if TYPE_CHECKING:
-    from jasper.audio_measurement.program_analysis import DriverResponse
+    from jasper.audio_measurement.program_analysis.model import DriverResponse
 
 # One filter's cut ceiling, dB.
 PER_FILTER_CUT_CAP_DB: float = DEFAULT_FIT_BUDGET["max_gain_db"]

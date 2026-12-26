@@ -47,7 +47,7 @@ from jasper.active_speaker.crossover_v2.topology_prescription import (
     TOPOLOGY_BELOW_UPPER_DRIVER_BAND, TOPOLOGY_ORDER_UNSUPPORTED, TOPOLOGY_PRESCRIPTION_KIND, TOPOLOGY_PRESCRIPTION_SCHEMA_VERSION,
     TopologyPrescriptionRefused,
 )
-from jasper.active_speaker.crossover_v2.evidence_packet import CrossoverEvidencePacketError
+from jasper.active_speaker.crossover_v2.round_inputs import CrossoverEvidencePacketError
 from jasper.active_speaker.crossover_v2.prescription_contract import ADVISORY_THRESHOLDS_KEY, prescription_contracts
 from jasper.active_speaker.crossover_v2.prescription_document import (
     DOCUMENT_KIND, SECTION_PROGRAMS, PrescriptionDocumentRefused, base_contracts, judge_prescription_document,

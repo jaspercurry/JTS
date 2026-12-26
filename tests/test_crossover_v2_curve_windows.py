@@ -14,7 +14,7 @@ import pytest
 from jasper.active_speaker.crossover_v2 import room_selection
 from jasper.active_speaker.crossover_v2.candidate_ladder import candidate_ladder
 from jasper.active_speaker.crossover_v2.contracts import POSITION_EVIDENCE_KIND
-from jasper.active_speaker.crossover_v2.feature_classifier import load_round_pose_curves
+from jasper.active_speaker.crossover_v2.feature_classifier.captures import load_round_pose_curves
 from jasper.active_speaker.crossover_v2.journey import PHASE_LATERAL
 from jasper.active_speaker.crossover_v2.position_cycle import (
     OWN_WINDOW, select_pose_curve_pair, take_curve, take_window,
@@ -23,7 +23,7 @@ from jasper.active_speaker.crossover_v2.rear_views import PAIR_ROLES, _pair_segm
 from jasper.active_speaker.crossover_v2.record_index import Measurement
 from jasper.active_speaker.crossover_v2.round_captures import record_captures
 from jasper.active_speaker.crossover_v2.round_inputs import RoundSetRefused, SetTakes, round_inputs
-from jasper.active_speaker.crossover_v2.round_views import set_directivity
+from jasper.active_speaker.crossover_v2.round_views.directivity import set_directivity
 from jasper.active_speaker.measurement_document import frequency_run_from_documents
 from jasper.active_speaker.measurement_programs import PURPOSE_SPEAKER
 from jasper.active_speaker.round_packet import _packet_takes

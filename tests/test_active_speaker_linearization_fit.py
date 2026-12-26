@@ -59,10 +59,10 @@ from jasper.active_speaker.branch_chain import (
     crossover_response_db,
     radiating_band_hz,
 )
-from jasper.active_speaker.camilla_yaml import linearization_slot
+from jasper.active_speaker.camilla_yaml.filters import linearization_slot
 from jasper.audio_measurement.analysis import smooth_fractional_octave
 from jasper.audio_measurement.peq import PEQ, predicted_response
-from jasper.audio_measurement.program_analysis import DriverResponse
+from jasper.audio_measurement.program_analysis.model import DriverResponse
 from jasper.platform.biquad import HEADROOM_MARGIN_DB, SHELF_Q, filter_response_db
 from jasper.active_speaker.crossover_section import CrossoverSection
 

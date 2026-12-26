@@ -18,9 +18,10 @@ from typing import Any, Mapping
 import pytest
 
 from jasper.active_speaker.crossover_v2 import program_transaction as transaction
-from jasper.active_speaker.crossover_v2 import spatial
+from jasper.active_speaker.crossover_v2 import measure_spec as spatial_measure_spec
+from jasper.active_speaker import measurement_programs as spatial_measurement_programs
+from jasper.audio_measurement.design_axis import DESIGN_AXIS_DEG
 from jasper.active_speaker.crossover_v2.contracts import (
-    DESIGN_AXIS_DEG,
     DRIVER_ROLE_TWEETER,
     DRIVER_ROLE_WOOFER,
     DRIVER_ROLES,
@@ -153,16 +154,16 @@ def test_a_spec_outside_the_vocabulary_is_refused_at_construction(kwargs: dict):
 @pytest.mark.parametrize("elevation", [0, 7, -22])
 def test_a_manually_raised_pose_is_accepted_and_carries_its_elevation(elevation):
     """The rig cannot swing in elevation; a person can, and the frame records it."""
-    geometry = spatial.PositionGeometry(
+    geometry = spatial_measure_spec.PositionGeometry(
         axis=POSITION_AXIS_VERTICAL, degrees=None,
-        mark_distance_m=spatial.MARK_DISTANCE_M, vertical_deg=elevation,
+        mark_distance_m=spatial_measurement_programs.MARK_DISTANCE_M, vertical_deg=elevation,
     )
 
     assert geometry.vertical_deg == elevation
     assert geometry.degrees is None
-    assert spatial.PositionGeometry(
+    assert spatial_measure_spec.PositionGeometry(
         axis=POSITION_AXIS_HORIZONTAL, degrees=22,
-        mark_distance_m=spatial.MARK_DISTANCE_M,
+        mark_distance_m=spatial_measurement_programs.MARK_DISTANCE_M,
     ).vertical_deg == 0
 
 

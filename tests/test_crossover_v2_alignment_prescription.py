@@ -31,7 +31,8 @@ from jasper.active_speaker.measured_crossover_candidate import (
     prove_candidate_config,
 )
 from jasper.active_speaker.profile import ActiveSpeakerPreset
-from jasper.audio_measurement.program_analysis import ALIGNMENT_OK, half_period_us
+from jasper.audio_measurement.program_analysis.model import ALIGNMENT_OK
+from jasper.audio_measurement.program_analysis.response import half_period_us
 
 from tests.test_active_speaker_profile import _two_way_preset
 

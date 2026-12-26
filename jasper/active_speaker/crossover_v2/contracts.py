@@ -10,7 +10,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Sequence
 
-from jasper.audio_measurement.design_axis import DESIGN_AXIS_DEG, on_design_axis  # re-exported: the kernel owns the mark test
 from jasper.audio_measurement.evidence_identity import (
     FingerprintedRecord,
     json_fingerprint,
@@ -19,27 +18,6 @@ from jasper.platform.json_fields import require_finite
 
 from ..crossover_section import CrossoverSection
 
-__all__ = [
-    "CandidateAcousticContext",
-    "CandidateFcDisagreementError",
-    "CrossoverV2ContractError",
-    "CrossoverV2FlowError",
-    "DESIGN_AXIS_DEG",
-    "DRIVER_ROLES",
-    "DRIVER_ROLE_TWEETER",
-    "DRIVER_ROLE_WOOFER",
-    "MEASURE_KINDS",
-    "MEASURE_KIND_BASELINE",
-    "MEASURE_KIND_CANDIDATE",
-    "MEASURE_KIND_VERIFY",
-    "NoCrossoverSectionsError",
-    "POLARITY_INVERT",
-    "POLARITY_KEEP",
-    "POSITION_AXES",
-    "POSITION_AXIS_HORIZONTAL",
-    "POSITION_AXIS_VERTICAL",
-    "on_design_axis",
-]
 
 SCHEMA_VERSION = 3
 

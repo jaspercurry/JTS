@@ -17,11 +17,11 @@ from jasper.active_speaker.crossover_v2.contracts import (
     MEASURE_KIND_KEY,
     POSITION_EVIDENCE_KIND,
 )
-from jasper.active_speaker.crossover_v2.evidence_packet import (
+from jasper.active_speaker.crossover_v2.evidence_packet.document import (
     NO_CANDIDATE_TAKES,
     build_crossover_evidence_packet,
-    round_artifact_dir,
 )
+from jasper.active_speaker.crossover_v2.round_inputs import round_artifact_dir
 from jasper.active_speaker.crossover_v2.journey import PHASE_LATERAL
 from jasper.audio_measurement.measurement_geometry import DECLARED_GEOMETRY_UNREADABLE
 

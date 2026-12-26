@@ -420,12 +420,9 @@ class _FakeResult:
 
 
 def test_production_analyze_threads_geometry_and_resolved_calibration(monkeypatch):
-    from jasper.audio_measurement import program_analysis as pa_mod
+    from jasper.audio_measurement.program_analysis import dispatch as pa_mod_dispatch
     from jasper.audio_measurement.program import build_verify_program
-    from jasper.audio_measurement.program_analysis import (
-        MeasurementGeometry,
-        MeasurementPriors,
-    )
+    from jasper.audio_measurement.program_analysis.model import MeasurementGeometry, MeasurementPriors
 
     seen: dict[str, Any] = {}
 
@@ -434,7 +431,7 @@ def test_production_analyze_threads_geometry_and_resolved_calibration(monkeypatc
         seen.update(calibration=calibration, geometry=geometry, rate=rate)
         return "analysis"
 
-    monkeypatch.setattr(pa_mod, "analyze_program_capture", spy)
+    monkeypatch.setattr(pa_mod_dispatch, "analyze_program_capture", spy)
     monkeypatch.setattr(v2evidence, "bass_evidence", lambda *_args: None)
 
     curve_sentinel = CalibrationCurve([20.0, 20000.0], [0.0, 1.0])
@@ -475,12 +472,9 @@ def test_production_analyze_threads_geometry_and_resolved_calibration(monkeypatc
 
 def test_production_analyze_threads_the_pages_frame_report(monkeypatch):
     """No other seam has both the page's frame report and the decoded frames."""
-    from jasper.audio_measurement import program_analysis as pa_mod
+    from jasper.audio_measurement.program_analysis import dispatch as pa_mod_dispatch
     from jasper.audio_measurement.program import build_verify_program
-    from jasper.audio_measurement.program_analysis import (
-        MeasurementGeometry,
-        MeasurementPriors,
-    )
+    from jasper.audio_measurement.program_analysis.model import MeasurementGeometry, MeasurementPriors
 
     seen: dict[str, Any] = {}
 
@@ -489,7 +483,7 @@ def test_production_analyze_threads_the_pages_frame_report(monkeypatch):
         seen.update(capture_report=capture_report, frames=len(samples))
         return "analysis"
 
-    monkeypatch.setattr(pa_mod, "analyze_program_capture", spy)
+    monkeypatch.setattr(pa_mod_dispatch, "analyze_program_capture", spy)
     monkeypatch.setattr(v2evidence, "bass_evidence", lambda *_args: None)
 
     report = {"capture_gaps": 0, "capture_gap_frames": 0}
@@ -519,12 +513,9 @@ def test_production_analyze_threads_the_pages_frame_report(monkeypatch):
 def test_production_analyze_annotates_uncalibrated_when_none_resolves(monkeypatch, caplog):
     import logging as _logging
 
-    from jasper.audio_measurement import program_analysis as pa_mod
+    from jasper.audio_measurement.program_analysis import dispatch as pa_mod_dispatch
     from jasper.audio_measurement.program import build_verify_program
-    from jasper.audio_measurement.program_analysis import (
-        MeasurementGeometry,
-        MeasurementPriors,
-    )
+    from jasper.audio_measurement.program_analysis.model import MeasurementGeometry, MeasurementPriors
 
     seen: dict[str, Any] = {}
 
@@ -533,7 +524,7 @@ def test_production_analyze_annotates_uncalibrated_when_none_resolves(monkeypatc
         seen.update(calibration=calibration)
         return "analysis"
 
-    monkeypatch.setattr(pa_mod, "analyze_program_capture", spy)
+    monkeypatch.setattr(pa_mod_dispatch, "analyze_program_capture", spy)
     monkeypatch.setattr(v2evidence, "bass_evidence", lambda *_args: None)
     meta: dict[str, Any] = {}
     analyze = v2evidence.bind_production_analyze(
@@ -553,12 +544,9 @@ def test_production_analyze_annotates_uncalibrated_when_none_resolves(monkeypatc
 
 
 def test_production_analyze_threads_mic_tier_from_resolved_calibration(monkeypatch):
-    from jasper.audio_measurement import program_analysis as pa_mod
+    from jasper.audio_measurement.program_analysis import dispatch as pa_mod_dispatch
     from jasper.audio_measurement.program import build_verify_program
-    from jasper.audio_measurement.program_analysis import (
-        MeasurementGeometry,
-        MeasurementPriors,
-    )
+    from jasper.audio_measurement.program_analysis.model import MeasurementGeometry, MeasurementPriors
 
     seen: dict[str, Any] = {}
 
@@ -567,7 +555,7 @@ def test_production_analyze_threads_mic_tier_from_resolved_calibration(monkeypat
         seen["priors"] = priors
         return "analysis"
 
-    monkeypatch.setattr(pa_mod, "analyze_program_capture", spy)
+    monkeypatch.setattr(pa_mod_dispatch, "analyze_program_capture", spy)
     monkeypatch.setattr(v2evidence, "bass_evidence", lambda *_args: None)
 
     class _Record:
@@ -595,12 +583,9 @@ def test_production_analyze_threads_mic_tier_from_resolved_calibration(monkeypat
 
 def test_production_analyze_mic_tier_defaults_to_phone_when_no_calibration_resolves(monkeypatch):
     """The tier must be the cautious one, never a guess at "reference"."""
-    from jasper.audio_measurement import program_analysis as pa_mod
+    from jasper.audio_measurement.program_analysis import dispatch as pa_mod_dispatch
     from jasper.audio_measurement.program import build_verify_program
-    from jasper.audio_measurement.program_analysis import (
-        MeasurementGeometry,
-        MeasurementPriors,
-    )
+    from jasper.audio_measurement.program_analysis.model import MeasurementGeometry, MeasurementPriors
 
     seen: dict[str, Any] = {}
 
@@ -609,7 +594,7 @@ def test_production_analyze_mic_tier_defaults_to_phone_when_no_calibration_resol
         seen["priors"] = priors
         return "analysis"
 
-    monkeypatch.setattr(pa_mod, "analyze_program_capture", spy)
+    monkeypatch.setattr(pa_mod_dispatch, "analyze_program_capture", spy)
     monkeypatch.setattr(v2evidence, "bass_evidence", lambda *_args: None)
     analyze = v2evidence.bind_production_analyze(
         resolve_calibration=lambda setup, device: None, meta={},
@@ -625,13 +610,10 @@ def test_production_analyze_mic_tier_defaults_to_phone_when_no_calibration_resol
 
 
 def test_production_analyze_mic_tier_handles_a_bare_calibration_curve_record(monkeypatch):
-    from jasper.audio_measurement import program_analysis as pa_mod
+    from jasper.audio_measurement.program_analysis import dispatch as pa_mod_dispatch
     from jasper.audio_measurement.calibration import CalibrationCurve
     from jasper.audio_measurement.program import build_verify_program
-    from jasper.audio_measurement.program_analysis import (
-        MeasurementGeometry,
-        MeasurementPriors,
-    )
+    from jasper.audio_measurement.program_analysis.model import MeasurementGeometry, MeasurementPriors
 
     seen: dict[str, Any] = {}
 
@@ -640,7 +622,7 @@ def test_production_analyze_mic_tier_handles_a_bare_calibration_curve_record(mon
         seen["priors"] = priors
         return "analysis"
 
-    monkeypatch.setattr(pa_mod, "analyze_program_capture", spy)
+    monkeypatch.setattr(pa_mod_dispatch, "analyze_program_capture", spy)
     monkeypatch.setattr(v2evidence, "bass_evidence", lambda *_args: None)
     bare_curve = CalibrationCurve(
         freqs_hz=[20.0, 20000.0], correction_db=[0.0, 0.0],
@@ -667,15 +649,12 @@ def test_uncalibrated_warn_reports_the_setup_the_phone_actually_sent(
     never carry a serial."""
     import logging as _logging
 
-    from jasper.audio_measurement import program_analysis as pa_mod
+    from jasper.audio_measurement.program_analysis import dispatch as pa_mod_dispatch
     from jasper.audio_measurement.program import build_verify_program
-    from jasper.audio_measurement.program_analysis import (
-        MeasurementGeometry,
-        MeasurementPriors,
-    )
+    from jasper.audio_measurement.program_analysis.model import MeasurementGeometry, MeasurementPriors
 
     monkeypatch.setattr(
-        pa_mod, "analyze_program_capture", lambda *a, **k: "analysis"
+        pa_mod_dispatch, "analyze_program_capture", lambda *a, **k: "analysis"
     )
     monkeypatch.setattr(v2evidence, "bass_evidence", lambda *_args: None)
     analyze = v2evidence.bind_production_analyze(
@@ -774,12 +753,9 @@ def test_plan_flow_stored_calibration_lands_in_the_analyze_call_and_evidence(
     sends."""
     import logging as _logging
 
-    from jasper.audio_measurement import program_analysis as pa_mod
+    from jasper.audio_measurement.program_analysis import dispatch as pa_mod_dispatch
     from jasper.audio_measurement.program import build_verify_program
-    from jasper.audio_measurement.program_analysis import (
-        MeasurementGeometry,
-        MeasurementPriors,
-    )
+    from jasper.audio_measurement.program_analysis.model import MeasurementGeometry, MeasurementPriors
 
     record = _seed_household_mic(tmp_path, monkeypatch)
 
@@ -790,7 +766,7 @@ def test_plan_flow_stored_calibration_lands_in_the_analyze_call_and_evidence(
         seen["calibration"] = calibration
         return "analysis"
 
-    monkeypatch.setattr(pa_mod, "analyze_program_capture", spy)
+    monkeypatch.setattr(pa_mod_dispatch, "analyze_program_capture", spy)
     monkeypatch.setattr(v2evidence, "bass_evidence", lambda *_args: None)
 
     meta: dict[str, Any] = {}
@@ -829,12 +805,9 @@ def test_plan_flow_stored_calibration_refuses_on_device_mismatch(
     Dayton iMM-6C."""
     import logging as _logging
 
-    from jasper.audio_measurement import program_analysis as pa_mod
+    from jasper.audio_measurement.program_analysis import dispatch as pa_mod_dispatch
     from jasper.audio_measurement.program import build_verify_program
-    from jasper.audio_measurement.program_analysis import (
-        MeasurementGeometry,
-        MeasurementPriors,
-    )
+    from jasper.audio_measurement.program_analysis.model import MeasurementGeometry, MeasurementPriors
 
     record = _seed_household_mic(tmp_path, monkeypatch)
 
@@ -845,7 +818,7 @@ def test_plan_flow_stored_calibration_refuses_on_device_mismatch(
         seen["calibration"] = calibration
         return "analysis"
 
-    monkeypatch.setattr(pa_mod, "analyze_program_capture", spy)
+    monkeypatch.setattr(pa_mod_dispatch, "analyze_program_capture", spy)
     monkeypatch.setattr(v2evidence, "bass_evidence", lambda *_args: None)
 
     meta: dict[str, Any] = {}

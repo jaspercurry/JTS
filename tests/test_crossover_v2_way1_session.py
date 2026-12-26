@@ -31,7 +31,8 @@ from jasper.active_speaker.crossover_v2.journey import (
     PHASE_TIMING,
     PHASE_MEASURE,
 )
-from jasper.audio_measurement.program_analysis import MeasurementPriors, analyze_program_capture
+from jasper.audio_measurement.program_analysis.model import MeasurementPriors
+from jasper.audio_measurement.program_analysis.dispatch import analyze_program_capture
 from jasper.audio_measurement.program_analysis.dispatch import MEASURE_PAIR_SINGLE_DRIVER
 
 from tests.crossover_v2_fixtures import (
@@ -159,7 +160,7 @@ def test_the_one_way_preset_emits_a_protected_neutral_program_graph():
     """One program channel to the one physical output, captured at the ring's
     full width; the tweeter protection proof is ABSENT rather than waived — no
     branch here is what it protects."""
-    from jasper.active_speaker.camilla_yaml import emit_active_speaker_program_config
+    from jasper.active_speaker.camilla_yaml.emit_program import emit_active_speaker_program_config
 
     config = yaml_lib.safe_load(emit_active_speaker_program_config(
         _one_way_preset(),

@@ -19,10 +19,8 @@ from jasper.active_speaker.linearization_fit import FitVocabulary
 from jasper.audio_measurement import program_analysis
 from jasper.audio_measurement.admission.excitation_admission import FrequencyBand
 from jasper.audio_measurement.program import RoleBand, build_measure_program
-from jasper.audio_measurement.program_analysis import (
-    MeasurementPriors,
-    analyze_program_capture,
-)
+from jasper.audio_measurement.program_analysis.model import MeasurementPriors
+from jasper.audio_measurement.program_analysis.dispatch import analyze_program_capture
 from jasper.audio_measurement.program_analysis.model import ANALYSIS_NFFT
 
 from tests.test_audio_measurement_program_analysis import (

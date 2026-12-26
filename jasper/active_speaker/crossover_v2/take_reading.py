@@ -25,7 +25,7 @@ from jasper.audio_measurement.deconv import DEFAULT_POST_ARRIVAL_MS
 from jasper.audio_measurement.excess_phase import GD_SPAN_OCT
 from jasper.audio_measurement.gating import PHASE_GATE_LEAD_MS
 from jasper.audio_measurement.analysis import smooth_fractional_octave
-from jasper.audio_measurement.program_analysis import polarity_label
+from jasper.audio_measurement.program_analysis.response import polarity_label
 from jasper.audio_measurement.impulse_reading import (
     ETC_SPAN_FRACTION, NOISE_BEFORE_ONSET_MS, ONSET_BELOW_PEAK_DB, energy_time_db, impulse_shape,
     log_grid_hz, magnitude_db, step_response, timing_by_frequency, trusted_band_hz,

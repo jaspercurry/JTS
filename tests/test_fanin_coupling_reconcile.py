@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from jasper.active_speaker.camilla_yaml import emit_active_speaker_parked_config
+from jasper.active_speaker.camilla_yaml.emit_parked import emit_active_speaker_parked_config
 from jasper.camilla.client import CamillaUnavailable
 from jasper.cli import fanin_coupling_reconcile
 from jasper.fanin import ring_header

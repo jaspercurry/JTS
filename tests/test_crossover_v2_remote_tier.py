@@ -31,10 +31,7 @@ from jasper.active_speaker.crossover_v2.capture_plan import (
     POSITION_ROLE_KEY,
     position_angle_deg,
 )
-from jasper.active_speaker.crossover_v2.spatial import (
-    POSITION_ROLE_OFFAX,
-    POSITION_ROLE_ONAX,
-)
+from jasper.active_speaker.crossover_v2.measure_spec import POSITION_ROLE_OFFAX, POSITION_ROLE_ONAX
 from jasper.active_speaker.crossover_v2.contracts import CrossoverV2FlowError
 from jasper.active_speaker.crossover_v2.capture_source import (
     CaptureBeginDeferred,

@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from jasper.active_speaker.camilla_yaml import emit_active_speaker_baseline_config
+from jasper.active_speaker.camilla_yaml.emit_baseline import emit_active_speaker_baseline_config
 from jasper.active_speaker.camilla_yaml.gates import (
     EMIT_GATE_TWEETER_CROSSOVER_BELOW_DECLARED_FLOOR,
     _assert_tweeter_crossover_honours_declared_floor,

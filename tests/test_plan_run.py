@@ -59,7 +59,7 @@ from jasper.audio_measurement.program import (
     ExcitationProgram, RoleBand, build_level_probe_program, build_measure_program, build_summed_level_probe_program,
     is_level_probe,
 )
-from jasper.audio_measurement.program_analysis import ProgramAnalysis
+from jasper.audio_measurement.program_analysis.model import ProgramAnalysis
 from jasper.audio_measurement.wired_capture import WIRED_POST_ROLL_S
 from jasper.camilla.volume_owner import ClaimKind, volume_owner
 from jasper.platform.json_fields import CodedFieldError

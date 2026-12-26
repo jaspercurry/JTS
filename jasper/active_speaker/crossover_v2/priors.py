@@ -13,13 +13,10 @@ from typing import Any, Mapping, Sequence
 
 from ..branch_chain import crossover_response_complex, radiating_band_hz
 from ..crossover_section import sections_by_role
-from ..camilla_yaml import role_polarity
+from jasper.active_speaker.camilla_yaml.topology import role_polarity
 from jasper.audio_measurement.program_analysis.model import SummedAlignmentReference
 from jasper.audio_measurement.comparison_bands import overlap_band_hz
-from jasper.audio_measurement.program_analysis import (
-    AppliedAlignment,
-    MeasurementPriors,
-)
+from jasper.audio_measurement.program_analysis.model import AppliedAlignment, MeasurementPriors
 
 __all__ = [
     "role_transfers",

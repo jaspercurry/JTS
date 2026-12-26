@@ -12,6 +12,10 @@ import pytest
 
 from jasper.audio_measurement.gating import FLOOR_SEARCH_BOUND
 from jasper.active_speaker.crossover_v2 import pose_curve, spatial
+from jasper.active_speaker.crossover_v2 import contracts as spatial_contracts
+from jasper.active_speaker.crossover_v2 import measure_spec as spatial_measure_spec
+from jasper.active_speaker import measurement_programs as spatial_measurement_programs
+from jasper.active_speaker.crossover_v2.spatial import records as spatial_records
 from jasper.active_speaker.crossover_v2.contracts import (
     MEASURE_KINDS,
 )
@@ -23,9 +27,8 @@ from jasper.active_speaker.crossover_v2.position_cycle import (
 from jasper.active_speaker.measurement_programs import POSE_KIND_BEARING, POSE_KIND_SEAT, gate_exemption
 from jasper.audio_measurement import program
 from jasper.audio_measurement.admission.excitation_admission import FrequencyBand
-from jasper.audio_measurement.program_analysis import (
-    MeasurementGeometry, MeasurementPriors, analyze_program_capture,
-)
+from jasper.audio_measurement.program_analysis.model import MeasurementGeometry, MeasurementPriors
+from jasper.audio_measurement.program_analysis.dispatch import analyze_program_capture
 from tests.test_audio_measurement_program_analysis import FC_HZ, SR, _band_impulse, _synthesize
 from tests.crossover_v2_fixtures import smooth_pose_curve
 from tests.crossover_v2_banked_round import (
@@ -45,8 +48,8 @@ def _cloud_record(**overrides):
         "position_id": "cloud_measure_03", "phase": PHASE_VERIFY,
         "index": 3, "attempt": 7, "prompt": "stand here", "wide": False,
         "role": "onax",
-        "geometry": spatial.PositionGeometry(
-            axis=spatial.POSITION_AXIS_HORIZONTAL, degrees=-7,
+        "geometry": spatial_measure_spec.PositionGeometry(
+            axis=spatial_contracts.POSITION_AXIS_HORIZONTAL, degrees=-7,
             mark_distance_m=1.0,
         ),
         "captured_at": 1.0, "session_id": "sess", "gate_window_ms": 12.0,
@@ -90,8 +93,8 @@ def _pose_record(**overrides):
         "run_id": "sess", "graph_fingerprint": "fp-applied",
         "captured_at": "2026-08-26T00:00:00Z", "wav_sha256": "abc",
     }
-    geometry = spatial.PositionGeometry(
-        spatial.POSITION_AXIS_HORIZONTAL, -22, spatial.MARK_DISTANCE_M,
+    geometry = spatial_measure_spec.PositionGeometry(
+        spatial_contracts.POSITION_AXIS_HORIZONTAL, -22, spatial_measurement_programs.MARK_DISTANCE_M,
         overrides.pop("vertical_deg", 0),
     )
     return lateral_pose_record(
@@ -292,8 +295,8 @@ def test_the_pose_record_banks_one_curve_per_driver_it_measured():
             role="offax", offset_cm=25.0, at_mark=False,
             curves=(_curve("woofer"), _curve("tweeter")),
         ),
-        geometry=spatial.PositionGeometry(
-            spatial.POSITION_AXIS_HORIZONTAL, -22, spatial.MARK_DISTANCE_M,
+        geometry=spatial_measure_spec.PositionGeometry(
+            spatial_contracts.POSITION_AXIS_HORIZONTAL, -22, spatial_measurement_programs.MARK_DISTANCE_M,
         ),
         lateral_consumer="fc_selector", run_id="sess",
         graph_fingerprint="fp-applied", captured_at="2026-08-26T00:00:00Z",
@@ -312,7 +315,7 @@ def test_a_pose_records_the_elevation_it_was_GIVEN_on_the_horizontal_axis(
 
     assert record["vertical_deg"] == vertical_deg
     assert record["position_deg"] == -22
-    assert record["position_axis"] == spatial.POSITION_AXIS_HORIZONTAL
+    assert record["position_axis"] == spatial_contracts.POSITION_AXIS_HORIZONTAL
     assert _pose_record()["vertical_deg"] == 0
 
 
@@ -320,12 +323,12 @@ def test_a_pose_records_the_elevation_it_was_GIVEN_on_the_horizontal_axis(
     ("geometry", "fields"),
     [
         (
-            spatial.PositionGeometry(spatial.POSITION_AXIS_HORIZONTAL, 7, spatial.MARK_DISTANCE_M),
+            spatial_measure_spec.PositionGeometry(spatial_contracts.POSITION_AXIS_HORIZONTAL, 7, spatial_measurement_programs.MARK_DISTANCE_M),
             {"pose_kind": "bearing", "mark_distance_m": 1.0, "gating_applied": False},
         ),
         (
-            spatial.PositionGeometry(
-                spatial.POSITION_AXIS_HORIZONTAL, 0, None, kind="seat",
+            spatial_measure_spec.PositionGeometry(
+                spatial_contracts.POSITION_AXIS_HORIZONTAL, 0, None, kind="seat",
                 seat_offset_m=(0.3, 0.0, 0.0),
             ),
             {
@@ -334,7 +337,7 @@ def test_a_pose_records_the_elevation_it_was_GIVEN_on_the_horizontal_axis(
             },
         ),
         (
-            spatial.PositionGeometry(spatial.POSITION_AXIS_HORIZONTAL, 0, 0.3, kind="close"),
+            spatial_measure_spec.PositionGeometry(spatial_contracts.POSITION_AXIS_HORIZONTAL, 0, 0.3, kind="close"),
             {
                 "pose_kind": "close", "seat_offset_m": None,
                 "mark_distance_m": 0.3, "gating_applied": False,
@@ -356,7 +359,7 @@ def _sweep_segment(kind: str, role: str | None, f1_hz: float, f2_hz: float):
 
 
 def _response(role: str, freqs, tf):
-    from jasper.audio_measurement.program_analysis import DriverResponse
+    from jasper.audio_measurement.program_analysis.model import DriverResponse
 
     return DriverResponse(
         role=role, freqs_hz=np.asarray(freqs, dtype=float),
@@ -409,7 +412,7 @@ def test_every_shape_of_analysis_banks_its_complex_response(
     for source in sources.values():
         source.gating.update(window_ms=7.0, floor_source=FLOOR_SEARCH_BOUND)
 
-    records = spatial.analysis_curve_records(analysis, prog)
+    records = spatial_records.analysis_curve_records(analysis, prog)
 
     assert [record["role"] for record in records] == expected_roles
     for record in records:
@@ -443,7 +446,7 @@ def test_a_summed_speaker_take_banks_both_windows(kind, windows):
     def banked(reason):
         analysis = analyze_program_capture(prog, capture, rate, priors=MeasurementPriors(),
                                            geometry=MeasurementGeometry(gate_exempt_reason=reason))
-        return spatial.analysis_curve_records(analysis, prog)
+        return spatial_records.analysis_curve_records(analysis, prog)
 
     records = banked(gate_exemption(kind))
 
@@ -466,7 +469,7 @@ def test_a_measure_take_whose_repeat_dropped_out_banks_the_windows_it_read():
     analysis = analyze_program_capture(prog, capture, SR, priors=MeasurementPriors(crossover_fc_hz=FC_HZ))
     woofer = analysis.driver_responses[0]
 
-    records = spatial.analysis_curve_records(analysis, prog)
+    records = spatial_records.analysis_curve_records(analysis, prog)
 
     assert [response.gating["applied"] for response in (woofer, *woofer.repeat_responses)] == [True, True, False]
     assert [(record["role"], record["window"], len(record["repeat_curves"])) for record in records] == [
@@ -486,8 +489,8 @@ def test_an_analysis_that_measured_no_response_banks_an_empty_list():
         _sweep_segment(program.KIND_SWEEP, "tweeter", 300.0, 20000.0),
     )
 
-    assert spatial.analysis_curve_records(check, program_with_bands) == []
-    assert spatial.analysis_curve_records(unbanded, program_with_bands) == []
+    assert spatial_records.analysis_curve_records(check, program_with_bands) == []
+    assert spatial_records.analysis_curve_records(unbanded, program_with_bands) == []
 
 
 _A_BANKED_CURVE = {
@@ -527,7 +530,7 @@ def test_a_take_states_which_phase_composition_its_curves_carry(
     record = _phase_record(
         phase=analysis_phase,
         claim=TakeClaim(
-            phase_composition=spatial.phase_composition(
+            phase_composition=spatial_records.phase_composition(
                 SimpleNamespace(
                     phase=analysis_phase, configured_path_composed=composed,
                 ),

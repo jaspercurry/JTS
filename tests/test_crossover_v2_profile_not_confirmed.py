@@ -188,7 +188,7 @@ def test_classifier_gives_a_wired_spl_ceiling_trip_its_own_code():
 
 
 def test_classifier_preserves_typed_conditioning_slug():
-    from jasper.audio_measurement.program_analysis import ConfiguredPathConditioningError
+    from jasper.audio_measurement.program_analysis.model import ConfiguredPathConditioningError
     from jasper.audio_measurement.program_analysis.model import (
         ILL_CONDITIONED_PROTECTION_DEEMBEDDING,
     )
@@ -203,7 +203,7 @@ def test_classifier_preserves_typed_conditioning_slug():
 
 def test_the_two_conditioning_branches_name_two_different_levers():
     """A refusal must not send the household to a dead control (#1820)."""
-    from jasper.audio_measurement.program_analysis import ConfiguredPathConditioningError
+    from jasper.audio_measurement.program_analysis.model import ConfiguredPathConditioningError
     from jasper.audio_measurement.program_analysis.model import (
         ILL_CONDITIONED_PROTECTION_DEEMBEDDING,
     )

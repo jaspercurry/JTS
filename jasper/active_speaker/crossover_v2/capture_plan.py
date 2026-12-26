@@ -33,11 +33,8 @@ from .contracts import (
     CrossoverV2FlowError,
 )
 from .measure_spec import MeasureSpec
-from .spatial import (
-    MARK_DISTANCE_M,
-    POSITION_ROLE_ONAX,
-    PositionGeometry,
-)
+from jasper.active_speaker.measurement_programs import MARK_DISTANCE_M
+from jasper.active_speaker.crossover_v2.measure_spec import POSITION_ROLE_ONAX, PositionGeometry
 from .refusal_copy import CrossoverV2Refused
 
 # Metadata/index budget; WAVs are stored per take. Supports 11 poses × 3 candidates × 3 levels.

@@ -44,10 +44,14 @@ from jasper.active_speaker.commissioning_evidence_store import (
 )
 from jasper.active_speaker import angle_capture, bundles, measurement_programs
 from jasper.active_speaker.measurement_programs import Pose
-from jasper.active_speaker.crossover_v2 import spatial
+from jasper.active_speaker.crossover_v2 import contracts as spatial_contracts
+from jasper.audio_measurement import evidence_grid as spatial_evidence_grid
+from jasper.audio_measurement.design_axis import DESIGN_AXIS_DEG
+from jasper.active_speaker.crossover_v2 import measure_spec as spatial_measure_spec
+from jasper.active_speaker import measurement_programs as spatial_measurement_programs
+from jasper.active_speaker.crossover_v2 import pose_curve as spatial_pose_curve
 from jasper.active_speaker.crossover_v2.capture_plan import position_geometry
 from jasper.active_speaker.crossover_v2.contracts import (
-    DESIGN_AXIS_DEG,
     DRIVER_ROLE_TWEETER,
     DRIVER_ROLE_WOOFER,
 )
@@ -101,8 +105,8 @@ _SOLO_GATE_MS = 15.0
 VERIFY_GRID_HZ = np.geomspace(SOLO_BAND_HZ[0], SOLO_BAND_HZ[1], 301)
 
 #: A seat take covers the full band.
-SEAT_BAND_HZ = spatial.LATERAL_EVIDENCE_BAND_HZ
-SEAT_GRID_HZ = spatial.lateral_evidence_grid_hz()
+SEAT_BAND_HZ = spatial_evidence_grid.LATERAL_EVIDENCE_BAND_HZ
+SEAT_GRID_HZ = spatial_evidence_grid.lateral_evidence_grid_hz()
 
 #: Synthetic: it only has to sit inside :data:`SOLO_BAND_HZ`.
 _CROSSOVER_HZ = 1800.0
@@ -117,7 +121,7 @@ def _lr4(freqs_hz: np.ndarray, *, highpass: bool) -> np.ndarray:
     return butter2**2
 
 
-def _pose_curves(mode: str) -> tuple[spatial.LateralPoseCurve, ...]:
+def _pose_curves(mode: str) -> tuple[spatial_pose_curve.LateralPoseCurve, ...]:
     branches = (
         (("full_range", np.ones_like(SOLO_GRID_HZ, dtype=complex)),)
         if mode == MODE_WAY1 else (
@@ -134,12 +138,12 @@ def _pose_curves(mode: str) -> tuple[spatial.LateralPoseCurve, ...]:
 
 
 def _solo_curves(mode: str) -> list[dict[str, Any]]:
-    return [spatial.pose_curve_record(curve) for curve in _pose_curves(mode)]
+    return [spatial_pose_curve.pose_curve_record(curve) for curve in _pose_curves(mode)]
 
 
 def _tilted(
-    curves: tuple[spatial.LateralPoseCurve, ...], db_per_octave: float,
-) -> tuple[spatial.LateralPoseCurve, ...]:
+    curves: tuple[spatial_pose_curve.LateralPoseCurve, ...], db_per_octave: float,
+) -> tuple[spatial_pose_curve.LateralPoseCurve, ...]:
     if not db_per_octave:
         return curves
     return tuple(
@@ -198,9 +202,9 @@ class LateralPose:
     role: str
     offset_cm: float
     at_mark: bool
-    curves: tuple[spatial.LateralPoseCurve, ...]
+    curves: tuple[spatial_pose_curve.LateralPoseCurve, ...]
 
-    def curve(self, role: str) -> spatial.LateralPoseCurve | None:
+    def curve(self, role: str) -> spatial_pose_curve.LateralPoseCurve | None:
         for curve in self.curves:
             if curve.role == role:
                 return curve
@@ -208,7 +212,7 @@ class LateralPose:
 
 
 def pose_kind_fields(
-    geometry: spatial.PositionGeometry, *, gating_applied: bool | None = None,
+    geometry: spatial_measure_spec.PositionGeometry, *, gating_applied: bool | None = None,
 ) -> dict[str, Any]:
     return {
         "mark_distance_m": geometry.mark_distance_m,
@@ -281,7 +285,7 @@ def cloud_position_record(
     prompt: str,
     wide: bool,
     role: str,
-    geometry: spatial.PositionGeometry,
+    geometry: spatial_measure_spec.PositionGeometry,
     captured_at: float,
     session_id: str,
     gate_window_ms: float | None,
@@ -322,7 +326,7 @@ def cloud_position_record(
 def lateral_pose_record(
     pose: LateralPose,
     *,
-    geometry: spatial.PositionGeometry,
+    geometry: spatial_measure_spec.PositionGeometry,
     lateral_consumer: str,
     run_id: str,
     graph_fingerprint: str,
@@ -343,13 +347,13 @@ def lateral_pose_record(
         "prompt": pose.prompt,
         "role": pose.role,
         "position_deg": int(geometry.degrees),
-        "position_axis": spatial.POSITION_AXIS_HORIZONTAL,
+        "position_axis": spatial_contracts.POSITION_AXIS_HORIZONTAL,
         "vertical_deg": int(geometry.vertical_deg),
         "offset_cm": float(pose.offset_cm),
         "at_mark": bool(pose.at_mark),
         "lateral_consumer": lateral_consumer,
         "captured_at": captured_at,
-        "curves": [spatial.pose_curve_record(curve) for curve in pose.curves],
+        "curves": [spatial_pose_curve.pose_curve_record(curve) for curve in pose.curves],
         **pose_kind_fields(geometry, gating_applied=gating_applied),
     }
 
@@ -380,7 +384,7 @@ def phase_capture_record(
         "captured_at": captured_at,
         "prompt": prompt,
         "position_deg": DESIGN_AXIS_DEG,
-        "position_axis": spatial.POSITION_AXIS_HORIZONTAL,
+        "position_axis": spatial_contracts.POSITION_AXIS_HORIZONTAL,
         "vertical_deg": 0,
         "pose_kind": measurement_programs.POSE_KIND_BEARING,
         "curves": [dict(curve) for curve in curves],
@@ -418,7 +422,7 @@ def timing_take_record(
         "stimulus_id": stimulus_id,
         "prompt": prompt,
         "position_deg": DESIGN_AXIS_DEG,
-        "position_axis": spatial.POSITION_AXIS_HORIZONTAL,
+        "position_axis": spatial_contracts.POSITION_AXIS_HORIZONTAL,
         "vertical_deg": 0,
         "pose_kind": measurement_programs.POSE_KIND_BEARING,
         "captured_at": captured_at,
@@ -430,10 +434,10 @@ def timing_take_record(
     }
 
 
-_DESIGN_AXIS_GEOMETRY = spatial.PositionGeometry(
-    axis=spatial.POSITION_AXIS_HORIZONTAL,
+_DESIGN_AXIS_GEOMETRY = spatial_measure_spec.PositionGeometry(
+    axis=spatial_contracts.POSITION_AXIS_HORIZONTAL,
     degrees=0,
-    mark_distance_m=spatial.MARK_DISTANCE_M,
+    mark_distance_m=spatial_measurement_programs.MARK_DISTANCE_M,
 )
 
 
@@ -458,8 +462,8 @@ def bank_measure_round(
                 prompt="", role="", offset_cm=0.0, at_mark=True,
                 curves=_tilted(_pose_curves(mode), float(rung)),
             ),
-            geometry=spatial.PositionGeometry(
-                spatial.POSITION_AXIS_HORIZONTAL, 7, spatial.MARK_DISTANCE_M,
+            geometry=spatial_measure_spec.PositionGeometry(
+                spatial_contracts.POSITION_AXIS_HORIZONTAL, 7, spatial_measurement_programs.MARK_DISTANCE_M,
             ),
             lateral_consumer="fc_selector",
             claim=TakeClaim(candidate_id=candidate_id), **stamp,
@@ -512,7 +516,7 @@ def bank_verify_round(
         phase_capture_record(
             phase=PHASE_VERIFY, index=1, attempt=1,
             curves=[
-                spatial.pose_curve_record(
+                spatial_pose_curve.pose_curve_record(
                     smooth_pose_curve(
                         role="summed", freqs_hz=VERIFY_GRID_HZ,
                         complex_tf=10.0 ** (measured / 20.0),
@@ -638,7 +642,7 @@ def bank_executor_take(root, monkeypatch, *, program=None, raw_record=None, anal
                 if analysis_error is not None:
                     raise analysis_error
                 return analysis
-            patch.setattr("jasper.audio_measurement.program_analysis.analyze_program_capture", analyzed)
+            patch.setattr("jasper.audio_measurement.program_analysis.dispatch.analyze_program_capture", analyzed)
             patch.setattr("jasper.web.correction_crossover_v2_evidence.bass_evidence", lambda *_args: None)
             patch.setattr("jasper.web.correction_crossover_v2_evidence.distortion_evidence", lambda *_args: None)
         info = open_bundle(mono_output_topology(), calibration_id="", sessions_dir=root / "sessions")

@@ -12,7 +12,7 @@ import pytest
 from jasper.active_speaker.branch_chain import crossover_response_complex
 from jasper.active_speaker.crossover_section import sections_by_role
 from jasper.audio_measurement.comparison_bands import overlap_band_hz
-from jasper.audio_measurement.program_analysis import ALIGNMENT_OK
+from jasper.audio_measurement.program_analysis.model import ALIGNMENT_OK
 from jasper.audio_measurement.program_analysis.response import (
     _ripple_db,
     predicted_branch_sum,

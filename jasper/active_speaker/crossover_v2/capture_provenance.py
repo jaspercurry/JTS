@@ -12,14 +12,15 @@ from jasper.active_speaker.profile import SIDES_BY_LAYOUT
 from jasper.audio_measurement.evidence_identity import json_fingerprint
 from jasper.audio_measurement.measurement_geometry import DeclaredGeometry
 from jasper.audio_measurement.program import ExcitationProgram, KIND_SWEEP, KIND_SUMMED_SWEEP
-from jasper.audio_measurement.program_analysis import analysis_diagnostic_summary
+from jasper.audio_measurement.program_analysis.summary import analysis_diagnostic_summary
 from jasper.audio_measurement.trusted_band import trusted_band
 from jasper.platform.json_fields import finite_json
 from ..measurement_programs import POSE_KIND_SEAT
 from .measure_spec import CANDIDATE_SCOPES
 from .planning import analysis_json
 from .pose_curve import WINDOW_GATED, WINDOW_UNGATED
-from .spatial import MARK_DISTANCE_M, analysis_curve_records
+from jasper.active_speaker.measurement_programs import MARK_DISTANCE_M
+from jasper.active_speaker.crossover_v2.spatial.records import analysis_curve_records
 
 
 def analysis_blocks(

@@ -24,14 +24,14 @@ from jasper.active_speaker.crossover_v2.record_index import measurement_document
 from jasper.active_speaker.crossover_v2.round_inputs import (
     PACKET_FILENAME, read_run_manifest, round_artifact_dir, round_inputs, with_records,
 )
-from jasper.active_speaker.crossover_v2.spatial import analysis_curve_records
+from jasper.active_speaker.crossover_v2.spatial.records import analysis_curve_records
 from jasper.active_speaker.round_bookkeeping import run_bookkeeping
 from jasper.active_speaker.round_facts import round_facts
 from jasper.active_speaker.speaker_fit import BOOST_ON_FEW_POSITIONS, speaker_fit
 from jasper.active_speaker.tuning_calls import BIN, TUNE
 from jasper.audio_measurement.admission.excitation_admission import FrequencyBand
 from jasper.audio_measurement.program import RoleBand, build_measure_program
-from jasper.audio_measurement.program_analysis import DriverResponse, ProgramAnalysis
+from jasper.audio_measurement.program_analysis.model import DriverResponse, ProgramAnalysis
 from jasper.cli import tune
 from jasper.cli.tune_fit import TRIM_ROLE_WITHOUT_FILTER
 

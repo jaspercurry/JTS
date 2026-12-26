@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Collection, Mapping, Sequence
 from typing import Any, Literal
 
-from ..camilla_yaml import ProgramHeadroomExhausted
+from jasper.active_speaker.camilla_yaml.filters import ProgramHeadroomExhausted
 from ..candidate_bank import BankedCandidate, CandidateBankRefusal
 from ..candidate_parts import emitted_config
 from ..measured_crossover_candidate import (

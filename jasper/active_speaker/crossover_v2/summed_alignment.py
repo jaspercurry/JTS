@@ -20,7 +20,7 @@ from jasper.active_speaker.camilla_names import driver_baseline_gain_name, drive
 from jasper.active_speaker.graph_safety import view_from_camilla_dict
 from jasper.audio_measurement.household_mic import resolve_setup_calibration
 from jasper.audio_measurement.program import ExcitationProgram
-from jasper.audio_measurement.program_analysis import analyze_program_capture
+from jasper.audio_measurement.program_analysis.dispatch import analyze_program_capture
 from jasper.audio_measurement.program_analysis.model import SummedAlignmentReference
 from jasper.audio_measurement.wired_capture import decode_wav_to_mono
 from jasper.camilla.emit import emit_delay_filter
@@ -28,7 +28,7 @@ from jasper.camilla.graph_yaml import load_graph_yaml
 from jasper.platform.log_event import log_event
 from jasper.output.speaker_layout import measurement_target_id
 
-from .contracts import on_design_axis
+from jasper.audio_measurement.design_axis import on_design_axis
 from .measurement_context import capture_basis
 from .priors import configured_crossover_transfers
 from .record_index import Measurement, measurement_documents, measurement_reader, played_graph_fingerprint, record_path

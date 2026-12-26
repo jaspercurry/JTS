@@ -42,12 +42,9 @@ from jasper.platform.biquad import (
 from jasper.platform.json_fields import canonical_json_bytes, finite_float, freeze_json, require_sha256_hex
 
 from .camilla_names import driver_delay_name as _driver_delay_name
-from .camilla_yaml import (
-    _channels_for_role,
-    _rear_stage_channels,
-    role_polarity,
-    emit_active_speaker_baseline_config,
-)
+from jasper.active_speaker.camilla_yaml.topology import _channels_for_role, role_polarity
+from jasper.active_speaker.camilla_yaml.decorate_rear import _rear_stage_channels
+from jasper.active_speaker.camilla_yaml.emit_baseline import emit_active_speaker_baseline_config
 from .crossover_v2.contracts import POLARITY_INVERT, POLARITY_KEEP
 from .graph_evidence import filter_params, filter_type
 from .graph_safety import unprotected_tweeter_outputs, view_from_yaml_dict

@@ -22,7 +22,7 @@ from jasper.audio_measurement.spatial_combine import BandSpread
 from ._common import DRIVER_CLASSES
 
 if TYPE_CHECKING:
-    from jasper.audio_measurement.program_analysis import DriverResponse
+    from jasper.audio_measurement.program_analysis.model import DriverResponse
 
 
 class ReasonCode(StrEnum):

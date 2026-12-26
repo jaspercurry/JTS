@@ -23,7 +23,7 @@ from jasper.active_speaker.measurement_programs import (
 )
 from jasper.active_speaker.run_manifest import RUN_MANIFEST_FILENAME, RoundSetRefused, pointer_rows, row_record_id, view_sets
 from jasper.active_speaker.baseline_profile import load_applied_baseline_profile_state
-from .contracts import on_design_axis
+from jasper.audio_measurement.design_axis import on_design_axis
 from .journey import PHASE_TIMING
 from jasper.active_speaker.candidate_bank import _candidate_roots, _directories
 from jasper.active_speaker.commissioning_evidence_store import EVIDENCE_ROOT

@@ -12,7 +12,7 @@ from __future__ import annotations
 import pytest
 
 from jasper.active_speaker.baseline_profile import profile_blend_correction
-from jasper.active_speaker.camilla_yaml import emit_active_speaker_baseline_config
+from jasper.active_speaker.camilla_yaml.emit_baseline import emit_active_speaker_baseline_config
 from jasper.active_speaker.profile import ActiveSpeakerConfigError
 
 from tests.crossover_v2_fixtures import _preset

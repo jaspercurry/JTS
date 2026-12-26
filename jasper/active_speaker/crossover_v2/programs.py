@@ -120,7 +120,7 @@ def compose_summed_program(excitation: SessionExcitation, spec: Any,
 def _solo_take(excitation: SessionExcitation, spec: Any) -> tuple[RoleBand, float, int]:
     """A driver pose's target and band, its take's ceiling (full scale under the
     target's cap and the run's fader), and the width of the graph that plays it."""
-    from ..camilla_yaml import program_channel_count  # lazy: import cost, the emitter package for one max()
+    from jasper.active_speaker.camilla_yaml.pipeline import program_channel_count  # lazy: import cost, the emitter package for one max()
 
     target = solo_target(spec)
     return (RoleBand(target, 0, excitation.target_bands[target]),

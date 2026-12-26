@@ -15,7 +15,7 @@ from jasper.output.topology import OutputTopology
 from jasper.output.topology_store import load_output_topology_strict
 from jasper.platform.id_prefix import ids_named
 
-from .camilla_yaml import ProgramHeadroomExhausted
+from jasper.active_speaker.camilla_yaml.filters import ProgramHeadroomExhausted
 from .candidate_bank import (
     BankedCandidate, CandidateBankRefusal, find_banked_candidate, load_applied_candidate, named_candidate_fingerprint,
     publish_authored_candidate,

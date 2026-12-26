@@ -76,7 +76,7 @@ from jasper.audio_measurement.series_stats import band_change_db
 from jasper.platform.json_fields import finite_float
 
 from ._prescription_common import Advisory, advise
-from .contracts import on_design_axis
+from jasper.audio_measurement.design_axis import on_design_axis
 from .evidence_packet.incumbent import applied_profile_source
 from .measure_spec import branch_target_ids_for
 from .measurement_context import capture_basis, compare_capture_basis, shaped_capture_basis

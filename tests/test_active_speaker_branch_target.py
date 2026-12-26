@@ -26,7 +26,7 @@ from jasper.active_speaker.linearization_fit import (
     fit_driver_linearization,
 )
 from jasper.active_speaker.linearization_envelope import compose_envelope
-from jasper.audio_measurement.program_analysis import DriverResponse
+from jasper.audio_measurement.program_analysis.model import DriverResponse
 
 _FREQS_HZ = np.linspace(100.0, 22_000.0, 4096)
 _FC_HZ = 2000.0

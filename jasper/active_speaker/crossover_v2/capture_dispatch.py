@@ -13,10 +13,7 @@ from typing import TYPE_CHECKING, Any, Mapping, NamedTuple
 from jasper.audio_measurement.program import (
     KIND_PILOT, KIND_SUMMED_SWEEP, KIND_SWEEP, STIMULUS_KINDS, is_level_probe,
 )
-from jasper.audio_measurement.program_analysis import (
-    ALIGNMENT_OK,
-    INTEGRITY_CHECK_SWEEP_HEARD,
-)
+from jasper.audio_measurement.program_analysis.model import ALIGNMENT_OK, INTEGRITY_CHECK_SWEEP_HEARD
 from jasper.audio_measurement.program_analysis.check import alignment_snr_gain_adjustment
 from jasper.audio_measurement.program_analysis.model import (
     DRIVER_SNR_ALIGNMENT_KEY, GAIN_MAX_DIGITAL_PEAK_DBFS, PILOT_MIN_SNR_DB,

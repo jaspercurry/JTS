@@ -27,7 +27,7 @@ from jasper.audio_measurement.evidence_reasons import (
 )
 from jasper.audio_measurement.gating import f_trusted_floor_hz
 from jasper.audio_measurement.program import DEFAULT_VERIFY_TAIL_S, build_verify_program, render_program_pcm
-from jasper.audio_measurement.program_analysis import analyze_program_capture
+from jasper.audio_measurement.program_analysis.dispatch import analyze_program_capture
 from jasper.audio_measurement.excitation import DECONV_PRE_GUARD_S
 from jasper.audio_measurement.program_analysis import dispatch as analysis_dispatch
 from jasper.audio_measurement.program_analysis.response import recorded_impulse
@@ -37,12 +37,22 @@ from jasper.audio_measurement.wired_capture import decode_wav_to_mono
 
 from jasper.audio_measurement.bundles import BUNDLE_SCHEMA_VERSION
 from jasper.active_speaker.crossover_v2 import feature_classifier as fx
+from jasper.active_speaker.crossover_v2.feature_classifier import captures as fx_captures
+from jasper.active_speaker.crossover_v2.feature_classifier import classify as fx_classify
+from jasper.active_speaker.crossover_v2.feature_classifier import compose as fx_compose
+from jasper.active_speaker.crossover_v2.feature_classifier import controls as fx_controls
+from jasper.audio_measurement import evidence_reasons as fx_evidence_reasons
+from jasper.active_speaker.crossover_v2 import feature_classification as fx_feature_classification
+from jasper.active_speaker.crossover_v2 import feature_optics as fx_feature_optics
+from jasper.active_speaker.crossover_v2 import gate_sweep as fx_gate_sweep
+from jasper.audio_measurement import gating as fx_gating
+from jasper.active_speaker.crossover_v2 import journey as fx_journey
+from jasper.active_speaker.crossover_v2.feature_classifier import ladders as fx_ladders
+from jasper.active_speaker.crossover_v2.feature_classifier import takes as fx_takes
 from jasper.active_speaker.crossover_v2.contracts import POSITION_EVIDENCE_KIND
-from jasper.active_speaker.crossover_v2.evidence_packet import (
-    CLASSIFICATION_ARTIFACT,
-    build_crossover_evidence_packet,
-    packet_feature_classifications,
-)
+from jasper.active_speaker.crossover_v2.evidence_packet.offline_reads import CLASSIFICATION_ARTIFACT
+from jasper.active_speaker.crossover_v2.evidence_packet.document import build_crossover_evidence_packet
+from jasper.active_speaker.crossover_v2.evidence_packet.readers import packet_feature_classifications
 from jasper.active_speaker.crossover_v2.feature_classification import (
     CLASSIFICATIONS,
     DEFECT_BOOSTABLE,
@@ -96,7 +106,7 @@ def _flat_ir() -> np.ndarray:
 def _resonant_ir(gain_db: float, q: float = 6.0, f0: float = RESONANCE_HZ) -> np.ndarray:
     from scipy.signal import lfilter
 
-    b, a = fx.biquad_peaking(f0, gain_db, q, SR)
+    b, a = fx_feature_optics.biquad_peaking(f0, gain_db, q, SR)
     return np.asarray(lfilter(b, a, _flat_ir()), dtype=np.float64)
 
 
@@ -146,7 +156,7 @@ def _bundle(
 
 def _classify(root: Path, ir: np.ndarray, **kwargs) -> dict:
     bundle, _ = _bundle(root, ir, **kwargs)
-    return fx.classify_round(fx.load_kept_captures(bundle))
+    return fx_classify.classify_round(fx_takes.load_kept_captures(bundle))
 
 
 @pytest.fixture(autouse=True)
@@ -220,12 +230,12 @@ _ROOM_ARRIVAL_GAIN = 0.5
 def test_a_reflection_inside_the_window_is_classified_as_the_room(tmp_path):
     ir = ep.add_delayed_copy(_flat_ir(), _ROOM_ARRIVAL_GAIN, _ROOM_ARRIVAL_MS, SR)
     bundle, _ = _bundle(tmp_path, ir)
-    captures = fx.load_kept_captures(bundle)
+    captures = fx_takes.load_kept_captures(bundle)
     # Pinned, not detected: the comb has dozens of rungs across the band.
-    artifact = fx.classify_round(captures, at=[RESONANCE_HZ])
+    artifact = fx_classify.classify_round(captures, at=[RESONANCE_HZ])
     row = artifact["rows"][0]
     assert row["egd_verdict"] == EGD_MIN_PHASE
-    assert row["gate_verdict"] == fx.GATE_MOVED
+    assert row["gate_verdict"] == fx_feature_classification.GATE_MOVED
     assert row["classification"] == ROOM
     (rung_key, loss), = row["excess_loss_vs_null"].items()
     assert abs(loss) > row["gate_slack"][rung_key]
@@ -249,10 +259,10 @@ _WIDE_LADDER_MS = (3.0, 5.0, 7.0, 9.0, 11.0)
 
 def test_a_commanded_gate_ladder_reports_per_rung_facts(tmp_path):
     bundle, _ = _bundle(tmp_path, _resonant_ir(+3.0))
-    captures = fx.load_kept_captures(bundle)
-    artifact = fx.classify_round(captures, at=[RESONANCE_HZ], gates_ms=_WIDE_LADDER_MS)
+    captures = fx_takes.load_kept_captures(bundle)
+    artifact = fx_classify.classify_round(captures, at=[RESONANCE_HZ], gates_ms=_WIDE_LADDER_MS)
     assert artifact["measurement"]["gate_ladder_ms"] == list(_WIDE_LADDER_MS)
-    assert artifact["measurement"]["gate_ms_primary"] == fx.DEFAULT_GATE_MS
+    assert artifact["measurement"]["gate_ms_primary"] == fx_classify.DEFAULT_GATE_MS
     row = artifact["rows"][0]
     rungs = row["gate_rungs"]
     assert set(rungs) == {f"{g:g}" for g in _WIDE_LADDER_MS}
@@ -279,7 +289,7 @@ def test_a_kept_take_missing_what_classification_reads_refuses_by_that_field(tmp
     path.write_text(json.dumps(record))
 
     with pytest.raises(EvidenceUnavailable) as caught:
-        fx.load_kept_captures(bundle)
+        fx_takes.load_kept_captures(bundle)
     assert caught.value.reason == TAKE_CURVES_NOT_BANKED
     assert (caught.value.detail["take_id"], caught.value.detail["field"]) == (record["take_id"], field)
 
@@ -289,12 +299,12 @@ def test_the_fdw_rungs_carry_pooled_db_and_centre_hz_for_both_cycle_counts(
 ):
     row = peak_artifact["rows"][0]
     rungs = row["fdw_rungs"]
-    assert set(rungs) == {f"{c:.0f}" for c in fx.FDW_CYCLES}
+    assert set(rungs) == {f"{c:.0f}" for c in fx_ladders.FDW_CYCLES}
     for entry in rungs.values():
         assert isinstance(entry["pooled_db"], float)
         assert isinstance(entry["centre_hz"], float)
-    assert peak_artifact["measurement"]["fdw_cycles"] == list(fx.FDW_CYCLES)
-    assert peak_artifact["measurement"]["fdw_taper"] == fx.FDW_TAPER
+    assert peak_artifact["measurement"]["fdw_cycles"] == list(fx_ladders.FDW_CYCLES)
+    assert peak_artifact["measurement"]["fdw_taper"] == fx_ladders.FDW_TAPER
 
 
 #: 1750 Hz is an exact null of this delay's two-path comb: (3 + 0.5) / 2 ms.
@@ -312,11 +322,11 @@ def test_fdw_5_excludes_a_reflection_the_fixed_gate_retains(tmp_path):
         _flat_ir(), _FDW_REFLECTION_GAIN, _FDW_REFLECTION_MS, SR
     )
     bundle, _ = _bundle(tmp_path, ir)
-    captures = fx.load_kept_captures(bundle)
-    artifact = fx.classify_round(captures, at=[_FDW_HF_NULL_HZ])
+    captures = fx_takes.load_kept_captures(bundle)
+    artifact = fx_classify.classify_round(captures, at=[_FDW_HF_NULL_HZ])
     row = artifact["rows"][0]
 
-    fixed_gate_db = row["gate_rungs"][f"{fx.DEFAULT_GATE_MS:.0f}"]["pooled_db"]
+    fixed_gate_db = row["gate_rungs"][f"{fx_classify.DEFAULT_GATE_MS:.0f}"]["pooled_db"]
     fdw5_db = row["fdw_rungs"]["5"]["pooled_db"]
     assert abs(fixed_gate_db) > 1.0, fixed_gate_db
     assert abs(fdw5_db) < abs(fixed_gate_db) / 4.0, (fdw5_db, fixed_gate_db)
@@ -327,16 +337,16 @@ def test_cycles_in_primary_gate_is_frequency_times_the_primary_window(
 ):
     row = peak_artifact["rows"][0]
     assert row["cycles_in_primary_gate"] == pytest.approx(
-        row["hz"] * fx.DEFAULT_GATE_MS * 1e-3
+        row["hz"] * fx_classify.DEFAULT_GATE_MS * 1e-3
     )
 
 
 def test_the_egd_window_source_names_the_gate_and_lead_it_reads(peak_artifact):
     source = peak_artifact["measurement"]["egd_window_source"]
     assert source == {
-        "kind": fx.EGD_WINDOW_KIND,
-        "gate_ms": fx.DEFAULT_GATE_MS,
-        "lead_ms": fx.PHASE_GATE_LEAD_MS,
+        "kind": fx_classify.EGD_WINDOW_KIND,
+        "gate_ms": fx_classify.DEFAULT_GATE_MS,
+        "lead_ms": fx_gating.PHASE_GATE_LEAD_MS,
     }
 
 
@@ -365,7 +375,7 @@ def test_a_single_rung_ladder_refuses_the_ladder_by_name_and_still_classifies(
     banked = _filed(capsys.readouterr().out)
 
     refusal = banked["measurement"]["gate_ladder_refused"]
-    assert refusal["reason"] == fx.GATE_LADDER_NEEDS_TWO_RUNGS
+    assert refusal["reason"] == fx_ladders.GATE_LADDER_NEEDS_TWO_RUNGS
     assert refusal["rungs_ms"] == [7.0]
     for row in banked["rows"]:
         assert row["gate_verdict"] == UNRESOLVED
@@ -442,8 +452,8 @@ def _composed(**overrides):
     }
     refusal = overrides.pop("ladder_refusal", None)
     sweep = None if refusal else _swept(**overrides.pop("sweep_kwargs", {}))
-    gate = fx._gate_call(sweep, refusal)
-    row = fx._compose(
+    gate = fx_ladders._gate_call(sweep, refusal)
+    row = fx_compose._compose(
         RESONANCE_HZ,
         egd,
         gate,
@@ -483,7 +493,7 @@ def test_a_barred_feature_stays_barred_when_the_gate_also_moved():
         excursion_us=400.0,
         sweep_kwargs={"verdict": WINDOW_MOVED, "reasons": [ROUTE_DEPTH_DELTA]},
     )
-    assert composed["gate_verdict"] == fx.GATE_MOVED
+    assert composed["gate_verdict"] == fx_feature_classification.GATE_MOVED
     assert composed["classification"] == INTERFERENCE_BARRED
 
 
@@ -493,15 +503,15 @@ def test_a_barred_feature_stays_barred_when_the_gate_also_moved():
     [
         pytest.param(
             {"verdict": WINDOW_MOVED, "reasons": [ROUTE_SIGMA_GROWTH]},
-            fx.GATE_MOVED, ROOM, id="sigma-grew",
+            fx_feature_classification.GATE_MOVED, ROOM, id="sigma-grew",
         ),
         pytest.param(
             {"verdict": WINDOW_MOVED, "reasons": [ROUTE_DEPTH_DELTA]},
-            fx.GATE_MOVED, ROOM, id="depth-moved",
+            fx_feature_classification.GATE_MOVED, ROOM, id="depth-moved",
         ),
         pytest.param(
             {"verdict": WINDOW_MOVED, "reasons": [ROUTE_CENTRE_SHIFT]},
-            fx.GATE_MOVED, ROOM, id="centre-walked",
+            fx_feature_classification.GATE_MOVED, ROOM, id="centre-walked",
         ),
         pytest.param({}, GATE_STABLE, DEFECT_CUTTABLE, id="stable"),
         pytest.param(
@@ -518,17 +528,17 @@ def test_the_engines_window_verdict_is_what_the_row_classifies_on(
 
 
 def test_a_ladder_that_did_not_run_never_vouches_for_a_filter():
-    composed = _composed(ladder_refusal={"reason": fx.GATE_LADDER_NEEDS_TWO_RUNGS})
+    composed = _composed(ladder_refusal={"reason": fx_ladders.GATE_LADDER_NEEDS_TWO_RUNGS})
     assert composed["gate_verdict"] == UNRESOLVED
     assert composed["classification"] == UNRESOLVED
     assert composed["egd_verdict"] == EGD_MIN_PHASE
-    assert composed["gate_sensitivity"]["ladder_refused"]["reason"] == fx.GATE_LADDER_NEEDS_TWO_RUNGS
+    assert composed["gate_sensitivity"]["ladder_refused"]["reason"] == fx_ladders.GATE_LADDER_NEEDS_TWO_RUNGS
 
 
 def test_a_flat_speaker_refuses_by_name(tmp_path):
     with pytest.raises(EvidenceUnavailable) as caught:
         _classify(tmp_path, _flat_ir())
-    assert caught.value.reason == fx.NO_FEATURES_DETECTED
+    assert caught.value.reason == fx_evidence_reasons.NO_FEATURES_DETECTED
 
 
 def test_controls_separate_a_cancellation_from_its_minimum_phase_twin(peak_artifact):
@@ -545,29 +555,29 @@ def test_a_minimum_phase_magnitude_change_reads_flat(peak_artifact):
     controls = peak_artifact["controls"]
     assert max(
         abs(v) for v in controls["C1_min_phase_peaking"]["delta_us"].values()
-    ) < fx.CONTROL_MAX_FALSE_POSITIVE_US
+    ) < fx_controls.CONTROL_MAX_FALSE_POSITIVE_US
     assert max(
         abs(v) for v in controls["C3_min_phase_echo"]["delta_us"].values()
-    ) < fx.CONTROL_MAX_ECHO_FALSE_POSITIVE_US
+    ) < fx_controls.CONTROL_MAX_ECHO_FALSE_POSITIVE_US
 
 
 def test_an_allpass_recovers_its_own_group_delay(peak_artifact):
     """C2 is pure excess phase."""
-    lo, hi = fx.CONTROL_ALLPASS_RATIO_BAND
+    lo, hi = fx_controls.CONTROL_ALLPASS_RATIO_BAND
     for entry in peak_artifact["controls"]["C2_allpass"]["at"].values():
         assert lo <= entry["ratio"] <= hi
 
 
 def _controls(ir: np.ndarray, features: list[float]) -> dict:
-    trusted = (f_trusted_floor_hz(fx.DEFAULT_GATE_MS * 1e-3), fx.TRUSTED_CEILING_HZ)
-    return fx._run_controls(
-        ir, SR, features, gate_ms=fx.DEFAULT_GATE_MS, trusted_band_hz=trusted
+    trusted = (f_trusted_floor_hz(fx_classify.DEFAULT_GATE_MS * 1e-3), fx_classify.TRUSTED_CEILING_HZ)
+    return fx_controls._run_controls(
+        ir, SR, features, gate_ms=fx_classify.DEFAULT_GATE_MS, trusted_band_hz=trusted
     )
 
 
 def _band_edge_hz() -> float:
-    trusted = (f_trusted_floor_hz(fx.DEFAULT_GATE_MS * 1e-3), fx.TRUSTED_CEILING_HZ)
-    return fx.classifiable_band_hz(trusted)[0]
+    trusted = (f_trusted_floor_hz(fx_classify.DEFAULT_GATE_MS * 1e-3), fx_classify.TRUSTED_CEILING_HZ)
+    return fx_compose.classifiable_band_hz(trusted)[0]
 
 
 def test_the_c3_control_reads_flat_at_the_bottom_of_the_classifiable_band():
@@ -579,7 +589,7 @@ def test_the_c3_control_reads_flat_at_the_bottom_of_the_classifiable_band():
 
 def test_a_genuinely_non_minimum_phase_host_still_fails_c3():
     """The bias removal must not hide a real excess phase."""
-    host = ep.add_delayed_copy(_flat_ir(), fx.CONTROL_COMB_NMP_GAIN, 0.9, SR)
+    host = ep.add_delayed_copy(_flat_ir(), fx_controls.CONTROL_COMB_NMP_GAIN, 0.9, SR)
     verdict = _controls(host, [1800.0, RESONANCE_HZ])["verdict"]
     assert verdict["passes"] is False
     assert "C3_min_phase_echo" in verdict["failed"]
@@ -590,7 +600,7 @@ def test_the_c3_verdict_discloses_the_injection_bias_it_removed():
     """#3480: a refusal must say what moved, and only ``verdict`` rides one."""
     controls = _controls(_resonant_ir(+3.0), [_band_edge_hz(), RESONANCE_HZ])
     verdict = controls["verdict"]
-    assert verdict["C3_limit_us"] == fx.CONTROL_MAX_ECHO_FALSE_POSITIVE_US == 10.0
+    assert verdict["C3_limit_us"] == fx_controls.CONTROL_MAX_ECHO_FALSE_POSITIVE_US == 10.0
     assert verdict["C3_injection_bias_removed_us"] > verdict["C3_limit_us"]
 
     per_feature = controls["C3_min_phase_echo"]["injection_bias_removed_us"]
@@ -603,10 +613,10 @@ def test_the_c3_verdict_discloses_the_injection_bias_it_removed():
 
 def test_the_bias_removal_is_defined_only_where_the_injection_is_minimum_phase():
     """``|g| >= 1`` is signal, not artifact: to subtract it would blind C3."""
-    trusted = (f_trusted_floor_hz(fx.DEFAULT_GATE_MS * 1e-3), fx.TRUSTED_CEILING_HZ)
+    trusted = (f_trusted_floor_hz(fx_classify.DEFAULT_GATE_MS * 1e-3), fx_classify.TRUSTED_CEILING_HZ)
     with pytest.raises(ValueError):
         ep.injection_excess_gd(
-            fx.CONTROL_COMB_NMP_GAIN, fx.CONTROL_ECHO_MS, SR, trusted_band_hz=trusted
+            fx_controls.CONTROL_COMB_NMP_GAIN, fx_controls.CONTROL_ECHO_MS, SR, trusted_band_hz=trusted
         )
 
 
@@ -623,7 +633,7 @@ def test_failing_controls_withhold_the_phase_class_and_nothing_else(
     assert verdict["C1_limit_us"] == 0.0
     assert verdict["C1_max_false_positive_us"] > verdict["C1_limit_us"]
     assert artifact["controls_ok"] is False
-    assert artifact["controls_disclosure"] == fx.CONTROLS_FAILED_DISCLOSURE
+    assert artifact["controls_disclosure"] == fx_controls.CONTROLS_FAILED_DISCLOSURE
 
     for row in artifact["rows"]:
         assert row["controls_ok"] is False
@@ -631,7 +641,7 @@ def test_failing_controls_withhold_the_phase_class_and_nothing_else(
         # The raw reading stays, so the withholding is auditable.
         assert row["egd_verdict_raw"] == EGD_MIN_PHASE
         # No control of the phase chain speaks to the gate verdict.
-        assert row["gate_verdict"] in {GATE_STABLE, fx.GATE_MOVED}
+        assert row["gate_verdict"] in {GATE_STABLE, fx_feature_classification.GATE_MOVED}
         # A defect verdict vouches for a filter, so it needs a MIN-PHASE verdict.
         assert row["classification"] not in {DEFECT_CUTTABLE, DEFECT_BOOSTABLE}
 
@@ -640,9 +650,9 @@ def test_failing_controls_withhold_the_phase_class_and_nothing_else(
 def test_lateral_per_driver_capture_classifies_without_inventing_timing(tmp_path, repeated):
     bundle, _ = _bundle(tmp_path, _resonant_ir(+3.0), phases=("lateral",) * (2 if repeated else 1),
                         role="woofer", position_deg=15)
-    captures = fx.load_kept_captures(bundle)
+    captures = fx_takes.load_kept_captures(bundle)
     assert {capture.preprocessing["role"] for capture in captures} == {"woofer"}
-    result = fx.classify_round(captures, at=[RESONANCE_HZ])
+    result = fx_classify.classify_round(captures, at=[RESONANCE_HZ])
     assert result["rows"]
     assert all("egd_verdict" in row and "gate_verdict" in row for row in result["rows"])
     assert result["timing_scatter"]["status"] == ("available" if repeated else "unavailable")
@@ -651,7 +661,7 @@ def test_lateral_per_driver_capture_classifies_without_inventing_timing(tmp_path
 
 @pytest.mark.parametrize(("phases", "manifest", "expected"), [
     pytest.param((), "kept", "no_admissible_captures", id="no_take"),
-    pytest.param(("measure",), "kept", fx.ROUND_SHAPE_INADMISSIBLE, id="no_take_of_a_classified_phase"),
+    pytest.param(("measure",), "kept", fx_evidence_reasons.ROUND_SHAPE_INADMISSIBLE, id="no_take_of_a_classified_phase"),
     pytest.param(("lateral",), "refused", NO_KEPT_TAKES, id="every_take_refused"),
     pytest.param(("lateral",), None, NO_KEPT_TAKES, id="an_older_bank_with_no_run_manifest"),
 ])
@@ -676,7 +686,7 @@ def test_only_the_kept_speaker_takes_are_read(tmp_path):
     room.write_text(json.dumps({**record, "measurement_purpose": PURPOSE_ROOM}))
     write_bundle_manifest(bundle, refused={"lateral_01_a01"})
 
-    assert [capture.capture_id for capture in fx.load_kept_captures(bundle)] == ["lateral_00_a01"]
+    assert [capture.capture_id for capture in fx_takes.load_kept_captures(bundle)] == ["lateral_00_a01"]
 
 
 #: A kept impulse is the full-precision decode rounded to float32, which moves
@@ -708,9 +718,9 @@ def test_a_kept_take_classifies_as_a_fresh_decode_of_its_recording_does(tmp_path
     heard += np.random.default_rng(3).normal(0, 3e-4, heard.size)
     record = bank_executor_take(tmp_path, monkeypatch, program=program,
                                 recording=(heard * (2**31 - 1)).astype(np.int32),
-                                raw_record={"measurement_status": "captured", "program_phase": fx.PHASE_LATERAL})
+                                raw_record={"measurement_status": "captured", "program_phase": fx_journey.PHASE_LATERAL})
     bundle, = (tmp_path / "sessions").iterdir()
-    capture, = fx.load_kept_captures(bundle)
+    capture, = fx_takes.load_kept_captures(bundle)
 
     def full_precision(full_ir, origin_index, segment, sample_rate, *, clock_shift_samples=0.0):
         kept = recorded_impulse(full_ir, origin_index, segment, sample_rate, clock_shift_samples=clock_shift_samples)
@@ -723,7 +733,7 @@ def test_a_kept_take_classifies_as_a_fresh_decode_of_its_recording_does(tmp_path
     fresh = replace(capture, ir=decoded.samples, peak_idx=int(np.argmax(np.abs(decoded.samples))),
                     preprocessing={**capture.preprocessing, "pre_guard_samples": decoded.origin_index,
                                    "clock_shift_samples": decoded.clock_shift_samples})
-    _assert_same_answer(fx.classify_round([capture], at=[RESONANCE_HZ]), fx.classify_round([fresh], at=[RESONANCE_HZ]))
+    _assert_same_answer(fx_classify.classify_round([capture], at=[RESONANCE_HZ]), fx_classify.classify_round([fresh], at=[RESONANCE_HZ]))
 
 
 def test_the_artifact_conforms_to_the_register(peak_artifact):
@@ -778,12 +788,12 @@ def test_the_instrument_stamps_no_vertical_blindness_field(
 
 def test_the_artifact_states_every_threshold_it_used(peak_artifact):
     thresholds = peak_artifact["thresholds"]
-    assert thresholds["frac_nmp_min_phase"] == fx.FRAC_NMP_MIN_PHASE
-    assert thresholds["frac_nmp_non_min_phase"] == fx.FRAC_NMP_NON_MIN_PHASE
-    assert thresholds["z_local_flat"] == fx.Z_LOCAL_FLAT
-    assert thresholds["sigma_growth_room_ratio"] == fx.SIGMA_GROWTH_ROOM_RATIO
-    assert thresholds["sigma_growth_min_sigma_db"] == fx.SIGMA_GROWTH_MIN_SIGMA_DB
-    assert thresholds["gate_delta_slack_db"] == fx.GATE_DELTA_SLACK_DB
+    assert thresholds["frac_nmp_min_phase"] == fx_compose.FRAC_NMP_MIN_PHASE
+    assert thresholds["frac_nmp_non_min_phase"] == fx_compose.FRAC_NMP_NON_MIN_PHASE
+    assert thresholds["z_local_flat"] == fx_compose.Z_LOCAL_FLAT
+    assert thresholds["sigma_growth_room_ratio"] == fx_gate_sweep.SIGMA_GROWTH_ROOM_RATIO
+    assert thresholds["sigma_growth_min_sigma_db"] == fx_gate_sweep.SIGMA_GROWTH_MIN_SIGMA_DB
+    assert thresholds["gate_delta_slack_db"] == fx_gate_sweep.GATE_DELTA_SLACK_DB
     measurement = peak_artifact["measurement"]
     # The same capture and feature read materially different depths under each
     # frame, so a banked number needs its frame.
@@ -793,23 +803,23 @@ def test_the_artifact_states_every_threshold_it_used(peak_artifact):
     )
     assert measurement["gate_ladder_refused"] is None
     assert measurement["trusted_band_hz"][0] == pytest.approx(
-        f_trusted_floor_hz(fx.DEFAULT_GATE_MS * 1e-3)
+        f_trusted_floor_hz(fx_classify.DEFAULT_GATE_MS * 1e-3)
     )
 
 
 def test_the_operator_summary_is_one_line_per_row_under_any_disclosure(
     peak_artifact,
 ):
-    clean = fx.summary_lines(peak_artifact)
+    clean = fx_compose.summary_lines(peak_artifact)
     assert len(clean) == len(peak_artifact["rows"])
     assert all(f"{row['hz']:.0f} Hz" in line for row, line in zip(peak_artifact["rows"], clean))
     assert all(row["classification"] in line for row, line in zip(peak_artifact["rows"], clean))
 
-    disclosed = fx.summary_lines(
-        {**peak_artifact, "controls_disclosure": fx.CONTROLS_FAILED_DISCLOSURE}
+    disclosed = fx_compose.summary_lines(
+        {**peak_artifact, "controls_disclosure": fx_controls.CONTROLS_FAILED_DISCLOSURE}
     )
     assert disclosed[1:] == clean
-    assert fx.CONTROLS_FAILED_DISCLOSURE in disclosed[0]
+    assert fx_controls.CONTROLS_FAILED_DISCLOSURE in disclosed[0]
 
 
 def test_timing_scatter_reports_that_it_did_not_run(peak_artifact):
@@ -827,11 +837,11 @@ def _pose_curve(
     position_deg: int | None,
     role: str = "woofer",
     band_hz: tuple[float, float] = (200.0, 8000.0),
-) -> fx.RoundPoseCurve:
+) -> fx_captures.RoundPoseCurve:
     """Read as ``excess_phase.smoothed_curve`` reads a curve."""
     freqs, db = magnitude_response(ir.astype(np.float32), SR)
     keep = np.isfinite(db) & (freqs >= band_hz[0]) & (freqs <= band_hz[1])
-    return fx.RoundPoseCurve(
+    return fx_captures.RoundPoseCurve(
         pose_id=pose_id,
         position_deg=position_deg,
         role=role,
@@ -843,7 +853,7 @@ def _pose_curve(
 
 def test_off_axis_persistence_reads_present_and_not_resolved(tmp_path):
     bundle, _ = _bundle(tmp_path, _resonant_ir(+3.0))
-    captures = fx.load_kept_captures(bundle)
+    captures = fx_takes.load_kept_captures(bundle)
     present = [
         _pose_curve(_resonant_ir(+3.0), pose_id="lateral_00_a01", position_deg=-15),
         _pose_curve(_resonant_ir(+3.0), pose_id="lateral_01_a01", position_deg=15),
@@ -852,7 +862,7 @@ def test_off_axis_persistence_reads_present_and_not_resolved(tmp_path):
     vanished = _pose_curve(
         _flat_ir(), pose_id="lateral_02_a01", position_deg=30, band_hz=(20.0, 500.0)
     )
-    artifact = fx.classify_round(
+    artifact = fx_classify.classify_round(
         captures, at=[RESONANCE_HZ], pose_curves=[*present, vanished]
     )
     assert artifact["pose_bank"] == {"status": "available", "n_poses": 3}
@@ -902,7 +912,7 @@ def test_the_cli_reads_banked_lateral_poses_into_persistence(tmp_path, capsys):
         ("lateral_00_a01", superseded), ("lateral_00_a02", curve),
     ):
         _bank_take(
-            bundle, take_id, phase=fx.PHASE_LATERAL, ir=_resonant_ir(+3.0), rng=rng, role="woofer",
+            bundle, take_id, phase=fx_journey.PHASE_LATERAL, ir=_resonant_ir(+3.0), rng=rng, role="woofer",
             position_deg=-20,
             vertical_deg=10,
             curves=[{
@@ -951,7 +961,7 @@ def _kept_impulse_ir(fc: float, tau_s: float, *, ring: float = 0.5, noise: float
 
 
 def _centre_decay(ir: np.ndarray) -> dict:
-    return fx._decay_read(fx._DecayHost.of(ir, SR), fx._decay_bands_hz(RESONANCE_HZ)["center"])
+    return fx_ladders._decay_read(fx_ladders._DecayHost.of(ir, SR), fx_ladders._decay_bands_hz(RESONANCE_HZ)["center"])
 
 
 def test_decay_recovers_an_injected_rings_known_time():
@@ -989,7 +999,7 @@ def test_a_decay_still_ringing_at_the_end_of_the_kept_window_reads_its_time():
 
 def test_the_artifact_carries_the_decay_field_with_units(peak_artifact):
     assert (
-        peak_artifact["thresholds"]["decay_target_drop_db"] == fx.DECAY_TARGET_DROP_DB
+        peak_artifact["thresholds"]["decay_target_drop_db"] == fx_ladders.DECAY_TARGET_DROP_DB
     )
     decay = peak_artifact["rows"][0]["decay"]
     assert set(decay) == {"center", "flank_lo", "flank_hi"}
@@ -1026,7 +1036,7 @@ def test_a_short_window_yields_no_slope():
 
 
 def test_the_classifiable_band_keeps_a_feature_off_the_edge():
-    lo, hi = fx.classifiable_band_hz((357.0, 16000.0))
+    lo, hi = fx_compose.classifiable_band_hz((357.0, 16000.0))
     assert lo == pytest.approx(357.0 * 2 ** ep.NEIGHBOURHOOD_OCT)
     assert hi == pytest.approx(16000.0 * 2**-ep.NEIGHBOURHOOD_OCT)
     assert lo > 357.0 and hi < 16000.0
@@ -1034,10 +1044,10 @@ def test_the_classifiable_band_keeps_a_feature_off_the_edge():
 
 def test_a_requested_frequency_outside_that_band_is_not_classified(tmp_path):
     bundle, _ = _bundle(tmp_path, _resonant_ir(+3.0))
-    captures = fx.load_kept_captures(bundle)
+    captures = fx_takes.load_kept_captures(bundle)
     with pytest.raises(EvidenceUnavailable) as caught:
-        fx.classify_round(captures, at=[15500.0])
-    assert caught.value.reason == fx.NO_FEATURES_DETECTED
+        fx_classify.classify_round(captures, at=[15500.0])
+    assert caught.value.reason == fx_evidence_reasons.NO_FEATURES_DETECTED
     assert caught.value.detail["requested"] == [15500.0]
 
 
@@ -1048,8 +1058,8 @@ def test_a_quiet_delayed_copy_stays_minimum_phase():
     impulse = np.zeros(64)
     impulse[0] = 1.0
     for gain, expect_inside in (
-        (fx.CONTROL_COMB_MP_GAIN, True),
-        (fx.CONTROL_COMB_NMP_GAIN, False),
+        (fx_controls.CONTROL_COMB_MP_GAIN, True),
+        (fx_controls.CONTROL_COMB_NMP_GAIN, False),
     ):
         taps = ep.add_delayed_copy(impulse, gain, 4 / SR * 1e3, SR)
         zeros, _, _ = tf2zpk(np.trim_zeros(taps, "b"), np.array([1.0]))
@@ -1079,7 +1089,7 @@ def test_a_refusal_exits_two_and_banks_nothing(tmp_path, capsys):
     assert code == cli.EXIT_REFUSED
     assert not list(tmp_path.rglob(f"*{CLASSIFICATION_ARTIFACT}"))
     payload = json.loads(capsys.readouterr().out)
-    assert payload["code"] == fx.NO_FEATURES_DETECTED
+    assert payload["code"] == fx_evidence_reasons.NO_FEATURES_DETECTED
 
 
 def test_failed_controls_exit_zero_and_bank_their_own_disclosure(
@@ -1092,10 +1102,10 @@ def test_failed_controls_exit_zero_and_bank_their_own_disclosure(
     captured = capsys.readouterr()
     banked = _filed(captured.out)
     assert banked["controls_ok"] is False
-    assert banked["controls_disclosure"] == fx.CONTROLS_FAILED_DISCLOSURE
+    assert banked["controls_disclosure"] == fx_controls.CONTROLS_FAILED_DISCLOSURE
     assert all(row["egd_verdict"] == EGD_AMBIGUOUS for row in banked["rows"])
     # An exit-0 round whose controls failed must not read as a clean run.
-    assert fx.CONTROLS_FAILED_DISCLOSURE in captured.err
+    assert fx_controls.CONTROLS_FAILED_DISCLOSURE in captured.err
 
 
 def test_a_leaf_directory_is_not_a_readable_round(tmp_path, capsys):

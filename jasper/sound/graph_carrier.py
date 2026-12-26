@@ -459,7 +459,7 @@ def _classify_loaded_config(current_path: str | Path) -> dict | None:
 
 
 def _restamp_program_bake_source(yaml: str) -> str:
-    from jasper.active_speaker.camilla_yaml import ACTIVE_PROGRAM_BAKE_SOURCE
+    from jasper.active_speaker.camilla_yaml.emit_program_bake import ACTIVE_PROGRAM_BAKE_SOURCE
 
     program_source_line = f"# Source: {ACTIVE_PROGRAM_BAKE_SOURCE}"
     if program_source_line in yaml:

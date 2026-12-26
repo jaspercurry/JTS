@@ -22,9 +22,7 @@ from jasper.active_speaker.crossover_v2_flow import CrossoverV2Session
 from jasper.active_speaker.profile import ActiveSpeakerPreset
 from jasper.audio_measurement.admission.excitation_admission import FrequencyBand
 from jasper.audio_measurement.program import RoleBand
-from jasper.audio_measurement.program_analysis import (
-    DriverResponse,
-)
+from jasper.audio_measurement.program_analysis.model import DriverResponse
 
 from tests.active_speaker_fixtures import empty_protection
 

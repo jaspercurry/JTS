@@ -20,7 +20,7 @@ from jasper.platform.log_event import log_event
 from jasper.output.topology import OutputTopology, OutputTopologyError
 from jasper.output.topology_store import load_output_topology_strict, stamp_statefile_topology
 
-from .camilla_yaml import PARKED_CONFIG_NAME
+from jasper.active_speaker.camilla_yaml.emit_parked import PARKED_CONFIG_NAME
 from .environment import read_camilla_statefile_config_path
 from .graph.active_verifier import LINEARIZATION_HEADROOM_UNPROVEN_CODE
 from .graph_types import (
@@ -147,7 +147,7 @@ def build_parked_muted_graph(
     verdict, so no caller can persist parked bytes that were not proved safe.
     """
 
-    from jasper.active_speaker.camilla_yaml import emit_active_speaker_parked_config  # lazy: test_active_speaker_runtime_contract patches camilla_yaml
+    from jasper.active_speaker.camilla_yaml.emit_parked import emit_active_speaker_parked_config  # lazy: test_active_speaker_runtime_contract patches camilla_yaml
 
     contract = classify_output_contract(topology)
     # A stereo capture feeds the mixer: a 1-output topology (a lone subwoofer) would emit a 2->1 graph whose extra

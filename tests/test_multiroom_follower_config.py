@@ -44,7 +44,7 @@ from jasper.active_speaker.layout import build_speaker_layout
 from jasper.audio_measurement import measurement_geometry
 
 from jasper.active_speaker.profile import ActiveSpeakerPreset
-from jasper.active_speaker.camilla_yaml import active_emit_devices
+from jasper.active_speaker.camilla_yaml.devices import active_emit_devices
 from jasper.camilla.config_contract import DEFAULT_CHUNKSIZE
 from jasper.fanin.coupling import RING_ACTIVE_PLAYBACK_DEVICE
 from jasper.route.grouping_ring import (

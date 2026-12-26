@@ -36,6 +36,8 @@ from jasper.audio_measurement import (
     program_analysis,
     snr_policy,
 )
+from jasper.audio_measurement.program_analysis import dispatch as program_analysis_dispatch
+from jasper.audio_measurement.program_analysis import model as program_analysis_model
 from jasper.audio_measurement.alignment import (
     GCC_UPSAMPLE,
     _gcc_correlation,
@@ -108,18 +110,17 @@ from jasper.audio_measurement.program_analysis.model import (
     DISCONTINUITY_UNRESOLVED,
     sweep_band_crest_factor_db,
 )
-from jasper.audio_measurement.program_analysis import (
+from jasper.audio_measurement.program_analysis.model import (
     ALIGNMENT_OK,
     IR_POST_MS,
     IR_PRE_MS,
     ConfiguredPathConditioningError,
     MeasurementGeometry,
     MeasurementPriors,
-    deconvolve_window,
-    analysis_diagnostic_summary,
-    analyze_program_capture,
-    solve_branch_trims,
 )
+from jasper.audio_measurement.program_analysis.response import deconvolve_window, solve_branch_trims
+from jasper.audio_measurement.program_analysis.summary import analysis_diagnostic_summary
+from jasper.audio_measurement.program_analysis.dispatch import analyze_program_capture
 from jasper.audio_measurement.program_analysis.locate import locate_global_offset, locate_segments
 from jasper.audio_measurement.program_analysis.summary import (
     driver_alignment_snr_verdict,
@@ -850,7 +851,7 @@ def test_diagnostic_summary_names_the_band_behind_each_driver_snr_pair():
     worst = resp.snr["worst_relevant"]
     assert worst["band_id"] == "mid"
 
-    summary = analysis_diagnostic_summary(program_analysis.ProgramAnalysis(
+    summary = analysis_diagnostic_summary(program_analysis_model.ProgramAnalysis(
         phase=PROGRAM_PHASE_MEASURE, stimulus_id="test", locations=(),
         driver_responses=(resp,),
     ))
@@ -861,7 +862,7 @@ def test_diagnostic_summary_names_the_band_behind_each_driver_snr_pair():
 
 def test_diagnostic_summary_snr_band_is_none_not_a_stand_in_label():
     """`worst_band_verdict` can select a band that carries no `band_id`."""
-    resp = program_analysis.DriverResponse(
+    resp = program_analysis_model.DriverResponse(
         role="tweeter",
         freqs_hz=np.linspace(100.0, 20000.0, 64),
         magnitude_db=np.zeros(64),
@@ -872,7 +873,7 @@ def test_diagnostic_summary_snr_band_is_none_not_a_stand_in_label():
         }},
         validity_floor_hz=None,
     )
-    summary = analysis_diagnostic_summary(program_analysis.ProgramAnalysis(
+    summary = analysis_diagnostic_summary(program_analysis_model.ProgramAnalysis(
         phase=PROGRAM_PHASE_MEASURE, stimulus_id="test", locations=(),
         driver_responses=(resp,),
     ))
@@ -885,7 +886,7 @@ def test_diagnostic_summary_snr_band_is_none_not_a_stand_in_label():
 def test_diagnostic_summary_alignment_snr_trio_is_none_when_the_block_predates_it():
     """A ``snr`` dict with no ``"alignment"`` key must not raise: the three keys
     are present with ``None``."""
-    resp = program_analysis.DriverResponse(
+    resp = program_analysis_model.DriverResponse(
         role="tweeter",
         freqs_hz=np.linspace(100.0, 20000.0, 64),
         magnitude_db=np.zeros(64),
@@ -896,7 +897,7 @@ def test_diagnostic_summary_alignment_snr_trio_is_none_when_the_block_predates_i
         }},
         validity_floor_hz=None,
     )
-    summary = analysis_diagnostic_summary(program_analysis.ProgramAnalysis(
+    summary = analysis_diagnostic_summary(program_analysis_model.ProgramAnalysis(
         phase=PROGRAM_PHASE_MEASURE, stimulus_id="test", locations=(),
         driver_responses=(resp,),
     ))
@@ -1322,7 +1323,7 @@ def test_discontinuity_unresolved_survives_the_durable_diagnostic_summary():
         discontinuity_samples=DISCONTINUITY_UNRESOLVED,
         discontinuity_after_segment="",
     )
-    analysis = program_analysis.ProgramAnalysis(
+    analysis = program_analysis_model.ProgramAnalysis(
         phase=PROGRAM_PHASE_MEASURE, stimulus_id="test", locations=(), drift=drift,
     )
     summary = analysis_diagnostic_summary(analysis)
@@ -1496,7 +1497,7 @@ def test_adjacent_alignment_cancels_clock_drift(sweep_count, eps):
         assert result.delay_us == pytest.approx(expected_delay_us, abs=2.0)
         expected_residual = -eps * (sweeps[2].start_sample - sweeps[0].start_sample) / SR * 1e6
         assert result.alignment_drift_residual_us == pytest.approx(expected_residual, abs=3.0)
-    analysis = program_analysis.ProgramAnalysis(prog.phase, prog.stimulus_id, (), alignment=result)
+    analysis = program_analysis_model.ProgramAnalysis(prog.phase, prog.stimulus_id, (), alignment=result)
     for fields in (analysis_diagnostic_summary(analysis), analysis_json(analysis)):
         assert fields["alignment_pair_count"] == sweep_count - 1
         assert fields["alignment_pair_spread_us"] == pytest.approx(result.alignment_pair_spread_us, abs=.0005)
@@ -1734,7 +1735,7 @@ def test_build_candidate_banks_the_seed_it_scored(snapped):
     )
 
     seed = -physical_gap_us if snapped is None else snapped
-    evidence = analysis_json(program_analysis.ProgramAnalysis(phase="measure", stimulus_id="seed", locations=(), candidate=candidate,
+    evidence = analysis_json(program_analysis_model.ProgramAnalysis(phase="measure", stimulus_id="seed", locations=(), candidate=candidate,
         alignment=dataclasses.replace(alignment, delay_us=candidate.delay_us, seed_delay_us=alignment.delay_us)))
     assert evidence["alignment_seed_delay_us"] == seed
     assert evidence["gcc_delay_us"] == -650.0
@@ -4459,7 +4460,7 @@ def test_a_takes_level_is_read_from_its_located_sweeps_not_the_room_before_them(
     loud = quiet.copy()
     loud[:SR // 2] += np.random.default_rng(1).normal(0.0, 0.3, SR // 2)
 
-    levels = [program_analysis.analyze_program_capture(program, capture, SR).stimulus_levels[0]
+    levels = [program_analysis_dispatch.analyze_program_capture(program, capture, SR).stimulus_levels[0]
               for capture in (quiet, loud)]
 
     assert levels[0].level_db - levels[0].floor_db > 40.0
@@ -4485,7 +4486,7 @@ def test_a_level_probe_reads_each_burst_it_played_at_its_own_gain(band_hz, start
     capture[thump:thump + SR // 20] += 0.3 * np.sin(2 * np.pi * np.sqrt(band_hz[0] * band_hz[1]) * np.arange(SR // 20) / SR)
     capture += np.random.default_rng(3).normal(0.0, 10 ** (-55 / 20), capture.size)
 
-    analysis = program_analysis.analyze_program_capture(program, capture, SR)
+    analysis = program_analysis_dispatch.analyze_program_capture(program, capture, SR)
 
     readings = {reading.gain_db: reading for reading in analysis.stimulus_levels}
     assert -30.0 not in readings
@@ -4524,7 +4525,7 @@ def _echoey_probe(*, stopped_in: int, dropped: int | None = None, arrival: float
 
 
 def _probe_verdict(program, capture, spl, report=None):
-    analysis = program_analysis.analyze_program_capture(program, capture, SR, capture_report=report)
+    analysis = program_analysis_dispatch.analyze_program_capture(program, capture, SR, capture_report=report)
     return analysis, _capture_dispatch.assess(analysis, phase=program.phase, program=program, spl=spl,
                                               pose_level=SEAT_LEVEL)
 

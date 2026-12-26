@@ -437,7 +437,7 @@ def read_segment_distortion(
     measured clock drift, divided out of the reference before inversion so a
     drifted capture does not smear the images.
     """
-    from .program_analysis import deconvolve_window
+    from jasper.audio_measurement.program_analysis.response import deconvolve_window
 
     segment = program.segment(segment_id)
     sample_rate = int(program.sample_rate_hz)

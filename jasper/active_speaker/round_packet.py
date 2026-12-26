@@ -22,7 +22,8 @@ from .baseline_profile import applied_layer_names
 from .baseline_record import candidate_layer_fingerprints
 from .candidate_bank import CandidateBankRefusal, find_banked_candidate
 from .candidate_parts import declared_layer_fingerprints
-from .crossover_v2.evidence_packet import EVIDENCE_KEY, build_round_evidence, fingerprinted
+from jasper.active_speaker.crossover_v2.evidence_packet.document import EVIDENCE_KEY, build_round_evidence
+from jasper.active_speaker.crossover_v2.evidence_packet.readers import fingerprinted
 from .crossover_v2.intervention import CloudFitTerms
 from .crossover_v2.position_cycle import OWN_WINDOW, gate_fields, take_curve
 from .crossover_v2.round_inputs import (

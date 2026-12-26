@@ -29,7 +29,7 @@ from jasper.active_speaker.linearization_fit import (
     fit_driver_linearization,
 )
 from jasper.audio_measurement.analysis import smooth_fractional_octave
-from jasper.audio_measurement.program_analysis import DriverResponse
+from jasper.audio_measurement.program_analysis.model import DriverResponse
 from jasper.audio_measurement.spatial_combine import (
     BandSpread,
 )

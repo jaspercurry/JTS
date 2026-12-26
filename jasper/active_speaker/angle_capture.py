@@ -49,15 +49,9 @@ from .measurement_programs import (
     validated_angle,
     validated_stimulus,
 )
-from .crossover_v2.spatial import (
-    POSITION_AXIS_HORIZONTAL,
-    POSITION_AXIS_VERTICAL,
-)
-from jasper.active_speaker.crossover_v2.spatial import (
-    MARK_DISTANCE_M,
-    POSITION_ROLE_OFFAX,
-    POSITION_ROLE_ONAX,
-)
+from jasper.active_speaker.crossover_v2.contracts import POSITION_AXIS_HORIZONTAL, POSITION_AXIS_VERTICAL
+from jasper.active_speaker.measurement_programs import MARK_DISTANCE_M
+from jasper.active_speaker.crossover_v2.measure_spec import POSITION_ROLE_OFFAX, POSITION_ROLE_ONAX
 from jasper.active_speaker.crossover_v2.capture_plan import (
     POSITION_DEG_KEY,
     POSITION_ROLE_KEY,

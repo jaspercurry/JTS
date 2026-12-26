@@ -25,7 +25,7 @@ from jasper.output.speaker_layout import (
     measurement_target_id,
 )
 from jasper.camilla.emit import CHANNEL_SELECT_MIXER as _channel_select_mixer_name
-from ..camilla_yaml import BASELINE_LIMITER_CLIP_LIMIT_DB
+from jasper.active_speaker.camilla_yaml.filters import BASELINE_LIMITER_CLIP_LIMIT_DB
 from ..camilla_names import (
     STARTUP_MUTE_GAIN_DB,
     baseline_protection_name,

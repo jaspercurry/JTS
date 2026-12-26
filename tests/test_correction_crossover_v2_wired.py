@@ -13,7 +13,7 @@ from jasper.active_speaker.crossover_v2.capture_plan import CloudPositionPrompt
 from jasper.active_speaker.crossover_v2.measure_spec import MeasureSpec
 from jasper.active_speaker.crossover_v2.programs import predictive_program_for_spec
 from jasper.active_speaker.crossover_v2.planning import analysis_json
-from jasper.active_speaker.crossover_v2.spatial import analysis_curve_records
+from jasper.active_speaker.crossover_v2.spatial.records import analysis_curve_records
 from jasper.web.correction_run_host import compose_plan_program
 from jasper.web import correction_crossover_v2_evidence as v2evidence
 from jasper.web import correction_crossover_v2_state as v2state
@@ -51,7 +51,7 @@ from jasper.active_speaker.crossover_v2.capture_source import (
     CaptureBeginDeferred,
     CaptureStopped,
 )
-from jasper.active_speaker.crossover_v2.evidence_packet import build_crossover_evidence_packet
+from jasper.active_speaker.crossover_v2.evidence_packet.document import build_crossover_evidence_packet
 from jasper.audio_measurement import snr_policy
 from jasper.audio_measurement.quality_model import DRIVER
 from jasper.audio_measurement.calibration import MicSensitivity

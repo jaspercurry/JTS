@@ -21,7 +21,7 @@ from jasper.bass_extension.dynamic_graph import dynamic_bass_owner_groups, valid
 from jasper.camilla.graph_yaml import load_graph_yaml
 from jasper.output.topology import OutputTopology
 
-from ..camilla_yaml import _reserialize_keeping_header
+from jasper.active_speaker.camilla_yaml.document import _reserialize_keeping_header
 from ..environment import classify_camilla_config_text, parse_camilla_statefile_config_path
 from ..graph_types import (
     GRAPH_APPROVED_ACTIVE_RUNTIME,

@@ -28,13 +28,13 @@ from jasper.audio_measurement.program import (
     render_program_pcm,
 )
 from jasper.audio_measurement.frame_ledger import reconcile_capture_frames
-from jasper.audio_measurement.program_analysis import (
+from jasper.audio_measurement.program_analysis.model import (
     INTEGRITY_CHECK_SWEEP_HEARD,
     MeasurementGeometry,
     MeasurementPriors,
-    analysis_diagnostic_summary,
-    analyze_program_capture,
 )
+from jasper.audio_measurement.program_analysis.summary import analysis_diagnostic_summary
+from jasper.audio_measurement.program_analysis.dispatch import analyze_program_capture
 from jasper.audio_measurement.program_analysis.locate import locate_global_offset, locate_segments
 from jasper.audio_measurement.program_analysis.model import (
     PILOT_STEP_MIN_SNR_DB,

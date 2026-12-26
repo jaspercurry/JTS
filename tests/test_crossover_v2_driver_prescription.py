@@ -17,7 +17,7 @@ import pytest
 from jasper.active_speaker import protection_floor
 from jasper.platform.driver_gain import DRIVER_TRIM_MIN_DB
 from jasper.active_speaker.camilla_yaml.filters import _validated_linearization
-from jasper.active_speaker.camilla_yaml import LINEARIZATION_BIQUAD_TYPES
+from jasper.active_speaker.camilla_yaml.filters import LINEARIZATION_BIQUAD_TYPES
 from jasper.active_speaker.design_draft import build_design_draft, design_draft_view
 from tests.active_speaker_fixtures import _active_topology, mono_output_topology
 from jasper.active_speaker.candidate_parts import program_charge_db
@@ -38,7 +38,7 @@ from jasper.active_speaker.crossover_v2._prescription_common import RATIONALE_MA
 from jasper.active_speaker.branch_target import SIGNIFICANT_GAIN_DB, STOPBAND_GAIN_MARGIN_OCTAVES, branch_target
 from jasper.active_speaker.linearization_envelope import compose_envelope
 from jasper.active_speaker.linearization_fit import FitVocabulary, fit_driver_linearization
-from jasper.audio_measurement.program_analysis import DriverResponse
+from jasper.audio_measurement.program_analysis.model import DriverResponse
 from jasper.platform.biquad import EVALUABLE_HZ_MIN
 from jasper.active_speaker.crossover_v2.blend_prescription import (
     PRESCRIPTION_SCHEMA_VERSION,
@@ -55,12 +55,12 @@ from jasper.active_speaker.crossover_v2.driver_prescription import (
     driver_prescription_to_candidate_fields,
     read_driver_prescription,
 )
-from jasper.active_speaker.crossover_v2.evidence_packet import (
+from jasper.active_speaker.crossover_v2.evidence_packet.readers import (
     DERIVED_VIEWS,
-    build_crossover_evidence_packet,
     packet_driver_passbands_hz,
     packet_feature_classifications,
 )
+from jasper.active_speaker.crossover_v2.evidence_packet.document import build_crossover_evidence_packet
 from jasper.active_speaker.crossover_v2.feature_classification import (
     DEFECT_BOOSTABLE,
     DEFECT_CUTTABLE,

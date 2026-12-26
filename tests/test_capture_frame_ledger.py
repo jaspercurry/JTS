@@ -21,11 +21,9 @@ from jasper.audio_measurement.program import (
     build_verify_program,
     render_program_pcm,
 )
-from jasper.audio_measurement.program_analysis import (
-    MeasurementPriors,
-    analysis_diagnostic_summary,
-    analyze_program_capture,
-)
+from jasper.audio_measurement.program_analysis.model import MeasurementPriors
+from jasper.audio_measurement.program_analysis.summary import analysis_diagnostic_summary
+from jasper.audio_measurement.program_analysis.dispatch import analyze_program_capture
 from jasper.audio_measurement.program_analysis.model import (
     CAPTURE_BOUND_MARGIN_S,
     INTEGRITY_CHECK_CAPTURE_OVERRUN,

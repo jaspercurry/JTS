@@ -28,8 +28,11 @@ from jasper.active_speaker.crossover_v2 import driver_prescription as driver
 from jasper.active_speaker.driver_safety import driver_passbands_from_safety_profile
 from jasper.active_speaker.crossover_v2 import room_prescription as room
 from jasper.active_speaker.crossover_v2 import topology_prescription as topology
-from jasper.active_speaker.crossover_v2.evidence_packet import (
-    DERIVED_VIEWS, EVIDENCE_KEY, build_crossover_evidence_packet, contract_currency,
+from jasper.active_speaker.crossover_v2.evidence_packet.readers import DERIVED_VIEWS
+from jasper.active_speaker.crossover_v2.evidence_packet.document import (
+    EVIDENCE_KEY,
+    build_crossover_evidence_packet,
+    contract_currency,
 )
 from jasper.active_speaker.crossover_v2.corner_admissibility import FC_REJECT_BELOW_DECLARED_FLOOR
 from jasper.active_speaker.crossover_v2.prescription_contract import (
@@ -41,7 +44,7 @@ from jasper.active_speaker.crossover_v2.round_inputs import (
     RoundViewsError, round_inputs,
 )
 from jasper.active_speaker import candidate_bank, candidate_parts, program_headroom
-from jasper.active_speaker.camilla_yaml import ProgramHeadroomExhausted
+from jasper.active_speaker.camilla_yaml.filters import ProgramHeadroomExhausted
 from jasper.active_speaker.camilla_yaml.gates import _assert_tweeter_crossover_honours_declared_floor
 from jasper.active_speaker.measured_crossover_candidate import compile_candidate_config
 from jasper.active_speaker.speaker_fit import _fit_vocabularies

@@ -10,7 +10,8 @@ import math
 from dataclasses import asdict
 from typing import Any, Mapping
 
-from jasper.audio_measurement.program_analysis import ProgramAnalysis, polarity_label
+from jasper.audio_measurement.program_analysis.model import ProgramAnalysis
+from jasper.audio_measurement.program_analysis.response import polarity_label
 from jasper.audio_measurement.program_analysis.model import AppliedAlignment, TIMING_NEEDS_MEASUREMENT
 from jasper.audio_measurement.program_analysis.summary import timing_fit_json
 from jasper.active_speaker.baseline_profile import PROVENANCE_MEASURED, PROVENANCE_AUTHORED_BY_MODEL, PROVENANCE_SET_BY_USER

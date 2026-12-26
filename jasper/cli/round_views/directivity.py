@@ -9,7 +9,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from jasper.active_speaker.crossover_v2.round_views import set_directivity
+from jasper.active_speaker.crossover_v2.round_views.directivity import set_directivity
 from jasper.cli._refusal import EXIT_UNREADABLE, stage
 
 from ._common import (

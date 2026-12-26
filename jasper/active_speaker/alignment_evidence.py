@@ -11,8 +11,8 @@ from jasper.audio_measurement.program_analysis.model import TIMING_NO_SUMMED_CAP
 from .applied_identity import applied_identity
 from .baseline_profile import profile_driver_corrections
 from .crossover_v2.conductor_context import driver_spacing_source
-from .crossover_v2.contracts import on_design_axis
-from .crossover_v2.spatial import primary_sweep_bands
+from jasper.audio_measurement.design_axis import on_design_axis
+from jasper.active_speaker.crossover_v2.spatial.records import primary_sweep_bands
 from .crossover_v2.round_inputs import SetTakes, capture_identity, latest_measure_takes, take_order
 from .measurement_programs import PURPOSE_SPEAKER, UnknownPresetError, first_plan, preset
 from .tuning_calls import tune_call

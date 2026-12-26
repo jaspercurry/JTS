@@ -62,7 +62,7 @@ def _call(*words: str, why: str) -> dict[str, str]:
 
 def read_round(round_dir: Path) -> tuple[RoundInputs | None, dict[str, Any] | None, dict[str, Any] | None]:
     """A round's inputs, its packet, and why the packet did not build, as a gap (#5928 TB2)."""
-    from .crossover_v2.evidence_packet import round_evidence  # lazy: import cost
+    from jasper.active_speaker.crossover_v2.evidence_packet.document import round_evidence  # lazy: import cost
 
     inputs = None
     try:
@@ -199,8 +199,10 @@ def _incumbent_record(value: Any, packet_gap: dict[str, Any] | None) -> dict[str
 
 def round_sections(packet: dict[str, Any] | None, packet_gap: dict[str, Any] | None) -> dict[str, Any]:
     """A round's packet as the three sections a prescription author reads: declared, banked and applied."""
-    from .crossover_v2.evidence_packet import (  # lazy: import cost
-        DERIVED_VIEWS, packet_driver_passbands_hz, packet_feature_classifications,
+    from jasper.active_speaker.crossover_v2.evidence_packet.readers import (  # lazy: import cost
+        DERIVED_VIEWS,
+        packet_driver_passbands_hz,
+        packet_feature_classifications,
     )
 
     incumbent = _block(packet, "incumbent").get("from_applied_profile")
@@ -405,7 +407,7 @@ def speaker_status(*, detail: bool = False) -> dict[str, Any]:
 
 def round_status(round_dir: Path, *, detail: bool = False) -> tuple[RoundInputs | None, dict[str, Any]]:
     """Where one round stands as evidence for a document, and the calls that read it."""
-    from .crossover_v2.evidence_packet import contract_currency  # lazy: import cost
+    from jasper.active_speaker.crossover_v2.evidence_packet.document import contract_currency  # lazy: import cost
 
     inputs, packet, packet_gap = read_round(round_dir)
     round_id = round_dir.name

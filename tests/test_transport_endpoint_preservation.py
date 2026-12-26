@@ -263,7 +263,7 @@ async def test_sound_carrier_forwards_the_derived_endpoint(applied_box):
 async def test_every_ring_pcm_shares_one_capture_transport():
     """Ring A is the source for EVERY ring sink, so a ring emit's pair is
     coherent whichever member it names (ADR-0100)."""
-    from jasper.active_speaker.camilla_yaml import capture_device_for_playback
+    from jasper.active_speaker.camilla_yaml.devices import capture_device_for_playback
     from jasper.fanin.coupling import RING_PCM_DEVICES
 
     assert RING_PLAYBACK_DEVICE in RING_PCM_DEVICES

@@ -516,8 +516,9 @@ def test_program_graph_startup_recovery_is_exact_and_fail_closed(
 ):
     import asyncio
     from contextlib import asynccontextmanager
-    from jasper.active_speaker.camilla_yaml import (
-        emit_active_speaker_program_config, protected_neutral_program_origin,
+    from jasper.active_speaker.camilla_yaml.emit_program import (
+        emit_active_speaker_program_config,
+        protected_neutral_program_origin,
     )
     from jasper.camilla import apply as dsp_apply
     from tests.test_active_speaker_program_config import (

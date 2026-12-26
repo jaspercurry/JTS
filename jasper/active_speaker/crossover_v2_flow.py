@@ -27,7 +27,6 @@ from jasper.active_speaker.crossover_v2.capture_plan import (
 )
 from jasper.active_speaker.crossover_v2.contracts import (
     CrossoverV2FlowError,
-    on_design_axis,
 )
 from jasper.active_speaker.crossover_v2.journey import (
     PHASE_CHECK,
@@ -38,12 +37,13 @@ from jasper.active_speaker.crossover_v2.measure_spec import (
     MeasureSpec,
 )
 from jasper.active_speaker.crossover_v2.refusal_copy import TakeVerdict
+from jasper.audio_measurement.design_axis import on_design_axis
 from jasper.active_speaker.crossover_v2.summed_alignment import _unreadable
 from jasper.audio_measurement.program import (
     ExcitationProgram,
     RoleBand,
 )
-from jasper.audio_measurement.program_analysis import (
+from jasper.audio_measurement.program_analysis.model import (
     AppliedAlignment,
     MeasurementGeometry,
     MeasurementPriors,

@@ -12,7 +12,7 @@ from functools import partial
 from typing import Any, Mapping
 
 from jasper.audio_measurement.null_walk import MAX_DSP_DELAY_US
-from jasper.audio_measurement.program_analysis import half_period_us
+from jasper.audio_measurement.program_analysis.response import half_period_us
 from jasper.audio_measurement.program_analysis.model import fit_held_back
 from jasper.platform.json_fields import finite_float
 

@@ -29,7 +29,7 @@ from ..linearization_fit import (
 )
 from ..profile import CrossoverRegion
 from jasper.audio_measurement.evidence_reasons import REASON_FIT_TOO_FEW_SWEEPS, EvidenceUnavailable
-from jasper.audio_measurement.program_analysis import solve_branch_trims
+from jasper.audio_measurement.program_analysis.response import solve_branch_trims
 
 from .contracts import CrossoverV2ContractError
 

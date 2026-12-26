@@ -131,7 +131,7 @@ def test_the_production_pre_guard_wraps_every_image_and_ours_does_not():
     assert needed > DECONV_PRE_GUARD_S
     assert harmonic_time_advance_s(meta, 2) > DECONV_PRE_GUARD_S
 
-    from jasper.audio_measurement.program_analysis import deconvolve_window
+    from jasper.audio_measurement.program_analysis.response import deconvolve_window
 
     wrapped, pre = deconvolve_window(
         capture, segment, anchor, rate, pre_guard_s=DECONV_PRE_GUARD_S,
@@ -311,7 +311,7 @@ def test_drive_level_names_every_reference_it_reports():
 
 
 def test_the_ir_seam_is_the_whole_read_and_records_what_it_is_told():
-    from jasper.audio_measurement.program_analysis import deconvolve_window
+    from jasper.audio_measurement.program_analysis.response import deconvolve_window
 
     program = _program()
     capture = _captured_through(program, a=0.03, b=0.01)

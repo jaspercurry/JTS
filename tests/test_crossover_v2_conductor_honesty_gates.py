@@ -9,7 +9,7 @@ from __future__ import annotations
 import types
 from dataclasses import replace
 from jasper.active_speaker.measured_crossover_candidate import alignment_to_candidate_fields
-from jasper.audio_measurement.program_analysis import ALIGNMENT_OK
+from jasper.audio_measurement.program_analysis.model import ALIGNMENT_OK
 from jasper.audio_measurement.program_analysis.model import (
     ALIGNMENT_DELAY_EXCEEDS_SEARCH_WINDOW,
     SegmentLocation,

@@ -40,10 +40,7 @@ from jasper.active_speaker.branch_chain import (
     chain_response,
 )
 from jasper.active_speaker.branch_target import SIGNIFICANT_GAIN_DB, STOPBAND_GAIN_MARGIN_OCTAVES
-from jasper.active_speaker.camilla_yaml import (
-    LINEARIZATION_BIQUAD_TYPES,
-    linearization_slot,
-)
+from jasper.active_speaker.camilla_yaml.filters import LINEARIZATION_BIQUAD_TYPES, linearization_slot
 from jasper.active_speaker.protection_floor import (
     FILTER_OUTSIDE_PASSBAND, GAIN_BELOW_PROTECTION_FLOOR, DriverPassbands, _refuse_below, check_protection_floor,
 )

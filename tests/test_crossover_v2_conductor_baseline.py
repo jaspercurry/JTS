@@ -140,7 +140,7 @@ def test_conductor_threads_geometry_and_result_to_analyze():
     analyze seam (so the §3.2 parallax correction is live, not dead config),
     and the WHOLE CaptureResult crosses it (the production binding resolves
     the mic calibration from result.setup/device)."""
-    from jasper.audio_measurement.program_analysis import MeasurementGeometry
+    from jasper.audio_measurement.program_analysis.model import MeasurementGeometry
 
     fakes = FakeSeams()
     c = _conductor(fakes)  # driver_spacing_m=0.15

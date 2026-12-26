@@ -23,10 +23,8 @@ from jasper.audio_measurement.program import (
     RoleBand,
     BASE_STIMULUS_PEAK_DBFS,
 )
-from jasper.audio_measurement.program_analysis import (
-    ProgramAnalysis,
-    analyze_program_capture,
-)
+from jasper.audio_measurement.program_analysis.model import ProgramAnalysis
+from jasper.audio_measurement.program_analysis.dispatch import analyze_program_capture
 from tests.crossover_v2_fixtures import (
     FC_HZ,
     FakeSeams,

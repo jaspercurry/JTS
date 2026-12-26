@@ -37,11 +37,8 @@ from jasper.audio_measurement.program_analysis.model import (
     SEGMENT_SEARCH_S,
     SWEEP_LOCATE_CONFIDENCE_FLOOR,
 )
-from jasper.audio_measurement.program_analysis import (
-    INTEGRITY_CHECK_SWEEP_HEARD,
-    MeasurementPriors,
-    analyze_program_capture,
-)
+from jasper.audio_measurement.program_analysis.model import INTEGRITY_CHECK_SWEEP_HEARD, MeasurementPriors
+from jasper.audio_measurement.program_analysis.dispatch import analyze_program_capture
 from jasper.audio_measurement.program_analysis.check import _band_rms_dbfs
 from jasper.audio_measurement.program_analysis.locate import (
     _earliest_strong_peak,

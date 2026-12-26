@@ -52,13 +52,8 @@ from jasper.audio_measurement.admission.excitation_admission import FrequencyBan
 from jasper.audio_measurement.program import RoleBand
 from jasper.audio_measurement.frame_ledger import reconcile_capture_frames
 from jasper.audio_measurement.recorded_impulse import RecordedImpulse
-from jasper.audio_measurement.program_analysis import (
-    ALIGNMENT_OK,
-    DriverResponse,
-    GainPlan,
-    ProgramAnalysis,
-    solve_branch_trims,
-)
+from jasper.audio_measurement.program_analysis.model import ALIGNMENT_OK, DriverResponse, GainPlan, ProgramAnalysis
+from jasper.audio_measurement.program_analysis.response import solve_branch_trims
 from jasper.audio_measurement.program_analysis.dispatch import MEASURE_PAIR_SINGLE_DRIVER
 from jasper.audio_measurement.program_analysis.model import (
     AlignmentEstimate,

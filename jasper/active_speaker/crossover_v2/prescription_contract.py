@@ -23,7 +23,8 @@ from jasper.audio_measurement.trusted_band import within_trusted
 from jasper.active_speaker.excitation_safety_plan import resolve_driver_protection_slope_db_per_octave
 from jasper.active_speaker.branch_chain import branch_chain_peak_db
 from jasper.active_speaker.branch_target import SIGNIFICANT_GAIN_DB, STOPBAND_GAIN_MARGIN_OCTAVES
-from jasper.active_speaker.camilla_yaml import MAX_PROGRAM_HEADROOM_DB, PROGRAM_HEADROOM_BINDING, PROGRAM_HEADROOM_EXHAUSTED
+from jasper.active_speaker.camilla_yaml.ledger import MAX_PROGRAM_HEADROOM_DB
+from jasper.active_speaker.camilla_yaml.filters import PROGRAM_HEADROOM_BINDING, PROGRAM_HEADROOM_EXHAUSTED
 from jasper.active_speaker.candidate_parts import COMPOSITION_INVALID, program_charge_db
 from jasper.active_speaker.measured_crossover_candidate import (
     ROOM_MEDIAN_FIELD, MeasuredCrossoverCandidate, MeasuredCrossoverCandidateError, linearization_filters_by_role,
