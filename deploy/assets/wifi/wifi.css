@@ -134,6 +134,7 @@
 .panel .hint { color: var(--muted); font-size: 13px; }
 
 .panel > .banner { margin-bottom: 8px; }
+.net-row > div > .banner { margin-top: 10px; }
 .lead { font-weight: 700; margin-right: 4px; }
 
 .join-by-name { margin-top: 28px; }
