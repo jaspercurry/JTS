@@ -3,9 +3,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 from jasper.route import ring_assets
-from jasper.fanin import ring_conf
 from jasper.fanin.ring_header import MAX_RING_CHANNELS
-from jasper.fanin.coupling import RING_SLOT_FRAMES
+from jasper.fanin.coupling import DEFAULT_OUTPUTD_RING_SLOTS, RING_SLOT_FRAMES
 from tests.ring_abi import ring_abi
 
 RING_ABI = ring_abi()
@@ -85,6 +84,6 @@ def test_presence_leaves_no_residue(tmp_path):
 
 def test_python_ring_constants_match_the_generated_abi():
     assert RING_SLOT_FRAMES == RING_ABI["ring_slot_frames"]
-    assert ring_conf.RING_CONF_N_SLOTS == RING_ABI["ring_slots"]
+    assert DEFAULT_OUTPUTD_RING_SLOTS == RING_ABI["ring_slots"]
     assert MAX_RING_CHANNELS == RING_ABI["max_ring_channels"]
     assert ring_assets.RING_WRITER_LOCK_SUFFIX == RING_ABI["writer_lock_suffix"]

@@ -19,7 +19,6 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
-from jasper.fanin import coupling as fanin_coupling
 from jasper.route import ring_wire
 from jasper.route import ring_assets
 from jasper.fanin import ring_conf
@@ -27,14 +26,13 @@ from jasper.camilla.config_contract import (
     devices_playback_is_pipe,
     parse_camilla_devices_config,
 )
-from jasper.platform.env_file import env_value, read_value
-from jasper.platform.env_load import BASE_ENV_PATH, FANIN_ENV_PATH, OUTPUTD_ENV_PATH
+from jasper.platform.env_file import read_value
+from jasper.platform.env_load import OUTPUTD_ENV_PATH
 from jasper.fanin.coupling import (
     RING_A_CHANNELS,
     RING_ACTIVE_PLAYBACK_DEVICE,
     RING_CAPTURE_DEVICE,
     RING_PCM_DEVICES,
-    RING_SLOTS_ENV_VAR,
     RING_WIRE_FORMAT_WIDE,
 )
 from jasper.grouping.snapfifo import SNAPFIFO
@@ -54,16 +52,6 @@ RingGate = Callable[[], tuple[bool, str]]
 class EnvSnapshot:
     path: Path
     text: str
-
-
-@dataclass(frozen=True)
-class FaninRingSlotsResolution:
-    """Effective Ring-A slot resolution for the fan-in systemd env chain."""
-
-    value: int | None
-    source: str
-    raw: str | None
-    error: str = ""
 
 
 def read_snapshot(path: str | Path) -> EnvSnapshot:
@@ -202,29 +190,6 @@ def saved_topology_reader() -> Callable[[], Any]:
     saved topology share a single read and the axes that do not read nothing.
     """
     return cache(lambda: load_topology_for_wire())
-
-
-def _effective_env_value(
-    later: str | Mapping[str, str], key: str, *, later_path: str
-) -> tuple[str | None, str]:
-    """What a two-file ``EnvironmentFile=`` chain resolves for ``key``, and from where.
-
-    Every audio daemon this module gates lists ``/etc/jasper/jasper.env`` as its
-    FIRST ``EnvironmentFile=`` and its own ``/var/lib/jasper/<daemon>.env`` as a
-    LATER one, so the later file wins and the earlier is the fallback.
-    ``outputd_latency_floor`` relies on this: it REMOVES the generated key
-    from the later file so the earlier one is the only declaration left.
-
-    ``later`` is the caller's already-read snapshot of the later file — raw
-    text or an equivalent parsed mapping; ``jasper.env`` is read here. Returns
-    the RAW string and its source path, applying no emptiness or parse policy —
-    each caller's vocabulary for "declared but empty" differs. ``source`` is
-    meaningful only when the value is not ``None``.
-    """
-    raw = env_value(later, key)
-    if raw is not None:
-        return raw, later_path
-    return read_value(read_snapshot(BASE_ENV_PATH).text, key), BASE_ENV_PATH
 
 
 def graph_wire_declarations(
@@ -667,35 +632,3 @@ def ring_roleful_unattended_ready() -> tuple[bool, str]:
         "Leaving the graph where it is; re-apply the speaker profile at "
         "/sound/speaker/, then run `jasper-fanin-coupling-reconcile shm_ring`."
     )
-
-
-def resolve_effective_fanin_ring_slots(
-    fanin_env: str | Mapping[str, str],
-) -> FaninRingSlotsResolution:
-    """Resolve Ring-A slots from the same env-file order ``jasper-fanin`` uses.
-
-    ``jasper-fanin.service`` reads ``/etc/jasper/jasper.env`` first and
-    ``/var/lib/jasper/fanin.env`` last, so the reconciler and doctor must model the
-    same chain (:func:`_effective_env_value`). Looking only at ``fanin.env`` can
-    report the new default while an old ``JASPER_FANIN_RING_SLOTS=8`` in the
-    earlier system env still controls the next daemon start. ``fanin_env`` is
-    raw ``fanin.env`` text or an equivalent already-parsed mapping.
-    """
-    raw, source = _effective_env_value(
-        fanin_env, RING_SLOTS_ENV_VAR, later_path=FANIN_ENV_PATH
-    )
-    if raw is None:
-        source = "default"
-    try:
-        return FaninRingSlotsResolution(
-            value=fanin_coupling.resolve_ring_slots(raw),
-            source=source,
-            raw=raw,
-        )
-    except ValueError as e:
-        return FaninRingSlotsResolution(
-            value=None,
-            source=source,
-            raw=raw,
-            error=str(e),
-        )

@@ -27,9 +27,11 @@ use log::{info, warn};
 use jasper_daemon::json::{event_age_ms, round_to};
 use jasper_daemon::uds::{CommandLimits, UdsCommandServer};
 use jasper_daemon::Heartbeat;
+use jasper_ring::PROGRAM_RING_SLOTS;
 use jasper_tts_protocol::loudness::render_assistant_loudness;
 use serde_json::{json, Value};
 
+use crate::config::RING_PATH;
 use crate::lane_resampler::{DecayFrozenReason, LaneResamplerObservability, LatencyMode};
 use crate::mixer::ring_output::RingObservability;
 use crate::mixer::{
@@ -237,8 +239,8 @@ impl StateServer {
             "transport": "shm_ring",
             "ring": {
                 "nominal_clock": ring.nominal_clock,
-                "path": ring.path,
-                "slots": ring.slots,
+                "path": RING_PATH,
+                "slots": PROGRAM_RING_SLOTS,
                 "channels": ring.channels,
                 "occupancy": ring.occupancy,
                 "published": ring.published,
@@ -507,8 +509,6 @@ mod tests {
             output_frames_written: Arc::new(AtomicU64::new(98765)),
             sched_policy: "SCHED_FIFO".to_string(),
             ring: Arc::new(RingObservability {
-                path: "/dev/shm/jts-ring/program.ring".to_string(),
-                slots: 8,
                 channels: 2,
                 occupancy: AtomicU64::new(6),
                 published: AtomicU64::new(12345),
@@ -679,7 +679,7 @@ mod tests {
                 "ring": {
                     "nominal_clock": false,
                     "path": "/dev/shm/jts-ring/program.ring",
-                    "slots": 8,
+                    "slots": 4,
                     "channels": 2,
                     "occupancy": 6,
                     "published": 12345,

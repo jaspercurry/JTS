@@ -19,9 +19,9 @@ use jasper_pcm::SAMPLE_RATE;
 /// A mixer step publishes `PERIOD_FRAMES / RING_SLOT_FRAMES` whole slots.
 pub use jasper_ring::RING_SLOT_FRAMES;
 
-/// A value outside this range FAILS the parse, never a silent clamp; Python's
-/// `fanin.coupling.resolve_ring_slots` raises on the same range.
-pub use jasper_ring::{MAX_N_SLOTS as RING_SLOTS_MAX, MIN_N_SLOTS as RING_SLOTS_MIN};
+/// Ring A's SHM file. The ioplug conf.d block and `jasper.fanin.coupling` name the same
+/// file.
+pub(crate) const RING_PATH: &str = "/dev/shm/jts-ring/program.ring";
 
 /// Compile-time render period (256 frames = 5.3 ms at 48 kHz).
 pub(crate) const PERIOD_FRAMES: u32 = 256;
@@ -102,16 +102,6 @@ pub struct Config {
     /// unattenuated.
     pub tts_program_duck_db: f32,
 
-    /// The SPSC SHM ring file toward CamillaDSP (Ring A). Python's
-    /// `fanin.coupling.resolve_ring_path` uses the same default.
-    pub ring_path: String,
-
-    /// Ring A's slot count; the buffer depth is `ring_slots * RING_SLOT_FRAMES`.
-    /// Default 4 (512 frames ≈ 10.7 ms): at 2 slots a speaker measured full_waits on
-    /// nearly every period (#4124). It must match `n_slots` in the ioplug conf.d block;
-    /// the ring header's attach-time validation is the runtime backstop.
-    pub ring_slots: u32,
-
     /// Base fill (frames) at which the input resampler holds the USB lane's ring.
     /// Smaller = lower latency but less jitter headroom before an underfill → silence.
     /// Default 512 frames (~10.7 ms).
@@ -168,7 +158,6 @@ impl Config {
 
     fn parse_env() -> Result<Self> {
         let (sample_rate, period_frames, input_buffer_frames) = parse_capture_geometry()?;
-        let (ring_path, ring_slots) = parse_ring()?;
         let input_resampler_target_frames =
             env_u32("JASPER_FANIN_INPUT_RESAMPLER_TARGET_FRAMES", 512)?;
         let input_resampler_max_adjust_ppm =
@@ -205,8 +194,6 @@ impl Config {
             input_buffer_frames,
             control_socket_path: "/run/jasper-fanin/control.sock".to_string(),
             tts_program_duck_db: jasper_tts_protocol::program_duck_db_from_env()?,
-            ring_path,
-            ring_slots,
             input_resampler_target_frames,
             input_resampler_max_adjust_ppm,
             input_resampler_warmup_cushion_frames,
@@ -238,22 +225,6 @@ fn parse_capture_geometry() -> Result<(u32, u32, u32)> {
         period_frames,
         input_buffer_frames.max(min_buffer_frames),
     ))
-}
-
-fn parse_ring() -> Result<(String, u32)> {
-    let ring_path = env_str("JASPER_FANIN_RING_PATH", "/dev/shm/jts-ring/program.ring");
-    let ring_slots = env_u32("JASPER_FANIN_RING_SLOTS", 4)?;
-    if !(RING_SLOTS_MIN..=RING_SLOTS_MAX).contains(&ring_slots) {
-        return Err(anyhow::anyhow!(
-            "JASPER_FANIN_RING_SLOTS={} out of range {}..={} — the SHM ring \
-             header validates this at attach; a shear-prone geometry must \
-             fail loud at config, not at runtime",
-            ring_slots,
-            RING_SLOTS_MIN,
-            RING_SLOTS_MAX,
-        ));
-    }
-    Ok((ring_path, ring_slots))
 }
 
 fn parse_cushion_decay(
@@ -840,53 +811,6 @@ mod tests {
     }
 
     #[test]
-    fn ring_defaults_parse() {
-        with_env(
-            &[
-                ("JASPER_FANIN_RING_PATH", None),
-                ("JASPER_FANIN_RING_SLOTS", None),
-            ],
-            || {
-                let cfg = Config::from_env().expect("ring defaults must parse");
-                assert_eq!(cfg.ring_path, "/dev/shm/jts-ring/program.ring");
-                assert_eq!(cfg.ring_slots, 4);
-                assert_eq!(cfg.period_frames, 256);
-            },
-        );
-    }
-
-    #[test]
-    fn shm_ring_ring_path_and_slots_override() {
-        with_env(
-            &[
-                ("JASPER_FANIN_RING_PATH", Some("/dev/shm/jts-ring/lab.ring")),
-                ("JASPER_FANIN_RING_SLOTS", Some("16")),
-            ],
-            || {
-                let cfg = Config::from_env().expect("shm_ring overrides must parse");
-                assert_eq!(cfg.ring_path, "/dev/shm/jts-ring/lab.ring");
-                assert_eq!(cfg.ring_slots, 16);
-            },
-        );
-    }
-
-    #[test]
-    fn shm_ring_slots_out_of_range_fails_loud() {
-        // The non-numeric one rejects the same key, so it must carry the config-class
-        // marker too.
-        for bad in ["1", "17", "0", "100", "abc"] {
-            with_env(&[("JASPER_FANIN_RING_SLOTS", Some(bad))], || {
-                let err = Config::from_env().expect_err("out-of-range ring slots must error");
-                assert!(
-                    parks_the_unit(&err),
-                    "a bad ring geometry must park at 78, not restart-loop \
-                         into StartLimitAction=reboot: {err:#}",
-                );
-            });
-        }
-    }
-
-    #[test]
     fn an_input_buffer_too_small_for_a_stall_is_raised() {
         for (configured, used) in [("512", 3584), ("3584", 3584), ("8192", 8192)] {
             with_env(
@@ -902,7 +826,13 @@ mod tests {
             vec![("JASPER_FANIN_INPUT_BUFFER_FRAMES", Some("not-a-number"))],
             vec![("JASPER_FANIN_USB_DIRECT_PERIOD_FRAMES", Some("1025"))],
             vec![("JASPER_DUCK_DB", Some("3.0"))],
-            vec![("JASPER_FANIN_RING_SLOTS", Some("1"))],
+            vec![
+                ("JASPER_FANIN_USB_DIRECT", Some("enabled")),
+                (
+                    "JASPER_FANIN_INPUT_RESAMPLER_WARMUP_CUSHION_FRAMES",
+                    Some("0"),
+                ),
+            ],
         ] {
             with_env(&vars, || {
                 let err = Config::from_env()

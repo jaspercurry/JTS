@@ -32,13 +32,13 @@ use jasper_pcm::hw::is_xrun_errno;
 use jasper_pcm::{CHANNELS, SAMPLE_RATE};
 use log::{info, warn};
 
-use jasper_ring::{Geometry, RingWriter, SAMPLE_FORMAT_S32LE};
+use jasper_ring::{Geometry, RingWriter, PROGRAM_RING_SLOTS, SAMPLE_FORMAT_S32LE};
 
 use jasper_resampler::RMS_DBFS_FLOOR;
 
 use crate::config::{
-    periods_for_ms, Config, INPUT_LANES, MEASUREMENT_LANE, PERIOD_FRAMES, RING_SLOT_FRAMES,
-    TTS_DUCK_ATTACK_MS, TTS_DUCK_RELEASE_MS, USB_DIRECT_LANE,
+    periods_for_ms, Config, INPUT_LANES, MEASUREMENT_LANE, PERIOD_FRAMES, RING_PATH,
+    RING_SLOT_FRAMES, TTS_DUCK_ATTACK_MS, TTS_DUCK_RELEASE_MS, USB_DIRECT_LANE,
 };
 use crate::lane_clock::SteeredLane;
 use crate::lane_resampler::{LaneResampler, LaneResamplerObservability};
@@ -435,27 +435,22 @@ impl Mixer {
             channels: u32::from(CHANNELS),
             sample_format: SAMPLE_FORMAT_S32LE,
             period_frames: RING_SLOT_FRAMES,
-            n_slots: config.ring_slots,
+            n_slots: PROGRAM_RING_SLOTS,
         };
-        let writer = RingWriter::create_or_attach(&config.ring_path, geometry)
-            .map_err(|e| ring_open_error(&config.ring_path, e))
-            .with_context(|| format!("opening fan-in→camilla SHM ring {}", config.ring_path))?;
+        let writer = RingWriter::create_or_attach(RING_PATH, geometry)
+            .map_err(|e| ring_open_error(RING_PATH, e))
+            .with_context(|| format!("opening fan-in→camilla SHM ring {RING_PATH}"))?;
         let period_ns = (config.period_frames as u64) * 1_000_000_000 / (config.sample_rate as u64);
         // Read back from the header the writer attached against, so it is what the
         // reader on the other end sees.
         let attached = writer.geometry();
         info!(
-            "event=fanin.ring.opened path={} slots={} slot_frames={} period_frames={} slots_per_step={} channels={}",
-            config.ring_path,
-            config.ring_slots,
-            RING_SLOT_FRAMES,
+            "event=fanin.ring.opened path={RING_PATH} slots={PROGRAM_RING_SLOTS} slot_frames={RING_SLOT_FRAMES} period_frames={} slots_per_step={} channels={}",
             config.period_frames,
             config.period_frames / RING_SLOT_FRAMES,
             attached.channels,
         );
         let obs = Arc::new(RingObservability {
-            path: config.ring_path.clone(),
-            slots: config.ring_slots,
             channels: attached.channels,
             ..Default::default()
         });

@@ -368,7 +368,7 @@ mod tests {
                 std::io::ErrorKind::InvalidData,
                 "ring header sample_format mismatch: file has 2, expected 1",
             ),
-            // The geometry fan-in built from its own env is invalid.
+            // An invalid geometry.
             (
                 std::io::ErrorKind::InvalidInput,
                 "ring n_slots 1 out of range 2..=64",

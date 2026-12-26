@@ -26,38 +26,12 @@ from jasper.platform.env_file import read_value
 
 COUPLING_SHM_RING = "shm_ring"
 
-# The Rust daemon (``rust/jasper-fanin/src/config.rs``) spells both defaults as
-# its own literals. The slot count must also match ``n_slots`` in the ioplug
-# conf.d; the ring header check at attach refuses a disagreement.
-RING_PATH_ENV_VAR = "JASPER_FANIN_RING_PATH"
+# ``RING_PATH`` in ``rust/jasper-fanin/src/config.rs``.
 DEFAULT_FANIN_RING_PATH = "/dev/shm/jts-ring/program.ring"
-RING_SLOTS_ENV_VAR = "JASPER_FANIN_RING_SLOTS"
-# Ring slot size in frames, compile-time on every other end too:
-# rust/jasper-ring/src/layout.rs RING_SLOT_FRAMES and c/jts-ring-ioplug/
-# pcm_jts_ring.c JTS_RING_DEFAULT_PERIOD.
+# ``RING_SLOT_FRAMES`` and ``PROGRAM_RING_SLOTS`` in ``rust/jasper-ring/src/layout.rs``;
+# the Pi cannot read that crate's ``layout.json``.
 RING_SLOT_FRAMES = 128
-# 4 slots (512 frames ~= 10.7 ms): at 2 slots jts4 measured full_waits on nearly
-# every period and ~120 CamillaDSP short-read WARNs/hour, producer and consumer
-# in lockstep (#4124).
 DEFAULT_FANIN_RING_SLOTS = 4
-
-
-def ring_capacity_frames(pcm: str) -> int:
-    """Frames the named ring PCM holds — the ALSA buffer size its ioplug reports.
-
-    The bound a CamillaDSP ``chunksize`` crossing that PCM has to clear:
-    CamillaDSP sets ``avail_min`` to its chunk, and ALSA refuses an ``avail_min``
-    larger than the device's buffer. A property of the TRANSPORT, not of the
-    fitted DAC. Not env-derived: the ioplug takes its slot count from the conf.d
-    block, and a disagreeing pair fails the attach rather than resizing anything.
-    """
-    if pcm == RING_CAPTURE_DEVICE:
-        slots = DEFAULT_FANIN_RING_SLOTS
-    elif pcm in (RING_PLAYBACK_DEVICE, RING_ACTIVE_PLAYBACK_DEVICE):
-        slots = DEFAULT_OUTPUTD_RING_SLOTS
-    else:
-        raise ValueError(f"{pcm!r} is not a ring PCM (see RING_PCM_DEVICES)")
-    return RING_SLOT_FRAMES * slots
 
 
 RING_CAMILLA_CHUNKSIZE = 128
@@ -104,9 +78,7 @@ RING_A_CHANNELS = 2
 # ``jts_ring_playback`` ioplug; jasper-outputd reads one slot per DAC period.
 OUTPUTD_RING_PATH_ENV_VAR = "JASPER_OUTPUTD_SHM_RING_PATH"
 DEFAULT_OUTPUTD_RING_PATH = "/dev/shm/jts-ring/content.ring"
-# NOT env-derived: outputd's reader takes its depth from its compiled-in
-# ``jasper_ring::RING_SLOTS`` (rust/jasper-ring/src/layout.rs), so this literal
-# must track that constant.
+# ``jasper_ring::RING_SLOTS`` (rust/jasper-ring/src/layout.rs).
 DEFAULT_OUTPUTD_RING_SLOTS = 2
 
 # Wide, so CamillaDSP's float math stays wide all the way to outputd's i32
@@ -237,9 +209,8 @@ class RingWire:
     resolved one or the end refuses to arm. ``S24_3LE``, live on the DAC edge,
     breaks any ordering by byte count.
 
-    ``n_slots`` is deliberately NOT an axis here even though the attach compares
-    it: Ring A's comes from an env this object cannot see
-    (:func:`resolve_ring_slots`), and Ring B's is compiled into outputd.
+    ``n_slots`` is not an axis here even though the attach compares it: each
+    ring's depth is a compiled constant (:data:`RING_N_SLOTS`).
 
     ``ring_active_channels`` is kept separate from ``ring_b_channels`` because
     one field per ring END is what keeps a 2-way box's identical widths from
@@ -260,47 +231,22 @@ RING_PCM_DEVICES = (
     RING_ACTIVE_PLAYBACK_DEVICE,
 )
 
-def resolve_ring_path(raw_path: str | None) -> str:
-    """Resolve the Ring A SHM ring file path from a raw env value."""
-    if raw_path is None:
-        return DEFAULT_FANIN_RING_PATH
-    value = raw_path.strip()
-    return value or DEFAULT_FANIN_RING_PATH
+#: The compiled depth of each ring, by the ALSA PCM that attaches to it.
+RING_N_SLOTS: Final[Mapping[str, int]] = MappingProxyType({
+    RING_CAPTURE_DEVICE: DEFAULT_FANIN_RING_SLOTS,
+    RING_PLAYBACK_DEVICE: DEFAULT_OUTPUTD_RING_SLOTS,
+    RING_ACTIVE_PLAYBACK_DEVICE: DEFAULT_OUTPUTD_RING_SLOTS,
+})
 
 
-RING_SLOTS_MIN = 2
-RING_SLOTS_MAX = 16
+def ring_capacity_frames(pcm: str) -> int:
+    """Frames the named ring PCM holds — the ALSA buffer size its ioplug reports.
 
-
-def resolve_ring_slots(raw_slots: str | None) -> int:
-    """Resolve the Ring A n_slots from a raw env value.
-
-    A present-but-out-of-range or unparseable value FAILS LOUD
-    (:class:`ValueError`) rather than silently clamping: the ioplug conf.d block
-    and the daemon would then disagree on the ring depth. The range mirrors
-    ``MIN_N_SLOTS`` / ``MAX_N_SLOTS`` (rust/jasper-ring/src/layout.rs), on which
-    fan-in refuses to start too.
+    The bound a CamillaDSP ``chunksize`` crossing that PCM has to clear:
+    CamillaDSP sets ``avail_min`` to its chunk, and ALSA refuses an ``avail_min``
+    larger than the device's buffer.
     """
-    if raw_slots is None:
-        return DEFAULT_FANIN_RING_SLOTS
-    stripped = raw_slots.strip()
-    if not stripped:
-        return DEFAULT_FANIN_RING_SLOTS
-    try:
-        value = int(stripped)
-    except ValueError as exc:
-        raise ValueError(
-            f"{RING_SLOTS_ENV_VAR}={raw_slots!r} is not an integer; the SHM ring "
-            "slot count must be a whole number"
-        ) from exc
-    if RING_SLOTS_MIN <= value <= RING_SLOTS_MAX:
-        return value
-    raise ValueError(
-        f"{RING_SLOTS_ENV_VAR}={raw_slots!r} out of range "
-        f"{RING_SLOTS_MIN}..={RING_SLOTS_MAX} — a shear-prone SHM ring geometry "
-        "must fail loud, not silently clamp (the ioplug conf.d block and the "
-        "daemon would disagree on the ring depth)"
-    )
+    return RING_SLOT_FRAMES * RING_N_SLOTS[pcm]
 
 
 def dac_content_lane_marker_armed(env: "Mapping[str, str]") -> bool:

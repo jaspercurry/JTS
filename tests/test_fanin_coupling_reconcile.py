@@ -54,8 +54,7 @@ def isolate_base_jasper_env(tmp_path, monkeypatch):
     "unconfigured and silent", so it is no neutral default here."""
     for name, attribute in (("jasper.env", "BASE_ENV_PATH"), ("isolated-fanin.env", "FANIN_ENV_PATH")):
         (tmp_path / name).write_text("", encoding="utf-8")
-        for module in ("jasper.platform.env_load", "jasper.route.ring_readiness"):
-            monkeypatch.setattr(f"{module}.{attribute}", str(tmp_path / name))
+        monkeypatch.setattr(f"jasper.platform.env_load.{attribute}", str(tmp_path / name))
     # One entry flock for each test, so parallel workers cannot contend.
     for module in ("jasper.route.coupling", "jasper.cli.fanin_coupling_reconcile"):
         monkeypatch.setattr(f"{module}.ENTRY_LOCK_PATH", str(tmp_path / "entry.lock"))
@@ -277,43 +276,42 @@ def test_the_camilla_step_accepts_a_load_or_the_parked_pick(
 # --- the pass over the ring files -------------------------------------------
 
 
-@pytest.mark.parametrize(("fanin_text", "program_slots", "camilla_detail", "calls", "detail"), [
-    # A matching ring stays: camilla alone is confirmed, and no pass writes the
-    # operator's slot count.
-    ("JASPER_FANIN_RING_SLOTS=4\n", 4, "reconciled", ["camilla"], ""),
-    ("# no ring yet\n", None, "reconciled", ["camilla"], ""),
-    ("", None, CAMILLA_PARKED_DETAIL, ["camilla"], CAMILLA_PARKED_DETAIL),
+@pytest.mark.parametrize(("conf_d", "program_slots", "camilla_detail", "calls", "detail"), [
+    # A matching ring stays: camilla alone is confirmed.
+    (SHIPPED_RING_CONF_D, 4, "reconciled", ["camilla"], ""),
+    (SHIPPED_RING_CONF_D, None, "reconciled", ["camilla"], ""),
+    (SHIPPED_RING_CONF_D, None, CAMILLA_PARKED_DETAIL, ["camilla"], CAMILLA_PARKED_DETAIL),
     # A stale geometry goes before the daemons bounce: the reader of the
     # post-DSP ring, then the writer of Ring A, then camilla on both.
-    ("", 8, "reconciled", ["outputd", "fanin", "camilla"], ""),
-    ("", 8, CAMILLA_PARKED_DETAIL, ["outputd", "fanin", "camilla"], CAMILLA_PARKED_DETAIL),
-], ids=["matching", "absent", "absent-parked", "stale", "stale-parked"])
+    (SHIPPED_RING_CONF_D, 8, "reconciled", ["outputd", "fanin", "camilla"], ""),
+    (SHIPPED_RING_CONF_D, 8, CAMILLA_PARKED_DETAIL, ["outputd", "fanin", "camilla"], CAMILLA_PARKED_DETAIL),
+    # The compiled depth answers for a conf.d that cannot be read.
+    ("/nonexistent.conf", 4, "reconciled", ["camilla"], ""),
+    ("/nonexistent.conf", 8, "reconciled", ["outputd", "fanin", "camilla"], ""),
+], ids=["matching", "absent", "absent-parked", "stale", "stale-parked", "no-conf-matching", "no-conf-stale"])
 def test_a_pass_bounces_the_daemons_only_for_a_stale_ring(
-        tmp_path, monkeypatch, fanin_text, program_slots, camilla_detail, calls, detail):
+        tmp_path, monkeypatch, conf_d, program_slots, camilla_detail, calls, detail):
     program, content = tmp_path / "program.ring", tmp_path / "content.ring"
     wide = {"sample_format": ring_header.RING_SAMPLE_FORMAT_S32LE}
     _write_ring_header(content, n_slots=2, **wide)
     if program_slots:
         _write_ring_header(program, n_slots=program_slots, **wide)
-    monkeypatch.setattr(ring_assets, "RING_CONF_D", str(SHIPPED_RING_CONF_D))
+    monkeypatch.setattr(ring_assets, "RING_CONF_D", str(conf_d))
     monkeypatch.setattr(ring_assets, "RING_A_PROGRAM_FILE", str(program))
     monkeypatch.setattr(ring_assets, "RING_B_CONTENT_FILE", str(content))
-    fanin_env = tmp_path / "fanin.env"
-    fanin_env.write_text(fanin_text, encoding="utf-8")
     seen = []
 
     def step(name, answer=""):
         return lambda: (seen.append(name), (True, answer))[1]
 
     result = reconcile_coupling(
-        reason="t", env_path=fanin_env, restart_outputd=step("outputd"), restart_fanin=step("fanin"),
+        reason="t", restart_outputd=step("outputd"), restart_fanin=step("fanin"),
         reconcile_camilla=step("camilla", camilla_detail))
 
     stale = program_slots == 8
     assert (result.ok, result.changed, result.detail, seen) == (True, stale, detail, calls)
     assert (result.restarted_outputd, result.restarted_fanin, result.reconciled_camilla) == (stale, stale, True)
     assert (program.exists(), content.exists()) == (program_slots == 4, True)
-    assert fanin_env.read_text(encoding="utf-8") == fanin_text
 
 
 @pytest.mark.parametrize(("emitted", "ok"), [(None, True), ("S16_LE", False)])

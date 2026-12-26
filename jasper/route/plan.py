@@ -697,7 +697,6 @@ def build_audio_runtime_plan(
     camilla_devices = read_camilla_devices_config(correction_config_path)
     read_saved_topology = saved_topology_reader()
     topology = transport_topology_for_coupling(
-        fanin_env=fanin_values,
         outputd_env=outputd_layered,
         read_saved_topology=read_saved_topology,
     )

@@ -22,9 +22,7 @@ from pathlib import Path
 
 from jasper.platform import restart_broker
 from jasper.platform.atomic_io import flock_held
-from jasper.platform.env_file import read_value
 from jasper.route.coupling_auto import converge_usb_combo
-from jasper.fanin.coupling import RING_SLOTS_ENV_VAR
 from jasper.platform.log_event import log_event
 from jasper.fanin import (coupling as fanin_coupling, )
 from jasper.route import (
@@ -33,7 +31,6 @@ from jasper.fanin import (ring_conf, )
 from jasper.platform import source_intent_units
 
 from jasper.platform.env_load import FANIN_ENV_PATH
-from jasper.route.ring_readiness import read_snapshot
 from jasper.platform.service_units import (
     AUDIO_HARDWARE_RECONCILE_UNIT,
     FANIN_SERVICE,
@@ -206,7 +203,6 @@ def _reconcile_camilla(
 def reconcile_coupling(
     *,
     reason: str,
-    env_path: str | Path = FANIN_ENV_PATH,
     restart_fanin: "DaemonOp | None" = None,
     restart_outputd: "DaemonOp | None" = None,
     reconcile_camilla: "DaemonOp | None" = None,
@@ -233,8 +229,7 @@ def reconcile_coupling(
             return reconcile_camilla()
         return _reconcile_camilla(reason=reason, force=force)
 
-    fanin_snapshot = read_snapshot(env_path)
-    changed = _delete_stale_ring_files(reason, fanin_snapshot.text)
+    changed = _delete_stale_ring_files(reason)
 
     if not changed:
         ok, detail = do_reconcile(force=False)
@@ -371,11 +366,8 @@ def reconcile_auto(
             detail="; ".join(part for part in (usb_intent_failure, usb.write_error) if part),
         )
 
-    # The reconciler re-reads fanin.env fresh, so the combo keys just written
-    # persist untouched.
     coupling_result = reconcile_coupling(
         reason=reason,
-        env_path=env_path,
         restart_fanin=restart_fanin,
         restart_outputd=restart_outputd,
         reconcile_camilla=reconcile_camilla,
@@ -470,7 +462,7 @@ SPEAKER_PARKED_REFUSAL = "speaker_parked"
 CAMILLA_PARKED_DETAIL = "parked"
 
 
-def _delete_stale_ring_files(reason: str, fanin_text: str = "") -> bool:
+def _delete_stale_ring_files(reason: str) -> bool:
     """Delete on-disk ring files whose geometry != the expected one. Did any go?
 
     A file left over from a PRIOR geometry fails the writer's
@@ -482,15 +474,11 @@ def _delete_stale_ring_files(reason: str, fanin_text: str = "") -> bool:
     writer reclaims a magic-less file itself. Best-effort: a delete failure is
     logged, never raised — the writer's own attach error is the backstop.
     """
-    # The conf.d is the attach authority for what the ioplug expects; fan-in's
-    # resolved env is only the fallback when it is unreadable.
-    try:
-        fanin_slots = fanin_coupling.resolve_ring_slots(read_value(fanin_text, RING_SLOTS_ENV_VAR))
-    except ValueError:
-        fanin_slots = None
+    # The conf.d is what the ioplug expects; the compiled depth stands in only
+    # when no single value can be read from it.
     expected_a = ring_conf.ring_conf_n_slots(ring_conf.RING_A_CONF_PCM, ring_assets.RING_CONF_D)
     if expected_a is None:
-        expected_a = fanin_slots
+        expected_a = fanin_coupling.DEFAULT_FANIN_RING_SLOTS
 
     deleted = False
     for path, pcm_name, expected_slots in (
