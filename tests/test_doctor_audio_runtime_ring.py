@@ -9,20 +9,43 @@ import json
 import os
 import struct
 import subprocess
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from jasper.active_speaker.camilla_yaml import emit_active_speaker_parked_config
+from jasper.camilla.config_contract import ACTIVE_OUTPUTD_PLAYBACK_DEVICE
 from jasper.cli.doctor import _evidence, audio_runtime_ring
 from jasper.cli.doctor._evidence import evidence
-from jasper.route import coupling as coupling_reconcile
-from jasper.control.transport_eligibility import (
-    ACTIVE_ENDPOINT_REMEDY,
-    SAVED_DAC_NOT_ATTACHED_REMEDY,
+from jasper.cli.doctor.audio_runtime_ring import (
+    REASON_RECONCILE_IN_FLIGHT,
+    REASON_RING_ASSET_MISSING,
+    REASON_RING_CONF_INDETERMINATE,
+    REASON_RING_CONF_PERIOD_OFF_SLOT,
+    REASON_RING_HEADER_ABSENT,
+    REASON_RING_HEADER_CONF_MISMATCH,
+    REASON_RING_IOPLUG_UNOPENABLE,
+    REASON_RING_OPEN_PROBE_SKIPPED,
+    REASON_RING_PATH_LAGS_MARKER,
+    REASON_RING_READER_NO_LIVE_RING,
+    REASON_RING_READER_STALL_DROPS,
+    REASON_RING_READER_STALLED,
+    REASON_RING_SLOTS_ENV_CONF_MISMATCH,
+    REASON_RING_SLOTS_ENV_INVALID,
+    REASON_SPLIT_BONDED_RETURN_RING,
+    REASON_SPLIT_ENDS_DISAGREE,
+    REASON_SPLIT_GRAPH_UNREADABLE,
+    REASON_SPLIT_PARKED,
+    REASON_SPLIT_RING_UNFED,
+    check_content_transport_coherence,
+    check_ring_geometry_coherence,
+    check_ring_platform_assets,
+    check_ring_reader_stall,
+    requires_roleful_graph,
 )
-from jasper.camilla.config_contract import ACTIVE_OUTPUTD_PLAYBACK_DEVICE
+from jasper.control.transport_eligibility import ACTIVE_ENDPOINT_REMEDY, SAVED_DAC_NOT_ATTACHED_REMEDY
 from jasper.fanin.coupling import (
     DEFAULT_OUTPUTD_ACTIVE_RING_PATH,
     RING_ACTIVE_PLAYBACK_DEVICE,
@@ -32,13 +55,12 @@ from jasper.grouping.snapfifo import SNAPFIFO
 from jasper.output import topology_store as output_topology
 from jasper.output.topology import OutputTopologyError
 from jasper.output.topology_store import save_output_topology
+from jasper.route import coupling as coupling_reconcile
+from jasper.route import ring_assets
 from jasper.route.grouping_ring import GROUPING_RING_PCM
+from tests.output_topology_fixtures import saved_group, saved_hardware, saved_topology
 
-from ._doctor_audio_runtime_fixtures import (
-    _fanin_status_payload,
-    _patch_status_reader,
-    _seed_units,
-)
+from ._doctor_audio_runtime_fixtures import _fanin_status_payload, _patch_status_reader, _seed_units
 from .active_speaker_fixtures import (
     PASSIVE_ONLY_DAC_ID,
     PASSIVE_ONLY_DAC_LABEL,
@@ -48,1187 +70,398 @@ from .active_speaker_fixtures import (
 )
 from .doctor_test_support import record_active_dac
 from .test_ring_header import _ring
-from tests.output_topology_fixtures import saved_group, saved_hardware, saved_topology
+
+SHIPPED_CONF = Path(__file__).resolve().parents[1] / "deploy" / "alsa" / "conf.d" / "60-jts-ring.conf"
 
 
-def _point_entry_lock_at(monkeypatch, tmp_path: Path) -> Path:
-    """Aim the reconcile entry-lock probe at a per-test path, absent by default."""
-    lock = tmp_path / "entry.lock"
-    monkeypatch.setattr(coupling_reconcile, "ENTRY_LOCK_PATH", str(lock))
-    return lock
+# --- the geometry of Ring A: fan-in's env, the conf.d and the file on disk ----------------------
+
+SLOTS_8 = "JASPER_FANIN_RING_SLOTS=8\n"
+RING = {"channels": 2, "sample_format": 1, "period_frames": 128, "n_slots": 4}
 
 
-# ===========================================================================
-# check_ring_geometry_coherence
-#
-# Ring-A geometry must agree across three axes when shm_ring is armed:
-# fan-in's resolved JASPER_FANIN_RING_SLOTS through the systemd env chain, the
-# conf.d jts_ring_capture, and the on-disk program.ring header. Against the
-# header it compares every axis the ioplug attach compares (n_slots,
-# period_frames, sample_format, channels); a mismatch on any of them is the
-# 2026-07-05 crash-loop class (hw_params EINVAL + ioplug attach_fatal).
-# ===========================================================================
-
-def _write_conf(tmp_path, *, period_frames=128):
-    conf = tmp_path / "60-jts-ring.conf"
-    conf.write_text(
-        f"pcm.jts_ring_capture {{\n    period_frames {period_frames}\n    n_slots 4\n}}\n"
-        f"pcm.jts_ring_playback {{\n    period_frames {period_frames}\n    n_slots 2\n}}\n",
-        encoding="utf-8",
-    )
-    return conf
-
-
-def _write_ring(
-    path,
-    *,
-    n_slots=4,
-    period_frames=128,
-    magic=0x4A52_494E,
-    rate=48000,
-    channels=2,
-    sample_format=1,  # SAMPLE_FORMAT_S16LE
-):
-    hdr = bytearray(128)
-    struct.pack_into("<I", hdr, 0, magic)
-    struct.pack_into("<I", hdr, 4, 1)  # version
-    struct.pack_into("<I", hdr, 8, rate)
-    struct.pack_into("<I", hdr, 12, channels)
-    struct.pack_into("<I", hdr, 16, sample_format)
-    struct.pack_into("<I", hdr, 20, period_frames)
-    struct.pack_into("<I", hdr, 24, n_slots)
-    path.write_bytes(bytes(hdr) + b"\x00" * 256)
-
-
-def _stage_ring_geometry(
-    monkeypatch,
-    tmp_path,
-    *,
-    fanin_env_text="",
-    jasper_env_text="",
-    **conf_kwargs,
-):
-    conf = _write_conf(tmp_path, **conf_kwargs)
-    fanin_env = tmp_path / "fanin.env"
-    jasper_env = tmp_path / "jasper.env"
-    fanin_env.write_text(fanin_env_text, encoding="utf-8")
-    jasper_env.write_text(jasper_env_text, encoding="utf-8")
-    program = tmp_path / "program.ring"
-    monkeypatch.setattr(audio_runtime_ring.ring_assets, "RING_CONF_D", str(conf))
-    monkeypatch.setattr(audio_runtime_ring, "_JTS_RING_CONF_D", str(conf))
-    monkeypatch.setattr(audio_runtime_ring.ring_assets, "RING_A_PROGRAM_FILE", str(program))
-    # The check's own read is the evidence-memoized `fanin_env()`, sourced from
-    # `env_load.FANIN_ENV_PATH`; `ring_readiness.FANIN_ENV_PATH` still needs
-    # patching too since `resolve_effective_fanin_ring_slots` reports it as
-    # the resolution's `source` label.
-    monkeypatch.setattr("jasper.platform.env_load.FANIN_ENV_PATH", str(fanin_env))
-    monkeypatch.setattr(
-        "jasper.route.ring_readiness.FANIN_ENV_PATH", str(fanin_env)
-    )
-    monkeypatch.setattr(
-        "jasper.route.ring_readiness.BASE_ENV_PATH", str(jasper_env)
-    )
-    return fanin_env, program
-
-
-@pytest.mark.parametrize(
-    "stage_kwargs, ring_kwargs, status, reason",
-    [
-        (
-            {"fanin_env_text": "JASPER_FANIN_RING_SLOTS=8\n"},
-            None,
-            "fail",
-            audio_runtime_ring.REASON_RING_SLOTS_ENV_CONF_MISMATCH,
-        ),
-        ({}, {}, "ok", ""),
-        # A conf.d off the ring slot is named before the ring file that disagrees
-        # with it: the file is right, and deleting it cannot help.
-        (
-            {"period_frames": 1024},
-            {},
-            "fail",
-            audio_runtime_ring.REASON_RING_CONF_PERIOD_OFF_SLOT,
-        ),
-        ({"period_frames": "x"}, {}, "warn", audio_runtime_ring.REASON_RING_CONF_INDETERMINATE),
-        # The wire axes are COMPARED, not merely reported: a ring file whose
-        # slots and period match while its format or channel count does not
-        # would otherwise pass every Python guard and surface as CamillaDSP
-        # failing the ioplug attach. `rate` is absent from this table because
-        # the conf.d declares none, so the comparator skips that axis.
-        ({}, {"sample_format": 2}, "fail", audio_runtime_ring.REASON_RING_HEADER_CONF_MISMATCH),
-        ({}, {"channels": 6}, "fail", audio_runtime_ring.REASON_RING_HEADER_CONF_MISMATCH),
-        # Default migration class: stale JASPER_FANIN_RING_SLOTS=8 vs conf.d's 4.
-        (
-            {"fanin_env_text": "JASPER_FANIN_RING_SLOTS=8\n"},
-            {"n_slots": 8},
-            "fail",
-            audio_runtime_ring.REASON_RING_SLOTS_ENV_CONF_MISMATCH,
-        ),
-        # The effective env chain is /etc/jasper/jasper.env then fanin.env, so a
-        # stale base-env value still controls the next fan-in start.
-        (
-            {"jasper_env_text": "JASPER_FANIN_RING_SLOTS=8\n"},
-            {"n_slots": 8},
-            "fail",
-            audio_runtime_ring.REASON_RING_SLOTS_ENV_CONF_MISMATCH,
-        ),
-        # Later EnvironmentFile wins — the reconciler's fix writes exactly this
-        # fanin.env override to neutralize stale base-env residue.
-        (
-            {
-                "fanin_env_text": "JASPER_FANIN_RING_SLOTS=4\n",
-                "jasper_env_text": "JASPER_FANIN_RING_SLOTS=8\n",
-            },
-            {"n_slots": 4},
-            "ok",
-            "",
-        ),
-        # env + conf.d agree, but the on-disk ring is stale on one axis or the
-        # other; the ioplug attach fails on either.
-        ({}, {"n_slots": 8}, "fail", audio_runtime_ring.REASON_RING_HEADER_CONF_MISMATCH),
-        ({}, {"period_frames": 256}, "fail", audio_runtime_ring.REASON_RING_HEADER_CONF_MISMATCH),
-        ({}, {"period_frames": 128}, "ok", ""),
-        # No valid on-disk ring yet (fan-in restarting) — the ordinary state on
-        # every restart, and the next writer create is coherent.
-        ({}, None, "ok", audio_runtime_ring.REASON_RING_HEADER_ABSENT),
-        (
-            {"fanin_env_text": "JASPER_FANIN_RING_SLOTS=99\n"},
-            None,
-            "fail",
-            audio_runtime_ring.REASON_RING_SLOTS_ENV_INVALID,
-        ),
-    ],
-    ids=[
-        "assessed_without_a_persisted_coupling",
-        "all_three_axes_agree",
-        "conf_period_off_the_ring_slot",
-        "conf_has_no_period",
-        "on_disk_format_shears",
-        "on_disk_channels_shear",
-        "fanin_env_disagrees_with_conf",
-        "base_env_disagrees_with_conf",
-        "fanin_env_overrides_stale_base_env",
-        "on_disk_slots_disagree",
-        "on_disk_period_disagrees",
-        "slots_and_period_both_agree",
-        "ring_file_absent",
-        "env_value_invalid",
-    ],
-)
+@pytest.mark.parametrize(("fanin_env", "base_env", "conf_period", "header", "status", "reason"), [
+    ("", "", 128, RING, "ok", ""),
+    # fan-in is restarting: the next writer creates a ring that fits.
+    ("", "", 128, None, "ok", REASON_RING_HEADER_ABSENT),
+    # Named before the ring file that disagrees: the file is right.
+    ("", "", 1024, RING, "fail", REASON_RING_CONF_PERIOD_OFF_SLOT),
+    ("", "", "x", RING, "warn", REASON_RING_CONF_INDETERMINATE),
+    # The ioplug refuses to attach to a ring that differs on any axis. The
+    # conf.d declares no rate, so there is no row for it.
+    *(("", "", 128, {**RING, axis: other}, "fail", REASON_RING_HEADER_CONF_MISMATCH) for axis, other in (
+        ("sample_format", 2), ("channels", 6), ("n_slots", 8), ("period_frames", 256))),
+    (SLOTS_8, "", 128, None, "fail", REASON_RING_SLOTS_ENV_CONF_MISMATCH),
+    (SLOTS_8, "", 128, {**RING, "n_slots": 8}, "fail", REASON_RING_SLOTS_ENV_CONF_MISMATCH),
+    # jasper.env still decides the next start of fan-in, unless fanin.env does.
+    ("", SLOTS_8, 128, {**RING, "n_slots": 8}, "fail", REASON_RING_SLOTS_ENV_CONF_MISMATCH),
+    ("JASPER_FANIN_RING_SLOTS=4\n", SLOTS_8, 128, RING, "ok", ""),
+    ("JASPER_FANIN_RING_SLOTS=99\n", "", 128, None, "fail", REASON_RING_SLOTS_ENV_INVALID),
+])
 def test_ring_geometry_coherence_verdicts(
-    monkeypatch, tmp_path, stage_kwargs, ring_kwargs, status, reason
+    monkeypatch, tmp_path, fanin_env, base_env, conf_period, header, status, reason,
 ):
-    _fanin, program = _stage_ring_geometry(monkeypatch, tmp_path, **stage_kwargs)
-    if ring_kwargs is not None:
-        _write_ring(program, **ring_kwargs)
-
-    res = audio_runtime_ring.check_ring_geometry_coherence()
-
-    assert res.status == status, res.detail
-    assert res.reason == reason
-
-
-# ===========================================================================
-# check_ring_platform_assets
-#
-# The inert-phase contract: a MISSING asset is warn (loopback still carries
-# audio), an INSTALLED-but-unusable ioplug is fail. The check never touches a
-# live ring — the open probe is fully mocked.
-# ===========================================================================
-
-# A minimal but COMPLETE three-block conf.d: every PCM name resolves, and none
-# declares `format`/`channels`, so the ioplug's own absent-key defaults
-# (2ch/S16_LE) answer all three. Needed because the probe now reads its wire off
-# THIS text (`_jts_ring_probe_wire` sources `ring_conf_format`/
-# `ring_conf_channels`, not the resolver) — a stub declaring only
-# `jts_ring_capture` left `jts_ring_playback` indeterminate.
-_VALID_RING_CONF = (
-    "pcm.jts_ring_capture {\n"
-    "    type jts_ring\n"
-    '    path "/dev/shm/jts-ring/program.ring"\n'
-    "    period_frames 128\n"
-    "    n_slots 2\n"
-    "}\n"
-    "\n"
-    "pcm.jts_ring_playback {\n"
-    "    type jts_ring\n"
-    '    path "/dev/shm/jts-ring/content.ring"\n'
-    "    period_frames 128\n"
-    "    n_slots 2\n"
-    "}\n"
-    "\n"
-    # The ACTIVE ring block. The probe walks every PCM in _JTS_RING_PCMS, so a
-    # stub missing this one leaves it indeterminate exactly as a stub missing
-    # jts_ring_playback used to.
-    "pcm.jts_ring_active_playback {\n"
-    "    type jts_ring\n"
-    '    path "/dev/shm/jts-ring/active-content.ring"\n'
-    "    period_frames 128\n"
-    "    n_slots 2\n"
-    "}\n"
-)
-
-
-def _stage_ring_conf(monkeypatch, tmp_path, text=_VALID_RING_CONF):
-    """Point `_JTS_RING_CONF_D` at a tmp conf.d declaring every PCM block."""
-    conf = tmp_path / "60-jts-ring.conf"
-    conf.write_text(text, encoding="utf-8")
-    monkeypatch.setattr(audio_runtime_ring, "_JTS_RING_CONF_D", str(conf))
-    return conf
-
-
-def _stage_assets(monkeypatch, tmp_path, *, so=True, conf=True, shm=True):
-    """Point the module constants at tmp paths and create/omit each asset."""
-    plugin_dir = tmp_path / "alsa-lib"
-    plugin_dir.mkdir()
-    so_path = plugin_dir / audio_runtime_ring.ring_assets.RING_IOPLUG_SO
-    if so:
-        so_path.write_bytes(b"\x7fELF fake so")
-    conf_path = tmp_path / "60-jts-ring.conf"
-    if conf:
-        conf_path.write_text(_VALID_RING_CONF, encoding="utf-8")
-    shm_dir = tmp_path / "jts-ring"
-    if shm:
-        shm_dir.mkdir()
-
-    monkeypatch.setattr(
-        audio_runtime_ring, "_JTS_RING_ALSA_PLUGIN_DIR", str(plugin_dir))
-    monkeypatch.setattr(audio_runtime_ring, "_JTS_RING_CONF_D", str(conf_path))
-    monkeypatch.setattr(
-        audio_runtime_ring, "_JTS_RING_SHM_DIR", str(shm_dir))
-
-
-# --- check_ring_platform_assets ---------------------------------------
-#
-# Presence is always load-bearing since ADR-0100: the ring is the only
-# transport, so a missing asset is a hard failure rather than a "loopback still
-# carries audio" warn. The open-probe rides along ONLY where it cannot disturb
-# anything — fan-in inactive AND the ring file absent — because a present but
-# unloadable ioplug (the -DPIC / arch-mismatch class) passes presence.
-
-
-def _probe_must_not_run(monkeypatch):
-    """Fail loudly if the check open-probes. It must never touch a live ring."""
-
-    def _boom(pcm, tool):  # pragma: no cover - must never be called
-        raise AssertionError("check_ring_platform_assets must not open-probe")
-
-    monkeypatch.setattr(audio_runtime_ring, "_jts_ring_pcm_resolves", _boom)
-
-
-def _fanin_unit_state(monkeypatch, state: str):
-    """Answer the run's one ``systemctl show`` with fan-in in ``state``."""
-    _seed_units(active=state)
-
-
-def test_ok_when_all_assets_present(monkeypatch, tmp_path):
-    _stage_assets(monkeypatch, tmp_path)
-    _fanin_unit_state(monkeypatch, "active")
-    _probe_must_not_run(monkeypatch)
-    res = audio_runtime_ring.check_ring_platform_assets()
-    assert res.status == "ok"
-
-
-def test_a_live_fanin_is_never_open_probed(monkeypatch, tmp_path):
-    _stage_assets(monkeypatch, tmp_path)
-    _probe_that_creates_the_ring(monkeypatch, tmp_path)
-    _fanin_unit_state(monkeypatch, "active")
-
-    assert audio_runtime_ring._jts_ring_probeable_pcms() == []
-
-
-def test_a_ring_file_already_on_disk_is_never_open_probed(monkeypatch, tmp_path):
-    """An existing ring may still be attached; an absent one cannot be."""
-    _stage_assets(monkeypatch, tmp_path)
-    rings = _probe_that_creates_the_ring(monkeypatch, tmp_path)
-    _fanin_unit_state(monkeypatch, "inactive")
-    rings["jts_ring_capture"].write_bytes(b"live-armed-ring-magic")
-
-    probeable = dict(audio_runtime_ring._jts_ring_probeable_pcms())
-
-    assert "jts_ring_capture" not in probeable
-    assert "jts_ring_playback" in probeable
-
-
-def test_an_ioplug_alsa_cannot_open_is_a_hard_fail(monkeypatch, tmp_path):
-    """The -DPIC / arch-mismatch class: present on disk, unloadable by ALSA."""
-    probe_reason = "probe-reason-sentinel"
-    _stage_assets(monkeypatch, tmp_path)
-    _fanin_unit_state(monkeypatch, "inactive")
-    monkeypatch.setattr(
-        audio_runtime_ring,
-        "_jts_ring_pcm_resolves",
-        lambda pcm, tool: (False, probe_reason),
-    )
-
-    res = audio_runtime_ring.check_ring_platform_assets()
-
-    assert res.status == "fail"
-    assert res.reason == audio_runtime_ring.REASON_RING_IOPLUG_UNOPENABLE
-
-
-@pytest.mark.parametrize(
-    "staged",
-    [
-        {"so": False},
-        {"conf": False},
-        {"shm": False},
-        {"so": False, "conf": False, "shm": False},
-    ],
-)
-def test_any_missing_asset_is_a_hard_fail(monkeypatch, tmp_path, staged):
-    """A missing asset FAILs whatever the persisted file says, and says redeploy."""
-    _stage_assets(monkeypatch, tmp_path, **staged)
-    _probe_must_not_run(monkeypatch)
-    res = audio_runtime_ring.check_ring_platform_assets()
-    assert res.status == "fail"
-    assert res.reason == audio_runtime_ring.REASON_RING_ASSET_MISSING
-
-
-# --- _jts_ring_pcm_resolves (the open-probe helper) -------------------
-
-
-def test_probe_ok_on_zero_exit(monkeypatch, tmp_path):
-    _stage_ring_conf(monkeypatch, tmp_path)
-    monkeypatch.setattr(audio_runtime_ring.shutil, "which", lambda t: f"/usr/bin/{t}")
-    monkeypatch.setattr(
-        audio_runtime_ring, "run",
-        lambda cmd, timeout=5.0: SimpleNamespace(returncode=0, stdout="", stderr=""),
-    )
-    ok, detail = audio_runtime_ring._jts_ring_pcm_resolves("jts_ring_capture", "arecord")
-    assert ok is True and detail == "resolved"
-
-
-def test_probe_reports_stderr_on_nonzero_exit(monkeypatch, tmp_path):
-    _stage_ring_conf(monkeypatch, tmp_path)
-    monkeypatch.setattr(audio_runtime_ring.shutil, "which", lambda t: f"/usr/bin/{t}")
-    monkeypatch.setattr(
-        audio_runtime_ring, "run",
-        lambda cmd, timeout=5.0: SimpleNamespace(
-            returncode=1, stdout="", stderr="ALSA lib: Unknown PCM jts_ring_playback"
-        ),
-    )
-    ok, detail = audio_runtime_ring._jts_ring_pcm_resolves("jts_ring_playback", "aplay")
-    assert ok is False
-    assert "Unknown PCM" in detail
-
-
-def test_probe_fails_closed_when_tool_missing(monkeypatch):
-    monkeypatch.setattr(audio_runtime_ring.shutil, "which", lambda t: None)
-    ok, detail = audio_runtime_ring._jts_ring_pcm_resolves("jts_ring_capture", "arecord")
-    assert ok is False
-    assert "not found" in detail
-
-
-def test_probe_fails_closed_when_conf_wire_is_indeterminate(monkeypatch, tmp_path):
-    # No conf.d staged at all: `_JTS_RING_CONF_D` still points at its
-    # production default, which is unreadable in the test environment. The
-    # probe must refuse with a crisp reason rather than pass `None` to ALSA.
-    monkeypatch.setattr(audio_runtime_ring.shutil, "which", lambda t: f"/usr/bin/{t}")
-    monkeypatch.setattr(audio_runtime_ring, "_JTS_RING_CONF_D", str(tmp_path / "missing.conf"))
-
-    def _must_not_be_called(cmd, timeout=5.0):  # pragma: no cover - must never run
-        raise AssertionError("probe ran with an indeterminate wire")
-
-    monkeypatch.setattr(
-        audio_runtime_ring, "run", _must_not_be_called)
-    ok, detail = audio_runtime_ring._jts_ring_pcm_resolves("jts_ring_capture", "arecord")
-    assert ok is False
-    assert "indeterminate" in detail
-
-
-def test_probe_reports_hang_on_timeout(monkeypatch, tmp_path):
-    _stage_ring_conf(monkeypatch, tmp_path)
-    monkeypatch.setattr(audio_runtime_ring.shutil, "which", lambda t: f"/usr/bin/{t}")
-
-    def _timeout(cmd, timeout=5.0):
-        raise subprocess.TimeoutExpired(cmd, timeout)
-
-    monkeypatch.setattr(
-        audio_runtime_ring, "run", _timeout)
-    ok, detail = audio_runtime_ring._jts_ring_pcm_resolves("jts_ring_playback", "aplay")
-    assert ok is False
-    assert "hung" in detail
-
-
-def test_probe_uses_devnull_for_capture_and_devzero_for_playback(monkeypatch, tmp_path):
-    _stage_ring_conf(monkeypatch, tmp_path)
-    monkeypatch.setattr(audio_runtime_ring.shutil, "which", lambda t: f"/usr/bin/{t}")
-    seen = {}
-
-    def _capture_cmd(cmd, timeout=5.0):
-        seen["cmd"] = cmd
-        return SimpleNamespace(returncode=0, stdout="", stderr="")
-
-    monkeypatch.setattr(
-        audio_runtime_ring, "run", _capture_cmd)
-
-    audio_runtime_ring._jts_ring_pcm_resolves("jts_ring_capture", "arecord")
-    assert seen["cmd"][0] == "arecord"
-    assert seen["cmd"][-1] == "/dev/null"
-
-    audio_runtime_ring._jts_ring_pcm_resolves("jts_ring_playback", "aplay")
-    assert seen["cmd"][0] == "aplay"
-    assert seen["cmd"][-1] == "/dev/zero"
-
-
-# --- residue cleanup (Finding 1: probe must not create a ring file) ---
-
-
-def _probe_that_creates_the_ring(monkeypatch, tmp_path):
-    """Repoint the SHM dir at tmp and make the mocked probe CREATE the ring
-    file the ioplug's create-or-attach open would (O_CREAT|O_EXCL). Returns
-    the ring Paths keyed by PCM name — one per block in _JTS_RING_PCMS."""
-    shm_dir = tmp_path / "jts-ring"
-    shm_dir.mkdir(exist_ok=True)  # _stage_assets may have created it already
-    monkeypatch.setattr(
-        audio_runtime_ring, "_JTS_RING_SHM_DIR", str(shm_dir))
-    # Re-stage the conf.d even when _stage_assets already did (same content,
-    # so this is a no-op then): the probe now reads its wire off the conf.d
-    # text, and the standalone callers below never call _stage_assets at all.
-    _stage_ring_conf(monkeypatch, tmp_path)
-    monkeypatch.setattr(audio_runtime_ring.shutil, "which", lambda t: f"/usr/bin/{t}")
-
-    def _run_creates(cmd, timeout=5.0):
-        # cmd == [tool, "-D", pcm, ...]; emulate the ioplug's O_CREAT|O_EXCL
-        # open: create the ring only when absent, never truncate a file that
-        # is already there (a live ring the real ioplug would attach to).
-        pcm = cmd[2]
-        ring = audio_runtime_ring._jts_ring_path_for(pcm)
-        if ring is not None and not os.path.exists(ring):
-            open(ring, "wb").close()
-        return SimpleNamespace(returncode=0, stdout="", stderr="")
-
-    monkeypatch.setattr(
-        audio_runtime_ring, "run", _run_creates)
-    # Derived from the module's own PCM table so a new ring cannot leave this
-    # helper silently covering a subset of what the probe actually opens.
-    return {
-        pcm: shm_dir / basename for pcm, _tool, basename in audio_runtime_ring._JTS_RING_PCMS
-    }
-
-
-def test_probe_unlinks_a_ring_it_created(monkeypatch, tmp_path):
-    rings = _probe_that_creates_the_ring(monkeypatch, tmp_path)
-    ok, detail = audio_runtime_ring._jts_ring_pcm_resolves("jts_ring_capture", "arecord")
-    assert ok is True and detail == "resolved"
-    # The probe created program.ring; residue cleanup must have removed it.
-    assert not rings["jts_ring_capture"].exists(), (
-        "probe left a ring file behind — violates P1 inertness"
-    )
-
-
-def test_full_check_leaves_no_ring_files(monkeypatch, tmp_path):
-    # End-to-end: all assets present, the (mocked) open probe creates EVERY ring
-    # file it opens, and after the check NONE of them exists on disk. Walking
-    # the probe's own results rather than naming two files is what keeps this an
-    # inertness proof for the whole set — including the ACTIVE ring, whose
-    # accidental creation would poison the first real arm exactly as Ring A's
-    # would.
-    #
-    # THREE is written out, not derived from the table under test. Comparing the
-    # probe's coverage against `len(_JTS_RING_PCMS)` made the assertion
-    # self-referential: deleting a ring from that table shrinks both sides
-    # together and the test stays green while a shipped PCM goes unprobed. The
-    # literal is the claim — a fourth ring must come here and say so.
-    _stage_assets(monkeypatch, tmp_path)
-    rings = _probe_that_creates_the_ring(monkeypatch, tmp_path)
-    res = audio_runtime_ring.check_ring_platform_assets()
-    assert res.status == "ok", res.detail
-    assert len(rings) == 3, (
-        f"the ring conf.d ships three PCMs; the probe covered {sorted(rings)}"
-    )
-    for pcm, ring in rings.items():
-        assert not ring.exists(), f"{pcm} left {ring} behind — violates inertness"
-
-
-def test_probe_preserves_a_preexisting_live_ring(monkeypatch, tmp_path):
-    # A live armed ring pre-exists. The probe (which here would EBUSY on real
-    # hardware, but we mock a benign run) must NOT unlink it — only files the
-    # probe itself created are removed.
-    rings = _probe_that_creates_the_ring(monkeypatch, tmp_path)
-    live = rings["jts_ring_capture"]
-    live.write_bytes(b"live-armed-ring-magic")
-    audio_runtime_ring._jts_ring_pcm_resolves("jts_ring_capture", "arecord")
-    assert live.exists(), "residue cleanup removed a pre-existing (live) ring"
-    assert live.read_bytes() == b"live-armed-ring-magic"
-
-
-def test_probe_unlinks_even_when_open_fails(monkeypatch, tmp_path):
-    # An ioplug can create the ring FILE and then fail the open (nonzero exit).
-    # The residue cleanup runs in a finally, so a failing probe still leaves
-    # no ring file behind.
-    shm_dir = tmp_path / "jts-ring"
-    shm_dir.mkdir()
-    monkeypatch.setattr(
-        audio_runtime_ring, "_JTS_RING_SHM_DIR", str(shm_dir))
-    _stage_ring_conf(monkeypatch, tmp_path)
-    monkeypatch.setattr(audio_runtime_ring.shutil, "which", lambda t: f"/usr/bin/{t}")
-    ring = shm_dir / "program.ring"
-
-    def _run_creates_then_fails(cmd, timeout=5.0):
-        ring.write_bytes(b"half-baked")
-        return SimpleNamespace(returncode=1, stdout="", stderr="some open error")
-
-    monkeypatch.setattr(
-        audio_runtime_ring, "run", _run_creates_then_fails)
-    ok, _ = audio_runtime_ring._jts_ring_pcm_resolves("jts_ring_capture", "arecord")
-    assert ok is False
-    assert not ring.exists(), "residue left behind after a failed probe"
-
-
-# --- The verdict is unconditional -------------------------------------------
-
-
-def test_a_missing_asset_fails(monkeypatch, tmp_path):
-    """The verdict does NOT turn on a transport declaration, and that is the fix.
-    See ADR-0100.
-    """
-    _stage_assets(monkeypatch, tmp_path, so=False)
-
-    res = audio_runtime_ring.check_ring_platform_assets()
-    assert res.status == "fail"
-    assert res.reason == audio_runtime_ring.REASON_RING_ASSET_MISSING
-
-
-# --- The open-probe asks for what the CONF.D DECLARES, never the resolver ----
-
-
-def test_probe_sources_the_conf_declared_wire_not_the_resolver(monkeypatch, tmp_path):
-    """The ioplug advertises EXACTLY the conf-declared format/channels as its
-    hardware constraint, so the probe must read `ring_conf_format` /
-    `ring_conf_channels` off THIS box's conf.d — never `resolve_ring_wire`."""
-    conf = tmp_path / "60-jts-ring.conf"
-    conf.write_text(
-        "pcm.jts_ring_capture {\n"
-        "    type jts_ring\n"
-        '    path "/dev/shm/jts-ring/program.ring"\n'
-        "    period_frames 128\n"
-        "    n_slots 2\n"
-        "    format S32_LE\n"
-        "}\n"
-        "\n"
-        "pcm.jts_ring_playback {\n"
-        "    type jts_ring\n"
-        '    path "/dev/shm/jts-ring/content.ring"\n'
-        "    period_frames 128\n"
-        "    n_slots 2\n"
-        "    format S32_LE\n"
-        "    channels 6\n"
-        "}\n",
-        encoding="utf-8",
-    )
-    monkeypatch.setattr(audio_runtime_ring, "_JTS_RING_CONF_D", str(conf))
-    monkeypatch.setattr(audio_runtime_ring.shutil, "which", lambda t: f"/usr/bin/{t}")
-
-    import jasper.route.ring_wire as ring_wire
-
-    def _must_not_be_called(*a, **k):  # pragma: no cover - must never run
-        raise AssertionError(
-            "the probe must never consult resolve_ring_wire — its answer is "
-            "independently gated from what the conf.d actually declares"
-        )
-
-    monkeypatch.setattr(ring_wire, "resolve_ring_wire", _must_not_be_called)
-
-    seen = {}
-
-    def _capture_cmd(cmd, timeout=5.0):
-        seen[cmd[2]] = cmd
-        return SimpleNamespace(returncode=0, stdout="", stderr="")
-
-    monkeypatch.setattr(
-        audio_runtime_ring, "run", _capture_cmd)
-
-    audio_runtime_ring._jts_ring_pcm_resolves("jts_ring_capture", "arecord")
-    audio_runtime_ring._jts_ring_pcm_resolves("jts_ring_playback", "aplay")
-
-    ring_a = seen["jts_ring_capture"]
-    ring_b = seen["jts_ring_playback"]
-    assert ring_a[ring_a.index("-f") + 1] == "S32_LE"
-    assert ring_b[ring_b.index("-f") + 1] == "S32_LE"
-    # Ring A declares no `channels` -> the ioplug default (2); Ring B's
-    # explicit `channels 6` line must be honored.
-    assert ring_a[ring_a.index("-c") + 1] == "2"
-    assert ring_b[ring_b.index("-c") + 1] == "6"
-
-
-def test_probe_asks_for_the_shipped_wire_today(monkeypatch, tmp_path):
-    """On the REAL shipped (never-rendered) conf.d, the probe asks for 2
-    channels / S32_LE."""
-    from jasper.route.ring_wire import resolve_ring_wire
-
-    shipped = (
-        Path(__file__).resolve().parents[1]
-        / "deploy" / "alsa" / "conf.d" / "60-jts-ring.conf"
-    )
-    conf = tmp_path / "60-jts-ring.conf"
-    conf.write_bytes(shipped.read_bytes())
-    monkeypatch.setattr(audio_runtime_ring, "_JTS_RING_CONF_D", str(conf))
-
-    wire = resolve_ring_wire()
-    for pcm in ("jts_ring_capture", "jts_ring_playback"):
-        channels, sample_format = audio_runtime_ring._jts_ring_probe_wire(pcm)
-        assert channels == 2
-        assert sample_format == "S32_LE"
-    assert (wire.sample_format, wire.ring_a_channels, wire.ring_b_channels) == (
-        "S32_LE",
-        2,
-        2,
-    )
-
-
-# ===========================================================================
-# check_ring_reader_stall — Ring A's fan-in STATUS witness (issue #1524).
-#
-# The header-only, four-ring sweep is pinned in test_ring_stall_alarm.py.
-# This section pins Ring A's fallback: fan-in's `output.ring.stall_active`
-# stands in for a header this check cannot judge (absent, unreadable or idle),
-# and its cumulative stuck_reader_drops/drop_no_reader ride along as Ring A
-# detail, read through the evidence memo (`evidence.fanin_status()`) — no
-# second socket read of a daemon another check already asked this run.
-# ===========================================================================
-
-_RING_A_DRAINING = {
-    "path": "/dev/shm/jts-ring/program.ring",
-    "slots": 8, "occupancy": 2, "published": 123456,
-    "full_waits": 0, "stuck_reader_drops": 0, "drop_no_reader": 0,
-    "stall_active": False, "last_stall_ms": 0,
-}
-#: A ring that RECOVERED: the episode is over, its cumulative drop counters
-#: stand until fan-in restarts.
-_RING_A_RECOVERED = dict(_RING_A_DRAINING, stuck_reader_drops=375, last_stall_ms=4200)
-_RING_A_STATUS_STALLED = {
-    "path": "/dev/shm/jts-ring/program.ring",
-    "slots": 8, "occupancy": 8, "published": 500,
-    "full_waits": 32, "stuck_reader_drops": 375, "drop_no_reader": 0,
-    "stall_active": True, "last_stall_ms": 4200,
-}
-
-
-def _fanin_payload_with_ring(ring: dict | None) -> bytes:
-    """A shm_ring-transport fan-in STATUS payload with (or without) a ring block."""
-    payload = json.loads(_fanin_status_payload().decode())
-    if ring is not None:
-        payload["output"]["ring"] = ring
-    return json.dumps(payload).encode()
-
-
-def _absent_other_rings(monkeypatch, tmp_path):
-    """Point Ring B / ACTIVE at absent paths so only Ring A (its header, or its
-    fan-in witness, set separately per test) can produce a verdict."""
-    import jasper.route.ring_assets as ring_assets
-
-    for attr in ("RING_B_CONTENT_FILE", "RING_ACTIVE_CONTENT_FILE"):
-        monkeypatch.setattr(ring_assets, attr, str(tmp_path / f"absent-{attr}"))
-
-
-def test_ring_reader_stall_warns_on_ring_a_header_stall(monkeypatch, tmp_path):
-    """The shared header judge decides when it CAN judge Ring A; fan-in's own
-    `stall_active` flag is not consulted."""
-    import time
-
-    import jasper.route.ring_assets as ring_assets
-
-    _absent_other_rings(monkeypatch, tmp_path)
-    real_now = time.monotonic_ns()
-    stalled_path = _ring(
-        tmp_path,
-        writer_pid=1,
-        reader_pid=2,
-        writer_hb=real_now - 5_000_000,
-        reader_hb=max(real_now - 3_000_000_000, 1),
-    )
-    monkeypatch.setattr(ring_assets, "RING_A_PROGRAM_FILE", stalled_path)
-    _patch_status_reader(monkeypatch, _fanin_payload_with_ring(_RING_A_DRAINING))
-
-    r = audio_runtime_ring.check_ring_reader_stall()
-
-    assert r.status == "warn"
-    assert r.reason == audio_runtime_ring.REASON_RING_READER_STALLED
-
-
-@pytest.mark.parametrize(
-    "header",
-    [
-        pytest.param(None, id="absent"),
-        pytest.param({}, id="idle"),
-        pytest.param({"magic": 0}, id="unreadable"),
-    ],
-)
-@pytest.mark.parametrize(
-    ("ring_status", "expected_status", "expected_reason"),
-    [
-        pytest.param(
-            _RING_A_STATUS_STALLED,
-            "warn",
-            audio_runtime_ring.REASON_RING_READER_STALLED,
-            id="stall_active_is_the_only_witness_left",
-        ),
-        pytest.param(
-            _RING_A_RECOVERED,
-            "ok",
-            audio_runtime_ring.REASON_RING_READER_STALL_DROPS,
-            id="recovered_drops_ride_along_as_detail",
-        ),
-        pytest.param(
-            None,
-            "skipped",
-            audio_runtime_ring.REASON_RING_READER_NO_LIVE_RING,
-            id="no_status_either_keeps_the_header_only_verdict",
-        ),
-    ],
-)
-def test_ring_reader_stall_without_a_ring_a_header(
-    monkeypatch, tmp_path, header, ring_status, expected_status, expected_reason,
-):
-    """No live Ring A header to judge: fan-in STATUS decides status and reason."""
-    import jasper.route.ring_assets as ring_assets
-
-    _absent_other_rings(monkeypatch, tmp_path)
-    ring_a = str(tmp_path / "absent-ring-a")
+    paths = {name: tmp_path / name for name in ("fanin.env", "jasper.env", "ring.conf", "program.ring")}
+    paths["fanin.env"].write_text(fanin_env)
+    paths["jasper.env"].write_text(base_env)
+    paths["ring.conf"].write_text("".join(
+        f"pcm.{pcm} {{\n    period_frames {conf_period}\n    n_slots {slots}\n}}\n"
+        for pcm, slots in (("jts_ring_capture", 4), ("jts_ring_playback", 2))))
     if header is not None:
-        ring_a = _ring(tmp_path, **header)
-    monkeypatch.setattr(ring_assets, "RING_A_PROGRAM_FILE", ring_a)
-    if ring_status is None:
-        def refused(path, *, timeout):
-            raise OSError("connection refused")
+        words = (0x4A52_494E, 1, 48000, *(header[key] for key in ("channels", "sample_format", "period_frames", "n_slots")))
+        paths["program.ring"].write_bytes(struct.pack("<7I", *words).ljust(384, b"\0"))
+    for target, name in (
+            ("jasper.route.ring_assets.RING_CONF_D", "ring.conf"),
+            ("jasper.cli.doctor.audio_runtime_ring._JTS_RING_CONF_D", "ring.conf"),
+            ("jasper.route.ring_assets.RING_A_PROGRAM_FILE", "program.ring"),
+            ("jasper.platform.env_load.FANIN_ENV_PATH", "fanin.env"),
+            ("jasper.route.ring_readiness.FANIN_ENV_PATH", "fanin.env"),
+            ("jasper.route.ring_readiness.BASE_ENV_PATH", "jasper.env")):
+        monkeypatch.setattr(target, str(paths[name]))
 
-        monkeypatch.setattr(_evidence, "read_status_socket", refused)
-    else:
-        _patch_status_reader(monkeypatch, _fanin_payload_with_ring(ring_status))
-
-    r = audio_runtime_ring.check_ring_reader_stall()
-
-    assert r.status == expected_status
-    assert r.reason == expected_reason
-
-
-# ===========================================================================
-# check_content_transport_coherence (#2285 P2, design §10.3)
-#
-# The state under test: one end of fan-in -> CamillaDSP -> outputd is crossed,
-# so the speaker is silent while every daemon is healthy.
-# ===========================================================================
-
-#: The two keys the hardware reconciler writes together on an armed active box.
-ARMED_ENDPOINT = (
-    "JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT=1\n"
-    f"JASPER_OUTPUTD_SHM_RING_PATH={DEFAULT_OUTPUTD_ACTIVE_RING_PATH}\n"
-)
+    result = check_ring_geometry_coherence()
+    assert (result.status, result.reason) == (status, reason), result.detail
 
 
-def _write_pair(tmp_path, name: str, playback_device: str | None):
-    """Write a real statefile + the CamillaDSP config it points at."""
-    config = tmp_path / f"{name}-config.yml"
-    playback = (
-        f"  playback:\n    type: Alsa\n    device: {playback_device}\n"
-        if playback_device
-        else "  playback:\n    type: File\n    filename: /dev/null\n"
-    )
-    config.write_text(
-        "devices:\n"
-        "  samplerate: 48000\n"
-        "  chunksize: 1024\n"
-        "  capture:\n    type: Alsa\n    device: jts_ring_capture\n"
-        + playback,
-        encoding="utf-8",
-    )
-    statefile = tmp_path / f"{name}-statefile.yml"
-    statefile.write_text(f"config_path: {config}\n", encoding="utf-8")
-    return statefile
+# --- the ring platform: the plugin, the conf.d and the shared-memory directory -------------------
 
 
-def _arrange(
-    monkeypatch,
-    tmp_path,
-    *,
-    playback_device: str | None,
-    crossover_playback_device: str | None = None,
-    primary_config_missing: bool = False,
-    marker_armed: bool = False,
-    env_lines: str = "",
-) -> None:
-    """Put the box on one loaded-graph playback device."""
+class _Platform:
+    """All three assets, and an ALSA whose open creates a missing ring as the ioplug does."""
+
+    def __init__(self, tmp_path: Path) -> None:
+        self.so = tmp_path / ring_assets.RING_IOPLUG_SO
+        self.so.write_bytes(b"\x7fELF")
+        self.conf = tmp_path / "60-jts-ring.conf"
+        self.conf.write_bytes(SHIPPED_CONF.read_bytes())
+        self.shm = tmp_path / "jts-ring"
+        self.shm.mkdir()
+        self.commands: list[list[str]] = []
+        self.answer: SimpleNamespace | Exception = SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    def ring(self, pcm: str) -> Path:
+        return self.shm / {"jts_ring_capture": "program.ring", "jts_ring_playback": "content.ring",
+                           "jts_ring_active_playback": "active-content.ring"}[pcm]
+
+    def run(self, command, timeout=5.0):
+        self.commands.append(command)
+        self.ring(command[command.index("-D") + 1]).touch()
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        return self.answer
+
+    @property
+    def opened(self) -> list[str]:
+        return [command[2] for command in self.commands]
+
+
+@pytest.fixture
+def platform(monkeypatch, tmp_path) -> _Platform:
+    """fan-in is stopped, so the check may open the rings."""
+    fake = _Platform(tmp_path)
+    monkeypatch.setattr(audio_runtime_ring, "_JTS_RING_ALSA_PLUGIN_DIR", str(tmp_path))
+    monkeypatch.setattr(audio_runtime_ring, "_JTS_RING_CONF_D", str(fake.conf))
+    monkeypatch.setattr(audio_runtime_ring, "_JTS_RING_SHM_DIR", str(fake.shm))
+    monkeypatch.setattr(audio_runtime_ring.shutil, "which", lambda tool: f"/usr/bin/{tool}")
+    monkeypatch.setattr(audio_runtime_ring, "run", fake.run)
+    _seed_units(active="inactive")
+    return fake
+
+
+def _asset_verdict() -> tuple[str, str]:
+    result = check_ring_platform_assets()
+    return result.status, result.reason
+
+
+def test_each_stopped_ring_is_opened_with_the_wire_that_its_conf_declares(platform):
+    """The ioplug offers exactly what the conf.d on this box says."""
+    playback = "n_slots 2\n    format S32_LE\n"
+    assert playback in platform.conf.read_text()
+    platform.conf.write_text(platform.conf.read_text().replace(playback, "n_slots 2\n    format S16_LE\n    channels 6\n", 1))
+
+    assert _asset_verdict() == ("ok", "")
+
+    wires = {"jts_ring_capture": ("arecord", "2", "S32_LE", "/dev/null"),
+             "jts_ring_playback": ("aplay", "6", "S16_LE", "/dev/zero"),
+             "jts_ring_active_playback": ("aplay", "2", "S32_LE", "/dev/zero")}
+    assert platform.commands == [
+        [tool, "-D", pcm, "-c", channels, "-r", "48000", "-f", sample_format, "-s", audio_runtime_ring.PROBE_FRAMES, sink]
+        for pcm, (tool, channels, sample_format, sink) in wires.items()]
+    # A ring that the probe leaves behind refuses the next arm.
+    assert os.listdir(platform.shm) == []
+
+
+@pytest.mark.parametrize(("answer", "tool", "no_block", "opened"), [
+    # Present on disk, but ALSA cannot load it: wrong architecture, no -DPIC.
+    (SimpleNamespace(returncode=1, stdout="", stderr="Unknown PCM"), True, False, 3),
+    (subprocess.TimeoutExpired("aplay", 4.0), True, False, 3),
+    (None, False, False, 0),
+    (None, True, True, 0),
+], ids=["open-fails", "open-hangs", "no-tool", "no-block"])
+def test_a_plugin_that_alsa_cannot_open_is_a_hard_fail(monkeypatch, platform, answer, tool, no_block, opened):
+    platform.answer = answer or platform.answer
+    if not tool:
+        monkeypatch.setattr(audio_runtime_ring.shutil, "which", lambda _tool: None)
+    if no_block:
+        platform.conf.write_text(platform.conf.read_text().replace("pcm.jts", "pcm.other"))
+    result = check_ring_platform_assets()
+    assert (result.status, result.reason) == ("fail", REASON_RING_IOPLUG_UNOPENABLE)
+    # The error of ALSA is the evidence.
+    assert (getattr(answer, "stderr", None) or "") in result.detail
+    assert len(platform.commands) == opened
+    assert os.listdir(platform.shm) == []
+
+
+def test_a_ring_that_may_carry_audio_is_never_opened(platform):
+    live = platform.ring("jts_ring_capture")
+    live.write_bytes(b"live")
+    assert _asset_verdict() == ("ok", "")
+    assert platform.opened == ["jts_ring_playback", "jts_ring_active_playback"]
+    # The ring can also appear between the check and the open.
+    audio_runtime_ring._jts_ring_pcm_resolves("jts_ring_capture", "arecord")
+    assert live.read_bytes() == b"live"
+
+
+def test_a_running_fanin_is_never_probed(platform):
     evidence.reset()
-    outputd_env = tmp_path / "outputd.env"
-    outputd_env.write_text(env_lines, encoding="utf-8")
-    # The env-file seam the doctor's layered reader honours for the FIRST layer;
-    # the module constant is what the ring-path derivation still reads.
-    monkeypatch.setenv("JASPER_OUTPUTD_ENV_FILE", str(outputd_env))
-    monkeypatch.setattr(
-        "jasper.platform.env_load.OUTPUTD_ENV_PATH", str(outputd_env)
-    )
-    # The SECOND env layer, exactly where a bonded member's marker really lives
-    # — never in the first file. Writing it here is what proves the doctor reads
-    # the merge and not just `outputd.env`.
-    grouping_env = tmp_path / "grouping-outputd.env"
-    grouping_env.write_text(
-        "JASPER_OUTPUTD_DAC_CONTENT_LANE=1\n" if marker_armed else "",
-        encoding="utf-8",
-    )
-    monkeypatch.setattr(
-        "jasper.platform.env_load.OUTPUTD_GROUPING_ENV_FILE", str(grouping_env)
-    )
-    _point_entry_lock_at(monkeypatch, tmp_path)
-    primary = _write_pair(tmp_path, "primary", playback_device)
-    if primary_config_missing:
-        # The statefile parses but names a config that is gone — evidence
-        # carries an error string and the primary contributes nothing.
-        primary.write_text(
-            f"config_path: {tmp_path / 'deleted-config.yml'}\n", encoding="utf-8"
-        )
-    crossover = _write_pair(tmp_path, "crossover", crossover_playback_device)
-    config = "deleted" if primary_config_missing else "primary"
-    evidence.seed(
-        "camilla_config", (str(primary), str(tmp_path / f"{config}-config.yml"))
-    )
-    monkeypatch.setattr("jasper.platform.paths.DEFAULT_CAMILLA2_STATEFILE", crossover)
+    _seed_units(active="active")
+    assert _asset_verdict() == ("ok", REASON_RING_OPEN_PROBE_SKIPPED)
+    assert platform.commands == []
 
 
-@pytest.mark.parametrize(
-    ("env_lines", "status", "reason"),
-    [
-        ("", "ok", audio_runtime_ring.REASON_SPLIT_PARKED),
-        # A crossed file: marker cleared, path still the active ring.
-        (
-            "JASPER_OUTPUTD_SHM_RING_PATH=/dev/shm/jts-ring/active-content.ring\n",
-            "fail",
-            audio_runtime_ring.REASON_RING_PATH_LAGS_MARKER,
-        ),
-    ],
-)
-def test_a_parked_box_is_not_a_split_but_its_ring_path_is_still_judged(
-    monkeypatch, tmp_path, env_lines, status, reason
-) -> None:
-    """A reset box (#6113): the parked graph feeds no ring by decision, and
-    camilla#2's install-seeded statefile still names an old ring graph. The
-    ring-path half does not depend on the graph, so it still runs."""
-    _arrange(
-        monkeypatch,
-        tmp_path,
-        playback_device=None,
-        crossover_playback_device=RING_ACTIVE_PLAYBACK_DEVICE,
-        env_lines=env_lines,
-    )
-    (tmp_path / "primary-config.yml").write_text(
-        emit_active_speaker_parked_config(output_count=3), encoding="utf-8"
-    )
-
-    result = audio_runtime_ring.check_content_transport_coherence()
-    assert result.status == status, result
-    assert result.reason == reason
+@pytest.mark.parametrize("missing", ["so", "conf", "shm"])
+def test_any_missing_asset_is_a_hard_fail(platform, missing):
+    """The ring is the only transport (ADR-0100)."""
+    path = getattr(platform, missing)
+    path.rename(path.with_name("gone"))
+    assert _asset_verdict() == ("fail", REASON_RING_ASSET_MISSING)
+    assert platform.commands == []
 
 
-def test_a_marker_armed_member_on_the_stereo_ring_is_not_a_split(
-    monkeypatch, tmp_path
-) -> None:
-    """THE FALSE FAIL the cutover would otherwise create."""
-    _arrange(
-        monkeypatch,
-        tmp_path,
-        playback_device=RING_PLAYBACK_DEVICE,
-        marker_armed=True,
-    )
-
-    result = audio_runtime_ring.check_content_transport_coherence()
-    assert result.status == "skipped", result
-    assert result.reason == audio_runtime_ring.REASON_SPLIT_BONDED_RETURN_RING
-
-    # CONTROL: the same graph with the marker cleared is judged.
-    _arrange(monkeypatch, tmp_path, playback_device=RING_PLAYBACK_DEVICE)
-    cleared = audio_runtime_ring.check_content_transport_coherence()
-    assert cleared.status == "ok", cleared
+# --- a stalled reader: the header of the ring, or fan-in's STATUS when there is none -----------------
 
 
-@pytest.mark.parametrize("primary_config_missing", [False, True])
-def test_the_ring_in_camilla2_answers_for_a_primary_that_names_none(
-    monkeypatch, tmp_path, primary_config_missing
-) -> None:
-    """An active leader keeps a bake in the primary and its endpoint in
-    camilla#2; a primary that names a deleted config is the same shape."""
-    _arrange(
-        monkeypatch,
-        tmp_path,
-        playback_device=None,
-        crossover_playback_device=RING_ACTIVE_PLAYBACK_DEVICE,
-        primary_config_missing=primary_config_missing,
-        env_lines=ARMED_ENDPOINT,
-    )
-
-    assert audio_runtime_ring.check_content_transport_coherence().status == "ok"
+DRAINING = {"slots": 8, "occupancy": 2, "published": 123456, "full_waits": 0, "stuck_reader_drops": 0,
+            "drop_no_reader": 0, "stall_active": False, "last_stall_ms": 0}
+#: The episode is over; the counters stand until fan-in restarts.
+RECOVERED = {**DRAINING, "stuck_reader_drops": 375, "last_stall_ms": 4200}
+STALLED = {**RECOVERED, "occupancy": 8, "full_waits": 32, "stall_active": True}
 
 
-# ---------------------------------------------------------------------------
-# The ENDPOINT rung of the same check: the ring PATH lagging its endpoint MARKER.
-# ---------------------------------------------------------------------------
+@pytest.fixture
+def stall_verdict(monkeypatch, tmp_path):
+    """The verdict on Ring A alone. A header is written; fan-in answers ``status`` or refuses."""
+    for attribute in ("RING_A_PROGRAM_FILE", "RING_B_CONTENT_FILE", "RING_ACTIVE_CONTENT_FILE"):
+        monkeypatch.setattr(ring_assets, attribute, str(tmp_path / f"absent-{attribute}"))
+
+    def refused(path, *, timeout):
+        raise OSError("connection refused")
+
+    def verdict(header: dict | None, status: dict | None) -> tuple[str, str]:
+        if header is not None:
+            monkeypatch.setattr(ring_assets, "RING_A_PROGRAM_FILE", _ring(tmp_path, **header))
+        if status is None:
+            monkeypatch.setattr(_evidence, "read_status_socket", refused)
+        else:
+            payload = json.loads(_fanin_status_payload())
+            payload["output"]["ring"] = {"path": "/dev/shm/jts-ring/program.ring", **status}
+            _patch_status_reader(monkeypatch, json.dumps(payload).encode())
+        result = check_ring_reader_stall()
+        return result.status, result.reason
+
+    return verdict
 
 
-@pytest.mark.parametrize(
-    "marker,carried",
-    [
-        # Marker armed, path still Ring B.
-        ("1", "/dev/shm/jts-ring/content.ring"),
-        # Marker cleared, path still the active ring.
-        ("", "/dev/shm/jts-ring/active-content.ring"),
-    ],
-)
-def test_a_ring_path_lagging_its_marker_fails_with_the_runnable_remedy(
-    monkeypatch, tmp_path, marker, carried
-) -> None:
-    """A crossed pair must produce a doctor line, and it must be actionable."""
-    _arrange(
-        monkeypatch,
-        tmp_path,
-        playback_device=RING_PLAYBACK_DEVICE,
-        env_lines=(
-            f"JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT={marker}\n"
-            f"JASPER_OUTPUTD_SHM_RING_PATH={carried}\n"
-        ),
-    )
+def test_the_header_of_ring_a_decides_when_it_can(stall_verdict):
+    now = time.monotonic_ns()
+    header = {"writer_pid": 1, "reader_pid": 2, "writer_hb": now - 5_000_000, "reader_hb": max(now - 3_000_000_000, 1)}
+    assert stall_verdict(header, DRAINING) == ("warn", REASON_RING_READER_STALLED)
 
-    result = audio_runtime_ring.check_content_transport_coherence()
 
-    assert result.status == "fail", result
-    assert result.reason == audio_runtime_ring.REASON_RING_PATH_LAGS_MARKER
+@pytest.mark.parametrize("header", [None, {}, {"magic": 0}], ids=["absent", "idle", "unreadable"])
+@pytest.mark.parametrize(("ring_status", "expected"), [
+    (STALLED, ("warn", REASON_RING_READER_STALLED)),
+    (RECOVERED, ("ok", REASON_RING_READER_STALL_DROPS)),
+    (None, ("skipped", REASON_RING_READER_NO_LIVE_RING)),
+], ids=["stalled", "recovered", "no-status"])
+def test_fanin_answers_for_a_ring_a_without_a_live_header(stall_verdict, header, ring_status, expected):
+    """Issue #1524."""
+    assert stall_verdict(header, ring_status) == expected
+
+
+# --- fan-in -> CamillaDSP -> outputd: a crossed end is silent while every daemon is healthy ----------
 
 
 def _graph(capture: str, playback: str) -> str:
-    return (
-        "devices:\n  samplerate: 48000\n"
-        f"  capture:\n{capture}  playback:\n{playback}filters:\n"
-    )
+    return f"devices:\n  samplerate: 48000\n  capture:\n{capture}  playback:\n{playback}filters:\n"
 
 
-_RING_A = "    type: Alsa\n    channels: 2\n    device: jts_ring_capture\n"
-_ALOOP_TAP = "    type: Alsa\n    channels: 2\n    device: plug:jasper_capture\n"
-_FANIN_PIPE = "    type: RawFile\n    channels: 2\n    filename: /run/jasper-fanin/camilla.pipe\n"
-_GROUPING_RING = f"    type: Alsa\n    channels: 2\n    device: {GROUPING_RING_PCM}\n"
-_RING_B = f"    type: Alsa\n    channels: 2\n    device: {RING_PLAYBACK_DEVICE}\n"
-_ACTIVE_RING = f"    type: Alsa\n    channels: 2\n    device: {RING_ACTIVE_PLAYBACK_DEVICE}\n"
-_ALOOP_LANE = f"    type: Alsa\n    channels: 2\n    device: {ACTIVE_OUTPUTD_PLAYBACK_DEVICE}\n"
-_SNAPFIFO = f"    type: File\n    channels: 2\n    filename: {SNAPFIFO}\n"
-_LOCAL_PIPE = "    type: File\n    channels: 2\n    filename: /run/jasper-outputd/content.pipe\n"
-_PARKED = emit_active_speaker_parked_config(output_count=3)
-_DISAGREE = audio_runtime_ring.REASON_SPLIT_ENDS_DISAGREE
-_UNFED = audio_runtime_ring.REASON_SPLIT_RING_UNFED
-_RETURN_RING = audio_runtime_ring.REASON_SPLIT_BONDED_RETURN_RING
+def _alsa(device: str, channels: int = 2) -> str:
+    return f"    type: Alsa\n    channels: {channels}\n    device: {device}\n"
 
 
-@pytest.mark.parametrize(
-    "config_text, arranged, bonded, expected",
-    [
-        pytest.param(_graph(_RING_A, _RING_B), {}, False, ("ok", ""), id="converged"),
-        pytest.param(_graph(_RING_A, _ACTIVE_RING), {"env_lines": ARMED_ENDPOINT}, False, ("ok", ""), id="converged-active"),
-        # THE CAPTURE AXIS, on every shape of box.
-        pytest.param(_graph(_ALOOP_TAP, _RING_B), {}, False, ("fail", _DISAGREE), id="capture-off-the-ring"),
-        pytest.param(_graph(_FANIN_PIPE, _RING_B), {}, False, ("fail", _DISAGREE), id="capture-is-a-pipe"),
-        pytest.param(_graph(_GROUPING_RING, _RING_B), {}, False, ("fail", _DISAGREE), id="solo-box-captures-the-bond"),
-        pytest.param(_graph(_GROUPING_RING, _ACTIVE_RING), {"env_lines": ARMED_ENDPOINT}, True, ("ok", ""), id="active-follower"),
-        pytest.param(_PARKED.replace("jts_ring_capture", "plug:jasper_capture"), {}, False, ("warn", _DISAGREE), id="parked-capture-off-the-ring"),
-        pytest.param(_graph(_RING_A, _SNAPFIFO), {"marker_armed": True}, True, ("skipped", _RETURN_RING), id="bonded-leader"),
-        pytest.param(_graph(_RING_A, _SNAPFIFO), {"marker_armed": True, "env_lines": f"JASPER_OUTPUTD_SHM_RING_PATH={DEFAULT_OUTPUTD_ACTIVE_RING_PATH}\n"}, True, ("skipped", _RETURN_RING), id="bonded-leader-stale-central-path"),
-        pytest.param(_graph(_ALOOP_TAP, _SNAPFIFO), {"marker_armed": True}, True, ("fail", _DISAGREE), id="bonded-leader-capture-off-the-ring"),
-        # THE PLAYBACK AXIS.
-        pytest.param(_graph(_RING_A, _LOCAL_PIPE), {}, False, ("fail", _UNFED), id="stale-local-pipe"),
-        pytest.param(_graph(_RING_A, _RING_B), {"env_lines": ARMED_ENDPOINT}, False, ("fail", _DISAGREE), id="stereo-ring-under-an-armed-marker"),
-        pytest.param(_graph(_RING_A, _ALOOP_LANE), {}, False, ("fail", _UNFED), id="retired-lane"),
-        # THE WIRE.
-        pytest.param(_graph(_RING_A, _RING_B.replace("channels: 2", "channels: 4")), {}, False, ("fail", _DISAGREE), id="width-shear"),
-        # Two `devices:` keys: the subset parser refuses to guess which is live.
-        pytest.param(_graph(_RING_A, _RING_B) * 2, {}, False, ("skipped", audio_runtime_ring.REASON_SPLIT_GRAPH_UNREADABLE), id="devices-block-unparsed"),
-    ],
-)
-def test_one_row_judges_every_end_of_the_transport(
-    monkeypatch, tmp_path, config_text, arranged, bonded, expected
-) -> None:
-    _arrange(monkeypatch, tmp_path, playback_device=None, **arranged)
-    (tmp_path / "primary-config.yml").write_text(config_text, encoding="utf-8")
-    evidence.seed("grouping_config", SimpleNamespace(enabled=bonded))
+def _file(kind: str, path: str) -> str:
+    return f"    type: {kind}\n    channels: 2\n    filename: {path}\n"
 
-    result = audio_runtime_ring.check_content_transport_coherence()
 
+RING_A, ALOOP_TAP = _alsa("jts_ring_capture"), _alsa("plug:jasper_capture")
+GROUPING_RING = _alsa(GROUPING_RING_PCM)
+RING_B, ACTIVE_RING = _alsa(RING_PLAYBACK_DEVICE), _alsa(RING_ACTIVE_PLAYBACK_DEVICE)
+RETIRED_LANE = _alsa(ACTIVE_OUTPUTD_PLAYBACK_DEVICE)
+SNAPFIFO_SINK, BAKE = _file("File", SNAPFIFO), _file("File", "/dev/null")
+PARKED = emit_active_speaker_parked_config(output_count=3)
+
+ACTIVE_PATH = f"JASPER_OUTPUTD_SHM_RING_PATH={DEFAULT_OUTPUTD_ACTIVE_RING_PATH}\n"
+#: The two keys that the hardware reconciler writes together on an armed active box.
+ARMED = "JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT=1\n" + ACTIVE_PATH
+
+
+@pytest.fixture
+def box(monkeypatch, tmp_path):
+    """Writes both statefiles and both env layers, and returns the verdict."""
+    lock = tmp_path / "entry.lock"
+    monkeypatch.setattr(coupling_reconcile, "ENTRY_LOCK_PATH", str(lock))
+
+    def verdict(primary: str | None, *, crossover: str = _graph(RING_A, BAKE), env="", member=False, bonded=False):
+        """``primary=None`` names a config that is gone; ``member`` is the marker of the grouping env."""
+        for name, text in (("outputd.env", env), ("grouping.env", "JASPER_OUTPUTD_DAC_CONTENT_LANE=1\n" if member else ""),
+                           ("primary.yml", primary), ("crossover.yml", crossover)):
+            if text is not None:
+                (tmp_path / name).write_text(text)
+        for name in ("primary", "crossover"):
+            (tmp_path / f"{name}-state.yml").write_text(f"config_path: {tmp_path / name}.yml\n")
+        monkeypatch.setenv("JASPER_OUTPUTD_ENV_FILE", str(tmp_path / "outputd.env"))
+        monkeypatch.setattr("jasper.platform.env_load.OUTPUTD_ENV_PATH", str(tmp_path / "outputd.env"))
+        monkeypatch.setattr("jasper.platform.env_load.OUTPUTD_GROUPING_ENV_FILE", str(tmp_path / "grouping.env"))
+        monkeypatch.setattr("jasper.platform.paths.DEFAULT_CAMILLA2_STATEFILE", tmp_path / "crossover-state.yml")
+        evidence.seed("camilla_config", (str(tmp_path / "primary-state.yml"), str(tmp_path / "primary.yml")))
+        evidence.seed("grouping_config", SimpleNamespace(enabled=bonded))
+        return check_content_transport_coherence()
+
+    verdict.lock = lock
+    return verdict
+
+
+OK = ("ok", "")
+DISAGREE = ("fail", REASON_SPLIT_ENDS_DISAGREE)
+UNFED = ("fail", REASON_SPLIT_RING_UNFED)
+LAGS = ("fail", REASON_RING_PATH_LAGS_MARKER)
+RETURN_RING = ("skipped", REASON_SPLIT_BONDED_RETURN_RING)
+
+
+@pytest.mark.parametrize(("primary", "options", "expected"), [
+    (_graph(RING_A, RING_B), {}, OK),
+    (_graph(RING_A, ACTIVE_RING), {"env": ARMED}, OK),
+    # The capture end.
+    (_graph(ALOOP_TAP, RING_B), {}, DISAGREE),
+    (_graph(_file("RawFile", "/run/jasper-fanin/camilla.pipe"), RING_B), {}, DISAGREE),
+    (_graph(GROUPING_RING, RING_B), {}, DISAGREE),
+    (_graph(GROUPING_RING, ACTIVE_RING), {"env": ARMED, "bonded": True}, OK),
+    (_graph(RING_A, SNAPFIFO_SINK), {"member": True, "bonded": True}, RETURN_RING),
+    (_graph(RING_A, SNAPFIFO_SINK), {"member": True, "bonded": True, "env": ACTIVE_PATH}, RETURN_RING),
+    (_graph(ALOOP_TAP, SNAPFIFO_SINK), {"member": True, "bonded": True}, DISAGREE),
+    # A member on the stereo ring: its content comes from the bond.
+    (_graph(RING_A, RING_B), {"member": True}, RETURN_RING),
+    # The playback end.
+    (_graph(RING_A, _file("File", "/run/jasper-outputd/content.pipe")), {}, UNFED),
+    (_graph(RING_A, RETIRED_LANE), {}, UNFED),
+    (_graph(RING_A, RING_B), {"env": ARMED}, DISAGREE),
+    (_graph(RING_A, _alsa(RING_PLAYBACK_DEVICE, channels=4)), {}, DISAGREE),
+    # An active leader bakes the program in the primary graph; camilla#2 has the
+    # endpoint. A primary that names a deleted config looks the same.
+    (_graph(RING_A, BAKE), {"crossover": _graph(RING_A, ACTIVE_RING), "env": ARMED}, OK),
+    (None, {"crossover": _graph(RING_A, ACTIVE_RING), "env": ARMED}, OK),
+    # outputd refuses a ring path that lags its marker and stays down.
+    (_graph(RING_A, RING_B), {"env": "JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT=1\n"
+                                     "JASPER_OUTPUTD_SHM_RING_PATH=/dev/shm/jts-ring/content.ring\n"}, LAGS),
+    (_graph(RING_A, RING_B), {"env": "JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT=\n" + ACTIVE_PATH}, LAGS),
+    # A reset box (#6113): a parked graph feeds no ring by decision, whatever
+    # camilla#2's old statefile names.
+    (PARKED, {"crossover": _graph(RING_A, ACTIVE_RING)}, ("ok", REASON_SPLIT_PARKED)),
+    (PARKED, {"crossover": _graph(RING_A, ACTIVE_RING), "env": ACTIVE_PATH}, LAGS),
+    (PARKED.replace("jts_ring_capture", "plug:jasper_capture"), {}, ("warn", REASON_SPLIT_ENDS_DISAGREE)),
+    # Two `devices:` blocks: nothing says which one is live.
+    (_graph(RING_A, RING_B) * 2, {}, ("skipped", REASON_SPLIT_GRAPH_UNREADABLE)),
+], ids=["stereo", "active", "capture-aloop", "capture-pipe", "capture-bond-on-a-solo-box", "active-follower",
+        "bonded-leader", "bonded-leader-stale-path", "bonded-leader-capture-aloop", "member", "local-pipe",
+        "retired-lane", "stereo-ring-under-the-marker", "width", "active-leader", "primary-gone", "marker-without-path",
+        "path-without-marker", "parked", "parked-crossed-path", "parked-capture-aloop", "two-devices-blocks"])
+def test_one_row_judges_every_end_of_the_transport(box, primary, options, expected):
+    result = box(primary, **options)
     assert (result.status, result.reason) == expected, result.detail
 
 
-@pytest.mark.parametrize(
-    "env_lines, playback_device",
-    [("", RING_ACTIVE_PLAYBACK_DEVICE), (ARMED_ENDPOINT, ACTIVE_OUTPUTD_PLAYBACK_DEVICE)],
-    ids=["marker-clear", "marker-armed-retired-lane"],
-)
-def test_a_roleful_box_is_sent_up_the_ladder_and_never_at_the_stereo_ring(
-    monkeypatch, tmp_path, env_lines, playback_device
-) -> None:
-    """The stereo ring carries a full-range program, so no active driver may
-    ever be pointed at it."""
+@pytest.mark.parametrize(("env", "playback"), [("", ACTIVE_RING), (ARMED, RETIRED_LANE)])
+def test_a_roleful_box_is_sent_up_the_ladder_and_never_at_the_stereo_ring(monkeypatch, box, env, playback):
+    """The stereo ring carries a full-range program: no active driver may play it."""
     monkeypatch.setattr(audio_runtime_ring, "requires_roleful_graph", lambda: True)
-    _arrange(
-        monkeypatch, tmp_path, playback_device=playback_device, env_lines=env_lines
-    )
-
-    result = audio_runtime_ring.check_content_transport_coherence()
-
+    result = box(_graph(RING_A, playback), env=env)
     assert result.status == "fail"
     assert ACTIVE_ENDPOINT_REMEDY in result.detail
     assert RING_PLAYBACK_DEVICE not in result.detail
 
 
-def _hold_entry_lock(tmp_path: Path):
-    """Hold the reconcile entry lock the way a pass holds it: a real exclusive
-    flock on a real file, for the length of the test.
-    """
-    fh = (tmp_path / "entry.lock").open("w", encoding="utf-8")
-    fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-    return fh
+@pytest.mark.parametrize(("lock", "expected"), [
+    ("held", ("warn", REASON_RECONCILE_IN_FLIGHT)), ("free", UNFED), ("absent", UNFED)])
+def test_only_a_held_entry_lock_explains_a_crossed_pair(box, lock, expected):
+    """A reconcile moves the graph and the env one at a time."""
+    if lock != "absent":
+        box.lock.touch()
+    with open(box.lock if lock == "held" else os.devnull, "w") as handle:
+        if lock == "held":
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        result = box(_graph(RING_A, _alsa("outputd_content_playback")))
+    assert (result.status, result.reason) == expected
 
 
-def test_a_crossed_pair_under_a_held_entry_lock_is_not_called_silence(
-    monkeypatch, tmp_path
-) -> None:
-    """A healer cannot tell an arm ladder mid-flight from a wedge; the ladder's
-    own entry lock can. While a pass holds it every crossed rung is one reason a
-    consumer can wait on, and claims no silence."""
-    _arrange(
-        monkeypatch, tmp_path, playback_device="outputd_content_playback"
-    )
-    fh = _hold_entry_lock(tmp_path)
-    try:
-        result = audio_runtime_ring.check_content_transport_coherence()
-    finally:
-        fh.close()
-
-    assert result.status == "warn", result
-    assert result.reason == audio_runtime_ring.REASON_RECONCILE_IN_FLIGHT
+# --- what the person is told to do ------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("lock_exists", [True, False], ids=["free", "absent"])
-def test_a_crossed_pair_with_nobody_reconciling_is_the_silence_fail(
-    monkeypatch, tmp_path, lock_exists
-) -> None:
-    """Both ways of answering "no pass is in flight" — the lock file present and
-    unheld, and never created since boot — are the wedge, not a window."""
-    _arrange(
-        monkeypatch, tmp_path, playback_device="outputd_content_playback"
-    )
-    if lock_exists:
-        (tmp_path / "entry.lock").write_text("", encoding="utf-8")
-
-    result = audio_runtime_ring.check_content_transport_coherence()
-
-    assert result.status == "fail", result
+@pytest.fixture
+def save_layout(monkeypatch, tmp_path):
+    path = tmp_path / "output_topology.json"
+    monkeypatch.setenv("JASPER_OUTPUT_TOPOLOGY_PATH", str(path))
+    return lambda layout: save_output_topology(layout, path)
 
 
-def _write_no_lane_active_topology(path: Path) -> None:
-    """Save a roleful layout on a DAC that declares no active outputd lane.
-
-    Uses the synthetic passive-only profile: every DAC in the shipped registry
-    now declares an active lane, so this remedy is pinned against the stand-in
-    for the next lane-less board. Callers must register it first with
-    ``register_passive_only_dac(monkeypatch)``.
-    """
-
-    save_output_topology(
-        saved_topology(saved_group("mono", "active_2_way"), hardware=saved_hardware(PASSIVE_ONLY_DAC_ID)),
-        path,
-    )
-
-
-def test_route_disconnect_remedy_does_not_recommend_an_impossible_reconcile(
-    monkeypatch,
-    tmp_path,
-):
-    """When the saved layout needs a lane the DAC does not have, running the
-    reconciler cannot help — it is already resolving passive correctly. The
-    remedy must say what actually clears it instead of sending the operator
-    into a loop.
-
-    Asserted on the remedy STRING because that string is this helper's whole
-    output; the check itself is pinned on status + reason above.
-    """
+def test_a_dac_without_an_active_lane_is_never_sent_to_the_reconciler(monkeypatch, save_layout):
+    """It cannot help. The other way out sends full-range sound to every output, and the person must know that."""
     register_passive_only_dac(monkeypatch)
-    topo_path = tmp_path / "output_topology.json"
-    monkeypatch.setenv("JASPER_OUTPUT_TOPOLOGY_PATH", str(topo_path))
-    _write_no_lane_active_topology(topo_path)
-
+    save_layout(saved_topology(saved_group("mono", "active_2_way"), hardware=saved_hardware(PASSIVE_ONLY_DAC_ID)))
     remedy = audio_runtime_ring._transport_remedy()
-
-    assert PASSIVE_ONLY_DAC_LABEL in remedy
-    assert "/sound/speaker/" in remedy
+    for words in (PASSIVE_ONLY_DAC_LABEL, "/sound/speaker/", "full-range audio to every output", "its own crossover",
+                  "attach an active-capable DAC"):
+        assert words in remedy
     assert "audio-hardware-reconcile" not in remedy
-    # Passive is not a free remedy: it sends full-range into every assigned
-    # output, which on an actively-wired cabinet reaches a bare tweeter. An
-    # operator following doctor's advice must be told that.
-    assert "full-range audio to every output" in remedy
-    assert "its own crossover" in remedy
-    assert "attach an active-capable DAC" in remedy
 
 
-@pytest.mark.parametrize(
-    ("layout", "attached", "saved_dac_missing"),
-    [
-        pytest.param(
-            _active_topology("mono", "active_2_way"), "apple_usb_c_dongle", True,
-            id="another-dac",
-        ),
-        pytest.param(
-            _active_topology("mono", "active_2_way"), "hifiberry_dac8x_studio", False,
-            id="same-dac-family",
-        ),
-        # No driver split to hold back: a reconcile clears this one.
-        pytest.param(
-            passive_stereo_output_topology(), "apple_usb_c_dongle", False,
-            id="normal-speaker-on-another-dac",
-        ),
-    ],
-)
-def test_the_row_asks_for_the_saved_dac_when_a_reconcile_cannot_help(
-    monkeypatch, tmp_path, layout, attached, saved_dac_missing
-):
-    """The reconciler clears the active lane on another DAC. See ADR-0508."""
-    topology_path = tmp_path / "output_topology.json"
-    monkeypatch.setenv("JASPER_OUTPUT_TOPOLOGY_PATH", str(topology_path))
-    save_output_topology(layout, topology_path)
+@pytest.mark.parametrize(("layout", "attached", "saved_dac_missing"), [
+    (_active_topology("mono", "active_2_way"), "apple_usb_c_dongle", True),
+    (_active_topology("mono", "active_2_way"), "hifiberry_dac8x_studio", False),
+    # No driver split to hold back: a reconcile clears this one.
+    (passive_stereo_output_topology(), "apple_usb_c_dongle", False),
+], ids=["another-dac", "same-dac-family", "normal-speaker-on-another-dac"])
+def test_the_row_asks_for_the_saved_dac_when_a_reconcile_cannot_help(box, save_layout, layout, attached, saved_dac_missing):
+    """ADR-0508."""
+    save_layout(layout)
     record_active_dac(attached)
-    _arrange(monkeypatch, tmp_path, playback_device=RING_ACTIVE_PLAYBACK_DEVICE)
-
-    result = audio_runtime_ring.check_content_transport_coherence()
-
+    result = box(_graph(RING_A, ACTIVE_RING))
     assert result.status == "fail"
     assert (SAVED_DAC_NOT_ATTACHED_REMEDY in result.detail) is saved_dac_missing
 
 
-# --- `requires_roleful_graph` fail-soft DIRECTION ----------------------------
+@pytest.mark.parametrize(("answer", "roleful"), [
+    (_active_topology("mono", "active_2_way"), True),
+    # An unreadable layout asserts nothing.
+    (OutputTopologyError("unsupported shape"), False),
+    (OSError("unreadable"), False),
+    (ValueError("malformed"), False),
+])
+def test_only_a_readable_active_layout_is_roleful(monkeypatch, answer, roleful):
+    def load(*_args, **_kwargs):
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
 
-
-@pytest.mark.parametrize(
-    "exc",
-    [
-        # The real-world case first. It subclasses ValueError, so the bare
-        # ValueError below is the same except-arm — named separately because a
-        # reader should not have to know the hierarchy to see it is covered.
-        OutputTopologyError("topology has an unsupported shape"),
-        OSError("topology unreadable"),
-        ValueError("topology malformed"),
-    ],
-)
-def test_an_unreadable_topology_fails_soft_to_not_roleful(monkeypatch, tmp_path, exc):
-    """The documented direction, pinned — an unreadable topology asserts NOTHING."""
-
-    def _raise(*_a, **_kw):
-        raise exc
-
-    monkeypatch.setattr(output_topology, "load_output_topology_strict", _raise)
-
-    assert audio_runtime_ring.requires_roleful_graph() is False
-
-
-def test_a_roleful_topology_is_reported_roleful(monkeypatch, tmp_path):
-    """The other direction, so the fail-soft pin cannot be satisfied by a stub."""
-    from tests.active_speaker_fixtures import _active_topology
-
-    topology = _active_topology("mono", "active_2_way")
-    monkeypatch.setattr(
-        output_topology, "load_output_topology_strict", lambda *a, **kw: topology
-    )
-
-    assert audio_runtime_ring.requires_roleful_graph() is True
+    monkeypatch.setattr(output_topology, "load_output_topology_strict", load)
+    assert requires_roleful_graph() is roleful
