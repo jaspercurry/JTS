@@ -26,7 +26,7 @@ loses the phase class, which every row reports as ``ambiguous`` beside
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 import numpy as np
@@ -69,6 +69,21 @@ EGD_WINDOW_KIND = "fixed_reflection_free_gate"
 TRUSTED_CEILING_HZ = 16000.0
 
 
+def _phase_reading(led: Sequence[Mapping[str, Any]], unled: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """One feature's excess group delay over the captures, each read through the
+    phase gate's lead and again without it."""
+    values = np.array([read["excursion_us"] for read in led])
+    pooled = float(values.mean())
+    return {
+        "pooled_excursion_us": pooled,
+        "sd_us": float(values.std(ddof=1)) if values.size > 1 else 0.0,
+        "p2p_us": float(np.mean([read["p2p_us"] for read in led])),
+        "nbhd_sd_us": float(np.mean([read["nbhd_sd_us"] for read in led])),
+        "lead_sensitivity_us": pooled - float(np.mean([read["excursion_us"] for read in unled])),
+        "clean": all(bool(read["clean"]) for read in led),
+    }
+
+
 def classify_round(
     captures: Sequence[PoseCapture],
     *,
@@ -83,8 +98,7 @@ def classify_round(
     pins the frequencies to classify, the last one for each whole Hz; omitted,
     they are detected from the round's pooled response. ``gate_ms`` is the
     PRIMARY window (phase test, feature detector and trusted band); ``gates_ms``
-    is the window LADDER.
-    Without ``pose_curves`` the artifact carries a
+    is the window LADDER. Without ``pose_curves`` the artifact carries a
     ``pose_bank``/``pose_persistence`` NOT-RUN pair rather than a refusal.
 
     Raises :class:`EvidenceUnavailable` with :data:`NO_FEATURES_DETECTED` when
@@ -103,23 +117,17 @@ def classify_round(
             raise ValueError(
                 f"{capture.capture_id}: {capture.sample_rate} Hz among {sample_rate} Hz captures"
             )
-    irs = [capture.ir for capture in captures]
-    peaks = [capture.peak_idx for capture in captures]
 
-    curves = np.array(
-        [
-            smoothed_curve(
-                gate(ir, sample_rate, gate_ms=primary, peak=peak), sample_rate, grid
-            )
-            for ir, peak in zip(irs, peaks)
-        ]
-    )
+    def gated(capture: PoseCapture, lead_ms: float = 0.0) -> np.ndarray:
+        return gate(capture.ir, sample_rate, gate_ms=primary, lead_ms=lead_ms, peak=capture.peak_idx)
+
+    curves = np.array([smoothed_curve(gated(capture), sample_rate, grid) for capture in captures])
     detrended = np.array([detrend(curve, grid) for curve in curves])
     band_hz = classifiable_band_hz(trusted_band_hz)
     if at is None:
         features = _detect_features(detrended, curves.mean(axis=0), grid, band_hz)
     else:
-        # The controls and the ladder file each reading under its whole Hz.
+        # The controls file each reading under its whole Hz.
         features = sorted({
             f"{fc:.0f}": float(fc) for fc in at if band_hz[0] <= float(fc) <= band_hz[1]
         }.values())
@@ -136,11 +144,11 @@ def classify_round(
             },
         )
 
-    # The controls' host: one capture, so one IR carries every known answer and
-    # each inherits this round's noise floor.
-    host_index = 0
+    # One capture hosts every control and the decay read, so each inherits this
+    # round's noise floor.
+    host = captures[0]
     controls = _run_controls(
-        irs[host_index],
+        host.ir,
         sample_rate,
         features,
         gate_ms=primary,
@@ -148,91 +156,51 @@ def classify_round(
     )
     controls_ok = bool(controls["verdict"]["passes"])
 
-    # Two transforms per CAPTURE: the phase gate's lead, and the zero-lead
-    # window reported as `lead_sensitivity_us`.
-    lead_by_feature: dict[str, list[dict[str, Any]]] = {
-        f"{fc:.0f}": [] for fc in features
-    }
-    zero_by_feature: dict[str, list[float]] = {f"{fc:.0f}": [] for fc in features}
-    for ir, peak in zip(irs, peaks):
-        lead_ep = excess_group_delay(
-            gate(
-                ir, sample_rate, gate_ms=primary, lead_ms=PHASE_GATE_LEAD_MS, peak=peak
-            ),
-            sample_rate,
-            trusted_band_hz=trusted_band_hz,
-        )
-        zero_ep = excess_group_delay(
-            gate(ir, sample_rate, gate_ms=primary, peak=peak),
-            sample_rate,
-            trusted_band_hz=trusted_band_hz,
-        )
-        for fc in features:
-            key = f"{fc:.0f}"
-            lead_by_feature[key].append(egd_excursion(lead_ep, fc, trusted_band_hz))
-            zero_by_feature[key].append(
-                egd_excursion(zero_ep, fc, trusted_band_hz)["excursion_us"]
-            )
-
-    egd_rows: dict[str, dict[str, Any]] = {}
-    for fc in features:
-        key = f"{fc:.0f}"
-        reads = lead_by_feature[key]
-        values = np.array([r["excursion_us"] for r in reads])
-        pooled = float(values.mean())
-        zero_pooled = float(np.mean(zero_by_feature[key]))
-        egd_rows[key] = {
-            "pooled_excursion_us": pooled,
-            "sd_us": float(values.std(ddof=1)) if values.size > 1 else 0.0,
-            "p2p_us": float(np.mean([r["p2p_us"] for r in reads])),
-            "nbhd_sd_us": float(np.mean([r["nbhd_sd_us"] for r in reads])),
-            "zero_lead_pooled_us": zero_pooled,
-            "lead_sensitivity_us": pooled - zero_pooled,
-            "clean": all(bool(r["clean"]) for r in reads),
-            "n": int(values.size),
-        }
+    def excursions(lead_ms: float) -> list[list[dict[str, Any]]]:
+        """Each capture's reading of every feature, off one transform."""
+        read = []
+        for capture in captures:
+            phase = excess_group_delay(gated(capture, lead_ms), sample_rate, trusted_band_hz=trusted_band_hz)
+            read.append([egd_excursion(phase, fc, trusted_band_hz) for fc in features])
+        return read
 
     # Off the PRIMARY window, not the ladder's, which reports what changes
     # across windows.
     pooled_curve = detrended.mean(axis=0)
-    pooled_db = {f"{fc:.0f}": read_feature(pooled_curve, grid, fc) for fc in features}
-    measured_q = {f"{fc:.0f}": feature_q(pooled_curve, grid, fc) for fc in features}
-
     swept, frame, ladder_poses, ladder_refusal = _sweep_ladder(captures, features, ladder)
-    timing = _timing_scatter(captures, irs, peaks, sample_rate, trusted_band_hz)
-
+    timing = _timing_scatter(captures, trusted_band_hz)
     pose_detrended = [
         detrend(curve.magnitude_db, curve.freqs_hz) for curve in pose_curves
     ]
-    decay_host = _DecayHost.of(irs[host_index], sample_rate)
+    decay_host = _DecayHost.of(host.ir, sample_rate)
 
     rows = []
-    for fc in features:
-        key = f"{fc:.0f}"
-        gate_call = _gate_call(swept.get(key), ladder_refusal)
+    for fc, sweep, led, unled in zip(
+        features, swept, zip(*excursions(PHASE_GATE_LEAD_MS)), zip(*excursions(0.0))
+    ):
+        pooled_db = read_feature(pooled_curve, grid, fc)
+        gate_call = _gate_call(sweep, ladder_refusal)
         row = _compose(
             fc,
-            egd_rows[key],
+            _phase_reading(led, unled),
             gate_call,
-            controls["C4_pair"]["at"][key],
-            pooled_db[key],
-            measured_q[key],
+            controls["C4_pair"]["at"][f"{fc:.0f}"],
+            pooled_db,
+            feature_q(pooled_curve, grid, fc),
             controls_ok=controls_ok,
             timing_available=timing["status"] == "available",
         )
         row["gate_rungs"] = gate_call["gate_rungs"]
         row["gate_sensitivity"] = gate_call["gate_sensitivity"]
         row["pose_persistence"] = _pose_persistence_block([
-            _pose_reading(curve, detrended, fc, pooled_db[key] < 0)
-            for curve, detrended in zip(pose_curves, pose_detrended)
+            _pose_reading(curve, pose_db, fc, pooled_db < 0)
+            for curve, pose_db in zip(pose_curves, pose_detrended)
         ])
         row["decay"] = {
             name: _decay_read(decay_host, band)
             for name, band in _decay_bands_hz(fc).items()
         }
-        row["fdw_rungs"] = _fdw_rungs(
-            irs, peaks, sample_rate, fc, pooled_db[key] < 0
-        )
+        row["fdw_rungs"] = _fdw_rungs(captures, fc, pooled_db < 0)
         # A feature at 2-3 cycles inside the gate has a taper-biased,
         # low-resolution magnitude estimate. Nothing refuses or grades on it.
         row["cycles_in_primary_gate"] = fc * primary * 1e-3
@@ -261,15 +229,6 @@ def classify_round(
             "gate_ladder_frame": frame,
             "gate_ladder_poses": ladder_poses,
             "gate_ladder_refused": ladder_refusal,
-            # One capture's 441.6 Hz feature read through both window families
-            # disagrees by 1.72 dB on the same 7->20 ms change.
-            "gate_ladder_window_changed": (
-                "the ladder's window family changed with the move onto "
-                "jasper.active_speaker.diagnosis.gate_sweep; ladder numbers "
-                "banked earlier were read through a full-span half-Hann tail "
-                "with no lead (P1 sec 6 row F) and are not comparable with "
-                "these (row D). gate_ladder_frame states this frame in full"
-            ),
             "phase_gate_lead_ms": PHASE_GATE_LEAD_MS,
             "egd_window_source": {
                 "kind": EGD_WINDOW_KIND,
