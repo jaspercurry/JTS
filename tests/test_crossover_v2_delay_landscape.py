@@ -2,8 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Predict the delay landscape from banked transfers."""
-
 import math
 from typing import Any
 
@@ -27,7 +25,7 @@ FC_HZ = 1800.0
 
 
 def _lr4(freqs, *, highpass: bool, fc_hz: float = FC_HZ):
-    """A Linkwitz-Riley 4th-order branch — Butterworth 2nd order, squared."""
+    """A Linkwitz-Riley 4th-order branch: Butterworth 2nd order, squared."""
     s = 1j * (np.asarray(freqs, dtype=float) / fc_hz)
     butter2 = (s**2 if highpass else 1.0) / (s**2 + math.sqrt(2.0) * s + 1.0)
     return butter2**2
@@ -37,7 +35,6 @@ def _curve(
     role: str, *, arrival_us: float, freqs=None, gain_db: float = 0.0,
     fc_hz: float = FC_HZ,
 ):
-    """One banked curve for a crossover branch arriving at `arrival_us`."""
     freqs = np.linspace(200.0, 12000.0, 512) if freqs is None else np.asarray(freqs)
     shape = _lr4(freqs, highpass=(role == "tweeter"), fc_hz=fc_hz)
     tf = (
@@ -65,8 +62,7 @@ def _spec(seed_m: float = 0.0):
 
 
 def _landscape(offset_us: float, **kwargs):
-    # Lower arrives `offset_us` LATER than upper, so delaying the upper branch
-    # by exactly that much aligns them.
+    # Lower arrives `offset_us` LATER, so delaying upper by that much aligns them.
     return compute_landscape(
         _curve("woofer", arrival_us=offset_us),
         _curve("tweeter", arrival_us=0.0),
@@ -74,11 +70,6 @@ def _landscape(offset_us: float, **kwargs):
         inverted_role="tweeter",
         **kwargs,
     )
-
-
-# --------------------------------------------------------------------------- #
-# PROPOSE — the landscape
-# --------------------------------------------------------------------------- #
 
 
 @pytest.mark.parametrize("offset_us", [-200.0, -100.0, 0.0, 100.0, 200.0])
@@ -178,31 +169,26 @@ def _banded(
     return curve
 
 
-# The reference speaker: a woofer declared to 4 kHz against a tweeter declared
-# from 1.6 kHz, so the shared overlap is 1.32 octaves where the canonical
-# shoulders want 2.00. Neither edge is tunable — both are declared driver caps.
+# The reference speaker: the shared overlap is 1.32 octaves where the canonical
+# shoulders want 2.00. Both edges are declared driver caps, so neither is tunable.
 JTS3_BANDS = ((150.0, 4000.0), (1600.0, 20000.0))
 
 
 @pytest.mark.parametrize(
     ("bands", "fc_hz", "grid_points", "refusal", "used_hz", "clamped"),
     [
-        # F-3: the blind run's own coordinate. The old rule wanted
-        # `fc > 3200 and fc < 2000` here — empty for every fc, so PROPOSE
-        # never ran once on this speaker.
+        # Both shoulders are short of the canonical span.
         pytest.param(JTS3_BANDS, 2500.0, 1024, None, (1600.0, 4000.0),
                      (True, True), id="blind_run_f3_both_shoulders_clamped"),
-        # Same speaker, a corner low enough that only the lower shoulder is
-        # short: the upper one reaches its canonical 2*Fc untouched.
+        # A low corner: the upper shoulder reaches its canonical 2*Fc.
         pytest.param(JTS3_BANDS, 1800.0, 1024, None, (1600.0, 3600.0),
                      (True, False), id="jts3_lower_shoulder_clamped_only"),
         pytest.param(((150.0, 20000.0), (150.0, 20000.0)), 2500.0, 1024, None,
                      (1250.0, 5000.0), (False, False), id="wide_overlap_canonical"),
-        # Genuinely unreadable: no null at Fc lives in a band that excludes it.
+        # No null at Fc can be read in a band that excludes Fc.
         pytest.param(JTS3_BANDS, 1000.0, 1024, REFUSAL_FC_OUTSIDE_OVERLAP, None,
                      None, id="fc_below_the_overlap"),
-        # Brackets Fc, but the banked grid puts fewer than two points either
-        # side of it — nothing to interpolate a shoulder from at any span.
+        # Fewer than two grid points on either side of Fc: no shoulder to interpolate.
         pytest.param(JTS3_BANDS, 2500.0, 8, REFUSAL_SHOULDER_RUN_UP, None, None,
                      id="overlap_too_coarse_for_a_shoulder"),
     ],
@@ -234,9 +220,8 @@ def test_shoulders_clamp_into_the_measured_overlap_instead_of_refusing(
         return
 
     landscape = compute_landscape(lower, upper, spec=spec, inverted_role="tweeter")
-    # Produced, not refused: every coordinate on the grid carries a depth, and
-    # narrower shoulders still locate the fixture's 100 us offset — what the
-    # model claims is WHERE the null is, and clamping does not move it.
+    # The model claims WHERE the null is, and narrower shoulders must not move the
+    # fixture's 100 us offset.
     assert len(landscape.predicted_null_depth_db) == len(landscape.coordinates_us) > 0
     assert landscape.best_coordinate_us == pytest.approx(100.0, abs=spec.step_us)
 
@@ -244,7 +229,7 @@ def test_shoulders_clamp_into_the_measured_overlap_instead_of_refusing(
     assert span.used_hz == pytest.approx(used_hz)
     assert (span.lower_clamped, span.upper_clamped) == clamped
     assert span.canonical_hz == pytest.approx((fc_hz / 2.0, fc_hz * 2.0))
-    # And the disclosure reaches whoever reads the landscape, not just its caller.
+    # The clamp must reach whoever reads the landscape, not just its caller.
     assert landscape.to_dict()["shoulders"] == span.to_dict()
 
 
@@ -255,11 +240,6 @@ def test_the_landscape_serializes_every_coordinate_it_scored():
     assert len(payload["coordinates_us"]) == len(payload["predicted_null_depth_db"])
     assert payload["best_coordinate_us"] == pytest.approx(100.0)
     assert math.isfinite(payload["best_predicted_null_depth_db"])
-
-
-# --------------------------------------------------------------------------- #
-# the phase overlay (ticket 6.11c) -- diagnostic, no delay or inversion applied
-# --------------------------------------------------------------------------- #
 
 
 def _constant_phase_curve(
@@ -297,15 +277,13 @@ def test_phase_overlay_pins_a_known_offset_and_its_implied_db():
     assert overlay["max_abs_delta_phase_deg"] == pytest.approx(offset_deg)
     assert overlay["fraction_within_60deg"] == pytest.approx(1.0)
     assert overlay["fraction_within_120deg"] == pytest.approx(1.0)
-    # No verdict field of any kind -- facts only (ADR-0201's sibling rule).
+    # Facts only, no verdict (ADR-0201's sibling rule).
     assert "verdict" not in overlay
 
 
 def test_phase_overlay_reads_the_clamp_360_deg_away_the_same():
-    """A 300 deg offset wraps to -60 deg, and the implied dB is what the
-    WRAPPED angle says -- the summation table is periodic, and a caller
-    reading the raw (unwrapped) offset would misread cancellation as gain.
-    """
+    """The summation table is periodic, so the implied dB must come from the
+    WRAPPED angle."""
     landscape = compute_landscape(
         _constant_phase_curve("woofer", phase_deg=0.0),
         _constant_phase_curve("tweeter", phase_deg=300.0),
@@ -319,9 +297,7 @@ def test_phase_overlay_reads_the_clamp_360_deg_away_the_same():
 
 
 def test_phase_overlay_clamps_into_the_measured_overlap_like_the_shoulders():
-    """The SAME clamp :func:`curve_shoulder_span` applies -- narrower than
-    canonical where a real 2-way's declared bands force it inward, read off
-    the reference speaker's own bands from the shoulders test above."""
+    """The same clamp as :func:`curve_shoulder_span`, on the reference speaker's bands."""
     fc_hz = 2500.0
     lower = _banded("woofer", JTS3_BANDS[0], fc_hz=fc_hz, arrival_us=100.0)
     upper = _banded("tweeter", JTS3_BANDS[1], fc_hz=fc_hz)
@@ -337,18 +313,11 @@ def test_phase_overlay_clamps_into_the_measured_overlap_like_the_shoulders():
     assert max(overlay["freqs_hz"]) <= 4000.0
 
 
-# --------------------------------------------------------------------------- #
-# the landscape's inputs
-# --------------------------------------------------------------------------- #
-
-
 def test_the_grid_a_curve_was_banked_on_does_not_change_the_answer():
-    """The two drivers sweep their own bands, so the sum is taken after a
-    resample — and a real capture carries the whole flight time to the
-    microphone (~3 ms at 1 m), so its phasor turns once every ~330 Hz.
-    """
+    """A real capture carries the flight time to the microphone (about 3 ms at 1 m), so
+    its phasor turns once every ~330 Hz."""
     flight_us = 2900.0
-    coarse = np.linspace(200.0, 12000.0, 97)   # ~122 Hz apart: a third of a turn
+    coarse = np.linspace(200.0, 12000.0, 97)  # ~122 Hz apart: a third of a turn
     fine = np.linspace(200.0, 12000.0, 1024)
 
     def _landscape(woofer_grid):
@@ -368,12 +337,11 @@ def test_the_grid_a_curve_was_banked_on_does_not_change_the_answer():
 
 
 def test_a_curve_passed_as_the_wrong_branch_is_refused():
-    """The two curves reach the reader positionally. Swapped, the model would
-    delay and invert the wrong branches and say nothing about it — so the
-    banked ``role`` is checked against the slot it was passed in."""
+    """The two curves are positional. Swapped, the model would delay and invert the
+    wrong branches and say nothing, so the banked ``role`` is checked."""
     with pytest.raises(DelayLandscapeError):
         compute_landscape(
-            _curve("tweeter", arrival_us=0.0),   # tweeter in the lower slot
+            _curve("tweeter", arrival_us=0.0),  # tweeter in the lower slot
             _curve("woofer", arrival_us=100.0),
             spec=_spec(),
             inverted_role="tweeter",
@@ -381,13 +349,11 @@ def test_a_curve_passed_as_the_wrong_branch_is_refused():
 
 
 def test_the_shared_band_comes_from_each_curve_s_declared_sweep_not_its_grid():
-    """Real banks resample every curve onto ONE evidence grid and keep the band
-    actually swept in ``band_hz``."""
+    """Real banks resample every curve onto ONE evidence grid; ``band_hz`` keeps the
+    band actually swept."""
     grid = np.linspace(200.0, 12000.0, 512)
     woofer = _curve("woofer", arrival_us=100.0, freqs=grid)
     tweeter = _curve("tweeter", arrival_us=0.0, freqs=grid)
-    # Both on one grid, but the tweeter was only swept from above Fc/2 upward —
-    # so the lower shoulder can only be read as far down as the tweeter went.
     tweeter["band_hz"] = [FC_HZ * 0.75, 12000.0]
 
     span = compute_landscape(
@@ -395,6 +361,5 @@ def test_the_shared_band_comes_from_each_curve_s_declared_sweep_not_its_grid():
     ).shoulders
     assert span.used_hz[0] == pytest.approx(FC_HZ * 0.75)
     assert span.lower_clamped is True
-    # Read from the grid instead, the overlap would start at 200 Hz and nothing
-    # would be clamped at all.
+    # Read from the grid instead, the overlap would start at 200 Hz with no clamp.
     assert span.overlap_hz[0] == pytest.approx(FC_HZ * 0.75)

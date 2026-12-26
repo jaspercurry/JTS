@@ -2,9 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""R10a: the crossover-shaped fit objective (#1817) and its stopband guard
-(#1968).
-"""
 from __future__ import annotations
 
 import numpy as np
@@ -61,20 +58,12 @@ def _bell(center_hz: float, height_db: float, width_oct: float) -> np.ndarray:
     )
 
 
-# --------------------------------------------------------------------------- #
-# 1. the record's own contract
-# --------------------------------------------------------------------------- #
-
-
 def test_a_branch_with_no_committed_crossover_has_no_target():
-    """No committed region -> ``None``, never a flat stand-in."""
     assert branch_target((), _FREQS_HZ) is None
 
 
 def test_the_target_shape_is_the_committed_crossovers_own_magnitude():
-    """The shape is not a re-derivation — it IS
-    ``branch_chain.crossover_response_db`` of the committed sections, the
-    digital filter CamillaDSP realizes."""
+    """The digital filter that CamillaDSP realizes, not a second derivation."""
     target = branch_target(_LOWPASS, _FREQS_HZ)
     assert target is not None
     np.testing.assert_allclose(
@@ -83,9 +72,6 @@ def test_the_target_shape_is_the_committed_crossovers_own_magnitude():
 
 
 def test_centring_moves_shape_not_level():
-    """``centred_on`` subtracts the shape's own median over the level band, so
-    the target curve's median there equals ``target_level_db`` exactly.
-    """
     target = branch_target(_LOWPASS, _FREQS_HZ)
     assert target is not None
     level_mask = (_FREQS_HZ >= 200.0) & (_FREQS_HZ <= 1600.0)
@@ -94,24 +80,19 @@ def test_centring_moves_shape_not_level():
     assert float(np.median(centred.shape_db[level_mask])) == pytest.approx(0.0)
     curve = centred.target_curve_db(-12.5)
     assert float(np.median(curve[level_mask])) == pytest.approx(-12.5)
-    # …and the SHAPE itself is untouched — only its offset moved.
     np.testing.assert_allclose(
         np.diff(centred.shape_db), np.diff(target.shape_db), atol=1e-12,
     )
 
 
 def test_an_empty_level_mask_centres_nothing():
-    """A median over no bins is not a level, so the record is returned
-    unchanged rather than shifted by a NaN."""
+    """A median over no bins is NaN, not a level."""
     target = branch_target(_LOWPASS, _FREQS_HZ)
     assert target is not None
     assert target.centred_on(np.zeros_like(_FREQS_HZ, dtype=bool)) is target
 
 
 def test_contribution_is_an_amplitude_fraction_that_falls_through_the_crossover():
-    """``contribution`` is this branch's output as a fraction of its own full
-    output: ~1.0 deep in the passband, falling monotonically through the
-    crossover, always inside [0, 1]."""
     target = branch_target(_LOWPASS, _FREQS_HZ)
     assert target is not None
     assert np.all(target.contribution >= 0.0)
@@ -121,16 +102,14 @@ def test_contribution_is_an_amplitude_fraction_that_falls_through_the_crossover(
         return float(target.contribution[int(np.argmin(np.abs(_FREQS_HZ - hz)))])
 
     assert at(200.0) == pytest.approx(1.0, abs=1e-3)
-    assert at(_FC_HZ) == pytest.approx(0.5, abs=0.02)   # LR4 is -6 dB at Fc
+    assert at(_FC_HZ) == pytest.approx(0.5, abs=0.02)  # LR4 is -6 dB at Fc
     assert at(4.0 * _FC_HZ) < 0.02
-    # Monotonic for a lowpass.
     assert np.all(np.diff(target.contribution) <= 1e-9)
 
 
 def test_the_gain_band_is_the_passband_widened_by_the_declared_margin():
-    """#1968's rule, in one assertion: gain is permitted out to half an octave
-    past the acoustic passband edge, and the passband edge is
-    ``radiating_band_hz`` (the -3 dB span) — not Fc, and not the fit band."""
+    """#1968: gain may reach half an octave past the acoustic passband edge, the
+    -3 dB span; not past Fc, and not past the fit band."""
     for sections in (_LOWPASS, _HIGHPASS):
         target = branch_target(sections, _FREQS_HZ)
         assert target is not None
@@ -149,9 +128,8 @@ def test_the_gain_band_is_the_passband_widened_by_the_declared_margin():
 
 
 def test_the_lowpass_gain_band_ends_where_the_research_says_it_should():
-    """The concrete number behind the constant, so a future edit has to argue
-    with it: for LR4 the -3 dB edge is 0.801*Fc, so half an octave past it is
-    1.133*Fc, where the crossover is 8.46 dB down."""
+    """For LR4 the -3 dB edge is 0.801*Fc, so half an octave past it is 1.133*Fc,
+    where the crossover is 8.46 dB down."""
     target = branch_target(_LOWPASS, _FREQS_HZ)
     assert target is not None
     assert target.passband_hz[1] == pytest.approx(0.8012 * _FC_HZ, rel=1e-3)
@@ -164,15 +142,13 @@ def test_the_lowpass_gain_band_ends_where_the_research_says_it_should():
 
 
 def test_a_negative_gain_margin_is_a_caller_bug():
-    """It would narrow the gain band INSIDE the passband the fit is entitled to
-    correct, so it raises rather than quietly refusing the fit its own band."""
+    """It would put the gain band INSIDE the passband that the fit may correct."""
     with pytest.raises(ValueError, match="gain_margin_octaves"):
         branch_target(_LOWPASS, _FREQS_HZ, gain_margin_octaves=-0.1)
 
 
 def test_the_records_arrays_cannot_be_mutated_in_place():
-    """Four consumers inside one fit read these; a stage that scaled one in
-    place would silently re-grade every stage after it."""
+    """Four consumers in one fit read these arrays; a write would re-grade the later stages."""
     target = branch_target(_LOWPASS, _FREQS_HZ)
     assert target is not None
     for array in (target.shape_db, target.contribution, target.gain_permitted):
@@ -181,21 +157,13 @@ def test_the_records_arrays_cannot_be_mutated_in_place():
 
 
 def test_the_significant_gain_epsilon_is_the_fits_own_minimum_filter_gain():
-    """``branch_target`` states this value rather than importing it (the import
-    runs the other way), so it is pinned equal here — a drift would either
-    refuse cascades over differences the fit cannot express, or let real gain
-    through unguarded."""
+    """LOCKSTEP pin: ``branch_target`` states this value, because the import runs
+    the other way."""
     assert SIGNIFICANT_GAIN_DB == _MIN_FILTER_GAIN_DB
 
 
-# --------------------------------------------------------------------------- #
-# 2. #1817 closed, on the fit engine
-# --------------------------------------------------------------------------- #
-
-
 def _perfect_branch_env():
-    """A driver that is FLAT behind its own LR4 low-pass — i.e. its measured
-    curve is exactly the crossover."""
+    """A driver that is FLAT behind its own LR4 low-pass."""
     magnitude_db = crossover_response_db(_FREQS_HZ, _LOWPASS)
     resp = _driver_response("woofer", magnitude_db)
     envelope = compose_envelope(
@@ -207,16 +175,12 @@ def _perfect_branch_env():
 
 def _perfect_branch_fit(*, shaped: bool):
     resp, envelope = _perfect_branch_env()
-    # On the ENVELOPE's grid, which is the fit's own — see
-    # ``test_a_target_built_on_the_wrong_grid_is_refused_loudly``.
+    # The ENVELOPE's grid is the fit's own.
     target = branch_target(_LOWPASS, envelope.freqs_hz) if shaped else None
     return fit_driver_linearization(
         resp, envelope,
-        # The BOOST vocabulary, because that is the condition under which
-        # #1817 was measured: a cut-only fit reads a crossover-shaped branch
-        # as falling everywhere and simply places nothing, so the defect only
-        # becomes reachable once the fit is permitted to add level ("with
-        # PR-L5's boost vocabulary it could finally 'fix' it").
+        # A cut-only fit places nothing on a crossover-shaped branch, so #1817 shows
+        # only with the boost vocabulary.
         vocabulary=FitVocabulary(allow_boost=True),
         radiating_band_hz=radiating_band_hz(_LOWPASS),
         target=target,
@@ -224,9 +188,8 @@ def _perfect_branch_fit(*, shaped: bool):
 
 
 def test_a_target_built_on_the_wrong_grid_is_refused_loudly():
-    """The composer has both the driver response's native grid and the
-    envelope's in scope, and only the envelope's is the fit's.
-    """
+    """The composer has the driver response's native grid and the envelope's in
+    scope, and only the envelope's is the fit's."""
     resp, envelope = _perfect_branch_env()
     wrong_grid = branch_target(_LOWPASS, _FREQS_HZ)
     assert wrong_grid is not None
@@ -236,18 +199,14 @@ def test_a_target_built_on_the_wrong_grid_is_refused_loudly():
 
 
 def test_a_flat_driver_behind_its_crossover_attracts_no_correction():
-    """**#1817, closed.** The canonical instance: a driver with nothing wrong
-    with it, measured through its own LR4, must not be corrected at all.
-    """
+    """The #1817 keystone."""
     shaped = _perfect_branch_fit(shaped=True)
     assert shaped.filters == ()
     assert shaped.residual_rms_db == pytest.approx(0.0124, abs=0.002)
 
 
 def test_the_flat_target_is_what_put_a_filter_on_a_perfect_driver():
-    """The other half of the claim above, so it is a MEASURED contrast rather
-    than an assertion about one arm.
-    """
+    """The contrast arm of the test above."""
     flat = _perfect_branch_fit(shaped=False)
     shaped = _perfect_branch_fit(shaped=True)
 
@@ -259,8 +218,7 @@ def test_the_flat_target_is_what_put_a_filter_on_a_perfect_driver():
     assert defect.biquad_type == "Peaking"
     assert defect.gain == pytest.approx(2.3786, abs=0.001)
     assert defect.freq == pytest.approx(1570.6, rel=1e-3)
-    # …and it sits inside the radiating band, so #1809's bound did NOT catch
-    # it. That bound and this target close different halves of one defect.
+    # Inside the radiating band, so #1809's bound does not catch it.
     assert defect.freq < radiating_band_hz(_LOWPASS)[1]
 
     assert shaped.filters == ()
@@ -268,10 +226,7 @@ def test_the_flat_target_is_what_put_a_filter_on_a_perfect_driver():
 
 
 def test_no_target_is_the_pre_r10a_fit_byte_for_byte():
-    """The default path is untouched. This is what keeps every caller that
-    predates R10a — including the room-correction lane, which never supplies a
-    target — on exactly the fit it had.
-    """
+    """A caller that supplies no target, such as the room-correction lane."""
     magnitude_db = crossover_response_db(_FREQS_HZ, _LOWPASS) + _bell(600.0, 5.0, 0.3)
     resp = _driver_response("woofer", magnitude_db)
     envelope = compose_envelope(
@@ -283,20 +238,13 @@ def test_no_target_is_the_pre_r10a_fit_byte_for_byte():
     assert implicit.to_dict() == explicit.to_dict()
 
 
-# --------------------------------------------------------------------------- #
-# 3. the structural stopband-gain guard
-# --------------------------------------------------------------------------- #
-
-
-#: Where this fixture's fit band stops, Hz. Load-bearing — see
-#: :func:`_lift_inputs`.
+#: Where this fixture's fit band stops, Hz: inside the gain band on purpose.
 _FIXTURE_BAND_HI_HZ = 2000.0
 
 
 def _lift_inputs():
-    """A branch whose deficit sits right at its radiating edge — the shape that
-    makes a boost's SKIRT reach into the stopband.
-    """
+    """A deficit right at the radiating edge, so that a boost's SKIRT reaches into
+    the stopband."""
     grid_hz = np.geomspace(150.0, 20_000.0, 512)
     shape_db = crossover_response_db(grid_hz, _LOWPASS)
     edge_hz = radiating_band_hz(_LOWPASS)[1]
@@ -319,10 +267,8 @@ def _run_lift(*, guarded: bool):
     return grid_hz, target, band_mask, _lift_stage(
         grid_hz, working_db, target.target_curve_db(0.0), env,
         band_mask, (), FitVocabulary(allow_boost=True),
-        # No cut stage ran in this fixture, so the working curve IS the
-        # measurement — #2599's measured-target bound sees exactly the
-        # deficit the stage does and abstains, which is what keeps this
-        # test about the guard it is actually pinning.
+        # No cut stage ran, so the working curve IS the measurement and #2599's
+        # measured-target bound abstains.
         measured_db=working_db,
         lift_mask=lift_mask,
         contribution=target.contribution,
@@ -341,7 +287,6 @@ def _realized_db(filters, grid_hz):
 
 
 def test_the_guard_is_load_bearing_a_boost_skirt_does_reach_the_stopband():
-    """**This is the test that would FAIL on the pre-R10a fit.**"""
     grid_hz, target, band_mask, unguarded = _run_lift(guarded=False)
     assert unguarded, "the fixture must emit a boost to mean anything"
 
@@ -355,9 +300,7 @@ def test_the_guard_is_load_bearing_a_boost_skirt_does_reach_the_stopband():
 
 
 def test_a_mask_limited_guard_would_miss_these_bins_entirely():
-    """**The counterfactual, carried in the test rather than left to a
-    reviewer's mutation.**
-    """
+    """Why the guard looks past the fit band."""
     grid_hz, target, band_mask, unguarded = _run_lift(guarded=False)
     realized_db = _realized_db(unguarded, grid_hz)
     stopband = ~target.gain_permitted
@@ -370,22 +313,18 @@ def test_a_mask_limited_guard_would_miss_these_bins_entirely():
         "the offending bins must lie OUTSIDE band_mask, or this fixture cannot "
         "distinguish the shipped guard from a mask-limited one"
     )
-    # …and the reason is geometric, stated so a future edit to either bound
-    # trips here rather than silently un-discriminating the fixture.
+    # The geometric reason: the fit band ends inside the gain band.
     assert float(np.max(grid_hz[band_mask])) < target.gain_band_hz[1]
 
 
 def test_the_guard_refuses_the_cascade_that_would_have_put_gain_there():
-    """The same inputs WITH the mask: the stage refuses and emits no boost
-    at all rather than a trimmed one.
-    """
+    """The stage refuses the whole boost; it does not trim it."""
     _grid_hz, _target, _band_mask, guarded = _run_lift(guarded=True)
     assert all(f.gain <= 0.0 for f in guarded)
 
 
 def _lift_with(*, deficit_hz: float, contribution: bool):
-    """One lift-stage run against a single dip at ``deficit_hz``, with the
-    contribution weight supplied or withheld. Everything else identical."""
+    """One lift-stage run against a single dip, with or without the contribution weight."""
     grid_hz = np.geomspace(150.0, 20_000.0, 512)
     target = branch_target(_LOWPASS, grid_hz)
     assert target is not None
@@ -399,7 +338,7 @@ def _lift_with(*, deficit_hz: float, contribution: bool):
     return _lift_stage(
         grid_hz, shape_db + dip, target.target_curve_db(0.0), _Env(),
         band_mask, (), FitVocabulary(allow_boost=True),
-        # As above: no cut stage ran, so the measurement is the working curve.
+        # No cut stage ran, so the measurement is the working curve.
         measured_db=shape_db + dip,
         lift_mask=band_mask,
         contribution=target.contribution if contribution else None,
@@ -411,9 +350,7 @@ def _boost_db(filters) -> float:
 
 
 def test_contribution_weighting_shrinks_a_low_contribution_deficit():
-    """#1968's contribution weighting, gain side only — as BEHAVIOUR, not as
-    an array of numbers.
-    """
+    """#1968's contribution weight, on the gain side only."""
     passband_on = _boost_db(_lift_with(deficit_hz=400.0, contribution=True))
     passband_off = _boost_db(_lift_with(deficit_hz=400.0, contribution=False))
     assert passband_on == pytest.approx(passband_off, rel=0.02), (
@@ -430,7 +367,7 @@ def test_contribution_weighting_shrinks_a_low_contribution_deficit():
 
 
 def test_the_shelf_slope_gate_reads_the_crossover_not_the_driver():
-    """The shelf stage's own instance of #1817, pinned to the numbers."""
+    """The shelf stage's own instance of #1817."""
     grid_hz = np.geomspace(150.0, 20_000.0, 512)
     measured_db = crossover_response_db(grid_hz, _HIGHPASS)
     level_mask = (grid_hz >= radiating_band_hz(_HIGHPASS)[0]) & (grid_hz <= 18_000.0)
@@ -452,9 +389,7 @@ def test_the_shelf_slope_gate_reads_the_crossover_not_the_driver():
 
 
 def test_cuts_are_deliberately_not_contribution_weighted():
-    """The documented departure from #1968, pinned so it cannot be "tidied"
-    into agreement with the research later.
-    """
+    """A deliberate departure from #1968: only GAIN is weighted and bounded out there."""
     magnitude_db = crossover_response_db(_FREQS_HZ, _LOWPASS) + _bell(2600.0, 6.0, 0.25)
     resp = _driver_response("woofer", magnitude_db)
     envelope = compose_envelope(
