@@ -199,7 +199,7 @@ def test_push_to_talk_only_speaker_needs_both_published_facts(
     monkeypatch, local_mic, accessories, expected
 ):
     """The derivation ANDs the reconcilers' two published facts — the same
-    pairing `configured_wake_legs` requires."""
+    pairing `wake_leg_configured` requires."""
     from jasper.voice import mic_presence as mic_presence_mod
     from jasper.voice.mic_presence import MicPresence
 

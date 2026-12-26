@@ -16,7 +16,7 @@ import numpy as np
 import pytest
 
 from jasper.aec.dsp_numpy import resample_poly
-from jasper.aec.wake_ports import ON_LEG, parse_udp_device
+from jasper.aec.wake_ports import AEC_ON_PORT, parse_udp_device
 
 from tests._sounddevice_stub import stub_sounddevice
 import jasper.voice.mic_capture as mic_capture
@@ -46,8 +46,8 @@ def test_parse_udp_device_forms(device, expected):
     assert parse_udp_device(device) == expected
 
 
-def test_wake_leg_wire_token_and_port_are_frozen():
-    assert (ON_LEG.token, ON_LEG.udp_port) == ('on', 9876)
+def test_wake_leg_port_is_frozen():
+    assert AEC_ON_PORT == 9876
 
 
 def test_parse_non_udp_returns_none():

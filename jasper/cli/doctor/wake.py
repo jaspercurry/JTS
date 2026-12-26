@@ -150,7 +150,7 @@ def _push_to_talk_only_speaker() -> bool:
     """This box has no microphone of its own but a push-to-talk accessory: the one shape
     where jasper-voice arms ZERO wake legs deliberately.
 
-    Reads the two published facts ``configured_wake_legs`` (jasper/voice/wake_detect.py)
+    Reads the two published facts ``wake_leg_configured`` (jasper/voice/wake_detect.py)
     reads, fresh, so it works when jasper-voice is down. Only an explicit "no local mic"
     counts: ``unknown`` (a custom ``JASPER_MIC_DEVICE`` the reconciler declines to
     resolve) and an absent key mean the daemon still plans its wake leg, so an empty armed

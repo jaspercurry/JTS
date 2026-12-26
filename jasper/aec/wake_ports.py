@@ -4,25 +4,12 @@
 
 """Import-cheap wake capture UDP address.
 
-Keep this file stdlib-only: the AEC bridge imports it. ``ON_LEG.token`` is the
-value in ``wake_events.fired_legs`` and ``/state.voice.wake_legs``; never
-rename it.
+Keep this file stdlib-only: the AEC bridge imports it.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
-
-
-@dataclass(frozen=True)
-class LegSpec:
-
-    token: str
-    udp_port: int
-
-
-ON_LEG = LegSpec("on", 9876)
 AEC_UDP_HOST = "127.0.0.1"
-AEC_ON_PORT = ON_LEG.udp_port
+AEC_ON_PORT = 9876
 
 
 def parse_udp_device(device: str) -> tuple[str, int] | None:

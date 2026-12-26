@@ -19,7 +19,6 @@ from .config import Config
 from jasper.voice.mic_capture import MicCapture
 from jasper.voice.wake_condition_context import AMBIENT_FLOOR_DBFS, classify_condition
 from jasper.voice.wake_events import CAPTURE_POST_SEC, CAPTURE_PRE_SEC
-from jasper.aec.wake_ports import ON_LEG, LegSpec
 
 logger = logging.getLogger(__name__)
 
@@ -85,23 +84,22 @@ def _snapshot_ring(ring: deque, n_frames: int) -> bytes | None:
 
 
 class LegRuntime:
-    __slots__ = ("spec", "mic", "detector", "capture_ring")
+    __slots__ = ("mic", "detector", "capture_ring")
 
-    def __init__(self, spec, mic, detector, capture_ring):
-        self.spec = spec
+    def __init__(self, mic, detector, capture_ring):
         self.mic = mic
         self.detector = detector
         self.capture_ring = capture_ring
 
 
-def configured_wake_legs(
+def wake_leg_configured(
     cfg: Config,
     *,
     wake_detection_supported: bool = True,
-) -> list[tuple[LegSpec, str]]:
-    """The wake leg to build ("on", on ``cfg.mic_device``), or an empty plan.
+) -> bool:
+    """Whether to build the wake leg on ``cfg.mic_device``.
 
-    Empty when the install profile does not grant
+    False when the install profile does not grant
     ``Capability.WAKE_DETECTION``, or when ``jasper-aec-reconcile`` published
     "no local mic" and an accessory offers a manual source (ADR-0217).
     Building the leg anyway would open a card that is not present, and the
@@ -114,10 +112,8 @@ def configured_wake_legs(
     isn't" still raises and parks loudly.
     """
     if not wake_detection_supported:
-        return []
-    if cfg.local_mic_present is False and cfg.manual_mic_sources:
-        return []
-    return [(ON_LEG, cfg.mic_device)]
+        return False
+    return not (cfg.local_mic_present is False and cfg.manual_mic_sources)
 
 
 @dataclass(frozen=True)
@@ -135,18 +131,21 @@ class WakeFire:
 
 class WakeLegs:
     """Detector, refractory latch and capture ring of the wake leg: at most
-    one `WakeFire` per user attempt."""
+    one `WakeFire` per user attempt.
+
+    The leg's name, "on", is in stored `wake_events.fired_legs` rows and in
+    `/state.voice.wake_legs`; never rename it."""
 
     def __init__(
         self,
-        legs: "list[LegRuntime]",
+        leg: LegRuntime | None,
         *,
         music_dbfs: Callable[[], float | None],
         mic_muted: Callable[[], bool],
     ) -> None:
         # None on a push-to-talk-only speaker. The ring still gets a real
         # deque, so no reader special-cases it.
-        self.on: LegRuntime | None = legs[0] if legs else None
+        self.on = leg
         self.capture_ring_on = (
             self.on.capture_ring if self.on is not None
             else deque(maxlen=CAPTURE_RING_FRAMES)

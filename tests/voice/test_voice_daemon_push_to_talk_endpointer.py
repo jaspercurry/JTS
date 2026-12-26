@@ -805,22 +805,21 @@ def _wake_leg_cfg():
 
 
 @pytest.mark.parametrize(
-    "wake_detection_supported, expected_tokens, expected_ptt_only",
-    [(False, [], True), (True, ["on"], False)],
+    "wake_detection_supported, expected_ptt_only", [(False, True), (True, False)],
 )
 def test_wake_legs_follow_the_profiles_wake_detection_grant(
-    wake_detection_supported, expected_tokens, expected_ptt_only,
+    wake_detection_supported, expected_ptt_only,
 ):
-    """A board without the headroom for always-on inference plans no legs. See ADR-0217."""
-    from jasper.voice.wake_detect import configured_wake_legs
+    """A board without the headroom for always-on inference plans no leg. See ADR-0217."""
+    from jasper.voice.wake_detect import wake_leg_configured
     from tests._manual_mics import remote_mic
 
-    plan = configured_wake_legs(
+    planned = wake_leg_configured(
         _wake_leg_cfg(), wake_detection_supported=wake_detection_supported,
     )
-    assert [spec.token for spec, _device in plan] == expected_tokens
+    assert planned is wake_detection_supported
 
-    wl = wake_loop_for_tests(legs=_UNSET if plan else [], manual_mics=[remote_mic()])
+    wl = wake_loop_for_tests(leg=_UNSET if planned else None, manual_mics=[remote_mic()])
     assert wl._push_to_talk.only is expected_ptt_only
 
 
@@ -830,7 +829,7 @@ def test_wake_detection_supported_fails_open_on_an_unreadable_install_profile(
     """An uncaught ``ValueError`` in ``main()`` exits 1, and ``Restart=on-failure`` then runs the
     unit into a ``failed`` park over a corrupt marker file. See ADR-0217."""
     from jasper.voice import daemon_main
-    from jasper.voice.wake_detect import configured_wake_legs
+    from jasper.voice.wake_detect import wake_leg_configured
 
     reason = "invalid install profile 'bogus'"
 
@@ -847,8 +846,7 @@ def test_wake_detection_supported_fails_open_on_an_unreadable_install_profile(
         reason
     )
 
-    plan = configured_wake_legs(_wake_leg_cfg(), wake_detection_supported=supported)
-    assert [spec.token for spec, _device in plan] == ["on"]
+    assert wake_leg_configured(_wake_leg_cfg(), wake_detection_supported=supported)
 
 
 @pytest.mark.parametrize("ptt_only, expect_vad", [(True, False), (False, True)])
@@ -874,7 +872,7 @@ def test_silero_is_built_only_where_a_turn_can_ever_read_it(
     monkeypatch.setattr(vd, "SpeechVAD", _CountingVad)
 
     wl = wake_loop_for_tests(
-        legs=[] if ptt_only else _UNSET,
+        leg=None if ptt_only else _UNSET,
         manual_mics=[remote_mic()],
         vad=None,
     )
@@ -941,7 +939,7 @@ async def test_a_button_turn_begins_on_a_daemon_that_never_built_silero():
     """There is no model whose LSTM state `_begin_turn` can reset."""
     from tests._manual_mics import remote_mic
 
-    wl = wake_loop_for_tests(legs=[], manual_mics=[remote_mic()], vad=None)
+    wl = wake_loop_for_tests(leg=None, manual_mics=[remote_mic()], vad=None)
     wl._push_to_talk.active_source = "wiim_remote_2"
 
     await _drive_begin_turn(wl)
