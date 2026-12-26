@@ -1,10 +1,5 @@
 /* Page-specific styles of the measurement page. */
 
-.correction-measurement {
-  display: grid;
-  gap: 1rem;
-}
-
 .correction-measurement .segmented {
   margin-bottom: 0.25rem;
 }

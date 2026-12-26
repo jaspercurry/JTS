@@ -1,11 +1,9 @@
 /* /spotify/ — page-specific styles. */
 
-.page > * + * { margin-top: 18px; }
 .page h2 {
   font-family: var(--font-display);
   font-size: 17px;
   font-weight: 600;
-  margin: 4px 0 0;
 }
 .page h3 {
   font-family: var(--font-display);
@@ -14,7 +12,7 @@
   margin: 12px 0 4px;
   color: var(--foreground);
 }
-.page p { margin: 0; line-height: 1.55; }
+.page p { line-height: 1.55; }
 
 .advanced-note { --tone: var(--status-ok); }
 .advanced-note a { color: var(--primary); font-weight: 600; }

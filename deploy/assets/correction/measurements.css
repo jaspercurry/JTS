@@ -8,8 +8,6 @@
   --measurement-run-b: var(--primary);
 }
 
-.measurements-page > * + * { margin-top: 16px; }
-
 .measurement-run-pickers {
   display: grid;
   grid-template-columns: 1fr 1fr;

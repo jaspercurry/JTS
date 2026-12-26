@@ -4,7 +4,6 @@
 ul.accounts {
   list-style: none;
   padding: 0;
-  margin: 0 0 1em;
 }
 ul.accounts li {
   background: var(--card);
@@ -168,7 +167,6 @@ li.setup-step.done button.mark-done {
   float: right;
   font-size: 0.82em;
   padding: 0.25em 0.6em;
-  margin-top: -0.4em;
 }
 
 .callout {

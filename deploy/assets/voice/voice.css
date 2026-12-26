@@ -2,11 +2,7 @@
   max-width: 44rem;
 }
 
-.voice-setup > .disclosure {
-  margin-block: 0.75rem;
-}
-
-.voice-savebar, .voice-cost-link {
+.voice-savebar {
   margin-block: 1rem;
 }
 

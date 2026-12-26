@@ -18,8 +18,7 @@
     display: flex; align-items: flex-end; justify-content: space-between;
     gap: 8px; padding: 0 4px; margin-bottom: 12px;
   }
-  .now-playing { padding-bottom: 28px; }
-  #cardioid-compare-card { margin-bottom: 28px; }
+  .now-playing, #cardioid-compare-card { margin-bottom: 28px; }
   .now-playing__label {
     font-family: var(--font-display); font-size: 12px; font-weight: 500;
     color: var(--foreground);
@@ -60,7 +59,7 @@
      first-child flex:1 below. */
   .off-card .form-actions .btn:first-child { flex: 0 1 auto; }
 
-  .saved-stack { display: flex; flex-direction: column; gap: 24px; }
+  .saved-stack, #view-body { display: flex; flex-direction: column; gap: 24px; }
   .section-header {
     display: flex; align-items: flex-end; justify-content: space-between;
     padding: 0 4px; margin-bottom: 12px;
@@ -277,6 +276,7 @@
     font-weight: 600; font-size: 13px; list-style: none;
   }
   .advanced > summary::-webkit-details-marker { display: none; }
+  .advanced > .setting-row + .setting-row { margin-top: 6px; }
   .btn--compact { min-height: 34px; padding: 0 12px; font-size: 12px; }
   .headroom-control { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
   .headroom-range { flex: 1 1 12rem; accent-color: var(--primary); }

@@ -145,9 +145,12 @@ svg { display: block; }
 @media (min-width: 768px) {
   .page { padding: 3rem 2.5rem 6rem; }
 }
+/* The space between the blocks of a page, and of a form on it. A block that needs
+   another space sets its own. */
+.page > * + *,
+.page > form > :not([type="hidden"]) + * { margin-top: 16px; }
 
 .eyebrow {
-  margin: 0;
   color: var(--muted);
   font-family: var(--font-display);
   font-size: 11px;
@@ -500,6 +503,7 @@ svg { display: block; }
   display: flex;
   flex-direction: column;
   gap: 2.5rem;
+  margin-top: 0;
   padding-top: 1.5rem;
 }
 .group-title {
