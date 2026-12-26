@@ -212,7 +212,7 @@ impl AlsaBackend {
             // The packed edge hands ALSA BYTES; `IO::writei` counts frames with
             // `snd_pcm_bytes_to_frames` on the byte length. `io_bytes()` does NOT
             // verify the installed format as `io_i16`/`io_i32` do, so this path relies
-            // on the open-time `verify_dac_format`. One element is a byte, so the
+            // on the open-time `verify_installed_format`. One element is a byte, so the
             // stride is `channels * 3`; `channels` would advance at a third of the rate
             // and re-send most of every period.
             SampleFormat::S24_3Le => {
@@ -397,7 +397,7 @@ fn configure_pcm(config: PcmConfig<'_>) -> Result<NegotiatedPcm> {
         let installed = current
             .get_format()
             .context("get installed outputd DAC format")?;
-        verify_dac_format(role, pcm_name, format, installed)?;
+        verify_installed_format(role, pcm_name, format, installed)?;
     }
     if role == "chip_ref" {
         let current = pcm
@@ -446,17 +446,8 @@ fn is_final_edge_role(role: &str) -> bool {
 
 /// Fail closed unless ALSA installed exactly the requested format on outputd's client
 /// edge. A mismatch parks the unit (`final_sink_startup`). Not redundant with
-/// `io_i16`/`io_i32`: those check per period and would give a restart loop.
-fn verify_dac_format(
-    role: &str,
-    pcm_name: &str,
-    requested: SampleFormat,
-    installed: Format,
-) -> Result<()> {
-    verify_installed_format(role, pcm_name, requested, installed)
-}
-
-/// Names BOTH formats: the operator has to know which end moved.
+/// `io_i16`/`io_i32`: those check per period and would give a restart loop. The error
+/// names BOTH formats: the operator has to know which end moved.
 fn verify_installed_format(
     role: &str,
     pcm_name: &str,
@@ -870,15 +861,15 @@ mod tests {
 
     #[test]
     fn dac_format_readback_accepts_the_installed_format_it_requested() {
-        verify_dac_format("dac", "outputd_dac", SampleFormat::S16Le, Format::S16LE).unwrap();
-        verify_dac_format("dac", "outputd_dac", SampleFormat::S32Le, Format::S32LE).unwrap();
+        verify_installed_format("dac", "outputd_dac", SampleFormat::S16Le, Format::S16LE).unwrap();
+        verify_installed_format("dac", "outputd_dac", SampleFormat::S32Le, Format::S32LE).unwrap();
     }
 
     #[test]
     fn dac_format_readback_rejects_an_honestly_reported_mismatch() {
         // A device that installed something else and reported it honestly; a plug
         // cannot produce this (see `configure_pcm`).
-        let err = verify_dac_format("dac", "outputd_dac", SampleFormat::S32Le, Format::S16LE)
+        let err = verify_installed_format("dac", "outputd_dac", SampleFormat::S32Le, Format::S16LE)
             .unwrap_err();
         let text = err.to_string();
         assert!(text.contains("outputd_dac"), "{text}");
@@ -889,13 +880,15 @@ mod tests {
     #[test]
     fn dac_format_readback_rejects_an_edge_outside_the_vocabulary() {
         // `FloatLE` is outside the integer-only vocabulary.
-        let err = verify_dac_format("dac", "outputd_dac", SampleFormat::S16Le, Format::FloatLE)
-            .unwrap_err();
+        let err =
+            verify_installed_format("dac", "outputd_dac", SampleFormat::S16Le, Format::FloatLE)
+                .unwrap_err();
         assert!(err.to_string().contains("FloatLE"), "{err}");
 
         // One character from the accepted `S243LE`.
-        let err = verify_dac_format("dac", "outputd_dac", SampleFormat::S24_3Le, Format::S24LE)
-            .unwrap_err();
+        let err =
+            verify_installed_format("dac", "outputd_dac", SampleFormat::S24_3Le, Format::S24LE)
+                .unwrap_err();
         let text = err.to_string();
         assert!(text.contains("S24LE"), "{text}");
         assert!(text.contains("S24_3LE"), "{text}");
@@ -904,7 +897,7 @@ mod tests {
     #[test]
     fn dac_format_readback_accepts_a_packed_24_edge_that_installed_what_it_asked_for() {
         // The only format proof the packed write path has.
-        verify_dac_format(
+        verify_installed_format(
             "dac",
             "hw:CARD=A,DEV=0",
             SampleFormat::S24_3Le,
@@ -916,7 +909,7 @@ mod tests {
     #[test]
     fn dac_format_mismatch_parks_the_unit_instead_of_restart_looping() {
         // A restart cannot change what the device installs.
-        let error = final_sink_startup(verify_dac_format(
+        let error = final_sink_startup(verify_installed_format(
             "dac",
             "outputd_dac",
             SampleFormat::S32Le,

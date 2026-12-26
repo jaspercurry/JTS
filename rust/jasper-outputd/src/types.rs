@@ -94,6 +94,8 @@ pub fn narrow_period_i24_le(samples: &[ProgramSample], out: &mut [u8]) -> Result
 /// slice and send 2x-length datagrams to `jasper-aec-bridge`, with every counter still
 /// reporting success.
 pub fn i16_bytes(samples: &[i16]) -> &[u8] {
+    // SAFETY: `i16` has no padding and `u8` has alignment 1. The borrow is tied to
+    // `samples`.
     unsafe {
         std::slice::from_raw_parts(
             samples.as_ptr() as *const u8,

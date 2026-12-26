@@ -231,13 +231,7 @@ impl ChipRefStats {
             Ok(mut estimator) => {
                 self.sro_last_fed_frames
                     .store(frames_written, Ordering::Relaxed);
-                estimator.update(
-                    dac_written,
-                    dac_delay,
-                    frames_written,
-                    delay_frames,
-                    CHIP_REF_SAMPLE_RATE,
-                );
+                estimator.update(dac_written, dac_delay, frames_written, delay_frames);
             }
             Err(_) => add(&self.sro_estimator_lock_skips, 1),
         }

@@ -267,10 +267,6 @@ impl OutputCore {
         &self.output_buf
     }
 
-    pub fn period_samples(&self) -> usize {
-        self.output_buf.len()
-    }
-
     pub fn frames_written(&self) -> u64 {
         self.frames_written
     }

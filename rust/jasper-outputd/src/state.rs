@@ -584,7 +584,7 @@ pub(crate) mod tests {
             {
                 let mut estimator = state.chip_ref.sro_estimator.lock().unwrap();
                 for step in 1..=40u64 {
-                    estimator.update(step * 48_000, 257, step * 16_000, 83, 16_000);
+                    estimator.update(step * 48_000, 257, step * 16_000, 83);
                 }
             }
             capture(&state);
