@@ -2,8 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for the jasper-doctor aec domain."""
-
 import json
 from pathlib import Path
 from unittest.mock import patch
@@ -20,10 +18,7 @@ from jasper.voice.mic_presence import MicPresence
 from .doctor_test_support import _stub_unit_active_states
 
 
-# --------------------------------------------- AEC bridge output assessment
-
-# The fixed monotonic clock every fixture here shares with the doctor: the
-# snapshot's window timestamps are read against it.
+# The monotonic clock that the fixtures share with the doctor.
 _NOW_MONOTONIC = 1_000.0
 _WINDOW_MONOTONIC_MS = 999_000.0
 
@@ -68,8 +63,7 @@ _TRUSTED = ("outputd_udp", "127.0.0.1:9891")
 
 
 def _silent_ref_entries(count: int = 8) -> list[dict]:
-    """Mic loud acoustically throughout, ref silent throughout: the PR #75
-    dsnoop rate-lock signature, and the regression this check exists for."""
+    """Loud mic, silent ref: the dsnoop rate-lock signature that this check exists for."""
     return [_window(ref=0, mic=2_500)] * count
 
 
@@ -81,10 +75,9 @@ def _healthy_entries(count: int = 8) -> list[dict]:
     "entries, status, reason",
     [
         # An active bridge publishes a window every RMS_LOG_INTERVAL_SEC
-        # (jasper/cli/aec_bridge.py): none is missing evidence.
+        # (jasper/cli/aec_bridge.py).
         ([], "warn", aec.REASON_BRIDGE_OUTPUT_NO_WINDOWS),
-        # A window older than the assessed span is history, not evidence:
-        # the stats writer republishes it long after the loop wedged.
+        # The stats writer republishes an old window long after the loop wedged.
         (
             [
                 _window(
@@ -95,7 +88,7 @@ def _healthy_entries(count: int = 8) -> list[dict]:
             "warn",
             aec.REASON_BRIDGE_OUTPUT_NO_WINDOWS,
         ),
-        # Mic and ref both quiet — the speaker has been idle.
+        # Mic and ref both quiet: the speaker is idle.
         (
             [_window(ref=0, mic=200)] * 10,
             "ok",
@@ -107,16 +100,14 @@ def _healthy_entries(count: int = 8) -> list[dict]:
             "fail",
             aec.REASON_BRIDGE_OUTPUT_REF_SILENT_TARGET_UNKNOWN,
         ),
-        # Exactly one healthy_ref window flips the silent-ref pattern from fail
-        # to ok: if the ref chain proved itself once, it is trusted.
+        # One healthy window proves the ref chain.
         (
             _silent_ref_entries(7)
             + [_window(ref=300, mic=400)],
             "ok",
             aec.REASON_BRIDGE_OUTPUT_REF_PROVEN_HEALTHY,
         ),
-        # 1-4 silent-ref windows are below the 5-count alarm but still
-        # surfaced, so an intermittent glitch is visible before it tips over.
+        # The alarm starts at 5 silent-ref windows.
         (
             _healthy_entries(6)
             + [_window(ref=0, mic=2_200)] * 3,
@@ -137,8 +128,7 @@ def test_assess_aec_bridge_output_verdicts(entries, status, reason):
 
 
 def test_assess_aec_output_silent_ref_with_a_healthy_window_names_the_cause():
-    """The 2026-05-16 false positive: loud room voice pushes silent_ref over
-    threshold while at least one window proves the ref chain alive."""
+    """Loud room voice alone can push silent_ref over the threshold."""
     r = aec._assess_aec_bridge_output(
         _windows(
             _silent_ref_entries(5)
@@ -162,10 +152,8 @@ def test_assess_aec_output_silent_ref_with_a_healthy_window_names_the_cause():
 def test_assess_aec_output_relaxes_only_on_positive_idle_evidence(
     music_chain_active, status
 ):
-    """A silent ref is expected, not suspicious, when no renderer is writing
-    the loopback — so a pure-voice session does not read as a degraded bridge.
-    The guard relaxes only on positive evidence of an idle loopback, never on
-    uncertainty."""
+    """With no renderer on the loopback a silent ref is expected. Uncertainty never
+    relaxes the check."""
     r = aec._assess_aec_bridge_output(
         _windows(_silent_ref_entries()),
         music_chain_active=music_chain_active,
@@ -244,8 +232,7 @@ def test_check_aec_output_health_uses_live_outputd_status_on_failure(monkeypatch
     result = aec.check_aec_bridge_output_health()
 
     assert result.status == "fail"
-    # Only reachable once the LIVE outputd status (not a stale/absent one)
-    # confirms the endpoint matches and the publisher reports active.
+    # Only the LIVE outputd status can give this reason.
     assert result.reason == aec.REASON_BRIDGE_OUTPUT_REF_SILENT_UNCONFIRMED
 
 
@@ -266,9 +253,7 @@ def test_check_aec_output_health_skips_outputd_status_when_reference_is_healthy(
 
 
 def test_check_aec_output_health_skips_when_bridge_not_running(monkeypatch):
-    """Nothing of this check's own domain (RMS windows, reference stats)
-    exists to assess without a running bridge — that is a skip, not an ok,
-    and the row it defers to is check_aec_bridge_running."""
+    """A skip, not an ok: the row it defers to is check_aec_bridge_running."""
     monkeypatch.setattr(aec, "parked_follower_result", lambda _label: None)
     _stub_unit_active_states(monkeypatch, {})
 
@@ -279,8 +264,7 @@ def test_check_aec_output_health_skips_when_bridge_not_running(monkeypatch):
 
 
 def _no_subprocess(*_args, **_kwargs):
-    """`check_aec_bridge_output_health` reads only the bridge's stats
-    snapshot, so any fork from it is a regression."""
+    """The check reads only the bridge's stats snapshot."""
     pytest.fail("check_aec_bridge_output_health must fork no subprocess")
 
 
@@ -296,10 +280,7 @@ def _stage_bridge_windows(monkeypatch, entries: list[dict]) -> None:
 
 
 def test_loopback_playback_active_reads_proc_status(tmp_path):
-    """Helper must report True for any non-closed subdev and False when
-    every subdev is closed. Verifies the first-line strip-and-compare
-    against the actual /proc/asound status file format (single word
-    `closed` vs `state: RUNNING\\n…`)."""
+    """/proc/asound status is the single word `closed`, or `state: RUNNING\\n…`."""
     fake_root = tmp_path / "asound" / "Loopback" / "pcm0p"
     fake_root.mkdir(parents=True)
     sub_paths = []
@@ -311,19 +292,16 @@ def test_loopback_playback_active_reads_proc_status(tmp_path):
         sub_paths.append(str(status))
 
     with patch("glob.glob", return_value=sub_paths):
-        # All closed → inactive.
         assert aec._loopback_playback_active() is False
-        # Flip sub2 to RUNNING → active. The reader is cached per doctor run
-        # (ADR-0233 rule 4), so simulate a fresh run rather than expecting a
-        # second call within the same run to re-read /proc.
+        # The reader is cached per doctor run (ADR-0233 rule 4), so reset it to act as a
+        # new run.
         _evidence.evidence.reset()
         (fake_root / "sub2" / "status").write_text(
             "state: RUNNING\nowner_pid   : 12345\n"
         )
         assert aec._loopback_playback_active() is True
 
-    # No status files at all (e.g., snd-aloop not loaded) → inactive,
-    # never raises.
+    # No status files: snd-aloop is not loaded.
     _evidence.evidence.reset()
     with patch("glob.glob", return_value=[]):
         assert aec._loopback_playback_active() is False
@@ -429,12 +407,6 @@ def _assess_reference_stats(stats: dict, *, now_monotonic: float = _NOW_MONOTONI
 def test_assess_reference_input_status_and_grace(
     stats_kwargs, expected_status, expected_startup_grace, expected_reason,
 ):
-    """`_assess_aec_reference_input_from_stats` derives (status, startup_grace,
-    reason) from the reference-input fields against a fixed baseline
-    snapshot: a fresh receiver is ok, a route mismatch or a receiver stuck
-    since before its last frame both fail, zero frames past the startup
-    grace fails, and a young process inside the grace window is ok with
-    startup_grace=True."""
     assessed = _assess_reference_stats(_reference_input_stats(**stats_kwargs))
 
     result, startup_grace = assessed
@@ -461,8 +433,7 @@ def test_assess_reference_input_status_and_grace(
             _reference_input_stats(snapshot_age_sec=-0.1),
             "REASON_REF_CONTRACT_SNAPSHOT_IN_FUTURE",
         ),
-        # A current-schema snapshot with no usable block is malformed:
-        # skipping it would hide the silent-reference regression.
+        # To skip a malformed current-schema snapshot would hide a silent reference.
         (
             {**_reference_input_stats(), "rms": {"windows": "malformed"}},
             "REASON_REF_CONTRACT_MISSING_FIELD",
@@ -507,9 +478,7 @@ def test_assess_reference_input_rejects_untrusted_numeric_fields(field, value):
 
     result, _startup_grace = assessed
     assert result.status == "fail"
-    # frames_enqueued has its own dedicated uint64 bounds check (a distinct
-    # branch/reason from the shared nonnegative-float validator every other
-    # field here goes through).
+    # frames_enqueued has its own uint64 bounds check.
     assert result.reason == (
         aec.REASON_REF_CONTRACT_INVALID_FRAMES_ENQUEUED
         if field == "frames_enqueued"
@@ -580,9 +549,7 @@ def test_reference_input_failure_localizes_outputd_without_using_it_as_proof(
     status,
     error,
 ):
-    """Regardless of what outputd's own STATUS looks like — missing, an
-    unmatched target, inactive, or unreadable — a stale receiver never gets
-    talked back into a pass by anything outputd claims about the sender."""
+    """No claim of outputd about the sender turns a stale receiver into a pass."""
     assessed = aec._assess_aec_reference_input_from_stats(
         _reference_input_stats(last_frame_age_ms=9_000),
         1_000.0,
@@ -703,12 +670,7 @@ def test_check_reference_freshness_and_content(
     expected_reason,
     outputd_status_calls,
 ):
-    """The stats contract short-circuits the window content entirely and can
-    never be overridden by healthy RMS history (a stale receiver fails even
-    facing 8 healthy windows); a snapshot that is not of the current schema
-    is missing evidence; and a fresh receiver still runs the content checks, where a silent
-    reference fails even with sustained mic activity but one healthy window
-    proves the reference chain works."""
+    """Healthy RMS history never overrides a stale receiver."""
     calls = _install_reference_health_check_fakes(
         monkeypatch,
         tmp_path,
@@ -728,8 +690,7 @@ def test_check_reference_freshness_and_content(
 @pytest.mark.parametrize(
     ("snapshot_age_sec", "reason"),
     [
-        # Inside the writer-freshness limit the snapshot is trusted, so this
-        # is a stale RECEIVER, not a stale writer.
+        # The snapshot is still fresh, so the RECEIVER is stale, not the writer.
         (BRIDGE_STATS_STALE_SEC - 0.5, "REASON_REF_RECEIVER_STALE"),
         (BRIDGE_STATS_STALE_SEC + 0.5, "REASON_REF_STATS_WRITER_STALE"),
     ],
@@ -780,8 +741,7 @@ def test_check_oversized_json_integer_fails_without_a_row_traceback(
     monkeypatch,
     tmp_path: Path,
 ):
-    """A JSON-valid but absurd integer is an untrustworthy snapshot: the row
-    fails closed, never with a traceback."""
+    """A JSON-valid but absurd integer fails the row, never with a traceback."""
     stats = _reference_input_stats()
     stats["reference_input"]["snapshot_monotonic_ms"] = 10**4_000
     calls = _install_reference_health_check_fakes(
@@ -882,10 +842,6 @@ def test_check_fresh_journal_failure_uses_monotonic_identity(
     assert sum(command[0] == "outputd-status" for command in calls) == 1
 
 
-# --------------------------------- Chip-AEC alignment: the record, unaltered
-# ---------------------------------------------------------------------------
-
-
 def _alignment_env(status: str) -> RuntimeAecEnv:
     return RuntimeAecEnv(
         chip_enabled=True,
@@ -923,9 +879,6 @@ def _alignment_env(status: str) -> RuntimeAecEnv:
 def test_chip_aec_alignment_row_follows_the_published_record(
     status, expected_result, expected_reason,
 ):
-    """One row per published verdict: the record's status decides the doctor
-    result."""
-
     result = aec._assess_chip_aec_alignment(_alignment_env(status))
 
     assert result.name == "Chip-AEC alignment"
@@ -933,15 +886,8 @@ def test_chip_aec_alignment_row_follows_the_published_record(
     assert result.reason == getattr(aec, expected_reason)
 
 
-# ---------------------------------------------------------------------------
-# Audio profile runtime truth — shared classifier used by /aec and doctor
-# ---------------------------------------------------------------------------
-
-
 def test_aec_bridge_running_does_not_re_render_the_audio_profile(monkeypatch):
-    """A running bridge is one fact; which AEC it carries belongs to the
-    Audio profile / Chip-AEC alignment rows, so this check must not rebuild
-    the profile status (a mic-firmware probe) to say it."""
+    """To render the profile status costs a mic-firmware probe; other rows own it."""
 
     def unexpected_status(**_kwargs):
         raise AssertionError("the running branch must not re-render /aec")
@@ -961,9 +907,7 @@ def test_aec_bridge_running_does_not_re_render_the_audio_profile(monkeypatch):
 def test_aec_bridge_down_during_commissioning_is_intentional_not_a_failure(
     monkeypatch,
 ):
-    """The commissioner stops the AEC stack for its audible run; the doctor
-    must report that as the intended state, not a red bridge failure with a
-    restart remedy."""
+    """The commissioner stops the AEC stack for its audible run."""
 
     monkeypatch.setattr(aec, "parked_follower_result", lambda _label: None)
     _stub_unit_active_states(
@@ -979,10 +923,8 @@ def test_aec_bridge_down_during_commissioning_is_intentional_not_a_failure(
 def test_aec_bridge_down_separates_a_withheld_verdict_from_a_dead_bridge(
     monkeypatch, tmp_path
 ):
-    """ADR-0224. Without the ready marker systemd never even runs the start
-    job, so a down bridge is a reconciler problem; with it, the bridge itself
-    failed. Same severity, different diagnosis and different remedy — the row
-    has to name which."""
+    """Without the ready marker systemd never runs the start job, so the reconciler
+    is at fault, not the bridge (ADR-0224)."""
     marker = tmp_path / "aec-bridge-ready"
     monkeypatch.setenv("JASPER_AEC_BRIDGE_READY_MARKER", str(marker))
     monkeypatch.setattr(aec, "parked_follower_result", lambda _label: None)

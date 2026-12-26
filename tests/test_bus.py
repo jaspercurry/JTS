@@ -50,9 +50,6 @@ def _client_with(
     stop_labels: dict[str, str] | None = None,
     api_key: str = "key",
 ):
-    """Wire a BusClient to a mocked httpx transport that returns the
-    given SIRI JSON for every configured stop."""
-
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json=response)
 
@@ -75,9 +72,7 @@ def _multi_client_with(
     stop_labels: dict[str, str] | None = None,
     api_key: str = "key",
 ):
-    """Wire a BusClient to a mocked transport that routes responses
-    by `MonitoringRef`. Missing keys → empty SIRI response. Used by
-    the multi-stop fan-out tests."""
+    """A stop with no entry gets an empty SIRI response."""
 
     def handler(request: httpx.Request) -> httpx.Response:
         ref = request.url.params.get("MonitoringRef") or ""
@@ -93,9 +88,6 @@ def _multi_client_with(
         http=http,
         clock=lambda: now,
     )
-
-
-# ---- parse_bus_stops helper ----------------------------------------------
 
 
 def test_parse_bus_stops_single_id_no_label():
@@ -127,9 +119,6 @@ def test_parse_bus_stops_tolerates_whitespace_and_empty_entries():
     assert out == [("MTA_100001", "A"), ("MTA_100002", "B")]
 
 
-# ---- BusClient basics -----------------------------------------------------
-
-
 def test_enabled_requires_key_and_at_least_one_stop():
     assert BusClient(stop_ids=[], api_key="key").enabled is False
     assert BusClient(stop_ids=["MTA_X"], api_key="").enabled is False
@@ -142,7 +131,7 @@ def test_strips_MTA_prefix_from_stop_ids():
 
 
 def test_skips_blank_stop_ids():
-    """Blank entries (e.g. trailing comma in config) are ignored."""
+    """For example a trailing comma in the config."""
     c = BusClient(stop_ids=["MTA_100001", "", " "], api_key="k")
     assert c.stop_ids == ("100001",)
 
@@ -165,9 +154,6 @@ def test_label_for_falls_back_to_bare_id_when_unset():
 async def test_returns_empty_when_disabled():
     c = BusClient(stop_ids=[], api_key="")
     assert await c.get_arrivals() == []
-
-
-# ---- Single-stop arrivals -------------------------------------------------
 
 
 async def test_parses_arrival_minutes_from_eta():
@@ -225,11 +211,10 @@ async def test_filters_to_explicit_route_arg():
 async def test_drops_past_arrivals_beyond_grace_window():
     now = datetime(2026, 5, 21, 16, 30, 0, tzinfo=timezone.utc)
     response = _siri_response([
-        # 2 minutes ago — well past the 30s grace, should drop
+        # 2 minutes ago: past the 30 s grace
         _visit("B35", "X", "2026-05-21T16:28:00+00:00"),
-        # 5 seconds ago — within grace, should include (as 0 mins)
+        # 5 seconds ago: within the grace
         _visit("B70", "Y", "2026-05-21T16:29:55+00:00"),
-        # 10 mins in the future
         _visit("B35", "Z", "2026-05-21T16:40:00+00:00"),
     ])
     client = _client_with(response, now=now)
@@ -259,9 +244,7 @@ async def test_sorts_by_eta_ascending():
 
 
 async def test_handles_http_error_raises_when_all_stops_fail():
-    """A total outage (the only configured stop 503s, no cache) raises
-    TransitError so the tool can speak an error rather than narrate it
-    as 'no buses'. Distinguishing outage from empty is the bug fix."""
+    """TransitError lets the tool speak an error, not "no buses"."""
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(503)
 
@@ -279,9 +262,6 @@ async def test_handles_http_error_raises_when_all_stops_fail():
 
 
 async def test_caches_results_within_window():
-    """Repeat queries to the same stop within CACHE_WINDOW_SEC should
-    only hit the network once. Each stop has its own cache so a query
-    that fans across stops doesn't bust other stops' caches."""
     now = datetime(2026, 5, 21, 16, 30, 0, tzinfo=timezone.utc)
     response = _siri_response([
         _visit("B35", "X", "2026-05-21T16:31:00+00:00"),
@@ -304,12 +284,7 @@ async def test_caches_results_within_window():
     assert call_count["n"] == 1
 
 
-# ---- Multi-stop fan-out ---------------------------------------------------
-
-
 async def test_multi_stop_unions_arrivals_sorted_by_eta():
-    """Two configured stops, each returning one bus. The union is
-    sorted by ETA regardless of which stop each arrival came from."""
     now = datetime(2026, 5, 21, 16, 30, 0, tzinfo=timezone.utc)
     eastbound = _siri_response([
         _visit("B35", "BROWNSVILLE EB", "2026-05-21T16:35:00+00:00"),
@@ -330,7 +305,6 @@ async def test_multi_stop_unions_arrivals_sorted_by_eta():
         arrivals = await client.get_arrivals()
     finally:
         await client.aclose()
-    # Westbound bus is closer, comes first.
     assert len(arrivals) == 2
     assert arrivals[0].stop_id == "100002"
     assert arrivals[0].stop_label == "7 Av/42 St westbound"
@@ -339,8 +313,6 @@ async def test_multi_stop_unions_arrivals_sorted_by_eta():
 
 
 async def test_multi_stop_one_stop_fails_others_succeed():
-    """Per-stop failure doesn't kill the whole query — the user still
-    gets arrivals from the stops that responded."""
     now = datetime(2026, 5, 21, 16, 30, 0, tzinfo=timezone.utc)
     ok_response = _siri_response([
         _visit("B35", "X", "2026-05-21T16:35:00+00:00"),
@@ -362,14 +334,12 @@ async def test_multi_stop_one_stop_fails_others_succeed():
         arrivals = await client.get_arrivals()
     finally:
         await client.aclose()
-    # Only the OK stop returned a bus.
     assert len(arrivals) == 1
     assert arrivals[0].stop_id == "100001"
 
 
 async def test_multi_stop_caps_at_limit_across_stops():
-    """The default limit caps the unioned arrivals across all stops
-    — not per stop. Critical for one-sentence voice answers."""
+    """Not per stop: the answer must fit one spoken sentence."""
     now = datetime(2026, 5, 21, 16, 30, 0, tzinfo=timezone.utc)
     many_buses = _siri_response([
         _visit("B35", f"x{m}", f"2026-05-21T16:3{m}:00+00:00")
@@ -387,18 +357,8 @@ async def test_multi_stop_caps_at_limit_across_stops():
     assert len(arrivals) == 4
 
 
-# ---- Cache resilience -----------------------------------------------------
-#
-# Regression for M2 from the staff-engineer review: pre-fix, a transient
-# 503 / timeout / parse error cached an empty list, then the next call
-# within the 20 s window returned "no buses" confidently from the cache.
-# Post-fix, fetch failures bypass the cache.
-
-
 async def test_failed_fetch_does_not_poison_cache():
-    """First call: upstream 503 → raises (the only stop failed, no
-    cache). Second call: upstream recovers → fresh fetch returns
-    arrivals."""
+    """Else the next call inside the 20 s window would answer "no buses"."""
     now = datetime(2026, 5, 21, 16, 30, 0, tzinfo=timezone.utc)
     good = _siri_response([
         _visit("B35", "BROWNSVILLE", "2026-05-21T16:33:00+00:00"),
@@ -418,19 +378,16 @@ async def test_failed_fetch_does_not_poison_cache():
     )
     try:
         with pytest.raises(TransitError):
-            await client.get_arrivals()   # nothing to show on failure
+            await client.get_arrivals()
         second = await client.get_arrivals()
     finally:
         await client.aclose()
-    assert len(second) == 1             # cache was NOT poisoned
+    assert len(second) == 1
     assert second[0].route == "B35"
-    assert call_state["n"] == 2         # upstream was hit twice
+    assert call_state["n"] == 2
 
 
 async def test_failed_fetch_serves_stale_cache_when_available():
-    """Refinement of the above: if we previously had a good response
-    cached, a transient failure on the next refresh should serve the
-    stale entry (still within reason) rather than empty."""
     now = datetime(2026, 5, 21, 16, 30, 0, tzinfo=timezone.utc)
     good = _siri_response([
         _visit("B35", "BROWNSVILLE", "2026-05-21T16:33:00+00:00"),
@@ -450,19 +407,12 @@ async def test_failed_fetch_serves_stale_cache_when_available():
     )
     try:
         first = await client.get_arrivals()
-        # Force a re-fetch by busting the time window — the in-memory
-        # cache key is monotonic, so we have to drive a separate stop
-        # to verify the staleness fallback. Simpler check: pre-populate
-        # the cache via the first call, then bypass the window by
-        # accessing the private cache (test-only).
-        # Drop the time stamp so the cache appears expired.
+        # Backdate the cached entry past the 20 s window.
         cache_entry = client._cache["100001"]
         client._cache["100001"] = (cache_entry[0] - 100.0, cache_entry[1])
         second = await client.get_arrivals()
     finally:
         await client.aclose()
     assert len(first) == 1
-    # Cache stale + upstream failed → serve the stale value rather
-    # than empty.
     assert len(second) == 1
     assert second[0].route == "B35"

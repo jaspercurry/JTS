@@ -2,17 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for bash helpers in deploy/install.sh.
-
-The helpers can be sourced cleanly because install.sh's `main` call
-is guarded by `if [[ "${BASH_SOURCE[0]}" == "${0:-}" ]]`. Tests source
-the file and invoke individual functions.
-
-Coverage started with `_compute_min_free_kbytes` (Concern 9 of the
-staff-eng review) and now also pins upgrade cleanup behavior. These
-bash helpers are small, but easy to regress
-because they sit on the deploy path.
-"""
+"""Bash helpers of deploy/install.sh; its guarded `main` lets a test source it."""
 from __future__ import annotations
 
 import os
@@ -42,22 +32,13 @@ _RENDERERS_LIB = _INSTALL_LIB_DIR / "renderers.sh"
 
 
 def _installer_shell_texts() -> dict[Path, str]:
-    """install.sh plus the deploy/lib/install/*.sh libs it sources.
-
-    Invariant-style tests (bounded curl flags, the pinned pip
-    toolchain, …) must keep covering function groups that the
-    install.sh decomposition moved into sourced libs."""
+    """install.sh and the deploy/lib/install/*.sh libs that it sources."""
     paths = installer_shell_paths()
     assert _RENDERERS_LIB in paths
     return {p: p.read_text(encoding="utf-8") for p in paths}
 
 
 def _compute_min_free_kbytes(memtotal_kb: int) -> int:
-    """Invoke the bash helper via subprocess; return its integer
-    output. Discards any stdout from the sourcing step so we only
-    capture the helper's output."""
-    # Then the bare invocation of _compute_min_free_kbytes goes to the
-    # outer stdout, which we capture.
     result = run_bash(
         ["-c",
          f"source {_INSTALL_SH} >/dev/null && _compute_min_free_kbytes {memtotal_kb}"],
@@ -182,8 +163,6 @@ def _run_speaker_name_seed(
     fail_chmod: bool = False,
     publish_behavior: str = "normal",
 ) -> tuple[subprocess.CompletedProcess[str], Path]:
-    """Run the creation-only installer seed against scratch state."""
-
     env_dir = tmp_path / "etc"
     state_dir = tmp_path / "state"
     env_dir.mkdir(parents=True, exist_ok=True)
@@ -209,8 +188,7 @@ def _run_speaker_name_seed(
             "&& return 1; command chmod \"$@\"; }"
         )
     if publish_behavior != "normal":
-        # `link <tmp> <state_file>`: the race is set up on the destination
-        # ($2) before the real link(2) runs.
+        # $2 is the destination: the race is set up before the real link(2) runs.
         publish_actions = {
             "wizard_file": (
                 "builtin printf '%s' 'JASPER_SPEAKER_NAME=\"Wizard Save\"' > \"$2\""
@@ -378,19 +356,18 @@ def test_speaker_name_seed_publish_failure_cleans_temp_and_fails(tmp_path: Path)
     assert list(state_file.parent.glob(".speaker_name.env.seed.*")) == []
 
 
-# Pi 5 SKU memory sizes (real values from /proc/meminfo on each
-# variant — approximate; actual values vary by ~5 MB per board).
-_PI5_1GB_MEMTOTAL_KB = 1014768   # 991 MB
-_PI5_2GB_MEMTOTAL_KB = 2031264   # 1983 MB (some hardware-reserved memory)
-_PI5_4GB_MEMTOTAL_KB = 4063920   # 3968 MB
-_PI5_8GB_MEMTOTAL_KB = 8128464   # 7938 MB
-_PI5_16GB_MEMTOTAL_KB = 16264848 # 15883 MB
+# Approximate /proc/meminfo values per Pi 5 variant; boards vary by ~5 MB.
+_PI5_1GB_MEMTOTAL_KB = 1014768
+_PI5_2GB_MEMTOTAL_KB = 2031264
+_PI5_4GB_MEMTOTAL_KB = 4063920
+_PI5_8GB_MEMTOTAL_KB = 8128464
+_PI5_16GB_MEMTOTAL_KB = 16264848
 
 
 @pytest.mark.parametrize(
     "memtotal_kb, expected",
     [
-        # Unreadable/garbage MemTotal: awk yields 0, the floor catches it.
+        # Unreadable MemTotal: awk yields 0.
         (0, 16384),
         (1024, 16384),
         (458_752, 16384),      # Pi Zero 2 W, 512 MB board: 2% is only ~9 MB
@@ -399,8 +376,8 @@ _PI5_16GB_MEMTOTAL_KB = 16264848 # 15883 MB
         (_PI5_2GB_MEMTOTAL_KB, 40625),
         (_PI5_4GB_MEMTOTAL_KB, 81278),
         (_PI5_8GB_MEMTOTAL_KB, 162569),
-        (8_192_050, 163841),   # awk's int(x + 0.5) rounds half up
-        (13_000_000, 260000),  # just below the ceiling: still proportional
+        (8_192_050, 163841),  # awk's int(x + 0.5) rounds half up
+        (13_000_000, 260000),
         (13_107_200, 262144),  # 2% lands exactly on the ceiling
         (_PI5_16GB_MEMTOTAL_KB, 262144),  # capped
     ],
@@ -408,8 +385,7 @@ _PI5_16GB_MEMTOTAL_KB = 16264848 # 15883 MB
 def test_compute_min_free_kbytes_clamps_two_percent_between_16mb_and_256mb(
     memtotal_kb, expected
 ):
-    """min_free_kbytes is 2% of RAM, floored at the 16 MB Raspberry Pi OS
-    itself ships in /etc/sysctl.d/98-rpi.conf and capped at 256 MB."""
+    """16 MB is what Raspberry Pi OS ships in /etc/sysctl.d/98-rpi.conf."""
     assert _compute_min_free_kbytes(memtotal_kb) == expected
 
 
@@ -474,10 +450,8 @@ def test_ensure_state_dir_uses_voice_state_directory_mode(tmp_path):
 
 
 def test_ensure_state_dir_does_not_rechmod_an_existing_dir(tmp_path):
-    """`install -d -m` re-chmods an EXISTING dir, briefly narrowing an
-    already-widened 0770 STATE_DIR back to 0750 on every call. Pin that an
-    existing STATE_DIR never reaches `install` at all, via a fake `install`
-    on PATH that records its invocations."""
+    """`install -d -m` re-chmods an existing dir: a widened 0770 STATE_DIR would go
+    back to 0750."""
     state_dir = tmp_path / "state"
     state_dir.mkdir(mode=0o770)
     bin_dir = tmp_path / "bin"
@@ -526,15 +500,7 @@ function /usr/bin/python3 {
 
 
 def test_the_shared_state_pass_starts_two_interpreters(tmp_path):
-    """ADR-0226 interpreter budget for the shared-state pass.
-
-    Every `ensure_state_dir` call used to end in a `/usr/bin/python3` heal, so
-    an install paid one interpreter per call site plus two in the speaker-name
-    seed (the value, then an `os.link` publish). The heal is the single
-    `state_modes` row now and the publish is `link`, leaving two starts for the
-    whole pass: the heal, and the one interpreter that reads the
-    `jasper.identity.speaker_name` fact.
-    """
+    """ADR-0226 interpreter budget: the mode heal and the speaker-name read."""
     state_dir = tmp_path / "state"
     env_dir = tmp_path / "etc"
     env_dir.mkdir()
@@ -565,11 +531,7 @@ def test_the_shared_state_pass_starts_two_interpreters(tmp_path):
 
 
 def test_persist_install_profile_does_not_rechmod_an_existing_state_dir(tmp_path):
-    """`persist_install_profile`'s marker defaults under STATE_DIR, so its
-    `install -d -m 0750 "$(dirname "$marker")"` targets STATE_DIR itself on
-    the production path — the same re-chmod trap `ensure_state_dir` closed
-    (#3879), left open here. Pin that an existing parent dir never reaches
-    `install` at all, via a fake `install` on PATH that records invocations."""
+    """The marker's parent is STATE_DIR: the same trap as `ensure_state_dir`."""
     state_dir = tmp_path / "state"
     state_dir.mkdir()
     state_dir.chmod(0o770)  # mkdir(mode=...) is masked by umask; chmod isn't
@@ -608,7 +570,6 @@ def test_persist_install_profile_does_not_rechmod_an_existing_state_dir(tmp_path
     assert stat.S_IMODE(state_dir.stat().st_mode) == 0o770
 
 
-#: What the checkout holds, and its manifest. Only `_LIVE_ENTRIES` installs.
 _CHECKOUT_FILES = ("jasper/__init__.py", "README.md", "docs/guide.md")
 _MANIFEST = (
     "[project]\n"
@@ -619,7 +580,6 @@ _MANIFEST = (
     "[project.optional-dependencies]\n"
     'streambox = ["jts-streambox-dep==1.0"]\n'
 )
-#: The top-level names the streambox install owns under INSTALL_DIR.
 _LIVE_ENTRIES = ("jasper", "pyproject.toml")
 
 
@@ -637,23 +597,12 @@ def _run_install_streambox_jasper(
 ) -> tuple[subprocess.CompletedProcess[str], dict[str, Path]]:
     """Run install_streambox_jasper against a scratch root.
 
-    `install` is always stubbed: it records its argv and then runs the real
-    `install` without the `-o root -g root` flags, which need privileges CI
-    lacks. Every stub appends its argv to the returned `calls` path, and the
-    venv `pip` appends to `pip_calls` and returns `pip_rc` for the
-    staged-requirements install (every other pip call succeeds).
-
-    `checkout` populates REPO_DIR with that manifest and a source tree, so rsync
-    and the staged-manifest reader run for real; `checkout=None` leaves REPO_DIR
-    empty, which fails the rsync and stops the run at dir-prep.
-    `orphaned_done_tree` plants the wreckage a publish whose delete was cut off
-    partway would leave. `failed_staged_entries` names entries whose publish
-    or `.prev` restore fails, independent of earlier move calls.
-
-    The profile function runs as its own statement, so install.sh's errexit
-    stays armed inside it even when an `epilogue` follows, and the EXIT trap is
-    armed the way install_exit_cleanup arms it — through `_call_if_defined`, so
-    errexit is disarmed inside the recovery here too.
+    The `install` stub drops `-o root -g root`, which CI may not use. `checkout=None`
+    leaves REPO_DIR empty: rsync fails and the run stops at dir-prep.
+    `orphaned_done_tree` plants what a publish leaves when its delete is cut off. The
+    function runs as its own statement, so errexit stays armed inside it; the EXIT trap
+    is armed through `_call_if_defined`, as install_exit_cleanup does, so errexit is
+    disarmed inside the recovery.
     """
     paths = {
         "state": tmp_path / "state",
@@ -698,8 +647,7 @@ def _run_install_streambox_jasper(
         (paths["repo"] / "deploy/.requirements-streambox.txt").write_text(
             "jts-base-dep==1.0 --hash=sha256:00\n", encoding="utf-8"
         )
-        # The live tree this deploy is replacing, and a file the checkout no
-        # longer ships (so the publish has a deletion to carry through).
+        # The live tree that this deploy replaces, with a file the checkout dropped.
         for name in ("jasper/__init__.py", "pyproject.toml", "jasper/sentinel.py"):
             live = paths["install"] / name
             live.parent.mkdir(parents=True, exist_ok=True)
@@ -739,7 +687,7 @@ def _run_install_streambox_jasper(
         stub.chmod(0o755)
 
     env = os.environ.copy()
-    env["LC_ALL"] = "C"  # Publish glob order defines the early/late failure cases.
+    env["LC_ALL"] = "C"  # publish glob order defines the early/late failure cases
     env["PATH"] = f"{bin_dir}:{env['PATH']}"
     env["JTS_STUB_CALLS"] = str(paths["calls"])
     env["JTS_PIP_CALLS"] = str(paths["pip_calls"])
@@ -766,19 +714,12 @@ def _run_install_streambox_jasper(
 
 
 def test_install_streambox_jasper_does_not_rechmod_an_existing_state_dir(tmp_path):
-    """`install_streambox_jasper` used to run `install -d -m 0750
-    "${STATE_DIR}"` unconditionally before rsync/pip — the same re-chmod
-    trap #3879 (ensure_state_dir), #3930 (persist_install_profile), and
-    #3931 (record_ring_ioplug_provenance) closed elsewhere, narrowing an
-    already-widened 0770 STATE_DIR back to 0750 on every streambox
-    install/upgrade. Fixed by delegating to ensure_state_dir, same as
-    install_jasper. Pin that an existing STATE_DIR survives the streambox
-    dir-prep step untouched and is never passed to `install -d` directly."""
+    """An existing 0770 STATE_DIR must not go back to 0750 on a streambox install."""
     result, paths = _run_install_streambox_jasper(
         tmp_path, state_dir_mode=0o770, checkout=None
     )
 
-    # rsync is real here and fails past dir-prep — expected, and irrelevant.
+    # rsync is real here and fails past dir-prep.
     assert result.returncode != 0
 
     assert stat.S_IMODE(paths["state"].stat().st_mode) == 0o770
@@ -819,11 +760,8 @@ install() {{
 
 
 def test_streambox_env_refresh_writes_the_profile_through_the_shared_lib(tmp_path):
-    """The streambox refresh re-asserts JASPER_INSTALL_PROFILE on an EXISTING
-    jasper.env. It used to `sed -i` the key out and append it back unquoted,
-    leaving a window with the key absent from a file systemd reads via
-    EnvironmentFile=; it now goes through jasper_env_file_set, so the key must
-    land parsable by `source`, keep every other key, and keep mode 0640."""
+    """systemd reads jasper.env through EnvironmentFile=, so the key must never be
+    absent from it."""
     result, paths = _run_install_streambox_jasper(
         tmp_path,
         env_file_text="JASPER_HOSTNAME=jts.local\nJASPER_INSTALL_PROFILE=full\n",
@@ -850,13 +788,7 @@ def test_streambox_env_refresh_writes_the_profile_through_the_shared_lib(tmp_pat
 def test_the_live_source_tree_changes_only_on_a_finished_install(
     tmp_path: Path, scenario: str
 ):
-    """#4123 read a half-replaced `jasper/` out of ${INSTALL_DIR} while the
-    install's rsync was still running; the same ordering also left a failed
-    dependency install with new source on old dependencies. The new tree stages
-    beside the live one, the staged manifest's dependencies are installed first,
-    and only then is each entry renamed in as a whole — and a run that dies
-    partway through the publish is rolled back entry by entry, whether the entry
-    was still parked or already swapped."""
+    """No half-replaced `jasper/`, no new source on old dependencies (#4123)."""
     result, paths = _run_install_streambox_jasper(
         tmp_path,
         pip_rc=1 if scenario == "dependency_install_fails" else 0,
@@ -885,10 +817,8 @@ def test_the_live_source_tree_changes_only_on_a_finished_install(
         assert install_dir.joinpath("jasper/__init__.py").read_text(
             encoding="utf-8"
         ) == "new_source\n"
-        # Renaming onto a live directory would nest inside it; the entry is
-        # replaced whole, which is what carries the checkout's deletions
-        # through. The truncated copy a cut-off delete leaves is dropped, not
-        # restored over the tree that was published.
+        # A rename onto a live directory would nest inside it. The truncated copy that a
+        # cut-off delete leaves is dropped, not restored over the published tree.
         assert not install_dir.joinpath("jasper/jasper").exists()
         assert not install_dir.joinpath("jasper/sentinel.py").exists()
         assert not paths["staging"].exists()
@@ -898,8 +828,8 @@ def test_the_live_source_tree_changes_only_on_a_finished_install(
     assert result.returncode != 0, result.stdout + result.stderr
     assert f"install {editable}" not in pip_calls
     if scenario == "repair_fails":
-        # A restore that cannot run must not reach the `rm -rf`: the moved-aside
-        # copy is the only one left, and no entry may go missing entirely.
+        # A restore that cannot run must not reach the `rm -rf`: the moved-aside copy is
+        # the only one.
         parked = {p.name[: -len(".prev")] for p in paths["staging"].glob("*.prev")}
         assert parked
         assert set(_LIVE_ENTRIES) <= parked | {p.name for p in install_dir.iterdir()}
@@ -915,11 +845,8 @@ def test_the_live_source_tree_changes_only_on_a_finished_install(
 def test_a_deleted_package_leaves_no_directory_in_the_staged_tree(
     tmp_path: Path, function: str
 ):
-    """The checkout on the speaker keeps a deleted package's directory while it
-    still holds excluded `__pycache__`; that directory must not reach the tree
-    that is published whole as the installed one, where an empty directory
-    imports as a namespace package. That holds at any depth, also for a
-    sub-directory of a live package."""
+    """A deleted package's directory stays in the checkout while it holds
+    `__pycache__`; once installed, it imports as a namespace package."""
     repo, install_dir = tmp_path / "repo", tmp_path / "opt/jasper"
     (repo / "jasper/gone_empty").mkdir(parents=True)
     for stale in ("jasper/gone_cached", "jasper/live/gone_sub"):
@@ -934,7 +861,7 @@ def test_a_deleted_package_leaves_no_directory_in_the_staged_tree(
     pip.parent.mkdir(parents=True)
     pip.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
     pip.chmod(0o755)
-    # Stops the run right after the copy, before anything is published.
+    # Stop right after the copy, before the publish.
     script = f"""
 source {shlex.quote(str(_INSTALL_LIB_DIR / 'python-runtime.sh'))}
 REPO_DIR={shlex.quote(str(repo))}
@@ -961,10 +888,8 @@ install_staged_dependencies() {{ exit 23; }}
 
 
 def test_a_failed_publish_rename_never_deletes_the_staging_tree(tmp_path: Path):
-    """The publish's renames return rather than falling through to its own
-    delete: a caller with errexit disarmed — the shape `_call_if_defined` gives
-    the EXIT trap — would otherwise drop the moved-aside copy and report
-    success."""
+    """`_call_if_defined` disarms errexit in the EXIT trap, so the renames must
+    return on failure."""
     install_dir = tmp_path / "opt/jasper"
     staging = install_dir / ".staging"
     (staging / "jasper").mkdir(parents=True)
@@ -1003,11 +928,8 @@ def test_a_failed_publish_rename_never_deletes_the_staging_tree(tmp_path: Path):
 def test_a_cut_off_publish_delete_cannot_roll_back_over_the_published_tree(
     tmp_path: Path,
 ):
-    """The publish renames the staging tree before deleting it, so the delete
-    can be cut off (SIGKILL, power loss) without leaving a `.prev` in the
-    namespace the next deploy's rollback globs. Deleting in place instead leaves
-    the old copy where that rollback reads it as complete and swaps it back over
-    the tree that was just published."""
+    """A delete cut off by SIGKILL or power loss must leave no `.prev` where the next
+    deploy's rollback looks for one."""
     install_dir = tmp_path / "opt/jasper"
     staging = install_dir / ".staging"
     (staging / "jasper").mkdir(parents=True)
@@ -1016,7 +938,7 @@ def test_a_cut_off_publish_delete_cannot_roll_back_over_the_published_tree(
     (install_dir / "jasper/__init__.py").write_text("old\n", encoding="utf-8")
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    # A delete that never removes anything: the shape a SIGKILL leaves behind.
+    # The shape a SIGKILL leaves behind: nothing removed.
     (bin_dir / "rm").write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
     (bin_dir / "rm").chmod(0o755)
     env = os.environ.copy()
@@ -1047,13 +969,7 @@ def test_a_cut_off_publish_delete_cannot_roll_back_over_the_published_tree(
 def test_a_failed_restore_still_recovers_the_other_parked_entries(
     tmp_path: Path,
 ):
-    """The rollback loop used to `return 1` the instant one entry's restore
-    failed, abandoning every `.prev` still to come (ADR-0252 rule 5) — with
-    three parked entries and the first failure hitting the middle one, the
-    entry after it was left stranded in `.staging` even though its own
-    restore would have succeeded. Pin that every OTHER parked entry still
-    lands back on the live tree, the failing one stays parked, `.staging`
-    itself survives, and the function reports failure."""
+    """One failed restore must not strand the entries after it (ADR-0252 rule 5)."""
     install_dir = tmp_path / "opt/jasper"
     staging = install_dir / ".staging"
     staging.mkdir(parents=True)
@@ -1063,8 +979,6 @@ def test_a_failed_restore_still_recovers_the_other_parked_entries(
         (prev / "marker").write_text(f"old-{name}\n", encoding="utf-8")
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    # Only mmm's restore mv fails; aaa (processed before it) and zzz
-    # (processed after it) go through the real `mv`.
     (bin_dir / "mv").write_text(
         "#!/usr/bin/env bash\n"
         'case "$*" in *mmm.prev*) exit 1 ;; esac\n'
@@ -1092,10 +1006,8 @@ def test_a_failed_restore_still_recovers_the_other_parked_entries(
     )
 
     assert result.returncode != 0, result.stdout + result.stderr
-    # mmm's restore failed: still parked, never landed live.
     assert staging.joinpath("mmm.prev/marker").exists()
     assert not install_dir.joinpath("mmm").exists()
-    # aaa and zzz — including the one AFTER the failing entry — recovered.
     assert install_dir.joinpath("aaa/marker").read_text(
         encoding="utf-8"
     ) == "old-aaa\n"
@@ -1104,13 +1016,12 @@ def test_a_failed_restore_still_recovers_the_other_parked_entries(
     ) == "old-zzz\n"
     assert not staging.joinpath("aaa.prev").exists()
     assert not staging.joinpath("zzz.prev").exists()
-    # A partial failure must not reach the final `rm -rf` of the staging tree.
     assert staging.exists()
 
 
 def test_jasper_env_template_assigns_only_what_the_install_rewrites():
-    """The first install freezes every assignment, where it outranks the code
-    default, the mic registry and the wizards for the life of the speaker."""
+    """The first install freezes every assignment, and it then outranks the code
+    default, the mic registry and the wizards."""
     assert set(parse_env_file(REPO_ROOT / ".env.example")) == {
         "JASPER_HOSTNAME", "JASPER_MIC_DEVICE", "JASPER_AEC_MIC_DEVICE",
     }
@@ -1121,9 +1032,8 @@ _BUILD_SANDBOX_LIB = _INSTALL_LIB_DIR / "build-sandbox.sh"
 
 
 def test_an_installed_file_is_old_or_new_after_a_kill_before_the_rename(tmp_path):
-    """systemd reads a zero-length unit as masked (#6462): a run killed after
-    the staged copy keeps the old bytes, the staged copy is a name systemd,
-    udev and nginx skip, and the next run replaces both."""
+    """systemd reads a zero-length unit as masked (#6462). systemd, udev and nginx
+    must skip the staged name."""
     source = tmp_path / "new.service"
     source.write_text("new generation\n", encoding="utf-8")
     destination_dir = tmp_path / "systemd"
@@ -1225,10 +1135,7 @@ _AUDIO_PATH_SITES = [
 def test_an_audio_path_file_is_old_or_new_and_lands_at_its_mode(
     tmp_path, lib, site, destination, mode
 ):
-    """The binaries, ring plugin and ALSA/kmod/tmpfiles files the audio path
-    starts from are promoted by flush and rename (#6462): a run that dies
-    before the rename leaves the old file whole, not executable and with no
-    staged copy; a good run leaves the mode that non-root renderers need."""
+    """#6462: the audio path starts from these files; non-root renderers read them."""
     root = tmp_path / "root"
     target = root / destination
     for directory in (target.parent, root / "usr/local/sbin"):
@@ -1279,8 +1186,7 @@ def test_an_audio_path_file_is_old_or_new_and_lands_at_its_mode(
     assert target.stat().st_mode & 0o777 == 0o600
     assert not [p.name for p in target.parent.iterdir() if p.name.startswith(".")]
 
-    # Later steps of the same function may stop the run; only this
-    # destination is judged.
+    # Later steps may stop the run; only this destination is judged.
     run_bash(["-c", script], timeout=30)
 
     assert target.read_text(encoding="utf-8") != "old generation\n"
@@ -1292,7 +1198,7 @@ def test_an_audio_path_file_is_old_or_new_and_lands_at_its_mode(
     [
         ("0", "v1", False),
         ("9", "v0", True),
-        # A speaker from before the stamps keeps a binary of the right version.
+        # A binary with no stamp file.
         (None, "v0", False),
         (None, "v1", True),
     ],
@@ -1322,8 +1228,7 @@ def test_a_changed_pin_replaces_an_installed_binary(tmp_path, stamp, reports, fe
 
 
 def test_outputd_readiness_restart_clears_prior_attempts_or_refuses(tmp_path):
-    """The direct readiness restart starts with a fresh counter; if the reset
-    fails, the installer does not spend another start attempt."""
+    """A failed counter reset must not spend another start attempt."""
     bindir = tmp_path / "bin"
     bindir.mkdir()
     calls = tmp_path / "systemctl.log"
@@ -1357,10 +1262,7 @@ def test_outputd_readiness_restart_clears_prior_attempts_or_refuses(tmp_path):
 
 
 def test_mask_distro_background_units_masks_present_timers_only(tmp_path):
-    """Only the timers the image actually carries are masked (`mask --now` on
-    an absent unit would fail the install); each masked unit's stale
-    Result=resources failed-state is cleared; and cloud-init is opted out via
-    its own sentinel rather than by removing the package."""
+    """`mask --now` on an absent unit would fail the install."""
     bindir = tmp_path / "bin"
     bindir.mkdir()
     log = tmp_path / "systemctl.log"
@@ -1425,10 +1327,7 @@ def _run_tune_nginx_worker_processes(conf: Path) -> None:
     ],
 )
 def test_tune_nginx_worker_processes_pins_one_worker(tmp_path, packaged):
-    """One main-context worker_processes directive, value 1, stable on re-run.
-
-    A second copy would make nginx reject the config as duplicate, so the
-    count matters as much as the value."""
+    """nginx rejects a second worker_processes directive as a duplicate."""
     conf = tmp_path / "nginx.conf"
     conf.write_text(packaged, encoding="utf-8")
     _run_tune_nginx_worker_processes(conf)
@@ -1448,8 +1347,8 @@ def test_tune_nginx_worker_processes_pins_one_worker(tmp_path, packaged):
 def _run_install_nginx_site_conf(
     tmp_path: Path, root: Path, src: Path, nginx_t_rc: int
 ) -> subprocess.CompletedProcess[str]:
-    """Drive install_nginx_site_conf against a throwaway nginx root, with
-    `nginx` (whose -t verdict the caller picks) and `systemctl` stubbed."""
+    """Run install_nginx_site_conf against a throwaway nginx root; the caller picks
+    the `nginx -t` code."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     for name, rc in (("nginx", nginx_t_rc), ("systemctl", 0)):
@@ -1482,13 +1381,8 @@ _NEW_CONF = "server { listen 81; }\n"
 def test_install_nginx_site_conf_never_leaves_a_rejected_conf_live(
     tmp_path, nginx_t_rc, prior
 ):
-    """A conf `nginx -t` rejects must not survive in sites-enabled, and
-    neither must any snippet it includes. The running nginx keeps the last
-    good config in memory, so rejected files left on disk only bite on its
-    next Restart=always bounce — taking the whole management surface down
-    with no web recovery path. Every deploy/nginx/ source is covered: the
-    site conf is a shell of `include`s, so a snippet left stale or missing
-    is a broken conf on that same bounce."""
+    """The running nginx keeps the last good config in memory, so a rejected file on
+    disk bites on its next Restart=always bounce and takes the management pages down."""
     root = tmp_path / "etc" / "nginx"
     dest = root / "sites-enabled" / "jasper.conf"
     sources = {
@@ -1531,10 +1425,7 @@ def test_install_nginx_site_conf_never_leaves_a_rejected_conf_live(
 
 
 def test_install_nginx_site_aborts_before_touching_the_live_conf(tmp_path):
-    """Every step that can fail runs before the conf swap, and a failure
-    aborts under `set -e` instead of reaching the swap and the reload. The
-    stubs keep this off the host's real /etc/nginx: nothing is installed at
-    all, which is how a failed static-asset render leaves sites-enabled."""
+    """The stubs keep this off the host's real /etc/nginx."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     calls = tmp_path / "install.calls"
@@ -1596,12 +1487,8 @@ def _run_reconcile_headless_boot_config(cfg_path: Path) -> None:
 def test_reconcile_headless_boot_config_owns_directives_and_is_idempotent(
     tmp_path, stock
 ):
-    """Headless trim: one copy of each directive, stable across re-runs.
-
-    The bare ``dtoverlay=`` must precede ``dtparam=audio=off``; without it
-    the firmware offers the parameter to whatever overlay was declared last
-    instead of to the base DTB.
-    """
+    """A bare ``dtoverlay=`` must precede ``dtparam=audio=off``: else the firmware
+    offers the parameter to the last overlay, not the base DTB."""
     cfg = tmp_path / "config.txt"
     cfg.write_text(stock, encoding="utf-8")
     _run_reconcile_headless_boot_config(cfg)
@@ -1631,8 +1518,6 @@ def _run_reconcile_usb_data_role(
     *,
     model_text: str,
 ) -> str:
-    """Run the installer role owner against hermetic hardware inputs."""
-
     model = cfg_path.parent / "model"
     udc = cfg_path.parent / "udc"
     model.write_text(model_text, encoding="utf-8")
@@ -1705,13 +1590,12 @@ def test_reconcile_usb_data_role_is_idempotent(tmp_path):
     once = cfg.read_text(encoding="utf-8")
     _run_reconcile_usb_data_role(cfg, **kwargs)
     twice = cfg.read_text(encoding="utf-8")
-    assert once == twice  # a re-run adds nothing
+    assert once == twice
     assert twice.count("dtoverlay=dwc2,dr_mode=peripheral") == 1
     assert twice.count("usb_max_current_enable=1") == 1
 
 
 def test_install_enables_wifi_recover_timer_with_now():
-    """The low-footprint Wi-Fi recovery loop must be live from first deploy."""
     install_sh = installer_text()
     assert "jasper-wifi-recover.service" in install_sh
     assert "jasper-wifi-recover.timer" in install_sh
@@ -1720,8 +1604,6 @@ def test_install_enables_wifi_recover_timer_with_now():
 
 
 def test_install_dry_run_exits_before_the_root_check():
-    """The install plan is contributor-facing safety gear: it must run
-    without sudo. What it renders is pinned in test_install_profile_tiers."""
     result = run_bash(
         [str(_INSTALL_SH), "--dry-run"],
         timeout=5,
@@ -1732,7 +1614,6 @@ def test_install_dry_run_exits_before_the_root_check():
 
 
 def test_install_dry_run_env_alias_and_plan_flag_match():
-    """Both documented entry points should use the same no-mutation plan."""
     by_flag = run_bash(
         [str(_INSTALL_SH), "--plan"],
         timeout=5,
@@ -1751,9 +1632,6 @@ def test_install_dry_run_env_alias_and_plan_flag_match():
 
 
 def test_model_downloads_are_bounded_and_split_by_runtime_need():
-    """install.sh stages model assets through the bounded
-    jasper.cli.model_downloads CLI, split by runtime need: required
-    openWakeWord assets and optional wake models."""
     shell_text = "\n".join(_installer_shell_texts().values())
 
     assert "urllib.request.urlretrieve" not in shell_text
@@ -1763,8 +1641,6 @@ def test_model_downloads_are_bounded_and_split_by_runtime_need():
 
 
 def test_install_help_is_clean_and_non_root():
-    """Agentic flows often probe commands with --help; keep it quiet
-    and usable without sudo."""
     result = run_bash(
         [str(_INSTALL_SH), "--help"],
         timeout=5,
@@ -1841,8 +1717,7 @@ def _sha256_of(path: Path) -> str:
 
 
 def _make_source_archive(tmp_path: Path) -> tuple[Path, str]:
-    """Build a small tar.gz shaped like a GitHub source archive
-    (one top-level dir, stripped by --strip-components=1)."""
+    """A tar.gz shaped like a GitHub source archive: one top-level dir."""
     tree = tmp_path / "pkg-1.0"
     tree.mkdir()
     (tree / "hello.c").write_text("int main(void) { return 0; }\n")
@@ -1880,9 +1755,6 @@ def test_fetch_verified_source_archive_populates_dest(tmp_path):
 
 
 def test_fetch_verified_source_archive_preserves_dest_on_bad_hash(tmp_path):
-    """Fetch-to-temp-then-swap: a failed verification must NOT destroy
-    the previously-extracted source at dest (the pre-fix shape rm -rf'd
-    dest before curl, stranding the install under set -e)."""
     archive, _ = _make_source_archive(tmp_path)
     dest = tmp_path / "dest"
     dest.mkdir()
@@ -1897,8 +1769,6 @@ def test_fetch_verified_source_archive_preserves_dest_on_bad_hash(tmp_path):
 
 
 def test_fetch_verified_source_archive_preserves_dest_on_fetch_failure(tmp_path):
-    """A download failure (here: nonexistent file:// URL) must also
-    leave the destination untouched."""
     dest = tmp_path / "dest"
     dest.mkdir()
     sentinel = dest / "previous-source.c"
@@ -1913,9 +1783,7 @@ def test_fetch_verified_source_archive_preserves_dest_on_fetch_failure(tmp_path)
 
 
 def test_install_curl_fetches_are_bounded_and_retried():
-    """Every direct multi-MB curl in install.sh (and its sourced
-    deploy/lib/install/ libs) carries bounded retries and a transfer
-    cap so flaky Pi WiFi doesn't abort (or hang) the install."""
+    """A flaky Pi Wi-Fi must not hang or abort the install."""
     for path, text in _installer_shell_texts().items():
         for line in text.splitlines():
             stripped = line.strip()
@@ -1926,9 +1794,7 @@ def test_install_curl_fetches_are_bounded_and_retried():
 
 
 def test_pip_toolchain_bootstrap_is_exact_pinned():
-    """The venv's pip/wheel bootstrap must be pinned exactly — an
-    unpinned `--upgrade pip wheel` re-resolved the installer toolchain
-    on every deploy."""
+    """An unpinned `--upgrade pip wheel` resolves a new toolchain on every deploy."""
     text = "\n".join(_installer_shell_texts().values())
     assert re.search(
         r'pip" install --upgrade pip==\d+\.\d+(\.\d+)? wheel==\d+\.\d+(\.\d+)?',
@@ -1939,8 +1805,7 @@ def test_pip_toolchain_bootstrap_is_exact_pinned():
 
 @pytest.mark.parametrize("exported", [True, False])
 def test_install_stops_without_the_exported_requirements(tmp_path, exported):
-    """A direct install.sh run with no uv.lock export from deploy-to-pi.sh
-    stops before any mutation; there is no open-range fallback."""
+    """There is no fallback to open version ranges."""
     (tmp_path / "deploy").mkdir()
     if exported:
         (tmp_path / "deploy/.requirements-full.txt").write_text("", encoding="utf-8")
@@ -1957,7 +1822,6 @@ def test_install_stops_without_the_exported_requirements(tmp_path, exported):
 
 
 def test_install_scripts_parse():
-    """bash -n over install.sh and every lib it sources."""
     for path in (_INSTALL_SH, *sorted(_INSTALL_LIB_DIR.glob("*.sh"))):
         result = run_bash(
             ["-n", str(path)],
@@ -1966,11 +1830,8 @@ def test_install_scripts_parse():
         assert result.returncode == 0, f"{path}: {result.stderr}"
 
 
-# ----------------------------------------------------------------------
-# Build manifest = the VERIFIED-INSTALL success marker (See ADR-0172):
-# written as the FINAL mutation in main(), gated by set -e, so a
-# mid-install abort leaves the prior good manifest untouched.
-# ----------------------------------------------------------------------
+# The build manifest is the verified-install marker, written as the last mutation of
+# main(). See ADR-0172.
 
 _PYTHON_RUNTIME_LIB = _INSTALL_LIB_DIR / "python-runtime.sh"
 
@@ -1982,10 +1843,8 @@ def _run_install_snippet(
     repo_dir: Path | None = None,
     deploy_env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    """Source install.sh and run a snippet with a deterministic build-SHA
-    environment. Clears any inherited JASPER_DEPLOY_* so precedence tests
-    don't pick up a value from the CI runner, then exports the requested
-    ones and overrides STATE_DIR/REPO_DIR to scratch paths."""
+    """Source install.sh and run a snippet. Clears JASPER_DEPLOY_* that the CI runner
+    may have set."""
     prelude = [
         f"source {shlex.quote(str(_INSTALL_SH))} >/dev/null",
         "unset JASPER_DEPLOY_SHA JASPER_DEPLOY_SHA_FULL JASPER_DEPLOY_BRANCH",
@@ -2021,15 +1880,11 @@ def test_write_build_manifest_records_sha_and_verified_status(tmp_path):
     assert "JASPER_GIT_SHA_FULL=abc1234deadbeef" in manifest
     assert "JASPER_GIT_BRANCH=main" in manifest
     assert "JASPER_INSTALL_AT=" in manifest
-    # The honest "install process completed" claim the deploy verifier reads.
     assert "JASPER_INSTALL_STATUS=ok" in manifest
 
 
 def test_write_build_manifest_preserves_prior_full_and_branch(tmp_path):
-    """With no deploy env and no git, the full SHA + branch fall back to a
-    prior manifest. Exercises the `[[ -z x ]] && x=$(grep …)` fallback
-    lines under set -euo pipefail (sourcing install.sh enables it), proving
-    they don't abort, and that the marker is still re-stamped status=ok."""
+    """The `[[ -z x ]] && x=$(grep ...)` fallback lines must not abort under set -e."""
     state = tmp_path / "state"
     state.mkdir()
     (state / "build.txt").write_text(
@@ -2041,7 +1896,7 @@ def test_write_build_manifest_preserves_prior_full_and_branch(tmp_path):
     result = _run_install_snippet(
         "write_build_manifest",
         state_dir=state,
-        repo_dir=tmp_path / "not-a-git-repo",  # no env, no git → prior manifest
+        repo_dir=tmp_path / "not-a-git-repo",  # no env, no git: prior manifest
     )
     assert result.returncode == 0, result.stderr
     manifest = (state / "build.txt").read_text(encoding="utf-8")
@@ -2052,9 +1907,7 @@ def test_write_build_manifest_preserves_prior_full_and_branch(tmp_path):
 
 
 def test_write_build_manifest_is_atomic_tempfile_rename():
-    """The success marker must be written tempfile-then-rename so a torn
-    write (power loss mid-`cat`) can't leave a half-line the direction
-    guard misreads. Mirrors persist_install_profile."""
+    """The direction guard would misread the half line of a torn write."""
     text = (_INSTALL_LIB_DIR / "build-manifest.sh").read_text(encoding="utf-8")
     assert "build.txt.tmp.$$" in text
     assert 'mv -f "${tmp}" "${STATE_DIR}/build.txt"' in text
@@ -2071,16 +1924,13 @@ def test_write_build_manifest_is_atomic_tempfile_rename():
     ],
 )
 def test_ensure_peer_id_publishes_a_valid_id(tmp_path, seeded, preserved):
-    """Only an absent or blank id is generated atomically; existing content
-    survives byte for byte, including a trailing CR."""
     if not preserved and sys.platform != "linux":
         pytest.skip("peer ID generation requires the Linux kernel UUID source")
     state = tmp_path / "state"
     state.mkdir()
     peer_id = state / "peer_id"
     if seeded is not None:
-        # Bytes, not write_text/read_text: universal-newline translation would
-        # hide whether a seeded CR actually survived.
+        # Bytes: universal-newline translation would hide whether the CR survived.
         peer_id.write_bytes(seeded.encode())
 
     result = _run_install_snippet("ensure_peer_id", state_dir=state)
@@ -2102,7 +1952,7 @@ def test_resolve_build_sha_short_prefers_deploy_env(tmp_path):
     result = _run_install_snippet(
         "resolve_build_sha_short",
         state_dir=tmp_path,
-        repo_dir=tmp_path,  # non-git, so the env var must be what's used
+        repo_dir=tmp_path,  # non-git, so only the env var can answer
         deploy_env={"JASPER_DEPLOY_SHA": "feedface"},
     )
     assert result.returncode == 0, result.stderr
@@ -2120,7 +1970,7 @@ def test_resolve_build_sha_short_falls_back_to_prior_manifest(tmp_path):
     result = _run_install_snippet(
         "resolve_build_sha_short",
         state_dir=state,
-        repo_dir=tmp_path / "not-a-git-repo",  # no env, no git → prior manifest
+        repo_dir=tmp_path / "not-a-git-repo",  # no env, no git: prior manifest
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "deadbee"
@@ -2129,18 +1979,15 @@ def test_resolve_build_sha_short_falls_back_to_prior_manifest(tmp_path):
 def test_resolve_build_sha_short_unknown_when_nothing_available(tmp_path):
     result = _run_install_snippet(
         "resolve_build_sha_short",
-        state_dir=tmp_path,  # no build.txt
-        repo_dir=tmp_path / "not-a-git-repo",  # no env, no git
+        state_dir=tmp_path,
+        repo_dir=tmp_path / "not-a-git-repo",
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "unknown"
 
 
 def test_build_manifest_not_written_during_python_runtime_install():
-    """The early write (the bug) is gone: neither install_jasper nor
-    install_streambox_jasper *calls* write_build_manifest — it's main()'s
-    final step now. (Comment references to it are fine; a bare-command
-    invocation is the regression we forbid.)"""
+    """Only main() may call it, as its final step. See ADR-0172."""
     python_runtime = _PYTHON_RUNTIME_LIB.read_text(encoding="utf-8")
     call_lines = [
         ln for ln in python_runtime.splitlines()
@@ -2153,21 +2000,16 @@ def test_build_manifest_not_written_during_python_runtime_install():
     )
 
 def test_landing_page_app_css_version_uses_resolved_build_sha():
-    """Now that build.txt is written last, the landing-page cache-bust must
-    resolve the SHA directly (deploy env → git → prior manifest), not read
-    the not-yet-updated manifest — or a deploy would ship the prior SHA's
-    cache key and browsers wouldn't bust the /assets cache."""
+    """build.txt is written last, so the asset cache key must not come from it:
+    browsers would keep the prior deploy's assets."""
     text = (_INSTALL_LIB_DIR / "web-services.sh").read_text(encoding="utf-8")
     start = text.index("install_management_static_assets() {")
     fn = text[start: text.index("\ninstall_nginx_site() {", start)]
     assert 'app_css_ver="$(resolve_build_sha_short)"' in fn
-    # The old direct manifest read for the cache-bust version is gone.
     assert "grep -E '^JASPER_GIT_SHA='" not in fn
 
 
-# build-sandbox.sh — unified RAM-aware + cgroup-contained build policy
-# ----------------------------------------------------------------------
-# See ADR-0163.
+# build-sandbox.sh: RAM-aware, cgroup-contained builds. See ADR-0163.
 
 def _build_sandbox_props(
     tmp_path: Path,
@@ -2175,8 +2017,7 @@ def _build_sandbox_props(
     memtotal_kb: int = 1_014_768,
     extra_env: dict | None = None,
 ) -> str:
-    """Return the systemd-run property list build_sandbox_props emits,
-    with a synthetic MemTotal injected so MemoryHigh is deterministic."""
+    """The property list for a synthetic MemTotal, so MemoryHigh is deterministic."""
     meminfo = tmp_path / "meminfo"
     meminfo.write_text(f"MemTotal:       {memtotal_kb} kB\n", encoding="utf-8")
     env = os.environ.copy()
@@ -2260,24 +2101,17 @@ def test_build_sandbox_jobs_never_exceeds_the_cpu_count(tmp_path):
     assert result.stdout.split() == ["2"]
 
 
-# --- build_sandbox_props: the inverse-of-audio-daemon policy -----------
-
 def test_build_sandbox_props_is_inverse_of_audio_daemon_policy(tmp_path):
-    """A build is the opposite of an audio daemon: preferred OOM victim,
-    yields CPU/IO, and — the load-bearing invariant — is ALLOWED to swap.
-    jts-audio.slice and pi-run-diagnostic.sh forbid swap; a build must
-    not, or a big -O3 TU can't complete on a 1 GB Pi."""
+    """A build is the preferred OOM victim, yields CPU/IO and MAY swap: without swap
+    a big -O3 translation unit cannot complete on a 1 GB Pi."""
     props = _build_sandbox_props(tmp_path)
-    # OOMScoreAdjust is an exec property that a `systemd-run --scope` unit
-    # REJECTS ("Unknown assignment"), which broke every deploy; the positive
-    # "kill me first" oom_score_adj is applied to the build process via choom
-    # instead (see test_build_sandbox_oom_prefix_*). Pin its ABSENCE from the
-    # scope property list so the regression cannot return.
+    # `systemd-run --scope` rejects this exec property ("Unknown assignment"), which
+    # breaks every deploy; choom sets the score instead.
     assert "OOMScoreAdjust" not in props
     assert "--property=CPUWeight=20" in props
     assert "--property=IOWeight=20" in props
     assert "--property=MemoryAccounting=yes" in props
-    assert "MemorySwapMax" not in props  # swap allowed — the inverse invariant
+    assert "MemorySwapMax" not in props
 
 
 @pytest.mark.skipif(
@@ -2285,21 +2119,14 @@ def test_build_sandbox_props_is_inverse_of_audio_daemon_policy(tmp_path):
     reason="choom (util-linux) absent on this host; verified on the Linux Pi/CI",
 )
 def test_build_sandbox_oom_prefix_uses_choom_kill_me_first():
-    """The build's positive "kill me first" oom_score_adj is applied via choom
-    — the scope-compatible substitute for the OOMScoreAdjust exec property a
-    `systemd-run --scope` unit cannot take (the #922 deploy-breaker). choom
-    ships in util-linux, present on the Linux CI runner and the Pi.
-    (Fail-open when choom is absent is a one-line `command -v` guard in
-    build_sandbox_oom_prefix — the build runs without the bias, never blocked.)"""
+    """choom sets the oom_score_adj that a `systemd-run --scope` unit cannot take."""
     r = _run_contained_build("build_sandbox_oom_prefix")
     assert r.returncode == 0, r.stderr
     assert r.stdout.split() == ["choom", "-n", "900", "--"]
 
 
 def test_build_sandbox_props_hard_caps_are_opt_in(tmp_path):
-    """MemoryMax (hard kill) and RuntimeMaxSec are off by default — a
-    too-low cap would kill a legit single-TU compile or a slow Zero-2-W
-    build — but available when an operator opts in."""
+    """Off by default: a low cap kills a legitimate compile or a slow Zero 2 W build."""
     default = _build_sandbox_props(tmp_path)
     assert "MemoryMax" not in default
     assert "RuntimeMaxSec" not in default
@@ -2369,7 +2196,6 @@ def test_build_swap_setup_and_cleanup_use_high_priority_swap(tmp_path):
     ],
 )
 def test_a_low_memory_host_parks_its_audio_once(tmp_path, memtotal_kb, calls):
-    """The 415 MB board parks before apt, a 1 GB board at its first real build."""
     meminfo = tmp_path / "meminfo"
     meminfo.write_text(f"MemTotal:       {memtotal_kb} kB\n", encoding="utf-8")
 
@@ -2411,7 +2237,7 @@ def test_a_low_memory_host_parks_its_audio_once(tmp_path, memtotal_kb, calls):
 def test_only_an_unchanged_source_and_artifact_skip_the_build_and_the_park(
     tmp_path, source, artifact, step, did
 ):
-    """`replaced`: an installer from before the stamps built into the same path."""
+    """`replaced`: another installer built into the same path without a stamp."""
     inputs = tmp_path / "repo" / source
     inputs.parent.mkdir(parents=True)
     inputs.write_text("one\n", encoding="utf-8")
@@ -2532,7 +2358,6 @@ done
 
 
 def _systemd_run_stub(tmp_path: Path, rc: int) -> tuple[dict[str, str], Path]:
-    """A `systemd-run` first on PATH that records its argv and exits `rc`."""
     fake_bin = tmp_path / "bin"
     fake_bin.mkdir()
     argv_log = tmp_path / "systemd-run.argv"
@@ -2557,10 +2382,8 @@ def test_run_doctor_summary_bounds_the_core_doctor_and_returns_its_code(tmp_path
     assert "/opt/jasper/.venv/bin/jasper-doctor" in argv
     assert "--core" in argv
     assert "MemoryMax=96M" in argv
-    assert "RuntimeMaxSec=60" in argv  # not TimeoutStartSec; See ADR-0242.
+    assert "RuntimeMaxSec=60" in argv  # not TimeoutStartSec: See ADR-0242.
 
-
-# --- run_contained_build: graceful degradation, no double-run ----------
 
 def test_build_sandbox_active_false_when_disabled():
     r = _run_contained_build(
@@ -2571,8 +2394,6 @@ def test_build_sandbox_active_false_when_disabled():
 
 
 def test_build_sandbox_disabled_runs_command_directly():
-    """When disabled (CI/macOS/container path), the command runs verbatim
-    and unmodified."""
     r = _run_contained_build(
         "run_contained_build demo -- bash -c 'echo ran $((1+1))'",
         extra_env={"JASPER_BUILD_SANDBOX": "0"})
@@ -2581,8 +2402,7 @@ def test_build_sandbox_disabled_runs_command_directly():
 
 
 def test_build_sandbox_propagates_failure_without_double_run():
-    """A real build failure surfaces verbatim and is never masked by a
-    second uncontained run (the no-retry contract)."""
+    """A second, uncontained run would mask the failure."""
     r = _run_contained_build(
         "run_contained_build demo -- bash -c 'echo once; exit 3'",
         extra_env={"JASPER_BUILD_SANDBOX": "0"})
@@ -2591,11 +2411,7 @@ def test_build_sandbox_propagates_failure_without_double_run():
 
 
 def test_run_contained_build_invokes_systemd_run_scope_with_policy(tmp_path):
-    """Force containment with a stub systemd-run on PATH and assert the
-    invocation contract: --scope, the inverse-policy properties, the --
-    separator, and the verbatim command. Without this, a refactor could
-    silently re-add the OOMScoreAdjust property a --scope unit rejects, or
-    add a swap cap, and the rest of the suite would stay green."""
+    """A --scope unit rejects OOMScoreAdjust, and a build must have no swap cap."""
     bindir = tmp_path / "bin"
     bindir.mkdir()
     stub = bindir / "systemd-run"
@@ -2608,7 +2424,7 @@ def test_run_contained_build_invokes_systemd_run_scope_with_policy(tmp_path):
     meminfo.write_text("MemTotal:       1014768 kB\n", encoding="utf-8")
     env = os.environ.copy()
     env["PATH"] = f"{bindir}:{env['PATH']}"
-    env["JASPER_BUILD_SANDBOX"] = "1"  # force on; the stub satisfies command -v
+    env["JASPER_BUILD_SANDBOX"] = "1"  # the stub satisfies command -v
     env["JASPER_MEMINFO_FILE"] = str(meminfo)
     result = run_bash(
         ["-c",
@@ -2620,34 +2436,19 @@ def test_run_contained_build_invokes_systemd_run_scope_with_policy(tmp_path):
     args = [ln[len("ARG="):] for ln in result.stdout.splitlines()
             if ln.startswith("ARG=")]
     assert "--scope" in args
-    # The OOMScoreAdjust exec property a --scope unit rejects must NOT be here
-    # (the #922 deploy-breaker); the OOM bias rides choom in the command instead.
     assert not any("OOMScoreAdjust" in a for a in args)
     assert "--property=MemoryAccounting=yes" in args
-    # Inverse-policy: a build must never get a swap cap.
     assert not any("MemorySwapMax" in a for a in args)
-    # Command forwarded verbatim, after the -- separator.
     assert "--" in args
     assert args[-3:] == ["echo", "HELLO", "WORLD"]
 
 
-# --------------------------------------------------------------------------
-# Low-memory build park / unpark (issue #2178).
-#
-# These are BEHAVIOURAL: a fake `systemctl` on PATH models unit active and
-# enablement state, the real park/unpark/trap functions are sourced from the
-# installer libs, and the assertions read the OBSERVED final unit states. A
-# text-presence test cannot tell "restores the speaker" from "restores half of
-# it and leaves the box looking healthy while dead", which is exactly the shape
-# the first cut of this fix shipped.
-# --------------------------------------------------------------------------
+# Low-memory build park / unpark (#2178). The assertions read the final unit states of a
+# fake `systemctl`: a text check cannot tell a full restore from a half restore.
 
-# Models only the verbs the park path uses. Flags are ignored except `--now`
-# (which makes `disable` also stop the unit), so `is-active --quiet` and a bare
-# `is-active` behave alike. Exit codes follow systemd: `is-active` exits 3 when
-# inactive, `is-enabled` exits non-zero for a disabled unit while still printing
-# the state on stdout. `is-enabled` prints `enabled` unless the state dir says
-# otherwise, matching a normally-installed box.
+# Models only the verbs that the park path uses. Flags are ignored except `--now`. Exit
+# codes follow systemd: `is-active` exits 3 when inactive, `is-enabled` is non-zero for
+# a disabled unit but still prints the state (default `enabled`).
 _FAKE_SYSTEMCTL = """#!/usr/bin/env bash
 state="${JTS_FAKE_SYSTEMCTL_STATE}"
 printf '%s\\n' "$*" >>"${state}/calls"
@@ -2737,10 +2538,8 @@ esac
 exit 0
 """
 
-# Sources the real libs, forces the low-memory park on (it is gated on the
-# build swap, which depends on host MemTotal), arms the real EXIT trap, parks,
-# then runs the scenario. `mark_trap` lets a scenario split the call log into
-# "what the install did" and "what the trap did".
+# Forces the low-memory park on: `low_memory_host` depends on the host's MemTotal.
+# `mark_trap` marks the start of the EXIT trap's calls.
 _PARK_DRIVER = """set -euo pipefail
 # systemd-units.sh interpolates SYSTEMD_DIR into a top-level array literal, so
 # it must be set before the source (install.sh sets it at its own top).
@@ -2761,8 +2560,6 @@ eval "${JTS_SCENARIO}"
 
 
 class _ParkRun:
-    """Result of one park/abort/unpark cycle against the fake systemctl."""
-
     def __init__(self, returncode: int, stdout: str, stderr: str,
                  calls: list[str], active: set[str], syslog: str) -> None:
         self.returncode = returncode
@@ -2773,7 +2570,6 @@ class _ParkRun:
         self.syslog = syslog
 
     def trap_calls(self) -> list[str]:
-        """Calls made after the scenario marked its exit — i.e. by the trap."""
         assert "SENTINEL" in self.calls, "scenario did not call mark_trap"
         return self.calls[self.calls.index("SENTINEL") + 1:]
 
@@ -2811,8 +2607,7 @@ def _run_park_cycle(
     fake = bin_dir / "systemctl"
     fake.write_text(_FAKE_SYSTEMCTL, encoding="utf-8")
     fake.chmod(0o755)
-    # `_build_sandbox_log` mirrors every event to syslog via `logger`; capture
-    # what an operator would later grep out of the journal.
+    # `_build_sandbox_log` mirrors every event to syslog through `logger`.
     syslog = state / "syslog"
     logger = bin_dir / "logger"
     logger.write_text(
@@ -2839,10 +2634,8 @@ def _run_park_cycle(
         line for line in
         (state / "calls").read_text(encoding="utf-8").splitlines() if line
     ]
-    # Harness self-check. Without it a driver that dies while sourcing (an
-    # unbound variable, a moved lib) never parks anything, every unit is
-    # trivially still active, and the assertions below pass for the wrong
-    # reason.
+    # Harness self-check: a driver that dies while sourcing parks nothing, so every unit
+    # is still active and the tests pass for the wrong reason.
     assert "unbound variable" not in result.stderr, result.stderr
     assert any(call.startswith("stop ") for call in calls), (
         f"driver never reached the park; stderr={result.stderr!r}"
@@ -2858,16 +2651,9 @@ def _run_park_cycle(
 
 
 def test_aborted_install_restores_units_from_both_park_phases(tmp_path):
-    """An install that aborts must put back everything it stopped.
-
-    `park_units_before_build` stops units in two phases:
-    `park_audio_clients_for_core_graph_restart` (the renderers, the output
-    owner and mux) and then its own loop (the graph and the control plane).
-    Restoring only the second phase is the failure this fix exists to prevent
-    and is *worse* than restoring nothing: /system/ answers 200 so the box
-    looks healthy while it has no output owner and has vanished from AirPlay,
-    Spotify and Bluetooth. Observed twice on a Pi Zero 2 W (issue #2178).
-    """
+    """`park_units_before_build` stops units in two phases. To restore only the
+    second is worse than nothing: /system/ answers 200 while the speaker has no
+    output owner and no renderers (#2178)."""
     phase_one = [
         "shairport-sync.service",
         "nqptp.service",
@@ -2897,13 +2683,8 @@ def test_aborted_install_restores_units_from_both_park_phases(tmp_path):
 
 
 def test_park_stops_fanin_before_outputd(tmp_path):
-    """jasper-fanin must be stopped before jasper-outputd during the park.
-
-    With outputd gone and CamillaDSP free-running, fanin's mixer loop loses
-    its downstream pacer and its RT thread trips RLIMIT_RTTIME (SIGKILL)
-    within ~1s if it is still running when outputd stops. Regression pin for
-    park_units_before_build's explicit early fanin stop.
-    """
+    """With outputd gone, fanin's mixer loop loses its pacer and its RT thread trips
+    RLIMIT_RTTIME (SIGKILL) within ~1 s."""
     run = _run_park_cycle(
         tmp_path,
         active=["jasper-fanin.service", "jasper-outputd.service"],
@@ -2917,12 +2698,7 @@ def test_park_stops_fanin_before_outputd(tmp_path):
 
 
 def test_aborted_install_restores_the_graph_before_its_renderers(tmp_path):
-    """Restore order follows the units' own declared After= chain.
-
-    jasper-camilla is After=jasper-outputd jasper-fanin and jasper-mux is
-    After=jasper-fanin, so the output owner and the graph go back before the
-    renderers and the control plane that attach to them.
-    """
+    """The restore order follows the units' own After= chain."""
     run = _run_park_cycle(
         tmp_path,
         active=[
@@ -2952,12 +2728,7 @@ def test_aborted_install_restores_the_graph_before_its_renderers(tmp_path):
 
 
 def test_unpark_does_not_start_units_that_were_already_stopped(tmp_path):
-    """Restore exactly what was taken away.
-
-    A household that turned Spotify off at /sources/ has librespot stopped
-    before the install begins. A recovery path that starts every unit it knows
-    about would turn a source back on behind the household's back.
-    """
+    """An aborted install must not turn a source back on that the household turned off."""
     run = _run_park_cycle(
         tmp_path,
         active=["shairport-sync.service", "jasper-control.service"],
@@ -2970,14 +2741,8 @@ def test_unpark_does_not_start_units_that_were_already_stopped(tmp_path):
 
 
 def test_unpark_leaves_units_the_install_deliberately_disabled_alone(tmp_path):
-    """A recovery path must not undo a deliberate decision.
-
-    On a full-speaker -> streambox conversion, `park_streambox_brain_units`
-    `disable --now`s the brain surfaces *after* the low-memory snapshot was
-    taken. Restarting them from the trap would resurrect exactly what the
-    profile change just parked — and it fires on the SUCCESS path too, where
-    the trap always runs.
-    """
+    """On a full to streambox conversion, `park_streambox_brain_units` disables these
+    after the snapshot. The trap also runs on the success path."""
     brain = [
         "jasper-aec-init.service",
         "jasper-aec-reconcile.service",
@@ -2992,7 +2757,6 @@ def test_unpark_leaves_units_the_install_deliberately_disabled_alone(tmp_path):
     for unit in brain:
         assert unit not in started, f"{unit} was deliberately disabled"
         assert unit not in run.active
-    # The rest of the recovery still happened.
     assert "jasper-control.service" in run.active
     assert "shairport-sync.service" in run.active
 
@@ -3008,21 +2772,10 @@ def test_unpark_leaves_units_the_install_deliberately_disabled_alone(tmp_path):
 def test_unpark_skips_a_unit_this_install_turned_off(tmp_path, verb, state):
     """Every deliberate-off transition skips; `static` is not one of them.
 
-    `park_streambox_brain_units` only ever produces `disabled`, so `masked`
-    (an operator's own decision) needs its own case. `static` is what a
-    socket-activated unit with no [Install] directives reports, and must still
-    be restored: every wizard `.service` unit reports it.
-
-    `masked-runtime` is systemd's /run-scoped mask. No in-repo path produces
-    it today and it was NOT reproduced on hardware — it is carried purely so
-    the off-state vocabulary is complete, and this case is what stops a future
-    `mask --runtime` in the install from having its unit start-attempted and
-    reported as a failed restore instead of skipped as deliberate.
-
-    The state change happens *during* the scenario, i.e. after the park
-    snapshot. That is the shape the skip exists for: intent changed under the
-    install's own hand. A unit that was already off when it was parked is a
-    different case entirely — see the runtime-managed test below.
+    `static` is what a socket-activated unit with no [Install] section reports, such as
+    every wizard `.service`. `masked-runtime` is systemd's /run-scoped mask; no in-repo
+    path makes it. The state changes after the park snapshot: that is what tells "turned
+    off by this install" from "was already off".
     """
     run = _run_park_cycle(
         tmp_path,
@@ -3039,24 +2792,16 @@ def test_unpark_skips_a_unit_this_install_turned_off(tmp_path, verb, state):
     assert "librespot.service" not in started
     assert "librespot.service" not in run.active
     assert f"state={state}" in run.syslog, run.syslog
-    # `static` is not a deliberate-off state.
     assert "jasper-web.service" in run.active
     assert "jasper-control.service" in run.active
 
 
 def test_unpark_restores_a_running_unit_that_was_always_disabled(tmp_path):
-    """`disabled` is not evidence of intent when something else does the start.
+    """`disabled` is not intent; a CHANGE of enablement during the install is.
 
-    `jasper-snapclient`/`-snapserver` ship disabled and are never `enable`d —
-    on a bonded speaker `jasper-grouping-reconcile` starts them, so they are
-    RUNNING while `is-enabled` reports `disabled`. Skipping every unit that is
-    off at restore time strands exactly those: the reconciler is a
-    `WantedBy=multi-user.target` oneshot with no timer and no path unit, and
-    its in-install run is far past the abort point, so a bonded speaker stays
-    silent until someone reboots it (the 2026-06-11 jts3 incident shape).
-
-    What disqualifies a unit is its enablement CHANGING during the install,
-    not its being off. Unchanged here, so it must come back.
+    `jasper-snapclient` and `-snapserver` ship disabled and jasper-grouping-reconcile
+    starts them. That oneshot has no timer, so a bonded speaker would stay silent until
+    a reboot.
     """
     snapcast = ["jasper-snapclient.service", "jasper-snapserver.service"]
     run = _run_park_cycle(
@@ -3085,30 +2830,12 @@ def test_unpark_restores_a_running_unit_that_was_always_disabled(tmp_path):
 def test_unpark_reports_a_masked_unit_it_cannot_put_back(
     tmp_path, mask_state, remask
 ):
-    """Stopping a running-but-masked unit is not something to hide.
+    """A running but masked unit is stopped by the park, and systemd then refuses to
+    start it.
 
-    Masking does not stop a unit, so an operator can mask one and leave it
-    running. The park stops it anyway, and systemd then refuses to start a
-    masked unit. Since the enablement did not change under the install's hand,
-    this is not the deliberate-off skip — it is a unit the install took away
-    and cannot return, which has to reach the journal rather than pass as
-    `left off on purpose`.
-
-    The recovery the operator is handed must also be one that can work:
-    `systemctl start` on a masked unit fails exactly as the trap's attempt
-    just did, so the hint has to unmask first — and re-mask afterwards, or it
-    hands back a unit whose mask this recovery quietly deleted and which a
-    boot, a reconciler or another unit's `Wants=` can then start. The mask's
-    scope has to survive too: re-masking a `masked-runtime` unit without
-    `--runtime` would promote a /run-scoped mask to a permanent /etc one.
-
-    `masked-runtime` is systemd's documented /run-scoped mask and is exercised
-    here only through this fake — no in-repo path produces the state and it was
-    NOT reproduced on hardware. What the parameter pins is that all three
-    enablement case sites (park-time record, restore-time skip, and the
-    recovery hint's scope) share one vocabulary: drop `masked-runtime` from the
-    first two and this unit reads as "left off on purpose" instead of being
-    reported; drop it from the third and the recovery over-masks.
+    The enablement did not change, so this is a failed restore, not `left off on
+    purpose`. The hint must unmask first, then mask again in the same scope: a
+    `masked-runtime` unit re-masked without `--runtime` would get a permanent /etc mask.
     """
     run = _run_park_cycle(
         tmp_path,
@@ -3131,19 +2858,13 @@ def test_unpark_reports_a_masked_unit_it_cannot_put_back(
         "&& sudo systemctl start jasper-voice.service "
         f"&& sudo {remask}" in run.stderr
     ), run.stderr
-    # The rest of the recovery still happened.
     assert "jasper-control.service" in run.active
 
 
 def test_unpark_is_a_no_op_when_the_install_already_restarted_everything(
     tmp_path,
 ):
-    """The success path must not churn a live graph.
-
-    A normal install restarts these units itself; the trap then runs with
-    everything already back. It must issue no starts at all — the trap is
-    recovery, not a second restart pass.
-    """
+    """The trap is recovery, not a second restart pass."""
     units = [
         "shairport-sync.service",
         "jasper-outputd.service",
@@ -3165,12 +2886,6 @@ def test_unpark_is_a_no_op_when_the_install_already_restarted_everything(
 def test_unpark_logs_a_stable_event_token_when_a_unit_will_not_restart(
     tmp_path,
 ):
-    """"My speaker is dead" must leave something greppable behind.
-
-    A bare warning is invisible to `journalctl | grep event=`, so a failed
-    restore has its own stable token, and the summary carries the counts even
-    when nothing needed restoring.
-    """
     run = _run_park_cycle(
         tmp_path,
         active=["shairport-sync.service", "jasper-control.service"],
@@ -3185,19 +2900,15 @@ def test_unpark_logs_a_stable_event_token_when_a_unit_will_not_restart(
         "unit=shairport-sync.service recover=systemctl start "
         "shairport-sync.service" in run.syslog
     ), run.syslog
-    # Not masked, so the hint stays the plain start — the unmask branch must
-    # not leak onto every failure.
+    # Not masked, so the hint must stay the plain start.
     assert "unmask" not in run.stderr, run.stderr
     assert "unmask" not in run.syslog, run.syslog
-    # The summary carries counts even when the failure above happened.
     assert "event=build_sandbox.unpark " in run.syslog
     assert "restored=1 failed=1" in run.syslog, run.syslog
-    # jasper-control was restored despite the earlier failure.
     assert "jasper-control.service" in run.active
 
 
 def test_unpark_summary_records_the_zero_restored_case(tmp_path):
-    """`restored=0` must be distinguishable from the trap never running."""
     units = ["shairport-sync.service", "jasper-control.service"]
     restart = "; ".join(f"systemctl start {unit}" for unit in units)
     run = _run_park_cycle(
@@ -3220,47 +2931,19 @@ def test_unpark_summary_records_the_zero_restored_case(tmp_path):
 def test_install_exit_cleanup_preserves_the_installers_exit_status(
     tmp_path, scenario, expected
 ):
-    """The EXIT trap must not change the installer's exit status.
-
-    scripts/deploy-to-pi.sh gates the whole deploy on install.sh's status, so a
-    trap that turned a failed install green would be strictly worse than the
-    bug being fixed. This pins the observable contract across the exit shapes
-    the installer actually produces, not the implementation — note that the
-    `local rc=$?` capture inside `install_exit_cleanup` is deliberately NOT
-    falsifiable here, because every command in the trap is `|| true`-guarded
-    and the trap already ends 0 either way (see the comment on that function
-    for the measured A/B and the shape the capture does guard).
-    """
+    """scripts/deploy-to-pi.sh gates the whole deploy on this status."""
     run = _run_park_cycle(
         tmp_path,
         active=["shairport-sync.service", "jasper-control.service"],
         scenario=scenario,
     )
     assert run.returncode == expected, run.stderr
-    # The trap still ran, whatever the status.
     assert "shairport-sync.service" in run.active
 
 
 def test_exit_trap_still_unparks_when_swap_cleanup_fails(tmp_path):
-    """The `|| true` guards in the trap are what keep the unpark reachable.
-
-    `install_exit_cleanup` asserts in prose that its guards are load-bearing:
-    under `set -e` an unguarded failing command ABORTS the trap function, so
-    every step after it — including the unpark — simply never runs, and an
-    aborted install leaves the speaker dead. That is the exact failure the
-    handler exists to prevent, and nothing asserted it: removing the `|| true`
-    from `cleanup_build_swap || true` passed the whole suite.
-
-    It is not a hypothetical edit. `cleanup_build_swap` returns 0 on every path
-    today, but its `swapoff` step can genuinely fail on the low-memory box this
-    whole path exists for — it already logs `swapoff_failed` for that case — so
-    "make a failed swapoff fatal" is a plausible future change. This forces the
-    guard to survive it.
-
-    Measured on the harness's own shell (bash 3.2.57): with the guard, exit 5
-    and every unit back; with `cleanup_build_swap` bare, the trap aborts at
-    that line, the installer reports 1 instead of 5, and no unit is restored.
-    """
+    """Under `set -e` an unguarded failing command aborts the trap, so the unpark
+    never runs. `cleanup_build_swap || true` is that guard: `swapoff` can fail."""
     units = [
         "shairport-sync.service",
         "jasper-outputd.service",
@@ -3272,9 +2955,7 @@ def test_exit_trap_still_unparks_when_swap_cleanup_fails(tmp_path):
         scenario="cleanup_build_swap() { return 1; }; mark_trap; exit 5",
     )
 
-    # The installer's status still survives a failing cleanup step.
     assert run.returncode == 5, run.stderr
-    # ...and, the point of the guard, the unpark still ran.
     for unit in units:
         assert unit in run.active, (
             f"{unit} was left dead: a failing cleanup step aborted the trap "
@@ -3283,37 +2964,15 @@ def test_exit_trap_still_unparks_when_swap_cleanup_fails(tmp_path):
 
 
 def test_exit_trap_finishes_the_unpark_when_its_own_logging_fails(tmp_path):
-    """The trap's *second* `|| true` is what keeps the restore loop running.
+    """`_call_if_defined` runs the unpark under `|| true`, which suspends `set -e` for the
+    whole restore loop. Without it the first failing `_build_sandbox_log` strands every
+    unit after it.
 
-    The two guards in `install_exit_cleanup` do different jobs. The one on
-    `cleanup_build_swap` keeps the unpark REACHABLE (pinned above). The one on
-    `unpark_recorded_units` keeps it COMPLETABLE: a caller's `|| true`
-    suspends `set -e` for the callee's entire body, and that is the only reason
-    the unpark's three bare `_build_sandbox_log` calls — the deliberate-off
-    skip, the failed-restart report, and the closing summary — cannot abort the
-    loop. Remove it and the first failing log strands every unit after it.
-
-    The failed-restart log is the worst place for that to happen: it fires from
-    inside the per-unit helper, so the one unit that would not come back also
-    takes the whole remaining restore down with it, which is the #2178 failure
-    with extra steps. A `_build_sandbox_log` that logs and then returns
-    non-zero is the smallest faithful stand-in — as shipped it ends in
-    `logger ... || true` and cannot fail, so nothing else in the suite reaches
-    this path.
-
-    Measured on the harness's own shell (bash 3.2.57), six parked units with
-    `jasper-fanin.service` refusing to start: with the guard, exit 5, five of
-    six back and the summary emitted; with `unpark_recorded_units`
-    bare, exit 1, ONE of six back and no summary at all. Deliberately NOT
-    measured on the bash 5.2.x the installer runs under (no 5.x available on
-    the authoring host) — 3.2's `set -e` is the looser of the two, so an abort
-    seen here is expected to hold there, but that step is inference.
+    As shipped the log function cannot fail, so this stub is the only way to reach that
+    path.
     """
-    # Restore order is the JASPER_UNIT_UNPARK_FIRST entries that were
-    # parked — here jasper-outputd, jasper-fanin, jasper-camilla, jasper-mux
-    # (jasper-camilla-crossover is in that list but not running) — then the
-    # rest in park order. Failing the SECOND one restored puts four units
-    # behind the abort point.
+    # Restore order: the parked entries of JASPER_UNIT_UNPARK_FIRST, then the rest in
+    # park order. The SECOND one fails, so four units are behind the abort point.
     units = [
         "jasper-outputd.service",
         "jasper-fanin.service",
@@ -3335,13 +2994,11 @@ def test_exit_trap_finishes_the_unpark_when_its_own_logging_fails(tmp_path):
         ),
     )
 
-    # The failing branch really was exercised — otherwise the log stub never
-    # runs from inside the loop and this test proves nothing.
+    # Proof that the log stub ran from inside the loop.
     assert (
         "event=build_sandbox.unpark_failed "
         "unit=jasper-fanin.service" in run.syslog
     ), run.syslog
-    # Every unit ordered AFTER the failure still came back.
     for unit in units:
         if unit == "jasper-fanin.service":
             continue
@@ -3349,15 +3006,10 @@ def test_exit_trap_finishes_the_unpark_when_its_own_logging_fails(tmp_path):
             f"{unit} was left dead: a failing log inside the unpark aborted "
             f"the restore loop before reaching it. stderr={run.stderr!r}"
         )
-    # The summary is the last statement in the unpark, so its presence proves
-    # the loop ran to the end rather than unwinding.
+    # The summary is the last statement of the unpark: the loop ran to the end.
     assert "restored=5 failed=1" in run.syslog, run.syslog
-    # The operator still gets a hint for the unit that would not come back. An
-    # abort lands BETWEEN that log line and this warning, so the unguarded
-    # shape returns an entirely empty stderr — the one unit that needed a
-    # recovery command is the one whose recovery command is lost.
+    # An abort after the log line would lose this recovery command.
     assert "could not restart jasper-fanin.service" in run.stderr, run.stderr
-    # ...and the abort did not clobber the installer's status either.
     assert run.returncode == 5, run.stderr
 
 

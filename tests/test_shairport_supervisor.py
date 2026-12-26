@@ -20,9 +20,6 @@ from jasper.control.shairport_supervisor import (
 )
 
 
-# ---------- policy tests ----------
-
-
 class _FakeSupervisor(ShairportSupervisor):
     def __init__(self, **kw) -> None:
         super().__init__(
@@ -35,11 +32,8 @@ class _FakeSupervisor(ShairportSupervisor):
         self.gate_results: list = []
         self.restart_calls = 0
         self.now: float = 0.0
-        # Hermetic default: unit is enabled, so failing probes count
-        # toward a wedge exactly as before the disabled-idle guard.
+        # Enabled by default, so a failing probe counts toward a wedge.
         self.unit_disabled_result: bool = False
-        # Counts enablement reads so a test can pin that the healthy
-        # path never spawns the is-enabled subprocess.
         self.disabled_checks = 0
 
     async def is_shairport_unit_disabled(self) -> bool:
@@ -83,10 +77,7 @@ async def test_healthy_probe_keeps_counter_zero():
 
 
 async def test_healthy_probe_never_reads_enablement():
-    """The is-enabled subprocess runs only on a failing probe. A
-    working box must not spawn `systemctl is-enabled` every 30 s tick,
-    so the enablement read stays behind the `if ok: return` fast path.
-    """
+    """A working box must not start `systemctl is-enabled` every 30 s tick."""
     sup = _FakeSupervisor()
     sup.probe_results = [True, True, True]
     for _ in range(3):
@@ -110,7 +101,7 @@ async def test_threshold_triggers_restart_when_no_active_session():
         await sup._tick()
     assert sup.restart_calls == 1
     assert sup.restart_count == 1
-    assert sup.consecutive_failures == 0  # reset after action
+    assert sup.consecutive_failures == 0
 
 
 async def test_active_session_suppresses_restart():
@@ -155,10 +146,10 @@ async def test_rate_limit_blocks_second_restart_in_window():
     for _ in range(3):
         await sup._tick()
     assert sup.restart_calls == 1
-    sup.now = 300.0  # half-way through the window
+    sup.now = 300.0
     for _ in range(3):
         await sup._tick()
-    assert sup.restart_calls == 1  # still blocked
+    assert sup.restart_calls == 1
 
 
 async def test_rate_limit_allows_second_restart_after_window():
@@ -169,7 +160,7 @@ async def test_rate_limit_allows_second_restart_after_window():
     for _ in range(3):
         await sup._tick()
     assert sup.restart_calls == 1
-    sup.now = 700.0  # past window
+    sup.now = 700.0
     for _ in range(3):
         await sup._tick()
     assert sup.restart_calls == 2
@@ -185,8 +176,7 @@ async def test_probe_exception_is_counted_as_failure():
 
 
 async def test_gate_exception_fails_safe_to_active():
-    """An unknown error in the gate must NOT cause a restart — the
-    supervisor errs on 'don't disrupt a possibly-live listener.'"""
+    """The supervisor must not disrupt a listener that may be live."""
     sup = _FakeSupervisor(failure_threshold=3)
     sup.probe_results = [False] * 3
     sup.gate_results = [RuntimeError("dbus boom")]
@@ -199,9 +189,7 @@ async def test_gate_exception_fails_safe_to_active():
 async def test_dead_shairport_unit_bypasses_mpris_unknown_and_restarts(
     monkeypatch,
 ):
-    """If shairport is fully dead, MPRIS is unknown because there is no
-    live process/session to protect. The supervisor must count through
-    to restart instead of fail-safing to "active" forever."""
+    """A dead shairport also leaves MPRIS unknown, but there is no session to protect."""
     async def unknown_probe(*args, **kwargs):
         return None
 
@@ -227,7 +215,7 @@ async def test_dead_shairport_unit_bypasses_mpris_unknown_and_restarts(
             return False
 
         async def is_shairport_unit_disabled(self) -> bool:
-            return False  # crashed, not household-disabled
+            return False  # crashed, not disabled by the household
 
         async def restart_shairport(self) -> bool:
             self.restart_calls += 1
@@ -241,8 +229,7 @@ async def test_dead_shairport_unit_bypasses_mpris_unknown_and_restarts(
 
 
 async def test_disabled_unit_is_never_restarted(monkeypatch):
-    """The 2026-07-10 regression: AirPlay toggled OFF at /sources/
-    leaves shairport-sync is-enabled=disabled + inactive."""
+    """AirPlay toggled OFF at /sources/ leaves the unit disabled and inactive."""
     async def unknown_probe(*args, **kwargs):
         return None
 
@@ -275,7 +262,7 @@ async def test_disabled_unit_is_never_restarted(monkeypatch):
             return True
 
     sup = _DisabledUnitSupervisor()
-    for _ in range(6):  # two full thresholds' worth of failing ticks
+    for _ in range(6):  # two full thresholds
         await sup._tick()
     assert sup.restart_calls == 0
     assert sup.consecutive_failures == 0
@@ -283,9 +270,7 @@ async def test_disabled_unit_is_never_restarted(monkeypatch):
 
 
 async def test_reenabled_unit_resumes_wedge_recovery():
-    """Disable idles the counter without disarming the supervisor: once
-    the unit is enabled again, a real wedge must still count through to
-    a restart from a clean confidence window."""
+    """Disable idles the counter but does not disarm the supervisor."""
     sup = _FakeSupervisor(failure_threshold=3)
     sup.unit_disabled_result = True
     sup.probe_results = [False, False]
@@ -305,10 +290,7 @@ async def test_reenabled_unit_resumes_wedge_recovery():
 
 
 async def test_probe_idle_logs_once_per_disable_edge(caplog):
-    """`_tick` promises the probe_idle line edge-triggers: one line when
-    a disable is first attributed, silence on subsequent disabled ticks
-    (no journal spam against intended state), and a fresh line only
-    after a genuine re-enable → re-disable edge."""
+    """No journal spam against an intended state."""
     sup = _FakeSupervisor(failure_threshold=3)
     sup.unit_disabled_result = True
     sup.probe_results = [False] * 5
@@ -323,8 +305,7 @@ async def test_probe_idle_logs_once_per_disable_edge(caplog):
         ]
         assert len(idle_lines) == 1
 
-        # Re-enable (healthy probe clears the flag), then disable again:
-        # the fresh edge logs exactly once more.
+        # Enable (a healthy probe clears the flag), then disable again: a fresh edge.
         sup.unit_disabled_result = False
         sup.probe_results = [True]
         await sup._tick()
@@ -377,8 +358,7 @@ async def test_shairport_unit_probe_verdicts(monkeypatch, probe, returncode, std
 async def test_is_shairport_unit_disabled_fails_open_without_systemctl(
     monkeypatch,
 ):
-    """A broken enablement read must degrade to 'keep supervising', not
-    silently park the supervisor for an enabled unit."""
+    """A broken enablement read must not park the supervisor for an enabled unit."""
     async def boom(*args, **kwargs):
         raise FileNotFoundError("no such file: systemctl")
 
@@ -407,12 +387,8 @@ async def test_snapshot_keys_and_values():
     assert snap["restart_count"] == 0
 
 
-# ---------- default probe IO tests ----------
-
-
 @contextlib.asynccontextmanager
 async def _fake_rtsp_server(handler):
-    """Run a fake RTSP server on localhost:0 and yield its port."""
     server = await asyncio.start_server(handler, "127.0.0.1", 0)
     port = server.sockets[0].getsockname()[1]
     try:
@@ -452,7 +428,7 @@ async def test_default_probe_returns_false_on_non_200():
 
 
 async def test_default_probe_returns_false_on_connection_refused():
-    # Bind to a free port, then close, so connect() refuses.
+    # Bind to a free port, then close it, so connect() refuses.
     server = await asyncio.start_server(lambda r, w: None, "127.0.0.1", 0)
     port = server.sockets[0].getsockname()[1]
     server.close()
@@ -462,9 +438,8 @@ async def test_default_probe_returns_false_on_connection_refused():
 
 
 async def test_default_probe_returns_false_when_server_never_responds():
-    """The wedge signature: server accepts the connection but never
-    sends a response. Probe must time out and return False — and within
-    the configured `probe_timeout_sec`, not the OS default."""
+    """The wedge signature: the server accepts the connection but never answers. The
+    limit is `probe_timeout_sec`, not the OS default."""
     accepted, probed = asyncio.Event(), asyncio.Event()
 
     async def hang(reader, writer):
@@ -476,16 +451,14 @@ async def test_default_probe_returns_false_when_server_never_responds():
         sup = ShairportSupervisor(port=port, probe_timeout_sec=0.2)
         result = await asyncio.wait_for(sup.probe(), 5)
         probed.set()
-    assert accepted.is_set()  # confirms we measured a hang, not a refusal
+    assert accepted.is_set()  # a hang, not a refusal
     assert result is False
 
 
 async def test_default_is_session_active_fails_safe_when_busctl_missing(
     monkeypatch,
 ):
-    """Contract: gate returns True (fail-safe to active) when the
-    probe itself errors, so we never restart shairport on an unknown
-    DBus state. Pins the documented behaviour against a future refactor."""
+    """An unknown DBus state must never restart shairport."""
     async def boom(*args, **kwargs):
         raise FileNotFoundError("no such file: busctl")
 
@@ -497,8 +470,7 @@ async def test_default_is_session_active_fails_safe_when_busctl_missing(
 async def test_default_is_session_active_fails_safe_on_non_zero_exit(
     monkeypatch,
 ):
-    """Same fail-safe contract for the busctl-returned-non-zero case
-    (DBus service missing, property absent, etc.)."""
+    """For example: DBus service missing, property absent."""
     class _FakeProc:
         returncode = 1
 
@@ -514,8 +486,7 @@ async def test_default_is_session_active_fails_safe_on_non_zero_exit(
 
 
 async def test_wedge_restart_uses_the_broker_without_a_reset(monkeypatch):
-    """A wedge restart goes through the audited broker door with the two
-    AirPlay units, as one plain restart: no reset-failed leg."""
+    """One plain restart through the audited broker door, with no reset-failed leg."""
     calls: list[tuple] = []
 
     def fake_manage_units(*units, **kwargs):
@@ -537,7 +508,7 @@ async def test_wedge_restart_uses_the_broker_without_a_reset(monkeypatch):
 
 
 async def test_broker_refusal_does_not_count_as_restart(caplog, monkeypatch):
-    """A broker refusal is attempt-rate-limited but not counted as a restart."""
+    """A refusal still uses up the attempt rate limit."""
     def fake_manage_units(*units, **kwargs):  # noqa: ARG001
         return {"ok": False, "rc": 1, "stderr": "denied"}
 
@@ -605,9 +576,7 @@ def test_refused_follower_solo_fallback_keeps_airplay_supervision(monkeypatch):
 
 
 async def test_default_probe_sends_rfc_2326_options():
-    """Pins the wire format. If a future shairport tightens its parser,
-    we want the test to surface that rather than the probe silently
-    becoming a noop."""
+    """A shairport with a tighter parser must show up here, not as a dead probe."""
     received = bytearray()
     received_event = asyncio.Event()
 
@@ -627,20 +596,16 @@ async def test_default_probe_sends_rfc_2326_options():
 
 
 async def test_bonded_follower_parks_the_probe():
-    """The dumb-follower profile deliberately stops shairport-sync; the
-    wedge probe must idle (no probe, no WARN buildup, no restart) and
-    say so in the snapshot."""
+    """The dumb-follower profile stops shairport-sync on purpose."""
     sup = _FakeSupervisor(failure_threshold=3)
     sup.parked = True
     sup.shairport_parked_by_role = lambda: sup.parked  # type: ignore[method-assign]
-    # No probe_results scripted — a probe would pop an empty list and
-    # raise, so completing cleanly proves nothing probed.
+    # A probe would pop an empty `probe_results` list and raise.
     for _ in range(3):
         await sup._tick()
     assert sup.restart_calls == 0
     assert sup.consecutive_failures == 0
     assert sup.snapshot()["parked_by_role"] is True
-    # Un-park: probing resumes with a clean confidence window.
     sup.parked = False
     sup.probe_results = [True]
     await sup._tick()
@@ -659,10 +624,9 @@ _NAME_ABSENT_STDERR = (
     [
         (BusctlResult(0, b'v s "Playing"\n', b""), None, True),
         (BusctlResult(0, b'v s "Paused"\n', b""), None, False),
-        # No MPRIS bus name is a definite not-Playing: the gate does not
-        # suppress the restart and does not consult systemd.
+        # No MPRIS bus name is a definite not-Playing: systemd is not asked.
         (BusctlResult(1, b"", _NAME_ABSENT_STDERR), None, False),
-        # Unknown probe fails safe to "active" while the unit is alive.
+        # An unknown probe fails safe to "active" while the unit is alive.
         (None, True, True),
     ],
 )

@@ -25,10 +25,7 @@ RUNTIME_CRATES = (
 )
 
 _ASSERT_FAMILY_PAT = re.compile(r"\b(?:debug_)?assert(?:_eq|_ne)?!\(")
-# The panic-family constructs no marker can clear: their bare presence on a
-# line always disqualifies it, independent of what else is on that same
-# line. unreachable!/todo!/unimplemented! (issue #2251) join
-# .unwrap()/panic! here -- see the module docstring for why.
+# No marker clears these, whatever else is on the line (#2251).
 _BARE_PANIC_PAT = re.compile(
     r"\.unwrap\(\)|panic!|unreachable!|todo!|unimplemented!"
 )
@@ -40,17 +37,13 @@ _STRING_PAT = re.compile(r'"(?:[^"\\]|\\.)*"')
 _RAW_STRING_START_PAT = re.compile(
     r'(?<![A-Za-z0-9_])(?:br|cr|r)(?P<hashes>#{0,255})"'
 )
-# A char literal, never a lifetime (issue #2274): both open with ``'``,
-# but only a char literal closes with one, so requiring a closing quote
-# after exactly one char or escape leaves ``<'a>`` / ``&'static`` /
-# ``'outer:`` untouched. ``\u{..}`` escapes are matched whole because
-# they carry braces of their own.
+# Never a lifetime (#2274): both open with ``'``, but only a char literal closes after
+# one char or escape. ``\u{..}`` is matched whole because it has braces of its own.
 _CHAR_PAT = re.compile(r"'(?:\\u\{[0-9a-fA-F_]+\}|\\.|[^'\\])'")
 
 
 def _strip_literals(line: str) -> str:
-    """Blank out char and string literals so brace counting and comment
-    detection aren't confused by braces / ``//`` / quotes inside them."""
+    """Braces, ``//`` and quotes inside a literal must not confuse the brace count."""
     chars_stripped = _CHAR_PAT.sub(
         lambda match: "'" + " " * (len(match.group()) - 2) + "'", line
     )
@@ -61,8 +54,7 @@ def _strip_literals(line: str) -> str:
 
 
 def _split_comment(line: str) -> tuple[str, str]:
-    """The line's literal-blanked code and its raw ``//`` comment (or ""):
-    blanking first means a ``//`` inside a string reads as code."""
+    """Literals are blanked first, so a ``//`` inside a string reads as code."""
     stripped = _strip_literals(line)
     idx = stripped.find("//")
     if idx < 0:
@@ -71,17 +63,14 @@ def _split_comment(line: str) -> tuple[str, str]:
 
 
 class _SourceLine(NamedTuple):
-    """One line split in two: ``code`` with literals blanked, and the
-    ``//`` comment that actually opened one -- so a ``//`` inside a raw
-    string or a ``/* */`` block leaves ``comment`` empty."""
+    """A ``//`` inside a raw string or a ``/* */`` block leaves ``comment`` empty."""
 
     code: str
     comment: str
 
 
 def _strip_source_lines(lines: list[str]) -> list[_SourceLine]:
-    """Split each line while tracking Rust raw strings and block
-    comments across lines."""
+    """Raw strings and block comments can span lines."""
     result: list[_SourceLine] = []
     raw_close: str | None = None
     block_comment_depth = 0
@@ -151,9 +140,7 @@ def _strip_source_lines(lines: list[str]) -> list[_SourceLine]:
 
 
 def _cfg_test_spans(lines: list[str]) -> list[tuple[int, int]]:
-    """0-based inclusive line spans of ``#[cfg(test)]``-attributed items
-    (modules and functions), found by brace counting with char and
-    string literals stripped."""
+    """0-based inclusive line spans of ``#[cfg(test)]`` items."""
     source = _strip_source_lines(lines)
     spans: list[tuple[int, int]] = []
     i = 0
@@ -185,9 +172,7 @@ def _is_gated(line: _SourceLine) -> bool:
 
 
 def _is_audited(source: list[_SourceLine], n: int) -> bool:
-    """Whether a marker covers the site on line ``n``: inline on that line,
-    or alone -- no code of its own -- on the line directly above. An inline
-    marker audits only the site it shares a line with."""
+    """A marker covers its own line or, alone on a line, the line directly below."""
     if _MARKER_PAT.search(source[n].comment):
         return True
     above = source[n - 1] if n else None
@@ -197,8 +182,7 @@ def _is_audited(source: list[_SourceLine], n: int) -> bool:
 
 
 def _marker_is_orphaned(source: list[_SourceLine], n: int) -> bool:
-    """The mirror of _is_audited: a marker must have a gated construct on
-    its own line, or -- standing alone -- on the next one."""
+    """The mirror of ``_is_audited``."""
     if _is_gated(source[n]):
         return False
     if source[n].code.strip():
@@ -208,9 +192,7 @@ def _marker_is_orphaned(source: list[_SourceLine], n: int) -> bool:
 
 
 def _scan_source(rel: str, lines: list[str]) -> list[str]:
-    """One Rust source's unaudited panic-family constructs and orphaned
-    markers, as ``file:line: source`` strings, skipping ``#[cfg(test)]``
-    code."""
+    """Unaudited constructs and orphaned markers, as ``file:line: source``."""
     violations: list[str] = []
     source = _strip_source_lines(lines)
     spans = _cfg_test_spans(lines)
@@ -219,9 +201,7 @@ def _scan_source(rel: str, lines: list[str]) -> list[str]:
         return any(a <= n <= b for a, b in spans)
 
     for n, raw in enumerate(lines):
-        # Scanner soundness: every #[test] fn must sit inside a
-        # #[cfg(test)] span, or the classifier would mislabel
-        # its body as runtime code.
+        # A #[test] fn outside a #[cfg(test)] span would scan as runtime code.
         if "#[test]" in source[n].code and not in_test(n):
             violations.append(
                 f"{rel}:{n + 1}: #[test] outside a #[cfg(test)] "
@@ -244,14 +224,9 @@ def _scan_source(rel: str, lines: list[str]) -> list[str]:
 
 
 def _runtime_violations(rust_root: Path = REPO / "rust") -> list[str]:
-    """Scan the runtime crates for panic-capable constructs outside
-    ``#[cfg(test)]`` code that no audit marker covers, and for markers that
-    cover no such construct."""
     violations: list[str] = []
     for crate in RUNTIME_CRATES:
-        # Rust modules can live below src/ (for example
-        # jasper-fanin/src/mixer/direct_capture.rs). A shallow glob silently
-        # stopped enforcing this contract when code was split into a module.
+        # rglob: modules can live below src/ (jasper-fanin/src/mixer/direct_capture.rs).
         for path in sorted((rust_root / crate / "src").rglob("*.rs")):
             violations.extend(
                 _scan_source(
@@ -263,10 +238,8 @@ def _runtime_violations(rust_root: Path = REPO / "rust") -> list[str]:
 
 
 def test_bare_panic_pattern_covers_all_five_constructs() -> None:
-    """Issue #2251 gate SF1: RUNTIME_CRATES currently has zero live
-    unreachable!/todo!/unimplemented! occurrences, so the tree test would
-    stay green even if one of the five constructs -- or the whole
-    _BARE_PANIC_PAT category -- were silently dropped."""
+    """The tree holds no unreachable!/todo!/unimplemented!, so the tree test would
+    stay green if the pattern lost one (#2251)."""
     for construct in (
         ".unwrap()",
         'panic!("boom")',
@@ -277,28 +250,20 @@ def test_bare_panic_pattern_covers_all_five_constructs() -> None:
     ):
         assert _BARE_PANIC_PAT.search(construct), construct
 
-    # A comment mention and a string-literal mention both match the raw
-    # regex -- proving the strip step below is load-bearing, not a no-op.
+    # The raw pattern matches a mention in a comment or a string.
     comment_line = "/// see `unreachable!` for why this arm exists"
     string_line = 'log::warn!("todo!() called at {}", site);'
     assert _BARE_PANIC_PAT.search(comment_line)
     assert _BARE_PANIC_PAT.search(string_line)
 
-    # _split_comment is the per-line step inside _strip_source_lines,
-    # whose code half is what _scan_source() matches against; once run
-    # through it, neither line reads as a panic.
     assert not _BARE_PANIC_PAT.search(_split_comment(comment_line)[0])
     assert not _BARE_PANIC_PAT.search(_split_comment(string_line)[0])
 
 
-# Issue #2274: each entry is one line of a #[cfg(test)] module body,
-# carrying a quote construct the brace counter used to misread. `'}'` ended
-# the module early, so the test code below it scanned as runtime (the PR
-# #2264 incident); `'{'` held it open past its closing brace, swallowing --
-# and silently un-guarding -- the runtime code below; a stripper that
-# paired lifetime quotes off against each other would eat the `{` between
-# `&'a str>` and `' '`; and a char literal holding a double quote opens a
-# phantom string unless char literals are stripped first.
+# Each is one line of a #[cfg(test)] module body (#2274). `'}'` ended the module early,
+# so test code scanned as runtime; `'{'` held it open, so the runtime code below went
+# unchecked; lifetime quotes paired off against each other ate the `{` between
+# `&'a str>` and `' '`; a char literal with a double quote opened a phantom string.
 _SPAN_FIXTURE_LINES = {
     "closing-brace-char": "    const CLOSE: char = '}';",
     "opening-brace-char": "    const OPEN: char = '{';",
@@ -328,9 +293,6 @@ pub fn boom(x: Option<u32>) -> u32 {
 def test_quote_constructs_do_not_move_the_cfg_test_span(
     fixture: str,
 ) -> None:
-    """Brace counting must read code only: whatever quote construct a
-    ``#[cfg(test)]`` module's body holds, the span ends at that module's
-    own closing brace."""
     lines = (
         "#[cfg(test)]\nmod tests {\n"
         + _SPAN_FIXTURE_LINES[fixture]
@@ -387,8 +349,7 @@ pub fn boom() { panic!("live"); }
     assert [int(v.split(":")[1]) for v in violations] == [runtime_panic]
 
 
-# Each fixture is a function body (so line 1 is the fn header) and the
-# lines the gate must flag.
+# A function body (line 1 is the fn header), and the lines the gate must flag.
 _MARKER_FIXTURES: dict[str, tuple[str, list[int]]] = {
     "unmarked-expect": ('    x.expect("minted by this ledger");', [2]),
     "expect-marked-above": (
@@ -443,10 +404,6 @@ _MARKER_FIXTURES: dict[str, tuple[str, list[int]]] = {
 def test_the_marker_contract_is_what_clears_a_site(
     tmp_path: Path, fixture: str
 ) -> None:
-    """The gate walks a crate tree, so drive it against a temp one: an
-    unmarked site fails, a marker on the site's own line or alone directly
-    above it clears exactly that site, no marker clears an unmarkable
-    construct, and a marker over nothing is itself a violation."""
     body, flagged = _MARKER_FIXTURES[fixture]
     src = tmp_path / RUNTIME_CRATES[0] / "src"
     src.mkdir(parents=True)

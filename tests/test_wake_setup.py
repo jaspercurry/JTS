@@ -43,9 +43,6 @@ def _stage_bundled_asset(
     monkeypatch.setattr(wake_models, "_bundled_asset_path", fake_path)
 
 
-# ---------- Registry sanity -----------------------------------------------
-
-
 def test_registry_is_nonempty():
     assert len(wake_models.REGISTRY) > 0
 
@@ -56,31 +53,21 @@ def test_registry_keys_are_unique():
 
 
 def test_default_key_resolves():
-    """DEFAULT_KEY has to point at an entry — install.sh seeds
-    /var/lib/jasper/wake_model.env from it on fresh installs, and a
-    missing entry would crash the install at runtime."""
+    """install.sh seeds /var/lib/jasper/wake_model.env from it on a fresh install."""
     entry = wake_models.default()
     assert entry.key == wake_models.DEFAULT_KEY
 
 
 def test_at_least_one_bundled_entry():
-    """Keep at least one stock openWakeWord row in the user-facing
-    registry. install.sh stages those package-resource ONNX files
-    explicitly via OPENWAKEWORD_ASSETS."""
     assert any(e.bundled for e in wake_models.REGISTRY)
 
 
 def test_at_least_one_downloadable_entry():
-    """The whole point of the registry is to ship more than just the
-    openWakeWord-bundled set. A no-downloadable registry means the
-    PR's goal — drop-in Jarvis-without-Hey — wasn't actually wired."""
     assert any(e.download_url for e in wake_models.REGISTRY)
 
 
 def test_downloadable_entries_use_absolute_paths():
-    """Non-bundled entries must point at absolute paths under
-    /var/lib/jasper/wake/ so the daemon and the wizard agree on
-    where the file lives, regardless of cwd."""
+    """The daemon and the wizard must agree on the file, whatever the cwd."""
     for entry in wake_models.REGISTRY:
         if entry.download_url:
             assert os.path.isabs(entry.model), (
@@ -92,9 +79,7 @@ def test_downloadable_entries_use_absolute_paths():
 
 
 def test_bundled_entries_use_bare_names():
-    """openWakeWord resolves bare names like `hey_jarvis` against its
-    own package-resource bundle. install.sh owns those ONNX files via
-    OPENWAKEWORD_ASSETS, while the user-facing env var stays stable."""
+    """openWakeWord resolves a bare name against its own package bundle."""
     for entry in wake_models.REGISTRY:
         if entry.bundled:
             assert "/" not in entry.model
@@ -103,9 +88,7 @@ def test_bundled_entries_use_bare_names():
 
 
 def test_openwakeword_assets_are_pinned():
-    """Stock openWakeWord assets are local model files too. They should
-    be explicit and hash-checked instead of fetched by the package
-    helper at install time."""
+    """Hash-checked, not fetched by the openWakeWord helper at install time."""
     assets = list(wake_models.openwakeword_assets())
     assert assets
     filenames = [asset.filename for asset in assets]
@@ -130,8 +113,7 @@ def test_openwakeword_assets_are_pinned():
 
 
 def test_openwakeword_assets_cover_stock_model_names():
-    """Operator-set stock names should continue to work even when they
-    are not surfaced in the curated picker."""
+    """An operator-set stock name works even when the picker does not show it."""
     assets_by_key = {asset.key for asset in wake_models.openwakeword_assets()}
     assert {
         "hey_jarvis",
@@ -169,31 +151,21 @@ def test_lookup_by_key():
 
 
 def test_lookup_by_model():
-    """Reverse lookup — given a JASPER_WAKE_MODEL string, find the
-    registry entry. Used by the wizard to highlight the active row."""
     for entry in wake_models.REGISTRY:
         found = wake_models.by_model(entry.model)
         assert found is entry, f"by_model({entry.model!r}) didn't roundtrip {entry.key}"
-    # Custom paths return None so the wizard knows to render a
-    # "Custom: <path>" row instead of trying to highlight a built-in.
+    # None makes the wizard render its "Custom: <path>" row.
     assert wake_models.by_model("/some/hand-rolled/custom.onnx") is None
 
 
 def test_only_one_recommended_entry():
-    """More than one "recommended" badge would confuse the household.
-    Constrain the design to exactly one recommended row."""
+    """More than one "recommended" badge would confuse the household."""
     recs = [e for e in wake_models.REGISTRY if e.recommended]
     assert len(recs) == 1, f"expected exactly 1 recommended entry, got {[e.key for e in recs]}"
 
 
-# ---------- Pure helpers ---------------------------------------------------
-
-
 def test_active_model_prefers_state_over_env(monkeypatch):
-    """When wake_model.env has a value AND JASPER_WAKE_MODEL is in
-    the process env (operator set it in /etc/jasper/jasper.env), the
-    wizard's view of "active" is the wake_model.env value — that's
-    what the daemon will actually load."""
+    """wake_model.env is what the daemon loads."""
     monkeypatch.setenv("JASPER_WAKE_MODEL", "hey_mycroft")
     state = {"JASPER_WAKE_MODEL": "hey_jarvis"}
     assert wake_setup._active_model(state) == "hey_jarvis"
@@ -207,8 +179,6 @@ def test_active_model_falls_back_to_env(monkeypatch):
 def test_every_reader_of_an_unset_wake_model_resolves_the_registry_default(
     monkeypatch, tmp_path: Path,
 ):
-    """No wake file and no env value: the daemon, the picker, the control
-    status card and the install staging all name ``wake_models.default()``."""
     monkeypatch.delenv("JASPER_WAKE_MODEL", raising=False)
     monkeypatch.setenv("JASPER_VOICE_PROVIDER", "gemini")
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
@@ -226,8 +196,6 @@ def test_every_reader_of_an_unset_wake_model_resolves_the_registry_default(
 
 
 def test_is_available_for_present_bundled_asset(monkeypatch, tmp_path: Path):
-    """Bundled openWakeWord names are available only when install.sh
-    staged the matching package-resource ONNX file."""
     _stage_bundled_asset(monkeypatch, tmp_path)
     entry = wake_models.by_key("hey_jarvis")
     assert entry is not None
@@ -271,9 +239,6 @@ def test_is_available_for_present_external_file(tmp_path: Path):
     assert wake_models.is_available(fake) is True
 
 
-# ---------- Page render ----------------------------------------------------
-
-
 def test_index_html_renders_all_registry_entries():
     html = wake_setup._index_html({}).decode()
     for entry in wake_models.REGISTRY:
@@ -289,14 +254,11 @@ def test_index_html_marks_active_row(monkeypatch):
     monkeypatch.delenv("JASPER_WAKE_MODEL", raising=False)
     state = {"JASPER_WAKE_MODEL": "hey_mycroft"}
     html = wake_setup._index_html(state).decode()
-    # The "hey_mycroft" radio must be checked, the others must not be.
     active_idx = html.find('value="hey_mycroft"')
     assert active_idx >= 0
-    # Look just at the radio input tag for hey_mycroft.
     active_input_end = html.find(">", active_idx)
     active_input = html[active_idx - 100 : active_input_end + 1]
     assert "checked" in active_input
-    # And an "active" badge appears in the same row.
     assert '<span class="badge badge--ok">active</span>' in html
 
 
@@ -305,7 +267,6 @@ def test_index_html_marks_active_row(monkeypatch):
     pytest.param("alexa", id="model_no_longer_in_registry"),
 ])
 def test_index_html_renders_custom_row_for_unknown_active(monkeypatch, stored):
-    """A stored model the registry does not know shows as the Custom row."""
     monkeypatch.delenv("JASPER_WAKE_MODEL", raising=False)
     html = wake_setup._index_html({"JASPER_WAKE_MODEL": stored}).decode()
     assert f'value="{stored}"' not in html
@@ -314,8 +275,6 @@ def test_index_html_renders_custom_row_for_unknown_active(monkeypatch, stored):
 
 
 def test_index_html_renders_echo_status_card():
-    """The echo card is read-only status plus the firmware and commission
-    actions."""
     html = wake_setup._index_html({}).decode()
     assert "Echo cancellation" in html
     for dom_id in (
@@ -331,8 +290,6 @@ def test_index_html_renders_echo_status_card():
 
 
 def test_index_html_renders_microphone_status_card():
-    """The compact mic card gives a fresh install visibility into the
-    detected mic/topology without making users read env files."""
     html = wake_setup._index_html({}).decode()
     assert "Microphone" in html
     for dom_id in (
@@ -347,7 +304,6 @@ def test_index_html_renders_microphone_status_card():
 
 
 def test_index_html_includes_sensitivity_slider():
-    """Sensitivity is on /assistant/wake/ as a native wake-word tuning control."""
     html = wake_setup._index_html({}).decode()
     assert 'type="range"' in html
     assert 'name="sensitivity"' in html
@@ -365,21 +321,14 @@ def test_index_html_discloses_wake_event_recordings():
 
 
 def test_index_html_no_system_crosslink_for_wake_detection():
-    """The stale system-dashboard crosslink must not return now that
-    microphone and wake controls live together on /assistant/wake/."""
+    """The microphone and wake controls both live on /assistant/wake/."""
     html = wake_setup._index_html({}).decode()
     assert 'moved-panel' not in html
     assert '/system/' not in html
 
 
-# ---------- End-to-end HTTP exercise ---------------------------------------
-
-
 @pytest.fixture
 def running_server(tmp_path: Path, monkeypatch):
-    """Spin up the actual ThreadingHTTPServer on a kernel-picked port
-    so a request against it goes through the real handler — same
-    coverage shape as test_voice_setup."""
     state_path = str(tmp_path / "wake_model.env")
     monkeypatch.setattr(wake_models, "WAKE_MODEL_FILE", state_path)
     server = make_http_server(("127.0.0.1", 0), wake_setup._make_handler())
@@ -405,15 +354,13 @@ def test_http_post_save_persists_state(running_server, monkeypatch):
     from ._web_test_helpers import post_with_csrf
     base, state_path = running_server
     _stage_bundled_asset(monkeypatch, Path(state_path).parent)
-    # Stub the systemctl shellout — we don't want a unit test to
-    # actually try to restart jasper-voice.
     called = []
     monkeypatch.setattr(
         wake_setup, "restart_voice_daemon",
         lambda: RestartResult(called.append("restart") or RestartOutcome.RAN),
     )
     post_with_csrf(base, "/save", {"model": "hey_mycroft"})
-    # Wizard wrote the env file at mode 0644 (path-only, no secret).
+    # Mode 0644: the file holds a path, not a secret.
     assert os.path.exists(state_path)
     assert os.stat(state_path).st_mode & 0o777 == 0o644
     assert read_env_file(state_path) == {
@@ -481,9 +428,8 @@ def test_one_save_writes_the_model_and_the_sensitivity(
     pytest.param("hey_jarvis", id="not_downloaded"),
 ])
 def test_http_post_save_refusal_writes_nothing(running_server, monkeypatch, model):
-    """A refused save flashes and leaves the file and the daemon alone: a
-    `__custom__` or undownloaded model would crash voice at startup, and a
-    bad submit must not wipe a valid prior selection."""
+    """A `__custom__` or undownloaded model would crash voice at startup, and a bad
+    submit must not wipe a valid selection."""
     from ._web_test_helpers import post_with_csrf
     base, state_path = running_server
     _stage_bundled_asset(monkeypatch, Path(state_path).parent, present=False)

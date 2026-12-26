@@ -2,8 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Ring v2 R7b — the ACTIVE ring's citizenship contracts."""
-
 from __future__ import annotations
 
 import asyncio
@@ -107,8 +105,7 @@ OUTPUTD_CONFIG_RS = REPO / "rust/jasper-outputd/src/config.rs"
 
 
 def _apple_dongle_shipped_default(*groups):
-    """The shipped Apple sink with its ONE recorded child device; no groups
-    until the household declares a layout."""
+    """The shipped Apple sink with one recorded child device; no groups until a layout is declared."""
     return saved_topology(*groups, hardware=saved_hardware("apple_usb_c_dongle", card_id="A", child_devices=[{
         "child_id": "a",
         "device_id": "apple_usb_c_dongle",
@@ -118,7 +115,7 @@ def _apple_dongle_shipped_default(*groups):
 
 
 def _ring_file(path, *, sample_format, channels=2, period=128, n_slots=2):
-    """Write a VALID ring header at a chosen geometry (the attach-compared axes)."""
+    """A VALID ring header at a chosen geometry (the axes that attach compares)."""
     header = bytearray(ring_header._RING_HEADER_BYTES)
     for offset, value in (
         (ring_header._RING_OFF_MAGIC, 0x4A52_494E),
@@ -134,19 +131,15 @@ def _ring_file(path, *, sample_format, channels=2, period=128, n_slots=2):
 
 
 def _mono_two_way_preset():
-    """The jts3 shape: woofer + horn tweeter on one side."""
+    """The jts3 shape: woofer and horn tweeter on one side."""
     return ActiveSpeakerPreset.from_mapping(_two_way_preset())
 
 
-# --------------------------------------------------------------------------
-# 1. The name is the role carrier — and the SPELLING is load-bearing.
-# --------------------------------------------------------------------------
-
-
 def test_the_active_ring_name_does_not_contain_the_stereo_rings_name():
-    """The spelling that makes the whole design work, pinned in both directions."""
+    """The forbidden-token check matches substrings, so the active name must not contain the
+    stereo ring's name."""
     assert RING_PLAYBACK_DEVICE not in RING_ACTIVE_PLAYBACK_DEVICE
-    # And the near-miss that WOULD have self-blocked, so the reason is visible.
+    # This near-miss would block itself.
     assert RING_PLAYBACK_DEVICE in "jts_ring_playback_active"
     assert active_camilla_yaml.forbidden_playback_token(
         RING_ACTIVE_PLAYBACK_DEVICE
@@ -161,18 +154,12 @@ def test_the_active_ring_name_does_not_contain_the_stereo_rings_name():
 
 
 def test_no_legal_active_endpoint_holds_a_forbidden_token():
-    """An active graph carries post-crossover per-driver channels, so the
-    full-range stereo ring is a forbidden target, and the ACTIVE ring is the
-    one legal endpoint."""
+    """An active graph carries per-driver channels, so the full-range stereo ring is a forbidden
+    target."""
     assert OUTPUTD_LEGAL_ENDPOINT_DEVICES == {RING_ACTIVE_PLAYBACK_DEVICE}
     assert RING_PLAYBACK_DEVICE in FORBIDDEN_ACTIVE_PLAYBACK_TOKENS
     assert not [token for token in FORBIDDEN_ACTIVE_PLAYBACK_TOKENS
                 if token.lower() in RING_ACTIVE_PLAYBACK_DEVICE.lower()]
-
-
-# --------------------------------------------------------------------------
-# 2. Cross-language literals — four declarers, one spelling each.
-# --------------------------------------------------------------------------
 
 
 def test_the_active_ring_is_spelled_identically_everywhere():
@@ -199,11 +186,6 @@ def test_armed_vocabulary_is_the_daemons_switch_vocabulary(armed, values):
         assert ring_active_endpoint_armed(env) is armed, raw
 
 
-# --------------------------------------------------------------------------
-# 3. The width SPLIT (C-B1) — one field per ring end.
-# --------------------------------------------------------------------------
-
-
 ROLEFUL_CASES = [
     ("mono", "active_2_way", 2),
     ("mono", "active_3_way", 3),
@@ -226,24 +208,17 @@ def test_a_topology_has_ring_b_or_an_active_ring_never_both(topology, ring_b, ac
 
 
 def test_the_resolved_wire_carries_the_active_width_as_its_own_field():
-    """Ring A and Ring B do not move with it."""
     widths = [(wire.ring_a_channels, wire.ring_b_channels, wire.ring_active_channels) for wire in map(
         resolve_ring_wire, (_active_topology("stereo", "active_3_way"), _full_range_stereo()))]
     assert widths == [(2, 2, 6), (2, 2, None)]
 
 
-# --------------------------------------------------------------------------
-# 4. The endpoint accept-set (and the dangerous near-miss).
-# --------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize(("device", "channels", "cap", "answer"), [
     (RING_ACTIVE_PLAYBACK_DEVICE, 2, 8, (2, None, RING_ACTIVE_PLAYBACK_DEVICE)),
     (RING_ACTIVE_PLAYBACK_DEVICE, 6, 2, (None, "active_graph_width_out_of_range got=6 cap=2", None)),
-    # The one wrong device a real box could be pointed at: its full-range
-    # stereo program would open a per-driver DAC lane.
+    # Its full-range stereo program would open a per-driver DAC lane.
     (RING_PLAYBACK_DEVICE, 2, 8, (None, "active_outputd_lane_missing", None)),
-    # The graph every box commissioned before ADR-0100 still has on disk.
+    # The graph that a box commissioned before ADR-0100 still has on disk.
     (ACTIVE_OUTPUTD_PLAYBACK_DEVICE, 2, 8, (None, "active_outputd_lane_missing", None)),
 ], ids=["active-ring", "wider-than-the-dac", "stereo-ring", "retired-aloop-lane"])
 def test_outputd_accepts_only_the_active_ring_within_the_dacs_width(device, channels, cap, answer):
@@ -253,7 +228,7 @@ def test_outputd_accepts_only_the_active_ring_within_the_dacs_width(device, chan
 
 
 def test_the_accepted_device_rides_the_decision_so_the_marker_derives_from_it():
-    """One classification, two answers — never two classifications."""
+    """The marker derives from this decision, never from a second classification."""
     decision = OutputdActiveLaneDecision(ok=True, width=2, reason="x", endpoint_device=RING_ACTIVE_PLAYBACK_DEVICE)
     assert decision.to_dict()["endpoint_device"] == RING_ACTIVE_PLAYBACK_DEVICE
     assert OutputdActiveLaneDecision(ok=False, width=None, reason="x").endpoint_device is None
@@ -294,22 +269,15 @@ def test_runtime_env_writes_both_lane_keys_from_the_accepted_endpoint(
     values = read_env_file(target)
     assert values["JASPER_OUTPUTD_ACTIVE_LANE"] == lane
     assert values[OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR] == marker
-    # The ring path moves in the SAME write: outputd refuses a marker whose
-    # path has not followed it (exit 78), and this pass restarts outputd
-    # before the coupling pass runs.
+    # outputd refuses a marker whose path has not followed it (exit 78), and this pass restarts
+    # outputd before the coupling pass runs.
     assert values[OUTPUTD_RING_PATH_ENV_VAR] == expected_path
     assert not reconcile_outputd_lane.apply_audio_runtime_env(run)
 
 
-# --------------------------------------------------------------------------
-# 6. The transport SHAPE (E4).
-# --------------------------------------------------------------------------
-
-
 def test_the_marker_selects_the_transport_shape():
-    """The observed Camilla device is not an input, so no comparison derives its
-    expectation from the value it checks. Every declared shape is reachable;
-    the third is a DUMB bonded member's."""
+    """The observed Camilla device is not an input: no comparison may derive its expectation from
+    the value it checks. The third shape is a DUMB bonded member's."""
     shapes = {
         marker: transport_topology_for_coupling(outputd_env={marker: "1"} if marker else {})
         for marker in (None, OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR, DAC_CONTENT_LANE_ENV)
@@ -334,13 +302,8 @@ def test_the_active_ring_is_a_recognized_output_endpoint(tmp_path):
     assert evidence.devices["playback_device"] == RING_ACTIVE_PLAYBACK_DEVICE
 
 
-# --------------------------------------------------------------------------
-# 7. Arming stays EXPLICIT (C-B2 / R-SF4 / E2).
-# --------------------------------------------------------------------------
-
-
 def test_the_unattended_pass_asks_the_roleful_gate_first():
-    """The coarser refusal is the one an operator of a crossover box must read."""
+    """It is the refusal that the operator of a crossover box must read."""
     assert _ring_gates()[0][0] == "ring_roleful_unattended"
 
 
@@ -352,15 +315,15 @@ def _corrupt_topology(*_args, **_kwargs):
     (lambda topology: _applied(topology), True, ""),
     (lambda _topology: None, False, "no applied active-speaker profile"),
     (lambda topology: _applied(topology, topology_id="another-dac"), False, "ValueError"),
-    # A real DAC swap: the record is applied, the hardware moved under it.
+    # A real DAC swap: the hardware moved under the applied record.
     (lambda topology: _applied(topology, woofer="a-different-box"), False, "measurement_candidate_speaker_mismatch"),
     (None, False, "no applied active-speaker profile"),
 ], ids=["proven", "none-applied", "other-topology", "other-driver", "corrupt-record"])
 def test_the_unattended_arm_of_a_roleful_box_needs_a_baseline_for_these_drivers(
     monkeypatch, tmp_path, applied, ready, reason
 ):
-    """Whether the applied tune still matches the live graph is phase 0c's
-    question (``applied_profile_displacement``), not this gate's."""
+    """Whether the applied tune still matches the live graph is
+    ``applied_profile_displacement``'s question."""
     topology = _active_topology("mono", "active_2_way")
     monkeypatch.setenv("JASPER_ACTIVE_SPEAKER_SESSIONS_DIR", str(tmp_path / "sessions"))
     monkeypatch.setenv("JASPER_CAMILLA_STATEFILE", str(tmp_path / "absent.yml"))
@@ -386,9 +349,6 @@ def test_the_roleful_gate_admits_a_passive_box_and_no_box_it_cannot_read(monkeyp
     assert ring_readiness.ring_roleful_unattended_ready()[0] is ready
 
 
-# --- the proven arm (§4.7, owner ruling §12 decision 1) ----------------------
-
-
 def _applied(topology, *, woofer: str | None = None, topology_id: str | None = None):
     applied = _applied_profile(topology)
     snapshot = applied["recomposition_snapshot"]
@@ -401,15 +361,10 @@ def _applied(topology, *, woofer: str | None = None, topology_id: str | None = N
 
 
 def _corrupt_record(monkeypatch, tmp_path):
-    """Bytes that no UTF-8 reader accepts, for the real loader."""
+    """Bytes that no UTF-8 reader accepts."""
     record = tmp_path / "baseline_profile.json"
     record.write_bytes(b'{"status": "applied", "x": "\xff\xfe not utf-8"}')
     monkeypatch.setattr(baseline_profile, "baseline_profile_state_path", lambda *a, **k: record)
-
-
-# --------------------------------------------------------------------------
-# 8. The stale-file guard covers the third ring.
-# --------------------------------------------------------------------------
 
 
 def test_the_stale_active_ring_file_is_deleted_like_the_other_two(tmp_path, monkeypatch):
@@ -428,13 +383,8 @@ def test_the_stale_active_ring_file_is_deleted_like_the_other_two(tmp_path, monk
     assert (program.exists(), content.exists(), active.exists()) == (True, True, False)
 
 
-# --------------------------------------------------------------------------
-# 9. INERTNESS — nothing moves until an operator arms.
-# --------------------------------------------------------------------------
-
-
 def test_the_shipped_conf_d_leaves_the_active_width_to_the_renderer():
-    """The block ships STATIC at the ioplug's default width, with no key for it."""
+    """The block ships at the ioplug's default width, with no key for it."""
     body = RING_CONF.read_text(encoding="utf-8").split(f"pcm.{RING_ACTIVE_PLAYBACK_DEVICE} {{", 1)[1].split("}", 1)[0]
     assert "channels" not in body
     assert "period_frames 128" in body
@@ -471,7 +421,6 @@ def _active_emitters(preset):
 
 
 def test_the_emitters_default_to_the_aloop_queue_and_carry_the_rings_when_asked():
-    """Every emitter that TAKES the pair is checked."""
     emitters = _active_emitters(_mono_two_way_preset())
     assert len(emitters) == sum(
         "queuelimit" in inspect.signature(emit).parameters
@@ -498,7 +447,6 @@ def test_the_parked_emitter_takes_its_queue_from_its_governing_device():
 @pytest.mark.parametrize(("device", "width", "carried"), [
     (RING_ACTIVE_PLAYBACK_DEVICE, 1, False), (RING_ACTIVE_PLAYBACK_DEVICE, 2, True),
     (RING_ACTIVE_PLAYBACK_DEVICE, 8, True), (RING_ACTIVE_PLAYBACK_DEVICE, 9, False),
-    # Another device is never judged.
     (ACTIVE_OUTPUTD_PLAYBACK_DEVICE, 99, True),
 ])
 def test_the_active_ring_carries_two_to_eight_channels(device, width, carried):
@@ -516,31 +464,18 @@ def test_every_active_emitter_refuses_a_width_the_ring_cannot_carry(monkeypatch)
 
 
 def test_the_flat_lane_is_refused_on_a_roleful_box_so_its_ring_kwargs_cannot_stomp():
-    """``capture_kwargs_for_coupling`` answers STEREO-only, so every topology
-    with an active ring must refuse the lane those kwargs serve."""
+    """``capture_kwargs_for_coupling`` answers STEREO only, so a topology with an active ring
+    must refuse the lane."""
     assert capture_kwargs_for_coupling()["playback_device"] == RING_PLAYBACK_DEVICE
     blocks = [flat_program_graph_block(_active_topology(layout, mode)) for layout, mode, _width in ROLEFUL_CASES]
     assert {block and block[0] for block in blocks} == {FLAT_PROGRAM_GRAPH_PROTECTED_TWEETER}
     assert flat_program_graph_block(_full_range_stereo()) is None
 
 
-# --------------------------------------------------------------------------
-# 11. THE ARM SEQUENCE, END TO END (R7b panel round 2, B1 + B2).
-#
-# The panel's finding was not that a step was wrong — it was that the sequence
-# did not EXIST. The marker derives from the graph and the graph's device
-# derived from the marker: a fixed point that held in BOTH directions, so a box
-# could neither arm nor release, and every test pinned a state no writer
-# produced. These walk the REAL functions, in order, from the states a box is
-# actually in.
-#
-#   ARM:      baseline-reemit --endpoint ring
-#          -> jasper-audio-hardware-reconcile   (marker derives 1)
-#          -> jasper-fanin-coupling-reconcile shm_ring
-#
-# There is no ROLLBACK ordering: recovery is forward only, by re-arming, and a
-# roleful box on `loopback` is parked, not rolled back.
-# --------------------------------------------------------------------------
+# The arm sequence, end to end, on the REAL functions. The marker derives from the graph and the
+# graph's device from the marker, so a pin on one step alone can hold in a state that no writer
+# produces. Steps: baseline-reemit --endpoint ring, jasper-audio-hardware-reconcile (the marker
+# becomes 1), jasper-fanin-coupling-reconcile shm_ring. There is no rollback: arm again.
 
 
 def _never(*_args, **_kwargs):
@@ -548,7 +483,7 @@ def _never(*_args, **_kwargs):
 
 
 def _emit_active_baseline(preset, device, *, topology=None):
-    """Emit the complete device contract for this fixture."""
+    """The complete device contract for this fixture."""
     flat = {"gain_db": 0.0, "delay_ms": 0.0}
     return active_camilla_yaml.emit_active_speaker_baseline_config(
         preset, playback_device=device, **vars(active_emit_devices(device, topology=topology)),
@@ -619,9 +554,8 @@ def _measurement_graph(topology, *, playback_device=RING_ACTIVE_PLAYBACK_DEVICE)
 
 
 def _assert_ring_contract(graph: str, topology) -> None:
-    """Both ends of the ring, one wire, and its queue handshake: under shm_ring
-    fan-in writes Ring A alone, so a graph that moved only its sink captures a
-    device nobody writes, silent with every daemon healthy."""
+    """Fan-in writes Ring A alone, so a graph that moved only its sink captures a device nobody
+    writes: silent with every daemon healthy."""
     wire = resolve_ring_wire(topology)
     devices = yaml.safe_load(graph)["devices"]
     assert (devices["queuelimit"], devices["enable_rate_adjust"]) == (1, False)
@@ -636,8 +570,7 @@ def test_the_measurement_graph_names_both_ends_of_the_transport_it_rides():
     topology = mono_output_topology()
     _assert_ring_contract(_measurement_graph(topology), topology)
 
-    # A caller that names a non-ring sink gets the emitter's own answer, byte
-    # for byte.
+    # A non-ring sink gets the emitter's own answer, byte for byte.
     aloop_graph = _measurement_graph(topology, playback_device=ACTIVE_OUTPUTD_PLAYBACK_DEVICE)
     aloop = parse_camilla_devices_config(aloop_graph)
     assert (aloop["playback_device"], aloop["capture_device"], aloop["capture_format"]) == (
@@ -670,18 +603,18 @@ def test_every_emit_devices_field_reaches_the_emitter(tmp_path, monkeypatch):
 
 
 def _derived_marker(graph_yaml, topology, *, cap=8):
-    """Run the REAL marker derivation: graph bytes -> classification -> device."""
+    """The REAL marker derivation: graph bytes, classification, device."""
     graph = classify_bass_extension_graph(
         topology, evidence_source="desired", graph_text=graph_yaml, applied_baseline_state={})
     return _outputd_endpoint_width(graph, cap)[2]
 
 
 def test_the_arm_sequence_completes_from_an_unarmed_roleful_box(tmp_path, monkeypatch):
-    """ARM, walked from the state a real box is in: marker ABSENT."""
+    """From the state a real box is in: marker ABSENT."""
     topology, preset = _active_topology("mono", "active_2_way"), _mono_two_way_preset()
     with monkeypatch.context() as patch:
-        # The marker is unreadable throughout: a re-emit that resolves its own
-        # endpoint still reaches the ring, else the roleful path is manual.
+        # The marker is unreadable throughout: a re-emit that resolves its own endpoint still
+        # reaches the ring.
         patch.setattr("jasper.fanin.coupling.ring_active_endpoint_armed", _never)
         assert resolve_output_layout(topology, env={}).playback_device == RING_ACTIVE_PLAYBACK_DEVICE
 
@@ -693,11 +626,11 @@ def test_the_arm_sequence_completes_from_an_unarmed_roleful_box(tmp_path, monkey
         # Step 2: the hardware reconciler derives the marker FROM that graph.
         assert _derived_marker(ring_graph, topology) == RING_ACTIVE_PLAYBACK_DEVICE
 
-    # The marker set, the validator that reconciler runs accepts the candidate.
+    # The validator of that reconciler accepts the candidate.
     ok, lines = _validate_outputd_env(tmp_path, graph_yaml=ring_graph, topology=topology)
     assert ok, lines
 
-    # Step 3, preflight: the width gate COUNTS the graph step 1 wrote.
+    # Step 3, preflight: the width gate COUNTS the graph of step 1.
     monkeypatch.setattr(ring_readiness, "load_topology_for_wire", lambda: topology)
     monkeypatch.setattr(ring_assets, "RING_CONF_D", str(RING_CONF))
     ok, detail = ring_readiness.ring_edge_width_ready(
@@ -731,7 +664,7 @@ def test_coherence_names_only_the_end_that_is_off_the_ring(armed, capture, playb
 
 
 def _validate_outputd_env(tmp_path, *, graph_yaml: str, topology) -> tuple[bool, str]:
-    """Run the REAL validator the audio-hardware reconciler runs, marker armed."""
+    """The REAL validator of the audio-hardware reconciler, marker armed."""
     paths = {}
     for name, text in (
         ("graph", graph_yaml),
@@ -763,8 +696,7 @@ def test_an_armed_marker_over_a_graph_off_the_active_ring_fails(tmp_path, monkey
 
 
 def _reemit(monkeypatch, tmp_path, *args: str, applied: bool = True, allowed: bool = True):
-    """Run ``baseline-reemit --endpoint ring`` over a real artifact and statefile;
-    (its status, artifact text, statefile text, the durable writes, the device)."""
+    """``baseline-reemit --endpoint ring`` over a real artifact and statefile."""
     artifact, statefile = tmp_path / "baseline_candidate.yml", tmp_path / "outputd-statefile.yml"
     artifact.write_text("stale: true\n", encoding="utf-8")
     statefile.write_text("config_path: /somewhere/else.yml\n", encoding="utf-8")
@@ -808,8 +740,7 @@ def test_the_retired_aloop_endpoint_is_refused_by_the_parser_itself():
 
 
 def test_an_unrecognised_explicit_endpoint_raises_rather_than_auto_resolving():
-    """Omitting the endpoint is the auto answer and says so: a fall-through
-    would erase that split."""
+    """To omit the endpoint is the auto answer and says so: a fall-through would erase that split."""
     topology = _active_topology("mono", "active_2_way")
     for endpoint in ("bogus", "aloop"):
         with pytest.raises(ValueError):

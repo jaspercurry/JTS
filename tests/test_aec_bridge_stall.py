@@ -30,8 +30,6 @@ from jasper.voice.cues.registry import (
 )
 from tests._log_events import event_fields
 from tests._sounddevice_stub import stub_sounddevice
-# The voice daemon's boot-park pins own these fakes; both parks now play
-# through the same jasper.voice.cues.park seam, so they are shared, not re-rolled.
 from jasper.mics import xvf3800
 from tests._playout import FakeTts
 from tests.test_voice_input_gate import _ParkCues
@@ -41,8 +39,7 @@ PLAN = xvf3800.SQUARE_FIXED_150_210_PLAN
 
 
 class _AlwaysEmptyQ:
-    """Queue stub whose `get` always raises Empty without blocking.
-    Bypasses the real 1-second wait so the test runs in ms."""
+    """`get` raises Empty at once, without the real 1 s wait."""
 
     def get(self, timeout=None):
         raise Empty
@@ -55,10 +52,7 @@ class _AlwaysEmptyQ:
 
 
 class _ScriptedMicQ:
-    """Mic-queue stub driven by a list of (Empty | bytes) items.
-    When the script is exhausted, sets `_shutdown` and raises Empty
-    so the loop exits cleanly (no BridgeStalled needed).
-    """
+    """An exhausted script sets `_shutdown`: the loop exits without a BridgeStalled."""
 
     def __init__(self, script):
         self._script = list(script)
@@ -75,8 +69,6 @@ class _ScriptedMicQ:
         return item
 
     def get_nowait(self):
-        # Same semantics as get() but never blocks. Used by the
-        # raw0_q drain in _aec_loop.
         return self.get(timeout=0)
 
     def qsize(self):
@@ -142,7 +134,6 @@ def _frames(base: int, n: int = 4) -> list[bytes]:
 
 def _run_loop(mic_script, *, chip150=None, chip210=None, raw0_q=None,
               ref_q=None, config=None):
-    """Drive the real loop on the square plan with chip_aec_150 primary."""
     _aec_loop(
         ref_q or _AlwaysEmptyQ(),
         _ScriptedMicQ(mic_script),
@@ -188,8 +179,7 @@ def quiet_loop(monkeypatch):
 
 
 def test_raises_bridge_stalled_at_threshold(monkeypatch):
-    """N consecutive empty-mic seconds = `BridgeStalled` raised,
-    so `main()` returns 1 and systemd restarts us."""
+    """`main()` then returns 1 and systemd restarts the bridge."""
     monkeypatch.setenv("JASPER_AEC_STALL_RESTART_SEC", "3")
 
     with pytest.raises(BridgeStalled) as excinfo:
@@ -200,8 +190,7 @@ def test_raises_bridge_stalled_at_threshold(monkeypatch):
 
 
 def test_counter_resets_on_successful_frame(monkeypatch, quiet_loop):
-    """A 2-second stutter followed by a recovering mic stream must
-    NOT trip the 3-second threshold — only *consecutive* empties count."""
+    """Only *consecutive* empties count."""
     monkeypatch.setenv("JASPER_AEC_STALL_RESTART_SEC", "3")
 
     _run_loop([Empty, Empty, _pcm(1), Empty], chip150=[_pcm(2)])
@@ -217,9 +206,7 @@ def test_disabled_when_threshold_is_zero(quiet_loop):
 
 
 def test_aec_loop_forwards_the_primary_chip_beam_only(monkeypatch, quiet_loop):
-    """Four frames in -> one 1280-sample packet on :9876 carrying the primary
-    beam. No extra fixed-beam output opens, even with a stale per-beam device
-    left in the environment (ADR-0458)."""
+    """A stale per-beam device in the environment opens no extra output (ADR-0458)."""
     monkeypatch.setenv("JASPER_MIC_DEVICE_CHIP_AEC_210", "udp:9888")
     chip150, chip210 = _frames(1000), _frames(2000)
 
@@ -370,7 +357,6 @@ def test_usb_host_mic_routes_existing_raw0_without_changing_managed_voice(
 
 
 def test_usb_host_mic_raw0_never_falls_back_to_managed_voice(monkeypatch, quiet_loop):
-    """A missing comparison frame is skipped, not relabeled clean audio."""
     config = _usb_config(monkeypatch, "raw0")
     chip150 = _frames(1000)
 
@@ -400,15 +386,10 @@ def test_usb_host_mic_missing_selected_beam_falls_back_to_primary(
     }
 
 
-# ---------------------------------------------------------------------------
-# main()'s exit contract: a permanent fault parks, a transient restarts.
-#
-# jasper-aec-bridge.service carries RestartSec=5 / StartLimitBurst=4, so a
-# fault systemd counts as a failure spends the burst in ~20 s and comes back
-# to the same fault. The permanent faults exit
-# on codes the unit lists in SuccessExitStatus + RestartPreventExitStatus
-# (66 78) so the unit parks instead; BridgeStalled is transient and keeps 1.
-# ---------------------------------------------------------------------------
+# main()'s exit contract. jasper-aec-bridge.service has RestartSec=5 /
+# StartLimitBurst=4, so a permanent fault that systemd counts as a failure spends the
+# burst in ~20 s. Those faults exit on the unit's SuccessExitStatus +
+# RestartPreventExitStatus codes (66 78) and park; BridgeStalled is transient: exit 1.
 
 _MIC_DEVICE = "test-array"
 
@@ -502,9 +483,8 @@ def test_permanent_faults_park_on_a_code_the_unit_holds(
 def test_a_park_cue_that_cannot_play_still_parks_on_the_same_code(
     monkeypatch, tmp_path, caplog
 ):
-    """A dead output path must not take the park with it. The bridge starts
-    with only `After=`/`Wants=` on fan-in, so the socket the cue writes to can
-    legitimately be missing; the failure is named on the wire instead."""
+    """The bridge has only `After=`/`Wants=` on fan-in, so the socket that the cue
+    writes to can be missing."""
     _arm_park_cue(monkeypatch, cue_result=OSError("no output path"))
     _shape_no_beam_plan(monkeypatch, tmp_path)
 
@@ -517,7 +497,6 @@ def test_a_park_cue_that_cannot_play_still_parks_on_the_same_code(
 def test_a_stalled_loop_still_exits_1_so_systemd_restarts_the_bridge(
     monkeypatch, tmp_path
 ):
-    """The contrast the park codes rest on."""
     _arm_main(monkeypatch, tmp_path)
     monkeypatch.setattr(aec_bridge, "Heartbeat", lambda **kw: MagicMock())
     for name in ("outputd_ref_udp_thread", "mic_thread", "_bridge_stats_writer"):
@@ -531,20 +510,11 @@ def test_a_stalled_loop_still_exits_1_so_systemd_restarts_the_bridge(
     assert aec_bridge.main() == 1
 
 
-# ---------------------------------------------------------------------------
-# Slow-drip stall watchdog (_MicStarvationWatchdog) — the rate-based detector
-# that catches an intermittent trickle the consecutive-empty check misses.
-# Regression for the 2026-05-31 incident: the bridge ran ~13 h effectively
-# deaf (a frame every few seconds) without the continuous counter ever
-# reaching its threshold, so it never restarted.
-# ---------------------------------------------------------------------------
+# Each frame of a trickle resets the consecutive-empty count: the bridge once ran ~13 h
+# deaf without a restart. _MicStarvationWatchdog counts frames per window.
 
 
 def test_starvation_watchdog_flags_sustained_slow_drip(caplog):
-    """A mic delivering ~1 frame every 15 s (far below the per-window floor)
-    trips the watchdog after max_starved_windows windows — the failure mode
-    the consecutive-empty counter never catches, because each trickle resets
-    it."""
     wd = aec_bridge._MicStarvationWatchdog(
         window_sec=10.0, min_frames_per_window=10, max_starved_windows=3,
     )
@@ -560,13 +530,10 @@ def test_starvation_watchdog_flags_sustained_slow_drip(caplog):
     assert stalled_at is not None, "watchdog never escalated on a slow drip"
     # 3 starved windows of 10 s, scored at window boundaries.
     assert 29.0 <= stalled_at <= 41.0
-    # The collapse is visible in the journal, not a silent restart.
     assert any("mic starvation" in r.message for r in caplog.records)
 
 
 def test_starvation_watchdog_healthy_mic_never_trips():
-    """A full-rate mic (~12.5 frames/s) keeps every window well above the
-    floor — the watchdog must never escalate."""
     wd = aec_bridge._MicStarvationWatchdog(
         window_sec=10.0, min_frames_per_window=10, max_starved_windows=3,
     )
@@ -577,8 +544,7 @@ def test_starvation_watchdog_healthy_mic_never_trips():
 
 
 def test_starvation_watchdog_brief_blip_recovers():
-    """One starved window followed by recovery never reaches the consecutive
-    count — a brief ALSA stutter must not flap the daemon."""
+    """A brief ALSA stutter must not flap the daemon."""
     wd = aec_bridge._MicStarvationWatchdog(
         window_sec=10.0, min_frames_per_window=10, max_starved_windows=3,
     )
@@ -590,8 +556,6 @@ def test_starvation_watchdog_brief_blip_recovers():
 
 
 def test_starvation_watchdog_disabled_when_max_windows_zero():
-    """max_starved_windows=0 is the off switch — never escalates, even with a
-    totally dead mic."""
     wd = aec_bridge._MicStarvationWatchdog(max_starved_windows=0)
     for step in range(1000):
-        assert not wd.stalled(step * 1.0)   # no frames ever, still never trips
+        assert not wd.stalled(step * 1.0)
