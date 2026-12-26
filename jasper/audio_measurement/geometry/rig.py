@@ -20,7 +20,7 @@ from typing import Any, Iterable, Mapping
 from jasper.audio_measurement.response.gating import ENTANGLEMENT_SOURCE_DECLARED, f_entanglement_floor_hz
 from jasper.audio_measurement.response.null_walk import DEFAULT_SOUND_SPEED_M_S
 from jasper.platform.atomic_io import atomic_write_json
-from jasper.platform.json_fields import finite_float
+from jasper.platform.json_fields import CodedFieldError, finite_float
 
 DEFAULT_PATH = "/var/lib/jasper/measurement_geometry.json"
 
@@ -63,11 +63,10 @@ BOUNDARY_PRIOR_NULL_FLOOR_DB = -20.0
 _NULL_FLOOR_MAGNITUDE = 10.0 ** (BOUNDARY_PRIOR_NULL_FLOOR_DB / 20.0)
 
 
-class GeometryFieldError(ValueError):
+class GeometryFieldError(CodedFieldError):
     def __init__(self, field: str, message: str, *, declared: Mapping[str, float] | None = None,
                  limits: tuple[float, float] | None = None) -> None:
-        super().__init__(message)
-        self.field = field
+        super().__init__(message, field=field)
         #: The lowest and highest value of the field, when the value is outside them.
         self.limits = limits
         #: The refused file's values its fix declares again, so none is lost unseen (ADR-0388).

@@ -182,11 +182,14 @@ class CodedFieldError(ValueError):
     """A field refusal whose ``code`` a caller can branch on."""
 
     code: str  # Present only for an explicit code or a subclass default.
+    field: str  # Present only when the refusal names one.
 
-    def __init__(self, message: str, *, code: str | None = None) -> None:
+    def __init__(self, message: str, *, code: str | None = None, field: str | None = None) -> None:
         super().__init__(message)
         if code is not None:
             self.code = code
+        if field is not None:
+            self.field = field
 
 
 @dataclass(frozen=True)

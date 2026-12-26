@@ -21,8 +21,7 @@ from jasper.active_speaker.crossover.alignment_evidence import (
 )
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
 from jasper.active_speaker.bass.fit import (
-    BASS_BRIEF, BASS_CHOICES, BassRefused, bass_brief, bass_cost, bass_enclosures, bass_ladder,
-    bass_section, bass_source,
+    BASS_BRIEF, BASS_CHOICES, bass_brief, bass_cost, bass_enclosures, bass_ladder, bass_section, bass_source,
 )
 from jasper.active_speaker.tune.bank import CandidateBankRefusal
 from jasper.active_speaker.tune.base import program_charge_db
@@ -106,6 +105,7 @@ from jasper.audio_measurement.geometry.rig import DECLARED_GEOMETRY_UNREADABLE, 
 from jasper.audio_measurement.program_analysis.model import FIT_SAVED_TIMING_KEPT
 from jasper.audio_measurement.response.series_stats import magnitude_db
 from jasper.audio_measurement.program_analysis.timing_verification import timing_needs_hint
+from jasper.bass_extension.dynamic import DynamicBassDescriptorError
 from jasper.output.topology_store import load_output_topology
 from jasper.camilla.config_contract import DEFAULT_SAMPLE_RATE
 from jasper.platform.atomic_io import atomic_write_json, read_json_mapping
@@ -506,10 +506,10 @@ def _fit_bass(args: argparse.Namespace, raw_brief: Any) -> int:
         table, stopped = bass_ladder(source, brief)
         proposed = bass_section(source, brief) if "target_hz" in brief else None
         cost = bass_cost(proposed) if proposed else None
-    except BassRefused as exc:
+    except DynamicBassDescriptorError as exc:
         lead = (_box_lead(args) if str(exc.breach.get("at", "")).startswith("linkwitz_transform.source")
                 else ((TUNE, "fit", "bass", *_again(args)), "the price list: the targets this source allows"))
-        return failed(EXIT_REFUSED, exc.reason, str(exc), code=exc.reason,
+        return failed(EXIT_REFUSED, exc.code, str(exc), code=exc.code,
                       evidence={"section": "bass", "field": exc.field, **exc.breach}, next_call=lead)
     on = [*_on(args, {}), *(("--root", args.root) if args.root else ())]
     advisories = sealed_advisories(enclosures)

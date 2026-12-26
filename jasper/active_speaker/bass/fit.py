@@ -206,23 +206,11 @@ def bass_section(source: Mapping[str, Any], brief: Mapping[str, Any]) -> dict[st
             **{field.name: field.default for field in fields(DynamicBassDescriptor) if field.name in OPTIONAL_FIELDS}}
 
 
-class BassRefused(ValueError):
-    """A section the descriptor refuses: its code and field, and the number its bound refused."""
-
-    def __init__(self, error: DynamicBassDescriptorError) -> None:
-        super().__init__(str(error))
-        self.reason, self.field = error.reason, error.field
-        self.breach = error.breach
-
-
 def bass_cost(section: Mapping[str, Any]) -> dict[str, Any]:
     """The boost at the target and at the low bass bands' floors, by hertz, and the reserve the owner prices, dB.
     The threshold enters neither, so a section the engineer has not set one on is priced at full scale. Raises
-    :class:`BassRefused` for a section the descriptor refuses."""
-    try:
-        descriptor = as_dynamic_bass_descriptor({**section, "compressor_threshold_dbfs": COMPRESSOR_THRESHOLD_DBFS_MAX})
-    except DynamicBassDescriptorError as exc:
-        raise BassRefused(exc) from exc
+    :class:`DynamicBassDescriptorError` for a section the descriptor refuses."""
+    descriptor = as_dynamic_bass_descriptor({**section, "compressor_threshold_dbfs": COMPRESSOR_THRESHOLD_DBFS_MAX})
     points = sorted({descriptor.linkwitz_transform.target_hz, *(low for low, _ in BASS_BANDS_HZ[:3])})
     return {"boost_db": [[hz, round(db, 1)] for hz, db in zip(points, expected_boost_db(descriptor, points))],
             "reserve_db": round(dynamic_bass_gain_reserve_db(descriptor), 1)}
@@ -232,15 +220,15 @@ def bass_ladder(source: Mapping[str, Any], brief: Mapping[str, Any]) -> tuple[li
     """``[target_hz, reserve_db]`` from the source corner (no extension) down in thirds of an octave, each a
     section of its own: the brief's source, ``target_q`` and corners, every other field at its default, to the
     first target the descriptor refuses; with that rung's ``at_hz`` and ``code``, ``None`` for a full ladder. A
-    first rung whose transform it refuses raises :class:`BassRefused`: the source or the Q cannot be extended."""
+    first rung whose transform it refuses raises: the source or the Q cannot be extended."""
     table = [[source["hz"], 0.0]]
     for step in range(1, _LADDER_ROWS):
         target = round(source["hz"] / _THIRD_OCTAVE ** step, 1)
         try:
             table.append([target, bass_cost(bass_section(source, {**brief, "target_hz": target}))["reserve_db"]])
-        except BassRefused as exc:
+        except DynamicBassDescriptorError as exc:
             if step == 1 and exc.field == "linkwitz_transform":
                 raise
-            return table, {"at_hz": target, "code": exc.reason}
+            return table, {"at_hz": target, "code": exc.code}
     return table, None
 

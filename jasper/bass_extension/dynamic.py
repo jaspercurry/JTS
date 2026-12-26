@@ -16,7 +16,7 @@ from typing import Any
 from jasper.platform.biquad import (
     RESPONSE_SAMPLE_RATE_HZ, SHELF_Q, FilterSpec, biquad_response_complex, filter_response_complex, freq_trig,
 )
-from jasper.platform.json_fields import finite_float
+from jasper.platform.json_fields import CodedFieldError, finite_float
 
 # Only what refuses (ADR-0461); the taste ranges are the door's. The 10 Hz floors, the 200 Hz ceilings (the
 # high-pass sits below the detector corner) and the Q ceiling keep the reserve's grid (1 Hz to 23.85 kHz) on
@@ -43,14 +43,12 @@ _FIELDS = REQUIRED_FIELDS | OPTIONAL_FIELDS
 DYNAMIC_BASS_REFUSAL_REASONS = frozenset({"bass_descriptor_malformed"} | {f"bass_{name}_invalid" for name in _FIELDS})
 
 
-class DynamicBassDescriptorError(ValueError):
+class DynamicBassDescriptorError(CodedFieldError):
     """``breach``: the number a bound refused, as ``value``, ``limit`` and ``unit`` (``at`` names a transform's
     own field); empty when no number was refused."""
 
     def __init__(self, field: str, detail: str, breach: Mapping[str, Any] | None = None) -> None:
-        super().__init__(detail)
-        self.field = field
-        self.reason = f"bass_{field}_invalid" if field in _FIELDS else "bass_descriptor_malformed"
+        super().__init__(detail, field=field, code=f"bass_{field}_invalid" if field in _FIELDS else "bass_descriptor_malformed")
         self.breach: dict[str, Any] = dict(breach or {})
 
 

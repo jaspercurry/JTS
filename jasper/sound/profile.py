@@ -139,8 +139,7 @@ class SoundProfileRefused(CodedFieldError):
     code = "sound_profile_field_missing"
 
     def __init__(self, field: str) -> None:
-        super().__init__(f"sound profile has no {field}; save it again at /sound/eq/")
-        self.field = field
+        super().__init__(f"sound profile has no {field}; save it again at /sound/eq/", field=field)
 
 
 @dataclass(frozen=True)

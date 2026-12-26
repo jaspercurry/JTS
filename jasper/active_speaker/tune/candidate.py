@@ -32,7 +32,7 @@ from jasper.active_speaker.plan.vocabulary import POLARITY_INVERT, POLARITY_KEEP
 from jasper.audio_measurement.evidence_identity import EvidenceIdentityError, json_fingerprint
 from jasper.audio_measurement.response.null_walk import MAX_DSP_DELAY_US
 from jasper.audio_measurement.response.room_boundary import CEILING_SOURCES, ROOM_BOUNDARY_MAX_HZ, ROOM_BOUNDARY_MIN_HZ
-from jasper.bass_extension.dynamic import validate_dynamic_bass_descriptor
+from jasper.bass_extension.dynamic import DynamicBassDescriptorError, validate_dynamic_bass_descriptor
 from jasper.camilla.config_contract import DEFAULT_SAMPLE_RATE, VolumeLimitViolation, check_volume_limit
 from jasper.camilla.emit import fmt
 from jasper.camilla.graph_yaml import load_graph_yaml
@@ -404,8 +404,8 @@ class MeasuredCrossoverCandidate:
         if self.bass_extension:
             try:
                 dynamic_bass = validate_dynamic_bass_descriptor(self.bass_extension)
-            except ValueError as exc:
-                _refuse(getattr(exc, "reason"), str(exc))
+            except DynamicBassDescriptorError as exc:
+                _refuse(exc.code, str(exc))
             object.__setattr__(self, "bass_extension", dynamic_bass)
         if self.rear_calibration:
             document = _validated_rear_calibration(
