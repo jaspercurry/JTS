@@ -20,6 +20,7 @@ from types import MappingProxyType
 from typing import Any, Final, TypedDict, cast
 
 from jasper.platform.env_file import read_value
+from jasper.platform.env_load import parse_bool_value
 
 COUPLING_SHM_RING = "shm_ring"
 
@@ -146,11 +147,9 @@ def ring_active_endpoint_armed(env: "Mapping[str, str] | None" = None) -> bool:
 
 
 def switch_is_on(raw: "str | None") -> bool:
-    return (raw or "").strip().lower() in SWITCH_ON_WORDS
+    """Read one on/off env value the way both Rust daemons' ``env_switch`` reads it."""
+    return parse_bool_value(raw) is True
 
-
-#: The on-words of both Rust daemons' ``env_switch`` (``rust/jasper-env/src/lib.rs``).
-SWITCH_ON_WORDS = frozenset(("1", "true", "yes", "on", "enabled"))
 
 #: On or off, never a path: outputd has the path compiled in
 #: (:data:`jasper.route.dac_content_ring.DAC_CONTENT_RING_FILE`).

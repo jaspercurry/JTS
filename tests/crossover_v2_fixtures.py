@@ -13,7 +13,6 @@ import pytest
 from jasper.active_speaker.declaration import commission_preset
 from jasper.active_speaker.declaration import draft as declaration_draft
 from jasper.active_speaker.declaration import excitation_limits as excitation_safety_plan_mod
-from jasper.active_speaker.graph.output_route import ACTIVE_PLAYBACK_DEVICE_ENV
 from jasper.output.topology import (
     OutputTopology,
 )
@@ -848,7 +847,6 @@ def _production_host_seams(monkeypatch, tmp_path):
         "effective_sweep_duration_limit_s",
         lambda safety_profile, fingerprint: 6.0,
     )
-    monkeypatch.delenv(ACTIVE_PLAYBACK_DEVICE_ENV, raising=False)
     monkeypatch.setattr(
         v2evidence, "open_v2_evidence_store",
         lambda topology: (_AcceptingStore(tmp_path / "bundle"), "bundle-test"),

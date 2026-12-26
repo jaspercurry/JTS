@@ -156,8 +156,6 @@ async def test_commissioning_uses_current_draft_and_checks_protection_before_loa
 @pytest.mark.parametrize("route,code", [
     ("narrow", "active_playback_route_too_narrow"),
     ("missing", "baseline_playback_device_missing"),
-    ("direct", "baseline_output_handoff_not_supported"),
-    ("saved_ring", None),
 ])
 async def test_commissioning_and_declaration_refuse_unusable_routes(monkeypatch, commissioning_box, route, code):
     from dataclasses import replace
@@ -167,29 +165,29 @@ async def test_commissioning_and_declaration_refuse_unusable_routes(monkeypatch,
     from jasper.web import sound_active_speaker as web
 
     topology, cam = commissioning_box
-    declaration = load_tuning_declaration(topology)
-    if route in {"narrow", "missing"}:
-        dac = output_route._dac_by_id(topology.hardware.device_id)
-        dac = replace(dac, supports_active_outputd_lane=route == "narrow",
-                      active_outputd_lane_channels=1 if route == "narrow" else None)
-        monkeypatch.setattr(output_route, "_dac_by_id", lambda _: dac)
-    else:
-        monkeypatch.setenv(output_route.ACTIVE_PLAYBACK_DEVICE_ENV,
-                          declaration.playback_device if route == "saved_ring" else "hw:CARD=DAC,DEV=0")
-    if code:
-        with pytest.raises(MeasurementGraphRefused) as exc:
-            load_tuning_declaration(topology)
-        assert exc.value.code == code
-    else:
-        assert load_tuning_declaration(topology).playback_device == declaration.playback_device
+    dac = output_route._dac_by_id(topology.hardware.device_id)
+    dac = replace(dac, supports_active_outputd_lane=route == "narrow",
+                  active_outputd_lane_channels=1 if route == "narrow" else None)
+    monkeypatch.setattr(output_route, "_dac_by_id", lambda _: dac)
+    with pytest.raises(MeasurementGraphRefused) as exc:
+        load_tuning_declaration(topology)
+    assert exc.value.code == code
     reviewed = web._active_speaker_baseline_profile_payload()
     result = await web._active_speaker_baseline_profile_apply_payload(camilla_factory=lambda: cam)
-    if code:
-        assert reviewed["status"] == result["status"] == "blocked"
-        assert code in {issue["code"] for issue in result["issues"]}
-        assert cam.path is None
-    else:
-        assert result["status"] == "applied"
+    assert reviewed["status"] == result["status"] == "blocked"
+    assert code in {issue["code"] for issue in result["issues"]}
+    assert cam.path is None
+
+
+def test_a_saved_graph_may_name_only_the_device_of_the_route(commissioning_box):
+    from jasper.active_speaker.measurement_emit import load_tuning_declaration, MeasurementGraphRefused
+
+    topology, _ = commissioning_box
+    device = load_tuning_declaration(topology).playback_device
+    assert load_tuning_declaration(topology, playback_device=device).playback_device == device
+    with pytest.raises(MeasurementGraphRefused) as exc:
+        load_tuning_declaration(topology, playback_device="hw:CARD=DAC,DEV=0")
+    assert exc.value.code == "baseline_output_handoff_not_supported"
 
 
 @pytest.mark.parametrize("error_kind,code", [

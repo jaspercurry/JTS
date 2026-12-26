@@ -626,7 +626,7 @@ def test_the_arm_sequence_completes_from_an_unarmed_roleful_box(tmp_path, monkey
         # The marker is unreadable throughout: a re-emit that resolves its own endpoint still
         # reaches the ring.
         patch.setattr("jasper.fanin.coupling.ring_active_endpoint_armed", _never)
-        assert resolve_output_layout(topology, env={}).playback_device == RING_ACTIVE_PLAYBACK_DEVICE
+        assert resolve_output_layout(topology).playback_device == RING_ACTIVE_PLAYBACK_DEVICE
 
         # Step 1: baseline-reemit --endpoint ring declares the wire.
         armed_device, _source = _baseline_reemit_endpoint(topology, "ring")

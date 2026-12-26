@@ -174,15 +174,6 @@ def _camilladsp_binary() -> str | None:
     return shutil.which("camilladsp")
 
 
-def _volume_limit_safety_error(cfg_path: Path) -> VolumeLimitViolation | None:
-    """Return the hearing-ceiling refusal for a config file, else None."""
-    try:
-        check_volume_limit_file(cfg_path)
-    except VolumeLimitViolation as e:
-        return e
-    return None
-
-
 def validate_camilla_config(path: str | Path) -> CamillaConfigValidationResult:
     """Validate a config through CamillaDSP's CLI, plus the JTS
     ``devices.volume_limit`` ceiling, which ``--check`` does not enforce.
@@ -192,8 +183,9 @@ def validate_camilla_config(path: str | Path) -> CamillaConfigValidationResult:
     """
 
     cfg_path = Path(path)
-    limit_error = _volume_limit_safety_error(cfg_path)
-    if limit_error is not None:
+    try:
+        check_volume_limit_file(cfg_path)
+    except VolumeLimitViolation as limit_error:
         log_event(
             logger,
             "dsp.validate",
@@ -555,8 +547,7 @@ async def _rollback(
     *,
     state: DspApplyState,
     load_config: Callable[[str], Awaitable[bool]],
-    prior_config_path: str | None,
-    candidate_restore: tuple[Path, str] | None = None,
+    candidate_restore: tuple[Path, str] | None,
 ) -> None:
     """Put the prior graph back, and say honestly whether it went back.
 
@@ -569,6 +560,7 @@ async def _rollback(
     shape only: elsewhere the candidate is the graph CamillaDSP rejected, which
     is the evidence, and ``config_sha256`` must keep describing it.
     """
+    prior_config_path = state.prior_config_path
     if candidate_restore is not None and same_config_file(
         prior_config_path, candidate_restore[0]
     ):
@@ -650,14 +642,26 @@ async def apply_dsp_config(
         sound_filter_count=sound_filter_count,
     )
 
+    # Filled inside the lock, so a repair cannot race another writer.
+    candidate_restore: tuple[Path, str] | None = None
+
+    def settled(result: str, message: str) -> DspApplyError:
+        state.result = result
+        state.finished_at = utc_now_iso()
+        record_dsp_apply_state(state, state_path=state_path)
+        return DspApplyError(message, state)
+
+    async def rolled_back(prefix: str, message: str) -> DspApplyError:
+        await _rollback(
+            state=state, load_config=load_config, candidate_restore=candidate_restore,
+        )
+        return settled(_rollback_result(prefix, state), message)
+
     async with _dsp_apply_lock(
         CANONICAL_DSP_WRITER_LOCK_PATH,
         timeout_s=lock_timeout_s,
         source=source,
     ):
-        # Read inside the lock, so a repair cannot race another writer. Bound
-        # before the ``try`` so the ``finally`` can see it.
-        candidate_restore: tuple[Path, str] | None = None
         try:
             # The bytes of the running graph: an in-place apply has no other
             # rollback (see ``_rollback``). Without ``prepare`` the caller has
@@ -697,13 +701,12 @@ async def apply_dsp_config(
                         if "sound_filter_count" in metadata:
                             state.sound_filter_count = metadata["sound_filter_count"]
                 except Exception as e:  # noqa: BLE001
-                    state.result = "prepare_failed"
                     state.prepare_error = str(e)
                     # Half a graph is no evidence, unlike a rejected one.
                     _abandon_candidate(state, candidate_restore)
-                    state.finished_at = utc_now_iso()
-                    record_dsp_apply_state(state, state_path=state_path)
-                    raise DspApplyError(f"DSP config preparation failed: {e}", state) from e
+                    raise settled(
+                        "prepare_failed", f"DSP config preparation failed: {e}",
+                    ) from e
 
             state.config_sha256 = _sha256(candidate)
 
@@ -728,13 +731,9 @@ async def apply_dsp_config(
             validation = validate(candidate)
             state.validator = validation.to_dict()
             if not validation.ok_to_apply:
-                state.result = validation.status.value
                 _abandon_candidate(state, candidate_restore)
-                state.finished_at = utc_now_iso()
-                record_dsp_apply_state(state, state_path=state_path)
-                raise DspApplyError(
-                    _validation_failure_message(validation),
-                    state,
+                raise settled(
+                    validation.status.value, _validation_failure_message(validation),
                 )
 
             if expected_candidate_sha256 is not None:
@@ -744,11 +743,8 @@ async def apply_dsp_config(
                     state.config_sha256, expected_candidate_sha256
                 )
                 if proof_failure is not None:
-                    state.result, proof_message = proof_failure
                     _abandon_candidate(state, candidate_restore)
-                    state.finished_at = utc_now_iso()
-                    record_dsp_apply_state(state, state_path=state_path)
-                    raise DspApplyError(proof_message, state)
+                    raise settled(*proof_failure)
 
             state.phase = "load"
             record_dsp_apply_state(state, state_path=state_path)
@@ -758,16 +754,9 @@ async def apply_dsp_config(
                     raise RuntimeError("CamillaDSP rejected candidate config path")
             except Exception as e:  # noqa: BLE001
                 state.load_error = str(e)
-                await _rollback(
-                    state=state,
-                    load_config=load_config,
-                    prior_config_path=state.prior_config_path,
-                    candidate_restore=candidate_restore,
-                )
-                state.result = _rollback_result("load_failed", state)
-                state.finished_at = utc_now_iso()
-                record_dsp_apply_state(state, state_path=state_path)
-                raise DspApplyError(f"CamillaDSP reload failed: {e}", state) from e
+                raise await rolled_back(
+                    "load_failed", f"CamillaDSP reload failed: {e}",
+                ) from e
 
             if get_current_config_path is not None:
                 state.phase = "confirm"
@@ -780,17 +769,8 @@ async def apply_dsp_config(
                         )
                 except Exception as e:  # noqa: BLE001
                     state.confirm_error = str(e)
-                    await _rollback(
-                        state=state,
-                        load_config=load_config,
-                        prior_config_path=state.prior_config_path,
-                        candidate_restore=candidate_restore,
-                    )
-                    state.result = _rollback_result("confirm_failed", state)
-                    state.finished_at = utc_now_iso()
-                    record_dsp_apply_state(state, state_path=state_path)
-                    raise DspApplyError(
-                        f"CamillaDSP reload confirmation failed: {e}", state
+                    raise await rolled_back(
+                        "confirm_failed", f"CamillaDSP reload confirmation failed: {e}",
                     ) from e
 
             state.phase = "persist"
@@ -798,17 +778,9 @@ async def apply_dsp_config(
                 await _maybe_call(persist)
             except Exception as e:  # noqa: BLE001
                 state.persist_error = str(e)
-                await _rollback(
-                    state=state,
-                    load_config=load_config,
-                    prior_config_path=state.prior_config_path,
-                    candidate_restore=candidate_restore,
-                )
-                state.result = _rollback_result("persist_failed", state)
-                state.finished_at = utc_now_iso()
-                record_dsp_apply_state(state, state_path=state_path)
-                raise DspApplyError(
-                    f"DSP config applied but state persistence failed: {e}", state
+                raise await rolled_back(
+                    "persist_failed",
+                    f"DSP config applied but state persistence failed: {e}",
                 ) from e
 
             if state.active_config_path is None:

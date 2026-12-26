@@ -9,7 +9,6 @@ from pathlib import Path
 
 import pytest
 
-from jasper.route import settings as audio_settings
 from jasper.output.dac import APPLE_USB_C_DONGLE_ID
 from jasper.route.runtime_overrides import (
     DEFAULT_AUDIO_RUNTIME_OVERRIDES_PATH,
@@ -18,18 +17,21 @@ from jasper.route.runtime_overrides import (
 from jasper.route.settings import (
     AUDIO_ROUTE_PROFILE_KEY,
     DEFAULT_OUTPUTD_DAC_BUFFER_FRAMES,
+    FANIN_INPUT_BUFFER_KEY,
     FANIN_USB_DIRECT_PERIOD_KEY,
     OUTPUTD_DAC_BUFFER_KEY,
+    OUTPUTD_LATENCY_KEYS,
     OUTPUTD_MIN_BUFFER_PERIOD_MULTIPLIER,
     ROUTE_USB_LOW_LATENCY_48K,
     outputd_dac_buffer_pair_error,
     outputd_env_buffer_pair_error,
 )
 from jasper.route.plan import build_audio_runtime_plan
-from jasper.camilla.config_contract import DEFAULT_TARGET_LEVEL
+from jasper.platform.env_load import BASE_ENV_PATH, FANIN_ENV_PATH
 
 
 ROOT = Path(__file__).resolve().parents[1]
+_CHUNK_KEY = "JASPER_CAMILLA_CHUNKSIZE"
 
 
 def test_plan_uses_dac_profile_floor_as_intended_source():
@@ -44,114 +46,69 @@ def test_plan_uses_dac_profile_floor_as_intended_source():
     assert plan.warnings == ()
 
 
-def test_operator_env_wins_but_duplicate_generated_home_warns():
+_PACKAGED = ("packaged_default", "packaged systemd/Camilla default")
+_FLOOR = ("device_profile", f"DacProfile:{APPLE_USB_C_DONGLE_ID}")
+_FANIN_PACKAGED = ("packaged_default", "packaged fan-in default")
+_OPERATOR = ("operator_env", BASE_ENV_PATH)
+_FANIN_ENV = ("generated_env", FANIN_ENV_PATH)
+_OVERRIDE = ("lab_override", DEFAULT_AUDIO_RUNTIME_OVERRIDES_PATH)
+
+
+@pytest.mark.parametrize(
+    ("key", "override", "operator", "generated", "value", "origin", "warnings"),
+    [
+        # outputd's keys: override, operator, profile floor, default. The generated
+        # value is only compared with the answer.
+        (OUTPUTD_DAC_BUFFER_KEY, "384", "512", "256", 384, _OVERRIDE, 2),
+        (OUTPUTD_DAC_BUFFER_KEY, "384", None, None, 384, _OVERRIDE, 0),
+        (OUTPUTD_DAC_BUFFER_KEY, "bad", "512", None, 512, _OPERATOR, 2),
+        (OUTPUTD_DAC_BUFFER_KEY, None, "512", None, 512, _OPERATOR, 0),
+        (OUTPUTD_DAC_BUFFER_KEY, None, "512", "256", 512, _OPERATOR, 1),
+        (OUTPUTD_DAC_BUFFER_KEY, None, "0", "256", 256, _FLOOR, 2),
+        (OUTPUTD_DAC_BUFFER_KEY, None, None, "256", 256, _FLOOR, 0),
+        (OUTPUTD_DAC_BUFFER_KEY, None, None, "3072", 256, _FLOOR, 1),
+        (OUTPUTD_DAC_BUFFER_KEY, None, None, None, 256, _FLOOR, 1),
+        (_CHUNK_KEY, None, None, "1024", 1024, _PACKAGED, 0),
+        (_CHUNK_KEY, None, None, "512", 1024, _PACKAGED, 1),
+        (_CHUNK_KEY, None, None, None, 1024, _PACKAGED, 0),
+        # fan-in's keys: fan-in loads fanin.env after jasper.env.
+        (FANIN_INPUT_BUFFER_KEY, None, "8192", None, 8192, _OPERATOR, 0),
+        (FANIN_INPUT_BUFFER_KEY, None, "8192", "6144", 6144, _FANIN_ENV, 1),
+        (FANIN_INPUT_BUFFER_KEY, None, "8192", "bad", 8192, _OPERATOR, 2),
+        (FANIN_INPUT_BUFFER_KEY, None, None, None, 4096, _FANIN_PACKAGED, 0),
+        # No daemon reads an override of a fan-in key, so the plan shows none.
+        (FANIN_INPUT_BUFFER_KEY, "8192", None, None, 4096, _FANIN_PACKAGED, 0),
+        # The period has the bounds of the Rust daemon.
+        (FANIN_USB_DIRECT_PERIOD_KEY, None, None, "31", 256, _FANIN_PACKAGED, 1),
+        (FANIN_USB_DIRECT_PERIOD_KEY, None, None, "32", 32, _FANIN_ENV, 0),
+        (FANIN_USB_DIRECT_PERIOD_KEY, None, None, "1024", 1024, _FANIN_ENV, 0),
+        (FANIN_USB_DIRECT_PERIOD_KEY, None, None, "1025", 256, _FANIN_PACKAGED, 1),
+    ],
+)
+def test_a_setting_takes_its_first_valid_layer(
+    key, override, operator, generated, value, origin, warnings
+):
+    def layer(raw):
+        return {} if raw is None else {key: raw}
+
+    outputd_key = key in OUTPUTD_LATENCY_KEYS
     plan = build_audio_runtime_plan(
-        base_env={"JASPER_CAMILLA_CHUNKSIZE": "512"},
-        outputd_env={"JASPER_CAMILLA_CHUNKSIZE": "256"},
+        base_env={AUDIO_ROUTE_PROFILE_KEY: ROUTE_USB_LOW_LATENCY_48K, **layer(operator)},
+        outputd_env=layer(generated) if outputd_key else {},
+        fanin_env={} if outputd_key else layer(generated),
+        overrides=layer(override),
         profile_id=APPLE_USB_C_DONGLE_ID,
         route_mode="solo",
     )
 
-    setting = plan.setting("JASPER_CAMILLA_CHUNKSIZE")
-    assert setting.value == 512
-    assert setting.source_kind == "operator_env"
-    assert any("one knob has two homes" in warning for warning in plan.warnings)
-
-
-def test_lab_override_wins_over_operator_and_profile_floor():
-    plan = build_audio_runtime_plan(
-        base_env={"JASPER_CAMILLA_CHUNKSIZE": "512"},
-        outputd_env={"JASPER_CAMILLA_CHUNKSIZE": "256"},
-        overrides={"JASPER_CAMILLA_CHUNKSIZE": "384"},
-        profile_id=APPLE_USB_C_DONGLE_ID,
-        route_mode="solo",
-        override_label="/var/lib/jasper/audio_runtime_overrides.json",
-    )
-
-    setting = plan.setting("JASPER_CAMILLA_CHUNKSIZE")
-    assert setting.value == 384
-    assert setting.source_kind == "lab_override"
-    assert setting.override_value == "384"
-    assert any("lab override" in warning for warning in plan.warnings)
-
-
-def test_profile_floor_wrapper_preserves_layer_precedence_and_warnings():
-    key = "JASPER_CAMILLA_TARGET_LEVEL"
-    base_label = "/etc/jasper/jasper.env"
-    override_label = "/var/lib/jasper/audio_runtime_overrides.json"
-    generated_label = "/var/lib/jasper/outputd.env"
-
-    setting = audio_settings.resolve_profile_floor_int(
-        key=key,
-        default=1024,
-        floor_value=1536,
-        base_env={key: "512"},
-        override_env={key: "384"},
-        generated_env={key: "256"},
-        base_label=base_label,
-        override_label=override_label,
-        generated_label=generated_label,
-        profile_id=APPLE_USB_C_DONGLE_ID,
-    )
-
-    assert setting.value == 384
-    assert setting.source_kind == "lab_override"
-    assert setting.override_value == "384"
-    assert setting.operator_value == "512"
-    assert setting.generated_value == "256"
-    assert setting.warnings == (
-        f"{key} is set in both {base_label} and {generated_label}; "
-        "one knob has two homes",
-        f"{key} lab override in {override_label} is active; it intentionally "
-        "wins over env/profile values",
-    )
-
-    policy_setting = audio_settings.resolve_profile_floor_int(
-        key=key,
-        default=1024,
-        floor_value=1536,
-        base_env={},
-        override_env={},
-        generated_env={key: "1024"},
-        base_label=base_label,
-        override_label=override_label,
-        generated_label=generated_label,
-        profile_id=APPLE_USB_C_DONGLE_ID,
-    )
-    assert policy_setting.value == 1536
-    assert policy_setting.source_kind == "device_profile"
-    assert policy_setting.warnings == (
-        f"{key} in {generated_label} is 1024, but the "
-        f"{APPLE_USB_C_DONGLE_ID} profile floor is 1536; rerun "
-        "audio hardware reconcile",
-    )
-
-
-def test_invalid_lab_override_is_ignored_with_warning():
-    plan = build_audio_runtime_plan(
-        overrides={"JASPER_CAMILLA_TARGET_LEVEL": "bad"},
-        profile_id=APPLE_USB_C_DONGLE_ID,
-        route_mode="solo",
-    )
-
-    assert plan.setting("JASPER_CAMILLA_TARGET_LEVEL").value == DEFAULT_TARGET_LEVEL
-    assert any(
-        "audio_runtime_overrides" in warning and "invalid" in warning
-        for warning in plan.warnings
-    )
-
-
-def test_stale_generated_floor_warns_against_device_profile():
-    plan = build_audio_runtime_plan(
-        outputd_env={OUTPUTD_DAC_BUFFER_KEY: "3072"},
-        profile_id=APPLE_USB_C_DONGLE_ID,
-        route_mode="solo",
-    )
-
-    setting = plan.setting(OUTPUTD_DAC_BUFFER_KEY)
-    assert setting.value == 256
-    assert setting.source_kind == "device_profile"
-    assert setting.warnings
+    setting = plan.setting(key)
+    assert (setting.value, (setting.source_kind, setting.source)) == (value, origin)
+    # `jasper-audio-config explain` prints what each layer holds.
+    assert (
+        setting.override_value, setting.operator_value, setting.generated_value
+    ) == (override if origin == _OVERRIDE else None, operator, generated)
+    assert len(setting.warnings) == warnings
+    assert set(setting.warnings) <= set(plan.warnings)
 
 
 def test_python_outputd_buffer_contract_matches_rust_validator():
@@ -319,39 +276,6 @@ def test_buffer_pair_refusal_does_not_misattribute_to_the_override_store(
     assert detail is not None, why
     assert "override store" not in detail, why
     assert "overrides-clear" not in detail, why
-
-
-def test_bad_operator_value_is_ignored_and_warned():
-    plan = build_audio_runtime_plan(
-        base_env={"JASPER_CAMILLA_TARGET_LEVEL": "rough-test"},
-        outputd_env={"JASPER_CAMILLA_TARGET_LEVEL": "1536"},
-        profile_id=APPLE_USB_C_DONGLE_ID,
-        route_mode="solo",
-    )
-
-    assert plan.setting("JASPER_CAMILLA_TARGET_LEVEL").value == DEFAULT_TARGET_LEVEL
-    assert any(
-        "rough-test" in warning and "ignored" in warning for warning in plan.warnings
-    )
-
-
-@pytest.mark.parametrize(
-    ("raw", "expected", "invalid"),
-    (("31", 256, True), ("32", 32, False), ("1024", 1024, False), ("1025", 256, True)),
-)
-def test_usb_direct_period_matches_rust_bounds(raw, expected, invalid):
-    plan = build_audio_runtime_plan(
-        base_env={AUDIO_ROUTE_PROFILE_KEY: ROUTE_USB_LOW_LATENCY_48K},
-        fanin_env={FANIN_USB_DIRECT_PERIOD_KEY: raw},
-        route_mode="solo",
-    )
-
-    setting = next(
-        item for item in plan.settings if item.key == FANIN_USB_DIRECT_PERIOD_KEY
-    )
-    assert setting.value == expected
-    bound_warning = any("must be 32..1024" in warning for warning in setting.warnings)
-    assert bound_warning is invalid
 
 
 def test_packaged_outputd_default_matches_the_rust_daemon():
