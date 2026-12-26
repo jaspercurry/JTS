@@ -37,6 +37,7 @@ JASPER_RETIRED_FILES=(
     "/var/lib/jasper/journal-review.state.json"
     "/usr/local/lib/jasper/install"
     "/usr/local/sbin/jasper-contained-build"
+    "/root/.cache/pip"
     "/opt/jasper/jasper_aec3"
     "/opt/jasper/.cache/jasper_aec3.installed.fingerprint"
     "/var/lib/jasper/dtln"

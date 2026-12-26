@@ -91,4 +91,6 @@ install_deps() {
     # 12 dB less at 4-8 kHz, which hurts the AEC.
 
     _install_renderer_native_deps
+    # apt-get never deletes a downloaded package itself.
+    apt-get clean
 }
