@@ -16,6 +16,7 @@ pub mod aec_clock;
 pub mod alsa_backend;
 pub mod assistant_source;
 pub mod chip_ref;
+pub mod chip_ref_stats;
 pub mod config;
 pub mod content_fill;
 pub mod core;

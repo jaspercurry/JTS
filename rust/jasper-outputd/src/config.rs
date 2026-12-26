@@ -70,6 +70,17 @@ pub const ASSISTANT_REFERENCE_PATH: &str =
 /// ring's attach refuses a writer at any other width. See ADR-0518.
 pub const CONTENT_FORMAT: SampleFormat = SampleFormat::S32Le;
 
+/// The one ring outputd reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ContentSource {
+    /// The CamillaDSP -> outputd ring at this path (ADR-0100).
+    Ring(String),
+    /// A bonded member's return ring at [`DEFAULT_DAC_CONTENT_RING_PATH`], armed by
+    /// `jasper-grouping-reconcile` through `JASPER_OUTPUTD_DAC_CONTENT_LANE` (ADR-0220),
+    /// and which channel of the shared stereo program this speaker plays.
+    DacContent(ChannelPick),
+}
+
 #[derive(Debug, Clone)]
 pub struct Config {
     pub backend: BackendMode,
@@ -79,24 +90,12 @@ pub struct Config {
     /// (`DacProfile.final_edge_format`) through `JASPER_OUTPUTD_DAC_FORMAT`. The ALSA
     /// backend REQUESTS it and then checks the installed `hw_params`.
     pub declared_dac_format: SampleFormat,
-    pub sample_rate: u32,
     pub period_frames: u32,
     pub dac_buffer_frames: u32,
-    /// The central ring's path; `Some` iff [`Self::dac_content_ring`] is `None`.
-    pub shm_ring: Option<String>,
+    pub content_source: ContentSource,
     pub chip_ref_pcm: Option<String>,
-    pub chip_ref_sample_rate: u32,
-    pub chip_ref_period_frames: u32,
-    pub chip_ref_buffer_frames: u32,
     pub reference_udp_target: Option<String>,
     pub control_socket_path: Option<String>,
-    /// Bonded-member return ring, armed by `jasper-grouping-reconcile` through
-    /// `JASPER_OUTPUTD_DAC_CONTENT_LANE` (ADR-0220). Armed, it is the only ring outputd
-    /// attaches.
-    pub dac_content_ring: Option<String>,
-    /// Which channel of the shared stereo program this speaker plays. Only meaningful
-    /// with an armed lane.
-    pub dac_content_channel: ChannelPick,
     /// Level trim on the round-trip lane (dB, ALWAYS <= 0: pair balancing attenuates
     /// the LOUDER speaker, never boosts). From JASPER_GROUPING_TRIM_DB.
     pub dac_content_trim_db: f32,
@@ -106,22 +105,11 @@ pub struct Config {
     /// Program duck applied to CONTENT while voice requests it
     /// (PROGRAM_DUCK_ON). Negative dB; the same `JASPER_DUCK_DB` fan-in reads.
     pub tts_program_duck_db: f32,
-    /// Set by the reconciler on an active-crossover sink. An active 2-way speaker
-    /// (woofer/tweeter) is also 2-channel, so the channel count alone would arm the
-    /// full-range features (the TTS mixer and the round-trip lane) on it, which sends
-    /// full-range audio to the tweeter. Also half of the `ring_active_ok` pair that
-    /// admits the ACTIVE ring.
-    pub active_lane: bool,
-    /// The post-DSP endpoint is the ACTIVE ring. Written with `active_lane` from one
-    /// decision; `from_env` refuses an incoherent pair and a ring path that does not
-    /// match.
-    pub ring_active_endpoint: bool,
 }
 
 impl Config {
     pub fn from_env() -> Result<Self> {
         let backend = parse_backend()?;
-        let sample_rate = SAMPLE_RATE;
         // Every content source is a ring and the ring's slot IS one DAC period,
         // so outputd never holds a partial slot (ADR-0490). The fake backend
         // attaches no ring and opens no DAC: its cadence only sets its wakeups.
@@ -133,8 +121,7 @@ impl Config {
             "JASPER_OUTPUTD_DAC_BUFFER_FRAMES",
             DEFAULT_DAC_BUFFER_FRAMES,
         )?;
-        let dac_content_ring = env_switch("JASPER_OUTPUTD_DAC_CONTENT_LANE", false)?
-            .then(|| DEFAULT_DAC_CONTENT_RING_PATH.to_string());
+        let dac_content_armed = env_switch("JASPER_OUTPUTD_DAC_CONTENT_LANE", false)?;
         validate_buffer(
             "JASPER_OUTPUTD_DAC_BUFFER_FRAMES",
             dac_buffer_frames,
@@ -147,44 +134,33 @@ impl Config {
         let (dac_content_trim_db, dac_content_channel) = parse_dac_content()?;
         let tts_socket_path = env_optional("JASPER_OUTPUTD_TTS_SOCKET");
         let tts_program_duck_db = jasper_tts_protocol::program_duck_db_from_env()?;
-        let (active_lane, ring_active_endpoint, ring_active_ok) = parse_active_lane()?;
+        let (active_lane, ring_active) = parse_active_lane()?;
         validate_stereo_lanes(
             content_channels,
             active_lane,
-            ring_active_ok,
-            &tts_socket_path,
-            &dac_content_ring,
+            ring_active,
+            tts_socket_path.is_some(),
+            dac_content_armed,
         )?;
-        let shm_ring = match dac_content_ring {
-            None => Some(parse_shm_ring(
-                ring_active_ok,
-                ring_active_endpoint,
-                active_lane,
-            )?),
-            Some(_) => None,
+        let content_source = if dac_content_armed {
+            ContentSource::DacContent(dac_content_channel)
+        } else {
+            ContentSource::Ring(parse_shm_ring(ring_active)?)
         };
         Ok(Self {
             backend,
             content_channels,
             dac_pcm: env_str("JASPER_OUTPUTD_DAC_PCM", "outputd_dac"),
             declared_dac_format,
-            sample_rate,
             period_frames,
             dac_buffer_frames,
-            shm_ring,
+            content_source,
             chip_ref_pcm: env_optional("JASPER_OUTPUTD_CHIP_REF_PCM"),
-            chip_ref_sample_rate: CHIP_REF_SAMPLE_RATE,
-            chip_ref_period_frames: CHIP_REF_PERIOD_FRAMES,
-            chip_ref_buffer_frames: CHIP_REF_BUFFER_FRAMES,
             reference_udp_target: env_optional("JASPER_OUTPUTD_REFERENCE_UDP_TARGET"),
             control_socket_path: env_optional("JASPER_OUTPUTD_CONTROL_SOCKET"),
-            dac_content_ring,
-            dac_content_channel,
             dac_content_trim_db,
             tts_socket_path,
             tts_program_duck_db,
-            active_lane,
-            ring_active_endpoint,
         })
     }
 }
@@ -256,11 +232,12 @@ fn parse_dac_content() -> Result<(f32, ChannelPick)> {
     Ok((dac_content_trim_db, dac_content_channel))
 }
 
-fn parse_active_lane() -> Result<(bool, bool, bool)> {
+/// The reconciler's two markers: an active-crossover sink, and the ACTIVE ring as its
+/// post-DSP endpoint. The second one never stands without the first.
+fn parse_active_lane() -> Result<(bool, bool)> {
     let active_lane = env_switch("JASPER_OUTPUTD_ACTIVE_LANE", false)?;
-
-    let ring_active_endpoint = env_switch("JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT", false)?;
-    if ring_active_endpoint && !active_lane {
+    let ring_active = env_switch("JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT", false)?;
+    if ring_active && !active_lane {
         anyhow::bail!(
             "JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT is set without \
              JASPER_OUTPUTD_ACTIVE_LANE; jasper-audio-hardware-reconcile writes \
@@ -269,20 +246,22 @@ fn parse_active_lane() -> Result<(bool, bool, bool)> {
              right"
         );
     }
-    let ring_active_ok = active_lane && ring_active_endpoint;
-    Ok((active_lane, ring_active_endpoint, ring_active_ok))
+    Ok((active_lane, ring_active))
 }
 
+/// An active 2-way speaker (woofer/tweeter) is also 2-channel, so the channel count alone
+/// would arm the full-range features (the TTS mixer and the round-trip lane) on it, which
+/// sends full-range audio to the tweeter.
 fn validate_stereo_lanes(
     content_channels: u16,
     active_lane: bool,
-    ring_active_ok: bool,
-    tts_socket_path: &Option<String>,
-    dac_content_ring: &Option<String>,
+    ring_active: bool,
+    tts_armed: bool,
+    dac_content_armed: bool,
 ) -> Result<()> {
     let is_full_range_stereo_lr_sink = content_channels == 2 && !active_lane;
 
-    if dac_content_ring.is_none() && !is_full_range_stereo_lr_sink && !ring_active_ok {
+    if !dac_content_armed && !is_full_range_stereo_lr_sink && !ring_active {
         anyhow::bail!(
             "the central stereo ring requires a full-range stereo L/R sink: \
              JASPER_OUTPUTD_ACTIVE_CHANNELS=2 and JASPER_OUTPUTD_ACTIVE_LANE unset \
@@ -292,7 +271,7 @@ fn validate_stereo_lanes(
              whose ring carries the POST-crossover per-driver program"
         );
     }
-    if tts_socket_path.is_some() && !is_full_range_stereo_lr_sink {
+    if tts_armed && !is_full_range_stereo_lr_sink {
         anyhow::bail!(
             "JASPER_OUTPUTD_TTS_SOCKET requires a full-range stereo L/R sink: \
              JASPER_OUTPUTD_ACTIVE_CHANNELS=2 and \
@@ -302,7 +281,7 @@ fn validate_stereo_lanes(
              voice rides fanin, upstream of the crossover, instead)"
         );
     }
-    if dac_content_ring.is_some() && (content_channels != 2 || active_lane) {
+    if dac_content_armed && !is_full_range_stereo_lr_sink {
         anyhow::bail!(
             "JASPER_OUTPUTD_DAC_CONTENT_LANE requires JASPER_OUTPUTD_ACTIVE_CHANNELS=2 \
              and JASPER_OUTPUTD_ACTIVE_LANE unset (the round-trip lane is a stereo \
@@ -313,25 +292,19 @@ fn validate_stereo_lanes(
     Ok(())
 }
 
-fn parse_shm_ring(
-    ring_active_ok: bool,
-    ring_active_endpoint: bool,
-    active_lane: bool,
-) -> Result<String> {
+fn parse_shm_ring(ring_active: bool) -> Result<String> {
     let shm_ring = env_str("JASPER_OUTPUTD_SHM_RING_PATH", DEFAULT_SHM_RING_PATH);
     let is_active_path = shm_ring == DEFAULT_ACTIVE_SHM_RING_PATH;
-    if is_active_path != ring_active_ok {
+    if is_active_path != ring_active {
         anyhow::bail!(
             "the active ring path ({}) may be read ONLY by an armed active \
              endpoint, and an armed active endpoint may read ONLY that path: \
              JASPER_OUTPUTD_SHM_RING_PATH={:?} (active_path={}), \
-             JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT={}, \
-             JASPER_OUTPUTD_ACTIVE_LANE={}",
+             JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT={}",
             DEFAULT_ACTIVE_SHM_RING_PATH,
             shm_ring,
             is_active_path,
-            ring_active_endpoint,
-            active_lane,
+            ring_active,
         );
     }
     Ok(shm_ring)
@@ -429,23 +402,19 @@ mod tests {
             assert_eq!(cfg.backend, BackendMode::Fake);
             assert_eq!(cfg.content_channels, 2);
             assert_eq!(cfg.dac_pcm, "outputd_dac");
-            assert_eq!(cfg.sample_rate, SAMPLE_RATE);
             assert_eq!(cfg.period_frames, FAKE_PERIOD_FRAMES);
             assert_eq!(cfg.dac_buffer_frames, DEFAULT_DAC_BUFFER_FRAMES);
-            assert_eq!(cfg.shm_ring.as_deref(), Some(DEFAULT_SHM_RING_PATH));
-            assert_eq!(cfg.chip_ref_sample_rate, CHIP_REF_SAMPLE_RATE);
-            assert_eq!(cfg.chip_ref_period_frames, CHIP_REF_PERIOD_FRAMES);
-            assert_eq!(cfg.chip_ref_buffer_frames, CHIP_REF_BUFFER_FRAMES);
+            assert_eq!(cfg.content_source, ring(DEFAULT_SHM_RING_PATH));
             assert!(cfg.chip_ref_pcm.is_none());
             assert!(cfg.reference_udp_target.is_none());
             assert!(cfg.control_socket_path.is_none());
-            assert!(cfg.dac_content_ring.is_none());
-            assert_eq!(cfg.dac_content_channel, ChannelPick::Stereo);
-            assert!(!cfg.active_lane);
         });
     }
 
-    /// The marker alone selects the return ring at its ONE path.
+    fn ring(path: &str) -> ContentSource {
+        ContentSource::Ring(path.to_string())
+    }
+
     #[test]
     fn the_dac_content_marker_selects_the_return_ring_as_the_sole_source() {
         with_env(
@@ -456,11 +425,9 @@ mod tests {
             || {
                 let cfg = Config::from_env().unwrap();
                 assert_eq!(
-                    cfg.dac_content_ring.as_deref(),
-                    Some(DEFAULT_DAC_CONTENT_RING_PATH)
+                    cfg.content_source,
+                    ContentSource::DacContent(ChannelPick::Left)
                 );
-                assert_eq!(cfg.dac_content_channel, ChannelPick::Left);
-                assert!(cfg.shm_ring.is_none());
             },
         );
     }
@@ -507,7 +474,7 @@ mod tests {
             || {
                 let cfg = Config::from_env().unwrap();
                 assert_eq!(cfg.content_channels, 4);
-                assert!(cfg.dac_content_ring.is_none());
+                assert_eq!(cfg.content_source, ring(DEFAULT_ACTIVE_SHM_RING_PATH));
             },
         );
     }
@@ -538,7 +505,6 @@ mod tests {
             ],
             || {
                 let cfg = Config::from_env().unwrap();
-                assert!(!cfg.active_lane);
                 assert_eq!(cfg.content_channels, 2);
                 assert_eq!(
                     cfg.tts_socket_path.as_deref(),
@@ -567,9 +533,7 @@ mod tests {
         // width.
         with_env(&armed_active_ring_env(), || {
             let cfg = Config::from_env().unwrap();
-            assert!(cfg.active_lane);
-            assert!(cfg.ring_active_endpoint);
-            assert_eq!(cfg.shm_ring.as_deref(), Some(DEFAULT_ACTIVE_SHM_RING_PATH));
+            assert_eq!(cfg.content_source, ring(DEFAULT_ACTIVE_SHM_RING_PATH));
         });
     }
 

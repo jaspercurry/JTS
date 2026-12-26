@@ -107,7 +107,7 @@ fn policy_name(policy: i32) -> String {
 /// Exit code for a CONFIG-validation failure (sysexits.h EX_CONFIG). Both daemons'
 /// units pair it with `RestartPreventExitStatus=78`: a restart cannot fix bad config,
 /// and a crash loop escalates to `StartLimitAction=reboot` after five starts in five
-/// minutes. See ADR-0141.
+/// minutes. See ADR-0487.
 pub const EXIT_CONFIG: i32 = 78;
 
 /// Marker attached (as an `anyhow` context layer) to an error whose cause is
@@ -128,6 +128,14 @@ impl std::fmt::Display for ConfigClassError {
 }
 
 impl std::error::Error for ConfigClassError {}
+
+/// [`EXIT_CONFIG`] when `error` carries the [`ConfigClassError`] marker anywhere in its
+/// context chain.
+pub fn config_class_exit_code(error: &anyhow::Error) -> Option<i32> {
+    error
+        .downcast_ref::<ConfigClassError>()
+        .map(|_| EXIT_CONFIG)
+}
 
 /// Send one systemd notification; a no-op when `NOTIFY_SOCKET` is unset.
 pub fn notify(state: NotifyState<'_>) -> std::io::Result<()> {

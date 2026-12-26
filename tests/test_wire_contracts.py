@@ -185,6 +185,8 @@ def _walk_reads(node: ast.AST, env: dict, out: set[tuple[str, ...]]) -> None:
     if isinstance(node, ast.expr):
         _record_reads(node, env, out)
         return
+    if isinstance(node, ast.AnnAssign) and node.value is not None:
+        node = ast.Assign([node.target], node.value)
     if (
         isinstance(node, ast.Assign)
         and len(node.targets) == 1
@@ -232,6 +234,10 @@ STATUS_PATH_CONSUMERS: dict[str, dict[str, str]] = {
     "jasper/cli/doctor/audio_runtime_fanin.py": {"evidence.fanin_status": "fanin"},
     "jasper/cli/doctor/audio_runtime_outputd.py": {
         "evidence.outputd_status": "outputd",
+        "_outputd_status_payload": "outputd",
+        "data": "outputd",
+        "content": "outputd.content",
+        "dac": "outputd.dac",
     },
     "jasper/cli/doctor/audio_runtime_ring.py": {"evidence.fanin_status": "fanin"},
     "jasper/cli/doctor/aec.py": {
