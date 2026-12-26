@@ -48,9 +48,10 @@ export JASPER_VOICE_PROVIDER="${JASPER_VOICE_PROVIDER:-gemini}"
 
 _lane_output_tmp="$(mktemp "${TMPDIR:-/tmp}/jts-test-merge-output.XXXXXX")"
 
-# Not `exec`: the lane must print its verdict after pytest.
+# Not `exec`: the lane must print its verdict after pytest. `worksteal`: xdist's default leaves workers
+# idle at the end of a run.
 lane_pipe_pytest "${_lane_output_tmp}" \
-  "${pytest_bin}" -q --tb=short -n 4 --durations=25 "$@"
+  "${pytest_bin}" -q --tb=short -n 4 --dist worksteal --durations=25 "$@"
 _lane_passed_total="$(lane_extract_passed_count "${_lane_output_tmp}")"
 
 # Keep this the LAST statement: the EXIT trap may now print a verdict.
