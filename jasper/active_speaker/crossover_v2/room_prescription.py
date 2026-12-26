@@ -272,6 +272,7 @@ def read_room_median(raw: Mapping[str, Any]) -> RoomMedian:
 @dataclass(frozen=True)
 class RoomPrescription:
     """A validated room correction and the evidence that admits its boosts.
+
     ``sides`` is a TOTAL per side, not a delta."""
 
     sides: Mapping[str, tuple[dict[str, Any], ...]]

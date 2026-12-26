@@ -450,6 +450,7 @@ def _fdw_rungs(
     is_dip: bool,
 ) -> dict[str, Any]:
     """This feature's :data:`FDW_CYCLES` variants, pooled like a gate rung.
+
     Diagnostic only (ADR-0201)."""
     out: dict[str, Any] = {}
     for cycles in FDW_CYCLES:

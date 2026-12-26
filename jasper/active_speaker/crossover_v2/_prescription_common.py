@@ -27,8 +27,8 @@ SECTION_PRESCRIPTION_MAX_BYTES = 32 * 1024
 PEQ_FIELDS = frozenset({"biquad_type", "freq", "q", "gain"})
 _PEAKING_ONLY = frozenset({"Peaking"})
 
-#: The shape refusal every judge in this family raises, under its own prefixed
-#: name (``ALIGNMENT_PRESCRIPTION_MALFORMED``, ``BLEND_PRESCRIPTION_MALFORMED``).
+#: The shape refusal of the document and of its alignment, blend and room
+#: sections.
 PRESCRIPTION_MALFORMED = "prescription_malformed"
 
 

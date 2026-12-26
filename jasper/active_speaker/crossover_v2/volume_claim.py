@@ -85,6 +85,7 @@ class MeasurementVolumeClaim:
 
     async def release(self) -> None:
         """Give the claim back. Idempotent, and a no-op against nothing held.
+
         Lands the fader on the standing household level."""
         if self._handle is None:
             return

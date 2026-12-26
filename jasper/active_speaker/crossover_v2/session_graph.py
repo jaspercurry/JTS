@@ -326,6 +326,7 @@ class MeasurementSessionGraph:
 
     async def _is_live(self, cam: Any, yaml_text: str) -> bool:
         """Fail-closed: an unanswerable question is never a yes.
+
         ``CamillaUnavailable`` is a bare ``Exception`` subclass, raised when the
         websocket is gone."""
         try:
