@@ -6,7 +6,6 @@
 //! not raw PCM RMS.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use jasper_daemon::json::round_to;
@@ -515,16 +514,12 @@ pub struct TtsLoudnessSnapshot {
 #[derive(Debug, Default)]
 pub struct LoudnessCell {
     snapshot: Mutex<TtsLoudnessSnapshot>,
-    publish_skips: AtomicU64,
 }
 
 impl LoudnessCell {
     pub fn publish(&self, snapshot: TtsLoudnessSnapshot) {
-        match self.snapshot.try_lock() {
-            Ok(mut slot) => *slot = snapshot,
-            Err(_) => {
-                self.publish_skips.fetch_add(1, Ordering::Relaxed);
-            }
+        if let Ok(mut slot) = self.snapshot.try_lock() {
+            *slot = snapshot;
         }
     }
 
@@ -533,10 +528,6 @@ impl LoudnessCell {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
-    }
-
-    pub fn publish_skips(&self) -> u64 {
-        self.publish_skips.load(Ordering::Relaxed)
     }
 }
 

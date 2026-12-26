@@ -104,11 +104,6 @@
     "udp_error_count": "number",
     "udp_target": "null|string"
   },
-  "rt_lock_skips": {
-    "chip_ref_writes": "number",
-    "sro_estimator": "number",
-    "tts_loudness": "number"
-  },
   "sched_policy": "string",
   "shm_ring": {
     "attached": "bool",

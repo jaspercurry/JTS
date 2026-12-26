@@ -223,7 +223,6 @@ class OutputdStatus(TypedDict):
     dac_content: OutputdDacContent
     mix: dict[str, Any]
     reference_outputs: OutputdReferenceOutputs
-    rt_lock_skips: dict[str, Any]
     sched_policy: str
     shm_ring: dict[str, Any]
     sink_mode: str

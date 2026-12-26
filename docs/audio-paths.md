@@ -119,9 +119,9 @@ separate and survive: hearing safety, not transport arbitration.
 
 The units give the whole process FIFO. Audio threads keep it; every other
 thread starts through `jasper_daemon::spawn_helper`, which drops it to OTHER.
-Real-time code only `try_lock`s a lock a helper shares, and outputd counts each
-skip under `rt_lock_skips` in STATUS. One known exception can still wait
-briefly: the std `mpsc` waker mutex.
+Real-time code only `try_lock`s a lock a helper shares: a skip costs one STATUS
+observation, never audio. One known exception can still wait briefly: the std
+`mpsc` waker mutex.
 
 ## Manual source selection
 
