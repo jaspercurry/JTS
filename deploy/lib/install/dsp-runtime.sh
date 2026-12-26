@@ -89,9 +89,7 @@ install_camilladsp() {
         local tmpdir
         tmpdir="$(mktemp -d)"
         echo "Fetching CamillaDSP ${CAMILLA_VERSION}..."
-        curl -fsSL --retry 3 --retry-connrefused --max-time 300 \
-            -o "${tmpdir}/${CAMILLA_TARBALL}" "${CAMILLA_URL}"
-        echo "${CAMILLA_SHA256}  ${tmpdir}/${CAMILLA_TARBALL}" | sha256sum -c -
+        fetch_verified_file "${CAMILLA_URL}" "${CAMILLA_SHA256}" "${tmpdir}/${CAMILLA_TARBALL}"
         tar -xzf "${tmpdir}/${CAMILLA_TARBALL}" -C "${tmpdir}" camilladsp
         install_file_atomic -m 0755 "${tmpdir}/camilladsp" "${CAMILLA_DIR}/camilladsp"
         stamp_artifact "${CAMILLA_DIR}/camilladsp" "${CAMILLA_SHA256}"

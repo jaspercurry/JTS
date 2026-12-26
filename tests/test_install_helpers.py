@@ -124,26 +124,8 @@ def test_install_env_seeds_preserve_saved_values(tmp_path, helper, filename, def
     stubs = r'''
 systemctl() { :; }
 /usr/local/sbin/jasper-aec-reconcile() { :; }
-seed_speaker_name_env() { :; }
-curl() { :; }
-sha256sum() { cat >/dev/null; }
-apt() { :; }
-apt-get() { :; }
-librespot() { :; }
-autoreconf() { :; }
-run_contained_build() { :; }
-build_sandbox_jobs() { echo 1; }
-make() { :; }
 getent() { return 0; }
 chgrp() { :; }
-install() { :; }
-bash() { :; }
-rm() { case "${!#}" in /etc/*|/usr/*) return 0 ;; esac; command rm "$@"; }
-fetch_verified_source_archive() {
-    mkdir -p "$3"
-    printf '#!/bin/sh\nexit 0\n' > "$3/configure"
-    chmod 0755 "$3/configure"
-}
 '''
     for _ in range(2):
         result = _run_install_helper(stubs + "\n" + helper, tmp_path)
@@ -1736,7 +1718,7 @@ def _run_fetch_verified(
     script = (
         f"source {shlex.quote(str(_INSTALL_SH))} >/dev/null && "
         f"fetch_verified_source_archive {shlex.quote(url)} "
-        f"{shlex.quote(sha)} {shlex.quote(str(dest))} test-archive"
+        f"{shlex.quote(sha)} {shlex.quote(str(dest))}"
     )
     return run_bash(
         ["-c", script],
@@ -2299,7 +2281,7 @@ echo "event rc=$rc"
     assert [p.name for p in release.iterdir()] == ["jasper-fanin"]
 
 
-def test_a_renderer_is_fetched_or_built_only_for_a_new_pin_and_parks_first(tmp_path):
+def _run_install_renderers(tmp_path, passes: str) -> subprocess.CompletedProcess[str]:
     rooted = tmp_path / "renderers.sh"
     rooted.write_text(
         re.sub(
@@ -2330,31 +2312,54 @@ fetch_verified_source_archive() {{
 park_units_before_build() {{ echo "event park"; }}
 run_contained_build() {{ echo "event build $1"; }}
 make() {{
-    case "$PWD" in
+    case "$2" in
         */nqptp) binary /usr/local/bin/nqptp -V "Version: $NQPTP_VERSION" ;;
-        *) binary /usr/local/bin/shairport-sync -V "$SHAIRPORT_SYNC_VERSION-AirPlay2" ;;
+        *) binary /usr/local/bin/shairport-sync -V "$SHAIRPORT_SYNC_VERSION-AirPlay2-smi10" ;;
     esac
 }}
+{passes}
+"""
+    return _run_contained_build(script)
+
+
+def test_a_renderer_is_fetched_or_built_only_for_a_new_pin_and_parks_first(tmp_path):
+    result = _run_install_renderers(tmp_path, """
 for pass in first current unstamped repinned; do
     echo "event $pass"
     [[ $pass != unstamped ]] || rm "$ROOT"/usr/bin/*.jts-key "$ROOT"/usr/local/bin/*.jts-key
-    [[ $pass != repinned ]] || {{ RASPOTIFY_SHA256=new; NQPTP_SHA256=new; }}
+    [[ $pass != repinned ]] || { RASPOTIFY_SHA256=new; NQPTP_SHA256=new; SHAIRPORT_SYNC_SHA256=new; }
     install_renderers
 done
-"""
-
-    result = _run_contained_build(script)
+""")
 
     assert result.returncode == 0, result.stderr
-    pinned = ["fetch librespot", "fetch nqptp", "park", "build nqptp"]
+    pinned = [
+        "fetch librespot", "fetch nqptp", "park", "build nqptp",
+        "fetch shairport-sync", "park", "build shairport-sync",
+    ]
     assert [
         line.removeprefix("event ")
         for line in result.stdout.splitlines()
         if line.startswith("event ")
     ] == [
-        "first", *pinned, "fetch sps", "park", "build shairport-sync",
-        "current", "unstamped", "repinned", *pinned,
+        "first", *pinned, "current", "unstamped", "repinned", *pinned,
     ]
+
+
+def test_a_shairport_that_make_install_did_not_place_stops_the_install(tmp_path):
+    """`make install` may fail at its unit-file step, but not before the binary."""
+    result = _run_install_renderers(tmp_path, """
+eval "$(declare -f make | sed '1s/make/real_make/')"
+make() { [[ "$2" != */shairport-sync ]] || return 1; real_make "$@"; }
+_record_parked_unit() { echo "event recorded $1"; }
+binary /usr/local/bin/shairport-sync -V 4.3.7-AirPlay2
+set -e
+install_renderers
+""")
+
+    assert result.returncode != 0
+    assert "event recorded shairport-sync.service" in result.stdout.splitlines()
+    assert not (tmp_path / "usr/local/bin/shairport-sync.jts-key").exists()
 
 
 def _systemd_run_stub(tmp_path: Path, rc: int) -> tuple[dict[str, str], Path]:

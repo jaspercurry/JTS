@@ -6,23 +6,23 @@
 
 # Package and pinned source-archive dependencies for deploy/install.sh.
 
+# fetch_verified_file <url> <sha256> <destination>
+fetch_verified_file() {
+    echo "    fetching $1"
+    curl -fsSL --retry 3 --retry-connrefused --max-time 300 -o "$3" "$1"
+    echo "$2  $3" | sha256sum -c -
+}
+
+# fetch_verified_source_archive <url> <sha256> <destination directory>
 fetch_verified_source_archive() {
     # Replace ${dest_dir} only after a good download, hash and extract.
-    local url="$1"
-    local expected_sha="$2"
-    local dest_dir="$3"
-    local label="$4"
-    local tmpdir archive staging
+    local dest_dir="$3" tmpdir archive staging
 
     tmpdir="$(mktemp -d)"
     archive="${tmpdir}/source.tar.gz"
     staging="${tmpdir}/extracted"
 
-    echo "    fetching ${label} source archive"
-    echo "    from: ${url}"
-    curl -fsSL --retry 3 --retry-connrefused --max-time 300 \
-        -o "${archive}" "${url}"
-    echo "${expected_sha}  ${archive}" | sha256sum -c -
+    fetch_verified_file "$1" "$2" "${archive}"
     mkdir -p "${staging}"
     tar -xzf "${archive}" -C "${staging}" --strip-components=1
     rm -rf "${dest_dir}"
@@ -40,6 +40,21 @@ pinned_binary_current() {
         stamp_artifact "$1" "$2"
     fi
     artifact_is_current "$1" "$2"
+}
+
+# build_pinned_source <directory> <name> <url> <sha256> <configure argument>...
+build_pinned_source() {
+    local dir="$1" name="$2" url="$3" sha="$4"
+    shift 4
+    echo "Building ${name} from source..."
+    fetch_verified_source_archive "${url}" "${sha}" "${dir}"
+    park_units_before_build
+    (
+        cd "${dir}" || exit 1
+        autoreconf -fi
+        ./configure "$@"
+        run_contained_build "${name}" -- make -j"$(build_sandbox_jobs)"
+    )
 }
 
 _install_renderer_native_deps() {

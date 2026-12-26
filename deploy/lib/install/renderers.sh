@@ -10,17 +10,15 @@
 install_renderers() {
     # Before the AirPlay and BlueZ configs, which take the name from it.
     seed_speaker_name_env
+    local tmpdir
 
     # The librespot project ships no binaries, and a cargo build takes 20+ minutes
     # on a Pi. JTS runs its own unit, not the raspotify one.
     if ! pinned_binary_current /usr/bin/librespot "${RASPOTIFY_SHA256}" \
             "${LIBRESPOT_VERSION}" --version; then
         echo "Installing librespot via raspotify ${RASPOTIFY_VERSION}..."
-        local tmpdir
         tmpdir="$(mktemp -d)"
-        curl -fsSL --retry 3 --retry-connrefused --max-time 300 \
-            -o "${tmpdir}/raspotify.deb" "${RASPOTIFY_URL}"
-        echo "${RASPOTIFY_SHA256}  ${tmpdir}/raspotify.deb" | sha256sum -c -
+        fetch_verified_file "${RASPOTIFY_URL}" "${RASPOTIFY_SHA256}" "${tmpdir}/raspotify.deb"
         # A rolled-back pin is a downgrade.
         DEBIAN_FRONTEND=noninteractive apt install -y --allow-downgrades "${tmpdir}/raspotify.deb"
         stamp_artifact /usr/bin/librespot "${RASPOTIFY_SHA256}"
@@ -34,68 +32,39 @@ install_renderers() {
 
     if ! pinned_binary_current /usr/local/bin/nqptp "${NQPTP_SHA256}" \
             "${NQPTP_VERSION}" -V; then
-        echo "Building nqptp from source..."
-        local tmpdir
         tmpdir="$(mktemp -d)"
-        fetch_verified_source_archive \
-            "${NQPTP_ARCHIVE_URL}" \
-            "${NQPTP_SHA256}" \
-            "${tmpdir}/nqptp" \
-            "nqptp (${NQPTP_COMMIT})"
-        park_units_before_build
-        (
-            cd "${tmpdir}/nqptp" || exit 1
-            autoreconf -fi
-            ./configure --with-systemd-startup
-            run_contained_build "nqptp" -- \
-                make -j"$(build_sandbox_jobs)"
-            make install
-        )
+        build_pinned_source "${tmpdir}/nqptp" nqptp \
+            "${NQPTP_ARCHIVE_URL}" "${NQPTP_SHA256}" --with-systemd-startup
+        make -C "${tmpdir}/nqptp" install
         stamp_artifact /usr/local/bin/nqptp "${NQPTP_SHA256}"
         rm -rf "${tmpdir}"
         echo "  Installed /usr/local/bin/nqptp"
     fi
 
     # Debian's package is AirPlay 1 only. `-V` prints "<version>-AirPlay2-smi10-...".
-    local need_build=0
-    if [[ ! -x /usr/local/bin/shairport-sync ]]; then
-        need_build=1
-    elif [[ "$(/usr/local/bin/shairport-sync -V 2>&1 | head -1)" != "${SHAIRPORT_SYNC_VERSION}-"* ]]; then
-        need_build=1
-    elif ! /usr/local/bin/shairport-sync -V 2>&1 | grep -q "AirPlay2"; then
-        need_build=1
-    fi
-    if [[ "$need_build" == "1" ]]; then
-        echo "Building shairport-sync ${SHAIRPORT_SYNC_VERSION} with AirPlay 2..."
+    local airplay2="${SHAIRPORT_SYNC_VERSION}-AirPlay2"
+    if ! pinned_binary_current /usr/local/bin/shairport-sync "${SHAIRPORT_SYNC_SHA256}" \
+            "${airplay2}" -V; then
         # The old binary serves until the new one is built.
-        local tmpdir
         tmpdir="$(mktemp -d)"
-        fetch_verified_source_archive \
-            "${SHAIRPORT_SYNC_ARCHIVE_URL}" \
-            "${SHAIRPORT_SYNC_SHA256}" \
-            "${tmpdir}/sps" \
-            "shairport-sync ${SHAIRPORT_SYNC_VERSION} (${SHAIRPORT_SYNC_COMMIT})"
-        park_units_before_build
-        (
-            cd "${tmpdir}/sps" || exit 1
-            autoreconf -fi
-            ./configure --sysconfdir=/etc \
-                --with-alsa --with-soxr --with-avahi \
-                --with-ssl=openssl \
-                --with-airplay-2 \
-                --with-metadata --with-dbus-interface \
-                --with-mpris-interface
-            run_contained_build "shairport-sync" -- \
-                make -j"$(build_sandbox_jobs)"
-        )
-        # Remove and not purge: that keeps /etc/shairport-sync.conf.
+        build_pinned_source "${tmpdir}/shairport-sync" shairport-sync \
+            "${SHAIRPORT_SYNC_ARCHIVE_URL}" "${SHAIRPORT_SYNC_SHA256}" \
+            --sysconfdir=/etc --with-alsa --with-soxr --with-avahi \
+            --with-ssl=openssl --with-airplay-2 --with-metadata \
+            --with-dbus-interface --with-mpris-interface
+        # Recorded, so that an install that stops here starts it again.
+        _record_parked_unit shairport-sync.service
         systemctl stop shairport-sync 2>/dev/null || true
+        # Remove and not purge: that keeps /etc/shairport-sync.conf.
         apt-get remove -y shairport-sync 2>/dev/null || true
-        (
-            cd "${tmpdir}/sps" || exit 1
-            # Its unit-file step can fail on Trixie after the binary is in place.
-            make install || true
-        )
+        # Its unit-file step can fail on Trixie after the binary is in place, so
+        # the binary itself is the check.
+        make -C "${tmpdir}/shairport-sync" install || true
+        if [[ "$(/usr/local/bin/shairport-sync -V 2>&1 || true)" != *"${airplay2}"* ]]; then
+            echo "  ERROR: /usr/local/bin/shairport-sync is not ${airplay2} after make install" >&2
+            return 1
+        fi
+        stamp_artifact /usr/local/bin/shairport-sync "${SHAIRPORT_SYNC_SHA256}"
         rm -rf "${tmpdir}"
         echo "  Installed /usr/local/bin/shairport-sync"
     fi

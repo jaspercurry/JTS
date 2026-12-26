@@ -72,13 +72,11 @@ LIBRESPOT_VERSION="0.8.0"
 RASPOTIFY_URL="https://github.com/dtcooper/raspotify/releases/download/${RASPOTIFY_VERSION}/raspotify_${RASPOTIFY_VERSION}.librespot.v${LIBRESPOT_VERSION}-ea81314_arm64.deb"
 RASPOTIFY_SHA256="dc1bc4d209378ef1f8348fd7aa6d1a7865fa83abc30c08990d171012d038a717"
 SHAIRPORT_SYNC_VERSION="5.2.3"
-SHAIRPORT_SYNC_COMMIT="7b1bee65b2b0f8fee2e34684db4e20a53cd6c13a"
 NQPTP_VERSION="1.2.8"
-NQPTP_COMMIT="c925f27c1fd12e4033ac477e5a405969b0b0260b"
-# Upstream (not fetched here): https://github.com/mikebrady/nqptp/archive/${NQPTP_COMMIT}.tar.gz
+# Upstream (not fetched here): https://github.com/mikebrady/nqptp/archive/c925f27c1fd12e4033ac477e5a405969b0b0260b.tar.gz
 NQPTP_ARCHIVE_URL="https://github.com/jaspercurry/JTS/releases/download/build-deps-v1/nqptp-c925f27c1fd1.tar.gz"
 NQPTP_SHA256="d2c2fe5d2574d447a817b1585e82c38f4c98774dac8284e5a3f17e188a3a75f9"
-# Upstream (not fetched here): https://github.com/mikebrady/shairport-sync/archive/${SHAIRPORT_SYNC_COMMIT}.tar.gz
+# Upstream (not fetched here): https://github.com/mikebrady/shairport-sync/archive/7b1bee65b2b0f8fee2e34684db4e20a53cd6c13a.tar.gz
 SHAIRPORT_SYNC_ARCHIVE_URL="https://github.com/jaspercurry/JTS/releases/download/build-deps-v1/shairport-sync-7b1bee65b2b0.tar.gz"
 SHAIRPORT_SYNC_SHA256="c8d860c68723d78aea3d3eef0861bfbd01aa2f52d81c768c4e359ccabf42cbb5"
 # One journal line, for `journalctl -t jasper-install`. Never fails a run. _mem_log
