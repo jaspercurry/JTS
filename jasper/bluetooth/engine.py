@@ -25,9 +25,11 @@ from jasper.platform.log_event import log_event
 
 from .accessory_request import request_reconcile
 from .adapter import (
+    BLUEZ_BUS,
     BLUEZ_CALL_TIMEOUT_SEC,
     BLUEZ_ERRORS,
     BUS_CONNECT_TIMEOUT_SEC,
+    DEFAULT_ADAPTER,
     connect_bounded,
 )
 from .handlers.registry import pick
@@ -40,8 +42,6 @@ from .scan import DeviceObserver
 
 logger = logging.getLogger(__name__)
 
-BLUEZ_BUS = "org.bluez"
-DEFAULT_ADAPTER = "hci0"
 SCAN_DBUS_TIMEOUT_SEC = BLUEZ_CALL_TIMEOUT_SEC
 CONNECT_TIMEOUT_S = 30.0
 SCAN_OPERATION_ERRORS = (*BLUEZ_ERRORS, RuntimeError)

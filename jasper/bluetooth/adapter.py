@@ -74,12 +74,11 @@ async def connect_bounded(bus: MessageBus, timeout: float, *, site: str) -> None
 
 @asynccontextmanager
 async def _system_bus() -> AsyncIterator[MessageBus]:
-    """Connect one system bus and always disconnect it on exit, a cancelled
-    `connect()` included (why: `connect_bounded`)."""
+    """Connect one system bus and always disconnect it on exit."""
 
     bus = MessageBus(bus_type=BusType.SYSTEM)
+    await connect_bounded(bus, BUS_CONNECT_TIMEOUT_SEC, site="adapter")
     try:
-        await bus.connect()
         yield bus
     finally:
         bus.disconnect()

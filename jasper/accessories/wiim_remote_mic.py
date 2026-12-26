@@ -27,11 +27,17 @@ from dbus_next import BusType  # type: ignore
 from dbus_next.aio import MessageBus  # type: ignore
 from dbus_next.errors import DBusError  # type: ignore
 
-from jasper.bluetooth.adapter import BUS_CONNECT_TIMEOUT_SEC, connect_bounded
+from jasper.bluetooth.adapter import (
+    BLUEZ_BUS,
+    BUS_CONNECT_TIMEOUT_SEC,
+    BluezSession,
+    connect_bounded,
+    managed_objects,
+)
+from jasper.bluetooth.models import variant_value
 from jasper.platform import restart_broker
 from jasper.platform.log_event import log_event
 
-from ._dbus import variant_value
 from .constants import (
     WIIM_REMOTE_2_MIC_UDP_PORT,
     WIIM_REMOTE_2_NAME_RE,
@@ -41,11 +47,9 @@ from .status import MicLink
 
 logger = logging.getLogger(__name__)
 
-BLUEZ_BUS = "org.bluez"
 BLUEZ_DEVICE_IFACE = "org.bluez.Device1"
 BLUEZ_GATT_CHARACTERISTIC_IFACE = "org.bluez.GattCharacteristic1"
 BLUEZ_GATT_DESCRIPTOR_IFACE = "org.bluez.GattDescriptor1"
-BLUEZ_OBJECT_MANAGER_IFACE = "org.freedesktop.DBus.ObjectManager"
 BLUEZ_PROPERTIES_IFACE = "org.freedesktop.DBus.Properties"
 
 HID_REPORT_UUID = "00002a4d-0000-1000-8000-00805f9b34fb"
@@ -483,11 +487,7 @@ async def _run_subscription(config: MicAdapterConfig, link: MicLink) -> None:
         cleanup.callback(sink.close)
         stream = WiimVoicePacketStream()
         done = asyncio.Event()
-        intro = await bus.introspect(BLUEZ_BUS, "/")
-        om = bus.get_proxy_object(BLUEZ_BUS, "/", intro).get_interface(
-            BLUEZ_OBJECT_MANAGER_IFACE,
-        )
-        managed = await om.call_get_managed_objects()
+        managed = await managed_objects(BluezSession(bus))
         try:
             candidate = await _find_voice_characteristic(
                 bus,

@@ -20,7 +20,6 @@ from jasper.accessories.wiim_remote_mic import (
     BLUEZ_DEVICE_IFACE,
     BLUEZ_GATT_CHARACTERISTIC_IFACE,
     BLUEZ_GATT_DESCRIPTOR_IFACE,
-    BLUEZ_OBJECT_MANAGER_IFACE,
     BLUEZ_PROPERTIES_IFACE,
     DEFAULT_UDP_PORT,
     HID_REPORT_UUID,
@@ -37,6 +36,7 @@ from jasper.accessories.wiim_remote_mic import (
     voice_characteristic_candidates,
 )
 from jasper.platform import restart_broker
+from tests._bluez_fakes import managed_reply
 from tests._log_events import event_field_maps
 
 from ._async_wait import wait_until
@@ -389,6 +389,9 @@ class _SubscriptionBus:
     async def wait_for_disconnect(self) -> None:
         await self._gone
 
+    async def call(self, _msg):
+        return managed_reply(self.managed)
+
     async def introspect(self, service: str, path: str) -> str:
         assert service == "org.bluez"
         return path
@@ -398,15 +401,12 @@ class _SubscriptionBus:
     ) -> SimpleNamespace:
         assert (service, intro) == ("org.bluez", path)
 
-        def recorded(name: str, answer=None):
+        def recorded(name: str):
             async def call():
-                if name:
-                    self.journal.append(name)
-                return answer
+                self.journal.append(name)
             return call
 
         return SimpleNamespace(get_interface={
-            BLUEZ_OBJECT_MANAGER_IFACE: SimpleNamespace(call_get_managed_objects=recorded("", self.managed)),
             BLUEZ_GATT_CHARACTERISTIC_IFACE: SimpleNamespace(
                 call_start_notify=recorded("start_notify"), call_stop_notify=recorded("stop_notify")),
             BLUEZ_PROPERTIES_IFACE: SimpleNamespace(

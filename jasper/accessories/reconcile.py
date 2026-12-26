@@ -35,6 +35,7 @@ from jasper.bluetooth.accessory_request import (
     DEFAULT_RECONCILE_REQUEST_FILE,
     claim_reconcile_request,
 )
+from jasper.bluetooth.models import variant_value
 from jasper.platform.atomic_io import atomic_write_text
 from jasper.identity.install_profile import (
     install_profile_supports_wake_detection,
@@ -54,7 +55,6 @@ from jasper.local_sources.source_intent import source_intent_enabled
 from jasper.platform.systemd_probe import unit_state
 
 from . import status as accessory_status
-from ._dbus import variant_value
 from .mic_env import (
     ADAPTER_PLAN_HEADER,
     DEFAULT_ACCESSORY_MIC_ENV_FILE,
@@ -67,7 +67,6 @@ from jasper.platform.logging_setup import configure_logging
 
 logger = logging.getLogger(__name__)
 
-BLUEZ_BUS = "org.bluez"
 DEVICE_IFACE = "org.bluez.Device1"
 VOICE_UNIT = JASPER_VOICE_SERVICE
 # Owns the voice-input gate marker and the voice start/park decision where wake
@@ -471,22 +470,6 @@ def converge_voice_unit(
     return action, ()
 
 
-async def bluez_managed_objects() -> Mapping[str, Mapping[str, Mapping[str, object]]]:
-    from dbus_next import BusType  # type: ignore
-    from dbus_next.aio import MessageBus  # type: ignore
-
-    bus = MessageBus(bus_type=BusType.SYSTEM)
-    try:
-        await bus.connect()
-        intro = await bus.introspect(BLUEZ_BUS, "/")
-        om = bus.get_proxy_object(
-            BLUEZ_BUS, "/", intro,
-        ).get_interface("org.freedesktop.DBus.ObjectManager")
-        return await om.call_get_managed_objects()
-    finally:
-        bus.disconnect()
-
-
 async def reconcile_once(
     *,
     env_file: str = DEFAULT_ACCESSORY_MIC_ENV_FILE,
@@ -508,9 +491,11 @@ async def reconcile_once(
 
     role_allowed = bluetooth_enabled and local_sources_allowed()[0]
     if role_allowed:
+        from jasper.bluetooth.adapter import managed_objects  # lazy: import cost, not needed with Bluetooth off
+
         try:
             managed = await asyncio.wait_for(
-                bluez_managed_objects(),
+                managed_objects(),
                 timeout=BLUEZ_DISCOVERY_TIMEOUT_SEC,
             )
         except TimeoutError as exc:
