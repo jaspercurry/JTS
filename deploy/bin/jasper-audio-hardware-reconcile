@@ -222,13 +222,14 @@ done
 # unexpected outcome exits 0 too: a needless pass costs seconds, a wrongly skipped one leaves
 # the output path stale. REASON is not an input.
 if [[ "$CHECK_CHANGED" == "1" ]]; then
-    if [[ -e "$RECONCILE_DEGRADED_MARKER" ]]; then
-        # write_reconcile_stamp does nothing while this marker exists, so an old stamp can still
-        # match. Without this, the doctor's remedy (`systemctl start
-        # jasper-audio-hardware-reconcile`) would be skipped.
-        log_event "changed" "reason=degraded_marker_present"
-        exit 0
-    fi
+    # An old stamp can match while one of these exists. Only a full pass clears a degraded
+    # marker or tries a parked outputd again (ADR-0409).
+    for marker in "$RECONCILE_DEGRADED_MARKER" "$OUTPUTD_PARK_RECORD"; do
+        if [[ -e "$marker" ]]; then
+            log_event "changed" "reason=marker_present marker=${marker}"
+            exit 0
+        fi
+    done
     changed_fingerprint="$(reconcile_fingerprint 2>/dev/null)" || changed_fingerprint=""
     changed_stamp=""
     if [[ -f "$RECONCILE_STAMP_PATH" ]]; then

@@ -183,13 +183,11 @@ def check_outputd_failure_reconcile_park() -> CheckResult:
             "PARKED — jasper-outputd's stop helper recorded a park "
             f"{parked_ago(state.get('parked_at'))} "
             f"(exit_status={state.get('exit_status') or '?'}, "
-            f"reason={state.get('park_reason') or '?'}) and nothing retries "
-            "it. Fix the output env, then run "
-            "`systemctl reset-failed jasper-outputd && "
-            f"jasper-unpark {path} outputd.retry_admitted && "
-            "systemctl start jasper-outputd`.",
+            f"reason={state.get('park_reason') or '?'}); the next "
+            "audio-hardware pass tries it again",
             speaker_silent=silence_unobserved(),
             reason=REASON_OUTPUTD_PARKED,
+            remedy="systemctl start jasper-audio-hardware-reconcile",
         )
     if reason == reader.REASON_UNIT_FAILED:
         return CheckResult(

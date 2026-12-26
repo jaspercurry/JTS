@@ -162,6 +162,7 @@ def _reconcile_env(
             "JASPER_OUTPUT_TOPOLOGY_PATH": str(tmp_path / "output_topology.json"),
             "JASPER_CAMILLA2_STATEFILE": str(tmp_path / "crossover-statefile.yml"),
             "JASPER_CAMILLA_CONF_DIR": str(tmp_path / "camilladsp"),
+            "JASPER_OUTPUTD_RECONCILE_PARK_STATE": str(tmp_path / "outputd.park"),
             # The repo's copy, never an installed one under /usr/local/lib.
             "JASPER_ASOUND_RENDER_LIB": str(
                 ROOT / "deploy" / "lib" / "jasper-asound-render.sh"
@@ -281,10 +282,7 @@ def test_mutating_reconcile_retries_only_the_same_preexisting_outputd_park(
 
     result = _run_shim(
         tmp_path, "", "--reason", "test",
-        extra_env={
-            "JASPER_OUTPUT_HARDWARE_PYTHON": str(interpreter),
-            "JASPER_OUTPUTD_RECONCILE_PARK_STATE": str(park),
-        },
+        extra_env={"JASPER_OUTPUT_HARDWARE_PYTHON": str(interpreter)},
     )
 
     assert result.returncode == expected_rc, result.stderr
@@ -301,12 +299,7 @@ def test_mutating_reconcile_retries_only_the_same_preexisting_outputd_park(
 def test_read_only_reconcile_modes_never_release_an_outputd_park(tmp_path, args):
     park = tmp_path / "outputd.park"
     park.write_text("old\n")
-    result = _run_shim(
-        tmp_path,
-        "",
-        *args,
-        extra_env={"JASPER_OUTPUTD_RECONCILE_PARK_STATE": str(park)},
-    )
+    result = _run_shim(tmp_path, "", *args)
 
     assert result.returncode in (0, 1), result.stderr
     assert park.read_text().strip() == "old"
@@ -2033,7 +2026,6 @@ def test_a_failed_outputd_retry_leaves_no_successful_reconcile_stamp(tmp_path):
         extra_env={
             **common,
             **_stub_pass(tmp_path, "retry-fails"),
-            "JASPER_OUTPUTD_RECONCILE_PARK_STATE": str(park),
             "JASPER_SYSTEMCTL": str(failing_systemctl),
         },
     )
@@ -2092,6 +2084,8 @@ _MOVED_INPUTS = {
     "build": lambda tmp: (tmp / "build.txt").write_text("new build\n"),
     # A `--print-env` during an install leaves this marker and the older stamp.
     "degraded": lambda tmp: (tmp / "reconcile.degraded").touch(),
+    # Only a full pass tries a parked outputd again (ADR-0409).
+    "outputd-park": lambda tmp: (tmp / "outputd.park").touch(),
 }
 
 
@@ -2109,6 +2103,7 @@ _MOVED_INPUTS = {
         pytest.param("clean", "code", 0, id="new-code-runs"),
         pytest.param("clean", "build", 0, id="new-build-runs"),
         pytest.param("clean", "degraded", 0, id="degraded-marker-runs"),
+        pytest.param("clean", "outputd-park", 0, id="parked-outputd-runs"),
         pytest.param("first-pass", None, 0, id="first-list-needs-hardware-snapshot"),
         pytest.param("invalid-list", None, 0, id="invalid-prior-list-cannot-stamp"),
         pytest.param("print-env", None, 0, id="print-env-leaves-no-stamp"),
