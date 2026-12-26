@@ -61,7 +61,7 @@ resolve_lane_tool() {
     fi
     printf "  repo root: %s\n" "$(pwd)" >&2
     printf "Do not read this run as a pass. If this is an agent worktree it has no\n" >&2
-    printf ".venv of its own; create one (uv sync --extra full --extra streambox)\n" >&2
+    printf ".venv of its own; create one (uv sync --python 3.13 --extra full)\n" >&2
     printf "or point \$%s at an interpreter that has the project's dependencies.\n" \
       "${override_var}" >&2
     printf "%s: FATAL: '%s' unresolved -- NO TESTS WERE RUN. (issue #1836)\n" \

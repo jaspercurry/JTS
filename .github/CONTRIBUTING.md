@@ -16,28 +16,28 @@ first PR."
 
 Recommended path is [uv](https://docs.astral.sh/uv/) — it reads
 `requires-python` from `pyproject.toml` and refuses to build a venv
-below the 3.13 floor, the interpreter CI and the Pi run (uv also accepts
-a newer one, so check `.venv/bin/python --version`). (Plain `python -m venv` silently accepts
-whatever python you invoked it with, which on macOS defaults to
-Apple's 3.9 — produces a broken venv that fails with confusing
-errors deep in `jasper/peering/`.)
+below the 3.13 floor. `--python 3.13` picks the interpreter that CI and
+the Pi run, because uv also accepts a newer one. (Plain `python -m venv`
+silently accepts whatever python you invoked it with, which on macOS
+defaults to Apple's 3.9 — produces a broken venv that fails with
+confusing errors deep in `jasper/peering/`.)
 
 ```sh
 git clone https://github.com/jaspercurry/JTS.git
 cd JTS
-uv sync --extra full --extra streambox
+uv sync --python 3.13 --extra full
 scripts/test-fast
 ```
 
 `uv.lock` is the canonical lockfile for contributor development
-environments. The `--extra full --extra streambox` flags pull in the
+environments. The `--extra full` flag pulls in the
 runtime packages the hardware-free suite imports (`numpy`, `httpx`,
 `scipy`, `spotipy`, …) alongside the default `dev` group (test and lint
 tools; see `pyproject.toml`). A bare `uv sync`
 installs only the `dev` group, so pytest would fail collection with
-missing-module errors — the extras carry the code under test. (uv 0.11 has
-no `default-extras` setting to fold these into a bare sync, so the flags
-are explicit; a regression test pins this command.) `scripts/test-fast` is
+missing-module errors. (uv has no `default-extras` setting to fold the
+extra into a bare sync, so the flag is explicit; a regression test pins
+it.) `scripts/test-fast` is
 the normal local iteration lane: it runs lint, last-failed tests, a
 changed-file pytest selection, and a small always-on guard set.
 
