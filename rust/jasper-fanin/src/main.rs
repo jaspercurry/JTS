@@ -14,30 +14,26 @@ mod lane_clock;
 mod lane_resampler;
 mod mixer;
 mod output_clock;
-mod playout;
 mod source_notify;
 mod state;
-mod tts;
 mod usb_clock;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
 use jasper_daemon::{Heartbeat, NotifyState};
 use jasper_pcm::SAMPLE_RATE;
-use jasper_tts_protocol::assistant_reference;
-use jasper_tts_protocol::flush::MAX_PENDING_FRAMES;
-use jasper_tts_protocol::loudness::AssistantLoudnessConfig;
+use jasper_tts_protocol::loudness::MixStage;
+use jasper_tts_protocol::mixer::{TtsConfig, TtsMixer};
 use log::{error, info, warn};
 
 use crate::config::{
-    Config, ASSISTANT_REFERENCE_PATH, INPUT_LANES, PERIOD_FRAMES, TTS_CUE_DUCK_DB, TTS_SOCKET_PATH,
+    Config, ASSISTANT_REFERENCE_PATH, INPUT_LANES, PERIOD_FRAMES, TTS_SOCKET_PATH,
 };
 use crate::mixer::Mixer;
 use crate::state::StateServer;
-use crate::tts::{spawn_tts_server, tts_channels, TtsInput};
 
 pub(crate) use jasper_daemon::{ConfigClassError, EXIT_CONFIG};
 
@@ -115,45 +111,13 @@ fn run() -> Result<()> {
     let shutdown = Arc::new(AtomicBool::new(false));
     install_signal_handlers(&shutdown)?;
 
-    let assistant_reference =
-        assistant_reference::load(std::path::Path::new(ASSISTANT_REFERENCE_PATH), EVENT_PREFIX);
-    let (assistant_reference_tx, assistant_reference_writer) =
-        match assistant_reference::spawn_writer(
-            PathBuf::from(ASSISTANT_REFERENCE_PATH),
-            assistant_reference,
-            EVENT_PREFIX,
-        ) {
-            Ok((tx, handle)) => (Some(tx), Some(handle)),
-            Err(error) => {
-                warn!(
-                    "event=fanin.assistant_reference.writer_unavailable path={} detail={}",
-                    ASSISTANT_REFERENCE_PATH, error
-                );
-                (None, None)
-            }
-        };
-    let (tts_tx, tts_rx, tts_flush_tx, tts_flush_rx, tts_metrics, epoch) =
-        tts_channels(MAX_PENDING_FRAMES);
-    spawn_tts_server(
-        PathBuf::from(TTS_SOCKET_PATH),
-        tts_tx,
-        tts_flush_tx,
-        epoch,
-        tts_metrics.clone(),
-    )?;
-    let tts_input = TtsInput {
-        rx: tts_rx,
-        flush_rx: tts_flush_rx,
-        metrics: tts_metrics.clone(),
-        max_pending_frames: MAX_PENDING_FRAMES,
-        program_duck_db: config.tts_program_duck_db,
-        cue_duck_db: TTS_CUE_DUCK_DB,
-        assistant_loudness: AssistantLoudnessConfig::default(),
-        assistant_reference,
-        assistant_reference_tx,
-    };
+    let (tts, tts_metrics) = TtsMixer::start(&assistant_config(
+        config.tts_program_duck_db,
+        Path::new(TTS_SOCKET_PATH),
+        Path::new(ASSISTANT_REFERENCE_PATH),
+    ))?;
 
-    let mut mixer = Mixer::new(&config, tts_input).context("opening ALSA PCMs")?;
+    let mut mixer = Mixer::new(&config, tts).context("opening ALSA PCMs")?;
     info!(
         "event=fanin.mixer.ready inputs_opened={} (of {} configured)",
         mixer.input_count(),
@@ -228,12 +192,8 @@ fn run() -> Result<()> {
     // every helper loops on it: without this the joins wait out the systemd watchdog.
     shutdown.store(true, std::sync::atomic::Ordering::Relaxed);
 
-    // Dropping the mixer ends the assistant-reference writer's loop. A helper that hangs
-    // here meets the unit's TimeoutStopSec=5s.
+    // A helper that hangs here meets the unit's TimeoutStopSec=5s.
     drop(mixer);
-    if let Some(handle) = assistant_reference_writer {
-        let _ = handle.join();
-    }
     let _ = state_thread.join();
     let _ = output_clock_thread.join();
     if let Some(handle) = source_notify_thread {
@@ -257,6 +217,21 @@ fn run() -> Result<()> {
         warn!("event=fanin.sd_notify_stopping_failed detail={}", e);
     }
     result
+}
+
+fn assistant_config<'a>(
+    program_duck_db: f32,
+    socket_path: &'a Path,
+    reference_path: &'a Path,
+) -> TtsConfig<'a> {
+    TtsConfig {
+        daemon: EVENT_PREFIX,
+        stage: MixStage::PreDsp,
+        period_frames: PERIOD_FRAMES,
+        program_duck_db,
+        socket_path,
+        reference_path,
+    }
 }
 
 fn install_signal_handlers(shutdown: &Arc<AtomicBool>) -> Result<()> {

@@ -4,12 +4,6 @@
 
 //! What the daemons' STATUS renderers share.
 
-/// `value` as a complete JSON string, its surrounding quotes included.
-pub fn json_string(value: &str) -> String {
-    // PANIC-AUDITED: serializing a &str into an in-memory Vec has no failing branch
-    serde_json::to_string(value).expect("serializing a string to JSON cannot fail")
-}
-
 /// Stamp of an event that has not happened yet, for the `*_age_ms` recency
 /// fields beside cumulative counters: no millisecond count reaches it.
 pub const NEVER_MS: u64 = u64::MAX;
@@ -112,35 +106,6 @@ pub fn status_contract<'a>(snapshots: impl IntoIterator<Item = &'a str>) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn exact_string_serialization_covers_specials_controls_and_unicode() {
-        assert_eq!(json_string("plain"), r#""plain""#);
-        assert_eq!(json_string("a\"b"), r#""a\"b""#);
-        assert_eq!(json_string("a\\b"), r#""a\\b""#);
-        assert_eq!(json_string("a\nb"), r#""a\nb""#);
-        assert_eq!(json_string("a\u{0008}b"), r#""a\bb""#);
-        assert_eq!(json_string("a\u{000c}b"), r#""a\fb""#);
-        assert_eq!(json_string("a\u{0001}b"), r#""a\u0001b""#);
-        assert_eq!(json_string("a\u{007f}\u{0085}b"), "\"a\u{007f}\u{0085}b\"",);
-        assert_eq!(json_string("café"), r#""café""#);
-    }
-
-    #[test]
-    fn hostile_and_control_strings_round_trip_exactly() {
-        for value in [
-            "plain",
-            "quote\"backslash\\",
-            "line\nreturn\rtab\tbackspace\u{0008}formfeed\u{000c}",
-            "nul\0unit\u{001f}",
-            "delete\u{007f}next-line\u{0085}",
-            "ordinary café 日本語",
-        ] {
-            let encoded = json_string(value);
-            let decoded: String = serde_json::from_str(&encoded).unwrap();
-            assert_eq!(decoded, value, "encoded={encoded:?}");
-        }
-    }
 
     #[test]
     fn rounded_floats_keep_their_decimals_and_non_finite_ones_become_null() {

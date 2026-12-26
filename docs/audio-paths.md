@@ -324,7 +324,8 @@ Notes:
   prefix, because the voice loop is what ducked); fan-in owns where the
   attenuation happens, logs its own
   transitions as `event=fanin.program_duck`, and takes the depth from
-  `JASPER_DUCK_DB` (cues: a fixed -6 dB).
+  `JASPER_DUCK_DB` (cues: a fixed -6 dB). On the leader of a passive pair
+  outputd does this with the same code and logs `event=outputd.program_duck`.
 - `listening_level` is the canonical user-facing volume in the
   VolumeCoordinator. It maps to `main_volume` for IDLE, AirPlay, Bluetooth,
   and USB; for Spotify, `main_volume` stays pinned at 0 dB and
@@ -336,11 +337,12 @@ Notes:
 ## Assistant loudness matching
 
 Assistant audio enters the same DSP path as music, so a fixed provider PCM
-level would ignore how the user currently listens. One owner compensates: the
-pre-DSP TTS mix boundary in `jasper-fanin`. What follows is the cross-process
-contract; the reference/held-content algorithm itself lives in
-`rust/jasper-tts-protocol/src/loudness.rs` and `rust/jasper-fanin/src/tts.rs`
-and is not restated here.
+level would ignore how the user currently listens. One mixer compensates,
+`rust/jasper-tts-protocol/src/mixer.rs`: `jasper-fanin` runs it before the DSP, and
+outputd runs it after the DSP on the leader of a passive pair
+([ADR-0526](adr/0526-one-assistant-mixer-serves-both-audio-daemons.md)). What follows
+is the cross-process contract; the reference/held-content algorithm itself lives in
+`rust/jasper-tts-protocol/src/loudness.rs` and is not restated here.
 
 **What Python sends fan-in over `/run/jasper-fanin/tts.sock`:**
 

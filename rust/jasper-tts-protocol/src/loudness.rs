@@ -16,7 +16,6 @@ use crate::{assistant_profile_confidence_in_range, assistant_profile_db_in_range
 pub use crate::{AssistantProfile, SegmentKind};
 use jasper_pcm::{CHANNELS, SAMPLE_RATE};
 
-pub const DEFAULT_TTS_GAIN_DB: f32 = 0.0;
 pub const MIN_TTS_GAIN_DB: f32 = -60.0;
 
 const FULL_SCALE: f64 = 32768.0;
@@ -48,6 +47,7 @@ pub struct AssistantLoudnessConfig {
     pub content_silence_lufs: f32,
     pub held_content_ttl_sec: f32,
     pub assistant_envelope_offset_limit_lu: f32,
+    pub mix_stage: MixStage,
 }
 
 impl Default for AssistantLoudnessConfig {
@@ -61,6 +61,7 @@ impl Default for AssistantLoudnessConfig {
             content_silence_lufs: -60.0,
             held_content_ttl_sec: 600.0,
             assistant_envelope_offset_limit_lu: 8.0,
+            mix_stage: MixStage::PreDsp,
         }
     }
 }
@@ -104,19 +105,18 @@ pub struct HeldLoudnessReference {
     pub calibration_offset_lu: f32,
 }
 
-/// Where in the output chain the assistant lane this engine governs is mixed: the one
-/// structural difference between fan-in and outputd. `canonical_db`,
-/// `tts_envelope_lufs` and `muted` count the same in both.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// Where in the output chain the assistant audio is mixed: the one difference between
+/// fan-in and outputd. `canonical_db`, `tts_envelope_lufs` and `muted` count the same in
+/// both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MixStage {
     /// Assistant audio is mixed before CamillaDSP (fan-in), whose gain
     /// ([`VolumeContext::downstream_db`]) then attenuates the lane and is compensated
     /// for.
-    #[default]
     PreDsp,
-    /// Assistant audio is mixed after CamillaDSP (outputd on a bonded member). No stage
-    /// applies volume after the mix, so `downstream_db` counts as 0.0 in every
-    /// mixer-to-speaker conversion.
+    /// Assistant audio is mixed after CamillaDSP (outputd on the leader of a bonded
+    /// pair). No stage applies volume after the mix, so `downstream_db` counts as 0.0 in
+    /// every mixer-to-speaker conversion, and speech without a volume context is silent.
     PostDsp,
 }
 
@@ -143,7 +143,6 @@ pub struct AssistantGainDecision {
 
 pub struct AssistantLoudness {
     config: AssistantLoudnessConfig,
-    mix_stage: MixStage,
     content: KWeightedWindow,
     pending_context: Option<AssistantContext>,
     last_decision: Option<AssistantGainDecision>,
@@ -157,13 +156,8 @@ pub struct AssistantLoudness {
 
 impl AssistantLoudness {
     pub fn new(config: AssistantLoudnessConfig) -> Self {
-        Self::new_with_stage(config, MixStage::PreDsp)
-    }
-
-    pub fn new_with_stage(config: AssistantLoudnessConfig, mix_stage: MixStage) -> Self {
         Self {
             config,
-            mix_stage,
             content: KWeightedWindow::new(CONTENT_ANCHOR_FRAMES),
             pending_context: None,
             last_decision: None,
@@ -179,14 +173,14 @@ impl AssistantLoudness {
     /// The downstream attenuation at this mix stage (see [`MixStage`]). The stored wire
     /// value stays untouched, so `/state` still reports the real Camilla gain.
     fn effective_downstream_db(&self, context: &VolumeContext) -> f32 {
-        match self.mix_stage {
+        match self.config.mix_stage {
             MixStage::PreDsp => context.downstream_db,
             MixStage::PostDsp => 0.0,
         }
     }
 
     pub fn mix_stage(&self) -> MixStage {
-        self.mix_stage
+        self.config.mix_stage
     }
 
     pub fn observe_content_period(&mut self, samples: &[i16]) {
@@ -238,20 +232,6 @@ impl AssistantLoudness {
         voice: String,
         tts_envelope_lufs: f32,
     ) {
-        self.prepare_context_with_volume(provider, model, voice, tts_envelope_lufs, None);
-    }
-
-    pub fn prepare_context_with_volume(
-        &mut self,
-        provider: String,
-        model: String,
-        voice: String,
-        tts_envelope_lufs: f32,
-        volume_context: Option<VolumeContext>,
-    ) {
-        if let Some(context) = volume_context {
-            self.update_volume_context(context);
-        }
         let baseline_lufs = if self.content_is_qualified() {
             self.observed_content_lufs()
         } else {
@@ -693,8 +673,8 @@ pub fn render_assistant_loudness(snapshot: &TtsLoudnessSnapshot) -> Value {
 /// Frames over which a live gain change ramps to its new target (100 ms).
 pub const LIVE_VOLUME_RAMP_FRAMES: u32 = SAMPLE_RATE / 10;
 
-/// A per-frame linear gain ramp shared by the fan-in and outputd mix loops. The first
-/// target snaps in (no ramp from zero); a changed target glides over
+/// A per-frame linear gain ramp for the assistant audio and the pair-balance trim. The
+/// first target snaps in (no ramp from zero); a changed target glides over
 /// [`LIVE_VOLUME_RAMP_FRAMES`], so a mid-turn volume change is inaudible.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct GainRamp {
@@ -1468,8 +1448,31 @@ mod tests {
         assert!((loudness.live_gain_delta_db(&decision) - -2.88).abs() < 0.01);
     }
 
+    impl AssistantLoudness {
+        fn prepare_context_with_volume(
+            &mut self,
+            provider: String,
+            model: String,
+            voice: String,
+            tts_envelope_lufs: f32,
+            volume_context: Option<VolumeContext>,
+        ) {
+            if let Some(context) = volume_context {
+                self.update_volume_context(context);
+            }
+            self.prepare_context(provider, model, voice, tts_envelope_lufs);
+        }
+    }
+
+    fn at_stage(mix_stage: MixStage) -> AssistantLoudness {
+        AssistantLoudness::new(AssistantLoudnessConfig {
+            mix_stage,
+            ..Default::default()
+        })
+    }
+
     fn post_dsp() -> AssistantLoudness {
-        AssistantLoudness::new_with_stage(AssistantLoudnessConfig::default(), MixStage::PostDsp)
+        at_stage(MixStage::PostDsp)
     }
 
     #[test]
@@ -1544,8 +1547,7 @@ mod tests {
         // Pre-DSP compensates for Camilla (+14 dB); post-DSP must not (-16 dB).
         let ctx = volume_context(-30.0, -30.0, -41.0, 1);
         let decide = |stage| {
-            let mut loudness =
-                AssistantLoudness::new_with_stage(AssistantLoudnessConfig::default(), stage);
+            let mut loudness = at_stage(stage);
             loudness.prepare_context_with_volume(
                 "o".to_string(),
                 "m".to_string(),

@@ -6,29 +6,37 @@
 //!
 //! Newline-framed text commands with binary AUDIO32 payloads, spoken by `jasper-voice`
 //! (client) to whichever daemon owns assistant playout: `jasper-fanin` on a solo
-//! speaker, `jasper-outputd` on a bonded multiroom member.
+//! speaker, `jasper-outputd` on the leader of a passive pair.
 //!
 //! The crate also owns the K-weighted loudness policy ([`loudness`]), the on-disk
-//! learned assistant reference ([`assistant_reference`]) and the [`flush`] transport.
-//! Ledgers, metrics and mixing stay per-daemon: fan-in reports mix-commit progress,
-//! outputd reports DAC drain progress.
+//! learned assistant reference ([`assistant_reference`]), the [`flush`] transport and
+//! the assistant [`mixer`] that both daemons run.
 
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read};
+use std::iter::Peekable;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
+use std::str::Split;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{SyncSender, TrySendError};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use jasper_daemon::json::{event_age_ms, NEVER_MS};
 use jasper_daemon::spawn_helper;
 use jasper_pcm::CHANNELS;
+use serde::Serialize;
+
+use crate::flush::{queue_flush, QueuedFlush};
+use crate::metrics::{add, TtsMetrics};
 
 pub mod assistant_reference;
 pub mod flush;
 pub mod loudness;
+pub mod metrics;
+pub mod mixer;
+mod playout;
+mod program_duck;
 
 /// Payload cap: ~5.5 s of stereo S32 at 48 kHz. A malformed length header cannot OOM
 /// the daemon.
@@ -51,31 +59,8 @@ pub fn program_duck_db_from_env() -> anyhow::Result<f32> {
     Ok(duck_db)
 }
 
-/// Canonical top-level JSON keys of a `FLUSH_SYNC` acknowledgement line. The Python
-/// consumer and barge-in truncation require them.
-pub const FLUSH_SYNC_ACK_KEYS: &[&str] = &[
-    "ok",
-    "requests",
-    "pending_frames",
-    "segments",
-    "flushed_frames",
-    "max_audio_played_ms",
-    "events",
-];
-
-/// Keys of each object in the ack's `events` array: the per-segment playout records
-/// barge-in truncation consumes.
-pub const FLUSH_SYNC_ACK_EVENT_KEYS: &[&str] = &[
-    "segment",
-    "kind",
-    "provider_item_id",
-    "queued_frames",
-    "written_frames",
-    "drained_frames",
-    "flushed_frames",
-];
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum SegmentKind {
     Assistant,
     Cue,
@@ -169,6 +154,18 @@ impl TtsCommand {
         matches!(self, TtsCommand::AudioWide(_))
     }
 
+    /// Commands that return the mixer to its rest state, or replace a fact with a newer
+    /// one. The mixer takes them after a flush also: a barge-in must never leave the
+    /// program ducked or the content meter paused.
+    pub fn restores_state(&self) -> bool {
+        matches!(
+            self,
+            TtsCommand::ProgramDuckOff
+                | TtsCommand::ContentMeterResume
+                | TtsCommand::VolumeContext(_)
+        )
+    }
+
     pub fn audio_frames(&self) -> u64 {
         let samples = match self {
             TtsCommand::AudioWide(samples) => samples.len(),
@@ -204,164 +201,31 @@ pub fn read_command<R: BufRead>(reader: &mut R) -> io::Result<Option<TtsCommand>
         return Ok(None);
     }
     if n > MAX_COMMAND_LINE_BYTES {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "TTS command line exceeds maximum length",
-        ));
+        return Err(invalid("TTS command line exceeds maximum length"));
     }
     let line = line.trim_end_matches(['\r', '\n']);
-    match line {
-        "FLUSH_SYNC" => return Ok(Some(TtsCommand::FlushSync)),
-        "PROGRAM_DUCK_ON" => return Ok(Some(TtsCommand::ProgramDuckOn)),
-        "PROGRAM_DUCK_OFF" => return Ok(Some(TtsCommand::ProgramDuckOff)),
-        "SEGMENT_END" => return Ok(Some(TtsCommand::SegmentEnd)),
-        "CLOSE" => return Ok(Some(TtsCommand::Close)),
-        "CONTENT_METER_PAUSE" => return Ok(Some(TtsCommand::ContentMeterPause)),
-        "CONTENT_METER_RESUME" => return Ok(Some(TtsCommand::ContentMeterResume)),
-        _ => {}
-    }
-    if let Some(rest) = line.strip_prefix("VOLUME_CONTEXT ") {
-        return Ok(Some(TtsCommand::VolumeContext(parse_volume_context(
-            rest.split(' '),
-            "VOLUME_CONTEXT",
-        )?)));
-    }
-
-    if let Some(rest) = line.strip_prefix("AUDIO32 ") {
-        let bytes = read_audio_payload(reader, rest)?;
-        let samples = bytes
-            .chunks_exact(4)
-            .map(|chunk| i32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
-            .collect();
-        return Ok(Some(TtsCommand::AudioWide(samples)));
-    }
-    if let Some(rest) = line.strip_prefix("SEGMENT_START ") {
-        let mut parts = rest.split(' ');
-        let raw_kind = parts.next().ok_or_else(|| {
-            io::Error::new(io::ErrorKind::InvalidData, "missing SEGMENT_START kind")
-        })?;
-        let raw_provider = parts.next().ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                "missing SEGMENT_START provider item id",
-            )
-        })?;
-        let kind = SegmentKind::from_protocol(raw_kind).ok_or_else(|| {
-            io::Error::new(io::ErrorKind::InvalidData, "invalid SEGMENT_START kind")
-        })?;
-        let provider_item_id = if raw_provider == "-" {
-            None
-        } else {
-            validate_token(raw_provider, "SEGMENT_START provider item id")?;
-            Some(raw_provider.to_string())
-        };
-        let profile = match parts.next() {
-            None => None,
-            Some(provider) => {
-                let model = parts.next().ok_or_else(|| {
-                    io::Error::new(io::ErrorKind::InvalidData, "missing SEGMENT_START model")
-                })?;
-                let voice = parts.next().ok_or_else(|| {
-                    io::Error::new(io::ErrorKind::InvalidData, "missing SEGMENT_START voice")
-                })?;
-                let source_lufs = parts.next().ok_or_else(|| {
-                    io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "missing SEGMENT_START source_lufs",
-                    )
-                })?;
-                let source_peak_dbfs = parts.next().ok_or_else(|| {
-                    io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "missing SEGMENT_START source_peak_dbfs",
-                    )
-                })?;
-                let confidence = parts.next().ok_or_else(|| {
-                    io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "missing SEGMENT_START confidence",
-                    )
-                })?;
-                if parts.next().is_some() {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "SEGMENT_START has too many arguments",
-                    ));
-                }
-                validate_token(provider, "SEGMENT_START provider")?;
-                validate_token(model, "SEGMENT_START model")?;
-                validate_token(voice, "SEGMENT_START voice")?;
-                Some(AssistantProfile {
-                    provider: provider.to_string(),
-                    model: model.to_string(),
-                    voice: voice.to_string(),
-                    source_lufs: parse_optional_profile_db(
-                        source_lufs,
-                        "SEGMENT_START source_lufs",
-                    )?,
-                    source_peak_dbfs: parse_optional_profile_db(
-                        source_peak_dbfs,
-                        "SEGMENT_START source_peak_dbfs",
-                    )?,
-                    confidence: parse_profile_confidence(confidence, "SEGMENT_START confidence")?,
-                })
-            }
-        };
-        return Ok(Some(TtsCommand::SegmentStart {
-            kind,
-            provider_item_id,
-            profile,
-        }));
-    }
-    if let Some(rest) = line.strip_prefix("PREPARE_ASSISTANT ") {
-        let mut parts = rest.split(' ');
-        let provider = parts.next().ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                "missing PREPARE_ASSISTANT provider",
-            )
-        })?;
-        let model = parts.next().ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                "missing PREPARE_ASSISTANT model",
-            )
-        })?;
-        let voice = parts.next().ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                "missing PREPARE_ASSISTANT voice",
-            )
-        })?;
-        let tts_envelope = parts.next().ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                "missing PREPARE_ASSISTANT silence target",
-            )
-        })?;
-        let volume_context = if parts.clone().next().is_some() {
-            Some(parse_volume_context(parts, "PREPARE_ASSISTANT")?)
-        } else {
-            None
-        };
-        validate_token(provider, "PREPARE_ASSISTANT provider")?;
-        validate_token(model, "PREPARE_ASSISTANT model")?;
-        validate_token(voice, "PREPARE_ASSISTANT voice")?;
-        return Ok(Some(TtsCommand::PrepareAssistant {
-            provider: provider.to_string(),
-            model: model.to_string(),
-            voice: voice.to_string(),
-            tts_envelope_lufs: parse_required_f32(
-                tts_envelope,
-                "PREPARE_ASSISTANT silence target",
-            )?,
-            volume_context,
-        }));
-    }
-    Err(io::Error::new(
-        io::ErrorKind::InvalidData,
-        format!("unknown TTS command: {line}"),
-    ))
+    let (verb, arguments) = match line.split_once(' ') {
+        Some((verb, arguments)) => (verb, Some(arguments)),
+        None => (line, None),
+    };
+    let fields = &mut arguments.unwrap_or_default().split(' ').peekable();
+    let command = match (verb, arguments) {
+        ("FLUSH_SYNC", None) => TtsCommand::FlushSync,
+        ("PROGRAM_DUCK_ON", None) => TtsCommand::ProgramDuckOn,
+        ("PROGRAM_DUCK_OFF", None) => TtsCommand::ProgramDuckOff,
+        ("SEGMENT_END", None) => TtsCommand::SegmentEnd,
+        ("CLOSE", None) => TtsCommand::Close,
+        ("CONTENT_METER_PAUSE", None) => TtsCommand::ContentMeterPause,
+        ("CONTENT_METER_RESUME", None) => TtsCommand::ContentMeterResume,
+        ("AUDIO32", Some(length)) => TtsCommand::AudioWide(read_audio_payload(reader, length)?),
+        ("VOLUME_CONTEXT", Some(_)) => {
+            TtsCommand::VolumeContext(parse_volume_context(fields, verb)?)
+        }
+        ("SEGMENT_START", Some(_)) => parse_segment_start(fields, verb)?,
+        ("PREPARE_ASSISTANT", Some(_)) => parse_prepare_assistant(fields, verb)?,
+        _ => return Err(invalid(format!("unknown TTS command: {line}"))),
+    };
+    Ok(Some(command))
 }
 
 /// How long a client may take to finish a command it has ALREADY started
@@ -415,6 +279,12 @@ pub struct TtsClientSlots {
     capacity: usize,
 }
 
+impl Default for TtsClientSlots {
+    fn default() -> Self {
+        Self::new(TTS_MAX_CLIENTS)
+    }
+}
+
 impl TtsClientSlots {
     pub fn new(capacity: usize) -> Self {
         Self {
@@ -456,91 +326,6 @@ pub struct TtsClientSlot {
 impl Drop for TtsClientSlot {
     fn drop(&mut self) {
         self.in_use.fetch_sub(1, Ordering::Relaxed);
-    }
-}
-
-/// The socket-side tallies both TTS servers publish in their STATUS `tts` block. Reader
-/// threads write, the state server reads. See ADR-0254.
-#[derive(Clone, Debug)]
-pub struct TtsServerCounters {
-    slots: TtsClientSlots,
-    frame_timeouts: Arc<AtomicU64>,
-    protocol_errors: Arc<AtomicU64>,
-    dropped_commands: Arc<AtomicU64>,
-    dropped_audio_frames: Arc<AtomicU64>,
-    /// Milliseconds after `epoch`, or [`NEVER_MS`].
-    last_drop_ms: Arc<AtomicU64>,
-    /// Copied (not re-read) by every clone, so all holders age a drop identically.
-    epoch: Instant,
-}
-
-impl Default for TtsServerCounters {
-    fn default() -> Self {
-        Self {
-            slots: TtsClientSlots::new(TTS_MAX_CLIENTS),
-            frame_timeouts: Arc::new(AtomicU64::new(0)),
-            protocol_errors: Arc::new(AtomicU64::new(0)),
-            dropped_commands: Arc::new(AtomicU64::new(0)),
-            dropped_audio_frames: Arc::new(AtomicU64::new(0)),
-            last_drop_ms: Arc::new(AtomicU64::new(NEVER_MS)),
-            epoch: Instant::now(),
-        }
-    }
-}
-
-impl TtsServerCounters {
-    pub fn slots(&self) -> &TtsClientSlots {
-        &self.slots
-    }
-
-    /// One AUDIO32 command shed because the playout queue was full.
-    pub fn mark_dropped_audio(&self, frames: u64) {
-        self.dropped_commands.fetch_add(1, Ordering::Relaxed);
-        self.dropped_audio_frames
-            .fetch_add(frames, Ordering::Relaxed);
-        self.last_drop_ms
-            .store(self.epoch.elapsed().as_millis() as u64, Ordering::Relaxed);
-    }
-
-    pub fn mark_frame_timeout(&self) {
-        self.frame_timeouts.fetch_add(1, Ordering::Relaxed);
-    }
-
-    pub fn mark_protocol_error(&self) {
-        self.protocol_errors.fetch_add(1, Ordering::Relaxed);
-    }
-
-    pub fn connections_rejected(&self) -> u64 {
-        self.slots.rejected()
-    }
-
-    pub fn tts_clients(&self) -> u64 {
-        self.slots.in_use() as u64
-    }
-
-    pub fn frame_timeouts(&self) -> u64 {
-        self.frame_timeouts.load(Ordering::Relaxed)
-    }
-
-    pub fn protocol_errors(&self) -> u64 {
-        self.protocol_errors.load(Ordering::Relaxed)
-    }
-
-    pub fn dropped_commands(&self) -> u64 {
-        self.dropped_commands.load(Ordering::Relaxed)
-    }
-
-    pub fn dropped_audio_frames(&self) -> u64 {
-        self.dropped_audio_frames.load(Ordering::Relaxed)
-    }
-
-    /// `None` until the first drop. A count that stopped moving hours ago reads
-    /// differently from one a live overload is still bumping.
-    pub fn last_drop_age_ms(&self) -> Option<u64> {
-        event_age_ms(
-            self.epoch.elapsed().as_millis() as u64,
-            self.last_drop_ms.load(Ordering::Relaxed),
-        )
     }
 }
 
@@ -618,48 +403,40 @@ pub struct QueuedTtsCommand {
     pub command: TtsCommand,
 }
 
+/// What a reader thread hands its commands to.
 #[derive(Clone)]
 pub struct TtsCommandSink {
     pub daemon: &'static str,
     pub tx: SyncSender<QueuedTtsCommand>,
+    pub flush_tx: SyncSender<QueuedFlush>,
     pub epoch: Arc<AtomicU64>,
-    pub counters: TtsServerCounters,
+    pub metrics: Arc<TtsMetrics>,
 }
 
 /// Read one admitted client until it closes, stalls mid-frame, breaks the protocol, or
 /// loses its consumer.
-///
-/// `flush` performs one `FLUSH_SYNC` and returns false to close the connection: the ack
-/// and its bookkeeping belong to whichever daemon owns the consumer.
-pub fn serve_client(
-    sink: &TtsCommandSink,
-    stream: UnixStream,
-    frame_deadline: Duration,
-    on_command: impl Fn(),
-    flush: impl Fn(&mut BufReader<UnixStream>) -> bool,
-) {
+pub fn serve_client(sink: &TtsCommandSink, stream: UnixStream, frame_deadline: Duration) {
     let daemon = sink.daemon;
     let mut reader = BufReader::new(stream);
     loop {
         match read_command_deadlined(&mut reader, frame_deadline) {
             Ok(Some(TtsCommand::Close)) | Ok(None) => return,
             Ok(Some(TtsCommand::FlushSync)) => {
-                if !flush(&mut reader) {
+                if !queue_flush(&mut reader, &sink.flush_tx, &sink.epoch) {
                     return;
                 }
             }
             Ok(Some(command)) => {
-                on_command();
                 let queued = QueuedTtsCommand {
                     epoch: sink.epoch.load(Ordering::SeqCst),
                     command,
                 };
-                if !try_enqueue_command(daemon, &sink.tx, queued, &sink.counters) {
+                if !try_enqueue_command(daemon, &sink.tx, queued, &sink.metrics) {
                     return;
                 }
             }
             Err(e) if is_frame_timeout(&e) => {
-                sink.counters.mark_frame_timeout();
+                add(&sink.metrics.frame_timeouts, 1);
                 log::warn!(
                     "event={daemon}.tts_socket.frame_timeout deadline_s={}",
                     frame_deadline.as_secs()
@@ -667,7 +444,7 @@ pub fn serve_client(
                 return;
             }
             Err(e) => {
-                sink.counters.mark_protocol_error();
+                add(&sink.metrics.protocol_errors, 1);
                 log::warn!("event={daemon}.tts_socket.protocol_error detail={e}");
                 return;
             }
@@ -686,7 +463,7 @@ pub fn try_enqueue_command(
     daemon: &str,
     tx: &SyncSender<QueuedTtsCommand>,
     queued: QueuedTtsCommand,
-    counters: &TtsServerCounters,
+    metrics: &TtsMetrics,
 ) -> bool {
     if !queued.command.is_audio() {
         return enqueue_reliable_command(daemon, tx, queued);
@@ -695,7 +472,7 @@ pub fn try_enqueue_command(
         Ok(()) => true,
         Err(TrySendError::Full(queued)) => {
             let frames = queued.command.audio_frames();
-            counters.mark_dropped_audio(frames);
+            metrics.mark_dropped_audio(frames);
             log::warn!(
                 "event={daemon}.tts_command_dropped reason=queue_full command=audio \
                  epoch={} frames={frames}",
@@ -727,145 +504,154 @@ fn enqueue_reliable_command(
     }
 }
 
-fn validate_token(value: &str, field: &str) -> io::Result<()> {
-    if value.is_empty() || !value.bytes().all(|b| b.is_ascii_graphic()) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("invalid {field}"),
-        ));
-    }
-    Ok(())
+fn invalid(message: impl Into<String>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message.into())
 }
 
-fn read_audio_payload<R: BufRead>(reader: &mut R, raw_len: &str) -> io::Result<Vec<u8>> {
+fn read_audio_payload<R: BufRead>(reader: &mut R, raw_len: &str) -> io::Result<Vec<i32>> {
+    const SAMPLE_BYTES: usize = size_of::<i32>();
     let byte_len = raw_len
         .parse::<usize>()
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid AUDIO32 length"))?;
+        .map_err(|_| invalid("invalid AUDIO32 length"))?;
     if byte_len > MAX_AUDIO_BYTES {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "AUDIO32 byte length exceeds max chunk size",
-        ));
+        return Err(invalid("AUDIO32 byte length exceeds max chunk size"));
     }
-    let sample_bytes = size_of::<i32>();
-    if byte_len % sample_bytes != 0 {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "AUDIO32 byte length must be a whole number of samples",
-        ));
-    }
-    let frame_bytes = (CHANNELS as usize) * sample_bytes;
-    if byte_len % frame_bytes != 0 {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
+    if byte_len % (CHANNELS as usize * SAMPLE_BYTES) != 0 {
+        return Err(invalid(
             "AUDIO32 byte length must contain whole stereo frames",
         ));
     }
     let mut bytes = vec![0u8; byte_len];
     reader.read_exact(&mut bytes)?;
-    Ok(bytes)
+    Ok(bytes
+        .chunks_exact(SAMPLE_BYTES)
+        .map(|chunk| i32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
+        .collect())
 }
 
-fn parse_volume_context(
-    mut parts: std::str::Split<'_, char>,
-    command: &str,
-) -> io::Result<VolumeContext> {
-    let mut next = |field| {
-        parts.next().ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("missing {command} {field}"),
-            )
+/// What follows the verb on a command line, split at each space.
+type Fields<'a> = Peekable<Split<'a, char>>;
+
+fn parse_segment_start(fields: &mut Fields, verb: &str) -> io::Result<TtsCommand> {
+    let kind = SegmentKind::from_protocol(next(fields, verb, "kind")?)
+        .ok_or_else(|| invalid(format!("invalid {verb} kind")))?;
+    let provider_item_id =
+        Some(next_token(fields, verb, "provider item id")?).filter(|id| id != "-");
+    let profile = if fields.peek().is_none() {
+        None
+    } else {
+        Some(AssistantProfile {
+            provider: next_token(fields, verb, "provider")?,
+            model: next_token(fields, verb, "model")?,
+            voice: next_token(fields, verb, "voice")?,
+            source_lufs: next_profile_db(fields, verb, "source_lufs")?,
+            source_peak_dbfs: next_profile_db(fields, verb, "source_peak_dbfs")?,
+            confidence: next_confidence(fields, verb)?,
         })
     };
-    let canonical_db = next("canonical dB")?;
-    let downstream_db = next("downstream dB")?;
-    let tts_envelope_lufs = next("context silence target")?;
-    let muted = next("mute")?;
-    let stamp_boot_ns = next("context stamp")?;
-    if parts.next().is_some() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("{command} volume context expects exactly five arguments"),
-        ));
-    }
-    Ok(VolumeContext {
-        canonical_db: parse_required_f32(canonical_db, &format!("{command} canonical dB"))?,
-        downstream_db: parse_required_f32(downstream_db, &format!("{command} downstream dB"))?,
-        tts_envelope_lufs: parse_required_f32(
-            tts_envelope_lufs,
-            &format!("{command} context silence target"),
-        )?,
-        muted: parse_bool_token(muted, &format!("{command} mute"))?,
-        stamp_boot_ns: stamp_boot_ns.parse::<u64>().map_err(|_| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("invalid {command} context stamp"),
-            )
-        })?,
+    expect_end(fields, verb)?;
+    Ok(TtsCommand::SegmentStart {
+        kind,
+        provider_item_id,
+        profile,
     })
 }
 
-fn parse_optional_f32(value: &str, field: &str) -> io::Result<Option<f32>> {
+fn parse_prepare_assistant(fields: &mut Fields, verb: &str) -> io::Result<TtsCommand> {
+    Ok(TtsCommand::PrepareAssistant {
+        provider: next_token(fields, verb, "provider")?,
+        model: next_token(fields, verb, "model")?,
+        voice: next_token(fields, verb, "voice")?,
+        tts_envelope_lufs: next_f32(fields, verb, "silence target")?,
+        volume_context: if fields.peek().is_none() {
+            None
+        } else {
+            Some(parse_volume_context(fields, verb)?)
+        },
+    })
+}
+
+fn parse_volume_context(fields: &mut Fields, verb: &str) -> io::Result<VolumeContext> {
+    let context = VolumeContext {
+        canonical_db: next_f32(fields, verb, "canonical dB")?,
+        downstream_db: next_f32(fields, verb, "downstream dB")?,
+        tts_envelope_lufs: next_f32(fields, verb, "context silence target")?,
+        muted: match next(fields, verb, "mute")? {
+            "0" => false,
+            "1" => true,
+            _ => return Err(invalid(format!("invalid {verb} mute; expected 0 or 1"))),
+        },
+        stamp_boot_ns: next(fields, verb, "context stamp")?
+            .parse()
+            .map_err(|_| invalid(format!("invalid {verb} context stamp")))?,
+    };
+    expect_end(fields, verb)?;
+    Ok(context)
+}
+
+/// The next of the command's fields. The parsers name each field for the error.
+fn next<'a>(fields: &mut Fields<'a>, verb: &str, name: &str) -> io::Result<&'a str> {
+    fields
+        .next()
+        .ok_or_else(|| invalid(format!("missing {verb} {name}")))
+}
+
+fn expect_end(fields: &mut Fields, verb: &str) -> io::Result<()> {
+    match fields.next() {
+        None => Ok(()),
+        Some(_) => Err(invalid(format!("{verb} has too many arguments"))),
+    }
+}
+
+fn next_token(fields: &mut Fields, verb: &str, name: &str) -> io::Result<String> {
+    let value = next(fields, verb, name)?;
+    if value.is_empty() || !value.bytes().all(|b| b.is_ascii_graphic()) {
+        return Err(invalid(format!("invalid {verb} {name}")));
+    }
+    Ok(value.to_string())
+}
+
+fn next_f32(fields: &mut Fields, verb: &str, name: &str) -> io::Result<f32> {
+    finite_f32(next(fields, verb, name)?, verb, name)
+}
+
+fn finite_f32(value: &str, verb: &str, name: &str) -> io::Result<f32> {
+    match value.parse::<f32>() {
+        Ok(value) if value.is_finite() => Ok(value),
+        Ok(_) => Err(invalid(format!("non-finite {verb} {name}"))),
+        Err(_) => Err(invalid(format!("invalid {verb} {name}"))),
+    }
+}
+
+/// `-` says that the profile does not know the value.
+fn next_profile_db(fields: &mut Fields, verb: &str, name: &str) -> io::Result<Option<f32>> {
+    let value = next(fields, verb, name)?;
     if value == "-" {
         return Ok(None);
     }
-    parse_required_f32(value, field).map(Some)
+    let db = finite_f32(value, verb, name)?;
+    if !assistant_profile_db_in_range(db) {
+        return Err(invalid(format!(
+            "{verb} {name} must be between {MIN_ASSISTANT_PROFILE_DB:.0} and {MAX_ASSISTANT_PROFILE_DB:.0}"
+        )));
+    }
+    Ok(Some(db))
 }
 
-fn parse_optional_profile_db(value: &str, field: &str) -> io::Result<Option<f32>> {
-    let Some(parsed) = parse_optional_f32(value, field)? else {
-        return Ok(None);
-    };
-    if !assistant_profile_db_in_range(parsed) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!(
-                "{field} must be between {MIN_ASSISTANT_PROFILE_DB:.0} and {MAX_ASSISTANT_PROFILE_DB:.0}"
-            ),
-        ));
+fn next_confidence(fields: &mut Fields, verb: &str) -> io::Result<f32> {
+    let confidence = next_f32(fields, verb, "confidence")?;
+    if !assistant_profile_confidence_in_range(confidence) {
+        return Err(invalid(format!(
+            "{verb} confidence must be between 0 and 1"
+        )));
     }
-    Ok(Some(parsed))
-}
-
-fn parse_profile_confidence(value: &str, field: &str) -> io::Result<f32> {
-    let parsed = parse_required_f32(value, field)?;
-    if !assistant_profile_confidence_in_range(parsed) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("{field} must be between 0 and 1"),
-        ));
-    }
-    Ok(parsed)
-}
-
-fn parse_required_f32(value: &str, field: &str) -> io::Result<f32> {
-    let parsed = value
-        .parse::<f32>()
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, format!("invalid {field}")))?;
-    if !parsed.is_finite() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("non-finite {field}"),
-        ));
-    }
-    Ok(parsed)
-}
-
-fn parse_bool_token(value: &str, field: &str) -> io::Result<bool> {
-    match value {
-        "0" => Ok(false),
-        "1" => Ok(true),
-        _ => Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("invalid {field}; expected 0 or 1"),
-        )),
-    }
+    Ok(confidence)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::Value;
     use std::io::{Cursor, Write};
     use std::thread;
 
@@ -899,29 +685,29 @@ mod tests {
         let cmds = parse_all(
             b"SEGMENT_START assistant item-1\nSEGMENT_START cue - gemini m1 v1 -16.5 - 0.8\nSEGMENT_END\n",
         );
-        assert_eq!(cmds.len(), 3);
-        match &cmds[0] {
-            TtsCommand::SegmentStart {
-                kind,
-                provider_item_id,
-                profile,
-            } => {
-                assert_eq!(*kind, SegmentKind::Assistant);
-                assert_eq!(provider_item_id.as_deref(), Some("item-1"));
-                assert!(profile.is_none());
-            }
-            other => panic!("unexpected {other:?}"),
-        }
-        match &cmds[1] {
-            TtsCommand::SegmentStart { profile, .. } => {
-                let p = profile.as_ref().unwrap();
-                assert_eq!(p.provider, "gemini");
-                assert_eq!(p.source_lufs, Some(-16.5));
-                assert_eq!(p.source_peak_dbfs, None); // "-"
-                assert_eq!(p.confidence, 0.8);
-            }
-            other => panic!("unexpected {other:?}"),
-        }
+        assert_eq!(
+            cmds,
+            vec![
+                TtsCommand::SegmentStart {
+                    kind: SegmentKind::Assistant,
+                    provider_item_id: Some("item-1".to_string()),
+                    profile: None,
+                },
+                TtsCommand::SegmentStart {
+                    kind: SegmentKind::Cue,
+                    provider_item_id: None,
+                    profile: Some(AssistantProfile {
+                        provider: "gemini".to_string(),
+                        model: "m1".to_string(),
+                        voice: "v1".to_string(),
+                        source_lufs: Some(-16.5),
+                        source_peak_dbfs: None,
+                        confidence: 0.8,
+                    }),
+                },
+                TtsCommand::SegmentEnd,
+            ]
+        );
     }
 
     #[test]
@@ -1018,34 +804,6 @@ mod tests {
     }
 
     #[test]
-    fn flush_sync_ack_key_contract_is_stable() {
-        assert_eq!(
-            FLUSH_SYNC_ACK_KEYS,
-            [
-                "ok",
-                "requests",
-                "pending_frames",
-                "segments",
-                "flushed_frames",
-                "max_audio_played_ms",
-                "events",
-            ]
-        );
-        assert_eq!(
-            FLUSH_SYNC_ACK_EVENT_KEYS,
-            [
-                "segment",
-                "kind",
-                "provider_item_id",
-                "queued_frames",
-                "written_frames",
-                "drained_frames",
-                "flushed_frames",
-            ]
-        );
-    }
-
-    #[test]
     fn the_wide_audio_verb_parses_s32_samples_at_spine_scale() {
         let mut reader = Cursor::new(
             b"AUDIO32 16\n\x00\x00\x01\x00\x00\x00\x02\x00\x34\x12\x00\x00\x00\x00\x00\x80"
@@ -1139,64 +897,44 @@ mod tests {
         assert_eq!(slots.in_use(), 0);
     }
 
-    #[test]
-    fn the_server_counters_tally_drops_timeouts_and_refusals() {
-        let counters = TtsServerCounters::default();
-        counters.mark_dropped_audio(480);
-        counters.mark_dropped_audio(240);
-        counters.mark_frame_timeout();
-
-        assert_eq!(counters.dropped_commands(), 2);
-        assert_eq!(counters.dropped_audio_frames(), 720);
-        assert_eq!(counters.frame_timeouts(), 1);
-
-        let held: Vec<_> = (0..TTS_MAX_CLIENTS)
-            .map(|_| counters.slots().try_acquire().expect("within the ceiling"))
-            .collect();
-        assert_eq!(counters.tts_clients(), TTS_MAX_CLIENTS as u64);
-        assert!(counters.slots().try_acquire().is_err());
-        assert_eq!(counters.connections_rejected(), 1);
-        drop(held);
-        assert_eq!(counters.tts_clients(), 0);
-    }
-
     /// Drive one client through [`serve_client`]: write `payload`, go quiet, and wait
     /// for the reader thread to end.
-    fn serve_client_payload(payload: &[u8]) -> TtsServerCounters {
-        let counters = TtsServerCounters::default();
-        let (tx, _rx) = std::sync::mpsc::sync_channel(1);
+    fn serve_client_payload(payload: &[u8]) -> Value {
+        let metrics = Arc::new(TtsMetrics::new(0));
+        let (tx, _rx, flush_tx, _flush_rx, epoch) = flush::channels();
         let sink = TtsCommandSink {
             daemon: "test",
             tx,
-            epoch: Arc::new(AtomicU64::new(0)),
-            counters: counters.clone(),
+            flush_tx,
+            epoch,
+            metrics: Arc::clone(&metrics),
         };
         let (mut client, server) = UnixStream::pair().unwrap();
         let handle = thread::spawn(move || {
-            serve_client(&sink, server, Duration::from_millis(20), || {}, |_| true);
+            serve_client(&sink, server, Duration::from_millis(20));
         });
 
         client.write_all(payload).unwrap();
         client.flush().unwrap();
         handle.join().unwrap();
         drop(client);
-        counters
+        metrics.status()
     }
 
     #[test]
     fn serve_client_counts_a_protocol_error_and_drops_the_client() {
-        let counters = serve_client_payload(b"NOT_A_COMMAND\n");
+        let status = serve_client_payload(b"NOT_A_COMMAND\n");
 
-        assert_eq!(counters.protocol_errors(), 1);
-        assert_eq!(counters.frame_timeouts(), 0);
+        assert_eq!(status["protocol_errors"], 1);
+        assert_eq!(status["frame_timeouts"], 0);
     }
 
     #[test]
     fn serve_client_counts_a_frame_timeout_and_drops_the_client() {
-        let counters = serve_client_payload(b"AUDIO32 1000\n");
+        let status = serve_client_payload(b"AUDIO32 1000\n");
 
-        assert_eq!(counters.frame_timeouts(), 1);
-        assert_eq!(counters.protocol_errors(), 0);
+        assert_eq!(status["frame_timeouts"], 1);
+        assert_eq!(status["protocol_errors"], 0);
     }
 
     #[test]
@@ -1247,10 +985,10 @@ mod tests {
     #[test]
     fn a_full_queue_sheds_audio_and_counts_it() {
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
-        let counters = TtsServerCounters::default();
+        let metrics = TtsMetrics::new(0);
 
         let queue = |epoch, command| {
-            try_enqueue_command("test", &tx, QueuedTtsCommand { epoch, command }, &counters)
+            try_enqueue_command("test", &tx, QueuedTtsCommand { epoch, command }, &metrics)
         };
         assert!(queue(1, TtsCommand::AudioWide(vec![0; 8])), "the only slot");
         assert!(
@@ -1258,12 +996,9 @@ mod tests {
             "a shed frame must not close the connection"
         );
 
-        assert_eq!(counters.dropped_commands(), 1);
-        assert_eq!(
-            counters.dropped_audio_frames(),
-            6,
-            "12 samples / 2 channels"
-        );
+        let status = metrics.status();
+        assert_eq!(status["dropped_commands"], 1);
+        assert_eq!(status["dropped_audio_frames"], 6, "12 samples / 2 channels");
 
         assert_eq!(rx.try_recv().unwrap().epoch, 1);
         assert!(rx.try_recv().is_err(), "the shed command was queued anyway");
@@ -1272,7 +1007,7 @@ mod tests {
     #[test]
     fn a_control_verb_waits_for_room_instead_of_dropping() {
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
-        let counters = TtsServerCounters::default();
+        let metrics = Arc::new(TtsMetrics::new(0));
         tx.send(QueuedTtsCommand {
             epoch: 0,
             command: TtsCommand::AudioWide(vec![0; 8]),
@@ -1280,7 +1015,7 @@ mod tests {
         .unwrap();
 
         let sender = {
-            let counters = counters.clone();
+            let metrics = Arc::clone(&metrics);
             thread::spawn(move || {
                 try_enqueue_command(
                     "test",
@@ -1289,7 +1024,7 @@ mod tests {
                         epoch: 0,
                         command: TtsCommand::ProgramDuckOff,
                     },
-                    &counters,
+                    &metrics,
                 )
             })
         };
@@ -1305,6 +1040,10 @@ mod tests {
             TtsCommand::ProgramDuckOff
         );
         assert!(sender.join().unwrap(), "a landed command reported failure");
-        assert_eq!(counters.dropped_commands(), 0, "control counted as a drop");
+        assert_eq!(
+            metrics.status()["dropped_commands"],
+            0,
+            "control counted as a drop"
+        );
     }
 }

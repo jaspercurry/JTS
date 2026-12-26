@@ -9,7 +9,6 @@ use crate::config::{
 };
 use jasper_daemon::json::{event_age_ms, round_to};
 use jasper_pcm::SAMPLE_RATE;
-use jasper_tts_protocol::loudness::render_assistant_loudness;
 use serde_json::{json, Value};
 use std::sync::atomic::Ordering;
 
@@ -133,23 +132,9 @@ impl OutputdState {
         let Some((socket, metrics)) = self.tts.get() else {
             return json!({ "enabled": false });
         };
-        let counters = &metrics.counters;
-        json!({
-            "enabled": true,
-            "socket": socket,
-            "pending_frames": *metrics.pending_frames,
-            "budget_frames": metrics.max_pending_frames,
-            "requests": *metrics.requests,
-            "dropped_audio_frames": counters.dropped_audio_frames(),
-            "dropped_commands": counters.dropped_commands(),
-            "connections_rejected": counters.connections_rejected(),
-            "tts_clients": counters.tts_clients(),
-            "frame_timeouts": counters.frame_timeouts(),
-            "protocol_errors": counters.protocol_errors(),
-            "flush_requests": *metrics.flush_requests,
-            "flushed_frames": *metrics.flushed_frames,
-            "assistant_loudness": render_assistant_loudness(&metrics.loudness.read()),
-        })
+        let mut tts = metrics.status();
+        tts["socket"] = json!(socket);
+        tts
     }
 
     fn dac_json(&self, uptime_ms: u64) -> Value {

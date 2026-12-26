@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-//! FLUSH_SYNC transport; ledger accounting stays with each playout owner.
+//! The FLUSH_SYNC transport and its answer.
 
 use std::io::{BufReader, Write};
 use std::os::unix::net::UnixStream;
@@ -11,8 +11,9 @@ use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::Arc;
 use std::time::Duration;
 
-use jasper_daemon::json::json_string;
+use serde::Serialize;
 
+use crate::playout::frames_to_ms;
 use crate::{QueuedTtsCommand, SegmentKind};
 use jasper_pcm::SAMPLE_RATE;
 
@@ -27,82 +28,46 @@ pub struct QueuedFlush {
     pub ack: Option<SyncSender<FlushSummary>>,
 }
 
-#[derive(Debug, Clone)]
+/// One flushed assistant/cue segment in the ack's `events` array.
+#[derive(Debug, Clone, Serialize)]
 pub struct FlushEvent {
     pub segment: u64,
     pub kind: SegmentKind,
     pub provider_item_id: Option<String>,
     pub queued_frames: u64,
+    /// Frames that the mixer took off the queue, and how many of those have played.
     pub written_frames: u64,
     pub drained_frames: u64,
+    /// Queued frames dropped by the flush, never heard.
     pub flushed_frames: u64,
 }
 
-#[derive(Debug, Clone)]
+/// The FLUSH_SYNC answer. The socket thread writes it as JSON, never the audio thread.
+#[derive(Debug, Clone, Serialize)]
 pub struct FlushSummary {
+    ok: bool,
     pub requests: u64,
     pub pending_frames: u64,
-    pub flushed_frames: u64,
     pub segments: usize,
+    pub flushed_frames: u64,
     pub max_audio_played_ms: u64,
-    // JSON formatting belongs on the socket thread, never on fan-in's mixer.
     events: Vec<FlushEvent>,
 }
 
 impl FlushSummary {
-    pub fn new(
-        requests: u64,
-        pending_frames: u64,
-        flushed_frames: u64,
-        max_audio_played_ms: u64,
-        events: Vec<FlushEvent>,
-    ) -> Self {
+    /// `flushed_frames` is what the flush found on the audio queue and dropped.
+    pub fn new(requests: u64, flushed_frames: u64, events: Vec<FlushEvent>) -> Self {
+        let played = events.iter().map(|event| event.drained_frames).max();
         Self {
+            ok: true,
             requests,
-            pending_frames,
-            flushed_frames,
+            pending_frames: flushed_frames,
             segments: events.len(),
-            max_audio_played_ms,
+            flushed_frames,
+            max_audio_played_ms: frames_to_ms(played.unwrap_or(0)),
             events,
         }
     }
-
-    pub fn to_json_line(&self) -> String {
-        format!(
-            "{{\"ok\":true,\"requests\":{},\"pending_frames\":{},\"segments\":{},\"flushed_frames\":{},\"max_audio_played_ms\":{},\"events\":{}}}\n",
-            self.requests,
-            self.pending_frames,
-            self.segments,
-            self.flushed_frames,
-            self.max_audio_played_ms,
-            render_events_json(&self.events),
-        )
-    }
-}
-
-fn render_events_json(events: &[FlushEvent]) -> String {
-    let mut json = String::from("[");
-    for (i, event) in events.iter().enumerate() {
-        if i > 0 {
-            json.push(',');
-        }
-        let provider_item_id = match &event.provider_item_id {
-            Some(id) => json_string(id),
-            None => "null".to_string(),
-        };
-        json.push_str(&format!(
-            "{{\"segment\":{},\"kind\":\"{}\",\"provider_item_id\":{},\"queued_frames\":{},\"written_frames\":{},\"drained_frames\":{},\"flushed_frames\":{}}}",
-            event.segment,
-            event.kind.as_str(),
-            provider_item_id,
-            event.queued_frames,
-            event.written_frames,
-            event.drained_frames,
-            event.flushed_frames,
-        ));
-    }
-    json.push(']');
-    json
 }
 
 pub type TtsChannels = (
@@ -135,17 +100,16 @@ pub fn queue_flush(
     {
         return false;
     }
-    let response = match ack_rx.recv_timeout(FLUSH_ACK_TIMEOUT) {
-        Ok(summary) => summary.to_json_line(),
-        Err(_) => "{\"ok\":false,\"error\":\"flush_ack_timeout\"}\n".to_string(),
+    let answer = match ack_rx.recv_timeout(FLUSH_ACK_TIMEOUT) {
+        Ok(summary) => serde_json::to_string(&summary),
+        Err(_) => Ok(r#"{"ok":false,"error":"flush_ack_timeout"}"#.to_string()),
     };
-    reader.get_mut().write_all(response.as_bytes()).is_ok()
+    answer.is_ok_and(|line| reader.get_mut().write_all((line + "\n").as_bytes()).is_ok())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{FLUSH_SYNC_ACK_EVENT_KEYS, FLUSH_SYNC_ACK_KEYS};
     use serde_json::{json, Value};
     use std::io::BufRead;
     use std::thread;
@@ -153,12 +117,14 @@ mod tests {
     #[test]
     fn flush_ack_preserves_keys_values_and_escaped_ids() {
         for id in [None, Some("cut-\"short\\\n雪")] {
-            let summary = FlushSummary::new(
-                7,
-                12,
-                9,
-                23,
-                vec![FlushEvent {
+            let summary = FlushSummary {
+                ok: true,
+                requests: 7,
+                pending_frames: 12,
+                segments: 1,
+                flushed_frames: 9,
+                max_audio_played_ms: 23,
+                events: vec![FlushEvent {
                     segment: 4,
                     kind: SegmentKind::Assistant,
                     provider_item_id: id.map(str::to_owned),
@@ -167,13 +133,9 @@ mod tests {
                     drained_frames: 3,
                     flushed_frames: 9,
                 }],
-            );
-            let line = summary.to_json_line();
-            assert!(line.ends_with('\n'));
-            assert_eq!(line.lines().count(), 1);
-            let parsed: Value = serde_json::from_str(&line).unwrap();
+            };
             assert_eq!(
-                parsed,
+                serde_json::to_value(&summary).unwrap(),
                 json!({
                     "ok": true, "requests": 7, "pending_frames": 12, "segments": 1,
                     "flushed_frames": 9, "max_audio_played_ms": 23,
@@ -182,16 +144,9 @@ mod tests {
                         "flushed_frames": 9}],
                 })
             );
-            for key in FLUSH_SYNC_ACK_KEYS {
-                assert!(parsed.get(key).is_some());
-            }
-            for key in FLUSH_SYNC_ACK_EVENT_KEYS {
-                assert!(parsed["events"][0].get(key).is_some());
-            }
         }
-        let empty = FlushSummary::new(1, 0, 0, 0, vec![]).to_json_line();
         assert_eq!(
-            serde_json::from_str::<Value>(&empty).unwrap(),
+            serde_json::to_value(FlushSummary::new(1, 0, vec![])).unwrap(),
             json!({
                 "ok": true, "requests": 1, "pending_frames": 0, "segments": 0,
                 "flushed_frames": 0, "max_audio_played_ms": 0, "events": [],
@@ -213,7 +168,7 @@ mod tests {
         request
             .ack
             .unwrap()
-            .send(FlushSummary::new(1, 8, 8, 0, vec![]))
+            .send(FlushSummary::new(1, 8, vec![]))
             .unwrap();
         let mut line = String::new();
         BufReader::new(client).read_line(&mut line).unwrap();

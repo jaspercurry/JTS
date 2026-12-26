@@ -29,14 +29,13 @@ use jasper_daemon::uds::{CommandLimits, UdsCommandServer};
 use jasper_daemon::Heartbeat;
 use jasper_pcm::SAMPLE_RATE;
 use jasper_ring::PROGRAM_RING_SLOTS;
-use jasper_tts_protocol::loudness::render_assistant_loudness;
+use jasper_tts_protocol::metrics::TtsMetrics;
 use serde_json::{json, Value};
 
 use crate::config::{PERIOD_FRAMES, RING_PATH, STATE_SOCKET_PATH};
 use crate::lane_resampler::{DecayFrozenReason, LaneResamplerObservability, LatencyMode};
 use crate::mixer::ring_output::RingObservability;
 use crate::mixer::{event_stamp_ms, DirectObservability, LaneObservability, Mixer, ALOOP_SOURCE};
-use crate::tts::TtsMetrics;
 
 /// The timeout defends the single server thread against a client that connects and
 /// never finishes a line.
@@ -55,7 +54,7 @@ pub struct StateServer {
     selected_input_index: Arc<AtomicI32>,
     heartbeat: Arc<Heartbeat>,
     input_buffer_frames: u32,
-    tts_metrics: TtsMetrics,
+    tts_metrics: Arc<TtsMetrics>,
     /// The `fanin-host-clock` thread is the only writer.
     host_clock_fragment: Arc<Mutex<Value>>,
 }
@@ -77,7 +76,7 @@ impl StateServer {
         mixer: &Mixer,
         heartbeat: Arc<Heartbeat>,
         input_buffer_frames: u32,
-        tts_metrics: TtsMetrics,
+        tts_metrics: Arc<TtsMetrics>,
         host_clock_fragment: Arc<Mutex<Value>>,
         sched_policy: String,
     ) -> Self {
@@ -200,7 +199,7 @@ impl StateServer {
             "inputs": inputs,
             "sched_policy": self.sched_policy,
             "output": self.output_json(),
-            "tts": self.tts_json(),
+            "tts": self.tts_metrics.status(),
             "host_clock": host_clock,
             "watchdog": {
                 "pings_sent": self.heartbeat.pings_sent(),
@@ -232,37 +231,6 @@ impl StateServer {
                 "last_stall_ms": ring.last_stall_ms,
                 "clockless_paces": ring.clockless_paces,
             },
-        })
-    }
-
-    fn tts_json(&self) -> Value {
-        let metrics = &self.tts_metrics;
-        let counters = &metrics.counters;
-        json!({
-            // Always true; the Python readers key on it.
-            "enabled": true,
-            "pending_frames": metrics.pending_frames(),
-            "max_pending_frames": metrics.max_pending_frames(),
-            "budget_frames": metrics.budget_frames(),
-            "protocol_errors": metrics.protocol_errors(),
-            "dropped_commands": counters.dropped_commands(),
-            "connections_rejected": counters.connections_rejected(),
-            "tts_clients": counters.tts_clients(),
-            "frame_timeouts": counters.frame_timeouts(),
-            "dropped_audio_frames": counters.dropped_audio_frames(),
-            "last_drop_age_ms": counters.last_drop_age_ms(),
-            "stale_commands_dropped": metrics.stale_commands_dropped(),
-            "flush_requests": metrics.flush_requests(),
-            "flushed_frames": metrics.flushed_frames(),
-            "starved_runs": metrics.starved_runs(),
-            "starved_frames": metrics.starved_frames(),
-            "starved_max_run_frames": metrics.starved_max_run_frames(),
-            "starved_long_runs": metrics.starved_long_runs(),
-            "starved_long_frames": metrics.starved_long_frames(),
-            "boundary_gap_runs": metrics.boundary_gap_runs(),
-            "boundary_gap_frames": metrics.boundary_gap_frames(),
-            "program_duck_active": metrics.program_duck_active(),
-            "assistant_loudness": render_assistant_loudness(&metrics.loudness.read()),
         })
     }
 }
@@ -372,7 +340,6 @@ fn direct_json(d: &DirectObservability) -> Value {
 mod tests {
     use super::*;
     use crate::mixer::DrainStats;
-    use jasper_tts_protocol::TTS_MAX_CLIENTS;
     use std::sync::atomic::AtomicI64;
 
     /// Any value renders the same code path; seconds keep the assertion clear of clock
@@ -502,7 +469,7 @@ mod tests {
             selected_input_index: Arc::new(AtomicI32::new(-2)),
             heartbeat: Arc::new(Heartbeat::new("test")),
             input_buffer_frames: 4096,
-            tts_metrics: TtsMetrics::new(96_000),
+            tts_metrics: Arc::new(TtsMetrics::new(96_000)),
             host_clock_fragment: Arc::new(Mutex::new(crate::usb_clock::initial_fragment(false))),
         }
     }
@@ -665,63 +632,6 @@ mod tests {
                     "last_stall_ms": 1500,
                     "clockless_paces": 7,
                 },
-            })
-        );
-    }
-
-    /// Each value is unlike the others, so two swapped fields fail.
-    #[test]
-    fn status_renders_every_tts_value() {
-        let server = make_test_server();
-        let metrics = &server.tts_metrics;
-        let counters = &metrics.counters;
-        let repeat = |times: u64, mark: &dyn Fn()| (0..times).for_each(|_| mark());
-        metrics.mark_pending(700);
-        metrics.mark_pending(300);
-        metrics.mark_program_duck_active(true);
-        metrics.mark_flush(5, 640);
-        repeat(2, &|| counters.mark_protocol_error());
-        repeat(3, &|| counters.mark_frame_timeout());
-        repeat(4, &|| counters.mark_dropped_audio(100));
-        repeat(6, &|| metrics.mark_stale_command_dropped());
-        repeat(7, &|| metrics.mark_starved_run(20));
-        repeat(8, &|| metrics.mark_starved_long_run(1000));
-        repeat(9, &|| metrics.mark_boundary_gap(50));
-        // One client over the ceiling is refused.
-        let clients: Vec<_> = (0..=TTS_MAX_CLIENTS)
-            .map(|_| counters.slots().try_acquire())
-            .collect();
-
-        let mut tts = server.snapshot()["tts"].take();
-        drop(clients);
-        assert!(tts["last_drop_age_ms"].take().is_u64());
-        assert!(tts["assistant_loudness"].take().is_object());
-        assert_eq!(
-            tts,
-            json!({
-                "enabled": true,
-                "pending_frames": 300,
-                "max_pending_frames": 700,
-                "budget_frames": 96000,
-                "protocol_errors": 2,
-                "dropped_commands": 4,
-                "connections_rejected": 1,
-                "tts_clients": TTS_MAX_CLIENTS,
-                "frame_timeouts": 3,
-                "dropped_audio_frames": 400,
-                "last_drop_age_ms": null,
-                "stale_commands_dropped": 6,
-                "flush_requests": 5,
-                "flushed_frames": 640,
-                "starved_runs": 7,
-                "starved_frames": 140,
-                "starved_max_run_frames": 20,
-                "starved_long_runs": 8,
-                "starved_long_frames": 8000,
-                "boundary_gap_runs": 9,
-                "boundary_gap_frames": 450,
-                "program_duck_active": true,
-                "assistant_loudness": null,
             })
         );
     }
