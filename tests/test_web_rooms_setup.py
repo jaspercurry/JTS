@@ -26,6 +26,7 @@ from jasper.platform.control_client import (
     ControlResponse,
     ControlResponseTooLarge,
 )
+from jasper.platform.env_file import parse_env_mapping
 from jasper.multiroom import peers as rooms_peers
 from jasper.web import _common, rooms_setup
 
@@ -146,6 +147,7 @@ def _hermetic(monkeypatch, tmp_path, restarts):
     monkeypatch.setattr(
         rooms_setup.peering_config, "PEERING_ENV_FILE", str(tmp_path / "peering.env"),
     )
+    monkeypatch.setattr(rooms_setup, "GROUPING_ENV_FILE", str(tmp_path / "grouping.env"))
     for name in ("JASPER_PEERING", "JASPER_PEER_PRIMARY"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(_common, "guard_mutating_request", lambda *_a, **_k: True)
@@ -647,6 +649,24 @@ def test_unbond_succeeds_exactly_when_self_is_disabled(
     assert [
         fields["addr"] for fields in event_field_maps(caplog, "rooms.unbond.member_failed")
     ] == [failed]
+
+
+@pytest.mark.parametrize(
+    ("saved", "then"), [("192.168.1.9", "192.168.1.77"), ("192.168.1.20", "192.168.1.20")],
+    ids=["moved", "paired-again-meanwhile"],
+)
+def test_the_page_saves_the_address_of_a_sibling_that_moved(lan, tmp_path, saved, then):
+    env = tmp_path / "grouping.env"
+    env.write_text(f"JASPER_GROUPING=on\nJASPER_GROUPING_PEER_ADDR={saved}\n")
+    lan.grouping = _leader(**_RIGHT)
+    lan.speakers = [{"address": "192.168.1.77", "name": "Right"}]
+    lan.peer_groupings = {"192.168.1.77": _follower()}
+
+    assert _rooms()["self"]["grouping"]["balance"]["peer_addr"] == "192.168.1.77"
+
+    assert parse_env_mapping(env.read_text()) == {
+        "JASPER_GROUPING": "on", "JASPER_GROUPING_PEER_ADDR": then,
+    }
 
 
 @pytest.mark.parametrize(

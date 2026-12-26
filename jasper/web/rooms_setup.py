@@ -33,6 +33,7 @@ from ..multiroom.state import read_grouping_state
 from ..peering import config as peering_config
 from jasper.platform.log_event import log_event
 from jasper.platform.atomic_io import locked_transform_env_file
+from jasper.platform.env_load import GROUPING_ENV_FILE
 from ..multiroom import peers as rooms_peers
 from ..control.service_restart import restart_systemd_units
 from ._common import (
@@ -455,6 +456,27 @@ def _unbond(handler: BaseHTTPRequestHandler) -> None:
     )
 
 
+def _record_peer_addr(old: str, new: str) -> None:
+    """Save the address a moved sibling answers at. The grouping supervisor reads
+    ``peer_addr`` fresh on each tick and no graph depends on it, so the reconciler is
+    not kicked. A failed write only means the next call searches again."""
+
+    def _move(state: dict[str, str]) -> dict[str, str]:
+        # The household can re-pair while the sibling is searched for.
+        if state.get("JASPER_GROUPING_PEER_ADDR") == old:
+            state["JASPER_GROUPING_PEER_ADDR"] = new
+        return state
+
+    try:
+        locked_transform_env_file(
+            GROUPING_ENV_FILE, _move, mode=0o644, owner="JTS /sound/pair/ grouping control",
+        )
+    except OSError as exc:
+        log_event(
+            logger, "rooms.peer_addr_save_failed", error=str(exc), level=logging.WARNING,
+        )
+
+
 def resolve_bond_peer(
     grouping: dict, known: set[str] | None = None, *,
     grouping_reader=None,
@@ -466,9 +488,9 @@ def resolve_bond_peer(
 
     The bond flow records the chosen peer on the leader (``peer_addr`` +
     ``peer_name`` in grouping.env). When the recorded IP no longer answers for OUR
-    bond, ``peer_name`` is re-found in the live directory (DHCP moved the IP). An
-    unreachable recorded peer is a hard, NAMED error, never an excuse to guess: a
-    FOREIGN device can transiently claim our bond_id.
+    bond, ``peer_name`` is re-found in the live directory (DHCP moved the IP) and its
+    new address is saved. An unreachable recorded peer is a hard, NAMED error,
+    never an excuse to guess: a FOREIGN device can transiently claim our bond_id.
     A follower records no peer and infers its sibling (every discovered device
     claiming our bond_id), which still errors on ambiguity.
     """
@@ -502,6 +524,7 @@ def resolve_bond_peer(
                         old=recorded_addr,
                         new=addr,
                     )
+                    _record_peer_addr(recorded_addr, addr)
                     return addr, pg2, ""
         label = recorded_name or recorded_addr
         return "" if pg is not None else recorded_addr, None, (
