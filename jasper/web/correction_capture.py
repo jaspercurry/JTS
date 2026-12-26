@@ -21,7 +21,9 @@ from dataclasses import dataclass
 from typing import Any
 
 
-from jasper.active_speaker.run.capture_status import CAPTURE_COMPLETE, CAPTURE_STOPPED, CAPTURE_FAILED, SESSION_ENDED_STATUSES
+from jasper.active_speaker.run.capture_source import (
+    CAPTURE_COMPLETE, CAPTURE_FAILED, CAPTURE_STOPPED, SESSION_ENDED_STATUSES, CaptureStopped,
+)
 from jasper.active_speaker.refusals import (
     CrossoverV2Refused, REASON_INTERNAL_ERROR, REASON_REGISTRY, REASON_USER_STOPPED,
 )
@@ -369,8 +371,6 @@ def _run_capture(
         rc = kind.open()
 
         async def _run() -> None:
-            from jasper.active_speaker.run.capture_source import CaptureStopped
-
             try:
                 await kind.run_and_consume(rc.pi_session)
                 capture = _get_capture_slot()

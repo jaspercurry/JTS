@@ -29,7 +29,6 @@ from jasper.active_speaker.run import stops as ac
 from jasper.active_speaker.run import arm_walk as aw
 from jasper.active_speaker.run import wizard_client as wc
 from jasper.active_speaker.plan.programs import run_preset
-from jasper.active_speaker.run.poll_backoff import next_poll_s
 from tests._log_events import event_fields, event_records
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -48,7 +47,7 @@ def test_the_mover_runs_the_vendored_turntable_script():
 def test_poll_backoff_sequence(initial_s, expected):
     interval_s, actual = initial_s, []
     for changed in (True, False, False, False, False, True, False):
-        interval_s = next_poll_s(interval_s, changed=changed, initial_s=initial_s)
+        interval_s = wc.next_poll_s(interval_s, changed=changed, initial_s=initial_s)
         actual.append(interval_s)
     assert actual == expected
 

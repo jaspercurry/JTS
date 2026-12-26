@@ -12,7 +12,7 @@ from http import HTTPStatus
 from typing import Any, Mapping
 
 from jasper.platform.log_event import log_event
-from jasper.active_speaker.run.capture_status import SESSION_ENDED_STATUSES
+from jasper.active_speaker.run.capture_source import SESSION_ENDED_STATUSES
 from jasper.active_speaker.refusals import FAILURE_SCOPE_DAEMON, REASON_GRAPH_RESTORE_FAILED
 from . import correction_capture, correction_runtime
 from .chrome import canonical_page
