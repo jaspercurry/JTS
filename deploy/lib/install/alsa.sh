@@ -36,7 +36,8 @@ install_snd_aloop_options() {
     local shipped="${REPO_DIR}/deploy/modprobe.d/snd-aloop.conf"
     local installed=/etc/modprobe.d/snd-aloop.conf
     local changed=0 module_busy=0 sysfs="$1"
-    cmp -s "${shipped}" "${installed}" || changed=1
+    # A changed comment needs no reboot.
+    cmp -s <(grep -v '^#' "${shipped}") <(grep -v '^#' "${installed}" 2>/dev/null) || changed=1
     install_file_atomic -m 0644 "${shipped}" "${installed}"
     if [[ -d "${sysfs}" ]] && ! rmmod snd_aloop 2>/dev/null; then
         module_busy=1
