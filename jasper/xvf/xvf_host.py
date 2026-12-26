@@ -2,13 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""JTS-owned USB control helper for the XMOS XVF3800.
+"""USB control helper for the XMOS XVF3800: boot-time audio profile, chip AEC, diagnostics.
 
-This module implements the small XVF3800 control surface JTS uses for
-boot-time audio profile setup, chip-AEC experiments, and diagnostics.
-It is not copied from the ReSpeaker Python helper. The command numbers,
-payload widths, and data types below are hardware protocol facts from the
-XMOS XVF3800 control-command documentation plus JTS hardware validation.
+The command numbers, payload widths and data types are hardware protocol facts from the
+XMOS XVF3800 control-command documentation plus JTS hardware validation. They are not copied
+from the ReSpeaker Python helper.
 """
 from __future__ import annotations
 
@@ -39,24 +37,15 @@ ValueKind = Literal["char", "float", "int32", "radians", "uint8", "uint16", "uin
 
 CONTROL_SUCCESS = 0
 CONTROL_RETRY = 64
-# Per-transfer USB control timeout. These are SMALL vendor control
-# reads/writes (VERSION, AEC_HPFONOFF, beam config, …) that complete in
-# milliseconds; DFU firmware writes go through external `dfu-util`, never
-# this path. The chip's "I'm still processing" is signalled at the
-# application layer via CONTROL_RETRY + the MAX_READ_ATTEMPTS loop below,
-# NOT by a long transport timeout. Keep this well under systemd's default
-# unit-start timeout (~90 s / DefaultTimeoutStartSec): jasper-aec-init is a
-# boot-blocking Type=oneshot that gates the bridge + camilla, so a single
-# wedged transfer at the old 100 s default could outlast unit start and
-# stall boot audio. 5 s is >1000× a normal transfer yet ~18× under 90 s.
+# Per-transfer timeout for SMALL vendor control reads and writes, which complete in
+# milliseconds; DFU firmware writes go through external `dfu-util`. The chip signals "still
+# processing" with CONTROL_RETRY and the MAX_READ_ATTEMPTS loop, NOT with a long transport
+# timeout. Keep this well under jasper-aec-init's 90 s TimeoutStartSec: that oneshot runs
+# before the bridge and camilla, so one wedged transfer must not outlast it and stall boot
+# audio.
 #
-# HARDWARE-VALIDATION GAP: 5 s is chosen by reasoning, NOT yet confirmed
-# against a real XVF3800's slowest *legitimate* control transfer (e.g. the
-# first VERSION read immediately post-enumeration, or a beam reconfig). It
-# is extremely likely fine — 5 s is >1000× a normal transfer — but a
-# one-time on-device `jasper-aec-init` run should confirm no false timeout
-# before this is relied on in production. Do not treat this bound as
-# hardware-verified until that run happens.
+# 5 s is reasoned, not measured against a real XVF3800's slowest legitimate transfer (the
+# first VERSION read after enumeration, or a beam reconfiguration).
 DEFAULT_TIMEOUT_MS = 5_000
 MAX_READ_ATTEMPTS = 100
 DEFAULT_USB_VID = 0x2886
@@ -291,9 +280,8 @@ class ReSpeaker:
     def reboot_once(self) -> None:
         """Issue exactly one volatile reboot OUT transfer, without readback.
 
-        A successful reboot immediately removes the USB device, so ordinary
-        write/readback or retry semantics are unsafe here.  Only the explicit
-        foreground commissioner calls this method.
+        A successful reboot removes the USB device at once, so write/readback or retry
+        semantics are unsafe here. Only the foreground commissioner calls this.
         """
 
         command = _command("REBOOT")
@@ -353,12 +341,11 @@ def _find_usb_device(vid: int, pid: int):
 
 
 def find(vid: int = DEFAULT_USB_VID, pid: int | None = None) -> ReSpeaker | None:
-    """Find a supported XVF3800 runtime USB device.
+    """The first supported XVF3800, or None.
 
-    ``pid=None`` means auto-discover any JTS-supported Seeed XVF USB
-    product: the legacy square USB array (2886:001a) or the ReSpeaker
-    Flex linear/circular firmware family (2886:0022). Passing ``pid``
-    keeps the old exact-match behavior for diagnostics.
+    ``pid=None`` tries every JTS-supported Seeed XVF product: the legacy square USB array
+    (2886:001a), then the ReSpeaker Flex linear/circular family (2886:0022). A ``pid``
+    matches exactly.
     """
     pids = (pid,) if pid is not None else SUPPORTED_USB_PIDS
     for candidate_pid in pids:
