@@ -17,7 +17,6 @@ _TEMPLATE = """<?xml version="1.0" standalone='no'?>
     <type>_jasper-peer._udp</type>
     <port>5354</port>
     <txt-record>peer_id=__PEER_ID__</txt-record>
-    <txt-record>room=__ROOM__</txt-record>
     <txt-record>primary=__PRIMARY__</txt-record>
     <txt-record>proto=1</txt-record>
   </service>
@@ -32,7 +31,6 @@ def test_render_substitutes_all_tokens(tmp_path):
 
     ok = avahi_mod.render_and_install(
         peer_id="alice-uuid",
-        room="kitchen",
         primary=True,
         template_path=str(template),
         rendered_path=str(rendered),
@@ -40,10 +38,9 @@ def test_render_substitutes_all_tokens(tmp_path):
     assert ok is True
     text = rendered.read_text()
     assert "peer_id=alice-uuid" in text
-    assert "room=kitchen" in text
     assert "primary=1" in text
     # And none of the original tokens remain.
-    for token in ("__PEER_ID__", "__ROOM__", "__PRIMARY__"):
+    for token in ("__PEER_ID__", "__PRIMARY__"):
         assert token not in text
 
 
@@ -56,7 +53,7 @@ def test_primary_renders_as_01_not_truefalse(tmp_path):
     rendered = tmp_path / "rendered.xml"
 
     avahi_mod.render_and_install(
-        peer_id="alice-uuid", room="bedroom", primary=False,
+        peer_id="alice-uuid", primary=False,
         template_path=str(template),
         rendered_path=str(rendered),
     )
@@ -69,7 +66,7 @@ def test_missing_template_returns_false(tmp_path):
     Browsing + arbitrating still work without advertising."""
     rendered = tmp_path / "rendered.xml"
     ok = avahi_mod.render_and_install(
-        peer_id="alice", room="kitchen", primary=False,
+        peer_id="alice", primary=False,
         template_path=str(tmp_path / "missing.xml"),
         rendered_path=str(rendered),
     )
@@ -85,7 +82,7 @@ def test_unknown_token_refused(tmp_path):
     rendered = tmp_path / "rendered.xml"
 
     ok = avahi_mod.render_and_install(
-        peer_id="alice", room="kitchen", primary=False,
+        peer_id="alice", primary=False,
         template_path=str(template),
         rendered_path=str(rendered),
     )
@@ -132,7 +129,7 @@ def test_skip_write_when_unchanged(tmp_path):
 
     # First call writes.
     avahi_mod.render_and_install(
-        peer_id="alice", room="kitchen", primary=True,
+        peer_id="alice", primary=True,
         template_path=str(template),
         rendered_path=str(rendered),
     )
@@ -140,7 +137,7 @@ def test_skip_write_when_unchanged(tmp_path):
 
     # Second call with same params — should be a no-op write (UNCHANGED).
     avahi_mod.render_and_install(
-        peer_id="alice", room="kitchen", primary=True,
+        peer_id="alice", primary=True,
         template_path=str(template),
         rendered_path=str(rendered),
     )

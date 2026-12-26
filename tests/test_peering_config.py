@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import os
-import re
 import uuid
 
 import pytest
@@ -122,19 +121,7 @@ def test_break_threshold_default(tmp_path, monkeypatch):
     assert cfg.break_threshold == DEFAULT_BREAK_THRESHOLD
 
 
-# ---------- room + primary ----------
-
-
-def test_room_default_fallback(tmp_path, monkeypatch):
-    _clear_peer_env(monkeypatch)
-    cfg = load_config(
-        env_file=str(tmp_path / "peering.env"),
-        peer_id_file=str(tmp_path / "peer_id"),
-    )
-    # Hostname-derived, sanitized. We can't predict the exact value
-    # but we can verify it's a non-empty string of safe chars.
-    assert cfg.room
-    assert re.match(r"^[a-z0-9_-]+$", cfg.room), cfg.room
+# ---------- primary ----------
 
 
 def test_primary_off_by_default(tmp_path, monkeypatch):

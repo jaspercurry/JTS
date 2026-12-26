@@ -29,7 +29,6 @@ from tests._socket_paths import short_unix_socket_path as _short_socket_path
 def _cfg(primary=False) -> PeeringConfig:
     return PeeringConfig(
         peer_id="alice-uuid",
-        room="kitchen",
         primary=primary,
         arb_window_ms=80,        # short so tests run fast
         break_threshold=0.85,
