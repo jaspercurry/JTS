@@ -228,18 +228,21 @@ async function rescan() {
   appendChildren(btn, [h("span.spinner.spinner--button"), "Scanning"]);
   btn.disabled = true;
   renderAvail();
+  let found = [];
   try {
     const data = await postJSON('./scan');
-    scanResults = data.networks || [];
+    found = data.networks || [];
     scanHealth = data.scan || null;
   } catch (e) {
-    scanResults = [];
     scanHealth = {
       degraded: true,
       reason: 'request_failed',
       debug: {},
     };
   } finally {
+    // The radio can miss a network while it joins one: a row with an open panel stays.
+    scanResults = found.concat(scanResults.filter(n => !found.some(f => f.ssid === n.ssid)
+      && document.getElementById('av-panel-' + cssIdSafe(n.ssid)).children.length));
     hasScanned = true;
     scanning = false;
     btn.classList.remove('scanning');

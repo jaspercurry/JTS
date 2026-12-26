@@ -389,21 +389,24 @@ for (const c of AVAIL_CASES) {
   }
 }
 
-// ---- a join that failed keeps the form and its password, also over a scan ----
+// ---- a join that failed keeps the form and its password, also over a scan that misses its network ----
 const CONNECT_FAILURE_CASES = [
   { name: "refused", settle: (yes) => yes({ ok: false, status: 502, json: async () => ({ message: "nope" }) }),
     note: "banner--danger", text: "nope" },
   { name: "answer-lost", settle: (_yes, no) => no(new TypeError("Failed to fetch")), note: "banner--info" },
 ];
 
-for (const c of CONNECT_FAILURE_CASES) {
-  fixtureScan = {
-    networks: ["HomeNet", "Other"].map((ssid) => (
-      { ssid, secured: true, channel: 6, signal: 40, inUse: false })),
-    scan: { degraded: false, suspect: false, debug: {} },
-  };
+const scanOf = (...names) => ({
+  networks: names.map((ssid) => ({ ssid, secured: true, channel: 6, signal: 40, inUse: false })),
+  scan: { degraded: false, suspect: false, debug: {} },
+});
+const SCANS_DURING_JOIN = [scanOf("HomeNet", "Other"), scanOf("Other"), { ok: false, message: "nope" }];
+
+for (const c of CONNECT_FAILURE_CASES.flatMap((f) => SCANS_DURING_JOIN.map((scan) => ({ ...f, scan })))) {
+  fixtureScan = scanOf("HomeNet", "Other");
   await rescan();
-  const shown = () => elements.availList.children[0];
+  const rows = () => elements.availList.children.filter((n) => n.id === `av-${cssIdSafe("HomeNet")}`);
+  const shown = () => rows()[0];
   const submit = () => findAll(shown(), (n) => n.getAttribute("data-action") === "submit-connect").length;
   const passwords = () => findAll(shown(), (n) => n.type === "password").map((n) => n.value);
   openConnect("HomeNet");
@@ -411,18 +414,25 @@ for (const c of CONNECT_FAILURE_CASES) {
   let settle;
   connectResponse = new Promise((...ends) => { settle = ends; });
   const done = submitConnect("HomeNet", true);
+  fixtureScan = c.scan;
   await rescan();
+  assert.equal(rows().length, 1, `${c.name}: a scan keeps the row of a running join`);
   assert.equal(submit(), 0, `${c.name}: a scan gives a running join no second Connect`);
   c.settle(...settle);
   await done;
   connectResponse = null;
+  fixtureScan = scanOf("HomeNet", "Other");
   await rescan();
+  assert.equal(rows().length, 1, `${c.name}: one row for the network`);
   const notes = findAll(shown(), (n) => hasClass(n, c.note));
   assert.equal(notes.length, 1, `${c.name}: one .${c.note}`);
   if (c.text) assert.equal(notes[0].textContent, c.text, `${c.name}: the server's reason`);
   assert.deepEqual([submit(), passwords()], [1, ["correct horse"]], `${c.name}: the form stays`);
   closeConnect("HomeNet");
   assert.deepEqual([submit(), passwords()], [0, []], `${c.name}: Cancel drops the password`);
+  fixtureScan = scanOf("Other");
+  await rescan();
+  assert.equal(rows().length, 0, `${c.name}: a closed row goes when a scan misses its network`);
 }
 
 // ---- a good join closes its panel and scans again ----
