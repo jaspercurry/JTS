@@ -119,7 +119,7 @@ def test_render_keeps_geocode_privacy_disclosure():
 
 def test_render_ships_es_module_not_inline_script_or_style():
     out = _render()
-    assert '<script type="module" src="/assets/weather/js/main.js">' in out
+    assert '<script type="module" src="/assets/shared/js/confirm-page.js">' in out
     assert "<script>" not in out
     assert "<style>" not in out
 

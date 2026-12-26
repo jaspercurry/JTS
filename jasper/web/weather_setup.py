@@ -226,7 +226,7 @@ def _index_html(
         "Weather", body, csrf_token=csrf_token,
         page_css_href="/assets/weather/weather.css",
         back_href=back_href, status_msg=status_msg,
-        module="/assets/weather/js/main.js",
+        module="/assets/shared/js/confirm-page.js",
     )
 
 

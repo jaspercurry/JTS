@@ -79,7 +79,7 @@ def transit_page(
     return canonical_page(
         "Transit", body, page_css_href="/assets/transit/transit.css",
         back_href=back_href, status_msg=status_msg,
-        module="/assets/transit/js/main.js",
+        module="/assets/shared/js/confirm-page.js",
     )
 
 

@@ -921,8 +921,8 @@ _LOCAL_HTTP_HELPER_DEF_RE = re.compile(
         pytest.param(
             _SHARED_ESCAPE_MODULE,
             _LOCAL_ESCAPER_DEF_RE,
-            "the shared HTML escaper — import escapeHtml (or escapeAttr / the "
-            "escapeText alias) from /assets/shared/js/escape.js instead",
+            "the shared HTML escaper — import escapeHtml from "
+            "/assets/shared/js/escape.js instead",
             id="html_escaper",
         ),
         pytest.param(

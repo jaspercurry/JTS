@@ -27,7 +27,6 @@ const { runDiagnostics } = buildFunction(modulePath, {
 
 function makeOut() {
   return {
-    style: {},
     lastChildren: null,
     replaceChildren(...children) { this.lastChildren = children; },
   };
