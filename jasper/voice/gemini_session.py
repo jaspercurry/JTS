@@ -328,7 +328,7 @@ class GeminiLiveConnection(BaseLiveConnection):
 
     async def _send_realtime_input(self, turn: GeminiLiveTurn, **kwargs) -> bool:
         async with self._send_lock:
-            if not self._owns_turn(turn) or ("audio" in kwargs and turn._activity_end_sent):
+            if not self._owns_turn(turn):
                 return False
             assert turn._session is not None
             if "audio" in kwargs and not self._input_transcript_ambiguous:
