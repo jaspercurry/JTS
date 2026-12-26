@@ -496,17 +496,24 @@ USB-C to 3.5 mm dongle with its analog plug attached), then open:
 EOF
 fi
 
+LAYOUT_STEP="  http://${URL_HOST}/sound/speaker/  required: pick Normal speaker (a finished speaker)
+                                     or Active speaker (JTS is the crossover), then one
+                                     speaker or a pair. A normal speaker plays when you
+                                     save the layout. An active speaker plays after you
+                                     fill in its drivers and press Save to speaker."
 case "$INSTALLED_PROFILE" in
     streambox)
         cat <<EOF
 
 This Streambox provides AirPlay, Spotify Connect, Bluetooth, DSP,
-speaker grouping, and management. It intentionally omits the local
-voice and microphone brain.
+speaker grouping, and management. It has no wake word: the assistant
+works push-to-talk while a remote with a microphone is paired.
 
 Next steps (visit from any device on the LAN):
+${LAYOUT_STEP}
   http://${URL_HOST}/sources/    choose and enable music sources
   http://${URL_HOST}/spotify/    connect a Spotify account (optional)
+  http://${URL_HOST}/assistant/voice/      voice provider and API key, for a paired remote (optional)
   http://${URL_HOST}/sound/      configure sound and output hardware
   http://${URL_HOST}/sound/pair/  group speakers
   http://${URL_HOST}/system/     dashboard and status
@@ -516,11 +523,7 @@ EOF
         cat <<EOF
 
 Next steps (visit from any device on the LAN):
-  http://${URL_HOST}/sound/speaker/  required: pick Normal speaker (a finished speaker)
-                                     or Active speaker (JTS is the crossover), then one
-                                     speaker or a pair. A normal speaker plays when you
-                                     save the layout. An active speaker plays after you
-                                     fill in its drivers and press Save to speaker.
+${LAYOUT_STEP}
   http://${URL_HOST}/assistant/voice/      pick a voice provider + paste API key
   http://${URL_HOST}/assistant/transit/    NYC subway / bus / Citi Bike (optional)
   http://${URL_HOST}/spotify/    connect a Spotify account (optional)

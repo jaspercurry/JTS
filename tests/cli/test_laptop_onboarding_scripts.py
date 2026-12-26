@@ -487,13 +487,8 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
         self.assertIn("Raspberry Pi Zero 2 W Rev 1.0", result.stdout)
         self.assertIn("Install profile:   streambox", result.stdout)
         self.assertIn("This Streambox provides AirPlay", result.stdout)
-        self.assertIn(
-            "intentionally omits the local\nvoice and microphone brain",
-            result.stdout,
-        )
-        for page in ("sources", "spotify", "sound", "sound/pair", "system"):
+        for page in ("sound/speaker", "sources", "spotify", "assistant/voice", "sound", "sound/pair", "system"):
             self.assertIn(f"http://jts4.local/{page}/", result.stdout)
-        self.assertNotIn("http://jts4.local/assistant/voice/", result.stdout)
         self.assertNotIn("http://jts4.local/assistant/transit/", result.stdout)
         self.assertIn("Audio output is safely parked", result.stdout)
         self.assertIn("Apple\nUSB-C to 3.5 mm dongle", result.stdout)
