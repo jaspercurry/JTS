@@ -85,8 +85,8 @@ pub struct AlsaBackend {
     dac_pack_buf: Vec<u8>,
 }
 
-/// Marker for a startup fault that a restart cannot repair (a final sink that will not
-/// open or negotiate, or a box that declared no ring); `main` downcasts it into the
+/// Marker for a startup fault that a restart cannot repair (a final sink that refuses the
+/// declared format, or a box that declared no ring); `main` downcasts it into the
 /// EX_CONFIG 78 park instead of restart-looping into `StartLimitAction=reboot`.
 #[derive(Debug)]
 pub struct FinalSinkStartupConfigError;
@@ -99,8 +99,18 @@ impl std::fmt::Display for FinalSinkStartupConfigError {
 
 impl std::error::Error for FinalSinkStartupConfigError {}
 
+fn alsa_errno(error: &anyhow::Error) -> Option<i32> {
+    error.downcast_ref::<alsa::Error>().map(alsa::Error::errno)
+}
+
+/// Marks a refusal: a readback mismatch, or ALSA's `EINVAL` (this device does not take
+/// what outputd asked for) or `ENOENT` (no such PCM). Every other errno is a driver fault,
+/// which a restart or a reboot can clear. See ADR-0487.
 fn final_sink_startup<T>(result: Result<T>) -> Result<T> {
-    result.context(FinalSinkStartupConfigError)
+    result.map_err(|error| match alsa_errno(&error) {
+        None | Some(libc::EINVAL | libc::ENOENT) => error.context(FinalSinkStartupConfigError),
+        Some(_) => error,
+    })
 }
 
 impl AlsaBackend {
@@ -319,6 +329,8 @@ struct PcmGeometry {
     buffer_frames: u32,
 }
 
+/// Tries the next width only after `EINVAL`, a refusal of the width. A driver fault would
+/// fail at each width, and the last refusal would hide its errno.
 fn first_accepted_dac_channels<T>(
     lane_channels: u32,
     max_channels: u32,
@@ -329,7 +341,7 @@ fn first_accepted_dac_channels<T>(
     let mut result = Err(anyhow::anyhow!("no DAC channel count attempted"));
     for width in lane_channels..=max_channels {
         result = accepts(width);
-        if result.is_ok() {
+        if !matches!(&result, Err(error) if alsa_errno(error) == Some(libc::EINVAL)) {
             return result;
         }
     }
@@ -666,10 +678,48 @@ mod tests {
             (8, 16, vec![16], None),
         ] {
             let result = first_accepted_dac_channels(lane, max, |width| {
-                anyhow::ensure!(accepted.contains(&width), "unsupported channel count");
-                Ok(width)
+                if accepted.contains(&width) {
+                    Ok(width)
+                } else {
+                    Err(alsa_error(libc::EINVAL))
+                }
             });
             assert_eq!(result.ok(), expected);
+        }
+    }
+
+    fn alsa_error(errno: i32) -> anyhow::Error {
+        anyhow::Error::new(alsa::Error::new("snd_pcm_hw_params", errno))
+    }
+
+    /// One pass over the widths, then the class of what it returns: a refusal parks the
+    /// unit, a driver fault at the right width reaches the restart ladder.
+    #[test]
+    fn only_a_refusal_tries_a_wider_dac_and_parks_the_unit() {
+        for (errno, widths_tried, parks) in [
+            (libc::EINVAL, 3, true),
+            (libc::ENOENT, 1, true),
+            (libc::EIO, 1, false),
+            (libc::ENODEV, 1, false),
+            (libc::EBUSY, 1, false),
+            (libc::ETIMEDOUT, 1, false),
+        ] {
+            let mut tried = 0;
+            let result = first_accepted_dac_channels(2, 4, |_| -> Result<()> {
+                tried += 1;
+                Err(alsa_error(if tried == 1 { errno } else { libc::EINVAL }))
+                    .context("installing HwParams")
+            });
+            let error = final_sink_startup(result).unwrap_err();
+            assert_eq!(tried, widths_tried, "errno={errno}");
+            assert_eq!(alsa_errno(&error), Some(errno));
+            assert_eq!(
+                error
+                    .downcast_ref::<FinalSinkStartupConfigError>()
+                    .is_some(),
+                parks,
+                "errno={errno}"
+            );
         }
     }
 
