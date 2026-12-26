@@ -40,10 +40,8 @@ from jasper.active_speaker.drivers.envelope import compose_envelope
 from jasper.active_speaker.drivers.fit import FitVocabulary, fit_driver_linearization
 from jasper.audio_measurement.program_analysis.model import DriverResponse
 from jasper.platform.biquad import EVALUABLE_HZ_MIN
-from jasper.active_speaker.crossover.blend_prescription import (
-    PRESCRIPTION_SCHEMA_VERSION,
-    BlendPrescriptionRefused,
-)
+from jasper.active_speaker.crossover.blend_prescription import PRESCRIPTION_SCHEMA_VERSION
+from jasper.active_speaker.tune.section_rules import BlendPrescriptionRefused
 from jasper.active_speaker.drivers.prescription import (
     DRIVER_MAX_BOOST_Q,
     DRIVER_MAX_FILTERS_PER_ROLE,

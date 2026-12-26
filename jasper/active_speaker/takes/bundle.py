@@ -23,24 +23,18 @@ import uuid
 from pathlib import Path
 from typing import Any, Mapping
 
+from jasper.active_speaker import state_paths
+from jasper.active_speaker.declaration import driver_targets as _measurement
+from jasper.active_speaker.takes.placement_policy import DRIVER_PLACEMENT_POLICY_ID
 from jasper.audio_measurement.bundles import (
-    BUNDLE_FILE_MODE,
-    BUNDLE_SCHEMA_VERSION,
-    BundleError,
-    _read_json,
-    record_artifact,
-    write_json_artifact,
+    BUNDLE_FILE_MODE, BUNDLE_SCHEMA_VERSION, BundleError, _read_json, record_artifact, write_json_artifact,
 )
+from jasper.identity.install_profile import BUILD_MANIFEST_FILE
+from jasper.output.topology import OutputTopology, canonical_fingerprint
 from jasper.platform.atomic_io import fsync_directory
 from jasper.platform.env_file import read_env_file
 from jasper.platform.json_fields import sha256_file
 from jasper.platform.log_event import log_event
-from jasper.output.topology import OutputTopology, canonical_fingerprint
-
-from ..declaration import driver_targets as _measurement
-from .. import state_paths
-from .placement_policy import DRIVER_PLACEMENT_POLICY_ID
-from jasper.identity.install_profile import BUILD_MANIFEST_FILE
 
 logger = logging.getLogger(__name__)
 

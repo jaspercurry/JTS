@@ -10,16 +10,14 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
 from typing import Any
 
-from ..plan.vocabulary import POSITION_EVIDENCE_KIND
-from ..takes.index import played_graph_fingerprint, whole_degrees
-from ..takes.captures import doc_pose_key
-from jasper.audio_measurement.charts.reference_level import band_limited_curve, share_run_reference
-from jasper.audio_measurement.charts.frequency_view import (
-    FrequencyRun,
-    FrequencySeries,
-    frequency_series,
+from jasper.active_speaker.diagnosis.prediction_document import (
+    CAPTURE_PREDICTION_KIND, frequency_run_from_capture_prediction,
 )
-from ..diagnosis.prediction_document import CAPTURE_PREDICTION_KIND, frequency_run_from_capture_prediction
+from jasper.active_speaker.plan.vocabulary import POSITION_EVIDENCE_KIND
+from jasper.active_speaker.takes.captures import doc_pose_key
+from jasper.active_speaker.takes.index import played_graph_fingerprint, whole_degrees
+from jasper.audio_measurement.charts.frequency_view import FrequencyRun, FrequencySeries, frequency_series
+from jasper.audio_measurement.charts.reference_level import band_limited_curve, share_run_reference
 from jasper.platform.json_fields import finite_float
 
 

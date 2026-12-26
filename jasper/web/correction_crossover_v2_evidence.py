@@ -105,7 +105,7 @@ def bind_production_analyze(
         program: Any, result: Any, priors: Any, geometry: Any, *, phase: str,
     ) -> Any:
         from jasper.audio_measurement.program_analysis import dispatch as _pa_dispatch
-        from jasper.audio_measurement.mic.calibration import mic_tier_for_model
+        from jasper.audio_measurement.mic.identity import mic_tier_for_model
 
         wav = getattr(result, "wav", result)
         samples, rate = _wav_bytes_to_samples(wav)

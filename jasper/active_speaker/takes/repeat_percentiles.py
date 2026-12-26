@@ -8,6 +8,7 @@ from __future__ import annotations
 import math
 from typing import Sequence
 
+
 def percentile(values: Sequence[float], q: float) -> float:
     """Linear-interpolated percentile, NumPy's default method, spelled out so the floor's provenance is auditable
     without pinning a NumPy version.

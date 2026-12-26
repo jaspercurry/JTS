@@ -14,17 +14,16 @@ from typing import Any, Mapping, Sequence
 
 import numpy as np
 
-from jasper.platform.biquad import (
-    EVALUABLE_HZ_MAX, EVALUABLE_HZ_MIN, RESPONSE_GRID_POINTS_PER_OCTAVE, RESPONSE_NYQUIST_HZ,
-    RESPONSE_SAMPLE_RATE_HZ, SHELF_BIQUAD_TYPES,
-    FilterSpec,
-    filter_response_complex, freq_trig, headroom_charge_db,
+from jasper.active_speaker.declaration.crossover_section import CrossoverSection
+from jasper.active_speaker.graph.rear_stage import (
+    BRANCHES as REAR_BRANCHES, direct_allpass_filters, read_rear_calibration, rear_is_silent,
 )
 from jasper.audio_measurement.response.series_stats import magnitude_db
 from jasper.camilla.config_contract import DEFAULT_SAMPLE_RATE
-
-from ..declaration.crossover_section import CrossoverSection
-from .rear_stage import BRANCHES as REAR_BRANCHES, direct_allpass_filters, read_rear_calibration, rear_is_silent
+from jasper.platform.biquad import (
+    EVALUABLE_HZ_MAX, EVALUABLE_HZ_MIN, RESPONSE_GRID_POINTS_PER_OCTAVE, RESPONSE_NYQUIST_HZ, RESPONSE_SAMPLE_RATE_HZ,
+    SHELF_BIQUAD_TYPES, FilterSpec, filter_response_complex, freq_trig, headroom_charge_db,
+)
 
 # How far down its own crossover a driver still counts as RADIATING, dB (#1809). An ATTENUATION, not Fc: at Fc an LR4
 # branch is already 6 dB down. 3 dB puts an LR4 woofer's edge at 0.801*Fc and a tweeter's at 1.248*Fc.

@@ -25,12 +25,8 @@ from jasper.active_speaker.capture.play_context import (
 )
 from jasper.audio_measurement.evidence_identity import json_fingerprint
 from jasper.active_speaker.plan.phases import PHASE_CHECK, PHASE_LATERAL, PHASE_TIMING, PHASE_VERIFY
-from jasper.audio_measurement.stimulus.program import (
-    FrequencyBand,
-    RoleBand,
-    build_check_program,
-    build_verify_program,
-)
+from jasper.audio_measurement.stimulus.frequency_band import FrequencyBand
+from jasper.audio_measurement.stimulus.program import RoleBand, build_check_program, build_verify_program
 from tests._log_events import event_field_maps, event_fields, event_records
 
 PROVENANCE_LOGGER = "jasper.active_speaker.capture.play_context"

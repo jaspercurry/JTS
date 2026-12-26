@@ -13,9 +13,9 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Sequence
 
-from ..response.gating import f_trusted_floor_hz, search_bound_ms
-from .rig import DeclaredGeometry
-from .piston import at_driver_near_field, beaming_onset_hz, far_field_ceiling_hz
+from jasper.audio_measurement.geometry.piston import at_driver_near_field, beaming_onset_hz, far_field_ceiling_hz
+from jasper.audio_measurement.geometry.rig import DeclaredGeometry
+from jasper.audio_measurement.response.gating import f_trusted_floor_hz, search_bound_ms
 
 GATE_FLOOR = "gate_floor"
 NEAR_FIELD_LIMIT = "near_field_limit"

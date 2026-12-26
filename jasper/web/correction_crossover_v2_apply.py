@@ -23,7 +23,8 @@ from jasper.active_speaker.declaration.crossover import (
 from jasper.active_speaker.refusals import REASON_SAVED_TUNE_UNAVAILABLE, CrossoverV2Refused
 from jasper.active_speaker.declaration.draft import load_design_draft
 from jasper.active_speaker.tune.candidate import MeasuredCrossoverCandidate, MeasuredCrossoverCandidateError, candidate_on_declaration
-from jasper.active_speaker.tune.compile import MeasurementGraphRefused, compile_tuning_graph, load_tuning_declaration
+from jasper.active_speaker.declaration.driver_fields import MeasurementGraphRefused
+from jasper.active_speaker.tune.compile import compile_tuning_graph, load_tuning_declaration
 from jasper.active_speaker.declaration.preset import ActiveSpeakerConfigError
 from jasper.active_speaker.graph.headroom import written_headroom_db
 from jasper.active_speaker.state_paths import baseline_candidate_config_path

@@ -10,40 +10,41 @@ from typing import Any, Collection, Mapping, Sequence
 
 import numpy as np
 
+from jasper.active_speaker.crossover.corner_rank import Chain, recomposed, tune_crossover
+from jasper.active_speaker.declaration.crossover_section import sections_by_role
 from jasper.active_speaker.declaration.draft import design_draft_view
 from jasper.active_speaker.declaration.draft_inputs import declared_by_target
-from jasper.active_speaker.declaration.crossover_section import sections_by_role
-from jasper.active_speaker.graph.emit.ledger import MAX_PROGRAM_HEADROOM_DB
-from jasper.active_speaker.tune.base import COMPOSITION_INVALID, candidate_from_applied_profile, program_charge_db
-from jasper.active_speaker.tune.section_rules import advise
-from jasper.active_speaker.crossover.corner_rank import Chain, recomposed, tune_crossover
-from jasper.active_speaker.drivers.brief import briefed, door_judge, driver_brief
-from jasper.active_speaker.drivers.branch_fit import (
-    BranchFits, CloudFitTerms, DriverEvidence, NonFiniteTrimError, fit_branches,
-    resolve_trims_after_fit,
-)
-from jasper.active_speaker.takes.pose_curve import WINDOW_GATED
-from jasper.active_speaker.takes.curves import take_curve
-from jasper.active_speaker.takes.round_inputs import RoundInputs, RoundViewsError, capture_identity, default_take, latest_measure_takes, prescription_sources, resolve_set, take_order
-from jasper.active_speaker.drivers.banked_response import response_from_banked_curve
-from jasper.active_speaker.takes.curve_records import primary_sweep_bands
-from jasper.active_speaker.drivers.envelope import DEFAULT_ENVELOPE_GRID_HZ, ladder_smooth
 from jasper.active_speaker.declaration.fit_budget import fit_budgets_by_role
+from jasper.active_speaker.declaration.preset import ActiveSpeakerConfigError, CrossoverRegion
+from jasper.active_speaker.drivers.banked_response import response_from_banked_curve
+from jasper.active_speaker.drivers.branch_fit import (
+    BranchFits, CloudFitTerms, DriverEvidence, NonFiniteTrimError, fit_branches, resolve_trims_after_fit,
+)
+from jasper.active_speaker.drivers.brief import briefed, door_judge, driver_brief
+from jasper.active_speaker.drivers.envelope import DEFAULT_ENVELOPE_GRID_HZ, ladder_smooth
 from jasper.active_speaker.drivers.fit import (
     FitVocabulary, LinearizationFit, complex_correction_response, response_db, unavailable_fit,
 )
-from jasper.active_speaker.tune.candidate import MeasuredCrossoverCandidate, MeasuredCrossoverCandidateError
+from jasper.active_speaker.graph.emit.ledger import MAX_PROGRAM_HEADROOM_DB
 from jasper.active_speaker.plan.programs import POSE_KIND_BEARING, PURPOSE_SPEAKER, REGIME_SUMMED
-from jasper.active_speaker.declaration.preset import ActiveSpeakerConfigError, CrossoverRegion
+from jasper.active_speaker.takes.curve_records import primary_sweep_bands
+from jasper.active_speaker.takes.curves import take_curve
 from jasper.active_speaker.takes.manifest import view_sets
+from jasper.active_speaker.takes.pose_curve import WINDOW_GATED
+from jasper.active_speaker.takes.round_inputs import (
+    RoundInputs, RoundViewsError, capture_identity, default_take, latest_measure_takes, prescription_sources,
+    resolve_set, take_order,
+)
+from jasper.active_speaker.tune.base import COMPOSITION_INVALID, candidate_from_applied_profile, program_charge_db
+from jasper.active_speaker.tune.candidate import MeasuredCrossoverCandidate, MeasuredCrossoverCandidateError
+from jasper.active_speaker.tune.section_rules import advise
 from jasper.audio_measurement.evidence_reasons import REASON_FIT_NOT_FINITE, EvidenceUnavailable, unavailable
-from jasper.audio_measurement.response.interference_nulls import POSITION_VARIANT, feature_position_variance
 from jasper.audio_measurement.mic.identity import mic_tier_for_model
 from jasper.audio_measurement.program_analysis.model import DriverResponse
-from jasper.audio_measurement.stimulus.program import ExcitationProgram, stimulus_shape_id
+from jasper.audio_measurement.response.interference_nulls import POSITION_VARIANT, feature_position_variance
 from jasper.audio_measurement.response.series_stats import power_mean_db
 from jasper.audio_measurement.response.spatial_combine import _band_spread
-
+from jasper.audio_measurement.stimulus.program import ExcitationProgram, stimulus_shape_id
 
 #: The design positions a position cloud, and so a boost seen at every spot, needs.
 CLOUD_MIN_POSITIONS = 2

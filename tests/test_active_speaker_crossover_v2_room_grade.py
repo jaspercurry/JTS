@@ -15,16 +15,13 @@ import pytest
 
 from jasper.active_speaker.takes.evidence_store import EVIDENCE_ROOT
 from jasper.active_speaker.takes.index import bundle_measurements
-from jasper.active_speaker.room.grade import (
-    ROOM_GRADE_KIND,
-    ROOM_GRADE_RESOLUTION_DB,
-    grade_room_median,
-    read_room_median,
-)
-from jasper.active_speaker.room.views import ROOM_BAND_SPLITS_HZ, band_edges, band_masks
+from jasper.active_speaker.room.grade import ROOM_GRADE_KIND, ROOM_GRADE_RESOLUTION_DB, grade_room_median
+from jasper.active_speaker.room.prescription import read_room_median
+from jasper.audio_measurement.response.band_ladders import ROOM_BAND_SPLITS_HZ
+from jasper.active_speaker.room.views import band_edges, band_masks
 from jasper.active_speaker.room.prescription import ROOM_MEDIAN_UNAVAILABLE
 from jasper.audio_measurement.response.room_boundary import ROOM_BOUNDARY_MIN_HZ
-from jasper.cli import round_views
+from jasper.audio_measurement.evidence_reasons import REASON_UNREADABLE
 from jasper.cli import tune
 from jasper.cli._refusal import EXIT_OK, EXIT_UNREADABLE
 
@@ -493,8 +490,8 @@ def test_room_grade_rejects_median_path_flags(flag):
 
 
 @pytest.mark.parametrize(("write_median", "reason"), [
-    (None, round_views.REASON_UNREADABLE),
-    (lambda path: path.write_text("[]"), round_views.REASON_UNREADABLE),
+    (None, REASON_UNREADABLE),
+    (lambda path: path.write_text("[]"), REASON_UNREADABLE),
     (lambda path: path.write_text("{}"), ROOM_MEDIAN_UNAVAILABLE),
     (lambda path: path.write_text(json.dumps({"median": {"freqs_hz": []}})), ROOM_MEDIAN_UNAVAILABLE),
 ])

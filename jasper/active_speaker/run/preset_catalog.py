@@ -7,14 +7,15 @@ from __future__ import annotations
 from dataclasses import asdict
 from typing import Any, Collection
 
-from .stops import LateralWalkRefused
-from ..refusals import REASON_MEASUREMENT_PROGRAM_NOT_OFFERED
-from ..plan.programs import (
-    available_presets, cleared_layers, named_layout, near_field_drivers, offered_here, plan_poses,
-    preset, programs_for_topology, run_preset,
+from jasper.active_speaker.plan.programs import (
+    available_presets, cleared_layers, named_layout, near_field_drivers, offered_here, plan_poses, preset,
+    programs_for_topology, run_preset,
 )
-from .runner import prepare_plan_captures, preview_schedule
-from .request import RunRequest, resolve_plan
+from jasper.active_speaker.refusals import REASON_MEASUREMENT_PROGRAM_NOT_OFFERED
+from jasper.active_speaker.run.request import RunRequest, resolve_plan
+from jasper.active_speaker.run.runner import preview_schedule
+from jasper.active_speaker.run.schedule import prepare_plan_captures
+from jasper.active_speaker.run.stops import LateralWalkRefused
 
 
 def preset_catalog(context: Any) -> list[dict[str, Any]]:

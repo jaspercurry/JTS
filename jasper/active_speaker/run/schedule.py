@@ -7,14 +7,14 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import Sequence
 
-from jasper.audio_measurement.stimulus.program import RoleBand
-from .stops import (
+from jasper.active_speaker.plan.phases import PHASE_CHECK, PHASE_LATERAL, PHASE_MEASURE, PHASE_TIMING
+from jasper.active_speaker.plan.programs import BASE_CANDIDATE, PURPOSE_SPEAKER, REGIME_PER_DRIVER, REGIME_SUMMED, Pose
+from jasper.active_speaker.plan.spec import CANDIDATE_SCOPES, MeasureSpec
+from jasper.active_speaker.plan.vocabulary import MEASURE_KIND_CANDIDATE
+from jasper.active_speaker.run.stops import (
     AngleCaptureRequest, AngleStop, ResolvedStop, level_sets, resolve_request, stop_specs,
 )
-from ..plan.vocabulary import MEASURE_KIND_CANDIDATE
-from ..plan.phases import PHASE_CHECK, PHASE_MEASURE, PHASE_LATERAL, PHASE_TIMING
-from ..plan.spec import CANDIDATE_SCOPES, MeasureSpec
-from ..plan.programs import BASE_CANDIDATE, REGIME_PER_DRIVER, REGIME_SUMMED, PURPOSE_SPEAKER, Pose
+from jasper.audio_measurement.stimulus.program import RoleBand
 
 
 @dataclass(frozen=True)

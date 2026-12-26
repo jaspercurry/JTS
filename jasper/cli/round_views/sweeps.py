@@ -11,24 +11,17 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from jasper.active_speaker.diagnosis.gate_sweep import summary_lines, sweep_round
-from jasper.active_speaker.takes.round_inputs import take_artifact_name
+from jasper.active_speaker.diagnosis.view_catalog import ARTIFACT_BY_VIEW
 from jasper.active_speaker.diagnosis.window_view import window_view
-from .frequency import add_image_args, render_image
-from jasper.cli._refusal import EXIT_UNREADABLE, stage
-
-from ._common import (
-    ARTIFACT_BY_VIEW,
-    _ROUND_DIR_HELP,
-    _ROUND_DIR_METAVAR,
-    _ROUND_TOOL_ERRORS,
-    captures_first, resolve_set, resolve_set_take, read_run_manifest, round_inputs,
-    _write,
-    add_rungs_ms_argument,
-    add_set_argument, answer,
-    omitted_note,
-    resolved_out,
-    subject,
+from jasper.active_speaker.takes.round_inputs import (
+    read_run_manifest, resolve_set, round_inputs, subject, take_artifact_name,
 )
+from jasper.cli._refusal import _ROUND_DIR_HELP, EXIT_UNREADABLE, answer, stage
+from jasper.cli.round_views._common import (
+    _ROUND_DIR_METAVAR, _ROUND_TOOL_ERRORS, _write, add_rungs_ms_argument, add_set_argument, captures_first,
+    omitted_note, resolve_set_take, resolved_out,
+)
+from jasper.cli.round_views.frequency import add_image_args, render_image
 
 
 def _frame_parameters(frame: Mapping[str, Any]) -> dict[str, Any]:

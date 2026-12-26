@@ -29,8 +29,8 @@ from jasper.audio_measurement.program_analysis.distortion import (
     order_band_hz,
     read_segment_distortion,
 )
+from jasper.audio_measurement.stimulus.frequency_band import FrequencyBand
 from jasper.audio_measurement.stimulus.program import (
-    FrequencyBand,
     RoleBand,
     build_measure_program,
     preceding_silence_s,

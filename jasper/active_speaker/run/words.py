@@ -9,12 +9,11 @@ import math
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
+from jasper.active_speaker.plan.movers import MOVER_ARM
+from jasper.active_speaker.plan.programs import POSE_KIND_BEHIND, POSE_KIND_CLOSE, POSE_KIND_SEAT
+from jasper.active_speaker.takes.pose_label import position_label
+from jasper.active_speaker.tuning_calls import tune_call
 from jasper.output.speaker_layout import measurement_target_name
-
-from ..takes.pose_label import position_label
-from ..plan.programs import POSE_KIND_BEHIND, POSE_KIND_CLOSE, POSE_KIND_SEAT
-from ..plan.movers import MOVER_ARM
-from ..tuning_calls import tune_call
 
 CHOOSE_PROGRAM = "Start a measurement round when you are ready."
 #: The headline of a walk that no tuning program's row words (``TuningProgram.run_headline``).
@@ -73,7 +72,7 @@ def level_mismatch_lines(findings: Iterable[Mapping[str, Any]] | None) -> list[s
 
 def round_lines(facts: Mapping[str, Any], *, pending: Mapping[str, Any] | bool = False) -> list[str]:
     """``pending`` is the open placement hold, or whether one is open."""
-    from ..refusals import refusal_copy_for  # lazy: keeps the CLI parser numpy-free
+    from jasper.active_speaker.refusals import refusal_copy_for  # lazy: keeps the CLI parser numpy-free
 
     lines = []
     if facts.get("status") in {"complete", "partial", "cancelled", "failed", "stopped"}:
@@ -133,8 +132,10 @@ def measured_line(count: int, retakes: int = 0) -> str:
 def coverage_lines(packet: Mapping[str, Any], manifest: Mapping[str, Any]) -> list[str]:
     """``manifest`` has every take read with its record (ADR-0395): a refused
     take's verdict names the drivers a channel-map stop failed."""
-    from ..refusals import channel_map_failed_roles, refusal_copy_for  # lazy: keeps the CLI parser numpy-free
-    from ..takes.manifest import driver_level_mismatches  # lazy: keeps the CLI parser numpy-free
+    from jasper.active_speaker.refusals import (  # lazy: keeps the CLI parser numpy-free
+        channel_map_failed_roles, refusal_copy_for,
+    )
+    from jasper.active_speaker.takes.manifest import driver_level_mismatches  # lazy: keeps the CLI parser numpy-free
 
     takes = [t for g in packet.get("sets", ()) for t in g["takes"] if t["selected"]]
     counts = take_counts(manifest)
@@ -164,7 +165,9 @@ def coverage_lines(packet: Mapping[str, Any], manifest: Mapping[str, Any]) -> li
 
 
 def packet_lines(directory: str) -> list[str]:
-    from ..takes.round_inputs import round_inputs, with_records  # lazy: keeps the CLI parser numpy-free
+    from jasper.active_speaker.takes.round_inputs import (  # lazy: keeps the CLI parser numpy-free
+        round_inputs, with_records,
+    )
 
     try:
         packet = json.loads((Path(directory) / "packet.json").read_text())

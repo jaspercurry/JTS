@@ -9,19 +9,20 @@ from typing import Any, Mapping
 import numpy as np
 
 from jasper.active_speaker.graph.branch_chain import rear_stage_response
-from jasper.active_speaker.plan.programs import PURPOSE_REAR
 from jasper.active_speaker.graph.rear_stage import read_rear_calibration, rear_operating_facts
+from jasper.active_speaker.plan.programs import PURPOSE_REAR
 from jasper.active_speaker.rear import pair_evidence as rear_evidence
+from jasper.active_speaker.rear.views import PairTake, front_on_axis, pair_takes, rear_document
+from jasper.active_speaker.room.selection import purpose_take_records
+from jasper.active_speaker.takes.round_inputs import RoundInputs
+from jasper.audio_measurement.evidence_reasons import (
+    REASON_COVERAGE_SHORT, REASON_GAP_NOT_CONFIDENT, EvidenceUnavailable,
+)
 from jasper.audio_measurement.response import seat_figures as figures
-from jasper.audio_measurement.response.magnitude import band_levels_from_magnitude, smooth_fractional_octave
 from jasper.audio_measurement.response.band_ladders import LATE_ENERGY_BAND_HZ, LEVEL_BANDS_HZ
 from jasper.audio_measurement.response.evidence_grid import evidence_bins, evidence_level_db
-from jasper.audio_measurement.evidence_reasons import REASON_COVERAGE_SHORT, REASON_GAP_NOT_CONFIDENT, EvidenceUnavailable
+from jasper.audio_measurement.response.magnitude import band_levels_from_magnitude, smooth_fractional_octave
 from jasper.audio_measurement.response.series_stats import magnitude_db
-
-from .views import PairTake, front_on_axis, pair_takes, rear_document
-from ..room.selection import purpose_take_records
-from ..takes.round_inputs import RoundInputs
 
 REAR_PREVIEW_NEEDS_PAIR_ROUND = "rear_preview_needs_pair_round"
 

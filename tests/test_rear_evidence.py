@@ -13,6 +13,7 @@ import numpy as np
 import pytest
 
 from jasper.active_speaker.rear import pair_evidence as rear_evidence
+from jasper.audio_measurement.response.band_ladders import ARRIVAL_GAP_BAND_HZ
 from jasper.audio_measurement.response.alignment import DEFAULT_CONFIDENCE_THRESHOLD
 from tests.test_seat_figures import COVERAGE_HZ, FREQS_HZ
 
@@ -78,7 +79,7 @@ def test_a_synthetic_pair_recovers_its_gap_level_and_polarity(
     bands = rear_evidence.pair_band_levels(FREQS_HZ, coverage_hz=COVERAGE_HZ, **transfers)
     gap = rear_evidence.arrival_gap_ms(
         [pair["impulses"]], sample_rate_hz=SAMPLE_RATE_HZ,
-        band_hz=rear_evidence.ARRIVAL_GAP_BAND_HZ,
+        band_hz=ARRIVAL_GAP_BAND_HZ,
     )
     read = rear_evidence.rear_polarity(
         FREQS_HZ, front_tf=pair["front_tf"], rear_tf=pair["rear_tf"],
@@ -99,7 +100,7 @@ def test_a_synthetic_pair_recovers_its_gap_level_and_polarity(
 
 @pytest.mark.parametrize("band_hz,expected_ms,confidence_range,search_ms", [
     ((40.0, 3000.0), 1.14, (0.4, 0.7), 2.0),
-    (rear_evidence.ARRIVAL_GAP_BAND_HZ, 1.7, (0.4, 1.0), 8.889),
+    (ARRIVAL_GAP_BAND_HZ, 1.7, (0.4, 1.0), 8.889),
 ])
 def test_a_wall_image_shifts_the_gap_in_the_cancellation_band(
     band_hz, expected_ms, confidence_range, search_ms,

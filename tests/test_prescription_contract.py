@@ -52,7 +52,7 @@ from jasper.active_speaker.tune.candidate import compile_candidate_config
 from jasper.active_speaker.drivers.round_fit import _fit_vocabularies
 from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset
 from jasper.active_speaker.declaration.draft import DESIGN_DRAFT_PATH_ENV, build_design_draft, design_draft_view
-from jasper.active_speaker.bass.evidence import BASS_BANDS_HZ
+from jasper.audio_measurement.response.band_ladders import BASS_BANDS_HZ
 from jasper.active_speaker.plan.programs import programs_for_topology
 from jasper.active_speaker.tune.rear_recipe import rear_recipe
 from jasper.active_speaker.rounds.packet import banked_evidence

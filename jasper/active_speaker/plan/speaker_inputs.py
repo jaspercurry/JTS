@@ -10,42 +10,24 @@ import logging
 from dataclasses import asdict, dataclass, field
 from typing import Any, Mapping
 
-from jasper.platform.log_event import log_event
 from jasper.active_speaker.declaration.crossover_preview import build_crossover_preview
-from jasper.active_speaker.declaration.preset import DRIVER_ROLES_BY_WAY, required_driver_roles
 from jasper.active_speaker.declaration.draft import declared_driver_spacing_m
-from jasper.active_speaker.declaration.excitation_limits import (
-    ExcitationSafetyPlanError,
-    ExcitationSafetyPlanRefusal,
-    driver_cap_dbfs,
-    require_driver_measurement_inputs,
-)
-
-from ..refusals import (
-    REASON_DRIVER_SENSITIVITY_UNDECLARED,
-    REASON_MEASUREMENT_TARGETS_MISSING,
-    REASON_PROGRAM_MEASUREMENT_INPUTS_INVALID,
-    REASON_REGISTRY,
-    REASON_SPEAKER_SHAPE_UNSUPPORTED,
-    REASON_WALK_LAYOUT_UNSUPPORTED_FOR_PER_DRIVER_PROGRAMS,
-    CrossoverV2Refused,
-    driver_sensitivity_undeclared_message,
-)
-from jasper.output.topology import topology_is_subless_passive_mains
-from jasper.output.speaker_layout import measurement_target_id
-from jasper.active_speaker.declaration.driver_fields import BASELINE_TOPOLOGY_CHANGED
 from jasper.active_speaker.declaration.draft_inputs import declared_by_target
+from jasper.active_speaker.declaration.driver_fields import BASELINE_TOPOLOGY_CHANGED
+from jasper.active_speaker.declaration.excitation_limits import (
+    ExcitationSafetyPlanError, ExcitationSafetyPlanRefusal, driver_cap_dbfs, require_driver_measurement_inputs,
+)
+from jasper.active_speaker.declaration.preset import DRIVER_ROLES_BY_WAY, required_driver_roles
 from jasper.active_speaker.graph.output_route import resolve_active_playback_device
+from jasper.active_speaker.refusals import (
+    REASON_DRIVER_SENSITIVITY_UNDECLARED, REASON_MEASUREMENT_TARGETS_MISSING, REASON_PROGRAM_MEASUREMENT_INPUTS_INVALID,
+    REASON_REGISTRY, REASON_SPEAKER_SHAPE_UNSUPPORTED, REASON_WALK_LAYOUT_UNSUPPORTED_FOR_PER_DRIVER_PROGRAMS,
+    CrossoverV2Refused, driver_sensitivity_undeclared_message,
+)
 from jasper.audio_measurement.stimulus.program import RoleBand
-
-__all__ = [
-    "V2ConductorContext",
-    "declaration_refusals",
-    "ensure_crossover_preview_ready",
-    "measurement_role_channels",
-    "published_driver_caps",
-    "resolve_conductor_context",
-]
+from jasper.output.speaker_layout import measurement_target_id
+from jasper.output.topology import topology_is_subless_passive_mains
+from jasper.platform.log_event import log_event
 
 logger = logging.getLogger(__name__)
 _BOX_NOT_READY = "measure_box_not_ready"
@@ -98,7 +80,9 @@ def measurement_role_channels(preset: Any) -> dict[str, int]:
 
 def ensure_crossover_preview_ready(design_draft: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Refuse incomplete declarations before capture preset resolution."""
-    from jasper.active_speaker.declaration.draft import load_design_draft  # lazy: reader boundary is patched by conductor tests
+    from jasper.active_speaker.declaration.draft import (  # lazy: reader boundary is patched by conductor tests
+        load_design_draft,
+    )
 
     preview = build_crossover_preview(load_design_draft() if design_draft is None else design_draft)
     if preview.get("status") != "ready":
@@ -165,11 +149,10 @@ def _require_one_set_of_numbers(
     safety_profile: Mapping[str, Any], target_id: str, outputs: Mapping[str, str],
 ) -> None:
     """Refuse a role whose outputs would give the session different protection numbers (ADR-0477)."""
-    from jasper.active_speaker.graph.branch_chain import confirmed_protection_sections  # lazy: import cost (NumPy)
     from jasper.active_speaker.declaration.excitation_limits import (  # lazy: test_correction_crossover_v2_conductor_context patches excitation_safety_plan
-        effective_sweep_duration_limit_s,
-        resolve_driver_excitation_ceilings,
+        effective_sweep_duration_limit_s, resolve_driver_excitation_ceilings,
     )
+    from jasper.active_speaker.graph.branch_chain import confirmed_protection_sections  # lazy: import cost (NumPy)
 
     read: dict[str, dict[str, Any]] = {}
     for output, fingerprint in outputs.items():
@@ -193,14 +176,18 @@ def _require_one_set_of_numbers(
 
 def resolve_conductor_context(status: Mapping[str, Any], *, topology: Any = None) -> V2ConductorContext:
     """Resolve confirmed limits before capture starts, not at play time."""
-    from jasper.active_speaker.declaration.commission_preset import resolve_commission_preset  # lazy: test_correction_crossover_v2_conductor_context patches commission_wiring
-    from jasper.active_speaker.declaration.draft import load_design_draft  # lazy: reader boundary is patched by conductor tests
-    from jasper.active_speaker.declaration.excitation_limits import (  # lazy: test_correction_crossover_v2_conductor_context patches excitation_safety_plan
-        effective_sweep_duration_limit_s,
-        resolve_driver_excitation_ceilings,
-        resolve_driver_measurement_band_hz,
+    from jasper.active_speaker.declaration.commission_preset import (  # lazy: test_correction_crossover_v2_conductor_context patches commission_wiring
+        resolve_commission_preset,
     )
-    from jasper.output.topology_store import load_output_topology  # lazy: test_correction_crossover_v2_conductor_context pins the store lookup
+    from jasper.active_speaker.declaration.draft import (  # lazy: reader boundary is patched by conductor tests
+        load_design_draft,
+    )
+    from jasper.active_speaker.declaration.excitation_limits import (  # lazy: test_correction_crossover_v2_conductor_context patches excitation_safety_plan
+        effective_sweep_duration_limit_s, resolve_driver_excitation_ceilings, resolve_driver_measurement_band_hz,
+    )
+    from jasper.output.topology_store import (  # lazy: test_correction_crossover_v2_conductor_context pins the store lookup
+        load_output_topology,
+    )
 
     topology = topology if topology is not None else load_output_topology()
     # A subless passive main has no active crossover, so the gates below — all

@@ -10,35 +10,19 @@ import math
 from dataclasses import dataclass, replace
 from typing import Any, Mapping, Sequence
 
-from jasper.audio_measurement.stimulus.excitation import SWEEPS_PER_TAKE
-from jasper.platform.json_fields import finite_float
-from jasper.audio_measurement.geometry.design_axis import DESIGN_AXIS_DEG
-from jasper.output.speaker_layout import measurement_target_id
-
-from .programs import (
-    BRANCH_PAIR_FRONT_REAR, CANDIDATE_LAYERS, MARK_DISTANCE_M, POSE_KIND_BEARING, Pose,
-    validated_stimulus,
+from jasper.active_speaker.declaration.sweep_bounds import MAX_DRIVER_TEST_FREQUENCY_HZ, MIN_DRIVER_TEST_FREQUENCY_HZ
+from jasper.active_speaker.plan.phases import CAPTURE_PHASES
+from jasper.active_speaker.plan.programs import (
+    BRANCH_PAIR_FRONT_REAR, CANDIDATE_LAYERS, MARK_DISTANCE_M, POSE_KIND_BEARING, Pose, validated_stimulus,
 )
-from ..declaration.sweep_bounds import MAX_DRIVER_TEST_FREQUENCY_HZ, MIN_DRIVER_TEST_FREQUENCY_HZ
-from .vocabulary import (
-    DRIVER_ROLE_WOOFER,
-    MEASURE_KIND_CANDIDATE,
-    MEASURE_KINDS,
-    POSITION_AXES,
-    POSITION_AXIS_HORIZONTAL,
+from jasper.active_speaker.plan.vocabulary import (
+    DRIVER_ROLE_WOOFER, MEASURE_KIND_CANDIDATE, MEASURE_KINDS, POSITION_AXES, POSITION_AXIS_HORIZONTAL,
     POSITION_AXIS_VERTICAL,
 )
-from .phases import CAPTURE_PHASES
-
-__all__ = [
-    "MeasureSpec",
-    "CANDIDATE_SCOPES",
-    "GRAPH_SCOPES",
-    "GRAPH_SCOPE_DRIVERS",
-    "branch_channels_for",
-    "branch_probes",
-    "branch_target_ids_for",
-]
+from jasper.audio_measurement.geometry.design_axis import DESIGN_AXIS_DEG
+from jasper.audio_measurement.stimulus.excitation import SWEEPS_PER_TAKE
+from jasper.output.speaker_layout import measurement_target_id
+from jasper.platform.json_fields import finite_float
 
 GRAPH_SCOPE_DRIVERS = "drivers"
 CANDIDATE_SCOPES = frozenset({"candidate", "candidate_branches", "timing"})

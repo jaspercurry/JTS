@@ -10,44 +10,44 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable, evidence_code, unavailable
-from jasper.audio_measurement.mic.household import (
-    household_mic_path, household_sensitivity, read_household_mic, resolved_household_mic,
+from jasper.active_speaker.capture.session_volume import MAX_WALL_CLOCK_CEILING_S
+from jasper.active_speaker.declaration.crossover import preset_crossover_geometry
+from jasper.active_speaker.declaration.draft import ActiveSpeakerDesignDraftError, load_design_draft
+from jasper.active_speaker.declaration.driver_fields import MeasurementGraphRefused
+from jasper.active_speaker.declaration.driver_safety import driver_passbands_from_safety_profile
+from jasper.active_speaker.graph.output_contract import classify_output_contract, topology_rear_cabinets
+from jasper.active_speaker.plan.programs import (
+    IN_ROOM_OPTIONS, PURPOSE_BASS, PURPOSE_REAR, PURPOSE_ROOM, PURPOSE_SPEAKER, first_plan, programs_for_topology,
 )
-from jasper.audio_measurement.geometry.rig import DECLARED_GEOMETRY_UNREADABLE, load_declared_geometry
-from jasper.output.topology_store import load_output_topology
-from jasper.identity.reader import CROSSOVER_PAGE_PATH, SPEAKER_SETUP_PAGE_PATH, read_identity, speaker_url
-
-from ..tune.applied_identity import applied_identity
-from ..takes.bundle import list_bundles, started_at_s
+from jasper.active_speaker.plan.speaker_inputs import published_driver_caps
+from jasper.active_speaker.refusals import (
+    NEXT_CALLS, REASON_MEASURE_SPL_CALIBRATION_REQUIRED, REASON_SAVED_TUNE_UNAVAILABLE, SAVE_STARTING_TUNE, SETUP_CALLS,
+)
+from jasper.active_speaker.rounds.bank import RoundBankError, list_rounds, resolve_round
+from jasper.active_speaker.rounds.setup_steps import next_program_action
 from jasper.active_speaker.state_paths import sessions_dir
-from ..tune.applied import (
+from jasper.active_speaker.takes.bundle import list_bundles, started_at_s
+from jasper.active_speaker.takes.round_inputs import (
+    CrossoverEvidencePacketError, RoundInputs, banked_round_of, latest_banked_rounds, recent_round_sessions,
+    round_inputs,
+)
+from jasper.active_speaker.tune.applied import (
     applied_layer_names, applied_layers, applied_previous, load_applied_baseline_profile_state,
     load_baseline_profile_state,
 )
-from ..declaration.driver_fields import MeasurementGraphRefused
-from ..tune.bank import BankedCandidate, banked_candidates
-from ..tune.base import declared_layer_fingerprints, tuning_base
-from .setup_steps import next_program_action, programs_for_topology
-from ..declaration.crossover import preset_crossover_geometry
-from ..plan.speaker_inputs import published_driver_caps
-from ..refusals import (
-    NEXT_CALLS, REASON_MEASURE_SPL_CALIBRATION_REQUIRED, REASON_SAVED_TUNE_UNAVAILABLE,
-    SAVE_STARTING_TUNE, SETUP_CALLS,
+from jasper.active_speaker.tune.applied_identity import applied_identity
+from jasper.active_speaker.tune.bank import BankedCandidate, banked_candidates
+from jasper.active_speaker.tune.base import declared_layer_fingerprints, tuning_base
+from jasper.active_speaker.tune.notes import read_notes
+from jasper.active_speaker.tune.rear_recipe import REAR_BASIS_STALE, rear_basis_changes
+from jasper.active_speaker.tuning_calls import FIT_REAR, program_call, tune_call
+from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable, evidence_code, unavailable
+from jasper.audio_measurement.geometry.rig import DECLARED_GEOMETRY_UNREADABLE, load_declared_geometry
+from jasper.audio_measurement.mic.household import (
+    household_mic_path, household_sensitivity, read_household_mic, resolved_household_mic,
 )
-from ..takes.round_inputs import (
-    CrossoverEvidencePacketError, RoundInputs, banked_round_of, latest_banked_rounds,
-    recent_round_sessions, round_inputs,
-)
-from ..declaration.draft import ActiveSpeakerDesignDraftError, load_design_draft
-from ..declaration.driver_safety import driver_passbands_from_safety_profile
-from ..plan.programs import IN_ROOM_OPTIONS, PURPOSE_BASS, PURPOSE_REAR, PURPOSE_ROOM, PURPOSE_SPEAKER, first_plan
-from ..graph.output_contract import classify_output_contract, topology_rear_cabinets
-from ..tune.rear_recipe import REAR_BASIS_STALE, rear_basis_changes
-from .bank import RoundBankError, list_rounds, resolve_round
-from ..capture.session_volume import MAX_WALL_CLOCK_CEILING_S
-from ..tuning_calls import FIT_REAR, program_call, tune_call
-from ..tune.notes import read_notes
+from jasper.identity.reader import CROSSOVER_PAGE_PATH, SPEAKER_SETUP_PAGE_PATH, read_identity, speaker_url
+from jasper.output.topology_store import load_output_topology
 
 #: The most calls ``next`` names, most useful first, unless more rounds wait: three waiting rounds and a setup call.
 MAX_NEXT = 4
@@ -201,9 +201,7 @@ def _incumbent_record(value: Any, packet_gap: dict[str, Any] | None) -> dict[str
 def round_sections(packet: dict[str, Any] | None, packet_gap: dict[str, Any] | None) -> dict[str, Any]:
     """A round's packet as the three sections a prescription author reads: declared, banked and applied."""
     from jasper.active_speaker.rounds.evidence.readers import (  # lazy: import cost
-        DERIVED_VIEWS,
-        packet_driver_passbands_hz,
-        packet_feature_classifications,
+        DERIVED_VIEWS, packet_driver_passbands_hz, packet_feature_classifications,
     )
 
     incumbent = _block(packet, "incumbent").get("from_applied_profile")

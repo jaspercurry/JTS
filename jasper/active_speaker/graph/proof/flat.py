@@ -10,36 +10,23 @@ from typing import Any, Literal, Mapping
 
 import yaml
 
-from jasper.active_speaker.graph.proof.verdict import (
-    GRAPH_FLAT_FULL_RANGE,
-    GRAPH_PROGRAM_BAKE_PIPE,
-    GraphSafety,
-)
-from jasper.active_speaker.graph.names import (
-    STARTUP_MUTE_GAIN_DB,
-    output_commission_mute_name as _commission_mute_name,
-)
-from jasper.active_speaker.graph.predicates import (
-    GraphView,
-    mixer_output_proved as _mixer_output_proved,
-    output_terminally_muted,
-    truthy_bool as _truthy_bool,
-    view_from_yaml_dict,
-)
+from jasper.active_speaker.graph.names import STARTUP_MUTE_GAIN_DB, output_commission_mute_name as _commission_mute_name
 from jasper.active_speaker.graph.output_contract import (
-    CONTRACT_UNCONFIGURED,
-    OutputContract,
-    classify_output_contract,
-    flat_full_range_outputs,
+    CONTRACT_UNCONFIGURED, OutputContract, classify_output_contract, flat_full_range_outputs,
     topology_allows_flat_dac_graph,
 )
+from jasper.active_speaker.graph.predicates import (
+    GraphView, mixer_output_proved as _mixer_output_proved, output_terminally_muted, truthy_bool as _truthy_bool,
+    view_from_yaml_dict,
+)
+from jasper.active_speaker.graph.proof.verdict import GRAPH_FLAT_FULL_RANGE, GRAPH_PROGRAM_BAKE_PIPE, GraphSafety
 from jasper.camilla.config_contract import playback_is_pipe
 from jasper.camilla.emit import FLAT_PROGRAM_WIDTH, mono_sum_sources
 from jasper.camilla.graph_yaml import load_graph_yaml
-from jasper.platform.json_fields import issue as _issue
 from jasper.grouping.snapfifo import SNAPFIFO
 from jasper.output.topology import OutputTopology, OutputTopologyError
 from jasper.output.topology_store import load_output_topology_strict
+from jasper.platform.json_fields import issue as _issue
 
 # Callers may add display text, but must never infer policy from it.
 FlatProgramGraphBlockCode = Literal[

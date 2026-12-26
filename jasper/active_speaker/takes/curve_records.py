@@ -6,9 +6,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from jasper.active_speaker.takes.pose_curve import lateral_pose_curve, pose_curve_record
 from jasper.audio_measurement.stimulus.program import KIND_SUMMED_SWEEP, KIND_SWEEP, PROGRAM_PHASE_MEASURE
-
-from .pose_curve import lateral_pose_curve, pose_curve_record
 
 
 def primary_sweep_bands(program: Any) -> dict[str, tuple[float, float]]:

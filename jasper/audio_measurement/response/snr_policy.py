@@ -18,10 +18,7 @@ from typing import Any, Literal, Mapping, Sequence
 import numpy as np
 
 from jasper.audio_measurement.response import deconv
-from jasper.audio_measurement.response.band_ladders import (
-    SNR_BANDS_HZ as SNR_BANDS_HZ, CROSSOVER_SNR_BANDS_HZ as CROSSOVER_SNR_BANDS_HZ,
-    band_ladder_name,
-)
+from jasper.audio_measurement.response.band_ladders import CROSSOVER_SNR_BANDS_HZ, band_ladder_name
 from jasper.audio_measurement.response.dbfs import dbfs
 from jasper.audio_measurement.response.quality_model import DRIVER, QualityModel
 from jasper.audio_measurement.response.series_stats import SILENT_BAND_DB, power_mean_db

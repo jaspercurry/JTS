@@ -13,28 +13,19 @@ import numpy as np
 from scipy.fft import next_fast_len
 from scipy.signal import correlate, resample_poly
 
+from jasper.audio_measurement.program_analysis.model import (
+    ANCHOR_DISCRIMINATION_RATIO, BURST_FAR_LAGS_S, LOCATOR_RATE_HZ, SEGMENT_SEARCH_S, SWEEP_LOCATE_CONFIDENCE_FLOOR,
+    WITNESS_BAND_FLOOR_HZ, AnchorEvidence, SegmentLocation, logger,
+)
+from jasper.audio_measurement.program_analysis.signals import (
+    _above_modal_tails_hz, _has_clipped_run, _locate, _peak_dbfs,
+)
 from jasper.audio_measurement.response.alignment import _bandlimit, _bandlimit_padded
 from jasper.audio_measurement.stimulus.branch_program import is_branch_program
 from jasper.audio_measurement.stimulus.program import (
-    ExcitationProgram,
-    KIND_SUMMED_SWEEP,
-    ProgramSegment,
-    segment_stimulus,
-    STIMULUS_KINDS,
+    KIND_SUMMED_SWEEP, STIMULUS_KINDS, ExcitationProgram, ProgramSegment, segment_stimulus,
 )
 from jasper.platform.log_event import log_event
-from .model import (
-    ANCHOR_DISCRIMINATION_RATIO,
-    AnchorEvidence,
-    BURST_FAR_LAGS_S,
-    LOCATOR_RATE_HZ,
-    logger,
-    SEGMENT_SEARCH_S,
-    SegmentLocation,
-    SWEEP_LOCATE_CONFIDENCE_FLOOR,
-    WITNESS_BAND_FLOOR_HZ,
-)
-from .signals import _above_modal_tails_hz, _has_clipped_run, _locate, _peak_dbfs
 
 
 def _earliest_strong_peak(

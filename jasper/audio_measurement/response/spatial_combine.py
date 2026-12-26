@@ -9,8 +9,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .band_ladders import octave_bands_hz
-from .series_stats import power_mean_across_db
+from jasper.audio_measurement.response.band_ladders import octave_bands_hz
+from jasper.audio_measurement.response.series_stats import power_mean_across_db
 
 MIN_BAND_BINS = 4
 

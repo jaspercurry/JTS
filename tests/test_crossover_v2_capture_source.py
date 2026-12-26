@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from typing import Any, Mapping
 
 from jasper.active_speaker.run.capture_source import CaptureAnswer
-from jasper.web.correction_crossover_v2_wired import WiredCaptureAnswer
+from jasper.audio_measurement.mic.wired_capture import WiredCaptureAnswer
 
 
 def _mono_wav_bytes(n: int = 4800) -> bytes:

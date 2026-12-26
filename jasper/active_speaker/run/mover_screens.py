@@ -7,28 +7,20 @@ from __future__ import annotations
 
 from typing import Any, Mapping
 
-from ..declaration.driver_safety import driver_floor_issues
+from jasper.active_speaker.declaration.driver_safety import driver_floor_issues
+from jasper.active_speaker.plan.programs import PROGRAM_ROWS, PURPOSE_SPEAKER, preset, run_purpose
+from jasper.active_speaker.refusals import (
+    FAILURE_SCOPE_DAEMON, NON_RETRIABLE_CODES, REASON_INTERNAL_ERROR, REASON_REGISTRY, REASON_SPL_CEILING_EXCEEDED,
+    REASON_VOLUME_UNRESOLVED, TEMPLATE_FIX_AND_RETRY, TEMPLATE_HARD_STOP, TEMPLATE_SESSION_RESTART,
+    TEMPLATE_SILENT_AUTO_RETRY, TIMING_RESET_NOTE, failure_message,
+)
+from jasper.active_speaker.run.capture_status import CAPTURE_COMPLETE, CAPTURE_FAILED, SESSION_ENDED_STATUSES
+from jasper.active_speaker.run.plan_choices import round_capture, run_door
+from jasper.active_speaker.run.position_gate import RETAKE_ENDPOINT
+from jasper.active_speaker.run.wizard_client import APPLY_PATH
+from jasper.active_speaker.run.words import CHOOSE_PROGRAM, RUN_ENDED, RUN_UNDER_WAY
 from jasper.identity.reader import CROSSOVER_PAGE_PATH, SPEAKER_SETUP_PAGE_PATH
 from jasper.platform.json_fields import as_mapping
-from ..plan.programs import PROGRAM_ROWS, PURPOSE_SPEAKER, preset, run_purpose
-from .plan_choices import round_capture, run_door
-from .words import CHOOSE_PROGRAM, RUN_ENDED, RUN_UNDER_WAY
-from .wizard_client import APPLY_PATH
-from .position_gate import RETAKE_ENDPOINT
-from .capture_status import CAPTURE_COMPLETE, CAPTURE_FAILED, SESSION_ENDED_STATUSES
-from ..refusals import (
-    REASON_REGISTRY,
-    TIMING_RESET_NOTE,
-    NON_RETRIABLE_CODES,
-    TEMPLATE_FIX_AND_RETRY,
-    TEMPLATE_HARD_STOP,
-    TEMPLATE_SESSION_RESTART,
-    TEMPLATE_SILENT_AUTO_RETRY,
-    FAILURE_SCOPE_DAEMON,
-    REASON_INTERNAL_ERROR,
-    failure_message,
-)
-from ..refusals import REASON_SPL_CEILING_EXCEEDED, REASON_VOLUME_UNRESOLVED
 
 CROSSOVER_V2_ENVELOPE_SCHEMA_VERSION = 20
 

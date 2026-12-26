@@ -42,7 +42,6 @@ from jasper.active_speaker.drivers.fit import (
     _boost_exclusion_verdicts,
     _core_or_fallback_mask,
     _lift_stage,
-    ladder_smooth,
     _power_band_average_db,
     _shelf_stage,
     _solve_band_mask,
@@ -50,6 +49,7 @@ from jasper.active_speaker.drivers.fit import (
     fit_driver_linearization,
     reduce_cuts_for_lift,
 )
+from jasper.active_speaker.drivers.envelope import ladder_smooth
 from jasper.active_speaker.graph.branch_target import (
     SIGNIFICANT_GAIN_DB,
     STOPBAND_GAIN_MARGIN_OCTAVES,

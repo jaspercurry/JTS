@@ -11,12 +11,11 @@ from pathlib import Path
 
 import numpy as np
 
-from ...plan.programs import PURPOSE_SPEAKER
-from ...takes.manifest import kept_measurements
-from ...plan.phases import PHASE_LATERAL, PHASE_MEASURE, PHASE_VERIFY
-from ...takes.pose_curve import WINDOW_GATED
-from ...takes.curves import parse_curve_magnitude, take_curves
-
+from jasper.active_speaker.plan.phases import PHASE_LATERAL, PHASE_MEASURE, PHASE_VERIFY
+from jasper.active_speaker.plan.programs import PURPOSE_SPEAKER
+from jasper.active_speaker.takes.curves import parse_curve_magnitude, take_curves
+from jasper.active_speaker.takes.manifest import kept_measurements
+from jasper.active_speaker.takes.pose_curve import WINDOW_GATED
 
 ADMISSIBLE_PHASES = frozenset({PHASE_VERIFY, PHASE_LATERAL})
 

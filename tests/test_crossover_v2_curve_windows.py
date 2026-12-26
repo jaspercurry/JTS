@@ -22,7 +22,8 @@ from jasper.active_speaker.takes.curves import (
 from jasper.active_speaker.rear.views import PAIR_ROLES, _pair_segments
 from jasper.active_speaker.takes.index import Measurement
 from jasper.active_speaker.takes.captures import record_captures
-from jasper.active_speaker.takes.round_inputs import RoundSetRefused, SetTakes, round_inputs
+from jasper.active_speaker.takes.manifest import RoundSetRefused
+from jasper.active_speaker.takes.round_inputs import SetTakes, round_inputs
 from jasper.active_speaker.drivers.directivity import set_directivity
 from jasper.active_speaker.rounds.measurement_document import frequency_run_from_documents
 from jasper.active_speaker.plan.programs import PURPOSE_SPEAKER

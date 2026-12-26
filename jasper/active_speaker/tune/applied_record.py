@@ -10,26 +10,22 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Mapping
 
-from jasper.platform.json_fields import utc_now_iso as _utc_now
-from jasper.output.topology import (
-    OutputTopology,
-    canonical_fingerprint as _fingerprint,
-    crossover_speaker_groups,
-    topology_config_fingerprint,
-)
-
-from .applied_identity import layer_fingerprints
-from .applied import (
+from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset, required_driver_roles
+from jasper.active_speaker.plan.programs import PROGRAM_DOCUMENT_ORDER
+from jasper.active_speaker.tune.applied import (
     BASELINE_PROFILE_KIND, PROVENANCE_AUTHORED_BY_MODEL, PROVENANCE_MEASURED, SCHEMA_VERSION,
 )
-from .bank import BankedCandidate
-from .candidate import (
-    alignment_to_candidate_fields, MeasuredCrossoverAlignment, MeasuredCrossoverCandidate,
-    candidate_on_declaration, driver_corrections, effective_preset, linearization_filters_by_role,
+from jasper.active_speaker.tune.applied_identity import layer_fingerprints
+from jasper.active_speaker.tune.bank import BankedCandidate
+from jasper.active_speaker.tune.candidate import (
+    MeasuredCrossoverAlignment, MeasuredCrossoverCandidate, alignment_to_candidate_fields, candidate_on_declaration,
+    driver_corrections, effective_preset, linearization_filters_by_role,
 )
-from .compile import MeasurementGraphProfile
-from ..plan.programs import PROGRAM_DOCUMENT_ORDER
-from ..declaration.preset import ActiveSpeakerPreset, required_driver_roles
+from jasper.active_speaker.tune.compile import MeasurementGraphProfile
+from jasper.output.topology import (
+    OutputTopology, canonical_fingerprint as _fingerprint, crossover_speaker_groups, topology_config_fingerprint,
+)
+from jasper.platform.json_fields import utc_now_iso as _utc_now
 
 
 def _measured_candidate_metadata(

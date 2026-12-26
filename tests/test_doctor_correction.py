@@ -212,7 +212,7 @@ def _sound_config_text(room_peqs=()):
 
 
 def _room_peq(freq=63.0, q=2.0, gain=-4.5):
-    from jasper.active_speaker.graph.emit.flat import PeqFilter
+    from jasper.platform.biquad import PeqFilter
 
     return PeqFilter(freq=freq, q=q, gain=gain)
 

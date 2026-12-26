@@ -9,10 +9,7 @@ from __future__ import annotations
 from typing import Any, Mapping
 
 from jasper.output.topology import (
-    OutputTopology,
-    canonical_fingerprint,
-    crossover_speaker_groups,
-    main_speaker_groups,
+    OutputTopology, canonical_fingerprint, crossover_speaker_groups, main_speaker_groups,
     topology_is_subless_passive_mains,
 )
 

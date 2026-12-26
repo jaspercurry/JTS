@@ -235,6 +235,7 @@ def _uploaded_calibrations_needing_sign_review() -> list[str]:
     surfaced for review and never flipped silently.
     """
     from jasper.audio_measurement.mic import calibration
+    from jasper.audio_measurement.mic.identity import DEFAULT_SIGN_CONVENTION
 
     root = calibration.configured_calibration_root()
     flagged: list[str] = []
@@ -252,7 +253,7 @@ def _uploaded_calibrations_needing_sign_review() -> list[str]:
             continue
         if str(data.get("provider") or "") != "manual_upload":
             continue
-        if data.get("sign_convention") != calibration.DEFAULT_SIGN_CONVENTION:
+        if data.get("sign_convention") != DEFAULT_SIGN_CONVENTION:
             flagged.append(str(data.get("label") or data.get("calibration_id") or "?"))
     return flagged
 

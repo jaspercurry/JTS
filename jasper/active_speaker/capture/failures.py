@@ -3,23 +3,23 @@
 
 """Classify measurement failures for HTTP hosts and banked runs."""
 
-from ..declaration.driver_fields import MeasurementGraphRefused
-from ..plan.vocabulary import CrossoverV2FlowError
-from .program_transaction import (
+from jasper.active_speaker.capture.admission import ProgramAdmissionError, ProgramAdmissionRefusal
+from jasper.active_speaker.capture.fader_hold import MeasurementFaderDrift
+from jasper.active_speaker.capture.playback import ProgramPlaybackError, ProgramPlaybackRefused
+from jasper.active_speaker.capture.program_transaction import (
     STIMULUS_LEVEL_NOT_READY, StimulusCaptureStopped, admission_incident,
 )
-from ..refusals import (
-    REASON_MEASUREMENT_VOLUME_DRIFT, REASON_MEASUREMENT_GRAPH_UNAVAILABLE,
-    REASON_PROGRAM_MEASUREMENT_INPUTS_INVALID, REASON_PROGRAM_UNPLAYABLE,
-    REASON_PROTECTION_NOT_SEPARABLE, REASON_PROTECTION_SWEEP_TOO_LOW, REASON_SPL_CEILING_EXCEEDED,
+from jasper.active_speaker.capture.session_graph import SessionGraphError
+from jasper.active_speaker.capture.session_volume import SessionVolumePlanError
+from jasper.active_speaker.declaration.driver_fields import MeasurementGraphRefused
+from jasper.active_speaker.plan.vocabulary import CrossoverV2FlowError
+from jasper.active_speaker.refusals import (
+    REASON_MEASUREMENT_GRAPH_UNAVAILABLE, REASON_MEASUREMENT_VOLUME_DRIFT, REASON_PROGRAM_MEASUREMENT_INPUTS_INVALID,
+    REASON_PROGRAM_UNPLAYABLE, REASON_PROTECTION_NOT_SEPARABLE, REASON_PROTECTION_SWEEP_TOO_LOW,
+    REASON_SPL_CEILING_EXCEEDED,
 )
-from .session_graph import SessionGraphError
-from .admission import ProgramAdmissionError, ProgramAdmissionRefusal
-from .playback import ProgramPlaybackError, ProgramPlaybackRefused
-from .session_volume import SessionVolumePlanError
-from .fader_hold import MeasurementFaderDrift
-from jasper.audio_measurement.program_analysis.model import ConfiguredPathConditioningError
 from jasper.audio_measurement.mic.wired_capture import WiredSplCeilingExceeded
+from jasper.audio_measurement.program_analysis.model import ConfiguredPathConditioningError
 
 
 def classify_program_failure(exc: BaseException) -> tuple[str, tuple[str, ...]] | None:

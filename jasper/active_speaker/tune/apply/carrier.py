@@ -18,14 +18,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn, TypedDict, cast
 
+from jasper.active_speaker.graph.emit.flat import (
+    FlatChannelPlan, emit_sound_config, extract_room_peqs_from_config, extract_room_peqs_from_config_text,
+    flat_graph_channel_plan, is_base_config, is_jts_generated_config, sound_audition_config_path, sound_config_path,
+)
 from jasper.active_speaker.state_paths import baseline_candidate_config_path, baseline_config_path
 from jasper.fanin.coupling import capture_half
 from jasper.platform.atomic_io import CONFIG_FILE_MODE, atomic_write_text
-from jasper.active_speaker.graph.emit.flat import (
-    FlatChannelPlan, emit_sound_config, extract_room_peqs_from_config,
-    extract_room_peqs_from_config_text, flat_graph_channel_plan, is_base_config,
-    is_jts_generated_config, sound_audition_config_path, sound_config_path,
-)
 
 if TYPE_CHECKING:
     from jasper.active_speaker.tune.review import AppliedTune
@@ -104,7 +103,9 @@ class _StereoHostCarrier:
         # A stereo-host graph is a 2-channel passthrough, so on a protected
         # tweeter role full-range program would reach a compression driver;
         # prepare_eq() refuses.
-        from jasper.active_speaker.graph.proof.flat import flat_program_graph_block  # lazy: test_sound_graph_carrier patches the topology refusal
+        from jasper.active_speaker.graph.proof.flat import (  # lazy: test_sound_graph_carrier patches the topology refusal
+            flat_program_graph_block,
+        )
 
         self._eq_block = flat_program_graph_block() if guard_flat_topology else None
         self.can_host_eq = self._eq_block is None
@@ -153,8 +154,7 @@ class _StereoHostCarrier:
     def prepare_eq(self, *, member_kwargs: dict | None = None) -> dict:
         if self._eq_block is not None:
             from jasper.active_speaker.graph.proof.flat import (  # lazy: keep graph verification off the base emitter import path
-                FLAT_PROGRAM_GRAPH_NOT_AUTHORIZED,
-                FLAT_PROGRAM_GRAPH_PROTECTED_TWEETER,
+                FLAT_PROGRAM_GRAPH_NOT_AUTHORIZED, FLAT_PROGRAM_GRAPH_PROTECTED_TWEETER,
                 FLAT_PROGRAM_GRAPH_UNCONFIGURED,
             )
 
@@ -392,7 +392,9 @@ class _ParkedCarrier(_UnknownCarrier):
     kind = "parked"
 
     def prepare_eq(self) -> NoReturn:
-        from jasper.active_speaker.tune.apply.select import parked_muted_exits  # lazy: import cost, the graph tree loads only for a parked graph
+        from jasper.active_speaker.tune.apply.select import (  # lazy: import cost, the graph tree loads only for a parked graph
+            parked_muted_exits,
+        )
 
         raise CarrierCannotHostEq(
             "speaker_parked",
@@ -410,8 +412,8 @@ def _bonded_active_member() -> bool:
 
 
 def _load_active_tune_for_eq() -> AppliedTune:
-    from jasper.active_speaker.tune.review import load_applied_tune  # lazy: active graph owner
     from jasper.active_speaker.tune.bank import CandidateBankRefusal  # lazy: candidate lookup boundary
+    from jasper.active_speaker.tune.review import load_applied_tune  # lazy: active graph owner
 
     try:
         return load_applied_tune()

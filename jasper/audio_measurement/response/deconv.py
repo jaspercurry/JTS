@@ -21,9 +21,11 @@ import math
 
 import numpy as np
 
-from .series_stats import magnitude_db
-from ..stimulus.harmonic_windows import HARMONIC_PEAK_SEARCH_RADIUS_S, HARMONIC_WINDOW_GAP_FRACTION, harmonic_time_advance_s
-from ..stimulus.sweep import SweepMeta
+from jasper.audio_measurement.response.series_stats import magnitude_db
+from jasper.audio_measurement.stimulus.harmonic_windows import (
+    HARMONIC_PEAK_SEARCH_RADIUS_S, HARMONIC_WINDOW_GAP_FRACTION, harmonic_time_advance_s,
+)
+from jasper.audio_measurement.stimulus.sweep import SweepMeta
 
 logger = logging.getLogger(__name__)
 

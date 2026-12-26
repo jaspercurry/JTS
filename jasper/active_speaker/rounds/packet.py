@@ -10,38 +10,37 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Mapping
 
-from jasper.platform.atomic_io import atomic_write_json
-from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable
-from jasper.audio_measurement.response.series_stats import series_stats
-from jasper.audio_measurement.program_analysis.timing_verification import timing_next_action
-
-from ..tune.applied_identity import applied_identity, layer_fingerprints
-from jasper.audio_measurement.program_analysis.model import TIMING_MEASURED, TIMING_NEEDS_MEASUREMENT
-from ..crossover.alignment_evidence import commissioning_alignment, round_alignment
-from ..tune.applied import applied_layer_names
-from ..tune.applied_record import candidate_layer_fingerprints
-from ..tune.bank import CandidateBankRefusal, find_banked_candidate
-from ..tune.base import declared_layer_fingerprints
+from jasper.active_speaker.crossover.alignment_evidence import commissioning_alignment, round_alignment
+from jasper.active_speaker.diagnosis.view_catalog import ARTIFACT_BY_VIEW, PACKET_FAMILIES
+from jasper.active_speaker.drivers.branch_fit import CloudFitTerms
+from jasper.active_speaker.drivers.fit import unavailable_fit
+from jasper.active_speaker.drivers.round_fit import design_clouds, speaker_fit
+from jasper.active_speaker.plan.programs import PURPOSE_REAR, PURPOSE_SPEAKER, run_purpose
+from jasper.active_speaker.refusals import exception_detail
 from jasper.active_speaker.rounds.evidence.document import EVIDENCE_KEY, build_round_evidence
 from jasper.active_speaker.rounds.evidence.readers import fingerprinted
-from ..drivers.branch_fit import CloudFitTerms
-from ..takes.curves import OWN_WINDOW, gate_fields, take_curve
-from ..takes.round_inputs import (
-    PACKET_FILENAME, PICTURE_FILENAME, ROUND_PACKET_SCHEMA, RoundInputs, SetTakes, round_inputs,
-    prescription_sources, ROUND_INPUT_ERRORS, with_records,
+from jasper.active_speaker.rounds.verdicts import round_verdicts
+from jasper.active_speaker.takes.curves import OWN_WINDOW, gate_fields, take_curve
+from jasper.active_speaker.takes.manifest import view_sets
+from jasper.active_speaker.takes.round_inputs import (
+    PACKET_FILENAME, PICTURE_FILENAME, ROUND_INPUT_ERRORS, ROUND_PACKET_SCHEMA, RoundInputs, SetTakes,
+    prescription_sources, round_inputs, with_records,
 )
-from jasper.audio_measurement.charts.plot import prepare_plot_curve
+from jasper.active_speaker.tune.applied import applied_layer_names
+from jasper.active_speaker.tune.applied_identity import applied_identity, layer_fingerprints
+from jasper.active_speaker.tune.applied_record import candidate_layer_fingerprints
+from jasper.active_speaker.tune.bank import CandidateBankRefusal, find_banked_candidate
+from jasper.active_speaker.tune.base import declared_layer_fingerprints
 from jasper.audio_measurement.charts.frequency_view import FREQUENCY_VIEW_FILENAME
-from ..drivers.fit import unavailable_fit
-from ..diagnosis.view_catalog import ARTIFACT_BY_VIEW, PACKET_FAMILIES
-from ..drivers.round_fit import design_clouds, speaker_fit
-from ..plan.programs import PURPOSE_REAR, PURPOSE_SPEAKER, run_purpose
-from .verdicts import round_verdicts
-from ..takes.manifest import view_sets
-from ..refusals import exception_detail
+from jasper.audio_measurement.charts.plot import prepare_plot_curve
+from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable
+from jasper.audio_measurement.program_analysis.model import TIMING_MEASURED, TIMING_NEEDS_MEASUREMENT
+from jasper.audio_measurement.program_analysis.timing_verification import timing_next_action
+from jasper.audio_measurement.response.series_stats import series_stats
+from jasper.platform.atomic_io import atomic_write_json
 
 if TYPE_CHECKING:
-    from .bank import BankedRound
+    from jasper.active_speaker.rounds.bank import BankedRound
 
 
 def banked_evidence(inputs: RoundInputs) -> dict[str, Any]:

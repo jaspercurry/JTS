@@ -11,28 +11,24 @@ from typing import Any, Mapping, Sequence
 
 import numpy as np
 
-from jasper.audio_measurement.response.comparison_bands import overlap_band_hz
+from jasper.active_speaker.crossover.applied_corner import profile_crossover_regions
+from jasper.active_speaker.declaration.preset import CrossoverRegion
+from jasper.active_speaker.drivers.branch_fit import CloudFitTerms
+from jasper.active_speaker.drivers.envelope import DEFAULT_ENVELOPE_GRID_HZ
+from jasper.active_speaker.drivers.round_fit import fit_feature_curves
+from jasper.active_speaker.takes.curves import measured_curve_band, parse_curve_magnitude, take_curve
+from jasper.active_speaker.takes.pose_curve import WINDOW_GATED
+from jasper.active_speaker.takes.round_inputs import SetTakes, capture_identity, latest_measure_takes
 from jasper.audio_measurement.evidence_reasons import (
-    REASON_FIT_BAND_UNAVAILABLE,
-    REASON_MARK_FIT_BAND_UNAVAILABLE,
-    REASON_MARK_RESPONSE_UNAVAILABLE,
+    REASON_FIT_BAND_UNAVAILABLE, REASON_MARK_FIT_BAND_UNAVAILABLE, REASON_MARK_RESPONSE_UNAVAILABLE,
     REASON_NO_MARK_PAIRS,
 )
+from jasper.audio_measurement.response.comparison_bands import overlap_band_hz
 from jasper.audio_measurement.response.interference_nulls import (
-    branch_gap_null_depth_ceiling_db,
-    feature_position_variance,
+    branch_gap_null_depth_ceiling_db, feature_position_variance,
 )
-from jasper.platform.json_fields import finite_float
 from jasper.audio_measurement.response.seat_figures import spread_rms_db
-
-from ..crossover.applied_corner import profile_crossover_regions
-from ..drivers.branch_fit import CloudFitTerms
-from ..takes.pose_curve import WINDOW_GATED
-from ..takes.curves import measured_curve_band, parse_curve_magnitude, take_curve
-from ..takes.round_inputs import SetTakes, capture_identity, latest_measure_takes
-from ..drivers.envelope import DEFAULT_ENVELOPE_GRID_HZ
-from ..declaration.preset import CrossoverRegion
-from ..drivers.round_fit import fit_feature_curves
+from jasper.platform.json_fields import finite_float
 
 
 def _null_ceilings(

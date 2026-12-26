@@ -9,14 +9,14 @@ from __future__ import annotations
 import json
 from typing import Any, Mapping
 
-from .vocabulary import (
-    supported_declaration_filter_types,
-    supported_declaration_slopes_db_per_octave,
+from jasper.active_speaker.declaration.driver_protection import (
+    driver_low_limit_plausibility_band_hz, driver_protection_profile,
 )
-from .driver_protection import driver_low_limit_plausibility_band_hz, driver_protection_profile
-from .driver_safety import DRIVER_RESEARCH_KIND
-from .sweep_bounds import DEFAULT_DRIVER_SWEEP_DURATION_S, DRIVER_SWEEP_DURATIONS_S
-
+from jasper.active_speaker.declaration.driver_safety import DRIVER_RESEARCH_KIND
+from jasper.active_speaker.declaration.sweep_bounds import DEFAULT_DRIVER_SWEEP_DURATION_S, DRIVER_SWEEP_DURATIONS_S
+from jasper.active_speaker.declaration.vocabulary import (
+    supported_declaration_filter_types, supported_declaration_slopes_db_per_octave,
+)
 
 _PROMPT_TARGET_KEYS = (
     "target_id",

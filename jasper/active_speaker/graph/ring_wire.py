@@ -13,12 +13,7 @@ from __future__ import annotations
 from typing import Any
 
 from jasper.fanin.coupling import (
-    RING_A_CHANNELS,
-    RING_CAPTURE_DEVICE,
-    RING_PLAYBACK_DEVICE,
-    RING_SLOT_FRAMES,
-    RING_WIRE_FORMAT_WIDE,
-    RingWire,
+    RING_A_CHANNELS, RING_CAPTURE_DEVICE, RING_PLAYBACK_DEVICE, RING_SLOT_FRAMES, RING_WIRE_FORMAT_WIDE, RingWire,
 )
 
 
@@ -44,8 +39,7 @@ def resolve_ring_wire(topology: Any = None) -> RingWire:
     ring_active_channels: int | None = None
     if topology is not None:
         from jasper.active_speaker.graph.output_contract import (  # lazy: import cost, this module is imported by the socket-activated wizards
-            active_ring_channels_for_topology,
-            ring_channels_for_topology,
+            active_ring_channels_for_topology, ring_channels_for_topology,
         )
 
         resolved = ring_channels_for_topology(topology)

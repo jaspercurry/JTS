@@ -11,18 +11,16 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Mapping
 
-from jasper.platform.json_fields import as_mapping, utc_now_iso
+from jasper.active_speaker.declaration.driver_targets import active_driver_targets
+from jasper.active_speaker.declaration.preset import ActiveSpeakerConfigError
+from jasper.active_speaker.graph.layer_identity import active_layer_a_fingerprint, active_layer_a_projection
+from jasper.active_speaker.graph.proof.loaded_graph import read_camilla_statefile_config_path
+from jasper.active_speaker.tune.apply.readiness import readiness_snapshot
+from jasper.active_speaker.tune.bank import load_applied_candidate
+from jasper.grouping.config import is_active_member, load_config
 from jasper.output.topology import OutputTopologyError, crossover_speaker_groups
 from jasper.output.topology_store import load_output_topology, load_output_topology_strict
-from jasper.grouping.config import is_active_member, load_config
-
-from ..bank import load_applied_candidate
-from ...graph.proof.loaded_graph import read_camilla_statefile_config_path
-from ...graph.layer_identity import active_layer_a_fingerprint, active_layer_a_projection
-from ...declaration.driver_targets import active_driver_targets
-from ...declaration.preset import ActiveSpeakerConfigError
-from .readiness import readiness_snapshot
-
+from jasper.platform.json_fields import as_mapping, utc_now_iso
 
 # ``ActiveSpeakerConfigError`` is a ``ValueError`` already; it is named because a graph naming a forbidden playback
 # lane makes the emitter refuse, and this surface must then answer ``unavailable``, not a traceback.
@@ -94,10 +92,12 @@ def _applied_layer_a_binding(
     applied_profile: Mapping[str, Any] | None,
     active_config_path: str | None,
 ) -> dict[str, Any]:
+    from jasper.active_speaker.tune.bank import CandidateBankRefusal  # lazy: candidate lookup boundary
+    from jasper.active_speaker.tune.base import candidate_from_applied_profile  # lazy: baseline readers import setup status
+    from jasper.active_speaker.tune.compile import (  # lazy: graph compilation imports NumPy
+        compile_tuning_graph, load_tuning_declaration,
+    )
     from jasper.camilla.config_contract import parse_camilla_devices_config  # lazy: binding reads the loaded graph
-    from ..bank import CandidateBankRefusal  # lazy: candidate lookup boundary
-    from ..base import candidate_from_applied_profile  # lazy: baseline readers import setup status
-    from ..compile import compile_tuning_graph, load_tuning_declaration  # lazy: graph compilation imports NumPy
     from jasper.sound.settings import saved_sound_layers  # lazy: household EQ imports NumPy
 
     def _payload(
@@ -161,7 +161,9 @@ def read_active_speaker_setup_status(
     except OutputTopologyError as exc:
         read_error = str(exc)
     if topology is not None and crossover_speaker_groups(topology):
-        from ..applied import applied_record_unreadable, load_applied_baseline_profile_state  # lazy: passive speakers skip baseline imports
+        from jasper.active_speaker.tune.applied import (  # lazy: passive speakers skip baseline imports
+            applied_record_unreadable, load_applied_baseline_profile_state,
+        )
 
         if active_config_path is None:
             active_config_path = active_config_path_from_statefile()

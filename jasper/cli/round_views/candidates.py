@@ -10,20 +10,10 @@ import argparse
 from pathlib import Path
 
 from jasper.active_speaker.crossover.candidate_ladder import candidate_ladder
-from jasper.active_speaker.takes.round_inputs import round_inputs
-from jasper.cli._refusal import EXIT_UNREADABLE, stage
-
-from ._common import (
-    ARTIFACT_BY_VIEW,
-    _ROUND_DIR_HELP,
-    _ROUND_DIR_METAVAR,
-    _ROUND_TOOL_ERRORS,
-    _write,
-    answer,
-    default_out,
-    omitted_note,
-    subject,
-)
+from jasper.active_speaker.diagnosis.view_catalog import ARTIFACT_BY_VIEW
+from jasper.active_speaker.takes.round_inputs import default_out, round_inputs, subject
+from jasper.cli._refusal import _ROUND_DIR_HELP, EXIT_UNREADABLE, answer, stage
+from jasper.cli.round_views._common import _ROUND_DIR_METAVAR, _ROUND_TOOL_ERRORS, _write, omitted_note
 
 
 def _cmd_candidates(args: argparse.Namespace) -> int:

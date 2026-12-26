@@ -17,30 +17,6 @@ from typing import Any
 
 from jasper.platform.json_fields import finite_float
 
-__all__ = [
-    "CLASSIFICATIONS",
-    "DEFECT_BOOSTABLE",
-    "DEFECT_CUTTABLE",
-    "EGD_AMBIGUOUS",
-    "EGD_MIN_PHASE",
-    "EGD_NON_MIN_PHASE",
-    "GATE_MOVED",
-    "GATE_STABLE",
-    "INTERFERENCE_BARRED",
-    "LAB_ROW_FIELDS",
-    "LAB_ROW_NOT_AN_UNCERTAINTY",
-    "LAB_ROW_UNCERTAINTY",
-    "ROOM",
-    "UNCERTAINTY_KINDS",
-    "UNCERTAINTY_RANDOM",
-    "UNCERTAINTY_SYSTEMATIC",
-    "UNCERTAINTY_UNSEPARATED",
-    "UNRESOLVED",
-    "FeatureVerdict",
-    "read_feature_verdicts",
-]
-
-
 #: The excess-group-delay test's answer. A feature whose excess group delay
 #: is a large fraction of the matched non-minimum-phase scale is a
 #: cancellation, and a filter aimed at one lowers the direct sound and the

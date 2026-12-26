@@ -9,21 +9,20 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping, Sequence
 
-from jasper.platform.biquad import FilterSpec
-from jasper.platform.json_fields import issue as _issue, sha256_text
+from jasper.active_speaker.declaration import draft as design_drafts
+from jasper.active_speaker.declaration.crossover import assert_crossover_honours_declared_floor
+from jasper.active_speaker.graph.proof import dynamic_bass as bass_extension
+from jasper.active_speaker.state_paths import baseline_candidate_config_path
+from jasper.active_speaker.tune import (
+    applied as baseline_profile, applied_record as baseline_record, bank as candidate_bank, compile as measurement_emit,
+)
+from jasper.active_speaker.tune.candidate import candidate_on_declaration
 from jasper.output import topology_store as output_topology
 from jasper.output.topology import OutputTopology
+from jasper.platform.biquad import FilterSpec
+from jasper.platform.json_fields import issue as _issue, sha256_text
 from jasper.sound import settings as sound_settings
 
-from . import (
-    applied as baseline_profile, applied_record as baseline_record, bank as candidate_bank,
-    compile as measurement_emit,
-)
-from ..graph.proof import dynamic_bass as bass_extension
-from ..declaration import draft as design_drafts
-from ..declaration.crossover import assert_crossover_honours_declared_floor
-from .candidate import candidate_on_declaration
-from ..state_paths import baseline_candidate_config_path
 
 @dataclass(frozen=True)
 class AppliedTune:
@@ -104,7 +103,9 @@ def compile_commissioning_profile(
             banked = (find_candidate(fingerprint) if find_candidate is not None
                       else candidate_bank.load_applied_candidate(fingerprint, applied_profile=applied))
         else:
-            from .base import candidate_from_design_draft  # lazy: import cost (the program analysis)
+            from jasper.active_speaker.tune.base import (  # lazy: import cost (the program analysis)
+                candidate_from_design_draft,
+            )
 
             banked = candidate_bank.bank_candidate(
                 candidate_from_design_draft(topology, draft), find_candidate=find_candidate)

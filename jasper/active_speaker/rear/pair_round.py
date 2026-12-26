@@ -7,16 +7,15 @@ from pathlib import Path
 from typing import Any
 
 from jasper.active_speaker import state_paths
-from jasper.active_speaker.tune.bank import _directories
 from jasper.active_speaker.plan.programs import PURPOSE_REAR
+from jasper.active_speaker.rear.views import _pair_set, front_on_axis, pair_diagnostic
+from jasper.active_speaker.room.selection import purpose_take_records
+from jasper.active_speaker.takes.captures import doc_pose_key
+from jasper.active_speaker.takes.impulses import IMPULSES_KEY
+from jasper.active_speaker.takes.round_inputs import _read_json_mapping, read_run_manifest, round_inputs
+from jasper.active_speaker.tune.bank import _directories
 from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable
 from jasper.platform.json_fields import parse_utc_iso
-from .views import _pair_set, front_on_axis, pair_diagnostic
-from ..room.selection import purpose_take_records
-from ..takes.captures import doc_pose_key
-from ..takes.round_inputs import _read_json_mapping, read_run_manifest, round_inputs
-from ..takes.impulses import IMPULSES_KEY
-
 
 # The pair was at index 29 of 232 rounds: 128 gives margin.
 _ROUND_LIMIT = 128

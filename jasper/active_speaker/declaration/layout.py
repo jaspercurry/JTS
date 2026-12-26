@@ -5,10 +5,11 @@
 
 from typing import Any, Mapping
 
+from jasper.active_speaker.declaration.preset import SIDES_BY_LAYOUT, SUPPORTED_LAYOUTS
+from jasper.output.speaker_layout import (
+    MAIN_DRIVER_ROLES_BY_MODE, OUTPUT_VARIANT_SCHEMA_VERSION, PASSIVE_MAIN_MODE, physical_target_id,
+)
 from jasper.output.topology import OutputTopology, OutputTopologyError
-from jasper.output.speaker_layout import MAIN_DRIVER_ROLES_BY_MODE, OUTPUT_VARIANT_SCHEMA_VERSION, PASSIVE_MAIN_MODE, physical_target_id
-
-from .preset import SIDES_BY_LAYOUT, SUPPORTED_LAYOUTS
 
 
 def layout_choices(topology: OutputTopology) -> dict[str, Any]:

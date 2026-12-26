@@ -11,7 +11,7 @@ import pytest
 
 
 from jasper.active_speaker.declaration.crossover_preview import CROSSOVER_PREVIEW_KIND, build_crossover_preview
-from jasper.active_speaker.declaration.draft import DRIVER_RESEARCH_KIND
+from jasper.active_speaker.declaration.driver_safety import DRIVER_RESEARCH_KIND
 from jasper.active_speaker.plan.speaker_inputs import ensure_crossover_preview_ready
 from jasper.active_speaker.refusals import CrossoverV2Refused
 from jasper.output.topology import OutputTopology
@@ -319,16 +319,6 @@ def test_crossover_preview_is_not_applicable_to_passive_full_range() -> None:
 
     assert payload["status"] == "not_applicable"
     assert payload["summary"]["active_crossover_count"] == 0
-
-
-
-
-
-
-
-
-
-
 
 
 # --- Compression-driver protection-floor gate (do-not-test vs recommended_highpass) ---

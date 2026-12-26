@@ -11,7 +11,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from .display import prepare_frequency_curve
+from jasper.audio_measurement.charts.display import prepare_frequency_curve
 
 SCHEMA = "jts_frequency_view/5"
 FREQUENCY_VIEW_FILENAME = "frequency_view.json"

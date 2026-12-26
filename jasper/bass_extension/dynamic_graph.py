@@ -7,12 +7,11 @@
 from __future__ import annotations
 
 import copy
-from dataclasses import dataclass
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from typing import Any
 
-from .dynamic import DynamicBassDescriptor, as_dynamic_bass_descriptor, boost_biquad
-
+from jasper.bass_extension.dynamic import DynamicBassDescriptor, as_dynamic_bass_descriptor, boost_biquad
 
 PREFIX = "bass_ext_dynamic"
 

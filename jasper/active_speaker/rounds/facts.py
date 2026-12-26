@@ -16,19 +16,18 @@ from functools import partial
 from types import MappingProxyType
 from typing import Any, Callable, Mapping, Sequence
 
-from jasper.audio_measurement.evidence_reasons import REASON_UNREADABLE, EvidenceUnavailable
-from jasper.active_speaker.room.limits import BOOST_ADMISSION_BARS
-from jasper.bass_extension.dynamic import LINKWITZ_Q_MAX
-
-from ..crossover.alignment_evidence import commissioning_alignment, timing_numbers
-from ..bass.fit import SEALED, take_alignment
-from ..room.analysis import RoomMedian, median_features
-from ..room.prescription import RoomPrescriptionRefused, read_room_median
-from ..takes.round_inputs import default_take
-from ..plan.programs import (
+from jasper.active_speaker.bass.fit import SEALED, take_alignment
+from jasper.active_speaker.crossover.alignment_evidence import commissioning_alignment, timing_numbers
+from jasper.active_speaker.plan.programs import (
     PURPOSE_BASS, PURPOSE_REAR, PURPOSE_ROOM, PURPOSE_SPEAKER, prescription_sections, run_purpose,
 )
-from ..tuning_calls import tune_call
+from jasper.active_speaker.room.analysis import RoomMedian, median_features
+from jasper.active_speaker.room.limits import BOOST_ADMISSION_BARS
+from jasper.active_speaker.room.prescription import RoomPrescriptionRefused, read_room_median
+from jasper.active_speaker.takes.round_inputs import default_take
+from jasper.active_speaker.tuning_calls import tune_call
+from jasper.audio_measurement.evidence_reasons import REASON_UNREADABLE, EvidenceUnavailable
+from jasper.bass_extension.dynamic import LINKWITZ_Q_MAX
 
 #: The stages ``facts`` reads, in tuning order.
 STAGES = (PURPOSE_SPEAKER, PURPOSE_REAR, PURPOSE_BASS, PURPOSE_ROOM)

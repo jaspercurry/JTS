@@ -12,17 +12,14 @@ from typing import Any, NamedTuple
 
 import numpy as np
 
-from jasper.audio_measurement.response.magnitude import crossover_null_depth_db, shoulder_span
-from jasper.audio_measurement.response.comparison_bands import OVERLAP_OCTAVE_RATIO, overlap_band_hz
+from jasper.active_speaker.crossover.analysis_priors import configured_crossover_transfers
 from jasper.audio_measurement.evidence_reasons import REASON_COVERAGE_SHORT, unavailable
 from jasper.audio_measurement.program_analysis.model import SummedAlignmentReference
-from jasper.audio_measurement.program_analysis.response import (
-    predicted_branch_sum, summed_model_residual_delay_us,
-)
+from jasper.audio_measurement.program_analysis.response import predicted_branch_sum, summed_model_residual_delay_us
 from jasper.audio_measurement.program_analysis.summed_fit import summed_fit_comparator
+from jasper.audio_measurement.response.comparison_bands import OVERLAP_OCTAVE_RATIO, overlap_band_hz
+from jasper.audio_measurement.response.magnitude import crossover_null_depth_db, shoulder_span
 from jasper.audio_measurement.response.series_stats import curve_difference, deviation_summary, magnitude_db
-
-from .analysis_priors import configured_crossover_transfers
 
 #: The corner ladder: one-sixth-octave steps from the floor, at most this many rows (ADR-0469).
 LADDER_STEP = 2.0 ** (1.0 / 6.0)

@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import Mapping
 
-from .program import ExcitationProgram, KIND_SWEEP, _finalize
+from jasper.audio_measurement.stimulus.program import KIND_SWEEP, ExcitationProgram, _finalize
 
 
 def is_branch_program(program: ExcitationProgram) -> bool:

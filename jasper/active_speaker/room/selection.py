@@ -12,19 +12,18 @@ from typing import Any, Mapping
 
 import numpy as np
 
+from jasper.active_speaker.plan.phases import PHASE_LATERAL
+from jasper.active_speaker.plan.programs import PURPOSE_ROOM, Pose
+from jasper.active_speaker.takes.banked_analysis import analyzed_measurements
+from jasper.active_speaker.takes.capture_basis import capture_basis, shaped_capture_basis
+from jasper.active_speaker.takes.captures import doc_pose_key
+from jasper.active_speaker.takes.curves import parse_curve_magnitude, take_curve
+from jasper.active_speaker.takes.index import Measurement, record_path
+from jasper.active_speaker.takes.manifest import kept_measurements
+from jasper.active_speaker.takes.pose_curve import WINDOW_UNGATED
 from jasper.audio_measurement.evidence_identity import json_fingerprint
 from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable
 from jasper.platform.json_fields import finite_float
-
-from ..takes.banked_analysis import analyzed_measurements
-from ..takes.manifest import kept_measurements
-from ..plan.programs import PURPOSE_ROOM, Pose
-from ..plan.phases import PHASE_LATERAL
-from ..takes.pose_curve import WINDOW_UNGATED
-from ..takes.curves import parse_curve_magnitude, take_curve
-from ..takes.index import Measurement, record_path
-from ..takes.capture_basis import capture_basis, shaped_capture_basis
-from ..takes.captures import doc_pose_key
 
 REFUSE_ROOM_SELECTION = "room_capture_selection_required"
 REFUSE_ROOM_CAPTURE = "room_capture_not_found"

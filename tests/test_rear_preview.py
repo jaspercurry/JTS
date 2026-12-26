@@ -26,7 +26,8 @@ from jasper.audio_measurement.response import seat_figures as figures
 from jasper.audio_measurement.response.magnitude import band_levels_from_magnitude, smooth_fractional_octave
 from jasper.audio_measurement.response.band_ladders import LATE_ENERGY_BAND_HZ, LEVEL_BANDS_HZ
 from jasper.audio_measurement.evidence_reasons import REASON_COVERAGE_SHORT, REASON_GAP_NOT_CONFIDENT
-from jasper.active_speaker.rear.pair_evidence import confident_arrival_gap_s, gradient_residual_db, magnitude_db
+from jasper.active_speaker.rear.pair_evidence import confident_arrival_gap_s, gradient_residual_db
+from jasper.audio_measurement.response.series_stats import magnitude_db
 from jasper.cli import tune, tune_document
 from jasper.cli._refusal import EXIT_UNREADABLE
 from tests.test_active_speaker_measured_crossover_candidate import _candidate
@@ -469,8 +470,6 @@ def test_compare_trim_is_the_previewed_change_alone(compare_evidence, seed, delt
     assert rear_preview.rear_compare_delta_db(preview) == pytest.approx(delta, abs=1e-3)
     level = rear_compare_level()
     assert (level["status"], level["trim_db"], level["louder"]) == ("matched", trim, louder)
-
-
 
 
 @pytest.mark.parametrize("delta,trim,louder,reason", [(0.049, 0, None, ""), (-0.049, 0, None, ""),

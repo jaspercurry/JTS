@@ -48,7 +48,7 @@ from jasper.active_speaker.rounds import measurement_archive
 from tests.crossover_v2_banked_round import bank_executor_take, bank_round_beside
 from jasper.cli._refusal import EXIT_REFUSED
 from jasper.cli import tune
-from jasper.cli.round_views import run_bookkeeping
+from jasper.active_speaker.rounds.bookkeeping import run_bookkeeping
 from jasper.web import correction_measurements
 
 

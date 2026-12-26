@@ -35,8 +35,12 @@ from jasper.active_speaker.takes.index import measurement_documents
 from jasper.audio_measurement.evidence_reasons import (
     CAPTURE_UNREADABLE_SIDECAR, TAKE_CURVES_NOT_BANKED, EvidenceUnavailable, unavailable,
 )
+from jasper.active_speaker.takes.manifest import RoundSetRefused
 from jasper.active_speaker.takes.round_inputs import (
-    RoundSetRefused, RoundViewsError, packet_purposes, resolve_set, round_artifact_dir,
+    RoundViewsError,
+    packet_purposes,
+    resolve_set,
+    round_artifact_dir,
     round_inputs,
 )
 from jasper.active_speaker.takes.manifest import RUN_MANIFEST_FILENAME

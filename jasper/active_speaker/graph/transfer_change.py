@@ -14,7 +14,6 @@ import numpy as np
 
 from jasper.active_speaker.graph.transfer import GraphTransferError, complex_channel_transfer
 
-
 #: A source below this carries no response that a target can be read against.
 MINIMUM_SOURCE_MAGNITUDE = 1e-8
 

@@ -7,22 +7,16 @@ from __future__ import annotations
 from dataclasses import dataclass, fields
 from typing import Any
 
+from jasper.active_speaker.declaration.preset import ActiveSpeakerConfigError
+from jasper.active_speaker.graph.ring_wire import resolve_ring_wire
 from jasper.camilla.config_contract import DEFAULT_CAPTURE_FORMAT, resolve_enable_rate_adjust
 from jasper.camilla.emit import emit_devices_block
 from jasper.camilla.latency import resolve_camilla_latency_for_devices
 from jasper.fanin.coupling import (
-    DEFAULT_PLAYBACK_FORMAT,
-    RING_ACTIVE_PLAYBACK_DEVICE,
-    RING_CAMILLA_GEOMETRY,
-    RING_CAPTURE_DEVICE,
-    RING_PCM_DEVICES,
+    DEFAULT_PLAYBACK_FORMAT, RING_ACTIVE_PLAYBACK_DEVICE, RING_CAMILLA_GEOMETRY, RING_CAPTURE_DEVICE, RING_PCM_DEVICES,
 )
-from jasper.active_speaker.graph.ring_wire import resolve_ring_wire
-from jasper.platform.json_fields import JsonFields
-
 from jasper.fanin.ring_header import MAX_RING_CHANNELS, MIN_RING_CHANNELS
-
-from ...declaration.preset import ActiveSpeakerConfigError
+from jasper.platform.json_fields import JsonFields
 
 _JSON_FIELDS = JsonFields(ActiveSpeakerConfigError)
 

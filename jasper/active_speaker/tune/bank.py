@@ -217,8 +217,7 @@ def _identity_from_path(path: Path) -> tuple[str, str]:
 def load_candidate_artifact(path: Path) -> Any | None:
     """``None`` for an artifact that is unreadable, oversized, malformed, or fails its fingerprint."""
     from jasper.active_speaker.tune.candidate import (  # lazy: keeps NumPy out of jasper-control
-        MeasuredCrossoverCandidate,
-        MeasuredCrossoverCandidateError,
+        MeasuredCrossoverCandidate, MeasuredCrossoverCandidateError,
     )
 
     try:

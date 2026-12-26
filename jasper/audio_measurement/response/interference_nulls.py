@@ -10,8 +10,8 @@ from typing import Any, Sequence
 
 import numpy as np
 
-from jasper.audio_measurement.response.alignment import parabolic_peak
 from jasper.audio_measurement.evidence_reasons import REASON_TOO_FEW_POSITIONS
+from jasper.audio_measurement.response.alignment import parabolic_peak
 from jasper.audio_measurement.response.peq import bell_half_width_oct
 from jasper.audio_measurement.response.series_stats import power_mean_db
 

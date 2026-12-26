@@ -36,9 +36,8 @@ from jasper.active_speaker.plan.spec import MeasureSpec
 from jasper.active_speaker.capture.playback_transaction import PlaybackInterrupted, PlaybackOutcome
 from jasper.active_speaker.capture.session import UNPROVEN_LEVEL, TuningSession
 from jasper.active_speaker.capture.seams import EngineSeams
-from jasper.active_speaker.capture.wired_stimulus import (
-    CapturedRecordStore, WiredCaptureAnswer, WiredSplMonitor, WiredStimulusCapture,
-)
+from jasper.active_speaker.capture.wired_stimulus import CapturedRecordStore, WiredStimulusCapture
+from jasper.audio_measurement.mic.wired_capture import WiredCaptureAnswer, WiredSplMonitor
 from jasper.active_speaker.declaration.preset import DRIVER_ROLES_BY_WAY
 from jasper.audio_measurement.stimulus.playback import PlaybackObservation
 from jasper.camilla.volume_latch import READBACK_TOLERANCE_DB

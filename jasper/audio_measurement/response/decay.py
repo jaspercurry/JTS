@@ -17,7 +17,7 @@ from dataclasses import dataclass
 import numpy as np
 from scipy import signal as scipy_signal
 
-from .band_ladders import OCTAVE_BAND_CENTERS_HZ, OCTAVE_BANDS_HZ
+from jasper.audio_measurement.response.band_ladders import OCTAVE_BAND_CENTERS_HZ, OCTAVE_BANDS_HZ
 
 #: ISO 3382-1's lowest octave.
 LOWEST_CENTRE_HZ = 63.0

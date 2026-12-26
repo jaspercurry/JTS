@@ -5,33 +5,36 @@
 
 from __future__ import annotations
 
+import logging
+import math
 from copy import deepcopy
 from dataclasses import replace
 from functools import partial
-import logging
-import math
 from pathlib import Path
 from typing import Any, Callable, Mapping, cast
 
 import numpy as np
 
-from jasper.active_speaker.graph.transfer import GraphTransferError, complex_channel_transfer, filter_transfer, mixer_mapping
+from jasper.active_speaker.crossover.analysis_priors import configured_crossover_transfers
 from jasper.active_speaker.graph.names import driver_baseline_gain_name, driver_delay_name
 from jasper.active_speaker.graph.predicates import view_from_camilla_dict
+from jasper.active_speaker.graph.transfer import (
+    GraphTransferError, complex_channel_transfer, filter_transfer, mixer_mapping,
+)
+from jasper.active_speaker.takes.capture_basis import capture_basis
+from jasper.active_speaker.takes.index import (
+    Measurement, measurement_documents, measurement_reader, played_graph_fingerprint, record_path,
+)
+from jasper.audio_measurement.geometry.design_axis import on_design_axis
 from jasper.audio_measurement.mic.household import resolve_setup_calibration
-from jasper.audio_measurement.stimulus.program import ExcitationProgram
+from jasper.audio_measurement.mic.wired_capture import decode_wav_to_mono
 from jasper.audio_measurement.program_analysis.dispatch import analyze_program_capture
 from jasper.audio_measurement.program_analysis.model import SummedAlignmentReference
-from jasper.audio_measurement.mic.wired_capture import decode_wav_to_mono
+from jasper.audio_measurement.stimulus.program import ExcitationProgram
 from jasper.camilla.emit import emit_delay_filter
 from jasper.camilla.graph_yaml import load_graph_yaml
-from jasper.platform.log_event import log_event
 from jasper.output.speaker_layout import measurement_target_id
-
-from jasper.audio_measurement.geometry.design_axis import on_design_axis
-from ..takes.capture_basis import capture_basis
-from .analysis_priors import configured_crossover_transfers
-from ..takes.index import Measurement, measurement_documents, measurement_reader, played_graph_fingerprint, record_path
+from jasper.platform.log_event import log_event
 
 
 def timing_prior(record: Mapping[str, Any], analysis: Any) -> str | None:

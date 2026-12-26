@@ -9,7 +9,6 @@ import math
 
 from jasper.audio_measurement.response.quality_model import DRIVER
 
-
 DBFS_FLOOR = DRIVER.dbfs_floor
 
 

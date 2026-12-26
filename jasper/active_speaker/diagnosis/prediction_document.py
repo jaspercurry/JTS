@@ -9,10 +9,8 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from jasper.audio_measurement.charts.frequency_view import FrequencyRun, FrequencySeries, frequency_series
 from jasper.audio_measurement.charts.reference_level import band_limited_curve, share_run_reference
-from jasper.audio_measurement.charts.frequency_view import (
-    FrequencyRun, FrequencySeries, frequency_series,
-)
 
 #: The document ``jts-tune check --preview`` writes: one take's forecast.
 CAPTURE_PREDICTION_KIND = "jts_capture_prediction"
@@ -182,4 +180,3 @@ def frequency_run_from_capture_prediction(
     )
 
 
-__all__ = ["frequency_run_from_capture_prediction"]

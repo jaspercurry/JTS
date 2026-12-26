@@ -13,15 +13,18 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, AsyncIterator, Awaitable, Callable, Literal, Mapping
 
-from jasper.platform.atomic_io import CONFIG_FILE_MODE, atomic_write_text
+from jasper.active_speaker.state_paths import (
+    baseline_candidate_config_path, baseline_config_path, baseline_profile_state_path,
+)
+from jasper.active_speaker.tune.applied import (
+    applied_profile_anchor, baseline_candidate_fingerprint, load_baseline_profile_state,
+)
+from jasper.active_speaker.tune.applied_record import protection_projection
 from jasper.camilla.apply import DspApplyError, DspApplyState, apply_dsp_config, dsp_writer_lock
+from jasper.output.topology import OutputTopology, canonical_fingerprint as _fingerprint
+from jasper.platform.atomic_io import CONFIG_FILE_MODE, atomic_write_text
 from jasper.platform.json_fields import issue as _issue, sha256_text, utc_now_iso as _utc_now
 from jasper.platform.log_event import log_event
-from jasper.output.topology import OutputTopology, canonical_fingerprint as _fingerprint
-
-from ..applied import applied_profile_anchor, baseline_candidate_fingerprint, load_baseline_profile_state
-from ..applied_record import protection_projection
-from ...state_paths import baseline_candidate_config_path, baseline_config_path, baseline_profile_state_path
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +42,9 @@ async def load_composed_graph(
     sound_filter_count: int | None = None,
     applied_at: str | None = None,
 ) -> AsyncIterator[tuple[DspApplyState, dict[str, Any]]]:
-    from jasper.active_speaker.graph.emit.flat import extract_room_peqs_from_config_text, sound_audition_config_path  # lazy: sound graph metadata
+    from jasper.active_speaker.graph.emit.flat import (  # lazy: sound graph metadata
+        extract_room_peqs_from_config_text, sound_audition_config_path,
+    )
 
     directory = Path(config_dir) if config_dir is not None else baseline_config_path().parent
     target = sound_audition_config_path(directory) if audition else directory / baseline_config_path().name

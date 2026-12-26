@@ -19,18 +19,17 @@ from typing import Any, Mapping, NamedTuple
 
 import yaml
 
+from jasper.active_speaker.declaration.preset import ActiveSpeakerConfigError
+from jasper.active_speaker.graph.predicates import view_from_yaml_dict
+from jasper.active_speaker.graph.rear_stage import rear_output_gains
+from jasper.active_speaker.graph.transfer import GraphTransferError, complex_channel_transfer, mixer_mapping
 from jasper.bass_extension.dynamic_graph import PREFIX as DYNAMIC_BASS_PREFIX
 from jasper.camilla.graph_yaml import load_graph_yaml
 from jasper.platform.biquad import (
-    EVALUABLE_HZ_MAX, EVALUABLE_HZ_MIN, EVALUABLE_Q_MAX, EVALUABLE_Q_MIN,
-    SHELF_BIQUAD_TYPES, SHELF_Q, SHELF_Q_EMIT_DECIMALS, headroom_charge_db,
+    EVALUABLE_HZ_MAX, EVALUABLE_HZ_MIN, EVALUABLE_Q_MAX, EVALUABLE_Q_MIN, SHELF_BIQUAD_TYPES, SHELF_Q,
+    SHELF_Q_EMIT_DECIMALS, headroom_charge_db,
 )
 from jasper.platform.json_fields import finite_float
-
-from .predicates import view_from_yaml_dict
-from .transfer import GraphTransferError, complex_channel_transfer, mixer_mapping
-from ..declaration.preset import ActiveSpeakerConfigError
-from .rear_stage import rear_output_gains
 
 PROGRAM_HEADROOM_FILTER = "active_baseline_headroom"
 
@@ -97,7 +96,7 @@ def program_peak(graph: Mapping[str, Any], *, charged: bool = False) -> ProgramP
         return ProgramPeak(0.0, None, math.nan)
     import numpy as np  # lazy: import cost, see the docstring
 
-    from .branch_chain import camilla_evaluation_grid  # lazy: imports numpy
+    from jasper.active_speaker.graph.branch_chain import camilla_evaluation_grid  # lazy: imports numpy
 
     specs = [
         spec for step in (pipeline if isinstance(pipeline, list) else [])

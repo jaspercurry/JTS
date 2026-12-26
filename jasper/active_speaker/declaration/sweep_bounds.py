@@ -11,9 +11,8 @@ from __future__ import annotations
 import math
 from typing import Any
 
+from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset
 from jasper.platform.json_fields import as_float
-
-from .preset import ActiveSpeakerPreset
 
 MIN_DRIVER_TEST_FREQUENCY_HZ = 20.0
 # The same ceiling as jasper.audio_measurement.stimulus.program.MEASURE_SWEEP_F_HI_HZ; a test pins the two equal (#1668).

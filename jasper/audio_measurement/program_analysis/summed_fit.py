@@ -15,16 +15,12 @@ from typing import Callable
 import numpy as np
 from scipy.optimize import minimize_scalar
 
-from jasper.audio_measurement.response import magnitude as analysis
-from .model import (
-    ALIGNMENT_FLATNESS_MAX_STEPS,
-    ALIGNMENT_FLATNESS_SPAN_PERIODS,
-    ALIGNMENT_FLATNESS_STEP_US,
-    RepeatFit,
-    SummedAlignmentReference,
-    SummedFit,
+from jasper.audio_measurement.program_analysis.model import (
+    ALIGNMENT_FLATNESS_MAX_STEPS, ALIGNMENT_FLATNESS_SPAN_PERIODS, ALIGNMENT_FLATNESS_STEP_US, RepeatFit,
+    SummedAlignmentReference, SummedFit,
 )
-from .response import predicted_branch_sum, summed_model_residual_delay_us
+from jasper.audio_measurement.program_analysis.response import predicted_branch_sum, summed_model_residual_delay_us
+from jasper.audio_measurement.response import magnitude as analysis
 
 Score = Callable[[int, float], float]
 

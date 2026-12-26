@@ -12,10 +12,8 @@ from unittest.mock import Mock
 
 import pytest
 
-from jasper.active_speaker.run.stops import (
-    AngleCaptureRequest, AngleStop, REGIME_PER_DRIVER, REGIME_SUMMED, level_sets,
-    request_for_preset,
-)
+from jasper.active_speaker.run.stops import AngleCaptureRequest, AngleStop, level_sets, request_for_preset
+from jasper.active_speaker.plan.programs import REGIME_PER_DRIVER, REGIME_SUMMED
 from jasper.active_speaker.state_paths import SESSIONS_DIR_ENV
 from jasper.active_speaker.tune.bank import CandidateBankRefusal, find_banked_candidate
 from jasper.active_speaker.run.schedule import prepare_plan_captures, run_probe_index
@@ -33,7 +31,8 @@ from jasper.active_speaker.run import arm_walk, preflight_facts as preflight_liv
 from jasper.audio_measurement.geometry import rig as measurement_geometry
 from jasper.audio_measurement.mic.calibration import MicSensitivity
 from jasper.audio_measurement.geometry.rig import DECLARED_GEOMETRY_UNREADABLE
-from jasper.audio_measurement.stimulus.program import FrequencyBand, RoleBand
+from jasper.audio_measurement.stimulus.frequency_band import FrequencyBand
+from jasper.audio_measurement.stimulus.program import RoleBand
 from jasper.output.topology_store import save_output_topology
 from jasper.cli import tune, tune_run
 from jasper.output.speaker_layout import measurement_target_id

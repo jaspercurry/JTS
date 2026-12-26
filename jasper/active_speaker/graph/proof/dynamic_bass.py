@@ -15,22 +15,20 @@ from typing import Any, Awaitable, Callable, Collection, Literal, Mapping, Named
 
 import yaml
 
+from jasper.active_speaker.graph.emit.document import _reserialize_keeping_header
+from jasper.active_speaker.graph.output_contract import (
+    ACTIVE_BASELINE_SOURCE, ACTIVE_DRIVER_DOMAIN_SOURCE, bass_extension_output_indexes, classify_output_contract,
+)
+from jasper.active_speaker.graph.proof.classify import _unsafe_boundary, classify_camilla_graph
+from jasper.active_speaker.graph.proof.loaded_graph import (
+    classify_camilla_config_text, parse_camilla_statefile_config_path,
+)
+from jasper.active_speaker.graph.proof.verdict import GRAPH_APPROVED_ACTIVE_RUNTIME, GraphSafety
 from jasper.audio_measurement.evidence_identity import json_fingerprint
 from jasper.bass_extension.dynamic import validate_dynamic_bass_descriptor
 from jasper.bass_extension.dynamic_graph import dynamic_bass_owner_groups, validated_base_graph
 from jasper.camilla.graph_yaml import load_graph_yaml
 from jasper.output.topology import OutputTopology
-
-from jasper.active_speaker.graph.emit.document import _reserialize_keeping_header
-from .loaded_graph import classify_camilla_config_text, parse_camilla_statefile_config_path
-from .verdict import GRAPH_APPROVED_ACTIVE_RUNTIME, GraphSafety
-from ..output_contract import (
-    ACTIVE_BASELINE_SOURCE,
-    ACTIVE_DRIVER_DOMAIN_SOURCE,
-    bass_extension_output_indexes,
-    classify_output_contract,
-)
-from .classify import _unsafe_boundary, classify_camilla_graph
 
 
 def _json_mapping(raw: bytes | None) -> dict[str, Any] | None:

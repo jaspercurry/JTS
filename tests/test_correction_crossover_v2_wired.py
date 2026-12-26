@@ -33,7 +33,8 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 import numpy as np
 from jasper.active_speaker.run.stops import LevelPolicy
-from jasper.active_speaker.run.arm_walk import CAPTURE_CANCEL_PATH, LoopbackSession
+from jasper.active_speaker.run.wizard_client import CAPTURE_CANCEL_PATH
+from jasper.active_speaker.run.arm_walk import LoopbackSession
 from jasper.active_speaker.run import arm_walk
 from tests.test_arm_walk import FakeMover, _walk as arm_run
 from jasper.active_speaker.run.runner import RunSignals
@@ -44,6 +45,7 @@ from jasper.active_speaker.takes.round_inputs import take_artifact_path
 from jasper.active_speaker.capture.session_volume import SessionVolumeRestoreResult
 from jasper.active_speaker.capture.program_transaction import ProgramPlaybackTransaction, StimulusCaptureStopped
 from jasper.active_speaker.run import runner as plan_run
+from jasper.active_speaker.run.schedule import prepare_plan_captures
 from tests.test_active_speaker_measurement_door import box as box
 from tests.program_baseline_fixtures import banked_program_baselines  # noqa: F401
 
@@ -74,6 +76,8 @@ from jasper.audio_measurement.mic.wired_capture import (
 )
 from jasper.web import correction_crossover_v2 as v2host
 from jasper.web import correction_crossover_v2_wired as v2wired
+from jasper.active_speaker.capture.program_transaction import StimulusCaptureError
+from jasper.active_speaker.capture.wired_stimulus import WiredStimulusCapture
 from jasper.web import correction_run_host
 from jasper.web import correction_capture, correction_setup
 from jasper.active_speaker.capture import wired_stimulus as core_capture
@@ -318,7 +322,7 @@ def _capture_half(tmp_path, *, factory=None, script=None):
 
     if tmp_path.is_dir() and not (tmp_path / "info.json").exists():
         (tmp_path / "info.json").write_text('{"bundle_schema_version":1}')
-    return v2wired.WiredStimulusCapture(
+    return WiredStimulusCapture(
         device=_device(),
         bundle_dir=tmp_path,
         spl_monitor=WiredSplMonitor(_Sensitivity(), 85, 0),
@@ -373,7 +377,7 @@ async def test_a_recorder_that_will_not_roll_refuses_before_any_excitation(
     async def _play() -> None:
         played.append("played")
 
-    with pytest.raises(v2wired.StimulusCaptureError):
+    with pytest.raises(StimulusCaptureError):
         await half.around(_play, program=_StimulusProgram())
 
     assert played == [], "the stimulus must not reach a dead recorder"
@@ -417,7 +421,7 @@ async def test_a_capture_that_cannot_be_placed_says_so_after_the_play(
     async def _play() -> None:
         played.append("played")
 
-    with pytest.raises(v2wired.StimulusCaptureError):
+    with pytest.raises(StimulusCaptureError):
         await half.around(_play, program=_StimulusProgram())
 
     assert played == ["played"], "the stimulus really did play"
@@ -439,7 +443,7 @@ async def test_the_capture_half_records_into_this_sessions_bundle(source, answer
         if source == "wizard" else core_capture.WiredStimulusCapture(_device(), Path(store.bundle_dir), monitor)
     )
 
-    assert isinstance(half, v2wired.WiredStimulusCapture)
+    assert isinstance(half, WiredStimulusCapture)
     assert half.device.model_key == "minidsp_umik2"
     assert half.bundle_dir == Path("/var/lib/jasper/bundle")
     records = core_capture.CapturedRecordStore(SimpleNamespace(bank=bank), half)
@@ -522,7 +526,7 @@ def _plan_host(monkeypatch, tmp_path, box, *, gate=None, signals=None, phase=Non
     from tests.engine_twin import FakeSeams as EngineSeams
     from tests.test_plan_run import _Store, _analysis
     from tests.crossover_v2_fixtures import _conductor, FakeSeams as FlowSeams
-    from jasper.active_speaker.run.runner import PlanCapture
+    from jasper.active_speaker.run.schedule import PlanCapture
     from jasper.active_speaker.run.stops import LevelPolicy
     from jasper.active_speaker.plan.spec import MeasureSpec
 
@@ -538,7 +542,7 @@ def _plan_host(monkeypatch, tmp_path, box, *, gate=None, signals=None, phase=Non
     request = replace(request or _walk([0, 20]), level=LevelPolicy(level_db=-20))
     captures = tuple(PlanCapture(stop, MeasureSpec(kind="verify", graph_scope="candidate",
         candidate_id=stop.candidate_id, position_deg=stop.pose.azimuth_deg, program_phase=phase))
-        for stop in request.stops) if phase else plan_run.prepare_plan_captures(request)
+        for stop in request.stops) if phase else prepare_plan_captures(request)
     runner = v2wired.build_v2_wired_run_and_consume(
         conductor, door=door,
         signals=control, ceiling_s=30,
@@ -797,7 +801,7 @@ async def test_check_exhaustion_before_timing_and_measure(monkeypatch, tmp_path,
     fakes = EngineSeams()
     request = AngleCaptureRequest(stops=(AngleStop(Pose(0, 0), "per_driver", purpose="speaker"),) * repeats,
                                   level=LevelPolicy(level_db=-20), program="speaker/mark")
-    captures = plan_run.prepare_plan_captures(request)
+    captures = prepare_plan_captures(request)
     conductor = _conductor(flow, index_phase_map={i: c.spec.program_phase for i, c in enumerate(captures, 1)})
     manifest = RunManifest("check-exhaustion", _Store(fakes.records))
     programs, play = [], fakes.play.run
@@ -850,7 +854,7 @@ async def _run_short_tweeter(tmp_path, box, request):
     a raise may reach."""
     tmp_path.mkdir(exist_ok=True)
     fakes = EngineSeams()
-    captures = plan_run.prepare_plan_captures(request)
+    captures = prepare_plan_captures(request)
     conductor = _conductor(FlowSeams(measure=_short_tweeter), driver_caps_dbfs={"woofer": 0.0, "tweeter": 0.0},
                            index_phase_map={i: c.spec.program_phase for i, c in enumerate(captures, 1)},
                            measure_specs_by_index={i: c.spec for i, c in enumerate(captures, 1)})
@@ -1399,7 +1403,7 @@ def test_every_take_banks_one_record_shape(tmp_path, monkeypatch, box, name, pos
     """See ADR-0383, ADR-0395."""
     preset = run_preset(name, poses=poses)
     request = request_for_preset(preset, mover=preset.mover or "human", candidates=candidates)
-    planned = next(capture for capture in plan_run.prepare_plan_captures(request, roles_bands=_roles())
+    planned = next(capture for capture in prepare_plan_captures(request, roles_bands=_roles())
                    if (capture.spec.program_phase, capture.stop.pose.kind) == (phase, kind))
     program = (build_check_program(_roles()) if phase == "check" else
                build_measure_program({"woofer": -20.0, "tweeter": -24.0}, _roles())

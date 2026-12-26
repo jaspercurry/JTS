@@ -18,7 +18,6 @@ from jasper.platform.biquad import (
 )
 from jasper.platform.json_fields import finite_float
 
-
 # Only what refuses (ADR-0461); the taste ranges are the door's. The 10 Hz floors, the 200 Hz ceilings (the
 # high-pass sits below the detector corner) and the Q ceiling keep the reserve's grid (1 Hz to 23.85 kHz) on
 # the delta's peak (ADR-0352 §5): see the reserve property test. CamillaDSP refuses an attack or release at or below 0.

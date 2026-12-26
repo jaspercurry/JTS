@@ -7,8 +7,8 @@ from __future__ import annotations
 
 from typing import Any, Mapping
 
-from jasper.active_speaker.rounds.setup_steps import VIEW_STATUS_NOT_REQUIRED
 from jasper.active_speaker.plan.programs import PROGRAM_ENTRIES
+from jasper.active_speaker.rounds.setup_steps import VIEW_STATUS_NOT_REQUIRED
 from jasper.active_speaker.tuning_calls import tune_call
 from jasper.identity.reader import SPEAKER_SETUP_PAGE_PATH, read_identity, speaker_url
 

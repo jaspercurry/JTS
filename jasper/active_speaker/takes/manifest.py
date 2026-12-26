@@ -12,18 +12,17 @@ from pathlib import Path
 from statistics import median
 from typing import Any, Awaitable, Callable, Mapping, Protocol
 
-from jasper.platform.atomic_io import read_json_mapping
+from jasper.active_speaker.plan.programs import BASE_CANDIDATE, POSE_KIND_CLOSE, candidate_identity
+from jasper.active_speaker.refusals import REASON_NOT_REACHED, TakeVerdict
+from jasper.active_speaker.takes.capture_basis import CAPTURE_FIELDS, SHAPE_FIELDS, capture_basis, shaped_capture_basis
+from jasper.active_speaker.takes.evidence_store import EVIDENCE_ROOT
+from jasper.active_speaker.takes.index import Measurement, measurement_documents, take_purpose
 from jasper.audio_measurement.evidence_identity import json_fingerprint
 from jasper.audio_measurement.evidence_reasons import TAKE_CURVES_NOT_BANKED
-from jasper.platform.json_fields import finite_float, finite_json
-from jasper.audio_measurement.stimulus.program import KIND_SWEEP, KIND_SUMMED_SWEEP, ExcitationProgram, is_level_probe
+from jasper.audio_measurement.stimulus.program import KIND_SUMMED_SWEEP, KIND_SWEEP, ExcitationProgram, is_level_probe
 from jasper.output.speaker_layout import measurement_target_parts
-
-from .evidence_store import EVIDENCE_ROOT
-from .capture_basis import CAPTURE_FIELDS, SHAPE_FIELDS, capture_basis, shaped_capture_basis
-from .index import Measurement, measurement_documents, take_purpose
-from ..refusals import REASON_NOT_REACHED, TakeVerdict
-from ..plan.programs import POSE_KIND_CLOSE, BASE_CANDIDATE, candidate_identity
+from jasper.platform.atomic_io import read_json_mapping
+from jasper.platform.json_fields import finite_float, finite_json
 
 RUN_MANIFEST_KIND = "jts_run_manifest"
 RUN_MANIFEST_FILENAME = "run_manifest.json"

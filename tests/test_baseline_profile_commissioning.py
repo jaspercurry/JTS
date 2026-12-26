@@ -162,7 +162,8 @@ async def test_commissioning_uses_current_draft_and_checks_protection_before_loa
 async def test_commissioning_and_declaration_refuse_unusable_routes(monkeypatch, commissioning_box, route, code):
     from dataclasses import replace
     from jasper.active_speaker.graph import output_route as playback_route
-    from jasper.active_speaker.tune.compile import load_tuning_declaration, MeasurementGraphRefused
+    from jasper.active_speaker.tune.compile import load_tuning_declaration
+    from jasper.active_speaker.declaration.driver_fields import MeasurementGraphRefused
     from jasper.web import sound_active_speaker as web
 
     topology, cam = commissioning_box

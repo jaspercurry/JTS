@@ -10,7 +10,8 @@ import pytest
 from jasper.active_speaker.diagnosis.replay.bass import bass_replay_levels
 from jasper.active_speaker.diagnosis.replay.levels import replay_levels
 from jasper.active_speaker.rear import preview as rear_preview, views as rear_views
-from jasper.active_speaker.room.grade import grade_room_median, read_room_median
+from jasper.active_speaker.room.grade import grade_room_median
+from jasper.active_speaker.room.prescription import read_room_median
 from jasper.active_speaker.room.selection import SeatTake
 from jasper.active_speaker.drivers.off_axis import directivity_table
 from jasper.active_speaker.bass.evidence import bass_view

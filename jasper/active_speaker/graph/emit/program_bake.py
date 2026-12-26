@@ -6,18 +6,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from jasper.camilla.config_contract import (
-    DEFAULT_CAPTURE_DEVICE,
-    DEFAULT_CAPTURE_FORMAT,
-    DEFAULT_SAMPLE_RATE,
-)
+from jasper.active_speaker.declaration.preset import ActiveSpeakerConfigError
+from jasper.active_speaker.graph.emit.document import _write_graph, logger
+from jasper.active_speaker.graph.emit.flat import emit_sound_config
+from jasper.camilla.config_contract import DEFAULT_CAPTURE_DEVICE, DEFAULT_CAPTURE_FORMAT, DEFAULT_SAMPLE_RATE
 from jasper.grouping.snapfifo import SNAPFIFO
 from jasper.platform.biquad import PeqFilter
-from jasper.active_speaker.graph.emit.flat import emit_sound_config
 from jasper.sound.profile import SoundProfile
-
-from ...declaration.preset import ActiveSpeakerConfigError
-from .document import _write_graph, logger
 
 # The classifier recognises a program bake by this marker, but the exemption's SAFETY keys on ``devices.playback.type
 # == File``, never on this string.

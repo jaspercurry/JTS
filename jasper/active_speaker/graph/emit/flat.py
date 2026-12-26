@@ -20,29 +20,19 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from jasper.active_speaker.graph.names import STARTUP_MUTE_GAIN_DB, output_commission_mute_name
-from jasper.platform.atomic_io import CONFIG_FILE_MODE, atomic_write_text
 from jasper.camilla.config_contract import (
-    DEFAULT_CAPTURE_DEVICE,
-    DEFAULT_CAPTURE_FORMAT,
-    DEFAULT_PIPE_SINK_FORMAT,
-    DEFAULT_PLAYBACK_DEVICE,
-    DEFAULT_SAMPLE_RATE,
-    resolve_enable_rate_adjust,
+    DEFAULT_CAPTURE_DEVICE, DEFAULT_CAPTURE_FORMAT, DEFAULT_PIPE_SINK_FORMAT, DEFAULT_PLAYBACK_DEVICE,
+    DEFAULT_SAMPLE_RATE, resolve_enable_rate_adjust,
 )
-from jasper.platform.biquad import PeqFilter
-from jasper.camilla.latency import resolve_camilla_latency_for_devices
 from jasper.camilla.emit import (
-    FLAT_PROGRAM_WIDTH,
-    MONO_SUM_GAIN_DB,
-    emit_devices_block,
-    emit_gain_filter,
-    emit_master_gain_pipeline,
-    fmt,
+    FLAT_PROGRAM_WIDTH, MONO_SUM_GAIN_DB, emit_devices_block, emit_gain_filter, emit_master_gain_pipeline, fmt,
     mono_sum_sources,
 )
+from jasper.camilla.latency import resolve_camilla_latency_for_devices
 from jasper.camilla.stereo_prefix import build_stereo_prefix
 from jasper.fanin.coupling import DEFAULT_PLAYBACK_FORMAT
-
+from jasper.platform.atomic_io import CONFIG_FILE_MODE, atomic_write_text
+from jasper.platform.biquad import PeqFilter
 from jasper.sound.profile import SoundProfile, build_sound_filter_slots
 
 if TYPE_CHECKING:  # keep the runtime edge out of this hot emitter module
@@ -387,10 +377,7 @@ def flat_graph_channel_plan(topology: OutputTopology | None = None) -> FlatChann
     """
 
     from jasper.active_speaker.graph.output_contract import (  # lazy: keep topology off the base emitter path
-        CONTRACT_NORMAL_MONO_FULL_RANGE,
-        classify_output_contract,
-        flat_full_range_outputs,
-        flat_graph_muted_outputs,
+        CONTRACT_NORMAL_MONO_FULL_RANGE, classify_output_contract, flat_full_range_outputs, flat_graph_muted_outputs,
     )
     from jasper.output.topology import OutputTopologyError  # lazy: keep topology off the base emitter path
     from jasper.output.topology_store import load_output_topology_strict  # lazy: keep topology off the base emitter path
@@ -426,8 +413,8 @@ def emit_flat_outputd_cutover_config(
     ``topology`` is a test seam; production reads the saved topology.
     """
 
-    from jasper.fanin.coupling import RING_CAMILLA_GEOMETRY
     from jasper.active_speaker.graph.ring_wire import resolve_ring_wire
+    from jasper.fanin.coupling import RING_CAMILLA_GEOMETRY
 
     # Capture and playback are both rings (ADR-0100), so pass the certified ring
     # geometry rather than a box floor: the ioplug pins the ring's period bytes

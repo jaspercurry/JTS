@@ -20,12 +20,12 @@ from typing import Any, Mapping, Sequence
 
 import numpy as np
 
-from jasper.audio_measurement.response.magnitude import (
-    CANONICAL_SHOULDER_RATIOS, band_levels_from_magnitude, smooth_fractional_octave,
-)
-from jasper.audio_measurement.response.band_ladders import LATE_ENERGY_BAND_HZ
 from jasper.audio_measurement.evidence_reasons import (
     REASON_COVERAGE_SHORT, REASON_NO_COMPARISON, REASON_NO_REPEATS, REASON_NO_ROW,
+)
+from jasper.audio_measurement.response.band_ladders import LATE_ENERGY_BAND_HZ
+from jasper.audio_measurement.response.magnitude import (
+    CANONICAL_SHOULDER_RATIOS, band_levels_from_magnitude, smooth_fractional_octave,
 )
 from jasper.platform.json_fields import finite_float
 

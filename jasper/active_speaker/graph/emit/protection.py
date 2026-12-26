@@ -6,21 +6,16 @@ from __future__ import annotations
 
 from typing import Mapping, Sequence
 
+from jasper.active_speaker.declaration.crossover_section import CrossoverSection
+from jasper.active_speaker.declaration.preset import (
+    SUPPORTED_LR_ORDERS, ActiveSpeakerConfigError, ActiveSpeakerPreset, required_driver_roles,
+)
+from jasper.active_speaker.graph.emit.devices import _finite_float, _positive_int
+from jasper.active_speaker.graph.emit.topology import _channels_for_role
+from jasper.active_speaker.graph.names import baseline_protection_name, driver_baseline_limiter_name, driver_delay_name
+from jasper.active_speaker.graph.predicates import protection_requirement_present, view_from_yaml_dict
 from jasper.camilla.emit import emit_linkwitz_riley
 from jasper.camilla.graph_yaml import load_graph_yaml
-
-from ..names import baseline_protection_name, driver_baseline_limiter_name, driver_delay_name
-from ..predicates import protection_requirement_present, view_from_yaml_dict
-from ...declaration.preset import (
-    SUPPORTED_LR_ORDERS,
-    ActiveSpeakerConfigError,
-    ActiveSpeakerPreset,
-    required_driver_roles,
-)
-
-from ...declaration.crossover_section import CrossoverSection
-from .devices import _finite_float, _positive_int
-from .topology import _channels_for_role
 
 
 def _add_baseline_protection(

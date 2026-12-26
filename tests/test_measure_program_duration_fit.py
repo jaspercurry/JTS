@@ -23,11 +23,11 @@ from jasper.audio_measurement.stimulus.excitation import SWEEPS_PER_TAKE
 from jasper.audio_measurement.stimulus.program import (
     DEFAULT_TWEETER_SWEEP_S,
     DEFAULT_WOOFER_SWEEP_S,
-    PROGRAM_SAMPLE_RATE_HZ,
     RoleBand,
     build_measure_program,
     write_program_wav,
 )
+from jasper.platform.biquad import RESPONSE_SAMPLE_RATE_HZ as PROGRAM_SAMPLE_RATE_HZ
 from jasper.audio_measurement.stimulus.sweep import (
     phase_closing_duration_s,
     synchronized_sweep_metadata,

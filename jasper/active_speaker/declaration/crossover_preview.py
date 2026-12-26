@@ -9,21 +9,16 @@ from __future__ import annotations
 import math
 from typing import Any, Mapping
 
-from jasper.platform.json_fields import as_float, issue as _issue
-from jasper.output.topology import OutputTopology, OutputTopologyError
-from jasper.output.speaker_layout import ADJACENT_PAIRS_BY_MAIN_MODE
-from .driver_fields import CHOOSE_TWEETER_TYPE
-from .draft_inputs import resolved_draft_inputs
-from .driver_protection import (
-    LOW_LIMIT_DECLARED,
-    PROTECTION_SLOPE_FLOOR_DB_PER_OCTAVE,
-    apply_driver_low_limit,
-    declared_protection_highpass_floor_hz,
-    driver_protection_profile,
-    format_protection_hz,
-    protection_highpass_floor_satisfied,
-    resolve_driver_low_limit,
+from jasper.active_speaker.declaration.draft_inputs import resolved_draft_inputs
+from jasper.active_speaker.declaration.driver_fields import CHOOSE_TWEETER_TYPE
+from jasper.active_speaker.declaration.driver_protection import (
+    LOW_LIMIT_DECLARED, PROTECTION_SLOPE_FLOOR_DB_PER_OCTAVE, apply_driver_low_limit,
+    declared_protection_highpass_floor_hz, driver_protection_profile, format_protection_hz,
+    protection_highpass_floor_satisfied, resolve_driver_low_limit,
 )
+from jasper.output.speaker_layout import ADJACENT_PAIRS_BY_MAIN_MODE
+from jasper.output.topology import OutputTopology, OutputTopologyError
+from jasper.platform.json_fields import as_float, issue as _issue
 
 SCHEMA_VERSION = 2
 CROSSOVER_PREVIEW_KIND = "jts_active_speaker_crossover_preview"

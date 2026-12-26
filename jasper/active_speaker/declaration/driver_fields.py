@@ -11,7 +11,6 @@ from typing import Any, Collection, Mapping
 
 from jasper.platform.json_fields import JsonFields, issue
 
-
 # See ADR-0019: a changed topology is a disclosure.
 BASELINE_TOPOLOGY_CHANGED = "active_baseline_topology_changed"
 

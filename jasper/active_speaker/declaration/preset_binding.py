@@ -9,33 +9,19 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from jasper.platform.json_fields import issue as _issue
-from jasper.output.topology import (
-    OutputTopology,
-    main_speaker_groups,
-    subwoofer_speaker_groups,
+from jasper.active_speaker.declaration.crossover_preview import CROSSOVER_PREVIEW_KIND
+from jasper.active_speaker.declaration.driver_protection import declared_protection_highpass_floor_hz
+from jasper.active_speaker.declaration.preset import (
+    ActiveChannelMap, ActiveSpeakerConfigError, ActiveSpeakerPreset, CrossoverRegion, DriverSpec, LocalSubwoofer,
+    OutputChannel, SafetyEnvelope, required_driver_roles,
 )
-from jasper.output.speaker_layout import ADJACENT_PAIRS_BY_MAIN_MODE, DEFAULT_SUB_CROSSOVER_HZ, WAY_COUNT_BY_MAIN_MODE
-
-from .crossover_preview import CROSSOVER_PREVIEW_KIND
-from .vocabulary import (
-    _normalise_filter_type,
-    _slope_to_lr_order,
-    supported_declaration_filter_types,
+from jasper.active_speaker.declaration.vocabulary import (
+    _normalise_filter_type, _slope_to_lr_order, supported_declaration_filter_types,
     supported_declaration_slopes_db_per_octave,
 )
-from .driver_protection import declared_protection_highpass_floor_hz
-from .preset import (
-    ActiveChannelMap,
-    ActiveSpeakerConfigError,
-    ActiveSpeakerPreset,
-    CrossoverRegion,
-    DriverSpec,
-    LocalSubwoofer,
-    OutputChannel,
-    SafetyEnvelope,
-    required_driver_roles,
-)
+from jasper.output.speaker_layout import ADJACENT_PAIRS_BY_MAIN_MODE, DEFAULT_SUB_CROSSOVER_HZ, WAY_COUNT_BY_MAIN_MODE
+from jasper.output.topology import OutputTopology, main_speaker_groups, subwoofer_speaker_groups
+from jasper.platform.json_fields import issue as _issue
 
 _SAFE_STEM_RE = re.compile(r"[^A-Za-z0-9_.:-]+")
 

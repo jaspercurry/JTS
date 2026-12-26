@@ -14,40 +14,26 @@ import threading
 from pathlib import Path
 from typing import Any, Mapping
 
-from jasper.platform.atomic_io import atomic_write_text
-from jasper.platform.json_fields import CodedFieldError
-from jasper.platform.json_fields import utc_now_iso as _utc_now
-from jasper.output.topology import OutputTopology
-from jasper.output.speaker_layout import ADJACENT_PAIRS_BY_MAIN_MODE
-from jasper.platform.paths import resolve_state_path
-from .driver_fields import (
-    DRIVER_CLASSES,
-    MANUAL_CANDIDATE_FIELDS,
-    DRIVER_RESEARCH_FIELDS,
-    REIMPORT_RESEARCH,
-    DriverFields,
-    issue as _issue,
+from jasper.active_speaker.declaration.driver_fields import (
+    DRIVER_CLASSES, DRIVER_RESEARCH_FIELDS, MANUAL_CANDIDATE_FIELDS, REIMPORT_RESEARCH, DriverFields,
 )
-from .driver_pad import normalise_pad
-from .driver_safety import (
-    DRIVER_RESEARCH_KIND,
-    DRIVER_RESEARCH_RESULT_SCHEMA_VERSION,
-    _reject_bool_tree,
-    compute_driver_safety_profile,
-    driver_research_targets,
-    finalise_research_result,
-    normalise_driver_safety_fields,
+from jasper.active_speaker.declaration.driver_pad import normalise_pad
+from jasper.active_speaker.declaration.driver_safety import (
+    DRIVER_RESEARCH_KIND, DRIVER_RESEARCH_RESULT_SCHEMA_VERSION, _reject_bool_tree, build_driver_research_context,
+    compute_driver_safety_profile, driver_research_targets, finalise_research_result, normalise_driver_safety_fields,
     validate_manual_target_bindings,
-    build_driver_research_context,
 )
-from .installation import normalise_installation
-from .preset import SUPPORTED_POLARITY
-from .vocabulary import (
-    declared_filter_type_compiles,
-    declared_slope_db_per_octave_compiles,
-    supported_declaration_filter_types,
+from jasper.active_speaker.declaration.installation import normalise_installation
+from jasper.active_speaker.declaration.preset import SUPPORTED_POLARITY
+from jasper.active_speaker.declaration.vocabulary import (
+    declared_filter_type_compiles, declared_slope_db_per_octave_compiles, supported_declaration_filter_types,
     supported_declaration_slopes_db_per_octave,
 )
+from jasper.output.speaker_layout import ADJACENT_PAIRS_BY_MAIN_MODE
+from jasper.output.topology import OutputTopology
+from jasper.platform.atomic_io import atomic_write_text
+from jasper.platform.json_fields import CodedFieldError, issue as _issue, utc_now_iso as _utc_now
+from jasper.platform.paths import resolve_state_path
 
 SCHEMA_VERSION = 1
 DESIGN_DRAFT_KIND = "jts_active_speaker_design_draft"

@@ -12,27 +12,17 @@ from functools import partial
 from types import MappingProxyType
 from typing import Any, Callable, Mapping, Sequence
 
+from jasper.active_speaker.plan.phases import PHASE_CHECK
+from jasper.active_speaker.plan.spec import branch_channels_for, solo_target
+from jasper.audio_measurement.stimulus.branch_program import build_branch_program
+from jasper.audio_measurement.stimulus.excitation import NEAR_FIELD_SILENCE_S
 from jasper.audio_measurement.stimulus.program import (
-    BASE_STIMULUS_PEAK_DBFS,
-    DEFAULT_PILOT_LEVELS_DB,
-    MEASURE_SWEEP_BAND_HZ,
-    ExcitationProgram,
-    RoleBand,
-    build_check_program,
-    build_level_probe_program,
-    build_measure_program,
-    build_summed_level_probe_program,
+    BASE_STIMULUS_PEAK_DBFS, DEFAULT_PILOT_LEVELS_DB, MEASURE_SWEEP_BAND_HZ, ExcitationProgram, RoleBand,
+    build_check_program, build_level_probe_program, build_measure_program, build_summed_level_probe_program,
     build_verify_program,
 )
-from jasper.audio_measurement.stimulus.excitation import NEAR_FIELD_SILENCE_S
 from jasper.audio_measurement.stimulus.ramp import MAX_STEP_DB
-
-from jasper.audio_measurement.stimulus.branch_program import build_branch_program
 from jasper.output.speaker_layout import measurement_target_parts
-
-from .spec import branch_channels_for, solo_target
-from .phases import PHASE_CHECK
-
 
 #: The gain solver backs off this far below each driver's exact cap: admission
 #: refuses at ``>`` and can refuse an exactly-at-cap plan by one ulp.
@@ -120,7 +110,9 @@ def compose_summed_program(excitation: SessionExcitation, spec: Any,
 def _solo_take(excitation: SessionExcitation, spec: Any) -> tuple[RoleBand, float, int]:
     """A driver pose's target and band, its take's ceiling (full scale under the
     target's cap and the run's fader), and the width of the graph that plays it."""
-    from jasper.active_speaker.graph.emit.pipeline import program_channel_count  # lazy: import cost, the emitter package for one max()
+    from jasper.active_speaker.graph.emit.pipeline import (  # lazy: import cost, the emitter package for one max()
+        program_channel_count,
+    )
 
     target = solo_target(spec)
     return (RoleBand(target, 0, excitation.target_bands[target]),

@@ -214,9 +214,8 @@ def twin_door(fakes: FakeSeams, *, session_id: str = SESSION_ID, **kwargs: Any) 
 
 def retained_take_writer(store, capture_session_id, run_async):
     from jasper.web.correction_crossover_v2_evidence import _record_store
-    from jasper.active_speaker.capture.wired_stimulus import (
-        CapturedRecordStore, WiredCaptureAnswer, place_wired_answer,
-    )
+    from jasper.active_speaker.capture.wired_stimulus import CapturedRecordStore, place_wired_answer
+    from jasper.audio_measurement.mic.wired_capture import WiredCaptureAnswer
     from pathlib import Path
 
     records = CapturedRecordStore(_record_store(store, capture_session_id), None)

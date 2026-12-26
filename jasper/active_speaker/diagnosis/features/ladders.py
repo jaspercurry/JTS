@@ -7,34 +7,27 @@
 from __future__ import annotations
 
 import math
-from collections.abc import (
-    Mapping,
-    Sequence,
-)
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
 
-from jasper.audio_measurement.evidence_reasons import REASON_NO_REPEATS, REASON_TOO_FEW_POSITIONS, EvidenceUnavailable, unavailable
+from jasper.active_speaker.diagnosis.feature_optics import CENTRE_SEARCH_OCT, detrend, read_feature
+from jasper.active_speaker.diagnosis.feature_verdicts import GATE_MOVED, GATE_STABLE, UNRESOLVED
+from jasper.active_speaker.diagnosis.features.captures import RoundPoseCurve
+from jasper.active_speaker.diagnosis.gate_sweep import (
+    GATE_DELTA_SLACK_DB, SIGMA_GROWTH_MIN_SIGMA_DB, WINDOW_MOVED, WINDOW_STABLE, analysis_grid, frame_descriptor,
+    sweep_features,
+)
+from jasper.active_speaker.diagnosis.take_reading import TakeRead
+from jasper.active_speaker.takes.captures import PoseCapture
+from jasper.audio_measurement.evidence_reasons import (
+    REASON_NO_REPEATS, REASON_TOO_FEW_POSITIONS, EvidenceUnavailable, unavailable,
+)
 from jasper.audio_measurement.response.excess_phase import FEATURE_HALF_OCT, NEIGHBOURHOOD_OCT
 from jasper.audio_measurement.response.gating import analytic_envelope
 from jasper.audio_measurement.response.impulse_reading import NOISE_BEFORE_ONSET_MS, impulse_shape
-
-from ..feature_verdicts import GATE_MOVED, GATE_STABLE, UNRESOLVED
-from ..feature_optics import CENTRE_SEARCH_OCT, detrend, read_feature
-from ..gate_sweep import (
-    GATE_DELTA_SLACK_DB,
-    SIGMA_GROWTH_MIN_SIGMA_DB,
-    WINDOW_MOVED,
-    WINDOW_STABLE,
-    analysis_grid,
-    frame_descriptor,
-    sweep_features,
-)
-from ...takes.captures import PoseCapture
-from ..take_reading import TakeRead
-from .captures import RoundPoseCurve
 
 #: A ladder of one rung: the window verdict compares the shortest and longest
 #: resolution-valid rung.

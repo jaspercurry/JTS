@@ -28,8 +28,9 @@ from jasper.audio_measurement.stimulus.program import stimulus_shape_id
 from jasper.cli._refusal import EXIT_REFUSED
 from jasper.cli._report import render_report
 from jasper.cli import tune
-from jasper.cli.round_views import run_bookkeeping
-from jasper.cli.round_views._common import RoundSetRefused, resolve_set
+from jasper.active_speaker.rounds.bookkeeping import run_bookkeeping
+from jasper.active_speaker.takes.manifest import RoundSetRefused
+from jasper.active_speaker.takes.round_inputs import resolve_set
 from tests.crossover_v2_banked_round import bank_seat_round, SEAT_GRID_HZ
 from tests.crossover_v2_fixtures import bank_capture_round
 from tests.run_manifest_fixture import manifest_set, write_manifest

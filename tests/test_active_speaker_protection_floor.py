@@ -27,12 +27,14 @@ from jasper.active_speaker.tune.protection_floor import (
 )
 from jasper.active_speaker.rounds.prescription.judge import judge_prescription_document
 from jasper.active_speaker.plan.spec import CANDIDATE_SCOPES
-from jasper.active_speaker.declaration.draft import DESIGN_DRAFT_PATH_ENV, DRIVER_RESEARCH_KIND, build_design_draft, design_draft_view
+from jasper.active_speaker.declaration.draft import DESIGN_DRAFT_PATH_ENV, build_design_draft, design_draft_view
+from jasper.active_speaker.declaration.driver_safety import DRIVER_RESEARCH_KIND
 from jasper.active_speaker.declaration.driver_protection import (
     declared_protection_highpass_floor_hz,
     protection_highpass_floor_satisfied,
 )
-from jasper.active_speaker.tune.compile import MeasurementGraphRefused, compile_tuning_graph
+from jasper.active_speaker.declaration.driver_fields import MeasurementGraphRefused
+from jasper.active_speaker.tune.compile import compile_tuning_graph
 from jasper.active_speaker.declaration.preset import ActiveSpeakerConfigError
 from jasper.active_speaker.declaration.preset_binding import compile_preset_from_crossover_preview
 from jasper.active_speaker.declaration.sweep_bounds import strictest_crossover_highpass_hz
@@ -274,7 +276,6 @@ def test_real_box_honest_redraft_at_the_floor_still_emits() -> None:
             issue["code"] == "crossover_below_declared_protection_floor"
             for issue in group["crossovers"][0]["issues"]
         )
-
 
 
 ACTIVE_PCM = "hw:CARD=DAC8x,DEV=0"

@@ -11,32 +11,28 @@ from typing import Any, Collection, Mapping, Sequence
 
 import yaml
 
-from jasper.camilla.config_contract import (
-    DEFAULT_CAPTURE_DEVICE,
-    DEFAULT_CAPTURE_FORMAT,
-    DEFAULT_SAMPLE_RATE,
+from jasper.active_speaker.declaration.crossover_section import CrossoverSection
+from jasper.active_speaker.declaration.driver_protection import PROTECTION_SLOPE_FLOOR_DB_PER_OCTAVE
+from jasper.active_speaker.declaration.preset import (
+    ActiveSpeakerConfigError, ActiveSpeakerPreset, required_driver_roles,
 )
+from jasper.active_speaker.graph.emit.devices import _finite_float, _playing_devices_block
+from jasper.active_speaker.graph.emit.document import _graph_document, _read_graph, _write_graph, logger
+from jasper.active_speaker.graph.emit.filters import STARTUP_LIMITER_CLIP_LIMIT_DB, _emit_program_filter_definitions
+from jasper.active_speaker.graph.emit.gates import (
+    _assert_program_graph_proven, _assert_tweeter_outputs_protected, _validate_program_role_channels,
+)
+from jasper.active_speaker.graph.emit.pipeline import (
+    _emit_program_pipeline, _emit_role_routed_mixer, program_channel_count,
+)
+from jasper.active_speaker.graph.emit.rear import _mute_unfitted_rear_outputs
+from jasper.active_speaker.graph.emit.topology import _output_count
+from jasper.active_speaker.graph.names import output_commission_mute_name, program_protection_name
+from jasper.active_speaker.graph.predicates import TWEETER_PROTECTIVE_HP_MIN_CORNER_HZ
+from jasper.camilla.config_contract import DEFAULT_CAPTURE_DEVICE, DEFAULT_CAPTURE_FORMAT, DEFAULT_SAMPLE_RATE
 from jasper.camilla.graph_yaml import load_graph_yaml
 from jasper.fanin.coupling import DEFAULT_PLAYBACK_FORMAT
 from jasper.platform.log_event import log_event
-
-from ..names import output_commission_mute_name, program_protection_name
-from ...declaration.driver_protection import PROTECTION_SLOPE_FLOOR_DB_PER_OCTAVE
-from ..predicates import TWEETER_PROTECTIVE_HP_MIN_CORNER_HZ
-from ...declaration.preset import ActiveSpeakerConfigError, ActiveSpeakerPreset, required_driver_roles
-
-from ...declaration.crossover_section import CrossoverSection
-from .rear import _mute_unfitted_rear_outputs
-from .devices import _finite_float, _playing_devices_block
-from .document import _graph_document, _read_graph, _write_graph, logger
-from .filters import STARTUP_LIMITER_CLIP_LIMIT_DB, _emit_program_filter_definitions
-from .gates import (
-    _assert_program_graph_proven,
-    _assert_tweeter_outputs_protected,
-    _validate_program_role_channels,
-)
-from .pipeline import _emit_program_pipeline, _emit_role_routed_mixer, program_channel_count
-from .topology import _output_count
 
 _PROGRAM_PROTECTION_RE = re.compile(r"^as_(woofer|tweeter)_program_protection_([0-9]+)$")
 

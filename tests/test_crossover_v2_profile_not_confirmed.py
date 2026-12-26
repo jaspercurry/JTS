@@ -329,7 +329,7 @@ def test_a_freshly_edited_and_saved_profile_still_mints_a_session(session_open, 
 
 
 def test_graph_refusal_retains_its_classifier_code():
-    from jasper.active_speaker.tune.compile import MeasurementGraphRefused
+    from jasper.active_speaker.declaration.driver_fields import MeasurementGraphRefused
 
     exc = MeasurementGraphRefused("measurement_candidate_speaker_mismatch", "candidate-1")
     assert classify_program_failure(exc) == (exc.reason, ())

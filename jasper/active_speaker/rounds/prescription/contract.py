@@ -9,60 +9,56 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Collection, Mapping
-from dataclasses import fields
 from copy import deepcopy
+from dataclasses import fields
 from types import SimpleNamespace
 from typing import Any
 
+from jasper.active_speaker.bass import prescription as bass_prescription
+from jasper.active_speaker.crossover import (
+    alignment_prescription as alignment, blend_prescription as blend, topology_prescription as topology,
+)
 from jasper.active_speaker.declaration.draft import design_draft_view
 from jasper.active_speaker.declaration.draft_inputs import declared_by_target
-from jasper.audio_measurement.response.comparison_bands import overlap_band_hz
-from jasper.audio_measurement.evidence_reasons import SET_REQUIRED, EvidenceUnavailable, unavailable
-from jasper.audio_measurement.geometry.piston import beaming_onset_hz
-from jasper.audio_measurement.geometry.trusted_band import within_trusted
+from jasper.active_speaker.declaration.driver_safety import driver_passbands_from_safety_profile
 from jasper.active_speaker.declaration.excitation_limits import resolve_driver_protection_slope_db_per_octave
+from jasper.active_speaker.declaration.preset import (
+    SIDES_BY_LAYOUT, SPL_RAISE_MARGIN_DB, ActiveSpeakerConfigError, ActiveSpeakerPreset, required_driver_roles,
+)
+from jasper.active_speaker.declaration.sweep_bounds import declared_protection_floor_hz
+from jasper.active_speaker.diagnosis.feature_verdicts import UNCERTAINTY_RANDOM
+from jasper.active_speaker.drivers import prescription as driver
+from jasper.active_speaker.graph import rear_stage as rear_calibration
 from jasper.active_speaker.graph.branch_chain import branch_chain_peak_db
 from jasper.active_speaker.graph.branch_target import SIGNIFICANT_GAIN_DB, STOPBAND_GAIN_MARGIN_OCTAVES
-from jasper.active_speaker.graph.emit.ledger import MAX_PROGRAM_HEADROOM_DB
 from jasper.active_speaker.graph.emit.filters import PROGRAM_HEADROOM_BINDING, PROGRAM_HEADROOM_EXHAUSTED
+from jasper.active_speaker.graph.emit.ledger import MAX_PROGRAM_HEADROOM_DB
+from jasper.active_speaker.plan.phases import PHASE_MEASURE
+from jasper.active_speaker.plan.programs import PROGRAM_DOCUMENT_ORDER, programs_for_topology
+from jasper.active_speaker.room import limits as rl, prescription as room
+from jasper.active_speaker.room.analysis import room_analysis_bounds
+from jasper.active_speaker.takes.curves import curve_band, take_curves
+from jasper.active_speaker.takes.pose_curve import WINDOW_GATED
 from jasper.active_speaker.tune.base import COMPOSITION_INVALID, program_charge_db
 from jasper.active_speaker.tune.candidate import (
-    ROOM_MEDIAN_FIELD, MeasuredCrossoverCandidate, MeasuredCrossoverCandidateError,
-    linearization_filters_by_role,
+    ROOM_MEDIAN_FIELD, MeasuredCrossoverCandidate, MeasuredCrossoverCandidateError, linearization_filters_by_role,
 )
 from jasper.active_speaker.tune.protection_floor import driver_protection_floors_from_safety_profile
-from jasper.active_speaker.plan.programs import PROGRAM_DOCUMENT_ORDER, programs_for_topology
-from jasper.active_speaker.declaration.sweep_bounds import declared_protection_floor_hz
-from jasper.active_speaker.tuning_calls import tune_call
-from jasper.active_speaker.declaration.preset import (
-    ActiveSpeakerConfigError, ActiveSpeakerPreset, SIDES_BY_LAYOUT, SPL_RAISE_MARGIN_DB,
-    required_driver_roles,
-)
-from jasper.active_speaker.graph import rear_stage as rear_calibration
 from jasper.active_speaker.tune.rear_recipe import rear_recipe
-from jasper.active_speaker.room import limits as rl
+from jasper.active_speaker.tune.section_rules import PROHIBITED_PRESCRIPTION_KEYS
+from jasper.active_speaker.tuning_calls import tune_call
+from jasper.audio_measurement.evidence_reasons import SET_REQUIRED, EvidenceUnavailable, unavailable
+from jasper.audio_measurement.geometry.piston import beaming_onset_hz
 from jasper.audio_measurement.geometry.rig import DeclaredGeometry
+from jasper.audio_measurement.geometry.trusted_band import within_trusted
+from jasper.audio_measurement.response.comparison_bands import overlap_band_hz
 from jasper.bass_extension import dynamic as bass
 from jasper.camilla.config_contract import DEFAULT_SAMPLE_RATE
-from jasper.platform.driver_gain import DRIVER_TRIM_MIN_DB
-from jasper.platform.biquad import HEADROOM_MARGIN_DB, PEAK_EPS_DB, SHELF_Q
-from jasper.platform.json_fields import as_mapping, finite_float
-from jasper.output.topology import OutputTopology, SpeakerChannel, SpeakerGroup, unknown_output_hardware
 from jasper.output.speaker_layout import WAY_COUNT_BY_MAIN_MODE
-
-from ...crossover import alignment_prescription as alignment
-from ...tune.section_rules import PROHIBITED_PRESCRIPTION_KEYS
-from ...bass import prescription as bass_prescription
-from ...crossover import blend_prescription as blend
-from ...drivers import prescription as driver
-from ...declaration.driver_safety import driver_passbands_from_safety_profile
-from ...room import prescription as room
-from ...crossover import topology_prescription as topology
-from ...diagnosis.feature_verdicts import UNCERTAINTY_RANDOM
-from ...plan.phases import PHASE_MEASURE
-from ...room.analysis import room_analysis_bounds
-from ...takes.pose_curve import WINDOW_GATED
-from ...takes.curves import curve_band, take_curves
+from jasper.output.topology import OutputTopology, SpeakerChannel, SpeakerGroup, unknown_output_hardware
+from jasper.platform.biquad import HEADROOM_MARGIN_DB, PEAK_EPS_DB, SHELF_Q
+from jasper.platform.driver_gain import DRIVER_TRIM_MIN_DB
+from jasper.platform.json_fields import as_mapping, finite_float
 
 CONTRACT_COMMAND = tune_call("schema")
 #: A round that banked no candidate has no base its packet may charge (ADR-0371).

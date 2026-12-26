@@ -7,10 +7,9 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from typing import Any
 
+from jasper.active_speaker.plan.phases import PHASE_LATERAL
+from jasper.active_speaker.takes.index import Measurement, whole_degrees
 from jasper.audio_measurement.evidence_reasons import unavailable
-
-from ...plan.phases import PHASE_LATERAL
-from ...takes.index import Measurement, whole_degrees
 
 #: Where a round banks one JSON record per take, inside the round directory
 #: :func:`round_artifact_dir` returns.

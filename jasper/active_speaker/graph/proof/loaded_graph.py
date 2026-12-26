@@ -15,21 +15,17 @@ from typing import Any, Callable, Sequence
 
 import yaml
 
-from jasper.camilla.config_contract import (
-    DEFAULT_PLAYBACK_DEVICE,
-    VolumeLimitViolation,
-    check_volume_limit,
-    parse_camilla_devices_config,
-)
+from jasper.active_speaker.graph.emit.devices import forbidden_playback_token
+from jasper.active_speaker.graph.emit.parked import ACTIVE_PARKED_SOURCE
+from jasper.active_speaker.graph.emit.program_bake import ACTIVE_PROGRAM_BAKE_SOURCE
 from jasper.audio_measurement.evidence_reasons import unavailable
 from jasper.camilla.apply import CamillaConfigValidationResult, validate_camilla_config
+from jasper.camilla.config_contract import (
+    DEFAULT_PLAYBACK_DEVICE, VolumeLimitViolation, check_volume_limit, parse_camilla_devices_config,
+)
 from jasper.camilla.graph_yaml import load_graph_yaml
 from jasper.platform.json_fields import issue as _issue
 from jasper.platform.paths import camilla_statefile
-
-from jasper.active_speaker.graph.emit.parked import ACTIVE_PARKED_SOURCE
-from jasper.active_speaker.graph.emit.program_bake import ACTIVE_PROGRAM_BAKE_SOURCE
-from jasper.active_speaker.graph.emit.devices import forbidden_playback_token
 
 SCHEMA_VERSION = 2
 ENVIRONMENT_REPORT_KIND = "jts_active_speaker_environment_report"

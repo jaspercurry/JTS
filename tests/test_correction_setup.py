@@ -27,7 +27,7 @@ from jasper.web import (
     correction_runtime,
     correction_setup,
 )
-from jasper.active_speaker.tune.compile import MeasurementGraphRefused
+from jasper.active_speaker.declaration.driver_fields import MeasurementGraphRefused
 from jasper.active_speaker.refusals import (
     CrossoverV2Refused, REASON_INTERNAL_ERROR, REASON_REGISTRY,
 )

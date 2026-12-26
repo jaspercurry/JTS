@@ -13,21 +13,12 @@ from typing import Any
 import numpy as np
 from scipy.signal import find_peaks
 
+from jasper.active_speaker.diagnosis.feature_verdicts import (
+    DEFECT_BOOSTABLE, DEFECT_CUTTABLE, EGD_AMBIGUOUS, EGD_MIN_PHASE, EGD_NON_MIN_PHASE, GATE_MOVED, GATE_STABLE,
+    INTERFERENCE_BARRED, ROOM, UNRESOLVED,
+)
 from jasper.audio_measurement.response.excess_phase import FEATURE_HALF_OCT, NEIGHBOURHOOD_OCT
 from jasper.audio_measurement.response.quality_model import TrustLevel
-
-from ..feature_verdicts import (
-    DEFECT_BOOSTABLE,
-    DEFECT_CUTTABLE,
-    EGD_AMBIGUOUS,
-    EGD_MIN_PHASE,
-    EGD_NON_MIN_PHASE,
-    GATE_MOVED,
-    GATE_STABLE,
-    INTERFERENCE_BARRED,
-    ROOM,
-    UNRESOLVED,
-)
 
 #: A feature must stand this many standard errors above the round's own
 #: capture-to-capture scatter (same z convention as :data:`Z_LOCAL_FLAT`):

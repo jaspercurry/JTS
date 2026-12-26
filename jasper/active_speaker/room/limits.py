@@ -29,42 +29,6 @@ from typing import Any
 import numpy as np
 
 from jasper.audio_measurement.evidence_reasons import REASON_TOO_FEW_POSITIONS
-from jasper.audio_measurement.response.room_boundary import ROOM_FLOOR_HZ
-
-__all__ = [
-    "ROOM_FLOOR_HZ",
-    "ROOM_BOOST_DEPTH_AGREEMENT_DB",
-    "ROOM_BOOST_MAX_DIP_DB",
-    "ROOM_BOOST_MIN_DIP_DB",
-    "ROOM_BOOST_MIN_POSITIONS",
-    "ROOM_BOOST_MIN_WIDTH_OCTAVES",
-    "ROOM_BOOST_PRESENCE_MIN_FRACTION",
-    "ROOM_MAX_CUT_DB",
-    "ROOM_MAX_FILTERS_PER_SIDE",
-    "ROOM_MAX_FILTER_BOOST_DB",
-    "ROOM_MAX_TOTAL_BOOST_DB",
-    "ROOM_PEQ_Q_MAX",
-    "ROOM_PEQ_Q_MIN",
-    "ROOM_SPREAD_MIN_POSITIONS",
-    "ROOM_TAPER_OCTAVES",
-    "TOLERABLE_STD_DB",
-    "BOOST_ADMISSION_BARS",
-    "DIP_TOO_DEEP",
-    "DIP_TOO_NARROW",
-    "DIP_TOO_SHALLOW",
-    "INSUFFICIENT_PRESENCE",
-    "BoostAdmission",
-    "admit_boost",
-    "allowed_depth_db",
-    "half_depth_run",
-    "seats_present",
-    "width_octaves",
-    "boost_cap_db",
-    "ceiling_taper",
-    "cut_floor_db",
-    "depth_fraction",
-    "spatial_support",
-]
 
 #: The strategy's own cut floor, dB, which the spread scales per frequency.
 ROOM_MAX_CUT_DB: float = -10.0

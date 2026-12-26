@@ -13,12 +13,11 @@ from typing import Any, Callable, Mapping
 
 import numpy as np
 
-from jasper.audio_measurement.mic.frame_ledger import FrameLedger, LOST_AT_CAPTURE_OVERRUN
+from jasper.audio_measurement.mic.frame_ledger import LOST_AT_CAPTURE_OVERRUN, FrameLedger
 from jasper.audio_measurement.response.level import LevelReading
 from jasper.audio_measurement.response.null_walk import DEFAULT_SOUND_SPEED_M_S
 from jasper.audio_measurement.response.quality_model import DRIVER, TRUST_UNAVAILABLE
 from jasper.audio_measurement.response.recorded_impulse import RecordedImpulse
-
 
 # ``__package__``, not ``__name__``: every submodule logs under the one name that
 # caplog filters cite.

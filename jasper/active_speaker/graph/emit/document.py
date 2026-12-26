@@ -10,10 +10,9 @@ from typing import Any, Mapping
 
 import yaml
 
+from jasper.active_speaker.declaration.preset import ActiveSpeakerConfigError
 from jasper.camilla.graph_yaml import load_graph_yaml
 from jasper.platform.atomic_io import atomic_write_text
-
-from ...declaration.preset import ActiveSpeakerConfigError
 
 logger = logging.getLogger(__name__)
 

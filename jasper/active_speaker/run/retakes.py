@@ -8,17 +8,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from jasper.active_speaker.refusals import TakeCharge, TakeVerdict
 from jasper.platform.json_fields import finite_float
-
-from ..refusals import TakeCharge, TakeVerdict
-
-__all__ = [
-    "LEVEL_RETAKES",
-    "MAX_EXTRA_ATTEMPTS_PER_POSITION",
-    "AttemptOverspendError",
-    "SlotAttempts",
-]
-
 
 #: A placement's takes after its free first, of every charge but a replay (ADR-0422).
 MAX_EXTRA_ATTEMPTS_PER_POSITION = 2
@@ -69,7 +60,9 @@ class SlotAttempts:
         """Keep a take's refusal for a retake at its own level: its fault, and its level
         reading or else its peak. One that repeats the last, its reading within
         ``SAME_POSE_DRIFT_DB``, spends the placement. A replay leaves the last as it is (ADR-0428)."""
-        from .take_verdict import SAME_POSE_DRIFT_DB  # lazy: it loads scipy, and the arm-walk CLI imports this module
+        from jasper.active_speaker.run.take_verdict import (  # lazy: it loads scipy, and the arm-walk CLI imports this module
+            SAME_POSE_DRIFT_DB,
+        )
         if verdict.charge == "replay":
             return
         reading = finite_float(verdict.evidence.get("level_db_spl", verdict.evidence.get("peak_dbfs")))

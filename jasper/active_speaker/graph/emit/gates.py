@@ -7,26 +7,23 @@ from __future__ import annotations
 import logging
 from typing import Any, Collection
 
-from jasper.platform.log_event import log_event
-from jasper.output.speaker_layout import measurement_target_id
-
-from ..names import STARTUP_MUTE_GAIN_DB, driver_limiter_name, output_commission_mute_name
-from ...declaration.driver_protection import (
+from jasper.active_speaker.declaration.driver_protection import (
     format_protection_hz, protection_highpass_floor_satisfied,
 )
-from ..predicates import (
-    output_hard_muted_and_wired,
-    output_highpass_protected,
-    pipeline_reference_closure_errors,
-    tweeter_guard_present,
-    unprotected_tweeter_outputs,
-    view_from_yaml_dict,
+from jasper.active_speaker.declaration.preset import (
+    ActiveSpeakerConfigError, ActiveSpeakerPreset, required_driver_roles,
 )
-from ...declaration.preset import ActiveSpeakerConfigError, ActiveSpeakerPreset, required_driver_roles
-from ...declaration.sweep_bounds import declared_protection_floor_hz, strictest_crossover_highpass_hz
-from .document import logger
-from .filters import STARTUP_LIMITER_CLIP_LIMIT_DB
-from .topology import _channels_for_role
+from jasper.active_speaker.declaration.sweep_bounds import declared_protection_floor_hz, strictest_crossover_highpass_hz
+from jasper.active_speaker.graph.emit.document import logger
+from jasper.active_speaker.graph.emit.filters import STARTUP_LIMITER_CLIP_LIMIT_DB
+from jasper.active_speaker.graph.emit.topology import _channels_for_role
+from jasper.active_speaker.graph.names import STARTUP_MUTE_GAIN_DB, driver_limiter_name, output_commission_mute_name
+from jasper.active_speaker.graph.predicates import (
+    output_hard_muted_and_wired, output_highpass_protected, pipeline_reference_closure_errors, tweeter_guard_present,
+    unprotected_tweeter_outputs, view_from_yaml_dict,
+)
+from jasper.output.speaker_layout import measurement_target_id
+from jasper.platform.log_event import log_event
 
 EMIT_GATE_TWEETER_CROSSOVER_BELOW_DECLARED_FLOOR = (
     "blocked_tweeter_crossover_below_declared_floor"

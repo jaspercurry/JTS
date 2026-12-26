@@ -7,13 +7,14 @@ from __future__ import annotations
 import re
 from typing import Any, Collection, Mapping
 
+from jasper.active_speaker.declaration.preset import ActiveSpeakerConfigError, ActiveSpeakerPreset
+from jasper.active_speaker.graph.emit.topology import _output_count
+from jasper.active_speaker.graph.names import STARTUP_MUTE_GAIN_DB, output_rear_pending_mute_name
+from jasper.active_speaker.graph.rear_stage import (
+    REAR_CALIBRATION_INVALID, RearCalibrationError, compile_rear_stages, read_rear_calibration,
+)
 from jasper.camilla.emit import emit_gain_filter
 from jasper.output.speaker_layout import CardioidCabinet, cardioid_cabinets, measurement_target_id
-
-from ...declaration.preset import ActiveSpeakerConfigError, ActiveSpeakerPreset
-from ..rear_stage import REAR_CALIBRATION_INVALID, RearCalibrationError, compile_rear_stages, read_rear_calibration
-from ..names import STARTUP_MUTE_GAIN_DB, output_rear_pending_mute_name
-from .topology import _output_count
 
 
 def _rear_stage_channels(preset: ActiveSpeakerPreset) -> dict[str, CardioidCabinet]:

@@ -15,11 +15,10 @@ from typing import TYPE_CHECKING, Mapping, Sequence
 
 import numpy as np
 
-from jasper.audio_measurement.response.magnitude import smooth_fractional_octave
+from jasper.active_speaker.declaration.driver_fields import DRIVER_CLASSES
 from jasper.audio_measurement.mic.identity import MIC_TIERS
+from jasper.audio_measurement.response.magnitude import smooth_fractional_octave
 from jasper.audio_measurement.response.spatial_combine import BandSpread
-
-from ..declaration.driver_fields import DRIVER_CLASSES
 
 if TYPE_CHECKING:
     from jasper.audio_measurement.program_analysis.model import DriverResponse

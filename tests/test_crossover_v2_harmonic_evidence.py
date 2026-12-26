@@ -18,7 +18,7 @@ from tests.test_crossover_v2_feature_classifier import _bundle as feature_bundle
 from tests.run_manifest_fixture import write_bundle_manifest
 from jasper.audio_measurement.stimulus import harmonic_windows
 from jasper.cli import tune
-from jasper.cli.round_views import ARTIFACT_BY_VIEW
+from jasper.active_speaker.diagnosis.view_catalog import ARTIFACT_BY_VIEW
 from jasper.cli._refusal import EXIT_REFUSED
 from jasper.active_speaker.takes.bundle import mark_state
 from jasper.active_speaker.rounds.bank import bank_round
@@ -26,7 +26,7 @@ from jasper.active_speaker.takes.round_inputs import round_inputs, view_path
 
 from jasper.active_speaker.diagnosis import harmonics as he
 from jasper.active_speaker.rounds.evidence.readers import DERIVED_VIEWS
-from jasper.active_speaker.rounds.evidence.offline_reads import HARMONICS_ARTIFACT
+from jasper.active_speaker.takes.round_inputs import HARMONICS_ARTIFACT
 from jasper.active_speaker.rounds.evidence.document import build_crossover_evidence_packet
 from jasper.active_speaker.plan.spec import branch_target_ids_for
 from jasper.active_speaker.plan.stimuli import pilot_gains
@@ -40,9 +40,15 @@ from jasper.audio_measurement.evidence_reasons import (
 )
 from jasper.audio_measurement.mic.household import resolve_setup_calibration
 from jasper.audio_measurement.stimulus.program import (
-    KIND_SWEEP, ExcitationProgram, FrequencyBand, RoleBand, build_level_probe_program,
-    build_measure_program, build_verify_program, render_program_pcm,
+    KIND_SWEEP,
+    ExcitationProgram,
+    RoleBand,
+    build_level_probe_program,
+    build_measure_program,
+    build_verify_program,
+    render_program_pcm,
 )
+from jasper.audio_measurement.stimulus.frequency_band import FrequencyBand
 from jasper.audio_measurement.program_analysis.model import MeasurementPriors
 from jasper.audio_measurement.program_analysis.dispatch import analyze_program_capture
 from jasper.audio_measurement.stimulus.sweep import synchronized_sweep_metadata

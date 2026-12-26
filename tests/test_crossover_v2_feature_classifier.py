@@ -50,7 +50,7 @@ from jasper.active_speaker.plan import phases as fx_journey
 from jasper.active_speaker.diagnosis.features import ladders as fx_ladders
 from jasper.active_speaker.diagnosis.features import takes as fx_takes
 from jasper.active_speaker.plan.vocabulary import POSITION_EVIDENCE_KIND
-from jasper.active_speaker.rounds.evidence.offline_reads import CLASSIFICATION_ARTIFACT
+from jasper.active_speaker.takes.round_inputs import CLASSIFICATION_ARTIFACT
 from jasper.active_speaker.rounds.evidence.document import build_crossover_evidence_packet
 from jasper.active_speaker.rounds.evidence.readers import packet_feature_classifications
 from jasper.active_speaker.diagnosis.feature_verdicts import (
@@ -84,6 +84,7 @@ from jasper.active_speaker.diagnosis.gate_sweep import analysis_grid as sweep_gr
 from jasper.active_speaker.takes.impulses import IMPULSES_KEY, write_take_impulses
 from jasper.active_speaker.plan.programs import PURPOSE_ROOM, PURPOSE_SPEAKER
 from jasper.cli import round_views as cli
+from jasper.audio_measurement.evidence_reasons import REASON_UNREADABLE
 from jasper.cli import tune
 from tests.crossover_v2_banked_round import bank_executor_take
 from tests.run_manifest_fixture import write_bundle_manifest
@@ -1114,4 +1115,4 @@ def test_a_leaf_directory_is_not_a_readable_round(tmp_path, capsys):
     assert leaf.is_dir()
     code = tune.main(["view", "classify-features", "--round", str(leaf)])
     assert code == cli.EXIT_UNREADABLE
-    assert json.loads(capsys.readouterr().out)["reason"] == cli.REASON_UNREADABLE
+    assert json.loads(capsys.readouterr().out)["reason"] == REASON_UNREADABLE

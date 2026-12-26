@@ -18,18 +18,13 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any, Mapping
 
-from jasper.audio_measurement.bundles import BundleError
+from jasper.active_speaker.takes.bundle import BUNDLE_KIND, ensure_directory_mode, summarize_bundle
+from jasper.audio_measurement.bundles import BUNDLE_FILE_MODE, BundleError
 from jasper.audio_measurement.evidence_identity import ArtifactIdentity, require_bundle_relative_path
 from jasper.platform.atomic_io import (
-    atomic_write_bytes,
-    atomic_write_json,
-    fsync_directory,
-    read_regular_bytes_nofollow,
+    atomic_write_bytes, atomic_write_json, fsync_directory, read_regular_bytes_nofollow,
 )
 from jasper.platform.json_fields import canonical_json_bytes
-
-from .bundle import BUNDLE_KIND, ensure_directory_mode, summarize_bundle
-from jasper.audio_measurement.bundles import BUNDLE_FILE_MODE
 
 # "v1" is the artifact namespace's on-disk schema version.
 EVIDENCE_ROOT = "evidence/v1"

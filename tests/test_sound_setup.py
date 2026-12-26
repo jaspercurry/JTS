@@ -84,11 +84,8 @@ from jasper.active_speaker.tune.apply.preference_eq import (
     _config_without_id_header,
     reconcile_current_dsp,
 )
-from jasper.sound.settings import (
-    DEFAULT_VOLUME_FLOOR_DB,
-    SoundSettings,
-    load_sound_settings,
-)
+from jasper.camilla.volume_floor import DEFAULT_VOLUME_FLOOR_DB
+from jasper.sound.settings import SoundSettings, load_sound_settings
 from jasper.volume.volume_carrier import CamillaCarrier
 from jasper.volume.volume_coordinator import VolumeCoordinator
 from jasper.volume.volume_curve import percent_to_db

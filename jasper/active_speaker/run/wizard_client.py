@@ -13,9 +13,9 @@ import urllib.error
 import urllib.request
 from typing import Any, Callable, Mapping
 
-from .capture_status import CAPTURE_STOPPED, SESSION_ENDED_STATUSES
-from ..plan.movers import MOVER_CONFIRMED
-from .poll_backoff import next_poll_s
+from jasper.active_speaker.plan.movers import MOVER_CONFIRMED
+from jasper.active_speaker.run.capture_status import CAPTURE_STOPPED, SESSION_ENDED_STATUSES
+from jasper.active_speaker.run.poll_backoff import next_poll_s
 
 #: The page that mints the CSRF cookie + meta token pair, and this client's default. A caller POSTing to a DIFFERENT
 #: wizard daemon passes that daemon's own page as ``csrf_page_path``.
@@ -161,8 +161,10 @@ class WizardClient:
                       "faults": progress.get("faults", [])}
 
     def placed(self, run_id: str | None, pose: int | None = None) -> tuple[int, Any]:
-        from .position_gate import POSITION_READY_ENDPOINT  # lazy: placement-only measurement imports
-        from ..refusals import REASON_WALK_MOVER_MISMATCH  # lazy: placement-only measurement imports
+        from jasper.active_speaker.refusals import REASON_WALK_MOVER_MISMATCH  # lazy: placement-only measurement imports
+        from jasper.active_speaker.run.position_gate import (  # lazy: placement-only measurement imports
+            POSITION_READY_ENDPOINT,
+        )
 
         http, status = self.run_status(run_id)
         if http != 200:
@@ -178,7 +180,7 @@ class WizardClient:
                               "attempt": pending["attempt"], "run_id": status["run_id"]})
 
     def stop(self, run_id: str | None) -> tuple[int, Any]:
-        from ..refusals import REASON_USER_STOPPED  # lazy: stop-only measurement imports
+        from jasper.active_speaker.refusals import REASON_USER_STOPPED  # lazy: stop-only measurement imports
 
         http, status = self.run_status(run_id)
         if http != 200:

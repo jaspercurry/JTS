@@ -10,14 +10,13 @@ from dataclasses import dataclass
 from functools import partial
 from typing import Any
 
-from jasper.active_speaker.bass.evidence import BASS_BANDS_HZ
+from jasper.active_speaker.tune.section_rules import Advisory, advise, refuse
 from jasper.audio_measurement.evidence_reasons import unavailable
+from jasper.audio_measurement.response.band_ladders import BASS_BANDS_HZ
 from jasper.bass_extension.dynamic import (
     DYNAMIC_BASS_REFUSAL_REASONS, DynamicBassDescriptorError, dynamic_bass_gain_reserve_db,
     validate_dynamic_bass_descriptor,
 )
-
-from ..tune.section_rules import Advisory, advise, refuse
 
 BASS_EVIDENCE_UNAVAILABLE = "bass_evidence_unavailable"
 BASS_VALUE_OUT_OF_RANGE = "bass_value_out_of_range"

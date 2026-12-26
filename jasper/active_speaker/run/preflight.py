@@ -7,36 +7,33 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Mapping
 
+from jasper.active_speaker.declaration.preset import DRIVER_ROLES_BY_WAY
+from jasper.active_speaker.plan.movers import MOVER_ARM
+from jasper.active_speaker.plan.programs import (
+    BASE_CANDIDATE, BRANCH_PAIR_FRONT_REAR, PURPOSE_REAR, REGIME_BRANCHES, UnknownPresetError, candidate_identity,
+    layouts_without_arm, mic_moves, run_purposes,
+)
+from jasper.active_speaker.plan.spec import branch_target_ids_for
+from jasper.active_speaker.plan.vocabulary import CrossoverV2FlowError
+from jasper.active_speaker.refusals import (
+    REASON_MEASUREMENT_OUTPUT_MUTED, REASON_MEASUREMENT_PROGRAM_NOT_OFFERED, REASON_MEASUREMENT_SIDE_UNKNOWN,
+    REASON_REGISTRY, REASON_WALK_BRANCH_PAIR_UNDECLARED, REASON_WALK_LAYOUT_UNSUPPORTED_FOR_PER_DRIVER_PROGRAMS,
+    REASON_WALK_MOVER_UNAVAILABLE, REASON_WALK_RIG_CLEAR_NOT_ATTESTED,
+)
+from jasper.active_speaker.run.runner import preview_schedule
+from jasper.active_speaker.run.schedule import prepare_plan_captures
+from jasper.active_speaker.run.stops import WALK_OVER_CAPTURE_CAPACITY, AngleCaptureRequest
+from jasper.active_speaker.run.walk import MAX_CAPTURE_PLAN_ATTEMPTS
+from jasper.active_speaker.tune.candidate import (
+    MeasuredCrossoverCandidate, candidate_room_peqs, compile_candidate_config, prove_candidate_config,
+)
 from jasper.audio_measurement.geometry.rig import DECLARED_GEOMETRY_UNREADABLE
 from jasper.audio_measurement.stimulus.program import RoleBand
 from jasper.platform.json_fields import finite_float
 
-from .schedule import prepare_plan_captures
-from .stops import WALK_OVER_CAPTURE_CAPACITY, AngleCaptureRequest, REGIME_BRANCHES
-from .walk import MAX_CAPTURE_PLAN_ATTEMPTS
-from ..plan.vocabulary import CrossoverV2FlowError
-from ..plan.spec import branch_target_ids_for
-from ..refusals import (
-    REASON_REGISTRY, REASON_MEASUREMENT_OUTPUT_MUTED, REASON_MEASUREMENT_PROGRAM_NOT_OFFERED,
-    REASON_MEASUREMENT_SIDE_UNKNOWN, REASON_WALK_BRANCH_PAIR_UNDECLARED,
-    REASON_WALK_LAYOUT_UNSUPPORTED_FOR_PER_DRIVER_PROGRAMS, REASON_WALK_MOVER_UNAVAILABLE,
-    REASON_WALK_RIG_CLEAR_NOT_ATTESTED,
-)
-from ..tune.candidate import (
-    MeasuredCrossoverCandidate, candidate_room_peqs, compile_candidate_config,
-    prove_candidate_config,
-)
-from ..plan.movers import MOVER_ARM
-from ..plan.programs import (
-    BASE_CANDIDATE, BRANCH_PAIR_FRONT_REAR, PURPOSE_REAR, UnknownPresetError, candidate_identity,
-    layouts_without_arm, mic_moves, run_purposes,
-)
-from .runner import preview_schedule
-from ..declaration.preset import DRIVER_ROLES_BY_WAY
-
 if TYPE_CHECKING:
+    from jasper.active_speaker.plan.speaker_inputs import V2ConductorContext
     from jasper.audio_measurement.mic.calibration import MicSensitivity
-    from ..plan.speaker_inputs import V2ConductorContext
 
 # Rechecked at participation; a dry run reserves none of these resources.
 LIVE_ADMISSION = (

@@ -7,40 +7,33 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Collection, Mapping, Sequence
 
-from jasper.camilla.config_contract import (
-    DEFAULT_CAPTURE_DEVICE,
-    DEFAULT_CAPTURE_FORMAT,
-    DEFAULT_SAMPLE_RATE,
+from jasper.active_speaker.declaration.crossover_section import CrossoverSection
+from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset
+from jasper.active_speaker.graph.emit.devices import _finite_float, _playing_devices_block
+from jasper.active_speaker.graph.emit.document import (
+    _graph_document, _read_graph, _reserialize_keeping_header, _write_graph, logger,
 )
-from jasper.platform.biquad import SHELF_Q, SHELF_Q_EMIT_DECIMALS, FilterSpec, PeqFilter
-from jasper.fanin.coupling import DEFAULT_PLAYBACK_FORMAT
-
-from ..names import blend_correction_name, room_peq_name
-from ...declaration.preset import ActiveSpeakerPreset
-from ..headroom import charge_db
-
-from ...declaration.crossover_section import CrossoverSection
-from .dynamic_bass import _dynamic_bass_graph
-from .protection import _add_baseline_protection
-from .rear import _mute_unfitted_rear_outputs, _rear_calibration_graph, _validated_rear_calibration
-from .devices import _finite_float, _playing_devices_block
-from .document import _graph_document, _read_graph, _reserialize_keeping_header, _write_graph, logger
-from .filters import (
-    ProgramHeadroomExhausted,
-    _emit_baseline_filter_definitions,
-    linearization_slot,
-    _validated_blend_correction,
-    _validated_driver_corrections,
-    _validated_linearization,
+from jasper.active_speaker.graph.emit.dynamic_bass import _dynamic_bass_graph
+from jasper.active_speaker.graph.emit.filters import (
+    ProgramHeadroomExhausted, _emit_baseline_filter_definitions, _validated_blend_correction,
+    _validated_driver_corrections, _validated_linearization, linearization_slot,
 )
-from .gates import (
-    _assert_pipeline_references_closed,
-    _assert_tweeter_crossover_honours_declared_floor,
+from jasper.active_speaker.graph.emit.gates import (
+    _assert_pipeline_references_closed, _assert_tweeter_crossover_honours_declared_floor,
     _assert_tweeter_outputs_protected,
 )
-from .ledger import MAX_PROGRAM_HEADROOM_DB
-from .pipeline import _emit_baseline_pipeline, _emit_split_mixer
-from .topology import _output_count
+from jasper.active_speaker.graph.emit.ledger import MAX_PROGRAM_HEADROOM_DB
+from jasper.active_speaker.graph.emit.pipeline import _emit_baseline_pipeline, _emit_split_mixer
+from jasper.active_speaker.graph.emit.protection import _add_baseline_protection
+from jasper.active_speaker.graph.emit.rear import (
+    _mute_unfitted_rear_outputs, _rear_calibration_graph, _validated_rear_calibration,
+)
+from jasper.active_speaker.graph.emit.topology import _output_count
+from jasper.active_speaker.graph.headroom import charge_db
+from jasper.active_speaker.graph.names import blend_correction_name, room_peq_name
+from jasper.camilla.config_contract import DEFAULT_CAPTURE_DEVICE, DEFAULT_CAPTURE_FORMAT, DEFAULT_SAMPLE_RATE
+from jasper.fanin.coupling import DEFAULT_PLAYBACK_FORMAT
+from jasper.platform.biquad import SHELF_Q, SHELF_Q_EMIT_DECIMALS, FilterSpec, PeqFilter
 
 
 def emit_active_speaker_baseline_config(

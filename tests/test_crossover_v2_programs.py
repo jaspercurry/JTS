@@ -23,7 +23,7 @@ from jasper.active_speaker.plan.programs import (
 )
 from jasper.active_speaker.graph.static_gain import scope_gains_db
 from jasper.active_speaker.plan.spec import MeasureSpec
-from jasper.active_speaker.run.runner import prepare_plan_captures
+from jasper.active_speaker.run.schedule import prepare_plan_captures
 from jasper.active_speaker.plan import stimuli as programs
 from jasper.active_speaker.plan.stimuli import (
     SessionExcitation,

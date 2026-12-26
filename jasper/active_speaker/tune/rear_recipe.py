@@ -12,16 +12,15 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from jasper.active_speaker.graph.output_contract import topology_rear_cabinets
+from jasper.active_speaker.graph.rear_stage import KIND, SCHEMA, chain, combo
+from jasper.active_speaker.tune.section_rules import Advisory, BriefRefused, advise
 from jasper.audio_measurement.evidence_reasons import unavailable
 from jasper.audio_measurement.geometry import rig as measurement_geometry
 from jasper.audio_measurement.geometry.rig import DeclaredGeometry
 from jasper.audio_measurement.response.null_walk import DEFAULT_SOUND_SPEED_M_S
 from jasper.camilla.config_contract import DEFAULT_SAMPLE_RATE
 from jasper.output.topology import OutputTopology
-
-from .section_rules import Advisory, BriefRefused, advise
-from ..graph.output_contract import topology_rear_cabinets
-from ..graph.rear_stage import KIND, SCHEMA, chain, combo
 
 #: The path around a box is ``depth + BAFFLE_FACTOR x sqrt(4 x width x height / pi)``, m (panel model).
 BAFFLE_FACTOR = 0.69

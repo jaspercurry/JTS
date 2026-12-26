@@ -18,7 +18,8 @@ from jasper.active_speaker.graph.emit.baseline import emit_active_speaker_baseli
 from jasper.active_speaker.graph.emit.dynamic_bass import _dynamic_bass_graph
 from jasper.active_speaker.graph.emit.document import _reserialize_keeping_header
 from jasper.active_speaker.tune.bank import BankedCandidate, bank_candidate
-from jasper.active_speaker.declaration.draft import DRIVER_RESEARCH_KIND, build_design_draft
+from jasper.active_speaker.declaration.driver_safety import DRIVER_RESEARCH_KIND
+from jasper.active_speaker.declaration.draft import build_design_draft
 from jasper.active_speaker.declaration.driver_safety import driver_research_targets
 from jasper.active_speaker.graph.output_contract import ACTIVE_BASELINE_SOURCE, ACTIVE_DRIVER_DOMAIN_SOURCE
 from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset, required_driver_roles

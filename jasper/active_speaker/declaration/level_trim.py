@@ -9,11 +9,10 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from jasper.active_speaker.declaration.driver_fields import coerce_finite_float
+from jasper.active_speaker.declaration.driver_pad import effective_sensitivity_db
 from jasper.platform.driver_gain import DRIVER_TRIM_MIN_DB
 from jasper.platform.json_fields import issue
-
-from .driver_fields import coerce_finite_float
-from .driver_pad import effective_sensitivity_db
 
 
 def declared_driver_gains(

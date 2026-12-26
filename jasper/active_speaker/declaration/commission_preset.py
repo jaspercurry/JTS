@@ -9,10 +9,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from jasper.active_speaker.declaration.driver_fields import coerce_finite_float
+from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset
 from jasper.output.topology import OutputTopology, topology_is_passive_mains
-
-from .driver_fields import coerce_finite_float
-from .preset import ActiveSpeakerPreset
 
 
 class CommissionPresetResolutionError(ValueError):
@@ -30,7 +29,9 @@ class CommissionPresetResolutionError(ValueError):
 
 def resolve_commission_preset(topology: OutputTopology, crossover_preview: dict[str, Any] | None) -> ActiveSpeakerPreset:
     """The preset this box's declaration compiles to; passive mains have no crossover preview."""
-    from jasper.active_speaker.declaration.preset_binding import build_passive_mains_preset, compile_preset_from_crossover_preview  # lazy: import cost — jasper-web loads this module
+    from jasper.active_speaker.declaration.preset_binding import (  # lazy: import cost — jasper-web loads this module
+        build_passive_mains_preset, compile_preset_from_crossover_preview,
+    )
 
     preset, issues = (
         build_passive_mains_preset(topology) if topology_is_passive_mains(topology)

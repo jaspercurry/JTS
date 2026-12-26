@@ -38,6 +38,7 @@ from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable
 from jasper.cli import (
     _refusal, round_views, tune, tune_apply, tune_docs, tune_document, tune_facts, tune_run, tune_status,
 )
+from jasper.audio_measurement.evidence_reasons import REASON_UNREADABLE
 from tests.active_speaker_fixtures import base_is, deny_reading
 from tests.crossover_v2_banked_round import (
     bank_executor_take,
@@ -864,4 +865,4 @@ def test_what_a_view_cannot_read_is_unreadable_not_refused(
     monkeypatch.chdir(tmp_path)
     assert tune.main(["view", *argv(request, tmp_path)]) == _refusal.EXIT_UNREADABLE
     record = json.loads(capsys.readouterr().out)
-    assert record["code"] == (code or round_views.REASON_UNREADABLE)
+    assert record["code"] == (code or REASON_UNREADABLE)

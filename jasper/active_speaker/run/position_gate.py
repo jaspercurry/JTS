@@ -12,27 +12,17 @@ import time
 from copy import deepcopy
 from typing import Any, Callable
 
+from jasper.active_speaker.plan.movers import MOVER_HUMAN
+from jasper.active_speaker.refusals import (
+    REASON_POSITION_HOLD_EXPIRED, REASON_POSITION_TARGET_MISSING, REASON_SESSION_CEILING_EXPIRED, CrossoverV2Refused,
+)
+from jasper.active_speaker.run.capture_source import CaptureBeginDeferred, CaptureBeginRefused
+from jasper.active_speaker.run.walk import (
+    POSITION_BATCH_CONFIG_KEY, POSITION_BATCH_SIZE_KEY, POSITION_BATCH_START_KEY, POSITION_DEG_KEY, POSITION_KIND_KEY,
+    POSITION_ROLE_KEY, POSITION_VERTICAL_DEG_KEY, elevation_clause,
+)
+from jasper.active_speaker.run.words import pose_name
 from jasper.platform.log_event import log_event
-
-from ..plan.movers import MOVER_HUMAN
-from .words import pose_name
-from .walk import (
-    POSITION_BATCH_CONFIG_KEY,
-    POSITION_BATCH_SIZE_KEY,
-    POSITION_BATCH_START_KEY,
-    POSITION_DEG_KEY,
-    POSITION_KIND_KEY,
-    POSITION_ROLE_KEY,
-    POSITION_VERTICAL_DEG_KEY,
-    elevation_clause,
-)
-from .capture_source import CaptureBeginDeferred, CaptureBeginRefused
-from ..refusals import (
-    CrossoverV2Refused,
-    REASON_POSITION_HOLD_EXPIRED,
-    REASON_POSITION_TARGET_MISSING,
-    REASON_SESSION_CEILING_EXPIRED,
-)
 
 logger = logging.getLogger(__name__)
 

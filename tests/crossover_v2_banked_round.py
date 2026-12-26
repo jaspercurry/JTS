@@ -26,7 +26,8 @@ from jasper.audio_measurement.mic.wired_capture import WiredMicDevice, WiredReco
 from jasper.active_speaker.capture.play_context import CaptureProvenance, CaptureProvenanceRecorder
 from jasper.active_speaker.capture.wired_stimulus import CapturedRecordStore, place_wired_answer
 from jasper.active_speaker.takes.manifest import RunManifest
-from jasper.active_speaker.run.runner import PlanCapture, run_plan
+from jasper.active_speaker.run.schedule import PlanCapture
+from jasper.active_speaker.run.runner import run_plan
 from jasper.active_speaker.plan.spec import MeasureSpec
 from jasper.active_speaker.refusals import TakeVerdict
 from jasper.web.correction_crossover_v2_evidence import bind_production_analyze

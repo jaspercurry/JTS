@@ -5,29 +5,29 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 from dataclasses import replace
+from pathlib import Path
 from typing import Any, Mapping, Sequence
 
-from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable
-
-from ..takes.evidence_store import CommissioningEvidenceStoreError
-from jasper.audio_measurement.charts.frequency_view import FrequencyRun, build_frequency_view
-from jasper.audio_measurement.charts.plot import (
-    DEFAULT_REF_BAND_HZ, prepare_plot_curve, render_frequency_view,
+from jasper.active_speaker.bass.evidence import bass_view
+from jasper.active_speaker.diagnosis.view_catalog import ARTIFACT_BY_VIEW
+from jasper.active_speaker.plan.programs import run_purposes
+from jasper.active_speaker.rear.views import rear_document
+from jasper.active_speaker.room.grade import bundle_graph_scopes, grade_room_median
+from jasper.active_speaker.room.prescription import read_room_median
+from jasper.active_speaker.room.selection import select_seat_takes
+from jasper.active_speaker.room.views import room_document
+from jasper.active_speaker.rounds.measurement_archive import ArchivedMeasurement, load_measurement
+from jasper.active_speaker.takes.curves import gate_fields
+from jasper.active_speaker.takes.evidence_store import CommissioningEvidenceStoreError
+from jasper.active_speaker.takes.index import measurement_documents
+from jasper.active_speaker.takes.manifest import RoundSetRefused, view_sets
+from jasper.active_speaker.takes.round_inputs import (
+    RoundInputs, RoundViewsError, read_run_manifest, resolve_set, round_inputs, set_view_path,
 )
-from .measurement_archive import ArchivedMeasurement, load_measurement
-from ..bass.evidence import bass_view
-from ..plan.programs import run_purposes
-from ..takes.curves import gate_fields
-from ..rear.views import rear_document
-from ..takes.index import measurement_documents
-from ..room.grade import bundle_graph_scopes, grade_room_median, read_room_median
-from ..room.views import room_document
-from ..room.selection import select_seat_takes
-from ..takes.round_inputs import RoundInputs, RoundSetRefused, RoundViewsError, round_inputs, read_run_manifest, resolve_set, set_view_path
-from ..diagnosis.view_catalog import ARTIFACT_BY_VIEW
-from ..takes.manifest import view_sets
+from jasper.audio_measurement.charts.frequency_view import FrequencyRun, build_frequency_view
+from jasper.audio_measurement.charts.plot import DEFAULT_REF_BAND_HZ, prepare_plot_curve, render_frequency_view
+from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable
 
 REFUSE_NO_SEAT_TAKES = "room_no_seat_takes"
 
@@ -62,7 +62,6 @@ def analyzed_frequency_run(path: Path) -> FrequencyRun:
         return replace(run, series=tuple(series))
     except CommissioningEvidenceStoreError as exc:
         raise RoundViewsError(f"{exc.code.value}: {exc}", code=exc.code.value) from exc
-
 
 
 def frequency_payload(run_a: FrequencyRun, run_b: FrequencyRun | None = None, *, ref_band_hz=DEFAULT_REF_BAND_HZ,

@@ -18,6 +18,7 @@ import numpy as np
 import pytest
 
 from jasper.audio_measurement.mic import calibration
+from jasper.audio_measurement.mic.identity import measurement_mic_usb_ids, mic_tier_for_model
 from jasper.audio_measurement.mic.identity import MIC_TIERS
 from jasper.cli import _vendor_calibration as vendor
 from tests._log_events import event_fields
@@ -490,7 +491,7 @@ def test_umik2_usb_id_is_the_measured_value():
 
 
 def test_measurement_mic_usb_ids_collects_declared_ids_only():
-    ids = calibration.measurement_mic_usb_ids()
+    ids = measurement_mic_usb_ids()
     assert "2752:002b" in ids
     assert len(ids) == len(set(ids)), "ids must be de-duplicated"
     assert all(usb_id == usb_id.lower() for usb_id in ids)
@@ -502,31 +503,31 @@ def test_measurement_mic_usb_ids_never_collides_with_the_voice_array():
     deaf."""
     from jasper.mics import xvf3800
 
-    assert not set(calibration.measurement_mic_usb_ids()) & set(
+    assert not set(measurement_mic_usb_ids()) & set(
         xvf3800.USB_VID_PIDS
     )
 
 
 def test_mic_tier_for_model_known_reference_mics():
-    assert calibration.mic_tier_for_model("minidsp_umik1") == "reference"
-    assert calibration.mic_tier_for_model("minidsp_umik2") == "reference"
+    assert mic_tier_for_model("minidsp_umik1") == "reference"
+    assert mic_tier_for_model("minidsp_umik2") == "reference"
 
 
 def test_mic_tier_for_model_known_consumer_mics():
-    assert calibration.mic_tier_for_model("dayton_imm6") == "consumer"
-    assert calibration.mic_tier_for_model("dayton_umm6") == "consumer"
+    assert mic_tier_for_model("dayton_imm6") == "consumer"
+    assert mic_tier_for_model("dayton_umm6") == "consumer"
 
 
 def test_mic_tier_for_model_other_is_consumer():
-    assert calibration.mic_tier_for_model("other") == "consumer"
+    assert mic_tier_for_model("other") == "consumer"
 
 
 def test_mic_tier_for_model_none_is_phone_the_most_conservative():
-    assert calibration.mic_tier_for_model(None) == "phone"
+    assert mic_tier_for_model(None) == "phone"
 
 
 def test_mic_tier_for_model_unknown_key_falls_back_to_consumer_not_a_crash():
-    assert calibration.mic_tier_for_model("some_future_mic_not_yet_registered") == "consumer"
+    assert mic_tier_for_model("some_future_mic_not_yet_registered") == "consumer"
 
 
 def test_supported_models_every_entry_declares_a_valid_tier():

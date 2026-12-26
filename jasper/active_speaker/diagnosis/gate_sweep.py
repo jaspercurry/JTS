@@ -22,23 +22,20 @@ from typing import Any
 
 import numpy as np
 
-from jasper.audio_measurement.response.magnitude import smooth_fractional_octave
-from jasper.audio_measurement.response.band_ladders import GATE_SWEEP_REFERENCE_BAND_HZ, SPEC_BANDS
-from jasper.audio_measurement.mic.calibration import CalibrationCurve, apply_calibration_curve
+from jasper.active_speaker.diagnosis.feature_optics import (
+    CENTRE_SEARCH_OCT, DETREND_FRACTION, biquad_peaking, detrend, feature_q,
+)
+from jasper.active_speaker.diagnosis.feature_verdicts import UNCERTAINTY_UNSEPARATED
+from jasper.active_speaker.takes.captures import PoseCapture, discover_captures, document_capture_id
+from jasper.active_speaker.takes.index import played_graph_fingerprint
 from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable
+from jasper.audio_measurement.mic.calibration import CalibrationCurve, apply_calibration_curve
+from jasper.audio_measurement.response.band_ladders import GATE_SWEEP_REFERENCE_BAND_HZ, SPEC_BANDS
 from jasper.audio_measurement.response.excess_phase import MAGNITUDE_SMOOTH_FRACTION
 from jasper.audio_measurement.response.gating import (
-    PHASE_GATE_LEAD_MS,
-    SEARCH_T_MAX_MS,
-    TAPER_FRACTION,
-    TRUSTED_FLOOR_MULTIPLIER,
-    gated_segment,
-    intersect_bands,
+    PHASE_GATE_LEAD_MS, SEARCH_T_MAX_MS, TAPER_FRACTION, TRUSTED_FLOOR_MULTIPLIER, gated_segment, intersect_bands,
 )
-
-from .feature_verdicts import UNCERTAINTY_UNSEPARATED
-from .feature_optics import CENTRE_SEARCH_OCT, DETREND_FRACTION, biquad_peaking, detrend, feature_q
-from ..takes.captures import PoseCapture, discover_captures, document_capture_id, played_graph_fingerprint
+from jasper.audio_measurement.response.magnitude import smooth_fractional_octave
 
 GENERATED_BY = "jasper.active_speaker.diagnosis.gate_sweep"
 

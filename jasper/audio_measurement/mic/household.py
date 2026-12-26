@@ -28,10 +28,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from jasper.audio_measurement.mic.calibration import (
-    DEFAULT_CALIBRATION_DIR, SUPPORTED_MODELS, configured_calibration_root,
-    find_stored_calibration_by_content_hash, load_calibration_record, model_label_aliases,
-    parse_calibration_sensitivity,
+    DEFAULT_CALIBRATION_DIR, configured_calibration_root, find_stored_calibration_by_content_hash,
+    load_calibration_record, model_label_aliases, parse_calibration_sensitivity,
 )
+from jasper.audio_measurement.mic.identity import SUPPORTED_MODELS
 from jasper.platform.atomic_io import atomic_write_text
 from jasper.platform.log_event import log_event
 

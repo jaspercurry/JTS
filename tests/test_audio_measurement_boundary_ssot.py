@@ -10,6 +10,7 @@ import inspect
 
 from jasper.audio_measurement.charts.zero_db_band import REFERENCE_BAND_HZ
 from jasper.audio_measurement.response import peq, room_boundary, snr_policy
+from jasper.audio_measurement.response.band_ladders import SNR_BANDS_HZ
 
 
 def test_the_room_band_edges_keep_their_values_and_order():
@@ -25,6 +26,6 @@ def test_each_reader_of_an_edge_takes_the_owner_s_value():
 
 def test_the_snr_band_tables_keep_an_edge_of_their_own():
     """350 Hz here is a fixed band edge. It does not follow the room boundary."""
-    assert snr_policy.SNR_BANDS_HZ == (
+    assert SNR_BANDS_HZ == (
         ("sub_bass", 20.0, 80.0), ("bass", 80.0, 160.0), ("upper_bass", 160.0, 350.0), ("transition", 350.0, 1000.0))
-    assert snr_policy.CROSSOVER_SNR_BANDS_HZ[:4] == snr_policy.SNR_BANDS_HZ
+    assert snr_policy.CROSSOVER_SNR_BANDS_HZ[:4] == SNR_BANDS_HZ

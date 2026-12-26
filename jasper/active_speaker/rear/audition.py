@@ -19,15 +19,14 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable
 
+from jasper.active_speaker.graph.rear_stage import rear_output_gains
+from jasper.active_speaker.tune.apply.live_edit import plan_live_edit_for
 from jasper.active_speaker.tune.apply.restore_wait import attempt_graph_restore, resilient_restore
-from jasper.platform.atomic_io import atomic_write_json, read_json_mapping
+from jasper.camilla.audition_claim import AUDITION_WRITE, audition_state_path, clear_audition_state
 from jasper.camilla.client import CamillaUnavailable
 from jasper.camilla.graph_yaml import dump_graph_yaml, load_graph_yaml
+from jasper.platform.atomic_io import atomic_write_json, read_json_mapping
 from jasper.platform.log_event import log_event
-from jasper.active_speaker.tune.apply.live_edit import plan_live_edit_for
-from jasper.active_speaker.graph.rear_stage import rear_output_gains
-from jasper.camilla.audition_claim import AUDITION_WRITE, clear_audition_state
-from jasper.camilla.audition_claim import audition_state_path
 
 logger = logging.getLogger(__name__)
 
@@ -58,18 +57,6 @@ REFUSE_RUNNING_GRAPH_DIFFERS = "audition_running_graph_differs"
 END_DEADLINE = "deadline"
 END_SUPERSEDED = "superseded"
 END_INTERRUPTED = "interrupted"
-
-__all__ = [
-    "AUDITION_DEADLINE_S",
-    "AUDITION_LAYER_FULL",
-    "AuditionRefused",
-    "hold_audition",
-    "read_audition_state",
-    "start_audition",
-    "stop_audition",
-    "rear_compare_yaml",
-    "set_compare_state",
-]
 
 
 class AuditionRefused(RuntimeError):
@@ -139,7 +126,9 @@ def _refuse_if_graph_is_claimed() -> None:
     out from under a running capture.
     """
 
-    from jasper.active_speaker.capture.session_volume import live_measurement_session  # lazy: import cost — jasper-control and jasper-web load this module
+    from jasper.active_speaker.capture.session_volume import (  # lazy: import cost — jasper-control and jasper-web load this module
+        live_measurement_session,
+    )
 
     refusal = live_measurement_session(action="auditioning")
     if refusal is not None:
@@ -148,7 +137,9 @@ def _refuse_if_graph_is_claimed() -> None:
 
 async def _swap_running_graph(cam: Any, yaml_text: str, *, refusal: str) -> None:
     """Write through the controller's admission door (ADR-0211)."""
-    from jasper.active_speaker.capture.wiring import confirm_graph_is_live  # lazy: keeps NumPy out of jasper-control and jasper-web
+    from jasper.active_speaker.capture.wiring import (  # lazy: keeps NumPy out of jasper-control and jasper-web
+        confirm_graph_is_live,
+    )
 
     plan = await plan_live_edit_for(cam, yaml_text)
     token = AUDITION_WRITE.set(True)
@@ -236,8 +227,7 @@ async def start_audition(
         raise ValueError("invalid compare state")
 
     from jasper.active_speaker.tune.applied import (  # lazy: import cost — jasper-control and jasper-web load this module
-        applied_profile_displacement,
-        load_applied_baseline_profile_state,
+        applied_profile_displacement, load_applied_baseline_profile_state,
     )
     from jasper.camilla.apply import dsp_writer_lock  # lazy: test_active_speaker_audition patches dsp_apply.dsp_writer_lock
 

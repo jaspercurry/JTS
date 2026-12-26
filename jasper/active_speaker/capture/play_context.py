@@ -16,12 +16,10 @@ import threading
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping
 
-from jasper.platform.log_event import log_event
+from jasper.active_speaker.graph.running_graph import parse_running_graph
 from jasper.audio_measurement.evidence_identity import json_fingerprint
-
-from ..graph.running_graph import parse_running_graph
-
 from jasper.camilla.volume_latch import fader_matches
+from jasper.platform.log_event import log_event
 
 logger = logging.getLogger(__name__)
 

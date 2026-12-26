@@ -13,11 +13,8 @@ from jasper.active_speaker.declaration.crossover_preview import (
     DEFAULT_FILTER_TYPE,
     DEFAULT_SLOPE_DB_PER_OCTAVE,
 )
-from jasper.active_speaker.declaration.draft import (
-    DRIVER_RESEARCH_KIND,
-    ActiveSpeakerDesignDraftError,
-    normalise_manual_settings,
-)
+from jasper.active_speaker.declaration.driver_safety import DRIVER_RESEARCH_KIND
+from jasper.active_speaker.declaration.draft import ActiveSpeakerDesignDraftError, normalise_manual_settings
 from jasper.active_speaker.declaration.preset import (
     SUPPORTED_CROSSOVER_TYPES,
     SUPPORTED_LR_ORDERS,

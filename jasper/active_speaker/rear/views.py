@@ -30,66 +30,56 @@ from typing import Any, Iterable, Mapping, Sequence
 
 import numpy as np
 
-from jasper.active_speaker.tune.applied import applied_layer_names
 from jasper.active_speaker.graph.branch_chain import rear_stage_response
-from jasper.active_speaker.tune.bank import CandidateBankRefusal, find_banked_candidate
-from jasper.audio_measurement.evidence_reasons import (
-    REASON_COVERAGE_SHORT,
-    REASON_NON_BEARING,
-    REASON_NO_COMPARISON,
-    REASON_NO_EARLIER_REFERENCE,
-    REASON_NO_REFERENCE_TAKE,
-    REASON_REFERENCE_NOT_IN_SET,
-    REASON_SEGMENT_MISSING,
-    REASON_TOO_FEW_POSITIONS,
-    REASON_UNREADABLE,
-    REFUSE_NO_BRANCH_DIAGNOSTIC,
-    REFUSE_NO_INCUMBENT,
-    REFUSE_NO_REAR_TAKES,
-    TAKE_CURVES_NOT_BANKED,
-    EvidenceUnavailable,
-    unavailable,
-)
-from ..plan.programs import BRANCH_PAIR_FRONT_REAR, POSE_KIND_BEARING, POSE_KIND_BEHIND, PURPOSE_REAR
-from jasper.active_speaker.tune.rear_recipe import REAR_TAKE_GAP_UNREAD, REAR_TAKE_NOT_OPEN_SPACE, MeasuredCabinet
 from jasper.active_speaker.graph.rear_stage import (
-    REAR_CALIBRATION_INVALID, RearCalibrationError, changed_section_paths, read_rear_calibration,
-    rear_is_silent, rear_operating_facts, section_change_family,
+    REAR_CALIBRATION_INVALID, RearCalibrationError, changed_section_paths, read_rear_calibration, rear_is_silent,
+    rear_operating_facts, section_change_family,
 )
+from jasper.active_speaker.plan.programs import (
+    BRANCH_PAIR_FRONT_REAR, POSE_KIND_BEARING, POSE_KIND_BEHIND, PURPOSE_REAR,
+)
+from jasper.active_speaker.plan.spec import branch_target_ids_for
+from jasper.active_speaker.rear.pair_evidence import (
+    ARRIVAL_GAP_MIN_BAND_HZ, arrival_gap_ms, confident_arrival_gap_s, gradient_residual_db, pair_band_levels,
+    rear_polarity, superposition_residual_db,
+)
+from jasper.active_speaker.room.selection import SeatTake, analyzed_purpose_takes, purpose_take_records
+from jasper.active_speaker.room.views import room_ceiling
+from jasper.active_speaker.takes.capture_basis import capture_basis, compare_capture_basis, shaped_capture_basis
+from jasper.active_speaker.takes.captures import ON_AXIS_KEY_PREFIX, doc_pose_key
+from jasper.active_speaker.takes.curves import parse_curve_complex, take_curve
+from jasper.active_speaker.takes.impulses import IMPULSES_KEY, TakeImpulsesUnreadable, impulse_for, take_impulses
+from jasper.active_speaker.takes.index import take_pose_kind
 from jasper.active_speaker.takes.manifest import view_sets
-from jasper.audio_measurement.response import impulse_reading
+from jasper.active_speaker.takes.pose_curve import WINDOW_UNGATED
+from jasper.active_speaker.takes.round_inputs import (
+    ROUND_INPUT_ERRORS, RoundInputs, SetTakes, banked_round_of, comparands, round_inputs,
+)
+from jasper.active_speaker.tune.applied import applied_layer_names
+from jasper.active_speaker.tune.bank import CandidateBankRefusal, find_banked_candidate
+from jasper.active_speaker.tune.incumbent import applied_profile_source
+from jasper.active_speaker.tune.rear_recipe import REAR_TAKE_GAP_UNREAD, REAR_TAKE_NOT_OPEN_SPACE, MeasuredCabinet
+from jasper.active_speaker.tune.section_rules import Advisory, advise
+from jasper.audio_measurement.evidence_reasons import (
+    REASON_COVERAGE_SHORT, REASON_NO_COMPARISON, REASON_NO_EARLIER_REFERENCE, REASON_NO_REFERENCE_TAKE,
+    REASON_NON_BEARING, REASON_REFERENCE_NOT_IN_SET, REASON_SEGMENT_MISSING, REASON_TOO_FEW_POSITIONS,
+    REASON_UNREADABLE, REFUSE_NO_BRANCH_DIAGNOSTIC, REFUSE_NO_INCUMBENT, REFUSE_NO_REAR_TAKES, TAKE_CURVES_NOT_BANKED,
+    EvidenceUnavailable, unavailable,
+)
+from jasper.audio_measurement.geometry.design_axis import on_design_axis
 from jasper.audio_measurement.geometry.rig import boundary_prior, read_declared_geometry
+from jasper.audio_measurement.response import impulse_reading
 from jasper.audio_measurement.response.band_ladders import (
     ARRIVAL_GAP_BAND_HZ, FRONT_GUARD_BANDS_HZ, LEVEL_BANDS_HZ, REAR_SCORE_BANDS_HZ,
 )
 from jasper.audio_measurement.response.gating import PHASE_GATE_LEAD_MS, f_trusted_floor_hz
 from jasper.audio_measurement.response.recorded_impulse import RecordedImpulse
-from jasper.active_speaker.rear.pair_evidence import (
-    ARRIVAL_GAP_MIN_BAND_HZ, arrival_gap_ms, confident_arrival_gap_s, gradient_residual_db,
-    pair_band_levels, rear_polarity, superposition_residual_db,
-)
 from jasper.audio_measurement.response.seat_figures import (
-    BAND_SOURCE_COVERAGE, FIGURE_FRACTION, IMPULSE_FFT_SIZE, across_positions, band_level_changes,
-    comparison_band, figure_level_db, late_energy_change, position_figures, reference_curve_db,
-    repeat_spread,
+    BAND_SOURCE_COVERAGE, FIGURE_FRACTION, IMPULSE_FFT_SIZE, across_positions, band_level_changes, comparison_band,
+    figure_level_db, late_energy_change, position_figures, reference_curve_db, repeat_spread,
 )
 from jasper.audio_measurement.response.series_stats import band_change_db
 from jasper.platform.json_fields import finite_float
-
-from ..tune.section_rules import Advisory, advise
-from jasper.audio_measurement.geometry.design_axis import on_design_axis
-from ..tune.incumbent import applied_profile_source
-from ..plan.spec import branch_target_ids_for
-from ..takes.capture_basis import capture_basis, compare_capture_basis, shaped_capture_basis
-from ..takes.pose_curve import WINDOW_UNGATED
-from ..takes.curves import parse_curve_complex, take_curve
-from ..takes.index import take_pose_kind
-from ..room.selection import SeatTake, analyzed_purpose_takes, purpose_take_records
-from ..room.views import room_ceiling
-from ..takes.captures import ON_AXIS_KEY_PREFIX, doc_pose_key
-from ..takes.round_inputs import ROUND_INPUT_ERRORS, RoundInputs, SetTakes, banked_round_of, comparands, round_inputs
-from ..takes.impulses import IMPULSES_KEY, TakeImpulsesUnreadable, impulse_for, take_impulses
-
 
 ROLE_INCUMBENT = "incumbent"
 ROLE_REAR_MUTED = "rear_muted"

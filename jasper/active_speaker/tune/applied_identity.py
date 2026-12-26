@@ -5,9 +5,8 @@
 
 from typing import Any, Mapping
 
+from jasper.active_speaker.plan.programs import CANDIDATE_LAYERS
 from jasper.audio_measurement.evidence_identity import json_fingerprint
-
-from ..plan.programs import CANDIDATE_LAYERS
 
 #: What every program plays through: the applied snapshot less each program's own layer (ADR-0420).
 BASE_LAYER = "base"

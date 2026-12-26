@@ -18,26 +18,14 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from jasper.platform.json_fields import finite_float, issue
-from .driver_protection import format_protection_hz, protection_highpass_floor_satisfied
-from .sweep_bounds import declared_protection_floor_hz, strictest_crossover_highpass_hz
-from .vocabulary import (
-    declaration_filter_type,
-    declaration_slope_db_per_octave,
-    same_declared_filter_type,
+from jasper.active_speaker.declaration.driver_protection import (
+    format_protection_hz, protection_highpass_floor_satisfied,
 )
-
-__all__ = [
-    "CROSSOVER_BELOW_DECLARED_FLOOR",
-    "CrossoverBelowDeclaredFloor",
-    "CrossoverDeclarationChange",
-    "CrossoverGeometry",
-    "assert_crossover_honours_declared_floor",
-    "declaration_change_for_candidate",
-    "declared_crossover_geometry",
-    "matching_declared_candidate_index",
-    "preset_crossover_geometry",
-]
+from jasper.active_speaker.declaration.sweep_bounds import declared_protection_floor_hz, strictest_crossover_highpass_hz
+from jasper.active_speaker.declaration.vocabulary import (
+    declaration_filter_type, declaration_slope_db_per_octave, same_declared_filter_type,
+)
+from jasper.platform.json_fields import finite_float, issue
 
 #: Frequencies this close are the same declared corner.
 FC_SAME_HZ_TOL = 0.05

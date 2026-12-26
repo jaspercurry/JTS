@@ -53,7 +53,7 @@ from jasper.active_speaker.rear.pair_evidence import POLARITY_INVERTED, POLARITY
 from jasper.audio_measurement.response.seat_figures import (
     BAND_SOURCE_DECLARED_GEOMETRY, BAND_SOURCE_MEASURED_DIP, band_level_changes,
 )
-from jasper.cli import round_views
+from jasper.active_speaker.rounds.bookkeeping import run_bookkeeping
 from tests.crossover_v2_fixtures import kept_impulses, smooth_pose_curve
 from tests.crossover_v2_banked_round import (
     SEAT_BAND_HZ, SEAT_GRID_HZ, _reopen, bank_round_beside, bank_seat_round,
@@ -383,7 +383,7 @@ def pair_round(tmp_path: Path, *, repeats: int = 2, missing: Sequence[int] = (),
 
 def packet_of(root: Path) -> tuple[dict, list[dict]]:
     inputs = round_inputs(root)
-    manifest_path, views = _bookkeeping(root, inputs.session_dir, round_views.run_bookkeeping)
+    manifest_path, views = _bookkeeping(root, inputs.session_dir, run_bookkeeping)
     return write_round_packet(root, manifest_path, views), views
 
 
@@ -673,7 +673,7 @@ def test_rear_views_banked_non_bearing_trial(summed_capture_bundle, covered_band
     write_manifest(bundle, program="rear/seat" if pose_kind == "seat" else "rear/express", groups=groups)
     _round_environment(bundle, applied=_SECTIONS[BASE_CANDIDATE])
     mark_state(bundle, "applied")
-    banked = bank_round_beside(bundle, campaign_root=tmp_path / "bank", view_runner=round_views.run_bookkeeping,
+    banked = bank_round_beside(bundle, campaign_root=tmp_path / "bank", view_runner=run_bookkeeping,
                         applied_profile_path=bundle / "applied-profile.json",
                         declared_geometry_path=bundle / "declared-geometry.json")
     entry, = json.loads((banked.path / "packet.json").read_text())["rear"]

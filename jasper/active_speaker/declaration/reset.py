@@ -12,11 +12,10 @@ import logging
 from pathlib import Path
 from typing import Any
 
+from jasper.active_speaker.declaration.draft import _design_draft_path
+from jasper.active_speaker.state_paths import baseline_profile_state_path
 from jasper.audio_measurement.geometry import rig as measurement_geometry
 from jasper.platform.log_event import log_event
-
-from .draft import _design_draft_path
-from ..state_paths import baseline_profile_state_path
 
 logger = logging.getLogger(__name__)
 
@@ -69,8 +68,3 @@ def clear_active_speaker_setup_state() -> dict[str, Any]:
     }
 
 
-__all__ = [
-    "ACTIVE_SPEAKER_SETUP_RESET_KIND",
-    "active_speaker_setup_state_paths",
-    "clear_active_speaker_setup_state",
-]

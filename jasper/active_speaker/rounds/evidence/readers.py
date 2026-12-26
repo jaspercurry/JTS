@@ -7,13 +7,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from jasper.audio_measurement.evidence_identity import (
-    EvidenceIdentityError,
-    json_fingerprint,
-)
-
-from ...diagnosis.feature_verdicts import FeatureVerdict, read_feature_verdicts
-from ...takes.round_inputs import CrossoverEvidencePacketError
+from jasper.active_speaker.diagnosis.feature_verdicts import FeatureVerdict, read_feature_verdicts
+from jasper.active_speaker.takes.round_inputs import CrossoverEvidencePacketError
+from jasper.audio_measurement.evidence_identity import EvidenceIdentityError, json_fingerprint
 
 #: Bumped when a reader that understood the previous version would misread this
 #: one, never merely because the document grew.

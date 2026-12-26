@@ -8,12 +8,11 @@ from collections import Counter
 from dataclasses import dataclass, fields, replace
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
-from .stops import (
-    AngleCaptureRequest, LateralWalkRefused, LevelPolicy, WALK_LEVEL_POLICY_INVALID,
-    request_for_preset,
+from jasper.active_speaker.plan.movers import MOVER_HUMAN
+from jasper.active_speaker.plan.programs import PURPOSE_SPEAKER, Preset, run_preset
+from jasper.active_speaker.run.stops import (
+    WALK_LEVEL_POLICY_INVALID, AngleCaptureRequest, LateralWalkRefused, LevelPolicy, request_for_preset,
 )
-from ..plan.programs import PURPOSE_SPEAKER, Preset, run_preset
-from ..plan.movers import MOVER_HUMAN
 
 
 @dataclass(frozen=True)

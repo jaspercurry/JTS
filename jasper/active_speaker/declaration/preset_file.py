@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from .preset import ActiveSpeakerConfigError, ActiveSpeakerPreset
+from jasper.active_speaker.declaration.preset import ActiveSpeakerConfigError, ActiveSpeakerPreset
 
 
 def load_active_speaker_preset(preset_path: Path) -> ActiveSpeakerPreset:

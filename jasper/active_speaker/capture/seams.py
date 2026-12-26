@@ -17,14 +17,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Mapping, Protocol
 
-from ..takes.manifest import RecordStore
-from .playback_transaction import PlaybackTransaction
-
-__all__ = [
-    "EngineSeams",
-    "SessionGraph",
-    "VolumeClaim",
-]
+from jasper.active_speaker.capture.playback_transaction import PlaybackTransaction
+from jasper.active_speaker.takes.manifest import RecordStore
 
 
 class SessionGraph(Protocol):

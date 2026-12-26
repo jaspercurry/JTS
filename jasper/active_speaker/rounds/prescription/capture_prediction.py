@@ -13,20 +13,21 @@ from typing import Any, Mapping
 
 import numpy as np
 
-from jasper.audio_measurement.response.alignment import fractional_shift
-from jasper.audio_measurement.response.gating import PHASE_GATE_LEAD_MS, f_trusted_floor_hz, f_valid_floor_hz, gated_segment
-from jasper.audio_measurement.evidence_identity import json_fingerprint
-from jasper.audio_measurement.response.series_stats import curve_difference, deviation_summary, magnitude_db
-from jasper.active_speaker.graph.running_graph import parse_running_graph
-from jasper.active_speaker.tune.candidate import MeasuredCrossoverCandidate, compile_candidate_config
+from jasper.active_speaker.crossover.corner_admissibility import recornered_preset
+from jasper.active_speaker.crossover.topology_prescription import candidate_topology
+from jasper.active_speaker.diagnosis.gate_sweep import N_FFT, REFERENCE_RUNG_MS
 from jasper.active_speaker.diagnosis.prediction_document import CAPTURE_PREDICTION_KIND
+from jasper.active_speaker.graph.running_graph import parse_running_graph
+from jasper.active_speaker.graph.transfer_change import GraphPredictionError, relative_branch_response
+from jasper.active_speaker.takes.captures import PoseCapture, capture_fingerprint, capture_row, select_capture_roles
+from jasper.active_speaker.tune.candidate import MeasuredCrossoverCandidate, compile_candidate_config
+from jasper.audio_measurement.evidence_identity import json_fingerprint
+from jasper.audio_measurement.response.alignment import fractional_shift
+from jasper.audio_measurement.response.gating import (
+    PHASE_GATE_LEAD_MS, f_trusted_floor_hz, f_valid_floor_hz, gated_segment,
+)
+from jasper.audio_measurement.response.series_stats import curve_difference, deviation_summary, magnitude_db
 from jasper.output.speaker_layout import measurement_target_id
-
-from ...crossover.corner_admissibility import recornered_preset
-from ...diagnosis.gate_sweep import N_FFT, REFERENCE_RUNG_MS
-from ...graph.transfer_change import GraphPredictionError, relative_branch_response
-from ...takes.captures import PoseCapture, capture_fingerprint, capture_row, select_capture_roles
-from ...crossover.topology_prescription import candidate_topology
 
 #: The branches a forecast composes, in the order it sums them.
 BRANCHES = ("woofer", "tweeter")

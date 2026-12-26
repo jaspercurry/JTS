@@ -4,12 +4,8 @@
 
 from __future__ import annotations
 
-from ...declaration.preset import (
-    ADJACENT_PAIRS_BY_WAY,
-    ActiveSpeakerConfigError,
-    ActiveSpeakerPreset,
-    CrossoverRegion,
-    lowest_driver_role,
+from jasper.active_speaker.declaration.preset import (
+    ADJACENT_PAIRS_BY_WAY, ActiveSpeakerConfigError, ActiveSpeakerPreset, CrossoverRegion, lowest_driver_role,
     required_driver_roles,
 )
 

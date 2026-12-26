@@ -16,12 +16,10 @@ from typing import Any
 
 import numpy as np
 
-from jasper.platform.atomic_io import atomic_write_bytes
-from jasper.audio_measurement.bundles import record_artifact
+from jasper.audio_measurement.bundles import BUNDLE_FILE_MODE, record_artifact
 from jasper.audio_measurement.response.recorded_impulse import RecordedImpulse
+from jasper.platform.atomic_io import atomic_write_bytes
 from jasper.platform.json_fields import sha256_file
-
-from jasper.audio_measurement.bundles import BUNDLE_FILE_MODE
 
 IMPULSES_DIR = "impulses"
 IMPULSES_KIND = "jts_speaker_take_impulses"

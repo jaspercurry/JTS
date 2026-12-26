@@ -10,7 +10,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from .preset import SUPPORTED_CROSSOVER_TYPES, SUPPORTED_LR_ORDERS, ActiveSpeakerConfigError
+from jasper.active_speaker.declaration.preset import (
+    SUPPORTED_CROSSOVER_TYPES, SUPPORTED_LR_ORDERS, ActiveSpeakerConfigError,
+)
 
 
 def _slope_to_lr_order(raw: Any) -> int | None:

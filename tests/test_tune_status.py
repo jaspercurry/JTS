@@ -31,7 +31,7 @@ from jasper.active_speaker.rounds.setup_steps import build_commissioning_view
 from jasper.active_speaker.takes import round_inputs as round_inputs_mod
 from jasper.active_speaker.rounds.evidence import document as evidence_packet_document, readers
 from jasper.active_speaker.plan.vocabulary import POLARITY_INVERT
-from jasper.active_speaker.rounds.evidence.offline_reads import CLASSIFICATION_ARTIFACT
+from jasper.active_speaker.takes.round_inputs import CLASSIFICATION_ARTIFACT
 from jasper.active_speaker.refusals import (
     REASON_MEASURE_SPL_CALIBRATION_REQUIRED, REASON_MEASUREMENT_BASELINE_UNAVAILABLE,
     REASON_REGISTRY, SETUP_CALLS,
@@ -45,7 +45,8 @@ from jasper.audio_measurement.mic.calibration import store_calibration
 from jasper.audio_measurement.evidence_reasons import TAKE_CURVES_NOT_BANKED, unavailable
 from jasper.audio_measurement.mic.household import save_household_mic
 from jasper.audio_measurement.geometry.rig import DeclaredGeometry
-from jasper.cli import round_views, tune
+from jasper.cli import tune
+from jasper.active_speaker.takes.round_inputs import default_out
 from jasper.cli._refusal import EXIT_REFUSED, EXIT_UNREADABLE
 from jasper.identity.reader import CROSSOVER_PAGE_PATH, SPEAKER_SETUP_PAGE_PATH
 from jasper.output.topology import OutputTopology
@@ -119,7 +120,7 @@ def _speaker_dirs(tmp_path: Path, *, classification: dict[str, Any] | None = Non
     session = _bundle(tmp_path / "live" if live else tmp_path / "bank" / "bundle")
     write_manifest(session)
     if classification is not None:
-        round_views.default_out(round_inputs_mod.round_inputs(session), session, CLASSIFICATION_ARTIFACT
+        default_out(round_inputs_mod.round_inputs(session), session, CLASSIFICATION_ARTIFACT
                                 ).write_text(json.dumps(classification))
     if not live:
         store_banked_evidence(session.parent.parent)
@@ -636,7 +637,6 @@ def test_rounds_lists_one_short_row_per_banked_round(tmp_path, monkeypatch, caps
     assert set(row) == {"round", "preset", "layout", "age_h", "result", "measured_applied_tune"}
     assert row["measured_applied_tune"] is True
     assert tune.build_parser().parse_args(_local(answer["next"][0]["call"])).round.endswith(row["round"])
-
 
 
 # --------------------------------------------------------------------------- #

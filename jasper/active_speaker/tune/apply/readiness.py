@@ -9,15 +9,12 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Mapping
 
-from jasper.platform.json_fields import issue as _issue
-from jasper.output.topology import OutputTopology, crossover_speaker_groups, topology_config_fingerprint
-
-from ...declaration.driver_fields import BASELINE_TOPOLOGY_CHANGED
-from ...graph.output_contract import (
-    CONTRACT_UNCONFIGURED,
-    classify_output_contract,
-    topology_allows_flat_dac_graph,
+from jasper.active_speaker.declaration.driver_fields import BASELINE_TOPOLOGY_CHANGED
+from jasper.active_speaker.graph.output_contract import (
+    CONTRACT_UNCONFIGURED, classify_output_contract, topology_allows_flat_dac_graph,
 )
+from jasper.output.topology import OutputTopology, crossover_speaker_groups, topology_config_fingerprint
+from jasper.platform.json_fields import issue as _issue
 
 
 def readiness_snapshot(

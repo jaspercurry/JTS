@@ -58,7 +58,7 @@ from jasper.web import correction_crossover_backend, correction_runtime, correct
 from jasper.web import correction_crossover_v2_apply as v2apply
 from jasper.active_speaker.plan.speaker_inputs import ensure_crossover_preview_ready
 from jasper.web import correction_crossover_v2_status as v2status
-from jasper.web.correction_crossover_v2_wired import WiredCaptureAnswer
+from jasper.audio_measurement.mic.wired_capture import WiredCaptureAnswer
 
 from tests._lock_holder import spawn_lock_holder
 from tests._log_events import event_fields, event_records, leaked_lines
@@ -1703,7 +1703,7 @@ def test_the_ceiling_defers_under_a_live_claim_and_offers_no_recovery(monkeypatc
 def test_graph_refusal_reaches_the_http_client_with_its_code_and_action(
     monkeypatch, route, handler_name,
 ):
-    from jasper.active_speaker.tune.compile import MeasurementGraphRefused
+    from jasper.active_speaker.declaration.driver_fields import MeasurementGraphRefused
     from jasper.web import correction_setup, correction_handlers
 
     def refuse(*args, **kwargs):

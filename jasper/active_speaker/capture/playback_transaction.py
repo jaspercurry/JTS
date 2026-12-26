@@ -16,12 +16,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 from jasper.audio_measurement.stimulus.playback import PlaybackObservation
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
-    from ..plan.spec import MeasureSpec
-
-__all__ = [
-    "PlaybackOutcome",
-    "PlaybackTransaction",
-]
+    from jasper.active_speaker.plan.spec import MeasureSpec
 
 
 @dataclass(frozen=True)

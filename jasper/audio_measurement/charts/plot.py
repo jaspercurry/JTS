@@ -12,11 +12,11 @@ from typing import Any, Mapping, Sequence
 
 import numpy as np
 
-from jasper.audio_measurement.response.magnitude import smooth_fractional_octave
+from jasper.audio_measurement.charts.display import merge_display_intervals, prepare_frequency_curve
 from jasper.audio_measurement.response.band_ladders import LOW_BANDS_HZ, PLOT_REFERENCE_BAND_HZ
+from jasper.audio_measurement.response.magnitude import smooth_fractional_octave
 from jasper.audio_measurement.response.series_stats import power_mean_db
 from jasper.platform.json_fields import finite_float
-from .display import merge_display_intervals, prepare_frequency_curve
 
 DEFAULT_REF_BAND_HZ = PLOT_REFERENCE_BAND_HZ
 
@@ -62,8 +62,8 @@ def render_frequency_view(
     band_hz: Sequence[float] | None = None, ref_band_hz: Sequence[float] = DEFAULT_REF_BAND_HZ,
     low_end: bool = False, ylim_db: Sequence[float] = (-20, 20), normalize: bool = False,
 ) -> None:
-    from matplotlib.figure import Figure  # lazy: optional plots extra
     from matplotlib.backends.backend_agg import FigureCanvasAgg  # lazy: optional plots extra
+    from matplotlib.figure import Figure  # lazy: optional plots extra
     from matplotlib.ticker import NullFormatter  # lazy: optional plots extra
 
     rows = [(run, curve) for run in view["runs"] for curve in run["series"]

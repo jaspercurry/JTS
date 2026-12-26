@@ -29,7 +29,8 @@ from jasper.active_speaker.tune.base import program_charge_db
 from jasper.active_speaker.crossover.alignment_prescription import (
     ALIGNMENT_PRESCRIPTION_KIND, ALIGNMENT_PRESCRIPTION_SCHEMA_VERSION,
 )
-from jasper.active_speaker.crossover.blend_prescription import BlendPrescriptionRefused, read_prescription_bytes
+from jasper.active_speaker.tune.section_rules import BlendPrescriptionRefused
+from jasper.active_speaker.crossover.blend_prescription import read_prescription_bytes
 from jasper.active_speaker.plan.vocabulary import POLARITY_INVERT, POLARITY_KEEP
 from jasper.active_speaker.declaration.commission_preset import resolve_commission_preset
 from jasper.active_speaker.declaration.crossover_preview import build_crossover_preview
@@ -63,10 +64,18 @@ from jasper.active_speaker.drivers.brief import (
 from jasper.active_speaker.room.fit import BRIEF_FIELDS, From, fit_room, room_brief
 from jasper.active_speaker.room.prescription import RoomPrescriptionRefused
 from jasper.active_speaker.takes.round_inputs import (
-    DESIGN_DRAFT_FILENAME, RoundSetRefused, RoundViewsError, banked_packet, default_take,
-    named_set_id, named_take_id, prescription_sources, read_run_manifest, round_inputs,
+    DESIGN_DRAFT_FILENAME,
+    RoundViewsError,
+    banked_packet,
+    default_take,
+    named_set_id,
+    named_take_id,
+    prescription_sources,
+    read_run_manifest,
+    round_inputs,
     with_records,
 )
+from jasper.active_speaker.takes.manifest import RoundSetRefused
 from jasper.active_speaker.tune.candidate import (
     REAR_TOPOLOGY_UNSUPPORTED, ROOM_MEDIAN_FIELD, MeasuredCrossoverCandidateError,
 )

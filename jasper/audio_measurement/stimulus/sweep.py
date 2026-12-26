@@ -16,8 +16,8 @@ import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from jasper.audio_measurement.stimulus.excitation import AUTOMATIC_MEASUREMENT_STIMULUS_PEAK_DBFS
 from jasper.platform.json_fields import finite_float
-from .excitation import AUTOMATIC_MEASUREMENT_STIMULUS_PEAK_DBFS
 
 if TYPE_CHECKING:
     import numpy as np

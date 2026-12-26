@@ -14,18 +14,9 @@ from __future__ import annotations
 
 import numpy as np
 
-from jasper.audio_measurement.response.magnitude import smooth_fractional_octave
 from jasper.audio_measurement.response.excess_phase import FEATURE_HALF_OCT, NEIGHBOURHOOD_OCT
+from jasper.audio_measurement.response.magnitude import smooth_fractional_octave
 from jasper.platform.biquad import biquad_coeffs
-
-__all__ = [
-    "CENTRE_SEARCH_OCT",
-    "DETREND_FRACTION",
-    "biquad_peaking",
-    "detrend",
-    "feature_q",
-    "read_feature",
-]
 
 #: The broad tilt removed before a feature's size is read. One octave leaves a
 #: ~1/6-octave feature essentially intact; a half-octave baseline would eat it.

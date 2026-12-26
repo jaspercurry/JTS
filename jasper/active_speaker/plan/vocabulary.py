@@ -10,14 +10,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Sequence
 
-from jasper.audio_measurement.evidence_identity import (
-    FingerprintedRecord,
-    json_fingerprint,
-)
+from jasper.active_speaker.declaration.crossover_section import CrossoverSection
+from jasper.audio_measurement.evidence_identity import json_fingerprint
+from jasper.audio_measurement.fingerprinted_record import FingerprintedRecord
 from jasper.platform.json_fields import require_finite
-
-from ..declaration.crossover_section import CrossoverSection
-
 
 SCHEMA_VERSION = 3
 
@@ -44,7 +40,6 @@ class CandidateFcDisagreementError(CrossoverV2ContractError):
     refusal_reason = "candidate_fc_disagreement"
 
 
-
 def _positive(value: Any, *, field_name: str) -> float:
     return require_finite(value, field=field_name, error=CrossoverV2ContractError, positive=True)
 
@@ -55,7 +50,6 @@ def _text(value: Any, *, field_name: str) -> str:
             f"{field_name} must be a non-empty trimmed string"
         )
     return value
-
 
 
 @dataclass(frozen=True, init=False)

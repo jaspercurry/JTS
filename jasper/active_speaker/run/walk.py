@@ -16,23 +16,17 @@ from dataclasses import dataclass, field, replace
 from itertools import groupby
 from typing import Mapping, Sequence
 
+from jasper.active_speaker.capture.session_volume import DEFAULT_WALL_CLOCK_CEILING_S, MAX_WALL_CLOCK_CEILING_S
+from jasper.active_speaker.plan.programs import (
+    MARK_DISTANCE_M, POSE_KIND_BEARING, POSE_KIND_BEHIND, POSE_KIND_CLOSE, POSE_KIND_SEAT, Pose,
+)
+from jasper.active_speaker.plan.spec import POSITION_ROLE_ONAX, MeasureSpec, PositionGeometry
+from jasper.active_speaker.plan.vocabulary import POSITION_AXIS_HORIZONTAL, CrossoverV2FlowError
+from jasper.active_speaker.refusals import CrossoverV2Refused
+from jasper.active_speaker.run.retakes import MAX_EXTRA_ATTEMPTS_PER_POSITION
+from jasper.active_speaker.run.words import millimetres
 from jasper.audio_measurement.geometry.rig import METERS_PER_INCH
 from jasper.output.speaker_layout import measurement_target_name
-from jasper.active_speaker.capture.session_volume import (
-    DEFAULT_WALL_CLOCK_CEILING_S,
-    MAX_WALL_CLOCK_CEILING_S,
-)
-
-from ..plan.programs import (
-    POSE_KIND_BEARING, POSE_KIND_BEHIND, POSE_KIND_CLOSE, POSE_KIND_SEAT, Pose,
-)
-from .words import millimetres
-from .retakes import MAX_EXTRA_ATTEMPTS_PER_POSITION
-from ..plan.vocabulary import POSITION_AXIS_HORIZONTAL, CrossoverV2FlowError
-from ..plan.spec import MeasureSpec
-from jasper.active_speaker.plan.programs import MARK_DISTANCE_M
-from jasper.active_speaker.plan.spec import POSITION_ROLE_ONAX, PositionGeometry
-from ..refusals import CrossoverV2Refused
 
 # Metadata/index budget; WAVs are stored per take. Supports 11 poses × 3 candidates × 3 levels.
 MAX_CAPTURE_PLAN_ATTEMPTS = 128

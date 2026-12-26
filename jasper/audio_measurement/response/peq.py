@@ -17,7 +17,6 @@ import numpy as np
 
 from jasper.audio_measurement.response.room_boundary import ROOM_BOUNDARY_DEFAULT_HZ, ROOM_FLOOR_HZ
 
-
 #: Below this magnitude a filter is cosmetic and is not placed, dB.
 MIN_FILTER_GAIN_DB: float = 0.5
 

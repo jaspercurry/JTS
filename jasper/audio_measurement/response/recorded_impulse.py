@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from ..stimulus.program import DEFAULT_VERIFY_TAIL_S
+from jasper.audio_measurement.stimulus.program import DEFAULT_VERIFY_TAIL_S
 
 
 @dataclass(frozen=True)

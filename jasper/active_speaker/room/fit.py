@@ -17,11 +17,10 @@ from typing import Any, NamedTuple
 
 import numpy as np
 
-from jasper.audio_measurement.response.peq import MIN_FILTER_GAIN_DB, PEQ, design_peq
+from jasper.active_speaker.room.analysis import RoomMedian, room_composition
 from jasper.active_speaker.room.limits import admit_boost
-
-from ..tune.section_rules import BriefRefused
-from .analysis import RoomMedian, room_composition
+from jasper.active_speaker.tune.section_rules import BriefRefused
+from jasper.audio_measurement.response.peq import MIN_FILTER_GAIN_DB, PEQ, design_peq
 
 BOOST_MODES = ("none", "admitted", "any")
 _DESIGNER = inspect.signature(design_peq).parameters

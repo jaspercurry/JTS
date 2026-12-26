@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from .driver_fields import coerce_finite_float
+from jasper.active_speaker.declaration.driver_fields import coerce_finite_float
 
 #: Active-speaker test-signal level envelope, dBFS.
 MIN_TEST_LEVEL_DBFS = -80.0

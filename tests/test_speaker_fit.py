@@ -59,6 +59,7 @@ from jasper.audio_measurement.program_analysis.model import (
 )
 from jasper.active_speaker.tuning_calls import tune_call
 from jasper.cli import round_views, tune
+from jasper.active_speaker.rounds.bookkeeping import run_bookkeeping
 from tests.crossover_v2_banked_round import bank_executor_take, bank_measure_round, bank_round_beside
 from tests.engine_twin import FakeRecords
 from jasper.active_speaker.rounds.evidence.document import EVIDENCE_KEY
@@ -967,7 +968,7 @@ def test_banked_speaker_packet_fits_every_selected_pose_and_role(
                                        "kind": BASELINE_PROFILE_KIND, "artifact_schema_version": SCHEMA_VERSION}))
     mark_state(inputs.session_dir, "applied")
     banked = bank_round_beside(inputs.session_dir, campaign_root=tmp_path / "bank", design_draft_path=root / "design-draft.json", applied_profile_path=applied_path,
-                        view_runner=round_views.run_bookkeeping)
+                        view_runner=run_bookkeeping)
     packet = json.loads((banked.path / "packet.json").read_text())
     expected = {(g["set_id"], t["take_id"], t["pose"]["azimuth_deg"], g["capture_basis"]["role"])
                 for g in manifest["sets"] for t in g["takes"] if t["selected"]}

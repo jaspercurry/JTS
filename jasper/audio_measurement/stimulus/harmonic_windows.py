@@ -11,7 +11,7 @@ from collections.abc import Sequence
 
 import numpy as np
 
-from .sweep import SweepMeta
+from jasper.audio_measurement.stimulus.sweep import SweepMeta
 
 # How far a harmonic window reaches from its center, as a fraction of the
 # distance to the NEAREST neighbouring order's center. Below 0.5, so two

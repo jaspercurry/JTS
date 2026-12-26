@@ -6,33 +6,22 @@ from __future__ import annotations
 
 from typing import Any, Collection, Mapping, Sequence
 
+from jasper.active_speaker.declaration.crossover_section import CrossoverSection
+from jasper.active_speaker.declaration.preset import (
+    ActiveSpeakerConfigError, ActiveSpeakerPreset, required_driver_roles,
+)
+from jasper.active_speaker.graph.emit.filters import _crossover_filter_name, _driver_linearization_chain_names
+from jasper.active_speaker.graph.emit.topology import (
+    _bass_management_active, _channels_for_role, _ordered_regions, _output_count, role_polarity,
+)
+from jasper.active_speaker.graph.names import (
+    bass_management_hp_name, driver_baseline_gain_name, driver_baseline_limiter_name, driver_delay_name,
+    driver_limiter_name, output_commission_mute_name, program_protection_name, sub_baseline_gain_name,
+    sub_baseline_limiter_name, sub_lowpass_name,
+)
 from jasper.camilla.emit import emit_mixer, mono_sum_sources
 from jasper.fanin.coupling import RING_A_CHANNELS
 from jasper.output.speaker_layout import measurement_target_id
-
-from ..names import (
-    bass_management_hp_name,
-    driver_baseline_gain_name,
-    driver_baseline_limiter_name,
-    driver_delay_name,
-    driver_limiter_name,
-    output_commission_mute_name,
-    program_protection_name,
-    sub_baseline_gain_name,
-    sub_baseline_limiter_name,
-    sub_lowpass_name,
-)
-from ...declaration.preset import ActiveSpeakerConfigError, ActiveSpeakerPreset, required_driver_roles
-
-from ...declaration.crossover_section import CrossoverSection
-from .filters import _crossover_filter_name, _driver_linearization_chain_names
-from .topology import (
-    _bass_management_active,
-    _channels_for_role,
-    _ordered_regions,
-    _output_count,
-    role_polarity,
-)
 
 
 def _mixer_sources(side: str, layout: str) -> list[tuple[int, float, bool]]:

@@ -15,17 +15,11 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from jasper.output.speaker_layout import (
-    ADJACENT_PAIRS_BY_MAIN_MODE,
-    DEFAULT_SUB_CROSSOVER_HZ,
-    MAIN_DRIVER_ROLES_BY_MODE,
-    OUTPUT_VARIANT_SCHEMA_VERSION,
-    SUB_CROSSOVER_HZ_HI,
-    SUB_CROSSOVER_HZ_LO,
-    SUPPORTED_OUTPUT_VARIANTS,
-    WAY_COUNT_BY_MAIN_MODE,
-)
 from jasper.audio_measurement.stimulus.ramp import RAMP_MARGIN_DB
+from jasper.output.speaker_layout import (
+    ADJACENT_PAIRS_BY_MAIN_MODE, DEFAULT_SUB_CROSSOVER_HZ, MAIN_DRIVER_ROLES_BY_MODE, OUTPUT_VARIANT_SCHEMA_VERSION,
+    SUB_CROSSOVER_HZ_HI, SUB_CROSSOVER_HZ_LO, SUPPORTED_OUTPUT_VARIANTS, WAY_COUNT_BY_MAIN_MODE,
+)
 from jasper.platform.json_fields import CodedFieldError, JsonFields
 
 SCHEMA_VERSION = 1

@@ -16,19 +16,19 @@ from typing import Any, NamedTuple
 
 import numpy as np
 
+from jasper.active_speaker.plan.programs import POSE_KIND_BEARING, POSE_KIND_SEAT
+from jasper.active_speaker.takes.curves import OWN_WINDOW, program_window, take_curve
+from jasper.active_speaker.takes.evidence_store import EVIDENCE_ROOT
+from jasper.active_speaker.takes.impulses import (
+    IMPULSES_KEY, TakeImpulse, TakeImpulsesUnreadable, impulse_for, take_impulses,
+)
+from jasper.active_speaker.takes.index import measurement_documents, played_graph_fingerprint, take_pose_kind
+from jasper.active_speaker.takes.round_inputs import (
+    NO_ROUND_ARTIFACTS_REASON, RoundViewsError, round_artifact_dir, round_inputs,
+)
 from jasper.audio_measurement.evidence_identity import json_fingerprint
 from jasper.audio_measurement.evidence_reasons import TAKE_CURVES_NOT_BANKED, EvidenceUnavailable
 from jasper.platform.json_fields import finite_float
-
-from ..plan.programs import POSE_KIND_BEARING, POSE_KIND_SEAT
-from .evidence_store import EVIDENCE_ROOT
-from .curves import OWN_WINDOW, program_window, take_curve
-from .index import measurement_documents, played_graph_fingerprint, take_pose_kind
-from .round_inputs import (
-    NO_ROUND_ARTIFACTS_REASON, RoundViewsError, round_artifact_dir, round_inputs,
-)
-from .impulses import IMPULSES_KEY, TakeImpulse, TakeImpulsesUnreadable, impulse_for, take_impulses
-
 
 REFUSE_NO_CAPTURES = "round_no_captures"
 REFUSE_RADIATED_BAND_MISSING = "round_radiated_band_missing"

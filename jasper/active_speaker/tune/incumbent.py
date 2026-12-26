@@ -8,14 +8,10 @@ from pathlib import Path
 from typing import Any
 
 from jasper.active_speaker.tune.applied import (
-    load_applied_baseline_profile_state,
-    profile_blend_correction,
-    profile_driver_corrections,
-    profile_linearization,
+    load_applied_baseline_profile_state, profile_blend_correction, profile_driver_corrections, profile_linearization,
 )
-from jasper.platform.json_fields import as_mapping, finite_float
-
 from jasper.audio_measurement.evidence_reasons import FIELD_MALFORMED, SOURCE_UNREADABLE, absence, read_json
+from jasper.platform.json_fields import as_mapping, finite_float
 
 
 def read_applied_profile(path: Path | None) -> tuple[dict[str, Any] | None, str, str]:

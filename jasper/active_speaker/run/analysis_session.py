@@ -6,41 +6,26 @@ from __future__ import annotations
 
 import logging
 from dataclasses import replace
-from typing import (
-    Any,
-    Callable,
-    Mapping,
-    Protocol,
-    Sequence,
-)
+from typing import Any, Callable, Mapping, Protocol, Sequence
 
-from jasper.active_speaker.tune import applied as baseline_profile
-from jasper.active_speaker.declaration.crossover_section import CrossoverSection
-from jasper.active_speaker.run import take_verdict as _dispatch
-from jasper.active_speaker.run import analysis_record as _planning
 from jasper.active_speaker.crossover import analysis_priors as _priors
+from jasper.active_speaker.crossover.alignment_prescription import alignment_delay_search_bounds_us
+from jasper.active_speaker.crossover.summed_alignment import _unreadable
+from jasper.active_speaker.declaration.crossover_section import CrossoverSection
 from jasper.active_speaker.plan import stimuli as _programs
-from jasper.active_speaker.run.walk import (
-    CloudPositionPrompt,
-    position_angle_deg,
-    position_elevation_deg,
-)
-from jasper.active_speaker.plan.vocabulary import CrossoverV2FlowError
 from jasper.active_speaker.plan.phases import PHASE_CHECK, PHASE_LATERAL, PHASE_MEASURE
 from jasper.active_speaker.plan.spec import MeasureSpec
+from jasper.active_speaker.plan.vocabulary import CrossoverV2FlowError
 from jasper.active_speaker.refusals import TakeVerdict
+from jasper.active_speaker.run import analysis_record as _planning, take_verdict as _dispatch
+from jasper.active_speaker.run.walk import CloudPositionPrompt, position_angle_deg, position_elevation_deg
+from jasper.active_speaker.tune import applied as baseline_profile
 from jasper.audio_measurement.geometry.design_axis import on_design_axis
-from jasper.active_speaker.crossover.summed_alignment import _unreadable
-from jasper.audio_measurement.stimulus.program import ExcitationProgram, RoleBand
 from jasper.audio_measurement.program_analysis.model import (
-    AppliedAlignment,
-    MeasurementGeometry,
-    MeasurementPriors,
-    ProgramAnalysis,
+    AppliedAlignment, MeasurementGeometry, MeasurementPriors, ProgramAnalysis,
 )
+from jasper.audio_measurement.stimulus.program import ExcitationProgram, RoleBand
 from jasper.platform.log_event import log_event
-
-from ..crossover.alignment_prescription import alignment_delay_search_bounds_us
 
 logger = logging.getLogger(__name__)
 

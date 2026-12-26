@@ -12,20 +12,12 @@ from typing import Any
 import numpy as np
 from scipy.signal import group_delay as _scipy_group_delay
 
+from jasper.active_speaker.diagnosis.feature_optics import biquad_peaking
 from jasper.audio_measurement.response.excess_phase import (
-    ExcessPhase,
-    _apply,
-    add_delayed_copy,
-    biquad_allpass,
-    egd_excursion,
-    excess_group_delay,
-    gate,
-    injection_excess_gd,
+    ExcessPhase, _apply, add_delayed_copy, biquad_allpass, egd_excursion, excess_group_delay, gate, injection_excess_gd,
     tau_for_first_null_ms,
 )
 from jasper.audio_measurement.response.gating import PHASE_GATE_LEAD_MS
-
-from ..feature_optics import biquad_peaking
 
 CONTROL_PEAKING_GAIN_DB = 2.0
 CONTROL_PEAKING_Q = 2.0

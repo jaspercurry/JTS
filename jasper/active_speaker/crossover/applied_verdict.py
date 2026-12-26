@@ -8,10 +8,11 @@ from __future__ import annotations
 
 from typing import Any, Mapping
 
+from jasper.active_speaker.declaration.driver_fields import coerce_finite_float
+from jasper.active_speaker.declaration.preset import (
+    ActiveSpeakerConfigError, ActiveSpeakerPreset, required_driver_roles,
+)
 from jasper.platform.json_fields import as_mapping
-
-from ..declaration.driver_fields import coerce_finite_float
-from ..declaration.preset import ActiveSpeakerConfigError, ActiveSpeakerPreset, required_driver_roles
 
 TUNING_OWNERS = frozenset({"manual", "automatic"})
 

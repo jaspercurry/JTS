@@ -13,18 +13,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-from jasper.platform.atomic_io import CONFIG_FILE_MODE, atomic_write_text
-from jasper.camilla.apply import same_config_file, dsp_writer_lock
-from jasper.platform.paths import CANONICAL_CAMILLA_CONFIG_DIR as DEFAULT_CONFIG_DIR, camilla_statefile
 from jasper.active_speaker.graph.ring_wire import capture_kwargs_for_coupling
+from jasper.camilla.apply import dsp_writer_lock, same_config_file
+from jasper.platform.atomic_io import CONFIG_FILE_MODE, atomic_write_text
 from jasper.platform.log_event import log_event
+from jasper.platform.paths import CANONICAL_CAMILLA_CONFIG_DIR as DEFAULT_CONFIG_DIR, camilla_statefile
 from jasper.sound.profile import (
-    PROFILE_PATH,
-    SoundProfile,
-    build_sound_filters,
-    build_sound_filter_slots,
-    load_profile,
-    save_profile,
+    PROFILE_PATH, SoundProfile, build_sound_filter_slots, build_sound_filters, load_profile, save_profile,
 )
 from jasper.sound.settings import SoundSettings, load_sound_settings, output_trim_db
 
@@ -116,9 +111,7 @@ class StatefileCamillaController:
     async def get_config_file_path(
         self, *, best_effort: bool = False
     ) -> str | None:
-        from jasper.active_speaker.graph.proof.loaded_graph import (
-            read_camilla_statefile_config_path,
-        )
+        from jasper.active_speaker.graph.proof.loaded_graph import read_camilla_statefile_config_path
 
         return read_camilla_statefile_config_path(self.statefile_path)
 
@@ -143,9 +136,7 @@ def _render_saved_dsp_on_carrier(
     """Compose persisted program DSP onto ``base_config_path``. ``write``
     controls the DSP config file; reconcile's dry run leaves it off."""
 
-    from jasper.active_speaker.tune.apply.carrier import (
-        CarrierCannotHostEq, carrier_for_loaded_config,
-    )
+    from jasper.active_speaker.tune.apply.carrier import CarrierCannotHostEq, carrier_for_loaded_config
 
     config_path = Path(config_dir)
     selected_profile = profile if profile is not None else load_profile(profile_path)
@@ -217,10 +208,10 @@ async def load_profile_config(
 ) -> tuple[Any, Path, SoundProfile]:
     """Render and load ``profile`` on top of the currently loaded DSP graph, and
     optionally persist it."""
-    from jasper.camilla.apply import apply_dsp_config
     from jasper.active_speaker.graph.emit.flat import sound_audition_config_path, sound_config_path
     from jasper.active_speaker.tune.apply.carrier import ReemitResult, carrier_for_loaded_config
     from jasper.active_speaker.tune.apply.live_edit import does_live_edits, plan_live_edit_for
+    from jasper.camilla.apply import apply_dsp_config
 
     config_path = Path(config_dir)
     config_path.mkdir(parents=True, exist_ok=True)
@@ -334,9 +325,9 @@ async def reconcile_current_dsp(
     (``transport=statefile`` on the result line). There is no retry ladder.
     """
 
-    from jasper.camilla.client import CamillaConfigRejected, CamillaUnavailable
     from jasper.active_speaker.graph.emit.flat import sound_audition_config_path, sound_config_path
     from jasper.active_speaker.tune.apply.carrier import CarrierCannotHostEq
+    from jasper.camilla.client import CamillaConfigRejected, CamillaUnavailable
 
     config_path = Path(config_dir)
     profile = load_profile(profile_path)

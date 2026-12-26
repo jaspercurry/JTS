@@ -16,11 +16,11 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from . import series_stats
-from .magnitude import smooth_fractional_octave
-from .deconv import magnitude_response
-from .excess_phase import PHASE_NFFT, excess_group_delay, local_group_delay_s
-from .gating import analytic_envelope, f_trusted_floor_hz, gated_segment
+from jasper.audio_measurement.response import series_stats
+from jasper.audio_measurement.response.deconv import magnitude_response
+from jasper.audio_measurement.response.excess_phase import PHASE_NFFT, excess_group_delay, local_group_delay_s
+from jasper.audio_measurement.response.gating import analytic_envelope, f_trusted_floor_hz, gated_segment
+from jasper.audio_measurement.response.magnitude import smooth_fractional_octave
 
 #: ISO 3382-1's start of an impulse: the first sample within this of its peak.
 ONSET_BELOW_PEAK_DB = 20.0

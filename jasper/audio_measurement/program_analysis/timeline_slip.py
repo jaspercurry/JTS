@@ -17,15 +17,6 @@ from typing import Sequence
 
 import numpy as np
 
-__all__ = [
-    "GLITCH_INPUT_TIMELINE_SLIP",
-    "SLIP_GATE_SAMPLES",
-    "STEP_RSS_RATIO",
-    "TimelineStepFit",
-    "fit_timeline_step",
-    "slip_rejects_capture",
-]
-
 #: Distinct from the spread guard's ``residual_desync``: one name for two instruments would
 #: leave a reader unable to tell which fired.
 GLITCH_INPUT_TIMELINE_SLIP = "timeline_slip"

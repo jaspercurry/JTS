@@ -7,17 +7,13 @@ from __future__ import annotations
 import math
 from typing import Any
 
+from jasper.active_speaker.diagnosis.feature_verdicts import (
+    LAB_ROW_FIELDS, LAB_ROW_NOT_AN_UNCERTAINTY, LAB_ROW_UNCERTAINTY, read_feature_verdicts,
+)
+from jasper.active_speaker.rounds.prescription.contract import CONTRACT_COMMAND
+from jasper.active_speaker.takes.round_inputs import CLASSIFICATION_ARTIFACT, HARMONICS_ARTIFACT, RoundInputs, view_path
 from jasper.audio_measurement.evidence_reasons import absence, read_json, unavailable
 from jasper.platform.json_fields import as_mapping
-
-from ...diagnosis.feature_verdicts import (
-    LAB_ROW_FIELDS,
-    LAB_ROW_NOT_AN_UNCERTAINTY,
-    LAB_ROW_UNCERTAINTY,
-    read_feature_verdicts,
-)
-from ..prescription.contract import CONTRACT_COMMAND
-from ...takes.round_inputs import CLASSIFICATION_ARTIFACT, HARMONICS_ARTIFACT, RoundInputs, view_path
 
 
 def copy_allowed(

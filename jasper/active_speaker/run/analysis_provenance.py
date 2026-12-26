@@ -9,18 +9,17 @@ from dataclasses import asdict
 from typing import Any, Mapping, Sequence
 
 from jasper.active_speaker.declaration.preset import SIDES_BY_LAYOUT
+from jasper.active_speaker.plan.programs import MARK_DISTANCE_M, POSE_KIND_SEAT
+from jasper.active_speaker.plan.spec import CANDIDATE_SCOPES
+from jasper.active_speaker.run.analysis_record import analysis_json
+from jasper.active_speaker.takes.curve_records import analysis_curve_records
+from jasper.active_speaker.takes.pose_curve import WINDOW_GATED, WINDOW_UNGATED
 from jasper.audio_measurement.evidence_identity import json_fingerprint
 from jasper.audio_measurement.geometry.rig import DeclaredGeometry
-from jasper.audio_measurement.stimulus.program import ExcitationProgram, KIND_SWEEP, KIND_SUMMED_SWEEP
-from jasper.audio_measurement.program_analysis.summary import analysis_diagnostic_summary
 from jasper.audio_measurement.geometry.trusted_band import trusted_band
+from jasper.audio_measurement.program_analysis.summary import analysis_diagnostic_summary
+from jasper.audio_measurement.stimulus.program import KIND_SUMMED_SWEEP, KIND_SWEEP, ExcitationProgram
 from jasper.platform.json_fields import finite_json
-from ..plan.programs import POSE_KIND_SEAT
-from ..plan.spec import CANDIDATE_SCOPES
-from .analysis_record import analysis_json
-from ..takes.pose_curve import WINDOW_GATED, WINDOW_UNGATED
-from jasper.active_speaker.plan.programs import MARK_DISTANCE_M
-from jasper.active_speaker.takes.curve_records import analysis_curve_records
 
 
 def analysis_blocks(

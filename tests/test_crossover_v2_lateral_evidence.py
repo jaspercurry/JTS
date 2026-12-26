@@ -15,7 +15,7 @@ from jasper.active_speaker.takes import pose_curve
 from jasper.active_speaker.plan.phases import PHASE_CHECK, PHASE_LATERAL, PHASE_MEASURE
 from jasper.audio_measurement.response import evidence_grid
 from jasper.audio_measurement.response.evidence_grid import lateral_evidence_grid_hz
-from jasper.active_speaker.run.runner import prepare_plan_captures
+from jasper.active_speaker.run.schedule import prepare_plan_captures
 from jasper.audio_measurement.program_analysis.model import DriverResponse
 
 from tests.crossover_v2_fixtures import (

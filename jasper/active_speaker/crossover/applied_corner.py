@@ -10,13 +10,7 @@ from typing import Any, Mapping
 
 from jasper.active_speaker.declaration.crossover_section import sections_by_role
 from jasper.active_speaker.declaration.preset import ActiveSpeakerConfigError, ActiveSpeakerPreset, CrossoverRegion
-
-from ..plan.vocabulary import CandidateAcousticContext, CrossoverV2ContractError
-
-__all__ = [
-    "profile_crossover_fc_hz",
-    "profile_crossover_regions",
-]
+from jasper.active_speaker.plan.vocabulary import CandidateAcousticContext, CrossoverV2ContractError
 
 
 def profile_crossover_regions(profile: Mapping[str, Any] | None) -> tuple[CrossoverRegion, ...]:

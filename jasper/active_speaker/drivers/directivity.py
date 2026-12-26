@@ -15,17 +15,17 @@ from typing import Any, Mapping
 
 import numpy as np
 
-from jasper.active_speaker.drivers.off_axis import PositionCurve, directivity_table
 from jasper.active_speaker.drivers.envelope import DEFAULT_ENVELOPE_GRID_HZ
+from jasper.active_speaker.drivers.off_axis import PositionCurve, directivity_table
 from jasper.active_speaker.plan.programs import POSE_KIND_BEARING
+from jasper.active_speaker.takes.curves import measured_curve_band, take_curve
+from jasper.active_speaker.takes.manifest import RoundSetRefused
+from jasper.active_speaker.takes.pose_curve import WINDOW_GATED
+from jasper.active_speaker.takes.pose_label import position_label
+from jasper.active_speaker.takes.round_inputs import SetTakes
+from jasper.audio_measurement.evidence_reasons import REASON_NO_REFERENCE_TAKE, REASON_TOO_FEW_POSITIONS
 from jasper.audio_measurement.response.band_ladders import SPEC_BAND_EDGES_HZ, band_ladder_name
 from jasper.audio_measurement.response.evidence_grid import LATERAL_EVIDENCE_POINTS_PER_OCTAVE
-from jasper.audio_measurement.evidence_reasons import REASON_NO_REFERENCE_TAKE, REASON_TOO_FEW_POSITIONS
-
-from ..takes.pose_label import position_label
-from ..takes.pose_curve import WINDOW_GATED
-from ..takes.curves import measured_curve_band, take_curve
-from ..takes.round_inputs import RoundSetRefused, SetTakes
 
 
 def _pose(take: Mapping[str, Any]) -> dict[str, Any]:

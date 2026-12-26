@@ -13,9 +13,7 @@ from typing import Any
 
 import numpy as np
 
-from jasper.audio_measurement.charts.zero_db_band import (
-    graded_lo_hz, reference_band_hz, reference_level_db,
-)
+from jasper.audio_measurement.charts.zero_db_band import graded_lo_hz, reference_band_hz, reference_level_db
 from jasper.audio_measurement.response.band_ladders import SPEC_BAND_EDGES_HZ
 from jasper.audio_measurement.response.series_stats import power_mean_across_db, power_mean_db
 

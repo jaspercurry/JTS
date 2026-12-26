@@ -13,20 +13,15 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from jasper.active_speaker.diagnosis.features.captures import ADMISSIBLE_PHASES
+from jasper.active_speaker.plan.programs import PURPOSE_SPEAKER
+from jasper.active_speaker.takes.captures import PoseCapture, document_capture_id, radiated_band_of, record_captures
+from jasper.active_speaker.takes.impulses import IMPULSES_KEY
+from jasper.active_speaker.takes.index import Measurement, measurement_documents, record_path
+from jasper.active_speaker.takes.manifest import kept_measurements
 from jasper.audio_measurement.evidence_reasons import (
-    NO_ADMISSIBLE_CAPTURES,
-    NO_KEPT_TAKES,
-    ROUND_SHAPE_INADMISSIBLE,
-    TAKE_CURVES_NOT_BANKED,
-    EvidenceUnavailable,
+    NO_ADMISSIBLE_CAPTURES, NO_KEPT_TAKES, ROUND_SHAPE_INADMISSIBLE, TAKE_CURVES_NOT_BANKED, EvidenceUnavailable,
 )
-
-from ...plan.programs import PURPOSE_SPEAKER
-from ...takes.manifest import kept_measurements
-from ...takes.index import Measurement, measurement_documents, record_path
-from ...takes.captures import PoseCapture, document_capture_id, radiated_band_of, record_captures
-from ...takes.impulses import IMPULSES_KEY
-from .captures import ADMISSIBLE_PHASES
 
 
 def load_kept_captures(bundle_dir: Path) -> tuple[PoseCapture, ...]:

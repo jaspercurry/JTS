@@ -79,20 +79,6 @@ def test_only_a_declared_hard_band_can_refuse_a_corner():
     ) == FC_REJECT_ABOVE_LOWER_DRIVER_BAND
 
 
-def test_the_refusal_vocabulary_is_exactly_the_two_damage_stops():
-    """The retired code is gone from the vocabulary, not merely unreachable."""
-    from jasper.active_speaker.crossover import corner_admissibility
-
-    assert not hasattr(corner_admissibility, "FC_REJECT_OUTSIDE_SEARCH_BAND")
-    assert not hasattr(corner_admissibility, "resolve_fc_search_band")
-    assert not hasattr(corner_admissibility, "FcSearchBand")
-    assert set(corner_admissibility.__all__) == {
-        "FC_REJECT_ABOVE_LOWER_DRIVER_BAND",
-        "FC_REJECT_BELOW_DECLARED_FLOOR",
-        "recornered_preset",
-    }
-
-
 # --- declared driver facts resolve by measurement target (ADR-0384) ----------
 
 _MONO, _STEREO = (_rear_pair(layout)[1].to_dict() for layout in ("mono", "stereo"))

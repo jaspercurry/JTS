@@ -21,8 +21,9 @@ from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
 from jasper.active_speaker.bass.fit import bass_enclosures
 from jasper.active_speaker.tune.bank import BankedCandidate, CandidateBankRefusal, publish_authored_candidate
 from jasper.active_speaker.tune.base import named_base, program_charge_db
-from jasper.active_speaker.rounds.setup_steps import programs_for_topology
-from jasper.active_speaker.crossover.blend_prescription import BlendPrescriptionRefused, read_prescription_bytes
+from jasper.active_speaker.plan.programs import programs_for_topology
+from jasper.active_speaker.tune.section_rules import BlendPrescriptionRefused
+from jasper.active_speaker.crossover.blend_prescription import read_prescription_bytes
 from jasper.active_speaker.crossover.corner_rank import rank_corners
 from jasper.active_speaker.takes.round_inputs import CrossoverEvidencePacketError
 from jasper.active_speaker.rounds.evidence.document import contract_currency, round_evidence
@@ -36,17 +37,23 @@ from jasper.active_speaker.rounds.prescription.judge import (
     section_contract, unnamed_base, vary_document,
 )
 from jasper.active_speaker.rear.preview import summary_rows
-from jasper.active_speaker.room.prescription import (
-    ROOM_MEDIAN_UNAVAILABLE, RoomMedian, RoomPrescriptionRefused, read_room_median,
-)
+from jasper.active_speaker.room.prescription import ROOM_MEDIAN_UNAVAILABLE, RoomPrescriptionRefused, read_room_median
+from jasper.active_speaker.room.analysis import RoomMedian
 from jasper.active_speaker.room.views import room_median_sha256
 from jasper.active_speaker.takes.captures import (
     REFUSE_NO_CAPTURES, REFUSE_ROLE_NOT_RECORDED, discover_captures,
 )
 from jasper.active_speaker.takes.round_inputs import (
-    RoundInputs, RoundSetRefused, SetTakes, default_out, named_set_id, prescription_sources,
-    resolve_set, round_inputs, subject,
+    RoundInputs,
+    SetTakes,
+    default_out,
+    named_set_id,
+    prescription_sources,
+    resolve_set,
+    round_inputs,
+    subject,
 )
+from jasper.active_speaker.takes.manifest import RoundSetRefused
 from jasper.active_speaker.tune.candidate import MeasuredCrossoverCandidateError
 from jasper.active_speaker.graph.output_contract import topology_rear_cabinets
 from jasper.active_speaker.declaration.preset import SIDES_BY_LAYOUT

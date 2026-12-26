@@ -10,13 +10,12 @@ import json
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+from jasper.active_speaker.graph.proof.loaded_graph import read_camilla_statefile_config_path
+from jasper.active_speaker.plan.programs import PROGRAM_DOCUMENT_ORDER, PURPOSE_SPEAKER
+from jasper.active_speaker.state_paths import baseline_profile_state_path
 from jasper.bass_extension.dynamic import validate_dynamic_bass_descriptor
 from jasper.camilla.apply import same_config_file
 from jasper.output.topology import canonical_fingerprint as _fingerprint
-
-from ..plan.programs import PROGRAM_DOCUMENT_ORDER, PURPOSE_SPEAKER
-from ..state_paths import baseline_profile_state_path
-from ..graph.proof.loaded_graph import read_camilla_statefile_config_path
 
 SCHEMA_VERSION = 1
 BASELINE_PROFILE_KIND = "jts_active_speaker_baseline_profile_candidate"

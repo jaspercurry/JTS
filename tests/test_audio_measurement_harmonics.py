@@ -7,11 +7,8 @@ import math
 import numpy as np
 import pytest
 
-from jasper.audio_measurement.response.magnitude import (
-    THIRD_OCTAVE_BASS_BANDS_HZ,
-    band_levels_from_magnitude,
-    thd_curve,
-)
+from jasper.audio_measurement.response.band_ladders import THIRD_OCTAVE_BASS_BANDS_HZ
+from jasper.audio_measurement.response.magnitude import band_levels_from_magnitude, thd_curve
 from jasper.audio_measurement.response.deconv import (
     HarmonicWindowOutOfRange,
     extract_harmonic_ir,

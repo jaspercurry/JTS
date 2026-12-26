@@ -12,11 +12,11 @@ from typing import Any, NoReturn
 
 import numpy as np
 
-from ..graph.branch_chain import chain_response
-from ..graph.branch_target import SIGNIFICANT_GAIN_DB, STOPBAND_GAIN_MARGIN_OCTAVES, octave_scaled
-from .section_rules import refuse
-from ..declaration.draft import load_design_draft
-from ..declaration.driver_protection import declared_protection_highpass_floor_hz
+from jasper.active_speaker.declaration.draft import load_design_draft
+from jasper.active_speaker.declaration.driver_protection import declared_protection_highpass_floor_hz
+from jasper.active_speaker.graph.branch_chain import chain_response
+from jasper.active_speaker.graph.branch_target import SIGNIFICANT_GAIN_DB, STOPBAND_GAIN_MARGIN_OCTAVES, octave_scaled
+from jasper.active_speaker.tune.section_rules import refuse
 
 DriverPassbands = Mapping[str, tuple[float, float]]
 

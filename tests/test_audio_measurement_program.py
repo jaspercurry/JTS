@@ -35,7 +35,6 @@ from jasper.audio_measurement.stimulus.program import (
     PROGRAM_PHASE_MEASURE,
     PROGRAM_PHASE_VERIFY,
     PILOT_AMBIENT_WINDOW_S,
-    PROGRAM_SAMPLE_RATE_HZ,
     STIMULUS_KINDS,
     VERIFY_PILOT_F_HI_HZ,
     VERIFY_PILOT_F_LO_HZ,
@@ -52,6 +51,7 @@ from jasper.audio_measurement.stimulus.program import (
     segment_stimulus,
     write_program_wav,
 )
+from jasper.platform.biquad import RESPONSE_SAMPLE_RATE_HZ as PROGRAM_SAMPLE_RATE_HZ
 from jasper.audio_measurement.stimulus.sweep import synchronized_sweep_metadata
 
 

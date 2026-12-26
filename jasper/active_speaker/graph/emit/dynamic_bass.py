@@ -6,14 +6,11 @@ from __future__ import annotations
 
 from typing import Any, Mapping
 
+from jasper.active_speaker.declaration.preset import ActiveSpeakerConfigError, ActiveSpeakerPreset, lowest_driver_role
+from jasper.active_speaker.graph.emit.topology import _channels_for_role
 from jasper.bass_extension.dynamic_graph import (
-    apply_dynamic_bass_graph,
-    dynamic_bass_owner_groups,
-    validated_base_graph,
+    apply_dynamic_bass_graph, dynamic_bass_owner_groups, validated_base_graph,
 )
-
-from ...declaration.preset import ActiveSpeakerConfigError, ActiveSpeakerPreset, lowest_driver_role
-from .topology import _channels_for_role
 
 
 def _dynamic_bass_graph(

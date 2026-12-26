@@ -7,13 +7,12 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from jasper.active_speaker.rounds.evidence.offline_reads import exact_json_value
+from jasper.active_speaker.rounds.evidence.positions import POSITIONS_SUBDIR
+from jasper.active_speaker.rounds.prescription.contract import CONTRACT_COMMAND, snr_shape
+from jasper.active_speaker.takes.index import Measurement
 from jasper.audio_measurement.evidence_reasons import unavailable
 from jasper.platform.json_fields import as_mapping
-
-from ..prescription.contract import CONTRACT_COMMAND, snr_shape
-from ...takes.index import Measurement
-from .offline_reads import exact_json_value
-from .positions import POSITIONS_SUBDIR
 
 #: The substring that identifies a signal-to-noise field in a banked take's
 #: flat ``diagnostic`` block. A substring, not a name list: the producer

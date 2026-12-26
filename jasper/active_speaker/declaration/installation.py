@@ -11,7 +11,6 @@ from typing import Any
 
 from jasper.platform.json_fields import CodedFieldError, JsonFields
 
-
 INSTALLATION_FIELDS: dict[str, dict[str, Any]] = {
     "horn_model": {"label": "Horn or waveguide", "type": "text"},
     "coil_wiring": {"label": "Voice-coil wiring", "type": "text"},

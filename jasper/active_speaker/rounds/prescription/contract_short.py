@@ -10,9 +10,9 @@ from collections import Counter
 from collections.abc import Mapping
 from typing import Any
 
-from jasper.active_speaker.tune.protection_floor import GAIN_BELOW_PROTECTION_FLOOR
-from jasper.active_speaker.rounds.prescription.contract import ADVISORY_CODES_KEY, ADVISORY_THRESHOLDS_KEY
 from jasper.active_speaker.plan.programs import PRESCRIPTION_SECTIONS
+from jasper.active_speaker.rounds.prescription.contract import ADVISORY_CODES_KEY, ADVISORY_THRESHOLDS_KEY
+from jasper.active_speaker.tune.protection_floor import GAIN_BELOW_PROTECTION_FLOOR
 from jasper.audio_measurement.evidence_reasons import is_available
 
 #: What the judge adds to an authored section, so a document leaves it out.

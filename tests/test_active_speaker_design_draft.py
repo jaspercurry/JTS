@@ -12,12 +12,12 @@ import pytest
 
 from jasper.active_speaker.declaration.draft import (
     DESIGN_DRAFT_KIND,
-    DRIVER_RESEARCH_KIND,
     ActiveSpeakerDesignDraftError,
     build_design_draft,
     load_design_draft,
     save_design_draft,
 )
+from jasper.active_speaker.declaration.driver_safety import DRIVER_RESEARCH_KIND
 from jasper.active_speaker.declaration.draft import (
     normalise_driver_research,
     normalise_manual_settings,

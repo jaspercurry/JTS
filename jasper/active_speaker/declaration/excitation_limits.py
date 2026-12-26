@@ -8,31 +8,24 @@
 
 from __future__ import annotations
 
-from enum import Enum
 import logging
 import math
+from enum import Enum
 from typing import Any, Mapping
 
-from jasper.audio_measurement.stimulus.frequency_band import FrequencyBand
-from jasper.audio_measurement.stimulus.frequency_band import AUDIO_BAND_TOP_HZ
-from jasper.platform.json_fields import finite_float
-from jasper.platform.log_event import log_event
-from jasper.output.speaker_layout import measurement_target_id
-from jasper.output.topology import OutputTopology
-
-from .driver_protection import (
-    FULL_RANGE_ROLES,
-    HIGH_FREQUENCY_ROLES,
-    LOW_FREQUENCY_ROLES,
-    derive_hf_measurement_ceiling_dbfs,
+from jasper.active_speaker.declaration.driver_protection import (
+    FULL_RANGE_ROLES, HIGH_FREQUENCY_ROLES, LOW_FREQUENCY_ROLES, derive_hf_measurement_ceiling_dbfs,
     driver_protection_profile,
 )
-from .driver_targets import active_driver_targets
-from .sweep_bounds import (
-    MAX_DRIVER_TEST_FREQUENCY_HZ,
-    MIN_DRIVER_TEST_FREQUENCY_HZ,
-    driver_sweep_duration_s,
+from jasper.active_speaker.declaration.driver_targets import active_driver_targets
+from jasper.active_speaker.declaration.sweep_bounds import (
+    MAX_DRIVER_TEST_FREQUENCY_HZ, MIN_DRIVER_TEST_FREQUENCY_HZ, driver_sweep_duration_s,
 )
+from jasper.audio_measurement.stimulus.frequency_band import AUDIO_BAND_TOP_HZ, FrequencyBand
+from jasper.output.speaker_layout import measurement_target_id
+from jasper.output.topology import OutputTopology
+from jasper.platform.json_fields import finite_float
+from jasper.platform.log_event import log_event
 
 logger = logging.getLogger(__name__)
 

@@ -18,24 +18,23 @@ from itertools import count
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, Mapping, Sequence
 
-from jasper.bass_extension.dynamic import dynamic_bass_gain_reserve_db
-from jasper.platform.log_event import log_event
-from jasper.output.speaker_layout import measurement_target_id
-from jasper.camilla.client import CamillaConfigRejected
-
-from ..declaration.driver_fields import MeasurementGraphRefused
-from ..plan.phases import PHASE_CHECK
-from .playback_transaction import PlaybackTransaction
-from .program_transaction import (
-    Compose, playback_observer, ProgramForStimulus, ProgramPlaybackTransaction, StimulusCapture,
+from jasper.active_speaker.capture.playback import ProgramPlaybackError
+from jasper.active_speaker.capture.playback_transaction import PlaybackTransaction
+from jasper.active_speaker.capture.program_transaction import (
+    Compose, ProgramForStimulus, ProgramPlaybackTransaction, StimulusCapture, playback_observer,
 )
-from .seams import EngineSeams, VolumeClaim
+from jasper.active_speaker.capture.seams import EngineSeams, VolumeClaim
+from jasper.active_speaker.declaration.driver_fields import MeasurementGraphRefused
+from jasper.active_speaker.declaration.driver_targets import active_driver_targets
+from jasper.active_speaker.graph.output_contract import bass_extension_output_indexes, classify_output_contract
+from jasper.active_speaker.graph.running_graph import ActiveCommissioningAdmissionError, running_graph_fingerprint
+from jasper.active_speaker.plan.phases import PHASE_CHECK
+from jasper.active_speaker.plan.spec import GRAPH_SCOPE_DRIVERS
 from jasper.active_speaker.takes.manifest import RecordStore
-from ..graph.running_graph import ActiveCommissioningAdmissionError, running_graph_fingerprint
-from ..declaration.driver_targets import active_driver_targets
-from ..graph.output_contract import bass_extension_output_indexes, classify_output_contract
-from .playback import ProgramPlaybackError
-from ..plan.spec import GRAPH_SCOPE_DRIVERS
+from jasper.bass_extension.dynamic import dynamic_bass_gain_reserve_db
+from jasper.camilla.client import CamillaConfigRejected
+from jasper.output.speaker_layout import measurement_target_id
+from jasper.platform.log_event import log_event
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from jasper.audio_measurement.stimulus.program import ExcitationProgram, RoleBand
@@ -54,13 +53,6 @@ def bass_reserve_db(topology: Any, evidence: Mapping[str, Any] | None, targets: 
             for target in active_driver_targets(topology) if target["output_index"] in channels}
     reserve = dynamic_bass_gain_reserve_db(descriptor)
     return {target: reserve for target in targets if target in bass}
-
-__all__ = [
-    "bind_engine_seams",
-    "bind_program_playback_seams",
-    "bind_program_composer",
-    "confirm_graph_is_live",
-]
 
 
 def bind_engine_seams(
@@ -136,13 +128,13 @@ def bind_program_playback_seams(
     bytes rather than the composed program; ``play_wav`` plays only bytes an allowed
     admission read.
     """
-    from jasper.camilla.apply import dsp_writer_lock  # lazy: test_crossover_v2_program_transaction patches dsp_apply.dsp_writer_lock
-
-    from .admission import (  # lazy: test_crossover_v2_program_transaction patches program_admission
-        readmit_program_from_wav,
-        readmit_summed_program_from_wav,
+    from jasper.active_speaker.capture.admission import readmit_program_from_wav, readmit_summed_program_from_wav
+    from jasper.active_speaker.capture.playback import (  # lazy: test_crossover_v2_program_transaction patches program_playback
+        verified_program_aplay,
     )
-    from .playback import verified_program_aplay  # lazy: test_crossover_v2_program_transaction patches program_playback
+    from jasper.camilla.apply import (  # lazy: test_crossover_v2_program_transaction patches dsp_apply.dsp_writer_lock
+        dsp_writer_lock,
+    )
 
     if not graph_yaml:
         raise ValueError("playback requires its installed measurement graph")
@@ -217,7 +209,9 @@ def bind_program_composer(
     """Render each take once and bind admission, locked graph proof and playback.
     ``graph_yaml`` supplies the installed graph; ``before_play`` runs after its live
     proof, inside the same writer lock."""
-    from jasper.audio_measurement.stimulus.program import write_program_wav  # lazy: test_crossover_v2_measurement_volume_drift patches write_program_wav
+    from jasper.audio_measurement.stimulus.program import (  # lazy: test_crossover_v2_measurement_volume_drift patches write_program_wav
+        write_program_wav,
+    )
 
     ordinals = count()
     bundle_dir = Path(store.bundle_dir)
@@ -226,8 +220,8 @@ def bind_program_composer(
         expected_graph = graph_yaml()
         if not expected_graph:
             raise ValueError("playback has no installed measurement graph")
-        from ..graph.transfer import GraphTransferError  # lazy: numerical analysis at composition
-        from ..graph.static_gain import scope_gains_db  # lazy: numerical analysis at composition
+        from jasper.active_speaker.graph.static_gain import scope_gains_db  # lazy: numerical analysis at composition
+        from jasper.active_speaker.graph.transfer import GraphTransferError  # lazy: numerical analysis at composition
 
         try:
             gains = (None if level_reference_yaml is None else {} if spec.graph_scope == "candidate" else scope_gains_db(

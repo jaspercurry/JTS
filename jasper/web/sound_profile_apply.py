@@ -36,14 +36,16 @@ from jasper.sound.profile import (
     profile_library_payload,
     simple_bands_payload,
 )
-from jasper.sound.settings import (
+from jasper.camilla.volume_floor import (  # aliased so local `output_trim_db` vars don't shadow it
     DEFAULT_VOLUME_FLOOR_DB,
-    HEADROOM_TRIM_MAX_DB,
-    SoundSettings,
     VOLUME_FLOOR_MAX_DB,
     VOLUME_FLOOR_MIN_DB,
+)
+from jasper.sound.settings import (  # aliased so local `output_trim_db` vars don't shadow it
+    HEADROOM_TRIM_MAX_DB,
+    SoundSettings,
     load_sound_settings,
-    output_trim_db as _output_trim,  # aliased so local `output_trim_db` vars don't shadow it
+    output_trim_db as _output_trim,
     save_sound_settings,
 )
 

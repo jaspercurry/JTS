@@ -12,10 +12,10 @@ from typing import Sequence
 
 import numpy as np
 
+from jasper.audio_measurement.mic.wired_capture import PERIOD_FRAMES
 from jasper.audio_measurement.response.alignment import _bandlimit_padded
 from jasper.audio_measurement.response.dbfs import dbfs
 from jasper.audio_measurement.stimulus.ramp import capped_gap_step_db
-from jasper.audio_measurement.mic.wired_capture import PERIOD_FRAMES
 
 #: A reading this far over its floor is at most 0.46 dB noise-inflated (ISO 3744's K1).
 TRUSTED_OVER_FLOOR_DB = 10.0

@@ -26,7 +26,8 @@ from jasper.active_speaker.tune import (
 from jasper.active_speaker.capture import door
 from jasper.active_speaker.plan.spec import MeasureSpec
 from jasper.active_speaker.plan.stimuli import SessionExcitation, program_for_spec
-from jasper.active_speaker.tune.compile import MeasurementGraphRefused, compile_tuning_graph
+from jasper.active_speaker.declaration.driver_fields import MeasurementGraphRefused
+from jasper.active_speaker.tune.compile import compile_tuning_graph
 from jasper.active_speaker.graph.static_gain import scope_gains_db
 from tests.test_active_speaker_measurement_door import _profile
 from jasper.active_speaker.capture.wiring import bind_program_composer, bind_program_playback_seams

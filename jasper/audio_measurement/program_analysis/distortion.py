@@ -29,18 +29,19 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from ..response import deconv
-from ..response.magnitude import smooth_fractional_octave, thd_curve
-from ..mic.calibration import apply_calibration_curve
-from ..stimulus.harmonic_windows import (
-    DEFAULT_HARMONIC_ORDERS, image_half_width_s, phantom_window_s, required_pre_guard_s,
-    validated_orders,
+from jasper.audio_measurement.mic.calibration import apply_calibration_curve
+from jasper.audio_measurement.response import deconv
+from jasper.audio_measurement.response.magnitude import smooth_fractional_octave, thd_curve
+from jasper.audio_measurement.stimulus.harmonic_windows import (
+    DEFAULT_HARMONIC_ORDERS, image_half_width_s, phantom_window_s, required_pre_guard_s, validated_orders,
 )
-from ..stimulus.program import ExcitationProgram, ProgramSegment, preceding_silence_s, segment_sweep_meta
-from ..stimulus.sweep import SweepMeta
+from jasper.audio_measurement.stimulus.program import (
+    ExcitationProgram, ProgramSegment, preceding_silence_s, segment_sweep_meta,
+)
+from jasper.audio_measurement.stimulus.sweep import SweepMeta
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
-    from ..mic.calibration import CalibrationCurve
+    from jasper.audio_measurement.mic.calibration import CalibrationCurve
 
 
 # Smoothing applied to every magnitude curve before the ratio: distortion

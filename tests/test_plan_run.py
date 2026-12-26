@@ -17,6 +17,7 @@ import numpy as np
 import pytest
 
 from jasper.active_speaker.run import stops as ac, runner as plan_run
+from jasper.active_speaker.run.schedule import prepare_plan_captures
 from jasper.active_speaker.run.preflight import preflight
 from jasper.active_speaker.declaration.excitation_limits import resolve_driver_excitation_ceilings
 from jasper.active_speaker.plan.programs import Pose, Preset, preset, run_preset
@@ -184,7 +185,7 @@ def test_a_take_that_names_no_purpose_refuses_by_its_code(tmp_path, reader):
 @pytest.mark.parametrize("repeats", [1, 2, 3])
 def test_a_walk_groups_configs_and_repeats_under_one_pose_grant(angles, candidates, repeats):
     request, gate = _walk(angles, candidates, repeats), AnsweredGate()
-    captures = plan_run.prepare_plan_captures(request)
+    captures = prepare_plan_captures(request)
     result, fakes = asyncio.run(_run_gated(request, gate=gate))
     assert result.status == "complete"
     assert len(result.wall_s) == result.mic_moves == len(gate.grants) == len(angles)
@@ -669,7 +670,7 @@ def test_a_set_holds_one_stimulus_shape_and_each_row_its_own_level(first, sets, 
 @pytest.mark.parametrize("available", [True, False])
 @pytest.mark.parametrize("prepared", [True, False])
 def test_run_resolves_one_baseline_before_any_take(monkeypatch, available, prepared):
-    from jasper.active_speaker.tune.compile import MeasurementGraphRefused
+    from jasper.active_speaker.declaration.driver_fields import MeasurementGraphRefused
     calls = []
     def baselines():
         calls.append(True)
@@ -679,7 +680,7 @@ def test_run_resolves_one_baseline_before_any_take(monkeypatch, available, prepa
     monkeypatch.setattr("jasper.active_speaker.tune.base.baseline_candidate_id", baselines)
     monkeypatch.setattr(plan_run, "assess", lambda *args, **kwargs: TakeVerdict(True, next="accept"))
     request = _walk([0, 20, -20], ("base",), repeats=2)
-    captures = plan_run.prepare_plan_captures(request) if prepared else None
+    captures = prepare_plan_captures(request) if prepared else None
     assert calls == []
     result, fakes = asyncio.run(_run_gated(request, captures=captures))
     assert len(calls) == 1
@@ -696,7 +697,7 @@ def test_run_resolves_one_baseline_before_any_take(monkeypatch, available, prepa
 @pytest.mark.parametrize("candidate,base", [("base", True), ("fp-a", False)])
 def test_manifest_stamps_base_sets_after_graph_resolution(candidate, base):
     request = _walk([0], (candidate,))
-    result, _ = asyncio.run(_run_gated(request, captures=plan_run.prepare_plan_captures(request)))
+    result, _ = asyncio.run(_run_gated(request, captures=prepare_plan_captures(request)))
     groups = result.to_dict()["sets"]
     assert groups and all(group["base"] is base for group in groups)
     assert {group["capture_basis"]["candidate_id"] for group in groups} == {
@@ -731,7 +732,7 @@ async def test_run_door_requires_a_resolved_ceiling_and_watch(tmp_path, box, cei
 def test_a_baseline_keeps_timing_at_entry_and_reads_no_room(layout):
     """Room evidence comes from a room or rear seat round. See ADR-0400."""
     program = _repeated(run_preset("speaker", layout))
-    captures = plan_run.prepare_plan_captures(ac.request_for_preset(program))
+    captures = prepare_plan_captures(ac.request_for_preset(program))
     assert [capture.stop.pose.azimuth_deg for capture in captures if capture.spec.graph_scope == "timing"] == [0]
     assert {capture.stop.purpose for capture in captures} == {"speaker"}
     assert [capture.stop.pose.place for capture in captures if capture.spec.program_phase == "measure"] == [
@@ -747,10 +748,10 @@ def test_a_speaker_preset_walks_its_driver_stops_and_no_summed_stop_names_a_band
     request = ac.request_for_preset(run_preset("speaker", poses="0,-20,20"), mover=ac.MOVER_ARM)
 
     assert [(stop.regime, stop.purpose) for stop in request.stops] == [(ac.REGIME_PER_DRIVER, "speaker")] * 3
-    captures = plan_run.prepare_plan_captures(request, roles_bands=roles)
+    captures = prepare_plan_captures(request, roles_bands=roles)
     assert [(capture.stop.pose.azimuth_deg, capture.spec.program_phase) for capture in captures
             if capture.spec.graph_scope == "timing"] == [(0, "timing")]
-    room = plan_run.prepare_plan_captures(ac.request_for_preset(run_preset("room", "room_quick"), mover=ac.MOVER_ARM),
+    room = prepare_plan_captures(ac.request_for_preset(run_preset("room", "room_quick"), mover=ac.MOVER_ARM),
                                           roles_bands=roles)
     assert {(capture.stop.regime, capture.spec.sweep_band_hz) for capture in room} == {(ac.REGIME_SUMMED, ())}
 
@@ -771,7 +772,7 @@ def test_inline_plan_derives_only_the_preparation_it_needs(regime, candidate, pu
         stops=(ac.AngleStop(Pose(20, 0), regime, candidate_id=candidate, purpose=purpose),) * repeats,
         candidates=(candidate,), program=program,
     )
-    captures = plan_run.prepare_plan_captures(request)
+    captures = prepare_plan_captures(request)
     phase_repeats = {"check": 1, "timing": 1, "measure": repeats, "lateral": repeats}
     assert tuple(capture.spec.program_phase for capture in captures) == tuple(
         phase for phase in phases for _ in range(phase_repeats[phase]))
@@ -795,7 +796,7 @@ def test_a_near_field_plan_asks_for_every_driver_pose_and_banks_reference_takes(
         Pose(0, 0, kind="close", distance_m=mm / 1000, driver=driver) for driver, mm in layout),
         purposes=("reference",), stimulus=NEAR_FIELD)
     request = ac.request_for_preset(program)
-    captures = plan_run.prepare_plan_captures(request)
+    captures = prepare_plan_captures(request)
     gate = AnsweredGate()
 
     result, fakes = asyncio.run(_run_gated(request, gate=gate, captures=captures,
@@ -929,7 +930,7 @@ def _run_levelled(request, readings, *, replace_at=None, ceiling_db=0.0, redo_at
             if index == redo_when_unmeasured:
                 signals.retake.set()
         manifest.mark_not_measured = mark_and_redo
-    captures = plan_run.prepare_plan_captures(request)
+    captures = prepare_plan_captures(request)
 
     def assessor(analysis, **kwargs):
         take = next(takes)
@@ -1024,7 +1025,7 @@ def test_a_speaker_pose_names_its_driver_and_plays_what_the_reference_pose_plays
         request = ac.request_for_preset(
             run_preset(program, poses='[{"azimuth_deg": 0, "elevation_deg": 0, "driver": "woofer"}]'),
             targets=("tweeter", "woofer"))
-        captures = plan_run.prepare_plan_captures(request)
+        captures = prepare_plan_captures(request)
         result, fakes, selected, _ = _run_levelled(request, (66.0, 80.0))
         runs.append(([capture.spec for capture in captures], fakes.play.stimulus_dbfs, selected,
                      {take["measurement_purpose"] for take in _takes(result.joined())}))
@@ -1175,7 +1176,7 @@ def test_a_branch_set_is_one_placement_and_the_preview_prices_its_probes():
     one = ac.request_for_preset(_repeated(run_preset("rear/pair", None, "0")))
     two = ac.request_for_preset(run_preset("rear/pair", None, "0,80"))
     composer = partial(program_for_spec, excitation=_CHAIN_EXCITATION, gain_plan_db=None)
-    captures = {name: plan_run.prepare_plan_captures(request) for name, request in (("one", one), ("two", two))}
+    captures = {name: prepare_plan_captures(request) for name, request in (("one", one), ("two", two))}
     facts = {name: plan_run.schedule_facts([(plan_run._pose(capture.stop), capture.spec) for capture in rows],
                                            composer, mover="arm") for name, rows in captures.items()}
     probe_s = sum(probe.total_samples / probe.sample_rate_hz for probe in map(composer, branch_probes(
@@ -1195,7 +1196,7 @@ def test_each_graph_of_a_close_set_probes_once():
     """See ADR-0406."""
     request = ac.request_for_preset(_repeated(run_preset("rear/express", poses=_BEHIND)), candidates=("base", "trial"))
 
-    captures = plan_run.prepare_plan_captures(request)
+    captures = prepare_plan_captures(request)
 
     behind = [(ac.candidate_identity(capture.stop.candidate_id), capture.spec.level_probe, start)
               for capture, start in zip(captures, ac.level_sets([capture.stop for capture in captures],
@@ -1216,7 +1217,7 @@ def test_a_close_set_is_the_graph_its_takes_play(purposes, probes):
     request = ac.AngleCaptureRequest(stops=tuple(ac.AngleStop(pose, ac.REGIME_SUMMED, purpose=purpose)
                                                  for purpose in purposes))
 
-    assert [capture.spec.level_probe for capture in plan_run.prepare_plan_captures(request)] == probes
+    assert [capture.spec.level_probe for capture in prepare_plan_captures(request)] == probes
 
 
 def test_a_branch_run_of_two_candidates_shares_its_drivers_probes():
@@ -1228,7 +1229,7 @@ def test_a_branch_run_of_two_candidates_shares_its_drivers_probes():
         for name in ("a" * 64, "b" * 64)), candidates=("a" * 64, "b" * 64))
     roles = tuple(RoleBand(role, channel, band) for channel, (role, band) in enumerate(_RUN_BANDS.items()))
 
-    captures = plan_run.prepare_plan_captures(request, roles_bands=roles)
+    captures = prepare_plan_captures(request, roles_bands=roles)
 
     assert [capture.spec.level_probe for capture in captures] == [True, False]
     assert ac.level_sets([capture.stop for capture in captures],
@@ -1262,7 +1263,7 @@ def test_a_branch_set_finds_its_own_level_after_a_summed_set_at_its_spot():
                         ac.AngleStop(pose, ac.REGIME_BRANCHES, purpose="rear", branch_pair="front_rear"))
     request = ac.AngleCaptureRequest(stops=(summed, summed, branches, branches))
 
-    captures = plan_run.prepare_plan_captures(request)
+    captures = prepare_plan_captures(request)
 
     assert [(capture.spec.graph_scope, capture.spec.level_probe) for capture in captures] == [
         ("candidate", True), ("candidate", False), ("candidate_branches", True), ("candidate_branches", False)]
@@ -1459,7 +1460,7 @@ async def _run_found(request, *, caps, chain_db, gate=None, signals=None, events
     chain = _RunChain(manifest, fakes.play, caps, chain_db, scope_gains, graph_db)
     result = await plan_run.run_plan(
         request, door=twin_door(replace(fakes, records=chain), caps_dbfs=caps), manifest=manifest, analyze=_run_chain_analysis, gate=gate or AnsweredGate(),
-        aborts=_ABORTS, signals=signals, captures=plan_run.prepare_plan_captures(request),
+        aborts=_ABORTS, signals=signals, captures=prepare_plan_captures(request),
         assessor=assessor or _accept_unlevelled)
     return result, fakes.play.calls, fakes.volume.acquired
 
@@ -1673,7 +1674,7 @@ def test_program_timing_take_and_placement_count(purpose, layout, entry, poses):
     request = ac.request_for_preset(run_preset(purpose, layout))
     context = SimpleNamespace(roles_bands=tuple(_roles()), driver_caps_dbfs={}, fc_hz=2500,
                               driver_sweep_duration_limits_s={}, driver_bands={}, safety_profile={}, role_targets={})
-    captures = plan_run.prepare_plan_captures(request, roles_bands=context.roles_bands)
+    captures = prepare_plan_captures(request, roles_bands=context.roles_bands)
     assert any(c.spec.program_phase == "timing" for c in captures) is entry
     assert plan_run.preview_schedule(request, captures, context)["poses"] == poses
 
@@ -1692,7 +1693,7 @@ async def test_a_run_banks_its_preset_and_its_layout():
 async def test_a_take_banks_the_purposes_its_stop_names(name, layout, banked):
     """See ADR-0336, ADR-0383."""
     request = ac.request_for_preset(run_preset(name, layout))
-    result, fakes = await _run_gated(request, captures=plan_run.prepare_plan_captures(request),
+    result, fakes = await _run_gated(request, captures=prepare_plan_captures(request),
                                      assessor=lambda *_args, **_kwargs: TakeVerdict(True, next="accept"))
     assert result.status == "complete"
     assert {(take["measurement_purpose"], tuple(take["purposes"])) for take in fakes.banked} == banked
@@ -1707,7 +1708,7 @@ def test_a_stop_names_its_purpose_first_and_each_purpose_once(purpose, purposes)
 
 async def test_room_uses_its_first_seat_take_as_the_level_reference():
     request = ac.request_for_preset(run_preset("room", "seat_express"))
-    captures = plan_run.prepare_plan_captures(request)
+    captures = prepare_plan_captures(request)
     manifest = RunManifest("run", _Store(FakeSeams().records), preset=request.program)
     for index, (capture, observed, accepted, action, delta) in enumerate(zip(
         captures, (70, 78), (True, False), ("accept", "retake_same"), (None, 8),
@@ -1743,7 +1744,7 @@ async def test_check_plays_at_the_session_level(tmp_path, box, requested, level,
     result = await plan_run.run_plan(
         request, door=door, manifest=manifest, analyze=_analysis,
         aborts=_ABORTS, measure=measure,
-        captures=plan_run.prepare_plan_captures(request),
+        captures=prepare_plan_captures(request),
         assessor=lambda *_args, **_kwargs: TakeVerdict(True),
     )
     door.build_session.assert_called_once()
@@ -1864,7 +1865,7 @@ def test_schedule_sweeps_repeats_and_retry_progress(monkeypatch, retry, trial):
     request = (_walk([0], ("fp-a", "fp-b", "fp-c", "fp-d"), repeats=2) if trial == 8 else
                _walk([0, -20, 20], ("fp-a", "fp-b", "fp-c")) if trial == 9 else _walk([0, -20, 20]))
     counts = [8] if trial == 8 else [3, 3, 3] if trial == 9 else [1, 1, 1]
-    captures = plan_run.prepare_plan_captures(request)
+    captures = prepare_plan_captures(request)
     program = SimpleNamespace(phase="measure", sample_rate_hz=1, segments=(), stimulus_segments=lambda: segments,
                               total_samples=4 * len(roles))
     if trial:
@@ -1941,7 +1942,7 @@ def test_the_preview_times_every_play_whole_and_announces_the_run_once():
                               driver_sweep_duration_limits_s={}, driver_bands={}, safety_profile={}, role_targets={})
     row = run_preset("room", "seat_express")
     request = ac.request_for_preset(row)
-    captures = plan_run.prepare_plan_captures(request, roles_bands=context.roles_bands)
+    captures = prepare_plan_captures(request, roles_bands=context.roles_bands)
     compose = predictive_program_for_spec(context)
     first, *rest = (capture.spec for capture in captures)
     plays = [compose(replace(first, level_probe=True)), compose(replace(first, level_probe=False, courtesy_prelude=True)),
@@ -1960,7 +1961,7 @@ def test_three_pose_preview_counts_preparation_and_timing(repeats, counts, prepa
     context = SimpleNamespace(roles_bands=tuple(_roles()), driver_caps_dbfs={}, fc_hz=2500,
                               driver_sweep_duration_limits_s={}, driver_bands={}, safety_profile={}, role_targets={})
     request = ac.request_for_preset(_repeated(run_preset("tournament", "tournament_full"), repeats))
-    captures = plan_run.prepare_plan_captures(request, roles_bands=context.roles_bands)
+    captures = prepare_plan_captures(request, roles_bands=context.roles_bands)
     facts = plan_run.preview_schedule(request, captures, context)
     assert facts["measurements"] == len(captures)
     assert sum(facts["measurements_per_pose"]) == len(captures)
@@ -1985,7 +1986,7 @@ def test_a_take_plays_previews_and_prices_the_sweeps_its_preset_or_pose_states(s
 
     def planned(row):
         plan = ac.request_for_preset(row)
-        captures = plan_run.prepare_plan_captures(plan, roles_bands=roles)
+        captures = prepare_plan_captures(plan, roles_bands=roles)
         swept = [index for index, c in enumerate(captures)
                  if c.spec.graph_scope == "drivers" and c.spec.program_phase != "check"]
         played = [[s.role for s in compose(replace(captures[index].spec, level_probe=False)).stimulus_segments()

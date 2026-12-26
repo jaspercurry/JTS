@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import math
 
-from ..response.null_walk import DEFAULT_SOUND_SPEED_M_S
+from jasper.audio_measurement.response.null_walk import DEFAULT_SOUND_SPEED_M_S
 
 #: Farthest a pose at one driver sits from its dust cap while the room reads
 #: about 40 dB down (ADR-0360).

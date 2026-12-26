@@ -10,33 +10,24 @@ import json
 from functools import partial
 from typing import Any, Mapping, Sequence
 
-from jasper.platform.biquad import RESPONSE_NYQUIST_HZ
-from jasper.platform.json_fields import CodedFieldError, finite_float, issue
-from jasper.output.topology import OutputTopology, SpeakerChannel, SpeakerGroup
-
-from .driver_fields import (
-    CHOOSE_TWEETER_TYPE,
-    DriverFields,
-    MANUAL_CANDIDATE_FIELDS,
-    MANUAL_DRIVER_FIELDS,
-    MINIMUM_CROSSOVER_LABEL,
-    REIMPORT_RESEARCH,
-    blocker_issue,
+from jasper.active_speaker.declaration.draft_inputs import drivers_by_target, resolve_design_inputs
+from jasper.active_speaker.declaration.driver_fields import (
+    CHOOSE_TWEETER_TYPE, MANUAL_CANDIDATE_FIELDS, MANUAL_DRIVER_FIELDS, MINIMUM_CROSSOVER_LABEL, REIMPORT_RESEARCH,
+    DriverFields, blocker_issue,
 )
-from .draft_inputs import drivers_by_target, resolve_design_inputs
-from .driver_pad import effective_sensitivity_db
-from .driver_protection import (
-    FULL_RANGE_ROLES,
-    LOW_LIMIT_DECLARED,
-    apply_driver_low_limit,
-    declared_protection_highpass_floor_hz,
-    declared_protection_lowpass_ceiling_hz,
-    driver_low_limit_plausibility_band_hz,
-    driver_low_limit_plausible,
+from jasper.active_speaker.declaration.driver_pad import effective_sensitivity_db
+from jasper.active_speaker.declaration.driver_protection import (
+    FULL_RANGE_ROLES, LOW_LIMIT_DECLARED, apply_driver_low_limit, declared_protection_highpass_floor_hz,
+    declared_protection_lowpass_ceiling_hz, driver_low_limit_plausibility_band_hz, driver_low_limit_plausible,
     resolve_driver_low_limit,
 )
-from .fit_budget import normalise_fit_budget
-from .driver_targets import active_driver_targets, measured_speaker_groups, physical_driver_target
+from jasper.active_speaker.declaration.driver_targets import (
+    active_driver_targets, measured_speaker_groups, physical_driver_target,
+)
+from jasper.active_speaker.declaration.fit_budget import normalise_fit_budget
+from jasper.output.topology import OutputTopology, SpeakerChannel, SpeakerGroup
+from jasper.platform.biquad import RESPONSE_NYQUIST_HZ
+from jasper.platform.json_fields import CodedFieldError, finite_float, issue
 
 DRIVER_RESEARCH_KIND = "jts_active_crossover_driver_research"
 DRIVER_RESEARCH_RESULT_SCHEMA_VERSION = 2

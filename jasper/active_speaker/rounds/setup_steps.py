@@ -8,17 +8,17 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Mapping
 
+from jasper.active_speaker.declaration.crossover_preview import build_crossover_preview
+from jasper.active_speaker.declaration.draft import load_design_draft
+from jasper.active_speaker.declaration.driver_safety import driver_floor_issues
+from jasper.active_speaker.plan.programs import (
+    IN_ROOM_OPTIONS, PROGRAM_ROWS, PURPOSE_BASS, PURPOSE_ROOM, PURPOSE_SPEAKER, near_field_drivers,
+    programs_for_topology,
+)
+from jasper.active_speaker.tune.applied_identity import applied_identity
 from jasper.identity.reader import SPEAKER_SETUP_PAGE_PATH
-from ..declaration.driver_safety import driver_floor_issues
-from ..tune.applied_identity import applied_identity
-from ..declaration.crossover_preview import build_crossover_preview
-from ..declaration.draft import load_design_draft
 from jasper.output.topology import OutputTopology
 from jasper.output.topology_store import load_output_topology
-from ..plan.programs import (
-    IN_ROOM_OPTIONS, PURPOSE_BASS, PURPOSE_ROOM, PURPOSE_SPEAKER, PROGRAM_ROWS,
-    near_field_drivers, programs_for_topology,
-)
 
 COORDINATOR_KIND = "jts_active_speaker_commissioning_view"
 VIEW_STATUS_NOT_REQUIRED = "not_required"
@@ -37,7 +37,7 @@ def next_program_action(
     programs: tuple[str, ...],
 ) -> dict[str, Any]:
     """Choose from applied layers and each program's latest round, current before stale."""
-    from ..tune.applied import applied_layers  # lazy: baseline imports measurement
+    from jasper.active_speaker.tune.applied import applied_layers  # lazy: baseline imports measurement
 
     # Decision d18 / ADR-0301: the trial verifies an apply; a new baseline round is not required.
     layers = applied_layers(profile)
@@ -78,8 +78,8 @@ def build_commissioning_view(
     recent_rounds: Mapping[str, Mapping[str, Any]] | None = None,
     programs: tuple[str, ...] | None = None,
 ) -> dict[str, Any]:
-    from ..tune.review import reviewed_candidate_refusal  # lazy: the review compiles graphs
-    from ..tune.applied import APPLIED_PROFILE_DISPLACED  # lazy: baseline imports measurement
+    from jasper.active_speaker.tune.applied import APPLIED_PROFILE_DISPLACED  # lazy: baseline imports measurement
+    from jasper.active_speaker.tune.review import reviewed_candidate_refusal  # lazy: the review compiles graphs
 
     draft, preview, review = design_draft or {}, crossover_preview or {}, baseline_profile or {}
     programs = programs_for_topology(topology) if programs is None else programs
@@ -149,10 +149,10 @@ def load_commissioning_view(topology: OutputTopology | None = None, *, review: b
     """Commissioning inputs for /sound/ and the crossover envelope. The review compiles and proves the tune; the next
     program and the offered programs need none.
     """
-    from jasper.active_speaker.tune.review import compile_commissioning_profile  # lazy: import cost (graph compilation)
+    from jasper.active_speaker.takes.round_inputs import latest_banked_rounds  # lazy: reader imports baseline
     from jasper.active_speaker.tune.applied import load_applied_baseline_profile_state  # lazy: import cost
     from jasper.active_speaker.tune.base import declared_layer_fingerprints  # lazy: import cost (graph compilation)
-    from jasper.active_speaker.takes.round_inputs import latest_banked_rounds  # lazy: reader imports baseline
+    from jasper.active_speaker.tune.review import compile_commissioning_profile  # lazy: import cost (graph compilation)
 
     if topology is None:
         topology = load_output_topology()
@@ -182,10 +182,7 @@ def read_applied_profile_verdict(applied: Mapping[str, Any] | None) -> str:
     ``config.exists`` is frozen at apply time, so only a fresh stat sees the file go missing under it.
     """
 
-    from ..tune.applied import (  # lazy: import cost — jasper-web loads this module
-        APPLIED_PROFILE_CONFIG_MISSING,
-        applied_profile_displacement,
-    )
+    from jasper.active_speaker.tune.applied import APPLIED_PROFILE_CONFIG_MISSING, applied_profile_displacement
 
     if applied is None:
         return ""

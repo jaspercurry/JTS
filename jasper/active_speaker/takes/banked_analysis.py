@@ -11,12 +11,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from jasper.audio_measurement.evidence_reasons import TAKE_CURVES_NOT_BANKED, EvidenceUnavailable
-from jasper.audio_measurement.stimulus.program import ExcitationProgram, PROGRAM_PHASE_VERIFY
-
-from .index import (
+from jasper.active_speaker.takes.index import (
     MeasurementCaptureIdentityError, bundle_measurements, measurement_reader, record_path,
 )
+from jasper.audio_measurement.evidence_reasons import TAKE_CURVES_NOT_BANKED, EvidenceUnavailable
+from jasper.audio_measurement.stimulus.program import PROGRAM_PHASE_VERIFY, ExcitationProgram
 
 
 def banked_document(record: Mapping[str, Any]) -> dict[str, Any]:

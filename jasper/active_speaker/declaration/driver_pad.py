@@ -17,8 +17,8 @@ from __future__ import annotations
 import math
 from typing import Any, Mapping
 
+from jasper.active_speaker.declaration.driver_fields import DriverFields
 from jasper.platform.json_fields import CodedFieldError
-from .driver_fields import DriverFields
 
 # "none" and an absent pad mean the same; normalise_pad returns None for both.
 PAD_KINDS: tuple[str, ...] = ("none", "series_resistor", "l_pad", "direct_db")

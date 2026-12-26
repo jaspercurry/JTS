@@ -34,7 +34,7 @@ from jasper.audio_measurement.program_analysis.dispatch import analyze_program_c
 from jasper.active_speaker.refusals import NEXT_CALLS
 from jasper.active_speaker.tuning_calls import program_call, tune_call
 from jasper.cli import tune, tune_document
-from jasper.cli.round_views import ARTIFACT_BY_VIEW
+from jasper.active_speaker.diagnosis.view_catalog import ARTIFACT_BY_VIEW
 
 from tests.crossover_v2_fixtures import bank_capture_round, capture_record, kept_impulses
 from tests.run_manifest_fixture import write_manifest, manifest_set

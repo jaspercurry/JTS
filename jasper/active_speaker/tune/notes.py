@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from .bank import campaign_root
+from jasper.active_speaker.tune.bank import campaign_root
 
 NOTES_FILE = "agent_notes.md"
 MAX_NOTE_CHARS = 1000

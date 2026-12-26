@@ -12,15 +12,14 @@ from typing import Any, Literal, Mapping, NamedTuple, overload
 
 import numpy as np
 
+from jasper.active_speaker.plan.programs import PURPOSE_BASS, PURPOSE_REAR, PURPOSE_ROOM, PURPOSE_SPEAKER
+from jasper.active_speaker.takes.index import Measurement
+from jasper.active_speaker.takes.manifest import kept_measurements
+from jasper.active_speaker.takes.pose_curve import WINDOW_GATED, WINDOW_UNGATED
 from jasper.audio_measurement.evidence_reasons import TAKE_CURVES_NOT_BANKED, EvidenceUnavailable
-from jasper.audio_measurement.response.gating import f_trusted_floor_hz
 from jasper.audio_measurement.geometry.trusted_band import TrustedBand, banked_band
+from jasper.audio_measurement.response.gating import f_trusted_floor_hz
 from jasper.platform.json_fields import finite_float
-
-from ..plan.programs import PURPOSE_BASS, PURPOSE_REAR, PURPOSE_ROOM, PURPOSE_SPEAKER
-from .manifest import kept_measurements
-from .pose_curve import WINDOW_GATED, WINDOW_UNGATED
-from .index import Measurement
 
 #: The window a reader names to read each role through its take's own
 #: (:func:`take_window`).

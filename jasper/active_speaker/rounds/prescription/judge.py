@@ -14,45 +14,47 @@ from itertools import product
 from pathlib import Path
 from typing import Any
 
-from jasper.active_speaker.tune.bank import BankedCandidate, CandidateBankRefusal
-from jasper.active_speaker.crossover.alignment_evidence import commissioning_alignment, round_alignment
-from jasper.active_speaker.tune.applied import load_applied_baseline_profile_state
-from jasper.active_speaker.tune.base import COMPOSITION_INVALID, program_charge_db, tuning_base
-from jasper.active_speaker.rounds.prescription.compose import compose_candidate, resolve_alignment
-from ...tune.candidate import (
-    REAR_TOPOLOGY_UNSUPPORTED, MeasuredCrossoverCandidate, MeasuredCrossoverCandidateError,
+from jasper.active_speaker.bass import prescription as bass
+from jasper.active_speaker.crossover import (
+    alignment_prescription as alignment, blend_prescription as blend, topology_prescription as topology,
 )
-from jasper.active_speaker.tune.candidate import linearization_filters_by_role
-from jasper.active_speaker.plan.programs import PRESCRIPTION_SECTIONS, PROGRAM_DOCUMENT_ORDER, PURPOSE_SPEAKER, prescription_sections
+from jasper.active_speaker.crossover.alignment_evidence import commissioning_alignment, round_alignment
+from jasper.active_speaker.declaration.driver_fields import MeasurementGraphRefused
 from jasper.active_speaker.declaration.preset import SIDES_BY_LAYOUT, required_driver_roles
+from jasper.active_speaker.drivers import prescription as driver
+from jasper.active_speaker.drivers.prescription import DRIVER_TRIM_CHANGED
 from jasper.active_speaker.graph import rear_stage as rear_calibration
+from jasper.active_speaker.plan.phases import PHASE_MEASURE
+from jasper.active_speaker.plan.programs import (
+    PRESCRIPTION_SECTIONS, PROGRAM_DOCUMENT_ORDER, PURPOSE_SPEAKER, prescription_sections,
+)
+from jasper.active_speaker.plan.vocabulary import DRIVER_ROLE_WOOFER
+from jasper.active_speaker.rear.preview import preview_rear_section
+from jasper.active_speaker.refusals import refusal_copy_for
+from jasper.active_speaker.room import prescription as room
+from jasper.active_speaker.rounds.prescription.capture_prediction import ForwardModelError, capture_prediction
+from jasper.active_speaker.rounds.prescription.compose import compose_candidate, resolve_alignment
+from jasper.active_speaker.rounds.prescription.contract import (
+    ADVISORY_THRESHOLDS_KEY, contract_digests, contract_json, contract_programs, prescription_contracts,
+)
+from jasper.active_speaker.takes.curves import take_curves
+from jasper.active_speaker.takes.pose_curve import WINDOW_GATED
+from jasper.active_speaker.takes.round_inputs import prescription_sources, read_run_manifest, round_inputs
+from jasper.active_speaker.tune.applied import load_applied_baseline_profile_state
+from jasper.active_speaker.tune.bank import BankedCandidate, CandidateBankRefusal
+from jasper.active_speaker.tune.base import COMPOSITION_INVALID, program_charge_db, tuning_base
+from jasper.active_speaker.tune.candidate import (
+    REAR_TOPOLOGY_UNSUPPORTED, MeasuredCrossoverCandidate, MeasuredCrossoverCandidateError,
+    linearization_filters_by_role,
+)
+from jasper.active_speaker.tune.section_rules import (
+    PRESCRIPTION_MALFORMED, BlendPrescriptionRefused, advise, check_section_size, find_prohibited_keys, refuse,
+)
 from jasper.audio_measurement.evidence_reasons import REASON_UNREADABLE
 from jasper.bass_extension.dynamic import as_dynamic_bass_descriptor, expected_boost_db
 from jasper.camilla.config_contract import DEFAULT_SAMPLE_RATE
-from jasper.platform.json_fields import finite_float
 from jasper.output.speaker_layout import CardioidCabinet
-from ...declaration.driver_fields import MeasurementGraphRefused
-from ...tune.section_rules import PRESCRIPTION_MALFORMED, advise, check_section_size, find_prohibited_keys, refuse
-
-from ...crossover import alignment_prescription as alignment
-from ...bass import prescription as bass
-from ...crossover import blend_prescription as blend
-from ...drivers import prescription as driver
-from ...room import prescription as room
-from ...crossover import topology_prescription as topology
-from .capture_prediction import ForwardModelError, capture_prediction
-from ...plan.vocabulary import DRIVER_ROLE_WOOFER
-from ...plan.phases import PHASE_MEASURE
-from ...takes.pose_curve import WINDOW_GATED
-from ...takes.curves import take_curves
-from ...drivers.prescription import DRIVER_TRIM_CHANGED
-from .contract import (
-    ADVISORY_THRESHOLDS_KEY, contract_digests, contract_json, contract_programs,
-    prescription_contracts,
-)
-from ...refusals import refusal_copy_for
-from ...rear.preview import preview_rear_section
-from ...takes.round_inputs import prescription_sources, read_run_manifest, round_inputs
+from jasper.platform.json_fields import finite_float
 
 DOCUMENT_KIND = "jts_prescription"
 _SECTIONS = {section.name: section for section in PRESCRIPTION_SECTIONS}
@@ -499,7 +501,7 @@ def judge_prescription_document(raw: Any, *, base: BankedCandidate,
             if name == "driver":
                 judged[name] = _with_trim_moves(judged[name], base.candidate.role_attenuations_db,
                                                 selected[name]["role_attenuations_db"])
-        except (blend.BlendPrescriptionRefused, alignment.AlignmentPrescriptionRefused,
+        except (BlendPrescriptionRefused, alignment.AlignmentPrescriptionRefused,
                 topology.TopologyPrescriptionRefused) as exc:
             raise PrescriptionDocumentRefused(exc.reason, name, exc.detail, evidence=getattr(exc, "evidence", {})) from exc
         except rear_calibration.RearCalibrationError as exc:

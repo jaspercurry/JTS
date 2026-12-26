@@ -27,6 +27,7 @@ from jasper.active_speaker.tune import bank as candidate_bank
 from jasper.active_speaker.rounds import bank as round_bank, packet as round_packet
 from jasper.active_speaker.rounds import setup_steps as commissioning_coordinator
 from jasper.active_speaker.run import plan_choices as measurement_view, runner as plan_run, words as round_copy
+from jasper.active_speaker.run.schedule import prepare_plan_captures
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
 from jasper.active_speaker.takes.bundle import mark_state
 from jasper.active_speaker.state_paths import SESSIONS_DIR_ENV
@@ -69,7 +70,6 @@ from tests.test_crossover_v2_tuning_scope import tuning_profile as tuning_profil
 from jasper.active_speaker.run.preflight import PreflightIssue
 from tests.test_preflight import ready_facts
 from tests.test_rear_output_foundation import _rear_document, _rear_pair
-
 
 
 class _FakeResponse:
@@ -805,7 +805,7 @@ def test_a_finished_wait_states_how_the_run_ended(capture, state, reason, banked
 
 @pytest.mark.parametrize("detail", [False, True])
 def test_wait_banks_the_round_once_and_names_its_views(monkeypatch, capsys, tmp_path, detail):
-    from jasper.cli.round_views import run_bookkeeping
+    from jasper.active_speaker.rounds.bookkeeping import run_bookkeeping
 
     views = [{"view": "frequency", "status": "written", "out": "frequency_view.json", "image": "frequency.png"}]
     banked = round_bank.BankedRound(tmp_path, {"manifest": "run_manifest.json", "views": views})
@@ -942,7 +942,7 @@ def test_the_page_and_the_session_preview_the_takes_the_run_plays(monkeypatch, c
     body = next(c for c in measurement_view.round_choices({}, choice_id) if c["id"] == choice_id)["action"]["body"]
     (_, priced, _), page = previewed[0][0], previewed[0][1]
     request = resolve_plan(RunRequest.from_mapping(body["request"]), targets=lambda side: near_field_drivers(topology, side))
-    captures = plan_run.prepare_plan_captures(request, roles_bands=context.roles_bands)
+    captures = prepare_plan_captures(request, roles_bands=context.roles_bands)
     assert [capture.stop for capture in priced] == [capture.stop for capture in captures]
     one = preview(request, captures, context)
     assert page["measurements_per_pose"] == one["measurements_per_pose"]
@@ -1211,7 +1211,7 @@ def test_a_plan_prices_the_run_it_resolves(monkeypatch, capsys, admitted):
         assert _calls(answered) == [tune_call("plan", "--program", "room", installed=True)]
     assert (body["subject"], body["parameters"]["program"], body["parameters"]["level_db"]) == ({}, "room/seat", None)
     plan = resolve_plan(RunRequest(program="room"), targets=lambda side: ())
-    run = plan_run.prepare_plan_captures(plan, roles_bands=context.roles_bands)
+    run = prepare_plan_captures(plan, roles_bands=context.roles_bands)
     seats = len(run_preset("room").poses)
     assert body["price"] == {"captures": seats, "mic_moves": seats,
                              "seconds": round(plan_run.preview_schedule(plan, run, context)["estimated_seconds"])}

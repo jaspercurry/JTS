@@ -16,48 +16,31 @@ import math
 from dataclasses import dataclass, field
 from typing import Any, Mapping, NoReturn, Sequence
 
-from jasper.audio_measurement.evidence_identity import (
-    EvidenceIdentityError,
-    json_fingerprint,
+from jasper.active_speaker.declaration.preset import (
+    SIDES_BY_LAYOUT, ActiveSpeakerConfigError, ActiveSpeakerPreset, CrossoverRegion, declared_role_delays,
+    required_driver_roles,
 )
+from jasper.active_speaker.graph.emit.baseline import emit_active_speaker_baseline_config
+from jasper.active_speaker.graph.emit.rear import _rear_stage_channels
+from jasper.active_speaker.graph.emit.topology import _channels_for_role, role_polarity
+from jasper.active_speaker.graph.layer_identity import filter_params, filter_type
+from jasper.active_speaker.graph.names import driver_delay_name as _driver_delay_name
+from jasper.active_speaker.graph.predicates import unprotected_tweeter_outputs, view_from_yaml_dict
+from jasper.active_speaker.graph.rear_stage import REAR_CALIBRATION_INVALID, RearCalibrationError, read_rear_calibration
+from jasper.active_speaker.plan.programs import PROGRAM_DOCUMENT_ORDER
+from jasper.active_speaker.plan.vocabulary import POLARITY_INVERT, POLARITY_KEEP
+from jasper.audio_measurement.evidence_identity import EvidenceIdentityError, json_fingerprint
 from jasper.audio_measurement.response.null_walk import MAX_DSP_DELAY_US
-from jasper.audio_measurement.response.room_boundary import (
-    CEILING_SOURCES,
-    ROOM_BOUNDARY_MAX_HZ,
-    ROOM_BOUNDARY_MIN_HZ,
-)
+from jasper.audio_measurement.response.room_boundary import CEILING_SOURCES, ROOM_BOUNDARY_MAX_HZ, ROOM_BOUNDARY_MIN_HZ
 from jasper.bass_extension.dynamic import validate_dynamic_bass_descriptor
 from jasper.camilla.config_contract import DEFAULT_SAMPLE_RATE, VolumeLimitViolation, check_volume_limit
 from jasper.camilla.emit import fmt
 from jasper.camilla.graph_yaml import load_graph_yaml
-from jasper.platform.driver_gain import DRIVER_TRIM_MIN_DB
 from jasper.platform.biquad import (
-    EVALUABLE_HZ_MAX,
-    EVALUABLE_HZ_MIN,
-    EVALUABLE_Q_MAX,
-    EVALUABLE_Q_MIN,
-    PeqFilter,
-    total_positive_boost_db,
+    EVALUABLE_HZ_MAX, EVALUABLE_HZ_MIN, EVALUABLE_Q_MAX, EVALUABLE_Q_MIN, PeqFilter, total_positive_boost_db,
 )
+from jasper.platform.driver_gain import DRIVER_TRIM_MIN_DB
 from jasper.platform.json_fields import canonical_json_bytes, finite_float, freeze_json, require_sha256_hex
-
-from ..graph.names import driver_delay_name as _driver_delay_name
-from jasper.active_speaker.graph.emit.topology import _channels_for_role, role_polarity
-from jasper.active_speaker.graph.emit.rear import _rear_stage_channels
-from jasper.active_speaker.graph.emit.baseline import emit_active_speaker_baseline_config
-from ..plan.vocabulary import POLARITY_INVERT, POLARITY_KEEP
-from ..graph.layer_identity import filter_params, filter_type
-from ..graph.predicates import unprotected_tweeter_outputs, view_from_yaml_dict
-from ..plan.programs import PROGRAM_DOCUMENT_ORDER
-from ..declaration.preset import (
-    SIDES_BY_LAYOUT,
-    ActiveSpeakerConfigError,
-    ActiveSpeakerPreset,
-    CrossoverRegion,
-    required_driver_roles,
-    declared_role_delays,
-)
-from ..graph.rear_stage import REAR_CALIBRATION_INVALID, RearCalibrationError, read_rear_calibration
 
 SCHEMA_VERSION = 1
 CANDIDATE_KIND = "jts_measured_crossover_candidate_v2"

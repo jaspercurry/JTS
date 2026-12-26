@@ -14,12 +14,6 @@ region are advisories (ADR-0461).
 
 from __future__ import annotations
 
-from ..tune.section_rules import (
-    PRESCRIPTION_MALFORMED as _PRESCRIPTION_MALFORMED, Advisory, BlendPrescriptionRefused, Header,
-    advise, check_evaluable, check_header, parse_peq, peq_list, refuse, read_prescriber,
-    read_rationale,
-)
-
 import hashlib
 import json
 from collections.abc import Mapping
@@ -27,29 +21,13 @@ from dataclasses import dataclass
 from functools import partial
 from typing import Any
 
+from jasper.active_speaker.tune.section_rules import (
+    PRESCRIPTION_MALFORMED as _PRESCRIPTION_MALFORMED, Advisory, Header, advise, check_evaluable, check_header,
+    parse_peq, peq_list, read_prescriber, read_rationale, refuse,
+)
+
 # Leaf of the crossover_v2 DAG: no session, no flow, no web.
 from jasper.platform.biquad import EVALUABLE_HZ_MAX, EVALUABLE_HZ_MIN, EVALUABLE_Q_MAX, EVALUABLE_Q_MIN
-
-__all__ = [
-    "BLEND_ADVISORY_CODES",
-    "BLEND_CANDIDATE_FIELD",
-    "BLEND_MAX_FILTERS",
-    "BLEND_PRESCRIPTION_MALFORMED",
-    "BLEND_PRESCRIPTION_REFUSAL_REASONS",
-    "BOOST_ROUTE_UNAVAILABLE",
-    "PRESCRIPTION_KIND",
-    "PRESCRIPTION_MAX_BYTES",
-    "PRESCRIPTION_MAX_GAIN_DB",
-    "PRESCRIPTION_SCHEMA_VERSION",
-    "BlendPrescription",
-    "BlendPrescriptionRefused",
-    "blend_prescription_to_candidate_fields",
-    "prescription_response_format",
-    "prescription_sha256",
-    "read_blend_prescription",
-    "read_prescription_bytes",
-]
-
 
 PRESCRIPTION_SCHEMA_VERSION = 1
 
@@ -164,7 +142,6 @@ class BlendPrescription:
             "rationale_dropped_chars": self.rationale_dropped_chars,
             "advisories": [advisory.to_dict() for advisory in self.advisories],
         }
-
 
 
 def prescription_response_format() -> dict[str, Any]:

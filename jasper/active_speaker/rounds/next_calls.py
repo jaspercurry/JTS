@@ -9,11 +9,11 @@ from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from ..takes.curves import OWN_WINDOW, take_curve
-from ..takes.round_inputs import SetTakes, files_by_set, set_artifact_name, take_artifact_name
-from ..plan.programs import PURPOSES, run_purposes
-from ..diagnosis.view_catalog import CATALOG, TAKES_THIS_ROUND, CatalogRow
-from ..takes.manifest import view_sets
+from jasper.active_speaker.diagnosis.view_catalog import CATALOG, TAKES_THIS_ROUND, CatalogRow
+from jasper.active_speaker.plan.programs import PURPOSES, run_purposes
+from jasper.active_speaker.takes.curves import OWN_WINDOW, take_curve
+from jasper.active_speaker.takes.manifest import view_sets
+from jasper.active_speaker.takes.round_inputs import SetTakes, files_by_set, set_artifact_name, take_artifact_name
 
 #: The placeholders a round fills; any other one names an input the round does not hold.
 _FILLED = frozenset({TAKES_THIS_ROUND, "<set-id>", "<take-id>", "<program>"})

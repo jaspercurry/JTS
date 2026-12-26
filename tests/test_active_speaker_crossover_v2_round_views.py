@@ -12,6 +12,8 @@ from typing import Any
 import numpy as np
 import pytest
 
+from jasper.active_speaker.diagnosis.view_catalog import ARTIFACT_BY_VIEW
+from jasper.audio_measurement.evidence_reasons import REASON_UNREADABLE, REASON_UNWRITABLE
 from jasper.active_speaker.takes.round_inputs import round_inputs
 from jasper.active_speaker.plan.vocabulary import POSITION_EVIDENCE_KIND
 
@@ -286,7 +288,7 @@ def test_cli_gate_sweep_writes_its_report_beside_the_round(gate_sweep_round, set
     from jasper.active_speaker.diagnosis.gate_sweep import sweep_round
 
     expected = {**sweep_round(gate_sweep_round, rungs_ms=[5, 20], take_ids=ids),
-                "schema": cli.ARTIFACT_BY_VIEW["sweep --scope round"].schema}
+                "schema": ARTIFACT_BY_VIEW["sweep --scope round"].schema}
     flags = ["--set", set_id] if set_id else []
     rc = tune.main(["view", "sweep", "--scope", "round", "--round", str(gate_sweep_round), "--rungs-ms", "5", "20", *flags])
     assert rc == cli.EXIT_OK
@@ -309,7 +311,7 @@ def test_cli_gate_sweep_out_puts_the_report_where_it_is_told(
     assert rc == cli.EXIT_OK
     assert elsewhere.is_file()
     assert not (
-        gate_sweep_round / cli.ARTIFACT_BY_VIEW["sweep --scope round"].artifact
+        gate_sweep_round / ARTIFACT_BY_VIEW["sweep --scope round"].artifact
     ).exists()
 
 
@@ -323,7 +325,7 @@ def test_cli_gate_sweep_at_hz_reports_the_named_bin(gate_sweep_round):
 
     assert rc == cli.EXIT_OK
     report = json.loads(
-        (gate_sweep_round / cli.ARTIFACT_BY_VIEW["sweep --scope round"].artifact).read_text()
+        (gate_sweep_round / ARTIFACT_BY_VIEW["sweep --scope round"].artifact).read_text()
     )
     (feature,) = report["features"]
     assert feature["requested_hz"] == 800.0
@@ -368,7 +370,7 @@ def test_cli_gate_sweep_names_the_captures_it_left_out(gate_sweep_round, capsys,
     if bad == 1:
         assert rc == cli.EXIT_OK
         assert (payload["poses"], payload["omitted"]) == (2, omitted)
-        artifact = gate_sweep_round / cli.ARTIFACT_BY_VIEW["sweep --scope round"].artifact
+        artifact = gate_sweep_round / ARTIFACT_BY_VIEW["sweep --scope round"].artifact
         assert json.loads(artifact.read_text())["omitted"] == omitted
     else:
         assert rc == cli.EXIT_REFUSED
@@ -389,11 +391,11 @@ def test_cli_gate_sweep_an_unusable_request_is_the_unreadable_exit(
 
     assert rc == cli.EXIT_UNREADABLE
     assert not (
-        gate_sweep_round / cli.ARTIFACT_BY_VIEW["sweep --scope round"].artifact
+        gate_sweep_round / ARTIFACT_BY_VIEW["sweep --scope round"].artifact
     ).exists()
     payload = json.loads(capsys.readouterr().out)
     assert payload["status"] == "unreadable"
-    assert payload["code"] == cli.REASON_UNREADABLE
+    assert payload["code"] == REASON_UNREADABLE
 
 
 def test_cli_gate_sweep_an_unwritable_out_is_the_write_exit(gate_sweep_round, capsys):
@@ -410,7 +412,7 @@ def test_cli_gate_sweep_an_unwritable_out_is_the_write_exit(gate_sweep_round, ca
     assert rc == cli.EXIT_WRITE_FAILED
     payload = json.loads(capsys.readouterr().out)
     assert payload["status"] == "unwritable"
-    assert payload["code"] == cli.REASON_UNWRITABLE
+    assert payload["code"] == REASON_UNWRITABLE
 
 
 def test_cli_candidates_publishes_the_ladders_named_refusal(tmp_path, capsys):

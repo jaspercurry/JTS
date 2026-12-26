@@ -11,9 +11,9 @@ from typing import Any
 
 import numpy as np
 
-from .quality_model import DRIVER
-from .snr_policy import band_levels_dbfs
-from ..stimulus.sweep import SweepMeta
+from jasper.audio_measurement.response.quality_model import DRIVER
+from jasper.audio_measurement.response.snr_policy import band_levels_dbfs
+from jasper.audio_measurement.stimulus.sweep import SweepMeta
 
 
 def sweep_band_sample_ranges(

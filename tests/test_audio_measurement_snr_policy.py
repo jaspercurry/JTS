@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 
 from jasper.audio_measurement.response import snr_policy
+from jasper.audio_measurement.response.band_ladders import SNR_BANDS_HZ
 from jasper.audio_measurement.stimulus import sweep
 from jasper.audio_measurement.program_analysis.model import sweep_band_crest_factor_db
 from jasper.audio_measurement.response.dbfs import dbfs
@@ -115,10 +116,10 @@ def test_band_levels_dbfs_rectangular_window_matches_the_sweep_law():
     levels = {
         row["band_id"]: row["level_dbfs"]
         for row in snr_policy.band_levels_dbfs(
-            stimulus, SR, snr_policy.SNR_BANDS_HZ, window="rectangular",
+            stimulus, SR, SNR_BANDS_HZ, window="rectangular",
         )
     }
-    for band_id, lo, hi in snr_policy.SNR_BANDS_HZ:
+    for band_id, lo, hi in SNR_BANDS_HZ:
         predicted = peak_dbfs - sweep_band_crest_factor_db(
             (f1, f2), (lo, hi)
         )
@@ -133,7 +134,7 @@ def test_band_levels_dbfs_hann_default_still_biases_a_sweep():
     hann_levels = {
         row["band_id"]: row["level_dbfs"]
         for row in snr_policy.band_levels_dbfs(
-            stimulus, SR, snr_policy.SNR_BANDS_HZ,
+            stimulus, SR, SNR_BANDS_HZ,
         )  # default window="hann"
     }
     # The Hann bias is ~-10 dB. Half of it, so a flip of the default window fails

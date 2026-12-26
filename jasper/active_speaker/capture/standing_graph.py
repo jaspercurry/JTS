@@ -12,12 +12,9 @@ from __future__ import annotations
 
 from typing import Any, Mapping
 
+from jasper.active_speaker.graph.running_graph import parse_running_graph
 from jasper.audio_measurement.evidence_identity import json_fingerprint
 from jasper.sound.profile import sound_filter_slot_names
-
-from ..graph.running_graph import parse_running_graph
-
-__all__ = ["COMPARABILITY_BOUNDARY", "tuning_scope_fingerprint"]
 
 #: Disclosure only, never a gate: the round's captures either side of it are not
 #: comparable to each other.

@@ -21,7 +21,7 @@ from tests.active_speaker_fixtures import FRONT_AND_BEHIND_POSES
 
 from jasper.active_speaker.run import stops as ac
 from jasper.active_speaker.plan import programs as mp
-from jasper.active_speaker.run.runner import prepare_plan_captures
+from jasper.active_speaker.run.schedule import prepare_plan_captures
 from jasper.active_speaker.run import walk as capture_plan
 from jasper.active_speaker.plan import vocabulary as contracts
 from jasper.active_speaker.plan import spec as spatial_measure_spec

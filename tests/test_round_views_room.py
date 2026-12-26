@@ -34,9 +34,11 @@ from jasper.audio_measurement.response.room_boundary import (
     room_ceiling_hz,
 )
 from jasper.cli import round_views, tune_document
+from jasper.active_speaker.rounds.bookkeeping import run_bookkeeping
+from jasper.audio_measurement.evidence_reasons import REASON_UNREADABLE
 from jasper.cli import tune
-from jasper.cli.round_views import room
-from jasper.cli.round_views._common import resolve_set
+from jasper.active_speaker.rounds.view_builders import REFUSE_NO_SEAT_TAKES
+from jasper.active_speaker.takes.round_inputs import resolve_set
 from jasper.active_speaker.room.selection import select_seat_takes
 from jasper.active_speaker.room.prescription import read_room_median, read_room_prescription
 from jasper.active_speaker.room.grade import grade_room_median
@@ -139,7 +141,7 @@ def test_a_round_with_no_seat_takes_is_refused_by_name(tmp_path: Path, capsys) -
     code = tune.main(["view", "room", "--round", str(round_dir)])
 
     assert code == round_views.EXIT_REFUSED
-    assert json.loads(capsys.readouterr().out)["code"] == room.REFUSE_NO_SEAT_TAKES
+    assert json.loads(capsys.readouterr().out)["code"] == REFUSE_NO_SEAT_TAKES
 
 
 @pytest.mark.parametrize("trusted_floor_hz,ceiling_hz", [
@@ -211,7 +213,7 @@ def test_room_views_analyze_wired_takes_without_banked_curves(tmp_path, capsys, 
     analyzed_room_documents.side_effect = lambda *args, **kwargs: iter(takes)
     if view == "bookkeeping":
         for verb in ("room", "room-grade"):
-            result = round_views.run_bookkeeping(verb, root)
+            result = run_bookkeeping(verb, root)
             assert result["status"] == "written"
             assert result["n_positions"] == 3
     else:
@@ -235,7 +237,7 @@ def test_room_analysis_refusals_name_their_code(tmp_path, capsys, analyzed_room_
     root = bank_seat_round(tmp_path)
     analyzed_room_documents.side_effect = EvidenceUnavailable(code, {})
     if view == "bookkeeping":
-        result = round_views.run_bookkeeping("room", root)
+        result = run_bookkeeping("room", root)
         assert (result["status"], result["reason"]) == ("unavailable", code)
     elif view == "room":
         assert tune.main(["view", view, "--round", str(root)]) == round_views.EXIT_REFUSED
@@ -245,7 +247,7 @@ def test_room_analysis_refusals_name_their_code(tmp_path, capsys, analyzed_room_
         capsys.readouterr()
         assert tune.main(["view", view, "--round", str(root)]) == round_views.EXIT_UNREADABLE
         result = json.loads(capsys.readouterr().out)
-        assert (result["status"], result["code"]) == ("unreadable", round_views.REASON_UNREADABLE)
+        assert (result["status"], result["code"]) == ("unreadable", REASON_UNREADABLE)
     assert not (root / "room.json").exists()
 
 
@@ -432,7 +434,7 @@ def test_a_speaker_packet_holds_driver_fits_and_a_room_packet_holds_the_room(
     groups.append({**groups[-1], "set_id": "timing", "takes": [{**groups[-1]["takes"][0], "phase": "timing"}],
                    "capture_basis": {**groups[-1]["capture_basis"], "graph_scope": "timing", "candidate_id": "projected-timing"}})
     write_manifest(root, program=purpose, groups=groups)
-    manifest_path, views = _bookkeeping(root, inputs.session_dir, round_views.run_bookkeeping)
+    manifest_path, views = _bookkeeping(root, inputs.session_dir, run_bookkeeping)
     packet = write_round_packet(root, manifest_path, views)
     room_calls = {call["set_id"] for call in located_calls(root)
                   if call["tool"] == f"{PROG} room" and call["out"].is_file()}

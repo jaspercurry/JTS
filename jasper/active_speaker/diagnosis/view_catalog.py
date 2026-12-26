@@ -5,21 +5,16 @@
 from __future__ import annotations
 
 from typing import NamedTuple
-from jasper.audio_measurement.evidence_reasons import (
-    REASON_REFUSED as REASON_REFUSED,
-    REASON_UNREADABLE as REASON_UNREADABLE,
-    REASON_UNWRITABLE as REASON_UNWRITABLE,
+
+from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
+from jasper.active_speaker.plan.programs import (
+    PROGRAM_ROWS, PURPOSE_BASS, PURPOSE_REAR, PURPOSE_REFERENCE, PURPOSE_ROOM, PURPOSE_SPEAKER, RUNNABLE_PROGRAMS,
 )
-from ..answer_schemas import ANSWER_SCHEMAS
-from ..plan.programs import (
-    PROGRAM_ROWS, PURPOSE_BASS, PURPOSE_REAR, PURPOSE_REFERENCE, PURPOSE_ROOM, PURPOSE_SPEAKER,
-    RUNNABLE_PROGRAMS,
+from jasper.active_speaker.takes.round_inputs import (
+    CLASSIFICATION_ARTIFACT, HARMONICS_ARTIFACT, REAR_ARTIFACT, ROOM_ARTIFACT,
 )
-from jasper.audio_measurement.charts.frequency_view import (
-    FREQUENCY_VIEW_FILENAME, SCHEMA as FREQUENCY_VIEW_SCHEMA,
-)
-from ..takes.round_inputs import CLASSIFICATION_ARTIFACT, HARMONICS_ARTIFACT, REAR_ARTIFACT, ROOM_ARTIFACT
-from ..tuning_calls import TUNE, tune_call
+from jasper.active_speaker.tuning_calls import TUNE, tune_call
+from jasper.audio_measurement.charts.frequency_view import FREQUENCY_VIEW_FILENAME, SCHEMA as FREQUENCY_VIEW_SCHEMA
 
 PROG = tune_call("view")
 TAKES_THIS_ROUND = "<this-round>"

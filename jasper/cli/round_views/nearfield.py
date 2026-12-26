@@ -10,26 +10,17 @@ import argparse
 from pathlib import Path
 from typing import Any
 
-from jasper.active_speaker.drivers.nearfield import nearfield_view
-from jasper.active_speaker.takes.round_inputs import RoundInputs, with_records
 from jasper.active_speaker.declaration.draft_inputs import declared_by_target
+from jasper.active_speaker.diagnosis.view_catalog import ARTIFACT_BY_VIEW
+from jasper.active_speaker.drivers.nearfield import nearfield_view
 from jasper.active_speaker.takes.manifest import LEVEL_MISMATCH_DB, driver_level_mismatches, view_sets
-from jasper.platform.atomic_io import read_json_mapping
-from jasper.audio_measurement.evidence_reasons import REFUSE_NO_NEAR_FIELD_TAKES, EvidenceUnavailable
-from jasper.cli._refusal import EXIT_UNREADABLE, stage
-
-from ._common import (
-    ARTIFACT_BY_VIEW,
-    _ROUND_DIR_HELP,
-    _ROUND_DIR_METAVAR,
-    _ROUND_TOOL_ERRORS,
-    _write,
-    answer,
-    default_out,
-    read_run_manifest,
-    round_inputs,
-    subject,
+from jasper.active_speaker.takes.round_inputs import (
+    RoundInputs, default_out, read_run_manifest, round_inputs, subject, with_records,
 )
+from jasper.audio_measurement.evidence_reasons import REFUSE_NO_NEAR_FIELD_TAKES, EvidenceUnavailable
+from jasper.cli._refusal import _ROUND_DIR_HELP, EXIT_UNREADABLE, answer, stage
+from jasper.cli.round_views._common import _ROUND_DIR_METAVAR, _ROUND_TOOL_ERRORS, _write
+from jasper.platform.atomic_io import read_json_mapping
 
 
 def round_nearfield(inputs: RoundInputs) -> tuple[dict[str, Any], dict[str, Any]]:

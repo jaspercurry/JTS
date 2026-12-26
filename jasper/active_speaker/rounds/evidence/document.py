@@ -21,37 +21,28 @@ from pathlib import Path
 from typing import Any
 
 from jasper.active_speaker.declaration.draft import design_draft_view
+from jasper.active_speaker.declaration.driver_safety import driver_passbands_from_safety_profile
+from jasper.active_speaker.rounds.evidence.offline_reads import _derived_views_block
+from jasper.active_speaker.rounds.evidence.positions import POSITIONS_SUBDIR, _lateral_poses_block
+from jasper.active_speaker.rounds.evidence.readers import (
+    DERIVED_VIEWS, PACKET_KIND, PACKET_SCHEMA_VERSION, _fingerprint,
+)
+from jasper.active_speaker.rounds.evidence.uncertainty import _capture_snr_block
+from jasper.active_speaker.rounds.prescription.contract import (
+    SECTIONS, contract_digests, contract_programs, prescription_contracts,
+)
+from jasper.active_speaker.takes.index import Measurement, measurement_documents
+from jasper.active_speaker.takes.round_inputs import (
+    ROUND_INPUT_ERRORS, CrossoverEvidencePacketError, RoundInputs, RoundViewsError, bank_of, banked_packet,
+    contract_sources, round_artifact_dir, round_inputs,
+)
 from jasper.active_speaker.tune.candidate import MeasuredCrossoverCandidateError
-from jasper.audio_measurement.evidence_reasons import EVIDENCE_NOT_BANKED, unavailable
+from jasper.active_speaker.tune.incumbent import _incumbent_block, applied_profile_source, read_applied_profile
+from jasper.audio_measurement.evidence_reasons import (
+    EVIDENCE_NOT_BANKED, SOURCE_UNREADABLE, absence, read_json, unavailable,
+)
 from jasper.audio_measurement.geometry.rig import DECLARED_GEOMETRY_UNREADABLE, read_declared_geometry
 from jasper.platform.json_fields import as_mapping
-
-from ...declaration.driver_safety import driver_passbands_from_safety_profile
-from ..prescription.contract import (
-    SECTIONS,
-    contract_digests,
-    contract_programs,
-    prescription_contracts,
-)
-from ...takes.index import Measurement, measurement_documents
-from ...takes.round_inputs import (
-    ROUND_INPUT_ERRORS,
-    CrossoverEvidencePacketError,
-    RoundInputs,
-    RoundViewsError,
-    bank_of,
-    banked_packet,
-    contract_sources,
-    round_artifact_dir,
-    round_inputs,
-)
-from ...tune.incumbent import _incumbent_block, applied_profile_source, read_applied_profile
-from .offline_reads import _derived_views_block
-from jasper.audio_measurement.evidence_reasons import SOURCE_UNREADABLE, absence, read_json
-from .positions import POSITIONS_SUBDIR, _lateral_poses_block
-from .readers import DERIVED_VIEWS, PACKET_KIND, PACKET_SCHEMA_VERSION, _fingerprint
-from .uncertainty import _capture_snr_block
-
 
 #: ``packet.json``'s copy of the packet its bank built, less the derived views
 #: and the fingerprint, which ``packet.json`` carries beside it.

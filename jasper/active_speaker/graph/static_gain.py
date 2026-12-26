@@ -9,13 +9,12 @@ from typing import Sequence
 
 import numpy as np
 
+from jasper.active_speaker.declaration.driver_targets import active_driver_targets
+from jasper.active_speaker.graph.transfer import complex_channel_transfer
 from jasper.audio_measurement.stimulus.program import RoleBand
 from jasper.camilla.graph_yaml import load_graph_yaml
-from jasper.output.topology import OutputTopology
 from jasper.output.speaker_layout import measurement_target_id
-
-from .transfer import complex_channel_transfer
-from ..declaration.driver_targets import active_driver_targets
+from jasper.output.topology import OutputTopology
 
 
 def scope_gains_db(graph_text_for_scope: str, graph_text_for_candidate: str,

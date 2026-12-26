@@ -12,7 +12,9 @@ from typing import Any, Mapping
 
 import numpy as np
 
-from .band_ladders import SERIES_STATS_FLATNESS_BAND_HZ, SERIES_STATS_TILT_BAND_HZ, octave_bands_hz
+from jasper.audio_measurement.response.band_ladders import (
+    SERIES_STATS_FLATNESS_BAND_HZ, SERIES_STATS_TILT_BAND_HZ, octave_bands_hz,
+)
 
 #: What a band without a signal reads.
 SILENT_BAND_DB = -120.0

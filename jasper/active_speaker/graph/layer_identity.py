@@ -13,18 +13,9 @@ from typing import Any
 
 import yaml
 
+from jasper.active_speaker.declaration.preset import ActiveSpeakerConfigError
 from jasper.camilla.graph_yaml import load_graph_yaml
 from jasper.output.topology import canonical_fingerprint
-
-from ..declaration.preset import ActiveSpeakerConfigError
-
-__all__ = [
-    "active_layer_a_fingerprint",
-    "active_layer_a_projection",
-    "filter_spec",
-    "filter_params",
-    "filter_type",
-]
 
 
 def filter_spec(payload: dict[str, Any], name: str) -> dict[str, Any]:

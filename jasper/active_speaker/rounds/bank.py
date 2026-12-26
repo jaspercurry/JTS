@@ -29,32 +29,18 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Mapping, NamedTuple
 
+from jasper.active_speaker.state_paths import sessions_dir
+from jasper.active_speaker.takes.bundle import _UNFINISHED_STATES, list_bundles
+from jasper.active_speaker.tune.bank import _directories, campaign_root as candidate_campaign_root
 from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable, unavailable
 from jasper.platform.atomic_io import advisory_file_lock, atomic_write_json
 from jasper.platform.id_prefix import ID_AMBIGUOUS, ambiguity, ids_named
 from jasper.platform.log_event import log_event
 
-from ..takes.bundle import _UNFINISHED_STATES, list_bundles
-from jasper.active_speaker.state_paths import sessions_dir
-from ..tune.bank import _directories, campaign_root as candidate_campaign_root
-
 # The first-char class excludes ".", so it rejects ".", ".." and any
 # "/"-carrying token.
 _ROUND_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,159}")
 
-__all__ = [
-    "REASON_ALREADY_BANKED",
-    "REASON_NOT_A_BUNDLE",
-    "REASON_ROUND_AMBIGUOUS",
-    "REASON_ROUND_NOT_FOUND",
-    "REASON_SESSION_UNFINISHED",
-    "BankedRound",
-    "RoundBankError",
-    "bank_round",
-    "cut_bundle",
-    "list_rounds",
-    "resolve_round",
-]
 
 REASON_NOT_A_BUNDLE = "not_a_bundle"
 REASON_ALREADY_BANKED = "already_banked"
@@ -81,7 +67,7 @@ class RoundBankError(Exception):
 
 def _ssot_documents() -> tuple[tuple[str, Path], ...]:
     """``(banked filename, on-box path)`` for the four documents beside the bundle, both the reader's own."""
-    from ..takes import round_inputs as reader  # lazy: reader imports this module
+    from jasper.active_speaker.takes import round_inputs as reader  # lazy: reader imports this module
 
     return (
         (reader.DESIGN_DRAFT_FILENAME, reader.DRIVERS_DEFAULT_PATH),
@@ -111,10 +97,14 @@ def _link_or_copy(source: str, destination: str) -> None:
 def _bookkeeping(
     target: Path, bundle: Path, view_runner: Callable[..., dict[str, Any]] | None,
 ) -> tuple[str | None, list[dict[str, Any]]]:
-    from ..plan.programs import run_purposes  # lazy: bank-only program registry
-    from ..diagnosis.view_catalog import bookkeeping_views  # lazy: the view table imports NumPy
-    from ..takes.manifest import RUN_MANIFEST_FILENAME, pointer_rows, view_sets  # lazy: measurement types
-    from ..takes.round_inputs import files_by_set, round_artifact_dir  # lazy: reader imports this banker
+    from jasper.active_speaker.diagnosis.view_catalog import bookkeeping_views  # lazy: the view table imports NumPy
+    from jasper.active_speaker.plan.programs import run_purposes  # lazy: bank-only program registry
+    from jasper.active_speaker.takes.manifest import (  # lazy: measurement types
+        RUN_MANIFEST_FILENAME, pointer_rows, view_sets,
+    )
+    from jasper.active_speaker.takes.round_inputs import (  # lazy: reader imports this banker
+        files_by_set, round_artifact_dir,
+    )
 
     artifacts, _ = round_artifact_dir(bundle)
     manifest = artifacts / RUN_MANIFEST_FILENAME if artifacts else None
@@ -134,7 +124,7 @@ def _bookkeeping(
             if row and grades_against_base:
                 if row.get("base"):
                     continue
-                from ..room.views import incumbent_room  # lazy: room analysis import cost
+                from jasper.active_speaker.room.views import incumbent_room  # lazy: room analysis import cost
 
                 incumbent, reason = incumbent_room(None, document, set_id=set_id)
                 if incumbent is None:
@@ -250,7 +240,7 @@ def bank_round(
         manifest, views = _bookkeeping(
             target, target / "bundle" / session_dir.name, view_runner,
         )
-        from .packet import write_round_packet  # lazy: packet imports this banker
+        from jasper.active_speaker.rounds.packet import write_round_packet  # lazy: packet imports this banker
 
         write_round_packet(target, manifest, views)
         provenance: dict[str, Any] = {
@@ -271,8 +261,8 @@ def bank_round(
 
 
 def finish_round(bundle: Path) -> tuple[BankedRound | None, Exception | None]:
-    from ..refusals import exception_detail  # lazy: banking-only measurement imports
-    from .bookkeeping import run_bookkeeping  # lazy: banking-only view analysis
+    from jasper.active_speaker.refusals import exception_detail  # lazy: banking-only measurement imports
+    from jasper.active_speaker.rounds.bookkeeping import run_bookkeeping  # lazy: banking-only view analysis
 
     try:
         # Browser completion and a concurrent CLI wait must serialize the whole packet write.
@@ -285,7 +275,7 @@ def finish_round(bundle: Path) -> tuple[BankedRound | None, Exception | None]:
 
 
 def _catalog_row(round_dir: Path, packet: Mapping[str, Any], banked_at: float | None) -> dict[str, Any]:
-    from ..takes.round_inputs import packet_purposes  # lazy: the reader's import cost
+    from jasper.active_speaker.takes.round_inputs import packet_purposes  # lazy: the reader's import cost
 
     identity = {key: value for key, value in (packet.get("applied") or {}).items() if key != "layers"}
     return {
@@ -299,8 +289,10 @@ def _catalog_row(round_dir: Path, packet: Mapping[str, Any], banked_at: float | 
 
 def _round_sets(round_dir: Path) -> list[dict[str, Any]]:
     """Each set a view accepts, with the selected takes it accepts by ``--set``/``--take``."""
-    from ..takes.round_inputs import SetTakes, read_run_manifest, round_inputs  # lazy: the reader's import cost
-    from ..takes.manifest import view_sets  # lazy: measurement types
+    from jasper.active_speaker.takes.manifest import view_sets  # lazy: measurement types
+    from jasper.active_speaker.takes.round_inputs import (  # lazy: the reader's import cost
+        SetTakes, read_run_manifest, round_inputs,
+    )
 
     inputs = round_inputs(round_dir)
     sets = []
@@ -321,7 +313,9 @@ def list_rounds(*, program: str | None = None, limit: int | None = None) -> list
     ``program`` keeps the rounds whose ``purposes`` hold it. ``sets`` maps each set id a view accepts to its selected
     take count; ``None`` when the run manifest cannot be read.
     """
-    from ..takes.round_inputs import ROUND_INPUT_ERRORS, banked_rounds  # lazy: the reader's import cost
+    from jasper.active_speaker.takes.round_inputs import (  # lazy: the reader's import cost
+        ROUND_INPUT_ERRORS, banked_rounds,
+    )
 
     rows = [_catalog_row(*read) for read in banked_rounds()]
     rows.sort(key=lambda row: (row["banked_at"], row["round_dir"]), reverse=True)
@@ -340,7 +334,7 @@ def resolve_round(ref: str) -> Path:
     :data:`REASON_ROUND_AMBIGUOUS` when the id is also another path here: ``./<id>`` names the path, the round's full
     path names the round.
     """
-    from ..takes.round_inputs import round_stores  # lazy: the reader's import cost
+    from jasper.active_speaker.takes.round_inputs import round_stores  # lazy: the reader's import cost
 
     path = Path(ref)
     found = [path] if path.exists() else []

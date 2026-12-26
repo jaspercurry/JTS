@@ -12,11 +12,11 @@ from typing import Any
 import numpy as np
 
 from jasper.active_speaker.graph.branch_chain import chain_response
-from jasper.audio_measurement.response.room_boundary import ROOM_FLOOR_HZ
 from jasper.active_speaker.room.limits import (
-    ROOM_BOOST_MIN_DIP_DB, admit_boost, boost_cap_db, cut_floor_db, half_depth_run, seats_present,
-    spatial_support, width_octaves,
+    ROOM_BOOST_MIN_DIP_DB, admit_boost, boost_cap_db, cut_floor_db, half_depth_run, seats_present, spatial_support,
+    width_octaves,
 )
+from jasper.audio_measurement.response.room_boundary import ROOM_FLOOR_HZ
 from jasper.audio_measurement.response.seat_figures import spread_rms_db
 from jasper.audio_measurement.response.series_stats import magnitude_db
 

@@ -11,9 +11,9 @@ from typing import Any
 
 import numpy as np
 
-from .magnitude import smooth_fractional_octave
-from .band_ladders import EXCESS_PHASE_NORMALISE_BAND_HZ
-from .deconv import magnitude_response
+from jasper.audio_measurement.response.band_ladders import EXCESS_PHASE_NORMALISE_BAND_HZ
+from jasper.audio_measurement.response.deconv import magnitude_response
+from jasper.audio_measurement.response.magnitude import smooth_fractional_octave
 
 #: Magnitude smoothing. 1/12 octave keeps a feature's own shape while coarse
 #: enough that grid noise does not become one.

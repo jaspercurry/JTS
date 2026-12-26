@@ -14,7 +14,6 @@ from typing import Any
 
 import numpy as np
 
-from jasper.audio_measurement.response.band_ladders import THIRD_OCTAVE_BASS_BANDS_HZ as THIRD_OCTAVE_BASS_BANDS_HZ
 from jasper.audio_measurement.response.series_stats import SILENT_BAND_DB, power_mean_db
 
 #: The canonical shoulders, as multiples of Fc (one octave either side).

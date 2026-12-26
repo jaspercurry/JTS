@@ -10,8 +10,8 @@ import math
 
 import numpy as np
 
-from .magnitude import fractional_octave_windows
-from .series_stats import power_mean_db
+from jasper.audio_measurement.response.magnitude import fractional_octave_windows
+from jasper.audio_measurement.response.series_stats import power_mean_db
 
 # One fixed log-spaced basis for every retained pose curve: fixed rather than
 # per-role so both branches land on the SAME frequencies and a consumer can sum

@@ -14,32 +14,25 @@ from typing import Any
 
 import yaml
 
+from jasper.active_speaker.declaration.preset import ActiveSpeakerConfigError
+from jasper.active_speaker.graph.emit.parked import PARKED_CONFIG_NAME
+from jasper.active_speaker.graph.output_contract import (
+    CONTRACT_UNCONFIGURED, OutputContract, classify_output_contract, topology_allows_flat_dac_graph,
+)
+from jasper.active_speaker.graph.output_route import ActiveLaneCapabilityGap, active_lane_capability_gap
+from jasper.active_speaker.graph.proof.active import LINEARIZATION_HEADROOM_UNPROVEN_CODE
+from jasper.active_speaker.graph.proof.classify import _required_output_width, _unsafe_boundary, classify_camilla_graph
+from jasper.active_speaker.graph.proof.dynamic_bass import classify_bass_extension_graph
+from jasper.active_speaker.graph.proof.loaded_graph import read_camilla_statefile_config_path
+from jasper.active_speaker.graph.proof.verdict import (
+    GRAPH_APPROVED_ACTIVE_RUNTIME, GRAPH_PARKED_ALL_MUTED, GRAPH_PROGRAM_BAKE_PIPE, GraphSafety,
+)
+from jasper.active_speaker.state_paths import baseline_profile_state_path
+from jasper.output.topology import OutputTopology, OutputTopologyError
+from jasper.output.topology_store import load_output_topology_strict, stamp_statefile_topology
 from jasper.platform import paths
 from jasper.platform.atomic_io import atomic_write_text
 from jasper.platform.log_event import log_event
-from jasper.output.topology import OutputTopology, OutputTopologyError
-from jasper.output.topology_store import load_output_topology_strict, stamp_statefile_topology
-
-from jasper.active_speaker.graph.emit.parked import PARKED_CONFIG_NAME
-from ...graph.proof.loaded_graph import read_camilla_statefile_config_path
-from ...graph.proof.active import LINEARIZATION_HEADROOM_UNPROVEN_CODE
-from ...graph.proof.verdict import (
-    GRAPH_APPROVED_ACTIVE_RUNTIME,
-    GRAPH_PARKED_ALL_MUTED,
-    GRAPH_PROGRAM_BAKE_PIPE,
-    GraphSafety,
-)
-from ...graph.output_contract import (
-    CONTRACT_UNCONFIGURED,
-    OutputContract,
-    classify_output_contract,
-    topology_allows_flat_dac_graph,
-)
-from ...graph.output_route import ActiveLaneCapabilityGap, active_lane_capability_gap
-from ...declaration.preset import ActiveSpeakerConfigError
-from ...graph.proof.dynamic_bass import classify_bass_extension_graph
-from ...graph.proof.classify import _required_output_width, _unsafe_boundary, classify_camilla_graph
-from ...state_paths import baseline_profile_state_path
 
 logger = logging.getLogger(__name__)
 
@@ -143,7 +136,9 @@ def build_parked_muted_graph(
     verdict, so no caller can persist parked bytes that were not proved safe.
     """
 
-    from jasper.active_speaker.graph.emit.parked import emit_active_speaker_parked_config  # lazy: test_active_speaker_runtime_contract patches camilla_yaml
+    from jasper.active_speaker.graph.emit.parked import (  # lazy: test_active_speaker_runtime_contract patches camilla_yaml
+        emit_active_speaker_parked_config,
+    )
 
     contract = classify_output_contract(topology)
     # A stereo capture feeds the mixer: a 1-output topology (a lone subwoofer) would emit a 2->1 graph whose extra
@@ -478,7 +473,9 @@ def _materialise_parked_muted_config(
 
     import tempfile
 
-    from jasper.camilla.apply import validate_camilla_config  # lazy: test_active_speaker_runtime_contract patches dsp_apply.validate_camilla_config
+    from jasper.camilla.apply import (  # lazy: test_active_speaker_runtime_contract patches dsp_apply.validate_camilla_config
+        validate_camilla_config,
+    )
 
     topology = topology or load_output_topology_strict()
     text, graph = build_parked_muted_graph(topology, config_path=config_path)

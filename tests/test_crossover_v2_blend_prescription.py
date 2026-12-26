@@ -21,11 +21,11 @@ from jasper.active_speaker.crossover.blend_prescription import (
     PRESCRIPTION_KIND,
     PRESCRIPTION_MAX_BYTES,
     PRESCRIPTION_SCHEMA_VERSION,
-    BlendPrescriptionRefused,
     blend_prescription_to_candidate_fields,
     read_blend_prescription,
     read_prescription_bytes,
 )
+from jasper.active_speaker.tune.section_rules import BlendPrescriptionRefused
 from jasper.active_speaker.rounds.evidence.readers import PACKET_SCHEMA_VERSION
 from jasper.active_speaker.takes.round_inputs import CrossoverEvidencePacketError
 from jasper.active_speaker.rounds.evidence.document import build_crossover_evidence_packet

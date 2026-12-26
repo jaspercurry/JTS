@@ -46,39 +46,10 @@ from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Mapping, Protocol, Sequence
 
-from jasper.audio_measurement.stimulus.ramp import SPL_CEILING_EXCEEDED
-from jasper.audio_measurement.mic.frame_ledger import (
-    REPORT_KEY_CAPTURE_GAPS,
-    REPORT_KEY_CAPTURE_GAP_FRAMES,
-)
+from jasper.audio_measurement.mic.frame_ledger import REPORT_KEY_CAPTURE_GAP_FRAMES, REPORT_KEY_CAPTURE_GAPS
 from jasper.audio_measurement.mic.gain import set_full_scale_gain
 from jasper.audio_measurement.mic.identity import SUPPORTED_MODELS
-
-__all__ = [
-    "CODE_CAPTURE_GAIN_UNVERIFIED",
-    "CODE_WIRED_MIC_MISSING",
-    "PERIOD_FRAMES",
-    "WIRED_CAPTURE_CHAIN",
-    "WIRED_POST_ROLL_S",
-    "WIRED_PRE_PLAY_ALLOWANCE_S",
-    "WiredCaptureAnswer",
-    "WiredCaptureError",
-    "WiredCaptureGainUnverified",
-    "WiredMicDevice",
-    "WiredMicMissing",
-    "WiredRecorder",
-    "WiredRecording",
-    "WiredSplCeilingExceeded",
-    "WiredSplMonitor",
-    "build_capture_integrity_report",
-    "decode_wav_to_mono",
-    "encode_wav_s32",
-    "make_wired_recorder",
-    "mint_wired_answer",
-    "require_wired_mic",
-    "resolve_wired_mic",
-    "select_capture_channel",
-]
+from jasper.audio_measurement.stimulus.ramp import SPL_CEILING_EXCEEDED
 
 #: Discloses WHICH capture chain produced these counters.
 WIRED_CAPTURE_CHAIN = "alsa_s32le"

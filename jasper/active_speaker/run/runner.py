@@ -9,49 +9,49 @@ import asyncio
 import logging
 import sys
 import time
+from collections import Counter
 from contextlib import AbstractAsyncContextManager, AsyncExitStack
 from dataclasses import dataclass, field, replace
-from itertools import accumulate, groupby
-from collections import Counter
 from functools import partial
+from itertools import accumulate, groupby
 from threading import Event, Lock
 from types import SimpleNamespace
 from typing import Any, Awaitable, Callable, Mapping, Sequence
 
-from jasper.platform.log_event import log_event
+from jasper.active_speaker.capture.door import IsolationHold, MeasurementDoorRefused, OpenMeasurementDoor, level_window
+from jasper.active_speaker.capture.failures import classify_program_failure
+from jasper.active_speaker.capture.program_transaction import StimulusCaptureStopped, playback_observer
+from jasper.active_speaker.capture.session import TuningSession
+from jasper.active_speaker.declaration.driver_fields import MeasurementGraphRefused
+from jasper.active_speaker.plan.phases import PHASE_CHECK
+from jasper.active_speaker.plan.programs import BASE_CANDIDATE, PoseLevel, run_level
+from jasper.active_speaker.plan.spec import MeasureSpec, branch_probes, solo_target
+from jasper.active_speaker.plan.stimuli import predictive_program_for_spec, probe_fader_db, run_fader_db
+from jasper.active_speaker.refusals import (
+    CAPTURE_QUALITY_REFUSAL_CODES, REASON_INTERNAL_ERROR, REASON_LEVEL_UNSOLVED, REASON_REGISTRY, REASON_RETRIES_SPENT,
+    REASON_USER_STOPPED, TakeVerdict, channel_map_failed_roles, exception_detail,
+)
+from jasper.active_speaker.run.capture_source import CaptureBeginDeferred, CaptureBeginRefused, CaptureStopped
+from jasper.active_speaker.run.position_gate import POSITION_HOLD_POLL_S, PositionGate
+from jasper.active_speaker.run.retakes import LEVEL_RETAKES as _LEVEL_RETAKES, SlotAttempts
+from jasper.active_speaker.run.schedule import PlanCapture, run_probe_index
+from jasper.active_speaker.run.stops import (
+    WALK_COMMISSIONING_STOP_UNSET, WALK_LEVEL_POLICY_INVALID, WALK_SPL_CALIBRATION_REQUIRED, AngleCaptureRequest,
+    LateralWalkRefused, level_sets, resolve_request, take_level,
+)
+from jasper.active_speaker.run.take_verdict import assess, level_drift_verdict
+from jasper.active_speaker.run.walk import announce_run, pose_batch_screens, position_geometry, position_screen_keys
+from jasper.active_speaker.run.words import PLACE_MICROPHONE, take_counts
+from jasper.active_speaker.takes.manifest import RunManifest, driver_level_mismatches
+from jasper.active_speaker.tune.apply.restore_wait import resilient_restore
 from jasper.audio_measurement.mic.identity import SUPPORTED_MODELS
-from jasper.audio_measurement.stimulus.program import ExcitationProgram, KIND_PILOT, KIND_SUMMED_SWEEP, KIND_SWEEP, is_level_probe
-from jasper.audio_measurement.program_analysis.model import ProgramAnalysis
 from jasper.audio_measurement.mic.wired_capture import WIRED_POST_ROLL_S, WiredSplMonitor
+from jasper.audio_measurement.program_analysis.model import ProgramAnalysis
+from jasper.audio_measurement.stimulus.program import (
+    KIND_PILOT, KIND_SUMMED_SWEEP, KIND_SWEEP, ExcitationProgram, is_level_probe,
+)
 from jasper.measurement_window.window import MeasurementWindowError
-
-from ..declaration.driver_fields import MeasurementGraphRefused
-from .stops import (
-    WALK_COMMISSIONING_STOP_UNSET, WALK_SPL_CALIBRATION_REQUIRED, WALK_LEVEL_POLICY_INVALID,
-    AngleCaptureRequest, LateralWalkRefused, level_sets, resolve_request, take_level,
-)
-from .schedule import PlanCapture, prepare_plan_captures as prepare_plan_captures, run_probe_index
-from .retakes import LEVEL_RETAKES as _LEVEL_RETAKES, SlotAttempts
-from .take_verdict import assess, level_drift_verdict
-from .walk import announce_run, pose_batch_screens, position_geometry, position_screen_keys
-from .capture_source import CaptureBeginDeferred, CaptureBeginRefused, CaptureStopped
-from ..capture.door import IsolationHold, OpenMeasurementDoor, MeasurementDoorRefused, level_window
-from ..plan.phases import PHASE_CHECK
-from ..plan.spec import MeasureSpec, branch_probes, solo_target
-from .position_gate import POSITION_HOLD_POLL_S, PositionGate
-from ..capture.program_transaction import StimulusCaptureStopped, playback_observer
-from ..refusals import (
-    CAPTURE_QUALITY_REFUSAL_CODES, REASON_INTERNAL_ERROR, REASON_LEVEL_UNSOLVED, REASON_REGISTRY,
-    REASON_RETRIES_SPENT, REASON_USER_STOPPED, TakeVerdict, channel_map_failed_roles,
-    exception_detail,
-)
-from ..capture.session import TuningSession
-from ..capture.failures import classify_program_failure
-from ..tune.apply.restore_wait import resilient_restore
-from ..plan.programs import BASE_CANDIDATE, PoseLevel, run_level
-from ..plan.stimuli import predictive_program_for_spec, probe_fader_db, run_fader_db
-from ..takes.manifest import RunManifest, driver_level_mismatches
-from .words import PLACE_MICROPHONE, take_counts
+from jasper.platform.log_event import log_event
 
 logger = logging.getLogger(__name__)
 _OWN_CODE = (CaptureBeginRefused, StimulusCaptureStopped)
@@ -248,7 +248,7 @@ async def run_plan(
     assessor: Callable[..., TakeVerdict] | None = None,
     measure: Callable[[TuningSession, MeasureSpec], Awaitable[Any]] | None = None,
 ) -> RunManifest:
-    from ..tune.base import baseline_candidate_id  # lazy: baseline composition loads DSP analysis
+    from jasper.active_speaker.tune.base import baseline_candidate_id  # lazy: baseline composition loads DSP analysis
 
     manifest.preset, manifest.layout = request.program, request.layout
     manifest.planned = [_planned_row(index, stop) for index, stop in enumerate(request.stops, 1)]

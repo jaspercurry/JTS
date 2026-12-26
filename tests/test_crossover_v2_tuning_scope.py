@@ -43,9 +43,12 @@ from jasper.active_speaker.tune.bank import (
 )
 from jasper.active_speaker.refusals import REASON_REGISTRY
 from jasper.active_speaker.tune.compile import (
-    MeasurementGraphProfile, MeasurementGraphRefused, compile_tuning_graph,
-    measurement_graph_evidence, timing_candidate,
+    MeasurementGraphProfile,
+    compile_tuning_graph,
+    measurement_graph_evidence,
+    timing_candidate,
 )
+from jasper.active_speaker.declaration.driver_fields import MeasurementGraphRefused
 from jasper.active_speaker.tune.candidate import (
     MeasuredCrossoverAlignment, MeasuredCrossoverCandidate, MeasuredCrossoverCandidateError,
     compile_candidate_config, candidate_room_peqs, driver_corrections, effective_preset,

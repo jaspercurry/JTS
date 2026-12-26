@@ -9,16 +9,16 @@ from __future__ import annotations
 from collections.abc import Collection, Mapping, Sequence
 from typing import Any, Literal
 
+from jasper.active_speaker.crossover.topology_prescription import apply_topology_pin
+from jasper.active_speaker.declaration.preset import required_driver_roles
 from jasper.active_speaker.graph.emit.filters import ProgramHeadroomExhausted
-from ...tune.bank import BankedCandidate, CandidateBankRefusal
-from ...tune.base import emitted_config
-from ...tune.candidate import (
-    ROOM_MEDIAN_FIELD, MeasuredCrossoverAlignment, MeasuredCrossoverCandidate,
-    alignment_to_candidate_fields, prove_candidate_config,
+from jasper.active_speaker.plan.programs import PRESCRIPTION_SECTIONS, PROGRAM_ROWS, PURPOSE_SPEAKER
+from jasper.active_speaker.tune.bank import BankedCandidate, CandidateBankRefusal
+from jasper.active_speaker.tune.base import emitted_config
+from jasper.active_speaker.tune.candidate import (
+    ROOM_MEDIAN_FIELD, MeasuredCrossoverAlignment, MeasuredCrossoverCandidate, alignment_to_candidate_fields,
+    prove_candidate_config,
 )
-from ...plan.programs import PRESCRIPTION_SECTIONS, PROGRAM_ROWS, PURPOSE_SPEAKER
-from ...declaration.preset import required_driver_roles
-from ...crossover.topology_prescription import apply_topology_pin
 
 COMPOSITION_KIND = "jts_candidate_composition"
 AlignmentSource = Literal["document", "cleared", "saved", "measured", "base"]

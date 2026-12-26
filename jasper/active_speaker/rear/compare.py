@@ -10,14 +10,13 @@ import threading
 from functools import cache
 from typing import Any
 
+from jasper.active_speaker import state_paths
+from jasper.active_speaker.rear.audition import MAX_COMPARE_TRIM_DB
+from jasper.active_speaker.takes.bundle import _detect_build_sha
 from jasper.audio_measurement.evidence_reasons import unavailable
+from jasper.camilla.audition_claim import audition_state_path
 from jasper.platform.atomic_io import atomic_write_json, read_json_mapping
 from jasper.platform.log_event import log_event
-
-from .. import state_paths
-from .audition import MAX_COMPARE_TRIM_DB
-from jasper.camilla.audition_claim import audition_state_path
-from ..takes.bundle import _detect_build_sha
 
 logger = logging.getLogger(__name__)
 _lock = threading.Lock()
@@ -49,7 +48,7 @@ def rear_compare_level(*, cached_only: bool = False) -> dict[str, Any]:
     level: dict[str, Any] = {**unavailable("level_error"), "trim_db": None, "louder": None,
                              "round_id": None, "banked_at": None}
     try:
-        from ..tune.applied import load_applied_baseline_profile_state  # lazy: numpy startup cost
+        from jasper.active_speaker.tune.applied import load_applied_baseline_profile_state  # lazy: numpy startup cost
 
         applied = load_applied_baseline_profile_state() or {}
         section = (applied.get("recomposition_snapshot") or {}).get("rear_calibration")
@@ -71,9 +70,13 @@ def rear_compare_level(*, cached_only: bool = False) -> dict[str, Any]:
             return {**level, "reason": "cache_miss"}
         with _lock:
             if key not in _levels:
-                from ..takes.round_inputs import read_run_manifest, round_inputs  # lazy: cold preview only
-                from .pair_round import newest_rear_pair_round  # lazy: cold preview only
-                from .preview import preview_rear_section, rear_compare_delta_db  # lazy: numpy startup cost
+                from jasper.active_speaker.rear.pair_round import newest_rear_pair_round  # lazy: cold preview only
+                from jasper.active_speaker.rear.preview import (  # lazy: numpy startup cost
+                    preview_rear_section, rear_compare_delta_db,
+                )
+                from jasper.active_speaker.takes.round_inputs import (  # lazy: cold preview only
+                    read_run_manifest, round_inputs,
+                )
 
                 try:
                     pair = newest_rear_pair_round()

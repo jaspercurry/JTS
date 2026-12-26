@@ -23,12 +23,8 @@ from jasper.active_speaker.refusals import REASON_MEASUREMENT_VOLUME_DRIFT, REAS
 from tests.conftest import owner_door
 from jasper.active_speaker.capture.fader_hold import MeasurementFaderDrift, hold_fader_at
 from jasper.camilla.volume_latch import READBACK_TOLERANCE_DB, fader_matches
-from jasper.audio_measurement.stimulus.program import (
-    FrequencyBand,
-    RoleBand,
-    build_check_program,
-    build_verify_program,
-)
+from jasper.audio_measurement.stimulus.frequency_band import FrequencyBand
+from jasper.audio_measurement.stimulus.program import RoleBand, build_check_program, build_verify_program
 from jasper.active_speaker.capture.failures import classify_program_failure
 
 from tests._log_events import event_field_maps, event_fields, event_records

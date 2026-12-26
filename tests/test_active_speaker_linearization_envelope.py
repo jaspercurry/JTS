@@ -12,7 +12,6 @@ import pytest
 
 from jasper.active_speaker.drivers.envelope import (
     DEFAULT_ENVELOPE_GRID_HZ,
-    DRIVER_CLASSES,
     ENVELOPE_CEILING_SENTINEL_DB,
     EnvelopeCurve,
     EnvelopeTerm,
@@ -24,6 +23,7 @@ from jasper.active_speaker.drivers.envelope import (
     repeatability_limit,
     spatial_exclusion_limit,
 )
+from jasper.active_speaker.declaration.driver_fields import DRIVER_CLASSES
 from jasper.audio_measurement.mic.identity import MIC_TIERS
 from jasper.active_speaker.drivers.fit import fit_driver_linearization
 from jasper.audio_measurement.response.magnitude import smooth_fractional_octave

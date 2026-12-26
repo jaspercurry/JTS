@@ -25,7 +25,7 @@ from jasper.active_speaker.plan.programs import (
     RUNNABLE_PROGRAMS, available_presets, near_field_drivers, offered_here, prescription_sections,
     programs_for_topology, run_preset, trial_preset,
 )
-from jasper.active_speaker.run.runner import prepare_plan_captures
+from jasper.active_speaker.run.schedule import prepare_plan_captures
 from jasper.active_speaker.run.preflight import preflight
 from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset, required_driver_roles
 from jasper.active_speaker.capture.admission import readmit_program_from_wav, readmit_summed_program_from_wav

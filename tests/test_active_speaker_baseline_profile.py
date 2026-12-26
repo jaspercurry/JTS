@@ -20,7 +20,8 @@ import jasper.active_speaker.tune.applied as baseline_profile_mod
 from jasper.active_speaker.tune.apply import load as baseline_apply
 from jasper.active_speaker.graph.emit.baseline import emit_active_speaker_baseline_config
 from jasper.active_speaker.graph.layer_identity import active_layer_a_fingerprint
-from jasper.active_speaker.declaration.draft import DRIVER_RESEARCH_KIND, design_draft_view, save_design_draft
+from jasper.active_speaker.declaration.driver_safety import DRIVER_RESEARCH_KIND
+from jasper.active_speaker.declaration.draft import design_draft_view, save_design_draft
 from jasper.active_speaker.crossover.applied_verdict import crossover_snapshot_state
 from jasper.active_speaker.tune.candidate import (
     MeasuredCrossoverAlignment,

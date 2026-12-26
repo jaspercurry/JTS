@@ -61,7 +61,7 @@ from jasper.audio_measurement.program_analysis.model import (
     SegmentLocation,
 )
 from jasper.audio_measurement.program_analysis.verify_integrity import _verify_capture_integrity
-from jasper.web.correction_crossover_v2_wired import WiredCaptureAnswer
+from jasper.audio_measurement.mic.wired_capture import WiredCaptureAnswer
 
 from tests.active_speaker_fixtures import empty_protection, epique_preset
 from tests.output_topology_fixtures import saved_group, saved_hardware, saved_topology

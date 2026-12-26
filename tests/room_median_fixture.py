@@ -17,7 +17,7 @@ import pytest
 
 from jasper.active_speaker.room import selection as room_selection
 from jasper.active_speaker.takes.index import measurement_documents, record_path
-from jasper.cli.round_views._common import ARTIFACT_BY_VIEW
+from jasper.active_speaker.diagnosis.view_catalog import ARTIFACT_BY_VIEW
 from jasper.active_speaker.room.limits import spatial_support
 
 

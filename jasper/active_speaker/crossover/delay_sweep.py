@@ -36,6 +36,3 @@ def sweep_spec(
     )
 
 
-__all__ = [
-    "sweep_spec",
-]

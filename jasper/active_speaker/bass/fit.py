@@ -11,24 +11,23 @@ from typing import Any, NamedTuple
 import numpy as np
 from scipy.optimize import least_squares
 
-from jasper.audio_measurement.response.magnitude import smooth_fractional_octave
-from jasper.audio_measurement.response.band_ladders import BASS_ALIGNMENT_BAND_HZ, BASS_BANDS_HZ
+from jasper.active_speaker.bass.evidence import qualified_bins
+from jasper.active_speaker.bass.prescription import ADVISED_RANGES
+from jasper.active_speaker.declaration.draft_inputs import declared_by_target
+from jasper.active_speaker.graph.output_contract import bass_extension_output_indexes, classify_output_contract
+from jasper.active_speaker.room.fit import From
+from jasper.active_speaker.takes.curves import curve_band, measured_curve_band
+from jasper.active_speaker.tune.section_rules import BriefRefused
 from jasper.audio_measurement.evidence_reasons import REASON_COVERAGE_SHORT, unavailable
 from jasper.audio_measurement.geometry.trusted_band import TrustedBand, within_trusted
-from jasper.output.topology import OutputTopology
+from jasper.audio_measurement.response.band_ladders import BASS_ALIGNMENT_BAND_HZ, BASS_BANDS_HZ
+from jasper.audio_measurement.response.magnitude import smooth_fractional_octave
 from jasper.bass_extension.dynamic import (
     COMPRESSOR_THRESHOLD_DBFS_MAX, LINKWITZ_SOURCE_HZ_MAX, OPTIONAL_FIELDS, DynamicBassDescriptor,
     DynamicBassDescriptorError, as_dynamic_bass_descriptor, dynamic_bass_gain_reserve_db, expected_boost_db,
 )
 from jasper.output.speaker_layout import measurement_target_id
-
-from .prescription import ADVISED_RANGES
-from ..takes.curves import curve_band, measured_curve_band
-from ..tune.section_rules import BriefRefused
-from ..room.fit import From
-from ..declaration.draft_inputs import declared_by_target
-from .evidence import qualified_bins
-from ..graph.output_contract import bass_extension_output_indexes, classify_output_contract
+from jasper.output.topology import OutputTopology
 
 #: The one enclosure :func:`sealed_fit`'s model describes.
 SEALED = "sealed"

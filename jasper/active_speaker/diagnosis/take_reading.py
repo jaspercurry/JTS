@@ -17,26 +17,24 @@ from typing import Any
 
 import numpy as np
 
+from jasper.active_speaker.diagnosis.prediction_document import CAPTURE_PREDICTION_KIND
+from jasper.active_speaker.takes.capture_basis import SHAPE_FIELDS, compare_capture_basis, shaped_capture_basis
+from jasper.active_speaker.takes.captures import PoseCapture, capture_row, select_capture
+from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable
+from jasper.audio_measurement.program_analysis.response import polarity_label
 from jasper.audio_measurement.response.band_ladders import octave_bands_hz
 from jasper.audio_measurement.response.decay import (
-    ENVELOPE_MS, FIGURE_RANGES_DB, FILTER_ORDER, NOISE_MARGIN_DB, NOISE_TAIL_FRACTION,
-    octave_decays,
+    ENVELOPE_MS, FIGURE_RANGES_DB, FILTER_ORDER, NOISE_MARGIN_DB, NOISE_TAIL_FRACTION, octave_decays,
 )
 from jasper.audio_measurement.response.deconv import DEFAULT_POST_ARRIVAL_MS
 from jasper.audio_measurement.response.excess_phase import GD_SPAN_OCT
 from jasper.audio_measurement.response.gating import PHASE_GATE_LEAD_MS
-from jasper.audio_measurement.response.magnitude import smooth_fractional_octave
-from jasper.audio_measurement.program_analysis.response import polarity_label
 from jasper.audio_measurement.response.impulse_reading import (
-    ETC_SPAN_FRACTION, NOISE_BEFORE_ONSET_MS, ONSET_BELOW_PEAK_DB, energy_time_db, impulse_shape,
-    log_grid_hz, magnitude_db, step_response, timing_by_frequency, trusted_band_hz,
+    ETC_SPAN_FRACTION, NOISE_BEFORE_ONSET_MS, ONSET_BELOW_PEAK_DB, energy_time_db, impulse_shape, log_grid_hz,
+    magnitude_db, step_response, timing_by_frequency, trusted_band_hz,
 )
-from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable
+from jasper.audio_measurement.response.magnitude import smooth_fractional_octave
 from jasper.audio_measurement.response.series_stats import band_change_db, curve_difference, deviation_summary
-
-from .prediction_document import CAPTURE_PREDICTION_KIND
-from ..takes.capture_basis import SHAPE_FIELDS, compare_capture_basis, shaped_capture_basis
-from ..takes.captures import PoseCapture, capture_row, select_capture
 
 #: A take read through a window whose trusted band is too narrow to say anything.
 REFUSE_TAKE_BAND_TOO_NARROW = "take_band_too_narrow"

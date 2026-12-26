@@ -17,8 +17,8 @@ from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
-from ..response.gating import ENTANGLEMENT_SOURCE_DECLARED, f_entanglement_floor_hz
-from ..response.null_walk import DEFAULT_SOUND_SPEED_M_S
+from jasper.audio_measurement.response.gating import ENTANGLEMENT_SOURCE_DECLARED, f_entanglement_floor_hz
+from jasper.audio_measurement.response.null_walk import DEFAULT_SOUND_SPEED_M_S
 from jasper.platform.atomic_io import atomic_write_json
 from jasper.platform.json_fields import finite_float
 

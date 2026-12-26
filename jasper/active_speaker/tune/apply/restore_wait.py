@@ -17,12 +17,6 @@ from typing import Any, Awaitable, Callable, Coroutine, TypeVar
 
 from jasper.camilla.client import CamillaUnavailable
 
-__all__ = [
-    "attempt_graph_restore",
-    "await_restore_task_resilient",
-    "resilient_restore",
-]
-
 _Restored = TypeVar("_Restored")
 
 

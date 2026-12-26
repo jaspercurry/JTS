@@ -10,20 +10,19 @@ import json
 import math
 import numbers
 from dataclasses import dataclass, replace
-from itertools import groupby
 from importlib import resources
+from itertools import groupby
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Collection, Iterable, Mapping, Sequence
 
-from jasper.audio_measurement.stimulus.excitation import DECONV_PRE_GUARD_S, NEAR_FIELD_SILENCE_S, SWEEPS_PER_TAKE
+from jasper.active_speaker.declaration.driver_targets import active_driver_targets
+from jasper.active_speaker.graph.output_contract import topology_rear_cabinets
+from jasper.active_speaker.plan.movers import MOVER_ARM
 from jasper.audio_measurement.geometry.piston import NEAR_FIELD_MAX_DISTANCE_M, at_driver_near_field
-from jasper.output.topology import OutputTopology, topology_is_subless_passive_mains
+from jasper.audio_measurement.stimulus.excitation import DECONV_PRE_GUARD_S, NEAR_FIELD_SILENCE_S, SWEEPS_PER_TAKE
 from jasper.output.speaker_layout import measurement_target_id, measurement_target_parts
-
-from ..declaration.driver_targets import active_driver_targets
-from ..graph.output_contract import topology_rear_cabinets
-from .movers import MOVER_ARM
+from jasper.output.topology import OutputTopology, topology_is_subless_passive_mains
 
 POSE_KIND_BEARING = "bearing"
 POSE_KIND_SEAT = "seat"
@@ -319,7 +318,9 @@ def gate_exemption(kind: str | None, *, driver: str = "", distance_m: float | No
     """Why a take at this pose is read ungated: a seat pose is the room's own measurement; within the near-field
     distance of one driver the room reads about 40 dB down. A take's purpose never exempts it (ADR-0400).
     """
-    from jasper.audio_measurement.response.gating import NEAR_FIELD_EXEMPT  # lazy: keeps jasper.web numpy-free (tests/test_correction_substream_ssot.py)
+    from jasper.audio_measurement.response.gating import (  # lazy: keeps jasper.web numpy-free (tests/test_correction_substream_ssot.py)
+        NEAR_FIELD_EXEMPT,
+    )
 
     if kind == POSE_KIND_SEAT:
         return POSE_KIND_SEAT

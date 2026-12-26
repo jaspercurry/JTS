@@ -11,12 +11,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
 
-from jasper.platform import atomic_io
-from jasper.active_speaker.tune.apply import load as baseline_apply
-from jasper.active_speaker.tune import base as candidate_parts, compile as measurement_emit
-from jasper.active_speaker.graph.proof import dynamic_bass as bass_extension
 from jasper.active_speaker.declaration.preset import ActiveSpeakerConfigError
+from jasper.active_speaker.graph.proof import dynamic_bass as bass_extension
+from jasper.active_speaker.tune import base as candidate_parts, compile as measurement_emit
+from jasper.active_speaker.tune.apply import load as baseline_apply
 from jasper.output.topology import OutputTopology
+from jasper.platform import atomic_io
 from jasper.sound import settings
 
 

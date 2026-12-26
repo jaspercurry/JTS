@@ -33,7 +33,8 @@ from jasper.active_speaker.tune.applied import load_applied_baseline_profile_sta
 from jasper.active_speaker.run.walk import CapturePlanEntry, build_inline_session_spec
 from jasper.active_speaker.plan.stimuli import probe_fader_db
 from jasper.web.correction_run_host import bind_run_door, compose_plan_program, publish_round_packet
-from jasper.active_speaker.run.runner import RunSignals, prepare_plan_captures, preview_schedule
+from jasper.active_speaker.run.runner import RunSignals, preview_schedule
+from jasper.active_speaker.run.schedule import prepare_plan_captures
 from jasper.active_speaker.takes.manifest import RunManifest, incumbent_fingerprints
 from jasper.active_speaker.takes.bundle import mark_state
 from jasper.active_speaker.capture.session_volume import SessionVolumeRestoreResult

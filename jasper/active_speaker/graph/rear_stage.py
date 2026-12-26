@@ -4,15 +4,15 @@
 """The rear calibration document and the CamillaDSP stage it compiles to. See ADR-0480."""
 from __future__ import annotations
 
+import math
 from collections.abc import Collection, Mapping, Sequence
 from copy import deepcopy
-import math
 from typing import Any, Callable
 
 from jasper.camilla.emit import emit_delay_filter, emit_gain_filter, emit_mixer
 from jasper.camilla.graph_yaml import load_graph_yaml
-from jasper.platform.json_fields import CodedFieldError, JsonFields, finite_float
 from jasper.output.speaker_layout import CardioidCabinet
+from jasper.platform.json_fields import CodedFieldError, JsonFields, finite_float
 
 KIND = "jts_rear_calibration"
 SCHEMA = 2

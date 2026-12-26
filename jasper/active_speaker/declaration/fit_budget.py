@@ -9,7 +9,6 @@ import math
 from types import MappingProxyType
 from typing import Any, Mapping
 
-
 DEFAULT_FIT_BUDGET: Mapping[str, Any] = MappingProxyType({
     "max_filters": 8,
     "boost_floor_hz": None,

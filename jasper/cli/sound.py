@@ -16,7 +16,8 @@ from typing import Any
 
 from jasper.platform.log_event import log_event
 from jasper.sound.profile import PROFILE_PATH
-from jasper.active_speaker.tune.apply.preference_eq import DEFAULT_CONFIG_DIR, reconcile_current_dsp
+from jasper.platform.paths import CANONICAL_CAMILLA_CONFIG_DIR as DEFAULT_CONFIG_DIR
+from jasper.active_speaker.tune.apply.preference_eq import reconcile_current_dsp
 from jasper.platform.logging_setup import configure_logging
 
 logger = logging.getLogger(__name__)

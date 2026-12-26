@@ -8,10 +8,10 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from jasper.active_speaker.plan.programs import POSE_KIND_SEAT
+from jasper.active_speaker.takes.index import played_graph_fingerprint
 from jasper.audio_measurement.stimulus.program import stimulus_shape_id, take_stimulus_id
 
-from ..plan.programs import POSE_KIND_SEAT
-from .index import played_graph_fingerprint
 
 def capture_basis(record: Mapping[str, Any]) -> dict[str, Any]:
     provenance = record.get("provenance") or {}

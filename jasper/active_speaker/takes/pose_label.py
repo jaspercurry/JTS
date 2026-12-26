@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from .index import whole_degrees
+from jasper.active_speaker.takes.index import whole_degrees
 
 
 def position_label(row: Mapping[str, Any]) -> str:

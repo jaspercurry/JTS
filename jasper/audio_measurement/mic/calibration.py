@@ -25,17 +25,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Iterable, Iterator, Mapping
 
-from jasper.platform.atomic_io import atomic_write_text
-from jasper.platform.json_fields import finite_float, sha256_text
-
 # Re-exported here (the `X as X` form). The owner is the numpy-free leaf, so the reconciler's
 # hotplug path does not pay this module's import cost.
-from jasper.audio_measurement.mic.identity import (
-    DEFAULT_SIGN_CONVENTION as DEFAULT_SIGN_CONVENTION,
-    SUPPORTED_MODELS as SUPPORTED_MODELS,
-    measurement_mic_usb_ids as measurement_mic_usb_ids,
-    mic_tier_for_model as mic_tier_for_model,
-)
+from jasper.audio_measurement.mic.identity import SUPPORTED_MODELS
+from jasper.platform.atomic_io import atomic_write_text
+from jasper.platform.json_fields import finite_float, sha256_text
 from jasper.platform.log_event import log_event
 
 if TYPE_CHECKING:

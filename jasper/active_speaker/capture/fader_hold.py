@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import logging
 
-from jasper.platform.log_event import log_event
 from jasper.camilla.volume_latch import READBACK_TOLERANCE_DB, GetMainVolumeDb, fader_matches, read_fader_db
+from jasper.platform.log_event import log_event
 
 logger = logging.getLogger(__name__)
 

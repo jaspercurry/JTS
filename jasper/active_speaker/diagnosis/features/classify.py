@@ -5,7 +5,8 @@
 """What KIND of feature is that: measured, from a round's own banked captures.
 
 The INSTRUMENT behind the verdict names and row schema of
-:mod:`jasper.active_speaker.diagnosis.feature_verdicts`. It runs over the impulses a round's kept takes banked (ADR-0392).
+:mod:`jasper.active_speaker.diagnosis.feature_verdicts`. It runs over the
+impulses a round's kept takes banked (ADR-0392).
 
 **Three tests.** EXCESS GROUP DELAY: minimum-phase (a driver defect, so a filter
 is the right kind of tool) or non-minimum-phase (a cancellation, where a filter
@@ -13,8 +14,8 @@ lowers the direct sound and its delayed copy together), read as a fraction of
 what a genuine same-frequency cancellation produces through this exact pipeline,
 which the C4 control measures. GATE INVARIANCE: the window ladder, run by
 :mod:`jasper.active_speaker.diagnosis.gate_sweep`. TIMING SCATTER: the
-sub-sample arrival residual between captures at the same pose; needs a repeated pose and never reads its own absence
-as evidence of tight timing.
+sub-sample arrival residual between captures at the same pose; needs a repeated
+pose and never reads its own absence as evidence of tight timing.
 
 **The controls certify the PHASE test, and only it.** Four known answers are
 pushed through the identical pipeline on the round's own measured IR. A run
@@ -30,85 +31,27 @@ from typing import Any
 
 import numpy as np
 
-from jasper.audio_measurement.evidence_reasons import (
-    NO_ADMISSIBLE_CAPTURES as NO_ADMISSIBLE_CAPTURES,
-    NO_FEATURES_DETECTED as NO_FEATURES_DETECTED,
-    ROUND_SHAPE_INADMISSIBLE as ROUND_SHAPE_INADMISSIBLE,
-    EvidenceUnavailable,
+from jasper.active_speaker.diagnosis.feature_optics import detrend, feature_q, read_feature
+from jasper.active_speaker.diagnosis.features.captures import RoundPoseCurve
+from jasper.active_speaker.diagnosis.features.compose import (
+    FEATURE_MIN_DEPARTURE_DB, FEATURE_MIN_SEPARATION_OCT, FEATURE_STABILITY_Z, FRAC_NMP_MIN_PHASE,
+    FRAC_NMP_NON_MIN_PHASE, MAX_FEATURES, Z_LOCAL_FLAT, _compose, _detect_features, classifiable_band_hz,
 )
+from jasper.active_speaker.diagnosis.features.controls import CONTROLS_FAILED_DISCLOSURE, _run_controls
+from jasper.active_speaker.diagnosis.features.ladders import (
+    DECAY_TARGET_DROP_DB, FDW_CYCLES, FDW_TAPER, _decay_bands_hz, _decay_read, _DecayHost, _fdw_rungs, _gate_call,
+    _pose_bank_block, _pose_persistence_block, _pose_reading, _sweep_ladder, _timing_scatter,
+)
+from jasper.active_speaker.diagnosis.gate_sweep import (
+    CENTRE_SHIFT_OCT, DEFAULT_RUNGS_MS, GATE_DELTA_SLACK_DB, SIGMA_GROWTH_MIN_SIGMA_DB, SIGMA_GROWTH_ROOM_RATIO,
+)
+from jasper.active_speaker.takes.captures import PoseCapture
+from jasper.audio_measurement.evidence_reasons import NO_ADMISSIBLE_CAPTURES, NO_FEATURES_DETECTED, EvidenceUnavailable
 from jasper.audio_measurement.response.excess_phase import (
-    COMPLEX_SMOOTH_OCT,
-    MAGNITUDE_SMOOTH_FRACTION,
-    classification_grid,
-    egd_excursion,
-    excess_group_delay,
-    gate,
+    COMPLEX_SMOOTH_OCT, MAGNITUDE_SMOOTH_FRACTION, classification_grid, egd_excursion, excess_group_delay, gate,
     smoothed_curve,
 )
-from jasper.audio_measurement.response.gating import (
-    PHASE_GATE_LEAD_MS,
-    SEARCH_T_MAX_MS,
-    f_trusted_floor_hz,
-)
-
-from ..feature_verdicts import GATE_MOVED as GATE_MOVED
-from ..feature_optics import biquad_peaking as biquad_peaking, detrend, feature_q, read_feature
-from ..gate_sweep import (
-    CENTRE_SHIFT_OCT,
-    DEFAULT_RUNGS_MS,
-    GATE_DELTA_SLACK_DB as GATE_DELTA_SLACK_DB,
-    SIGMA_GROWTH_MIN_SIGMA_DB as SIGMA_GROWTH_MIN_SIGMA_DB,
-    SIGMA_GROWTH_ROOM_RATIO as SIGMA_GROWTH_ROOM_RATIO,
-)
-from ...plan.phases import PHASE_LATERAL as PHASE_LATERAL
-from ...takes.captures import PoseCapture
-from .captures import (
-    ADMISSIBLE_PHASES as ADMISSIBLE_PHASES,
-    RoundPoseCurve as RoundPoseCurve,
-    load_round_pose_curves as load_round_pose_curves,
-)
-from .compose import (
-    FEATURE_MIN_DEPARTURE_DB,
-    FEATURE_MIN_SEPARATION_OCT,
-    FEATURE_STABILITY_Z,
-    FRAC_NMP_MIN_PHASE as FRAC_NMP_MIN_PHASE,
-    FRAC_NMP_NON_MIN_PHASE as FRAC_NMP_NON_MIN_PHASE,
-    MAX_FEATURES,
-    Z_LOCAL_FLAT as Z_LOCAL_FLAT,
-    _compose as _compose,
-    _detect_features,
-    classifiable_band_hz as classifiable_band_hz,
-    summary_lines as summary_lines,
-)
-from .controls import (
-    CONTROL_ALLPASS_RATIO_BAND as CONTROL_ALLPASS_RATIO_BAND,
-    CONTROL_COMB_MP_GAIN as CONTROL_COMB_MP_GAIN,
-    CONTROL_COMB_NMP_GAIN as CONTROL_COMB_NMP_GAIN,
-    CONTROL_ECHO_MS as CONTROL_ECHO_MS,
-    CONTROL_MAX_ECHO_FALSE_POSITIVE_US as CONTROL_MAX_ECHO_FALSE_POSITIVE_US,
-    CONTROL_MAX_FALSE_POSITIVE_US as CONTROL_MAX_FALSE_POSITIVE_US,
-    CONTROLS_FAILED_DISCLOSURE as CONTROLS_FAILED_DISCLOSURE,
-    _run_controls as _run_controls,
-)
-from .ladders import (
-    DECAY_TARGET_DROP_DB as DECAY_TARGET_DROP_DB,
-    FDW_CYCLES as FDW_CYCLES,
-    FDW_TAPER as FDW_TAPER,
-    GATE_LADDER_NEEDS_TWO_RUNGS as GATE_LADDER_NEEDS_TWO_RUNGS,
-    _decay_bands_hz as _decay_bands_hz,
-    _decay_read as _decay_read,
-    _DecayHost as _DecayHost,
-    _fdw_rungs,
-    _gate_call as _gate_call,
-    _pose_bank_block,
-    _pose_persistence_block,
-    _pose_reading,
-    _sweep_ladder,
-    _timing_scatter,
-)
-from .takes import load_kept_captures as load_kept_captures
-
-
+from jasper.audio_measurement.response.gating import PHASE_GATE_LEAD_MS, SEARCH_T_MAX_MS, f_trusted_floor_hz
 
 GENERATED_BY = "jasper.active_speaker.diagnosis.features"
 

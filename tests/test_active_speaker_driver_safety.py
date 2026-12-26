@@ -41,7 +41,8 @@ from jasper.active_speaker.declaration.excitation_limits import (
     resolve_driver_excitation_ceilings,
 )
 from jasper.active_speaker.declaration.driver_targets import active_driver_targets
-from jasper.active_speaker.tune.compile import load_tuning_declaration, MeasurementGraphRefused
+from jasper.active_speaker.tune.compile import load_tuning_declaration
+from jasper.active_speaker.declaration.driver_fields import MeasurementGraphRefused
 from jasper.active_speaker.declaration.sweep_bounds import DEFAULT_DRIVER_SWEEP_DURATION_S, DRIVER_SWEEP_DURATIONS_S
 from jasper.output.topology import OutputTopology
 from tests.active_speaker_fixtures import mono_output_topology

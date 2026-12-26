@@ -8,89 +8,51 @@ from __future__ import annotations
 
 import math
 from dataclasses import replace
-from typing import Any, Mapping, Sequence, TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
 import numpy as np
 
-from jasper.audio_measurement.mic.meter import classify_mic_meter
-from jasper.audio_measurement.stimulus.branch_program import is_branch_program
 from jasper.audio_measurement.geometry.design_axis import on_design_axis
-from jasper.audio_measurement.response.seat_figures import impulse_late_energy
-from jasper.audio_measurement.program_analysis.timing_verification import timing_verification
-from .branches import analyze_branches
-from .alignment_pairs import estimate_adjacent_alignment
-
-from jasper.audio_measurement.response import deconv
-from jasper.audio_measurement.response.comparison_bands import (
-    overlap_band_hz,
-    OVERLAP_OCTAVE_RATIO,
-    timing_fit_band_hz,
-)
 from jasper.audio_measurement.mic.frame_ledger import reconcile_capture_frames
+from jasper.audio_measurement.mic.meter import classify_mic_meter
+from jasper.audio_measurement.program_analysis.alignment_pairs import estimate_adjacent_alignment
+from jasper.audio_measurement.program_analysis.branches import analyze_branches
+from jasper.audio_measurement.program_analysis.check import (
+    _aggregate_linearity_ok, _aggregate_tri_state_ok, _ambient_from_capture, _pilot_ambient_samples,
+    _pilot_observations, _pilot_verdicts, _solve_gain_plan,
+)
+from jasper.audio_measurement.program_analysis.drift import _sweep_occurrences_by_role, estimate_drift
+from jasper.audio_measurement.program_analysis.locate import (
+    _staircase_offset, burst_presence, locate_global_offset, locate_segments,
+)
+from jasper.audio_measurement.program_analysis.model import (
+    ALIGNMENT_COMMITTED_SUMMED_FIT, ALIGNMENT_OK, ALIGNMENT_SAVED_TIMING, ALIGNMENT_SNR_REFUSAL_VERDICT,
+    BURST_PRESENCE_RATIO, CAPTURE_BOUND_MARGIN_S, CONFIGURED_PATH_PROTECTION_FLOOR_DB, SWEEP_LOCATE_CONFIDENCE_FLOOR,
+    TIMING_BAND_NOT_COVERED, TIMING_MEASURED, TIMING_NEEDS_MEASUREMENT, TIMING_NO_SUMMED_CAPTURE, TIMING_SAVED,
+    AlignmentEstimate, AppliedAlignment, ConfiguredPathConditioningError, CrossoverCandidate, DriverResponse,
+    MeasurementGeometry, MeasurementPriors, ProgramAnalysis, SegmentLocation, SummedAlignmentReference, fit_held_back,
+    logger,
+)
+from jasper.audio_measurement.program_analysis.response import (
+    _aligned_branch_tf, _gate_floor_hz, _radiated_band_hz, _raw_sweep_segment, _ripple_db, _sweep_over_ambient_db,
+    branch_level_bands_hz, deconvolve_window, driver_response, half_period_us, polarity_label, polarity_sign_of,
+    predicted_branch_sum, recorded_impulse, solve_branch_trims,
+)
+from jasper.audio_measurement.program_analysis.summary import driver_alignment_snr_verdict
+from jasper.audio_measurement.program_analysis.summed_fit import fit_summed_alignment
+from jasper.audio_measurement.program_analysis.timing_verification import timing_verification
+from jasper.audio_measurement.program_analysis.verify_integrity import _log_frame_ledger, _verify_capture_integrity
+from jasper.audio_measurement.response import deconv
+from jasper.audio_measurement.response.comparison_bands import OVERLAP_OCTAVE_RATIO, overlap_band_hz, timing_fit_band_hz
 from jasper.audio_measurement.response.level import LevelReading, stimulus_level
+from jasper.audio_measurement.response.recorded_impulse import RecordedImpulse
+from jasper.audio_measurement.response.seat_figures import impulse_late_energy
+from jasper.audio_measurement.stimulus.branch_program import is_branch_program
 from jasper.audio_measurement.stimulus.program import (
-    AMBIENT_SEGMENT_ID,
-    ExcitationProgram,
-    PROGRAM_PHASE_CHECK,
-    PROGRAM_PHASE_MEASURE,
-    PROGRAM_PHASE_VERIFY,
-    STIMULUS_KINDS,
-    is_level_probe,
+    AMBIENT_SEGMENT_ID, PROGRAM_PHASE_CHECK, PROGRAM_PHASE_MEASURE, PROGRAM_PHASE_VERIFY, STIMULUS_KINDS,
+    ExcitationProgram, is_level_probe,
 )
 from jasper.platform.log_event import log_event
-from .check import (
-    _aggregate_linearity_ok,
-    _aggregate_tri_state_ok,
-    _ambient_from_capture,
-    _pilot_ambient_samples,
-    _pilot_observations,
-    _pilot_verdicts,
-    _solve_gain_plan,
-)
-from .drift import estimate_drift, _sweep_occurrences_by_role
-from .locate import burst_presence, locate_global_offset, locate_segments, _staircase_offset
-from .model import (
-    ALIGNMENT_COMMITTED_SUMMED_FIT, ALIGNMENT_SAVED_TIMING, fit_held_back,
-    TIMING_BAND_NOT_COVERED, TIMING_MEASURED, TIMING_NEEDS_MEASUREMENT, TIMING_NO_SUMMED_CAPTURE, TIMING_SAVED,
-    ALIGNMENT_OK,
-    ALIGNMENT_SNR_REFUSAL_VERDICT,
-    AlignmentEstimate,
-    AppliedAlignment,
-    BURST_PRESENCE_RATIO,
-    CAPTURE_BOUND_MARGIN_S,
-    CONFIGURED_PATH_PROTECTION_FLOOR_DB,
-    ConfiguredPathConditioningError,
-    CrossoverCandidate,
-    DriverResponse,
-    logger,
-    MeasurementGeometry,
-    MeasurementPriors,
-    SummedAlignmentReference,
-    ProgramAnalysis,
-    RecordedImpulse,
-    SWEEP_LOCATE_CONFIDENCE_FLOOR,
-    SegmentLocation,
-)
-from .response import (
-    _aligned_branch_tf,
-    branch_level_bands_hz,
-    deconvolve_window,
-    driver_response,
-    _gate_floor_hz,
-    half_period_us,
-    polarity_label,
-    polarity_sign_of,
-    predicted_branch_sum,
-    _radiated_band_hz,
-    _raw_sweep_segment,
-    recorded_impulse,
-    _ripple_db,
-    _sweep_over_ambient_db,
-    solve_branch_trims,
-)
-from .summary import driver_alignment_snr_verdict
-from .summed_fit import fit_summed_alignment
-from .verify_integrity import _log_frame_ledger, _verify_capture_integrity
 
 if TYPE_CHECKING:
     from jasper.audio_measurement.mic.calibration import CalibrationCurve
