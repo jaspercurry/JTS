@@ -203,7 +203,7 @@ def test_an_active_endpoint_says_which_crossover_it_runs(env, keys, endpoint, bl
     "active_endpoint_precheck_error", "active_speaker_topology_unknown",
     "bake_graph_unprovable", "baseline_not_ready", "channel_not_single_box_pick",
     "crossover_graph_unprovable", "crossover_inactive_state_unproven",
-    "crossover_ownership_state_unknown", "crossover_teardown_failed",
+    "crossover_not_ready", "crossover_ownership_state_unknown", "crossover_teardown_failed",
     "driver_domain_emit_refused", "graph_unprovable", "snapcast_unavailable",
     "topology_unreadable",
 ])

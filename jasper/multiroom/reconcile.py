@@ -1011,7 +1011,6 @@ def main(argv: list[str] | None = None) -> int:
     )
     rc = 0
     endpoint_block_reason = ""
-    active_leader_arm_blocked = False
 
     if active_box_state is None:
         endpoint_block_reason = "active_speaker_topology_unknown"
@@ -1418,7 +1417,7 @@ def main(argv: list[str] | None = None) -> int:
             # reconcile sizes outputd's active lane. camilla#2 is disabled before the
             # bake, so a trim-only rewrite is picked up by process start rather than
             # lost to an idempotent systemd no-op.
-            bake_ok = False
+            baked = crossover_ready = False
             if not _disable_crossover_unit():
                 rc = 1
             elif not _ensure_unit_active(CAMILLA_UNIT, reason="active-leader-bake"):
@@ -1438,9 +1437,10 @@ def main(argv: list[str] | None = None) -> int:
                         result="active_leader_bake",
                         path=applied,
                     )
+                    baked = True
                     active_leader_action = "active_leader_crossover_seed"
                     seed_crossover_statefile()
-                    bake_ok = _run_audio_hardware_reconcile(
+                    crossover_ready = _run_audio_hardware_reconcile(
                         reason="grouping-active-leader-bake",
                     )
                 except Exception as e:  # noqa: BLE001 — fail-soft, surfaced via rc+doctor
@@ -1457,101 +1457,7 @@ def main(argv: list[str] | None = None) -> int:
             # CamillaDSP config reload is not enough: the transport can lag the actual
             # close, and arming into that window races EBUSY against camilla#1's start
             # limit.
-            if bake_ok:
-                if _unit_is_active(CROSSOVER_UNIT):
-                    log_event(
-                        logger,
-                        "multiroom.reconcile.active_leader_handle_probe",
-                        pcm=RING_ACTIVE_PLAYBACK_DEVICE,
-                        lock_path=ACTIVE_CONTENT_WRITER_LOCK_PATH,
-                        result="already_armed",
-                        reason="crossover_unit_active",
-                    )
-                else:
-                    probe = _wait_for_active_content_pcm_release()
-                    log_event(
-                        logger,
-                        "multiroom.reconcile.active_leader_handle_probe",
-                        pcm=RING_ACTIVE_PLAYBACK_DEVICE,
-                        lock_path=probe.lock_path,
-                        result=probe.state,
-                        reason=probe.reason,
-                        detail=probe.detail or "(none)",
-                        attempts=probe.attempts,
-                        timeout_sec=probe.timeout_sec,
-                        level=logging.WARNING if probe.unknown else logging.INFO,
-                    )
-                    if not probe.released:
-                        # `busy` and `unknown` both fail closed to solo-active. See
-                        # ACTIVE_CONTENT_WRITER_LOCK_PATH for which boxes reach
-                        # `unknown`.
-                        endpoint_block_reason = (
-                            "active_content_pcm_busy"
-                            if probe.busy
-                            else "active_content_pcm_unverified"
-                        )
-                        active_leader_arm_blocked = True
-                        log_event(
-                            logger,
-                            "multiroom.reconcile.active_leader_blocked",
-                            reason=endpoint_block_reason,
-                            detail=(
-                                "active-content playback PCM not positively "
-                                f"released after camilla#1 bake (state="
-                                f"{probe.state}, reason={probe.reason}); "
-                                "restoring solo-active and leaving camilla#2 "
-                                "un-armed"
-                            ),
-                            pcm=RING_ACTIVE_PLAYBACK_DEVICE,
-                            lock_path=probe.lock_path,
-                            probe_reason=probe.reason,
-                            probe_detail=probe.detail or "(none)",
-                            attempts=probe.attempts,
-                            timeout_sec=probe.timeout_sec,
-                            level=logging.ERROR,
-                        )
-                        try:
-                            from .active_leader_config import (
-                                restore_active_leader_solo_sync,
-                            )  # lazy: import cost — only this bake-failure rollback path needs it
-
-                            restored = restore_active_leader_solo_sync()
-                            if restored:
-                                log_event(
-                                    logger,
-                                    "multiroom.reconcile.camilla",
-                                    result=(
-                                        "active_leader_solo_restored_after_pcm_busy"
-                                    ),
-                                    path=restored,
-                                )
-                        except (
-                            CamillaUnavailable,
-                            DspApplyError,
-                            OSError,
-                            RuntimeError,
-                            TimeoutError,
-                            ValueError,
-                        ) as e:
-                            log_event(
-                                logger,
-                                "multiroom.reconcile.camilla_failed",
-                                action="active_leader_pcm_busy_restore",
-                                error=e,
-                                level=logging.ERROR,
-                            )
-                        _write_follower_status(
-                            active_follower=False,
-                            active_leader=False,
-                            blocked_reason=endpoint_block_reason,
-                            requested_cfg=requested_cfg,
-                            local_sources_allowed=role.local_sources_allowed,
-                            path=FOLLOWER_STATUS_FILE,
-                        )
-                        rc = 1
-                    elif not _arm_crossover_unit():
-                        rc = 1
-            else:
+            if not crossover_ready:
                 log_event(
                     logger,
                     "multiroom.reconcile.camilla",
@@ -1559,8 +1465,96 @@ def main(argv: list[str] | None = None) -> int:
                     reason="crossover_not_ready",
                 )
                 rc = 1
+                if baked:
+                    endpoint_block_reason = "crossover_not_ready"
+            elif _unit_is_active(CROSSOVER_UNIT):
+                log_event(
+                    logger,
+                    "multiroom.reconcile.active_leader_handle_probe",
+                    pcm=RING_ACTIVE_PLAYBACK_DEVICE,
+                    lock_path=ACTIVE_CONTENT_WRITER_LOCK_PATH,
+                    result="already_armed",
+                    reason="crossover_unit_active",
+                )
+            else:
+                probe = _wait_for_active_content_pcm_release()
+                log_event(
+                    logger,
+                    "multiroom.reconcile.active_leader_handle_probe",
+                    pcm=RING_ACTIVE_PLAYBACK_DEVICE,
+                    lock_path=probe.lock_path,
+                    result=probe.state,
+                    reason=probe.reason,
+                    detail=probe.detail or "(none)",
+                    attempts=probe.attempts,
+                    timeout_sec=probe.timeout_sec,
+                    level=logging.INFO if probe.released else logging.WARNING,
+                )
+                if not probe.released:
+                    # `busy` and `unknown` both fail closed to solo-active. See
+                    # ACTIVE_CONTENT_WRITER_LOCK_PATH for which boxes reach
+                    # `unknown`.
+                    endpoint_block_reason = (
+                        "active_content_pcm_busy"
+                        if probe.busy
+                        else "active_content_pcm_unverified"
+                    )
+                elif not _arm_crossover_unit():
+                    rc = 1
+                    # A failed `enable --now` can leave camilla#2 enabled or starting,
+                    # and camilla#1 may take the ring back only when it is off.
+                    if _disable_crossover_unit():
+                        endpoint_block_reason = "crossover_not_ready"
 
-    if role.active_leader and not active_leader_arm_blocked:
+            # camilla#1 is on the pipe and camilla#2 is off, so nothing feeds this
+            # box's DAC: go back to solo-active.
+            if endpoint_block_reason:
+                rc = 1
+                log_event(
+                    logger,
+                    "multiroom.reconcile.active_leader_blocked",
+                    reason=endpoint_block_reason,
+                    action="restore_solo_active",
+                    level=logging.ERROR,
+                )
+                try:
+                    from .active_leader_config import (
+                        restore_active_leader_solo_sync,
+                    )  # lazy: import cost — only this rollback path needs it
+
+                    restored = restore_active_leader_solo_sync()
+                    if restored:
+                        log_event(
+                            logger,
+                            "multiroom.reconcile.camilla",
+                            result="active_leader_solo_restored",
+                            path=restored,
+                        )
+                except (
+                    CamillaUnavailable,
+                    DspApplyError,
+                    OSError,
+                    RuntimeError,
+                    TimeoutError,
+                    ValueError,
+                ) as e:
+                    log_event(
+                        logger,
+                        "multiroom.reconcile.camilla_failed",
+                        action="active_leader_restore",
+                        error=e,
+                        level=logging.ERROR,
+                    )
+                _write_follower_status(
+                    active_follower=False,
+                    active_leader=False,
+                    blocked_reason=endpoint_block_reason,
+                    requested_cfg=requested_cfg,
+                    local_sources_allowed=role.local_sources_allowed,
+                    path=FOLLOWER_STATUS_FILE,
+                )
+
+    if role.active_leader and not endpoint_block_reason:
         # 6. Re-bind every PERSISTED snapcast group to our stream, because a stale
         # server.json binding silently mutes the whole bond behind green health. Last,
         # so snapserver has had its longest warm-up; an unreachable snapserver flips
