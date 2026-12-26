@@ -11,6 +11,7 @@ import dataclasses
 import fcntl
 import json
 import os
+from subprocess import TimeoutExpired
 
 import pytest
 
@@ -335,8 +336,19 @@ SOLO_FALLBACK = ["provision", "write", "follower_restore", "apply", SOURCES]
 LEADER_UNBOND = ["disable_camilla2", "write", "leader_restore", "apply", SOURCES]
 
 
+_REAL_HARDWARE_RECONCILE = reconcile_mod._run_audio_hardware_reconcile
+
+
 def _arm(until, *then):
     return [*ARM[: ARM.index(until) + 1], *then]
+
+
+def _arm_leaves_camilla2_on(box):
+    def arm():
+        box.set(reconcile_mod, "_disable_crossover_unit", lambda: False)
+        return False
+
+    box.set(reconcile_mod, "_arm_crossover_unit", arm)
 
 
 UNPROVABLE = _refuse(
@@ -362,9 +374,23 @@ UNPROVABLE = _refuse(
             alc_mod, "apply_active_leader_bake_sync", RuntimeError("x")), 1,
          _arm("ensure:jasper-camilla.service:active-leader-bake", "stream_binding", SOURCES),
          (True, False, "", True)),
+        # After a good bake, camilla#2 may load only the statefile that was just seeded.
+        ("seed-fails", _leader(), ACTIVE, _refuse(
+            alc_mod, "seed_crossover_statefile", OSError("disk full")), 1,
+         _arm("bake", "leader_restore", SOURCES), (False, False, "crossover_not_ready", True)),
         ("hardware-reconcile-fails", _leader(), ACTIVE,
          _answer("_run_audio_hardware_reconcile", False), 1,
-         _arm("seed", "stream_binding", SOURCES), (True, False, "", True)),
+         _arm("seed", "leader_restore", SOURCES), (False, False, "crossover_not_ready", True)),
+        ("hardware-reconcile-times-out", _leader(), ACTIVE, _both(
+            lambda b: b.set(
+                reconcile_mod, "_run_audio_hardware_reconcile", _REAL_HARDWARE_RECONCILE),
+            _refuse(reconcile_mod.subprocess, "run", TimeoutExpired("reconcile", 60))), 1,
+         _arm("seed", "leader_restore", SOURCES), (False, False, "crossover_not_ready", True)),
+        ("arm-fails", _leader(), ACTIVE, _answer("_arm_crossover_unit", False), 1,
+         _arm("probe", "disable_camilla2", "leader_restore", SOURCES),
+         (False, False, "crossover_not_ready", True)),
+        ("arm-and-disable-fail", _leader(), ACTIVE, _arm_leaves_camilla2_on, 1,
+         _arm("probe", "stream_binding", SOURCES), (True, False, "", True)),
         ("camilla1-cannot-start", _leader(), ACTIVE, _answer("_ensure_unit_active", False), 1,
          _arm("disable_camilla2", "stream_binding", SOURCES), (True, False, "", True)),
         # jts5 incident: without snapserver the bake's File sink has no reader.
@@ -416,7 +442,7 @@ def test_an_active_box_pass(
     assert got[:2] == (rc, order)
     assert status == tuple(record[k] for k in (
         "active_leader", "active_follower", "blocked_reason", "local_sources_allowed"))
-    bonded = status[0] or status[1] or "probe" in order
+    bonded = status[0] or status[1] or "bake" in order
     if "write" in order:
         assert got[2]["snapcast-args.env"] == (
             "".join(f"{k}={v}\n" for k, v in assemble_args(cfg, active_endpoint=True).items())

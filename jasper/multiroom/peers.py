@@ -114,8 +114,7 @@ def _discover_speakers(timeout: float = DISCOVERY_TIMEOUT_SEC) -> list[dict]:
     """Best-effort mDNS-SD browse of `_jasper-control._tcp`, at most one
     {name, hostname, room, address} dict per service name. [] on any failure.
 
-    Self is NOT filtered here. `room` is "": the avahi advert publishes no `room=` TXT
-    record."""
+    Self is NOT filtered here. `room` is "" for a speaker without a typed room."""
     out: list[dict] = []
     for svc in browse_once(CONTROL_MDNS_TYPE, timeout=timeout):
         if not svc.addresses:
@@ -377,25 +376,10 @@ def preflight_grouping_target(
     return True, readiness["detail"]
 
 
-def _peer_name_from_directory(addr: str) -> str:
-    """Display name for a peer address from the cached directory, or ""."""
-    target = str(addr or "").strip()
-    if not target:
-        return ""
-    for peer in discover_speakers_cached():
-        if str(peer.get("address") or "").strip() == target:
+def peer_name_from_directory(addr: str, *, fresh: bool = False) -> str:
+    """The name that the speaker at ``addr`` advertises, or "". ``fresh`` browses now: the
+    cached list can still name a speaker that no longer has the address."""
+    for peer in _discover_speakers() if fresh else discover_speakers_cached():
+        if peer.get("address") == addr:
             return str(peer.get("name") or "").strip()
     return ""
-
-
-def stereo_pair_members_from_intent(peer_addr: str) -> list[dict]:
-    """The members of the page's "create stereo pair" intent."""
-    return [
-        {"addr": "", "role": "leader", "channel": "left"},
-        {
-            "addr": peer_addr,
-            "role": "follower",
-            "channel": "right",
-            "name": _peer_name_from_directory(peer_addr),
-        },
-    ]

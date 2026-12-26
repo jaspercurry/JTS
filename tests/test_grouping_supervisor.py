@@ -317,6 +317,7 @@ async def test_binding_crash_does_not_block_starvation_watch():
 
 
 PEER = "192.168.1.9"
+PAIRED = {"role": "leader", "channel": "left", "peer_addr": PEER, "peer_name": "Right"}
 FOLLOWER_BODY = {
     "enabled": True,
     "role": "follower",
@@ -330,11 +331,14 @@ FOLLOWER_BODY = {
 
 @pytest.fixture
 def peer_http(monkeypatch, tmp_path):
-    """Answer the roster peer's two endpoints: ``get`` and ``post`` hold the
+    """Answer the recorded peer's two endpoints: ``get`` and ``post`` hold the
     response to return or the exception to raise; ``posts`` records the sent
-    requests. The household secret file starts absent."""
+    requests and ``name`` is what the address advertises now ("": nothing). The
+    last speaker list still names the peer. The peer starts solo and the household
+    secret file absent."""
     fake = SimpleNamespace(
-        get=ControlResponse(404, b""), post=ControlResponse(200, b""), posts=[],
+        get=ControlResponse(200, json.dumps({"grouping": {"enabled": False}}).encode()),
+        post=ControlResponse(200, b""), posts=[], name="Right",
     )
 
     def answer(result):
@@ -350,17 +354,22 @@ def peer_http(monkeypatch, tmp_path):
     monkeypatch.setattr(peers, "control_post", fake_post)
     monkeypatch.setattr(peers, "self_addresses", lambda: set())
     monkeypatch.setattr(peers, "leader_handle", lambda: "jts.local")
+    monkeypatch.setitem(peers._disc_cache, "result", [{"address": PEER, "name": "Right"}])
+    monkeypatch.setattr(
+        peers, "_discover_speakers",
+        lambda: [{"address": PEER, "name": fake.name}] if fake.name else [],
+    )
     monkeypatch.setattr(
         household_credential, "SECRET_FILE", str(tmp_path / "household_secret"),
     )
     return fake
 
 
-async def test_leader_reasserts_rostered_follower_with_household_secret(peer_http):
-    """A leader repairing its roster peer presents X-JTS-Household."""
+async def test_leader_reasserts_its_recorded_follower_with_household_secret(peer_http):
+    """A leader repairing its recorded peer presents X-JTS-Household."""
     household_credential.adopt("hh-secret")
     sup = _FakeSupervisor()
-    sup.cfg = _cfg(role="leader", channel="left", peer_addr=PEER)
+    sup.cfg = _cfg(**PAIRED)
     sup.status_results = [SERVING]
 
     await sup._tick()
@@ -375,12 +384,33 @@ async def test_leader_reasserts_rostered_follower_with_household_secret(peer_htt
     assert sup.reassert_last_ok is True
 
 
+@pytest.mark.parametrize(("recorded", "answer"), [
+    pytest.param("Right", {"name": "Kitchen"}, id="another-speaker-has-the-address"),
+    pytest.param("Right", {"name": ""}, id="only-an-old-list-names-the-address"),
+    pytest.param("", {"name": ""}, id="no-name-was-recorded"),
+    pytest.param("Right", {"get": ControlResponse(404, b"")}, id="not-a-speaker"),
+])
+async def test_the_household_secret_goes_only_to_the_recorded_peer(
+    peer_http, recorded, answer,
+):
+    """A speaker that was never paired accepts the POST and joins the pair."""
+    vars(peer_http).update(answer)
+    sup = _FakeSupervisor()
+    sup.cfg = _cfg(**{**PAIRED, "peer_name": recorded})
+    sup.status_results = [SERVING]
+
+    await sup._tick()
+
+    assert peer_http.posts == []
+    assert (sup.reassert_failed_count, sup.reassert_last_ok) == (1, False)
+
+
 async def test_leader_reassert_skips_already_converged_follower(peer_http):
     peer_http.get = ControlResponse(
         200, json.dumps({"grouping": FOLLOWER_BODY}).encode(),
     )
     sup = _FakeSupervisor()
-    sup.cfg = _cfg(role="leader", channel="left", peer_addr=PEER)
+    sup.cfg = _cfg(**PAIRED)
     sup.status_results = [SERVING]
 
     await sup._tick()
@@ -390,9 +420,9 @@ async def test_leader_reassert_skips_already_converged_follower(peer_http):
     assert sup.reassert_last_ok is True
 
 
-async def test_leader_reassert_skips_unrostered_or_non_pair_shape(peer_http):
+async def test_leader_reassert_skips_a_non_pair_shape(peer_http):
     sup = _FakeSupervisor()
-    sup.cfg = _cfg(role="leader", channel="mono", peer_addr=PEER)
+    sup.cfg = _cfg(**{**PAIRED, "channel": "mono"})
     sup.status_results = [SERVING]
 
     await sup._tick()
@@ -403,7 +433,7 @@ async def test_leader_reassert_skips_unrostered_or_non_pair_shape(peer_http):
 async def test_unreachable_peer_does_not_block_starvation_watch(peer_http):
     peer_http.get = peer_http.post = ControlError("connection refused")
     sup = _FakeSupervisor(starved_threshold=1)
-    sup.cfg = _cfg(role="leader", channel="left", peer_addr=PEER)
+    sup.cfg = _cfg(**PAIRED)
     sup.status_results = [STARVED]
 
     await sup._tick()
@@ -459,7 +489,7 @@ async def test_reassert_redacts_secret_shaped_body_before_capping(
 
     peer_http.post = ControlResponse(400, body)
     sup = GroupingSupervisor()
-    cfg = _cfg(role="leader", channel="left", peer_addr=PEER)
+    cfg = _cfg(**PAIRED)
 
     with caplog.at_level(logging.WARNING, logger=_gs_logger.name):
         await sup._reassert_peer_tick(cfg)

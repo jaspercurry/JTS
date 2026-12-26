@@ -16,12 +16,9 @@ from jasper.platform.atomic_io import locked_update_env_file
 from jasper.platform.env_load import GROUPING_ENV_FILE
 from jasper.platform.log_event import log_event
 from ...grouping.config import (
-    BondMember,
     GroupingConfig,
-    format_roster,
     load_config as load_grouping_config,
     validate_grouping,
-    validate_roster,
 )
 from ...multiroom.runtime_balance import apply_local_trim as apply_live_grouping_trim
 from ...multiroom.state import grouping_response, read_grouping_state
@@ -97,7 +94,6 @@ def _write_grouping(
     right_delay_ms: "float | None" = None,
     peer_addr: "str | None" = None,
     peer_name: "str | None" = None,
-    roster: "str | None" = None,
 ) -> None:
     """Persist a grouping role into the wizard-owned grouping.env.
 
@@ -123,13 +119,11 @@ def _write_grouping(
     if right_delay_ms is not None:
         updates["JASPER_GROUPING_RIGHT_DELAY_MS"] = f"{right_delay_ms:.3f}"
     # Leader only. Omitted means preserved; an EXPLICIT empty string clears, so
-    # a role flip cannot leave a stale roster behind.
+    # a role flip cannot leave a stale peer behind.
     if peer_addr is not None:
         updates["JASPER_GROUPING_PEER_ADDR"] = peer_addr
     if peer_name is not None:
         updates["JASPER_GROUPING_PEER_NAME"] = peer_name
-    if roster is not None:
-        updates["JASPER_GROUPING_ROSTER"] = roster
     locked_update_env_file(
         GROUPING_ENV_FILE, updates, mode=0o644, owner="JTS /sound/pair/ grouping control",
     )
@@ -154,8 +148,8 @@ def _active_speaker_grouping_block() -> dict[str, Any] | None:
 
 class GroupingRoutes(ControlHandlerMixin):
     def _get_grouping(self) -> None:
-        # Also read by another speaker's /sound/pair/: the unbond fan-out finds the
-        # members of a bond_id here, and the bond preflight reads readiness. The
+        # Also read by another speaker's /sound/pair/: it finds its pair sibling by
+        # bond_id here, and the bond preflight reads readiness. The
         # landing-page pair banner polls it every 10 s through nginx.
         # No CSRF guard: a read on the same no-auth LAN surface as /state. Each
         # block fails soft to null, which is not a real disabled/blocked value.
@@ -216,35 +210,6 @@ class GroupingRoutes(ControlHandlerMixin):
         peer_name: str | None = None
         if "peer_name" in body:
             peer_name = str(body.get("peer_name") or "").strip()
-        # Leader only: a list of {addr,name,channel}. Omitted preserves; an
-        # explicit [] serializes to "", which clears it.
-        roster_members: tuple[BondMember, ...] = ()
-        roster_str: str | None = None
-        if "roster" in body:
-            raw_roster = body.get("roster")
-            if not isinstance(raw_roster, list):
-                self._send_json(
-                    {"error": "roster must be a list"},
-                    status=400,
-                )
-                return
-            roster_members = tuple(
-                BondMember(
-                    addr=str((m or {}).get("addr") or ""),
-                    name=str((m or {}).get("name") or ""),
-                    channel=str((m or {}).get("channel") or ""),
-                )
-                for m in raw_roster
-                if isinstance(m, dict)
-            )
-            roster_str = format_roster(roster_members)
-            # Validate the roster even on a disabled request, which skips
-            # validate_grouping below: the persisted roster is the unbond disable
-            # list, so an injected foreign addr must never land on disk.
-            roster_err = validate_roster(roster_members)
-            if roster_err:
-                self._send_json({"error": roster_err}, status=400)
-                return
         # The same rule the config loader applies on read, so an invalid config
         # is never persisted. A disabled request needs no fields.
         if enabled:
@@ -261,7 +226,6 @@ class GroupingRoutes(ControlHandlerMixin):
                 right_delay_ms=(right_delay_ms if right_delay_ms is not None else 0.0),
                 peer_addr=peer_addr or "",
                 peer_name=peer_name or "",
-                roster=roster_members,
             )
             if err:
                 self._send_json({"error": err}, status=400)
@@ -299,7 +263,6 @@ class GroupingRoutes(ControlHandlerMixin):
                 right_delay_ms=right_delay_ms,
                 peer_addr=peer_addr,
                 peer_name=peer_name,
-                roster=roster_str,
             )
             after_grouping = load_grouping_config(GROUPING_ENV_FILE)
             grouping_supervisor.sync_supervisor(after_grouping)

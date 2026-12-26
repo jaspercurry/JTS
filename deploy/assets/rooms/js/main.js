@@ -6,6 +6,7 @@ import { getJSON, postJSON, startPolling } from "/assets/shared/js/http.js";
 import { jtsConfirm } from "/assets/shared/js/dialog.js";
 import { localWebHost } from "/assets/shared/js/local-web-host.js";
 import { h, svg, appendChildren } from "/assets/shared/js/dom.js";
+import { badge, titledCard } from "/assets/shared/js/ui.js";
 import { createPairBalanceController } from "./pair-balance-controller.js";
 import {
   BALANCE_MAX_DB,
@@ -15,11 +16,11 @@ import {
   clampBalanceDb,
   formatBalanceDb,
   snapcastProvisionRow,
-  trimsForBalance,
 } from "./grouping-view.js";
 
 const POLL_MS = 7000;
-const BALANCE_LIVE_COMMIT_MS = 150;
+const RESTART_MS = 5000;
+const SAVED = "Saved. Restarting (~5s)…";
 const root = document.getElementById("app");
 
 function chevron(cls) {
@@ -52,18 +53,14 @@ function groupingBody(g) {
   }
   // Fail-LOUD: an enabled-but-broken config carries an error string.
   if (g.error) {
-    const badge = h("span.badge", null, "Misconfigured");
-    badge.style.setProperty("--tone", "var(--status-danger)");
     return h("div", null,
-      h("div.badge-row", null, badge),
+      h("div.badge-row", null, badge("Misconfigured", "danger")),
       h("p.info-card__note", null, String(g.error)),
     );
   }
   if (!g.enabled) {
-    const badge = h("span.badge", null, "Solo");
-    badge.style.setProperty("--tone", "var(--status-idle)");
     return h("div", null,
-      h("div.badge-row", null, badge, "Not part of a bond"),
+      h("div.badge-row", null, badge("Solo", "idle"), "Not part of a bond"),
     );
   }
   const rows = [
@@ -81,29 +78,22 @@ function groupingBody(g) {
   // sender's budget can't absorb the bonded round-trip.
   const fitRow = airplayLipSyncRow(g.airplay_latency_fit);
   if (fitRow) {
-    const fitBadge = h("span.badge", null, fitRow.label);
-    fitBadge.style.setProperty("--tone", fitRow.tone);
-    rows.push([h("dt", null, "AirPlay lip-sync"), h("dd", null, fitBadge)]);
+    rows.push(defRow("AirPlay lip-sync", badge(fitRow.label, fitRow.tone)));
   }
   // Snapcast provisioning: a row only while the reconciler installs the binaries on first
   // enable, or on a failed install.
   const provRow = snapcastProvisionRow(g);
   if (provRow) {
-    const provBadge = h("span.badge", null, provRow.label);
-    provBadge.style.setProperty("--tone", provRow.tone);
-    rows.push([h("dt", null, "Snapcast"), h("dd", null, provBadge)]);
+    rows.push(defRow("Snapcast", badge(provRow.label, provRow.tone)));
   }
   // A degraded bond (a follower that can't reach its leader, or a leader with no FIFO)
   // shows amber + the reason, not a green "Grouped" hiding silent breakage. The detail may
   // contain a leader address, so it is a TEXT node.
   const rt = g.runtime && typeof g.runtime === "object" ? g.runtime : null;
   const degraded = rt && rt.health === "degraded";
-  const badge = h("span.badge", null, degraded ? "Degraded" : "Grouped");
-  badge.style.setProperty(
-    "--tone", degraded ? "var(--status-warn)" : "var(--status-ok)",
-  );
   const out = [
-    h("div.badge-row", null, badge),
+    h("div.badge-row", null,
+      degraded ? badge("Degraded", "warn") : badge("Grouped", "ok")),
     h("dl.deflist", null, rows.flat()),
   ];
   if (rt && rt.detail) {
@@ -145,7 +135,7 @@ function selfBody(self) {
 
 function peerRow(peer) {
   const p = peer || {};
-  const label = p.room || p.name || "(unnamed)";
+  const label = [p.name, p.room].filter(Boolean).join(" · ") || "(unnamed)";
   const addr = p.address || "?";
   const href = safeHttpUrl(p.system_url);
 
@@ -197,7 +187,8 @@ function makeWakeCard() {
 
   const status = h("p.wake-status.info-card__note", { "attr:aria-live": "polite" });
 
-  const body = h("div.info-card", null,
+  const { section, body } = titledCard("Wake response");
+  appendChildren(body, [
     h("p.info-card__note", null,
       "When several JTS speakers hear the wake word at once, only one needs " +
       "to answer. Turn this on so they coordinate; off (the default) means " +
@@ -210,15 +201,10 @@ function makeWakeCard() {
     ),
     primaryRow,
     status,
-  );
-
-  const card = h("section.section", null,
-    h("div.section__head", null, h("h2.section__title", null, "Wake response")),
-    body,
-  );
+  ]);
 
   function reflectPrimaryVisibility() {
-    primaryRow.style.display = enabledCb.checked ? "" : "none";
+    primaryRow.hidden = !enabledCb.checked;
   }
 
   // Skipped while a save is pending, so a mid-flight poll can't yank the toggle back under
@@ -245,7 +231,10 @@ function makeWakeCard() {
       enabledCb.checked = !!ret.enabled;
       primaryCb.checked = !!ret.primary;
       reflectPrimaryVisibility();
-      status.textContent = "Saved. Restarting (~5s)…";
+      status.textContent = SAVED;
+      setTimeout(() => {
+        if (status.textContent === SAVED) status.textContent = "";
+      }, RESTART_MS);
     } catch (e) {
       console.error("rooms: wake-response save failed", e);
       // The next poll reverts the optimistic flip.
@@ -260,7 +249,7 @@ function makeWakeCard() {
   enabledCb.addEventListener("change", save);
   primaryCb.addEventListener("change", save);
 
-  return { el: card, sync };
+  return { el: section, sync };
 }
 
 // Bond card, two faces: create a stereo pair (THIS speaker is the LEFT/leader), or the
@@ -291,7 +280,7 @@ function describeBondFailure(e) {
 function makeBondCard() {
   let saving = false;
   let selfAddr = "";
-  let lastBonded = null;
+  let shownChoices = "";
 
   const select = h("select.bond-select", {
     "attr:aria-label": "Speaker to pair with",
@@ -299,28 +288,21 @@ function makeBondCard() {
   const createBtn = h("button.btn.btn--primary",
     { type: "button" }, "Create stereo pair");
 
-  const createIntro = h("p.info-card__note", null,
-    "Create a stereo pair with one other speaker. This speaker becomes the " +
-    "left channel and the paired speaker becomes the right channel.");
-  const pickerLabel = h("span.bond-row__label", null,
-    "Pair with");
-  const picker = h("div.bond-row", null,
-    pickerLabel,
-    select,
-    createBtn,
+  const createFace = h("div", { hidden: true },
+    h("p.info-card__note", null,
+      "Create a stereo pair with one other speaker. This speaker becomes the " +
+      "left channel and the paired speaker becomes the right channel."),
+    h("div.bond-row", null,
+      h("span.bond-row__label", null, "Pair with"),
+      select,
+      createBtn),
   );
 
   const currentSummary = h("p.bond-current");
   const dissolveBtn = h("button.btn.btn--danger",
     { type: "button" }, "Dissolve group");
-  // "Group", because this face also shows a main+subwoofer bond: the leader can't tell the
-  // peer's role from its own grouping state.
-  const dissolveIntro = h("p.info-card__note", null,
-    "This speaker is grouped with another. Dissolving sends both speakers " +
-    "back to playing on their own.");
   const swapBtn = h("button.btn",
     { type: "button" }, "Swap left \u2194 right");
-  const dissolveRow = h("div.bond-dissolve", null, swapBtn, dissolveBtn);
 
   // The server maps the value to the headroom-maximising attenuate-only trims.
   const balanceRange = h("input.balance-slider", {
@@ -332,7 +314,7 @@ function makeBondCard() {
     "attr:aria-label": "Left-right balance",
   });
   const balanceValue = h("span.balance-value", null, "Centered");
-  const balanceTrims = h("span.balance-trims", null, "L 0.0 dB / R 0.0 dB");
+  const balanceTrims = h("span.balance-trims");
   const balanceReset = h("button.btn", { type: "button" }, "Center");
   const balanceStatus = h("p.balance-status.info-card__note",
     { "attr:aria-live": "polite" });
@@ -341,10 +323,13 @@ function makeBondCard() {
     const db = clampBalanceDb(value);
     balanceRange.value = String(db);
     balanceValue.textContent = balanceText(db);
-    const trims = trimsForBalance(db);
+  }
+
+  function showTrims(balance) {
+    if (!balance) return;
     balanceTrims.textContent =
-      "L " + formatBalanceDb(trims.left) + " / R "
-      + formatBalanceDb(trims.right);
+      "L " + formatBalanceDb(balance.left_trim_db) + " / R "
+      + formatBalanceDb(balance.right_trim_db);
   }
 
   function setBalanceEnabled(on) {
@@ -366,10 +351,13 @@ function makeBondCard() {
   }
 
   const balanceController = createPairBalanceController({
-    commitDelayMs: BALANCE_LIVE_COMMIT_MS,
     readValue: () => balanceRange.value,
     reflectBalance,
-    postTrim: (request) => postJSON("trim", request),
+    postTrim: async (request) => {
+      const data = await postJSON("trim", request);
+      showTrims(data && data.balance);
+      return data;
+    },
     setStatus: (message) => { balanceStatus.textContent = message; },
     applyMessage: balanceApplyMessage,
     describeFailure: describeBondFailure,
@@ -386,10 +374,9 @@ function makeBondCard() {
     void balanceController.reset();
   });
 
-  const trimIntro = h("p.info-card__note", null,
-    "Balance the pair by ear while keeping the louder side at full trim.");
   const balanceBlock = h("div.balance-block", null,
-    trimIntro,
+    h("p.info-card__note", null,
+      "Balance the pair by ear while keeping the louder side at full trim."),
     h("div.balance-control", null,
       h("span.balance-end", null, "Left"),
       balanceRange,
@@ -401,63 +388,42 @@ function makeBondCard() {
     { "attr:aria-live": "polite" });
   const loadingNote = h("p.info-card__note", null, "Loading speaker grouping…");
 
-  const body = h("div.info-card", null,
-    loadingNote,
-    createIntro,
-    picker,
-    dissolveIntro,
+  const pairedFace = h("div", { hidden: true },
+    h("p.info-card__note", null,
+      "This speaker is grouped with another. Dissolving sends both speakers " +
+      "back to playing on their own."),
     currentSummary,
     balanceBlock,
-    dissolveRow,
-    status,
+    h("div.bond-dissolve", null, swapBtn, dissolveBtn),
   );
-  const title = h("h2.section__title", null, "Create a stereo pair");
-  const card = h("section.section", null,
-    h("div.section__head", null, title),
-    body,
-  );
+
+  const title = h("span", null, "Speaker grouping");
+  const { section, body } = titledCard(title);
+  appendChildren(body, [loadingNote, createFace, pairedFace, status]);
 
   function setEnabled(on) {
     select.disabled = !on;
     createBtn.disabled = !on;
   }
 
-  function showLoading() {
-    loadingNote.style.display = "";
-    createIntro.style.display = "none";
-    picker.style.display = "none";
-    dissolveIntro.style.display = "none";
-    currentSummary.style.display = "none";
-    dissolveRow.style.display = "none";
-    balanceBlock.style.display = "none";
-    title.textContent = "Speaker grouping";
-    setEnabled(false);
-  }
-
   function showFace(bonded) {
-    loadingNote.style.display = "none";
-    createIntro.style.display = bonded ? "none" : "";
-    picker.style.display = bonded ? "none" : "";
-    dissolveIntro.style.display = bonded ? "" : "none";
-    currentSummary.style.display = bonded ? "" : "none";
-    dissolveRow.style.display = bonded ? "" : "none";
-    balanceBlock.style.display = bonded ? "" : "none";
+    loadingNote.hidden = true;
+    createFace.hidden = bonded;
+    pairedFace.hidden = !bonded;
     title.textContent = bonded ? "Speaker grouping" : "Create a stereo pair";
   }
 
   function syncBalance(g) {
     const b = g && typeof g.balance === "object" ? g.balance : null;
-    if (!b || !b.applicable) {
-      balanceBlock.style.display = "none";
-      return;
-    }
-    balanceBlock.style.display = "";
+    balanceBlock.hidden = !(b && b.applicable);
+    if (balanceBlock.hidden) return;
     if (!b.ok) {
       setBalanceEnabled(false);
       balanceStatus.textContent = "Balance unavailable — " + (b.error || "pair not ready");
       return;
     }
     setBalanceEnabled(true);
+    showTrims(b);
     if (typeof b.balance_db === "number") {
       balanceController.syncConfirmed(b.balance_db);
     }
@@ -508,10 +474,6 @@ function makeBondCard() {
     const peers = Array.isArray(snap && snap.peers) ? snap.peers : [];
 
     showFace(bonded);
-    if (lastBonded !== null && bonded !== lastBonded) {
-      status.textContent = "";
-    }
-    lastBonded = bonded;
 
     if (bonded) {
       currentSummary.textContent = "";
@@ -519,29 +481,26 @@ function makeBondCard() {
       syncBalance(g);
       dissolveBtn.disabled = false;
       // Swap is only well-defined for a left/right pair; the backend re-validates.
-      swapBtn.style.display =
-        (g.channel === "left" || g.channel === "right") ? "" : "none";
+      swapBtn.hidden = g.channel !== "left" && g.channel !== "right";
       swapBtn.disabled = false;
       return;
     }
 
-    const reachable = peers.filter((p) => p && p.address);  // need an address to pair
-    const prev = select.value;
-    select.textContent = "";
-    if (!selfAddr || !reachable.length) {
-      select.appendChild(h("option", { value: "" },
-        !selfAddr
-          ? "This speaker has no network address yet"
-          : "No other speakers found — add one to pair"));
-      setEnabled(false);
-      return;
+    // Rebuilt only when the list changes: a rebuild closes the open picker of a phone.
+    const reachable = selfAddr ? peers.filter((p) => p && p.address) : [];
+    const choices = reachable.length
+      ? reachable.map((p) => [p.address, (p.name || p.address) + " (" + p.address + ")"])
+      : [["", selfAddr
+        ? "No other speakers found — add one to pair"
+        : "This speaker has no network address yet"]];
+    if (JSON.stringify(choices) !== shownChoices) {
+      shownChoices = JSON.stringify(choices);
+      const prev = select.value;
+      select.textContent = "";
+      appendChildren(select, choices.map(([value, label]) => h("option", { value }, label)));
+      if (choices.some(([value]) => value === prev)) select.value = prev;
     }
-    for (const p of reachable) {
-      const label = (p.name || p.address) + " (" + p.address + ")";
-      select.appendChild(h("option", { value: p.address }, label));
-    }
-    if (reachable.some((p) => p.address === prev)) select.value = prev;  // keep selection
-    setEnabled(view.can_create_pair !== false);
+    setEnabled(reachable.length > 0 && view.can_create_pair !== false);
   }
 
   async function create() {
@@ -555,7 +514,7 @@ function makeBondCard() {
       const data = await postJSON("bond", { peer_addr: rightAddr });
       if (data && data.ok) {
         created = true;
-        status.textContent = "Stereo pair created — both speakers are configuring (~10s).";
+        status.textContent = "Stereo pair created. Both speakers need about 10 seconds to set up.";
         setTimeout(refresh, 1200);
       }
     } catch (e) {
@@ -579,7 +538,10 @@ function makeBondCard() {
     try {
       const data = await postJSON("unbond", {});
       if (data && data.ok) {
-        status.textContent = "Pair dissolved.";
+        status.textContent = data.unconfirmed
+          ? "This speaker plays on its own again. " + data.unconfirmed +
+            " did not confirm. If its Stereo pair page still shows a group, dissolve it there too."
+          : "Pair dissolved.";
         setTimeout(refresh, 1200);
       }
     } catch (e) {
@@ -604,8 +566,8 @@ function makeBondCard() {
     try {
       const data = await postJSON("swap", {});
       status.textContent = data && data.repaired
-        ? "Pair repaired to left/right — both speakers are reconfiguring (~10s)."
-        : "Channels swapped — both speakers are reconfiguring (~10s).";
+        ? "Pair repaired to left/right. Both speakers need about 10 seconds to set up."
+        : "Channels swapped. Both speakers need about 10 seconds to set up.";
     } catch (e) {
       console.error("rooms: channel swap failed", e);
       status.textContent = "Couldn't swap — " + describeBondFailure(e);
@@ -619,9 +581,7 @@ function makeBondCard() {
   createBtn.addEventListener("click", create);
   swapBtn.addEventListener("click", swap);
   dissolveBtn.addEventListener("click", dissolve);
-  // The first /rooms.json decides whether create or paired controls are valid.
-  showLoading();
-  return { el: card, sync };
+  return { el: section, sync };
 }
 
 function buildPage(mount) {
@@ -629,20 +589,10 @@ function buildPage(mount) {
 
   const staleness = h("p.eyebrow", null, "Loading…");
 
-  const selfCard = h("div.info-card.info-card--accent");
-  const selfSection = h("section.section", null,
-    h("div.section__head", null, h("h2.section__title", null, "This speaker")),
-    selfCard,
-  );
-
+  const self = titledCard("This speaker", { accent: true });
   const wakeCard = makeWakeCard();
   const bondCard = makeBondCard();
-
-  const peersCard = h("div.info-card");
-  const peersSection = h("section.section", null,
-    h("div.section__head", null, h("h2.section__title", null, "Speakers on this network")),
-    peersCard,
-  );
+  const peers = titledCard("Speakers on this network");
 
   const note = h("section.section.room-note", null,
     h("div.info-card", null,
@@ -659,15 +609,15 @@ function buildPage(mount) {
       h("p.eyebrow", null, "Speakers"),
       staleness,
     ),
-    selfSection,
+    self.section,
     bondCard.el,
-    peersSection,
+    peers.section,
     wakeCard.el,
     note,
   );
   mount.appendChild(wrap);
 
-  return { staleness, selfCard, wakeCard, bondCard, peersCard };
+  return { staleness, selfCard: self.body, wakeCard, bondCard, peersCard: peers.body };
 }
 
 // A throw in one section must not blank the whole page.

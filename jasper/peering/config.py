@@ -24,7 +24,6 @@ from jasper.platform.env_load import (
     read_env_file_or_warn,
 )
 from jasper.identity.reader import PEER_ID_FILE
-from jasper.identity.speaker_name import default_room
 
 logger = logging.getLogger(__name__)
 
@@ -75,7 +74,6 @@ class PeeringConfig:
     validation."""
 
     peer_id: str          # stable UUID, persists across reboots
-    room: str             # human label, surfaced in /sound/pair/ UI and logs
     primary: bool         # wins ties inside the confidence band (rank.py tier 3)
     arb_window_ms: int    # arbitration collection window
     break_threshold: float  # local-wake confidence required to break a foreign session
@@ -158,7 +156,6 @@ def load_config(
     if overrides:
         src.update(overrides)
 
-    room = default_room()
     primary = parse_bool_value(src.get("JASPER_PEER_PRIMARY")) is True
     arb_window_ms = _parse_int(
         src.get("JASPER_PEER_ARB_WINDOW_MS", ""),
@@ -173,7 +170,6 @@ def load_config(
 
     return PeeringConfig(
         peer_id=_ensure_peer_id(peer_id_file),
-        room=room,
         primary=primary,
         arb_window_ms=arb_window_ms,
         break_threshold=break_threshold,

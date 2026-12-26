@@ -312,12 +312,6 @@ def read_grouping_state(
         "right_delay_ms": cfg.right_delay_ms,
         "peer_addr": cfg.peer_addr,
         "peer_name": cfg.peer_name,
-        # Leader only: every follower recorded at bond time, so unbond can disable ALL
-        # members.
-        "roster": [
-            {"addr": m.addr, "name": m.name, "channel": m.channel}
-            for m in cfg.roster
-        ],
         "error": cfg.error,
     }
     if cfg.enabled:

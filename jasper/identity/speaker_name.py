@@ -18,7 +18,7 @@ from jasper.platform.env_file import quote_env_value as quote_env_value
 
 DEFAULT_SPEAKER_NAME = "JTS"
 ENV_VAR = "JASPER_SPEAKER_NAME"
-# Empty means "unset": the readers then take default_room().
+# Empty means "unset": read_identity() then takes default_room(), the network advert stays empty.
 ENV_VAR_ROOM = "JASPER_SPEAKER_ROOM"
 
 # AirPlay's documented ceiling is 50 characters; shorter keeps Bluetooth / USB / app pickers

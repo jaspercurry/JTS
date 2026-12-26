@@ -13,11 +13,11 @@ _TWO_SIBLINGS = (
     "+ eth0 IPv4 JTSpeer_alice _jasper-peer._udp local\n"
     "= eth0 IPv4 JTSpeer_alice _jasper-peer._udp local\n"
     "  hostname = [alice.local]\n"
-    '  txt = ["peer_id=alice-uuid" "room=kitchen" "primary=1" "proto=1"]\n'
+    '  txt = ["peer_id=alice-uuid" "primary=1" "proto=1"]\n'
     "+ eth0 IPv4 JTSpeer_bob _jasper-peer._udp local\n"
     "= eth0 IPv4 JTSpeer_bob _jasper-peer._udp local\n"
     "  hostname = [bob.local]\n"
-    '  txt = ["peer_id=bob-uuid" "room=bedroom" "primary=0" "proto=1"]\n'
+    '  txt = ["peer_id=bob-uuid" "primary=0" "proto=1"]\n'
 )
 
 

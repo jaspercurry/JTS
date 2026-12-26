@@ -17,6 +17,7 @@ from jasper.identity.speaker_name import (
     ENV_VAR_ROOM,
     SpeakerNameError,
     SpeakerNameState,
+    default_room,
     initial_name_from_hostname,
     read_state,
     runtime_name,
@@ -92,6 +93,13 @@ def test_validate_room_allows_empty_for_unset():
     # An optional room: empty / whitespace normalizes to "" rather than raising.
     assert validate_room("") == ""
     assert validate_room("   ") == ""
+
+
+@pytest.mark.parametrize(("hostname", "room"), [
+    ("jts-bedroom", "bedroom"), ("Living Room", "living-room"), ("jts", "default"),
+])
+def test_an_unset_room_is_named_after_the_host(hostname, room):
+    assert default_room(hostname) == room
 
 
 def test_validate_room_reuses_name_rules():

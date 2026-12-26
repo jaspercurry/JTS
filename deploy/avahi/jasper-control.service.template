@@ -11,14 +11,16 @@
   This file is a TEMPLATE — `deploy/install.sh` copies it to
   /etc/jasper/avahi-templates/jasper-control.service. At runtime,
   jasper/identity/control_advert.py substitutes the speaker's display name
-  (from jasper/identity/speaker_name.py) into the name= TXT record below and
-  writes the rendered XML to /etc/avahi/services/jasper-control.service.
+  and room (from jasper/identity/speaker_name.py) into the TXT records below
+  and writes the rendered XML to /etc/avahi/services/jasper-control.service.
   (The placeholder token is intentionally not written in this comment:
   the renderer does a blind text replace, so a literal token here would
   be substituted too and the deployed comment would read oddly.)
   The `name=` TXT record lets the /sound/pair/ directory show the same
   friendly name peers see on Spotify / AirPlay / Bluetooth. The
-  rendered value is XML-escaped before substitution (a stray `&` or
+  `room=` TXT record is the room typed on /speaker/, empty when there
+  is none; the directory shows it after the name. The rendered
+  values are XML-escaped before substitution (a stray `&` or
   `<` would drop the whole service-group and break discovery).
   The `peer_id=` TXT record carries the speaker's stable identity
   (/var/lib/jasper/peer_id — a UUID that survives renames, IP churn,
@@ -41,6 +43,7 @@
     <type>_jasper-control._tcp</type>
     <port>8780</port>
     <txt-record>name=__SPEAKER_NAME__</txt-record>
+    <txt-record>room=__SPEAKER_ROOM__</txt-record>
     <txt-record>peer_id=__PEER_ID__</txt-record>
   </service>
 </service-group>

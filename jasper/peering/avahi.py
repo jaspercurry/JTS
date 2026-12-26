@@ -30,7 +30,6 @@ DEFAULT_RENDERED_PATH = "/etc/avahi/services/jasper-peer.service"
 def render_and_install(
     *,
     peer_id: str,
-    room: str,
     primary: bool,
     template_path: str = DEFAULT_TEMPLATE_PATH,
     rendered_path: str = DEFAULT_RENDERED_PATH,
@@ -39,7 +38,6 @@ def render_and_install(
     browses and arbitrates, but the others don't see it."""
     substitutions = {
         "__PEER_ID__": peer_id,
-        "__ROOM__": room,
         "__PRIMARY__": "1" if primary else "0",
     }
 
@@ -57,7 +55,6 @@ def render_and_install(
             "peering.avahi.installed",
             path=rendered_path,
             peer_id=peer_id,
-            room=room,
             primary=int(primary),
         )
     return True

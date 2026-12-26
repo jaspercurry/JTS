@@ -35,8 +35,8 @@ MAX_EFFECTIVE_ROLE_STATUS_BYTES = 4096
 def grouping_request_fingerprint(cfg: GroupingConfig) -> str:
     """Stable identity for one fully parsed grouping request.
 
-    The repr covers every resolved field, nested bond members included. A code change that
-    alters that shape invalidates the old decision, which fails safe.
+    The repr covers every resolved field. A code change that alters that shape invalidates the
+    old decision, which fails safe.
     """
 
     return hashlib.sha256(repr(cfg).encode("utf-8")).hexdigest()

@@ -12,7 +12,6 @@ import {
   balanceText,
   balanceTrimRequest,
   formatBalanceDb,
-  trimsForBalance,
   snapcastProvisionRow,
 } from "../../deploy/assets/rooms/js/grouping-view.js";
 
@@ -22,8 +21,6 @@ assert.equal(formatBalanceDb(-2), "-2.0 dB");
 assert.equal(balanceText(0), "Centered");
 assert.equal(balanceText(3), "Right louder by 3.0 dB");
 assert.equal(balanceText(-4.5), "Left louder by 4.5 dB");
-assert.deepEqual(trimsForBalance(3), { left: -3, right: 0 });
-assert.deepEqual(trimsForBalance(-2.5), { left: 0, right: -2.5 });
 assert.deepEqual(balanceTrimRequest(99), { target: "pair", balance_db: 24 });
 assert.deepEqual(balanceTrimRequest(-99), { target: "pair", balance_db: -24 });
 assert.deepEqual(balanceTrimRequest("nope"), { target: "pair", balance_db: 0 });
@@ -40,7 +37,7 @@ assert.equal(airplayLipSyncRow([1, 2]), null); // array: no .applicable
 {
   const r = airplayLipSyncRow({ applicable: true, tight: false, residual_lag_sec: 0 });
   assert.equal(r.label, "Synced");
-  assert.equal(r.tone, "var(--status-ok)");
+  assert.equal(r.tone, "ok");
   assert.equal(r.note, null);
 }
 
@@ -48,7 +45,7 @@ assert.equal(airplayLipSyncRow([1, 2]), null); // array: no .applicable
 {
   const r = airplayLipSyncRow({ applicable: true, tight: true, residual_lag_sec: 0.55 });
   assert.equal(r.label, "Lagging ~550 ms");
-  assert.equal(r.tone, "var(--status-warn)");
+  assert.equal(r.tone, "warn");
   assert.ok(r.note.includes("550 ms"), r.note);
   assert.ok(/can't be changed locally/.test(r.note), r.note);
 }
@@ -86,7 +83,7 @@ assert.equal(snapcastProvisionRow({ provision: { state: "installed" } }), null);
 {
   const r = snapcastProvisionRow({ provision: { state: "installing" } });
   assert.equal(r.label, "Installing Snapcast…");
-  assert.equal(r.tone, "var(--status-warn)");
+  assert.equal(r.tone, "warn");
   assert.ok(/minute or two/.test(r.note), r.note);
 }
 
@@ -94,7 +91,7 @@ assert.equal(snapcastProvisionRow({ provision: { state: "installed" } }), null);
 {
   const r = snapcastProvisionRow({ provision: { state: "failed", detail: "x" } });
   assert.equal(r.label, "Snapcast install failed");
-  assert.equal(r.tone, "var(--status-danger)");
+  assert.equal(r.tone, "danger");
   assert.ok(/apt install snapserver snapclient/.test(r.note), r.note);
 }
 

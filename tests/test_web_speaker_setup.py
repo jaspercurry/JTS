@@ -468,9 +468,9 @@ def test_post_save_applies_rename_and_restarts(monkeypatch):
     assert calls["apply"] == ["NewName"]
 
 
-def test_post_save_room_only_edit_restarts_nothing(monkeypatch):
+def test_post_save_room_only_edit_tells_the_network_and_restarts_nothing(monkeypatch):
     token = "y" * 64
-    calls = {"apply": [], "write": []}
+    calls = {"apply": [], "write": [], "advert": []}
 
     monkeypatch.setattr(speaker_setup, "validate_name", lambda n: n.strip())
     monkeypatch.setattr(speaker_setup, "validate_room", lambda r: r.strip())
@@ -490,13 +490,17 @@ def test_post_save_room_only_edit_restarts_nothing(monkeypatch):
         "_apply_name",
         lambda name: calls["apply"].append(name) or True,
     )
+    monkeypatch.setattr(
+        "jasper.identity.control_advert.render_control_advert",
+        lambda name: calls["advert"].append(name) or True,
+    )
 
     body = ("csrf_token=" + token + "&name=OldName&room=Kitchen").encode()
     h, _ = make_real_handler(_handler_cls(), "/save", body=body, headers={"Cookie": "jts_csrf=" + token})
     h.do_POST()
 
     assert h.status == int(http.HTTPStatus.SEE_OTHER)
-    assert calls == {"apply": [], "write": [("OldName", "Kitchen")]}
+    assert calls == {"apply": [], "write": [("OldName", "Kitchen")], "advert": ["OldName"]}
 
 
 def test_post_save_surfaces_source_reconcile_failure(monkeypatch):

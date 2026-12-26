@@ -84,16 +84,6 @@ def is_private_or_loopback_ipv4(value: str) -> bool:
 
 
 @dataclass(frozen=True)
-class BondMember:
-    """One follower in a leader's bond roster: its LAN IPv4, directory display name, and
-    channel."""
-
-    addr: str
-    name: str
-    channel: str
-
-
-@dataclass(frozen=True)
 class GroupingConfig:
     """Resolved multiroom grouping configuration; construct it via `load_config()`.
 
@@ -124,8 +114,6 @@ class GroupingConfig:
     # peer_name lets discovery re-find the peer when DHCP moves its IP.
     peer_addr: str = ""
     peer_name: str = ""
-    # LEADER only: every follower recorded at bond time, so unbond disables ALL members.
-    roster: tuple[BondMember, ...] = ()
 
 
 # Returned whenever the file is absent, unreadable, or grouping is not explicitly ON.
@@ -192,47 +180,6 @@ def _parse_channel_delay_ms(raw: str, *, key: str) -> tuple[float, str | None]:
     return val, None
 
 
-def _scrub_roster_field(value: str) -> str:
-    """Replace the roster delimiters ("|" ",") and control chars with a space, so an untrusted
-    value cannot RESHAPE the serialization (inject, split or drop a member)."""
-    return "".join(" " if (c in "|," or ord(c) < 32) else c for c in value)
-
-
-def format_roster(members) -> str:
-    """Serialize :class:`BondMember` entries for JASPER_GROUPING_ROSTER:
-    ``addr|name|channel`` joined by ",". Inverse of :func:`_parse_roster`.
-
-    A member with an empty addr is skipped. ALL THREE fields are scrubbed, stripped and
-    length-capped (the name is an untrusted mDNS directory name)."""
-    out: list[str] = []
-    for m in members:
-        addr = _scrub_roster_field(str(m.addr)).strip()[:64]
-        if not addr:
-            continue
-        name = _scrub_roster_field(str(m.name)).strip()[:64]
-        channel = _scrub_roster_field(str(m.channel)).strip()[:32]
-        out.append(f"{addr}|{name}|{channel}")
-    return ",".join(out)
-
-
-def _parse_roster(raw: str) -> tuple[BondMember, ...]:
-    """Parse JASPER_GROUPING_ROSTER into a tuple of :class:`BondMember`. Never raises: an
-    entry without exactly three parts, or with an empty addr, is silently skipped; the loud
-    checks are :func:`validate_grouping`'s."""
-    members: list[BondMember] = []
-    for entry in (raw or "").split(","):
-        parts = entry.split("|")
-        if len(parts) != 3:
-            continue
-        addr = parts[0].strip()
-        if not addr:
-            continue
-        members.append(
-            BondMember(addr=addr, name=parts[1].strip(), channel=parts[2].strip())
-        )
-    return tuple(members)
-
-
 def validate_grouping(
     *,
     role: str,
@@ -246,7 +193,6 @@ def validate_grouping(
     right_delay_ms: float = 0.0,
     peer_addr: str = "",
     peer_name: str = "",
-    roster: tuple[BondMember, ...] = (),
 ) -> str | None:
     """The single grouping-validation rule for an ENABLED config: an error string, or None
     when valid. Used by :func:`load_config` on read AND by the ``/grouping/set`` endpoint
@@ -310,33 +256,6 @@ def validate_grouping(
             "JASPER_GROUPING_PEER_NAME must be printable and at most "
             "64 characters"
         )
-    # The SAME rule the writer runs on a DISABLED request.
-    return validate_roster(roster)
-
-
-def validate_roster(roster: tuple[BondMember, ...]) -> str | None:
-    """Validate a bond roster; an error naming the bad field, or None. An empty roster is
-    valid.
-
-    Standalone, NOT gated on enabled: ``/grouping/set`` runs it whenever a roster key is
-    present, including a disabled request whose full :func:`validate_grouping` is skipped, so
-    an injected foreign addr can never be persisted as an unbond target."""
-    for m in roster:
-        if not is_private_or_loopback_ipv4(m.addr):
-            return (
-                f"JASPER_GROUPING_ROSTER member addr={m.addr!r} is not a "
-                "private/loopback IPv4 address"
-            )
-        if m.channel not in ALLOWED_CHANNELS:
-            return (
-                f"JASPER_GROUPING_ROSTER member channel={m.channel!r} is not "
-                f"one of {', '.join(ALLOWED_CHANNELS)}"
-            )
-        if len(m.name) > 64 or any(ord(c) < 32 for c in m.name):
-            return (
-                f"JASPER_GROUPING_ROSTER member name={m.name!r} must be "
-                "printable and at most 64 characters"
-            )
     return None
 
 
@@ -360,7 +279,6 @@ def load_config(path: str = GROUPING_ENV_FILE) -> GroupingConfig:
     codec = src.get("JASPER_GROUPING_CODEC", "").strip() or DEFAULT_CODEC
     peer_addr = src.get("JASPER_GROUPING_PEER_ADDR", "").strip()
     peer_name = src.get("JASPER_GROUPING_PEER_NAME", "").strip()
-    roster = _parse_roster(src.get("JASPER_GROUPING_ROSTER", ""))
     trim_raw = src.get("JASPER_GROUPING_TRIM_DB", "").strip()
     trim_parse_error: str | None = None
     trim_db = 0.0
@@ -400,7 +318,6 @@ def load_config(path: str = GROUPING_ENV_FILE) -> GroupingConfig:
         right_delay_ms=right_delay_ms,
         peer_addr=peer_addr,
         peer_name=peer_name,
-        roster=roster,
         )
     )
 
@@ -418,7 +335,6 @@ def load_config(path: str = GROUPING_ENV_FILE) -> GroupingConfig:
         right_delay_ms=right_delay_ms,
         peer_addr=peer_addr,
         peer_name=peer_name,
-        roster=roster,
         error=error,
     )
 

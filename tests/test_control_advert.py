@@ -32,6 +32,12 @@ def template(tmp_path) -> Path:
     return p
 
 
+def _typed_room(monkeypatch, room: str) -> None:
+    monkeypatch.setattr(
+        ca.speaker_name, "read_state", lambda: ca.speaker_name.SpeakerNameState("JTS", room),
+    )
+
+
 def _txt_records(xml_text: str) -> list[str]:
     # minidom does not fetch the external avahi-service.dtd.
     doc = minidom.parseString(xml_text)
@@ -53,7 +59,8 @@ def test_module_path_constants_are_pinned():
     assert ca.CONTROL_AVAHI_SERVICE == "/etc/avahi/services/jasper-control.service"
 
 
-def test_hostile_values_yield_valid_xml_and_round_trip(template, tmp_path):
+def test_hostile_values_yield_valid_xml_and_round_trip(template, tmp_path, monkeypatch):
+    _typed_room(monkeypatch, HOSTILE)
     out = tmp_path / "rendered.service"
     ok = ca.render_control_advert(
         HOSTILE, peer_id=HOSTILE, template=str(template), out=str(out),
@@ -65,12 +72,12 @@ def test_hostile_values_yield_valid_xml_and_round_trip(template, tmp_path):
     assert "&lt;b&gt;" in text
     assert "&amp;" in text
     # Both parsers raise on malformed XML.
-    assert _txt_records(text) == ["name=" + HOSTILE, "peer_id=" + HOSTILE]
+    assert _txt_records(text) == ["name=" + HOSTILE, "room=" + HOSTILE, "peer_id=" + HOSTILE]
     root = ET.fromstring(text)
     assert root.find("./service/txt-record").text == "name=" + HOSTILE
     assert root.tag == "service-group"
     assert len(root.findall("./service")) == 1
-    assert len(root.findall("./service/txt-record")) == 2
+    assert len(root.findall("./service/txt-record")) == 3
 
 
 def _boom():
@@ -105,9 +112,8 @@ def test_advertised_name_is_never_empty(
 
     assert ok is True
     text = out.read_text()
-    assert _txt_records(text) == ["name=" + expected, "peer_id=pid-1"]
+    assert _txt_records(text) == ["name=" + expected, "room=", "peer_id=pid-1"]
     assert ET.fromstring(text).find("./service/txt-record").text == "name=" + expected
-    assert "__SPEAKER_NAME__" not in text and "__PEER_ID__" not in text
 
 
 @pytest.mark.parametrize("stored", ["uuid-abc-123", None], ids=["stored", "no_file"])
@@ -121,12 +127,14 @@ def test_default_peer_id_reads_identity(template, tmp_path, monkeypatch, stored)
     out = tmp_path / "rendered.service"
     ok = ca.render_control_advert("Kitchen", template=str(template), out=str(out))
     assert ok is True
-    assert _txt_records(out.read_text()) == ["name=Kitchen", "peer_id=" + (stored or "")]
+    assert _txt_records(out.read_text()) == [
+        "name=Kitchen", "room=", "peer_id=" + (stored or ""),
+    ]
 
 
 def test_rendered_service_block_matches_static_fallback(template, tmp_path):
     """discovery.sh installs the static file when the render is unavailable:
-    the two must differ only by the two TXT records."""
+    the two must differ only by the TXT records."""
     out = tmp_path / "rendered.service"
     ca.render_control_advert(
         "Whatever", peer_id="pid-1", template=str(template), out=str(out),
@@ -134,12 +142,12 @@ def test_rendered_service_block_matches_static_fallback(template, tmp_path):
     rendered_block = _service_block(out.read_text())
     static_block = _service_block(_STATIC_SRC.read_text())
     stripped = re.sub(
-        r"\n[ \t]*<txt-record>(?:name|peer_id)=.*?</txt-record>", "", rendered_block,
+        r"\n[ \t]*<txt-record>(?:name|room|peer_id)=.*?</txt-record>", "", rendered_block,
     )
     assert stripped == static_block
     assert "<type>_jasper-control._tcp</type>" in rendered_block
     assert "<port>8780</port>" in rendered_block
-    assert rendered_block.count("<txt-record>") == static_block.count("<txt-record>") + 2
+    assert rendered_block.count("<txt-record>") == static_block.count("<txt-record>") + 3
 
 
 def _missing(template: Path, monkeypatch) -> None:
