@@ -367,14 +367,9 @@ def check_voice_provider_ids_manifest() -> CheckResult:
         reason=REASON_MANIFEST_STALE,
     )
 
-def _voice_runtime() -> dict | None:
-    payload = evidence.control_state().payload
-    voice = payload.get("voice") if isinstance(payload, dict) else None
-    return voice if isinstance(voice, dict) else None
-
 
 def _voice_tool_packs_runtime() -> list[dict] | None:
-    voice = _voice_runtime()
+    voice = evidence.voice_state()
     packs = voice.get("tool_packs") if voice else None
     return packs if isinstance(packs, list) else None
 
@@ -419,7 +414,7 @@ def check_wake_event_storage() -> CheckResult:
             reason=REASON_WAKE_STORAGE_OVER_CAP, evidence=disk,
             remedy="Check the ring reaper: journalctl -u jasper-voice (wake_events lines).",
         )
-    voice = _voice_runtime()
+    voice = evidence.voice_state()
     if voice is None or "wake_event_store" not in voice:
         return CheckResult(label, "skipped", "Runtime status unavailable.",
                            reason=REASON_WAKE_STORAGE_UNAVAILABLE, evidence=disk)

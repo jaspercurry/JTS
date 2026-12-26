@@ -32,7 +32,10 @@ from jasper.platform.service_units import (
     SYSTEMCTL_TIMEOUT_SEC, restart_for_change, run_systemctl, stop_for_change,
 )
 from jasper.mics.input_presence import voice_input_absent_marker_path
-from jasper.platform.paths import VOICE_PROVIDER_IDS_FILE
+from jasper.platform.paths import (
+    AEC_ALIGNMENT_RECORD_PATH, AEC_COMMISSION_MARKER_PATH, MIC_PROFILE_STATE_PATH,
+    VOICE_PROVIDER_IDS_FILE,
+)
 
 
 VOICE_IRRELEVANT_ENV_KEYS = frozenset({
@@ -69,7 +72,7 @@ class Reconcile:
         self.env_path = _path("JASPER_ENV_FILE", "/etc/jasper/jasper.env")
         self.absent_marker = Path(voice_input_absent_marker_path())
         self.ready_marker = Path(aec_bridge_ready_marker_path())
-        self.alignment_path = _path("JASPER_AEC_ALIGNMENT_RECORD_FILE", "/run/jasper-aec-init/alignment")
+        self.alignment_path = _path("JASPER_AEC_ALIGNMENT_RECORD_FILE", AEC_ALIGNMENT_RECORD_PATH)
         self.restart_stamp = _path("JASPER_VOICE_RESTART_STAMP", "/run/jasper-aec-reconcile/voice-restart.stamp")
         self.group_path = _path("JASPER_GROUPING_VOICE_ENV_FILE", VOICE_GROUPING_ENV_FILE)
         self.want_dropin = _path("JASPER_SYSTEMD_DIR", "/etc/systemd/system") / "jasper-voice.service.d/10-aec-bridge-want.conf"
@@ -116,7 +119,7 @@ class Reconcile:
         self.values.update(updates)
 
     def commission_active(self) -> bool:
-        marker = _path("JASPER_AEC_COMMISSION_MARKER", "/run/jasper-chip-aec-commission/active")
+        marker = _path("JASPER_AEC_COMMISSION_MARKER", AEC_COMMISSION_MARKER_PATH)
         match = re.fullmatch(r"pid=([1-9][0-9]*)", _text(marker).split("\n")[0])
         if match and (_path("JASPER_PROC_ROOT", "/proc") / match[1]).is_dir():
             self.arm = self.reason == "chip-aec-commission-arm"
@@ -422,7 +425,7 @@ class Reconcile:
             return 0 if self.outputd_restart(strict=True) else 1
         if mic:
             try:
-                atomic_write_json(_path("JASPER_MIC_PROFILE_STATE_PATH", "/run/jasper-mic-profile/xvf3800.json"), mic.as_dict(), mode=0o644)
+                atomic_write_json(_path("JASPER_MIC_PROFILE_STATE_PATH", MIC_PROFILE_STATE_PATH), mic.as_dict(), mode=0o644)
             except OSError as exc:
                 self.log(f"event=aec_reconcile.mic_state status=failed error={exc}")
         self.publish_mic()

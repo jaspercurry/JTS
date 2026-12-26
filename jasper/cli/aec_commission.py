@@ -75,6 +75,7 @@ from jasper.platform.env_load import merged_env_files
 from jasper.platform.log_event import log_event
 from jasper.mics import xvf3800
 from jasper.platform.logging_setup import configure_logging
+from jasper.platform.paths import AEC_COMMISSION_MARKER_PATH
 from jasper.volume.volume_process import install_env_canonical_target_provider
 from jasper.platform.service_units import (
     AEC_BRIDGE_SERVICE,
@@ -86,7 +87,6 @@ from jasper.platform import systemd_probe
 
 logger = logging.getLogger("jasper.aec_commission")
 _T = TypeVar("_T")
-MARKER = Path("/run/jasper-chip-aec-commission/active")
 # Where a rejected run's captures land, and how many rejections are kept.  A run retains
 # two timing phases x MIC_COUNT x TIMING_TRIALS files plus the product pair and the warm-up
 # level probe, each CAPTURE_SECONDS x 6 ch x 16 kHz S16 (~0.4 MB), so the ceiling is
@@ -525,7 +525,7 @@ def _write_outcome(state_path: Path, *, outcome: str, detail: str) -> None:
 def run_commissioning(
     io=None,
     *,
-    marker_path: Path = MARKER,
+    marker_path: Path = Path(AEC_COMMISSION_MARKER_PATH),
     artifact_path: Path = ARTIFACT_PATH,
     state_path: Path = OUTCOME_PATH,
     rejection_dir: Path = REJECTED_CAPTURE_DIR,

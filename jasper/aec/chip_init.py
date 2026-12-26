@@ -48,17 +48,13 @@ from jasper.platform.log_event import log_event
 from jasper.mics import xvf3800
 from jasper.platform.status_socket import OUTPUTD_STATUS_SOCKET, outputd_backend, read_status_socket
 from jasper.platform.logging_setup import configure_logging
+from jasper.platform.paths import AEC_ALIGNMENT_RECORD_PATH
 from jasper.platform.service_units import OUTPUTD_SERVICE
 
 if TYPE_CHECKING:
     from jasper.platform.status_types import OutputdStatus
 
 logger = logging.getLogger("jasper.aec_init")
-# This run's `jasper.chip_aec.health` verdict, as shell assignments that
-# jasper-aec-reconcile copies into /etc/jasper/jasper.env. The reconciler clears it
-# before every restart and pairs absence with the exit status: a zero exit without a
-# record is a fully applied alignment, a non-zero one is a fault.
-ALIGNMENT_RECORD_PATH = "/run/jasper-aec-init/alignment"
 OUTPUTD_ENV_STALE_EXIT = 3
 OUTPUTD_UNIT = OUTPUTD_SERVICE
 # Seconds for a queued outputd restart to land before this run refuses.
@@ -889,11 +885,16 @@ def publish_alignment_record(
 ) -> None:
     """Publish this run's verdict for jasper-aec-reconcile, or clear it.
 
+    The reconciler copies these shell assignments into /etc/jasper/jasper.env. It
+    clears the file before every restart and pairs absence with the exit status: a
+    zero exit without a record is a fully applied alignment, a non-zero one is a
+    fault.
+
     Best-effort: on a disclosed pass the box is already hearing, so a failed ``/run``
     write must not turn a disclosure back into a park.
     """
 
-    path = os.environ.get("JASPER_AEC_ALIGNMENT_RECORD_FILE") or ALIGNMENT_RECORD_PATH
+    path = os.environ.get("JASPER_AEC_ALIGNMENT_RECORD_FILE") or AEC_ALIGNMENT_RECORD_PATH
     try:
         if health is None:
             Path(path).unlink(missing_ok=True)

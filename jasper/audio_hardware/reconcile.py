@@ -52,6 +52,7 @@ from jasper.platform.env_load import BASE_ENV_PATH, FANIN_ENV_PATH, OUTPUTD_ENV_
 from jasper.platform.log_event import log_event
 from jasper.platform.logging_setup import configure_logging
 from jasper.platform.paths import (
+    I2S_HAT_REBOOT_REQUIRED_PATH,
     OUTPUT_TOPOLOGY_PATH as DEFAULT_TOPOLOGY_PATH,
     camilla_statefile,
     crossover_statefile,
@@ -133,7 +134,7 @@ class Pass:
         self.i2s_hat_intent_file = str(i2s_hat_intent_path())
         self.i2s_hat_reboot_required_path = (
             env.get("JASPER_I2S_HAT_REBOOT_REQUIRED_PATH")
-            or "/run/jasper-output-hardware/i2s-hat-reboot-required"
+            or I2S_HAT_REBOOT_REQUIRED_PATH
         )
         self.install_profile_file = (
             env.get("JASPER_INSTALL_PROFILE_FILE") or str(INSTALL_PROFILE_FILE)

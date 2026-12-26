@@ -43,6 +43,7 @@ from jasper.active_speaker.rear_calibration import REAR_CALIBRATION_INVALID, Rea
 from ..control.service_restart import bonded_follower_active
 from jasper.platform.log_event import log_event
 from jasper.platform import wire
+from jasper.platform.paths import I2S_HAT_REBOOT_REQUIRED_PATH
 from jasper.platform.uds import mux_socket_command
 from jasper.output.topology import OutputTopology, OutputTopologyError
 from jasper.output.topology_store import (
@@ -59,7 +60,6 @@ from .sound_profile_apply import _sound_state_write_lock
 logger = logging.getLogger(__name__)
 
 
-I2S_HAT_REBOOT_REQUIRED_PATH = "/run/jasper-output-hardware/i2s-hat-reboot-required"
 I2S_HAT_RECONCILE_UNIT = "jasper-audio-hardware-reconcile.service"
 
 

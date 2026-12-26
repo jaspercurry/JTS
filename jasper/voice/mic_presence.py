@@ -19,20 +19,15 @@ from pathlib import Path
 from jasper.accessories.mic_env import read_accessory_mic_sources
 from jasper.platform.atomic_io import read_json_mapping
 from jasper.platform.env_file import parse_env_mapping
+from jasper.platform.paths import MIC_PROFILE_STATE_PATH
 from jasper.mics.input_presence import (
     voice_input_absent_marker_lines,
     voice_parked_no_mic,
 )
 
-# Keep in lockstep with the reconciler's default (jasper/aec/reconcile/runtime.py).
-# JASPER_MIC_PROFILE_STATE_PATH overrides both.
-DEFAULT_MIC_PROFILE_STATE_PATH = "/run/jasper-mic-profile/xvf3800.json"
-
 
 def mic_profile_state_path() -> str:
-    return os.environ.get(
-        "JASPER_MIC_PROFILE_STATE_PATH", DEFAULT_MIC_PROFILE_STATE_PATH
-    )
+    return os.environ.get("JASPER_MIC_PROFILE_STATE_PATH", MIC_PROFILE_STATE_PATH)
 
 
 # The gate marker's ``reason=`` vocabulary. ``jasper-aec-reconcile``'s
