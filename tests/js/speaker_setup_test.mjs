@@ -33,9 +33,10 @@ const start = buildFunction([
   params: ['document', 'getJSON', 'postJSON', 'copyText', 'jtsConfirm'] });
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const control = (ui, label, tag = 'input') => nodes(nodes(ui.root).find(n => n.tag === 'label' && text(n).startsWith(label))).find(n => n.tag === tag);
-const type = (ui, label, value) => control(ui, label).on.input({target: {value}});
 const editor = (ui, label) => nodes(ui.root).find(n => n['aria-label'] === label);
-const typeText = (ui, label, value) => { const node = editor(ui, label); node.value = value; node.on.input({target: node}); };
+const enter = (node, value) => { node.value = value; node.on.input({target: node}); };
+const type = (ui, label, value) => enter(control(ui, label), value);
+const typeText = (ui, label, value) => enter(editor(ui, label), value);
 const state = stage => ({
   stage, issues: [],
   layout: {choices: {layout: 'mono', crossover: 'active', channels: 2, cardioid: false},
@@ -365,10 +366,11 @@ for (const stage of ['research', 'apply', 'tune']) test(`in the ${stage} stage a
   const pasted = 'Paste research result';
   type(ui, 'Build notes', 'a sealed box');
   typeText(ui, pasted, 'the complete reply');
+  const form = editor(ui, pasted);
   await ui.button('Load values').click();
   assert.equal(ui.status.textContent, 'Wrong driver target');
   assert.deepEqual([control(ui, 'Build notes').value, editor(ui, pasted).value], ['a sealed box', 'the complete reply']);
-  assert.match(visible(ui.root), /paste its result below/);
+  assert.equal(editor(ui, pasted), form, 'a refused import does not draw the page again');
   await ui.button('Copy prompt').click();
   assert.deepEqual(ui.copies, ['Research with a sealed box']);
   refuse = false;

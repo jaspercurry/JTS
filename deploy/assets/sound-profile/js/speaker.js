@@ -140,13 +140,9 @@ function customSettingsWait() {
 const detailsChanged = () => JSON.stringify(driverDetails()) !== unedited || edited(view.geometry.cabinet_fields).length > 0;
 
 // An import and an apply use the stored details, so what a person typed is stored first. A page without an edit
-// posts nothing: a tune can store a measured crossover while the page is open. The answer is a save that needs attention.
-async function storeEdits() {
-  if (!detailsChanged()) return null;
-  const saved = await postDetails();
-  adopt(saved.setup);
-  return saved.result?.save?.status === 'needs_attention' ? saved : null;
-}
+// posts nothing: a tune can store a measured crossover while the page is open.
+const storeEdits = async () => detailsChanged() ? postDetails() : null;
+const needsAttention = response => response?.result?.save?.status === 'needs_attention';
 
 async function saveLayout(label, operation) {
   if (customSettingsWait()) return;
@@ -310,8 +306,17 @@ function researchForm() {
   const input = Object.assign(textEditor(RESEARCH, '', 'Paste research result', 6), { placeholder: 'Paste the JSON result here' });
   return h('div', {}, h('p', {}, 'Copy the prompt into your research assistant, then paste its result below.'),
     promptCopy(() => ({ prompt: view.draft.prompt })), input,
-    button(RESEARCH, () => customSettingsWait() || run(async () =>
-      await storeEdits() || storeText(RESEARCH, './setup/research', { text: input.value }), 'Starting values loaded.'), true));
+    button(RESEARCH, () => customSettingsWait() || run(async () => {
+      const saved = await storeEdits();
+      if (needsAttention(saved)) return saved;
+      if (saved) {
+        // Without a new render: a refused import leaves the pasted text where it is.
+        view.draft.prompt = saved.setup.draft.prompt;
+        view.geometry = saved.setup.geometry;
+        unedited = JSON.stringify(driverDetails());
+      }
+      return storeText(RESEARCH, './setup/research', { text: input.value });
+    }, 'Starting values loaded.'), true));
 }
 
 function cardioidLine() {
@@ -375,8 +380,9 @@ async function applySetup(label, after, done) {
   if (view.stage === 'tune' && !await jtsConfirm(`This removes all corrections that came from your measurements.${after}`,
     { title: `${label}?`, confirmLabel: label, danger: true })) return;
   return run(async () => {
-    const stopped = await storeEdits();
-    if (stopped) return stopped;
+    const saved = await storeEdits();
+    if (saved) adopt(saved.setup);
+    if (needsAttention(saved)) return saved;
     const response = await postJSON('./setup/apply', {});
     if (response.result?.status !== 'applied') {
       if (response.setup) adopt(response.setup);
