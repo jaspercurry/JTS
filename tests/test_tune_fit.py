@@ -149,6 +149,7 @@ def test_the_default_fit_writes_a_document_check_accepts_with_no_advisory(capsys
     assert (answer["predicted"]["summary"], answer["predicted"].get("extremes")) == (preview["summary"], preview.get("extremes"))
     # The preview's largest residual is the level-normalised curve's own, with no second level offset.
     _, detail = _fit(capsys, room_round, "--detail")
+    assert [shlex.split(one["call"])[2] for one in detail["next"]] == ["fit"]  # no document is written yet
     curves, (low, high) = detail["curves"], preview["summary"]["band_hz"]
     inside = [value for hz, value in zip(curves["freqs_hz"], curves["sides"]["mono"]["after_db"]) if low <= hz <= high]
     assert preview["extremes"]["mono"]["largest_residual"]["db"] == round(max(inside, key=abs), 2)

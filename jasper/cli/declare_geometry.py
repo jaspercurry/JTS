@@ -55,7 +55,8 @@ def _given(args: argparse.Namespace) -> dict[str, float]:
 
 
 def _cmd_set(args: argparse.Namespace) -> int:
-    given = _given(args)
+    if not (given := _given(args)):
+        args.usage("name at least one field to store")
     try:
         stored = load_declared_geometry(args.path)
     except (OSError, ValueError, KeyError, TypeError):

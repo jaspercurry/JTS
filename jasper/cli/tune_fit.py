@@ -255,8 +255,7 @@ def _fit_room(args: argparse.Namespace, raw_brief: Any) -> int:
                   _next("check", str(out), "--preview", *on, why="the predicted seat curves, to judge the fit")] if out else
                  [_next("fit", "room", *on, *(("--base", args.base) if args.base else ()),
                         *(("--brief", args.brief) if args.brief else ()), "--out", "<document.json>",
-                        why="write the fitted document, then check it"),
-                  _next("check", "<document.json>", *on, why="its verdict: check the fitted document")]),
+                        why="write the fitted document, then check it")]),
     }
     if args.detail:
         residual = after["preview"]["residual"]

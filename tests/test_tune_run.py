@@ -660,9 +660,16 @@ def test_wait_banks_a_round_that_a_restart_cut(record, monkeypatch, capsys, tmp_
     assert json.loads((banked.path / "provenance.json").read_text())["session_id"] == session.name
 
 
-def test_a_stop_the_speaker_did_not_answer_names_the_stop_again(monkeypatch, capsys):
-    code, body = _tune(["wait", "--stop"], _opener(raises={wc.STATUS_PATH: _lost(0)}), monkeypatch, capsys)
-    assert (code, _calls(body)) == (EXIT_UNREADABLE, [tune_call("wait", "--stop", installed=True)])
+@pytest.mark.parametrize("argv, again", [
+    (["wait", "--stop"], ["wait", "--stop"]), (["wait", "--timeout", "0"], ["wait", "--timeout", "0"]),
+    (["measure"], ["wait", "--timeout", "0"]),
+])
+def test_a_call_the_speaker_did_not_answer_is_lost_not_refused(preflight_ready, monkeypatch, capsys, argv, again):
+    """The state is asked for one more time; when that fails too, status is the way on."""
+    lost = {path: _lost(0) for path in (wc.STATUS_PATH, wc.SESSION_PATH)}
+    code, body = _tune(argv, _opener(raises=lost), monkeypatch, capsys)
+    assert (code, body["code"]) == (EXIT_UNREADABLE, wc.REASON_ANSWER_LOST)
+    assert _calls(body) == [tune_call(*words, installed=True) for words in (again, ["status"])]
 
 
 def test_wait_prints_composed_measurement_lines(capsys, monkeypatch):
