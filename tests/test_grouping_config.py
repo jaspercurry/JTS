@@ -14,11 +14,8 @@ from jasper.grouping.config import (
     DEFAULT_BUFFER_MS,
     DEFAULT_CLIENT_LATENCY_MS,
     LOCAL_SOURCES_PARK_REASON_BONDED_FOLLOWER,
-    BondMember,
     GroupingConfig,
-    _parse_roster,
     follower_leader_addr,
-    format_roster,
     is_active_leader,
     is_bonded_follower,
     is_private_or_loopback_ipv4,
@@ -26,21 +23,12 @@ from jasper.grouping.config import (
     local_sources_park_reason,
     local_sources_parked,
     validate_grouping,
-    validate_roster,
-)
-
-ROSTER = (
-    BondMember(addr="192.168.1.7", name="Living Right", channel="right"),
-    BondMember(addr="10.0.0.8", name="Kitchen", channel="mono"),
 )
 
 
 def _refused_field(error: str | None) -> str:
-    """The key an error names, and the roster member's field."""
-    if error is None:
-        return ""
-    key, member_field = re.match(r"JASPER_GROUPING_(\w+?)\b(?: member (\w+)=)?", error).groups()
-    return f"{key}.{member_field}" if member_field else key
+    """The key an error names."""
+    return re.match(r"JASPER_GROUPING_(\w+)", error)[1] if error else ""
 
 
 def _validate(**fields) -> str | None:
@@ -69,10 +57,6 @@ def test_only_a_private_or_loopback_ipv4_literal_names_a_peer(address, private):
     """The cross-speaker control calls are IP-only by SSRF design, so every
     door that takes a peer shares the rule."""
     assert is_private_or_loopback_ipv4(address) is private
-    roster = (BondMember(addr=address, name="peer", channel="right"),)
-    refused = "" if private else "ROSTER.addr"
-    assert _refused_field(validate_roster(roster)) == refused
-    assert _refused_field(_validate(roster=roster)) == refused
     if address:
         assert _refused_field(_validate(peer_addr=address)) == ("" if private else "PEER_ADDR")
 
@@ -98,28 +82,16 @@ def test_only_a_private_or_loopback_ipv4_literal_names_a_peer(address, private):
     ({"peer_name": "x" * 64}, ""),
     ({"peer_name": "x" * 65}, "PEER_NAME"),
     ({"peer_name": "a\nb"}, "PEER_NAME"),
-    ({"roster": ROSTER}, ""),
 ])
 def test_validate_grouping_names_the_field_it_refuses(fields, refused):
     assert _refused_field(_validate(**fields)) == refused
-
-
-# "sub" is retired, so a stale roster fails loud too.
-@pytest.mark.parametrize(("fields", "refused"), [
-    ({}, ""), ({"channel": "bogus"}, "ROSTER.channel"), ({"channel": "sub"}, "ROSTER.channel"),
-    ({"name": "x" * 64}, ""), ({"name": "x" * 65}, "ROSTER.name"), ({"name": "a\nb"}, "ROSTER.name")])
-def test_validate_roster_names_the_member_field_it_refuses(fields, refused):
-    """Not gated on enabled: the writer runs it on every roster."""
-    assert validate_roster(()) is None
-    member = BondMember(**{"addr": "10.0.0.5", "name": "x", "channel": "right", **fields})
-    assert _refused_field(validate_roster((*ROSTER, member))) == refused
 
 
 def test_an_absent_file_is_a_solo_speaker(tmp_path):
     assert load_config(str(tmp_path / "nope" / "grouping.env")) == GroupingConfig(
         enabled=False, role="", channel="stereo", bond_id="", leader_addr="", buffer_ms=DEFAULT_BUFFER_MS,
         codec="flac", error=None, client_latency_ms=DEFAULT_CLIENT_LATENCY_MS, left_delay_ms=0.0,
-        right_delay_ms=0.0, trim_db=0.0, peer_addr="", peer_name="", roster=())
+        right_delay_ms=0.0, trim_db=0.0, peer_addr="", peer_name="")
 
 
 @pytest.mark.parametrize("toggle", ["off", None, "garbage", "1", "true", "yes", "enabled", "  ", "of"])
@@ -137,7 +109,7 @@ def test_the_toggle_ignores_case_space_and_systemd_quotes(tmp_path, toggle):
 
 @pytest.mark.parametrize(("keys", "loaded"), [
     ({}, {"role": "leader", "channel": "left", "bond_id": "den", "codec": "flac",
-          "buffer_ms": DEFAULT_BUFFER_MS, "roster": ()}),
+          "buffer_ms": DEFAULT_BUFFER_MS}),
     ({"ROLE": "follower", "CHANNEL": "right", "LEADER_ADDR": "192.168.1.50"},
      {"role": "follower", "channel": "right", "leader_addr": "192.168.1.50"}),
     ({"CHANNEL": ""}, {"channel": "stereo"}),
@@ -151,7 +123,6 @@ def test_the_toggle_ignores_case_space_and_systemd_quotes(tmp_path, toggle):
      {"client_latency_ms": 12, "left_delay_ms": 1.25, "right_delay_ms": 0.5}),
     ({"TRIM_DB": "-3.5"}, {"trim_db": -3.5}),
     ({"PEER_ADDR": "192.168.1.9", "PEER_NAME": "JTS3"}, {"peer_addr": "192.168.1.9", "peer_name": "JTS3"}),
-    ({"ROSTER": format_roster(ROSTER)}, {"roster": ROSTER}),
 ])
 def test_an_enabled_config_loads_its_keys(tmp_path, keys, loaded):
     cfg = _leader(tmp_path, **keys)
@@ -171,7 +142,6 @@ def test_an_enabled_config_loads_its_keys(tmp_path, keys, loaded):
     *(({key: value}, key) for key, values in {
         "CLIENT_LATENCY_MS": ("later", "-1"), "LEFT_DELAY_MS": ("fast", "-0.1"), "RIGHT_DELAY_MS": ("fast", "-0.1"),
         "TRIM_DB": ("loud", "1.0", "-30"), "PEER_ADDR": ("8.8.8.8", "jts3.local")}.items() for value in values),
-    ({"ROSTER": "8.8.8.8|x|right"}, "ROSTER.addr"),
 ])
 def test_an_enabled_config_with_a_bad_field_stays_on_and_names_it(tmp_path, keys, refused):
     cfg = _leader(tmp_path, **keys)
@@ -200,40 +170,6 @@ def test_only_a_valid_enabled_member_has_its_role(fields, follows, leads):
     assert (follower_leader_addr(cfg), is_active_leader(cfg)) == (follows, leads)
     assert is_bonded_follower(cfg) is local_sources_parked(cfg) is bool(follows)
     assert (local_sources_park_reason(cfg) == LOCAL_SOURCES_PARK_REASON_BONDED_FOLLOWER) is bool(follows)
-
-
-@pytest.mark.parametrize(("members", "parsed"), [
-    ((), ()),
-    (ROSTER, ROSTER),
-    # A slot with no address is meaningless.
-    ((BondMember(addr="", name="x", channel="right"),), ()),
-    ((BondMember(addr="10.0.0.5", name="a|b,c\nd", channel="right"),),
-     (BondMember(addr="10.0.0.5", name="a b c d", channel="right"),)),
-])
-def test_a_roster_round_trips_with_a_clean_name(members, parsed):
-    assert bool(format_roster(members)) is bool(parsed)
-    assert _parse_roster(format_roster(members)) == parsed
-
-
-@pytest.mark.parametrize("members", [
-    # Unsanitized, the first would parse as two members, the second a foreign LAN IP.
-    (BondMember(addr="10.0.0.5|x|sub,192.168.99.99", name="R", channel="right"),),
-    (BondMember(addr="10.0.0.5", name="R", channel="sub,1.2.3.4|y|sub"),),
-    # A stray delimiter must not drop the OTHER member.
-    (BondMember(addr="10.0.0.7", name="Right", channel="right"),
-     BondMember(addr="10.0.0.8", name="Kitchen", channel="mono|oops")),
-], ids=["address", "channel", "neighbour"])
-def test_a_delimiter_in_any_field_neither_injects_nor_drops_a_member(members):
-    parsed = _parse_roster(format_roster(members))
-    assert len(parsed) == len(members)
-    assert validate_roster(parsed) is not None
-
-
-def test_parse_roster_skips_malformed_entries():
-    assert _parse_roster("10.0.0.5|Right|right,no-pipes-here,10.0.0.6|onlytwo,|EmptyAddr|sub,10.0.0.7|Sub|sub") == (
-        BondMember(addr="10.0.0.5", name="Right", channel="right"),
-        BondMember(addr="10.0.0.7", name="Sub", channel="sub"),
-    )
 
 
 @pytest.mark.parametrize("module_name, attr", [

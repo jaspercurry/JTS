@@ -71,18 +71,17 @@ def test_a_missing_file_is_the_disabled_state(tmp_path):
     assert read_grouping_state(str(tmp_path / "nope" / "grouping.env")) == {
         "enabled": False, "role": "", "channel": "stereo", "bond_id": "", "leader_addr": "",
         "buffer_ms": DEFAULT_BUFFER_MS, "codec": DEFAULT_CODEC, "trim_db": 0.0, "left_delay_ms": 0.0,
-        "right_delay_ms": 0.0, "peer_addr": "", "peer_name": "", "roster": [], "error": None}
+        "right_delay_ms": 0.0, "peer_addr": "", "peer_name": "", "error": None}
 
 
 def test_an_enabled_file_is_read_fresh_and_whole(env):
     assert _read(env({"": "off"}))["enabled"] is False
     state = _read(env({**LEADER, "LEFT_DELAY_MS": "1.25", "RIGHT_DELAY_MS": "2.5",
-                       "ROSTER": "192.168.1.7|Right|right,192.168.1.8|Den|mono"}))
+                       "PEER_ADDR": "192.168.1.7", "PEER_NAME": "Right"}))
     assert state.items() >= {
         "enabled": True, "role": "leader", "channel": "left", "bond_id": "living-room", "codec": "opus",
         "left_delay_ms": 1.25, "right_delay_ms": 2.5, "error": None,
-        "roster": [{"addr": "192.168.1.7", "name": "Right", "channel": "right"},
-                   {"addr": "192.168.1.8", "name": "Den", "channel": "mono"}]}.items()
+        "peer_addr": "192.168.1.7", "peer_name": "Right"}.items()
     assert json.loads(json.dumps(state)) == state
     assert _read(env({key: value for key, value in LEADER.items() if key != "CODEC"}))["codec"] == DEFAULT_CODEC
 

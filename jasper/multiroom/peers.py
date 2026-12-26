@@ -377,25 +377,9 @@ def preflight_grouping_target(
     return True, readiness["detail"]
 
 
-def _peer_name_from_directory(addr: str) -> str:
-    """Display name for a peer address from the cached directory, or ""."""
-    target = str(addr or "").strip()
-    if not target:
-        return ""
+def peer_name_from_directory(addr: str) -> str:
+    """The name that the speaker at ``addr`` advertises now, or ""."""
     for peer in discover_speakers_cached():
-        if str(peer.get("address") or "").strip() == target:
+        if peer.get("address") == addr:
             return str(peer.get("name") or "").strip()
     return ""
-
-
-def stereo_pair_members_from_intent(peer_addr: str) -> list[dict]:
-    """The members of the page's "create stereo pair" intent."""
-    return [
-        {"addr": "", "role": "leader", "channel": "left"},
-        {
-            "addr": peer_addr,
-            "role": "follower",
-            "channel": "right",
-            "name": _peer_name_from_directory(peer_addr),
-        },
-    ]

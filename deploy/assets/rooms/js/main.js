@@ -313,8 +313,6 @@ function makeBondCard() {
   const currentSummary = h("p.bond-current");
   const dissolveBtn = h("button.btn.btn--danger",
     { type: "button" }, "Dissolve group");
-  // "Group", because this face also shows a main+subwoofer bond: the leader can't tell the
-  // peer's role from its own grouping state.
   const dissolveIntro = h("p.info-card__note", null,
     "This speaker is grouped with another. Dissolving sends both speakers " +
     "back to playing on their own.");
@@ -579,7 +577,10 @@ function makeBondCard() {
     try {
       const data = await postJSON("unbond", {});
       if (data && data.ok) {
-        status.textContent = "Pair dissolved.";
+        status.textContent = data.unconfirmed
+          ? "This speaker plays on its own again. " + data.unconfirmed +
+            " did not confirm: open its Stereo pair page and dissolve the group there too."
+          : "Pair dissolved.";
         setTimeout(refresh, 1200);
       }
     } catch (e) {
