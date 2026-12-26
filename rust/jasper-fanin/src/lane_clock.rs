@@ -22,7 +22,8 @@ const RATE_SHIFT_NEUTRAL: i64 = 100_000;
 
 /// The fill to hold, in frames before the period read (22.9 ms). Room above it, to the
 /// catch-up high-water: a 36.8 ms stall of our drain. Room below it: the period itself
-/// and a 512-frame refill of Ring A.
+/// and a 512-frame refill of Ring A. `deploy/bin/jasper-apply-airplay-mode` counts the
+/// same number in the AirPlay offset.
 const TARGET_FILL_FRAMES: f64 = 1_100.0;
 
 /// Proportional only: the fill is already the integral of the rate error. The time

@@ -384,7 +384,7 @@ def check_grouping_rate_adjust() -> CheckResult:
 
 
 def _airplay_latency_fit_finding(cfg) -> tuple[str, str]:
-    """Does a bonded LEADER's hidden downstream delay (~150 ms pipeline + the
+    """Does a bonded LEADER's hidden downstream delay (its own pipeline + the
     Snapcast ``buffer_ms``) fit inside the budget the AirPlay sender negotiated? A
     miss lands leader output AFTER the AirPlay anchor: a bounded lip-sync lag.
 

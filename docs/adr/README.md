@@ -130,7 +130,7 @@ later records' Status lines too.
 | [0151](0151-a-new-source-is-camilla-master-until-it-proves-an-observable-volume-surface.md) | A new source is Camilla-master until it proves an observable volume surface | accepted; its Bluetooth row superseded by 0503, its `/state.audio.volume_policy` surface by 0512 |
 | [0185](0185-latency-is-monitored-and-adapted-never-certified.md) | Latency is monitored and adapted, never certified | accepted; its "Measured, on demand" bullet superseded by 0453, its validation-artifact line by 0508 |
 | [0191](0191-usb-transport-is-not-gated-on-derived-state.md) | USB transport is not gated on derived state | accepted |
-| [0205](0205-the-airplay-offset-ledger-is-four-terms-not-three.md) | The AirPlay offset ledger is four terms, not three | amended by 0266; its `jasper-pipe-probe` validation path superseded by 0500 |
+| [0205](0205-the-airplay-offset-ledger-is-four-terms-not-three.md) | The AirPlay offset ledger is four terms, not three | amended by 0266, 0524; its `jasper-pipe-probe` validation path superseded by 0500 |
 | [0221](0221-source-start-gates-are-marker-files-published-by-the-coordinator.md) | Source start gates are marker files published by the coordinator | accepted |
 | [0250](0250-the-host-clock-dll-block-is-deleted-not-ticked.md) | The host-clock `dll` block is deleted, not ticked | accepted |
 | [0314](0314-the-host-clock-has-one-correction-observable.md) | The host clock has one correction observable | amended by 0523 |
@@ -143,6 +143,7 @@ later records' Status lines too.
 | [0279](0279-airplay-session-release-belongs-to-source-takeover.md) | AirPlay session release belongs to source takeover | accepted |
 | [0514](0514-the-usb-lane-has-no-mute.md) | The USB lane has no mute; `SELECT` silences it: fan-in's `MUTE`/`UNMUTE` and `muted` go, because the gate already sums only the selected lane | accepted |
 | [0523](0523-the-closed-loop-alone-decides-about-a-usb-host-clock.md) | The closed loop alone decides about a USB host clock: no test step; a command at its limit with more than 20 ppm of error left means the host does not follow | accepted |
+| [0524](0524-the-airplay-offset-counts-the-source-lane.md) | The AirPlay offset counts the source lane: a fifth term of 1100 frames, the fill that fan-in steers to | accepted |
 
 ### Multiroom & grouping
 

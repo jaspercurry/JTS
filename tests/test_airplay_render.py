@@ -180,7 +180,7 @@ def test_speaker_name_is_escaped_for_the_libconfig_lexer(tmp_path: Path):
 
 
 def test_airplay_renderer_derives_latency_offset_from_camilla_target(tmp_path: Path):
-    # Camilla (4096 - 1024) + 1024, Ring A 512, Ring B 128, DAC 3072: 7808 frames / 48000.
+    # Lane 1100, Camilla (4096 - 1024) + 1024, Ring A 512, Ring B 128, DAC 3072: 8908 / 48000.
     rendered, result = _render(
         tmp_path,
         """
@@ -194,14 +194,14 @@ def test_airplay_renderer_derives_latency_offset_from_camilla_target(tmp_path: P
 
     assert 'name = "Unit Test";' in rendered
     assert 'output_device = "shairport_substream";' in rendered
-    assert "audio_backend_latency_offset_in_seconds = -0.162667;" in rendered
+    assert "audio_backend_latency_offset_in_seconds = -0.185583;" in rendered
     assert "__AUDIO_BACKEND_LATENCY_OFFSET_SECONDS__" not in rendered
     assert "renderer device 'shairport_substream'" in result.stderr
-    assert "latency offset -0.162667s" in result.stderr
+    assert "latency offset -0.185583s" in result.stderr
 
 
 def test_airplay_renderer_updates_offset_when_target_level_changes(tmp_path: Path):
-    # Camilla (2048 - 1024) + 1024, Ring A 512, Ring B 128, DAC 3072: 5760 frames / 48000.
+    # Lane 1100, Camilla (2048 - 1024) + 1024, Ring A 512, Ring B 128, DAC 3072: 6860 / 48000.
     rendered, _ = _render(
         tmp_path,
         """
@@ -213,12 +213,12 @@ def test_airplay_renderer_updates_offset_when_target_level_changes(tmp_path: Pat
         """,
     )
 
-    assert "audio_backend_latency_offset_in_seconds = -0.120000;" in rendered
+    assert "audio_backend_latency_offset_in_seconds = -0.142917;" in rendered
 
 
 def test_airplay_renderer_missing_target_level_matches_camilla_default(tmp_path: Path):
     # target_level defaults to chunksize, so the Camilla term is one chunk of 1024.
-    # Ring A 512, Ring B 128, DAC 3072: 4736 frames / 48000.
+    # Lane 1100, Ring A 512, Ring B 128, DAC 3072: 5836 frames / 48000.
     rendered, _ = _render(
         tmp_path,
         """
@@ -229,7 +229,7 @@ def test_airplay_renderer_missing_target_level_matches_camilla_default(tmp_path:
         """,
     )
 
-    assert "audio_backend_latency_offset_in_seconds = -0.098667;" in rendered
+    assert "audio_backend_latency_offset_in_seconds = -0.121583;" in rendered
 
 
 def test_airplay_default_dac_buffer_matches_the_runtime_plan(tmp_path: Path):
@@ -255,8 +255,8 @@ def test_airplay_default_dac_buffer_matches_the_runtime_plan(tmp_path: Path):
         outputd_env=NO_OUTPUTD_ENV,
     )
 
-    # Ring A 512 + Camilla 4096 + Ring B 128 + the packaged DAC default.
-    expected = -(512 + 4096 + 128 + DEFAULT_OUTPUTD_DAC_BUFFER_FRAMES) / 48000
+    # Lane 1100 + Ring A 512 + Camilla 4096 + Ring B 128 + the packaged DAC default.
+    expected = -(1100 + 512 + 4096 + 128 + DEFAULT_OUTPUTD_DAC_BUFFER_FRAMES) / 48000
     assert f"audio_backend_latency_offset_in_seconds = {expected:.6f};" in rendered
 
 
@@ -273,8 +273,8 @@ def test_airplay_renderer_picks_up_alternate_outputd_dac_buffer_size(tmp_path: P
         outputd_env=_outputd_env(dac_buffer_frames=1024),
     )
 
-    # Ring A 512 + Camilla 4096 + Ring B 128 + outputd DAC 1024 = 5760 frames.
-    assert "audio_backend_latency_offset_in_seconds = -0.120000;" in rendered
+    # Lane 1100 + Ring A 512 + Camilla 4096 + Ring B 128 + DAC 1024 = 6860 frames.
+    assert "audio_backend_latency_offset_in_seconds = -0.142917;" in rendered
 
 
 def test_airplay_renderer_prefers_live_outputd_dac_delay(tmp_path: Path):
@@ -296,8 +296,8 @@ def test_airplay_renderer_prefers_live_outputd_dac_delay(tmp_path: Path):
             outputd_status_socket=outputd_status,
         )
 
-    # Camilla 2048 + Ring A 512 + Ring B 128 + live DAC 1024 = 3712 frames / 48000.
-    assert "audio_backend_latency_offset_in_seconds = -0.077333;" in rendered
+    # Lane 1100 + Camilla 2048 + Ring A 512 + Ring B 128 + live DAC 1024 = 4812 frames / 48000.
+    assert "audio_backend_latency_offset_in_seconds = -0.100250;" in rendered
     # One STATUS reply has Ring B's fields and the DAC's, so one connect is enough.
     assert len(outputd_socket.requests) == 1
 
@@ -319,8 +319,8 @@ def test_airplay_renderer_follows_jasper_env(
         jasper_env_content="JASPER_OUTPUTD_DAC_BUFFER_FRAMES=1024\n",
     )
 
-    # Ring A 512 + Camilla 2048 + Ring B 128 + DAC 1024 = 3712 frames / 48000.
-    assert "audio_backend_latency_offset_in_seconds = -0.077333;" in rendered
+    # Lane 1100 + Ring A 512 + Camilla 2048 + Ring B 128 + DAC 1024 = 4812 frames / 48000.
+    assert "audio_backend_latency_offset_in_seconds = -0.100250;" in rendered
 
 
 @pytest.mark.parametrize(
@@ -331,14 +331,14 @@ def test_airplay_renderer_follows_jasper_env(
             "JASPER_OUTPUTD_DAC_BUFFER_FRAMES=3072\n"
             "JASPER_OUTPUTD_DAC_BUFFER_FRAMES=1024\n",
             "",
-            "-0.077333",
+            "-0.100250",
         ),
         # An empty key in the higher layer is terminal: the daemon falls to its own default,
         # not to jasper.env's value.
         (
             "JASPER_OUTPUTD_DAC_BUFFER_FRAMES=\n",
             "JASPER_OUTPUTD_DAC_BUFFER_FRAMES=1024\n",
-            "-0.120000",
+            "-0.142917",
         ),
     ],
 )
@@ -367,7 +367,7 @@ def test_airplay_renderer_falls_back_on_invalid_outputd_dac_buffer(tmp_path: Pat
         outputd_env='JASPER_OUTPUTD_DAC_BUFFER_FRAMES="not-a-number"\n',
     )
 
-    assert "audio_backend_latency_offset_in_seconds = -0.162667;" in rendered
+    assert "audio_backend_latency_offset_in_seconds = -0.185583;" in rendered
 
 
 _PROD_CAMILLA = """
@@ -381,27 +381,27 @@ devices:
 
 def test_airplay_solo_offset_unchanged_without_grouping_env(tmp_path: Path):
     # The bonded Snapcast term must never reach a solo speaker's AirPlay timing.
-    # Ring A 512 + Camilla 2048 + Ring B 128 + DAC 3072 = 5760 frames / 48000.
+    # Lane 1100 + Ring A 512 + Camilla 2048 + Ring B 128 + DAC 3072 = 6860 frames / 48000.
     rendered, _ = _render(tmp_path, _PROD_CAMILLA)
-    assert "audio_backend_latency_offset_in_seconds = -0.120000;" in rendered
+    assert "audio_backend_latency_offset_in_seconds = -0.142917;" in rendered
 
 
 def test_airplay_bonded_leader_adds_snapcast_buffer(tmp_path: Path):
-    # The solo 0.120 s plus the Snapcast playout buffer of 0.400 s puts the leader's own output
+    # The solo 0.143 s plus the Snapcast playout buffer of 0.400 s puts the leader's own output
     # back on the AirPlay anchor.
     rendered, result = _render(
         tmp_path,
         _PROD_CAMILLA,
         grouping_airplay_content="JASPER_AIRPLAY_BONDED_EXTRA_DELAY_SEC=0.400000\n",
     )
-    assert "audio_backend_latency_offset_in_seconds = -0.520000;" in rendered
-    assert "latency offset -0.520000s" in result.stderr
+    assert "audio_backend_latency_offset_in_seconds = -0.542917;" in rendered
+    assert "latency offset -0.542917s" in result.stderr
 
 
 def test_airplay_empty_grouping_env_is_solo(tmp_path: Path):
     # The reconciler writes an empty file when a pair is unbonded.
     rendered, _ = _render(tmp_path, _PROD_CAMILLA, grouping_airplay_content="")
-    assert "audio_backend_latency_offset_in_seconds = -0.120000;" in rendered
+    assert "audio_backend_latency_offset_in_seconds = -0.142917;" in rendered
 
 
 def test_airplay_blank_bonded_delay_value_is_solo(tmp_path: Path):
@@ -410,7 +410,7 @@ def test_airplay_blank_bonded_delay_value_is_solo(tmp_path: Path):
         _PROD_CAMILLA,
         grouping_airplay_content="JASPER_AIRPLAY_BONDED_EXTRA_DELAY_SEC=\n",
     )
-    assert "audio_backend_latency_offset_in_seconds = -0.120000;" in rendered
+    assert "audio_backend_latency_offset_in_seconds = -0.142917;" in rendered
 
 
 def test_airplay_ignores_garbage_bonded_delay(tmp_path: Path):
@@ -424,7 +424,7 @@ def test_airplay_ignores_garbage_bonded_delay(tmp_path: Path):
             ),
         )
         assert (
-            "audio_backend_latency_offset_in_seconds = -0.120000;" in rendered
+            "audio_backend_latency_offset_in_seconds = -0.142917;" in rendered
         ), f"garbage value {bad!r} should fall back to the solo offset"
 
 
@@ -447,7 +447,7 @@ def test_airplay_renderer_pins_ring_topology_offset_formula(tmp_path: Path):
             outputd_status_socket=outputd_status,
         )
 
-    expected = -(512 + 128 + 128 + dac_live) / 48000
+    expected = -(1100 + 512 + 128 + 128 + dac_live) / 48000
     assert f"audio_backend_latency_offset_in_seconds = {expected:.6f};" in rendered
 
 
@@ -490,8 +490,8 @@ def test_airplay_ring_conf_geometry_propagates(tmp_path: Path):
 
     assert "ring_a tier=parsed frames=768" in result.stderr
     assert "ring_b tier=parsed frames=256" in result.stderr
-    # Ring A 256 x 3 = 768, Camilla 2048, Ring B 256 x 1, DAC 3072: 6144 frames / 48000.
-    assert "audio_backend_latency_offset_in_seconds = -0.128000;" in rendered
+    # Lane 1100, Ring A 256 x 3, Camilla 2048, Ring B 256 x 1, DAC 3072: 7244 frames / 48000.
+    assert "audio_backend_latency_offset_in_seconds = -0.150917;" in rendered
 
 
 def test_airplay_renderer_torn_ring_conf_falls_back_to_default(tmp_path: Path):
@@ -525,8 +525,8 @@ def test_airplay_renderer_torn_ring_conf_falls_back_to_default(tmp_path: Path):
 
     assert "ring_a tier=default frames=512" in result.stderr
     assert "ring_b tier=default frames=128" in result.stderr
-    # 512 + 2048 + 128 + 3072 = 5760 frames, the same total as with no ring conf.
-    assert "audio_backend_latency_offset_in_seconds = -0.120000;" in rendered
+    # 1100 + 512 + 2048 + 128 + 3072 = 6860 frames, the same total as with no ring conf.
+    assert "audio_backend_latency_offset_in_seconds = -0.142917;" in rendered
 
 
 def test_airplay_renderer_prefers_live_ring_a_occupancy(tmp_path: Path):
@@ -545,8 +545,8 @@ def test_airplay_renderer_prefers_live_ring_a_occupancy(tmp_path: Path):
     assert "ring_a tier=live-status occupancy=3 slot_frames=128 frames=384" in (
         result.stderr
     )
-    # Ring A 3 x 128 = 384, Camilla 2048, Ring B 128, DAC 3072: 5632 frames / 48000.
-    assert "audio_backend_latency_offset_in_seconds = -0.117333;" in rendered
+    # Lane 1100, Ring A 3 x 128, Camilla 2048, Ring B 128, DAC 3072: 6732 frames / 48000.
+    assert "audio_backend_latency_offset_in_seconds = -0.140250;" in rendered
     # One STATUS reply has both of Ring A's fields, so one connect is enough.
     assert len(fanin_socket.requests) == 1
 
@@ -562,8 +562,8 @@ def test_airplay_renderer_prefers_live_ring_b_occupancy(tmp_path: Path):
         )
 
     assert "ring_b tier=live-status occupancy=1 slot_frames=200" in result.stderr
-    # Ring A 512, Camilla 2048, Ring B 1 x 200, DAC 3072: 5832 frames / 48000.
-    assert "audio_backend_latency_offset_in_seconds = -0.121500;" in rendered
+    # Lane 1100, Ring A 512, Camilla 2048, Ring B 1 x 200, DAC 3072: 6932 frames / 48000.
+    assert "audio_backend_latency_offset_in_seconds = -0.144417;" in rendered
 
 
 def test_ring_a_and_ring_b_defaults_match_shipped_conf_via_ring_conf():
