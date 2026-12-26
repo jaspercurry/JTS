@@ -246,14 +246,13 @@ class Pass:
                 self._topology = None
         return self._topology
 
-    def active_graph_status(self, cap_channels: int) -> tuple[bool, Any]:
+    def active_graph_status(self, cap_channels: int) -> tuple[bool, str]:
         """The active-graph cutover gate, from the DRIVEN width, not the DAC's
         full channel count.
 
         ``cap_channels`` is the resolved profile's active-lane cap. Success is
-        ``(True, (width, endpoint_device))``: the width the config drives
-        (2..cap) and its accepted endpoint, both from ONE classification of one
-        graph. Otherwise ``(False, reason)`` and every caller fails closed.
+        ``(True, width)``: the width the config drives (2..cap). Otherwise
+        ``(False, reason)`` and every caller fails closed.
         """
         try:
             from jasper.route.outputd_lane import (  # lazy: graph proof import cost on active-endpoint paths
@@ -279,7 +278,7 @@ class Pass:
             )
         if not decision.ok:
             return False, decision.reason
-        return True, (str(decision.width), decision.endpoint_device or "")
+        return True, str(decision.width)
 
     # -- the pass -----------------------------------------------------------
 

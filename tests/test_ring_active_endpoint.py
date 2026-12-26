@@ -77,11 +77,7 @@ from jasper.platform.env_file import read_env_file
 from jasper.platform.json_fields import sha256_text
 from jasper.route import coupling, ring_assets, ring_readiness
 from jasper.route.observe import output_endpoint_evidence_from_statefiles, validate_outputd_env
-from jasper.route.outputd_lane import (
-    OUTPUTD_LEGAL_ENDPOINT_DEVICES,
-    OutputdActiveLaneDecision,
-    _outputd_endpoint_width,
-)
+from jasper.route.outputd_lane import _outputd_endpoint_width
 from jasper.active_speaker.graph.ring_wire import capture_kwargs_for_coupling, resolve_ring_wire
 from jasper.route.transport_coherence import transport_coherence_errors, transport_topology_for_coupling
 from jasper.active_speaker.graph.proof.flat import FLAT_PROGRAM_GRAPH_PROTECTED_TWEETER, flat_program_graph_block
@@ -161,10 +157,9 @@ def test_the_active_ring_name_does_not_contain_the_stereo_rings_name():
     )
 
 
-def test_no_legal_active_endpoint_holds_a_forbidden_token():
+def test_the_active_endpoint_holds_no_forbidden_token():
     """An active graph carries per-driver channels, so the full-range stereo ring is a forbidden
     target."""
-    assert OUTPUTD_LEGAL_ENDPOINT_DEVICES == {RING_ACTIVE_PLAYBACK_DEVICE}
     assert RING_PLAYBACK_DEVICE in FORBIDDEN_ACTIVE_PLAYBACK_TOKENS
     assert not [token for token in FORBIDDEN_ACTIVE_PLAYBACK_TOKENS
                 if token.lower() in RING_ACTIVE_PLAYBACK_DEVICE.lower()]
@@ -224,24 +219,17 @@ def test_the_resolved_wire_carries_the_active_width_as_its_own_field():
 
 
 @pytest.mark.parametrize(("device", "channels", "cap", "answer"), [
-    (RING_ACTIVE_PLAYBACK_DEVICE, 2, 8, (2, None, RING_ACTIVE_PLAYBACK_DEVICE)),
-    (RING_ACTIVE_PLAYBACK_DEVICE, 6, 2, (None, "active_graph_width_out_of_range got=6 cap=2", None)),
+    (RING_ACTIVE_PLAYBACK_DEVICE, 2, 8, (2, None)),
+    (RING_ACTIVE_PLAYBACK_DEVICE, 6, 2, (None, "active_graph_width_out_of_range got=6 cap=2")),
     # Its full-range stereo program would open a per-driver DAC lane.
-    (RING_PLAYBACK_DEVICE, 2, 8, (None, "active_outputd_lane_missing", None)),
+    (RING_PLAYBACK_DEVICE, 2, 8, (None, "active_outputd_lane_missing")),
     # The graph that a box commissioned before ADR-0100 still has on disk.
-    (ACTIVE_OUTPUTD_PLAYBACK_DEVICE, 2, 8, (None, "active_outputd_lane_missing", None)),
+    (ACTIVE_OUTPUTD_PLAYBACK_DEVICE, 2, 8, (None, "active_outputd_lane_missing")),
 ], ids=["active-ring", "wider-than-the-dac", "stereo-ring", "retired-aloop-lane"])
 def test_outputd_accepts_only_the_active_ring_within_the_dacs_width(device, channels, cap, answer):
     graph = GraphSafety(classification=GRAPH_APPROVED_ACTIVE_RUNTIME, allowed=True,
                         playback_device=device, playback_channels=channels)
     assert _outputd_endpoint_width(graph, cap) == answer
-
-
-def test_the_accepted_device_rides_the_decision_so_the_marker_derives_from_it():
-    """The marker derives from this decision, never from a second classification."""
-    decision = OutputdActiveLaneDecision(ok=True, width=2, reason="x", endpoint_device=RING_ACTIVE_PLAYBACK_DEVICE)
-    assert decision.to_dict()["endpoint_device"] == RING_ACTIVE_PLAYBACK_DEVICE
-    assert OutputdActiveLaneDecision(ok=False, width=None, reason="x").endpoint_device is None
 
 
 @pytest.mark.parametrize(("recognized", "sink", "channels", "lane"), [
@@ -612,10 +600,10 @@ def test_every_emit_devices_field_reaches_the_emitter(tmp_path, monkeypatch):
 
 
 def _derived_lane(graph_yaml, topology, *, cap=8):
-    """The REAL lane derivation: graph bytes, classification, device."""
+    """The REAL lane derivation: graph bytes, classification, width."""
     graph = classify_bass_extension_graph(
         topology, evidence_source="desired", graph_text=graph_yaml, applied_baseline_state={})
-    return _outputd_endpoint_width(graph, cap)[2]
+    return _outputd_endpoint_width(graph, cap)
 
 
 def test_the_arm_sequence_completes_from_an_unarmed_roleful_box(tmp_path, monkeypatch):
@@ -633,7 +621,7 @@ def test_the_arm_sequence_completes_from_an_unarmed_roleful_box(tmp_path, monkey
         _assert_ring_contract(ring_graph, topology)
 
         # Step 2: the hardware reconciler derives the lane FROM that graph.
-        assert _derived_lane(ring_graph, topology) == RING_ACTIVE_PLAYBACK_DEVICE
+        assert _derived_lane(ring_graph, topology) == (2, None)
 
     # The validator of that reconciler accepts the candidate.
     ok, lines = _validate_outputd_env(tmp_path, graph_yaml=ring_graph, topology=topology)

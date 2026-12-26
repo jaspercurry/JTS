@@ -132,11 +132,11 @@ def _apply_single_runtime_env(run: Pass) -> bool:
         # /sound/speaker/, whose save refuses with this same reason.
         graph_status = "dac_no_active_lane"
     elif active_lane_cap is not None:
-        ok, payload = run.active_graph_status(active_lane_cap)
+        ok, answer = run.active_graph_status(active_lane_cap)
         if ok:
-            active_channels, _endpoint_device = payload
+            active_channels = answer
         else:
-            graph_status = payload
+            graph_status = answer
     else:
         # The lane-cap probe itself failed: transient, the next pass converges,
         # so NOT the permanent dac_no_active_lane.
