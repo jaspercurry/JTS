@@ -2,24 +2,18 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Strict pure identities for measurement artifacts and DSP graphs. Feature
-bundles keep their paths, manifests, envelopes and verdicts."""
+"""The strict identity of a measurement artifact, and the fingerprint of an exact
+JSON object. Feature bundles keep their paths, manifests, envelopes and verdicts."""
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import Any, Mapping
 
 from jasper.audio_measurement.fingerprinted_record import FingerprintedRecord
-from jasper.audio_measurement.null_walk import DspPredecessor, NullWalkError
 from jasper.platform import json_fields
-from jasper.platform.json_fields import canonical_json_bytes, freeze_json, require_sha256_hex
-
-ACTIVE_RAW_NORMALIZATION_DOMAIN = "camilladsp_active_raw"
-ACTIVE_RAW_NORMALIZATION_ALGORITHM_ID = "jts_active_raw_canonical_json"
-ACTIVE_RAW_NORMALIZATION_ALGORITHM_VERSION = "1"
+from jasper.platform.json_fields import freeze_json, require_sha256_hex
 
 
 class EvidenceIdentityError(ValueError):
@@ -94,79 +88,4 @@ class ArtifactIdentity(FingerprintedRecord):
             "relative_path": self.relative_path,
             "sha256": self.sha256,
             "byte_size": self.byte_size,
-        }
-
-
-@dataclass(frozen=True, init=False)
-class NormalizedActiveRawIdentity(FingerprintedRecord):
-    """Typed/versioned identity for one normalized CamillaDSP ``active_raw``.
-
-    The caller performs the normalization.
-    """
-
-    normalization_domain: str
-    normalization_algorithm_id: str
-    normalization_algorithm_version: str
-    _active_raw_json: str = field(repr=False)
-    active_raw_fingerprint: str
-    fingerprint: str
-
-    def __init__(
-        self,
-        normalized_active_raw: Mapping[str, Any],
-        *,
-        normalization_domain: str = ACTIVE_RAW_NORMALIZATION_DOMAIN,
-        normalization_algorithm_id: str = ACTIVE_RAW_NORMALIZATION_ALGORITHM_ID,
-        normalization_algorithm_version: str = (
-            ACTIVE_RAW_NORMALIZATION_ALGORITHM_VERSION
-        ),
-    ) -> None:
-        if normalization_domain != ACTIVE_RAW_NORMALIZATION_DOMAIN:
-            raise EvidenceIdentityError("unsupported active_raw normalization domain")
-        if normalization_algorithm_id != ACTIVE_RAW_NORMALIZATION_ALGORITHM_ID:
-            raise EvidenceIdentityError(
-                "unsupported active_raw normalization algorithm"
-            )
-        if (
-            normalization_algorithm_version
-            != ACTIVE_RAW_NORMALIZATION_ALGORITHM_VERSION
-        ):
-            raise EvidenceIdentityError(
-                "unsupported active_raw normalization algorithm version"
-            )
-        try:
-            frozen = DspPredecessor(normalized_active_raw)
-        except NullWalkError as exc:
-            raise EvidenceIdentityError(str(exc)) from exc
-        active_raw_json = canonical_json_bytes(frozen.state).decode("ascii")
-        object.__setattr__(self, "normalization_domain", normalization_domain)
-        object.__setattr__(
-            self,
-            "normalization_algorithm_id",
-            normalization_algorithm_id,
-        )
-        object.__setattr__(
-            self,
-            "normalization_algorithm_version",
-            normalization_algorithm_version,
-        )
-        object.__setattr__(self, "_active_raw_json", active_raw_json)
-        object.__setattr__(self, "active_raw_fingerprint", frozen.fingerprint)
-        object.__setattr__(self, "fingerprint", _fingerprint(self._core()))
-
-    @property
-    def normalized_active_raw(self) -> dict[str, Any]:
-        active_raw = json.loads(self._active_raw_json)
-        assert isinstance(active_raw, dict)
-        return active_raw
-
-    def _core(self) -> dict[str, Any]:
-        return {
-            "schema_version": 1,
-            "kind": "jts_normalized_active_raw_identity",
-            "normalization_domain": self.normalization_domain,
-            "normalization_algorithm_id": self.normalization_algorithm_id,
-            "normalization_algorithm_version": (self.normalization_algorithm_version),
-            "normalized_active_raw": self.normalized_active_raw,
-            "active_raw_fingerprint": self.active_raw_fingerprint,
         }

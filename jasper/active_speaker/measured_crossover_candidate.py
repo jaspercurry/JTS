@@ -11,6 +11,7 @@ the intended inversion. Absent alignment preserves the source preset's delay and
 from __future__ import annotations
 
 import dataclasses
+import json
 import math
 from dataclasses import dataclass, field
 from typing import Any, Mapping, NoReturn, Sequence
@@ -19,11 +20,7 @@ from jasper.audio_measurement.evidence_identity import (
     EvidenceIdentityError,
     json_fingerprint,
 )
-from jasper.audio_measurement.null_walk import (
-    MAX_DSP_DELAY_US,
-    DspPredecessor,
-    NullWalkError,
-)
+from jasper.audio_measurement.null_walk import MAX_DSP_DELAY_US
 from jasper.audio_measurement.room_boundary import (
     CEILING_SOURCES,
     ROOM_BOUNDARY_MAX_HZ,
@@ -42,7 +39,7 @@ from jasper.platform.biquad import (
     PeqFilter,
     total_positive_boost_db,
 )
-from jasper.platform.json_fields import finite_float, require_sha256_hex
+from jasper.platform.json_fields import canonical_json_bytes, finite_float, freeze_json, require_sha256_hex
 
 from .camilla_names import driver_delay_name as _driver_delay_name
 from .camilla_yaml import (
@@ -114,6 +111,11 @@ class MeasuredCrossoverCandidateError(ValueError):
 
 def _refuse(code: str, detail: str) -> NoReturn:
     raise MeasuredCrossoverCandidateError(code, detail)
+
+
+def _json_copy(value: Any, *, field: str) -> Any:
+    """An exact JSON copy with sorted keys: the text of the emitted graph follows their order."""
+    return json.loads(canonical_json_bytes(freeze_json(value, field=field)))
 
 
 def _region_for_role(preset: ActiveSpeakerPreset, role: str) -> CrossoverRegion:
@@ -398,10 +400,8 @@ class MeasuredCrossoverCandidate:
                 )
             _region_for_role(self.source_preset, self.alignment.delay_role)
         try:
-            frozen_analysis = DspPredecessor({"analysis": self.analysis}).state[
-                "analysis"
-            ]
-        except NullWalkError as exc:
+            frozen_analysis = _json_copy(self.analysis, field="analysis")
+        except ValueError as exc:
             _refuse("analysis_invalid", f"analysis must be exact JSON data: {exc}")
         object.__setattr__(self, "analysis", frozen_analysis)
         for name in (k for k, kind in _OPTIONAL_FIELD_TYPES.items() if kind is dict):
@@ -409,8 +409,8 @@ class MeasuredCrossoverCandidate:
             if not isinstance(value, Mapping):
                 _refuse(f"{name}_invalid", f"{name} must be a mapping")
             try:
-                frozen = DspPredecessor({name: dict(value)}).state[name]
-            except NullWalkError as exc:
+                frozen = _json_copy(value, field=name)
+            except ValueError as exc:
                 _refuse(f"{name}_invalid", f"{name} must be exact JSON data: {exc}")
             object.__setattr__(self, name, frozen)
         object.__setattr__(
@@ -439,10 +439,8 @@ class MeasuredCrossoverCandidate:
         ):
             _refuse("blend_correction_invalid", "blend_correction must be a list")
         try:
-            frozen_blend = DspPredecessor(
-                {"blend_correction": [dict(entry) for entry in self.blend_correction]}
-            ).state["blend_correction"]
-        except (NullWalkError, AttributeError, TypeError, ValueError) as exc:
+            frozen_blend = _json_copy([dict(entry) for entry in self.blend_correction], field="blend_correction")
+        except (AttributeError, TypeError, ValueError) as exc:
             _refuse(
                 "blend_correction_invalid",
                 f"blend_correction must be exact JSON data: {exc}",

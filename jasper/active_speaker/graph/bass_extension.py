@@ -15,7 +15,7 @@ from typing import Any, Awaitable, Callable, Collection, Literal, Mapping, Named
 
 import yaml
 
-from jasper.audio_measurement.evidence_identity import NormalizedActiveRawIdentity
+from jasper.audio_measurement.evidence_identity import json_fingerprint
 from jasper.bass_extension.dynamic import validate_dynamic_bass_descriptor
 from jasper.bass_extension.dynamic_graph import dynamic_bass_owner_groups, validated_base_graph
 from jasper.camilla.graph_yaml import load_graph_yaml
@@ -49,9 +49,7 @@ def _json_mapping(raw: bytes | None) -> dict[str, Any] | None:
 def _normalized_graph_fingerprint(text: str) -> str | None:
     try:
         parsed = load_graph_yaml(text)
-        if not isinstance(parsed, dict) or not parsed:
-            return None
-        return NormalizedActiveRawIdentity(parsed).active_raw_fingerprint
+        return json_fingerprint(parsed)
     except (RecursionError, UnicodeError, ValueError, yaml.YAMLError):
         return None
 
