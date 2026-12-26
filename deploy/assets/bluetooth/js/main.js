@@ -39,7 +39,7 @@ let state = {
 };
 let devices = new Map(); // path → device
 let evtSrc = null;
-let pairStreams = new Map(); // mac → EventSource
+let pairs = new Map(); // mac → {device, events}: a pair attempt and its server events by stage
 let deviceMutations = new Map(); // mac → accepted server-owned action
 let stopPoll = null;
 let pollMs = 0;
@@ -355,11 +355,11 @@ function macKey(x) {
   return typeof x === 'string' ? x.toUpperCase() : String(x.address || '').toUpperCase();
 }
 
-function visibleDeviceRows(live = devices, mutations = deviceMutations) {
+function visibleDeviceRows(live, actions) {
   const rows = Array.from(live.values());
   const present = new Set(rows.map(macKey));
-  for (const [mac, mutation] of mutations) {
-    if (mutation.device && !present.has(mac)) rows.push(mutation.device);
+  for (const [mac, action] of actions) {
+    if (action.device && !present.has(mac)) rows.push(action.device);
   }
   return rows;
 }
@@ -377,10 +377,10 @@ function deviceSection(d, pending = false) {
 function renderDevices() {
   const paired = [];
   const other = [];
-  for (const d of visibleDeviceRows()) {
+  for (const d of visibleDeviceRows(devices, [...deviceMutations, ...pairs])) {
     const key = macKey(d);
     const mutation = deviceMutations.get(key);
-    const section = deviceSection(d, !!mutation || pairStreams.has(key));
+    const section = deviceSection(d, !!mutation || pairs.has(key));
     if (section === 'mine') paired.push({d, pending: mutation});
     else if (section === 'nearby') other.push({d, pending: mutation});
   }
@@ -404,6 +404,7 @@ function renderDevices() {
 
 function deviceRow(d, pending) {
   const isPaired = !!d.paired;
+  const pair = pairs.get(macKey(d));
   const disabled = action => deviceActionDisabled(
     action, state, mutationInFlight || deviceMutations.size > 0,
   );
@@ -470,10 +471,10 @@ function deviceRow(d, pending) {
     h(`div.icon.icon-${iconSlug(d.icon)}`),
     h("div.info", null,
       h("div.name", null, label, " ", badge),
-      metaLine,
-      h(`div#pair-${cssIdSafe(d.address)}`)),
+      metaLine),
     metricsEl(d),
-    h("div.actions", null, ...actions));
+    h("div.actions", null, ...actions),
+    pair && pairCard([...pair.events.values()]));
 }
 
 // bluez doesn't expose RSSI for connected BLE devices (they stop
@@ -625,118 +626,78 @@ function rssiBars(rssi) {
 
 // -------- pair flow --------
 
+const PAIR_STAGE_TEXT = {
+  starting: 'Starting pair…',
+  pairing: 'Pairing…',
+  paired: '✓ Paired',
+  trusting: 'Trusting…',
+  connecting: 'Connecting…',
+  wiring: 'Configuring…',
+  ready: '✓ Ready',
+};
+
 async function startPair(mac) {
   const key = macKey(mac);
-  if (pairStreams.has(key)) return; // already pairing this device
-  const slot = document.getElementById(`pair-${cssIdSafe(mac)}`);
-  if (!slot) return;
+  // Held until the progress stream ends, so one pair runs at a time.
   if (!beginMutation()) return;
-  slot.replaceChildren(h(`div.pair-card#pc-${cssIdSafe(mac)}`, null,
-    h(`div.stage.active#ps-${cssIdSafe(mac)}-init`, null,
-      h("span.spinner"), " Starting pair…")));
+  const pair = {device: deviceByAddress(key), events: new Map()};
+  const show = event => {
+    pair.events.set(event.stage, event);
+    renderDevices();
+  };
+  const drop = () => {
+    if (pairs.get(key) !== pair) return;
+    pairs.delete(key);
+    renderDevices();
+  };
+  pairs.set(key, pair);
+  show({stage: 'starting'});
 
   try {
-    const response = await fetch('pair', {
-      method: 'POST', headers: jsonHeaders(),
-      body: JSON.stringify({mac}),
-    });
-    if (!response.ok) {
-      const data = await response.json().catch(() => ({}));
-      throw new Error(data.error || data.message || `Pair request failed (${response.status})`);
-    }
+    await postJSON('pair', {mac});
   } catch (error) {
-    slot.replaceChildren();
-    await jtsAlert(error.message || 'Pair request failed.');
+    drop();
+    await jtsAlert(`Pairing did not start: ${error.message}`);
     await finishMutation();
     return;
   }
 
-  let es;
-  try {
-    es = new EventSource(`pair/${encodeURIComponent(mac)}/stream`);
-  } catch (error) {
-    slot.replaceChildren();
-    await finishMutation();
-    await jtsAlert('Could not open the pairing progress stream.');
-    return;
-  }
-  pairStreams.set(key, es);
-  const card = document.getElementById(`pc-${cssIdSafe(mac)}`);
-
+  const es = new EventSource(`pair/${encodeURIComponent(mac)}/stream`);
   es.onmessage = async ev => {
-    let data;
-    try { data = JSON.parse(ev.data); } catch (e) { return; }
-    renderPairStage(mac, data, card);
-    if (data.stage === 'ready' || data.stage === 'error') {
-      es.close();
-      pairStreams.delete(key);
-      await finishMutation();
-      // Hide card after a short delay so user can read the final state.
-      setTimeout(() => {
-        const slot = document.getElementById(`pair-${cssIdSafe(mac)}`);
-        if (slot) slot.replaceChildren();
-      }, data.stage === 'error' ? 8000 : 4000);
-    }
+    let event;
+    try { event = JSON.parse(ev.data); } catch (e) { return; }
+    show(event);
+    if (event.stage !== 'ready' && event.stage !== 'error') return;
+    es.close();
+    await finishMutation();
+    // Long enough to read the final state.
+    setTimeout(drop, event.stage === 'error' ? 8000 : 4000);
   };
   es.onerror = async () => {
     es.close();
-    pairStreams.delete(key);
+    drop();
     await finishMutation();
+    await jtsAlert('Lost contact with the speaker while pairing. '
+      + 'Look for the device in the list before you try again.');
   };
 }
 
-function renderPairStage(mac, data, card) {
-  if (!card) return;
-  const init = document.getElementById(`ps-${cssIdSafe(mac)}-init`);
-  if (init) init.remove();
-  const stageId = `ps-${cssIdSafe(mac)}-${data.stage}`;
-  let stageEl = document.getElementById(stageId);
-  if (!stageEl) {
-    stageEl = document.createElement('div');
-    stageEl.className = 'stage active';
-    stageEl.id = stageId;
-    card.appendChild(stageEl);
-  }
-  // Mark previous stage as done (visual cue).
-  Array.from(card.querySelectorAll('.stage.active')).forEach(el => {
-    if (el !== stageEl) {
-      el.classList.remove('active');
-      el.classList.add('done');
-    }
-  });
-
-  if (data.stage === 'starting') {
-    stageEl.replaceChildren(h("span.spinner"), " Starting pair…");
-  } else if (data.stage === 'trusting') {
-    stageEl.replaceChildren(h("span.spinner"), " Trusting…");
-  } else if (data.stage === 'pairing') {
-    stageEl.replaceChildren(h("span.spinner"), " Pairing…");
-  } else if (data.stage === 'paired') {
-    stageEl.textContent = '✓ Paired';
-    stageEl.classList.remove('active');
-    stageEl.classList.add('done');
-  } else if (data.stage === 'connecting') {
-    stageEl.replaceChildren(h("span.spinner"), " Connecting…");
-  } else if (data.stage === 'wiring') {
-    stageEl.replaceChildren(h("span.spinner"), " " + (data.detail || 'Configuring…'));
-  } else if (data.stage === 'ready') {
-    stageEl.textContent = '✓ Ready';
-    stageEl.classList.remove('active');
-    stageEl.classList.add('done');
-    card.classList.add('pair-card--ok');
-    if (data.detail) {
-      const det = document.createElement('div');
-      det.className = 'pair-detail';
-      det.textContent = data.detail;
-      card.appendChild(det);
-    }
-  } else if (data.stage === 'error') {
-    card.replaceChildren(
+function pairCard(events) {
+  const last = events.at(-1);
+  if (last.stage === 'error') {
+    return h("div.pair-card.pair-card--error", null,
       h("div.pair-error-head", null, "Pairing failed."),
-      h("div", null, data.message || 'Unknown error'),
-    );
-    card.classList.add('pair-card--error');
+      h("div", null, last.message || 'Unknown error'));
   }
+  const ready = last.stage === 'ready';
+  return h(`div.pair-card${ready ? '.pair-card--ok' : ''}`, null,
+    ...events.map(event => {
+      const active = event === last && !ready && event.stage !== 'paired';
+      return h(`div.stage.${active ? 'active' : 'done'}`, null,
+        active && h("span.spinner"),
+        (event.stage === 'wiring' && event.detail) || PAIR_STAGE_TEXT[event.stage]);
+    }),
+    ready && last.detail && h("div.pair-detail", null, last.detail));
 }
 
 // -------- connect / disconnect / forget --------

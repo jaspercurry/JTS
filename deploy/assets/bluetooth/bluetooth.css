@@ -145,16 +145,18 @@
   letter-spacing: 0.04em;
 }
 
-/* Streaming pair card — appears inline under a device while it's pairing.
-   Defaults to a warn-toned surface; flips to ok / danger on the terminal
-   stage via the modifier classes. */
+/* Pair progress, on its own line under the device: a phone leaves the name
+   column too narrow to read a sentence in. */
+.device:has(.pair-card) {
+  flex-wrap: wrap;
+}
 .pair-card {
   --tone: var(--status-warn);
+  flex: 0 0 100%;
   background: color-mix(in oklch, var(--tone) 12%, var(--card));
   border: 1px solid color-mix(in oklch, var(--tone) 45%, var(--border));
   padding: 0.8rem 1.2rem;
   border-radius: var(--radius-lg);
-  margin: 0.8rem 0;
 }
 .pair-card--ok    { --tone: var(--status-ok); }
 .pair-card--error { --tone: var(--status-danger); }

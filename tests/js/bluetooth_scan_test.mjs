@@ -2,7 +2,8 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-import { loadEsm } from "./_loader.mjs";
+import { aliasGlobals, flatten, h, loadEsm } from "./_loader.mjs";
+import { installFixedDocument } from "./_dom.mjs";
 
 const { toggleScanRequest } = await loadEsm(process.argv[2]);
 const {
@@ -325,6 +326,58 @@ function harness(overrides = {}) {
     assert(deviceSection(device, pending) === want,
       `deviceSection(${JSON.stringify(device)}, ${pending}) expected ${want}`);
   }
+}
+
+{
+  // The scan ends during the pair, so BlueZ clears RSSI, and then it drops the
+  // device. The row and the server's reason must still be on the page.
+  const mac = "AA:BB:CC:DD:EE:FF";
+  const device = {path: "/device/1", address: mac, name: "Phone", rssi: -50};
+  const elements = installFixedDocument([
+    "sw-power", "sw-disc", "bt-hint", "scan-btn", "paired-list", "other-list",
+  ]);
+  const sources = [];
+  const timers = [];
+  Object.assign(globalThis, {
+    __h: h,
+    __appendChildren() {},
+    __cssIdSafe: String,
+    __postJSON: async () => ({}),
+    __startPolling: () => () => {},
+    __fetch: async () => ({ok: true, json: async () => ({powered: true, desired: true})}),
+    __setTimeout: (fn) => timers.push(fn),
+    __EventSource: class {
+      constructor(url) { this.url = url; sources.push(this); }
+      close() {}
+    },
+  });
+  const { devices, startPair, applyDeviceEvent: apply } = await loadEsm(process.argv[3], {
+    stripImports: true,
+    guardNoImports: true,
+    prelude: aliasGlobals([
+      "h", "appendChildren", "cssIdSafe", "postJSON", "startPolling", "fetch",
+      "setTimeout", "EventSource",
+    ]),
+    truncateBefore: "// -------- bootstrap --------",
+    exportNames: ["applyDeviceEvent", "devices", "startPair"],
+  });
+  const text = (node) => (node && node.children
+    ? flatten(node.children).map(text).join(" ") : String(node));
+  const nearby = () => text(elements.get("other-list"));
+
+  apply({action: "add", device}, devices);
+  await startPair(mac);
+  apply({action: "change", device: {...device, rssi: null}}, devices);
+  await sources[0].onmessage({data: JSON.stringify({stage: "pairing"})});
+  assert(nearby().includes("Phone"), "the pairing row left the page when the scan ended");
+  apply({action: "remove", device}, devices);
+  await sources[0].onmessage({
+    data: JSON.stringify({stage: "error", message: "reason from the server"}),
+  });
+  assert(nearby().includes("reason from the server"),
+    "a failed pair did not show the server's reason");
+  timers.forEach((fn) => fn());
+  assert(!nearby().includes("Phone"), "the failed pair never left the page");
 }
 
 console.log(JSON.stringify({ ok: true }));
