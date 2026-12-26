@@ -217,6 +217,8 @@ pub struct TtsMixer {
     active_segment_serial: u64,
     next_segment_serial: u64,
     assistant_segment_playback: Option<AssistantSegmentPlayback>,
+    /// The last segment that had a muted frame: it never trains the reference. Serials
+    /// are unique, so an old value cannot match a later segment.
     assistant_reference_disqualified_serial: Option<u64>,
     gain_ramp: GainRamp,
     assistant_reference_tx: Option<Sender<HeldLoudnessReference>>,
@@ -405,9 +407,6 @@ impl TtsMixer {
                         self.assistant_segment_playback = Some(playback);
                     }
                 }
-                if self.assistant_reference_disqualified_serial == Some(segment_serial) {
-                    self.assistant_reference_disqualified_serial = None;
-                }
             }
         }
         // See [`crate::playout`] for what this commit point means.
@@ -568,21 +567,6 @@ impl TtsMixer {
                         self.refresh_program_duck();
                     }
                 }
-                TtsCommand::FlushSync => {
-                    let frames = self.clear_queue();
-                    self.active_segment_gain_db = None;
-                    self.active_segment_kind = None;
-                    self.active_segment_decision = None;
-                    self.assistant_segment_playback = None;
-                    // `FLUSH_SYNC` normally arrives through `drain_flushes`; if one
-                    // gets here, keep the ledger consistent with the cleared queue.
-                    self.ledger.flush();
-                    self.metrics.mark_flush(1, frames);
-                    info!(
-                        "event={}.tts_flush requests=1 pending_frames={} flushed_frames={}",
-                        self.daemon, frames, frames
-                    );
-                }
                 TtsCommand::ProgramDuckOn => {
                     if !self.program_duck_active {
                         info!(
@@ -661,13 +645,9 @@ impl TtsMixer {
                             playback.context,
                         );
                     }
-                    if self.assistant_reference_disqualified_serial
-                        == Some(self.active_segment_serial)
-                    {
-                        self.assistant_reference_disqualified_serial = None;
-                    }
                 }
-                TtsCommand::Close => {}
+                // The socket server handles these two; they never reach this queue.
+                TtsCommand::FlushSync | TtsCommand::Close => {}
             }
         }
         self.metrics.mark_pending(self.pending_frames());
@@ -775,7 +755,6 @@ impl TtsMixer {
         self.active_segment_kind = None;
         self.active_segment_decision = None;
         self.assistant_segment_playback = None;
-        self.assistant_reference_disqualified_serial = None;
         self.metrics.mark_flush(requests, flushed);
         self.metrics.mark_pending(0);
         let summary = flush_summary(requests, pending, flushed, events);
@@ -1383,6 +1362,22 @@ mod tests {
         assert!(learned.try_recv().is_err());
     }
 
+    /// END normally arrives while the reply's audio is still queued.
+    #[test]
+    fn a_reply_muted_at_its_start_never_trains_when_its_end_is_already_queued() {
+        let (mut h, learned) = Harness::with_reference(None);
+        h.send(prepare(-41.0, Some(volume(-30.0, -41.0, true, 1))));
+        h.send(reply("muted_start", profile(-41.0, -20.0)));
+        h.audio(4);
+        assert!(h.period(1).iter().all(|sample| *sample == 0));
+
+        h.send(TtsCommand::SegmentEnd);
+        h.send(TtsCommand::VolumeContext(volume(-30.0, -41.0, false, 2)));
+        assert!(h.period(3).iter().all(|sample| *sample != 0));
+
+        assert!(learned.try_recv().is_err());
+    }
+
     #[test]
     fn loudness_metrics_expose_accepted_context_rejections_and_held_reference() {
         let held = HeldLoudnessReference {
@@ -1418,7 +1413,7 @@ mod tests {
         assert!(h.mixer.prepare_period());
         h.mix(1);
 
-        h.send(TtsCommand::FlushSync);
+        h.flush();
         h.send(TtsCommand::SegmentEnd);
         h.mixer.prepare_period();
         assert!(learned.try_recv().is_err());
@@ -1856,7 +1851,7 @@ mod tests {
         h.period(2);
         h.period(2);
 
-        h.send(TtsCommand::FlushSync);
+        h.flush();
         h.period(2);
 
         h.start(SegmentKind::Assistant);
