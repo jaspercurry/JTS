@@ -34,7 +34,12 @@ export function createToolActions({
         ? { id: key, enabled }
         : { name: key, enabled });
       const view = await reload();
-      statusEl.textContent = view && view.pending
+      if (!view) {
+        // reload() says why, and this switch can still be on the page.
+        input.disabled = false;
+        return;
+      }
+      statusEl.textContent = view.pending
         ? (enabled ? "Enabled " : "Disabled ") + key +
           " — Apply to restart the assistant."
         : "Saved.";

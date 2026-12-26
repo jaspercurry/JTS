@@ -65,15 +65,20 @@ function render() {
   }
 }
 
-async function load() {
+async function load({ keepStale = false } = {}) {
   try {
     const next = await getJSON("/assistant/tools/catalog.json");
     catalog = nextCatalog(catalog, next, true);
     render();
     return next;
   } catch (err) {
+    const message = "Could not load the tool catalog (" + err.message + ").";
     if (catalog.unavailable) {
-      mount.innerHTML = unavailable("Could not load the tool catalog (" + err.message + ").");
+      mount.innerHTML = unavailable(message);
+    } else if (!keepStale) {
+      // This read follows a good save, which can wait for Apply.
+      applyBar.hidden = false;
+      statusEl.textContent = "Saved. " + message + " Reload the page.";
     }
     return null;
   } finally {

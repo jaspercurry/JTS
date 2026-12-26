@@ -77,7 +77,8 @@ const catalog = {
   packs: [{ id: "spotify", title: "Spotify", status: "active", tool_names: Object.keys(rows) }],
   pending: false,
 };
-const getJSON = async () => catalog;
+let readFailure = null;
+const getJSON = async () => { if (readFailure) throw readFailure; return catalog; };
 const postJSON = async () => ({});
 const jtsAlert = async () => {};
 
@@ -139,5 +140,15 @@ await mount.listeners.change({
 if (mount.builds !== 1) fail("a switch replaced the page and its typed text");
 if (/ checked/.test(rows.spotify_next.actions.innerHTML)) fail("the switched tool should show off");
 if (elements["tools-apply"].hidden) fail("a staged change should show Apply");
+
+// The switch is saved, but the catalog read after it fails.
+readFailure = new Error("boom");
+elements["tools-apply"].hidden = true;
+const input = { matches: () => true, checked: true, dataset: { tool: "spotify_next" } };
+await mount.listeners.change({ target: input });
+if (mount.builds !== 1) fail("a failed read replaced the page and its typed text");
+if (input.disabled || !input.checked) fail("the saved switch should stay on and usable", input);
+if (elements["tools-apply"].hidden) fail("a failed read should leave Apply on offer");
+if (!elements.status.textContent.includes("boom")) fail("a failed read should say why");
 
 console.log(JSON.stringify({ ok: true }));
