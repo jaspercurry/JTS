@@ -39,8 +39,9 @@ function pointsFor(specs, freqs, emptyWhenFlat) {
   });
 }
 
-var W = 620, H = 200, padL = 38, padR = 12, padT = 12, padB = 26;
+var W, H = 200, padL = 38, padR = 12, padT = 12, padB = 26;
 var MINDB = -12, MAXDB = 12, MINF = Math.log10(20), MAXF = Math.log10(20000);
+function setWidth(px) { W = px; }
 function gx(f) { return padL + (Math.log10(f) - MINF) / (MAXF - MINF) * (W - padL - padR); }
 function gy(db) { return padT + (MAXDB - db) / (MAXDB - MINDB) * (H - padT - padB); }
 function pathD(points) {
@@ -90,6 +91,7 @@ export {
   padR,
   padT,
   pointsFor,
+  setWidth,
   specActive,
   summedDbAt,
 };

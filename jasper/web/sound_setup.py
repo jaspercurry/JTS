@@ -115,8 +115,7 @@ _NOW_PLAYING = """  <section class="now-playing" id="now-playing" hidden>
       <span class="now-playing__label" id="live-label"></span>
     </div>
     <div class="graph-card">
-      <svg class="eq-graph" id="plot" viewBox="0 0 620 200" preserveAspectRatio="none"
-           role="img" aria-label="EQ response preview"></svg>
+      <svg class="eq-graph" id="plot" role="img" aria-label="EQ response preview"></svg>
     </div>
     <div class="sr-only" id="plot-summary" aria-live="polite"></div>
   </section>"""

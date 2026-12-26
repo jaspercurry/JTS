@@ -16,6 +16,7 @@ import {
   padL,
   padR,
   padT,
+  setWidth,
   summedDbAt,
 } from "/assets/sound-profile/js/eq-curve.js";
 import {
@@ -82,6 +83,8 @@ function renderGraph(points, enabled) {
   var svg = el('plot');
   if (!svg) return;
   svg.classList.toggle('off', !enabled);
+  setWidth(svg.clientWidth || 620);  // 0 while the card is hidden
+  svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
   var html = '';
   [-6, 0, 6].forEach(function(db) {
     html += '<line class="' + (db === 0 ? 'zero' : 'grid') + '" x1="' + padL + '" x2="' + (W - padR) +
