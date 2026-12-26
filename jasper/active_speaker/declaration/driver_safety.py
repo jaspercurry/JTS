@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 from functools import partial
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any, Mapping, Sequence
 
 from jasper.active_speaker.declaration.draft_inputs import drivers_by_target, resolve_design_inputs
 from jasper.active_speaker.declaration.driver_fields import (
@@ -328,6 +328,10 @@ def _targets_by_output(context: Mapping[str, Any]) -> dict[str, Mapping[str, Any
     return {output: target for target in context["targets"] for output in target["outputs"]}
 
 
+def _driver_key(target: Mapping[str, Any]) -> tuple[str, str]:
+    return target["role"], _model_key(target["manufacturer_and_model"])
+
+
 def validate_research_result_binding(
     result: Mapping[str, Any],
     context: Mapping[str, Any],
@@ -335,7 +339,7 @@ def validate_research_result_binding(
     """Require every current driver with its model, ignoring case and spacing."""
 
     targets = _targets_by_output(context)
-    missing = {target["target_id"] for target in context["targets"]}
+    missing = {_driver_key(target): target["target_id"] for target in context["targets"]}
     for driver in result.get("drivers", []):
         target_id = driver.get("target_id")
         if target_id not in targets:
@@ -348,10 +352,10 @@ def validate_research_result_binding(
                 f"driver_research target {target_id!r} has model {driver['model']!r}; "
                 f"the current model is {expected!r}", code="research_model_mismatch"
             )
-        missing.discard(targets[target_id]["target_id"])
+        missing.pop(_driver_key(targets[target_id]), None)
     if missing:
         raise DriverSafetyProfileError(
-            "driver_research is missing target_ids: " + ", ".join(sorted(missing)), code="research_targets_missing"
+            "driver_research is missing target_ids: " + ", ".join(sorted(missing.values())), code="research_targets_missing"
         )
 
 
@@ -393,52 +397,24 @@ def validate_research_low_limit_plausibility(
         )
 
 
-def _strictest_filters(answers: Sequence[Sequence[Mapping[str, Any]]]) -> list[dict[str, Any]]:
-    same: dict[str, list[Mapping[str, Any]]] = {}
-    for item in (item for filters in answers for item in filters):
-        same.setdefault(item["kind"], []).append(item)
-    return [{**items[0], "cutoff_hz": (max if kind == "highpass" else min)(item["cutoff_hz"] for item in items),
-             "minimum_slope_db_per_octave": max(item["minimum_slope_db_per_octave"] for item in items)}
-            for kind, items in sorted(same.items())]
-
-
-def _one_answer(answers: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    """The first answer with the strictest number of each limit: no output gets a wider limit than its own answer had."""
-
-    kept = dict(answers[0])
-    strictest: dict[str, Callable[[list[Any]], Any]] = {
-        "recommended_highpass_hz": max,
-        "recommended_highpass_slope_db_per_octave": max,
-        "hard_excitation_band_hz": lambda bands: [max(low for low, _ in bands), min(high for _, high in bands)],
-        "level_duration_limits": lambda rows: {
-            name: min(row[name] for row in rows if name in row) for row in rows for name in row},
-        "required_protection_filters": _strictest_filters,
-    }
-    for key, pick in strictest.items():
-        if given := [answer[key] for answer in answers if answer.get(key)]:
-            kept[key] = pick(given)
-    low, high = kept.get("hard_excitation_band_hz") or (0.0, 1.0)
-    if low >= high:
-        # No range is allowed by both: without one, no measurement starts.
-        del kept["hard_excitation_band_hz"]
-    return kept
-
-
 def finalise_research_result(
     result: Mapping[str, Any],
     expected_request: Mapping[str, Any],
 ) -> dict[str, Any]:
-    """The checked reply with one row for each output. One driver has one set of numbers (ADR-0477), also when an
-    older or a careless reply answers for each output."""
+    """The checked reply with one row for each output: its own answer unchanged, else the answer for the same driver.
+    No number is merged from two answers: a session refuses outputs that differ (ADR-0477)."""
 
     validate_research_result_binding(result, expected_request)
-    validate_research_low_limit_plausibility(result, expected_request)
-    answers = drivers_by_target(result)
-    rows: list[dict[str, Any]] = []
-    for target in expected_request["targets"]:
-        answer = _one_answer([answers[output] for output in target["outputs"] if output in answers])
-        rows.extend({**answer, "target_id": output} for output in target["outputs"])
-    return {**result, "drivers": rows}
+    targets, answers = _targets_by_output(expected_request), drivers_by_target(result)
+    rows = []
+    for output, target in targets.items():
+        # A pad or an enclosure can change after the prompt was copied, so an equal installation is only preferred (ADR-0323 §1).
+        source = min((other for other in answers if _driver_key(targets[other]) == _driver_key(target)),
+                     key=lambda other: (other != output, targets[other] is not target))
+        rows.append({**answers[source], "target_id": output})
+    filled = {**result, "drivers": rows}
+    validate_research_low_limit_plausibility(filled, expected_request)
+    return filled
 
 
 # What a refused manual row lists, in declaration order; the stamps no driver card enters are left out.

@@ -3891,7 +3891,7 @@ def test_a_pair_shares_a_card_while_its_typed_values_are_equal(tmp_path, monkeyp
         'left:woofer:rear': 'left:woofer'}
 
 
-def test_a_shared_card_says_that_an_older_import_differs_until_a_save_makes_it_one_set(tmp_path, monkeypatch):
+def test_a_shared_card_says_that_the_research_differs_until_a_new_import_makes_it_one_set(tmp_path, monkeypatch):
     from tests.active_speaker_fixtures import standard_design_draft
     from tests.web.test_correction_crossover_endpoints import _seed_baseline_apply_environment
 
@@ -3910,7 +3910,10 @@ def test_a_shared_card_says_that_an_older_import_differs_until_a_save_makes_it_o
 
     assert tweeters() == (['left:tweeter'], {2500, 3000})
     sound_speaker_setup.save_details({'operator_inputs': draft['operator_inputs'], 'manual_settings': {}})
-    assert tweeters() == ([], {3000})
+    assert tweeters() == (['left:tweeter'], {2500, 3000})
+    draft['driver_research']['drivers'] = [row for row in draft['driver_research']['drivers'] if row['target_id'].startswith('left:')]
+    sound_speaker_setup.import_research({'text': json.dumps(draft['driver_research'])})
+    assert tweeters() == ([], {2500})
 
 
 @pytest.mark.parametrize('typed,key,code', [

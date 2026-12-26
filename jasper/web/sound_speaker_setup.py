@@ -154,7 +154,7 @@ def _cardioid_view(topology, profile: Mapping[str, Any] | None) -> dict[str, Any
 
 def _share_cards(topology, targets: list[dict[str, Any]], manual: Mapping[str, Any]) -> None:
     """One card holds both sides of a pair while nothing that a person typed differs (ADR-0477): the right side names
-    the card of the left one, which says if an older import gave the two sides different values. A rear woofer names
+    the card of the left one, which says if the research gave the two sides different values. A rear woofer names
     the card that fills what is left empty in its own."""
     by_id, rows = {target["target_id"]: target for target in targets}, drivers_by_target(manual)
 
@@ -177,7 +177,7 @@ def _share_cards(topology, targets: list[dict[str, Any]], manual: Mapping[str, A
                 card["label"] = target["label"].replace(group.label, "Both speakers", 1)
                 if values(target) != values(card):
                     card["note"] = ("The research has different values for the two speakers. This card shows those of the "
-                                    "left one. Press “Save details” to use one set for both.")
+                                    "left one. To use one set for both, copy the research prompt again and load its result.")
             elif channel.output_variant == "rear" and target and front:
                 target["front"] = front.get("same_as") or front["target_id"]
 

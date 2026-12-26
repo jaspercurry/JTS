@@ -111,6 +111,14 @@ test('a crossover shows its own issues but not its confidence, once for a pair',
   assert.equal(lines.includes('The confidence is unknown.'), false);
 });
 
+test('a note on a driver card is visible without a tap', async () => {
+  const initial = state('apply');
+  initial.draft.targets[0].note = 'The two speakers differ.';
+  const ui = setup(initial);
+  await flush();
+  assert.match(visible(ui.root), /The two speakers differ\./);
+});
+
 for (const [source, values, drivers, shown] of [
   ['research', {usable_frequency_range_hz: [40, 3000]}, [], '40 Hz – 3.0 kHz (research)'],
   ['custom', {usable_frequency_range_hz: [45.4, 2800]},

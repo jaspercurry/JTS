@@ -262,7 +262,8 @@ async function postDetails(manual_settings = driverDetails().manual_settings) {
 
 function detailsCard() {
   const cabinet = view.geometry.cabinet_fields;
-  const card = section('2. Driver details', view.stage === 'details' || (detailsIssues() && view.issues.length > 0),
+  const card = section('2. Driver details',
+    view.stage === 'details' || (detailsIssues() && view.issues.length > 0) || view.draft.targets.some(target => target.note),
     detailsIssues() && issueLines(),
     view.draft.targets.filter(target => !target.same_as).map(driverCard),
     field(view.draft.labels.driver_spacing_mm, manual.driver_spacing_mm,
