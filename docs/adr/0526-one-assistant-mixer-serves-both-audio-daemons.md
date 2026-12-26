@@ -12,9 +12,9 @@
   ([2026-10-02](../audits/2026-10-02-cleanup-review.md), lines 272 to 274, and
   [2026-12-14](../audits/2026-12-14-architecture-review.md), line 539), because the
   engines looked different. Nobody had compared their samples.
-- **Decision:** `rust/jasper-tts-protocol/src/mixer.rs` is the only assistant mixer. It
-  owns the queue, the gain, the program duck, the loudness meter, the playout ledger and
-  the STATUS `tts` block. `MixStage` carries what differs:
+- **Decision:** The crate `rust/jasper-tts-protocol` holds the only assistant mixer
+  (`src/mixer.rs`). The crate owns the queue, the gain, the program duck, the loudness
+  meter, the playout ledger and the STATUS `tts` block. `MixStage` carries what differs:
 
   | | `PreDsp` (fan-in) | `PostDsp` (outputd) |
   |---|---|---|
