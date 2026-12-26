@@ -33,7 +33,7 @@ def _open(
         setup(conn)
         if conn.execute("PRAGMA integrity_check(1)").fetchone() != ("ok",):
             raise sqlite3.DatabaseError("integrity check failed")
-    except BaseException:
+    except (sqlite3.Error, TypeError, ValueError):
         conn.close()
         raise
     return conn

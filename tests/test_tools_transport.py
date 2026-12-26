@@ -245,6 +245,20 @@ def test_toggle_no_source_returns_error():
     assert result["source"] == "none"
 
 
+@pytest.mark.parametrize("action", ["pause", "next", "previous"])
+def test_only_play_and_toggle_resume_a_paused_source(action):
+    sp = FakeSpotify(devices={"devices": [{"id": "pi", "name": "JTS", "is_active": True}]})
+    router = FakeRouter()
+    router.clients = {"jasper": FakeAccountClient("jasper", sp)}
+    dispatch = make_transport_dispatcher(
+        FakeRenderer(selected_source="idle", paused_source=Source.SPOTIFY), router,
+    )
+    with patch("jasper.tools.transport.speaker_runtime_name", return_value="JTS"):
+        result = asyncio.run(dispatch(action))
+    assert result["source"] == "none"
+    sp.start_playback.assert_not_called()
+
+
 @pytest.mark.parametrize("has_session", [True, False])
 def test_a_resume_passes_over_an_account_that_it_cannot_read(has_session):
     fault = OSError("timed out")

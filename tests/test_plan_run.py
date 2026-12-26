@@ -15,6 +15,7 @@ from functools import partial
 from unittest.mock import AsyncMock, Mock
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 from jasper.active_speaker import angle_capture as ac, plan_run
@@ -726,7 +727,6 @@ def test_manifest_stamps_base_sets_after_graph_resolution(candidate, base):
 async def test_run_door_requires_a_resolved_ceiling_and_watch(tmp_path, box, ceiling, sensitivity, reason):
     from types import SimpleNamespace
     from jasper.active_speaker.crossover_v2.door import isolation_hold
-    from jasper.audio_measurement.calibration import MicSensitivity
 
     graph = FakeGraph()
     manifest = RunManifest("run", _Store(FakeSeams().records))
@@ -2163,3 +2163,13 @@ async def test_run_host_banks_admission_failure_code_and_segments(monkeypatch, t
         assert with_records(tmp_path, saved, every_take=True)["sets"] == saved["sets"]
         stop = saved["not_measured"][0]
         assert (stop["fault"], stop["evidence"]["admission"]) == (reason, admission.to_dict())
+
+
+@pytest.mark.parametrize(("db_spl", "stops"), [(84.9, False), (85.1, True)])
+def test_the_live_watch_stops_at_the_ceiling_that_the_run_was_given(db_spl, stops):
+    sensitivity = MicSensitivity(-12, 18, "1234")
+    monitor, _note = plan_run.spl_watch(
+        ceiling_db_spl=85, sensitivity=sensitivity, device=SimpleNamespace(model_key="minidsp_umik2"))
+    amplitude = 10 ** (sensitivity.dbfs_from_db_spl(db_spl) / 20) * np.iinfo(np.int32).max
+    monitor.observe([np.full((480, 2), amplitude, dtype="<i4").tobytes()], 2, sample_rate_hz=48_000)
+    assert monitor.exceeded.is_set() is stops

@@ -41,7 +41,7 @@ from jasper.volume import volume_process
 from jasper.volume.volume_coordinator import VolumeCoordinator
 from jasper.volume.volume_curve import percent_to_db
 from jasper.volume.volume_echo import ECHO_WINDOW_SEC
-from jasper.volume.volume_persistence import FIRST_BOOT_DEFAULT_PCT, VolumePersistence
+from jasper.volume.volume_persistence import VolumePersistence
 from jasper.volume.volume_scales import listening_level_to_spotify_percent, spotify_percent_to_listening_level
 from jasper.volume.volume_state import VolumeState
 from jasper.web import sound_profile_apply
@@ -369,8 +369,8 @@ async def test_observe_airplay_while_muted_turns_on_initial(make, initial, accep
 async def test_a_restart_keeps_the_time_of_the_last_change_by_a_person(make):
     """Else each restart starts the idle-reset clock again, and yesterday's 90% stays."""
     coord, _, persistence = make()
-    assert (await coord.initialize())[0] == FIRST_BOOT_DEFAULT_PCT
-    _assert_persisted(persistence, level=FIRST_BOOT_DEFAULT_PCT)
+    assert (await coord.initialize())[0] == 50
+    _assert_persisted(persistence, level=50)
 
     persistence.path.write_text(json.dumps({
         "version": 2, "main_volume_db": -25.0, "listening_level": 90, "last_used_at": "2026-01-01T00:00:00Z",
@@ -381,6 +381,14 @@ async def test_a_restart_keeps_the_time_of_the_last_change_by_a_person(make):
 
     await coord.set_listening_level(45)
     assert 0 <= (datetime.now(timezone.utc) - persistence.load().last_used_at).total_seconds() < 5
+
+
+async def test_a_record_that_becomes_unreadable_does_not_reset_the_level(make):
+    coord, cam, persistence = make(level=10)
+    coord.load_persisted_level()
+    persistence.path.write_bytes(b"\xff")
+    assert await coord.adjust_listening_level(5) == 15
+    assert cam._db == _db(15)
 
 
 @pytest.mark.parametrize("hold_state", ["free", "held", "unreadable"])
@@ -407,8 +415,8 @@ async def test_a_boot_restore_writes_no_fader_while_a_measurement_holds_it(
 
 
 @pytest.mark.parametrize(("fields", "state"), [
-    (None, VolumeState(FIRST_BOOT_DEFAULT_PCT)),
-    ({}, VolumeState(FIRST_BOOT_DEFAULT_PCT)),
+    (None, VolumeState(50)),
+    ({}, VolumeState(50)),
     ({"listening_level": 30}, VolumeState(30)),
     ({"listening_level": 30, "pre_mute_level": 30, "mute_token": "m"}, VolumeState(30, 30, "m")),
 ], ids=["no-record", "no-level", "level", "muted"])
