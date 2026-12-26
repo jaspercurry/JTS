@@ -12,7 +12,6 @@ import {
   balanceText,
   balanceTrimRequest,
   formatBalanceDb,
-  trimsForBalance,
   snapcastProvisionRow,
 } from "../../deploy/assets/rooms/js/grouping-view.js";
 
@@ -22,8 +21,6 @@ assert.equal(formatBalanceDb(-2), "-2.0 dB");
 assert.equal(balanceText(0), "Centered");
 assert.equal(balanceText(3), "Right louder by 3.0 dB");
 assert.equal(balanceText(-4.5), "Left louder by 4.5 dB");
-assert.deepEqual(trimsForBalance(3), { left: -3, right: 0 });
-assert.deepEqual(trimsForBalance(-2.5), { left: 0, right: -2.5 });
 assert.deepEqual(balanceTrimRequest(99), { target: "pair", balance_db: 24 });
 assert.deepEqual(balanceTrimRequest(-99), { target: "pair", balance_db: -24 });
 assert.deepEqual(balanceTrimRequest("nope"), { target: "pair", balance_db: 0 });

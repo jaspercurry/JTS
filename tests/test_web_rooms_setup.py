@@ -830,15 +830,16 @@ def test_a_failed_local_trim_restores_the_peer(lan):
     }]
 
 
-def test_balance_trim_python_matches_fixture():
-    """CI's js job holds the JS slider to the same fixture (scripts/check-balance-trim-parity.mjs)."""
-    fixture = json.loads(
-        (_REPO / "tests" / "fixtures" / "balance_trim_parity_fixture.json").read_text(),
-    )
-    for case in fixture["cases"]:
-        assert rooms_setup._balance_trims_from_db(case["balance_db"]) == (
-            case["left"], case["right"], case["clamped"],
-        ), case["balance_db"]
+@pytest.mark.parametrize(("balance_db", "left", "right", "clamped"), [
+    (0.0, 0.0, 0.0, False),
+    (3.0, -3.0, 0.0, False),
+    (-2.5, 0.0, -2.5, False),
+    (12.7, -12.7, 0.0, False),
+    (30.0, -24.0, 0.0, True),
+    (-30.0, 0.0, -24.0, True),
+])
+def test_the_balance_only_attenuates_the_quieter_side(balance_db, left, right, clamped):
+    assert rooms_setup._balance_trims_from_db(balance_db) == (left, right, clamped)
 
 
 def _service(host: str, address: str, **txt: str) -> DiscoveredService:

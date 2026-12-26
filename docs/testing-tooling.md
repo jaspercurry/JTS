@@ -18,7 +18,7 @@ restate either.
 | Run the local or merge test lane | [.github/CONTRIBUTING.md](../.github/CONTRIBUTING.md) — `scripts/test-fast`, `scripts/test-merge` |
 | Format/type-check/Clippy every Rust crate locally | [Rust formatting and Clippy cross-check](#rust-formatting-and-clippy-cross-check) |
 | Understand a pytest-timeout failure, or bound a slow test | [Hang backstop (pytest-timeout)](#hang-backstop-pytest-timeout) |
-| Check JS↔Python math parity (PEQ, level trims) | [JS ↔ Python parity checks](#js--python-parity-checks) |
+| Check JS↔Python math parity (PEQ) | [JS ↔ Python parity check](#js--python-parity-check) |
 | Run a lane from a worktree and be sure it exercised THAT copy | [DEEP-AUDIT-PLAYBOOK.md](DEEP-AUDIT-PLAYBOOK.md) item 4 — pin `PYTHONPATH` and confirm a known edit is visible; the venv's editable install hardcodes the main checkout's path, so an isolated worktree silently imports the LIVE tree |
 | Preview what install.sh would mutate | [Install dry run](#install-dry-run) |
 | Check live Pi state (services, config, mic, renderer clock) | [Pi-side diagnostics](#pi-side-diagnostics) |
@@ -78,18 +78,15 @@ Every test is bounded at **300 s** (`timeout` / `timeout_method` in
 
 ---
 
-## JS ↔ Python parity checks
+## JS ↔ Python parity check
 
-Both are shared-fixture contracts between a browser module and its Python
-twin. The `js` CI job runs them; run them locally when touching either side.
+A shared-fixture contract between a browser module and its Python twin
+(`tests/test_sound_peq_response.py`). The `js` CI job runs it; run it locally
+when touching either side.
 
 ```sh
 node scripts/check-peq-parity.mjs              # eq-math.js vs peq_response_fixture.json
-node scripts/check-balance-trim-parity.mjs
 ```
-
-Python sides: `tests/test_sound_peq_response.py` and
-`tests/test_web_rooms_setup.py::test_balance_trim_python_matches_fixture`.
 
 Most files under `tests/js/` run from pytest: a test starts Node on one harness,
 or on a glob such as `crossover_*_test.mjs`

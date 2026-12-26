@@ -157,6 +157,7 @@ await poll(paired);
 assert.equal(byClass("bond-current").textContent.includes("left"), true);
 assert.equal(result.textContent, created);
 assert.notEqual(created, "");
+assert.match(byClass("balance-trims").textContent, /-3\.0.* 0\.0/);
 
 // The page names a speaker that did not confirm the dissolve.
 answer = { ok: true, unconfirmed: "Den" };

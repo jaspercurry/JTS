@@ -22,14 +22,6 @@ export function balanceText(value) {
     + formatBalanceDb(Math.abs(db));
 }
 
-export function trimsForBalance(value) {
-  const db = clampBalanceDb(value);
-  return {
-    left: Math.min(0, -db),
-    right: Math.min(0, db),
-  };
-}
-
 export function balanceTrimRequest(value) {
   return { target: "pair", balance_db: clampBalanceDb(value) };
 }

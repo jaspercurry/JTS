@@ -16,7 +16,6 @@ import {
   clampBalanceDb,
   formatBalanceDb,
   snapcastProvisionRow,
-  trimsForBalance,
 } from "./grouping-view.js";
 
 const POLL_MS = 7000;
@@ -315,7 +314,7 @@ function makeBondCard() {
     "attr:aria-label": "Left-right balance",
   });
   const balanceValue = h("span.balance-value", null, "Centered");
-  const balanceTrims = h("span.balance-trims", null, "L 0.0 dB / R 0.0 dB");
+  const balanceTrims = h("span.balance-trims");
   const balanceReset = h("button.btn", { type: "button" }, "Center");
   const balanceStatus = h("p.balance-status.info-card__note",
     { "attr:aria-live": "polite" });
@@ -324,10 +323,13 @@ function makeBondCard() {
     const db = clampBalanceDb(value);
     balanceRange.value = String(db);
     balanceValue.textContent = balanceText(db);
-    const trims = trimsForBalance(db);
+  }
+
+  function showTrims(balance) {
+    if (!balance) return;
     balanceTrims.textContent =
-      "L " + formatBalanceDb(trims.left) + " / R "
-      + formatBalanceDb(trims.right);
+      "L " + formatBalanceDb(balance.left_trim_db) + " / R "
+      + formatBalanceDb(balance.right_trim_db);
   }
 
   function setBalanceEnabled(on) {
@@ -351,7 +353,11 @@ function makeBondCard() {
   const balanceController = createPairBalanceController({
     readValue: () => balanceRange.value,
     reflectBalance,
-    postTrim: (request) => postJSON("trim", request),
+    postTrim: async (request) => {
+      const data = await postJSON("trim", request);
+      showTrims(data && data.balance);
+      return data;
+    },
     setStatus: (message) => { balanceStatus.textContent = message; },
     applyMessage: balanceApplyMessage,
     describeFailure: describeBondFailure,
@@ -417,6 +423,7 @@ function makeBondCard() {
       return;
     }
     setBalanceEnabled(true);
+    showTrims(b);
     if (typeof b.balance_db === "number") {
       balanceController.syncConfirmed(b.balance_db);
     }
