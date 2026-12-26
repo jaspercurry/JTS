@@ -748,6 +748,12 @@ ol.steps > li { margin-bottom: 8px; line-height: 1.5; }
   font-size: 12px;
   color: var(--muted);
 }
+/* A phone shows the answer to a button in the middle of a long page. */
+.status-line:not(:empty):not(.status-line--boot) {
+  position: sticky; bottom: 0;
+  padding-bottom: env(safe-area-inset-bottom);
+  background: var(--background);
+}
 .status-line--err { color: var(--danger); }
 .status-line--boot { padding: 3rem 1.5rem; text-align: center; }
 
