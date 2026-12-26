@@ -176,10 +176,14 @@ class GroupingSupervisor:
     async def _reassert_peer_tick(self, cfg: GroupingConfig) -> None:
         """Leader-only re-grouping of the persisted pair sibling.
 
-        Uses the roster the /sound/pair/ page recorded on the leader, not broad
+        Uses the peer the /sound/pair/ page recorded on the leader, not broad
         discovery, so a repair loop cannot reconfigure a foreign same-bond
         claimer. A matching follower is left untouched: an idempotent
         /grouping/set every 30 s would kick its reconciler.
+
+        The POST carries the household secret, and a speaker that was never paired
+        accepts it. DHCP can give the recorded address to another speaker, so the
+        POST goes only to a host that answers and that advertises the recorded name.
         """
         desired = self.peer_reassert_body(cfg)
         if desired is None:
@@ -193,9 +197,16 @@ class GroupingSupervisor:
 
         self.reassert_attempt_count += 1
         self.reassert_last_attempt_at = time.time()
-        ok, detail = await asyncio.to_thread(
-            peers.post_grouping_to_member, cfg.peer_addr, desired,
-        )
+        if current is None:
+            ok, detail = False, "no-answer"
+        elif not cfg.peer_name or cfg.peer_name != await asyncio.to_thread(
+            peers.peer_name_from_directory, cfg.peer_addr,
+        ):
+            ok, detail = False, "not-the-recorded-peer"
+        else:
+            ok, detail = await asyncio.to_thread(
+                peers.post_grouping_to_member, cfg.peer_addr, desired,
+            )
         self.reassert_last_ok = ok
         self.reassert_last_detail = detail
         if ok:
@@ -341,7 +352,7 @@ class GroupingSupervisor:
             "channel": follower_channel,
             "bond_id": cfg.bond_id,
             "leader_addr": peers.leader_handle(),
-            # A follower must not retain a roster from a previous leadership role.
+            # A follower must not retain a peer from a previous leadership role.
             "peer_addr": "",
             "peer_name": "",
         }
