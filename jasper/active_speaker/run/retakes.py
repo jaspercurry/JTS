@@ -60,7 +60,7 @@ class SlotAttempts:
         """Keep a take's refusal for a retake at its own level: its fault, and its level
         reading or else its peak. One that repeats the last, its reading within
         ``SAME_POSE_DRIFT_DB``, spends the placement. A replay leaves the last as it is (ADR-0428)."""
-        from jasper.active_speaker.run.take_verdict import (  # lazy: it loads scipy, and the arm-walk CLI imports this module
+        from jasper.active_speaker.run.take_verdict import (  # lazy: it loads NumPy, which the arm walk does without
             SAME_POSE_DRIFT_DB,
         )
         if verdict.charge == "replay":
