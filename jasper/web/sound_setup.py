@@ -50,7 +50,6 @@ from ._common import (
     bonded_follower_leader_web_url,
     json_body,
     read_json_object,
-    route_path,
     send_html_response,
 )
 from .chrome import (
@@ -274,6 +273,20 @@ def _play_volume_floor(tone: Coroutine[Any, Any, dict[str, Any]]) -> JsonAnswer:
 
 
 @json_body
+def _post_setup_layout(_handler: Any, body: dict[str, Any]) -> dict[str, Any]:
+    return {"layout": sound_speaker_setup.preview_layout(body)}
+
+
+def _setup_write(write: Callable[[dict[str, Any]], dict[str, Any] | None]) -> RouteFn:
+    """A route that writes the speaker setup, then answers with the page state it left."""
+    @json_body
+    def route(_handler: Any, body: dict[str, Any]) -> dict[str, Any]:
+        result = write(body) or {}
+        return {"result": result, "setup": sound_speaker_setup.load_setup_view()}
+    return route
+
+
+@json_body
 def _post_i2s_hat(_handler: Any, body: dict[str, Any]) -> JsonAnswer:
     profile_id = body.get("profile_id")
     if profile_id is not None and not isinstance(profile_id, str):
@@ -321,12 +334,6 @@ def _make_handler(
 
     def _get_setup(_handler: BaseHTTPRequestHandler) -> dict[str, Any]:
         return dict(sound_speaker_setup.load_setup_view())
-
-    @json_body
-    def _post_setup(handler: BaseHTTPRequestHandler, body: dict[str, Any]) -> dict[str, Any]:
-        return sound_speaker_setup.update_setup(
-            route_path(handler.path), body, camilla_factory=camilla_factory,
-        )
 
     @json_body
     def _post_cardioid_compare(_handler: Any, body: dict[str, Any]) -> JsonAnswer:
@@ -453,13 +460,15 @@ def _make_handler(
         ),
     }
     _POST_ROUTES = {
-        "/setup/layout": _post_setup,
-        "/setup/save-layout": _post_setup,
-        "/setup/details": _post_setup,
-        "/setup/research": _post_setup,
-        "/setup/geometry": _post_setup,
-        "/setup/apply": _post_setup,
-        "/setup/reset": _post_setup,
+        "/setup/layout": _post_setup_layout,
+        "/setup/save-layout": _setup_write(sound_speaker_setup.save_layout),
+        "/setup/details": _setup_write(sound_speaker_setup.save_details),
+        "/setup/research": _setup_write(sound_speaker_setup.import_research),
+        "/setup/geometry": _setup_write(sound_speaker_setup.save_geometry),
+        "/setup/apply": _setup_write(
+            lambda _: sound_speaker_setup.apply_draft(camilla_factory),
+        ),
+        "/setup/reset": _setup_write(sound_speaker_setup.reset),
         "/cardioid-compare": _post_cardioid_compare,
         "/apply": _post_apply,
         "/live-draft": _post_live_draft,

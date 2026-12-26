@@ -3945,17 +3945,16 @@ def test_setup_partial_details_return_research_action_without_measurement_errors
         'applied_profile': {'stands': False}, 'driver_values': {'complete': False},
         'review': {'issues': [{'code': 'measurement_band_missing'}]},
     })
-    response = setup.update_setup('/setup/details', {
+    setup.save_details({
         'operator_inputs': _operator_inputs(), 'manual_settings': {}, 'driver_styles': {target: style},
-    }, camilla_factory=lambda: None)
-    view = response['setup']
+    })
+    view = setup.load_setup_view()
     assert view['stage'] == 'research'
     assert view['next_action']['id'] == 'copy_research'
     assert view['draft']['prompt']
     assert len(saved_layouts) == bool(style)
     assert view['draft']['targets'][1]['driver_style'] == (style or None)
     assert view['issues'] == []
-    assert view == setup.load_setup_view()
     assert [p['id'] for p in view['programs']] == ['speaker', 'bass', 'room']
 
 
@@ -4022,10 +4021,7 @@ def test_setup_apply_uses_declared_base_instead_of_the_incumbent(tmp_path, monke
         seen.append(kwargs['candidate'])
         return {'status': 'applied'}
     monkeypatch.setattr(sound_active_speaker, '_active_speaker_baseline_profile_apply_payload', apply)
-    monkeypatch.setattr(setup, 'load_setup_view', lambda: {'stage': 'tune', 'programs': [{'id': 'speaker'}]})
-    response = setup.update_setup('/setup/apply', {}, camilla_factory=lambda: None)
-    assert response['result']['status'] == 'applied'
-    assert response['setup'] == setup.load_setup_view()
+    assert setup.apply_draft(lambda: None)['status'] == 'applied'
     assert seen[0].analysis['measurement_status'] == 'unmeasured'
     assert not seen[0].linearization
 
@@ -4083,7 +4079,7 @@ def test_a_refused_reset_keeps_the_stored_run(tmp_path, monkeypatch):
     monkeypatch.setattr(v2state, '_state_path_override', tmp_path / 'v2_state.json')
     v2state.save_v2_state({'session_id': 'old-speaker', 'failure': {'code': 'capture_timeout'}})
     with pytest.raises(RuntimeError):
-        setup.update_setup('/setup/reset', {}, camilla_factory=lambda: None)
+        setup.reset({})
     assert v2state.load_v2_state() is not None
 
 
@@ -4122,11 +4118,12 @@ def test_save_to_speaker_plays_the_computed_cardioid_or_keeps_the_rear_muted(tmp
     monkeypatch.setattr(sound_active_speaker, 'mux_socket_command', auto)
 
     before = sound_speaker_setup.load_setup_view()['cardioid']
-    response = sound_speaker_setup.update_setup('/setup/apply', {}, camilla_factory=_FakeApplyCam)
+    applied = sound_speaker_setup.apply_draft(_FakeApplyCam)
+    after = sound_speaker_setup.load_setup_view()
 
-    assert (response['result']['status'], response['setup']['stage']) == ('applied', 'tune')
+    assert (applied['status'], after['stage']) == ('applied', 'tune')
     assert before['declared'] == {'on': rear_on, 'missing': missing}
-    assert (before['applied']['on'], response['setup']['cardioid']['applied']) == (
+    assert (before['applied']['on'], after['cardioid']['applied']) == (
         False, {'on': rear_on, 'source': 'geometry' if rear_on else None, 'stale': False})
     if rear_on:
         geometry_rig.DeclaredGeometry(**{**_CABINET, 'cabinet_depth_m': 0.3}).save(tmp_path / 'geometry.json')
