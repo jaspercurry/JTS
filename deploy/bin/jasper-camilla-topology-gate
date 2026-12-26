@@ -4,64 +4,46 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# jasper-camilla-topology-gate — refuse to start CamillaDSP on a graph that was
-# proved against a different speaker topology.
+# ExecCondition= of jasper-camilla.service: refuse to start CamillaDSP on a graph
+# that was proved against another speaker topology.
 #
-# Runs as ExecCondition= on jasper-camilla.service. That unit only Wants= the
-# hardware reconciler (#4416 R8), so a failed reconcile does not stop the daemon
-# that must never stay stopped. This gate keeps the one guarantee a Requires=
-# would add: the statefile CamillaDSP loads is a pointer to a graph the
-# reconciler proved, and a reconcile that failed after a topology change leaves
-# that pointer naming a graph whose crossover and protection belong to the
-# previous speakers. Driving a tweeter through the previous topology's
-# filters is the hazard; a stopped daemon is not.
+# The unit only Wants= the hardware reconciler (#4416), so a failed reconcile does
+# not stop it. After a topology change, a failed reconcile leaves the statefile
+# naming a graph whose crossover and protection belong to the previous speakers. To
+# drive a tweeter through those filters is the hazard; a stopped daemon is not.
 #
-# Two stamps, no interpreter (ADR-0226 rules 1 and 2): both fingerprints are
-# computed by the root convergence that owns the statefile and published beside
-# it, and this gate reads them.
+# The root convergence that owns the statefile writes two fingerprints beside it, so
+# this gate needs no interpreter (ADR-0226 rules 1 and 2):
 #
-#   PROVED_STAMP    the topology the statefile's graph was proved against.
-#                   Written by every convergence that wrote a statefile.
-#   UNPROVED_STAMP  the topology a convergence was working on. Written BEFORE
-#                   the attempt and removed only when it succeeded, so it
-#                   survives a pass that refused AND a pass the OOM killer took
-#                   mid-flight.
+#   PROVED_STAMP    the topology that the statefile's graph was proved against.
+#   UNPROVED_STAMP  the topology of a convergence in progress. Written BEFORE the
+#                   attempt and removed only on success, so it survives a pass that
+#                   refused AND one that the OOM killer took.
 #
-# UNKNOWN IS NOT MISMATCH. Either stamp absent, empty or unreadable allows the
-# start: a box that has never run a convergence carrying these stamps proves
-# nothing either way, and a permissions regression must not silence a speaker
-# over a fact nobody observed. Two stamps minted by different `v<N>:` projection
-# versions are unknown for the same reason: a digest of one projection says
-# nothing about a digest of another. Only two present, non-empty, same-version
-# stamps whose digests differ refuse. This gate never writes a stamp — shell
-# cannot prove a graph, and a stamp it minted would be a proof nobody made.
+# UNKNOWN IS NOT MISMATCH. An absent, empty or unreadable stamp allows the start: a
+# permissions fault must not silence a speaker over a fact that nobody observed. Two
+# stamps with different `v<N>:` projection versions are unknown too. This gate never
+# writes a stamp: shell cannot prove a graph.
 #
-# Refusal is visible on two surfaces: this journal line, and the /run record the
+# A refusal shows in the journal and in the /run record that the
 # `camilla statefile topology` doctor row reads.
 #
-# REMOVE WHEN jasper-camilla no longer loads a persisted pointer at start —
-# a CamillaDSP started with its graph passed in, or a statefile the daemon
-# re-proves itself, leaves this gate nothing to compare (ADR-0283).
+# Remove this when jasper-camilla no longer loads a saved pointer at start (ADR-0283).
 
 set -uo pipefail
 
 # shellcheck disable=SC2034  # the sourced common guard library's log() reads it
 JASPER_CAMILLA_GUARD_EVENT=camilla_topology_gate
 
-# Parameter expansion, not $(dirname): the ExecStartPre guard can afford a
-# subshell, an ExecCondition on every CamillaDSP start should not (ADR-0226).
+# Parameter expansion, not $(dirname): no subshell on each CamillaDSP start (ADR-0226).
 COMMON_LIB="${JASPER_CAMILLA_GUARD_COMMON_LIB:-}"
 if [ -z "$COMMON_LIB" ]; then
     COMMON_LIB="${BASH_SOURCE[0]%/*}/../lib/jasper-camilla-guard-common.sh"
     [ -r "$COMMON_LIB" ] \
         || COMMON_LIB=/usr/local/lib/jasper/jasper-camilla-guard-common.sh
 fi
-# The family's log() and statefile default live there. RESIDUAL, stated: an
-# unreadable library therefore blinds this gate rather than making it refuse —
-# unknown allows, as everywhere else here (ADR-0283). The library is installed
-# transactionally BEFORE this script and a failure to install it fails the
-# deploy, so the journal line below is the whole surface it needs. No logger
-# exists yet at this point, so that line is spelled out.
+# An unreadable library allows the start, as every other unknown here (ADR-0283). The
+# installer places it BEFORE this script. log() is in it, so this line is spelled out.
 # shellcheck disable=SC1090  # runtime path is repo-sibling or installed fallback
 if [ ! -r "$COMMON_LIB" ] || ! source "$COMMON_LIB"; then
     echo "event=camilla_topology_gate.allowed reason=common_lib_unavailable" >&2
@@ -69,33 +51,26 @@ if [ ! -r "$COMMON_LIB" ] || ! source "$COMMON_LIB"; then
 fi
 
 STATEFILE="$JASPER_CAMILLA_STATEFILE"
-# Suffixes duplicated from STATEFILE_TOPOLOGY_STAMP_SUFFIX /
-# STATEFILE_UNPROVED_STAMP_SUFFIX in jasper/output/topology.py; pinned against
-# them by tests/test_camilla_topology_gate_script.py.
+# Equal to STATEFILE_TOPOLOGY_STAMP_SUFFIX and STATEFILE_UNPROVED_STAMP_SUFFIX in
+# jasper/output/topology.py.
 PROVED_STAMP="${STATEFILE}.topology"
 UNPROVED_STAMP="${STATEFILE}.topology.unproved"
-# Per-boot, like every other park record: a reboot re-runs the reconciler, so a
-# stale record must not outlive the boot it describes. Path duplicated from
+# Per boot: a reboot runs the reconciler again. The same path is in
 # jasper/camilla/topology_gate_state.py.
 GATE_STATE="${JASPER_CAMILLA_TOPOLOGY_GATE_STATE:-/run/jasper-camilla-topology-gate.state}"
 
 REFUSE_ACTION="run the hardware reconciler, then start the graph: systemctl start jasper-audio-hardware-reconcile.service && systemctl start jasper-camilla.service"
 REFUSE_RE_ARM="a reconcile that converges re-proves the graph and re-stamps the statefile; until then CamillaDSP stays down and the speaker is silent"
 
-# A death by signal FAILS an ExecCondition=, while any exit in 1..254 only skips
-# the unit. Map the three a stop can deliver into the skip band.
+# A death by signal FAILS an ExecCondition=, and an exit in 1..254 only skips the unit.
 trap 'exit 143' TERM
 trap 'exit 129' HUP
 trap 'exit 130' INT
 
-# Sets `stamp` to the file's trimmed first line, or "" for absent, unreadable or
-# empty, and splits it into the `v<N>` projection version that minted it and the
-# `digest` under that version. An unprefixed stamp is version 1's: the prefix
-# landed while the projection was still 1, so its digest and a v1 digest are of
-# the same thing and compare. Same rule in `topology_stamp_version`
-# (jasper/output/topology.py). Builtins only, into variables rather than through
-# `$(...)`: this runs on every CamillaDSP start, and neither a fork nor a
-# subshell buys anything here (ADR-0226).
+# Sets `stamp` to the file's first line without whitespace, or "" when there is none, and
+# splits it into the `v<N>` projection version and the `digest`. A stamp without a prefix
+# is version 1's, as in `topology_stamp_version` (jasper/output/topology.py). Builtins
+# only: no fork on each CamillaDSP start (ADR-0226).
 read_stamp() {
     stamp=""
     version=v1
@@ -117,13 +92,11 @@ clear_record() {
     rm -f -- "$GATE_STATE" 2>/dev/null || true
 }
 
-# The record the doctor row reads. Failing to write it does NOT change the
-# verdict below — the refusal still stands on the journal line — but it blinds
-# the record's readers, so say so.
+# A failed write does NOT change the verdict below, but it blinds the record's readers.
 write_record() {
     local tmp
     mkdir -p -- "$(dirname -- "$GATE_STATE")" 2>/dev/null || true
-    # tempfile+rename so a reader never sees a truncated record.
+    # A reader never sees a truncated record.
     tmp="${GATE_STATE}.tmp.$$"
     if ! {
         printf 'refused_utc=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -157,9 +130,8 @@ proved_digest="$digest"
 
 [ -n "$unproved" ] || allow no_unproved_convergence
 [ -n "$proved" ] || allow no_proof_stamp
-# Digests taken by different projections are of different things, so neither
-# their equality nor their difference says anything about the wiring. The
-# `camilla statefile topology` doctor row warns for as long as this lasts.
+# Digests of different projections are of different things. The `camilla statefile
+# topology` doctor row warns as long as this lasts.
 [ "$unproved_version" = "$proved_version" ] \
     || allow stamp_version_mismatch \
         "stamp_versions=${unproved_version}/${proved_version}"

@@ -4,22 +4,15 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# jasper-camilla-pipe-guard — break the dead-pipe recovery-loop chain.
+# ExecStartPre= of jasper-camilla.service. Two failures of a File sink, measured
+# with camilladsp 4.1.3:
+#   - The path is ABSENT (snapserver stopped and its RuntimeDirectory is gone):
+#     "Playback error: No such file or directory" and a CLEAN exit 0.
+#     Restart=always makes a crash loop of that, which parks the unit.
+#   - The FIFO has NO reader: camilladsp blocks in open(2), which SIGTERM does
+#     not interrupt, so it is alive and silent.
 #
-# Runs as ExecStartPre= on jasper-camilla.service.
-#
-# The measured failure modes (camilladsp 4.1.3):
-#   - File sink path ABSENT (snapserver stopped; its RuntimeDirectory
-#     reaped) -> "Playback error: No such file or directory" + CLEAN
-#     exit 0. Restart=always turns that into a crash loop that spends
-#     jasper-camilla's start burst and parks the unit failed.
-#   - FIFO present, NO reader -> camilladsp blocks in open(2) and the
-#     blocked open is not interrupted by SIGTERM (alive-but-silent).
-#
-# Pure bash, no Python import cost (<5 ms in the solo steady state:
-# one statefile read + one sed + one awk). Mirrors jasper-wifi-guardian's
-# shape and test seams (env-overridable paths, structured
-# `event=camilla_pipe_guard.<outcome>` lines on stderr).
+# No Python: <5 ms when the box is not bonded.
 
 set -uo pipefail
 
@@ -30,7 +23,7 @@ BASE_CONFIG="${JASPER_CAMILLA_BASE_CONFIG:-/etc/camilladsp/outputd-cutover.yml}"
 # shellcheck disable=SC2034  # consumed by the sourced common guard library
 RUNTIME_SAFE_GRAPH="${JASPER_RUNTIME_SAFE_GRAPH:-/opt/jasper/.venv/bin/jasper-active-speaker}"
 SNAPFIFO="${JASPER_GROUPING_SNAPFIFO:-/run/jasper-snapserver/snapfifo}"
-# Seconds the reader-presence probe waits before declaring "no reader".
+# Seconds without a reader before the probe says "no reader".
 # shellcheck disable=SC2034  # consumed by the sourced common guard library
 PROBE_TIMEOUT="${JASPER_PIPE_GUARD_PROBE_TIMEOUT:-0.5}"
 
@@ -44,8 +37,7 @@ if [ -z "$COMMON_LIB" ]; then
     fi
 fi
 # shellcheck disable=SC1090  # runtime path is repo-sibling or installed fallback
-# The library owns log() and the statefile default, so the two lines a guard can
-# emit before it is readable are spelled out at these call sites.
+# The library owns log(), so these lines are spelled out.
 if [ ! -r "$COMMON_LIB" ] || ! source "$COMMON_LIB"; then
     echo "event=camilla_pipe_guard.skip reason=common_lib_unavailable" >&2
     exit 0
@@ -86,7 +78,7 @@ if [ -z "$playback_filename" ]; then
     exit 0
 fi
 
-# Bonded pipe config. Healthy only if the FIFO exists AND has a reader.
+# A bonded pipe config is healthy only if the FIFO exists AND has a reader.
 if [ "$playback_filename" = "$SNAPFIFO" ]; then
     camilla_guard_check_playback_pipe_or_repair \
         "$SNAPFIFO" fifo_absent no_reader pipe_healthy pipe_exists_probe_unavailable \
@@ -94,11 +86,9 @@ if [ "$playback_filename" = "$SNAPFIFO" ]; then
         "camilla starts on runtime-contract-safe graph; next reconcile re-applies the live lane when its pipe is healthy"
 fi
 
-# A File sink that is not the snapserver FIFO. The common case (#2135) is
-# the PARKED graph (/dev/null, every output hard muted) on a roleful topology
-# that has no approved active graph yet — not an unrecognised bonded pipe. Both
-# are "nothing for this guard to repair", but they need distinguishable labels or
-# a parked box reads as a mystery pipe in the journal.
+# The common File sink that is not the snapserver FIFO is the PARKED graph
+# (/dev/null, every output muted) on a topology without an approved graph (#2135).
+# Its own label, so that the journal does not show a mystery pipe.
 if [ "$playback_filename" = "/dev/null" ]; then
     log ok reason=parked_null_sink
     exit 0

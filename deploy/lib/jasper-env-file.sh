@@ -4,28 +4,23 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# Include guard: a second `source` of this file must be harmless, since the
-# `readonly` below would otherwise abort a caller running under
-# `set -euo pipefail`. An INHERITED guard variable makes the lib define
-# nothing, which the consumers' `declare -F` checks turn into a loud exit 66.
+# A second `source` must be harmless: the `readonly` below would abort a caller
+# under `set -e`. An INHERITED guard variable makes the library define nothing,
+# which the consumers' `declare -F` checks turn into a loud exit 66.
 if [[ -n "${_JASPER_ENV_FILE_LIB_LOADED+x}" ]]; then
     return 0
 fi
 _JASPER_ENV_FILE_LIB_LOADED=1
 
-# Shared env-file reader + quoting + atomic, locked writers (single-key
-# upsert/unset, multi-key seed) for the bash consumers of
-# /etc/jasper/jasper.env and the wizard-owned /var/lib/jasper*/*.env files.
+# Reader, quoting and atomic, locked writers for the env files of JTS.
 #
-# Values are quoted, never `printf %q`: bash 5.2 escapes commas
-# (`hw:CARD=A\,DEV=0`), systemd's EnvironmentFile= parser keeps that backslash
-# literally, and the corrupted read-back turns idempotence into restart churn.
-# Apostrophes require double quotes: EnvironmentFile= does not
-# support shell quote-concatenation. See systemd.exec(5), EnvironmentFile=.
+# Never `printf %q`: bash 5.2 escapes commas (`hw:CARD=A\,DEV=0`), and systemd's
+# EnvironmentFile= parser keeps that backslash, so an unchanged value would read as
+# changed and restart daemons. Apostrophes need double quotes: EnvironmentFile=
+# does not support shell quote-concatenation. See systemd.exec(5).
 
 # jasper_env_quote_value VALUE
-# Print VALUE quoted for an env file. Safe-charset values pass through
-# verbatim; other values use systemd-compatible shell quoting.
+# Print VALUE quoted for an env file; a value of safe characters stays as it is.
 jasper_env_quote_value() {
     local value="$1"
     if [[ -z "$value" ]]; then
@@ -49,15 +44,11 @@ jasper_env_quote_value() {
     esac
 }
 
-# The line parser both readers below share: `key` non-empty prints that
-# key's LAST value (rc 1 when absent); `key` empty prints every key as
-# NAME then value on the next line, in first-appearance order with the
-# last assignment's value. One matched surrounding quote pair is
-# stripped; double quotes use systemd escapes and legacy '\'' splices are
-# undone. Nothing is evaluated.
-# readonly: jasper_env_file_export already skips every `_JASPER_`-prefixed
-# key it finds (below), so this is the backstop — nothing may reassign this
-# shell global if that skip is ever weakened.
+# The parser of both readers below. With `key`: print that key's LAST value (rc 1
+# when absent). With an empty `key`: print every key as NAME, then its last value on
+# the next line. One matched quote pair is stripped, systemd's escapes and '\''
+# splices are undone. Nothing is evaluated.
+# readonly: a second guard behind the `_JASPER_` skip in it.
 readonly _JASPER_ENV_FILE_AWK='
     BEGIN { sq = "\047"; dq = "\042"; splice = sq "\\" sq sq }
     function unquote(v,   len, q, out, i, c) {
@@ -124,13 +115,12 @@ readonly _JASPER_ENV_FILE_AWK='
 '
 
 # jasper_env_file_get FILE KEY [FORMAT=systemd]
-# Print the LAST `KEY=` line's value; return 1 with no output when FILE
-# or the key is absent. `raw` preserves the Wi-Fi stash's value rules.
+# Print the LAST `KEY=` line's value; rc 1 and no output when FILE or the key is
+# absent. `raw` keeps the value rules of the Wi-Fi stash.
 jasper_env_file_get() {
     local file="$1" key="$2" format="${3:-systemd}" value
 
-    # An empty key is _JASPER_ENV_FILE_AWK's "print every key" sentinel;
-    # forwarding one here would hand the caller the whole file with rc 0.
+    # An empty key would print the whole file with rc 0.
     [[ -n "$key" ]] || return 1
     [[ -r "$file" ]] || return 1
     value="$(awk -v key="$key" -v format="$format" "$_JASPER_ENV_FILE_AWK" "$file")" || return 1
@@ -138,25 +128,19 @@ jasper_env_file_get() {
 }
 
 # jasper_env_file_export FILE
-# Export every `KEY=value` assignment in FILE into the environment, the
-# way `set -a; source FILE; set +a` did — but WITHOUT the shell ever
-# seeing the values: a `$(…)`, backtick, space or `#` in an operator-
-# pasted value is data, not code. No-op when FILE is absent. A line
-# whose key is not a plain identifier is skipped (`source` would have
-# run it as a command); so is a key beginning with `_JASPER_` (this lib's
-# own guard/parser state).
-# The locals are `_jef_`-prefixed: bash scopes dynamically, so a local named
-# like a key in the parsed file would shadow it and `export KEY=` would land
-# on the local instead of the environment.
+# Export every `KEY=value` of FILE, WITHOUT the shell ever seeing the values: a
+# `$(...)`, backtick, space or `#` in a value is data, not code. No-op when FILE is
+# absent. Skips a key that is not a plain identifier, and a `_JASPER_` key.
+# The locals are `_jef_`-prefixed: bash scopes dynamically, so a local with the name of
+# a key would catch its `export KEY=`.
 jasper_env_file_export() {
     local _jef_file="$1" _jef_key _jef_value _jef_parsed
 
     [[ -r "$_jef_file" ]] || return 0
     # Captured, not process-substituted: `pipefail` cannot see into a process
-    # substitution, so an awk that never ran (or died mid-file) would leave
-    # the caller reconciling against a blank world with rc 0. The trailing
-    # `printf x` survives $()'s newline strip so a LAST key whose value is
-    # empty still arrives as two lines.
+    # substitution, so an awk that died would give rc 0 and an empty environment. The
+    # `printf x` keeps the last newline from $(), so that an empty LAST value still
+    # arrives as two lines.
     _jef_parsed="$(awk -v key="" "$_JASPER_ENV_FILE_AWK" "$_jef_file" && printf x)" \
         || return 1
     while IFS= read -r _jef_key && IFS= read -r _jef_value; do
@@ -165,39 +149,32 @@ jasper_env_file_export() {
 }
 
 # jasper_env_lock_path FILE
-# Print FILE's advisory-lock sibling path — the one formula jasper.platform.atomic_io's
-# env_lock_path also emits, so a bash writer and the Python one name the same
-# lock file for the same FILE.
+# The same formula as env_lock_path in jasper.platform.atomic_io, so that the bash and the
+# Python writers take the same lock.
 jasper_env_lock_path() {
     printf '%s/.%s.lock' "$(dirname "$1")" "${1##*/}"
 }
 
 # _jasper_env_lock_acquire DIR FILE
-# Hold FILE's advisory lock on descriptor 9 (the caller closes it). Path and
-# create-time mode/group are jasper/platform/atomic_io.py's env_lock_path /
-# advisory_file_lock, whose group bit matters only where DIR carries group
-# jasper (/var/lib/jasper).
+# Hold FILE's advisory lock on descriptor 9 (the caller closes it). Path, mode and group
+# are those of env_lock_path / advisory_file_lock in jasper/platform/atomic_io.py. The group
+# matters only where DIR carries group jasper.
 #
-# The descriptor number is FIXED, never bash's `{var}>` / `local -n` (4.1 /
-# 4.3): macOS ships bash 3.2 as /bin/bash, which parses `exec {var}>FILE` as
-# an exec of a command literally named `{var}`, and a non-interactive shell
-# dies 127 there with the write unmade. deploy/bin/jasper-airplay-volume
-# holds its own lock on fd 9; it never sources this lib, and a caller that
-# did would lose its fd 9 here.
+# A FIXED descriptor: `{var}>` needs bash 4.1, and in the bash 3.2 of macOS it is an exec of
+# a command named `{var}`, which ends the shell with 127 and no write.
 #
-# NOTHING acts on the lock by name: a jasper-group process can swap a symlink
-# into that 0770 directory between two lookups, and a by-name `touch`/`chmod`
-# lands on its target (transit.env, household_secret). So mode and group are only
-# ever published on a descriptor, and only on one this call created: bash adds
-# O_EXCL under noclobber solely when its pre-open stat FAILS, so a raced
-# symlink to a DEVICE is opened and followed, and the descriptor is re-checked
-# before anything touches it. An existing lock opens READ-ONLY, because `>>`
-# would follow a raced symlink and CREATE its target while flock(2) ignores
-# the open mode. A raced symlink is still opened before it is rejected, and
-# closed without a chmod, chgrp, write or create; the one Pi device where a
-# bare open has a side effect, /dev/watchdog0, is single-open and held by PID
-# 1, so that open gets EBUSY. A pre-planted FIFO is refused without opening;
-# one raced in blocks either open, which bash cannot make non-blocking.
+# NOTHING touches the lock by name: a jasper-group process can put a symlink into that 0770
+# directory between two lookups, and a `touch` or `chmod` by name would then hit its target
+# (transit.env, household_secret). Mode and group are set only on a descriptor, and only on
+# one that this call created. bash adds O_EXCL under noclobber only when its stat before the
+# open FAILS, so a raced symlink to a DEVICE is followed; the descriptor is therefore checked
+# again before anything touches it. An existing lock opens READ-ONLY: `>>` would follow a
+# raced symlink and CREATE its target, and flock(2) ignores the open mode.
+#
+# What is left: a raced symlink is opened, then rejected without a chmod, chgrp or write. The
+# one Pi device where a bare open does something, /dev/watchdog0, is single-open and held by
+# PID 1 (EBUSY). A FIFO that is already there is refused unopened; one that is raced in blocks
+# the open, and bash cannot open without blocking.
 _jasper_env_lock_acquire() {
     local dir="$1" file="$2" rc=0 open=0
     local lock; lock="$(jasper_env_lock_path "$file")"
@@ -239,18 +216,15 @@ _jasper_env_lock_acquire() {
 }
 
 # jasper_env_file_set FILE KEY VALUE [FILE_MODE] [DIR_MODE]
-# Atomic (tempfile + rename) single-key upsert under FILE's advisory lock:
-# replaces the first KEY= line in FILE (dropping duplicates) or appends one.
-# Returns 1 without writing when the lock is refused. Every caller passes its
-# own modes; the defaults only keep the arguments optional.
+# Atomic upsert of one key under FILE's lock: replaces the first KEY= line and drops the
+# others, or appends one. Returns 1 without a write when the lock is refused.
 jasper_env_file_set() {
     _jasper_env_file_upsert "$1" "$2" "$3" "${4:-0600}" "${5:-0750}"
 }
 
 # _jasper_env_file_publish TMP FILE FILE_MODE
-# Give TMP the ownership FILE already carries — or, for a file being created,
-# the parent directory's group — then the requested mode, then rename it over
-# FILE. The lib's only publish, so upsert, unset and seed cannot drift.
+# The owner and group of FILE, or the group of its directory for a new file; then the mode;
+# then the rename. Every writer publishes through this.
 _jasper_env_file_publish() {
     local tmp="$1" file="$2" file_mode="$3"
     if [[ -e "$file" ]]; then
@@ -263,25 +237,20 @@ _jasper_env_file_publish() {
 }
 
 # _jasper_env_file_ensure_dir DIR DIR_MODE
-# Only CREATE an absent dir; never re-mode an existing one: the installer owns
-# each env dir's mode/group and a blanket `install -d -m` on every boot/udev
-# reconcile re-strips them (#827).
+# Only CREATE: `install -d -m` on an existing directory would undo the installer's mode and
+# group on each pass (#827).
 _jasper_env_file_ensure_dir() {
     [[ -d "$1" ]] || install -d -m "$2" "$1"
 }
 
 # jasper_env_file_seed_absent FILE FILE_MODE DIR_MODE KEY=VALUE...
-# Append every KEY=VALUE whose KEY the file does not already state — one lock
-# hold, one awk pass, and a publish only when a key was actually appended: a
-# pass that finds nothing absent leaves FILE's inode untouched. A key the file
-# states keeps the value its writer published. The presence test runs INSIDE
-# the hold, so a seed can neither overwrite a value written since the caller
-# last looked nor append a second line for a key that value already states.
+# Append every KEY=VALUE whose KEY the file does not state. With nothing to add, FILE's inode
+# stays. The test runs INSIDE the lock, so a seed can neither overwrite a value that was
+# written meanwhile nor add a second line for it.
 #
-# Returns 75 (EX_TEMPFAIL) when the lock was refused and nothing was written, 1
-# when the write itself failed, 0 otherwise. The two are distinct codes because
-# a caller whose defaults every reader also carries may tolerate the refusal and
-# must not tolerate the failure.
+# Returns 75 (EX_TEMPFAIL) when the lock was refused, 1 when the write failed. Two codes,
+# because a caller whose readers all have the same defaults may accept a refusal and must not
+# accept a failure.
 jasper_env_file_seed_absent() {
     local file="$1" file_mode="$2" dir_mode="$3"
     shift 3
@@ -300,7 +269,7 @@ jasper_env_file_seed_absent() {
     fi
     src=/dev/null
     [[ -f "$file" ]] && src="$file"
-    # ENVIRON, never `awk -v` — same escape-processing trap as the upsert below.
+    # ENVIRON, never `awk -v`: see the upsert below.
     if JASPER_ENV_FILE_SEED_LINES="$lines" awk '
         BEGIN {
             count = split(ENVIRON["JASPER_ENV_FILE_SEED_LINES"], seed, "\n")
@@ -358,9 +327,8 @@ _jasper_env_file_upsert() {
     quoted="$(jasper_env_quote_value "$value")"
 
     if [[ -f "$file" ]]; then
-        # ENVIRON, never `awk -v`: -v applies escape-sequence processing and
-        # gawk/mawk disagree on unknown escapes like the \' inside a quoted
-        # value, which corrupted apostrophe-bearing lines on CI's mawk.
+        # ENVIRON, never `awk -v`: -v processes escapes, and gawk and mawk disagree on unknown
+        # ones like the \' in a quoted value, which broke lines with an apostrophe.
         JASPER_ENV_FILE_LINE="${key}=${quoted}" awk -v key="$key" '
             $0 ~ "^[[:space:]]*" key "=" {
                 if (!done) {
@@ -380,9 +348,8 @@ _jasper_env_file_upsert() {
         printf '%s=%s\n' "$key" "$quoted" > "$tmp" || rc=1
     fi
 
-    # A render that failed (ENOSPC, an unwritable dir, a dead awk) leaves $tmp
-    # TRUNCATED, so it must never reach the publish below: that rename would
-    # install the truncation over a good file, atomically and irreversibly.
+    # A failed render (ENOSPC, a dead awk) leaves $tmp TRUNCATED; the rename would put that
+    # over a good file.
     if (( rc )) || ! _jasper_env_file_publish "$tmp" "$file" "$file_mode"; then
         rm -f "$tmp"
         rc=1
@@ -392,9 +359,8 @@ _jasper_env_file_upsert() {
 }
 
 # jasper_env_file_repair_permissions FILE [FILE_MODE]
-# Repair mode + parent group on an existing generated env file without touching
-# its contents: a content-current but root:root file is unreadable to the
-# non-root status daemons and /state then drifts from root doctor.
+# Repair mode and group only: the non-root daemons cannot read a root:root file, and /state
+# then differs from the doctor.
 jasper_env_file_repair_permissions() {
     local file="$1"
     local file_mode="${2:-0600}"
@@ -407,12 +373,10 @@ jasper_env_file_repair_permissions() {
 }
 
 # jasper_env_file_unset FILE KEY [FILE_MODE]
-# Atomically REMOVE every KEY= line from FILE under its advisory lock (no-op
-# when FILE or the key is absent; 1 without writing if the lock is refused).
-# Distinct from `jasper_env_file_set FILE KEY ""`: an explicit empty `KEY=` in
-# a file systemd loads via EnvironmentFile= AFTER another OVERRIDES the earlier
-# value rather than deferring, so an operator's jasper.env key only wins if the
-# reconciler-owned outputd.env DROPS its own.
+# REMOVE every KEY= line under FILE's lock; rc 1 without a write when the lock is refused.
+# Not the same as `jasper_env_file_set FILE KEY ""`: an empty `KEY=` in a later
+# EnvironmentFile= OVERRIDES an earlier value, so an operator's key in jasper.env wins only
+# when outputd.env DROPS its own.
 jasper_env_file_unset() {
     local file="$1" key="$2"
     local file_mode="${3:-0600}"

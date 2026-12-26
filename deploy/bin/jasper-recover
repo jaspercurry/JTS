@@ -4,8 +4,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# jasper-recover — the one recover path for a unit whose restart burst is spent.
-# See ADR-0487.
+# The one recover path for a unit whose restart burst is spent. See ADR-0487.
 #
 #   jasper-recover <unit>    OnFailure= edge: record a failed unit and run its
 #                            class action. Never starts anything.
@@ -15,14 +14,12 @@
 #                            oneshot whose last pass succeeded; start again a
 #                            core unit that was stopped cleanly (ADR-0501).
 #
-# The park kind is derived from the unit's current exit on every pass; the
-# record only reports what the last pass saw, and recovery never depends on
-# being able to write it.
+# The park kind comes from the unit's current exit on every pass; recovery never
+# depends on a record that was written.
 #
-# Never calls reset-failed: a plain start succeeds once the start-limit window
-# has passed, and a refused start is retried by the next sweep. That also keeps
-# fan-in's and outputd's start-rate counts intact (ADR-0409). Always exits 0,
-# so a failing hook never starts a failure cascade of its own.
+# Never calls reset-failed: a plain start works once the start-limit window has
+# passed, and fan-in's and outputd's start-rate counts stay intact (ADR-0409).
+# Always exits 0, so that a failing hook starts no failure cascade.
 
 set -uo pipefail
 
@@ -173,8 +170,8 @@ epoch_of_utc() {
         + 10#${s:11:2} * 3600 + 10#${s:14:2} * 60 + 10#${s:17:2} ))
 }
 
-# Output goes to a file, not a pipe: a grandchild the timeout cannot reach
-# would hold a pipe open past the bound.
+# To a file, not a pipe: a grandchild that the timeout cannot reach would hold a
+# pipe open past the bound.
 run_bounded() {
     local out="$1"
     shift
@@ -212,9 +209,8 @@ capture_alsa_evidence() {
     capture "$unit" service_state systemctl --no-pager --plain --full status -- "$unit"
 }
 
-# A crash park of voice, or of the bridge that feeds it, leaves the speaker
-# deaf (non-negotiable 6). A deliberate exit stays silent (ADR-0340).
-# See ADR-0491.
+# A crash park of voice, or of the bridge that feeds it, leaves the speaker deaf
+# (non-negotiable 6, ADR-0491). A deliberate exit stays silent (ADR-0340).
 owes_cue() {
     case "$1" in
         jasper-voice.service|jasper-aec-bridge.service) [[ "$KIND" == crash ]] ;;
@@ -222,9 +218,8 @@ owes_cue() {
     esac
 }
 
-# Voice cannot play its own cue while it is down, so the cue goes straight to
-# fan-in's TTS socket (the normal output path). A cue that fails, or that a
-# live measurement hold defers (ADR-0499), stays owed for the next pass.
+# Voice is down, so the cue goes straight to fan-in's TTS socket. A cue that
+# fails, or that a live measurement hold defers (ADR-0499), stays owed.
 play_owed_cue() {
     local unit="$1" rc
     timeout "$CUE_TIMEOUT_SEC" jasper-cues park "$PARK_CUE_SLUG" >/dev/null 2>&1
@@ -242,9 +237,8 @@ play_owed_cue() {
     log "cue unit=${unit} cue=played"
 }
 
-# Record a failed unit under its current kind. A record of another kind, or
-# none, starts a fresh park: new stamp, retries 0, the class action again.
-# A park's cue plays once, on the first pass that can play it.
+# Record a failed unit under its current kind. Another kind, or no record, starts
+# a fresh park: new stamp, retries 0, the class action again. The cue plays once.
 # Sets KIND, PARKED_UTC, RETRIES and CUE.
 park() {
     local unit="$1"

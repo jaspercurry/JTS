@@ -4,19 +4,15 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# jasper-apply-airplay-mode — render /etc/shairport-sync.conf from
-# /etc/shairport-sync.conf.template: the AirPlay name, the backend latency
-# offset and the output device. shairport-sync.service runs it as root before
-# each start; install.sh runs it once to seed the file.
+# Render /etc/shairport-sync.conf from its template: the AirPlay name, the
+# backend latency offset and the output device. shairport-sync.service runs this
+# as root before each start; install.sh runs it once to seed the file.
 #
-# The offset formula, its four terms and the evidence each term prefers are
-# stated beside the placeholder in deploy/shairport-sync.conf.template.
-# Full derivation: ADR-0205.
+# The offset formula and its terms are beside the placeholder in
+# deploy/shairport-sync.conf.template; the derivation is ADR-0205.
 #
 # The interpreter is optional: the CamillaDSP reader, the formula and every
-# last-tier default stay in shell, so AirPlay starts with a broken venv.
-#
-# Exits 0 on success. Logs to stderr.
+# default stay in shell, so that AirPlay starts with a broken venv.
 
 set -euo pipefail
 
@@ -48,9 +44,8 @@ RING_A_SLOT_FRAMES=128
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ENV_FILE_LIB="${JASPER_ENV_FILE_LIB:-}"
 
-# The repo copy finds its sibling lib; the installed copy has none and takes the
-# installed path. Fatal: without the lib a named speaker would advertise as JTS.
-# A zeroed lib sources cleanly and defines nothing.
+# Fatal: without the library a named speaker would advertise as JTS. A truncated
+# library sources cleanly and defines nothing.
 load_env_file_lib() {
     if [[ -z "$ENV_FILE_LIB" ]]; then
         if [[ -r "${SCRIPT_DIR}/../lib/jasper-env-file.sh" ]]; then

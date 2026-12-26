@@ -4,47 +4,23 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# Observe and publish the speaker's *effective* network identity.
+# Publishes the speaker's *effective* network identity. Three names can differ:
 #
-# A speaker's name is really three loosely-coupled names:
+#   1. The OS hostname, which Avahi *tries* to advertise.
+#   2. Avahi's effective hostname, which the LAN can resolve. When two devices claim one
+#      name, Avahi renames the loser to `<name>-2.local` (RFC 6762). The OS hostname does
+#      NOT change.
+#   3. JASPER_HOSTNAME in /etc/jasper/jasper.env, the *intended* identity.
 #
-#   1. The OS hostname (`hostname`) — what Avahi *tries* to advertise.
-#   2. Avahi's effective hostname — what the LAN can actually resolve.
-#      When two devices claim the same name, Avahi silently renames the
-#      loser to `<name>-2.local` (RFC 6762 conflict resolution); the OS
-#      hostname does NOT change, and nothing on the Pi notices.
-#   3. JASPER_HOSTNAME in /etc/jasper/jasper.env — the *intended*
-#      identity that the management allowlist, TLS cert, OAuth bounce,
-#      and spoken URLs derive from.
+# Without this file, a renamed speaker answers at jts-2.local, but the management
+# host-allowlist knows only names 1 and 3, so each page answers 403.
 #
-# Without this reconciler, a collision rename locks the speaker out: the
-# renamed Pi answers at jts-2.local, but the management host-allowlist
-# knows only the OS hostname and JASPER_HOSTNAME, so every page answers
-# 403, with no self-heal and no surface saying why.
+# The only writer of /var/lib/jasper/identity.env, which is written only on a change, to
+# spare the SD card. Each good run touches CHECKED_FILE; its mtime proves to the doctor that
+# the timer runs. Readers: jasper.identity.identity_state (the allowlist) and the doctor.
 #
-# This script is the single writer of /var/lib/jasper/identity.env: a
-# small, always-fresh snapshot of the three names plus a collision flag,
-# written only when it changes so a steady speaker does not wear its SD card.
-# Each good run touches CHECKED_FILE; its mtime is the doctor's proof that
-# the timer still runs.
-# Consumers:
-#   - jasper.identity.identity_state.effective_hostnames extends the management-host
-#     allowlist behind the two HTTP guards (so a renamed speaker's UI keeps
-#     working),
-#   - jasper-doctor reports drift, so the operator is told to pick a
-#     unique name instead of silently losing a speaker.
-#
-# Deliberately an observer: it never rewrites jasper.env, never renames
-# the host, never restarts daemons (mirrors jasper-wifi-guardian's
-# stash_stale no-op philosophy — a wrong write here could fight the
-# operator mid-rename). Convergence is the operator's deliberate act
-# via scripts/rename-speaker.sh; this script makes the drift visible
-# and keeps the UI reachable meanwhile.
-#
-# Run by systemd at boot and every 5 min (jasper-identity-reconcile
-# .service + .timer — a collision happens whenever the *other* device
-# boots, not when we do). Pure bash, a handful of subprocesses, zero
-# resident RAM. Mirrors jasper-wifi-guardian's shape and test seams.
+# Only an observer: it never edits jasper.env, renames the host or restarts a daemon, because
+# that could fight a person who renames the speaker (scripts/rename-speaker.sh).
 
 set -uo pipefail
 
@@ -101,9 +77,7 @@ log() {
 }
 
 emit() {
-    # Single-line structured event for journal grep, same shape as
-    # `event=wifi_guardian.*`. `$1` is the outcome suffix; `$2` the
-    # kv-tail.
+    # $1 = the suffix of event=identity_reconcile., $2 = the key=value tail.
     if [[ -n "${2:-}" ]]; then
         printf 'event=identity_reconcile.%s %s\n' "$1" "$2" >&2
     else
@@ -111,9 +85,8 @@ emit() {
     fi
 }
 
-# Lowercase + strip one trailing dot — mirrors
-# jasper.net.http_security.normalize_host for the bash side. tr, not
-# ${v,,}: the test harness runs this under macOS bash 3.2.
+# As jasper.net.http_security.normalize_host. tr, not ${v,,}: the tests run this with macOS
+# bash 3.2.
 normalize() {
     local v="${1:-}"
     v="${v%.}"
@@ -125,21 +98,16 @@ if [[ -z "$OS_HOSTNAME" ]]; then
     emit error "reason=no_os_hostname"
     exit 0
 fi
-# `hostname` may return an FQDN on some images; the short form is what
-# Avahi bases its advertisement on.
+# Some images return an FQDN; Avahi uses the short form.
 OS_HOSTNAME="${OS_HOSTNAME%%.*}"
 
-# Avahi's effective FQDN. Reply shape: `s "jts3.local"`. If avahi or
-# busctl is unavailable (degraded boot, dev container), fall back to
-# assuming the OS hostname is advertised verbatim — the allowlist then
-# carries no *extra* names, which is exactly the pre-reconciler
-# behavior, and the doctor reports the degradation separately.
+# Without Avahi or busctl, take the OS hostname as advertised: the allowlist then gets no
+# extra name, and the doctor reports the missing daemon.
 AVAHI_FQDN_RAW="$("$BUSCTL" --timeout=3 call org.freedesktop.Avahi / \
     org.freedesktop.Avahi.Server GetHostNameFqdn 2>/dev/null || true)"
 AVAHI_HOSTNAME=""
-# Reply shape: `s "jts3.local"`. Glob match + parameter stripping
-# instead of =~ — quoted regexes behave differently under bash 3.2
-# (the macOS test harness) vs 5.x (the Pi).
+# Reply shape: `s "jts3.local"`. A glob, not =~: quoted regexes differ between bash 3.2 (the
+# macOS tests) and 5.x.
 if [[ "$AVAHI_FQDN_RAW" == 's "'*'"' ]]; then
     _fqdn="${AVAHI_FQDN_RAW#s \"}"
     _fqdn="${_fqdn%\"}"
@@ -149,23 +117,18 @@ AVAHI_AVAILABLE=1
 if [[ -z "$AVAHI_HOSTNAME" ]]; then
     AVAHI_AVAILABLE=0
     AVAHI_HOSTNAME="${OS_HOSTNAME}.local"
-    # Emission happens below, gated on change — a dev box with no
-    # avahi must not write this line to the journal every 5 minutes.
+    # Logged below, and only on a change: not every 5 minutes on a box without Avahi.
 fi
 
-# The *intended* identity. grep, don't source: jasper.env is large,
-# operator-owned, and executing it from a root timer would be a new
-# failure surface. Last assignment wins, mirroring how systemd's
-# EnvironmentFile layering resolves duplicates.
+# grep, never source: a person owns jasper.env, and root must not execute it from a timer.
+# The last assignment wins, as in systemd's EnvironmentFile=.
 CONFIGURED_HOSTNAME=""
 if [[ -f "$JASPER_ENV_FILE" ]]; then
     CONFIGURED_HOSTNAME="$(grep -E '^JASPER_HOSTNAME=' "$JASPER_ENV_FILE" \
         2>/dev/null | tail -n1 | cut -d= -f2- || true)"
     CONFIGURED_HOSTNAME="${CONFIGURED_HOSTNAME%$'\r'}"
-    # Strip one matched pair of surrounding quotes, mirroring
-    # jasper.platform.env_file.parse_env_mapping — a hand-edited
-    # JASPER_HOSTNAME="x.local" must not read as a different hostname
-    # than the Python side sees (it would flag drift forever).
+    # Strip one pair of quotes, as jasper.platform.env_file.parse_env_mapping does: a
+    # hand-edited JASPER_HOSTNAME="x.local" would otherwise read as drift forever.
     case "$CONFIGURED_HOSTNAME" in
         \"*\") CONFIGURED_HOSTNAME="${CONFIGURED_HOSTNAME#\"}"
                CONFIGURED_HOSTNAME="${CONFIGURED_HOSTNAME%\"}" ;;
@@ -174,27 +137,21 @@ if [[ -f "$JASPER_ENV_FILE" ]]; then
     esac
     CONFIGURED_HOSTNAME="$(normalize "$CONFIGURED_HOSTNAME")"
 fi
-# Unset means "code default": jts.local. Record the resolved value so
-# consumers never re-derive the default.
+# The code's default, so that readers never derive it again.
 [[ -z "$CONFIGURED_HOSTNAME" ]] && CONFIGURED_HOSTNAME="jts.local"
 
-# Collision: Avahi is advertising something other than `<os>.local`.
 AVAHI_BASE="${AVAHI_HOSTNAME%.local}"
 COLLISION=0
 if [[ "$AVAHI_BASE" != "$OS_HOSTNAME" ]]; then
     COLLISION=1
 fi
 
-# Drift: the intended identity doesn't match what the LAN resolves.
-# Covers both a stale JASPER_HOSTNAME after a manual hostnamectl rename
-# and the collision case above.
+# Drift: a stale JASPER_HOSTNAME after a manual rename, or the collision above.
 DRIFT=0
 if [[ "$CONFIGURED_HOSTNAME" != "$AVAHI_HOSTNAME" ]]; then
     DRIFT=1
 fi
 
-# Built once so the change detection below compares exactly what gets
-# persisted.
 IDENTITY_BODY="JASPER_IDENTITY_OS_HOSTNAME=${OS_HOSTNAME}
 JASPER_IDENTITY_AVAHI_HOSTNAME=${AVAHI_HOSTNAME}
 JASPER_IDENTITY_CONFIGURED_HOSTNAME=${CONFIGURED_HOSTNAME}
@@ -202,12 +159,8 @@ JASPER_IDENTITY_AVAHI_AVAILABLE=${AVAHI_AVAILABLE}
 JASPER_IDENTITY_COLLISION=${COLLISION}
 JASPER_IDENTITY_DRIFT=${DRIFT}"
 
-# Journal discipline: this runs every 5 minutes forever, so in steady
-# state it must be SILENT — events record transitions; the persistent
-# state lives in the file and the doctor.
-# CHANGED also covers the first run (no previous file). Manual runs
-# (`--reason manual`) always log: an operator invoking the script by
-# hand is asking for the answer.
+# This runs every 5 minutes, so the steady state must be SILENT: events record changes.
+# A manual run always logs.
 CHANGED=1
 if [[ -f "$IDENTITY_FILE" ]]; then
     PREV_BODY="$(grep -E '^JASPER_IDENTITY_' "$IDENTITY_FILE" 2>/dev/null || true)"
@@ -216,11 +169,8 @@ fi
 VERBOSE=$CHANGED
 [[ "$REASON" == "manual" ]] && VERBOSE=1
 
-# Atomic write: fixed-name tmp + mv in the same directory, mode 0644
-# (no secrets — hostnames are broadcast on the LAN by definition). The
-# fixed `.tmp` name self-overwrites, so a run killed mid-write can
-# never accumulate litter the way unique mktemp names would; the timer
-# serializes runs, so there is no concurrent writer to race.
+# A fixed .tmp name: a run that is killed leaves at most one file. The timer serializes the
+# runs, so there is no other writer. 0644: hostnames are not secret.
 if [[ "$CHANGED" == "1" ]]; then
     IDENTITY_DIR="$(dirname "$IDENTITY_FILE")"
     if ! mkdir -p "$IDENTITY_DIR" 2>/dev/null; then
@@ -258,9 +208,6 @@ if [[ "$AVAHI_AVAILABLE" == "0" ]]; then
     emit avahi_unavailable "fallback=${AVAHI_HOSTNAME}"
 fi
 if [[ "$COLLISION" == "1" ]]; then
-    # Loud: another device on the LAN owns our name. The allowlist
-    # keeps the renamed UI reachable (it reads the file we just
-    # wrote); the household still needs to pick a unique name.
     emit collision "os=${OS_HOSTNAME} avahi=${AVAHI_HOSTNAME}"
 elif [[ "$DRIFT" == "1" ]]; then
     emit drift "configured=${CONFIGURED_HOSTNAME} avahi=${AVAHI_HOSTNAME}"

@@ -3,20 +3,17 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# jasper-outputd.service's ExecStopPost. Exit 78 is held by
-# RestartPreventExitStatus=, so systemd will not retry it: record the park the
-# doctor and /state read. It runs and starts no reconcile pass (ADR-0409).
-# Fail-open: always exits 0.
+# ExecStopPost= of jasper-outputd.service. systemd does not retry exit 78, so record the
+# park for the doctor and /state. Starts no reconcile pass (ADR-0409). Always exits 0.
 
 set -uo pipefail
 
 RESULT="${SERVICE_RESULT:-unknown}"
 STATUS="${EXIT_STATUS:-}"
 CONFIG_EXIT_STATUS=78
-# Deliberately OUTSIDE RuntimeDirectory=jasper-outputd: systemd removes that
-# directory when the unit stops without a restart, which is exactly the park
-# this record reports. jasper-outputd.service's ExecStartPost removes it when
-# outputd next reaches READY; jasper/control/outputd_failure_reconcile_state.py reads it.
+# OUTSIDE RuntimeDirectory=jasper-outputd: systemd removes that when the unit stops without
+# a restart, which is the park. ExecStartPost= removes this record at the next READY;
+# jasper/control/outputd_failure_reconcile_state.py reads it.
 PARK_RECORD="${JASPER_OUTPUTD_RECONCILE_PARK_STATE:-/run/jasper-outputd-failure-reconcile.park}"
 
 log() {
@@ -31,7 +28,7 @@ if [[ "$STATUS" != "$CONFIG_EXIT_STATUS" ]]; then
 fi
 
 tmp="${PARK_RECORD}.tmp.$$"
-# tempfile+rename so a reader never sees a truncated record.
+# A reader never sees a truncated record.
 {
     printf 'parked_at=%s\n' "$(date +%s)"
     printf 'exit_status=%s\n' "$STATUS"

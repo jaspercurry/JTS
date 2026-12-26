@@ -4,15 +4,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# Apply the mixer pins the classified output DAC profile declares, so neither
-# an `alsactl restore` nor a driver that writes no defaults of its own leaves a
-# hardware gain stage anywhere but its pin.
+# Applies the mixer pins of the classified output DAC profile, so that neither `alsactl
+# restore` nor a driver without defaults leaves a hardware gain stage off its pin.
 #
-# The registry owns WHICH controls are pinned and to what, the reconciler's
-# /run record owns WHICH CARD carries them: one interpreter resolves both into
-# ready-made `amixer` arguments — dB targets through the same
-# jasper.output.classify conversion the doctor verifies with — and this script
-# only runs them.
+# One interpreter turns the registry (WHICH controls, to what) and the reconciler's /run
+# record (WHICH CARD) into ready `amixer` arguments; this script only runs them.
 
 set -uo pipefail
 
@@ -33,9 +29,8 @@ if ! command -v "$PYTHON" >/dev/null 2>&1; then
     exit 0
 fi
 
-# One tab-separated line per pin: card, control name, then the `amixer`
-# arguments. The resolver names its own skip/failure reasons on stderr, which
-# is why that stream is deliberately not swallowed.
+# One tab-separated line per pin: card, control name, then the `amixer` arguments. The
+# resolver writes its skip and failure reasons to stderr, so that stream stays open.
 pins="$("$PYTHON" - <<'PY'
 import subprocess
 import sys

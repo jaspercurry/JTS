@@ -4,14 +4,9 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# Request output-hardware reconciliation from udev hotplug events.
-#
-# The generic audio-hardware udev rule uses SYSTEMD_WANTS on ALSA sound
-# control nodes, which is the right steady-state trigger for newly-added
-# cards. Some USB remove paths do not reliably activate the disappearing
-# sound device, though, so Apple-dongle removal also calls this helper
-# from the parent USB device. Keep it tiny and fail-open: udev should
-# never block on JTS recovery policy.
+# Asks for an output-hardware pass from a udev event. Some USB remove paths do not activate
+# the sound device that goes away, so the Apple-dongle rule also calls this from the parent
+# USB device. Fails open: udev must never block on this.
 
 set -uo pipefail
 

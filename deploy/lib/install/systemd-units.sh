@@ -813,8 +813,8 @@ _start_core_graph_units() {
         JASPER_CORE_GRAPH_TAIL_DEGRADED=1
     }
     systemctl restart jasper-fanin.service 2>/dev/null || true
-    # Loud but not fatal: the web page, the certificates and the doctor are how a
-    # person recovers, and a loaded 1 GB Pi can miss the 3 s STATUS probe.
+    # Loud but not fatal: the web page and the doctor are how a person recovers,
+    # and a loaded 1 GB Pi can miss the 3 s STATUS probe.
     require_outputd_ready || {
         echo "  WARN: jasper-outputd is not ready (see the STATUS-probe error above). Voice TTS may be silent until outputd recovers; check http://${JASPER_HOSTNAME:-jts.local}/system/ and 'journalctl -u jasper-outputd'. Continuing install so the web UI and doctor remain available."
         JASPER_CORE_GRAPH_TAIL_DEGRADED=1

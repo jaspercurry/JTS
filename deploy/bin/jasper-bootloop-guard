@@ -6,20 +6,13 @@
 
 # Cross-boot circuit breaker for the StartLimitAction=reboot units (ADR-0487).
 #
-# jasper-outputd and jasper-fanin escalate a restart spiral to a system
-# reboot. That is correct for a *transient* wedge, but it has no
-# cross-boot memory, so a PERMANENT daemon failure (corrupt config, dead
-# binary, half-finished deploy) reboots the Pi every few minutes forever
-# and the household can never reach jts.local to fix it. SystemSupervisor
-# solves this shape for its own reboots with persisted state; this guard
-# does the same for the unit-level reboot.
+# A reboot clears a *transient* wedge. A PERMANENT fault (corrupt config, dead
+# binary, half-finished deploy) would reboot the Pi every few minutes, and nobody
+# could reach the web pages to repair it.
 #
-# JASPER_BOOTLOOP_WINDOW_SEC / JASPER_BOOTLOOP_THRESHOLD are TEST SEAMS
-# only, not production knobs: jasper-bootloop-guard.service sets no
-# EnvironmentFile=, so in production the defaults below always apply.
-# That is deliberate — tuning a safety circuit-breaker from jasper.env
-# invites misconfiguration. If the policy ever needs to change, change
-# the defaults here.
+# JASPER_BOOTLOOP_WINDOW_SEC and JASPER_BOOTLOOP_THRESHOLD are TEST SEAMS: the unit
+# sets no EnvironmentFile=, so the defaults below always apply. A safety breaker is
+# not to be tuned from jasper.env.
 
 set -uo pipefail
 
@@ -85,17 +78,14 @@ quote_token() {
     printf '%q' "$1"
 }
 
-# Test seam: JASPER_BOOTLOOP_NOW pins the clock for deterministic
-# window math. Wall-clock (not monotonic) on purpose — the whole point
-# is surviving reboots, and CLOCK_MONOTONIC resets to ~0 each boot.
+# Wall clock, because CLOCK_MONOTONIC starts again at each boot.
 NOW="${JASPER_BOOTLOOP_NOW:-$(date +%s)}"
 if ! [[ "$NOW" =~ ^[0-9]+$ ]]; then
     emit error "reason=bad_clock now=$(quote_token "$NOW")"
     exit 0
 fi
-# Tuning knobs must be sane integers, or bash arithmetic on them
-# silently misbehaves (an unset-variable name compares as 0, which
-# would bias toward TRIPPING). Fail open to the defaults instead.
+# bash arithmetic reads the name of an unset variable as 0, which would bias
+# toward TRIPPING. Fail open to the defaults.
 if ! [[ "$WINDOW_SEC" =~ ^[0-9]+$ ]]; then
     emit error "reason=bad_window value=$(quote_token "$WINDOW_SEC") using=3600"
     WINDOW_SEC=3600
@@ -104,12 +94,9 @@ if ! [[ "$THRESHOLD" =~ ^[1-9][0-9]*$ ]]; then
     emit error "reason=bad_threshold value=$(quote_token "$THRESHOLD") using=3"
     THRESHOLD=3
 fi
-# Per-boot identity so re-running the script inside one boot (operator
-# diagnosing a loop, a unit retrigger) is idempotent — only the FIRST
-# run of a boot appends to the history. Test seam mirrors NOW's.
+# Only the FIRST run of a boot goes into the history.
 BOOT_ID="${JASPER_BOOTLOOP_BOOT_ID:-$(cat /proc/sys/kernel/random/boot_id 2>/dev/null || echo unknown)}"
 
-# ---- 1. Record this boot; prune the window -------------------------------
 
 if ! mkdir -p "$(dirname "$STATE_FILE")" 2>/dev/null; then
     emit error "reason=state_dir_unwritable dir=$(dirname "$STATE_FILE")"
@@ -121,24 +108,19 @@ seen_this_boot=0
 dropped_clock_jump=0
 if [[ -f "$STATE_FILE" ]]; then
     while IFS=' ' read -r ts bid; do
-        # Tolerate a torn/corrupt file: keep only `epoch boot_id` lines
-        # whose epoch is a plain integer inside the window; silently
-        # drop everything else (fail-open — a bad byte must reset
-        # history, never block boot).
+        # Drop each line that is not `epoch boot_id` inside the window: a bad byte
+        # must reset the history, never block the boot.
         [[ "$ts" =~ ^[0-9]+$ ]] || continue
         if (( ts > NOW )); then
-            # Future timestamp: the clock jumped (NTP not yet synced
-            # when a prior boot recorded it). Dropped + counted; one
-            # diagnostic line below.
+            # The clock jumped: an earlier boot recorded it before the NTP sync.
             dropped_clock_jump=$((dropped_clock_jump + 1))
             continue
         fi
         (( NOW - ts <= WINDOW_SEC )) || continue
         recent+=("$ts ${bid:-unknown}")
         if [[ "$bid" == "$BOOT_ID" && "$BOOT_ID" != "unknown" ]]; then
-            # A line from THIS boot already exists. ("unknown" never
-            # dedupes — if boot_id is unreadable, prefer over-counting
-            # this boot once to silently never counting again.)
+            # "unknown" never matches: to count this boot twice is better than
+            # never to count again.
             seen_this_boot=1
         fi
     done < "$STATE_FILE"
@@ -147,11 +129,7 @@ if (( ! seen_this_boot )); then
     recent+=("$NOW $BOOT_ID")
 fi
 if (( dropped_clock_jump > 0 )); then
-    # Window-pruned entries are deliberately NOT reported: aging out of
-    # the window is the designed steady state (every healthy boot more
-    # than WINDOW_SEC after the last prunes one), so a line per boot
-    # would be journal noise with no diagnostic value. A clock jump is
-    # anomalous and worth one line.
+    # Lines that aged out of the window are normal and not reported.
     emit history_dropped "reason=clock_jump count=${dropped_clock_jump}"
 fi
 
@@ -165,7 +143,6 @@ fi
 
 count="${#recent[@]}"
 
-# ---- 2. Discover the reboot-escalating units ------------------------------
 
 units=()
 for f in "$UNITS_DIR"/*.service; do
@@ -176,12 +153,8 @@ for f in "$UNITS_DIR"/*.service; do
 done
 
 json_safe() {
-    # The marker JSON below interpolates REASON and unit names into a
-    # printf template unescaped. Restrict them to a safe charset (no
-    # quote, backslash, or control character can survive) rather than
-    # escaping — the simplest option that keeps the template valid
-    # JSON. Real unit names and --reason values are already inside
-    # this set; anything else degrades to underscores.
+    # These strings go into a printf template. A safe character set (no quote,
+    # backslash or control character) keeps the JSON valid.
     printf '%s' "${1//[^A-Za-z0-9 ._:@-]/_}"
 }
 
@@ -192,8 +165,8 @@ for u in "${units[@]:-}"; do
 done
 
 write_marker() {
-    # $1 = "true"/"false" (tripped). Fail-open: a marker write failure
-    # is logged and ignored — observability must not block the boot.
+    # $1 = "true"/"false" (tripped). A failed write is logged and ignored: it must
+    # not block the boot.
     local tripped="$1"
     # $2 = "true"/"false"/"null" (whether daemon-reload loaded drop-ins).
     local reload_ok="${2:-null}"
@@ -216,7 +189,6 @@ write_marker() {
         || { rm -f "$tmp"; emit error "reason=marker_write_failed file=$MARKER_FILE"; }
 }
 
-# ---- 3. Healthy boot: arm and exit ----------------------------------------
 
 if (( count < THRESHOLD )); then
     write_marker false null
@@ -224,7 +196,6 @@ if (( count < THRESHOLD )); then
     exit 0
 fi
 
-# ---- 4. Tripped: neuter reboot escalation for THIS boot --------------------
 
 if [[ "${#units[@]}" -eq 0 ]]; then
     write_marker false null
