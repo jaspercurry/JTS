@@ -10,10 +10,10 @@ from __future__ import annotations
 import contextlib
 import logging
 from collections.abc import Iterator
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
 from typing import Any
 
-from jasper.platform.http_json import JsonAnswer, Refused, read_json_object
+from jasper.platform.http_json import JsonAnswer, QuietReads, Refused, read_json_object
 
 # Not `__name__`: one journal name for every route body, not one per mixin.
 logger = logging.getLogger(__name__)
@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 CONTROL_MAX_POST_BYTES = 4096
 
 
-class ControlHandlerMixin(BaseHTTPRequestHandler):
+class ControlHandlerMixin(QuietReads):
     """What the route mixins may use. ``server._make_handler`` binds the attributes."""
 
     _audio_health_sampler: Any

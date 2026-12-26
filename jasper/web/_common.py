@@ -76,7 +76,7 @@ from ..control.service_restart import (
 )
 from ..identity.identity_state import management_read_allowed, mutating_request_allowed
 from jasper.platform.atomic_io import locked_transform_env_file
-from jasper.platform.http_json import Refused, answer_json, read_json_object
+from jasper.platform.http_json import QuietReads, Refused, answer_json, read_json_object
 from jasper.platform.log_event import log_event
 from ..grouping import config as grouping_config, effective_role
 from jasper.platform.secret_redaction import redact_secrets
@@ -690,7 +690,7 @@ def dispatch_post(
     _answer(handler, route)
 
 
-class WizardHandler(BaseHTTPRequestHandler):
+class WizardHandler(QuietReads):
     """One wizard page's handler. Callables are read off the class, so a function
     attribute stays unbound."""
 

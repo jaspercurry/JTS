@@ -636,6 +636,19 @@ def test_page_access_log_drops_the_query_under_the_page_logger(make_handler, cap
     assert "/callback" in record.getMessage()
 
 
+@pytest.mark.parametrize(("command", "code", "lines"), [
+    ("GET", 200, 0), ("GET", 404, 1), ("POST", 200, 1),
+])
+def test_page_access_log_skips_only_a_read_that_worked(command, code, lines, caplog):
+    handler_cls = web_main._make_host({})
+    h = handler_cls.__new__(handler_cls)
+    h.address_string = lambda: "127.0.0.1"
+    h.command, h.requestline = command, f"{command} /state HTTP/1.1"
+    with caplog.at_level(logging.INFO):
+        h.log_request(code)
+    assert len(caplog.records) == lines
+
+
 # Source-level tripwires for the wizards that have no route table.
 # Removal condition: delete them when every wizard is in _TABLED_WIZARD_FACTORIES.
 
