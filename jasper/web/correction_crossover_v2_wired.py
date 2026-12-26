@@ -135,7 +135,7 @@ def build_v2_wired_run_and_consume(
                     signals=signals, admit=admit,
                     gain_ceiling_db=conductor.measure_gain_ceiling_db,
                 )
-            except BaseException as exc:  # noqa: BLE001 - record the restore on every terminal arm
+            except BaseException as exc:  # record the restore on every terminal arm
                 with _terminal_persist(exc, persist="execution_result", session_id=session_id):
                     record_restore()
                 raise
@@ -146,7 +146,7 @@ def build_v2_wired_run_and_consume(
                 code = result.reason if result.reason in REASON_REGISTRY else "internal_error"
                 detail = result.detail if code == result.reason else ": ".join(filter(None, (result.reason, result.detail)))
                 raise CrossoverV2Refused(failure_message(code, detail=detail, failed_roles=result.failed_roles), code=code)
-        except BaseException as exc:  # noqa: BLE001 - persist every terminal arm
+        except BaseException as exc:  # persist every terminal arm
             code = publish_failure(exc)
             detail = result.detail if result is not None else ""
             with _terminal_persist(exc, persist="terminal_failure", session_id=session_id):
@@ -159,7 +159,7 @@ def build_v2_wired_run_and_consume(
                 v2state.persist_conductor_state(
                     conductor, failure_code=fault or None,
                     failure_detail=result.detail if fault else "", failure_roles=result.failed_roles if fault else ())
-            except BaseException as exc:  # noqa: BLE001 - publish persistence faults
+            except BaseException as exc:  # publish persistence faults
                 publish_failure(exc)
                 raise
 

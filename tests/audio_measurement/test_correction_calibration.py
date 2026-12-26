@@ -232,7 +232,7 @@ def test_the_vendor_opener_refuses_a_redirect_off_its_own_https_host():
     reached: list[str] = []
 
     class Redirecting(http.server.BaseHTTPRequestHandler):
-        def do_GET(self):  # noqa: N802 - the stdlib's name
+        def do_GET(self):  # the stdlib's name
             if self.path == "/cal.txt":
                 self.send_response(302)
                 self.send_header("Location", f"http://127.0.0.1:{self.server.server_port}/moved.txt")

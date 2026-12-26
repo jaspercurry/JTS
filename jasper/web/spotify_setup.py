@@ -661,7 +661,7 @@ def _resolve_playlist_name(sp, uri: str) -> str | None:
         return None
     try:
         info = sp.playlist(pid, fields="name")
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         http_status = getattr(e, "http_status", None)
         if http_status == 404:
             logger.info(
@@ -907,7 +907,7 @@ def _exchange_and_finish(
     account_name, verifier, challenge = entry
     try:
         _exchange_code(cfg, account_name, code, verifier, challenge)
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         logger.warning(
             "oauth exchange failed: %s", redact_secrets(str(e))
         )
@@ -1019,7 +1019,7 @@ def _handle_playlist_add(
         )
     try:
         name = _resolve_playlist_name(sp, uri)
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         logger.info("playlist add lookup failed for %s: %s", uri, e)
         raise Refused("Spotify couldn't find that playlist", render=page) from e
     if not name:

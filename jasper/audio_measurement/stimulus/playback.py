@@ -142,7 +142,7 @@ async def _wait_and_read_diagnostic_tail(
         stderr_task.cancel()
         stderr_task.add_done_callback(_consume_task_result)
         raise
-    except Exception as exc:  # noqa: BLE001 -- process waits can fail arbitrarily
+    except Exception as exc:  # process waits can fail arbitrarily
         stderr_task.cancel()
         stderr_task.add_done_callback(_consume_task_result)
         raise _ProcessWaitFailure from exc

@@ -31,7 +31,7 @@ def active_lane_channels_for_dac(run: Pass, dac_id: str) -> tuple[int | None, bo
     try:
         width = dac_registry.active_outputd_lane_channels_for(dac_id)
         known = dac_registry.is_known_profile_id(dac_id)
-    # noqa reason: three-valued by design — a probe that failed for any reason
+    # three-valued by design — a probe that failed for any reason
     # answers "no answer", which the caller reports as the transient it is.
     except Exception:  # noqa: BLE001
         run.mark_degraded()
@@ -48,7 +48,7 @@ def final_edge_format_for_dac(run: Pass, dac_id: str) -> str:
         return ""
     try:
         fmt = dac_registry.final_edge_format_for(dac_id)
-    # noqa reason: any failure preserves the previous edge format; writing a
+    # any failure preserves the previous edge format; writing a
     # guess would silently narrow a wide DAC edge.
     except Exception:  # noqa: BLE001
         run.mark_degraded()

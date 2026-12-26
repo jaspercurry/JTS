@@ -29,7 +29,7 @@ def _ha(answers, *, certfile=None):
     seen: list[tuple[str, str | None]] = []
 
     class Handler(BaseHTTPRequestHandler):
-        def do_GET(self):  # noqa: N802
+        def do_GET(self):
             seen.append((self.path, self.headers.get("Authorization")))
             answer = answers.get(self.path, (404, {}))
             if callable(answer):

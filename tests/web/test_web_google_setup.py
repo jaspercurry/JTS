@@ -700,7 +700,7 @@ def userinfo_servers():
         def log_message(self, *a):
             pass
 
-        def do_GET(self):  # noqa: N802
+        def do_GET(self):
             hits.append({k.lower(): v for k, v in self.headers.items()})
             body = b'{"email": "a@b.c", "pad": "%s"}' % (
                 b"x" * max(0, int(self.path.lstrip("/") or 0))
@@ -717,7 +717,7 @@ def userinfo_servers():
         def log_message(self, *a):
             pass
 
-        def do_GET(self):  # noqa: N802
+        def do_GET(self):
             self.send_response(302)
             self.send_header("Location", sink_url)
             self.send_header("Content-Length", "0")

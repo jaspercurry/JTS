@@ -719,7 +719,7 @@ class WakeLoop:
         except InputAdmissionClosed:
             await self._wake_telemetry.stage("late_cancel")
             await self._wake_telemetry.outcome("late_cancel", "acquire")
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             logger.exception("turn acquire failed: %s", e)
             log_event(
                 logger,
@@ -1083,7 +1083,7 @@ class WakeLoop:
             return "OK"
         except InputAdmissionClosed as error:
             return error.result
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             logger.exception("manual session start failed: %s", e)
             await self._cleanup_failed_begin_logged()
             self._spawn_manual_refusal_cue(self._connection_failure_cue_slug())

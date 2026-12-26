@@ -366,7 +366,7 @@ def _action(fn: Callable[[dict[str, Any]], JsonAnswer]) -> RouteFn:
             return fn(body)
         except Refused:
             raise
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             logger.exception("POST %s failed", path)
             payload: dict[str, Any] = {"error": str(e)}
             if path == "/power":
@@ -481,7 +481,7 @@ def _make_handler(*, idle_hold=systemd.no_hold) -> type[WizardHandler]:
                 ):
                     if not self._sse_write(event):
                         return
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:
                 logger.exception("device stream failed")
                 self._sse_write({"action": "error", "message": str(e)})
 
@@ -492,7 +492,7 @@ def _make_handler(*, idle_hold=systemd.no_hold) -> type[WizardHandler]:
                 for event in stream:
                     if not self._sse_write(event):
                         return
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:
                 logger.exception("pair stream failed")
                 self._sse_write({"stage": "error", "message": str(e)})
             finally:

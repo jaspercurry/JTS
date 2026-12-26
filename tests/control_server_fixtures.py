@@ -222,7 +222,7 @@ def server_with_coordinator(monkeypatch):
     monkeypatch.setattr(volume_ops, "with_coordinator", fake_with_coordinator)
     monkeypatch.setattr(volume_ops, "read_volume_state", fake.get_volume_state)
 
-    async def fake_mux_status(*args, **kwargs):  # noqa: ARG001
+    async def fake_mux_status(*args, **kwargs):
         return None
 
     import jasper.control.handlers.volume as volume_mod

@@ -313,7 +313,7 @@ class Reconcile:
         self.stop("jasper-voice.service", "jasper-aec-bridge.service")
         try:
             self.chip_lane()
-        except Exception:  # noqa: BLE001 - re-raised below
+        except Exception:  # re-raised below
             # Never end under the validating marker; start voice only once its
             # env names the mic, not the unfed bridge socket (non-negotiable 6,
             # ADR-0340).

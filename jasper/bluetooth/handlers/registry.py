@@ -19,7 +19,7 @@ REGISTRY: list[BluetoothHandler] = [
 ]
 
 
-def pick(device) -> BluetoothHandler:  # noqa: ANN001
+def pick(device) -> BluetoothHandler:
     for h in REGISTRY:
         if h.applies_to(device):
             return h

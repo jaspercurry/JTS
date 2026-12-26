@@ -446,7 +446,7 @@ def start_web_audition_holder(state: dict[str, Any], camilla_factory: Callable[[
         entered = True
         thread = threading.Thread(target=worker, daemon=True, name="speaker-audition")
         thread.start()
-    except Exception:  # noqa: BLE001 - restore every holder setup failure (ADR-0329)
+    except Exception:  # restore every holder setup failure (ADR-0329)
         try:
             if entered:
                 hold.__exit__(None, None, None)

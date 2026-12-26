@@ -580,7 +580,7 @@ class OpenAILiveConnection(BaseLiveConnection):
                 turn._sender = asyncio.create_task(turn._send_audio_stream())
                 turn._sender.add_done_callback(lambda task: turn._on_connection_lost() if not task.cancelled() and task.exception() else None)
                 return turn
-            except BaseException as exc:  # noqa: BLE001 — release the socket on cancellation and redact SDK failures
+            except BaseException as exc:  # release the socket on cancellation and redact SDK failures
                 try:
                     await self._teardown_session()
                 finally:
@@ -616,7 +616,7 @@ class OpenAILiveConnection(BaseLiveConnection):
             self._active_turn = turn
             try:
                 await self._open_session(will_retry=lambda exc: self._retry_open(exc, attempt))
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 if not self._retry_open(exc, attempt):
                     raise
                 self._on_reconnect_attempt_failed(exc, attempt, True)

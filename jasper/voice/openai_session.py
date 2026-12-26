@@ -552,7 +552,7 @@ class OpenAIRealtimeConnection(BaseLiveConnection):
         cm = connect_call(model=self._model)
         try:
             conn = await cm.__aenter__()
-        except Exception:  # noqa: BLE001
+        except Exception:
             with contextlib.suppress(Exception):
                 await cm.__aexit__(None, None, None)
             raise
@@ -581,7 +581,7 @@ class OpenAIRealtimeConnection(BaseLiveConnection):
                         ))
                 else:
                     raise ConnectionError("session closed before setup acknowledgement")
-        except BaseException as e:  # noqa: BLE001
+        except BaseException as e:
             if isinstance(e, TimeoutError):
                 e.args = ("session setup acknowledgement timed out",)
             log_event(

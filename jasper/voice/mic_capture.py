@@ -187,7 +187,7 @@ class MicCapture:
         self._queue: _CaptureQueue | None = None
         self._stream: sd.InputStream | None = None
 
-    def _callback(self, indata, frames, time_info, status):  # noqa: ARG002
+    def _callback(self, indata, frames, time_info, status):
         if status:
             logger.debug("mic status: %s", status)
         if self._queue is None:
@@ -227,7 +227,7 @@ class MicCapture:
                 callback=self._callback,
             )
             self._stream.start()
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             if self._stream is not None:
                 with suppress(Exception):
                     self._stream.close()
@@ -241,7 +241,7 @@ class MicCapture:
         if stream is not None:
             try:
                 stream.stop()
-            except BaseException:  # noqa: BLE001
+            except BaseException:
                 with suppress(Exception):
                     stream.close()
                 raise
@@ -287,7 +287,7 @@ class UdpMicCapture:
                 lambda: _UdpMicProtocol(queue),
                 local_addr=(self._host, self._port),
             )
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             logger.error(
                 "UdpMicCapture bind failed: host=%s port=%d exc=%s: %s",
                 self._host, self._port, type(e).__name__, e,

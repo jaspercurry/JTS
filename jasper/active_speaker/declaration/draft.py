@@ -354,7 +354,7 @@ def normalise_driver_research(
         return None
     raw = _mapping(raw, "driver_research")
     research_schema_version = raw.get("artifact_schema_version")
-    if type(research_schema_version) is not int or research_schema_version != DRIVER_RESEARCH_RESULT_SCHEMA_VERSION:  # noqa: E721
+    if type(research_schema_version) is not int or research_schema_version != DRIVER_RESEARCH_RESULT_SCHEMA_VERSION:
         raise ActiveSpeakerDesignDraftError(
             f"driver_research.artifact_schema_version must be {DRIVER_RESEARCH_RESULT_SCHEMA_VERSION}{REIMPORT_RESEARCH}",
             code="research_version_unsupported",
@@ -739,7 +739,7 @@ def _read_design_draft(target: Path) -> dict[str, Any]:
         )]
         return out
     if (
-        type(raw.get("artifact_schema_version")) is not int  # noqa: E721
+        type(raw.get("artifact_schema_version")) is not int
         or raw.get("artifact_schema_version") != SCHEMA_VERSION
         or raw.get("kind") != DESIGN_DRAFT_KIND
     ):

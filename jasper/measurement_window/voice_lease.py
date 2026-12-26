@@ -521,7 +521,7 @@ class MeasurementHold:
                     deadline_monotonic=deadline_monotonic,
                     resume_meter=resume_meter,
                 )
-            except BaseException as error:  # noqa: BLE001 - a cancelled caller never sees it
+            except BaseException as error:  # a cancelled caller never sees it
                 log_event(
                     logger,
                     "measurement.rollback_failed",

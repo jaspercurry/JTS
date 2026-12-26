@@ -700,7 +700,7 @@ async def apply_dsp_config(
                             state.room_peq_count = metadata["room_peq_count"]
                         if "sound_filter_count" in metadata:
                             state.sound_filter_count = metadata["sound_filter_count"]
-                except Exception as e:  # noqa: BLE001
+                except Exception as e:
                     state.prepare_error = str(e)
                     # Half a graph is no evidence, unlike a rejected one.
                     _abandon_candidate(state, candidate_restore)
@@ -752,7 +752,7 @@ async def apply_dsp_config(
                 ok = await load_config(str(candidate))
                 if not ok:
                     raise RuntimeError("CamillaDSP rejected candidate config path")
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:
                 state.load_error = str(e)
                 raise await rolled_back(
                     "load_failed", f"CamillaDSP reload failed: {e}",
@@ -767,7 +767,7 @@ async def apply_dsp_config(
                         raise RuntimeError(
                             f"active config is {active}, expected {candidate}"
                         )
-                except Exception as e:  # noqa: BLE001
+                except Exception as e:
                     state.confirm_error = str(e)
                     raise await rolled_back(
                         "confirm_failed", f"CamillaDSP reload confirmation failed: {e}",
@@ -776,7 +776,7 @@ async def apply_dsp_config(
             state.phase = "persist"
             try:
                 await _maybe_call(persist)
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:
                 state.persist_error = str(e)
                 raise await rolled_back(
                     "persist_failed",

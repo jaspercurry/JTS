@@ -333,7 +333,7 @@ class GeminiLiveConnection(BaseLiveConnection):
             sent = await self._send_realtime_input(turn, activity_start=types.ActivityStart())
             if not sent or not self._owns_turn(turn):
                 raise RuntimeError("Gemini session changed during turn acquisition")
-        except BaseException:  # noqa: BLE001
+        except BaseException:
             # Roll the slot back, or every later acquire_turn() gets "a turn is
             # already active".
             if self._active_turn is turn:
@@ -458,7 +458,7 @@ class GeminiLiveConnection(BaseLiveConnection):
             if session.setup_complete is None:
                 await self._close_with_timeout(session)
                 raise RuntimeError("Gemini session has no setup acknowledgement")
-        except BaseException:  # noqa: BLE001
+        except BaseException:
             await self._close_cm_with_timeout(cm)
             raise
         self._session_cm = cm

@@ -213,7 +213,7 @@ class CamillaController:
                         client.connect()
                     finally:
                         websocket.setdefaulttimeout(previous_timeout)
-            except BaseException:  # noqa: BLE001
+            except BaseException:
                 if self._client is client:
                     self._client = None
                 raise
@@ -369,7 +369,7 @@ class CamillaController:
             started = time.monotonic()
             try:
                 result = await self._run_attempt(fn)
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:
                 self._client = None
                 error = _transport_error(e)
                 # Age from before the attempt: a timeout takes longer to surface
@@ -402,7 +402,7 @@ class CamillaController:
                 )
                 try:
                     result = await self._run_attempt(fn)
-                except Exception as e2:  # noqa: BLE001
+                except Exception as e2:
                     self._client = None
                     error = _transport_error(e2)
                     rejected = isinstance(error, CamillaConfigRejected)

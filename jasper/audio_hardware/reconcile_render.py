@@ -121,7 +121,7 @@ def render_ring_conf_if_needed(run: Pass) -> None:
             output_topology=run.output_topology_path,
             topology=run.saved_topology(),
         )
-    # noqa reason: the conf.d render is best-effort — a failure leaves the
+    # the conf.d render is best-effort — a failure leaves the
     # shipped wire in place and must not abort a hardware reconcile.
     except Exception as exc:  # noqa: BLE001
         run.log(
@@ -213,7 +213,7 @@ def converge_runtime_graph(run: Pass) -> bool:
             ),
             write_statefile=True,
         )
-    # noqa reason: a convergence that cannot decide fails the pass through its
+    # a convergence that cannot decide fails the pass through its
     # own return, and the unproved stamp blocks CamillaDSP at boot.
     except Exception as exc:  # noqa: BLE001
         run.mark_degraded()

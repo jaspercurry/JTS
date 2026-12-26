@@ -96,7 +96,7 @@ async def test_bus_outage_speaks_error(harness, trial: int, monkeypatch) -> None
     # failure sentinel), which `get_arrivals` turns into a TransitError
     # when no stop has a cache. Patched at the class level before the
     # harness builds its BusClient inside ask().
-    async def _always_fail(self, stop_id):  # noqa: ANN001
+    async def _always_fail(self, stop_id):
         return None
 
     monkeypatch.setattr(BusClient, "_fetch_for_stop", _always_fail)

@@ -93,13 +93,13 @@ class TuningSession:
             if outcome.played and proven_level_db is not None:
                 try:
                     record_id = await resilient_restore(self._bank(spec, outcome, proven_level_db, graph_fingerprint))
-                except Exception as bank_failure:  # noqa: BLE001 - the stop outranks it, see _attach_first
+                except Exception as bank_failure:  # the stop outranks it, see _attach_first
                     if interruption is None:
                         raise
                     _attach_first(interruption, bank_failure)
             elif outcome.played:
                 incident = incident or UNPROVEN_LEVEL
-        except BaseException as exc:  # noqa: BLE001 - named on the event, then re-raised
+        except BaseException as exc:  # named on the event, then re-raised
             error = type(exc).__name__
             raise
         finally:

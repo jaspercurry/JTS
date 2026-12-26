@@ -48,7 +48,7 @@ def _read_peer_id(path: str | None = None) -> str:
             return f.read().strip()
     except OSError:
         return ""
-    except Exception:  # noqa: BLE001 — identity reads must never raise
+    except Exception:  # identity reads must never raise
         logger.debug("identity: unexpected error reading %s", target, exc_info=True)
         return ""
 
@@ -59,12 +59,12 @@ def _resolve_room() -> str:
         room = speaker_name.runtime_room()
         if room:
             return room
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("identity: runtime_room failed", exc_info=True)
 
     try:
         return speaker_name.default_room()
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("identity: default_room failed", exc_info=True)
         return ""
 
@@ -105,7 +105,7 @@ def read_identity() -> SpeakerIdentity:
     """Resolve this speaker's identity. Never raises."""
     try:
         name = speaker_name.runtime_name()
-    except Exception:  # noqa: BLE001 — a bad name read must not break callers
+    except Exception:  # a bad name read must not break callers
         logger.debug("identity: runtime_name failed", exc_info=True)
         name = speaker_name.DEFAULT_SPEAKER_NAME
 

@@ -318,7 +318,7 @@ def _join_capture_locked(index: int, attempt: int, run_id: str | None) -> dict[s
     kind, idle_hold = pending
     try:
         return _run_capture(kind, idle_hold=idle_hold, claimed=claimed)
-    except Exception as exc:  # noqa: BLE001 - publish admission faults, then propagate
+    except Exception as exc:  # publish admission faults, then propagate
         if kind.position_gate is not None:
             envelope = refusal_envelope(exc)
             if not envelope["code"]:

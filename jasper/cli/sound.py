@@ -52,7 +52,7 @@ def _cmd_reconcile_current_dsp(args: argparse.Namespace) -> int:
                 force=args.force,
             )
         )
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         if not args.fail_open:
             raise
         payload = {

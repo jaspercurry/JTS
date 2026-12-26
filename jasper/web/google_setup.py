@@ -567,7 +567,7 @@ class _RefuseRedirect(urllib.request.HTTPRedirectHandler):
     token to whatever host the reply named (non-negotiable 3). Returning
     None leaves the 3xx to the default error handler, which raises."""
 
-    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001, ANN201, D102
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
 
@@ -648,7 +648,7 @@ def _get_callback(cfg: dict[str, Any], handler: BaseHTTPRequestHandler) -> Flash
     account_name, verifier = entry
     try:
         _exchange_code(cfg, account_name, code, verifier, creds)
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         logger.warning(
             "oauth exchange failed: %s", redact_secrets(str(e))
         )
@@ -717,7 +717,7 @@ def _post_start(
             prompt="consent",
             include_granted_scopes="true",
         )
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         logger.warning(
             "authorize-url build failed: %s", redact_secrets(str(e))
         )

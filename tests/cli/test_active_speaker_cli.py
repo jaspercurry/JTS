@@ -468,7 +468,7 @@ def _reemit_texts() -> dict[str, object]:
 
     from jasper.cli.active_speaker import build_parser
 
-    for action in build_parser()._subparsers._group_actions:  # noqa: SLF001
+    for action in build_parser()._subparsers._group_actions:
         choices = getattr(action, "choices", None)
         if not isinstance(choices, dict) or "baseline-reemit" not in choices:
             continue
@@ -476,7 +476,7 @@ def _reemit_texts() -> dict[str, object]:
         help_text = next(
             (
                 pseudo.help or ""
-                for pseudo in action._choices_actions  # noqa: SLF001
+                for pseudo in action._choices_actions
                 if pseudo.dest == "baseline-reemit"
             ),
             "",
@@ -489,7 +489,7 @@ def test_baseline_reemit_text_never_names_an_endpoint_argparse_rejects() -> None
     """`help=` AND `description=` may only name endpoints the parser accepts."""
     texts = _reemit_texts()
     endpoint = next(
-        action for action in texts["_sub"]._actions  # noqa: SLF001
+        action for action in texts["_sub"]._actions
         if "--endpoint" in getattr(action, "option_strings", ())
     )
     legal = set(endpoint.choices or ())

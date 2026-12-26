@@ -157,10 +157,10 @@ class _ControlHandler(
 ):
     """Request guards and dispatch around the concern route mixins."""
 
-    def log_message(self, fmt: str, *args: Any) -> None:  # noqa: A003
+    def log_message(self, fmt: str, *args: Any) -> None:
         logger.info("%s - %s", self.address_string(), fmt % args)
 
-    def log_request(  # noqa: A003
+    def log_request(
         self, code: int | str = "-", size: int | str = "-",
     ) -> None:
         # Every open page polls GETs, some of them each 500 ms, so log only a
@@ -252,10 +252,10 @@ class _ControlHandler(
     # LAST. An unknown path under a hostile Host/Origin is then rejected by the
     # guard (403/400/413) before it can 404.
 
-    def do_GET(self) -> None:  # noqa: N802
+    def do_GET(self) -> None:
         answer_json(self, _ControlHandler._get)
 
-    def do_POST(self) -> None:  # noqa: N802
+    def do_POST(self) -> None:
         answer_json(self, _ControlHandler._post)
 
     def _get(self) -> Any:

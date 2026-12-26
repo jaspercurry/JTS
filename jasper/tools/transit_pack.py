@@ -49,7 +49,7 @@ class ActiveTransit:
                 continue
             try:
                 await aclose()
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.exception(
                     "transit client %s aclose failed during shutdown",
                     type(client).__name__,
@@ -73,7 +73,7 @@ def active_transit(env: Mapping[str, str]) -> ActiveTransit:
         pid = getattr(provider, "id", type(provider).__name__)
         try:
             client = provider.build_client(env)
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.exception(
                 "transit provider %s build_client failed; skipping it", pid,
             )
@@ -86,7 +86,7 @@ def active_transit(env: Mapping[str, str]) -> ActiveTransit:
         provider_ids.append(pid)
         try:
             tools.extend(TRANSIT_TOOL_FACTORIES[pid](client))
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.exception(
                 "transit provider %s tool factory failed; skipping its tools",
                 pid,

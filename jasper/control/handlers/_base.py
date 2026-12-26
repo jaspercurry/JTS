@@ -47,6 +47,6 @@ def refusing_failure(label: str) -> Iterator[None]:
         yield
     except Refused:
         raise
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         logger.exception("%s failed", label)
         raise Refused(str(e), 502) from e

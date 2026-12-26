@@ -309,7 +309,7 @@ def test_usb_host_mic_selects_plan_beam_without_changing_voice_gain(
     _run_loop(_frames(1), chip150=chip150, chip210=chip210, config=config)
 
     gain_lin = 10.0 ** (6.0 / 20.0)
-    gained = lambda frames: [  # noqa: E731
+    gained = lambda frames: [
         aec_bridge._apply_mic_output_gain(f, gain_lin)[0] for f in frames
     ]
     assert quiet_loop.sent_to(AEC_ON_PORT) == [b"".join(gained(chip150))]

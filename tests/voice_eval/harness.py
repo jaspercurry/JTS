@@ -244,14 +244,14 @@ async def _release_test_registry(test_state: dict[str, object]) -> None:
     if sched is not None:
         try:
             await sched.stop()  # type: ignore[union-attr]
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.warning("voice-eval: timer scheduler stop raised",
                            exc_info=True)
     active_transit = test_state.get("active_transit")
     if active_transit is not None:
         try:
             await active_transit.aclose()  # type: ignore[union-attr]
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.warning("voice-eval: active_transit aclose raised",
                            exc_info=True)
     timer_store = test_state.get("timer_store")
@@ -267,7 +267,7 @@ async def _release_test_registry(test_state: dict[str, object]) -> None:
     if store is not None:
         try:
             store.close()  # type: ignore[union-attr]
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.warning("voice-eval: wake_event_store close raised",
                            exc_info=True)
     wake_dir = test_state.get("wake_events_dir")
@@ -453,7 +453,7 @@ class VoiceEvalHarness:
         if self._connection is not None:
             try:
                 await self._connection.stop()
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.warning("voice-eval: connection.stop() raised", exc_info=True)
             self._connection = None
         await _release_test_registry(self.test_state)
@@ -513,7 +513,7 @@ class VoiceEvalHarness:
                 if not sink.audio:
                     raise AssertionError("No response audio received")
                 outcome = "interrupted" if interrupt else "complete"
-        except BaseException as error:  # noqa: BLE001
+        except BaseException as error:
             outcome = type(error).__name__
             raise
         finally:
@@ -522,7 +522,7 @@ class VoiceEvalHarness:
                 capture, usage = turn.capture(), turn.usage()
                 try:
                     await turn.release()
-                except Exception:  # noqa: BLE001
+                except Exception:
                     logger.warning("voice-eval: turn.release() raised", exc_info=True)
             cost = None
             cost_status: Literal["estimated", "incomplete", "unpriced"] = "unpriced"

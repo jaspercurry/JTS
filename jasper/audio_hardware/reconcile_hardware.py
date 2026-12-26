@@ -23,7 +23,7 @@ def observe_output_hardware_state(run: Pass, *, write: bool) -> None:
     try:
         state, cards, record_changed = observe(write=write)
         observed = observed_output(state, cards, record_changed=record_changed)
-    # noqa reason: the classifier walks sysfs, /proc and an `aplay` spawn; a
+    # the classifier walks sysfs, /proc and an `aplay` spawn; a
     # failure of ANY shape must still leave the DAC-role policy below to run.
     except Exception:  # noqa: BLE001
         run.mark_degraded()

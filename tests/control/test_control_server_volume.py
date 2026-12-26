@@ -442,7 +442,7 @@ def test_transport_dispatches_action(server_with_transport_stub, action):
 
 
 def test_transport_dispatcher_error_propagates_as_502(monkeypatch):
-    async def fake_dispatch(action: str) -> dict:  # noqa: ARG001
+    async def fake_dispatch(action: str) -> dict:
         raise RuntimeError("simulated MPRIS unavailable")
 
     import jasper.control.handlers.volume as volume_mod
@@ -465,7 +465,7 @@ def test_transport_dispatcher_error_propagates_as_502(monkeypatch):
 
 def test_transport_dispatcher_error_field_propagates_as_502(monkeypatch):
     """The accessory bridge needs a non-2xx result to act on."""
-    async def fake_dispatch(action: str) -> dict:  # noqa: ARG001
+    async def fake_dispatch(action: str) -> dict:
         return {"error": "no playing source"}
 
     import jasper.control.handlers.volume as volume_mod

@@ -715,7 +715,7 @@ async def _open_wake_legs(
                     capture_channels=cfg.mic_capture_channels,
                 ),
             )
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             raise InputDeviceUnavailable(str(device), exc) from exc
         legs.append(LegRuntime(
             spec,

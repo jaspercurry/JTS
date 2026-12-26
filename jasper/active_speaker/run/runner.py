@@ -552,7 +552,7 @@ async def _run(
                 continue
             except (MeasurementDoorRefused, LateralWalkRefused):  # ends the run by its own reason and names no take
                 raise
-            except BaseException as exc:  # noqa: BLE001 - any other error names its take (ADR-0395); an unexpected one still propagates
+            except BaseException as exc:  # any other error names its take (ADR-0395); an unexpected one still propagates
                 manifest.reason = (signals.stop_reason if isinstance(exc, CaptureStopped) or
                                    (isinstance(exc, asyncio.CancelledError) and signals.stop.is_set()) else
                                    str(exc.code) if isinstance(exc, _OWN_CODE) else
@@ -581,7 +581,7 @@ async def _run(
     except (MeasurementDoorRefused, LateralWalkRefused) as exc:
         if not manifest.reason:
             manifest.reason, manifest.detail = exc.reason, exc.detail
-    except BaseException as exc:  # noqa: BLE001 - finalize failure evidence, then propagate unchanged
+    except BaseException as exc:  # finalize failure evidence, then propagate unchanged
         manifest.reason = manifest.reason or _failure_reason(exc)
         manifest.detail = manifest.detail or exception_detail(exc)
         raise
@@ -591,7 +591,7 @@ async def _run(
         except MeasurementDoorRefused as exc:
             if not manifest.reason:
                 manifest.reason, manifest.detail = exc.reason, exc.detail
-        except BaseException as exc:  # noqa: BLE001 - preserve cleanup failures after finalizing
+        except BaseException as exc:  # preserve cleanup failures after finalizing
             # A window that cancelled the run names why, as its page does.
             code = _failure_reason(exc)
             manifest.reason = (code if isinstance(exc, MeasurementWindowError) and manifest.cancelled

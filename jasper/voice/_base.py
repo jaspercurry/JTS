@@ -689,7 +689,7 @@ class BaseLiveConnection:
         succeeds announces no outage."""
         try:
             await self._open_session_attempt()
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             # `network_down` escalation counts consecutive failures, so those
             # stay on the tracker even when retried.
             if will_retry is None or not will_retry(e) or is_network_down(e):

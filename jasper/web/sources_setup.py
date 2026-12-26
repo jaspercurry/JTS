@@ -166,7 +166,7 @@ def _get_index(handler: _Handler) -> None:
 def _get_state(_handler: _Handler) -> dict[str, Any]:
     try:
         return source_status.read_source_status()
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         logger.exception("/state failed")
         raise Refused(str(e), 502) from e
 
@@ -189,7 +189,7 @@ def _post_set(handler: _Handler, body: dict[str, Any]) -> JsonAnswer:
         )
     try:
         _apply(source, enabled)
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         logger.exception("toggle %s -> %s failed", source, enabled)
         # The intent write happens before reconciliation. Read it back, so the client
         # keeps the user's durable choice checked and shows the degraded runtime.
@@ -219,7 +219,7 @@ def _post_set(handler: _Handler, body: dict[str, Any]) -> JsonAnswer:
     # Read back, in case systemctl no-op'd or DBus rejected the property write.
     try:
         state = source_status.read_source_status()
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         logger.exception("/set readback failed")
         return {"error": str(e), "desired": enabled, "intentRecorded": True}, 502
     return state

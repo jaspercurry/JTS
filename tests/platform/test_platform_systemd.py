@@ -103,7 +103,7 @@ def test_a_request_that_raises_answers_500(
     caplog: pytest.LogCaptureFixture, exc: type[Exception], logged: bool,
 ) -> None:
     class _H(BaseHTTPRequestHandler):
-        def do_GET(self) -> None:  # noqa: N802
+        def do_GET(self) -> None:
             raise exc("boom")
 
         def log_message(self, *a, **kw) -> None:

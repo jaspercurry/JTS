@@ -1149,7 +1149,7 @@ class Mux:
             result = await fanin_command(
                 command, socket_path=FANIN_STATUS_SOCKET,
             )
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             if not self._fanin_gate_failures:
                 log_event(logger, "mux.fanin_gate_failed",
                           level=logging.WARNING, reason=reason,

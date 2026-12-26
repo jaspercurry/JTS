@@ -228,7 +228,7 @@ def _render_index(
             routes_state=read_env_file(cfg["routes_secret_path"]),
             **page,
         )
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         logger.exception("transit wizard render failed")
         return transit_page(
             f'<div class="banner banner--danger" role="status">'

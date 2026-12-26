@@ -66,7 +66,7 @@ async def _run_peering(shutdown: asyncio.Event) -> None:
             await supervisor
         try:
             await daemon.stop()
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.exception("peering daemon stop failed")
         with _peering_lock:
             _peering_task = None
