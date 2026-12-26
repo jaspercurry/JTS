@@ -588,6 +588,41 @@ async function testVolumeFloorRequiresExplicitSaveButAuditionsDraft() {
   return { volumeFloorRequiresExplicitSaveButAuditionsDraft: true };
 }
 
+// The last save owns the status line; a warning stays there when the tone plays on.
+async function testTheStatusLineShowsTheResultOfTheLastSave() {
+  let answer;
+  const harness = setupHarness(baseFetch({
+    "./settings": (_path, options = {}) => Promise.resolve(answer ?? response({
+      ...basePayload, sound_settings: { ...basePayload.sound_settings, ...JSON.parse(options.body) } })),
+    "./volume-floor/audition": () => Promise.resolve(response({ ok: true, volume_floor_db: -42 })),
+  }), { mode: "output" });
+  const settle = async () => { for (let i = 0; i < 4; i += 1) await harness.flush(); };
+  const line = harness.elements.get("status");
+  const shown = () => [line.textContent, line.className.includes("--err")];
+  await settle();
+  answer = response({ error: "no answer" }, false);
+  harness.dispatchChange({ id: "set-match-loudness", checked: true });
+  await settle();
+  assert.equal(shown()[1], true);
+  answer = undefined;
+  harness.dispatchChange({ id: "set-match-loudness", checked: true });
+  await settle();
+  assert.deepEqual(shown(), ["Saved.", false]);
+
+  const volume_warning = "The new floor is used on the next change.";
+  for (const tone of [false, true]) {
+    answer = undefined;
+    if (tone) harness.dispatchClick({ "data-act": "toggle-volume-floor-tone" });
+    await settle();
+    harness.dispatchInput({ id: "set-volume-floor" }, tone ? "-42" : "-40");
+    answer = response({ ...basePayload, volume_warning });
+    harness.dispatchClick({ "data-act": "save-volume-floor" });
+    await settle();
+    assert.deepEqual(shown(), [volume_warning, true]);
+  }
+  return { theStatusLineShowsTheResultOfTheLastSave: true };
+}
+
 // A carrier that refuses to host EQ is page state on the settings card, not a
 // line of prose below the fold: the save succeeded, the sound did not change.
 // The re-render it forces is also the only place this harness sees the card
@@ -960,6 +995,7 @@ results.push(await testASwitchToSimpleKeepsThePeqBands());
 results.push(await testAFailedFirstReadLeavesNothingToPost());
 results.push(await testCancellingTheNameBoxClosesIt());
 results.push(await testVolumeFloorRequiresExplicitSaveButAuditionsDraft());
+results.push(await testTheStatusLineShowsTheResultOfTheLastSave());
 results.push(await testBlockedSettingsSaveRendersOnTheCard());
 results.push(await testBlockedEqCarrierIsThePageState());
 results.push(await testLeavingAnUnsavedDraftRestoresThePersistedProfile());
