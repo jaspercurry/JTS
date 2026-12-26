@@ -117,11 +117,13 @@ def round_facts(
 
 
 def _fit_call(packet: Mapping[str, Any], section: str, round_id: str) -> dict[str, str]:
-    """The section's fit call; for a driver section that no kept driver take can feed, the measurement the fit's
+    """The section's fit call; for a driver or room section that no kept take can feed, the measurement the fit's
     own refusal names instead."""
-    if section == "driver" and not any(series.get("selected") and series.get("role") not in (None, "summed")
-                                       for series in packet.get("series") or ()):
-        return _call("plan", "--program", str(packet.get("preset")), why="measures a driver take the fit can use")
+    fed = {"driver": any(series.get("selected") and series.get("role") not in (None, "summed")
+                         for series in packet.get("series") or ()),
+           PURPOSE_ROOM: bool(packet.get("room"))}
+    if not fed.get(section, True):
+        return _call("plan", "--program", str(packet.get("preset")), why=f"measures a {section} take the fit can use")
     return _call("fit", section, "--round", round_id, why="prices bass extension from the box fit" if section == PURPOSE_BASS
                  else f"fits {section} filters to the default brief")
 
@@ -318,9 +320,11 @@ def _room(packet: Mapping[str, Any], round_id: str, unviewed: Mapping[str, str])
             **_room_median(median),
             "room_median_sha256": entry.get("room_median_sha256"),
         })
-    view = _call("view", "room", "--round", round_id, "--set", str(_short(packet["room"][0].get("set_id"))),
-                 why="writes the median, spread and each seat at every bin to the file it names") if rooms else None
-    return {"rooms": rooms}, None, [], view
+    if not rooms:
+        return {"rooms": rooms}, None, [_missing("rooms", "the round kept no room set",
+                                                 _fit_call(packet, PURPOSE_ROOM, round_id))], None
+    return {"rooms": rooms}, None, [], _call("view", "room", "--round", round_id, "--set", str(_short(packet["room"][0].get("set_id"))),
+                                             why="writes the median, spread and each seat at every bin to the file it names")
 
 
 def _worst_harmonic(order: Mapping[str, Any] | None) -> dict[str, Any] | None:
