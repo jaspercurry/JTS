@@ -22,7 +22,7 @@ from jasper.active_speaker.declaration.driver_safety import (
 from jasper.active_speaker.declaration.research_prompt import build_driver_research_prompt
 from jasper.active_speaker.declaration.installation import INSTALLATION_FIELDS
 from jasper.active_speaker.declaration.level_trim import declared_driver_gains
-from jasper.active_speaker.plan.programs import PURPOSE_SPEAKER, program_entries, programs_for_topology
+from jasper.active_speaker.plan.programs import PURPOSE_ROOM, PURPOSE_SPEAKER, program_entries, programs_for_topology
 from jasper.active_speaker.graph.output_contract import topology_rear_cabinets
 from jasper.audio_measurement.evidence_reasons import is_available
 from jasper.output.speaker_layout import physical_target_id
@@ -201,7 +201,7 @@ def _run_refusals(topology) -> list[dict[str, Any]]:
             for entry in (issue("blocker", refusal.code, str(refusal)), *refusal.issues)]
 
 
-def _programs(topology, layers, next_program: str | None = None) -> list[dict[str, Any]]:
+def _programs(topology, layers, next_program: str | None) -> list[dict[str, Any]]:
     return [{**entry, "applied": layers[entry["id"]], "next": entry["id"] == next_program} for entry in program_entries(topology)]
 
 
@@ -214,8 +214,8 @@ def _normal_setup_view(topology, layers) -> SpeakerSetupView:
         "draft": {"operator_inputs": {}, "manual_settings": {}, "targets": []},
         "base_preview": {},
         "applied": {"layers": layers, "has_previous": applied_previous(load_baseline_profile_state()) is not None},
-        "programs": _programs(topology, layers), "geometry": _geometry_view(topology), "cardioid": None,
-        "issues": [],
+        "programs": _programs(topology, layers, None if layers[PURPOSE_ROOM] else PURPOSE_ROOM),
+        "geometry": _geometry_view(topology), "cardioid": None, "issues": [],
     }
 
 

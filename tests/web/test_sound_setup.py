@@ -3853,7 +3853,12 @@ def test_setup_asks_a_normal_speaker_for_its_layout_only_and_keeps_an_active_spe
     assert (view['kind'], view['stage'], view['issues'], view['draft'], view['base_preview']) == (
         'normal', 'tune', [], {'operator_inputs': {}, 'manual_settings': {}, 'targets': []}, {})
     assert [program['id'] for program in view['programs']] == list(programs_for_topology(normal))
+    assert [program['id'] for program in view['programs'] if program['next']] == ['room']
     assert not view['applied']['has_previous']
+    monkeypatch.setattr(tune_applied, 'load_applied_baseline_profile_state', lambda: {
+        'recomposition_snapshot': {'room_correction': {'filters': [1]}}})
+    assert not [program for program in setup.load_setup_view()['programs'] if program['next']]
+    monkeypatch.setattr(tune_applied, 'load_applied_baseline_profile_state', lambda: None)
     monkeypatch.setattr(tune_applied, 'load_baseline_profile_state', lambda: {
         'status': 'applied', 'previous': {'tune': 'f' * 64, 'at': '2026-12-01T08:30:00Z'}})
     assert setup.load_setup_view()['applied']['has_previous']
