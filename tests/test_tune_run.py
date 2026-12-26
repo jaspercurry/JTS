@@ -1011,7 +1011,7 @@ def _speaker_context(topology):
 ])
 def test_plan_lists_every_preset_and_prices_what_the_page_offers(monkeypatch, capsys, topology, hidden, targets):
     """`plan --detail` lists every layout, prices those that the measure page offers
-    this speaker, and marks the rest (#5737). `plan` answers one row per preset."""
+    this speaker, and marks the rest (#5737). `plan` answers one row per preset this speaker offers."""
     context, programs = _speaker_context(topology), programs_for_topology(topology)
     monkeypatch.setattr(tune_run, "resolve_conductor_context", lambda *_args, **_kwargs: context)
     monkeypatch.setattr(tune_run, "conductor_status", lambda: {})
@@ -1042,7 +1042,8 @@ def test_plan_lists_every_preset_and_prices_what_the_page_offers(monkeypatch, ca
 
     code, short = _tune(["plan"], _opener(), monkeypatch, capsys)
     assert code == EXIT_OK and _size(short) <= _PLAN_BYTES
-    defaults = {row["preset"]: layout for row, layout in rows if layout["layout"] == row["layout"]}
+    defaults = {row["preset"]: layout for row, layout in rows
+                if layout["layout"] == row["layout"] and layout["refused"] != _NOT_OFFERED}
     assert {row["preset"]: row.get("reason") for row in short["presets"] if not row["ready"]} == {
         name: layout["refused"] for name, layout in defaults.items() if layout["refused"]}
     assert [(row["preset"], row["spots"], row["seconds"]) for row in short["presets"]] == [

@@ -24,7 +24,9 @@ from jasper.active_speaker.state_paths import sessions_dir
 from jasper.active_speaker.tune.bank import CandidateBankRefusal, find_banked_candidate, named_candidate_fingerprint
 from jasper.active_speaker.plan.speaker_inputs import resolve_conductor_context
 from jasper.active_speaker.plan.vocabulary import CrossoverV2FlowError
-from jasper.active_speaker.refusals import NEXT_CALLS, REASON_USER_STOPPED, SETUP_CALLS, CrossoverV2Refused
+from jasper.active_speaker.refusals import (
+    NEXT_CALLS, REASON_MEASUREMENT_PROGRAM_NOT_OFFERED, REASON_USER_STOPPED, SETUP_CALLS, CrossoverV2Refused,
+)
 from jasper.active_speaker.takes.round_inputs import PACKET_FILENAME, round_artifact_dir
 from jasper.active_speaker.plan.programs import (
     PURPOSE_REAR, RUNNABLE_PROGRAMS, DriverNotOfferedError, LayoutNotOfferedError,
@@ -171,9 +173,10 @@ def _cmd_catalog(args: argparse.Namespace) -> int:
         code = exc.code or "measure_box_not_ready"
         return failed(EXIT_REFUSED, code, str(exc), code=code, evidence=context_refusal_evidence(exc) or None)
     presets = preset_catalog(context)
-    rows = presets if args.detail else [_catalog_row(row) for row in presets]
+    short = [_catalog_row(row) for row in presets]
+    rows = presets if args.detail else [row for row in short if row.get("reason") != REASON_MEASUREMENT_PROGRAM_NOT_OFFERED]
     action = setup_steps.load_commissioning_view(review=False).get("next_action") or {}
-    ready = next((row["preset"] for row in map(_catalog_row, presets) if row["ready"]), None)
+    ready = next((row["preset"] for row in short if row["ready"]), None)
     words: tuple[str, ...]
     if action.get("id") == "run_program":
         words, why = FIT_REAR if action["program"] == PURPOSE_REAR else (
