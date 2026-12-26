@@ -8,22 +8,22 @@ Class is the unit's restart class (see [Restart classes](#restart-classes)). Run
 
 | Unit | Does | Code | Listens on | Runs as | Class |
 |---|---|---|---|---|---|
-| [`bt-agent.service`](../deploy/systemd/bt-agent.service) | Bluetooth no-code pairing agent | `jasper.bluetooth.no_code_agent` | see unit | root | `default` |
-| [`jasper-aec-bridge.service`](../deploy/systemd/jasper-aec-bridge.service) | XVF mic beam to voice daemon (†) | `jasper.cli.aec_bridge` | none (sends UDP 9876) | root | `default`; own `StartLimitIntervalSec`, `StartLimitBurst` |
+| [`bt-agent.service`](../deploy/systemd/bt-agent.service) | Bluetooth no-code pairing agent | `jasper.bluetooth.no_code_agent` | none | root | `default` |
+| [`jasper-aec-bridge.service`](../deploy/systemd/jasper-aec-bridge.service) | XVF mic beam to voice daemon (†) | `jasper.cli.aec_bridge` | UDP 127.0.0.1:9891 (outputd reference); sends UDP 9876 | root | `default`; own `StartLimitIntervalSec`, `StartLimitBurst` |
 | [`jasper-camilla-crossover.service`](../deploy/systemd/jasper-camilla-crossover.service) | Second CamillaDSP, endpoint crossover | CamillaDSP (`/opt/camilladsp/camilladsp`) | 127.0.0.1:1235 | root | `default`; own `RestartSec`, `StartLimitIntervalSec`, `StartLimitBurst` |
 | [`jasper-camilla.service`](../deploy/systemd/jasper-camilla.service) | Main CamillaDSP, always on | CamillaDSP (`/opt/camilladsp/camilladsp`) | 127.0.0.1:1234 | root | `default`; own `RestartSec`, `StartLimitIntervalSec`, `StartLimitBurst` |
-| [`jasper-control.service`](../deploy/systemd/jasper-control.service) | HTTP control API and restart broker | `jasper.control.server` | 0.0.0.0:8780 (code default); `/run/jasper-control/restart.sock` | jasper-control | `default` |
+| [`jasper-control.service`](../deploy/systemd/jasper-control.service) | HTTP control API and restart broker | `jasper.control.server` | 0.0.0.0:8780 (code default); `/run/jasper-control/restart.sock`; with peering on: `/run/jasper-control/peering.sock` and UDP 5354 on all interfaces | jasper-control | `default` |
 | [`jasper-correction-web.service`](../deploy/systemd/jasper-correction-web.service) | Measurement pages: crossover walk, measurements browser | `jasper.web.correction_setup` | 127.0.0.1:8770 (socket) | jasper-web | `default` |
 | [`jasper-fanin.service`](../deploy/systemd/jasper-fanin.service) | Sums renderer lanes into one music stream | Rust `rust/jasper-fanin` | `/run/jasper-fanin/control.sock`, `/run/jasper-fanin/tts.sock` | root | `core` |
-| [`jasper-input.service`](../deploy/systemd/jasper-input.service) | HID buttons and accessory mics | `jasper.accessories.bridge` | see unit | jasper-input | `default` |
+| [`jasper-input.service`](../deploy/systemd/jasper-input.service) | HID buttons and accessory mics | `jasper.accessories.bridge` | none | jasper-input | `default` |
 | [`jasper-mux.service`](../deploy/systemd/jasper-mux.service) | Picks the active audio source; follows a USB host's volume slider | `jasper.mux` | `/run/jasper-mux/control.sock` | jasper-mux | `default` |
-| [`jasper-outputd.service`](../deploy/systemd/jasper-outputd.service) | Owns the final output device | Rust `rust/jasper-outputd` | `/run/jasper-outputd/control.sock` | root | `core` |
+| [`jasper-outputd.service`](../deploy/systemd/jasper-outputd.service) | Owns the final output device | Rust `rust/jasper-outputd` | `/run/jasper-outputd/control.sock`; `/run/jasper-outputd/tts.sock` (passive bond member) | root | `core` |
 | [`jasper-snapclient.service`](../deploy/systemd/jasper-snapclient.service) | Snapcast client for multi-room | Snapcast `snapclient` | none | root | `default`; own `RestartSec` |
 | [`jasper-snapserver.service`](../deploy/systemd/jasper-snapserver.service) | Snapcast server for multi-room | Snapcast `snapserver` | port 1704 stream, 1780 JSON-RPC (from code) | root | `default` |
-| [`jasper-usb-hcd-recover.service`](../deploy/systemd/jasper-usb-hcd-recover.service) | Rebinds a dead USB host controller | shell `deploy/bin/jasper-usb-hcd-recover` | see unit | root | `default` |
-| [`jasper-usbmic.service`](../deploy/systemd/jasper-usbmic.service) | Sends the mic to a USB host (†) | `jasper.usbsink.mic_relay` | see unit | jasper-usbmic | `default` |
-| [`jasper-usbnet-dhcp.service`](../deploy/systemd/jasper-usbnet-dhcp.service) | DHCP on the USB network | dnsmasq | see unit | root | `default` |
-| [`jasper-voice.service`](../deploy/systemd/jasper-voice.service) | Wake word, live LLM, tools (†) | `jasper.voice.daemon_main` | `/run/jasper/voice.sock`; UDP 9876 mic in | jasper-voice | `default` |
+| [`jasper-usb-hcd-recover.service`](../deploy/systemd/jasper-usb-hcd-recover.service) | Rebinds a dead USB host controller | shell `deploy/bin/jasper-usb-hcd-recover` | none | root | `default` |
+| [`jasper-usbmic.service`](../deploy/systemd/jasper-usbmic.service) | Sends the mic to a USB host (†) | `jasper.usbsink.mic_relay` | UDP 127.0.0.1:9894 | jasper-usbmic | `default` |
+| [`jasper-usbnet-dhcp.service`](../deploy/systemd/jasper-usbnet-dhcp.service) | DHCP on the USB network | dnsmasq | UDP 67 on usb0 | root | `default` |
+| [`jasper-voice.service`](../deploy/systemd/jasper-voice.service) | Wake word, live LLM, tools (†) | `jasper.voice.daemon_main` | `/run/jasper/voice.sock`; UDP 9876 mic in; UDP 9892 with a paired WiiM remote | jasper-voice | `default` |
 | [`jasper-web.service`](../deploy/systemd/jasper-web.service) | Setup wizards, System, Chat history, Bluetooth (‡) | `jasper.web` | 127.0.0.1:8772 (socket) | jasper-web | `default` |
 | [`librespot.service`](../deploy/systemd/librespot.service) | Spotify Connect renderer | librespot (`/usr/bin/librespot`) | see unit | librespot | `default` |
 | [`nqptp.service`](../deploy/systemd/nqptp.service) | PTP clock for AirPlay 2 | nqptp (`/usr/local/bin/nqptp`) | see unit | root | `default` |
