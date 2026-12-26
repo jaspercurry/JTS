@@ -6,54 +6,14 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any, Mapping
 
 from jasper.active_speaker.crossover_v2 import position_cycle
-from jasper.active_speaker.crossover_v2.evidence_packet import (
-    CrossoverEvidencePacketError,
-    round_evidence,
-)
 from jasper.active_speaker.crossover_v2.round_inputs import (
-    RoundInputs,
     RoundViewsError,
-    round_inputs,
 )
 from jasper.audio_measurement.evidence_reasons import TAKE_CURVES_NOT_BANKED, EvidenceUnavailable
 from jasper.audio_measurement.program_analysis import DriverResponse
-
-
-@dataclass(frozen=True)
-class BankedRound:
-    """One round, banked or still live on the box, read once for every view."""
-
-    round_dir: Path
-    inputs: RoundInputs
-    packet: Mapping[str, Any] = field(repr=False)
-
-    @property
-    def session_dir(self) -> Path:
-        """The commissioning bundle this round's evidence was read from."""
-        return self.inputs.session_dir
-
-
-def load_banked_round(round_dir: Path) -> BankedRound:
-    """Read one round (banked tree or LIVE session bundle) and its packet.
-
-    Raises :class:`RoundViewsError`, with the packet reader's ``code``, when the
-    directory is neither shape, when a banked tree holds more than one session, when a
-    packet built on read finds no crossover-v2 bundle, or when a banked tree stored no
-    packet evidence. It does NOT judge what the round banked: what a view needs, the
-    view says.
-    """
-    round_dir = Path(round_dir)
-    inputs = round_inputs(round_dir)
-    try:
-        packet = round_evidence(inputs)
-    except CrossoverEvidencePacketError as exc:
-        raise RoundViewsError(f"{round_dir}: {exc}", code=getattr(exc, "code", None)) from exc
-    return BankedRound(round_dir=round_dir, inputs=inputs, packet=packet)
 
 
 def response_from_banked_curve(curve: Mapping[str, Any]) -> tuple[DriverResponse, tuple[float, float]]:

@@ -1030,7 +1030,7 @@ def test_first_speaker_round_banks_its_timing_read_and_no_candidate(
     topology = mono_output_topology()
     draft = standard_design_draft(topology)
     declared = candidate_from_design_draft(topology, draft)
-    monkeypatch.setattr("jasper.active_speaker.bundles.sessions_dir", lambda: tmp_path / "sessions")
+    monkeypatch.setattr("jasper.active_speaker.state_paths.sessions_dir", lambda: tmp_path / "sessions")
     monkeypatch.setattr("jasper.active_speaker.candidate_parts.load_output_topology_strict", lambda: topology)
     monkeypatch.setattr("jasper.active_speaker.candidate_parts.load_applied_baseline_profile_state", lambda: None)
     monkeypatch.setattr("jasper.active_speaker.candidate_parts.load_design_draft", lambda **kw: draft)

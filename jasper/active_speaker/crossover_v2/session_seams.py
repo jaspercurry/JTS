@@ -15,13 +15,13 @@ ADR-0179 for why hardware operations are ``async``.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Mapping, Protocol
+from typing import Mapping, Protocol
 
+from ..run_manifest import RecordStore
 from .playback_transaction import PlaybackTransaction
 
 __all__ = [
     "EngineSeams",
-    "RecordStore",
     "SessionGraph",
     "VolumeClaim",
 ]
@@ -59,15 +59,6 @@ class VolumeClaim(Protocol):
         level, else ``None``: unreadable and preempted both refuse to bank the
         capture. Called once per stimulus, since a claim can be preempted between
         two positions of one walk."""
-        raise NotImplementedError
-
-
-class RecordStore(Protocol):
-    """Where this session's evidence lands. Write-only: reading a bank back belongs
-    to the doors-and-banks tools (ADR-0198). An integrity refusal still banks."""
-
-    async def bank(self, record: Mapping[str, Any]) -> str:
-        """Write one record; return the id that finds it again."""
         raise NotImplementedError
 
 

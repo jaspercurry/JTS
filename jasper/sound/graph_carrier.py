@@ -16,12 +16,11 @@ import logging
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, NoReturn, cast
+from typing import TYPE_CHECKING, Any, NoReturn, TypedDict, cast
 
 from jasper.active_speaker.state_paths import baseline_candidate_config_path, baseline_config_path
+from jasper.fanin.coupling import capture_half
 from jasper.platform.atomic_io import CONFIG_FILE_MODE, atomic_write_text
-from jasper.route.plan import apply_capture_precedence
-from jasper.route.settings import EmitSoundConfigKwargs
 from jasper.sound.camilla_yaml import (
     FlatChannelPlan,
     emit_sound_config,
@@ -39,6 +38,19 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _SOUND_SOURCE_LINE = "# Source: jasper.sound.camilla_yaml.emit_sound_config"
+
+
+class EmitSoundConfigKwargs(TypedDict, total=False):
+    room_peqs_right: Any
+    channel_delays_ms: Any
+    playback_pipe_path: str | None
+    capture_device: str
+    capture_format: str
+    playback_device: str
+    playback_format: str
+    chunksize: int
+    target_level: int
+    queuelimit: int
 
 
 class CarrierCannotHostEq(RuntimeError):
@@ -514,3 +526,30 @@ def eq_block_for_loaded_config(*, current_path, config_dir) -> CarrierCannotHost
     except CarrierCannotHostEq as refusal:
         return refusal
     return None
+
+
+def apply_capture_precedence(
+    emit_kwargs: Mapping[str, object],
+    fanin_coupling_capture_kwargs: Mapping[str, object] | None,
+    *,
+    member_kwargs: Mapping[str, object] | None,
+) -> EmitSoundConfigKwargs:
+    """Apply capture-precedence policy to an ``emit_sound_config`` kwargs dict.
+
+    The coupling is END-TO-END, but only its PLAYBACK half is ever owned by a
+    more-specific topology: a member's ``playback_pipe_path`` owns the sink, so
+    that emit takes :func:`~jasper.fanin.coupling.capture_half` only. It must
+    still take THAT — dropping the capture half too re-emits a bonded leader's
+    LIVE camilla#1 onto the tap an armed ring took fan-in off, silencing the
+    whole bond. Everything else takes both halves. Empty coupling kwargs return
+    the input unchanged (detached, for callers to mutate).
+    """
+
+    if not fanin_coupling_capture_kwargs:
+        return cast(EmitSoundConfigKwargs, dict(emit_kwargs))
+    merged = dict(emit_kwargs)
+    if (member_kwargs or {}).get("playback_pipe_path"):
+        merged.update(capture_half(fanin_coupling_capture_kwargs))
+    else:
+        merged.update(fanin_coupling_capture_kwargs)
+    return cast(EmitSoundConfigKwargs, merged)

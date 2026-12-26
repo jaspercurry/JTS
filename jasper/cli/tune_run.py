@@ -17,7 +17,7 @@ from typing import Any, Callable, Mapping
 
 from jasper.active_speaker import arm_walk, commissioning_coordinator, round_bank, round_packet
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
-from jasper.active_speaker.bundles import sessions_dir
+from jasper.active_speaker.state_paths import sessions_dir
 from jasper.active_speaker.candidate_bank import CandidateBankRefusal, find_banked_candidate, named_candidate_fingerprint
 from jasper.active_speaker.crossover_v2.conductor_context import resolve_conductor_context
 from jasper.active_speaker.crossover_v2.contracts import CrossoverV2FlowError

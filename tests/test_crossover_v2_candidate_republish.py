@@ -22,7 +22,7 @@ CAPTURE = "capture-session-1"
 @pytest.fixture
 def bank(tmp_path, monkeypatch):
     root = tmp_path / "sessions"
-    monkeypatch.setattr("jasper.active_speaker.bundles.sessions_dir", lambda: root)
+    monkeypatch.setattr("jasper.active_speaker.state_paths.sessions_dir", lambda: root)
     return root
 
 

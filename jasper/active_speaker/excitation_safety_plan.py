@@ -14,7 +14,7 @@ import math
 from typing import Any, Mapping
 
 from jasper.audio_measurement.admission.excitation_admission import FrequencyBand
-from jasper.audio_measurement.room_boundary import AUDIO_BAND_TOP_HZ
+from jasper.audio_measurement.admission.excitation_admission import AUDIO_BAND_TOP_HZ
 from jasper.platform.json_fields import finite_float
 from jasper.platform.log_event import log_event
 from jasper.output.speaker_layout import measurement_target_id

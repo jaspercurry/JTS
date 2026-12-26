@@ -19,14 +19,16 @@ from ..pose_curve import (
     pose_curve_record as pose_curve_record,
 )
 from .records import (
+    primary_sweep_bands as primary_sweep_bands,
+    analysis_curve_records as analysis_curve_records,
+    phase_composition as phase_composition,
+)
+from jasper.active_speaker.crossover_v2.measure_spec import (
     POSITION_ROLES as POSITION_ROLES,
     POSITION_ROLE_OFFAX as POSITION_ROLE_OFFAX,
     POSITION_ROLE_ONAX as POSITION_ROLE_ONAX,
     POSITION_ROLE_XOVR as POSITION_ROLE_XOVR,
     PositionGeometry as PositionGeometry,
-    primary_sweep_bands as primary_sweep_bands,
-    analysis_curve_records as analysis_curve_records,
-    phase_composition as phase_composition,
 )
 
 __all__ = [

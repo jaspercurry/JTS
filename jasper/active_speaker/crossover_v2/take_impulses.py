@@ -21,7 +21,7 @@ from jasper.audio_measurement.bundles import record_artifact
 from jasper.audio_measurement.recorded_impulse import RecordedImpulse
 from jasper.platform.json_fields import sha256_file
 
-from ..bundles import BUNDLE_FILE_MODE
+from jasper.audio_measurement.bundles import BUNDLE_FILE_MODE
 
 IMPULSES_DIR = "impulses"
 IMPULSES_KIND = "jts_speaker_take_impulses"

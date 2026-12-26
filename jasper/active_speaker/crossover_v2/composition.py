@@ -32,7 +32,8 @@ from .program_transaction import (
     ProgramPlaybackTransaction,
     StimulusCapture,
 )
-from .session_seams import EngineSeams, RecordStore, VolumeClaim
+from .session_seams import EngineSeams, VolumeClaim
+from jasper.active_speaker.run_manifest import RecordStore
 from ..commissioning_admission import ActiveCommissioningAdmissionError, running_graph_fingerprint
 from ..measurement import active_driver_targets
 from ..output_contract import bass_extension_output_indexes, classify_output_contract

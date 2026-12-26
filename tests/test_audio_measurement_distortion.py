@@ -12,7 +12,8 @@ import numpy as np
 import pytest
 
 from jasper.audio_measurement import deconv
-from jasper.audio_measurement.deconv import (
+from jasper.audio_measurement.harmonic_windows import (
+    harmonic_time_advance_s,
     DEFAULT_HARMONIC_ORDERS,
     PHANTOM_WINDOW_SAFETY,
     image_half_width_s,
@@ -128,7 +129,7 @@ def test_the_production_pre_guard_wraps_every_image_and_ours_does_not():
     needed = required_pre_guard_s(meta, DEFAULT_HARMONIC_ORDERS)
 
     assert needed > DECONV_PRE_GUARD_S
-    assert deconv.harmonic_time_advance_s(meta, 2) > DECONV_PRE_GUARD_S
+    assert harmonic_time_advance_s(meta, 2) > DECONV_PRE_GUARD_S
 
     from jasper.audio_measurement.program_analysis import deconvolve_window
 
@@ -151,7 +152,7 @@ def test_the_pre_guard_covers_every_window_the_read_cuts():
         meta = segment_sweep_meta(_program().segment(segment_id))
         guard = required_pre_guard_s(meta, DEFAULT_HARMONIC_ORDERS)
         for order in (1, *DEFAULT_HARMONIC_ORDERS):
-            edge = deconv.harmonic_time_advance_s(meta, order) + image_half_width_s(
+            edge = harmonic_time_advance_s(meta, order) + image_half_width_s(
                 meta, order
             )
             assert guard > edge, f"{segment_id} H{order} image"
@@ -166,8 +167,8 @@ def test_the_floor_window_sits_nearer_the_arrival_than_its_image():
     meta = segment_sweep_meta(_program().segment("sweep_w"))
     for order in DEFAULT_HARMONIC_ORDERS:
         centre, _half = phantom_window_s(meta, order)
-        assert centre < deconv.harmonic_time_advance_s(meta, order)
-        assert centre > deconv.harmonic_time_advance_s(meta, order - 1)
+        assert centre < harmonic_time_advance_s(meta, order)
+        assert centre > harmonic_time_advance_s(meta, order - 1)
 
 
 def test_every_shipped_measure_sweep_has_room_for_its_own_images():
@@ -373,7 +374,7 @@ def test_the_phantom_window_sees_no_image_and_sits_where_it_claims():
     full_ir, peak = _ir_layout(meta, rate)
     for order in (1, 2, 3):
         centre = peak - int(
-            round(deconv.harmonic_time_advance_s(meta, order) * rate)
+            round(harmonic_time_advance_s(meta, order) * rate)
         )
         hw = int(round(image_half_width_s(meta, order) * rate))
         full_ir[centre - hw : centre + hw + 1] = 1.0
@@ -390,9 +391,9 @@ def test_the_phantom_window_sees_no_image_and_sits_where_it_claims():
         )
         clearance = min(
             advance
-            - deconv.harmonic_time_advance_s(meta, order - 1)
+            - harmonic_time_advance_s(meta, order - 1)
             - image_half_width_s(meta, order - 1),
-            deconv.harmonic_time_advance_s(meta, order)
+            harmonic_time_advance_s(meta, order)
             - image_half_width_s(meta, order)
             - advance,
         )

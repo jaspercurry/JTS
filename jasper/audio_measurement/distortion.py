@@ -32,7 +32,7 @@ import numpy as np
 from . import deconv
 from .analysis import smooth_fractional_octave, thd_curve
 from .calibration import apply_calibration_curve
-from .deconv import (
+from .harmonic_windows import (
     DEFAULT_HARMONIC_ORDERS, image_half_width_s, phantom_window_s, required_pre_guard_s,
     validated_orders,
 )
@@ -243,7 +243,7 @@ def _phantom_floor_ir(
     """A window where no harmonic image can be: the read's own noise floor.
 
     Returns ``(windowed_ir, length_ratio)``. The window of
-    :func:`~.deconv.phantom_window_s` is necessarily NARROWER than the image
+    :func:`~.harmonic_windows.phantom_window_s` is necessarily NARROWER than the image
     window it describes, so ``length_ratio`` is
     ``image_half_width / phantom_half_width`` and the caller adds
     ``10·log10(length_ratio)`` to bring the floor onto the image's scale. That

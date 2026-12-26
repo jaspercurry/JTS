@@ -25,7 +25,6 @@ from jasper.active_speaker.run_manifest import RUN_MANIFEST_FILENAME, RoundSetRe
 from jasper.active_speaker.baseline_profile import load_applied_baseline_profile_state
 from .contracts import on_design_axis
 from .journey import PHASE_TIMING
-from jasper.active_speaker import bundles
 from jasper.active_speaker.candidate_bank import _candidate_roots, _directories
 from jasper.active_speaker.commissioning_evidence_store import EVIDENCE_ROOT
 
@@ -41,6 +40,7 @@ from jasper.audio_measurement.measurement_geometry import (
 from jasper.active_speaker.repeat_floor import (
     DEFAULT_STATE_PATH as REPEAT_FLOOR_DEFAULT_PATH,
 )
+from jasper.active_speaker import state_paths
 
 __all__ = [
     'APPLIED_PROFILE_DEFAULT_PATH', 'APPLIED_PROFILE_FILENAME',
@@ -174,7 +174,7 @@ def banked_round_of(session_dir: Path) -> Path | None:
 def round_stores(session_dir: Path | None = None) -> tuple[Path, ...]:
     """The live session store and the campaign store ``session_dir`` belongs to; this box's by default."""
     bank = banked_round_of(session_dir) if session_dir is not None else None
-    root = (bank.parent if bank else session_dir.parent) if session_dir is not None else bundles.sessions_dir()
+    root = (bank.parent if bank else session_dir.parent) if session_dir is not None else state_paths.sessions_dir()
     return _candidate_roots(root)
 
 
@@ -421,7 +421,9 @@ BASS_PACKET_ROUND_MISMATCH = "bass_packet_round_mismatch"
 
 
 def prescription_sources(inputs: RoundInputs | None, *, set_id: str | None = None) -> dict[str, Any]:
-    from .driver_prescription import today_protection_floors_hz  # lazy: import cost (jts-tune status start time)
+    from jasper.active_speaker.protection_floor import (  # lazy: import cost (jts-tune status start time)
+        today_protection_floors_hz,
+    )
 
     if inputs is None:
         return {"bass_evidence": {}}

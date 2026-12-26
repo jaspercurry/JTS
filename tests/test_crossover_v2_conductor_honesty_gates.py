@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import types
 from dataclasses import replace
-from jasper.active_speaker.crossover_v2.alignment_prescription import alignment_to_candidate_fields
+from jasper.active_speaker.measured_crossover_candidate import alignment_to_candidate_fields
 from jasper.audio_measurement.program_analysis import ALIGNMENT_OK
 from jasper.audio_measurement.program_analysis.model import (
     ALIGNMENT_DELAY_EXCEEDS_SEARCH_WINDOW,
@@ -17,7 +17,6 @@ from jasper.audio_measurement.program_analysis.model import (
 from jasper.active_speaker.crossover_v2.refusal_copy import REASON_REGISTRY
 from tests.crossover_v2_fixtures import (
     FakeSeams,
-    _alignment,
     _check_analysis,
     _conductor,
     _run_phase,
@@ -126,9 +125,7 @@ def test_check_linearity_fail_blames_the_room_when_ambient_is_elevated():
 
 def test_alignment_to_candidate_fields_sign_contract():
     def analysis_with(delay_us, status=ALIGNMENT_OK, polarity="normal"):
-        class _A:
-            alignment = _alignment(delay_us=delay_us, status=status, polarity=polarity)
-        return _A()
+        return {"alignment_status": status, "delay_us": delay_us, "polarity": polarity}
 
     # positive ⇒ tweeter earlier ⇒ tweeter delayed.
     delay, role, polarity = alignment_to_candidate_fields(

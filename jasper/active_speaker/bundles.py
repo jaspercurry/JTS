@@ -24,6 +24,8 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from jasper.audio_measurement.bundles import (
+    BUNDLE_FILE_MODE,
+    BUNDLE_SCHEMA_VERSION,
     BundleError,
     _read_json,
     record_artifact,
@@ -34,19 +36,14 @@ from jasper.platform.env_file import read_env_file
 from jasper.platform.json_fields import sha256_file
 from jasper.platform.log_event import log_event
 from jasper.output.topology import OutputTopology, canonical_fingerprint
-from jasper.platform.paths import resolve_state_path
 
-from . import measurement as _measurement
+from . import measurement as _measurement, state_paths
 from .capture_geometry import DRIVER_PLACEMENT_POLICY_ID
 from jasper.identity.install_profile import BUILD_MANIFEST_FILE
 
 logger = logging.getLogger(__name__)
 
-BUNDLE_SCHEMA_VERSION = 1
 BUNDLE_KIND = "jts_active_speaker_commissioning_bundle"
-
-DEFAULT_SESSIONS_DIR = Path("/var/lib/jasper/active_speaker/sessions")
-SESSIONS_DIR_ENV = "JASPER_ACTIVE_SPEAKER_SESSIONS_DIR"
 
 # Sized for twelve sessions of one ~1-2 MiB capture WAV per prompted position, around 30 MB each. A RETENTION budget
 # only; the publish-time free-space precondition is
@@ -56,7 +53,6 @@ SESSIONS_MAX_BYTES_ENV = "JASPER_ACTIVE_SPEAKER_SESSIONS_MAX_BYTES"
 DEFAULT_SESSIONS_MAX_BUNDLES = 12
 SESSIONS_MAX_BUNDLES_ENV = "JASPER_ACTIVE_SPEAKER_SESSIONS_MAX_BUNDLES"
 
-BUNDLE_FILE_MODE = 0o640
 # No setgid bit: a hardened unit (RestrictSUIDSGID=) refuses a request for one. The installer's setgid parent directory
 # already gives a new directory its group.
 BUNDLE_DIRECTORY_MODE = 0o750
@@ -83,14 +79,6 @@ def _env_int(name: str, default: int) -> int:
     except ValueError:
         return default
     return value if value > 0 else default
-
-
-def _default_sessions_dir() -> Path:
-    return resolve_state_path(None, SESSIONS_DIR_ENV, DEFAULT_SESSIONS_DIR)
-
-
-def sessions_dir() -> Path:
-    return _default_sessions_dir()
 
 
 def _sessions_max_bytes() -> int:
@@ -291,7 +279,7 @@ def open_bundle(
     ``None`` on an I/O failure.
     """
 
-    root = sessions_dir if sessions_dir is not None else _default_sessions_dir()
+    root = sessions_dir if sessions_dir is not None else state_paths.sessions_dir()
     root.mkdir(parents=True, exist_ok=True)
     _abandon_open_bundles(root)
 

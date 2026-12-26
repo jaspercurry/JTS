@@ -21,8 +21,9 @@ from jasper.active_speaker.camilla_yaml.gates import (
 )
 from jasper.active_speaker.candidate_bank import BankedCandidate
 from jasper.active_speaker.crossover_preview import build_crossover_preview
-from jasper.active_speaker.crossover_v2.driver_prescription import (
-    driver_protection_floors_from_safety_profile, today_protection_floors_hz,
+from jasper.active_speaker.protection_floor import (
+    driver_protection_floors_from_safety_profile,
+    today_protection_floors_hz,
 )
 from jasper.active_speaker.crossover_v2.prescription_document import judge_prescription_document
 from jasper.active_speaker.crossover_v2.measure_spec import CANDIDATE_SCOPES

@@ -55,6 +55,7 @@ from .correction_runtime import (
     logger,
     refusal_envelope,
 )
+from jasper.active_speaker import state_paths
 
 
 class _Handler(WizardHandler):
@@ -323,7 +324,6 @@ def _get_measurements(handler: _Handler) -> None:
 
 
 def _get_measurements_data(handler: _Handler) -> None:
-    from jasper.active_speaker import bundles as active_bundles
     from . import correction_measurements
 
     query = parse_qs(urlparse(handler.path).query)
@@ -331,7 +331,7 @@ def _get_measurements_data(handler: _Handler) -> None:
     run_b_id = (query.get("b") or [""])[0] or None
     try:
         handler._send_json(correction_measurements.build_data(
-            sessions_dir=active_bundles.sessions_dir(),
+            sessions_dir=state_paths.sessions_dir(),
             campaign_root=DEFAULT_CAMPAIGN_ROOT,
             run_a_id=run_a_id,
             run_b_id=run_b_id,

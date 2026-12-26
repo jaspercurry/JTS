@@ -34,13 +34,13 @@ from jasper.route import ring_readiness, transport_coherence
 from jasper.route.dac_content_ring import DAC_CONTENT_RING_FILE, DAC_CONTENT_RING_PCM
 from jasper.route.observe import output_endpoint_evidence_from_statefiles, validate_outputd_env
 from jasper.route.plan import (
-    apply_capture_precedence,
     build_audio_runtime_plan,
     build_audio_runtime_plan_from_system,
     outputd_latency_floor,
     resolve_audio_route_profile,
     route_owned_env_actions,
 )
+from jasper.sound.graph_carrier import apply_capture_precedence
 from jasper.route.ring_wire import capture_kwargs_for_coupling
 from jasper.route.settings import (
     AUDIO_ROUTE_PROFILE_KEY,

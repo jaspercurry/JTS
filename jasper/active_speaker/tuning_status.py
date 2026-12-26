@@ -19,7 +19,8 @@ from jasper.output.topology_store import load_output_topology
 from jasper.identity.reader import CROSSOVER_PAGE_PATH, SPEAKER_SETUP_PAGE_PATH, read_identity, speaker_url
 
 from .applied_identity import applied_identity
-from .bundles import list_bundles, sessions_dir, started_at_s
+from .bundles import list_bundles, started_at_s
+from jasper.active_speaker.state_paths import sessions_dir
 from .baseline_profile import (
     applied_layer_names, applied_layers, applied_previous, load_applied_baseline_profile_state,
     load_baseline_profile_state,

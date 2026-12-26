@@ -10,7 +10,7 @@ from collections import Counter
 from collections.abc import Mapping
 from typing import Any
 
-from jasper.active_speaker.crossover_v2.driver_prescription import GAIN_BELOW_PROTECTION_FLOOR
+from jasper.active_speaker.protection_floor import GAIN_BELOW_PROTECTION_FLOOR
 from jasper.active_speaker.crossover_v2.prescription_contract import ADVISORY_CODES_KEY, ADVISORY_THRESHOLDS_KEY
 from jasper.active_speaker.measurement_programs import PRESCRIPTION_SECTIONS
 from jasper.audio_measurement.evidence_reasons import is_available

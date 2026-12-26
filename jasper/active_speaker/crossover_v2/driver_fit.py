@@ -24,9 +24,8 @@ from jasper.audio_measurement.peq import MIN_FILTER_GAIN_DB
 from jasper.platform.biquad import EVALUABLE_Q_MAX, EVALUABLE_Q_MIN
 
 from ._prescription_common import BlendPrescriptionRefused, BriefRefused
-from .driver_prescription import (
-    BOOST_ABOVE_PASSBAND, GAIN_BELOW_PROTECTION_FLOOR, check_driver_bounds, check_protection_floor, check_shelf_placement,
-)
+from .driver_prescription import BOOST_ABOVE_PASSBAND, check_driver_bounds, check_shelf_placement
+from jasper.active_speaker.protection_floor import GAIN_BELOW_PROTECTION_FLOOR, check_protection_floor
 from .intervention import LINEARIZATION_MIN_PAIRED_OCCURRENCES, BranchFits, CloudFitTerms
 from .room_fit import BOOST_MODES, brief_band, brief_number, runs_hz
 

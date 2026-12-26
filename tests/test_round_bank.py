@@ -38,7 +38,6 @@ from jasper.active_speaker.crossover_v2.round_inputs import (
     RoundSetRefused, RoundViewsError, packet_purposes, resolve_set, round_artifact_dir,
     round_inputs,
 )
-from jasper.active_speaker.crossover_v2.round_views import load_banked_round
 from jasper.active_speaker.run_manifest import RUN_MANIFEST_FILENAME
 from tests.run_manifest_fixture import manifest_set, write_bundle_manifest, write_manifest
 from tests.test_crossover_v2_round_frequency_view import summed_capture_bundle  # noqa: F401
@@ -100,7 +99,6 @@ def test_banked_tree_is_the_one_round_views_reads(tmp_path, present, absent, mis
     assert banked.path == tmp_path / "campaigns" / "r1"
     assert round_inputs(banked.path).session_dir.name == session_dir.name
     assert (banked.path / "bundle" / session_dir.name / "info.json").is_file()
-    assert load_banked_round(banked.path).session_dir == round_inputs(banked.path).session_dir
     provenance = json.loads((banked.path / "provenance.json").read_text())
     assert provenance == banked.provenance
     assert provenance["session_id"] == session_dir.name
@@ -153,7 +151,6 @@ def test_a_round_cut_while_banking_is_banked_again(tmp_path, provenance):
 
     assert banked.path == cut and not (cut / "half-written").exists()
     assert json.loads((cut / "provenance.json").read_text()) == banked.provenance
-    assert load_banked_round(cut).session_dir == round_inputs(cut).session_dir
 
 
 @pytest.mark.parametrize("cut_at, banked_again_as", [
@@ -577,7 +574,7 @@ def test_a_banked_round_says_whether_its_stored_contracts_are_current(tmp_path, 
 @pytest.mark.parametrize("verb", ["schema", "check", "status"])
 def test_a_prescriber_verb_takes_a_banked_round_by_its_id_as_by_its_directory(tmp_path, monkeypatch, capsys, verb):
     """One verb for each round argument: ``schema --round``, ``check --round`` and status's positional."""
-    monkeypatch.setattr("jasper.active_speaker.bundles.sessions_dir", lambda: tmp_path / "sessions")
+    monkeypatch.setattr("jasper.active_speaker.state_paths.sessions_dir", lambda: tmp_path / "sessions")
     monkeypatch.chdir(tmp_path)
     session = _live_session(tmp_path)
     draft = tmp_path / "design-draft.json"

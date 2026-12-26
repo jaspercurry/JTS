@@ -15,7 +15,7 @@ import pytest
 from jasper.active_speaker.angle_capture import (
     AngleCaptureRequest, AngleStop, REGIME_PER_DRIVER, REGIME_SUMMED, level_sets, request_for_preset,
 )
-from jasper.active_speaker.bundles import SESSIONS_DIR_ENV
+from jasper.active_speaker.state_paths import SESSIONS_DIR_ENV
 from jasper.active_speaker.candidate_bank import CandidateBankRefusal, find_banked_candidate
 from jasper.active_speaker.capture_schedule import prepare_plan_captures, run_probe_index
 from jasper.active_speaker.crossover_v2.refusal_copy import (

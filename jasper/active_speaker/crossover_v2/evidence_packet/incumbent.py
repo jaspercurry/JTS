@@ -15,7 +15,7 @@ from jasper.active_speaker.baseline_profile import (
 )
 from jasper.platform.json_fields import as_mapping, finite_float
 
-from .offline_reads import FIELD_MALFORMED, SOURCE_UNREADABLE, absence, read_json
+from jasper.audio_measurement.evidence_reasons import FIELD_MALFORMED, SOURCE_UNREADABLE, absence, read_json
 
 
 def read_applied_profile(path: Path | None) -> tuple[dict[str, Any] | None, str, str]:

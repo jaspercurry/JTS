@@ -16,7 +16,7 @@ from jasper.platform.log_event import log_event
 
 from . import state_paths
 from .audition import MAX_COMPARE_TRIM_DB
-from .state_paths import audition_state_path
+from jasper.active_speaker.audition_claim import audition_state_path
 from .bundles import _detect_build_sha
 
 logger = logging.getLogger(__name__)

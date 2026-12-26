@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from jasper.audio_measurement.bundles import BUNDLE_SCHEMA_VERSION
 from jasper.active_speaker import bundles
 from jasper.active_speaker import bundles as active_bundles
 from jasper.audio_measurement import bundles as shared_bundles
@@ -55,7 +56,7 @@ def test_open_bundle_writes_every_required_info_field(tmp_path: Path) -> None:
     info = _open(tmp_path, topology=topology, calibration_id="mic-1", now=1000.0)
 
     assert info is not None
-    assert info["bundle_schema_version"] == bundles.BUNDLE_SCHEMA_VERSION
+    assert info["bundle_schema_version"] == BUNDLE_SCHEMA_VERSION
     assert info["kind"] == bundles.BUNDLE_KIND
     assert info["session_id"]
     assert len(info["session_id"]) == 12
@@ -87,7 +88,7 @@ def test_open_bundle_info_json_is_a_manifest_artifact(tmp_path: Path) -> None:
     bundle_dir = Path(info["bundle_dir"])
 
     manifest = read_artifact_manifest(bundle_dir)
-    assert manifest["bundle_schema_version"] == bundles.BUNDLE_SCHEMA_VERSION
+    assert manifest["bundle_schema_version"] == BUNDLE_SCHEMA_VERSION
     assert manifest["bundle_schema_version"] == info["bundle_schema_version"]
     paths = {entry["path"] for entry in manifest["artifacts"]}
     assert "info.json" in paths

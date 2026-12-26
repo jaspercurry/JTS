@@ -23,7 +23,8 @@ import pytest
 from jasper.active_speaker import baseline_profile, candidate_parts, state_paths, tuning_status
 from jasper.active_speaker import rear_recipe as rear_recipe_mod
 from jasper.active_speaker.applied_identity import applied_identity
-from jasper.active_speaker.bundles import SESSIONS_DIR_ENV, open_bundle
+from jasper.active_speaker.bundles import open_bundle
+from jasper.active_speaker.state_paths import SESSIONS_DIR_ENV
 from jasper.active_speaker.commissioning_coordinator import build_commissioning_view
 from jasper.active_speaker.crossover_v2 import evidence_packet, round_inputs as round_inputs_mod
 from jasper.active_speaker.crossover_v2.contracts import POLARITY_INVERT
@@ -77,7 +78,7 @@ def bank(tmp_path, monkeypatch) -> Path:
     monkeypatch.setenv("JASPER_ACTIVE_SPEAKER_BASELINE_PROFILE_STATE", str(tmp_path / "unset-applied.json"))
     monkeypatch.setenv("JASPER_ACTIVE_SPEAKER_DESIGN_DRAFT_STATE", str(tmp_path / "unset-draft.json"))
     monkeypatch.setenv("JASPER_HOSTNAME", "jts3.local")
-    monkeypatch.setattr("jasper.active_speaker.bundles.sessions_dir", lambda: root)
+    monkeypatch.setattr("jasper.active_speaker.state_paths.sessions_dir", lambda: root)
     monkeypatch.setattr(tuning_status, "load_output_topology", mono_output_topology)
     monkeypatch.setattr(state_paths, "DEFAULT_CAMPAIGN_ROOT", tmp_path / "campaigns")
     _declare_setup(tmp_path, monkeypatch, mic=True, geometry=True)
@@ -545,7 +546,7 @@ def test_status_discloses_a_rear_tune_fitted_to_another_cabinet_and_the_call_tha
 @pytest.mark.parametrize("count", [2, 35])
 def test_detail_lists_bounded_recent_rounds_without_selecting_one(tmp_path, monkeypatch, capsys, count):
     live_root = tmp_path / "session store 'one'"
-    monkeypatch.setattr("jasper.active_speaker.bundles.sessions_dir", lambda: live_root)
+    monkeypatch.setattr("jasper.active_speaker.state_paths.sessions_dir", lambda: live_root)
     source = _speaker_dirs(tmp_path / "source")
     paths = []
     for index in range(count):

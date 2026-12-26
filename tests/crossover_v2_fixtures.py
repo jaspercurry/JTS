@@ -33,7 +33,7 @@ from typing import Any, Mapping, Sequence
 
 import numpy as np
 
-from jasper.active_speaker.bundles import BUNDLE_SCHEMA_VERSION
+from jasper.audio_measurement.bundles import BUNDLE_SCHEMA_VERSION
 from jasper.active_speaker.crossover_v2 import journey
 from jasper.active_speaker.crossover_v2.contracts import POSITION_EVIDENCE_KIND
 from jasper.active_speaker.measurement_programs import POSE_KIND_BEARING

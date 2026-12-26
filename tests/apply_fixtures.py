@@ -5,13 +5,13 @@
 import json
 from pathlib import Path
 
-from jasper.active_speaker import bundles
 from jasper.active_speaker.candidate_bank import find_banked_candidate, CandidateBankRefusal
 from tests.active_speaker_fixtures import empty_protection
+from jasper.active_speaker import state_paths
 
 
 def bank_candidate(candidate):
-    root = bundles.sessions_dir()
+    root = state_paths.sessions_dir()
     try:
         return find_banked_candidate(candidate.fingerprint)
     except CandidateBankRefusal:

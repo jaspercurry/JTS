@@ -42,7 +42,7 @@ from jasper.platform.biquad import RESPONSE_SAMPLE_RATE_HZ as PROGRAM_SAMPLE_RAT
 from jasper.platform.json_fields import json_fingerprint
 from jasper.platform.log_event import log_event
 
-from .room_boundary import AUDIO_BAND_TOP_HZ
+from jasper.audio_measurement.admission.excitation_admission import AUDIO_BAND_TOP_HZ
 
 logger = logging.getLogger(__name__)
 
@@ -1073,7 +1073,7 @@ def build_verify_program(
     program = _finalize(PROGRAM_PHASE_VERIFY, 1, segments, cursor)
     if sweep_band_hz is None:
         return program
-    from .deconv import required_pre_guard_s  # lazy: import cost
+    from .harmonic_windows import required_pre_guard_s  # lazy: import cost
 
     sweep = program.segment("sweep_verify")
     required_n = math.ceil(required_pre_guard_s(segment_sweep_meta(sweep)) * PROGRAM_SAMPLE_RATE_HZ)

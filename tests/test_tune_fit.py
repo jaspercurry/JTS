@@ -22,7 +22,7 @@ from jasper.active_speaker.bass_fit import BASS_BRIEF
 from jasper.active_speaker.bundles import mark_state
 from jasper.active_speaker.candidate_bank import find_banked_candidate, publish_authored_candidate
 from jasper.active_speaker.candidate_parts import program_charge_db
-from jasper.active_speaker.crossover_v2.prescription_contract import room_analysis_bounds
+from jasper.active_speaker.crossover_v2.room_analysis import room_analysis_bounds
 from jasper.active_speaker.crossover_v2.record_index import measurement_documents
 from jasper.active_speaker.crossover_v2.driver_fit import HELP_VOCABULARY, brief_defaults, driver_brief
 from jasper.active_speaker.crossover_v2.room_fit import BRIEF_FIELDS, From, fit_room, room_brief

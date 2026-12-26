@@ -157,9 +157,7 @@ def timing_candidate(candidate: MeasuredCrossoverCandidate, *, headroom_db: floa
 def _judge_boosts_with_todays_floors(candidate: MeasuredCrossoverCandidate) -> None:
     """The driver filters the graph holds, after the emitter has checked their shape, judged with today's
     floors. See ADR-0476."""
-    from jasper.active_speaker.crossover_v2.driver_prescription import (  # lazy: import cost (jts-tune status start time)
-        check_protection_floor, today_protection_floors_hz,
-    )
+    from jasper.active_speaker.protection_floor import check_protection_floor, today_protection_floors_hz
 
     by_role = linearization_filters_by_role(candidate.linearization)
     try:

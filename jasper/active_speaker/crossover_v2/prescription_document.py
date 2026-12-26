@@ -17,9 +17,8 @@ from typing import Any
 from jasper.active_speaker.candidate_bank import BankedCandidate, CandidateBankRefusal
 from jasper.active_speaker.alignment_evidence import commissioning_alignment, round_alignment
 from jasper.active_speaker.baseline_profile import load_applied_baseline_profile_state
-from jasper.active_speaker.candidate_parts import (
-    COMPOSITION_INVALID, compose_candidate, program_charge_db, resolve_alignment, tuning_base,
-)
+from jasper.active_speaker.candidate_parts import COMPOSITION_INVALID, program_charge_db, tuning_base
+from jasper.active_speaker.crossover_v2.compose_candidate import compose_candidate, resolve_alignment
 from ..measured_crossover_candidate import (
     REAR_TOPOLOGY_UNSUPPORTED, MeasuredCrossoverCandidate, MeasuredCrossoverCandidateError,
 )

@@ -10,7 +10,7 @@ from collections.abc import Collection, Iterator
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from statistics import median
-from typing import Any, Awaitable, Callable, Mapping
+from typing import Any, Awaitable, Callable, Mapping, Protocol
 
 from jasper.platform.atomic_io import read_json_mapping
 from jasper.audio_measurement.evidence_identity import json_fingerprint
@@ -23,7 +23,6 @@ from .commissioning_evidence_store import EVIDENCE_ROOT
 from .crossover_v2.measurement_context import CAPTURE_FIELDS, SHAPE_FIELDS, capture_basis, shaped_capture_basis
 from .crossover_v2.record_index import Measurement, measurement_documents, take_purpose
 from .crossover_v2.refusal_copy import REASON_NOT_REACHED, TakeVerdict
-from .crossover_v2.session_seams import RecordStore
 from .measurement_programs import POSE_KIND_CLOSE, BASE_CANDIDATE, candidate_identity
 
 RUN_MANIFEST_KIND = "jts_run_manifest"
@@ -181,6 +180,15 @@ def incumbent_fingerprints(profile: Mapping[str, Any] | None) -> dict[str, Any]:
             ("bass", snapshot.get("bass_extension")),
         )},
     }
+
+
+class RecordStore(Protocol):
+    """Where this session's evidence lands. Write-only: reading a bank back belongs
+    to the doors-and-banks tools (ADR-0198). An integrity refusal still banks."""
+
+    async def bank(self, record: Mapping[str, Any]) -> str:
+        """Write one record; return the id that finds it again."""
+        raise NotImplementedError
 
 
 @dataclass

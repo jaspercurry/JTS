@@ -10,8 +10,13 @@ Each code's household sentence and next action live in
 
 import json
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
+#: A readable document whose field holds the wrong type, which ``field_null`` would misname.
+FIELD_MALFORMED = "field_malformed"
+#: A file handed to the builder that could not be read or parsed.
+SOURCE_UNREADABLE = "source_unreadable"
 CAPTURE_UNREADABLE_SIDECAR = "unreadable_sidecar"
 EVIDENCE_NOT_BANKED = "evidence_not_banked"
 NO_ADMISSIBLE_CAPTURES = "no_admissible_captures"
@@ -74,3 +79,22 @@ def unavailable(reason: str, detail: Any = None) -> dict[str, Any]:
 
 def is_available(document: Mapping[str, Any]) -> bool:
     return document.get("status", "available") == "available"
+
+
+def read_json(path: Path) -> tuple[Any, str, str]:
+    """One artifact, or the code for why it is absent or unreadable and the sentence behind it."""
+    if not path.exists():
+        return None, "source_absent", ""
+    try:
+        return json.loads(path.read_text()), "", ""
+    except (OSError, UnicodeDecodeError) as exc:
+        return None, SOURCE_UNREADABLE, f"unreadable: {type(exc).__name__}"
+    except json.JSONDecodeError as exc:
+        return None, SOURCE_UNREADABLE, f"not valid JSON: {exc.msg}"
+
+
+def absence(source_reason: str, present: bool, field: str, detail: str = "") -> dict[str, Any]:
+    """Which absence this is, said as a code, with ``detail`` the sentence behind it."""
+    if source_reason or not present:
+        return {**unavailable(source_reason or "field_null", detail or None), "field": field}
+    return {}

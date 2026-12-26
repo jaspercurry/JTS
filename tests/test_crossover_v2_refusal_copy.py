@@ -19,7 +19,6 @@ from jasper.active_speaker.commissioning_evidence_store import CommissioningEvid
 from jasper.active_speaker.crossover_v2 import (
     _prescription_common, corner_admissibility, evidence_packet, intervention, refusal_copy, take_reading,
 )
-from jasper.active_speaker.crossover_v2.evidence_packet import offline_reads
 from jasper.active_speaker.crossover_v2.room_views import incumbent_room
 from jasper.active_speaker.measurement_programs import DRIVER_NOT_OFFERED, LAYOUT_NOT_OFFERED, POSES_NAME_A_LAYOUT
 from jasper.audio_measurement import evidence_reasons
@@ -146,7 +145,7 @@ _BASE_SET = {"set_id": "a", "base": True, "capture_basis": {}}
 #: Codes a gap or a refusal forwards through a variable: no raise site names them, so the scan below cannot see them.
 _FORWARDED_CODES = {
     evidence_packet.NO_CANDIDATE_TAKES,
-    offline_reads.FIELD_MALFORMED, offline_reads.SOURCE_UNREADABLE, intervention.NonFiniteTrimError.refusal_reason,
+    evidence_reasons.FIELD_MALFORMED, evidence_reasons.SOURCE_UNREADABLE, intervention.NonFiniteTrimError.refusal_reason,
     # A run with no base set, and one with two.
     *(incumbent_room(None, {"sets": sets})[1] for sets in ([], [_BASE_SET, {**_BASE_SET, "set_id": "b"}])),
     # The evidence store's codes reach ``RoundViewsError`` as ``exc.code.value``, the bass descriptor's reach

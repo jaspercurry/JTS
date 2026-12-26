@@ -20,9 +20,9 @@ from jasper.active_speaker.crossover_v2.alignment_prescription import (
     PRESCRIPTION_OUTSIDE_DECLARED_WINDOW,
     AlignmentPrescription,
     AlignmentPrescriptionRefused,
-    alignment_to_candidate_fields,
     read_alignment_prescription,
 )
+from jasper.active_speaker.measured_crossover_candidate import alignment_to_candidate_fields
 from jasper.active_speaker.measured_crossover_candidate import (
     MeasuredCrossoverAlignment,
     MeasuredCrossoverCandidate,
@@ -32,9 +32,6 @@ from jasper.active_speaker.measured_crossover_candidate import (
 )
 from jasper.active_speaker.profile import ActiveSpeakerPreset
 from jasper.audio_measurement.program_analysis import ALIGNMENT_OK, half_period_us
-from jasper.audio_measurement.program_analysis.model import (
-    AlignmentEstimate,
-)
 
 from tests.test_active_speaker_profile import _two_way_preset
 
@@ -237,18 +234,8 @@ def test_the_receipt_carries_kind_and_schema_version():
 
 
 def _candidate_for(delay_us: float) -> MeasuredCrossoverCandidate:
-    estimate = AlignmentEstimate(
-        delay_us=delay_us,
-        raw_delay_us=delay_us,
-        parallax_us=0.0,
-        polarity="normal",
-        polarity_sign=1,
-        confidence=0.9,
-        status=ALIGNMENT_OK,
-    )
-    analysis = type("_A", (), {"alignment": estimate})()
     magnitude, role, polarity = alignment_to_candidate_fields(
-        analysis, roles=("woofer", "tweeter"),
+        {"alignment_status": ALIGNMENT_OK, "delay_us": delay_us, "polarity": "normal"}, roles=("woofer", "tweeter"),
     )
     return MeasuredCrossoverCandidate(
         program_id="prog-abc123",

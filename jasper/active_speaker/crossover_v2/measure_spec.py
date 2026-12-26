@@ -14,13 +14,16 @@ from jasper.audio_measurement.excitation import SWEEPS_PER_TAKE
 from jasper.platform.json_fields import finite_float
 from jasper.output.speaker_layout import measurement_target_id
 
-from ..measurement_programs import BRANCH_PAIR_FRONT_REAR, CANDIDATE_LAYERS, validated_stimulus
+from ..measurement_programs import (
+    BRANCH_PAIR_FRONT_REAR, CANDIDATE_LAYERS, MARK_DISTANCE_M, POSE_KIND_BEARING, Pose, validated_stimulus,
+)
 from ..test_signal_plan import MAX_DRIVER_TEST_FREQUENCY_HZ, MIN_DRIVER_TEST_FREQUENCY_HZ
 from .contracts import (
     DESIGN_AXIS_DEG,
     DRIVER_ROLE_WOOFER,
     MEASURE_KIND_CANDIDATE,
     MEASURE_KINDS,
+    POSITION_AXES,
     POSITION_AXIS_HORIZONTAL,
     POSITION_AXIS_VERTICAL,
 )
@@ -40,13 +43,75 @@ GRAPH_SCOPE_DRIVERS = "drivers"
 CANDIDATE_SCOPES = frozenset({"candidate", "candidate_branches", "timing"})
 GRAPH_SCOPES = (GRAPH_SCOPE_DRIVERS, *sorted(CANDIDATE_SCOPES))
 
+# The named question each prompted position answers, persisted with the
+# position.
+#
+#   ONAX  — inside the design-axis window (lateral offset < WIDE_OFFSET_MIN_CM)
+#   OFFAX — out at the coverage edge (lateral offset >= WIDE_OFFSET_MIN_CM)
+#   XOVR  — vertical offset: the axis the woofer/tweeter crossover lobes on;
+#           ``angle_capture.pose_at_angle`` never assigns it
+#
+# An absent role is unsampled, never null evidence.
+POSITION_ROLE_ONAX = "onax"
+POSITION_ROLE_OFFAX = "offax"
+POSITION_ROLE_XOVR = "xovr"
+POSITION_ROLES = (POSITION_ROLE_ONAX, POSITION_ROLE_OFFAX, POSITION_ROLE_XOVR)
+
+
+@dataclass(frozen=True)
+class PositionGeometry:
+    """WHERE a prompted capture was taken.
+
+    ``degrees`` is the signed whole-degree HORIZONTAL bearing from the speaker,
+    negative LEFT of the design axis as seen from the microphone looking at the
+    speaker; ``vertical_deg`` is the signed whole-degree ELEVATION above mark
+    height, negative BELOW; ``axis`` is which of :data:`POSITION_AXES` the move
+    was on; ``mark_distance_m`` is the speaker-to-MARK distance both angles are
+    DERIVED AGAINST, a reference length and never a surveyed capsule distance.
+
+    ``degrees`` is ``None`` wherever no signed bearing was commanded (a
+    vertical pose, or a horizontal one whose record declares no side), because
+    ``0`` would read as "on the design axis". A pose nobody raised is at mark
+    height. A compound pose states both. Whole degrees, because the poses come
+    from tape-measure offsets to a mark placed "about" 1 m out.
+
+    ``kind`` categorizes the pose (ADR-0260). A ``seat`` pose is stated from the
+    listener's head as ``seat_offset_m`` ``(right, forward, up)``, so its
+    ``mark_distance_m`` is ``None``; a ``close`` pose states its own standoff
+    there.
+    """
+
+    axis: str
+    degrees: int | None
+    mark_distance_m: float | None
+    vertical_deg: int = 0
+    kind: str = POSE_KIND_BEARING
+    seat_offset_m: tuple[float, float, float] | None = None
+
+    def __post_init__(self) -> None:
+        if self.axis not in POSITION_AXES:
+            raise ValueError(
+                f"a pose axis must be one of {POSITION_AXES}, got {self.axis!r}"
+            )
+        object.__setattr__(
+            self, "seat_offset_m", Pose(0, 0, kind=self.kind, seat_offset_m=self.seat_offset_m).seat_offset_m,
+        )
+        # `bool` is an `int` and is never an elevation.
+        if isinstance(self.vertical_deg, bool) or not isinstance(
+            self.vertical_deg, int
+        ):
+            raise ValueError(
+                "a pose elevation is a whole number of degrees above mark "
+                f"height, got {self.vertical_deg!r}"
+            )
+
 
 @dataclass(frozen=True)
 class MeasureSpec:
     """The parameter bundle one ``measure`` runs.
 
     ``position_deg`` is a signed whole-degree bearing on ``position_axis``, in
-    the frame :class:`~.spatial.PositionGeometry` owns: negative is LEFT of the
+    the frame :class:`PositionGeometry` owns: negative is LEFT of the
     design axis as seen from the microphone looking at the speaker. ``prompt``
     is what the mover was TOLD.
 
@@ -170,8 +235,6 @@ class MeasureSpec:
         # `bool` is an `int` and is never a bearing.
         if self.position_deg is not None and type(self.position_deg) is not int:
             raise ValueError(f"a pose bearing is a whole number of degrees, got {self.position_deg!r}")
-        from .spatial import MARK_DISTANCE_M, PositionGeometry  # lazy: spatial imports NumPy; only pose checks pay for it
-
         PositionGeometry(axis=self.position_axis, degrees=self.position_deg, mark_distance_m=MARK_DISTANCE_M,
                          vertical_deg=self.vertical_deg)
 

@@ -29,7 +29,7 @@ from jasper.active_speaker.audition import (
     stop_audition,
 )
 from jasper.active_speaker.audition_claim import graph_replaced
-from jasper.active_speaker.state_paths import audition_state_path
+from jasper.active_speaker.audition_claim import audition_state_path
 from jasper.output.topology import topology_config_fingerprint
 from jasper.active_speaker.profile import ActiveSpeakerPreset
 

@@ -31,7 +31,7 @@ from jasper.platform.json_fields import finite_float
 from ..run_manifest import view_sets
 
 from .evidence_packet.incumbent import applied_profile_source
-from .prescription_contract import room_analysis_bounds
+from jasper.active_speaker.crossover_v2.room_analysis import room_analysis_bounds
 from ..measured_crossover_candidate import ROOM_MEDIAN_FIELD
 from .room_prescription import read_room_median
 from .room_selection import SeatTake

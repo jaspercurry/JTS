@@ -16,6 +16,7 @@ from tests.crossover_v2_banked_round import bank_executor_take
 from tests.crossover_v2_fixtures import FC_HZ
 from tests.test_crossover_v2_feature_classifier import _bundle as feature_bundle, _resonant_ir, RESONANCE_HZ
 from tests.run_manifest_fixture import write_bundle_manifest
+from jasper.audio_measurement import harmonic_windows
 from jasper.cli import tune
 from jasper.cli.round_views import ARTIFACT_BY_VIEW
 from jasper.cli._refusal import EXIT_REFUSED
@@ -297,10 +298,9 @@ def test_a_median_over_nothing_is_nan_not_zero():
 
 def test_the_orders_the_product_publishes_are_not_the_kernels_ceiling():
     """A kernel that learned a 4th order must not widen a banked schema."""
-    from jasper.audio_measurement import deconv
 
     assert he.HARMONIC_ORDERS == (2, 3)
-    assert he.HARMONIC_ORDERS is not deconv.DEFAULT_HARMONIC_ORDERS
+    assert he.HARMONIC_ORDERS is not harmonic_windows.DEFAULT_HARMONIC_ORDERS
 
 
 @pytest.mark.parametrize("branch", [False, True], ids=["measure", "branch"])

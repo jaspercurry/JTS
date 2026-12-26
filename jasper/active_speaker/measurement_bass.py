@@ -15,7 +15,7 @@ import numpy as np
 from jasper.audio_measurement.band_ladders import BASS_BANDS_HZ as BASS_BANDS_HZ
 from jasper.audio_measurement.calibration import CalibrationCurve
 from jasper.audio_measurement.deconv import HarmonicWindowOutOfRange
-from jasper.audio_measurement.deconv import required_pre_guard_s
+from jasper.audio_measurement.harmonic_windows import required_pre_guard_s
 from jasper.audio_measurement.distortion import floor_limited_mask, read_segment_distortion, sweep_covers_band
 from jasper.audio_measurement.evidence_reasons import (
     REASON_COVERAGE_SHORT, REASON_HARMONIC_WINDOW_OUT_OF_RANGE, TAKE_CURVES_NOT_BANKED, EvidenceUnavailable, unavailable,

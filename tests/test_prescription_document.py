@@ -43,14 +43,15 @@ from jasper.active_speaker.measured_crossover_candidate import (
 )
 from jasper.active_speaker.crossover_v2.blend_prescription import REGION_UNAVAILABLE, prescription_sha256
 from jasper.active_speaker.crossover_v2.room_views import room_median_sha256
-from jasper.active_speaker.crossover_v2.driver_prescription import GAIN_BELOW_PROTECTION_FLOOR
+from jasper.active_speaker.protection_floor import GAIN_BELOW_PROTECTION_FLOOR
 from jasper.active_speaker.crossover_v2 import room_prescription
 import yaml
 
 from jasper.active_speaker.round_facts import BASS_FIT_ASSUMES_SEALED
 
 from jasper.active_speaker.candidate_bank import banked_candidates, find_banked_candidate, publish_authored_candidate
-from jasper.active_speaker.candidate_parts import candidate_from_applied_profile, compose_candidate
+from jasper.active_speaker.candidate_parts import candidate_from_applied_profile
+from jasper.active_speaker.crossover_v2.compose_candidate import compose_candidate
 from jasper.active_speaker.crossover_v2.prescription_contract import contract_digests, contract_json, contract_programs, prescription_contracts
 from jasper.active_speaker.crossover_v2.round_inputs import prescription_sources, round_inputs
 from jasper.active_speaker.crossover_v2 import prescription_document as prescription_document_mod
@@ -94,7 +95,7 @@ ROOM_CUTS = [entry for entry in ACCEPTED_FILTERS if entry["gain"] < 0]
 @pytest.fixture
 def bank(tmp_path, monkeypatch):
     root = tmp_path / "sessions"
-    monkeypatch.setattr("jasper.active_speaker.bundles.sessions_dir", lambda: root)
+    monkeypatch.setattr("jasper.active_speaker.state_paths.sessions_dir", lambda: root)
     return root
 
 
@@ -1104,7 +1105,7 @@ def test_whole_graph_proof_refusal_banks_nothing(base, bank, tmp_path, monkeypat
     def refuse(candidate, config):
         raise MeasuredCrossoverCandidateError("composed_graph_invalid", "test proof refusal")
 
-    monkeypatch.setattr(candidate_parts, "prove_candidate_config", refuse)
+    monkeypatch.setattr("jasper.active_speaker.crossover_v2.compose_candidate.prove_candidate_config", refuse)
     path = tmp_path / "prescription.json"
     path.write_text(json.dumps(document(base.fingerprint)))
     assert tune.main(["save", str(path), "--root", str(bank)]) == 1

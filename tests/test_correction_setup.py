@@ -37,6 +37,7 @@ from jasper.platform.systemd import no_hold
 from ._async_wait import DEFAULT_SIGNAL_TIMEOUT_S, wait_until_sync
 from ._log_events import event_fields, event_records
 from ._web_test_helpers import make_csrf_session, request_with_csrf
+from jasper.active_speaker import state_paths
 
 def test_capture_stop_holds_slot_until_owner_cleanup_is_terminal():
     stop_event = threading.Event()
@@ -485,14 +486,14 @@ def test_status_outside_a_live_capture_reads_the_timing_fresh(monkeypatch, tmp_p
 
 def test_a_status_poll_names_the_applied_tune_and_compiles_no_graph(monkeypatch, tmp_path):
     """The open page asks every 5 s (#6674)."""
-    from jasper.active_speaker import bundles, measurement_emit, setup_status
+    from jasper.active_speaker import measurement_emit, setup_status
     from jasper.active_speaker.design_draft import load_design_draft
     from jasper.web import correction_crossover_flow as flow
     from tests.apply_fixtures import prepare_candidate
     from tests.test_correction_crossover_v2_endpoints import _run6_measured_candidate, _seed_baseline_apply_environment
 
     topology, preset = _seed_baseline_apply_environment(monkeypatch, tmp_path)
-    monkeypatch.setattr(bundles, "sessions_dir", lambda: tmp_path / "sessions")
+    monkeypatch.setattr(state_paths, "sessions_dir", lambda: tmp_path / "sessions")
     applied = prepare_candidate(_run6_measured_candidate(preset), topology, tmp_path / "applied.yml",
                                 design_draft=load_design_draft(topology=topology))
     (tmp_path / "baseline_profile.json").write_text(json.dumps({**applied, "status": "applied"}))

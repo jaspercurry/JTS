@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from jasper.active_speaker import audition_claim
 from jasper.active_speaker.branch_chain import camilla_filter_response, rear_stage_response
 from jasper.active_speaker.candidate_bank import BankedCandidate
 from jasper.active_speaker.crossover_v2 import rear_preview
@@ -396,7 +397,7 @@ def compare_evidence(tmp_path, monkeypatch):
     root = pair_round(tmp_path)
     runtime = tmp_path / "run"
     runtime.mkdir()
-    monkeypatch.setenv(state_paths.AUDITION_STATE_ENV, str(runtime / "audition.json"))
+    monkeypatch.setenv(audition_claim.AUDITION_STATE_ENV, str(runtime / "audition.json"))
     at = "2026-09-20T12:00:00Z"
     (root / "provenance.json").write_text(json.dumps({"banked_at_utc": at}))
     section = full_band_rear_document({"inverted": True}, {"muted": True})
@@ -525,13 +526,13 @@ def test_compare_cache_invalidates_for_each_identity_field(compare_evidence, mon
 @pytest.mark.parametrize("damage", ["missing", "json", "shape", "key", "negative", "excess", "nan"])
 def test_compare_cache_damage_recomputes(compare_evidence, monkeypatch, damage):
     from unittest.mock import Mock
-    from jasper.active_speaker import rear_compare, state_paths
+    from jasper.active_speaker import rear_compare
 
     preview = Mock(return_value={})
     monkeypatch.setattr(rear_preview, "preview_rear_section", preview)
     monkeypatch.setattr(rear_preview, "rear_compare_delta_db", lambda preview: 0.35)
     expected = rear_compare.rear_compare_level()
-    path = state_paths.audition_state_path().with_name("rear_compare_level.json")
+    path = audition_claim.audition_state_path().with_name("rear_compare_level.json")
     saved = json.loads(path.read_text())
     assert set(saved["level"]) == {"status", "trim_db", "louder", "reason", "round_id", "banked_at"}
     if damage == "missing":
@@ -553,7 +554,7 @@ def test_compare_cache_damage_recomputes(compare_evidence, monkeypatch, damage):
 
 def test_compare_cache_write_failure_keeps_memo(compare_evidence, monkeypatch):
     from unittest.mock import Mock
-    from jasper.active_speaker import rear_compare, state_paths
+    from jasper.active_speaker import rear_compare
 
     preview = Mock(return_value={})
     monkeypatch.setattr(rear_preview, "preview_rear_section", preview)
@@ -563,7 +564,7 @@ def test_compare_cache_write_failure_keeps_memo(compare_evidence, monkeypatch):
     level = rear_compare.rear_compare_level()
     assert (level["status"], level["trim_db"]) == ("matched", 0.35)
     assert rear_compare.rear_compare_level() == level
-    assert not state_paths.audition_state_path().with_name("rear_compare_level.json").exists()
+    assert not audition_claim.audition_state_path().with_name("rear_compare_level.json").exists()
     write.assert_called_once()
     preview.assert_called_once()
 

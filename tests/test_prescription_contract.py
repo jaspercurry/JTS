@@ -16,6 +16,7 @@ import numpy as np
 import pytest
 import yaml
 
+from jasper.active_speaker import protection_floor
 from jasper.audio_measurement.evidence_reasons import TAKE_CURVES_NOT_BANKED
 from jasper.audio_measurement.measurement_geometry import DeclaredGeometry
 from jasper.audio_measurement.trusted_band import TrustedBand
@@ -478,7 +479,7 @@ def _mono_declaration(tweeter: float | None, woofer: float | None = None) -> dic
 def test_the_binding_floor_is_the_per_role_higher_of_the_rounds_copy_and_todays_declaration(
         round_floors, today_floors, binding):
     """ADR-0476 rule 1: the boost tests and the crossover floor read one value; a lowered floor never lowers it."""
-    today = None if today_floors is None else driver.driver_protection_floors_from_safety_profile(
+    today = None if today_floors is None else protection_floor.driver_protection_floors_from_safety_profile(
         _mono_declaration(*today_floors)["driver_safety_profile"])
     speaker = prescription_contracts(
         programs=("speaker",), candidate=_candidate(preset=ActiveSpeakerPreset.from_mapping(_two_way_preset())).to_dict(),

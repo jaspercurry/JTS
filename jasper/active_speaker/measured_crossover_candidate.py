@@ -724,3 +724,25 @@ def prove_candidate_config(candidate: MeasuredCrossoverCandidate, yaml_text: str
             f"{name} must be one {quantized_delay_ms(delay_us)} ms Delay on channels {channels}; "
             f"the graph holds {params} on {applied_on}",
         )
+
+
+def alignment_to_candidate_fields(
+    timing: Mapping[str, Any], *, roles: Sequence[str],
+) -> tuple[float | None, str | None, str | None]:
+    """``(delay_us, delay_role, polarity)`` for a candidate.
+
+    Sign contract: the input delay is ``(D_woofer − D_tweeter)``, so positive ⇒
+    the TWEETER branch is delayed, negative ⇒ the woofer is. The output is a
+    non-negative magnitude plus the delayed role. ``(None, None, None)`` when no
+    alignment is trustworthy or there is a lone branch.
+    """
+    from jasper.audio_measurement.program_analysis.model import ALIGNMENT_OK, TIMING_NEEDS_MEASUREMENT  # lazy: NumPy
+
+    if timing.get("timing_verdict") == TIMING_NEEDS_MEASUREMENT:
+        return None, None, None
+    status, delay, measured_polarity = (timing.get(key) for key in ("alignment_status", "delay_us", "polarity"))
+    polarity = POLARITY_INVERT if measured_polarity == "inverted" else POLARITY_KEEP
+    if status != ALIGNMENT_OK or delay is None or len(roles) < 2:
+        return None, None, None
+    delay_us = float(delay)
+    return abs(delay_us), roles[1] if delay_us >= 0 else roles[0], polarity

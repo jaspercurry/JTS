@@ -14,7 +14,7 @@ import yaml as yaml_lib
 
 from jasper.active_speaker import baseline_record
 from jasper.active_speaker.candidate_bank import bank_candidate, publish_authored_candidate
-from jasper.active_speaker.candidate_parts import compose_candidate
+from jasper.active_speaker.crossover_v2.compose_candidate import compose_candidate
 from jasper.active_speaker.crossover_v2.planning import applied_profile_timing
 import jasper.active_speaker.baseline_profile as baseline_profile_mod
 from jasper.active_speaker import baseline_apply
@@ -50,7 +50,7 @@ _MEASURE_EVIDENCE = {
 
 @pytest.fixture(autouse=True)
 def _trial_store(tmp_path, monkeypatch):
-    monkeypatch.setattr("jasper.active_speaker.bundles.sessions_dir", lambda: tmp_path / "sessions")
+    monkeypatch.setattr("jasper.active_speaker.state_paths.sessions_dir", lambda: tmp_path / "sessions")
 
 
 def _dac8x_topology() -> OutputTopology:

@@ -19,7 +19,7 @@ from unittest.mock import Mock
 import numpy as np
 import pytest
 
-from jasper.active_speaker import bundles, commissioning_coordinator, round_bank
+from jasper.active_speaker import commissioning_coordinator, round_bank
 from jasper.active_speaker import round_view_builders
 from jasper.active_speaker.bench.replay import DSP_REPLAY_SCHEMA
 from jasper.active_speaker.bundles import mark_state
@@ -59,6 +59,7 @@ from tests.test_preflight import ready_facts
 from tests.test_round_views_bass_alignment import nearfield_round, unplayed_woofer_round
 from tests.test_round_views_directivity import BASELINE, _take as directivity_take
 from tests.test_round_views_repeat import _mark_take as mark_take
+from jasper.active_speaker import state_paths
 
 CLI_DIR = Path(_refusal.__file__).resolve().parent
 
@@ -727,7 +728,7 @@ def test_every_other_tuning_answer_carries_the_view_envelope(
     prog, *words = row.split()
     tool = _OTHER_TOOLS[prog]
     verb = prog if tool is tune else words[0]
-    monkeypatch.setattr(bundles, "sessions_dir", lambda: tmp_path / "sessions")
+    monkeypatch.setattr(state_paths, "sessions_dir", lambda: tmp_path / "sessions")
     monkeypatch.chdir(tmp_path)
     assert tool.main(_OTHER_ANSWERS[row](request, tmp_path)) == _refusal.EXIT_OK
     answer = json.loads(capsys.readouterr().out)

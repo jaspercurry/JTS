@@ -51,14 +51,8 @@ from .incumbent import (
     applied_profile_source,
     read_applied_profile,
 )
-from .offline_reads import (
-    CLASSIFICATION_ARTIFACT,
-    HARMONICS_ARTIFACT,
-    SOURCE_UNREADABLE,
-    _derived_views_block,
-    absence,
-    read_json,
-)
+from .offline_reads import CLASSIFICATION_ARTIFACT, HARMONICS_ARTIFACT, _derived_views_block
+from jasper.audio_measurement.evidence_reasons import SOURCE_UNREADABLE, absence, read_json
 from .positions import (
     POSITIONS_SUBDIR,
     _lateral_poses_block,

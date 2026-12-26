@@ -25,7 +25,8 @@ import pytest
 from jasper.active_speaker import arm_walk as aw, candidate_bank, preflight_live, round_bank, round_packet, wizard_client as wc
 from jasper.active_speaker import commissioning_coordinator, measurement_view, plan_run, round_copy
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
-from jasper.active_speaker.bundles import SESSIONS_DIR_ENV, mark_state
+from jasper.active_speaker.bundles import mark_state
+from jasper.active_speaker.state_paths import SESSIONS_DIR_ENV
 from jasper.active_speaker.candidate_bank import publish_authored_candidate
 from jasper.active_speaker.candidate_parts import candidate_from_design_draft
 from jasper.active_speaker.crossover_v2.conductor_context import resolve_conductor_context

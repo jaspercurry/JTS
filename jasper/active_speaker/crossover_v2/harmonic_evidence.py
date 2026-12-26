@@ -56,7 +56,7 @@ _FIELDS = JsonFields(CodedFieldError)
 HARMONICS_ARTIFACT_KIND = "jts_crossover_v2_harmonic_distortion"
 
 #: The orders PUBLISHED. Not
-#: :data:`~jasper.audio_measurement.deconv.DEFAULT_HARMONIC_ORDERS`, which
+#: :data:`~jasper.audio_measurement.harmonic_windows.DEFAULT_HARMONIC_ORDERS`, which
 #: bounds what the ANALYSIS kernel will separate.
 HARMONIC_ORDERS: tuple[int, ...] = (2, 3)
 

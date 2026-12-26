@@ -152,7 +152,7 @@ def _live_measurement_session(
 
 
 def _bank_for_apply(raw):
-    from jasper.active_speaker.bundles import sessions_dir
+    from jasper.active_speaker.state_paths import sessions_dir
 
     if "candidate" in raw:
         candidate = raw["candidate"]
@@ -1027,7 +1027,7 @@ def _seed_baseline_apply_environment(monkeypatch, tmp_path):
 
     from tests.test_active_speaker_baseline_profile import _draft, _dac8x_topology
 
-    monkeypatch.setattr("jasper.active_speaker.bundles.sessions_dir", lambda: tmp_path / "sessions")
+    monkeypatch.setattr("jasper.active_speaker.state_paths.sessions_dir", lambda: tmp_path / "sessions")
     topology = _dac8x_topology()
     topology_path = tmp_path / "output_topology.json"
     monkeypatch.setenv("JASPER_OUTPUT_TOPOLOGY_PATH", str(topology_path))
@@ -1656,7 +1656,7 @@ def _bank_candidate(monkeypatch, tmp_path, candidate) -> None:
     )
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(candidate.to_dict()), encoding="utf-8")
-    monkeypatch.setattr("jasper.active_speaker.bundles.sessions_dir", lambda: root)
+    monkeypatch.setattr("jasper.active_speaker.state_paths.sessions_dir", lambda: root)
 
 
 def _apply_prior_then_v2_candidate(monkeypatch, tmp_path):

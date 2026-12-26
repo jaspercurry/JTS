@@ -76,13 +76,13 @@ def _iter_candidate_paths(root: Path) -> Iterator[Path]:
 
 
 def _bank_root(root: Path | None) -> Path:
-    from jasper.active_speaker.bundles import sessions_dir  # lazy: import cost — jasper-control loads this module
+    from jasper.active_speaker.state_paths import sessions_dir  # lazy: import cost — jasper-control loads this module
 
     return Path(root) if root is not None else sessions_dir()
 
 
 def _candidate_roots(root: Path) -> tuple[Path, ...]:
-    from jasper.active_speaker.bundles import DEFAULT_SESSIONS_DIR  # lazy: keep discovery imports cheap
+    from jasper.active_speaker.state_paths import DEFAULT_SESSIONS_DIR  # lazy: keep discovery imports cheap
 
     campaigns = state_paths.DEFAULT_CAMPAIGN_ROOT.name
     root = Path(root)
@@ -171,10 +171,9 @@ def bank_candidate(
 
 def publish_authored_candidate(candidate: Any, *, root: Path | None = None) -> BankedCandidate:
     """Publish an idempotent authored bundle; do not open or abandon a capture."""
-    from jasper.active_speaker.bundles import (  # lazy: candidate bank is used by status before NumPy loads
-        BUNDLE_FILE_MODE, BUNDLE_SCHEMA_VERSION,
+    from jasper.audio_measurement.bundles import (  # lazy: authoring-only writer
+        BUNDLE_FILE_MODE, BUNDLE_SCHEMA_VERSION, write_json_artifact,
     )
-    from jasper.audio_measurement.bundles import write_json_artifact  # lazy: authoring-only writer
 
     if candidate.analysis.get("measurement_status") != "unmeasured":
         raise CandidateBankRefusal("authored_status_required", "an authored candidate must be unmeasured")

@@ -12,6 +12,7 @@ from typing import Any
 import numpy as np
 import pytest
 
+from jasper.active_speaker.crossover_v2.round_inputs import round_inputs
 from jasper.active_speaker.crossover_v2.contracts import POSITION_EVIDENCE_KIND
 
 from jasper.active_speaker.crossover_v2 import round_inputs as round_inputs_mod
@@ -19,7 +20,6 @@ from jasper.active_speaker.crossover_v2.candidate_ladder import REFUSE_NO_LADDER
 from jasper.active_speaker.crossover_v2.journey import PHASE_LATERAL
 from jasper.active_speaker.crossover_v2.round_views import (
     RoundViewsError,
-    load_banked_round,
 )
 from jasper.active_speaker.crossover_v2.gate_sweep import REFUSE_SINGLE_POSE
 from jasper.active_speaker.crossover_v2.round_captures import REFUSE_CAPTURE_UNREADABLE, REFUSE_NO_CAPTURES
@@ -78,10 +78,10 @@ def test_a_round_loads_from_its_banked_tree_or_from_the_live_bundle(
     round_dir = _make_round_dir(tmp_path, "r1")
     session_dir = round_dir / "bundle" / "sess1"
 
-    loaded = load_banked_round(session_dir if live else round_dir)
+    loaded = round_inputs(session_dir if live else round_dir)
 
-    assert loaded.inputs.banked is not live
-    assert loaded.inputs.session_dir == session_dir
+    assert loaded.banked is not live
+    assert loaded.session_dir == session_dir
     assert loaded.session_dir == session_dir
 
 
@@ -90,14 +90,14 @@ def test_a_directory_of_neither_shape_refuses(tmp_path):
     neither = tmp_path / "neither"
     neither.mkdir()
     with pytest.raises(RoundViewsError):
-        load_banked_round(neither)
+        round_inputs(neither)
 
 
-def test_load_banked_round_refuses_multiple_bundle_sessions(tmp_path):
+def test_round_inputs_refuses_multiple_bundle_sessions(tmp_path):
     round_dir = _make_round_dir(tmp_path, "r1")
     (round_dir / "bundle" / "second_session").mkdir()
     with pytest.raises(RoundViewsError, match="expected exactly one"):
-        load_banked_round(round_dir)
+        round_inputs(round_dir)
 
 
 def test_cli_frequency_writes_the_shared_web_contract(tmp_path):

@@ -28,7 +28,8 @@ from jasper.platform.atomic_io import (
 )
 from jasper.platform.json_fields import canonical_json_bytes
 
-from .bundles import BUNDLE_FILE_MODE, BUNDLE_KIND, ensure_directory_mode, summarize_bundle
+from .bundles import BUNDLE_KIND, ensure_directory_mode, summarize_bundle
+from jasper.audio_measurement.bundles import BUNDLE_FILE_MODE
 
 # "v1" is the artifact namespace's on-disk schema version.
 EVIDENCE_ROOT = "evidence/v1"

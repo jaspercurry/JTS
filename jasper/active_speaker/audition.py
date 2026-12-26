@@ -27,7 +27,7 @@ from jasper.platform.log_event import log_event
 from jasper.sound.live_edit import plan_live_edit_for
 from jasper.active_speaker.rear_calibration import rear_output_gains
 from jasper.active_speaker.audition_claim import AUDITION_WRITE, clear_audition_state
-from jasper.active_speaker.state_paths import audition_state_path
+from jasper.active_speaker.audition_claim import audition_state_path
 
 logger = logging.getLogger(__name__)
 

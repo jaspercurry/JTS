@@ -28,6 +28,7 @@ from jasper.active_speaker.candidate_parts import COMPOSITION_INVALID, program_c
 from jasper.active_speaker.measured_crossover_candidate import (
     ROOM_MEDIAN_FIELD, MeasuredCrossoverCandidate, MeasuredCrossoverCandidateError, linearization_filters_by_role,
 )
+from jasper.active_speaker.protection_floor import driver_protection_floors_from_safety_profile
 from jasper.active_speaker.measurement_programs import PROGRAM_DOCUMENT_ORDER, programs_for_topology
 from jasper.active_speaker.test_signal_plan import declared_protection_floor_hz
 from jasper.active_speaker.tuning_calls import tune_call
@@ -56,7 +57,7 @@ from . import room_prescription as room
 from . import topology_prescription as topology
 from .feature_classification import UNCERTAINTY_RANDOM
 from .journey import PHASE_MEASURE
-from .room_analysis import median_features
+from .room_analysis import room_analysis_bounds
 from .pose_curve import WINDOW_GATED
 from .position_cycle import curve_band, take_curves
 
@@ -242,7 +243,7 @@ def _speaker(draft: Mapping[str, Any], preset: ActiveSpeakerPreset | None,
         delay = alignment.alignment_delay_search_bounds_us(preset)
     diameter = declared_by_target(draft, "radiating_diameter_mm").get("woofer")
     # A role's binding floor is the higher of the round's copy and today's declaration (ADR-0476).
-    floors = driver.driver_protection_floors_from_safety_profile(safety)
+    floors = driver_protection_floors_from_safety_profile(safety)
     for role, hz in today_floors_hz.items():
         floors[role] = max(hz, floors.get(role, hz))
     # The higher typed minimum of the base's gate and the binding floor, else the tweeter band's shared low
@@ -361,14 +362,6 @@ def _speaker(draft: Mapping[str, Any], preset: ActiveSpeakerPreset | None,
             ADVISORY_CODES_KEY: topology_format["advisory_codes"],
             ADVISORY_THRESHOLDS_KEY: topology_advisory,
         },
-    }
-
-
-def room_analysis_bounds(median: room.RoomMedian) -> dict[str, Any]:
-    return {
-        "cut_floor_db": rl.cut_floor_db(median.spread_db, median.freqs_hz, median.ceiling_hz).tolist(),
-        "boost_cap_db": rl.boost_cap_db(median.freqs_hz, median.ceiling_hz).tolist(),
-        "admit_boost": [feature["boost"].to_dict() for feature in median_features(median) if "boost" in feature],
     }
 
 

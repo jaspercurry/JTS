@@ -34,7 +34,8 @@ from jasper.platform.atomic_io import advisory_file_lock, atomic_write_json
 from jasper.platform.id_prefix import ID_AMBIGUOUS, ambiguity, ids_named
 from jasper.platform.log_event import log_event
 
-from .bundles import _UNFINISHED_STATES, list_bundles, sessions_dir
+from .bundles import _UNFINISHED_STATES, list_bundles
+from jasper.active_speaker.state_paths import sessions_dir
 from .candidate_bank import _directories, campaign_root as candidate_campaign_root
 
 # The first-char class excludes ".", so it rejects ".", ".." and any

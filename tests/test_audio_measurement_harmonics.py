@@ -16,9 +16,9 @@ from jasper.audio_measurement.deconv import (
     HarmonicWindowOutOfRange,
     extract_harmonic_ir,
     harmonic_magnitude_response,
-    harmonic_time_advance_s,
     regularized_deconvolution_full,
 )
+from jasper.audio_measurement.harmonic_windows import harmonic_time_advance_s
 from jasper.audio_measurement.sweep import synchronized_swept_sine
 
 

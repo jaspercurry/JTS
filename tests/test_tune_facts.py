@@ -13,7 +13,7 @@ from typing import Any, Callable
 
 import pytest
 
-from jasper.active_speaker import angle_capture, bundles, measurement_programs
+from jasper.active_speaker import angle_capture, measurement_programs
 from jasper.active_speaker.bundles import mark_state
 from jasper.active_speaker.crossover_v2.round_inputs import take_artifact_path
 from jasper.active_speaker.crossover_v2.record_index import measurement_documents
@@ -38,6 +38,7 @@ from tests.test_crossover_v2_round_frequency_view import summed_capture_bundle a
 from tests.test_round_views_bass_alignment import _bass_take as _bass_record, _box_db
 from tests.test_round_views_rear import banked_candidates as banked_candidates, packet_of, rear_round
 from tests.test_speaker_fit import speaker_round as speaker_round
+from jasper.active_speaker import state_paths
 
 #: The most a short answer may be on a real round (ADR-0460 §3 aims each verb below 2,000 tokens).
 SHORT_BYTES = 8000
@@ -332,7 +333,7 @@ def test_a_twelve_character_set_id_from_facts_names_the_set_in_a_view(in_room, c
 def two_of_each(tmp_path, monkeypatch) -> tuple[Path, dict[str, tuple[str, str]]]:
     """A round whose two sets, two takes and two banked tunes each share a start."""
     sessions = tmp_path / "sessions"
-    monkeypatch.setattr(bundles, "sessions_dir", lambda: sessions)
+    monkeypatch.setattr(state_paths, "sessions_dir", lambda: sessions)
     root = bank_measure_round(tmp_path / "round")
     manifest_path = next(root.rglob(RUN_MANIFEST_FILENAME))
     manifest = json.loads(manifest_path.read_text())

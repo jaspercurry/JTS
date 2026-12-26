@@ -165,3 +165,11 @@ def room_composition(sides: Mapping[str, Sequence[Mapping[str, Any]]], median: R
     )
     return RoomComposition(grid, floor, boost_cap_db(grid, median.ceiling_hz),
                            {side: _response_db(entries, grid) for side, entries in sides.items()})
+
+
+def room_analysis_bounds(median: RoomMedian) -> dict[str, Any]:
+    return {
+        "cut_floor_db": cut_floor_db(median.spread_db, median.freqs_hz, median.ceiling_hz).tolist(),
+        "boost_cap_db": boost_cap_db(median.freqs_hz, median.ceiling_hz).tolist(),
+        "admit_boost": [feature["boost"].to_dict() for feature in median_features(median) if "boost" in feature],
+    }

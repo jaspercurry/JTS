@@ -35,7 +35,7 @@ from jasper.audio_measurement.quality_model import TrustLevel
 from jasper.audio_measurement.recorded_impulse import RecordedImpulse
 from jasper.audio_measurement.wired_capture import decode_wav_to_mono
 
-from jasper.active_speaker.bundles import BUNDLE_SCHEMA_VERSION
+from jasper.audio_measurement.bundles import BUNDLE_SCHEMA_VERSION
 from jasper.active_speaker.crossover_v2 import feature_classifier as fx
 from jasper.active_speaker.crossover_v2.contracts import POSITION_EVIDENCE_KIND
 from jasper.active_speaker.crossover_v2.evidence_packet import (

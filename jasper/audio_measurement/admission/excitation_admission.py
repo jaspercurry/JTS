@@ -8,6 +8,8 @@ from dataclasses import dataclass
 
 from jasper.platform.json_fields import require_finite
 
+AUDIO_BAND_TOP_HZ: float = 20_000.0
+
 
 def _positive_number(value: object, *, field: str) -> float:
     return require_finite(value, field=field, positive=True)
