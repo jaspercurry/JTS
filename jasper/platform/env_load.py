@@ -89,9 +89,9 @@ ENV_FILES = (
     # The rest; jasper-voice loads some of these too:
     FANIN_ENV_PATH,
     GROUPING_ENV_FILE,
+    OUTPUTD_ENV_PATH,
     OUTPUTD_GROUPING_ENV_FILE,
     VOICE_GROUPING_ENV_FILE,
-    OUTPUTD_ENV_PATH,
     PEERING_ENV_PATH,
     ACCESSORY_MIC_ENV_FILE,
     USB_MIC_ENV_FILE,
@@ -221,11 +221,7 @@ def outputd_reconciled_env(
     every surface that reports what outputd is RUNNING.
 
     The unit's own ``EnvironmentFile=`` order: ``jasper.env``, ``outputd.env``,
-    ``grouping-outputd.env``, later wins. All three: outputd also loads what an
-    operator pins in ``jasper.env``, the period above all.
-
-    NOT ``ENV_FILES``, which lists ``grouping-outputd.env`` BEFORE ``outputd.env``
-    and would silently invert every bonded pin.
+    ``grouping-outputd.env``, later wins.
 
     ``outputd_env_path`` overrides the outputd.env layer only (the
     ``JASPER_OUTPUTD_ENV_FILE`` operator seam).
