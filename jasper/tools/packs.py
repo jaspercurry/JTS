@@ -16,7 +16,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from .registry import PackOutcome, Tool, build_tool
+from .registry import PackOutcome, Tool, ToolRegistry, build_tool
 from jasper.platform.log_event import log_event
 from .tool_state import read_tool_state
 from .audio import make_audio_tools
@@ -41,7 +41,6 @@ if TYPE_CHECKING:
     from jasper.volume.volume_coordinator import VolumeCoordinator
     from jasper.voice.wake_events import WakeEventStore
     from jasper.tools.weather_client import WeatherClient
-    from .registry import Tool, ToolRegistry
     from .untrusted import UntrustedContentMonitor
 
 logger = logging.getLogger(__name__)
@@ -279,70 +278,18 @@ def _register_pack(
     registry: "ToolRegistry", deps: Any, pack: CapabilityPack,
     disabled: frozenset[str], disabled_packs: frozenset[str], claimed_names: set[str],
 ) -> PackOutcome:
-    originals: dict[str, tuple[bool, Any, str | None]] = {}
-    pack_claimed_names: list[str] = []
-
-    def remember_original(name: str) -> None:
-        if name not in originals:
-            originals[name] = (
-                name in registry.tools,
-                registry.tools.get(name),
-                registry.tool_packs.get(name),
-            )
-
+    tools: dict[str, Tool] = {}
     try:
         if not pack.gate(deps):
             return PackOutcome(pack.name, "skipped")
-        # Materialize inside the guard: a lazy generator may raise mid-iteration.
-        fns = list(pack.build(deps))
-
-        pack_disabled = (
-            pack.catalog_pack is not None
-            and pack.catalog_pack.id in disabled_packs
-        )
-        registered = 0
-        seen_in_pack: set[str] = set()
-        for item in fns:
+        # Check the whole pack before the first registration: a bad one must not
+        # stop its siblings or leave half of its tools behind.
+        for item in pack.build(deps):
             t = item if isinstance(item, Tool) else build_tool(item)
-            declared_name = t.name
-            if declared_name in claimed_names or declared_name in seen_in_pack:
-                raise ValueError(
-                    "duplicate tool name "
-                    f"{declared_name!r} in pack {pack.name!r}",
-                )
-            seen_in_pack.add(declared_name)
-            claimed_names.add(declared_name)
-            pack_claimed_names.append(declared_name)
-            remember_original(declared_name)
-            registry.register_tool(t)
-            registry.tool_packs[t.name] = pack.name
-            if pack_disabled or t.name in disabled:
-                # Registered, then removed by user choice: works regardless of
-                # the declared @tool name vs fn.__name__.
-                del registry.tools[t.name]
-                registry.tool_packs.pop(t.name, None)
-                log_event(
-                    logger, "tool.disabled", name=t.name, pack=pack.name,
-                    disabled_by_pack=pack_disabled,
-                )
-                continue
-            registered += 1
+            if t.name in claimed_names or t.name in tools:
+                raise ValueError(f"duplicate tool name {t.name!r} in pack {pack.name!r}")
+            tools[t.name] = t
     except Exception as e:  # noqa: BLE001
-        # One transaction: a bad contributor must not stop sibling packs or
-        # leave a half-registered pack behind.
-        for name, (had_tool, old_tool, old_pack) in reversed(
-            list(originals.items()),
-        ):
-            if had_tool:
-                registry.tools[name] = old_tool
-            else:
-                registry.tools.pop(name, None)
-            if old_pack is not None:
-                registry.tool_packs[name] = old_pack
-            else:
-                registry.tool_packs.pop(name, None)
-        for name in pack_claimed_names:
-            claimed_names.discard(name)
         log_event(
             logger,
             "tool_pack.build_failed",
@@ -351,6 +298,19 @@ def _register_pack(
             exc_info=True,
         )
         return PackOutcome(pack.name, "failed", error=repr(e))
+    claimed_names.update(tools)
+    pack_disabled = pack.catalog_pack is not None and pack.catalog_pack.id in disabled_packs
+    registered = 0
+    for name, t in tools.items():
+        if pack_disabled or name in disabled:
+            log_event(
+                logger, "tool.disabled", name=name, pack=pack.name,
+                disabled_by_pack=pack_disabled,
+            )
+            continue
+        registry.register_tool(t)
+        registry.tool_packs[name] = pack.name
+        registered += 1
     return PackOutcome(pack.name, "registered", tool_count=registered)
 
 

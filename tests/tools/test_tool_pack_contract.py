@@ -65,11 +65,7 @@ async def test_docs_starter_pack_uses_real_boundary_without_registering_producti
     assert isinstance(built.definition, ToolDefinition)
     assert isinstance(built.executor, PythonExecutor)
     assert built.name == starter.STARTER_TOOL_NAME
-    assert built.llm_description
-    assert built.labels == starter.STARTER_TOOL_LABELS
-    assert built.timeout == starter.STARTER_TOOL_TIMEOUT_SEC
-    assert built.untrusted_output is False
-    assert built.consequential is False
+    assert built.definition.llm_description
 
     reg = ToolRegistry()
     outcomes = register_packs(

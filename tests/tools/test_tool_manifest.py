@@ -53,10 +53,10 @@ def test_manifest_entries_are_no_loss():
         expected_providers = sorted(t.providers) if t.providers else None
         assert entry["compatibility"]["providers"] == expected_providers
         assert entry["timeout"] == t.timeout
-        assert entry["labels"] == list(t.labels)
+        assert entry["labels"] == list(t.definition.labels)
         assert entry["risk_flags"] == {
-            "untrusted_output": t.untrusted_output,
-            "consequential": t.consequential,
+            "untrusted_output": t.definition.untrusted_output,
+            "consequential": t.definition.consequential,
         }
 
 

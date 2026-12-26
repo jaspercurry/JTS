@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from jasper.tools.registry import Tool, ToolDefinition, ToolRegistry, dispatch_tool, tool
+from jasper.tools.registry import Tool, ToolDefinition, ToolRegistry, dispatch_tool
 from jasper.voice import trace
 
 from tests.voice_eval.trace_registry import traced_registry
@@ -43,20 +43,6 @@ async def test_traced_registry_wraps_explicit_executor_boundary():
     assert turn_trace.tool_returns()[0].payload["name"] == "echo"
     assert turn_trace.tool_returns()[0].payload["result"] == {"got": "hi"}
     assert original.get("echo") is not wrapped.get("echo")
-
-
-def test_traced_registry_preserves_python_fn_compatibility():
-    @tool()
-    async def echo(x: str) -> dict:
-        """echo back the argument."""
-        return {"got": x}
-
-    original = ToolRegistry()
-    original.register(echo)
-
-    wrapped = traced_registry(original)
-
-    assert wrapped.get("echo").fn is echo
 
 
 def test_emit_is_noop_without_sink_then_forwards_once_sink_installed():

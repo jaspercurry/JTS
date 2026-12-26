@@ -19,13 +19,7 @@ def sched(tmp_path):
 
 
 def _by_name(fns, name: str):
-    for fn in fns:
-        if getattr(fn, "__jasper_tool_name__", None) == name or fn.__name__ == name:
-            return fn
-    raise AssertionError(
-        f"tool {name!r} not found in factory output; "
-        f"got {[fn.__name__ for fn in fns]}"
-    )
+    return {fn.__name__: fn for fn in fns}[name]
 
 
 def test_factory_exposes_update_timer(sched):

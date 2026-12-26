@@ -443,9 +443,9 @@ def test_both_tools_declare_consequential_risk_flag():
     """The tool store's policy layer reads this flag."""
     fake = _FakeHAClient(_ok_response())
     for fn in make_home_assistant_tools(fake):
-        built = build_tool(fn)
-        assert built.consequential is True
-        assert built.untrusted_output is False
+        declared = build_tool(fn).definition
+        assert declared.consequential is True
+        assert declared.untrusted_output is False
 
 
 def test_both_tools_declare_timeout_longer_than_read_timeout():

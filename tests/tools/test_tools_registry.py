@@ -103,9 +103,8 @@ def test_the_decorator_options_reach_the_tool_that_dispatch_finds(options):
         "name": "plain", "description": "Long text.", "providers": None, "timeout": 12.0, "log_payload": True,
         "log_args": True, "llm_description": None, "labels": (), "untrusted_output": False, "consequential": False,
         "parameters": {"type": "object", "properties": {}}, **options}
-    assert {name: getattr(built, name) for name in expected} == expected
     assert {name: getattr(built.definition, name) for name in expected} == expected
-    assert isinstance(built.executor, PythonExecutor) and built.fn is plain
+    assert built.executor == PythonExecutor(plain)
     assert _registry(plain).get("missing") is None
 
 
@@ -115,8 +114,6 @@ def test_register_tool_accepts_explicit_definition_and_executor():
     assert registry.register_tool(built) is built
     assert registry.get("explicit_tool") is built
     assert "explicit_tool" not in registry.tool_packs
-    with pytest.raises(AttributeError):
-        built.fn
 
 
 @pytest.mark.parametrize(("declared", "registered", "seen_by"), [
