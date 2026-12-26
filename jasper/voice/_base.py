@@ -254,6 +254,16 @@ class BaseLiveTurn:
             )
             return json.dumps({"error": f"tool result not serializable: {type(e).__name__}"})
 
+    async def release(self) -> None:
+        if self._released:
+            return
+        self._released = True
+        self._cancel_tools()
+        self.drop_pending_audio()
+        self._audio_q.put_nowait(None)
+        self._log_release()
+        await self._conn._on_turn_released(self)
+
     def discard_input(self) -> None:
         """Nothing to revoke: only a continuous adapter buffers input."""
 

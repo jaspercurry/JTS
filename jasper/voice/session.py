@@ -117,7 +117,8 @@ class Interruptible(Protocol):
 class ProviderTurn(Protocol):
     """What a provider adapter implements on top of `_base.BaseLiveTurn`.
 
-    The base does not enforce these four members: the isinstance checks in
+    The base has a `release` that an adapter can replace. It does not enforce
+    the other members: the isinstance checks in
     tests/voice/test_voice_barge_in_contract.py are the only pin, so this Protocol
     must stay `runtime_checkable`."""
 

@@ -135,16 +135,6 @@ class OpenAIRealtimeTurn(BaseLiveTurn):
         except Exception as e:  # noqa: BLE001
             self._on_send_failed(e, operation="end_input")
 
-    async def release(self) -> None:
-        if self._released:
-            return
-        self._released = True
-        self._cancel_tools()
-        self.drop_pending_audio()
-        self._audio_q.put_nowait(None)
-        self._log_release()
-        await self._conn._on_turn_released(self)
-
     def _release_fields(self) -> dict[str, Any]:
         """Shows front-loaded vs uniform delivery. 24 kHz mono pcm16 =
         48 bytes/ms."""
