@@ -151,8 +151,9 @@ measurement tools by question. Read it before you write one.
 - **Fast local lane** (`scripts/test-fast`) — default for humans and AI
   agents while iterating. Runs `ruff`, `lint-imports`, the last-failed tests, a
   small set of guards, and the tests of each changed file: for a module, the
-  tests that import it and the tests in its folder that have its name. When
-  there are none, it runs the whole folder. It is a selection, not the suite.
+  tests that import it, the tests that have its name, and the tests in its
+  folder that reach it through a helper. A module without a test of its own gets
+  its whole folder. It is a selection, not the suite.
 - **Python merge lane** (`scripts/test-merge`) — required green before
   merge through the full `ci` lane. No SDK auth or network. Runs the
   `lint-imports` layers contract and then the lenient, baselined `mypy`

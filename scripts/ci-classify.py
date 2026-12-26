@@ -139,6 +139,15 @@ GUARDED_PATHS = (
     ),
     # It loads the vendored script by its path.
     (("jasper/turntable/*",), ("tests/active_speaker/run/test_arm_walk.py",)),
+    # Their tests reach them only through the WakeLoop and through the control server.
+    (
+        ("jasper/voice/wake_telemetry.py",),
+        ("tests/voice/test_voice_daemon_wake_funnel_telemetry.py",),
+    ),
+    (
+        ("jasper/control/handlers/measurement.py",),
+        ("tests/measurement_window/test_measurement_hold.py",),
+    ),
     (
         (
             ".github/CONTRIBUTING.md",
@@ -252,7 +261,8 @@ def _tests_of_module(path: str) -> set[str]:
     """The tests that import a product module, and the tests of its folder that have its name.
 
     A module without such a test gets every test of its folder. That is the deepest folder of
-    ``tests/`` on the path of the module.
+    ``tests/`` on the path of the module. Two groups come on top: ``test_<module>.py`` of any
+    folder, and the tests of its folder that import a helper that imports it.
     """
 
     folder, stem = "tests/" + path[len("jasper/") : -len(".py")], Path(path).stem
@@ -262,7 +272,8 @@ def _tests_of_module(path: str) -> set[str]:
         folder = folder.rpartition("/")[0]
     own = set(filter(_is_test, _holders(_module(path))))
     own |= {test for test in siblings if stem in test.rpartition("/")[2]}
-    return own or siblings
+    namesakes = {test for test in _suite() if test.endswith(f"/test_{stem}.py")}
+    return (own or siblings) | namesakes | siblings & _holders_or_borrowers(_module(path))
 
 
 def _tests_of(path: str) -> set[str]:
