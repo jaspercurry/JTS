@@ -17,9 +17,10 @@ from unittest.mock import patch
 import pytest
 
 from jasper.control import system_metrics
+from jasper.control.handlers import system as system_handler
 from jasper.platform.memory_policy import MemoryPressure
 from jasper.control.server import _make_handler
-from jasper.control.system_metrics import SystemSampler, read_build_info
+from jasper.control.system_metrics import SystemSampler
 from tests.control_server_fixtures import FakeHaStatus
 
 
@@ -1016,39 +1017,6 @@ def test_tick_populates_per_core_and_cgroup_in_snapshot(tmp_path) -> None:
     assert cur["memory_cgroup"]["anon_mb"] == 900.0
 
 
-# ---------- build manifest ----------------------------------------------
-
-
-def test_read_build_info_missing_file_returns_empty(tmp_path) -> None:
-    out = read_build_info(str(tmp_path / "no-such-file.txt"))
-    assert out == {}
-
-
-def test_read_build_info_parses_install_sh_format(tmp_path) -> None:
-    p = tmp_path / "build.txt"
-    p.write_text(
-        "JASPER_GIT_SHA=abc1234\n"
-        "JASPER_GIT_SHA_FULL=abc1234567890def\n"
-        "JASPER_GIT_BRANCH=main\n"
-        "JASPER_INSTALL_AT=2026-05-11T15:30:00-04:00\n"
-    )
-    out = read_build_info(str(p))
-    assert out["JASPER_GIT_SHA"] == "abc1234"
-    assert out["JASPER_GIT_BRANCH"] == "main"
-    assert out["JASPER_INSTALL_AT"].startswith("2026-05-11")
-
-
-def test_read_build_info_ignores_blank_and_comments(tmp_path) -> None:
-    p = tmp_path / "build.txt"
-    p.write_text(
-        "# comment\n"
-        "\n"
-        "JASPER_GIT_SHA=abc\n"
-    )
-    out = read_build_info(str(p))
-    assert out == {"JASPER_GIT_SHA": "abc"}
-
-
 # ---------- single tick end-to-end (Linux only) -------------------------
 
 
@@ -1094,7 +1062,7 @@ def test_snapshot_endpoint_returns_metrics_and_build(monkeypatch) -> None:
 
     # Stub the build-file reader so the test doesn't depend on /var/lib/jasper.
     monkeypatch.setattr(
-        system_metrics, "read_build_info",
+        system_handler, "read_env_file",
         lambda *a, **kw: {"JASPER_GIT_SHA": "test123"},
     )
 
@@ -1142,7 +1110,7 @@ def test_snapshot_endpoint_handles_missing_sampler() -> None:
         status, body = _http_get(f"{base}/system/snapshot")
         assert status == 200
         assert body["metrics"] is None
-        # build still present (read_build_info returns {} on missing file).
+        # build still present ({} without a manifest).
         assert "build" in body
     finally:
         server.shutdown()

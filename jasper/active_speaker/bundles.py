@@ -36,6 +36,7 @@ from jasper.audio_measurement.admission.excitation_artifacts import (
     create_admission_authority,
     open_admission_authority,
 )
+from jasper.platform.env_file import read_env_file
 from jasper.platform.json_fields import sha256_file
 from jasper.platform.log_event import log_event
 from jasper.output.topology import OutputTopology, canonical_fingerprint
@@ -149,17 +150,8 @@ def _detect_build_sha() -> str | None:
     forensic field, not a cache-busting token that needs SOME value.
     """
 
-    try:
-        with _BUILD_MANIFEST_PATH.open() as f:
-            for raw_line in f:
-                line = raw_line.strip()
-                if not line.startswith("JASPER_GIT_SHA="):
-                    continue
-                sha = line.split("=", 1)[1].strip()
-                return sha if sha and sha not in {"unknown", "dev"} else None
-    except OSError:
-        return None
-    return None
+    sha = read_env_file(_BUILD_MANIFEST_PATH).get("JASPER_GIT_SHA")
+    return sha if sha and sha not in {"unknown", "dev"} else None
 
 
 def _calibration_sha256(calibration_id: str) -> str | None:

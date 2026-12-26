@@ -16,10 +16,8 @@ import subprocess
 import threading
 import time
 from array import array
-from pathlib import Path
 from typing import Any
 
-from jasper.identity.install_profile import BUILD_MANIFEST_FILE
 from jasper.platform.memory_policy import (
     disk_level,
     disk_usage,
@@ -817,23 +815,3 @@ class SystemSampler:
         except (subprocess.SubprocessError, OSError, IndexError, ValueError):
             return None, None
         return full & 0xF, (full >> 16) & 0xF
-
-
-def read_build_info(build_file: str | Path = BUILD_MANIFEST_FILE) -> dict[str, str]:
-    """The build manifest install.sh writes on every install; {} without one."""
-    out: dict[str, str] = {}
-    try:
-        with open(build_file) as f:
-            for line in f:
-                line = line.strip()
-                if not line or line.startswith("#"):
-                    continue
-                if "=" in line:
-                    k, _, v = line.partition("=")
-                    out[k.strip()] = v.strip()
-    except FileNotFoundError:
-        return {}
-    except OSError as e:
-        logger.warning("build_info read failed: %s", e)
-        return {}
-    return out

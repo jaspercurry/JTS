@@ -16,18 +16,19 @@ import sys
 import time
 from types import SimpleNamespace
 
-from jasper.control.system_metrics import read_build_info
 from jasper.local_sources.spotify_accounts import registry_path
 from jasper.camilla.config_contract import DEFAULT_CAMILLA_PORT
 from jasper.local_sources.librespot_state import DEFAULT_PATH as DEFAULT_LIBRESPOT_STATE
 from jasper.volume.volume_persistence import configured_path as volume_state_path
 from ...voice.config import Config, VoiceProviderNotConfigured
+from jasper.platform.env_file import read_env_file
 from jasper.platform.env_load import (
     bounded_env_int,
     load_env_files as _load_env_files,
 )
 from ...identity.reader import resolve_hostname
 from jasper.identity.install_profile import (
+    BUILD_MANIFEST_FILE,
     is_streambox_install_profile,
     read_install_profile,
 )
@@ -104,7 +105,7 @@ def _header(results: list[CheckResult]) -> dict:
             }
             for name, rec in (evidence.unit_states() or {}).items()
         }
-        header["sha"] = read_build_info().get("JASPER_GIT_SHA") or None
+        header["sha"] = read_env_file(BUILD_MANIFEST_FILE).get("JASPER_GIT_SHA") or None
     except Exception:  # noqa: BLE001 — the header must not cost the report its verdict
         pass
     return header

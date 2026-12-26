@@ -34,7 +34,9 @@ from ...local_sources.registry import (
     local_source_audio_refresh_units,
     local_source_park_units,
 )
+from jasper.identity.install_profile import BUILD_MANIFEST_FILE
 from jasper.platform import systemd_probe
+from jasper.platform.env_file import read_env_file
 from jasper.platform.log_event import log_event
 from jasper.platform.service_units import CAMILLA_SERVICE, JASPER_VOICE_SERVICE
 from jasper.platform.source_intent_units import USB_COUPLING_UNIT, unit_action_timeout_sec
@@ -335,7 +337,6 @@ class SystemRoutes(ControlHandlerMixin):
     def _get_system_snapshot(self) -> None:
         # Without a sampler (tests, direct CLI) surface an empty history rather
         # than a 500.
-        from ..system_metrics import read_build_info  # lazy: test patch boundary (tests/test_system_metrics.py)
         from ...voice.provider_state import read_active_provider  # lazy: import cost, jasper.voice.* stays off control startup
 
         ha_status = state_aggregate.ha_status(self._ha_status_cache.snapshot)
@@ -365,7 +366,7 @@ class SystemRoutes(ControlHandlerMixin):
         park_reader = self._transport_park_reader()
 
         payload: dict[str, Any] = {
-            "build": _safe("build info", read_build_info),
+            "build": _safe("build info", lambda: read_env_file(BUILD_MANIFEST_FILE)),
             "transport_park": _safe("transport park", park_reader),
             "metrics": (
                 self._sampler.snapshot() if self._sampler is not None else None
