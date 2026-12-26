@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from jasper.platform.atomic_io import atomic_write_text
-from jasper.fanin.coupling import RING_ACTIVE_PLAYBACK_DEVICE, RING_SLOT_FRAMES
+from jasper.fanin.coupling import RING_ACTIVE_PLAYBACK_DEVICE, RING_N_SLOTS, RING_SLOT_FRAMES
 
 if TYPE_CHECKING:
     from jasper.fanin.coupling import RingWire
@@ -34,21 +34,6 @@ RING_CONF_PCMS = (RING_A_CONF_PCM, RING_B_CONF_PCM, RING_ACTIVE_CONF_PCM)
 # :func:`jasper.route.ring_assets.ring_ioplug_wire_supported` exists to catch.
 RING_CONF_DEFAULT_FORMAT = "S16_LE"
 RING_CONF_DEFAULT_CHANNELS = 2
-
-# ``jasper_ring::RING_SLOTS``, spelled as a literal because the Pi cannot read
-# ``rust/jasper-ring/layout.json``; ``tests/test_ring_assets.py`` pins the two
-# equal. The render runs only on a box with a declared latency floor
-# (:func:`jasper.route.ring_assets.ring_conf_wire_report`); elsewhere the backstop
-# for a hand-edited depth is outputd's fail-loud attach.
-RING_CONF_N_SLOTS = 2
-
-# The blocks whose READER is jasper-outputd, which takes the ring depth from
-# ``jasper_ring::RING_SLOTS`` rather than an env. Ring A is deliberately excluded:
-# fan-in creates it from the operator-tunable ``JASPER_FANIN_RING_SLOTS`` env, so
-# rendering this constant there would shear a coherent operator override
-# (env + conf.d) on the next hardware reconcile.
-RING_CONF_N_SLOTS_PCMS = (RING_B_CONF_PCM, RING_ACTIVE_CONF_PCM)
-
 
 # The only live job of :func:`render_ring_conf_wire`'s PERIOD axis is to converge
 # a conf.d that has drifted OFF ``RING_SLOT_FRAMES`` (a hand edit, a half install)
@@ -291,9 +276,7 @@ def render_ring_conf_wire(
     What lands where:
 
     - ``period_frames`` and ``format`` — every block, one shared value.
-    - ``n_slots`` — only :data:`RING_CONF_N_SLOTS_PCMS`. Not taken from ``wire``:
-      the depth is a compile-time property of the crate outputd links, not a
-      per-box resolution.
+    - ``n_slots`` — PER BLOCK, from :data:`~jasper.fanin.coupling.RING_N_SLOTS`.
     - ``channels`` — PER BLOCK: the axis on which the three rings legitimately
       differ.
 
@@ -387,14 +370,13 @@ def render_ring_conf_wire(
         # Slots first — it is the anchor the other two insert after — then
         # channels, then format, so the file reads period_frames / n_slots /
         # format / channels.
-        if pcm_name in RING_CONF_N_SLOTS_PCMS:
-            body = _render_block_field(
-                body,
-                pattern=_RING_CONF_N_SLOTS_RE,
-                key="n_slots",
-                value=str(RING_CONF_N_SLOTS),
-                default=None,
-            )
+        body = _render_block_field(
+            body,
+            pattern=_RING_CONF_N_SLOTS_RE,
+            key="n_slots",
+            value=str(RING_N_SLOTS[pcm_name]),
+            default=None,
+        )
         body = _render_block_field(
             body,
             pattern=_RING_CONF_CHANNELS_RE,
