@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the /sound/pair/ wizard — the multi-room directory."""
 from __future__ import annotations
 
 from jasper.control.service_restart import RestartResult
@@ -36,8 +35,7 @@ from ._web_test_helpers import assert_canonical_page, make_real_handler
 _REPO = Path(__file__).resolve().parent.parent
 _ROOMS_LOGGER = "jasper.web.rooms_setup"
 
-# A solo speaker's grouping state, as jasper.multiroom.state.read_grouping_state
-# returns it.
+# As jasper.multiroom.state.read_grouping_state returns it.
 _OFF_GROUPING = {
     "enabled": False,
     "role": "",
@@ -75,8 +73,6 @@ _PAIR = [
 
 
 class _Lan:
-    """This speaker and its household LAN, as the rooms routes reach them."""
-
     def __init__(self) -> None:
         self.identity = _identity()
         self.own = {"192.168.1.5"}
@@ -108,7 +104,6 @@ class _Lan:
         return reply.pop(0) if isinstance(reply, list) else reply
 
     def posted(self) -> dict[str, dict]:
-        """The last /grouping/set body each address received."""
         return {addr: body for addr, body, *_ in self.posts}
 
 
@@ -120,8 +115,7 @@ def lan(monkeypatch) -> _Lan:
     monkeypatch.setattr(
         rooms_setup, "read_grouping_state", lambda *_a, **_k: dict(fake.grouping),
     )
-    # The real composer reads /var/lib/jasper; what the payload carries is
-    # whatever it returns.
+    # The real composer reads /var/lib/jasper.
     monkeypatch.setattr(
         rooms_setup, "with_airplay_latency_fit",
         lambda g: {**g, "airplay_latency_fit": {"applicable": False}},
@@ -149,9 +143,7 @@ def restarts(monkeypatch) -> list[str]:
 
 @pytest.fixture(autouse=True)
 def _hermetic(monkeypatch, tmp_path, restarts):
-    """The household secret (a bond mints it) and peering.env (/peering
-    rewrites it) live in tmp_path, no daemon restarts, and CSRF is granted:
-    its gate is pinned for every wizard route elsewhere."""
+    """CSRF is granted here: its gate is pinned for every wizard route elsewhere."""
     monkeypatch.setattr(
         household_credential, "SECRET_FILE", str(tmp_path / "household_secret"),
     )
@@ -165,7 +157,6 @@ def _hermetic(monkeypatch, tmp_path, restarts):
 
 @pytest.fixture
 def effects(monkeypatch, restarts) -> list[str]:
-    """Every write or state read a POST route could reach, by name."""
     for owner, name in (
         (household_credential, "ensure"),
         (rooms_peers, "fan_out_grouping"),
@@ -217,9 +208,6 @@ def _reply(handler) -> dict:
     return json.loads(handler.wfile.getvalue())
 
 
-# --- GET / and GET /rooms.json --------------------------------------------
-
-
 def test_the_page_is_a_static_shell_that_carries_no_discovered_data(lan):
     lan.speakers = [{
         "name": "<script>alert(1)</script>",
@@ -243,8 +231,7 @@ def test_the_page_is_a_static_shell_that_carries_no_discovered_data(lan):
         'id="app"',
     ):
         assert marker in out
-    # A page open never waits on a 2 s mDNS browse, and no peer or grouping
-    # field reaches the HTML: /rooms.json carries them.
+    # A page open never waits on a 2 s mDNS browse; /rooms.json carries the peer data.
     assert lan.browses == 0
     for leaked in ("alert(1)", "onerror=alert(2)", "10.0.0.7", "ZZBONDZZ"):
         assert leaked not in out
@@ -274,8 +261,7 @@ def test_rooms_json_is_live_json_self_plus_every_sibling(lan):
         "grouping": {**_OFF_GROUPING, "airplay_latency_fit": {"applicable": False}},
         "peering": {"enabled": False, "primary": False},
     }
-    # The raw address stays for the control fan-out; browser links use the
-    # advertised .local host and never fall back to the raw IP.
+    # Browser links use the .local host and never fall back to the raw IP.
     assert data["peers"] == [
         {"name": "jts-bedroom", "room": "bedroom", "address": "192.168.1.9",
          "home_url": "http://jts-bedroom.local/",
@@ -315,8 +301,7 @@ def test_the_view_model_follows_the_grouping_state(lan, grouping, view):
 
 @pytest.mark.parametrize("recorded", [False, True], ids=["by-bond-id", "by-roster"])
 def test_rooms_json_carries_the_live_pair_balance(lan, recorded):
-    """The slider shows the peer's live trim, read on the short snapshot
-    timeout so a powered-off peer cannot stall the 7 s poll."""
+    """A powered-off peer must not stall the 7 s poll, hence the short snapshot timeout."""
     roster = {"peer_addr": "192.168.1.9", "peer_name": "Right"} if recorded else {}
     lan.grouping = _leader(trim_db=-3.0, **roster)
     if not recorded:
@@ -375,7 +360,7 @@ def test_rooms_json_carries_the_live_pair_balance(lan, recorded):
 def test_self_is_dropped_by_address_or_exact_hostname_label(
     lan, hostname, own, speakers, peers,
 ):
-    """Never by substring or display name: "jts" once dropped a peer "jts3"."""
+    """Never by substring or display name: "jts" would drop a peer "jts3"."""
     lan.identity = _identity(hostname)
     lan.own = own
     lan.speakers = speakers
@@ -410,9 +395,6 @@ def test_unknown_get_route_404s(lan):
     assert _get("/does-not-exist").status == 404
 
 
-# --- POST /peering and request framing ------------------------------------
-
-
 @pytest.mark.parametrize(
     ("seeded", "request_body", "written"),
     [
@@ -433,9 +415,7 @@ def test_unknown_get_route_404s(lan):
 def test_post_peering_rewrites_only_the_wake_response_keys(
     lan, restarts, tmp_path, seeded, request_body, written,
 ):
-    """Operator tuning knobs survive,
-    both daemons restart to pick the mode up, and /rooms.json reads the new
-    state back fresh."""
+    """Operator tuning keys survive."""
     env = tmp_path / "peering.env"
     env.write_text(seeded)
 
@@ -467,9 +447,7 @@ _TRIM_BODY = b'{"target":"pair","balance_db":1.5}'
 def test_a_malformed_body_is_refused_before_any_write(
     effects, path, body, declared, reads,
 ):
-    """The bond and trim bodies are otherwise valid for their routes, so a
-    short body that was accepted would reach credential, state or control
-    work. An oversized or unparseable length is refused before any read."""
+    """The bond and trim bodies are valid but for their length."""
     handler, _ = make_real_handler(
         rooms_setup._make_handler(), path, body=body, content_type=None,
         content_length=declared,
@@ -508,9 +486,6 @@ def test_post_bond_route_matches_regardless_of_slash_or_query(monkeypatch, path)
     _post(path)
 
     assert reached == [path]
-
-
-# --- POST /bond -------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -556,7 +531,6 @@ def test_post_bond_route_matches_regardless_of_slash_or_query(monkeypatch, path)
     ],
 )
 def test_a_new_bond_configures_every_member(lan, request_body, members):
-    """One minted bond id and a fresh 0 dB trim on every member."""
     lan.speakers = [{"address": "192.168.1.9", "name": "Right Box"}]
     assert household_credential.is_paired() is False
 
@@ -577,7 +551,7 @@ def test_a_new_bond_configures_every_member(lan, request_body, members):
 
 
 def test_re_posting_an_existing_bond_keeps_its_balance(lan):
-    """Adding a subwoofer must not reset a calibrated left/right balance."""
+    """A new subwoofer must not reset a calibrated left/right balance."""
     sub = {"addr": "192.168.1.8", "role": "follower", "channel": "sub",
            "crossover_hz": 90}
 
@@ -617,8 +591,7 @@ def test_a_bond_without_members_is_refused(lan, request_body):
 
 
 def test_a_half_formed_bond_is_a_502_that_names_the_failed_member(lan, caplog):
-    """The HTTP reply is no diagnostic surface on a headless speaker, so the
-    journal names the failed member, and only it."""
+    """Nobody sees the HTTP reply on a headless speaker, so the journal names the member."""
     lan.replies["192.168.1.9"] = (False, "Connection refused")
 
     with caplog.at_level(logging.WARNING, logger=_ROOMS_LOGGER):
@@ -634,9 +607,6 @@ def test_a_half_formed_bond_is_a_502_that_names_the_failed_member(lan, caplog):
         (fields["addr"], fields["detail"])
         for fields in event_field_maps(caplog, "rooms.bond.member_failed")
     ] == [("192.168.1.9", "Connection refused")]
-
-
-# --- POST /unbond, /swap and /trim -----------------------------------------
 
 
 @pytest.mark.parametrize("path", ["/unbond", "/swap", "/trim"])
@@ -657,8 +627,7 @@ def test_a_speaker_outside_a_bond_has_nothing_to_dissolve_swap_or_balance(
 
 
 def test_unbond_disables_self_and_every_same_bond_peer_it_can_read(lan, caplog):
-    """A peer in another bond is left alone and an unreadable one is counted,
-    which explains a "dissolved, but a speaker stayed grouped" report."""
+    """An unreadable peer is counted: it explains a speaker that stayed grouped."""
     secret = household_credential.ensure()
     lan.grouping = _leader()
     lan.speakers = [{"address": a} for a in ("192.168.1.9", "192.168.1.20", "192.168.1.30")]
@@ -712,9 +681,7 @@ def test_unbond_disables_self_and_every_same_bond_peer_it_can_read(lan, caplog):
 def test_unbond_follows_the_recorded_roster_never_a_foreign_claimer(
     lan, grouping, peer_groupings, disabled,
 ):
-    """A foreign device claiming our bond_id must never be disabled (that
-    would be cross-household sabotage), and an offline sibling is still sent
-    its disable rather than silently skipped."""
+    """A foreign device can claim our bond_id; to disable it would be cross-household sabotage."""
     lan.grouping = grouping
     lan.speakers = [{"address": "192.168.1.9", "name": "JTS3"},
                     {"address": "192.168.1.162", "name": "JTS Endpoint"}]
@@ -739,8 +706,7 @@ def test_unbond_follows_the_recorded_roster_never_a_foreign_claimer(
 def test_unbond_succeeds_exactly_when_self_is_disabled(
     lan, caplog, speakers, replies, status, dissolved, failed,
 ):
-    """Leaving the bond always works locally; a member left stranded is named
-    in the journal."""
+    """Leaving the bond always works locally; the journal names a stranded member."""
     lan.grouping = _leader()
     lan.speakers = speakers
     lan.peer_groupings = {"192.168.1.9": {"enabled": True, "bond_id": "bond-1"}}
@@ -766,9 +732,8 @@ def test_unbond_succeeds_exactly_when_self_is_disabled(
 def test_swap_exchanges_the_pairs_channels_and_keeps_roles(
     lan, peer_channel, self_to, peer_to, repaired,
 ):
-    """A channel edit, never a leadership change. A {left, left} pair — an
-    interrupted swap whose rollback failed too — must be repairable by swap
-    itself: self keeps its channel and the peer takes the other."""
+    """A {left, left} pair, from an interrupted swap whose rollback failed too, must be
+    repairable by swap itself."""
     lan.grouping = _leader()
     lan.speakers = [{"address": "192.168.1.9"}]
     lan.peer_groupings = {"192.168.1.9": _follower(channel=peer_channel)}
@@ -801,8 +766,7 @@ def test_swap_exchanges_the_pairs_channels_and_keeps_roles(
     ids=["foreign-claimer-ignored", "sibling-found-by-name-after-dhcp-move"],
 )
 def test_swap_resolves_the_recorded_sibling(lan, speakers, peer_groupings, sibling):
-    """Two devices claiming our bond_id once failed every pair operation with
-    "found 2"; the leader's roster names the household's actual choice."""
+    """Two devices can claim our bond_id; the leader's roster names the household's choice."""
     lan.grouping = _leader(peer_addr="192.168.1.9", peer_name="JTS3")
     lan.speakers = speakers
     lan.peer_groupings = peer_groupings
@@ -839,8 +803,7 @@ def test_swap_resolves_the_recorded_sibling(lan, speakers, peer_groupings, sibli
 def test_swap_without_one_reachable_left_right_sibling_writes_nothing(
     lan, grouping, speakers, peer_groupings,
 ):
-    """A half-swapped pair must be impossible, and an offline recorded
-    sibling is never replaced by a bond_id claimer inference would pick."""
+    """Never half-swapped, and never a bond_id claimer in place of an offline sibling."""
     lan.grouping = grouping
     lan.speakers = speakers
     lan.peer_groupings = peer_groupings
@@ -862,9 +825,7 @@ def test_swap_without_one_reachable_left_right_sibling_writes_nothing(
 def test_a_half_applied_swap_rolls_the_flipped_member_back(
     lan, self_replies, rolled_back,
 ):
-    """The two writes run concurrently; exactly one failing would leave both
-    speakers on one channel and block a retry. A failed rollback is reported,
-    never silent."""
+    """Both speakers on one channel would block a retry."""
     lan.grouping = _leader()
     lan.speakers = [{"address": "192.168.1.9"}]
     lan.peer_groupings = {"192.168.1.9": _follower()}
@@ -887,8 +848,7 @@ def test_a_half_applied_swap_rolls_the_flipped_member_back(
 def test_pair_balance_writes_absolute_attenuate_only_trims(
     lan, balance_db, left, clamped,
 ):
-    """Positive balance_db means right is louder: right stays at 0 dB and
-    left is attenuated, peer written first."""
+    """Positive balance_db means that right is louder. The peer is written first."""
     lan.grouping = _leader(trim_db=0.0)
     lan.speakers = [{"address": "192.168.1.9"}]
     lan.peer_groupings = {"192.168.1.9": _follower(trim_db=-12.0)}
@@ -907,8 +867,6 @@ def test_pair_balance_writes_absolute_attenuate_only_trims(
 
 
 def test_a_failed_local_trim_restores_the_peer(lan):
-    """The peer took its new trim but self failed: a failed request must not
-    leave the pair audibly half-applied."""
     lan.grouping = _leader(trim_db=-1.0)
     lan.speakers = [{"address": "192.168.1.9"}]
     lan.peer_groupings = {"192.168.1.9": _follower(trim_db=-2.0)}
@@ -928,8 +886,7 @@ def test_a_failed_local_trim_restores_the_peer(lan):
 
 
 def test_balance_trim_python_matches_fixture():
-    """The fixture is the contract the JS slider is held to as well, by
-    scripts/check-balance-trim-parity.mjs in CI's js job."""
+    """CI's js job holds the JS slider to the same fixture (scripts/check-balance-trim-parity.mjs)."""
     fixture = json.loads(
         (_REPO / "tests" / "fixtures" / "balance_trim_parity_fixture.json").read_text(),
     )
@@ -937,9 +894,6 @@ def test_balance_trim_python_matches_fixture():
         assert rooms_setup._balance_trims_from_db(case["balance_db"]) == (
             case["left"], case["right"], case["clamped"],
         ), case["balance_db"]
-
-
-# --- Discovery ----------------------------------------------------------------
 
 
 def _service(host: str, address: str, **txt: str) -> DiscoveredService:
@@ -952,9 +906,8 @@ def _service(host: str, address: str, **txt: str) -> DiscoveredService:
 def test_discovery_is_cached_for_its_ttl_and_never_blanked_by_an_empty_browse(
     monkeypatch,
 ):
-    """/rooms.json polls every 7 s; a browse per poll would churn a multicast
-    listener ~8x/min. A transient empty scan keeps the last directory and
-    does not restart the TTL, so the next poll browses again."""
+    """/rooms.json polls every 7 s; a browse per poll would churn a multicast listener ~8x/min.
+    An empty scan does not restart the TTL, so the next poll browses again."""
     monkeypatch.setitem(rooms_peers._disc_cache, "at", 0.0)
     monkeypatch.setitem(rooms_peers._disc_cache, "result", [])
     browses = [
@@ -985,7 +938,6 @@ def test_discovery_is_cached_for_its_ttl_and_never_blanked_by_an_empty_browse(
     ids=["txt-name", "srv-host", "srv-host-without-root-dot", "instance-name"],
 )
 def test_a_peer_is_labelled_by_txt_name_then_host_then_instance(txt, server, label):
-    """Never the verbose default instance name while a better label exists."""
     assert rooms_peers._peer_label(
         txt, server, "Kitchen._jasper-control._tcp.local.",
     ) == label
@@ -997,13 +949,8 @@ def test_self_addresses_never_include_loopback():
     assert all(isinstance(a, str) and not a.startswith("127.") for a in addresses)
 
 
-# --- The cross-speaker control calls ----------------------------------------
-
-
 def _stub_control_post(monkeypatch, result):
-    """Stub the control-client POST behind `post_grouping_to_member`; `result`
-    is the ControlResponse to return or an exception to raise. Each captured
-    call carries the target, the body and the lowercased request headers."""
+    """``result`` is the ControlResponse to return, or an exception to raise."""
     calls: list[dict] = []
 
     def fake_post(path, body=None, *, base_url, timeout, headers, max_bytes=None):
@@ -1020,7 +967,6 @@ def _stub_control_post(monkeypatch, result):
 
 
 def _stub_control_get(monkeypatch, result):
-    """`_stub_control_post`'s counterpart for the GET /grouping readers."""
     calls: list[dict] = []
 
     def fake_get(path, *, base_url, timeout, max_bytes=None):
@@ -1087,8 +1033,7 @@ def test_member_post_targets_the_control_port(monkeypatch, address, base_url):
 
 @pytest.mark.parametrize("status", [303, 307])
 def test_member_post_never_reports_a_redirect_as_applied(monkeypatch, status):
-    """The transport never follows a 3xx, so a redirect that used to drop the
-    body on the POST-to-GET downgrade and answer 200 cannot come back ok."""
+    """A followed redirect drops the body (POST becomes GET) and can answer 200."""
     _stub_control_post(monkeypatch, ControlResponse(status, b""))
 
     ok, _detail = rooms_peers.post_grouping_to_member(
@@ -1110,8 +1055,7 @@ def test_member_post_never_reports_a_redirect_as_applied(monkeypatch, status):
 def test_member_post_presents_the_household_credential(
     monkeypatch, paired, household, sent,
 ):
-    """X-JTS-Household is the device-to-device credential each member
-    verifies (control-plane-auth §6); a lone speaker has none to present."""
+    """The device-to-device credential that each member verifies."""
     secret = household_credential.ensure() if paired else None
     calls = _stub_control_post(monkeypatch, ControlResponse(200, b""))
 
@@ -1127,8 +1071,7 @@ def test_member_post_presents_the_household_credential(
 
 
 def test_member_post_fails_soft_and_redacts_a_transport_failure(monkeypatch):
-    """A refused connection, a malformed reply and a body over the client's
-    cap all arrive as ControlError."""
+    """A malformed reply and a body over the cap arrive as ControlError too."""
     household = "house-secret"
     _stub_control_post(
         monkeypatch,
@@ -1158,12 +1101,8 @@ def test_member_post_redacts_echoed_credentials_from_http_error(monkeypatch):
 
 
 def test_member_post_redacts_before_capping_the_http_error_body(monkeypatch):
-    """A peer's error body can echo the household credential in a shape no
-    `redact_secrets` pattern recognises (a bare JSON field, no `token=` or
-    `X-JTS-Household:` neighbour), so only the literal pass removes it — and
-    it must run BEFORE the detail cap: this credential straddles the cap
-    boundary, so cap-then-redact would carry its head into the returned
-    detail with no marker at all."""
+    """No ``redact_secrets`` pattern matches a bare JSON field, so only the literal pass removes
+    this credential. It straddles the detail cap: cap-then-redact would leak its head."""
     household = "kR3n9QpZ7sT2vX8b"
     prefix = '{"error":"household_mismatch","presented":"'
     pad = "f" * (PEER_DETAIL_MAX_CHARS - len(prefix) - len("<redacted>"))
@@ -1174,7 +1113,6 @@ def test_member_post_redacts_before_capping_the_http_error_body(monkeypatch):
         "192.168.1.9", {}, known=set(), household=household,
     )
     assert ok is False
-    # The head is the fragment a cap-then-redact order would leave exposed.
     assert household[:8] not in detail
     assert len(detail) == len("HTTP 403: ") + PEER_DETAIL_MAX_CHARS
 
@@ -1196,8 +1134,7 @@ def test_grouping_set_success_detail_tells_live_from_scheduled_apply(body, detai
 
 
 def test_fan_out_grouping_computes_self_addresses_once_not_per_member(monkeypatch):
-    """self_addresses is a socket probe plus getaddrinfo; the SSRF guard
-    shares one answer across every member of a fan-out."""
+    """self_addresses is a socket probe plus getaddrinfo."""
     calls = {"n": 0}
 
     def counting_self_addresses():
@@ -1217,8 +1154,6 @@ def test_fan_out_grouping_computes_self_addresses_once_not_per_member(monkeypatc
 
 
 def test_map_peers_runs_concurrently_and_preserves_input_order():
-    """The fan-out and the discovery reads pair results back to their inputs
-    by position, whatever order the peers answer in."""
     started = threading.Event()
 
     def fn(i):
@@ -1239,8 +1174,6 @@ def test_map_peers_runs_concurrently_and_preserves_input_order():
 
 
 def test_map_peers_caps_worker_count():
-    """A large household cannot spawn an unbounded number of blocking-HTTP
-    threads."""
     peak = {"n": 0}
     live = {"n": 0}
     lock = threading.Lock()
@@ -1269,7 +1202,7 @@ def test_a_peer_read_forwards_the_request_under_the_peer_cap(monkeypatch):
     assert rooms_peers._get_remote_json_result(
         "192.168.1.9", "/state", timeout=0.375,
     ) == ({"ok": True}, None)
-    # A peer is not this box: it gets the small cap, not the local one.
+    # A peer gets the small cap, not the local one.
     assert calls == [{
         "path": "/state", "base_url": "http://192.168.1.9:8780",
         "timeout": 0.375, "max_bytes": PEER_RESPONSE_MAX_BYTES,
@@ -1277,8 +1210,7 @@ def test_a_peer_read_forwards_the_request_under_the_peer_cap(monkeypatch):
 
 
 def test_a_failed_peer_read_fails_soft_with_one_reason_per_failure_class(monkeypatch):
-    """An oversized reply means the speaker ANSWERED: reusing the unreachable
-    reason would send the operator after power and cabling that are fine."""
+    """An oversized reply means that the speaker answered: power and cabling are fine."""
     failures = {
         "unreachable": ControlError("connection refused"),
         "oversized": ControlResponseTooLarge("over cap", status=200),
@@ -1314,9 +1246,7 @@ def test_a_failed_peer_read_fails_soft_with_one_reason_per_failure_class(monkeyp
 def test_get_member_grouping_reads_inside_the_grouping_envelope(
     monkeypatch, body, grouping,
 ):
-    """The bond_id a dissolve compares lives inside the envelope; returning
-    the raw body once left /unbond matching no real peer. A body without a
-    dict envelope reads as unknown, so it can never match a bond."""
+    """/unbond compares this bond_id: from the raw body it would match no real peer."""
     calls = _stub_control_get(
         monkeypatch, ControlResponse(200, json.dumps(body).encode()),
     )
@@ -1335,7 +1265,6 @@ def test_get_member_grouping_reads_inside_the_grouping_envelope(
     ids=["peer", "self-over-loopback"],
 )
 def test_grouping_readiness_is_the_members_own_verdict(monkeypatch, addr, target):
-    """Self and peers consume one public verdict, so policy cannot diverge."""
     verdict = {"allowed": False, "detail": "finish commissioning"}
     calls = _stub_control_get(
         monkeypatch, ControlResponse(200, json.dumps({"readiness": verdict}).encode()),
@@ -1352,8 +1281,8 @@ def test_grouping_readiness_is_the_members_own_verdict(monkeypatch, addr, target
 def test_missing_or_undeterminable_readiness_fails_closed_with_distinct_reasons(
     monkeypatch,
 ):
-    """An old peer (no readiness key) needs an update; a current one that
-    answered null needs its diagnostics. Neither may join."""
+    """No readiness key: an old peer that needs an update. Null: a current one that needs its
+    diagnostics. Neither may join."""
     reasons = []
     for body in ({"grouping": {"enabled": False}}, {"grouping": None, "readiness": None}):
         _stub_control_get(monkeypatch, ControlResponse(200, json.dumps(body).encode()))
@@ -1366,9 +1295,6 @@ def test_missing_or_undeterminable_readiness_fails_closed_with_distinct_reasons(
     assert all(reasons) and reasons[0] != reasons[1]
 
 
-# --- The page's own modules ------------------------------------------------
-
-
 _NODE = shutil.which("node")
 
 
@@ -1376,14 +1302,11 @@ _NODE = shutil.which("node")
 @pytest.mark.parametrize(
     "script",
     [
-        # appendChildren stays exported and flattens summarize()'s nested
-        # fallback; un-exporting it threw on every bonded poll.
+        # appendChildren must stay exported: without it every bonded poll throws.
         "dom_test.mjs",
         # No bond-card anchor leaves the household's origin (#1842, #2632).
         "rooms_bond_card_dissolve_test.mjs",
         "rooms_grouping_view_test.mjs",
-        # The slider's live saves, queued commits, failed-write rollback and
-        # poll reconciliation.
         "rooms_pair_balance_controller_test.mjs",
     ],
 )

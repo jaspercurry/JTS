@@ -2,9 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""One banked round, as the FLOW banks it — the shared real-shape fixture.
-See ADR-0260.
-"""
+"""One banked round, as the flow banks it: the shared real-shape fixture. See ADR-0260."""
 
 from __future__ import annotations
 
@@ -74,9 +72,6 @@ from jasper.active_speaker.round_packet import banked_evidence
 from tests.active_speaker_fixtures import mono_output_topology
 
 
-#: The two SHAPES ``bank_measure_round`` can bank, spelled as the topology
-#: fixture's own group modes so a round's bundle and its solos cannot disagree
-#: about how many branches the speaker has.
 __all__ = [
     "MODE_TWO_WAY",
     "MODE_WAY1",
@@ -96,43 +91,33 @@ __all__ = [
 MODE_TWO_WAY = "active_2_way"
 MODE_WAY1 = "full_range_passive"
 
-#: The per-driver solos' grid and each driver's own swept band. One band for
-#: both roles keeps ``BranchPair.sum_band_hz`` equal to it, so a pin can state
-#: the compared span without re-deriving a union.
+#: One band for both roles.
 SOLO_BAND_HZ = (200.0, 12000.0)
 SOLO_GRID_HZ = np.linspace(SOLO_BAND_HZ[0], SOLO_BAND_HZ[1], 256)
-#: The solos' gate, ms: a speaker reader reads the gated window, and its
-#: trusted floor (2.5 / T) sits under the solos' band.
+#: Milliseconds. The gate's trusted floor (2.5 / T) is below the solos' band.
 _SOLO_GATE_MS = 15.0
 
-#: The grid the VERIFY capture's own banked curve sits on. Deliberately NOT
-#: the solos' grid: the persisted VERIFY pair is on the capture's own
-#: frequencies, and a reader that handed one back for the other would pass a
-#: same-grid fixture.
+#: Not the solos' grid: a reader that mixes up the two must fail.
 VERIFY_GRID_HZ = np.geomspace(SOLO_BAND_HZ[0], SOLO_BAND_HZ[1], 301)
 
-#: A seat take is the room's own measurement, full-band on the shared basis
-#: every retained pose curve is sampled onto.
+#: A seat take covers the full band.
 SEAT_BAND_HZ = spatial.LATERAL_EVIDENCE_BAND_HZ
 SEAT_GRID_HZ = spatial.lateral_evidence_grid_hz()
 
-#: Where the fixture's two synthetic branches cross. A SHAPE knob, not a
-#: measured corner: it only has to sit inside :data:`SOLO_BAND_HZ` so the
-#: summed prediction has a crossover region inside the compared span.
+#: Synthetic: it only has to sit inside :data:`SOLO_BAND_HZ`.
 _CROSSOVER_HZ = 1800.0
 _CAPTURE_SESSION_ID = "capture-1"
 _NO_DOCUMENT = Path("/nonexistent")
 
 
 def _lr4(freqs_hz: np.ndarray, *, highpass: bool) -> np.ndarray:
-    """One LR4 branch: an in-phase aligned pair sums flat through Fc."""
+    """An aligned LR4 pair sums flat through Fc."""
     s = 1j * (np.asarray(freqs_hz, dtype=float) / _CROSSOVER_HZ)
     butter2 = (s**2 if highpass else 1.0) / (s**2 + math.sqrt(2.0) * s + 1.0)
     return butter2**2
 
 
 def _pose_curves(mode: str) -> tuple[spatial.LateralPoseCurve, ...]:
-    """This shape's solos as the curve value both banked shapes carry."""
     branches = (
         (("full_range", np.ones_like(SOLO_GRID_HZ, dtype=complex)),)
         if mode == MODE_WAY1 else (
@@ -149,14 +134,12 @@ def _pose_curves(mode: str) -> tuple[spatial.LateralPoseCurve, ...]:
 
 
 def _solo_curves(mode: str) -> list[dict[str, Any]]:
-    """This shape's per-driver solos, through the ONE banked-curve serializer."""
     return [spatial.pose_curve_record(curve) for curve in _pose_curves(mode)]
 
 
 def _tilted(
     curves: tuple[spatial.LateralPoseCurve, ...], db_per_octave: float,
 ) -> tuple[spatial.LateralPoseCurve, ...]:
-    """The same solos through a per-octave tilt — one LADDER rung's shape."""
     if not db_per_octave:
         return curves
     return tuple(
@@ -175,7 +158,6 @@ def _tilted(
 def _open_round(
     root: Path, name: str, mode: str, round_id: str,
 ) -> tuple[Path, BankedRecordStore, str]:
-    """``<round-dir>/bundle/<round_id>/`` with a real evidence store on it."""
     round_dir = Path(root) / name
     with mock.patch.object(bundles, "uuid", SimpleNamespace(uuid4=lambda: SimpleNamespace(hex=round_id))):
         info = open_bundle(
@@ -193,8 +175,6 @@ def _open_round(
 
 
 def _bank(store: BankedRecordStore, *records: Mapping[str, Any]) -> None:
-    """Every record through the store that writes it, in bank order."""
-
     async def _run() -> None:
         for record in records:
             await store.bank(record)
@@ -203,25 +183,14 @@ def _bank(store: BankedRecordStore, *records: Mapping[str, Any]) -> None:
 
 
 def store_banked_evidence(round_dir: Path) -> None:
-    """Store a fixture round's evidence in its ``packet.json``, keeping what the
-    file already holds, as ``round_packet.write_round_packet`` names it."""
     stored = banked_evidence(round_inputs(round_dir))
     path = round_dir / PACKET_FILENAME
     packet = json.loads(path.read_text()) if path.is_file() else {}
     atomic_write_json(path, {"schema": ROUND_PACKET_SCHEMA, "round_id": round_dir.name, **packet, **stored})
 
 
-# --------------------------------------------------------------------------- #
-# the flow-banked take shape (moved from spatial/records.py: no product path
-# calls these any more — session.TuningSession._bank and
-# run_manifest.RunManifest.allocate_take_id are the engine's own producers)
-# --------------------------------------------------------------------------- #
-
-
 @dataclass(frozen=True)
 class LateralPose:
-    """One accepted pose in the lateral walk."""
-
     pose_id: str
     index: int
     attempt: int
@@ -241,7 +210,6 @@ class LateralPose:
 def pose_kind_fields(
     geometry: spatial.PositionGeometry, *, gating_applied: bool | None = None,
 ) -> dict[str, Any]:
-    """Measured geometry and analysis facts shared by retained takes."""
     return {
         "mark_distance_m": geometry.mark_distance_m,
         "pose_kind": geometry.kind,
@@ -253,14 +221,11 @@ def pose_kind_fields(
 
 
 def take_id_for(position_id: str, attempt: int) -> str:
-    """One take's id, as every builder that mints one spells it."""
     return f"{position_id}_a{int(attempt):02d}"
 
 
 @dataclass(frozen=True)
 class TakeClaim:
-    """What the SESSION claimed around one take, on every record it banks."""
-
     measure_kind: str = ""
     baseline_record_id: str = ""
     candidate_id: str = ""
@@ -268,10 +233,7 @@ class TakeClaim:
     stimulus_dbfs: float | None = None
     incident: str = ""
     wav_path: str = ""
-    #: Which of :func:`~jasper.active_speaker.crossover_v2.spatial.phase_composition`'s
-    #: two words the banked curves carry. ``""`` where it says neither, and
-    #: ABSENT from the record there: an unstated composition must not read as
-    #: either one.
+    #: ``""`` where the curves state no composition, and then absent from the record.
     phase_composition: str = ""
 
 
@@ -286,7 +248,6 @@ def _take_identity(
     graph_fingerprint: str = "",
     claim: TakeClaim = TakeClaim(),
 ) -> dict[str, Any]:
-    """The identity block every retained take carries, whatever kind it is."""
     return {
         "phase": phase,
         "index": index,
@@ -298,7 +259,7 @@ def _take_identity(
         "graph_fingerprint": graph_fingerprint,
         "baseline_record_id": claim.baseline_record_id,
         "candidate_id": claim.candidate_id,
-        # Stated or absent, never a guessed default: see TakeClaim.
+        # Stated or absent, never a guessed default.
         **(
             {"phase_composition": claim.phase_composition}
             if claim.phase_composition
@@ -334,7 +295,6 @@ def cloud_position_record(
     curves: Sequence[Mapping[str, Any]] = (),
     claim: TakeClaim = TakeClaim(),
 ) -> dict[str, Any]:
-    """One retained cloud position, as a banked record."""
     return {
         "position_id": position_id,
         **_take_identity(
@@ -344,8 +304,6 @@ def cloud_position_record(
         ),
         "prompt": prompt,
         "wide": wide,
-        # The position's named question: the prompt string alone cannot be
-        # parsed back into a role, so the label rides the record explicitly.
         "role": role,
         "position_deg": geometry.degrees,
         "position_axis": geometry.axis,
@@ -373,7 +331,6 @@ def lateral_pose_record(
     claim: TakeClaim = TakeClaim(),
     gating_applied: bool | None = None,
 ) -> dict[str, Any]:
-    """One lateral capture with its actual pose, purpose and analyzed curves."""
     if geometry.degrees is None:
         raise ValueError("a lateral pose commands a horizontal bearing; this geometry declares none")
     return {
@@ -410,7 +367,6 @@ def phase_capture_record(
     curves: Sequence[Mapping[str, Any]] = (),
     claim: TakeClaim = TakeClaim(),
 ) -> dict[str, Any]:
-    """One banked take for a phase that prompts no spot: CHECK, MEASURE, VERIFY."""
     identity = _take_identity(
         position_id=f"{phase}_{index:02d}",
         phase=phase, index=index, attempt=attempt,
@@ -418,7 +374,7 @@ def phase_capture_record(
         graph_fingerprint=graph_fingerprint, claim=claim,
     )
     return {
-        # No prompted spot of its own, so the position id IS the take id.
+        # No prompted spot, so the position id is the take id.
         "position_id": identity["take_id"],
         **identity,
         "captured_at": captured_at,
@@ -448,10 +404,7 @@ def timing_take_record(
     curves: Sequence[Mapping[str, Any]] = (),
     claim: TakeClaim = TakeClaim(),
 ) -> dict[str, Any]:
-    """The timing take's retained record (ADR-0319): a cloud position's shape,
-    minus the group, plus WHAT was played (``stimulus_id``) and WHICH graph it
-    went through (``graph_fingerprint``).
-    """
+    """See ADR-0319."""
     identity = _take_identity(
         position_id=f"{PHASE_TIMING}_{index:02d}",
         phase=PHASE_TIMING, index=index, attempt=attempt,
@@ -459,7 +412,7 @@ def timing_take_record(
         graph_fingerprint=graph_fingerprint, claim=claim,
     )
     return {
-        # No prompted spot of its own, so the position id IS the take id.
+        # No prompted spot, so the position id is the take id.
         "position_id": identity["take_id"],
         **identity,
         "stimulus_id": stimulus_id,
@@ -477,7 +430,6 @@ def timing_take_record(
     }
 
 
-#: The pose a capture with no prompted move of its own was taken at.
 _DESIGN_AXIS_GEOMETRY = spatial.PositionGeometry(
     axis=spatial.POSITION_AXIS_HORIZONTAL,
     degrees=0,
@@ -492,7 +444,6 @@ def bank_measure_round(
     mode: str = MODE_TWO_WAY,
     candidates: Sequence[str] = (),
 ) -> Path:
-    """One STAGE-1 round directory, as the flow banks it."""
     round_dir, store, session_id = _open_round(root, name, mode, "r1")
     stamp = {
         "run_id": session_id,
@@ -516,8 +467,7 @@ def bank_measure_round(
         for rung, candidate_id in enumerate(candidates or ("",))
     ]
     takes = (
-        # CHECK computes no transfer function, so it banks an empty curve list
-        # — the writer's own shape, not an omission here.
+        # CHECK computes no transfer function, so the writer banks an empty list.
         phase_capture_record(
             phase=PHASE_CHECK, index=1, attempt=1, curves=(), **stamp,
         ),
@@ -525,19 +475,16 @@ def bank_measure_round(
             phase=PHASE_MEASURE, index=2, attempt=1, curves=_solo_curves(mode),
             **stamp,
         ),
-        # At least one lateral pose, so a reader selecting the MEASURE take
-        # has a sibling take of another phase to pass over rather than a clear
-        # field.
+        # A reader that selects the MEASURE take must have another phase to pass over.
         *poses,
         timing_take_record(
             index=3 + len(poses), attempt=1,
             stimulus_id="prog-entry",
-            # Plausible values so the record is whole, never a number any pin reads.
+            # Plausible values that no test reads.
             validity_floor_hz=200.0, gate_window_ms=7.0, summed_ripple_db=1.0,
             glitch_detected=False, **stamp,
         ),
     )
-    # Every take of a speaker round states its purpose, as the executor stamps it.
     _bank(store, *({**take, "measurement_purpose": measurement_programs.PURPOSE_SPEAKER} for take in takes))
     write_manifest(round_dir, program="room" if name == "r3-seat" else "speaker")
     return round_dir
@@ -549,7 +496,6 @@ def bank_verify_round(
     name: str = "r2-verify",
     measured_db: np.ndarray | None = None,
 ) -> Path:
-    """One STAGE-2 round directory, as the flow banks it."""
     round_dir, store, session_id = _open_round(root, name, MODE_TWO_WAY, "r2")
     measured = (
         np.full(VERIFY_GRID_HZ.shape, -30.0)
@@ -606,7 +552,6 @@ def bank_seat_round(
     name: str = "r3-seat",
     magnitudes_db: Sequence[np.ndarray] | None = None,
 ) -> Path:
-    """One SEAT round directory: the ``seat/cube`` walk, as the flow banks it."""
     round_dir, store, session_id = _open_round(root, name, MODE_TWO_WAY, "r3")
     stops = angle_capture.resolve_request(
         angle_capture.request_for_preset(measurement_programs.run_preset("room", "seat_cube"))
@@ -655,7 +600,6 @@ def bank_round_beside(
     session_dir: Path, *, design_draft_path: Path | None = None, applied_profile_path: Path | None = None,
     repeat_floor_path: Path | None = None, declared_geometry_path: Path | None = None, **kwargs: Any,
 ) -> BankedRound:
-    """``bank_round`` on a box that holds the documents named here, and none of the others."""
     with mock.patch.multiple(
         round_paths,
         DRIVERS_DEFAULT_PATH=design_draft_path or _NO_DOCUMENT,
@@ -667,7 +611,6 @@ def bank_round_beside(
 
 
 def _reopen(round_dir: Path) -> BankedRecordStore:
-    """The store a banked round was written through."""
     bundle_dir, = (Path(round_dir) / "bundle").iterdir()
     session_id = str(json.loads((bundle_dir / "info.json").read_text())["session_id"])
     return BankedRecordStore(
@@ -680,8 +623,6 @@ def _reopen(round_dir: Path) -> BankedRecordStore:
 
 def bank_executor_take(root, monkeypatch, *, program=None, raw_record=None, analysis_error=None, pose=None,
                        analysis_fields=None, recording=None, request=None, planned=None):
-    """One take through the engine and the capture host: ``planned``, one of
-    ``request``'s captures, or else a candidate take at the stop ``pose`` names."""
     program = program or build_verify_program(2500, sweep_s=1.5, gain_db=-30, leading_pilot_gains_db=(-24, -14))
     raw_record = raw_record or {}
     calibration_root = root / "calibration"
@@ -756,8 +697,7 @@ def bank_executor_take(root, monkeypatch, *, program=None, raw_record=None, anal
 
 
 def located_calls(round_dir: Path, *, set_id: str | None = None) -> list[dict[str, Any]]:
-    """Each call :func:`round_calls` fills on a round, with ``out``: where its artifact lies
-    beside the round, or ``None`` for a call that writes none."""
+    """``out`` is where the artifact of a call lies, or ``None`` for a call that writes none."""
     inputs = round_inputs(round_dir)
     manifest = with_records(inputs.session_dir, read_run_manifest(inputs), disclose=True)
     return [{**call, "out": default_out(inputs, round_dir, call["artifact"]) if call["artifact"] else None}

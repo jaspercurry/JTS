@@ -2,8 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The remote commission tier — Full's walk, driven by an external positioner."""
-
 from __future__ import annotations
 
 import io
@@ -57,12 +55,7 @@ from jasper.active_speaker.crossover_v2.position_gate import (
 
 from tests._log_events import event_fields, event_records
 
-# The stage-bridge harness: one definition of "what a real preparer needs
-# stubbed", borrowed exactly as ``tests/test_crossover_v2_round_wiring.py``
-# borrows it, so the journal pin at the bottom of this file reads a REAL
-# ``prepare_v2_session`` rather than a restatement of its source. The two
-# autouse fixtures come with it by name, under the redundant-alias form that
-# says the module-level name is deliberate.
+# The autouse fixtures come by name: an unused import needs the redundant alias.
 from tests.crossover_v2_fixtures import (
     _isolated_v2_state as _isolated_v2_state,
     _production_host_seams as _production_host_seams,
@@ -70,28 +63,15 @@ from tests.crossover_v2_fixtures import (
 from jasper.web import correction_capture, correction_handlers
 
 
-# Production refuses a session with no volume owner; stand one up.
 pytestmark = pytest.mark.usefixtures("a_process_with_a_volume_owner")
 
 def _entry(degrees, role=POSITION_ROLE_ONAX):
-    """The one thing the gate reads off a plan entry."""
     return SimpleNamespace(
         screen={POSITION_DEG_KEY: str(degrees), POSITION_ROLE_KEY: role}
     )
 
 
-# --------------------------------------------------------------------------- #
-# the shape
-# --------------------------------------------------------------------------- #
-
-
-# --------------------------------------------------------------------------- #
-# the angles
-# --------------------------------------------------------------------------- #
-
-
 def test_an_unsigned_lateral_pose_is_refused():
-    """S4b."""
     unsigned = capture_plan.CloudPositionPrompt(
         headline="Same measurement, wider spot.",
         offset_cm=75.0,
@@ -101,22 +81,11 @@ def test_an_unsigned_lateral_pose_is_refused():
     assert unsigned.lateral_sign == 0
     with pytest.raises(CrossoverV2FlowError, match="declares no side"):
         position_angle_deg(unsigned)
-    # An at-mark pose is unsigned too, and that one is genuinely 0°.
+    # An at-mark pose has no sign either: it is truly 0 degrees.
     assert position_angle_deg(capture_plan.CloudPositionPrompt("Stay on the mark.", pose=Pose(0, 0))) == 0
 
 
-# --------------------------------------------------------------------------- #
-# auto-advance + the hand-walked tiers' byte-identity
-# --------------------------------------------------------------------------- #
-
-
-# --------------------------------------------------------------------------- #
-# the position gate
-# --------------------------------------------------------------------------- #
-
-
 def test_the_gate_defers_until_the_driver_releases_and_then_admits():
-    """The whole choreography, in one test: hold → publish → release → admit."""
     gate = PositionGate()
     entry = _entry(-7, POSITION_ROLE_ONAX)
     with pytest.raises(CaptureBeginDeferred) as held:
@@ -131,28 +100,23 @@ def test_the_gate_defers_until_the_driver_releases_and_then_admits():
     assert pending["actions"][0]["body"] == {
         "index": 3, "attempt": 3, "degrees": -7, "vertical_deg": 0,
     }
-    # The phone re-posts the SAME begin throughout a hold; each one defers again
-    # without spending anything.
+    # The run loop asks for the same begin again for the whole hold.
     with pytest.raises(CaptureBeginDeferred):
         gate.gate(3, 3, entry)
     gate.release(3, 3)
     assert gate.published()["pending"] is None
-    gate.gate(3, 3, entry)  # admitted — no raise
-    # A released capture stays released across the re-posts still in flight.
+    gate.gate(3, 3, entry)  # no raise
     gate.gate(3, 3, entry)
 
 
 def test_the_gate_holds_each_attempt_separately():
-    """Gating is per ``(index, attempt)``, so a retake re-gates rather than
-    inheriting the previous attempt's release — the arm has to be confirmed for
-    the capture that is about to run, not for one that already did."""
+    """The arm must be confirmed for the capture that is about to run."""
     gate = PositionGate()
     entry = _entry(22, POSITION_ROLE_OFFAX)
     with pytest.raises(CaptureBeginDeferred):
         gate.gate(5, 5, entry)
     gate.release(5, 5)
     gate.gate(5, 5, entry)
-    # Same index, next attempt: a fresh hold.
     with pytest.raises(CaptureBeginDeferred):
         gate.gate(5, 6, entry)
 
@@ -176,34 +140,30 @@ def test_an_unmatched_release_is_refused_without_admitting_a_future_pose(stale):
 
 
 def test_a_hold_whose_driver_never_answers_expires_loudly():
-    """A hold is unbounded as far as the transport is concerned — the phone
-    re-posts forever and rearms the runner's clock — so a dead driver would pin
-    the measurement volume, the paused voice, and the capture slot indefinitely."""
+    """The run loop asks again forever, so a dead driver would hold the volume and the paused voice."""
     now = {"t": 0.0}
     gate = PositionGate(clock=lambda: now["t"])
     entry = _entry(-22, POSITION_ROLE_OFFAX)
     with pytest.raises(CaptureBeginDeferred):
         gate.gate(2, 2, entry)
-    now["t"] = REMOTE_POSITION_HOLD_BUDGET_S  # exactly at the budget: still held
+    now["t"] = REMOTE_POSITION_HOLD_BUDGET_S  # at the budget: still held
     with pytest.raises(CaptureBeginDeferred):
         gate.gate(2, 2, entry)
     now["t"] = REMOTE_POSITION_HOLD_BUDGET_S + 1.0
     with pytest.raises(CaptureBeginRefused) as refused:
         gate.gate(2, 2, entry)
     assert refused.value.code == POSITION_HOLD_EXPIRED_CODE
-    # The expired hold stops being advertised, so the envelope cannot keep
-    # asking a driver to move an arm for a capture that has been refused.
     assert gate.published()["pending"] is None
 
 
 def test_a_walk_that_outlives_its_ceiling_is_named_rather_than_left_generic():
-    """The CUMULATIVE bound, named (issue #2506)."""
+    """The cumulative bound (#2506)."""
     now = {"t": 0.0}
     gate = PositionGate(clock=lambda: now["t"])
     entry = _entry(-7, POSITION_ROLE_ONAX)
     with pytest.raises(CaptureBeginDeferred):
         gate.gate(9, 9, entry)
-    # A driver that is merely slow: nowhere near its own hold budget.
+    # A slow driver, far below its own hold budget.
     now["t"] = 280.0
     with pytest.raises(CaptureBeginDeferred):
         gate.gate(9, 9, entry)
@@ -213,18 +173,12 @@ def test_a_walk_that_outlives_its_ceiling_is_named_rather_than_left_generic():
         gate.gate(9, 9, entry)
     assert refused.value.code == SESSION_CEILING_EXPIRED_CODE
     assert refused.value.code != POSITION_HOLD_EXPIRED_CODE
-    # …and the refused hold stops being advertised, so a driver is not still
-    # being asked to move an arm for a capture that will never run.
     assert gate.published()["pending"] is None
 
 
 def test_the_modal_ceiling_death_announces_no_hold_it_is_about_to_refuse(caplog):
-    """The shape a real slow-driver run actually dies in."""
     logger_name = "jasper.active_speaker.crossover_v2.position_gate"
-    # POSITIVE CONTROL FIRST. ``position_pending`` is an INFO line, so a
-    # WARNING-level capture would swallow it and the absence assertion below
-    # would pass against ANY implementation — instrument silence read as
-    # evidence. Prove the line reaches this capture before trusting its absence.
+    # The control: ``position_pending`` is an INFO line, so prove that this capture sees it.
     healthy = PositionGate()
     with caplog.at_level(logging.INFO, logger=logger_name):
         with pytest.raises(CaptureBeginDeferred):
@@ -236,7 +190,7 @@ def test_the_modal_ceiling_death_announces_no_hold_it_is_about_to_refuse(caplog)
     with caplog.at_level(logging.INFO, logger=logger_name):
         gate.note_session_ceiling_expired()
         with pytest.raises(CaptureBeginRefused) as refused:
-            gate.gate(4, 4, _entry(7))  # a hold this gate has never opened
+            gate.gate(4, 4, _entry(7))  # a hold that this gate never opened
     assert refused.value.code == SESSION_CEILING_EXPIRED_CODE
     assert not event_records(caplog, "correction.crossover_v2_position_pending")
     ceiling = event_fields(caplog, "correction.crossover_v2_session_ceiling_expired")
@@ -245,7 +199,6 @@ def test_the_modal_ceiling_death_announces_no_hold_it_is_about_to_refuse(caplog)
 
 
 def test_a_stalled_driver_keeps_its_own_name_when_both_bounds_are_past():
-    """Order is load-bearing."""
     now = {"t": 0.0}
     gate = PositionGate(clock=lambda: now["t"])
     entry = _entry(22, POSITION_ROLE_OFFAX)
@@ -259,18 +212,16 @@ def test_a_stalled_driver_keeps_its_own_name_when_both_bounds_are_past():
 
 
 def test_the_ceiling_latch_leaves_an_already_released_begin_alone():
-    """The latch ends a HOLD; it is not a second admission check."""
     gate = PositionGate()
     entry = _entry(0)
     with pytest.raises(CaptureBeginDeferred):
         gate.gate(3, 3, entry)
     gate.release(3, 3)
     gate.note_session_ceiling_expired()
-    gate.gate(3, 3, entry)  # admitted — no raise
+    gate.gate(3, 3, entry)  # no raise
 
 
 def _label_at(degrees):
-    """The release action's label for one bearing."""
     gate = PositionGate()
     with pytest.raises(CaptureBeginDeferred):
         gate.gate(1, 1, _entry(degrees))
@@ -278,10 +229,6 @@ def _label_at(degrees):
 
 
 def test_the_release_label_signs_a_bearing_but_never_signs_zero():
-    """The two properties, not the sentence — this is a button a HOUSEHOLD
-    presses now, so its wording will be edited and a frozen string would only
-    be re-typed here.
-    """
     assert "0" in _label_at(0)
     assert "+0" not in _label_at(0)
     assert _label_at(7) != _label_at(-7)
@@ -309,44 +256,28 @@ def test_pending_and_join_actions_belong_to_the_mover(mover, policy):
 
 
 def test_the_ceiling_refusal_is_a_registry_code_with_its_own_sentence():
-    """A registry code that is never retried, with a sentence that is not the
-    per-hold one."""
     assert SESSION_CEILING_EXPIRED_CODE in REASON_REGISTRY
     spec = REASON_REGISTRY[SESSION_CEILING_EXPIRED_CODE]
     assert spec.retry_budget == 0
-    # The sentence must not be the per-hold one: the whole point is that
-    # nothing stalled.
     assert spec.message != REASON_REGISTRY[POSITION_HOLD_EXPIRED_CODE].message
 
 
-#: Words that name ONE of the two movers. The gate's own copy may not use any
-#: of them: a hand-released round and an arm round reach the same three
-#: sentences, so a sentence that names either mover is false to the other half
-#: of its readership (#2879 round-3 nit 4). Matched on word boundaries so
-#: ``arrives`` and ``warm`` are not false hits, and deliberately SMALL — it is
-#: the minimal set the three comments asserting this invariant actually name
-#: (``refusal_copy``'s "the copy below therefore names neither mover", the
-#: budget constant's "covers BOTH movers", and ``PositionGate``'s "never asks
-#: WHO"), not a general banned-words list.
+#: Words that name one of the two movers. A person and an arm reach the same refusals, so a
+#: sentence that names either one is false for the other (#2879).
 _MOVER_WORDS = ("positioner", "positioners", "driver", "drivers", "arm", "arms")
 
 
 def test_the_gates_three_refusals_name_neither_mover():
-    """The invariant three comments assert and nothing pinned."""
-
     pattern = re.compile(r"\b(" + "|".join(_MOVER_WORDS) + r")\b", re.IGNORECASE)
     for code in (POSITION_HOLD_EXPIRED_CODE, POSITION_TARGET_MISSING_CODE, SESSION_CEILING_EXPIRED_CODE):
         spec = REASON_REGISTRY[code]
         found = pattern.findall(spec.message)
         assert not found, f"{code} names a mover: {found} in {spec.message!r}"
-        # ...and it still says what it is about, so "names no mover" cannot be
-        # satisfied by saying nothing.
         assert "microphone" in spec.message
 
 
 def test_an_entry_with_no_target_is_refused_not_measured():
-    """A remote plan emits a target on EVERY entry, so a missing one means the
-    plan and the gate disagree about the session's shape."""
+    """A remote plan gives every entry a target."""
     gate = PositionGate()
     with pytest.raises(CaptureBeginRefused) as refused:
         gate.gate(1, 1, SimpleNamespace(screen={}))
@@ -354,23 +285,7 @@ def test_an_entry_with_no_target_is_refused_not_measured():
     assert gate.published()["pending"] is None
 
 
-# --------------------------------------------------------------------------- #
-# the household surfaces
-# --------------------------------------------------------------------------- #
-
-
-# --------------------------------------------------------------------------- #
-# the second gated shape: a person releases the holds (#2879)
-# --------------------------------------------------------------------------- #
-
-
-# --------------------------------------------------------------------------- #
-# the driver's transport
-# --------------------------------------------------------------------------- #
-
-
 def _json_handler(payload: str):
-    """The two attributes ``read_json_object`` actually reads."""
     body = payload.encode()
     return SimpleNamespace(
         headers={"Content-Length": str(len(body))}, rfile=io.BytesIO(body),
@@ -379,7 +294,6 @@ def _json_handler(payload: str):
 
 @contextmanager
 def _live_remote_slot(gate):
-    """Claim the process's single capture slot for a crossover v2 session."""
     from jasper.web import correction_capture
 
     correction_capture._set_capture_slot(None)
@@ -393,8 +307,6 @@ def _live_remote_slot(gate):
 
 
 def test_a_live_hold_reaches_the_envelope_on_the_capture_block():
-    """The driver's read path: the gate owns the fact, the capture block carries
-    it, and the envelope copies that block through verbatim."""
     gate = PositionGate()
     with _live_remote_slot(gate):
         with pytest.raises(CaptureBeginDeferred):
@@ -404,16 +316,13 @@ def test_a_live_hold_reaches_the_envelope_on_the_capture_block():
         assert pending["degrees"] == -22
         assert pending["index"] == 2
         assert pending["actions"][0]["endpoint"] == POSITION_READY_ENDPOINT
-        # Another flow's reader must never see this session's hold.
         assert correction_capture._get_capture_slot_for("sync:") is None
-        # A hold is not an execution: nothing is recording while the gate waits.
+        # Nothing records while the gate waits.
         assert "position_current" not in capture
         gate.release(2, 2)
         capture = correction_capture._get_capture_slot_for("crossover_v2:")
         assert "position_pending" not in capture
         assert "position_current" not in capture
-        # The runner's re-entry into its own grant is what publishes the entry
-        # now being recorded, batch identity included.
         gate.gate(2, 2, _entry(-22, POSITION_ROLE_OFFAX))
         current = correction_capture._get_capture_slot_for("crossover_v2:")["position_current"]
         assert (current["index"], current["attempt"]) == (2, 2)
@@ -421,20 +330,16 @@ def test_a_live_hold_reaches_the_envelope_on_the_capture_block():
 
 
 def test_a_finished_session_stops_advertising_its_hold():
-    """The strand check. A hold published into durable state could outlive the
-    session holding it; riding the capture slot means the existing terminal
-    transition drops it, with no new cleanup path to forget."""
+    """The hold rides the capture slot, so the terminal transition must drop it."""
     gate = PositionGate()
     with _live_remote_slot(gate):
         with pytest.raises(CaptureBeginDeferred):
             gate.gate(1, 1, _entry(0))
         assert correction_capture._get_capture_slot_for("crossover_v2:")["position_pending"]
-        # …and the same for a session that ends mid-entry rather than mid-hold:
-        # the executing entry is published on the same slot and must go with it.
+        # The same for a session that ends in the middle of an entry.
         gate.release(1, 1)
         gate.gate(1, 1, _entry(0))
         assert correction_capture._get_capture_slot_for("crossover_v2:")["position_current"]
-        # The runner's own terminal publish, verbatim in shape.
         correction_capture._set_capture_slot(
             {"status": "complete", "kind": "crossover_v2:session"}
         )
@@ -442,14 +347,13 @@ def test_a_finished_session_stops_advertising_its_hold():
         capture = correction_capture._get_capture_slot_for("crossover_v2:")
         assert "position_pending" not in capture
         assert "position_current" not in capture
-        # …and a late driver POST cannot reach a gate nobody is holding.
         with pytest.raises(CrossoverV2Refused) as refused:
             correction_handlers._handle_crossover_v2_position_ready(_json_handler('{"index": 1, "attempt": 1}'))
         assert refused.value.code == "capture_slot_busy"
 
 
 def test_the_ceiling_detector_reaches_the_live_gate_and_only_when_it_fires():
-    """The wiring behind the cumulative name (issue #2506)."""
+    """The wiring behind the cumulative bound (#2506)."""
     gate = PositionGate()
     quiet = SimpleNamespace(enforce_session_volume_ceiling_if_stale=lambda *_: False)
     stale = SimpleNamespace(enforce_session_volume_ceiling_if_stale=lambda *_: True)
@@ -463,14 +367,11 @@ def test_the_ceiling_detector_reaches_the_live_gate_and_only_when_it_fires():
         with pytest.raises(CaptureBeginRefused) as refused:
             gate.gate(7, 7, _entry(-22, POSITION_ROLE_OFFAX))
         assert refused.value.code == SESSION_CEILING_EXPIRED_CODE
-    # A tap-paced session (every ungated round) registers no gate at all, and
-    # the same poll must still enforce the ceiling rather than raise on the
-    # missing gate.
+    # A tap-paced session has no gate; the poll must not raise on that.
     correction_capture._enforce_session_volume_ceiling(stale)
 
 
 def test_an_abandoned_hold_stops_being_the_advertised_position():
-    """A hold whose begin nobody is running any more must not be published."""
     gate = PositionGate()
     with pytest.raises(CaptureBeginDeferred):
         gate.gate(2, 2, _entry(22, POSITION_ROLE_OFFAX))
@@ -496,12 +397,11 @@ def test_the_release_route_admits_the_pending_capture():
         body = correction_handlers._handle_crossover_v2_position_ready(_json_handler('{"index": 4, "attempt": 4}'))
         assert body["ok"] is True
         assert body["released"]["degrees"] == 7
-        gate.gate(4, 4, _entry(7))  # admitted — no raise
+        gate.gate(4, 4, _entry(7))  # no raise
 
 
 @contextmanager
 def _serving():
-    """The REAL wizard server on a loopback port, plus a valid CSRF pair."""
     from jasper.web import (
         correction_setup,
     )
@@ -538,9 +438,7 @@ def _serving():
         thread.join(timeout=5)
 
 
-# Every body a driver can get wrong, and the status each must ANSWER with.
-# `{not json` is the parse failure; the rest are shape failures this route
-# owns. None of them may reach the client as a dropped connection.
+# None of these may reach the client as a dropped connection.
 MALFORMED_BODIES = [
     b"{not json",
     b"{}",
@@ -554,7 +452,6 @@ MALFORMED_BODIES = [
 
 @pytest.mark.parametrize("body", MALFORMED_BODIES)
 def test_the_release_route_answers_400_on_a_malformed_body(body):
-    """B1. Every one of these used to close the socket with no response."""
     gate = PositionGate()
     with _live_remote_slot(gate):
         with pytest.raises(CaptureBeginDeferred):
@@ -562,15 +459,13 @@ def test_the_release_route_answers_400_on_a_malformed_body(body):
         with _serving() as post:
             status, payload = post("/crossover/v2/position-ready", body)
         assert status == 400, payload
-        assert json.loads(payload)  # a JSON error body, not an empty close
-        # …and the hold survived every refusal.
+        assert json.loads(payload)  # an error body, not an empty close
+        # The hold survives the refusal.
         with pytest.raises(CaptureBeginDeferred):
             gate.gate(4, 4, _entry(7))
 
 
 def test_the_release_route_answers_409_on_a_stale_index():
-    """The retry-crossed-a-capture case, over the wire: a CONFLICT with a
-    readable reason, never a 400 and never a dropped connection."""
     gate = PositionGate()
     with _live_remote_slot(gate):
         with pytest.raises(CaptureBeginDeferred):
@@ -581,18 +476,15 @@ def test_the_release_route_answers_409_on_a_stale_index():
             )
             assert status == 409, payload
             assert json.loads(payload)["code"] == "capture_slot_busy"
-            # The good release still answers 200 on the same server.
             ok_status, ok_payload = post(
                 "/crossover/v2/position-ready", b'{"index": 4, "attempt": 4}',
             )
         assert ok_status == 200, ok_payload
         assert json.loads(ok_payload)["ok"] is True
-        gate.gate(4, 4, _entry(7))  # admitted — no raise
+        gate.gate(4, 4, _entry(7))  # no raise
 
 
 def test_the_release_route_demands_an_index_it_can_check():
-    """An untargeted release is the hazard: a mismatched index is refused
-    rather than applied to whatever happens to be pending."""
     gate = PositionGate()
     with _live_remote_slot(gate):
         with pytest.raises(CaptureBeginDeferred):
@@ -605,8 +497,6 @@ def test_the_release_route_demands_an_index_it_can_check():
 
 
 def test_the_release_route_is_allowlisted_and_matches_the_minted_action():
-    """The endpoint the envelope mints must be one the dispatcher will accept —
-    a self-describing action pointing at an unrouted path is a dead contract."""
     from jasper.web import (
         correction_setup,
     )
@@ -616,8 +506,6 @@ def test_the_release_route_is_allowlisted_and_matches_the_minted_action():
 
 
 def test_a_tap_paced_session_registers_no_gate_at_all():
-    """A session opened with no gate advertises no hold — the capture round's
-    shape, and the one a household paces with its own taps on the page."""
     from jasper.web import (
         correction_capture,
     )

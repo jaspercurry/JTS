@@ -2,9 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Conventions guard: operational ``event=`` lines go through ``jasper.platform.log_event``.
-See ADR-0226.
-"""
+"""Operational ``event=`` lines go through ``jasper.platform.log_event``. See ADR-0226."""
 from __future__ import annotations
 
 import ast
@@ -23,38 +21,28 @@ from tests.event_vocabulary import (
 ROOT = Path(__file__).resolve().parents[1]
 JASPER = ROOT / "jasper"
 
-# Logging-level methods. `warn` is the deprecated alias of `warning`; included
-# so a stray `logger.warn("event=...")` is still caught.
+# `warn` is the deprecated alias of `warning`.
 _LOG_METHODS = frozenset(
     {"debug", "info", "warning", "warn", "error", "exception", "critical"}
 )
 
-# `event=<name>` inside a rendered line. The charset is the vocabulary's own, so
-# `event="…"` (a keyword argument), `event=${VAR}` and `event=[A-Za-z0-9_.:-]+`
-# (an awk pattern) capture the empty name and are dropped.
+# The charset is the vocabulary's own, so `event="…"` (a keyword argument), `event=${VAR}`
+# and `event=[A-Za-z0-9_.:-]+` (an awk pattern) capture the empty name and are dropped.
 _EVENT_IN_TEXT = re.compile(r"event=([a-z0-9_.]*)")
 
 # `domain.action`: lower snake segments, at least one dot.
 _SHAPE = re.compile(r"^[a-z0-9]+(?:_[a-z0-9]+)*(?:\.[a-z0-9]+(?:_[a-z0-9]+)*)+$")
 
-# Files that READ event names back: a doctor hint naming what to grep, a
-# `/state` sampler scanning the journal. The rest of deploy/bin/ is not among
-# them — its `event=` lines are its own shell emissions, and a shell-emitted
-# name is outside a Python AST collector's reach either way.
+# Files that read event names back. The rest of deploy/bin/ only emits its own from shell,
+# where a Python AST collector cannot see them.
 _READER_PATHS = (
     "jasper/cli/doctor",
     "jasper/control",
     "scripts/fetch-pi-logs.sh",
 )
 
-# Active-zone files an in-flight work-stream owns (the active-crossover / sound
-# UI). They are intentionally NOT migrated here so this
-# change doesn't churn files a parallel session is editing — they fold into
-# log_event when that work lands. Each maps to {"*"} (any event in the file is
-# exempt). `_ACTIVE_ZONE_PREFIXES` below bounds this list: a deferral can only
-# be an active-zone path, never an arbitrary "skip the migration here." The
-# staleness test fails if a listed file no longer has a hand-written event=
-# line (so a finished migration must drop its entry).
+# Active-crossover and sound files that still hold hand-written event= lines. {"*"} exempts
+# the whole file. An entry goes when its file is migrated.
 DEFERRED_ACTIVE_ZONE: dict[str, set[str]] = {
     "jasper/active_speaker/camilla_yaml/emit_baseline.py": {"*"},
     "jasper/active_speaker/camilla_yaml/emit_program.py": {"*"},
@@ -62,20 +50,14 @@ DEFERRED_ACTIVE_ZONE: dict[str, set[str]] = {
     "jasper/sound/camilla_yaml.py": {"*"},
 }
 
-# An active-zone deferral's path must start with one of these — the tripwire
-# that keeps DEFERRED_ACTIVE_ZONE from becoming a dumping ground for
-# "migration skipped here." (sound/camilla_yaml.py is an
-# active-crossover-adjacent backend; listed explicitly above.)
+# These keep DEFERRED_ACTIVE_ZONE from taking in other files.
 _ACTIVE_ZONE_PREFIXES = (
     "jasper/active_speaker/",
     "jasper/sound/",
 )
 
-# There is NO permanent exemption. A field whose name collides with a reserved
-# parameter (chiefly `level`, the volume level) or isn't a valid identifier
-# rides log_event's explicit `fields=` mapping (see jasper/platform/log_event.py), so
-# every event line can go through the canonical emitter. The allowlist is purely
-# the active-zone deferrals above.
+# No permanent exemption: a field whose name collides with a parameter (chiefly `level`), or
+# is not an identifier, goes in log_event's `fields=` mapping.
 ALLOWLIST: dict[str, set[str]] = dict(DEFERRED_ACTIVE_ZONE)
 
 
@@ -208,7 +190,6 @@ def _scan(path: Path) -> _Scan:
 
 @functools.lru_cache(maxsize=1)
 def _tree_scan() -> dict[str, _Scan]:
-    """Every ``jasper/`` module, scanned once per session."""
     return {_rel(path): _scan(path) for path in sorted(JASPER.rglob("*.py"))}
 
 
@@ -239,7 +220,7 @@ def _consumed() -> dict[str, tuple[str, ...]]:
             rel_path = _rel(file)
             scan = _tree_scan().get(rel_path)
             emitted_at = scan.emit_linenos if scan else frozenset()
-            # The .sh readers are the only ones the tree scan has not read.
+            # The tree scan does not read the .sh readers.
             lines = (
                 scan.lines
                 if scan
@@ -249,9 +230,8 @@ def _consumed() -> dict[str, tuple[str, ...]]:
                 if lineno in emitted_at:
                     continue
                 for match in _EVENT_IN_TEXT.finditer(line):
-                    # A trailing dot is prose ("… see event=fanin.ring.opened.")
-                    # or a glob stem ("event=multiroom.reconcile.*"); either way
-                    # the reference is to that family.
+                    # A trailing dot is prose ("… see event=fanin.ring.opened.") or a glob stem
+                    # ("event=multiroom.reconcile.*").
                     name = match.group(1).rstrip(".")
                     if name:
                         found[name].append(f"{rel_path}:{lineno}")
@@ -266,7 +246,6 @@ def _is_allowed(rel_path: str, event_name: str) -> bool:
 
 
 def test_no_unmigrated_event_logger_calls():
-    """Every operational event= line must go through jasper.platform.log_event.log_event."""
     offending: list[str] = []
     for rel_path, hits in _all_violations().items():
         for lineno, name in hits:
@@ -282,7 +261,6 @@ def test_no_unmigrated_event_logger_calls():
 
 
 def test_allowlist_is_not_stale():
-    """Each ALLOWLIST entry must still have a matching hand-written event= line."""
     violations = _all_violations()
     stale: list[str] = []
     for rel_path, exempt in ALLOWLIST.items():
@@ -305,10 +283,6 @@ def test_allowlist_is_not_stale():
 
 
 def test_deferred_entries_are_active_zone_only():
-    """Tripwire: a deferral can only be an active-zone path, never an arbitrary
-    "migration skipped here." Every other event line — including one with a
-    field whose name collides with a reserved param — must use log_event
-    (passing the colliding field via `fields=`)."""
     misplaced = [
         path
         for path in DEFERRED_ACTIVE_ZONE
@@ -322,7 +296,6 @@ def test_deferred_entries_are_active_zone_only():
 
 
 def test_sound_setup_migration_has_no_exemption_or_backdoor_prefix():
-    """The completed sound-page migration stays enforced without a re-deferral."""
     rel_paths = (
         "jasper/web/sound_setup.py",
         "jasper/web/sound_profile_apply.py",
@@ -337,7 +310,6 @@ def test_sound_setup_migration_has_no_exemption_or_backdoor_prefix():
 
 
 def test_event_names_are_domain_action():
-    """Every emitted name is `domain.action`, bar the frozen flat set."""
     offending = sorted(
         f"{event.path}:{event.lineno}  {event.name}"
         for event in _events()
@@ -351,9 +323,7 @@ def test_event_names_are_domain_action():
 
 
 def test_provider_events_name_the_adapter_they_came_from():
-    """The `provider.*` family is one vocabulary shared by every voice
-    adapter — OpenAI Realtime, Grok, Gemini Live, OpenAI Live — so the
-    adapter is a field, never part of the name."""
+    """Every voice adapter shares the family, so the adapter is a field, not a part of the name."""
     offending = sorted(
         f"{event.path}:{event.lineno}  {event.name}"
         for event in _events()
@@ -369,8 +339,6 @@ def test_provider_events_name_the_adapter_they_came_from():
 
 
 def test_flat_event_names_only_shrink():
-    """FLAT_EVENT_NAMES is worked off, never added to: every entry is still a
-    flat name that some site still emits."""
     emitted = {event.name for event in _events() if not event.partial}
     stale = sorted(name for name in FLAT_EVENT_NAMES if name not in emitted)
     dotted = sorted(name for name in FLAT_EVENT_NAMES if "." in name)
@@ -385,12 +353,10 @@ def test_flat_event_names_only_shrink():
 
 
 def test_event_prefixes_stay_within_their_recorded_packages():
-    """A top-level prefix may not reach a package PREFIX_OWNERS does not record,
-    and a recorded package that stopped emitting it must be dropped."""
     owners: dict[str, set[str]] = defaultdict(set)
     for event in _events():
         if "." in event.name or event.partial:
-            # jasper/<pkg>/… is owned by <pkg>; a top-level module by `jasper`.
+            # jasper/<pkg>/… is owned by <pkg>, a top-level module by `jasper`.
             parts = event.path.split("/")
             owners[event.name.split(".")[0]].add(
                 parts[1] if len(parts) > 2 else "jasper"
@@ -417,8 +383,7 @@ def test_event_prefixes_stay_within_their_recorded_packages():
 
 
 def test_consumed_event_names_are_emitted():
-    """Every name a reader greps for is still emitted, so a producer rename that
-    breaks a doctor hint or /state's journal scan fails here first."""
+    """A producer rename that breaks a doctor hint or /state's journal scan fails here first."""
     emitted = {event.name for event in _events() if not event.partial}
     families = {event.name for event in _events() if event.partial}
 
@@ -447,16 +412,13 @@ def test_consumed_event_names_are_emitted():
 
 
 def test_detector_catches_both_logging_forms(tmp_path):
-    """The detector flags `logger.<level>("event=…")` AND the generic
-    `logger.log(LEVEL, "event=…")` form, while ignoring a variable message
-    (the emitter's own internal call) and a canonical `log_event(…)` call."""
     src = (
         "import logging\n"
         "logger = logging.getLogger(__name__)\n"
         'logger.info("event=demo.level_method k=v")\n'
         'logger.log(logging.WARNING, "event=demo.log_form k=v")\n'
-        "logger.log(logging.INFO, _rendered)\n"  # variable message -> ignored
-        'log_event(logger, "demo.canonical")\n'  # bare name, no prefix -> ignored
+        "logger.log(logging.INFO, _rendered)\n"  # a variable message
+        'log_event(logger, "demo.canonical")\n'  # a bare name, no prefix
     )
     snippet = tmp_path / "snippet.py"
     snippet.write_text(src)
@@ -465,8 +427,7 @@ def test_detector_catches_both_logging_forms(tmp_path):
 
 
 def test_collector_sees_every_emission_form(tmp_path):
-    """All five emission forms reach the vocabulary, and a name an f-string
-    completes is collected as the literal head it can be known by."""
+    """A name that an f-string completes is known only by its literal head."""
     src = (
         'log_event(logger, "demo.canonical")\n'
         'log_event(logger, f"demo.family.{suffix}")\n'
@@ -491,11 +452,7 @@ def test_collector_sees_every_emission_form(tmp_path):
 
 
 def test_a_literal_empty_field_value_is_tracked(tmp_path):
-    """`provider=""` is recorded as empty; a non-literal value (an attribute
-    read, a call) can't be judged statically and is left out of
-    `empty_fields` — `test_provider_events_name_the_adapter_they_came_from`
-    relies on exactly this distinction to reject the former and accept
-    the latter."""
+    """A non-literal value cannot be judged statically, so it does not count as empty."""
     src = (
         'log_event(logger, "demo.blank", provider="")\n'
         'log_event(logger, "demo.attr", provider=self._conn.PROVIDER_NAME)\n'

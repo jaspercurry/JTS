@@ -2,8 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Hardware-free coverage for the USB-turntable adapter."""
-
 import argparse
 import hashlib
 import importlib.util
@@ -49,8 +47,6 @@ def test_help_lists_internal_hotplug_stop_without_argparse_placeholder(turntable
 
 
 def test_json_flag_is_accepted_before_or_after_the_subcommand(turntable):
-    """``--json`` after the subcommand used to be an argparse "unrecognized
-    arguments" error, easy to misread as a tool fault mid-incident."""
     parser = turntable.build_parser()
 
     assert parser.parse_args(["--json", "left", "5"]).json is True
@@ -67,9 +63,6 @@ def command_result(stdout: str, *, returncode: int = 0, stderr: str = ""):
 
 
 def record_and_queue(controller, name, *outcomes):
-    """A fake method that records ``(name, *args)`` in ``controller.calls``
-    and returns or raises ``outcomes`` in call order."""
-
     remaining = list(outcomes)
 
     def _next(*args, **_kwargs):
@@ -130,8 +123,6 @@ class FakeController:
 
 
 class FakeControllerFactory:
-    """Stand-in for ``TurntableApi.controller``."""
-
     def __init__(
         self, controller: "FakeController | list[FakeController | BaseException]"
     ) -> None:
@@ -610,16 +601,14 @@ def test_set_zero_without_confirm_flag_is_rejected_before_open(
         )
     assert exc_info.value.code == 2
     assert factory.open_calls == []
-    # No parseable "soft failure" on stdout: an automated caller that only
-    # checks stdout for {"ok": false} must not be able to mistake this
-    # destructive-write refusal for an ordinary operational failure.
+    # A caller that only looks for {"ok": false} on stdout must not take this refusal of a
+    # destructive write for an ordinary failure.
     assert capsys.readouterr().out == ""
 
 
 def test_set_zero_direct_run_call_is_guarded_without_argparse(
     turntable, capsys
 ) -> None:
-    """A bare ``run()`` call (bypassing argparse) is guarded too, not just the CLI."""
     api, factory, _controller = fake_api(turntable)
     namespace = argparse.Namespace(
         command="set-zero", json=True, port=None, allow_power_risk=False
@@ -669,18 +658,11 @@ def test_offset_reads_without_motion_or_power_preflight(turntable, capsys) -> No
     assert controller.calls == [("offset_angle",)]
 
 
-# --- The travel envelope: one cap, checked at the move's endpoint ----------
-#
-# `left`/`right` were uncapped relative moves: nothing stopped a typo from
-# driving the arm into the rig and wrapping its cable -- component damage,
-# not a bad measurement. Each now predicts the offset from saved zero it
-# would end at and refuses to leave the envelope, with one exception so a
-# stranded platform can always be walked back in. No override exists.
+# The travel envelope protects the hardware: past it the arm can hit the rig and wrap its
+# cable. The check is on the endpoint of the move, and there is no override.
 
 
 def seed_offset(controller, degrees: str) -> None:
-    """Set the controller's believed offset from saved zero."""
-
     controller.offset_result = SimpleNamespace(
         acknowledged=True,
         degrees=Decimal(degrees),
@@ -691,7 +673,7 @@ def seed_offset(controller, degrees: str) -> None:
 def test_the_travel_envelope_is_one_constant_the_whole_tool_derives_from(
     turntable,
 ) -> None:
-    """Changing this number is an owner ruling, not a runtime decision."""
+    """A change of this number is an owner ruling."""
     assert turntable.TRAVEL_ENVELOPE_DEGREES == 45.0
     assert turntable.MEASUREMENT_MAX_DEGREES == turntable.TRAVEL_ENVELOPE_DEGREES
     assert turntable.MEASUREMENT_MIN_DEGREES == -turntable.TRAVEL_ENVELOPE_DEGREES
@@ -702,31 +684,23 @@ def test_the_travel_envelope_is_one_constant_the_whole_tool_derives_from(
     [
         ("left", "10", "0.0", 10.0, True),
         ("right", "10", "0.0", -10.0, True),
-        # Inclusive, matching `position`'s argument bound.
+        # Inclusive, as in `position`'s argument bound.
         ("left", "45", "0.0", 45.0, True),
         ("right", "45", "0.0", -45.0, True),
         ("left", "45.1", "0.0", 45.1, False),
-        # A legal-looking nudge that lands past the cap only because of
-        # where the platform already is -- why the gate checks the
-        # ENDPOINT and not the requested magnitude.
+        # A small move that ends past the cap: why the gate checks the endpoint.
         ("left", "10", "40.0", 50.0, False),
         ("right", "10", "-40.0", -50.0, False),
-        # Today's literal rig state: jts3 is parked at -80.87, outside the
-        # envelope. Verified on hardware -- vendor `left` INCREASES the
-        # offset reading (`left 5` moved -80.87 to -75.87) -- so from a
-        # negative offset `left` recovers inward and `right` drives out.
+        # Vendor `left` increases the offset reading, so from a negative offset `left` goes
+        # inward and `right` goes out.
         ("left", "5", "-80.87", -75.87, True),
         ("right", "5", "-80.87", -85.87, False),
-        # The same recovery, mirrored past the other end.
         ("right", "5", "80.87", 75.87, True),
         ("left", "5", "80.87", 85.87, False),
-        # Inward but not all the way back inside: still allowed. Recovery
-        # is a direction, not a single jump.
+        # Inward, but still outside the envelope: recovery is a direction, not one jump.
         ("left", "1", "-80.87", -79.87, True),
-        # Inward far enough to cross zero and land outside the FAR side.
-        # It DOES end nearer saved zero (49.13 < 80.87), so a rule written
-        # on distance alone admits it -- a full swing through the envelope
-        # and back out. Recovery must also stay on its own side of zero.
+        # This ends nearer to zero (49.13 < 80.87), so a rule on distance alone would admit a
+        # full swing. Recovery must stay on its own side of zero.
         ("left", "130", "-80.87", 49.13, False),
         ("right", "130", "80.87", -49.13, False),
     ],
@@ -751,9 +725,7 @@ def test_relative_moves_are_gated_at_their_predicted_endpoint(
 
     assert exit_code == (0 if allowed else 1)
     assert output["ok"] is allowed
-    # One session either way: the gate reads the offset in the very session
-    # that would issue the motion, so the belief it decides on is the one
-    # the controller holds immediately before the move -- and no retry.
+    # One session: the gate reads the offset just before the move, and nothing is retried.
     assert factory.open_calls == [{"port": None}]
     assert controller.calls[0] == ("offset_angle",)
     if allowed:
@@ -774,10 +746,7 @@ def test_relative_moves_are_gated_at_their_predicted_endpoint(
 def test_a_refusal_names_the_one_direction_that_is_still_legal(
     turntable, capsys, seed: str, inward: str | None
 ) -> None:
-    """Stranded outside the envelope, exactly one direction recovers.
-    Inside it none is privileged -- a smaller move or `home` -- so the
-    field is null rather than naming a guess.
-    """
+    """Outside the envelope only one direction recovers; inside it neither does."""
     api, _factory, controller = fake_api(turntable)
     seed_offset(controller, seed)
 
@@ -789,10 +758,7 @@ def test_a_refusal_names_the_one_direction_that_is_still_legal(
 
 
 def test_the_envelope_has_no_override(turntable, capsys) -> None:
-    """The tool's only motion override covers the Pi's supply, never the
-    hardware-protection cap. No other flag, environment variable, or
-    config widens it either -- by design.
-    """
+    """--allow-power-risk is about the Pi's supply, never about the hardware protection."""
     api, _factory, controller = fake_api(turntable)
     seed_offset(controller, "-80.87")
 
@@ -816,8 +782,7 @@ def test_the_envelope_has_no_override(turntable, capsys) -> None:
         SimpleNamespace(acknowledged=False, degrees=Decimal("0.0"), frames=()),
         SimpleNamespace(acknowledged=True, degrees=None, frames=()),
         SimpleNamespace(acknowledged=True, degrees="not a number", frames=()),
-        # NaN is the dangerous one: every comparison against it is false,
-        # so an unguarded gate would wave it straight past the cap.
+        # Every comparison with NaN is false, so an unguarded gate would let it pass.
         SimpleNamespace(acknowledged=True, degrees=float("nan"), frames=()),
         SimpleNamespace(acknowledged=True, degrees=float("inf"), frames=()),
     ],
@@ -837,10 +802,7 @@ def test_an_unusable_offset_reading_refuses_the_move(
 
 
 def test_a_failed_offset_query_sends_no_motion(turntable, capsys) -> None:
-    """Same posture as the power preflight: if the envelope cannot be
-    checked, nothing moves. The read is not retried -- `left`/`right` are
-    zero-retry by contract.
-    """
+    """If the envelope cannot be checked, nothing moves. `left`/`right` never retry."""
     api, factory, controller = fake_api(turntable)
     controller.offset_angle = record_and_queue(
         controller,
@@ -861,10 +823,8 @@ def test_a_failed_offset_query_sends_no_motion(turntable, capsys) -> None:
 @pytest.mark.parametrize(
     ("argv", "expected_calls"),
     [
-        # `home` ends at zero, inside every envelope.
         (["home"], [("return_to_zero",)]),
-        # `stop` is what an operator reaches for when something is already
-        # wrong -- it must never need a readable offset to work.
+        # An operator needs `stop` when something is wrong, so it must not need an offset.
         (["stop"], [("stop",)]),
     ],
 )
@@ -876,15 +836,11 @@ def test_home_and_stop_are_never_gated_even_from_outside_the_envelope(
 
     assert turntable.main(["--json", *argv], api=api, run_command=healthy_power) == 0
     assert parse_output(capsys)["ok"] is True
-    # No offset read at all -- these commands do not consult the envelope.
     assert controller.calls == expected_calls
 
 
-# --- One retry on the vendor's bare ProtocolError (#2516) -------------------
-#
-# The vendor's parser refuses every later command in a raced session, so the
-# retry needs a fresh `.open()`. A ProtocolError subclass reports a real command
-# outcome and is never retried.
+# #2516: after a race the vendor's parser refuses every later command in that session, so
+# the retry needs a fresh `.open()`. A ProtocolError subclass is a real command outcome.
 
 
 class _CommandOutcome(FakeProtocolError):
@@ -976,11 +932,7 @@ def test_a_second_open_that_fails_still_reports_the_raced_first_attempt(
     assert factory.open_calls == [{"port": None}] * 2
 
 
-# --- The same retry against the real vendored parser ------------------------
-
-
 def _vendor_protocol_modules():
-    """Import the REAL vendored protocol/controller modules for these tests."""
     vendor_path = str(VENDOR)
     if vendor_path not in sys.path:
         sys.path.insert(0, vendor_path)
@@ -992,8 +944,6 @@ def _vendor_protocol_modules():
 
 
 class _FakeMonotonicClock:
-    """Advances synthetic time on every call -- no real sleeping, no flakes."""
-
     def __init__(self, start: float = 1_000.0, step: float = 0.05) -> None:
         self._now = start
         self._step = step
@@ -1004,12 +954,8 @@ class _FakeMonotonicClock:
 
 
 class _ScriptedTransport:
-    """A real ``Transport`` (see ``protocol.Transport``) that only releases
-    a command's scripted response bytes AFTER that command is written --
-    otherwise the vendor's own pre-command quiescence check
-    (``_prepare_command``) would drain the next command's response before
-    the current command was even sent.
-    """
+    """Releases a command's response only after that command is written. Otherwise the vendor's
+    ``_prepare_command`` check for quiet would drain the response too early."""
 
     def __init__(self, response_batches: list[list[bytes]]) -> None:
         self._batches = list(response_batches)
@@ -1028,9 +974,6 @@ class _ScriptedTransport:
 
 
 def _real_session(vendor_protocol, response_batches, **timing):
-    """A REAL, already-``synchronized`` ProtocolSession over a scripted
-    transport.
-    """
     timing.setdefault("response_timeout", 0.3)
     timing.setdefault("motion_timeout", 0.3)
     timing.setdefault("startup_timeout", 1.0)
@@ -1053,12 +996,7 @@ def _real_controller(vendor_protocol, vendor_controller, response_batches, *, fi
 
 
 class _RealControllerFactory:
-    """``TurntableApi.controller`` stand-in whose ``.open()`` hands out
-    pre-built REAL ``TurntableController`` instances in order -- one per
-    scripted session, so a retry's second ``.open()`` call gets a genuinely
-    different, freshly-synchronized controller, exactly like a second CLI
-    invocation would.
-    """
+    """``.open()`` gives the next scripted controller, as a second CLI call would."""
 
     def __init__(self, controllers) -> None:
         self._controllers = list(controllers)
@@ -1072,8 +1010,6 @@ class _RealControllerFactory:
 
 
 def test_wrapper_recovers_the_real_race_via_a_fresh_session(turntable, capsys) -> None:
-    """The retry recovers against the REAL ProtocolSession, FrameParser and
-    TurntableController, because it opens a new controller."""
     vendor_protocol, vendor_errors, vendor_controller = _vendor_protocol_modules()
 
     session1_controller = _real_controller(vendor_protocol, vendor_controller, [[b"CR+O", b"#"]])
@@ -1101,29 +1037,22 @@ def test_wrapper_recovers_the_real_race_via_a_fresh_session(turntable, capsys) -
     assert output["result"]["connected"] is True
     assert output["result"]["product"] == "MT320RUBL40ProV3"
     assert len(factory.open_calls) == 2
-    # Only the raced attempt used session 1; the recovered probe ran
-    # entirely on session 2's fresh parser.
     assert session1_controller.session.transport.writes == [b"CT();"]
     assert len(session2_controller.session.transport.writes) == 3
 
 
 def test_real_completion_timeout_is_never_retried(turntable, capsys) -> None:
-    """Fix-round blocker 2's proof, against the REAL vendor exception
-    hierarchy: a motion command acknowledged but never confirmed complete
-    raises ``CompletionTimeout`` -- a ``ProtocolError`` SUBCLASS -- which
-    must propagate on the very first attempt.
-    """
+    """``CompletionTimeout`` is a ``ProtocolError`` subclass, so the retry must not catch it."""
     vendor_protocol, vendor_errors, vendor_controller = _vendor_protocol_modules()
 
-    # Guarded `position` homes first; give it a no-op home (offset already
-    # zero) so the single execute_motion() exchange below is the move,
-    # acknowledged (CR+OK) but never completed (no CR+EVENT=TB_END).
+    # `position` homes first. The offset is already zero, so the only motion is the move:
+    # acknowledged (CR+OK), but never completed (no CR+EVENT=TB_END).
     controller = _real_controller(
         vendor_protocol,
         vendor_controller,
         [
             [b"OffsetAngle= +0.00\xa1\xe3\r\nCR+OK;"],  # return_to_zero's offset check
-            [b"CR+OK;"],  # TURNSINGLE acknowledged, then nothing -- no TB_END
+            [b"CR+OK;"],  # TURNSINGLE acknowledged, no TB_END
         ],
         firmware="V2R05C02",
     )
@@ -1155,8 +1084,6 @@ def test_real_completion_timeout_is_never_retried(turntable, capsys) -> None:
     assert output["error_type"] == "CompletionTimeout"
     assert isinstance(vendor_errors.CompletionTimeout(""), vendor_errors.ProtocolError)
     assert type(vendor_errors.CompletionTimeout("")) is not vendor_errors.ProtocolError
-    # Exactly one fresh session, one motion command written -- no retry, no
-    # silently re-issued move.
     assert len(factory.open_calls) == 1
     assert controller.session.transport.writes == [
         b"CT+GETOFFSETANGLE();",

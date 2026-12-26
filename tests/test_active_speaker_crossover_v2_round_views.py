@@ -2,8 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Round view artifacts, answers, and grades over retained evidence."""
-
 from __future__ import annotations
 
 import json
@@ -31,22 +29,18 @@ from jasper.cli import tune
 from tests.crossover_v2_banked_round import bank_measure_round, store_banked_evidence
 from tests.crossover_v2_fixtures import CAPTURE_RECORDS, bank_capture_round
 from tests.run_manifest_fixture import manifest_set, write_bundle_manifest, write_manifest
-# The gate sweep's own pose IRs, reused rather than copied, so a deconvolved
-# round's answer is as knowable here as it is there.
+# The gate sweep's own pose IRs, so a deconvolved round has a known answer here too.
 from tests.test_crossover_v2_gate_sweep import _pose_ir
 
-#: A live session bundle resolves its three non-bundle inputs to the on-speaker
-#: SSOT paths; no test may read whatever sits at those absolute paths on the
-#: box running pytest.
+#: A live session bundle resolves three inputs to on-speaker absolute paths; no test may read
+#: them from the box that runs pytest.
 pytestmark = pytest.mark.usefixtures("no_real_pi_paths")
 
 GRID = np.geomspace(280.0, 16000.0, 90)
 
 
 def _make_round_dir(tmp_path: Path, name: str, *, take: bool = False) -> Path:
-    """One banked round directory, in the tree ``round_bank.bank_round``
-    produces: ``<round-dir>/bundle/<session>/evidence/v1/artifacts/crossover_v2/<capture>/``.
-    ``take`` banks one design-axis take with its summed curve."""
+    """The tree that ``round_bank.bank_round`` makes; ``take`` adds one design-axis take."""
     round_dir = tmp_path / name
     session_dir = round_dir / "bundle" / "sess1"
     capture_dir = session_dir / "evidence/v1/artifacts/crossover_v2" / "cap1"
@@ -76,16 +70,11 @@ def _make_round_dir(tmp_path: Path, name: str, *, take: bool = False) -> Path:
     return round_dir
 
 
-# --------------------------------------------------------------------------- #
-# load_banked_round
-# --------------------------------------------------------------------------- #
-
-
 @pytest.mark.parametrize("live", [False, True])
 def test_a_round_loads_from_its_banked_tree_or_from_the_live_bundle(
     tmp_path, live
 ):
-    """The SAME round, read the two ways it can be pointed at (#3498, #2882)."""
+    """See #3498 and #2882."""
     round_dir = _make_round_dir(tmp_path, "r1")
     session_dir = round_dir / "bundle" / "sess1"
 
@@ -97,8 +86,7 @@ def test_a_round_loads_from_its_banked_tree_or_from_the_live_bundle(
 
 
 def test_a_directory_of_neither_shape_refuses(tmp_path):
-    """No ``bundle/`` and no ``info.json`` is neither round shape, and the
-    refusal keeps this module's own type so the CLI's load stage catches it."""
+    """This module's own error type lets the CLI's load stage catch it."""
     neither = tmp_path / "neither"
     neither.mkdir()
     with pytest.raises(RoundViewsError):
@@ -110,11 +98,6 @@ def test_load_banked_round_refuses_multiple_bundle_sessions(tmp_path):
     (round_dir / "bundle" / "second_session").mkdir()
     with pytest.raises(RoundViewsError, match="expected exactly one"):
         load_banked_round(round_dir)
-
-
-# --------------------------------------------------------------------------- #
-# CLI wiring — jts-tune view
-# --------------------------------------------------------------------------- #
 
 
 def test_cli_frequency_writes_the_shared_web_contract(tmp_path):
@@ -165,9 +148,7 @@ def test_cli_reports_the_unreadable_exit_on_an_unreadable_round(tmp_path, capsys
 
 
 def test_cli_reports_the_write_exit_when_the_view_cannot_be_written(tmp_path, capsys):
-    """An ``--out`` this process cannot create has its own named exit code,
-    apart from the unreadable round's: the two send an operator to different
-    places, and neither is a traceback out of the writer."""
+    """Its own exit code: this fault and an unreadable round send an operator to different places."""
     from jasper.cli import round_views as cli
 
     round_dir = _make_round_dir(tmp_path, "r1", take=True)
@@ -183,7 +164,7 @@ def test_cli_reports_the_write_exit_when_the_view_cannot_be_written(tmp_path, ca
 def test_a_payload_the_strict_writer_rejects_is_not_a_filesystem_problem(
     tmp_path, capsys, monkeypatch
 ):
-    """The WRITE stage claims ``OSError`` and nothing else."""
+    """The write stage claims ``OSError`` and nothing else."""
     from jasper.cli import round_views as cli
 
     round_dir = _make_round_dir(tmp_path, "r1", take=True)
@@ -202,7 +183,7 @@ def test_a_payload_the_strict_writer_rejects_is_not_a_filesystem_problem(
 def test_where_a_view_pointed_at_a_session_bundle_files_its_artifact(
     tmp_path, monkeypatch
 ):
-    """Two bundles, two homes, and neither is inside the bundle itself."""
+    """Never inside the bundle itself."""
     round_dir = _make_round_dir(tmp_path, "r1")
     banked_bundle = round_dir / "bundle" / "sess1"
     # The on-speaker shape: /var/lib/jasper/active_speaker/sessions/<id>.
@@ -220,7 +201,6 @@ def test_where_a_view_pointed_at_a_session_bundle_files_its_artifact(
 
 
 def _longest_numeric_list(node: Any) -> int:
-    """The longest run of numbers anywhere in a document."""
     if isinstance(node, list):
         numbers = all(
             isinstance(item, (int, float)) and not isinstance(item, bool)
@@ -244,7 +224,7 @@ def test_a_view_answers_on_stdout_and_leaves_the_curves_in_its_artifact(tmp_path
 
     answer = json.loads(capsys.readouterr().out)
     assert answer["view"] == "frequency"
-    # ``status`` is how a FAILURE is recognised; a success never carries one.
+    # Only a failure carries ``status``.
     assert "status" not in answer
     written = Path(answer["out"])
     assert written.is_file()
@@ -252,20 +232,12 @@ def test_a_view_answers_on_stdout_and_leaves_the_curves_in_its_artifact(tmp_path
     assert _longest_numeric_list(answer) <= 16
 
 
-# --------------------------------------------------------------------------- #
-# banked lateral-pose takes, shared with the candidate-ladder suite
-# --------------------------------------------------------------------------- #
-
-
 def _bank_lateral_pose(
     session_dir: Path, *, take_id: str, position_deg: int,
     curves: list[dict[str, Any]], vertical_deg: int = 0,
     capture: str = "wired-TEST", candidate_id: str = "",
 ) -> None:
-    """Directly write a banked lateral speaker take's ``positions/<take_id>.json``,
-    real-shaped without going through the retention engine, and a run
-    manifest keeping every take banked so far.
-    """
+    """The shape of a real take file, without the retention engine."""
     positions_dir = (
         session_dir / "evidence/v1/artifacts/crossover_v2" / capture / "positions"
     )
@@ -293,11 +265,6 @@ def _summed_curve(freqs_hz: np.ndarray, magnitude_db: np.ndarray) -> dict[str, A
         "phase_deg": [0.0] * len(freqs_hz),
         "window": "ungated",
     }
-
-
-# --------------------------------------------------------------------------- #
-# gate-sweep: the ladder itself, over the round's own captures
-# --------------------------------------------------------------------------- #
 
 
 @pytest.fixture
@@ -370,8 +337,7 @@ def test_cli_gate_sweep_at_hz_reports_the_named_bin(gate_sweep_round):
                                         ("compare", ["--b-round", "<captured>"]),
                                         ("compare", ["--b-round", "<captured>", "--a-take", "x"])])
 def test_a_view_of_a_round_with_no_capture_refuses_that_first_and_leads_to_its_facts(tmp_path, capsys, view, argv):
-    """A round with no capture to read refuses that first, before any scope, set or take is asked for, under ITS
-    reason, and leads to the round's facts, which read its takes' curves."""
+    """This refusal comes before any about scope, set or take."""
     from jasper.cli import round_views as cli
 
     root = bank_measure_round(tmp_path)
@@ -381,16 +347,14 @@ def test_a_view_of_a_round_with_no_capture_refuses_that_first_and_leads_to_its_f
 
     payload = json.loads(capsys.readouterr().out)
     assert (payload["status"], payload["code"]) == ("refused", REFUSE_NO_CAPTURES)
-    # Two rounds named: the facts of which one is not said, so the refusal keeps its own next call.
+    # With two rounds, the refusal cannot say whose facts to read, so it keeps its own next call.
     if captured is None:
         assert [shlex.split(one["call"])[2:] for one in payload["next"]] == [["facts", "--round", root.name]]
 
 
 @pytest.mark.parametrize("bad", [1, 2])
 def test_cli_gate_sweep_names_the_captures_it_left_out(gate_sweep_round, capsys, bad):
-    """A capture whose kept impulses are gone is never read and never costs the
-    round its other poses: the sweep answers while two remain, and names what
-    it left out either way."""
+    """The sweep still answers while two poses remain."""
     from jasper.cli import round_views as cli
 
     records = sorted((gate_sweep_round / "bundle/b0" / CAPTURE_RECORDS).glob("*.json"))[:bad]
@@ -435,7 +399,6 @@ def test_cli_gate_sweep_an_unusable_request_is_the_unreadable_exit(
 
 
 def test_cli_gate_sweep_an_unwritable_out_is_the_write_exit(gate_sweep_round, capsys):
-    """The round read and the sweep ran; only the filing failed."""
     from jasper.cli import round_views as cli
 
     blocker = gate_sweep_round / "not-a-dir"
@@ -452,15 +415,8 @@ def test_cli_gate_sweep_an_unwritable_out_is_the_write_exit(gate_sweep_round, ca
     assert payload["code"] == cli.REASON_UNWRITABLE
 
 
-# --------------------------------------------------------------------------- #
-# candidates -- the CLI shape over candidate_ladder
-# --------------------------------------------------------------------------- #
-
-
 def test_cli_candidates_publishes_the_ladders_named_refusal(tmp_path, capsys):
-    """The engine raises BY NAME and this verb publishes that name, not the
-    stage bucket a caught ``Exception`` would fall into.
-    """
+    """The verb publishes the engine's own refusal name, not that of a caught ``Exception``."""
     from jasper.cli import round_views as cli
 
     assert tune.main(
