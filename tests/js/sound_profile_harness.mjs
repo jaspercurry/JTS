@@ -39,7 +39,8 @@ function pageRunner(siblings, pagePath) {
   );
 }
 const eqRunner = pageRunner(
-  ["eq-math.js", "state.js", "format.js", "eq-curve.js", "cardioid-compare.js"], modulePath);
+  ["eq-math.js", "state.js", "format.js", "eq-curve.js", "eq-profile.js", "eq-graph.js", "eq-view.js", "eq-live.js", "cardioid-compare.js"],
+  modulePath);
 const outputRunner = pageRunner(["state.js", "format.js"], join(siblingDir, "output.js"));
 
 function classList() {

@@ -19,7 +19,7 @@ export var GAINLESS_TYPES = ['Highpass', 'Lowpass', 'Notch'];
 var SHELF_Q = 1.0 / Math.sqrt(2.0);
 
 // Un-normalised. Returns [b0,b1,b2,a0,a1,a2].
-export function biquadCoeffs(type, freq, gainDb, q) {
+function biquadCoeffs(type, freq, gainDb, q) {
   var w0 = 2.0 * Math.PI * Math.max(freq, 1e-6) / RESPONSE_SAMPLE_RATE_HZ;
   var cw = Math.cos(w0), sw = Math.sin(w0);
   var effQ = (type === 'Lowshelf' || type === 'Highshelf') ? SHELF_Q : Math.max(q, 1e-4);
