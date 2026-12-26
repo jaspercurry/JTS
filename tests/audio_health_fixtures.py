@@ -314,10 +314,7 @@ def _compose_camilla(
 def _live_parks() -> tuple[dict, ...]:
     """One `transport_park` verdict per park class (#3120)."""
     from jasper.control import transport_eligibility as transport_park_reader
-    from tests.test_transport_eligibility import _PARK_CASES
+    from tests.test_transport_eligibility import BOXES, PARKS
 
-    return tuple(
-        transport_park_reader.snapshot(case.values[0], case.values[1])
-        for case in _PARK_CASES
-    )
+    return tuple(transport_park_reader.snapshot(*BOXES[name][:2]) for name in PARKS)
 
