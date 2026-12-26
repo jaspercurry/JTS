@@ -41,20 +41,16 @@ _BASS_ALIGNMENT_SCHEMA = "jts_bass_alignment/1"
 class CatalogRow(NamedTuple):
     """One tool an agent can call, or one round artifact and the command that makes it.
 
-    A tool row states the ``question`` it answers, what it ``needs`` (pose,
-    regime, take kind), what it ``reads`` (:data:`READS`), the ``programs``
-    whose rounds it reads (empty: every program), its ``argv`` after the
-    command, and the ``answer_fields`` its answer carries beside the envelope
-    (ADR-0387). A view's or a prescriber verb's row also says what not to use it
-    for (``avoid``), as its ``--help`` renders from the row. ``schema`` names the
-    shape of that answer and of the ``artifact`` it files beside the round; a
-    script that prints text has none.
-    ``producer`` names the command that makes an artifact no tool row answers for.
-    ``bookkeeping`` names the purposes whose round publishes this view by
-    itself, in :data:`BOOKKEEPING_ORDER`, through ``builder`` — this package's
-    ``<module>.<function>`` answering ``(payload, provenance fields)``;
-    ``packet`` is the analysis family carrying it in ``packet.json``.
-    ``per_take`` marks a view that files one artifact per take it reads
+    A tool row states the ``question`` it answers, what it ``needs`` (pose, regime, take kind), what it ``reads``
+    (:data:`READS`), the ``programs`` whose rounds it reads (empty: every program), its ``argv`` after the command,
+    and the ``answer_fields`` its answer carries beside the envelope (ADR-0387). ``avoid`` says what not to use it
+    for; ``--help`` renders from the row. ``schema`` names the shape of that answer and of the ``artifact`` it files
+    beside the round; a script that prints text has none.
+
+    ``producer`` names the command that makes an artifact no tool row answers for. ``bookkeeping`` names the purposes
+    whose round publishes this view by itself, in :data:`BOOKKEEPING_ORDER`, through ``builder``, a
+    ``<module>.<function>`` answering ``(payload, provenance fields)``; ``packet`` is the analysis family carrying it
+    in ``packet.json``. ``per_take`` marks a view that files one artifact per take it reads
     (:func:`~.crossover_v2.round_inputs.take_artifact_name`).
     """
 

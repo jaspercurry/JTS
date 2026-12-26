@@ -31,8 +31,6 @@ _PROMPT_TARGET_KEYS = (
 
 
 def _driver_research_prompt_targets(request: Mapping[str, Any]) -> str:
-    """Return the compact target projection the assistant actually needs."""
-
     targets = [
         {
             key: target[key]
@@ -51,13 +49,9 @@ def _driver_research_prompt_targets(request: Mapping[str, Any]) -> str:
 
 
 def _prompt_example_highpass_hz(request: Mapping[str, Any]) -> float:
-    """The worked RESULT SHAPE example's tweeter cutoff, in Hz.
-
-    Read from policy rather than fixed, so the example cannot argue with the
-    plausibility band the LIMITS section prints beside it. The strictest
-    high-frequency floor among this request's targets is used, so a mixed
-    request cannot teach a cutoff illegal for one of its own drivers; a request
-    with no high-frequency target falls back to the undeclared-tweeter default.
+    """The worked example's tweeter cutoff, in Hz: the strictest high-frequency floor among this request's targets, so
+    the example cannot teach a cutoff illegal for one of its own drivers; with no high-frequency target, the
+    undeclared-tweeter default.
     """
 
     floors = [
@@ -78,17 +72,9 @@ def _prompt_example_highpass_hz(request: Mapping[str, Any]) -> float:
 
 
 def _driver_research_prompt_limits(request: Mapping[str, Any]) -> list[str]:
-    """Return the LIMITS section: its heading, its preamble, and its bounds.
-
-    One gate enforces them — the low-limit band, at intake, by
-    :func:`validate_research_low_limit_plausibility` — and they are read from
-    that band's owner rather than restated as prose, so the ask cannot drift
-    from what the gate refuses. There is deliberately NO level bound: asking for
-    a class figure and then reading the reply's echo as a declaration is what
-    made a code default the operative ceiling (ADR-0227 §1).
-
-    Every bound is per-target and optional, so the heading is emitted only when
-    one exists.
+    """The LIMITS section: the low-limit band that :func:`validate_research_low_limit_plausibility` enforces at
+    intake, read from that band's owner. Deliberately NO level bound: asking for a class figure and reading the
+    reply's echo as a declaration would make a code default the operative ceiling (ADR-0227 §1).
     """
 
     lines: list[str] = []
@@ -117,49 +103,28 @@ def _driver_research_prompt_limits(request: Mapping[str, Any]) -> list[str]:
 
 
 def build_driver_research_prompt(request: Mapping[str, Any]) -> str:
-    """Return the copyable v2 research prompt for the current drivers.
+    """The copyable research prompt for the current drivers. The reply must be one fenced ``json`` block, so the
+    browser's paste box can recover the object from an ordinary chat reply.
 
-    The contract with the assistant is exactly one fenced ``json`` block back,
-    so the browser's paste box can recover the object from an ordinary chat reply.
-
-    **The estimate contract.** The ask orders the answer: published value first,
-    then the researcher's best reality-grounded engineering estimate, named as
-    one in ``notes``, and null only for the genuinely unknowable. Fields like
-    ``hard_excitation_band_hz`` appear in essentially no consumer datasheet
-    while ``_target_issues`` requires them, so forbidding estimates deadlocked
-    most real drivers. Safety never lived in a number's timidity: it lives in
-    ``_target_issues``, the per-style plausibility screen on the reply, and the
-    quiet-start ramp.
-
-    ``max_effective_peak_dbfs`` is asked for as a published fact or not at all:
-    naming a class-default ceiling and reading the echo back as a declaration
-    pinned a 75 dB SPL seat target at 68.3 dB with ~30 dB of headroom unused.
-    The level a measurement runs at comes from the sensitivity derivation
+    The ask orders the answer: published value first, then the researcher's best engineering estimate, named as one in
+    ``notes``, and null only for the genuinely unknowable: ``hard_excitation_band_hz`` appears in essentially no
+    consumer datasheet, and ``_target_issues`` requires it. ``max_effective_peak_dbfs`` is asked for as a published
+    fact or not at all: the level comes from the sensitivity derivation
     (:func:`jasper.active_speaker.driver_protection.derive_hf_measurement_ceiling_dbfs`).
-
-    Protection itself is unmoved: a reply outside code policy is refused by name
-    rather than silently clamped, by ``_target_issues`` and by
-    :func:`validate_research_low_limit_plausibility`.
     """
 
-    # The result shape is fenced because a chat UI's copy button copies the
-    # code block's contents, not the prose around it.
+    # Fenced because a chat UI's copy button copies the code block's contents, not the prose around it.
     target_count = len(request.get("targets", []))
     entries = "entry" if target_count == 1 else "entries"
-    # The worked example's own numbers, derived so they are legal for THIS
-    # request's drivers and mutually nested. Round by construction (every policy
-    # floor is round and every offset here is a multiple of 500).
+    # The example's numbers are legal for THIS request's drivers and mutually nested.
     hp = int(_prompt_example_highpass_hz(request))
     hard_low = hp - 500
     sweep_durations = ", ".join(f"{role} {seconds:g} s" for role, seconds in DRIVER_SWEEP_DURATIONS_S.items())
     example_duration = min((DRIVER_SWEEP_DURATIONS_S.get(str(target.get("role")), DEFAULT_DRIVER_SWEEP_DURATION_S)
                             for target in request.get("targets", []) if isinstance(target, Mapping)),
                            default=DEFAULT_DRIVER_SWEEP_DURATION_S)
-    # Dropped from the ASK (still accepted, normalised and prefilled when a
-    # reply includes them): ``manufacturer`` and ``recommended_lowpass_hz`` have
-    # no computational consumer, and ``gain_offset_db`` is a guessed level that
-    # would outrank the derived trim in baseline_profile's ladder (measured >
-    # pinned > estimate > sensitivity).
+    # Not asked for, though accepted in a reply: ``manufacturer`` and ``recommended_lowpass_hz`` have no computational
+    # consumer, and ``gain_offset_db`` is a guess, where two declared sensitivities give the trim.
     return "\n".join(
         (
             "You are a loudspeaker-driver datasheet researcher. Your entire reply is data for a machine to parse, not prose for a human.",

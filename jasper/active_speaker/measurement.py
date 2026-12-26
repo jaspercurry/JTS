@@ -18,12 +18,9 @@ from jasper.output.topology import (
 
 
 def measured_speaker_groups(topology: OutputTopology) -> list[Any]:
-    """The groups whose drivers need per-driver measurement evidence.
-
-    Every crossover group, PLUS a subless passive main, whose one full-range
-    driver a recommissioning session measures with one routed solo and so needs
-    the same target, safety limits and ceilings. Passive mains WITH a sub are
-    bass management, not this session.
+    """The groups whose drivers need per-driver measurement evidence: every crossover group, PLUS a subless passive
+    main, whose one full-range driver is measured with one routed solo. Passive mains WITH a sub are bass
+    management, not this session.
     """
     groups = crossover_speaker_groups(topology)
     if topology_is_subless_passive_mains(topology):
@@ -35,8 +32,6 @@ def _target_fingerprint(
     topology: OutputTopology,
     target: Mapping[str, Any],
 ) -> str:
-    """Fingerprint the physical output target that measurement evidence proves."""
-
     return canonical_fingerprint({
         "topology_id": topology.topology_id,
         "hardware": topology.hardware.to_dict(),
@@ -54,12 +49,8 @@ def physical_driver_target(
     group: Any,
     channel: Any,
 ) -> dict[str, Any]:
-    """Describe and fingerprint one physical driver channel.
-
-    Eligibility remains the owning workflow's decision: measurement calls this
-    only for active groups, while driver research may also describe a passive
-    full-range component. Keeping construction here gives both workflows one
-    target-identity contract without widening measurement eligibility.
+    """Describe and fingerprint one physical driver channel. Eligibility is the caller's decision: driver research may
+    also describe a driver no measurement needs.
     """
 
     target = {

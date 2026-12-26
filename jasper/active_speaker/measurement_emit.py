@@ -61,9 +61,8 @@ class MeasurementGraphProfile:
     role_channels: Mapping[str, int]
     playback_device: str
     protection_sections_by_role: Mapping[str, Sequence[Any]]
-    #: Physical targets this take deliberately silences. A role absent from
-    #: ``role_channels`` must be named here or the graph refuses to emit —
-    #: silence is a decision, never an omission.
+    #: Physical targets this take deliberately silences. A role absent from ``role_channels`` must be named here or
+    #: the graph refuses to emit.
     parked_target_ids: tuple[str, ...] = ()
 
 
@@ -183,12 +182,10 @@ def compile_tuning_graph(
 ) -> str:
     """Compile and prove the candidate at the requested layer.
 
-    ``branch_channels`` names the two measurement targets a
-    ``candidate_branches`` take excites and the stereo program channel each
-    rides (:func:`~.crossover_v2.measure_spec.branch_channels_for`), on
-    ``side`` alone when it names one (ADR-0484). Every other scope states
-    neither. ``cleared_layers`` are the candidate layers the take's purpose
-    plays emptied (:func:`played_candidate`).
+    ``branch_channels`` names the two measurement targets a ``candidate_branches`` take excites and the stereo program
+    channel each rides (:func:`~.crossover_v2.measure_spec.branch_channels_for`), on ``side`` alone when it names one
+    (ADR-0484); every other scope states neither. ``cleared_layers`` are the candidate layers the take's purpose plays
+    emptied (:func:`played_candidate`).
     """
     if scope not in CANDIDATE_SCOPES:
         raise MeasurementGraphRefused("measurement_scope_invalid", scope)
@@ -212,11 +209,8 @@ def compile_tuning_graph(
     excited_target_ids: tuple[str, ...] = ()
     branches: dict[str, int] = {}
     if scope == "candidate_branches":
-        # Two branches on a stereo recording clock; WHICH two targets they are
-        # (woofer/tweeter, or front/rear woofer) is the take's own choice, so it
-        # arrives with the take rather than from the box's acoustic roles. A
-        # rear the take drives on its own program channel must reach the emitter
-        # as an excited target: muted, its branch would record silence.
+        # Two branches on a stereo recording clock. A rear the take drives on its own program channel must reach the
+        # emitter as an excited target: muted, its branch would record silence.
         branches = dict(branch_channels or {})
         if len(branches) != 2 or not all(branches) or set(branches.values()) != {0, 1}:
             raise MeasurementGraphRefused("measurement_branch_channels", branch_channels)
@@ -269,13 +263,10 @@ def emit_measurement_graph(
 ) -> str:
     """Compile the protected neutral graph for separate driver analysis.
 
-    Device fields travel together because ring capture and playback share one wire.
-
-    ``excited_channels`` is one take's own choice of target, keyed by
-    measurement target id (:func:`~.crossover_v2.measure_spec.branch_channels_for`):
-    that take routes exactly those targets, on ``side`` alone when it names one
-    (ADR-0484), and parks every other declared one. ``None`` routes the
-    session's :attr:`MeasurementGraphProfile.role_channels`.
+    ``excited_channels`` is one take's own choice of target, keyed by measurement target id
+    (:func:`~.crossover_v2.measure_spec.branch_channels_for`): that take routes exactly those targets, on ``side``
+    alone when it names one (ADR-0484), and parks every other declared one. ``None`` routes the session's
+    :attr:`MeasurementGraphProfile.role_channels`.
     """
     if excited_channels:
         profile = replace(

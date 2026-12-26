@@ -77,7 +77,6 @@ def _steps(active_step: str) -> list[dict[str, str]]:
 
 
 def _applied_chip(status: Mapping[str, Any]) -> dict[str, str]:
-    """Durable applied-crossover chip — reuse the legacy contract shape."""
     contract = as_mapping(as_mapping(status.get("setup")).get("applied_crossover"))
     if contract.get("valid") is not True:
         return {"state": "none", "label": "No speaker profile applied"}
@@ -278,19 +277,13 @@ def _not_applicable_envelope(status: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def build_crossover_envelope_v2(status: Mapping[str, Any]) -> dict[str, Any]:
-    """The v2 session envelope for the served status.
-
-    Stamped with :data:`CROSSOVER_V2_ENVELOPE_SCHEMA_VERSION` rather than a
-    number written down here.
-    """
     if not bool(status.get("active")):
         return _not_applicable_envelope(status)
 
     v2 = _v2(status)
 
-    # Keys on needs_recovery, NOT unresolved_volume_safety alone: a
-    # crash-hydrated active plan surfaces no unresolved payload but still
-    # needs draining.
+    # Keys on needs_recovery, NOT unresolved_volume_safety alone: an active plan hydrated after a crash has no
+    # unresolved payload but still needs draining.
     if bool(v2.get("needs_recovery")):
         spec = REASON_REGISTRY[REASON_VOLUME_UNRESOLVED]
         return _envelope(

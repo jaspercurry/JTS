@@ -2,10 +2,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Driver test-signal bounds for active speakers.
-
-The global test-frequency range, the per-role sweep durations, and the
-crossover corner and declared floor that protect a driver. Side-effect free.
+"""Driver test-signal bounds for active speakers: the global test-frequency range, the per-role sweep durations, and
+the crossover corner and declared floor that protect a driver.
 """
 
 from __future__ import annotations
@@ -18,15 +16,11 @@ from jasper.platform.json_fields import as_float
 from .profile import ActiveSpeakerPreset
 
 MIN_DRIVER_TEST_FREQUENCY_HZ = 20.0
-# Kept in lockstep with jasper.audio_measurement.program.MEASURE_SWEEP_F_HI_HZ
-# (#1668): both name the same "no driver test tone goes above this" global
-# ceiling. A test pins the two constants equal so they can't silently drift
-# apart.
+# The same ceiling as jasper.audio_measurement.program.MEASURE_SWEEP_F_HI_HZ; a test pins the two equal (#1668).
 MAX_DRIVER_TEST_FREQUENCY_HZ = 23_000.0
 
-# Sweep duration is part of the protected stimulus contract, not presentation
-# policy.  Longer LF sweeps buy processing gain where domestic ambient noise is
-# highest; a tweeter stays deliberately short to bound thermal exposure.
+# Longer LF sweeps buy processing gain where domestic ambient noise is highest; a tweeter stays short to bound thermal
+# exposure.
 DRIVER_SWEEP_DURATIONS_S = {
     "subwoofer": 12.0,
     "woofer": 12.0,
@@ -38,11 +32,8 @@ MAX_TWEETER_SWEEP_DURATION_S = 4.0
 
 
 def driver_sweep_duration_s(role: str) -> float:
-    """Return the protected measurement-sweep duration for ``role``.
-
-    This is intentionally colocated with the driver test bounds:
-    capture/UI code must not invent a second duration table.  The explicit
-    tweeter clamp is defense in depth if the table is edited later.
+    """The protected measurement-sweep duration for ``role``. The tweeter clamp is a second guard, should the table be
+    edited.
     """
 
     role_id = str(role or "").strip().lower()
@@ -58,14 +49,9 @@ def strictest_crossover_highpass_hz(
     preset: ActiveSpeakerPreset,
     role: str,
 ) -> float | None:
-    """The strictest (highest) crossover corner that high-passes ``role``.
-
-    One derivation of "the crossover corner this driver is protected at", so
-    the L0 emit gate that refuses a below-floor graph
-    (``camilla_yaml.gates._assert_tweeter_crossover_honours_declared_floor``), and
-    the apply path's check
-    (``crossover_declaration.assert_crossover_honours_declared_floor``) compare
-    the same number.
+    """The strictest (highest) crossover corner that high-passes ``role``: the one derivation the emit gate
+    (``camilla_yaml.gates._assert_tweeter_crossover_honours_declared_floor``) and the apply check
+    (``crossover_declaration.assert_crossover_honours_declared_floor``) both compare.
     """
 
     role_id = str(role or "").strip().lower()
@@ -81,11 +67,8 @@ def declared_protection_floor_hz(
     preset: ActiveSpeakerPreset,
     role: str,
 ) -> float | None:
-    """The confirmed declared protection floor ``role``'s driver carries.
-
-    A thin read of the preset-carried value; the floor itself is owned and
-    parsed by ``driver_protection.declared_protection_highpass_floor_hz`` at
-    the one point the preset is compiled (``preset_binding._driver_spec_from_preview``).
+    """The confirmed declared protection floor the preset carries for ``role``'s driver;
+    ``driver_protection.declared_protection_highpass_floor_hz`` owns the value.
     """
 
     spec = preset.drivers.get(str(role or "").strip().lower())

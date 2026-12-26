@@ -2,10 +2,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The microphone placement policy a commissioning bundle records.
-
-Per-driver levels are comparable only within the same server-proven microphone
-geometry, so a bundle names the placement policy its captures were made under.
+"""The microphone placement policy a commissioning bundle records: per-driver levels are comparable only within one
+microphone geometry.
 """
 
 from __future__ import annotations

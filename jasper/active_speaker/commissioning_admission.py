@@ -17,12 +17,7 @@ class ActiveCommissioningAdmissionError(RuntimeError):
 
 
 def parse_running_graph(running_config_raw: str | None) -> dict[str, Any]:
-    """One parseable CamillaDSP graph as an object, unrepaired.
-
-    Shared with callers that hash a SUBSET of the graph (see
-    :func:`~jasper.active_speaker.crossover_v2.tuning_scope.tuning_scope_fingerprint`)
-    so both refuse an unparseable readback identically.
-    """
+    """One parseable CamillaDSP graph as an object, unrepaired."""
 
     try:
         parsed = load_graph_yaml(running_config_raw or "")
@@ -38,6 +33,4 @@ def parse_running_graph(running_config_raw: str | None) -> dict[str, Any]:
 
 
 def running_graph_fingerprint(running_config_raw: str | None) -> str:
-    """Fingerprint one parseable fresh CamillaDSP readback without repairing it."""
-
     return json_fingerprint(parse_running_graph(running_config_raw))

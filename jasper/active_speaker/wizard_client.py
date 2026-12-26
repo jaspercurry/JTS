@@ -17,9 +17,8 @@ from .capture_status import CAPTURE_STOPPED, SESSION_ENDED_STATUSES
 from .movers import MOVER_CONFIRMED
 from .poll_backoff import next_poll_s
 
-#: Page that mints the CSRF cookie + meta token pair, and this client's default. A
-#: caller POSTing to a DIFFERENT wizard daemon passes that daemon's own page as
-#: ``csrf_page_path``.
+#: The page that mints the CSRF cookie + meta token pair, and this client's default. A caller POSTing to a DIFFERENT
+#: wizard daemon passes that daemon's own page as ``csrf_page_path``.
 CSRF_PAGE_PATH = "/sound/speaker/crossover/"
 STATUS_PATH = "/sound/speaker/crossover/status"
 
@@ -40,7 +39,6 @@ _CSRF_META_RE = re.compile(r'<meta name="jts-csrf" content="([^"]+)"')
 
 
 def connection_args(parser: argparse.ArgumentParser) -> None:
-    """A CLI's ``--hostname`` and ``--base-url``: how it reaches the wizard (``WizardClient``'s two arguments)."""
     parser.add_argument(
         "--hostname", help="Host header override (default: derived from --base-url)",
     )
@@ -58,9 +56,9 @@ class WizardClient:
         opener: Any | None = None,
         csrf_page_path: str = CSRF_PAGE_PATH,
     ) -> None:
-        """``host_header=None`` sends no explicit Host header: urllib derives
-        it from ``base_url`` instead, and the management-host guard accepts
-        loopback IPs (``jasper/net/http_security.py``)."""
+        """``host_header=None`` sends no explicit Host header: urllib derives it from ``base_url``, and the
+        management-host guard accepts loopback IPs (``jasper/net/http_security.py``).
+        """
         self._host = host_header
         self._base = base_url.rstrip("/")
         self._timeout = timeout_s
@@ -93,10 +91,7 @@ class WizardClient:
             return 0, f"{type(exc).__name__}: {exc}"
 
     def _csrf_token(self) -> str:
-        """The page's token, minted once and reused -- but only once MINTED. A failed mint leaves
-        the slot empty so the next POST that needs one retries, instead of caching an
-        empty token forever.
-        """
+        """The page's token, reused once MINTED: a failed mint leaves the slot empty, so the next POST retries."""
         if self._csrf:
             return self._csrf
         _, body = self.open(self._csrf_page)
@@ -105,7 +100,6 @@ class WizardClient:
         return self._csrf or ""
 
     def post(self, path: str, payload: Mapping[str, Any]) -> tuple[int, str]:
-        """One JSON POST, carrying the double-submit pair."""
         return self.open(
             path,
             data=json.dumps(dict(payload)).encode("utf-8"),
@@ -124,8 +118,8 @@ class WizardClient:
         return status, _as_json(body)
 
     def status_envelope(self) -> tuple[int, dict[str, Any]]:
-        """The status GET's code, and the v2 block under it. The CODE separates "nothing known yet"
-        from "nothing is answering".
+        """The status GET's code, and the v2 block under it. The CODE separates "nothing known yet" from "nothing is
+        answering".
         """
         status, payload = self.get_json(STATUS_PATH)
         block = payload.get("crossover_v2") if isinstance(payload, Mapping) else None

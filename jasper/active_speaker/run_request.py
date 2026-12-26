@@ -17,12 +17,11 @@ from .movers import MOVER_HUMAN
 
 @dataclass(frozen=True)
 class RunRequest:
-    """What a run asks for, keyed by the ``jts-tune measure`` flags' names.
-
-    ``program`` is a preset id, or a program name for its first preset.
-    ``layout`` names a layout the preset offers; ``poses`` is instead an inline
-    list of pose objects or whole-degree bearings, or its flag text.
-    ``candidates`` are fingerprints or ``base``, as a list or the flag text."""
+    """What a run asks for, keyed by the ``jts-tune measure`` flags' names. ``program`` is a preset id, or a program
+    name for its first preset. ``layout`` names a layout the preset offers; ``poses`` is instead an inline list of
+    pose objects or whole-degree bearings, or its flag text. ``candidates`` are fingerprints or ``base``, as a list
+    or the flag text.
+    """
 
     program: str = PURPOSE_SPEAKER
     layout: str | None = None
@@ -59,18 +58,15 @@ REQUEST_KEYS = tuple(field.name for field in fields(RunRequest))
 
 
 def run_mover(source: RunRequest, preset: Preset | None = None) -> str:
-    """Who moves the microphone for a request's run: the mover it states, else
-    its layout's, else a person."""
+    """Who moves the microphone for a request's run: the mover it states, else its layout's, else a person."""
     return source.mover or (preset or run_preset(source.program, source.layout, source.poses)).mover or MOVER_HUMAN
 
 
 def resolve_plan(source: RunRequest, *, targets: Callable[[str], Sequence[str]]) -> AngleCaptureRequest:
-    """The plan a request runs.
-
-    A request plays its preset's poses with each driver role expanded to
-    ``targets``, the outputs this speaker plays alone on the request's side, its
-    candidates (a rear pair's parent is the applied base, ADR-0386), and at its
-    stated level, or at the level its run finds (ADR-0403 §4)."""
+    """The plan a request runs: its preset's poses with each driver role expanded to ``targets``, the outputs this
+    speaker plays alone on the request's side, its candidates (a rear pair's parent is the applied base, ADR-0386),
+    at its stated level or the level its run finds (ADR-0403 §4).
+    """
     preset = run_preset(source.program, source.layout, source.poses)
     if source.repeats is not None:
         try:

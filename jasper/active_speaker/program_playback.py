@@ -2,10 +2,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Play an admitted excitation artifact under the shared DSP writer lock.
-
-The measurement door holds the fader and the graph (ADR-0510). Bound playback
-seams prove both live before emitting the admitted WAV bytes.
+"""Play an admitted excitation artifact under the shared DSP writer lock. The measurement door holds the fader and the
+graph (ADR-0510).
 """
 
 from __future__ import annotations
@@ -28,8 +26,6 @@ from .program_admission import ProgramAdmission
 
 logger = logging.getLogger(__name__)
 
-# Bound to the real CamillaController by
-# ``crossover_v2.composition.bind_program_playback_seams``.
 PlayWav = Callable[[], Awaitable[PlaybackResult]]
 WriterLock = Callable[[], AbstractAsyncContextManager]
 Readmit = Callable[[], Awaitable[ProgramAdmission]]
@@ -51,8 +47,6 @@ class ProgramPlaybackRefused(ProgramPlaybackError):
 
 @dataclass(frozen=True)
 class ProgramPlaybackResult:
-    """A completed program emission and the fresh admission that authorized it."""
-
     playback: PlaybackResult
     admission: ProgramAdmission
 
@@ -64,10 +58,8 @@ async def verified_program_aplay(
     alsa_device: str | None = None,
     timeout_s: float,
 ) -> PlaybackResult:
-    """The production ``play_wav`` seam: plays ``wav``, the bytes the admission allowed.
-
-    ``alsa_device=None`` resolves the correction lane's CURRENT transport per
-    call; a def-time default would freeze the device at import and ignore an arm.
+    """The production ``play_wav`` seam: plays ``wav``, the bytes the admission allowed. ``alsa_device=None`` resolves
+    the correction lane's CURRENT transport per call; a def-time default would freeze the device at import.
     """
     if alsa_device is None:
         alsa_device = correction_play_device()
@@ -84,10 +76,8 @@ async def play_program(
     play_wav: PlayWav,
     writer_lock: WriterLock,
 ) -> ProgramPlaybackResult:
-    """Play one admitted program through the session's measurement graph.
-
-    Fail-closed in order: the session volume assertion, then fresh re-admission
-    from the rendered WAV bytes (a refusal raises before any audio), then the
+    """Play one admitted program through the session's measurement graph. Fail-closed in order: the session volume
+    assertion, then fresh re-admission from the rendered WAV bytes (a refusal raises before any audio), then the
     play under ``writer_lock``.
     """
     session_volume_plan.assert_ready()
