@@ -10,7 +10,7 @@ import { badge } from '/assets/shared/js/ui.js';
 
 const root = document.getElementById('view-body');
 const status = document.getElementById('status');
-let view, layout, inputs, manual, driverStyles, geometry, customText, customEditor, busy = false;
+let view, layout, inputs, manual, driverStyles, geometry, customText, customEditor, unedited, busy = false;
 const openSections = new Map();
 
 function adopt(next) {
@@ -26,6 +26,7 @@ function adopt(next) {
   customText = null;
   geometry = shownGeometry();
   render();
+  unedited = JSON.stringify(driverDetails());
 }
 
 function message(text, error = false) {
@@ -327,8 +328,9 @@ async function saveToSpeaker() {
     (normal ? '' : ' The speaker then uses the starting values on this page.'),
     { title: `${action}?`, confirmLabel: action, danger: true })) return;
   return run(async () => {
-    // The server applies the stored details, so what a person typed is stored first.
-    if (view.draft.targets.length) {
+    // The server applies the stored details, so what a person typed is stored first. A page without an edit
+    // posts nothing: a tune can store a measured crossover while the page is open.
+    if (JSON.stringify(driverDetails()) !== unedited || edited(view.geometry.cabinet_fields).length) {
       const saved = await postDetails();
       adopt(saved.setup);
       if (saved.result?.save?.status === 'needs_attention') return saved;

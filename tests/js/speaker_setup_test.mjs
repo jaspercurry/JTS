@@ -209,6 +209,8 @@ test('a cardioid speaker types its cabinet once, with its drivers, and each form
   await ui.button('Save placement').click();
   assert.equal(inputs('Cabinet depth (mm)')[0].value, 230);
   assert.deepEqual(ui.requests[2], {path: './setup/geometry', body: {speaker_height_m: null, cabinet_back_wall_m: 0.2}});
+  await ui.button('Save to speaker').click();
+  assert.deepEqual(ui.requests.slice(3).map(request => request.path), ['./setup/geometry', './setup/details', './setup/apply']);
 });
 
 for (const [values, open] of [[{}, true], [{cabinet_depth_m: 0.22}, true], [{speaker_height_m: 1}, false]]) test(
@@ -293,7 +295,7 @@ for (const [stage, answer, asked, applied] of [['tune', false, 1, 0], ['tune', t
     await flush();
     await ui.button('Save to speaker').click();
     assert.equal(asks, asked);
-    assert.deepEqual(ui.requests.map(request => request.path), applied ? ['./setup/details', './setup/apply'] : []);
+    assert.deepEqual(ui.requests.map(request => request.path), applied ? ['./setup/apply'] : []);
   });
 
 test('a value that a person typed stays through a placement save and is stored before the apply', async () => {
@@ -316,6 +318,16 @@ test('a value that a person typed stays through a placement save and is stored b
   await ui.button('Save to speaker').click();
   assert.deepEqual(ui.requests.map(request => [request.path, request.body.operator_inputs?.target_models]),
     [['./setup/details', {'main:woofer': 'W7'}], ['./setup/details', {'main:woofer': 'W8'}], ['./setup/apply', undefined]]);
+});
+
+test('a details save that leaves the audio off is not applied', async () => {
+  const save = {status: 'needs_attention', message: 'Audio remains off.'};
+  const ui = setup(state('apply'), async () => ({result: {save}, setup: state('apply')}));
+  await flush();
+  nodes(nodes(ui.root).find(n => n.tag === 'label' && text(n) === 'Manufacturer and model')).find(n => n.tag === 'input').on.input({target: {value: 'W7'}});
+  await ui.button('Save to speaker').click();
+  assert.deepEqual(ui.requests.map(request => request.path), ['./setup/details']);
+  assert.equal(ui.status.textContent, save.message);
 });
 
 test('failed import keeps pasted text; failed apply never reports an active setup', async () => {
