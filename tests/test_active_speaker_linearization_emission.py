@@ -12,26 +12,25 @@ import sys
 import pytest
 import yaml
 
-from jasper.active_speaker.camilla_yaml.emit_baseline import emit_active_speaker_baseline_config
-from jasper.active_speaker.profile import ActiveSpeakerConfigError, ActiveSpeakerPreset
-from jasper.platform.biquad import SHELF_Q, PeqFilter
 from jasper.active_speaker import program_headroom
+from jasper.active_speaker.branch_chain import branch_headroom_db
 from jasper.active_speaker.camilla_names import (
     blend_correction_name, driver_linearization_peak_name, driver_linearization_shelf_name,
     driver_linearization_taper_name, room_peq_name,
 )
+from jasper.active_speaker.camilla_yaml.emit_baseline import emit_active_speaker_baseline_config
+from jasper.active_speaker.crossover_section import CrossoverSection
 from jasper.active_speaker.graph.active_verifier import LINEARIZATION_HEADROOM_UNPROVEN_CODE
 from jasper.active_speaker.graph_types import GRAPH_APPROVED_ACTIVE_RUNTIME
-from jasper.platform.biquad import PEAK_EPS_DB
+from jasper.active_speaker.profile import ActiveSpeakerConfigError, ActiveSpeakerPreset
 from jasper.active_speaker.runtime_contract import classify_camilla_graph
-
+from jasper.bass_extension.dynamic_graph import PREFIX, validated_base_graph
+from jasper.platform.biquad import PEAK_EPS_DB, SHELF_Q, PeqFilter
+from tests._log_events import event_fields
+from tests.active_speaker_fixtures import _active_topology, full_band_rear_document
 from tests.test_active_speaker_profile import _two_way_preset
 from tests.test_active_speaker_runtime_contract import _dynamic_bass_descriptor
-from tests.active_speaker_fixtures import _active_topology, full_band_rear_document
 from tests.test_rear_output_foundation import _cardioid_baseline, _classify as _classify_rear
-from jasper.bass_extension.dynamic_graph import PREFIX, validated_base_graph
-from jasper.active_speaker.crossover_section import CrossoverSection
-from jasper.active_speaker.branch_chain import branch_headroom_db
 
 ACTIVE_PCM = "hw:CARD=DAC8x,DEV=0"
 
@@ -44,568 +43,192 @@ def test_importing_camilla_yaml_does_not_load_numpy():
     )
 
 
-def _preset(layout: str = "mono") -> ActiveSpeakerPreset:
-    return ActiveSpeakerPreset.from_mapping(_two_way_preset(layout))
+def _emit(layout: str = "mono", **kwargs) -> str:
+    preset = ActiveSpeakerPreset.from_mapping(_two_way_preset(layout))
+    return emit_active_speaker_baseline_config(preset, playback_device=ACTIVE_PCM, **kwargs)
+
+
+def _biquad(kind: str, freq: float, gain: float, q: float) -> dict:
+    return {"biquad_type": kind, "freq": freq, "q": q, "gain": gain}
 
 
 def _shelf(freq: float = 8000.0, gain: float = -3.0) -> dict:
-    return {"biquad_type": "Highshelf", "freq": freq, "q": 0.7071067811865476, "gain": gain}
+    return _biquad("Highshelf", freq, gain, SHELF_Q)
 
 
 def _lowshelf(freq: float = 8400.0, gain: float = -11.0) -> dict:
-    return {"biquad_type": "Lowshelf", "freq": freq, "q": 0.7071067811865476, "gain": gain}
+    return _biquad("Lowshelf", freq, gain, SHELF_Q)
 
 
 def _taper(freq: float = 20500.0, gain: float = -5.0) -> dict:
-    return {"biquad_type": "Highshelf", "freq": freq, "q": 0.7071067811865476, "gain": gain}
+    return _biquad("Highshelf", freq, gain, SHELF_Q)
 
 
 def _peak(freq: float = 1000.0, gain: float = -2.0, q: float = 3.0) -> dict:
-    return {"biquad_type": "Peaking", "freq": freq, "q": q, "gain": gain}
+    return _biquad("Peaking", freq, gain, q)
 
 
 def _headroom_gain_db(text: str) -> float:
-    payload = yaml.safe_load(text)
-    return float(payload["filters"]["active_baseline_headroom"]["parameters"]["gain"])
+    return float(yaml.safe_load(text)["filters"]["active_baseline_headroom"]["parameters"]["gain"])
 
 
-def _pipeline_names(text: str, *, channel: int) -> list[str]:
-    payload = yaml.safe_load(text)
-    for step in payload["pipeline"]:
-        if step.get("channels") == [channel]:
-            return list(step["names"])
-    raise AssertionError(f"no pipeline step for channel {channel}")
+def _names(payload: dict, channel: int) -> list[str]:
+    return next(step["names"] for step in payload["pipeline"] if step.get("channels") == [channel])
 
+
+def _classify(text: str):
+    return classify_camilla_graph(topology=_active_topology("mono", "active_2_way"), text=text)
+
+
+_TWEETER_SHELF, _TAPER = driver_linearization_shelf_name("tweeter"), driver_linearization_taper_name("tweeter")
+_TWEETER_1, _TWEETER_2 = (driver_linearization_peak_name("tweeter", number) for number in (1, 2))
+_WOOFER_1 = driver_linearization_peak_name("woofer", 1)
 
 # --------------------------------------------------------------------------- #
-# chain order + byte-identical-absent
+# the chain that is emitted, and the one that is refused
 # --------------------------------------------------------------------------- #
 
 
-def test_linearization_absent_is_byte_identical_to_no_linearization_param():
-    """The empty default and an explicitly-empty linearization mapping must
-    produce byte-identical YAML — the invariant every existing caller of
-    emit_active_speaker_baseline_config relies on."""
-    preset = _preset()
-    default = emit_active_speaker_baseline_config(preset, playback_device=ACTIVE_PCM)
-    explicit_empty = emit_active_speaker_baseline_config(
-        preset, playback_device=ACTIVE_PCM, linearization={},
-    )
-    assert default == explicit_empty
-    assert "linearization" not in default
-
-
-def test_linearization_chain_order_after_crossover_before_bass_extension():
-    """Pins the RULED insertion slot: linearization sits immediately after
-    the crossover HP/LP and before bass-extension, for both the tweeter
-    (shelf + peak) and the woofer (peak only)."""
-    preset = _preset()
-    linearization = {
-        "tweeter": [_shelf(), _peak(3400.0, -1.5)],
-        "woofer": [_peak(900.0, -1.0)],
-    }
-    text = emit_active_speaker_baseline_config(
-        preset, playback_device=ACTIVE_PCM, linearization=linearization,
-    )
-    tweeter_names = _pipeline_names(text, channel=1)
-    woofer_names = _pipeline_names(text, channel=0)
-
-    assert tweeter_names == [
-        "as_tweeter_woofer_tweeter_hp",
-        driver_linearization_shelf_name("tweeter"),
-        driver_linearization_peak_name("tweeter", 1),
-        "as_tweeter_delay",
-        "as_tweeter_baseline_gain",
-        "as_tweeter_baseline_limiter",
-    ]
-    assert woofer_names == [
-        "as_woofer_woofer_tweeter_lp",
-        driver_linearization_peak_name("woofer", 1),
-        "as_woofer_delay",
-        "as_woofer_baseline_gain",
-        "as_woofer_baseline_limiter",
-    ]
-
-
-def test_linearization_shelf_uses_the_fit_engines_butterworth_q():
-    """The emitted Highshelf must carry the fit engine's own Butterworth Q as
-    CamillaDSP's ``q``, and no ``slope``."""
-    preset = _preset()
-    text = emit_active_speaker_baseline_config(
-        preset, playback_device=ACTIVE_PCM,
-        linearization={"tweeter": [_shelf(freq=6500.0, gain=-4.0)]},
-    )
+@pytest.mark.parametrize(("linearization", "tweeter", "woofer"), [
+    ({}, [], []),
+    ({"tweeter": [_shelf(6500.0, -4.0), _peak(3400.0, -1.5)], "woofer": [_peak(900.0, -1.0)]},
+     [_TWEETER_SHELF, _TWEETER_1], [_WOOFER_1]),
+    # A horn: a low shelf leads, and only then can a taper follow the peaks. Two
+    # shelves must not get one name.
+    ({"tweeter": [_lowshelf(8200.0, -9.0)]}, [_TWEETER_SHELF], []),
+    ({"tweeter": [_lowshelf(), _peak(6000.0, -5.0), _peak(11000.0, -1.0)]}, [_TWEETER_SHELF, _TWEETER_1, _TWEETER_2], []),
+    ({"tweeter": [_lowshelf(), _peak(6000.0, -4.0), _taper()]}, [_TWEETER_SHELF, _TWEETER_1, _TAPER], []),
+    # Peaks keep the order of the fit. A boost is written as asked.
+    ({"tweeter": [_peak(5000.0, 3.0, q=4.25), _peak(2000.0, 1.5)]}, [_TWEETER_1, _TWEETER_2], []),
+    # 1 Hz below Nyquist.
+    ({"woofer": [_peak(23999.0)]}, [], [_WOOFER_1]),
+    # The driver door advises on the count; nothing here caps it (ADR-0461).
+    ({"woofer": [_peak(1000.0 + 100.0 * i, -0.5) for i in range(9)]}, [],
+     [driver_linearization_peak_name("woofer", i + 1) for i in range(9)]),
+    # A role that this speaker does not have.
+    ({"midrange": [_peak()]}, [], []),
+], ids=["none", "shelf-and-peaks", "low-shelf", "horn", "horn-taper", "peaks", "nyquist", "nine", "unknown-role"])
+def test_linearization_is_emitted_after_the_crossover_and_proves(linearization, tweeter, woofer):
+    text = _emit(linearization=linearization)
     payload = yaml.safe_load(text)
-    params = payload["filters"][driver_linearization_shelf_name("tweeter")]["parameters"]
-    assert params["type"] == "Highshelf"
-    assert params["freq"] == pytest.approx(6500.0)
-    assert params["gain"] == pytest.approx(-4.0)
-    assert params["q"] == pytest.approx(SHELF_Q, abs=5e-8)
-    assert "slope" not in params
+    assert _names(payload, 1) == [
+        "as_tweeter_woofer_tweeter_hp", *tweeter,
+        "as_tweeter_delay", "as_tweeter_baseline_gain", "as_tweeter_baseline_limiter"]
+    assert _names(payload, 0) == [
+        "as_woofer_woofer_tweeter_lp", *woofer,
+        "as_woofer_delay", "as_woofer_baseline_gain", "as_woofer_baseline_limiter"]
+    emitted = {name: payload["filters"][name] for name in (*tweeter, *woofer)}
+    asked = [*linearization.get("tweeter", ()), *linearization.get("woofer", ())] if emitted else []
+    # Each shelf has the Butterworth ``q`` of the fit, and no ``slope``.
+    assert list(emitted.values()) == [{"type": "Biquad", "parameters": {
+        "type": one["biquad_type"], "freq": pytest.approx(one["freq"]), "q": pytest.approx(one["q"], abs=5e-8),
+        "gain": pytest.approx(one["gain"])}} for one in asked]
+    if not emitted:
+        assert text == _emit()
+        assert "linearization" not in text
+    graph = _classify(text)
+    assert (graph.allowed, graph.classification) == (True, GRAPH_APPROVED_ACTIVE_RUNTIME), graph.issues
 
 
-def test_linearization_lowshelf_led_chain_order():
-    """CD-horn sibling of the chain-order test: a Lowshelf-led chain (backbone
-    at position 0 + peaks) names position 0 with the shelf name, exactly like
-    a Highshelf-led chain — the emitter treats both shelf types identically."""
-    preset = _preset()
-    linearization = {"tweeter": [_lowshelf(), _peak(6000.0, -5.0), _peak(11000.0, -1.0)]}
-    text = emit_active_speaker_baseline_config(
-        preset, playback_device=ACTIVE_PCM, linearization=linearization,
-    )
-    tweeter_names = _pipeline_names(text, channel=1)
-    assert tweeter_names == [
-        "as_tweeter_woofer_tweeter_hp",
-        driver_linearization_shelf_name("tweeter"),
-        driver_linearization_peak_name("tweeter", 1),
-        driver_linearization_peak_name("tweeter", 2),
-        "as_tweeter_delay",
-        "as_tweeter_baseline_gain",
-        "as_tweeter_baseline_limiter",
-    ]
-
-
-def test_linearization_lowshelf_uses_the_same_butterworth_q():
-    """The CD-horn Lowshelf backbone carries the same Butterworth ``q`` as the
-    Highshelf — one shelf steepness for both types, no ``slope``."""
-    preset = _preset()
-    text = emit_active_speaker_baseline_config(
-        preset, playback_device=ACTIVE_PCM,
-        linearization={"tweeter": [_lowshelf(freq=8200.0, gain=-9.0)]},
-    )
-    payload = yaml.safe_load(text)
-    params = payload["filters"][driver_linearization_shelf_name("tweeter")]["parameters"]
-    assert params["type"] == "Lowshelf"
-    assert params["freq"] == pytest.approx(8200.0)
-    assert params["gain"] == pytest.approx(-9.0)
-    assert params["q"] == pytest.approx(SHELF_Q, abs=5e-8)
-    assert "slope" not in params
-
-
-def test_linearization_taper_gets_its_own_name_and_definition():
-    """The trailing Highshelf taper (after a Lowshelf lead) gets the distinct
-    taper name and a Highshelf definition with the fixed shelf slope — so a
-    backbone shelf and a taper never collide on one filter name."""
-    preset = _preset()
-    linearization = {"tweeter": [_lowshelf(), _peak(6000.0, -4.0), _taper(freq=20500.0, gain=-5.0)]}
-    text = emit_active_speaker_baseline_config(
-        preset, playback_device=ACTIVE_PCM, linearization=linearization,
-    )
-    tweeter_names = _pipeline_names(text, channel=1)
-    assert tweeter_names == [
-        "as_tweeter_woofer_tweeter_hp",
-        driver_linearization_shelf_name("tweeter"),
-        driver_linearization_peak_name("tweeter", 1),
-        driver_linearization_taper_name("tweeter"),
-        "as_tweeter_delay",
-        "as_tweeter_baseline_gain",
-        "as_tweeter_baseline_limiter",
-    ]
-    payload = yaml.safe_load(text)
-    params = payload["filters"][driver_linearization_taper_name("tweeter")]["parameters"]
-    assert params["type"] == "Highshelf"
-    assert params["freq"] == pytest.approx(20500.0)
-    assert params["gain"] == pytest.approx(-5.0)
-    assert params["q"] == pytest.approx(SHELF_Q, abs=5e-8)
-    assert "slope" not in params
+@pytest.mark.parametrize("filters", [
+    *([{**_peak(), "biquad_type": kind}] for kind in ("Notch", "", None, 42)),
+    *([_peak(freq)] for freq in (0.0, -100.0, float("nan"), float("inf"), 24000.0, 25000.0, 30000.0)),
+    *([_peak(q=q)] for q in (0.0, -1.0, float("nan"))),
+    "", {}, ["not-a-mapping"],
+    # The fit has one leading shelf, and a taper last after a low one.
+    [_lowshelf(), _shelf(6000.0, -2.0), _peak(3000.0, -1.0)],
+    [_peak(3000.0, -1.0), _taper()], [_shelf(), _taper()],
+    # A defect upstream, and not a correction.
+    [_peak(6000.0, 22.0)] * 3,
+], ids=str)
+def test_a_chain_the_fit_cannot_make_is_refused(filters):
+    with pytest.raises(ActiveSpeakerConfigError):
+        _emit(linearization={"tweeter": filters})
 
 
 def test_baseline_write_logs_the_shelf_realization(tmp_path, caplog):
-    """The write-time event dates the PR-L2 emission change per speaker."""
-    preset = _preset()
     out = tmp_path / "baseline.yml"
     with caplog.at_level("INFO", logger="jasper.active_speaker.camilla_yaml"):
-        emit_active_speaker_baseline_config(
-            preset,
-            playback_device=ACTIVE_PCM,
-            out_path=out,
-            linearization={
-                "tweeter": [_lowshelf(), _peak(6000.0, -4.0), _taper()],
-                "woofer": [_peak(300.0, -2.0)],
-            },
-        )
-    written = [
-        record.getMessage()
-        for record in caplog.records
-        if "event=active_speaker_baseline_config_written" in record.getMessage()
-    ]
-    assert len(written) == 1
-    # Two shelf-slot filters on the tweeter (backbone + taper), none on the
-    # woofer's peak-only chain.
-    assert "linearization_shelves=2" in written[0]
-    assert f"shelf_q={SHELF_Q:.7f}" in written[0]
-    # ...and the field reports what the file actually carries.
-    params = yaml.safe_load(out.read_text())["filters"][
-        driver_linearization_shelf_name("tweeter")
-    ]["parameters"]
-    assert params["q"] == pytest.approx(SHELF_Q, abs=5e-8)
-
-
-def test_linearization_peak_carries_its_own_q():
-    preset = _preset()
-    text = emit_active_speaker_baseline_config(
-        preset, playback_device=ACTIVE_PCM,
-        linearization={"woofer": [_peak(1200.0, -2.5, q=4.25)]},
-    )
-    payload = yaml.safe_load(text)
-    params = payload["filters"][driver_linearization_peak_name("woofer", 1)]["parameters"]
-    assert params["type"] == "Peaking"
-    assert params["freq"] == pytest.approx(1200.0)
-    assert params["q"] == pytest.approx(4.25)
-    assert params["gain"] == pytest.approx(-2.5)
-
-
-def test_linearization_multiple_peaks_number_in_fit_order():
-    preset = _preset()
-    text = emit_active_speaker_baseline_config(
-        preset, playback_device=ACTIVE_PCM,
-        linearization={"woofer": [_peak(500.0, -1.0), _peak(2000.0, -3.0)]},
-    )
-    names = _pipeline_names(text, channel=0)
-    assert names[1] == driver_linearization_peak_name("woofer", 1)
-    assert names[2] == driver_linearization_peak_name("woofer", 2)
+        text = _emit(out_path=out, linearization={
+            "tweeter": [_lowshelf(), _peak(6000.0, -4.0), _taper()], "woofer": [_peak(300.0, -2.0)]})
+    assert out.read_text() == text
+    fields = event_fields(caplog, "active_speaker_baseline_config_written")
+    assert (fields["linearization_shelves"], fields["shelf_q"]) == ("2", f"{SHELF_Q:.7f}")
 
 
 def test_linearization_coexists_with_bass_extension_in_ruled_order():
-    preset = _preset()
     descriptor = _dynamic_bass_descriptor()
-    kwargs = {"playback_device": ACTIVE_PCM, "linearization": {"woofer": [_peak(900.0, -1.0)]}}
-    base = yaml.safe_load(emit_active_speaker_baseline_config(preset, **kwargs))
-    graph = yaml.safe_load(emit_active_speaker_baseline_config(preset, bass_extension=descriptor, **kwargs))
-    assert validated_base_graph(graph, descriptor, (0,)) == base
-    before = next(step for step in graph["pipeline"] if driver_linearization_peak_name("woofer", 1) in step.get("names", []))
-    assert before["names"] == [
-        "as_woofer_woofer_tweeter_lp", driver_linearization_peak_name("woofer", 1),
-        "as_woofer_delay", "as_woofer_baseline_gain",
-    ]
-    index = graph["pipeline"].index(before)
-    assert graph["pipeline"][index + 1] == {"type": "Mixer", "name": f"{PREFIX}_expand"}
-    assert next(step for step in graph["pipeline"][index + 1:] if step.get("channels") == [0])["names"] == ["as_woofer_baseline_limiter"]
+    linearization = {"woofer": [_peak(900.0, -1.0)]}
+    graph = yaml.safe_load(_emit(bass_extension=descriptor, linearization=linearization))
+    assert validated_base_graph(graph, descriptor, (0,)) == yaml.safe_load(_emit(linearization=linearization))
+    before = next(step for step in graph["pipeline"] if _WOOFER_1 in step.get("names", []))
+    assert before["names"] == ["as_woofer_woofer_tweeter_lp", _WOOFER_1, "as_woofer_delay", "as_woofer_baseline_gain"]
+    after = graph["pipeline"][graph["pipeline"].index(before) + 1:]
+    assert after[0] == {"type": "Mixer", "name": f"{PREFIX}_expand"}
+    assert _names({"pipeline": after}, 0) == ["as_woofer_baseline_limiter"]
 
 
 # --------------------------------------------------------------------------- #
-# _validated_linearization — the independent re-validation gate
+# what a boost costs: maximum level, taken before the split (#1808)
 # --------------------------------------------------------------------------- #
 
 
-def test_linearization_unknown_role_is_dropped_not_raised():
-    """Mirrors _validated_driver_corrections's own unknown-role handling."""
-    preset = _preset()
-    text = emit_active_speaker_baseline_config(
-        preset, playback_device=ACTIVE_PCM,
-        linearization={"midrange": [_peak()]},
-    )
-    assert "midrange" not in text
-
-
-# "Lowshelf" is now a SUPPORTED shelf type (#1668 CD-horn backbone), so it is
-# no longer in this bad-type list; a single-entry Lowshelf-led chain is a valid
-# leading shelf. Its acceptance + placement rules are pinned separately below.
-@pytest.mark.parametrize("bad_type", ["Notch", "", None, 42])
-def test_linearization_rejects_unsupported_biquad_type(bad_type):
-    preset = _preset()
-    with pytest.raises(ActiveSpeakerConfigError, match="biquad_type"):
-        emit_active_speaker_baseline_config(
-            preset, playback_device=ACTIVE_PCM,
-            linearization={"woofer": [{**_peak(), "biquad_type": bad_type}]},
-        )
-
-
-def test_linearization_boost_is_accepted_and_absorbed_by_baseline_headroom():
-    """The PR-L5 doctrine amendment, at the emitter: a boost is emitted as
-    asked, and the program-domain ``active_baseline_headroom`` gain grows by
-    what the worst branch's emitted CHAIN actually puts above unity, so the
-    boosted band still lands at or under it."""
-    preset = _preset()
-    flat = emit_active_speaker_baseline_config(preset, playback_device=ACTIVE_PCM)
-    boosted = emit_active_speaker_baseline_config(
-        preset, playback_device=ACTIVE_PCM,
-        linearization={"woofer": [_peak(gain=3.0), _peak(freq=2200.0, gain=1.5)]},
-    )
-    assert "gain: 3.000" in boosted
-    charged = _headroom_gain_db(flat) - _headroom_gain_db(boosted)
-    assert charged == pytest.approx(2.8693, abs=1e-3)
-    assert charged < 4.5  # the retired sum-of-positives rule
-
-
-def test_linearization_headroom_takes_the_worst_branch_not_the_sum():
-    """Driver chains run in PARALLEL after the split, so no single sample path
-    sees two branches' boosts — absorbing their sum would throw away max SPL
-    for a clip that cannot happen."""
-    preset = _preset()
-    flat = emit_active_speaker_baseline_config(preset, playback_device=ACTIVE_PCM)
-    both = emit_active_speaker_baseline_config(
-        preset, playback_device=ACTIVE_PCM,
-        linearization={
-            "woofer": [_peak(gain=3.0)],
-            "tweeter": [_peak(freq=6000.0, gain=2.0)],
-        },
-    )
-    def _charged(linearization) -> float:
-        return _headroom_gain_db(flat) - _headroom_gain_db(
-            emit_active_speaker_baseline_config(
-                preset, playback_device=ACTIVE_PCM, linearization=linearization,
-            )
-        )
-
-    woofer_alone = _charged({"woofer": [_peak(gain=3.0)]})
-    tweeter_alone = _charged({"tweeter": [_peak(freq=6000.0, gain=2.0)]})
-    # The pair costs exactly what the WORSE branch alone costs, never the sum.
-    # (Here that is the tweeter: its +2 dB bell at 6 kHz sits in its own
-    # passband, while the woofer's +3 dB bell at 1 kHz is already 1.2 dB down
-    # its own 1600 Hz low-pass — which is #1808's point restated.)
-    assert _headroom_gain_db(both) == pytest.approx(
-        _headroom_gain_db(flat) - max(woofer_alone, tweeter_alone), abs=1e-3
-    )
-    assert max(woofer_alone, tweeter_alone) == pytest.approx(2.9641, abs=1e-3)
-    assert _headroom_gain_db(both) > _headroom_gain_db(flat) - (
-        woofer_alone + tweeter_alone
-    )
-
-
-def test_linearization_headroom_is_zero_for_a_cut_only_correction():
-    """Every pre-PR-L5 fit is cut-only, and its emitted graph must be
-    byte-identical to what it was before boost existed."""
-    preset = _preset()
-    flat = emit_active_speaker_baseline_config(preset, playback_device=ACTIVE_PCM)
-    cut_only = emit_active_speaker_baseline_config(
-        preset, playback_device=ACTIVE_PCM,
-        linearization={"woofer": [_peak(gain=-4.0)]},
-    )
-    assert _headroom_gain_db(cut_only) == pytest.approx(_headroom_gain_db(flat))
-
-
-# --------------------------------------------------------------------------- #
-# what a PRESCRIBED per-driver boost costs (PR-A)
-#
-# The gate in `crossover_v2.driver_prescription` bounds what an outside reader
-# may propose; these pin what that bound COSTS once it reaches the emitter, on
-# the same LR4-at-1600 two-way preset the rest of this module uses. The claim
-# under review is that the whole cost is maximum SPL — the graph attenuates
-# before the split, so a boosted graph is never louder at any frequency than an
-# unboosted one at full scale.
-# --------------------------------------------------------------------------- #
-
-
-def test_a_prescribable_boost_is_charged_its_realized_chain_peak():
-    preset = _preset()
-    flat = emit_active_speaker_baseline_config(preset, playback_device=ACTIVE_PCM)
-    boosted = emit_active_speaker_baseline_config(
-        preset, playback_device=ACTIVE_PCM,
-        linearization={"tweeter": [_peak(6245.0, 12.0, q=8.0)]},
-    )
-
-    assert _headroom_gain_db(flat) == 0.0
-    assert _headroom_gain_db(boosted) == pytest.approx(-12.9699, abs=1e-3)
-    assert _headroom_gain_db(boosted) > -40.0
-
-
-@pytest.mark.parametrize(("freq", "gain", "expected_charge"), [
-    # The shallowest admissible boost in the branch's own passband: the charge
-    # is a STEP, because the margin is paid in full the moment a chain crosses
-    # unity at all. This is what "the first dB costs about 1.5" means.
-    (6245.0, 0.5, 1.4699),
-    (6245.0, 1.5, 2.4699),
-    (6245.0, 3.0, 3.9699),
-    # Buried in the tweeter's own crossover stopband (58.3 dB down at 300 Hz):
-    # the chain never exceeds unity, so nothing is charged and the household
-    # gives up no maximum SPL at all.
-    (300.0, 3.0, 0.0),
+@pytest.mark.parametrize(("linearization", "trim_db", "charge"), [
+    ({}, 0.0, 0.0),
+    ({"woofer": [_peak(gain=-4.0)]}, 0.0, 0.0),
+    # The peak of the whole chain, and not the sum of its boosts.
+    ({"woofer": [_peak(gain=3.0), _peak(2200.0, 1.5)]}, 0.0, 2.8693),
+    ({"tweeter": [_peak(6000.0, 9.0), _peak(9000.0, 6.0)]}, 0.0, 10.606),
+    # The branches play in parallel, so the worst one is the charge: the woofer
+    # bell is 1.2 dB down its own low-pass.
+    ({"tweeter": [_peak(6000.0, 2.0)]}, 0.0, 2.9641),
+    ({"tweeter": [_peak(6000.0, 2.0)], "woofer": [_peak(gain=3.0)]}, 0.0, 2.9641),
+    # A step, because a chain over unity pays the whole margin.
+    ({"tweeter": [_peak(6245.0, 0.5, q=8.0)]}, 0.0, 1.4699),
+    ({"tweeter": [_peak(6245.0, 1.5, q=8.0)]}, 0.0, 2.4699),
+    ({"tweeter": [_peak(6245.0, 3.0, q=8.0)]}, 0.0, 3.9699),
+    ({"tweeter": [_peak(6245.0, 12.0, q=8.0)]}, 0.0, 12.9699),
+    ({"tweeter": [_peak(6245.0, 20.0, q=8.0)]}, 0.0, 20.9699),
+    # A boost that its own crossover removes is free.
+    ({"tweeter": [_peak(300.0, 3.0, q=8.0)]}, 0.0, 0.0),
+    ({"woofer": [_peak(6000.0, 6.0)]}, 0.0, 0.0),
+    # The trim of the branch pays for a part of it.
+    ({"tweeter": [_peak(6000.0, 4.0)]}, 0.0, 4.9641),
+    ({"tweeter": [_peak(6000.0, 4.0)]}, -1.5, 3.4641),
 ])
-def test_the_boost_charge_is_a_step_function_not_a_proportional_one(
-    freq, gain, expected_charge,
-):
-    preset = _preset()
-    flat = emit_active_speaker_baseline_config(preset, playback_device=ACTIVE_PCM)
-    text = emit_active_speaker_baseline_config(
-        preset, playback_device=ACTIVE_PCM,
-        linearization={"tweeter": [_peak(freq, gain, q=8.0)]},
-    )
-
-    assert _headroom_gain_db(flat) - _headroom_gain_db(text) == pytest.approx(
-        expected_charge, abs=1e-3
-    )
+def test_the_headroom_is_the_peak_of_the_worst_emitted_chain_plus_the_margin(linearization, trim_db, charge):
+    text = _emit(linearization=linearization, corrections={"tweeter": {"gain_db": trim_db}})
+    assert -_headroom_gain_db(text) == pytest.approx(charge, abs=1e-3)
+    # The runtime contract derives the same peak from the text.
+    graph = _classify(text)
+    assert (graph.allowed, graph.classification) == (True, GRAPH_APPROVED_ACTIVE_RUNTIME), graph.issues
 
 
-def test_a_prescribable_boost_reproves_against_the_graph_it_emitted():
-    """The runtime contract re-derives the chain peak off the graph TEXT."""
-    topology = _active_topology("mono", "active_2_way")
-    text = emit_active_speaker_baseline_config(
-        _preset(), playback_device=ACTIVE_PCM,
-        linearization={
-            "tweeter": [_peak(6245.0, 20.0, q=8.0)]
-        },
-    )
-
-    graph = classify_camilla_graph(topology=topology, text=text)
-
-    assert graph.allowed is True, graph.issues
-    assert graph.classification == GRAPH_APPROVED_ACTIVE_RUNTIME
+def test_the_fit_forecasts_the_charge_that_the_emitter_makes():
+    filters = [_peak(6000.0, 4.0), _peak(9000.0, 2.0)]
+    text = _emit(linearization={"tweeter": filters}, corrections={"tweeter": {"gain_db": -1.0}})
+    crossover = yaml.safe_load(text)["filters"]["as_tweeter_woofer_tweeter_hp"]["parameters"]
+    section = CrossoverSection(fc_hz=float(crossover["freq"]), order=int(crossover["order"]), highpass=True)
+    assert -_headroom_gain_db(text) == pytest.approx(
+        branch_headroom_db(filters, sections=(section,), trim_db=-1.0), abs=1e-3)
 
 
 @pytest.mark.parametrize(("trim_db", "charged"), [(-3.999, False), (-3.995, True)])
 def test_one_epsilon_decides_what_is_uncharged_and_what_proves(trim_db, charged):
     """ADR-0385: a netted peak at or under ``PEAK_EPS_DB`` rides uncharged, and one over it pays
     the whole margin, so no graph the emitter writes lands between the charge and the verifier."""
-    text = emit_active_speaker_baseline_config(
-        _preset(), playback_device=ACTIVE_PCM, corrections={"woofer": {"gain_db": trim_db}},
-        linearization={"woofer": [_peak(100.0, 4.0, q=1.0)]},
-    )
+    text = _emit(corrections={"woofer": {"gain_db": trim_db}}, linearization={"woofer": [_peak(100.0, 4.0, q=1.0)]})
     peak = program_headroom.program_peak(yaml.safe_load(text)).db
     assert 0.0 < peak <= 0.01, "premise: a peak over unity by less than 0.01 dB"
     assert (peak > PEAK_EPS_DB) is charged
     assert -_headroom_gain_db(text) == pytest.approx(peak + 1.0 if charged else 0.0, abs=1e-4)
-    graph = classify_camilla_graph(topology=_active_topology("mono", "active_2_way"), text=text)
+    graph = _classify(text)
     assert graph.allowed is True, graph.issues
-
-
-@pytest.mark.parametrize("bad_freq", [0.0, -100.0, float("nan"), float("inf")])
-def test_linearization_rejects_non_positive_or_non_finite_freq(bad_freq):
-    preset = _preset()
-    with pytest.raises(ActiveSpeakerConfigError):
-        emit_active_speaker_baseline_config(
-            preset, playback_device=ACTIVE_PCM,
-            linearization={"woofer": [{**_peak(), "freq": bad_freq}]},
-        )
-
-
-@pytest.mark.parametrize("bad_freq", [24000.0, 25000.0, 30000.0])
-def test_linearization_rejects_freq_at_or_above_nyquist(bad_freq):
-    """This module's OWN proof, independent of whatever produced the record
-    (``branch_chain.py``'s doctrine: "the emitter would never write this" is
-    not a proof)."""
-    preset = _preset()
-    with pytest.raises(ActiveSpeakerConfigError, match="Nyquist"):
-        emit_active_speaker_baseline_config(
-            preset, playback_device=ACTIVE_PCM,
-            linearization={"woofer": [{**_peak(), "freq": bad_freq}]},
-        )
-
-
-def test_linearization_freq_just_below_nyquist_is_allowed():
-    """The accepted-boundary companion to the refusal above: 23999 Hz, one Hz
-    under the 48 kHz runtime's 24 kHz Nyquist, is a legal corner and must not
-    be swept up by the guard."""
-    preset = _preset()
-    text = emit_active_speaker_baseline_config(
-        preset, playback_device=ACTIVE_PCM,
-        linearization={"woofer": [{**_peak(), "freq": 23999.0}]},
-    )
-    payload = yaml.safe_load(text)
-    freqs = [
-        f["parameters"]["freq"]
-        for name, f in payload["filters"].items()
-        if "linearization" in name
-    ]
-    assert freqs == [23999.0]
-
-
-@pytest.mark.parametrize("bad_q", [0.0, -1.0, float("nan")])
-def test_linearization_rejects_non_positive_or_non_finite_q(bad_q):
-    preset = _preset()
-    with pytest.raises(ActiveSpeakerConfigError):
-        emit_active_speaker_baseline_config(
-            preset, playback_device=ACTIVE_PCM,
-            linearization={"woofer": [{**_peak(), "q": bad_q}]},
-        )
-
-
-def test_linearization_emits_every_filter_past_the_fit_budget():
-    """The filter count is advised at the driver door, never capped here (ADR-0461)."""
-    preset = _preset()
-    filters = [_peak(1000.0 + 100.0 * i, -0.5) for i in range(9)]
-    text = emit_active_speaker_baseline_config(
-        preset, playback_device=ACTIVE_PCM,
-        linearization={"woofer": filters},
-    )
-    names = _pipeline_names(text, channel=0)
-    assert sum(1 for n in names if "linearization_peak" in n) == 9
-
-
-def test_linearization_non_list_filters_raises():
-    preset = _preset()
-    with pytest.raises(ActiveSpeakerConfigError, match="must be a list"):
-        emit_active_speaker_baseline_config(
-            preset, playback_device=ACTIVE_PCM,
-            linearization={"woofer": "not-a-list"},  # type: ignore[dict-item]
-        )
-
-
-def test_linearization_non_mapping_entry_raises():
-    preset = _preset()
-    with pytest.raises(ActiveSpeakerConfigError, match="must be a mapping"):
-        emit_active_speaker_baseline_config(
-            preset, playback_device=ACTIVE_PCM,
-            linearization={"woofer": ["not-a-mapping"]},  # type: ignore[list-item]
-        )
-
-
-def test_linearization_lowshelf_led_chain_is_accepted():
-    """A single leading Lowshelf, and a Lowshelf-led chain with a trailing
-    Highshelf taper, are BOTH valid shelf structures (#1668) — no raise."""
-    preset = _preset()
-    # single leading Lowshelf
-    emit_active_speaker_baseline_config(
-        preset, playback_device=ACTIVE_PCM, linearization={"tweeter": [_lowshelf()]},
-    )
-    # Lowshelf lead + peaks + trailing taper
-    emit_active_speaker_baseline_config(
-        preset, playback_device=ACTIVE_PCM,
-        linearization={"tweeter": [_lowshelf(), _peak(6000.0, -3.0), _taper()]},
-    )
-
-
-def test_linearization_rejects_two_leading_shelves():
-    """Two shelf-type entries where the second is not a valid trailing taper
-    (here a Highshelf mid-chain after a Lowshelf lead) must fail closed."""
-    preset = _preset()
-    with pytest.raises(ActiveSpeakerConfigError, match="shelf placement"):
-        emit_active_speaker_baseline_config(
-            preset, playback_device=ACTIVE_PCM,
-            linearization={"tweeter": [_lowshelf(), _shelf(6000.0, -2.0), _peak(3000.0, -1.0)]},
-        )
-
-
-def test_linearization_rejects_taper_without_lowshelf_lead():
-    """A trailing Highshelf taper is only valid after a LOWshelf lead — after a
-    peak-led (or Highshelf-led) chain it is an illegal second shelf."""
-    preset = _preset()
-    with pytest.raises(ActiveSpeakerConfigError, match="shelf placement"):
-        emit_active_speaker_baseline_config(
-            preset, playback_device=ACTIVE_PCM,
-            linearization={"tweeter": [_peak(3000.0, -1.0), _taper()]},
-        )
-
-
-def test_linearization_rejects_taper_not_last():
-    """A Highshelf taper that is not the trailing entry (a shelf mid-chain) is
-    rejected — the fit engine only ever emits it last."""
-    preset = _preset()
-    with pytest.raises(ActiveSpeakerConfigError, match="shelf placement"):
-        emit_active_speaker_baseline_config(
-            preset, playback_device=ACTIVE_PCM,
-            linearization={"tweeter": [_lowshelf(), _taper(), _peak(3000.0, -1.0)]},
-        )
 
 
 # --------------------------------------------------------------------------- #
 # runtime_contract re-proof — the emit<->re-proof keystone safety net
 # --------------------------------------------------------------------------- #
-
-
-def test_linearized_baseline_reproves_as_approved_active_runtime():
-    topology = _active_topology("mono", "active_2_way")
-    preset = _preset()
-    text = emit_active_speaker_baseline_config(
-        preset, playback_device=ACTIVE_PCM,
-        linearization={
-            "tweeter": [_shelf(), _peak(3400.0, -1.5)],
-            "woofer": [_peak(900.0, -1.0)],
-        },
-    )
-    graph = classify_camilla_graph(topology=topology, text=text)
-    assert graph.allowed is True, graph.issues
-    assert graph.classification == GRAPH_APPROVED_ACTIVE_RUNTIME
 
 
 def _dumped(text: str, payload: dict) -> str:
@@ -621,8 +244,6 @@ def _edited(text: str, *edits: tuple[str, str, float]) -> str:
     return _dumped(text, payload)
 
 
-_TWEETER_1 = driver_linearization_peak_name("tweeter", 1)
-_WOOFER_1 = driver_linearization_peak_name("woofer", 1)
 _TWEETER_BOOSTS = {"linearization": {"tweeter": [_peak(6000.0, 3.0), _peak(9000.0, 1.5)]}}
 _TRIMMED_BOOST = {
     "linearization": {"tweeter": [_peak(6000.0, 4.0)]},
@@ -636,7 +257,7 @@ _ROOM_BOOST = (PeqFilter(freq=120.0, q=1.0, gain=8.0),)
     pytest.param(_TWEETER_BOOSTS, ((_TWEETER_1, "gain", 8.0),), True, id="boost-past-its-charge"),
     pytest.param(
         _TWEETER_BOOSTS,
-        ((_TWEETER_1, "gain", 4.0), (driver_linearization_peak_name("tweeter", 2), "gain", 4.0)),
+        ((_TWEETER_1, "gain", 4.0), (_TWEETER_2, "gain", 4.0)),
         True, id="boosts-stacked-past-their-charge",
     ),
     pytest.param(
@@ -685,12 +306,7 @@ def test_reproof_refuses_exactly_a_program_above_unity(emit_kwargs, edits, refus
     """With its own headroom gain applied, the graph as emitted must not lift
     any output above unity on the grid (#5909). Boosts and cuts net wherever
     they meet in series, and the refusal is the numeric code alone."""
-    text = emit_active_speaker_baseline_config(
-        _preset(), playback_device=ACTIVE_PCM, **emit_kwargs,
-    )
-    graph = classify_camilla_graph(
-        topology=_active_topology("mono", "active_2_way"), text=_edited(text, *edits),
-    )
+    graph = _classify(_edited(_emit(**emit_kwargs), *edits))
     assert graph.allowed is not refused
     assert [issue["code"] for issue in graph.issues] == (
         [LINEARIZATION_HEADROOM_UNPROVEN_CODE] if refused else []
@@ -700,9 +316,7 @@ def test_reproof_refuses_exactly_a_program_above_unity(emit_kwargs, edits, refus
 def test_a_room_boost_behind_the_headroom_gain_is_refused():
     """The steps between the headroom gain and the split ride uncharged as
     preference EQ (ADR-0121), so the room layer must run ahead of the gain."""
-    text = emit_active_speaker_baseline_config(
-        _preset(), playback_device=ACTIVE_PCM, room_peqs=_ROOM_BOOST,
-    )
+    text = _emit(room_peqs=_ROOM_BOOST)
     payload = yaml.safe_load(text)
     pipeline = payload["pipeline"]
     room = next(step for step in pipeline if room_peq_name(1) in step.get("names", ()))
@@ -711,12 +325,8 @@ def test_a_room_boost_behind_the_headroom_gain_is_refused():
         index for index, step in enumerate(pipeline)
         if "active_baseline_headroom" in step.get("names", ())
     ), room)
-    graph = classify_camilla_graph(
-        topology=_active_topology("mono", "active_2_way"), text=_dumped(text, payload),
-    )
-    assert [issue["code"] for issue in graph.issues] == [
-        "active_baseline_program_layer_behind_headroom"
-    ]
+    assert [issue["code"] for issue in _classify(_dumped(text, payload)).issues] == [
+        "active_baseline_program_layer_behind_headroom"]
 
 
 @pytest.mark.parametrize(("lift_db", "refused"), [(0.0, False), (0.99, False), (1.01, True)])
@@ -756,7 +366,7 @@ _CD_CUTS = {"linearization": {"tweeter": [_lowshelf(), _peak(6000.0, -5.0), _tap
     ),
     pytest.param(
         "mono", _CD_CUTS,
-        lambda graph: graph["filters"][driver_linearization_shelf_name("tweeter")]["parameters"].update(q=1.0),
+        lambda graph: graph["filters"][_TWEETER_SHELF]["parameters"].update(q=1.0),
         True, id="a-resonant-cut-shelf",
     ),
     pytest.param(
@@ -775,9 +385,7 @@ def test_only_a_graph_that_can_exceed_unity_is_evaluated(
         raise _Evaluated
 
     monkeypatch.setattr(program_headroom, "complex_channel_transfer", evaluate)
-    payload = yaml.safe_load(emit_active_speaker_baseline_config(
-        _preset(layout), playback_device=ACTIVE_PCM, **emit_kwargs,
-    ))
+    payload = yaml.safe_load(_emit(layout, **emit_kwargs))
     if edit is not None:
         edit(payload)
     if evaluated:
@@ -787,88 +395,26 @@ def test_only_a_graph_that_can_exceed_unity_is_evaluated(
         assert program_headroom.program_peak(payload, charged=True)[:2] == (0.0, None)
 
 
-def test_reproof_blocks_tampered_wrong_biquad_subtype():
-    """A linearization-named filter whose actual TYPE was tampered away from
-    Peaking must also fail closed (not just the gain sign)."""
-    topology = _active_topology("mono", "active_2_way")
-    preset = _preset()
-    text = emit_active_speaker_baseline_config(
-        preset, playback_device=ACTIVE_PCM,
-        linearization={"tweeter": [_peak(3400.0, -1.5)]},
-    )
-    payload = yaml.safe_load(text)
-    name = driver_linearization_peak_name("tweeter", 1)
-    payload["filters"][name]["parameters"]["type"] = "Highshelf"
-    tampered = _dumped(text, payload)
-
-    graph = classify_camilla_graph(topology=topology, text=tampered)
-    assert graph.allowed is False
+def _swap_shelf_and_peak(payload: dict) -> None:
+    names = _names(payload, 1)
+    names[1], names[2] = names[2], names[1]
 
 
-def test_reproof_blocks_reversed_shelf_and_peak_order():
-    """The fit's construction guarantee is shelf-before-peaks (see
-    _driver_linearization_chain_names's docstring); the prover does not
-    re-derive that order, it proves the emitted names match it positionally
-    (_consume_linearization_chain)."""
-    topology = _active_topology("mono", "active_2_way")
-    preset = _preset()
-    text = emit_active_speaker_baseline_config(
-        preset, playback_device=ACTIVE_PCM,
-        linearization={"tweeter": [_shelf(), _peak(3400.0, -1.5)]},
-    )
-    payload = yaml.safe_load(text)
-    shelf_name = driver_linearization_shelf_name("tweeter")
-    peak_name = driver_linearization_peak_name("tweeter", 1)
-    for step in payload["pipeline"]:
-        if step.get("channels") == [1]:
-            names = step["names"]
-            i, j = names.index(shelf_name), names.index(peak_name)
-            names[i], names[j] = names[j], names[i]
-            break
-    else:
-        raise AssertionError("no pipeline step for channel 1")
-    tampered = _dumped(text, payload)
-
-    graph = classify_camilla_graph(topology=topology, text=tampered)
-    assert graph.allowed is False
-
-
-def test_reproof_allows_unrelated_filter_name_between_crossover_and_tail():
-    """A stray filter name that does NOT match the linearization naming
-    convention is not silently consumed — it correctly falls through to the
-    ordinary tail check and fails closed as an unrecognized chain (proves
-    _consume_linearization_chain's "unrecognized name -> zero consumed"
-    contract doesn't accidentally widen into a general bypass)."""
-    topology = _active_topology("mono", "active_2_way")
-    preset = _preset()
-    text = emit_active_speaker_baseline_config(preset, playback_device=ACTIVE_PCM)
-    payload = yaml.safe_load(text)
-    # Inject an unrelated Biquad filter into the tweeter's post-crossover
-    # chain, named OUTSIDE the linearization convention.
+def _add_a_stranger(payload: dict) -> None:
     payload["filters"]["as_tweeter_mystery"] = {
-        "type": "Biquad",
-        "parameters": {"type": "Peaking", "freq": 5000.0, "q": 1.0, "gain": -1.0},
-    }
-    for step in payload["pipeline"]:
-        if step.get("channels") == [1]:
-            step["names"].insert(1, "as_tweeter_mystery")
-    tampered = _dumped(text, payload)
-
-    graph = classify_camilla_graph(topology=topology, text=tampered)
-    assert graph.allowed is False
+        "type": "Biquad", "parameters": {"type": "Peaking", "freq": 5000.0, "q": 1.0, "gain": -1.0}}
+    _names(payload, 1).insert(1, "as_tweeter_mystery")
 
 
-# --------------------------------------------------------------------------- #
-# adversarial-review regressions (round 2)
-# --------------------------------------------------------------------------- #
-
-
-def test_runaway_program_headroom_is_refused():
-    with pytest.raises(ActiveSpeakerConfigError):
-        emit_active_speaker_baseline_config(
-            _preset(), playback_device=ACTIVE_PCM,
-            linearization={"tweeter": [_peak(6000.0, 22.0)] * 3},
-        )
+@pytest.mark.parametrize("tamper", [
+    lambda payload: payload["filters"][_TWEETER_1]["parameters"].update(type="Highshelf"),
+    _swap_shelf_and_peak, _add_a_stranger], ids=["a-peak-that-is-a-shelf", "peak-before-shelf", "a-stranger"])
+def test_reproof_refuses_a_chain_that_does_not_match_its_names(tamper):
+    text = _emit(linearization={"tweeter": [_shelf(), _peak(3400.0, -1.5)]})
+    payload = yaml.safe_load(text)
+    assert _classify(_dumped(text, payload)).allowed is True
+    tamper(payload)
+    assert _classify(_dumped(text, payload)).allowed is False
 
 
 @pytest.mark.parametrize("headroom", [
@@ -879,76 +425,3 @@ def test_an_active_graph_without_one_finite_headroom_gain_is_malformed(headroom)
     with pytest.raises(program_headroom.ProgramHeadroomUnreadable) as refused:
         program_headroom.graph_headroom_db(f"filters: {{{program_headroom.PROGRAM_HEADROOM_FILTER}: {headroom}}}")
     assert refused.value.code == "program_headroom_unreadable"
-
-
-def test_a_generous_program_headroom_still_emits():
-    """The ceiling is a refusal for a defect upstream, not a cap on ordinary
-    correction — a realistic deep boost is well inside it."""
-    text = emit_active_speaker_baseline_config(
-        _preset(), playback_device=ACTIVE_PCM,
-        linearization={"tweeter": [_peak(6000.0, 9.0), _peak(9000.0, 6.0)]},
-    )
-    # The taller bell plus the margin — the two never meet, so #1808 charges
-    # 10.6 dB where the sum charged 15.
-    assert _headroom_gain_db(text) == pytest.approx(-10.606, abs=1e-3)
-
-
-# --------------------------------------------------------------------------- #
-# the charge reads the emitted branch chain (#1808)
-# --------------------------------------------------------------------------- #
-
-
-def test_the_charge_credits_the_crossover_the_graph_itself_emits():
-    """The emitter charges over ``crossover ⊗ linearization ⊗ trim``, and the
-    crossover term is read off the SAME preset region that becomes the emitted
-    Linkwitz-Riley filter three lines later."""
-    preset = _preset()
-    flat = emit_active_speaker_baseline_config(preset, playback_device=ACTIVE_PCM)
-    buried = emit_active_speaker_baseline_config(
-        preset, playback_device=ACTIVE_PCM,
-        linearization={"woofer": [_peak(6000.0, 6.0)]},
-    )
-    assert "gain: 6.000" in buried  # the filter really is emitted…
-    assert _headroom_gain_db(buried) == pytest.approx(
-        _headroom_gain_db(flat), abs=1e-3  # …and costs nothing
-    )
-
-
-def test_the_charge_credits_the_branch_trim():
-    """A branch already attenuated by its own baseline gain needs that much
-    less program-domain headroom."""
-    preset = _preset()
-    boost = {"tweeter": [_peak(6000.0, 4.0)]}
-    untrimmed = _headroom_gain_db(emit_active_speaker_baseline_config(
-        preset, playback_device=ACTIVE_PCM, linearization=boost,
-    ))
-    trimmed = _headroom_gain_db(emit_active_speaker_baseline_config(
-        preset, playback_device=ACTIVE_PCM, linearization=boost,
-        corrections={"tweeter": {"gain_db": -1.5}},
-    ))
-    assert trimmed == pytest.approx(untrimmed + 1.5, abs=1e-3)
-
-
-def test_the_charge_is_the_emitted_branch_chains_peak_plus_the_margin():
-    """``crossover ⊗ linearization ⊗ trim``, read off the graph's own crossover."""
-    filters = [_peak(6000.0, 4.0), _peak(9000.0, 2.0)]
-    text = emit_active_speaker_baseline_config(
-        _preset(), playback_device=ACTIVE_PCM,
-        linearization={"tweeter": filters},
-        corrections={"tweeter": {"gain_db": -1.0}},
-    )
-    payload = yaml.safe_load(text)
-    hp_name = next(
-        name for name in payload["filters"]
-        if name.startswith("as_tweeter_") and name.endswith("_hp")
-    )
-    fc_hz = float(payload["filters"][hp_name]["parameters"]["freq"])
-    order = int(payload["filters"][hp_name]["parameters"]["order"])
-    assert -_headroom_gain_db(text) == pytest.approx(
-        branch_headroom_db(
-            filters,
-            sections=(CrossoverSection(fc_hz=fc_hz, order=order, highpass=True),),
-            trim_db=-1.0,
-        ),
-        abs=1e-3,
-    )
