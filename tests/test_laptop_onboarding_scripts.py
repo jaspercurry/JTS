@@ -201,9 +201,6 @@ case "$cmd" in
     printf '%s\n' "${FAKE_SETTLE_SECONDS:-0}"
     exit "${FAKE_SETTLE_RC:-0}"
     ;;
-  *assets/app.css*)
-    exit "${FAKE_ASSET_RC:-0}"
-    ;;
   *jts-surface*)
     eval "$cmd"
     ;;
@@ -245,6 +242,11 @@ FAKE_CURL = r"""#!/usr/bin/env bash
 url="${*: -1}"
 printf 'CURL %s\n' "$*" >> "$FAKE_LOG"
 if [[ "$url" == "${FAKE_DEAD_URL:-}" ]]; then printf 000; exit 7; fi
+if [[ "$url" == */system/ ]]; then
+  # The page links the stylesheet under the installed commit.
+  printf '<link href="/assets/app.css?v=%s">' "${FAKE_ASSET_SHA-$(git describe --always --dirty)}"
+  exit 0
+fi
 printf 200
 """
 
@@ -883,14 +885,14 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
         )
         base = "http://127.0.0.1"
         for label, overrides, expect_rc, probed in (
-            ("full", {}, 0, 6),
-            ("streambox", {"FAKE_INSTALL_PROFILE": "streambox"}, 0, 6),
-            ("dead page", {"FAKE_DEAD_URL": f"{base}/spotify/"}, 1, 30),
+            ("full", {}, 0, 7),
+            ("streambox", {"FAKE_INSTALL_PROFILE": "streambox"}, 0, 7),
+            ("dead page", {"FAKE_DEAD_URL": f"{base}/spotify/"}, 1, 35),
             ("no profile", {"FAKE_INSTALL_PROFILE": "other"}, 1, 0),
-            ("old stylesheet", {"FAKE_ASSET_RC": "1"}, 1, 6),
-            ("old manifest", {"FAKE_INSTALLED_SHA": "0" * 40}, 1, 6),
-            ("dead control", {"FAKE_DEAD_URL": f"{base}:8780/healthz"}, 1, 30),
-            ("killed daemon", {"FAKE_JOURNAL": killed}, 1, 6),
+            ("old stylesheet", {"FAKE_ASSET_SHA": "0" * 9}, 1, 35),
+            ("old manifest", {"FAKE_INSTALLED_SHA": "0" * 40}, 1, 7),
+            ("dead control", {"FAKE_DEAD_URL": f"{base}:8780/healthz"}, 1, 35),
+            ("killed daemon", {"FAKE_JOURNAL": killed}, 1, 7),
         ):
             with self.subTest(label):
                 fake = FakeRemote(self)

@@ -333,20 +333,21 @@ deploy_fail() {
 }
 
 # Each path must answer 200 as a browser reaches it: nginx, then a socket-activated wizard, or
-# jasper-control behind its host guard, under the speaker's own name. The retries cover a restart
-# and a cold start of the wizard.
+# jasper-control behind its host guard, under the speaker's own name. The /system/ page must link the
+# stylesheet of this build. The retries cover a restart and a cold start of the wizard.
 verify_surface() {
-    local body
-    echo "==> Verifying management surface (Host: ${HOSTNAME_FOR_INSTALL}): $*"
+    local body css="/assets/app.css?v=${SHA}${DIRTY}"
+    echo "==> Verifying management surface (Host: ${HOSTNAME_FOR_INSTALL}): $*, and ${css}"
     remote_body body \
-        'host="$1"; shift; n=5' \
-        'while :; do bad=""; for u in "$@"; do code=$(curl -s -o /dev/null -w "%{http_code}" -m 4 -H "Host: $host" "http://127.0.0.1$u") || code=000; [ "$code" = 200 ] || bad="$bad $u=$code"; done; [ -n "$bad" ] || exit 0; n=$(( n - 1 )); [ "$n" -gt 0 ] || break; sleep 3; done' \
+        'host="$1"; css="$2"; shift 2; n=5' \
+        'get() { curl -s -m 4 -H "Host: $host" "$@"; }' \
+        'while :; do bad=""; for u in "$@"; do code=$(get -o /dev/null -w "%{http_code}" "http://127.0.0.1$u") || code=000; [ "$code" = 200 ] || bad="$bad $u=$code"; done; get -f http://127.0.0.1/system/ | grep -Fq "$css" || bad="$bad /system/=not_this_build"; [ -n "$bad" ] || exit 0; n=$(( n - 1 )); [ "$n" -gt 0 ] || break; sleep 3; done' \
         'echo "event=deploy.surface_probe status=fail$bad" >&2; exit 1'
-    ssh_remote "$(remote_sh jts-surface "$body" "$HOSTNAME_FOR_INSTALL" "$@")" || \
+    ssh_remote "$(remote_sh jts-surface "$body" "$HOSTNAME_FOR_INSTALL" "${css}\"" "$@")" || \
         deploy_fail 1 \
-            "DEPLOY VERIFICATION FAILED: the management surface is not" \
-            "answering at http://${HOSTNAME_FOR_INSTALL}/ (codes above)."
-    echo "  ✓ all answer 200 via nginx"
+            "DEPLOY VERIFICATION FAILED: the management surface at" \
+            "http://${HOSTNAME_FOR_INSTALL}/ does not answer, or is not of this build (see above)."
+    echo "  ✓ all answer 200 via nginx, and /system/ is of this build"
 }
 
 # Prints what the OOM killer took in the install window, also when the install succeeded, and sets
@@ -775,19 +776,6 @@ esac
 echo "==> Installed profile: ${REMOTE_INSTALL_PROFILE}"
 
 verify_surface :8780/healthz / /system/data.json /sources/state /sound/speaker/ /spotify/
-
-# The HTML page carries the stylesheet's cache key, which /system/data.json does not: it must be that
-# of this build. The retries cover a cold start of the wizard.
-echo "==> Verifying Status asset version (${SHA}${DIRTY})"
-asset_probe="for attempt in 1 2 3 4 5; do \
-curl -fsS -m 4 \
--H $(shell_quote "Host: ${HOSTNAME_FOR_INSTALL}") \
-http://127.0.0.1/system/ | grep -Fq $(shell_quote "/assets/app.css?v=${SHA}${DIRTY}\"") && exit 0; \
-sleep 3; done; exit 1"
-ssh_remote "$asset_probe" || deploy_fail 1 \
-    "DEPLOY VERIFICATION FAILED: /system/ does not answer with the current asset version." \
-    "Expected /assets/app.css?v=${SHA}${DIRTY}"
-echo "  ✓ /system/ advertises current design assets"
 
 verify_manifest_advanced "$BUILD_MANIFEST"
 HEALTH_START_EPOCH="$(ssh_remote 'date +%s' 2>/dev/null | tr -dc '0-9')" || true
