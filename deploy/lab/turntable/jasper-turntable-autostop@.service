@@ -21,8 +21,6 @@ ExecStart=/usr/bin/python3 /opt/jasper/jasper/turntable/jts_turntable.py --port 
 # Above the worst case of the retry loop, 70.5 s. The sum is beside AUTOSTOP_ATTEMPTS in
 # jts_turntable.py.
 TimeoutStartSec=90s
-StandardOutput=journal
-StandardError=journal
 
 CapabilityBoundingSet=
 AmbientCapabilities=

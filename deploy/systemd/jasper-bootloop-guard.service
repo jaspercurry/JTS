@@ -18,8 +18,6 @@ ExecStart=/usr/local/sbin/jasper-bootloop-guard --reason systemd
 # The script always exits 0, no unit Requires= this one, and a hang must not hold the
 # boot for long.
 TimeoutStartSec=20
-StandardOutput=journal
-StandardError=journal
 
 [Install]
 WantedBy=multi-user.target

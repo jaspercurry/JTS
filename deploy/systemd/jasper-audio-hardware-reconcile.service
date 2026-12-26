@@ -26,8 +26,6 @@ ExecCondition=/usr/local/sbin/jasper-audio-hardware-reconcile --reason unit-star
 # is unknown here. The callers log it (event=restart_broker.request,
 # event=audio_hardware_hotplug.*). See #2828.
 ExecStart=/usr/local/sbin/jasper-audio-hardware-reconcile --reason unit-start
-StandardOutput=journal
-StandardError=journal
 
 [Install]
 WantedBy=multi-user.target

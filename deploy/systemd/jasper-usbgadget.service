@@ -56,8 +56,6 @@ ExecStopPost=-/sbin/rmmod usb_f_uac2
 ExecStopPost=-/sbin/rmmod u_ether
 ExecStopPost=-/sbin/rmmod u_audio
 ExecStopPost=-/sbin/rmmod libcomposite
-StandardOutput=journal
-StandardError=journal
 
 [Install]
 WantedBy=multi-user.target

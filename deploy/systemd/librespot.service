@@ -63,8 +63,6 @@ RestartMaxDelaySec=60
 MemoryHigh=150M
 MemoryMax=200M
 Nice=-5
-StandardOutput=journal
-StandardError=journal
 
 [Install]
 WantedBy=multi-user.target

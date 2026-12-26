@@ -25,8 +25,6 @@ ExecStart=/opt/jasper/.venv/bin/jasper-wiim-remote-ce
 # One BlueZ read and one connection update, 5 s at most each. RuntimeMaxSec= has no
 # effect on Type=oneshot.
 TimeoutStartSec=20
-StandardOutput=journal
-StandardError=journal
 
 NoNewPrivileges=true
 ProtectSystem=strict

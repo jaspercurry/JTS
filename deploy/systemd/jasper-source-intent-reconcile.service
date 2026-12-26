@@ -27,8 +27,6 @@ RuntimeDirectoryPreserve=yes
 TimeoutStartSec=2027
 # No Restart=: malformed intent or a hardware failure must park after one visible
 # pass. Boot, a deploy, a role change or the next household action tries again.
-StandardOutput=journal
-StandardError=journal
 
 [Install]
 WantedBy=multi-user.target

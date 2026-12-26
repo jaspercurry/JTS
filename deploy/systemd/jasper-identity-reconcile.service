@@ -13,8 +13,6 @@ Type=oneshot
 ExecStart=/usr/local/sbin/jasper-identity-reconcile --reason systemd
 # A few subprocesses (hostname, busctl, grep). Slower means that D-Bus is wedged.
 TimeoutStartSec=30
-StandardOutput=journal
-StandardError=journal
 # Drops systemd's own info lines about each timed run; the script's lines go out
 # at notice and stay.
 SyslogLevel=notice

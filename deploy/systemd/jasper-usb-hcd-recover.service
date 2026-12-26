@@ -21,8 +21,6 @@ Nice=10
 RuntimeDirectory=jasper-usb-hcd-recover
 RuntimeDirectoryMode=0700
 RuntimeDirectoryPreserve=yes
-StandardOutput=journal
-StandardError=journal
 
 # Root, because the driver's unbind and bind attributes are 0200 files of root. No
 # capability is needed for that.

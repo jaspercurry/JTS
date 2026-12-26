@@ -26,8 +26,6 @@ SupplementaryGroups=audio
 CapabilityBoundingSet=
 SystemCallFilter=@system-service
 NoNewPrivileges=true
-StandardOutput=journal
-StandardError=journal
 
 [Install]
 WantedBy=multi-user.target

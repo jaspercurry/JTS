@@ -17,8 +17,6 @@ RemainAfterExit=yes
 TimeoutStartSec=90
 EnvironmentFile=-/etc/jasper/jasper.env
 ExecStart=/opt/jasper/.venv/bin/jasper-aec-init
-StandardOutput=journal
-StandardError=journal
 
 [Install]
 WantedBy=multi-user.target

@@ -20,6 +20,4 @@ MemoryMax=256M
 # With `--out` the doctor exits 0 also when checks fail, so a report with failures
 # does not make this unit `failed`.
 ExecStart=/opt/jasper/.venv/bin/jasper-doctor --probe --json --out /run/jasper-control/doctor-result.json
-StandardOutput=journal
-StandardError=journal
 # Started on demand by /system/diagnostics.

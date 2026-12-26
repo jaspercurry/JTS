@@ -18,8 +18,6 @@ Type=oneshot
 TimeoutStartSec=210
 EnvironmentFile=-/etc/jasper/jasper.env
 ExecStart=/usr/local/sbin/jasper-aec-reconcile --reason systemd
-StandardOutput=journal
-StandardError=journal
 
 [Install]
 WantedBy=multi-user.target
