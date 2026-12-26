@@ -12,7 +12,7 @@ import types
 
 import pytest
 
-from jasper.identity.speaker_name import DEFAULT_SPEAKER_NAME, SpeakerNameError
+from jasper.identity.speaker_name import SpeakerNameError
 from jasper.web import speaker_setup
 
 from ._log_events import event_fields, event_records
@@ -75,11 +75,6 @@ def test_speaker_page_loads_es_module_not_inline_script():
     before_module = out.split('<script type="module"')[0]
     assert "jtsConfirm(" not in before_module
     assert "addEventListener" not in before_module
-
-
-def test_speaker_page_passes_default_via_data_attr_not_inline_js():
-    out = _render()
-    assert 'data-default="' + DEFAULT_SPEAKER_NAME + '"' in out
 
 
 def test_speaker_current_name_is_escaped_into_value():

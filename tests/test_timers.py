@@ -169,7 +169,6 @@ async def test_scheduler_starts_empty_on_a_damaged_store(db_path, page):
 
 
 @pytest.mark.parametrize("sql", [
-    pytest.param("UPDATE timers SET label = CAST(x'ff' AS TEXT)", id="label"),
     pytest.param("UPDATE timers SET fire_at = 'soon'", id="time"),
     pytest.param("ALTER TABLE timers RENAME COLUMN label TO l_bel", id="column"),
 ])
@@ -180,6 +179,15 @@ def test_a_store_with_damage_that_sqlite_calls_good_is_replaced(db_path, sql):
         other.execute(sql)
     with closing(TimerStore(db_path)) as store:
         assert store.all() == []
+
+
+def test_a_damaged_letter_in_a_label_costs_no_timer(db_path):
+    with closing(TimerStore(db_path)) as store:
+        store.add(Timer(id="abc", label="tea", fire_at=1.0, total_seconds=1, created_at=0.0))
+    with closing(sqlite3.connect(db_path, isolation_level=None)) as other:
+        other.execute("UPDATE timers SET label = CAST(x'74ff61' AS TEXT)")
+    with closing(TimerStore(db_path)) as store:
+        assert [t.label for t in store.all()] == ["t\ufffda"]
 
 
 async def test_a_busy_store_is_kept_and_timers_run_from_memory(db_path, monkeypatch):

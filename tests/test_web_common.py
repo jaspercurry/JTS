@@ -330,13 +330,13 @@ def test_an_env_edit_keeps_what_another_writer_added(tmp_path):
     assert not path.exists()
 
 
-def test_an_env_edit_refuses_a_file_that_reads_as_empty(tmp_path):
+def test_an_env_edit_repairs_a_file_that_reads_as_empty(tmp_path):
     path = tmp_path / "damaged.env"
-    path.write_bytes(b"MINE=\xff\n")
+    path.write_bytes(b"THEIRS=a\xff\n")
     before = read_env_file(str(path))
     assert before == {}
-    with pytest.raises(_common.Refused):
-        _common.save_env_edit(str(path), before, {}, mode=0o640, owner="t")
+    _common.save_env_edit(str(path), before, {"MINE": "new"}, mode=0o640, owner="t")
+    assert read_env_file(str(path)) == {"THEIRS": "a\ufffd", "MINE": "new"}
 
 
 # ----------------------------------------------------------------------

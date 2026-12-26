@@ -898,7 +898,7 @@ REASON_REGISTRY: dict[str, ReasonSpec] = {
     REASON_MEASUREMENT_OUTPUT_MUTED: ReasonSpec(
         REASON_MEASUREMENT_OUTPUT_MUTED, TEMPLATE_HARD_STOP, 0,
         "The speaker is muted. Raise the speaker volume above zero, then measure again.",
-        own_action={"id": "raise_volume", "label": "Raise speaker volume above zero", "href": "/sound/"},
+        own_action={"id": "raise_volume", "label": "Raise speaker volume above zero", "href": "/"},
     ),
     REASON_PROTECTION_SWEEP_TOO_LOW: ReasonSpec(
         REASON_PROTECTION_SWEEP_TOO_LOW, TEMPLATE_HARD_STOP, 0,

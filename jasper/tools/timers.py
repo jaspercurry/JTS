@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 import sqlite3
 import time
 import uuid
@@ -23,16 +22,12 @@ from dataclasses import dataclass
 from typing import Awaitable, Callable
 
 from jasper.platform.log_event import log_event
+from jasper.platform.sqlite_store import open_or_replace
 
 logger = logging.getLogger("jasper.timers")
 
 
 DEFAULT_DB_PATH = "/var/lib/jasper/timers.db"
-_DISK_REFUSED = frozenset({
-    sqlite3.SQLITE_BUSY, sqlite3.SQLITE_CANTOPEN, sqlite3.SQLITE_FULL,
-    sqlite3.SQLITE_IOERR, sqlite3.SQLITE_LOCKED, sqlite3.SQLITE_NOMEM,
-    sqlite3.SQLITE_PERM, sqlite3.SQLITE_READONLY,
-})
 
 
 @dataclass
@@ -76,48 +71,26 @@ class TimerStore:
 
     def __init__(self, db_path: str = DEFAULT_DB_PATH):
         try:
-            os.makedirs(os.path.dirname(db_path) or ".", exist_ok=True)
-            if not self._open(db_path):
-                log_event(
-                    logger, "timers.store_replaced", level=logging.WARNING, path=db_path,
-                )
-                self.close()
-                os.unlink(db_path)
-                self._open(db_path)
+            self._conn = open_or_replace(db_path, self._setup)
         except (OSError, sqlite3.Error) as e:
             # Voice must start. New timers ring, but a restart loses them.
             log_event(
                 logger, "timers.store_in_memory", level=logging.WARNING,
                 path=db_path, error=e,
             )
-            self._open(":memory:")
+            self._conn = open_or_replace(":memory:", self._setup)
 
-    def _open(self, db_path: str) -> bool:
-        """False when the file is damaged. A busy, read-only or full disk raises
-        instead: the timers in that file are still good."""
-        # isolation_level=None is autocommit.
-        self._conn = sqlite3.connect(db_path, isolation_level=None)
-        try:
-            self._conn.execute(
-                "CREATE TABLE IF NOT EXISTS timers ("
-                "  id TEXT PRIMARY KEY,"
-                "  label TEXT,"
-                "  fire_at REAL NOT NULL,"
-                "  total_seconds INTEGER NOT NULL,"
-                "  created_at REAL NOT NULL"
-                ")"
-            )
-            # The check reads every page. It does not read the text or the types.
-            self.all()
-            return self._conn.execute("PRAGMA integrity_check(1)").fetchone() == ("ok",)
-        except sqlite3.Error as e:
-            # The low byte is the primary result code. The sqlite3 module sets
-            # none on its own errors, such as text that is not UTF-8.
-            if getattr(e, "sqlite_errorcode", 0) & 0xFF in _DISK_REFUSED:
-                raise
-            return False
-        except (TypeError, ValueError):
-            return False
+    def _setup(self, conn: sqlite3.Connection) -> None:
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS timers ("
+            "  id TEXT PRIMARY KEY,"
+            "  label TEXT,"
+            "  fire_at REAL NOT NULL,"
+            "  total_seconds INTEGER NOT NULL,"
+            "  created_at REAL NOT NULL"
+            ")"
+        )
+        self._rows(conn)
 
     def _write(self, sql: str, params: tuple) -> None:
         """A disk that refuses the write must not stop a timer: it still rings,
@@ -143,7 +116,11 @@ class TimerStore:
         self._write("DELETE FROM timers WHERE id = ?", (timer_id,))
 
     def all(self) -> list[Timer]:
-        rows = self._conn.execute(
+        return self._rows(self._conn)
+
+    @staticmethod
+    def _rows(conn: sqlite3.Connection) -> list[Timer]:
+        rows = conn.execute(
             "SELECT id, label, fire_at, total_seconds, created_at "
             "FROM timers ORDER BY fire_at"
         ).fetchall()

@@ -48,8 +48,6 @@ logger = logging.getLogger("jasper.voice.wake_models")
 # The jasper-voice unit sources this AFTER /etc/jasper/jasper.env, so
 # wizard-written values win over operator-managed defaults.
 WAKE_MODEL_FILE = WAKE_MODEL_ENV_PATH
-#: Also the header of jasper-control's sensitivity-slider write
-#: (JASPER_WAKE_THRESHOLD), which the /assistant/wake/ page drives too.
 WAKE_MODEL_ENV_OWNER = "jasper.voice.wake_models; change it at /assistant/wake/ or with jasper-settings"
 
 # Under /var/lib so the files survive a reinstall, which rewrites /opt/jasper.

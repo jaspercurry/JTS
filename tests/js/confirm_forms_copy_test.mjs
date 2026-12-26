@@ -62,7 +62,7 @@ for (const { dataset = {}, method = "post", ok, prevented = false, posts, busy }
 
 let onSubmit;
 const nameForm = {
-  dataset: { default: "JTS" }, addEventListener: (_type, fn) => { onSubmit = fn; },
+  dataset: {}, addEventListener: (_type, fn) => { onSubmit = fn; },
 };
 const nameBox = { value: "Den", defaultValue: "Den" };
 globalThis.document = {
@@ -71,8 +71,9 @@ globalThis.document = {
 await loadEsm(repoPath("deploy/assets/speaker/js/main.js"), {
   stripImports: true, guardNoImports: true, prelude: "const wireConfirmForms = () => {};",
 });
-for (const [saved, asks] of [["JTS", true], ["Den", false]]) {
+for (const [saved, typed, asks] of [["JTS", "Den", true], ["Den", "Den", false], ["Den", " ", false]]) {
   nameForm.dataset.saved = saved;
+  nameBox.value = typed;
   onSubmit();
   assert.equal("confirm" in nameForm.dataset, asks);
 }

@@ -17,6 +17,7 @@ from typing import Any
 from jasper.platform.atomic_io import write_env_file
 from jasper.platform.env_file import read_env_file
 from jasper.platform.env_load import parse_bool_value, read_env_file_state, CONVERSATION_HISTORY_ENV_PATH
+from jasper.platform.sqlite_store import open_or_replace
 
 logger = logging.getLogger("jasper.conversation_history")
 
@@ -98,35 +99,15 @@ class ConversationStore:
         self._read_only = read_only
         self._warn_unavailable = warn_unavailable
         self._conn: sqlite3.Connection | None = None
-        conn: sqlite3.Connection | None = None
         try:
             if read_only:
-                conn = sqlite3.connect(
+                self._conn = sqlite3.connect(
                     _read_only_uri(db_path),
                     isolation_level=None,
                     uri=True,
                 )
             else:
-                parent = os.path.dirname(db_path)
-                if parent:
-                    os.makedirs(parent, exist_ok=True)
-                conn = sqlite3.connect(db_path, isolation_level=None)
-                conn.execute(
-                    "CREATE TABLE IF NOT EXISTS conversation_turns ("
-                    "  id TEXT PRIMARY KEY,"
-                    "  ts_utc TEXT NOT NULL,"
-                    "  provider TEXT,"
-                    "  user_text TEXT,"
-                    "  assistant_text TEXT,"
-                    "  tool_calls_json TEXT,"
-                    "  data_json TEXT,"
-                    "  session_id INTEGER"
-                    ")"
-                )
-                conn.execute(
-                    "CREATE INDEX IF NOT EXISTS idx_conversation_turns_recent "
-                    "ON conversation_turns (ts_utc DESC, id DESC)"
-                )
+                self._conn = open_or_replace(db_path, _create_table)
                 _chmod_store(db_path)
         except _STORE_ERRORS as e:
             self._warn(
@@ -134,14 +115,6 @@ class ConversationStore:
                 db_path,
                 e,
             )
-            if conn is not None:
-                try:
-                    conn.close()
-                except sqlite3.Error:
-                    pass
-            self._conn = None
-        else:
-            self._conn = conn
 
     @property
     def available(self) -> bool:
@@ -419,6 +392,25 @@ def prune_for_settings(
 def _read_only_uri(db_path: str) -> str:
     path = os.path.abspath(db_path)
     return f"file:{urllib.parse.quote(path, safe='/')}?mode=ro"
+
+
+def _create_table(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS conversation_turns ("
+        "  id TEXT PRIMARY KEY,"
+        "  ts_utc TEXT NOT NULL,"
+        "  provider TEXT,"
+        "  user_text TEXT,"
+        "  assistant_text TEXT,"
+        "  tool_calls_json TEXT,"
+        "  data_json TEXT,"
+        "  session_id INTEGER"
+        ")"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_conversation_turns_recent "
+        "ON conversation_turns (ts_utc DESC, id DESC)"
+    )
 
 
 def _chmod_store(db_path: str) -> None:

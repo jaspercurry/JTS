@@ -391,14 +391,13 @@ def _index_html(
     saved_attr = html.escape(saved_name, quote=True)
     value = html.escape(current_name, quote=True)
     room_value = html.escape(current_room, quote=True)
-    default_attr = html.escape(DEFAULT_SPEAKER_NAME, quote=True)
     default_text = html.escape(DEFAULT_SPEAKER_NAME)
     host_text = html.escape(hostname)
     body = f"""  <p class="form-hint">Change the name shown in AirPlay, Spotify Connect,
   Bluetooth, and USB Audio. The address stays <code>{host_text}</code>.</p>
 
   <form method="post" action="./save" id="speaker-name-form"
-        data-default="{default_attr}" data-saved="{saved_attr}">
+        data-saved="{saved_attr}">
     {csrf_field_html(csrf_token)}
     <div class="field">
       <label for="speaker-name">Speaker name</label>

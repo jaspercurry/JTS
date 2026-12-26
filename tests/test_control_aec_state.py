@@ -266,13 +266,12 @@ def test_audio_profile_status_answers_the_same_on_doctor_and_aec(
     assert endpoint["audio_profile"] == from_doctor["audio_profile"]
 
 
-def test_aec_full_status_includes_legs_and_threshold(
+def test_aec_full_status_includes_legs(
     wake_model_file, monkeypatch,
 ):
     """The /assistant/wake/ microphone settings view polls this every 3s. All
     fields must be present in the response shape so the JS doesn't
     have to null-check across deploy boundaries."""
-    wake_model_file.write_text("JASPER_WAKE_THRESHOLD=0.40\n")
     # Stub the systemctl call — we don't want this unit test to
     # depend on a live jasper-aec-bridge.service.
     monkeypatch.setattr(aec_endpoints, "_aec_bridge_active", lambda: True)
@@ -294,7 +293,6 @@ def test_aec_full_status_includes_legs_and_threshold(
     assert status["bridge_active"] is True
     assert "software_aec3" not in status
     assert status["legs"]["chip_aec"]["available"] is True
-    assert status["threshold"] == 0.40
     assert status["audio_profile"]["active"] == "xvf_chip_aec"
     assert status["audio_profile"]["state"] == "active"
     assert status["mic_settings"]["schema_version"] == 1
@@ -516,9 +514,6 @@ def test_aec_full_status_with_no_mic(wake_model_file, monkeypatch):
     status = aec_endpoints.aec_full_status()
     assert status["bridge_active"] is False
     assert status["legs"]["chip_aec"]["available"] is False
-    # Unconfigured threshold falls back to the daemon default (0.3), not
-    # a higher value the slider would otherwise misrepresent as live.
-    assert status["threshold"] == 0.3
     assert status["microphone"]["processing_mode"] == "Direct mic"
     assert status["microphone"]["firmware"]["state"] == "absent"
     assert status["mic_settings"]["echo"]["mode"] == "no_mic"
