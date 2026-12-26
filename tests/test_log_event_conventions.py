@@ -41,8 +41,8 @@ _READER_PATHS = (
     "scripts/fetch-pi-logs.sh",
 )
 
-# Active-crossover files that still hold hand-written event= lines. {"*"} exempts the whole
-# file. An entry goes when its file is migrated.
+# Active-crossover and sound files that still hold hand-written event= lines. {"*"} exempts
+# the whole file. An entry goes when its file is migrated.
 DEFERRED_ACTIVE_ZONE: dict[str, set[str]] = {
     "jasper/active_speaker/camilla_yaml/emit_baseline.py": {"*"},
     "jasper/active_speaker/camilla_yaml/emit_program.py": {"*"},

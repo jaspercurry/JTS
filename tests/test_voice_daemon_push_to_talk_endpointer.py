@@ -673,8 +673,8 @@ async def test_a_failing_no_answer_cue_still_finishes_the_teardown(
 
 
 async def test_the_no_answer_cue_waits_for_state_wake(caplog):
-    """After State.WAKE every wake leg would score the cue: the raw leg has no AEC reference for
-    it, and WAKE_REFRACTORY_SEC (0.2 s) is shorter than a cue."""
+    """After State.WAKE the wake leg would score the cue. A ``direct_mic`` speaker has no AEC
+    reference for it, and WAKE_REFRACTORY_SEC (0.2 s) is shorter than a cue."""
     from jasper.voice.turn_lifecycle import State
 
     wl = _teardown_loop()
@@ -822,8 +822,8 @@ def test_wake_legs_follow_the_profiles_wake_detection_grant(
 def test_wake_detection_supported_fails_open_on_an_unreadable_install_profile(
     monkeypatch, caplog,
 ):
-    """An uncaught ``ValueError`` in ``main()`` exits 1, and ``Restart=on-failure`` then climbs
-    to ``StartLimitAction=reboot``. See ADR-0217."""
+    """An uncaught ``ValueError`` in ``main()`` exits 1, and ``Restart=on-failure`` then runs the
+    unit into a ``failed`` park over a corrupt marker file. See ADR-0217."""
     from jasper.voice import daemon_main
     from jasper.voice.wake_detect import configured_wake_legs
 

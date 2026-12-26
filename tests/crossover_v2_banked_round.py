@@ -91,7 +91,7 @@ __all__ = [
 MODE_TWO_WAY = "active_2_way"
 MODE_WAY1 = "full_range_passive"
 
-#: One band for both roles, so ``BranchPair.sum_band_hz`` is equal to it.
+#: One band for both roles.
 SOLO_BAND_HZ = (200.0, 12000.0)
 SOLO_GRID_HZ = np.linspace(SOLO_BAND_HZ[0], SOLO_BAND_HZ[1], 256)
 #: Milliseconds. The gate's trusted floor (2.5 / T) is below the solos' band.

@@ -21,7 +21,7 @@ JASPER_ENV_ROOTS = ("/etc/jasper", "/var/lib/jasper")
 
 # Basenames catch the same files when the directory is a variable that the script never
 # assigns, as in deploy/lib/install/*. ENV_FILES is the union of every unit's persistent
-# EnvironmentFile=; no unit names the two that are added here.
+# EnvironmentFile=; the two that are added here are in no unit's EnvironmentFile=.
 JASPER_ENV_BASENAMES = tuple(
     sorted(
         {PurePosixPath(path).name for path in ENV_FILES}

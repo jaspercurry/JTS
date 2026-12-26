@@ -100,7 +100,7 @@ def test_the_gate_defers_until_the_driver_releases_and_then_admits():
     assert pending["actions"][0]["body"] == {
         "index": 3, "attempt": 3, "degrees": -7, "vertical_deg": 0,
     }
-    # The phone posts the same begin again for the whole hold.
+    # The run loop asks for the same begin again for the whole hold.
     with pytest.raises(CaptureBeginDeferred):
         gate.gate(3, 3, entry)
     gate.release(3, 3)
@@ -140,7 +140,7 @@ def test_an_unmatched_release_is_refused_without_admitting_a_future_pose(stale):
 
 
 def test_a_hold_whose_driver_never_answers_expires_loudly():
-    """The phone posts again forever, so a dead driver would hold the volume and the paused voice."""
+    """The run loop asks again forever, so a dead driver would hold the volume and the paused voice."""
     now = {"t": 0.0}
     gate = PositionGate(clock=lambda: now["t"])
     entry = _entry(-22, POSITION_ROLE_OFFAX)

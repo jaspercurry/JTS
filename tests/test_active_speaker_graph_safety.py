@@ -242,7 +242,8 @@ def test_the_emitted_graph_is_still_proved_against_the_derived_slope():
 
 
 def test_the_l0_emit_gates_enforce_no_slope_above_12_db_per_octave():
-    """The topology gate is the one place that applies a slope bound."""
+    """These gates accept every order that the emitter can write. The topology prescription and
+    ``protection_requirement_present`` apply the slope bounds."""
     for order in sorted(SUPPORTED_LR_ORDERS):
         assert gs.output_highpass_protected(
             _tweeter_hp_view(order),

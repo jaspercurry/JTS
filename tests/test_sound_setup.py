@@ -2720,8 +2720,8 @@ async def test_a_floor_tone_that_cannot_start_leaves_fader_and_lock_as_found(
     floor_tone, tmp_path: Path, monkeypatch, caplog, failure: str,
     raised: type[BaseException], fader_moved: bool,
 ):
-    """A start that cannot take the lock refuses before the fader moves; any later failure
-    restores the fader first and then releases the lock (#3038)."""
+    """A start that cannot take the lock refuses before the fader moves. Any later failure
+    releases the lock, after the restore if the fader moved (#3038)."""
     held = _writer_lock_held()
     fake = _owned(_WitnessCamilla(held, breaks={
         "camilla_unreadable": "read",
@@ -2854,8 +2854,8 @@ async def test_a_stop_between_publishing_and_starting_the_runner_still_restores(
 async def test_no_reconciler_corrects_the_floor_tone_up_but_each_repairs_it_after(
     floor_tone, tmp_path: Path, monkeypatch, reconciler: str,
 ):
-    """jasper-voice's 1 Hz observer and the coordinator of a floor save both read the tone's
-    floor as a deep quiet drift. See ADR-0368."""
+    """jasper-mux's 1 Hz observer and the coordinator of a floor save both read the tone's
+    floor as a deep quiet drift. See ADR-0368 and ADR-0455."""
     client, web, _hold = _household_fader(tmp_path, monkeypatch)
     household_db = client.db
     _owned(web)

@@ -666,7 +666,7 @@ def _max_pole_radius(freq: float, q: float, gain_db: float, fs: float = 48_000.0
     return max(abs((-a1 + disc) / (2.0 * a0)), abs((-a1 - disc) / (2.0 * a0)))
 
 
-#: The packet's region bounds a filter's frequency; this sweeps the whole trusted band.
+#: The region is only an advisory (ADR-0461), so this sweeps the whole trusted band.
 _TRUSTED_BAND_LO_HZ = 357.0
 
 
