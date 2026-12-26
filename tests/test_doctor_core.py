@@ -319,7 +319,7 @@ def test_the_report_follows_its_schema_and_a_failed_root_blocks_its_dependent(ru
 
 _OK = CheckResult("alpha", "ok", "up")
 _SKIPPED = CheckResult("bravo", "skipped", "not installed", reason="not_installed")
-_FAIL = CheckResult("charlie", "fail", "down", reason="c_down")
+_FAIL = CheckResult("charlie", "fail", "down", reason="c_down", remedy="restart charlie")
 _WARN = CheckResult("delta", "warn", "flaky", reason="d_flaky")
 _SILENT_FAIL = CheckResult("echo", "fail", "unsafe", speaker_silent=True, reason="graph_unsafe")
 _SILENT_WARN = CheckResult("foxtrot", "warn", "parked", speaker_silent=True, reason="graph_parked")
@@ -344,6 +344,7 @@ def test_the_printed_report_leads_with_its_verdict_and_sorts_worst_first(capsys,
 
     lines, named = render()
     assert (lines[:2], named) == (["jasper-doctor", verdict], shown)
+    assert any("restart charlie" in line for line in lines) == (_FAIL in results)
     _, named = render(all_rows=True)
     assert named == [*shown, *(r.name for r in (_SKIPPED, _OK) if r in results)]
     lines, _ = render(core=True)

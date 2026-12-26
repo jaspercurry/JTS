@@ -169,6 +169,8 @@ def render(
         else:
             color, mark = RED, "✗"
         print(f"  {color}{mark}{RESET} {r.name:24s} {r.detail}")
+        if r.remedy:
+            print(f"      remedy: {r.remedy}")
     if hidden:
         print(f"  {DIM}{hidden} ok or skipped rows not shown (--all shows them){RESET}")
     print()
