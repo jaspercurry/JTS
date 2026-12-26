@@ -358,12 +358,8 @@ def write_settings(
     """
     base_env = dict(os.environ if environ is None else environ)
     settings_path = path or base_env.get(SETTINGS_PATH_ENV) or DEFAULT_SETTINGS_PATH
-    current = read_settings(path=settings_path, environ=base_env)
     values = dict(read_env_file(settings_path))
-
     values[CAPTURE_ENABLED_ENV] = "1" if capture_enabled else "0"
-    values[DB_PATH_ENV] = current.db_path
-
     write_env_file(
         settings_path, values, mode=SETTINGS_FILE_MODE,
         owner="JTS /assistant/chat wizard",
