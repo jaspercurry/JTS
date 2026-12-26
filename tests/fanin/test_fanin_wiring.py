@@ -9,7 +9,6 @@ from pathlib import Path
 
 from jasper.route.settings import DEFAULT_FANIN_INPUT_BUFFER_FRAMES
 from jasper.fanin.coupling import RING_WIRE_FORMAT_WIDE
-from tests.install_surface import installer_text
 from tests.shairport_template_helpers import (
     SHAIRPORT_TEMPLATE,
     template_string_value,
@@ -176,14 +175,6 @@ def test_shairport_pins_soxr_interpolation():
     on Pi-class CPUs, so the template pins soxr explicitly."""
     conf = SHAIRPORT_TEMPLATE.read_text(encoding="utf-8")
     assert template_string_value(conf, "interpolation") == "soxr"
-
-
-def test_install_writes_fanin_asound_conf_and_ships_no_switcher():
-    install = installer_text()
-    assert "jasper_asound_render_template" in install
-    assert "ln -sfn /var/lib/jasper-asound/asound.conf /etc/asound.conf" in install
-    assert 'grep -q "shairport_substream" /etc/asound.conf' in install
-    assert "/usr/local/sbin/jasper-audio-topology fanin" not in install
 
 
 def test_snd_aloop_modprobe_pins_substreams_and_notify():

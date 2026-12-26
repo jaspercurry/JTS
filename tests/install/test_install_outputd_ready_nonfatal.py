@@ -9,7 +9,6 @@ whole install.
 from __future__ import annotations
 
 import os
-import re
 import subprocess
 import sys
 
@@ -75,21 +74,6 @@ def test_require_outputd_ready_call_is_non_fatal_and_loud():
             "the require_outputd_ready failure path must loudly WARN and name "
             f"outputd so the operator can act. Got: {lines[idx : idx + 3]!r}"
         )
-
-
-def test_require_outputd_ready_is_owned_by_the_shared_core_graph_tail():
-    """The one core-graph tail owns outputd runtime startup."""
-    text = installer_text()
-    tail = re.search(
-        r"^_start_core_graph_units\(\)\s*\{\n(.*?)\n\}",
-        text,
-        re.S | re.M,
-    )
-    assert tail, "could not locate _start_core_graph_units()"
-    assert tail.group(1).count("require_outputd_ready") == 1
-    assert tail.group(1).index("require_outputd_ready") < tail.group(1).index(
-        "reconcile_sound_dsp_state"
-    )
 
 
 @pytest.mark.parametrize(("backend", "ready"), [("alsa", True), ("null", False)])

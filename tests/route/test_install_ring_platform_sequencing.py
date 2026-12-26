@@ -92,8 +92,8 @@ remove_stale_jts_ring_data_files() {{
     return {1 if cleanup_fails else 0}
 }}
 low_memory_host() {{ return 0; }}
-install_run_bounded() {{ return 0; }}
-require_outputd_ready() {{ return 0; }}
+install_run_bounded() {{ shift 2; echo "bounded $*" >> "{calls}"; }}
+require_outputd_ready() {{ echo "fn require_outputd_ready" >> "{calls}"; }}
 ensure_outputd_camilla_statefile() {{ return 0; }}
 reconcile_sound_dsp_state() {{ echo "fn reconcile_sound_dsp_state" >> "{calls}"; }}
 reconcile_aec_state() {{ return 0; }}
@@ -218,10 +218,13 @@ def test_runtime_profiles_stop_all_holders_before_one_cleanup(
         "jasper-outputd.service"
     )
 
-    fanin = calls.index("systemctl restart jasper-fanin.service", cleanup)
-    dsp = calls.index("fn reconcile_sound_dsp_state", fanin)
+    hardware = calls.index("bounded /usr/local/sbin/jasper-audio-hardware-reconcile --reason install", cleanup)
+    fanin = calls.index("systemctl restart jasper-fanin.service", hardware)
+    outputd = calls.index("fn require_outputd_ready", fanin)
+    dsp = calls.index("fn reconcile_sound_dsp_state", outputd)
     camilla = calls.index("systemctl restart jasper-camilla.service", dsp)
-    assert cleanup < fanin < dsp < camilla
+    assert cleanup < hardware < fanin < outputd < dsp < camilla
+    assert calls.count("fn require_outputd_ready") == 1
     assert not any(
         call.startswith(
             (

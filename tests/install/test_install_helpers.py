@@ -1129,6 +1129,10 @@ def test_an_audio_path_file_is_old_or_new_and_lands_at_its_mode(
         directory.mkdir(parents=True, exist_ok=True)
     target.write_text("old generation\n", encoding="utf-8")
     target.chmod(0o600)
+    asound = root / "etc/asound.conf"
+    if lib == "alsa.sh":
+        asound.parent.mkdir(exist_ok=True)
+        asound.write_text("made by a person\n", encoding="utf-8")
     text = re.sub(
         "/(etc|usr/local|var)/",
         lambda m: f"{root}{m.group(0)}",
@@ -1178,6 +1182,11 @@ def test_an_audio_path_file_is_old_or_new_and_lands_at_its_mode(
 
     assert target.read_text(encoding="utf-8") != "old generation\n"
     assert target.stat().st_mode & 0o777 == mode
+    if lib == "alsa.sh":
+        assert asound.readlink() == root / "var/lib/jasper-asound/asound.conf"
+        assert "made by a person\n" in {
+            path.read_text(encoding="utf-8") for path in asound.parent.glob("asound.conf.pre-jasper.*")
+        }
 
 
 @pytest.mark.parametrize(

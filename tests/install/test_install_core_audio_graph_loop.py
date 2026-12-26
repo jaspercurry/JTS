@@ -914,6 +914,10 @@ def test_staging_faults_preserve_files_and_live_activation(tmp_path, profile, fa
     link.parent.mkdir(parents=True)
     link.symlink_to(retired)
     (tmp_path / "sys/class/net/usb0").mkdir(parents=True)
+    dongle = tmp_path / "sys/bus/usb/devices/1-1"
+    (dongle / "power").mkdir(parents=True)
+    for name, text in (("idVendor", "05ac"), ("idProduct", "110a"), ("power/control", "auto")):
+        (dongle / name).write_text(f"{text}\n")
     late = (ROOT / "deploy/systemd/jts-mic.slice" if profile == "full" else
             ROOT / "deploy/udev/99-jasper-bluetooth-adapter.rules")
     shims = f'''
@@ -983,6 +987,7 @@ python3() {{
             assert path.read_text() == "old generation\n", path
             assert path.stat().st_mode & 0o777 == 0o640, path
         assert link.is_symlink() and link.readlink() == retired
+        assert (dongle / "power/control").read_text() == "auto\n"
         assert not (systemd / "jasper-input.service").exists()
         assert not (tmp_path / "etc/NetworkManager/conf.d/90-jasper-usbnet.conf").exists()
     else:
@@ -992,8 +997,10 @@ python3() {{
             "committed systemctl disable --now jasper-wiim-remote-mic.service",
             "committed systemctl disable --now snapserver.service",
             "committed systemctl disable --now snapclient.service",
-            "committed udevadm control --reload-rules",
         } <= set(mutations)
+        # A made-up hotplug event would start the hardware reconcile a second time.
+        assert [call for call in mutations if " udevadm " in call] == ["committed udevadm control --reload-rules"]
+        assert (dongle / "power/control").read_text() == "on\n"
         nm_calls = [call for call in mutations if call.startswith("committed nmcli ")]
         assert bool(nm_calls) is not pending
         if not pending:
