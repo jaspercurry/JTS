@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any, NoReturn, TypedDict, cast
 
 from jasper.active_speaker.graph.emit.flat import (
     FlatChannelPlan, emit_sound_config, extract_room_peqs_from_config, extract_room_peqs_from_config_text,
-    flat_graph_channel_plan, is_base_config, is_jts_generated_config, sound_audition_config_path, sound_config_path,
+    flat_graph_channel_plan, is_base_config, is_jts_generated_config, sound_config_path,
 )
 from jasper.active_speaker.state_paths import baseline_candidate_config_path, baseline_config_path
 from jasper.fanin.coupling import capture_half
@@ -118,8 +118,8 @@ class _StereoHostCarrier:
             flat_graph_channel_plan() if guard_flat_topology else FlatChannelPlan()
         )
 
-    def destination(self, result: ReemitResult, config_dir: str | Path, *, audition: bool = False) -> Path:
-        return sound_audition_config_path(config_dir) if audition else sound_config_path(config_dir)
+    def destination(self, result: ReemitResult, config_dir: str | Path) -> Path:
+        return sound_config_path(config_dir)
 
     def _compute_room_peqs(self) -> list:
         raise NotImplementedError
@@ -355,9 +355,7 @@ class _ActiveGraphCarrier:
             atomic_write_text(target, result.yaml, mode=CONFIG_FILE_MODE)
         return result
 
-    def destination(self, result: ReemitResult, config_dir: str | Path, *, audition: bool = False) -> Path:
-        if audition:
-            return sound_audition_config_path(config_dir)
+    def destination(self, result: ReemitResult, config_dir: str | Path) -> Path:
         return baseline_candidate_config_path(
             result.yaml,
             Path(config_dir) / baseline_config_path().name,

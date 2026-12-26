@@ -1985,29 +1985,6 @@ async def test_reconcile_current_dsp_skips_unknown_config(
     assert fields["reason"] == "unknown_config"
 
 
-async def test_reconcile_current_dsp_skips_active_audition_without_promoting(
-    tmp_path: Path, monkeypatch,
-):
-    config_dir, fake = _eq_box(monkeypatch, tmp_path, "sound_audition.yml", layout=False)
-    audition = config_dir / "sound_audition.yml"
-    profile_path = tmp_path / "sound_profile.json"
-    save_profile(SoundProfile(simple_eq=SimpleEq(bass_db=6.0)), profile_path)
-
-    payload = await reconcile_current_dsp(
-        profile_path=profile_path,
-        config_dir=config_dir,
-        camilla_factory=lambda: fake,
-    )
-
-    assert payload["status"] == "skipped"
-    assert payload["reason"] == "active_audition"
-    assert fake.loaded_path is None
-    # The preference frame is in the file either way; the proof is that nothing was loaded.
-    assert "sound_simple_bass:" in audition.read_text()
-    assert not (config_dir / "sound_current.yml").exists()
-    assert not (tmp_path / "dsp.json").exists()
-
-
 async def test_reconcile_current_dsp_logs_unchanged_config(
     tmp_path: Path, monkeypatch, caplog,
 ):
