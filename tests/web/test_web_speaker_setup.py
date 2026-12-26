@@ -12,11 +12,19 @@ import types
 
 import pytest
 
+from jasper.control.service_restart import RestartOutcome, RestartResult
 from jasper.identity.speaker_name import SpeakerNameError
 from jasper.web import speaker_setup
 
 from tests._log_events import event_fields, event_records
 from tests._web_test_helpers import assert_canonical_page, make_real_handler
+
+
+@pytest.fixture(autouse=True)
+def _voice_restarts(monkeypatch):
+    monkeypatch.setattr(
+        speaker_setup, "restart_voice_daemon", lambda: RestartResult(RestartOutcome.RAN),
+    )
 
 
 def _render(
@@ -208,7 +216,6 @@ def test_apply_name_orders_surfaces_and_composes_restart_list(
     gadget_active,
 ):
     events = []
-    original_units = list(speaker_setup.RESTART_UNITS)
 
     def unit_active(unit):
         events.append(("probe", unit))
@@ -274,9 +281,8 @@ def test_apply_name_orders_surfaces_and_composes_restart_list(
         ("source-reconcile",),
         ("probe", "jasper-usbgadget.service"),
         *gadget_events,
-        ("restart", tuple(original_units), True, 5.0),
+        ("restart", ("jasper-control.service", "jasper-mux.service"), True, 5.0),
     ]
-    assert speaker_setup.RESTART_UNITS == original_units
 
 
 def test_apply_name_skips_consumer_refresh_when_gadget_restart_fails(monkeypatch):
@@ -353,8 +359,8 @@ def test_apply_name_continues_after_bluez_alias_and_advert_failures(
     monkeypatch.setattr(
         speaker_setup,
         "_restart_units",
-        lambda units, *, verb="restart", no_block=True, timeout=5.0: events.append(
-            (verb, tuple(units), no_block, timeout)
+        lambda units, *, verb="restart", no_block=True, timeout=5.0: (
+            events.append((verb, tuple(units), no_block, timeout)) or True
         ),
     )
     monkeypatch.setattr(

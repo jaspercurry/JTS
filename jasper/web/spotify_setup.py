@@ -125,7 +125,10 @@ def _write_creds_file(client_id: str, mode: str, *, path: str) -> None:
 
 
 def _restart_spotify_consumers() -> RestartOutcome:
-    return restart_systemd_units("jasper-voice", "jasper-control", "jasper-mux")
+    # jasper-control holds the restart broker, so its own restart goes last.
+    voice = restart_voice_daemon().outcome
+    others = restart_systemd_units("jasper-control", "jasper-mux")
+    return others if others is RestartOutcome.REFUSED else voice
 
 
 # "Spotify setup" reads like it covers everything, but basic Spotify Connect

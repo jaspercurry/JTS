@@ -3,7 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 from __future__ import annotations
-from jasper.control import service_restart
 
 import functools
 import http
@@ -13,9 +12,11 @@ from io import BytesIO
 
 import pytest
 
+from jasper.control import service_restart
+from jasper.control.service_restart import RestartOutcome
 from jasper.platform import http_json
 from jasper.platform.env_file import read_env_file
-from jasper.web import _common, chrome
+from jasper.web import _common, chrome, speaker_setup, spotify_setup
 
 
 class _FakeHandler:
@@ -501,8 +502,8 @@ def test_restart_systemd_units_routes_through_broker_no_block(monkeypatch):
 
 
 @pytest.mark.parametrize("broker_ok,expected", [
-    (True, service_restart.RestartOutcome.RAN),
-    (False, service_restart.RestartOutcome.REFUSED),
+    (True, RestartOutcome.RAN),
+    (False, RestartOutcome.REFUSED),
 ])
 def test_restart_systemd_units_reports_a_refused_restart(
     monkeypatch, broker_ok, expected,
@@ -536,7 +537,7 @@ def test_voice_restart_reports_its_decision(monkeypatch, provider, parked, reaso
     result = service_restart.restart_voice_daemon()
     assert result.reason == reason
     assert result.outcome is (
-        service_restart.RestartOutcome.SKIPPED if reason else service_restart.RestartOutcome.RAN
+        RestartOutcome.SKIPPED if reason else RestartOutcome.RAN
     )
     if reason:
         assert calls == []
@@ -545,6 +546,44 @@ def test_voice_restart_reports_its_decision(monkeypatch, provider, parked, reaso
         units, options = calls[0]
         assert units == ("jasper-voice.service",)
         assert options["verb"] == "restart" and options["no_block"] is True
+
+
+@pytest.mark.parametrize("refused", [False, True])
+@pytest.mark.parametrize(("provider", "parked", "voice"), [
+    ("openai", False, True), ("", False, False), ("openai", True, False),
+])
+@pytest.mark.parametrize("page", ["spotify", "speaker"])
+def test_a_save_restarts_voice_only_where_voice_may_run(
+    monkeypatch, page, provider, parked, voice, refused,
+):
+    sent: list[str] = []
+
+    def manage(*units, **_kwargs):
+        sent.extend(units)
+        return {"ok": not (refused and "jasper-mux" in units[-1])}
+
+    async def set_alias(_name):
+        return None
+
+    monkeypatch.setattr(service_restart, "read_active_provider", lambda: provider)
+    monkeypatch.setattr(service_restart, "bonded_follower_active", lambda: parked)
+    monkeypatch.setattr(service_restart, "manage_units", manage)
+    monkeypatch.setattr(speaker_setup, "manage_units", manage)
+    monkeypatch.setattr(speaker_setup, "_write_bluez_main_conf_name", lambda _name: None)
+    monkeypatch.setattr(speaker_setup, "_refresh_advert", lambda _name: None)
+    monkeypatch.setattr(speaker_setup, "_unit_active", lambda _unit: False)
+    monkeypatch.setattr(speaker_setup.bluetooth_adapter, "set_alias", set_alias)
+    monkeypatch.setattr(speaker_setup, "kick_source_reconcile", lambda **_kwargs: {"ok": True})
+
+    if page == "spotify":
+        landed = spotify_setup._restart_spotify_consumers() is not RestartOutcome.REFUSED
+    else:
+        landed = speaker_setup._apply_name("Kitchen")
+
+    names = [unit.removesuffix(".service") for unit in sent]
+    assert ("jasper-voice" in names) is voice
+    assert names[-2:] == ["jasper-control", "jasper-mux"]
+    assert landed is not refused
 
 
 def test_canonical_page_links_shared_stylesheet_with_cache_bust():
@@ -651,9 +690,9 @@ def test_canonical_banner_blank_renders_nothing():
 @pytest.mark.parametrize(("answer", "tone"), [
     (_common.Flash("No errors, nothing failed."), "ok"),
     (_common.Flash("Saved already.", "info"), "info"),
-    (_common.Flash("Linked.", restart=service_restart.RestartOutcome.RAN), "ok"),
-    (_common.Flash("Linked.", restart=service_restart.RestartOutcome.SKIPPED), "ok"),
-    (_common.Flash("Saved.", restart=service_restart.RestartOutcome.REFUSED), "danger"),
+    (_common.Flash("Linked.", restart=RestartOutcome.RAN), "ok"),
+    (_common.Flash("Linked.", restart=RestartOutcome.SKIPPED), "ok"),
+    (_common.Flash("Saved.", restart=RestartOutcome.REFUSED), "danger"),
 ])
 def test_banner_shows_the_tone_its_flash_was_sent_with(answer, tone):
     sent = _FakeHandler()
