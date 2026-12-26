@@ -109,9 +109,9 @@ No API repairs a revoked token. The user must link the account again.
     http://jts.local/spotify."* It names every revoked account.
   - If another account worked, the command uses that account and does not
     mention the sign-out.
-  - If the token was revoked after that and the command picks that account,
-    "play X" says that Spotify Connect isn't linked to your account, and "next
-    song" says *"transport failed: … invalid_grant …"*.
+  - If the token was revoked after that and the command picks that account, the
+    answer is *"Spotify is signed out. Link the account again on the speaker's
+    Spotify page."*
 - "Next song" or "pause" over AirPlay does not name the sign-out. A signed-out
   account matches no track, so the command goes to the sender. If the sender
   takes no remote control, the answer is *"the airplay sender isn't playing a
@@ -166,11 +166,25 @@ When you say "next song", "previous", "pause" or "resume":
 phone gets the command over AVRCP. A **USB** host takes no command: the
 assistant says to use the computer.
 
+**After a pause** nothing plays, so "resume" goes to the last source that
+started:
+
+- **Spotify Connect**: the account that still has its session on this speaker.
+  An account that moved to another device is left alone.
+- **AirPlay**: steps 2 to 4, but the Web API gets the command only while the
+  matched account's active device is a computer, a phone or a tablet. If not, the
+  command goes to the sender.
+- **USB**: the assistant says to use the computer.
+
+The answer is *"Nothing is playing."* when no such account is left, when the
+AirPlay sender takes no command, when the last source was Bluetooth, and when
+that source is turned off.
+
 ## What gets routed where
 
 | Voice command | AirPlay is active | Spotify Connect, or nothing plays |
 |---|---|---|
-| "Next song" / "Previous" / "Pause" / "Resume" | the matched account's Web API, else DACP | Connect: the playing account's Web API. Nothing plays: the assistant says so |
+| "Next song" / "Previous" / "Pause" / "Resume" | the matched account's Web API, else DACP | Connect: the playing account's Web API. Nothing plays: "Resume" starts the paused Spotify or AirPlay source again, the others say that nothing plays |
 | "Play [song]" | the matched account's active device, so the AirPlay stream continues; no match: the playing account, else the default, and AirPlay stops | the playing account, else the default, on the speaker's librespot |
 | "What's playing?" | the matched account's title and artist, else the AirPlay metadata | the playing account's title and artist |
 

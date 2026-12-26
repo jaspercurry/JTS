@@ -17,12 +17,16 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import re
 from typing import Any, Callable
 
 from jasper.local_sources import librespot_state
+from jasper.local_sources.markers import marker_path
 from jasper.platform.busctl import system_busctl
-from jasper.local_sources.music_sources import MUSIC_SOURCE_VALUES, SOURCE_TO_ACTIVE_KEY, Source
+from jasper.local_sources.music_sources import (
+    MUSIC_SOURCE_VALUES, MUSIC_SOURCES, SOURCE_TO_ACTIVE_KEY, Source,
+)
 from jasper.platform import wire
 from jasper.platform.uds import mux_socket_command
 from jasper.local_sources.source_state import (
@@ -108,6 +112,23 @@ class RendererClient:
             return self._selected_in_process()
         effective = (await self._mux_status()).get("active_source")
         return effective if isinstance(effective, str) else None
+
+    async def paused_source(self) -> Source | None:
+        """The source that a resume starts again: the last one that mux saw start,
+        while mux says that nothing plays.
+
+        None when that source may not start (its household switch or the speaker's
+        role, ADR-0221), and for Bluetooth: a linked phone counts as playing, so an
+        idle Bluetooth has no phone.
+        """
+        status = await self._mux_status()
+        if status.get("active_source") != Source.IDLE.value:
+            return None
+        started = {s: status["sources"][s.value]["started_seq"] for s in MUSIC_SOURCES}
+        last = max(started, key=started.__getitem__)
+        if not started[last] or last is Source.BLUETOOTH:
+            return None
+        return last if os.path.exists(marker_path(last.value)) else None
 
     async def get_currentsong(self) -> dict[str, Any]:
         """The :func:`audible_source`'s track: AirPlay's title/album/artist,

@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from jasper.platform import atomic_io
+from jasper.platform.env_file import read_env_file
 from jasper.voice import wake_models
 from jasper.aec.bridge_telemetry import BRIDGE_STATS_PATH_ENV, BRIDGE_STATS_STALE_SEC
 from jasper.chip_aec.health import (
@@ -20,7 +21,6 @@ from jasper.chip_aec.health import (
 from jasper.cli.doctor import aec
 from jasper.control import aec_endpoints
 from jasper.mics import xvf3800
-from jasper.web import wake_setup
 
 
 _MAINTENANCE_UNIT = aec_endpoints.AEC_COMMISSION_SERVICE
@@ -115,8 +115,8 @@ def _stub_xvf_runtime(
 def test_wake_model_and_threshold_interleaved_writers_preserve_both_keys(
     wake_model_file, monkeypatch,
 ):
-    """select_wake_model (the /assistant/wake/ form) and jasper-control's
-    sensitivity endpoint both read-modify-write wake_model.env."""
+    """select_wake_model and select_wake_threshold both read-modify-write
+    wake_model.env."""
     real_atomic_write = atomic_io.atomic_write_text
     model_write_paused = threading.Event()
     release_model_write = threading.Event()
@@ -130,9 +130,7 @@ def test_wake_model_and_threshold_interleaved_writers_preserve_both_keys(
 
     def write_model():
         try:
-            wake_models.select_wake_model(
-                "hey_mycroft", via="wizard", path=str(wake_model_file),
-            )
+            wake_models.select_wake_model("hey_mycroft", via="wizard")
         except BaseException as e:  # noqa: BLE001
             errors.append(e)
 
@@ -158,7 +156,7 @@ def test_wake_model_and_threshold_interleaved_writers_preserve_both_keys(
     assert not model_thread.is_alive()
     assert not threshold_thread.is_alive()
     assert not errors
-    assert wake_setup._load_state(str(wake_model_file)) == {
+    assert read_env_file(str(wake_model_file)) == {
         "JASPER_WAKE_MODEL": "hey_mycroft",
         "JASPER_WAKE_THRESHOLD": "0.42",
     }

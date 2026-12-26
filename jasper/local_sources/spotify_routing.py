@@ -100,29 +100,30 @@ async def resolve_target(
         renderer.get_currentsong(),
         return_exceptions=True,
     )
-    # Any of the four can fail: treat it as "nothing known".
+    # A failed read is "nothing known", except the devices: without them there is
+    # no target, and an empty list would say that the speaker is not linked.
     if isinstance(renderers, BaseException):
         logger.debug("active_renderers failed: %s", renderers)
         renderers = {}
     if isinstance(playback, BaseException):
         logger.debug("current_playback failed: %s", playback)
         playback = None
-    if isinstance(devices, BaseException):
-        logger.debug("devices failed: %s", devices)
-        devices = {"devices": []}
     if isinstance(song, BaseException):
         logger.debug("get_currentsong failed: %s", song)
         song = {}
 
+    airplay = renderers.get(SOURCE_TO_ACTIVE_KEY[Source.AIRPLAY])
+    if airplay and playback and _match_track(song, playback):
+        return Resolution(
+            device_id=playback["device"]["id"],
+            stop_renderers=[],
+            reason="airplay carrying spotify (metadata match)",
+        )
+    if isinstance(devices, BaseException):
+        raise devices
     librespot_id = _find_librespot_id(devices.get("devices", []), librespot_name_pattern)
 
-    if renderers.get(SOURCE_TO_ACTIVE_KEY[Source.AIRPLAY]):
-        if playback and _match_track(song, playback):
-            return Resolution(
-                device_id=playback["device"]["id"],
-                stop_renderers=[],
-                reason="airplay carrying spotify (metadata match)",
-            )
+    if airplay:
         return Resolution(
             device_id=librespot_id,
             stop_renderers=["airplay"],

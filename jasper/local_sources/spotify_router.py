@@ -158,7 +158,7 @@ class BuildResult:
     default_name: str = ""
 
 
-def _classify_oauth_error(exc: BaseException) -> tuple[str, str]:
+def classify_oauth_error(exc: BaseException) -> tuple[str, str]:
     """Map a spotipy/refresh exception to (state, detail).
 
     invalid_grant is Spotify's answer for a revoked, expired or superseded refresh
@@ -243,7 +243,7 @@ def build_clients(
             statuses.append(AccountStatus(name=account.name, state=ACCOUNT_OK))
             _evict_failure_log_cache(account.name)
         except Exception as e:  # noqa: BLE001
-            state, detail = _classify_oauth_error(e)
+            state, detail = classify_oauth_error(e)
             _log_account_unavailable(account, state, detail)
             statuses.append(AccountStatus(
                 name=account.name, state=state, detail=detail,

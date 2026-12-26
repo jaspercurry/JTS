@@ -76,14 +76,18 @@ def test_connect_new_reactivates_same_profile_on_failure(monkeypatch):
     monkeypatch.setattr(
         wifi,
         "_current_wifi",
-        lambda: {"profileName": "HomeNet", "ssid": "HomeNet"},
+        lambda: {"profileName": "netplan-wlan0-HomeNet", "ssid": "HomeNet"},
     )
     monkeypatch.setattr(wifi, "_profile_exists", lambda name: True)
 
     def fake_run(cmd, *, timeout=10, log_argv=True, stdin_secret=None):
         calls.append(list(cmd))
         if "connect" in cmd:
-            return _completed(cmd, returncode=4, stderr="Error: Connection activation failed.")
+            return _completed(
+                cmd, returncode=4,
+                stderr="Error: Connection activation failed: (7) Secrets were required, "
+                "but not provided.",
+            )
         return _completed(cmd)
 
     monkeypatch.setattr(wifi, "_run_nmcli", fake_run)
@@ -108,10 +112,12 @@ def test_connect_new_reactivates_same_profile_on_failure(monkeypatch):
             str(wifi._ROLLBACK_WAIT),
             "connection",
             "up",
-            "HomeNet",
+            "netplan-wlan0-HomeNet",
         ],
     ]
-    assert message.endswith("Restored previous network (HomeNet).")
+    assert "HomeNet" in message
+    for leak in ("Secrets", "netplan", ".."):
+        assert leak not in message
 
 
 def test_nginx_outlasts_the_worst_connect_path(monkeypatch):
