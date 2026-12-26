@@ -124,7 +124,7 @@ MANIFEST: tuple[DaemonReadSpec, ...] = (
             "systemd-journal",
             "jasper-secrets",
             "jasper-intsecrets",
-            # Read access to the grouping ring's header, for the /rooms/ wizard.
+            # Read access to the grouping ring's header, for the /sound/pair/ page.
             "jts-ring",
         ),
         paths=(

@@ -6,11 +6,8 @@
   <title>JTS</title>
   <link rel="stylesheet" href="/assets/app.css?v=__APP_CSS_VERSION__">
   <style>
-    /* Shared tokens, fonts, base reset, and primitives (.page,
-       .eyebrow, .control-head, .status-val, .sr-only, the
-       .settings-list row group, reduced-motion) come from
-       /assets/app.css, linked above. Only the hero and page chrome
-       live here. See docs/web-ia.md §3. */
+    /* Shared tokens and primitives come from /assets/app.css. Only the hero
+       and page chrome live here. */
 
     .hero { padding: 2rem 0; }
     .control-panel {
@@ -217,10 +214,9 @@
       letter-spacing: 0;
       text-transform: uppercase;
     }
-    /* Tap target. The pill keeps its 30px height so the mic row's rhythm is
-       unchanged; an invisible overlay grows the HIT area to the 44px floor
-       (docs/design-language.md "Touch targets"). Absolutely positioned and
-       paint-free — it moves no layout. Width already clears the floor. */
+    /* Tap target. The pill keeps its 30px height; an invisible overlay grows
+       the HIT area to the 44px floor (docs/design-language.md "Touch
+       targets"). */
     .mic-action::after {
       content: "";
       position: absolute;
@@ -349,9 +345,8 @@
           </p>
         </section>
 
-        <!-- This card is the always-on listen state, and its Pause posts
-             /mic/mute — off a streambox's control route table
-             (jasper/control/server.py). See ADR-0217. -->
+        <!-- Its Pause posts /mic/mute, which is off a streambox's control
+             route table (jasper/control/server.py). See ADR-0217. -->
         <section class="control-section" data-requires="wake_detection" hidden>
           <div class="control-head">
             <h2 class="eyebrow">Voice assistant</h2>

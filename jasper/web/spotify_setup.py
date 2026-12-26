@@ -20,13 +20,10 @@ any non-loopback redirect URI, so two modes side-step that:
     connect"; the user pastes that URL into the setup page, which extracts the
     code. The wizard pre-warns about the error page.
 
-State CSRF: each /start generates a random nonce, the key of an in-memory
-pending-flows map (10-min TTL) whose value holds the account name and the PKCE
-verifier/challenge pair. The nonce is Spotify's `state` parameter; on callback
-unknown or expired nonces are rejected. The PKCE pair is process-local because
-Spotipy's token cache does not persist it.
-
-Routes are the paths the page sees, without the /spotify/ prefix.
+State CSRF: each /start generates a random nonce, Spotify's `state` parameter
+and the key of an in-memory pending-flows map (10-min TTL) whose value holds the
+account name and the PKCE verifier/challenge pair. On callback unknown or expired
+nonces are rejected.
 """
 from __future__ import annotations
 
@@ -110,7 +107,6 @@ def _creds(cfg: dict[str, Any]) -> tuple[str, str]:
 
 
 def _redirect_uri_for_mode(mode: str, cfg: dict[str, Any]) -> str:
-    """The redirect URI for `mode`, as resolved into cfg at startup."""
     if mode == "manual":
         return cfg.get("manual_redirect_uri") or DEFAULT_MANUAL_REDIRECT_URI
     return cfg["bounce_redirect_uri"]
@@ -133,19 +129,8 @@ def _restart_spotify_consumers() -> RestartOutcome:
     return restart_systemd_units("jasper-voice", "jasper-control", "jasper-mux")
 
 
-# ============================================================
-# HTML rendering
-# ============================================================
-
-
-# Disambiguation note shown at the top of every Spotify wizard page.
-# The /spotify/ wizard only handles the Web API account side, but
-# "Spotify setup" reads like it should cover everything Spotify-related;
-# users land here looking to make basic Spotify Connect (phone-side
-# "pick JTS in the app") work and feel lost. This note steers the
-# basic case to /sources/ and frames this wizard as advanced. Rendered
-# as a canonical .info-card so it shares the design system's accent
-# treatment instead of carrying inline styles.
+# "Spotify setup" reads like it covers everything, but basic Spotify Connect
+# (picking JTS in the app) needs nothing here.
 _DISAMBIGUATION_BANNER = """
 <div class="info-card advanced-note">
   <p>Spotify Connect already works from the Spotify app. Link accounts
@@ -162,8 +147,7 @@ _PAGE_ASSETS = {
 
 
 def _mode_picker_html(*, selected: str = "bounce") -> str:
-    """The bounce-vs-manual radio group on the initial credentials page.
-    Changing mode afterwards means resetting credentials and re-choosing."""
+    """Changing mode afterwards means resetting credentials and re-choosing."""
     bounce_checked = ' checked' if selected == 'bounce' else ''
     bounce_class = ' selected' if selected == 'bounce' else ''
     manual_checked = ' checked' if selected == 'manual' else ''
@@ -194,8 +178,7 @@ def _setup_wizard_html(
     csrf_token: str = "", *, status_msg: str = "", back_href: str = "/",
     submitted: Mapping[str, str] | None = None,
 ) -> bytes:
-    """State 1: no CLIENT_ID configured. Walk the user through creating
-    a Spotify Developer App and pasting the credentials."""
+    """State 1: no CLIENT_ID configured."""
     csrf = csrf_field_html(csrf_token)
     # A Client Secret in this field must not come back; it looks like a Client ID.
     typed_id = typed_back(submitted, "client_id")
@@ -239,8 +222,6 @@ def _setup_wizard_html(
 
 
 def _redirect_uri_section_html(redirect_uri: str, client_id: str, mode: str) -> str:
-    """The 'copy this URL, paste it into your Spotify app's redirect URIs'
-    block. Reused on the post-credential page and the management page."""
     dashboard_link = f"https://developer.spotify.com/dashboard/{html.escape(client_id)}"
     redirect_safe = html.escape(redirect_uri)
     mode_note = (
@@ -307,8 +288,7 @@ def _redirect_uri_page_html(
     csrf_token: str = "", *, status_msg: str = "", back_href: str = "/",
     submitted: Mapping[str, str] | None = None,
 ) -> bytes:
-    """State 2: creds saved, no accounts yet. Show the redirect-URI
-    setup steps prominently, then the add-account form."""
+    """State 2: creds saved, no accounts yet."""
     masked = client_id[:4] + "…" + client_id[-4:] if len(client_id) > 8 else "configured"
     csrf = csrf_field_html(csrf_token)
     body = f"""
@@ -338,10 +318,8 @@ def _redirect_uri_page_html(
 
 
 def _manual_paste_form_html(csrf_token: str = "", *, hint: str | None = None) -> str:
-    """The textarea-and-submit form for pasting a callback URL. Lives on
-    the manual-mode pre-warn page (primary path) and on the index as a
-    fallback for bounce mode (when the auto-redirect couldn't reach
-    the speaker, e.g. user is on cellular)."""
+    """The primary path in manual mode, and the fallback in bounce mode when the
+    auto-redirect could not reach the speaker (a phone on cellular)."""
     extra = f'<p class="form-hint">{html.escape(hint)}</p>' if hint else ""
     csrf = csrf_field_html(csrf_token)
     return f"""
@@ -365,9 +343,8 @@ def _manual_paste_form_html(csrf_token: str = "", *, hint: str | None = None) ->
 def _manual_prewarn_page_html(
     authorize_url: str, account_name: str, csrf_token: str = "",
 ) -> bytes:
-    """Manual-mode: after /start, render this page instead of redirecting
-    to Spotify. Pre-frames the "cannot connect" page so it doesn't look
-    like a failure, then offers the paste field."""
+    """Shown in manual mode in place of the redirect to Spotify, so that the
+    "cannot connect" page at the end does not look like a failure."""
     auth_safe = html.escape(authorize_url)
     body = f"""
 <p class="form-hint">Adding account <strong>{html.escape(account_name)}</strong>
@@ -408,9 +385,8 @@ def _account_playlists_section_html(
     csrf = csrf_field_html(csrf_token)
     rows = []
     for uri, name in account.playlists.items():
-        # The playlist name is untrusted (it comes from Spotify); it rides in
-        # the escaped data-confirm attribute, never interpolated into JS, so
-        # the shared dialog can't be markup-injected.
+        # The playlist name is untrusted (it comes from Spotify), so it rides in
+        # the escaped data-confirm attribute, never interpolated into JS.
         confirm_msg = html.escape(f"Remove {name}?", quote=True)
         rows.append(f"""
           <li title="{html.escape(uri)}">
@@ -449,14 +425,8 @@ def _account_playlists_section_html(
 
 
 def _health_badge_html(status: AccountStatus | None) -> str:
-    """Per-account badge: green check when the cached token still
-    refreshes, red warning when Spotify signed the account out (re-link
-    required), grey when we couldn't probe at all. Renders nothing when
-    status is None — defensive: keeps the page usable if the probe
-    pipeline is uninitialised. Unicode glyphs are deliberate UI
-    elements (consistent with the wizard's ✓ playlist preview marker),
-    not decorative emoji — they let the user scan a long account list
-    by colour + shape at a glance."""
+    """Per-account badge. The glyphs are deliberate: a long account list scans by
+    shape as well as colour."""
     if status is None:
         return ""
     if status.state == ACCOUNT_OK:
@@ -484,14 +454,8 @@ def _health_badge_html(status: AccountStatus | None) -> str:
 
 
 def _relink_notice_html(status: AccountStatus | None, name: str, csrf_token: str = "") -> str:
-    """Banner + Re-link button inside the revoked card. The Re-link
-    button POSTs to /start with the account name pre-filled; the OAuth
-    callback overwrites the existing cache file at the same path.
-
-    `name` is escaped here for defense in depth — callers already
-    escape (see _account_card_html) and names are validated against
-    `ACCOUNT_NAME_PATTERN`, but escaping at the render site keeps the
-    function safe if a future caller passes an unescaped name."""
+    """The revoked card's notice. Its button POSTs to /start with the account name
+    filled in; the OAuth callback then overwrites the same cache file."""
     if status is None or status.state != ACCOUNT_REVOKED:
         return ""
     safe_name = html.escape(name)
@@ -529,8 +493,6 @@ def _account_card_html(
     if health:
         badges.append(health)
     badge_html = " ".join(badges)
-    # Auto-open revoked cards: the user should see the re-link CTA
-    # without having to click into each account.
     auto_open = is_open or (status is not None and status.state == ACCOUNT_REVOKED)
     open_attr = " open" if auto_open else ""
     set_default_btn = (
@@ -539,9 +501,6 @@ def _account_card_html(
         '<button class="btn btn--default" type="submit">Set default</button>'
     )
     csrf = csrf_field_html(csrf_token)
-    # The account name is constrained by ACCOUNT_NAME_PATTERN, but it still
-    # rides in the escaped data-confirm attribute (never interpolated into JS)
-    # so the shared dialog stays injection-safe regardless of caller.
     remove_confirm = html.escape(f"Remove {account.name}?", quote=True)
     return f"""
 <details class="account"{open_attr}>
@@ -573,19 +532,14 @@ def _account_card_html(
 def _claim_speaker_section_html() -> str:
     """One-time setup notice for cold-start voice playback.
 
-    Linking an account here gives the voice daemon a Web API client
-    for that user, but it does NOT log librespot in as that user.
-    librespot is a separate process with its own Spotify Connect
-    auth — until someone has authenticated it (either by tapping
-    JTS in their Spotify app once, or via the OAuth claim script
-    below), the speaker is invisible to ANY account's `sp.devices()`
-    list and `spotify_play` cold-starts fail with a "device not
-    linked" message.
+    Linking an account here gives the voice daemon a Web API client, but it does
+    NOT log librespot in as that user: librespot has its own Spotify Connect auth.
+    Until someone authenticates it (by tapping JTS in their Spotify app once, or
+    with the claim script), the speaker is invisible to ANY account's
+    `sp.devices()` list and cold starts fail with a "device not linked" message.
 
-    Spotify's OAuth flow for librespot redirects to a hardcoded
-    `http://127.0.0.1:8091/login`, so the auth has to land at the
-    Pi via SSH tunnel — we can't drive it from this browser-side
-    page. The script wraps that, plus the start/stop dance.
+    librespot's OAuth redirects to a hardcoded loopback address, so the auth has
+    to land at the Pi via SSH tunnel, which this page cannot do.
     """
     return """
 <details class="info-card">
@@ -610,7 +564,6 @@ def _management_html(
     health_result: BuildResult | None = None, back_href: str = "/",
     submitted: Mapping[str, str] | None = None,
 ) -> bytes:
-    """State 3: at least one account is OAuthed."""
     cards = []
     for a in registry.accounts:
         is_default = a.name == registry.default_name
@@ -684,9 +637,8 @@ _OG_TITLE_RE = re.compile(r'<meta property="og:title" content="([^"]+)"')
 
 
 def _fetch_playlist_name_via_share_page(playlist_id: str) -> str | None:
-    """Last-resort name lookup: scrape `og:title` from the public
-    open.spotify.com share page. Used when the Web API returns 404 for
-    algorithmic personalised playlists."""
+    """Last-resort name lookup: `og:title` from the public open.spotify.com share
+    page, for algorithmic personalised playlists, where the Web API answers 404."""
     import urllib.error
     import urllib.request
     url = f"https://open.spotify.com/playlist/{playlist_id}"
@@ -723,29 +675,19 @@ def _resolve_playlist_name(sp, uri: str) -> str | None:
     return name or None
 
 
-# Per-account token-health probe results, cached briefly so a page
-# refresh doesn't slam Spotify's auth endpoint. build_clients hits
-# /api/token for each account; without the cache, every render of the
-# /spotify page would be one HTTP round-trip per registered account,
-# which adds up under any reasonable rate of UI activity.
+# A page refresh must not slam Spotify's auth endpoint: build_clients hits
+# /api/token once for each account.
 _HEALTH_CACHE_TTL_SEC = 60.0
 _health_cache: dict[str, Any] = {"at": 0.0, "result": None}
 
 
 def _invalidate_health_cache() -> None:
-    """Drop the cached probe result so the next render re-checks. Call
-    after any mutation that could change a token's validity: a fresh
-    OAuth callback, manual paste-callback, account removal, or a
-    credentials reset."""
+    """Call after any mutation that could change a token's validity."""
     _health_cache["at"] = 0.0
     _health_cache["result"] = None
 
 
 def _probe_all_health(cfg: dict[str, Any]) -> BuildResult:
-    """Per-account token-health probe with a short TTL cache. Returns
-    a `BuildResult` whose `statuses` list has one entry per registered
-    account. The wizard reads this to render an "ok / revoked /
-    not-yet-OAuthed" badge per card."""
     client_id, mode = _creds(cfg)
     if not client_id:
         return BuildResult(clients={}, statuses=[])
@@ -776,9 +718,8 @@ def _status_by_name(result: BuildResult, name: str) -> AccountStatus | None:
 
 
 def _spotify_client_for_account(cfg: dict[str, Any], account_name: str):
-    """Build a one-shot spotipy client for an account, using its OAuth
-    cache. Returns None if creds are unset, the account is unknown, or
-    the cached token is missing/unusable."""
+    """None if creds are unset, the account is unknown, or the cached token is
+    missing/unusable."""
     if not _creds(cfg)[0]:
         return None
     registry = Registry.load(cfg["registry_path"])
@@ -801,9 +742,8 @@ def _spotify_client_for_account(cfg: dict[str, Any], account_name: str):
 
 
 def _parse_callback_url(pasted: str) -> tuple[str, str] | None:
-    """Pull `code` and `state` out of an arbitrary pasted string. Accepts
-    a full URL, just the query-string fragment, or just `code=…&state=…`.
-    Returns None if either parameter is missing."""
+    """`code` and `state` from a pasted full URL, its query string, or just
+    `code=…&state=…`; None if either is missing."""
     head, sep, tail = pasted.strip().partition("?")
     parts = urllib.parse.parse_qs((tail if sep else head).partition("#")[0])
     code = (parts.get("code") or [""])[0]
@@ -814,8 +754,6 @@ def _parse_callback_url(pasted: str) -> tuple[str, str] | None:
 
 
 def _pkce_flow(cfg: dict[str, Any], cache_path: str, *, state: str | None = None) -> Any:
-    """The wizard's PKCE flow over one account's token cache, whose
-    directory is created first."""
     from spotipy.oauth2 import SpotifyPKCE
     client_id, mode = _creds(cfg)
     os.makedirs(os.path.dirname(cache_path), exist_ok=True)
@@ -823,8 +761,6 @@ def _pkce_flow(cfg: dict[str, Any], cache_path: str, *, state: str | None = None
         client_id=client_id,
         redirect_uri=_redirect_uri_for_mode(mode, cfg),
         scope=SPOTIFY_SCOPE,
-        # group-readable cache (0640) in the jasper-intsecrets compartment;
-        # see accounts.build_cache_handler.
         cache_handler=build_cache_handler(cache_path),
         state=state,
         open_browser=False,
@@ -877,11 +813,10 @@ def _handle_setup_credentials(
         )
     with saving("Could not save credentials", render=page):
         _write_creds_file(client_id, mode, path=cfg["creds_path"])
-    # client_id change invalidates every cached token-health
-    # verdict (verdicts are computed against the old client_id).
+    # The cached verdicts were computed against the old client_id.
     _invalidate_health_cache()
     outcome = _restart_spotify_consumers()
-    # Action + requester only — no client_id/account in the line.
+    # No client_id/account in the line.
     log_event(logger, "spotify.credentials", client=handler.address_string())
     return Flash(
         "Credentials saved. Now add the redirect URL to your Spotify app.",
@@ -923,25 +858,20 @@ def _handle_start(
     _PENDING_FLOWS.add(nonce, (name, auth.code_verifier, auth.code_challenge))
 
     if mode == "manual":
-        # Don't bounce the browser to Spotify yet — the user
-        # needs the pre-warn first or they'll see "cannot
-        # connect" at the end and assume something broke.
+        # Without the pre-warn the user sees "cannot connect" at the end and
+        # assumes something broke.
         send_html_response(handler, _manual_prewarn_page_html(
             authorize_url, name, begin_request(handler)["csrf_token"],
         ))
         return None
 
-    # bounce mode: standard 303 to Spotify.
     return Flash(to=authorize_url)
 
 
 def _get_oauth_callback(cfg: dict[str, Any], handler: BaseHTTPRequestHandler) -> Flash:
-    """Bounce mode: GH Pages redirected the browser here with
-    ?code=…&state=… in the query string. Validate state, exchange
-    code, redirect home with a status message.
-
-    Protected by the OAuth `state` nonce, not by CSRF. The read guard it
-    needs is the table's own, which allows the redirect-follow navigation."""
+    """Bounce mode: the GitHub Pages redirect lands here. Protected by the OAuth
+    `state` nonce, not by CSRF; the table's own read guard allows the
+    redirect-follow navigation."""
     qs = urllib.parse.parse_qs(urllib.parse.urlparse(handler.path).query)
     code = (qs.get("code") or [""])[0]
     state = (qs.get("state") or [""])[0]
@@ -956,10 +886,8 @@ def _get_oauth_callback(cfg: dict[str, Any], handler: BaseHTTPRequestHandler) ->
 def _handle_paste_callback(
     cfg: dict[str, Any], handler: BaseHTTPRequestHandler, form: dict[str, str],
 ) -> Flash:
-    """Manual mode primary path, and bounce-mode-fallback path:
-    the user pasted a URL or query-string fragment containing
-    code+state. Parse and exchange. No refusal puts it back: the code in it is
-    a credential."""
+    """The user pasted a callback URL or its query string. No refusal puts it back:
+    the code in it is a credential."""
     pasted = form.get("pasted", "").strip()
     if not pasted:
         raise Refused("Paste the full URL including code and state.")
@@ -1009,14 +937,7 @@ def _exchange_code(
     if account is None:
         raise RuntimeError(f"unknown account: {account_name}")
     auth = _pkce_flow(cfg, account.cache_path)
-    # Restore BOTH verifier and challenge before exchange.
-    # spotipy's `get_access_token` regenerates both via
-    # `get_pkce_handshake_parameters()` whenever either is None,
-    # so setting just `code_verifier` is silently ignored — the
-    # regenerated verifier doesn't match the challenge Spotify
-    # already saw, and we get `invalid_grant`. The challenge
-    # itself isn't sent on the exchange POST; assigning it just
-    # suppresses the regeneration guard.
+    # Both halves: see `_PENDING_FLOWS`.
     auth.code_verifier = verifier
     auth.code_challenge = challenge
     auth.get_access_token(code, check_cache=False)
@@ -1053,8 +974,6 @@ def _handle_default(
     with saving():
         registry.save()
     outcome = _restart_spotify_consumers()
-    # Account-identity config (which account voice cold-starts from)
-    # + a 3-daemon restart — same audit category as link/unlink.
     log_event(logger, "spotify.default", client=handler.address_string())
     return Flash(f"Default set to {name}.", restart=outcome)
 
@@ -1062,7 +981,6 @@ def _handle_default(
 def _get_playlist_preview(
     cfg: dict[str, Any], handler: BaseHTTPRequestHandler,
 ) -> dict[str, str]:
-    # Read-only AJAX endpoint — no CSRF, no flash.
     qs = urllib.parse.parse_qs(urllib.parse.urlparse(handler.path).query)
     account_name = (qs.get("account") or [""])[0]
     raw = (qs.get("url") or [""])[0]

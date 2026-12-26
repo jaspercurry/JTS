@@ -27,10 +27,8 @@ def _active_speaker_design_draft_save_payload(
 ) -> dict[str, Any]:
     """Persist a design draft from current topology plus bounded research JSON.
 
-    ``durable`` is a caller-only knob (never read from ``raw``, so an HTTP
-    body can't set it): the crossover-accept seam
-    (:func:`apply_measured_crossover_geometry`) opts in, ordinary wizard
-    edits keep the cheaper default.
+    ``durable`` is a caller-only knob, never read from ``raw``, so an HTTP body can't set
+    it.
     """
     if not isinstance(raw, dict):
         raise ValueError("design draft request must be an object")
@@ -78,16 +76,11 @@ def apply_measured_crossover_geometry(
     *, between_roles: tuple[str, str],
     configured: "CrossoverGeometry", selected: "CrossoverGeometry",
 ) -> dict[str, Any]:
-    """Write a measured crossover onto the Sound declaration. Durable: every
-    write through this function is fsynced before it is visible.
+    """Write a measured crossover onto the Sound declaration, fsynced.
 
-    The declaration states a crossover as three fields (corner, filter type,
-    slope) and all three go through this one writer, in one write and one
-    fsync: ``measurement_emit.require_candidate_speaker_identity``
-    compares the speaker identity, crossover regions included, and slope compiles into
-    ``CrossoverRegion.order``, so a candidate measured at a
-    different slope is as unreconcilable with the saved declaration as one
-    measured at a different corner.
+    Corner, filter type and slope go in one write: ``speaker_identity()`` includes the
+    crossover regions, slope and all, so a candidate measured at another slope is as
+    unreconcilable with the saved declaration as one measured at another corner.
     """
     draft = load_design_draft(topology=load_output_topology())
     current = declared_crossover_geometry(draft, between_roles)

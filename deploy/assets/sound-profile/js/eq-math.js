@@ -2,33 +2,23 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-// RBJ Audio EQ Cookbook biquad magnitude response.
+// RBJ Audio EQ Cookbook biquad magnitude response (https://www.w3.org/TR/audio-eq-cookbook/),
+// the same digital biquad family CamillaDSP realises.
 //
-// Pure, DOM-free module shared by the live /sound/ graph (main.js) and the
-// node parity check (scripts/check-peq-parity.mjs). It MUST stay
-// byte-for-byte equivalent to the Python reference in
-// jasper/platform/biquad.py (biquad_coeffs / filter_response_db). Both are
-// checked against tests/fixtures/peq_response_fixture.json — drift is a test
-// failure, not a field bug.
-//
-// https://www.w3.org/TR/audio-eq-cookbook/ — the same digital biquad family
-// CamillaDSP realises, so the drawn magnitude matches the speaker's actual
-// output for the Q-parameterised types (Peaking/Highpass/Lowpass/Notch).
+// DOM-free: shared by the /sound/ graph and scripts/check-peq-parity.mjs. It MUST stay
+// equivalent to jasper/platform/biquad.py (biquad_coeffs / filter_response_db): both are
+// checked against tests/fixtures/peq_response_fixture.json.
 
-// Must match jasper.platform.biquad.RESPONSE_SAMPLE_RATE_HZ, CamillaDSP's pipeline rate,
-// so the preview curve matches the speaker's actual output.
+// Must match jasper.platform.biquad.RESPONSE_SAMPLE_RATE_HZ, CamillaDSP's pipeline rate.
 export var RESPONSE_SAMPLE_RATE_HZ = 48000;
 
-// Cut/notch types shape the response without a user gain term.
 export var GAINLESS_TYPES = ['Highpass', 'Lowpass', 'Notch'];
 
-// Every shelf is drawn AND emitted at this one Butterworth (non-resonant) Q,
-// so Q is not a user control for shelves. The Python twin is
-// jasper.platform.biquad.SHELF_Q, which the emitter writes straight
-// into the shelf's CamillaDSP `q` field.
+// Every shelf is drawn AND emitted at this one Butterworth (non-resonant) Q, so Q is not a user
+// control for shelves. The Python twin is jasper.platform.biquad.SHELF_Q.
 var SHELF_Q = 1.0 / Math.sqrt(2.0);
 
-// RBJ biquad coefficients (un-normalised). Returns [b0,b1,b2,a0,a1,a2].
+// Un-normalised. Returns [b0,b1,b2,a0,a1,a2].
 export function biquadCoeffs(type, freq, gainDb, q) {
   var w0 = 2.0 * Math.PI * Math.max(freq, 1e-6) / RESPONSE_SAMPLE_RATE_HZ;
   var cw = Math.cos(w0), sw = Math.sin(w0);
@@ -71,8 +61,7 @@ export function biquadCoeffs(type, freq, gainDb, q) {
           1 + alpha / amp, -2 * cw, 1 - alpha / amp];
 }
 
-// Magnitude in dB of one biquad at one frequency. Cascading is exact in dB
-// (|H1·H2| = |H1|·|H2|), so callers sum per-band results.
+// Cascading is exact in dB (|H1·H2| = |H1|·|H2|), so callers sum per-band results.
 export function magnitudeDb(type, freq, gainDb, q, atFreq) {
   var c = biquadCoeffs(type, freq, gainDb, q);
   var w = 2.0 * Math.PI * Math.max(atFreq, 1e-6) / RESPONSE_SAMPLE_RATE_HZ;

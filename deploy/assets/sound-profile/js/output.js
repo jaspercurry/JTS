@@ -9,21 +9,16 @@ import { el, status } from "/assets/sound-profile/js/state.js";
 
 var LIMIT_DEFAULTS = {
   headroom_trim_max_db: 12,
-  // volume_floor_default_db is owned by the backend (volume_curve.
-  // DEFAULT_VOLUME_FLOOR_DB → /state limits) and read via volumeFloorDefault().
-  // These three are the payload-absent fallbacks only.
+  // Payload-absent fallbacks; the backend owns the values (/state limits).
   volume_floor_min_db: -60, volume_floor_max_db: -10, volume_floor_default_db: -50
 };
-// What the settings card says while the loaded graph refuses to carry EQ.
 // The per-reason remedy belongs on /sound/eq/, not on a setting's card.
 var EQ_BLOCKED_CARD_MESSAGE = 'The setting is saved, but sound EQ is not ' +
   'audible until this speaker’s setup can carry it.';
 
 // The page's record: the saved sound settings it edits plus its in-flight picks.
 var outputPage = {
-  // volume_floor_db is absent until /state carries it: savedVolumeFloorDb()
-  // then falls back to volumeFloorDefault() (backend-owned) rather than this
-  // module keeping a second copy of the default.
+  // volume_floor_db is absent until /state carries it; savedVolumeFloorDb() then falls back.
   soundSettings: {headroom_trim_db: 0, match_loudness: false},
   blocked: false,          // ./settings: the graph refused to carry EQ
   i2sHat: null,
@@ -57,8 +52,7 @@ function renderI2sHatSetting() {
       return '<option value="' + escapeHtml(p.id) + '"' +
         (selectedId === p.id ? ' selected' : '') + '>' + escapeHtml(p.label) + '</option>';
     }).join('');
-  // A HAT that identifies itself is applied for the operator, so the picker
-  // is shown only for the HATs that cannot be detected (ADR-0234).
+  // Only a HAT that cannot be detected needs the picker (ADR-0234).
   var control = hat.detected_profile_id ?
     '<p class="setting-row__hint"><strong>I²S audio HAT.</strong> Detected: ' +
       escapeHtml(hat.detected_label || hat.detected_profile_id) +
@@ -98,10 +92,7 @@ function volumeFloorLimits() {
   if (!isFinite(floorMax)) floorMax = -10;
   return {min: floorMin, max: floorMax};
 }
-// The reset/default volume floor, owned by the backend (volume_curve.
-// DEFAULT_VOLUME_FLOOR_DB → /state limits.volume_floor_default_db). Single
-// read point so the page never hardcodes the value; LIMIT_DEFAULTS supplies
-// the payload-absent fallback.
+// The one read point of the default floor.
 function volumeFloorDefault() {
   var value = Number(limits.volume_floor_default_db);
   if (!isFinite(value)) value = Number(LIMIT_DEFAULTS.volume_floor_default_db);
@@ -207,18 +198,14 @@ function renderSetupSoundSettings() {
   '</section>';
 }
 
-// Global sound settings. Optimistic: the controls already show the user's
-// input, so on success we just ingest; on failure we revert and re-render.
+// Optimistic: the controls already show the user's input; a failure reverts and re-renders.
 async function saveSettings(patch) {
   var prev = outputPage.soundSettings;
   outputPage.soundSettings = Object.assign({}, outputPage.soundSettings, patch);
   try {
     var payload = await postJSON('./settings', patch);
-    // The setting is saved either way; a blocked body says the loaded graph
-    // refused to carry it, and the card holds that until the next save. The
-    // card is the refusal's surface, so the status line is left for the
-    // warnings a save can ALSO raise (a blocked body never carries
-    // `warning` — same server branch — so in practice that is volume_warning).
+    // The setting is saved either way; a blocked body says the loaded graph refused to carry
+    // it, and the card holds that until the next save.
     var blocked = payload.status === 'blocked';
     var blockChanged = blocked !== outputPage.blocked;
     outputPage.blocked = blocked;

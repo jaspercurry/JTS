@@ -2,33 +2,19 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-// main.js — /assistant/ha/ (Home Assistant connection wizard) page behaviour.
+// The Home Assistant wizard page. home_assistant_setup.py renders it in one of
+// three states (none / partial / connected); this module serves the first and
+// the last.
 //
-// The page is server-rendered in one of three states (none / partial /
-// connected) by jasper/web/home_assistant_setup.py. This module adds the
-// client-side behaviour, per state:
-//
-//   state 1 (none)      — the "Find Home Assistant" mDNS scan + click-to-fill
-//                         on result rows and recent-URL chips.
-//   state 3 (connected) — the "Test connection" button, the agent-picker
-//                         populate-on-load, the post-save restart-poll chip,
-//                         and the voice-pack copy button.
-//
-// It imports the shared CSRF/fetch helpers. The CSRF token rides in the <meta name="jts-csrf"> tag that canonical_page()
-// renders, read at call time by http.js so this cacheable module bakes in no
-// secret. The HA token never leaves the speaker: the copy button fills the
-// prompt with placeholders only. The Disconnect form's data-confirm guard is
-// wired by the shared confirm-forms.js module.
+// The page never holds the HA token, only its masked form: the copy button fills
+// the prompt with placeholders.
 //
 // Untrusted strings (mDNS-advertised instance names/URLs) are written via
-// textContent / escaped data-* attributes, never innerHTML string-concat, so a
-// hostile instance name can't inject markup.
+// textContent / escaped data-* attributes, never innerHTML.
 
 import { copyText } from "/assets/shared/js/copy.js";
 import { csrfHeaders } from "/assets/shared/js/http.js";
 import { wireConfirmForms } from "/assets/shared/js/confirm-forms.js";
-
-// ---- shared helpers --------------------------------------------------------
 
 function spinner() {
   const s = document.createElement("span");
@@ -36,18 +22,15 @@ function spinner() {
   return s;
 }
 
-// Replace an element's children with a spinner + a text label, atomically.
 function setLoading(el, label) {
   el.replaceChildren(spinner(), document.createTextNode(label));
 }
 
 async function postForm(path) {
-  // Bodyless POSTs (./discover, ./ready, ./verify). csrfHeaders() adds X-CSRF-Token from the meta
-  // tag; the server's guard_mutating_request() accepts the header like a form field.
   return fetch(path, { method: "POST", headers: csrfHeaders({}) });
 }
 
-// ---- state 1: discover + recent-URL fill -----------------------------------
+// ---- state 1: discover + recent-URL fill
 
 function wireDiscover() {
   const btn = document.getElementById("discover-btn");
@@ -62,7 +45,6 @@ function wireDiscover() {
     urlField.scrollIntoView({ behavior: "smooth", block: "center" });
   }
 
-  // Build one result row with DOM APIs (instance name/url are untrusted).
   function makeRow(item) {
     const row = document.createElement("button");
     row.type = "button";
@@ -113,13 +95,12 @@ function wireDiscover() {
     btn.disabled = false;
   });
 
-  // Recent-URL chips fill the manual field (data-url is escaped server-side).
   for (const chip of document.querySelectorAll(".recent-link")) {
     chip.addEventListener("click", () => fillUrl(chip.dataset.url || ""));
   }
 }
 
-// ---- state 3: connected — verify / agents / restart-poll / copy ------------
+// ---- state 3: connected
 
 function readPageData() {
   const el = document.getElementById("ha-page-data");
@@ -139,11 +120,8 @@ function wireConnected() {
   const pageData = readPageData() || {};
   const currentAgent = pageData.currentAgent || "";
 
-  // Two endpoints, two purposes:
-  //   ./ready  — one HA HTTP call (GET /api/). Used for the restart-poll loop
-  //              where we just need a yes/no.
-  //   ./verify — three HA HTTP calls. Used for the initial agent-picker
-  //              populate AND the final post-readiness enrichment.
+  // ./ready is one HA call (GET /api/), for the poll loop; ./verify is three, for
+  // the agent picker.
   async function pollReady() {
     try {
       const r = await postForm("./ready");
@@ -177,10 +155,9 @@ function wireConnected() {
     }
   }
 
-  // restarting=1 marker → the page just landed from a successful ./save.
-  // jasper-voice restarts asynchronously (--no-block), so ./verify might 401
-  // or hit a transient error for a few seconds. Poll ./ready every 1 s for up
-  // to 15 s, showing a "Configuring…" chip that clears once ok=true.
+  // restarting=1: the page just landed from a successful ./save. Poll ./ready
+  // every 1 s for up to 15 s, behind a "Configuring…" chip. ./ready asks Home
+  // Assistant only, not jasper-voice.
   const isRestarting =
     new URLSearchParams(window.location.search).get("restarting") === "1";
 
@@ -219,7 +196,6 @@ function wireConnected() {
       }
       await new Promise((r) => setTimeout(r, 1000));
     }
-    // Timed out — friendly fallback with a manual retry.
     chip.className = "ha-chip ha-chip--warn";
     chip.replaceChildren(
       document.createTextNode(
@@ -235,7 +211,6 @@ function wireConnected() {
     history.replaceState(null, "", window.location.pathname);
   })();
 
-  // Test connection button.
   const testStatus = document.getElementById("test-status");
   if (testBtn) {
     testBtn.addEventListener("click", async () => {
@@ -267,8 +242,6 @@ function wireConnected() {
 
   wireCopyButton(pageData.voicePackPrompt || "");
 }
-
-// ---- state 3: voice-pack copy button ---------------------------------------
 
 const URL_PLACEHOLDER_FOR_SHARING =
   "<your HA URL, e.g. http://homeassistant.local:8123>";

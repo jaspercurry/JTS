@@ -358,8 +358,7 @@ def _channel_map_ok(
 ) -> tuple[bool | None, float | None, float | None]:
     """Band-relative channel-map sanity: ``(ok, target_rise_db, cross_rise_db)``.
 
-    Given an ambient window, asks two independent questions, since a total-energy
-    fraction can be vetoed by an unrelated room-noise band:
+    Given an ambient window, asks two questions:
 
     1. TARGET: did THIS driver's own declared band rise
        ``CHANNEL_MAP_TARGET_RISE_DB`` above that band's ambient level? Catches a
@@ -367,18 +366,17 @@ def _channel_map_ok(
        (#2800).
     2. CROSS: did every OTHER driver's band stay at least
        ``CHANNEL_MAP_MIN_ISOLATION_DB`` below this driver's own rise? Judged only
-       once the CROSS band itself rose ``CHANNEL_MAP_TARGET_RISE_DB``, the bar a
-       driver that PLAYED has to clear, so a merely quiet capture cannot turn a
-       retriable ``snr_floor`` into a rewire hard stop (#2801).
+       once the CROSS band itself rose ``CHANNEL_MAP_TARGET_RISE_DB``, so a merely
+       quiet capture cannot turn a retriable ``snr_floor`` into a rewire hard stop
+       (#2801).
 
     Without an ambient window (MEASURE/VERIFY), energy in the declared band must
     exceed half the pilot's total spectral energy. That fallback is ONE-SIDED: a
-    cleared fraction is ``None`` (UNKNOWN, since broadband room noise clears it
-    too); a failed one is ``False``.
+    cleared fraction is ``None`` (broadband room noise clears it too); a failed one
+    is ``False``. Both rises are then ``None``.
 
     ``cross_rise_db`` is the rise that failed CROSS when ``ok`` is False, or the
-    worst rise observed when ``ok`` is True. Both rises are ``None`` on the
-    fallback path.
+    worst rise observed when ``ok`` is True.
     """
     x = np.asarray(samples, dtype=np.float64)
     if x.size < 8 or seg.f1_hz is None or seg.f2_hz is None:
@@ -510,8 +508,6 @@ def _solve_role_gain(
     * **capture floor**: ``DRIVER.peak_too_low_dbfs``, a TRIPWIRE. If it wins,
       both other arms resolved below an unmeasurable level, so the solve is
       REFUSED: ``flat_target_gain_db`` with ``GAIN_BOUND_DEGENERATE_AMBIENT``.
-      Shipped as a level it once solved a real driver to -45 dBFS, 34 dB below
-      the flat level.
 
     The result is clamped by ``flat_target_gain_db``: this solve can only
     make MEASURE quieter than the level-only figure, never louder.

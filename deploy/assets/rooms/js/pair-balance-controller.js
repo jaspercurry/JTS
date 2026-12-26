@@ -2,12 +2,8 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-// Pair-balance save state for /sound/pair/.
-//
-// The DOM owns rendering and availability; this module owns the async contract:
-// drag changes are saved live, overlapping drags queue one latest save, and any
-// final failed save restores the last backend-confirmed value instead of
-// waiting for a future poll to snap the slider back.
+// Pair-balance save state for /sound/pair/: drag changes are saved live, overlapping drags
+// queue one latest save, and a final failed save restores the last backend-confirmed value.
 
 import {
   balanceTrimRequest,

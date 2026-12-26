@@ -17,9 +17,8 @@ from typing import Any
 # Closed vocabulary.
 MIC_TIERS: tuple[str, ...] = ("reference", "consumer", "phone")
 
-# Single source of truth for supported measurement mics: the vendor lookup, the model list and
-# the wrong-mic guard read it. Optional `label_aliases` overrides the default (the
-# vendor_model) when a mic's OS device label does not contain its vendor model string.
+# Single source of truth for supported measurement mics. Optional `label_aliases` overrides
+# the default (the vendor_model) when a mic's OS device label does not contain it.
 #
 # `tier` is the correction-envelope trust tier, one of MIC_TIERS.
 #

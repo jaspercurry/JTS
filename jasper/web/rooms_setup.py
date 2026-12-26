@@ -4,25 +4,17 @@
 
 """/sound/pair/ — the "Stereo pair" surface: directory + wake-response toggle.
 
-Discovery browses the ALWAYS-ON `_jasper-control._tcp` mDNS service (advertised
-by deploy/avahi/jasper-control.service), NOT the wake-peering-gated
-`_jasper-peer._udp`, which only exists when JASPER_PEERING=on.
-:mod:`jasper.multiroom.peers` owns that browse and every cross-speaker control
-call this module fans out.
+Discovery browses the ALWAYS-ON `_jasper-control._tcp` mDNS service, NOT the
+wake-peering-gated `_jasper-peer._udp`, which only exists when
+JASPER_PEERING=on. :mod:`jasper.multiroom.peers` owns that browse and every
+cross-speaker control call this module fans out.
 
 Room is NOT edited here: the speaker-identity home (/speaker/) owns name and
-room. POST /peering read-modify-writes /var/lib/jasper/peering.env, reusing
-jasper.peering.config's readers/constants so the env parse contract keeps one
-owner.
+room.
 
 The page renders client-side (`/assets/rooms/js/main.js` fetches /rooms.json on
 load and every 7 s). Every peer field is mDNS-provided (untrusted), so this
-server interpolates none of the discovered data. Every POST is CSRF-verified.
-
-POST /bond mints a bond id, builds the member plan, then fans the grouping
-config out SERVER-side to each member's jasper-control. Before any write, every
-enabled member must return readiness.allowed=true from lightweight
-GET /grouping; POST /grouping/set rechecks the same target-side guard.
+server interpolates none of the discovered data into HTML.
 """
 from __future__ import annotations
 
@@ -58,8 +50,6 @@ logger = logging.getLogger(__name__)
 
 
 # Short so a powered-off paired speaker cannot stall the 7 s /rooms.json poll.
-# Mutations keep the full control timeout; the snapshot only needs
-# fresh-enough display state and can surface "unavailable" quickly.
 BALANCE_SNAPSHOT_PEER_TIMEOUT_SEC = 0.75
 
 # Only slow snapshots log, so a left-open tab does not spam the journal.
@@ -67,20 +57,9 @@ ROOMS_SNAPSHOT_SLOW_MS = 1000
 
 
 def _read_peering_block() -> dict:
-    """This speaker's wake-response (peering) state for /rooms.json, read
-    FRESH from /var/lib/jasper/peering.env on every call. REUSES
-    jasper.peering.config readers — the env parse is NOT re-derived here.
-
-    Returns {"enabled": bool, "primary": bool}:
-      enabled  — JASPER_PEERING is on (the speaker joins wake arbitration so
-                 only one device answers "Hey Jarvis").
-      primary  — JASPER_PEER_PRIMARY is set (small bias to win ties).
-
-    Fail-soft: peering_config.read_state returns {} on a missing/unreadable
-    file, so this never raises.
-
-    The path is passed explicitly so it resolves at call time — fresh on
-    every poll, and patchable via peering_config.PEERING_ENV_FILE."""
+    """The wake-response state for /rooms.json: `enabled` is JASPER_PEERING (only
+    one device answers "Hey Jarvis"), `primary` is JASPER_PEER_PRIMARY (small bias
+    to win ties). Read fresh from peering.env on every poll."""
     state = peering_config.read_state(peering_config.PEERING_ENV_FILE)
     return {
         "enabled": peering_config.state_enabled(state),
@@ -89,24 +68,12 @@ def _read_peering_block() -> dict:
 
 
 def _build_rooms_payload() -> dict:
-    """Assemble the /rooms.json body: this speaker's identity + grouping
-    status + wake-response state, plus the sibling directory (self
-    excluded). The discovery, grouping, and peering reads are each
+    """The /rooms.json body, read by /assets/rooms/js/main.js. Each read is
     fail-soft, so this never raises.
 
-    Shape (consumed by /assets/rooms/js/main.js):
-      {
-        "self": {name, hostname, room, address,
-                 grouping: <read_grouping_state() dict
-                            + airplay_latency_fit: {applicable, tight?, …}
-                            + balance: {applicable, ok?, balance_db?, …}>,
-                 peering: {enabled, primary}},
-        "peers": [{name, room, address, home_url, system_url}, ...]
-      }
-
-    Peer `address` stays raw LAN IP for POST /bond / /swap / /trim control
-    calls. Peer `home_url` / `system_url` are derived from the advertised
-    hostname and end in `.local`, never from the IP address.
+    A peer's `address` stays a raw LAN IP for the control calls. Its `home_url` /
+    `system_url` come from the advertised hostname and end in `.local`, never
+    from the IP address.
     """
     started = time.perf_counter()
     stages: dict[str, int] = {}
@@ -154,9 +121,8 @@ def _build_rooms_payload() -> dict:
     for s in discovered:
         addr = s.get("address") or ""
         # Drop self by address, then by EXACT SRV-hostname match for the case
-        # where the UDP-route trick missed our address. The hostname match
-        # must stay exact and off the free-form display name: substring
-        # matching once made a speaker "jts" drop a peer "jts3".
+        # where the UDP-route trick missed our address: a substring match would
+        # make a speaker "jts" drop a peer "jts3".
         if addr and addr in own:
             continue
         peer_host = (s.get("hostname") or "").casefold()
@@ -191,10 +157,7 @@ def _build_rooms_payload() -> dict:
 
 
 def _rooms_view(grouping: dict, peers: list[dict], self_addr: str) -> dict:
-    """Backend-owned view model for the rooms page, so the browser does not
-    rediscover the grouping state machine or decide which advanced topology
-    controls belong in the primary flow.
-    """
+    """The grouping state for the page, so the browser does not derive it again."""
     bonded = bool(grouping.get("enabled") and grouping.get("bond_id"))
     if bonded and grouping.get("error"):
         state = "degraded"
@@ -221,19 +184,9 @@ def _rooms_view(grouping: dict, peers: list[dict], self_addr: str) -> dict:
     }
 
 
-# ----------------------------------------------------------------------
-# HTML rendering.
-# ----------------------------------------------------------------------
-#
-# Page-specific visuals live in deploy/assets/rooms/rooms.css
-# (page_css_href); shared component classes come from /assets/app.css. No
-# inline <script> with behaviour — only the type="module" loader tag.
-
-
 def _render_page(*, csrf_token: str = "") -> bytes:
-    # `id="app"` is the mount contract with the ES module, which clears the
-    # placeholder on first render so a failed module load degrades to a
-    # message rather than a blank page.
+    # The ES module clears the placeholder on first render, so a failed module
+    # load shows a message rather than a blank page.
     body = """  <div id="app" aria-busy="true">
     <p class="rooms-loading">Looking for speakers on this network…</p>
   </div>"""
@@ -245,29 +198,16 @@ def _render_page(*, csrf_token: str = "") -> bytes:
     )
 
 
-# ----------------------------------------------------------------------
-# Handlers.
-# ----------------------------------------------------------------------
-
-
-# Max JSON body on the POST routes; the real payloads are ~30 B, so anything
-# larger is rejected before it is read off the wire.
+# The real payloads are ~30 B.
 _PEERING_BODY_LIMIT = 4096
 
 
 def _save_peering(handler: BaseHTTPRequestHandler) -> JsonAnswer:
-    """Handle POST /peering: write the wake-response state into peering.env
-    and restart voice + jasper-control so both daemons pick it up.
+    """Handle POST /peering: write the wake-response state into peering.env and
+    restart voice + jasper-control so both daemons pick it up.
 
-    REUSES jasper.peering.config for the PEERING_ENV_FILE and state readers
-    so there is ONE owner of the peering env contract.
-
-    Locked: peering.env can carry an operator-set JASPER_PEER_ARB_WINDOW_MS.
-    locked_transform_env_file holds the file's lock across the read and write
-    so this save can't clobber it.
-
-    Fail-soft: a parse/IO error returns a 4xx/5xx JSON error and never raises
-    out of the handler."""
+    The transform holds the file's lock across the read and write, so this save
+    can't clobber an operator-set JASPER_PEER_ARB_WINDOW_MS."""
     parsed, err = read_json_body(handler, max_bytes=_PEERING_BODY_LIMIT)
     if parsed is None:
         log_event(logger, "rooms.peering.save.reject", reason=err, level=logging.WARNING)
@@ -304,9 +244,6 @@ def _save_peering(handler: BaseHTTPRequestHandler) -> JsonAnswer:
         primary=int(primary),
     )
 
-    # jasper-voice reads JASPER_PEERING to know whether to call the peering
-    # UDS; jasper-control reads it to know whether to start its peering daemon
-    # thread. Both restarts are best-effort and non-blocking.
     restart_voice_daemon()
     restart_systemd_units("jasper-control")
 
@@ -354,8 +291,6 @@ def _save_bond(handler: BaseHTTPRequestHandler) -> None:
     bond_id = requested_bond_id or rooms_peers.generate_bond_id()
     leader_addr = rooms_peers.leader_handle()
 
-    # Record each member's slot so the positional results from
-    # fan_out_grouping pair back to the right member.
     results: list[dict] = [None] * len(members)  # type: ignore[list-item]
     targets: list[tuple[str, dict]] = []
     target_idx: list[int] = []
@@ -477,7 +412,6 @@ def _save_bond(handler: BaseHTTPRequestHandler) -> None:
     all_ok = all(r["ok"] for r in results)
     # On a headless speaker the HTTP response is not a diagnostic surface, so
     # a half-formed bond must name WHICH member failed and WHY in the journal.
-    # Failures only, so a healthy pair logs nothing here.
     for r in results:
         if not r["ok"]:
             log_event(
@@ -518,17 +452,14 @@ def _unbond(handler: BaseHTTPRequestHandler) -> None:
         )
         return
 
-    # Self is excluded from the candidates (it is in `known`) and disabled
-    # explicitly below, not rediscovered. An unreachable peer, or one in a
-    # different bond, is simply not added to the disable set.
+    # Self is excluded here (it is in `known`) and disabled explicitly below.
     known = rooms_peers.self_addresses()
     roster = grouping.get("roster")
     candidate_groupings: list = []
     if isinstance(roster, list) and roster:
-        # The leader recorded EVERY follower at bond time, so the roster is
-        # authoritative: no orphaned follower and no foreign-claimer ambiguity.
-        # The disable is aimed at each recorded address even when offline, so
-        # a powered-off follower is not left stranded.
+        # The roster is every follower of this bond. The disable is aimed at each
+        # recorded address even when offline, so a powered-off follower is named
+        # as failed below.
         peer_addrs = [
             a for a in (
                 str(m.get("addr") or "").strip()
@@ -553,7 +484,6 @@ def _unbond(handler: BaseHTTPRequestHandler) -> None:
             and str(pg.get("bond_id") or "").strip() == bond_id
         ]
 
-    # Self first (empty addr → loopback), then each matching peer.
     disabled_body = {"enabled": False, "trim_db": 0.0, "left_delay_ms": 0.0, "right_delay_ms": 0.0}
     targets: list[tuple[str, dict]] = [("", dict(disabled_body))]
     targets += [(addr, dict(disabled_body)) for addr in peer_addrs]
@@ -575,9 +505,8 @@ def _unbond(handler: BaseHTTPRequestHandler) -> None:
     dissolved = [r["addr"] for r in results if r["ok"]]
     self_ok = results[0]["ok"]  # self is always targets[0]
 
-    # Name each member we could not disable so a half-dissolved bond — a
-    # follower offline at dissolve time, left stranded — is visible in the
-    # journal, not just in the aggregate.
+    # Name each member we could not disable: a follower offline at dissolve time
+    # is left stranded.
     for r in results:
         if not r["ok"]:
             log_event(
@@ -589,8 +518,7 @@ def _unbond(handler: BaseHTTPRequestHandler) -> None:
                 level=logging.WARNING,
             )
     # Candidates whose discovery GET failed: a same-bond follower offline at
-    # dissolve time never becomes a disable target and stays grouped, so the
-    # count explains that report without a per-candidate line.
+    # dissolve time never becomes a disable target and stays grouped.
     unreachable = sum(1 for pg in candidate_groupings if pg is None)
     log_event(
         logger,
@@ -615,24 +543,15 @@ def resolve_bond_peer(
     grouping_reader=None,
 ) -> tuple[str, dict | None, str]:
     """Resolve THIS speaker's one pair sibling → (addr, peer_grouping, err).
+    ``err`` is "" on success; on failure addr is "" and grouping None.
 
     Roster-first: the bond flow records the chosen peer on the leader
-    (``peer_addr`` + ``peer_name`` in grouping.env), so pair operations
-    resolve THE peer the household picked. When the recorded IP no longer
-    answers for OUR bond, a recorded ``peer_name`` is re-found in the live
-    directory (DHCP moved the IP). With a roster, a FOREIGN device
-    transiently claiming our bond_id cannot create ambiguity — that was the
-    observed failure mode, a device cycling through bond states making
-    swap/trim/balance fail with "found 2" — and an unreachable roster peer is
-    a hard, NAMED error, never an excuse to guess. A follower holds no roster
-    and infers its sibling (every discovered device claiming our bond_id),
-    which still errors on ambiguity.
-
-    ``grouping_reader`` is the one I/O policy seam: mutations use the default
-    full-timeout reader, read-only UI snapshots a shorter one, without
-    duplicating peer-resolution rules.
-
-    ``err`` is "" on success; on failure addr is "" and grouping None.
+    (``peer_addr`` + ``peer_name`` in grouping.env). When the recorded IP no
+    longer answers for OUR bond, ``peer_name`` is re-found in the live directory
+    (DHCP moved the IP). An unreachable recorded peer is a hard, NAMED error,
+    never an excuse to guess: a FOREIGN device can transiently claim our bond_id.
+    A follower records no peer and infers its sibling (every discovered device
+    claiming our bond_id), which still errors on ambiguity.
     """
     if known is None:
         known = rooms_peers.self_addresses()
@@ -698,14 +617,10 @@ def resolve_bond_peer(
 def _swap_channels(handler: BaseHTTPRequestHandler) -> None:
     """Handle POST /swap: exchange the two members' channels (left ↔ right).
 
-    A channel-assignment edit, never a leadership change: roles, bond_id and
-    leader_addr are untouched. Each member's outputd ChannelPick drops the
-    other side once its reconciler applies the change (about a one-period
-    blip per speaker).
-
-    Deliberately scoped to the 2-speaker left/right pair: it requires exactly
-    ONE same-bond peer and a {left, right} channel set, since a mono or
-    multi-member bond has no well-defined "swap" and 400s with the reason."""
+    A channel-assignment edit, never a leadership change. Each member's outputd
+    ChannelPick drops the other side once its reconciler applies the change
+    (about a one-period blip per speaker). A mono or multi-member bond has no
+    well-defined "swap" and 400s with the reason."""
     grouping = read_grouping_state()
     bond_id = str(grouping.get("bond_id") or "").strip()
     if not grouping.get("enabled") or not bond_id:
@@ -731,12 +646,10 @@ def _swap_channels(handler: BaseHTTPRequestHandler) -> None:
         self_channel == peer_channel and self_channel in ("left", "right")
     )
     if repairing:
-        # A same-channel pair is the residue of an interrupted swap whose
-        # rollback also failed. A strict left/right precondition would make
-        # Swap the one button that CANNOT fix the state Swap created, so this
-        # completes the interrupted intent instead: any {left,right}
-        # assignment beats a stuck same-channel pair, and one more tap swaps
-        # again if it lands backwards.
+        # A same-channel pair is the residue of an interrupted swap whose rollback
+        # also failed. A strict left/right precondition would make Swap the one
+        # button that CANNOT fix the state Swap created, so complete it: any
+        # {left,right} assignment beats a stuck same-channel pair.
         swapped_self, swapped_peer = self_channel, (
             "right" if self_channel == "left" else "left"
         )
@@ -782,11 +695,9 @@ def _swap_channels(handler: BaseHTTPRequestHandler) -> None:
                 detail=r["detail"],
                 level=logging.WARNING,
             )
-    # The two writes fan out CONCURRENTLY, so exactly-one-failed leaves the
-    # pair SAME-channel — audibly wrong, and it blocks a retry because the
-    # {left,right} precondition no longer holds. Best-effort rollback returns
-    # the member that DID flip to its original channel; a failed rollback is
-    # surfaced, never silent.
+    # The two writes fan out CONCURRENTLY, so exactly-one-failed leaves the pair
+    # SAME-channel, which is audibly wrong. Best-effort rollback returns the
+    # member that DID flip to its original channel.
     rolled_back = None
     if not all_ok and any(r["ok"] for r in results):
         ok_idx = 0 if results[0]["ok"] else 1
@@ -837,12 +748,9 @@ def _trim_float(value) -> float:
 
 
 def _balance_trims_from_db(balance_db: float) -> tuple[float, float, bool]:
-    """Map a signed balance slider to absolute trims.
-
-    ``balance_db`` is positive toward RIGHT and negative toward LEFT. The
-    louder side stays at 0 dB and the opposite side is attenuated, so the pair
-    keeps as much digital headroom as the requested relative balance allows.
-    """
+    """Absolute (left, right) trims, clamped-flag for a balance that is positive
+    toward RIGHT. The louder side stays at 0 dB and the other is attenuated, so
+    the pair keeps as much digital headroom as the balance allows."""
     requested = float(balance_db)
     left = min(TRIM_DB_MAX, -requested)
     right = min(TRIM_DB_MAX, requested)
@@ -854,7 +762,7 @@ def _balance_trims_from_db(balance_db: float) -> tuple[float, float, bool]:
 
 
 def _balance_db_from_trims(left_trim_db: float, right_trim_db: float) -> float:
-    """Signed slider value: positive means right is louder than left."""
+    """Positive means right is louder than left."""
     return round(float(right_trim_db) - float(left_trim_db), 1)
 
 
@@ -867,12 +775,8 @@ def _get_member_grouping_for_balance_snapshot(
 
 
 def _pair_balance_snapshot(grouping: dict, known: set[str] | None = None) -> dict:
-    """Compact live balance state for the /sound/pair/ slider.
-
-    The snapshot is present only for a two-speaker left/right bond. It resolves
-    the peer through the same roster-first path used by swap/trim so the UI does
-    not display a stale peer trim.
-    """
+    """Live balance state for the /sound/pair/ slider; applicable only to a
+    two-speaker left/right bond."""
     if not grouping.get("enabled") or grouping.get("error"):
         return {"applicable": False}
     self_channel = str(grouping.get("channel") or "").strip()
@@ -931,11 +835,7 @@ def _grouping_body_with_trim(grouping: dict, trim_db: float) -> dict:
 
 
 def _set_pair_balance(handler: BaseHTTPRequestHandler, parsed: dict) -> None:
-    """Handle POST /trim with ``target=pair`` and absolute ``balance_db``.
-
-    One slider value rewrites BOTH member trims to the loudness-maximizing
-    attenuate-only pair: one side is always 0 dB, the other is <= 0 dB.
-    """
+    """Rewrite BOTH member trims from one absolute ``balance_db``."""
     if "balance_db" not in parsed:
         send_json_response(
             handler,
@@ -1096,10 +996,7 @@ def _set_pair_balance(handler: BaseHTTPRequestHandler, parsed: dict) -> None:
 
 
 def _set_member_trim(handler: BaseHTTPRequestHandler) -> None:
-    """Handle POST /trim: set the pair balance absolutely.
-
-    Body ``{target: "pair", balance_db}`` — the rooms slider's only trim
-    write."""
+    """Handle POST /trim: body ``{target: "pair", balance_db}``."""
     parsed, err = read_json_body(handler, max_bytes=_PEERING_BODY_LIMIT)
     if parsed is None:
         send_json_response(handler, {"ok": False, "error": err},
@@ -1131,9 +1028,6 @@ _POST_ROUTES = {
 
 
 class _Handler(WizardHandler):
-    """No state paths are captured here, so every request re-reads mDNS,
-    grouping and peering.env."""
-
     get_routes = _GET_ROUTES
     post_routes = _POST_ROUTES
 

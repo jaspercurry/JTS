@@ -4,9 +4,8 @@
 
 """Page-shell markup for the canonical design system.
 
-Reads only the build manifest (the asset cache-bust version); never
-multiroom or other mutable app state — which is why `pair_banner_html`
-stays in `_common`.
+Reads only the build manifest, never multiroom or other mutable app state, so
+`pair_banner_html` stays in `_common`.
 """
 from __future__ import annotations
 
@@ -24,14 +23,8 @@ from ._common import FLASH_TONES, csrf_meta_html
 def toggle_html(
     input_id: str, *, checked: bool = False, disabled: bool = False,
 ) -> str:
-    """Render the checkbox markup for the canonical toggle control.
-
-    `input_id` is the DOM id; pages bind to it via
-    `document.getElementById(input_id).addEventListener('change', ...)`.
-    Initial `checked` / `disabled` set the first-paint state — server-
-    rendered HTML is hydrated by a /state poll so the actual value
-    converges to truth within a poll cycle anyway. The `.toggle` classes
-    are styled by `/assets/app.css` on canonical pages."""
+    """The checkbox markup of a `.toggle` control. `checked` / `disabled` set the
+    first paint; the page's script sets the rest."""
     attrs = [f'id="{html.escape(input_id)}"', 'type="checkbox"']
     if checked:
         attrs.append("checked")
@@ -45,43 +38,23 @@ def toggle_html(
     )
 
 
-# ---------------------------------------------------------------------------
-# Canonical design system.
-# ---------------------------------------------------------------------------
-#
-# The management landing page (deploy/index.html) and the Python-rendered
-# wizards share one stylesheet — /assets/app.css — served static by nginx
-# and browser-cached. `canonical_page()` emits the document shell
-# (head + stylesheet link + CSRF meta + the shared icon sprite) so a
-# wizard authors only its body. Page-specific CSS is a static sheet
-# (`page_css_href`); shared primitives live in app.css.
-
-
 def _asset_version() -> str:
-    """Current cache-busting token for canonical design assets.
+    """Cache-busting token for the design assets: the deployed build SHA, because
+    nginx serves /assets/ with `immutable, max-age=1y`. "dev" when unknown.
 
-    nginx serves /assets/ with `immutable, max-age=1y`, so the linked URL
-    must change when the stylesheet does. We key it on the deployed build
-    SHA (written to /var/lib/jasper/build.txt by install.sh) — a new
-    deploy is exactly when app.css can change. Fail-soft: a missing or
-    unreadable file yields "dev", a still-valid (un-busted) URL.
-
-    Read on each HTML render rather than caching for the process lifetime.
-    A wizard can be socket-activated during the install window before the
-    verified manifest is written; that long-lived process must notice the
-    final atomic manifest replacement. This is one tiny local read per page
-    navigation, never part of a wizard's polling/data path."""
+    Read on each HTML render, not once per process: a wizard can be
+    socket-activated during the install window before the manifest is written, and
+    must notice the final atomic replacement."""
     sha = parse_env_file(str(BUILD_MANIFEST_FILE)).get("JASPER_GIT_SHA", "")
     return sha if sha and sha != "unknown" else "dev"
 
 
-# Curated inline icon sprite for the canonical pages and the static landing
-# page, which substitutes it at install time (jasper.web.landing). Reference
-# one with `<svg class="ico"><use href="#icon-NAME"></use></svg>`. Add a symbol
-# here when a page needs a new glyph — keep it a shared set, not per-page.
+# Shared by the canonical pages and the static landing page, which substitutes it
+# at install time (jasper.web.landing). Use a glyph with
+# `<svg class="ico"><use href="#icon-NAME"></use></svg>`.
 # Symbols carry geometry only (lucide-style, 24×24, no `stroke-width`): the
-# wrapper owns the weight — `.ico` sets 2, a settings row's `.row-icon svg`
-# sets 1.9 — and a symbol-level attribute would outrank both.
+# wrapper owns the weight (`.ico` sets 2, a settings row's `.row-icon svg` sets
+# 1.9), and a symbol-level attribute would outrank both.
 CANONICAL_ICON_SPRITE = """\
 <svg class="sr-only" aria-hidden="true" focusable="false">
   <symbol id="icon-back" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -249,19 +222,9 @@ def canonical_page(
     main_class: str = "page",
     **header: str,
 ) -> bytes:
-    """Wrap a body fragment in a full HTML document on the canonical design system.
-
-    Shared tokens, fonts, and component primitives live in the static
-    stylesheet /assets/app.css (one source of truth for every page); this
-    helper emits the document shell so a wizard authors only its body markup:
-
-      * doctype + head with the cache-busted app.css <link>,
-      * the CSRF meta tag (when `csrf_token` is given, for fetch POSTs),
-      * an optional per-page stylesheet for components that aren't shared:
-        a cache-busted <link> (`page_css_href`, a static .css file served
-        from /assets/),
-      * the shared inline icon sprite,
-      * the page's ES module (`module`, a path under /assets/).
+    """Wrap a body fragment in a full HTML document: head, cache-busted app.css
+    and `page_css_href`, the CSRF meta tag when `csrf_token` is given (for fetch
+    POSTs), the icon sprite, and the page's ES `module` (paths under /assets/).
 
     With `back_href` the page has the shared header: `body` is then the inside
     of `<main>`, below the banner for `status_msg` (`canonical_banner`),
@@ -270,10 +233,8 @@ def canonical_page(
     <header>/<main>, or a script builds them.
 
     An install-time render passes `app_css_version` (the build SHA the run
-    installs — /var/lib/jasper/build.txt still holds the PRIOR one while
-    install.sh runs).
-
-    Returns bytes; send via `send_html_response()`."""
+    installs): /var/lib/jasper/build.txt still holds the PRIOR one while
+    install.sh runs."""
     version = html.escape(app_css_version or _asset_version())
     csrf = csrf_meta_html(csrf_token) if csrf_token else ""
     page_link = (
@@ -316,27 +277,15 @@ def canonical_header(
     tabs_html: str = "",
     tabs_id: str = "",
 ) -> str:
-    """The canonical sticky top bar (`.app-header`) for a wizard.
+    """The canonical sticky top bar (`.app-header`).
 
-    Single source of truth for the sub-page chrome: a round back button on
-    the left (links ``back_href``, labelled ``back_label`` for screen
-    readers, drawn from the shared ``#icon-back`` sprite symbol), the page
-    title centred, and an optional ``right_html`` slot on the right (an
-    action button, a badge, …). The 3-column grid in ``.app-header__row``
-    keeps the title optically centred, so the right slot defaults to an
-    empty ``<span>`` placeholder rather than collapsing the grid.
+    The 3-column grid in ``.app-header__row`` keeps the title optically centred,
+    so an empty ``right_html`` becomes a ``<span>`` placeholder. ``tabs_html`` is
+    a view strip that must scroll with the sticky header; ``tabs_id`` lands on
+    its wrapper, so a page that hides the strip hides the wrapper's border too.
 
-    ``back_id``, ``tabs_html`` and ``tabs_id`` are opt-in, empty by default:
-    the sole consumer today is `sound_setup.py`'s EQ editor, whose JS binds
-    the back button by id and renders a segmented view strip that must stay
-    inside the sticky `.app-header` (`.app-header__tabs`, styled in
-    `app.css`) to keep scrolling with it. ``tabs_id`` lands on that wrapper,
-    so a page that hides the strip hides the wrapper's border with it.
-
-    ``title`` / ``back_href`` / ``back_label`` are escaped; ``right_html``
-    and ``tabs_html`` are caller-trusted markup (it's the caller's job to
-    escape any untrusted strings it interpolates, exactly as with
-    ``canonical_page``'s body)."""
+    ``title`` / ``back_href`` / ``back_label`` are escaped; ``right_html`` and
+    ``tabs_html`` are caller-trusted markup."""
     right = right_html or "<span></span>"
     back_id_attr = f' id="{html.escape(back_id, quote=True)}"' if back_id else ""
     tabs_id_attr = f' id="{html.escape(tabs_id, quote=True)}"' if tabs_id else ""
@@ -386,12 +335,10 @@ def follower_delegation_page(
 
 
 def safe_back_href(raw: str | None, *, default: str = "/") -> str:
-    """Return a local absolute path suitable for a header back link.
+    """A same-site absolute path for a header back link, else ``default``.
 
-    `return_to` query params are user-controlled, so keep only same-site
-    absolute paths like `/assistant/tools/pack/spotify/`. Reject protocol-relative
-    URLs, schemes, backslashes, and control-character tricks before the value
-    reaches `canonical_header()`.
+    `return_to` is user-controlled: reject protocol-relative URLs, schemes,
+    backslashes and control characters.
     """
     if not raw:
         return default
@@ -411,15 +358,14 @@ def safe_back_href(raw: str | None, *, default: str = "/") -> str:
 
 
 def return_to_href(request_path: str, *, default: str = "/") -> str:
-    """The back link a deep-linked request asks for with `?return_to=`,
-    through `safe_back_href`."""
+    """The back link a deep-linked request asks for with `?return_to=`."""
     query = urllib.parse.parse_qs(urllib.parse.urlsplit(request_path).query)
     return safe_back_href((query.get("return_to") or [""])[0], default=default)
 
 
 def canonical_banner(status_msg: str) -> str:
     """The `.banner` for one flash value (`_common.toned_flash`), or "" for a
-    blank one, so a page drops this into its body unconditionally."""
+    blank one."""
     tone, _, text = status_msg.partition(":")
     if tone not in FLASH_TONES:
         tone, text = "info", status_msg
@@ -431,11 +377,10 @@ def canonical_banner(status_msg: str) -> str:
     )
 
 
-# Translation applied to the serialized JSON of a data island. `<`, `>`,
-# and `&` can only appear inside JSON string values, never in JSON
-# structure, so a whole-text translate is safe. This is the same approach
-# as Django's `json_script` filter: escaping `<` kills both `</script>`
-# early-close breakouts and `<!--` script-data parser-state tricks.
+# `<`, `>` and `&` can only appear inside JSON string values, never in JSON
+# structure, so a whole-text translate is safe. Escaping `<` stops both a
+# `</script>` early close and the `<!--` script-data parser state (as Django's
+# `json_script`).
 _JSON_ISLAND_ESCAPES = {
     ord("<"): "\\u003C",
     ord(">"): "\\u003E",
@@ -444,27 +389,12 @@ _JSON_ISLAND_ESCAPES = {
 
 
 def json_island(element_id: str, payload: Any) -> str:
-    """Serialize ``payload`` into an inert JSON data island.
+    """Serialize ``payload`` into an inert JSON data island, which the page's ES
+    module reads with ``JSON.parse(document.getElementById("...").textContent)``.
 
-    The returned element has this shape:
-
-        <script type="application/json" id="...">...</script>
-
-    This is the shared way a wizard hands Python-built page data to its
-    ES module. The module reads it back with::
-
-        JSON.parse(document.getElementById("...").textContent)
-
-    Why a helper: an inline ``<script>``'s content ends at the first
-    ``</script`` regardless of the ``type`` attribute, so untrusted
-    strings serialized into an island could close it early and inject
-    markup unless serialization guards ``<``. Centralizing the dumps and
-    escape here makes that guard hard to forget; a conventions test
-    asserts no page hand-rolls an ``application/json`` island.
-
-    ``element_id`` is developer-supplied by convention, but it is
-    attribute-escaped anyway, matching Django's ``json_script``. That
-    keeps a future dynamic id from breaking out of the attribute.
+    An inline ``<script>``'s content ends at the first ``</script`` whatever its
+    ``type``, so an untrusted string could close the island early and inject
+    markup unless serialization guards ``<``.
     """
     body = json.dumps(payload).translate(_JSON_ISLAND_ESCAPES)
     safe_id = html.escape(element_id, quote=True)

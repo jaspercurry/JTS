@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""``jts-tune setup profile``: review, through the wizard API, what the /sound/ page's Save to speaker applies.
+"""``jts-tune setup profile``: review, through the page's API, what the /sound/speaker/ page's Save to speaker applies.
 
 The composer retains the banked tune or starts from the declared crossover.
 See ADR-0312.
@@ -21,8 +21,8 @@ from jasper.platform.json_fields import as_float
 
 from ._refusal import EXIT_UNREADABLE, answer, failed
 
-#: The EXTERNAL path, on jasper-web's sound page. The ``/sound/speaker/crossover/`` pages
-#: are a DIFFERENT daemon (jasper-correction-web, :8770).
+#: The EXTERNAL path, on jasper-web. The ``/sound/speaker/crossover/`` pages are a DIFFERENT
+#: daemon (jasper-correction-web, :8770).
 REVIEW_PATH = "/sound/speaker/active-speaker/baseline-profile"
 
 #: No answer to read. The same slug ``jts-tune`` publishes for the same condition.

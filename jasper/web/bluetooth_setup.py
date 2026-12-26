@@ -66,10 +66,9 @@ from jasper.local_sources.source_intent import (
     source_intent_enabled,
 )
 
-# Default scan duration when the user clicks Scan. Server-side
-# enforced — even if the user closes the tab the scan auto-stops.
-# Long enough to catch slow-advertising devices (knobs are ~1-2 s
-# per advertisement), short enough not to leave the radio hot.
+# Server-side enforced: even if the user closes the tab the scan auto-stops. Long
+# enough for slow-advertising devices (knobs are ~1-2 s per advertisement), short
+# enough not to leave the radio hot.
 SCAN_DURATION_SEC = 30.0
 STATE_PROBE_TIMEOUT_SEC = 5.0
 MUTATION_TIMEOUT_SEC = 35.0
@@ -92,7 +91,6 @@ _STATE_UNITS = tuple(dict.fromkeys((
 
 
 def _normalize_mac(value: object, *, url_encoded: bool = False) -> str | None:
-    """Validate one public MAC value and return its canonical spelling."""
     if not isinstance(value, str):
         return None
     candidate = value
@@ -124,15 +122,12 @@ def _annotate_pairing_readiness(
 ) -> None:
     """Stamp one structured pairing-readiness verdict onto a state payload.
 
-    Only a registered agent can answer a pairing authorization, so
-    `advertise_units` is the narrow set that gates a NEW bond; scanning and
-    reconnecting need none of it. A field of its own because the UI gates on
-    a value, never on `degradedReason` prose.
+    Only a registered agent can answer a pairing authorization, so `advertise_units`
+    gates a NEW bond; scanning and reconnecting need none of it.
 
-    Two cases carry no verdict: parked (a parked snapshot must not probe
-    source units at all) and a failed probe (``records`` is None, systemctl
-    unavailable), where `active` cannot tell "stopped" from "absent from the
-    output".
+    Two cases carry no verdict: parked (a parked snapshot must not probe source units
+    at all) and a failed probe (``records`` is None), where `active` cannot tell
+    "stopped" from "absent from the output".
     """
     if payload.get("parked") or records is None:
         return
@@ -145,9 +140,9 @@ def _annotate_pairing_readiness(
 def _bluetooth_state_snapshot() -> tuple[dict[str, Any], int]:
     """Return one desired/effective snapshot and its HTTP status.
 
-    Intent is the authoritative switch value. Adapter read failures remain a
-    successful, degraded snapshot when intent is readable; an invalid intent
-    file is unavailable and returns 502 so clients cannot render a guessed Off.
+    Intent is the switch value. Adapter read failures stay a successful, degraded
+    snapshot; an unreadable intent file returns 502, so clients cannot render a
+    guessed Off.
     """
     try:
         desired = source_intent_enabled(Source.BLUETOOTH)
@@ -198,19 +193,10 @@ def _bluetooth_state_snapshot() -> tuple[dict[str, Any], int]:
     return state, HTTPStatus.OK
 
 
-# ============================================================
-# HTML
-# ============================================================
-
 def _landing_html(csrf_token: str = "") -> bytes:
-    # Server-rendered chrome only — the live behaviour (adapter state polling,
-    # device list, the full streaming pair flow) lives in the ES module
-    # /assets/bluetooth/js/main.js, which hydrates these scaffolds. The toggles
-    # use the shared toggle_html() helper + the canonical .toggle CSS; the
-    # device-list/pair-card visuals come from bluetooth.css. Untrusted device
-    # names never touch this server template — the module builds device rows
-    # with dom.js h() (text nodes, never innerHTML) and a data-* delegated
-    # handler.
+    # Chrome only: the ES module /assets/bluetooth/js/main.js hydrates it. Untrusted
+    # device names never touch this template; the module builds device rows as text
+    # nodes, never innerHTML.
     body = f"""  <p class="bt-intro">Pair phones for Bluetooth speaker playback, plus volume
   knobs and other no-code Bluetooth accessories.</p>
 
@@ -377,8 +363,7 @@ def _prepare_action(handler: BaseHTTPRequestHandler, path: str) -> dict[str, Any
 
 
 def _action(fn: Callable[[dict[str, Any]], JsonAnswer]) -> RouteFn:
-    """A POST that changes the adapter or a device: `fn` gets the checked body,
-    and what it raises answers 502."""
+    """A POST that changes the adapter or a device; what `fn` raises answers 502."""
     def route(handler: BaseHTTPRequestHandler) -> JsonAnswer:
         path = route_path(handler.path)
         body = _prepare_action(handler, path)
@@ -527,11 +512,6 @@ def _make_handler(*, idle_hold=systemd.no_hold) -> type[WizardHandler]:
     return Handler
 
 
-# ============================================================
-# Server-owned device mutations
-# ============================================================
-
-
 @dataclass
 class _DeviceMutation:
     mutation_id: str
@@ -638,7 +618,6 @@ def _start_device_mutation(
     *,
     idle_hold=systemd.no_hold,
 ) -> tuple[_DeviceMutation | None, bool]:
-    """Accept one server-owned BlueZ action for a device."""
     global _ACTIVE_BLUETOOTH_ACTION
     if action not in _DEVICE_ACTIONS:
         raise ValueError(f"unsupported Bluetooth device action: {action}")
@@ -763,11 +742,6 @@ def _consume_device_mutation(mutation_id: str):
     yield _device_mutation_payload(attempt)
 
 
-# ============================================================
-# Pair stream coordination
-# ============================================================
-
-
 @dataclass
 class _PairAttempt:
     queue: "asyncio.Queue[dict | None]"
@@ -837,12 +811,12 @@ def _expire_pair_attempt(mac: str, attempt: _PairAttempt) -> None:
 
 
 def _start_pair_stream(mac: str) -> bool:
-    """Kick off a pair coroutine on the dispatcher loop. Events flow
-    into a queue keyed by MAC; the /stream handler drains it.
+    """Run a pair coroutine on the dispatcher loop. Its events go into a queue keyed
+    by MAC, which the /stream handler drains.
 
-    Queue registration is synchronous and happens before POST /pair can reply,
-    so an immediately-following SSE GET cannot race ahead of the driver task.
-    Returns False while another BlueZ action owns the adapter.
+    The queue is registered before POST /pair can reply, so an immediately following
+    SSE GET cannot race ahead of the driver task. False while another BlueZ action
+    owns the adapter.
     """
     global _ACTIVE_BLUETOOTH_ACTION
     mac_u = mac.upper()
@@ -888,9 +862,8 @@ def _start_pair_stream(mac: str) -> bool:
         finally:
             await q.put(None)  # sentinel
             _release_bluetooth_action(attempt)
-            # Don't pop from _PAIR_STREAMS yet — the consumer may not
-            # have started reading yet. Cleanup happens in the
-            # consumer's finally block.
+            # _PAIR_STREAMS keeps the attempt: the consumer may not have started
+            # reading. Its finally block cleans up.
 
     drive_coro = _drive()
     try:
@@ -942,8 +915,7 @@ def _start_pair_stream(mac: str) -> bool:
 
 
 def _consume_pair_stream(mac: str):
-    """Generator that drains the queue for `mac` on the dispatcher
-    loop and yields events to the HTTP handler thread."""
+    """Yield the events queued for `mac` to the HTTP handler thread."""
     mac_u = mac.upper()
     dispatcher = engine_loop.dispatch()
     loop = dispatcher.loop
@@ -956,8 +928,6 @@ def _consume_pair_stream(mac: str):
             attempt.consumer_attached = True
             claimed = True
     if attempt is None:
-        # No pair attempt is in flight for this MAC (the user may
-        # have hit the stream URL without POSTing /pair first).
         yield {"stage": "error", "message": "no pair attempt in flight"}
         return
     if not claimed:

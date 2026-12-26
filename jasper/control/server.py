@@ -475,11 +475,9 @@ class _ControlHandler(
         }
 
     # SECURITY ORDERING IS LOAD-BEARING: the management-read / mutating-request
-    # guard runs FIRST, then install-profile route scope, and the ordinary table
-    # lookup LAST. So an unknown path under a hostile Host/Origin is rejected by
-    # the guard (403/400/413) BEFORE it can 404, the inverse of the web-wizard
-    # "route-check before guard" convention. Do not reorder lookup ahead of the
-    # guard.
+    # guard runs FIRST, then install-profile route scope, and the table lookup
+    # LAST. An unknown path under a hostile Host/Origin is then rejected by the
+    # guard (403/400/413) before it can 404.
 
     def do_GET(self) -> None:  # noqa: N802
         if not self._guard_management_read():

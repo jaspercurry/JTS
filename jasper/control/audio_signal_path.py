@@ -395,9 +395,8 @@ def undeclared_hardware_signal(
     ordinary outputd fault on a configured box would say "finish setup".
 
     A never-declared box is told by ``revision == "missing"``, not by the
-    second condition: ``load_output_topology``'s missing-file draft
-    (``new_topology_draft``) seeds ``hardware`` from the observed record, so
-    ``declared_hardware_mismatch`` would always find a match there. That is why
+    second condition: ``load_output_topology``'s missing-file draft seeds
+    ``hardware`` from the observed record, which always matches. That is why
     this takes the :class:`~jasper.output.topology_store.OutputTopologySnapshot`
     and not the bare topology.
     """

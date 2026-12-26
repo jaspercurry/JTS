@@ -13,11 +13,11 @@ A hand-set `JASPER_WAKE_MODEL=/abs/path/to/foo.onnx` in `/etc/jasper/jasper.env`
 still loads; the wizard shows it as a `Custom` row so it is never silently
 overwritten.
 
-Adding a model: add a `WakeModelEntry`. A stock name (`hey_mycroft`) sets
-`bundled=True` with no `download_url`, and needs its ONNX asset in
-`OPENWAKEWORD_ASSETS`. An external `.onnx` sets `download_url`,
-`download_sha256` and `model` to the absolute path under
-`/var/lib/jasper/wake/`; install.sh fetches and verifies it on the next deploy.
+Adding a model: add a `WakeModelEntry`. A stock name sets `bundled=True` with no
+`download_url`, and needs its ONNX asset in `OPENWAKEWORD_ASSETS`. An external
+`.onnx` sets `download_url`, `download_sha256` and `model` to the absolute path
+under `/var/lib/jasper/wake/`; install.sh fetches and verifies it on the next
+deploy.
 """
 from __future__ import annotations
 

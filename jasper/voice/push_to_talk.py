@@ -115,25 +115,22 @@ class PushToTalk:
     def input_cap_sec(self, idle_timeout_sec: float) -> float:
         """How long a held button may hold the user's input open.
 
-        Not simply ``HARD_RECORDING_CAP_SEC``: a quiet hold makes no progress,
-        so ``idle_watchdog`` would end the turn at ``JASPER_IDLE_TIMEOUT_SEC``
-        (default 20 s) before a 30 s cap closes the input. The end of a turn
-        cancels ``play_responses`` before it calls ``end_input``, so the user
-        would get no answer at all rather than a truncated one. This cap leaves
-        the model ``PTT_MODEL_FIRST_RESPONSE_ALLOWANCE_SEC``.
+        Not simply ``HARD_RECORDING_CAP_SEC``: a quiet hold makes no progress, so
+        ``idle_watchdog`` would end the turn at ``JASPER_IDLE_TIMEOUT_SEC`` (default
+        20 s) before a 30 s cap closes the input, and the end of a turn cancels
+        ``play_responses`` before it calls ``end_input``: no answer at all, not a
+        truncated one. This cap leaves the model
+        ``PTT_MODEL_FIRST_RESPONSE_ALLOWANCE_SEC``.
 
-        The constant floor ``PTT_MIN_INPUT_CAP_SEC`` can defeat that when
-        ``idle_timeout_sec`` is low. Two degraded bands result, each warned
-        once per daemon:
+        A low ``idle_timeout_sec`` meets the floor ``PTT_MIN_INPUT_CAP_SEC``, which
+        stands, because a usable button beats one that closes mid-sentence. Each of
+        the two degraded bands is warned once per daemon, with the remedy (the
+        operator's timeout) in ``needs_sec``:
 
-        * ``cap < idle_timeout < cap + allowance``: a slow first chunk loses
-          the answer. ``event=manual_mic.idle_timeout_too_low``.
-        * ``idle_timeout <= cap``: the watchdog fires first, so every long hold
-          loses its answer. ``event=manual_mic.hold_cap_unreachable``.
-
-        The floor stands in both, because a usable button beats one that closes
-        mid-sentence. The remedy is the operator's timeout, which both events
-        name in ``needs_sec``.
+        * ``cap < idle_timeout < cap + allowance``: a slow first chunk loses the
+          answer. ``event=manual_mic.idle_timeout_too_low``.
+        * ``idle_timeout <= cap``: every long hold loses its answer.
+          ``event=manual_mic.hold_cap_unreachable``.
         """
         headroom = idle_timeout_sec - PTT_MODEL_FIRST_RESPONSE_ALLOWANCE_SEC
         cap = min(HARD_RECORDING_CAP_SEC, max(PTT_MIN_INPUT_CAP_SEC, headroom))

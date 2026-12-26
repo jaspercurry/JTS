@@ -4,18 +4,13 @@
 
 """Microphone + wake page at /assistant/wake/.
 
-This module serves the page and the wake-word form (the model and the
-sensitivity, one save and one restart). `jasper-control` owns the microphone/AEC truth, including the user-facing `mic_settings` view model
-layered over the storage/runtime profile ids. The page's JavaScript renders
-that model from `/aec` and posts intent to the routes under it, which nginx
-sends straight to jasper-control; it does not decide what hardware can safely
-run.
+This module serves the page and the wake-word form (the model and the sensitivity,
+one save and one restart). `jasper-control` owns the microphone/AEC truth: the
+page's JavaScript renders the `mic_settings` view model from `/aec` and posts intent
+to the routes under it, which nginx sends straight to jasper-control.
 
-wake_model.env is mode 0644 (path + a number, not a secret) and jasper-voice
-sources it AFTER /etc/jasper/jasper.env so wizard-written values win.
-
-Behaviour lives in deploy/assets/wake/js/main.js; there is no inline
-``<script>``.
+jasper-voice sources wake_model.env AFTER /etc/jasper/jasper.env, so wizard-written
+values win.
 """
 from __future__ import annotations
 
@@ -46,19 +41,10 @@ from .chrome import canonical_page, toggle_html
 logger = logging.getLogger(__name__)
 
 
-# ----------------------------------------------------------------------
-# State helpers — pure where possible.
-# ----------------------------------------------------------------------
-
-
 def _active_model(state: dict[str, str]) -> str:
-    """The wake-model string the daemon would actually load right now.
-
-    Order of preference:
-      1. wake_model.env (wizard-managed)
-      2. process env (systemd already merged /etc/jasper/jasper.env)
-      3. the registry default (``wake_models.default()``)
-    """
+    """The wake-model string the daemon would load right now: wake_model.env, then the
+    process env (systemd already merged /etc/jasper/jasper.env), then the registry
+    default."""
     val = state.get("JASPER_WAKE_MODEL", "").strip()
     if val:
         return val
@@ -69,11 +55,6 @@ def _slider_position(threshold: float) -> str:
     """Where the sensitivity slider stands for a threshold. Right is easier to
     wake, so the position is ``1 - threshold``, on the slider's 0.05 steps."""
     return f"{min(max(round((1 - threshold) * 20), 1), 19) / 20:.2f}"
-
-
-# ----------------------------------------------------------------------
-# HTML rendering.
-# ----------------------------------------------------------------------
 
 
 def _echo_card_html() -> str:
@@ -107,12 +88,8 @@ def _echo_card_html() -> str:
 
 
 def _mic_status_card_html() -> str:
-    """Render the compact mic/topology card and related USB export switch.
-
-    Values are placeholders until deploy/assets/wake/js/main.js hydrates
-    them from /aec. The USB export action lives beside the
-    physical microphone prerequisites it depends on.
-    """
+    """The microphone card and the USB export switch. Values are placeholders until
+    deploy/assets/wake/js/main.js hydrates them from /aec."""
     return f"""
 <section class="section mic-status-card">
   <div class="section__head">
@@ -189,9 +166,6 @@ def _row_html(
     is_picked: bool,
     available: bool,
 ) -> str:
-    """Render one model row. Disabled state shows a "not downloaded"
-    badge instead of "recommended" / "active" so the household can
-    tell at a glance why they can't pick it."""
     classes = ["wake-row"]
     if is_active:
         classes.append("is-active")
@@ -240,11 +214,8 @@ def _row_html(
 
 
 def _custom_row_html(model: str, *, is_active: bool) -> str:
-    """Operator set JASPER_WAKE_MODEL by hand to something outside the
-    curated registry — show it as a non-clickable info row so the
-    wizard never silently overwrites their choice. They keep it by
-    leaving the radio alone; they replace it by picking a registered
-    row and hitting Save."""
+    """An operator-set JASPER_WAKE_MODEL outside the registry, shown so the wizard
+    never silently overwrites it: leaving the radio alone keeps it."""
     active_cls = " is-active" if is_active else ""
     active_badge = '<span class="badge badge--ok">active</span>' if is_active else ""
     return f"""
@@ -293,8 +264,6 @@ def _index_html(
         picked = active_entry
     rows: list[str] = []
     if active_entry is None and active:
-        # Custom row at the top so the household sees what's currently
-        # in effect before the registered alternatives.
         rows.append(_custom_row_html(active, is_active=True))
     for entry in wake_models.REGISTRY:
         rows.append(_row_html(
@@ -338,11 +307,6 @@ def _index_html(
         status_msg=status_msg, notice_html=pair_banner_html(),
         module="/assets/wake/js/main.js",
     )
-
-
-# ----------------------------------------------------------------------
-# HTTP handler.
-# ----------------------------------------------------------------------
 
 
 def _make_handler() -> type[WizardHandler]:

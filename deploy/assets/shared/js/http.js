@@ -2,33 +2,21 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-// http.js — CSRF-aware fetch helpers shared across the canonical pages.
+// CSRF-aware fetch helpers for the canonical pages.
 //
-// A wizard imports this module
-// by absolute path (`/assets/shared/js/http.js`) and uses it for every
-// same-origin JSON call, so no page re-implements the CSRF/JSON plumbing.
-//
-// The CSRF token rides in the <meta name="jts-csrf"> tag that canonical_page()
-// renders into the (no-store) HTML; we read it at call time so the cacheable
-// module never bakes in a secret. This module is the single owner of the
-// X-CSRF-Token contract every wizard POST rides — the server's
-// guard_mutating_request() accepts the header just like a hidden form field.
+// The CSRF token rides in the <meta name="jts-csrf"> tag that canonical_page() renders into
+// the (no-store) HTML; it is read at call time, so the cacheable module never bakes in a
+// secret.
 
 function csrfToken() {
   const meta = document.querySelector("meta[name=jts-csrf]");
   return meta ? meta.content : "";
 }
 
-// True when a failed response is the mutating chokepoint's stale-session
-// rejection — jasper.web._common.reject_csrf (a stale/missing CSRF token) or
-// guard_mutating_host (a Host/Origin the allowlist no longer accepts). Both
-// answer with a tiny HTML page, not JSON, most commonly because the page sat
-// idle long enough for the socket-activated wizard process to idle-exit and
-// respawn fresh (jasper/platform/systemd.py IdleShutdownTracker) before the next
-// click. `err.body === null` (JSON parsing failed) is what distinguishes this
-// from any route's own JSON {error:"..."} 403 (which keeps its own message via parseResponse's
-// first branch, untouched by this). A reload re-fetches the page fresh,
-// which mints a valid token, so "reload" genuinely fixes it (issue #1926).
+// True for a rejection by jasper.web._common's reject_csrf (stale or missing CSRF token) or
+// guard_mutating_host (a Host/Origin outside the allowlist). Both answer with a tiny HTML
+// page, so `err.body === null` tells them from a route's own JSON {error:"..."} 403. A
+// reload mints a valid token (issue #1926).
 export function isStaleSessionRejection(err) {
   return !!(err && err.status === 403 && err.body === null);
 }
@@ -40,11 +28,8 @@ const MIN_STALE_AGE_MS = 10000;
 
 const STALE_SESSION_MESSAGE = "This page went stale while idle — reloading…";
 
-// Show the stale-session copy and reload, so the next attempt runs against a
-// fresh page with a valid token. Returns the copy so the caller can also set
-// it as the thrown error's message, in case a page's own catch renders
-// err.message before the reload takes effect. Guarded for the non-browser
-// test harness (no document/location) and a body-less document mid-load.
+// Returns the copy so the caller can also set it as the thrown error's message, in case a
+// page's own catch renders err.message before the reload takes effect.
 function reloadForStaleSession() {
   if (typeof document !== "undefined" && document.body) {
     try {
@@ -61,8 +46,6 @@ function reloadForStaleSession() {
   return STALE_SESSION_MESSAGE;
 }
 
-// Add the X-CSRF-Token header (when the page carries one) to an existing
-// headers object, returning it. Pass nothing to start from a bare object.
 export function csrfHeaders(headers) {
   const out = headers || {};
   const token = csrfToken();
@@ -70,20 +53,16 @@ export function csrfHeaders(headers) {
   return out;
 }
 
-// CSRF headers + Content-Type for a JSON body.
 export function jsonHeaders() {
   return csrfHeaders({ "Content-Type": "application/json" });
 }
 
-// GET + parse JSON; throws on a non-2xx status or transport failure so the
-// caller can distinguish "control is down" from a successful render.
 export async function getJSON(path) {
   return parseResponse(await fetch(path, { cache: "no-store" }));
 }
 
-// Parse a Response into a thrown Error carrying the server's JSON verdict on
-// `.body` / `.status`, or return the parsed JSON on success. Shared by GET and
-// POST so success/failure shape is identical everywhere.
+// Failures throw an Error with the server's JSON verdict on `.body` and the status on
+// `.status`.
 async function parseResponse(r) {
   if (!r.ok) {
     let parsed = null;
@@ -101,16 +80,10 @@ async function parseResponse(r) {
   return r.json();
 }
 
-// POST a JSON body with the CSRF header; parse + return the JSON response.
-// Throws on a non-2xx status or transport failure, mirroring getJSON — but
-// the thrown Error carries the server's parsed JSON verdict on `.body`
-// (and `.status`), because this codebase's APIs put their actionable
-// failure detail IN the body (per-member results, precondition reasons,
-// rolled_back flags). Without this, every carefully built failure payload
-// dies unread at the browser.
+// APIs put their actionable failure detail IN the body (per-member results, precondition
+// reasons, rolled_back flags), and the thrown Error carries it on `.body`.
 //
-// `keepalive` lets a teardown POST (a pagehide stop or restore) outlive the
-// page, so a caller on that path does not have to hand-roll a bare fetch.
+// `keepalive` lets a teardown POST (a pagehide stop or restore) outlive the page.
 export async function postJSON(path, body, { keepalive = false } = {}) {
   const payload = JSON.stringify(body === undefined ? {} : body);
   try {
@@ -125,23 +98,17 @@ export async function postJSON(path, body, { keepalive = false } = {}) {
   }
 }
 
-// POST a parameterless control action (no JSON body), returning a flat
-// {ok, status, body} so callers that reflect raw status into a button label
-// (the /system/ restart / reboot / power-off buttons) don't each re-implement
-// the fetch + JSON-parse plumbing. `body` is the parsed JSON response (or {}
-// when non-JSON).
+// POST a control action without a body, for callers that reflect the raw status into a
+// button label. `body` is the parsed JSON response ({} when non-JSON).
 export async function postControlAction(path) {
   const r = await fetch(path, { method: "POST", headers: csrfHeaders() });
   const body = await r.json().catch(() => ({}));
   return { ok: r.ok, status: r.status, body };
 }
 
-// --- polling ---------------------------------------------------------------
-// One scheduler for every live surface. A backgrounded tab (a phone in a
-// pocket) otherwise keeps a 1 GB Pi answering the same request every few
-// seconds for as long as the tab exists. A hidden tab slows to
-// hiddenIntervalMs instead of stopping, and comes current the moment it is
-// looked at again.
+// One scheduler for every live surface. A backgrounded tab (a phone in a pocket) otherwise
+// keeps a 1 GB Pi answering the same request every few seconds, so a hidden tab slows to
+// hiddenIntervalMs and comes current the moment it is looked at again.
 const HIDDEN_INTERVAL_MS = 60000;
 
 // Run fn() now, then every intervalMs until the returned stop() is called.

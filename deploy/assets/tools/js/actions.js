@@ -2,9 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-// Shared staged-toggle and Apply behaviour for the tools catalog and detail
-// pages. Rendering and catalog loading remain page-owned; this module owns the
-// mutation protocol and its user-facing convergence/error states.
+// Staged-toggle and Apply behaviour shared by the tools catalog and detail pages.
 
 function endpoint(basePath, action) {
   return basePath.replace(/\/?$/, "/") + action;

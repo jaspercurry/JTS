@@ -33,14 +33,12 @@ def run_wizard_cli(
 ) -> int:
     """Run one web process and release its listener and timer on exit.
 
-    systemd's listener on ``default_port`` wins over ``--port``. It is found by
-    port because an install swaps the code before the ``.socket`` unit, which may
-    still pass others.
+    systemd's listener on ``default_port`` wins over ``--port``. It is found by port
+    because an install swaps the code before the ``.socket`` unit, which may still pass
+    others.
 
-    ``start`` precedes socket adoption so startup recovery runs before any
-    request. Callers must keep ``detail`` safe for the journal.
-    ``configure`` remains overridable for the correction_setup exception in
-    tests/test_logging_setup.py's _ALLOWLIST until that set is empty.
+    ``start`` precedes socket adoption so startup recovery runs before any request.
+    Callers must keep ``detail`` safe for the journal.
     """
 
     parser = argparse.ArgumentParser(prog=prog, description=description)
@@ -51,9 +49,9 @@ def run_wizard_cli(
     args = parser.parse_args(argv)
     configure()
 
-    # Built before the server so ``start`` can hand ``tracker.hold`` to the
-    # handler: background work a request never awaits has to take the busy
-    # counter, or the process idle-exits out from under it (issue #1854).
+    # Before the server, so ``start`` can hand ``tracker.hold`` to the handler:
+    # background work a request never awaits has to take the busy counter, or the process
+    # idle-exits out from under it (issue #1854).
     tracker = systemd.IdleShutdownTracker()
     kwargs = start(args, tracker) if start is not None else {}
 

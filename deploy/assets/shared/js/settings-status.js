@@ -2,22 +2,16 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-// settings-status.js — what a settings surface needs: capability gating for
-// its `[data-requires]` rows and live `status-*` sublabels. Shared by the
-// landing page and the area hubs; a page's own controls stay in that page's
-// module (deploy/assets/landing/js/main.js).
-//
-// Every gated row ships `hidden`, so gating only ever reveals — a page is
-// correct at first paint even with every backend daemon down.
+// Capability gating of `[data-requires]` rows and live `status-*` sublabels, shared by the
+// landing page and the area hubs. Every gated row ships `hidden`, so gating only ever reveals:
+// a page is correct at first paint even with every backend daemon down.
 
 import { getJSON, startPolling } from "/assets/shared/js/http.js";
 
-// One snapshot serves every row; startPolling backs a hidden tab off further.
 const POLL_MS = 20000;
 
-// The install profile's capability ceiling, baked into the page as a JSON
-// island by the install-time render (jasper.web.landing, jasper.web.nav).
-// Absent or unparseable, every gated row stays hidden.
+// The install profile's capabilities, baked in by the install-time render (jasper.web.landing,
+// jasper.web.nav). Absent or unparseable, every gated row stays hidden.
 export function bakedCaps() {
   try {
     return JSON.parse(document.getElementById("landing-caps").textContent);
@@ -55,15 +49,13 @@ function metricsSummary(cur) {
   ].filter(Boolean).join(" · ");
 }
 
-// Live values only, never layout: a slow or failed snapshot cannot blank or
-// restyle a page whose gating is already settled.
+// Live values only, never layout: a slow or failed snapshot cannot blank a page.
 function renderSnapshot(snap, titleFollowsSpeakerName) {
   if (!snap) return;
   const name = snap.speaker_name && snap.speaker_name.name;
   if (name) {
     setStatusText("status-speaker-name", name);
-    // Only the landing page IS the speaker; a hub's title is its own name
-    // (docs/web-ia.md §2), so this is opt-in.
+    // Only the landing page IS the speaker (docs/web-ia.md §2).
     if (titleFollowsSpeakerName) document.title = name;
   }
   if (snap.voice_provider) {
@@ -83,10 +75,7 @@ function renderSnapshot(snap, titleFollowsSpeakerName) {
   if (cur) setStatusText("system-summary", metricsSummary(cur));
 }
 
-// Gate on `caps` synchronously — before any fetch — then keep the sublabels
-// current. `onSnapshot`, when given, sees each raw parsed snapshot, so a page
-// with another use for it needs no second fetch.
-// Returns startPolling's stop().
+// `onSnapshot`, when given, sees each raw parsed snapshot. Returns startPolling's stop().
 export function initSettingsStatus({
   caps, titleFollowsSpeakerName, onSnapshot,
 } = {}) {
@@ -94,7 +83,6 @@ export function initSettingsStatus({
     const required = el.getAttribute("data-requires");
     if (required) el.hidden = !caps || caps[required] !== true;
   });
-  // A surface with no live sublabel has nothing to poll for.
   if (!document.querySelector('[id^="status-"], #system-summary')) {
     return () => {};
   }

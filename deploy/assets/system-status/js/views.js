@@ -2,16 +2,8 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-// views.js — builds the dashboard structure once, then refreshes the live
-// sections each poll. Two design choices worth knowing:
-//
-//  * build-once + update (not full re-render): interaction state survives a
-//    poll — the per-service collapsible stays open, action buttons keep their
-//    in-flight label, the audio toggle doesn't flicker mid-apply.
-//  * renderSection isolates + memoises each card: a builder that throws logs
-//    to the console and shows an inline note in *that* card only (never blanks
-//    the page, never masquerades as a disconnect); a card whose data is
-//    unchanged is skipped (no churn, no lost text selection).
+// Builds the dashboard once, then refreshes its live sections each poll, so interaction state
+// survives a poll: an open collapsible, an action button's in-flight label.
 
 import { h } from "/assets/shared/js/dom.js";
 import {
@@ -27,21 +19,15 @@ import { buildDebugCard } from "./debug-card.js";
 export function buildSystemPanel(handlers) {
   const live = livePill();
 
-  // Audio alert: hidden while the signal path is healthy, so it costs the
-  // household nothing until the speaker genuinely cannot play. It sits first
-  // because a silent speaker outranks every metric below it — before this card
-  // a parked box looked exactly like an idle one on this page.
+  // Hidden while the signal path is healthy. First, because a silent speaker outranks every
+  // metric below it.
   const audioAlert = titledCard("Audio");
   audioAlert.section.hidden = true;
 
-  // Transport parks: hidden while the ring serves this box. Beside the audio
-  // alert because a park is the reason a box emits nothing, and this is the
-  // ONLY surface that shows one — owner ruling 2026-08-27 gives parks no
-  // banner anywhere else.
+  // Hidden while the ring serves this box. A park is the reason a box emits nothing.
   const parks = titledCard("Audio transport parks");
   parks.section.hidden = true;
 
-  // Data sections: title built once, body re-rendered (when changed) per poll.
   const vitals = h("section.stat-grid");
   const software = titledCard("Software");
   const softwareDetails = h("div");
@@ -49,9 +35,8 @@ export function buildSystemPanel(handlers) {
   const ha = titledCard("Home Assistant");
   const network = titledCard("Network");
 
-  // Actions — built once, never touched by a poll. actionsStatus is an
-  // aria-live region for post-action feedback (esp. reboot/power-off, which
-  // take the page offline, so the button label alone isn't enough).
+  // actionsStatus is an aria-live region for post-action feedback: reboot and power-off take
+  // the page offline, so the button label alone isn't enough.
   const actionsStatus = h("p.info-card__note", { "attr:aria-live": "polite" });
   const restartVoice = actionButton("Restart voice", {
     variant: "default", onClick: handlers.restartVoice,
@@ -74,7 +59,6 @@ export function buildSystemPanel(handlers) {
       "Power off before unplugging or changing cables; it stays off until power is re-plugged."),
   );
 
-  // Run diagnostics — built once; the output region persists between polls.
   const diagOutput = h("div.diag-output", { style: { display: "none" } });
   const diagButton = actionButton("Run diagnostics now", {
     variant: "default", onClick: () => handlers.runDiagnostics(diagButton, diagOutput),
@@ -88,8 +72,6 @@ export function buildSystemPanel(handlers) {
     diagOutput,
   );
 
-  // Per-service usage — collapsible shell built once (open state persists);
-  // the warn banner + table re-render into svcBody each poll.
   const svcBody = h("div");
   const services = collapsible({
     title: "Per-service usage", open: true,
@@ -99,8 +81,7 @@ export function buildSystemPanel(handlers) {
       svcBody),
   });
 
-  // Debug logging — self-contained collapsible (built once; fetches its
-  // own /debug state from control and self-manages). Not poll-driven.
+  // Fetches its own /debug state; not poll-driven.
   const debugCard = buildDebugCard();
 
   const panel = h("main.app-main", { "attr:data-status-view": "system" },
@@ -140,9 +121,8 @@ export function update(refs, snap) {
       : "Sampler not running.";
   }
 
-  // Audio path: independent of the metrics sampler (it comes from the
-  // audio-health sampler), so it renders even while metrics are warming up —
-  // a box that cannot play must not wait on a sparkline to say so.
+  // From the audio-health sampler, so it renders while metrics are warming up: a box that
+  // cannot play must not wait on a sparkline to say so.
   const alert = outputAlert(snap.audio_health);
   refs.audioAlertSection.hidden = !alert;
   if (alert) {
@@ -150,17 +130,14 @@ export function update(refs, snap) {
       () => outputAlertBody(alert));
   }
 
-  // Transport parks: same reasoning, and independent of the audio alert —
-  // a box can be parked on a shape the ring cannot serve while the live
-  // signal path reads healthy.
+  // Independent of the audio alert: a box can be parked on a shape the ring cannot serve
+  // while the live signal path reads healthy.
   const parks = transportParkCard(snap.transport_park);
   refs.parksSection.hidden = !parks;
   if (parks) {
     renderSection(refs, "parks", refs.parks, parks, () => transportParkBody(parks));
   }
 
-  // Metrics-dependent cards: real content once sampling starts, else a
-  // placeholder (rather than empty cards) during warm-up.
   if (hasMetrics) {
     renderSection(refs, "vitals", refs.vitals, { cur, hist, cores }, () => vitalsCards(cur, hist, cores));
     renderSection(refs, "network", refs.network, cur, () => networkList(cur));
@@ -171,7 +148,6 @@ export function update(refs, snap) {
     renderSection(refs, "services", refs.svc, "warmup", () => waitingNote());
   }
 
-  // Top-level cards: render with or without metrics.
   renderSection(refs, "software", refs.software,
     { b: snap.build, u: cur.uptime_sec, p: snap.voice_provider }, () => softwareList(snap, cur));
   renderSection(refs, "ha", refs.ha, snap.home_assistant, () => haBody(snap.home_assistant));

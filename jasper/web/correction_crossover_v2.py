@@ -46,11 +46,6 @@ from jasper.audio_measurement.wired_capture import WiredSplMonitor
 V2_CAPTURE_KIND_SESSION = "crossover_v2:session"
 
 
-# --------------------------------------------------------------------------- #
-# endpoint preparation (S1a/S1d)
-# --------------------------------------------------------------------------- #
-
-
 @dataclass(frozen=True)
 class V2PreparedSession:
     """What the correction_setup dispatch needs to host one v2 session."""
@@ -82,7 +77,6 @@ def _resolve_prepare_wired_mic() -> Any:
 
 
 def _refused(exc: Exception) -> CrossoverV2Refused:
-    """A request this door cannot run, under the code it names."""
     if isinstance(exc, LateralWalkRefused):
         return CrossoverV2Refused(exc.detail, code=exc.reason)
     return CrossoverV2Refused(str(exc), code=getattr(exc, "reason", None) or "program_plan_shape_invalid")
@@ -120,7 +114,6 @@ def prepare_v2_session(
     status: Mapping[str, Any],
     camilla_factory: Any,
 ) -> V2PreparedSession:
-    """Prepare the inline measurement run."""
     from jasper.active_speaker.crossover_v2.capture_plan import (
         wall_clock_ceiling_s,
     )

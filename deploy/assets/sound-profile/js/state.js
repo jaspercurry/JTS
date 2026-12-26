@@ -4,11 +4,9 @@
 
 const ACTIVE_GAIN_EPSILON_DB = 0.05;
 
-// The EQ editor's record (/sound/eq/). resetEqEditor() serves the exits that
-// discard the naming UI outright — newDraft, editEntry, resetDraft,
-// cancel-name and Escape — so naming/nameMode/nameDraft go back as one unit.
-// finalizeName() deliberately clears `naming` alone and must not call it: it
-// reads nameMode and nameDraft afterwards to choose save vs rename.
+// The EQ editor's record (/sound/eq/). resetEqEditor() is for the exits that discard the naming
+// UI outright. finalizeName() must not call it: it reads nameMode and nameDraft afterwards to
+// choose save vs rename.
 var eqEditor = {
   view: 'off',            // off | saved | draft
   mode: 'simple',         // simple | peq
@@ -21,10 +19,8 @@ var eqEditor = {
   library: [],            // [{id,name,kind,editable,description,profile,...}]
   simpleBands: [],        // [{key,field,label,freq_hz,type}] from /state
   curvesById: {},
-  // The loaded graph's EQ refusal ({reason_code, message}) from /state, or null
-  // when it can host EQ (or nothing probed it). Whole-page state, not a status
-  // line: only a payload that stops refusing clears it, never an editor exit,
-  // so resetEqEditor() leaves it alone.
+  // The loaded graph's EQ refusal ({reason_code, message}) from /state, or null. Only a payload
+  // that stops refusing clears it, never an editor exit.
   carrierBlock: null
 };
 

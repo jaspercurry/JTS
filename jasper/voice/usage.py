@@ -199,7 +199,7 @@ DEFAULT_PRICING_FILE = "/var/lib/jasper/pricing.json"
 
 
 def sanitize_pricing_models(raw_models: object) -> dict[str, dict]:
-    """Drops models with no recognised numeric rate. Shared with the ``/voice``
+    """Drops models with no recognised numeric rate. Shared with the /assistant/voice/
     paste-import, so both apply identical rules."""
     if not isinstance(raw_models, dict):
         return {}

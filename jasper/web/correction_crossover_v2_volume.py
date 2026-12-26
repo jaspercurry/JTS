@@ -27,11 +27,6 @@ _volume_plan_lock = threading.Lock()
 _volume_plan: Any = None
 
 
-# --------------------------------------------------------------------------- #
-# session volume plan singleton (§5.5)
-# --------------------------------------------------------------------------- #
-
-
 def session_volume_plan() -> Any:
     """The one durable-state-backed SessionVolumePlan this process owns."""
     global _volume_plan
@@ -59,18 +54,12 @@ _SESSION_VOLUME_DRAIN_TIMEOUT_S = 15.0
 
 
 def _refuse_without_a_volume_owner(where: str) -> "CrossoverV2Refused":
-    """The one refusal for a process with no fader owner, household copy and all.
+    """The one refusal for a process with no fader owner.
 
-    ``jasper.web.__main__`` installs an owner before serving, so a process
-    without one is a REGISTRATION defect rather than a shape this module
-    supports — there is no second authority to fall back to, and minting one
-    would be the arbitration failure the owner exists to delete.
-
-    Raised rather than answered with a door that quietly fails every verb: a
-    door like that is a guard against a hypothetical, and the paths that would
-    reach it already treat a raise as a failed drain. The household gets
-    registry copy from here, because the wizard's 500 arm renders an
-    unmapped exception's own string and internals are not household copy.
+    ``correction_setup.main`` installs an owner before serving, so a process without
+    one is a REGISTRATION defect: there is no second authority to fall back to. The
+    copy comes from the registry because the wizard's 500 arm renders an unmapped
+    exception's own string, and internals are not household copy.
     """
     from jasper.active_speaker.crossover_v2.refusal_copy import (
         REASON_INTERNAL_ERROR,
@@ -92,27 +81,16 @@ def _refuse_without_a_volume_owner(where: str) -> "CrossoverV2Refused":
 def _volume_door(
     camilla_factory: Any, *, claim: Any = None, reason: str = "drain",
 ) -> "VolumeDoor":
-    """The plan's one door for every path in this module that drains or opens.
+    """The plan's one door for every path in this module that drains or opens. This
+    module's fader authority is :class:`~jasper.camilla.volume_owner.VolumeOwner`.
 
-    ONE builder, which is the point: this module's fader authority is
-    :class:`~jasper.camilla.volume_owner.VolumeOwner`, and every caller asks for its
-    door here rather than assembling one, so the binding is a single fact.
-
-    ``claim`` is the session's :class:`~jasper.active_speaker.crossover_v2.
-    volume_claim.MeasurementVolumeClaim` when a session is opening, and
-    ``None`` for the two OUT-OF-RUNNER drains — ceiling enforcement and
-    unresolved recovery — which run when no session exists and therefore have
-    no claim to establish through. They need the restore leg only, and a door
-    that cannot establish says so rather than pretending.
+    ``claim`` is ``None`` for the two OUT-OF-RUNNER drains (ceiling enforcement and
+    unresolved recovery): no session exists then, so they need the restore leg only.
 
     **The capture-time hold keeps a RAW getter and must not be moved onto this
-    door.** Not because it happens not to write: because
-    ``hold_measurement_volume`` is the #2925 tripwire, and a tripwire has to
-    read the PHYSICAL fader. This door's own read is physical for exactly that
-    reason — see ``OwnerVolumeDoor.read_household_level_db`` — but routing the
-    hold through the plan's door would still be wrong, because the hold asks
-    its question per stimulus against the level the PLAN declares, not against
-    a household level.
+    door.** ``hold_measurement_volume`` is the #2925 tripwire: it reads the PHYSICAL
+    fader per stimulus against the level the PLAN declares, not against a household
+    level.
     """
     from jasper.camilla.volume_owner import volume_owner
 
@@ -125,21 +103,18 @@ def _volume_door(
 def enforce_session_volume_ceiling_if_stale(
     run_async: Any, camilla_factory: Any
 ) -> bool:
-    """Lazy wall-clock-ceiling enforcement (``enforce_ceiling`` had zero
-    callers, so the 1800 s ceiling never existed at runtime).
+    """Drain a session that has outlived its wall-clock ceiling, restoring the
+    household volume; True iff one was drained.
 
-    Invoked on the crossover status and envelope reads. Cheap on the happy
-    path: ``stale_active`` is an in-memory check, so a healthy session pays
-    nothing; only a session that has outlived
-    ``DEFAULT_WALL_CLOCK_CEILING_S`` is force-drained here, restoring the
-    household volume. v2-only. Returns True iff a stale session was drained.
+    Invoked on the crossover status and envelope reads: ``stale_active`` is an
+    in-memory check, so a healthy session pays nothing.
 
-    **A LIVE session's claim outranks this drain, and that is not a failure.**
-    This runs on the request thread while a level window may still hold
-    the fader — the slow-but-alive positioner this exists for. The owner then
-    RECORDS the household level behind that claim and lands it on release, so
-    the drain answers ``DEFERRED``: nothing is latched and no recovery is
-    offered. The caller's gate still hears that the ceiling expired.
+    **A LIVE session's claim outranks this drain, and that is not a failure.** This
+    runs on the request thread while a level window may still hold the fader (a
+    slow-but-alive positioner). The owner then RECORDS the household level behind
+    that claim and lands it on release, so the drain answers ``DEFERRED``: nothing is
+    latched and no recovery is offered. The caller's gate still hears that the
+    ceiling expired.
     """
     plan = session_volume_plan()
     try:
@@ -169,10 +144,8 @@ def enforce_session_volume_ceiling_if_stale(
 
 
 def v2_volume_recovery_active() -> bool:
-    """True when the v2 session-volume plan holds a state the recover-volume
-    endpoint must drain (unresolved, or a crash-hydrated active plan). The
-    legacy-lease path 409s these because they live on the v2 plan, not the
-    lease — the observed ``crossover_volume_recovery_not_required`` bug."""
+    """True when the v2 session-volume plan holds a state the recover-volume endpoint
+    must drain (unresolved, or a crash-hydrated active plan)."""
     try:
         return bool(session_volume_plan().needs_recovery)
     except (OSError, RuntimeError, ValueError):
@@ -188,14 +161,9 @@ def recover_session_volume(
     """Drain the v2 plan's unresolved / stale-active state (the volume_recovery
     screen's ``recover_volume`` action). Returns ``(succeeded, result_value)``.
 
-    Routes to ``SessionVolumePlan.recover_unresolved`` — the v2 owner of the
-    unresolved state — instead of the legacy lease.
-
-    **A deferral is not a recovery.** A live session's claim outranks this
-    drain, so the household level is recorded rather than restored; telling
-    the household "recovered" would name an event that has not happened yet.
-    ``DEFERRED`` therefore reports failure here, and the caller's copy says
-    what is actually true — the restore lands when that session finishes.
+    **A deferral is not a recovery.** A live session's claim outranks this drain, so
+    the household level is recorded, not restored: ``DEFERRED`` reports failure here,
+    and the restore lands when that session finishes.
     """
     plan = session_volume_plan()
     try:

@@ -5,19 +5,18 @@
 """Wired measurement-mic capture: the Pi records its own excitation (#2662).
 
 Parameterized ALSA capture from a Pi-attached measurement-class microphone, with the frame
-accounting that makes a take gradeable, and :func:`mint_wired_answer`, which turns a recording
-into the capture seam's answer. ``jasper.active_speaker`` imports this module, so it imports
-nothing from there: the household calibration reference arrives already resolved, as the
-minter's ``setup`` mapping.
+accounting that makes a take gradeable. :func:`mint_wired_answer` turns a recording into the
+capture seam's answer. ``jasper.active_speaker`` imports this module, so it imports nothing
+from there.
 
 **Device resolution is registry-anchored, probe-at-use.** :func:`resolve_wired_mic` matches
 ``/proc/asound/card*/usbid`` against :data:`jasper.audio_measurement.mic_identity.SUPPORTED_MODELS`,
-so a voice array or USB DAC can never be selected. It is probed fresh, since presence is a
-per-session fact.
+so a voice array or USB DAC can never be selected. Presence is a per-session fact, so it is
+probed fresh.
 
 **Loss sizing.** The mic is its own USB clock master (ASYNC endpoint), drifting against both
-``CLOCK_MONOTONIC`` and the DAC clock; that drift is the analyzer's business, not "corrected"
-here. An overrun loses everything from the last delivered frame to the read that restarts the
+``CLOCK_MONOTONIC`` and the DAC clock; the analyzer measures that drift, nothing here corrects
+it. An overrun loses everything from the last delivered frame to the read that restarts the
 stream, the ring ALSA discards included, so a loss is the monotonic time since that stretch of
 stream started minus the audio it delivered. A read's return time is no anchor: a reader
 starved of the GIL returns late with audio captured long before (#5632). Drift over one capture

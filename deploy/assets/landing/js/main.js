@@ -2,10 +2,9 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-// main.js — the landing page's own behaviour: the hero controls (volume, the
-// stereo-pair banner, the source selector, the assistant pause). Capability
-// gating and the status-* sublabels are the settings-surface behaviour it
-// shares with the area hubs, and live in shared/js/settings-status.js.
+// The landing page's hero controls: volume, the stereo-pair banner, the source selector and
+// the assistant pause. Capability gating and the status-* sublabels are shared with the area
+// hubs, in shared/js/settings-status.js.
 
 import { jsonHeaders, startPolling } from "/assets/shared/js/http.js";
 import { localWebHost } from "/assets/shared/js/local-web-host.js";
@@ -15,10 +14,8 @@ import {
   setStatusText,
 } from "/assets/shared/js/settings-status.js";
 
-// Volume slider. Talks to jasper-control's /volume endpoints
-// (proxied through nginx so this stays same-origin). Optimistic UI:
-// the fill follows local gestures immediately; local intent owns
-// the slider while a write is pending.
+// Volume slider. Optimistic: the fill follows local gestures immediately, and local intent
+// owns the slider while a write is pending.
 function initVolume() {
   var hit = document.getElementById('vol-control');
   var fill = document.getElementById('vol-fill');
@@ -29,37 +26,34 @@ function initVolume() {
   var inFlight = false;
   var flushing = false;
   var safetyMuted = false;
-  // A measurement hold owns the fader (jasper-control refuses the write
-  // with 409; see measurement_window/hold.py). The already-running poll() reads
-  // /volume's own `measurement` field with every answer and is the sole source
-  // of truth for whether the hold is still live — no local deadline.
+  // The owner of a measurement hold (jasper-control refuses the write with 409; see
+  // measurement_window/hold.py). Set by that 409 or by poll(); only poll(), from /volume's
+  // own `measurement` field, clears it, never a local deadline.
   var heldOwner = null;
   var desiredPct = null;
   var ignorePollUntil = 0;
   var pollInFlight = false;
   var lastSentAt = 0;
   var THROTTLE_MS = 150;
-  // External controls (Mac USB slider, paired remote, voice) converge
-  // through the same /volume snapshot. Every IDLE_MS is enough to notice that
-  // one of them moved the level; for FOLLOW_MS after that, POLL_MS keeps up
-  // with a knob that is still turning.
+  // External controls (Mac USB slider, paired remote, voice) converge through the same
+  // /volume snapshot. Every IDLE_MS is enough to notice that one of them moved the level;
+  // for FOLLOW_MS after that, POLL_MS keeps up with a knob that is still turning.
   var POLL_MS = 500;
   var IDLE_MS = 2000;
   var FOLLOW_MS = 5000;
   var followUntil = 0;
   var nextAskAt = 0;
   var SETTLE_MS = 1500;
-  // Last level the server CONFIRMED — the truth the UI falls back to
-  // when a write fails, so the fill never keeps displaying a drag the
-  // speaker rejected (on a bonded follower with its leader down,
-  // every write 502s; an optimistic fill would lie indefinitely).
+  // Last level the server CONFIRMED: what the UI falls back to when a write fails, so the
+  // fill never keeps displaying a drag the speaker rejected (on a bonded follower with its
+  // leader down, every write 502s).
   var lastServerPct = null;
   var pollFails = 0;
 
   function markWriteFailed() {
-    if (dragging || pending !== null) return; // don't fight a live drag
+    if (dragging || pending !== null) return;
     if (lastServerPct !== null) setUI(lastServerPct);
-    percentEl.textContent = '\u2014'; // em dash: "no response"
+    percentEl.textContent = '\u2014';
   }
 
   function clampPct(pct) {
@@ -74,9 +68,7 @@ function initVolume() {
     hit.setAttribute('aria-valuetext', pct + '%');
   }
 
-  // Either lock reason grays out the same control; keep the two flags
-  // independent so clearing one never re-enables a fader the other still
-  // owns.
+  // Two independent flags, so clearing one never re-enables a fader the other still owns.
   function controlLocked() {
     return safetyMuted || heldOwner !== null;
   }
@@ -106,10 +98,7 @@ function initVolume() {
     refreshControlDisabled();
   }
 
-  // A measurement's hold refused the write (409; see
-  // jasper/measurement_window/hold.py) or poll()'s own /volume read still
-  // reports it active. Name the incumbent and lock the fader; poll() clears
-  // it the moment the SERVER reports the hold gone, not on a local timer.
+  // poll() clears it when the SERVER reports the hold gone.
   function applyMeasurementHold(owner) {
     heldOwner = owner;
     dragging = false;
@@ -258,11 +247,8 @@ function initVolume() {
     sendThrottled(next);
   });
 
-  // A measurement hold is decided by the SERVER, in every answer — never a
-  // local timer. A short gate measurement can release() well before any
-  // client-guessed deadline would have, and the fader must re-enable the
-  // moment /volume next reports it gone, not sit "Held by ..." for a
-  // cached TTL.
+  // Decided by the SERVER in every answer: a short measurement can release its hold well
+  // before any deadline a client could guess.
   function holdOwnerFrom(data) {
     var measurement = data && data.measurement;
     return measurement && measurement.active &&
@@ -297,10 +283,8 @@ function initVolume() {
     } finally {
       pollInFlight = false;
     }
-    // Volume truth unavailable (e.g. a bonded follower whose pair
-    // leader is down — the forward 502s). After three misses show
-    // an honest dash instead of a stale number; the next good poll
-    // restores it.
+    // Volume truth unavailable (e.g. a bonded follower whose pair leader is down: the
+    // forward 502s). After three misses show a dash instead of a stale number.
     pollFails += 1;
     if (pollFails >= 3) {
       percentEl.textContent = '\u2014';
@@ -317,15 +301,10 @@ function initVolume() {
   };
 }
 
-// Stereo-pair banner. While this speaker is an active bond member
-// the banner explains who owns playback. On a FOLLOWER the source
-// selector hides (sources play through the leader) and the volume slider
-// is relabeled. Sound navigation stays visible: EQ/Room delegate in their
-// own pages while local Setup/commissioning remains on the DAC owner.
-// Volume requests are forwarded server-side by jasper-control's bonded-follower proxy,
-// so it controls the PAIR volume. Untrusted grouping fields reach the
-// DOM as text nodes only; the leader link is built only for a stable
-// .local web host.
+// Stereo-pair banner. On a FOLLOWER the source selector hides (sources play through the
+// leader) and the volume slider is relabeled: jasper-control forwards its volume requests, so
+// it controls the PAIR volume. Untrusted grouping fields reach the DOM as text nodes only; the
+// leader link is built only for a stable .local web host.
 function initPairBanner() {
   var banner = document.getElementById('pair-banner');
   var text = document.getElementById('pair-text');
@@ -340,10 +319,8 @@ function initPairBanner() {
     var follower = bonded && g.role === 'follower';
     banner.hidden = !bonded;
     sourceSection.style.display = follower ? 'none' : '';
-    // Dumb-follower profile: voice + mic are parked while paired —
-    // the leader owns the assistant. Annotate the mic card so a
-    // dead /mic probe reads as intended state, not breakage. Text
-    // only; the mic IIFE's own poll repaints when un-parked.
+    // Voice + mic are parked while paired: the leader owns the assistant. initMic's own poll
+    // repaints this line when un-parked.
     var micSub = document.getElementById('mic-sub');
     if (micSub) {
       if (follower) {
@@ -393,10 +370,8 @@ function initPairBanner() {
   startPolling(poll, { intervalMs: POLL_MS });
 }
 
-// Source selector. /source/state and /source/select are thin
-// proxies to jasper-mux. The UI is optimistic on taps, then
-// reconciles from mux state; a green dot marks the source that is
-// actually reporting audio/connection activity.
+// Source selector: optimistic on taps, then reconciled from mux state. A green dot marks the
+// source that is actually reporting audio/connection activity.
 function initSources() {
   var buttons = Array.prototype.slice.call(
     document.querySelectorAll('.source-button[data-source]')
@@ -514,14 +489,12 @@ function initSources() {
   startPolling(fetchState, { intervalMs: POLL_MS });
 }
 
-// Voice-assistant pause toggle. The legacy /mic endpoints remain the
-// control-plane API, but this state only governs wake detection and JTS
-// voice capture. The independent USB microphone export is unaffected.
+// Voice-assistant pause. It governs wake detection and JTS voice capture only; the USB
+// microphone export is unaffected.
 function initMic() {
   var button = document.getElementById('mic-toggle');
-  // initSettingsStatus() ran first, so a tier without wake_detection has
-  // already hidden this card: don't wire the 3 s /mic poll a hidden card
-  // has no route for.
+  // initSettingsStatus() ran first: a tier without wake_detection has this card hidden and no
+  // /mic route to poll.
   var card = button && button.closest('.control-section');
   if (!button || (card && card.hidden)) return;
   var stateEl = document.getElementById('mic-state');
@@ -545,10 +518,8 @@ function initMic() {
     renderMic(prevMuted, available);
     setMicState(message);
     if (sub) sub.textContent = message;
-    // Hold off the 3 s poll so the failure message stays readable instead
-    // of being overwritten ~1.5 s later by the next state render. The UI
-    // already shows the real (unchanged) mic state, so suppressing the poll
-    // briefly is safe.
+    // Hold off the 3 s poll so the failure message stays readable; the UI already shows the
+    // real mic state.
     ignorePollUntil = Date.now() + 5000;
   }
 

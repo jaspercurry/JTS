@@ -33,21 +33,16 @@ from .chrome import canonical_page, toggle_html
 logger = logging.getLogger(__name__)
 
 
-# /set carries only a source key and boolean; reject larger direct-socket
-# bodies before any source lifecycle mutation.
+# /set carries only a source key and a boolean.
 _JSON_BODY_LIMIT = 4096
 VALID_SOURCES = tuple(spec.wizard_key for spec in MUSIC_SOURCE_SPECS)
 SOURCE_BY_WIZARD_KEY = {spec.wizard_key: spec.id for spec in MUSIC_SOURCE_SPECS}
 
 
 def _apply(source: str, enabled: bool) -> None:
-    """Record desired state and ask the one root coordinator to converge it.
-
-    Availability/precedence checks (profile, units, hardware) live in
-    ``jasper.local_sources.status.enable_blocker``; they are consulted only
-    when turning a source on, so a stale desired-On source already blocked
-    from turning back on stays turn-offable.
-    """
+    """Record desired state and ask the one root coordinator to converge it. The blocker
+    is consulted only when turning a source on, so a stale desired-On source stays
+    turn-offable."""
     target = SOURCE_BY_WIZARD_KEY[source]
     if enabled:
         blocker = source_status.enable_blocker(target)
@@ -60,9 +55,8 @@ def _source_row(
     *, name: str, input_id: str, note_html: str = "", unavailable_html: str = "",
     actions_html: str = "",
 ) -> str:
-    """One source row: name + optional notes on the left, toggle on the
-    right. The toggle is disabled at first paint; the ES module's /state
-    poll hydrates checked/disabled within a poll cycle."""
+    """One source row. The toggle is disabled at first paint; the /state poll hydrates
+    it."""
     notes = ""
     if note_html:
         notes += note_html
@@ -80,9 +74,6 @@ def _source_row(
 
 
 def _index_html(csrf_token: str = "", *, status_msg: str = "") -> bytes:
-    """Render the sources page. Initial toggle state is loaded from the
-    server on the first /state poll (one extra round trip on page load —
-    keeps the HTML static and cache-friendly)."""
     pair_note = (
         '<div class="info-card info-card--accent" id="pair-note" '
         'hidden role="note">This speaker is part of a '
@@ -193,9 +184,8 @@ def _post_set(handler: _Handler) -> JsonAnswer:
         raise Refused("enabled must be true or false")
     enabled = enabled_value
     if source_status.sources_parked():
-        # The pair owns its input surface while bonded. Keep a follower
-        # from accumulating hidden member-local desired changes that
-        # would surprise the household on unpair.
+        # A follower must not accumulate hidden member-local changes that would
+        # surprise the household on unpair.
         raise Refused(
             "sources are managed by the stereo pair while this speaker is a "
             "follower — unpair on /sound/pair/ to change local sources", 409,
@@ -204,10 +194,8 @@ def _post_set(handler: _Handler) -> JsonAnswer:
         _apply(source, enabled)
     except Exception as e:  # noqa: BLE001
         logger.exception("toggle %s -> %s failed", source, enabled)
-        # The intent write happens before reconciliation. If apply
-        # fails, read it back so the client keeps the user's durable
-        # choice checked and shows runtime degradation instead of
-        # falsely rolling intent back to the old observed state.
+        # The intent write happens before reconciliation. Read it back, so the client
+        # keeps the user's durable choice checked and shows the degraded runtime.
         try:
             state = source_status.read_source_status()
         except (OSError, RuntimeError, ValueError):
@@ -231,9 +219,7 @@ def _post_set(handler: _Handler) -> JsonAnswer:
         enabled=enabled,
         client=handler.address_string(),
     )
-    # Read-back the state we just applied so the client UI reconciles
-    # against truth (in case systemctl no-op'd or DBus rejected the
-    # property write).
+    # Read back, in case systemctl no-op'd or DBus rejected the property write.
     try:
         state = source_status.read_source_status()
     except Exception as e:  # noqa: BLE001

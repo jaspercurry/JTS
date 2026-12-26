@@ -1,9 +1,4 @@
-/* tools.css — page-specific layout for the /assistant/tools/ catalog wizard.
- *
- * Shared primitives (.page, .info-card, .badge, .toggle, .btn, .deflist)
- * come from app.css; this sheet adds only the catalog grouping, detail-page,
- * and per-tool visuals. No tokens, no @font-face, no focus rings — those live
- * in (and are gated to) app.css. */
+/* /assistant/tools/ — page-specific styles. */
 
 .tools-search {
   margin-bottom: 16px;
@@ -134,8 +129,7 @@
   box-shadow: inset 0 0 0 1px var(--border);
 }
 
-/* A needs_setup tool with no wizard to point at (e.g. a core tool that
- * degraded). Honest read-only state, never a dead toggle. */
+/* A needs_setup tool with no wizard to point at: read-only state, never a dead toggle. */
 .tool-unavailable {
   flex: none;
   white-space: nowrap;
@@ -143,8 +137,6 @@
   color: var(--muted);
 }
 
-/* Staged-changes bar: shown only while a restart is pending (main.js toggles
- * [hidden]). Groups the explanatory note with the Apply button. */
 .tools-apply {
   display: flex;
   align-items: center;

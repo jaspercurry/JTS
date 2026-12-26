@@ -1,11 +1,4 @@
-/* wake.css — page-specific visuals for /assistant/wake/.
- *
- * Only what app.css doesn't already cover: the microphone and echo cards,
- * the sensitivity slider, and wake-word radio cards. Shared
- * chrome (.app-header, .page, .section, .info-card, .badge, .btn--*, .field,
- * .disclosure) comes from app.css. Everything here is themed off the
- * canonical design tokens — no hardcoded palette — so it re-skins with the
- * rest of the UI. */
+/* /assistant/wake/ — page-specific styles. */
 
 .wake-help {
   color: var(--muted);
@@ -14,7 +7,7 @@
   line-height: 1.5;
 }
 
-/* ----- Microphone and echo cards ------------------------------------------ */
+/* microphone and echo cards */
 
 .mic-status-card .info-card {
   padding-bottom: 1rem;
@@ -221,7 +214,7 @@
   }
 }
 
-/* ----- Wake-word model picker -------------------------------------------- */
+/* wake-word model picker */
 
 .wake-row {
   display: block;

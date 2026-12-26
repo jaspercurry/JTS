@@ -2,11 +2,8 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-// detail.js — generated /assistant/tools/pack/<id>/ detail page.
-//
-// The server only passes the requested pack id through a JSON data island.
-// This module fetches the same catalog JSON as the list page and renders the
-// matching pack with its child tools.
+// /assistant/tools/pack/<id>/. The server passes only the requested pack id, in a JSON data
+// island; the rest comes from the list page's catalog JSON.
 
 import { getJSON, postJSON } from "/assets/shared/js/http.js";
 import { jtsAlert } from "/assets/shared/js/dialog.js";

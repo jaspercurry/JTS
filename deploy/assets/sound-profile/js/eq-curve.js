@@ -2,11 +2,6 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-// Sound profile — filter-spec response math and EQ graph geometry.
-//
-// Turns a profile's filter specs into curve points, and maps Hz/dB onto the
-// SVG viewBox coordinates the editor draws in.
-
 import {
   GAINLESS_TYPES,
   magnitudeDb
@@ -17,8 +12,7 @@ import { ACTIVE_GAIN_EPSILON_DB } from "/assets/sound-profile/js/state.js";
 function bandType(s) { return s.type || s.biquad_type || 'Peaking'; }
 function isGainless(s) { return GAINLESS_TYPES.indexOf(bandType(s)) >= 0; }
 
-// Cut/notch bands are active by virtue of existing; gain-bearing bands
-// need a non-trivial gain to count (mirrors FilterSpec.active() in Python).
+// Mirrors FilterSpec.active() in Python.
 function specActive(s) {
   return isGainless(s) || Math.abs(Number(s.gain_db || 0)) >= ACTIVE_GAIN_EPSILON_DB;
 }
@@ -65,9 +59,8 @@ function drawArea(points) {
     ' L' + gx(20000).toFixed(1) + ' ' + gy(MINDB).toFixed(1) +
     ' L' + gx(20).toFixed(1) + ' ' + gy(MINDB).toFixed(1) + ' Z"></path>';
 }
-// db value of the summed curve at an arbitrary frequency. The preview
-// points are ascending in freq_hz; interpolate linearly in log-frequency
-// so a band dot lands exactly ON the drawn curve regardless of filter type.
+// The points are ascending in freq_hz; interpolate linearly in log-frequency so a band dot lands
+// exactly ON the drawn curve.
 function summedDbAt(points, freq) {
   if (!points || !points.length) return 0;
   if (freq <= points[0].freq_hz) return points[0].db;
