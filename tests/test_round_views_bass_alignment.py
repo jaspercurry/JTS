@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from jasper.active_speaker.bass.fit import bass_alignment, take_alignment
+from jasper.active_speaker.bass.fit import bass_alignment, sealed_fit, take_alignment
 from jasper.active_speaker.bass.evidence import qualified_bands
 from jasper.audio_measurement.response.band_ladders import BASS_BANDS_HZ
 from jasper.audio_measurement.response.quality_model import DRIVER
@@ -108,6 +108,13 @@ def test_each_driver_fits_at_its_nearest_placement_and_a_curve_that_cannot_place
     assert (fits["tweeter"]["status"], fits["tweeter"]["reason"]) == ("unavailable", "coverage_short")
     filed = {fit["role"]: fit for fit in json.loads(Path(answer["out"]).read_text())["fits"]}
     assert len(filed["woofer"]["model_db"]) == len(filed["woofer"]["measured_db"]) > 3
+
+
+def test_the_fit_alone_describes_a_peak_above_the_transforms_q():
+    """The cabinet model prints it for a tune that no transform starts from."""
+    fit = sealed_fit(FREQS, 90.0 + _box_db(101.0, 1.88), 30, 150)
+
+    assert (fit.corner_hz, fit.q) == (pytest.approx(101.0, abs=0.5), pytest.approx(1.88, abs=0.01))
 
 
 @pytest.mark.parametrize("corner_hz,q,band_hz,trusted,qualified_from_hz,why", [

@@ -53,8 +53,8 @@ class SealedFit(NamedTuple):
 
 
 def sealed_fit(freqs: np.ndarray, y_db: np.ndarray, lo: float, hi: float,
-               smooth: Callable[[np.ndarray], np.ndarray] = lambda db: db) -> SealedFit:
-    """2nd-order high-pass fit of a level curve over lo..hi Hz, its model put
+               smooth: Callable[[np.ndarray], np.ndarray] = lambda db: db, q_max: float = 3.0) -> SealedFit:
+    """2nd-order high-pass fit of a level curve over lo..hi Hz and up to ``q_max``, its model put
     through ``smooth``, the smoothing the curve had: its corner, Q, rms miss,
     passband level, the fitted curve at the bins it read, and which parameters
     stopped on a bound."""
@@ -67,7 +67,7 @@ def sealed_fit(freqs: np.ndarray, y_db: np.ndarray, lo: float, hi: float,
     fit = scipy.optimize.least_squares(
         lambda p: model(p) - y_db[sel], x0=(np.median(y_db[sel]), 70.0, 0.7),
         bounds=((-300, ADVISED_RANGES["source_hz"][0], ADVISED_RANGES["source_q"][0]),
-                (300, LINKWITZ_SOURCE_HZ_MAX, LINKWITZ_Q_MAX)))
+                (300, LINKWITZ_SOURCE_HZ_MAX, q_max)))
     return SealedFit(float(fit.x[1]), float(fit.x[2]), float(np.sqrt(np.mean(fit.fun ** 2))), float(fit.x[0]),
                      y_db[sel] + fit.fun, fit.active_mask)
 
@@ -98,7 +98,7 @@ def bass_alignment(freqs_hz: np.ndarray, level_db: np.ndarray, band_hz: Sequence
         return smooth_bass_curve(grid, full)[read]
 
     freqs, level = grid[read], smoothed(level[read])
-    fit = sealed_fit(freqs, level, freqs.min(), freqs.max(), smoothed)
+    fit = sealed_fit(freqs, level, freqs.min(), freqs.max(), smoothed, LINKWITZ_Q_MAX)
     at_bound = [name for name, active in zip(("source_hz", "source_q"), fit.active_mask[1:]) if active]
     if at_bound or not freqs.min() < fit.corner_hz < freqs.max():
         return unavailable(REASON_COVERAGE_SHORT, {**gap, "source_hz": round(fit.corner_hz, 1),
