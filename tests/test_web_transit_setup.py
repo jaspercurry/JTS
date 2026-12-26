@@ -466,11 +466,55 @@ def test_post_clear_removes_routes_secret_file(tmp_path, monkeypatch):
     assert not (tmp_path / "google_routes.env").exists()
 
 
+def test_a_refused_save_shows_the_form_as_posted_but_no_key(
+    tmp_path, monkeypatch, stub_gbfs,
+):
+    monkeypatch.setattr(
+        nyc_bus.PROVIDER, "validate_credentials", lambda _creds: {"KEY": "rejected"},
+    )
+    monkeypatch.setattr(nyc_bus.PROVIDER, "find_stops_near", lambda *_a, **_k: [NEAR_BUS_STOP])
+    monkeypatch.setattr(nyc_bus.PROVIDER, "enumerate_live_routes", lambda *_a, **_k: ())
+    atomic_io.write_env_file(str(tmp_path / "weather.env"), NYC_STATE, mode=0o640)
+    atomic_io.write_env_file(str(tmp_path / "transit.env"), SAVED_STOPS, mode=0o640)
+    atomic_io.write_env_file(
+        str(tmp_path / "google_routes.env"),
+        {"GOOGLE_ROUTES_API_KEY": "AIzaSySynthetic-Kept_Key"}, mode=0o640,
+    )
+
+    def page(method, path, body=b""):
+        h, _ = make_real_handler(
+            _handler_cls(tmp_path), path, body=body,
+            headers={"Cookie": "jts_csrf=" + TOKEN},
+        )
+        getattr(h, method)()
+        return h.status, h.wfile.getvalue().decode()
+
+    form = _Form(page("do_GET", "/")[1]).fields
+    del form[transit_page.BUS_PICK + "MTA_100001"]
+    form |= {
+        "travel_default_mode": "drive",
+        "nyc_subway_direction": "downtown",
+        "nyc_subway_stop_manual": "R20",
+        "nyc_bus_stops_manual": "300003|Mine",
+        "citibike_ebike_only": "on",
+        "google_routes_clear_key": "1",
+        "nyc_bus_key": "typed-bus-key",
+        "google_routes_key": "AIzaSySynthetic-Typed_Key",
+    }
+    status, answer = page("do_POST", "/save", urllib.parse.urlencode(form).encode())
+
+    assert status == 422
+    assert _Form(answer).fields == form | {"nyc_bus_key": "", "google_routes_key": ""}
+    assert "typed-bus-key" not in answer
+    assert "Typed_Key" not in answer
+    assert transit_setup._load_state(str(tmp_path / "transit.env")) == SAVED_STOPS
+
+
 @pytest.mark.parametrize("route, fields", [
     ("/clear", {}),
     ("/save", {"travel_default_mode": "transit", "google_routes_clear_key": "1"}),
 ])
-def test_a_routes_key_clear_whose_delete_fails_flashes_a_failure(
+def test_a_routes_key_clear_whose_delete_fails_reports_a_failure(
     tmp_path, monkeypatch, route, fields,
 ):
     restarts: list[None] = []
@@ -500,9 +544,10 @@ def test_a_routes_key_clear_whose_delete_fails_flashes_a_failure(
     )
     h.do_POST()
 
-    assert h.status == int(http.HTTPStatus.SEE_OTHER)
-    assert h.header_values("Location") == ["./"]
-    assert h.header_values("Set-Cookie")[0].startswith("jts_flash=danger")
+    if route == "/save":
+        assert h.status == 422
+    else:
+        assert h.header_values("Set-Cookie")[0].startswith("jts_flash=danger")
     assert restarts == []
     assert secret.exists()
 

@@ -253,45 +253,53 @@ def _apply_clear(current: dict[str, str]) -> dict[str, str]:
 # ----------------------------------------------------------------------
 
 
-def _get_index(cfg: dict[str, Any], handler: BaseHTTPRequestHandler) -> None:
-    state = _load_state(cfg["state_path"])
-    ctx = begin_request(handler)
+def _render_index(
+    cfg: dict[str, Any], state: dict[str, str], csrf_token: str = "", **page: Any,
+) -> bytes:
     # A render failure (corrupt CSV, malformed env file) still answers a
     # page whose banner says what broke, never a bare 500.
     try:
-        routes_state = read_env_file(cfg["routes_secret_path"])
-        body = index_html(
+        return index_html(
             state,
-            ctx["csrf_token"],
+            csrf_token,
             home=location_state.parse_home_location(
                 read_env_file(cfg["weather_path"]),
             ),
-            routes_state=routes_state,
-            status_msg=ctx["flash"],
-            back_href=return_to_href(handler.path, default="/assistant/"),
+            routes_state=read_env_file(cfg["routes_secret_path"]),
+            **page,
         )
     except Exception as e:  # noqa: BLE001
         logger.exception("transit wizard render failed")
-        body = transit_page(
+        return transit_page(
             f'<div class="banner banner--danger" role="status">'
             f'Couldn\'t render the page: {html.escape(str(e))}. '
             f'Check the daemon logs for the full traceback '
             f'(<code>journalctl -u jasper-web</code>).</div>',
         )
-    send_html_response(handler, body)
 
 
-def _save(cfg: dict[str, Any], current: dict[str, str], new: dict[str, str]) -> None:
+def _get_index(cfg: dict[str, Any], handler: BaseHTTPRequestHandler) -> None:
+    state = _load_state(cfg["state_path"])
+    ctx = begin_request(handler)
+    send_html_response(handler, _render_index(
+        cfg, state, ctx["csrf_token"], status_msg=ctx["flash"],
+        back_href=return_to_href(handler.path, default="/assistant/"),
+    ))
+
+
+def _save(
+    cfg: dict[str, Any], current: dict[str, str], new: dict[str, str], **refusal: Any,
+) -> None:
     save_env_edit(
         cfg["state_path"], current, new,
-        mode=TRANSIT_FILE_MODE, owner=TRANSIT_ENV_OWNER,
+        mode=TRANSIT_FILE_MODE, owner=TRANSIT_ENV_OWNER, **refusal,
     )
 
 
-def _publish_routes_secret(path: str, values: dict[str, str]) -> None:
+def _publish_routes_secret(path: str, values: dict[str, str], **refusal: Any) -> None:
     """Replace the Routes secret file, or delete it when nothing is left. This
     page owns the whole file, so one it cannot read can still be cleared."""
-    with saving():
+    with saving(**refusal):
         if values:
             write_env_file(path, values, mode=SECRET_ENV_MODE, owner=TRANSIT_ENV_OWNER)
         else:
@@ -302,18 +310,30 @@ def _post_save(
     cfg: dict[str, Any], handler: BaseHTTPRequestHandler, form: dict[str, str],
 ) -> Flash:
     current = _load_state(cfg["state_path"])
+    # A refused form shows its rows as picked. The page puts the typed stop IDs
+    # back in their own fields and leaves the key fields empty.
+    picked, _ = _apply_save({
+        **form,
+        **dict.fromkeys(("nyc_bus_key", "nyc_subway_stop_manual", "nyc_bus_stops_manual"), ""),
+    }, current)
+    page = functools.partial(_render_index, cfg, picked, submitted=form)
+    both_keys = form.get("nyc_bus_key") and form.get("google_routes_key")
     new, err = _apply_save(form, current)
+    if err is None:
+        routes_current = read_env_file(cfg["routes_secret_path"])
+        routes_new, err = _apply_routes_save(form, routes_current)
     if err is not None:
-        raise Refused(err)
-    routes_current = read_env_file(cfg["routes_secret_path"])
-    routes_new, routes_err = _apply_routes_save(form, routes_current)
-    if routes_err is not None:
-        raise Refused(routes_err)
-    _save(cfg, current, new)
+        raise Refused(
+            err + " Paste both keys again." * bool(both_keys), render=page,
+        )
+    _save(cfg, current, new, render=page)
     # An unreadable key file reads as {}: a clear must still delete it, and a
     # save that does not touch the key must not.
     if routes_new or form.get("google_routes_clear_key", "").strip():
-        _publish_routes_secret(cfg["routes_secret_path"], routes_new)
+        _publish_routes_secret(
+            cfg["routes_secret_path"], routes_new,
+            render=functools.partial(_render_index, cfg, new, submitted=form),
+        )
     # No station/stop/dock IDs in the log — those reveal the
     # household's home location. Record only that a save landed.
     log_event(logger, "transit.save", client=handler.address_string())

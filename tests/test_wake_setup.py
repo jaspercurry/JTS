@@ -493,8 +493,33 @@ def test_http_post_save_refusal_writes_nothing(running_server, monkeypatch, mode
     monkeypatch.setattr(wake_setup, "restart_voice_daemon", lambda: RestartResult(restarts.append(1)))
     Path(state_path).write_text("JASPER_WAKE_MODEL=hey_mycroft\n")
 
-    jar = post_with_csrf(base, "/save", {"model": model})
+    post_with_csrf(base, "/save", {"model": model}, expect_status=422)
 
     assert Path(state_path).read_text() == "JASPER_WAKE_MODEL=hey_mycroft\n"
     assert restarts == []
-    assert any(cookie.name == "jts_flash" for cookie in jar)
+
+
+def test_a_failed_model_save_keeps_the_picked_row_checked(monkeypatch, tmp_path):
+    """The badge stays on the model the speaker still uses."""
+    from ._web_test_helpers import make_real_handler
+    _stage_bundled_asset(monkeypatch, tmp_path)
+
+    def fails(*_a, **_k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(wake_models, "select_wake_model", fails)
+    state_path = tmp_path / "wake_model.env"
+    state_path.write_text("JASPER_WAKE_MODEL=hey_mycroft\n")
+    h, _ = make_real_handler(
+        wake_setup._make_handler({"state_path": str(state_path)}), "/save",
+        body=b"model=hey_jarvis&csrf_token=" + b"t" * 64,
+        headers={"Cookie": "jts_csrf=" + "t" * 64},
+    )
+    h.do_POST()
+
+    assert h.status == 422
+    rows = h.wfile.getvalue().decode().split("<label")
+    [picked] = [row for row in rows if 'value="hey_jarvis"' in row]
+    [used] = [row for row in rows if 'value="hey_mycroft"' in row]
+    assert " checked" in picked and ">active<" not in picked
+    assert " checked" not in used and ">active<" in used

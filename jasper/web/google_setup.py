@@ -55,6 +55,7 @@ from ._common import (
     saving,
     send_html_response,
     SECRET_ENV_MODE,
+    typed_back,
 )
 from .oauth_pending import PendingFlows, new_nonce
 from .chrome import canonical_page, return_to_href
@@ -107,19 +108,25 @@ def _setup_wizard_html(
     *,
     status_msg: str = "",
     back_href: str = "/assistant/",
+    submitted: Mapping[str, str] | None = None,
 ) -> bytes:
     """State 1: no CLIENT_ID/SECRET configured. Wraps `_setup_wizard_body`
     with the page chrome. The body itself is also rendered, in
     read-only mode, inside the state-3 management page as a
     "View setup guide" disclosure — see `_setup_wizard_body`."""
-    body = _setup_wizard_body(redirect_uri, csrf_token, read_only=False)
+    body = _setup_wizard_body(
+        redirect_uri, csrf_token, read_only=False, submitted=submitted,
+    )
     return canonical_page(
         "Google", body, **_PAGE_ASSETS,
         csrf_token=csrf_token, status_msg=status_msg, back_href=back_href,
     )
 
 
-def _setup_wizard_body(redirect_uri: str, csrf_token: str = "", *, read_only: bool = False) -> str:
+def _setup_wizard_body(
+    redirect_uri: str, csrf_token: str = "", *, read_only: bool = False,
+    submitted: Mapping[str, str] | None = None,
+) -> str:
     """The 4-step setup walkthrough body. In active mode (read_only=False)
     rendered as the State 1 wizard with localStorage progress tracking
     + the paste-creds form at step 4. In read-only mode (rendered
@@ -158,6 +165,11 @@ def _setup_wizard_body(redirect_uri: str, csrf_token: str = "", *, read_only: bo
               <input id="step4-redirect" type="text" readonly value="{redirect_safe}" data-select-on-click>
               <button type="button" class="btn btn--default" data-copy="step4-redirect">Copy</button>
             </div>"""
+        # A Client Secret in this field must not come back, and an old one has
+        # no shape that `redact_secrets` knows.
+        typed_id = (submitted or {}).get("client_id", "").strip()
+        if _project_number_from_client_id(typed_id) is None:
+            typed_id = ""
         creds_form = f"""<div class="creds-form-wrap">
           <form method="post" action="setup-credentials">
             {csrf_field_html(csrf_token)}
@@ -165,6 +177,7 @@ def _setup_wizard_body(redirect_uri: str, csrf_token: str = "", *, read_only: bo
               <label for="client_id">Client ID</label>
               <input id="client_id" name="client_id" type="text" required
                      autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"
+                     value="{html.escape(typed_id)}"
                      placeholder="123456789012-abc….apps.googleusercontent.com">
             </div>
             <div class="field">
@@ -184,7 +197,7 @@ def _setup_wizard_body(redirect_uri: str, csrf_token: str = "", *, read_only: bo
 {intro}
 
 <ol class="setup-steps">
-{_cloud_project_steps_html(mark_done)}{_oauth_client_step_html(redirect_widget, creds_form)}</ol>
+{_cloud_project_steps_html(mark_done)}{_oauth_client_step_html(redirect_widget, creds_form, is_open=submitted is not None)}</ol>
 """
 
 
@@ -273,13 +286,15 @@ def _cloud_project_steps_html(mark_done: str) -> str:
 """
 
 
-def _oauth_client_step_html(redirect_widget: str, creds_form: str) -> str:
+def _oauth_client_step_html(
+    redirect_widget: str, creds_form: str, *, is_open: bool = False,
+) -> str:
     """Step 4: create the OAuth client, then paste its credentials here. The
     redirect URI it registers is the bounce page in jasper.identity.oauth_redirect."""
     return f"""
   <!-- ===== Step 4: Create OAuth client + paste creds ===== -->
   <li class="setup-step" data-step="4">
-    <details>
+    <details{" open" * is_open}>
       <summary>
         <span class="step-num"><span>4</span></span>
         <span class="step-title">Create the OAuth client and paste it here</span>
@@ -421,7 +436,9 @@ def _connection_details_html(client_id: str) -> str:
 """
 
 
-def _add_account_form_html(csrf_token: str = "") -> str:
+def _add_account_form_html(
+    csrf_token: str = "", submitted: Mapping[str, str] | None = None,
+) -> str:
     csrf = csrf_field_html(csrf_token)
     return f"""
 <h2 class="section__title">Add a Google account</h2>
@@ -430,6 +447,7 @@ def _add_account_form_html(csrf_token: str = "") -> str:
   <div class="field">
     <label for="name">Your name (label only)</label>
     <input id="name" name="name" type="text" required pattern="{ACCOUNT_NAME_PATTERN}"
+           value="{html.escape(typed_back(submitted, "name"))}"
            placeholder="brittany" autocapitalize="off" autocorrect="off">
     <p class="form-hint">Lowercase, no spaces. Used by voice ('what's on Brittany's calendar') and shown in the list below.</p>
   </div>
@@ -444,6 +462,7 @@ def _add_account_form_html(csrf_token: str = "") -> str:
 def _redirect_uri_page_html(
     redirect_uri: str, client_id: str, csrf_token: str = "",
     *, status_msg: str = "", back_href: str = "/assistant/",
+    submitted: Mapping[str, str] | None = None,
 ) -> bytes:
     """State 2: credentials saved, no accounts linked yet. The user
     already added the redirect URI during the wizard's step 4, so the
@@ -462,7 +481,7 @@ def _redirect_uri_page_html(
     body = f"""
 <p class="form-hint">Credentials saved (Client ID: <code>{html.escape(masked)}</code>). One step left — link your first Google account.</p>
 
-{_add_account_form_html(csrf_token)}
+{_add_account_form_html(csrf_token, submitted)}
 
 {_connection_details_html(client_id)}
 
@@ -529,6 +548,7 @@ def _account_li_html(account: GoogleAccount, *, is_default: bool, csrf_token: st
 def _management_html(
     registry: GoogleRegistry, redirect_uri: str, client_id: str,
     csrf_token: str = "", *, status_msg: str = "", back_href: str = "/assistant/",
+    submitted: Mapping[str, str] | None = None,
 ) -> bytes:
     items = [
         _account_li_html(
@@ -554,7 +574,7 @@ def _management_html(
 </ul>
 
 {add_account_clarification}
-{_add_account_form_html(csrf_token)}
+{_add_account_form_html(csrf_token, submitted)}
 
 {_connection_details_html(client_id)}
 
@@ -657,27 +677,29 @@ def _fetch_userinfo(access_token: str) -> dict[str, Any]:
 # ----------------------------------------------------------------------
 
 
-def _get_index(cfg: dict[str, Any], handler: BaseHTTPRequestHandler) -> None:
-    ctx = begin_request(handler)
-    csrf_token, status_msg = ctx["csrf_token"], ctx["flash"]
-    back_href = return_to_href(handler.path, default="/assistant/")
+def _render_index(
+    cfg: dict[str, Any], csrf_token: str = "", **page: Any,
+) -> bytes:
+    """The page for the state the speaker is in. `page` is what each state's
+    renderer takes: `status_msg`, `back_href`, `submitted`."""
     client_id, client_secret = _creds(cfg)
     if not (client_id and client_secret):
-        send_html_response(handler, _setup_wizard_html(
-            cfg["redirect_uri"], csrf_token,
-            status_msg=status_msg, back_href=back_href,
-        ))
-        return
+        return _setup_wizard_html(cfg["redirect_uri"], csrf_token, **page)
     registry = GoogleRegistry.load(cfg["registry_path"])
     if not registry.accounts:
-        send_html_response(handler, _redirect_uri_page_html(
-            cfg["redirect_uri"], client_id, csrf_token,
-            status_msg=status_msg, back_href=back_href,
-        ))
-        return
-    send_html_response(handler, _management_html(
-        registry, cfg["redirect_uri"], client_id, csrf_token,
-        status_msg=status_msg, back_href=back_href,
+        return _redirect_uri_page_html(
+            cfg["redirect_uri"], client_id, csrf_token, **page,
+        )
+    return _management_html(
+        registry, cfg["redirect_uri"], client_id, csrf_token, **page,
+    )
+
+
+def _get_index(cfg: dict[str, Any], handler: BaseHTTPRequestHandler) -> None:
+    ctx = begin_request(handler)
+    send_html_response(handler, _render_index(
+        cfg, ctx["csrf_token"], status_msg=ctx["flash"],
+        back_href=return_to_href(handler.path, default="/assistant/"),
     ))
 
 
@@ -722,14 +744,19 @@ def _post_setup_credentials(
 ) -> Flash:
     client_id = form.get("client_id", "").strip()
     client_secret = form.get("client_secret", "").strip()
+    page = functools.partial(_render_index, cfg, submitted=form)
+    again = " Paste the Client Secret again." * bool(client_secret)
     if not (client_id and client_secret):
-        raise Refused("Both Client ID and Client Secret are required.")
+        raise Refused(
+            "Both Client ID and Client Secret are required." + again, render=page,
+        )
     if not _CLIENT_ID_RE.fullmatch(client_id):
         raise Refused(
             "Client ID should end in .apps.googleusercontent.com"
-            " - double-check the value from Google Cloud Console.",
+            " - double-check the value from Google Cloud Console." + again,
+            render=page,
         )
-    with saving("Could not save credentials"):
+    with saving("Could not save credentials", render=page):
         _write_creds_file(client_id, client_secret, path=cfg["creds_path"])
     outcome = restart_voice_daemon().outcome
     # Action + requester only — never the client_id/secret.
@@ -753,12 +780,13 @@ def _post_reset_credentials(
 def _post_start(
     cfg: dict[str, Any], handler: BaseHTTPRequestHandler, form: dict[str, str],
 ) -> Flash:
+    page = functools.partial(_render_index, cfg, submitted=form)
     creds = _creds(cfg)
     if not all(creds):
-        raise Refused("Set up Google credentials first.")
+        raise Refused("Set up Google credentials first.", render=page)
     name = form.get("name", "").strip()
     if not valid_account_name(name):
-        raise Refused("Invalid name (letters/digits/_- only)")
+        raise Refused("Invalid name (letters/digits/_- only)", render=page)
     registry = GoogleRegistry.load(cfg["registry_path"])
     token_path = default_token_path_for(name)
     registry.add_or_update(GoogleAccount(name=name, token_path=token_path))
@@ -780,7 +808,7 @@ def _post_start(
         logger.warning(
             "authorize-url build failed: %s", redact_secrets(str(e))
         )
-        raise Refused(failure_text("Could not start OAuth", e)) from e
+        raise Refused(failure_text("Could not start OAuth", e), render=page) from e
     # google-auth-oauthlib defaults autogenerate_code_verifier=True,
     # so authorization_url() generated a PKCE verifier and stored
     # it on this Flow instance. The /callback handler builds a

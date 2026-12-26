@@ -595,13 +595,51 @@ def test_post_setup_credentials_rejects_malformed_client_id(monkeypatch):
         spotify_setup, "_write_creds_file",
         lambda cid, mode, path: wrote.append((cid, mode)),
     )
-    # Too short / not 32 hex -> redirect with error flash, no write.
-    body = ("csrf_token=" + token + "&client_id=nothex&mode=bounce").encode()
+    body = ("csrf_token=" + token + "&client_id=nothex&mode=manual").encode()
     h = _Request(_handler_cls(), "/setup-credentials", body=body,
                  cookies="jts_csrf=" + token)
     h.do_POST()
-    assert h.status == int(http.HTTPStatus.SEE_OTHER)
+    assert h.status == 422
+    page = h.wfile.getvalue().decode()
+    assert 'value="nothex"' in page
+    assert 'value="manual" checked' in page
     assert wrote == []
+
+
+@pytest.mark.parametrize("path, form, shown", [
+    ("/start", {"name": "two words"}, 'value="two words"'),
+    ("/playlist-add", {"account": "guest", "url_or_uri": "not a list"},
+     'id="pl-add-guest">'),
+    ("/paste-callback", {"pasted": "https://x.test/cb?state=typed-code"}, None),
+])
+def test_a_refused_account_form_shows_what_was_typed(
+    monkeypatch, tmp_path, path, form, shown,
+):
+    """All but the pasted callback URL: the code in it is a credential."""
+    monkeypatch.setattr(spotify_setup, "_probe_all_health", lambda cfg: None)
+    registry = spotify_setup.Registry(path=str(tmp_path / "accounts.json"))
+    for name in ("owner", "guest"):
+        registry.add_or_update(spotify_setup.Account(
+            name=name, cache_path=str(tmp_path / name),
+        ))
+    registry.save()
+    token = "y" * 64
+    h = _Request(
+        _handler_cls(_creds(tmp_path), registry.path), path,
+        body=urllib.parse.urlencode({"csrf_token": token, **form}).encode(),
+        cookies="jts_csrf=" + token,
+    )
+    h.do_POST()
+
+    page = h.wfile.getvalue().decode()
+    if shown is None:
+        assert h.status == int(http.HTTPStatus.SEE_OTHER)
+        assert "typed-code" not in page + str(h.sent_headers)
+        return
+    assert h.status == 422
+    assert shown in page
+    assert page.count(f'value="{[*form.values()][-1]}"') == 1
+    assert "banner--danger" in page
 
 
 def test_oauth_callback_exchange_failure_redirects_error(monkeypatch, tmp_path):

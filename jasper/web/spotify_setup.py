@@ -80,6 +80,7 @@ from ._common import (
     form_guarded,
     saving,
     send_html_response,
+    typed_back,
     value_for_env,
 )
 from .oauth_pending import PendingFlows, new_nonce
@@ -191,6 +192,7 @@ def _mode_picker_html(*, selected: str = "bounce") -> str:
 
 def _setup_wizard_html(
     csrf_token: str = "", *, status_msg: str = "", back_href: str = "/",
+    submitted: Mapping[str, str] | None = None,
 ) -> bytes:
     """State 1: no CLIENT_ID configured. Walk the user through creating
     a Spotify Developer App and pasting the credentials."""
@@ -208,13 +210,14 @@ def _setup_wizard_html(
   {csrf}
 
   <h2>Step 2: Pick how Spotify should send you back here</h2>
-  {_mode_picker_html(selected="bounce")}
+  {_mode_picker_html(selected=typed_back(submitted, "mode") or "bounce")}
 
   <h2>Step 3: Paste the Client ID</h2>
   <div class="field">
     <label for="client_id">Client ID</label>
     <input id="client_id" name="client_id" type="text" required
            autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"
+           value="{html.escape(typed_back(submitted, "client_id"))}"
            placeholder="32 hex characters, e.g. 1a2b3c&hellip;">
     <p class="form-hint">Stored locally on the speaker. The Client Secret is not needed.</p>
   </div>
@@ -271,7 +274,9 @@ def _redirect_uri_section_html(redirect_uri: str, client_id: str, mode: str) -> 
 """
 
 
-def _add_account_form_html(csrf_token: str = "") -> str:
+def _add_account_form_html(
+    csrf_token: str = "", submitted: Mapping[str, str] | None = None,
+) -> str:
     csrf = csrf_field_html(csrf_token)
     return f"""
 <h2>Add an account</h2>
@@ -280,6 +285,7 @@ def _add_account_form_html(csrf_token: str = "") -> str:
   <div class="field">
     <label for="name">Your name (label only)</label>
     <input id="name" name="name" type="text" required pattern="{ACCOUNT_NAME_PATTERN}"
+           value="{html.escape(typed_back(submitted, "name"))}"
            placeholder="brittany" autocapitalize="off" autocorrect="off">
     <p class="form-hint">Lowercase, no spaces. Just an internal label &mdash; pick anything.</p>
   </div>
@@ -295,6 +301,7 @@ def _add_account_form_html(csrf_token: str = "") -> str:
 def _redirect_uri_page_html(
     redirect_uri: str, client_id: str, mode: str,
     csrf_token: str = "", *, status_msg: str = "", back_href: str = "/",
+    submitted: Mapping[str, str] | None = None,
 ) -> bytes:
     """State 2: creds saved, no accounts yet. Show the redirect-URI
     setup steps prominently, then the add-account form."""
@@ -308,7 +315,7 @@ def _redirect_uri_page_html(
 
 {_redirect_uri_section_html(redirect_uri, client_id, mode)}
 
-{_add_account_form_html(csrf_token)}
+{_add_account_form_html(csrf_token, submitted)}
 
 <form method="post" action="reset-credentials"
       data-confirm="Clear the saved Client ID? You'll need to paste it again."
@@ -391,7 +398,9 @@ def _manual_prewarn_page_html(
     )
 
 
-def _account_playlists_section_html(account: Account, csrf_token: str = "") -> str:
+def _account_playlists_section_html(
+    account: Account, csrf_token: str = "", typed_playlist: str = "",
+) -> str:
     csrf = csrf_field_html(csrf_token)
     rows = []
     for uri, name in account.playlists.items():
@@ -421,14 +430,15 @@ def _account_playlists_section_html(account: Account, csrf_token: str = "") -> s
   <h3>Custom playlists</h3>
   {list_html}
   <button type="button" class="btn btn--ghost add-playlist-btn"
-          data-target="pl-add-{acct}">+ Add Spotify playlist</button>
-  <form method="post" action="playlist-add" class="pl-add" id="pl-add-{acct}" hidden>
+          data-target="pl-add-{acct}"{" hidden" * bool(typed_playlist)}>+ Add Spotify playlist</button>
+  <form method="post" action="playlist-add" class="pl-add" id="pl-add-{acct}"{" hidden" * (not typed_playlist)}>
     {csrf}
     <input type="hidden" name="account" value="{acct}">
     <input type="text" class="pl-input" name="url_or_uri"
+           value="{html.escape(typed_playlist)}"
            placeholder="https://open.spotify.com/playlist/&hellip; or spotify:playlist:&hellip;"
            autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
-    <button type="submit" class="btn btn--primary pl-submit" disabled>Add</button>
+    <button type="submit" class="btn btn--primary pl-submit"{" disabled" * (not typed_playlist)}>Add</button>
     <span class="pl-preview"></span>
   </form>
 </div>"""
@@ -498,7 +508,7 @@ def _relink_notice_html(status: AccountStatus | None, name: str, csrf_token: str
 def _account_card_html(
     account: Account, *, is_default: bool, is_open: bool,
     status: AccountStatus | None = None,
-    csrf_token: str = "",
+    csrf_token: str = "", typed_playlist: str = "",
 ) -> str:
     pl_count = len(account.playlists)
     if pl_count == 0:
@@ -551,7 +561,7 @@ def _account_card_html(
         <button class="btn btn--danger" type="submit">Remove account</button>
       </form>
     </div>
-    {_account_playlists_section_html(account, csrf_token)}
+    {_account_playlists_section_html(account, csrf_token, typed_playlist)}
   </div>
 </details>"""
 
@@ -594,19 +604,24 @@ def _management_html(
     registry: Registry, redirect_uri: str, client_id: str, mode: str,
     csrf_token: str = "", *, status_msg: str = "",
     health_result: BuildResult | None = None, back_href: str = "/",
+    submitted: Mapping[str, str] | None = None,
 ) -> bytes:
     """State 3: at least one account is OAuthed."""
     cards = []
     for a in registry.accounts:
         is_default = a.name == registry.default_name
-        is_open = is_default or bool(a.playlists)
+        typed_playlist = (
+            typed_back(submitted, "url_or_uri")
+            if typed_back(submitted, "account") == a.name else ""
+        )
+        is_open = is_default or bool(a.playlists or typed_playlist)
         status = (
             _status_by_name(health_result, a.name)
             if health_result is not None else None
         )
         cards.append(_account_card_html(
             a, is_default=is_default, is_open=is_open, status=status,
-            csrf_token=csrf_token,
+            csrf_token=csrf_token, typed_playlist=typed_playlist,
         ))
 
     csrf = csrf_field_html(csrf_token)
@@ -624,7 +639,7 @@ def _management_html(
    or add hidden Spotify playlists by URL.</p>
 {''.join(cards)}
 
-{_add_account_form_html(csrf_token)}
+{_add_account_form_html(csrf_token, submitted)}
 
 {_claim_speaker_section_html()}
 
@@ -812,29 +827,31 @@ def _pkce_flow(cfg: dict[str, Any], cache_path: str, *, state: str | None = None
     )
 
 
-def _get_index(cfg: dict[str, Any], handler: BaseHTTPRequestHandler) -> None:
-    ctx = begin_request(handler)
-    csrf_token, status_msg = ctx["csrf_token"], ctx["flash"]
-    back_href = return_to_href(handler.path)
+def _render_index(
+    cfg: dict[str, Any], csrf_token: str = "", **page: Any,
+) -> bytes:
+    """The page for the state the speaker is in. `page` is what each state's
+    renderer takes: `status_msg`, `back_href`, `submitted`."""
     client_id, mode = _creds(cfg)
     if not client_id:
-        send_html_response(handler, _setup_wizard_html(
-            csrf_token, status_msg=status_msg, back_href=back_href,
-        ))
-        return
+        return _setup_wizard_html(csrf_token, **page)
     registry = Registry.load(cfg["registry_path"])
     redirect_uri = _redirect_uri_for_mode(mode, cfg)
     if not registry.accounts:
-        send_html_response(handler, _redirect_uri_page_html(
-            redirect_uri, client_id, mode, csrf_token,
-            status_msg=status_msg, back_href=back_href,
-        ))
-        return
-    health = _probe_all_health(cfg)
-    send_html_response(handler, _management_html(
-        registry, redirect_uri, client_id, mode,
-        csrf_token, status_msg=status_msg,
-        health_result=health, back_href=back_href,
+        return _redirect_uri_page_html(
+            redirect_uri, client_id, mode, csrf_token, **page,
+        )
+    return _management_html(
+        registry, redirect_uri, client_id, mode, csrf_token,
+        health_result=_probe_all_health(cfg), **page,
+    )
+
+
+def _get_index(cfg: dict[str, Any], handler: BaseHTTPRequestHandler) -> None:
+    ctx = begin_request(handler)
+    send_html_response(handler, _render_index(
+        cfg, ctx["csrf_token"], status_msg=ctx["flash"],
+        back_href=return_to_href(handler.path),
     ))
 
 
@@ -843,16 +860,18 @@ def _handle_setup_credentials(
 ) -> Flash:
     client_id = form.get("client_id", "").strip()
     mode = form.get("mode", "").strip() or "bounce"
+    page = functools.partial(_render_index, cfg, submitted=form)
     if mode not in OAUTH_MODES:
-        raise Refused("Invalid OAuth mode.")
+        raise Refused("Invalid OAuth mode.", render=page)
     if not client_id:
-        raise Refused("Client ID is required.")
+        raise Refused("Client ID is required.", render=page)
     if not _CLIENT_ID_RE.fullmatch(client_id):
         raise Refused(
             "Client ID should be 32 lowercase hex characters."
             " Double-check the value from Spotify.",
+            render=page,
         )
-    with saving("Could not save credentials"):
+    with saving("Could not save credentials", render=page):
         _write_creds_file(client_id, mode, path=cfg["creds_path"])
     # client_id change invalidates every cached token-health
     # verdict (verdicts are computed against the old client_id).
@@ -880,12 +899,13 @@ def _handle_reset_credentials(
 def _handle_start(
     cfg: dict[str, Any], handler: BaseHTTPRequestHandler, form: dict[str, str],
 ) -> Flash | None:
+    page = functools.partial(_render_index, cfg, submitted=form)
     client_id, mode = _creds(cfg)
     if not client_id:
-        raise Refused("Set up Spotify credentials first.")
+        raise Refused("Set up Spotify credentials first.", render=page)
     name = form.get("name", "").strip()
     if not valid_account_name(name):
-        raise Refused("Invalid name (letters/digits/_- only)")
+        raise Refused("Invalid name (letters/digits/_- only)", render=page)
 
     registry = Registry.load(cfg["registry_path"])
     cache_path = default_cache_path_for(name)
@@ -933,7 +953,8 @@ def _handle_paste_callback(
 ) -> Flash:
     """Manual mode primary path, and bounce-mode-fallback path:
     the user pasted a URL or query-string fragment containing
-    code+state. Parse and exchange."""
+    code+state. Parse and exchange. No refusal puts it back: the code in it is
+    a credential."""
     pasted = form.get("pasted", "").strip()
     if not pasted:
         raise Refused("Paste the full URL including code and state.")
@@ -1059,22 +1080,25 @@ def _handle_playlist_add(
 ) -> Flash:
     account_name = form.get("account", "").strip()
     raw = form.get("url_or_uri", "").strip()
+    page = functools.partial(_render_index, cfg, submitted=form)
     uri = parse_playlist_uri(raw)
     if not uri:
-        raise Refused("Not a Spotify playlist URL or URI")
+        raise Refused("Not a Spotify playlist URL or URI", render=page)
     sp = _spotify_client_for_account(cfg, account_name)
     if sp is None:
-        raise Refused(f"Account {account_name} not found or not signed in")
+        raise Refused(
+            f"Account {account_name} not found or not signed in", render=page,
+        )
     try:
         name = _resolve_playlist_name(sp, uri)
     except Exception as e:  # noqa: BLE001
         logger.info("playlist add lookup failed for %s: %s", uri, e)
-        raise Refused("Spotify couldn't find that playlist") from e
+        raise Refused("Spotify couldn't find that playlist", render=page) from e
     if not name:
-        raise Refused("Couldn't find that playlist's name")
+        raise Refused("Couldn't find that playlist's name", render=page)
     registry = Registry.load(cfg["registry_path"])
     if not registry.add_playlist(account_name, uri, name):
-        raise Refused("Account not found")
+        raise Refused("Account not found", render=page)
     registry.save()
     return Flash(f"Added {name} to {account_name}.", restart=restart_voice_daemon().outcome)
 

@@ -1105,13 +1105,21 @@ def send_rejected_form(
     `canonical_banner(status_msg)`.
 
     Never bind a key, PSK, or token into `render` — leave that field
-    blank and say in `flash` that it needs re-entering."""
+    blank and say in `flash` that it needs re-entering. `typed_back` puts a
+    text field back."""
     ctx = begin_request(handler)
     send_html_response(
         handler,
         render(csrf_token=ctx["csrf_token"], status_msg=toned_flash(flash, "danger")),
         status=http.HTTPStatus.UNPROCESSABLE_ENTITY,
     )
+
+
+def typed_back(submitted: Mapping[str, str] | None, name: str) -> str:
+    """The text a rejected form had in field `name`, not escaped; blank when it
+    has the shape of a credential."""
+    value = (submitted or {}).get(name, "")
+    return value if redact_secrets(value) == value else ""
 
 
 def mask_secret(value: str) -> str:
