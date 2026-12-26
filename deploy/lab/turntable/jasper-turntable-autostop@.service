@@ -6,12 +6,10 @@ After=dev-%i.device
 ConditionPathExists=/dev/%I
 # See #4123.
 ConditionPathExists=!/run/jasper-install/in_progress
-# Held by jasper-usb-hcd-recover across a host-controller re-bind. That re-bind
-# re-enumerates the CH340, and opening a still-wedged CH340 is what killed the
-# controller in the first place (#5443) — so this one hot-plug is skipped.
-# Safe: a re-bind does not power-cycle the turntable or command motion, and a
-# commanded move completes on its own inside the 45 deg travel envelope
-# (jts_turntable.py), so there is no new motion for this stop to catch.
+# jasper-usb-hcd-recover holds this while it re-binds the host controller. The re-bind enumerates
+# the CH340 again, and to open a wedged CH340 is what kills the controller (#5443), so skip this
+# one hot-plug. Safe: a re-bind does not power-cycle the turntable or command a motion, and a
+# commanded move ends by itself inside the 45 degree envelope of jts_turntable.py.
 ConditionPathExists=!/run/jasper-usb-hcd-recover/rebinding
 
 [Service]
@@ -20,9 +18,8 @@ User=pi
 SupplementaryGroups=dialout
 Environment=PYTHONDONTWRITEBYTECODE=1
 ExecStart=/usr/bin/python3 /opt/jasper/jasper/turntable/jts_turntable.py --port /dev/%I --json hotplug-stop
-# Worst-case retry-loop math (AUTOSTOP_ATTEMPTS/AUTOSTOP_IO_TIMEOUT/
-# AUTOSTOP_RETRY_SECONDS) lives in jts_turntable.py next to those constants;
-# it totals 70.5s, so this stays above that with margin.
+# Above the worst case of the retry loop, 70.5 s. The sum is beside AUTOSTOP_ATTEMPTS in
+# jts_turntable.py.
 TimeoutStartSec=90s
 StandardOutput=journal
 StandardError=journal

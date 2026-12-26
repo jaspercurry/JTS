@@ -1,86 +1,35 @@
-# Default ALSA rate converter for every `plug:` / `plughw:` rate
-# conversion on the box, such as Spotify and Bluetooth at 44.1 kHz.
-# See ADR-0508. If libasound2-plugins isn't installed, ALSA falls back to
-# the built-in "linear" resampler, which loses ~12 dB at 4-8 kHz and
-# cripples AEC speech-band performance.
+# The rate converter of every `plug:` / `plughw:` conversion on the box, such as Spotify and
+# Bluetooth at 44.1 kHz. See ADR-0508. Without libasound2-plugins, ALSA uses its built-in
+# "linear" resampler, which loses ~12 dB at 4-8 kHz.
 defaults.pcm.rate_converter "samplerate_medium"
 
-# /etc/asound.conf — installed by deploy/install.sh with outputd_dac blocks
-# rendered by deploy/lib/jasper-asound-render.sh for the selected final-output
-# role.
+# /etc/asound.conf, with the outputd_dac blocks rendered by
+# deploy/lib/jasper-asound-render.sh.
 #
-# Location: /etc/asound.conf (NOT /root/.asoundrc). The system-wide
-# location is required so non-root renderer users (shairport-sync as
-# `shairport-sync`, librespot as `librespot`) can resolve the user-space PCM
-# names defined below; only root can read root's `~/.asoundrc`. When you
-# change a renderer device name, check that the renderer's User= can open
-# it: jasper-doctor's `check_renderer_device_resolvable` runs that probe.
+# System-wide, not /root/.asoundrc: the renderers run as other users (shairport-sync,
+# librespot), who cannot read root's file. After a change of a renderer device name, check
+# that the renderer's User= can open it: jasper-doctor's `check_renderer_device_resolvable`
+# does that.
 #
-# Why this file exists: each music renderer gets a private snd-aloop
-# playback substream, so renderer startup and handoff stay independent —
-# AirPlay, Spotify, Bluetooth, and USB-in never contend for one playback
-# PCM. That INGRESS is all snd-aloop carries. jasper-fanin reads the
-# private capture sides, sums them sample-wise, and publishes to the SHM
-# ring; the ring is the only central transport from there to the DAC
-# (ADR-0100), so nothing between fan-in and jasper-outputd is defined
-# here. The final DAC alias below is the other end: jasper-outputd is its
-# only normal writer.
+# Each music renderer gets a private snd-aloop playback substream, so that no two contend for
+# one PCM. snd-aloop carries only this INGRESS: jasper-fanin sums the lanes, and the SHM ring
+# is the only central transport from there to the DAC (ADR-0100). docs/audio-paths.md has the
+# whole path.
 #
-# Topology:
+# RATE: snd-aloop's parameters are per substream pair, not per card, so a renderer's native
+# rate cannot lock another renderer.
 #
-#   librespot          → pcm.librespot_substream   → hw:Loopback,0,0
-#   shairport-sync     → pcm.shairport_substream   → hw:Loopback,0,1
-#   bluealsa-aplay     → pcm.bluealsa_substream    → hw:Loopback,0,2
-#   USB (UAC2 gadget)  → jasper-fanin DIRECT-captures hw:UAC2Gadget (no aloop
-#                        alias at all: pair 3 has no writer and fan-in does not
-#                        open it — with USB Audio Input off the lane is absent
-#                        and renders silence)
-#   correction sweeps  → pcm.correction_substream  → hw:Loopback,0,4
-#                                                       │
-#                                                       ▼ (loop)
-#   jasper-fanin reads        hw:Loopback,1,0..2 and 1,4
-#       sums sample-wise
-#       writes the sum      → SHM ring → jasper-camilla → SHM ring
-#                                                               │
-#                                                               ▼
-#                                                       jasper-outputd
-#                                                               │
-#                                                               ▼
-#                                                           outputd_dac
-#                                                               │
-#                                                               ▼
-#                                            selected DAC → speakers
-#
-# Assistant TTS enters jasper-fanin alongside the renderers, so it reaches
-# outputd as part of the same post-DSP program.
-#
-# RATE LOCK: snd-aloop's parameters are set per substream pair, not for
-# the whole card. Each renderer writes through a `plug:` wrapper to its
-# assigned substream and jasper-fanin opens every capture side at 48 kHz
-# S32_LE, so a renderer's native rate cannot lock another renderer.
-#
-# WIDTH: snd-aloop pins BOTH halves of a cable to one format, so the slaves
-# below and jasper-fanin's capture opens must name the same one. That width is
-# the program wire, S32_LE — `mixer::pcm_open::LANE_CAPTURE_FORMAT` on the
-# reader side. jasper-doctor's `check_fanin_asound_wiring` FAILs a sheared box
-# by name.
+# WIDTH: snd-aloop pins BOTH halves of a cable to one format, so the slaves below must name
+# the same one as jasper-fanin's capture opens: S32_LE, `LANE_CAPTURE_FORMAT` in
+# rust/jasper-fanin/src/mixer/pcm_open.rs. jasper-doctor's `check_fanin_asound_wiring` FAILs
+# on a difference.
 
-# Per-renderer substream aliases. deploy/modprobe.d/snd-aloop.conf OWNS the
-# substream allocation and the reasoning behind it (8 pairs per card, pinned
-# there). The numbers are repeated here only because the alias definitions
-# immediately below are written in terms of them, so an editor changing one
-# has to see which lane it is; read the owner for anything this list does not
-# answer, and change the owner first when the allocation moves.
-#   0 — librespot          (Spotify Connect)
-#   1 — shairport-sync     (AirPlay 2)
-#   2 — bluealsa-aplay     (Bluetooth A2DP)
-#   3 — no alias: fan-in captures USB-in DIRECT
-#   4 — correction/test sweeps
-#   5-7 — no alias here. The owner records why they stay reserved.
-#
-# Each alias is a `plug:` wrapper so the renderer's native rate/format
-# gets converted to the substream's 48 kHz S32_LE via the configured
-# libsamplerate converter.
+# deploy/modprobe.d/snd-aloop.conf OWNS the substream allocation. Change it there first.
+#   0  librespot (Spotify Connect)
+#   1  shairport-sync (AirPlay 2)
+#   2  bluealsa-aplay (Bluetooth A2DP)
+#   4  correction and test sweeps
+# USB audio has no alias: jasper-fanin captures hw:UAC2Gadget directly.
 pcm.librespot_substream {
     type plug
     slave {
@@ -121,7 +70,6 @@ pcm.correction_substream {
     }
 }
 
-# DAC alias for jasper-outputd once it owns the final speaker boundary. The
-# installer/reconciler renders parked states as a silent null PCM.
+# The final DAC, which jasper-outputd writes. A parked state renders as a silent null PCM.
 __OUTPUTD_DAC_PCM_BLOCK__
 __OUTPUTD_DAC_CTL_BLOCK__

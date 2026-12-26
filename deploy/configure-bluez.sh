@@ -4,13 +4,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# Configure /etc/bluetooth/main.conf for Jasper speaker mode.
-#
-# Idempotent: each sed line replaces the existing key (whether
-# commented out with `#` or not) with the desired value. Safe to re-run.
-#
-# Run as part of install.sh, which is root-only (require_root); not expected
-# to be invoked manually.
+# Sets JTS's keys in /etc/bluetooth/main.conf. Called by install.sh as root.
 
 set -eu
 
@@ -22,8 +16,8 @@ set -eu
 CONF=/etc/bluetooth/main.conf
 SPEAKER_NAME_FILE=${JASPER_SPEAKER_NAME_FILE:-/var/lib/jasper/speaker_name.env}
 
-# The wizard-owned name is operator text: a `$(…)`, backtick or space in it
-# must reach sed as data, so the file is read, never sourced.
+# The name is operator text: a `$(…)`, backtick or space in it must reach sed as data, so the
+# file is read, never sourced.
 speaker_name=${JASPER_SPEAKER_NAME:-}
 if speaker_name_from_file="$(jasper_env_file_get "$SPEAKER_NAME_FILE" JASPER_SPEAKER_NAME)"; then
     speaker_name="$speaker_name_from_file"
@@ -36,30 +30,21 @@ if [ ! -f "$CONF" ]; then
     exit 1
 fi
 
-# One-time backup (preserves whatever Pi OS shipped before our edits)
+# What Pi OS shipped, kept once.
 if [ ! -f "${CONF}.bak.orig" ]; then
     cp "$CONF" "${CONF}.bak.orig"
 fi
 
-# Name visible to phones in their BT picker.
 sed_inplace "$CONF" "s/^#\?Name = .*/Name = ${speaker_name_sed}/"
 
-# Class of Device: 0x200414 = audio service + audio/video major +
-# loudspeaker minor. Tells phones we're a speaker so they enable
-# A2DP-sink-friendly UI (e.g. iOS shows the speaker icon).
+# Class of Device: audio service, audio/video major, loudspeaker minor. Phones then show a
+# speaker (the speaker icon on iOS).
 sed_inplace "$CONF" 's/^#\?Class = .*/Class = 0x200414/'
 
-# Discoverable and Pairable themselves are runtime adapter properties, not
-# main.conf keys; jasper-bluetooth-agent closes them through BlueZ on startup
-# and when Pairable is observed outside an open pairing window. The main.conf
-# safety net is only the timeout default for tools that open a window.
-# These timeouts are the *default* auto-off when something flips
-# Discoverable or Pairable on. Our web UI sets both per-toggle (5 min
-# when user clicks the switch); the values here matter only if some
-# other tool — bluetoothctl, a foreign agent — flips one without also
-# setting a timeout. 300 s is the safety net for that case; 0 means
-# "stay on forever," which is exactly the broadcast/pair-to-the-world
-# failure mode we don't want.
+# Discoverable and Pairable are runtime properties of the adapter, not keys of main.conf. The
+# web page sets both with its own timeout. These defaults are for another tool, such as
+# bluetoothctl, that opens a window without one: 0 would leave the speaker open for pairing
+# forever.
 sed_inplace "$CONF" 's/^#\?DiscoverableTimeout = .*/DiscoverableTimeout = 300/'
 sed_inplace "$CONF" 's/^#\?PairableTimeout = .*/PairableTimeout = 300/'
 
