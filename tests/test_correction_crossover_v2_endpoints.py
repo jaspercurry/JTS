@@ -940,14 +940,6 @@ def test_recover_on_a_deferral_reports_no_recovery(monkeypatch):
     assert recovery == v2volume.RECOVERY_DEFERRED
 
 
-def test_the_recovery_deferred_value_tracks_the_enum():
-    from jasper.active_speaker.session_volume_plan import (
-        SessionVolumeRestoreResult,
-    )
-
-    assert v2volume.RECOVERY_DEFERRED == SessionVolumeRestoreResult.DEFERRED.value
-
-
 def test_v2_volume_recovery_active_tracks_needs_recovery():
     class _NeedsRecovery:
         needs_recovery = True

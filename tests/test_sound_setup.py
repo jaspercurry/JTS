@@ -2850,7 +2850,7 @@ async def test_a_stop_between_publishing_and_starting_the_runner_still_restores(
     assert held() is False
 
 
-@pytest.mark.parametrize("reconciler", ["voice_observer", "floor_save"])
+@pytest.mark.parametrize("reconciler", ["mux_observer", "floor_save"])
 async def test_no_reconciler_corrects_the_floor_tone_up_but_each_repairs_it_after(
     floor_tone, tmp_path: Path, monkeypatch, reconciler: str,
 ):
@@ -2859,17 +2859,17 @@ async def test_no_reconciler_corrects_the_floor_tone_up_but_each_repairs_it_afte
     client, web, _hold = _household_fader(tmp_path, monkeypatch)
     household_db = client.db
     _owned(web)
-    voice = VolumeCoordinator(
+    mux = VolumeCoordinator(
         camilla=_real_controller(client),
         persistence=VolumePersistence(configured_path()),
         backend=_FakeBackend(selected="idle"),
     )
-    voice.load_persisted_level()
+    mux.load_persisted_level()
 
     async def reconcile() -> bool:
-        if reconciler == "voice_observer":
-            await voice.maybe_reconcile_camilla()
-            return not voice.reconcile_deferred
+        if reconciler == "mux_observer":
+            await mux.maybe_reconcile_camilla()
+            return not mux.reconcile_deferred
         return await sound_profile_apply._reconcile_volume_curve_after_settings(
             camilla_factory=lambda: web,
         )
