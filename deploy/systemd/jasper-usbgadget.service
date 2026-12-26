@@ -28,10 +28,9 @@ TimeoutStartSec=5s
 TimeoutStopSec=5s
 EnvironmentFile=-/etc/jasper/jasper.env
 # gadget-up parses the management-writable speaker-name and USB-microphone files as
-# data; they never enter this root process as environment. The test-only seams are
-# stripped too.
+# data; they never enter this root process as environment.
 Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-UnsetEnvironment=LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT GLIBC_TUNABLES PYTHONPATH PYTHONHOME JASPER_CONFIGFS_ROOT JASPER_PI_MODEL_FILE JTS_BOOT_CONFIG_FILE JASPER_UDC_CLASS_DIR JASPER_CPUINFO_FILE JASPER_MODULES_ROOT JASPER_USBGADGET_ENV_FILE JASPER_SPEAKER_NAME_FILE JASPER_USB_MIC_INTENT_FILE JASPER_USBGADGET_AUDIO_ALLOWED_CMD JASPER_USBGADGET_HARDWARE_ALLOWED_CMD JASPER_USBGADGET_MANAGEMENT_TRANSPORT_MARKER JASPER_USBGADGET_SNAPSHOT_CONFIGFS_ROOT JASPER_USBGADGET_SNAPSHOT_UDC_CLASS_DIR JASPER_USBGADGET_SNAPSHOT_DEBUG_ROOT JASPER_USBGADGET_SNAPSHOT_PROC_INTERRUPTS JASPER_USBGADGET_SNAPSHOT_USB_MIC_STATUS JASPER_USBGADGET_SNAPSHOT_DIR
+UnsetEnvironment=LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT GLIBC_TUNABLES PYTHONPATH PYTHONHOME
 # Skip, not fail, when the hardware transport is unavailable, there is no UDC yet,
 # or no function is wanted. libcomposite then never loads and costs no RAM.
 ExecCondition=/usr/local/sbin/jasper-usbgadget-wanted
