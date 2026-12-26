@@ -185,10 +185,10 @@ INSTALL_STEPS=(
     "fanin|both|build_install_jasper_fanin|build and install the jasper-fanin Rust daemon"
     "outputd|both|build_install_jasper_outputd|build and install the jasper-outputd Rust daemon"
     "ring_platform|both|install_jts_ring_platform|install the jts_ring ioplug, its conf.d drop-ins and the shm dirs"
-    # jasper-control renders its advert from the template and reads peer_id at
-    # startup, so both land before the unit install restarts it.
-    "avahi_control|both|install_avahi_jasper_control|install the Avahi service template for jasper-control"
+    # The advert of jasper-control carries the peer_id. At startup jasper-control reads
+    # the peer_id and the peering template, and writes into the Avahi folder.
     "peering_template|both|install_peering_template|seed peer_id and the peering advert template"
+    "avahi_control|both|install_avahi_jasper_control|render the Avahi advert of jasper-control"
     # After every step that creates state, before the unit install restarts the
     # daemons that read /var/lib/jasper as group `jasper`.
     "state_modes|both|heal_shared_state_modes|heal the group and the mode of the files that several daemons share"

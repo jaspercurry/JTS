@@ -237,8 +237,8 @@ _ON_EVERY_PROFILE = (
     "fanin",
     "outputd",
     "ring_platform",
-    "avahi_control",
     "peering_template",
+    "avahi_control",
     "state_modes",
     "retired",
     "systemd_units",
@@ -292,9 +292,12 @@ _REQUIRED_ORDER = (
     ("nginx_site", "systemd_units"),
     # The daemons that the unit install restarts open /etc/asound.conf.
     ("alsa", "systemd_units"),
-    # jasper-control reads its advert template and peer_id at startup.
-    ("avahi_control", "systemd_units"),
+    # The advert that this step renders carries the peer_id.
+    ("peering_template", "avahi_control"),
+    # At startup jasper-control reads the peer_id and the peering template, and writes
+    # into the Avahi folder that this step opens to it.
     ("peering_template", "systemd_units"),
+    ("avahi_control", "systemd_units"),
     # Fresh-flat startup needs output_hardware.json before the base graph.
     ("jasper", "output_hw_state"),
     ("output_hw_state", "outputd_config"),
