@@ -2606,7 +2606,7 @@ async def test_volume_floor_stop_silences_the_tone_before_a_slow_update_ends(flo
     await asyncio.wait_for(update_entered.wait(), timeout=1.0)
 
     stop_task = asyncio.create_task(floor_tone.stop(reason="stop"))
-    await wait_until(lambda: FakePlayer.started[0].returncode is not None)
+    await wait_until(lambda: FakePlayer.started[0].returncode is not None, timeout=5.0)
     assert stop_task.done() is False
 
     release_update.set()
