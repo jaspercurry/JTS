@@ -2,9 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Timeline-anchor resolution (issue #2093): a knife-edge peak gate must not
-fabricate ``locate_failed`` on a pristine capture.
-"""
+"""A knife-edge peak gate must not report ``locate_failed`` on a clean capture (#2093)."""
 from __future__ import annotations
 
 from dataclasses import replace
@@ -60,11 +58,8 @@ FC_HZ = 1600.0
 GLOBAL_OFFSET = 900
 _ANALYSIS_LOGGER = "jasper.audio_measurement.program_analysis"
 
-# Burst level (dB relative to the captured quiet pilot) that carries the pilot
-# past the 0.6 gate. Measured on this fixture: +0 dB stays on pilot_lo, +3 dB
-# and above snaps to pilot_hi. +6 dB sits clear of the edge on both sides --
-# far enough in to be stable, far enough from the +15 dB level where the burst
-# starts tripping the unrelated clipped-run check.
+# dB relative to the captured quiet pilot. On this fixture +0 dB stays on pilot_lo, and
+# +3 dB and above snaps to pilot_hi. +15 dB would trip the unrelated clipped-run check.
 KNIFE_EDGE_BURST_DB = 6.0
 
 
@@ -109,7 +104,6 @@ def _verify_program(*, with_pilots: bool = True, sweep_band_hz=None):
 
 
 def _pristine(program, *, noise: float = 1e-4, seed: int = 0, ir=None) -> np.ndarray:
-    """A clean capture: the program through one band-passed driver IR."""
     pcm = render_program_pcm(program)
     if ir is None:
         ir = _band_impulse(200, 150.0, 6000.0, 1.0)
@@ -121,10 +115,7 @@ def _pristine(program, *, noise: float = 1e-4, seed: int = 0, ir=None) -> np.nda
 
 
 def _knife_edge(program, *, burst_db: float = KNIFE_EDGE_BURST_DB) -> np.ndarray:
-    """A capture that is pristine EXCEPT for an in-band noise burst confined to
-    the quiet pilot -- the household shape (someone speaks, the HVAC kicks in)
-    that pushes the quiet pilot past the level-blind gate.
-    """
+    """Clean, except for an in-band noise burst on the quiet pilot, as when someone speaks."""
     cap = _pristine(program)
     pilot = program.segment("pilot_summed_lo")
     start = GLOBAL_OFFSET + pilot.start_sample
@@ -142,8 +133,7 @@ def _pilot_spacing(program) -> int:
 
 
 def _coarse_peak(program, capture) -> int:
-    """What the level-blind gate alone reports, before any interpretation --
-    the raw ``_earliest_strong_peak`` locate at :data:`LOCATOR_RATE_HZ`."""
+    """The level-blind gate alone, before any interpretation."""
     stim = np.asarray(
         segment_stimulus(program.segment("pilot_summed_lo")), dtype=np.float64
     )
@@ -154,17 +144,12 @@ def _coarse_peak(program, capture) -> int:
 
 
 def _located_arrival(program, capture) -> int:
-    """The refined arrival sample, read back out of ``locate_global_offset``'s own
-    return values (offset + the anchor it chose) rather than re-implementing
-    its coarse/refine pair here -- a copy of that would drift.
-    """
+    """Read back from ``locate_global_offset``, because a copy of its locate would drift."""
     offset, anchor, _stimuli, _amb = locate_global_offset(program, capture, SR)
     return offset + anchor.start_sample
 
 
 def _witness_chosen_for(program) -> str:
-    """The witness ``_resolve_anchor`` actually selected, read off its event
-    line on a pristine capture of ``program``."""
     records: list[logging.LogRecord] = []
     handler = logging.Handler()
     handler.emit = records.append
@@ -186,13 +171,7 @@ def _sweep_confidence(analysis) -> float:
                if loc.kind == KIND_SUMMED_SWEEP)
 
 
-#: Every program shape that ships, in the one place both witness-confusability
-#: tests read it from -- the two directions of one claim must be asked of the
-#: same programs or the pair proves nothing about either.
-#:
-#: The MEASURE builder is ``_measure_program``, defined with the 2026-08-21
-#: section that also uses it (forward-referenced, since these are lambdas): one
-#: builder for one shape, so this entry and that section cannot drift apart.
+#: One table, so that both witness-confusability tests ask the same programs.
 _SHIPPING_PROGRAMS = {
     "check": lambda: build_check_program(
         _check_roles(), ambient_s=1.0, pilot_duration_s=0.5
@@ -202,35 +181,20 @@ _SHIPPING_PROGRAMS = {
 }
 
 
-# --------------------------------------------------------------------------- #
-# the fixture genuinely reproduces the bug (precondition for everything below)
-# --------------------------------------------------------------------------- #
-
-
 def test_knife_edge_fixture_really_mis_locks_the_raw_locator():
-    """The level-blind gate lands on the LOUD pilot, off by exactly the pilot
-    spacing -- the live signature (+1296.5 ms on all three 2026-08-03
-    failures, which is that session's 1.2972 s spacing).
-    """
     prog = _verify_program()
     spacing = _pilot_spacing(prog)
     true_lo = GLOBAL_OFFSET + prog.segment("pilot_summed_lo").start_sample
 
     assert abs(_coarse_peak(prog, _pristine(prog)) - true_lo) < 0.030 * SR
     mis = _coarse_peak(prog, _knife_edge(prog)) - true_lo
-    # Off by the pilot spacing, to within the locator's own coarse resolution.
     assert abs(mis - spacing) < 0.030 * SR
-    # ...and that is far outside the per-segment search window, which is the
-    # whole reason a mis-anchor reads as "every segment missing".
+    # Outside the per-segment search window, so every segment would read as missing.
     assert abs(mis) > 0.030 * SR
 
 
 def test_pre_fix_offset_would_have_failed_this_capture():
-    """The mutation, kept in the suite: recompute the offset the pre-#2093 way
-    (``arrival - first.start_sample``, no cross-check) and confirm THAT
-    timeline collapses -- sub-floor sweep confidence, the same
-    ``summed_sweep_heard`` failure households were shown.
-    """
+    """Without the cross-check the sweep falls below the locate floor (#2093)."""
     prog = _verify_program()
     cap = _knife_edge(prog)
     first = prog.segment("pilot_summed_lo")
@@ -241,22 +205,14 @@ def test_pre_fix_offset_would_have_failed_this_capture():
                      if loc.kind == KIND_SUMMED_SWEEP)
     assert confidence < SWEEP_LOCATE_CONFIDENCE_FLOOR
 
-    # And the repaired offset on the SAME capture is a different timeline.
     repaired_offset, anchor, _stimuli, _amb = locate_global_offset(prog, cap, SR)
     assert repaired_offset != pre_fix_offset
     assert anchor.segment_id == "pilot_summed_hi"
 
 
-# --------------------------------------------------------------------------- #
-# the repair
-# --------------------------------------------------------------------------- #
-
-
 @pytest.mark.parametrize("shelf_db", [0.0, 6.0, 12.0, 18.0])
 def test_low_shelf_preserves_witness_corroboration_and_offset(monkeypatch, shelf_db):
-    """VERIFY's summed sweep is its own anchor witness, so the integrity check
-    must hear it wherever the anchor did: at 18 dB its full-band margin is under
-    the floor (the band-less arm below). See #5632."""
+    """At 18 dB of shelf the full-band margin of the sweep is under the floor (#5632)."""
     prog = _verify_program(sweep_band_hz=(30.0, 20_000.0))
     # A 12.5 ms low-band echo competes outside the ±5 ms main lobe.
     ir = (_band_impulse(1000, 30.0, 6000.0, 1.0)
@@ -281,9 +237,6 @@ def test_low_shelf_preserves_witness_corroboration_and_offset(monkeypatch, shelf
 
 
 def test_knife_edge_capture_locates_the_sweep_exactly_as_the_pristine_one():
-    """The point of the whole fix: the sweep is untouched between the two
-    captures, so the analyzer must read it identically.
-    """
     prog = _verify_program()
     pristine = analyze_program_capture(prog, _pristine(prog), SR)
     repaired = analyze_program_capture(prog, _knife_edge(prog), SR)
@@ -297,9 +250,6 @@ def test_knife_edge_capture_locates_the_sweep_exactly_as_the_pristine_one():
 
 
 def test_repaired_anchor_puts_the_sweep_back_at_its_true_position():
-    """Not just "confident": the sweep is located where it ACTUALLY is in the
-    capture.
-    """
     prog = _verify_program()
     cap = _knife_edge(prog)
     offset, _anchor, stimuli, _amb = locate_global_offset(prog, cap, SR)
@@ -309,16 +259,7 @@ def test_repaired_anchor_puts_the_sweep_back_at_its_true_position():
     assert abs(sweep.located_start - true_start) < 0.030 * SR
 
 
-# --------------------------------------------------------------------------- #
-# it must not become a "find the sweep anyway" machine
-# --------------------------------------------------------------------------- #
-
-
 def test_garbage_capture_still_fails_and_the_anchor_does_not_move():
-    """Noise only -- no program in it at all. Every candidate anchor scores in
-    the noise, so the cross-check declines to move (no corroboration), and the
-    capture is refused exactly as it was before the fix.
-    """
     prog = _verify_program()
     garbage = np.random.default_rng(4).normal(
         0.0, 1e-2, prog.total_samples + GLOBAL_OFFSET + 20_000
@@ -334,8 +275,6 @@ def test_garbage_capture_still_fails_and_the_anchor_does_not_move():
 
 
 def test_silent_capture_still_fails():
-    """The other end of "unlocatable": digital silence. Nothing to anchor on,
-    nothing to corroborate with, and no claim that anything was heard."""
     prog = _verify_program()
     silence = np.zeros(prog.total_samples + GLOBAL_OFFSET + 20_000)
     res = analyze_program_capture(prog, silence, SR)
@@ -344,13 +283,9 @@ def test_silent_capture_still_fails():
 
 
 def test_witness_that_never_played_cannot_move_the_anchor():
-    """The corroboration gate. CHECK's realistic miswire -- one driver plays,
-    the other is silent -- makes the witness (the silent role's pilot) absent,
-    so both candidates score in the noise.
-    """
+    """CHECK's realistic miswire: one driver plays, and the silent one owns the witness pilot."""
     chk = build_check_program(_check_roles(), ambient_s=1.0, pilot_duration_s=0.5)
     pcm = render_program_pcm(chk)
-    # Woofer plays; the tweeter (whose pilots are the witness) never does.
     cap = np.concatenate([np.zeros(500), pcm[:, 0], np.zeros(5000)])
     cap = cap + np.random.default_rng(5).normal(0.0, 3e-5, cap.size)
 
@@ -360,9 +295,6 @@ def test_witness_that_never_played_cannot_move_the_anchor():
 
 @pytest.mark.parametrize("phase", ["check", "measure", "verify"])
 def test_chosen_witness_is_never_confusable_with_itself_under_the_shift(phase):
-    """A witness must not be confusable with ITSELF under the shift being
-    arbitrated -- being a different shape from the ANCHOR is not enough.
-    """
     program = _SHIPPING_PROGRAMS[phase]()
 
     stimuli = [s for s in program.segments if s.kind in STIMULUS_KINDS]
@@ -371,9 +303,7 @@ def test_chosen_witness_is_never_confusable_with_itself_under_the_shift(phase):
     candidates = [s for s in stimuli if _stimulus_shape(s) == shape]
     assert len(candidates) >= 2, f"{phase}: nothing to arbitrate"
 
-    # Read the witness PRODUCTION actually chose, off its own event line --
-    # re-deriving the selection rule here would be a second copy of it, and
-    # this assertion would then keep passing while the real choice drifted.
+    # From production's own event line: a second copy of the rule here would hide a drift.
     witness = program.segment(_witness_chosen_for(program))
 
     search = SEGMENT_SEARCH_S * SR
@@ -389,9 +319,6 @@ def test_chosen_witness_is_never_confusable_with_itself_under_the_shift(phase):
 
 
 def test_program_without_shape_siblings_is_left_exactly_alone():
-    """A legacy pilot-less VERIFY: its first stimulus is the unique summed
-    sweep, so there is no second interpretation to arbitrate and the offset is
-    the plain pre-#2093 arrival. Nothing to decide means nothing to log."""
     prog = _verify_program(with_pilots=False)
     first = next(s for s in prog.segments if s.kind == KIND_SUMMED_SWEEP)
 
@@ -400,15 +327,7 @@ def test_program_without_shape_siblings_is_left_exactly_alone():
     assert abs(offset - GLOBAL_OFFSET) < 0.030 * SR
 
 
-# --------------------------------------------------------------------------- #
-# observability
-# --------------------------------------------------------------------------- #
-
-
 def test_anchor_decision_is_logged_with_its_margin(caplog):
-    """The 2026-08-03 chain was invisible: nothing said which stimulus the
-    timeline was pinned to, so three fabricated failures read exactly like real
-    ones."""
     prog = _verify_program()
     with caplog.at_level(logging.INFO, logger=_ANALYSIS_LOGGER):
         locate_global_offset(prog, _knife_edge(prog), SR)
@@ -417,12 +336,9 @@ def test_anchor_decision_is_logged_with_its_margin(caplog):
     assert fields["witness"] == "sweep_verify"
     assert fields["corroborated"] == "true"
     assert fields["corrected"] == "true"
-    # A correction is a WARNING -- a mis-anchor was caught and is worth seeing.
     assert any(r.levelno == logging.WARNING for r in caplog.records)
-    # The LOSING interpretation is named too (#2644 review), because a reader
-    # triaging an ambiguous anchor otherwise re-derives it from the WAVs. Both
-    # shifts share the pre-#2093 baseline, so their difference is the gap
-    # between the two candidate timelines -- here one pilot spacing.
+    # Both shifts share one baseline, so their difference is the gap between the two
+    # candidate timelines: one pilot spacing.
     assert fields["runner_up_anchor"] == "pilot_summed_lo"
     spacing_ms = _pilot_spacing(prog) / SR * 1000.0
     separation = float(fields["shift_ms"]) - float(fields["runner_up_shift_ms"])
@@ -434,7 +350,6 @@ def test_anchor_decision_is_logged_with_its_margin(caplog):
     fields = event_fields(caplog, "program_analysis.anchor")
     assert fields["anchor"] == "pilot_summed_lo"
     assert fields["corrected"] == "false"
-    # ...and an ordinary capture stays at INFO.
     assert not any(r.levelno >= logging.WARNING for r in caplog.records)
 
 
@@ -445,23 +360,12 @@ def test_no_anchor_event_when_there_is_nothing_to_arbitrate(caplog):
     assert event_records(caplog, "program_analysis.anchor") == []
 
 
-# --------------------------------------------------------------------------- #
-# issue #2644 -- the 2026-08-16 CHECK capture that was called a wiring fault
-#
-# Two defects, one capture. The reconstruction below is synthetic for the same
-# reason every fixture above it is (``tests/`` carries no binary fixtures, and
-# the retained WAVs sit on a lab Pi this checkout has no key for), and it is
-# built to reproduce the two things the session records name: the SHIPPED
-# analyzer's ``channel_map_mismatch`` verdict, and the coin-flip anchor gap
-# underneath it. Where it is deliberately NOT faithful is stated on each
-# helper.
-# --------------------------------------------------------------------------- #
+# #2644: a CHECK capture with a wrong anchor was called a wiring fault. The rebuild below
+# is synthetic; it gives the same ``channel_map_mismatch`` and the same near-tie anchor.
 
 
 def _incident_program():
-    """The 2026-08-16 CHECK program shape: two roles, the session's own per-role
-    bases (-12.0 woofer / -45.01 tweeter), full-length pilots and gaps so the
-    pilot spacing is the session's 1.310 s.
+    """The incident's program: its per-role bases, and its pilot spacing of 1.310 s.
     The ambient window is 2 s, not the shipped 12 s: only a floor estimate is needed.
     """
     return build_check_program(
@@ -475,7 +379,6 @@ def _incident_program():
 
 
 def _incident_room(program, *, tone_rms: float, seed: int = 7) -> np.ndarray:
-    """A CHECK capture through two band-passed drivers, in a room with a floor."""
     pcm = render_program_pcm(program)
     irs = [
         _band_impulse(180, 150.0, 4000.0, 1.0),
@@ -489,11 +392,9 @@ def _incident_room(program, *, tone_rms: float, seed: int = 7) -> np.ndarray:
     return cap + _band_noise(cap.size, 20.0, 20_000.0, 2e-4, seed + 1)
 
 
-#: The rumble level at which the reconstruction reproduces the incident. Below
-#: ~0.10 the full-band gate still finds the quiet pilot; the value is a plateau
-#: (0.10 through 0.25 all mis-lock), not an edge fitted to one number.
+#: The rumble level (linear RMS) that gives the incident. 0.10 through 0.25 all mis-lock.
 INCIDENT_TONE_RMS = 0.13
-#: The same room without the rumble -- the "two hours earlier" round that passed.
+#: The same room without the rumble.
 QUIET_TONE_RMS = 3e-3
 
 
@@ -505,11 +406,7 @@ def _check_screen(analysis) -> str | None:
     return cd.assess(analysis, phase="check").fault
 
 def _anchor_separation(program, capture) -> float:
-    """How many TIMES more present the winning anchor's witness was than its
-    runner-up's, read off the event line rather than recomputed -- a second
-    derivation of the separation here would keep passing while the real one
-    drifted.
-    """
+    """The winner's witness presence over the runner-up's, read from the event line."""
     records: list[logging.LogRecord] = []
     handler = logging.Handler()
     handler.emit = records.append
@@ -530,10 +427,7 @@ def _anchor_separation(program, capture) -> float:
 
 
 def test_the_witness_is_confusable_one_gap_LATER_and_only_on_check():
-    """The direction
-    ``test_chosen_witness_is_never_confusable_with_itself_under_the_shift``
-    does not assert, and the reason the near-tie guard has to exist.
-    """
+    """A twin one gap LATER is why the near-tie guard has to exist."""
     exposed_later = {}
     for phase, build in _SHIPPING_PROGRAMS.items():
         program = build()
@@ -546,8 +440,6 @@ def test_the_witness_is_confusable_one_gap_LATER_and_only_on_check():
         shifts = {s.start_sample - first.start_sample for s in candidates} - {0}
         twins = [s.start_sample for s in stimuli
                  if _stimulus_shape(s) == _stimulus_shape(witness)]
-        # The direction the witness ORDERING already buys, restated here so the
-        # two halves of the claim sit together.
         for shift in shifts:
             for twin in twins:
                 assert abs((witness.start_sample - shift) - twin) > search, (
@@ -561,10 +453,7 @@ def test_the_witness_is_confusable_one_gap_LATER_and_only_on_check():
 
 
 def test_the_incident_capture_really_mis_locks_the_full_band_gate():
-    """The precondition every #2644 test below rests on, kept permanently:
-    scoring FULL BAND lands the anchor on the loud pilot, scoring in the
-    pilot's OWN band lands it on the quiet one -- on the same samples.
-    """
+    """The precondition of every #2644 test below."""
     prog = _incident_program()
     cap = _incident_room(prog, tone_rms=INCIDENT_TONE_RMS)
     stim = np.asarray(segment_stimulus(prog.segment("pilot_woofer_lo")), np.float64)
@@ -575,7 +464,6 @@ def test_the_incident_capture_really_mis_locks_the_full_band_gate():
     true_lo = GLOBAL_OFFSET + prog.segment("pilot_woofer_lo").start_sample
     spacing = (prog.segment("pilot_woofer_hi").start_sample
                - prog.segment("pilot_woofer_lo").start_sample)
-    # The session's own 1.310 s spacing, which is what the timeline slid by.
     assert abs(spacing / SR - 1.310) < 0.001
 
     full_band = _earliest_strong_peak(cap_lo, stim_lo) * down
@@ -590,10 +478,7 @@ def test_the_incident_capture_really_mis_locks_the_full_band_gate():
 
 
 def test_the_quiet_pilots_in_band_snr_never_moved():
-    """The falsifying fact, and the reason a full-band score is the wrong
-    instrument: the noisy capture's quiet pilot is as far above the room IN ITS
-    OWN BAND as the accepted round's is.
-    """
+    """The rumble is out of the pilot's band, so a full-band score is the wrong instrument."""
     prog = _incident_program()
     seg = prog.segment("pilot_woofer_lo")
     ambient = prog.segment(AMBIENT_SEGMENT_ID)
@@ -626,15 +511,13 @@ def test_a_misanchored_capture_has_no_valid_channel_map(monkeypatch):
 
     analysis = analyze_program_capture(prog, cap, SR)
     assert analysis.channel_map_ok is False
-    # ...and the numbers that verdict rested on are physically impossible for
-    # ANY wiring: the program commanded +10 dB between the two pilots.
+    # No wiring can give this: the program commands +10 dB between the two pilots.
     woofer = next(p for p in analysis.pilots if p.role == "woofer")
     assert woofer.programmed_delta_db == pytest.approx(10.0)
     assert woofer.captured_delta_db < -50.0
 
 
 def test_the_near_tie_guard_alone_turns_that_verdict_into_a_retake(monkeypatch):
-    """Half the fix, in isolation."""
     _use_full_band_locators(monkeypatch)
     prog = _incident_program()
     analysis = analyze_program_capture(
@@ -646,7 +529,7 @@ def test_the_near_tie_guard_alone_turns_that_verdict_into_a_retake(monkeypatch):
 
 
 def test_the_impossible_delta_alone_turns_that_verdict_into_a_retake(monkeypatch):
-    """The deferred half of #2644 (#2647), in isolation from the near-tie guard."""
+    """The delta check without the near-tie guard (#2647)."""
     _use_full_band_locators(monkeypatch)
     prog = _incident_program()
     analysis = analyze_program_capture(
@@ -666,11 +549,6 @@ def test_the_impossible_delta_alone_turns_that_verdict_into_a_retake(monkeypatch
 
 
 def test_the_band_limited_locate_puts_the_whole_timeline_back():
-    """The other half, and the flip proof restated: on the SAME samples, with
-    nothing monkeypatched, the anchor is the quiet pilot, the two hypotheses
-    are two orders of magnitude apart, and the channel map -- the thing the
-    household was refused on -- passes.
-    """
     prog = _incident_program()
     cap = _incident_room(prog, tone_rms=INCIDENT_TONE_RMS)
 
@@ -682,14 +560,10 @@ def test_the_band_limited_locate_puts_the_whole_timeline_back():
     analysis = analyze_program_capture(prog, cap, SR)
     assert analysis.channel_map_ok is True
     assert analysis.anchor_ambiguous is False
-    # Every per-driver window is back where its driver actually played.
     for pilot in analysis.pilots:
         assert pilot.captured_delta_db == pytest.approx(10.0, abs=0.5)
-    # The room in this reconstruction is genuinely loud, so the gain solve may
-    # still refuse it -- as a RETRIABLE room finding. What must be gone is the
-    # wiring instruction, which is the claim this issue is about; asserting an
-    # acceptance here would claim more than the original session ever reached
-    # (its ladder stopped at the channel-map rung).
+    # The rebuilt room is loud, so the gain solve may still refuse it, as a retriable finding.
+    # Only the wiring instruction must be gone.
     screen = _check_screen(analysis)
     assert screen != "channel_map_mismatch"
     if screen is not None:
@@ -718,10 +592,8 @@ def test_a_genuinely_miswired_capture_still_gets_the_wiring_verdict(miswired):
         ],
         ambient_s=2.0,
     )
-    # Exact spectral masking rather than the 4096-tap ``_band_impulse`` the
-    # fixtures above convolve with: an ideal-rect IR of that length leaks its
-    # own sidelobes about 25 dB down, which is enough to keep a silent driver's
-    # band "risen" and would make this pass for a reason unrelated to wiring.
+    # Exact spectral masking, not ``_band_impulse``: that IR's sidelobes are only about 25 dB
+    # down, enough to keep a silent driver's band "risen".
     def radiate(signal, f_lo, f_hi):
         spectrum = np.fft.rfft(signal)
         freqs = np.fft.rfftfreq(signal.size, 1.0 / SR)
@@ -748,8 +620,7 @@ def test_a_genuinely_miswired_capture_still_gets_the_wiring_verdict(miswired):
     assert analysis.channel_map_ok is False
     assert analysis.pilot_snr_ok is False
     assert _check_screen(analysis) == "channel_map_mismatch"
-    # Named: the TARGET arm on the tweeter (its own band never rose over the
-    # room), with the woofer -- still correctly wired -- passing beside it.
+    # The tweeter's own band never rose over the room; the woofer is wired correctly.
     by_role = {p.role: p for p in analysis.pilots}
     assert by_role["tweeter"].channel_map_target_rise_db < CHANNEL_MAP_TARGET_RISE_DB
     assert by_role["woofer"].channel_map_ok is True
@@ -758,25 +629,19 @@ def test_a_genuinely_miswired_capture_still_gets_the_wiring_verdict(miswired):
 @pytest.mark.parametrize(
     ("witness_scores", "ambiguous"),
     [
-        # The incident: both readings put the witness on a real pilot.
+        # Both readings put the witness on a real pilot.
         ((0.9007, 0.8973), True),
-        # Only the WINNER clears "was this even heard". The evidence is thin,
-        # but it did discriminate -- one reading found the witness and the
-        # other did not -- so this is not an un-attributed capture, and calling
-        # it one would hand a household a retake where the capture's own gates
-        # have the honest finding.
+        # Thin evidence, but only one reading found the witness, so the anchor is attributed.
         ((0.32, 0.29), False),
-        # Neither clears it: no corroboration at all, the pre-#2093 reading
-        # stands, and the capture keeps failing on its own merits.
+        # No corroboration at all: the capture fails on its own merits.
         ((0.29, 0.28), False),
-        # The healthy shape, for contrast.
         ((0.99, 0.10), False),
     ],
 )
 def test_ambiguity_needs_BOTH_readings_corroborated(
     monkeypatch, witness_scores, ambiguous
 ):
-    """The floor half of the guard, at a boundary no fixture can reach."""
+    """A boundary that no fixture can reach."""
     scores = iter(witness_scores)
     monkeypatch.setattr(
         "jasper.audio_measurement.program_analysis.locate._locate_in_window",
@@ -826,12 +691,11 @@ def test_check_keeps_its_first_witness_and_three_locates(monkeypatch, caplog, ru
 @pytest.mark.parametrize(
     "band",
     [
-        (30_000.0, 40_000.0),   # entirely above Nyquist at this rate
-        (4_000.0, 150.0),       # inverted: hi below lo, so the mask is empty
+        (30_000.0, 40_000.0),  # above Nyquist
+        (4_000.0, 150.0),  # inverted: an empty mask
     ],
 )
 def test_a_band_that_survives_no_bin_falls_back_to_full_band(band):
-    """The fallback `_earliest_strong_peak` promises in prose, pinned."""
     prog = _incident_program()
     cap = _incident_room(prog, tone_rms=QUIET_TONE_RMS) * 0.1
     stim = np.asarray(
@@ -845,9 +709,7 @@ def test_a_band_that_survives_no_bin_falls_back_to_full_band(band):
 
 
 def test_the_ratio_brackets_the_two_measured_populations(monkeypatch):
-    """A floor sanity check on ``ANCHOR_DISCRIMINATION_RATIO``, and NOT a
-    claim that it separates two populations.
-    """
+    """A sanity check on the constant, not a claim that it separates two populations."""
     prog = _incident_program()
     healthy = _anchor_separation(prog, _incident_room(prog, tone_rms=QUIET_TONE_RMS))
     _use_full_band_locators(monkeypatch)
@@ -855,9 +717,7 @@ def test_the_ratio_brackets_the_two_measured_populations(monkeypatch):
         prog, _incident_room(prog, tone_rms=INCIDENT_TONE_RMS)
     )
     assert unattributed < ANCHOR_DISCRIMINATION_RATIO < healthy
-    # ...with room to spare on both sides, so a constant that merely squeaks
-    # past one of these two fixtures reads as fitted and fails here. Says
-    # nothing about captures neither fixture represents.
+    # With room to spare on both sides, so that a constant fitted to these fixtures fails.
     assert unattributed * 10 < ANCHOR_DISCRIMINATION_RATIO
     assert ANCHOR_DISCRIMINATION_RATIO * 10 < healthy
 
@@ -865,25 +725,16 @@ def test_the_ratio_brackets_the_two_measured_populations(monkeypatch):
 @pytest.mark.parametrize(
     ("presences", "ambiguous"),
     [
-        # A LOUD room, correctly anchored: only one reading found the witness,
-        # 200-fold, but both presences are tiny in absolute terms because the
-        # room's own energy is in their denominator. Resolved. ANY subtraction
-        # threshold big enough to catch the near-tie below would call this
-        # un-attributed and hand the household a pointless retake.
+        # A loud room, correctly anchored: the room's energy is in the denominator, so both
+        # presences are tiny. A subtraction threshold that catches the row below refuses this one.
         ((0.0018, 0.000009), False),
-        # A QUIET room, both readings on a real same-shape stimulus: a coin
-        # flip, 1.06x. Un-attributed. A subtraction threshold small enough to
-        # spare the row above (anything under 0.05) would call this resolved
-        # and let the timeline slide a whole pilot spacing.
+        # A quiet room, both readings on a real same-shape stimulus: a coin flip.
         ((0.90, 0.85), True),
     ],
 )
 def test_the_guard_compares_a_ratio_and_not_a_difference(
     monkeypatch, presences, ambiguous
 ):
-    """Why ``ANCHOR_DISCRIMINATION_RATIO`` is a ratio, at a pair of boundaries
-    no fixture in this file reaches.
-    """
     presence = iter(presences)
     monkeypatch.setattr(
         "jasper.audio_measurement.program_analysis.locate._locate_in_window",
@@ -899,10 +750,6 @@ def test_the_guard_compares_a_ratio_and_not_a_difference(
 
 
 def test_the_separation_is_flat_across_room_level(monkeypatch):
-    """The property that makes a RATIO the right comparison, measured rather
-    than argued -- and measured for what it IS, which is narrower than the
-    name's shorthand.
-    """
     prog = _incident_program()
     resolved = [
         _anchor_separation(prog, _incident_room(prog, tone_rms=tone))
@@ -912,9 +759,7 @@ def test_the_separation_is_flat_across_room_level(monkeypatch):
         f"a resolved anchor fell near the guard: {resolved}"
     )
     _use_full_band_locators(monkeypatch)
-    # The mis-locking half of the ramp only (below ~0.10 the full-band locate
-    # still finds the quiet pilot, so those rows are the resolved population
-    # again and would say nothing here).
+    # Below ~0.10 the full-band locate still finds the quiet pilot.
     unattributed = [
         _anchor_separation(prog, _incident_room(prog, tone_rms=tone))
         for tone in (INCIDENT_TONE_RMS, 0.30, 0.65)
@@ -922,7 +767,6 @@ def test_the_separation_is_flat_across_room_level(monkeypatch):
     assert max(unattributed) * 3 < ANCHOR_DISCRIMINATION_RATIO, (
         f"an un-attributed anchor reached the guard: {unattributed}"
     )
-    # Flat: a 200x change in room level moves it by less than 10%.
     assert max(unattributed) < min(unattributed) * 1.1
 
 
@@ -930,18 +774,12 @@ _ROOM_RAMP = (QUIET_TONE_RMS, 0.05, 0.10, INCIDENT_TONE_RMS, 0.30, 0.65)
 
 
 def _mislocked(analysis) -> bool:
-    """A slid timeline reads the loud pilot's window as the quiet one's, so the
-    captured delta inverts against a programmed +10 dB -- the incident's own
-    signature, and a fact about the RESULT rather than about the locate."""
+    """A slid timeline swaps the pilots, so the captured delta inverts against the +10 dB."""
     return any(p.captured_delta_db < 0.0 for p in analysis.pilots)
 
 
 def test_a_mislocking_room_has_already_failed_a_rung_below(monkeypatch):
-    """The claim that replaced the population story, asserted rather than
-    quoted: a mis-locked capture is NOT guaranteed to sit inside the margin,
-    and what makes that survivable is that the room level doing the
-    mis-locking has already failed a gate below it.
-    """
+    """A mis-locked capture need not sit inside the margin, but its room fails the gain floor."""
     _use_full_band_locators(monkeypatch)
     prog = _incident_program()
     saw_mislock = False
@@ -961,9 +799,6 @@ def test_a_mislocking_room_has_already_failed_a_rung_below(monkeypatch):
 
 
 def test_the_shipped_locate_mis_locks_nowhere_on_that_ramp():
-    """The companion, and the reason the rung above is defence in depth rather
-    than the defence: over the SAME room ramp the band-limited locate never
-    slides the timeline at all, at any level the fixture reaches."""
     prog = _incident_program()
     for tone in _ROOM_RAMP:
         analysis = analyze_program_capture(
@@ -974,9 +809,7 @@ def test_the_shipped_locate_mis_locks_nowhere_on_that_ramp():
 
 
 def test_a_corrected_anchor_can_also_be_ambiguous(monkeypatch):
-    """The one state combination no fixture reaches, pinned so its meaning is
-    recorded rather than discovered.
-    """
+    """A state combination that no fixture reaches."""
     presences = iter((0.9000, 0.9007))
     monkeypatch.setattr(
         "jasper.audio_measurement.program_analysis.locate._locate_in_window",
@@ -993,7 +826,6 @@ def test_a_corrected_anchor_can_also_be_ambiguous(monkeypatch):
 
 
 def test_the_anchor_event_reports_the_ambiguity_it_found(monkeypatch):
-    """The margin was already logged; whether it was judged SMALL was not."""
     _use_full_band_locators(monkeypatch)
     prog = _incident_program()
     records: list[logging.LogRecord] = []
@@ -1013,47 +845,18 @@ def test_the_anchor_event_reports_the_ambiguity_it_found(monkeypatch):
     assert any(r.levelno == logging.WARNING for r in records)
 
 
-# --------------------------------------------------------------------------- #
-# 2026-08-21 -- the jts3 MEASURE round the SCHEDULE gate refused
-#
-# The third capture of the same defect, and the one that shows what the witness
-# score was actually measuring. A per-position-2 per-driver round failed 3/3
-# with ``drift_baselines_disagree`` (guard ``sweep_schedule``) on a wired UMIK-2
-# path. Both retained takes logged
-#
-#   anchor=pilot_woofer_hi witness=sweep_w candidates=2 confidence=0.7386
-#   runner_up=0.7310 corroborated=true corrected=true ambiguous=true
-#   shift_ms=-1309.9
-#
-# -- an anchor moved a full pilot spacing on a 0.0076 lead. Driving the shipped
-# analysis over the banked WAV offline reproduced that line to four decimals,
-# and showed why: the window the winner implied for ``sweep_w`` holds nothing
-# but guard silence, while the loser's holds the sweep. Their normalized
-# correlation SIMILARITY is 0.0025 against 0.5394 -- 214x -- but
-# ``_locate_in_window`` returned only the peakedness MARGIN, which over the
-# ~61 ms of lags this search window spans is the ratio of two room-noise values
-# and reads 0.7386 for the empty one. Under the moved timeline every sweep
-# located 1436 samples (29.92 ms) off its schedule against a 5.0 ms ceiling, so
-# the household was refused three times about a recording whose own woofer sweep
-# measures 46.1 dB SNR.
-#
-# As everywhere above, ``tests/`` carries no binary fixtures; the captures are
-# 7 MB each. What is reconstructed here is the decision geometry, plus one test
-# that scripts the field's own measured numbers directly.
-# --------------------------------------------------------------------------- #
+# A round refused with ``drift_baselines_disagree`` on a sound recording. The anchor moved a
+# full pilot spacing on a 0.0076 confidence lead. The window that the winner implied held only
+# guard silence: over the ~61 ms of search lags, confidence is the ratio of two room-noise
+# values, so an empty window can score high. Presence was 0.0025 against 0.5394.
 
-#: The field line's own two candidate scorings, ``(confidence, presence)``, in
-#: candidate order (``pilot_woofer_lo`` first). Measured by re-running the
-#: shipped analyzer over the banked 2026-08-21 WAV.
+#: The field's own ``(confidence, presence)`` per candidate, ``pilot_woofer_lo`` first.
 _FIELD_LO = (0.7310, 0.5394)
 _FIELD_HI = (0.7386, 0.0025)
 
 
 def _measure_program(*, courtesy_prelude: bool = False):
-    """MEASURE's shipping shape: two roles, a leading pilot pair 10 dB apart on
-    the woofer. Sweeps shortened for suite runtime; the arbitration reads only
-    which segment is longest, and ``sweep_w`` stays that either way.
-    """
+    """Sweeps are shorter than shipped, for suite runtime; ``sweep_w`` stays the longest."""
     return build_measure_program(
         {"woofer": -11.0, "tweeter": -13.0},
         _check_roles(),
@@ -1065,7 +868,6 @@ def _measure_program(*, courtesy_prelude: bool = False):
 
 
 def _measure_room(program, *, room_rms: float = 3e-3, seed: int = 21) -> np.ndarray:
-    """A MEASURE capture through two band-passed drivers in a broadband room."""
     pcm = render_program_pcm(program)
     irs = [
         _band_impulse(180, 150.0, 6000.0, 1.0),
@@ -1084,7 +886,6 @@ def _measure_pilot_spacing(program) -> int:
 
 
 def test_the_peakedness_margin_prefers_the_EMPTY_window(monkeypatch, caplog):
-    """The mechanism, on the numbers the field measured, with no fixture luck."""
     scores = iter((_FIELD_LO, _FIELD_HI))
     monkeypatch.setattr(
         "jasper.audio_measurement.program_analysis.locate._locate_in_window",
@@ -1100,8 +901,6 @@ def test_the_peakedness_margin_prefers_the_EMPTY_window(monkeypatch, caplog):
 
     assert segment.segment_id == "pilot_woofer_lo"
     assert abs(offset - GLOBAL_OFFSET) < 0.030 * SR
-    # A 214x separation is a resolved anchor, not a coin flip -- so the capture
-    # is graded rather than handed back as a retake.
     assert anchor.ambiguous is False
 
     fields = event_fields(caplog, "program_analysis.anchor")
@@ -1109,16 +908,11 @@ def test_the_peakedness_margin_prefers_the_EMPTY_window(monkeypatch, caplog):
     assert float(fields["shift_ms"]) == 0.0
     assert float(fields["presence"]) == pytest.approx(_FIELD_LO[1])
     assert float(fields["runner_up_presence"]) == pytest.approx(_FIELD_HI[1])
-    # The signature a reader meets on a POST-fix line from this shape: the
-    # losing interpretation scored the HIGHER margin. It cannot appear on a line
-    # banked before the fix, whose ranker sorted on that very margin. Keeping
-    # both pairs on the line is what lets it be seen rather than re-derived from
-    # a 7 MB WAV.
+    # The losing interpretation has the higher confidence, and the line must show it.
     assert float(fields["runner_up"]) > float(fields["confidence"])
 
 
 def test_a_measure_capture_with_both_pilots_present_keeps_its_timeline():
-    """The household-visible consequence, end to end on real samples."""
     from jasper.active_speaker.crossover_v2 import capture_dispatch as _dispatch
 
     prog = _measure_program()
@@ -1134,23 +928,19 @@ def test_a_measure_capture_with_both_pilots_present_keeps_its_timeline():
         prog, cap, SR, priors=MeasurementPriors(crossover_fc_hz=FC_HZ),
     )
     assert _dispatch._sweep_schedule_ok(analysis, SR) is True
-    # ...and the pilot pair reads as the 10 dB the program commanded, which is
-    # the fact a slid timeline inverts.
+    # The programmed 10 dB; a slid timeline inverts it.
     for pilot in analysis.pilots:
         assert pilot.captured_delta_db == pytest.approx(10.0, abs=1.0)
 
 
 def test_a_capture_that_really_started_late_is_still_re_anchored():
-    """The case the correction EXISTS for, on the same MEASURE fixture -- so
-    this fix cannot be read as "never move the anchor".
-    """
+    """The case that the correction exists for."""
     from jasper.active_speaker.crossover_v2 import capture_dispatch as _dispatch
 
     prog = _measure_program()
     spacing = _measure_pilot_spacing(prog)
     full = _measure_room(prog)
-    # Cut the recording off just after the first pilot ends: what survives opens
-    # on the gap before pilot_woofer_hi.
+    # What is left opens on the gap before pilot_woofer_hi.
     lo = prog.segment("pilot_woofer_lo")
     late = full[GLOBAL_OFFSET + lo.start_sample + lo.n_samples:]
 
@@ -1163,8 +953,7 @@ def test_a_capture_that_really_started_late_is_still_re_anchored():
         prog, late, SR, priors=MeasurementPriors(crossover_fc_hz=FC_HZ),
     )
     assert _dispatch._sweep_schedule_ok(analysis, SR) is True
-    # The timeline it declined to keep really was broken by that spacing: the
-    # pre-#2093 offset puts every sweep far outside the gate.
+    # Without the correction every sweep is far outside the schedule gate.
     pre_fix = locate_segments(prog, late, SR, offset - spacing, dict(stimuli))
     worst = max(abs(loc.residual_samples) for loc in pre_fix
                 if loc.kind == KIND_SWEEP)
@@ -1172,10 +961,6 @@ def test_a_capture_that_really_started_late_is_still_re_anchored():
 
 
 def test_the_seam_returns_both_of_the_aligners_scores():
-    """``_locate_in_window``'s promise, pinned: the two scores it hands back are
-    the aligner's own ``confidence`` and ``peak``, not one of them twice and not
-    a derived number.
-    """
     from jasper.audio_measurement.alignment import cross_correlation_alignment
 
     prog = _measure_program()
@@ -1184,8 +969,7 @@ def test_the_seam_returns_both_of_the_aligners_scores():
     stim = np.asarray(segment_stimulus(sweep), dtype=np.float64)
     search = int(round(SEGMENT_SEARCH_S * SR))
     on_sweep = GLOBAL_OFFSET + sweep.start_sample
-    # ...and the SAME stimulus asked for one pilot spacing earlier, which on
-    # this program lands in the guard silence: the 2026-08-21 geometry.
+    # One pilot spacing earlier, which on this program is guard silence.
     on_silence = on_sweep - _measure_pilot_spacing(prog)
 
     scores = {}
@@ -1203,10 +987,7 @@ def test_the_seam_returns_both_of_the_aligners_scores():
         assert abs(located - scheduled) <= search, label
         scores[label] = (confidence, presence)
 
-    # The divergence that makes the pair worth returning, and that returning
-    # one score twice cannot satisfy: the empty window is orders of magnitude
-    # less PRESENT than the real one, while its own peakedness sits orders of
-    # magnitude ABOVE its presence.
+    # Returning one score twice cannot satisfy both lines.
     assert scores["sweep"][1] > scores["silence"][1] * ANCHOR_DISCRIMINATION_RATIO
     assert scores["silence"][0] > scores["silence"][1] * ANCHOR_DISCRIMINATION_RATIO
 
@@ -1217,8 +998,7 @@ def test_the_seam_returns_both_of_the_aligners_scores():
     (SWEEP_LOCATE_CONFIDENCE_FLOOR, SWEEP_LOCATE_CONFIDENCE_FLOOR + 0.2, "full", 1),
 ], ids=["both_under_floor", "in_band_clears", "full_band_clears"])
 def test_the_in_band_sweep_reading_counts_only_when_it_clears_the_floor(monkeypatch, full, banded, kept, reads):
-    """``_locate_sweep`` reads above the modal tails only when the full band misses
-    the locate floor, and keeps that reading only when it clears the floor (#5632)."""
+    """The in-band read is above the modal tails (#5632)."""
     sweep = _verify_program().segment("sweep_verify")
     readings = {"full": (101, full, 0.5), "banded": (102, banded, 0.6)}
     bands = []
@@ -1291,25 +1071,16 @@ def test_measure_without_anchor_evidence_has_no_anchor_rung():
     assert screen.evidence["mic_meter_status"] == "unmeasured"
 
 
-# --------------------------------------------------------------------------- #
-# #5632 F2 -- a near-tie the anchor pair's own schedule clears
-#
-# Seat takes read witness leads of 22-49x over a runner-up reading that cleared
-# the locate floor at 0.316-0.394 (#5632). That runner-up is the one-spacing-
-# early reading, whose witness window holds guard silence and a displaced part
-# of the sweep: an empty window, not a copy of the witness (VERIFY and MEASURE
-# have none, see `test_the_witness_is_confusable_one_gap_LATER_and_only_on_check`).
-# The seat scores are scripted onto the witness locates; everything else -- the
-# anchor pair included -- reads the real samples.
-# --------------------------------------------------------------------------- #
+# #5632: seat takes had witness leads of 22-49x over a runner-up that cleared the locate
+# floor at 0.316-0.394. That runner-up is one spacing early: its window holds guard silence
+# and a part of the sweep, not a copy of the witness. The seat scores are scripted onto the
+# witness locates; everything else reads the real samples.
 
-#: #5632's witness scorings, ``(confidence, presence)``, best first: a 41x lead
-#: whose runner-up cleared the floor. Any best confidence above the floor keeps
-#: the shape.
+
+#: ``(confidence, presence)``, best first: a 41x lead whose runner-up cleared the floor.
 _SEAT_READINGS = ((0.8, 0.290), (0.316, 0.00709))
 
-#: The pilot-anchored programs whose witness has no twin: program, capture,
-#: witness, priors.
+#: Programs whose witness has no twin: program, capture, witness, priors.
 _PAIRED = {
     "verify": (_verify_program, _pristine, "sweep_verify", None),
     "measure": (_measure_program, _measure_room, "sweep_w", MeasurementPriors(crossover_fc_hz=FC_HZ)),
@@ -1324,7 +1095,6 @@ def _anchor_pair(program):
 
 
 def _script_witness(monkeypatch, program, capture, readings, witness_id):
-    """Pin the two readings' witness scores by where each reading looks for it."""
     locate = locate_mod._locate_in_window
     offset, _, _, _ = locate_global_offset(program, capture, SR)
     lo, hi = _anchor_pair(program)
@@ -1356,8 +1126,6 @@ def test_a_seat_near_tie_is_cleared_by_the_pilot_the_schedule_predicts(monkeypat
     anchor = analysis.anchor
     assert _witness_alone_is_a_near_tie(anchor), "the fixture must be #5632's shape"
     assert anchor.ambiguous is False
-    # The loud pilot sits where the best reading schedules it; nothing sits where
-    # the runner-up reading schedules the quiet one.
     assert anchor.pair_presence > anchor.pair_runner_up_presence * ANCHOR_DISCRIMINATION_RATIO ** 0.5
     offset = analysis.locations[0].scheduled_start - prog.segments[0].start_sample
     assert abs(offset - GLOBAL_OFFSET) < 0.030 * SR
@@ -1368,7 +1136,6 @@ def test_a_seat_near_tie_is_cleared_by_the_pilot_the_schedule_predicts(monkeypat
 @pytest.mark.parametrize("phase", sorted(_PAIRED))
 @pytest.mark.parametrize("spoiler", ["runner_up_segment_off_schedule", "recording_starts_late", "unknown_competitor"])
 def test_a_near_tie_the_schedule_does_not_explain_is_still_refused(monkeypatch, phase, spoiler):
-    """The pair corroborates only a reading the schedule explains."""
     build, record, witness_id, priors = _PAIRED[phase]
     prog = build()
     cap = record(prog)
@@ -1397,8 +1164,7 @@ def test_a_near_tie_the_schedule_does_not_explain_is_still_refused(monkeypatch, 
 
 @pytest.mark.parametrize(("seed", "played"), [(0, False), (11, False), (0, True)])
 def test_a_take_whose_sweep_never_played_is_refused_as_missing(seed, played):
-    """The pilots clear the room, so the take is anchored; a sweep window of room
-    noise is refused however its locate scores fall against their floors (#5672)."""
+    """Refused wherever the noise-only locate scores fall against their floors (#5672)."""
     prog = _verify_program()
     cap = _pristine(prog, seed=seed)
     if not played:
@@ -1413,9 +1179,8 @@ def test_a_take_whose_sweep_never_played_is_refused_as_missing(seed, played):
 
 
 def test_check_keeps_the_witness_only_guard_where_its_witness_has_a_twin(monkeypatch):
-    """CHECK's witness has a same-shape twin one spacing away (#2644), so a rival
-    reading can land on a real copy of it. The pilot pair would clear this
-    near-tie hundreds of times over; the twin keeps the witness-only guard."""
+    """CHECK's witness has a same-shape twin one spacing away (#2644), so a rival reading can
+    land on a real copy of it. The pilot pair alone would clear this near-tie."""
     prog = _incident_program()
     cap = _incident_room(prog, tone_rms=QUIET_TONE_RMS)
     offset, lo, stimuli, _ = locate_global_offset(prog, cap, SR)
