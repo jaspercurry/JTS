@@ -112,8 +112,6 @@ def _receiver_latency(
     preset = str(runtime.get("preset") or "")
     if phase == "fallback":
         mode_label = "stable fallback"
-    elif phase == "checking":
-        mode_label = "timing check in progress"
     elif phase == "buffer_adjusting":
         mode_label = "latency adjusting"
     elif phase == "buffer_held":

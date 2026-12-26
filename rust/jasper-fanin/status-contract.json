@@ -21,17 +21,6 @@
     "ladder": "string",
     "last_transition_reason": "string",
     "pitch_ppm_commanded": "number",
-    "probe": {
-      "attempt": "number",
-      "final_response_ratio": "null",
-      "final_result": "string",
-      "last_attempt_response_ratio": "null",
-      "last_attempt_result": "string",
-      "max_attempts": "number",
-      "phase": "null",
-      "retries": "number",
-      "waiting_for_lock": "bool"
-    },
     "transitions": "number"
   },
   "input_buffer_frames": "number",

@@ -419,7 +419,7 @@ mod tests {
     }
 
     #[test]
-    fn buffer_dips_pause_probe_descent_without_restarting_the_settle_window() {
+    fn buffer_dips_pause_descent_without_restarting_the_settle_window() {
         let mut d = DecayParams {
             enabled: true,
             floor_frames: 576,

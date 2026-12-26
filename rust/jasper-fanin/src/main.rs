@@ -186,9 +186,8 @@ fn run() -> Result<()> {
             u64::from(config.input_resampler_target_frames)
                 + u64::from(config.input_resampler_warmup_cushion_frames)
         });
-    let host_clock_config = crate::usb_clock::build_config(config.usb_direct_enabled);
     let host_clock_fragment = Arc::new(std::sync::Mutex::new(crate::usb_clock::initial_fragment(
-        host_clock_config,
+        config.usb_direct_enabled,
     )));
     // `enabled` without signals means the resampler construction failed: no thread.
     let host_clock_thread = match (config.usb_direct_enabled, host_clock_signals) {
@@ -200,15 +199,12 @@ fn run() -> Result<()> {
             let hc_fragment = Arc::clone(&host_clock_fragment);
             let hc_shutdown = Arc::clone(&shutdown);
             info!(
-                "event=fanin.host_clock.armed probe_ppm={} correction_probe_secs={} setpoint_frames={}",
-                crate::usb_clock::PROBE_PPM,
-                crate::usb_clock::servo::CORRECTION_PROBE_STEP_SECS,
+                "event=fanin.host_clock.armed setpoint_frames={}",
                 host_clock_setpoint,
             );
             Some(
                 jasper_daemon::spawn_helper("fanin-host-clock".into(), move || {
                     crate::usb_clock::run_host_clock_thread(
-                        host_clock_config,
                         signals,
                         ctl_card,
                         hc_fragment,
@@ -222,10 +218,9 @@ fn run() -> Result<()> {
             warn!("event=fanin.host_clock.noop reason=no_direct_resampler");
             // The fragment was seeded from the enabled config and no thread will update
             // it, so `/state.fanin.host_clock.enabled` would read `true` forever.
-            let disabled = crate::usb_clock::build_config(false);
             *host_clock_fragment
                 .lock()
-                .unwrap_or_else(|p| p.into_inner()) = crate::usb_clock::initial_fragment(disabled);
+                .unwrap_or_else(|p| p.into_inner()) = crate::usb_clock::initial_fragment(false);
             None
         }
         (false, _) => None,

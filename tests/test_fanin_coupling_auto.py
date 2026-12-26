@@ -205,7 +205,7 @@ def test_usb_latency_reports_terminal_host_clock_fallback(tmp_path, held, refill
             "fanin": {
                 "host_clock": {
                     "ladder": "l2_fallback",
-                    "fallback_reason": "probe_noncompliant",
+                    "fallback_reason": "lost_authority",
                 },
                 "inputs": {
                     "usbsink": {
@@ -235,10 +235,7 @@ def test_usb_latency_does_not_treat_idle_ceiling_as_effective_high(tmp_path):
     idle = {
         "current": {
             "fanin": {
-                "host_clock": {
-                    "ladder": "probing",
-                    "probe": {"waiting_for_lock": False},
-                },
+                "host_clock": {"ladder": "waiting"},
                 "inputs": {
                     "usbsink": {
                         "resampler": {
@@ -555,8 +552,8 @@ def test_fresh_install_ring_geometry_emits_the_doc_table_values():
 
 
 @pytest.mark.parametrize("reason,ladder,held,expected", [
-    ("reused", "probing", 576, "applied"),
-    ("", "probing", 1600, "recovery"),
+    ("reused", "waiting", 576, "applied"),
+    ("", "waiting", 1600, "recovery"),
     ("backoff", "l0_locked", 1088, "held"),
 ])
 def test_usb_latency_reports_reuse_and_held_buffer(tmp_path, reason, ladder, held, expected):

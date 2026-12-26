@@ -64,7 +64,7 @@ FANIN_TTS_DROP_RECENT_MS = 900_000
 REASON_HOST_CLOCK_DISABLED = "host_clock_disabled"
 REASON_HOST_CLOCK_ACTUATOR_UNAVAILABLE = "host_clock_actuator_unavailable"
 REASON_HOST_CLOCK_L2_FALLBACK = "host_clock_l2_fallback"
-REASON_HOST_CLOCK_PROBING = "host_clock_probing"
+REASON_HOST_CLOCK_WAITING = "host_clock_waiting"
 
 REASON_ALOOP_NOT_LOADED = "aloop_not_loaded"
 REASON_ALOOP_PROC_UNREADABLE = "aloop_proc_unreadable"
@@ -288,8 +288,6 @@ def _host_clock_health_from_status(data: FaninStatus) -> CheckResult:
     reason = str(reason_value) if reason_value is not None else "none"
     actuator_raw = host_clock.get("actuator")
     actuator = actuator_raw if isinstance(actuator_raw, dict) else {}
-    probe_raw = host_clock.get("probe")
-    probe = probe_raw if isinstance(probe_raw, dict) else {}
 
     ready = actuator.get("ready") is True
     capture_generation = actuator.get("capture_generation")
@@ -304,20 +302,16 @@ def _host_clock_health_from_status(data: FaninStatus) -> CheckResult:
         f"open_failures={actuator.get('open_failures', '?')}, "
         f"write_failures={actuator.get('write_failures', '?')}"
     )
-    phase = probe.get("phase")
-    attempt = probe.get("attempt")
-    max_attempts = probe.get("max_attempts")
 
-    if ladder == "probing":
-        # Bounded acquisition states, not permanent failures. A fresh session whose
-        # ctl device is still opening has `ready` False, so this comes BEFORE the
-        # actuator-unavailable fail below.
+    if ladder == "waiting":
+        # A fresh session whose ctl device is still opening has `ready` False, so this
+        # comes BEFORE the actuator-unavailable fail below.
         return CheckResult(
             label,
             "ok",
-            f"recovering: phase={phase}, attempt={attempt}/{max_attempts}, "
+            f"idle, or waiting for the lane to settle: "
             f"generations={capture_generation}/{control_generation}; {counters}",
-            reason=REASON_HOST_CLOCK_PROBING,
+            reason=REASON_HOST_CLOCK_WAITING,
         )
 
     if not ready or not generations_match:
@@ -346,8 +340,7 @@ def _host_clock_health_from_status(data: FaninStatus) -> CheckResult:
     return CheckResult(
         label,
         "ok",
-        f"ladder={ladder}, generations={capture_generation}/{control_generation}, "
-        f"probe_final={probe.get('final_result')}, retries={probe.get('retries')}; {counters}",
+        f"ladder={ladder}, generations={capture_generation}/{control_generation}; {counters}",
     )
 
 

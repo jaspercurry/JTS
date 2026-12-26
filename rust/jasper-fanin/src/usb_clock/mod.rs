@@ -16,8 +16,8 @@ use crate::lane_resampler::LaneResamplerObservability;
 use crate::mixer::DirectObservability;
 
 use servo::{
-    ppm_to_ctl_value, Action, AlsaPitchCtl, ControlStatus, HostClock, HostClockConfig, Ladder, Obs,
-    PitchCtl, PITCH_CONTROL, TICK_INTERVAL_MS,
+    ppm_to_ctl_value, Action, AlsaPitchCtl, ControlStatus, HostClock, Ladder, Obs, PitchCtl,
+    PITCH_CONTROL, TICK_INTERVAL_MS,
 };
 
 /// The cross-thread signals the `fanin-host-clock` thread reads, taken once in `main`
@@ -30,20 +30,6 @@ pub struct HostClockSignals {
     pub ladder_l0: Arc<AtomicBool>,
     pub connection_epoch: Arc<AtomicU64>,
     pub timing_failed: Arc<AtomicBool>,
-}
-
-/// The compliance probe's commanded pitch step (ppm). It clears the ~163 ppm Windows
-/// usbaudio2.sys reaction deadband (a probe at or below it would falsely fail every
-/// session) and stays inside the ±1000 ppm validity window.
-pub const PROBE_PPM: u32 = 300;
-
-/// `enabled` is the ALREADY-RESOLVED flag: `main` passes `false` when USB direct is
-/// off.
-pub fn build_config(enabled: bool) -> HostClockConfig {
-    HostClockConfig {
-        enabled,
-        probe_ppm: PROBE_PPM as f64,
-    }
 }
 
 pub fn build_obs(signals: &HostClockSignals) -> Obs {
@@ -281,7 +267,6 @@ where
 /// the [`HostClock`] ladder and the pitch-ctl actuator, and forces a neutral pitch on
 /// startup, at every session end and on exit.
 pub fn run_host_clock_thread(
-    config: HostClockConfig,
     signals: HostClockSignals,
     ctl_card: String,
     fragment: Arc<Mutex<Value>>,
@@ -291,7 +276,7 @@ pub fn run_host_clock_thread(
     let mut actuator = HostClockActuator::new(ctl_card, |card: &str| {
         AlsaPitchCtl::open(card, PITCH_CONTROL, 0, 0)
     });
-    let mut hc = HostClock::new(config);
+    let mut hc = HostClock::new(true);
     let start = Instant::now();
     let now_ms = |start: &Instant| start.elapsed().as_millis() as u64;
 
@@ -350,7 +335,7 @@ pub fn run_host_clock_thread(
                 .ladder_l0
                 .store(hc.ladder() == Ladder::L0Locked, Ordering::Relaxed);
             signals.timing_failed.store(
-                !matches!(hc.ladder(), Ladder::L0Locked | Ladder::Probing),
+                !matches!(hc.ladder(), Ladder::L0Locked | Ladder::Waiting),
                 Ordering::Relaxed,
             );
             publish_fragment(&fragment, hc.status_fragment());
@@ -374,8 +359,8 @@ pub fn run_host_clock_thread(
 
 /// The first STATUS block, before the thread ticks, so `/state` carries a definite
 /// `host_clock` from boot.
-pub fn initial_fragment(config: HostClockConfig) -> Value {
-    HostClock::new(config).status_fragment()
+pub fn initial_fragment(enabled: bool) -> Value {
+    HostClock::new(enabled).status_fragment()
 }
 
 fn publish_fragment(fragment: &Mutex<Value>, rendered: Value) {
@@ -401,19 +386,6 @@ mod tests {
             connection_epoch: Arc::new(AtomicU64::new(0)),
             timing_failed: Arc::new(AtomicBool::new(false)),
         }
-    }
-
-    #[test]
-    fn build_config_threads_the_probe_ppm() {
-        let cfg = build_config(true);
-        assert_eq!(cfg.probe_ppm, 300.0);
-        assert!(cfg.enabled);
-    }
-
-    #[test]
-    fn build_config_threads_the_resolved_enabled_flag() {
-        let cfg = build_config(false);
-        assert!(!cfg.enabled);
     }
 
     #[test]

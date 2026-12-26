@@ -396,7 +396,7 @@ impl LaneResampler {
     }
 
     // Seats the cursor at the held target: a shallow start makes buffer refill saturate
-    // the correction gauge the host-clock probe reads.
+    // the correction gauge that the host clock reads.
     fn try_lock(&mut self) {
         if self.ring.fill_frames() < self.startup_prefill_frames() {
             return;
@@ -625,7 +625,7 @@ mod decay;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::usb_clock::servo::{Action, HostClock, HostClockConfig, Ladder, Obs, ProbeResult};
+    use crate::usb_clock::servo::{Action, HostClock, Ladder, Obs};
 
     const RATE: u32 = 48_000;
     const PERIOD: u32 = 256;
@@ -1291,36 +1291,24 @@ mod tests {
     }
 
     #[test]
-    fn host_probe_distinguishes_compliance_after_a_stalled_start() {
-        // `first_low_max` (seconds) bounds the first time the lane holds its low floor.
-        // A row with no startup deficit locks at ~22 s; offset 50 with a deficit locks
-        // at ~61 s and offset -250 at ~99 s, because AwaitLock waits for the fill to
-        // come to rest (#4659).
+    fn the_low_buffer_stays_only_for_a_host_that_follows_the_clock() {
+        // `first_low_max` (seconds) bounds the first time the lane holds its low floor. A
+        // startup deficit delays it, because the servo waits for the fill to come to rest
+        // (#4659).
         //
-        // The pause at 170..180 s clears the slowest row, which reaches its floor at
-        // ~122 s: a resume is counted only after the lane has held that floor.
-        for (
-            prefill,
-            compliant,
-            short_periods,
-            offset,
-            bursty,
-            output_stall,
-            retries,
-            first_low_max,
-        ) in [
-            (1024, true, 4, 50.0, false, false, 0, 90),
-            (1500, false, 4, 50.0, false, false, 2, 0),
-            (2560, true, 4, -250.0, false, false, 0, 150),
-            (2560, true, 0, 250.0, false, false, 0, 35),
-            (2560, true, 0, 50.0, false, false, 0, 35),
-            (2560, false, 0, -250.0, false, false, 2, 0),
-            (2560, false, 0, 250.0, false, false, 2, 0),
-            (2560, true, 0, 0.0, true, false, 0, 35),
-            (2560, true, 0, 50.0, false, true, 0, 35),
-            // #4659: a startup deficit (128 fewer frames in each of the first two
-            // periods) must not alias a compliant response.
-            (2560, false, 2, 50.0, false, false, 2, 0),
+        // The pause at 170..180 s clears the slowest row: a resume is counted only after
+        // the lane has held that floor.
+        for (prefill, compliant, short_periods, offset, bursty, output_stall, first_low_max) in [
+            (1024, true, 4, 50.0, false, false, 90),
+            (1500, false, 4, 50.0, false, false, 0),
+            (2560, true, 4, -250.0, false, false, 150),
+            (2560, true, 0, 250.0, false, false, 35),
+            (2560, true, 0, 50.0, false, false, 35),
+            (2560, false, 0, -250.0, false, false, 0),
+            (2560, false, 0, 250.0, false, false, 0),
+            (2560, true, 0, 0.0, true, false, 35),
+            (2560, true, 0, 50.0, false, true, 35),
+            (2560, false, 2, 50.0, false, false, 0),
         ] {
             let params = DecayParams {
                 enabled: true,
@@ -1339,25 +1327,22 @@ mod tests {
                     break;
                 }
             }
-            let mut clock = HostClock::new(HostClockConfig {
-                enabled: true,
-                probe_ppm: 300.0,
-            });
+            let mut clock = HostClock::new(true);
             clock.startup_neutralize();
             let mut pitch = 0.0;
             let mut fractional = 0.0_f64;
             let mut first_low = None;
             let mut resumed_at_low = false;
             let mut pending = 0;
-            // The mid-pause reset restarts a non-compliant row's probe at ~181 s, and
-            // two attempts then take ~54 s to a terminal Fail, so the run ends at 280
-            // s.
-            for period in 1..=(RATE * 280 / PERIOD) {
+            // The mid-pause reset starts a new session at ~181 s. A host that ignores a 50
+            // ppm error is found when the command has reached its limit, ~390 s later.
+            let end_s = if compliant { 280 } else { 640 };
+            for period in 1..=(RATE * end_s / PERIOD) {
                 let seconds = period * PERIOD / RATE;
                 let paused = (170..180).contains(&seconds);
                 r.latency_context(
                     1,
-                    !matches!(clock.ladder(), Ladder::L0Locked | Ladder::Probing),
+                    !matches!(clock.ladder(), Ladder::L0Locked | Ladder::Waiting),
                 );
                 if period == RATE * 172 / PERIOD {
                     r.reset();
@@ -1407,31 +1392,7 @@ mod tests {
                 {
                     pitch = ppm.round();
                 }
-                if !compliant {
-                    assert_ne!(
-                        clock.ladder(),
-                        Ladder::L0Locked,
-                        "prefill={prefill} offset={offset} short_periods={short_periods} \
-                         second={seconds}: a noncompliant host must never reach L0Locked \
-                         (fill={:.0} held={} correction={:.1})",
-                        obs.fill_frames,
-                        gauges.held_target_frames.load(Ordering::Relaxed),
-                        obs.correction_ppm,
-                    );
-                }
             }
-            assert_eq!(
-                clock.probe_result(),
-                if compliant {
-                    ProbeResult::Pass
-                } else {
-                    ProbeResult::Fail
-                },
-                "prefill={prefill} offset={offset} short_periods={short_periods} \
-                 bursty={bursty}: no verdict by end of run (first_low={first_low:?}, \
-                 hold_fill_frames={})",
-                r.hold_fill_frames(),
-            );
             assert_eq!(
                 clock.ladder(),
                 if compliant {
@@ -1466,14 +1427,6 @@ mod tests {
                     r.decay.backoffs(),
                 );
             }
-            assert_eq!(
-                clock.probe_retries(),
-                retries,
-                "prefill={prefill} offset={offset} short_periods={short_periods} \
-                 compliant={compliant}: unexpected retry count \
-                 (first_low={first_low:?}, probe_result={:?})",
-                clock.probe_result(),
-            );
             assert_eq!(
                 r.hold_fill_frames() < 2560,
                 compliant,

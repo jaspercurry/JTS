@@ -121,7 +121,7 @@ later records' Status lines too.
 | ADR | Decision | Status |
 |---|---|---|
 | [0107](0107-usb-gadget-audio-has-one-capture-pipeline.md) | USB gadget audio has one capture pipeline, and no hidden fallback | amended by 0281; its lane mute superseded by 0514 |
-| [0109](0109-the-combo-host-clock-servo-observes-resampler-correction.md) | The combo host-clock servo observes resampler correction, not gadget fill | amended by 0250, 0314, 0516 |
+| [0109](0109-the-combo-host-clock-servo-observes-resampler-correction.md) | The combo host-clock servo observes resampler correction, not gadget fill | amended by 0250, 0314, 0516, 0523 |
 | [0118](0118-the-airplay-latency-offset-is-derived-never-hand-set.md) | The AirPlay backend latency offset is derived from the live chain, never hand-set | accepted |
 | [0119](0119-dlna-is-the-phone-casting-surface.md) | DLNA/UPnP is the phone-casting surface; Google Cast is closed | accepted |
 | [0147](0147-one-source-coordinator-with-three-appliers-no-lifecycle-daemon.md) | The local-source lifecycle is one coordinator with three appliers — no resident daemon, no plugin API | accepted |
@@ -133,15 +133,16 @@ later records' Status lines too.
 | [0205](0205-the-airplay-offset-ledger-is-four-terms-not-three.md) | The AirPlay offset ledger is four terms, not three | amended by 0266; its `jasper-pipe-probe` validation path superseded by 0500 |
 | [0221](0221-source-start-gates-are-marker-files-published-by-the-coordinator.md) | Source start gates are marker files published by the coordinator | accepted |
 | [0250](0250-the-host-clock-dll-block-is-deleted-not-ticked.md) | The host-clock `dll` block is deleted, not ticked | accepted |
-| [0314](0314-the-host-clock-has-one-correction-observable.md) | The host clock has one correction observable | accepted |
-| [0516](0516-the-usb-clock-servo-has-one-clamped-accumulator.md) | The USB clock servo has one clamped accumulator: the commanded bias is the integrator, held to ±1000 ppm on each step, and the ladder state `l1_warn` is deleted | accepted |
+| [0314](0314-the-host-clock-has-one-correction-observable.md) | The host clock has one correction observable | amended by 0523 |
+| [0516](0516-the-usb-clock-servo-has-one-clamped-accumulator.md) | The USB clock servo has one clamped accumulator: the commanded bias is the integrator, held to ±1000 ppm on each step, and the ladder state `l1_warn` is deleted | amended by 0523 |
 | [0254](0254-runtime-buffers-are-bounded-and-drop-and-count.md) | Runtime buffers are bounded and drop-and-count | amended by 0266, 0517 |
 | [0517](0517-audio-threads-log-to-a-non-blocking-stderr.md) | Audio threads log to a non-blocking stderr: a line that would wait for journald is lost and counted, an error line waits, and fan-in's log thread and typed events are deleted | accepted |
 | [0266](0266-fan-in-publishes-only-evidence-that-has-a-reader.md) | Fan-in publishes only evidence that has a reader | accepted |
 | [0275](0275-usb-buffer-motion-is-separate-from-clock-correction.md) | USB buffer motion is separate from clock correction | amended by 0276 |
-| [0276](0276-usb-buffer-acquisition-overlaps-the-timing-check.md) | USB buffer acquisition overlaps the timing check | accepted |
+| [0276](0276-usb-buffer-acquisition-overlaps-the-timing-check.md) | USB buffer acquisition overlaps the timing check | amended by 0523 |
 | [0279](0279-airplay-session-release-belongs-to-source-takeover.md) | AirPlay session release belongs to source takeover | accepted |
 | [0514](0514-the-usb-lane-has-no-mute.md) | The USB lane has no mute; `SELECT` silences it: fan-in's `MUTE`/`UNMUTE` and `muted` go, because the gate already sums only the selected lane | accepted |
+| [0523](0523-the-closed-loop-alone-decides-about-a-usb-host-clock.md) | The closed loop alone decides about a USB host clock: no test step; a command at its limit with more than 20 ppm of error left means the host does not follow | accepted |
 
 ### Multiroom & grouping
 

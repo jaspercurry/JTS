@@ -526,9 +526,7 @@ mod tests {
             period_frames: 256,
             input_buffer_frames: 4096,
             tts_metrics: Some(TtsMetrics::new(96_000)),
-            host_clock_fragment: Arc::new(Mutex::new(crate::usb_clock::initial_fragment(
-                crate::usb_clock::build_config(false),
-            ))),
+            host_clock_fragment: Arc::new(Mutex::new(crate::usb_clock::initial_fragment(false))),
         }
     }
 
@@ -546,7 +544,7 @@ mod tests {
     #[test]
     fn status_carries_the_published_host_clock_fragment() {
         let server = make_test_server();
-        let armed = crate::usb_clock::initial_fragment(crate::usb_clock::build_config(true));
+        let armed = crate::usb_clock::initial_fragment(true);
         assert_ne!(server.snapshot()["host_clock"], armed);
         *server.host_clock_fragment.lock().unwrap() = armed.clone();
         assert_eq!(server.snapshot()["host_clock"], armed);
