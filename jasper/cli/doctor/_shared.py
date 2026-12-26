@@ -13,7 +13,6 @@ import os
 import shlex
 import stat as _stat
 import subprocess
-import time
 from collections.abc import Iterable
 from typing import Any
 # Stdlib-only, so jasper-control can build contract rows without importing this package.
@@ -96,21 +95,6 @@ def camilla_config_not_read(label: str) -> CheckResult:
         "no CamillaDSP config could be read — see `CamillaDSP volume_limit`",
         reason=REASON_CAMILLA_CONFIG_NOT_READ,
     )
-
-
-# Wall-clock before this reads as "the clock was not set yet": a Pi with no RTC stamps 1970
-# until NTP lands.
-_CLOCK_SET_EPOCH = 1577836800  # 2020-01-01T00:00:00Z
-
-
-def parked_ago(parked_at: int | None, *, now: float | None = None) -> str:
-    """How long ago a park record's epoch stamp was (jasper.platform.park_record)."""
-    if parked_at is None:
-        return "at an unrecorded time"
-    if parked_at < _CLOCK_SET_EPOCH:
-        return "with the clock unset at park time"
-    age = (time.time() if now is None else now) - parked_at
-    return f"{age:.0f}s ago"
 
 
 def run(cmd: list[str], timeout: float = 5.0) -> subprocess.CompletedProcess:

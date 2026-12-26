@@ -29,7 +29,7 @@ ASOUND_ROOT="${JASPER_ASOUND_ROOT:-/proc/asound}"
 DEV_SND_ROOT="${JASPER_DEV_SND_ROOT:-/dev/snd}"
 INSTALL_MARKER="${JASPER_INSTALL_IN_PROGRESS_MARKER:-/run/jasper-install/in_progress}"
 TOPOLOGY_GATE_STATE="${JASPER_CAMILLA_TOPOLOGY_GATE_STATE:-/run/jasper-camilla-topology-gate.state}"
-OUTPUTD_PARK_RECORD="${JASPER_OUTPUTD_RECONCILE_PARK_STATE:-/run/jasper-outputd-failure-reconcile.park}"
+OUTPUTD_PARK_MARKER="${JASPER_OUTPUTD_RECONCILE_PARK_STATE:-/run/jasper-outputd-failure-reconcile.park}"
 OUTPUTD_ENV_FILE="${JASPER_OUTPUTD_ENV_FILE:-/var/lib/jasper/outputd.env}"
 # A unit this install placed or changed has its file or a drop-in here.
 INSTALL_UNIT_DIR=/etc/systemd/system/
@@ -311,7 +311,7 @@ retire_recovered() {
 start_stopped_core() {
     local unit rc
     # Deliberate parks: the topology gate, outputd's config, no recognized DAC.
-    [[ -e "$TOPOLOGY_GATE_STATE" || -e "$OUTPUTD_PARK_RECORD" ]] && return 0
+    [[ -e "$TOPOLOGY_GATE_STATE" || -e "$OUTPUTD_PARK_MARKER" ]] && return 0
     grep -qsx 'JASPER_OUTPUTD_BACKEND=fake' "$OUTPUTD_ENV_FILE" && return 0
     for unit in jasper-outputd.service jasper-camilla.service; do
         read_unit "$unit"

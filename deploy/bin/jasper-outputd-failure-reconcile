@@ -3,8 +3,9 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# ExecStopPost= of jasper-outputd.service. systemd does not retry exit 78, so record the
-# park for the doctor and /state. Starts no reconcile pass (ADR-0409). Always exits 0.
+# ExecStopPost= of jasper-outputd.service. On exit 78 it writes the empty marker that
+# closes the unit's start gate (ConditionPathExists=). jasper-recover writes the park
+# record (ADR-0527). Starts no reconcile pass (ADR-0409). Always exits 0.
 
 set -uo pipefail
 
@@ -12,9 +13,8 @@ RESULT="${SERVICE_RESULT:-unknown}"
 STATUS="${EXIT_STATUS:-}"
 CONFIG_EXIT_STATUS=78
 # OUTSIDE RuntimeDirectory=jasper-outputd: systemd removes that when the unit stops without
-# a restart, which is the park. ExecStartPost= removes this record at the next READY;
-# jasper/control/outputd_failure_reconcile_state.py reads it.
-PARK_RECORD="${JASPER_OUTPUTD_RECONCILE_PARK_STATE:-/run/jasper-outputd-failure-reconcile.park}"
+# a restart, which is the park.
+PARK_MARKER="${JASPER_OUTPUTD_RECONCILE_PARK_STATE:-/run/jasper-outputd-failure-reconcile.park}"
 
 log() {
     local outcome="$1"
@@ -27,13 +27,9 @@ if [[ "$STATUS" != "$CONFIG_EXIT_STATUS" ]]; then
     exit 0
 fi
 
-tmp="${PARK_RECORD}.tmp.$$"
-# A reader never sees a truncated record.
-{
-    printf 'parked_at=%s\n' "$(date +%s)"
-    printf 'exit_status=%s\n' "$STATUS"
-    printf 'reason=%s\n' config_exit
-} >"$tmp" 2>/dev/null || true
-mv -f "$tmp" "$PARK_RECORD" 2>/dev/null || rm -f "$tmp" 2>/dev/null || true
-log park reason=config_exit state="$PARK_RECORD"
+# A new inode for each park: the hardware pass opens the gate only for the marker that it
+# found at its start.
+tmp="${PARK_MARKER}.tmp.$$"
+{ : >"$tmp" && mv -f -- "$tmp" "$PARK_MARKER"; } 2>/dev/null || rm -f -- "$tmp" 2>/dev/null
+log park reason=config_exit marker="$PARK_MARKER"
 exit 0

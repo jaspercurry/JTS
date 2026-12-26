@@ -10,10 +10,15 @@ from pathlib import Path
 
 import pytest
 
+from tests.reconcile_fixtures import fake_systemctl, systemctl_log
+from tests.systemd_unit_helpers import values_for
 
 REPO = Path(__file__).resolve().parents[1]
 FAILURE_RECONCILE = REPO / "deploy" / "bin" / "jasper-outputd-failure-reconcile"
 UNPARK = REPO / "deploy" / "bin" / "jasper-unpark"
+HARDWARE_RECONCILE = REPO / "deploy" / "bin" / "jasper-audio-hardware-reconcile"
+RECOVER = REPO / "deploy" / "bin" / "jasper-recover"
+
 
 def _write_executable(path: Path, text: str) -> Path:
     path.write_text(text, encoding="utf-8")
@@ -21,40 +26,12 @@ def _write_executable(path: Path, text: str) -> Path:
     return path
 
 
-class _FailureReconcileHarness:
-    """Run jasper-outputd-failure-reconcile with its park record in tmp_path."""
-
-    def __init__(self, tmp_path: Path) -> None:
-        self.park = tmp_path / "failure-reconcile.park"
-        self.env = os.environ.copy()
-        self.env["JASPER_OUTPUTD_RECONCILE_PARK_STATE"] = str(self.park)
-
-    def run(
-        self,
-        *,
-        result: str = "exit-code",
-        exit_status: str = "1",
-        **env: str,
-    ) -> subprocess.CompletedProcess[str]:
-        run_env = dict(self.env)
-        run_env.update({"SERVICE_RESULT": result, "EXIT_STATUS": exit_status})
-        run_env.update(env)
-        return subprocess.run(
-            [str(FAILURE_RECONCILE)],
-            env=run_env,
-            text=True,
-            capture_output=True,
-            check=True,
-        )
-
-    def park_record(self) -> dict[str, str]:
-        if not self.park.exists():
-            return {}
-        return dict(
-            line.split("=", 1)
-            for line in self.park.read_text(encoding="utf-8").splitlines()
-            if "=" in line
-        )
+def _run(script: Path, park: Path, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [str(script), *args],
+        env={**os.environ, "JASPER_OUTPUTD_RECONCILE_PARK_STATE": str(park), **env},
+        text=True, capture_output=True, check=False,
+    )
 
 
 def test_output_hardware_hotplug_requests_reconcile_without_blocking(
@@ -101,102 +78,72 @@ def test_output_hardware_hotplug_requests_reconcile_without_blocking(
     ],
     ids=["config-exit", "crash", "signal", "normal-stop", "exec-condition"],
 )
-def test_outputd_failure_reconcile_parks_only_a_config_exit(
+def test_only_a_config_exit_closes_outputds_start_gate(
     tmp_path: Path, result: str, exit_status: str, parked: bool
 ) -> None:
     """Only exit 78, which RestartPreventExitStatus= holds, is a park
     (ADR-0409)."""
-    harness = _FailureReconcileHarness(tmp_path)
+    park = tmp_path / "outputd.park"
 
-    harness.run(result=result, exit_status=exit_status)
+    run = _run(FAILURE_RECONCILE, park, SERVICE_RESULT=result, EXIT_STATUS=exit_status)
 
-    record = harness.park_record()
+    assert run.returncode == 0
+    assert park.exists() is parked
+
+
+def test_each_park_is_a_new_file(tmp_path: Path) -> None:
+    """The hardware pass opens the gate only for the marker that it found at its start."""
+    park = tmp_path / "outputd.park"
+    park.touch()
+    before = park.stat().st_ino
+
+    _run(FAILURE_RECONCILE, park, SERVICE_RESULT="exit-code", EXIT_STATUS="78")
+
+    assert park.stat().st_ino != before
+
+
+def test_a_marker_that_cannot_be_written_does_not_fail_the_stop(tmp_path: Path) -> None:
+    run = _run(FAILURE_RECONCILE, tmp_path / "absent" / "park",
+               SERVICE_RESULT="exit-code", EXIT_STATUS="78")
+
+    assert run.returncode == 0
+
+
+@pytest.mark.parametrize(
+    ("parked", "args", "rc", "calls"),
+    [
+        (True, (), 0, ["start jasper-audio-hardware-reconcile.service"]),
+        (False, (), 0, []),
+        (True, ("/run/x.park",), 2, []),
+    ],
+    ids=["parked", "not-parked", "old-arguments"],
+)
+def test_unpark_only_starts_the_repair_pass(
+    tmp_path: Path, parked: bool, args: tuple[str, ...], rc: int, calls: list[str],
+) -> None:
+    """The pass opens the gate after its repair; the command never does (ADR-0527)."""
+    park = tmp_path / "outputd.park"
     if parked:
-        assert (record["exit_status"], record["reason"]) == ("78", "config_exit")
-        assert int(record["parked_at"]) > 0
-    else:
-        assert record == {}
+        park.touch()
+    systemctl, _log = fake_systemctl(tmp_path)
+
+    run = _run(UNPARK, park, *args, JASPER_SYSTEMCTL=str(systemctl),
+               JASPER_SYSTEMCTL_LOG=str(tmp_path / "systemctl.log"))
+
+    assert run.returncode == rc, run.stderr
+    assert systemctl_log(tmp_path).splitlines() == calls
+    assert park.exists() is parked
 
 
-def test_outputd_failure_reconcile_is_fail_open(tmp_path: Path) -> None:
-    """A park record that cannot be written still exits 0."""
-    harness = _FailureReconcileHarness(tmp_path)
+def test_the_scripts_use_the_marker_that_closes_the_units_start_gate() -> None:
+    """A second path would leave the gate open after exit 78, and starts through a
+    dependency would then climb into StartLimitAction=reboot."""
+    unit = (REPO / "deploy" / "systemd" / "jasper-outputd.service").read_text(encoding="utf-8")
+    (condition,) = values_for(unit, "ConditionPathExists")
+    marker = condition.removeprefix("!")
+    default = f'"${{JASPER_OUTPUTD_RECONCILE_PARK_STATE:-{marker}}}"'
 
-    harness.run(
-        exit_status="78",
-        JASPER_OUTPUTD_RECONCILE_PARK_STATE=str(tmp_path / "absent" / "park"),
-    )
-
-
-# ----------------------------------------------------------- jasper-unpark
-
-
-def _unpark(park: Path, event: str = "outputd.unparked") -> list[str]:
-    """The argv jasper-outputd.service's ExecStartPost= builds."""
-    return [str(UNPARK), str(park), event]
-
-
-def test_unpark_is_a_noop_with_no_park_record(tmp_path: Path) -> None:
-    park = tmp_path / "failure-reconcile.park"
-
-    result = subprocess.run(
-        _unpark(park), text=True, capture_output=True, check=True,
-    )
-
-    assert result.stderr == ""
-    assert not park.exists()
-    assert not Path(str(park) + ".last").exists()
-
-
-def test_unpark_copies_the_record_to_last_with_unparked_at_then_removes_it(
-    tmp_path: Path,
-) -> None:
-    park = tmp_path / "failure-reconcile.park"
-    park.write_text("parked_at=1000\nexit_status=78\nreason=recent\n")
-
-    result = subprocess.run(
-        _unpark(park), text=True, capture_output=True, check=True,
-    )
-
-    assert not park.exists()
-    last = tmp_path / "failure-reconcile.park.last"
-    fields = dict(
-        line.split("=", 1)
-        for line in last.read_text(encoding="utf-8").splitlines()
-        if "=" in line
-    )
-    assert fields["parked_at"] == "1000"
-    assert fields["exit_status"] == "78"
-    assert fields["reason"] == "recent"
-    assert int(fields["unparked_at"]) > 0
-    assert f"event=outputd.unparked state={last} preserved=1" in result.stderr
-
-
-def test_unpark_journals_preserved_0_when_the_last_write_fails(
-    tmp_path: Path,
-) -> None:
-    """preserved= reflects the ACTUAL .last write result, not an assumption:
-    a directory the script cannot write into must still remove the live park
-    record (fail-open) but journal preserved=0, not silently claim success."""
-    park_dir = tmp_path / "state"
-    park_dir.mkdir()
-    park = park_dir / "failure-reconcile.park"
-    park.write_text("parked_at=1000\nexit_status=78\nreason=recent\n")
-    park_dir.chmod(0o500)  # read+execute, no write: tmp/.last/mv all fail
-
-    try:
-        result = subprocess.run(
-            _unpark(park), text=True, capture_output=True, check=True,
-        )
-    finally:
-        park_dir.chmod(0o700)  # tmp_path cleanup needs write back
-
-    # The dir has no write bit: the final `rm -f` on the live record also
-    # fails silently (fail-open), so the record survives — a subsequent boot
-    # can still retry the copy rather than the record vanishing unpreserved.
-    assert park.exists()
-    assert not (park_dir / "failure-reconcile.park.last").exists()
-    assert (
-        f"event=outputd.unparked state={park_dir / 'failure-reconcile.park.last'} "
-        "preserved=0" in result.stderr
-    )
+    for script in (FAILURE_RECONCILE, UNPARK, HARDWARE_RECONCILE, RECOVER):
+        assert default in script.read_text(encoding="utf-8"), script.name
+    # systemd deletes RuntimeDirectory= at the stop that this marker reports.
+    assert not marker.startswith("/run/jasper-outputd/")

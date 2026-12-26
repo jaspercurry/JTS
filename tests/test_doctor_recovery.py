@@ -119,7 +119,7 @@ def test_hardware_watchdog(monkeypatch, props, status, reason):
 def test_every_recovery_row_is_registered():
     expected = {
         "check_recovery_parks", "check_camilla_recover_park",
-        "check_outputd_failure_reconcile_park", "check_usb_host_controllers",
+        "check_outputd_runtime_state", "check_usb_host_controllers",
         "check_usb_hcd_recovery_watcher", "check_bootloop_guard",
         "check_supervisor_reboot_state", "check_last_boot_cause",
         "check_hardware_watchdog",
@@ -276,113 +276,50 @@ def test_camilla_recover_park_verdicts(
     assert (result.status, result.reason) == (status, reason)
 
 
-# --------------------------------------- check_outputd_failure_reconcile_park
+# ----------------------------------------------- check_outputd_runtime_state
 
 
-def _park_check(monkeypatch, tmp_path, *, record: str | None, unit: dict):
-    target = tmp_path / "failure-reconcile.park"
-    if record is not None:
-        target.write_text(record)
-    monkeypatch.setenv("JASPER_OUTPUTD_RECONCILE_PARK_STATE", str(target))
-    monkeypatch.setattr(
-        _evidence, "read_unit_states",
-        _make_unit_states_fake({"jasper-outputd.service": unit}),
-    )
-    return recovery.check_outputd_failure_reconcile_park()
-
-
-_PARK = "parked_at=1000\nexit_status=78\nreason=config_exit\n"
-_RUNNING = {"active_state": "active", "result": "success"}
-_FAILED = {"active_state": "failed", "result": "exit-code"}
-_ACTIVATING = {"active_state": "activating", "sub_state": "start", "result": "success"}
+_OUTPUTD_PARK = json.dumps({
+    "unit": "jasper-outputd.service", "parked_utc": "2026-01-15T12:00:00Z",
+    "result": "exit-code", "exit_status": 78, "kind": "deliberate", "retries": 0,
+})
 
 
 @pytest.mark.parametrize(
     "record, unit, status, reason, silent",
     [
-        (None, _RUNNING, "ok", "", False),
-        (None, _FAILED, "fail", recovery.REASON_OUTPUTD_UNIT_FAILED, True),
-        (None, _ACTIVATING, "warn", recovery.REASON_OUTPUTD_UNIT_UNSTABLE, False),
-        (_PARK, _FAILED, "fail", recovery.REASON_OUTPUTD_PARKED, True),
-        (_PARK, _RUNNING, "warn",
-         recovery.REASON_OUTPUTD_PARK_RECORD_STALE, False),
+        (None, {"active_state": "active", "result": "success"}, "ok", "", False),
+        (_OUTPUTD_PARK, {"active_state": "active", "result": "success"}, "ok", "", False),
+        (None, {"active_state": "failed", "result": "exit-code"},
+         "fail", recovery.REASON_OUTPUTD_UNIT_FAILED, True),
+        (_OUTPUTD_PARK, {"active_state": "failed", "result": "exit-code"},
+         "fail", recovery.REASON_OUTPUTD_UNIT_FAILED, True),
+        (None, {"active_state": "activating", "sub_state": "start", "result": "success"},
+         "warn", recovery.REASON_OUTPUTD_UNIT_UNSTABLE, False),
+        (None, None, "skipped", REASON_SYSTEMCTL_UNAVAILABLE, False),
     ],
-    ids=["healthy", "failed-no-record", "unstable-no-record", "parked", "stale-record"],
+    ids=["healthy", "running-again", "failed", "parked", "unstable", "no-systemctl"],
 )
-def test_outputd_failure_reconcile_park_verdicts(
-    tmp_path, monkeypatch, record, unit, status, reason, silent,
-):
-    """outputd owns the DAC write loop, so both fail branches prove silence —
-    here with jasper-control unreachable, which is when these rows carry it."""
-
+def test_outputd_runtime_state_verdicts(monkeypatch, record, unit, status, reason, silent):
+    """outputd owns the DAC write loop, so a failed one proves silence, here with
+    jasper-control unreachable. check_service_runtime_state does not track it."""
     _seed_signal_path(None)
-    result = _park_check(monkeypatch, tmp_path, record=record, unit=unit)
-    assert (result.status, result.reason) == (status, reason)
-    assert result.speaker_silent is silent
-
-
-def test_outputd_failure_reconcile_park_ok_reports_previous_park(
-    tmp_path, monkeypatch,
-):
-    target = tmp_path / "failure-reconcile.park"
-    (tmp_path / "failure-reconcile.park.last").write_text(
-        "parked_at=1000\nexit_status=78\nreason=config_exit\nunparked_at=1200\n"
-    )
-    monkeypatch.setenv("JASPER_OUTPUTD_RECONCILE_PARK_STATE", str(target))
+    if record is not None:
+        (_park_dir() / "jasper-outputd.service.json").write_text(record)
     monkeypatch.setattr(
-        _evidence, "read_unit_states", _make_unit_states_fake({
-            "jasper-outputd.service": _RUNNING,
-        }),
+        _evidence, "read_unit_states",
+        _make_unit_states_fake({"jasper-outputd.service": unit} if unit else None,
+                               unavailable=unit is None),
     )
 
-    result = recovery.check_outputd_failure_reconcile_park()
+    result = recovery.check_outputd_runtime_state()
 
-    assert result.status == "ok"
-    assert result.reason == recovery.REASON_OUTPUTD_PREVIOUSLY_PARKED
-
-
-def test_outputd_failure_reconcile_park_ok_tolerates_no_last_park(
-    tmp_path, monkeypatch,
-):
-    result = _park_check(monkeypatch, tmp_path, record=None, unit=_RUNNING)
-
-    assert result.status == "ok"
-    assert result.reason == ""
-
-
-def test_outputd_failure_reconcile_park_skips_without_systemctl(
-    tmp_path, monkeypatch,
-):
-    monkeypatch.setenv(
-        "JASPER_OUTPUTD_RECONCILE_PARK_STATE",
-        str(tmp_path / "failure-reconcile.park"),
-    )
-    monkeypatch.setattr(
-        _evidence, "read_unit_states", _make_unit_states_fake(unavailable=True),
-    )
-    result = recovery.check_outputd_failure_reconcile_park()
-    assert result.status == "skipped"
-    assert result.reason == recovery.REASON_OUTPUTD_RECONCILE_UNOBSERVED
-
-
-def test_a_failed_outputd_is_exactly_one_fail_row(tmp_path, monkeypatch):
-    """One fact, one row: check_service_runtime_state does not track outputd,
-    so the park check is the only check that fails on it."""
-    park = _park_check(monkeypatch, tmp_path, record=_PARK, unit=_FAILED)
-    generic = units.check_service_runtime_state()
-    assert park.status == "fail"
-    assert generic.status == "ok"
-
-
-@pytest.mark.parametrize(
-    "parked_at, shown",
-    [(1000, "clock unset"), (None, "unrecorded"), (1_800_000_000, "s ago")],
-    ids=["pre-2020-clock", "lost-field", "real-age"],
-)
-def test_a_pre_2020_park_stamp_is_named_not_counted(parked_at, shown):
-    """A Pi with no RTC stamps 1970 until NTP lands; "2000000000s ago" is
-    worse than saying the clock was unset."""
-    assert shown in recovery.parked_ago(parked_at, now=1_800_000_100.0)
+    assert (result.status, result.reason, result.speaker_silent) == (status, reason, silent)
+    if status == "fail":
+        # From jasper-recover's record, the one record (ADR-0527).
+        assert result.evidence["park_kind"] == (None if record is None else "deliberate")
+    if unit is not None:
+        assert units.check_service_runtime_state().status == "ok"
 
 
 # ------------------------------------------------- check_usb_host_controllers

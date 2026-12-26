@@ -289,7 +289,6 @@ def test_mutating_reconcile_retries_only_the_same_preexisting_outputd_park(
     assert result.returncode == expected_rc, result.stderr
     if expected_live is None:
         assert not park.exists()
-        assert Path(f"{park}.last").exists()
     else:
         assert park.read_text().strip() == expected_live
     retry = ["reset-failed jasper-outputd.service", "--no-block start jasper-outputd.service"]
