@@ -369,34 +369,29 @@ def _reconcile_systemd_source(
     allowed: bool,
     ops: ReconcileOps,
 ) -> str:
-    lifecycle = local_source_lifecycle(source)
-    if lifecycle.intent_unit is None:
-        raise RuntimeError(f"{source.value} has no systemd intent unit")
-    if lifecycle.intent_unit not in lifecycle.runtime_units:
-        raise RuntimeError(f"{source.value} lifecycle declaration is incomplete")
+    runtime_units = local_source_lifecycle(source).runtime_units
     # All source-owned runtime units mirror the same persisted intent. Leaving
     # AirPlay's nqptp companion enabled would let a boot or a later
     # role-restoration pass revive part of a source the household turned off.
     if not (desired and allowed):
         teardown = _Teardown()
-        for unit in lifecycle.runtime_units:
+        for unit in runtime_units:
             teardown.attempt(
                 f"set {unit} enabled={desired}", _ensure_enabled, ops, unit, desired,
             )
-        for unit in lifecycle.runtime_units:
+        for unit in runtime_units:
             teardown.attempt(f"stop {unit}", _ensure_active, ops, unit, False)
         teardown.finish()
         return "parked" if desired else "off"
 
-    for unit in lifecycle.runtime_units:
+    for unit in runtime_units:
         _ensure_enabled(ops, unit, True)
     # Clear every owned latch before the first start: the intent unit may pull
     # companions in through Requires=, so resetting a companion only when its
     # own verification turn arrives is too late.
-    for unit in lifecycle.runtime_units:
+    for unit in runtime_units:
         _reset_failed_if_needed(ops, unit)
-    # The intent unit first, so systemd's Requires=/After= graph establishes them.
-    for unit in sorted(lifecycle.runtime_units, key=lambda u: u != lifecycle.intent_unit):
+    for unit in runtime_units:
         _ensure_active(ops, unit, True, failed_state_preflighted=True)
     return "on"
 
@@ -571,35 +566,28 @@ def _reconcile_bluetooth(
     allowed: bool,
     ops: ReconcileOps,
 ) -> str:
-    lifecycle = local_source_lifecycle(Source.BLUETOOTH)
-    start_order = (
-        "bluealsa.service",
-        "bluealsa-aplay.service",
-        "bt-agent.service",
-    )
-    if set(start_order) != set(lifecycle.runtime_units):
-        raise RuntimeError("Bluetooth lifecycle declaration is incomplete")
+    runtime_units = local_source_lifecycle(Source.BLUETOOTH).runtime_units
 
     # Household intent on all three units preserves boot state; role park/restore
     # comes back through this same coordinator.
     if desired and allowed:
-        for unit in start_order:
+        for unit in runtime_units:
             _ensure_enabled(ops, unit, True)
         _ensure_active(ops, BLUETOOTH_SERVICE, True)
         _wait_for_bluetooth_radio(ops)
         _rfkill_converge(ops, False)
         _bluez_power_converge(ops, True)
-        for unit in start_order:
+        for unit in runtime_units:
             _ensure_active(ops, unit, True)
         request_reconcile("source-intent")
         return "on"
 
     teardown = _Teardown()
-    for unit in start_order:
+    for unit in runtime_units:
         teardown.attempt(
             f"set {unit} enabled={desired}", _ensure_enabled, ops, unit, desired,
         )
-    for unit in reversed(start_order):
+    for unit in reversed(runtime_units):
         teardown.attempt(f"stop {unit}", _ensure_active, ops, unit, False)
     # Parking suppresses local playback/advertising, not the shared radio. In
     # particular, do not create a new RF-kill block that grouping's ordinary

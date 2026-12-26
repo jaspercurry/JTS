@@ -156,10 +156,10 @@ Ownership is deliberately split:
   re-read on that patrol once per `EVENT_BACKED_PROBE_SEC` instead of every
   tick; an alert naming either source still probes it at once. Source metadata
   (fan-in lane label, volume carrier) lives in `jasper/local_sources/music_sources.py`;
-  operational lifecycle resources — the units that run, advertise, park while
-  paired as a follower, restore on unpair and refresh after audio-graph
-  changes, plus the `health_units` subset whose failure means the source is
-  broken — live in `jasper/local_sources/registry.py`, which declares
+  operational lifecycle resources — the units that run (a failure of any one
+  means the source is broken), advertise, park while paired as a follower,
+  restore on unpair and refresh after audio-graph changes — live in
+  `jasper/local_sources/registry.py`, which declares
   resources while the handoff below owns how intent is applied.
 - Mux's `STATUS` already answers "what is audible now" in one field,
   `active_source`, which folds the test lease, the manual pin and a still-playing

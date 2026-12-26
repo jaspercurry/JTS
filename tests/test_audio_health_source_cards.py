@@ -129,11 +129,14 @@ def test_cached_service_state_distinguishes_ready_from_not_running() -> None:
             "active_state": "inactive",
             "result": "success",
         },
+        "bluealsa.service": {"active_state": "active"},
+        "bluealsa-aplay.service": {"active_state": "inactive"},
     })
 
     sources = {source["id"]: source for source in health["sources"]}
     assert sources["airplay"]["state"] == "ready"
     assert sources["spotify"]["state"] == "not_running"
+    assert sources["bluetooth"]["state"] == "not_running"
 
 
 def test_household_off_is_labeled_without_inactive_failure_noise() -> None:

@@ -15,7 +15,7 @@ SOURCE_LABELS = {
     spec.id.value: spec.display_name for spec in MUSIC_SOURCE_SPECS
 }
 SOURCE_HEALTH_UNITS = {
-    lifecycle.source.value: lifecycle.health_units
+    lifecycle.source.value: lifecycle.runtime_units
     for lifecycle in local_source_lifecycles()
 }
 SOURCE_OFF_DRIFT_UNITS = {
