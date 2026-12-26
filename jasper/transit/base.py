@@ -23,8 +23,7 @@ ProviderKind = Literal["subway", "bus", "rail", "ferry", "bike", "metro"]
 @dataclass(frozen=True)
 class BoundingBox:
     """Lat/lon rectangle: a cheap first-pass coverage check before the network
-    stop lookup. The wizard then drops a provider whose nearest stop is too far
-    away."""
+    stop lookup."""
 
     lat_min: float
     lat_max: float
@@ -40,8 +39,8 @@ class BoundingBox:
 
 @dataclass(frozen=True)
 class CredentialSpec:
-    """One credential for live queries; the wizard renders one input per spec.
-    A provider with empty `credentials` is keyless."""
+    """One credential for live queries. A provider with empty `credentials` is
+    keyless."""
 
     env_key: str         # e.g. "JASPER_MTA_BUSTIME_KEY"
     label: str           # human-readable input label
@@ -57,7 +56,7 @@ class Stop:
     renderer expects:
 
       - nyc_subway, nyc_bus: one route id per element (`("D", "N", "R")`,
-        `("B70", "B35")`). The bus card unions it with the SIRI-probed routes.
+        `("B70", "B35")`). The bus card uses it only when the SIRI probe is silent.
       - citibike: a SINGLE display string, e.g.
         `("3 classic, 2 e-bikes, 5 docks",)`.
 
