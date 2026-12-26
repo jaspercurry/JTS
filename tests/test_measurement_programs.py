@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The program table's behavior."""
 
 from __future__ import annotations
 
@@ -128,8 +127,8 @@ def test_shipped_rows(preset: str, layout: str, poses: int, moves: int, captures
 
 @pytest.mark.parametrize("preset_id", mp.available_presets())
 def test_a_preset_names_its_purposes_program_first_at_every_layout(preset_id):
-    """The seat trial serves rear, room and bass, and the in-room round room and bass, from one
-    set of takes (ADR-0336, ADR-0383, ADR-0429, ADR-0436)."""
+    """One set of takes can serve more than one purpose (ADR-0336, ADR-0383, ADR-0429,
+    ADR-0436)."""
     row = mp.preset(preset_id)
     expected = {"rear/seat": ("rear", "room", "bass"), "room/seat": ("room", "bass")}.get(preset_id, (row.purpose,))
     assert (mp.run_purposes(preset_id), mp.run_purpose(preset_id)) == (expected, expected[0])
@@ -202,8 +201,7 @@ def test_a_layout_passed_as_poses_refuses_by_name():
 
 @pytest.mark.parametrize("program", mp.RUNNABLE_PROGRAMS)
 def test_the_prompt_names_the_skill_and_status_and_no_document(program):
-    """The copied prompt reads the Skill, then runs status, each spelled by the one speller and run as the
-    speaker's parser takes it; it lists no document path (ADR-0463)."""
+    """See ADR-0463."""
     prompt = th.build_tuning_handoff_prompt({"hostname": "jts7.local"}, program)
     calls = [tuning_calls.tune_call("docs", "skill", installed=True), tuning_calls.tune_call("status", installed=True)]
     assert [call for call in calls if call in prompt] == calls
@@ -215,7 +213,7 @@ def test_the_prompt_names_the_skill_and_status_and_no_document(program):
 
 
 def test_run_help_names_every_registry_pose_set(capsys):
-    """``jts-tune measure --help`` names every preset its ``--program`` takes (#5632 F11)."""
+    """See #5632."""
     with pytest.raises(SystemExit):
         tune.main(["measure", "--help"])
     words = set(re.split(r"[\s,()]+", capsys.readouterr().out))
@@ -223,9 +221,8 @@ def test_run_help_names_every_registry_pose_set(capsys):
 
 
 def test_express_gives_the_angle_reader_six_positions_and_the_fit_its_floor_at_the_mark() -> None:
-    """The mark twice at its preset's count, which the fit's repeatability floor
-    needs, and each other spot once at one sweep per driver: six positions in all,
-    the fewest the feature classifier reads (ADR-0435)."""
+    """The fit's repeatability floor needs the mark twice, and six positions are the
+    fewest that the feature classifier reads (ADR-0435)."""
     row = mp.run_preset("speaker", "baseline_express")
     mark, *spots = row.poses
 
@@ -280,10 +277,8 @@ _NEARFIELD, _DRIVERS = mp.run_preset("nearfield"), mp.run_preset("drivers")
                                        '"distance_m": 0.02, "driver": "woofer"}]'), _CARDIOID, "", (("woofer", 0.02),)),
 ])
 def test_a_presets_driver_role_plays_each_declared_output(row, targets, driver, walked) -> None:
-    """A named layout's pose that names a bare driver role plays each declared output of
-    it, one output's placements after the other's; a pose naming one output, or an inline
-    pose, plays what it names; an undeclared role keeps its name for preflight to refuse;
-    --driver narrows to one output (ADR-0366 §6)."""
+    """A bare role plays each declared output of it; an undeclared role keeps its name
+    for preflight to refuse (ADR-0366 §6)."""
     request = ac.request_for_preset(row, targets=targets, driver=driver)
     assert tuple((stop.pose.driver, stop.pose.distance_m) for stop in request.stops) == walked
 
@@ -308,10 +303,7 @@ def test_a_driver_the_preset_does_not_play_alone_refuses_naming_the_ones_it_does
     ("nearfield", None, "0,10", None),
 ])
 def test_a_near_field_run_resolves_as_reference_evidence(program_id, layout, poses, resolved):
-    """A near-field run names its program: a bundled row or an inline pose list
-    resolves as reference near-field evidence and banks under that purpose;
-    a driver's pose under another program, or a bearing under this one, is
-    refused (ADR-0360)."""
+    """See ADR-0360."""
     if resolved is None:
         with pytest.raises(ValueError):
             mp.run_preset(program_id, layout, poses)
@@ -412,8 +404,7 @@ def test_a_program_name_resolves_to_its_first_preset() -> None:
 
 @pytest.mark.parametrize("program", mp.RUNNABLE_PROGRAMS)
 def test_a_programs_first_plan_serves_it_at_a_layout_its_preset_offers(program) -> None:
-    """A program's first plan is its default preset, so the page, the CLI and the copied prompt
-    start one plan; bass, which has no preset, starts on the in-room round (ADR-0429, ADR-0436)."""
+    """Bass has no preset, so it starts on the in-room round (ADR-0429, ADR-0436)."""
     first = mp.first_plan(program)
 
     assert program in first.purposes and first.layout in mp.preset(first.preset).layouts
@@ -422,16 +413,15 @@ def test_a_programs_first_plan_serves_it_at_a_layout_its_preset_offers(program) 
 
 
 def test_a_bare_bass_names_no_preset() -> None:
-    """Bass has no preset of its own: the in-room round measures it, so a bass run refuses as an
-    unknown preset that names the presets there are (ADR-0429, ADR-0431)."""
+    """The in-room round measures bass (ADR-0429, ADR-0431)."""
     with pytest.raises(mp.UnknownPresetError) as excinfo:
         mp.run_preset("bass")
     assert (excinfo.value.preset, excinfo.value.choices) == ("bass", mp.available_presets())
 
 
 def test_the_rear_program_starts_with_one_pair_take_at_the_mark() -> None:
-    """The cardioid default banks the pair model first: both woofers on one clock, at the mark,
-    once (ADR-0436)."""
+    """The cardioid default banks the pair model first: both woofers on one clock
+    (ADR-0436)."""
     first = mp.first_plan("rear")
 
     assert (first.preset, first.layout, first.regime, first.branch_pair, first.mover) == (
@@ -476,10 +466,8 @@ def test_rear_layouts_pin_no_mover_and_repeat_the_zero_pose(layout, poses) -> No
     (mp.POSE_KIND_CLOSE, "", 0.03, None),
 ])
 def test_a_take_reads_ungated_only_at_a_seat_or_within_one_drivers_near_field(kind, driver, distance_m, reason) -> None:
-    """A seat take is the room's own measurement; a pose at one driver reads
-    ungated only within the near-field distance, so a far-field one-driver
-    take is gated.
-    See ADR-0400."""
+    """A seat take is the room's own measurement. A far-field take of one driver is
+    gated. See ADR-0400."""
     assert mp.gate_exemption(kind, driver=driver, distance_m=distance_m) == reason
 
 
@@ -532,9 +520,7 @@ def _stop_with(purpose, regime, kind, distance_m, driver):
 def test_a_pose_of_any_purpose_names_its_driver_and_a_near_field_one_is_reference(
     door, refusal, purpose, regime, kind, distance_m, driver, accepted,
 ) -> None:
-    """Every door a pose enters through judges its driver the same way: a
-    program row or layout, and a stop in a hand-written plan.
-    See ADR-0366, ADR-0400, ADR-0360."""
+    """See ADR-0360, ADR-0366 and ADR-0400."""
     if accepted:
         door(purpose, regime, kind, distance_m, driver)
     else:
@@ -544,8 +530,8 @@ def test_a_pose_of_any_purpose_names_its_driver_and_a_near_field_one_is_referenc
 
 @pytest.mark.parametrize("candidates,accepted", [((), True), (("base",), True), (("base", "fp-a"), False)])
 def test_a_near_field_run_measures_no_candidate(candidates, accepted) -> None:
-    """A driver's pose plays the neutral drivers graph, so ``--candidates``
-    cannot stamp its takes with a candidate or repeat its poses (ADR-0360)."""
+    """A driver's pose plays the neutral drivers graph, so its takes belong to no
+    candidate (ADR-0360)."""
     if accepted:
         row = mp.preset("nearfield")
         assert len(ac.request_for_preset(row, candidates=candidates).stops) == len(row.poses)
@@ -561,9 +547,7 @@ def test_a_near_field_run_measures_no_candidate(candidates, accepted) -> None:
      [("check", ()), ("timing", ()), ("measure", ()), ("lateral", ("woofer",))]),
 ], ids=["one-driver-preset", "beside-a-two-driver-stop"])
 def test_a_stop_naming_its_driver_skips_what_plays_every_driver(stops, expected) -> None:
-    """A stop naming its driver plays it alone in the far field on MEASURE's
-    sweep, with no CHECK or timing take for it; a stop that plays every driver
-    keeps both (#5696, ADR-0366)."""
+    """A stop naming its driver needs no CHECK or timing take (#5696, ADR-0366)."""
     request = (ac.request_for_preset(stops, targets=_CARDIOID) if isinstance(stops, mp.Preset)
                else ac.AngleCaptureRequest(stops=stops, program="speaker/mark"))
     captures = prepare_plan_captures(request)
@@ -584,15 +568,13 @@ _IN_ROOM = ("room_correction", "bass_extension")
     (None, True, mp.REGIME_SUMMED, ()),
 ])
 def test_a_purpose_row_declares_the_applied_layers_its_takes_clear(purpose, base, regime, cleared) -> None:
-    """The in-room base plays bass and room off; every rear take, base and candidate, plays bass
-    and room off, and a rear pair take its parent's rear stage off too; every other take plays its
-    layers as composed (ADR-0370, ADR-0386, ADR-0429, ADR-0436)."""
+    """A rear take plays bass and room off, and a rear pair take its parent's rear stage
+    too (ADR-0370, ADR-0386, ADR-0429, ADR-0436)."""
     assert mp.cleared_layers(purpose, base=base, regime=regime) == cleared
 
 
 def test_a_behind_pose_states_its_own_distance_from_the_back_panel() -> None:
-    """A behind pose carries no seat offset; its distance validates like a
-    close pose's (issue #5330)."""
+    """See #5330."""
     pose = mp.Pose(0, 0, kind=mp.POSE_KIND_BEHIND, distance_m=0.1)
     assert (pose.seat_offset_m, pose.distance_m) == (None, 0.1)
 

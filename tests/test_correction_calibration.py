@@ -32,9 +32,7 @@ SAMPLE_CAL = """# freq correction phase
 
 
 def test_parse_calibration_text_accepts_common_curve_shape():
-    """A vendor phase column is read past, not kept: the correction is
-    magnitude-only, so a third column must neither reach the curve nor
-    stop the two columns that do."""
+    """The correction is magnitude-only: a vendor phase column is read past."""
     curve = calibration.parse_calibration_text(SAMPLE_CAL, sign_convention="correction")
     assert curve.freqs_hz == [20.0, 100.0, 1000.0, 20000.0]
     assert curve.correction_db == [-2.0, 0.5, 1.5, -1.0]
@@ -87,8 +85,7 @@ def test_calibration_curve_from_dict_is_strict_persisted_boundary():
     valid = {
         "freqs_hz": [20, 1000.0],
         "correction_db": [-1, 2.0],
-        # A record stored before the phase column was dropped still loads:
-        # unknown keys are metadata this boundary reads past.
+        # Unknown keys, such as a phase column, still load.
         "phase_deg": [0, 10.0],
         "future_metadata": "allowed",
     }
@@ -136,10 +133,9 @@ def test_store_load_roundtrip_redacts_serial_from_public_metadata(tmp_path: Path
 def test_stored_calibration_files_are_readable_by_the_registry_roots_group(
     tmp_path: Path,
 ):
-    """The registry root is installed `2770 -g jasper` and `jts-tune setup mic`
-    writes it under sudo, so a root-owned 0600 file would be unreadable to every
-    daemon that resolves a calibration -- and both resolvers skip what they
-    cannot read, so the take would measure uncalibrated with no trace."""
+    """`jts-tune setup mic` writes under sudo. A root-owned 0600 file is unreadable
+    to the daemons, and the resolvers skip what they cannot read, so the take would
+    measure uncalibrated with no trace."""
     record = calibration.store_calibration(
         sign_convention="correction",
         text=SAMPLE_CAL,
@@ -198,10 +194,8 @@ def test_dayton_fetch_posts_form_and_follows_calibration_link():
 
 
 def test_dayton_fetch_follows_query_param_download_link():
-    """Regression: Dayton's tool returns the calibration filename only in a
-    query parameter (…/Download?CalibrationFileName=cmm31555.txt&…), not in
-    the URL path.
-    """
+    """Dayton's tool puts the calibration filename only in a query parameter, not in
+    the URL path."""
     calls: list[urllib.request.Request | str] = []
 
     def fake_open(req, timeout):
@@ -210,8 +204,7 @@ def test_dayton_fetch_follows_query_param_download_link():
             data = urllib.parse.parse_qs(req.data.decode())
             assert data["Microphone"] == ["iMM-6"]
             assert data["SerialNumber"] == ["cmm31555"]
-            # Exact anchor shape returned by Dayton's live tool: filename is
-            # in the query string, path is the extension-less Download route.
+            # The exact anchor shape of Dayton's live tool.
             return (
                 b'<html><a href="/MicrophoneCalibrationTool/Download?'
                 b"CalibrationFileName=cmm31555.txt&amp;"
@@ -220,7 +213,6 @@ def test_dayton_fetch_follows_query_param_download_link():
                 b"CalibrationFileReady=True&amp;Microphone=iMM-6&amp;"
                 b'SerialNumber=cmm31555">cmm31555.txt</a></html>'
             )
-        # The followed link must carry the original query params intact.
         assert "CalibrationFileName=cmm31555.txt" in req
         return b"*1000Hz\t-38.2\n\n20.00\t-0.1\n1000\t0.0\n20000\t-2.5\n"
 
@@ -235,8 +227,7 @@ def test_dayton_fetch_follows_query_param_download_link():
 
 
 def test_the_vendor_opener_refuses_a_redirect_off_its_own_https_host():
-    """A redirect is followed only where a page's link would be: over https to
-    the host that sent it. Cleartext is refused, and its target never asked."""
+    """Followed only over https to the host that sent it; the target is never asked."""
     reached: list[str] = []
 
     class Redirecting(http.server.BaseHTTPRequestHandler):
@@ -309,10 +300,7 @@ def test_minidsp_fetch_prefers_90deg_file_when_requested():
 
 
 def test_minidsp_requests_carry_a_non_default_user_agent():
-    """miniDSP blanket-blocks urllib's default Python-urllib/x.y User-Agent
-    site-wide (verified live 2026-07-15: HTTP 403 on both the /images/ and
-    /scripts/ families).
-    """
+    """miniDSP answers HTTP 403 to urllib's default Python-urllib/x.y User-Agent."""
     seen_headers: list[dict] = []
 
     def fake_open(req, timeout):
@@ -334,7 +322,7 @@ def test_minidsp_requests_carry_a_non_default_user_agent():
 
 
 def test_minidsp_umik2_candidates_try_scripts_endpoints_first():
-    """The 2026-07-15 bug: every /images/umik... candidate 404s for UMIK-2."""
+    """Every /images/umik... candidate is a 404 for the UMIK-2."""
     urls = vendor._minidsp_candidate_urls(
         "umik-2", "810-1234", orientation="unknown",
     )
@@ -372,14 +360,12 @@ def test_minidsp_umik2_fetch_uses_scripts_endpoint():
     )
     assert "1000 1" in text
     assert source == "https://www.minidsp.com/scripts/umik2cal/umik.php/8101234.txt"
-    assert seen[0] == source  # scripts endpoint tried first, no wasted round-trip
+    assert seen[0] == source
 
 
 def test_minidsp_umik2_fetch_rejects_http_200_error_page():
-    """The scripts endpoints return HTTP 200 with an HTML "Unable to locate
-    calibration data" page for an unknown serial (verified live 2026-07-15),
-    never a 404.
-    """
+    """For an unknown serial the scripts endpoints answer HTTP 200 with an HTML error
+    page, never a 404."""
     seen: list[str] = []
     error_page = (
         b'<p style="color:red;">Unable to locate calibration data. Please '
@@ -398,7 +384,6 @@ def test_minidsp_umik2_fetch_rejects_http_200_error_page():
             serial="810-1234",
             opener=fake_open,
         )
-    # Every candidate was tried — the 200 error page was not accepted.
     assert len(seen) == 4
 
 
@@ -420,13 +405,8 @@ def test_fetch_vendor_calibration_stores_known_mic_record(tmp_path: Path):
     assert "7001234" not in str(public)
     assert record.serial_hash
     assert Path(record.raw_path).exists()
-    # Gauge fix (2026-07-24): the winning URL ends in "7001234.txt" (0-degree),
-    # so the stored orientation must be stamped "0deg" -- not the pre-fetch
-    # "unknown" default this call never overrode.
+    # "7001234.txt" is the 0-degree file: stamped as served, not as hinted.
     assert record.orientation == "0deg"
-
-
-# --- gauge fix (2026-07-24): stamp the orientation the vendor actually served ----
 
 
 def test_fetch_vendor_calibration_stamps_0deg_from_the_winning_url(tmp_path: Path):
@@ -443,9 +423,6 @@ def test_fetch_vendor_calibration_stamps_0deg_from_the_winning_url(tmp_path: Pat
 
 
 def test_fetch_vendor_calibration_stamps_90deg_from_the_winning_url(tmp_path: Path):
-    """A serial whose 0-degree file 404s but whose 90-degree file resolves
-    must be stamped "90deg" -- the real served orientation -- even though
-    the caller's hint stayed the default "unknown"."""
     def fake_open(req, timeout):
         if req.full_url.endswith("_90deg.txt"):
             return b"20 -1\n100 0\n1000 1\n"
@@ -461,11 +438,6 @@ def test_fetch_vendor_calibration_stamps_90deg_from_the_winning_url(tmp_path: Pa
 def test_fetch_vendor_calibration_stamps_real_orientation_regardless_of_hint(
     tmp_path: Path,
 ):
-    """The primary regression this fix targets: the browser capture serial-fetch
-    flow (the household's main onboarding path) never sends an orientation
-    at all, so `orientation` stays its "unknown" default on every call --
-    yet the STORED record must carry the REAL served orientation, not
-    "unknown", regardless of what hint (if any) the caller passed."""
     def fake_open(req, timeout):
         if req.full_url.endswith("_90deg.txt"):
             return b"20 -1\n100 0\n1000 1\n"
@@ -474,7 +446,7 @@ def test_fetch_vendor_calibration_stamps_real_orientation_regardless_of_hint(
     record = vendor.fetch_vendor_calibration(
         model_key="minidsp_umik1",
         serial="700-1234",
-        orientation="unknown",  # the phone flow's literal default
+        orientation="unknown",
         root=tmp_path,
         opener=fake_open,
     )
@@ -482,9 +454,6 @@ def test_fetch_vendor_calibration_stamps_real_orientation_regardless_of_hint(
 
 
 def test_fetch_vendor_calibration_dayton_orientation_unaffected(tmp_path: Path):
-    """Scoped to the minidsp provider branch only -- Dayton iMM-6/UMM-6 have
-    no 0deg/90deg file concept, so fetch_dayton_calibration_text has no
-    orientation parameter at all."""
     def fake_open(req, timeout):
         return b"20 -1\n100 0\n1000 1\n"
 
@@ -495,33 +464,26 @@ def test_fetch_vendor_calibration_dayton_orientation_unaffected(tmp_path: Path):
     assert record.orientation == "unknown"
 
 
-# --- F1: registry-driven label inference -----------------------------------
 def test_model_label_aliases_default_and_unknown():
     assert calibration.model_label_aliases("dayton_imm6") == ["iMM-6"]
     assert calibration.model_label_aliases("minidsp_umik2") == ["umik-2"]
     assert calibration.model_label_aliases("nope") == []  # no crash on unknown
 
 
-# --- measurement-class USB identity (W1) -----------------------------------
-#
-
-
 def test_supported_models_every_entry_declares_usb_ids():
-    """Shape contract."""
     for key, spec in calibration.SUPPORTED_MODELS.items():
         assert "usb_ids" in spec, key
         usb_ids = spec["usb_ids"]
         assert isinstance(usb_ids, tuple), key
         for usb_id in usb_ids:
             assert isinstance(usb_id, str), key
-            # `vid:pid`, lower-case hex — exactly how the kernel writes
-            # /proc/asound/<card>/usbid, which is what bash compares against.
+            # `vid:pid`, lower-case hex: how the kernel writes
+            # /proc/asound/<card>/usbid, which bash compares against.
             assert re.fullmatch(r"[0-9a-f]{4}:[0-9a-f]{4}", usb_id), (key, usb_id)
 
 
 def test_umik2_usb_id_is_the_measured_value():
-    """Measured on the live JTS3 unit 2026-08-18: the mic enumerates as ALSA
-    card `UMIK2` and /proc/asound/UMIK2/usbid holds this value."""
+    """Read from /proc/asound/UMIK2/usbid on a live unit."""
     assert calibration.SUPPORTED_MODELS["minidsp_umik2"]["usb_ids"] == (
         "2752:002b",
     )
@@ -532,14 +494,12 @@ def test_measurement_mic_usb_ids_collects_declared_ids_only():
     assert "2752:002b" in ids
     assert len(ids) == len(set(ids)), "ids must be de-duplicated"
     assert all(usb_id == usb_id.lower() for usb_id in ids)
-    # Models that declare nothing contribute nothing — never a guessed id.
     assert ids == ("2752:002b",)
 
 
 def test_measurement_mic_usb_ids_never_collides_with_the_voice_array():
-    """The exclusion must not be able to reject the XVF3800 voice array. An
-    over-broad measurement registry would leave the speaker deaf, which is a
-    worse failure than not excluding a measurement mic."""
+    """A registry that also matches the XVF3800 voice array would leave the speaker
+    deaf."""
     from jasper.mics import xvf3800
 
     assert not set(calibration.measurement_mic_usb_ids()) & set(
@@ -547,7 +507,6 @@ def test_measurement_mic_usb_ids_never_collides_with_the_voice_array():
     )
 
 
-# --- mic_tier_for_model: correction-envelope trust-tier resolution (#1668 PR-B)
 def test_mic_tier_for_model_known_reference_mics():
     assert calibration.mic_tier_for_model("minidsp_umik1") == "reference"
     assert calibration.mic_tier_for_model("minidsp_umik2") == "reference"
@@ -575,7 +534,6 @@ def test_supported_models_every_entry_declares_a_valid_tier():
         assert spec.get("tier") in MIC_TIERS, key
 
 
-# --- F2: repeat lookup re-uses the stored calibration (no vendor round-trip)
 def test_fetch_vendor_calibration_reuses_stored_record(tmp_path: Path):
     calls = {"n": 0}
 
@@ -597,7 +555,7 @@ def test_fetch_vendor_calibration_reuses_stored_record(tmp_path: Path):
     r2 = vendor.fetch_vendor_calibration(
         model_key="dayton_imm6", serial="cmm31555", root=tmp_path, opener=fake_open,
     )
-    assert calls["n"] == after_first  # repeat lookup did NOT hit the vendor
+    assert calls["n"] == after_first
     assert r2.calibration_id == r1.calibration_id
 
 
@@ -630,13 +588,8 @@ def test_find_stored_calibration_respects_orientation(tmp_path: Path, provider, 
 def test_find_stored_calibration_unknown_query_matches_any_stored_orientation(
     tmp_path: Path,
 ):
-    """Gauge fix (2026-07-24): once the write side (fetch_vendor_calibration)
-    started stamping the REAL served orientation instead of always
-    "unknown", a lookup that still passes the default "unknown" hint (the
-    phone-capture flow, which never declares an orientation) must NOT
-    permanently miss a "0deg"/"90deg"-tagged record — that would silently
-    turn every phone-flow visit into a live vendor re-fetch instead of a
-    cache hit."""
+    """The phone flow never declares an orientation. If "unknown" missed a "0deg"
+    record, every visit would fetch from the vendor again."""
     calibration.store_calibration(
         sign_convention="correction",
         text="20 -1\n1000 0\n20000 1\n", provider="minidsp",
@@ -654,10 +607,6 @@ def test_find_stored_calibration_unknown_query_matches_any_stored_orientation(
 def test_fetch_vendor_calibration_cache_hit_survives_unknown_hint_across_calls(
     tmp_path: Path,
 ):
-    """End-to-end regression guard: a phone-flow-shaped repeat lookup (hint
-    stays "unknown" on every call) must hit the local cache on the SECOND
-    fetch, not re-hit the vendor -- verified by making the opener explode
-    if it is ever called again."""
     call_count = 0
 
     def fake_open(req, timeout):
@@ -682,15 +631,11 @@ def test_fetch_vendor_calibration_cache_hit_survives_unknown_hint_across_calls(
     )
     assert second.orientation == "90deg"
     assert second.calibration_id == first.calibration_id
-    assert call_count == calls_after_first_fetch  # boom() never ran
+    assert call_count == calls_after_first_fetch
 
 
-# --- household-mic persistence: additive content-hash lookup for uploads ----
-# A manual upload is stored with `serial=None` (store_calibration(provider=
-# "manual_upload", ...)), so `find_stored_calibration` above — keyed by
-# serial_hash + model + orientation — can never reach it again. This is the
-# additive counterpart jasper.audio_measurement.household_mic relies on to make an
-# uploaded calibration findable purely from its content hash.
+# An upload has no serial, so `find_stored_calibration` cannot reach it.
+# jasper.audio_measurement.household_mic finds it by content hash.
 def test_find_stored_calibration_by_content_hash_resolves_upload_with_no_serial(
     tmp_path: Path,
 ):
@@ -715,8 +660,6 @@ def test_find_stored_calibration_by_content_hash_resolves_upload_with_no_serial(
 def test_find_stored_calibration_by_content_hash_also_resolves_vendor_records(
     tmp_path: Path,
 ):
-    # Not upload-only: any stored calibration (vendor OR upload) can be
-    # found again purely from its content hash.
     record = calibration.store_calibration(
         sign_convention="correction",
         text="20 -1\n1000 0\n20000 1\n", provider="minidsp",
@@ -739,22 +682,13 @@ def test_find_stored_calibration_by_content_hash_misses_are_none(tmp_path: Path)
     ) is None
 
 
-# --- sign convention: vendor files are RESPONSE curves ----------------------
-#
-# The 2026-07-27 whole-program bug: `fetch_vendor_calibration` stored every
-# vendor file as `sign_convention="correction"`, so the mic's own response was
-# ADDED to each measurement instead of subtracted -- twice the file's value,
-# with the wrong sign. Proof the files are response curves (owner-measured,
-# captures/iloud-comparison-20260727/LINEARIZATION-AGENT-PROMPT.md section 0):
-# for one UMIK-2 the 90-degree file is ~9.4 dB MORE negative at 20 kHz than the
-# 0-degree file, and a mic is less sensitive off-axis at HF. A 90-degree
-# *correction* would have to be strongly positive up there.
+# Vendor files are RESPONSE curves.
+# Stored as "correction", the mic's response would be ADDED to each measurement.
+# Proof, for one UMIK-2: its 90-degree file is ~9.4 dB MORE negative at 20 kHz than
+# its 0-degree file, and a mic is less sensitive off-axis at HF.
 
-# Real miniDSP UMIK shape: a quoted header line, then tab-separated
-# frequency/dB rows. The dB values are the per-band averages the owner
-# measured off the real 0-degree file; the serial in the header is synthetic
-# because a serial identifies a household's hardware and is hashed everywhere
-# else in this module.
+# The real miniDSP UMIK shape: a quoted header line, then tab-separated
+# frequency/dB rows. The serial is synthetic: a serial identifies a household.
 UMIK_0DEG_CAL = (
     '"Sens Factor =-12.07dB, AGain =18dB, SERNO: 7000000"\n'
     "10.054\t-6.6664\n"
@@ -770,8 +704,7 @@ UMIK_0DEG_CORRECTION_DB = [-db for db in UMIK_0DEG_FILE_DB]
 
 
 def test_vendor_fetched_umik_is_stored_as_the_negated_response(tmp_path: Path):
-    """The contract this PR exists to pin: what lands in `correction_db` is
-    the NEGATION of the vendor file, and the record says so."""
+    """`correction_db` is the NEGATION of the vendor file."""
     def fake_open(req, timeout):
         return UMIK_0DEG_CAL.encode("utf-8")
 
@@ -782,16 +715,13 @@ def test_vendor_fetched_umik_is_stored_as_the_negated_response(tmp_path: Path):
 
     assert record.sign_convention == "response"
     assert record.curve.correction_db == pytest.approx(UMIK_0DEG_CORRECTION_DB)
-    # Stated physically, so a future reader can check it without the table:
-    # the mic is 2.45 dB DOWN at 20 kHz, so the correction ADDS 2.45 dB back.
+    # The mic is 2.45 dB DOWN at 20 kHz, so the correction ADDS 2.45 dB.
     assert record.curve.freqs_hz[-1] == 20000.0
     assert record.curve.correction_db[-1] == pytest.approx(2.45)
-    # ... and the file itself is kept verbatim.
     assert Path(record.raw_path).read_text() == UMIK_0DEG_CAL
 
 
 def test_vendor_fetched_dayton_is_also_stored_as_a_response_curve(tmp_path: Path):
-    """Scope decision, recorded as a test: Dayton is on the same convention."""
     def fake_open(req, timeout):
         return b"20 -1\n1000 0\n20000 2\n"
 
@@ -805,22 +735,18 @@ def test_vendor_fetched_dayton_is_also_stored_as_a_response_curve(tmp_path: Path
 
 
 def test_supported_models_declare_a_sign_convention():
-    """Every registry entry states its vendor's convention explicitly."""
     for key, spec in calibration.SUPPORTED_MODELS.items():
         assert spec.get("sign_convention") in ("correction", "response"), key
 
 
 def test_no_repo_caller_leaves_the_calibration_sign_convention_implicit():
-    """Call-site audit: nobody inherits the parser's bare default."""
+    """Nobody inherits the parser's bare default."""
     import ast
 
     repo = Path(__file__).resolve().parents[1]
     sources = sorted((repo / "jasper").rglob("*.py"))
-    # Plus the test modules that read a REAL vendor calibration file off the
-    # laptop corpora — the same wrong-default hazard, and the reason this
-    # ratchet is not scoped to jasper/ alone. (Ordinary test fixtures that
-    # invent two-column text are not in scope: nothing about their sign is a
-    # claim about a real microphone.)
+    # Plus the test modules that read a REAL vendor calibration file. Invented
+    # two-column fixtures make no claim about a real microphone's sign.
     sources += [
         repo / "tests" / "_flat_lin_corpus.py",
         repo / "tests" / "test_audio_measurement_program_analysis.py",
