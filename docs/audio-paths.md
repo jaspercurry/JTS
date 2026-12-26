@@ -339,7 +339,7 @@ Assistant audio enters the same DSP path as music, so a fixed provider PCM
 level would ignore how the user currently listens. One owner compensates: the
 pre-DSP TTS mix boundary in `jasper-fanin`. What follows is the cross-process
 contract; the reference/held-content algorithm itself lives in
-`rust/jasper-tts-protocol/src/loudness.rs` and `rust/jasper-fanin/src/tts.rs`
+`rust/jasper-tts-protocol/src/loudness.rs` and `rust/jasper-tts-protocol/src/mixer.rs`
 and is not restated here.
 
 **What Python sends fan-in over `/run/jasper-fanin/tts.sock`:**

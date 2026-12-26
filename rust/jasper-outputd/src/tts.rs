@@ -10,7 +10,7 @@
 //! publish, because the AEC reference must equal the final DAC content, TTS included.
 //!
 //! The wire protocol and the server half live in `jasper-tts-protocol`, shared with
-//! `rust/jasper-fanin/src/tts.rs`, so `jasper-voice` speaks one protocol and the
+//! `rust/jasper-tts-protocol/src/mixer.rs`, so `jasper-voice` speaks one protocol and the
 //! reconciler only flips the socket path. Outputd reads `VOLUME_CONTEXT` with a
 //! post-DSP mix stage: it honors mute and live canonical-volume changes and zeroes
 //! Camilla's downstream compensation. `PREPARE_ASSISTANT` carries the turn-start

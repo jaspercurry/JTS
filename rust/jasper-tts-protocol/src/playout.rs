@@ -1,11 +1,9 @@
-//! Fan-in assistant/cue playout ledger: the per-segment accounting behind the
-//! `FLUSH_SYNC` barge-in acknowledgement. In the solo topology TTS is mixed here,
-//! before CamillaDSP, and `jasper-outputd` sees only the summed program, so the ledger
-//! has to live here.
+//! Assistant/cue playout ledger: the per-segment accounting behind the `FLUSH_SYNC`
+//! barge-in acknowledgement.
 //!
 //! ## What "played" means
 //!
-//! A frame counts as "played" the instant [`crate::tts::TtsMixer::mix_period`] pops it
+//! A frame counts as "played" the instant [`crate::mixer::TtsMixer::mix_period`] pops it
 //! into the program sum bound for Ring A. That pop is paced by the ring publish, which
 //! blocks while Ring A is full, so the count is DAC-rate-paced, NOT a queued-frame
 //! estimate. With no reader attached the publish free-runs on `PeriodPacer` at nominal
@@ -14,7 +12,7 @@
 //! It OVER-reads true acoustic playout by the depth of everything downstream of the
 //! commit:
 //!
-//! - Ring A, 4 slots × [`crate::config::RING_SLOT_FRAMES`] = 512 frames ≈ 10.7 ms;
+//! - Ring A, 4 slots × 128 frames = 512 frames ≈ 10.7 ms;
 //! - one CamillaDSP chunk of 128 frames
 //!   (`jasper.fanin.coupling.RING_CAMILLA_GEOMETRY`), 2.7 ms;
 //! - Ring B, 2 slots = 256 frames ≈ 5.3 ms;
@@ -30,7 +28,7 @@
 
 use std::collections::VecDeque;
 
-use jasper_tts_protocol::SegmentKind;
+use crate::SegmentKind;
 
 /// Backstop against a flood of never-ended segments. A segment is pruned once it is
 /// fully played AND ended, so the ledger typically holds one.
@@ -74,7 +72,7 @@ impl Segment {
     }
 }
 
-/// Per-segment playout accounting for the solo fan-in TTS path.
+/// Per-segment playout accounting.
 ///
 /// Two monotonic watermarks on one FIFO timeline: `queued_total` (frames accepted onto
 /// the audio queue) and `played_total` (frames popped into the program). A segment

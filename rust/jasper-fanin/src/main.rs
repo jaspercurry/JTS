@@ -14,10 +14,8 @@ mod lane_clock;
 mod lane_resampler;
 mod mixer;
 mod output_clock;
-mod playout;
 mod source_notify;
 mod state;
-mod tts;
 mod usb_clock;
 
 use std::path::PathBuf;
@@ -30,6 +28,7 @@ use jasper_pcm::SAMPLE_RATE;
 use jasper_tts_protocol::assistant_reference;
 use jasper_tts_protocol::flush::MAX_PENDING_FRAMES;
 use jasper_tts_protocol::loudness::AssistantLoudnessConfig;
+use jasper_tts_protocol::mixer::{spawn_tts_server, tts_channels, TtsInput};
 use log::{error, info, warn};
 
 use crate::config::{
@@ -37,7 +36,6 @@ use crate::config::{
 };
 use crate::mixer::Mixer;
 use crate::state::StateServer;
-use crate::tts::{spawn_tts_server, tts_channels, TtsInput};
 
 pub(crate) use jasper_daemon::{ConfigClassError, EXIT_CONFIG};
 
@@ -135,6 +133,7 @@ fn run() -> Result<()> {
     let (tts_tx, tts_rx, tts_flush_tx, tts_flush_rx, tts_metrics, epoch) =
         tts_channels(MAX_PENDING_FRAMES);
     spawn_tts_server(
+        EVENT_PREFIX,
         PathBuf::from(TTS_SOCKET_PATH),
         tts_tx,
         tts_flush_tx,
@@ -142,6 +141,7 @@ fn run() -> Result<()> {
         tts_metrics.clone(),
     )?;
     let tts_input = TtsInput {
+        daemon: EVENT_PREFIX,
         rx: tts_rx,
         flush_rx: tts_flush_rx,
         metrics: tts_metrics.clone(),

@@ -34,13 +34,13 @@ use log::{info, warn};
 use jasper_ring::{Geometry, RingWriter, PROGRAM_RING_SLOTS, SAMPLE_FORMAT_S32LE};
 
 use jasper_resampler::RMS_DBFS_FLOOR;
+use jasper_tts_protocol::mixer::{TtsInput, TtsMixer};
 
 use crate::config::{
     Config, INPUT_LANES, MEASUREMENT_LANE, PERIOD_FRAMES, RING_PATH, RING_SLOT_FRAMES,
     TTS_DUCK_ATTACK_MS, TTS_DUCK_RELEASE_MS,
 };
 use crate::lane_clock::SteeredLane;
-use crate::tts::{TtsInput, TtsMixer};
 
 use direct_capture::DirectLane;
 pub use direct_capture::DirectObservability;
@@ -846,12 +846,12 @@ mod tests {
 
     use jasper_ring::{RingReader, SlotRead};
     use jasper_tts_protocol::loudness::{gain_db_to_linear, AssistantLoudnessConfig};
+    use jasper_tts_protocol::mixer::tts_channels;
     use jasper_tts_protocol::{flush::QueuedFlush, QueuedTtsCommand, TtsCommand};
     use std::sync::atomic::AtomicU64 as TestAtomicU64;
     use std::sync::mpsc::SyncSender;
 
     use crate::lane_resampler::{DecayParams, LaneResampler};
-    use crate::tts::tts_channels;
 
     static RING_MIXER_TEST_SEQ: TestAtomicU64 = TestAtomicU64::new(0);
 
@@ -918,6 +918,7 @@ mod tests {
     ) {
         let (tx, rx, flush_tx, flush_rx, metrics, _epoch) = tts_channels(48_000);
         let mixer = TtsMixer::new(TtsInput {
+            daemon: "fanin",
             rx,
             flush_rx,
             metrics,

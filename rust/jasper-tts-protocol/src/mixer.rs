@@ -2,12 +2,9 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-//! Pre-DSP TTS IPC.
-//!
-//! The wire protocol matches `jasper-outputd`'s TTS socket, so Python keeps one playout
-//! implementation. Fan-in accepts 48 kHz stereo S32_LE TTS/cue audio, applies the
-//! shared peak-capped assistant gain policy, and mixes it into the program before
-//! CamillaDSP performs crossover/protection.
+//! The assistant mixer: accepts 48 kHz stereo S32_LE speech and cue audio from the
+//! assistant socket, applies the peak-capped assistant gain, and adds it to one period
+//! of the program.
 
 use std::collections::VecDeque;
 use std::os::unix::net::UnixStream;
@@ -20,18 +17,18 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use log::{info, warn};
 
-use crate::playout::{frames_to_ms, PlayoutEvent, PlayoutLedger};
-use jasper_pcm::{CHANNELS, SAMPLE_RATE};
-use jasper_tts_protocol::flush::{self, FlushEvent, FlushSummary, QueuedFlush};
-use jasper_tts_protocol::loudness::{
+use crate::flush::{self, FlushEvent, FlushSummary, QueuedFlush};
+use crate::loudness::{
     apply_gain, gain_db_to_linear, linear_to_db, sanitize_tts_gain_db, AssistantGainDecision,
     AssistantLoudness, AssistantLoudnessConfig, AssistantProfile, GainRamp, HeldLoudnessReference,
     LoudnessCell, SegmentKind, DEFAULT_TTS_GAIN_DB, MIN_TTS_GAIN_DB,
 };
-use jasper_tts_protocol::{
+use crate::playout::{frames_to_ms, PlayoutEvent, PlayoutLedger};
+use crate::{
     command_name, serve_client, QueuedTtsCommand, TtsCommand, TtsCommandSink, TtsServerCounters,
     VolumeContext, TTS_FRAME_DEADLINE,
 };
+use jasper_pcm::{CHANNELS, SAMPLE_RATE};
 
 // Must stay above voice's `JASPER_IDLE_TIMEOUT_SEC` (default 20 s): fan-in sees only
 // the one-shot duck IPC, not the provider turn state, so a shorter TTL could un-duck
@@ -49,7 +46,7 @@ pub struct TtsMetrics {
     pending_frames: Arc<AtomicU64>,
     max_pending_frames: Arc<AtomicU64>,
     budget_frames: Arc<AtomicU64>,
-    pub(crate) counters: TtsServerCounters,
+    pub counters: TtsServerCounters,
     stale_commands_dropped: Arc<AtomicU64>,
     program_duck_active: Arc<AtomicBool>,
     flush_requests: Arc<AtomicU64>,
@@ -61,7 +58,7 @@ pub struct TtsMetrics {
     starved_long_frames: Arc<AtomicU64>,
     boundary_gap_runs: Arc<AtomicU64>,
     boundary_gap_frames: Arc<AtomicU64>,
-    pub(crate) loudness: Arc<LoudnessCell>,
+    pub loudness: Arc<LoudnessCell>,
 }
 
 impl TtsMetrics {
@@ -107,14 +104,14 @@ impl TtsMetrics {
 
     /// Missing-PCM runs within one segment, sub-period tails included, of at most
     /// [`STARVED_DROPOUT_MAX_MS`].
-    pub(crate) fn mark_starved_run(&self, frames: u64) {
+    pub fn mark_starved_run(&self, frames: u64) {
         self.starved_runs.fetch_add(1, Ordering::Relaxed);
         self.starved_frames.fetch_add(frames, Ordering::Relaxed);
         self.starved_max_run_frames
             .fetch_max(frames, Ordering::Relaxed);
     }
 
-    pub(crate) fn mark_starved_long_run(&self, frames: u64) {
+    pub fn mark_starved_long_run(&self, frames: u64) {
         self.starved_long_runs.fetch_add(1, Ordering::Relaxed);
         self.starved_long_frames
             .fetch_add(frames, Ordering::Relaxed);
@@ -142,7 +139,7 @@ impl TtsMetrics {
 
     /// Missing PCM between different segments, ordinary utterance waits included: the
     /// mixer cannot infer their cause.
-    pub(crate) fn mark_boundary_gap(&self, frames: u64) {
+    pub fn mark_boundary_gap(&self, frames: u64) {
         self.boundary_gap_runs.fetch_add(1, Ordering::Relaxed);
         self.boundary_gap_frames
             .fetch_add(frames, Ordering::Relaxed);
@@ -156,20 +153,20 @@ impl TtsMetrics {
         self.boundary_gap_frames.load(Ordering::Relaxed)
     }
 
-    pub(crate) fn mark_pending(&self, frames: u64) {
+    pub fn mark_pending(&self, frames: u64) {
         self.pending_frames.store(frames, Ordering::Relaxed);
         fetch_max(&self.max_pending_frames, frames);
     }
 
-    pub(crate) fn mark_stale_command_dropped(&self) {
+    pub fn mark_stale_command_dropped(&self) {
         self.stale_commands_dropped.fetch_add(1, Ordering::Relaxed);
     }
 
-    pub(crate) fn mark_program_duck_active(&self, active: bool) {
+    pub fn mark_program_duck_active(&self, active: bool) {
         self.program_duck_active.store(active, Ordering::Relaxed);
     }
 
-    pub(crate) fn mark_flush(&self, requests: usize, frames: u64) {
+    pub fn mark_flush(&self, requests: usize, frames: u64) {
         self.flush_requests
             .fetch_add(requests as u64, Ordering::Relaxed);
         self.flushed_frames.fetch_add(frames, Ordering::Relaxed);
@@ -177,6 +174,8 @@ impl TtsMetrics {
 }
 
 pub struct TtsInput {
+    /// The name that starts this mixer's journal events.
+    pub daemon: &'static str,
     pub rx: Receiver<QueuedTtsCommand>,
     pub flush_rx: Receiver<QueuedFlush>,
     pub metrics: TtsMetrics,
@@ -198,6 +197,7 @@ pub type TtsChannelBundle = (
 );
 
 pub struct TtsMixer {
+    daemon: &'static str,
     rx: Receiver<QueuedTtsCommand>,
     flush_rx: Receiver<QueuedFlush>,
     metrics: TtsMetrics,
@@ -238,6 +238,7 @@ impl TtsMixer {
         let mut loudness = AssistantLoudness::new(input.assistant_loudness);
         loudness.set_held_assistant(input.assistant_reference);
         Self {
+            daemon: input.daemon,
             rx: input.rx,
             flush_rx: input.flush_rx,
             metrics: input.metrics,
@@ -453,7 +454,8 @@ impl TtsMixer {
                     self.metrics.mark_starved_run(frames);
                     if ms >= STARVED_LOG_MIN_MS {
                         warn!(
-                            "event=fanin.tts_starved frames={} ms={} segment={} queued_frames_at_resume={}",
+                            "event={}.tts_starved frames={} ms={} segment={} queued_frames_at_resume={}",
+                            self.daemon,
                             frames,
                             ms,
                             self.starved_run_segment,
@@ -472,7 +474,8 @@ impl TtsMixer {
     fn apply_volume_context(&mut self, context: VolumeContext) {
         if self.loudness.update_volume_context(context) {
             info!(
-                "event=fanin.volume_context canonical_db={:.1} downstream_db={:.1} tts_envelope_lufs={:.1} muted={} stamp_boot_ns={}",
+                "event={}.volume_context canonical_db={:.1} downstream_db={:.1} tts_envelope_lufs={:.1} muted={} stamp_boot_ns={}",
+                self.daemon,
                 context.canonical_db,
                 context.downstream_db,
                 context.tts_envelope_lufs,
@@ -482,7 +485,8 @@ impl TtsMixer {
         } else {
             self.volume_context_rejected += 1;
             warn!(
-                "event=fanin.volume_context_rejected reason=stale_or_invalid incoming_stamp_boot_ns={} accepted_stamp_boot_ns={}",
+                "event={}.volume_context_rejected reason=stale_or_invalid incoming_stamp_boot_ns={} accepted_stamp_boot_ns={}",
+                self.daemon,
                 context.stamp_boot_ns,
                 self.loudness
                     .current_volume_context()
@@ -506,7 +510,8 @@ impl TtsMixer {
                 self.metrics.mark_stale_command_dropped();
                 if !queued.command.is_audio() {
                     warn!(
-                        "event=fanin.tts_command_dropped reason=stale_epoch command={} epoch={} active_epoch={}",
+                        "event={}.tts_command_dropped reason=stale_epoch command={} epoch={} active_epoch={}",
+                        self.daemon,
                         command_name(&queued.command),
                         queued.epoch,
                         self.active_epoch
@@ -525,7 +530,8 @@ impl TtsMixer {
                     {
                         self.metrics.counters.mark_dropped_audio(incoming_frames);
                         warn!(
-                            "event=fanin.tts_command_dropped reason=pending_budget_exceeded command=audio epoch={} frames={} pending_frames={} budget_frames={}",
+                            "event={}.tts_command_dropped reason=pending_budget_exceeded command=audio epoch={} frames={} pending_frames={} budget_frames={}",
+                            self.daemon,
                             queued.epoch,
                             incoming_frames,
                             self.pending_frames(),
@@ -573,14 +579,15 @@ impl TtsMixer {
                     self.ledger.flush();
                     self.metrics.mark_flush(1, frames);
                     info!(
-                        "event=fanin.tts_flush requests=1 pending_frames={} flushed_frames={}",
-                        frames, frames
+                        "event={}.tts_flush requests=1 pending_frames={} flushed_frames={}",
+                        self.daemon, frames, frames
                     );
                 }
                 TtsCommand::ProgramDuckOn => {
                     if !self.program_duck_active {
                         info!(
-                            "event=fanin.program_duck on=true gain_db={:.1}",
+                            "event={}.program_duck on=true gain_db={:.1}",
+                            self.daemon,
                             linear_to_db(self.program_duck_gain)
                         );
                     }
@@ -590,7 +597,7 @@ impl TtsMixer {
                 }
                 TtsCommand::ProgramDuckOff => {
                     if self.program_duck_active {
-                        info!("event=fanin.program_duck on=false");
+                        info!("event={}.program_duck on=false", self.daemon);
                     }
                     self.program_duck_active = false;
                     self.program_duck_last_refresh = None;
@@ -682,7 +689,8 @@ impl TtsMixer {
             return;
         }
         info!(
-            "event=fanin.program_duck on=false reason=idle_ttl idle_ms={}",
+            "event={}.program_duck on=false reason=idle_ttl idle_ms={}",
+            self.daemon,
             idle.as_millis()
         );
         self.program_duck_active = false;
@@ -694,7 +702,7 @@ impl TtsMixer {
         self.assistant_segment_playback = None;
         let decision = Arc::new(self.loudness.decide_gain(profile));
         let gain_db = decision.final_gain_db;
-        log_assistant_loudness_decision(kind, &decision);
+        log_assistant_loudness_decision(self.daemon, kind, &decision);
         self.active_segment_gain_db = Some(gain_db);
         self.active_segment_kind = Some(kind);
         self.active_segment_decision = Some(decision);
@@ -726,7 +734,8 @@ impl TtsMixer {
             return;
         };
         info!(
-            "event=fanin.assistant_reference.updated speaker_lufs={:.1} canonical_db={:.1} calibration_offset_lu={:.1}",
+            "event={}.assistant_reference.updated speaker_lufs={:.1} canonical_db={:.1} calibration_offset_lu={:.1}",
+            self.daemon,
             reference.speaker_lufs,
             reference.canonical_db,
             reference.calibration_offset_lu,
@@ -771,8 +780,8 @@ impl TtsMixer {
         self.metrics.mark_pending(0);
         let summary = flush_summary(requests, pending, flushed, events);
         info!(
-            "event=fanin.tts_flush requests={} pending_frames={} flushed_frames={} segments={} max_audio_played_ms={}",
-            requests, pending, flushed, summary.segments, summary.max_audio_played_ms,
+            "event={}.tts_flush requests={} pending_frames={} flushed_frames={} segments={} max_audio_played_ms={}",
+            self.daemon, requests, pending, flushed, summary.segments, summary.max_audio_played_ms,
         );
         for ack in ack_txs {
             let _ = ack.send(summary.clone());
@@ -821,6 +830,7 @@ struct AssistantSegmentPlayback {
 }
 
 pub fn spawn_tts_server(
+    daemon: &'static str,
     path: PathBuf,
     tx: SyncSender<QueuedTtsCommand>,
     flush_tx: SyncSender<QueuedFlush>,
@@ -828,11 +838,14 @@ pub fn spawn_tts_server(
     metrics: TtsMetrics,
 ) -> Result<()> {
     let slots = metrics.counters.slots().clone();
-    let sink = tts_sink(tx, epoch, &metrics);
-    jasper_tts_protocol::serve("fanin", &path, slots, move |stream| {
+    let sink = tts_sink(daemon, tx, epoch, &metrics);
+    crate::serve(daemon, &path, slots, move |stream| {
         handle_tts_client(stream, &sink, &flush_tx, TTS_FRAME_DEADLINE)
     })?;
-    info!("event=fanin.tts_socket.listening path={}", path.display());
+    info!(
+        "event={daemon}.tts_socket.listening path={}",
+        path.display()
+    );
     Ok(())
 }
 
@@ -843,12 +856,13 @@ pub fn tts_channels(max_pending_frames: u64) -> TtsChannelBundle {
 }
 
 fn tts_sink(
+    daemon: &'static str,
     tx: SyncSender<QueuedTtsCommand>,
     epoch: Arc<AtomicU64>,
     metrics: &TtsMetrics,
 ) -> TtsCommandSink {
     TtsCommandSink {
-        daemon: "fanin",
+        daemon,
         tx,
         epoch,
         counters: metrics.counters.clone(),
@@ -919,9 +933,13 @@ impl std::fmt::Display for LufsOrDash {
     }
 }
 
-fn log_assistant_loudness_decision(kind: SegmentKind, decision: &AssistantGainDecision) {
+fn log_assistant_loudness_decision(
+    daemon: &str,
+    kind: SegmentKind,
+    decision: &AssistantGainDecision,
+) {
     info!(
-        "event=fanin.assistant_loudness kind={} provider={} model={} voice={} reference={} calibrated={} confidence={:.2} baseline_lufs={:.1} target_lufs={:.1} target_speaker_lufs={} envelope_offset_lu={} source_lufs={:.1} source_peak_dbfs={:.1} requested_gain_db={:.1} peak_cap_gain_db={:.1} final_gain_db={:.1} reason={}",
+        "event={daemon}.assistant_loudness kind={} provider={} model={} voice={} reference={} calibrated={} confidence={:.2} baseline_lufs={:.1} target_lufs={:.1} target_speaker_lufs={} envelope_offset_lu={} source_lufs={:.1} source_peak_dbfs={:.1} requested_gain_db={:.1} peak_cap_gain_db={:.1} final_gain_db={:.1} reason={}",
         kind.as_str(),
         decision.provider.as_deref().unwrap_or("-"),
         decision.model.as_deref().unwrap_or("-"),
@@ -952,7 +970,7 @@ mod tests {
     use std::sync::Once;
     use std::thread;
 
-    use jasper_tts_protocol::read_command;
+    use crate::read_command;
 
     /// One i16 LSB at spine scale.
     const I16_STEP: i64 = 1 << 16;
@@ -1007,7 +1025,7 @@ mod tests {
         metrics: &TtsMetrics,
     ) -> (UnixStream, thread::JoinHandle<()>) {
         let (client, server) = UnixStream::pair().unwrap();
-        let sink = tts_sink(tx.clone(), Arc::clone(epoch), metrics);
+        let sink = tts_sink("fanin", tx.clone(), Arc::clone(epoch), metrics);
         let flush_tx = flush_tx.clone();
         let handle = thread::spawn(move || {
             handle_tts_client(server, &sink, &flush_tx, TEST_FRAME_DEADLINE);
@@ -1087,6 +1105,7 @@ mod tests {
     fn tts_mixer_uses_loudness_for_implicit_segment_and_mixes_period() {
         let (tx, rx, flush_tx, flush_rx, metrics, _epoch) = tts_channels(48_000);
         let mut mixer = TtsMixer::new(TtsInput {
+            daemon: "fanin",
             rx,
             flush_rx,
             metrics: metrics.clone(),
@@ -1136,6 +1155,7 @@ mod tests {
         ) {
             let (tx, rx, flush_tx, flush_rx, metrics, _epoch) = tts_channels(48_000);
             let mixer = TtsMixer::new(TtsInput {
+                daemon: "fanin",
                 rx,
                 flush_rx,
                 metrics,
@@ -1203,6 +1223,7 @@ mod tests {
     fn tts_mixer_uses_profiled_segment_gain() {
         let (tx, rx, _flush_tx, flush_rx, metrics, _epoch) = tts_channels(48_000);
         let mut mixer = TtsMixer::new(TtsInput {
+            daemon: "fanin",
             rx,
             flush_rx,
             metrics: metrics.clone(),
@@ -1267,6 +1288,7 @@ mod tests {
     fn new_segment_peak_cap_applies_to_every_frame_during_gain_ramp() {
         let (tx, rx, _flush_tx, flush_rx, metrics, _epoch) = tts_channels(48_000);
         let mut mixer = TtsMixer::new(TtsInput {
+            daemon: "fanin",
             rx,
             flush_rx,
             metrics,
@@ -1347,6 +1369,7 @@ mod tests {
         let (tx, rx, _flush_tx, flush_rx, metrics, _epoch) = tts_channels(12_000);
         let (reference_tx, reference_rx) = mpsc::channel();
         let mut mixer = TtsMixer::new(TtsInput {
+            daemon: "fanin",
             rx,
             flush_rx,
             metrics,
@@ -1452,6 +1475,7 @@ mod tests {
         let (tx, rx, _flush_tx, flush_rx, metrics, _epoch) = tts_channels(12_000);
         let (reference_tx, reference_rx) = mpsc::channel();
         let mut mixer = TtsMixer::new(TtsInput {
+            daemon: "fanin",
             rx,
             flush_rx,
             metrics,
@@ -1542,6 +1566,7 @@ mod tests {
         let (tx, rx, _flush_tx, flush_rx, metrics, _epoch) = tts_channels(12_000);
         let (reference_tx, reference_rx) = mpsc::channel();
         let mut mixer = TtsMixer::new(TtsInput {
+            daemon: "fanin",
             rx,
             flush_rx,
             metrics,
@@ -1624,6 +1649,7 @@ mod tests {
             calibration_offset_lu: 0.5,
         };
         let mut mixer = TtsMixer::new(TtsInput {
+            daemon: "fanin",
             rx,
             flush_rx,
             metrics: metrics.clone(),
@@ -1668,6 +1694,7 @@ mod tests {
         let (tx, rx, _flush_tx, flush_rx, metrics, _epoch) = tts_channels(12_000);
         let (reference_tx, reference_rx) = mpsc::channel();
         let mut mixer = TtsMixer::new(TtsInput {
+            daemon: "fanin",
             rx,
             flush_rx,
             metrics,
@@ -1731,6 +1758,7 @@ mod tests {
     fn flush_sync_ack_reports_pending_frames() {
         let (tx, rx, flush_tx, flush_rx, metrics, _epoch) = tts_channels(48_000);
         let mut mixer = TtsMixer::new(TtsInput {
+            daemon: "fanin",
             rx,
             flush_rx,
             metrics,
@@ -1771,6 +1799,7 @@ mod tests {
         const PERIOD_MS: u64 = 100;
         let (tx, rx, flush_tx, flush_rx, metrics, _epoch) = tts_channels(96_000);
         let mut mixer = TtsMixer::new(TtsInput {
+            daemon: "fanin",
             rx,
             flush_rx,
             metrics,
@@ -1840,6 +1869,7 @@ mod tests {
     fn program_duck_command_marks_period_active_until_restore() {
         let (tx, rx, _flush_tx, flush_rx, metrics, _epoch) = tts_channels(48_000);
         let mut mixer = TtsMixer::new(TtsInput {
+            daemon: "fanin",
             rx,
             flush_rx,
             metrics: metrics.clone(),
@@ -1872,6 +1902,7 @@ mod tests {
     fn one_shot_duck_client_close_does_not_release_before_restore() {
         let (tx, rx, flush_tx, flush_rx, metrics, epoch) = tts_channels(48_000);
         let mut mixer = TtsMixer::new(TtsInput {
+            daemon: "fanin",
             rx,
             flush_rx,
             metrics: metrics.clone(),
@@ -1920,6 +1951,7 @@ mod tests {
     fn flush_sync_dead_client_exit_does_not_own_duck_release() {
         let (tx, rx, flush_tx, flush_rx, metrics, epoch) = tts_channels(48_000);
         let mut mixer = TtsMixer::new(TtsInput {
+            daemon: "fanin",
             rx,
             flush_rx,
             metrics: metrics.clone(),
@@ -1972,6 +2004,7 @@ mod tests {
     fn program_duck_audio_refresh_keeps_idle_ttl_alive() {
         let (tx, rx, _flush_tx, flush_rx, metrics, _epoch) = tts_channels(48_000);
         let mut mixer = TtsMixer::new(TtsInput {
+            daemon: "fanin",
             rx,
             flush_rx,
             metrics: metrics.clone(),
@@ -2007,6 +2040,7 @@ mod tests {
     fn program_duck_idle_ttl_waits_for_zero_pending_frames() {
         let (tx, rx, _flush_tx, flush_rx, metrics, _epoch) = tts_channels(48_000);
         let mut mixer = TtsMixer::new(TtsInput {
+            daemon: "fanin",
             rx,
             flush_rx,
             metrics: metrics.clone(),
@@ -2046,6 +2080,7 @@ mod tests {
     fn program_duck_auto_releases_after_idle_ttl_without_audio() {
         let (tx, rx, _flush_tx, flush_rx, metrics, _epoch) = tts_channels(48_000);
         let mut mixer = TtsMixer::new(TtsInput {
+            daemon: "fanin",
             rx,
             flush_rx,
             metrics: metrics.clone(),
@@ -2073,6 +2108,7 @@ mod tests {
     fn program_duck_restore_survives_audio_epoch_flush() {
         let (tx, rx, flush_tx, flush_rx, metrics, _epoch) = tts_channels(48_000);
         let mut mixer = TtsMixer::new(TtsInput {
+            daemon: "fanin",
             rx,
             flush_rx,
             metrics,
@@ -2109,6 +2145,7 @@ mod tests {
         capture_logs();
         let (tx, rx, flush_tx, flush_rx, metrics, _epoch) = tts_channels(48_000);
         let mut mixer = TtsMixer::new(TtsInput {
+            daemon: "fanin",
             rx,
             flush_rx,
             metrics: metrics.clone(),
@@ -2144,6 +2181,7 @@ mod tests {
         capture_logs();
         let (tx, rx, flush_tx, flush_rx, metrics, _epoch) = tts_channels(48_000);
         let mut mixer = TtsMixer::new(TtsInput {
+            daemon: "fanin",
             rx,
             flush_rx,
             metrics: metrics.clone(),
@@ -2178,6 +2216,7 @@ mod tests {
     fn stale_content_meter_resume_survives_flush() {
         let (tx, rx, flush_tx, flush_rx, metrics, _epoch) = tts_channels(48_000);
         let mut mixer = TtsMixer::new(TtsInput {
+            daemon: "fanin",
             rx,
             flush_rx,
             metrics,
@@ -2219,6 +2258,7 @@ mod tests {
     ) {
         let (tx, rx, flush_tx, flush_rx, metrics, _epoch) = tts_channels(48_000);
         let mixer = TtsMixer::new(TtsInput {
+            daemon: "fanin",
             rx,
             flush_rx,
             metrics,
@@ -2295,6 +2335,7 @@ mod tests {
     fn a_wide_payload_is_accounted_as_audio_by_the_pending_budget() {
         let (tx, rx, flush_tx, flush_rx, metrics, _epoch) = tts_channels(48_000);
         let mut mixer = TtsMixer::new(TtsInput {
+            daemon: "fanin",
             rx,
             flush_rx,
             metrics: metrics.clone(),
@@ -2329,6 +2370,7 @@ mod tests {
         let (tx, rx, flush_tx, flush_rx, metrics, _epoch) = tts_channels(48_000);
         let probe = metrics.clone();
         let mixer = TtsMixer::new(TtsInput {
+            daemon: "fanin",
             rx,
             flush_rx,
             metrics,

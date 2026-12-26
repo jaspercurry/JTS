@@ -66,7 +66,7 @@ REMOVED_TTS_CEILING_SYMBOLS = (REMOVED_TTS_MAX_SYMBOL, REMOVED_TTS_CLAMP_SYMBOL)
 RUST_TTS_GAIN_FILES = (
     "rust/jasper-tts-protocol/src/loudness.rs",
     "rust/jasper-outputd/src/mixer.rs",
-    "rust/jasper-fanin/src/tts.rs",
+    "rust/jasper-tts-protocol/src/mixer.rs",
     "rust/jasper-outputd/src/assistant_source.rs",
     "rust/jasper-outputd/src/core.rs",
     "rust/jasper-outputd/src/tts.rs",

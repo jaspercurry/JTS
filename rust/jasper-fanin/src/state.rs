@@ -30,13 +30,13 @@ use jasper_daemon::Heartbeat;
 use jasper_pcm::SAMPLE_RATE;
 use jasper_ring::PROGRAM_RING_SLOTS;
 use jasper_tts_protocol::loudness::render_assistant_loudness;
+use jasper_tts_protocol::mixer::TtsMetrics;
 use serde_json::{json, Value};
 
 use crate::config::{PERIOD_FRAMES, RING_PATH, STATE_SOCKET_PATH};
 use crate::lane_resampler::{DecayFrozenReason, LaneResamplerObservability, LatencyMode};
 use crate::mixer::ring_output::RingObservability;
 use crate::mixer::{event_stamp_ms, DirectObservability, LaneObservability, Mixer, ALOOP_SOURCE};
-use crate::tts::TtsMetrics;
 
 /// The timeout defends the single server thread against a client that connects and
 /// never finishes a line.

@@ -9,9 +9,8 @@
 //! speaker, `jasper-outputd` on a bonded multiroom member.
 //!
 //! The crate also owns the K-weighted loudness policy ([`loudness`]), the on-disk
-//! learned assistant reference ([`assistant_reference`]) and the [`flush`] transport.
-//! Ledgers, metrics and mixing stay per-daemon: fan-in reports mix-commit progress,
-//! outputd reports DAC drain progress.
+//! learned assistant reference ([`assistant_reference`]), the [`flush`] transport and
+//! the assistant [`mixer`] that `jasper-fanin` runs.
 
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read};
@@ -29,6 +28,8 @@ use jasper_pcm::CHANNELS;
 pub mod assistant_reference;
 pub mod flush;
 pub mod loudness;
+pub mod mixer;
+mod playout;
 
 /// Payload cap: ~5.5 s of stereo S32 at 48 kHz. A malformed length header cannot OOM
 /// the daemon.
