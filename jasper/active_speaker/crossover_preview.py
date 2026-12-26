@@ -12,6 +12,7 @@ from typing import Any, Mapping
 from jasper.platform.json_fields import as_float, issue as _issue
 from jasper.output.topology import OutputTopology, OutputTopologyError
 from jasper.output.speaker_layout import ADJACENT_PAIRS_BY_MAIN_MODE
+from ._common import CHOOSE_TWEETER_TYPE
 from .design_inputs import resolved_draft_inputs
 from .driver_protection import (
     LOW_LIMIT_DECLARED,
@@ -222,6 +223,9 @@ def _build_crossover(
             _issue(
                 "warning",
                 "low_limit_below_style_default",
+                f"JTS cannot check the {upper_role}'s minimum crossover of "
+                f"{format_protection_hz(upper_limit.frequency_hz)} without its type. {CHOOSE_TWEETER_TYPE}"
+                if upper_style is None else
                 f"The {upper_role}'s minimum crossover of {format_protection_hz(upper_limit.frequency_hz)} is below "
                 f"the {format_protection_hz(style_default_hz)} default for its type. "
                 "Check that it is the maker's published figure.",

@@ -15,6 +15,7 @@ from jasper.platform.json_fields import CodedFieldError, finite_float, issue
 from jasper.output.topology import OutputTopology, SpeakerChannel, SpeakerGroup
 
 from ._common import (
+    CHOOSE_TWEETER_TYPE,
     DriverFields,
     MANUAL_CANDIDATE_FIELDS,
     MANUAL_DRIVER_FIELDS,
@@ -402,8 +403,7 @@ def validate_research_low_limit_plausibility(
             continue
         given = f"The research gives the {role} a minimum crossover of {frequency:g} Hz"
         raise DriverSafetyProfileError(
-            f'{given}, and JTS cannot check it without the driver\'s type. Choose the "High-frequency driver type" in '
-            '"2. Driver details", save, then paste the result again.'
+            f"{given}, and JTS cannot check it without the driver's type. {CHOOSE_TWEETER_TYPE}"
             if style in (None, "", "unspecified") else
             f"{given}, but JTS expects {band[0]:g} to {band[1]:g} Hz for this type. Ask again with the driver's "
             f"datasheet. If you read the figure yourself, type it in {_MINIMUM_CROSSOVER_FIELD}.",

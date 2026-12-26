@@ -51,6 +51,8 @@ DRIVER_RESEARCH_FIELDS = frozenset(MANUAL_DRIVER_FIELDS) | {
 }
 REIMPORT_RESEARCH = "; import the research again at /sound/speaker/ with the current prompt"
 MINIMUM_CROSSOVER_LABEL = "Minimum crossover (Hz)"
+#: A save that changes the type drops the loaded research, so the last step is part of it.
+CHOOSE_TWEETER_TYPE = 'Choose the "High-frequency driver type" in "2. Driver details", save, then paste the result again.'
 MANUAL_CANDIDATE_FIELDS = {
     "between_roles", "frequency_hz", "filter_type", "slope_db_per_octave",
     "confidence", "rationale", "warnings", "lower_polarity", "upper_polarity",
