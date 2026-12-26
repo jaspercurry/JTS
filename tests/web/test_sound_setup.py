@@ -3885,6 +3885,28 @@ def test_a_pair_shares_a_card_while_its_typed_values_are_equal(tmp_path, monkeyp
         'left:woofer:rear': 'left:woofer'}
 
 
+def test_a_shared_card_says_that_an_older_import_differs_until_a_save_makes_it_one_set(tmp_path, monkeypatch):
+    from tests.active_speaker_fixtures import standard_design_draft
+    from tests.web.test_correction_crossover_endpoints import _seed_baseline_apply_environment
+
+    _seed_baseline_apply_environment(monkeypatch, tmp_path)
+    topology = build_speaker_layout(mono_output_topology(), dict(layout='stereo', crossover='active', channels=2, cardioid=False))
+    save_output_topology(topology)
+    draft = standard_design_draft(topology)
+    next(row for row in draft['driver_research']['drivers'] if row['target_id'] == 'right:tweeter')['recommended_highpass_hz'] = 3000
+    (tmp_path / 'design_draft.json').write_text(json.dumps(draft))
+
+    def tweeters():
+        view = sound_speaker_setup.load_setup_view()['draft']
+        targets = [target for target in view['targets'] if target['role'] == 'tweeter']
+        return [target['target_id'] for target in view['targets'] if 'note' in target], {
+            target['values']['recommended_highpass_hz'] for target in targets}
+
+    assert tweeters() == (['left:tweeter'], {2500, 3000})
+    sound_speaker_setup.save_details({'operator_inputs': draft['operator_inputs'], 'manual_settings': {}})
+    assert tweeters() == ([], {3000})
+
+
 def test_setup_opens_a_high_pass_without_its_owner_in_its_driver_card(tmp_path, monkeypatch):
     setup, _topology, inputs, _research, path = _stored_setup(tmp_path, monkeypatch, stereo=False)
     _store(path, rows=[{'role': 'tweeter', 'target_id': 'mono:tweeter', 'required_protection_filters': [

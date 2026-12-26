@@ -146,13 +146,17 @@ def _cardioid_view(topology, profile: Mapping[str, Any] | None) -> dict[str, Any
 
 def _share_cards(topology, targets: list[dict[str, Any]], manual: Mapping[str, Any]) -> None:
     """One card holds both sides of a pair while nothing that a person typed differs (ADR-0477): the right side names
-    the card of the left one. A rear woofer names the card that fills what is left empty in its own."""
+    the card of the left one, which says if an older import gave the two sides different values. A rear woofer names
+    the card that fills what is left empty in its own."""
     by_id, rows = {target["target_id"]: target for target in targets}, drivers_by_target(manual)
 
     def typed(target: Mapping[str, Any]) -> tuple[Any, ...]:
         row = rows.get(target["target_id"], {})
         return (target["model"], target["driver_style"],
                 {key: value for key, value in row.items() if key not in ("target_id", "role", "source")})
+
+    def values(target: Mapping[str, Any]) -> dict[str, Any]:
+        return {key: value for key, value in target["values"].items() if key not in ("target_id", "notes", "sources")}
 
     left = next((group.id for group in topology.speaker_groups if group.kind == "left"), "")
     for group in topology.speaker_groups:
@@ -163,6 +167,9 @@ def _share_cards(topology, targets: list[dict[str, Any]], manual: Mapping[str, A
             if group.kind == "right" and target and card and typed(target) == typed(card):
                 target["same_as"] = card["target_id"]
                 card["label"] = target["label"].replace(group.label, "Both speakers", 1)
+                if values(target) != values(card):
+                    card["note"] = ("The research has different values for the two speakers. This card shows those of the "
+                                    "left one. Press “Save details” to use one set for both.")
             elif channel.output_variant == "rear" and target and front:
                 target["front"] = front.get("same_as") or front["target_id"]
 

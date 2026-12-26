@@ -244,7 +244,8 @@ def test_prompt_contains_drivers_and_build_notes_without_typed_limits() -> None:
     assert "17439" not in prompt
     assert "fingerprint" not in prompt
     assert "operator_declared_context" not in prompt
-    assert json.loads(_prompt_targets_block(prompt)) == context
+    asked = [{key: value for key, value in target.items() if key != "outputs"} for target in context["targets"]]
+    assert json.loads(_prompt_targets_block(prompt)) == {**context, "targets": asked}
     assert context["build_notes"] == _operator_inputs()["notes"]
     assert [target["target_id"] for target in context["targets"]] == [
         "mono:woofer", "mono:tweeter",
@@ -656,6 +657,43 @@ def test_stereo_research_request_uses_exact_target_models() -> None:
         target["target_id"]: target["manufacturer_and_model"]
         for target in request["targets"]
     } == _stereo_operator_inputs()["target_models"]
+
+
+@pytest.mark.parametrize("first_hz,second_hz", [(None, 6000), (6000, None), (5000, 6000), (6000, 5000)])
+def test_a_pair_asks_once_for_its_driver_and_stores_one_set_of_numbers_for_both(first_hz, second_hz) -> None:
+    """Of two answers for one driver, the one with the higher minimum crossover stays whole."""
+    topology = _stereo_topology()
+    inputs = {"target_models": {"left:woofer": "W6", "right:woofer": "W6", "left:tweeter": "T1", "right:tweeter": " t1"}}
+    request = build_driver_research_context(topology, inputs)
+    assert [target["target_id"] for target in request["targets"]] == ["left:woofer", "left:tweeter"]
+    research = _research_result(request)
+    tweeter = research["drivers"].pop()
+    research["drivers"] += [
+        {**tweeter, "target_id": target_id, "recommended_highpass_hz": hz, "sensitivity_db_2v83_1m": hz / 100}
+        for target_id, hz in (("left:tweeter", first_hz), ("right:tweeter", second_hz)) if hz]
+    draft = build_design_draft(topology, driver_research=research, operator_inputs=inputs)
+    rows = {row.pop("target_id"): row for row in deepcopy(draft["driver_research"]["drivers"])}
+    assert set(rows) == set(inputs["target_models"])
+    assert rows["left:woofer"] == rows["right:woofer"]
+    assert rows["left:tweeter"] == rows["right:tweeter"]
+    assert (rows["left:tweeter"]["recommended_highpass_hz"], rows["left:tweeter"]["sensitivity_db_2v83_1m"]) == (6000, 60)
+
+
+def test_a_driver_with_another_pad_is_another_target_and_keeps_its_own_answer() -> None:
+    topology = _stereo_topology()
+    inputs = {"target_models": {f"{side}:{role}": role for side in ("left", "right") for role in ("woofer", "tweeter")}}
+    manual = {"drivers": [{"target_id": "right:tweeter", "role": "tweeter", "pad": {"kind": "direct_db", "attenuation_db": -3}}]}
+    request = build_driver_research_context(topology, inputs, manual)
+    assert [target["target_id"] for target in request["targets"]] == ["left:woofer", "left:tweeter", "right:tweeter"]
+    research = _research_result(request)
+    research["drivers"][2]["recommended_highpass_hz"] = 6000
+    draft = build_design_draft(topology, driver_research=research, manual_settings=manual, operator_inputs=inputs)
+    assert {row["target_id"]: row.get("recommended_highpass_hz") for row in draft["driver_research"]["drivers"]} == {
+        "left:woofer": None, "right:woofer": None, "left:tweeter": 5000, "right:tweeter": 6000}
+    del research["drivers"][2]
+    with pytest.raises(DriverSafetyProfileError) as caught:
+        build_design_draft(topology, driver_research=research, manual_settings=manual, operator_inputs=inputs)
+    assert caught.value.code == "research_targets_missing"
 
 
 @pytest.mark.parametrize(

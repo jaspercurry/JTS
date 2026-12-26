@@ -159,7 +159,7 @@ function usableRange(target, driver) {
 function driverCard(target) {
   const driver = driverEdits(target);
   const pad = driver.pad || { kind: 'none' };
-  return h('fieldset', {}, h('legend', {}, target.label),
+  return h('fieldset', {}, h('legend', {}, target.label), target.note && h('p.form-hint', {}, target.note),
     field('Manufacturer and model', inputs.target_models[target.target_id], value => { inputs.target_models[target.target_id] = value; },
       { placeholder: target.front ? SAME_AS_FRONT : '' }),
     target.role === 'tweeter' && field('High-frequency driver type', driverStyles[target.target_id],

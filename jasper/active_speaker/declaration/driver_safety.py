@@ -17,9 +17,9 @@ from jasper.active_speaker.declaration.driver_fields import (
 )
 from jasper.active_speaker.declaration.driver_pad import effective_sensitivity_db
 from jasper.active_speaker.declaration.driver_protection import (
-    FULL_RANGE_ROLES, LOW_LIMIT_DECLARED, apply_driver_low_limit, declared_protection_highpass_floor_hz,
-    declared_protection_lowpass_ceiling_hz, driver_low_limit_plausibility_band_hz, driver_low_limit_plausible,
-    resolve_driver_low_limit,
+    FULL_RANGE_ROLES, LOW_LIMIT_DECLARED, MAX_TEST_LEVEL_DBFS, apply_driver_low_limit,
+    declared_protection_highpass_floor_hz, declared_protection_lowpass_ceiling_hz,
+    driver_low_limit_plausibility_band_hz, driver_low_limit_plausible, resolve_driver_low_limit,
 )
 from jasper.active_speaker.declaration.driver_targets import (
     active_driver_targets, measured_speaker_groups, physical_driver_target,
@@ -281,12 +281,17 @@ def normalise_driver_safety_fields(
     return out
 
 
+def _model_key(model: str) -> str:
+    return " ".join(model.split()).casefold()
+
+
 def build_driver_research_context(
     topology: OutputTopology,
     operator_inputs: Mapping[str, Any],
     manual_settings: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """The installed hardware, without prior tuning or protection limits."""
+    """The installed hardware, without prior tuning or protection limits: one target for each different driver, with
+    every output that it is installed on."""
 
     channels = _driver_research_channels(topology)
     role_counts: dict[str, int] = {}
@@ -294,66 +299,62 @@ def build_driver_research_context(
         role_counts[channel.role] = role_counts.get(channel.role, 0) + 1
     target_models = operator_inputs.get("target_models")
     target_models = target_models if isinstance(target_models, Mapping) else {}
-    targets: list[dict[str, Any]] = []
+    declared = drivers_by_target(manual_settings)
+    targets: dict[str, dict[str, Any]] = {}
     for group, channel in channels:
         target_id = channel.target_id(group.id)
-        role = channel.role
         model = target_models.get(target_id)
-        if model in (None, "") and role_counts[role] == 1:
-            model = operator_inputs.get(role)
-        targets.append({
-            "target_id": target_id,
-            "role": role,
+        if model in (None, "") and role_counts[channel.role] == 1:
+            model = operator_inputs.get(channel.role)
+        row = declared.get(target_id, {})
+        physical = {key: row[key] for key in ("pad", "installation") if row.get(key)}
+        physical["pad"] = physical.get("pad", {"kind": "none"})
+        enclosure = (row.get("cabinet") or {}).get("enclosure_kind")
+        if enclosure:
+            physical["enclosure_kind"] = enclosure
+        driver: dict[str, Any] = {
+            "role": channel.role,
             "driver_style": channel.driver_style or "unspecified",
             "manufacturer_and_model": _text(
                 model, f"operator_inputs.target_models.{target_id}", required=True, max_chars=160,
             ),
-        })
-    declared = drivers_by_target(manual_settings)
-    for target in targets:
-        driver = declared.get(target["target_id"], {})
-        physical = {key: driver[key] for key in ("pad", "installation") if driver.get(key)}
-        physical["pad"] = physical.get("pad", {"kind": "none"})
-        enclosure = (driver.get("cabinet") or {}).get("enclosure_kind")
-        if enclosure:
-            physical["enclosure_kind"] = enclosure
-        target["installation"] = physical
+            "installation": physical,
+        }
+        same = json.dumps({**driver, "manufacturer_and_model": _model_key(driver["manufacturer_and_model"])}, sort_keys=True)
+        targets.setdefault(same, {"target_id": target_id, **driver, "outputs": []})["outputs"].append(target_id)
     return {
-        "targets": targets,
+        "targets": list(targets.values()),
         "build_notes": _text(
             operator_inputs.get("notes"), "operator_inputs.notes", max_chars=1000,
         ),
     }
 
 
+def _targets_by_output(context: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
+    return {output: target for target in context["targets"] for output in target["outputs"]}
+
+
 def validate_research_result_binding(
     result: Mapping[str, Any],
     context: Mapping[str, Any],
 ) -> None:
-    """Require every current target with its model, ignoring case and spacing."""
+    """Require every current driver with its model, ignoring case and spacing."""
 
-    expected = {
-        target["target_id"]: target["manufacturer_and_model"]
-        for target in context["targets"]
-    }
-    seen = set()
+    targets = _targets_by_output(context)
+    missing = {target["target_id"] for target in context["targets"]}
     for driver in result.get("drivers", []):
         target_id = driver.get("target_id")
-        if target_id not in expected:
+        if target_id not in targets:
             raise DriverSafetyProfileError(
                 f"driver_research names unknown target_id {target_id!r}", code="research_target_unknown"
             )
-        models = [
-            " ".join(model.split()).casefold()
-            for model in (driver["model"], expected[target_id])
-        ]
-        if models[0] != models[1]:
+        expected = targets[target_id]["manufacturer_and_model"]
+        if _model_key(driver["model"]) != _model_key(expected):
             raise DriverSafetyProfileError(
                 f"driver_research target {target_id!r} has model {driver['model']!r}; "
-                f"the current model is {expected[target_id]!r}", code="research_model_mismatch"
+                f"the current model is {expected!r}", code="research_model_mismatch"
             )
-        seen.add(target_id)
-    missing = expected.keys() - seen
+        missing.discard(targets[target_id]["target_id"])
     if missing:
         raise DriverSafetyProfileError(
             "driver_research is missing target_ids: " + ", ".join(sorted(missing)), code="research_targets_missing"
@@ -375,11 +376,7 @@ def validate_research_low_limit_plausibility(
 ) -> None:
     """The REFUSING arm of the author split above: it reads the pasted packet, never a saved declaration."""
 
-    targets = {
-        str(target.get("target_id") or ""): target
-        for target in expected_request.get("targets", [])
-        if isinstance(target, Mapping)
-    }
+    targets = _targets_by_output(expected_request)
     for driver in result.get("drivers", []):
         if not isinstance(driver, Mapping):
             continue
@@ -402,13 +399,26 @@ def validate_research_low_limit_plausibility(
         )
 
 
+def _strictness(answer: Mapping[str, Any]) -> tuple[float, float]:
+    limits = answer.get("level_duration_limits") or {}
+    return -answer.get("recommended_highpass_hz", 0.0), limits.get("max_effective_peak_dbfs", MAX_TEST_LEVEL_DBFS)
+
+
 def finalise_research_result(
     result: Mapping[str, Any],
     expected_request: Mapping[str, Any],
 ) -> dict[str, Any]:
+    """The checked reply with one row for each output. One driver has one set of numbers: of two answers for it, the
+    whole one with the higher minimum crossover stays, then the one with the lower level limit, then the first."""
+
     validate_research_result_binding(result, expected_request)
     validate_research_low_limit_plausibility(result, expected_request)
-    return dict(result)
+    answers = drivers_by_target(result)
+    rows: list[dict[str, Any]] = []
+    for target in expected_request["targets"]:
+        answer = min((answers[output] for output in target["outputs"] if output in answers), key=_strictness)
+        rows.extend({**answer, "target_id": output} for output in target["outputs"])
+    return {**result, "drivers": rows}
 
 
 # What a refused manual row lists, in declaration order; the stamps no driver card enters are left out.

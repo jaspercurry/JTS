@@ -596,7 +596,7 @@ def build_design_draft(
     research = normalise_driver_research(driver_research)
     if research:
         research = finalise_research_result(
-            research, build_driver_research_context(topology, inputs),
+            research, build_driver_research_context(topology, inputs, manual),
         )
     evaluation = topology.evaluation()
     summary = _summary(topology, research, manual)
