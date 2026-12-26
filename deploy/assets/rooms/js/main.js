@@ -223,7 +223,7 @@ function makeWakeCard() {
 
   const enabledCb = h("input", {
     type: "checkbox",
-    "attr:aria-label": 'Only one speaker answers "Hey Jarvis"',
+    "attr:aria-label": "Only one speaker answers the wake word",
   });
   const enabledToggle = h("label.toggle", null, enabledCb, h("span.track"));
 
@@ -251,7 +251,7 @@ function makeWakeCard() {
       enabledToggle,
       h("span.wake-row__text", null,
         h("span.wake-row__label", null,
-          'When multiple speakers hear "Hey Jarvis", only one answers')),
+          "When multiple speakers hear the wake word, only one answers")),
     ),
     primaryRow,
     status,
