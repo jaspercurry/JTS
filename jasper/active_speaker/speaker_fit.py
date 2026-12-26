@@ -61,9 +61,9 @@ def _round_candidate(sources: Mapping[str, Any]) -> MeasuredCrossoverCandidate:
 def design_clouds(
     manifest: Mapping[str, Any], *, refused: dict[str, EvidenceUnavailable] | None = None,
 ) -> dict[str, CloudFitTerms]:
-    """Each set's design cloud. A design pose without a fit input refuses by
-    code; with ``refused``, its sets get no cloud and ``refused`` names the
-    refusal by set id instead."""
+    """Each set's design cloud. A design pose without a fit input refuses by code; with ``refused``, its sets get no
+    cloud and ``refused`` names the refusal by set id instead.
+    """
     groups: dict[tuple[Any, ...], list[Mapping[str, Any]]] = {}
     for group in view_sets(manifest):
         basis = group["capture_basis"]
@@ -173,7 +173,6 @@ def _recornered(response: DriverResponse, measured: Any, played: Any) -> DriverR
 
 
 def corners(regions: Sequence[CrossoverRegion]) -> tuple[tuple[float, int], ...]:
-    """Each region's ``(fc_hz, order)``."""
     return tuple((float(region.fc_hz), int(region.order)) for region in regions)
 
 

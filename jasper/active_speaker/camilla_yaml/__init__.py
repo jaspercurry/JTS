@@ -2,11 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Emit CamillaDSP graphs for active speakers.
-
-This module is intentionally side-effect-light: it can build or write a
-candidate YAML file, but it does not ask CamillaDSP to load it.
-"""
+"""Emit CamillaDSP graphs for active speakers. Nothing here asks CamillaDSP to load one."""
 
 from .decorate_rear import _rear_stage_channels as _rear_stage_channels
 from .devices import (

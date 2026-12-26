@@ -34,8 +34,6 @@ class ArtifactHeader:
 
 @dataclass(frozen=True, slots=True)
 class DerivedRenderConfig:
-    """One emitted config made renderable offline, plus what it renders into."""
-
     yaml_text: str
     playback_channels: int
     sample_rate_hz: int
@@ -71,10 +69,8 @@ def assert_no_async_resampler(devices: Mapping[str, Any]) -> None:
 
 
 def _assert_graph_preserved(source_text: str, derived: Mapping[str, Any]) -> None:
-    """Everything but the devices is identical to the source.
-
-    Re-parses the TEXT: the derived blocks are the parsed mapping's own objects,
-    so comparing against that mapping could never fail.
+    """Everything but the devices is identical to the source. Re-parses the TEXT: the derived blocks are the parsed
+    mapping's own objects, so comparing against that mapping could never fail.
     """
 
     reparsed = _parse(source_text)
@@ -93,10 +89,7 @@ def _derive_devices(
     playback_filename: str,
     processing_precision: str,
 ) -> tuple[dict[str, Any], dict[str, Any], int, int]:
-    """Swap the devices block; refuse before any render on a geometry mismatch.
-
-    Returns ``(derived_devices, receipt_diff, sample_rate_hz, playback_channels)``.
-    """
+    """Swap the devices block; refuse before any render on a geometry mismatch."""
 
     live_capture = live_devices.get("capture")
     live_playback = live_devices.get("playback")

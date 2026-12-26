@@ -2,15 +2,9 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Strict, bundle-scoped storage for Active commissioning evidence.
-
-It reopens the bundle's Shared admission authority, publishes immutable
-canonical artifacts under ``evidence/v1/artifacts/``, and verifies exact bytes
-on every reopen. ``info.json`` and the fail-soft forensic manifest are not
-evidence authority.
-
-One artifact is capped at 5 MiB. This store creates no manifest and no shadow
-WAV copy.
+"""Strict, bundle-scoped storage for Active commissioning evidence: it reopens the bundle's Shared admission
+authority, publishes immutable canonical artifacts under ``evidence/v1/artifacts/``, and verifies exact bytes on
+every reopen. ``info.json`` and the fail-soft forensic manifest are not evidence authority.
 """
 
 from __future__ import annotations
@@ -43,28 +37,18 @@ from .bundles import (
     open_bundle_admission_authority,
 )
 
-# "v1" is the artifact namespace's on-disk schema version, still written by
-# crossover_v2 and attribution -- unrelated to the deleted v1 commissioning
-# lane (ADR-0288).
+# "v1" is the artifact namespace's on-disk schema version.
 EVIDENCE_ROOT = "evidence/v1"
 MAX_EVIDENCE_ARTIFACT_BYTES = 5 * 1024 * 1024
-# Bound for a read outside ``evidence/v1/artifacts/`` -- e.g.
-# crossover_v2/record_index.measurement_reader reopening take JSON
-# and ``summed/*.wav`` capture bytes.
+# Bound for a read outside ``evidence/v1/artifacts/``: take JSON and ``summed/*.wav`` capture bytes.
 MAX_NON_ARTIFACT_READ_BYTES = 32 * 1024 * 1024
-# Free space a durable evidence publish must leave behind, as headroom for the
-# run still in progress; open/current bundles are retention-protected, so
-# retention alone cannot rescue a full filesystem while a run is growing.
-# Deliberately NOT ``bundles.DEFAULT_SESSIONS_MAX_BYTES``: that answers "how
-# much history do we keep", and tying the two makes a retention raise quadruple
-# the free space a Pi needs before it may publish anything. Change this only
-# when the publish-headroom argument itself changes.
+# Free space a durable evidence publish must leave behind, as headroom for the run still in progress: open/current
+# bundles are retention-protected, so retention alone cannot rescue a filesystem that fills while a run grows.
+# Deliberately NOT ``bundles.DEFAULT_SESSIONS_MAX_BYTES``, which answers how much history to keep.
 MIN_FREE_SPACE_AFTER_PUBLISH_BYTES = 256 * 1024 * 1024
 
 
 class CommissioningEvidenceStoreErrorCode(StrEnum):
-    """Stable strict-store failure classes."""
-
     INVALID_PATH = "commissioning_evidence_invalid_path"
     WRONG_AUTHORITY = "commissioning_evidence_wrong_authority"
     MISSING = "commissioning_evidence_missing"

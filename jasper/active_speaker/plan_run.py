@@ -82,7 +82,6 @@ class RunSignals:
 
 
 def spl_monitor_note(ceiling_db_spl: float) -> str:
-    """The commissioning stop watched for the run."""
     return f"ceiling_{float(ceiling_db_spl):g}_db_spl"
 
 
@@ -125,8 +124,7 @@ class _Work:
 
 
 def _first_play(spec: MeasureSpec) -> MeasureSpec:
-    """What a take plays first: a branch take that finds its level plays its
-    first branch's probe (ADR-0403 §3)."""
+    """A branch take that finds its level plays its first branch's probe first (ADR-0403 §3)."""
     return next(iter(branch_probes(spec)), spec)
 
 

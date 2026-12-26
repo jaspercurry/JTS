@@ -31,16 +31,9 @@ from jasper.platform.json_fields import CodedFieldError, JsonFields
 SCHEMA_VERSION = 1
 ACTIVE_PRESET_KIND = "jts_active_speaker_preset"
 
-#: WHICH AXIS the level fact was matched on.
-#:
-#: Stated rather than assumed because where woofer beaming and horn directivity
-#: mismatch, the on-axis, listening-window and power-response ratios differ and
-#: **there is no single correct level**. A tool that matched one of them and did
-#: not say which has published a number whose meaning cannot be recovered.
-#:
-#: The value is derived, not chosen: the level fact is computed from the MEASURE
-#: capture's per-driver responses, taken at ``contracts.DESIGN_AXIS_DEG``. So the
-#: match is ON AXIS — neither the listening window nor the power response.
+#: WHICH AXIS the level fact was matched on: the MEASURE capture's per-driver responses are taken at
+#: ``contracts.DESIGN_AXIS_DEG``, so the match is ON AXIS, neither the listening window nor the power response. Where
+#: woofer beaming and horn directivity mismatch, those ratios differ and there is no single correct level.
 LEVEL_MATCH_AXIS = "design_axis_0deg"
 
 DRIVER_ROLES_BY_WAY: dict[int, tuple[str, ...]] = {
@@ -65,7 +58,6 @@ class ActiveSpeakerConfigError(CodedFieldError):
 
 
 def declared_role_delays(preset: ActiveSpeakerPreset) -> dict[str, float]:
-    """Declared branch delays in milliseconds, after preset validation."""
     return {
         region.delay_target_driver: region.delay_ms
         for region in preset.crossover_regions
@@ -81,10 +73,9 @@ def required_driver_roles(way_count: int) -> tuple[str, ...]:
 
 
 def lowest_driver_role(way_count: int) -> str:
-    """The role of the lowest (woofer / full-range) driver for ``way_count``.
-
-    This is the driver that carries the bass-management high-pass when a local
-    subwoofer is present — the only role with no lower crossover edge."""
+    """The role that carries the bass-management high-pass when a local subwoofer is present: the only role with no
+    lower crossover edge.
+    """
     try:
         return DRIVER_ROLES_BY_WAY[int(way_count)][0]
     except (KeyError, TypeError, ValueError) as e:
@@ -156,10 +147,9 @@ class DriverSpec:
     manufacturer: str
     model: str
     sensitivity_db: float | None = None
-    # The driver's own confirmed protective high-pass floor, carried on the
-    # preset so the emit gate and the apply gate read one object. ``None``
-    # means no floor was declared, and no gate invents one.
-    # Owner of the value: driver_protection.declared_protection_highpass_floor_hz.
+    # The driver's own confirmed protective high-pass floor, on the preset so the emit gate and the apply gate read
+    # one object. ``None`` means no floor was declared, and no gate invents one. Owner of the value:
+    # driver_protection.declared_protection_highpass_floor_hz.
     protection_highpass_floor_hz: float | None = None
 
     @classmethod
@@ -338,9 +328,7 @@ class CrossoverRegion:
     lower_polarity: str = "non-inverted"
     upper_polarity: str = "non-inverted"
     delay_target_driver: str | None = None
-    # The working (persisted, first-class) relative delay value for
-    # ``delay_target_driver`` — distinct from ``delay_range_ms`` below, which is
-    # only a SEARCH BOUND for a future measured delay walk, never a value.
+    # The working relative delay value; ``delay_range_ms`` below is only the search bound, never a value.
     delay_ms: float | None = None
     delay_range_ms: tuple[float, float] = (0.0, 1.0)
     null_depth_threshold_db: float = 25.0
@@ -439,8 +427,7 @@ class CrossoverRegion:
             "delay_range_ms": list(self.delay_range_ms),
             "null_depth_threshold_db": self.null_depth_threshold_db,
         }
-        # Emit only when set, so a region with no persisted working delay stays
-        # byte-identical to every pre-existing preset/region dict fixture.
+        # Emitted only when set, so a region with no working delay keeps its dict and its fingerprint.
         if self.delay_ms is not None:
             out["delay_ms"] = self.delay_ms
         return out
@@ -448,13 +435,9 @@ class CrossoverRegion:
 
 @dataclass(frozen=True)
 class LocalSubwoofer:
-    """A subwoofer on the speaker's OWN spare DAC output channel.
-
-    The local sub taps the same full-range program as the mains. It is the lower
-    half of one bass-management crossover at ``crossover_fc_hz``: the sub gets an
-    LR4 LOW-pass at that corner; each main's lowest driver gets a complementary
-    LR4 HIGH-pass at the SAME corner (the emitter folds the high-pass in). The sub
-    output is pinned to ``physical_output_index`` — the next contiguous CamillaDSP
+    """A subwoofer on the speaker's OWN spare DAC output channel: the lower half of one bass-management crossover at
+    ``crossover_fc_hz``. The sub gets an LR4 LOW-pass at that corner; each main's lowest driver gets a
+    complementary LR4 HIGH-pass at the SAME corner. ``physical_output_index`` is the next contiguous CamillaDSP
     channel after the main driver outputs.
     """
 
@@ -526,10 +509,8 @@ def ramp_bound_db_spl(stop_db_spl: float) -> float:
 class SafetyEnvelope:
     """Commissioning bounds that keep hardware bring-up conservative."""
 
-    # The commissioning SPL stop rides this dataclass default, and no
-    # construction site restates it: a restated stop once hid this one and
-    # cost a bench night. ``tests/test_active_speaker_safety_envelope_ssot.py``
-    # is the tripwire.
+    # The commissioning SPL stop rides this default, and no construction site may restate it: a restated stop hides
+    # this one. ``tests/test_active_speaker_safety_envelope_ssot.py`` guards it.
     max_commissioning_level_db_spl: float = 85.0
     require_physical_tweeter_protection: bool = True
     emergency_stop_required: bool = True
@@ -542,8 +523,7 @@ class SafetyEnvelope:
             raise ActiveSpeakerConfigError("safety must be an object")
         return cls(
             max_commissioning_level_db_spl=_finite_float(
-                # The dataclass default is the ONE owner of this value; a
-                # literal here would be a second.
+                # The dataclass default is the ONE owner of this value.
                 raw.get(
                     "max_commissioning_level_db_spl",
                     cls.max_commissioning_level_db_spl,
@@ -628,8 +608,7 @@ class ActiveSpeakerPreset:
             crossover_regions=tuple(
                 CrossoverRegion.from_mapping(item)
                 for item in _sequence(
-                    # A 1-way (degenerate passive) main has no inter-driver
-                    # crossover region; absent defaults to an empty list.
+                    # A 1-way (passive) main has no inter-driver crossover region.
                     raw.get("crossover_regions", []), "crossover_regions"
                 )
             ),
@@ -673,8 +652,6 @@ class ActiveSpeakerPreset:
                     )
         if self.local_subwoofer is not None:
             self.local_subwoofer.validate()
-            # The sub output is the next contiguous CamillaDSP channel after the
-            # main driver outputs — the channel map is 0..N-1, the sub is N.
             main_output_count = len(self.channel_map.outputs)
             if self.local_subwoofer.physical_output_index != main_output_count:
                 raise ActiveSpeakerConfigError(

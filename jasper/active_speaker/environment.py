@@ -2,12 +2,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Read-only environment evidence for active-speaker bring-up.
-
-This module gathers facts that are useful before any active crossover config is
-loaded: ALSA playback devices, the current CamillaDSP statefile target, and
-the shape of that config. It deliberately has no
-CamillaDSP websocket client, no tone playback, and no state mutation.
+"""Read-only environment evidence for active-speaker bring-up: ALSA playback devices, the CamillaDSP statefile target,
+and the shape of that config. No CamillaDSP websocket client, no tone playback, and no state mutation.
 """
 
 from __future__ import annotations
@@ -40,21 +36,13 @@ from .camilla_yaml import (
 SCHEMA_VERSION = 2
 ENVIRONMENT_REPORT_KIND = "jts_active_speaker_environment_report"
 ALSA_PROBE_TIMEOUT_SEC = 3.0
-# The active-leader's camilla#1 program bake (distributed-active Stage B): a flat
-# (no-Layer-A) program graph whose playback is a File/pipe sink, not a DAC. Its
-# own classification keeps it OFF the DAC-output restore paths — a leader-only
-# pipe bake must never be selected as a solo speaker's restore target — while
-# still routing to the flat program lane in classify_camilla_graph, where the
-# File-sink exemption allows it regardless of topology (safe by construction: no
-# DAC, no driver to over-drive).
+# The active leader's camilla#1 program bake: a flat (no-Layer-A) program graph whose playback is a File/pipe sink,
+# not a DAC. It has its own class because a solo speaker that ran it would be silent.
 CAMILLA_CLASS_PROGRAM_BAKE = "jts_active_leader_program_bake"
 
-# The PARKED graph (issue #2135): a roleful/protected topology with no approved
-# active-speaker graph yet, held silent behind a File sink with every
-# physical output hard-muted. It targets NO outputd lane at all — that is why it
-# is absent from outputd_active_lane.OUTPUTD_ENDPOINT_GRAPH_CLASSIFICATIONS.
-# Its class stays off sound/correction re-emit carriers and gets an all-muted
-# verifier in classify_camilla_graph.
+# The PARKED graph (#2135): a roleful topology with no approved active graph, held silent behind a File sink with
+# every physical output hard-muted. It targets NO outputd lane, so it is absent from
+# outputd_lane.OUTPUTD_ENDPOINT_GRAPH_CLASSIFICATIONS.
 CAMILLA_CLASS_ACTIVE_PARKED = "jts_active_speaker_parked"
 
 _CARD_RE = re.compile(
@@ -67,8 +55,7 @@ _STATEFILE_CONFIG_RE = re.compile(
     r"^\s*config_path:\s*(?P<path>.+?)\s*$",
     re.MULTILINE,
 )
-# 1-way is the DEGENERATE passive main (a single full-range driver per side),
-# only ever emitted alongside a local subwoofer for bass management.
+# 1-way is the passive main: one full-range driver per side.
 _ACTIVE_SPLIT_RE = re.compile(r"\bsplit_active_(?P<way_count>[123])way\b")
 _ACTIVE_OUT_RE = re.compile(
     r"channels:\s*\{\s*in:\s*2\s*,\s*out:\s*(?P<out>\d+)\s*\}"
@@ -123,8 +110,6 @@ def probe_alsa_playback_devices(
     *,
     runner: Runner = _default_runner,
 ) -> dict[str, Any]:
-    """Return read-only ALSA playback-device evidence."""
-
     try:
         completed = runner(["aplay", "-l"], ALSA_PROBE_TIMEOUT_SEC)
     except FileNotFoundError:
@@ -190,8 +175,6 @@ def probe_alsa_playback_devices(
 
 
 def parse_camilla_statefile_config_path(text: str) -> str | None:
-    """Extract ``config_path`` from a CamillaDSP statefile."""
-
     match = _STATEFILE_CONFIG_RE.search(text)
     if not match:
         return None
@@ -242,9 +225,8 @@ def _active_split_summary(text: str) -> dict[str, Any]:
     split = _ACTIVE_SPLIT_RE.search(text)
     mixer_output_channels: int | None = None
     if split:
-        # Generated active templates put the mixer channel declaration
-        # immediately under the split mixer. Keep this precise enough that
-        # some other mixer cannot satisfy the active-output count by accident.
+        # The emitter puts the mixer's channel declaration right under the split mixer, so 20 lines keep another mixer
+        # from satisfying the active-output count.
         remaining = text[split.end() :]
         out = _ACTIVE_OUT_RE.search("\n".join(remaining.splitlines()[:20]))
         if out:
@@ -278,8 +260,6 @@ def _active_split_summary(text: str) -> dict[str, Any]:
 
 
 def classify_camilla_config_text(text: str) -> dict[str, Any]:
-    """Classify a CamillaDSP config for active-speaker safety reporting."""
-
     devices = parse_camilla_devices_config(text)
     playback_device = devices.get("playback_device")
     playback_channels = devices.get("playback_channels")
@@ -294,17 +274,11 @@ def classify_camilla_config_text(text: str) -> dict[str, Any]:
         classification = CAMILLA_CLASS_ACTIVE_PARKED
         label = "JTS active-speaker parked (all outputs muted)"
     elif source == ACTIVE_PROGRAM_BAKE_SOURCE:
-        # Active-leader camilla#1 program bake: flat program domain to a pipe,
-        # never a DAC. Distinct from jts_generated_stereo so it stays off the
-        # solo restore/rollback target paths (a pipe-sink config restored to a
-        # solo DAC speaker would be silent), while classify_camilla_graph routes
-        # it to the flat program lane + File-sink exemption.
         classification = CAMILLA_CLASS_PROGRAM_BAKE
         label = "JTS active-leader program bake (camilla#1)"
     elif source in {
         "jasper.sound.camilla_yaml.emit_sound_config",
-        # Historical correction configs used this source marker before the
-        # live apply path moved to jasper.sound.camilla_yaml.
+        # The marker an older correction config on disk carries.
         "jasper.correction.camilla_yaml.emit_correction_config",
     }:
         classification = "jts_generated_stereo"
@@ -410,12 +384,9 @@ def classify_camilla_config_text(text: str) -> dict[str, Any]:
 def camilla_config_is_parked(text: str | None) -> bool:
     """True when ``text`` is the parked graph.
 
-    Content-keyed on the emitted ``# Source:`` provenance marker, not on the
-    filename — a renamed or hand-copied file must not be able to claim (or
-    disclaim) parked status. Fail-soft: False on no text or a parse problem, so a
-    reporting surface degrades to "not parked" rather than raising. Callers that
-    need SAFETY, not reporting, use ``classify_camilla_graph`` — this predicate
-    proves nothing about the graph's contents.
+    Keyed on the emitted ``# Source:`` marker, not on the filename: a renamed or hand-copied file must not claim or
+    disclaim parked status. Fail-soft: False on no text or a parse problem. Callers that need SAFETY use
+    ``classify_camilla_graph``: this proves nothing about the graph's contents.
     """
 
     if not text:
@@ -545,8 +516,6 @@ def probe_active_speaker_environment(
         [str | Path], CamillaConfigValidationResult
     ] = validate_camilla_config,
 ) -> dict[str, Any]:
-    """Build a versioned, read-only active-speaker environment report."""
-
     alsa = probe_alsa_playback_devices(runner=runner)
     camilla_config = _read_config_summary(
         config_path=config_path,

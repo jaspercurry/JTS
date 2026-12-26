@@ -29,9 +29,8 @@ from jasper.platform.json_fields import sha256_file
 
 PINNED_CAMILLADSP_VERSION = "v4.1.3"
 _VERSION_SUBSTRING = "4.1.3"
-# The deployed release binary carries no `32bit` Cargo feature, so it processes
-# in 64-bit float; v4.1.3 spells that sample format "F64_LE" and rejects the
-# retired "FLOAT64LE".
+# The deployed release binary carries no `32bit` Cargo feature, so it processes in 64-bit float; v4.1.3 spells that
+# sample format "F64_LE".
 DEPLOYED_PROCESSING_PRECISION = "F64_LE"
 
 _DEFAULT_UNIT_NAME = "jasper-camilla.service"
@@ -105,10 +104,9 @@ def _running_unit_exec_start_path(unit_name: str) -> str:
 def resolve_render_binary(
     *, unit_name: str = _DEFAULT_UNIT_NAME, env: dict[str, str] | None = None
 ) -> BinaryIdentity:
-    """The binary the running unit executes, refused unless it is :data:`PINNED_CAMILLADSP_VERSION`.
-
-    A ``JASPER_CAMILLADSP_BIN`` that names another path refuses: a render must
-    use the binary the speaker plays through.
+    """The binary the running unit executes, refused unless it is :data:`PINNED_CAMILLADSP_VERSION`. A
+    ``JASPER_CAMILLADSP_BIN`` that names another path refuses: a render must use the binary the speaker plays
+    through.
     """
 
     environ = os.environ if env is None else env

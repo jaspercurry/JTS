@@ -9,9 +9,8 @@ import math
 from typing import Sequence
 
 def percentile(values: Sequence[float], q: float) -> float:
-    """Linear-interpolated percentile, NumPy's default method, spelled out (not imported) so
-    the floor's provenance is auditable without pinning a NumPy version; pinned against
-    the banked study's own summary by ``tests/test_active_speaker_attempts_loop.py``.
+    """Linear-interpolated percentile, NumPy's default method, spelled out so the floor's provenance is auditable
+    without pinning a NumPy version.
     """
 
     ordered = sorted(float(value) for value in values)

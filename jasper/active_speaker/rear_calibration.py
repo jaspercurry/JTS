@@ -157,10 +157,8 @@ def direct_allpass_filters(document: Mapping[str, Any]) -> list[dict[str, Any]]:
             for section in document["direct_allpass"]]
 
 
-#: The coarse family a changed field path falls in, keyed on the leaf field
-#: this document spells; a path on the direct all-pass reads ``direct``, an
-#: unmapped leaf ``other``, and several families at once ``multiple``. A
-#: DISCLOSURE for a reader comparing two settings — never a refusal.
+#: The coarse family a changed field path falls in, keyed on its leaf field; the direct all-pass reads ``direct``, an
+#: unmapped leaf ``other``, several families ``multiple``. A DISCLOSURE, never a refusal.
 FAMILY_BY_LEAF = {
     "gain_db": "gain", "gain": "gain",
     "delay_ms": "delay",
@@ -195,12 +193,8 @@ def section_change_family(paths: Sequence[str]) -> str:
 
 def _corner_hz(filters: Sequence[Mapping[str, Any]], suffix: str,
                pick: Callable[..., float]) -> float | None:
-    """The corner one chain's band-limiting filters settle on, or ``None``.
-
-    A pass direction is read off the filter type's own name, which
-    :data:`BIQUADS` and :data:`COMBOS` already fix. Several filters in one
-    direction pass what the steepest of them passes: ``pick`` is ``max`` for a
-    high-pass and ``min`` for a low-pass.
+    """The corner one chain's band-limiting filters settle on. Several filters in one direction pass what the steepest
+    of them passes: ``pick`` is ``max`` for a high-pass and ``min`` for a low-pass.
     """
     corners = [float(item["parameters"]["freq"]) for item in filters
                if str(item["parameters"].get("type") or "").endswith(suffix)]
@@ -208,12 +202,9 @@ def _corner_hz(filters: Sequence[Mapping[str, Any]], suffix: str,
 
 
 def rear_operating_facts(document: Mapping[str, Any] | None) -> dict[str, Any]:
-    """What a validated document OPERATES at, for a measured report.
-
-    ``band_hz`` is the cancellation branch's own pass band, ``bass_lowpass_hz``
-    the bass branch's corner, and ``handover_hz`` the geometric mean of that
-    corner and the cancellation high-pass. A filter the document does not carry
-    yields ``None``: nothing here is estimated.
+    """What a validated document OPERATES at: ``band_hz`` is the cancellation branch's own pass band,
+    ``bass_lowpass_hz`` the bass branch's corner, ``handover_hz`` the geometric mean of that corner and the
+    cancellation high-pass. A filter the document does not carry yields ``None``: nothing is estimated.
     """
     if not document:
         return {"band_hz": None, "bass_lowpass_hz": None, "handover_hz": None}

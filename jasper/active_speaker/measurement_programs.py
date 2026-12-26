@@ -28,16 +28,13 @@ from .movers import MOVER_ARM
 POSE_KIND_BEARING = "bearing"
 POSE_KIND_SEAT = "seat"
 POSE_KIND_CLOSE = "close"
-#: A pose behind the cabinet, on axis, ``distance_m`` from the back panel
-#: toward the wall -- the cardioid null the turntable arm cannot reach
-#: (issue #5330).
+#: A pose behind the cabinet, on axis, ``distance_m`` from the back panel toward the wall: the cardioid null, which
+#: the turntable arm cannot reach (issue #5330).
 POSE_KIND_BEHIND = "behind"
 POSE_KINDS = (POSE_KIND_BEARING, POSE_KIND_SEAT, POSE_KIND_CLOSE, POSE_KIND_BEHIND)
 
-# The mark distance the CHECK screen asks for ("about 1 m in front of the
-# speaker") — the reference length that turns this flow's lateral OFFSETS into
-# the BEARINGS a positioner can act on. A default, not a pin: a categorized
-# pose states its own distance (ADR-0260).
+# The mark distance the CHECK screen asks for, which turns lateral OFFSETS into the BEARINGS a positioner can act on.
+# A default, not a pin: a categorized pose states its own distance (ADR-0260).
 MARK_DISTANCE_M = 1.0
 
 PURPOSE_SPEAKER = "speaker"
@@ -60,9 +57,8 @@ class PrescriptionSection:
     judge_order: int
     reset: bool = True
     compose: bool = True
-    #: The keys the judge adds to an authored section before its reader sees it: ``kind``
-    #: from this row, ``artifact_schema_version`` from the section's contract, ``rationale``
-    #: from the document. Each reader refuses a key it does not name.
+    #: The keys the judge adds to an authored section, because each reader refuses a key it does not name: ``kind``
+    #: from this row, ``artifact_schema_version`` from the section's contract, ``rationale`` from the document.
     envelope: tuple[str, ...] = ()
 
 
@@ -95,9 +91,8 @@ class TuningProgram:
     start: tuple[str, str] | None = None
     preview: tuple[int, str, tuple[str, ...]] | None = None
     graph_evidence: bool = False
-    #: Applied layers every take of this purpose plays cleared, the further layers
-    #: its base plays cleared, and whether its branches take also clears the
-    #: purpose's own layer (doctrine §1a; ADR-0370, ADR-0386, ADR-0429, ADR-0436).
+    #: Applied layers every take of this purpose plays cleared, the further layers its base plays cleared, and whether
+    #: its branches take also clears the purpose's own layer (ADR-0370, ADR-0386, ADR-0429, ADR-0436).
     clears: tuple[str, ...] = ()
     base_clears: tuple[str, ...] = ()
     branches_clear_own: bool = False
@@ -157,14 +152,13 @@ PRESCRIPTION_SECTIONS = tuple(sorted(
 PURPOSES = tuple(name for _, name in sorted(
     [(row.purpose_order, row.purpose) for row in _PROGRAM_SECTIONS] + [(3, PURPOSE_REFERENCE)],
 ))
-#: Tuning order.
 RUNNABLE_PROGRAMS = tuple(row.purpose for row in _PROGRAM_SECTIONS)
-#: Bass is an option inside the in-room program: no speaker needs its layer, and a bass change is
-#: not one under room (ADR-0429).
+#: Bass is an option inside the in-room program: no speaker needs its layer (ADR-0429).
 IN_ROOM_OPTIONS = (PURPOSE_BASS,)
 PROGRAM_DETAILS = {row.purpose: {"title": row.title, "description": row.description} for row in _PROGRAM_SECTIONS}
 PROGRAM_ENTRIES = tuple({"id": name, **PROGRAM_DETAILS[name]} for name in RUNNABLE_PROGRAMS)
-#: The capture modes the runner supports per purpose. A rear comparison reads each woofer solo as well as their sum, so it is the one non-speaker purpose a :data:`REGIME_BRANCHES` take may carry (issue #5330).
+#: The capture modes the runner supports per purpose. A rear comparison reads each woofer solo as well as their sum,
+#: so it may take :data:`REGIME_BRANCHES` (issue #5330).
 _REGIMES_BY_PURPOSE = {name: next((row.regimes for row in _PROGRAM_SECTIONS if row.purpose == name),
                                 (REGIME_SUMMED,)) for name in PURPOSES}
 # Reference evidence is taken on any regime (ADR-0366); see validated_pose_driver.
@@ -188,8 +182,9 @@ def programs_for_topology(topology: OutputTopology) -> tuple[str, ...]:
 
 
 def cleared_layers(purpose: str | None, *, base: bool, regime: str) -> tuple[str, ...]:
-    """The applied candidate layers a take of ``purpose`` in ``regime`` plays
-    cleared, on the run's base or on a candidate it names (ADR-0370, ADR-0429, ADR-0436)."""
+    """The applied candidate layers a take of ``purpose`` in ``regime`` plays cleared, on the run's base or on a
+    candidate it names (ADR-0370, ADR-0429, ADR-0436).
+    """
     row = next((row for row in _PROGRAM_SECTIONS if row.purpose == purpose), None)
     if row is None:
         return ()
@@ -198,33 +193,30 @@ def cleared_layers(purpose: str | None, *, base: bool, regime: str) -> tuple[str
 
 
 def near_field_drivers(topology: OutputTopology, side: str = "") -> tuple[str, ...]:
-    """The drivers a pose may play alone here: every measured driver of the side it
-    names, or of a mono speaker. A stereo pair offers none to a pose that names no
-    side: a target id names a role on every side (ADR-0482)."""
+    """The drivers a pose may play alone here. A stereo pair offers none to a pose that names no side: a target id
+    names a role on every side (ADR-0482).
+    """
     return tuple(sorted(
         measurement_target_id(target["role"], target.get("output_variant", "primary"))
         for target in active_driver_targets(topology, side)
         if side or target["speaker_group_id"] == topology.routing.mono_group_id))
 
 
-#: WHICH two measurement targets a :data:`REGIME_BRANCHES` take excites: the
-#: declared driver roles, or the front and rear woofer of a cardioid cabinet
-#: (ADR-0316). Resolved to target ids by
-#: :func:`~.crossover_v2.measure_spec.branch_target_ids_for`.
+#: WHICH two measurement targets a :data:`REGIME_BRANCHES` take excites: the declared driver roles, or the front and
+#: rear woofer of a cardioid cabinet (ADR-0316).
 BRANCH_PAIR_DRIVERS = "drivers"
 BRANCH_PAIR_FRONT_REAR = "front_rear"
 BRANCH_PAIRS = (BRANCH_PAIR_DRIVERS, BRANCH_PAIR_FRONT_REAR)
 
 
 def _validated_purpose(purpose: str | None) -> str:
-    """The purpose a stop or take names; one that names none refuses (#2902)."""
+    """One that names none refuses (#2902)."""
     if purpose is None or purpose not in PURPOSES:
         raise ValueError(f"a measurement purpose must be one of {PURPOSES}, got {purpose!r}")
     return purpose
 
 
 def validated_capture_purpose(purpose: str | None, regime: str) -> str:
-    """The purpose a stop names, in a capture mode the runner supports for it."""
     resolved = _validated_purpose(purpose)
     if regime not in REGIMES:
         raise ValueError(f"a measurement regime must be one of {REGIMES}, got {regime!r}")
@@ -235,12 +227,11 @@ def validated_capture_purpose(purpose: str | None, regime: str) -> str:
 
 
 def validated_pose_driver(pose: Pose, *, regime: str, purpose: str) -> None:
-    """A pose of any purpose but bass may name the one driver it plays alone,
-    at any kind and distance (ADR-0366 §1); the bass view reads the whole
-    speaker (ADR-0360, ADR-0260 §3). A pose within that driver's near-field
-    distance is reference evidence, which no tuning reader admits (ADR-0360
-    §2), until #5926 session C's far-field check proves the near-field model.
-    A reference pose on any regime but summed names its driver."""
+    """A pose of any purpose but bass may name the one driver it plays alone, at any kind and distance (ADR-0366 §1);
+    the bass view reads the whole speaker (ADR-0360, ADR-0260 §3). A pose within its driver's near-field distance
+    is reference evidence, which no tuning reader admits (ADR-0360 §2), until a far-field check proves the near-field
+    model (#5926 session C).
+    """
     if pose.driver and purpose == PURPOSE_BASS:
         raise ValueError(f"a {PURPOSE_BASS} pose plays the whole speaker, not one driver")
     if pose.near_field and purpose != PURPOSE_REFERENCE:
@@ -253,9 +244,9 @@ def validated_pose_driver(pose: Pose, *, regime: str, purpose: str) -> None:
 
 
 def validated_purposes(purposes: Sequence[str], regime: str, poses: Collection[Pose]) -> tuple[str, ...]:
-    """What a preset's or a stop's takes serve, each named once. Every purpose,
-    not only the first, must admit the regime and each pose's driver, so their
-    order never decides what loads (ADR-0383)."""
+    """What a preset's or a stop's takes serve, each named once. Every purpose, not only the first, must admit the
+    regime and each pose's driver, so their order never decides what loads (ADR-0383).
+    """
     purposes = tuple(purposes)
     if not purposes or len(set(purposes)) < len(purposes):
         raise ValueError("a measurement names its purposes, each once")
@@ -271,11 +262,9 @@ _ONE_DRIVER_STIMULUS = frozenset({"band_hz", "sweep_s", "gap_s"})
 
 
 def validated_stimulus(stimulus: Any) -> Mapping[str, Any]:
-    """A declared stimulus, one check for the plan loader, a plan's stop and a
-    spec: a ``band_hz``, ``sweep_s`` and ``gap_s`` row, which plays on one
-    driver alone, and the silence before each of its sweeps, ``gap_s``, keeps
-    the analysis's pre-guard and stays under the amplifier's standby bound.
-    Raises ``ValueError``."""
+    """A declared stimulus, which plays on one driver alone. The silence before each sweep, ``gap_s``, must keep the
+    analysis's pre-guard and stay under the amplifier's standby bound.
+    """
     if not isinstance(stimulus, Mapping) or set(stimulus) != _ONE_DRIVER_STIMULUS:
         raise ValueError("a stimulus states band_hz, sweep_s and gap_s")
     band = stimulus["band_hz"]
@@ -292,15 +281,13 @@ def validated_stimulus(stimulus: Any) -> Mapping[str, Any]:
 
 
 def validated_sweeps_per_take(sweeps: Any) -> int:
-    """How many sweeps each driver plays in one take, one check for a preset row
-    and a pose: a positive whole number (ADR-0434). Raises ``ValueError``."""
+    """How many sweeps each driver plays in one take: a positive whole number (ADR-0434)."""
     if isinstance(sweeps, bool) or not isinstance(sweeps, int) or sweeps < 1:
         raise ValueError(f"sweeps_per_take is a positive whole number, got {sweeps!r}")
     return sweeps
 
 
 def validated_branch_pair(branch_pair: str, regime: str) -> str:
-    """The branch pair a take names, judged against the regime that plays it."""
     if branch_pair not in BRANCH_PAIRS:
         raise ValueError(f"a branch pair must be one of {BRANCH_PAIRS}, got {branch_pair!r}")
     if branch_pair != BRANCH_PAIR_DRIVERS and regime != REGIME_BRANCHES:
@@ -314,8 +301,7 @@ DRIVER_NOT_OFFERED = "measurement_driver_not_offered"
 
 
 def run_purpose(banked: str | None) -> str:
-    """The purpose behind a run manifest's preset id (``speaker/mark``) or bare program
-    name (``speaker``); any other id refuses as an unknown preset."""
+    """The purpose behind a run manifest's preset id (``speaker/mark``) or bare program name (``speaker``)."""
     banked = str(banked or "")
     if not banked or banked in PURPOSES:
         return banked
@@ -323,7 +309,6 @@ def run_purpose(banked: str | None) -> str:
 
 
 def run_purposes(banked: str) -> tuple[str, ...]:
-    """The purposes of a run manifest's preset, its program's first."""
     try:
         return preset(banked).purposes
     except UnknownPresetError:
@@ -331,9 +316,9 @@ def run_purposes(banked: str) -> tuple[str, ...]:
 
 
 def gate_exemption(kind: str | None, *, driver: str = "", distance_m: float | None = None) -> str | None:
-    """Why a take at this pose is read ungated: a seat pose is the room's own
-    measurement; a pose within the near-field distance of one driver reads the
-    room about 40 dB down. A take's purpose never exempts it (ADR-0400)."""
+    """Why a take at this pose is read ungated: a seat pose is the room's own measurement; within the near-field
+    distance of one driver the room reads about 40 dB down. A take's purpose never exempts it (ADR-0400).
+    """
     from jasper.audio_measurement.gating import NEAR_FIELD_EXEMPT  # lazy: keeps jasper.web numpy-free (tests/test_correction_substream_ssot.py)
 
     if kind == POSE_KIND_SEAT:
@@ -343,15 +328,11 @@ def gate_exemption(kind: str | None, *, driver: str = "", distance_m: float | No
 
 @dataclass(frozen=True)
 class Pose:
-    """One place to measure: the one pose record the registry, the stops and
-    the prompts carry, and a banked take's pose is written from, with its one
-    validator (ADR-0366 §1).
+    """One place to measure (ADR-0366 §1).
 
-    ``kind`` names what the angles and ``distance_m`` are stated from; exactly
-    a seat states ``seat_offset_m``, three finite metres ``(right, forward,
-    up)`` from the head. ``repeats`` is how many takes a layout asks here;
-    ``headline`` and ``detail`` are a layout's own words for the placement,
-    which a prompt shows instead of its generated ones. Raises ``ValueError``.
+    ``kind`` names what the angles and ``distance_m`` are stated from. A seat, and only a seat, states
+    ``seat_offset_m``: metres ``(right, forward, up)`` from the head. ``headline`` and ``detail`` are a layout's own
+    words for the placement, which a prompt shows instead of its generated ones.
     """
     azimuth_deg: int
     elevation_deg: int
@@ -361,15 +342,12 @@ class Pose:
     seat_offset_m: tuple[float, float, float] | None = None
     headline: str = ""
     detail: str = ""
-    #: The one driver this pose plays alone, a measurement target id
-    #: (``woofer``, ``woofer:rear``); empty when the pose plays the program's own
-    #: scope (:func:`validated_pose_driver`).
+    #: The one driver this pose plays alone, a measurement target id (``woofer``, ``woofer:rear``); empty plays the
+    #: program's own scope.
     driver: str = ""
-    #: How many sweeps each driver plays in one take here; ``None`` plays the
-    #: preset's (:attr:`Preset.sweeps_per_take`, ADR-0434).
+    #: Sweeps each driver plays in one take here; ``None`` plays the preset's (ADR-0434).
     sweeps_per_take: int | None = None
-    #: The one side this pose plays (``left``, ``right``); empty plays every side
-    #: (ADR-0482).
+    #: The one side this pose plays (``left``, ``right``); empty plays every side (ADR-0482).
     side: str = ""
 
     def __post_init__(self) -> None:
@@ -401,15 +379,16 @@ class Pose:
 
     @property
     def place(self) -> tuple[object, ...]:
-        """What distinguishes one microphone position from another; a pose at a
-        driver is also that driver's, so the front and rear woofer at one distance
-        are two placements. A pose that names its side is that side's."""
+        """What tells one microphone placement from another. A pose at a driver is also that driver's, so the front
+        and rear woofer at one distance are two placements.
+        """
         return self._place(self.driver)
 
     @property
     def position(self) -> tuple[object, ...]:
-        """Where the microphone is: its :attr:`place` less the driver, which a close
-        pose keeps, since it is stated from that driver's cone."""
+        """Where the microphone is: its :attr:`place` less the driver, which a close pose keeps, since it is stated
+        from that driver's cone.
+        """
         return self._place(self.driver if self.kind == POSE_KIND_CLOSE else "")
 
     def _place(self, driver: str) -> tuple[object, ...]:
@@ -418,55 +397,54 @@ class Pose:
 
     @property
     def near_field(self) -> bool:
-        """Whether this pose sits at its driver within the near-field distance,
-        where the room reads about 40 dB down; a seat pose is the room's own
-        measurement, never near-field (ADR-0400 §1)."""
+        """At its driver within the near-field distance; a seat pose is the room's own measurement, never near-field
+        (ADR-0400 §1).
+        """
         return self.kind != POSE_KIND_SEAT and at_driver_near_field(self.driver, self.distance_m)
 
 
 @dataclass(frozen=True)
 class PoseLevel:
-    """How a pose's takes find their level at the microphone: a probe first,
-    then a loudest 21 ms window of ``target_db_spl`` ± ``tolerance_db``, never
-    above the admission bound under the take's own stop, a retake raised at
-    most ``max_raise_db`` (ADR-0361 §3, ADR-0365)."""
+    """How a pose's takes find their level at the microphone: a probe first, then a loudest 21 ms window of
+    ``target_db_spl`` ± ``tolerance_db``, never above the admission bound under the take's own stop, a retake
+    raised at most ``max_raise_db`` (ADR-0361 §3, ADR-0365).
+    """
     target_db_spl: float
     tolerance_db: float
     max_raise_db: float
 
 
 SPOT_LEVEL = PoseLevel(target_db_spl=80.0, tolerance_db=2.0, max_raise_db=15.0)
-#: A run's first seat spot reads at most 76 dB, 9 dB under the stop, which leaves
-#: room for a later seat spot that reads louder than the first (ADR-0403 §4).
+#: A run's first seat spot reads at most 76 dB, 9 dB under the stop, which leaves room for a later seat spot that
+#: reads louder than the first (ADR-0403 §4).
 SEAT_LEVEL = PoseLevel(target_db_spl=74.0, tolerance_db=2.0, max_raise_db=15.0)
 
 
 def run_level(pose_kind: str) -> PoseLevel:
-    """The level a pose kind's probe levels to: a run's first spot (ADR-0403 §4), and
-    each candidate graph's summed set at its first spot (ADR-0423)."""
+    """The level a run's first spot of this kind is set to (ADR-0403 §4), and each candidate graph's summed set at its
+    first spot (ADR-0423).
+    """
     return SEAT_LEVEL if pose_kind == POSE_KIND_SEAT else SPOT_LEVEL
 
 
 def pose_level(pose: Pose) -> PoseLevel | None:
-    """The one level rule of a pose's takes (ADR-0366 §2): a pose that plays one
-    driver alone levels itself, at any kind and distance (ADR-0361), and so does
-    a driverless spot closer than the mark that is not a seat (ADR-0403); any
-    other pose answers to its repeats (``None``), and its summed takes on a
-    candidate graph take their run level from ``angle_capture.take_level`` (ADR-0423)."""
+    """The one level rule of a pose's takes (ADR-0366 §2). A pose that plays one driver alone levels itself, at any
+    kind and distance (ADR-0361), and so does a driverless spot closer than the mark that is not a seat (ADR-0403).
+    ``None``: the pose answers to its repeats, and its summed takes on a candidate graph take their run level
+    (ADR-0423).
+    """
     close = pose.kind != POSE_KIND_SEAT and pose.distance_m is not None and pose.distance_m < MARK_DISTANCE_M
     return SPOT_LEVEL if pose.driver or close else None
 
 
 def mic_moves(poses: Iterable[Pose]) -> int:
-    """How often the microphone moves over ``poses`` in run order: once per change
-    of :attr:`Pose.position`, the first placement included."""
+    """How often the microphone moves over ``poses`` in run order, the first placement included."""
     return sum(1 for _ in groupby(pose.position for pose in poses))
 
 
 @dataclass(frozen=True)
 class Preset:
-    """One registry row: its id (``speaker/mark``), what plays, and its poses at a layout it
-    offers (ADR-0366 §6)."""
+    """One registry row: its id (``speaker/mark``), what plays, and its poses at a layout it offers (ADR-0366 §6)."""
     preset: str
     poses: tuple[Pose, ...]
     #: What its takes serve, its program's first (ADR-0336, ADR-0383).
@@ -476,17 +454,16 @@ class Preset:
     layout: str = ""
     stimulus: Mapping[str, Any] | None = None
     branch_pair: str = BRANCH_PAIR_DRIVERS
-    #: The named layouts this preset offers; ``layout`` is the one these poses are,
-    #: or :data:`CUSTOM_LAYOUT` for an inline list (ADR-0366 §6).
+    #: The layouts this preset offers; ``layout`` is the one these poses are, or :data:`CUSTOM_LAYOUT` for an inline
+    #: list.
     layouts: tuple[str, ...] = ()
     #: What it plays and when to run it, one sentence each, for the agent's catalog.
     description: str = ""
     use_when: str = ""
     #: Whether a run takes the ADR-0319 timing take, MEASURE's in-session prior.
     timing_take: bool = False
-    #: How many sweeps each driver plays in one take of a pose that states none:
-    #: a MEASURE take and a driver's pose read it; a summed or branch take plays
-    #: its own shape (ADR-0434).
+    #: Sweeps each driver plays in one take of a pose that states none. A MEASURE take and a driver's pose read it; a
+    #: summed or branch take plays its own shape (ADR-0434).
     sweeps_per_take: int = SWEEPS_PER_TAKE
 
     def __post_init__(self) -> None:
@@ -521,7 +498,7 @@ class Layout:
 
 
 class LayoutNotOfferedError(ValueError):
-    """A named layout the run's preset does not offer; ``detail`` names the ones it does."""
+    """``detail`` names the layouts the run's preset does offer."""
 
     reason = LAYOUT_NOT_OFFERED
 
@@ -541,8 +518,7 @@ class PosesNameALayoutError(ValueError):
 
 
 class DriverNotOfferedError(ValueError):
-    """A run narrowed to a driver its preset cannot play alone here; ``detail``
-    names the declared outputs the preset does play alone here."""
+    """A run narrowed to a driver its preset cannot play alone here; ``detail`` names the ones it can."""
 
     reason = DRIVER_NOT_OFFERED
 
@@ -552,7 +528,7 @@ class DriverNotOfferedError(ValueError):
 
 
 class UnknownPresetError(ValueError):
-    """No such preset id or program name. ``choices`` carries the preset ids."""
+    """``choices`` carries the preset ids."""
 
     def __init__(self, preset: str, choices: tuple[str, ...]) -> None:
         self.preset = preset
@@ -561,8 +537,7 @@ class UnknownPresetError(ValueError):
 
 
 def validated_angle(value: object) -> int:
-    """Normalize a whole-degree bearing without imposing mover reach."""
-
+    """Whole degrees; whether a mover reaches the bearing is not judged here."""
     if isinstance(value, bool) or not isinstance(value, numbers.Integral):
         raise ValueError(f"an angle must be stated in whole degrees, got {value!r}")
     return int(value)
@@ -677,18 +652,17 @@ _PRESETS, _LAYOUTS = _load_presets()
 
 
 def prescription_sections(purpose: str | None = None) -> tuple[str, ...]:
-    """The prescription sections one program owns; every program's when ``purpose`` is None."""
     return tuple(section.name for row in _PROGRAM_SECTIONS
                  if purpose is None or row.purpose == purpose for section in row.sections if section.reset)
 
 def available_presets() -> tuple[str, ...]:
-    """The preset ids a menu may offer, sorted."""
     return tuple(sorted(_PRESETS))
 
 
 def preset(name: str) -> Preset:
-    """The preset with this id (``rear/pair``); a bare program name (``rear``) is the
-    first of its presets in registry order."""
+    """The preset with this id (``rear/pair``); a bare program name (``rear``) is the first of its presets in registry
+    order.
+    """
     found = _PRESETS.get(name) or next(
         (row for preset_id, row in _PRESETS.items() if preset_id.partition("/")[0] == name), None)
     if found is None:
@@ -697,13 +671,13 @@ def preset(name: str) -> Preset:
 
 
 def first_plan(program: str) -> Preset:
-    """The plan the measure page offers first for a program: its row's ``start``, else its default preset."""
+    """The plan the measure page offers first for a program."""
     start = next((row.start for row in _PROGRAM_SECTIONS if row.purpose == program), None)
     return run_preset(*start) if start else preset(program)
 
 
 def layouts_without_arm(name: str) -> tuple[str, ...]:
-    """The layouts of this preset that need no arm, in its order, its program's trial layouts first."""
+    """The layouts of this preset that need no arm, its program's trial layouts first."""
     row = preset(name)
     trials = {layout for program in _PROGRAM_SECTIONS for trial, layout in program.trial if trial == row.preset}
     return tuple(sorted((layout for layout in row.layouts if _LAYOUTS[layout].mover != MOVER_ARM),
@@ -711,15 +685,13 @@ def layouts_without_arm(name: str) -> tuple[str, ...]:
 
 
 def named_layout(name: str) -> Layout:
-    """The layout a preset offers by this name (``seat_express``)."""
     return _LAYOUTS[name]
 
 
 def run_preset(name: str, layout: str | None = None, poses: str | Sequence[Any] | None = None) -> Preset:
-    """Resolve a run's preset (a bare program name is its first preset) at a named
-    layout it offers, or at an inline list of pose objects or whole-degree bearings,
-    given as a list or as text: a JSON list or comma-separated bearings (ADR-0298,
-    ADR-0366 §6)."""
+    """A preset (a bare program name is its first) at a named layout it offers, or at an inline list of pose objects
+    or whole-degree bearings, given as a list, a JSON list or comma-separated bearings (ADR-0298, ADR-0366 §6).
+    """
     selected = preset(name)
     if layout is not None:
         if layout not in selected.layouts:
@@ -738,13 +710,12 @@ def run_preset(name: str, layout: str | None = None, poses: str | Sequence[Any] 
 
 
 def plan_poses(preset: Preset, targets: Sequence[str] = (), driver: str = "", side: str = "") -> tuple[Pose, ...]:
-    """The poses a run walks on this speaker. A named layout's pose that names a bare
-    driver role (``woofer``) plays each declared output of that role (``targets``), one
-    output's poses after the other's, so a cardioid's rear woofer follows its front one
-    (ADR-0366 §6); a role with no declared output keeps its name for preflight to refuse.
-    A pose that names one output (``woofer:rear``), and every inline pose, plays what it
-    names. ``driver`` narrows the run to that one output, and ``side`` every pose to that
-    side (ADR-0482)."""
+    """The poses a run walks on this speaker. A named layout's pose that names a bare driver role (``woofer``) plays
+    each declared output of that role (``targets``), one output's poses after the other's, so a cardioid's rear
+    woofer follows its front one (ADR-0366 §6). A pose that names one output (``woofer:rear``), and every inline
+    pose, plays what it names. ``driver`` narrows the run to one output, and ``side`` every pose to that side
+    (ADR-0482).
+    """
     runs = [(named, tuple(run)) for named, run in groupby(preset.poses, key=lambda pose: pose.driver)]
     poses = tuple(replace(pose, driver=output, side=side or pose.side) for named, run in runs
                   for output in (_outputs(named, targets) if preset.layout != CUSTOM_LAYOUT else (named,))
@@ -759,15 +730,14 @@ def plan_poses(preset: Preset, targets: Sequence[str] = (), driver: str = "", si
 
 
 def _outputs(named: str, targets: Sequence[str]) -> tuple[str, ...]:
-    """Each declared output of the role a layout pose names; one output (``woofer:rear``)
-    is no role, so it, like a role with no declared output, plays as named."""
+    """Each declared output of the role a layout pose names. A role with no declared output keeps its name, for
+    preflight to refuse.
+    """
     return tuple(target for target in targets if measurement_target_parts(target)[0] == named) or (named,)
 
 
 def offered_here(plan: Preset, *, programs: Collection[str], targets: Collection[str]) -> bool:
-    """Whether a speaker offering ``programs`` (:func:`programs_for_topology`), whose
-    ``targets`` each play alone (:func:`near_field_drivers`), runs this preset at its
-    layout. The measure page offers only these, and the preset catalog prices only these."""
+    """Whether a speaker offering ``programs``, whose ``targets`` each play alone, can run this preset at its layout."""
     return not ((plan.purpose in RUNNABLE_PROGRAMS and plan.purpose not in programs)
                 or (plan.branch_pair == BRANCH_PAIR_FRONT_REAR and PURPOSE_REAR not in programs)
                 or not {pose.driver for pose in plan.poses if pose.driver} <= set(targets))
@@ -776,11 +746,11 @@ def offered_here(plan: Preset, *, programs: Collection[str], targets: Collection
 def trial_preset(
     sections: Collection[str], mover: str | None = None, layout: str | None = None,
 ) -> Preset | None:
-    """The first program the document states of rear, bass, room, speaker (reverse document
-    order) whose candidate takes play every layer it states, so a document with a bass or a
-    room section trials on the in-room round, never on a rear trial, which plays them off
-    (ADR-0436): its first trial preset that offers ``layout``, else its first trial layout
-    ``mover`` can walk; ``None`` when it states none."""
+    """The first program the document states of rear, bass, room, speaker (reverse document order) whose candidate
+    takes play every layer it states, so a document with a bass or a room section trials on the in-room round,
+    never on a rear trial, which plays them off (ADR-0436). Of its trial presets: the first that offers ``layout``,
+    else the first ``mover`` can walk.
+    """
     stated = [row for row in reversed(PROGRAM_DOCUMENT_ORDER) if any(section.name in sections for section in row.sections)]
     layers = {row.candidate_fields[0].name for row in stated}
     row = next((row for row in stated

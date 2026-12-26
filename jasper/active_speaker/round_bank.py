@@ -2,13 +2,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Bank one live commissioning session into the on-box campaign home, and
-catalog the rounds banked there.
-
-Built on the box itself so a round outlives session retention (#3498, #2882).
-It is the tree
-:func:`~jasper.active_speaker.crossover_v2.round_views.load_banked_round`
-reads, plus the bookkeeping views the round-view table declares::
+"""Bank one live commissioning session into the on-box campaign home, and catalog the rounds banked there. Banked on
+the box so a round outlives session retention (#3498, #2882); nothing here evicts, the operator prunes the store::
 
     <campaign-root>/<round-id>/
       bundle/<session-id>/...    the live session bundle, hard-linked
@@ -18,18 +13,8 @@ reads, plus the bookkeeping views the round-view table declares::
       declared-geometry.json     declared rig geometry SSOT (optional)
       provenance.json            when it was banked, its session, its views
 
-``provenance.json``'s key set is owned here. Nothing here evicts — the
-campaign store is operator-pruned.
-
-A banked round's id is its directory name in the campaign store, the name
-:func:`bank_round` gave it. The catalog (:func:`list_rounds`,
-:func:`resolve_round`) reads only what each round stored,
-through the reader's own walk
-(:func:`~jasper.active_speaker.crossover_v2.round_inputs.banked_rounds`).
-
-The banked names and their SSOT paths belong to the reader
-(:mod:`~jasper.active_speaker.crossover_v2.round_inputs`); the campaign home
-is :func:`~jasper.active_speaker.candidate_bank.campaign_root`.
+``provenance.json``'s key set is owned here; the banked names and their SSOT paths belong to the reader
+(:mod:`~jasper.active_speaker.crossover_v2.round_inputs`).
 """
 
 from __future__ import annotations
@@ -78,17 +63,14 @@ REASON_ROUND_AMBIGUOUS = "round_ambiguous"
 
 
 class BankedRound(NamedTuple):
-    """What :func:`bank_round` assembled: the round directory and the exact
-    ``provenance.json`` payload written into it (so a caller never re-reads a
-    file it just wrote)."""
+    """The round directory and the exact ``provenance.json`` payload written into it."""
 
     path: Path
     provenance: dict[str, Any]
 
 
 class RoundBankError(Exception):
-    """A session could not be banked, or a round could not be named;
-    ``reason`` is the machine-readable slug, ``evidence`` its structured fields."""
+    """``reason`` is the machine-readable slug, ``evidence`` its structured fields."""
 
     def __init__(self, reason: str, detail: str, *, evidence: Mapping[str, Any] | None = None) -> None:
         super().__init__(detail)
@@ -97,11 +79,7 @@ class RoundBankError(Exception):
 
 
 def _ssot_documents() -> tuple[tuple[str, Path], ...]:
-    """``(banked filename, on-box path)`` for the four documents beside the bundle.
-
-    Both halves are the ones ``round_inputs``, the reader that opens them,
-    uses, so writer and reader cannot drift apart silently.
-    """
+    """``(banked filename, on-box path)`` for the four documents beside the bundle, both the reader's own."""
     from .crossover_v2 import round_inputs as reader  # lazy: reader imports this module
 
     return (
@@ -112,19 +90,14 @@ def _ssot_documents() -> tuple[tuple[str, Path], ...]:
     )
 
 
-#: A campaign root on another filesystem (EXDEV), or a non-root operator
-#: hitting Raspberry Pi OS's fs.protected_hardlinks=1 (EPERM/EACCES: linking
-#: requires being root, the file's owner, or write access to it) — both fall
-#: back to a real copy rather than failing the bank.
+#: Another filesystem (EXDEV), or a non-root operator under Raspberry Pi OS's fs.protected_hardlinks=1 (EPERM/EACCES:
+#: a link needs root, the file's owner, or write access to it).
 _LINK_FALLBACK_ERRNOS = (errno.EXDEV, errno.EPERM, errno.EACCES)
 
 
 def _link_or_copy(source: str, destination: str) -> None:
-    """Hard-link the banked bundle instead of copying its bytes.
-
-    The source session bundle is immutable once banked, so a hard link is
-    safe and shares bytes with the (later-unlinked) sessions-ring copy; see
-    :data:`_LINK_FALLBACK_ERRNOS` for when a real copy is used instead.
+    """Hard-link the banked bundle: it is immutable once banked, so the link safely shares bytes with the
+    (later-unlinked) sessions copy.
     """
     try:
         os.link(source, destination)
@@ -181,8 +154,9 @@ def _bookkeeping(
 
 
 def _banked_json(path: Path) -> dict[str, Any] | None:
-    """The JSON object a bank wrote at ``path``, or ``None`` when a cut lost or truncated it. A round
-    without its ``provenance.json`` was cut: that is a bank's last write."""
+    """The JSON object a bank wrote at ``path``, or ``None`` when a cut lost or truncated it. ``provenance.json`` is a
+    bank's last write, so a round without it was cut.
+    """
     try:
         document = json.loads(path.read_text(encoding="utf-8"))
     except (FileNotFoundError, ValueError):
@@ -191,8 +165,9 @@ def _banked_json(path: Path) -> dict[str, Any] | None:
 
 
 def cut_bundle() -> Path | None:
-    """This box's newest session, for :func:`finish_round`, when its bank was cut; else ``None``. An older
-    cut round stays as it is: banked now, it would rank as newer than the rounds measured after it."""
+    """This box's newest session, for :func:`finish_round`, when its bank was cut. An older cut round stays as it is:
+    banked now, it would rank as newer than the rounds measured after it.
+    """
     root = candidate_campaign_root()
     try:
         for info in list_bundles(sessions_dir(), limit=1):
@@ -212,24 +187,9 @@ def bank_round(
 ) -> BankedRound:
     """Bank one live session bundle and its SSOT documents into the campaign home.
 
-    The bundle is hard-linked in, not copied byte-for-byte (falling back to a
-    copy across a filesystem boundary or when hard-link permissions deny it)
-    — see :func:`_link_or_copy`.
-
-    Returns the banked round directory and the ``provenance.json`` payload
-    written beside the bundle: when it was banked, which session it came from,
-    and the views its bookkeeping ran.
-
-    Raises :class:`RoundBankError` with ``reason`` :data:`REASON_NOT_A_BUNDLE`,
-    :data:`REASON_SESSION_UNFINISHED` (banking an ``open``/``proposal_ready``
-    session would claim its round id mid-flight, and an id is never re-banked)
-    or :data:`REASON_ALREADY_BANKED` — a banked round is never overwritten. An
-    absent SSOT document is not banked: a partially banked round is a normal
-    thing to read.
-
-    A filesystem failure is not a refusal: the :class:`OSError` propagates, so
-    the CLI exits on its filesystem-failure code rather than telling the
-    operator this was not a bundle.
+    A banked round is never overwritten, and an ``open``/``proposal_ready`` session is refused: banking it would claim
+    its round id mid-flight. An absent SSOT document is not banked: a partially banked round is a normal thing to
+    read. A filesystem failure is not a refusal: the :class:`OSError` propagates.
     """
     session_dir = Path(session_dir)
     try:
@@ -357,10 +317,8 @@ def _round_sets(round_dir: Path) -> list[dict[str, Any]]:
 def list_rounds(*, program: str | None = None, limit: int | None = None) -> list[dict[str, Any]]:
     """This box's banked rounds, newest first, as each one's packet and provenance recorded it.
 
-    ``program`` keeps the rounds that count for it (``purposes``), as the
-    prescriber's ``last_banked`` credits them. ``sets`` maps each set id a view
-    accepts to its selected take count; ``None`` when the run manifest cannot
-    be read.
+    ``program`` keeps the rounds whose ``purposes`` hold it. ``sets`` maps each set id a view accepts to its selected
+    take count; ``None`` when the run manifest cannot be read.
     """
     from .crossover_v2.round_inputs import ROUND_INPUT_ERRORS, banked_rounds  # lazy: the reader's import cost
 
@@ -376,14 +334,10 @@ def list_rounds(*, program: str | None = None, limit: int | None = None) -> list
 
 
 def resolve_round(ref: str) -> Path:
-    """The round ``ref`` names: a banked round id, a path, or else a unique
-    start of a banked round id (:func:`~jasper.platform.id_prefix.ids_named`).
+    """The round ``ref`` names: a banked round id, a path, or else a unique start of a banked round id.
 
-    Raises :class:`RoundBankError`: :data:`REASON_ROUND_NOT_FOUND` when none
-    exists, :data:`~jasper.platform.id_prefix.ID_AMBIGUOUS` when the start names
-    more than one round, :data:`REASON_ROUND_AMBIGUOUS` when the id is also
-    another path here (``./<id>`` names the path; the round's full path names
-    the round).
+    :data:`REASON_ROUND_AMBIGUOUS` when the id is also another path here: ``./<id>`` names the path, the round's full
+    path names the round.
     """
     from .crossover_v2.round_inputs import round_stores  # lazy: the reader's import cost
 

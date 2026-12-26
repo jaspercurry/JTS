@@ -2,20 +2,14 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""In-line driver pad (L-pad / series-resistor attenuator) modeling.
-
-Pure computation only: no I/O, no product policy, shared field validation. A
-pad is always operator-declared — never AI-researched.
-
-Formula (verified against JTS3's tweeter pad), where a series-only
-pad degenerates to the bare driver impedance::
+"""In-line driver pad (L-pad / series-resistor attenuator) modeling. A pad is always operator-declared, never
+AI-researched. A series-only pad degenerates to the bare driver impedance::
 
     R_par = Z * shunt / (Z + shunt)          (or Z when there is no shunt)
     attenuation_db = 20 * log10(R_par / (series + R_par))
     effective_impedance_ohm = series + R_par
 
-A ``direct_db`` pad skips the topology: the operator enters the attenuation
-directly, and its effective impedance is left unset rather than guessed.
+A ``direct_db`` pad states its attenuation directly, and its effective impedance is left unset rather than guessed.
 """
 
 from __future__ import annotations
@@ -26,9 +20,7 @@ from typing import Any, Mapping
 from jasper.platform.json_fields import CodedFieldError
 from ._common import DriverFields
 
-# Closed vocabulary for the "kind" of in-line pad a driver can declare.
-# "none" and an absent pad field are equivalent (both mean "no attenuation");
-# normalise_pad returns None for either so there is exactly one no-pad shape.
+# "none" and an absent pad mean the same; normalise_pad returns None for both.
 PAD_KINDS: tuple[str, ...] = ("none", "series_resistor", "l_pad", "direct_db")
 
 _PAD_FIELDS = {
@@ -53,26 +45,12 @@ def normalise_pad(
     nominal_impedance_ohm: float | None,
     field_name: str,
 ) -> dict[str, Any] | None:
-    """Validate one declared in-line driver pad and derive its attenuation.
+    """Validate one declared pad and derive its attenuation; ``None`` for no pad.
 
-    ``raw`` is the operator-entered pad record: ``kind`` plus whichever of
-    ``series_ohm`` / ``shunt_ohm`` (``l_pad`` / ``series_resistor``) or
-    ``attenuation_db`` (``direct_db``) that kind needs. Returns ``None`` for
-    an absent pad or an explicit ``kind: "none"``.
-
-    Idempotence contract: this function's own output is a legal input to
-    itself, so a persisted record re-normalises without stripping derived keys.
-    For ``l_pad`` / ``series_resistor``, ``attenuation_db`` and
-    ``effective_impedance_ohm`` are OUTPUTS: present on input, they are ignored
-    and recomputed, never rejected and never taken on faith. For ``direct_db``,
-    ``attenuation_db`` is genuinely an INPUT and stays required, while
-    ``effective_impedance_ohm`` is ignored and dropped. A resistor field on a
-    ``direct_db`` pad IS rejected — a kind mismatch, not a derived-field echo.
-
-    Raises :class:`DriverPadError` when a required field is missing, an
-    irrelevant field is set for the chosen kind, or (``l_pad`` /
-    ``series_resistor``) the record declares no ``nominal_impedance_ohm``: the
-    formula never assumes a default impedance.
+    Its own output is a legal input, so a persisted record re-normalises without losing derived keys: for ``l_pad`` /
+    ``series_resistor``, ``attenuation_db`` and ``effective_impedance_ohm`` are OUTPUTS, ignored on input and
+    recomputed. For ``direct_db``, ``attenuation_db`` is an INPUT. A resistor pad with no declared
+    ``nominal_impedance_ohm`` is refused: the formula never assumes a default impedance.
     """
 
     if raw is None or raw == "":
@@ -106,13 +84,10 @@ def normalise_pad(
             )
         if direct_db > 0:
             raise DriverPadError(f"{field_name}.attenuation_db must be <= 0", code="pad_attenuation_positive")
-        # No meaning for a bare dB figure: accepted so a saved record's own
-        # derived-output echo round-trips, but never stored.
+        # Accepted so a saved record's own echo round-trips, but never stored.
         return {"kind": kind, "attenuation_db": direct_db}
 
-    # attenuation_db and effective_impedance_ohm are OUTPUTS here, computed
-    # below from the resistor values: either key present on input is ignored
-    # and recomputed, never validated, so the value is never read.
+    # attenuation_db and effective_impedance_ohm are OUTPUTS here, so a value present on input is never read.
     if series is None:
         raise DriverPadError(f"{field_name}.series_ohm is required for kind={kind}", code="field_required")
     if kind == "series_resistor" and shunt is not None:
@@ -142,11 +117,8 @@ def normalise_pad(
 def effective_sensitivity_db(
     naked_db: float | None, pad: Mapping[str, Any] | None
 ) -> float | None:
-    """Fold a declared pad's attenuation into a driver's naked sensitivity.
-
-    Returns ``None`` when ``naked_db`` itself is ``None`` -- an undeclared
-    sensitivity stays undeclared; a pad never invents one. A missing or
-    malformed ``pad`` (no ``attenuation_db``) leaves ``naked_db`` unchanged.
+    """Fold a declared pad's attenuation into a driver's naked sensitivity. An undeclared sensitivity stays
+    undeclared; a pad never invents one.
     """
 
     if naked_db is None:

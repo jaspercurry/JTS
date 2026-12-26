@@ -2,12 +2,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Persisted active-speaker design draft.
-
-The design draft is the durable bridge between the user-facing output map and
-future crossover compilation. It records what the operator is trying to build
-and any externally researched driver facts, but it does not compile filters,
-load CamillaDSP, or authorize playback.
+"""Persisted active-speaker design draft: what the operator is trying to build, and any researched driver facts. It
+does not compile filters, load CamillaDSP, or authorize playback.
 """
 
 from __future__ import annotations
@@ -77,8 +73,6 @@ MAX_DRIVER_NOTE_CHARS = 2048
 
 
 class ActiveSpeakerDesignDraftError(CodedFieldError):
-    """Raised when a design draft or research packet has an unsupported shape."""
-
     code = "invalid_design_draft"
 
 
@@ -124,17 +118,9 @@ def _polarity(raw: Any, field_name: str) -> str | None:
 
 
 def _crossover_filter_type(raw: Any, field_name: str) -> str | None:
-    """A declared ``filter_type`` the compiler can build, or a refusal.
-
-    Entry-time half of the crossover vocabulary. Anything the compiler cannot
-    build is refused HERE, where the operator (or the research packet) named
-    it, rather than reaching ``preset_binding``'s
-    ``crossover_preview_filter_unsupported`` blocker several screens later with
-    nothing left pointing at the field that caused it.
-
-    ``declaration_vocabulary`` is asked rather than answered for: it owns the
-    declared spellings in both directions, so accepted-here and
-    compilable-there are one answer by construction.
+    """A declared ``filter_type`` the compiler can build, or a refusal HERE, where the operator (or the research
+    packet) named it, rather than several screens later as ``preset_binding``'s
+    ``crossover_preview_filter_unsupported``.
     """
 
     if raw is None or raw == "":
@@ -151,11 +137,8 @@ def _crossover_filter_type(raw: Any, field_name: str) -> str | None:
 
 
 def _crossover_slope_db_per_octave(raw: Any, field_name: str) -> float | None:
-    """A declared slope the compiler can build, or a refusal.
-
-    The slope half of :func:`_crossover_filter_type`'s refusal, and the reason
-    the pair exists: 18 dB/octave is a perfectly ordinary number that no
-    supported filter order compiles to.
+    """A declared slope the compiler can build, or a refusal: 18 dB/octave is an ordinary number that no supported
+    filter order compiles to.
     """
 
     value = _positive_float(raw, field_name)
@@ -243,10 +226,8 @@ def _normalise_driver_common(raw: Any, prefix: str, *, research: bool) -> dict[s
             raw.get("usable_frequency_range_hz"),
             f"{prefix}.usable_frequency_range_hz",
         ),
-        # recommended_highpass_hz -- the OWNER of this driver's low limit
-        # (#2603) -- is deliberately NOT parsed here. It is a safety field, and
-        # ``normalise_driver_safety_fields`` below owns it along with its slope
-        # condition, so the declaration has exactly one parse point.
+        # recommended_highpass_hz is a safety field: ``normalise_driver_safety_fields`` below is its one parse point
+        # (#2603).
         "recommended_lowpass_hz": _positive_float(
             raw.get("recommended_lowpass_hz"),
             f"{prefix}.recommended_lowpass_hz",
@@ -275,9 +256,8 @@ def _normalise_driver_common(raw: Any, prefix: str, *, research: bool) -> dict[s
     if research:
         driver["sources"] = _string_list(raw.get("sources"), f"{prefix}.sources")
     driver.update(normalise_driver_safety_fields(raw, prefix, research=research))
-    # Pad is operator-owned input, excluded from research and safety limits.
-    # compute_driver_safety_profile() folds it into each target's sensitivity;
-    # level_trim.declared_driver_gains() owns the resulting trims.
+    # Pad is operator-owned input, not a safety limit. compute_driver_safety_profile() folds it into each target's
+    # sensitivity; level_trim.declared_driver_gains() owns the resulting trims.
     driver["pad"] = normalise_pad(
         raw.get("pad"),
         nominal_impedance_ohm=nominal_impedance_ohm,
@@ -287,10 +267,8 @@ def _normalise_driver_common(raw: Any, prefix: str, *, research: bool) -> dict[s
 
 
 def _normalise_manual_driver(raw: Any, prefix: str) -> dict[str, Any]:
-    # Legacy manual values had no provenance. Preserve them as pinned: an
-    # upgrade must never silently replace an attenuation the operator may have
-    # chosen for driver safety. New UI-generated sensitivity proposals send
-    # ``sensitivity_estimate`` and remain supersedable by acoustic measurement.
+    # A gain value with no provenance is kept as pinned: an upgrade must never silently replace an attenuation the
+    # operator may have chosen for driver safety.
     raw = _mapping(raw, prefix)
     driver = _normalise_driver_common(raw, prefix, research=False)
     target_id = _text(raw.get("target_id"), f"{prefix}.target_id", max_chars=160)
@@ -385,7 +363,7 @@ def _normalise_candidate(raw: Any) -> dict[str, Any]:
 def normalise_driver_research(
     raw: Any,
 ) -> dict[str, Any] | None:
-    """Return a bounded driver-research packet, or ``None`` when absent."""
+    """A bounded driver-research packet, or ``None`` when absent."""
 
     if raw is None or raw == "":
         return None
@@ -445,7 +423,7 @@ def normalise_driver_research(
 
 
 def normalise_manual_settings(raw: Any) -> dict[str, Any] | None:
-    """Return bounded operator-entered crossover settings, or ``None`` when absent."""
+    """Bounded operator-entered crossover settings, or ``None`` when absent."""
 
     if raw is None or raw == "":
         return None
@@ -491,12 +469,8 @@ def normalise_manual_settings(raw: Any) -> dict[str, Any] | None:
 
 
 def declared_driver_spacing_m(draft: Mapping[str, Any] | None) -> float | None:
-    """The declared woofer-to-tweeter acoustic-center spacing, in metres (#1864).
-
-    ``manual_settings`` is the ONE owner of these physical facts -- the same
-    declaration surface ``driver_class``/``radiating_diameter_mm`` use
-    (#1665/#1675), never a second config surface. ``None`` means undeclared;
-    callers must not substitute a nominal distance.
+    """The declared woofer-to-tweeter acoustic-center spacing, in metres (#1864). ``None`` means undeclared; callers
+    must not substitute a nominal distance.
     """
 
     if not isinstance(draft, Mapping):
@@ -620,8 +594,6 @@ def build_design_draft(
     created_at: str | None = None,
     updated_at: str | None = None,
 ) -> dict[str, Any]:
-    """Build a versioned, non-authoritative speaker design draft."""
-
     inputs = normalise_operator_inputs(operator_inputs)
     target_models = inputs.get("target_models")
     if isinstance(target_models, Mapping):
@@ -719,7 +691,7 @@ def build_design_draft(
 def design_draft_view(
     draft: Mapping[str, Any], *, topology: OutputTopology | None = None,
 ) -> dict[str, Any]:
-    """Add computed driver data to a live or banked declaration (ADR-0323 §2, #2902)."""
+    """The declaration plus its computed driver data (ADR-0323 §2, #2902)."""
     out = {key: value for key, value in draft.items()
            if key not in _COMPUTED_DRAFT_FIELDS}
     if topology is None and draft.get("topology"):
@@ -741,10 +713,8 @@ def load_design_draft(
     topology: OutputTopology | None = None,
     computed: bool = True,
 ) -> dict[str, Any]:
-    """Load declared values and compute the safety profile, which ``computed=False`` skips.
-
-    With nothing saved the profile is computed from no declaration against
-    ``topology`` (ADR-0485); an unreadable draft gets none.
+    """The declared values, and the safety profile unless ``computed=False``. With nothing saved the profile is
+    computed from no declaration against ``topology`` (ADR-0485); an unreadable draft gets none.
     """
     raw = _read_design_draft(_design_draft_path(path))
     if raw["status"] == "unreadable" or (raw["status"] == "not_saved" and topology is None):
@@ -815,13 +785,8 @@ def save_design_draft(
     created_at: str | None = None,
     durable: bool = False,
 ) -> dict[str, Any]:
-    """Persist a design draft atomically. This does not authorize playback.
-
-    ``durable=True`` fsyncs the write before it is visible (see
-    :func:`jasper.platform.atomic_io.atomic_write_text`). The default stays ``False``
-    for ordinary editing saves; callers that are accepting a value onto the
-    Sound declaration (the crossover-accept seam) opt in explicitly so that
-    acceptance survives a power loss, not just a torn write.
+    """Persist a design draft atomically. This does not authorize playback. ``durable=True`` fsyncs the write before
+    it is visible, so a crossover accepted onto the Sound declaration survives a power loss.
     """
 
     target = _design_draft_path(path)
@@ -843,12 +808,12 @@ def save_design_draft(
         )
         draft["path"] = str(target)
         draft["revision"] = current_revision + 1
-        # Both web readers and the correction writer run as jasper-web:jasper.
-        # Inherit the parent's group for 0640: /var/lib/jasper is not setgid.
+        # Its readers run as jasper-web:jasper: inherit the parent's group for 0640, because /var/lib/jasper is not
+        # setgid.
         atomic_write_text(
             target,
-            # allow_nan=False: fail at the writer that produced the non-finite
-            # value, not at the evidence packet hours later (#2839).
+            # allow_nan=False: fail at the writer that produced the non-finite value, not at the evidence packet hours
+            # later (#2839).
             json.dumps(draft, allow_nan=False, indent=2, sort_keys=True) + "\n",
             mode=0o640,
             durable=durable,

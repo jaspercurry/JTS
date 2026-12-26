@@ -26,9 +26,7 @@ if TYPE_CHECKING:
 
 
 class ReasonCode(StrEnum):
-    """Per-bin honesty-guard vocabulary — why a bin's allowed depth is what
-    it is. Wider than what this module produces:
-    ``BEYOND_MEASUREMENT_CONFIDENCE`` is emitted by the FIT layer and lives
+    """Why a bin's allowed depth is what it is. ``BEYOND_MEASUREMENT_CONFIDENCE`` is emitted by the FIT, and lives
     here so every persisted reason code reads against one enum.
     """
 
@@ -40,27 +38,24 @@ class ReasonCode(StrEnum):
     OUT_OF_BAND = "envelope_out_of_band"
 
 
-# Shared working grid: log spacing from 150 Hz (the design doc's gated-
-# measurement validity floor) to 20 kHz. 176 points is >=4x finer than the
+# Log spacing from 150 Hz, the gated-measurement validity floor (ADR-0192), to 20 kHz; 176 points is >=4x finer than the
 # smoothing ladder's finest step (1/6 oct).
 DEFAULT_ENVELOPE_GRID_HZ: np.ndarray = np.geomspace(150.0, 20_000.0, 176)
-# Read-only: a frozen-dataclass default holding a live reference would let
-# an in-place mutation corrupt every caller.
+# Read-only: it is a frozen-dataclass default, so an in-place mutation would corrupt every caller.
 DEFAULT_ENVELOPE_GRID_HZ.flags.writeable = False
 
-# dB ceiling for every term below. NOT a policy number: the real ceiling is
-# the wiring layer's cut/boost caps (-12 dB / +6 dB).
+# dB ceiling for every term below. NOT a policy number: the fit's own per-filter cap (``DEFAULT_FIT_BUDGET``) is
+# lower.
 ENVELOPE_CEILING_SENTINEL_DB: float = 24.0
 
-# sigma_tolerable(tier), dB — design doc "Cold-start priors".
+# Tolerable repeat sigma by tier, dB: a cold-start prior.
 _SIGMA_TOLERABLE_DB: Mapping[str, float] = {
     "reference": 0.5,
     "consumer": 1.0,
     "phone": 1.5,
 }
 
-# mic_trust_limit's (full_to_hz, taper_zero_hz) by tier — design doc's
-# canonical table.
+# (full_to_hz, taper_zero_hz) by tier: a cold-start prior.
 _MIC_TRUST_TABLE_HZ: Mapping[str, tuple[float, float]] = {
     "reference": (12_000.0, 20_000.0),
     "consumer": (6_000.0, 12_000.0),
@@ -91,8 +86,7 @@ def _validate_driver_class(driver_class: str) -> None:
 
 
 def ladder_smooth(grid_hz: np.ndarray, magnitude_db: np.ndarray) -> np.ndarray:
-    """1/6 oct below 4 kHz, 1/3 oct to 10 kHz, 1/2 oct above, hard-stitched.
-    Mirrors compute_sigma.py's ``ladder_smooth_loggrid``."""
+    """1/6 oct below 4 kHz, 1/3 oct to 10 kHz, 1/2 oct above, hard-stitched."""
     fine = smooth_fractional_octave(grid_hz, magnitude_db, fraction=6)
     mid = smooth_fractional_octave(grid_hz, magnitude_db, fraction=3)
     coarse = smooth_fractional_octave(grid_hz, magnitude_db, fraction=2)
@@ -106,9 +100,7 @@ def _flat_then_taper(
     *,
     sentinel_db: float = ENVELOPE_CEILING_SENTINEL_DB,
 ) -> np.ndarray:
-    """Flat at ``sentinel_db`` to ``full_to_hz``, octave-linear taper to 0 at
-    ``taper_zero_hz``, 0 above.
-    """
+    """Flat at ``sentinel_db`` to ``full_to_hz``, octave-linear taper to 0 at ``taper_zero_hz``, 0 above."""
     log2_f = np.log2(freqs_hz)
     log2_full_to = math.log2(full_to_hz)
     log2_taper_zero = math.log2(taper_zero_hz)
@@ -123,11 +115,9 @@ def compute_sigma_curve(
     valid_band_hz: tuple[float, float],
     grid_hz: np.ndarray = DEFAULT_ENVELOPE_GRID_HZ,
 ) -> np.ndarray | None:
-    """Repeatability spread sigma(f) across a driver's in-capture sweep
-    occurrences, on ``grid_hz``. Each occurrence is smoothed then centered
-    to its own mean over ``valid_band_hz``; sigma is the ddof=1 std across
-    those. ``None`` when fewer than 2 occurrences exist or
-    ``valid_band_hz`` doesn't overlap ``grid_hz``.
+    """Repeatability spread sigma(f) across a driver's in-capture sweep occurrences: each is smoothed, then centered
+    to its own mean over ``valid_band_hz``. ``None`` for fewer than 2 occurrences, or a band that does not overlap
+    ``grid_hz``.
     """
     occurrences: tuple[DriverResponse, ...] = (primary, *primary.repeat_responses)
     if len(occurrences) < 2:
@@ -146,15 +136,11 @@ def compute_sigma_curve(
         centered_curves.append(smoothed_db - ref_db)
 
     stack = np.stack(centered_curves)
-    # np.std(..., ddof=1) on a single row returns NaN, not an exception; the
-    # len < 2 check above is what stops an N=1 capture reaching here.
+    # On a single row, ddof=1 gives NaN and not an exception.
     return np.std(stack, axis=0, ddof=1)
 
 
 def _sigma_to_depth_db(sigma_db: np.ndarray, sigma_tolerable_db: float) -> np.ndarray:
-    """``ceiling . min(1, sigma_tolerable / max(sigma, eps))`` — this
-    repeatability depth mapping.
-    """
     epsilon_db = 1e-6
     return ENVELOPE_CEILING_SENTINEL_DB * np.minimum(
         1.0, sigma_tolerable_db / np.maximum(sigma_db, epsilon_db)
@@ -167,10 +153,7 @@ def repeatability_limit(
     tier: str,
     grid_hz: np.ndarray = DEFAULT_ENVELOPE_GRID_HZ,
 ) -> np.ndarray:
-    """``D_cap(tier) . min(1, sigma_tolerable(tier) / max(sigma, eps))``,
-    see :func:`_sigma_to_depth_db`. ``sigma_db=None`` returns ALL-ZERO:
-    absence of evidence is the tightest constraint, never a pass-through.
-    """
+    """``sigma_db=None`` returns ALL-ZERO: absence of evidence is the tightest constraint, never a pass-through."""
     _validate_tier(tier)
     if sigma_db is None:
         return np.zeros_like(grid_hz, dtype=np.float64)
@@ -178,10 +161,6 @@ def repeatability_limit(
 
 
 def mic_trust_limit(freqs_hz: np.ndarray, *, tier: str) -> np.ndarray:
-    """Flat at the ceiling sentinel to the tier's ``full_to``, octave-linear
-    taper to 0 at ``taper_zero``, 0 above. Pairs from
-    :data:`_MIC_TRUST_TABLE_HZ`.
-    """
     _validate_tier(tier)
     full_to_hz, taper_zero_hz = _MIC_TRUST_TABLE_HZ[tier]
     return _flat_then_taper(freqs_hz, full_to_hz, taper_zero_hz)
@@ -190,11 +169,8 @@ def mic_trust_limit(freqs_hz: np.ndarray, *, tier: str) -> np.ndarray:
 def _interval_mask(
     freqs_hz: np.ndarray, intervals: Sequence[tuple[float, float]],
 ) -> np.ndarray:
-    """Rasterize frequency intervals onto ``freqs_hz`` — True where a bin's
-    own cell (between geometric midpoints to its neighbours) overlaps any
-    interval; ANY overlap excludes, since a "centre inside" rule would
-    leave a bin 90% inside an identified null fully correctable. Intervals
-    need not be sorted or disjoint; a descending pair raises.
+    """True where a bin's own cell (between geometric midpoints to its neighbours) overlaps any interval. ANY overlap
+    excludes, since a "centre inside" rule would leave a bin 90% inside an identified null fully correctable.
     """
     for f_lo, f_hi in intervals:
         if f_hi < f_lo:
@@ -210,7 +186,6 @@ def _interval_mask(
     cell_lo_log = np.empty_like(log_f)
     cell_hi_log = np.empty_like(log_f)
     if log_f.size == 1:
-        # No neighbour for a midpoint; the cell degenerates to the point.
         cell_lo_log[0] = cell_hi_log[0] = log_f[0]
     else:
         midpoints = 0.5 * (log_f[:-1] + log_f[1:])
@@ -229,9 +204,8 @@ def _interval_mask(
 def spatial_exclusion_limit(
     freqs_hz: np.ndarray, excluded_bands_hz: Sequence[tuple[float, float]],
 ) -> np.ndarray:
-    """Zero allowed depth on excluded bins, the ceiling sentinel elsewhere.
-    ``excluded_bands_hz`` are the spans where features move with position
-    (ADR-0430). See :func:`_interval_mask`.
+    """Zero allowed depth on excluded bins, the ceiling elsewhere. ``excluded_bands_hz`` are the spans where features
+    move with position (ADR-0430).
     """
     return np.where(
         _interval_mask(freqs_hz, excluded_bands_hz), 0.0, ENVELOPE_CEILING_SENTINEL_DB
@@ -241,9 +215,8 @@ def spatial_exclusion_limit(
 def position_spread_db(
     freqs_hz: np.ndarray, band_spread: Sequence[BandSpread], *, n_positions: int,
 ) -> np.ndarray | None:
-    """Per-bin standard error, sigma / sqrt(N), in dB; unknown below N=2.
-
-    Unreported bins are NaN. Overlapping bands take the larger error.
+    """Per-bin standard error, sigma / sqrt(N), in dB; unknown below N=2. Unreported bins are NaN, and overlapping
+    bands take the larger error.
     """
     if n_positions < 2 or not band_spread:
         return None
@@ -256,20 +229,14 @@ def position_spread_db(
 
 @dataclass(frozen=True)
 class EnvelopeTerm:
-    """One term's reason code paired with its full per-bin curve."""
-
     code: ReasonCode
     depth_db: np.ndarray
 
 
 @dataclass(frozen=True)
 class EnvelopeCurve:
-    """The composed correction envelope for one driver role in one session.
-
-    ``reason`` is the PRE-smoothing argmin, one code per bin. ``terms`` holds
-    every term's full unmasked curve; spatial exclusion appears only when
-    the caller supplied its evidence. ``n_repeats``
-    always reports ``primary``'s own occurrence count.
+    """The composed correction envelope for one driver role in one session. ``reason`` is the PRE-smoothing argmin,
+    one code per bin; ``terms`` holds every term's full unmasked curve.
     """
 
     role: str
@@ -289,9 +256,7 @@ class EnvelopeCurve:
         return {"full_to_hz": full_to, "taper_zero_hz": full_to * 2.0}
 
 
-# Sentinel for compose_envelope's `sigma_db`: `None` is already one of the
-# three states that parameter distinguishes, so unsetness needs a third
-# value. Checked with `is` only.
+# ``None`` already means something for compose_envelope's `sigma_db`, so "unset" needs its own value.
 _COMPUTE: object = object()
 
 
@@ -308,26 +273,18 @@ def compose_envelope(
     band_spread: Sequence[BandSpread] | None = None,
     n_positions: int | None = None,
 ) -> EnvelopeCurve:
-    """Compose the correction envelope: the min of every term below, with a
-    hard OUT_OF_BAND pre-mask evaluated BEFORE the min and a final
-    ladder-smoothing pass so term handoffs have no audible cliffs.
+    """Compose the correction envelope: the min of every term, in band, ladder-smoothed so a handoff between terms has
+    no audible cliff.
 
-    In-band starts at the higher of the excited band's lower edge and the
-    highest trusted floor across primary and repeats (validity floor when
-    absent, +inf if neither is known). A bin at the ceiling sentinel is
-    :attr:`ReasonCode.FITTED` rather than an arbitrary tie-break; a term at
-    exactly 0 is a hard boundary the smoothing pass may not blur across.
+    In-band starts at the higher of the excited band's lower edge and the highest trusted floor across primary and
+    repeats; with no known floor, nothing is in band. A term at exactly 0 is a hard boundary the smoothing may not
+    blur across.
 
-    The spatial exclusion is applied AFTER smoothing —
-    ``min(ladder_smooth(min(other terms)), exclusion)`` — so zeroing before
-    smoothing would blur those zeros outward and cost the comb peaks
+    The spatial exclusion is applied AFTER smoothing: its zeros would otherwise blur outward and cost the comb peaks
     between identified nulls.
 
-    ``sigma_db`` is a tri-state seam: unset computes from ``primary``'s
-    repeats, an ndarray is used verbatim, explicit ``None`` forces "no
-    repeatability evidence". Cloud arguments default to absent (term not
-    added). Position spread is report-only; its bands and position count must
-    be supplied together.
+    ``sigma_db``: unset computes from ``primary``'s repeats, an ndarray is used verbatim, explicit ``None`` means "no
+    repeatability evidence". Position spread is report-only.
     """
     _validate_tier(mic_tier)
     _validate_driver_class(driver_class)
@@ -343,7 +300,6 @@ def compose_envelope(
     floor_mask = grid_hz >= conservative_floor_hz
     in_band_mask = excited_mask & floor_mask
 
-    # Tri-state; see the docstring.
     resolved_sigma_db: np.ndarray | None
     if sigma_db is _COMPUTE:
         resolved_sigma_db = compute_sigma_curve(
@@ -378,7 +334,6 @@ def compose_envelope(
             ReasonCode.LIMITED_BY_SPATIAL_EXCLUSION,
             spatial_exclusion_limit(grid_hz, excluded_bands_hz),
         )
-        # Read back off the term rather than rasterizing twice.
         spatially_excluded_mask = spatial_term.depth_db <= 0.0
         term_specs = (*term_specs, spatial_term)
     stacked = np.stack([term.depth_db for term in term_specs])
@@ -397,14 +352,11 @@ def compose_envelope(
         for i in range(n_bins)
     )
 
-    # The spatial exclusion is applied to the smoothing result, not blended
-    # into it; see the docstring.
     smoothable_value = np.min(
         np.stack([term.depth_db for term in smoothed_terms]), axis=0
     )
-    # An exact zero from any term is a hard boundary, like OUT_OF_BAND: the
-    # ladder window would otherwise blur it into neighbouring depth. `<= 0.0`,
-    # not isclose, so a tiny but non-zero permission keeps it.
+    # An exact zero from any term is a hard boundary: the ladder window would otherwise blur it into neighbouring
+    # depth. `<= 0.0`, not isclose, so a tiny but non-zero permission is kept.
     hard_zero_mask = smoothable_value <= 0.0
     masked_depth_db = np.where(in_band_mask, smoothable_value, 0.0)
     smoothed_depth_db = ladder_smooth(grid_hz, masked_depth_db)

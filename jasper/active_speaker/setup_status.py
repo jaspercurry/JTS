@@ -2,12 +2,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Product-level active-speaker setup readiness.
-
-This is the single, household-facing contract for whether an active speaker is
-ready for normal output controls and grouping. Lower-level modules still own
-their detailed graph/proof work; this module composes their durable artifacts
-into the answer that UI, control, and multiroom gates consume.
+"""Whether an active speaker is ready for normal output controls and grouping: the one household-facing answer that
+UI, control, and multiroom gates consume.
 """
 
 from __future__ import annotations
@@ -28,11 +24,8 @@ from .profile import ActiveSpeakerConfigError
 from .setup_readiness import readiness_snapshot
 
 
-# ``ActiveSpeakerConfigError`` is named even though it subclasses ``ValueError``:
-# a graph naming a forbidden playback lane makes the emitter refuse, and this
-# surface is household-facing, so an indeterminate input must return the
-# ``unavailable`` snapshot rather than a traceback. Naming the class keeps that
-# legible at the one site where narrowing this tuple would reopen it.
+# ``ActiveSpeakerConfigError`` is a ``ValueError`` already; it is named because a graph naming a forbidden playback
+# lane makes the emitter refuse, and this surface must then answer ``unavailable``, not a traceback.
 _READINESS_DERIVATION_ERRORS = (
     OSError,
     RuntimeError,
@@ -47,19 +40,13 @@ _PROGRAM_BAKE_SOURCE = (
 
 
 def _grouped_active_runtime() -> bool:
-    """Fresh Active-owned scope fact for both bonded leaders and followers."""
-
     return is_active_member(load_config())
 
 
 def active_config_path_from_statefile(
     path: str | Path | None = None,
 ) -> str:
-    """Best-effort active CamillaDSP config path from the outputd statefile.
-
-    Delegates to the canonical ``JASPER_CAMILLA_STATEFILE`` reader,
-    :func:`jasper.active_speaker.environment.read_camilla_statefile_config_path`.
-    ``""`` (not ``None``) on an unreadable or empty statefile.
+    """The active CamillaDSP config path from the outputd statefile; ``""`` when the statefile is unreadable or empty.
     """
 
     return read_camilla_statefile_config_path(path) or ""
@@ -69,8 +56,6 @@ _LAYER_A_DIFFERENCE_LIMIT = 6
 
 
 def _layer_a_filter_fields(config_text: str) -> dict[str, Any]:
-    """Flatten one graph's Layer-A filters to ``<filter>.<parameter>`` values."""
-
     filters = active_layer_a_projection(config_text).get("filters")
     fields: dict[str, Any] = {}
     for name, definition in (
@@ -86,13 +71,8 @@ def _layer_a_filter_fields(config_text: str) -> dict[str, Any]:
 def _layer_a_differences(
     expected_yaml: str, loaded_yaml: str,
 ) -> list[dict[str, str]]:
-    """Name the Layer-A filter parameters two graphs disagree on, with values.
-
-    The fingerprint pair says THAT the loaded driver-domain graph is not the one
-    the applied profile names; an operator acts on WHICH value moved. Bounded,
-    so an emitter-wide respelling cannot turn one disclosure into a wall, and
-    partial by construction: a graph differing only in routing, mixers or
-    devices yields no entries and the fingerprints stand alone.
+    """Name the Layer-A filter parameters two graphs disagree on, with values: the fingerprint pair says only THAT
+    they differ. Bounded, and partial: a graph differing only in routing, mixers or devices yields no entries.
     """
 
     expected = _layer_a_filter_fields(expected_yaml)
@@ -114,8 +94,6 @@ def _applied_layer_a_binding(
     applied_profile: Mapping[str, Any] | None,
     active_config_path: str | None,
 ) -> dict[str, Any]:
-    """Compare the compiled applied candidate with the loaded graph."""
-
     from jasper.camilla.config_contract import parse_camilla_devices_config  # lazy: binding reads the loaded graph
     from .candidate_bank import CandidateBankRefusal  # lazy: candidate lookup boundary
     from .candidate_parts import candidate_from_applied_profile  # lazy: baseline readers import setup status
@@ -140,11 +118,8 @@ def _applied_layer_a_binding(
         return _payload("unverifiable")
     try:
         loaded_yaml = Path(active_config_path).read_text(encoding="utf-8")
-        # A bonded active leader's primary Camilla instance carries only the
-        # program-domain bake; its driver-domain Layer A lives on the crossover
-        # instance. The solo v1 fingerprint cannot bind that distributed graph,
-        # so Active emits an explicit unsupported decision instead of a
-        # misleading crossover-reapply mismatch.
+        # A bonded active leader's primary Camilla instance carries only the program-domain bake; its driver-domain
+        # Layer A lives on the crossover instance, so this fingerprint cannot bind it.
         if (
             _grouped_active_runtime()
             or f"Source: {_PROGRAM_BAKE_SOURCE}" in loaded_yaml
@@ -207,17 +182,12 @@ def read_active_speaker_setup_status(
 
 
 def conductor_status() -> dict[str, Any]:
-    """The live status
-    :func:`~jasper.active_speaker.crossover_v2.conductor_context.resolve_conductor_context`
-    reads.
+    """The live status :func:`~jasper.active_speaker.crossover_v2.conductor_context.resolve_conductor_context` reads.
+    The wizard's page payload (``jasper.web.correction_crossover_backend.status_payload``) extends it and a CLI
+    door reads it, so the two cannot disagree about whether a box may be measured.
 
-    Its three keys — ``targets``, ``setup`` and ``active`` — derived once here,
-    so the wizard's page payload
-    (``jasper.web.correction_crossover_backend.status_payload``, which extends
-    this) and a CLI door cannot disagree about whether a box may be measured.
-
-    ``active`` counts the crossover groups, never the driver targets: a subless
-    ``full_range_passive`` speaker carries a driver target too.
+    ``active`` counts the crossover groups, never the driver targets: a subless ``full_range_passive`` speaker carries
+    a driver target too.
     """
     topology = load_output_topology()
     return {

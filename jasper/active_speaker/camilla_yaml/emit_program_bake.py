@@ -19,19 +19,14 @@ from jasper.sound.profile import SoundProfile
 from ..profile import ActiveSpeakerConfigError
 from .document import _write_graph, logger
 
-# The active-LEADER's camilla#1 program-domain bake: ONLY the program domain
-# (Layer B + Layer C + program headroom) to a ``File`` sink writing the
-# snapserver pipe; Layer A lives in camilla#2. The runtime verifier keys on this
-# marker to recognise a DAC-less program bake, but the exemption's SAFETY keys
-# on ``devices.playback.type == File``, never on this string.
+# The classifier recognises a program bake by this marker, but the exemption's SAFETY keys on ``devices.playback.type
+# == File``, never on this string.
 ACTIVE_PROGRAM_BAKE_SOURCE = (
     "jasper.active_speaker.camilla_yaml.emit_active_speaker_program_bake_config"
 )
 
 
-# The exact ``# Source:`` line emit_sound_config stamps. We rewrite it to the
-# bake's own marker, so the substitution is a 1:1 swap; assert it fired rather
-# than silently shipping the wrong provenance if that emitter's header changes.
+# The exact ``# Source:`` line emit_sound_config stamps, swapped below for the bake's own marker.
 _SOUND_SOURCE_LINE = "# Source: jasper.sound.camilla_yaml.emit_sound_config"
 
 _PROGRAM_BAKE_SOURCE_LINE = f"# Source: {ACTIVE_PROGRAM_BAKE_SOURCE}"
@@ -50,25 +45,13 @@ def emit_active_speaker_program_bake_config(
     out_path: str | Path | None = None,
     profile_id: str | None = None,
 ) -> str:
-    """Build the active-LEADER's **program-domain-only** camilla#1 bake.
+    """Build the active LEADER's camilla#1 bake: the **program** domain only (Layer B room correction, Layer C
+    preference EQ and program headroom) to a ``File`` sink feeding the snapserver pipe, so the followers receive a
+    corrected stereo wire. The **driver** half (Layer A) lives in camilla#2.
 
-    The **program** half of a leader's split DSP: Layer B room correction +
-    Layer C preference EQ + program headroom, written to a ``File`` sink feeding
-    the snapserver pipe so the followers receive a corrected stereo wire. The
-    **driver** half (Layer A) lives in camilla#2 and is deliberately absent.
-
-    The program assembly reuses :func:`jasper.sound.camilla_yaml.emit_sound_config` with a
-    ``File``/pipe sink, so the baked correction is byte-for-byte the program
-    graph the speaker already ships; only the ``# Source:`` marker differs.
-
-    Safety is BY CONSTRUCTION: the playback is a pipe, not a DAC, so no driver
-    can be over-driven regardless of the saved topology — and the runtime
-    verifier's matching exemption keys on ``devices.playback.type == File``,
-    never on the marker, so an ALSA-sink program graph reaching the DAC stays
-    blocked under a roleful topology.
-
-    This does NOT load or reload CamillaDSP and does NOT wire camilla#1 into the
-    reconciler. ``out_path`` writes the YAML group-readably (0640).
+    Safety is BY CONSTRUCTION: the playback is a pipe, not a DAC, so no driver can be over-driven regardless of the
+    saved topology. The runtime verifier's exemption keys on ``devices.playback.type == File``, so an ALSA-sink
+    program graph reaching the DAC stays blocked under a roleful topology.
     """
 
     program_yaml = emit_sound_config(
@@ -84,10 +67,8 @@ def emit_active_speaker_program_bake_config(
         playback_pipe_path=SNAPFIFO,
     )
 
-    # Re-stamp provenance so the bake is distinguishable from the solo /sound +
-    # correction program graphs that share emit_sound_config's assembly. Fail
-    # loud if the upstream marker changes shape: a silent miss would ship a bake
-    # the verifier cannot route to the flat program path.
+    # Fail loud if the upstream marker changes shape: a silent miss would ship a bake the verifier cannot route to the
+    # flat program path.
     if _SOUND_SOURCE_LINE not in program_yaml:
         raise ActiveSpeakerConfigError(
             "program bake could not re-stamp the source marker: "

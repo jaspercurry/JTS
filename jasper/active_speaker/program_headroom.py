@@ -2,17 +2,14 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The program peak of an emitted active-speaker graph (#5909).
+"""The program peak of an emitted active-speaker graph (#5909): one number for the headroom charge and its proof.
 
-One number for the headroom charge and its proof: the steady-state peak of the
-graph's own series cascade, mixer sums included, on the grid
-:func:`~.branch_chain.camilla_evaluation_grid` builds from every evaluated
-filter. Each output's program is the worst case in phase, the sum over capture
-channels of ``|H(f)|``. Limiters pass through, dynamic bass sits at rest (its
-reserve is charged at admission, ADR-0359), and the preference steps between
-the headroom gain and the next mixer are left out, because a preference boost
-rides at unity (ADR-0121). Overshoot between grid points and transients stay
-with the per-output limiters (ADR-0324).
+It is the steady-state peak of the graph's own series cascade, mixer sums included, on the grid
+:func:`~.branch_chain.camilla_evaluation_grid` builds from every evaluated filter. Each output's program is the worst
+case in phase, the sum over capture channels of ``|H(f)|``. Limiters pass through, dynamic bass sits at rest (its
+reserve is charged at admission, ADR-0359), and the preference steps between the headroom gain and the next mixer are
+left out, because a preference boost rides at unity (ADR-0121). Overshoot between grid points and transients stay with
+the per-output limiters (ADR-0324).
 """
 
 from __future__ import annotations
@@ -65,9 +62,10 @@ def graph_headroom_db(text: str) -> float:
 
 
 def written_headroom_db(text: str | None) -> float:
-    """:func:`graph_headroom_db` of emitted ``text``, or 0.0 when there is no text or it
-    writes no readable :data:`PROGRAM_HEADROOM_FILTER`, as a driver-domain graph does.
-    For disclosed numbers only; a judge reads :func:`graph_headroom_db`, which refuses."""
+    """:func:`graph_headroom_db` of emitted ``text``, or 0.0 when it writes no readable
+    :data:`PROGRAM_HEADROOM_FILTER`, as a driver-domain graph does. For disclosed numbers only; a judge reads
+    :func:`graph_headroom_db`, which refuses.
+    """
     try:
         return graph_headroom_db(text or "")
     except ProgramHeadroomUnreadable:
@@ -83,16 +81,12 @@ class ProgramPeak(NamedTuple):
 def program_peak(graph: Mapping[str, Any], *, charged: bool = False) -> ProgramPeak:
     """The loudest worst-case program any output of ``graph`` plays, dB re unity.
 
-    ``charged`` keeps the graph's own headroom gain; without it that gain is held
-    at 0 dB. When no step can lift any frequency above unity nothing is evaluated
-    and numpy is not imported (ADR-0226): the peak is then at most 0 dB, returned
-    as ``(0.0, None, nan)``. A graph that plays nothing peaks at ``-inf``.
+    ``charged`` keeps the graph's own headroom gain; without it that gain is held at 0 dB. When no step can lift any
+    frequency above unity nothing is evaluated and numpy is not imported (ADR-0226): the peak is then at most 0 dB,
+    returned as ``(0.0, None, nan)``. A graph that plays nothing peaks at ``-inf``. A rear stage's muted output is
+    read as playing, so a rear that is off is charged as the same rear on (ADR-0483).
 
-    A rear stage's muted output is read as playing, so a rear that is off is
-    charged as the same rear on (ADR-0483).
-
-    Raises :class:`~.graph_transfer.GraphTransferError` when the graph has no
-    exactly modelled transfer.
+    Raises :class:`~.graph_transfer.GraphTransferError` when the graph has no exactly modelled transfer.
     """
     graph = _rear_outputs_playing(graph)
     pipeline = _evaluated_pipeline(graph.get("pipeline"), charged=charged)

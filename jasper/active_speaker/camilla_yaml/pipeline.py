@@ -46,16 +46,14 @@ def _mixer_sources(side: str, layout: str) -> list[tuple[int, float, bool]]:
             return [(1, 0.0, False)]
         raise ActiveSpeakerConfigError(f"unsupported stereo side {side!r}")
     if layout == "mono":
-        # A mono cabinet sums L+R to each driver via the shared clip-safe recipe
-        # (the same one the inter-speaker channel-select uses).
+        # L+R summed to each driver, clip-safe.
         return mono_sum_sources()
     raise ActiveSpeakerConfigError(f"unsupported layout {layout!r}")
 
 
 def _emit_split_mixer(preset: ActiveSpeakerPreset) -> str:
-    # Raises when a role is inverted in one region but not in another. The
-    # emitters carry polarity through ``corrections``, so the mixer never
-    # inverts: the two would cancel out.
+    # Raises when a role is inverted in one region but not in another. The emitters carry polarity through
+    # ``corrections``, so the mixer never inverts: the two would cancel out.
     role_polarity(preset)
     outputs = sorted(preset.channel_map.outputs, key=lambda item: item.index)
     output_count = _output_count(preset)
@@ -66,9 +64,8 @@ def _emit_split_mixer(preset: ActiveSpeakerPreset) -> str:
     labels = [output.label for output in outputs]
     sub = preset.local_subwoofer
     if sub is not None:
-        # The local subwoofer taps the SAME full-range program as the mains,
-        # mono-summed with the clip-safe -6.02 dB recipe. Its band-limiting
-        # low-pass and clip limiter live in the per-output pipeline chain.
+        # The local subwoofer taps the SAME full-range program as the mains, mono-summed with the clip-safe -6.02 dB
+        # recipe; its per-output chain band-limits and clip-limits it.
         mapping.append((sub.physical_output_index, mono_sum_sources()))
         labels.append(sub.label)
     return emit_mixer(
@@ -90,9 +87,7 @@ def _driver_baseline_filter_chain(
     linearization: dict[str, list[dict[str, Any]]] | None = None,
 ) -> list[str]:
     names: list[str] = []
-    # Bass-management high-pass FIRST: the lowest driver's program is
-    # high-passed at the sub crossover corner before its own chain. The sub
-    # low-pass at the same corner is the complementary lower half.
+    # Bass-management high-pass FIRST; the sub low-pass at the same corner is the complementary lower half.
     if _bass_management_active(preset, role):
         names.append(bass_management_hp_name(role))
     for region in _ordered_regions(preset):
@@ -100,8 +95,6 @@ def _driver_baseline_filter_chain(
             names.append(_crossover_filter_name(role, region, highpass=False))
         if region.upper_driver == role:
             names.append(_crossover_filter_name(role, region, highpass=True))
-    # Layer-1a driver linearization: immediately after the crossover HP/LP,
-    # before bass-extension. Empty linearization is a no-op.
     names.extend(
         _driver_linearization_chain_names(linearization or {}, role)
     )
@@ -113,8 +106,6 @@ def _driver_baseline_filter_chain(
 
 def _sub_baseline_filter_chain(
 ) -> list[str]:
-    """The local-sub baseline lane: band-limit (LR4 low-pass), then the same
-    per-driver protection a main gets (non-positive gain + limiter)."""
     return [
         sub_lowpass_name(),
         sub_baseline_gain_name(),
@@ -131,9 +122,8 @@ def _emit_baseline_pipeline(
     blend_correction_names: Sequence[str] = (),
 ) -> str:
     lines: list[str] = []
-    # Room PEQs (Layer B) run on the stereo program bus before the common
-    # active_baseline_headroom gain, where the charge nets them with every
-    # later stage (ADR-0385) and the active path stays one-preamp-shaped.
+    # Room PEQs (Layer B) run on the stereo program bus before active_baseline_headroom, where the charge nets them
+    # with every later stage (ADR-0385).
     if room_peq_names:
         names = ", ".join(room_peq_names)
         lines.extend([
@@ -141,21 +131,15 @@ def _emit_baseline_pipeline(
             "    channels: [0, 1]",
             f"    names: [{names}]",
         ])
-    # Crossover blend correction — pre-split, and only pre-split, for three
-    # properties:
+    # The crossover blend correction is pre-split only, for three reasons:
     #
-    #  1. ONE summed fact, ONE filter. The correction describes the SUM;
-    #     per-role emission would be N copies whose only defence is a test.
-    #  2. Common-mode by construction. The same B(f) on every role gives
-    #     Σ_r sign_r·B·C_r·D_r = B · Σ_r sign_r·C_r·D_r — the sum scales, the
-    #     inter-driver complex ratio is untouched. Asymmetry (which would be
-    #     ALIGNMENT work) is unrepresentable here rather than merely tested for.
-    #  3. Upstream of protection. In the durable baseline the tweeter's
-    #     crossover high-pass IS its protection; a pre-split filter cannot push
-    #     energy past it.
+    # 1. It describes the SUM: ONE filter for one summed fact, not one copy per role.
+    # 2. Common-mode by construction. The same B(f) on every role gives Σ_r sign_r·B·C_r·D_r = B · Σ_r sign_r·C_r·D_r:
+    #    the sum scales and the inter-driver complex ratio is untouched.
+    # 3. Upstream of protection. In the durable baseline the tweeter's crossover high-pass IS its protection, and a
+    #    pre-split filter cannot push energy past it.
     #
-    # BEFORE active_baseline_headroom, where the charge reads every stage; the
-    # verifier refuses room and blend filters behind it.
+    # The verifier refuses room and blend filters behind active_baseline_headroom.
     if blend_correction_names:
         names = ", ".join(blend_correction_names)
         lines.extend([
@@ -168,11 +152,9 @@ def _emit_baseline_pipeline(
         "    channels: [0, 1]",
         "    names: [active_baseline_headroom]",
     ])
-    # Preference EQ (Layer C) is a PROGRAM-domain transform: it rides the stereo
-    # bus on channels [0, 1] strictly BEFORE the split mixer, upstream of every
-    # per-driver crossover, limiter and tweeter high-pass. That placement is what
-    # makes a preference boost safe — it can neither move a crossover corner nor
-    # bypass a driver limiter.
+    # Preference EQ (Layer C) rides the stereo bus strictly BEFORE the split mixer, upstream of every per-driver
+    # crossover, limiter and tweeter high-pass: a preference boost can neither move a crossover corner nor bypass a
+    # driver limiter.
     if preference_filter_names:
         names = ", ".join(preference_filter_names)
         lines.extend([
@@ -203,7 +185,6 @@ def _emit_baseline_pipeline(
 def _sub_baseline_pipeline_lines(
     preset: ActiveSpeakerPreset,
 ) -> list[str]:
-    """The sub's baseline pipeline Filter step (its own output channel), or []."""
     sub = preset.local_subwoofer
     if sub is None:
         return []
@@ -252,12 +233,9 @@ def _emit_program_pipeline(
 
 
 def program_channel_count(role_channels: Mapping[str, int]) -> int:
-    """A program graph's capture width: every channel the program routes, and
-    never fewer than Ring A carries.
-
-    Capture is always Ring A (:func:`~.devices.capture_device_for_playback`),
-    whose ioplug accepts only its own width, so a take routing one channel
-    still captures the whole ring; its unrouted channel reaches no output.
+    """A program graph's capture width: every channel the program routes, and never fewer than Ring A carries. Capture
+    is always Ring A, whose ioplug accepts only its own width, so a take routing one channel still captures the
+    whole ring.
     """
     return max(RING_A_CHANNELS, 1 + max(role_channels.values()))
 
@@ -267,25 +245,15 @@ def _emit_role_routed_mixer(
     role_channels: dict[str, int],
     outputs: Collection[int] | None = None,
 ) -> str:
-    """Emit the program graph's role-routed split mixer.
+    """The program graph's split mixer, routed by PHYSICAL TARGET and not by side: a primary output's key is its role,
+    a variant output's is ``role:variant`` (``woofer:rear``, ADR-0316).
 
-    Unlike :func:`_emit_split_mixer` (which routes a stereo bus by output
-    *side*), this routes by PHYSICAL TARGET: a primary output's key is its role,
-    a variant output's is ``role:variant`` (``woofer:rear``, ADR-0316). An
-    output the map does not name is parked for this take — its dest carries no
-    source, which is silence — and so is every output whose index is not in
-    ``outputs`` when it is given (ADR-0484). A rear is never reached by its role's entry: an
-    unfitted rear ends in a terminal mute, and routing signal into a muted
-    output would record silence as if it were a measurement.
-    ``channels_in`` is :func:`program_channel_count`.
+    An output the map does not name is parked for this take: its dest carries no source, which is silence. So is every
+    output not in ``outputs`` when it is given (ADR-0484). A rear is never reached by its role's entry: an unfitted
+    rear ends in a terminal mute, and signal routed into it would record silence as if it were a measurement.
 
-    The mixer is named ``split_active_{way_count}way`` — the SAME name
-    :func:`_emit_split_mixer` uses — for two reasons landing on one spelling:
-    :func:`_emit_program_pipeline` hardcodes a
-    ``Mixer`` step under that name (CamillaDSP refuses a pipeline referencing an
-    undefined mixer), and ``environment``'s active-config classifier recognises
-    a ``split_active_Nway`` name. Ecosystem vocabulary, not a routing claim: the
-    ROUTING stays role-routed.
+    The mixer keeps the ``split_active_{way_count}way`` name, because :func:`_emit_program_pipeline` and
+    ``environment``'s active-config classifier both read it.
     """
     preset_outputs = sorted(preset.channel_map.outputs, key=lambda item: item.index)
     output_count = _output_count(preset)

@@ -2,10 +2,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Read saved speaker measurements into the neutral frequency-view model.
-
-The archive is an adapter over files, not part of a tuning flow. It reads a
-bundle's banked take records and the identity its ``info.json`` states.
+"""Read saved speaker measurements into the neutral frequency-view model: a bundle's banked take records and the
+identity its ``info.json`` states.
 """
 
 from __future__ import annotations
@@ -28,8 +26,6 @@ from .crossover_v2.record_index import Measurement, has_banked_take, measurement
 
 @dataclass(frozen=True)
 class ArchivedMeasurement:
-    """The catalog facts needed to select one bundle."""
-
     id: str
     bundle_dir: Path
     started_at: Any = None
@@ -40,8 +36,6 @@ class ArchivedMeasurement:
 
 
 def list_measurements(sessions_dir: Path) -> tuple[ArchivedMeasurement, ...]:
-    """List every bundle that banked a take."""
-
     runs = []
     for entry in bundles.list_bundles(sessions_dir):
         run_id = str(entry.get("session_id") or "")
@@ -58,8 +52,6 @@ def list_measurements(sessions_dir: Path) -> tuple[ArchivedMeasurement, ...]:
 
 
 def _bundle_identity(bundle_dir: Path) -> dict[str, Any]:
-    """The build and topology ``info.json`` names, or ``{}``."""
-
     try:
         info = json.loads((bundle_dir / "info.json").read_text())
     except (OSError, ValueError):

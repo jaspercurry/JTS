@@ -144,27 +144,19 @@ def emit_active_speaker_program_config(
     out_path: str | Path | None = None,
     outputs: Collection[int] | None = None,
 ) -> str:
-    """Emit the static channel-routed program graph for CHECK/MEASURE playback.
+    """The static channel-routed graph for CHECK/MEASURE playback.
 
-    ``role_channels`` maps each driver role to the program-WAV channel carrying
-    its stimulus (ch0 → woofer, ch1 → tweeter). The graph routes each program
-    channel to that driver's PHYSICAL output path through a role-routed mixer,
-    carries the caller-supplied confirmed role protection plus the per-driver
-    limiter, keeps the software volume ceiling non-positive, and stays static
-    (no reload mid-program). It omits configured crossover, delay,
-    linearization, bass, Room and preference filters. ``outputs``, when
-    given, are the only physical outputs that play (ADR-0484).
+    ``role_channels`` maps each driver role to the program-WAV channel carrying its stimulus, which a role-routed
+    mixer sends to that driver's PHYSICAL output behind the caller's confirmed role protection and the per-driver
+    limiter. It omits crossover, delay, linearization, bass, Room and preference filters, and nothing reloads
+    mid-program. ``outputs``, when given, are the only physical outputs that play (ADR-0484).
 
-    Two fail-closed gates run before the graph can leave: a build-time proof
-    that the tweeter protection high-pass corner clears the program floor (its
-    slope only discloses, ADR-0446), and :func:`_assert_program_graph_proven`
-    over the emitted graph.
+    Two fail-closed gates run first: the tweeter protection high-pass corner must clear the program floor (its slope
+    only discloses, ADR-0446), and :func:`_assert_program_graph_proven` judges the emitted graph.
     """
 
     preset.validate()
-    # Scope gate: ONE program channel per declared driver role — a 1-way passive
-    # main or a 2-way. A 3-way needs a designed reshape (mid-band MESM schedule,
-    # per-region alignment), not a silent generalization of this emitter.
+    # ONE program channel per declared driver role: a 1-way passive main or a 2-way.
     if preset.way_count not in (1, 2):
         raise ActiveSpeakerConfigError(
             "the crossover-measurement program graph is scoped to 1- and 2-way "
@@ -188,9 +180,7 @@ def emit_active_speaker_program_config(
     required_roles = set(required_driver_roles(preset.way_count))
     if set(protection_sections_by_role) != required_roles:
         raise ActiveSpeakerConfigError("program protection must cover every driver role")
-    # Asked of the role that DECLARES one: a 1-way main has no tweeter for
-    # a high-pass to protect, so the gate is absent, not waived
-    # (``_assert_program_graph_proven`` agrees from the emitted graph).
+    # A 1-way main has no tweeter for a high-pass to protect, so the gate is absent there, not waived.
     if "tweeter" in required_roles:
         tweeter_hps = [
             (index, section)
@@ -236,8 +226,7 @@ def emit_active_speaker_program_config(
             preset, protection_sections_by_role=protection_sections_by_role, capture_channels=program_channels,
         ),
     )
-    # A rear target with its own program channel is the take's second branch;
-    # muting it would record silence. Every other rear output keeps the mute.
+    # A rear target with its own program channel is the take's second branch; muting it would record silence.
     yaml = _mute_unfitted_rear_outputs(
         yaml, preset, excited_target_ids=frozenset(role_channels),
     )

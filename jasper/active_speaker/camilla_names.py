@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""CamillaDSP filter names for active-speaker graphs, and the gain every
-output mute filter carries."""
+"""CamillaDSP filter names for active-speaker graphs, and the gain every output mute filter carries."""
 
 import re
 
@@ -76,14 +75,11 @@ def driver_linearization_peak_name(role: str, index: int) -> str:
 
 
 def driver_linearization_taper_name(role: str) -> str:
-    # The CD-horn stage's optional TRAILING Highshelf taper. A distinct name
-    # from the leading shelf so a Lowshelf-led backbone and its taper can
-    # coexist in one chain without a duplicate filter name.
+    # A name of its own, so a Lowshelf-led backbone and its trailing Highshelf taper can coexist in one chain.
     return f"as_{name_token(role)}_linearization_taper"
 
 
 def output_commission_mute_name(index: int) -> str:
-    """The per-physical-output commission-mute filter name for ``index``."""
     return f"as_out{index}_commission_mute"
 
 

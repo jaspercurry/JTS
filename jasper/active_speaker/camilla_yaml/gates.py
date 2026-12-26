@@ -30,10 +30,6 @@ from .document import logger
 from .filters import STARTUP_LIMITER_CLIP_LIMIT_DB
 from .topology import _channels_for_role
 
-#: ``result=`` slug of the L0 emit gate's below-declared-floor refusal
-#: (:func:`_assert_tweeter_crossover_honours_declared_floor`). The
-#: machine-readable half of a hearing-safety refusal: the operator sentence may
-#: be reworded, this may not.
 EMIT_GATE_TWEETER_CROSSOVER_BELOW_DECLARED_FLOOR = (
     "blocked_tweeter_crossover_below_declared_floor"
 )
@@ -42,24 +38,12 @@ EMIT_GATE_TWEETER_CROSSOVER_BELOW_DECLARED_FLOOR = (
 def _assert_tweeter_crossover_honours_declared_floor(
     preset: ActiveSpeakerPreset,
 ) -> None:
-    """Fail-closed L0 emit gate: refuse a crossover below the tweeter's own floor.
+    """Refuse a crossover below the tweeter's own declared floor, before any YAML is built.
 
-    The *bound* half of tweeter protection;
-    :func:`_assert_tweeter_outputs_protected` is the *structural* half. A graph
-    can carry a textbook-correct high-pass whose corner the driver's
-    manufacturer forbids, which is why both questions are asked.
-
-    Both compared numbers come from their owners and are never re-derived here
-    (``strictest_crossover_highpass_hz``, ``declared_protection_floor_hz``, and
-    the shared ``protection_highpass_floor_satisfied`` rule), so this gate
-    cannot drift from the apply path's re-check (``crossover_declaration.assert_crossover_honours_declared_floor``).
-
-    This runs inside the household-facing emitters before any YAML is built, so
-    a routine apply cannot write a below-floor crossover at all.
-
-    Boundary semantics are the shared predicate's: *at* the floor is legal
-    (``>=``), below it is refused, a declared floor with no readable crossover
-    corner is refused, and a driver declaring NO floor is honoured unchanged.
+    The *bound* half of tweeter protection; :func:`_assert_tweeter_outputs_protected` is the *structural* half. A
+    graph can carry a textbook-correct high-pass whose corner the driver's manufacturer forbids. *At* the floor is
+    legal, a declared floor with no readable crossover corner is refused, and a driver declaring NO floor is honoured
+    unchanged. The apply path asks the same rule (``crossover_declaration.assert_crossover_honours_declared_floor``).
     """
     floor_hz = declared_protection_floor_hz(preset, "tweeter")
     crossover_hz = strictest_crossover_highpass_hz(preset, "tweeter")
@@ -68,8 +52,7 @@ def _assert_tweeter_crossover_honours_declared_floor(
         floor_hz=floor_hz,
     ):
         return
-    # Unreachable with floor_hz None: the predicate honours an absent floor, so
-    # a refusal here always has a real declared number to name.
+    # Unreachable with floor_hz None: the predicate honours an absent floor.
     assert floor_hz is not None
     floor = format_protection_hz(floor_hz)
     if crossover_hz is None:
@@ -101,20 +84,10 @@ def _assert_tweeter_crossover_honours_declared_floor(
 
 
 def _assert_tweeter_outputs_protected(graph: Any, preset: ActiveSpeakerPreset) -> None:
-    """Fail-closed L0 emit gate: refuse a graph with an unprotected tweeter output.
-
-    Runs on every active-speaker graph this module emits, right before it is
-    returned or written, and re-proves on the emitted graph (:func:`_read_graph`)
-    that every physical output the preset assigns a ``tweeter`` role carries a
-    protective high-pass.
-
-    Structure only — whether the corner clears the driver's declared floor is
-    :func:`_assert_tweeter_crossover_honours_declared_floor`'s separate concern.
-    A compression driver is ~25 dB more sensitive than the woofer, so a graph
-    routing full-range program to an unprotected tweeter output is a hot-tweeter
-    hazard (hearing, AGENTS.md #1). A preset with no tweeter role has nothing to
-    protect and the gate is a no-op. A block emits
-    ``event=active_speaker.emit_gate`` before raising.
+    """Refuse an emitted graph with an unprotected tweeter output. A compression driver is ~25 dB more sensitive than
+    the woofer, so full-range program on such an output is a hearing hazard (AGENTS.md #1). Structure only: whether
+    the corner clears the driver's declared floor is :func:`_assert_tweeter_crossover_honours_declared_floor`'s
+    question.
     """
     tweeter_channels = _channels_for_role(preset, "tweeter")
     if not tweeter_channels:
@@ -140,8 +113,6 @@ def _assert_tweeter_outputs_protected(graph: Any, preset: ActiveSpeakerPreset) -
 
 
 def _assert_parked_outputs_muted(graph: Any, output_count: int) -> None:
-    """Refuse to emit a parked graph unless EVERY output is a wired hard mute."""
-
     view = view_from_yaml_dict(graph)
     unmuted = [
         index
@@ -169,16 +140,7 @@ def _assert_parked_outputs_muted(graph: Any, output_count: int) -> None:
     )
 
 
-# --- channel-routed program graph ---------------------------------------- #
-# The v2 crossover measurement flow plays ONE continuous 2-channel program WAV:
-# program capture ch0 carries the woofer stimulus, ch1 the tweeter stimulus,
-# sequenced in the WAV so the CamillaDSP graph stays static (no reload
-# mid-program). This graph
-# maps each program capture channel to its driver's PHYSICAL output path.
-
-
 def preset_target_ids(preset: ActiveSpeakerPreset) -> frozenset[str]:
-    """Every physical driver output's measurement target id (ADR-0316)."""
     return frozenset(
         measurement_target_id(output.driver_role, output.output_variant)
         for output in preset.channel_map.outputs
@@ -190,13 +152,9 @@ def _validate_program_role_channels(
     role_channels: dict[str, int],
     parked_target_ids: Collection[str] = (),
 ) -> dict[str, int]:
-    """Fail-closed check that every driver role owns one distinct program channel.
-
-    A take may PARK a role — every output of it then carries no source at all
-    (:func:`_emit_role_routed_mixer`), which is how a front/rear take silences
-    the tweeter — but only by NAMING those targets in ``parked_target_ids``. A
-    role that is neither channelled nor declared parked refuses: silence must
-    be a decision, never an omission.
+    """Check that every driver role owns one distinct program channel. A take may PARK a role, which then plays
+    silence, but only by NAMING its targets in ``parked_target_ids``: silence must be a decision, never an
+    omission.
     """
 
     if preset.local_subwoofer is not None:
@@ -248,17 +206,8 @@ def _validate_program_role_channels(
 
 
 def _assert_pipeline_references_closed(graph: Any, preset: ActiveSpeakerPreset) -> None:
-    """Fail-closed L0 emit gate: refuse a graph whose pipeline points at an
-    undefined mixer or filter name.
-
-    Runs beside :func:`_assert_tweeter_outputs_protected`, but structural: it
-    reasons about no channels and no filter parameters, only whether every
-    ``Mixer.name``/``Filter.names`` entry resolves against the graph's own
-    ``mixers:``/``filters:`` sections.
-
-    Every emitter here composes its definitions, mixer and pipeline from
-    independent helper calls, and nothing upstream of this gate proves the three
-    agree; CamillaDSP catches a dangling reference only at LOAD time, and only
+    """Refuse a graph whose pipeline points at an undefined mixer or filter name. The definitions, the mixer and the
+    pipeline come from independent helpers, and CamillaDSP catches a dangling reference only at LOAD time, and only
     the first one.
     """
     errors = pipeline_reference_closure_errors(graph)
@@ -285,17 +234,11 @@ def _assert_program_graph_proven(
     min_corner_hz: float,
     tweeter_hp_name: str | None,
 ) -> None:
-    """Build-and-prove the emitted program graph against graph_safety (fail-closed).
+    """Prove the emitted program graph: closed references, every tweeter output high-pass protected at
+    ``min_corner_hz``, and wrapped by ``tweeter_hp_name`` + limiter in one post-mixer step.
 
-    The reference-closure gate plus the three L0 tweeter proofs, run on the
-    emitted graph — the same evidence a later readback would inspect. The program
-    builder cannot return a graph whose pipeline points at an undefined
-    mixer/filter name, nor one whose tweeter output is not high-pass protected
-    against the declared floor AND wrapped by ``tweeter_hp_name`` + limiter
-    in one post-mixer step. That pairing is what rejects a
-    pre-split per-channel high-pass, which ``output_highpass_protected`` alone
-    could false-PASS on the 2-way preset (program ch1 numerically coincides with
-    tweeter output 1).
+    That pairing rejects a pre-split per-channel high-pass, which ``output_highpass_protected`` alone could false-PASS
+    on the 2-way preset: program ch1 has the same number as tweeter output 1.
     """
     _assert_pipeline_references_closed(graph, preset)
     tweeter_channels = _channels_for_role(preset, "tweeter")

@@ -2,8 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""A measurement session's fader hold: prove the main fader is at the declared
-measurement volume, or refuse."""
+"""Prove that the main fader is at a measurement session's declared volume, or refuse."""
 
 from __future__ import annotations
 
@@ -14,18 +13,14 @@ from jasper.camilla.volume_latch import READBACK_TOLERANCE_DB, GetMainVolumeDb, 
 
 logger = logging.getLogger(__name__)
 
-# The attenuated fallback a restore path drops to when it cannot confirm the
-# exact original volume. A measurement session that cannot prove it restored the
-# household's volume must leave the speaker safely quiet, not loud.
+# Where a restore falls when it cannot confirm the exact original volume, dB: quiet, not loud.
 EMERGENCY_MEASUREMENT_VOLUME_DB = -60.0
 
 
 class MeasurementFaderDrift(RuntimeError):
-    """The main fader is not at the volume a measurement session declared.
+    """The main fader is not at the declared volume (``observed_db`` ``None``: it could not be read).
 
-    A REFUSAL, not a report: the excitation-safety ledger that admitted the
-    program was computed against the declared volume. ``observed_db`` is
-    ``None`` when the fader could not be read at all — the same refusal.
+    A REFUSAL, not a report: the excitation-safety ledger that admitted the program was computed against that volume.
     """
 
     def __init__(
@@ -52,14 +47,10 @@ async def hold_fader_at(
     *,
     context: str = "",
 ) -> float:
-    """Prove the fader is at ``expected_db`` and return it, or refuse.
+    """Prove the fader is at ``expected_db`` and return the reading, or raise :class:`MeasurementFaderDrift`.
 
-    It proves; it never writes — establishing the measurement volume is
-    ``SessionVolumePlan.open``'s job, and a repair here would be a second
-    writer moving the fader behind the session's back. A disagreeing first read
-    is re-read independently before raising :class:`MeasurementFaderDrift`, so
-    a raced round-trip is not a refusal. Never gated on a diagnostics flag
-    (ADR-0009).
+    It never writes: a repair here would be a second writer that moves the fader behind the session's back. Never gated
+    on a diagnostics flag (ADR-0009).
     """
 
     target = float(expected_db)
@@ -68,9 +59,7 @@ async def hold_fader_at(
     if observed is not None and fader_matches(
         observed, target
     ):
-        # The liveness half: a healthy run emits no drift lines, so this INFO
-        # line is what distinguishes "the hold ran and found the level" from
-        # "the hold never ran". Bounded by captures per session (~16).
+        # Without this line "the hold found the level" looks like "the hold never ran". One per capture.
         log_event(
             logger,
             "active_speaker.measurement_fader_drift",
@@ -94,8 +83,7 @@ async def hold_fader_at(
         delta_db="" if observed is None else f"{observed - target:.6f}",
         tolerance_db=f"{READBACK_TOLERANCE_DB:.6f}",
     )
-    # Unconditional: the refusal's ``observed_db`` must be a reading JTS
-    # actually took, and this is also the second chance a raced round-trip gets.
+    # The second chance for a raced round-trip, and the refusal must carry a reading that JTS took.
     proven = await read_fader_db(get_main_volume_db)
     if proven is None or not fader_matches(
         proven, target

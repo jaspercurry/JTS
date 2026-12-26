@@ -2,13 +2,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Default on-disk locations of the active-speaker state files and the
-baseline CamillaDSP config.
-
-A leaf: the stdlib, :mod:`jasper.platform.paths` and :mod:`jasper.platform.json_fields` only,
-and it must stay that way. Its point is that a caller wanting one path — the
-boot classifier, a CLI, a doctor check — resolves it without importing the
-module that reads and writes the file.
+"""Default on-disk locations of the active-speaker state files and the baseline CamillaDSP config. It must stay a
+leaf, so a caller that wants one path does not import the module that reads and writes the file.
 """
 
 from __future__ import annotations
@@ -26,9 +21,8 @@ BASELINE_CONFIG_PATH_ENV = "JASPER_ACTIVE_SPEAKER_BASELINE_CONFIG_PATH"
 DEFAULT_BASELINE_CONFIG_PATH = CANONICAL_CAMILLA_CONFIG_DIR / "active_speaker_baseline.yml"
 AUDITION_STATE_ENV = "JASPER_ACTIVE_SPEAKER_AUDITION_STATE"
 DEFAULT_AUDITION_STATE_PATH = Path("/run/jasper-active-speaker/audition.json")
-#: The on-box campaign home: banked rounds, one directory each. A sibling of
-#: ``bundles.DEFAULT_SESSIONS_DIR`` rather than a child of it, so session
-#: retention (``bundles.enforce_retention``) never walks over a banked round.
+#: The on-box campaign home: banked rounds, one directory each. A sibling of ``bundles.DEFAULT_SESSIONS_DIR``, so
+#: session retention (``bundles.enforce_retention``) never walks over a banked round.
 DEFAULT_CAMPAIGN_ROOT = Path("/var/lib/jasper/active_speaker/campaigns")
 
 

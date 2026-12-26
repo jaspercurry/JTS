@@ -2,13 +2,10 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Re-admit actual measurement WAVs against declared driver caps.
-
-Driver programs retain per-segment isolated-driver admission. Summed programs
-require a complete protected graph: runtime_contract proves topology, branch
-headroom and wiring; a declared high-pass covers a high-frequency driver's
-floor. Both paths attest actual PCM peak, schedule
-silence and manifest agreement before verified playback.
+"""Re-admit actual measurement WAVs against declared driver caps. A driver program is admitted per segment, each on
+its own driver. A summed program needs a complete protected graph: runtime_contract proves topology, branch
+headroom and wiring, and a declared high-pass covers a high-frequency driver's floor. Both paths attest the PCM's
+actual peak, its scheduled silence and its agreement with the manifest.
 """
 
 from __future__ import annotations
@@ -63,22 +60,18 @@ from .excitation_safety_plan import (
 
 logger = logging.getLogger(__name__)
 
-# Out-of-segment energy on a program channel must sit below this RMS floor: a
-# clean render is exact silence between stimuli, so any measurable energy here is
-# a leak/tamper (contract: the attestation is about the artifact).
+# Out-of-segment energy on a program channel must sit below this RMS floor: a clean render is exact silence between
+# stimuli, so any measurable energy here is a leak or tamper.
 OUT_OF_SEGMENT_RMS_FLOOR_DBFS = -60.0
 
-# The rendered per-channel true peak must match the manifest's declared peak
-# (the loudest scheduled segment on that channel) within this tolerance. 0.5 dB
-# absorbs int16 quantization while still catching gross composer/render drift.
+# How far the rendered per-channel true peak may sit from the manifest's declared peak. 0.5 dB absorbs int16
+# quantization and still catches gross composer/render drift.
 CHANNEL_PEAK_TOLERANCE_DB = 0.5
 
 _DBFS_FLOOR = 1e-12
 
 
 class ProgramAdmissionRefusal(str, Enum):
-    """Closed refusal vocabulary for one program admission."""
-
     MEASUREMENT_INPUTS_INVALID = "program_measurement_inputs_invalid"
     TARGET_NOT_MAPPED = "program_target_not_mapped"
     CHANNEL_ROLE_INCONSISTENT = "program_channel_role_inconsistent"
@@ -96,8 +89,6 @@ class ProgramAdmissionError(ValueError):
 
 @dataclass(frozen=True)
 class SegmentAdmission:
-    """One non-silence segment's prepared-plan verdict."""
-
     segment_id: str
     role: str
     channel: int
@@ -142,16 +133,13 @@ class ChannelFacts:
 
 @dataclass(frozen=True)
 class ProgramAdmission:
-    """Aggregated admission for one excitation program (N segments + M channels)."""
-
     stimulus_id: str
     phase: str
     session_volume_db: float
     segments: tuple[SegmentAdmission, ...]
     channels: tuple[ChannelFacts, ...]
     refusals: tuple[ProgramAdmissionRefusal, ...]
-    #: The excited target a refusal found ending in its terminal mute:
-    #: ``{"target_id", "output_index"}``. None on every other admission.
+    #: The excited target a refusal found ending in its terminal mute: ``{"target_id", "output_index"}``.
     muted_output: Mapping[str, Any] | None = None
 
     @property
@@ -178,8 +166,6 @@ def _dbfs(amplitude: float) -> float:
 
 
 def _channel_roles(program: ExcitationProgram) -> dict[int, str]:
-    """Map each channel carrying a stimulus to its single role (fail-closed)."""
-
     roles: dict[int, str] = {}
     for segment in program.stimulus_segments():
         assert segment.channel is not None and segment.role is not None
@@ -198,9 +184,7 @@ class _ChannelRoleInconsistent(Exception):
 def _driver_segment_peak_dbfs(
     band_hz: tuple[float, float], gain_db: float, duration_s: float, session_volume_db: float,
 ) -> float:
-    """The segment's effective peak at the driver: its rendered amplitude plus
-    the session volume. Raises unless it is an increasing sweep of positive
-    length at non-positive gain and volume."""
+    """The segment's peak at the driver, dBFS: its rendered amplitude plus the session volume."""
     amplitude = 10.0 ** (float(gain_db) / 20.0)
     volume = float(session_volume_db)
     if (
@@ -217,13 +201,8 @@ def _driver_segment_peak_dbfs(
 
 
 def _out_of_segment_mask(program: ExcitationProgram, channel: int, length: int) -> Any:
-    """True where a channel is expected to be silent.
-
-    Scoped to ``known_audible_segments()`` rather than ``stimulus_segments()``:
-    the courtesy-tone prelude (#1677) is real audio outside any analyzed
-    stimulus window, so it must be excluded here too or every prelude-bearing
-    program is refused as if the tone were leaked energy.
-    ``_channel_declared_peak_dbfs`` stays scoped to ``stimulus_segments()``.
+    """True where a channel must be silent. Scoped to ``known_audible_segments()``: the courtesy-tone prelude (#1677)
+    is real audio outside every analyzed stimulus window.
     """
     import numpy as np
 
@@ -239,13 +218,9 @@ def _out_of_segment_mask(program: ExcitationProgram, channel: int, length: int) 
 
 
 def _channel_declared_peak_dbfs(program: ExcitationProgram, channel: int) -> float:
-    """The manifest's expected true peak for one channel.
-
-    Deliberately scoped to ``stimulus_segments()``, NOT
-    ``known_audible_segments()``: the courtesy-tone prelude never exceeds its
-    channel's loudest stimulus, so leaving it out keeps MANIFEST_PEAK_MISMATCH
-    able to catch a tone rendered louder than intended, instead of the
-    expectation rising to match whatever the tone did.
+    """The manifest's expected true peak for one channel. Scoped to ``stimulus_segments()``: the courtesy tone never
+    exceeds its channel's loudest stimulus, so leaving it out lets MANIFEST_PEAK_MISMATCH catch a tone rendered
+    louder than intended.
     """
     peaks = [
         float(segment.gain_db)
@@ -332,7 +307,6 @@ def _evaluate_program(
             float(segment.effective_peak_dbfs), False, (reason.value,),
         ))
 
-    # --- per-segment prepared plans -----------------------------------------
     for segment in program.stimulus_segments():
         role = segment.role or ""
         assert segment.f1_hz is not None and segment.f2_hz is not None
@@ -345,9 +319,8 @@ def _evaluate_program(
         peak = _driver_segment_peak_dbfs(band_hz, segment.gain_db, duration_s, session_volume_db)
         require_sha256_hex(target_fingerprint, field="target_fingerprint", error=ExcitationSafetyPlanError)
         try:
-            # The proven-HP path: a CHECK/MEASURE program's channel routing
-            # carries each driver's crossover filter (the tweeter's protective
-            # HP included) by construction.
+            # A CHECK/MEASURE program's channel routing carries each driver's crossover filter, the tweeter's
+            # protective HP included.
             permitted, cap, duration_limit = driver_excitation_limits(
                 topology, safety_profile, target_fingerprint, target_id=role,
             )
@@ -366,7 +339,6 @@ def _evaluate_program(
         if failed:
             refusals.append(ProgramAdmissionRefusal.SEGMENT_OUTSIDE_LIMITS)
 
-    # --- per-channel whole-file facts (recomputed from the PCM bytes) --------
     if pcm.ndim != 2 or pcm.shape[1] != program.channels:
         refusals.append(ProgramAdmissionRefusal.RENDER_SHAPE_MISMATCH)
     else:
@@ -376,8 +348,6 @@ def _evaluate_program(
             if not target_fingerprint:
                 continue  # already refused above as TARGET_NOT_MAPPED
             try:
-                # The whole-file cap that the rendered channel's true peak is
-                # attested against.
                 _band, cap_dbfs = resolve_driver_excitation_ceilings(safety_profile, target_fingerprint)
             except ExcitationSafetyPlanError as exc:
                 refusals.append(_map_safety_plan_error(exc))
@@ -444,13 +414,9 @@ def readmit_program_from_wav(
     side: str = "",
     graph_yaml: str = "",
 ) -> ProgramAdmission:
-    """Re-admit a program from its rendered WAV bytes (a path or a binary stream).
-
-    The play-time gate: reads the actual WAV, not the in-memory program, and
-    re-runs the whole evaluation, so tampered bytes are caught before playback.
-    A shape/rate/channel mismatch refuses fail-closed. A take that plays one
-    ``side`` is judged with that side's outputs' own numbers, and ``graph_yaml``
-    must route exactly those outputs (ADR-0482).
+    """The play-time gate: it judges the rendered WAV's bytes (a path or a binary stream), not the in-memory program,
+    so tampered bytes are caught before playback. A take that plays one ``side`` is judged with that side's
+    outputs' own numbers, and ``graph_yaml`` must route exactly those outputs (ADR-0482).
     """
     _validate_program(program)
     pcm = _read_program_pcm(program, wav)
@@ -471,7 +437,7 @@ def readmit_program_from_wav(
 
 
 def _routed_outputs(graph_yaml: str) -> set[int]:
-    """The outputs a graph's split mixer feeds a source; none for a graph that does not parse."""
+    """The outputs a graph's split mixer feeds a source."""
     return {entry["dest"] for entry in _split_entries(load_graph_yaml(graph_yaml or "{}") or {}) if entry.get("sources")}
 
 
@@ -497,15 +463,14 @@ def _read_program_pcm(program: ExcitationProgram, wav: str | Path | BinaryIO) ->
 
 
 def _terminal_mute_names(output_index: int) -> tuple[str, ...]:
-    """The mute filter names an emitter can end ``output_index`` with."""
     return (output_rear_pending_mute_name(output_index),
             output_commission_mute_name(output_index))
 
 
 def _summed_take_parks(payload: Mapping[str, Any], view: Any, output_index: int) -> bool:
-    """Whether a summed take's graph parks ``output_index``, as a branch take parks a
-    target it does not name: its split feeds that output no source, and the output
-    ends in its terminal mute, so no excitation reaches it (#6113)."""
+    """Whether a summed take's graph parks ``output_index``: its split feeds that output no source and the output ends
+    in its terminal mute, so no excitation reaches it (#6113).
+    """
     entries = [entry for entry in _split_entries(payload) if entry.get("dest") == output_index]
     return (len(entries) == 1 and not entries[0].get("mute", False) and not entries[0].get("sources")
             and any(output_terminally_muted(payload, view, output_index, mute_name=name,
@@ -539,14 +504,11 @@ def readmit_summed_program_from_wav(
     graph_evidence: Mapping[str, Any] | None = None,
     side: str = "",
 ) -> ProgramAdmission:
-    """Admit a mono summed artifact through its complete protected tuning graph.
+    """Admit a mono summed or a branch artifact through its complete protected tuning graph.
 
-    The runtime contract re-proves branch boost compensation and routing. A
-    declared high-pass must cover a segment below a high-frequency driver's
-    floor; its full emitted band stays in evidence. The caller must prove
-    this exact graph live while holding the DSP writer lock through playback.
-    A branch take that plays one ``side`` judges that side's outputs, and every
-    other output must carry no source (ADR-0482).
+    A declared high-pass must cover a segment below a high-frequency driver's floor. The caller must prove this exact
+    graph live while holding the DSP writer lock through playback. A branch take that plays one ``side`` judges that
+    side's outputs, and every other output must carry no source (ADR-0482).
     """
     branches = isinstance(program, ExcitationProgram) and is_branch_program(program)
     if not branches and (
@@ -569,8 +531,7 @@ def readmit_summed_program_from_wav(
     physical = {target["target_fingerprint"]: target for target in active_driver_targets(topology)}
     keys = {fingerprint: measurement_target_id(target["role"], target.get("output_variant") or "primary")
             for fingerprint, target in physical.items()}
-    # ``role_targets`` names one output of each role; a speaker with two sides has
-    # two outputs per key, and each is judged on its own fingerprint (ADR-0478).
+    # A speaker with two sides has two outputs per role key, and each is judged on its own fingerprint (ADR-0478).
     if not role_targets or not set(keys.values()) <= set(role_targets) or any(
         keys.get(fingerprint) != target_id for target_id, fingerprint in role_targets.items()
     ):
@@ -579,9 +540,8 @@ def readmit_summed_program_from_wav(
     outputs = [(target_id, fingerprint, target["target_id"] if shared.count(target_id) > 1 else target_id)
                for target_id in role_targets for fingerprint, target in physical.items()
                if keys[fingerprint] == target_id]
-    # A branch identity is a measurement target id, exactly as the emitting
-    # mixer keys its sources. A target the take does not name is parked: its
-    # dest carries no source at all, which is silence.
+    # A branch identity is a measurement target id, as the emitting mixer keys its sources. A target the take does not
+    # name is parked: its dest carries no source, which is silence.
     channels: dict[str, int | None] = {
         target_id: None for target_id in role_targets
     } if branches else {}
@@ -601,9 +561,8 @@ def readmit_summed_program_from_wav(
         return _refused_program(program, session_volume_db, ProgramAdmissionRefusal.TARGET_NOT_MAPPED)
     graph = prove_desired_graph(
         topology, graph_yaml, snapshot=graph_evidence or {},
-        # This take's own targets, in memory: a rear it excites on its own
-        # program channel cannot be muted, so the door proves the role chain
-        # at that index instead of the mute.
+        # A rear this take excites cannot be muted, so the door proves the role chain at that index instead of the
+        # mute.
         excited_target_ids=excited,
     )
     if not desired_graph_approved(graph):
@@ -641,10 +600,8 @@ def readmit_summed_program_from_wav(
     segments: list[SegmentAdmission] = []
     refusals: list[ProgramAdmissionRefusal] = []
     declared = {target["target_fingerprint"]: target for target in safety_profile["targets"]}
-    # A role's protection chain covers every output of that role, so a cardioid
-    # woofer's step is ``channels: [front, rear]`` (ADR-0316). That is the
-    # same-role set ``protection_requirement_present`` grades a covering step
-    # against; a single output index would read the grouped step as unproven.
+    # A role's protection chain covers every output of that role, so a cardioid woofer's step is ``channels: [front,
+    # rear]`` (ADR-0316); a single output index would read that grouped step as unproven.
     role_outputs: dict[str, frozenset[int]] = {}
     for target in physical.values():
         role_outputs[target["role"]] = role_outputs.get(
@@ -652,7 +609,7 @@ def readmit_summed_program_from_wav(
     for target_id, fingerprint, label in outputs:
         branch_channel = channels.get(target_id) if branches else None
         if branches and parked(fingerprint):
-            continue  # parked for this take: no source reaches this output
+            continue
         if not branches and _summed_take_parks(payload, view, physical[fingerprint]["output_index"]):
             continue
         try:
@@ -664,8 +621,7 @@ def readmit_summed_program_from_wav(
             return _refused_program(program, session_volume_db, _map_safety_plan_error(exc))
         output = physical[fingerprint]["output_index"]
         same_role_outputs = role_outputs[physical[fingerprint]["role"]]
-        # Routed AND terminally muted records silence as if it were a
-        # measurement. The take must park such an output, not excite it.
+        # Routed AND terminally muted records silence as if it were a measurement.
         if any(output_terminally_muted(payload, view, output, mute_name=name,
                                        mute_gain_db=STARTUP_MUTE_GAIN_DB)
                for name in _terminal_mute_names(output)):
@@ -674,7 +630,7 @@ def readmit_summed_program_from_wav(
                       result="excited_output_muted")
             return _refused_program(program, session_volume_db, ProgramAdmissionRefusal.GRAPH_NOT_PROVEN,
                                     muted_output={"target_id": label, "output_index": output})
-        # The bass boost plays in full at every volume (ADR-0359); reserve its lift.
+        # The bass boost plays in full at every volume (ADR-0359), so its lift comes off the cap.
         boost_db = bass_boost_db if output in bass_channels else 0.0
         input_caps.append(cap - boost_db)
         requirements = declared[fingerprint]["required_protection_filters"]

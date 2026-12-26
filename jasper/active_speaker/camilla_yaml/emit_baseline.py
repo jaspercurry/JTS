@@ -71,51 +71,26 @@ def emit_active_speaker_baseline_config(
     rear_calibration: Mapping[str, Any] | None = None,
     excited_target_ids: Collection[str] = (),
 ) -> str:
-    """Build an accepted active-speaker baseline candidate.
+    """Build the active-speaker baseline graph. It plays: only an unfitted rear output is muted (ADR-0316). Callers
+    own the acceptance evidence and the CamillaDSP apply.
 
-    This YAML plays: only an unfitted rear output is muted (ADR-0316). It keeps
-    the JTS 0 dB volume ceiling and the per-driver limiters, and refuses positive
-    per-driver correction gain; callers own the acceptance evidence and the
-    explicit CamillaDSP apply step.
+    Every program-domain layer is emitted on channels [0, 1] strictly BEFORE the split mixer, upstream of every
+    crossover, limiter and tweeter high-pass:
 
-    Every program-domain layer is emitted on channels [0, 1] strictly BEFORE the
-    split mixer, upstream of every crossover, limiter and tweeter high-pass:
+    * ``room_peqs`` (Layer B): charged with every other stage (``program_headroom.charge_db``).
+    * ``preference_filters`` (Layer C): emitted VERBATIM, because the live editing draft needs its idle slots.
+      Preference boosts ride at unity.
+    * ``output_trim_db``: the household's manual headroom + loudness-match attenuation, added to the same headroom
+      gain and never netted.
+    * ``blend_correction``: flat rather than per-role, because it describes the SUM.
 
-    * ``room_peqs`` (Layer B) — the preserved room-correction PEQ set, charged
-      with every other stage (``program_headroom.charge_db``).
-    * ``preference_filters`` (Layer C) — the same ``FilterSpec`` objects the
-      stereo emitter takes, emitted VERBATIM (dropping neutral bands is the
-      caller's job, because the live editing draft needs its idle slots).
-      Preference boosts ride at unity, matching ``emit_sound_config``.
-    * ``output_trim_db`` — the household's manual headroom + loudness-match
-      attenuation, added to the same headroom gain and never netted.
-    * ``blend_correction`` — the crossover blend region's summed-response-owned
-      shape correction, flat rather than per-role because it describes the SUM;
-      see ``_emit_baseline_pipeline`` for what that placement buys.
-
-    ``rear_calibration`` is the speaker's one rear document; it drives every
-    side's cabinet (ADR-0481). Present, it compiles to the cardioid stage spliced
-    straight after the split mixer, upstream of every role chain, and the rear
-    outputs play; absent, they stay terminally muted.
-
-    ``linearization`` (Layer 1a) is the per-driver stage the fit engine designs,
-    in the REDUCED shape ``{role: [{biquad_type, freq, q, gain}, ...]}``. Each
-    role's filters are emitted immediately after that driver's crossover HP/LP
-    and before bass-extension.
-
-    ``linearization`` and ``blend_correction`` are both independently
-    re-validated here (``_validated_linearization`` /
-    ``_validated_blend_correction``) rather than trusted from the caller — the
-    per-filter boost cap and shelf-placement structure for one, Peaking-only and
-    NON-POSITIVE gain for the other. Every empty default keeps an existing
-    caller byte-identical.
+    ``rear_calibration`` is the speaker's one rear document; it drives every side's cabinet (ADR-0481). Present, it
+    compiles to the cardioid stage right after the split mixer, upstream of every role chain, and the rear outputs
+    play; absent, they stay terminally muted. ``linearization`` is the per-driver stage in the REDUCED shape ``{role:
+    [{biquad_type, freq, q, gain}, ...]}``.
     """
 
     preset.validate()
-    # L0 emit gate (fail-closed), BEFORE any YAML is built: this is the graph
-    # the routine apply transaction ships to a household, so a crossover below
-    # the tweeter's declared protection floor is refused here, before any
-    # YAML exists.
     _assert_tweeter_crossover_honours_declared_floor(preset)
     linearization = linearization or {}
     output_count = _output_count(preset)
@@ -174,14 +149,11 @@ def emit_active_speaker_baseline_config(
             if safe_rear_calibration:
                 graph = _rear_calibration_graph(graph, preset, safe_rear_calibration)
             yaml = _reserialize_keeping_header(yaml, graph)
-        # The rear output plays only behind its own fitted stage; without one it stays
-        # terminally muted (ADR-0318, issue #5161) — unless a measurement take names
-        # it as an excited target, which is how the stage's own transfer gets
-        # measured in the first place. Empty for every household graph.
+        # The rear output plays only behind its own fitted stage (ADR-0318, issue #5161), or when a measurement take
+        # names it as an excited target, which is how the stage's own transfer gets measured.
         if not safe_rear_calibration:
             yaml = _mute_unfitted_rear_outputs(yaml, preset, excited_target_ids=excited_target_ids)
-        # L0 emit gates (fail-closed) run on the FINAL graph so every decoration is
-        # inside them: the durable (unmuted) baseline is what a household plays through.
+        # On the FINAL graph, so every decoration is inside the gates.
         graph = _read_graph(yaml)
         _assert_tweeter_outputs_protected(graph, preset)
         _assert_pipeline_references_closed(graph, preset)
@@ -198,10 +170,8 @@ def emit_active_speaker_baseline_config(
 
     if out_path is not None:
         _write_graph(out_path, yaml)
-        # linearization_shelves / shelf_q date, per speaker, the write after
-        # which a persisted Layer-1a design realizes the Butterworth shelf Q the
-        # fit designed it at rather than CamillaDSP's gain-dependent
-        # ``slope: 6`` Q (0.476 at -11 dB) — an audible treble change.
+        # linearization_shelves / shelf_q tell which writes realize the Butterworth shelf Q the fit designed at,
+        # rather than CamillaDSP's gain-dependent ``slope: 6`` Q (0.476 at -11 dB), an audible treble change.
         shelf_count = sum(
             1
             for filters in safe_linearization.values()

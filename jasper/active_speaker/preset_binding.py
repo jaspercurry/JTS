@@ -59,9 +59,7 @@ def _driver_spec_from_preview(role: str, raw: Any) -> DriverSpec:
     model = str(driver.get("model") or role).strip() or role
     manufacturer = str(driver.get("manufacturer") or "Operator research").strip()
     try:
-        # #1665: DriverSpec.sensitivity_db carries the raw
-        # datasheet value. level_trim.declared_driver_gains() folds pad
-        # attenuation into the actual trims.
+        # The raw datasheet value; level_trim.declared_driver_gains() folds pad attenuation into the trims (#1665).
         sensitivity = driver.get("sensitivity_db_2v83_1m")
         sensitivity_db = float(sensitivity) if sensitivity is not None else None
     except (TypeError, ValueError):
@@ -71,9 +69,8 @@ def _driver_spec_from_preview(role: str, raw: Any) -> DriverSpec:
         manufacturer=manufacturer or "Operator research",
         model=model,
         sensitivity_db=sensitivity_db,
-        # #2491: the preview driver payload already carries the confirmed
-        # ``required_protection_filters``. This is the ONE point that reads it
-        # into the preset, so every floor gate compares with the same number.
+        # The ONE point that reads the confirmed ``required_protection_filters`` into the preset, so every floor gate
+        # compares with the same number (#2491).
         protection_highpass_floor_hz=declared_protection_highpass_floor_hz(driver),
     )
 
@@ -83,21 +80,11 @@ def _local_subwoofer_from_topology(
     *,
     main_output_count: int,
 ) -> tuple[LocalSubwoofer | None, list[dict[str, str]]]:
-    """Derive the local-subwoofer lane intent from a routed subwoofer group.
+    """Derive the local-subwoofer lane from a routed subwoofer group.
 
-    Returns ``(LocalSubwoofer, [])`` when exactly one subwoofer group routes to a
-    single assigned ``subwoofer`` channel pinned to the next contiguous output
-    after the mains, or ``(None, issues)`` so the caller blocks fail-closed. A sub
-    that cannot be resolved to a safe, contiguously-pinned output never reaches
-    the emitter — a sub output must never carry a full-range / unbounded feed.
-
-    The crossover corner is read from the resolved subwoofer channel's
-    user-settable ``crossover_fc_hz`` (the ``/sound`` subwoofer card writes it
-    onto the topology); it falls back to the shared bass-management default
-    (:data:`DEFAULT_SUB_CROSSOVER_HZ`, 80 Hz) only when the channel leaves it
-    unset. An out-of-range corner is already a fail-loud topology blocker
-    (``subwoofer_crossover_out_of_range``), so a value that reaches here is
-    in-range; ``LocalSubwoofer.validate`` re-checks it as defense in depth.
+    ``(None, issues)`` for a sub that is not exactly one group on one assigned output next to the mains: a sub output
+    must never carry a full-range feed. The corner is the channel's own ``crossover_fc_hz``, or
+    :data:`DEFAULT_SUB_CROSSOVER_HZ` when it leaves that unset.
     """
     sub_groups = subwoofer_speaker_groups(topology)
     if not sub_groups:
@@ -135,8 +122,8 @@ def _local_subwoofer_from_topology(
             f"{group.label} subwoofer is not assigned to a DAC output",
         ))
         return None, issues
-    # The sub output MUST be the next contiguous channel after the mains: a misrouted
-    # sub index would mute the wrong output (or leave the sub channel un-band-limited).
+    # The sub output MUST be the next contiguous channel after the mains: a misrouted index would mute the wrong
+    # output, or leave the sub channel un-band-limited.
     if output_index != main_output_count:
         issues.append(_issue(
             "blocker",
@@ -168,10 +155,7 @@ def compile_preset_from_crossover_preview(
     topology: OutputTopology,
     preview: dict[str, Any],
 ) -> tuple[ActiveSpeakerPreset | None, list[dict[str, str]]]:
-    """Compile a crossover preview into active-speaker preset intent.
-
-    It does not write YAML, load CamillaDSP, or authorize playback.
-    """
+    """Compile a crossover preview into active-speaker preset intent. No YAML, no CamillaDSP load, no playback."""
 
     issues: list[dict[str, str]] = []
 
@@ -289,10 +273,8 @@ def compile_preset_from_crossover_preview(
                 "frequency_hz": frequency,
                 "filter_type": filter_type,
                 "slope_db_per_octave": slope,
-                # Persisted working-crossover values (Slice 0): a per-side
-                # mismatch here trips the SAME stereo-consistency blocker below
-                # as a frequency/slope mismatch — a preview only compiles when
-                # both sides agree.
+                # A per-side mismatch in these trips the stereo-consistency blocker below, as a frequency or slope
+                # mismatch does.
                 "lower_polarity": crossover.get("lower_polarity"),
                 "upper_polarity": crossover.get("upper_polarity"),
                 "delay_ms": crossover.get("delay_ms"),
@@ -323,9 +305,7 @@ def compile_preset_from_crossover_preview(
         filter_type = _normalise_filter_type(value.get("filter_type"))
         order = _slope_to_lr_order(value.get("slope_db_per_octave"))
         if frequency <= 0 or filter_type is None or order is None:
-            # The vocabulary is READ, not spelled: this message names the same
-            # sets the entry gate offers and refuses against, so 4.1 widens one
-            # place and no reader is told the old answer here.
+            # The vocabulary is READ, not spelled, so this message names the sets the entry gate offers.
             issues.append(_issue(
                 "blocker",
                 "crossover_preview_filter_unsupported",
@@ -352,10 +332,8 @@ def compile_preset_from_crossover_preview(
             delay_target_driver=value.get("delay_target_role"),
         ))
 
-    # A routed local subwoofer is the lower half of the bass-management crossover;
-    # the mains' lowest driver carries the complementary high-pass. Resolve it here
-    # (fail-closed): the sub output pins to the next contiguous channel after the
-    # mains (validated against main_output_count).
+    # A routed local subwoofer is the lower half of the bass-management crossover; the mains' lowest driver carries
+    # the complementary high-pass.
     local_subwoofer, sub_issues = _local_subwoofer_from_topology(
         topology, main_output_count=len(outputs)
     )
@@ -392,26 +370,17 @@ def compile_preset_from_crossover_preview(
     return preset, issues
 
 
-# Passive mains (full_range_passive) carry NO inter-driver crossover, so they
-# produce no active crossover preview — the preview-driven compile path above has
-# nothing to feed it. Their 1-way preset is built directly from the saved
-# topology below, NOT from a preview.
+# Passive mains (full_range_passive) carry NO inter-driver crossover, so there is no preview to compile: their 1-way
+# preset is built from the saved topology.
 _PASSIVE_MAIN_ROLE = "full_range"
 
 
 def build_passive_mains_preset(
     topology: OutputTopology,
 ) -> tuple[ActiveSpeakerPreset | None, list[dict[str, str]]]:
-    """Build the 1-way (passive full-range mains, optional local sub) preset.
-
-    The passive analogue of :func:`compile_preset_from_crossover_preview`: a passive
-    speaker has no active crossover preview to compile, so the mains — and the
-    sub lane when the topology routes one — resolve directly from the saved
-    topology. Fail-closed where a sub IS declared (an unresolvable one returns
-    ``(None, issues)``, never a mains-only graph that leaves the sub
-    un-band-limited). A subless topology yields ``crossover_regions=()`` and
-    ``local_subwoofer=None``. It does not write YAML, load CamillaDSP, or
-    authorize playback.
+    """Build the 1-way (passive full-range mains, optional local sub) preset from the saved topology. A declared sub
+    that cannot be resolved returns ``(None, issues)``, never a mains-only graph that leaves it un-band-limited. No
+    YAML, no CamillaDSP load, no playback.
     """
     issues: list[dict[str, str]] = []
 
@@ -457,16 +426,12 @@ def build_passive_mains_preset(
 
     local_subwoofer = None
     if subwoofer_speaker_groups(topology):
-        # The sub pins to the next contiguous channel after the mains (validated
-        # against main_output_count) and carries the user-settable bass-mgmt corner.
         local_subwoofer, sub_issues = _local_subwoofer_from_topology(
             topology, main_output_count=len(outputs)
         )
         issues.extend(sub_issues)
         if local_subwoofer is None:
-            # The topology DECLARES a sub, so a None here is the fail-closed
-            # resolution rejecting it. Never emit a mains-only graph that drops a
-            # declared sub — that leaves it un-band-limited or full-range.
+            # Never a mains-only graph that drops a declared sub: that leaves it un-band-limited or full-range.
             if not any(i.get("severity") == "blocker" for i in issues):
                 issues.append(_issue(
                     "blocker",
@@ -480,9 +445,8 @@ def build_passive_mains_preset(
 
     try:
         preset = ActiveSpeakerPreset(
-            # The with-sub id keeps its historical spelling: it is banked on
-            # candidates already measured, and a rename would read as a preset
-            # mismatch at apply time.
+            # The with-sub id is banked on candidates already measured, and a rename would read as a preset mismatch
+            # at apply time.
             preset_id=(
                 f"passive-sub-{_safe_stem(topology.topology_id)}"
                 if local_subwoofer is not None

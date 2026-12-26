@@ -20,9 +20,7 @@ from jasper.audio_measurement.series_stats import power_mean_across_db, power_me
 
 @dataclass(frozen=True)
 class PositionCurve:
-    """One position's own magnitude curve.
-
-    ``role`` is the pose label that ``reference_role`` is matched against.
+    """One position's own magnitude curve. ``role`` is the pose label that ``reference_role`` is matched against;
     ``degrees=None`` means NOT RECORDED, never zero.
     """
 
@@ -36,10 +34,8 @@ class PositionCurve:
 
 @dataclass(frozen=True)
 class DirectivityBand:
-    """One band's departure from on-axis: ``d_i = level_offset_db + shape_i``.
-
-    The level difference is not sound-power DI. A shared trim changes neither
-    it nor the residual shape. Negative offsets mean quieter than on-axis;
+    """One band's departure from on-axis: ``d_i = level_offset_db + shape_i``. The level difference is not sound-power
+    DI. A shared trim changes neither it nor the residual shape. Negative offsets mean quieter than on-axis;
     ``None`` means the band held no bin.
     """
 
@@ -60,13 +56,9 @@ class DirectivityBand:
 
 @dataclass(frozen=True)
 class DirectivityRow:
-    """One position, normalised to the on-axis reference. ``degrees=None``
-    means not recorded, never zero — the row is still a complete
-    measurement. ``in_reference`` rows are kept (their departure from
-    their own mean is real cloud-spread information) but must not be read
-    as an off-axis measurement. ``normalized_db`` is per-bin
-    ``position - reference`` on the shared grid — the curve a prescriber
-    consumes; every other reduction derives from it.
+    """One position, normalised to the on-axis reference. ``degrees=None`` means not recorded, never zero. An
+    ``in_reference`` row departs only from its own mean, so it is not an off-axis measurement. ``normalized_db`` is
+    per-bin ``position - reference`` on the shared grid.
     """
 
     position_id: str
@@ -97,13 +89,9 @@ class DirectivityRow:
 
 @dataclass(frozen=True)
 class DirectivityTable:
-    """Every position's departure from on-axis, as one consumable table.
-    ``freqs_hz`` is the shared grid; this module does not resample —
-    positions off it are not-evaluated rows. ``reference_position_ids``
-    make the reference reproducible, not merely named.
-    ``angles_recorded=False`` means the table is role-labelled only; a
-    consumer must not assume ``None`` angles are zero. JSON-serialisable
-    through :meth:`to_dict`.
+    """Every position's departure from on-axis. ``freqs_hz`` is the shared grid; nothing is resampled, and positions
+    off it are not-evaluated rows. ``angles_recorded=False`` means the table is role-labelled only: ``None`` angles
+    are not zero.
     """
 
     freqs_hz: tuple[float, ...]
@@ -131,8 +119,7 @@ class DirectivityTable:
 
 
 def _unevaluated_row(position: PositionCurve, reason: str) -> DirectivityRow:
-    """A row that carries its reason instead of a number, kept rather than
-    dropped so row count always matches input count."""
+    """A row that carries its reason instead of a number, kept so the row count always matches the input count."""
     return DirectivityRow(
         position_id=position.position_id,
         role=position.role,
@@ -155,7 +142,6 @@ def _directivity_band(
     position_db: np.ndarray,
     reference_db: np.ndarray,
 ) -> DirectivityBand:
-    """One band of one row's split. See :class:`DirectivityBand` for the math."""
     graded_lo = graded_lo_hz(f_lo_hz, trusted_floor_hz)
     inside = (freqs_hz >= graded_lo) & (freqs_hz < f_hi_hz)
     n_bins = int(inside.sum())
@@ -198,15 +184,10 @@ def directivity_table(
     trusted_floor_hz: float | None = None,
     trusted_ceiling_hz: float | None = None,
 ) -> DirectivityTable:
-    """Departure from the per-bin power mean of the ``reference_role``
-    positions, split per spec band into a level difference and residual
-    shape. A shared trim changes neither. All positions
-    must share one frequency axis; a mismatched one is a not-evaluated
-    row, never resampled. No ``reference_role`` position leaves the table
-    ``evaluable=False`` with every position still listed (UNSAMPLED, never
-    an implied flat reference). A shared axis that holds no bin of the
-    reference band raises ``ValueError``.
-    Consumed by ``jts-tune view directivity``.
+    """Departure from the per-bin power mean of the ``reference_role`` positions, split per spec band into a level
+    difference and residual shape. All positions must share one frequency axis; a mismatched one is a not-evaluated
+    row, never resampled. No ``reference_role`` position leaves the table ``evaluable=False`` with every position
+    still listed. A shared axis that holds no bin of the reference band raises ``ValueError``.
     """
     reference_band = reference_band_hz(trusted_floor_hz, trusted_ceiling_hz)
     reference = [p for p in positions if p.role == reference_role]
@@ -236,8 +217,6 @@ def directivity_table(
 
     usable_reference = [p for p in reference if _on_grid(p)]
     if not usable_reference:
-        # Failing against the FIRST reference's own axis is only possible
-        # by disagreeing with itself: mismatched magnitude/frequency lengths.
         reason = "a reference position's magnitude and frequency arrays differ in length"
         return DirectivityTable(
             freqs_hz=tuple(float(f) for f in grid),

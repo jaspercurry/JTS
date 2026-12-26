@@ -63,12 +63,9 @@ def _take_level(basis: Mapping[str, Any], observed: Mapping[str, Any]) -> dict[s
 def kept_measurements(
     bundle_dir: Path, *, phases: Collection[str], purposes: Collection[str],
 ) -> Iterator[tuple[Measurement, Mapping[str, Any]]]:
-    """The takes of these phases and purposes that the round kept, in path order.
-
-    A kept take is one its verdict accepted and its run manifest selected for
-    its stop, so a refused take, or one a retake or redo replaced, is never
-    read. A bundle with no run manifest keeps none, and a kept take that names
-    no purpose refuses (#2902).
+    """The takes of these phases and purposes that the round kept, in path order: accepted by their verdict and
+    selected by the run manifest, so a refused, retaken or redone take is never read. A bundle with no run manifest
+    keeps none, and a kept take that names no purpose refuses (#2902).
     """
     for row, document in measurement_documents(bundle_dir, paths=_kept_record_ids(Path(bundle_dir))):
         if row.phase in phases and take_purpose(row, document) in purposes:
@@ -118,22 +115,20 @@ def view_sets(manifest: Mapping[str, Any]) -> list[Mapping[str, Any]]:
             and not row.get("capture_basis", {}).get("level_probe")]
 
 
-#: dB two drivers of one role (so of one declared size) may play apart for the
-#: same drive, each measured close to its own cone, before a round shows it.
-#: Matched drivers sit well inside it; jts3's two woofers of one model play
-#: 6.2 dB apart (#5714).
+#: dB two drivers of one role (so of one declared size) may play apart for the same drive, each measured close to its
+#: own cone, before a round shows it. Matched drivers sit well inside it; jts3's two woofers of one model play 6.2 dB
+#: apart (#5714).
 LEVEL_MISMATCH_DB = 3.0
 
 
 def driver_level_mismatches(manifest: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """Each near-field microphone position (a close pose less its driver, which
-    ``Pose.place`` counts once per driver) where the drivers of one role play more
-    than :data:`LEVEL_MISMATCH_DB` apart for the same drive. A driver's
-    ``unit_drive_db_spl`` is the median, over its kept takes, of the level its
-    located sweeps read (ADR-0364) less the stimulus gain and the fader the take
-    played at; the takes are read with their records (ADR-0395). Only close
-    poses compare: from one far bearing a rear-facing driver also reads its own
-    off-axis loss and the cabinet's shadow. A finding, never a refusal (#5714)."""
+    """Each near-field microphone position (a close pose less its driver, which ``Pose.place`` counts once per driver)
+    where the drivers of one role play more than :data:`LEVEL_MISMATCH_DB` apart for the same drive. A driver's
+    ``unit_drive_db_spl`` is the median, over its kept takes, of the level its located sweeps read (ADR-0364) less
+    the stimulus gain and the fader the take played at. Only close poses compare: from one far bearing a
+    rear-facing driver also reads its own off-axis loss and the cabinet's shadow. A finding, never a refusal
+    (#5714).
+    """
     heard: dict[tuple[str, str], dict[str, list[float]]] = {}
     for take in (take for group in view_sets(manifest) for take in group["takes"] if take.get("selected")):
         pose, level = take.get("pose") or {}, take.get("level") or {}

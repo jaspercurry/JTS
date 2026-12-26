@@ -2,16 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Shared CamillaDSP graph-safety primitives for active-speaker commissioning.
+"""Shared CamillaDSP graph-safety primitives.
 
-Two adapters normalise a parsed graph into one :class:`GraphView`: a graph as
-JTS writes it, and CamillaDSP's own read-back dialect. The fail-closed
-predicates then run on the view. Everything is pure: an unparseable graph, a
-missing filter or a mismatched wiring yields ``parsed_ok=False``/``False``, so a
-caller can never read "safe" out of a graph it could not prove safe. A leaf
-(stdlib and ``jasper.platform.json_fields`` only: callers own the YAML load and
-pass in filter names), and the single home of the shared scalar matchers no
-verifier may re-implement.
+Two adapters normalise a parsed graph into one :class:`GraphView`: a graph as JTS writes it, and CamillaDSP's own
+read-back dialect. Every predicate fails closed: an unparseable graph, a missing filter or a mismatched wiring reads
+``False``, never "safe". The scalar matchers live here, so no verifier re-implements them.
 """
 
 from __future__ import annotations
@@ -21,14 +16,9 @@ from typing import Any, Mapping, Sequence
 
 from jasper.platform.json_fields import as_float
 
-# --------------------------------------------------------------------------- #
-# Scalar matchers — the shared scalar vocabulary, owned HERE (the leaf).
-# The raw-dict verifiers import them from here too; never re-implement them.
-# --------------------------------------------------------------------------- #
-
 
 def float_matches(value: Any, expected: float) -> bool:
-    """True iff ``value`` parses to within 1e-4 of ``expected`` (fail-closed)."""
+    """Whether ``value`` parses to within 1e-4 of ``expected``."""
     number = as_float(value)
     return number is not None and abs(number - expected) < 0.0001
 
@@ -38,34 +28,21 @@ def truthy_bool(value: Any) -> bool:
     return value is True or (isinstance(value, str) and value.lower() == "true")
 
 
-# --------------------------------------------------------------------------- #
-# Normalised graph view + source-specific adapters.
-# --------------------------------------------------------------------------- #
-
-
 @dataclass(frozen=True)
 class GraphFilter:
-    """A CamillaDSP filter definition reduced to ``type`` + ``parameters``."""
-
     type: str | None
     params: dict[str, Any]
 
 
 @dataclass(frozen=True)
 class GraphPipelineStep:
-    """A pipeline ``Filter`` step reduced to its target channels + filter names."""
-
     channels: frozenset[int]
     names: tuple[str, ...]
 
 
 @dataclass(frozen=True)
 class GraphView:
-    """A CamillaDSP graph normalised for invariant checks.
-
-    ``parsed_ok`` is ``False`` when the source could not be parsed into a graph
-    object; predicates then fail closed against the empty view.
-    """
+    """A CamillaDSP graph for the invariant checks; ``parsed_ok`` ``False`` comes with an empty view."""
 
     parsed_ok: bool
     filters: dict[str, GraphFilter] = field(default_factory=dict)
@@ -91,20 +68,15 @@ def _filters_from_dict(payload: dict[str, Any]) -> dict[str, GraphFilter]:
 
 
 def _names_tuple(raw: Any) -> tuple[str, ...]:
-    # A non-list `names`, and any `None` entry, are dropped (not stringified to
-    # "None") — uniform across adapters, and harmless for the `all(required in
-    # names)` membership checks the predicates run.
+    # A `None` name is dropped, not stringified to "None".
     if not isinstance(raw, list):
         return ()
     return tuple(str(name) for name in raw if name is not None)
 
 
 def view_from_camilla_dict(config: Any) -> GraphView:
-    """Adapter for CamillaDSP's read-back of the *running* graph (its dialect).
-
-    A pipeline ``Filter`` step's channels may be a ``channels: [..]`` list OR the
-    scalar ``channel: N`` sugar; bools are not channels. Fails closed if
-    ``config`` is not a dict.
+    """CamillaDSP's read-back of the *running* graph. A step's channels may be a ``channels: [..]`` list OR the scalar
+    ``channel: N``; bools are not channels.
     """
     if not isinstance(config, dict):
         return GraphView(parsed_ok=False)
@@ -135,13 +107,10 @@ def _running_step_channels(step: dict[str, Any]) -> frozenset[int]:
 
 
 def view_from_yaml_dict(config: Any) -> GraphView:
-    """Adapter for a graph text JTS wrote or was handed, already parsed.
+    """A graph text JTS wrote or was handed, already parsed.
 
-    Accepts ONLY the ``channels: [..]`` list form — never CamillaDSP's scalar
-    ``channel: N`` sugar, which is a read-back artifact no candidate graph
-    carries, so a list-only reader keeps candidate verification from accepting
-    one. Fails closed on a non-mapping; ``bool`` channels and ``None`` names are
-    dropped, which only makes a wiring check stricter.
+    ONLY the ``channels: [..]`` list form counts: the scalar ``channel: N`` is a read-back artifact that no candidate
+    graph carries. ``bool`` channels and ``None`` names are dropped, which only makes a wiring check stricter.
     """
     if not isinstance(config, dict):
         return GraphView(parsed_ok=False)
@@ -153,17 +122,12 @@ def view_from_yaml_dict(config: Any) -> GraphView:
                 continue
             chans = step.get("channels")
             if not isinstance(chans, list):
-                continue  # list form only — scalar `channel: N` sugar is ignored
+                continue
             channels = frozenset(
                 int(c) for c in chans if isinstance(c, int) and not isinstance(c, bool)
             )
             steps.append(GraphPipelineStep(channels, _names_tuple(step.get("names"))))
     return GraphView(True, _filters_from_dict(config), tuple(steps))
-
-
-# --------------------------------------------------------------------------- #
-# Invariant predicates (run on a normalised GraphView).
-# --------------------------------------------------------------------------- #
 
 
 def filter_param_matches(
@@ -173,10 +137,7 @@ def filter_param_matches(
     filter_type: str,
     params: dict[str, Any],
 ) -> bool:
-    """True iff filter ``name`` is of ``filter_type`` and every param matches.
-
-    Float params compare with :func:`float_matches`; others compare ``==``.
-    """
+    """Whether filter ``name`` is of ``filter_type`` and every param matches; floats within :func:`float_matches`."""
     fdef = view.filters.get(name)
     if fdef is None or fdef.type != filter_type:
         return False
@@ -196,8 +157,7 @@ def pipeline_contains_chain(
     channels: set[int] | frozenset[int],
     required_names: tuple[str, ...],
 ) -> bool:
-    """True iff some pipeline Filter step targets exactly ``channels`` and lists
-    every name in ``required_names``."""
+    """Whether some Filter step targets exactly ``channels`` and lists every name in ``required_names``."""
     target = frozenset(channels)
     for step in view.pipeline_steps:
         if step.channels == target and all(n in step.names for n in required_names):
@@ -212,11 +172,9 @@ def protection_requirement_present(
     allowed_channels: set[int] | frozenset[int],
     requirement: Any,
 ) -> bool:
-    """Whether one output proves a confirmed driver band-limit requirement.
-
-    A high-pass must be at or above its confirmed corner, a low-pass at or below
-    it, and either must meet the confirmed minimum slope. A covering pipeline
-    step may group outputs only inside the caller-supplied same-role channel set.
+    """Whether one output proves a confirmed driver band limit: a high-pass at or above its corner, a low-pass at or
+    below it, and at least the confirmed slope. A covering step may group outputs only inside ``allowed_channels``,
+    one role's set.
     """
 
     if not isinstance(requirement, dict):
@@ -263,17 +221,12 @@ def protection_requirement_present(
     return False
 
 
-# Absolute lower bound (Hz) on a tweeter-role protective high-pass corner: the
-# corner must keep the low-frequency excursion hazard band (roughly 100 Hz–1 kHz)
-# off a driver ~25 dB more sensitive than the woofer. 400 Hz is deliberately
-# conservative — far below any realistic tweeter crossover (the shipped presets
-# cross at 1600 Hz), so it can never over-block a genuine preset while still
-# catching a "high-pass" left at 30 / 80 / 100 Hz.
+# Lowest corner (Hz) a tweeter-role protective high-pass may have: it keeps the excursion hazard band (roughly 100
+# Hz-1 kHz) off a driver ~25 dB more sensitive than the woofer. 400 Hz is far below any realistic tweeter crossover,
+# so it blocks no genuine preset and still catches a "high-pass" left at 30 / 80 / 100 Hz.
 #
-# SCOPE: presence + this corner FLOOR only. Whether a preset's *designed* Fc
-# suits its specific driver is the declared-floor gates' job
-# (``camilla_yaml.gates`` and ``crossover_declaration``); this absolute corner
-# is the backstop for a driver that declared none.
+# This is only the backstop. Whether a designed Fc suits its driver is for the declared-floor gates
+# (``camilla_yaml.gates`` and ``crossover_declaration``).
 TWEETER_PROTECTIVE_HP_MIN_CORNER_HZ = 400.0
 
 
@@ -284,21 +237,12 @@ def output_highpass_protected(
     allowed_channels: set[int] | frozenset[int],
     min_corner_hz: float = TWEETER_PROTECTIVE_HP_MIN_CORNER_HZ,
 ) -> bool:
-    """True iff ``channel`` is high-pass protected in the pipeline (fail-closed).
+    """Whether ``channel`` is high-pass protected in the pipeline, so full-range program can never reach a ~25
+    dB-hotter driver.
 
-    The L0 emit-gate primitive: a compression-driver / tweeter output MUST carry
-    a protective high-pass so full-range program can never reach a ~25 dB-hotter
-    driver. Two guards, both load-bearing:
-
-    * **Channel-set boundary (subset-of-role).** ``GraphView`` drops ``Mixer``
-      steps, so a pre-split high-pass on the stereo program bus ``[0, 1]`` could
-      numerically "cover" a post-split tweeter output and false-PASS it. The
-      covering step's channels must be a subset of the tweeter-role output set.
-    * **Corner floor** — see :data:`TWEETER_PROTECTIVE_HP_MIN_CORNER_HZ`.
-
-    Any qualifying LR high-pass counts, including the crossover's own; this is
-    deliberately looser than :func:`tweeter_guard_present`, which also pins a
-    named protective HP + limiter for the program graph.
+    ``GraphView`` drops ``Mixer`` steps, so a pre-split high-pass on the stereo program bus ``[0, 1]`` could "cover" a
+    post-split tweeter output by number alone: the covering step must stay inside ``allowed_channels``, the
+    tweeter-role outputs. Any LR high-pass at or above ``min_corner_hz`` counts, including the crossover's own.
     """
     allowed = frozenset(int(c) for c in allowed_channels)
     for step in view.pipeline_steps:
@@ -322,13 +266,8 @@ def unprotected_tweeter_outputs(
     tweeter_channels: set[int] | frozenset[int],
     min_corner_hz: float = TWEETER_PROTECTIVE_HP_MIN_CORNER_HZ,
 ) -> tuple[int, ...]:
-    """The tweeter output channels that are NOT high-pass protected (fail-closed).
-
-    A non-empty result is the block signal: such a graph would send full-range
-    program to a compression driver. ``tweeter_channels`` doubles as the
-    ``allowed_channels`` boundary, so a high-pass counts only when wired within
-    the tweeter-role set. An empty ``tweeter_channels`` returns ``()`` — no
-    tweeter role means nothing to protect, so passive full-range graphs pass.
+    """The tweeter outputs that are NOT high-pass protected; a non-empty result blocks the graph. No tweeter role
+    means nothing to protect, so a passive full-range graph returns ``()``.
     """
     channels = {int(c) for c in tweeter_channels}
     return tuple(
@@ -352,10 +291,8 @@ def output_hard_muted_and_wired(
     mute_name: str,
     mute_gain_db: float,
 ) -> bool:
-    """True iff output ``index`` is a hard mute (Gain, ``mute_gain_db``,
-    ``mute: True``) **and** that mute filter is wired to channel ``index``.
-
-    The crash-recovery / "all others muted" invariant. Fails closed.
+    """Whether output ``index`` has a hard mute (Gain, ``mute_gain_db``, ``mute: True``) **and** that filter is wired
+    to it.
     """
     muted = filter_param_matches(
         view,
@@ -375,27 +312,17 @@ def output_terminally_muted(
     mute_name: str,
     mute_gain_db: float,
 ) -> bool:
-    """True iff channel ``index`` ends the pipeline in a hard mute nothing undoes.
+    """Whether channel ``index`` ends the pipeline in a hard mute that nothing undoes.
 
-    Three facts, all read off the parsed graph — never off a filename or a
-    source marker:
+    Read off the parsed graph, never off a filename or a source marker:
 
-    1. The channel carries the repo's one mute idiom
-       (:func:`output_hard_muted_and_wired`).
-    2. That mute is TERMINAL: last name in its own ``Filter`` step, no later
-       ``Filter`` step touches the channel, no step of any other type follows.
-       CamillaDSP applies a step's filters in order, so a ``Gain`` after the mute
-       re-amplifies and a later ``Mixer`` can re-inject another channel's signal;
-       a mute that merely appears somewhere is not a mute. A ``Filter`` step with
-       no ``channels`` key applies to every channel, so it counts as touching it.
-    3. **No pipeline step is ``bypassed``** — CamillaDSP skips such a step
-       entirely, leaving the channel live while fact 1 still reads as satisfied,
-       and :class:`GraphView` does not model the flag. Checked here on the raw
-       pipeline, and deliberately WHOLESALE: no JTS emitter writes ``bypassed``,
-       so its presence means the graph was hand-edited.
-
-    Fails closed on any shape it cannot read. ``mute_name``/``mute_gain_db`` are
-    parameters, keeping this module free of the emitter's naming module.
+    1. The channel carries the hard mute (:func:`output_hard_muted_and_wired`).
+    2. That mute is TERMINAL: last name in its own ``Filter`` step, no later ``Filter`` step on the channel, no later
+       step of another type. CamillaDSP applies filters in order, so a ``Gain`` after the mute re-amplifies and a
+       later ``Mixer`` can re-inject another channel's signal. A ``Filter`` step with no ``channels`` key applies to
+       every channel.
+    3. **No pipeline step is ``bypassed``**: CamillaDSP skips such a step, so the channel is live while fact 1 still
+       holds. No JTS emitter writes ``bypassed``, so one anywhere means a hand-edited graph.
     """
     if not output_hard_muted_and_wired(
         view, index, mute_name=mute_name, mute_gain_db=mute_gain_db
@@ -410,8 +337,7 @@ def output_terminally_muted(
         if truthy_bool(step.get("bypassed")):
             return False
         if step.get("type") != "Filter":
-            # Mixer / Processor / Dither after the mute can re-inject or
-            # generate signal on the channel.
+            # Mixer / Processor / Dither can re-inject or generate signal.
             if muted:
                 return False
             continue
@@ -465,8 +391,7 @@ def mixer_output_proved(
         if not isinstance(source, dict) or truthy_bool(source.get("mute")):
             return False
         channel = source.get("channel")
-        # `pop` also makes a duplicated feed fail: the second occurrence of a
-        # channel is no longer expected.
+        # `pop` makes a duplicated feed fail too.
         if type(channel) is not int or channel not in expected:
             return False
         gain_db, inverted = expected.pop(channel)
@@ -485,17 +410,10 @@ def tweeter_guard_present(
     limiter_name: str,
     limiter_clip_ceiling_db: float,
 ) -> bool:
-    """True iff a protective high-pass + limiter wrap ``channels`` (LOOSE).
+    """Whether a protective high-pass and a limiter wrap ``channels`` in one step.
 
-    The loose policy of the program graph's emit gate: it only needs the tweeter
-    *protected enough to be audible*, not bit-identical to the emitter, so the
-    bounds are tolerances —
-    any positive LR high-pass ``freq`` with ``order`` absent or ``>= 2``, and a
-    ``clip_limit <= limiter_clip_ceiling_db`` (a CEILING, not equality), both
-    wired to exactly ``channels`` in one step.
-
-    Fails closed. A separate predicate, NOT a relaxation of the strict mute/HP
-    primitives above.
+    LOOSE, for the program graph's emit gate: protected enough to be audible, not identical to the emitter's own. Any
+    positive LR high-pass ``freq`` with ``order`` absent or ``>= 2``, and a ``clip_limit`` at or under the ceiling.
     """
     hp = view.filters.get(hp_name)
     limiter = view.filters.get(limiter_name)
@@ -528,14 +446,11 @@ def bass_management_corner_matched(
     lowpass_name: str,
     highpass_name: str,
 ) -> bool:
-    """True iff the sub low-pass and the mains high-pass share ONE corner Fc —
-    the "two halves of one crossover" invariant (fail-closed).
+    """Whether the sub low-pass and the mains high-pass share ONE corner.
 
-    The emitter drives both halves from one ``sub.crossover_fc_hz``, so this
-    re-proof exists to catch a graph the emitter did NOT write — a tampered
-    statefile splitting the crossover into an 80 Hz HP under a 1000 Hz LP leaves
-    the sub reproducing midrange. Both freqs must be present, positive, and equal
-    within the shared float tolerance."""
+    The emitter drives both from one ``sub.crossover_fc_hz``, so this catches a graph the emitter did NOT write: an 80
+    Hz HP under a 1000 Hz LP leaves the sub reproducing midrange.
+    """
     lp = view.filters.get(lowpass_name)
     hp = view.filters.get(highpass_name)
     lp_freq = as_float(lp.params.get("freq")) if lp else None
@@ -545,27 +460,10 @@ def bass_management_corner_matched(
     return float_matches(lp_freq, hp_freq)
 
 
-# --------------------------------------------------------------------------- #
-# Pipeline reference closure — a structural check, independent of GraphView.
-#
-# ``GraphView`` DROPS ``Mixer`` steps and never tracks the ``mixers:`` section,
-# so no predicate above can catch a pipeline naming a mixer or filter the config
-# does not define (CamillaDSP rejects such a graph at LOAD time). This is a
-# deliberately narrower primitive: it does not reason about channels, filter
-# parameters, or protection — only whether every name the pipeline points at
-# exists.
-# --------------------------------------------------------------------------- #
-
-
 def pipeline_reference_closure_errors(payload: Any) -> tuple[str, ...]:
-    """Every pipeline ``Mixer``/``Filter`` reference that resolves to nothing.
-
-    A CamillaDSP pipeline step's ``Mixer.name`` must be a key under the
-    top-level ``mixers:`` map, and every entry of a ``Filter.names`` list must
-    be a key under ``filters:``. Returns a tuple of human-readable error
-    strings (empty when the graph is reference-closed). Fails closed: a
-    non-mapping payload or a missing/non-list ``pipeline`` is reported as an
-    error rather than silently passing.
+    """Every pipeline ``Mixer``/``Filter`` name the config does not define; empty when there is none. CamillaDSP
+    rejects such a graph at LOAD time, and :class:`GraphView` cannot show it, because it drops ``Mixer`` steps. A
+    payload that cannot be read is an error, not a pass.
     """
     if not isinstance(payload, dict):
         return ("config is not a YAML mapping",)
