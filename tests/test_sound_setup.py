@@ -327,7 +327,7 @@ def floor_tone(tmp_path: Path, monkeypatch) -> volume_floor_tone.VolumeFloorTone
 
 async def _play(session, camilla, floor_db: float = -24.0) -> dict:
     return await session.start_or_update(
-        {"volume_floor_db": floor_db}, camilla_factory=lambda: camilla,
+        {"volume_floor_db": floor_db}, camilla_factory=lambda: camilla, idle_hold=sound_setup.no_hold,
     )
 
 
@@ -2698,6 +2698,7 @@ async def test_a_floor_tone_that_cannot_start_leaves_fader_and_lock_as_found(
                 camilla_factory=(
                     unbuildable if failure == "camilla_unbuildable" else lambda: fake
                 ),
+                idle_hold=sound_setup.no_hold,
             )
             with pytest.raises(raised):
                 await asyncio.wait_for(start, timeout=5.0)

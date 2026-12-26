@@ -20,7 +20,7 @@ import subprocess
 import time
 import uuid
 from collections.abc import AsyncIterator
-from contextlib import AsyncExitStack, asynccontextmanager
+from contextlib import AbstractContextManager, AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Literal
@@ -138,12 +138,16 @@ def terminate_process(
 
 
 @asynccontextmanager
-async def _announced() -> AsyncIterator[None]:
-    """Hold the DSP writer lock, or raise ``RuntimeError``: never play unannounced."""
+async def _announced(
+    idle_hold: Callable[[str], AbstractContextManager[Any]],
+) -> AsyncIterator[None]:
+    """Hold the DSP writer lock, or raise ``RuntimeError``: never play unannounced.
+    The process that must restore the fader stays up as long."""
     config_dir = dsp_apply.CANONICAL_DSP_WRITER_LOCK_PATH.parent
     if not config_dir.is_dir():
         raise RuntimeError(f"CamillaDSP's config directory {config_dir} is missing")
     async with AsyncExitStack() as stack:
+        stack.enter_context(idle_hold("volume floor tone"))
         try:
             await stack.enter_async_context(
                 dsp_apply.dsp_writer_lock(source="volume_floor_tone")
@@ -259,6 +263,7 @@ class VolumeFloorToneSession:
 
     async def start_or_update(
         self, raw: dict[str, Any], *, camilla_factory: Callable[[], Any],
+        idle_hold: Callable[[str], AbstractContextManager[Any]],
     ) -> dict[str, Any]:
         """Start or update a held tone at the proposed 1% volume floor.
 
@@ -281,7 +286,7 @@ class VolumeFloorToneSession:
 
         audition = self._audition = _Audition(floor_db)
         task = audition.task = asyncio.create_task(
-            self._hold(audition, camilla_factory),
+            self._hold(audition, camilla_factory, idle_hold),
         )
         try:
             while audition.state != "playing" and not task.done():
@@ -344,6 +349,7 @@ class VolumeFloorToneSession:
 
     async def _hold(
         self, audition: _Audition, camilla_factory: Callable[[], Any],
+        idle_hold: Callable[[str], AbstractContextManager[Any]],
     ) -> None:
         """The tone's whole life. Nothing may cancel this task, which would cut the
         restore short: a stop sets the state.
@@ -351,7 +357,7 @@ class VolumeFloorToneSession:
         try:
             # In a thread: a cold cache imports numpy/scipy and synthesizes the WAV.
             wav_path = await asyncio.to_thread(_volume_floor_tone_wav_path)
-            async with _announced():
+            async with _announced(idle_hold):
                 if audition.state == "ending":
                     return
                 camilla = audition.camilla = camilla_factory()

@@ -395,7 +395,7 @@ def _make_handler(
     @json_body
     def _post_volume_floor_audition(_handler: Any, body: dict[str, Any]) -> JsonAnswer:
         return _play_volume_floor(VOLUME_FLOOR_TONE_SESSION.start_or_update(
-            body, camilla_factory=camilla_factory,
+            body, camilla_factory=camilla_factory, idle_hold=idle_hold,
         ))
 
     @json_body
