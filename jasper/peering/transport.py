@@ -28,8 +28,9 @@ from .state import PeerClaim, PeerEnd, PeerHeartbeat, PeerMessage, PeerWake
 logger = logging.getLogger(__name__)
 
 
-# Bumped on a breaking wire change; receivers drop any other proto.
-PROTO_VERSION = 1
+# Bumped on a breaking wire change, and when rank() can name another winner: two
+# rankings can leave a wake without an answer. Receivers drop any other proto.
+PROTO_VERSION = 2
 
 
 # Real messages are <300 bytes; the cap keeps a deliberately large packet from

@@ -13,19 +13,23 @@
 - **Decision:** A local wake in an open round adds the speaker's report to that round and
   broadcasts it. The window that is already open decides. Reports from two epochs that meet in one
   window all count, and the round keeps the smaller epoch.
+  - The reports have one fixed order: can serve, score in steps of 0.05, primary, SNR in steps of
+    3 dB, level, peer id. Each speaker ranks the exact numbers that the others rank.
   - The epoch that voice gets with a WIN is the epoch of the round that was won.
   - A speaker that told its voice WIN keeps the round until voice ends it. It ignores every CLAIM.
+  - A change that can make `rank()` name another winner gets a new wire version.
 - **Consequences:**
   - The best report answers, not the first one. The window does not start again, so the answer
     still comes one window after the first report.
+  - The speaker with the best report always has its own report, so it names itself, also when other
+    reports are lost or late. For this reason the old bands ("within 0.05 of the best score") had
+    to go: with another set of reports they gave another order, and three speakers could each name
+    another one. Values that were rounded on the wire did the same to two speakers.
+  - Two scores that are nearly equal but in two steps are not a tie. Then the higher score wins,
+    not the primary or the louder speaker.
+  - Speakers with different wire versions do not hear each other, so each of them answers. With one
+    version and two rankings, both could stay silent.
   - A report that arrives after the first speaker's window closed gives two answers. ADR-0128
     allows that.
   - The old concession came too late to stop voice, which had its WIN. It only put both speakers
     into the suppressed state, where each declined the next wake for up to 2 s.
-  - Two speakers cannot both stand down: with both reports they name the same winner, and a
-    speaker that has only its own report wins.
-  - Three or more can, when a report is lost and the scores are nearly equal: the bands in `rank()`
-    then let each of them name another one. In a simulation of three speakers this was 1 wake in
-    9,000 with 2 % of the messages lost, and 1 in 2,600 with 10 %. The concession had cost 1 in
-    6,600 and 1 in 7,000. The cure is a ranking without bands, and every speaker in the house must
-    get it at the same time.
