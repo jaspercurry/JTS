@@ -158,7 +158,9 @@ c/                 jts-ring-ioplug: ALSA shared-memory ring plugin
 deploy/            install.sh + lib/install/, systemd units, nginx confs,
                      ALSA templates, web assets (app.css)
 scripts/           Laptop-side operator tools (deploy, logs, diagnostics)
-tests/             Hardware-free pytest suite; voice_eval/ makes paid calls
+tests/             Hardware-free pytest suite, with the folders of jasper/ plus
+                     install/, repo/ (guards of the repository) and js/;
+                     voice_eval/ makes paid calls
 docs/              Operator manuals, ADRs, designs
 LICENSES/          Apache-2.0 plus vendored third-party license texts
 .claude/           Repo-scoped Claude Code commands (onboard-pi, reviews)
