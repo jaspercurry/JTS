@@ -446,8 +446,8 @@ def atomic_write_text(
     )
 
 
-# Group-readable for the non-root jasper-control; group jasper comes from the
-# target directory's setgid bit, not from this mode.
+# Group-readable for the non-root jasper-control; the group comes from the parent
+# directory (``group_from_parent``).
 CONFIG_FILE_MODE = 0o640
 
 

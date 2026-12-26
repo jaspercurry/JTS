@@ -72,9 +72,9 @@ _CGROUP_CONTROLLERS = Path("/sys/fs/cgroup/cgroup.controllers")
 _SYSTEMD_RUN = Path("/run/systemd/system")
 _JOURNALD_DROPIN = Path("/etc/systemd/journald.conf.d/50-jts-persistent-storage.conf")
 _JOURNALD_SIZE_SUFFIX = {"K": 1024, "M": 1024 ** 2, "G": 1024 ** 3, "T": 1024 ** 4}
-# jasper-voice and jasper-mux co-own StateDirectory=jasper, so whichever
-# restarts last re-chowns the tree; UMask=0007 plus the install heal keep
-# these multi-writer files group-jasper and group-writable.
+# Several daemons write these. jasper-voice alone declares StateDirectory=jasper,
+# so its restart re-chowns the tree; UMask=0007 plus the install heal keep the
+# files group-jasper and group-writable.
 _SHARED_STATE_FILES = (
     "conversation_history.db", "timers.db", "wake-events/wake-events.sqlite3",
 )
