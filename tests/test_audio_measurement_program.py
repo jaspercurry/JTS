@@ -77,7 +77,6 @@ def test_check_program_layout_and_gains():
     assert prog.channels == 2
     assert prog.sample_rate_hz == PROGRAM_SAMPLE_RATE_HZ
 
-    # Leading ambient silence, then two pilots per driver.
     assert prog.segments[0].segment_id == "ambient"
     assert prog.segments[0].kind == KIND_SILENCE
     pilots = prog.stimulus_segments()
@@ -85,16 +84,13 @@ def test_check_program_layout_and_gains():
         "pilot_woofer_lo", "pilot_woofer_hi",
         "pilot_tweeter_lo", "pilot_tweeter_hi",
     ]
-    # Pilots ride their driver's channel; gains are base + relative level.
     woofer_lo = prog.segment("pilot_woofer_lo")
     woofer_hi = prog.segment("pilot_woofer_hi")
     assert woofer_lo.channel == 0 and woofer_hi.channel == 0
     assert prog.segment("pilot_tweeter_lo").channel == 1
     assert woofer_lo.gain_db == pytest.approx(BASE_STIMULUS_PEAK_DBFS - 10.0)
     assert woofer_hi.gain_db == pytest.approx(BASE_STIMULUS_PEAK_DBFS + 0.0)
-    # The programmed pilot delta is exactly the 10 dB the linearity check expects.
     assert woofer_hi.gain_db - woofer_lo.gain_db == pytest.approx(10.0)
-    # effective_peak folds the (default zero) downstream gain in.
     assert woofer_hi.effective_peak_dbfs == pytest.approx(woofer_hi.gain_db)
 
 
@@ -107,10 +103,6 @@ def test_check_gaps_are_at_least_half_second():
 
 
 def test_measure_program_layout_is_n3_interleaved_repeats_bit_identical():
-    """Sweep-composition PR-A (#1668): the default program (N=3, no explicit
-    ``repeat_count``) is the fully interleaved w1,t1,w2,t2,w3,t3 shape, and
-    EVERY later occurrence of a driver is a bit-identical stimulus to that
-    driver's first occurrence — not just the woofer, as before."""
     prog = build_measure_program(
         _gain_plan(), _roles(), sweep_durations={"woofer": 0.6, "tweeter": 0.5},
     )
@@ -138,7 +130,6 @@ def test_measure_program_layout_is_n3_interleaved_repeats_bit_identical():
         assert t_rep.f1_hz == sweep_t.f1_hz and t_rep.f2_hz == sweep_t.f2_hz
         assert t_rep.gain_db == sweep_t.gain_db
         assert np.array_equal(segment_stimulus(sweep_t), segment_stimulus(t_rep))
-    # Woofer on ch0, tweeter on ch1 — every occurrence, not just the first.
     for seg_id in ("sweep_w", "sweep_w_rep", "sweep_w_rep2"):
         assert prog.segment(seg_id).channel == 0
     for seg_id in ("sweep_t", "sweep_t_rep", "sweep_t_rep2"):
@@ -146,10 +137,6 @@ def test_measure_program_layout_is_n3_interleaved_repeats_bit_identical():
 
 
 def test_measure_repeat_count_is_configurable():
-    # repeat_count=1: one cycle, no repeats at all — a degenerate but valid
-    # composition (distinct from the pre-#1668 asymmetric "woofer repeats
-    # once, tweeter never" shape, which no longer exists as any repeat_count
-    # value: this composer is symmetric by construction).
     prog = build_measure_program(_gain_plan(), _roles(), repeat_count=1)
     assert [s.segment_id for s in prog.segments] == [
         "guard", "sweep_w", "gap_w_t", "sweep_t", "tail",
@@ -171,8 +158,6 @@ def test_measure_sweeps_band_limited_to_measurement_window():
 
 
 def test_measure_sweep_window_widened_to_23khz():
-    """Sweep-composition PR-A (#1668): a driver band topping above the OLD
-    20 kHz ceiling now composes up to the new 23 kHz one."""
     roles = [
         RoleBand("woofer", 0, FrequencyBand(150.0, 6000.0)),
         RoleBand("tweeter", 1, FrequencyBand(300.0, 23_500.0)),
@@ -183,17 +168,13 @@ def test_measure_sweep_window_widened_to_23khz():
 
 
 def test_measure_sweep_ceiling_constant_is_in_lockstep_with_test_signal_plan():
-    """The desync trap named by the scoping pass: MEASURE_SWEEP_F_HI_HZ and
-    test_signal_plan.MAX_DRIVER_TEST_FREQUENCY_HZ name the SAME "no driver
-    test signal goes above this" global ceiling and must move together."""
+    """Both constants name the one "no driver test signal goes above this" ceiling."""
     from jasper.active_speaker.test_signal_plan import MAX_DRIVER_TEST_FREQUENCY_HZ
 
     assert MEASURE_SWEEP_F_HI_HZ == MAX_DRIVER_TEST_FREQUENCY_HZ
 
 
 def test_measure_composer_refuses_a_sweep_band_past_nyquist():
-    """A caller-stated sweep band reaching Nyquist is refused by the composer
-    before any sweep is synthesized (design item 4)."""
     roles = [
         RoleBand("woofer", 0, FrequencyBand(150.0, 6000.0)),
         RoleBand("tweeter", 1, FrequencyBand(300.0, 30_000.0)),
@@ -203,9 +184,8 @@ def test_measure_composer_refuses_a_sweep_band_past_nyquist():
 
 
 def test_measure_takes_one_or_two_drivers_and_needs_every_gain():
-    # One declared driver is a 1-way passive main, not a malformed 2-way: it
-    # composes, with the single role keeping the ``sweep_w`` spelling the drift
-    # anchor resolves on.
+    # One declared driver is a 1-way passive main. Its role keeps the ``sweep_w``
+    # spelling that the drift anchor resolves on.
     one_way = build_measure_program(_gain_plan(), _roles()[:1])
     assert one_way.segment("sweep_w").role == "woofer"
     assert "sweep_t" not in {seg.segment_id for seg in one_way.segments}
@@ -262,11 +242,9 @@ def test_verify_widens_low_bound_for_low_fc():
 
 
 def test_verify_leading_pilot_rides_its_own_flat_band_not_the_notched_sweep_band():
-    """W6.7 ruling 2: the leading VERIFY pilot pair must NOT share the summed
-    sweep's full band — that band deliberately crosses the crossover overlap
-    (the sweep needs to see the interference notch there), but a pilot chirp
-    swept through that same notch goes noise-dominated and misfires the
-    ±0.5 dB linearity ratio check (the W6 run-7 hardware bug)."""
+    """The sweep band crosses the crossover overlap on purpose. A pilot chirp swept
+    through that interference notch goes noise-dominated and misfires the ±0.5 dB
+    linearity check."""
     prog = build_verify_program(2000.0, sweep_s=1.0, leading_pilot_gains_db=(-20.0, -10.0))
     sweep = prog.segment("sweep_verify")
     pilot_lo = prog.segment("pilot_summed_lo")
@@ -275,27 +253,22 @@ def test_verify_leading_pilot_rides_its_own_flat_band_not_the_notched_sweep_band
     assert pilot_lo.f2_hz == pytest.approx(VERIFY_PILOT_F_HI_HZ)
     assert pilot_hi.f1_hz == pytest.approx(VERIFY_PILOT_F_LO_HZ)
     assert pilot_hi.f2_hz == pytest.approx(VERIFY_PILOT_F_HI_HZ)
-    # The pilot band sits comfortably below the sweep's own low shoulder for
-    # a normal (well above ~1 kHz) crossover -- it is NOT the sweep's band.
     assert VERIFY_PILOT_F_HI_HZ < sweep.f2_hz
     assert (pilot_lo.f1_hz, pilot_lo.f2_hz) != (sweep.f1_hz, sweep.f2_hz)
 
 
 def test_verify_pilot_hi_bound_tracks_a_low_fc_below_the_crossover_shoulder():
-    """W6.7 gate N1: a low-Fc preset would bring the crossover overlap
-    ([Fc/2, 2·Fc]) down into the fixed 200-800 Hz window, so the pilot's hi
-    bound is clamped to fc/2.5 — below the Fc/2 shoulder with margin."""
+    """A low Fc brings the crossover overlap ([Fc/2, 2·Fc]) down into the fixed
+    200-800 Hz window, so the pilot's high bound is clamped to fc/2.5."""
     prog = build_verify_program(1000.0, sweep_s=1.0, leading_pilot_gains_db=(-20.0, -10.0))
     pilot = prog.segment("pilot_summed_hi")
     assert pilot.f1_hz == pytest.approx(VERIFY_PILOT_F_LO_HZ)
     assert pilot.f2_hz == pytest.approx(400.0)  # fc/2.5, not the fixed 800
-    # Entirely below the crossover overlap's lower shoulder fc/2 = 500.
     assert pilot.f2_hz < 1000.0 / 2.0
 
 
 def test_verify_pilot_falls_back_below_the_crossover_for_degenerate_low_fc():
-    """When fc/2.5 collapses the [200, hi] band entirely (very low Fc), the
-    composer falls back to [fc/8, fc/4] — still below the crossover region."""
+    """When fc/2.5 collapses the [200, hi] band, the pilot falls back to [fc/8, fc/4]."""
     prog = build_verify_program(400.0, sweep_s=1.0, leading_pilot_gains_db=(-20.0, -10.0))
     pilot = prog.segment("pilot_summed_hi")
     assert pilot.f1_hz == pytest.approx(400.0 / 8.0)  # 50
@@ -314,8 +287,8 @@ def test_verify_pilot_falls_back_below_the_crossover_for_degenerate_low_fc():
 def test_a_no_crossover_verify_rides_the_declaration_instead_of_a_corner(
     band_hz, expected_pilot,
 ):
-    """A speaker with no corner clamps the fixed pilot window INTO its declared
-    band, and falls back to that band rather than to ``[fc/8, fc/4]``."""
+    """With no corner, the fixed pilot window is clamped INTO the declared band, or
+    falls back to that band."""
     prog = build_verify_program(
         None, measurement_band_hz=band_hz, leading_pilot_gains_db=(-30.0, -20.0),
     )
@@ -323,9 +296,7 @@ def test_a_no_crossover_verify_rides_the_declaration_instead_of_a_corner(
 
     assert pilots
     assert {(s.f1_hz, s.f2_hz) for s in pilots} == {expected_pilot}
-    # The sweep's low edge widens off the declaration the way a corner widens it.
     assert prog.segment("sweep_verify").f1_hz == pytest.approx(min(150.0, band_hz[0]))
-    # …and the declaration is required: there is nothing else to derive from.
     with pytest.raises(ValueError):
         build_verify_program(None)
 
@@ -340,12 +311,11 @@ def test_mesm_gap_rule():
     gap = mesm_gap_samples(meta, ir_tail_s=ir_tail_s, max_harmonic_order=order)
     expected_s = max(MESM_GAP_FLOOR_S, ir_tail_s + meta.L * math.log(order))
     assert gap == int(round(expected_s * PROGRAM_SAMPLE_RATE_HZ))
-    # A long sweep pushes the harmonic pre-ring above the floor.
     assert gap >= int(round((ir_tail_s + meta.L * math.log(order)) * PROGRAM_SAMPLE_RATE_HZ))
 
 
 def test_mesm_gap_respects_conservative_floor():
-    # A very short sweep has a tiny pre-ring; the ~1 s floor still applies.
+    # A very short sweep has a tiny pre-ring.
     meta = synchronized_sweep_metadata(
         f1=150.0, f2=6000.0, duration_approx_s=0.5,
         sample_rate=PROGRAM_SAMPLE_RATE_HZ,
@@ -361,7 +331,6 @@ def test_render_pcm_shape_and_channel_placement():
     pcm = render_program_pcm(prog)
     assert pcm.shape == (prog.total_samples, prog.channels)
     assert pcm.dtype == np.float32
-    # The woofer sweep energy is on ch0 only; ch1 is silent there.
     sweep_w = prog.segment("sweep_w")
     seg = pcm[sweep_w.start_sample:sweep_w.start_sample + sweep_w.n_samples]
     assert np.max(np.abs(seg[:, 0])) > 0.05
@@ -412,7 +381,6 @@ def test_program_manifest_json_round_trip():
     restored = ExcitationProgram.from_dict(json.loads(blob))
     assert restored == prog
     assert restored.stimulus_id == prog.stimulus_id
-    # And a measure program too (different phase / channel routing).
     measure = build_measure_program(_gain_plan(), _roles())
     assert ExcitationProgram.from_dict(
         json.loads(json.dumps(measure.to_dict()))
@@ -422,9 +390,9 @@ def test_program_manifest_json_round_trip():
 def test_stimulus_id_is_content_addressed():
     a = build_measure_program(_gain_plan(), _roles())
     b = build_measure_program(_gain_plan(), _roles())
-    assert a.stimulus_id == b.stimulus_id  # deterministic
+    assert a.stimulus_id == b.stimulus_id
     c = build_measure_program({"woofer": -12.0, "tweeter": -13.0}, _roles())
-    assert c.stimulus_id != a.stimulus_id  # a gain change is a new identity
+    assert c.stimulus_id != a.stimulus_id
 
 
 @pytest.mark.parametrize("compose", [
@@ -479,23 +447,18 @@ def test_segment_validation_rejects_bad_shapes():
 
 
 def test_segment_validation_accepts_courtesy_tone_kind():
-    """The kind vocabulary widened to admit the new non-stimulus kind."""
     seg = ProgramSegment(
         segment_id="courtesy_tone_ch0", kind=KIND_COURTESY_TONE, role=None,
         channel=0, start_sample=0, n_samples=100, f1_hz=1000.0, f2_hz=1000.0,
         gain_db=-18.0, effective_peak_dbfs=-18.0,
     )
     assert seg.kind == KIND_COURTESY_TONE
-    # Still not a STIMULUS_KIND -- the whole point (locate/analysis must
-    # ignore it exactly like silence).
+    # Locate and analysis must ignore it, exactly like silence.
     assert KIND_COURTESY_TONE not in STIMULUS_KINDS
     assert KIND_COURTESY_TONE in KNOWN_AUDIBLE_KINDS
 
 
 def test_courtesy_prelude_defaults_off_byte_identical_to_pre_1677():
-    """Era/back-compat: omitting ``courtesy_prelude`` is IDENTICAL (same
-    stimulus_id, same segments) to passing it explicitly ``False``, and both
-    match the pre-#1677 shape every other test in this file already pins."""
     check_default = build_check_program(_roles(), ambient_s=1.0, pilot_duration_s=0.5)
     check_explicit = build_check_program(
         _roles(), ambient_s=1.0, pilot_duration_s=0.5, courtesy_prelude=False,
@@ -522,9 +485,7 @@ def test_check_courtesy_prelude_layout_and_gains():
         _roles(), ambient_s=1.0, pilot_duration_s=0.5, courtesy_prelude=True,
     )
     ids = [s.segment_id for s in prog.segments]
-    # Flow-simplification §2.5: the room-listening window is LEAD-IN, so the
-    # beeps land after it and directly in front of the first stimulus. Before
-    # this, a 12 s ambient window sat between the beeps and any sound.
+    # The room-listening window is LEAD-IN: the beeps come right before the first stimulus.
     assert ids[:4] == [
         "ambient", "courtesy_tone_ch0", "courtesy_tone_ch1", "courtesy_gap",
     ]
@@ -541,7 +502,6 @@ def test_check_courtesy_prelude_layout_and_gains():
     assert tone0.kind == KIND_COURTESY_TONE and tone1.kind == KIND_COURTESY_TONE
     assert tone0.role is None and tone1.role is None
     assert tone0.channel == 0 and tone1.channel == 1
-    # Both tones start together -- they play simultaneously, now after ambient.
     assert tone0.start_sample == tone1.start_sample == ambient.n_samples
     assert tone0.n_samples == tone1.n_samples
     expected_tone_s = (
@@ -551,20 +511,16 @@ def test_check_courtesy_prelude_layout_and_gains():
     assert tone0.n_samples == pytest.approx(
         expected_tone_s * PROGRAM_SAMPLE_RATE_HZ, abs=2,
     )
-    # The trailing gap follows immediately, sized to the fixed silence window.
     assert gap.kind == KIND_SILENCE
     assert gap.start_sample == tone0.start_sample + tone0.n_samples
     assert gap.n_samples == pytest.approx(
         COURTESY_TONE_TRAILING_SILENCE_S * PROGRAM_SAMPLE_RATE_HZ, abs=2,
     )
-    # The first pilot -- CHECK's first stimulus -- starts right after the gap.
     assert prog.segment("pilot_woofer_lo").start_sample == (
         gap.start_sample + gap.n_samples
     )
 
-    # Level derivation: CHECK's loudest per-channel stimulus is the "hi"
-    # pilot (base_peak_dbfs + 0), so each channel's tone is exactly
-    # COURTESY_TONE_MARGIN_DB below that channel's own hi pilot.
+    # CHECK's loudest stimulus on each channel is its "hi" pilot.
     woofer_hi = prog.segment("pilot_woofer_hi")
     tweeter_hi = prog.segment("pilot_tweeter_hi")
     assert tone0.gain_db == pytest.approx(woofer_hi.gain_db - COURTESY_TONE_MARGIN_DB)
@@ -573,7 +529,7 @@ def test_check_courtesy_prelude_layout_and_gains():
 
 
 def test_measure_courtesy_prelude_leads_the_program_and_shifts_the_rest():
-    """A MEASURE program with pilots opens on the beeps (issue #1812)."""
+    """See #1812."""
     kwargs = dict(
         sweep_durations={"woofer": 0.6, "tweeter": 0.5},
         leading_pilot_gains_db=(-21.0, -11.0),
@@ -590,9 +546,6 @@ def test_measure_courtesy_prelude_leads_the_program_and_shifts_the_rest():
         "pilot_woofer_lo", "pilot_gap_woofer_lo",
         "pilot_woofer_hi", "pilot_gap_woofer_hi", "guard",
     ]
-    # Nothing else was added or removed — the prelude-free schedule (which
-    # carries the ambient window either way, since it carries pilots) is
-    # exactly the tail once the three prelude segments are dropped.
     assert ids[3:] == [s.segment_id for s in legacy.segments]
 
     tone0 = prog.segment("courtesy_tone_ch0")
@@ -608,18 +561,14 @@ def test_measure_courtesy_prelude_leads_the_program_and_shifts_the_rest():
         assert new_seg.start_sample == old_seg.start_sample + head_n
     assert prog.total_samples == legacy.total_samples + head_n
 
-    # Level derivation, per channel: ch0 (woofer) sees BOTH the leading pilot
-    # hi (-11) and sweep_w (gain_plan woofer=-11) tie for loudest; ch1
-    # (tweeter) only ever plays at gain_plan's tweeter level (-13).
+    # ch0's loudest is the -11 dB pilot and sweep; ch1 plays only at the tweeter's -13 dB.
     tone1 = prog.segment("courtesy_tone_ch1")
     assert tone0.gain_db == pytest.approx(-11.0 - COURTESY_TONE_MARGIN_DB)
     assert tone1.gain_db == pytest.approx(-13.0 - COURTESY_TONE_MARGIN_DB)
 
 
 def test_measure_courtesy_prelude_without_leading_pilot_still_splices():
-    """The prelude is independent of the (separate) leading-pilot opt-in --
-    MEASURE's own reference is then each channel's sweep gain alone, and the
-    splice point is simply the guard silence with no pilots ahead of it."""
+    """Each channel's reference is then its sweep gain alone."""
     prog = build_measure_program(_gain_plan(), _roles(), courtesy_prelude=True)
     ids = [s.segment_id for s in prog.segments]
     assert ids[:5] == [
@@ -638,7 +587,6 @@ def test_verify_courtesy_prelude_layout_and_gain():
     )
     assert prog.channels == 1
     ids = [s.segment_id for s in prog.segments]
-    # Beeps → settle → ambient window → pilots → guard → sweep (#1810/#1812).
     assert ids == [
         "courtesy_tone_ch0", "courtesy_gap", "ambient",
         "pilot_summed_lo", "pilot_gap_summed_lo",
@@ -650,14 +598,11 @@ def test_verify_courtesy_prelude_layout_and_gain():
     # Loudest content on the (only) channel is the -9 dBFS pilot-hi/sweep tie.
     assert tone.gain_db == pytest.approx(-9.0 - COURTESY_TONE_MARGIN_DB)
 
-    # Opt-out (default) stays the exact legacy mono layout.
     legacy = build_verify_program(1600.0, sweep_s=1.0)
     assert [s.segment_id for s in legacy.segments] == ["guard", "sweep_verify", "tail"]
 
 
 def _prelude_programs() -> dict[str, ExcitationProgram]:
-    """One composed, prelude-carrying program per phase — the production shape
-    each composer produces when the conductor asks for it."""
     return {
         "check": build_check_program(
             _roles(), ambient_s=1.0, pilot_duration_s=0.5, courtesy_prelude=True,
@@ -672,7 +617,6 @@ def _prelude_programs() -> dict[str, ExcitationProgram]:
             1600.0, sweep_s=1.0, leading_pilot_gains_db=(-19.0, -9.0),
             courtesy_prelude=True,
         ),
-        # The legacy pilot-less shape still splices in front of its sweep.
         "measure_no_pilots": build_measure_program(
             _gain_plan(), _roles(),
             sweep_durations={"woofer": 0.6, "tweeter": 0.5},
@@ -685,7 +629,6 @@ def _prelude_programs() -> dict[str, ExcitationProgram]:
     "phase", ["check", "measure", "verify", "measure_no_pilots"],
 )
 def test_the_beeps_are_followed_by_the_settle_and_nothing_else(phase):
-    """The §2.5 acceptance criterion, DERIVED from the composed schedule."""
     prog = _prelude_programs()[phase]
     beep_end = max(
         s.start_sample + s.n_samples
@@ -696,11 +639,7 @@ def test_the_beeps_are_followed_by_the_settle_and_nothing_else(phase):
         if s.kind in STIMULUS_KINDS and s.start_sample >= beep_end
     )
     gap_s = (first_stimulus - beep_end) / prog.sample_rate_hz
-    # The single bound every composed program must respect.
     assert gap_s <= COURTESY_TONE_TRAILING_SILENCE_S + PILOT_AMBIENT_WINDOW_S + 1e-3
-    # …and the exact value, derived from whether an ambient window sits
-    # between the beeps and the first stimulus rather than hand-tabulated
-    # per phase.
     windowed = any(
         s.segment_id == AMBIENT_SEGMENT_ID
         and beep_end <= s.start_sample < first_stimulus
@@ -716,7 +655,7 @@ def test_the_beeps_are_followed_by_the_settle_and_nothing_else(phase):
     "phase", ["check", "measure", "verify", "measure_no_pilots"],
 )
 def test_no_audible_content_precedes_the_first_courtesy_beep(phase):
-    """Issue #1812's missing pin — the rule the §2.5 move violated."""
+    """See #1812."""
     prog = _prelude_programs()[phase]
     beeps = [s for s in prog.segments if s.kind == KIND_COURTESY_TONE]
     assert beeps, "every program in this fixture carries a prelude"
@@ -732,7 +671,7 @@ def test_no_audible_content_precedes_the_first_courtesy_beep(phase):
 
 @pytest.mark.parametrize("phase", ["measure", "verify"])
 def test_pilot_pair_is_preceded_by_the_ambient_window(phase):
-    """Issue #1810: the window that makes the pilot SNR guard live."""
+    """The window makes the pilot SNR guard live (#1810)."""
     prog = _prelude_programs()[phase]
     ambient = prog.segment(AMBIENT_SEGMENT_ID)
     assert ambient.kind == KIND_SILENCE
@@ -744,17 +683,14 @@ def test_pilot_pair_is_preceded_by_the_ambient_window(phase):
         key=lambda s: s.start_sample,
     )
     assert ambient.start_sample + ambient.n_samples == first_pilot.start_sample
-    # …and it follows the courtesy settle rather than preceding the beeps:
-    # a floor measured before the "go quiet" warning is not the floor the
+    # A floor measured before the "go quiet" warning is not the floor that the
     # pilots play into.
     gap = prog.segment("courtesy_gap")
     assert gap.start_sample + gap.n_samples == ambient.start_sample
 
 
 def test_pilotless_program_has_no_ambient_window():
-    """The window exists to serve a pilot pair, so a program composed without
-    one is byte-identical to the pre-#1810 shape — no silent lengthening of
-    the phone's recording budget for a capture that cannot use it."""
+    """The window serves only a pilot pair, and it lengthens the recording budget."""
     prog = _prelude_programs()["measure_no_pilots"]
     assert AMBIENT_SEGMENT_ID not in {s.segment_id for s in prog.segments}
     with pytest.raises(KeyError):
@@ -764,26 +700,19 @@ def test_pilotless_program_has_no_ambient_window():
 @pytest.mark.parametrize(
     "reference_gain_db,margin_db,expected",
     [
-        # Normal case: margin_db below the reference.
         (-10.0, 6.0, -16.0),
         (-40.0, 6.0, -46.0),
-        # margin=0 -> exactly the reference (the "<=" clamp allows equality,
-        # never strictly forces the tone quieter than its own formula).
         (-10.0, 0.0, -10.0),
-        # A defensively-wrong negative margin must not push the tone LOUDER
-        # than the reference -- the "clamp <= reference" backstop binds.
+        # A wrong negative margin must not make the tone LOUDER than the reference.
         (-10.0, -100.0, -10.0),
-        # A (should-never-happen) positive reference must never yield a
-        # positive tone gain -- the "never positive" backstop binds.
+        # A positive reference must never give a positive tone gain.
         (5.0, -10.0, 0.0),
-        # Reference already at 0 dBFS: still clamps to margin below.
         (0.0, 6.0, -6.0),
     ],
 )
 def test_courtesy_tone_gain_db_clamp_property(reference_gain_db, margin_db, expected):
     got = courtesy_tone_gain_db(reference_gain_db, margin_db=margin_db)
     assert got == pytest.approx(expected)
-    # The two invariants the issue names, restated as properties:
     assert got <= reference_gain_db + 1e-9
     assert got <= 1e-9
 
@@ -801,10 +730,6 @@ def test_courtesy_tone_stimulus_shape_and_level():
     assert pcm.dtype == np.float32
     assert pcm.size == tone_seg.n_samples
 
-    # COURTESY_TONE_BEEP_COUNT beeps separated by exact-zero gaps: probe the
-    # MIDPOINT of each expected beep/gap window directly (a raw zero-crossing
-    # edge count over-counts because the sine itself crosses zero every
-    # half-cycle within a single beep).
     beep_n = int(round(COURTESY_TONE_BEEP_DURATION_S * PROGRAM_SAMPLE_RATE_HZ))
     gap_n = int(round(COURTESY_TONE_BEEP_GAP_S * PROGRAM_SAMPLE_RATE_HZ))
     cursor = 0
@@ -819,8 +744,6 @@ def test_courtesy_tone_stimulus_shape_and_level():
             cursor += gap_n
     assert cursor == pcm.size
     expected_peak = 10.0 ** (tone_seg.gain_db / 20.0)
-    # Each beep's RMS should be a healthy fraction of its peak (a genuine
-    # sine tone, not near-silent) and consistent across all three beeps.
     for rms in beep_rms:
         assert rms > expected_peak * 0.5
     assert max(beep_rms) == pytest.approx(min(beep_rms), rel=1e-3)
@@ -842,14 +765,10 @@ def test_render_pcm_places_courtesy_tone_per_channel_only():
     tone0 = prog.segment("courtesy_tone_ch0")
     tone1 = prog.segment("courtesy_tone_ch1")
     window0 = pcm[tone0.start_sample:tone0.start_sample + tone0.n_samples]
-    # ch0 carries the tone, ch1 stays silent during ch0's tone window --
-    # confirms no cross-channel leakage even though both tones start at 0.
     assert np.max(np.abs(window0[:, 0])) > 0.0
-    # (ch1 has its own, equal-length tone starting at the same sample, so
-    # comparing against tone1's own window instead of asserting ch1 silence.)
+    # Both tones start at the same sample.
     window1 = pcm[tone1.start_sample:tone1.start_sample + tone1.n_samples]
     assert np.max(np.abs(window1[:, 1])) > 0.0
-    # The trailing silence gap is genuinely silent on every channel.
     gap = prog.segment("courtesy_gap")
     gap_window = pcm[gap.start_sample:gap.start_sample + gap.n_samples]
     assert np.max(np.abs(gap_window)) == 0.0
@@ -880,7 +799,6 @@ def test_known_audible_segments_includes_courtesy_tone_excludes_silence():
     kinds = {s.kind for s in known}
     assert KIND_COURTESY_TONE in kinds
     assert KIND_SILENCE not in kinds
-    # Superset of stimulus_segments() by exactly the two courtesy-tone segments.
     assert set(prog.stimulus_segments()) < set(known)
     assert set(known) - set(prog.stimulus_segments()) == {
         prog.segment("courtesy_tone_ch0"), prog.segment("courtesy_tone_ch1"),
@@ -905,12 +823,10 @@ def test_write_program_wav_with_courtesy_prelude(tmp_path):
 
 
 def _phase_names(module) -> set[str]:
-    """Every module-level name carrying the word PHASE."""
     return {name for name in vars(module) if "PHASE" in name}
 
 
 def test_program_phase_names_stay_disjoint_from_journey_phase_names():
-    """The two PHASE families must never spell a name the same way again."""
     from jasper.active_speaker.crossover_v2 import journey
     from jasper.audio_measurement import program
 
@@ -926,7 +842,7 @@ def test_program_phase_names_stay_disjoint_from_journey_phase_names():
 
 
 def test_program_and_journey_phase_values_stay_identical():
-    """The two families share three VALUES on purpose — neither may change."""
+    """Both value sets are banked, so neither may change."""
     from jasper.active_speaker.crossover_v2 import journey
     from jasper.audio_measurement import program
 

@@ -98,8 +98,8 @@ RATE = 48_000
 
 @pytest.fixture(autouse=True)
 def _fast_paced(monkeypatch):
-    """Test pacing: the production post-roll (1.0 s) and retry settle (3.0 s)
-    are budget allowances for a real room, not something a fake PCM needs."""
+    """The production post-roll is 1.0 s and the retry settle 3.0 s: allowances for
+    a real room, not for a fake PCM."""
     monkeypatch.setattr(core_capture, "WIRED_POST_ROLL_S", 0.01)
 
 
@@ -111,9 +111,6 @@ def _device() -> WiredMicDevice:
         model_key="minidsp_umik2",
         model_label="miniDSP UMIK-2",
     )
-
-
-# 1. source resolution
 
 
 def test_the_registered_mic_is_resolved_when_one_is_present(tmp_path):
@@ -149,10 +146,6 @@ def test_the_wired_answer_satisfies_the_seam_contract():
 def test_resolve_prepare_wired_mic_translates_to_a_refusal(
     monkeypatch, raised, expected_code,
 ):
-    """The refusal reaches the tap CODED where the provider named it, so the
-    journal and the 400 say which disclosure this was rather than quoting a
-    sentence; a provider error with no code of its own carries none."""
-
     def _boom(*args, **kwargs):
         raise raised("no mic")
 
@@ -303,18 +296,7 @@ def test_the_retake_signal_drops_with_the_slot():
         correction_capture._set_capture_slot(None)
 
 
-# layer 5: the PLAY SEAM's capture half
-#
-# The same box plays and records, so one stimulus is one transaction: the
-# recorder rolls before the first sample, the program plays, the recorder stops
-# after the last, and the bytes land in the bundle under a path the record can
-# carry. These pins are what stop `TuningSession.measure` banking a record that
-# points at nothing.
-
-
 class _StimulusProgram:
-    """What the play transaction hands the capture half: a real schedule."""
-
     stimulus_id = "prog-verify"
     phase = "verify"
     sample_rate_hz = RATE
@@ -345,7 +327,6 @@ def _capture_half(tmp_path, *, factory=None, script=None):
 
 @pytest.mark.parametrize("watched", [False, True])
 async def test_the_capture_half_records_across_the_play_and_places_the_bytes(tmp_path, watched):
-    """One transaction, one answer: the path names bytes that exist."""
     order: list[str] = []
     half = _capture_half(tmp_path, script=[
         (RATE // 2, [(2 ** 26, 0)] * (RATE // 2)), (1024, [(2 ** 27, 0)] * 1024),
@@ -373,7 +354,6 @@ async def test_the_capture_half_records_across_the_play_and_places_the_bytes(tmp
 async def test_a_recorder_that_will_not_roll_refuses_before_any_excitation(
     tmp_path,
 ):
-    """`StimulusCaptureError` BEFORE the play, so nothing was emitted."""
     played: list[str] = []
 
     def _dead_factory(rate, budget_s):
@@ -401,9 +381,7 @@ async def test_a_recorder_that_will_not_roll_refuses_before_any_excitation(
 async def test_the_plays_own_failure_reaches_the_transaction_unchanged(
     tmp_path,
 ):
-    """A half that re-wrapped it would report a lost recording for a failed
-    emission, and the transaction's whole classification would move here.
-    """
+    """A re-wrapped error would report a lost recording for a failed emission."""
     opened: list = []
 
     def _tracking_factory(rate, budget_s):
@@ -429,10 +407,8 @@ async def test_the_plays_own_failure_reaches_the_transaction_unchanged(
 async def test_a_capture_that_cannot_be_placed_says_so_after_the_play(
     tmp_path,
 ):
-    """The other side of the play: the room heard it and the bytes were lost."""
     played: list[str] = []
-    # A bundle root that is a FILE: the capture's own `mkdir` then raises where
-    # a full disk would, without needing one.
+    # A bundle root that is a FILE makes the capture's `mkdir` raise, as a full disk would.
     blocked = tmp_path / "bundle"
     blocked.write_text("not a directory")
     half = _capture_half(blocked)
@@ -471,7 +447,6 @@ async def test_the_capture_half_records_into_this_sessions_bundle(source, answer
 
 
 def test_take_answer_is_take_and_clear(tmp_path):
-    """An answer serves exactly one consume; a stale one is never re-served."""
     half = _capture_half(tmp_path)
 
     async def _play() -> None:
@@ -602,9 +577,8 @@ def test_plan_host_completes_without_publishing_or_applying_a_candidate(monkeypa
 
 
 def test_a_run_writes_its_fader_first_at_its_level_window(monkeypatch, tmp_path, box):
-    """The conductor hydrates at the probe fader, full scale on these caps, and only
-    composes: a run's first fader write is its level window's, at the run's own level,
-    and the household level comes back after it (ADR-0403 §4)."""
+    """ADR-0403 §4: the conductor only composes, so the first fader write is the
+    level window's, at the run's own level, and the household level comes back."""
     from jasper.active_speaker import plan_run
     from jasper.active_speaker.crossover_v2.programs import probe_fader_db
     from jasper.active_speaker.crossover_v2.refusal_copy import TakeVerdict
@@ -671,8 +645,7 @@ _SPL_STOP = StimulusCaptureStopped(_SPL.code, str(_SPL), None)
      (f"{_SPL.observed_db_spl:.1f}", f"{_SPL.ceiling_db_spl:.1f}")),
 ])
 def test_plan_host_preserves_refusal_reason(monkeypatch, tmp_path, box, reason, detail, code, kept):
-    """A person reads the code's sentence, then what the run recorded, never a class name; the stored
-    failure keeps the run's detail as it was."""
+    """A person reads the code's sentence and what the run recorded, never a class name."""
     runner, session, _, manifest, _, _ = _plan_host(monkeypatch, tmp_path, box)
     manifest.reason, manifest.detail = reason, detail
     monkeypatch.setattr(plan_run, "run_plan", AsyncMock(return_value=manifest))
@@ -691,11 +664,8 @@ def test_plan_host_preserves_refusal_reason(monkeypatch, tmp_path, box, reason, 
 
 @pytest.mark.parametrize("code", ["voice_status_unavailable", "voice_pause_failed", "voice_lease_lost"])
 def test_a_run_the_voice_pause_ends_names_its_own_fault_not_an_internal_error(monkeypatch, tmp_path, box, code):
-    """Where jasper-voice runs, a run whose window cannot hold voice quiet (not
-    answering, a pause refused, a pause lost mid-run) ends with that fault's own
-    sentence and action on the page and in the failure it keeps, never the
-    internal-error copy, and with the fader at the household level (#5925,
-    comment 5921678274)."""
+    """The page and the stored failure name the voice fault, never the
+    internal-error copy (#5925)."""
     from jasper.measurement_window import window as coordinator
     from tests.test_active_speaker_measurement_door import REAL_WINDOW
     from tests.test_plan_run import AnsweredGate
@@ -763,8 +733,7 @@ async def test_capture_failure_keeps_exception_detail_in_the_round(monkeypatch, 
 
 @pytest.mark.parametrize("failed, kept", [(("tweeter",), True), (("woofer", "tweeter"), True), (("tweeter",), False)])
 async def test_a_channel_map_stop_names_its_drivers_on_the_page(monkeypatch, tmp_path, box, failed, kept):
-    """The drivers whose CHECK pilots failed the channel map reach the durable failure, low to
-    high, the page's sentence and the round's lines; a verdict from before they were kept names none (#1922)."""
+    """A verdict that does not carry the failed drivers names none (#1922)."""
     persist, terminal = v2state.persist_conductor_state, v2state.persist_terminal_failure
     runner, session, _, manifest, _, _ = _plan_host(monkeypatch, tmp_path, box)
     monkeypatch.setattr(v2state, "_state_path", lambda: tmp_path / "state.json")
@@ -862,9 +831,9 @@ async def test_check_exhaustion_before_timing_and_measure(monkeypatch, tmp_path,
 
 
 def _short_tweeter(program):
-    """Audit finding F5: the tweeter's alignment band reads 24 dB under its gain
-    over a -70 dBFS room, so at the -13 dBFS CHECK solves it holds 33 dB of SNR
-    against 35 dB, and 3.3 dB louder 36.3 dB."""
+    """The tweeter's alignment band reads 24 dB under its gain over a -70 dBFS room:
+    33 dB of SNR at the -13 dBFS CHECK solves, 36.3 dB when 3.3 dB louder, against
+    the 35 dB needed."""
     band = snr_policy.band_snr_verdicts(
         decision_class="alignment",
         capture_bands=[{"band_id": "mid", "band_hz": [1000, 4000], "level_dbfs": program.segment("sweep_t").gain_db - 24.0}],
@@ -876,9 +845,8 @@ def _short_tweeter(program):
 
 
 async def _run_short_tweeter(tmp_path, box, request):
-    """``request`` played by the web host on a fake chain whose loudest window
-    reads 78.7 dB, 3.3 dB under the 82 dB a raise may reach: each play's bearing,
-    phase and sweep gains, in order, and which MEASURE takes each set kept."""
+    """A fake chain whose loudest window reads 78.7 dB, 3.3 dB under the 82 dB that
+    a raise may reach."""
     tmp_path.mkdir(exist_ok=True)
     fakes = EngineSeams()
     captures = plan_run.prepare_plan_captures(request)
@@ -916,10 +884,8 @@ async def _run_short_tweeter(tmp_path, box, request):
 ], ids=["two-at-the-mark", "one-at-the-mark", "mark-then-off", "off-the-mark", "last-off-the-mark", "off-then-mark"])
 async def test_a_short_measure_take_is_kept_unless_it_is_the_last_at_the_mark(
         tmp_path, box, preset, where, measured, kept):
-    """Each MEASURE take reads the tweeter's alignment SNR short at the plan's gains, so
-    each plays there or 3.3 dB louder on the tweeter (each case's bearing and whether it
-    played the raise).
-    See ADR-0345, ADR-0433."""
+    """Each MEASURE take reads short at the plan's gains, and a raise plays the
+    tweeter 3.3 dB louder. See ADR-0345, ADR-0433."""
     request = request_for_preset(run_preset(preset, **where), level=LevelPolicy(level_db=-20))
     plays, sets = await _run_short_tweeter(tmp_path, box, request)
 
@@ -1175,9 +1141,8 @@ async def test_host_binds_assessment_and_applies_its_retry_level(monkeypatch, ph
 
 @pytest.mark.parametrize("sensitivity", [MicSensitivity(-12.07), None])
 def test_host_aims_only_check_at_the_first_spots_target(monkeypatch, caplog, sensitivity):
-    """CHECK's solve aims at 80 dB at the microphone, the first spot's target, and
-    no other phase's priors move; with no microphone sensitivity it keeps its
-    default (ADR-0403 §4)."""
+    """ADR-0403 §4: CHECK aims at 80 dB SPL at the microphone; with no microphone
+    sensitivity it keeps its default."""
     fakes = FlowSeams()
     conductor = _conductor(fakes, index_phase_map={1: "check", 2: "measure", 3: "verify"},
                            gain_plan_db={"woofer": -32.0, "tweeter": -38.0})
@@ -1226,10 +1191,7 @@ def test_host_aims_only_check_at_the_first_spots_target(monkeypatch, caplog, sen
     ({"pose_kind": "bearing", "mark_distance_m": None}, False, None),
 ])
 def test_each_banked_curve_carries_the_band_its_window_trusts(monkeypatch, caplog, pose, readable, high):
-    """Each banked curve carries the band its window trusts, from its take's
-    pose, the declared cone of the drivers that played and the declared room:
-    a gated curve's floor is the gate's, and an ungated curve has none.
-    See ADR-0366."""
+    """ADR-0366: a gated curve's floor is the gate's, and an ungated curve has none."""
     records = SimpleNamespace(enrich=None, after_bank=None)
     conductor = _conductor(FlowSeams(), index_phase_map={1: "verify"})
 
@@ -1268,9 +1230,8 @@ def test_each_banked_curve_carries_the_band_its_window_trusts(monkeypatch, caplo
     (False, {"pose_kind": "bearing", "mark_distance_m": 0.5}, None),
 ])
 def test_each_take_gates_as_far_as_the_declared_rooms_first_bounce_at_its_pose(monkeypatch, declared, pose, distance_m):
-    """A take's gate searches as far as the declared room's first bounce at its
-    own pose's distance, a pose that states none at the mark; with no room
-    declared it searches as far as the default (#3665 item 10)."""
+    """A pose that states no distance is at the mark; with no declared room the gate
+    keeps its default."""
     fakes = FlowSeams()
     conductor = _conductor(fakes, index_phase_map={1: "verify"})
     records = SimpleNamespace(enrich=None, after_bank=None)
@@ -1293,10 +1254,8 @@ def test_each_take_gates_as_far_as_the_declared_rooms_first_bounce_at_its_pose(m
     ("lateral", "reference", {"pose_kind": "close", "mark_distance_m": 0.3, "pose_driver": "woofer:rear"}, None),
 ])
 def test_each_take_is_read_through_the_window_its_pose_picks_in_every_phase(monkeypatch, phase, purpose, pose, reason):
-    """The host reads a take's gate exemption from the pose on its record, in
-    every phase: a seat reads the room, a pose at one driver within 100 mm reads
-    it about 40 dB down, and a room, bass or rear take anywhere else is gated
-    (ADR-0400)."""
+    """ADR-0400: a seat reads the room, and a pose at one driver within 100 mm reads
+    the room about 40 dB down, so neither take is gated."""
     fakes = FlowSeams()
     conductor = _conductor(fakes, index_phase_map={1: phase}, gain_plan_db={"woofer": -20.0, "tweeter": -26.0},
                            lateral_prompts=(CloudPositionPrompt("Stay on the mark.", pose=Pose(0, 0)),))
@@ -1383,7 +1342,7 @@ def test_executor_banks_capture_provenance(tmp_path, monkeypatch, analysis_error
     assert "analysis_error" not in record
     program = ExcitationProgram.from_dict(record["program"])
     analysis = _verify_analysis(program)
-    # Every take banks its curves, each with its window's band, and its analysis (ADR-0383).
+    # See ADR-0383.
     assert ([{key: value for key, value in curve.items() if key != "trusted_band"} for curve in record["curves"]],
             record["analysis"]) == (analysis_curve_records(analysis, program),
                                     {**analysis_json(analysis), "bass": None, "distortion": None})
@@ -1436,10 +1395,7 @@ _TAKE_RECORD_KEYS = frozenset({
     ("speaker/mark", None, (), "timing", "bearing", []),
 ], ids=["speaker", "reference", "room", "rear", "check", "timing"])
 def test_every_take_banks_one_record_shape(tmp_path, monkeypatch, box, name, poses, candidates, phase, kind, targets):
-    """A take of every purpose banks the same keys, naming its run, preset,
-    layout, pose, targets and its stop's purpose, a CHECK take its speaker
-    program's; a CHECK take banks no curves (ADR-0383, #2902).
-    See ADR-0395."""
+    """See ADR-0383, ADR-0395."""
     preset = run_preset(name, poses=poses)
     request = request_for_preset(preset, mover=preset.mover or "human", candidates=candidates)
     planned = next(capture for capture in plan_run.prepare_plan_captures(request, roles_bands=_roles())
