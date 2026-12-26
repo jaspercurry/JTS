@@ -12,20 +12,17 @@
 use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::atomic::Ordering;
-use std::sync::mpsc::{Receiver, Sender};
+use std::sync::mpsc::Receiver;
 use std::sync::Arc;
-use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use log::{info, warn};
 
-use crate::assistant_reference;
 use crate::flush::{self, FlushSummary, QueuedFlush, MAX_PENDING_FRAMES};
 use crate::loudness::{
     apply_gain, gain_db_to_linear, linear_to_db, sanitize_tts_gain_db, AssistantGainDecision,
-    AssistantLoudness, AssistantLoudnessConfig, AssistantProfile, GainRamp, HeldLoudnessReference,
-    MixStage, SegmentKind,
+    AssistantLoudness, AssistantLoudnessConfig, AssistantProfile, GainRamp, MixStage, SegmentKind,
 };
 use crate::metrics::{add, TtsMetrics};
 use crate::playout::{frames_to_ms, PlayoutLedger};
@@ -58,9 +55,6 @@ pub struct TtsConfig<'a> {
     /// Depth of an explicit program duck, and of the duck under speech; <= 0.
     pub program_duck_db: f32,
     pub socket_path: &'a Path,
-    /// Where the daemon keeps the assistant level that it learned. No other daemon
-    /// writes this file.
-    pub reference_path: &'a Path,
 }
 
 pub struct TtsMixer {
@@ -83,13 +77,7 @@ pub struct TtsMixer {
     /// The segment that arriving PCM belongs to. The one that plays can be older.
     active_segment: Option<ActiveSegment>,
     last_segment_serial: u64,
-    assistant_segment_playback: Option<AssistantSegmentPlayback>,
-    /// The last segment that had a muted frame: it never trains the reference. Serials
-    /// are unique, so an old value cannot match a later segment.
-    muted_segment_serial: Option<u64>,
     gain_ramp: GainRamp,
-    assistant_reference_tx: Option<Sender<HeldLoudnessReference>>,
-    assistant_reference_writer: Option<JoinHandle<()>>,
     loudness: AssistantLoudness,
     volume_context_rejected: u64,
     /// Behind the FLUSH_SYNC ack (see [`crate::playout`]).
@@ -104,23 +92,10 @@ pub struct TtsMixer {
 }
 
 impl TtsMixer {
-    /// Load the learned assistant level, start the threads that save it and that serve
-    /// the socket, and return the mixer for the daemon's audio thread.
-    ///
-    /// Best-effort for the learned level: without its writer nothing is learned, and
-    /// the audio still plays.
+    /// Start the thread that serves the socket, and return the mixer for the daemon's
+    /// audio thread.
     pub fn start(config: &TtsConfig) -> Result<(Self, Arc<TtsMetrics>)> {
         let daemon = config.daemon;
-        let path = config.reference_path;
-        let held = assistant_reference::load(path, daemon);
-        let writer = assistant_reference::spawn_writer(path.into(), held, daemon)
-            .inspect_err(|error| {
-                warn!(
-                    "event={daemon}.assistant_reference.writer_unavailable path={} detail={error}",
-                    path.display()
-                );
-            })
-            .ok();
         let (tx, rx, flush_tx, flush_rx, epoch) = flush::channels();
         let metrics = Arc::new(TtsMetrics::new(MAX_PENDING_FRAMES));
         let sink = TtsCommandSink {
@@ -140,11 +115,7 @@ impl TtsMixer {
             "event={daemon}.tts_socket.listening path={}",
             config.socket_path.display()
         );
-        let mut mixer = Self::new(config, rx, flush_rx, Arc::clone(&metrics), held);
-        if let Some((tx, handle)) = writer {
-            mixer.assistant_reference_tx = Some(tx);
-            mixer.assistant_reference_writer = Some(handle);
-        }
+        let mixer = Self::new(config, rx, flush_rx, Arc::clone(&metrics));
         Ok((mixer, metrics))
     }
 
@@ -153,13 +124,7 @@ impl TtsMixer {
         rx: Receiver<QueuedTtsCommand>,
         flush_rx: Receiver<QueuedFlush>,
         metrics: Arc<TtsMetrics>,
-        held: Option<HeldLoudnessReference>,
     ) -> Self {
-        let mut loudness = AssistantLoudness::new(AssistantLoudnessConfig {
-            mix_stage: config.stage,
-            ..Default::default()
-        });
-        loudness.set_held_assistant(held);
         Self {
             daemon: config.daemon,
             rx,
@@ -176,12 +141,11 @@ impl TtsMixer {
             content_meter_buf: vec![0; config.period_frames as usize * CHANNELS as usize],
             active_segment: None,
             last_segment_serial: 0,
-            assistant_segment_playback: None,
-            muted_segment_serial: None,
             gain_ramp: GainRamp::default(),
-            assistant_reference_tx: None,
-            assistant_reference_writer: None,
-            loudness,
+            loudness: AssistantLoudness::new(AssistantLoudnessConfig {
+                mix_stage: config.stage,
+                ..Default::default()
+            }),
             volume_context_rejected: 0,
             ledger: PlayoutLedger::default(),
             starved_run_samples: 0,
@@ -264,8 +228,7 @@ impl TtsMixer {
             let Some(block) = self.queue.front_mut() else {
                 break;
             };
-            let serial = block.segment_serial;
-            self.played_segment = Some(serial);
+            self.played_segment = Some(block.segment_serial);
             let gain = if muted {
                 self.gain_ramp.force_silent();
                 0.0
@@ -285,36 +248,9 @@ impl TtsMixer {
             block.cursor += CHANNELS as usize;
             self.pending_samples = self.pending_samples.saturating_sub(CHANNELS as u64);
 
-            if block.is_assistant && muted {
-                self.muted_segment_serial = Some(serial);
-                self.assistant_segment_playback
-                    .take_if(|playback| playback.segment_serial == serial);
-            } else if let (true, Some(context)) = (block.is_assistant, playout_context) {
-                match &mut self.assistant_segment_playback {
-                    Some(playback) if playback.segment_serial == serial => {
-                        playback.last_gain_linear = gain;
-                        playback.context = context;
-                    }
-                    playback if self.muted_segment_serial != Some(serial) => {
-                        *playback = Some(AssistantSegmentPlayback {
-                            segment_serial: serial,
-                            decision: Arc::clone(&block.decision),
-                            last_gain_linear: gain,
-                            context,
-                        });
-                    }
-                    _ => {}
-                }
-            }
-
-            if block.cursor < block.samples.len() {
-                continue;
-            }
-            let ends_segment = block.ends_segment;
-            self.queue.pop_front();
-            head_target_gain_db = None;
-            if ends_segment {
-                self.complete_assistant_reference(serial);
+            if block.cursor >= block.samples.len() {
+                self.queue.pop_front();
+                head_target_gain_db = None;
             }
         }
         let popped_samples = queued_samples_before.saturating_sub(self.pending_samples);
@@ -490,7 +426,10 @@ impl TtsMixer {
                     self.ledger.start_segment(provider_item_id, kind);
                     self.begin_segment(kind, profile);
                 }
-                TtsCommand::SegmentEnd => self.end_segment(),
+                TtsCommand::SegmentEnd => {
+                    self.ledger.end_segment();
+                    self.active_segment = None;
+                }
                 // The socket server handles these two; they never reach this queue.
                 TtsCommand::FlushSync | TtsCommand::Close => {}
             }
@@ -529,8 +468,6 @@ impl TtsMixer {
             peak_cap_linear: gain_db_to_linear(segment.decision.peak_cap_gain_db),
             decision: Arc::clone(&segment.decision),
             segment_serial: segment.serial,
-            is_assistant: segment.kind == SegmentKind::Assistant,
-            ends_segment: false,
         });
         // After the budget check, so the ledger tracks exactly what is on the queue.
         self.ledger.note_queued(frames);
@@ -574,7 +511,6 @@ impl TtsMixer {
     }
 
     fn begin_segment(&mut self, kind: SegmentKind, profile: Option<AssistantProfile>) {
-        self.assistant_segment_playback = None;
         let decision = Arc::new(self.loudness.decide_gain(profile));
         log_assistant_loudness_decision(self.daemon, kind, &decision);
         self.last_segment_serial += 1;
@@ -583,54 +519,6 @@ impl TtsMixer {
             decision,
             serial: self.last_segment_serial,
         });
-    }
-
-    /// The segment can still have audio on the queue: then its last block ends it.
-    fn end_segment(&mut self) {
-        self.ledger.end_segment();
-        let Some(ActiveSegment {
-            kind: SegmentKind::Assistant,
-            serial,
-            ..
-        }) = self.active_segment.take()
-        else {
-            return;
-        };
-        match self
-            .queue
-            .iter_mut()
-            .rfind(|block| block.segment_serial == serial)
-        {
-            Some(last) => last.ends_segment = true,
-            None => self.complete_assistant_reference(serial),
-        }
-    }
-
-    /// Learn from a finished reply. One that was muted has no playback record.
-    fn complete_assistant_reference(&mut self, serial: u64) {
-        let Some(playback) = self
-            .assistant_segment_playback
-            .take_if(|playback| playback.segment_serial == serial)
-        else {
-            return;
-        };
-        let Some(reference) = self.loudness.complete_assistant_segment_at(
-            &playback.decision,
-            linear_to_db(playback.last_gain_linear),
-            playback.context,
-        ) else {
-            return;
-        };
-        info!(
-            "event={}.assistant_reference.updated speaker_lufs={:.1} canonical_db={:.1} calibration_offset_lu={:.1}",
-            self.daemon,
-            reference.speaker_lufs,
-            reference.canonical_db,
-            reference.calibration_offset_lu,
-        );
-        if let Some(tx) = &self.assistant_reference_tx {
-            let _ = tx.send(reference);
-        }
     }
 
     fn drain_flushes(&mut self) {
@@ -659,7 +547,6 @@ impl TtsMixer {
             "ledger flushed-frame total must equal the cleared audio queue depth"
         );
         self.active_segment = None;
-        self.assistant_segment_playback = None;
         add(&self.metrics.flush_requests, requests);
         add(&self.metrics.flushed_frames, flushed);
         self.publish_pending();
@@ -693,17 +580,6 @@ impl TtsMixer {
     }
 }
 
-impl Drop for TtsMixer {
-    /// The writer ends when its sender is gone; wait for it, so that a level learned
-    /// just before a shutdown is saved.
-    fn drop(&mut self) {
-        self.assistant_reference_tx = None;
-        if let Some(writer) = self.assistant_reference_writer.take() {
-            let _ = writer.join();
-        }
-    }
-}
-
 struct ActiveSegment {
     kind: SegmentKind,
     decision: Arc<AssistantGainDecision>,
@@ -716,17 +592,6 @@ struct QueuedAudioBlock {
     decision: Arc<AssistantGainDecision>,
     peak_cap_linear: f32,
     segment_serial: u64,
-    is_assistant: bool,
-    /// The last block of a segment that has ended.
-    ends_segment: bool,
-}
-
-/// What the loudness reference learns from, while a reply plays.
-struct AssistantSegmentPlayback {
-    segment_serial: u64,
-    decision: Arc<AssistantGainDecision>,
-    last_gain_linear: f32,
-    context: VolumeContext,
 }
 
 /// The gain that was decided at the start of the segment, moved by the volume changes
@@ -754,7 +619,7 @@ fn log_assistant_loudness_decision(
     decision: &AssistantGainDecision,
 ) {
     info!(
-        "event={daemon}.assistant_loudness kind={} provider={} model={} voice={} reference={} calibrated={} confidence={:.2} baseline_lufs={:.1} target_lufs={:.1} target_speaker_lufs={} envelope_offset_lu={} source_lufs={:.1} source_peak_dbfs={:.1} requested_gain_db={:.1} peak_cap_gain_db={:.1} final_gain_db={:.1} reason={}",
+        "event={daemon}.assistant_loudness kind={} provider={} model={} voice={} reference={} calibrated={} confidence={:.2} baseline_lufs={:.1} target_lufs={:.1} target_speaker_lufs={} source_lufs={:.1} source_peak_dbfs={:.1} requested_gain_db={:.1} peak_cap_gain_db={:.1} final_gain_db={:.1} reason={}",
         kind.as_str(),
         decision.provider.as_deref().unwrap_or("-"),
         decision.model.as_deref().unwrap_or("-"),
@@ -765,7 +630,6 @@ fn log_assistant_loudness_decision(
         decision.baseline_lufs,
         decision.target_lufs,
         LufsOrDash(decision.target_speaker_lufs),
-        LufsOrDash(decision.envelope_offset_lu),
         decision.source_lufs,
         decision.source_peak_dbfs,
         decision.requested_gain_db,
@@ -786,7 +650,7 @@ mod tests {
     use std::sync::Once;
     use std::thread;
 
-    use crate::loudness::TtsLoudnessSnapshot;
+    use crate::loudness::{TtsLoudnessSnapshot, LIVE_VOLUME_RAMP_FRAMES};
     use jasper_pcm::{widen_i16_to_i32, SAMPLE_RATE};
     use serde_json::Value;
 
@@ -842,38 +706,20 @@ mod tests {
 
     impl Harness {
         fn new() -> Self {
-            Self::build(MixStage::PreDsp, 48_000, None, None)
+            Self::build(MixStage::PreDsp, 48_000)
         }
 
-        /// The receiver gets each reference that the mixer learns.
-        fn with_reference(
-            held: Option<HeldLoudnessReference>,
-        ) -> (Self, Receiver<HeldLoudnessReference>) {
-            let (learned_tx, learned) = mpsc::channel();
-            (
-                Self::build(MixStage::PreDsp, 12_000, held, Some(learned_tx)),
-                learned,
-            )
-        }
-
-        fn build(
-            stage: MixStage,
-            budget_frames: u64,
-            held: Option<HeldLoudnessReference>,
-            learned_tx: Option<Sender<HeldLoudnessReference>>,
-        ) -> Self {
+        fn build(stage: MixStage, budget_frames: u64) -> Self {
             let config = TtsConfig {
                 daemon: "fanin",
                 stage,
                 period_frames: PERIOD_FRAMES,
                 program_duck_db: PROGRAM_DUCK_DB,
                 socket_path: Path::new(""),
-                reference_path: Path::new(""),
             };
             let (tx, rx, flush_tx, flush_rx, epoch) = flush::channels();
             let metrics = Arc::new(TtsMetrics::new(budget_frames));
-            let mut mixer = TtsMixer::new(&config, rx, flush_rx, Arc::clone(&metrics), held);
-            mixer.assistant_reference_tx = learned_tx;
+            let mixer = TtsMixer::new(&config, rx, flush_rx, Arc::clone(&metrics));
             let sink = TtsCommandSink {
                 daemon: config.daemon,
                 tx,
@@ -1099,7 +945,7 @@ mod tests {
         let accepted = volume(-30.0, -41.0, false, 5);
         let stale = volume(-30.0, -41.0, false, 4);
         for (context, audible) in [(Some(accepted), true), (None, false), (Some(stale), false)] {
-            let mut h = Harness::build(MixStage::PostDsp, 48_000, None, None);
+            let mut h = Harness::build(MixStage::PostDsp, 48_000);
             h.audio(2);
             assert!(h.period(2).iter().all(|sample| *sample == 0));
 
@@ -1117,7 +963,7 @@ mod tests {
     /// The barge-in answer after the DSP counts what the DAC has played (ADR-0115).
     #[test]
     fn post_dsp_flush_ack_leaves_out_what_the_dac_still_holds() {
-        let mut h = Harness::build(MixStage::PostDsp, 48_000, None, None);
+        let mut h = Harness::build(MixStage::PostDsp, 48_000);
         h.audio(14_400);
         h.period(9_600);
         h.mixer.mark_dac_delay(4_800);
@@ -1149,6 +995,33 @@ mod tests {
             .is_some_and(|gain| (gain + 13.0).abs() < 1e-3));
     }
 
+    /// Speech in a quiet room depends on the volume, never on the replies before it. At
+    /// 20 % the peak cap holds this voice 9.9 dB below its target.
+    #[test]
+    fn a_reply_that_the_peak_cap_holds_down_leaves_the_next_replies_at_their_level() {
+        const FRAMES: usize = 2 * LIVE_VOLUME_RAMP_FRAMES as usize;
+        let mut h = Harness::new();
+        for (stamp, (percent, gain_db)) in
+            (1..).zip([(80.0, -5.0), (20.0, -0.5), (80.0, -5.0), (100.0, -9.8)])
+        {
+            let canonical_db = 0.5 * percent - 50.0;
+            let context = VolumeContext {
+                downstream_db: canonical_db,
+                ..volume(canonical_db, 0.26 * percent - 54.0, false, stamp)
+            };
+            h.send(prepare(context.tts_envelope_lufs, Some(context)));
+            h.send(reply("item_1", profile(-18.2, -2.5)));
+            h.audio(FRAMES);
+            h.send(TtsCommand::SegmentEnd);
+            let spoken = h.period(FRAMES)[2 * FRAMES - 1];
+            let expected = i64::from(apply_gain(1_000 << 16, gain_db_to_linear(gain_db)));
+            assert!(
+                (spoken - expected).abs() < I16_STEP,
+                "{percent} %: {spoken}"
+            );
+        }
+    }
+
     #[test]
     fn new_segment_peak_cap_applies_to_every_frame_during_gain_ramp() {
         let mut h = Harness::new();
@@ -1177,12 +1050,8 @@ mod tests {
     }
 
     #[test]
-    fn live_volume_update_ramps_queued_speech_and_commits_the_achieved_reference() {
-        let (mut h, learned) = Harness::with_reference(Some(HeldLoudnessReference {
-            speaker_lufs: -41.0,
-            canonical_db: -30.0,
-            calibration_offset_lu: 0.0,
-        }));
+    fn live_volume_update_ramps_queued_speech() {
+        let mut h = Harness::new();
         h.send(prepare(-41.0, Some(volume(-30.0, -41.0, false, 1))));
         h.send(reply("item_1", profile(-41.0, -20.0)));
         h.send(TtsCommand::AudioWide(vec![
@@ -1206,73 +1075,6 @@ mod tests {
         assert!(second[200] > unity, "ramp makes audible progress");
         let expected_last = apply_gain(widen_i16_to_i32(10_000), gain_db_to_linear(1.56)) as i64;
         assert!((second[second.len() - 1] - expected_last).abs() <= 2 * I16_STEP);
-        let reference = learned.try_recv().expect("completed assistant reference");
-        assert!((reference.speaker_lufs - -39.44).abs() < 0.02);
-        assert_eq!(reference.canonical_db, -24.0);
-    }
-
-    #[test]
-    fn drained_audio_then_segment_end_commits_playout_time_reference() {
-        let (mut h, learned) = Harness::with_reference(None);
-        h.send(TtsCommand::VolumeContext(volume(-30.0, -41.0, false, 1)));
-        h.send(prepare(-41.0, None));
-        h.send(reply("late_end", profile(-30.0, -20.0)));
-        h.send(TtsCommand::AudioWide(vec![10_000 << 16; 2]));
-
-        assert!(h.mixer.prepare_period());
-        h.mix(1);
-        assert!(learned.try_recv().is_err());
-
-        // A remote update after playout but before SEGMENT_END must not be combined
-        // with the old effective gain.
-        h.send(TtsCommand::VolumeContext(volume(-20.0, -36.0, false, 2)));
-        h.send(TtsCommand::SegmentEnd);
-        h.mixer.prepare_period();
-
-        let reference = learned.try_recv().expect("late END commits");
-        assert!((reference.speaker_lufs - -41.0).abs() < 0.02);
-        assert_eq!(reference.canonical_db, -30.0);
-        assert!((reference.calibration_offset_lu - 0.0).abs() < 0.02);
-    }
-
-    #[test]
-    fn muted_frame_disqualifies_late_end_assistant_reference() {
-        let (mut h, learned) = Harness::with_reference(None);
-        h.send(TtsCommand::VolumeContext(volume(-30.0, -41.0, false, 1)));
-        h.send(prepare(-41.0, None));
-        h.send(reply("muted_late_end", profile(-41.0, -20.0)));
-        h.send(TtsCommand::AudioWide(vec![
-            10_000 << 16;
-            4 * (CHANNELS as usize)
-        ]));
-
-        assert!(h.mixer.prepare_period());
-        assert!(h.mix(1).iter().all(|sample| *sample != 0));
-
-        h.send(TtsCommand::VolumeContext(volume(-30.0, -41.0, true, 2)));
-        assert!(h.mixer.prepare_period());
-        assert!(h.mix(3).iter().all(|sample| *sample == 0));
-
-        h.send(TtsCommand::SegmentEnd);
-        h.mixer.prepare_period();
-
-        assert!(learned.try_recv().is_err());
-    }
-
-    /// END normally arrives while the reply's audio is still queued.
-    #[test]
-    fn a_reply_muted_at_its_start_never_trains_when_its_end_is_already_queued() {
-        let (mut h, learned) = Harness::with_reference(None);
-        h.send(prepare(-41.0, Some(volume(-30.0, -41.0, true, 1))));
-        h.send(reply("muted_start", profile(-41.0, -20.0)));
-        h.audio(4);
-        assert!(h.period(1).iter().all(|sample| *sample == 0));
-
-        h.send(TtsCommand::SegmentEnd);
-        h.send(TtsCommand::VolumeContext(volume(-30.0, -41.0, false, 2)));
-        assert!(h.period(3).iter().all(|sample| *sample != 0));
-
-        assert!(learned.try_recv().is_err());
     }
 
     /// Hearing: speech comes back from a mute on a ramp, never in one step.
@@ -1306,13 +1108,8 @@ mod tests {
     }
 
     #[test]
-    fn loudness_metrics_expose_accepted_context_rejections_and_held_reference() {
-        let held = HeldLoudnessReference {
-            speaker_lufs: -41.0,
-            canonical_db: -30.0,
-            calibration_offset_lu: 0.5,
-        };
-        let (mut h, _learned) = Harness::with_reference(Some(held));
+    fn loudness_metrics_expose_the_accepted_context_and_the_rejections() {
+        let mut h = Harness::new();
         let accepted = VolumeContext {
             downstream_db: -20.0,
             ..volume(-20.0, -38.0, false, 20)
@@ -1327,23 +1124,6 @@ mod tests {
         let snapshot = h.loudness();
         assert_eq!(snapshot.volume_context, Some(accepted));
         assert_eq!(snapshot.volume_context_rejected, 1);
-        assert_eq!(snapshot.held_assistant, Some(held));
-    }
-
-    #[test]
-    fn flush_clears_drained_assistant_completion_candidate() {
-        let (mut h, learned) = Harness::with_reference(None);
-        h.send(TtsCommand::VolumeContext(volume(-30.0, -41.0, false, 1)));
-        h.send(prepare(-41.0, None));
-        h.send(reply("flushed", profile(-30.0, -20.0)));
-        h.send(TtsCommand::AudioWide(vec![10_000 << 16; 2]));
-        assert!(h.mixer.prepare_period());
-        h.mix(1);
-
-        h.flush();
-        h.send(TtsCommand::SegmentEnd);
-        h.mixer.prepare_period();
-        assert!(learned.try_recv().is_err());
     }
 
     #[test]
@@ -1606,7 +1386,7 @@ mod tests {
     #[test]
     fn a_wide_payload_is_accounted_as_audio_by_the_pending_budget() {
         // Two frames of budget; a four-frame payload must be dropped.
-        let mut h = Harness::build(MixStage::PreDsp, 2, None, None);
+        let mut h = Harness::build(MixStage::PreDsp, 2);
         h.audio(4);
         h.mixer.prepare_period();
         assert_eq!(

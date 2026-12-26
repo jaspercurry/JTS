@@ -30,9 +30,6 @@ const _: () = assert!(PERIOD_FRAMES % RING_SLOT_FRAMES == 0);
 
 pub(crate) const STATE_SOCKET_PATH: &str = "/run/jasper-fanin/control.sock";
 pub(crate) const TTS_SOCKET_PATH: &str = "/run/jasper-fanin/tts.sock";
-/// Last-achieved assistant loudness. Fan-in is its sole writer; not the canonical
-/// speaker-volume record.
-pub(crate) const ASSISTANT_REFERENCE_PATH: &str = "/var/lib/jasper/assistant_volume_reference.json";
 
 /// Render periods spanning `ms`, floored at 1 so a sub-period interval still ticks. The
 /// ONE ms→periods conversion for the period-counted cadences.

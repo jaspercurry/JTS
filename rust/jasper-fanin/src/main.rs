@@ -29,9 +29,7 @@ use jasper_tts_protocol::loudness::MixStage;
 use jasper_tts_protocol::mixer::{TtsConfig, TtsMixer};
 use log::{error, info, warn};
 
-use crate::config::{
-    Config, ASSISTANT_REFERENCE_PATH, INPUT_LANES, PERIOD_FRAMES, TTS_SOCKET_PATH,
-};
+use crate::config::{Config, INPUT_LANES, PERIOD_FRAMES, TTS_SOCKET_PATH};
 use crate::mixer::Mixer;
 use crate::state::StateServer;
 
@@ -102,7 +100,6 @@ fn run() -> Result<()> {
     let (tts, tts_metrics) = TtsMixer::start(&assistant_config(
         config.tts_program_duck_db,
         Path::new(TTS_SOCKET_PATH),
-        Path::new(ASSISTANT_REFERENCE_PATH),
     ))?;
 
     let mut mixer = Mixer::new(&config, tts).context("opening ALSA PCMs")?;
@@ -207,18 +204,13 @@ fn run() -> Result<()> {
     result
 }
 
-fn assistant_config<'a>(
-    program_duck_db: f32,
-    socket_path: &'a Path,
-    reference_path: &'a Path,
-) -> TtsConfig<'a> {
+fn assistant_config(program_duck_db: f32, socket_path: &Path) -> TtsConfig<'_> {
     TtsConfig {
         daemon: EVENT_PREFIX,
         stage: MixStage::PreDsp,
         period_frames: PERIOD_FRAMES,
         program_duck_db,
         socket_path,
-        reference_path,
     }
 }
 

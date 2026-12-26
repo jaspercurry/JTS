@@ -18,8 +18,8 @@ use anyhow::{Context, Result};
 use jasper_daemon::{config_class_exit_code, ConfigClassError, NotifyState, EXIT_CONFIG};
 use jasper_outputd::alsa_backend::{prime_periods, AlsaBackend, IoCounters};
 use jasper_outputd::config::{
-    BackendMode, Config, ContentSource, ASSISTANT_REFERENCE_PATH, CONTENT_FORMAT,
-    DAC_CONTENT_RING_SLOTS, DEFAULT_DAC_CONTENT_RING_PATH,
+    BackendMode, Config, ContentSource, CONTENT_FORMAT, DAC_CONTENT_RING_SLOTS,
+    DEFAULT_DAC_CONTENT_RING_PATH,
 };
 use jasper_outputd::content_fill::{ContentFill, ContentFillEdge};
 use jasper_outputd::dac_content::DacContentSource;
@@ -364,7 +364,6 @@ fn assistant_config<'a>(config: &Config, socket_path: &'a Path) -> TtsConfig<'a>
         period_frames: config.period_frames,
         program_duck_db: config.tts_program_duck_db,
         socket_path,
-        reference_path: Path::new(ASSISTANT_REFERENCE_PATH),
     }
 }
 

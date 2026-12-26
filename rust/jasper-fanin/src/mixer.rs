@@ -880,7 +880,7 @@ mod tests {
         let socket_path = std::path::Path::new(&ring_path).with_file_name("tts.sock");
         let (tts, _metrics) = TtsMixer::start(&TtsConfig {
             period_frames: RING_SLOT_FRAMES,
-            ..crate::assistant_config(-25.0, &socket_path, &socket_path.with_extension("json"))
+            ..crate::assistant_config(-25.0, &socket_path)
         })
         .unwrap();
         let mut mixer = Mixer {

@@ -41,7 +41,7 @@ NoNewPrivileges=true
 ProtectSystem=full
 ProtectHome=read-only
 PrivateTmp=true
-ReadWritePaths=/var/lib/jasper /run/jasper-outputd
+ReadWritePaths=/run/jasper-outputd
 # Root, but in the `jasper` group with UMask=0007: connect() needs WRITE
 # permission on tts.sock, and jasper-voice is not root.
 Group=jasper

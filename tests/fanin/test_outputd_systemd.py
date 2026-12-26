@@ -89,7 +89,6 @@ def test_outputd_unit_runtime_and_exec_paths():
         for line in unit.splitlines()
         if line.strip().startswith("ReadWritePaths=")
     )
-    assert "/var/lib/jasper" in read_write
     assert "/run/jasper-outputd" in read_write
 
 

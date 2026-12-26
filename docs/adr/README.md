@@ -99,7 +99,7 @@ later records' Status lines too.
 | [0497](0497-the-ring-protocol-keeps-its-two-implementations-until-it-next-changes.md) | The ring protocol keeps its two implementations until it next changes | accepted |
 | [0504](0504-the-parked-graph-is-the-only-silent-boot-graph.md) | The parked graph is the only silent boot graph | accepted |
 | [0518](0518-one-legal-content-format-is-a-constant.md) | One legal content format is a constant | accepted; its ring-path doctor line superseded by 0529 |
-| [0526](0526-one-assistant-mixer-serves-both-audio-daemons.md) | One assistant mixer serves both audio daemons | accepted |
+| [0526](0526-one-assistant-mixer-serves-both-audio-daemons.md) | One assistant mixer serves both audio daemons | accepted; the learned level it names is deleted by 0525 |
 | [0529](0529-one-key-arms-outputds-active-ring.md) | One key arms outputd's active ring | accepted |
 
 ### Volume & hearing
@@ -121,6 +121,7 @@ later records' Status lines too.
 | [0455](0455-jasper-mux-owns-music-volume-convergence.md) | jasper-mux owns music-volume convergence | accepted |
 | [0503](0503-bluetooth-volume-is-applied-by-the-one-master-fader.md) | Bluetooth volume is applied by the one master fader | accepted |
 | [0513](0513-jasper-mux-owns-the-usb-volume-slider.md) | jasper-mux owns the USB volume slider | accepted |
+| [0525](0525-the-assistant-level-is-a-fixed-curve.md) | The assistant level is a fixed curve; nothing is learned | accepted |
 
 ### Local sources & renderers
 

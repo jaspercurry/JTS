@@ -8,9 +8,8 @@
 //! (client) to whichever daemon owns assistant playout: `jasper-fanin` on a solo
 //! speaker, `jasper-outputd` on the leader of a passive pair.
 //!
-//! The crate also owns the K-weighted loudness policy ([`loudness`]), the on-disk
-//! learned assistant reference ([`assistant_reference`]), the [`flush`] transport and
-//! the assistant [`mixer`] that both daemons run.
+//! The crate also owns the K-weighted loudness policy ([`loudness`]), the [`flush`]
+//! transport and the assistant [`mixer`] that both daemons run.
 
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read};
@@ -30,7 +29,6 @@ use serde::Serialize;
 use crate::flush::{queue_flush, QueuedFlush};
 use crate::metrics::{add, TtsMetrics};
 
-pub mod assistant_reference;
 pub mod flush;
 pub mod loudness;
 pub mod metrics;
