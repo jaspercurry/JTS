@@ -12,6 +12,7 @@ import time
 from functools import partial
 from pathlib import Path
 from typing import Any
+from unittest.mock import ANY
 
 import pytest
 
@@ -144,11 +145,14 @@ def test_a_first_session_walks_to_its_tune_by_next_alone(stage, topology, first_
     walk.next("fit", having=DOCUMENT, brief='{"max_filters": 4}')
     walk.next("check", having=str(walk.document))
     saved = walk.next("save")
+    later = walk.call(["status"])
+    assert [one for one in later["next"] if "apply" in one["call"]] == [{**saved["next"][0], "why": ANY}]
     assert walk.next("apply")["base"] == {"source": "declared"}
     status_after = walk.call(["status"])
     assert (status_after["base"]["source"], status_after["stages"][stage]["applied"]) == ("applied", True)
+    assert not any("apply" in one["call"] for one in status_after["next"])
 
-    assert walk.verbs == ["status", "facts", "fit", "fit", "check", "save", "apply", "status"]
+    assert walk.verbs == ["status", "facts", "fit", "fit", "check", "save", "status", "apply", "status"]
     assert (status["base"]["source"], status["stages"][stage]["stale"]) == ("declared", False)
     assert [shlex.split(one["call"])[2] for one in saved["next"]] == ["apply", "measure"]
     if stage == "speaker":

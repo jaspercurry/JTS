@@ -58,7 +58,7 @@ from jasper.active_speaker.tune.candidate import MeasuredCrossoverCandidateError
 from jasper.active_speaker.graph.output_contract import topology_rear_cabinets
 from jasper.active_speaker.declaration.preset import SIDES_BY_LAYOUT
 from jasper.active_speaker.rounds.facts import sealed_advisories
-from jasper.active_speaker.rounds.status import current_round
+from jasper.active_speaker.rounds.status import apply_call, current_round
 from jasper.active_speaker.diagnosis.view_catalog import TAKES_THIS_ROUND, CatalogRow, view_rows
 from jasper.active_speaker.drivers.prescription import PASSBAND_UNAVAILABLE
 from jasper.active_speaker.drivers.round_fit import few_position_boosts
@@ -438,10 +438,9 @@ def _cmd_document(args: argparse.Namespace) -> int:
                 fields["out"] = publish_authored_candidate(candidate, root=root).path
             except (OSError, BundleError) as exc:
                 raise PrescriptionDocumentRefused(REASON_UNWRITABLE, None, str(exc)) from exc
-            fields["next"] = [{**_spelled(((TUNE, "apply", candidate.fingerprint), "apply it without a trial")),
-                               "person": "hears the speaker change: tell them what will change and get a yes first"},
-                              _spelled(((TUNE, "measure", "--tune", candidate.fingerprint),
-                                        "only when it can change your choice: trials it beside base in a round"))]
+            fields["next"] = [apply_call(candidate.fingerprint, why="apply it without a trial"),
+                              _next("measure", "--tune", candidate.fingerprint,
+                                    why="only when it can change your choice: trials it beside base in a round")]
     except PrescriptionDocumentRefused as exc:
         return _document_failure(args, exc, base_id=document.get("base"))
     except RoundSetRefused as exc:

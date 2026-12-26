@@ -796,17 +796,25 @@ def test_an_open_bundle_is_a_run_only_while_its_start_reads_as_recent(age_s, ope
     assert ("run" in rounds_status.speaker_status()) is open_run
 
 
-@pytest.mark.parametrize("bass_round, bass_applied, names_bass", [
-    ("r3", False, True), ("r2", False, False), (None, False, False), ("r3", True, False),
+@pytest.mark.parametrize("bass_round, bass_applied, trial, names_bass", [
+    ("r3", False, False, True), ("r2", False, False, False), (None, False, False, False), ("r3", True, False, False),
+    (None, False, True, False),
 ])
-def test_the_room_row_names_the_bass_stage_designed_on_its_round(bass_round, bass_applied, names_bass):
+def test_the_room_row_names_the_bass_stage_designed_on_its_round(tmp_path, bass_round, bass_applied, trial, names_bass):
+    """A trial is compared before anything is designed on it."""
     speaker = object.__new__(rounds_status._Speaker)
-    row = {"set_id": "s", "stale": False}
+    row = {"set_id": "s", "stale": False, "banked_at": 0, "round_dir": str(tmp_path / "r3")}
     speaker.programs = ("speaker", "bass", "room")
     speaker.rounds = {"room": {**row, "round_id": "r3"}, **({"bass": {**row, "round_id": bass_round}} if bass_round else {})}
     speaker.layers = {"speaker": True, "bass": bass_applied}
     speaker.action, speaker.base = {"program": "room", "reason_code": "layer_not_applied"}, {}
+    speaker.profile, speaker.tunes = None, []
+    (tmp_path / "r3").mkdir()
+    (tmp_path / "r3" / "packet.json").write_text(json.dumps({"sets": [
+        {"candidate_id": tune_id, "takes": [{"selected": True}]} for tune_id in ("a", "b" if trial else "a")]}))
 
-    facts = [call for call in speaker.next([], []) if "facts --round r3" in call["call"]]
+    first = [call for call in speaker.next([], []) if "--round r3" in call["call"]]
 
-    assert len(facts) == 1 and ("bass" in facts[0]["why"]) is names_bass
+    assert [_local(call["call"]) for call in first] == [
+        [*(["view", "candidates"] if trial else ["facts"]), "--round", "r3"]]
+    assert ("bass" in first[0]["why"]) is names_bass
