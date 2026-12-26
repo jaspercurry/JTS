@@ -125,7 +125,7 @@ pub struct Config {
     /// Held-target floor in frames.
     pub input_resampler_cushion_decay_floor_frames: u32,
 
-    /// Fan-in captures the USB gadget itself.
+    /// Fan-in captures the USB gadget itself, and steers its clock.
     pub usb_direct_enabled: bool,
 
     /// The ALSA capture device of the USB DIRECT lane.
@@ -136,19 +136,9 @@ pub struct Config {
     /// The capture BUFFER stays DEEP regardless
     /// (`mixer::resolve_direct_buffer_frames`).
     pub usb_direct_period_frames: u32,
-
-    /// Host-slaved USB clock (default off). Without `usb_direct_enabled` it is inert:
-    /// fan-in must own the gadget capture to own the pitch ctl.
-    pub host_clock_enabled: bool,
 }
 
 impl Config {
-    /// Whether the `fanin-host-clock` servo thread is CONFIGURED to run. At runtime it
-    /// ALSO needs a live direct-lane resampler.
-    pub fn host_clock_servo_armed(&self) -> bool {
-        self.host_clock_enabled && self.usb_direct_enabled
-    }
-
     /// Every failure here is config-class: a restart re-reads the same env and fails
     /// identically. The marker makes `main` exit 78, so the unit parks instead of
     /// reaching `StartLimitAction=reboot`.
@@ -187,7 +177,6 @@ impl Config {
             input_resampler_warmup_cushion_frames,
             period_frames,
         )?;
-        let host_clock_enabled = feature_switch("JASPER_FANIN_HOST_CLOCK");
         Ok(Self {
             sample_rate,
             period_frames,
@@ -203,7 +192,6 @@ impl Config {
             usb_direct_enabled,
             usb_direct_device,
             usb_direct_period_frames,
-            host_clock_enabled,
         })
     }
 }
@@ -428,7 +416,6 @@ mod tests {
                 assert_eq!(cfg.period_frames, 256);
                 assert_eq!(cfg.input_buffer_frames, 4096);
                 assert_eq!(cfg.tts_program_duck_db, -25.0);
-                assert!(!cfg.host_clock_enabled, "host-clock defaults OFF");
                 assert_eq!(cfg.input_resampler_target_frames, 512);
                 assert_eq!(cfg.input_resampler_max_adjust_ppm, 500);
                 assert_eq!(cfg.input_resampler_warmup_cushion_frames, 2048);
@@ -449,18 +436,11 @@ mod tests {
 
     #[test]
     fn an_unknown_switch_word_reads_off_without_failing_the_parse() {
-        with_env(
-            &[
-                ("JASPER_FANIN_USB_DIRECT", Some("maybe")),
-                ("JASPER_FANIN_HOST_CLOCK", Some("maybe")),
-            ],
-            || {
-                let cfg = Config::from_env().expect("an ignored switch value must parse");
-                assert!(!cfg.usb_direct_enabled);
-                assert!(!cfg.host_clock_enabled);
-                assert!(!cfg.input_resampler_cushion_decay_enabled);
-            },
-        );
+        with_env(&[("JASPER_FANIN_USB_DIRECT", Some("maybe"))], || {
+            let cfg = Config::from_env().expect("an ignored switch value must parse");
+            assert!(!cfg.usb_direct_enabled);
+            assert!(!cfg.input_resampler_cushion_decay_enabled);
+        });
     }
 
     #[test]
@@ -544,53 +524,6 @@ mod tests {
                 assert_eq!(cfg.input_resampler_max_adjust_ppm, 300);
                 assert_eq!(cfg.input_resampler_warmup_cushion_frames, 384);
                 assert_eq!(cfg.input_resampler_ring_frames, 8192);
-            },
-        );
-    }
-
-    #[test]
-    fn host_clock_servo_armed_requires_both_host_clock_and_direct() {
-        let cases = [
-            (None, None, false),
-            (Some("enabled"), None, false), // inert (no ctl owner)
-            (None, Some("enabled"), false),
-            (Some("enabled"), Some("enabled"), true),
-        ];
-        for (host_clock, direct, want) in cases {
-            with_env(
-                &[
-                    ("JASPER_FANIN_HOST_CLOCK", host_clock),
-                    ("JASPER_FANIN_USB_DIRECT", direct),
-                ],
-                || {
-                    let cfg = Config::from_env().expect("parses");
-                    assert_eq!(
-                        cfg.host_clock_servo_armed(),
-                        want,
-                        "host_clock={host_clock:?} usb_direct={direct:?} \
-                         → servo_armed should be {want}"
-                    );
-                    assert_eq!(
-                        cfg.host_clock_servo_armed(),
-                        cfg.host_clock_enabled && cfg.usb_direct_enabled,
-                    );
-                },
-            );
-        }
-    }
-
-    #[test]
-    fn host_clock_enabled_without_direct_still_parses_the_intent() {
-        // Config records the raw intent; `main` resolves the direct-off gate.
-        with_env(
-            &[
-                ("JASPER_FANIN_HOST_CLOCK", Some("enabled")),
-                ("JASPER_FANIN_USB_DIRECT", None),
-            ],
-            || {
-                let cfg = Config::from_env().expect("parses");
-                assert!(cfg.host_clock_enabled);
-                assert!(!cfg.usb_direct_enabled);
             },
         );
     }

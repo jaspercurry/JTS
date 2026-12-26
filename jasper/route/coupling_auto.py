@@ -28,12 +28,10 @@ from jasper.platform.systemd_probe import unit_state
 
 logger = logging.getLogger(__name__)
 
-# The USB low-latency combo's feature flags; this module is their SINGLE writer.
-# Off a combo box each is written the EXPLICIT off literal, NOT unset: an unset
-# key lets a stale ``enabled`` in /etc/jasper/jasper.env, loaded BEFORE fanin.env,
-# win.
+# The USB low-latency combo's switch; this module is its SINGLE writer. Off a combo
+# box it gets the EXPLICIT off literal, NOT unset: an unset key lets a stale
+# ``enabled`` in /etc/jasper/jasper.env, loaded BEFORE fanin.env, win.
 USB_DIRECT_ENV_VAR = "JASPER_FANIN_USB_DIRECT"
-HOST_CLOCK_ENV_VAR = "JASPER_FANIN_HOST_CLOCK"
 USB_COMBO_ENABLED_VALUE = "enabled"
 USB_COMBO_DISABLED_VALUE = "disabled"
 
@@ -62,8 +60,8 @@ def usb_combo_actions(
     feature_value = USB_COMBO_ENABLED_VALUE if armed else USB_COMBO_DISABLED_VALUE
     return (
         RuntimeEnvAction("set", USB_DIRECT_ENV_VAR, feature_value),
-        RuntimeEnvAction("set", HOST_CLOCK_ENV_VAR, feature_value),
         RuntimeEnvAction("set", STATE_ENV_KEY, mode),
+        RuntimeEnvAction("unset", "JASPER_FANIN_HOST_CLOCK"),
         RuntimeEnvAction("unset", "JASPER_FANIN_RESAMPLER_CUSHION_DECAY"),
         RuntimeEnvAction("unset", "JASPER_FANIN_RESAMPLER_CUSHION_DECAY_FLOOR_FRAMES"),
     )

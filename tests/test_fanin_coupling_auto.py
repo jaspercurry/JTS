@@ -126,8 +126,8 @@ def test_usb_combo_actions_write_mode_and_retire_old_knobs(mode, armed):
     acts = ca.usb_combo_actions(armed=armed, latency_mode=mode)
     assert [(a.action, a.key, a.value) for a in acts] == [
         ("set", ca.USB_DIRECT_ENV_VAR, "enabled" if armed else "disabled"),
-        ("set", ca.HOST_CLOCK_ENV_VAR, "enabled" if armed else "disabled"),
         ("set", lm.STATE_ENV_KEY, mode),
+        ("unset", "JASPER_FANIN_HOST_CLOCK", ""),
         ("unset", "JASPER_FANIN_RESAMPLER_CUSHION_DECAY", ""),
         ("unset", "JASPER_FANIN_RESAMPLER_CUSHION_DECAY_FLOOR_FRAMES", ""),
     ]
@@ -371,7 +371,6 @@ def test_auto_gadget_box_with_intent_arms_the_combo(
     assert r.ok is True
     text = fanin.read_text()
     assert read_value(text, ca.USB_DIRECT_ENV_VAR) == "enabled"
-    assert read_value(text, ca.HOST_CLOCK_ENV_VAR) == "enabled"
     assert read_value(text, lm.STATE_ENV_KEY) == "low"
 
 
@@ -395,7 +394,7 @@ def test_auto_malformed_usb_intent_disarms_stale_combo_then_fails(
     fanin = tmp_path / "fanin.env"
     fanin.write_text(
         f"{ca.USB_DIRECT_ENV_VAR}=enabled\n"
-        f"{ca.HOST_CLOCK_ENV_VAR}=enabled\n"
+        "JASPER_FANIN_HOST_CLOCK=enabled\n"
         "JASPER_FANIN_RESAMPLER_CUSHION_DECAY=enabled\n"
         "JASPER_FANIN_RESAMPLER_CUSHION_DECAY_FLOOR_FRAMES=1024\n"
         "JASPER_UNRELATED_SOURCE_SENTINEL=enabled\n"
@@ -424,7 +423,7 @@ def test_auto_malformed_usb_intent_disarms_stale_combo_then_fails(
 
     text = fanin.read_text()
     assert read_value(text, ca.USB_DIRECT_ENV_VAR) == "disabled"
-    assert read_value(text, ca.HOST_CLOCK_ENV_VAR) == "disabled"
+    assert read_value(text, "JASPER_FANIN_HOST_CLOCK") is None
     assert read_value(text, lm.STATE_ENV_KEY) == "low"
     assert read_value(text, "JASPER_FANIN_RESAMPLER_CUSHION_DECAY") is None
     assert read_value(text, "JASPER_FANIN_RESAMPLER_CUSHION_DECAY_FLOOR_FRAMES") is None
@@ -442,7 +441,7 @@ def test_auto_malformed_usb_intent_disarms_stale_combo_then_fails(
 
 
 def test_auto_gadget_lost_clears_stale_combo_keys(tmp_path, monkeypatch):
-    """The keys go to `disabled`, not unset, so a stale jasper.env `enabled` cannot win."""
+    """The switch goes to `disabled`, not unset, so a stale jasper.env `enabled` cannot win."""
     fanin = tmp_path / "fanin.env"
     fanin.write_text(
         "JASPER_FANIN_USB_DIRECT=enabled\n"
@@ -455,7 +454,7 @@ def test_auto_gadget_lost_clears_stale_combo_keys(tmp_path, monkeypatch):
     assert r.usb_combo_changed is True
     text = fanin.read_text()
     assert read_value(text, ca.USB_DIRECT_ENV_VAR) == "disabled"
-    assert read_value(text, ca.HOST_CLOCK_ENV_VAR) == "disabled"
+    assert read_value(text, "JASPER_FANIN_HOST_CLOCK") is None
     assert read_value(text, lm.STATE_ENV_KEY) == "low"
     assert read_value(text, "JASPER_FANIN_RESAMPLER_CUSHION_DECAY") is None
     assert "fanin" in restarts
@@ -525,7 +524,6 @@ def test_fresh_install_auto_arms_exactly_the_documented_combo_block(
     text = fanin.read_text()
     documented_combo = {
         ca.USB_DIRECT_ENV_VAR: "enabled",
-        ca.HOST_CLOCK_ENV_VAR: "enabled",
         lm.STATE_ENV_KEY: "low",
     }
     for key, value in documented_combo.items():

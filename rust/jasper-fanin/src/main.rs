@@ -172,12 +172,6 @@ fn run() -> Result<()> {
         })
         .transpose()?;
 
-    // The process that owns the direct gadget capture also owns its pitch control, so
-    // `enabled` + direct-off is inert and never opens the ctl.
-    let host_clock_enabled_effective = config.host_clock_servo_armed();
-    if config.host_clock_enabled && !host_clock_enabled_effective {
-        warn!("event=fanin.host_clock.noop reason=usb_direct_off");
-    }
     let host_clock_signals = mixer.host_clock_signals();
     // The `armed` line below reports the held target at arm time, before any cushion
     // decay.
@@ -192,12 +186,12 @@ fn run() -> Result<()> {
             u64::from(config.input_resampler_target_frames)
                 + u64::from(config.input_resampler_warmup_cushion_frames)
         });
-    let host_clock_config = crate::usb_clock::build_config(host_clock_enabled_effective);
+    let host_clock_config = crate::usb_clock::build_config(config.usb_direct_enabled);
     let host_clock_fragment = Arc::new(std::sync::Mutex::new(crate::usb_clock::initial_fragment(
         host_clock_config,
     )));
     // `enabled` without signals means the resampler construction failed: no thread.
-    let host_clock_thread = match (host_clock_enabled_effective, host_clock_signals) {
+    let host_clock_thread = match (config.usb_direct_enabled, host_clock_signals) {
         (true, Some(signals)) => {
             // The `AlsaPitchCtl` handle is `!Send`, so it must be opened inside the
             // thread.
