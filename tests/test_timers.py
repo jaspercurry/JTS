@@ -9,7 +9,6 @@ import os
 import sqlite3
 import time
 from contextlib import closing
-from functools import partial
 
 import pytest
 
@@ -187,7 +186,8 @@ async def test_a_busy_store_is_kept_and_timers_run_from_memory(db_path, monkeypa
         store.add(Timer(id="abc", label=None, fire_at=1.0, total_seconds=1, created_at=0.0))
     with closing(sqlite3.connect(db_path)) as other:
         other.execute("BEGIN EXCLUSIVE")
-        monkeypatch.setattr(sqlite3, "connect", partial(sqlite3.connect, timeout=0))
+        connect = sqlite3.connect
+        monkeypatch.setattr(sqlite3, "connect", lambda *a, **kw: connect(*a, **{**kw, "timeout": 0}))
         sched = TimerScheduler(db_path=db_path)
         await sched.start()
         added = sched.add(60)
