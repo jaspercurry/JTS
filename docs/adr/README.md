@@ -26,14 +26,14 @@ later records' Status lines too.
 | [0227](0227-owner-rulings-the-prose-pass-surfaced.md) | Owner rulings the tuning prose pass surfaced with no ADR home: what may refuse, headroom cost, prediction threshold, driver protection, the `RecordStore` seam | §6's site, the VERIFY tracking comparison, is deleted; §9 amended by 0382; §§7–8 superseded by 0418; §10's site by 0426, its slope figure by 0446; §11 by 0504 |
 | [0228](0228-rulings-carried-out-of-refactor-tuning-on-its-retirement.md) | Rulings carried out of REFACTOR-TUNING-2026-08 on its retirement: four verbs, banked phase, an old path dies at once, loud stubs, any mover, jts3 is a test box | amended by 0230, 0369, 0507, 0522; §7's `measure_spec.py` citation superseded by 0380 |
 | [0231](0231-four-rulings-that-lived-only-in-code-comments.md) | Four rulings that lived only in code comments are recorded here, and one boundary note: capture-source split, a refusal holds the incumbent, stimulus enters pre-DSP, declared level | §5 superseded by 0259 |
-| [0284](0284-audits-are-frozen-reports-and-issues-are-the-ledger.md) | Audits are frozen reports; issues are the ledger | accepted |
+| [0284](0284-audits-are-frozen-reports-and-issues-are-the-ledger.md) | Audits are frozen reports; issues are the ledger | decision 1 amended by 0528 |
 | [0334](0334-the-repository-root-holds-only-entry-points-and-build-contracts.md) | The repository root holds only entry points and build contracts | accepted |
 | [0347](0347-ci-tests-python-3-13-only.md) | CI tests Python 3.13 only | accepted |
 | [0351](0351-a-source-scan-test-stays-only-with-a-non-negotiable-tie.md) | A source-scan test stays only with a non-negotiable tie | amended by 0378 |
 | [0369](0369-the-gating-v2-and-room-correction-regime-plans-are-archived.md) | The gating-v2 and room-correction regime plans are archived | accepted; its archive folder deleted by 0457; §2 superseded by 0461 |
 | [0378](0378-lock-the-test-environment-recurrence-pin.md) | Lock the test-environment recurrence pin | accepted |
 | [0453](0453-the-2026-12-08-cleanup-review-is-closed.md) | The 2026-12-08 clean-up review is closed | accepted; ruling 7 superseded by 0500 |
-| [0457](0457-the-historical-and-research-doc-folders-are-deleted.md) | The historical and research doc folders are deleted | accepted |
+| [0457](0457-the-historical-and-research-doc-folders-are-deleted.md) | The historical and research doc folders are deleted | accepted; its tag for a future archive narrowed by 0528 |
 | [0489](0489-a-package-is-a-subject-and-web-control-and-cli-are-shells.md) | A package is a subject; `web`, `control` and `cli` are shells | accepted; amended by 0494, 0522; its `cues` line replaced by 0496 |
 | [0493](0493-the-measurement-window-is-its-own-package.md) | The measurement window is its own package | accepted; extends 0489 |
 | [0494](0494-a-package-init-file-holds-a-docstring-and-nothing-else.md) | A package init file holds a docstring and nothing else | amended by 0522; amends 0489 |
@@ -42,6 +42,7 @@ later records' Status lines too.
 | [0500](0500-the-owner-rulings-of-2026-12-20.md) | The owner's rulings of 2026-12-20: dual-dongle output, lab probes and old clips deleted; one wake fallback; one-time install steps | accepted; its `JASPER_OUTPUTD_SINK` line superseded by 0518 |
 | [0508](0508-the-owner-rulings-of-2026-12-25.md) | The owner's rulings of 2026-12-25: the active lane arms only on the DAC of its saved layout; the validation ladder is deleted | accepted |
 | [0522](0522-the-tuning-engine-is-folders-that-follow-the-work.md) | The tuning engine is folders that follow the work, and the layers contract ranks each one | accepted; supersedes 0489 point 8 |
+| [0528](0528-an-audit-report-leaves-the-tree-when-nothing-cites-it.md) | An audit report leaves the tree when nothing cites it | accepted |
 
 ### Deploy, install & system
 
