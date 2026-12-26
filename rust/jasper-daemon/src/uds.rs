@@ -280,7 +280,7 @@ mod tests {
     };
 
     fn echo(command: &str) -> String {
-        format!(r#"{{"received":{}}}"#, crate::json::json_string(command))
+        serde_json::json!({"received": command}).to_string()
     }
 
     fn test_socket_path(kind: &str) -> PathBuf {

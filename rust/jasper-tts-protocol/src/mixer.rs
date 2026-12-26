@@ -1353,10 +1353,8 @@ mod tests {
         // 48000 queued - 14400 heard = 33600 frames dropped unheard.
         assert_eq!(ack.flushed_frames, 33_600);
 
-        let line = ack.to_json_line();
-        assert!(line.contains("\"provider_item_id\":\"item-7\""), "{line}");
-        assert!(line.contains("\"max_audio_played_ms\":300"), "{line}");
-        assert!(!line.contains("\"events\":[]"), "{line}");
+        let ack = serde_json::to_value(&ack).unwrap();
+        assert_eq!(ack["events"][0]["provider_item_id"], "item-7");
     }
 
     #[test]

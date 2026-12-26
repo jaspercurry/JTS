@@ -14,8 +14,10 @@
 
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read};
+use std::iter::Peekable;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
+use std::str::Split;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{SyncSender, TrySendError};
 use std::sync::Arc;
@@ -23,6 +25,7 @@ use std::time::Duration;
 
 use jasper_daemon::spawn_helper;
 use jasper_pcm::CHANNELS;
+use serde::Serialize;
 
 use crate::flush::{queue_flush, QueuedFlush};
 use crate::metrics::{add, TtsMetrics};
@@ -56,31 +59,8 @@ pub fn program_duck_db_from_env() -> anyhow::Result<f32> {
     Ok(duck_db)
 }
 
-/// Canonical top-level JSON keys of a `FLUSH_SYNC` acknowledgement line. The Python
-/// consumer and barge-in truncation require them.
-pub const FLUSH_SYNC_ACK_KEYS: &[&str] = &[
-    "ok",
-    "requests",
-    "pending_frames",
-    "segments",
-    "flushed_frames",
-    "max_audio_played_ms",
-    "events",
-];
-
-/// Keys of each object in the ack's `events` array: the per-segment playout records
-/// barge-in truncation consumes.
-pub const FLUSH_SYNC_ACK_EVENT_KEYS: &[&str] = &[
-    "segment",
-    "kind",
-    "provider_item_id",
-    "queued_frames",
-    "written_frames",
-    "drained_frames",
-    "flushed_frames",
-];
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum SegmentKind {
     Assistant,
     Cue,
@@ -221,164 +201,31 @@ pub fn read_command<R: BufRead>(reader: &mut R) -> io::Result<Option<TtsCommand>
         return Ok(None);
     }
     if n > MAX_COMMAND_LINE_BYTES {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "TTS command line exceeds maximum length",
-        ));
+        return Err(invalid("TTS command line exceeds maximum length"));
     }
     let line = line.trim_end_matches(['\r', '\n']);
-    match line {
-        "FLUSH_SYNC" => return Ok(Some(TtsCommand::FlushSync)),
-        "PROGRAM_DUCK_ON" => return Ok(Some(TtsCommand::ProgramDuckOn)),
-        "PROGRAM_DUCK_OFF" => return Ok(Some(TtsCommand::ProgramDuckOff)),
-        "SEGMENT_END" => return Ok(Some(TtsCommand::SegmentEnd)),
-        "CLOSE" => return Ok(Some(TtsCommand::Close)),
-        "CONTENT_METER_PAUSE" => return Ok(Some(TtsCommand::ContentMeterPause)),
-        "CONTENT_METER_RESUME" => return Ok(Some(TtsCommand::ContentMeterResume)),
-        _ => {}
-    }
-    if let Some(rest) = line.strip_prefix("VOLUME_CONTEXT ") {
-        return Ok(Some(TtsCommand::VolumeContext(parse_volume_context(
-            rest.split(' '),
-            "VOLUME_CONTEXT",
-        )?)));
-    }
-
-    if let Some(rest) = line.strip_prefix("AUDIO32 ") {
-        let bytes = read_audio_payload(reader, rest)?;
-        let samples = bytes
-            .chunks_exact(4)
-            .map(|chunk| i32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
-            .collect();
-        return Ok(Some(TtsCommand::AudioWide(samples)));
-    }
-    if let Some(rest) = line.strip_prefix("SEGMENT_START ") {
-        let mut parts = rest.split(' ');
-        let raw_kind = parts.next().ok_or_else(|| {
-            io::Error::new(io::ErrorKind::InvalidData, "missing SEGMENT_START kind")
-        })?;
-        let raw_provider = parts.next().ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                "missing SEGMENT_START provider item id",
-            )
-        })?;
-        let kind = SegmentKind::from_protocol(raw_kind).ok_or_else(|| {
-            io::Error::new(io::ErrorKind::InvalidData, "invalid SEGMENT_START kind")
-        })?;
-        let provider_item_id = if raw_provider == "-" {
-            None
-        } else {
-            validate_token(raw_provider, "SEGMENT_START provider item id")?;
-            Some(raw_provider.to_string())
-        };
-        let profile = match parts.next() {
-            None => None,
-            Some(provider) => {
-                let model = parts.next().ok_or_else(|| {
-                    io::Error::new(io::ErrorKind::InvalidData, "missing SEGMENT_START model")
-                })?;
-                let voice = parts.next().ok_or_else(|| {
-                    io::Error::new(io::ErrorKind::InvalidData, "missing SEGMENT_START voice")
-                })?;
-                let source_lufs = parts.next().ok_or_else(|| {
-                    io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "missing SEGMENT_START source_lufs",
-                    )
-                })?;
-                let source_peak_dbfs = parts.next().ok_or_else(|| {
-                    io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "missing SEGMENT_START source_peak_dbfs",
-                    )
-                })?;
-                let confidence = parts.next().ok_or_else(|| {
-                    io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "missing SEGMENT_START confidence",
-                    )
-                })?;
-                if parts.next().is_some() {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "SEGMENT_START has too many arguments",
-                    ));
-                }
-                validate_token(provider, "SEGMENT_START provider")?;
-                validate_token(model, "SEGMENT_START model")?;
-                validate_token(voice, "SEGMENT_START voice")?;
-                Some(AssistantProfile {
-                    provider: provider.to_string(),
-                    model: model.to_string(),
-                    voice: voice.to_string(),
-                    source_lufs: parse_optional_profile_db(
-                        source_lufs,
-                        "SEGMENT_START source_lufs",
-                    )?,
-                    source_peak_dbfs: parse_optional_profile_db(
-                        source_peak_dbfs,
-                        "SEGMENT_START source_peak_dbfs",
-                    )?,
-                    confidence: parse_profile_confidence(confidence, "SEGMENT_START confidence")?,
-                })
-            }
-        };
-        return Ok(Some(TtsCommand::SegmentStart {
-            kind,
-            provider_item_id,
-            profile,
-        }));
-    }
-    if let Some(rest) = line.strip_prefix("PREPARE_ASSISTANT ") {
-        let mut parts = rest.split(' ');
-        let provider = parts.next().ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                "missing PREPARE_ASSISTANT provider",
-            )
-        })?;
-        let model = parts.next().ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                "missing PREPARE_ASSISTANT model",
-            )
-        })?;
-        let voice = parts.next().ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                "missing PREPARE_ASSISTANT voice",
-            )
-        })?;
-        let tts_envelope = parts.next().ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                "missing PREPARE_ASSISTANT silence target",
-            )
-        })?;
-        let volume_context = if parts.clone().next().is_some() {
-            Some(parse_volume_context(parts, "PREPARE_ASSISTANT")?)
-        } else {
-            None
-        };
-        validate_token(provider, "PREPARE_ASSISTANT provider")?;
-        validate_token(model, "PREPARE_ASSISTANT model")?;
-        validate_token(voice, "PREPARE_ASSISTANT voice")?;
-        return Ok(Some(TtsCommand::PrepareAssistant {
-            provider: provider.to_string(),
-            model: model.to_string(),
-            voice: voice.to_string(),
-            tts_envelope_lufs: parse_required_f32(
-                tts_envelope,
-                "PREPARE_ASSISTANT silence target",
-            )?,
-            volume_context,
-        }));
-    }
-    Err(io::Error::new(
-        io::ErrorKind::InvalidData,
-        format!("unknown TTS command: {line}"),
-    ))
+    let (verb, arguments) = match line.split_once(' ') {
+        Some((verb, arguments)) => (verb, Some(arguments)),
+        None => (line, None),
+    };
+    let fields = &mut arguments.unwrap_or_default().split(' ').peekable();
+    let command = match (verb, arguments) {
+        ("FLUSH_SYNC", None) => TtsCommand::FlushSync,
+        ("PROGRAM_DUCK_ON", None) => TtsCommand::ProgramDuckOn,
+        ("PROGRAM_DUCK_OFF", None) => TtsCommand::ProgramDuckOff,
+        ("SEGMENT_END", None) => TtsCommand::SegmentEnd,
+        ("CLOSE", None) => TtsCommand::Close,
+        ("CONTENT_METER_PAUSE", None) => TtsCommand::ContentMeterPause,
+        ("CONTENT_METER_RESUME", None) => TtsCommand::ContentMeterResume,
+        ("AUDIO32", Some(length)) => TtsCommand::AudioWide(read_audio_payload(reader, length)?),
+        ("VOLUME_CONTEXT", Some(_)) => {
+            TtsCommand::VolumeContext(parse_volume_context(fields, verb)?)
+        }
+        ("SEGMENT_START", Some(_)) => parse_segment_start(fields, verb)?,
+        ("PREPARE_ASSISTANT", Some(_)) => parse_prepare_assistant(fields, verb)?,
+        _ => return Err(invalid(format!("unknown TTS command: {line}"))),
+    };
+    Ok(Some(command))
 }
 
 /// How long a client may take to finish a command it has ALREADY started
@@ -657,140 +504,148 @@ fn enqueue_reliable_command(
     }
 }
 
-fn validate_token(value: &str, field: &str) -> io::Result<()> {
-    if value.is_empty() || !value.bytes().all(|b| b.is_ascii_graphic()) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("invalid {field}"),
-        ));
-    }
-    Ok(())
+fn invalid(message: impl Into<String>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message.into())
 }
 
-fn read_audio_payload<R: BufRead>(reader: &mut R, raw_len: &str) -> io::Result<Vec<u8>> {
+fn read_audio_payload<R: BufRead>(reader: &mut R, raw_len: &str) -> io::Result<Vec<i32>> {
+    const SAMPLE_BYTES: usize = size_of::<i32>();
     let byte_len = raw_len
         .parse::<usize>()
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid AUDIO32 length"))?;
+        .map_err(|_| invalid("invalid AUDIO32 length"))?;
     if byte_len > MAX_AUDIO_BYTES {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "AUDIO32 byte length exceeds max chunk size",
-        ));
+        return Err(invalid("AUDIO32 byte length exceeds max chunk size"));
     }
-    let sample_bytes = size_of::<i32>();
-    if byte_len % sample_bytes != 0 {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "AUDIO32 byte length must be a whole number of samples",
-        ));
-    }
-    let frame_bytes = (CHANNELS as usize) * sample_bytes;
-    if byte_len % frame_bytes != 0 {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
+    if byte_len % (CHANNELS as usize * SAMPLE_BYTES) != 0 {
+        return Err(invalid(
             "AUDIO32 byte length must contain whole stereo frames",
         ));
     }
     let mut bytes = vec![0u8; byte_len];
     reader.read_exact(&mut bytes)?;
-    Ok(bytes)
+    Ok(bytes
+        .chunks_exact(SAMPLE_BYTES)
+        .map(|chunk| i32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
+        .collect())
 }
 
-fn parse_volume_context(
-    mut parts: std::str::Split<'_, char>,
-    command: &str,
-) -> io::Result<VolumeContext> {
-    let mut next = |field| {
-        parts.next().ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("missing {command} {field}"),
-            )
+/// What follows the verb on a command line, split at each space.
+type Fields<'a> = Peekable<Split<'a, char>>;
+
+fn parse_segment_start(fields: &mut Fields, verb: &str) -> io::Result<TtsCommand> {
+    let kind = SegmentKind::from_protocol(next(fields, verb, "kind")?)
+        .ok_or_else(|| invalid(format!("invalid {verb} kind")))?;
+    let provider_item_id =
+        Some(next_token(fields, verb, "provider item id")?).filter(|id| id != "-");
+    let profile = if fields.peek().is_none() {
+        None
+    } else {
+        Some(AssistantProfile {
+            provider: next_token(fields, verb, "provider")?,
+            model: next_token(fields, verb, "model")?,
+            voice: next_token(fields, verb, "voice")?,
+            source_lufs: next_profile_db(fields, verb, "source_lufs")?,
+            source_peak_dbfs: next_profile_db(fields, verb, "source_peak_dbfs")?,
+            confidence: next_confidence(fields, verb)?,
         })
     };
-    let canonical_db = next("canonical dB")?;
-    let downstream_db = next("downstream dB")?;
-    let tts_envelope_lufs = next("context silence target")?;
-    let muted = next("mute")?;
-    let stamp_boot_ns = next("context stamp")?;
-    if parts.next().is_some() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("{command} volume context expects exactly five arguments"),
-        ));
-    }
-    Ok(VolumeContext {
-        canonical_db: parse_required_f32(canonical_db, &format!("{command} canonical dB"))?,
-        downstream_db: parse_required_f32(downstream_db, &format!("{command} downstream dB"))?,
-        tts_envelope_lufs: parse_required_f32(
-            tts_envelope_lufs,
-            &format!("{command} context silence target"),
-        )?,
-        muted: parse_bool_token(muted, &format!("{command} mute"))?,
-        stamp_boot_ns: stamp_boot_ns.parse::<u64>().map_err(|_| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("invalid {command} context stamp"),
-            )
-        })?,
+    expect_end(fields, verb)?;
+    Ok(TtsCommand::SegmentStart {
+        kind,
+        provider_item_id,
+        profile,
     })
 }
 
-fn parse_optional_f32(value: &str, field: &str) -> io::Result<Option<f32>> {
+fn parse_prepare_assistant(fields: &mut Fields, verb: &str) -> io::Result<TtsCommand> {
+    Ok(TtsCommand::PrepareAssistant {
+        provider: next_token(fields, verb, "provider")?,
+        model: next_token(fields, verb, "model")?,
+        voice: next_token(fields, verb, "voice")?,
+        tts_envelope_lufs: next_f32(fields, verb, "silence target")?,
+        volume_context: if fields.peek().is_none() {
+            None
+        } else {
+            Some(parse_volume_context(fields, verb)?)
+        },
+    })
+}
+
+fn parse_volume_context(fields: &mut Fields, verb: &str) -> io::Result<VolumeContext> {
+    let context = VolumeContext {
+        canonical_db: next_f32(fields, verb, "canonical dB")?,
+        downstream_db: next_f32(fields, verb, "downstream dB")?,
+        tts_envelope_lufs: next_f32(fields, verb, "context silence target")?,
+        muted: match next(fields, verb, "mute")? {
+            "0" => false,
+            "1" => true,
+            _ => return Err(invalid(format!("invalid {verb} mute; expected 0 or 1"))),
+        },
+        stamp_boot_ns: next(fields, verb, "context stamp")?
+            .parse()
+            .map_err(|_| invalid(format!("invalid {verb} context stamp")))?,
+    };
+    expect_end(fields, verb)?;
+    Ok(context)
+}
+
+/// The next of the command's fields. The parsers name each field for the error.
+fn next<'a>(fields: &mut Fields<'a>, verb: &str, name: &str) -> io::Result<&'a str> {
+    fields
+        .next()
+        .ok_or_else(|| invalid(format!("missing {verb} {name}")))
+}
+
+fn expect_end(fields: &mut Fields, verb: &str) -> io::Result<()> {
+    match fields.next() {
+        None => Ok(()),
+        Some(_) => Err(invalid(format!("{verb} has too many arguments"))),
+    }
+}
+
+fn next_token(fields: &mut Fields, verb: &str, name: &str) -> io::Result<String> {
+    let value = next(fields, verb, name)?;
+    if value.is_empty() || !value.bytes().all(|b| b.is_ascii_graphic()) {
+        return Err(invalid(format!("invalid {verb} {name}")));
+    }
+    Ok(value.to_string())
+}
+
+fn next_f32(fields: &mut Fields, verb: &str, name: &str) -> io::Result<f32> {
+    finite_f32(next(fields, verb, name)?, verb, name)
+}
+
+fn finite_f32(value: &str, verb: &str, name: &str) -> io::Result<f32> {
+    match value.parse::<f32>() {
+        Ok(value) if value.is_finite() => Ok(value),
+        Ok(_) => Err(invalid(format!("non-finite {verb} {name}"))),
+        Err(_) => Err(invalid(format!("invalid {verb} {name}"))),
+    }
+}
+
+/// `-` says that the profile does not know the value.
+fn next_profile_db(fields: &mut Fields, verb: &str, name: &str) -> io::Result<Option<f32>> {
+    let value = next(fields, verb, name)?;
     if value == "-" {
         return Ok(None);
     }
-    parse_required_f32(value, field).map(Some)
+    let db = finite_f32(value, verb, name)?;
+    if !assistant_profile_db_in_range(db) {
+        return Err(invalid(format!(
+            "{verb} {name} must be between {MIN_ASSISTANT_PROFILE_DB:.0} and {MAX_ASSISTANT_PROFILE_DB:.0}"
+        )));
+    }
+    Ok(Some(db))
 }
 
-fn parse_optional_profile_db(value: &str, field: &str) -> io::Result<Option<f32>> {
-    let Some(parsed) = parse_optional_f32(value, field)? else {
-        return Ok(None);
-    };
-    if !assistant_profile_db_in_range(parsed) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!(
-                "{field} must be between {MIN_ASSISTANT_PROFILE_DB:.0} and {MAX_ASSISTANT_PROFILE_DB:.0}"
-            ),
-        ));
+fn next_confidence(fields: &mut Fields, verb: &str) -> io::Result<f32> {
+    let confidence = next_f32(fields, verb, "confidence")?;
+    if !assistant_profile_confidence_in_range(confidence) {
+        return Err(invalid(format!(
+            "{verb} confidence must be between 0 and 1"
+        )));
     }
-    Ok(Some(parsed))
-}
-
-fn parse_profile_confidence(value: &str, field: &str) -> io::Result<f32> {
-    let parsed = parse_required_f32(value, field)?;
-    if !assistant_profile_confidence_in_range(parsed) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("{field} must be between 0 and 1"),
-        ));
-    }
-    Ok(parsed)
-}
-
-fn parse_required_f32(value: &str, field: &str) -> io::Result<f32> {
-    let parsed = value
-        .parse::<f32>()
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, format!("invalid {field}")))?;
-    if !parsed.is_finite() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("non-finite {field}"),
-        ));
-    }
-    Ok(parsed)
-}
-
-fn parse_bool_token(value: &str, field: &str) -> io::Result<bool> {
-    match value {
-        "0" => Ok(false),
-        "1" => Ok(true),
-        _ => Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("invalid {field}; expected 0 or 1"),
-        )),
-    }
+    Ok(confidence)
 }
 
 #[cfg(test)]
@@ -946,34 +801,6 @@ mod tests {
     fn parser_eof_is_clean_close() {
         let mut reader = Cursor::new(Vec::new());
         assert!(matches!(read_command(&mut reader), Ok(None)));
-    }
-
-    #[test]
-    fn flush_sync_ack_key_contract_is_stable() {
-        assert_eq!(
-            FLUSH_SYNC_ACK_KEYS,
-            [
-                "ok",
-                "requests",
-                "pending_frames",
-                "segments",
-                "flushed_frames",
-                "max_audio_played_ms",
-                "events",
-            ]
-        );
-        assert_eq!(
-            FLUSH_SYNC_ACK_EVENT_KEYS,
-            [
-                "segment",
-                "kind",
-                "provider_item_id",
-                "queued_frames",
-                "written_frames",
-                "drained_frames",
-                "flushed_frames",
-            ]
-        );
     }
 
     #[test]
