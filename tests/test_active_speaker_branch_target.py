@@ -108,8 +108,8 @@ def test_contribution_is_an_amplitude_fraction_that_falls_through_the_crossover(
 
 
 def test_the_gain_band_is_the_passband_widened_by_the_declared_margin():
-    """#1968: gain may reach half an octave past the acoustic passband edge, the
-    -3 dB span; not past Fc, and not past the fit band."""
+    """#1968: gain may reach half an octave past the acoustic passband edge. That
+    edge is the -3 dB span, not Fc and not the fit band."""
     for sections in (_LOWPASS, _HIGHPASS):
         target = branch_target(sections, _FREQS_HZ)
         assert target is not None
@@ -179,7 +179,7 @@ def _perfect_branch_fit(*, shaped: bool):
     target = branch_target(_LOWPASS, envelope.freqs_hz) if shaped else None
     return fit_driver_linearization(
         resp, envelope,
-        # A cut-only fit places nothing on a crossover-shaped branch, so #1817 shows
+        # A cut-only fit places nothing on this low-pass branch, so #1817 shows here
         # only with the boost vocabulary.
         vocabulary=FitVocabulary(allow_boost=True),
         radiating_band_hz=radiating_band_hz(_LOWPASS),
@@ -226,7 +226,7 @@ def test_the_flat_target_is_what_put_a_filter_on_a_perfect_driver():
 
 
 def test_no_target_is_the_pre_r10a_fit_byte_for_byte():
-    """A caller that supplies no target, such as the room-correction lane."""
+    """``None`` is the target of a role with no committed crossover."""
     magnitude_db = crossover_response_db(_FREQS_HZ, _LOWPASS) + _bell(600.0, 5.0, 0.3)
     resp = _driver_response("woofer", magnitude_db)
     envelope = compose_envelope(

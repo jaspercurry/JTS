@@ -812,7 +812,7 @@ async def test_failure_memory_skips_the_retry_only_inside_the_window(
     if recovers == "retry":
         # A stale memory, then a call whose first attempt is config-rejected and
         # whose retry succeeds. That success must clear the memory, so the next
-        # failing call gets its own retry: 1 cached client plus 2 new ones.
+        # failing call gets its own retry: 1 rejected client, 1 cached, 1 new.
         controller._failed_at = (
             2 * CAMILLA_OPERATION_TIMEOUT_S - CAMILLA_FAILURE_MEMORY_S / 2
         )

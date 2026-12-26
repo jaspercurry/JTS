@@ -289,7 +289,7 @@ def test_normalization_budget_clamps_shelf_gain():
 
 
 def test_normalization_budget_never_lets_shelf_exceed_per_filter_cut_cap():
-    """A plateau below target leaves 16 dB of budget, more than the per-filter
+    """A plateau below target leaves 28 dB of budget, more than the per-filter
     cap, so only the cap binds."""
     grid = np.geomspace(1000.0, 4000.0, 200)
     smoothed = 20.0 * np.log2(grid / 1000.0)
@@ -794,7 +794,8 @@ def test_correction_giveback_is_zero_without_filters_and_positive_with_them():
 
 
 def test_cd_horn_deep_deficit_is_bounded_by_the_single_shelf_cap():
-    """A 14 dB deficit: the single-shelf cap bounds the spend, and the stage still fires."""
+    """A 16 dB deficit at the 20 kHz ceiling (the 16 kHz anchor is only 14.3 dB): the
+    single-shelf cap bounds the spend, and the stage still fires."""
     fit = _cd_horn_fit("compression_horn", anchor_db=_CD_HORN_LIVE_ANCHOR_DB)
     assert _hf_spend_db(fit) == pytest.approx(HF_SINGLE_SHELF_SPEND_CAP_DB)
     assert HF_SINGLE_SHELF_SPEND_CAP_DB < PER_FILTER_CUT_CAP_DB
@@ -930,7 +931,7 @@ def test_cd_horn_hold_policy_appends_no_shelf():
 
 
 def test_cd_horn_taper_stays_trailing_when_the_lift_stage_boosts():
-    """The emitter's last slot is the taper, also when a lift boost comes after it."""
+    """The taper keeps the emitter's last slot, also when the lift stage adds a boost."""
     freqs = _NATIVE_FREQS_HZ
     magnitude_db = (
         -1.8 * np.clip(np.log2(freqs / 10_000.0), 0.0, None)
@@ -1349,8 +1350,9 @@ def _realized_boost_db(fit, freqs_hz):
 
 #: Two shapes that a REQUEST-mask form of the #1967 bound makes non-monotone:
 #:
-#: * ``unlock``: the base fit is refused WHOLESALE (``exceeds_envelope``); less
-#:   demand lets the cascade fit, so the bound turns no boost into +7.85 dB.
+#: * ``unlock``: the base fit is refused WHOLESALE (its realized boost is over the
+#:   envelope's allowance); less demand lets the cascade fit, so the bound turns no
+#:   boost into +7.85 dB.
 #: * ``greedy_relocation``: ``design_peq`` is greedy over the residue, so a
 #:   changed residue moves and enlarges filters elsewhere (+3.19 dB).
 #:
@@ -1914,9 +1916,9 @@ def test_a_demand_straddling_the_solve_band_edge_is_corrected_from_inside_it():
     assert all(f.gain >= -PER_FILTER_CUT_CAP_DB for f in fit.filters)
 
 
-# Every frequency below is a bin of DEFAULT_ENVELOPE_GRID_HZ (176 log bins,
-# 150 Hz to 20 kHz): `design_peq` picks a centre with an argmax over the grid,
-# never an interpolation.
+# `design_peq` picks a centre with an argmax over the grid, never an interpolation,
+# so each centre it places is a bin of DEFAULT_ENVELOPE_GRID_HZ (176 log bins,
+# 150 Hz to 20 kHz).
 
 
 def _measured_hot_lf_woofer():

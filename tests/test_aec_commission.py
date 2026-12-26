@@ -319,8 +319,8 @@ def test_failed_evidence_preserves_old_artifact_and_restores_lifecycle(
         (LevelProbe(TARGET_RAW_EXCESS_SNR_DB, 0, -60.0, -55.0), 0.0),
         (LevelProbe(25.0, 0, -60.0, -55.0), -10.0),
         (LevelProbe(5.45, 12, -60.0, -55.0), 0.0),
-        # HEARING: a step of one audible ramp or more is refused, never commanded
-        # in one jump and never silently under-shot.
+        # HEARING: a step up above AUDIBLE_RAMP_STEP_DB (10 dB) is refused, never
+        # commanded in one jump and never silently under-shot.
         (LevelProbe(2.0, 0, -60.0, -55.0), None),
     ],
 )

@@ -151,7 +151,7 @@ class _FakeHandler:
         self.redirects: list[str] = []
         self.errors: list[int] = []
         self.status: int | None = None
-        # Filled only when a test leaves `send_see_other` unpatched.
+        # A redirect fills this only when a test leaves `send_see_other` unpatched.
         self.response_headers: list[tuple[str, str]] = []
 
     def address_string(self) -> str:  # used by log_message

@@ -298,7 +298,7 @@ def test_a_common_trim_shift_is_net_neutral():
 
 
 def test_a_cut_only_chain_costs_nothing_and_needs_no_evaluation():
-    """The short-circuit keeps numpy out of the emitter and the runtime contract."""
+    """With no positive gain the peak is known, so no grid is evaluated."""
     cuts = tuple(f for f in JTS3_20260728_WOOFER if float(f["gain"]) < 0.0)
     assert branch_chain_peak_db(cuts, sections=JTS3_20260728_WOOFER_SECTIONS) == 0.0
     assert branch_headroom_db(cuts, sections=JTS3_20260728_WOOFER_SECTIONS) == 0.0
@@ -476,8 +476,8 @@ def _background_only_read_db(filters) -> float:
         ("Lowshelf", 1.0, 12.0),
         ("Lowshelf", 0.5, 12.0),
         # At Nyquist the gap is a fixed 6.5 % of the shelf gain, so this row needs a
-        # taller shelf to clear the margin. `_validated_biquad_entry` bounds only
-        # ``freq > 0``, so a tampered graph can carry one.
+        # taller shelf to clear the margin. `_validated_biquad_entry` accepts any
+        # positive ``freq`` below Nyquist, so a tampered graph can carry one.
         ("Highshelf", 23_990.0, 20.0),
     ],
 )

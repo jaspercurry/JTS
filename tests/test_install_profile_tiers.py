@@ -211,8 +211,8 @@ def test_explicit_install_profile_resolution(
         assert not result.stderr
 
 
-#: Every other row runs on `both`, so a row that lost its profile field shows up
-#: as the other tier's function.
+#: The step functions of one tier only. Every other row runs on `both`, so a row
+#: that lost its profile field shows up as the other tier's function.
 _FULL_TIER_FNS = (
     "install_deps",
     "install_jasper",
@@ -275,11 +275,12 @@ _FULL_ONLY_STEPS = ("audio_cues",)
 _REQUIRED_ORDER = (
     ("support_files", "renderers"),
     ("support_files", "systemd_units"),
-    # The unit install restarts jasper-control and the reconcilers, which read
-    # /var/lib/jasper as group `jasper`.
+    # The heal resolves the `jasper` gid and is a silent no-op without the group.
     ("service_users", "state_modes"),
     # Directories are created with `install -g jasper`, so the group must exist.
     ("service_users", "alsa"),
+    # The unit install restarts jasper-control and the reconcilers, which read
+    # /var/lib/jasper as group `jasper`.
     ("state_modes", "systemd_units"),
     # `systemctl disable --now` is never part of a unit-staging transaction.
     ("retired", "systemd_units"),
