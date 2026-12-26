@@ -107,7 +107,7 @@ def test_heal_makes_shared_dbs_group_writable(tmp_path):
 def test_heal_repairs_state_the_de_rooted_wizard_units_left_behind(tmp_path):
     # A capture tree a root measurement arm made with a bare mkdir under
     # UMask=0077 — 0700, which the dropped writer cannot even traverse.
-    captures = tmp_path / "active_speaker_captures"
+    captures = tmp_path / "active_speaker"
     captures.mkdir(mode=0o700)
 
     _run_heal(tmp_path)

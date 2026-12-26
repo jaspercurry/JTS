@@ -62,10 +62,7 @@ install_camilladsp() {
         /var/lib/jasper/correction/tones \
         /var/lib/jasper/active_speaker \
         /var/lib/jasper/active_speaker/campaigns \
-        /var/lib/jasper/active_speaker/sessions \
-        /var/lib/jasper/active_speaker_captures \
-        /var/lib/jasper/active_speaker_sweeps \
-        /var/lib/jasper/active_speaker_stimuli
+        /var/lib/jasper/active_speaker/sessions
 
     if ! pinned_binary_current "${CAMILLA_DIR}/camilladsp" "${CAMILLA_SHA256}" \
             "${CAMILLA_VERSION#v}" --version; then

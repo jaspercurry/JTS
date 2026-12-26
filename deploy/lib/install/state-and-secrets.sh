@@ -84,9 +84,6 @@ heal_shared_state_modes() {
         "d:2770:${STATE_DIR}/active_speaker"
         "d:2770:${STATE_DIR}/active_speaker/campaigns"
         "d:2770:${STATE_DIR}/active_speaker/sessions"
-        "d:2770:${STATE_DIR}/active_speaker_captures"
-        "d:2770:${STATE_DIR}/active_speaker_sweeps"
-        "d:2770:${STATE_DIR}/active_speaker_stimuli"
     )
     /usr/bin/python3 - "${jasper_gid}" "${heal_specs[@]}" <<'PY'
 import os
