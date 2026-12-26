@@ -571,7 +571,8 @@ async function toggleRadio() {
   setTimeout(fetchState, 600);
 }
 
-// One delegated click handler for every data-action control.
+// Bootstrap (tests/js/wifi_render_harness.mjs cuts the module here): one delegated click
+// handler for every data-action control.
 document.addEventListener('click', function(e) {
   const el = e.target.closest('[data-action]');
   if (!el) return;

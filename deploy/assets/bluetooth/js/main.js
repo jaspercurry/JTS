@@ -582,6 +582,8 @@ function rssiBars(rssi) {
   return '●○○○';
 }
 
+// -------- pair flow -------- (tests/js/bluetooth_scan_test.mjs cuts the module here)
+
 const PAIR_STAGE_TEXT = {
   starting: 'Starting pair…',
   pairing: 'Pairing…',
@@ -741,6 +743,8 @@ const scanBtn = document.getElementById('scan-btn');
 if (scanBtn) scanBtn.addEventListener('click', toggleScan);
 
 function iconSlug(s) { return String(s || 'device').replace(/[^a-zA-Z0-9_-]/g, '') || 'device'; }
+
+// -------- bootstrap -------- (tests/js/bluetooth_scan_test.mjs cuts the module here)
 
 document.getElementById('sw-power').addEventListener('change', togglePower);
 document.getElementById('sw-disc').addEventListener('change', toggleDisc);
