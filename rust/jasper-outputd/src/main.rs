@@ -49,8 +49,8 @@ fn main() -> Result<()> {
             log::error!("event=outputd.config_invalid detail={e:#}");
             log::error!(
                 "Error: invalid JASPER_OUTPUTD_* configuration (exit {EXIT_CONFIG}; \
-                 the unit does not restart on config errors — fix the env and \
-                 `systemctl restart jasper-outputd`)"
+                 the unit stays parked on config errors — fix the cause, \
+                 then run `jasper-unpark`)"
             );
             std::process::exit(EXIT_CONFIG);
         }

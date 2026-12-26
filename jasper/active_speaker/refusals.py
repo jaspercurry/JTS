@@ -418,19 +418,21 @@ _EVIDENCE_COPY: dict[tuple[str, ...], dict[str, str]] = {
         "mic_calibration_vendor_not_found": "The vendor holds no calibration for that serial.",
         "mic_calibration_vendor_unreachable": "The vendor could not be reached, so nothing was fetched.",
     },
-    ("speaker_setup", "Finish the protected speaker setup"): {
+    ("speaker_setup", "Finish the protected speaker setup", "/sound/speaker/"): {
         "audition_no_applied_profile": "No speaker tune is applied, so there is no graph to reduce.",
         REASON_SAVED_TUNE_UNAVAILABLE: "The saved tune is not available to build on.",
         "driver_passband_unavailable": "The speaker declares no band for this driver, so a boost on it has "
                                        "nothing to check against.",
         "prescription_fc_unknown": "The crossover corner is unknown, so an alignment cannot be checked at it.",
     },
-    ("speaker_setup", "Review speaker outputs"): {
+    ("speaker_setup", "Review speaker outputs", "/sound/speaker/"): {
         "aplay_failed": "The aplay tool failed, so the speaker cannot list its playback devices.",
         "aplay_missing": "The aplay tool is missing, so the speaker cannot list its playback devices.",
         "aplay_timeout": "The aplay tool timed out, so the speaker cannot list its playback devices.",
     },
     ("speaker_setup", "Review the protected speaker graph.", "/sound/speaker/"): {
+        "baseline_config_validation_failed": "Review the protected speaker graph.",
+        "baseline_graph_safety_proof_failed": "Review the protected speaker graph.",
         "audition_applied_profile_displaced": "The saved applied tune is not the one the speaker plays.",
         "audition_malformed_graph": "The applied graph is malformed, so no comparison can be built.",
         "audition_no_rear_stage": "The applied graph has no single rear stage to compare.",
@@ -652,8 +654,6 @@ _REASONS: tuple[ReasonSpec, ...] = (
           ("reset_compose_failed", "review_candidate", "Review the candidate graph and driver declaration."),
           ("program_headroom_exhausted", "reduce_boosts", "Reduce the room, driver or rear boosts, or lower the Extra headroom setting."),
           ("crossover_below_declared_protection_floor", "raise_crossover", "Raise the crossover to the declared driver protection floor."),
-          ("baseline_graph_safety_proof_failed", "speaker_setup", "Review the protected speaker graph."),
-          ("baseline_config_validation_failed", "speaker_setup", "Review the protected speaker graph."),
       )),
     ReasonSpec("wired_mic_missing", TEMPLATE_HARD_STOP,
         # The recorder finds a microphone only by the USB id its registry row declares.

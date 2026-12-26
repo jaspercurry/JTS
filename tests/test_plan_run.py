@@ -2027,3 +2027,18 @@ def test_the_live_watch_stops_at_the_ceiling_that_the_run_was_given(db_spl, stop
     amplitude = 10 ** (sensitivity.dbfs_from_db_spl(db_spl) / 20) * np.iinfo(np.int32).max
     monitor.observe([np.full((480, 2), amplitude, dtype="<i4").tobytes()], 2, sample_rate_hz=48_000)
     assert monitor.exceeded.is_set() is stops
+
+
+def test_a_run_gives_the_doors_own_ceiling_to_the_live_watch():
+    fakes, seen = FakeSeams(), []
+    manifest = RunManifest("run", _Store(fakes.records))
+    door = replace(twin_door(replace(fakes, records=manifest)), ceiling_db_spl=80.0)
+
+    def build(opened, allocate_take_id):
+        seen.append(opened.spl_monitor.ceiling_db_spl)
+        return door.build_session(opened, allocate_take_id)
+
+    asyncio.run(runner.run_plan(
+        replace(_walk([0]), level=ac.LevelPolicy(level_db=-20)), door=replace(door, build_session=build),
+        manifest=manifest, analyze=_analysis, gate=AnsweredGate(), captures=_summed_captures(_walk([0]))))
+    assert seen == [80.0]

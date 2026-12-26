@@ -306,7 +306,7 @@ def test_live_gadget_probe_reads_shared_resolved_capability(monkeypatch):
 
 def _stub_ring_geometry_heals(monkeypatch):
     monkeypatch.setattr(
-        cr, "_delete_stale_ring_files", lambda reason, fanin_text="": False
+        cr, "_delete_stale_ring_files", lambda reason: False
     )
 
 

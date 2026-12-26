@@ -21,6 +21,7 @@ from jasper.active_speaker.tune import section_rules
 from jasper.active_speaker.crossover import corner_admissibility
 from jasper.active_speaker.drivers import branch_fit
 from jasper.active_speaker import refusals
+from jasper.identity.reader import CROSSOVER_PAGE_PATH
 from jasper.active_speaker.diagnosis import take_reading
 from jasper.active_speaker.rounds.evidence import document as evidence_packet_document
 from jasper.active_speaker.room.views import incumbent_room
@@ -146,6 +147,12 @@ def test_every_analysis_reason_is_one_evidence_code_with_a_next_action(module_na
     for code in codes:
         spec = refusals.REASON_REGISTRY[code]
         assert spec.code == code and spec.message and spec.own_action
+
+
+def test_a_setup_step_links_to_a_page_that_has_the_setup():
+    links = {spec.own_action["href"] for spec in refusals.REASON_REGISTRY.values()
+             if spec.own_action and spec.own_action["id"] == "speaker_setup"}
+    assert links and CROSSOVER_PAGE_PATH not in links
 
 
 _BASE_SET = {"set_id": "a", "base": True, "capture_basis": {}}

@@ -406,11 +406,11 @@ systemctl() {{
 }}
 """
     fresh_park = f"""
-OUTPUTD_FAILURE_PARK_RECORD="{park}"
+OUTPUTD_PARK_MARKER="{park}"
 require_outputd_ready() {{
   systemctl restart jasper-outputd.service
   systemctl stop jasper-outputd.service
-  printf 'parked_at=1\\nexit_status=78\\nreason=recent\\n' > "{park}"
+  : > "{park}"
   echo PARK_CREATED >> "{tmp_path}/calls.log"
   systemctl restart jasper-outputd.service
   return 1

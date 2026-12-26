@@ -10,7 +10,7 @@
 # shellcheck source=deploy/lib/jasper-core-graph-park-units.sh
 source "${REPO_DIR}/deploy/lib/jasper-core-graph-park-units.sh"
 
-OUTPUTD_FAILURE_PARK_RECORD="/run/jasper-outputd-failure-reconcile.park"
+OUTPUTD_PARK_MARKER="/run/jasper-outputd-failure-reconcile.park"
 
 # Keeps the fan-in coupling pass out of the core-graph park. The pass holds the
 # lock (jasper.route.coupling.ENTRY_LOCK_PATH) across its broker restarts. The
@@ -266,7 +266,7 @@ _unpark_one_unit() {
 
     if systemctl start "${unit}" 2>/dev/null; then
         if [[ "${unit}" == "jasper-outputd.service" &&
-              -e "${OUTPUTD_FAILURE_PARK_RECORD}" ]] &&
+              -e "${OUTPUTD_PARK_MARKER}" ]] &&
             ! systemctl is-active --quiet "${unit}" 2>/dev/null; then
             _build_sandbox_log "unpark_skip" \
                 "unit=${unit} reason=config_fault_parked"
