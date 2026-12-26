@@ -2,8 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""L0 graph-safety emit gate: no active-speaker graph ships an unprotected tweeter."""
-
 from __future__ import annotations
 
 from typing import Callable
@@ -54,15 +52,14 @@ def _view(text: str):
 
 
 def _program_protection(preset: ActiveSpeakerPreset) -> dict:
-    """Program-graph protection for every declared role: its crossover sections."""
     return {role: () for role in required_driver_roles(preset.way_count)} | sections_by_role(
         preset.crossover_regions
     )
 
 
 def _one_way_stereo_preset() -> ActiveSpeakerPreset:
-    # A passive-mains 1-way box (#5321): one declared role, program capture
-    # width 1 -- the narrowest program graph the emitter can build.
+    # The narrowest program graph that the emitter can build: one role, one capture
+    # channel.
     return ActiveSpeakerPreset.from_mapping({
         "artifact_schema_version": 1,
         "kind": "jts_active_speaker_preset",
@@ -81,8 +78,6 @@ def _one_way_stereo_preset() -> ActiveSpeakerPreset:
 
 
 def _hp_stripping(original: Callable[..., list[str]]) -> Callable[..., list[str]]:
-    """Wrap a chain builder so the tweeter chain loses its high-pass filter(s)."""
-
     def _stripped(
         preset: ActiveSpeakerPreset, role: str, *args, **kwargs
     ) -> list[str]:
@@ -92,12 +87,6 @@ def _hp_stripping(original: Callable[..., list[str]]) -> Callable[..., list[str]
         return names
 
     return _stripped
-
-
-# --- the three required cases, at the shared-predicate layer ----------------- #
-#
-# The predicate is the reusable normalise-then-predicate core; expressing the
-# three cases directly on a GraphView is the cleanest statement of the L0 rule.
 
 
 _FLAT_TWEETER_GRAPH = """\
@@ -111,9 +100,7 @@ pipeline:
     names: [flat]
 """
 
-# A 2-way active graph: woofer on ch0 (low-pass), tweeter on ch1 wrapped by the
-# crossover high-pass at 1600 Hz. This is the shape the DE250-horn + woofer
-# preset emits (well above the 400 Hz corner floor).
+# 2-way: the woofer is on ch0 and the tweeter on ch1.
 _PROTECTED_ACTIVE_GRAPH = """\
 filters:
   as_woofer_lp:
@@ -133,28 +120,23 @@ pipeline:
 
 
 def test_predicate_flat_graph_with_tweeter_role_is_flagged() -> None:
-    # FLAT + tweeter role: ch1 carries no high-pass, so it is flagged unsafe.
     view = _view(_FLAT_TWEETER_GRAPH)
     assert unprotected_tweeter_outputs(view, tweeter_channels={1}) == (1,)
 
 
 def test_predicate_protected_active_graph_is_allowed() -> None:
-    # Properly crossed-over: the tweeter output (ch1) carries the crossover HP.
     view = _view(_PROTECTED_ACTIVE_GRAPH)
     assert output_highpass_protected(view, channel=1, allowed_channels={1}) is True
     assert unprotected_tweeter_outputs(view, tweeter_channels={1}) == ()
 
 
 def test_predicate_passive_full_range_graph_is_not_over_blocked() -> None:
-    # Passive full-range: no tweeter role -> nothing to protect -> not blocked,
-    # even though the flat graph itself has no high-pass anywhere.
     view = _view(_FLAT_TWEETER_GRAPH)
     assert unprotected_tweeter_outputs(view, tweeter_channels=set()) == ()
 
 
 def test_predicate_lowpass_does_not_satisfy_highpass_protection() -> None:
-    # A low-pass is NOT high-pass protection: it band-limits from ABOVE, leaving
-    # low-frequency energy on the driver. Fail closed on the wrong LR variant.
+    # A low-pass leaves the low-frequency energy on the driver.
     view = _view(_PROTECTED_ACTIVE_GRAPH)
     assert output_highpass_protected(view, channel=0, allowed_channels={0}) is False
 
@@ -174,9 +156,6 @@ def test_the_emit_gates_refuse_text_that_holds_no_graph(text) -> None:
             gate(_read_graph(text), subject)
 
 
-# --- corner-frequency floor (#2) --------------------------------------------- #
-
-
 _TOO_LOW_CORNER_GRAPH = """\
 filters:
   as_tweeter_hp:
@@ -190,29 +169,22 @@ pipeline:
 
 
 def test_predicate_too_low_tweeter_corner_is_flagged() -> None:
-    # A tweeter "high-pass" at 100 Hz leaves the excursion hazard band on a
-    # ~25 dB-hotter driver: below the 400 Hz corner floor -> flagged unsafe.
+    # A tweeter driven at 100 Hz can move too far, and this one is about 25 dB more
+    # sensitive than the woofer.
     assert TWEETER_PROTECTIVE_HP_MIN_CORNER_HZ == 400.0
     view = _view(_TOO_LOW_CORNER_GRAPH)
     assert unprotected_tweeter_outputs(view, tweeter_channels={1}) == (1,)
 
 
 def test_predicate_corner_at_floor_is_allowed() -> None:
-    # Exactly at the floor is acceptable (>=), and the real 1600 Hz presets are
-    # far above it — so a genuine crossover is never over-blocked.
     graph = _TOO_LOW_CORNER_GRAPH.replace("freq: 100.0", "freq: 400.0")
     view = _view(graph)
     assert unprotected_tweeter_outputs(view, tweeter_channels={1}) == ()
 
 
 def test_predicate_real_1600hz_preset_is_well_above_floor() -> None:
-    # Guard the "can't over-block a real preset" claim directly: the shipped
-    # DE250 + woofer crossover at 1600 Hz clears the 400 Hz floor with margin.
     view = _view(emit_active_speaker_baseline_config(_preset("mono", 2), playback_device=ACTIVE_PCM))
     assert unprotected_tweeter_outputs(view, tweeter_channels={1}) == ()
-
-
-# --- mixer-boundary / subset-of-role guard (#3) ------------------------------ #
 
 
 _PRE_SPLIT_PROGRAM_HP_GRAPH = """\
@@ -228,11 +200,8 @@ pipeline:
 
 
 def test_predicate_pre_split_program_bus_hp_does_not_false_pass_tweeter() -> None:
-    # GraphView drops the split Mixer, so a high-pass on the stereo PROGRAM bus
-    # [0, 1] must NOT "cover" a post-split tweeter output. The tweeter role owns
-    # only {1}; the [0, 1] step is not a subset of {1}, so it does not protect
-    # ch1. This is the drift class the gate exists to catch (not reachable today:
-    # preference EQ emits a plain Biquad, not a BiquadCombo).
+    # GraphView drops the split Mixer, so channels [0, 1] here are the stereo
+    # PROGRAM bus, and its high-pass proves nothing about the tweeter output.
     view = _view(_PRE_SPLIT_PROGRAM_HP_GRAPH)
     assert (
         output_highpass_protected(view, channel=1, allowed_channels={1}) is False
@@ -241,9 +210,7 @@ def test_predicate_pre_split_program_bus_hp_does_not_false_pass_tweeter() -> Non
 
 
 def test_predicate_folded_per_role_step_covers_both_stereo_tweeters() -> None:
-    # The emitter folds a role's chain into ONE step targeting BOTH stereo
-    # tweeters (e.g. [1, 3]); that IS a subset of the tweeter-role set {1, 3}, so
-    # both outputs are protected.
+    # The emitter writes one step for the tweeters of both sides.
     graph = """\
 filters:
   as_tweeter_hp:
@@ -306,10 +273,8 @@ def test_absent_bass_extension_preserves_ordinary_baseline_bytes(descriptor):
     assert emit_active_speaker_baseline_config(preset, playback_device=ACTIVE_PCM, bass_extension=descriptor) == ordinary
 
 
-
 def test_emit_gate_refuses_a_tweeter_without_its_highpass(monkeypatch) -> None:
-    # The refusal names the offending DAC output (1-based) so an operator/log has
-    # an honest hint. The mono 2-way preset puts the tweeter on DAC output 2.
+    # DAC outputs are counted from 1; the mono 2-way preset has its tweeter on 2.
     original = pipeline._driver_baseline_filter_chain
     monkeypatch.setattr(
         pipeline, "_driver_baseline_filter_chain", _hp_stripping(original)
@@ -321,7 +286,6 @@ def test_emit_gate_refuses_a_tweeter_without_its_highpass(monkeypatch) -> None:
 
 
 def test_emit_gate_logs_before_raising(monkeypatch, caplog) -> None:
-    # No silent failure: the block emits a structured event before raising.
     original = pipeline._driver_baseline_filter_chain
     monkeypatch.setattr(
         pipeline, "_driver_baseline_filter_chain", _hp_stripping(original)
@@ -338,8 +302,6 @@ def test_emit_gate_logs_before_raising(monkeypatch, caplog) -> None:
 @pytest.mark.parametrize("layout", ["mono", "stereo"])
 @pytest.mark.parametrize("way", [2, 3])
 def test_emit_gate_allows_protected_active_baseline(layout: str, way: int) -> None:
-    # A properly crossed-over active baseline (the real emitter output) passes the
-    # gate for every supported layout/way and returns YAML.
     yaml = emit_active_speaker_baseline_config(
         _preset(layout, way),
         playback_device=ACTIVE_PCM,
@@ -366,23 +328,8 @@ def test_baseline_correction_safety_gate(
         )
 
 
-# --- pipeline reference closure (#4) ------------------------------------------
-#
-# W6 hardware run 4 finding I: emit_active_speaker_program_config's pipeline
-# hardcoded a Mixer step
-# named split_active_{way}way, but its OWN mixer helper
-# (_emit_role_routed_mixer) named the mixer it emitted program_route_{way}way
-# -- CamillaDSP's SetConfig rejected every program-graph load with
-# "Use of missing mixer 'split_active_2way'". None of the predicates above
-# could have caught this: GraphView drops Mixer pipeline steps entirely
-# (it keeps only `type: Filter`) and never tracks the mixers: section at all, so every test in
-# this file up to here is blind to a mixer-name mismatch by construction.
-# pipeline_reference_closure_errors is the dedicated, independent primitive
-# that closes that hole; these tests pin it directly and at the
-# build-and-prove boundary of BOTH emitters that assemble their filters,
-# mixer, and pipeline from independent helper calls (program config and
-# baseline config).
-
+# CamillaDSP refuses a graph whose pipeline names a mixer that does not exist. The
+# predicates above cannot see that, because GraphView drops the Mixer steps.
 ROLE_CHANNELS = {"woofer": 0, "tweeter": 1}
 
 _CLOSED_GRAPH = {
@@ -402,9 +349,6 @@ def test_pipeline_reference_closure_errors_passes_a_closed_graph() -> None:
 
 
 def test_pipeline_reference_closure_errors_catches_the_w6_run4_shape() -> None:
-    # The exact regression: pipeline references split_active_2way, but mixers:
-    # defines program_route_2way instead (the pre-fix _emit_role_routed_mixer
-    # name).
     broken = {
         **_CLOSED_GRAPH,
         "mixers": {"program_route_2way": {"channels": {"in": 2, "out": 2}}},
@@ -422,9 +366,7 @@ def test_pipeline_reference_closure_errors_catches_dangling_filter() -> None:
 
 
 def test_pipeline_reference_closure_errors_reports_every_dangling_name_at_once() -> None:
-    # CamillaDSP's SetConfig only reports the FIRST missing reference (one
-    # fix-and-retry cycle at a time on real hardware); this primitive reports
-    # every dangling reference in a single pass.
+    # CamillaDSP reports only the first missing name.
     broken = {**_CLOSED_GRAPH, "mixers": {}, "filters": {}}
     errors = pipeline_reference_closure_errors(broken)
     assert len(errors) == 2
@@ -441,7 +383,7 @@ def test_assert_pipeline_references_closed_passes_the_real_program_config() -> N
         preset, role_channels=ROLE_CHANNELS, playback_device=ACTIVE_PCM,
         protection_sections_by_role=_program_protection(preset),
     )
-    _assert_pipeline_references_closed(_read_graph(yaml_text), preset)  # must not raise
+    _assert_pipeline_references_closed(_read_graph(yaml_text), preset)
 
 
 def test_assert_pipeline_references_closed_passes_the_real_baseline_config() -> None:
@@ -449,13 +391,10 @@ def test_assert_pipeline_references_closed_passes_the_real_baseline_config() -> 
     yaml_text = emit_active_speaker_baseline_config(
         preset, playback_device=ACTIVE_PCM
     )
-    _assert_pipeline_references_closed(_read_graph(yaml_text), preset)  # must not raise
+    _assert_pipeline_references_closed(_read_graph(yaml_text), preset)
 
 
 def test_build_and_prove_refuses_program_graph_with_dropped_mixer(monkeypatch) -> None:
-    """Mutated-graph negative: recreate the exact W6 run 4 regression by
-    renaming the program graph's OWN emitted mixer out from under the
-    pipeline's hardcoded split_active_2way reference."""
     original = emit_program._emit_role_routed_mixer
 
     def _renamed(*args, **kwargs):
@@ -473,9 +412,6 @@ def test_build_and_prove_refuses_program_graph_with_dropped_mixer(monkeypatch) -
 
 
 def test_build_and_prove_refuses_baseline_graph_with_dropped_mixer(monkeypatch) -> None:
-    """Mutated-graph negative for the baseline emitter: same shape as the
-    program-graph test above, applied to _emit_split_mixer (the mixer
-    _emit_baseline_pipeline's hardcoded Mixer step references)."""
     original = emit_baseline._emit_split_mixer
 
     def _renamed(*args, **kwargs):
@@ -490,11 +426,8 @@ def test_build_and_prove_refuses_baseline_graph_with_dropped_mixer(monkeypatch) 
 
 
 def test_program_config_mixer_is_named_split_active_not_program_route() -> None:
-    """Direct regression pin for the rename itself (W6 finding I): the
-    role-routed program mixer must share its NAME with the baseline split
-    mixer -- both because _emit_program_pipeline hardcodes that name, and because
-    jasper.active_speaker.environment's _ACTIVE_SPLIT_RE ecosystem contract
-    keys on it (see test_active_speaker_environment.py for that half)."""
+    """The program mixer must have the name of the baseline split mixer: the pipeline
+    and _ACTIVE_SPLIT_RE in jasper.active_speaker.environment both use it."""
     yaml_text = emit_active_speaker_program_config(
         _preset("mono", 2), role_channels=ROLE_CHANNELS, playback_device=ACTIVE_PCM,
         protection_sections_by_role=_program_protection(_preset("mono", 2)),
@@ -504,8 +437,6 @@ def test_program_config_mixer_is_named_split_active_not_program_route() -> None:
 
 
 def test_program_config_round_trips_through_camillas_own_check(tmp_path) -> None:
-    """Best-effort extra proof beyond the structural closure check above: round
-    -trip the emitted program YAML through CamillaDSP's OWN validator."""
     from jasper.camilla.apply import ValidationStatus, validate_camilla_config
 
     yaml_text = emit_active_speaker_program_config(
@@ -519,10 +450,6 @@ def test_program_config_round_trips_through_camillas_own_check(tmp_path) -> None
         pytest.skip("camilladsp binary not installed in this environment")
     assert result.status == ValidationStatus.VALID, result.stderr_tail
 
-
-# --------------------------------------------------------------------------- #
-# Hearing non-negotiable 1 — devices.volume_limit, at every DAC emitter
-# --------------------------------------------------------------------------- #
 
 _VOLUME_LIMIT_EMITTERS = [
     pytest.param(
@@ -554,8 +481,7 @@ _VOLUME_LIMIT_EMITTERS = [
 
 @pytest.mark.parametrize("emit", _VOLUME_LIMIT_EMITTERS)
 def test_every_emitter_writes_exactly_a_zero_volume_limit(emit: Callable[..., str]) -> None:
-    """Non-negotiable 1: no emitter can spell another limit, so the one line
-    is the same in every config JTS writes."""
+    """Hearing safety (non-negotiable 1): no emitter may write another limit."""
     text = emit()
     assert [line for line in text.splitlines() if "volume_limit" in line] == ["  volume_limit: 0.0"]
     assert yaml.safe_load(text)["devices"]["volume_limit"] == 0.0
@@ -577,9 +503,7 @@ _PARK_TEST_REAR_PAIR = _rear_pair("mono")[0]
     pytest.param(_PARK_TEST_REAR_PAIR, {"woofer": 0, "tweeter": 1, "woofer:rear": 2}, (), 3, id="3ch_rear_pair"),
 ])
 def test_a_program_take_may_park_a_role_only_by_naming_it(preset, role_channels, parked, capture_channels):
-    """Silence is a decision, never an omission: a role with no program channel
-    refuses unless the take names its targets as parked.
-    """
+    """A role with no program channel is refused, unless the take names it as parked."""
     emit = lambda: camilla_yaml.emit_active_speaker_program_config(
         preset, role_channels=role_channels, playback_device=ACTIVE_PCM,
         protection_sections_by_role=_program_protection(preset), parked_target_ids=parked,

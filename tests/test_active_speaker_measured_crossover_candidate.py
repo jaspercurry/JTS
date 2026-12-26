@@ -2,10 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Wave 4 (crossover measurement v2, §5.8): the new measured-crossover
-candidate — trims + optional delay/polarity — and its apply extension.
-"""
-
 from __future__ import annotations
 
 import pytest
@@ -82,9 +78,6 @@ def _candidate(
     )
 
 
-# --- MeasuredCrossoverAlignment validation ----------------------------------
-
-
 def test_alignment_defaults_to_absent():
     alignment = MeasuredCrossoverAlignment()
     assert alignment.delay_us is None
@@ -113,7 +106,6 @@ def test_alignment_rejects_delay_above_dsp_ceiling():
 
 
 def test_alignment_accepts_delay_at_dsp_ceiling():
-    # The 20 ms ceiling itself is admissible (boundary is inclusive).
     alignment = MeasuredCrossoverAlignment(
         delay_us=MAX_DSP_DELAY_US, delay_role="tweeter", polarity="keep"
     )
@@ -129,9 +121,6 @@ def test_alignment_rejects_unknown_polarity_vocabulary():
 def test_alignment_reuses_crossover_alignment_polarity_vocabulary():
     MeasuredCrossoverAlignment(delay_us=1.0, delay_role="tweeter", polarity=POLARITY_KEEP)
     MeasuredCrossoverAlignment(delay_us=1.0, delay_role="tweeter", polarity=POLARITY_INVERT)
-
-
-# --- MeasuredCrossoverCandidate validation ----------------------------------
 
 
 def test_candidate_requires_nonempty_program_id():
@@ -173,8 +162,8 @@ def test_candidate_rejects_delay_role_outside_preset_roles():
 
 
 def test_candidate_rejects_delay_role_ambiguous_across_regions():
-    # A 3-way's "mid" role sits between two crossover regions — a single
-    # relative-delay candidate cannot name it without ambiguity.
+    # A 3-way's "mid" sits between two crossover regions, so one delay cannot name
+    # its region.
     with pytest.raises(MeasuredCrossoverCandidateError) as excinfo:
         _candidate(
             preset=_three_way(),
@@ -194,9 +183,6 @@ def test_candidate_requires_nonempty_analysis():
             source_preset=_preset(),
             role_attenuations_db={"woofer": 0.0, "tweeter": 0.0},
         )
-
-
-# --- fingerprint sensitivity -------------------------------------------------
 
 
 def test_fingerprint_changes_with_delay_us():
@@ -257,9 +243,7 @@ def test_fingerprint_changes_with_program_id():
 
 
 def test_absent_alignment_fingerprint_differs_from_keep_alignment():
-    # "no alignment claim at all" is not the same evidence as "keep, 0 delay" —
-    # the fingerprint must distinguish a candidate that says nothing about
-    # alignment from one that positively asserts a zero/keep result.
+    # "Nothing said about alignment" and "keep, with 0 delay" are different evidence.
     trims_only = _candidate()
     zero_keep = _candidate(
         alignment=MeasuredCrossoverAlignment(
@@ -267,9 +251,6 @@ def test_absent_alignment_fingerprint_differs_from_keep_alignment():
         )
     )
     assert trims_only.fingerprint != zero_keep.fingerprint
-
-
-# --- from_mapping round trip + tamper rejection ------------------------------
 
 
 def test_from_mapping_round_trips():
@@ -312,9 +293,6 @@ def test_from_mapping_rejects_malformed_field(field, bad_value, code):
     with pytest.raises(MeasuredCrossoverCandidateError) as excinfo:
         MeasuredCrossoverCandidate.from_mapping(raw)
     assert excinfo.value.code == code
-
-
-# --- linearization field (#1668 PR-C) ---------------------------------------
 
 
 def test_linearization_defaults_to_empty_dict():
@@ -362,9 +340,6 @@ def test_linearization_participates_in_the_fingerprint():
 
 
 def test_linearization_tampering_trips_the_tamper_check():
-    """Verified, not assumed: mutating the persisted linearization payload
-    without updating the fingerprint must be caught by from_mapping's
-    exact-JSON re-derivation, the SAME mechanism every other field uses."""
     candidate = _candidate(linearization={"woofer": {"filters": [], "target_level_db": -20.0}})
     raw = dict(candidate.to_dict())
     tampered = dict(raw)
@@ -383,10 +358,7 @@ def test_linearization_must_be_a_mapping():
 
 
 def test_linearization_must_be_exact_json_data():
-    """Mirrors `analysis`'s own JSON-purity contract —
-    a numpy array (or any non-JSON value) anywhere inside linearization
-    must be refused at construction time, not silently accepted and only
-    fail later when something tries to persist it."""
+    """Refuse the numpy array here, not later when something saves the candidate."""
     import numpy as np
 
     with pytest.raises(MeasuredCrossoverCandidateError) as excinfo:
@@ -395,10 +367,10 @@ def test_linearization_must_be_exact_json_data():
 
 
 def test_empty_linearization_is_omitted_from_the_fingerprinted_core():
-    """Hand-built core, so a bug in how ``_core()`` omits the key cannot hide:
-    an empty optional field leaves the fingerprint unchanged."""
+    """The core is written by hand, so that a bug in how ``_core()`` drops the key
+    cannot hide."""
 
-    candidate = _candidate()  # linearization defaults to {}
+    candidate = _candidate()  # its linearization is {}
     core = {
         "schema_version": SCHEMA_VERSION,
         "kind": CANDIDATE_KIND,
@@ -493,7 +465,7 @@ def test_the_document_vocabulary_refuses_gains_and_shapes_above_the_bounds(filte
     (lambda: _one_sided_stereo_cardioid()[0], False), (_preset, False),
 ])
 def test_rear_calibration_needs_every_side_to_be_a_cabinet(preset, admitted):
-    """One document drives every side's cabinet (ADR-0481)."""
+    """One document drives the cabinet of every side (ADR-0481)."""
     if admitted:
         assert _candidate(preset=preset(), rear_calibration=_rear_document()).rear_calibration
         return
@@ -529,9 +501,8 @@ def test_invalid_bass_descriptor_keeps_its_field_code():
 
 
 def test_exclusion_evidence_tampering_trips_the_tamper_check():
-    """A NON-empty ``exclusion_evidence`` is fingerprinted, so the recorded
-    reason for refusing to correct a band cannot be edited out of — or
-    narrowed inside — a persisted candidate."""
+    """The recorded reason not to correct a band must not be cut or narrowed in a
+    saved candidate."""
     evidence = {
         "phase": "cloud_measure",
         "excluded_bands_hz": [[8000.0, 9400.0]],
@@ -558,8 +529,7 @@ def test_exclusion_evidence_tampering_trips_the_tamper_check():
 
 
 def test_to_dict_writes_every_optional_field_even_when_empty():
-    """``from_mapping`` requires every key; ``_core()`` (the fingerprint
-    input) still omits the empty ones."""
+    """``from_mapping`` needs every key; ``_core()`` drops the empty ones."""
     raw = _candidate().to_dict()
     assert {key: raw[key] for key in _OPTIONAL_FIELD_TYPES} == {
         key: empty() for key, empty in _OPTIONAL_FIELD_TYPES.items()
@@ -568,9 +538,6 @@ def test_to_dict_writes_every_optional_field_even_when_empty():
         "schema_version", "kind", "program_id", "analysis", "source_preset",
         "role_attenuations_db", "alignment", "fingerprint",
     } | set(_OPTIONAL_FIELD_TYPES)
-
-
-# --- room_correction --------------------------------------------------------
 
 
 def _room_basis(**overrides: object) -> dict:
@@ -587,7 +554,6 @@ def _mono_side(*filters: dict) -> dict:
 
 
 def _room_correction(**overrides: object) -> dict:
-    """A valid mono room set: two cuts, no boost, ceiling inside the clamp."""
     return {
         "sides": _mono_side(
             {"freq": 45.0, "q": 3.0, "gain": -4.0},
@@ -640,8 +606,7 @@ def _room_correction(**overrides: object) -> dict:
     ],
 )
 def test_room_correction_refuses_a_set_of_the_wrong_shape(layout, overrides):
-    """The persistence boundary re-checks shape and the record's own sums, so a
-    set edited after the door cannot reach an apply."""
+    """A set that somebody edited after the door must not reach an apply."""
     with pytest.raises(MeasuredCrossoverCandidateError) as excinfo:
         _candidate(
             preset=_preset(layout), room_correction=_room_correction(**overrides),
@@ -673,8 +638,7 @@ def test_non_empty_room_correction_is_fingerprinted_and_tamper_protected():
     assert reopened.room_correction == _room_correction()
     assert reopened.fingerprint == corrected.fingerprint
 
-    # Dropping one filter leaves a set that still passes every limit, so what
-    # refuses is the fingerprint, not the validator.
+    # The shorter set still passes every limit, so only the fingerprint refuses it.
     trimmed = {
         **raw,
         "room_correction": _room_correction(
@@ -711,9 +675,6 @@ def test_from_mapping_rejects_non_mapping_room_correction():
     assert excinfo.value.code == "room_correction_malformed"
 
 
-# --- effective_preset / driver_corrections: backward-compat trims-only ------
-
-
 def test_absent_alignment_preset_is_unchanged():
     candidate = _candidate()
     assert effective_preset(candidate) is candidate.source_preset
@@ -726,9 +687,6 @@ def test_absent_alignment_corrections_are_trims_only():
         "woofer": {"gain_db": 0.0, "delay_ms": 0.0, "inverted": False},
         "tweeter": {"gain_db": -3.5, "delay_ms": 0.0, "inverted": False},
     }
-
-
-# --- effective_preset / driver_corrections: alignment present ---------------
 
 
 def test_alignment_writes_delay_into_region_fields():
@@ -764,8 +722,7 @@ def test_alignment_invert_flips_region_upper_polarity():
 
 
 def test_alignment_invert_twice_returns_to_non_inverted():
-    # Region polarity is a persisted claim, not a running toggle: inverting an
-    # already-inverted region's *source* preset flips it back.
+    # "invert" is relative to the source preset, whose region is already inverted.
     raw = _two_way_preset()
     raw["crossover_regions"][0]["upper_polarity"] = "inverted"
     already_inverted = ActiveSpeakerPreset.from_mapping(raw)
@@ -780,8 +737,7 @@ def test_alignment_invert_twice_returns_to_non_inverted():
 
 
 def test_alignment_on_lower_driver_still_flips_upper_polarity():
-    # polarity always describes the region's upper (tweeter) driver, whichever
-    # driver actually carries the timing delay.
+    # Polarity always means the region's upper driver, whichever driver has the delay.
     candidate = _candidate(
         alignment=MeasuredCrossoverAlignment(
             delay_us=50.0, delay_role="woofer", polarity="invert"
@@ -813,9 +769,6 @@ def test_driver_corrections_delay_only_on_named_role():
     }
 
 
-# --- camilla_yaml emission ---------------------------------------------------
-
-
 def test_compile_emits_single_delay_filter_with_ms_conversion():
     candidate = _candidate(
         alignment=MeasuredCrossoverAlignment(
@@ -828,10 +781,8 @@ def test_compile_emits_single_delay_filter_with_ms_conversion():
         "type": "Delay",
         "parameters": {"delay": 0.34, "unit": "ms"},
     }
-    # The un-delayed driver keeps an explicit zero Delay filter (unchanged
-    # emitter shape) — never a second, alternate emission path.
+    # The other driver keeps an explicit zero Delay filter.
     assert parsed["filters"]["as_woofer_delay"]["parameters"]["delay"] == 0.0
-    # Exactly one Delay filter definition per role — no duplicate lane.
     delay_filters = [
         name for name, spec in parsed["filters"].items() if spec.get("type") == "Delay"
     ]
@@ -851,9 +802,7 @@ def test_compile_emits_inversion_via_gain_not_mixer_no_double_inversion():
     assert parsed["filters"]["as_tweeter_baseline_gain"]["parameters"]["inverted"] is True
     assert parsed["filters"]["as_woofer_baseline_gain"]["parameters"]["inverted"] is False
 
-    # The split mixer never inverts: the tweeter output's mixer source is NOT
-    # also inverted, or the two inversions would cancel to a net non-inversion
-    # (the double-inversion regression this module's docstring calls out).
+    # An inversion in the mixer too would cancel the one in the gain filter.
     tweeter_index = next(
         output.index
         for output in preset.channel_map.outputs
@@ -872,11 +821,7 @@ def test_compile_emits_trims():
     assert parsed["filters"]["as_tweeter_baseline_gain"]["parameters"]["gain"] == -6.0
 
 
-# --- compile threads candidate.linearization (#1668 PR-D) -------------------
-
-
 def test_compile_without_linearization_emits_no_stage():
-    """A plain trims candidate (linearization={}) emits no linearization filter."""
     candidate = _candidate()
     assert candidate.linearization == {}
     yaml_text = compile_candidate_config(candidate, playback_device="hw:ActiveDAC")
@@ -919,7 +864,6 @@ def test_compile_with_linearization_emits_the_reduced_filters():
     assert parsed["filters"]["as_tweeter_linearization_peak_1"]["parameters"]["freq"] == (
         pytest.approx(4063.6)
     )
-    # Positioned in the pipeline names before the delay/gain/limiter tail.
     for step in parsed["pipeline"]:
         if step.get("channels") == [1]:
             assert step["names"].index("as_tweeter_linearization_shelf") < step["names"].index(
@@ -928,10 +872,7 @@ def test_compile_with_linearization_emits_the_reduced_filters():
 
 
 def test_compile_linearization_reduction_drops_the_rich_fit_fields():
-    """compile_candidate_config must reduce the rich LinearizationFit shape
-    down to {biquad_type, freq, q, gain} -- fit_band_hz/residuals/reason_
-    summary/mic_tier/etc. are candidate evidence, never emitter input, and
-    must never leak into the CamillaDSP YAML."""
+    """The fit fields are evidence, never input of the emitter."""
     payload = {
         "woofer": {
             "role": "woofer",
@@ -947,9 +888,6 @@ def test_compile_linearization_reduction_drops_the_rich_fit_fields():
     assert "fit_band_hz" not in yaml_text
     assert "residual_rms_db" not in yaml_text
     assert "mic_tier" not in yaml_text
-
-
-# --- proofs of the compiled graph -------------------------------------------
 
 
 def test_prove_candidate_config_passes_for_a_correctly_compiled_graph():
@@ -1005,7 +943,7 @@ def test_every_candidate_graph_must_keep_the_volume_ceiling(delay_role, limit, c
 
 
 def test_high_precision_delay_round_trips_the_proof():
-    # A value where round(µs/1000, 6) and one ``fmt`` pass quantize differently.
+    # round(us / 1000, 6) and one ``fmt`` pass give different values here.
     delay_us = 11382.15006948647
     quantized = quantized_delay_ms(delay_us)
     assert quantized == float(fmt(delay_us / 1000.0)) != float(fmt(round(delay_us / 1000.0, 6)))
@@ -1015,9 +953,6 @@ def test_high_precision_delay_round_trips_the_proof():
 
 
 def test_randomized_delay_sweep_never_trips_the_proof():
-    # Deterministic-seed sweep over the full 0–20 ms DSP range: every
-    # candidate built through the production compile path must prove clean —
-    # zero quantization mismatches between fold and proof.
     import random
 
     rng = random.Random(20260718)
@@ -1036,9 +971,8 @@ def test_randomized_delay_sweep_never_trips_the_proof():
 def test_prove_candidate_config_rejects_unprotected_tweeter():
     candidate = _candidate()
     yaml_text = compile_candidate_config(candidate, playback_device="hw:ActiveDAC")
-    # Strip the tweeter's protective high-pass filter reference from its
-    # pipeline step (simulating an emitter drift the graph_safety proof must
-    # catch independently of camilla_yaml's own internal emit gate).
+    # Drop the tweeter's protective high-pass. The proof must catch it without the
+    # emit gate of camilla_yaml.
     tampered = yaml_text.replace(
         "as_tweeter_woofer_tweeter_hp, as_tweeter_delay", "as_tweeter_delay"
     )
@@ -1046,7 +980,3 @@ def test_prove_candidate_config_rejects_unprotected_tweeter():
     with pytest.raises(MeasuredCrossoverCandidateError) as excinfo:
         prove_candidate_config(candidate, tampered)
     assert excinfo.value.code == "tweeter_unprotected"
-
-
-# --- trim decision ----------------------------------------------------------
-

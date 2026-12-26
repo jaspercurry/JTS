@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for jasper.web._common helpers."""
 from __future__ import annotations
 from jasper.control import service_restart
 
@@ -19,10 +18,6 @@ from jasper.web import _common, chrome
 
 
 class _FakeHandler:
-    """Minimal stand-in for a BaseHTTPRequestHandler. Captures the
-    response line, headers, and body so tests can assert on the exact
-    wire bytes that would have been written."""
-
     def __init__(self, cookies: str = "") -> None:
         self.headers = Message()
         if cookies:
@@ -45,8 +40,6 @@ class _FakeHandler:
         assert self._status is not None
         self._ended = True
 
-    # --- assertions used in tests ---
-
     def header_values(self, name: str) -> list[str]:
         return [v for n, v in self._headers if n.lower() == name.lower()]
 
@@ -64,11 +57,6 @@ def _json_request(
         handler.headers["Content-Length"] = content_length
     handler.rfile = BytesIO(body)
     return handler
-
-
-# ----------------------------------------------------------------------
-# Bounded JSON object body
-# ----------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -165,11 +153,6 @@ def test_read_json_object_requires_positive_cap():
         _common.read_json_object(_json_request(), max_bytes=0)
 
 
-# ----------------------------------------------------------------------
-# Cookie parsing
-# ----------------------------------------------------------------------
-
-
 def test_read_request_cookies_handles_no_header():
     h = _FakeHandler()
     assert _common._read_request_cookies(h) == {}
@@ -188,16 +171,9 @@ def test_read_request_cookies_parses_multiple_with_whitespace():
 
 
 def test_read_request_cookies_skips_malformed_entry():
-    # Empty name entries (trailing semicolon, double semicolon) are
-    # dropped — common artifact of cookie editors. The valid pair must
-    # still come through.
+    # Cookie editors leave empty entries behind.
     h = _FakeHandler(cookies="; jts_flash=x;;")
     assert _common._read_request_cookies(h) == {"jts_flash": "x"}
-
-
-# ----------------------------------------------------------------------
-# Flash cookie
-# ----------------------------------------------------------------------
 
 
 def test_read_flash_returns_empty_when_unset():
@@ -212,11 +188,10 @@ def test_read_flash_urldecodes_value():
 
 
 def test_read_flash_tolerates_malformed_encoding():
-    # Truncated %-escape — must not raise, must not feed garbage into
-    # the page template.
+    # A cut %-escape.
     h = _FakeHandler(cookies="jts_flash=bad%E0")
     out = _common.read_flash(h)
-    assert isinstance(out, str)  # tolerated, not raised
+    assert isinstance(out, str)
 
 
 def test_send_see_other_sets_flash_cookie_with_correct_shape():
@@ -228,7 +203,6 @@ def test_send_see_other_sets_flash_cookie_with_correct_shape():
     cookies = h.set_cookies()
     assert len(cookies) == 1
     cookie = cookies[0]
-    # Required attributes for the flash cookie's contract:
     assert cookie.startswith("jts_flash=ok%3ASaved.")
     assert "Path=/" in cookie
     assert "Max-Age=15" in cookie
@@ -243,8 +217,7 @@ def test_send_see_other_omits_set_cookie_when_no_flash():
 
 
 def test_send_see_other_emits_cache_control_no_store():
-    # Without no-store, browsers may cache the 303 and back-navigation
-    # can replay a stale state.
+    # A cached 303 could show an old state on back-navigation.
     h = _FakeHandler()
     _common.send_see_other(h, "./", flash="ok")
     assert h.header_values("Cache-Control") == ["no-store"]
@@ -254,7 +227,7 @@ def test_send_see_other_urlencodes_special_characters_in_flash():
     h = _FakeHandler()
     _common.send_see_other(h, "./", flash="Saved 100%; ready.")
     cookie = h.set_cookies()[0]
-    # `;` is a cookie separator — must be encoded. So must spaces.
+    # `;` separates cookies.
     assert "Saved%20100%25%3B%20ready." in cookie
 
 
@@ -323,7 +296,7 @@ def test_an_env_edit_keeps_what_another_writer_added(tmp_path):
 
     edit({"MINE": "new", "OTHER_FILE": "3"})
     assert read_env_file(str(path)) == {"MINE": "new", "THEIRS": "2"}
-    # One edited view over two files: a key of the other file leaves this one.
+    # One edited view covers two files, so each call takes only its own keys.
     edit({"MINE": "new", "OTHER_FILE": "3"}, belongs=lambda key: key == "OTHER_FILE")
     assert read_env_file(str(path)) == {"OTHER_FILE": "3"}
     edit({}, belongs=lambda key: key == "OTHER_FILE")
@@ -339,11 +312,6 @@ def test_an_env_edit_repairs_a_file_that_reads_as_empty(tmp_path):
     assert read_env_file(str(path)) == {"THEIRS": "a\ufffd", "MINE": "new"}
 
 
-# ----------------------------------------------------------------------
-# CSRF: cookie minting + verification
-# ----------------------------------------------------------------------
-
-
 def test_begin_request_mints_csrf_when_cookie_absent():
     h = _FakeHandler()
     ctx = _common.begin_request(h)
@@ -352,7 +320,7 @@ def test_begin_request_mints_csrf_when_cookie_absent():
 
 
 def test_begin_request_reuses_valid_existing_csrf_cookie():
-    existing = "abc-DEF_123" + "x" * 24  # 35 chars, valid alphabet
+    existing = "abc-DEF_123" + "x" * 24  # 35 characters, all valid
     h = _FakeHandler(cookies=f"jts_csrf={existing}")
     ctx = _common.begin_request(h)
     assert ctx["csrf_token"] == existing
@@ -360,7 +328,6 @@ def test_begin_request_reuses_valid_existing_csrf_cookie():
 
 
 def test_begin_request_replaces_invalid_existing_csrf_cookie():
-    # 8 chars — too short, doesn't pass _is_valid_token; must mint new.
     h = _FakeHandler(cookies="jts_csrf=abc")
     ctx = _common.begin_request(h)
     assert ctx["csrf_token"] != "abc"
@@ -399,16 +366,13 @@ def test_guard_mutating_request_returns_false_when_form_field_missing():
 
 
 def test_guard_mutating_request_returns_false_when_both_invalid():
-    # Two short strings happen to compare_digest-equal but they shouldn't
-    # pass our shape gate.
+    # Equal strings, but too short to be a token.
     h = _FakeHandler(cookies="jts_csrf=abc")
     assert _common.guard_mutating_request(h, {_common.CSRF_FORM_FIELD: "abc"}) is False
 
 
 def test_guard_mutating_request_accepts_token_via_x_csrf_token_header():
-    """For JS-driven POSTs (fetch with no body / JSON body) where a
-    hidden form field is awkward, the token can ride on the
-    X-CSRF-Token header."""
+    """For a fetch POST with no form body."""
     token = "z" * 64
     h = _FakeHandler(cookies=f"jts_csrf={token}")
     h.headers["X-CSRF-Token"] = token
@@ -431,14 +395,12 @@ def test_csrf_meta_html_escapes_token():
 
 
 def test_csrf_field_html_escapes_token_value():
-    # Defense-in-depth — secrets.token_urlsafe never produces HTML-active
-    # chars, but if the cookie was poisoned by a man-in-the-middle the
-    # rendered value must not break out of the input.
+    # secrets.token_urlsafe never makes such a value, but a poisoned cookie can.
     bad = 'x" onclick="alert(1)'
     out = _common.csrf_field_html(bad)
     assert "&quot;" in out
-    assert "alert(1)" in out  # the text survives, just escaped
-    assert '" onclick="' not in out  # but the attribute injection doesn't
+    assert "alert(1)" in out
+    assert '" onclick="' not in out
 
 
 def test_reject_csrf_sends_403():
@@ -446,11 +408,6 @@ def test_reject_csrf_sends_403():
     _common.reject_csrf(h)
     assert h._status == http.HTTPStatus.FORBIDDEN
     assert h.header_values("Cache-Control") == ["no-store"]
-
-
-# ----------------------------------------------------------------------
-# Unified HTML response
-# ----------------------------------------------------------------------
 
 
 def test_send_html_response_emits_no_store():
@@ -462,7 +419,7 @@ def test_send_html_response_emits_no_store():
 
 def test_send_html_response_sets_csrf_cookie_on_first_render():
     h = _FakeHandler()
-    _common.begin_request(h)  # mints new token → marks for set-cookie
+    _common.begin_request(h)
     _common.send_html_response(h, b"x")
     cookies = h.set_cookies()
     assert len(cookies) == 1
@@ -476,7 +433,7 @@ def test_send_html_response_does_not_resend_csrf_on_subsequent_render():
     h = _FakeHandler(cookies=f"jts_csrf={token}")
     _common.begin_request(h)
     _common.send_html_response(h, b"x")
-    assert h.set_cookies() == []  # nothing to set — cookie already there
+    assert h.set_cookies() == []
 
 
 def test_send_html_response_clears_flash_cookie_when_one_was_read():
@@ -490,19 +447,11 @@ def test_send_html_response_clears_flash_cookie_when_one_was_read():
 
 
 def test_send_html_response_works_without_begin_request_context():
-    # Defensive: if a wizard hasn't migrated yet and calls
-    # send_html_response without begin_request first, it should still
-    # produce a valid response (just no CSRF cookie, no flash clear).
     h = _FakeHandler()
     _common.send_html_response(h, b"x", status=200)
     assert h._status == 200
     assert h.header_values("Cache-Control") == ["no-store"]
     assert h.set_cookies() == []
-
-
-# ----------------------------------------------------------------------
-# Canonical JSON response
-# ----------------------------------------------------------------------
 
 
 def test_send_json_response_preserves_default_serialization_and_headers():
@@ -529,14 +478,7 @@ def test_send_json_response_serialization_failure_emits_nothing():
     assert h.wfile.getvalue() == b""
 
 
-# ----------------------------------------------------------------------
-# systemd restarts
-# ----------------------------------------------------------------------
-
-
 def test_restart_systemd_units_routes_through_broker_no_block(monkeypatch):
-    # WS1 Phase 3: restart_systemd_units delegates to jasper-control's restart
-    # broker (manage_units) instead of shelling out to systemctl directly.
     calls = []
 
     def fake_manage(*units, **kwargs):
@@ -564,9 +506,8 @@ def test_restart_systemd_units_routes_through_broker_no_block(monkeypatch):
 def test_restart_systemd_units_reports_a_refused_restart(
     monkeypatch, broker_ok, expected,
 ):
-    """A refusal — broker down, unit not allowlisted, polkit denial — has to
-    reach the saver, or ~30 wizard saves answer "Saved, restarting" for a
-    restart that never happened."""
+    """A refusal must reach the page, or it says "Saved, restarting" about a restart
+    that never happened."""
     monkeypatch.setattr(
         service_restart, "manage_units", lambda *units, **kwargs: {"ok": broker_ok},
     )
@@ -605,18 +546,11 @@ def test_voice_restart_reports_its_decision(monkeypatch, provider, parked, reaso
         assert options["verb"] == "restart" and options["no_block"] is True
 
 
-# ----------------------------------------------------------------------
-# Canonical design system (canonical_page)
-# ----------------------------------------------------------------------
-
-
 def test_canonical_page_links_shared_stylesheet_with_cache_bust():
     out = chrome.canonical_page("Sound", "<main></main>").decode()
     assert out.startswith("<!doctype html>")
-    # Links the shared stylesheet, cache-busted by a version token.
     assert 'rel="stylesheet"' in out
     assert "/assets/app.css?v=" in out
-    # Does NOT inline obsolete per-page wrapper CSS.
     assert "max-width: 620px" not in out
 
 
@@ -650,21 +584,15 @@ def test_canonical_page_links_page_stylesheet_with_cache_bust():
     assert 'rel="stylesheet" href="/assets/system-status/system.css?v=' in out
 
 
-# ----------------------------------------------------------------------
-# Canonical header (the shared .app-header top bar)
-# ----------------------------------------------------------------------
-
-
 def test_canonical_header_renders_app_header_with_back_and_title():
     out = chrome.canonical_header("Speaker name")
     assert 'class="app-header"' in out
     assert '<h1 class="app-header__title">Speaker name</h1>' in out
-    # Back affordance: an icon-button linking home, drawn from the shared sprite.
     assert 'class="icon-button"' in out
     assert 'href="/"' in out
     assert 'aria-label="Home"' in out
     assert '<use href="#icon-back">' in out
-    # Default right slot is an empty placeholder so the 3-col grid stays balanced.
+    # The empty slot keeps the 3-column grid balanced.
     assert out.count("<span></span>") == 1
 
 
@@ -674,7 +602,6 @@ def test_canonical_header_escapes_title_and_back_attrs():
     )
     assert "<script>" not in out
     assert "&lt;script&gt;x&lt;/script&gt;" in out
-    # Attribute-injection via back_href / back_label must be neutralised.
     assert '"/evil' not in out
     assert "&quot;/evil" in out
     assert "&lt;b&gt;L&lt;/b&gt;" in out
@@ -691,7 +618,6 @@ def test_canonical_header_places_right_html_in_right_slot():
         "T", right_html='<button class="btn">Edit</button>',
     )
     assert '<button class="btn">Edit</button>' in out
-    # The supplied right_html replaces the empty placeholder.
     assert "<span></span>" not in out
 
 
@@ -714,11 +640,6 @@ def test_safe_back_href_accepts_local_paths_with_query():
 )
 def test_safe_back_href_rejects_non_local_or_obfuscated_values(raw):
     assert chrome.safe_back_href(raw, default="/fallback/") == "/fallback/"
-
-
-# ----------------------------------------------------------------------
-# Canonical banner (the shared .banner flash)
-# ----------------------------------------------------------------------
 
 
 def test_canonical_banner_blank_renders_nothing():
@@ -749,26 +670,19 @@ def test_canonical_banner_escapes_message():
     assert "&lt;script&gt;" in out
 
 
-# ----------------------------------------------------------------------
-# Token shape validation
-# ----------------------------------------------------------------------
-
-
 @pytest.mark.parametrize("value, expected", [
-    ("", False),               # empty
-    ("short", False),          # too short
-    ("a" * 31, False),         # 31 < 32
-    ("a" * 32, True),          # min length
-    ("a" * 128, True),         # max length
-    ("a" * 129, False),        # over max
-    ("abc.def", False),        # `.` not in alphabet
-    ("abc def", False),        # whitespace
-    ("a" * 32 + "-_", True),   # 34 chars, alphabet ok, length ok
-    ("a" * 32 + "%!", False),  # 34 chars, alphabet invalid
-    ("-_" * 16, True),         # all-alphabet
-    ("é" * 32, False),         # Unicode-alnum but non-ASCII: compare_digest
-                               # raises TypeError on it, so it must never
-                               # reach the compare
+    ("", False),
+    ("short", False),
+    ("a" * 31, False),
+    ("a" * 32, True),  # minimum
+    ("a" * 128, True),  # maximum
+    ("a" * 129, False),
+    ("abc.def", False),  # `.` is not in the alphabet
+    ("abc def", False),
+    ("a" * 32 + "-_", True),
+    ("a" * 32 + "%!", False),
+    ("-_" * 16, True),
+    ("é" * 32, False),  # isalnum() accepts it, but compare_digest raises
 ])
 def test_is_valid_token_shape(value, expected):
     assert _common._is_valid_token(value) is expected
@@ -794,12 +708,7 @@ def test_local_web_host_prefers_mdns_and_rejects_raw_ips():
 
 
 def test_pair_banner_renders_on_each_wizard_page(monkeypatch):
-    """The §7.5 interface contract, pinned for the two f-string pages
-    (voice, wake): banner present while a bonded follower, absent when
-    solo, and never a literal brace leak. sound (string concatenation)
-    and correction (header +=) use mechanisms that cannot brace-leak;
-    their renders need heavy state objects, so they are covered by the
-    live deploy check rather than forced through fixtures here."""
+    """These pages are f-strings, so a brace mistake would show in the page text."""
     import jasper.web._common as common
 
     def render_all():
@@ -822,14 +731,7 @@ def test_pair_banner_renders_on_each_wizard_page(monkeypatch):
         assert "stereo pair" not in body, name
 
 
-# ----------------------------------------------------------------------
-# read_form — body bound + malformed Content-Length guard
-# ----------------------------------------------------------------------
-
-
 class _FormHandler:
-    """Minimal handler exposing headers + rfile for read_form()."""
-
     def __init__(self, body: bytes, content_length: str | None) -> None:
         self.headers = Message()
         if content_length is not None:
@@ -849,7 +751,6 @@ def test_read_form_returns_empty_on_missing_content_length():
 
 
 def test_read_form_returns_empty_on_non_numeric_content_length():
-    # Previously int("garbage") crashed the handler.
     h = _FormHandler(b"name=x", "garbage")
     assert _common.read_form(h) == {}
 
@@ -858,7 +759,7 @@ def test_read_form_rejects_oversized_body_without_reading():
     over = str(_common.MAX_FORM_BODY_BYTES + 1)
     h = _FormHandler(b"name=x", over)
     assert _common.read_form(h) == {}
-    # Body was not consumed — the hostile Content-Length never triggered a read.
+    # The body must stay unread, whatever length it claims.
     assert h.rfile.tell() == 0
 
 

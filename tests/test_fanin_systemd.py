@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Lock down the jasper-fanin.service systemd unit shape."""
 from __future__ import annotations
 
 import re
@@ -35,19 +34,15 @@ def test_unit_file_exists():
 @pytest.mark.parametrize(
     ("key", "expected"),
     [
-        # With Type=simple systemd ignores READY=1/WATCHDOG=1 — silently
-        # disabling the watchdog.
+        # systemd ignores READY=1 and WATCHDOG=1 under Type=simple.
         pytest.param("Type", "notify", id="type_notify_for_sd_notify_contract"),
         pytest.param("WatchdogSec", "30s", id="watchdog_sec_set"),
-        # -800 sits between Camilla (-900, silence-critical) and the AEC
-        # bridge (-700, capture-critical) on the OOM kill ladder.
         pytest.param(
             "OOMScoreAdjust",
             "-800",
             id="oom_score_adj_between_camilla_and_aec_bridge",
         ),
-        # Stage 2 audio-protection cgroup (MemorySwapMax=0) shields the work
-        # loop's pages from zram decompression jitter on a 1 GB Pi 5.
+        # This slice has MemorySwapMax=0, so zram never delays the work loop.
         pytest.param("Slice", "jts-audio.slice", id="slice_assignment"),
     ],
 )
@@ -59,17 +54,8 @@ def test_unit_field_value(key, expected):
     )
 
 
-# The config-fault -> park contract covers the whole fan-in environment parse
-# plus Ring A attach geometry faults. tests/test_systemd_hardening.py pins the
-# exit-78 fence; Rust tests pin config errors and transient runtime errors to
-# their separate exit paths.
-
-
 def test_sched_fifo_and_mlockall_settings():
-    """Real-time scheduling: SCHED_FIFO at priority 30 +
-    LimitMEMLOCK=infinity (the latter lets in-process mlockall
-    succeed even when systemd's per-unit default RLIMIT_MEMLOCK
-    is too small for the daemon's stacks + audio buffers)."""
+    """mlockall fails under systemd's default RLIMIT_MEMLOCK."""
     unit = _read_unit()
     assert _value_for(unit, "CPUSchedulingPolicy") == "fifo"
     assert _value_for(unit, "CPUSchedulingPriority") == "30"
@@ -77,16 +63,12 @@ def test_sched_fifo_and_mlockall_settings():
 
 
 def test_rt_runtime_bounded_by_limit_rttime():
-    """Every FIFO unit caps RT-thread runaway with LimitRTTIME (audio-latency
-    foundation G4)."""
     unit = _read_unit()
     assert _value_for(unit, "CPUSchedulingPolicy") == "fifo"
     assert _value_for(unit, "LimitRTTIME") == "200000"
 
 
 def test_runtime_directory():
-    """`RuntimeDirectory=jasper-fanin` makes systemd create
-    /run/jasper-fanin/ on start and remove it on stop."""
     unit = _read_unit()
     values = _values_for(unit, "RuntimeDirectory")
     assert values == ("jasper-fanin",), (
@@ -96,9 +78,7 @@ def test_runtime_directory():
 
 
 def test_environment_files():
-    """Config-file chain matches the voice / AEC daemons:
-    /etc/jasper/jasper.env (system-wide, required) then an
-    optional wizard-owned file (`-` prefix = optional)."""
+    """A `-` before the path makes the file optional."""
     unit = _read_unit()
     env_files = [
         line.strip().split("=", 1)[1]
@@ -108,23 +88,18 @@ def test_environment_files():
     assert "/etc/jasper/jasper.env" in env_files, (
         "jasper-fanin.service must source /etc/jasper/jasper.env"
     )
-    # Optional wizard file with the `-` prefix (= no error if missing).
     assert any(
         ef.startswith("-") and "fanin.env" in ef for ef in env_files
     ), "jasper-fanin.service must reference an optional fanin.env wizard file"
 
 
 def test_no_inline_environment_overrides_the_operator_env_file():
-    """systemd applies env in file order, so an `Environment=` literal here
-    would beat /etc/jasper/jasper.env, the documented operator seam. The
-    daemon's own compiled defaults are the bottom layer instead."""
+    """An `Environment=` line would win over /etc/jasper/jasper.env, which the
+    operator edits. The daemon has its own defaults."""
     assert _values_for(_read_unit(), "Environment") == ()
 
 
 def test_exec_start_points_at_installed_binary():
-    """`ExecStart=/opt/jasper/bin/jasper-fanin` matches where
-    install.sh's build_install_jasper_fanin installs the release
-    binary."""
     unit = _read_unit()
     commands = _assignments_for(unit, "ExecStart")
     assert commands == ("/opt/jasper/bin/jasper-fanin",), (
@@ -135,11 +110,8 @@ def test_exec_start_points_at_installed_binary():
 
 
 def test_combo_gated_pitch_neutralize_exec_stop_post():
-    """The combo-mode host-clock belt-and-braces (C6): on SIGKILL / OOM /
-    watchdog abort — which skip the daemon's in-process pitch neutralize — the
-    unit must reset the gadget's "Capture Pitch 1000000" ctl to neutral, but
-    ONLY when THIS daemon is the configured clock owner.
-    """
+    """SIGKILL, the OOM killer and the watchdog skip the daemon's own reset of the
+    gadget's "Capture Pitch 1000000" control, so the unit must do it."""
     unit = _read_unit()
     commands = _assignments_for(unit, "ExecStopPost")
     assert len(commands) == 1, (
@@ -147,13 +119,11 @@ def test_combo_gated_pitch_neutralize_exec_stop_post():
         "for the combo-mode host-clock (C6)."
     )
     val = commands[0]
-    # Best-effort (leading `-`): a missing card / combo-off must not fail stop.
+    # The leading `-` means that a failure does not fail the stop.
     assert val.startswith("-"), (
         "the ExecStopPost must be best-effort (leading `-`) so a missing gadget "
         f"card can't fail the unit stop. Got {val!r}"
     )
-    # It invokes the shipped helper at its installed path — NOT an inline sh -c
-    # (defect E: the inline form's `${card%%,*}` collided with systemd's `%%`).
     assert val.lstrip("-").strip() == "/usr/local/sbin/jasper-fanin-pitch-neutralize", (
         "the ExecStopPost must invoke the shipped helper "
         "/usr/local/sbin/jasper-fanin-pitch-neutralize (installed by install.sh), "
@@ -162,10 +132,8 @@ def test_combo_gated_pitch_neutralize_exec_stop_post():
 
 
 def test_exec_stop_post_has_no_bare_percent_specifier_collision():
-    """Defect E lint (fan-in unit): no ExecStopPost / ExecStartPost line may
-    carry a bare shell `%%`/`${var%...}` expansion, which systemd mis-reads as a
-    specifier escape ("Invalid environment variable name evaluates to an empty
-    string")."""
+    """systemd reads `%` as the start of a specifier, so a shell expansion such as
+    `${card%%,*}` breaks the line."""
     unit = _read_unit()
     for line in unit.splitlines():
         stripped = line.strip()
@@ -174,11 +142,7 @@ def test_exec_stop_post_has_no_bare_percent_specifier_collision():
         key, _, value = stripped.partition("=")
         if key.strip() not in ("ExecStopPost", "ExecStartPost", "ExecStartPre"):
             continue
-        # A literal `%%` (or a lone `%` not part of a systemd specifier) in an
-        # Exec* value is the collision class. systemd's own specifiers are
-        # `%N`/`%%`; a shell parameter expansion like `${card%%,*}` reaches
-        # systemd as a bare `%%` and is what broke. The fix ships helpers, so no
-        # Exec* line should contain `%` at all.
+    # Helper scripts hold the shell logic, so no line needs a `%` at all.
         assert "%" not in value, (
             "an Exec* line carries a bare '%' — systemd treats it as a specifier "
             "escape (defect E). Move the shell logic into a shipped deploy/bin/ "
@@ -198,7 +162,6 @@ _EXEC_KEYS = (
 
 
 def _shipped_unit_files() -> list[Path]:
-    """Every shipped systemd unit + drop-in the installer lays down."""
     systemd = REPO / "deploy"
     units = sorted(systemd.rglob("*.service"))
     dropins = sorted(systemd.rglob("*.service.d/*.conf"))
@@ -206,13 +169,8 @@ def _shipped_unit_files() -> list[Path]:
 
 
 def test_no_shipped_unit_has_shell_param_expansion_in_exec():
-    """Defect E lint (ALL shipped units + drop-ins): no Exec* line may carry a
-    shell parameter expansion containing '%' — e.g. ``${card%%,*}`` — which
-    systemd mis-reads as a specifier escape ("Invalid environment variable name
-    evaluates to an empty string").
-    """
-    # A `%` appearing inside a ${...} shell expansion on an Exec* line — the
-    # `${var%pat}` / `${var%%pat}` collision class, never a systemd specifier.
+    """See the test above; this one reads every shipped unit and drop-in."""
+    # A systemd specifier never stands inside ${...}.
     shell_expansion_with_percent = re.compile(r"\$\{[^}]*%[^}]*\}")
     offenders: list[str] = []
     files = _shipped_unit_files()
@@ -236,8 +194,6 @@ def test_no_shipped_unit_has_shell_param_expansion_in_exec():
 
 
 def test_hardening_directives_present():
-    """Defense-in-depth filesystem hardening — matches the
-    conventions of other jasper-* units."""
     unit = _read_unit()
     assert _value_for(unit, "NoNewPrivileges") == "true"
     assert _value_for(unit, "ProtectSystem") == "full"
@@ -246,9 +202,8 @@ def test_hardening_directives_present():
 
 
 def test_read_write_paths_include_jasper_state_dirs():
-    """ReadWritePaths grants write access to the paths the daemon
-    needs even with ProtectSystem=full. /var/lib/jasper for the
-    assistant volume reference, /run/jasper-fanin for the UDS socket."""
+    """/var/lib/jasper holds the assistant volume reference, /run/jasper-fanin the
+    socket."""
     unit = _read_unit()
     rwp_lines = [
         line.strip().split("=", 1)[1]
@@ -269,15 +224,12 @@ def test_read_write_paths_include_jasper_state_dirs():
 
 
 def test_install_target_is_multi_user():
-    """`WantedBy=multi-user.target` matches the conventions of
-    other jasper-* daemons."""
     unit = _read_unit()
     assert _values_for(unit, "WantedBy") == ("multi-user.target",)
 
 
 def test_fanin_starts_before_hot_path_consumers():
-    """Fan-in must be initialized before Camilla/renderer consumers try
-    to open the summed-reference graph."""
+    """Camilla and the renderers open the graph that fan-in makes."""
     unit = _read_unit()
     before = _values_for(unit, "Before")
     assert before

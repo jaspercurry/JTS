@@ -62,7 +62,6 @@ SHIPPED_RING_CONF = ROOT / "deploy" / "alsa" / "conf.d" / "60-jts-ring.conf"
 
 
 def _script(tmp_path: Path, name: str, body: str) -> Path:
-    """An executable stand-in at ``tmp_path/name`` whose whole job is ``body``."""
     script = tmp_path / name
     script.write_text(f"#!/usr/bin/env bash\n{body}", encoding="utf-8")
     script.chmod(0o755)
@@ -78,7 +77,6 @@ SELECTED_CONFIG_PATH = "/var/lib/camilladsp/configs/sound_current.yml"
 
 
 def _converged(**kwargs: Any) -> SimpleNamespace:
-    """Default success seam for tests not about graph convergence itself."""
     return SimpleNamespace(
         ok=True,
         error=None,
@@ -106,7 +104,6 @@ def _reconcile_env(
     active_usb_role: str = "peripheral",
     extra_env: dict[str, str] | None = None,
 ) -> dict[str, str]:
-    """Stage the fixtures one hermetic pass reads, and the env naming them."""
     fake_systemctl, systemctl_log = _fake_systemctl(tmp_path)
     fake_aplay = _fake_aplay(tmp_path, listing)
     source_template = tmp_path / "asoundrc.jasper.source"
@@ -154,20 +151,18 @@ def _reconcile_env(
             "JASPER_I2S_HAT_INTENT_FILE": str(tmp_path / "i2s_hat.env"),
             "JASPER_I2S_HAT_REBOOT_REQUIRED_PATH": str(tmp_path / "i2s-reboot"),
             "JASPER_INSTALL_PROFILE_FILE": str(tmp_path / "install_profile"),
-            # Read only by the shim, which _run_shim exercises.
+            # Only the shim reads this one.
             "JASPER_OUTPUT_HARDWARE_PYTHON": sys.executable,
             "JASPER_PI_MODEL_FILE": str(model),
             "JTS_BOOT_CONFIG_FILE": str(boot_config),
             "JASPER_UDC_CLASS_DIR": str(udc),
-            # Hermetic active-graph gate inputs: tmp paths that are ABSENT
-            # unless a test stages them via _active_graph_env(). Without this
-            # the gate reads the real /var/lib/jasper paths on a dev box.
+            # Absent unless a test writes them. Without these paths the gate
+            # reads the real /var/lib/jasper on a dev box.
             "JASPER_CAMILLA_STATEFILE": str(tmp_path / "outputd-statefile.yml"),
             "JASPER_OUTPUT_TOPOLOGY_PATH": str(tmp_path / "output_topology.json"),
             "JASPER_CAMILLA2_STATEFILE": str(tmp_path / "crossover-statefile.yml"),
             "JASPER_CAMILLA_CONF_DIR": str(tmp_path / "camilladsp"),
-            # Hermetic: source the repo's shared lib, never a stale installed
-            # copy under /usr/local/lib.
+            # The repo's copy, never an installed one under /usr/local/lib.
             "JASPER_ASOUND_RENDER_LIB": str(
                 ROOT / "deploy" / "lib" / "jasper-asound-render.sh"
             ),
@@ -180,8 +175,6 @@ def _reconcile_env(
 
 @dataclass
 class _Pass:
-    """One in-process pass: what a caller of the unit's ExecStart observes."""
-
     returncode: int
     stdout: str
     stderr: str
@@ -190,7 +183,6 @@ class _Pass:
 
 @contextlib.contextmanager
 def _captured_events():
-    """The `event=` stream the unit's StandardError carries to the journal."""
     stream = io.StringIO()
     handler = logging.StreamHandler(stream)
     handler.setFormatter(logging.Formatter("%(message)s"))
@@ -214,7 +206,6 @@ def _run_reconcile(
     patches: dict[str, Any] | None = None,
     **fixtures: Any,
 ) -> _Pass:
-    """Run one pass in this process, the way the migrated siblings do."""
     env = _reconcile_env(tmp_path, listing, **fixtures)
     calls: list[dict[str, Any]] = []
 
@@ -231,8 +222,7 @@ def _run_reconcile(
                 recorded_converge,
             )
         )
-        # The listing in process: the probe's 2 s spawn bound is
-        # tests/test_output_probe.py's subject, and a loaded box trips it.
+        # The real probe has a 2 s spawn limit that a loaded box passes.
         stack.enter_context(
             mock.patch(
                 "jasper.audio_hardware.output_probe.probe_aplay_listing",
@@ -248,8 +238,6 @@ def _run_reconcile(
 
 
 def _raises(exc: BaseException):
-    """A probe replacement that fails the way a dead spawn did."""
-
     def _fail(*_args: Any, **_kwargs: Any):
         raise exc
 
@@ -259,8 +247,7 @@ def _raises(exc: BaseException):
 def _run_shim(
     tmp_path: Path, listing: str, *args: str, script: Path = SCRIPT, **fixtures: Any
 ) -> subprocess.CompletedProcess[str]:
-    """Run the shell shim itself — for the verbs it owns (``--changed``, the
-    interpreter pin, signal mapping), which by contract never start Python."""
+    """Run the shell shim itself, for the verbs that never start Python."""
     return subprocess.run(
         ["bash", str(script), *args],
         check=False,
@@ -332,7 +319,6 @@ def _log_token(value: str) -> str:
 
 
 def _assert_states(text: str, *needles: str) -> None:
-    """Every needle present. Reports ALL that are missing, not just the first."""
     assert [n for n in needles if n not in text] == [], text
 
 
@@ -379,7 +365,7 @@ def _fake_sys_output_card(
     return sys_class, proc_asound
 
 
-# (card index, /proc/asound id, USB serial) of two attached Apple dongles.
+# (card index, /proc/asound id, USB serial)
 _DUAL_APPLE_CARDS = ((1, "A", "left"), (2, "A_1", "right"))
 
 
@@ -423,7 +409,6 @@ def _preset_and_topology(channels: int, *, strict: bool = False):
 def _active_graph_env(
     tmp_path: Path, *, channels: int
 ) -> dict[str, str]:
-    """Stage a legal active-speaker graph at ``channels`` width for the gate."""
     from jasper.active_speaker.camilla_yaml.emit_baseline import emit_active_speaker_baseline_config
     from jasper.fanin.coupling import RING_ACTIVE_PLAYBACK_DEVICE
 
@@ -532,13 +517,8 @@ hw:CARD=sndrpimerusamp,DEV=0
 """
 
 
-# An asound.conf already rendered for the Apple dongle's card, so a
-# reconcile of that same card leaves render_changed=0.
-# --- one pass over one box: everything it leaves -----------------------------
-
 def _lane(dac_format: str, **changed: str) -> dict[str, str]:
-    """outputd's env on a recognized DAC driven as ordinary stereo, by key
-    without the JASPER_OUTPUTD_ prefix."""
+    """outputd's env by key, without the JASPER_OUTPUTD_ prefix."""
     return {
         "BACKEND": "alsa", "DAC_PCM": "outputd_dac", "DAC_FORMAT": dac_format,
         "ACTIVE_CHANNELS": "", "ACTIVE_LANE": "", "RING_ACTIVE_ENDPOINT": "",
@@ -547,9 +527,8 @@ def _lane(dac_format: str, **changed: str) -> dict[str, str]:
 
 
 def _armed(width: int) -> dict[str, str]:
-    """The keys an active lane of ``width`` moves. outputd refuses an endpoint
-    marker whose ring path has not followed it, and ACTIVE_LANE fences off its
-    stereo-only TTS mixer."""
+    """The keys an active lane moves. outputd refuses an endpoint marker whose ring
+    path did not move with it, and ACTIVE_LANE turns off its stereo-only TTS mixer."""
     return {
         "ACTIVE_CHANNELS": str(width), "ACTIVE_LANE": "1", "RING_ACTIVE_ENDPOINT": "1",
         "SHM_RING_PATH": "/dev/shm/jts-ring/active-content.ring",
@@ -567,8 +546,6 @@ def _env_text(env: dict[str, str]) -> str:
 
 
 def _sink(card: str | None) -> str:
-    """The rendered asound.conf. No plug and no route: outputd's format request
-    lands on the raw card."""
     pcm, ctl = f"    type hw\n    card {card}\n    device 0\n", f"ctl.outputd_dac {{\n    type hw\n    card {card}\n}}\n"
     if card is None:
         pcm, ctl = "    type null\n", ""
@@ -577,8 +554,7 @@ def _sink(card: str | None) -> str:
 
 PARKED_LANE = _without(_lane("") | {"BACKEND": "fake"}, "DAC_BUFFER_FRAMES")
 
-# RESTARTED, because RemainAfterExit makes a `start` a no-op once the oneshot
-# has run, and at boot it can run before the record it reads exists.
+# `restart`, because RemainAfterExit makes a second `start` do nothing.
 PIN_RESTART = [
     "enable --no-reload jasper-dac-init.service",
     "reset-failed jasper-dac-init.service",
@@ -593,8 +569,8 @@ FANIN_RESTART = [
     "reset-failed jasper-fanin.service",
     "--no-block restart jasper-fanin.service",
 ]
-# --no-block IS THE DEADLOCK GUARD: the coupling pass kicks this script back
-# SYNCHRONOUSLY inside its arm.
+# --no-block prevents a deadlock: the coupling pass starts the hardware reconciler
+# and waits for it.
 KICK = ["--no-block start jasper-fanin-coupling-auto.service"]
 DAC_CHANGED = [
     *PIN_RESTART,
@@ -614,11 +590,10 @@ PASSIVE = "camilla_statefile_missing"
 
 # listing -> what one pass over it leaves on a box with nothing saved.
 _ROLES: dict[str, dict[str, Any]] = {
-    # The dongle's USB descriptor advertises S16_LE and S24_3LE; the packed
-    # 24-bit edge is the widest it will install.
+    # S24_3LE is the widest format in the dongle's USB descriptor.
     APPLE_LISTING: {"dac": ("apple_usb_c_dongle", "A"), "lane": _lane("S24_3LE")},
     INNOMAKER_LISTING: {"dac": ("innomaker_hifi_amp_pro", "sndrpimerusamp"), "lane": _lane("S32_LE", DAC_BUFFER_FRAMES="512")},
-    # An Apple card is PRESENT here and still does not drive.
+    # The Apple card is here too, but does not drive.
     DAC8X_AND_APPLE_LISTING: {"dac": ("hifiberry_dac8x", "sndrpihifiberry"), "lane": _lane("S32_LE")},
     DAC8X_STUDIO_LISTING: {"dac": ("hifiberry_dac8x_studio", "DAC8XStudio"), "lane": _lane("S32_LE")},
     **dict.fromkeys(("", DUAL_APPLE_LISTING), {
@@ -661,7 +636,6 @@ def _left(tmp_path: Path, result: _Pass) -> dict[str, Any]:
 
 
 def _graph(channels: int, layout_on: str | None = None):
-    """A live active graph of ``channels``; ``layout_on`` moves the saved layout to that DAC."""
     def stage(tmp_path: Path) -> dict[str, str]:
         env = _active_graph_env(tmp_path, channels=channels)
         if layout_on:
@@ -680,7 +654,7 @@ def _leader(channels: int, layout_on: str | None = None, **graph: Any):
 
 
 def _profile(marker: str | None):
-    """An ``install_profile`` marker; ``None`` is one this pass cannot read."""
+    """``None`` is a marker that this pass cannot read."""
     def stage(tmp_path: Path) -> dict[str, str]:
         profile = tmp_path / "install_profile"
         profile.write_text(marker if marker is not None else "full\n", encoding="utf-8")
@@ -696,10 +670,8 @@ def _solo_layout(tmp_path: Path) -> dict[str, str]:
     return {}
 
 
-#: The lane-cap probe has TWO names: the dac module's, and the module-scope
-#: from-import in jasper/route/observe.py that the pass reaches lazily.
-#: Patch both, and import that module ABOVE any patch — a first import taken
-#: while the dac copy is a raising stub binds the stub for the whole session.
+# The probe has two names. Import jasper.route.observe before any patch: a first
+# import under the patch binds the stub for the whole session.
 _LANE_CAP_TARGETS = (
     "jasper.output.dac.active_outputd_lane_channels_for",
     f"{route_observe.__name__}.active_outputd_lane_channels_for",
@@ -739,17 +711,16 @@ _EDGE_FORMAT_PROBE_FAILS = {"jasper.output.dac.final_edge_format_for": _GONE}
         pytest.param(INNOMAKER_LISTING, None, {}, {}, id="innomaker"),
         pytest.param(DAC8X_AND_APPLE_LISTING, None, {}, {}, id="dac8x-with-apple-present"),
         pytest.param(DAC8X_STUDIO_LISTING, None, {}, {}, id="dac8x-studio"),
-        # A stale floor is DROPPED, not left as `=''`: the unit loads
-        # outputd.env after jasper.env, so an empty key would clobber an
-        # operator value (#27).
+        # A stale floor is dropped, not left as `=''`: outputd.env loads after
+        # jasper.env, so an empty key would hide an operator value.
         pytest.param("", None, {"initial_outputd_env": _STALE_FLOOR_TEXT}, {}, id="no-dac"),
         # Two dongles are two DACs: the record is partial, and outputd gets the
-        # parked single sink, never a sink it cannot open.
+        # parked sink, never one that it cannot open.
         pytest.param(DUAL_APPLE_LISTING, _dual_apple_cards, {}, {
             "status": "partial", "blockers": "multiple_registered_output_dacs"}, id="two-dongles"),
         pytest.param(APPLE_LISTING, _solo_layout, {}, {"mode": ("single_alsa", None, None, PASSIVE)},
                      id="saved-single-layout"),
-        # Drive what we use: the width is the graph's own, never the DAC's cap.
+        # The width is the graph's own, never the DAC's cap.
         *(pytest.param(listing, _graph(width, saved_for), {}, {
             "lane": _ROLES[listing]["lane"] | _armed(width),
             "mode": ("single_alsa_active", str(width), str(cap), None),
@@ -774,15 +745,14 @@ _EDGE_FORMAT_PROBE_FAILS = {"jasper.output.dac.final_edge_format_for": _GONE}
         pytest.param(DAC8X_AND_APPLE_LISTING, _graph(16), {}, {
             "mode": ("single_alsa", None, None, "active_graph_unsafe:active_graph_output_count_mismatch")},
                      id="active-graph-wider-than-the-dac"),
-        # The two reasons a DAC has no lane need different remedies: the first
-        # is TRANSIENT, the second is the board.
+        # Two reasons, two remedies: the first is temporary, the second is the board.
         pytest.param(INNOMAKER_LISTING, None, {"patches": dict.fromkeys(_LANE_CAP_TARGETS, _GONE)}, {
             "mode": ("single_alsa", None, None, "lane_probe_failed"), "degraded": True}, id="lane-probe-died"),
         pytest.param(INNOMAKER_LISTING, None, {
             "patches": {"jasper.output.dac._BY_ID": {**dac._BY_ID, _LANE_LESS.id: _LANE_LESS}}}, {
             "mode": ("single_alsa", None, None, "dac_no_active_lane")}, id="dac-without-a-lane"),
-        # A probe that could not answer leaves its value alone, and the marker
-        # makes --changed run the next pass.
+        # A probe with no answer leaves its value alone, and the marker makes
+        # --changed run the next pass.
         pytest.param(APPLE_LISTING, None, {
             "initial_outputd_env": _STALE_FLOOR_TEXT, "patches": _FLOOR_PLAN_PROBE_FAILS}, {
             "lane": _lane("S24_3LE") | {"DAC_BUFFER_FRAMES": "1024"} | {
@@ -802,30 +772,28 @@ _EDGE_FORMAT_PROBE_FAILS = {"jasper.output.dac.final_edge_format_for": _GONE}
             "jasper.route.outputd_lane.outputd_active_lane_decision": _GONE}}, {
             "mode": ("single_alsa", None, None, "active_graph_contract_unavailable:RuntimeError:RuntimeError"), "degraded": True},
                      id="lane-decision-died"),
-        # An operator's own floor stands: the outputd.env copy goes.
+        # An operator's own floor wins over the outputd.env copy.
         *(pytest.param(APPLE_LISTING, None, {
             "initial_env": "JASPER_CAMILLA_CHUNKSIZE=512\nJASPER_OUTPUTD_DAC_BUFFER_FRAMES=4096\n",
             "initial_outputd_env": initial}, {"lane": _without(_lane("S24_3LE"), "DAC_BUFFER_FRAMES")}, id=name)
           for name, initial in (("operator-floor", None),
                                 ("operator-floor-over-ours", "JASPER_OUTPUTD_DAC_BUFFER_FRAMES=512\n"))),
-        # An install that stops halfway leaves this code beside the older
-        # daemon, which cannot attach without the line. See ADR-0518.
+        # The older daemon needs this line after a half-finished install. See ADR-0518.
         *(pytest.param(listing, None, {"initial_outputd_env": "JASPER_OUTPUTD_CONTENT_FORMAT=S32_LE\n"},
                        {"lane": _ROLES[listing]["lane"] | {"CONTENT_FORMAT": "S32_LE"}}, id=f"content-format-{name}")
           for name, listing in (("armed", APPLE_LISTING), ("parked", ""))),
-        # The DAC changed under an ALSA sink that already names its card, with a
-        # floor to write as well: the FULL path, since a DAC change can move
-        # the mic profile.
+        # The sink already names this card, but a DAC change can move the mic
+        # profile, so voice stops too.
         pytest.param(APPLE_LISTING, None, {"initial_env": _UNKNOWN_DAC_ENV, "initial_asound": _sink("A")},
                      {"renders": 0}, id="dac-id-changed-alone"),
-        # These deltas cannot move the mic profile: outputd ALONE restarts.
+        # These changes cannot move the mic profile, so voice keeps running.
         pytest.param(APPLE_LISTING, None, {**_LIVE_APPLE, "initial_outputd_env": "JASPER_OUTPUTD_BACKEND=fake\n"},
                      {"renders": 0, "calls": OUTPUTD_CHANGED}, id="outputd-env-changed-alone"),
         pytest.param(APPLE_LISTING, None, {
             **_LIVE_APPLE, "initial_outputd_env": _env_text(_without(_lane("S24_3LE"), "DAC_BUFFER_FRAMES"))},
                      {"renders": 0, "calls": OUTPUTD_CHANGED}, id="floor-changed-alone"),
-        # The route's own daemon restarts and voice does not; outputd is only
-        # started (ADR-0409).
+        # Fan-in restarts and voice does not. outputd gets a plain start, which does
+        # not reset its start count (ADR-0409).
         pytest.param(APPLE_LISTING, None, {
             "initial_env": _APPLE_ENV + _ROUTE_ENV, "initial_asound": _sink("A"),
             "initial_outputd_env": _env_text(_lane("S24_3LE")),
@@ -836,7 +804,6 @@ _EDGE_FORMAT_PROBE_FAILS = {"jasper.output.dac.final_edge_format_for": _GONE}
         pytest.param(APPLE_LISTING, None, {
             "initial_env": _ROUTE_ENV, "initial_fanin_env": _as_env(_ROUTE_FANIN)}, {"fanin": _ROUTE_FANIN},
                      id="route-already-written"),
-        # Only a full install has a brain to restart.
         *(pytest.param(INNOMAKER_LISTING, _profile(marker), {}, {"calls": calls}, id=f"profile-{name}", marks=marks)
           for name, marker, calls, marks in (
               ("full", "full\n", DAC_CHANGED, ()),
@@ -858,10 +825,9 @@ def test_one_pass_leaves_the_whole_role(tmp_path: Path, listing: str, stage, fix
 
 @pytest.mark.parametrize("layout_moved", [False, True])
 def test_a_second_pass_only_starts_what_should_run(tmp_path: Path, layout_moved: bool):
-    """Nothing the pass owns moved, so it writes and restarts nothing: a failure
-    path never resets outputd's start count (ADR-0409), and a pin restart per
-    pass would start an interpreter on every sound event (ADR-0226). The
-    coupling is still kicked: the layout can move alone."""
+    """A failure path never resets outputd's start count (ADR-0409), and a pin
+    restart per pass would start an interpreter on every sound event (ADR-0226).
+    The coupling still starts, because the layout can move alone."""
     fixtures: dict[str, Any] = {"initial_env": _ROUTE_ENV}
     first = _run_reconcile(tmp_path, INNOMAKER_LISTING, "--reason", "test", **fixtures)
     assert first.returncode == 0, first.stderr
@@ -883,10 +849,9 @@ def test_a_second_pass_only_starts_what_should_run(tmp_path: Path, layout_moved:
 @pytest.mark.parametrize(
     ("key", "filename", "dir_mode", "file_mode"),
     [
-        # /var/lib/jasper is 0770 root:jasper so the non-root jasper-voice/-mux
-        # can write speaker_volume.json; /etc/jasper is 0755 so the group-jasper
-        # doctor-json oneshot can traverse it. jasper-control needs group read
-        # of the env files when it refreshes /state, and the renderers read
+        # /var/lib/jasper lets the non-root jasper-voice and jasper-mux write;
+        # /etc/jasper lets the group-jasper doctor oneshot pass through.
+        # jasper-control reads the env files by group, and the renderers read
         # asound.conf.
         ("JASPER_OUTPUTD_ENV_FILE", "outputd.env", 0o770, 0o640),
         ("JASPER_FANIN_ENV_FILE", "fanin.env", 0o770, 0o640),
@@ -899,7 +864,7 @@ def test_a_written_file_gets_its_mode_and_its_directory_keeps_its_own(
 ):
     written = tmp_path / "owned" / filename
     written.parent.mkdir()
-    written.parent.chmod(dir_mode)  # explicit: mkdir's mode arg is masked by umask
+    written.parent.chmod(dir_mode)  # mkdir's mode argument is masked by umask
     written.write_text("JASPER_SEEDED=1\n", encoding="utf-8")
     written.chmod(0o600)
 
@@ -916,9 +881,8 @@ def test_ring_conf_journal_line_carries_every_field_the_renderer_resolved(
 
     declare_slot_floor()
     conf = _staged_ring_conf(tmp_path)
-    # The listing has to name the profile `declare_slot_floor` declares for, or
-    # the pass short-circuits at `no_declared_floor` and the whitelist below is
-    # compared against the three keys that shape carries.
+    # Must be the profile that `declare_slot_floor` declares, or the pass stops
+    # at `no_declared_floor`.
     result = _run_reconcile(
         tmp_path,
         DAC8X_AND_APPLE_LISTING,
@@ -935,8 +899,7 @@ def test_ring_conf_journal_line_carries_every_field_the_renderer_resolved(
     )
     assert resolved["ring_active_channels"], "the shape under test never rendered"
     fields = stderr_event(result.stderr, "audio_hardware_reconcile.ring_conf")
-    # `conf` is journalled as a log token, so compare the key set plus the
-    # values that travel verbatim.
+    # `conf` is changed to a log token in the journal.
     assert set(resolved) - {"conf"} <= set(fields)
     for name, value in resolved.items():
         if name != "conf":
@@ -944,8 +907,8 @@ def test_ring_conf_journal_line_carries_every_field_the_renderer_resolved(
 
 
 def test_camilla_waits_for_the_runtime_graph_reconcile_without_being_gated_on_it() -> None:
-    """Requires= would defeat Restart=always after a failed oneshot.
-    ExecCondition owns the topology proof instead (#4416 R8)."""
+    """Requires= would defeat Restart=always after a failed oneshot (#4416).
+    ExecCondition proves the topology instead."""
     units = ROOT / "deploy" / "systemd"
     camilla = (units / "jasper-camilla.service").read_text(encoding="utf-8")
     reconciler = "jasper-audio-hardware-reconcile.service"
@@ -959,10 +922,9 @@ def test_camilla_waits_for_the_runtime_graph_reconcile_without_being_gated_on_it
 def test_a_blocking_lifecycle_verb_is_bounded_by_the_unit_not_the_manager_cap(
     tmp_path: Path, monkeypatch
 ) -> None:
-    """``stop jasper-voice.service`` must be allowed to take its own
-    ``TimeoutStopSec=14s``. Capped at the manager-liveness bound it would be KILLED, and
-    the pass would then restart jasper-outputd against a half-stopped voice.
-    """
+    """jasper-voice may take its TimeoutStopSec=14s to stop. The shorter
+    SYSTEMCTL_TIMEOUT_SEC would kill that stop, and outputd would restart against
+    a half-stopped voice."""
     monkeypatch.setattr(reconcile_units, "SYSTEMCTL_TIMEOUT_SEC", 0.5)
     slow = _script(
         tmp_path,
@@ -991,8 +953,6 @@ def test_a_blocking_lifecycle_verb_is_bounded_by_the_unit_not_the_manager_cap(
 def test_a_candidate_refused_after_convergence_keeps_the_preliminary_env(
     tmp_path: Path,
 ) -> None:
-    """Only the second candidate can enable final output; its refusal must
-    preserve the already accepted preliminary facts needed for graph rendering."""
     seen: list[str] = []
 
     def accept_then_refuse(**_kwargs: Any) -> tuple[bool, tuple[str, ...]]:
@@ -1012,8 +972,6 @@ def test_a_candidate_refused_after_convergence_keeps_the_preliminary_env(
 
     assert result.returncode == 78, result.stderr
     assert len(seen) == 2, seen
-    # The PRELIMINARY candidate stands: committed by the first validation, and
-    # not rolled back to the stale value the box was found with.
     _assert_states(
         _outputd_env(tmp_path),
         "JASPER_OUTPUTD_BACKEND=alsa",
@@ -1022,8 +980,7 @@ def test_a_candidate_refused_after_convergence_keeps_the_preliminary_env(
     refusal = stderr_events(result.stderr, "audio_hardware_reconcile.runtime_graph")[-1]
     assert refusal["reason"] == "post_convergence_outputd_env_rejected"
     assert refusal["action"] == "preserve_preliminary_env"
-    # The mixer pin this pass's own changed record earned still ran; nothing
-    # else was stopped or restarted, and no candidate was left behind.
+    # Only the mixer pin that the changed record earned ran.
     transcript = _systemctl_log(tmp_path)
     assert "--no-block restart jasper-dac-init.service" in transcript
     _assert_omits(
@@ -1037,7 +994,6 @@ def test_a_candidate_refused_after_convergence_keeps_the_preliminary_env(
 def test_the_cutover_render_precedes_convergence_which_precedes_the_unit_gate(
     tmp_path: Path,
 ) -> None:
-    """Convergence selects the rendered artifact; the unit gate reads its result."""
     order: list[str] = []
     gate = reconcile_units.gate_role_services
 
@@ -1073,11 +1029,7 @@ def test_the_cutover_render_precedes_convergence_which_precedes_the_unit_gate(
     assert order == ["render_cutover", "converge", "gate"]
 
 
-# --- I2S HAT boot intent ------------------------------------------------------
-
-
 def _statusless_observation(*args: Any, **kwargs: Any) -> tuple[Any, Any, bool]:
-    """A classifier answer that stopped stating the profile status."""
     state, cards, record_changed = _REAL_OBSERVE(*args, **kwargs)
     return dataclasses.replace(state, status=""), cards, record_changed
 
@@ -1108,10 +1060,9 @@ def test_i2s_reboot_marker_tracks_desired_versus_observed(tmp_path: Path):
             board_model=model, active_usb_role="peripheral", **kwargs,
         )
 
-    marker.unlink()  # a reboot naturally clears /run
-    # The boot line is already in place, so this pass changes nothing -- and
-    # the marker is still raised, because the desired HAT is not what is
-    # running. State, not edge (an install-time pass can write the line first).
+    marker.unlink()  # as a reboot clears /run
+    # The boot line is in place, but the HAT that runs is still not the one
+    # asked for, so the marker comes back.
     second = rerun(reason="boot")
     assert second.returncode == 0, second.stderr
     assert marker.is_file()
@@ -1123,17 +1074,15 @@ def test_i2s_reboot_marker_tracks_desired_versus_observed(tmp_path: Path):
     (tmp_path / "systemctl.log").unlink(missing_ok=True)
     matched = rerun(INNOMAKER_LISTING)
     assert matched.returncode == 0, matched.stderr
-    assert not marker.exists()  # desired and runtime now agree
+    assert not marker.exists()
     commands = _systemctl_log(tmp_path)
     assert "--no-block restart jasper-outputd.service" in commands
     assert "stop jasper-voice.service" not in commands
     assert "restart jasper-aec-reconcile.service" not in commands
 
     intent.unlink()
-    # The intent FILE is gone now, not present-and-empty: absent means the
-    # reconciler touches NEITHER the managed I2S block NOR the reboot
-    # marker, no matter what gets observed -- including a malformed or
-    # failed observation (#i2s-hat-intent).
+    # With no intent FILE the pass touches neither the managed I2S block nor the
+    # marker, whatever it observes.
     for extra_env, patches in (
         ({"JASPER_OUTPUT_HARDWARE_STATE_PATH": str(tmp_path)}, None),
         (None, {"jasper.audio_hardware.reconcile_hardware.observe": _statusless_observation}),
@@ -1166,8 +1115,8 @@ def test_i2s_reboot_marker_tracks_desired_versus_observed(tmp_path: Path):
 def test_i2s_reboot_marker_follows_whether_a_reboot_can_reach_the_hat(
     tmp_path: Path, hand_written: str, reboot_owed: bool
 ):
-    """A hand-written overlay line refuses the managed one. Naming ANOTHER
-    overlay, it boots again after a reboot, so no restart is owed (#6113)."""
+    """A hand-written line for another overlay comes back after a reboot, so no
+    reboot is owed (#6113)."""
     model = "Raspberry Pi Zero 2 W Rev 1.0"
     (tmp_path / "install_profile").write_text("streambox\n", encoding="utf-8")
     (tmp_path / "i2s_hat.env").write_text(
@@ -1189,10 +1138,7 @@ def test_i2s_reboot_marker_follows_whether_a_reboot_can_reach_the_hat(
 
 
 def _not_durable_boot_config(**kwargs: Any):
-    """A boot-config reconcile that published without a durable fsync.
-
-    Stubbed rather than real because exit 74 needs a directory-fsync failure.
-    """
+    """Exit 74 needs a directory-fsync failure."""
     state, _changed, _hat, _profile, _durable, collision = _real_boot_config(**kwargs)
     return state, True, True, "innomaker_hifi_amp_pro", True, collision
 
@@ -1203,11 +1149,9 @@ _BOOT_CONFIG_TARGET = "jasper.output.usb_port_role.reconcile_boot_config"
 @pytest.mark.parametrize(
     ("boot_config", "returncode", "event", "marker", "calls"),
     [
-        # The boot config is preserved either way, but only 66 says so.
         (_raises(OSError("boot config unreadable")), 66,
          {"result": "error", "action": "preserve_boot_config"}, False, []),
-        # 74 leaves before gate_role_services, so it restarts the pin that the
-        # changed record earned.
+        # 74 leaves before gate_role_services, so only the pin restarts.
         (_not_durable_boot_config, 74,
          {"result": "error", "error": "boot_config_published_not_durable"}, True, PIN_RESTART[1:]),
     ],
@@ -1224,13 +1168,10 @@ def test_a_boot_config_that_did_not_land_ends_the_pass(
     assert _systemctl_log(tmp_path).splitlines() == calls
 
 
-# --- identity: what the registry says reaches env, template and record --------
-
-
 def test_the_pass_is_pinned_to_the_checkout_the_shim_ran_from(tmp_path: Path):
-    """install.sh runs `--print-env` from the rsynced checkout BEFORE the venv
-    is refreshed, so an unpinned spawn pairs the NEW shim with the PREVIOUS
-    build's pass and every key that build never emitted reads as empty."""
+    """install.sh runs `--print-env` from the checkout before it refreshes the
+    venv. Without the pin the new shim runs the previous build's pass, and every
+    key that build does not know reads as empty."""
     log = tmp_path / "pythonpath.log"
     fake = _script(
         tmp_path,
@@ -1238,8 +1179,6 @@ def test_the_pass_is_pinned_to_the_checkout_the_shim_ran_from(tmp_path: Path):
         'printf \'%s\\n\' "${PYTHONPATH:-}" >> "$JASPER_FAKE_PYTHONPATH_LOG"\n'
         'exec "$JASPER_FAKE_PYTHON_REAL" "$@"\n',
     )
-    # An inherited PYTHONPATH that is NOT the checkout, so the pin below can
-    # only be satisfied by the shim prepending its own tree.
     inherited = str(tmp_path / "inherited-site")
     result = _run_shim(
         tmp_path,
@@ -1260,9 +1199,7 @@ def test_the_pass_is_pinned_to_the_checkout_the_shim_ran_from(tmp_path: Path):
     assert "OUTPUT_DAC_ID=hifiberry_dac8x" in result.stdout
 
 
-#: The role values a box with no recognized output DAC answers with. Also what
-#: the shim prints when the pass could not be reached at all, so the two are
-#: pinned to one another rather than restated.
+# The shim prints these too when the pass cannot start.
 _PRINT_ENV_NO_DAC = {
     "DONGLE_CARD": "A",
     "APPLE_DONGLE_PRESENT": "0",
@@ -1273,9 +1210,7 @@ _PRINT_ENV_NO_DAC = {
 
 
 def _parse_print_env(stdout: str) -> dict[str, str]:
-    """Parse `--print-env`'s `KEY=value` lines, unquoting each value the way
-    a `bash eval` of install.sh's consumer would (select_audio_hardware_roles
-    in deploy/lib/install/alsa.sh)."""
+    """Unquote each value as the `bash eval` in deploy/lib/install/alsa.sh does."""
     parsed: dict[str, str] = {}
     for line in stdout.splitlines():
         key, _, raw_value = line.partition("=")
@@ -1298,8 +1233,8 @@ def _parse_print_env(stdout: str) -> dict[str, str]:
             "OUTPUT_DAC_RECOGNIZED": "1"}),
         # DONGLE_CARD is the first of the two cards, not "A_1".
         (DUAL_APPLE_LISTING, None, {"APPLE_DONGLE_PRESENT": "1"}),
-        # The classifier owns all hardware facts (ADR-0235 R2), and install
-        # must still succeed when it cannot answer.
+        # The classifier owns every hardware fact (ADR-0235); install must still
+        # succeed when it cannot answer.
         (DAC8X_AND_APPLE_LISTING, _NO_CLASSIFIER, {}),
     ],
     ids=["dac8x-with-apple-control", "apple", "no-dac", "dac8x-studio", "two-dongles", "classifier-died"],
@@ -1309,8 +1244,7 @@ def _parse_print_env(stdout: str) -> dict[str, str]:
 def test_print_env_answers_install_and_writes_nothing(
     tmp_path: Path, listing: str, patches, found: dict[str, str], usb_role: str, transport_marker: bool
 ):
-    """install.sh evals and exports every key (select_audio_hardware_roles in
-    deploy/lib/install/alsa.sh), mid-install and against a previous build."""
+    """install.sh evals and exports every key (deploy/lib/install/alsa.sh)."""
     if transport_marker:
         (tmp_path / "management-transport.ok").touch()
     staged = {"extra_env": _dual_apple_cards(tmp_path) if listing == DUAL_APPLE_LISTING else None,
@@ -1332,9 +1266,8 @@ def test_print_env_answers_install_and_writes_nothing(
 def test_a_refused_env_lock_fails_the_pass_without_restarting(
     tmp_path: Path, locked_env: str
 ):
-    """A refused lock fails the pass WITHOUT writing, and nothing restarts: a
-    write that did not happen must not read as "changed" and restart
-    jasper-outputd onto the old lane/PCM/format."""
+    """A write that did not happen must not read as "changed" and restart outputd
+    on the old lane."""
     os.mkfifo(tmp_path / f".{locked_env}.lock")
 
     result = _run_reconcile(tmp_path, APPLE_LISTING, "--reason", "test")
@@ -1354,12 +1287,10 @@ def _stage_candidate_debris(tmp_path: Path) -> list[str]:
 def test_outputd_env_stage_waits_out_a_concurrent_whole_file_writer(
     tmp_path: Path,
 ) -> None:
-    """The stage→validate→rename sequence must be serialized, not just atomic."""
     outputd_env = tmp_path / "outputd.env"
     outputd_env.write_text("", encoding="utf-8")
 
-    # Longer than a whole unblocked pass, so the reconciler is provably still
-    # at its first stage when the write-back lands.
+    # Longer than a whole pass that does not wait.
     with spawn_lock_holder(
         outputd_env, hold_seconds=4, write_back="JASPER_OUTPUTD_HOLDER=1\n"
     ):
@@ -1368,23 +1299,21 @@ def test_outputd_env_stage_waits_out_a_concurrent_whole_file_writer(
     assert result.returncode == 0, result.stderr
     committed = read_env_file(str(outputd_env))
     assert {"JASPER_OUTPUTD_HOLDER", "JASPER_OUTPUTD_BACKEND"} <= set(committed)
-    # Each pass mktemps a new candidate name, and the single-key writer locks
-    # beside it: an unswept sibling per changing pass would accumulate forever.
+    # Each pass makes a new candidate name, so files not swept would add up.
     assert _stage_candidate_debris(tmp_path) == []
 
 
 def test_outputd_env_stage_refused_hold_publishes_without_touching_foreign_candidate(
     tmp_path: Path,
 ) -> None:
-    """A refused hold permits publication but cannot sweep another holder's stage."""
+    """Without the lock a candidate can belong to another writer, so it stays."""
     outputd_env = tmp_path / "outputd.env"
     outputd_env.write_text("JASPER_OUTPUTD_CONTENT_PCM=stale\n", encoding="utf-8")
     foreign_candidate = tmp_path / ".outputd.env.candidate.live"
     foreign_content = "JASPER_OUTPUTD_BACKEND=inflight\n"
     foreign_candidate.write_text(foreign_content, encoding="utf-8")
 
-    # Held for the whole reconciler run: spawn_lock_holder's __exit__ kills
-    # the holder instead of waiting hold_seconds out.
+    # The holder is killed on exit; it does not wait the 300 s.
     with spawn_lock_holder(outputd_env, hold_seconds=300):
         result = _run_reconcile(tmp_path, APPLE_LISTING, "--reason", "test", patches={
             "jasper.audio_hardware.reconcile_env_files.ENV_FILE_LOCK_TIMEOUT_SECONDS": 0.05,
@@ -1405,7 +1334,7 @@ def test_outputd_env_stage_refused_hold_publishes_without_touching_foreign_candi
 def test_outputd_env_stage_sweeps_debris_from_an_earlier_pass(
     tmp_path: Path,
 ) -> None:
-    """A pass SIGKILLed mid-stage leaves debris no trap could have swept."""
+    """No trap can sweep the files of a pass that SIGKILL ended."""
     stale_candidate = tmp_path / ".outputd.env.candidate.aaaaaa"
     stale_lock = tmp_path / "..outputd.env.candidate.aaaaaa.lock"
     stale_candidate.write_text("JASPER_OUTPUTD_BACKEND=stale\n", encoding="utf-8")
@@ -1418,7 +1347,6 @@ def test_outputd_env_stage_sweeps_debris_from_an_earlier_pass(
 
 
 def _event_names(stderr: str) -> list[str]:
-    """Event names in emission order, so the terminal one is the last."""
     parsed = (parse_event(line) for line in stderr.splitlines())
     return [found[0] for found in parsed if found is not None]
 
@@ -1436,9 +1364,8 @@ def test_every_pass_ends_with_one_exit_event_carrying_its_own_status(
     if mode == "early_refusal":
         patches = {_BOOT_CONFIG_TARGET: _raises(OSError("boot config unreadable"))}
     elif mode == "mid_stage_abort":
-        # A jasper.env this pass cannot lock aborts it between
-        # stage_outputd_env and the commit — the one window in which the
-        # teardown's cleanup arm, not finish_outputd_env_stage, ends the stage.
+        # A jasper.env that cannot be locked stops the pass between the stage
+        # and the commit.
         read_only.mkdir()
         (read_only / "jasper.env").write_text(
             "JASPER_AUDIO_DAC_ID=stale\n", encoding="utf-8"
@@ -1462,8 +1389,6 @@ def test_every_pass_ends_with_one_exit_event_carrying_its_own_status(
         "signal": "none",
         "status": str(expected_rc),
     }
-    # The nine result fields exist only where the pass got that far, so
-    # `complete` stays the success-only line the terminal one closes over.
     assert ("audio_hardware_reconcile.complete" in names) == (mode == "success")
     assert _stage_candidate_debris(tmp_path) == []
 
@@ -1471,7 +1396,6 @@ def test_every_pass_ends_with_one_exit_event_carrying_its_own_status(
 def test_help_publishes_no_event_because_reading_usage_is_not_a_pass(
     tmp_path: Path,
 ) -> None:
-    """The interpreter ban applies to ExecCondition, not --help."""
     result = _run_shim(tmp_path, "", "--help")
 
     assert result.returncode == 0, result.stderr
@@ -1481,7 +1405,7 @@ def test_help_publishes_no_event_because_reading_usage_is_not_a_pass(
 
 
 def _failing_interpreter(tmp_path: Path, rc: int) -> dict[str, str]:
-    """An interpreter that cannot start: 127 absent, 126 not executable."""
+    """127: not found. 126: not executable."""
     return {
         "JASPER_OUTPUT_HARDWARE_PYTHON": str(
             _script(tmp_path, f"unstartable-{rc}", f"exit {rc}\n")
@@ -1493,8 +1417,8 @@ def _failing_interpreter(tmp_path: Path, rc: int) -> dict[str, str]:
 def test_print_env_degrades_to_the_no_dac_row_when_the_pass_cannot_start(
     tmp_path: Path, rc: int
 ) -> None:
-    """Install evals every key under set -u. Only 126/127 mean no pass ran;
-    a reached verdict must still propagate."""
+    """install.sh evals every key under `set -u`. Only 126 and 127 mean that no
+    pass ran."""
     result = _run_shim(
         tmp_path, "", "--print-env", extra_env=_failing_interpreter(tmp_path, rc)
     )
@@ -1504,8 +1428,6 @@ def test_print_env_degrades_to_the_no_dac_row_when_the_pass_cannot_start(
 
 
 def test_the_shim_propagates_a_verdict_the_pass_itself_reached(tmp_path: Path) -> None:
-    """Install probes the checkout it will install. A broken render library
-    is the pass's own refusal, not an absent interpreter."""
     result = _run_shim(
         tmp_path,
         "",
@@ -1527,9 +1449,8 @@ def test_the_shim_propagates_a_verdict_the_pass_itself_reached(tmp_path: Path) -
 def test_the_shim_rejects_bad_arguments_before_the_changed_predicate(
     tmp_path: Path, args: tuple[str, ...]
 ) -> None:
-    """--changed answers and exits before the Python parser would ever see the
-    argv, so a typo would otherwise be swallowed into a needless full pass (or
-    a pass whose reason is the next flag)."""
+    """--changed exits before the Python parser sees the arguments, so a typo
+    would become a full pass."""
     result = _run_shim(tmp_path, "", *args)
 
     assert result.returncode == 2, result.stdout
@@ -1538,8 +1459,8 @@ def test_the_shim_rejects_bad_arguments_before_the_changed_predicate(
 def test_reading_usage_survives_an_interpreter_that_cannot_start(
     tmp_path: Path,
 ) -> None:
-    """`set -euo pipefail` plus a failing interpreter would kill the shell
-    before the case arm's own exit 0, so the shim states every flag itself."""
+    """A failing interpreter under `set -e` would end the shell before the help
+    text, so the shim prints every flag itself."""
     result = _run_shim(
         tmp_path, "", "--help", extra_env=_failing_interpreter(tmp_path, 127)
     )
@@ -1549,8 +1470,6 @@ def test_reading_usage_survives_an_interpreter_that_cannot_start(
 
 
 def _signal_self(signum: int):
-    """A probe that takes the signal systemd sends at TimeoutStartSec."""
-
     def _probe(*_args: Any, **_kwargs: Any):
         os.kill(os.getpid(), signum)
         raise AssertionError("the signal did not interrupt the pass")
@@ -1561,9 +1480,8 @@ def _signal_self(signum: int):
 def test_a_signal_between_render_and_publish_leaves_no_asound_debris(
     tmp_path: Path,
 ) -> None:
-    """/var/lib is not tmpfs, so a candidate leaked here survives reboots
-    and accumulates one file per killed pass — nothing else sweeps this prefix
-    the way the outputd.env stage sweeps its own."""
+    """/var/lib is not tmpfs and nothing sweeps this prefix, so each killed pass
+    would leave one more file."""
     real_replace = os.replace
 
     def _signal_at_the_asound_publish(src, dst, *args: Any, **kwargs: Any):
@@ -1599,8 +1517,6 @@ def test_a_signal_between_render_and_publish_leaves_no_asound_debris(
 def test_a_signalled_pass_names_the_signal_and_exits_128_plus_it(
     tmp_path: Path, signum: int, name: str, status: int
 ) -> None:
-    """A pass systemd kills at TimeoutStartSec reports 143, not 0, and the
-    terminal line names the signal — the only place the cause is recorded."""
     result = _run_reconcile(
         tmp_path,
         APPLE_LISTING,
@@ -1619,7 +1535,6 @@ def test_a_signalled_pass_names_the_signal_and_exits_128_plus_it(
 
 
 def _terminate_shim(tmp_path: Path, *args: str, started, extra_env: dict[str, str]) -> tuple[int, str]:
-    """TERM the shim once ``started()``; (its status, its stderr)."""
     process = subprocess.Popen(
         ["bash", str(SCRIPT), "--reason", "test", *args],
         cwd=ROOT,
@@ -1627,8 +1542,8 @@ def _terminate_shim(tmp_path: Path, *args: str, started, extra_env: dict[str, st
         text=True,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-        # Its own group, so the signal reaches the shim AND the pass it is
-        # waiting on — systemd's default KillMode=control-group.
+        # Its own group, so the signal reaches the shim and the pass, as with
+        # systemd's KillMode=control-group.
         start_new_session=True,
     )
     deadline = time.monotonic() + 60
@@ -1642,8 +1557,7 @@ def _terminate_shim(tmp_path: Path, *args: str, started, extra_env: dict[str, st
 
 
 def test_the_shim_maps_a_signal_to_the_status_systemd_expects(tmp_path: Path) -> None:
-    """The shim waits on the pass, so it must publish the mapped code rather
-    than die of the signal itself and report `killed`."""
+    """systemd must see the mapped code, not `killed`."""
     marker = tmp_path / "pass-started"
     sleeper = _script(tmp_path, "sleeper", f': > "{marker}"\nsleep 30\n')
 
@@ -1654,10 +1568,9 @@ def test_the_shim_maps_a_signal_to_the_status_systemd_expects(tmp_path: Path) ->
 
 
 def test_a_signalled_changed_predicate_exits_rather_than_dying_of_the_signal(tmp_path: Path) -> None:
-    """`--changed` is the unit's ExecCondition=, where exit 1..254 skips the
-    unit and death BY SIGNAL fails it."""
-    # A FIFO with no writer: the fingerprint's `cat` blocks on it, which is the
-    # window a TimeoutStartSec SIGTERM lands in.
+    """`--changed` is an ExecCondition=: exit 1 to 254 skips the unit, and death
+    by a signal fails it."""
+    # A FIFO with no writer blocks the fingerprint's `cat`.
     blocking = tmp_path / "blocking-topology"
     extra_env = {"JASPER_OUTPUT_TOPOLOGY_PATH": str(blocking)}
     converged = _run_reconcile(tmp_path, APPLE_LISTING, extra_env=extra_env)
@@ -1719,8 +1632,7 @@ def test_an_armed_active_lane_stands_only_on_the_dac_its_layout_was_saved_for(
 def test_reconcile_publishes_the_management_transport_verdict_as_a_marker(
     tmp_path: Path,
 ):
-    """The gadget reads this field with `test -e` instead of an interpreter, so
-    it has to CLEAR when the board stops being a peripheral."""
+    """The gadget reads the marker with `test -e`, so it must also CLEAR."""
     marker = tmp_path / "management-transport.ok"
 
     peripheral = _run_reconcile(tmp_path, INNOMAKER_LISTING, "--reason", "test")
@@ -1737,13 +1649,7 @@ def test_reconcile_publishes_the_management_transport_verdict_as_a_marker(
     assert not marker.exists()
 
 
-# --- the asound render is never allowed to clobber live ALSA ------------------
-
-
 def _stub_render_lib(tmp_path: Path, body: str) -> Path:
-    """A drop-in jasper-asound-render.sh with an overridable template
-    renderer.
-    """
     real = ROOT / "deploy" / "lib" / "jasper-asound-render.sh"
     return _script(
         tmp_path,
@@ -1755,9 +1661,8 @@ def _stub_render_lib(tmp_path: Path, body: str) -> Path:
 def test_the_render_lib_resolves_the_checkout_sibling_before_the_installed_copy(
     tmp_path: Path,
 ) -> None:
-    """install.sh runs a --print-env pass from the rsynced checkout BEFORE
-    /usr/local/lib is refreshed, so installed-first would pair new code with a
-    stale library."""
+    """install.sh runs `--print-env` from the checkout before it refreshes
+    /usr/local/lib, so the installed copy can be stale."""
     with mock.patch.dict(os.environ, {}, clear=True):
         assert reconcile_module._resolve_asound_render_lib() == str(
             ROOT / "deploy" / "lib" / "jasper-asound-render.sh"
@@ -1791,7 +1696,6 @@ def test_failed_or_empty_render_preserves_the_live_asound_conf(
     good: str,
     reason: str,
 ):
-    """Neither a nonzero render nor an empty result may clobber live ALSA."""
     result = _run_reconcile(
         tmp_path,
         APPLE_LISTING,
@@ -1811,8 +1715,7 @@ def test_failed_or_empty_render_preserves_the_live_asound_conf(
 def test_an_asound_conf_that_cannot_be_published_fails_the_pass_without_restarting(
     tmp_path: Path,
 ) -> None:
-    """The changed record still earns its mixer restart, and nothing restarts
-    against an asound.conf that names the previous DAC."""
+    """Nothing may restart against an asound.conf that names the previous DAC."""
     good = "GOOD LIVE ASOUND.CONF\n"
     real_replace = os.replace
 
@@ -1879,8 +1782,6 @@ _LIVE_ACTIVE_LANE = _env_text({
 def test_a_refused_outputd_candidate_leaves_every_service_running(
     tmp_path: Path, listing: str, prior: str, patches
 ):
-    """Only the mixer pin that the changed record earned restarts. The unproved
-    stamp precedes every early exit, not just convergence."""
     graph = _graph(2, _ROLES[listing]["dac"][0])(tmp_path)
     result = _run_reconcile(
         tmp_path, listing, "--reason", "test", initial_outputd_env=prior, patches=patches,
@@ -1895,8 +1796,7 @@ def test_a_refused_outputd_candidate_leaves_every_service_running(
     invalid = stderr_event(result.stderr, "audio_hardware_reconcile.outputd_env_invalid")
     assert (invalid["preserved"], invalid["outputd_env"]) == ("1", str(tmp_path / "outputd.env"))
     if not patches:
-        # The candidate is deleted on exit, so the reported origin is the
-        # override store, never the candidate's own path.
+        # The candidate is deleted on exit, so its path must not be reported.
         for origin in ("outputd.env", "audio_runtime_overrides.json"):
             assert _log_token(str(tmp_path / origin)) in invalid["detail"]
         assert "outputd.env.candidate" not in invalid["detail"]
@@ -1908,12 +1808,8 @@ def test_a_refused_outputd_candidate_leaves_every_service_running(
     ) == topology_fingerprint_stamp(load_output_topology_strict(graph["JASPER_OUTPUT_TOPOLOGY_PATH"]))
 
 
-# --- per-box shm-ring conf.d render -------------------------------------------
-#
-# The rule: the reconciler renders the ring conf.d slot period ONLY from the
-# active DAC profile's DECLARED LatencyFloor. No declared floor — and any
-# unrecognized DAC — leaves the SHIPPED conf.d genuinely untouched (byte AND
-# mtime), so that box keeps its current coupling.
+# The ring conf.d follows only a DECLARED LatencyFloor. A DAC with no floor, or an
+# unknown DAC, leaves the shipped file untouched (bytes and mtime).
 
 
 def _staged_ring_conf(tmp_path: Path) -> Path:
@@ -1923,7 +1819,6 @@ def _staged_ring_conf(tmp_path: Path) -> Path:
 
 
 def _drifted_ring_conf(tmp_path: Path, period_frames: int = 1024) -> Path:
-    """The shipped conf.d with its period drifted off the transport slot."""
     conf = _staged_ring_conf(tmp_path)
     conf.write_text(
         conf.read_text(encoding="utf-8").replace(
@@ -1935,8 +1830,6 @@ def _drifted_ring_conf(tmp_path: Path, period_frames: int = 1024) -> Path:
 
 
 def _render_ring_conf(conf: Path, topology: Path | None = None) -> dict[str, str]:
-    """The renderer the reconciler itself calls, over the same two inputs."""
-
     return ring_conf_wire_report(
         profile_id="hifiberry_dac8x",
         conf_d=str(conf),
@@ -1946,8 +1839,6 @@ def _render_ring_conf(conf: Path, topology: Path | None = None) -> dict[str, str
 
 @pytest.fixture
 def declare_slot_floor(monkeypatch):
-    """Declare a synthetic LatencyFloor for hifiberry_dac8x and nothing else."""
-
     def _declare() -> None:
         from jasper.output.dac import LatencyFloor
 
@@ -1980,8 +1871,6 @@ def test_reconcile_preserves_a_ring_conf_that_needs_no_render(tmp_path: Path, li
 
 
 def test_a_ring_render_that_cannot_be_right_leaves_the_conf_alone(tmp_path: Path, declare_slot_floor) -> None:
-    """The ring transport carries only the slot period, and a torn conf is
-    reported, never filled in."""
     declare_slot_floor()
     conf = _staged_ring_conf(tmp_path)
     shipped = conf.read_bytes()
@@ -2000,11 +1889,8 @@ def test_a_ring_render_that_cannot_be_right_leaves_the_conf_alone(tmp_path: Path
 @pytest.mark.parametrize(
     ("topology_json", "expected"),
     [
-        # An absent file is a loaded empty draft: "not configured yet" is a
-        # ring-eligible shape, not an unreadable one.
+        # "Not configured yet" is not the same as unreadable.
         pytest.param(None, "loaded", id="no-topology-argument"),
-        # Fail-safe direction for a RENDERER: a topology it cannot read never
-        # moves the conf.d off what the box is already running.
         pytest.param("{not json", "topology_unreadable", id="corrupt-topology"),
         pytest.param("<stereo>", "loaded", id="readable-topology"),
     ],
@@ -2012,8 +1898,8 @@ def test_a_ring_render_that_cannot_be_right_leaves_the_conf_alone(tmp_path: Path
 def test_ring_render_reports_the_wire_and_the_topology_it_resolved(
     tmp_path: Path, declare_slot_floor, topology_json: str | None, expected: str
 ) -> None:
-    """Reconcile runs on every boot and udev event, so a converged box stops
-    writing: the second render moves neither the bytes nor the mtime."""
+    """The pass runs on every boot and udev event, so a second render must write
+    nothing."""
     conf = _drifted_ring_conf(tmp_path)
     declare_slot_floor()
     topology_path: Path | None = None
@@ -2033,20 +1919,14 @@ def test_ring_render_reports_the_wire_and_the_topology_it_resolved(
     }
     assert again == rendered | {"result": "unchanged", "previous_period_frames": str(RING_SLOT_FRAMES)}
     assert (conf.read_bytes(), conf.stat().st_mtime_ns) == settled
-    # EVERY ring PCM the conf.d defines converges onto the one slot period.
     assert conf.read_text(encoding="utf-8").count(
         f"    period_frames {RING_SLOT_FRAMES}") == len(ring_conf.RING_CONF_PCMS)
     for pcm in (ring_conf.RING_A_CONF_PCM, ring_conf.RING_B_CONF_PCM):
         assert (ring_conf.ring_conf_format(pcm, str(conf)), ring_conf.ring_conf_channels(pcm, str(conf))) == ("S32_LE", 2)
 
 
-# --- the flat cutover render --------------------------------------------------
-#
-# The startup graph is width-matched to the SAVED output topology, so it goes
-# stale whenever the layout changes. The two paths that change it — the
-# /sound/ topology save and jasper-output-topology-reset — run inside
-# jasper-web's sandbox, which has no /etc/camilladsp write path
-# (WS1-deliberate). Both kick THIS reconciler, which runs as root.
+# jasper-web saves the layout but cannot write /etc/camilladsp, so this root pass
+# renders the startup graph again.
 
 
 def _cutover_env(tmp_path: Path) -> dict[str, str]:
@@ -2059,10 +1939,9 @@ def _cutover_env(tmp_path: Path) -> dict[str, str]:
 
 
 def test_the_flat_cutover_follows_the_saved_layout(tmp_path: Path):
-    """No layout yet seeds the golden graph, which authorizes no playback. A
-    mono layout claims output 0, so channel 1 is muted; the next pass moves
-    neither bytes nor mtime. A corrupt layout must FAIL the render: an unmuted
-    graph over the good one is the harm."""
+    """No layout seeds the golden graph, which authorizes no playback. A mono
+    layout claims output 0, so channel 1 is muted. A corrupt layout must FAIL the
+    render: an unmuted graph over the good one is the harm."""
     topology = tmp_path / "output_topology.json"
     cutover = tmp_path / "camilladsp" / "outputd-cutover.yml"
     mono = json.dumps(saved_layout(
@@ -2083,18 +1962,6 @@ def test_the_flat_cutover_follows_the_saved_layout(tmp_path: Path):
     assert cutover.stat().st_mode & 0o777 == 0o644
 
 
-# The registry probe that must degrade rather than write a guess.
-# Every probe whose failure leaves an owned value UNWRITTEN, with the exit that
-# failure produces. The two renderers are deliberately absent: a failed render
-# leaves the previous artifact in place and states so on its own event, which
-# is why the shell reconciler marked degraded only when the probe could not be
-# reached at all.
-# --- the DAC-swap edge into the coupling reconciler ---------------------------
-#
-# udev already reached this script on every controlC* event; the chain stopped
-# here. These pin the edge that continues it, and the guard that keeps the two
-# reconcilers from kicking each other forever.
-
 @pytest.mark.parametrize(
     ("converge", "degraded"),
     [
@@ -2107,7 +1974,6 @@ def test_the_flat_cutover_follows_the_saved_layout(tmp_path: Path):
 def test_a_failed_runtime_convergence_fails_the_pass_and_withholds_the_coupling_kick(
     tmp_path: Path, converge, degraded: bool
 ):
-    """A stale graph must not reach the coupling pass."""
     result = _run_reconcile(tmp_path, INNOMAKER_LISTING, "--reason", "udev", converge=converge)
 
     assert result.returncode == 1, result.stderr
@@ -2116,14 +1982,10 @@ def test_a_failed_runtime_convergence_fails_the_pass_and_withholds_the_coupling_
     assert (left["calls"], left["degraded"]) == (DAC_CHANGED[:-1], degraded)
 
 
-# --- skipping a pass whose inputs have not moved ---
-#
-# The stamp and the `--changed` predicate are the shim's, because
-# ExecCondition= may not start an interpreter (ADR-0226 rule 2). Each case here
-# runs a real pass in-process to bring the box to its converged state, then
-# drives the shim over a stand-in pass whose outcome is the variable under
-# test - the real convergence writes outside tmp, so it cannot run hermetically
-# in a subprocess.
+# ExecCondition= may not start an interpreter (ADR-0226), so the stamp and
+# `--changed` belong to the shim. Each case runs a real pass in-process, then
+# drives the shim over a stand-in pass, because the real convergence writes
+# outside tmp_path.
 
 
 def _fake_proc_asound(tmp_path: Path) -> dict[str, str]:
@@ -2137,8 +1999,6 @@ def _fake_proc_asound(tmp_path: Path) -> dict[str, str]:
 def _stub_pass(
     tmp_path: Path, name: str = "clean", *, body: str = "", rc: int = 0
 ) -> dict[str, str]:
-    """A stand-in for the Python pass, so the shim's own stamp contract can be
-    driven through each outcome the real pass can reach."""
     stub = _script(tmp_path, f"stub-pass-{name}", f"{body}\nexit {rc}\n")
     return {"JASPER_OUTPUT_HARDWARE_PYTHON": str(stub)}
 
@@ -2178,7 +2038,7 @@ def test_a_failed_outputd_retry_leaves_no_successful_reconcile_stamp(tmp_path):
     assert not (tmp_path / "reconcile.stamp").exists()
 
 
-# mode -> (stub kwargs, expected rc, stamp written, stamp_skipped reason)
+# mode -> (stub kwargs, exit code, stamp written, stamp_skipped reason)
 _STUB_MODES: dict[str, tuple[dict[str, Any], int, bool, str | None]] = {
     "clean": ({}, 0, True, None),
     "first-pass": ({"body": 'cp "$JASPER_SAVED_INPUTS" "${JASPER_OUTPUT_HARDWARE_STATE_PATH%/*}/reconcile.inputs"'}, 0, False, "inputs_changed"),
@@ -2216,7 +2076,6 @@ def _rewrite_inputs(change):
     return move
 
 
-# What moves between the stamped pass and the check.
 _MOVED_INPUTS = {
     "cards": lambda tmp: (tmp / "proc-asound" / "cards").write_text(" 1 [Dongle]: USB-Audio - Apple USB-C\n"),
     "topology": lambda tmp: (tmp / "output_topology.json").write_text("{}\n"),
@@ -2226,7 +2085,7 @@ _MOVED_INPUTS = {
     "stale-list": _rewrite_inputs(lambda text: text.replace("V1", "V0", 1)),
     "code": lambda tmp: (tmp / "reconcile.py").write_text("new code\n"),
     "build": lambda tmp: (tmp / "build.txt").write_text("new build\n"),
-    # A mid-install --print-env leaves the marker and the older stamp.
+    # A `--print-env` during an install leaves this marker and the older stamp.
     "degraded": lambda tmp: (tmp / "reconcile.degraded").touch(),
 }
 
@@ -2256,7 +2115,7 @@ _MOVED_INPUTS = {
 def test_changed_check_skips_only_after_a_successful_pass_over_the_same_inputs(
     tmp_path: Path, mode: str, mutate: str | None, expected_rc: int
 ) -> None:
-    """ExecCondition uses exit 0 to run the unit and exit 1 to skip it."""
+    """As an ExecCondition=, exit 0 runs the unit and exit 1 skips it."""
     common = {**_fake_proc_asound(tmp_path), **_cutover_env(tmp_path)}
     code = tmp_path / "reconcile.py"
     build = tmp_path / "build.txt"
@@ -2312,8 +2171,7 @@ def test_changed_check_skips_only_after_a_successful_pass_over_the_same_inputs(
         "--reason",
         "unit-start",
         "--changed",
-        # A pass may rewrite the boot config; _reconcile_env would otherwise
-        # reset it under the check and manufacture a change.
+        # _reconcile_env would otherwise reset the boot config, which is a change.
         initial_boot_config=boot_config,
         extra_env={**common, **check_stub},
     )
@@ -2321,7 +2179,6 @@ def test_changed_check_skips_only_after_a_successful_pass_over_the_same_inputs(
     assert check.returncode == expected_rc, check.stderr
     verdict = "skipped" if expected_rc == 1 else "changed"
     assert stderr_event(check.stderr, f"audio_hardware_reconcile.{verdict}")
-    # The check decides; it never reconciles.
     assert _systemctl_log(tmp_path).splitlines()[issued_before:] == []
     assert not stderr_events(check.stderr, "audio_hardware_reconcile.complete")
     if mode == "first-pass":
@@ -2336,5 +2193,3 @@ def test_changed_check_skips_only_after_a_successful_pass_over_the_same_inputs(
             extra_env={**common, **check_stub},
         ).returncode == 1
         assert not launched.exists()
-
-
