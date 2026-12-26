@@ -141,7 +141,6 @@ def build_commissioning_view(
         "review": {"ready": review_ready, "status": review.get("status"), "issues": list(review.get("issues") or [])},
         "driver_values": {"complete": values_ready, "design_ready": design_ready,
                           "preview_ready": preview_ready, "driver_floors_declared": safety_ready},
-        "driver_spacing_mm": (draft.get("manual_settings") or {}).get("driver_spacing_mm"),
     }
 
 

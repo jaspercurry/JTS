@@ -13,7 +13,7 @@ from typing import Any, Mapping, TypedDict
 from jasper.active_speaker.rounds import setup_steps
 from jasper.active_speaker.declaration import draft as declaration_draft
 from jasper.active_speaker.declaration.driver_fields import MINIMUM_CROSSOVER_LABEL
-from jasper.active_speaker.declaration.draft_inputs import resolve_design_inputs
+from jasper.active_speaker.declaration.draft_inputs import drivers_by_target, resolve_design_inputs
 from jasper.active_speaker.declaration.driver_pad import PAD_KINDS
 from jasper.active_speaker.declaration.driver_safety import (
     build_driver_research_context, driver_research_targets, SUPPORTED_ENCLOSURE_KINDS,
@@ -24,6 +24,7 @@ from jasper.active_speaker.declaration.level_trim import declared_driver_gains
 from jasper.active_speaker.plan.programs import PURPOSE_SPEAKER, program_entries, programs_for_topology
 from jasper.active_speaker.graph.output_contract import topology_rear_cabinets
 from jasper.audio_measurement.evidence_reasons import is_available
+from jasper.output.speaker_layout import physical_target_id
 from jasper.output.topology import OutputTopologyError
 from jasper.output.topology_store import load_output_topology, load_output_topology_strict
 from jasper.active_speaker.declaration.layout import build_speaker_layout, layout_choices
@@ -37,7 +38,6 @@ class SpeakerSetupView(TypedDict):
     draft: dict[str, Any]
     base_preview: dict[str, Any]
     applied: dict[str, Any]
-    next_action: dict[str, Any]
     programs: list[dict[str, Any]]
     geometry: dict[str, Any]
     cardioid: dict[str, Any] | None
@@ -57,19 +57,20 @@ DRIVER_STYLES = (
     ("amt_tweeter", "AMT tweeter"), ("ribbon_tweeter", "Ribbon tweeter"),
     ("planar_tweeter", "Planar tweeter"), ("supertweeter", "Supertweeter"),
 )
-#: Every field of the declared rig, in its stored units.
+#: Every field of the declared rig, in the units of ``jts-tune setup geometry``. The rig stores metres.
 GEOMETRY_FIELDS = {
     "speaker_height_m": "Speaker height (m)",
     "mic_height_m": "Microphone height (m)",
     "distance_m": "Speaker to microphone (m)",
-    "cabinet_back_wall_m": "Cabinet back to wall (m)",
-    "cabinet_depth_m": "Cabinet depth (m)",
-    "cabinet_width_m": "Cabinet width (m)",
-    "cabinet_height_m": "Cabinet height (m)",
+    "cabinet_back_wall_m": "Cabinet back to wall (mm)",
+    "cabinet_depth_m": "Cabinet depth (mm)",
+    "cabinet_width_m": "Cabinet width (mm)",
+    "cabinet_height_m": "Cabinet height (mm)",
     "toe_in_degrees": "Toe-in (degrees)",
     "ceiling_height_m": "Ceiling height (m)",
     "side_wall_m": "Nearest side wall (m)",
 }
+MILLIMETRE_FIELDS = ("cabinet_back_wall_m", "cabinet_depth_m", "cabinet_width_m", "cabinet_height_m")
 
 
 def _label(value: str) -> str:
@@ -111,7 +112,7 @@ def _geometry_view(topology) -> dict[str, Any]:
     unused = {*(() if cabinet else ("cabinet_width_m", "cabinet_height_m")),
               *(() if placement else (*rig.PLACEMENT_FIELDS, "ceiling_height_m"))}
     view: dict[str, Any] = {"fields": {name: label for name, label in GEOMETRY_FIELDS.items() if name not in unused},
-                            "placement_fields": placement, "cabinet_fields": cabinet}
+                            "placement_fields": placement, "cabinet_fields": cabinet, "millimetre_fields": MILLIMETRE_FIELDS}
     declared, error = rig.read_declared_geometry(rig.DEFAULT_PATH)
     if error is not None:
         field = getattr(error, "field", None) or type(error).__name__
@@ -140,6 +141,29 @@ def _cardioid_view(topology, profile: Mapping[str, Any] | None) -> dict[str, Any
     }
 
 
+def _share_cards(topology, targets: list[dict[str, Any]], manual: Mapping[str, Any]) -> None:
+    """One card holds both sides of a pair while nothing that a person typed differs (ADR-0477): the right side names
+    the card of the left one. A rear woofer names the card that fills what is left empty in its own."""
+    by_id, rows = {target["target_id"]: target for target in targets}, drivers_by_target(manual)
+
+    def typed(target: Mapping[str, Any]) -> tuple[Any, ...]:
+        row = rows.get(target["target_id"], {})
+        return (target["model"], target["driver_style"],
+                {key: value for key, value in row.items() if key not in ("target_id", "role", "source")})
+
+    left = next((group.id for group in topology.speaker_groups if group.kind == "left"), "")
+    for group in topology.speaker_groups:
+        for channel in group.channels:
+            target = by_id.get(channel.target_id(group.id))
+            card = by_id.get(physical_target_id(left, channel.role, channel.output_variant))
+            front = by_id.get(physical_target_id(group.id, channel.role))
+            if group.kind == "right" and target and card and typed(target) == typed(card):
+                target["same_as"] = card["target_id"]
+                card["label"] = target["label"].replace(group.label, "Both speakers", 1)
+            elif channel.output_variant == "rear" and target and front:
+                target["front"] = front.get("same_as") or front["target_id"]
+
+
 def _layout_issues() -> list[dict[str, Any]]:
     """Why a speaker opens with no layout, when its stored one cannot be read."""
     try:
@@ -159,8 +183,8 @@ def _run_refusals(topology) -> list[dict[str, Any]]:
             for entry in (issue("blocker", refusal.code, str(refusal)), *refusal.issues)]
 
 
-def _programs(topology, layers) -> list[dict[str, Any]]:
-    return [{**entry, "applied": layers[entry["id"]]} for entry in program_entries(topology)]
+def _programs(topology, layers, next_program: str | None = None) -> list[dict[str, Any]]:
+    return [{**entry, "applied": layers[entry["id"]], "next": entry["id"] == next_program} for entry in program_entries(topology)]
 
 
 def _normal_setup_view(topology, layers) -> SpeakerSetupView:
@@ -172,7 +196,6 @@ def _normal_setup_view(topology, layers) -> SpeakerSetupView:
         "draft": {"operator_inputs": {}, "manual_settings": {}, "targets": []},
         "base_preview": {},
         "applied": {"layers": layers, "has_previous": applied_previous(load_baseline_profile_state()) is not None},
-        "next_action": {"id": "tune", "label": "Tune the speaker"},
         "programs": _programs(topology, layers), "geometry": _geometry_view(topology), "cardioid": None,
         "issues": [],
     }
@@ -218,15 +241,13 @@ def load_setup_view() -> SpeakerSetupView:
                             "model": models.get(target_id) or values.get("model") or
                                      (draft.get("operator_inputs") or {}).get(channel.role, ""),
                             "values": values})
+    _share_cards(topology, targets, manual)
     has_models = bool(targets) and all(target["model"] for target in targets)
     # A refused draft opens where its fix lives: a new import, or the driver cards (#2902).
     stage = ("layout" if not topology.speaker_groups else
              ("research" if _research_refuses(draft.get("driver_research")) else "details") if refused else
              "tune" if applied["stands"] else
              "details" if not has_models else "apply" if coordinator["driver_values"]["complete"] or draft.get("driver_research") or manual.get("crossover_candidates") else "research")
-    action = {"layout": ("save_layout", "Save layout"), "details": ("save_details", "Save details"),
-              "research": ("copy_research", "Copy prompt"), "apply": ("apply", "Save to speaker"),
-              "tune": ("tune", "Driver linearization")}[stage]
     prompt = ""
     if has_models:
         context = build_driver_research_context(topology, {**(draft.get("operator_inputs") or {}),
@@ -252,8 +273,8 @@ def load_setup_view() -> SpeakerSetupView:
         "base_preview": {"crossovers": crossovers,
                          "trims": [{"role": role, "gain_db": gain, "source": "Custom" if provenance.get(role) == "operator_pinned" else "Estimated"}
                                    for role, gain in gains.items()]},
-        "applied": {**applied, "layers": layers}, "next_action": {"id": action[0], "label": action[1]},
-        "programs": _programs(topology, layers),
+        "applied": {**applied, "layers": layers},
+        "programs": _programs(topology, layers, coordinator.get("next_action", {}).get("program")),
         "geometry": _geometry_view(topology), "cardioid": _cardioid_view(topology, profile),
         # The save and the measurement door name one fact in the same words: a person reads it once.
         "issues": _layout_issues() if stage == "layout" else list({entry["message"]: entry for entry in issues}.values()),
@@ -325,7 +346,13 @@ def update_setup(path: str, raw: Mapping[str, Any], *, camilla_factory) -> dict[
 
         # A form posts the fields a person changed, a cleared one as null; `jts-tune` can store others meanwhile.
         stored = _geometry_view(load_output_topology())["values"]
-        rig.DeclaredGeometry.from_dict({**stored, **raw}).save(rig.DEFAULT_PATH)
+        try:
+            rig.DeclaredGeometry.from_dict({**stored, **raw}).save(rig.DEFAULT_PATH)
+        except rig.GeometryFieldError as exc:
+            if exc.limits is None:
+                raise
+            lowest, highest = (limit * (1000 if exc.field in MILLIMETRE_FIELDS else 1) for limit in exc.limits)
+            raise ValueError(f"{GEOMETRY_FIELDS[exc.field]} must be from {lowest:g} to {highest:g}.") from exc
     elif path == "/setup/apply":
         from jasper.active_speaker.tune.base import candidate_from_design_draft  # lazy: graph compilation
 

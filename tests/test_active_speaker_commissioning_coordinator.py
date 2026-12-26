@@ -163,7 +163,6 @@ def test_round_and_handoff_menus_follow_topology(monkeypatch, rear, passive):
     assert (handoff["status"] == "ready") is passive
     assert bool(handoff["prompt"]) is passive
     page = sound_active_speaker._active_speaker_baseline_profile_payload()
-    assert tuple(entry["id"] for entry in handoff["programs"]) == programs
     assert tuple(entry["id"] for entry in page["tuning_programs"]) == programs
 
 

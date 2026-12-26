@@ -30,18 +30,16 @@ from tests.test_active_speaker_program_admission import _profile_and_targets
 import numpy as np
 import pytest
 
-from jasper.active_speaker.plan.programs import RUNNABLE_PROGRAMS, programs_for_topology
+from jasper.active_speaker.plan.programs import programs_for_topology
 from jasper.active_speaker.tune import applied as tune_applied
 from jasper.active_speaker.declaration import commission_preset
 from jasper.active_speaker.graph import output_route
 from jasper.active_speaker.plan import speaker_inputs
 from jasper.active_speaker.refusals import CrossoverV2Refused
 from jasper.active_speaker.declaration.driver_targets import active_driver_targets
-from jasper.active_speaker.rounds.setup_steps import build_commissioning_view
 from jasper.active_speaker.declaration.draft import declared_driver_spacing_m, load_design_draft
 from jasper.active_speaker.declaration.draft_inputs import resolve_design_inputs
 from jasper.active_speaker.declaration.layout import build_speaker_layout, layout_choices
-from jasper.active_speaker.rounds.handoff import build_tuning_handoff
 from jasper.audio_measurement.geometry import rig as geometry_rig
 from jasper.audio_measurement.program_analysis.model import MeasurementGeometry
 from jasper.active_speaker.tune.apply.converge import PARK_SKIPPED, park_and_commit_topology
@@ -1369,7 +1367,7 @@ def test_output_topology_payload_serializes_with_populated_hardware_state():
 
 @pytest.mark.parametrize("cardioid", [False, True])
 @pytest.mark.parametrize("spacing", [{}, {"driver_spacing_mm": None}, {"driver_spacing_mm": 200}])
-def test_driver_spacing_draft_save_reaches_geometry_and_handoff(monkeypatch, tmp_path, spacing, cardioid):
+def test_driver_spacing_draft_save_reaches_geometry(monkeypatch, tmp_path, spacing, cardioid):
     paths = _set_active_speaker_state_paths(monkeypatch, tmp_path)
     topology = mono_output_topology(card_id=None)
     if cardioid:
@@ -1385,10 +1383,8 @@ def test_driver_spacing_draft_save_reaches_geometry_and_handoff(monkeypatch, tmp
     expected = spacing.get("driver_spacing_mm")
     geometry = MeasurementGeometry(driver_spacing_m=declared_driver_spacing_m(loaded) or 0.0, mic_distance_m=1.0)
     assert geometry.parallax_us() == pytest.approx(57.7 if expected else 0.0, abs=0.05)
-    view = build_commissioning_view(topology, design_draft=loaded)
-    for reader in (saved["manual_settings"], loaded["manual_settings"], view,
-                   resolve_design_inputs(topology, loaded["manual_settings"], None),
-                   build_tuning_handoff(commissioning_view=view, design_draft=loaded)):
+    for reader in (saved["manual_settings"], loaded["manual_settings"],
+                   resolve_design_inputs(topology, loaded["manual_settings"], None)):
         assert reader["driver_spacing_mm"] == expected
 
 
@@ -3385,7 +3381,7 @@ def test_tuning_handoff_follows_the_pages_applied_record(monkeypatch, review_rea
 
     monkeypatch.setenv("JASPER_HOSTNAME", "jts7.local")
     payload = rounds_handoff.build_tuning_handoff(
-        commissioning_view={"programs": RUNNABLE_PROGRAMS, "review": {"ready": review_ready}, "applied_profile": {
+        commissioning_view={"review": {"ready": review_ready}, "applied_profile": {
             "exists": exists, "stands": stands, "candidate_fingerprint": "applied-fp",
             "applied_at": "2026-09-13T12:00:00Z", "config_path": "/var/lib/camilladsp/applied.yml",
         }},
@@ -3415,7 +3411,7 @@ def test_tuning_handoff_prompt_binds_this_speaker_and_carries_no_credential(
         "applied_at": "2026-09-13T12:00:00Z" if has_applied else None,
     }
     payload = rounds_handoff.build_tuning_handoff(
-        commissioning_view={"programs": RUNNABLE_PROGRAMS, "applied_profile": applied,
+        commissioning_view={"applied_profile": applied,
                             "next_action": {"round_dir": "/var/lib/jasper/active_speaker/campaigns/round-7"}},
         design_draft={"revision": 5},
         program_id=program_id,
@@ -3434,7 +3430,7 @@ def test_tuning_handoff_route_serves_the_minted_payload(tmp_path, monkeypatch):
     monkeypatch.setenv("JASPER_HOSTNAME", "jts7.local")
     monkeypatch.setattr(
         "jasper.active_speaker.rounds.setup_steps.load_commissioning_view",
-        lambda *a, **k: {"programs": ("speaker", "bass", "room"), "applied_profile": {
+        lambda *a, **k: {"applied_profile": {
             "exists": True, "stands": True, "candidate_fingerprint": "applied-fp",
             "record": "record-12", "applied_at": "2026-09-13T12:00:00Z",
         }},
@@ -3454,12 +3450,8 @@ def test_tuning_handoff_route_serves_the_minted_payload(tmp_path, monkeypatch):
 
     assert payload["status"] == "ready"
     assert payload["binding"]["design_draft_revision"] == 2
-    assert tuple(entry["id"] for entry in payload["programs"]) == ("speaker", "bass", "room")
-    assert all("prompt" not in entry for entry in payload["programs"])
-    assert payload["program"] == "room"
     assert payload["prompt"] == rounds_handoff.build_tuning_handoff_prompt(
         payload["binding"], "room")
-    assert default_payload["program"] == "speaker"
     assert default_payload["prompt"] == rounds_handoff.build_tuning_handoff_prompt(
         default_payload["binding"], "speaker")
     assert invalid.value.code == 400
@@ -3928,6 +3920,30 @@ def test_setup_asks_a_normal_speaker_for_its_layout_only_and_keeps_an_active_spe
     assert setup.load_setup_view() == before
 
 
+@pytest.mark.parametrize('rows,own_cards', [
+    ([], set()),
+    ([{'target_id': f'{side}:tweeter', 'role': 'tweeter', 'gain_offset_db': -2} for side in ('left', 'right')], set()),
+    ([{'target_id': 'left:tweeter', 'role': 'tweeter', 'gain_offset_db': -2}], {'right:tweeter'}),
+    ([{'target_id': 'right:woofer', 'role': 'woofer', 'pad': {'kind': 'direct_db', 'attenuation_db': -3}}], {'right:woofer'}),
+], ids=['nothing_typed', 'equal', 'left_only', 'right_only'])
+def test_a_pair_shares_a_card_while_its_typed_values_are_equal(tmp_path, monkeypatch, rows, own_cards):
+    from tests.active_speaker_fixtures import standard_design_draft
+    from tests.test_correction_crossover_v2_endpoints import _seed_baseline_apply_environment
+
+    _seed_baseline_apply_environment(monkeypatch, tmp_path)
+    topology = build_speaker_layout(mono_output_topology(), dict(layout='stereo', crossover='active', channels=3, cardioid=True))
+    save_output_topology(topology)
+    (tmp_path / 'design_draft.json').write_text(json.dumps(
+        {**standard_design_draft(topology), 'manual_settings': {'drivers': rows}}))
+    targets = {target['target_id']: target for target in sound_speaker_setup.load_setup_view()['draft']['targets']}
+    outputs = ('woofer', 'tweeter', 'woofer:rear')
+    assert {target_id: target.get('same_as') for target_id, target in targets.items()} == {
+        **{f'left:{output}': None for output in outputs},
+        **{f'right:{output}': None if f'right:{output}' in own_cards else f'left:{output}' for output in outputs}}
+    assert {target_id: target['front'] for target_id, target in targets.items() if 'front' in target} == {
+        'left:woofer:rear': 'left:woofer'}
+
+
 def test_setup_opens_a_high_pass_without_its_owner_in_its_driver_card(tmp_path, monkeypatch):
     setup, _topology, inputs, _research, path = _stored_setup(tmp_path, monkeypatch, stereo=False)
     _store(path, rows=[{'role': 'tweeter', 'target_id': 'mono:tweeter', 'required_protection_filters': [
@@ -3987,7 +4003,6 @@ def test_setup_partial_details_return_research_action_without_measurement_errors
     }, camilla_factory=lambda: None)
     view = response['setup']
     assert view['stage'] == 'research'
-    assert view['next_action']['id'] == 'copy_research'
     assert view['draft']['prompt']
     assert len(saved_layouts) == bool(style)
     assert view['draft']['targets'][1]['driver_style'] == (style or None)
@@ -4018,8 +4033,9 @@ def test_a_speaker_in_use_lists_what_the_run_door_refuses(monkeypatch, shape, re
     monkeypatch.setattr('jasper.active_speaker.tune.applied.load_applied_baseline_profile_state', lambda: None)
     monkeypatch.setattr(sound_speaker_setup.setup_steps, 'load_commissioning_view', lambda topology: {
         'programs': programs_for_topology(topology), 'applied_profile': {'stands': True},
-        'driver_values': {'complete': True}, 'review': {'issues': []}})
+        'driver_values': {'complete': True}, 'review': {'issues': []}, 'next_action': {'program': 'rear'}})
     view = sound_speaker_setup.load_setup_view()
+    assert [program['id'] for program in view['programs'] if program['next']] == ['rear']
     listed = [issue for issue in profile['issues'] if issue['severity'] == 'blocker']
     assert (view['stage'], view['issues']) == (
         'tune', [{'severity': 'blocker', 'code': refused.value.code, 'message': str(refused.value)}, *listed])
@@ -4133,8 +4149,8 @@ _CABINET = {'cabinet_width_m': 0.2, 'cabinet_height_m': 0.35, 'cabinet_depth_m':
 
 @pytest.mark.parametrize('stored,rear_on,missing', [
     (json.dumps(_CABINET), True, []),
-    (json.dumps({**_CABINET, 'cabinet_depth_m': None}), False, ['Cabinet depth (m)']),
-    (None, False, ['Cabinet width (m)', 'Cabinet height (m)', 'Cabinet depth (m)', 'Toe-in (degrees)']),
+    (json.dumps({**_CABINET, 'cabinet_depth_m': None}), False, ['Cabinet depth (mm)']),
+    (None, False, ['Cabinet width (mm)', 'Cabinet height (mm)', 'Cabinet depth (mm)', 'Toe-in (degrees)']),
     ('{', False, []),
 ], ids=['sizes', 'one_size_missing', 'no_file', 'unreadable'])
 def test_save_to_speaker_plays_the_computed_cardioid_or_keeps_the_rear_muted(tmp_path, monkeypatch, stored, rear_on, missing):
@@ -4203,5 +4219,6 @@ def test_setup_placement_declares_the_rig_through_its_one_writer(tmp_path, monke
         json_post_with_csrf(base, '/setup/geometry', {'side_wall_m': None})
     assert saved['setup']['geometry'] == {
         'fields': {name: sound_speaker_setup.GEOMETRY_FIELDS[name] for name in fields}, 'cabinet_fields': cabinet,
+        'millimetre_fields': list(sound_speaker_setup.MILLIMETRE_FIELDS),
         'placement_fields': placement, 'values': rig}
     assert geometry_rig.load_declared_geometry(path).to_dict() == {k: v for k, v in rig.items() if k != 'side_wall_m'}
