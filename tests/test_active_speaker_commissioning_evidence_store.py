@@ -65,6 +65,24 @@ def test_publish_is_write_once_idempotent_and_conflict_strict(
     assert raised.value.code is CommissioningEvidenceStoreErrorCode.PATH_CONFLICT
 
 
+def test_a_saved_take_is_synced_to_disk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    store = _open_store(tmp_path)
+    store.publish_json_artifact("captures/one.json", _doc("one")[0])
+    calls: list[str] = []
+    real_replace = os.replace
+
+    def recording_replace(source, target) -> None:
+        calls.append("replace")
+        real_replace(source, target)
+
+    monkeypatch.setattr(os, "replace", recording_replace)
+    monkeypatch.setattr(os, "fsync", lambda _fd: calls.append("fsync"))
+
+    store.publish_json_artifact("captures/two.json", _doc("two")[0])
+
+    assert calls == ["fsync", "replace", "fsync"]
+
+
 @pytest.mark.parametrize("fail", [False, True])
 def test_live_snapshot_replaces_atomically_or_keeps_the_previous_document(tmp_path, monkeypatch, fail):
     store = _open_store(tmp_path)

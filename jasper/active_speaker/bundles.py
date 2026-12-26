@@ -327,10 +327,6 @@ def open_bundle(
     except (AttributeError, TypeError, KeyError) as exc:
         raise BundleError(f"malformed output topology: {exc}") from exc
 
-    # Only after every pure input has validated, so a malformed caller cannot leave a partial directory behind.
-    bundle_dir.mkdir()
-    ensure_directory_mode(bundle_dir)
-    fsync_directory(root)
     # Nothing here reads this file. An older build opens a bundle only when it is there, so a speaker that is rolled
     # back keeps its rounds. Delete it when no build that reads it can come back.
     marker = {
@@ -340,12 +336,6 @@ def open_bundle(
         "bundle_kind": BUNDLE_KIND,
         "bundle_id": session_id,
     }
-    atomic_write_bytes(
-        bundle_dir / "admission_authority.json",
-        canonical_json_bytes({**marker, "fingerprint": json_fingerprint(marker)}),
-        mode=BUNDLE_FILE_MODE,
-    )
-
     info = {
         "bundle_schema_version": BUNDLE_SCHEMA_VERSION,
         "kind": BUNDLE_KIND,
@@ -363,7 +353,20 @@ def open_bundle(
         },
         "placement": {"policy_id": DRIVER_PLACEMENT_POLICY_ID},
     }
-    _write_info(bundle_dir, info)
+    bundle_dir.mkdir()
+    try:
+        ensure_directory_mode(bundle_dir)
+        fsync_directory(root)
+        atomic_write_bytes(
+            bundle_dir / "admission_authority.json",
+            canonical_json_bytes({**marker, "fingerprint": json_fingerprint(marker)}),
+            mode=BUNDLE_FILE_MODE,
+        )
+        _write_info(bundle_dir, info)
+    except (OSError, BundleError):
+        # Retention counts a partial directory, so one left here would cost a finished round.
+        shutil.rmtree(bundle_dir, ignore_errors=True)
+        raise
     result = {**info, "bundle_dir": str(bundle_dir)}
     enforce_retention(root)
     return result

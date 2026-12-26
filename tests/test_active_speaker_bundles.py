@@ -6,7 +6,9 @@
 
 from __future__ import annotations
 
+import errno
 import logging
+import os
 import uuid
 from pathlib import Path
 
@@ -113,6 +115,8 @@ def test_an_older_build_can_open_a_new_bundle(tmp_path: Path, monkeypatch) -> No
 def test_directory_mode_keeps_an_inherited_setgid_bit(tmp_path: Path, before: int, after: int) -> None:
     directory = tmp_path / "session"
     directory.mkdir()
+    # The kernel drops a requested setgid bit when the group is not one of the caller's own.
+    os.chown(directory, -1, os.getegid())
     directory.chmod(before)
 
     bundles.ensure_directory_mode(directory)
@@ -187,6 +191,22 @@ def test_open_bundle_returns_none_and_warns_on_write_failure(
         assert fields["op"] == "open_bundle"
     finally:
         sessions_root.chmod(0o700)
+
+
+@pytest.mark.parametrize("unwritable", ["admission_authority.json", "info.json", "artifact_manifest.json"])
+def test_a_failed_open_leaves_no_directory(tmp_path: Path, monkeypatch, unwritable: str) -> None:
+    """Retention counts a partial directory, so one left behind costs a finished round."""
+    replace = os.replace
+
+    def full_disk(source, target) -> None:
+        if Path(target).name == unwritable:
+            raise OSError(errno.ENOSPC, "")
+        replace(source, target)
+
+    monkeypatch.setattr(os, "replace", full_disk)
+
+    assert _open(tmp_path) is None
+    assert list(tmp_path.iterdir()) == []
 
 
 # --------------------------------------------------------------------------
