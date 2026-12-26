@@ -11,7 +11,7 @@ stops-lookup endpoint itself requires one).
 
 jasper-voice sources `/var/lib/jasper/transit.env` AFTER
 `/etc/jasper/jasper.env`, so wizard-written values win. The on/off switch for
-transit is the tool pack at `/tools/` (ADR-0459). Page rendering lives in
+transit is the tool pack at `/assistant/tools/` (ADR-0459). Page rendering lives in
 transit_page.py.
 """
 from __future__ import annotations
