@@ -18,7 +18,6 @@ from jasper.accessories.mic_env import (
 from jasper.tools import home_assistant_client as _ha_env
 from jasper.volume import volume_persistence as _volume_persistence
 from jasper.local_sources.spotify_accounts import registry_path
-from jasper.camilla.config_contract import DEFAULT_CAMILLA_PORT
 from jasper.platform.env_load import VOICE_PROVIDER_ENV_PATH, parse_bool_value
 from jasper.voice import wake_models
 from jasper.local_sources.librespot_state import DEFAULT_PATH as DEFAULT_LIBRESPOT_STATE
@@ -235,13 +234,6 @@ def _parse_tts_env() -> dict[str, Any]:
     )
 
 
-def _parse_camilla_env() -> dict[str, Any]:
-    return dict(
-        camilla_host=_env("JASPER_CAMILLA_HOST", "127.0.0.1"),
-        camilla_port=_env_int("JASPER_CAMILLA_PORT", DEFAULT_CAMILLA_PORT),
-    )
-
-
 def _parse_session_env() -> dict[str, Any]:
     return dict(
         # Pre-response timeout measures progress, not socket activity:
@@ -413,8 +405,6 @@ class Config:
     assistant_loudness_auto_seed: bool
     vad_barge_in_threshold: float
 
-    camilla_host: str
-    camilla_port: int
     idle_timeout_sec: int
     followup_timeout_sec: float
     response_stall_timeout_sec: int
@@ -498,7 +488,6 @@ class Config:
             **_parse_provider_env(gemini_key, openai_key, grok_key),
             **_parse_wake_input_env(),
             **_parse_tts_env(),
-            **_parse_camilla_env(),
             **_parse_session_env(),
             **_parse_usage_env(),
             librespot_state_path=_env(

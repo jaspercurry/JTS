@@ -12,6 +12,7 @@ import threading
 import time
 from typing import Any
 
+from jasper.platform.http_json import JsonAnswer, Refused
 from jasper.platform.log_event import log_event
 from jasper.usbsink.usb_mic import (
     read_usb_mic_leg,
@@ -21,7 +22,7 @@ from jasper.usbsink.usb_mic import (
 )
 from .. import aec_endpoints
 from jasper.platform import restart_broker
-from ._base import ControlHandlerMixin, logger
+from ._base import ControlHandlerMixin, accepted, logger
 
 
 _USB_MIC_APPLY_UNIT = "jasper-usbmic-apply.service"
@@ -119,41 +120,29 @@ def _commission_start_body(*, running: bool) -> dict[str, Any]:
 
 
 class AecRoutes(ControlHandlerMixin):
-    def _get_aec(self) -> None:
-        self._send_json(aec_endpoints.aec_full_status())
+    def _get_aec(self) -> JsonAnswer:
+        return aec_endpoints.aec_full_status()
 
-    def _post_aec_usb_mic(self) -> None:
+    def _post_aec_usb_mic(self) -> JsonAnswer:
         # The gadget restart is slightly delayed, so a request that arrives over
         # its own USB-NCM link gets this response before re-enumeration drops
         # that link for a few seconds.
         body = self._read_json()
         enabled = body.get("enabled")
         if not isinstance(enabled, bool):
-            self._send_json(
-                {"error": "enabled must be a boolean"},
-                status=400,
-            )
-            return
+            raise Refused("enabled must be a boolean")
         current = aec_endpoints.aec_full_status()
         usb_mic = current.get("usb_mic") or {}
         if enabled and not bool(usb_mic.get("toggle_enabled")):
-            self._send_json(
-                {
-                    "error": usb_mic.get("detail")
-                    or "USB microphone is not available in the current audio setup.",
-                    "usb_mic": usb_mic,
-                },
-                status=409,
+            raise Refused(
+                usb_mic.get("detail")
+                or "USB microphone is not available in the current audio setup.",
+                409, usb_mic=usb_mic,
             )
-            return
         try:
             write_usb_mic_enabled(enabled)
         except OSError as exc:
-            self._send_json(
-                {"error": f"write usb_mic.env failed: {exc}"},
-                status=502,
-            )
-            return
+            raise Refused(f"write usb_mic.env failed: {exc}", 502) from exc
         log_event(
             logger,
             "usb_mic.set",
@@ -163,22 +152,17 @@ class AecRoutes(ControlHandlerMixin):
         if not _schedule_usb_gadget_recompose():
             # A descriptor recompose is not a broker verb: there is no result
             # to answer, only the scheduler's own refusal.
-            failed_status = aec_endpoints.aec_full_status()
-            self._send_refused(
-                error=(
-                    "USB microphone preference was saved, but its "
-                    "hardware update could not be scheduled."
-                ),
-                code="usb_mic_recompose_schedule_failed",
+            raise Refused(
+                "USB microphone preference was saved, but its "
+                "hardware update could not be scheduled.",
+                502, "usb_mic_recompose_schedule_failed",
                 intent_saved=True,
                 requested_enabled=enabled,
-                usb_mic=failed_status.get("usb_mic") or {},
+                usb_mic=aec_endpoints.aec_full_status().get("usb_mic") or {},
             )
-            return
-        self._send_accepted(**aec_endpoints.aec_full_status())
-        return
+        return accepted(**aec_endpoints.aec_full_status())
 
-    def _post_aec_usb_mic_leg(self) -> None:
+    def _post_aec_usb_mic_leg(self) -> JsonAnswer:
         """Persist the computer-mic source, then restart its producer only."""
 
         global _usb_mic_leg_apply_pending
@@ -186,11 +170,7 @@ class AecRoutes(ControlHandlerMixin):
         body = self._read_json()
         leg = body.get("leg")
         if not isinstance(leg, str) or not leg.strip():
-            self._send_json(
-                {"error": "leg must be a non-empty string"},
-                status=400,
-            )
-            return
+            raise Refused("leg must be a non-empty string")
         leg = leg.strip()
         # The file, not os.environ: this process's environment can lag a mic
         # hotplug.
@@ -201,17 +181,10 @@ class AecRoutes(ControlHandlerMixin):
             if isinstance(choice, dict)
         }
         if leg not in allowed:
-            self._send_json(
-                {
-                    "error": (
-                        "leg is not available for the current microphone profile"
-                    ),
-                    "requested_leg": leg,
-                    "choices": choices,
-                },
-                status=409,
+            raise Refused(
+                "leg is not available for the current microphone profile", 409,
+                requested_leg=leg, choices=choices,
             )
-            return
         # Under the lock, a same-value save is a no-op. A changed value clears
         # systemd's crash-loop counter before the restart, so rapid changes
         # cannot spend the restart burst.
@@ -231,8 +204,7 @@ class AecRoutes(ControlHandlerMixin):
                         leg=leg,
                         client=self.address_string(),
                     )
-                    self._send_json(current_status)
-                    return
+                    return current_status
                 pending = _usb_mic_leg_apply_pending
                 if (
                     pending is not None
@@ -246,20 +218,14 @@ class AecRoutes(ControlHandlerMixin):
                         leg=leg,
                         client=self.address_string(),
                     )
-                    self._send_json(current_status)
-                    return
+                    return current_status
             else:
                 try:
                     write_usb_mic_leg(leg)
                 except ValueError as exc:
-                    self._send_json({"error": str(exc)}, status=400)
-                    return
+                    raise Refused(str(exc)) from exc
                 except OSError as exc:
-                    self._send_json(
-                        {"error": f"write usb_mic.env failed: {exc}"},
-                        status=502,
-                    )
-                    return
+                    raise Refused(f"write usb_mic.env failed: {exc}", 502) from exc
             log_event(
                 logger,
                 ("usb_mic.leg_reapply" if persisted_matches else "usb_mic.leg_set"),
@@ -275,71 +241,54 @@ class AecRoutes(ControlHandlerMixin):
                 reset_timeout=_ONESHOT_KICK_TIMEOUT_SEC,
             )
             if not restart.get("ok"):
-                failed_status = aec_endpoints.aec_full_status()
-                self._send_refused(
-                    error=(
-                        "Computer microphone source was saved, but the "
-                        "microphone bridge restart could not be scheduled."
-                    ),
-                    code="usb_mic_leg_restart_failed",
+                raise Refused(
+                    "Computer microphone source was saved, but the "
+                    "microphone bridge restart could not be scheduled.",
+                    502, "usb_mic_leg_restart_failed",
                     intent_saved=True,
                     requested_leg=leg,
-                    usb_mic=failed_status.get("usb_mic") or {},
+                    usb_mic=aec_endpoints.aec_full_status().get("usb_mic") or {},
                 )
-                return
             _usb_mic_leg_apply_pending = (leg, time.monotonic())
-        self._send_accepted(**aec_endpoints.aec_full_status())
-        return
+        return accepted(**aec_endpoints.aec_full_status())
 
-    def _post_aec_commission(self) -> None:
+    def _post_aec_commission(self) -> JsonAnswer:
         # Audible, takes minutes, and stops voice/AEC while it runs, so only a
         # button may start it.
         with _aec_commission_start_lock:
             if _aec_commission_running():
-                self._send_json(
-                    {
-                        "error": "chip-AEC re-commissioning is already running",
-                        "commission": _commission_start_body(running=True),
-                    },
-                    status=409,
+                raise Refused(
+                    "chip-AEC re-commissioning is already running", 409,
+                    commission=_commission_start_body(running=True),
                 )
-                return
             started = _start_aec_commission()
         if not started:
-            self._send_refused(
-                error="the re-commissioning run could not be started",
-                code="aec_commission_start_failed",
+            raise Refused(
+                "the re-commissioning run could not be started",
+                502, "aec_commission_start_failed",
                 commission=_commission_start_body(running=False),
             )
-            return
         log_event(
             logger,
             "aec.commission.start",
             client=self.address_string(),
         )
-        self._send_accepted(**aec_endpoints.aec_full_status())
-        return
+        return accepted(**aec_endpoints.aec_full_status())
 
-    def _post_aec_firmware_update(self) -> None:
+    def _post_aec_firmware_update(self) -> JsonAnswer:
         status = aec_endpoints.aec_full_status()
         firmware = status.get("firmware_update")
         action = firmware.get("action") if isinstance(firmware, dict) else {}
         if not isinstance(action, dict) or not action.get("enabled"):
-            detail = (
-                firmware.get("detail")
-                if isinstance(firmware, dict)
-                else "microphone firmware update is not available"
+            raise Refused(
+                str(firmware.get("detail")) if isinstance(firmware, dict)
+                else "microphone firmware update is not available",
+                409,
             )
-            self._send_json({"error": detail}, status=409)
-            return
         try:
             _start_xvf_firmware_update()
         except (OSError, subprocess.SubprocessError) as e:
-            self._send_json(
-                {"error": f"firmware update start failed: {e}"},
-                status=502,
-            )
-            return
+            raise Refused(f"firmware update start failed: {e}", 502) from e
         log_event(
             logger,
             "aec.firmware_update.start",
@@ -348,5 +297,4 @@ class AecRoutes(ControlHandlerMixin):
             if isinstance(firmware, dict)
             else "",
         )
-        self._send_accepted(**aec_endpoints.aec_full_status())
-        return
+        return accepted(**aec_endpoints.aec_full_status())

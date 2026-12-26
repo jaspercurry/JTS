@@ -7,10 +7,12 @@ toward another speaker in the household rather than being handled locally."""
 
 from __future__ import annotations
 
+import functools
 import json
 import logging
-from typing import Any
+from typing import Any, Callable
 
+from jasper.platform.http_json import JsonAnswer, JsonBodyError, Refused
 from jasper.platform.log_event import log_event
 from ...grouping import config as grouping_config
 from ...grouping.effective_role import effective_follower_leader_addr
@@ -19,7 +21,7 @@ from ...platform.control_client import (
     ControlError,
     request as control_request,
 )
-from ._base import ControlHandlerMixin, logger
+from ._base import logger
 
 
 # Its presence on a request stops a second forwarding hop.
@@ -38,94 +40,77 @@ def pair_follower_leader_addr() -> str | None:
     return effective_follower_leader_addr(grouping_config.load_config())
 
 
-class PeeringRoutes(ControlHandlerMixin):
-    def _maybe_forward_pair_action_to_leader(self) -> bool:
-        """Bonded-follower pair-action proxy. Returns True when the request was
-        handled (forwarded or rejected) and the caller must stop.
+def pair_action(route: Callable[[Any], JsonAnswer]) -> Callable[[Any], JsonAnswer]:
+    """Wrap a route that acts on the PAIR: a bonded follower sends it to the leader.
 
-        Bonded content bypasses the follower's local CamillaDSP (the leader's
-        one Camilla bakes the program), so its local volume knobs are INERT.
-        These requests go verbatim to the leader and its answer is relayed, so
-        every member's controls act on the PAIR.
-        """
+    Bonded content bypasses the follower's local CamillaDSP (the leader's
+    one Camilla bakes the program), so its local volume knobs are INERT.
+    These requests go verbatim to the leader and its answer is relayed.
+    """
+    @functools.wraps(route)
+    def answer(handler: Any) -> JsonAnswer:
         leader = pair_follower_leader_addr()
-        if leader is None:
-            return False
-        # Loop breaker: two speakers misconfigured as each other's follower
-        # would otherwise ping-pong until a timeout stack built up.
-        if self.headers.get(_PAIR_FORWARD_HEADER):
-            # Drain any body first so a kept-alive connection would stay sane.
-            try:
-                stale = int(self.headers.get("Content-Length", "0"))
-            except ValueError:
-                stale = 0
-            if self.command == "POST" and stale > 0:
-                self.rfile.read(stale)
-            self._send_json(
-                {"error": "pair forward loop (both speakers are "
-                          "followers?)", "pair_leader": leader},
-                status=502,
-            )
-            return True
-        body: bytes | None = None
-        if self.command == "POST":
-            try:
-                length = int(self.headers.get("Content-Length", "0"))
-            except ValueError:
-                length = 0
-            body = self.rfile.read(length) if length > 0 else b"{}"
-        server_port = self.server.server_address[1]
-        # The shared control client never follows a redirect, so the forward
-        # marker is not replayed to a host nothing vetted, and its read is
-        # bounded.
+        return route(handler) if leader is None else _forward_to_leader(handler, leader)
+    return answer
+
+
+def _forward_to_leader(handler: Any, leader: str) -> JsonAnswer:
+    body: bytes | None = None
+    if handler.command == "POST":
+        length = int(handler.headers.get("Content-Length") or "0")
+        body = handler.rfile.read(length)
+        # The leader would take the part that arrived for the whole body.
+        if len(body) < length:
+            raise JsonBodyError("incomplete_body", "incomplete JSON body")
+        body = body or b"{}"
+    # Loop breaker: two speakers misconfigured as each other's follower
+    # would otherwise ping-pong until a timeout stack built up.
+    if handler.headers.get(_PAIR_FORWARD_HEADER):
+        raise Refused(
+            "pair forward loop (both speakers are followers?)", 502, pair_leader=leader,
+        )
+    # The shared control client never follows a redirect, so the forward
+    # marker is not replayed to a host nothing vetted, and its read is
+    # bounded.
+    try:
+        resp = _pair_request(
+            handler.command,
+            handler.path,
+            base_url=f"http://{leader}:{handler.server.server_address[1]}",
+            data=body,
+            timeout=_PAIR_FORWARD_TIMEOUT_SECONDS,
+            headers={_PAIR_FORWARD_HEADER: "1"},
+            max_bytes=PEER_RESPONSE_MAX_BYTES,
+        )
+        payload: Any = resp.json() if resp.ok else None
+    except (ControlError, UnicodeDecodeError, json.JSONDecodeError) as e:
+        log_event(
+            logger,
+            "pair.action_forward_failed",
+            leader=leader,
+            path=handler.path,
+            error=str(e),
+            level=logging.WARNING,
+        )
+        raise Refused(f"pair leader unreachable: {e}", 502, pair_leader=leader) from e
+    if not resp.ok:
+        # The leader ANSWERED: relay it verbatim. Collapsing its 400 into
+        # "unreachable" would report a responding speaker as offline.
         try:
-            resp = _pair_request(
-                self.command,
-                self.path,
-                base_url=f"http://{leader}:{server_port}",
-                data=body,
-                timeout=_PAIR_FORWARD_TIMEOUT_SECONDS,
-                headers={_PAIR_FORWARD_HEADER: "1"},
-                max_bytes=PEER_RESPONSE_MAX_BYTES,
-            )
-            payload: Any = resp.json() if resp.ok else None
-        except (ControlError, UnicodeDecodeError, json.JSONDecodeError) as e:
-            log_event(
-                logger,
-                "pair.action_forward_failed",
-                leader=leader,
-                path=self.path,
-                error=str(e),
-                level=logging.WARNING,
-            )
-            self._send_json(
-                {"error": f"pair leader unreachable: {e}",
-                 "pair_leader": leader},
-                status=502,
-            )
-            return True
-        if not resp.ok:
-            # The leader ANSWERED: relay it verbatim. Collapsing its 400 into
-            # "unreachable" would report a responding speaker as offline.
-            try:
-                relayed = resp.json()
-            except (UnicodeDecodeError, json.JSONDecodeError):
-                relayed = None
-            if not isinstance(relayed, dict):
-                relayed = {"error": f"pair leader error: HTTP {resp.status}"}
-            relayed.setdefault("pair_leader", leader)
-            log_event(
-                logger,
-                "pair.action_forward_rejected",
-                leader=leader,
-                path=self.path,
-                status=resp.status,
-                level=logging.WARNING,
-            )
-            self._send_json(relayed, status=resp.status)
-            return True
-        if isinstance(payload, dict):
-            # So UIs can label the slider "pair volume".
-            payload.setdefault("pair_leader", leader)
-        self._send_json(payload)
-        return True
+            payload = resp.json()
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            payload = None
+        if not isinstance(payload, dict):
+            payload = {"error": f"pair leader error: HTTP {resp.status}"}
+        log_event(
+            logger,
+            "pair.action_forward_rejected",
+            leader=leader,
+            path=handler.path,
+            status=resp.status,
+            level=logging.WARNING,
+        )
+    if isinstance(payload, dict):
+        # So UIs can label the slider "pair volume".
+        payload.setdefault("pair_leader", leader)
+    return payload, 200 if resp.ok else resp.status

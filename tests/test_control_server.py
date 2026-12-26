@@ -9,6 +9,7 @@ import json
 import logging
 import re
 import signal
+import socket
 import threading
 import time
 from http.server import BaseHTTPRequestHandler
@@ -38,10 +39,11 @@ from jasper.grouping import config as grouping_config
 from jasper.grouping import effective_role
 from jasper.grouping.config import GroupingConfig
 from jasper.identity.install_profile import install_profile_has_capability
+from jasper.measurement_window import hold as measurement_hold
 from jasper.multiroom import household_credential
 from jasper.platform.control_client import PEER_RESPONSE_MAX_BYTES, ControlError, ControlResponse
 from tests._async_wait import wait_until_sync
-from tests._log_events import event_records
+from tests._log_events import event_fields, event_records
 from tests.control_server_fixtures import (
     _explicit_passive_output_topology,
     _get,
@@ -49,6 +51,7 @@ from tests.control_server_fixtures import (
     _isolate_household_secret,
     _post,
     _post_raw,
+    _record_broker,
     server_with_coordinator,
     server_with_voice_socket,
 )
@@ -124,6 +127,33 @@ def test_a_request_that_no_route_can_take(server_with_coordinator):
     assert status == 502 and body["error"]
 
 
+# These take no field, so they never read a body.
+BODYLESS = {
+    "/transport/toggle", "/transport/next", "/transport/previous", "/session/end", "/aec/commission",
+    "/aec/firmware/update", "/system/restart/voice", "/system/restart/audio", "/system/reboot", "/system/poweroff"}
+
+
+def _post_part_of_a_body(base, route, sent, length):
+    with socket.create_connection(("127.0.0.1", int(base.rsplit(":", 1)[1])), timeout=5) as client:
+        client.sendall(f"POST {route} HTTP/1.0\r\nHost: 127.0.0.1\r\nContent-Length: {length}\r\n\r\n".encode() + sent)
+        client.shutdown(socket.SHUT_WR)
+        answer = client.makefile("rb").read()
+    return int(answer.split()[1]), json.loads(answer.split(b"\r\n\r\n", 1)[1])
+
+
+@pytest.mark.parametrize(("sent", "length", "code"), [
+    (b'{"enabled": false}', 40, "incomplete_body"), (b'{"muted": tru', 13, "invalid_json"), (b"[]", 2, "non_object")])
+@pytest.mark.parametrize("route", sorted(set(_POST_ROUTES) - BODYLESS))
+def test_a_broken_body_changes_nothing(server_with_coordinator, monkeypatch, tmp_path, route, sent, length, code):
+    """An empty body has a meaning on some routes: it toggles the mute."""
+    base, fake = server_with_coordinator
+    env, kicks = _grouping_test_setup(monkeypatch, tmp_path)
+    broker = _record_broker(monkeypatch)
+    status, body = _post_part_of_a_body(base, route, sent, length)
+    assert (status, body["code"]) == (400, code)
+    assert (fake.calls, broker, env.exists(), kicks) == ([], [], False, [])
+
+
 @pytest.mark.parametrize(("request_", "status", "lines"), [
     # An open home page reads /volume each 500 ms.
     (lambda base: _get(f"{base}/volume"), 200, 0),
@@ -171,13 +201,9 @@ def test_the_server_applies_the_grants_of_its_own_profile(monkeypatch, server_wi
 
 def test_control_route_bodies_stay_partitioned_by_concern() -> None:
     """Dispatch and the guard are central; each route body has one owner."""
-    handler = _make_handler("127.0.0.1", 1234, "/nonexistent.sock", ha_status_cache=object())
-    central = [cls for cls in handler.__mro__ if cls.__module__ == _make_handler.__module__]
-    assert any({"do_GET", "do_POST"} <= set(cls.__dict__) for cls in central)
     concerns = (VolumeRoutes, VoiceRoutes, AecRoutes, GroupingRoutes, MeasurementRoutes, SystemRoutes)
-    for name in {name for table in (_GET_ROUTES, _POST_ROUTES) for name, _requires in table.values()}:
-        assert not any(name in cls.__dict__ for cls in central), name
-        assert len([cls for cls in concerns if name in cls.__dict__]) == 1, name
+    for body in {body for table in (_GET_ROUTES, _POST_ROUTES) for body, _requires in table.values()}:
+        assert len([cls for cls in concerns if body in cls.__dict__.values()]) == 1, body
 
 
 # --- the server itself -----------------------------------------------------------------------
@@ -218,6 +244,23 @@ def test_control_http_server_sheds_when_worker_cap_is_full():
         server.shutdown()
         server.server_close()
         http_thread.join(timeout=2)
+
+
+def test_a_route_that_raises_answers_500(monkeypatch, caplog):
+    def fail():
+        raise LookupError("boom")
+
+    monkeypatch.setattr(measurement_hold, "snapshot", fail)
+    server = ControlHTTPServer(("127.0.0.1", 0), _make_handler("/nonexistent.sock"))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        assert _get(f"http://127.0.0.1:{server.server_port}/measurement")[0] == 500
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+    assert event_fields(caplog, "web.request_failed")["error"] == "LookupError"
 
 
 def test_control_http_server_coalesces_overload_logs(caplog):
@@ -431,6 +474,12 @@ def test_a_forward_that_fails_names_the_leader(follower, answer, status, error):
         assert (got, body["pair_leader"], set(body)) == (status, LEADER, {"error", "pair_leader"})
         assert body["error"] if error is None else body["error"] == error
     assert follower.local.calls == []
+
+
+def test_a_follower_does_not_forward_a_body_that_is_cut_short(follower):
+    """The leader would read no body as a toggle of the mute."""
+    status, body = _post_part_of_a_body(follower.base, "/volume/mute", b"", 2)
+    assert (status, body["code"], follower.asked, follower.local.calls) == (400, "incomplete_body", [], [])
 
 
 @pytest.mark.parametrize("ask", [

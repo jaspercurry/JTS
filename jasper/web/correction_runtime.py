@@ -17,13 +17,10 @@ from collections.abc import Mapping
 from http.server import BaseHTTPRequestHandler
 from typing import Any
 
+from jasper.platform.http_json import JsonBodyError, read_json_object
 from jasper.platform.log_event import log_event
 
-from ._common import (
-    JsonBodyError,
-    close_awaitable,
-    read_json_object,
-)
+from ._common import close_awaitable
 
 
 #: Shared with correction_setup and correction_capture, so their event= lines keep the

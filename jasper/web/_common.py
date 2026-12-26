@@ -59,7 +59,6 @@ import contextlib
 import functools
 import html
 import http
-import json
 import logging
 import os
 import re
@@ -77,6 +76,7 @@ from ..control.service_restart import (
 )
 from ..identity.identity_state import management_read_allowed, mutating_request_allowed
 from jasper.platform.atomic_io import locked_transform_env_file
+from jasper.platform.http_json import JsonBodyError, Refused, answer_json, read_json_object
 from jasper.platform.log_event import log_event
 from ..grouping import config as grouping_config, effective_role
 from jasper.platform.secret_redaction import redact_secrets
@@ -192,67 +192,6 @@ def close_awaitable(awaitable: Any) -> None:
 # hit on the socket, where a bogus Content-Length must not allocate an unbounded
 # read.
 MAX_FORM_BODY_BYTES = 1024 * 1024
-
-
-class JsonBodyError(ValueError):
-    """Validation failure from :func:`read_json_object`."""
-
-    def __init__(self, code: str, message: str) -> None:
-        super().__init__(message)
-        self.code = code
-
-
-def read_json_object(
-    handler: BaseHTTPRequestHandler,
-    *,
-    max_bytes: int,
-) -> dict[str, Any]:
-    """Read one bounded UTF-8 JSON object from a stdlib request handler.
-
-    Missing and zero Content-Length represent an empty object. A stream
-    ``OSError`` stays distinct from ``JsonBodyError``.
-    """
-    if max_bytes <= 0:
-        raise ValueError("max_bytes must be positive")
-
-    raw_length = handler.headers.get("Content-Length") or "0"
-    try:
-        length = int(raw_length)
-    except (TypeError, ValueError) as exc:
-        raise JsonBodyError(
-            "invalid_content_length",
-            "Content-Length must be an integer",
-        ) from exc
-    if length < 0:
-        raise JsonBodyError(
-            "negative_content_length",
-            "Content-Length must not be negative",
-        )
-    if length > max_bytes:
-        raise JsonBodyError(
-            "body_too_large",
-            f"JSON body exceeds {max_bytes} bytes",
-        )
-    if length == 0:
-        return {}
-
-    raw = handler.rfile.read(length)
-    if len(raw) != length:
-        raise JsonBodyError(
-            "incomplete_body",
-            f"incomplete JSON body: expected {length} bytes, received {len(raw)}",
-        )
-    try:
-        text = raw.decode("utf-8")
-    except UnicodeDecodeError as exc:
-        raise JsonBodyError("invalid_utf8", "JSON body must be valid UTF-8") from exc
-    try:
-        parsed = json.loads(text)
-    except (ValueError, RecursionError) as exc:
-        raise JsonBodyError("invalid_json", "invalid JSON body") from exc
-    if not isinstance(parsed, dict):
-        raise JsonBodyError("non_object", "JSON body must be an object")
-    return parsed
 
 
 _JSON_BODY_ERRORS = {
@@ -545,10 +484,6 @@ def reject_csrf(handler: BaseHTTPRequestHandler) -> None:
     handler.wfile.write(body)
 
 
-# A JSON route's answer: the body, or the body and a status that is not 200.
-JsonAnswer = dict[str, Any] | tuple[dict[str, Any], int]
-
-
 @dataclass(frozen=True)
 class Flash:
     """A form route's answer: a 303 to `to`, which shows `text` as a banner.
@@ -558,20 +493,6 @@ class Flash:
     tone: FlashTone = "ok"
     to: str = "./"
     restart: RestartOutcome | None = None
-
-
-class Refused(Exception):
-    """A route stops here. `to` and `render` are for a form route: where the
-    danger banner shows, or the page's own render function bound to the
-    submitted values (`send_rejected_form`)."""
-
-    def __init__(
-        self, message: str, status: int = http.HTTPStatus.BAD_REQUEST, code: str = "",
-        *, to: str = "./", render: Callable[..., bytes] | None = None,
-    ) -> None:
-        super().__init__(message)
-        self.message, self.status, self.code = message, status, code
-        self.to, self.render = to, render
 
 
 # Cap on the provider/OS text a failure flash quotes: the whole message is
@@ -684,8 +605,7 @@ def read_guarded(
 
 def json_body(fn: Callable[[Any, dict[str, Any]], Any]) -> Callable[[Any], Any]:
     """Wrap a JSON route body for a route table. The handler's `_read_json()`
-    refuses a bad body; a wizard may instead coerce it to {} (wifi_setup,
-    sources_setup)."""
+    refuses a bad body."""
     @functools.wraps(fn)
     def route(handler: Any) -> Any:
         return fn(handler, handler._read_json())
@@ -743,23 +663,18 @@ def _route_for(
 
 
 def _answer(handler: Any, route: RouteFn) -> None:
-    try:
+    def run(handler: Any) -> Any:
         answer = route(handler)
-    except Refused as exc:
-        answer = {"error": exc.message}, exc.status
-        if exc.code:
-            answer[0]["code"] = exc.code
-    if isinstance(answer, Flash):
+        if not isinstance(answer, Flash):
+            return answer
         text, tone = answer.text, answer.tone
         if answer.restart is not None:
             text += RESTART_CLAUSE[answer.restart]
             if answer.restart is RestartOutcome.REFUSED:
                 tone = "danger"
         send_see_other(handler, answer.to, flash=text, tone=tone)
-    elif isinstance(answer, tuple):
-        send_json_response(handler, answer[0], status=answer[1])
-    elif answer is not None:
-        send_json_response(handler, answer)
+        return None
+    answer_json(handler, run)
 
 
 def dispatch_get(
@@ -934,24 +849,3 @@ def mask_secret(value: str) -> str:
 
 def api_key_token_is_valid(value: str) -> bool:
     return bool(_API_KEY_TOKEN_RE.fullmatch(value))
-
-
-def send_proxy_json(
-    handler: BaseHTTPRequestHandler, body: bytes, *, status: int = 200,
-) -> None:
-    handler.send_response(status)
-    handler.send_header("Content-Type", "application/json")
-    handler.send_header("Content-Length", str(len(body)))
-    handler.send_header("Cache-Control", "no-store")
-    handler.end_headers()
-    handler.wfile.write(body)
-
-
-def send_json_response(
-    handler: BaseHTTPRequestHandler,
-    payload: Any,
-    *,
-    status: int = 200,
-) -> None:
-    body = json.dumps(payload).encode("utf-8")
-    send_proxy_json(handler, body, status=status)

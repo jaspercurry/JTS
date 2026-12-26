@@ -17,6 +17,7 @@ import pytest
 
 from tests._async_wait import DEFAULT_SIGNAL_TIMEOUT_S
 
+from jasper.control import volume_ops
 from jasper.control.server import _make_handler
 from jasper.volume.volume_state import VolumeState
 from jasper.output.topology_store import save_output_topology
@@ -211,44 +212,23 @@ class FakeHaStatus:
 
 @pytest.fixture
 def server_with_coordinator(monkeypatch):
-    """Start a ThreadingHTTPServer and patch _with_coordinator to use
+    """Start a ThreadingHTTPServer and patch with_coordinator to use
     the fake. Yields (base_url, fake_coord)."""
     fake = FakeCoordinator(level=60)
 
-    async def fake_with_coordinator(op, **kwargs):  # noqa: ARG001
+    async def fake_with_coordinator(op):
         return await op(fake)
 
-    import jasper.control.server as srv_mod
-    monkeypatch.setattr(srv_mod, "_with_coordinator", fake_with_coordinator)
-    monkeypatch.setattr(srv_mod, "_read_volume_state", fake.get_volume_state)
-
-    class _NoAirPlayProcess:
-        returncode = 1
-
-        async def communicate(self):
-            return b"", b""
-
-    async def fake_subprocess_exec(*args, **kwargs):  # noqa: ARG001
-        return _NoAirPlayProcess()
+    monkeypatch.setattr(volume_ops, "with_coordinator", fake_with_coordinator)
+    monkeypatch.setattr(volume_ops, "read_volume_state", fake.get_volume_state)
 
     async def fake_mux_status(*args, **kwargs):  # noqa: ARG001
         return None
 
-    monkeypatch.setattr(
-        srv_mod.asyncio,
-        "create_subprocess_exec",
-        fake_subprocess_exec,
-    )
     import jasper.control.handlers.volume as volume_mod
-    monkeypatch.setattr(srv_mod, "_mux_socket_command", fake_mux_status)
     monkeypatch.setattr(volume_mod, "mux_socket_command", fake_mux_status)
 
-    handler = _make_handler(
-        "127.0.0.1",
-        9,
-        "/nonexistent.sock",
-        ha_status_cache=FakeHaStatus(),
-    )
+    handler = _make_handler("/nonexistent.sock", ha_status_cache=FakeHaStatus())
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -264,7 +244,7 @@ def server_with_coordinator(monkeypatch):
 @pytest.fixture
 def server_with_voice_socket(monkeypatch):
     """Server fixture for voice UDS endpoints: stubs out the UDS round-trip
-    by monkey-patching _voice_socket_command. Yields (base, responses, received).
+    by monkey-patching voice_socket_command. Yields (base, responses, received).
     Push dicts onto responses to control the next reply; default {"result":"OK"}."""
     voice_responses: list[dict] = []
     received_cmds: list[str] = []
@@ -274,20 +254,18 @@ def server_with_voice_socket(monkeypatch):
         return voice_responses.pop(0) if voice_responses else {"result": "OK"}
 
     import jasper.control.handlers.voice as voice_mod
-    import jasper.control.server as srv_mod
-    monkeypatch.setattr(srv_mod, "_voice_socket_command", fake_command)
     monkeypatch.setattr(voice_mod, "voice_socket_command", fake_command)
 
     # Coordinator is also patched — session-only tests don't touch
     # volume routes, but the handler factory still needs the wiring.
     fake_coord = FakeCoordinator(level=60)
 
-    async def fake_with_coordinator(op, **kwargs):  # noqa: ARG001
+    async def fake_with_coordinator(op):
         return await op(fake_coord)
 
-    monkeypatch.setattr(srv_mod, "_with_coordinator", fake_with_coordinator)
+    monkeypatch.setattr(volume_ops, "with_coordinator", fake_with_coordinator)
 
-    handler = _make_handler("127.0.0.1", 1234, "/tmp/unused.sock")
+    handler = _make_handler("/tmp/unused.sock")
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     http_thread = threading.Thread(target=server.serve_forever, daemon=True)
     http_thread.start()

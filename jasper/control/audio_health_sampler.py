@@ -15,9 +15,8 @@ import logging
 import threading
 import time
 from collections.abc import Callable, Mapping
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeVar
 
-from jasper.camilla.config_contract import DEFAULT_CAMILLA_PORT
 from jasper.output.classify import load_state as load_output_hardware_state
 from ..platform import wire
 from ..platform.log_event import log_event
@@ -53,6 +52,8 @@ if TYPE_CHECKING:
     from jasper.platform.status_types import OutputdStatus
 
 logger = logging.getLogger(__name__)
+
+_T = TypeVar("_T")
 
 ROUTE_INTERVAL_SEC = 60.0
 LOCAL_STATUS_TIMEOUT_SEC = 1.0
@@ -97,6 +98,14 @@ def _incident_context(
     return context
 
 
+def _probe(name: str, read: Callable[[], _T], default: _T) -> _T:
+    try:
+        return read()
+    except MONITOR_ERRORS:
+        logger.debug("audio health %s probe failed", name, exc_info=True)
+        return default
+
+
 class AudioHealthSampler:
 
     def __init__(
@@ -114,17 +123,11 @@ class AudioHealthSampler:
         output_topology_probe: Callable[[], Any] | None = None,
         incident_store: IncidentStore | None = None,
         time_fn: Callable[[], float] = time.time,
-        camilla_host: str = "127.0.0.1",
-        camilla_port: int = DEFAULT_CAMILLA_PORT,
     ) -> None:
         self._sample_interval = sample_interval_sec
         self._route_interval = route_interval_sec
         self._time = time_fn
-        self._airplay = airplay_sampler or AirPlayHealthSampler(
-            camilla_host=camilla_host,
-            camilla_port=camilla_port,
-            time_fn=time_fn,
-        )
+        self._airplay = airplay_sampler or AirPlayHealthSampler(time_fn=time_fn)
         self._outputd_probe = outputd_probe or read_outputd_status
         self._mux_probe = mux_probe or _read_mux_status
         self._route_probe = route_probe or read_route_claim
@@ -267,56 +270,28 @@ class AudioHealthSampler:
 
     def _tick(self) -> None:
         now = self._time()
-        try:
-            mux_status = self._mux_probe()
-        except (OSError, TimeoutError) as exc:
-            log_event(
-                logger,
-                "audio_health.mux_status_unavailable",
-                level=logging.DEBUG,
-                error_type=type(exc).__name__,
-                error=str(exc),
-            )
-            mux_status = None
-        except MONITOR_ERRORS:
-            logger.debug("audio health mux STATUS probe failed", exc_info=True)
-            mux_status = None
+        mux_status = _probe("mux", self._mux_probe, None)
         self._airplay.sample_once(source_playing(mux_status, Source.AIRPLAY.value))
         airplay = self._airplay.snapshot()
-        try:
-            outputd = self._outputd_probe()
-        except MONITOR_ERRORS:
-            logger.debug("audio health outputd probe failed", exc_info=True)
-            outputd = None
-        try:
-            output_hardware = self._output_hardware_probe()
-        except MONITOR_ERRORS:
-            logger.debug("audio health output-hardware probe failed", exc_info=True)
-            output_hardware = None
+        outputd = _probe("outputd", self._outputd_probe, None)
+        output_hardware = _probe("output_hardware", self._output_hardware_probe, None)
         if self._service_probe is not None:
-            try:
-                service_states = self._service_probe()
-            except MONITOR_ERRORS:
-                logger.debug("audio health service-state probe failed", exc_info=True)
-            else:
-                if isinstance(service_states, dict):
-                    self._service_states = service_states
+            service_states = _probe("services", self._service_probe, None)
+            if isinstance(service_states, dict):
+                self._service_states = service_states
         if (
             self._route is None
             or now - self._last_route_sample_at >= self._route_interval
         ):
-            try:
-                route = self._route_probe()
-            except MONITOR_ERRORS:
-                logger.debug("audio health route probe failed", exc_info=True)
-                route = {"status": "unavailable", "low_latency_claim": False}
+            route = _probe(
+                "route", self._route_probe,
+                {"status": "unavailable", "low_latency_claim": False},
+            )
             self._route = route if isinstance(route, dict) else None
-            try:
-                self._output_topology_snapshot = self._output_topology_probe()
-            except MONITOR_ERRORS:
-                logger.debug("audio health output-topology probe failed", exc_info=True)
-                # Keep the cached snapshot: a transient read failure must not
-                # blank the declared layout.
+            # A transient read failure must not blank the declared layout.
+            self._output_topology_snapshot = _probe(
+                "topology", self._output_topology_probe, self._output_topology_snapshot,
+            )
             # Fail-soft: a bad read lands as status="unavailable".
             self._transport_park = transport_eligibility.snapshot()
             self._last_route_sample_at = now
@@ -447,11 +422,7 @@ class AudioHealthSampler:
     def _read_system_pressure(self) -> Mapping[str, Any] | None:
         if self._system_probe is None:
             return None
-        try:
-            pressure = self._system_probe()
-        except MONITOR_ERRORS:
-            logger.debug("audio health system-pressure probe failed", exc_info=True)
-            return None
+        pressure = _probe("system_pressure", self._system_probe, None)
         return pressure if isinstance(pressure, Mapping) else None
 
     def transport_park_snapshot(self) -> dict[str, Any]:

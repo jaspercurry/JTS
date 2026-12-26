@@ -37,6 +37,7 @@ from ...local_sources.registry import (
 from jasper.identity.install_profile import BUILD_MANIFEST_FILE
 from jasper.platform import systemd_probe
 from jasper.platform.env_file import read_env_file
+from jasper.platform.http_json import JsonAnswer, Refused
 from jasper.platform.log_event import log_event
 from jasper.platform.service_units import CAMILLA_SERVICE, JASPER_VOICE_SERVICE
 from jasper.platform.source_intent_units import USB_COUPLING_UNIT, unit_action_timeout_sec
@@ -47,7 +48,7 @@ from jasper.platform import restart_broker
 from .. import state_aggregate
 from .. import transport_eligibility
 from . import peering as _peering
-from ._base import ControlHandlerMixin, logger
+from ._base import ControlHandlerMixin, accepted, logger, refusing_failure
 
 
 # `systemctl` exits 5 when the named unit has no unit file on this box
@@ -214,16 +215,20 @@ def _try_restart_each(
     return groups
 
 
-def _camilla_topology_gate_field(action: str) -> dict[str, Any]:
-    """``{"topology_gate": {...}}`` when jasper-camilla's start gate refused, for
-    the restart that includes it.
+def _restart_refused(action: str, **fields: Any) -> Refused:
+    return Refused(
+        "The restart could not be scheduled.", 502, "system_restart_failed",
+        action=action, **fields,
+    )
+
+
+def _camilla_topology_gate_field() -> dict[str, Any]:
+    """``{"topology_gate": {...}}`` when jasper-camilla's start gate refused.
 
     The restart is ``--no-block``, so this names the refusal the LAST start hit.
     A topology-gate refusal (ADR-0283) survives a restart: a bare 202 would
     report success for a speaker that stays silent.
     """
-    if action != "restart-audio":
-        return {}
     state = _safe("topology gate", camilla_topology_gate_state.snapshot, {})
     if not isinstance(state, dict) or not state.get("refused"):
         return {}
@@ -304,22 +309,20 @@ class SystemRoutes(ControlHandlerMixin):
             self._audio_health_sampler, "transport_park_snapshot", None,
         ) or transport_eligibility.snapshot
 
-    def _get_healthz(self) -> None:
-        self._send_json({"ok": True})
+    def _get_healthz(self) -> JsonAnswer:
+        return {"ok": True}
 
-    def _get_debug(self) -> None:
-        self._send_json(debug_control.snapshot())
+    def _get_debug(self) -> JsonAnswer:
+        return debug_control.snapshot()
 
-    def _get_state(self) -> None:
+    def _get_state(self) -> JsonAnswer:
         # For jasper-doctor and ad-hoc `curl | jq`; the dashboard reads
         # /system/snapshot. Nothing is attached here: the aggregate builds every
         # key on the wire (ADR-0270).
-        try:
-            state = self._state_response_cache.get_or_compute(
+        with refusing_failure("/state aggregation"):
+            return self._state_response_cache.get_or_compute(
                 lambda: asyncio.run(
-                    self._collect_state(
-                        camilla_host=self._camilla_host,
-                        camilla_port=self._camilla_port,
+                    state_aggregate.get_state(
                         voice_socket_path=self._voice_socket_path,
                         audio_health_snapshot=(
                             None if self._audio_health_sampler is None
@@ -328,13 +331,8 @@ class SystemRoutes(ControlHandlerMixin):
                     )
                 ),
             )
-        except Exception as e:  # noqa: BLE001
-            logger.exception("/state aggregation failed")
-            self._send_json({"error": str(e)}, status=502)
-            return
-        self._send_json(state)
 
-    def _get_system_snapshot(self) -> None:
+    def _get_system_snapshot(self) -> JsonAnswer:
         # Without a sampler (tests, direct CLI) surface an empty history rather
         # than a 500.
         from ...voice.catalog import provider_label  # lazy: import cost
@@ -367,7 +365,7 @@ class SystemRoutes(ControlHandlerMixin):
         park_reader = self._transport_park_reader()
         voice_provider = _safe("voice provider", read_active_provider)
 
-        payload: dict[str, Any] = {
+        return {
             "build": _safe("build info", lambda: read_env_file(BUILD_MANIFEST_FILE)),
             "transport_park": _safe("transport park", park_reader),
             "metrics": (
@@ -389,13 +387,12 @@ class SystemRoutes(ControlHandlerMixin):
             ),
             "home_assistant": ha_status,
         }
-        self._send_json(payload)
 
     # jasper-doctor needs root (audio/mixer/journal probes, `sudo -u <renderer>
     # aplay`), which this process does not have. So the root
     # jasper-doctor-json.service oneshot writes the report, and HTTP serves the
     # latest cached one while a stale one is refreshed in the background.
-    def _get_system_diagnostics(self) -> None:
+    def _get_system_diagnostics(self) -> JsonAnswer:
         body, read_error = _read_diagnostics_snapshot(
             DOCTOR_RESULT_PATH,
             ttl_seconds=_DIAGNOSTICS_CACHE_TTL_SECONDS,
@@ -405,30 +402,24 @@ class SystemRoutes(ControlHandlerMixin):
                 snapshot_age_seconds=None,
             )
             if refreshing:
-                self._send_json(
-                    _diagnostics_placeholder_result(
-                        detail=(
-                            "diagnostics snapshot not ready yet; "
-                            "background refresh started"
-                        ),
-                        status="warn",
-                        reason=REASON_SNAPSHOT_PENDING,
-                        refreshing=True,
-                    ),
-                )
-                return
-            self._send_json(
-                _diagnostics_placeholder_result(
+                return _diagnostics_placeholder_result(
                     detail=(
-                        f"diagnostics snapshot unavailable ({read_error}); "
-                        f"{refresh_error}"
+                        "diagnostics snapshot not ready yet; "
+                        "background refresh started"
                     ),
-                    status="fail",
-                    reason=REASON_SNAPSHOT_UNAVAILABLE,
-                    refreshing=False,
+                    status="warn",
+                    reason=REASON_SNAPSHOT_PENDING,
+                    refreshing=True,
+                )
+            return _diagnostics_placeholder_result(
+                detail=(
+                    f"diagnostics snapshot unavailable ({read_error}); "
+                    f"{refresh_error}"
                 ),
+                status="fail",
+                reason=REASON_SNAPSHOT_UNAVAILABLE,
+                refreshing=False,
             )
-            return
 
         if body.get("stale"):
             refreshing, refresh_error = _start_diagnostics_refresh(
@@ -439,43 +430,30 @@ class SystemRoutes(ControlHandlerMixin):
                 _append_diagnostics_refresh_failure(body, refresh_error)
         else:
             body["refreshing"] = False
-        self._send_json(body)
+        return body
 
-    def _post_debug(self) -> None:
+    def _post_debug(self) -> JsonAnswer:
         # Raise one subsystem to DEBUG logging; auto-expires. Daemon subsystems
         # restart to apply, control applies in-process.
         body = self._read_json()
         subsystem = str(body.get("subsystem") or "")
         enabled = body.get("enabled")
         if not isinstance(enabled, bool):
-            self._send_json(
-                {"error": "enabled must be a boolean"},
-                status=400,
-            )
-            return
+            raise Refused("enabled must be a boolean")
         try:
             _state, restart_result = debug_control.set_debug(subsystem, enabled)
         except ValueError as e:
-            self._send_json({"error": str(e)}, status=400)
-            return
+            raise Refused(str(e)) from e
         except (OSError, subprocess.SubprocessError) as e:
-            self._send_json(
-                {"error": f"debug toggle failed: {e}"},
-                status=502,
-            )
-            return
+            raise Refused(f"debug toggle failed: {e}", 502) from e
         if restart_result is not None and not restart_result.get("ok"):
             # debug.env is already written: the flag IS on, only its restart is
             # missing. Without this the card would show the toggle back off.
-            self._send_refused(
-                error=(
-                    f"The {subsystem} debug flag was saved, but its "
-                    "restart could not be scheduled."
-                ),
-                code="debug_restart_failed",
-                intent_saved=True,
+            raise Refused(
+                f"The {subsystem} debug flag was saved, but its "
+                "restart could not be scheduled.",
+                502, "debug_restart_failed", intent_saved=True,
             )
-            return
         log_event(
             logger,
             "debug.toggle",
@@ -483,38 +461,23 @@ class SystemRoutes(ControlHandlerMixin):
             enabled=enabled,
             client=self.address_string(),
         )
-        self._send_json(debug_control.snapshot(), status=202)
-        return
+        return debug_control.snapshot(), 202
 
-    def _post_system_usb_latency(self) -> None:
-        body = self._read_json()
-        if not isinstance(body, dict):
-            self._send_json(
-                {"error": "invalid request body: expected JSON object"},
-                status=400,
-            )
-            return
-        raw_mode = body.get("mode")
+    def _post_system_usb_latency(self) -> JsonAnswer:
+        raw_mode = self._read_json().get("mode")
         if not isinstance(raw_mode, str) or not raw_mode.strip():
-            self._send_json({"error": "mode is required"}, status=400)
-            return
+            raise Refused("mode is required")
         try:
             mode = normalize_mode(raw_mode)
         except ValueError as e:
-            self._send_json({"error": str(e)}, status=400)
-            return
+            raise Refused(str(e)) from e
         try:
             write_requested_mode(mode)
         except OSError as e:
             logger.exception("USB latency apply failed")
-            self._send_json(
-                {
-                    "error": f"USB latency apply failed: {e}",
-                    "selected_mode": mode,
-                },
-                status=502,
-            )
-            return
+            raise Refused(
+                f"USB latency apply failed: {e}", 502, selected_mode=mode,
+            ) from e
         # Through the unit, never in-process: its pass reads the saved mode
         # under the entry lock and the install fence (#5868).
         result = restart_broker.manage_units(
@@ -525,12 +488,10 @@ class SystemRoutes(ControlHandlerMixin):
             timeout=unit_action_timeout_sec(USB_COUPLING_UNIT, "start"),
         )
         if not result.get("ok"):
-            self._send_refused(
-                error=result.get("error") or result.get("stderr") or f"rc={result.get('rc')}",
-                code="usb_latency_apply_failed",
-                selected_mode=mode,
+            raise Refused(
+                result.get("error") or result.get("stderr") or f"rc={result.get('rc')}",
+                502, "usb_latency_apply_failed", selected_mode=mode,
             )
-            return
         _mark_usb_latency_applying(mode)
         log_event(
             logger,
@@ -538,60 +499,19 @@ class SystemRoutes(ControlHandlerMixin):
             mode=mode,
             client=self.address_string(),
         )
-        self._send_json({"ok": True, "action": "usb-latency", "mode": mode})
-        return
+        return {"ok": True, "action": "usb-latency", "mode": mode}
 
-    def _post_system_action(self) -> None:
-        # Broker refusal answers 502 with a `code`; broker ok answers 202: the
-        # job is enqueued, or, for reboot/poweroff, spawned detached.
-        #
-        # Risk model: LAN-local + browser-origin guard, as the wizards. Anyone on
-        # the trusted WiFi can trigger these; the dashboard's confirm dialogs are
-        # UX, not security.
-        parked = _peering.pair_follower_leader_addr() is not None
-        restart_units: list[str] = []
-        try_restart_units: list[str] = []
-        if self.path == "/system/restart/voice":
-            units = [JASPER_VOICE_SERVICE]
-            action = "restart-voice"
-            log_event(logger, "system.action", action=action, units=",".join(units), client=self.address_string())
-            outcome = restart_voice_daemon().outcome
-            if outcome is RestartOutcome.REFUSED:
-                self._send_refused(error="The restart could not be scheduled.", code="system_restart_failed",
-                    action=action, units=units, failed_verb="restart", accepted_units=[], skipped_units=[],
-                    failed_units=units)
-            elif outcome is RestartOutcome.SKIPPED:
-                self._send_json({"error": "The assistant is not active on this speaker; no restart was sent.",
-                    "code": "voice_restart_skipped", "action": action, "restart": outcome.value,
-                    "units": units, "accepted_units": [], "skipped_units": units, "failed_units": []}, status=409)
-            else:
-                self._send_accepted(action=action, units=units, restart=outcome.value,
-                    accepted_units=units, skipped_units=[], failed_units=[])
-            return
-        if self.path == "/system/restart/audio":
-            restart_units = list(CORE_AUDIO_RESTART_UNITS)
-            try_restart_units = list(LOCAL_SOURCE_AUDIO_REFRESH_UNITS)
-            if parked:
-                # Derived from the local-source lifecycle registry so it cannot
-                # drift from follower parking.
-                parked_units = set(local_source_park_units())
-                try_restart_units = [
-                    u for u in try_restart_units if u not in parked_units
-                ]
-            units = restart_units + try_restart_units
-            action = "restart-audio"
-        elif self.path == "/system/reboot":
-            units = []  # systemctl reboot — no units
-            action = "reboot"
-        else:
-            # The speaker stays off until someone re-plugs power. A graceful
-            # alternative to yanking the cord, which can leave the
-            # NetworkManager keyfile unwritten.
-            units = []  # systemctl poweroff — no units
-            action = "poweroff"
-        # Audit BEFORE the action: reboot/poweroff may never flush a log written
-        # after it. This line tells a dashboard-triggered restart from a watchdog
-        # or crash reset. No secrets: action + units + requester.
+    # The system actions. Broker refusal answers 502 with a `code`; broker ok
+    # answers 202: the job is enqueued, or, for reboot/poweroff, spawned detached.
+    #
+    # Risk model: LAN-local + browser-origin guard, as the wizards. Anyone on
+    # the trusted WiFi can trigger these; the dashboard's confirm dialogs are
+    # UX, not security.
+
+    def _log_system_action(self, action: str, units: list[str]) -> None:
+        """Audit BEFORE the action: reboot/poweroff may never flush a log written
+        after it. This line tells a dashboard-triggered restart from a watchdog
+        or crash reset. No secrets: action + units + requester."""
         log_event(
             logger,
             "system.action",
@@ -599,57 +519,84 @@ class SystemRoutes(ControlHandlerMixin):
             units=",".join(units) or "-",
             client=self.address_string(),
         )
-        if action in ("reboot", "poweroff"):
-            reboot_record.write(reboot_record.CAUSE_REQUESTED, action)
-            result = restart_broker.manage_units(
-                verb=action, reason=action,
+
+    def _post_restart_voice(self) -> JsonAnswer:
+        units = [JASPER_VOICE_SERVICE]
+        action = "restart-voice"
+        self._log_system_action(action, units)
+        outcome = restart_voice_daemon().outcome
+        if outcome is RestartOutcome.REFUSED:
+            raise _restart_refused(
+                action, units=units, failed_verb="restart",
+                accepted_units=[], skipped_units=[], failed_units=units,
             )
-            if not result.get("ok"):
-                reboot_record.clear()
-                self._send_refused(
-                    error=f"The {action} could not be scheduled.",
-                    code="system_restart_failed",
-                    action=action,
-                    failed_verb=action,
-                )
-                return
+        if outcome is RestartOutcome.SKIPPED:
+            raise Refused(
+                "The assistant is not active on this speaker; no restart was sent.",
+                409, "voice_restart_skipped",
+                action=action, restart=outcome.value,
+                units=units, accepted_units=[], skipped_units=units, failed_units=[],
+            )
+        return accepted(
+            action=action, units=units, restart=outcome.value,
+            accepted_units=units, skipped_units=[], failed_units=[],
+        )
+
+    def _post_restart_audio(self) -> JsonAnswer:
+        restart_units = list(CORE_AUDIO_RESTART_UNITS)
+        try_restart_units = list(LOCAL_SOURCE_AUDIO_REFRESH_UNITS)
+        if _peering.pair_follower_leader_addr() is not None:
+            # Derived from the local-source lifecycle registry so it cannot
+            # drift from follower parking.
+            parked_units = set(local_source_park_units())
+            try_restart_units = [
+                u for u in try_restart_units if u not in parked_units
+            ]
+        units = restart_units + try_restart_units
+        action = "restart-audio"
+        self._log_system_action(action, units)
         # One batch: every profile installs these units, so a refusal is a real
         # failure.
-        accepted: list[str] = []
-        if restart_units:
-            result = restart_broker.manage_units(
-                *restart_units, verb="restart", reason=action,
-                no_block=True, timeout=5.0,
+        result = restart_broker.manage_units(
+            *restart_units, verb="restart", reason=action,
+            no_block=True, timeout=5.0,
+        )
+        if not result.get("ok"):
+            raise _restart_refused(
+                action, units=units, failed_verb="restart",
+                accepted_units=[], skipped_units=[], failed_units=restart_units,
             )
-            if not result.get("ok"):
-                self._send_refused(
-                    error="The restart could not be scheduled.",
-                    code="system_restart_failed",
-                    action=action,
-                    units=units,
-                    failed_verb="restart",
-                    accepted_units=accepted,
-                    skipped_units=[],
-                    failed_units=restart_units,
-                )
-                return
-            accepted = list(restart_units)
         # try-restart, so an audio restart never turns on a source the household
         # disabled in /sources/ (USB would re-advertise its gadget).
         groups = _try_restart_each(try_restart_units, reason=action)
-        groups["accepted_units"] = accepted + groups["accepted_units"]
+        groups["accepted_units"] = restart_units + groups["accepted_units"]
         if groups["failed_units"]:
-            self._send_refused(
-                error="The restart could not be scheduled.",
-                code="system_restart_failed",
-                action=action,
-                units=units,
-                failed_verb="try-restart",
-                **groups,
+            raise _restart_refused(
+                action, units=units, failed_verb="try-restart", **groups,
             )
-            return
-        self._send_accepted(
-            action=action, units=units, **groups,
-            **_camilla_topology_gate_field(action),
+        return accepted(
+            action=action, units=units, **groups, **_camilla_topology_gate_field(),
         )
-        return
+
+    def _post_reboot(self) -> JsonAnswer:
+        return self._power_action("reboot")
+
+    def _post_poweroff(self) -> JsonAnswer:
+        # The speaker stays off until someone re-plugs power. A graceful
+        # alternative to yanking the cord, which can leave the
+        # NetworkManager keyfile unwritten.
+        return self._power_action("poweroff")
+
+    def _power_action(self, action: str) -> JsonAnswer:
+        self._log_system_action(action, [])
+        reboot_record.write(reboot_record.CAUSE_REQUESTED, action)
+        result = restart_broker.manage_units(verb=action, reason=action)
+        if not result.get("ok"):
+            reboot_record.clear()
+            raise Refused(
+                f"The {action} could not be scheduled.",
+                502, "system_restart_failed", action=action, failed_verb=action,
+            )
+        return accepted(
+            action=action, units=[], accepted_units=[], skipped_units=[], failed_units=[],
+        )

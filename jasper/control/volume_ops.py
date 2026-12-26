@@ -11,10 +11,11 @@ import threading
 from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
 from jasper.local_sources import librespot_state
-from jasper.camilla.client import CamillaController
+from jasper.camilla.client import primary_controller
 from jasper.local_sources.renderer import RendererClient
 from jasper.local_sources.spotify_oauth import resolved_spotify_redirect_uri
 from jasper.camilla.volume_owner import volume_owner
+from jasper.local_sources.music_sources import Source
 from jasper.volume.volume_persistence import (
     VolumePersistence,
     configured_path as volume_state_path,
@@ -67,18 +68,13 @@ async def spotify_router_or_none() -> "Router | None":
         return None
 
 
-async def with_coordinator(
-    op: Callable[[Any], Any],
-    *,
-    camilla_host: str,
-    camilla_port: int,
-) -> Any:
+async def with_coordinator(op: Callable[[Any], Any]) -> Any:
     """Build a VolumeCoordinator for one operation, run `op(coord)`, dispose.
     Per request, so this stdlib HTTP server holds no long-lived asyncio loop."""
     from jasper.volume.volume_coordinator import build_volume_coordinator  # lazy: import cost, see module header
 
     coord = build_volume_coordinator(
-        camilla=CamillaController(host=camilla_host, port=camilla_port),
+        camilla=primary_controller(),
         backend=RendererClient(
             librespot_state_path=librespot_state.configured_path(),
         ),
@@ -90,6 +86,49 @@ async def with_coordinator(
     # Nothing here is closable: RendererClient is a stateless probe wrapper
     # and CamillaController's websocket reconnects on next use.
     return await op(coord)
+
+
+async def set_level(percent: int) -> VolumeState:
+    async def _op(coord):
+        await coord.set_listening_level(percent)
+        return coord.get_volume_state()
+    return await with_coordinator(_op)
+
+
+async def observe(
+    source_name: str, percent: int, *, initial: bool = False,
+) -> tuple[VolumeState, bool]:
+    """Route a source-observed volume change (AirPlay's volume hook,
+    ADR-0206) through the coordinator's echo-prevented observe path. An
+    unknown source name falls back to the authoritative set path.
+
+    Returns the level plus whether the observation was accepted: HTTP 200
+    alone does not say so.
+    """
+    try:
+        source = Source(source_name)
+    except ValueError:
+        return await set_level(percent), True
+
+    async def _op(coord):
+        applied = await coord.observe_source_volume(source, percent, initial=initial)
+        return coord.get_volume_state(), bool(applied)
+    return await with_coordinator(_op)
+
+
+async def adjust(delta_percent: int) -> VolumeState:
+    async def _op(coord):
+        await coord.adjust_listening_level(delta_percent)
+        return coord.get_volume_state()
+    return await with_coordinator(_op)
+
+
+async def set_muted(want_muted: bool) -> VolumeState:
+    return await with_coordinator(lambda coord: coord.set_muted(want_muted))
+
+
+async def toggle_mute() -> VolumeState:
+    return await with_coordinator(lambda coord: coord.toggle_mute())
 
 
 async def dispatch_transport(

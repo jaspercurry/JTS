@@ -449,8 +449,6 @@ async def test_state_aggregate_probes_both_daemon_control_sockets(
     monkeypatch.setattr(asyncio, "create_subprocess_shell", record_spawn)
     monkeypatch.setenv("JASPER_VOLUME_STATE_PATH", str(tmp_path / "volume.json"))
     await state_aggregate.get_state(
-        camilla_host="127.0.0.1",
-        camilla_port=1234,
         voice_socket_path=str(tmp_path / "voice.sock"),
         voice_socket_command=no_status,
         mux_socket_command=no_status,
@@ -509,8 +507,6 @@ async def _state_payload(monkeypatch, tmp_path, **overrides):
 
     monkeypatch.setenv("JASPER_VOLUME_STATE_PATH", str(tmp_path / "volume.json"))
     return await state_aggregate.get_state(**{
-        "camilla_host": "127.0.0.1",
-        "camilla_port": 1234,
         "voice_socket_path": str(tmp_path / "voice.sock"),
         "voice_socket_command": no_status,
         "mux_socket_command": no_status,
@@ -603,15 +599,8 @@ def _system_snapshot_payload() -> dict:
             self._ha_status_cache = type(
                 "_HaCache", (), {"snapshot": staticmethod(dict)},
             )
-            self._install_profile = staticmethod(lambda: "full")
-            self.payload: dict = {}
 
-        def _send_json(self, payload, **_status) -> None:
-            self.payload = payload
-
-    probe = _Probe()
-    probe._get_system_snapshot()
-    return probe.payload
+    return _Probe()._get_system_snapshot()
 
 
 def test_dashboard_snapshot_top_level_keys_exist_in_server_payload():

@@ -33,14 +33,14 @@ def test_camilla_probe_uses_bounded_controller_and_reads_device_config(
             nonlocal closed
             closed += 1
 
-    monkeypatch.setattr(camilla_health, "CamillaController", Controller)
+    monkeypatch.setattr("jasper.camilla.client.CamillaController", Controller)
     monkeypatch.setattr(
         camilla_health,
         "read_camilla_devices_config",
         lambda path: {"chunksize": 256} if path == "/tmp/camilla.yml" else None,
     )
 
-    assert CamillaHealth._read_camilla_state("127.0.0.1", 1234) == {
+    assert CamillaHealth._read_camilla_state() == {
         "buffer_level": 31,
         "rate_adjust": 1.0001,
         "capture_rate": 48000,
@@ -62,9 +62,9 @@ def test_camilla_probe_rejects_incomplete_runtime_snapshot(monkeypatch) -> None:
         async def close(self):
             pass
 
-    monkeypatch.setattr(camilla_health, "CamillaController", Controller)
+    monkeypatch.setattr("jasper.camilla.client.CamillaController", Controller)
 
-    assert CamillaHealth._read_camilla_state("127.0.0.1", 1234) is None
+    assert CamillaHealth._read_camilla_state() is None
 
 
 def test_classify_journal_lines_for_documented_camilla_patterns() -> None:

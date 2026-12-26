@@ -72,10 +72,6 @@ def test_defaults_with_only_gemini_key(monkeypatch):
     assert cfg.assistant_loudness_auto_seed is False
     assert cfg.volume_state_path == "/var/lib/jasper/speaker_volume.json"
     assert cfg.gemini_voice == "Aoede"
-    # Config owns the always-on camilla#1 endpoint used on the voice hot path.
-    # The role-dependent camilla#2 process reads its own env at call time.
-    assert cfg.camilla_host == "127.0.0.1"
-    assert cfg.camilla_port == 1234
     assert cfg.vad_barge_in_threshold == 0.5
     assert cfg.spotify_device_name == "JTS"
     assert cfg.weather_default_lat is None

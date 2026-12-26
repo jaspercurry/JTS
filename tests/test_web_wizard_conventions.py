@@ -498,15 +498,10 @@ TABLED_POST_WIZARDS = [
 ]
 
 
-# `_read_json` turns a malformed body into {} here, on purpose. See tests/test_web_wifi_setup.py.
-_COERCES_MALFORMED_BODY = frozenset({"wifi_setup"})
-
-
 _JSON_BODY_POST_ROUTES = [
     (name, cls, path)
     for name, cls, _, posts in TABLED_WIZARDS
-    if posts and name not in _COERCES_MALFORMED_BODY
-    for path in posts
+    for path in posts or ()
     if getattr(cls.post_routes.get(path), "reads_json_body", False)
 ]
 
