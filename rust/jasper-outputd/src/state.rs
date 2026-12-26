@@ -12,7 +12,7 @@ mod snapshot;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
@@ -24,7 +24,7 @@ use crate::dac_content::DacContentMetrics;
 use crate::types::SampleFormat;
 use jasper_daemon::json::{round_to, NEVER_MS};
 use jasper_daemon::uds::{CommandLimits, UdsCommandServer};
-use jasper_daemon::Heartbeat;
+use jasper_daemon::{GaugeCell, Heartbeat};
 use jasper_ring::RingMetrics;
 use jasper_tts_protocol::metrics::TtsMetrics;
 use serde_json::json;
@@ -38,24 +38,6 @@ const COMMAND_LIMITS: CommandLimits = CommandLimits {
 pub(crate) const OPTIONAL_U64_NONE: u64 = u64::MAX;
 const DAC_CONTENT_TRIM_DB_MIN_TENTHS: i32 = -240;
 const DAC_CONTENT_TRIM_DB_MAX_TENTHS: i32 = 0;
-
-/// A gauge block the audio thread publishes once per period. It only ever
-/// `try_lock`s: a publish that meets a STATUS read is dropped, and the next
-/// period carries the same cumulative counters.
-#[derive(Default)]
-struct GaugeCell<T>(Mutex<T>);
-
-impl<T: Copy> GaugeCell<T> {
-    fn publish(&self, update: impl FnOnce(&mut T)) {
-        if let Ok(mut held) = self.0.try_lock() {
-            update(&mut held);
-        }
-    }
-
-    fn read(&self) -> T {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-}
 
 pub struct OutputdState {
     started_at: Instant,
@@ -163,11 +145,11 @@ impl OutputdState {
             dac_period_frames: AtomicU64::new(config.period_frames as u64),
             dac_buffer_frames: AtomicU64::new(config.dac_buffer_frames as u64),
             content_source: config.content_source.clone(),
-            shm_ring: GaugeCell(Mutex::new(RingMetrics {
+            shm_ring: GaugeCell::new(RingMetrics {
                 n_slots: jasper_ring::RING_SLOTS,
                 slot_frames: config.period_frames,
                 ..Default::default()
-            })),
+            }),
             shm_ring_wire: OnceLock::new(),
             dac_content_trim_db_tenths: AtomicI32::new(trim_db_tenths(config.dac_content_trim_db)),
             dac_content: GaugeCell::default(),
@@ -583,18 +565,6 @@ pub(crate) mod tests {
         )
         .unwrap();
         assert_eq!(derived, include_str!("../status-contract.json"));
-    }
-
-    #[test]
-    fn a_status_read_costs_the_audio_thread_a_dropped_publish_not_a_wait() {
-        let cell = GaugeCell(Mutex::new(1));
-        {
-            let _reader = cell.0.lock().unwrap();
-            cell.publish(|held| *held = 2);
-        }
-        assert_eq!(cell.read(), 1);
-        cell.publish(|held| *held = 3);
-        assert_eq!(cell.read(), 3);
     }
 
     #[test]

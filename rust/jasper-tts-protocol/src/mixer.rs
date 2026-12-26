@@ -21,15 +21,15 @@ use log::{info, warn};
 
 use crate::flush::{self, FlushSummary, QueuedFlush, MAX_PENDING_FRAMES};
 use crate::loudness::{
-    apply_gain, gain_db_to_linear, linear_to_db, sanitize_tts_gain_db, AssistantGainDecision,
-    AssistantLoudness, AssistantLoudnessConfig, AssistantProfile, GainRamp, MixStage, SegmentKind,
+    apply_gain, gain_db_to_linear, linear_to_db, sanitize_tts_gain_db, AssistantContext,
+    AssistantGainDecision, AssistantLoudness, GainRamp, MixStage,
 };
 use crate::metrics::{add, TtsMetrics};
 use crate::playout::{frames_to_ms, PlayoutLedger};
 use crate::program_duck::ProgramDuck;
 use crate::{
-    command_name, serve_client, QueuedTtsCommand, TtsCommand, TtsCommandSink, VolumeContext,
-    TTS_FRAME_DEADLINE,
+    command_name, serve_client, AssistantProfile, QueuedTtsCommand, SegmentKind, TtsCommand,
+    TtsCommandSink, VolumeContext, TTS_FRAME_DEADLINE,
 };
 use jasper_pcm::{narrow_i32_to_i16_round, saturate_i64_to_i32, CHANNELS};
 
@@ -142,10 +142,7 @@ impl TtsMixer {
             active_segment: None,
             last_segment_serial: 0,
             gain_ramp: GainRamp::default(),
-            loudness: AssistantLoudness::new(AssistantLoudnessConfig {
-                mix_stage: config.stage,
-                ..Default::default()
-            }),
+            loudness: AssistantLoudness::new(config.stage),
             volume_context_rejected: 0,
             ledger: PlayoutLedger::default(),
             starved_run_samples: 0,
@@ -269,10 +266,11 @@ impl TtsMixer {
             queued_samples_before,
             resumed_segment,
         );
-        self.metrics.loudness.publish(
-            self.loudness
-                .loudness_snapshot(self.volume_context_rejected),
-        );
+        self.metrics.loudness.publish(|held| {
+            *held = self
+                .loudness
+                .loudness_snapshot(self.volume_context_rejected);
+        });
     }
 
     /// A resumed PCM prefix ends a silence run even in a partly filled period. Its
@@ -466,7 +464,7 @@ impl TtsMixer {
             samples,
             cursor: 0,
             peak_cap_linear: gain_db_to_linear(segment.decision.peak_cap_gain_db),
-            decision: Arc::clone(&segment.decision),
+            decision: segment.decision,
             segment_serial: segment.serial,
         });
         // After the budget check, so the ledger tracks exactly what is on the queue.
@@ -511,8 +509,10 @@ impl TtsMixer {
     }
 
     fn begin_segment(&mut self, kind: SegmentKind, profile: Option<AssistantProfile>) {
-        let decision = Arc::new(self.loudness.decide_gain(profile));
-        log_assistant_loudness_decision(self.daemon, kind, &decision);
+        let profile = profile.as_ref();
+        let decision = self.loudness.decide_gain(profile);
+        let context = self.loudness.pending_context();
+        log_assistant_loudness_decision(self.daemon, kind, profile, context, &decision);
         self.last_segment_serial += 1;
         self.active_segment = Some(ActiveSegment {
             kind,
@@ -582,14 +582,14 @@ impl TtsMixer {
 
 struct ActiveSegment {
     kind: SegmentKind,
-    decision: Arc<AssistantGainDecision>,
+    decision: AssistantGainDecision,
     serial: u64,
 }
 
 struct QueuedAudioBlock {
     samples: Vec<i32>,
     cursor: usize,
-    decision: Arc<AssistantGainDecision>,
+    decision: AssistantGainDecision,
     peak_cap_linear: f32,
     segment_serial: u64,
 }
@@ -616,14 +616,18 @@ impl std::fmt::Display for LufsOrDash {
 fn log_assistant_loudness_decision(
     daemon: &str,
     kind: SegmentKind,
+    profile: Option<&AssistantProfile>,
+    context: Option<&AssistantContext>,
     decision: &AssistantGainDecision,
 ) {
+    let (provider, model, voice) = match (profile, context) {
+        (Some(p), _) => (p.provider.as_str(), p.model.as_str(), p.voice.as_str()),
+        (None, Some(c)) => (c.provider.as_str(), c.model.as_str(), c.voice.as_str()),
+        (None, None) => ("-", "-", "-"),
+    };
     info!(
-        "event={daemon}.assistant_loudness kind={} provider={} model={} voice={} reference={} calibrated={} confidence={:.2} baseline_lufs={:.1} target_lufs={:.1} target_speaker_lufs={} source_lufs={:.1} source_peak_dbfs={:.1} requested_gain_db={:.1} peak_cap_gain_db={:.1} final_gain_db={:.1} reason={}",
+        "event={daemon}.assistant_loudness kind={} provider={provider} model={model} voice={voice} reference={} calibrated={} confidence={:.2} baseline_lufs={:.1} target_lufs={:.1} target_speaker_lufs={} source_lufs={:.1} source_peak_dbfs={:.1} requested_gain_db={:.1} peak_cap_gain_db={:.1} final_gain_db={:.1} reason={}",
         kind.as_str(),
-        decision.provider.as_deref().unwrap_or("-"),
-        decision.model.as_deref().unwrap_or("-"),
-        decision.voice.as_deref().unwrap_or("-"),
         decision.reference_kind.as_str(),
         decision.calibrated,
         decision.profile_confidence,
@@ -864,7 +868,7 @@ mod tests {
         assert_eq!(sum, vec![expected, -expected, expected, -expected]);
         assert_eq!(h.status("pending_frames"), 0);
         assert_eq!(h.status("max_pending_frames"), 2);
-        assert!(h.loudness().decision_seen);
+        assert!(h.loudness().decision.is_some());
     }
 
     #[test]
@@ -924,7 +928,7 @@ mod tests {
         let program: Vec<i16> = (0..PERIOD_FRAMES as i16)
             .flat_map(|frame| [(frame % 48 - 24) * 400; 2])
             .collect();
-        let mut meter = AssistantLoudness::new(AssistantLoudnessConfig::default());
+        let mut meter = AssistantLoudness::new(MixStage::PreDsp);
         let mut h = Harness::new();
         h.send(TtsCommand::ProgramDuckOn);
         for _ in 0..200 {
@@ -933,9 +937,9 @@ mod tests {
             h.mixer.mix_period(&mut sum);
         }
 
-        let expected = meter.content_short_lufs();
+        let expected = meter.loudness_snapshot(0).content_short_lufs;
         assert!(expected.is_some());
-        assert_eq!(h.mixer.loudness.content_short_lufs(), expected);
+        assert_eq!(h.loudness().content_short_lufs, expected);
     }
 
     /// Hearing: after the DSP nothing else turns the speech down, so it stays silent
@@ -987,12 +991,9 @@ mod tests {
 
         let expected = apply_gain(widen_i16_to_i32(10_000), gain_db_to_linear(-13.0)) as i64;
         assert_eq!(sum, vec![expected, -expected]);
-        let loudness = h.loudness();
-        assert!(loudness.decision_seen);
-        assert!(loudness.calibrated);
-        assert!(loudness
-            .final_gain_db
-            .is_some_and(|gain| (gain + 13.0).abs() < 1e-3));
+        let decision = h.loudness().decision.unwrap();
+        assert!(decision.calibrated);
+        assert_eq!(decision.final_gain_db, -13.0);
     }
 
     /// Speech in a quiet room depends on the volume, never on the replies before it. At
@@ -1104,7 +1105,7 @@ mod tests {
         h.period(1);
 
         // The default envelope, -41 LUFS, less the -30 LUFS of the source.
-        assert_eq!(h.loudness().final_gain_db, Some(-11.0));
+        assert_eq!(h.loudness().decision.unwrap().final_gain_db, -11.0);
     }
 
     #[test]

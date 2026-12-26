@@ -396,9 +396,8 @@ advisory: missing or malformed, fan-in falls back to conservative built-in
 source loudness/peak values and still applies the peak cap and gain floor.
 
 The loudness policy values (offset, -3 dBFS peak ceiling, fallback source
-loudness, held-content TTL) are compiled defaults of
-`AssistantLoudnessConfig` in `jasper-tts-protocol`, shared by both daemons; no
-env key retunes them.
+loudness, held-content TTL) are constants in `loudness.rs`, shared by both
+daemons; no env key retunes them.
 
 A cue, chirp or assistant segment arriving with no prepared wake-turn context
 and no measurable content uses the default TTS envelope (-41 LUFS)

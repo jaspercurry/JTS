@@ -4,11 +4,13 @@
 
 //! The daemon skeleton `jasper-fanin` and `jasper-outputd` share: the STATUS helpers
 //! ([`json`]), the journal logger ([`init_logging`]), the progress-gated watchdog
-//! ([`Heartbeat`]), the local control socket they answer on ([`uds`]), the systemd
-//! notify seam, the config-class park contract, and how a helper thread is spawned.
+//! ([`Heartbeat`]), the gauges the audio thread publishes ([`GaugeCell`]), the local
+//! control socket they answer on ([`uds`]), the systemd notify seam, the config-class
+//! park contract, and how a helper thread is spawned.
 //! Audio-free and ALSA-free.
 
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -74,6 +76,28 @@ fn lower_to_normal_policy() -> std::io::Result<()> {
 #[cfg(not(target_os = "linux"))]
 fn lower_to_normal_policy() -> std::io::Result<()> {
     Ok(())
+}
+
+/// A gauge block the audio thread publishes once per period. It only ever
+/// `try_lock`s: a publish that meets a STATUS read is dropped, and the next
+/// period carries the same cumulative counters.
+#[derive(Debug, Default)]
+pub struct GaugeCell<T>(Mutex<T>);
+
+impl<T: Copy> GaugeCell<T> {
+    pub fn new(value: T) -> Self {
+        Self(Mutex::new(value))
+    }
+
+    pub fn publish(&self, update: impl FnOnce(&mut T)) {
+        if let Ok(mut held) = self.0.try_lock() {
+            update(&mut held);
+        }
+    }
+
+    pub fn read(&self) -> T {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 /// The scheduling policy the kernel gave this process, for STATUS
@@ -187,6 +211,18 @@ mod tests {
         ] {
             assert_eq!(policy_name(policy), name);
         }
+    }
+
+    #[test]
+    fn a_status_read_costs_the_audio_thread_a_dropped_publish_not_a_wait() {
+        let cell = GaugeCell::new(1);
+        {
+            let _reader = cell.0.lock().unwrap();
+            cell.publish(|held| *held = 2);
+        }
+        assert_eq!(cell.read(), 1);
+        cell.publish(|held| *held = 3);
+        assert_eq!(cell.read(), 3);
     }
 
     /// The daemons add context layers above the marker, so a downcast that read only the
