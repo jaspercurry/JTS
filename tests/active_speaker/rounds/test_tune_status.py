@@ -384,6 +384,30 @@ def test_status_lists_the_banked_tunes_a_document_can_name(tmp_path, bank):
     assert listed[flipped.fingerprint]["alignment"] == {"polarity": POLARITY_INVERT, "delay_us": 250.0, "delay_role": "tweeter"}
 
 
+@pytest.mark.parametrize("trial", [False, True])
+def test_a_saved_tune_is_offered_until_a_round_is_banked_after_it(tmp_path, monkeypatch, bank, trial):
+    """The trial ranks below the older pair round, which alone the rear is designed on; no round bundle on disk
+    hides it."""
+    topology = _rear_topology()
+    monkeypatch.setattr(rounds_status, "load_output_topology", lambda: topology)
+    _save_starting_tune(monkeypatch, topology)
+    identity = {"layer_fingerprints": tune_base.declared_layer_fingerprints()}
+    tune_ = replace(_candidate(), analysis={"evidence": {"prescriptions": {}}})
+    _bank_packet(tmp_path / "campaigns" / "pair", identity, "rear/pair",
+                 sets=[{"takes": [{"selected": True, "cleared_layers": ["rear_calibration"]}]}])
+    if trial:
+        _bank_packet(tmp_path / "campaigns" / "trial", identity, "rear/express")
+        os.utime(tmp_path / "campaigns" / "trial", (3, 3))
+    os.utime(tmp_path / "campaigns" / "pair", (1, 1))
+    os.utime(_publish(bank, tune_), (2, 2))
+
+    answer = rounds_status.speaker_status()
+
+    assert answer["stages"]["rear"]["round"] == "pair"
+    calls = [_local(one["call"]) for one in answer["next"]]
+    assert [words for words in calls if words[0] == "apply"] == ([] if trial else [["apply", tune_.fingerprint]])
+
+
 @pytest.mark.parametrize("hostname", ["jts.local", "jts3.local", "kitchen.local"])
 def test_every_printed_url_follows_the_configured_hostname(monkeypatch, hostname):
     """A hard-coded name sends its reader to another box."""

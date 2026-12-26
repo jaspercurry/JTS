@@ -34,8 +34,8 @@ from jasper.active_speaker.rounds.setup_steps import next_program_action
 from jasper.active_speaker.state_paths import sessions_dir
 from jasper.active_speaker.takes.bundle import list_bundles, started_at_s
 from jasper.active_speaker.takes.round_inputs import (
-    PACKET_FILENAME, CrossoverEvidencePacketError, RoundInputs, banked_packet, banked_round_of, latest_banked_rounds,
-    recent_round_sessions, round_inputs,
+    PACKET_FILENAME, CrossoverEvidencePacketError, RoundInputs, banked_packet, banked_round_of, banked_rounds,
+    latest_banked_rounds, recent_round_sessions, round_inputs,
 )
 from jasper.active_speaker.tune.applied import (
     applied_layer_names, applied_layers, applied_previous, load_applied_baseline_profile_state,
@@ -343,7 +343,7 @@ class _Speaker:
         """The ``apply`` of the tune ``save`` banked last, while nothing was applied and no round was banked since."""
         applied = applied_identity(self.profile) or {}
         tune = next((one for one in self.tunes if "prescriptions" in (one.candidate.analysis.get("evidence") or {})), None)
-        since = max([parse_utc_iso(str(applied.get("applied_at"))) or 0.0, *(row["banked_at"] for row in self.rounds.values())])
+        since = max([parse_utc_iso(str(applied.get("applied_at"))) or 0.0, *(at for _, _, at in banked_rounds(limit=32))])
         if tune is None or tune.fingerprint == applied.get("candidate") or tune.path.stat().st_mtime <= since:
             return []
         return [apply_call(tune.fingerprint, why="the last saved tune, not tried yet: applies it")]
