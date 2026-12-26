@@ -8,6 +8,7 @@ use usb_connection::UsbConnection;
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -16,8 +17,8 @@ use crate::lane_resampler::LaneResamplerObservability;
 use crate::mixer::DirectObservability;
 
 use servo::{
-    ppm_to_ctl_value, Action, AlsaPitchCtl, ControlStatus, HostClock, HostClockConfig, Ladder, Obs,
-    PitchCtl, PITCH_CONTROL, TICK_INTERVAL_MS,
+    ppm_to_ctl_value, AlsaPitchCtl, ControlStatus, HostClock, Ladder, Obs, PitchCtl, PITCH_CONTROL,
+    TICK_INTERVAL_MS,
 };
 
 /// The cross-thread signals the `fanin-host-clock` thread reads, taken once in `main`
@@ -30,20 +31,6 @@ pub struct HostClockSignals {
     pub ladder_l0: Arc<AtomicBool>,
     pub connection_epoch: Arc<AtomicU64>,
     pub timing_failed: Arc<AtomicBool>,
-}
-
-/// The compliance probe's commanded pitch step (ppm). It clears the ~163 ppm Windows
-/// usbaudio2.sys reaction deadband (a probe at or below it would falsely fail every
-/// session) and stays inside the ±1000 ppm validity window.
-pub const PROBE_PPM: u32 = 300;
-
-/// `enabled` is the ALREADY-RESOLVED flag: `main` passes `false` when USB direct is
-/// off.
-pub fn build_config(enabled: bool) -> HostClockConfig {
-    HostClockConfig {
-        enabled,
-        probe_ppm: PROBE_PPM as f64,
-    }
 }
 
 pub fn build_obs(signals: &HostClockSignals) -> Obs {
@@ -80,8 +67,7 @@ pub const CONTROL_REOPEN_INTERVAL_MS: u64 = 1_000;
 /// and publishes telemetry.
 ///
 /// `alsa::ctl::ElemValue` is `!Send`, so the handle can never cross a thread boundary:
-/// the actuator is constructed INSIDE the `fanin-host-clock` thread, from the card
-/// string `main` moves in. The type parameters let tests inject a fake handle and
+/// the actuator is constructed INSIDE the `fanin-host-clock` thread. The type parameters let tests inject a fake handle and
 /// factory.
 struct HostClockActuator<C, F>
 where
@@ -246,14 +232,16 @@ where
             capture_generation,
             self.refreshes,
         );
+        if self.refreshes == 1 {
+            log::info!("event=fanin.host_clock_pitch_reset reason=startup");
+        }
         true
     }
 
-    /// Apply one ladder action; `false` when nothing was written. A write failure drops
+    /// Write one bias; `false` when nothing was written. A write failure drops
     /// the handle, and the next `ensure_ready` tick reopens and neutralizes without
     /// waiting for a session edge.
-    fn apply(&mut self, action: Action, now_ms: u64) -> bool {
-        let Action::WritePitch { ppm, .. } = action;
+    fn apply(&mut self, ppm: f64, now_ms: u64) -> bool {
         let value = ppm_to_ctl_value(ppm);
         if self.ctl.is_none() {
             return false;
@@ -277,34 +265,38 @@ where
     }
 }
 
-/// The `fanin-host-clock` thread body, spawned only when the feature is armed. It owns
-/// the [`HostClock`] ladder and the pitch-ctl actuator, and forces a neutral pitch on
-/// startup, at every session end and on exit.
-pub fn run_host_clock_thread(
-    config: HostClockConfig,
+/// Start the `fanin-host-clock` thread, which publishes the STATUS `host_clock` block in
+/// `fragment`.
+pub fn spawn(
     signals: HostClockSignals,
-    ctl_card: String,
     fragment: Arc<Mutex<Value>>,
     shutdown: Arc<AtomicBool>,
-) {
+) -> std::io::Result<JoinHandle<()>> {
+    log::info!(
+        "event=fanin.host_clock.armed setpoint_frames={}",
+        signals.resampler.held_target_frames.load(Ordering::Relaxed),
+    );
+    jasper_daemon::spawn_helper("fanin-host-clock".into(), move || {
+        run(signals, fragment, shutdown);
+    })
+}
+
+/// The thread body. It owns the [`HostClock`] ladder and the pitch-ctl actuator, and
+/// forces a neutral pitch on startup, at every session end and on exit.
+fn run(signals: HostClockSignals, fragment: Arc<Mutex<Value>>, shutdown: Arc<AtomicBool>) {
     let mut connection = UsbConnection::default();
+    let ctl_card = servo::ctl_card_from_capture(&signals.direct.device);
     let mut actuator = HostClockActuator::new(ctl_card, |card: &str| {
         AlsaPitchCtl::open(card, PITCH_CONTROL, 0, 0)
     });
-    let mut hc = HostClock::new(config);
+    let mut hc = HostClock::new(true);
     let start = Instant::now();
     let now_ms = |start: &Instant| start.elapsed().as_millis() as u64;
 
     // Heal a pitch left by a crashed predecessor.
     let capture_generation = signals.direct.opens.load(Ordering::Relaxed);
     actuator.ensure_ready(capture_generation, now_ms(&start));
-    if let Some(action) = hc.startup_neutralize() {
-        if actuator.status(capture_generation).ready() {
-            actuator.apply(action, now_ms(&start));
-        }
-        hc.set_control_status(actuator.status(capture_generation));
-        log::info!("event=fanin.host_clock_pitch_reset reason=startup");
-    }
+    hc.set_control_status(actuator.status(capture_generation));
     publish_fragment(&fragment, hc.status_fragment());
 
     let mut last_connection = 0;
@@ -318,9 +310,10 @@ pub fn run_host_clock_thread(
                 ..build_obs(&signals)
             };
             let generation = signals.direct.opens.load(Ordering::Relaxed);
-            for action in hc.tick_with_control(stopped, now_ms(&start), actuator.status(generation))
+            if let Some(ppm) =
+                hc.tick_with_control(stopped, now_ms(&start), actuator.status(generation))
             {
-                actuator.apply(action, now_ms(&start));
+                actuator.apply(ppm, now_ms(&start));
             }
             signals.ladder_l0.store(false, Ordering::Relaxed);
             signals.connection_epoch.store(epoch, Ordering::Relaxed);
@@ -334,12 +327,9 @@ pub fn run_host_clock_thread(
             actuator.ensure_ready(capture_generation, tick_ms);
             let control = actuator.status(capture_generation);
 
-            let mut write_failed = false;
-            for action in hc.tick_with_control(obs, tick_ms, control) {
-                if control.ready() && !actuator.apply(action, tick_ms) {
-                    write_failed = true;
-                }
-            }
+            let write_failed = hc
+                .tick_with_control(obs, tick_ms, control)
+                .is_some_and(|ppm| control.ready() && !actuator.apply(ppm, tick_ms));
             let post_write_status = actuator.status(capture_generation);
             if write_failed {
                 hc.invalidate_control(post_write_status);
@@ -350,7 +340,7 @@ pub fn run_host_clock_thread(
                 .ladder_l0
                 .store(hc.ladder() == Ladder::L0Locked, Ordering::Relaxed);
             signals.timing_failed.store(
-                !matches!(hc.ladder(), Ladder::L0Locked | Ladder::Probing),
+                !matches!(hc.ladder(), Ladder::L0Locked | Ladder::Waiting),
                 Ordering::Relaxed,
             );
             publish_fragment(&fragment, hc.status_fragment());
@@ -362,7 +352,8 @@ pub fn run_host_clock_thread(
     // A stopped thread must NEVER leave the host slaved. A panic never gets here
     // (workspace `panic = "abort"`): the unit's ExecStopPost neutralizes the pitch
     // then.
-    actuator.apply(hc.neutralize_for_exit("shutdown"), now_ms(&start));
+    actuator.apply(0.0, now_ms(&start));
+    hc.shut_down();
     hc.set_control_status(actuator.status(signals.direct.opens.load(Ordering::Relaxed)));
     log::info!("event=fanin.host_clock_pitch_reset reason=shutdown");
     publish_fragment(&fragment, hc.status_fragment());
@@ -372,10 +363,9 @@ pub fn run_host_clock_thread(
     signals.connection_epoch.store(0, Ordering::Relaxed);
 }
 
-/// The first STATUS block, before the thread ticks, so `/state` carries a definite
-/// `host_clock` from boot.
-pub fn initial_fragment(config: HostClockConfig) -> Value {
-    HostClock::new(config).status_fragment()
+/// The STATUS block before the first tick, so it is definite from boot.
+pub fn initial_fragment(enabled: bool) -> Value {
+    HostClock::new(enabled).status_fragment()
 }
 
 fn publish_fragment(fragment: &Mutex<Value>, rendered: Value) {
@@ -401,19 +391,6 @@ mod tests {
             connection_epoch: Arc::new(AtomicU64::new(0)),
             timing_failed: Arc::new(AtomicBool::new(false)),
         }
-    }
-
-    #[test]
-    fn build_config_threads_the_probe_ppm() {
-        let cfg = build_config(true);
-        assert_eq!(cfg.probe_ppm, 300.0);
-        assert!(cfg.enabled);
-    }
-
-    #[test]
-    fn build_config_threads_the_resolved_enabled_flag() {
-        let cfg = build_config(false);
-        assert!(!cfg.enabled);
     }
 
     #[test]
@@ -614,13 +591,7 @@ mod tests {
         let mut a = HostClockActuator::new("hw:test".to_string(), factory);
         assert!(a.ensure_ready(1, 0));
         fail.set(true);
-        assert!(!a.apply(
-            Action::WritePitch {
-                ppm: 300.0,
-                reset: true,
-            },
-            1_000,
-        ));
+        assert!(!a.apply(300.0, 1_000));
         assert!(!a.status(1).ready());
         assert_eq!(a.status(1).write_failures, 1);
         assert!(!a.ensure_ready(1, 1_999));

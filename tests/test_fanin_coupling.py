@@ -6,16 +6,11 @@
 
 from __future__ import annotations
 
-import pytest
 
 from jasper.fanin.coupling import (
-    DEFAULT_FANIN_RING_PATH,
-    DEFAULT_FANIN_RING_SLOTS,
     RING_CAPTURE_DEVICE,
     RING_PLAYBACK_DEVICE,
     RING_WIRE_FORMAT_WIDE,
-    resolve_ring_path,
-    resolve_ring_slots,
     ring_capacity_frames,
 )
 from jasper.route.ring_wire import capture_kwargs_for_coupling
@@ -40,30 +35,6 @@ def test_shm_ring_kwargs_are_full_ring_topology_capture_and_playback():
     assert RING_WIRE_FORMAT_WIDE == "S32_LE"
     assert RING_CAPTURE_DEVICE == "jts_ring_capture"
     assert RING_PLAYBACK_DEVICE == "jts_ring_playback"
-
-
-def test_shm_ring_ring_path_and_slots_resolve_with_fail_safe_defaults():
-    assert resolve_ring_path(None) == DEFAULT_FANIN_RING_PATH
-    assert resolve_ring_path("") == DEFAULT_FANIN_RING_PATH
-    assert resolve_ring_path("   ") == DEFAULT_FANIN_RING_PATH
-    assert resolve_ring_path("  /dev/shm/jts-ring/lab.ring ") == "/dev/shm/jts-ring/lab.ring"
-    assert DEFAULT_FANIN_RING_PATH == "/dev/shm/jts-ring/program.ring"
-
-    # Unset / empty / whitespace-only -> the validated default (matches Rust
-    # env_u32's empty-is-default handling).
-    assert resolve_ring_slots(None) == DEFAULT_FANIN_RING_SLOTS
-    assert resolve_ring_slots("") == DEFAULT_FANIN_RING_SLOTS
-    assert resolve_ring_slots("   ") == DEFAULT_FANIN_RING_SLOTS
-    assert resolve_ring_slots("  16 ") == 16
-    assert resolve_ring_slots("2") == 2
-    assert DEFAULT_FANIN_RING_SLOTS == 4
-    # A present-but-out-of-range or unparseable value FAILS LOUD (never a
-    # silent clamp) — repo doctrine, and it must agree with the Rust daemon,
-    # which returns a config-class Err on the same range (jasper-fanin then
-    # exits 78 and the unit parks rather than restart-looping).
-    for bad in ("1", "0", "17", "100", "-1", "garbage", "8.5"):
-        with pytest.raises(ValueError):
-            resolve_ring_slots(bad)
 
 
 def test_ring_kwargs_emit_ring_capture_device_s32le():

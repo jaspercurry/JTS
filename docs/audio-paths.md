@@ -47,7 +47,7 @@ substream: its `INPUT_LANES` pair has an empty PCM. Pair 3 stays unused, and
 `JASPER_FANIN_USB_DIRECT` decides whether the lane has a transport at all.
 Armed (any on word; the reconciler writes `enabled`), fan-in opens `hw:UAC2Gadget` as an S32_LE
 capture and feeds the lane resampler, which is the whole USB data plane
-(ADR-0107). Unarmed, the lane is `LaneSource::Disabled`: it opens nothing and
+(ADR-0107). Unarmed, the lane is `LaneTransport::Disabled`: it opens nothing and
 renders silence, keeps its roster label so mux can still address it, and
 publishes `source: "disabled"` in `STATUS`. USB audio is then *unavailable*
 rather than degraded — there is no aloop fallback for USB. Arming is not an

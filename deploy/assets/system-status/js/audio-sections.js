@@ -22,7 +22,7 @@ const STATUS_TONE = {
 const CLOCK_MODE_LABEL = {
   l0_locked: "Low latency stable",
   l2_fallback: "Stable fallback",
-  probing: "Timing check in progress",
+  waiting: "Waiting for steady audio",
   disabled: "Standard buffering",
 };
 

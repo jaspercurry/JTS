@@ -23,9 +23,7 @@ use jasper_pcm::CHANNELS;
 /// back-pressure (CamillaDSP's rate adjuster is off for a ring sink, ADR-0218, and
 /// jasper-outputd owns no resampler), so a pacer slower than the DAC would drain the
 /// ring until CamillaDSP short-reads. And it must refill the ring quickly after a
-/// drain: 25% refills the deepest supported ring ([`crate::config::RING_SLOTS_MAX`]
-/// slots, 42.7 ms) in ~128 ms and the 4-slot default in ~32 ms. A free-run tops out at
-/// 1.33x real time.
+/// drain: 25% does that in ~32 ms. A free-run tops out at 1.33x real time.
 const PACE_HEADROOM_PERCENT: u64 = 25;
 
 /// The shortest sleep the pacer will take on a CLOCKLESS period (see [`PeriodPacer`]).
@@ -136,8 +134,6 @@ pub(crate) fn ring_open_error(path: &str, error: std::io::Error) -> anyhow::Erro
 /// same atomics.
 #[derive(Default)]
 pub struct RingObservability {
-    pub path: String,
-    pub slots: u32,
     /// Read back from the header the writer attached against, not from config.
     pub channels: u32,
     pub nominal_clock: AtomicBool,
@@ -248,7 +244,6 @@ enum RingStallEvent {
 /// periods. Each event fires at most once per run.
 #[derive(Debug, Clone)]
 pub(super) struct RingStallTracker {
-    run_active: bool,
     run_reason: StallReason,
     run_dropped_periods: u64,
     logged: bool,
@@ -262,7 +257,6 @@ pub(super) struct RingStallTracker {
 impl RingStallTracker {
     pub(super) fn new() -> Self {
         Self {
-            run_active: false,
             run_reason: StallReason::StuckReader,
             run_dropped_periods: 0,
             logged: false,
@@ -283,9 +277,6 @@ impl RingStallTracker {
 
     fn observe(&mut self, input: RingStallInput) -> Option<RingStallEvent> {
         if !input.dropped_this_period {
-            if self.run_active {
-                self.run_active = false;
-            }
             let dropped = self.run_dropped_periods;
             self.run_dropped_periods = 0;
             self.unrecovered_logged = false;
@@ -306,10 +297,6 @@ impl RingStallTracker {
         } else {
             StallReason::NoReader
         };
-        if !self.run_active {
-            self.run_active = true;
-            self.run_dropped_periods = 0;
-        }
         self.run_reason = reason;
         self.run_dropped_periods = self.run_dropped_periods.saturating_add(1);
 

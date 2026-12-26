@@ -22,20 +22,21 @@ mod usb_clock;
 
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
 use jasper_daemon::{Heartbeat, NotifyState};
+use jasper_pcm::SAMPLE_RATE;
 use jasper_tts_protocol::assistant_reference;
 use jasper_tts_protocol::flush::MAX_PENDING_FRAMES;
 use jasper_tts_protocol::loudness::AssistantLoudnessConfig;
 use log::{error, info, warn};
 
 use crate::config::{
-    Config, ASSISTANT_REFERENCE_PATH, INPUT_LANES, TTS_CUE_DUCK_DB, TTS_SOCKET_PATH,
+    Config, ASSISTANT_REFERENCE_PATH, INPUT_LANES, PERIOD_FRAMES, TTS_CUE_DUCK_DB, TTS_SOCKET_PATH,
 };
 use crate::mixer::Mixer;
-use crate::state::{StateServer, StateServerConfig};
+use crate::state::StateServer;
 use crate::tts::{spawn_tts_server, tts_channels, TtsInput};
 
 pub(crate) use jasper_daemon::{ConfigClassError, EXIT_CONFIG};
@@ -97,8 +98,8 @@ fn run() -> Result<()> {
     info!(
         "event=fanin.config_loaded inputs={} sample_rate={} period_frames={} input_buffer_frames={}",
         INPUT_LANES.len(),
-        config.sample_rate,
-        config.period_frames,
+        SAMPLE_RATE,
+        PERIOD_FRAMES,
         config.input_buffer_frames,
     );
 
@@ -172,70 +173,20 @@ fn run() -> Result<()> {
         })
         .transpose()?;
 
-    // The process that owns the direct gadget capture also owns its pitch control, so
-    // `enabled` + direct-off is inert and never opens the ctl.
-    let host_clock_enabled_effective = config.host_clock_servo_armed();
-    if config.host_clock_enabled && !host_clock_enabled_effective {
-        warn!("event=fanin.host_clock.noop reason=usb_direct_off");
-    }
     let host_clock_signals = mixer.host_clock_signals();
-    // The `armed` line below reports the held target at arm time, before any cushion
-    // decay.
-    let host_clock_setpoint = host_clock_signals
-        .as_ref()
-        .map(|s| {
-            s.resampler
-                .held_target_frames
-                .load(std::sync::atomic::Ordering::Relaxed)
-        })
-        .unwrap_or_else(|| {
-            u64::from(config.input_resampler_target_frames)
-                + u64::from(config.input_resampler_warmup_cushion_frames)
-        });
-    let host_clock_config = crate::usb_clock::build_config(host_clock_enabled_effective);
-    let host_clock_fragment = Arc::new(std::sync::Mutex::new(crate::usb_clock::initial_fragment(
-        host_clock_config,
+    let host_clock_fragment = Arc::new(Mutex::new(usb_clock::initial_fragment(
+        host_clock_signals.is_some(),
     )));
-    // `enabled` without signals means the resampler construction failed: no thread.
-    let host_clock_thread = match (host_clock_enabled_effective, host_clock_signals) {
-        (true, Some(signals)) => {
-            // The `AlsaPitchCtl` handle is `!Send`, so it must be opened inside the
-            // thread.
-            let ctl_card =
-                crate::usb_clock::servo::ctl_card_from_capture(&config.usb_direct_device);
-            let hc_fragment = Arc::clone(&host_clock_fragment);
-            let hc_shutdown = Arc::clone(&shutdown);
-            info!(
-                "event=fanin.host_clock.armed probe_ppm={} correction_probe_secs={} setpoint_frames={}",
-                crate::usb_clock::PROBE_PPM,
-                crate::usb_clock::servo::CORRECTION_PROBE_STEP_SECS,
-                host_clock_setpoint,
-            );
-            Some(
-                jasper_daemon::spawn_helper("fanin-host-clock".into(), move || {
-                    crate::usb_clock::run_host_clock_thread(
-                        host_clock_config,
-                        signals,
-                        ctl_card,
-                        hc_fragment,
-                        hc_shutdown,
-                    );
-                })
-                .context("spawning fanin-host-clock thread")?,
+    let host_clock_thread = host_clock_signals
+        .map(|signals| {
+            usb_clock::spawn(
+                signals,
+                Arc::clone(&host_clock_fragment),
+                Arc::clone(&shutdown),
             )
-        }
-        (true, None) => {
-            warn!("event=fanin.host_clock.noop reason=no_direct_resampler");
-            // The fragment was seeded from the enabled config and no thread will update
-            // it, so `/state.fanin.host_clock.enabled` would read `true` forever.
-            let disabled = crate::usb_clock::build_config(false);
-            *host_clock_fragment
-                .lock()
-                .unwrap_or_else(|p| p.into_inner()) = crate::usb_clock::initial_fragment(disabled);
-            None
-        }
-        (false, _) => None,
-    };
+            .context("spawning fanin-host-clock thread")
+        })
+        .transpose()?;
 
     // The unit asks for SCHED_FIFO process-wide; a box that lost RT scheduling says so
     // in STATUS instead of only in its xrun rate.
@@ -244,15 +195,10 @@ fn run() -> Result<()> {
     let state_server = StateServer::new(
         &mixer,
         Arc::clone(&heartbeat),
-        StateServerConfig {
-            socket_path: PathBuf::from(&config.control_socket_path),
-            sample_rate: config.sample_rate,
-            period_frames: config.period_frames,
-            input_buffer_frames: config.input_buffer_frames,
-            tts_metrics: Some(tts_metrics),
-            host_clock_fragment: Arc::clone(&host_clock_fragment),
-            sched_policy,
-        },
+        config.input_buffer_frames,
+        tts_metrics,
+        host_clock_fragment,
+        sched_policy,
     );
     let output_clock_thread = output_clock::spawn(
         mixer.ring_observability(),
@@ -368,7 +314,7 @@ mod tests {
                 std::io::ErrorKind::InvalidData,
                 "ring header sample_format mismatch: file has 2, expected 1",
             ),
-            // The geometry fan-in built from its own env is invalid.
+            // An invalid geometry.
             (
                 std::io::ErrorKind::InvalidInput,
                 "ring n_slots 1 out of range 2..=64",

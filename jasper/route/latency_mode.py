@@ -25,7 +25,7 @@ MODE_LABELS = {"low": "Low", "medium": "Medium", "high": "High"}
 VALID_MODES = tuple(MODE_LABELS)
 
 LatencyPhase = Literal[
-    "unavailable", "idle", "starting", "checking",
+    "unavailable", "idle", "starting",
     "buffer_adjusting", "buffer_held", "stable", "fallback",
 ]
 
@@ -108,18 +108,6 @@ def _runtime_host_clock(airplay_health: Any) -> Mapping[str, Any]:
     return as_mapping(as_mapping(current.get("fanin")).get("host_clock"))
 
 
-def _usb_session_active(
-    resampler: Mapping[str, Any], host_clock: Mapping[str, Any]
-) -> bool:
-    if resampler.get("locked") is True:
-        return True
-    ladder = host_clock.get("ladder")
-    if ladder in {"l0_locked", "l2_fallback"}:
-        return True
-    probe = as_mapping(host_clock.get("probe"))
-    return ladder == "probing" and probe.get("waiting_for_lock") is True
-
-
 def classify_runtime(
     resampler: Mapping[str, Any],
     host_clock: Mapping[str, Any] | None = None,
@@ -130,7 +118,6 @@ def classify_runtime(
     held_frames = _integer(resampler.get("held_target_frames"))
     floor_frames = _integer(decay.get("floor_frames"))
     locked = resampler.get("locked") is True
-    session_active = _usb_session_active(resampler, clock)
     effective = _reported_mode(decay.get("effective_mode")) if locked else None
     buffer_above_floor = (
         applied != "high"
@@ -143,14 +130,10 @@ def classify_runtime(
 
     if ladder == "l2_fallback" and applied != "high":
         phase: LatencyPhase = "fallback"
-    elif ladder == "probing" and session_active:
-        phase = "checking"
     elif applied is None:
         phase = "stable" if ladder == "l0_locked" else "unavailable"
-    elif not session_active:
-        phase = "idle"
     elif not locked:
-        phase = "starting"
+        phase = "starting" if ladder in {"l0_locked", "l2_fallback"} else "idle"
     elif decay.get("frozen_reason") == "backoff":
         phase = "buffer_held"
     elif buffer_above_floor:
@@ -215,16 +198,9 @@ def read_state(
             f"{selected_label} is preferred. It will be used when USB "
             "audio starts."
         )
-    elif applied is not None and runtime.phase in {"starting", "checking"}:
+    elif applied is not None and runtime.phase == "starting":
         state = "starting"
-        if effective is not None and resampler.get("locked") is True:
-            state = "applied"
-            detail = f"{MODE_LABELS[effective]} is active. Checking USB timing in the background."
-        elif runtime.phase == "checking" and as_mapping(resampler.get("decay")).get("active") is True:
-            state = "recovery"
-            detail = "Reducing input delay while checking USB timing."
-        else:
-            detail = "Checking USB timing." if runtime.phase == "checking" else "USB audio is starting."
+        detail = "USB audio is starting."
     elif applied is not None:
         state = "applied"
         detail = f"{MODE_LABELS[applied]} is active."
@@ -244,15 +220,8 @@ def read_state(
                 )
             elif runtime.fallback_reason == "lost_authority":
                 detail = (
-                    f"{selected_label} is preferred, but host timing "
-                    f"became unstable. This USB session is using High "
-                    f"({live_ms:.1f} ms). {selected_label} will be "
-                    "tried again when the next USB session starts."
-                )
-            elif runtime.fallback_reason == "probe_noncompliant":
-                detail = (
-                    f"{selected_label} is preferred, but the host "
-                    f"timing check failed. This USB session is using High "
+                    f"{selected_label} is preferred, but the computer does not "
+                    f"follow the speaker clock. This USB session is using High "
                     f"({live_ms:.1f} ms). {selected_label} will be "
                     "tried again when the next USB session starts."
                 )

@@ -13,10 +13,10 @@ from jasper.camilla.config_contract import DEFAULT_SAMPLE_RATE
 from jasper.route.ring_readiness import load_topology_for_wire
 from jasper.fanin.coupling import (
     COUPLING_SHM_RING,
+    DEFAULT_FANIN_RING_PATH,
     OUTPUTD_RING_PATH_ENV_VAR,
     RING_ACTIVE_PLAYBACK_DEVICE,
     RING_CAPTURE_DEVICE,
-    RING_PATH_ENV_VAR,
     RING_PLAYBACK_DEVICE,
     RING_TRANSPORT_SHAPES,
     TRANSPORT_DAC_CONTENT_RING,
@@ -24,7 +24,6 @@ from jasper.fanin.coupling import (
     TransportTopology,
     dac_content_lane_marker_armed,
     resolve_outputd_ring_path,
-    resolve_ring_path,
     ring_active_endpoint_armed,
 )
 from jasper.route.ring_wire import resolve_ring_wire
@@ -39,7 +38,6 @@ from jasper.route.grouping_ring import GROUPING_RING_PCM
 
 def transport_topology_for_coupling(
     *,
-    fanin_env: Mapping[str, str] | None = None,
     outputd_env: Mapping[str, str] | None = None,
     read_saved_topology: Callable[[], Any] | None = None,
 ) -> TransportTopology:
@@ -53,7 +51,6 @@ def transport_topology_for_coupling(
     needs, so one pass's consumers can share a single memoized read.
     """
 
-    fanin_values: Mapping[str, str] = fanin_env or {}
     outputd_values: Mapping[str, str] = outputd_env or {}
     active_endpoint = ring_active_endpoint_armed(outputd_values)
     dac_content_lane = dac_content_lane_marker_armed(outputd_values)
@@ -67,7 +64,7 @@ def transport_topology_for_coupling(
     wire_format = wire.sample_format
     fanin_to_camilla: dict[str, Any] = {
         "transport": "shm_ring",
-        "path": resolve_ring_path(fanin_values.get(RING_PATH_ENV_VAR)),
+        "path": DEFAULT_FANIN_RING_PATH,
         "writer": "jasper-fanin",
         "camilla_capture_device": RING_CAPTURE_DEVICE,
         "format": wire_format,

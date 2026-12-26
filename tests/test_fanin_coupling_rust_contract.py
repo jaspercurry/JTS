@@ -13,11 +13,6 @@ from jasper.fanin.coupling import (
     DEFAULT_FANIN_RING_PATH,
     DEFAULT_FANIN_RING_SLOTS,
     RING_A_CHANNELS,
-    RING_PATH_ENV_VAR,
-    RING_SLOTS_ENV_VAR,
-    RING_SLOTS_MAX,
-    RING_SLOTS_MIN,
-    resolve_ring_slots,
 )
 from jasper.local_sources.music_sources import MUSIC_SOURCE_SPECS, SOURCE_TO_FANIN_LABEL
 from jasper.fanin.ring_conf import RING_CONF_DEFAULT_CHANNELS
@@ -69,24 +64,9 @@ def _call_sites(fn: str, code: str) -> int:
     return len(re.findall(rf"(?<!\w){re.escape(fn)}\(", code))
 
 
-def test_shm_ring_env_var_names_and_defaults_agree():
-    # The Rust daemon resolves the ring path + slot count from the SAME env var
-    # names, with the SAME defaults, that Python fanin_coupling exposes — the
-    # n_slots <-> JASPER_FANIN_RING_SLOTS pairing is the drift axis.
-    text = _config_rs_text()
-    assert f'"{RING_PATH_ENV_VAR}"' in text, (
-        f"Rust must read the ring path from {RING_PATH_ENV_VAR}"
-    )
-    assert f'"{RING_SLOTS_ENV_VAR}"' in text, (
-        f"Rust must read the ring slots from {RING_SLOTS_ENV_VAR}"
-    )
-    assert f'"{DEFAULT_FANIN_RING_PATH}"' in text, (
-        f"Rust must default the ring path to {DEFAULT_FANIN_RING_PATH}"
-    )
-    # The default slot count is a bare integer literal in the env_u32 fallback.
-    assert f'"{RING_SLOTS_ENV_VAR}", {DEFAULT_FANIN_RING_SLOTS}' in text, (
-        f"Rust must default JASPER_FANIN_RING_SLOTS to {DEFAULT_FANIN_RING_SLOTS}"
-    )
+def test_ring_a_path_and_depth_agree_with_the_daemon():
+    assert f'RING_PATH: &str = "{DEFAULT_FANIN_RING_PATH}"' in _config_rs_text()
+    assert ring_abi()["program_ring_slots"] == DEFAULT_FANIN_RING_SLOTS
 
 
 _CHANNEL_DECLARATIONS = (
@@ -124,40 +104,6 @@ def test_stereo_program_channel_count_agrees_across_python_rust_and_c():
             "field on attach, so a mismatch surfaces as a failed ioplug attach "
             "on-Pi, not here."
         )
-
-
-def test_shm_ring_slots_out_of_range_fails_loud_on_both_sides():
-
-    assert resolve_ring_slots(None) == DEFAULT_FANIN_RING_SLOTS
-    assert resolve_ring_slots(str(RING_SLOTS_MIN)) == RING_SLOTS_MIN
-    assert resolve_ring_slots(str(RING_SLOTS_MAX)) == RING_SLOTS_MAX
-    for bad in (RING_SLOTS_MAX + 1, RING_SLOTS_MIN - 1, 0, 100):
-        with pytest.raises(ValueError):
-            resolve_ring_slots(str(bad))
-
-    text = _config_rs_text()
-    assert ring_abi()["min_n_slots"] == RING_SLOTS_MIN, (
-        "jasper_ring::MIN_N_SLOTS must match the Python RING_SLOTS_MIN bound"
-    )
-    assert ring_abi()["max_n_slots"] == RING_SLOTS_MAX, (
-        "jasper_ring::MAX_N_SLOTS must match the Python RING_SLOTS_MAX bound"
-    )
-    opener = "if !(RING_SLOTS_MIN..=RING_SLOTS_MAX).contains(&ring_slots) {"
-    assert opener in text, (
-        "Rust must range-check JASPER_FANIN_RING_SLOTS against the shared bounds"
-    )
-    # Format placeholders contain braces; match the guard's closing line.
-    body = text.split(opener, 1)[1]
-    guard, sep, _ = body.partition("\n    }\n")
-    assert sep, "could not find the ring-slots guard's closing brace"
-    assert "must be a whole multiple" not in guard, (
-        "the ring-slots guard slice over-captured into the adjacent "
-        "slot-shear guard — the assertions below would pass on the wrong block"
-    )
-    assert "anyhow::bail!" in guard or "return Err(anyhow::anyhow!(" in guard, (
-        "Rust out-of-range ring slots must FAIL LOUD (bail!/return Err), not clamp"
-    )
-    assert "clamp" not in guard.lower(), "Rust must not silently clamp ring slots"
 
 
 def _rust_code_only(text: str) -> str:

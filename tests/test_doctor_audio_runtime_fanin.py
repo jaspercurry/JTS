@@ -88,9 +88,6 @@ def _host_clock_status(
     ready=True,
     capture_generation=4,
     control_generation=4,
-    phase=None,
-    attempt=1,
-    retries=0,
 ):
     return {
         "host_clock": {
@@ -105,43 +102,29 @@ def _host_clock_status(
                 "open_failures": 0,
                 "write_failures": 1,
             },
-            "probe": {
-                "phase": phase,
-                "attempt": attempt,
-                "max_attempts": 2,
-                "final_result": "pass" if ladder == "l0_locked" else "none",
-                "retries": retries,
-            },
         }
     }
 
 
-def test_host_clock_doctor_ok_for_l0_and_bounded_retry():
-    """A bounded acquisition is ok, but says that it is probing."""
+def test_host_clock_doctor_ok_for_l0():
     l0 = audio_runtime_fanin._host_clock_health_from_status(_host_clock_status())
     assert l0.status == "ok"
     assert l0.reason == ""
 
-    retry = audio_runtime_fanin._host_clock_health_from_status(
-        _host_clock_status(ladder="probing", phase="retry_wait", attempt=2, retries=1)
-    )
-    assert retry.status == "ok"
-    assert retry.reason == audio_runtime_fanin.REASON_HOST_CLOCK_PROBING
 
-
-def test_host_clock_doctor_probing_exemption_precedes_the_actuator_fail():
-    """A new session in `probing` can still wait for the ctl device to open: that is
-    recovery, not a dead actuator."""
+def test_host_clock_doctor_waiting_exemption_precedes_the_actuator_fail():
+    """A new session can still wait for the ctl device to open: that is not a dead
+    actuator."""
     result = audio_runtime_fanin._host_clock_health_from_status(
-        _host_clock_status(ladder="probing", ready=False, phase="await_lock", attempt=1)
+        _host_clock_status(ladder="waiting", ready=False)
     )
     assert result.status == "ok"
-    assert result.reason == audio_runtime_fanin.REASON_HOST_CLOCK_PROBING
+    assert result.reason == audio_runtime_fanin.REASON_HOST_CLOCK_WAITING
 
 
 def test_host_clock_doctor_warns_on_a_persistent_l2_fallback():
     result = audio_runtime_fanin._host_clock_health_from_status(
-        _host_clock_status(ladder="l2_fallback", reason="probe_noncompliant")
+        _host_clock_status(ladder="l2_fallback", reason="lost_authority")
     )
     assert result.status == "warn"
     assert result.reason == audio_runtime_fanin.REASON_HOST_CLOCK_L2_FALLBACK
