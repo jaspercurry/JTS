@@ -434,17 +434,21 @@ def _take(index: int, *roles: str, **fields) -> dict:
                                  for role in roles for window in ("gated", "ungated")]}
 
 
-@pytest.mark.parametrize("takes", [
-    [_take(0, "summed")],
-    [_take(index, "summed", seat_offset_m=offset, level_db=level) for index, (offset, level) in enumerate(
-        product([[0.0, 0.0, 0.0], [0.3, 0.0, 0.0], [-0.3, 0.0, 0.0], [0.0, -0.3, 0.0]], [-23.1, -28.1]))],
-    [_take(index, "summed", position_deg=angle, vertical_deg=height, candidate_id=candidate * 64) for index, (
-        angle, height, candidate) in enumerate(product([-20, 0, 20], [0, 10], "ab"))],
-    [_take(0, "summed", phase="timing"), *(_take(index, "woofer", "woofer:rear", "tweeter") for index in (1, 2, 3))],
+@pytest.mark.parametrize(("takes", "named"), [
+    ([_take(0, "summed")], {0: "Gated"}),
+    ([_take(index, "summed", seat_offset_m=offset, level_db=level) for index, (offset, level) in enumerate(
+        product([[0.0, 0.0, 0.0], [0.3, 0.0, 0.0], [-0.3, 0.0, 0.0], [0.0, -0.3, 0.1]], [-23.1, -28.1]))],
+     {0: "Head centre · -23.1 dB · Gated", 6: "30 cm right · -28.1 dB · Gated", 10: "30 cm left · -28.1 dB · Gated",
+      15: "30 cm back, 10 cm up · -28.1 dB · Ungated"}),
+    ([_take(index, "summed", position_deg=angle, vertical_deg=height, candidate_id=candidate * 64) for index, (
+        angle, height, candidate) in enumerate(product([-20, 0, 20], [0, 10], "ab"))], {6: "-20° · 10° up · candidate bbbbbbbb · Gated"}),
+    ([_take(0, "summed", phase="timing"), *(_take(index, "woofer", "woofer:rear", "tweeter") for index in (1, 2, 3))],
+     {0: "Whole speaker · Gated", 17: "Rear woofer · Ungated · take 3"}),
 ], ids=["one-take", "seats-and-levels", "angles-and-candidates", "repeated-drivers"])
-def test_each_curve_of_a_run_has_its_own_name(takes):
+def test_each_curve_of_a_run_has_its_own_name(takes, named):
     labels = [series.label for series in frequency_run_from_documents(run_id="r", documents=takes).series]
     assert all(labels) and len(set(labels)) == sum(len(take["curves"]) for take in takes)
+    assert {index: labels[index] for index in named} == named
 
 
 def test_neutral_adapter_uses_one_reference_for_the_whole_direct_run():
