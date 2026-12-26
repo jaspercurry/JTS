@@ -197,7 +197,9 @@ class OutputHardwareState:
     child_devices: tuple[OutputCardFact, ...] = field(default_factory=tuple)
     issues: tuple[dict[str, str], ...] = field(default_factory=tuple)
     observed_at: str | None = None
-    usb_data_role: UsbPortRoleState | None = None
+    #: ``UsbPortRoleState.to_dict()`` as the reconciler saw it, for display.
+    #: A decision asks :func:`current_usb_data_role`.
+    usb_data_role: Mapping[str, Any] | None = None
     hat_eeprom: HatEeprom | None = None
 
     @property
@@ -230,11 +232,6 @@ class OutputHardwareState:
             else _int(raw_apple_dac_count)
         )
         raw_usb_data_role = raw.get("usb_data_role")
-        usb_data_role = (
-            UsbPortRoleState.from_mapping(raw_usb_data_role)
-            if isinstance(raw_usb_data_role, Mapping)
-            else None
-        )
         raw_hat_eeprom = raw.get("hat_eeprom")
         hat_eeprom = (
             HatEeprom.from_mapping(raw_hat_eeprom)
@@ -255,7 +252,9 @@ class OutputHardwareState:
             child_devices=children,
             issues=issues,
             observed_at=text(raw.get("observed_at")),
-            usb_data_role=usb_data_role,
+            usb_data_role=(
+                raw_usb_data_role if isinstance(raw_usb_data_role, Mapping) else None
+            ),
             hat_eeprom=hat_eeprom,
         )
 
@@ -281,7 +280,7 @@ class OutputHardwareState:
         if self.observed_at:
             out["observed_at"] = self.observed_at
         if self.usb_data_role is not None:
-            out["usb_data_role"] = self.usb_data_role.to_dict()
+            out["usb_data_role"] = dict(self.usb_data_role)
         return out
 
 
@@ -541,18 +540,10 @@ def mixer_pins_for_state(
     return tuple((card, control) for control in mixer_controls_for(profile_id))
 
 
-def current_usb_data_role(
-    path: str | Path | None = None,
-) -> UsbPortRoleState:
-    """Return the reconciler snapshot, with a fail-closed live fallback.
+def current_usb_data_role() -> UsbPortRoleState:
+    """The live USB port role, with the DAC that the reconciler last saw."""
 
-    The fallback keeps early boot and recovery safe if the ephemeral ``/run``
-    artifact has not been published yet.
-    """
-
-    state = load_state(path)
-    if state is not None and state.usb_data_role is not None:
-        return state.usb_data_role
+    state = load_state()
     return resolve_system_usb_port_role(
         observed_output_profile_id=(state.profile_id if state is not None else "unknown")
     )

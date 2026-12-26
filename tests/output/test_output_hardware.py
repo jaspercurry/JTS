@@ -13,13 +13,17 @@ from jasper.output import dac
 from jasper.output.dac import (
     APPLE_USB_C_DONGLE_ID,
 )
-from jasper.output.usb_port_role import UsbPortRoleState
 from jasper.output.classify import (
     OutputCardFact,
     OutputHardwareState,
     classify_output_cards,
+    current_usb_data_role,
     detected_hardware_adoption_precondition,
+    load_state,
+    write_state,
 )
+
+from tests._boot_paths import boot_paths
 
 
 def test_detected_hardware_adoption_requires_ready_usable_state() -> None:
@@ -90,68 +94,27 @@ def test_output_hardware_state_from_mapping_tolerates_bad_numeric_fields() -> No
     assert state.apple_dac_count == 1
 
 
-def test_output_hardware_state_round_trips_usb_data_role() -> None:
-    role = UsbPortRoleState(
-        board_model="Raspberry Pi Zero 2 W Rev 1.0",
-        board_topology="shared_otg_port",
-        desired_role="host",
-        configured_role="host",
-        active_role="host",
-        gadget_available=False,
-        reboot_required=False,
-        reason="shared_otg_usb_output_requires_host",
-        decision_reason="shared_otg_usb_output_requires_host",
-        management_transport_available=False,
-    )
-    original = OutputHardwareState(
+def test_the_usb_role_is_read_live_and_not_from_the_record(monkeypatch, tmp_path) -> None:
+    """The record keeps what the reconciler saw, for `/state` and the setup page."""
+    model, boot_config, _intent, _hat, udc = boot_paths(tmp_path)
+    monkeypatch.setenv("JASPER_PI_MODEL_FILE", str(model))
+    monkeypatch.setenv("JTS_BOOT_CONFIG_FILE", str(boot_config))
+    monkeypatch.setenv("JASPER_UDC_CLASS_DIR", str(udc))
+    monkeypatch.setenv("JASPER_OUTPUT_HARDWARE_STATE_PATH", str(tmp_path / "output_hardware.json"))
+    recorded = current_usb_data_role()
+    write_state(OutputHardwareState(
         profile_id=APPLE_USB_C_DONGLE_ID,
         profile_label="Apple USB-C audio adapter",
         status="ready",
         physical_output_count=2,
-        usb_data_role=role,
-    )
+        usb_data_role=recorded.to_dict(),
+    ))
 
-    restored = OutputHardwareState.from_mapping(original.to_dict())
+    (udc / "1000480000.usb").mkdir()
 
-    assert restored.usb_data_role == role
-    serialized_role = original.to_dict()["usb_data_role"]
-    assert "gadget_capable" not in serialized_role
-    assert "observed_output_profile_id" not in serialized_role
-
-
-def test_output_hardware_state_rejects_malformed_usb_data_role_fail_closed() -> None:
-    state = OutputHardwareState.from_mapping(
-        {
-            "profile_id": APPLE_USB_C_DONGLE_ID,
-            "status": "ready",
-            "physical_output_count": 2,
-            "usb_data_role": {
-                "board_topology": "shared_otg_port",
-                "desired_role": "peripheral",
-                "gadget_available": True,
-            },
-        }
-    )
-
-    assert state.usb_data_role is None
-
-
-def test_output_hardware_state_rejects_impossible_usb_role() -> None:
-    raw = {
-        "board_model": "Raspberry Pi Zero 2 W Rev 1.0",
-        "board_topology": "shared_otg_port",
-        "desired_role": "host",
-        "configured_role": "host",
-        "active_role": "host",
-        "gadget_available": True,
-        "management_transport_available": False,
-        "reboot_required": False,
-        "reason": "shared_otg_defaults_host_without_i2s",
-        "decision_reason": "shared_otg_defaults_host_without_i2s",
-        "configured_i2s_overlays": [],
-    }
-
-    assert UsbPortRoleState.from_mapping(raw) is None
+    assert (recorded.gadget_available, current_usb_data_role().gadget_available) == (False, True)
+    restored = load_state()
+    assert restored is not None and restored.to_dict()["usb_data_role"] == recorded.to_dict()
 
 
 def test_classify_single_apple_as_valid_two_channel_profile() -> None:
