@@ -290,9 +290,11 @@ function startingCard() {
 
 async function saveToSpeaker() {
   if (customText !== null) return message('The custom settings have changes. Press “Save custom settings” first.', true);
+  const normal = view.kind === 'normal', action = normal ? 'Remove tuning' : 'Save to speaker';
   // setup/apply rebuilds the declared base without its measured layers (#5925).
-  if (view.stage === 'tune' && !await jtsConfirm('This removes all corrections that came from your measurements. The speaker then uses the starting values on this page.',
-    { title: 'Save to speaker?', confirmLabel: 'Save to speaker', danger: true })) return;
+  if (view.stage === 'tune' && !await jtsConfirm('This removes all corrections that came from your measurements.' +
+    (normal ? '' : ' The speaker then uses the starting values on this page.'),
+    { title: `${action}?`, confirmLabel: action, danger: true })) return;
   return run(async () => {
     // The server applies the stored details, so what a person typed is stored first.
     if (view.draft.targets.length) {
@@ -308,7 +310,7 @@ async function saveToSpeaker() {
         'The configuration could not be applied. Check the details and try again.');
     }
     return response;
-  }, 'Base setup is active.');
+  }, normal ? 'Tuning removed.' : 'Base setup is active.');
 }
 
 function placementForm() {
