@@ -13,7 +13,6 @@ from importlib import import_module
 import pytest
 
 import jasper
-from jasper.active_speaker.run.stops import WALK_REFUSAL_REASONS
 from jasper.active_speaker.tune import candidate as tune_candidate
 from jasper.active_speaker.run import wizard_client
 from jasper.active_speaker.takes.evidence_store import CommissioningEvidenceStoreErrorCode
@@ -34,13 +33,17 @@ from jasper.cli.round_views._common import refused_by_name
 from jasper.web.correction_runtime import refusal_envelope
 
 
-@pytest.mark.parametrize("code", sorted(WALK_REFUSAL_REASONS | {
+@pytest.mark.parametrize("code", [
+    refusals.REASON_WALK_MOVER_MISMATCH, refusals.REASON_WALK_OVER_MOVER_ENVELOPE,
+    refusals.REASON_WALK_LEVEL_POLICY_INVALID, refusals.REASON_MEASURE_SPL_CALIBRATION_REQUIRED,
+    refusals.REASON_WALK_COMMISSIONING_STOP_UNSET, refusals.REASON_WALK_STIMULUS_NOT_ACCEPTED,
+    refusals.REASON_WALK_OVER_CAPTURE_CAPACITY,
     "measurement_candidate_required", "measurement_candidate_invalid",
     "measurement_scope_invalid", "measurement_filters_invalid", "measurement_branch_channels",
     "retries_spent", "retry_gain_missing", "take_stopped", "cancelled",
     "measurement_door_session_live", "measurement_door_no_volume_owner", "measurement_door_volume_not_open",
     "wired_capture_failed", "program_not_composed",
-}))
+])
 def test_graph_and_walk_refusals_have_household_copy_and_retry_policy(code):
     spec = refusals.REASON_REGISTRY[code]
     assert spec.code == code

@@ -27,17 +27,15 @@ from jasper.active_speaker.plan.programs import BASE_CANDIDATE, POSE_KIND_SEAT
 from jasper.active_speaker.plan.spec import MeasureSpec, branch_probes, solo_target
 from jasper.active_speaker.plan.stimuli import predictive_program_for_spec
 from jasper.active_speaker.refusals import (
-    CAPTURE_QUALITY_REFUSAL_CODES, REASON_INTERNAL_ERROR, REASON_LEVEL_UNSOLVED, REASON_REGISTRY, REASON_RETRIES_SPENT,
-    REASON_USER_STOPPED, TakeVerdict, channel_map_failed_roles, exception_detail,
+    CAPTURE_QUALITY_REFUSAL_CODES, REASON_INTERNAL_ERROR, REASON_LEVEL_UNSOLVED, REASON_MEASURE_SPL_CALIBRATION_REQUIRED,
+    REASON_REGISTRY, REASON_RETRIES_SPENT, REASON_USER_STOPPED, REASON_WALK_COMMISSIONING_STOP_UNSET, TakeVerdict,
+    channel_map_failed_roles, exception_detail,
 )
 from jasper.active_speaker.run.capture_source import CaptureBeginDeferred, CaptureBeginRefused, CaptureStopped
 from jasper.active_speaker.run.position_gate import POSITION_HOLD_POLL_S, PositionGate
 from jasper.active_speaker.run.retakes import LEVEL_RETAKES as _LEVEL_RETAKES, SlotAttempts
 from jasper.active_speaker.run.schedule import PlanCapture, run_probe_index
-from jasper.active_speaker.run.stops import (
-    WALK_COMMISSIONING_STOP_UNSET, WALK_SPL_CALIBRATION_REQUIRED, AngleCaptureRequest, LateralWalkRefused, level_sets,
-    take_level,
-)
+from jasper.active_speaker.run.stops import AngleCaptureRequest, LateralWalkRefused, level_sets, take_level
 from jasper.active_speaker.run.take_levels import TakeLevels, Work
 from jasper.active_speaker.run.take_verdict import assess, level_drift_verdict
 from jasper.active_speaker.run.walk import Placement, announce_run, mark_distance_m, place_captures
@@ -84,7 +82,7 @@ def spl_watch(*, ceiling_db_spl: float, sensitivity: Any | None, device: Any) ->
     """Require a calibrated watch at the commissioning stop."""
     if sensitivity is None:
         raise LateralWalkRefused(
-            WALK_SPL_CALIBRATION_REQUIRED,
+            REASON_MEASURE_SPL_CALIBRATION_REQUIRED,
             "an SPL ceiling requires a resolvable microphone sensitivity",
         )
     channel = int(SUPPORTED_MODELS[device.model_key].get("capture_channel", 0))
@@ -411,7 +409,7 @@ async def _run(
     try:
         await manifest.persist()
         if door.ceiling_db_spl is None:
-            raise LateralWalkRefused(WALK_COMMISSIONING_STOP_UNSET, "Preflight supplied no SPL ceiling")
+            raise LateralWalkRefused(REASON_WALK_COMMISSIONING_STOP_UNSET, "Preflight supplied no SPL ceiling")
         hold = door.isolation = await stack.enter_async_context(door.hold)
         await stack.enter_async_context(window)
         while offset < len(work):

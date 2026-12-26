@@ -22,7 +22,7 @@ from jasper.active_speaker.plan.programs import (
     MARK_DISTANCE_M, POSE_KIND_BEHIND, POSE_KIND_CLOSE, POSE_KIND_SEAT, Pose,
 )
 from jasper.active_speaker.plan.spec import MeasureSpec
-from jasper.active_speaker.refusals import CrossoverV2Refused
+from jasper.active_speaker.refusals import REASON_WALK_OVER_CAPTURE_CAPACITY, CrossoverV2Refused
 from jasper.active_speaker.run.retakes import MAX_EXTRA_ATTEMPTS_PER_POSITION
 from jasper.active_speaker.run.words import millimetres
 from jasper.audio_measurement.geometry.rig import METERS_PER_INCH
@@ -96,7 +96,7 @@ def place_captures(poses: Sequence[Pose]) -> tuple[Placement, ...]:
     """Every capture's placement, in run order, each in its pose's batch."""
     batches = [list(batch) for _place, batch in groupby(poses, key=lambda pose: pose.place)]
     if len(poses) + len(batches) * MAX_EXTRA_ATTEMPTS_PER_POSITION > MAX_CAPTURE_PLAN_ATTEMPTS:
-        raise CrossoverV2Refused("The prepared plan exceeds capture capacity", code="walk_over_capture_capacity")
+        raise CrossoverV2Refused("The prepared plan exceeds capture capacity", code=REASON_WALK_OVER_CAPTURE_CAPACITY)
     return tuple(replace(placement(pose), batch_start=start, batch_size=len(batch), ordinal=ordinal)
                  for start, batch in zip(accumulate(map(len, batches), initial=1), batches)
                  for ordinal, pose in enumerate(batch, 1))

@@ -24,7 +24,10 @@ from jasper.active_speaker.plan.spec import MeasureSpec, branch_target_ids_for
 from jasper.active_speaker.plan.vocabulary import (
     MEASURE_KIND_CANDIDATE, MEASURE_KIND_VERIFY, POSITION_AXIS_HORIZONTAL, POSITION_AXIS_VERTICAL, CrossoverV2FlowError,
 )
-from jasper.active_speaker.refusals import REASON_MEASUREMENT_CANDIDATE_REQUIRED, REASON_WALK_MOVER_MISMATCH
+from jasper.active_speaker.refusals import (
+    REASON_MEASUREMENT_CANDIDATE_REQUIRED, REASON_WALK_LEVEL_POLICY_INVALID, REASON_WALK_MOVER_MISMATCH,
+    REASON_WALK_OVER_MOVER_ENVELOPE, REASON_WALK_STIMULUS_NOT_ACCEPTED,
+)
 from jasper.active_speaker.run.walk import placement
 from jasper.audio_measurement.stimulus.excitation import SWEEPS_PER_TAKE
 from jasper.audio_measurement.stimulus.program import RoleBand
@@ -119,7 +122,7 @@ class AngleStop:
                     raise ValueError("a stop plays a stimulus only on the driver its pose names")
                 validated_stimulus(self.stimulus)
             except ValueError as exc:
-                raise LateralWalkRefused(WALK_STIMULUS_NOT_ACCEPTED, str(exc)) from None
+                raise LateralWalkRefused(REASON_WALK_STIMULUS_NOT_ACCEPTED, str(exc)) from None
 
     @property
     def plays_summed(self) -> bool:
@@ -206,7 +209,7 @@ class LevelPolicy:
     def __post_init__(self) -> None:
         if self.level_db is not None and (finite_float(self.level_db) is None
                 or not EMERGENCY_MEASUREMENT_VOLUME_DB < self.level_db <= 0):
-            raise LateralWalkRefused(WALK_LEVEL_POLICY_INVALID, "level_db is outside the measurement fader range")
+            raise LateralWalkRefused(REASON_WALK_LEVEL_POLICY_INVALID, "level_db is outside the measurement fader range")
 
     def to_dict(self) -> dict[str, Any]:
         return {"level_db": self.level_db}
@@ -249,7 +252,7 @@ class AngleCaptureRequest:
         unreachable = sorted({stop.pose.kind for stop in self.stops if stop.pose.kind != POSE_KIND_BEARING})
         if unreachable and self.externally_positioned:
             raise LateralWalkRefused(
-                WALK_OVER_MOVER_ENVELOPE,
+                REASON_WALK_OVER_MOVER_ENVELOPE,
                 f"mover={self.mover!r} turns bearings at the mark, so it cannot "
                 f"reach a {', '.join(unreachable)} pose",
             )
@@ -269,12 +272,12 @@ class AngleCaptureRequest:
 
     def _validate_policy(self) -> None:
         if not isinstance(self.level, LevelPolicy):
-            raise LateralWalkRefused(WALK_LEVEL_POLICY_INVALID, "level must be a LevelPolicy")
+            raise LateralWalkRefused(REASON_WALK_LEVEL_POLICY_INVALID, "level must be a LevelPolicy")
         if not self.level_source:
             object.__setattr__(self, "level_source", "operator" if self.level.level_db is not None
                                else "program_default")
         if self.level_source not in LEVEL_SOURCES:
-            raise LateralWalkRefused(WALK_LEVEL_POLICY_INVALID, f"level_source must be one of {LEVEL_SOURCES}")
+            raise LateralWalkRefused(REASON_WALK_LEVEL_POLICY_INVALID, f"level_source must be one of {LEVEL_SOURCES}")
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -294,7 +297,7 @@ class AngleCaptureRequest:
         outside = tuple(deg for deg in asked if abs(deg) > bound)
         if outside:
             raise LateralWalkRefused(
-                WALK_OVER_MOVER_ENVELOPE,
+                REASON_WALK_OVER_MOVER_ENVELOPE,
                 f"mover={self.mover!r} travels +/-{bound} deg on the {axis} "
                 "axis, so it cannot reach "
                 + ", ".join(f"{deg:+d}" for deg in outside)
@@ -382,39 +385,9 @@ def request_for_preset(
     )
 
 
-#: A stop is outside the stated mover's own reach on one AXIS.
-WALK_OVER_MOVER_ENVELOPE = "walk_over_mover_envelope"
-
-WALK_LEVEL_POLICY_INVALID = "walk_level_policy_invalid"
-
-#: The walk states an SPL ceiling and no microphone sensitivity resolves, so nothing could turn a recording into dB
-#: SPL to watch it.
-WALK_SPL_CALIBRATION_REQUIRED = "measure_spl_calibration_required"
-
-#: The walk states an SPL ceiling and the box's own commissioning preset declares no finite stop to bound it.
-WALK_COMMISSIONING_STOP_UNSET = "walk_commissioning_stop_unset"
-
-#: A stop's stimulus is one its pose and regime cannot play.
-WALK_STIMULUS_NOT_ACCEPTED = "walk_stimulus_not_accepted"
-
-#: The composed session would need more capture blob indexes than exist.
-WALK_OVER_CAPTURE_CAPACITY = "walk_over_capture_capacity"
-
-WALK_REFUSAL_REASONS = frozenset({
-    REASON_WALK_MOVER_MISMATCH,
-    REASON_MEASUREMENT_CANDIDATE_REQUIRED,
-    WALK_OVER_MOVER_ENVELOPE,
-    WALK_LEVEL_POLICY_INVALID,
-    WALK_SPL_CALIBRATION_REQUIRED,
-    WALK_COMMISSIONING_STOP_UNSET,
-    WALK_STIMULUS_NOT_ACCEPTED,
-    WALK_OVER_CAPTURE_CAPACITY,
-})
-
-
 class LateralWalkRefused(CrossoverV2FlowError):
-    """A walk may not run, as STATED or in THIS session. ``reason`` is from :data:`WALK_REFUSAL_REASONS`; ``detail``
-    is the sentence a person reads.
+    """A walk may not run, as STATED or in THIS session. ``reason`` is a code in ``refusals.REASON_REGISTRY``;
+    ``detail`` is the sentence a person reads.
     """
 
     def __init__(self, reason: str, detail: str) -> None:

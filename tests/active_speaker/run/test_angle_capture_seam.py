@@ -17,12 +17,12 @@ import pytest
 from tests.program_baseline_fixtures import banked_program_baselines  # noqa: F401
 from tests.active_speaker_fixtures import FRONT_AND_BEHIND_POSES
 
+from jasper.active_speaker import refusals
 from jasper.active_speaker.run import stops as ac
 from jasper.active_speaker.plan import programs as mp
 from jasper.active_speaker.run.schedule import prepare_plan_captures
 from jasper.active_speaker.plan import vocabulary
 from jasper.active_speaker.plan.phases import PHASE_LATERAL
-from jasper.active_speaker.refusals import REASON_WALK_OVER_CAPTURE_CAPACITY, CrossoverV2Refused
 from jasper.active_speaker.run.walk import elevation_clause, place_captures, placement
 from jasper.active_speaker.plan.vocabulary import MEASURE_KIND_CANDIDATE, MEASURE_KIND_VERIFY
 from jasper.active_speaker.plan.spec import MeasureSpec
@@ -106,7 +106,7 @@ def test_a_stop_past_a_movers_reach_on_either_axis_refuses_at_staging(
             stops=(ac.AngleStop(mp.Pose(angle_deg, elevation_deg), ac.REGIME_PER_DRIVER, purpose="speaker"),),
             mover=mover,
         )
-    assert caught.value.reason == ac.WALK_OVER_MOVER_ENVELOPE
+    assert caught.value.reason == refusals.REASON_WALK_OVER_MOVER_ENVELOPE
 
 
 @pytest.mark.parametrize(
@@ -184,7 +184,7 @@ def test_a_program_beyond_the_arms_reach_refuses_at_statement_time() -> None:
             mp.run_preset("speaker", "baseline_express"), mover=ac.MOVER_ARM,
         )
 
-    assert excinfo.value.reason == ac.WALK_OVER_MOVER_ENVELOPE
+    assert excinfo.value.reason == refusals.REASON_WALK_OVER_MOVER_ENVELOPE
 
 
 @pytest.mark.parametrize(
@@ -232,9 +232,9 @@ def test_a_plan_past_the_capture_budget_is_refused():
     front, side = mp.Pose(0, 0), mp.Pose(20, 0)
     assert len(place_captures([front] * 126)) == 126
     for poses in ([front] * 127, [front] * 63 + [side] * 63):
-        with pytest.raises(CrossoverV2Refused) as refused:
+        with pytest.raises(refusals.CrossoverV2Refused) as refused:
             place_captures(poses)
-        assert refused.value.code == REASON_WALK_OVER_CAPTURE_CAPACITY
+        assert refused.value.code == refusals.REASON_WALK_OVER_CAPTURE_CAPACITY
 
 
 def test_three_configs_at_three_poses_use_three_placement_grants():
@@ -321,7 +321,7 @@ def test_an_arm_reaches_bearings_at_the_mark_and_nothing_else(
     with pytest.raises(ac.LateralWalkRefused) as excinfo:
         ac.AngleCaptureRequest(stops=(stop,), mover=ac.MOVER_ARM)
 
-    assert excinfo.value.reason == ac.WALK_OVER_MOVER_ENVELOPE
+    assert excinfo.value.reason == refusals.REASON_WALK_OVER_MOVER_ENVELOPE
     assert ac.AngleCaptureRequest(stops=(stop,), mover=ac.MOVER_HUMAN).stops == (stop,)
 
 
@@ -521,7 +521,7 @@ def test_a_rear_pair_plays_its_parent_with_the_rear_stage_cleared(preset, candid
     if parent is None:
         with pytest.raises(ac.LateralWalkRefused) as refused:
             ac.request_for_preset(row, candidates=candidates)
-        assert refused.value.reason == ac.REASON_MEASUREMENT_CANDIDATE_REQUIRED
+        assert refused.value.reason == refusals.REASON_MEASUREMENT_CANDIDATE_REQUIRED
         return
     request = ac.request_for_preset(row, candidates=candidates)
     specs = ac.stop_specs(request, baseline_id="applied", roles_bands=_ROLES_BANDS)
@@ -534,14 +534,14 @@ def test_a_rear_pair_plays_its_parent_with_the_rear_stage_cleared(preset, candid
 def test_invalid_level_policy_refuses_at_construction(level_db):
     with pytest.raises(ac.LateralWalkRefused) as refused:
         ac.LevelPolicy(level_db=level_db)
-    assert refused.value.reason == ac.WALK_LEVEL_POLICY_INVALID
+    assert refused.value.reason == refusals.REASON_WALK_LEVEL_POLICY_INVALID
 
 
 @pytest.mark.parametrize("program,layout,mover,reason", [
     ("room", "room_quick", ac.MOVER_ARM, None),
-    ("room", "room_quick", ac.MOVER_HUMAN, ac.REASON_WALK_MOVER_MISMATCH),
+    ("room", "room_quick", ac.MOVER_HUMAN, refusals.REASON_WALK_MOVER_MISMATCH),
     ("room", "seat_cloud", ac.MOVER_HUMAN, None),
-    ("room", "seat_cloud", ac.MOVER_ARM, ac.WALK_OVER_MOVER_ENVELOPE),
+    ("room", "seat_cloud", ac.MOVER_ARM, refusals.REASON_WALK_OVER_MOVER_ENVELOPE),
 ])
 def test_program_mover_constraints_refuse_by_name(program, layout, mover, reason):
     row = mp.run_preset(program, layout)
@@ -585,4 +585,4 @@ def test_a_stop_whose_stimulus_cannot_play_refuses_by_name(regime, driver, stimu
     """See ADR-0431 and #5737: the analysis and the amplifier both bound the silences."""
     with pytest.raises(ac.LateralWalkRefused) as refused:
         ac.AngleStop(mp.Pose(0, 0, driver=driver), regime, purpose="speaker", stimulus=stimulus)
-    assert refused.value.reason == ac.WALK_STIMULUS_NOT_ACCEPTED
+    assert refused.value.reason == refusals.REASON_WALK_STIMULUS_NOT_ACCEPTED
