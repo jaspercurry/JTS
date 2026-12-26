@@ -328,42 +328,49 @@ function harness(overrides = {}) {
   }
 }
 
-{
-  // The scan ends during the pair, so BlueZ clears RSSI, and then it drops the
-  // device. The row and the server's reason must still be on the page.
-  const mac = "AA:BB:CC:DD:EE:FF";
-  const device = {path: "/device/1", address: mac, name: "Phone", rssi: -50};
+let pagesOpened = 0;
+async function openPage() {
+  const listeners = {};
   const elements = installFixedDocument([
     "sw-power", "sw-disc", "bt-hint", "scan-btn", "paired-list", "other-list",
-  ]);
-  const sources = [];
-  const timers = [];
+  ], { addEventListener(event, fn) { listeners[event] = fn; } });
+  const page = { elements, listeners, sources: [], timers: [], posts: [] };
   Object.assign(globalThis, {
     __h: h,
     __appendChildren() {},
     __cssIdSafe: String,
-    __postJSON: async () => ({}),
+    __postJSON: async (path, body) => { page.posts.push([path, body]); return {}; },
     __startPolling: () => () => {},
     __fetch: async () => ({ok: true, json: async () => ({powered: true, desired: true})}),
-    __setTimeout: (fn) => timers.push(fn),
+    __setTimeout: (fn) => page.timers.push(fn),
     __EventSource: class {
-      constructor(url) { this.url = url; sources.push(this); }
+      constructor(url) { this.url = url; page.sources.push(this); }
       close() {}
     },
   });
-  const { devices, startPair, applyDeviceEvent: apply } = await loadEsm(process.argv[3], {
+  const loaded = await loadEsm(process.argv[3], {
     stripImports: true,
     guardNoImports: true,
     prelude: aliasGlobals([
       "h", "appendChildren", "cssIdSafe", "postJSON", "startPolling", "fetch",
       "setTimeout", "EventSource",
-    ]),
+    // Node caches a module by its text, and each page needs a fresh one.
+    ]) + `// page ${pagesOpened += 1}\n`,
     truncateBefore: "// -------- bootstrap --------",
-    exportNames: ["applyDeviceEvent", "devices", "startPair"],
+    exportNames: ["applyDeviceEvent", "devices", "renderDevices", "startPair"],
   });
   const text = (node) => (node && node.children
     ? flatten(node.children).map(text).join(" ") : String(node));
-  const nearby = () => text(elements.get("other-list"));
+  page.nearby = () => text(elements.get("other-list"));
+  return { ...page, ...loaded };
+}
+
+{
+  // The scan ends during the pair, so BlueZ clears RSSI, and then it drops the
+  // device. The row and the server's reason must still be on the page.
+  const mac = "AA:BB:CC:DD:EE:FF";
+  const device = {path: "/device/1", address: mac, name: "Phone", rssi: -50};
+  const { applyDeviceEvent: apply, devices, nearby, sources, startPair, timers } = await openPage();
 
   apply({action: "add", device}, devices);
   await startPair(mac);
@@ -378,6 +385,25 @@ function harness(overrides = {}) {
     "a failed pair did not show the server's reason");
   timers.forEach((fn) => fn());
   assert(!nearby().includes("Phone"), "the failed pair never left the page");
+}
+
+{
+  // A tap must reach the device that the finger went down on.
+  const { applyDeviceEvent: apply, devices, listeners, nearby, posts, renderDevices } = await openPage();
+  const tv = {path: "/device/1", address: "AA:00:00:00:00:01", name: "Neighbour", rssi: -60};
+  const phone = {path: "/device/2", address: "AA:00:00:00:00:02", name: "Phone", rssi: -70};
+  for (const device of [tv, phone, {...phone, rssi: -50}]) apply({action: "add", device}, devices);
+  renderDevices();
+  assert(nearby().indexOf("Neighbour") < nearby().indexOf("Phone"),
+    "a signal change moved a row");
+
+  const pairButton = (mac) => ({ closest: () => ({dataset: {action: "pair", mac}}) });
+  listeners.pointerdown({target: pairButton(phone.address)});
+  listeners.click({target: pairButton(tv.address), detail: 1});
+  assert(posts.length === 0, "the tap paired the device that moved under the finger");
+  listeners.click({target: pairButton(phone.address), detail: 1});
+  assert(posts.length === 1 && posts[0][1].mac === phone.address,
+    "the tap did not pair the device under the finger");
 }
 
 console.log(JSON.stringify({ ok: true }));

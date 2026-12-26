@@ -353,12 +353,6 @@ function renderDevices() {
   }
   paired.sort((a, b) => (b.d.connected - a.d.connected)
     || (a.d.name || a.d.address).localeCompare(b.d.name || b.d.address));
-  // RSSI desc (nulls last), then name.
-  other.sort((a, b) => {
-    const ar = a.d.rssi ?? -200, br = b.d.rssi ?? -200;
-    if (ar !== br) return br - ar;
-    return (a.d.name || a.d.address).localeCompare(b.d.name || b.d.address);
-  });
 
   document.getElementById('paired-list').replaceChildren(...(paired.length
     ? paired.map(({d, pending}) => deviceRow(d, pending))
@@ -724,10 +718,18 @@ async function forget(mac, label) {
   requestDeviceMutation('forget', mac);
 }
 
+// Rows shift when a device above comes or goes, so a pointer click acts only on the
+// device it went down on. A keyboard click has detail 0.
+let pressedMac;
+document.addEventListener('pointerdown', function(e) {
+  pressedMac = e.target.closest('button[data-action]')?.dataset.mac;
+});
+
 document.addEventListener('click', function(e) {
   const actionBtn = e.target.closest('button[data-action]');
   if (actionBtn) {
     const mac = actionBtn.dataset.mac || '';
+    if (e.detail && mac !== pressedMac) return;
     if (actionBtn.dataset.action === 'pair') startPair(mac);
     if (actionBtn.dataset.action === 'connect') connectDevice(mac, true);
     if (actionBtn.dataset.action === 'disconnect') connectDevice(mac, false);
