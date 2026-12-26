@@ -8,11 +8,7 @@ import { wireCopyButtons } from "/assets/shared/js/copy.js";
 wireConfirmForms();
 wireCopyButtons();
 
-// ---------------------------------------------------------------------------
-// 1. OAuth-mode picker (bounce / manual) — highlight the picked card.
-// ---------------------------------------------------------------------------
-// The radios carry name="mode" directly into the credentials <form>; this
-// only drives the `.selected` highlight class the radio's own state can't.
+// The radio's own state can't drive the highlight of its card.
 document.querySelectorAll(".mode-picker input[type=radio]").forEach((radio) => {
   radio.addEventListener("change", () => {
     document
@@ -22,17 +18,13 @@ document.querySelectorAll(".mode-picker input[type=radio]").forEach((radio) => {
   });
 });
 
-// Let a readonly URL field select-all on focus/click without an inline handler.
 document.querySelectorAll("input[data-select-on-click]").forEach((input) => {
   input.addEventListener("click", () => input.select());
 });
 
-// ---------------------------------------------------------------------------
-// 3 + 4. Per-account playlist editor: reveal + live name preview.
-// ---------------------------------------------------------------------------
-// As the user pastes a playlist URL we debounce and ask the read-only
-// /playlist-preview endpoint for the name; the Add button enables only once a
-// name comes back. A sequence counter discards out-of-order responses.
+// Playlist editor: the read-only ./playlist-preview gives the name of a pasted URL, and the Add
+// button enables only once a name comes back. The sequence counter discards out-of-order
+// responses.
 document.querySelectorAll("form.pl-add").forEach((form) => {
   const section = form.closest(".pl-section");
   const account = section ? section.dataset.account : "";
@@ -58,8 +50,7 @@ document.querySelectorAll("form.pl-add").forEach((form) => {
     if (!value) return;
     timer = setTimeout(async () => {
       preview.textContent = "Looking up…";
-      // Build the request URL relative to the current page so it works behind
-      // nginx's /spotify/ prefix. account + url ride as query params.
+      // Relative to the current page: nginx serves it under /spotify/.
       const url = new URL("playlist-preview", window.location.href);
       url.searchParams.set("account", account);
       url.searchParams.set("url", value);
@@ -72,8 +63,7 @@ document.querySelectorAll("form.pl-add").forEach((form) => {
           preview.classList.add("error");
           return;
         }
-        // data.name is set via textContent (never innerHTML) so a playlist
-        // name with markup-looking characters can't inject into the page.
+        // textContent, never innerHTML: the name is untrusted.
         preview.textContent = "✓ " + data.name;
         preview.classList.add("success");
         submit.disabled = false;

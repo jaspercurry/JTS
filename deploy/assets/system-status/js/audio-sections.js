@@ -2,14 +2,9 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-// audio-sections.js — normalized audio-health model -> DOM.
-//
-// The backend owns diagnosis, classifications, presentation-ready summaries,
-// and incident lifecycle. This module owns only information hierarchy: one
-// current-stream snapshot, a session summary over its short incident history,
-// compact readiness for the other sources, and raw evidence behind a
-// disclosure. Missing optional facts disappear instead of becoming alarming
-// "Unknown" rows.
+// Normalized audio-health model -> DOM. The backend owns diagnosis, classification, wording
+// and incident lifecycle; this module owns the information hierarchy. A missing optional fact
+// disappears instead of becoming an alarming "Unknown" row.
 
 import { h } from "/assets/shared/js/dom.js";
 import { badge, defList } from "./components.js";
@@ -31,20 +26,14 @@ const CLOCK_MODE_LABEL = {
   disabled: "Standard buffering",
 };
 
-// The one overall status that means "the signal path cannot carry audio right
-// now" — a parked graph, a stopped DSP, a dead final-output stage. `warn` and
-// `unknown` deliberately do NOT qualify: the speaker is still playing (or the
-// monitor merely can't tell), and a front-page alarm for either would train the
-// household to ignore the one that matters. Kept as a named constant because
-// two surfaces key off it and they must not drift; the sentences themselves
-// have exactly one writer (jasper/control/audio_health.py) and are never
-// composed here.
+// The one overall status that means "the signal path cannot carry audio right now": a parked
+// graph, a stopped DSP, a dead final-output stage. `warn` and `unknown` do NOT qualify: the
+// speaker is still playing, or the monitor can't tell, and a front-page alarm for either would
+// train the household to ignore the one that matters.
 const OUTPUT_ALERT_STATUS = "issue";
 
-// The "no stream to describe" states that must NOT render as confident idle.
-// `unknown` is "we could not read activity"; OUTPUT_ALERT_STATUS is "nothing
-// can reach the drivers". Saying "No active stream" for either is the silence
-// this card exists to end.
+// The "no stream to describe" states that must NOT render as "No active stream": `unknown` is
+// "we could not read activity", OUTPUT_ALERT_STATUS is "nothing can reach the drivers".
 const EMPTY_STREAM_OVERALL = [OUTPUT_ALERT_STATUS, "unknown"];
 
 function tone(status) {
@@ -71,9 +60,7 @@ function relativeTime(at, prefix = "") {
   }, prefix + fmtEpochAgo(at));
 }
 
-// Relative time is presentation state, not new health telemetry. One tiny
-// browser-side tick updates at most the visible incident/session timestamps;
-// it never causes a fetch or a backend sample.
+// A browser-side tick over the visible timestamps; it never causes a fetch.
 export function refreshRelativeTimes(container) {
   if (!container || typeof container.querySelectorAll !== "function") return;
   container.querySelectorAll("[data-relative-epoch]").forEach((node) => {
@@ -178,16 +165,13 @@ export function currentStreamBody(health) {
   );
 }
 
-// The System view's audio alert: the household's only front-page signal that
-// the speaker cannot play at all. Returns the alert (also the render memo key)
-// or null while the path is fine, so the caller can hide the whole card rather
-// than showing a permanently-green one nobody reads.
+// The System view's audio alert (also the render memo key), or null while the path is fine, so
+// the caller hides the whole card.
 export function outputAlert(health) {
   const overall = health && typeof health === "object" ? health.overall : null;
   if (!overall || overall.status !== OUTPUT_ALERT_STATUS) return null;
   const headline = text(overall.headline);
-  // No headline means the backend has diagnosed nothing to say; an empty red
-  // card would be worse than none.
+  // An empty red card would be worse than none.
   if (!headline) return null;
   return { headline, detail: text(overall.detail) };
 }
@@ -249,8 +233,8 @@ function incidentRow(issue, health) {
   const ongoing = issue.status === "ongoing";
   const body = incidentBody(issue, health);
   const rowTone = tone(issue.severity || (ongoing ? "warn" : "idle"));
-  // <summary> accepts phrasing content only, so this wrapper and every child
-  // stay inline-level even though CSS lays them out as a grid.
+  // <summary> accepts phrasing content only, so this wrapper and every child stay
+  // inline-level.
   const summaryRow = h("span.incident-row__summary", null,
     h("span.incident-row__when", null, when),
     h("span.incident-row__title", null, text(issue.title) || "Audio issue"),

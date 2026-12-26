@@ -2,19 +2,12 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-// main.js — /assistant/google/ wizard behaviour.
+// The /assistant/google/ wizard is server-rendered forms. With JS off the forms
+// still submit; you just lose the localStorage step tracker, the copy buttons,
+// the Client-ID reveal, and the pre-submit confirms.
 //
-// The Google OAuth wizard is server-rendered request/response (forms POST
-// to ./setup-credentials, ./start, ./remove, ./default, ./reset-credentials;
-// GET /callback finishes OAuth). This module carries only the page's
-// progressive-enhancement behaviour; with JS off the forms still submit and
-// the page still works (you just lose the localStorage step tracker, the
-// copy buttons, the Client-ID reveal, and the pre-submit confirms).
-//
-// Everything binds via delegated listeners on escaped data-* hooks — no
-// inline handlers, no untrusted strings baked into JS. Confirms
-// (data-confirm forms) and clipboard copies (data-copy buttons) are wired
-// by the shared confirm-forms.js / copy.js modules.
+// Everything binds via delegated listeners on escaped data-* hooks: no inline
+// handlers, no untrusted strings baked into JS.
 
 import { jtsConfirm } from "/assets/shared/js/dialog.js";
 import { wireConfirmForms } from "/assets/shared/js/confirm-forms.js";
@@ -23,24 +16,16 @@ import { wireCopyButtons } from "/assets/shared/js/copy.js";
 wireConfirmForms();
 wireCopyButtons();
 
-// ---------------------------------------------------------------------------
-// Delegated click handlers: Client-ID reveal, reset-progress, and
-// select-on-click inputs.
-// ---------------------------------------------------------------------------
 document.addEventListener("click", async (event) => {
   const target = event.target;
   if (!(target instanceof Element)) return;
 
-  // Readonly inputs that select their contents when clicked (the redirect
-  // URL fields). Replaces the old inline onclick="this.select()".
   if (target instanceof HTMLInputElement && target.hasAttribute("data-select-on-click")) {
     target.select();
     return;
   }
 
-  // "Show full" Client ID. The full value rides in data-full (escaped
-  // server-side as an HTML attribute) so the cached module bakes in no
-  // secret and the value is never interpolated into JS.
+  // "Show full" Client ID, from data-full (escaped server-side).
   const revealBtn = target.closest('[data-action="reveal-client-id"]');
   if (revealBtn) {
     const display = document.getElementById("client-id-display");
@@ -49,7 +34,6 @@ document.addEventListener("click", async (event) => {
     return;
   }
 
-  // Reset-progress: forget which setup steps were marked done.
   const resetBtn = target.closest('[data-action="reset-progress"]');
   if (resetBtn) {
     const ok = await jtsConfirm(
@@ -66,7 +50,6 @@ document.addEventListener("click", async (event) => {
     return;
   }
 
-  // "I've done this →" — mark a setup step done.
   const markBtn = target.closest("button.mark-done");
   if (markBtn) {
     event.preventDefault();
@@ -75,16 +58,9 @@ document.addEventListener("click", async (event) => {
   }
 });
 
-// ---------------------------------------------------------------------------
-// Setup-wizard progress tracking (state 1 only — the read-only "View setup
-// guide" copy in state 3 has no .setup-step elements with this script's
-// hooks active, so init() is a no-op there).
-//
-// Each step has a "mark done" button that adds its step number to a JSON
-// array in localStorage; on load we collapse done steps and auto-open the
-// first not-done one. The browser's native <details> toggle still works
-// after init (we only set state once).
-// ---------------------------------------------------------------------------
+// Setup-wizard progress: the numbers of the done steps are a JSON array in
+// localStorage. The browser's native <details> toggle still works after
+// initWizard(), which sets the state once.
 const STORAGE_KEY = "jts.google.wizard.done";
 
 function loadDone() {
@@ -133,7 +109,6 @@ function markDone(stepEl) {
   stepEl.classList.remove("active");
   const details = stepEl.querySelector("details");
   if (details) details.removeAttribute("open");
-  // Open the next not-done sibling (skip already-done ones).
   let next = stepEl.nextElementSibling;
   while (next && next.classList.contains("done")) {
     next = next.nextElementSibling;
@@ -148,10 +123,6 @@ function markDone(stepEl) {
   }
 }
 
-// Modules are deferred by default, so the DOM is ready when this runs; but
-// only the active state-1 wizard binds the localStorage state (the read-only
-// guide inside state 3 has no "active" highlighting because its steps share
-// the markup but were rendered read-only). initWizard() keys off
-// li.setup-step, which is present in both — that's fine, the read-only copy
-// just gets the same collapse/expand affordance.
+// The read-only guide on the management page has the same li.setup-step rows, so
+// it gets the same collapse and expand.
 initWizard();

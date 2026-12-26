@@ -2,17 +2,11 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-// A simple per-position picture for the crossover walk (#3629, #1941 R11):
-// the speaker at the mark, the mic's target spot, and an arrow from the mark
-// to it. Pure geometry -- `degrees`/`verticalDeg` are the SAME signed fields
-// the walk prompt's own wire payload already carries
-// (jasper.active_speaker.crossover_v2.position_gate's `_pending`), so this
-// needs no new backend data.
+// A per-position picture for the crossover walk: the speaker at the mark, the mic's target spot,
+// and an arrow from the mark to it.
 //
-// Sign convention matches the prompt copy itself
-// (capture_plan.py's "Horizontal bearing convention" / "Elevation
-// convention"): negative degrees is LEFT of the design axis, positive is
-// RIGHT; negative verticalDeg is BELOW mark height, positive is ABOVE.
+// Sign convention of the walk's `degrees` / `vertical_deg`: negative degrees is LEFT of the
+// design axis, positive is RIGHT; negative vertical is BELOW mark height, positive is ABOVE.
 
 import { svg } from "/assets/shared/js/dom.js";
 
@@ -20,17 +14,12 @@ const W = 160;
 const H = 96;
 const ORIGIN_X = W / 2;
 const ORIGIN_Y = 74;
-// The real walk never asks for more than a desk-scale move (capture_plan.py's
-// widest prompted row is 60 cm at ~1.2 m), so this is a display clamp, not a
-// measurement bound -- it keeps a wide prompt readable rather than running
-// the dot off the picture.
+// A display clamp, not a measurement bound.
 const MAX_DEG = 30;
 const SPREAD_PX = 55;
 const RISE_PX = 26;
 const ARROWHEAD_PX = 6;
-// The mic target's y baseline (at vertical_deg 0) sits above the mark's own
-// y, so an on-axis target still reads as a distinct dot rather than
-// overlapping the mark.
+// Lifts the target above the mark's own y, so an on-axis target still reads as a distinct dot.
 const BASE_RISE_PX = 20;
 
 function clampDeg(deg) {
@@ -48,9 +37,7 @@ function arrowheadPoints(x1, y1, x2, y2) {
   return `${x2.toFixed(1)},${y2.toFixed(1)} ${p1x.toFixed(1)},${p1y.toFixed(1)} ${p2x.toFixed(1)},${p2y.toFixed(1)}`;
 }
 
-// The picture's own short caption -- distinct from the full prompt sentence
-// (walkHeadline/walkDetail), which keeps naming the exact distance; this
-// names only the direction, the way a glance at the picture would.
+// Names only the direction; the full prompt sentence keeps the exact distance.
 export function positionCaption(degrees, verticalDeg) {
   const deg = Number(degrees) || 0;
   const vDeg = Number(verticalDeg) || 0;

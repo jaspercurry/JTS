@@ -4,8 +4,7 @@
 
 import { h } from "/assets/shared/js/dom.js";
 
-// Pulsing "Live · …" indicator. Returns the element plus its label node so
-// the staleness text can be updated in place each poll.
+// Pulsing "Live · …" indicator.
 export function livePill(initial = "Loading…") {
   const label = h("p.eyebrow", null, initial);
   const el = h("div.live-pill", null,
@@ -15,8 +14,7 @@ export function livePill(initial = "Loading…") {
   return { el, label };
 }
 
-// Status pill. `tone` is one of ok/warn/danger/idle and names the app.css
-// modifier that sets --tone.
+// `tone` is one of ok/warn/danger/idle and names the app.css modifier that sets --tone.
 export function badge(text, tone = "ok") {
   return h(`span.badge.badge--${tone}`, null, text);
 }
@@ -26,9 +24,7 @@ export function actionButton(label, opts = {}) {
   return h(`button.btn.btn--${variant}`, { type: "button", onclick: onClick }, label);
 }
 
-// A titled section: a cased card title above a card body. Returns the section
-// plus the (empty) body container, so a poll loop can re-render just the
-// body without rebuilding the title. `.section` / `.info-card` live in app.css.
+// Returns the section plus its empty body, so a poll can re-render only the body.
 export function titledCard(title, opts = {}) {
   const body = h(`div.info-card${opts.accent ? ".info-card--accent" : ""}`);
   const section = h("section.section", null,

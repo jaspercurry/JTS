@@ -1,22 +1,12 @@
-/* /assistant/ha/ — Home Assistant connection wizard.
- *
- * Page-specific visuals only. Shared primitives (.page, .info-card, .deflist,
- * .field, .form-actions, .form-hint, .btn--*, .badge, .eyebrow, .section__title,
- * .banner, .spinner) live in /assets/app.css. What's here is the genuinely
- * single-page stuff: the mDNS discover-result rows, the post-save restart chip,
- * and a few small field tweaks (token textarea width, monospace URL display,
- * copy-button feedback, ok/err status tones). */
+/* /assistant/ha/ — page-specific styles. */
 
-/* Preserve the lighter track, accent edge, baseline, and text gap of this
- * page's shared inline spinner. */
+/* This page's spinner: lighter track, accent edge, baseline and text gap. */
 .page {
   --spinner-track-color: var(--border);
   --spinner-color: var(--accent);
   --spinner-align: -0.15em;
   --spinner-gap: 0.35rem;
 }
-
-/* ---- discover results (state 1) ---- */
 
 .discover-list {
   display: flex;
@@ -25,8 +15,7 @@
   margin-top: 0.75rem;
 }
 
-/* Each row is a real <button> for keyboard/focus semantics; strip the chrome
- * and lay it out as a stacked name + url card. */
+/* Each row is a real <button> for keyboard/focus semantics. */
 .discover-row {
   display: block;
   width: 100%;
@@ -69,8 +58,6 @@
   font-style: italic;
 }
 
-/* Recent-URL chips reuse .btn--ghost; just tighten the spacing + go monospace
- * so a URL list scans as data. */
 .recent-urls {
   margin-top: 0.75rem;
   display: flex;
@@ -83,8 +70,6 @@
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: 0.88em;
 }
-
-/* ---- token paste field + URL display (state 2) ---- */
 
 .url-display {
   margin: 0.35rem 0 0;
@@ -101,7 +86,7 @@
   font-size: 0.9em;
 }
 
-/* Checkbox + label row for the self-signed-cert opt-in. */
+/* The self-signed-cert opt-in. */
 .check-field {
   display: flex;
   align-items: flex-start;
@@ -120,7 +105,7 @@
   margin-top: 0.2rem;
 }
 
-/* ---- post-save restart chip (state 3) ---- */
+/* post-save restart chip (state 3) */
 
 .ha-chip {
   display: flex;
@@ -148,7 +133,7 @@
   background: color-mix(in oklch, var(--status-danger, #cc4b4b) 10%, transparent);
 }
 
-/* ---- status text tones (Test connection + copy feedback) ---- */
+/* status text (Test connection + copy feedback) */
 
 .ha-ok {
   color: var(--status-ok, #14542a);

@@ -1,20 +1,5 @@
-/* ==========================================================================
-   /assistant/transit/ — page-specific styles for the transit configuration wizard.
+/* /assistant/transit/ — page-specific styles. */
 
-   Loaded by canonical_page(page_css_href="/assets/transit/transit.css") from
-   jasper/web/transit_page.py, on top of the shared /assets/app.css. Only
-   visuals app.css does NOT already provide live here: the stop/station picker
-   rows, the bus-stop cluster headings, the locked-bus-card callout, the
-   home location panel, and the no-coverage card. Everything else (cards,
-   fields, buttons, badges, the flash banner, the e-bike toggle) reuses the
-   canonical primitives.
-
-   Colours read the design tokens (var(--…)) so this page re-skins with the
-   rest of the system; no hardcoded hex.
-   ========================================================================== */
-
-/* Each provider gets a card. .info-card carries the look; .provider-card adds
-   the per-card rhythm and is the hook the picker rows / headings nest under. */
 .provider-card { margin: 0.875rem 0; }
 .provider-card__head {
   display: flex;
@@ -36,8 +21,7 @@
   line-height: 1.5;
 }
 
-/* Stop / station picker rows. A tappable card-row wrapping a radio or
-   checkbox; the whole row is the hit target (the <label> wraps the input). */
+/* The whole picker row is the hit target: the <label> wraps the input. */
 .stop-row {
   display: flex;
   align-items: baseline;
@@ -64,8 +48,8 @@
   text-align: right;
 }
 
-/* Bus-stop cluster header — groups opposing-direction stops at one MTA-named
-   intersection (e.g. "7 AV/42 ST"). Directions sit one indent below as rows. */
+/* Opposing-direction stops at one MTA-named intersection (e.g. "7 AV/42 ST"), with the
+   directions one indent below as rows. */
 .cluster-heading {
   display: flex;
   align-items: baseline;
@@ -75,8 +59,7 @@
 .cluster-heading strong { font-size: 0.95rem; }
 .cluster-heading .meta { color: var(--muted); font-size: 0.8125rem; }
 
-/* Locked bus card — restrict to "go register + paste a key". Reuses the
-   warn status token so it reads as the same severity as a warn badge. */
+/* The bus card before a key is pasted. */
 .locked-card {
   margin: 0.5rem 0 1rem;
   padding: 0.9rem 1rem;
@@ -87,8 +70,7 @@
 .locked-card p { margin: 0 0 0.6rem; line-height: 1.5; }
 .locked-card p:last-child { margin-bottom: 0; }
 
-/* Home location panel with a Change link to the weather page. Accent border
-   to read as a settled/positive state. */
+/* Home location panel with a Change link to the weather page. */
 .address-result {
   display: flex;
   align-items: flex-start;
@@ -108,7 +90,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* No-coverage card — dashed, muted; the area isn't supported yet. */
 .no-coverage {
   padding: 1rem 1.125rem;
   border: 1px dashed var(--border);
@@ -121,7 +102,6 @@
 .no-coverage p:last-child { margin-bottom: 0; }
 .no-coverage strong { color: var(--foreground); }
 
-/* Inline e-bike-only preference row: a label beside the canonical toggle. */
 .toggle-row {
   display: flex;
   align-items: center;
@@ -136,22 +116,14 @@
 .toggle-row .name { font-weight: 600; display: block; }
 .toggle-row .meta { color: var(--muted); font-size: 0.8125rem; }
 
-/* Save row — keep the hint beside the button. */
 .save-row { display: flex; align-items: center; flex-wrap: wrap; gap: 0.75rem; margin-top: 1.2rem; }
 
-/* "Stations near you" heading — clears the e-bike toggle above it. */
 .stations-heading { margin-top: 1.1rem; }
 
-/* "Clear all transit settings" — separates the destructive action from the
-   save form above it. */
 .clear-form { margin-top: 2rem; }
 
-/* The "Advanced — enter stop IDs manually" section uses the shared
-   .disclosure primitive (app.css); margin-top: 1.25rem to clear the stop
-   picker above it. */
 .advanced-stops { margin-top: 1.25rem; }
 
-/* "Replace API key" mini-disclosure inside the unlocked bus card. */
 details.replace-key { margin-top: 1rem; }
 details.replace-key > summary {
   cursor: pointer;

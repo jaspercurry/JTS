@@ -2,10 +2,9 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-// main.js — /speaker/: a new name restarts audio, Bluetooth and voice, so its
-// save asks first; a new room restarts nothing. The form carries the default
-// name (data-default) and the saved one (data-saved): after a refused save the
-// box holds a name that is not saved.
+// A new name restarts audio, Bluetooth and voice, so its save asks first; a new room restarts
+// nothing. The form carries the saved name (data-saved) because after a refused save the box
+// holds a name that is not saved.
 
 import { wireConfirmForms } from "/assets/shared/js/confirm-forms.js";
 

@@ -1,4 +1,4 @@
-/* Correction measurement hub: crossover + bass pages. */
+/* Page-specific styles of the measurement page. */
 
 .correction-measurement {
   display: grid;
@@ -9,12 +9,6 @@
   margin-bottom: 0.25rem;
 }
 
-/* "Start over" (scoped measurement-journey reset) sits in the header card's
- * footer alongside the subordinate, unmistakably-heavier nuclear-reset link
- * to /sound/. Ghost styling (not primary/danger) keeps it discoverable
- * without competing with the step-driven action row below — it clears
- * measurement progress only; the /sound/ link is the one that gives up the
- * driver setup. */
 .crossover-card__footer {
   display: flex;
   align-items: baseline;
@@ -25,15 +19,9 @@
 .crossover-card__footer .form-hint {
   margin: 0;
 }
-/* With the eyebrow and heading hidden, the verdict opens the card. */
 [data-active-only][hidden] + [data-active-only][hidden] + #crossover-verdict {
   margin-top: 0;
 }
-
-/* Step indicator (crossover/main.js renderSteps()) is app.css's shared
-   .wizard-steps; this flow's step reads .active —
-   crossover_envelope.py's `_step_payload` says "active", and app.css's
-   contract recognises both .active and .current. */
 
 .wizard-nudge {
   margin: 0;
@@ -81,21 +69,16 @@
   margin: 0;
 }
 
-/* Issue #1820/#1821: the resolution control a session-open refusal carries in
-   its 400 body. Inline beside the message, because it belongs to that one
-   sentence — it is not a step action and must not read as one. */
+/* The resolution control a session-open refusal carries. Inline beside the message, so it
+   does not read as a step action (#1820, #1821). */
 .capture-status__action {
   display: inline-block;
   margin-left: 0.6rem;
   vertical-align: baseline;
 }
 
-/* The measurement walkthrough (main.js renderWalk, #2881): one prompted spot
- * at a time, for a session whose operator is at this browser. Same accent
- * treatment as `.info-card--accent` so the live instruction reads as the
- * page's subject rather than one more hint, and the page's eyebrow/title/hint
- * type ramp — no new scale. `.measurement-row__actions` inside it keeps the
- * release control on the established action row. */
+/* The measurement walkthrough: one prompted spot at a time. The `.info-card--accent`
+ * treatment, so the live instruction reads as the page's subject. */
 .capture-walk {
   display: grid;
   gap: 0.35rem;
@@ -120,10 +103,8 @@
   margin-top: 0.4rem;
 }
 
-/* The walk's per-position picture (#3629, #1941 R11): speaker + mark + the
- * mic's target spot, drawn by position-diagram.js. Sits centred, at a fixed
- * small size -- it is a supporting glance, not the page's subject (the prose
- * beside it stays the authoritative instruction). */
+/* The walk's per-position picture, drawn by position-diagram.js: a supporting glance, the
+ * prose beside it stays the instruction. */
 .position-diagram-wrap {
   display: flex;
   justify-content: center;

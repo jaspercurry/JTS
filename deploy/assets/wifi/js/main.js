@@ -2,38 +2,22 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-// main.js — /wifi/ network management (Wi-Fi settings).
+// /wifi/ — the live half of the page; the server renders the static shell.
 //
-// This is the live, fetch-driven half of the page: it polls ./state every 7 s,
-// runs ./scan on demand, and opens inline Connect / Forget panels that POST to
-// ./connect / ./forget / ./radio. The server-rendered markup is just the static
-// shell (current-network slot, scan list, join-by-name fields, saved-networks
-// collapse); everything that changes at runtime is rendered here.
+// SSIDs and NM profile names are UNTRUSTED. Every value reaches the DOM only as an h() text
+// child or a DOM property, never innerHTML; per-row targets ride in data-ssid / data-name
+// attributes, never in an inline onclick.
 //
-//   * jsonHeaders() comes from the shared http.js module; it reads the CSRF
-//     token from the <meta name="jts-csrf"> tag and attaches X-CSRF-Token to
-//     every mutating POST.
-//   * jtsConfirm / jtsAlert come from the shared dialog.js module — never
-//     window.confirm/alert, which the
-//     browser can suppress (that silently defeated the radio-kill guard).
-//
-// SSIDs and NM profile names are UNTRUSTED. Every value reaches the DOM only
-// as an h() text child or a DOM property (never innerHTML); per-row
-// Connect/Forget targets ride in data-ssid / data-name attributes set
-// through h() props, read by one delegated click handler — never inline
-// onclick with a network name.
-//
-// Lockout safety (preserved exactly): toggleRadio() blocks turning Wi-Fi off
-// behind a stark caps-lock jtsConfirm when the Pi has no Ethernet fallback;
-// connect flows surface the rollback warning; the server still rolls the
-// previous profile back up on a failed connect.
+// Lockout safety: toggleRadio() blocks turning Wi-Fi off behind a stark jtsConfirm when the
+// Pi has no Ethernet fallback (window.confirm can be suppressed by the browser), and connect
+// flows show the rollback warning; the server rolls the previous profile back up on a failed
+// connect.
 
 import { jsonHeaders, postJSON, startPolling } from "/assets/shared/js/http.js";
 import { jtsConfirm, jtsAlert } from "/assets/shared/js/dialog.js";
 import { cssIdSafe } from "/assets/shared/js/escape.js";
 import { h, appendChildren } from "/assets/shared/js/dom.js";
 
-// State + DOM helpers ------------------------------------------------
 let state = { adapterPresent: true, radioOn: false, hasEthernet: false,
               lockoutRisk: "high", current: null, saved: [] };
 let scanResults = [];
@@ -52,7 +36,6 @@ function signalBars(sig) {
   return '○○○○';
 }
 
-// State fetch + render -----------------------------------------------
 async function fetchState() {
   try {
     const r = await fetch('./state', { cache: 'no-store' });
@@ -112,11 +95,8 @@ function renderCurrent() {
     inner.push(h("div.meta", null, "No active Wi-Fi connection."));
   }
 
-  // Radio toggle row. No always-visible warning copy — the lockout
-  // warning ONLY appears in the confirm() dialog that fires when the
-  // user actually tries to turn the radio off (see toggleRadio()).
-  // Persistent red copy here just spooks people who weren't going to
-  // touch it.
+  // No lockout warning here: it appears only in the dialog that fires when the user turns the
+  // radio off.
   inner.push(h("div.radio-row", null,
     h("div.label", null, "Wi-Fi radio"),
     h("label.toggle", null,
@@ -143,8 +123,7 @@ function renderSaved() {
   const curName = state.current ? state.current.profileName : null;
   list.replaceChildren(...saved.map(p => savedRow(p, curName)));
 
-  // Re-open any panel that was open before this render so the user's
-  // in-flight Forget confirmation isn't yanked by a poll.
+  // A poll must not yank an in-flight Forget confirmation.
   if (openSavedName) {
     openForget(openSavedName, /*keepOpen*/true);
   }
@@ -153,8 +132,7 @@ function renderSaved() {
 function savedRow(p, curName) {
   const isCurrent = p.name === curName;
   const idsafe = cssIdSafe(p.name);
-  // Display the SSID (what the user knows the network as); the
-  // profile NAME goes through the API as the operate-on key.
+  // The SSID is what the user knows; the profile NAME is the API's key.
   return h(`div.net-row#sv-${idsafe}`, null,
     h("div.head", null,
       h("div.info", null,
@@ -167,7 +145,6 @@ function savedRow(p, curName) {
     h(`div#sv-panel-${idsafe}`));
 }
 
-// Available networks list --------------------------------------------
 function renderScanHealth() {
   const box = document.getElementById('scan-health');
   if (!box) return;
@@ -206,7 +183,6 @@ function renderAvail() {
     return;
   }
   list.replaceChildren(...scanResults.map(availRow));
-  // Re-open any panel that was open before this render.
   if (openSsid) {
     openConnect(openSsid, /*keepOpen*/true);
   }
@@ -235,7 +211,6 @@ function setOpenSsid(ssid) {
   openSsid = ssid;
 }
 
-// Scan ---------------------------------------------------------------
 async function rescan() {
   if (scanning) return;
   if (!state.radioOn) {
@@ -271,7 +246,6 @@ async function rescan() {
   }
 }
 
-// Connect panel ------------------------------------------------------
 function connectRiskWarningEl() {
   if (state.lockoutRisk === 'high' && state.current) {
     return h("div.warn", null,
@@ -285,8 +259,6 @@ function connectRiskWarningEl() {
   return null;
 }
 
-// Shared "<result err>" panel with a Dismiss button, used by both the
-// connect and forget failure paths.
 function errorPanel(message, action, dataAttr, dataValue) {
   return h("div.panel", null,
     h("div.result.err", null, message),
@@ -295,8 +267,6 @@ function errorPanel(message, action, dataAttr, dataValue) {
         "Dismiss")));
 }
 
-// Shared "connecting…" status row, used by both the per-network panel and
-// the manual-join result slot.
 function connectingSpinner(ssid) {
   return h("div", null,
     h("span.spinner"), ` Connecting to ${ssid}… `,
@@ -315,7 +285,6 @@ async function confirmManualLockoutRisk(ssid) {
 }
 
 function openConnect(ssid, keepOpen) {
-  // Close any other open connect panel.
   if (openSsid && openSsid !== ssid && !keepOpen) {
     const prev = document.getElementById('av-panel-' + cssIdSafe(openSsid));
     if (prev) prev.replaceChildren();
@@ -323,7 +292,7 @@ function openConnect(ssid, keepOpen) {
   setOpenSsid(ssid);
   const slot = document.getElementById('av-panel-' + cssIdSafe(ssid));
   if (!slot) return;
-  // Don't trash a panel that's mid-flight (showing a spinner / result).
+  // Mid-flight: the panel shows a spinner or a result.
   if (slot.dataset.locked === '1') return;
 
   const net = scanResults.find(n => n.ssid === ssid);
@@ -395,9 +364,7 @@ async function submitConnect(ssid, secured) {
     if (r.ok && data.ok) {
       slot.replaceChildren(h("div.panel", null,
         h("div.result.ok", null, `✓ ${data.message || 'Connected'}`)));
-      // Force a state refresh so the current-network card updates.
       setTimeout(fetchState, 500);
-      // Clear the lock after a moment so the user can dismiss.
       setTimeout(function() {
         slot.dataset.locked = '';
         closeConnect(ssid);
@@ -422,7 +389,6 @@ function dismissPanel(ssid) {
   closeConnect(ssid);
 }
 
-// Manual join --------------------------------------------------------
 async function submitManualConnect() {
   if (!state.radioOn) {
     jtsAlert('Turn Wi-Fi on first.');
@@ -470,7 +436,6 @@ async function submitManualConnect() {
   }
 }
 
-// Forget panel -------------------------------------------------------
 function openForget(name, keepOpen) {
   if (openSavedName && openSavedName !== name && !keepOpen) {
     const prev = document.getElementById('sv-panel-' + cssIdSafe(openSavedName));
@@ -482,8 +447,7 @@ function openForget(name, keepOpen) {
   if (slot.dataset.locked === '1') return;
 
   const isCurrent = state.current && state.current.profileName === name;
-  // Look up the SSID for the panel copy — name is the NM profile name
-  // which can be a hostile string for netplan-seeded profiles.
+  // A netplan-seeded profile name can be a hostile string, so the panel shows the SSID.
   const profile = (state.saved || []).find(p => p.name === name);
   const displayName = (profile && profile.ssid) || name;
   const extra = isCurrent
@@ -548,7 +512,6 @@ function dismissForget(name) {
   if (openSavedName === name) openSavedName = null;
 }
 
-// Radio toggle -------------------------------------------------------
 async function toggleRadio() {
   const input = document.getElementById('radio-toggle');
   const previous = !!state.radioOn;
@@ -557,9 +520,7 @@ async function toggleRadio() {
     if (input) input.checked = previous;
   }
   if (target === previous) return;
-  // Off path: the kill warning. We block in two places: when there's
-  // no ethernet (existential — the user loses access), and otherwise
-  // a milder confirm (annoying but recoverable).
+  // Without ethernet the user loses access; with it, the loss is recoverable.
   if (!target) {
     if (!state.hasEthernet) {
       const ok = await jtsConfirm(
@@ -601,8 +562,7 @@ async function toggleRadio() {
       jtsAlert('Radio toggle failed: ' + (data.message || data.error || r.status));
     }
   } catch (e) {
-    // If we just turned off Wi-Fi and there's no ethernet, the fetch
-    // never returns — that's expected. Don't alert.
+    // Expected when Wi-Fi just went off without ethernet: the fetch never returns.
     if (target || state.hasEthernet) {
       restoreToggle();
       jtsAlert('Network error talking to the Wi-Fi backend.');
@@ -611,12 +571,7 @@ async function toggleRadio() {
   setTimeout(fetchState, 600);
 }
 
-// Bootstrap ----------------------------------------------------------
-// One delegated click handler for every data-action control. Per-row
-// Connect/Forget targets ride in data-ssid / data-name attributes set
-// through h() props, so an SSID never lands inside an inline onclick. The
-// page-level controls (Scan, manual Connect, Show password) use the same
-// mechanism.
+// One delegated click handler for every data-action control.
 document.addEventListener('click', function(e) {
   const el = e.target.closest('[data-action]');
   if (!el) return;

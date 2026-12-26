@@ -2,12 +2,9 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-// format.js — value humanisation + status-tone helpers.
-//
-// Tones are "ok" | "warn" | "danger", matching the --status-* tokens in
-// app.css. Memory, memory-pressure and disk tones arrive judged in the
-// snapshot (`mem_tone`, `mem_psi_tone`, `disk_tone`); the helpers here judge
-// only what no Python owner does.
+// Value humanisation + status-tone helpers. Tones are "ok" | "warn" | "danger", matching the
+// --status-* tokens in app.css. Memory, memory-pressure and disk tones arrive judged in the
+// snapshot (`mem_tone`, `mem_psi_tone`, `disk_tone`).
 
 export function fmtBytes(n) {
   if (n == null) return "—";
@@ -50,11 +47,7 @@ export function fmtDur(sec) {
   return parts.join(" ");
 }
 
-// --- status tones ---------------------------------------------------------
-
-// Derive a tone from a percentage, given the warn + danger break points.
-// Kept as explicit thresholds (not a single table) because different
-// metrics flag at different levels.
+// Different metrics flag at different levels, so the thresholds are arguments.
 export function toneForPercent(pct, warnAt, failAt) {
   if (pct >= failAt) return "danger";
   if (pct >= warnAt) return "warn";
@@ -66,12 +59,10 @@ export function capacityPercent(totalPct, coreCount) {
   return totalPct / coreCount;
 }
 
-// Kernel pressure-stall information (`psi=1` on the cmdline). "some avg60" is
-// the share of the last 60 seconds in which at least one task stalled waiting
-// on memory. Either input may be null — the sampler omits the field entirely
-// on a kernel that publishes no PSI / no oom_kill counter, and "no reading"
-// must not render as a calm zero. A zero kill count says nothing worth a line of its
-// own, so the caption stays on what the number means until a kill happens.
+// Kernel pressure-stall information (`psi=1` on the cmdline). "some avg60" is the share of the
+// last 60 seconds in which at least one task stalled waiting on memory. The sampler omits
+// either field on a kernel that does not publish it, and "no reading" must not render as a
+// calm zero.
 export function memoryPressureInfo(psiAvg60, oomKills) {
   const psi = psiAvg60 == null ? null : Number(psiAvg60);
   const kills = oomKills == null ? null : Number(oomKills);
@@ -85,9 +76,8 @@ export function memoryPressureInfo(psiAvg60, oomKills) {
   };
 }
 
-// /proc/loadavg counts jobs running/runnable or waiting in uninterruptible
-// I/O. Above the core count means real queueing; 75% is a calmer "busy soon"
-// warning point for the 1-minute average.
+// /proc/loadavg counts jobs running/runnable or waiting in uninterruptible I/O. Above the core
+// count means real queueing; 75% is a calmer "busy soon" warning point.
 export function loadPressureInfo(load, coreCount) {
   const capacity = Math.max(1, Number(coreCount) || 1);
   const value = Math.max(0, Number(load) || 0);
@@ -147,8 +137,7 @@ export function temperatureDisplay(tempC, throttledNow, throttledHistory) {
   };
 }
 
-// Pi 5 pwm-fan cooling levels. The fan card stays intentionally terse;
-// the temperature tile is the alarm surface for thermal pressure.
+// Pi 5 pwm-fan cooling levels.
 export const FAN_STEPS = [
   { pwm: 0,   label: "Off",    range: "below 50°C" },
   { pwm: 75,  label: "Low",    range: "50–60°C" },
@@ -157,8 +146,7 @@ export const FAN_STEPS = [
   { pwm: 250, label: "Max",    range: "above 75°C" },
 ];
 
-// Snap a raw PWM value to the closest known step — tolerates kernel/DTB
-// drift; in practice the read is exact.
+// The closest known step tolerates kernel/DTB drift; in practice the read is exact.
 export function fanStepInfo(pwm) {
   let best = 0;
   let bestDiff = Math.abs(pwm - FAN_STEPS[0].pwm);

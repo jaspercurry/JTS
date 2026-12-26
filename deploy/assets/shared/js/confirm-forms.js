@@ -2,13 +2,10 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-// confirm-forms.js — what every POST form of a page does on submit.
-// A form carrying data-confirm="<message>" (data-confirm-danger="1" for the
-// destructive red style) submits only after the shared <dialog> confirm
-// (jtsConfirm — never window.confirm, which the browser can suppress). Then the
-// submit button shows a busy label (data-busy-label, default "Working…") until
-// the next page arrives. A disabled button still posts to its formaction, but
-// not its own name=value.
+// What every POST form of a page does on submit. A form with data-confirm="<message>"
+// (data-confirm-danger="1" for the red style) asks first; then the submit button shows a busy
+// label (data-busy-label) until the next page arrives. A disabled button still posts to its
+// formaction, but not its own name=value.
 
 import { jtsConfirm } from "/assets/shared/js/dialog.js";
 
