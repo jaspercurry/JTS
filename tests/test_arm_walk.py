@@ -58,10 +58,6 @@ def _load_turntable():
     spec.loader.exec_module(module)
     return module
 
-# --------------------------------------------------------------------------- #
-# fakes -- the three seams
-# --------------------------------------------------------------------------- #
-
 
 class FakeWalkClock:
     """Time only moves when something sleeps, so a measured settle is exact."""
@@ -139,7 +135,6 @@ class FakeSession:
 
 @contextlib.contextmanager
 def _own_signals():
-    """Install handlers for the block, then always give the process back."""
     previous = {sig: signal.getsignal(sig) for sig in aw.PARK_ON_SIGNALS}
     try:
         yield
@@ -155,9 +150,8 @@ _QUIET = aw.Poll(None, False, None)
 _IN_FLIGHT_QUIET = aw.Poll(None, True, None)
 #: What an unreachable, 403ing, or non-JSON status endpoint reads as.
 _UNREADABLE = aw.Poll(None, True, None, readable=False)
-#: The three terminal blocks a finished session leaves in the capture slot, in
-#: the shape ``poll_from_status`` really mints them (``in_flight`` is FALSE --
-#: the block is the outcome the status page renders, not a live session).
+#: The terminal blocks a finished session leaves in the capture slot, in the shape
+#: ``poll_from_status`` gives them (``in_flight`` is False).
 _COMPLETE = aw.Poll(None, False, None, ended="complete")
 _STOPPED = aw.Poll(None, False, None, ended="stopped")
 
@@ -184,8 +178,7 @@ class LiveThen:
         raise AssertionError("nothing is ever pending in this double")
 
     def cancel(self, reason="user_stopped") -> tuple[int, str]:
-        # A terminal session must never reach this (#2912 gap 4 follow-up):
-        # counted, not asserted-never-called, so a test can pin the zero.
+        # A terminal session must never reach this: counted, so a test can pin zero.
         self.cancels += 1
         return 200, '{"ok": true}'
 
@@ -231,13 +224,9 @@ def test_pollers_reset_on_capture_progress(monkeypatch, caller, expected):
         assert result["status"] == "terminal"
     assert sleeps == expected
 
-# --------------------------------------------------------------------------- #
-# the bounds SSOT
-# --------------------------------------------------------------------------- #
-
 
 def test_the_arm_envelope_is_the_adapters_own_bound():
-    """A second copy of +/-45 that drifted would refuse or admit the wrong walk."""
+    """A drifted second copy of +/-45 would refuse or admit the wrong walk."""
     turntable = _load_turntable()
     assert float(aw.ARM_ENVELOPE_DEG) == turntable.MEASUREMENT_MAX_DEGREES
     assert float(-aw.ARM_ENVELOPE_DEG) == turntable.MEASUREMENT_MIN_DEGREES
@@ -254,7 +243,7 @@ def test_an_arm_walk_past_the_envelope_is_refused_where_it_is_stated():
 
 
 def test_the_same_angle_is_fine_for_a_person():
-    """The bound is the ARM's reach, not the geometry's -- a person still walks."""
+    """The bound is the ARM's reach, not the geometry's."""
     request = ac.request_for_preset(run_preset("speaker", poses="60,-60"), mover=ac.MOVER_HUMAN)
     assert [stop.pose.azimuth_deg for stop in request.stops] == [60, -60]
 
@@ -264,13 +253,8 @@ def test_the_geometry_ceiling_still_refuses_both_movers():
         with pytest.raises(ac.CrossoverV2FlowError):
             ac.request_for_preset(run_preset("speaker", poses=str(ac.MAX_ANGLE_DEG + 1)), mover=mover)
 
-# --------------------------------------------------------------------------- #
-# power is read before every WALK move
-# --------------------------------------------------------------------------- #
-
 
 def test_power_is_read_before_every_walk_move():
-    """One read immediately before each move the WALK makes."""
     mover = FakeMover()
     session = FakeSession([_pending(1, 0), _pending(2, 22), _QUIET])
     assert _walk(mover, session, idle_ceiling_s=10.0).run() == aw.EXIT_OK
@@ -280,10 +264,9 @@ def test_power_is_read_before_every_walk_move():
 
 
 def test_the_park_move_is_attempted_without_a_fresh_power_read():
-    """A walk parking BECAUSE of a power sign must still be allowed home."""
+    """A walk that parks BECAUSE of a power sign must still be allowed home."""
     mover = FakeMover(power=[aw.PowerVerdict(False, "current=[under_voltage]")])
     assert _walk(mover, FakeSession([_pending(1, 22)])).run() == aw.EXIT_POWER_VOID
-    # The void is the FIRST call; the park move follows it with no second read.
     assert [c[0] for c in mover.calls if c[0] in {"power", "move_to"}] == [
         "power", "move_to",
     ]
@@ -294,9 +277,8 @@ def test_a_power_sign_at_the_start_moves_nothing():
     session = FakeSession([_pending(1, 22)])
     assert _walk(mover, session).run() == aw.EXIT_POWER_VOID
     assert session.released == []
-    # No WALK move was issued. The single move is the park, which is attempted
-    # unconditionally; whether it succeeds is the adapter's call, and under a
-    # current flag like this one it will refuse and the park reports ok=false.
+    # The single move is the park, which is always attempted. The adapter can refuse
+    # it under a current flag; the park then reports ok=false.
     assert mover.moves == [0]
 
 
@@ -317,7 +299,7 @@ def test_a_power_sign_mid_walk_stops_parks_and_reports():
 
 
 def test_a_since_boot_flag_is_a_power_sign():
-    """Stricter than the adapter's own gate, and the docstring says why."""
+    """Stricter than the adapter's own gate."""
     clean = aw.parse_power({"power": {"status": {
         "available": True, "current_flags": [], "history_flags": [],
         "raw": "0x0"}}})
@@ -334,10 +316,6 @@ def test_an_unreadable_power_reading_fails_closed():
     assert not verdict.clean and "vcgencmd" in verdict.detail
     assert not aw.parse_power({}).clean
 
-# --------------------------------------------------------------------------- #
-# the envelope clamp
-# --------------------------------------------------------------------------- #
-
 
 def test_a_pending_outside_the_envelope_is_refused_before_any_move():
     mover = FakeMover()
@@ -345,14 +323,10 @@ def test_a_pending_outside_the_envelope_is_refused_before_any_move():
     trail = _RecordingTrail()
     assert _walk(mover, session, trail=trail).run() == aw.EXIT_MOVE_FAILED
     assert session.released == []
-    assert mover.moves == [0]  # the park, and nothing else
+    assert mover.moves == [0]  # the park only
     refused = trail.error("move_refused")
     assert refused["reason"] == "envelope"
     assert refused["envelope_deg"] == aw.ARM_ENVELOPE_DEG
-
-# --------------------------------------------------------------------------- #
-# park, on every exit path
-# --------------------------------------------------------------------------- #
 
 
 def test_a_clean_finish_parks_and_verifies_the_magnitude():
@@ -366,8 +340,7 @@ def test_a_clean_finish_parks_and_verifies_the_magnitude():
 
 
 def test_the_park_cancels_the_boxs_capture_session():
-    """#2912 gap 4: a park (including a signal park) must cancel the box's
-    own v2 capture session, or it keeps playing until its gate/TTL expires."""
+    """Without the cancel, the box plays on until its gate or TTL expires (#2912)."""
     mover = FakeMover(offset=0.0)
     trail = _RecordingTrail()
     session = FakeSession([_pending(1, 7), _QUIET])
@@ -378,7 +351,7 @@ def test_the_park_cancels_the_boxs_capture_session():
 
 
 def test_a_failed_cancel_still_lets_the_park_complete():
-    """Best-effort: a cancel failure is reported, never blocks the park."""
+    """A cancel failure is reported and never blocks the park."""
     class ExplodingCancel(FakeSession):
         def cancel(self, reason="user_stopped") -> tuple[int, str]:
             raise OSError("wizard unreachable")
@@ -396,9 +369,8 @@ def test_a_failed_cancel_still_lets_the_park_complete():
 
 
 def test_a_clean_session_end_never_calls_cancel():
-    """#2912 gap 4 follow-up: the wizard already ended this session on its own
-    (a wired ``complete``) -- a cancel afterward would only find no matching
-    capture and log a spurious warning."""
+    """The wizard already ended this session, so a cancel would find no capture and
+    log a spurious warning (#2912)."""
     mover = FakeMover(offset=0.0)
     trail = _RecordingTrail()
     session = LiveThen(_COMPLETE)
@@ -409,9 +381,8 @@ def test_a_clean_session_end_never_calls_cancel():
 
 
 def test_a_stray_cancel_that_finds_no_matching_capture_is_reported_ok():
-    """A park can still race the session's own end (another tab's Stop, or the
-    session finishing between the last poll and this park): the box answers
-    with its real "no matching capture" refusal, which is not a park failure."""
+    """A park can race the session's own end; the box then answers "no matching
+    capture", which is not a park failure."""
     mover = FakeMover(offset=0.0)
     trail = _RecordingTrail()
     already_gone = (
@@ -430,7 +401,6 @@ def test_a_stray_cancel_that_finds_no_matching_capture_is_reported_ok():
 
 
 def test_the_park_readbacks_sign_is_never_consumed():
-    """Command sign is truth; the readback's is negated upstream."""
     mover = FakeMover(offset=-0.01)
     trail = _RecordingTrail()
     assert _walk(mover, FakeSession([_QUIET]), trail=trail,
@@ -466,8 +436,8 @@ def test_an_exception_out_of_the_loop_still_parks():
 
 
 def test_a_park_that_fails_is_reported_and_never_masks_the_verdict():
-    """The park runs inside the walk's ``finally``; raising there would swap
-    the walk's own outcome for the park's."""
+    """The park runs in the walk's ``finally``: a raise there would replace the walk's
+    own outcome."""
     class Unparkable(FakeMover):
         def move_to(self, degrees: int) -> bool:
             super().move_to(degrees)
@@ -480,7 +450,7 @@ def test_a_park_that_fails_is_reported_and_never_masks_the_verdict():
 
 
 def test_a_sigterm_still_parks():
-    """SIGTERM becomes SystemExit, which the run's park ``finally`` catches."""
+    """SIGTERM becomes SystemExit, which the park ``finally`` catches."""
     class Terminated(FakeSession):
         def poll(self):
             raise SystemExit(143)
@@ -510,7 +480,7 @@ def test_the_first_signal_disarms_both_so_a_second_cannot_land():
 
 
 def test_every_park_signal_is_installed_and_named_by_its_own_exit_code():
-    """One rule, both ends: the handler exits 128+signum and EXIT_NAMES says so."""
+    """The handler exits 128+signum."""
     with _own_signals():
         aw.install_park_on_signals()
         for sig in aw.PARK_ON_SIGNALS:
@@ -520,13 +490,12 @@ def test_every_park_signal_is_installed_and_named_by_its_own_exit_code():
                 handler(sig, None)
             assert excinfo.value.code == aw.SIGNAL_EXIT_BASE + int(sig)
             assert aw.EXIT_NAMES[aw.SIGNAL_EXIT_BASE + int(sig)].endswith("_parked")
-            # Re-arm for the next iteration: the first fire disarms them all.
+            # The first fire disarms them all.
             aw.install_park_on_signals()
     assert signal.SIGHUP in aw.PARK_ON_SIGNALS
 
 
 def test_a_real_sighup_runs_the_park_rather_than_killing_the_process(tmp_path):
-    """A DELIVERED SIGHUP, in a real process — not a hand-called handler."""
     # File finalizers swallow signal exceptions; close markers explicitly.
     child = textwrap.dedent(f"""
         import sys, time
@@ -561,7 +530,7 @@ def test_a_real_sighup_runs_the_park_rather_than_killing_the_process(tmp_path):
 
 
 def test_a_second_signal_during_the_park_cannot_abandon_the_arm():
-    """The worst timing there is: SIGTERM while the adapter is mid-travel."""
+    """SIGTERM while the adapter is in travel."""
     class Signalling(FakeMover):
         def move_to(self, degrees: int) -> bool:
             super().move_to(degrees)
@@ -613,10 +582,6 @@ def test_the_park_runs_once(failure_code, failures, attempts, parked):
     assert session.cancels == 1
     assert trail.one("parked")["ok"] is parked
 
-# --------------------------------------------------------------------------- #
-# set-zero is unreachable
-# --------------------------------------------------------------------------- #
-
 
 def test_no_adapter_verb_this_module_emits_can_redefine_zero():
     assert "detect" in aw._TOOL_SUBCOMMANDS
@@ -650,13 +615,9 @@ def test_a_whole_walk_emits_only_the_allowed_verbs():
     flat = " ".join(" ".join(argv) for argv in recorded)
     assert "set-zero" not in flat and "--confirm-redefine-zero" not in flat
 
-# --------------------------------------------------------------------------- #
-# the attestation
-# --------------------------------------------------------------------------- #
-
 
 def test_every_emitted_argv_is_one_the_adapter_actually_accepts():
-    """The argv is a contract with a tool this module never imports."""
+    """This module never imports the adapter."""
     recorded: list[list[str]] = []
 
     def fake_run(argv, **_):
@@ -805,10 +766,6 @@ def test_an_adapter_that_cannot_be_launched_is_a_failed_move():
     assert mover.move_to(7) is False
     assert not mover.power().clean
 
-# --------------------------------------------------------------------------- #
-# the settle floor
-# --------------------------------------------------------------------------- #
-
 
 def test_a_settle_under_the_floor_is_refused_before_anything_runs():
     with pytest.raises(aw.ArmWalkRefused, match="floor"):
@@ -839,10 +796,6 @@ def test_the_settle_actually_taken_is_what_the_trail_states():
                  idle_ceiling_s=10.0).run() == aw.EXIT_OK
     assert trail.one("released")["settled_s"] == 12.0
 
-# --------------------------------------------------------------------------- #
-# the loop's own exits
-# --------------------------------------------------------------------------- #
-
 
 def test_a_failed_session_exits_immediately_with_its_own_error():
     mover = FakeMover()
@@ -852,8 +805,7 @@ def test_a_failed_session_exits_immediately_with_its_own_error():
     assert walk.run() == aw.EXIT_SESSION_FAILED
     assert trail.error("session_failed")["error"] == "the fit refused: level too low"
     assert mover.moves == [0]
-    # #2912 gap 4 follow-up: the session already ended itself -- the park
-    # must not also cancel a capture that is no longer there.
+    # The session already ended itself: no capture is left to cancel (#2912).
     assert session.cancels == 0
 
 
@@ -895,7 +847,7 @@ def test_executor_progress_resets_the_stuck_clock_without_mic_moves(field):
 
 
 def test_an_unreadable_status_is_never_diagnosed_as_a_stuck_capture():
-    """The mis-attribution S4 names: a wrong --hostname blamed on #2506."""
+    """A wrong --hostname must not be blamed on a stuck capture."""
     trail = _RecordingTrail()
     walk = _walk(FakeMover(), FakeSession([_UNREADABLE]), trail=trail,
                  unreadable_ceiling_s=30.0, stuck_alarm_s=10.0,
@@ -916,7 +868,7 @@ def test_one_good_read_clears_an_unreadable_run():
 
         def poll(self) -> aw.Poll:
             self.reads += 1
-            # Two unreadable, one good, forever — never an unbroken ceiling.
+            # Two unreadable, one good, forever: never an unbroken ceiling.
             return _UNREADABLE if self.reads % 3 else _IN_FLIGHT_QUIET
 
     walk = _walk(FakeMover(), Flapping(), unreadable_ceiling_s=10.0,
@@ -936,25 +888,19 @@ def test_a_walk_that_ran_and_then_went_quiet_is_a_success():
 
 
 def test_a_repeated_pending_is_served_once_and_still_terminates():
-    """A hold the gate has not cleared yet is not progress, and not a new move."""
     session = FakeSession([_pending(4, 22), _pending(4, 22)])
     assert _walk(FakeMover(), session, idle_ceiling_s=10.0).run() == aw.EXIT_OK
     assert session.released == [4]
 
 
 def test_a_retake_of_the_same_index_re_gates():
-    """The gate keys holds on ``(index, attempt)``; so does the served set."""
+    """The gate keys holds on ``(index, attempt)``."""
     session = FakeSession([_pending(4, 22, 1), _pending(4, 22, 2), _QUIET])
     assert _walk(FakeMover(), session, idle_ceiling_s=10.0).run() == aw.EXIT_OK
     assert session.released == [4, 4]
 
-# --------------------------------------------------------------------------- #
-# a walk ends when its session does
-# --------------------------------------------------------------------------- #
-
 
 def test_a_session_that_finished_is_never_diagnosed_as_a_stuck_capture():
-    """The 2026-08-21 jts3 incident, as a test."""
     trail = _RecordingTrail()
     session = FakeSession([_pending(1, 7), _COMPLETE])
     walk = _walk(FakeMover(), session, trail=trail,
@@ -966,14 +912,12 @@ def test_a_session_that_finished_is_never_diagnosed_as_a_stuck_capture():
 
 
 def test_a_finished_session_ends_the_walk_rather_than_the_idle_ceiling():
-    """Waiting the ceiling out would reach the same rc twenty minutes later."""
+    """The idle ceiling would give the same rc, twenty minutes later."""
     clock = FakeWalkClock()
     started = clock.now()
     session = FakeSession([_pending(1, 7), _COMPLETE])
     walk = _walk(FakeMover(), session, clock=clock, idle_ceiling_s=1200.0)
     assert walk.run() == aw.EXIT_OK
-    # The settle (30 s) + the park settle (10 s) + a poll or two -- nowhere near
-    # the ceiling this used to have to reach.
     assert clock.now() - started < 120.0
 
 
@@ -995,9 +939,8 @@ def test_a_session_that_ends_parks_the_arm_like_every_other_exit():
 
 @pytest.mark.parametrize("residue", [_COMPLETE, _STOPPED, _failed("last round")])
 def test_the_previous_rounds_outcome_never_ends_a_fresh_walk(residue):
-    """The wizard keeps ONE capture slot, and a walk is launched BEFORE its
-    session opens -- so the first polls of round N+1 read round N's terminal
-    block."""
+    """The wizard keeps ONE capture slot, and a walk starts BEFORE its session opens,
+    so the first polls read the previous round's terminal block."""
     class ResidueThenLive:
         def __init__(self) -> None:
             self._polls = 0
@@ -1005,8 +948,6 @@ def test_the_previous_rounds_outcome_never_ends_a_fresh_walk(residue):
 
         def poll(self) -> aw.Poll:
             self._polls += 1
-            # Two polls of the previous round's block, then this walk's own
-            # session opens and asks for a position.
             return residue if self._polls <= 2 else _COMPLETE if self.released else _pending(1, 7)
 
         def release(self, index: int, attempt: int) -> tuple[int, str]:
@@ -1050,10 +991,6 @@ def test_every_exit_code_is_distinct_and_named():
              and isinstance(value, int)]
     assert len(codes) == len(set(codes))
     assert set(codes) == set(aw.EXIT_NAMES)
-
-# --------------------------------------------------------------------------- #
-# reading the envelope
-# --------------------------------------------------------------------------- #
 
 
 def test_a_pending_is_read_off_the_capture_block():
@@ -1114,7 +1051,6 @@ def test_no_capture_block_is_no_session():
 
 @pytest.mark.parametrize("status", sorted(aw.SESSION_ENDED_STATUSES))
 def test_a_terminal_capture_block_is_not_a_live_session(status):
-    """The block the status page renders the OUTCOME from is not a session."""
     poll = aw.poll_from_status({"capture": {"status": status}})
     assert poll.ended == status
     assert not poll.in_flight and poll.readable
@@ -1125,19 +1061,12 @@ def test_a_terminal_capture_block_is_not_a_live_session(status):
     "a_status_this_module_has_never_heard_of", "",
 ])
 def test_anything_not_terminal_reads_as_in_flight(status):
-    """The fail-safe direction: a status this module cannot name keeps the walk
-    waiting. Ending early strands a round; one more poll costs one poll."""
+    """Fail-safe: an early end strands a round; one more poll costs one poll."""
     poll = aw.poll_from_status({"capture": {"status": status}})
     assert poll.in_flight and not poll.ended
 
-# --------------------------------------------------------------------------- #
-# the HTTP session
-# --------------------------------------------------------------------------- #
-
 
 class _FakeOpener:
-    """``status`` other than 200 raises the ``HTTPError`` urllib really raises."""
-
     def __init__(self, pages, *, status: int = 200) -> None:
         self.pages = pages
         self.status = status
@@ -1202,7 +1131,6 @@ def test_a_release_carries_the_double_submit_token_and_the_index():
     assert post.get_method() == "POST"
     assert post.get_header("X-csrf-token") == "tok123"
     assert json.loads(post.data.decode()) == {"index": 4, "attempt": 7}
-    # The token is minted once and reused, not re-fetched per POST.
     session.release(5, 8)
     assert sum(1 for r in opener.requests
                if r.full_url.endswith(wc.CSRF_PAGE_PATH)) == 1
@@ -1219,7 +1147,7 @@ def test_a_failed_first_mint_is_retried_rather_than_cached_forever():
     pages[wc.CSRF_PAGE_PATH] = '<meta name="jts-csrf" content="tok456">'
     session.release(1, 1)
     assert opener.requests[-1].get_header("X-csrf-token") == "tok456"
-    # …and once a REAL token is in hand it is cached, not re-fetched.
+    # A REAL token is cached.
     minted_before = sum(1 for r in opener.requests
                         if r.full_url.endswith(wc.CSRF_PAGE_PATH))
     session.release(5, 8)
@@ -1228,7 +1156,7 @@ def test_a_failed_first_mint_is_retried_rather_than_cached_forever():
 
 
 def test_a_status_endpoint_that_refuses_reads_as_unreadable():
-    """A 403 — the shape a wrong --hostname produces — is not "no session"."""
+    """A wrong --hostname gives a 403, which is not "no session"."""
     session, _ = _loopback({}, status=403)
     poll = session.poll()
     assert poll.readable is False and poll.in_flight is True
@@ -1245,10 +1173,6 @@ def test_the_endpoints_are_the_products_own():
 def test_a_status_read_that_is_not_json_is_unreadable_not_finished():
     session, _ = _loopback({wc.STATUS_PATH: "<html>nope"})
     assert session.poll().in_flight is True
-
-# --------------------------------------------------------------------------- #
-# the trail
-# --------------------------------------------------------------------------- #
 
 
 def test_the_trail_levels_separate_progress_from_trouble():
@@ -1274,14 +1198,8 @@ def test_the_summary_names_every_release():
     assert _walk(FakeMover(), FakeSession([_QUIET]),
                  idle_ceiling_s=10.0).summary() == "no positions were released"
 
-# --------------------------------------------------------------------------- #
-# helpers used above
-# --------------------------------------------------------------------------- #
-
 
 class _RecordingTrail(aw.Trail):
-    """A trail that keeps its rows in memory instead of a file."""
-
     def __init__(self) -> None:
         super().__init__()
         self.rows: list[dict] = []
@@ -1350,8 +1268,7 @@ def test_run_owned_finish_latches_success_and_timeout(monkeypatch, finished):
     wait.assert_called_once_with(arm.timeout_s)
     assert arm.timeout_s == 2642
     assert first["arm"]["exit"] == ("ok" if finished else "arm_park_unconfirmed")
-    # A reported timeout skips the join, so the worker may still be unwinding
-    # after it set `_finished`; the park is what this pins, not thread state.
+    # A reported timeout skips the join, so the worker may still be unwinding.
     arm._thread.join(5)
     assert mover.moves[-1] == 0 and not arm._thread.is_alive()
 

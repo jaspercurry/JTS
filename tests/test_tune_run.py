@@ -67,9 +67,6 @@ from tests.test_rear_output_foundation import _rear_document, _rear_pair
 
 
 
-# The wizard's fake HTTP transport.
-
-
 class _FakeResponse:
     def __init__(self, body: str) -> None:
         self._body = body.encode("utf-8")
@@ -148,7 +145,7 @@ def _lost(code: int) -> Exception:
     )
 
 
-#: The token budgets (ADR-0460 §3), as bytes: the token count is bytes / 4.
+#: The answer budgets in bytes (ADR-0460 §3): a token is about 4 bytes.
 _PLAN_BYTES, _RUN_BYTES = 4000, 2000
 
 
@@ -207,9 +204,8 @@ def arm_plan_answer(monkeypatch):
 
 @pytest.fixture
 def door(monkeypatch):
-    """The session door behind the CLI's post, through its handler: it resolves the
-    request on this speaker's facts, as the CLI's plan reads them, and answers
-    what it staged, or its refusal (HTTP 400)."""
+    """The session door behind the CLI's post, on the facts that the CLI's plan reads.
+    It answers what it staged, or its refusal (HTTP 400)."""
     topology, context = mono_output_topology(), _inline_context()
     context = with_rear_target(replace(context, topology=topology,
                                        driver_bands={role.role: role.band for role in context.roles_bands}))
@@ -255,7 +251,7 @@ def _posted_plan(opener):
     return resolve_plan(RunRequest.from_mapping(request), targets=lambda side: ("tweeter", "woofer"))
 
 
-#: A staged run as the session door answers one, for a test whose door is not under test.
+#: A staged run as the session door answers one.
 _STAGED = json.dumps({"capture": {"session_id": "run-1"},
                       "staged": {"subject": {}, "parameters": {}, "schedule": {}}})
 
@@ -303,9 +299,8 @@ def bank_trial(tuning_profile, isolated_candidate_bank, monkeypatch):
 def test_a_tune_trial_runs_the_program_its_document_states(
     bank_trial, monkeypatch, capsys, resolution, flags, program, layout, mover, arm_plan_answer,
 ):
-    """A trial runs the program its document states. A document with a bass or a room section
-    trials on the in-room round, rear included, since a rear take plays bass and room off
-    (ADR-0429, ADR-0436)."""
+    """A document with a bass or room section trials in the room, rear included: a rear
+    take plays bass and room off (ADR-0429, ADR-0436)."""
     fingerprint = bank_trial(resolution)
     opener = _opener(session=_STAGED)
     code, body = _tune(["measure", "--tune", fingerprint, "--attest-rig-clear", *flags], opener, monkeypatch, capsys)
@@ -340,8 +335,7 @@ def test_a_declared_crossover_states_no_trial_program(isolated_candidate_bank, m
 def test_a_tune_is_named_by_a_unique_start_and_an_ambiguous_one_lists_its_matches(
     bank_trial, monkeypatch, capsys, arm_plan_answer,
 ):
-    """``--tune`` takes a unique start of a banked tune's id (ADR-0460 §5); a start two ids share
-    refuses with the matches."""
+    """See ADR-0460 §5."""
     fingerprint = bank_trial({"driver": "document"})
     opener = _opener(session=_STAGED)
     code, _ = _tune(["measure", "--tune", fingerprint[:8]], opener, monkeypatch, capsys)
@@ -363,9 +357,8 @@ def test_a_tune_is_named_by_a_unique_start_and_an_ambiguous_one_lists_its_matche
 ])
 def test_plan_and_measure_build_one_run_for_the_same_options(preflight_ready, bank_trial, door, monkeypatch, capsys,
                                                              named, flags, repeats):
-    """The plan states the run the session door stages from measure's request, with the same options: its
-    subject, its parameters (a preset's own repeats when none are typed) and its preflight. The plan posts
-    nothing, so it plays nothing, and its next call is that measure call."""
+    """The plan states the run that the session door stages from measure's request. It
+    posts nothing, and its next call is that measure call."""
     words = ("--tune", bank_trial(named)) if named else ()
     silent = _opener()
     code, priced = _tune(["plan", *words, *flags, "--detail"], silent, monkeypatch, capsys)
@@ -402,9 +395,8 @@ def test_room_default_uses_the_human_seat_set(preflight_ready, door, monkeypatch
 @pytest.mark.parametrize("candidates", [None, "base"])
 def test_measure_posts_its_request_and_returns_at_once(preflight_ready, door, monkeypatch, capsys, candidates, layout,
                                                        mover, spots, confirm):
-    """A run posts its options as one request, as the page posts its choice, and answers at once with the
-    run the session door staged from it (#5737), the person's first prompt, and the calls that wait: this
-    CLI confirms a confirmed mover's placement; a person confirms their own on the page."""
+    """This CLI confirms a confirmed mover's placement; a person confirms their own on
+    the page (#5737)."""
     opener = door(_opener())
     argv = ["measure", "--program", "room", "--layout", layout, "--level-db", "-25"]
     argv += ["--candidates", candidates] if candidates else []
@@ -433,7 +425,7 @@ def test_a_plan_answers_without_posting(preflight_ready, monkeypatch, capsys):
 
 
 def test_a_bare_bass_refuses_and_leads_to_the_in_room_run_it_rides_on(preflight_ready, monkeypatch, capsys):
-    """Bass has no preset of its own (ADR-0431 §3): the refusal's first call plans its program's start run."""
+    """Bass has no preset of its own (ADR-0431 §3)."""
     opener = _opener()
     code, refused = _tune(["plan", "--program", "bass"], opener, monkeypatch, capsys)
     assert (code, refused["code"]) == (1, "program_plan_shape_invalid")
@@ -484,7 +476,6 @@ def test_run_repeats_replace_each_pose_count(preflight_ready, bank_trial, door, 
     (["--program", "nearfield", "--driver", "woofer:rear"], {"program": "nearfield", "driver": "woofer:rear"}),
 ])
 def test_a_request_states_the_run_its_flags_state(preflight_ready, bank_trial, monkeypatch, capsys, flags, asked):
-    """`--request` keys the run by the flags' own names: the same plan, or the same refusal (#5737 A3)."""
     fingerprint = bank_trial({"driver": "document"})
     asked = json.loads(json.dumps(asked).replace("{fp}", fingerprint))
     _, by_flags = _tune(["plan", *(flag.replace("{fp}", fingerprint) for flag in flags)], _opener(), monkeypatch, capsys)
@@ -564,8 +555,7 @@ def test_wait_stop_posts_the_stop_only_for_a_live_run(status, session_id, monkey
 @pytest.mark.parametrize("joining", [True, False])
 @pytest.mark.parametrize("mover", MOVERS)
 def test_wait_placed_releases_only_confirmed_holds_then_waits(joining, mover, monkeypatch, capsys):
-    """``--placed`` posts the placement and then waits; the run still holds the next spot here, so the wait
-    answers that the person is needed at once."""
+    """The run still holds the next spot, so the wait answers at once."""
     from jasper.active_speaker.crossover_v2.position_gate import POSITION_READY_ENDPOINT
     hold = {"index": 1, "attempt": 1, "mover": mover, "prompt": {"title": "Place it", "body": "At the seat."}}
     opener = _run_opener({"status": "awaiting_join" if joining else "running",
@@ -584,7 +574,7 @@ def test_wait_placed_releases_only_confirmed_holds_then_waits(joining, mover, mo
 
 
 def test_wait_placed_refuses_a_confirmation_for_another_spot(monkeypatch, capsys):
-    """``--pose`` guards against confirming the wrong spot: the run waits at spot 2, not 1."""
+    """The run waits at spot 2, not 1."""
     opener = _run_opener({"status": "running", "run": {"pose": 2},
                           "position_pending": {"index": 3, "attempt": 1, "mover": "confirmed"}})
     code, body = _tune(["wait", "--placed", "--pose", "1"], opener, monkeypatch, capsys)
@@ -592,7 +582,7 @@ def test_wait_placed_refuses_a_confirmation_for_another_spot(monkeypatch, capsys
 
 
 def test_wait_stop_runs_for_a_user_who_cannot_read_the_speaker_state(monkeypatch, capsys):
-    """``wait --stop`` ends a sounding run: no guard stands in front of it."""
+    """``wait --stop`` ends a sounding run, so no guard may stand in front of it."""
     deny_reading(monkeypatch, *(resolve() for resolve in LOCAL_STATE_PATHS))
     opener = _run_opener({"status": "running"})
     opener.pages[wc.CAPTURE_CANCEL_PATH] = '{"capture": {"session_id": "run-1", "status": "stopping"}}'
@@ -613,7 +603,7 @@ def test_wait_with_a_zero_timeout_reads_the_run_once(monkeypatch, capsys):
 
 
 def test_wait_at_a_persons_hold_names_the_page_as_measure_does(monkeypatch, capsys):
-    """An agent that joins a live run learns where the person presses, as ``measure`` told the first one."""
+    """An agent that joins a live run must learn where the person presses."""
     hold = {"index": 2, "attempt": 1, "mover": "human", "prompt": {"title": "Move it", "body": "Right."}}
     opener = _run_opener({"status": "running", "run": {"pose": 2, "poses": 3}, "position_pending": hold})
     code, body = _tune(["wait", "--timeout", "0"], opener, monkeypatch, capsys)
@@ -632,8 +622,8 @@ def test_wait_with_no_live_run_refuses_and_names_the_plan(monkeypatch, capsys):
 @pytest.mark.parametrize("record", [None, '{"session_id": "', "whole", "older", "disk full"],
                          ids=["missing", "truncated", "whole", "older", "disk-full"])
 def test_wait_banks_a_round_that_a_restart_cut(record, monkeypatch, capsys, tmp_path):
-    """A restarted service holds no run: the newest round, cut from banking, is found on disk. A whole one is
-    left, and so is a cut one with a newer round after it. A wait that fails to bank it names the wait that does."""
+    """A restarted service holds no run: the newest round cut from banking is found on
+    disk. A failed bank names the wait that retries it."""
     session = round_inputs(bank_measure_round(tmp_path / "live")).session_dir
     mark_state(session, "closed")
     monkeypatch.setenv(SESSIONS_DIR_ENV, str(session.parent))
@@ -684,7 +674,7 @@ def test_wait_prints_composed_measurement_lines(capsys, monkeypatch):
     ("measurement_baseline_unavailable", ["status"]), (None, ["plan"]),
 ])
 def test_a_run_that_ended_before_it_captured_names_its_codes_next(capsys, monkeypatch, code, words):
-    """A run that could not start from a base sends the agent to status, whose answer names the person's way."""
+    """A run without a base sends the agent to status, which names the person's way."""
     monkeypatch.setattr(tune_run, "wait_for_round", lambda *a, **kw: {"status": "terminal", "captured": False,
                                                                        "code": code})
     assert tune_run._wait(None, SimpleNamespace(verb="wait", detail=False), timeout_s=1) == 0
@@ -692,8 +682,7 @@ def test_a_run_that_ended_before_it_captured_names_its_codes_next(capsys, monkey
 
 
 def test_wait_lists_a_banked_rounds_coverage_as_the_page_does(capsys, monkeypatch):
-    """A refused round's live facts count no unmeasured measurement, and its banked packet lists
-    the spots it did not measure: the console prints the lines the page prints for it."""
+    """The live facts count no unmeasured spot; only the banked packet lists them."""
     progress = {"status": "complete", "round_dir": "round-1", "takes": 0, "not_measured": 0}
     covered = ["first covered spot", "second covered spot"]
     monkeypatch.setattr(round_copy, "packet_lines", lambda directory: covered if directory == "round-1" else [])
@@ -742,8 +731,8 @@ def test_wait_uses_live_capture_identity(captures, status, reason, result, polls
 @pytest.mark.parametrize("mover,status,polls", [("confirmed", "needs_person", 1), ("human", "timed_out", 4),
                                                 ("arm", "timed_out", 4)])
 def test_the_wait_returns_when_the_run_waits_for_this_client_to_confirm(mover, status, polls):
-    """The one wait loop also ends on a hold this client confirms; a person's hold on the page and an arm's
-    are not this client's to answer. With no id it follows the live run."""
+    """A person's hold on the page and an arm's hold are not this client's to answer.
+    With no id the wait follows the live run."""
     opener = _run_opener({"status": "running", "position_pending": {"index": 2, "attempt": 1, "mover": mover}})
     client = wc.WizardClient(opener=opener)
     clock = FakeWalkClock(max_sleeps=4)
@@ -787,8 +776,8 @@ def test_wizard_client_without_session_keeps_ended_status(status, reason):
     ("capture_clipped", "failed", "capture_clipped", False),
 ], ids=["complete", "stopped_by_the_person", "spl_stop", "capture_fault", "never_joined", "never_joined_fault"])
 def test_a_finished_wait_states_how_the_run_ended(capture, state, reason, banked, monkeypatch, capsys, tmp_path):
-    """``state`` is ``done`` only for a run that measured all it planned. Any other end states its reason, and
-    a round it banked is still named, then the plan of the same run; a run nobody joined banks nothing."""
+    """``state`` is ``done`` only for a run that measured all it planned. A run that
+    nobody joined banks nothing."""
     if banked:
         (tmp_path / "packet.json").write_text(json.dumps({"preset": "room/seat"}))
         monkeypatch.setattr(round_bank, "bank_round", lambda path, **kw: round_bank.BankedRound(tmp_path, {"views": []}))
@@ -833,7 +822,7 @@ def test_wait_banks_the_round_once_and_names_its_views(monkeypatch, capsys, tmp_
 
 
 def test_wait_prints_a_banked_rounds_coverage_once(monkeypatch, capsys, tmp_path):
-    """The run's last progress block is the page's coverage lines, so the banked summary does not repeat them."""
+    """The run's last progress block already holds the page's coverage lines."""
     covered = ["first covered spot", "second covered spot"]
     banked = round_bank.BankedRound(tmp_path, {"manifest": "run_manifest.json", "views": []})
     monkeypatch.setattr(round_bank, "bank_round", lambda path, **kw: banked)
@@ -858,8 +847,8 @@ def test_program_choices_include_rear():
 ])
 def test_an_unoffered_layout_or_driver_refuses_by_name(preflight_ready, door, monkeypatch, capsys, argv, reason,
                                                        evidence):
-    """A layout the preset does not offer refuses before the CLI posts, since the run's mover
-    depends on it; a driver this speaker does not play alone refuses at the session door."""
+    """The CLI refuses a layout before it posts, since the mover depends on it; the
+    session door refuses the driver."""
     opener = door(_opener())
     code, body = _tune(["measure", *argv], opener, monkeypatch, capsys)
     assert (code, body["code"]) == (EXIT_REFUSED, reason)
@@ -883,8 +872,8 @@ def test_a_pose_set_reads_the_same_spaced_or_joined(poses, azimuths):
 def test_a_rear_pair_at_custom_bearings_plans_branch_takes_on_the_applied_base(
     monkeypatch, capsys, preflight_ready, isolated_candidate_bank,
 ):
-    """#5404 09-20 item 8: a pair run at custom bearings stays a pair, never a
-    summed round. It names no candidate and banks none (ADR-0386)."""
+    """A pair at custom bearings stays a pair, never a summed round. It names no
+    candidate and banks none (ADR-0386)."""
     code, body = _tune(["plan", "--program", "rear/pair", "--poses", "0,30", "--detail"], _opener(), monkeypatch, capsys)
 
     assert code == EXIT_OK
@@ -897,8 +886,7 @@ def test_a_rear_pair_at_custom_bearings_plans_branch_takes_on_the_applied_base(
 def test_one_request_is_one_plan_from_the_cli_the_page_and_the_door(
     monkeypatch, preflight_ready, choice_id,
 ):
-    """`--request`, the page's start action and the session door resolve one
-    request to one plan (#5737 A3)."""
+    """#5737"""
     topology, context = mono_output_topology(), _inline_context()
     context = with_rear_target(replace(context, topology=topology,
                                        driver_bands={role.role: role.band for role in context.roles_bands}))
@@ -928,9 +916,8 @@ def test_one_request_is_one_plan_from_the_cli_the_page_and_the_door(
 
 @pytest.mark.parametrize("choice_id, takes", [("room/seat", 3)])
 def test_the_page_and_the_session_preview_the_takes_the_run_plays(monkeypatch, choice_id, takes):
-    """The page's plan and the session's own first facts (what the awaiting-join screen prints) preview
-    the takes the run plays from one schedule: their count, and their programs' seconds, with the moves,
-    the probe and the prelude once."""
+    """One schedule gives both previews: the moves, the probe and the prelude count
+    once."""
     topology, context = mono_output_topology(), _inline_context()
     context = with_rear_target(replace(context, topology=topology,
                                        driver_bands={role.role: role.band for role in context.roles_bands}))
@@ -982,7 +969,7 @@ _ALONE = {"drivers/each", "nearfield/each"}
 
 
 def _speaker_context(topology):
-    """The inline context on ``topology``, with a band, cap and sweep limit for each output it declares."""
+    """Each declared output gets a band, a cap and a sweep limit."""
     context = _inline_context()
     outputs = dict.fromkeys(measurement_target_id(target["role"], target.get("output_variant", "primary"))
                             for target in active_driver_targets(topology))
@@ -1002,9 +989,8 @@ def _speaker_context(topology):
     pytest.param(_active_topology("stereo", "active_2_way"), _REAR | _ALONE, {}, id="stereo_pair"),
 ])
 def test_plan_lists_every_preset_and_prices_what_the_page_offers(monkeypatch, capsys, topology, hidden, targets):
-    """`plan --detail` lists every preset and layout. It prices each layout the measure page offers
-    this speaker, and marks the rest not offered (#5737 A3b). `plan` alone answers one short row per
-    preset, a blocked one with the code that blocks it."""
+    """`plan --detail` lists every layout, prices those that the measure page offers
+    this speaker, and marks the rest (#5737). `plan` answers one row per preset."""
     context, programs = _speaker_context(topology), programs_for_topology(topology)
     monkeypatch.setattr(tune_run, "resolve_conductor_context", lambda *_args, **_kwargs: context)
     monkeypatch.setattr(tune_run, "conductor_status", lambda: {})
@@ -1052,7 +1038,7 @@ def test_plan_lists_every_preset_and_prices_what_the_page_offers(monkeypatch, ca
      ("plan", "--program", "drivers/each")),
 ])
 def test_plan_names_the_step_the_speaker_needs_next(monkeypatch, capsys, action, words):
-    """``plan`` names the next step of the commissioning view's program, else the first ready preset."""
+    """With no program left, ``plan`` names the first ready preset."""
     topology = _rear_pair("mono")[1]
     monkeypatch.setattr(tune_run, "resolve_conductor_context", lambda *_args, **_kwargs: _speaker_context(topology))
     monkeypatch.setattr(tune_run, "conductor_status", lambda: {})
@@ -1073,7 +1059,7 @@ def test_plan_refuses_by_code_when_the_speaker_cannot_measure(monkeypatch, capsy
 
 @pytest.mark.parametrize("words", [(), ("--program", "speaker")])
 def test_plan_refuses_two_sides_with_different_caps_with_each_sides_number(monkeypatch, capsys, words):
-    """ADR-0477, through the real context; the catalog and the preflight answer it alike."""
+    """ADR-0477: the catalog and the preflight answer alike."""
     topology, view, status = stereo_declaration(caps=(-40.0, -30.0))
     monkeypatch.setattr(output_topology_store, "load_output_topology", lambda *a, **k: topology)
     monkeypatch.setattr(design_draft, "load_design_draft", lambda **kw: view)
@@ -1092,7 +1078,6 @@ def test_plan_refuses_two_sides_with_different_caps_with_each_sides_number(monke
 
 
 def test_a_plan_naming_no_banked_candidate_leads_to_the_ids_status_prints(monkeypatch, capsys):
-    """A start of an id, or none at all, is no candidate a run can read: the way on prints whole ids, not this call."""
     monkeypatch.setattr(tune_run, "read_preflight_facts", lambda plan, **kw: ready_facts(
         plan, **kw, candidates={"abc123": PreflightIssue.from_code("not_found", "abc123")}))
     code, body = _tune(["plan", "--program", "speaker", "--candidates", "base,abc123"], _opener(), monkeypatch, capsys)
@@ -1194,9 +1179,8 @@ def test_an_arm_layout_uses_the_registered_mover(preflight_ready, door, monkeypa
 
 @pytest.mark.parametrize("admitted", [True, False])
 def test_a_plan_prices_the_run_it_resolves(monkeypatch, capsys, admitted):
-    """A plan prices the run it resolves once: every take, one move per seat,
-    and the page's estimate of them. A refused one names the run it refused, as
-    the answer would have (ADR-0389), and checks it again next."""
+    """One move per seat, and the page's estimate. A refused plan names the run it
+    refused (ADR-0389)."""
     context = _inline_context()
     context = replace(context, topology=mono_output_topology(),
                       driver_bands={role.role: role.band for role in context.roles_bands})
@@ -1216,7 +1200,7 @@ def test_a_plan_prices_the_run_it_resolves(monkeypatch, capsys, admitted):
     else:
         assert (code, answered["status"]) == (1, "refused")
         body = answered["evidence"]
-        # The human line is the blocking issue's sentence; the report stays on stdout.
+        # The human line is the blocking issue's sentence.
         issue = next(issue for issue in body["issues"] if issue["blocking"])
         assert output.err == f"refused ({answered['code']}): {issue['detail']}\n"
         assert _calls(answered) == [tune_call("plan", "--program", "room", installed=True)]
@@ -1262,9 +1246,8 @@ def test_run_refusals_keep_their_exit_and_code(
     verb, attested, available, changes, context, reason, action, door, arm_runtime, monkeypatch, capsys, tmp_path,
     request,
 ):
-    """A plan refuses on this speaker's facts with its report as the evidence. A run posts its request, and
-    the session door refuses on its own context and facts, the arm's among them (#6155). Each keeps the
-    speaker's next action: a missing attestation names the same run with it, any other the plan of that run."""
+    """A plan refuses on this speaker's facts; the session door refuses on its own,
+    the arm's among them (#6155)."""
     arm_runtime.mover.available.return_value = available
     monkeypatch.setattr(tune_run, "read_preflight_facts", lambda plan, **kw: ready_facts(plan, **kw, **changes))
     opener = door(_opener())
@@ -1283,12 +1266,12 @@ def test_run_refusals_keep_their_exit_and_code(
     attest = action == "attest_rig_clear"
     assert _calls(body) == [tune_call("measure" if attest else "plan", *words, *(["--attest-rig-clear"] if attest else []),
                                       installed=True)]
-    # The flag states the person's word: the call names what they confirm first, and no other call does.
+    # The flag states the person's word, so only this call names what they confirm.
     assert bool(body["next"][0].get("person")) == attest
     assert verb != "plan" or body["evidence"]["issues"][0]["code"] == reason
     assert (len(opener.posts()), opener.staged) == (int(verb == "measure"), [])
     assert not arm_runtime.mover.moves and not arm_runtime.threads
-    if attest:  # the named call is not refused again for the same reason
+    if attest:
         request.getfixturevalue("arm_plan_answer")
         _sudo, _path, *again = shlex.split(_calls(body)[0])
         assert _tune(again, door(_opener()), monkeypatch, capsys)[0] == EXIT_OK
@@ -1296,8 +1279,8 @@ def test_run_refusals_keep_their_exit_and_code(
 
 @pytest.mark.parametrize("ending", ["complete", "stopped", "timeout", "interrupt", "signal", "park_signal"])
 def test_an_arm_measure_owns_the_arm_until_parked(ending, preflight_ready, arm_runtime, monkeypatch, capsys):
-    """An arm run lives in this CLI process while the arm moves: ``measure --mover arm`` blocks until the
-    run ends, then answers as a finished ``wait`` does."""
+    """The arm run lives in this CLI process while the arm moves, so ``measure`` blocks
+    until the run ends."""
     started, ended = threading.Event(), threading.Event()
     if ending == "park_signal":
         real_event = threading.Event
