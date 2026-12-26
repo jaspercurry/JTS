@@ -8,8 +8,8 @@ import numpy as np
 import pytest
 
 from jasper.active_speaker.graph.branch_chain import confirmed_protection_sections
-from jasper.active_speaker.drivers.branch_fit import LINEARIZATION_MIN_PAIRED_OCCURRENCES
 from jasper.active_speaker.drivers.branch_fit import compose_sigma_db as _compose_sigma_db
+from jasper.active_speaker.drivers.fit import LINEARIZATION_MIN_PAIRED_OCCURRENCES
 from jasper.active_speaker.plan.phases import PHASE_CHECK, PHASE_MEASURE, PHASE_VERIFY
 from jasper.active_speaker.run.analysis_session import CrossoverV2Session
 from jasper.active_speaker.plan.stimuli import GAIN_CAP_BACKOFF_DB, PILOT_LEVEL_DELTA_DB

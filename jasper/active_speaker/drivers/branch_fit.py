@@ -18,7 +18,8 @@ from jasper.active_speaker.drivers.envelope import (
     compute_sigma_curve,
 )
 from jasper.active_speaker.drivers.fit import (
-    FitVocabulary, LinearizationFit, complex_correction_response, fit_driver_linearization,
+    LINEARIZATION_MIN_PAIRED_OCCURRENCES, FitVocabulary, LinearizationFit, complex_correction_response,
+    fit_driver_linearization,
 )
 from jasper.active_speaker.graph.branch_chain import radiating_band_hz
 from jasper.active_speaker.graph.branch_target import branch_target
@@ -37,12 +38,6 @@ class PlannerInputError(PlannerError):
 
 class NonFiniteTrimError(PlannerError):
     refusal_reason = "trim_not_finite"
-
-
-# Minimum paired in-capture occurrences (primary + repeats) per driver before
-# the linearization path is trusted at all. A POLICY floor, deliberately not
-# imported from the MEASURE program's own default repeat count.
-LINEARIZATION_MIN_PAIRED_OCCURRENCES = 3
 
 
 def compose_sigma_db(

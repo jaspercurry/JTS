@@ -25,7 +25,7 @@ from jasper.active_speaker import tuning_calls
 from jasper.active_speaker.run import stops as ac
 from jasper.active_speaker.run.schedule import prepare_plan_captures
 from jasper.active_speaker.plan.vocabulary import CrossoverV2FlowError
-from jasper.active_speaker.drivers.branch_fit import LINEARIZATION_MIN_PAIRED_OCCURRENCES
+from jasper.active_speaker.drivers.fit import LINEARIZATION_MIN_PAIRED_OCCURRENCES
 from jasper.active_speaker.tune.bank import BankedCandidate
 from jasper.active_speaker.rounds.prescription.compose import compose_candidate
 from jasper.active_speaker.rounds.prescription import judge as pd, contract as pc
