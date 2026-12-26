@@ -1169,9 +1169,6 @@ def test_prompt_asks_for_a_best_estimate_declared_as_one() -> None:
     # The operator keeps authority over installation choices.
     assert "Never infer physical installation choices" in prompt
 
-    # A constraint the researcher was never told about cannot be satisfied.
-    assert "Nest the bands" in prompt
-
 
 @pytest.mark.parametrize("style,expected_floor", _TWEETER_STYLE_FLOORS)
 def test_prompt_limits_are_read_from_code_policy_not_restated(
@@ -1467,12 +1464,11 @@ def test_prompt_asks_for_a_published_level_limit_or_none_at_all() -> None:
             {"max_effective_peak_dbfs": -20},
             "tweeter:max_sweep_duration_s_missing",
         ),
-        # The only nesting relationship. ``apply_driver_low_limit`` derives the
-        # window's lower edge, so only the upper edge can reach outside the hard
-        # excitation band.
+        # A window that only reaches outside the hard excitation band is clamped;
+        # one that does not touch it leaves nothing to analyse.
         (
             "measurement_band_hz",
-            [4500, 25000],
+            [21000, 25000],
             "tweeter:measurement_band_outside_hard_band",
         ),
     ],
@@ -1512,6 +1508,30 @@ def test_estimate_provenance_never_buys_past_a_code_policy_clamp(
 
     # The refused value is still exactly what was entered.
     assert next(t for t in profile["targets"] if t["role"] == "tweeter")[field] == mutation
+
+
+@pytest.mark.parametrize("role,published,window", [
+    ("woofer", [40, 8000], [90, 8000]), ("woofer", [100, 9000], [100, 8500]), ("woofer", [40, 9000], [90, 8500]),
+    ("tweeter", [1000, 25000], [4500, 20000]), ("tweeter", [5000, 18000], [5000, 18000]),
+])
+def test_a_published_range_is_analysed_inside_the_hard_band_and_moves_no_limit(role, published, window) -> None:
+    topology = _topology_with_tweeter_style("dome_tweeter")
+
+    def target(band: list | None) -> tuple[dict, tuple, list]:
+        drivers = [{"target_id": f"mono:{one}", "role": one, "model": _CX120_MODELS[one], **_cx120_safety(one)}
+                   for one in ("woofer", "tweeter")]
+        if band is not None:
+            next(row for row in drivers if row["role"] == role)["measurement_band_hz"] = band
+        profile = compute_driver_safety_profile(topology, manual_settings={"drivers": drivers}, driver_research=None)
+        entry = next(row for row in profile["targets"] if row["role"] == role)
+        return entry, resolve_driver_excitation_ceilings(profile, entry["target_fingerprint"]), profile["issues"]
+
+    entry, ceilings, issues = target(published)
+    nested, nested_ceilings, _issues = target(None)
+    assert (entry.pop("measurement_band_hz"), issues) == (window, [])
+    del nested["measurement_band_hz"]
+    assert (entry, ceilings) == (nested, nested_ceilings)
+    assert entry["hard_excitation_band_hz"] == _cx120_safety(role)["hard_excitation_band_hz"]
 
 
 @pytest.mark.parametrize("budget,accepted", [

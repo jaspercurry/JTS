@@ -617,7 +617,7 @@ _ISSUE_MESSAGES = {
     "measurement_band_missing": "Set the driver's measurement frequency range.",
     "level_duration_limits_missing": "Set the driver's maximum sweep duration.",
     "max_sweep_duration_s_missing": "Set the driver's maximum sweep duration.",
-    "measurement_band_outside_hard_band": "Keep the measurement range inside the hard excitation range.",
+    "measurement_band_outside_hard_band": "Make the measurement range and the hard excitation range overlap.",
     "required_highpass_missing": f"Type the {{role}}'s {_MINIMUM_CROSSOVER_FIELD}.",
     "required_lowpass_missing": "Declare the {role}'s protective low-pass frequency.",
     "highpass_cutoff_outside_hard_band": "Keep the high-pass frequency inside the hard excitation range.",
@@ -649,6 +649,10 @@ def compute_driver_safety_profile(
         style = driver_styles.get(target_id) or "unspecified"
         low_limit = resolve_driver_low_limit(visible, role=role, driver_style=style)
         derived = apply_driver_low_limit(visible, role=role, driver_style=style)
+        hard, window = derived.get("hard_excitation_band_hz"), derived.get("measurement_band_hz")
+        if hard and window and max(hard[0], window[0]) < min(hard[1], window[1]):
+            # The maker's response range is wider than the allowed band; only the part inside it is analysed.
+            window = [max(hard[0], window[0]), min(hard[1], window[1])]
         declared_limit = (
             low_limit
             if low_limit is not None and low_limit.provenance == LOW_LIMIT_DECLARED
@@ -676,11 +680,11 @@ def compute_driver_safety_profile(
                 if declared_limit is not None
                 else None
             ),
-            "hard_excitation_band_hz": derived.get("hard_excitation_band_hz"),
+            "hard_excitation_band_hz": hard,
             "required_protection_filters": derived.get(
                 "required_protection_filters", []
             ),
-            "measurement_band_hz": derived.get("measurement_band_hz"),
+            "measurement_band_hz": window,
             "level_duration_limits": visible.get("level_duration_limits", {}),
             "effective_sensitivity_db_2v83_1m": effective_sensitivity_db(
                 finite_float(visible.get("sensitivity_db_2v83_1m")), visible.get("pad"),
