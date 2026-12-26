@@ -694,8 +694,6 @@ def build_measure_program(
     sweep_durations: Mapping[str, float] | None = None,
     sweep_duration_limits_s: Mapping[str, float] | None = None,
     guard_s: float = DEFAULT_MEASURE_GUARD_S,
-    tail_s: float = DEFAULT_MEASURE_TAIL_S,
-    ir_tail_s: float = DEFAULT_IR_TAIL_S,
     downstream_gain_db: float = 0.0,
     leading_pilot_gains_db: tuple[float, float] | None = None,
     leading_pilot_role: str | None = None,
@@ -787,7 +785,7 @@ def build_measure_program(
 
     def _gap_n(meta: SweepMeta) -> int:
         if gap_s is None:
-            return mesm_gap_samples(meta, ir_tail_s=ir_tail_s)
+            return mesm_gap_samples(meta)
         return _seconds_to_samples(gap_s, PROGRAM_SAMPLE_RATE_HZ)
 
     bands: dict[str, tuple[float, float]] = {}
@@ -817,7 +815,7 @@ def build_measure_program(
         )
         if index < len(sweeps):
             schedule.gap(f"gap_{arm}_{sweeps[index][0]}{suffix}", gaps_n[rb.role])
-    schedule.silence("tail", tail_s)
+    schedule.silence("tail", DEFAULT_MEASURE_TAIL_S)
     return schedule.finish(courtesy_prelude=courtesy_prelude)
 
 
@@ -830,13 +828,10 @@ def build_verify_program(
     measurement_band_hz: tuple[float, float] | None = None,
     sweep_band_hz: tuple[float, float] | None = None,
     gain_db: float = BASE_STIMULUS_PEAK_DBFS,
-    guard_s: float = DEFAULT_VERIFY_GUARD_S,
     sweep_s: float = DEFAULT_VERIFY_SWEEP_S,
-    tail_s: float = DEFAULT_VERIFY_TAIL_S,
     downstream_gain_db: float = 0.0,
     leading_pilot_gains_db: tuple[float, float] | None = None,
     pilot_duration_s: float = DEFAULT_PILOT_DURATION_S,
-    pilot_gap_s: float = DEFAULT_PILOT_GAP_S,
     courtesy_prelude: bool = False,
     roles: Sequence[RoleBand] = (),
     sweep_duration_limits_s: Mapping[str, float] | None = None,
@@ -893,11 +888,11 @@ def build_verify_program(
         schedule.silence(AMBIENT_SEGMENT_ID, PILOT_AMBIENT_WINDOW_S)
         schedule.pilots(
             VERIFY_PILOT_ROLE, 0, (pilot_lo, pilot_hi), leading_pilot_gains_db,
-            duration_s=pilot_duration_s, gap_s=pilot_gap_s,
+            duration_s=pilot_duration_s, gap_s=DEFAULT_PILOT_GAP_S,
         )
-    schedule.guard(guard_s)
+    schedule.guard(DEFAULT_VERIFY_GUARD_S)
     schedule.stimulus("sweep_verify", KIND_SUMMED_SWEEP, None, 0, (f1_hz, f2_hz), sweep_s, gain_db)
-    schedule.silence("tail", tail_s)
+    schedule.silence("tail", DEFAULT_VERIFY_TAIL_S)
     program = schedule.finish(courtesy_prelude=courtesy_prelude)
     if sweep_band_hz is None:
         return program
