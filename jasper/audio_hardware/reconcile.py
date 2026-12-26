@@ -199,7 +199,7 @@ class Pass:
 
         A refused lock writes NOTHING, and the callers' ``changed`` idiom would
         read that as "changed" and restart jasper-outputd onto the old
-        lane/PCM/format. A write that did not happen fails the pass instead.
+        lane/format. A write that did not happen fails the pass instead.
         """
         try:
             # An emptied file is published as ZERO BYTES, never unlinked.
