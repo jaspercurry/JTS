@@ -17,7 +17,7 @@ from jasper.tools.transport import (
     make_transport_dispatcher,
     make_transport_tools,
 )
-from jasper.tools.spotify import no_account_msg
+from jasper.tools.spotify import no_account_msg, spotify_error
 from tests._spotify_tool_fakes import FakeAccountClient, FakeRenderer, FakeRouter, FakeSpotify
 
 _TWO_DEVICES = {
@@ -245,8 +245,36 @@ def test_toggle_no_source_returns_error():
     assert result["source"] == "none"
 
 
-@pytest.mark.parametrize("source", [Source.SPOTIFY, Source.AIRPLAY])
-def test_a_resume_leaves_an_account_that_moved_to_a_second_speaker_alone(source):
+@pytest.mark.parametrize("has_session", [True, False])
+def test_a_resume_passes_over_an_account_that_it_cannot_read(has_session):
+    fault = OSError("timed out")
+    broken = FakeSpotify()
+    broken.devices = MagicMock(side_effect=fault)
+    sp = FakeSpotify(devices={"devices": [
+        {"id": "pi", "name": "JTS", "is_active": True},
+    ] if has_session else []})
+    router = FakeRouter()
+    router.clients = {
+        "jasper": FakeAccountClient("jasper", broken), "brit": FakeAccountClient("brit", sp),
+    }
+    dispatch = make_transport_dispatcher(
+        FakeRenderer(selected_source="idle", paused_source=Source.SPOTIFY), router,
+    )
+    with patch("jasper.tools.transport.speaker_runtime_name", return_value="JTS"):
+        result = asyncio.run(dispatch("play"))
+    if has_session:
+        assert result == {"ok": True, "source": "spotify", "account": "brit"}
+        sp.start_playback.assert_called_once_with(device_id="pi")
+    else:
+        assert result == spotify_error(fault)
+
+
+@pytest.mark.parametrize(("source", "sender"), [
+    (Source.SPOTIFY, ""),
+    (Source.AIRPLAY, "Jasper's iPhone"),
+    pytest.param(Source.AIRPLAY, "", id="the phone has left"),
+])
+def test_a_resume_leaves_an_account_that_moved_to_a_second_speaker_alone(source, sender):
     sp = FakeSpotify(devices={"devices": [
         {"id": "pi", "name": "JTS", "type": "Speaker", "is_active": False},
         {"id": "kitchen", "name": "Kitchen", "type": "Speaker", "is_active": True},
@@ -260,7 +288,7 @@ def test_a_resume_leaves_an_account_that_moved_to_a_second_speaker_alone(source)
         "jasper.tools.transport.speaker_runtime_name", return_value="JTS",
     ), patch(
         "jasper.tools.transport.airplay_client_name",
-        new=AsyncMock(return_value="Jasper's iPhone"),
+        new=AsyncMock(return_value=sender),
     ), patch(
         "jasper.tools.transport.airplay_now_playing",
         new=AsyncMock(return_value={"title": "Hey Jude"}),
@@ -269,7 +297,7 @@ def test_a_resume_leaves_an_account_that_moved_to_a_second_speaker_alone(source)
         new=AsyncMock(return_value=False),
     ):
         result = asyncio.run(dispatch("toggle"))
-    assert "error" in result
+    assert result["source"] == "none"
     sp.start_playback.assert_not_called()
     sp.pause_playback.assert_not_called()
 

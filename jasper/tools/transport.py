@@ -77,9 +77,14 @@ async def _paused_spotify_session(router):
     """(account, device id) of the Spotify session that this speaker paused, or
     None. An account that has moved to another device is left alone."""
     name = speaker_runtime_name()
-    session = None
+    session = fault = None
     for ac in router.clients.values():
-        devices = (await asyncio.to_thread(ac.sp.devices)).get("devices", [])
+        try:
+            devices = (await asyncio.to_thread(ac.sp.devices)).get("devices", [])
+        except Exception as e:  # noqa: BLE001
+            logger.warning("spotify devices fetch failed for %s: %s", ac.account.name, e)
+            fault = e
+            continue
         own = next((d for d in devices if d.get("name") == name), None)
         if own is None:
             continue
@@ -88,6 +93,8 @@ async def _paused_spotify_session(router):
         # Spotify drops the active flag of a device some minutes after a pause.
         if session is None and not any(d.get("is_active") for d in devices):
             session = ac, own["id"]
+    if session is None and fault is not None:
+        raise fault
     return session
 
 
@@ -154,6 +161,9 @@ async def _dispatch_airplay(action: str, router, hostname: str, *, paused: bool)
         }
     # DACP, for non-Spotify senders that expose it.
     if not await _airplay_remote_available():
+        if paused:
+            # The sender can have left: mux keeps AirPlay as the last source.
+            return _NOTHING_PLAYING
         return {
             "error": "the airplay sender isn't playing a track "
             "from any configured spotify account, and the device "
