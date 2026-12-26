@@ -1859,8 +1859,7 @@ def test_write_build_manifest_records_sha_and_verified_status(tmp_path):
     assert "JASPER_INSTALL_STATUS=ok" in manifest
 
 
-def test_write_build_manifest_preserves_prior_full_and_branch(tmp_path):
-    """The `[[ -z x ]] && x=$(grep ...)` fallback lines must not abort under set -e."""
+def test_a_manifest_of_an_unknown_build_does_not_name_the_previous_one(tmp_path):
     state = tmp_path / "state"
     state.mkdir()
     (state / "build.txt").write_text(
@@ -1872,14 +1871,15 @@ def test_write_build_manifest_preserves_prior_full_and_branch(tmp_path):
     result = _run_install_snippet(
         "write_build_manifest",
         state_dir=state,
-        repo_dir=tmp_path / "not-a-git-repo",  # no env, no git: prior manifest
+        repo_dir=tmp_path / "not-a-git-repo",
     )
     assert result.returncode == 0, result.stderr
-    manifest = (state / "build.txt").read_text(encoding="utf-8")
-    assert "JASPER_GIT_SHA=cafe123" in manifest
-    assert "JASPER_GIT_SHA_FULL=cafe123456789" in manifest
-    assert "JASPER_GIT_BRANCH=release" in manifest
-    assert "JASPER_INSTALL_STATUS=ok" in manifest
+    manifest = (state / "build.txt").read_text(encoding="utf-8").splitlines()
+    assert manifest[:3] == [
+        "JASPER_GIT_SHA=unknown",
+        "JASPER_GIT_SHA_FULL=unknown",
+        "JASPER_GIT_BRANCH=unknown",
+    ]
 
 
 def test_write_build_manifest_is_atomic_tempfile_rename():
@@ -1933,33 +1933,6 @@ def test_resolve_build_sha_short_prefers_deploy_env(tmp_path):
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "feedface"
-
-
-def test_resolve_build_sha_short_falls_back_to_prior_manifest(tmp_path):
-    state = tmp_path / "state"
-    state.mkdir()
-    (state / "build.txt").write_text(
-        "JASPER_GIT_SHA=deadbee\nJASPER_GIT_SHA_FULL=deadbeef00\n"
-        "JASPER_GIT_BRANCH=main\nJASPER_INSTALL_STATUS=ok\n",
-        encoding="utf-8",
-    )
-    result = _run_install_snippet(
-        "resolve_build_sha_short",
-        state_dir=state,
-        repo_dir=tmp_path / "not-a-git-repo",  # no env, no git: prior manifest
-    )
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == "deadbee"
-
-
-def test_resolve_build_sha_short_unknown_when_nothing_available(tmp_path):
-    result = _run_install_snippet(
-        "resolve_build_sha_short",
-        state_dir=tmp_path,
-        repo_dir=tmp_path / "not-a-git-repo",
-    )
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == "unknown"
 
 
 def test_build_manifest_not_written_during_python_runtime_install():
