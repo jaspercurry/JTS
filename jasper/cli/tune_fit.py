@@ -116,7 +116,7 @@ from ._refusal import (
 from .round_views._common import add_set_argument
 from .tune_document import (
     _BASE_HELP, _args_base, _bound_room_median, _document_evidence, _document_failure, _next, _on,
-    _preview_document, _preview_summary, _resolving, evidence_code,
+    _preview_document, _preview_summary, _resolving, _round_required, evidence_code,
 )
 
 VERBS = ("fit",)
@@ -207,7 +207,7 @@ def _answer_fit(args: argparse.Namespace, fields: Mapping[str, Any], out: Path |
 
 
 def _fit_room(args: argparse.Namespace, raw_brief: Any) -> int:
-    inputs = round_inputs(Path(args.round)) if args.round else None
+    inputs = round_inputs(Path(args.round))
     sources = prescription_sources(inputs, set_id=args.set)
     contract = section_contract(prescription_contracts(programs=(SECTION_PROGRAMS["room"],), **sources), "room")
     if not is_available(contract):
@@ -278,11 +278,11 @@ def _chosen_take(inputs: Any, manifest: Mapping[str, Any], set_id: str | None, k
 
 
 def _fit_driver(args: argparse.Namespace, raw_brief: Any) -> int:
-    inputs = round_inputs(Path(args.round)) if args.round else None
+    inputs = round_inputs(Path(args.round))
     sources = prescription_sources(inputs, set_id=args.set)
     contract = section_contract(prescription_contracts(programs=(SECTION_PROGRAMS["driver"],), **sources), "driver")
-    if inputs is None or not is_available(contract):
-        reason = str(contract.get("reason", "")) or "round_required"
+    if not is_available(contract):
+        reason = str(contract.get("reason", ""))
         return failed(EXIT_REFUSED, reason, "this round declares no driver band to fit against; name a speaker round",
                       code=reason, evidence=contract.get("detail"), next_call=_resolving(args, reason))
     manifest = with_records(inputs.session_dir, read_run_manifest(inputs), every_take=args.take is not None)
@@ -387,9 +387,6 @@ def _fit_section(fit: Mapping[str, Any], round_id: str) -> dict[str, Any]:
 
 
 def _fit_alignment(args: argparse.Namespace, raw_brief: Any) -> int:
-    if not args.round:
-        return failed(EXIT_REFUSED, "round_required", "the timing fit reads a speaker round; name one",
-                      code="round_required", next_call=_resolving(args, "round_required"))
     brief = _alignment_brief(raw_brief)
     round_id = Path(args.round).name
     inputs = round_inputs(Path(args.round))
@@ -486,9 +483,6 @@ def _box_lead(args: argparse.Namespace) -> list[NextCall]:
 
 
 def _fit_bass(args: argparse.Namespace, raw_brief: Any) -> int:
-    if not args.round:
-        return failed(EXIT_REFUSED, "round_required", "the bass fit reads a bass round; name one",
-                      code="round_required", next_call=_resolving(args, "round_required"))
     brief = bass_brief(raw_brief)
     inputs = round_inputs(Path(args.round))
     enclosures = bass_enclosures(read_json_mapping(inputs.design_draft_path) or {} if inputs.design_draft_path else {})
@@ -682,9 +676,6 @@ def _no_kept_driver_take(manifest: Mapping[str, Any], takes: int, kept: int = 0)
 
 
 def _fit_topology(args: argparse.Namespace, raw_brief: Any) -> int:
-    if not args.round:
-        return failed(EXIT_REFUSED, "round_required", "the corner table reads a speaker round; name one",
-                      code="round_required", next_call=_resolving(args, "round_required"))
     inputs = round_inputs(Path(args.round))
     base = _args_base(args)
     sources = prescription_sources(inputs, set_id=args.set)
@@ -857,6 +848,8 @@ def _cmd_fit(args: argparse.Namespace) -> int:
             return failed(EXIT_UNREADABLE, "fit_brief_malformed", f"--brief is not readable JSON: {exc}",
                           code="fit_brief_malformed", evidence={"field": "brief"},
                           next_call=((TUNE, "fit", args.stage, *_again(args)), _DEFAULT_BRIEF_WHY))
+        if not args.round and args.stage != "rear":
+            return _round_required(args, SECTION_PROGRAMS[args.stage])
         return STAGES[args.stage](args, raw_brief)
     except BriefRefused as exc:
         return failed(EXIT_UNREADABLE, "fit_brief_malformed", exc.detail, code="fit_brief_malformed",

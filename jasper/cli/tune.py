@@ -139,6 +139,7 @@ def _main(argv: Sequence[str] | None) -> int:
         return refused
     try:
         args = build_parser(only=only).parse_args(argv)
+        args.words = words
     except PermissionError as exc:
         return refuse_unreadable(exc, next_call=again)
     if group in ("status", "setup", "note", "docs"):

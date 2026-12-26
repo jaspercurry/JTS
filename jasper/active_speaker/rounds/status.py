@@ -285,17 +285,27 @@ def _needs_round(program: str, why: str) -> dict[str, str]:
     return _call("plan", "--program", program, why=why)
 
 
+def _identity(profile: Mapping[str, Any] | None) -> Mapping[str, Any]:
+    """The tune a round is current on: the applied one, else the declared one's layers."""
+    return applied_identity(profile) or {"layer_fingerprints": declared_layer_fingerprints()}
+
+
+def current_round(program: str) -> str | None:
+    """The id of ``program``'s latest round that is not stale, when the bank holds one."""
+    rounds = latest_banked_rounds(_identity(load_applied_baseline_profile_state()), programs=(program,))
+    return rounds[program]["round_id"] if program in rounds else None
+
+
 class _Speaker:
     """The speaker's records, read once per answer."""
 
     def __init__(self) -> None:
         self.profile = load_applied_baseline_profile_state()
         self.previous = applied_previous(load_baseline_profile_state())
-        identity = applied_identity(self.profile) or {"layer_fingerprints": declared_layer_fingerprints()}
         topology = load_output_topology()
         self.programs = programs_for_topology(topology)
         self.topology = classify_output_contract(topology).classification
-        self.rounds = latest_banked_rounds(identity, programs=self.programs, include_stale=True)
+        self.rounds = latest_banked_rounds(_identity(self.profile), programs=self.programs, include_stale=True)
         self.action = next_program_action(self.profile, self.rounds, programs=self.programs)
         self.layers = applied_layers(self.profile)
         self.base, self.tunes, self.bank_error = _base(self.profile)

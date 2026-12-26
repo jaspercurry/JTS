@@ -77,6 +77,26 @@ class _Walk:
         return self.call([*words[2:], *(("--brief", brief) if brief else ())])
 
 
+@pytest.mark.parametrize(("program", "stage", "topology", "first_round"), [
+    ("speaker", "driver", mono_output_topology, lambda tmp_path: _first_speaker_round(tmp_path)),
+    ("room", "room", _full_range_stereo, lambda tmp_path: _bank_room_round(tmp_path, _FEATURED)),
+])
+def test_a_call_that_leaves_out_its_round_is_led_to_the_same_call_on_the_current_round(
+        program, stage, topology, first_round, tmp_path, monkeypatch, capsys):
+    """Neither the document nor the speaker's setup is at fault: no person has anything to do."""
+    _speaker(tmp_path, monkeypatch, topology())
+    document = tmp_path / "tune.json"
+    fit = ["fit", stage, "--out", str(document)]
+    assert [shlex.split(one["call"])[2:] for one in _refused(fit, capsys)["next"]] == [["plan", "--program", program]]
+    first_round(tmp_path)
+    walk = _Walk(capsys, document)
+    for words in (fit, ["check", str(document)], ["save", str(document)]):
+        refused = _refused(words, capsys)
+        assert refused["code"] == "round_required" and "person" not in refused["next"][0]
+        walk.call(shlex.split(refused["next"][0]["call"])[2:])
+    assert walk.verbs == ["fit", "check", "save"]
+
+
 def _first_speaker_round(tmp_path: Path) -> None:
     """A speaker round of two kept takes at the mark, as a run's repeat writes it."""
     (tmp_path / "draft.json").write_text(json.dumps(standard_design_draft(mono_output_topology())))

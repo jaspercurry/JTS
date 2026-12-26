@@ -58,7 +58,7 @@ from tests.active_speaker_fixtures import (
     _full_range_stereo, _one_sided_stereo_cardioid, _rear_pair, research_design_draft,
     standard_design_draft,
 )
-from tests.banked_round import SEAT_GRID_HZ, bank_round_beside, bank_seat_round
+from tests.banked_round import SEAT_GRID_HZ, bank_measure_round, bank_round_beside, bank_seat_round
 from tests.room_median_fixture import analyzed_room_documents as analyzed_room_documents
 from tests.run_manifest_fixture import IN_ROOM_CLEARED, manifest_set, write_manifest
 from tests.active_speaker.room.test_room_prescription import _room_median
@@ -230,11 +230,12 @@ def test_a_band_outside_the_coverage_fits_nothing_and_says_so(capsys, tmp_path):
     assert answer["cost"]["filters"] == {"mono": 0} and any("coverage" in note for note in answer["notes"])
 
 
-def test_no_room_median_is_refused_with_the_call_schema_names(capsys, monkeypatch):
+def test_no_room_median_is_refused_with_the_call_schema_names(capsys, tmp_path, monkeypatch):
     base_is(monkeypatch, _candidate())
-    code, answer = _run(capsys, "fit", "room")
+    bank = bank_measure_round(tmp_path)
+    code, answer = _run(capsys, "fit", "room", "--round", str(bank))
     assert code == 1
-    _, schema = _run(capsys, "schema", "room")
+    _, schema = _run(capsys, "schema", "room", "--round", str(bank))
     assert (answer["code"], answer["next"]) == (schema["reason"], schema["next"])
     words = shlex.split(answer["next"][0]["call"])
     assert words[0] == "sudo" and words[1].startswith(f"{BIN}/")
