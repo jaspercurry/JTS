@@ -49,9 +49,6 @@ from tests.crossover_v2_banked_round import (
     pose_kind_fields,
 )
 
-_SHIPPED_ANGLES = (0, 7, -7, 22, -22)
-
-
 def _stops_at(angles_deg, *, mover: str = ac.MOVER_HUMAN,
               regimes=(ac.REGIME_PER_DRIVER, ac.REGIME_SUMMED)) -> ac.AngleCaptureRequest:
     """A stop in each regime at each angle, in ``regimes`` order."""

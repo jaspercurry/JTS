@@ -299,13 +299,6 @@ _ROOM_CORRECTION: dict[str, Any] = {
 }
 
 
-_TRIM_DECISION = {
-    "strategy": "resolved_committed",
-    "committed_side": "resolved",
-    "anchor_drift_db": 1.25,
-}
-
-
 def test_frozen_applied_profile_carries_linearization_top_level():
     saved = {
         "status": "applied",

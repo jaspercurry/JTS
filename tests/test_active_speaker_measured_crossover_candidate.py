@@ -1050,8 +1050,3 @@ def test_prove_candidate_config_rejects_unprotected_tweeter():
 
 # --- trim decision ----------------------------------------------------------
 
-_TRIM = {
-    "strategy": "resolved_committed",
-    "committed_side": "resolved",
-    "anchor_drift_db": 1.25,
-}

@@ -166,18 +166,6 @@ def test_persisted_status_hint_cannot_override_derived_status() -> None:
     assert topology.to_dict()["status"] == "draft"
 
 
-def _verified_channel(role: str, index: int) -> dict:
-    channel = {
-        "role": role,
-        "physical_output_index": index,
-        "identity_verified": True,
-        "startup_muted": True,
-    }
-    if role == "tweeter":
-        channel["protection_required"] = True
-    return channel
-
-
 def test_posted_human_output_label_is_rederived_from_hardware() -> None:
     topology = _topology(groups=[saved_group("left", human_output_label="DAC output 8")])
 

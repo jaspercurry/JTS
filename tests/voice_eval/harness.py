@@ -53,7 +53,6 @@ from .trace_registry import ToolCallRecord, traced_registry
 from .turn_trace import TurnTrace, reset_active, set_active
 
 logger = logging.getLogger(__name__)
-_CLEANUP_ERRORS = (AttributeError, OSError, RuntimeError, TypeError, ValueError)
 
 
 HARNESS_DIR = Path(__file__).resolve().parent

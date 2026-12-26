@@ -991,7 +991,6 @@ def _sub_channel_from_saved(saved: dict) -> dict:
 
 
 INNOMAKER_DEVICE_ID = "innomaker_hifi_amp_pro"
-INNOMAKER_DEVICE_LABEL = "InnoMaker HiFi AMP Pro"
 
 
 def _innomaker_topology_payload(

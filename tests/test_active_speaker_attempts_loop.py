@@ -10,8 +10,6 @@ import pytest
 
 from jasper.active_speaker.attempts_loop import percentile
 
-METRIC = "max_db_notch_excluded"
-
 BANKED_CONSECUTIVE_PAIRS_DB = (
     0.085368, 0.053913, 0.067807, 0.043458, 0.049502, 0.084889, 0.059320,
     0.039868, 0.070366, 0.047792, 0.043053, 0.035829, 0.051826,

@@ -364,30 +364,6 @@ def test_an_entry_with_no_target_is_refused_not_measured():
 # --------------------------------------------------------------------------- #
 
 
-#: The arm's two SHIPPED plans, as wire bytes. Captured from the #2879 SPLIT
-#: build and then re-run against the PRE-SPLIT ``crossover_v2_flow`` (that
-#: module checked out at the merge base, this test unchanged): both digests
-#: matched, which is the tier's byte-identity promise as a measurement rather
-#: than as a claim.
-#:
-_GOLDEN_REMOTE_PLAN_BYTES = {
-    "stage1-remote": (
-        1322,
-        "fc27865bbd695be7a4fe08611efe2c825f88820666c82fc59e1eb93176dd3b5e",
-    ),
-    # RE-DERIVED 2026-08-24 — the geometry ruling's post-apply pose set. Stage 2
-    # gained one prompted entry (the design axis, now a member of the walk
-    # rather than only the anchor in front of it), so its bytes moved and
-    # stage 1's did not: 1797 B → 2103 B. The UNCHANGED stage-1 digest is the
-    # load-bearing half — the ruling reached the post-apply walk and nothing
-    # else.
-    "stage2-remote": (
-        2103,
-        "0205565e6ecd1a2f4b2a3421c50e21e1ca8f9159bac7b045b968c27bbccaeb67",
-    ),
-}
-
-
 # --------------------------------------------------------------------------- #
 # the driver's transport
 # --------------------------------------------------------------------------- #
