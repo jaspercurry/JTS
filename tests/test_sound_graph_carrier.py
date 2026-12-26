@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Graph-carrier dispatch invariants for preference-EQ apply (PR-1)."""
+"""Which graph carrier a loaded config resolves to, and what it may re-emit."""
 from __future__ import annotations
 
 from tests.active_speaker_fixtures import declared_profile_fixture
@@ -53,7 +53,7 @@ _STEREO_HOST_KINDS = {"base_flat", "sound_or_correction"}
 
 @pytest.fixture(autouse=True)
 def _saved_passive_layout(tmp_path, monkeypatch):
-    """Carrier unit tests need explicit DAC playback authorization now."""
+    """The carrier needs an explicit passive layout before it may play to the DAC."""
 
     path = tmp_path / "output_topology.json"
     monkeypatch.setenv("JASPER_OUTPUT_TOPOLOGY_PATH", str(path))
@@ -115,10 +115,7 @@ pipeline: []
 """
 
 
-# --- resolution / recognizer mutual-exclusivity -------------------------
-
 def test_base_config_resolves_to_base_flat(tmp_path):
-    # is_base_config is an exact-path check; no file read required.
     carrier = carrier_for_loaded_config(str(BASE_CONFIG_PATH), config_dir=tmp_path)
     assert carrier.kind == "base_flat"
 
@@ -134,17 +131,13 @@ def test_jts_generated_names_resolve_to_sound_or_correction(tmp_path):
 
 
 def test_active_graph_resolves_by_structure_not_name_or_header(tmp_path):
-    # Detection reuses the safety classifier's STRUCTURAL signal (the per-driver
-    # split mixer), so a roleful graph is fenced even when (a) it is misnamed
-    # like a sound config AND (b) its '# Source:' header has been stripped (a
-    # CamillaDSP round-trip drops comments). Content beats both name and
-    # comment — this is what makes invariant 1 literally true, not merely true
-    # for header-bearing bytes.
+    # The classifier reads the per-driver split mixer: a file name can lie, and a
+    # CamillaDSP round-trip drops the '# Source:' header.
     config_dir = tmp_path / "configs"
     config_dir.mkdir()
     yaml = _active_baseline_yaml("mono", 2)
     stripped = "\n".join(ln for ln in yaml.splitlines() if "Source:" not in ln)
-    assert "Source:" not in stripped  # header genuinely removed
+    assert "Source:" not in stripped
     path = config_dir / "sound_current.yml"  # misnamed like a sound config
     path.write_text(stripped)
 
@@ -157,12 +150,9 @@ def test_active_graph_resolves_by_structure_not_name_or_header(tmp_path):
 
 
 def test_parked_graph_is_never_reemitted_as_a_stereo_sound_config(tmp_path):
-    # #2135: install.sh runs `jasper-sound reconcile-current-dsp --fail-open`
-    # immediately after the statefile seed. If the parked graph resolved to a
-    # stereo carrier, that step would re-emit a flat full-range graph over it —
-    # on a roleful topology, exactly the forbidden state parking exists to
-    # avoid. It must resolve to the refusing parked carrier instead, whose
-    # refusal jasper-fanin-coupling-reconcile accepts as converged.
+    # install.sh runs `jasper-sound reconcile-current-dsp --fail-open` right after
+    # the statefile seed. A stereo carrier would re-emit a flat full-range graph
+    # over the parked one (#2135).
     from jasper.active_speaker.camilla_yaml import emit_active_speaker_parked_config
 
     config_dir = tmp_path / "configs"
@@ -178,9 +168,7 @@ def test_parked_graph_is_never_reemitted_as_a_stereo_sound_config(tmp_path):
 
 
 def test_non_baseline_active_graph_is_content_fenced(tmp_path):
-    # Any split graph is roleful and must be content-fenced, not
-    # filename-fenced: one misnamed like a sound config must still resolve to
-    # the refusing active carrier — never a stereo host.
+    # Any split graph is roleful: its content fences it, not its file name.
     from tests.test_active_speaker_runtime_contract import _unproved_split_yaml
 
     config_dir = tmp_path / "configs"
@@ -200,19 +188,13 @@ def test_unknown_or_missing_config_fails_closed_to_unknown(tmp_path):
     foreign = tmp_path / "custom.yml"
     foreign.write_text("# handmade\nfilters: {}\n")
     assert carrier_for_loaded_config(str(foreign), config_dir=tmp_path).kind == "unknown"
-    # A path the daemon could not read, or no path at all, must not fall
-    # through to a stereo host.
+    # An unreadable path, or none, must not fall through to a stereo host.
     assert carrier_for_loaded_config(str(tmp_path / "gone.yml"), config_dir=tmp_path).kind == "unknown"
     assert carrier_for_loaded_config(None, config_dir=tmp_path).kind == "unknown"
     assert carrier_for_loaded_config("", config_dir=tmp_path).kind == "unknown"
 
 
-# --- inv 1: carrier kind agrees with the safety classifier --------------
-
 def test_active_baseline_is_roleful_and_never_a_stereo_host(tmp_path):
-    # The SAME bytes the safety classifier approves as a roleful active-runtime
-    # graph must resolve to the active carrier — never a stereo host. This
-    # closes the carrier<->classifier loop (no drift).
     topology = _active_topology("mono", "active_2_way")
     yaml = _active_baseline_yaml("mono", 2)
     path = tmp_path / "active_speaker_baseline.yml"
@@ -228,8 +210,6 @@ def test_active_baseline_is_roleful_and_never_a_stereo_host(tmp_path):
 
 
 def test_flat_graph_is_flat_and_hosted_by_a_stereo_carrier(tmp_path):
-    # The mirror of the active case: a flat full-range graph the classifier
-    # allows IS hostable by the stereo emitter.
     config_dir = tmp_path / "configs"
     config_dir.mkdir()
     path = config_dir / "sound_current.yml"
@@ -242,13 +222,8 @@ def test_flat_graph_is_flat_and_hosted_by_a_stereo_carrier(tmp_path):
     assert carrier.kind in _STEREO_HOST_KINDS
 
 
-# --- inv 3: emit_sound_config is never reachable for unhostable graphs ---
-
 def test_emit_sound_config_never_called_for_active_or_unknown(tmp_path):
-    # inv 3 still holds with PR-3: a SOLO active baseline now hosts EQ, but it is
-    # recomposed via the ACTIVE emitter (recompose helper), never the stereo
-    # emit_sound_config. Mock the recompose so the active SUCCESS path is reached
-    # without touching emit_sound_config; the unknown carrier still refuses.
+    # A solo active baseline hosts EQ through the ACTIVE emitter, never the stereo one.
     active = tmp_path / "baseline.yml"
     active.write_text(_active_baseline_yaml("mono", 2))
 
@@ -290,8 +265,7 @@ def test_base_flat_reemits_with_no_room_peqs(tmp_path):
 
 
 def test_reemit_forwards_explicit_member_kwargs(tmp_path):
-    # The bonded-leader bake injects its already-resolved cfg kwargs (the pipe
-    # sink) rather than the carrier's default disk read.
+    # The bonded-leader bake injects the pipe sink that it already resolved.
     with mock.patch(
         "jasper.sound.graph_carrier.emit_sound_config", return_value="yaml"
     ) as emit:
@@ -305,8 +279,6 @@ def test_reemit_forwards_explicit_member_kwargs(tmp_path):
     assert "enable_rate_adjust" not in emit.call_args.kwargs
 
 
-# --- L0: a stereo-host graph can't host EQ under a protected-tweeter topology -
-
 def _persist_topology(topology, tmp_path, monkeypatch):
     path = tmp_path / "output_topology.json"
     path.write_text(json.dumps(topology.to_dict()), encoding="utf-8")
@@ -314,13 +286,9 @@ def _persist_topology(topology, tmp_path, monkeypatch):
 
 
 def test_stereo_host_refuses_eq_under_protected_tweeter_topology(tmp_path, monkeypatch):
-    # The L0 fix: a flat 2-channel program graph carries no per-driver
-    # protection, so the stereo-host carrier refuses (typed) when the saved
-    # topology assigns a protected tweeter. It refuses in reemit() BEFORE
-    # emitting — covering both the live-draft SetConfig path (no out_path, which
-    # skips the durable pre-check) and the durable write — so a flat graph can
-    # never reach the DAC under a protected-tweeter topology. The route maps the
-    # CarrierCannotHostEq to an honest blocked-200 (inv 6).
+    # A flat 2-channel graph has no per-driver protection, so the refusal must come
+    # BEFORE the emit: the live-draft SetConfig path has no out_path and skips the
+    # durable pre-check.
     from jasper.sound.profile import SoundProfile
 
     _persist_topology(
@@ -335,8 +303,7 @@ def test_stereo_host_refuses_eq_under_protected_tweeter_topology(tmp_path, monke
 
     carrier = carrier_for_loaded_config(str(path), config_dir=config_dir)
     assert carrier.kind in _STEREO_HOST_KINDS
-    # can_host_eq=False makes the durable pre-check refuse early (no spurious
-    # prepare_failed); reemit re-asserts for the pre-check-less live-draft path.
+    # The durable pre-check reads this and refuses early.
     assert carrier.can_host_eq is False
     with pytest.raises(CarrierCannotHostEq) as exc:
         carrier.reemit(SoundProfile(enabled=False), member_kwargs={})  # live-draft shape
@@ -344,7 +311,6 @@ def test_stereo_host_refuses_eq_under_protected_tweeter_topology(tmp_path, monke
 
 
 def test_stereo_host_dispatches_refusal_by_contract_code_not_prose(tmp_path):
-    """Presentation wording is not a graph-policy API."""
     from jasper.sound.profile import SoundProfile
 
     with mock.patch(
@@ -361,8 +327,6 @@ def test_stereo_host_dispatches_refusal_by_contract_code_not_prose(tmp_path):
 
 
 def test_stereo_host_hosts_eq_under_full_range_topology(tmp_path, monkeypatch):
-    # The common passive-stereo speaker: no protected tweeter -> the stereo host
-    # still hosts EQ exactly as before (no regression for non-active speakers).
     from jasper.sound.profile import SoundProfile
 
     _persist_topology(_full_range_stereo(), tmp_path, monkeypatch)
@@ -406,12 +370,10 @@ def test_stereo_host_reemit_folds_mono_program_onto_the_declared_output(
         entry["dest"]: entry["sources"]
         for entry in doc["mixers"]["master_gain"]["mapping"]
     }
-    # Both program channels reach the declared output at the clip-safe sum.
     assert [source["channel"] for source in mapping[assigned]] == [0, 1]
     assert [source["gain"] for source in mapping[assigned]] == [
         pytest.approx(MONO_SUM_GAIN_DB, abs=1e-4)
     ] * 2
-    # The undeclared output keeps its identity route and its terminal mute.
     complement = 1 - assigned
     assert mapping[complement] == [
         {"channel": complement, "gain": 0, "inverted": False}
@@ -425,9 +387,8 @@ def test_program_bake_carrier_hosts_eq_via_pipe_under_active_topology(
     tmp_path,
     monkeypatch,
 ):
-    # JTS5 regression: an active leader runs camilla#1 as a program-domain bake
-    # into Snapcast's FIFO. It is flat, but not DAC-bound; re-emission is safe
-    # only when grouping policy keeps the File -> pipe sink and rate_adjust off.
+    # camilla#1 on an active leader bakes into Snapcast's FIFO: flat, but not
+    # DAC-bound. That is safe only with the File -> pipe sink and rate_adjust off.
     from jasper.sound.profile import SoundProfile
 
     _persist_topology(
@@ -470,8 +431,7 @@ def test_grouping_leader_pipe_config_does_not_resolve_to_program_bake(
     tmp_path,
     monkeypatch,
 ):
-    # Passive multiroom leaders also write generic JTS stereo YAML to SnapFIFO;
-    # grouping files must not be reclassified or re-stamped as program bakes.
+    # A passive multiroom leader also writes stereo YAML to SnapFIFO.
     from jasper.grouping.snapfifo import SNAPFIFO
     from jasper.sound.profile import SoundProfile
 
@@ -540,8 +500,6 @@ def test_eq_block_probe_sees_what_can_host_eq_alone_misses(tmp_path):
 
 
 def test_reemit_defaults_to_disk_read_member_kwargs(tmp_path):
-    # With no override (the /sound paths), the carrier reads the member policy
-    # from grouping state via member_camilla_kwargs() — unchanged from PR-1.
     with mock.patch(
         "jasper.sound.graph_carrier.emit_sound_config", return_value="yaml"
     ) as emit, mock.patch(
@@ -555,10 +513,6 @@ def test_reemit_defaults_to_disk_read_member_kwargs(tmp_path):
 
 
 def test_sound_carrier_extracts_and_forwards_room_peqs(tmp_path):
-    # The SoundOrCorrection carrier preserves room PEQs by extracting them from
-    # the loaded config and forwarding them to the emitter (the verbatim
-    # relocation of the former arm). This pins the carrier's WIRING; the
-    # extractor's own parsing is covered by test_sound_camilla_yaml.
     config_dir = tmp_path / "configs"
     config_dir.mkdir()
     path = config_dir / "sound_current.yml"
@@ -580,8 +534,6 @@ def test_sound_carrier_extracts_and_forwards_room_peqs(tmp_path):
 
 
 def test_sound_carrier_replaces_room_peqs_when_explicit(tmp_path):
-    # A room-layer apply must be able to say "use this exact room
-    # layer" instead of preserving whatever was already loaded.
     config_dir = tmp_path / "configs"
     config_dir.mkdir()
     path = config_dir / "sound_current.yml"
@@ -605,12 +557,7 @@ def test_sound_carrier_replaces_room_peqs_when_explicit(tmp_path):
     assert result.room_peq_count == 1
 
 
-# --- PR-3: the SOLO active baseline hosts preference EQ -----------------
-
 def test_solo_active_baseline_can_host_eq(tmp_path):
-    # A header-bearing baseline on a solo speaker is now EQ-hostable: the
-    # carrier reports can_host_eq so the durable /sound apply proceeds (it
-    # recomposes under the dsp-apply lock) instead of refusing in the pre-check.
     path = tmp_path / "active_speaker_baseline.yml"
     path.write_text(_active_baseline_yaml("mono", 2))
     with mock.patch(
@@ -622,9 +569,6 @@ def test_solo_active_baseline_can_host_eq(tmp_path):
 
 
 def test_solo_active_baseline_reemits_via_active_recompose(tmp_path):
-    # reemit routes a solo baseline to the ACTIVE recompose helper (never the
-    # stereo template), forwarding out_path so the durable apply writes the
-    # EQ'd-baseline YAML where the apply transaction will load it.
     out = tmp_path / "sound_current.yml"
     path = tmp_path / "active_speaker_baseline.yml"
     path.write_text(_active_baseline_yaml("mono", 2))
@@ -643,16 +587,13 @@ def test_solo_active_baseline_reemits_via_active_recompose(tmp_path):
     assert result.room_peq_count == 0
     assert not out.exists()
     assert carrier.destination(result, tmp_path).read_text() == result.yaml
-    # The household's manual headroom / loudness-match trim is forwarded to the
-    # active emitter, not silently dropped.
+    # The household's manual trim must reach the active emitter.
     assert recompose.call_args.kwargs["output_trim_db"] == 3.0
 
 
 
 def test_bonded_active_baseline_refuses_with_stable_reason(tmp_path):
-    # inv 7: an active baseline that is a bonded member refuses (the active x
-    # grouping decision is deferred to the Distributed-Active track). The
-    # carrier is the backstop; /sound's follower-block usually fires first.
+    # The backstop: /sound's follower block usually fires first.
     path = tmp_path / "active_speaker_baseline.yml"
     path.write_text(_active_baseline_yaml("mono", 2))
     with mock.patch(
@@ -666,9 +607,7 @@ def test_bonded_active_baseline_refuses_with_stable_reason(tmp_path):
 
 
 def test_active_baseline_refuses_bonded_leader_bake_via_member_kwargs(tmp_path):
-    # inv 7 (bake context): the bonded-leader bake passes member_kwargs even when
-    # grouping.env isn't active yet mid-bake. The active baseline refuses on that
-    # signal — never recomposing an active graph into a bond.
+    # The bonded-leader bake passes member_kwargs before grouping.env is active.
     path = tmp_path / "active_speaker_baseline.yml"
     path.write_text(_active_baseline_yaml("mono", 2))
     with mock.patch(
@@ -685,14 +624,6 @@ def test_active_baseline_refuses_bonded_leader_bake_via_member_kwargs(tmp_path):
     assert err.value.reason_code == "eq_on_active_bonded_member"
     recompose.assert_not_called()
 
-
-
-
-
-
-
-
-# --- inv 6: refusals are typed with a stable reason_code ----------------
 
 @pytest.mark.parametrize(
     "reason_code",
@@ -712,10 +643,6 @@ _SHM_RING_KWARGS = capture_kwargs_for_coupling()
 
 
 def test_base_flat_no_coupling_kwargs_is_byte_identical(tmp_path):
-    # The default-OFF proof at the CHOKEPOINT: a reemit with no coupling kwargs
-    # (or an empty dict) is byte-for-byte the same emitted YAML as one that never
-    # mentioned the coupling. Uses the real emit_sound_config (not mocked) so the
-    # comparison is on the actual emitted config string.
     carrier = carrier_for_loaded_config(str(BASE_CONFIG_PATH), config_dir=tmp_path)
     baseline = carrier.reemit(
         SoundProfile(enabled=False), profile_id="x", member_kwargs={}
@@ -734,16 +661,14 @@ def test_base_flat_no_coupling_kwargs_is_byte_identical(tmp_path):
     ).yaml
     assert none_coupled == baseline
     assert empty_coupled == baseline
-    # And it is the emitter's own default, Ring A.
+    # The emitter's own default is Ring A.
     assert f'device: "{RING_CAPTURE_DEVICE}"' in baseline
     assert "type: File" not in baseline
 
 
 def test_base_flat_shm_ring_coupling_emits_ring_devices(tmp_path):
-    # shm_ring at the chokepoint: the base-flat (stereo host) reemit flips capture
-    # to the Ring A ioplug device and playback to the Ring B ioplug device.
-    # No member kwargs — the SOLO shape member_camilla_kwargs() returns — so
-    # the rate-adjust answer below is the one a solo box actually emits.
+    # No member kwargs is the SOLO shape, so this rate-adjust answer is the one that
+    # a solo box emits.
     from jasper.camilla.config_contract import parse_camilla_devices_config
 
     carrier = carrier_for_loaded_config(str(BASE_CONFIG_PATH), config_dir=tmp_path)
@@ -762,7 +687,6 @@ def test_base_flat_shm_ring_coupling_emits_ring_devices(tmp_path):
 
 @pytest.mark.parametrize("wire", ["S32_LE", "S16_LE"])
 def test_solo_reemit_carries_the_ring_geometry(tmp_path, wire):
-    """The COMMISSIONED stereo box's devices block, end to end."""
     from jasper.camilla.config_contract import parse_camilla_devices_config
     from jasper.fanin.coupling import (
         RING_CAMILLA_CHUNKSIZE,
@@ -796,7 +720,7 @@ def test_solo_reemit_carries_the_ring_geometry(tmp_path, wire):
 
 
 def test_shm_ring_coupling_keeps_the_capture_half_for_a_grouped_pipe_sink(tmp_path):
-    """END-TO-END, on the path a bonded leader's /sound save takes."""
+    """The path that a bonded leader's /sound save takes."""
     carrier = carrier_for_loaded_config(str(BASE_CONFIG_PATH), config_dir=tmp_path)
     cfg = carrier.reemit(
         SoundProfile(enabled=False),
@@ -805,15 +729,13 @@ def test_shm_ring_coupling_keeps_the_capture_half_for_a_grouped_pipe_sink(tmp_pa
         fanin_coupling_capture_kwargs=_SHM_RING_KWARGS,
     ).yaml
     assert f'device: "{RING_CAPTURE_DEVICE}"' in cfg
-    # The pipe SINK is untouched — Ring B never crosses.
+    # Ring B never crosses into a pipe sink.
     assert f'device: "{RING_PLAYBACK_DEVICE}"' not in cfg
     assert "/run/snapfifo" in cfg
 
 
 def test_program_bake_carrier_follows_the_coupling_on_capture_only(tmp_path):
-    # The program bake is a bonded pipe sink (rate_adjust=False): its SINK is the
-    # snapfifo and the ring's playback half never crosses, but its capture must
-    # follow the coupling for the same reason the reemit above must.
+    # The sink is the snapfifo, so only the capture half may follow the coupling.
     config_dir = tmp_path / "configs"
     config_dir.mkdir()
     path = config_dir / "sound_current.yml"
@@ -831,11 +753,8 @@ def test_program_bake_carrier_follows_the_coupling_on_capture_only(tmp_path):
 
 
 def test_active_baseline_ignores_stereo_only_shm_ring_coupling(tmp_path):
-    # REDUNDANT, not forbidden by a stereo-only rule: an armed active-ring box
-    # already derives capture from its own recorded sink, and these are the
-    # STEREO ring's kwargs, which would stomp a per-driver box. The carrier
-    # accepts the keyword for call-site uniformity (every carrier's reemit()
-    # takes it) but never threads it into active recomposition.
+    # The STEREO ring's kwargs would stomp a per-driver box, which derives its
+    # capture from its own recorded sink.
     path = tmp_path / "active_speaker_baseline.yml"
     path.write_text(_active_baseline_yaml("mono", 2))
     with mock.patch(
@@ -854,13 +773,9 @@ def test_active_baseline_ignores_stereo_only_shm_ring_coupling(tmp_path):
     assert "coupling_capture_kwargs" not in recompose.call_args.kwargs
 
 
-# --- width match on the stereo-host re-emit (issue #2179) ---------------------
-#
-# The deploy sequence on a mono box is: render the width-matched cutover ->
-# statefile guard approves it -> reconcile_sound_dsp_state -> restart Camilla.
-# The reconcile re-emits through THIS carrier, so if it does not carry the mute,
-# the deploy silently replaces the graph the guard just approved with the very
-# graph the guard refuses, and the restart loads it.
+# The deploy's reconcile re-emits through this carrier after the statefile guard
+# approves a width-matched graph. Without the mute it would load a graph that the
+# guard refuses (#2179).
 
 
 def _full_range_mono_topology():
@@ -877,7 +792,6 @@ def _classify_flat(text: str, topology):
 def test_stereo_host_reemit_is_width_matched_on_a_mono_topology(
     tmp_path, monkeypatch, kind
 ):
-    """The field sequence, reproduced: mono topology + a non-default profile."""
     from jasper.sound.profile import SimpleEq, SoundProfile
 
     topology = _full_range_mono_topology()
@@ -895,8 +809,7 @@ def test_stereo_host_reemit_is_width_matched_on_a_mono_topology(
 
     carrier = carrier_for_loaded_config(loaded, config_dir=config_dir)
     assert carrier.kind == kind
-    # A NON-default profile — the condition that makes the reconcile actually
-    # rewrite the graph rather than leave it alone.
+    # The reconcile leaves the graph alone on a default profile.
     result = carrier.reemit(
         SoundProfile(enabled=True, simple_eq=SimpleEq(bass_db=4.0))
     )
@@ -909,7 +822,6 @@ def test_stereo_host_reemit_is_width_matched_on_a_mono_topology(
 def test_stereo_host_reemit_requires_explicit_passive_layout(
     tmp_path, monkeypatch
 ):
-    """Only an explicit passive layout may re-emit a flat DAC graph."""
     from jasper.sound.profile import SimpleEq, SoundProfile
 
     profile = SoundProfile(enabled=True, simple_eq=SimpleEq(bass_db=4.0))
@@ -935,7 +847,6 @@ def test_stereo_host_reemit_requires_explicit_passive_layout(
 def test_materialise_saved_dsp_preserves_preferences_trim_and_room_peqs(
     tmp_path, monkeypatch
 ):
-    """The reset-safe materializer composes every persisted program layer."""
     config_dir = tmp_path / "configs"
     config_dir.mkdir()
     base = config_dir / "sound_current.yml"

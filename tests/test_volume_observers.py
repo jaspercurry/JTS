@@ -82,27 +82,22 @@ class _FakeCoordinator:
         self.reconcile_sources.append(source)
 
 
-# ---------- Spotify reader -------------------------------------------------
-
-
 async def test_read_spotify_percent_maps_raw_to_pct(tmp_path):
-    """librespot reports volume as raw 0-65535 (16-bit) in the state
-    file written by --onevent. Observer maps to 0-100 percent."""
+    """librespot writes its volume as raw 0-65535."""
     state = write_librespot_state(
-        tmp_path / "librespot.state.env", volume=32768,  # ~50%
+        tmp_path / "librespot.state.env", volume=32768,
     )
     obs = VolumeObserver(
         _FakeCoordinator(),
         librespot_state_path=str(state),
     )
     pct = await obs._read_spotify_percent()
-    # 32768/65535 ≈ 0.5000076... → 50% rounded
     assert pct == 50
 
 
 async def test_read_spotify_percent_handles_missing_state_file(tmp_path, caplog):
-    """No state file (librespot hasn't fired any event yet) → None.
-    Expected until first Spotify play, and polled at 1 Hz — must not log."""
+    """librespot writes no file before its first event, and the 1 Hz poll must not log
+    until then."""
     obs = VolumeObserver(
         _FakeCoordinator(),
         librespot_state_path=str(tmp_path / "missing.env"),
@@ -113,8 +108,6 @@ async def test_read_spotify_percent_handles_missing_state_file(tmp_path, caplog)
 
 
 async def test_read_spotify_percent_handles_missing_volume_key(tmp_path):
-    """State file present but no volume key (e.g. only track_id was
-    captured) → None."""
     state = write_librespot_state(
         tmp_path / "librespot.state.env", track_id="spotify:track:X",
     )
@@ -123,9 +116,6 @@ async def test_read_spotify_percent_handles_missing_volume_key(tmp_path):
         librespot_state_path=str(state),
     )
     assert await obs._read_spotify_percent() is None
-
-
-# ---------- Bluetooth phone volume ----------------------------------------
 
 
 _PHONE_PCM = "/org/bluealsa/hci0/dev_AA_BB_CC_DD_EE_FF/a2dpsnk/source"
@@ -408,14 +398,10 @@ async def test_only_a_move_up_of_the_phone_ends_a_mute(tmp_path):
     assert coord.get_volume_state().effective_percent == 15
 
 
-# ---------- _maybe_observe filtering --------------------------------------
-
-
 @pytest.mark.parametrize(
     ("values", "expected"),
     [
-        # First observation per source propagates — the source's reality on
-        # first contact is what listening_level should reflect.
+        # The first reading of a source is its truth, so it goes through.
         ((40.0,), [40.0]),
         ((40.0, 40.2), [40.0]),          # < 0.5 unit drift is polling churn
         ((40.0, 45.0), [40.0, 45.0]),
@@ -432,7 +418,6 @@ async def test_maybe_observe_propagates_only_real_change(values, expected):
 
 
 async def test_maybe_observe_same_zero_again_for_new_mute_revision():
-    """A second mute token must cross the observer even if Spotify stayed 0."""
     coord = _FakeCoordinator()
     obs = VolumeObserver(coord, librespot_state_path="/nonexistent.env")
 
@@ -448,7 +433,6 @@ async def test_maybe_observe_same_zero_again_for_new_mute_revision():
 
 
 async def test_maybe_observe_retries_declined_unchanged_value():
-    """Declined policy input is not cached as if it became canonical truth."""
     coord = _FakeCoordinator()
     coord.accept_observations = False
     obs = VolumeObserver(coord, librespot_state_path="/nonexistent.env")
@@ -477,9 +461,7 @@ async def test_maybe_observe_retries_declined_unchanged_value():
 async def test_a_held_fader_holds_back_a_nonzero_reading(
     fader_hold, source, hold, value, forwarded,
 ):
-    """jasper-mux gets no MEASURE_PAUSE, so the hold stands in for it: a
-    non-zero reading waits, uncached, while a measurement holds the fader
-    (ADR-0455)."""
+    """jasper-mux gets no MEASURE_PAUSE, so the hold stands in for it (ADR-0455)."""
     fader_hold["hold"] = hold
     coord = _FakeCoordinator()
     obs = VolumeObserver(coord, librespot_state_path="/nonexistent.env")
@@ -492,12 +474,11 @@ async def test_a_held_fader_holds_back_a_nonzero_reading(
     assert coord.observed == [(source, value)]
 
 
-# ---------- the USB host's slider (ADR-0513) --------------------------------
+# The USB host's slider: ADR-0513.
 
 
 async def test_a_host_move_lands_once_when_usb_becomes_active(tmp_path):
-    """A move waits for USB. After it has landed, USB starting again must not
-    undo a level that someone set since."""
+    """USB starting again must not undo a level that someone set since."""
     backend = _FakeBackend(active={"aplactive": True})
     coord, cam, _ = _coord(tmp_path, backend=backend, level=30)
     obs = VolumeObserver(coord, librespot_state_path="/nonexistent.env")
@@ -567,9 +548,6 @@ async def test_a_waiting_host_move_is_forgotten_with_its_mixer():
     assert coord.observed == []
 
 
-# ---------- full tick -------------------------------------------------------
-
-
 @pytest.mark.parametrize(
     ("active", "expected_observed"),
     [
@@ -586,7 +564,7 @@ async def test_tick_observes_only_the_active_source(
     """See ADR-0206."""
     coord = _FakeCoordinator(active=active)
     state = write_librespot_state(
-        tmp_path / "librespot.state.env", volume=65535,  # 100%
+        tmp_path / "librespot.state.env", volume=65535,
     )
     obs = VolumeObserver(coord, librespot_state_path=str(state))
     obs.note_bluetooth_volume(_PHONE_PCM, 64)
@@ -614,11 +592,10 @@ async def test_a_bluetooth_volume_does_not_wait_for_the_poll():
 
 
 async def test_tick_forwards_same_value_on_source_activation(tmp_path):
-    """Reactivating Spotify at the same cached percent must still reach
-    the coordinator so a degraded push guard can be cleared."""
+    """The coordinator needs it to clear a degraded push guard."""
     coord = _FakeCoordinator(active=Source.SPOTIFY)
     state = write_librespot_state(
-        tmp_path / "librespot.state.env", volume=65535,  # 100%
+        tmp_path / "librespot.state.env", volume=65535,
     )
     obs = VolumeObserver(coord, librespot_state_path=str(state))
     obs._last_active_source = Source.AIRPLAY
@@ -630,7 +607,6 @@ async def test_tick_forwards_same_value_on_source_activation(tmp_path):
 
 
 async def test_tick_calls_reconciler_every_tick(tmp_path):
-    """Self-healing convergence runs on every tick."""
     coord = _FakeCoordinator(active=Source.IDLE)
     obs = VolumeObserver(
         coord,
@@ -646,9 +622,7 @@ async def test_tick_calls_reconciler_every_tick(tmp_path):
 
 
 async def test_tick_continues_when_reconciler_raises(tmp_path, caplog):
-    """The reconciler is supposed to swallow internally, but if a
-    future bug makes it raise the observer must keep running —
-    observation is the more important responsibility."""
+    """Observation matters more than the reconciler."""
     import logging
 
     class _BrokenCoord(_FakeCoordinator):
@@ -662,7 +636,6 @@ async def test_tick_continues_when_reconciler_raises(tmp_path, caplog):
     )
 
     caplog.set_level(logging.WARNING, logger="jasper.volume.volume_observers")
-    # Must not raise out of _tick.
     await obs._tick()
     assert any(
         "reconciler raised" in r.message for r in caplog.records
@@ -672,10 +645,8 @@ async def test_tick_continues_when_reconciler_raises(tmp_path, caplog):
 async def test_tick_failure_speaks_on_its_edges_not_every_second(
     tmp_path, caplog,
 ):
-    """A daemon that stays down would otherwise be 3,600 WARN lines an hour at
-    POLL_INTERVAL_SEC. One line opens the fault, one closes it and says how
-    long it held. Delete with the events.
-    """
+    """A daemon that stays down would write 3,600 WARN lines an hour at
+    POLL_INTERVAL_SEC. Delete with the events."""
     import logging
 
     caplog.set_level(logging.INFO, logger="jasper.volume.volume_observers")

@@ -38,7 +38,7 @@ def _resolve_systemd_unit_env(
     unit_text: str,
     env_files: dict[str, str],
 ) -> dict[str, str]:
-    """Resolve the unit's Environment* directives in declaration order."""
+    """systemd applies Environment* directives in declaration order."""
     env: dict[str, str] = {}
     for raw in unit_text.splitlines():
         line = raw.strip()
@@ -60,9 +60,6 @@ def _resolve_systemd_unit_env(
 
 
 def test_every_single_dac_profile_renders_raw_hw_with_no_plug():
-    """Every registered DAC profile renders `outputd_dac` as a raw `type hw`
-    block, never `type plug` — structurally, so the loop covers any future
-    DAC profile automatically."""
     render_lib = REPO / "deploy" / "lib" / "jasper-asound-render.sh"
     for profile in dac.all_profiles():
         env = os.environ.copy()
@@ -107,9 +104,8 @@ def _bash_function(path: Path, name: str) -> str:
 
 
 def test_the_boot_pin_resolves_its_card_at_runtime():
-    """The boot pin carries no card id baked in at install time: it reads
-    the card off the reconciler's record, and is ordered after alsa-restore
-    so a restored snapshot cannot outrun the pin."""
+    """The pin reads the card off the reconciler's record. It runs after
+    alsa-restore, so that a restored snapshot cannot outrun it."""
     init_unit = (REPO / "deploy" / "systemd" / "jasper-dac-init.service").read_text()
     assert "ExecStart=/usr/local/bin/jasper-dac-init\n" in init_unit
     assert "After=sound.target alsa-restore.service" in init_unit
@@ -154,9 +150,8 @@ def test_audio_hardware_reconciler_is_installed_and_udev_triggered():
     assert "jasper-dac-init.service" not in before_line
     assert 'ACTION=="add|remove|change", SUBSYSTEM=="sound", KERNEL=="controlC*"' in rule
     assert 'ENV{SYSTEMD_WANTS}+="jasper-audio-hardware-reconcile.service"' in rule
-    # The kernel prints the USB uevent as `PRODUCT=%x/%x/%x`, so the vendor id
-    # arrives unpadded: a second `05ac` spelling matches nothing and only
-    # doubles the RUN if the format ever changes under it.
+    # The kernel prints the USB uevent as `PRODUCT=%x/%x/%x`, so the vendor id is
+    # unpadded: a `05ac` spelling matches nothing.
     apple_matches = [
         line
         for line in rule.splitlines()
@@ -171,8 +166,6 @@ def test_audio_hardware_reconciler_is_installed_and_udev_triggered():
     assert "--no-block start jasper-audio-hardware-reconcile.service" in hotplug
     assert "event=audio_hardware_hotplug.reconcile_requested" in hotplug
     assert "/usr/local/sbin/jasper-audio-hardware-reconcile --reason install" in install_sh
-    # The cutover gate is width-aware and shared by the composite + single
-    # active paths.
     assert "active_graph_width_out_of_range" in outputd_active_lane
 
 
@@ -207,10 +200,7 @@ def test_voice_tts_socket_resolves_fanin_solo_and_outputd_when_bonded(monkeypatc
 
 
 def test_fanin_tts_socket_default_matches_the_python_constant():
-    """fan-in bakes its assistant-TTS socket path as a Rust default; every
-    Python consumer resolves ``jasper.fanin.tts_routing.FANIN_TTS_SOCKET``. Rust owns
-    the value and Python mirrors it, so the two owners are compared here once.
-    """
+    """Rust owns the socket path; Python mirrors it."""
     config_rs = (REPO / "rust" / "jasper-fanin" / "src" / "config.rs").read_text()
     assert f'"{FANIN_TTS_SOCKET}"' in config_rs, (
         f"jasper-fanin no longer defaults its TTS socket to {FANIN_TTS_SOCKET} "
@@ -221,7 +211,7 @@ def test_fanin_tts_socket_default_matches_the_python_constant():
 def test_camilla_outputd_config_declares_outputd_lane():
     cutover = (REPO / "deploy" / "camilladsp" / "outputd-cutover.yml").read_text()
     camilla_unit = (REPO / "deploy" / "systemd" / "jasper-camilla.service").read_text()
-    # Ring B: the one lane outputd reads (ADR-0100).
+    # Ring B. See ADR-0100.
     assert 'device: "jts_ring_playback"' in cutover
     assert 'volume_limit: 0.0' in cutover
     # outputd's OWN statefile, never /var/lib/camilladsp/statefile.yml.
@@ -229,7 +219,6 @@ def test_camilla_outputd_config_declares_outputd_lane():
 
 
 def _emit_shipped_cutover_config(monkeypatch, tmp_path) -> str:
-    """Render the shipped wide ring graph."""
     monkeypatch.setattr("jasper.platform.env_load.FANIN_ENV_PATH", str(tmp_path / "fanin.env"))
     monkeypatch.setattr("jasper.platform.env_load.BASE_ENV_PATH", str(tmp_path / "jasper.env"))
     monkeypatch.setenv("JASPER_OUTPUT_TOPOLOGY_PATH", str(tmp_path / "topology.json"))
@@ -268,20 +257,11 @@ def test_shipped_cutover_seed_declares_the_current_program_lane_width(
 
 
 def test_shipped_cutover_seed_is_byte_identical_to_the_emitter(monkeypatch, tmp_path):
-    """The shipped fallback must equal the emitter's own bytes, in full.
+    """install.sh always re-renders this file, so only a reader, or a box whose
+    render step failed, sees the checked-in copy.
 
-    The field-by-field check above only pins the ``devices:`` block. Nothing
-    pinned ``filters:``/``mixers:``/``pipeline:`` or the header comment, so
-    #4369's header reword drifted from this file unnoticed and the emitter's
-    filter chain (every `sound_*` identity stage, kept present so a live EQ
-    patch never needs a pipeline reload) is not in the shipped copy at all.
-    install.sh always re-renders this file at deploy time (`_render_
-    outputd_cutover_configs`), so a real box never plays the shipped bytes —
-    but the checked-in copy is what a reader, or a box whose render step
-    failed, actually sees. Regenerate deliberately, after review, with a
-    fanin.env/jasper.env/topology pointed at absent paths — NOT a bare call —
-    so a regen on a roleful box cannot bake that box's wire format or saved
-    topology (its mutes) into the shipped seed::
+    To regenerate it, point the env files and the topology at absent paths, or a
+    roleful box would bake its own wire format and mutes into the seed::
 
         PYTHONPATH=$PWD .venv/bin/python -c \\
             "import os; \\
@@ -301,9 +281,7 @@ def test_shipped_cutover_seed_is_byte_identical_to_the_emitter(monkeypatch, tmp_
 def _run_ensure_outputd_camilla_statefile(
     tmp_path, *, graph_output: str, graph_status: int = 0, restart_knob: str = "0",
 ) -> tuple[subprocess.CompletedProcess[str], list[str], list[str]]:
-    """Run install.sh's statefile step with its graph command stubbed out.
-
-    """
+    """Run install.sh's statefile step with its graph command stubbed out."""
     workdir = tmp_path / f"run{sum(1 for _ in tmp_path.iterdir())}"
     workdir.mkdir()
     _systemctl, systemctl_log = fake_systemctl(workdir)
@@ -366,7 +344,6 @@ def test_install_seeds_the_separate_outputd_statefile_through_the_runtime_contra
 
 
 def test_install_restarts_camilla_only_when_it_repaired_the_statefile(tmp_path):
-    """The repair bounce is opt-in and conditional on an actual write."""
     def bounces(*, written: str, knob: str) -> list[str]:
         return _run_ensure_outputd_camilla_statefile(
             tmp_path, graph_output=f"statefile written: {written}", restart_knob=knob,
