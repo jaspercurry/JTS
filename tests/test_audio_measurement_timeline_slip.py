@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The sub-sample timeline-slip detector: sensitivity, floor, and its limits."""
 from __future__ import annotations
 
 import numpy as np
@@ -16,25 +15,21 @@ from jasper.audio_measurement.timeline_slip import (
     slip_rejects_capture,
 )
 
-# The interleaved MEASURE layout this detector exists for: w1 t1 w2 t2 w3 t3
-# (design 5.4 / #1668's N=3), at the composer's own geometry -- 2 s guard,
-# 4 s woofer, 3 s tweeter, ~1 s MESM gaps -- rounded to whole samples at
-# 48 kHz. Exact spacing is not load-bearing; the interleave is.
+# The interleaved MEASURE layout, in samples at 48 kHz: 2 s guard, 4 s woofer, 3 s
+# tweeter, ~1 s gaps. The interleave matters, the exact spacing does not.
 _ROLES = ("woofer", "tweeter", "woofer", "tweeter", "woofer", "tweeter")
 _STARTS = (96_000, 336_000, 528_000, 768_000, 960_000, 1_200_000)
 
-# A REAL physical offset between the drivers, which the role constants must
-# absorb rather than report as a slip. ~0.6 ms is an ordinary two-way value.
+# Samples. ~0.6 ms between the drivers is an ordinary two-way value, not a slip.
 _ACOUSTIC = {"woofer": 40.0, "tweeter": 11.0}
 
-# Ordinary mic-vs-playback clock offset; the Stage-0 bank measured +32 ppm on
-# this rig class, so drift is modelled at that scale rather than at zero.
+# Mic-vs-playback clock offset: +32 ppm was measured on this rig class.
 _EPSILON = 32e-6
 
-#: The hardware operating point, established by the calibration test below.
+# Locate noise on the hardware, in samples; the calibration test below ties it down.
 _HARDWARE_SD = 0.10
 
-#: D7's measured range for the shipped spread statistic on 28 real captures.
+# The shipped spread statistic's range on 28 real captures, in samples.
 _D7_SPREAD_MIN, _D7_SPREAD_MAX = 0.038, 0.299
 
 
@@ -46,7 +41,6 @@ def _capture(
     seed: int = 0,
     epsilon: float = _EPSILON,
 ) -> tuple[tuple[int, ...], tuple[float, ...], tuple[str, ...]]:
-    """Synthesize one capture's located positions."""
     rng = np.random.default_rng(seed)
     located = []
     for index, (start, role) in enumerate(zip(_STARTS, _ROLES)):
@@ -76,11 +70,6 @@ def _spread_statistic(located: tuple[float, ...]) -> float:
     return worst
 
 
-# --------------------------------------------------------------------------- #
-# calibration: what does the battery's "sd" mean in hardware terms?
-# --------------------------------------------------------------------------- #
-
-
 def test_simulated_noise_reproduces_the_hardware_statistic():
     """Anchor the battery to hardware before reading anything off it."""
     values = []
@@ -92,26 +81,17 @@ def test_simulated_noise_reproduces_the_hardware_statistic():
         f"simulated spread mean {values.mean():.3f} no longer sits inside "
         f"D7's measured hardware range {_D7_SPREAD_MIN}-{_D7_SPREAD_MAX}"
     )
-    # The observed hardware MAX should sit inside this distribution's body,
-    # not out on a tail the simulation never reaches.
+    # The hardware maximum must sit inside this distribution, not past its tail.
     assert np.percentile(values, 99) > _D7_SPREAD_MAX * 0.7
 
 
-# --------------------------------------------------------------------------- #
-# positive controls: the things that must never be called a slip
-# --------------------------------------------------------------------------- #
-
-
 def test_clean_capture_is_not_rejected():
-    """An honest capture, with real drift and a real driver offset, resolves
-    no slip."""
     fit = _fit(noise_sd=_HARDWARE_SD, seed=11)
     assert fit.resolvable
     assert not slip_rejects_capture(fit)
 
 
 def test_real_driver_delay_is_absorbed_not_reported():
-    """A genuine woofer-vs-tweeter offset is physics, never a slip."""
     starts, located, roles = _capture(noise_sd=0.0)
     inflated = tuple(
         value + (96.0 if role == "woofer" else 0.0)
@@ -121,8 +101,7 @@ def test_real_driver_delay_is_absorbed_not_reported():
 
 
 def test_pure_clock_drift_is_not_a_slip():
-    """Drift is a slope, a slip is a step; a steep but honest slope must not
-    trip the gate."""
+    """Drift is a slope, a slip is a step."""
     assert not slip_rejects_capture(
         _fit(noise_sd=0.05, epsilon=400e-6, seed=5)
     )
@@ -138,7 +117,6 @@ def test_pure_clock_drift_is_not_a_slip():
     ],
 )
 def test_false_rejection_rate_on_clean_captures(noise_sd, max_false_rejection_pct):
-    """THE floor measurement, and the D7 lesson encoded as a bound."""
     rejected = 0
     worst = 0.0
     for seed in range(1000):
@@ -154,30 +132,20 @@ def test_false_rejection_rate_on_clean_captures(noise_sd, max_false_rejection_pc
     )
 
 
-# --------------------------------------------------------------------------- #
-# detection
-# --------------------------------------------------------------------------- #
-
-
 @pytest.mark.parametrize("step", [2.0, -2.0, 7.0, -7.0])
 @pytest.mark.parametrize("cut", [1, 2, 3, 4, 5])
 def test_detects_slips_at_every_interior_cut(step, cut):
-    """A slip must be caught wherever in the program it lands — between two
-    per-driver segments is exactly the case that biases the woofer-vs-tweeter
-    comparison the M*C/P composition trusts."""
+    """Between two per-driver segments a slip biases the woofer-vs-tweeter comparison."""
     fit = _fit(step=step, cut=cut, noise_sd=_HARDWARE_SD, seed=3)
     assert slip_rejects_capture(fit), (
         f"missed a {step:+g}-sample slip at cut {cut}: "
         f"step={fit.step_samples:.3f} rss_ratio={fit.rss_ratio:.3f}"
     )
-    # MAGNITUDE only — the sign is not recoverable at even cuts; see
-    # test_slip_location_and_sign_are_ambiguous_at_even_cuts for the measured
-    # attribution table and why the gate is unaffected by it.
+    # The sign is not recoverable at even cuts: see the next test.
     assert abs(fit.step_samples) == pytest.approx(abs(step), abs=0.5)
 
 
 def test_slip_location_and_sign_are_ambiguous_at_even_cuts():
-    """The attribution limit, measured and pinned rather than discovered later."""
     def attribution(cut: int) -> float:
         agree = total = 0
         for seed in range(200):
@@ -207,7 +175,6 @@ def test_slip_location_and_sign_are_ambiguous_at_even_cuts():
     ],
 )
 def test_detects_the_two_real_stage0_slips(step, label):
-    """The two silent USB slips the Stage-0 bank actually recorded."""
     detected = sum(
         slip_rejects_capture(
             _fit(step=step, cut=2, noise_sd=_HARDWARE_SD, seed=seed)
@@ -220,7 +187,6 @@ def test_detects_the_two_real_stage0_slips(step, label):
 
 
 def test_one_sample_slip_is_honestly_out_of_reach():
-    """The declared LIMIT, pinned so it cannot be quietly overclaimed."""
     detected = sum(
         slip_rejects_capture(
             _fit(step=1.0, cut=2, noise_sd=_HARDWARE_SD, seed=seed)
@@ -234,15 +200,8 @@ def test_one_sample_slip_is_honestly_out_of_reach():
     )
 
 
-# --------------------------------------------------------------------------- #
-# controls on the harness itself
-# --------------------------------------------------------------------------- #
-
-
 def test_detection_control_pair_shares_everything_but_the_step():
-    """The no-op control: same geometry, same seed, same noise — the ONLY
-    difference is the step. If this pair ever agrees, the batteries above are
-    measuring their own scaffolding rather than the detector."""
+    """If the pair agrees, the tests above measure their own scaffolding."""
     common = dict(cut=2, noise_sd=_HARDWARE_SD, seed=42)
     assert not slip_rejects_capture(_fit(step=0.0, **common))
     assert slip_rejects_capture(_fit(step=3.0, **common))
@@ -266,8 +225,7 @@ def test_parallel_sequence_lengths_are_enforced():
 
 
 def test_both_admission_rules_are_required():
-    """Size alone must not reject: a step-sized wobble that explains nothing
-    is the false positive the RSS ratio exists to stop."""
+    """The RSS ratio stops a step-sized wobble that explains nothing."""
     assert not slip_rejects_capture(
         TimelineStepFit(
             step_samples=5.0, cut_index=2, rss_ratio=0.9, resolvable=True

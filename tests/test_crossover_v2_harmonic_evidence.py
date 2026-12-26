@@ -2,8 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The H2/H3 reading: what a take banks, what the view refuses, and what the packet says."""
-
 from __future__ import annotations
 
 import json
@@ -52,26 +50,18 @@ ORDERS = (2, 3)
 _ROLE_BANDS = (RoleBand("woofer", 0, FrequencyBand(150.0, 4000.0)), RoleBand("tweeter", 1, FrequencyBand(1600.0, 20000.0)))
 
 
-# --------------------------------------------------------------------------- #
-# fixtures — a bundle, a reading, and a banked take
-# --------------------------------------------------------------------------- #
-
-
 def _beside(session: Path, name: str) -> Path:
-    """Where ``name`` files beside this bundle's round (ADR-0346)."""
+    """See ADR-0346."""
     return view_path(round_inputs(session), name)
 
 
 def _bundle_dir(tmp_path: Path) -> Path:
-    """Where :func:`_bundle` puts the bundle: nested under a bank root's
-    ``bundle/`` so ``view_path`` resolves beside the round (ADR-0346)
-    instead of falling back to the caller's cwd.
-    """
+    """Nested under a bank root's ``bundle/`` so that ``view_path`` resolves beside the round, not to
+    the caller's cwd (ADR-0346)."""
     return tmp_path / "bank" / "bundle" / "session"
 
 
 def _bundle(tmp_path: Path, *, harmonics: dict[str, Any] | None = None) -> Path:
-    """A commissioning bundle on disk, in the real tree shape."""
     session = _bundle_dir(tmp_path)
     round_dir = session / "evidence/v1/artifacts/crossover_v2/cap_TESTONLY"
     round_dir.mkdir(parents=True)
@@ -92,7 +82,6 @@ def _reading(
     f2: float = 4000.0,
     offset_db: float = 0.0,
 ) -> HarmonicReading:
-    """One real :class:`HarmonicReading` on a small synthetic grid."""
     meta = synchronized_sweep_metadata(
         f1=f1, f2=f2, duration_approx_s=1.0, sample_rate=48_000, amplitude_dbfs=-6.0
     )
@@ -111,8 +100,7 @@ def _reading(
             3: h3,
         },
         floor_relative_db={
-            # H2's floor sits 2 dB under its reading at 200 Hz (floor-limited)
-            # and far below everywhere else.
+            # H2's floor sits 2 dB under its reading at 200 Hz, far below it elsewhere.
             2: np.array([-52.0, -70.0, -75.0, -75.0, -75.0, -75.0]),
             3: np.array([-70.0, -70.0, -75.0, -75.0, np.nan, np.nan]),
         },
@@ -132,7 +120,6 @@ def _reading(
 
 
 def _artifact(n_roles: int = 1) -> dict[str, Any]:
-    """A filed view, built by the block the reading banks."""
     roles = [{**he._role_block("woofer", [_reading(), _reading(offset_db=0.6)], ORDERS),
               "wav_sha256_12": "abcdef012345"}]
     if n_roles > 1:
@@ -149,7 +136,6 @@ def _artifact(n_roles: int = 1) -> dict[str, Any]:
 
 
 def _program(branch: bool) -> ExcitationProgram:
-    """The shipped MEASURE program's shape, or a front-rear candidate-branch program."""
     if branch:
         targets = branch_target_ids_for("front_rear", _ROLE_BANDS)
         return build_branch_program(build_verify_program(
@@ -161,9 +147,7 @@ def _program(branch: bool) -> ExcitationProgram:
 
 
 def bank_driver_take(root: Path, monkeypatch: pytest.MonkeyPatch, *, branch: bool = False) -> tuple[Path, dict[str, Any]]:
-    """One per-driver take through the capture host, analysed from a recording
-    with a mild nonlinearity: a MEASURE take, or a candidate-branch take. Its
-    live bundle, and its banked record."""
+    """A per-driver take with a mild nonlinearity in its recording: its live bundle and record."""
     program = _program(branch)
     pcm = render_program_pcm(program).sum(axis=1) * 0.1
     signal = np.concatenate([np.zeros(24000), pcm + 0.5 * pcm ** 2 + 0.2 * pcm ** 3, np.zeros(24000)])
@@ -176,22 +160,15 @@ def bank_driver_take(root: Path, monkeypatch: pytest.MonkeyPatch, *, branch: boo
 
 @pytest.fixture(scope="module")
 def banked_takes(tmp_path_factory) -> dict[bool, tuple[Path, dict[str, Any]]]:
-    """A MEASURE take and a candidate-branch take, keyed by ``branch``."""
     with pytest.MonkeyPatch.context() as patch:
         return {branch: bank_driver_take(tmp_path_factory.mktemp("branch" if branch else "measure"), patch, branch=branch)
                 for branch in (False, True)}
 
 
 def _copied(banked: tuple[Path, dict[str, Any]], tmp_path: Path) -> tuple[Path, Path]:
-    """A copy of a banked take's bundle, and the path of its record in it."""
     bundle = shutil.copytree(banked[0], tmp_path / "bundle")
     record, = (bundle / record_path(row) for row, _ in measurement_documents(bundle))
     return bundle, record
-
-
-# --------------------------------------------------------------------------- #
-# the ticket — the not_evaluated row opens and closes
-# --------------------------------------------------------------------------- #
 
 
 def _harmonics(session: Path) -> dict[str, Any]:
@@ -219,7 +196,6 @@ def test_a_banked_reading_carries_the_rows(tmp_path):
 
 
 def test_a_banked_artifact_with_no_role_block_refuses_rather_than_reading_empty(tmp_path):
-    """A file present but empty is not a reading."""
     artifact = _artifact()
     artifact["roles"] = []
 
@@ -229,8 +205,7 @@ def test_a_banked_artifact_with_no_role_block_refuses_rather_than_reading_empty(
 
 @pytest.mark.parametrize("banked", ["[]", '["a list"]', '"a string"', "7"])
 def test_an_artifact_that_is_not_an_object_still_names_its_reason(tmp_path, banked):
-    """A file that PARSED into something that is not an object has an empty
-    read reason, because the read succeeded; the block must still name one."""
+    """The read succeeded, so it gives no reason; the block must still name one."""
     session = _bundle(tmp_path)
     _beside(session, HARMONICS_ARTIFACT).write_text(banked)
 
@@ -243,7 +218,6 @@ def test_an_artifact_that_is_not_an_object_still_names_its_reason(tmp_path, bank
 def test_an_artifact_naming_no_order_refuses_rather_than_publishing_undeclared(
     tmp_path, orders
 ):
-    """The one way this block could quietly break the rule it exists to keep."""
     artifact = _artifact()
     artifact["orders"] = orders
     block = _harmonics(_bundle(tmp_path, harmonics=artifact))
@@ -251,27 +225,21 @@ def test_an_artifact_naming_no_order_refuses_rather_than_publishing_undeclared(
     assert (block["status"], block["reason"]) == ("unavailable", "field_null")
 
 
-# --------------------------------------------------------------------------- #
-# the rows themselves
-# --------------------------------------------------------------------------- #
-
-
 def test_a_reading_past_an_orders_own_band_edge_is_null_not_a_number():
-    """NaN reaches JSON as null, because a number there would read as clean."""
+    """A number there would read as clean."""
     block = he._role_block("woofer", [_reading(), _reading(offset_db=0.4)], ORDERS)
     top = block["rows"][-1]
 
     assert top["hz"] == 2000.0
     assert top["h3_below_fundamental_db"] is None
     assert top["h3_floor_below_fundamental_db"] is None
-    # And the FLAG is null too, not False: "no clean point" must not read as
-    # "a point clear of the floor".
+    # Null too, not False: "no clean point" must not read as "clear of the floor".
     assert top["h3_floor_limited"] is None
     assert top["h2_below_fundamental_db"] is not None
 
 
 def test_a_spread_over_fewer_than_two_repeats_is_absent_not_zero():
-    """The cross-seat block's rule, kept: 0.0 would say the repeats agreed."""
+    """0.0 would say that the repeats agreed."""
     assert he._spread([]) is None
     assert he._spread([-50.0]) is None
     assert he._spread([float("nan"), -50.0]) is None
@@ -293,24 +261,19 @@ def test_a_point_is_floor_limited_by_majority_vote_of_the_repeats():
 
 
 def test_the_worst_point_refuses_when_nothing_clears_the_floor():
-    """An order buried in its own floor reports nothing, never the floor."""
     readings = [_reading(), _reading(offset_db=0.1)]
     for reading in readings:
-        # Bury H2 in its own floor everywhere. BOTH readings, because the vote
-        # below is a majority one — burying just the one would (correctly) be
-        # outvoted, which is what the next assertion exists to keep true.
+        # Both readings: the flag is a majority vote.
         reading.floor_relative_db[2][:] = reading.relative_db[2] + 1.0
     block = he._role_block("woofer", readings, ORDERS)
 
     assert block["worst"]["h2"] is None
     assert block["floor_limited_fraction"]["h2"] == 1.0
-    # H3 is untouched and still reports, so the refusal above is about H2's
-    # floor rather than about the block having given up on the whole capture.
+    # H3 still reports, so the refusal is about H2's floor.
     assert block["worst"]["h3"] is not None
 
 
 def test_two_captures_are_two_blocks_because_captures_are_poses(tmp_path):
-    """The reason the one spread above can be called random."""
     blocks = _harmonics(_bundle(tmp_path, harmonics=_artifact(n_roles=2)))["roles"]
 
     assert len(blocks) == 2
@@ -326,7 +289,7 @@ def test_a_null_reading_never_reaches_json_as_a_number():
 
 
 def test_a_median_over_nothing_is_nan_not_zero():
-    """A zero would be a reading; NaN becomes null, which is the honest answer."""
+    """A zero would be a reading; NaN becomes null."""
     assert math.isnan(he._median([]))
     assert math.isnan(he._median([float("nan")]))
     assert he._median([-50.0, -52.0, -54.0]) == -52.0
@@ -340,16 +303,9 @@ def test_the_orders_the_product_publishes_are_not_the_kernels_ceiling():
     assert he.HARMONIC_ORDERS is not deconv.DEFAULT_HARMONIC_ORDERS
 
 
-# --------------------------------------------------------------------------- #
-# what a take banks, and what the view reads of it
-# --------------------------------------------------------------------------- #
-
-
 @pytest.mark.parametrize("branch", [False, True], ids=["measure", "branch"])
 def test_a_driver_take_banks_the_reading_a_decode_of_its_recording_reads(banked_takes, tmp_path, capsys, branch):
-    """The capture host banks each role's pooled H2/H3 rows exactly as a fresh
-    decode of the take's recording reads them, at its analysis's anchors, drift
-    and calibration, and the view serves them with every recording gone."""
+    """The view then serves them with every recording gone."""
     live, document = banked_takes[branch]
     program = ExcitationProgram.from_dict(document["program"])
     (row, _), = measurement_documents(live)
@@ -388,14 +344,12 @@ def test_a_driver_take_banks_the_reading_a_decode_of_its_recording_reads(banked_
                               downstream_gain_db=-20.0, channels=2),
 ], ids=["summed", "level_probe"])
 def test_a_take_with_no_per_driver_sweep_or_a_level_probe_banks_no_reading(program):
-    """Only a program that plays per-driver sweeps banks a reading (ADR-0394),
-    and nothing else of the analysis is read."""
+    """See ADR-0394."""
     assert he.distortion_evidence(program, None, np.zeros(8), None) is None
 
 
 def test_a_take_without_a_reading_is_refused_by_its_reason_beside_the_takes_that_read(banked_takes, tmp_path):
-    """A take whose analysis failed, or whose reading banked a gap, is listed
-    with its reason; a take whose program banks no reading is passed over."""
+    """A take whose program banks no reading is passed over, not refused."""
     bundle, record = _copied(banked_takes[False], tmp_path)
     document = json.loads(record.read_text())
     analysis = document["analysis"]
@@ -413,7 +367,7 @@ def test_a_take_without_a_reading_is_refused_by_its_reason_beside_the_takes_that
 
 
 def test_a_round_whose_takes_all_refuse_for_different_reasons_holds_no_take_the_view_can_read(banked_takes, tmp_path):
-    """One code for a round with no take a view can read (ADR-0404)."""
+    """See ADR-0404."""
     bundle, record = _copied(banked_takes[False], tmp_path)
     document = json.loads(record.read_text())
     failed = {key: value for key, value in document.items() if key not in {"analysis", "curves"}}
@@ -447,8 +401,7 @@ def test_a_take_banked_before_its_reading_refuses_the_view_by_that_field(banked_
     ({"session_volume_db": None}, {"status": "unknown", "effective_peak_dbfs": None, "reason": "session_volume_unrecorded"}),
 ])
 def test_a_measure_takes_drive_rests_on_its_recorded_volume_checked_by_the_readback(banked_takes, tmp_path, provenance, drive):
-    """The id does not prove a recorded session volume (#5012): the drive says it is
-    recorded, and a fader readback that disagrees withholds it."""
+    """The id does not prove a recorded session volume (#5012)."""
     bundle, record = _copied(banked_takes[False], tmp_path)
     document = json.loads(record.read_text())
     document["provenance"].update(provenance)
@@ -461,8 +414,7 @@ def test_a_measure_takes_drive_rests_on_its_recorded_volume_checked_by_the_readb
 
 
 def test_instruments_read_a_fresh_bank_in_either_order(tmp_path, capsys, monkeypatch):
-    """A view is a function of the takes (ADR-0346): it files beside the round,
-    and the round's evidence and the fingerprint a prescription answers stay put."""
+    """A view is a function of the takes (ADR-0346): the round's evidence and fingerprint stay put."""
     session, record = bank_driver_take(tmp_path, monkeypatch)
     positions = next(session.rglob("positions"))
     feature, feature_positions = feature_bundle(tmp_path / "feature", _resonant_ir(3.0), phases=("lateral",),
