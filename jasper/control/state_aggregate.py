@@ -17,6 +17,7 @@ from typing import Any, Callable, Sequence, TypeVar
 
 from ..accessories import status as accessory_status
 from ..active_speaker.audition import audition_summary
+from jasper.camilla.client import primary_controller
 from jasper.platform.json_fields import as_mapping
 from jasper.output.classify import load_state as load_output_hardware_state
 from ..active_speaker.setup_status import read_active_speaker_setup_status
@@ -219,9 +220,7 @@ def _round_levels(levels: Sequence[float] | None) -> list[float | None] | None:
     return [_round_db(v) for v in levels]
 
 
-async def _camilla_status(*, host: str, port: int) -> dict[str, Any]:
-    from jasper.camilla.client import CamillaController  # lazy: test patch boundary (tests/test_control_server_system.py)
-
+async def _camilla_status() -> dict[str, Any]:
     status: dict[str, Any] = {
         "main_volume_db": None,
         "playback_rms_dbfs": None,
@@ -230,23 +229,15 @@ async def _camilla_status(*, host: str, port: int) -> dict[str, Any]:
         "active_config_path": None,
     }
 
-    async def _no_config_path() -> None:
-        return None
-
     try:
-        cam = CamillaController(host=host, port=port)
-        config_path_probe = (
-            cam.get_config_file_path(best_effort=True)
-            if hasattr(cam, "get_config_file_path")
-            else _no_config_path()
-        )
+        cam = primary_controller()
         vol, rms, peak, clipped, active_config_path = await asyncio.wait_for(
             asyncio.gather(
                 cam.get_volume_db(best_effort=True),
                 cam.get_playback_rms_all(best_effort=True),
                 cam.get_playback_peak_all(best_effort=True),
                 cam.get_clipped_samples(best_effort=True),
-                config_path_probe,
+                cam.get_config_file_path(best_effort=True),
             ),
             timeout=_CAMILLA_PROBE_TIMEOUT_SEC,
         )
@@ -302,8 +293,6 @@ def speaker_name_section() -> dict[str, Any]:
 
 async def get_state(
     *,
-    camilla_host: str,
-    camilla_port: int,
     voice_socket_path: str,
     voice_socket_command: Callable[..., Any] = voice_socket_command,
     mux_socket_command: Callable[..., Any] = mux_socket_command,
@@ -337,7 +326,7 @@ async def get_state(
     try:
         gathered = await asyncio.wait_for(
             asyncio.gather(
-                _camilla_status(host=camilla_host, port=camilla_port),
+                _camilla_status(),
                 _voice_status(voice_socket_command, voice_socket_path),
                 local_status_json(FANIN_STATUS_SOCKET),
                 outputd_status(local_status_json=local_status_json),

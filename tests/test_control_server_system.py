@@ -71,7 +71,7 @@ def serve():
     servers = []
 
     def start(**options) -> str:
-        server = ThreadingHTTPServer(("127.0.0.1", 0), _make_handler("127.0.0.1", 1234, "/nonexistent.sock", **options))
+        server = ThreadingHTTPServer(("127.0.0.1", 0), _make_handler("/nonexistent.sock", **options))
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         servers.append((server, thread))
@@ -527,7 +527,7 @@ async def test_a_probe_past_its_own_ceiling_fails_the_aggregate_loudly(monkeypat
     monkeypatch.setattr(state_aggregate, "_CAMILLA_PROBE_TIMEOUT_SEC", 30.0)
     monkeypatch.setattr(state_aggregate, "_STATE_AGGREGATE_BUDGET_SEC", 0.1)
     with caplog.at_level("WARNING", logger="jasper.control.state_aggregate"), pytest.raises(asyncio.TimeoutError):
-        await state_aggregate.get_state(camilla_host="127.0.0.1", camilla_port=1234, voice_socket_path="/nonexistent.sock")
+        await state_aggregate.get_state(voice_socket_path="/nonexistent.sock")
     assert event_records(caplog, "state.aggregate_timeout")
 
 

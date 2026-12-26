@@ -30,6 +30,7 @@ from jasper.voice.tts_playout import TtsPlayout
 from jasper.voice.assistant_loudness import active_voice_identity, ensure_seed_profile
 from jasper.camilla.client import (
     CamillaController,
+    primary_controller,
     set_canonical_target_db_provider,
 )
 from .config import Config, VoiceConfigError, VoiceProviderNotConfigured
@@ -873,7 +874,7 @@ async def run() -> None:
         # No release registered: the controller caches its websocket for the
         # process lifetime by design, and close() can spend
         # CAMILLA_ATTEMPT_BUDGET_S on a wedged socket during shutdown.
-        camilla = CamillaController(cfg.camilla_host, cfg.camilla_port)
+        camilla = primary_controller()
         renderer = RendererClient(
             librespot_state_path=cfg.librespot_state_path,
         )

@@ -448,8 +448,6 @@ async def test_state_aggregate_probes_both_daemon_control_sockets(
     monkeypatch.setattr(asyncio, "create_subprocess_shell", record_spawn)
     monkeypatch.setenv("JASPER_VOLUME_STATE_PATH", str(tmp_path / "volume.json"))
     await state_aggregate.get_state(
-        camilla_host="127.0.0.1",
-        camilla_port=1234,
         voice_socket_path=str(tmp_path / "voice.sock"),
         voice_socket_command=no_status,
         mux_socket_command=no_status,
@@ -508,8 +506,6 @@ async def _state_payload(monkeypatch, tmp_path, **overrides):
 
     monkeypatch.setenv("JASPER_VOLUME_STATE_PATH", str(tmp_path / "volume.json"))
     return await state_aggregate.get_state(**{
-        "camilla_host": "127.0.0.1",
-        "camilla_port": 1234,
         "voice_socket_path": str(tmp_path / "voice.sock"),
         "voice_socket_command": no_status,
         "mux_socket_command": no_status,

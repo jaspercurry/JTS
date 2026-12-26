@@ -323,8 +323,6 @@ class SystemRoutes(ControlHandlerMixin):
             return self._state_response_cache.get_or_compute(
                 lambda: asyncio.run(
                     state_aggregate.get_state(
-                        camilla_host=self._camilla_host,
-                        camilla_port=self._camilla_port,
                         voice_socket_path=self._voice_socket_path,
                         audio_health_snapshot=(
                             None if self._audio_health_sampler is None

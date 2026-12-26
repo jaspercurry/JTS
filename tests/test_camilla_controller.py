@@ -153,6 +153,10 @@ def test_primary_controller_defaults_and_honors_env(monkeypatch):
     assert overridden._host == "10.0.0.8"
     assert overridden._port == 1288
 
+    for unusable in ("", "camilla", "0", "65536"):
+        monkeypatch.setenv("JASPER_CAMILLA_PORT", unusable)
+        assert primary_controller()._port == 1234
+
 
 def test_crossover_controller_honors_env_overrides(monkeypatch):
     monkeypatch.setenv("JASPER_CAMILLA2_HOST", "10.0.0.9")

@@ -23,6 +23,7 @@ from jasper.camilla.config_contract import (
     check_volume_limit_file,
 )
 from jasper.camilla.emit import DEFAULT_VOLUME_LIMIT_DB
+from jasper.platform.env_load import bounded_env_int
 from jasper.platform.log_event import log_event
 from jasper.camilla.volume_latch import (
     READBACK_TOLERANCE_DB,
@@ -978,7 +979,7 @@ class CamillaController:
 
 def _primary_endpoint() -> tuple[str, int]:
     return (os.environ.get("JASPER_CAMILLA_HOST", "127.0.0.1"),
-            int(os.environ.get("JASPER_CAMILLA_PORT", DEFAULT_CAMILLA_PORT)))
+            bounded_env_int("JASPER_CAMILLA_PORT", DEFAULT_CAMILLA_PORT, lo=1, hi=65535))
 
 
 def primary_controller() -> CamillaController:

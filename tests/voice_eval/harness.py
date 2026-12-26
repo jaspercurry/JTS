@@ -22,7 +22,7 @@ from typing import Literal
 
 from jasper.tools.transit_pack import active_transit
 from jasper.voice.mic_capture import MicCapture
-from jasper.camilla.client import CamillaController
+from jasper.camilla.client import primary_controller
 from jasper.voice.config import Config
 from jasper.tools.google_creds import build_google_clients
 from jasper.tools.google_routes import build_google_routes_client
@@ -125,7 +125,7 @@ def _build_test_registry(
         logger.warning("voice-eval: spotify router build failed: %r", e)
         router = None
     volume_coordinator = VolumeCoordinator(
-        camilla=CamillaController(cfg.camilla_host, cfg.camilla_port),
+        camilla=primary_controller(),
         persistence=volume_persistence,
         backend=renderer,
         spotify_router=router,

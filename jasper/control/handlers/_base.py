@@ -9,36 +9,26 @@ from __future__ import annotations
 
 import contextlib
 import logging
-import sys
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
-from jasper.platform.env_load import bounded_env_int
 from jasper.platform.http_json import JsonAnswer, Refused, read_json_object
-
-if TYPE_CHECKING:
-    from ..server import VolumeOps
 
 # Not `__name__`: one journal name for every route body, not one per mixin.
 logger = logging.getLogger(__name__)
 
-CONTROL_MAX_POST_BYTES = bounded_env_int(
-    "JASPER_CONTROL_MAX_POST_BYTES", 4096, lo=1, hi=sys.maxsize,
-)
+CONTROL_MAX_POST_BYTES = 4096
 
 
 class ControlHandlerMixin(BaseHTTPRequestHandler):
     """What the route mixins may use. ``server._make_handler`` binds the attributes."""
 
     _audio_health_sampler: Any
-    _camilla_host: str
-    _camilla_port: int
     _ha_status_cache: Any
     _sampler: Any
     _state_response_cache: Any
     _voice_socket_path: str
-    _volume: VolumeOps
     server: ThreadingHTTPServer
 
     def _read_json(self) -> dict[str, Any]:

@@ -122,7 +122,7 @@ class VolumeRoutes(ControlHandlerMixin):
     @pair_action
     def _get_volume(self) -> JsonAnswer:
         with refusing_failure("get volume"):
-            state = self._volume.get()
+            state = volume_ops.read_volume_state()
         return _volume_payload(state)
 
     def _get_source_state(self) -> JsonAnswer:
@@ -186,7 +186,7 @@ class VolumeRoutes(ControlHandlerMixin):
         if measurement_hold.held():
             self._refuse_authoritative_write(kind="adjust", delta_pct=delta_pct)
         with refusing_failure("adjust volume"):
-            state = asyncio.run(self._volume.adjust(delta_pct))
+            state = asyncio.run(volume_ops.adjust(delta_pct))
         log_event(
             logger,
             "volume.adjust",
@@ -234,7 +234,7 @@ class VolumeRoutes(ControlHandlerMixin):
                 self._refuse_authoritative_write(kind="set", requested_pct=target_pct)
             else:
                 with refusing_failure("declined observation state read"):
-                    state = self._volume.get()
+                    state = volume_ops.read_volume_state()
                 if self._measurement_hold_decline(
                     source=str(source_name), requested_pct=target_pct,
                 ) is not None:
@@ -243,14 +243,14 @@ class VolumeRoutes(ControlHandlerMixin):
         with refusing_failure("set volume"):
             if source_name:
                 state, observation_applied = asyncio.run(
-                    self._volume.observe(
+                    volume_ops.observe(
                         str(source_name),
                         target_pct,
                         initial=observation_initial,
                     ),
                 )
             else:
-                state = asyncio.run(self._volume.set(target_pct))
+                state = asyncio.run(volume_ops.set_level(target_pct))
         log_event(
             logger,
             "volume.set",
@@ -287,7 +287,7 @@ class VolumeRoutes(ControlHandlerMixin):
             resolves_unmuted = explicit is False
             if explicit is None:
                 try:
-                    state = self._volume.get()
+                    state = volume_ops.read_volume_state()
                 except Exception:  # noqa: BLE001
                     # An unreadable latch must not close the emergency door: the
                     # toggle proceeds as a MUTE, and toggle_mute's own read under
@@ -302,9 +302,9 @@ class VolumeRoutes(ControlHandlerMixin):
                 self._refuse_authoritative_write(kind="unmute", explicit=str(explicit))
         with refusing_failure("mute"):
             if explicit is None:
-                state = asyncio.run(self._volume.mute_toggle())
+                state = asyncio.run(volume_ops.toggle_mute())
             else:
-                state = asyncio.run(self._volume.mute_set(explicit))
+                state = asyncio.run(volume_ops.set_muted(explicit))
         log_event(
             logger,
             "volume.mute",

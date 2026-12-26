@@ -412,7 +412,7 @@ def server_with_transport_stub(monkeypatch):
     import jasper.control.handlers.volume as volume_mod
     monkeypatch.setattr(volume_mod, "_dispatch_transport", fake_dispatch)
 
-    handler = _make_handler("127.0.0.1", 1234, "/nonexistent.sock")
+    handler = _make_handler("/nonexistent.sock")
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -448,7 +448,7 @@ def test_transport_dispatcher_error_propagates_as_502(monkeypatch):
     import jasper.control.handlers.volume as volume_mod
     monkeypatch.setattr(volume_mod, "_dispatch_transport", fake_dispatch)
 
-    handler = _make_handler("127.0.0.1", 1234, "/nonexistent.sock")
+    handler = _make_handler("/nonexistent.sock")
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -471,7 +471,7 @@ def test_transport_dispatcher_error_field_propagates_as_502(monkeypatch):
     import jasper.control.handlers.volume as volume_mod
     monkeypatch.setattr(volume_mod, "_dispatch_transport", fake_dispatch)
 
-    handler = _make_handler("127.0.0.1", 1234, "/nonexistent.sock")
+    handler = _make_handler("/nonexistent.sock")
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -520,7 +520,7 @@ def server_with_mux_stub(monkeypatch):
 
     monkeypatch.setattr(volume_handlers, "_augment_source_payload", fake_augment)
 
-    handler = _make_handler("127.0.0.1", 1234, "/nonexistent.sock")
+    handler = _make_handler("/nonexistent.sock")
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()

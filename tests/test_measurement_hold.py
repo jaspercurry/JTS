@@ -165,11 +165,11 @@ def control(monkeypatch, tmp_path):
     topology_path = tmp_path / "output_topology.json"
     monkeypatch.setenv("JASPER_OUTPUT_TOPOLOGY_PATH", str(topology_path))
     save_output_topology(_full_range_stereo(), topology_path)
-    handler = _make_handler("127.0.0.1", 9, "/nonexistent.sock", ha_status_cache=object())
+    handler = _make_handler("/nonexistent.sock", ha_status_cache=object())
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     control = _Control(server.server_port)
 
-    async def with_coordinator(op, **_kwargs):
+    async def with_coordinator(op):
         return await op(control.fader)
 
     monkeypatch.setattr(volume_ops, "with_coordinator", with_coordinator)
@@ -199,8 +199,7 @@ async def test_the_routes_take_renew_show_and_release_the_hold(control, tmp_path
         status, body = ask("/measurement/hold", {"owner": ME})
         assert (status, body["measurement"]["active"], body["measurement"]["owner"]) == (200, True, ME)
     assert ask("/measurement")[1]["measurement"]["owner"] == ME
-    state = await state_aggregate.get_state(
-        camilla_host="127.0.0.1", camilla_port=1234, voice_socket_path=str(tmp_path / "voice.sock"))
+    state = await state_aggregate.get_state(voice_socket_path=str(tmp_path / "voice.sock"))
     assert state["measurement"]["owner"] == ME
 
     for door in ("/measurement/hold", "/measurement/release"):

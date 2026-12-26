@@ -216,7 +216,7 @@ def server_with_coordinator(monkeypatch):
     the fake. Yields (base_url, fake_coord)."""
     fake = FakeCoordinator(level=60)
 
-    async def fake_with_coordinator(op, **kwargs):  # noqa: ARG001
+    async def fake_with_coordinator(op):
         return await op(fake)
 
     monkeypatch.setattr(volume_ops, "with_coordinator", fake_with_coordinator)
@@ -228,12 +228,7 @@ def server_with_coordinator(monkeypatch):
     import jasper.control.handlers.volume as volume_mod
     monkeypatch.setattr(volume_mod, "mux_socket_command", fake_mux_status)
 
-    handler = _make_handler(
-        "127.0.0.1",
-        9,
-        "/nonexistent.sock",
-        ha_status_cache=FakeHaStatus(),
-    )
+    handler = _make_handler("/nonexistent.sock", ha_status_cache=FakeHaStatus())
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -265,12 +260,12 @@ def server_with_voice_socket(monkeypatch):
     # volume routes, but the handler factory still needs the wiring.
     fake_coord = FakeCoordinator(level=60)
 
-    async def fake_with_coordinator(op, **kwargs):  # noqa: ARG001
+    async def fake_with_coordinator(op):
         return await op(fake_coord)
 
     monkeypatch.setattr(volume_ops, "with_coordinator", fake_with_coordinator)
 
-    handler = _make_handler("127.0.0.1", 1234, "/tmp/unused.sock")
+    handler = _make_handler("/tmp/unused.sock")
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     http_thread = threading.Thread(target=server.serve_forever, daemon=True)
     http_thread.start()

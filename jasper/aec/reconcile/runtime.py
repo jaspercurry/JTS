@@ -17,6 +17,7 @@ from pathlib import Path
 from jasper.aec.bridge_config import OUTPUTD_REF_UDP_PORT
 from jasper.aec.reconcile.observe import card_id, observe
 from jasper.aec.ready import aec_bridge_ready_marker_path
+from jasper.aec.wake_ports import DEFAULT_AEC_ON_PORT
 from jasper.platform.atomic_io import atomic_write_json, locked_upsert_env_file
 from jasper.chip_aec.health import (
     ACTION_KEY, ACTION_WAIT_FOR_OUTPUTD, STATUS_DISCLOSED_STALE, STATUS_KEY, STATUS_READY,
@@ -416,7 +417,7 @@ class Reconcile:
         if not mic or not mic.alsa_card_name:
             self.chip_ref_pcm = self.values.get("JASPER_OUTPUTD_CHIP_REF_PCM") or self.chip_ref_pcm
         self.current_mic = self.values.get("JASPER_MIC_DEVICE", "")
-        self.udp_device = f"udp:{self.values.get('JASPER_AEC_UDP_PORT') or '9876'}"
+        self.udp_device = f"udp:{self.values.get('JASPER_AEC_UDP_PORT') or DEFAULT_AEC_ON_PORT}"
         if self.arm:
             self.write_legs("reference")
             return 0 if self.outputd_restart(strict=True) else 1

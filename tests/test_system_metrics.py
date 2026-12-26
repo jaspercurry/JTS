@@ -428,8 +428,7 @@ def test_snapshot_endpoint_returns_metrics_and_build(monkeypatch, sampler, wired
     if ticked:
         ticked._tick()
     monkeypatch.setattr(system_handler, "read_env_file", lambda *a, **kw: {"JASPER_GIT_SHA": "test123"})
-    server = ThreadingHTTPServer(("127.0.0.1", 0), _make_handler(
-        "127.0.0.1", 1234, "/nonexistent.sock", ticked, ha_status_cache=FakeHaStatus()))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _make_handler("/nonexistent.sock", ticked, ha_status_cache=FakeHaStatus()))
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:

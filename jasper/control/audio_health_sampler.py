@@ -17,7 +17,6 @@ import time
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any
 
-from jasper.camilla.config_contract import DEFAULT_CAMILLA_PORT
 from jasper.output.classify import load_state as load_output_hardware_state
 from ..platform import wire
 from ..platform.log_event import log_event
@@ -114,17 +113,11 @@ class AudioHealthSampler:
         output_topology_probe: Callable[[], Any] | None = None,
         incident_store: IncidentStore | None = None,
         time_fn: Callable[[], float] = time.time,
-        camilla_host: str = "127.0.0.1",
-        camilla_port: int = DEFAULT_CAMILLA_PORT,
     ) -> None:
         self._sample_interval = sample_interval_sec
         self._route_interval = route_interval_sec
         self._time = time_fn
-        self._airplay = airplay_sampler or AirPlayHealthSampler(
-            camilla_host=camilla_host,
-            camilla_port=camilla_port,
-            time_fn=time_fn,
-        )
+        self._airplay = airplay_sampler or AirPlayHealthSampler(time_fn=time_fn)
         self._outputd_probe = outputd_probe or read_outputd_status
         self._mux_probe = mux_probe or _read_mux_status
         self._route_probe = route_probe or read_route_claim

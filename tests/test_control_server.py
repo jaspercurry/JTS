@@ -247,7 +247,7 @@ def test_a_route_that_raises_answers_500(monkeypatch, caplog):
         raise LookupError("boom")
 
     monkeypatch.setattr(measurement_hold, "snapshot", fail)
-    server = ControlHTTPServer(("127.0.0.1", 0), _make_handler("127.0.0.1", 9, "/nonexistent.sock"))
+    server = ControlHTTPServer(("127.0.0.1", 0), _make_handler("/nonexistent.sock"))
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:

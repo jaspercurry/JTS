@@ -17,13 +17,11 @@ import time
 from types import SimpleNamespace
 
 from jasper.local_sources.spotify_accounts import registry_path
-from jasper.camilla.config_contract import DEFAULT_CAMILLA_PORT
 from jasper.local_sources.librespot_state import DEFAULT_PATH as DEFAULT_LIBRESPOT_STATE
 from jasper.volume.volume_persistence import configured_path as volume_state_path
 from ...voice.config import Config, VoiceProviderNotConfigured
 from jasper.platform.env_file import read_env_file
 from jasper.platform.env_load import (
-    bounded_env_int,
     load_env_files as _load_env_files,
 )
 from ...identity.reader import resolve_hostname
@@ -235,10 +233,6 @@ def _local_audio_config_from_env() -> SimpleNamespace:
     spotify_client_id = os.environ.get("SPOTIFY_CLIENT_ID", "")
     return SimpleNamespace(
         usage_db=os.environ.get("JASPER_USAGE_DB", DEFAULT_USAGE_DB),
-        camilla_host=os.environ.get("JASPER_CAMILLA_HOST", "127.0.0.1"),
-        camilla_port=bounded_env_int(
-            "JASPER_CAMILLA_PORT", DEFAULT_CAMILLA_PORT, lo=1, hi=65535,
-        ),
         volume_state_path=volume_state_path(),
         librespot_state_path=os.environ.get(
             "JASPER_LIBRESPOT_STATE", DEFAULT_LIBRESPOT_STATE,

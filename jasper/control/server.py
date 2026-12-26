@@ -5,8 +5,7 @@
 """HTTP control surface (stdlib ``ThreadingHTTPServer``) for local and
 household-network clients.
 
-Volume dispatch builds a fresh ``VolumeCoordinator`` per call from the persisted
-volume state. Inbound volume observers run in jasper-mux (ADR-0455), not here.
+Inbound volume observers run in jasper-mux (ADR-0455), not here.
 """
 from __future__ import annotations
 
@@ -20,19 +19,14 @@ import threading
 import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import TYPE_CHECKING, Any, Callable
+from typing import Any, Callable
 
 from jasper.platform.http_json import Refused, RequestFailureAnswer, answer_json
 from jasper.platform.log_event import log_event
 from jasper.platform import flight_recorder
 from jasper.platform.logging_setup import configure_logging
 
-if TYPE_CHECKING:
-    from jasper.volume.volume_state import VolumeState
-
-from jasper.camilla.config_contract import DEFAULT_CAMILLA_PORT
 from ..identity.identity_state import management_read_allowed, mutating_request_allowed
-from jasper.local_sources.music_sources import Source
 from ..platform.control_client import CONTROL_PORT
 from ..platform.status_socket import VOICE_CONTROL_SOCKET_PATH
 from . import (
@@ -49,7 +43,6 @@ from jasper.identity.install_profile import (
 from ..multiroom import household_credential
 from . import reboot_record
 from jasper.platform import restart_broker
-from . import volume_ops as _volume_ops
 from jasper.volume.volume_process import install_env_canonical_target_provider
 from jasper.platform.watchdog import Heartbeat
 from .audio_incidents import IncidentStore
@@ -150,75 +143,6 @@ STATE_RESPONSE_CACHE_TTL_SEC = 1.0
 # eight request workers, so a longer wait starves every other route. Retire if
 # the cache stops bounding waiters, or the request pool stops being bounded.
 STATE_RESPONSE_WAIT_SEC = 2.0
-
-
-class VolumeOps:
-    """The volume operations one handler class serves. `get` reads the persisted
-    state without building a coordinator or actuators."""
-
-    def __init__(self, camilla_host: str, camilla_port: int) -> None:
-        self._camilla_host = camilla_host
-        self._camilla_port = camilla_port
-
-    async def _run(self, op: Callable[[Any], Any]) -> Any:
-        return await _volume_ops.with_coordinator(
-            op,
-            camilla_host=self._camilla_host, camilla_port=self._camilla_port,
-        )
-
-    async def set(self, percent: int) -> VolumeState:
-        async def _op(coord):
-            await coord.set_listening_level(percent)
-            return coord.get_volume_state()
-        return await self._run(_op)
-
-    async def observe(
-        self,
-        source_name: str,
-        percent: int,
-        *,
-        initial: bool = False,
-    ) -> tuple[VolumeState, bool]:
-        """Route a source-observed volume change (AirPlay's volume hook,
-        ADR-0206) through the coordinator's echo-prevented observe path. An
-        unknown source name falls back to the authoritative set path.
-
-        Returns the level plus whether the observation was accepted: HTTP 200
-        alone does not say so.
-        """
-        try:
-            source_enum = Source(source_name)
-        except ValueError:
-            return await self.set(percent), True
-
-        async def _op(coord):
-            applied = await coord.observe_source_volume(
-                source_enum,
-                percent,
-                initial=initial,
-            )
-            return coord.get_volume_state(), bool(applied)
-        return await self._run(_op)
-
-    async def adjust(self, delta_percent: int) -> VolumeState:
-        async def _op(coord):
-            await coord.adjust_listening_level(delta_percent)
-            return coord.get_volume_state()
-        return await self._run(_op)
-
-    @staticmethod
-    def get() -> VolumeState:
-        return _volume_ops.read_volume_state()
-
-    async def mute_set(self, want_muted: bool) -> VolumeState:
-        async def _op(coord):
-            return await coord.set_muted(want_muted)
-        return await self._run(_op)
-
-    async def mute_toggle(self) -> VolumeState:
-        async def _op(coord):
-            return await coord.toggle_mute()
-        return await self._run(_op)
 
 
 class _ControlHandler(
@@ -376,8 +300,6 @@ class _ControlHandler(
 
 
 def _make_handler(
-    camilla_host: str,
-    camilla_port: int,
     voice_socket_path: str,
     sampler: Any = None,
     audio_health_sampler: Any = None,
@@ -391,13 +313,10 @@ def _make_handler(
 
     class Handler(_ControlHandler):
         _audio_health_sampler = audio_health_sampler
-        _camilla_host = camilla_host
-        _camilla_port = camilla_port
         _ha_status_cache = ha_status_cache
         _sampler = sampler
         _state_response_cache = state_response_cache
         _voice_socket_path = voice_socket_path
-        _volume = VolumeOps(camilla_host, camilla_port)
 
     return Handler
 
@@ -523,21 +442,13 @@ class ControlHTTPServer(RequestFailureAnswer, ThreadingHTTPServer):
 def build_server(
     host: str,
     port: int,
-    camilla_host: str,
-    camilla_port: int,
     voice_socket_path: str = VOICE_CONTROL_SOCKET_PATH,
     sampler: Any = None,
     audio_health_sampler: Any = None,
 ) -> ControlHTTPServer:
     return ControlHTTPServer(
         (host, port),
-        _make_handler(
-            camilla_host,
-            camilla_port,
-            voice_socket_path,
-            sampler,
-            audio_health_sampler,
-        ),
+        _make_handler(voice_socket_path, sampler, audio_health_sampler),
     )
 
 
@@ -574,14 +485,8 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         help="bind host (default 0.0.0.0 — LAN-reachable)",
     )
     parser.add_argument("--port", type=int, default=CONTROL_PORT)
-    parser.add_argument("--camilla-host", default=os.environ.get("JASPER_CAMILLA_HOST", "127.0.0.1"))
     parser.add_argument(
-        "--camilla-port", type=int,
-        default=int(os.environ.get("JASPER_CAMILLA_PORT", DEFAULT_CAMILLA_PORT)),
-    )
-    parser.add_argument(
-        "--voice-socket",
-        default=os.environ.get("JASPER_VOICE_CONTROL_SOCKET", VOICE_CONTROL_SOCKET_PATH),
+        "--voice-socket", default=VOICE_CONTROL_SOCKET_PATH,
         help="path to voice_daemon's control UDS",
     )
     return parser.parse_args(argv)
@@ -621,8 +526,6 @@ def main(argv: list[str] | None = None) -> int:
     # The ONE resident audio-monitor thread; it runs the AirPlay probes too.
     from .audio_health_sampler import AudioHealthSampler  # lazy: test patch boundary (tests/test_control_server.py)
     audio_health_sampler = AudioHealthSampler(
-        camilla_host=args.camilla_host,
-        camilla_port=args.camilla_port,
         service_probe=sampler.service_states_snapshot,
         system_probe=sampler.pressure_snapshot,
         incident_store=IncidentStore(),
@@ -630,9 +533,7 @@ def main(argv: list[str] | None = None) -> int:
     audio_health_sampler.start()
 
     server = build_server(
-        args.host, args.port,
-        args.camilla_host, args.camilla_port,
-        args.voice_socket,
+        args.host, args.port, args.voice_socket,
         sampler=sampler,
         audio_health_sampler=audio_health_sampler,
     )
@@ -644,7 +545,6 @@ def main(argv: list[str] | None = None) -> int:
     heartbeat.start()
     log_event(
         logger, "control.ready", host=args.host, port=args.port,
-        camilla_host=args.camilla_host, camilla_port=args.camilla_port,
         voice_socket=args.voice_socket,
     )
     restore_sigterm = _install_sigterm_shutdown(server)

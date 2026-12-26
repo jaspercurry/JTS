@@ -22,7 +22,6 @@ from jasper.camilla.config_contract import (
     read_camilla_devices_config,
 )
 from jasper.camilla.emit import DEFAULT_VOLUME_LIMIT_DB
-from ...voice.config import Config
 from jasper.platform.paths import CANONICAL_CAMILLA_CONFIG_DIR as CAMILLA_CONFIGS_DIR
 from jasper.fanin.coupling import RING_PCM_DEVICES, ring_capacity_frames
 from jasper.platform.service_units import CAMILLA_SERVICE
@@ -99,13 +98,13 @@ def check_camilla_service() -> CheckResult:
 
 
 @doctor_check(
-    label="CamillaDSP websocket", needs_cfg=True, is_async=True,
+    label="CamillaDSP websocket", is_async=True,
     needs=("check_camilla_service",),
 )
-async def check_camilla_websocket(cfg: Config) -> CheckResult:
+async def check_camilla_websocket() -> CheckResult:
     controller: CamillaController | None = None
     try:
-        controller = CamillaController(cfg.camilla_host, cfg.camilla_port)
+        controller = primary_controller()
         vol = await controller.get_volume_db()
         if vol is None:
             raise CamillaUnavailable("main volume unavailable")
@@ -119,15 +118,14 @@ async def check_camilla_websocket(cfg: Config) -> CheckResult:
         if float(vol) > DEFAULT_VOLUME_LIMIT_DB + 0.1:
             return CheckResult(
                 "CamillaDSP websocket", "fail",
-                f"{cfg.camilla_host}:{cfg.camilla_port} volume={vol:.1f} dB "
+                f"volume={vol:.1f} dB "
                 f"above {DEFAULT_VOLUME_LIMIT_DB:.1f} dB safety ceiling."
                 f"{clipped_msg}",
                 reason=REASON_CAMILLA_VOLUME_ABOVE_CEILING,
             )
         return CheckResult(
             "CamillaDSP websocket", "ok",
-            f"{cfg.camilla_host}:{cfg.camilla_port} volume={vol:.1f} dB"
-            f"{clipped_msg}",
+            f"volume={vol:.1f} dB{clipped_msg}",
         )
     except (
         CamillaUnavailable, ImportError, OSError, RuntimeError,
@@ -135,7 +133,7 @@ async def check_camilla_websocket(cfg: Config) -> CheckResult:
     ) as e:
         return CheckResult(
             "CamillaDSP websocket", "fail",
-            f"can't reach {cfg.camilla_host}:{cfg.camilla_port}: {e}. "
+            f"can't reach CamillaDSP: {e}. "
             f"Check `systemctl status jasper-camilla`.",
             reason=REASON_CAMILLA_UNREACHABLE,
         )

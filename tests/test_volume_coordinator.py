@@ -560,7 +560,7 @@ async def _no_op(_coord) -> None:
 
 
 @pytest.mark.parametrize("build", [
-    lambda: with_coordinator(_no_op, camilla_host="127.0.0.1", camilla_port=1234),
+    lambda: with_coordinator(_no_op),
     lambda: sound_profile_apply._reconcile_volume_curve_after_settings(camilla_factory=camilla.primary_controller),
     lambda: volume_process.env_canonical_target_db(),
 ], ids=["jasper-control", "sound-settings", "canonical-target"])
