@@ -381,12 +381,14 @@ def _apply_name(name: str) -> bool:
 
 def _index_html(
     *,
+    saved_name: str,
     current_name: str,
     current_room: str,
     hostname: str,
     csrf_token: str,
     status_msg: str = "",
 ) -> bytes:
+    saved_attr = html.escape(saved_name, quote=True)
     value = html.escape(current_name, quote=True)
     room_value = html.escape(current_room, quote=True)
     default_attr = html.escape(DEFAULT_SPEAKER_NAME, quote=True)
@@ -396,7 +398,7 @@ def _index_html(
   Bluetooth, and USB Audio. The address stays <code>{host_text}</code>.</p>
 
   <form method="post" action="./save" id="speaker-name-form"
-        data-default="{default_attr}">
+        data-default="{default_attr}" data-saved="{saved_attr}">
     {csrf_field_html(csrf_token)}
     <div class="field">
       <label for="speaker-name">Speaker name</label>
@@ -436,6 +438,7 @@ def _make_handler(overrides: Mapping[str, Any] | None = None) -> type[WizardHand
         send_html_response(
             handler,
             _index_html(
+                saved_name=state.name,
                 current_name=state.name,
                 current_room=state.room,
                 hostname=resolve_hostname(),
@@ -446,10 +449,13 @@ def _make_handler(overrides: Mapping[str, Any] | None = None) -> type[WizardHand
 
     @form_guarded
     def _post_save(_handler: BaseHTTPRequestHandler, form: dict[str, str]) -> Flash:
+        state = read_state(cfg["state_path"])
+        current = state.name
         name = form.get("name", "")
         room = form.get("room", "")
         page = functools.partial(
             _index_html,
+            saved_name=current,
             current_name=name,
             current_room=room,
             hostname=resolve_hostname(),
@@ -462,8 +468,6 @@ def _make_handler(overrides: Mapping[str, Any] | None = None) -> type[WizardHand
         except SpeakerNameError as e:
             raise Refused(str(e), render=page) from e
 
-        state = read_state(cfg["state_path"])
-        current = state.name
         if requested == current and requested_room == state.room:
             return Flash("Name unchanged.", "info")
 

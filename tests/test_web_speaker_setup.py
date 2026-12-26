@@ -26,6 +26,7 @@ def _render(
     hostname: str = "jts.local",
 ) -> str:
     return speaker_setup._index_html(
+        saved_name=current_name,
         current_name=current_name,
         current_room=current_room,
         hostname=hostname,
@@ -418,6 +419,11 @@ def test_post_save_validation_error_rerenders_with_submitted_values(monkeypatch)
         raise SpeakerNameError("Name too long")
 
     monkeypatch.setattr(speaker_setup, "validate_name", boom)
+    monkeypatch.setattr(
+        speaker_setup,
+        "read_state",
+        lambda path: types.SimpleNamespace(name="OldName", room=""),
+    )
     # csrf_token is the form field (_common.CSRF_FORM_FIELD); jts_csrf is the
     # double-submit cookie. They must carry the same token to pass guard_mutating_request.
     body = ("csrf_token=" + token + "&name=waytoolong&room=Kitchen").encode()
@@ -427,6 +433,8 @@ def test_post_save_validation_error_rerenders_with_submitted_values(monkeypatch)
     assert h.header_values("Location") == []
     out = h.wfile.getvalue().decode()
     assert 'name="name" value="waytoolong"' in out
+    # The page asks before the restart only when the box differs from this name.
+    assert 'data-saved="OldName"' in out
     assert 'name="room" value="Kitchen"' in out
 
 

@@ -58,6 +58,25 @@ for (const { dataset = {}, method = "post", ok, prevented = false, posts, busy }
   }
 }
 
+// ---- the speaker page asks before a rename, also after a refused save --------
+
+let onSubmit;
+const nameForm = {
+  dataset: { default: "JTS" }, addEventListener: (_type, fn) => { onSubmit = fn; },
+};
+const nameBox = { value: "Den", defaultValue: "Den" };
+globalThis.document = {
+  getElementById: (id) => (id === "speaker-name" ? nameBox : nameForm),
+};
+await loadEsm(repoPath("deploy/assets/speaker/js/main.js"), {
+  stripImports: true, guardNoImports: true, prelude: "const wireConfirmForms = () => {};",
+});
+for (const [saved, asks] of [["JTS", true], ["Den", false]]) {
+  nameForm.dataset.saved = saved;
+  onSubmit();
+  assert.equal("confirm" in nameForm.dataset, asks);
+}
+
 // ---- copy.js ----------------------------------------------------------------
 
 const sourceInput = { value: "hello world", select() {} };
