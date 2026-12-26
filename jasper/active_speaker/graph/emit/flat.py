@@ -447,21 +447,11 @@ class RenderedFlatConfig:
     changed: bool
 
 
-@dataclass(frozen=True)
-class FlatCutoverRender:
-    config_dir: Path
-    rendered: tuple[RenderedFlatConfig, ...]
-
-    @property
-    def changed(self) -> bool:
-        return any(item.changed for item in self.rendered)
-
-
-def render_flat_cutover_configs(
+def render_flat_cutover_config(
     *,
     config_dir: str | Path | None = None,
     topology: OutputTopology | None = None,
-) -> FlatCutoverRender:
+) -> RenderedFlatConfig:
     """Write the flat startup config, WRITE-ON-CHANGE. The single writer.
 
     Two callers must produce a byte-identical file, or the box's graph depends
@@ -489,24 +479,17 @@ def render_flat_cutover_configs(
 
         topology = load_output_topology_strict()
     directory = Path(config_dir) if config_dir is not None else BASE_CONFIG_PATH.parent
-    entries: list[tuple[str, str]] = [
-        (BASE_CONFIG_PATH.name, emit_flat_outputd_cutover_config(topology=topology)),
-    ]
-    rendered: list[RenderedFlatConfig] = []
-    for name, text in entries:
-        path = directory / name
-        try:
-            unchanged = path.read_text(encoding="utf-8") == text
-        except OSError:
-            unchanged = False
-        if not unchanged:
-            atomic_write_text(path, text, mode=FLAT_CUTOVER_MODE)
-        else:
-            path.chmod(FLAT_CUTOVER_MODE)
-        rendered.append(
-            RenderedFlatConfig(path=path, text=text, changed=not unchanged)
-        )
-    return FlatCutoverRender(config_dir=directory, rendered=tuple(rendered))
+    path = directory / BASE_CONFIG_PATH.name
+    text = emit_flat_outputd_cutover_config(topology=topology)
+    try:
+        unchanged = path.read_text(encoding="utf-8") == text
+    except (OSError, UnicodeError):
+        unchanged = False
+    if not unchanged:
+        atomic_write_text(path, text, mode=FLAT_CUTOVER_MODE)
+    else:
+        path.chmod(FLAT_CUTOVER_MODE)
+    return RenderedFlatConfig(path=path, text=text, changed=not unchanged)
 
 
 def sound_config_path(config_dir: str | Path) -> Path:

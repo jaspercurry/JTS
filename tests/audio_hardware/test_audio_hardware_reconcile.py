@@ -1018,7 +1018,7 @@ def test_the_cutover_render_precedes_convergence_which_precedes_the_unit_gate(
             "test",
             converge=recorded_converge,
             patches={
-                "jasper.active_speaker.graph.emit.flat.render_flat_cutover_configs": (
+                "jasper.active_speaker.graph.emit.flat.render_flat_cutover_config": (
                     recorded_render
                 )
             },

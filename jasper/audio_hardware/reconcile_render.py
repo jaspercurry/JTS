@@ -155,11 +155,11 @@ def render_flat_cutover_if_needed(run: Pass) -> None:
     Write-on-change; a failed render leaves the previous bytes.
     """
     from jasper.active_speaker.graph.emit.flat import (  # lazy: import cost, --print-env skips it (ADR-0226)
-        render_flat_cutover_configs,
+        render_flat_cutover_config,
     )
 
     try:
-        result = render_flat_cutover_configs(
+        result = render_flat_cutover_config(
             config_dir=run.camilla_conf_dir, topology=run.saved_topology()
         )
     except (OutputTopologyError, OSError, ValueError) as exc:
@@ -199,6 +199,7 @@ def converge_runtime_graph(run: Pass) -> bool:
     Never mutates live CamillaDSP: web save/reset owns the immediate locked
     convergence, and coupling reconciliation the live route transitions.
     """
+    from jasper.active_speaker.graph.emit.flat import BASE_CONFIG_PATH  # lazy: import cost (ADR-0226)
     from jasper.active_speaker.tune.apply.converge import (  # lazy: import cost, --print-env skips it (ADR-0226)
         converge_boot_statefile,
     )
@@ -208,9 +209,7 @@ def converge_runtime_graph(run: Pass) -> bool:
             topology_path=run.output_topology_path,
             topology=run.saved_topology(),
             statefile_path=run.camilla_statefile,
-            flat_config_path=os.path.join(
-                run.camilla_conf_dir, "outputd-cutover.yml"
-            ),
+            flat_config_path=os.path.join(run.camilla_conf_dir, BASE_CONFIG_PATH.name),
             write_statefile=True,
         )
     # noqa reason: a convergence that cannot decide fails the pass through its

@@ -39,11 +39,11 @@ def test_the_one_flat_graph_is_seeded(tmp_path: Path):
 
 
 def _render_names(tmp_path: Path, topology) -> set[str]:
-    from jasper.active_speaker.graph.emit.flat import render_flat_cutover_configs
+    from jasper.active_speaker.graph.emit.flat import render_flat_cutover_config
 
     out = tmp_path / "camilladsp"
     out.mkdir(parents=True)
-    render_flat_cutover_configs(config_dir=out, topology=topology)
+    render_flat_cutover_config(config_dir=out, topology=topology)
     return {p.name for p in out.iterdir()}
 
 

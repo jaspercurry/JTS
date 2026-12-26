@@ -2314,7 +2314,6 @@ def test_driver_domain_not_persistable_as_solo_fallback(tmp_path: Path) -> None:
     decision = safe_graph_for_current_topology(
         _active_topology("mono", "active_2_way"),
         current_config_path=str(config),
-        preferred_config_path=str(config),
         parked_config_path=parked,
         **_write_authority(tmp_path, applied_config=config),
     )
@@ -2435,7 +2434,6 @@ def test_program_bake_not_selectable_as_solo_graph(tmp_path: Path) -> None:
     decision = safe_graph_for_current_topology(
         topology,
         current_config_path=str(config),
-        preferred_config_path=str(config),
         flat_config_path=str(tmp_path / "no-such-outputd.yml"),
         **_write_authority(tmp_path, applied_config=config),
     )

@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from jasper.active_speaker.graph.emit.flat import render_flat_cutover_configs
+from jasper.active_speaker.graph.emit.flat import render_flat_cutover_config
 from jasper.platform.log_event import log_event
 from jasper.sound.profile import PROFILE_PATH
 from jasper.platform.paths import CANONICAL_CAMILLA_CONFIG_DIR as DEFAULT_CONFIG_DIR
@@ -84,7 +84,7 @@ def _cmd_reconcile_current_dsp(args: argparse.Namespace) -> int:
 
 
 def _cmd_render_flat_cutover(args: argparse.Namespace) -> int:
-    """Render both flat startup configs through the product emitter, which
+    """Render the flat startup config through the product emitter, which
     jasper-audio-hardware-reconcile calls too, so the file a box boots cannot depend on which of
     them ran last. Write-on-change, and the graph is width-matched to the saved output topology
     (see jasper.active_speaker.graph.emit.flat.flat_graph_channel_plan).
@@ -93,38 +93,26 @@ def _cmd_render_flat_cutover(args: argparse.Namespace) -> int:
     from jasper.output.topology import OutputTopologyError  # lazy: import cost
 
     try:
-        result = render_flat_cutover_configs(config_dir=args.config_dir)
+        result = render_flat_cutover_config(config_dir=args.config_dir)
     except OutputTopologyError as exc:
         # Fail LOUD and write nothing: the unmuted golden graph for an unparseable topology would
         # overwrite a healthy width-matched one.
         print(
-            f"refusing to render flat cutover configs: {exc}",
+            f"refusing to render the flat cutover config: {exc}",
             file=sys.stderr,
         )
         return 1
     if args.json:
-        print(json.dumps(
-            {
-                "config_dir": str(result.config_dir),
-                "changed": result.changed,
-                "rendered": [
-                    {"path": str(item.path), "changed": item.changed}
-                    for item in result.rendered
-                ],
-            },
-            indent=2,
-            sort_keys=True,
-        ))
+        print(json.dumps({"path": str(result.path), "changed": result.changed}, indent=2, sort_keys=True))
         return 0
-    for item in result.rendered:
-        devices = parse_camilla_devices_config(item.text)
-        print(
-            f"rendered {item.path.name} "
-            f"path={item.path} "
-            f"chunksize={devices.get('chunksize')} "
-            f"target_level={devices.get('target_level')} "
-            f"changed={'yes' if item.changed else 'no'}"
-        )
+    devices = parse_camilla_devices_config(result.text)
+    print(
+        f"rendered {result.path.name} "
+        f"path={result.path} "
+        f"chunksize={devices.get('chunksize')} "
+        f"target_level={devices.get('target_level')} "
+        f"changed={'yes' if result.changed else 'no'}"
+    )
     return 0
 
 
@@ -166,7 +154,7 @@ def build_parser() -> argparse.ArgumentParser:
     render = sub.add_parser(
         "render-flat-cutover",
         help=(
-            "render outputd-cutover.yml + its ring sibling, width-matched to "
+            "render outputd-cutover.yml, width-matched to "
             "the saved output topology (write-on-change)"
         ),
     )

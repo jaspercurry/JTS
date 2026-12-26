@@ -9,7 +9,7 @@ from typing import Any, Collection, Mapping
 
 import yaml
 
-from jasper.active_speaker.graph.emit.flat import flat_graph_channel_plan
+from jasper.active_speaker.graph.emit.flat import BASE_CONFIG_PATH, flat_graph_channel_plan
 from jasper.active_speaker.graph.names import STARTUP_MUTE_GAIN_DB, output_commission_mute_name as _commission_mute_name
 from jasper.active_speaker.graph.output_contract import OutputContract, classify_output_contract
 from jasper.active_speaker.graph.predicates import output_hard_muted_and_wired, view_from_yaml_dict
@@ -265,7 +265,7 @@ def classify_camilla_graph(
             CAMILLA_CLASS_PROGRAM_BAKE,
         }
         # A split graph is judged by its text alone, under any file name.
-        or (path_name == "outputd-cutover.yml" and camilla_class != "active_startup_candidate")
+        or (path_name == BASE_CONFIG_PATH.name and camilla_class != "active_startup_candidate")
     )
     if is_flat:
         program_bake_pipe = _playback_is_program_bake_pipe(text)
