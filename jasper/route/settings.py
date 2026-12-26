@@ -26,6 +26,8 @@ DEFAULT_OUTPUTD_DAC_BUFFER_FRAMES = 3072
 PACKAGED_OUTPUTD_DEFAULT_SOURCE = "packaged outputd default"
 FANIN_INPUT_BUFFER_KEY = "JASPER_FANIN_INPUT_BUFFER_FRAMES"
 DEFAULT_FANIN_INPUT_BUFFER_FRAMES = 4096
+# Fan-in raises a smaller value to this (rust/jasper-fanin/src/config.rs).
+MIN_FANIN_INPUT_BUFFER_FRAMES = 3584
 FANIN_INPUT_RESAMPLER_TARGET_KEY = "JASPER_FANIN_INPUT_RESAMPLER_TARGET_FRAMES"
 FANIN_INPUT_RESAMPLER_MAX_ADJUST_KEY = "JASPER_FANIN_INPUT_RESAMPLER_MAX_ADJUST_PPM"
 FANIN_INPUT_RESAMPLER_CUSHION_KEY = "JASPER_FANIN_INPUT_RESAMPLER_WARMUP_CUSHION_FRAMES"
@@ -326,13 +328,15 @@ def resolve_layered_int(
     profile_id: str = "",
     generated_wins: bool = False,
     bounds: tuple[int, int] | None = None,
+    raised_to: int = 1,
 ) -> RuntimeSetting:
     """One integer knob from its first valid layer: lab override, operator env,
     DAC-profile ``floor``, default.
 
     ``generated_wins`` puts the generated env before the operator env, as a daemon
     that loads the generated file last sees it. Without it the generated value is
-    only compared with the answer, never used.
+    only compared with the answer, never used. A layer's value outside ``bounds`` is
+    ignored; one below ``raised_to`` counts as ``raised_to``.
     """
     layers: dict[SourceKind, tuple[str | None, str]] = {
         "lab_override": (raw(override_env or {}, key), override_label),
@@ -349,7 +353,7 @@ def resolve_layered_int(
         if error is not None:
             warnings.append(f"{key} in {label} is invalid ({text!r}: {error}); ignored")
         elif number is not None:
-            valid[kind] = number
+            valid[kind] = max(number, raised_to)
 
     override_raw, operator_raw, generated_raw = (text for text, _ in layers.values())
     if operator_raw is not None and generated_raw is not None:

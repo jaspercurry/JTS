@@ -46,6 +46,7 @@ from jasper.route.settings import (
     FANIN_USB_DIRECT_MIN_BUFFER_PERIODS,
     FANIN_USB_DIRECT_PERIOD_KEY,
     MAX_FANIN_USB_DIRECT_PERIOD_FRAMES,
+    MIN_FANIN_INPUT_BUFFER_FRAMES,
     MIN_FANIN_USB_DIRECT_PERIOD_FRAMES,
     OUTPUTD_LATENCY_KEYS,
     RuntimeEnvAction,
@@ -670,6 +671,7 @@ def build_audio_runtime_plan(
             base_label=base_env_label,
             generated_label=fanin_env_label,
             generated_wins=True,
+            raised_to=MIN_FANIN_INPUT_BUFFER_FRAMES,
         ),
     ]
     if route_profile.fanin_usb_direct_required:
