@@ -16,8 +16,9 @@ use anyhow::{Context, Result};
 use jasper_pcm::hw::is_xrun_errno;
 
 use crate::alsa_backend::{open_playback_pcm, xrun_policy, XrunAction};
+use crate::chip_ref_stats::ChipRefWrite;
 use crate::config::{CHIP_REF_BUFFER_FRAMES, CHIP_REF_PERIOD_FRAMES, CHIP_REF_SAMPLE_RATE};
-use crate::state::{ChipRefWrite, OutputdState};
+use crate::state::OutputdState;
 use jasper_pcm::{CHANNELS, SAMPLE_RATE};
 
 const REF_OUTPUT_QUEUE_CAPACITY: usize = 32;
@@ -110,7 +111,7 @@ impl ChipRefLink {
             return true;
         }
         let frames = (self.spare.len() / (CHANNELS as usize)) as u64;
-        self.state.mark_chip_ref_queue_admitted(frames);
+        self.state.chip_ref.mark_queue_admitted(frames);
         let samples = std::mem::take(&mut self.spare);
         let sent = match self.tx.try_send(ChipRefPacket {
             samples,
@@ -133,18 +134,18 @@ impl ChipRefLink {
         };
         match sent {
             Ok(()) => {
-                self.state.mark_chip_ref_enqueued(reference_sequence);
+                self.state.chip_ref.mark_enqueued(reference_sequence);
                 true
             }
             Err(false) => {
-                self.state.mark_chip_ref_dequeued(frames);
-                self.state.mark_chip_ref_dropped_full();
+                self.state.chip_ref.mark_dequeued(frames);
+                self.state.chip_ref.mark_dropped_full();
                 true
             }
             Err(true) => {
-                self.state.mark_chip_ref_dequeued(frames);
-                self.state.mark_chip_ref_dropped_disconnected();
-                self.state.mark_chip_ref_terminal_failure();
+                self.state.chip_ref.mark_dequeued(frames);
+                self.state.chip_ref.mark_dropped_disconnected();
+                self.state.chip_ref.mark_terminal_failure();
                 log::warn!("event=outputd.chip_ref.disconnected action=disable_reference_sink");
                 false
             }
@@ -305,7 +306,7 @@ fn run_chip_ref_writer_with<P, Open, WritePeriod>(
     mut write_period: WritePeriod,
 ) where
     Open: FnMut(&str) -> Result<P>,
-    WritePeriod: FnMut(&P, &str, &[i16], &mut PlaybackWriteReport) -> Result<()>,
+    WritePeriod: FnMut(&P, &str, &[i16], &mut ChipRefWrite) -> Result<()>,
 {
     let mut pcm: Option<P> = None;
     let mut retry_delay = timing.retry_initial;
@@ -316,12 +317,12 @@ fn run_chip_ref_writer_with<P, Open, WritePeriod>(
     while !shutdown.load(Ordering::Relaxed) {
         if pcm.is_none() && Instant::now() >= retry_at {
             if degraded_logged {
-                state.mark_chip_ref_retry();
+                state.chip_ref.mark_retry();
             }
             match open_pcm(pcm_name) {
                 Ok(opened) => {
                     drop_stale_packets(queue, state);
-                    state.mark_chip_ref_writer_active(true);
+                    state.chip_ref.mark_writer_active(true);
                     if !degraded_logged {
                         // A reopen during a write-fail flap stays silent: `recovery=1`
                         // is logged on the first good WRITE, so a flap cannot report a
@@ -332,7 +333,7 @@ fn run_chip_ref_writer_with<P, Open, WritePeriod>(
                     retry_delay = timing.retry_initial;
                 }
                 Err(e) => {
-                    state.mark_chip_ref_open_error();
+                    state.chip_ref.mark_open_error();
                     if !degraded_logged {
                         log::warn!(
                             "event=outputd.chip_ref.unavailable action=retry_background pcm={pcm_name} retry_ms={} detail={e:#}",
@@ -348,20 +349,16 @@ fn run_chip_ref_writer_with<P, Open, WritePeriod>(
 
         match queue.packets.recv_timeout(timing.poll) {
             Ok(packet) => {
-                state.mark_chip_ref_dequeued(packet.frames());
+                state.chip_ref.mark_dequeued(packet.frames());
                 if let Some(opened) = pcm.as_ref() {
-                    let mut report = PlaybackWriteReport::default();
+                    let mut report = ChipRefWrite {
+                        reference_sequence: packet.reference_sequence,
+                        ..ChipRefWrite::default()
+                    };
                     let result = write_period(opened, pcm_name, &packet.samples, &mut report);
                     let failed = result.is_err();
-                    state.mark_chip_ref_write(ChipRefWrite {
-                        frames_written: report.frames_written,
-                        delay_frames: report.delay_frames,
-                        reference_sequence: packet.reference_sequence,
-                        underruns: report.underruns,
-                        xruns: report.xruns,
-                        recoveries: report.recoveries,
-                        write_failed: failed,
-                    });
+                    report.write_failed = failed;
+                    state.mark_chip_ref_write(report);
                     let log_action = chip_ref_write_log(
                         failed,
                         &mut degraded_logged,
@@ -370,7 +367,7 @@ fn run_chip_ref_writer_with<P, Open, WritePeriod>(
                         timing.degraded_log_interval,
                     );
                     if failed {
-                        state.mark_chip_ref_writer_active(false);
+                        state.chip_ref.mark_writer_active(false);
                         pcm = None;
                         retry_delay = timing.retry_initial;
                         retry_at = Instant::now() + retry_delay;
@@ -389,7 +386,7 @@ fn run_chip_ref_writer_with<P, Open, WritePeriod>(
                         ChipRefWriteLog::Silent | ChipRefWriteLog::FailedSuppressed => {}
                     }
                 } else {
-                    state.mark_chip_ref_dropped_unavailable();
+                    state.chip_ref.mark_dropped_unavailable();
                 }
                 queue.recycle(packet);
             }
@@ -397,7 +394,7 @@ fn run_chip_ref_writer_with<P, Open, WritePeriod>(
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }
     }
-    state.mark_chip_ref_writer_active(false);
+    state.chip_ref.mark_writer_active(false);
 }
 
 /// Drop what queued while the PCM was opening. The stream starts itself once one period
@@ -405,8 +402,8 @@ fn run_chip_ref_writer_with<P, Open, WritePeriod>(
 /// delay the reference (#5729).
 fn drop_stale_packets(queue: &WriterQueue, state: &OutputdState) {
     while let Ok(packet) = queue.packets.try_recv() {
-        state.mark_chip_ref_dequeued(packet.frames());
-        state.mark_chip_ref_dropped_unavailable();
+        state.chip_ref.mark_dequeued(packet.frames());
+        state.chip_ref.mark_dropped_unavailable();
         queue.recycle(packet);
     }
 }
@@ -433,20 +430,11 @@ fn next_chip_ref_retry_delay(current: Duration, maximum: Duration) -> Duration {
     current.saturating_mul(2).min(maximum)
 }
 
-#[derive(Debug, Default)]
-struct PlaybackWriteReport {
-    frames_written: u64,
-    delay_frames: Option<u64>,
-    underruns: u64,
-    xruns: u64,
-    recoveries: u64,
-}
-
 fn write_playback_period(
     pcm: &PCM,
     pcm_name: &str,
     samples: &[i16],
-    report: &mut PlaybackWriteReport,
+    report: &mut ChipRefWrite,
 ) -> Result<()> {
     let frames_total = samples.len() / (CHANNELS as usize);
     let io = pcm

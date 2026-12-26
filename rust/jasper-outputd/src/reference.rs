@@ -84,8 +84,8 @@ impl ReferenceSideOutputs {
             ) {
                 Ok(link) => Some(link),
                 Err(e) => {
-                    state.mark_chip_ref_open_error();
-                    state.mark_chip_ref_terminal_failure();
+                    state.chip_ref.mark_open_error();
+                    state.chip_ref.mark_terminal_failure();
                     log::warn!(
                         "event=outputd.chip_ref.unavailable action=continue_without_reference reason=worker_spawn_failed pcm={pcm_name} detail={e:#}"
                     );
