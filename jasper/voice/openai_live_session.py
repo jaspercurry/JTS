@@ -122,7 +122,6 @@ class OpenAILiveTurn(BaseLiveTurn):
         self._input_admitted = True
         self._input_caught_up = 0.0
         self._sender = None
-        self._transcript_intervals: dict[str, list[dict[str, Any]]] = {"user": [], "assistant": []}
         self._seconds = 0.0
         self._quiet_played = 0
         self._quiet_discarded = 0
@@ -299,7 +298,6 @@ class OpenAILiveTurn(BaseLiveTurn):
         return TurnCapture(
             user_text=self.user_transcript() or None,
             assistant_text=self.assistant_transcript() or None,
-            data={"transcript_intervals": self._transcript_intervals, "voice_usage": self.usage().breakdown},
         )
 
     async def release(self) -> None:
@@ -345,7 +343,6 @@ class OpenAILiveTurn(BaseLiveTurn):
             self._on_output_audio(base64.b64decode(event["delta"]))
         elif kind in {"session.input_transcript.delta", "session.output_transcript.delta"}:
             speaker = "user" if kind == "session.input_transcript.delta" else "assistant"
-            self._transcript_intervals[speaker].append({k: event[k] for k in ("delta", "start_ms", "end_ms")})
             self.add_transcript(**{speaker: event["delta"]})
             self._note_activity()
         elif kind == "session.delegation.created":
