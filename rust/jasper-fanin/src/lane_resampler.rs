@@ -463,16 +463,15 @@ impl LaneResampler {
         self.obs
             .latency_backoffs
             .store(self.decay.backoffs(), Ordering::Relaxed);
-        // Refill flag BEFORE the raised held target: a servo tick between these
-        // unordered stores must never see the raised target with the window still
-        // closed, which would feed the ladder a railed refill as a measurement
-        // (ADR-0214).
+        // Refill flag BEFORE the raised held target, which `build_obs` loads first: a
+        // servo tick must never see the raised target with the window still closed,
+        // which would feed the ladder a railed refill as a measurement (ADR-0214).
         self.obs
             .decay_refilling
             .store(self.decay.refilling(), Ordering::Relaxed);
         self.obs
             .held_target_frames
-            .store(self.decay.held(), Ordering::Relaxed);
+            .store(self.decay.held(), Ordering::Release);
         self.obs
             .decay_active
             .store(self.decay.active(), Ordering::Relaxed);
