@@ -11,6 +11,7 @@ import dataclasses
 import fcntl
 import json
 import os
+from subprocess import TimeoutExpired
 
 import pytest
 
@@ -335,6 +336,9 @@ SOLO_FALLBACK = ["provision", "write", "follower_restore", "apply", SOURCES]
 LEADER_UNBOND = ["disable_camilla2", "write", "leader_restore", "apply", SOURCES]
 
 
+_REAL_HARDWARE_RECONCILE = reconcile_mod._run_audio_hardware_reconcile
+
+
 def _arm(until, *then):
     return [*ARM[: ARM.index(until) + 1], *then]
 
@@ -362,8 +366,17 @@ UNPROVABLE = _refuse(
             alc_mod, "apply_active_leader_bake_sync", RuntimeError("x")), 1,
          _arm("ensure:jasper-camilla.service:active-leader-bake", "stream_binding", SOURCES),
          (True, False, "", True)),
+        # After a good bake, camilla#2 may load only the statefile that was just seeded.
+        ("seed-fails", _leader(), ACTIVE, _refuse(
+            alc_mod, "seed_crossover_statefile", OSError("disk full")), 1,
+         _arm("bake", "stream_binding", SOURCES), (True, False, "", True)),
         ("hardware-reconcile-fails", _leader(), ACTIVE,
          _answer("_run_audio_hardware_reconcile", False), 1,
+         _arm("seed", "stream_binding", SOURCES), (True, False, "", True)),
+        ("hardware-reconcile-times-out", _leader(), ACTIVE, _both(
+            lambda b: b.set(
+                reconcile_mod, "_run_audio_hardware_reconcile", _REAL_HARDWARE_RECONCILE),
+            _refuse(reconcile_mod.subprocess, "run", TimeoutExpired("reconcile", 60))), 1,
          _arm("seed", "stream_binding", SOURCES), (True, False, "", True)),
         ("camilla1-cannot-start", _leader(), ACTIVE, _answer("_ensure_unit_active", False), 1,
          _arm("disable_camilla2", "stream_binding", SOURCES), (True, False, "", True)),

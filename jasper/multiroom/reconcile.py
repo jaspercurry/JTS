@@ -796,7 +796,7 @@ def _run_audio_hardware_reconcile(*, reason: str) -> bool:
             text=True,
             timeout=_SYSTEMCTL_BLOCKING_TIMEOUT_SEC,
         )
-    except (FileNotFoundError, subprocess.CalledProcessError) as e:
+    except (OSError, subprocess.SubprocessError) as e:
         stderr = getattr(e, "stderr", "") or ""
         log_event(
             logger,
@@ -1438,14 +1438,11 @@ def main(argv: list[str] | None = None) -> int:
                         result="active_leader_bake",
                         path=applied,
                     )
-                    bake_ok = True
                     active_leader_action = "active_leader_crossover_seed"
                     seed_crossover_statefile()
-                    if not _run_audio_hardware_reconcile(
+                    bake_ok = _run_audio_hardware_reconcile(
                         reason="grouping-active-leader-bake",
-                    ):
-                        bake_ok = False
-                        rc = 1
+                    )
                 except Exception as e:  # noqa: BLE001 — fail-soft, surfaced via rc+doctor
                     log_event(
                         logger,
@@ -1454,12 +1451,12 @@ def main(argv: list[str] | None = None) -> int:
                         error=e,
                         level=logging.ERROR,
                     )
-                    rc = 1
             # Arm camilla#2 ONLY when the bake moved camilla#1 off the active-content
-            # PCM, outputd re-converged to the active lane, and the exclusive handle
-            # positively released. A successful CamillaDSP config reload is not
-            # enough: the transport can lag the actual close, and arming into that
-            # window races EBUSY against camilla#1's start limit.
+            # PCM, the statefile names the re-proven graph, outputd re-converged to the
+            # active lane, and the exclusive handle positively released. A successful
+            # CamillaDSP config reload is not enough: the transport can lag the actual
+            # close, and arming into that window races EBUSY against camilla#1's start
+            # limit.
             if bake_ok:
                 if _unit_is_active(CROSSOVER_UNIT):
                     log_event(
