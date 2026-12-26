@@ -71,6 +71,9 @@ _install_renderer_native_deps() {
 }
 
 install_deps() {
+    # Every board gets the updates of these packages only here, at a deploy:
+    # mask_distro_background_units masks the apt timers on all of them.
+    #
     # A full speaker gets Snapcast on its first grouping opt-in
     # (jasper.multiroom.provision).
     local -a profile_packages=(dfu-util)
