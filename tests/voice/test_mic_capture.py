@@ -15,6 +15,7 @@ from unittest.mock import Mock
 import numpy as np
 import pytest
 
+from jasper.aec.dsp_numpy import resample_poly
 from jasper.aec.wake_ports import ON_LEG, parse_udp_device
 
 from tests._sounddevice_stub import stub_sounddevice
@@ -225,7 +226,8 @@ def test_absent_mic_capture_failure_logs_one_warning_not_a_cascade(monkeypatch, 
 
 
 async def test_mic_callback_downsamples_a_48k_card_without_scipy(monkeypatch):
-    """The decimating mic path resamples on `jasper.aec.dsp_numpy`."""
+    """The decimating mic path resamples on `jasper.aec.dsp_numpy`, and two
+    blocks give what the whole tone gives, 10 samples late."""
     monkeypatch.setitem(sys.modules, "scipy", None)
     monkeypatch.setitem(sys.modules, "scipy.signal", None)
     cap = mic_capture.MicCapture(
@@ -233,13 +235,15 @@ async def test_mic_callback_downsamples_a_48k_card_without_scipy(monkeypatch):
     )
     cap._queue = mic_capture._CaptureQueue()
     frames = mic_capture.MicCapture.OUTPUT_FRAME_SAMPLES * 3
-    indata = np.random.default_rng(7).integers(
-        -20_000, 20_000, size=(frames, 2), dtype=np.int16,
-    )
+    tone = (8_000 * np.sin(2 * np.pi * 440 / 48_000 * np.arange(2 * frames))).astype(np.int16)
 
-    cap._callback(indata, frames, None, None)
+    chunks = []
+    for block in np.split(np.stack((tone, np.zeros_like(tone)), axis=1), 2):
+        cap._callback(block, frames, None, None)
+        chunks.append(await cap._queue.get())
 
-    chunk = await cap._queue.get()
-    assert chunk.dtype == np.int16
-    assert chunk.shape == (mic_capture.MicCapture.OUTPUT_FRAME_SAMPLES,)
-    assert mic_capture.resample_poly.__module__ == "jasper.aec.dsp_numpy"
+    assert {(chunk.dtype, chunk.shape) for chunk in chunks} == {
+        (np.dtype(np.int16), (mic_capture.MicCapture.OUTPUT_FRAME_SAMPLES,))}
+    whole = resample_poly(tone, 1, 3).astype(np.int16)
+    assert np.array_equal(np.concatenate(chunks)[10:], whole[:-10])
+    assert mic_capture.StreamResampler.__module__ == "jasper.aec.dsp_numpy"
