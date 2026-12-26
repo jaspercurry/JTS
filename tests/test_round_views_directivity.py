@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from jasper.audio_measurement.evidence_reasons import REASON_NO_REFERENCE_TAKE, REASON_TOO_FEW_POSITIONS
-from jasper.cli import round_views
+from jasper.cli._refusal import EXIT_OK, EXIT_REFUSED
 from jasper.cli import tune
 from tests.crossover_v2_banked_round import bank_measure_round
 from tests.run_manifest_fixture import write_manifest
@@ -42,9 +42,9 @@ def test_directivity_grades_each_bearing_against_the_0_0_takes(tmp_path, capsys,
     code = tune.main(["view", "directivity", "--round", str(root), "--set", "woofer"])
     answer = json.loads(capsys.readouterr().out)
     if refusal:
-        assert (code, answer["code"]) == (round_views.EXIT_REFUSED, refusal)
+        assert (code, answer["code"]) == (EXIT_REFUSED, refusal)
         return
-    assert code == round_views.EXIT_OK
+    assert code == EXIT_OK
     assert answer["set_id"] == "woofer"
     assert answer["parameters"] == {
         "reference_pose": {"horizontal_deg": 0, "vertical_deg": 0}, "ladder": "speaker_spec",

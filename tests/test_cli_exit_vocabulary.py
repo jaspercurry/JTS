@@ -33,10 +33,10 @@ from jasper.active_speaker.rounds.prescription import judge
 from jasper.active_speaker.room import selection as room_selection
 from jasper.active_speaker.refusals import NEXT_CALLS
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
-from jasper.active_speaker.diagnosis.view_catalog import CATALOG
+from jasper.active_speaker.diagnosis.view_catalog import CATALOG, PROG
 from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable
 from jasper.cli import (
-    _refusal, round_views, tune, tune_apply, tune_docs, tune_document, tune_facts, tune_run, tune_status,
+    _refusal, tune, tune_apply, tune_docs, tune_document, tune_facts, tune_run, tune_status,
 )
 from jasper.audio_measurement.evidence_reasons import REASON_UNREADABLE
 from tests.active_speaker_fixtures import base_is, deny_reading
@@ -623,8 +623,8 @@ def test_every_view_answers_under_one_envelope(view_answer: _Answered) -> None:
     assert [set(one) for one in subject.get("rounds", [subject])] == [run.subject] * len(subject.get("rounds", [subject]))
     assert set(answer["parameters"]) == run.parameters
     assert run.recorded is None or run.recorded(answer["parameters"], view_answer.artifact)
-    row = CATALOG.get(f"{round_views.PROG} {view_answer.view}") or CATALOG[
-        f"{round_views.PROG} {view_answer.view} --scope {answer['scope']}"]
+    row = CATALOG.get(f"{PROG} {view_answer.view}") or CATALOG[
+        f"{PROG} {view_answer.view} --scope {answer['scope']}"]
     assert answer.keys() - _ENVELOPE <= set(row.answer_fields)
 
 
@@ -742,7 +742,7 @@ def test_every_other_tuning_answer_carries_the_view_envelope(
     assert "take_ids" not in answer["subject"]
     assert "status" not in answer
     assert row not in _OTHER_ENVELOPES or (answer["subject"], answer["parameters"]) == _OTHER_ENVELOPES[row]
-    named = f"{round_views.PROG} {row}" if tool is tune else row
+    named = f"{PROG} {row}" if tool is tune else row
     assert named not in CATALOG or answer.keys() - _ENVELOPE <= set(CATALOG[named].answer_fields)
 
 

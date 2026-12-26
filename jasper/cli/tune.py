@@ -69,7 +69,7 @@ def _group(name: str) -> ModuleType:
         from jasper.cli import tune_status  # lazy: import cost
         return tune_status
     if name == "view":
-        from jasper.cli import round_views  # lazy: import cost
+        from jasper.cli.round_views import main as round_views  # lazy: import cost
         return round_views
     if name == "document":
         from jasper.cli import tune_document  # lazy: import cost

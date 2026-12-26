@@ -8,9 +8,9 @@ from pathlib import Path
 
 import pytest
 
-from jasper.cli import round_views
+from jasper.cli._refusal import EXIT_OK, EXIT_REFUSED
 from jasper.cli import tune
-from jasper.audio_measurement.evidence_reasons import REASON_NO_SHARED_MARK_TAKES
+from jasper.audio_measurement.evidence_reasons import REASON_NO_SHARED_MARK_TAKES, REASON_REFUSED
 from jasper.active_speaker.run import runner
 from jasper.active_speaker.run.analysis_provenance import analysis_blocks
 from jasper.active_speaker.takes.round_inputs import take_artifact_path
@@ -85,9 +85,9 @@ def test_repeat_refuses_unusable_takes_by_code(repeated_round, bad, capsys):
     else:
         group["takes"][1]["analysis"]["delay_us"] = float("nan")
     write_manifest(root, groups=[group])
-    assert tune.main(["view", "repeat", "--round", str(root), "--set", "mark"]) == round_views.EXIT_REFUSED
+    assert tune.main(["view", "repeat", "--round", str(root), "--set", "mark"]) == EXIT_REFUSED
     result = json.loads(capsys.readouterr().out)
-    assert (result["status"], result["code"]) == ("refused", round_views.REASON_REFUSED)
+    assert (result["status"], result["code"]) == ("refused", REASON_REFUSED)
 
 
 def test_executor_keeps_each_takes_scalar_analysis(monkeypatch, tmp_path, capsys):
@@ -157,9 +157,9 @@ def test_repeat_compares_each_drivers_mark_takes_within_and_between_rounds(tmp_p
     code = tune.main(["view", "repeat", "--round", *roots])
     answer = json.loads(capsys.readouterr().out)
     if drivers is None:
-        assert (code, answer["code"]) == (round_views.EXIT_REFUSED, REASON_NO_SHARED_MARK_TAKES)
+        assert (code, answer["code"]) == (EXIT_REFUSED, REASON_NO_SHARED_MARK_TAKES)
         return
-    assert code == round_views.EXIT_OK
+    assert code == EXIT_OK
     assert answer["rounds"] == roots
     # Flat curves a whole number of dB apart: every pair RMS is exact.
     assert {row["role"]: ([spread["repeat_spread_db"] for spread in row["within"]],

@@ -17,7 +17,7 @@ from jasper.active_speaker.bass.evidence import qualified_bands
 from jasper.audio_measurement.response.band_ladders import BASS_BANDS_HZ
 from jasper.audio_measurement.response.quality_model import DRIVER
 from jasper.audio_measurement.geometry.trusted_band import TrustedBand
-from jasper.cli import round_views
+from jasper.cli._refusal import EXIT_OK
 from jasper.cli import tune
 from tests.run_manifest_fixture import write_manifest
 from tests.test_crossover_v2_nearfield_view import FREQS, _graph, _take
@@ -94,7 +94,7 @@ def test_each_driver_fits_at_its_nearest_placement_and_a_curve_that_cannot_place
         tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
 
-    assert tune.main(["view", "bass-alignment", "--round", str(nearfield_round(tmp_path))]) == round_views.EXIT_OK
+    assert tune.main(["view", "bass-alignment", "--round", str(nearfield_round(tmp_path))]) == EXIT_OK
 
     heard = capsys.readouterr()
     answer = json.loads(heard.out)

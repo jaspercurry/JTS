@@ -83,7 +83,7 @@ from jasper.active_speaker.diagnosis.gate_sweep import (
 from jasper.active_speaker.diagnosis.gate_sweep import analysis_grid as sweep_grid
 from jasper.active_speaker.takes.impulses import IMPULSES_KEY, write_take_impulses
 from jasper.active_speaker.plan.programs import PURPOSE_ROOM, PURPOSE_SPEAKER
-from jasper.cli import round_views as cli
+from jasper.cli._refusal import EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE
 from jasper.audio_measurement.evidence_reasons import REASON_UNREADABLE
 from jasper.cli import tune
 from tests.crossover_v2_banked_round import bank_executor_take
@@ -358,7 +358,7 @@ def test_the_cli_gates_ms_flag_reaches_the_banked_artifact(tmp_path, capsys):
         "--at", str(RESONANCE_HZ),
         "--gates-ms", "3", "--gates-ms", "9", "--gates-ms", "11",
     ])
-    assert code == cli.EXIT_OK
+    assert code == EXIT_OK
     banked = _filed(capsys.readouterr().out)
     assert banked["measurement"]["gate_ladder_ms"] == [3.0, 9.0, 11.0]
     assert set(banked["rows"][0]["gate_rungs"]) == {"3", "9", "11"}
@@ -372,7 +372,7 @@ def test_a_single_rung_ladder_refuses_the_ladder_by_name_and_still_classifies(
         "classify-features", "--round", str(bundle),
         "--at", str(RESONANCE_HZ), "--gates-ms", "7",
     ])
-    assert code == cli.EXIT_OK
+    assert code == EXIT_OK
     banked = _filed(capsys.readouterr().out)
 
     refusal = banked["measurement"]["gate_ladder_refused"]
@@ -674,7 +674,7 @@ def test_each_way_to_reach_no_kept_take_refuses_under_its_own_name(tmp_path, cap
     elif manifest is None:
         next(bundle.glob("evidence/v1/artifacts/crossover_v2/*/run_manifest.json")).unlink()
 
-    assert tune.main(["view", "classify-features", "--round", str(bundle)]) == cli.EXIT_REFUSED
+    assert tune.main(["view", "classify-features", "--round", str(bundle)]) == EXIT_REFUSED
     answer = json.loads(capsys.readouterr().out)
     assert answer["code"] == expected
     assert answer["evidence"]["phases_seen"] == dict.fromkeys(phases, 1)
@@ -930,7 +930,7 @@ def test_the_cli_reads_banked_lateral_poses_into_persistence(tmp_path, capsys):
     code = tune.main(
         ["view", "classify-features", "--round", str(bundle), "--at", str(RESONANCE_HZ)]
     )
-    assert code == cli.EXIT_OK
+    assert code == EXIT_OK
     banked = _filed(capsys.readouterr().out)
     assert banked["pose_bank"] == {"status": "available", "n_poses": 1}
     persistence = banked["rows"][0]["pose_persistence"]
@@ -1079,7 +1079,7 @@ def test_a_quiet_delayed_copy_stays_minimum_phase():
 def test_the_cli_files_the_verdict_where_the_packet_reads_it(tmp_path, capsys):
     bundle, _ = _bundle(tmp_path, _resonant_ir(+3.0))
     code = tune.main(["view", "classify-features", "--round", str(bundle)])
-    assert code == cli.EXIT_OK
+    assert code == EXIT_OK
     answer = json.loads(capsys.readouterr().out)
     banked = json.loads(Path(answer["out"]).read_text())
     assert read_feature_verdicts(banked)[0].classification == DEFECT_CUTTABLE
@@ -1096,7 +1096,7 @@ def test_the_cli_files_the_verdict_where_the_packet_reads_it(tmp_path, capsys):
 def test_a_refusal_exits_two_and_banks_nothing(tmp_path, capsys):
     bundle, _ = _bundle(tmp_path, _flat_ir())
     code = tune.main(["view", "classify-features", "--round", str(bundle)])
-    assert code == cli.EXIT_REFUSED
+    assert code == EXIT_REFUSED
     assert not list(tmp_path.rglob(f"*{CLASSIFICATION_ARTIFACT}"))
     payload = json.loads(capsys.readouterr().out)
     assert payload["code"] == fx_evidence_reasons.NO_FEATURES_DETECTED
@@ -1108,7 +1108,7 @@ def test_failed_controls_exit_zero_and_bank_their_own_disclosure(
     monkeypatch.setattr(fx.controls, "CONTROL_MAX_FALSE_POSITIVE_US", 0.0)
     bundle, _ = _bundle(tmp_path, _resonant_ir(+3.0))
     code = tune.main(["view", "classify-features", "--round", str(bundle)])
-    assert code == cli.EXIT_OK
+    assert code == EXIT_OK
     captured = capsys.readouterr()
     banked = _filed(captured.out)
     assert banked["controls_ok"] is False
@@ -1123,5 +1123,5 @@ def test_a_leaf_directory_is_not_a_readable_round(tmp_path, capsys):
     leaf = bundle / "impulses"
     assert leaf.is_dir()
     code = tune.main(["view", "classify-features", "--round", str(leaf)])
-    assert code == cli.EXIT_UNREADABLE
+    assert code == EXIT_UNREADABLE
     assert json.loads(capsys.readouterr().out)["reason"] == REASON_UNREADABLE

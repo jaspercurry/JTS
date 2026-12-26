@@ -25,6 +25,8 @@ from jasper.active_speaker.diagnosis.gate_sweep import REFUSE_SINGLE_POSE
 from jasper.active_speaker.takes.captures import REFUSE_CAPTURE_UNREADABLE, REFUSE_NO_CAPTURES
 from jasper.active_speaker.plan.programs import PURPOSE_SPEAKER
 from jasper.cli import tune
+from jasper.cli._refusal import EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE, EXIT_WRITE_FAILED
+from jasper.cli.round_views import _common
 
 from tests.crossover_v2_banked_round import bank_measure_round, store_banked_evidence
 from tests.crossover_v2_fixtures import CAPTURE_RECORDS, bank_capture_round
@@ -130,26 +132,23 @@ def test_cli_frequency_accepts_a_standalone_analysis_document(tmp_path):
 
 
 def test_cli_frequency_rejects_a_json_document_without_curves(tmp_path, capsys):
-    from jasper.cli import round_views as cli
 
     source = tmp_path / "notes.json"
     source.write_text(json.dumps({"notes": "not a measurement"}))
 
-    assert tune.main(["view", "frequency", "--round", str(source)]) == cli.EXIT_UNREADABLE
+    assert tune.main(["view", "frequency", "--round", str(source)]) == EXIT_UNREADABLE
     assert json.loads(capsys.readouterr().out)["status"] == "unreadable"
 
 
 def test_cli_reports_the_unreadable_exit_on_an_unreadable_round(tmp_path, capsys):
-    from jasper.cli import round_views as cli
 
     rc = tune.main(["view", "--round", str(tmp_path / "nope")])
-    assert rc == cli.EXIT_UNREADABLE
+    assert rc == EXIT_UNREADABLE
     assert json.loads(capsys.readouterr().out)["status"] == "unreadable"
 
 
 def test_cli_reports_the_write_exit_when_the_view_cannot_be_written(tmp_path, capsys):
     """Its own exit code: this fault and an unreadable round send an operator to different places."""
-    from jasper.cli import round_views as cli
 
     round_dir = _make_round_dir(tmp_path, "r1", take=True)
 
@@ -157,7 +156,7 @@ def test_cli_reports_the_write_exit_when_the_view_cannot_be_written(tmp_path, ca
         "frequency", "--round", str(round_dir), "--out", str(tmp_path / "no-such-dir" / "o.json"),
     ])
 
-    assert rc == cli.EXIT_WRITE_FAILED
+    assert rc == EXIT_WRITE_FAILED
     assert json.loads(capsys.readouterr().out)["status"] == "unwritable"
 
 
@@ -165,18 +164,17 @@ def test_a_payload_the_strict_writer_rejects_is_not_a_filesystem_problem(
     tmp_path, capsys, monkeypatch
 ):
     """The write stage claims ``OSError`` and nothing else."""
-    from jasper.cli import round_views as cli
 
     round_dir = _make_round_dir(tmp_path, "r1", take=True)
 
     def _strict(*_args, **_kwargs):
         raise ValueError("Out of range float values are not JSON compliant")
 
-    monkeypatch.setattr(cli._common, "write_report", _strict)
+    monkeypatch.setattr(_common, "write_report", _strict)
 
     rc = tune.main(["view", "frequency", "--round", str(round_dir)])
 
-    assert rc == cli.EXIT_REFUSED
+    assert rc == EXIT_REFUSED
     assert json.loads(capsys.readouterr().out)["status"] == "refused"
 
 
@@ -216,11 +214,10 @@ def _longest_numeric_list(node: Any) -> int:
 
 
 def test_a_view_answers_on_stdout_and_leaves_the_curves_in_its_artifact(tmp_path, capsys):
-    from jasper.cli import round_views as cli
 
     round_dir = _make_round_dir(tmp_path, "r1", take=True)
 
-    assert tune.main(["view", "frequency", "--round", str(round_dir)]) == cli.EXIT_OK
+    assert tune.main(["view", "frequency", "--round", str(round_dir)]) == EXIT_OK
 
     answer = json.loads(capsys.readouterr().out)
     assert answer["view"] == "frequency"
@@ -283,7 +280,6 @@ def gate_sweep_round(tmp_path):
 
 @pytest.mark.parametrize("set_id,ids", [(None, None), ("first", ("cloud_verify_00", "cloud_verify_01"))])
 def test_cli_gate_sweep_writes_its_report_beside_the_round(gate_sweep_round, set_id, ids):
-    from jasper.cli import round_views as cli
     from jasper.cli._report import render_report
     from jasper.active_speaker.diagnosis.gate_sweep import sweep_round
 
@@ -291,7 +287,7 @@ def test_cli_gate_sweep_writes_its_report_beside_the_round(gate_sweep_round, set
                 "schema": ARTIFACT_BY_VIEW["sweep --scope round"].schema}
     flags = ["--set", set_id] if set_id else []
     rc = tune.main(["view", "sweep", "--scope", "round", "--round", str(gate_sweep_round), "--rungs-ms", "5", "20", *flags])
-    assert rc == cli.EXIT_OK
+    assert rc == EXIT_OK
     path = gate_sweep_round / (f"gate_sweep-{set_id}.json" if set_id else "gate_sweep.json")
     assert path.read_bytes() == (render_report(expected) + "\n").encode()
     assert {pose["capture_id"] for pose in expected["poses"]} == set(ids or ("cloud_verify_00", "cloud_verify_01", "cloud_verify_02"))
@@ -300,7 +296,6 @@ def test_cli_gate_sweep_writes_its_report_beside_the_round(gate_sweep_round, set
 def test_cli_gate_sweep_out_puts_the_report_where_it_is_told(
     gate_sweep_round, tmp_path
 ):
-    from jasper.cli import round_views as cli
 
     elsewhere = tmp_path / "sweep.json"
     rc = tune.main(
@@ -308,7 +303,7 @@ def test_cli_gate_sweep_out_puts_the_report_where_it_is_told(
          "--out", str(elsewhere)]
     )
 
-    assert rc == cli.EXIT_OK
+    assert rc == EXIT_OK
     assert elsewhere.is_file()
     assert not (
         gate_sweep_round / ARTIFACT_BY_VIEW["sweep --scope round"].artifact
@@ -316,14 +311,13 @@ def test_cli_gate_sweep_out_puts_the_report_where_it_is_told(
 
 
 def test_cli_gate_sweep_at_hz_reports_the_named_bin(gate_sweep_round):
-    from jasper.cli import round_views as cli
 
     rc = tune.main(
         ["view", "sweep", "--scope", "round", "--round", str(gate_sweep_round), "--rungs-ms", "5", "20",
          "--at-hz", "800"]
     )
 
-    assert rc == cli.EXIT_OK
+    assert rc == EXIT_OK
     report = json.loads(
         (gate_sweep_round / ARTIFACT_BY_VIEW["sweep --scope round"].artifact).read_text()
     )
@@ -338,12 +332,11 @@ def test_cli_gate_sweep_at_hz_reports_the_named_bin(gate_sweep_round):
                                         ("compare", ["--b-round", "<captured>", "--a-take", "x"])])
 def test_a_view_of_a_round_with_no_capture_refuses_that_first_and_leads_to_its_facts(tmp_path, capsys, view, argv):
     """This refusal comes before any about scope, set or take."""
-    from jasper.cli import round_views as cli
 
     root = bank_measure_round(tmp_path)
     captured = bank_capture_round(tmp_path / "b", [_pose_ir(0, late_copy_ms=8.0)]) if "<captured>" in argv else None
     argv = [str(captured) if one == "<captured>" else one for one in argv]
-    assert tune.main(["view", view, "--round", str(root), *argv]) == cli.EXIT_REFUSED
+    assert tune.main(["view", view, "--round", str(root), *argv]) == EXIT_REFUSED
 
     payload = json.loads(capsys.readouterr().out)
     assert (payload["status"], payload["code"]) == ("refused", REFUSE_NO_CAPTURES)
@@ -355,7 +348,6 @@ def test_a_view_of_a_round_with_no_capture_refuses_that_first_and_leads_to_its_f
 @pytest.mark.parametrize("bad", [1, 2])
 def test_cli_gate_sweep_names_the_captures_it_left_out(gate_sweep_round, capsys, bad):
     """The sweep still answers while two poses remain."""
-    from jasper.cli import round_views as cli
 
     records = sorted((gate_sweep_round / "bundle/b0" / CAPTURE_RECORDS).glob("*.json"))[:bad]
     for record in records:
@@ -368,12 +360,12 @@ def test_cli_gate_sweep_names_the_captures_it_left_out(gate_sweep_round, capsys,
 
     payload = json.loads(capsys.readouterr().out)
     if bad == 1:
-        assert rc == cli.EXIT_OK
+        assert rc == EXIT_OK
         assert (payload["poses"], payload["omitted"]) == (2, omitted)
         artifact = gate_sweep_round / ARTIFACT_BY_VIEW["sweep --scope round"].artifact
         assert json.loads(artifact.read_text())["omitted"] == omitted
     else:
-        assert rc == cli.EXIT_REFUSED
+        assert rc == EXIT_REFUSED
         assert payload["code"] == REFUSE_SINGLE_POSE
         assert [shlex.split(one["call"])[2:] for one in payload["next"]] == [["facts", "--round", gate_sweep_round.name]]
         assert payload["evidence"]["omitted"] == omitted
@@ -386,10 +378,9 @@ def test_cli_gate_sweep_names_the_captures_it_left_out(gate_sweep_round, capsys,
 def test_cli_gate_sweep_an_unusable_request_is_the_unreadable_exit(
     gate_sweep_round, capsys, argv
 ):
-    from jasper.cli import round_views as cli
     rc = tune.main(["view", "sweep", "--scope", "round", "--round", str(gate_sweep_round), *argv])
 
-    assert rc == cli.EXIT_UNREADABLE
+    assert rc == EXIT_UNREADABLE
     assert not (
         gate_sweep_round / ARTIFACT_BY_VIEW["sweep --scope round"].artifact
     ).exists()
@@ -399,7 +390,6 @@ def test_cli_gate_sweep_an_unusable_request_is_the_unreadable_exit(
 
 
 def test_cli_gate_sweep_an_unwritable_out_is_the_write_exit(gate_sweep_round, capsys):
-    from jasper.cli import round_views as cli
 
     blocker = gate_sweep_round / "not-a-dir"
     blocker.write_text("")
@@ -409,7 +399,7 @@ def test_cli_gate_sweep_an_unwritable_out_is_the_write_exit(gate_sweep_round, ca
          "--out", str(blocker / "x.json")]
     )
 
-    assert rc == cli.EXIT_WRITE_FAILED
+    assert rc == EXIT_WRITE_FAILED
     payload = json.loads(capsys.readouterr().out)
     assert payload["status"] == "unwritable"
     assert payload["code"] == REASON_UNWRITABLE
@@ -417,11 +407,10 @@ def test_cli_gate_sweep_an_unwritable_out_is_the_write_exit(gate_sweep_round, ca
 
 def test_cli_candidates_publishes_the_ladders_named_refusal(tmp_path, capsys):
     """The verb publishes the engine's own refusal name, not that of a caught ``Exception``."""
-    from jasper.cli import round_views as cli
 
     assert tune.main(
         ["view", "candidates", "--round", str(bank_measure_round(tmp_path))]
-    ) == cli.EXIT_REFUSED
+    ) == EXIT_REFUSED
 
     record = json.loads(capsys.readouterr().out)
     assert record["status"] == "refused"
