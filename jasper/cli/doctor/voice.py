@@ -323,7 +323,7 @@ def check_voice_provider_ids_manifest() -> CheckResult:
     """The shell-readable provider-id projection is in sync.
 
     `jasper-aec-reconcile` restarts jasper-voice only when the active provider is an
-    exact line here, so missing and stale both `fail` (ADR-0165; non-negotiable 6). Line
+    exact line here, so missing and stale both `fail` (non-negotiable 6). Line
     order does not matter to that reader.
 
     `install_streambox_jasper` never renders this file

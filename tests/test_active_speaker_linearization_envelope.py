@@ -208,7 +208,7 @@ def test_compute_sigma_corpus_regression_anchor(center_hz, target_sigma_db, labe
     )
     assert got[idx] >= 0.5 * target_sigma_db, (
         f"{label}: recovered sigma {got[idx]:.5f} implausibly far below the "
-        f"REPORT.md-seeded target {target_sigma_db} -- construction or "
+        f"seeded target {target_sigma_db} -- construction or "
         f"formula regression, not expected dilution"
     )
 

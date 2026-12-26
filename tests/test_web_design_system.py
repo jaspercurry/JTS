@@ -264,6 +264,5 @@ def _renders_app_header(path: Path) -> bool:
 )
 def test_page_shell_renders_app_header(path):
     assert _renders_app_header(path), (
-        f"{path.name} renders a page shell with no .app-header "
-        "(docs/UX-AUDIT-2026-09-03.md §5.2)"
+        f"{path.name} renders a page shell with no .app-header"
     )

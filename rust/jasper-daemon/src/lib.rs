@@ -107,7 +107,7 @@ fn policy_name(policy: i32) -> String {
 /// Exit code for a CONFIG-validation failure (sysexits.h EX_CONFIG). Both daemons'
 /// units pair it with `RestartPreventExitStatus=78`: a restart cannot fix bad config,
 /// and a crash loop escalates to `StartLimitAction=reboot` after five starts in five
-/// minutes. See ADR-0141.
+/// minutes. See ADR-0487.
 pub const EXIT_CONFIG: i32 = 78;
 
 /// Marker attached (as an `anyhow` context layer) to an error whose cause is

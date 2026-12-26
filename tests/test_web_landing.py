@@ -86,8 +86,7 @@ def test_symbols_the_landing_page_references_are_in_the_shared_sprite() -> None:
 
 def test_landing_settings_rows_are_the_nav_manifest_in_order() -> None:
     """The served groups are the manifest's landing rows rendered: same rows,
-    same order, no hand-written row left behind
-    (docs/UX-AUDIT-2026-09-03.md §2)."""
+    same order, no hand-written row left behind."""
     groups = _render(LANDING_HTML.read_text()).split('<nav class="groups"', 1)[1]
     rendered = re.findall(
         r'<a class="setting-row[^"]*"[^>]*href="([^"]+)".*?'
@@ -113,7 +112,7 @@ def test_hub_renders_its_manifest_children_in_order_behind_their_gates(
     path: str, profile: str
 ) -> None:
     """A hub IS its manifest children: every row once, in order, carrying
-    exactly the capabilities that gate it (docs/UX-AUDIT-2026-09-03.md §2)."""
+    exactly the capabilities that gate it."""
     assert _rendered_rows(_hub(path, profile)) == [
         (row.path, row.requires) for row in children(path)
     ]
