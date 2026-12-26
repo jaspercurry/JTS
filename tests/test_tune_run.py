@@ -810,15 +810,17 @@ def test_a_finished_wait_states_how_the_run_ended(capture, state, reason, banked
     assert len(opener.requests) == 1
 
 
-@pytest.mark.parametrize("detail,run_preset_name,tunes,first", [
-    (False, "speaker/mark", {"": True}, ["facts"]),
-    (True, "speaker/mark", {"": True, "a" * 64: True}, ["view candidates", "facts"]),
-    (False, "speaker/mark", {"": True, "a" * 64: False}, ["facts"]),
-    (False, "nearfield/each", {"": True}, ["view"]),
-], ids=["base", "trial", "trial_with_no_kept_take", "no_stage"])
+@pytest.mark.parametrize("detail,run_preset_name,sets,first", [
+    (False, "speaker/mark", [(None, True, True), ("a" * 64, True, True)], ["facts"]),
+    (True, "speaker/mark", [("a" * 64, True, True), ("b" * 64, False, True)], ["view candidates", "facts"]),
+    (False, "speaker/mark", [("a" * 64, True, True), ("b" * 64, False, False)], ["facts"]),
+    (False, "room/seat", [("a" * 64, True, True), ("a" * 64, False, True)], ["facts"]),
+    (False, "nearfield/each", [(None, True, True)], ["view"]),
+], ids=["base", "trial", "trial_with_no_kept_take", "check_of_the_applied_tune", "no_stage"])
 def test_wait_banks_the_round_once_and_names_what_reads_it_first(monkeypatch, capsys, tmp_path, detail, run_preset_name,
-                                                                 tunes, first):
-    """A trial is compared before its facts, which are the base's; ``facts`` refuses a round of no stage."""
+                                                                 sets, first):
+    """A trial is compared before its facts, which are the base's; ``facts`` refuses a round of no stage. The check
+    run after an apply plays one tune twice, its base without the room and bass layers: ``view candidates`` refuses it."""
     from jasper.active_speaker.rounds.bookkeeping import run_bookkeeping
 
     views = [{"view": "frequency", "status": "written", "out": "frequency_view.json", "image": "frequency.png"}]
@@ -829,7 +831,7 @@ def test_wait_banks_the_round_once_and_names_what_reads_it_first(monkeypatch, ca
     opener = _run_opener({"status": "complete", "run": {"status": "complete", "manifest": "run_manifest.json"}})
     (tmp_path / "frequency.png").touch()
     (tmp_path / "packet.json").write_text(json.dumps({"preset": run_preset_name, "sets": [
-        {"candidate_id": tune_id, "base": not tune_id, "takes": [{"selected": kept}]} for tune_id, kept in tunes.items()]}))
+        {"candidate_id": tune_id, "base": base, "takes": [{"selected": kept}]} for tune_id, base, kept in sets]}))
     code, body = _tune(["wait", "--timeout", "0", *(["--detail"] if detail else [])], opener, monkeypatch, capsys)
     assert _calls({"next": body.pop("next")}) == [tune_call(*verb.split(), "--round", tmp_path.name, installed=True)
                                                   for verb in first]

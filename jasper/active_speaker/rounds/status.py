@@ -421,8 +421,9 @@ def first_calls(packet: Mapping[str, Any], ref: str) -> list[dict[str, str]]:
     holds no stage."""
     from jasper.active_speaker.rounds.facts import held_stages  # lazy: import cost
 
-    played = {"base" if group.get("base") else group.get("candidate_id") for group in packet.get("sets") or ()
-              if any(take.get("selected") for take in group["takes"])}
+    # A check run can play the applied tune twice, its base without some layers: that is one tune.
+    played = {group.get("candidate_id") for group in packet.get("sets") or ()
+              if any(take.get("selected") for take in group["takes"])} - {None, ""}
     return [*([_call("view", "candidates", "--round", ref, why="compares the tunes this round played")]
               if len(played) > 1 else []),
             _call("facts", "--round", ref, why="the round's measured facts and what to fit") if held_stages(packet) else
