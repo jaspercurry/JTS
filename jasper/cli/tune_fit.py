@@ -32,6 +32,7 @@ from jasper.active_speaker.crossover.alignment_prescription import (
 from jasper.active_speaker.tune.section_rules import BlendPrescriptionRefused
 from jasper.active_speaker.crossover.blend_prescription import read_prescription_bytes
 from jasper.active_speaker.plan.vocabulary import POLARITY_INVERT, POLARITY_KEEP
+from jasper.active_speaker.refusals import CABINET_SET
 from jasper.active_speaker.declaration.commission_preset import resolve_commission_preset
 from jasper.active_speaker.declaration.crossover_preview import build_crossover_preview
 from jasper.active_speaker.crossover.corner_admissibility import recornered_preset
@@ -800,7 +801,7 @@ def _fit_rear(args: argparse.Namespace, raw_brief: Any) -> int:
     if not is_available(recipe):
         missing = recipe["detail"]["missing"]
         return failed(EXIT_REFUSED, recipe["reason"], f"declare {', '.join(missing)}: the recipe computes from them",
-                      code=recipe["reason"], evidence=recipe["detail"],
+                      code=recipe["reason"], evidence=recipe["detail"], person=CABINET_SET.person,
                       next_call=(geometry_set_words(missing), "declares the cabinet; set keeps every other stored field"))
     base = _args_base(args)
     basis = recipe["basis"]
