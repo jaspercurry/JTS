@@ -19,15 +19,18 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{SyncSender, TrySendError};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use jasper_daemon::json::{event_age_ms, NEVER_MS};
 use jasper_daemon::spawn_helper;
 use jasper_pcm::CHANNELS;
+
+use crate::flush::{queue_flush, QueuedFlush};
+use crate::metrics::{add, TtsMetrics};
 
 pub mod assistant_reference;
 pub mod flush;
 pub mod loudness;
+pub mod metrics;
 pub mod mixer;
 mod playout;
 mod program_duck;
@@ -169,6 +172,18 @@ pub enum TtsCommand {
 impl TtsCommand {
     pub fn is_audio(&self) -> bool {
         matches!(self, TtsCommand::AudioWide(_))
+    }
+
+    /// Commands that return the mixer to its rest state, or replace a fact with a newer
+    /// one. The mixer takes them after a flush also: a barge-in must never leave the
+    /// program ducked or the content meter paused.
+    pub fn restores_state(&self) -> bool {
+        matches!(
+            self,
+            TtsCommand::ProgramDuckOff
+                | TtsCommand::ContentMeterResume
+                | TtsCommand::VolumeContext(_)
+        )
     }
 
     pub fn audio_frames(&self) -> u64 {
@@ -417,6 +432,12 @@ pub struct TtsClientSlots {
     capacity: usize,
 }
 
+impl Default for TtsClientSlots {
+    fn default() -> Self {
+        Self::new(TTS_MAX_CLIENTS)
+    }
+}
+
 impl TtsClientSlots {
     pub fn new(capacity: usize) -> Self {
         Self {
@@ -458,91 +479,6 @@ pub struct TtsClientSlot {
 impl Drop for TtsClientSlot {
     fn drop(&mut self) {
         self.in_use.fetch_sub(1, Ordering::Relaxed);
-    }
-}
-
-/// The socket-side tallies both TTS servers publish in their STATUS `tts` block. Reader
-/// threads write, the state server reads. See ADR-0254.
-#[derive(Clone, Debug)]
-pub struct TtsServerCounters {
-    slots: TtsClientSlots,
-    frame_timeouts: Arc<AtomicU64>,
-    protocol_errors: Arc<AtomicU64>,
-    dropped_commands: Arc<AtomicU64>,
-    dropped_audio_frames: Arc<AtomicU64>,
-    /// Milliseconds after `epoch`, or [`NEVER_MS`].
-    last_drop_ms: Arc<AtomicU64>,
-    /// Copied (not re-read) by every clone, so all holders age a drop identically.
-    epoch: Instant,
-}
-
-impl Default for TtsServerCounters {
-    fn default() -> Self {
-        Self {
-            slots: TtsClientSlots::new(TTS_MAX_CLIENTS),
-            frame_timeouts: Arc::new(AtomicU64::new(0)),
-            protocol_errors: Arc::new(AtomicU64::new(0)),
-            dropped_commands: Arc::new(AtomicU64::new(0)),
-            dropped_audio_frames: Arc::new(AtomicU64::new(0)),
-            last_drop_ms: Arc::new(AtomicU64::new(NEVER_MS)),
-            epoch: Instant::now(),
-        }
-    }
-}
-
-impl TtsServerCounters {
-    pub fn slots(&self) -> &TtsClientSlots {
-        &self.slots
-    }
-
-    /// One AUDIO32 command shed because the playout queue was full.
-    pub fn mark_dropped_audio(&self, frames: u64) {
-        self.dropped_commands.fetch_add(1, Ordering::Relaxed);
-        self.dropped_audio_frames
-            .fetch_add(frames, Ordering::Relaxed);
-        self.last_drop_ms
-            .store(self.epoch.elapsed().as_millis() as u64, Ordering::Relaxed);
-    }
-
-    pub fn mark_frame_timeout(&self) {
-        self.frame_timeouts.fetch_add(1, Ordering::Relaxed);
-    }
-
-    pub fn mark_protocol_error(&self) {
-        self.protocol_errors.fetch_add(1, Ordering::Relaxed);
-    }
-
-    pub fn connections_rejected(&self) -> u64 {
-        self.slots.rejected()
-    }
-
-    pub fn tts_clients(&self) -> u64 {
-        self.slots.in_use() as u64
-    }
-
-    pub fn frame_timeouts(&self) -> u64 {
-        self.frame_timeouts.load(Ordering::Relaxed)
-    }
-
-    pub fn protocol_errors(&self) -> u64 {
-        self.protocol_errors.load(Ordering::Relaxed)
-    }
-
-    pub fn dropped_commands(&self) -> u64 {
-        self.dropped_commands.load(Ordering::Relaxed)
-    }
-
-    pub fn dropped_audio_frames(&self) -> u64 {
-        self.dropped_audio_frames.load(Ordering::Relaxed)
-    }
-
-    /// `None` until the first drop. A count that stopped moving hours ago reads
-    /// differently from one a live overload is still bumping.
-    pub fn last_drop_age_ms(&self) -> Option<u64> {
-        event_age_ms(
-            self.epoch.elapsed().as_millis() as u64,
-            self.last_drop_ms.load(Ordering::Relaxed),
-        )
     }
 }
 
@@ -620,48 +556,40 @@ pub struct QueuedTtsCommand {
     pub command: TtsCommand,
 }
 
+/// What a reader thread hands its commands to.
 #[derive(Clone)]
 pub struct TtsCommandSink {
     pub daemon: &'static str,
     pub tx: SyncSender<QueuedTtsCommand>,
+    pub flush_tx: SyncSender<QueuedFlush>,
     pub epoch: Arc<AtomicU64>,
-    pub counters: TtsServerCounters,
+    pub metrics: Arc<TtsMetrics>,
 }
 
 /// Read one admitted client until it closes, stalls mid-frame, breaks the protocol, or
 /// loses its consumer.
-///
-/// `flush` performs one `FLUSH_SYNC` and returns false to close the connection: the ack
-/// and its bookkeeping belong to whichever daemon owns the consumer.
-pub fn serve_client(
-    sink: &TtsCommandSink,
-    stream: UnixStream,
-    frame_deadline: Duration,
-    on_command: impl Fn(),
-    flush: impl Fn(&mut BufReader<UnixStream>) -> bool,
-) {
+pub fn serve_client(sink: &TtsCommandSink, stream: UnixStream, frame_deadline: Duration) {
     let daemon = sink.daemon;
     let mut reader = BufReader::new(stream);
     loop {
         match read_command_deadlined(&mut reader, frame_deadline) {
             Ok(Some(TtsCommand::Close)) | Ok(None) => return,
             Ok(Some(TtsCommand::FlushSync)) => {
-                if !flush(&mut reader) {
+                if !queue_flush(&mut reader, &sink.flush_tx, &sink.epoch) {
                     return;
                 }
             }
             Ok(Some(command)) => {
-                on_command();
                 let queued = QueuedTtsCommand {
                     epoch: sink.epoch.load(Ordering::SeqCst),
                     command,
                 };
-                if !try_enqueue_command(daemon, &sink.tx, queued, &sink.counters) {
+                if !try_enqueue_command(daemon, &sink.tx, queued, &sink.metrics) {
                     return;
                 }
             }
             Err(e) if is_frame_timeout(&e) => {
-                sink.counters.mark_frame_timeout();
+                add(&sink.metrics.frame_timeouts, 1);
                 log::warn!(
                     "event={daemon}.tts_socket.frame_timeout deadline_s={}",
                     frame_deadline.as_secs()
@@ -669,7 +597,7 @@ pub fn serve_client(
                 return;
             }
             Err(e) => {
-                sink.counters.mark_protocol_error();
+                add(&sink.metrics.protocol_errors, 1);
                 log::warn!("event={daemon}.tts_socket.protocol_error detail={e}");
                 return;
             }
@@ -688,7 +616,7 @@ pub fn try_enqueue_command(
     daemon: &str,
     tx: &SyncSender<QueuedTtsCommand>,
     queued: QueuedTtsCommand,
-    counters: &TtsServerCounters,
+    metrics: &TtsMetrics,
 ) -> bool {
     if !queued.command.is_audio() {
         return enqueue_reliable_command(daemon, tx, queued);
@@ -697,7 +625,7 @@ pub fn try_enqueue_command(
         Ok(()) => true,
         Err(TrySendError::Full(queued)) => {
             let frames = queued.command.audio_frames();
-            counters.mark_dropped_audio(frames);
+            metrics.mark_dropped_audio(frames);
             log::warn!(
                 "event={daemon}.tts_command_dropped reason=queue_full command=audio \
                  epoch={} frames={frames}",
@@ -868,6 +796,7 @@ fn parse_bool_token(value: &str, field: &str) -> io::Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::Value;
     use std::io::{Cursor, Write};
     use std::thread;
 
@@ -901,29 +830,29 @@ mod tests {
         let cmds = parse_all(
             b"SEGMENT_START assistant item-1\nSEGMENT_START cue - gemini m1 v1 -16.5 - 0.8\nSEGMENT_END\n",
         );
-        assert_eq!(cmds.len(), 3);
-        match &cmds[0] {
-            TtsCommand::SegmentStart {
-                kind,
-                provider_item_id,
-                profile,
-            } => {
-                assert_eq!(*kind, SegmentKind::Assistant);
-                assert_eq!(provider_item_id.as_deref(), Some("item-1"));
-                assert!(profile.is_none());
-            }
-            other => panic!("unexpected {other:?}"),
-        }
-        match &cmds[1] {
-            TtsCommand::SegmentStart { profile, .. } => {
-                let p = profile.as_ref().unwrap();
-                assert_eq!(p.provider, "gemini");
-                assert_eq!(p.source_lufs, Some(-16.5));
-                assert_eq!(p.source_peak_dbfs, None); // "-"
-                assert_eq!(p.confidence, 0.8);
-            }
-            other => panic!("unexpected {other:?}"),
-        }
+        assert_eq!(
+            cmds,
+            vec![
+                TtsCommand::SegmentStart {
+                    kind: SegmentKind::Assistant,
+                    provider_item_id: Some("item-1".to_string()),
+                    profile: None,
+                },
+                TtsCommand::SegmentStart {
+                    kind: SegmentKind::Cue,
+                    provider_item_id: None,
+                    profile: Some(AssistantProfile {
+                        provider: "gemini".to_string(),
+                        model: "m1".to_string(),
+                        voice: "v1".to_string(),
+                        source_lufs: Some(-16.5),
+                        source_peak_dbfs: None,
+                        confidence: 0.8,
+                    }),
+                },
+                TtsCommand::SegmentEnd,
+            ]
+        );
     }
 
     #[test]
@@ -1141,64 +1070,44 @@ mod tests {
         assert_eq!(slots.in_use(), 0);
     }
 
-    #[test]
-    fn the_server_counters_tally_drops_timeouts_and_refusals() {
-        let counters = TtsServerCounters::default();
-        counters.mark_dropped_audio(480);
-        counters.mark_dropped_audio(240);
-        counters.mark_frame_timeout();
-
-        assert_eq!(counters.dropped_commands(), 2);
-        assert_eq!(counters.dropped_audio_frames(), 720);
-        assert_eq!(counters.frame_timeouts(), 1);
-
-        let held: Vec<_> = (0..TTS_MAX_CLIENTS)
-            .map(|_| counters.slots().try_acquire().expect("within the ceiling"))
-            .collect();
-        assert_eq!(counters.tts_clients(), TTS_MAX_CLIENTS as u64);
-        assert!(counters.slots().try_acquire().is_err());
-        assert_eq!(counters.connections_rejected(), 1);
-        drop(held);
-        assert_eq!(counters.tts_clients(), 0);
-    }
-
     /// Drive one client through [`serve_client`]: write `payload`, go quiet, and wait
     /// for the reader thread to end.
-    fn serve_client_payload(payload: &[u8]) -> TtsServerCounters {
-        let counters = TtsServerCounters::default();
-        let (tx, _rx) = std::sync::mpsc::sync_channel(1);
+    fn serve_client_payload(payload: &[u8]) -> Value {
+        let metrics = Arc::new(TtsMetrics::new(0));
+        let (tx, _rx, flush_tx, _flush_rx, epoch) = flush::channels();
         let sink = TtsCommandSink {
             daemon: "test",
             tx,
-            epoch: Arc::new(AtomicU64::new(0)),
-            counters: counters.clone(),
+            flush_tx,
+            epoch,
+            metrics: Arc::clone(&metrics),
         };
         let (mut client, server) = UnixStream::pair().unwrap();
         let handle = thread::spawn(move || {
-            serve_client(&sink, server, Duration::from_millis(20), || {}, |_| true);
+            serve_client(&sink, server, Duration::from_millis(20));
         });
 
         client.write_all(payload).unwrap();
         client.flush().unwrap();
         handle.join().unwrap();
         drop(client);
-        counters
+        metrics.status()
     }
 
     #[test]
     fn serve_client_counts_a_protocol_error_and_drops_the_client() {
-        let counters = serve_client_payload(b"NOT_A_COMMAND\n");
+        let status = serve_client_payload(b"NOT_A_COMMAND\n");
 
-        assert_eq!(counters.protocol_errors(), 1);
-        assert_eq!(counters.frame_timeouts(), 0);
+        assert_eq!(status["protocol_errors"], 1);
+        assert_eq!(status["frame_timeouts"], 0);
     }
 
     #[test]
     fn serve_client_counts_a_frame_timeout_and_drops_the_client() {
-        let counters = serve_client_payload(b"AUDIO32 1000\n");
+        let status = serve_client_payload(b"AUDIO32 1000\n");
 
-        assert_eq!(counters.frame_timeouts(), 1);
-        assert_eq!(counters.protocol_errors(), 0);
+        assert_eq!(status["frame_timeouts"], 1);
+        assert_eq!(status["protocol_errors"], 0);
     }
 
     #[test]
@@ -1249,10 +1158,10 @@ mod tests {
     #[test]
     fn a_full_queue_sheds_audio_and_counts_it() {
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
-        let counters = TtsServerCounters::default();
+        let metrics = TtsMetrics::new(0);
 
         let queue = |epoch, command| {
-            try_enqueue_command("test", &tx, QueuedTtsCommand { epoch, command }, &counters)
+            try_enqueue_command("test", &tx, QueuedTtsCommand { epoch, command }, &metrics)
         };
         assert!(queue(1, TtsCommand::AudioWide(vec![0; 8])), "the only slot");
         assert!(
@@ -1260,12 +1169,9 @@ mod tests {
             "a shed frame must not close the connection"
         );
 
-        assert_eq!(counters.dropped_commands(), 1);
-        assert_eq!(
-            counters.dropped_audio_frames(),
-            6,
-            "12 samples / 2 channels"
-        );
+        let status = metrics.status();
+        assert_eq!(status["dropped_commands"], 1);
+        assert_eq!(status["dropped_audio_frames"], 6, "12 samples / 2 channels");
 
         assert_eq!(rx.try_recv().unwrap().epoch, 1);
         assert!(rx.try_recv().is_err(), "the shed command was queued anyway");
@@ -1274,7 +1180,7 @@ mod tests {
     #[test]
     fn a_control_verb_waits_for_room_instead_of_dropping() {
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
-        let counters = TtsServerCounters::default();
+        let metrics = Arc::new(TtsMetrics::new(0));
         tx.send(QueuedTtsCommand {
             epoch: 0,
             command: TtsCommand::AudioWide(vec![0; 8]),
@@ -1282,7 +1188,7 @@ mod tests {
         .unwrap();
 
         let sender = {
-            let counters = counters.clone();
+            let metrics = Arc::clone(&metrics);
             thread::spawn(move || {
                 try_enqueue_command(
                     "test",
@@ -1291,7 +1197,7 @@ mod tests {
                         epoch: 0,
                         command: TtsCommand::ProgramDuckOff,
                     },
-                    &counters,
+                    &metrics,
                 )
             })
         };
@@ -1307,6 +1213,10 @@ mod tests {
             TtsCommand::ProgramDuckOff
         );
         assert!(sender.join().unwrap(), "a landed command reported failure");
-        assert_eq!(counters.dropped_commands(), 0, "control counted as a drop");
+        assert_eq!(
+            metrics.status()["dropped_commands"],
+            0,
+            "control counted as a drop"
+        );
     }
 }

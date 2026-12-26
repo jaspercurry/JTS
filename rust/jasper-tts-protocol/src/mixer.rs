@@ -10,31 +10,29 @@
 //! after it in `jasper-outputd` on the leader of a bonded pair (ADR-0526).
 
 use std::collections::VecDeque;
-use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, Sender, SyncSender};
+use std::sync::atomic::Ordering;
+use std::sync::mpsc::{Receiver, Sender};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use log::{info, warn};
-use serde_json::{json, Value};
 
 use crate::assistant_reference;
 use crate::flush::{self, FlushSummary, QueuedFlush, MAX_PENDING_FRAMES};
 use crate::loudness::{
-    apply_gain, gain_db_to_linear, linear_to_db, render_assistant_loudness, sanitize_tts_gain_db,
-    AssistantGainDecision, AssistantLoudness, AssistantLoudnessConfig, AssistantProfile, GainRamp,
-    HeldLoudnessReference, LoudnessCell, MixStage, SegmentKind, DEFAULT_TTS_GAIN_DB,
-    MIN_TTS_GAIN_DB,
+    apply_gain, gain_db_to_linear, linear_to_db, sanitize_tts_gain_db, AssistantGainDecision,
+    AssistantLoudness, AssistantLoudnessConfig, AssistantProfile, GainRamp, HeldLoudnessReference,
+    MixStage, SegmentKind,
 };
+use crate::metrics::{add, TtsMetrics};
 use crate::playout::{frames_to_ms, PlayoutLedger};
 use crate::program_duck::ProgramDuck;
 use crate::{
-    command_name, serve_client, QueuedTtsCommand, TtsCommand, TtsCommandSink, TtsServerCounters,
-    VolumeContext, TTS_FRAME_DEADLINE,
+    command_name, serve_client, QueuedTtsCommand, TtsCommand, TtsCommandSink, VolumeContext,
+    TTS_FRAME_DEADLINE,
 };
 use jasper_pcm::{narrow_i32_to_i16_round, saturate_i64_to_i32, CHANNELS};
 
@@ -50,168 +48,6 @@ const STARVED_LOG_MIN_MS: u64 = 10;
 /// Separates short and long gaps; neither bucket identifies their cause. Hardware
 /// observations put short gaps at 16–138 ms and longer gaps from 502 ms.
 const STARVED_DROPOUT_MAX_MS: u64 = 250;
-
-#[derive(Debug, Clone, Default)]
-pub struct TtsMetrics {
-    pending_frames: Arc<AtomicU64>,
-    max_pending_frames: Arc<AtomicU64>,
-    budget_frames: Arc<AtomicU64>,
-    pub counters: TtsServerCounters,
-    stale_commands_dropped: Arc<AtomicU64>,
-    program_duck_active: Arc<AtomicBool>,
-    flush_requests: Arc<AtomicU64>,
-    flushed_frames: Arc<AtomicU64>,
-    starved_runs: Arc<AtomicU64>,
-    starved_frames: Arc<AtomicU64>,
-    starved_max_run_frames: Arc<AtomicU64>,
-    starved_long_runs: Arc<AtomicU64>,
-    starved_long_frames: Arc<AtomicU64>,
-    boundary_gap_runs: Arc<AtomicU64>,
-    boundary_gap_frames: Arc<AtomicU64>,
-    pub loudness: Arc<LoudnessCell>,
-}
-
-impl TtsMetrics {
-    pub fn new(budget_frames: u64) -> Self {
-        let metrics = Self::default();
-        metrics
-            .budget_frames
-            .store(budget_frames, Ordering::Relaxed);
-        metrics
-    }
-
-    /// The STATUS `tts` block.
-    pub fn status(&self) -> Value {
-        let counters = &self.counters;
-        json!({
-            "enabled": true,
-            "pending_frames": self.pending_frames(),
-            "max_pending_frames": self.max_pending_frames(),
-            "budget_frames": self.budget_frames(),
-            "protocol_errors": counters.protocol_errors(),
-            "dropped_commands": counters.dropped_commands(),
-            "connections_rejected": counters.connections_rejected(),
-            "tts_clients": counters.tts_clients(),
-            "frame_timeouts": counters.frame_timeouts(),
-            "dropped_audio_frames": counters.dropped_audio_frames(),
-            "last_drop_age_ms": counters.last_drop_age_ms(),
-            "stale_commands_dropped": self.stale_commands_dropped(),
-            "flush_requests": self.flush_requests(),
-            "flushed_frames": self.flushed_frames(),
-            "starved_runs": self.starved_runs(),
-            "starved_frames": self.starved_frames(),
-            "starved_max_run_frames": self.starved_max_run_frames(),
-            "starved_long_runs": self.starved_long_runs(),
-            "starved_long_frames": self.starved_long_frames(),
-            "boundary_gap_runs": self.boundary_gap_runs(),
-            "boundary_gap_frames": self.boundary_gap_frames(),
-            "program_duck_active": self.program_duck_active(),
-            "assistant_loudness": render_assistant_loudness(&self.loudness.read()),
-        })
-    }
-
-    pub fn pending_frames(&self) -> u64 {
-        self.pending_frames.load(Ordering::Relaxed)
-    }
-
-    pub fn max_pending_frames(&self) -> u64 {
-        self.max_pending_frames.load(Ordering::Relaxed)
-    }
-
-    pub fn budget_frames(&self) -> u64 {
-        self.budget_frames.load(Ordering::Relaxed)
-    }
-
-    pub fn protocol_errors(&self) -> u64 {
-        self.counters.protocol_errors()
-    }
-
-    pub fn stale_commands_dropped(&self) -> u64 {
-        self.stale_commands_dropped.load(Ordering::Relaxed)
-    }
-
-    pub fn program_duck_active(&self) -> bool {
-        self.program_duck_active.load(Ordering::Relaxed)
-    }
-
-    pub fn flush_requests(&self) -> u64 {
-        self.flush_requests.load(Ordering::Relaxed)
-    }
-
-    pub fn flushed_frames(&self) -> u64 {
-        self.flushed_frames.load(Ordering::Relaxed)
-    }
-
-    /// Missing-PCM runs within one segment, sub-period tails included, of at most
-    /// [`STARVED_DROPOUT_MAX_MS`].
-    pub fn mark_starved_run(&self, frames: u64) {
-        self.starved_runs.fetch_add(1, Ordering::Relaxed);
-        self.starved_frames.fetch_add(frames, Ordering::Relaxed);
-        self.starved_max_run_frames
-            .fetch_max(frames, Ordering::Relaxed);
-    }
-
-    pub fn mark_starved_long_run(&self, frames: u64) {
-        self.starved_long_runs.fetch_add(1, Ordering::Relaxed);
-        self.starved_long_frames
-            .fetch_add(frames, Ordering::Relaxed);
-    }
-
-    pub fn starved_runs(&self) -> u64 {
-        self.starved_runs.load(Ordering::Relaxed)
-    }
-
-    pub fn starved_frames(&self) -> u64 {
-        self.starved_frames.load(Ordering::Relaxed)
-    }
-
-    pub fn starved_max_run_frames(&self) -> u64 {
-        self.starved_max_run_frames.load(Ordering::Relaxed)
-    }
-
-    pub fn starved_long_runs(&self) -> u64 {
-        self.starved_long_runs.load(Ordering::Relaxed)
-    }
-
-    pub fn starved_long_frames(&self) -> u64 {
-        self.starved_long_frames.load(Ordering::Relaxed)
-    }
-
-    /// Missing PCM between different segments, ordinary utterance waits included: the
-    /// mixer cannot infer their cause.
-    pub fn mark_boundary_gap(&self, frames: u64) {
-        self.boundary_gap_runs.fetch_add(1, Ordering::Relaxed);
-        self.boundary_gap_frames
-            .fetch_add(frames, Ordering::Relaxed);
-    }
-
-    pub fn boundary_gap_runs(&self) -> u64 {
-        self.boundary_gap_runs.load(Ordering::Relaxed)
-    }
-
-    pub fn boundary_gap_frames(&self) -> u64 {
-        self.boundary_gap_frames.load(Ordering::Relaxed)
-    }
-
-    pub fn mark_pending(&self, frames: u64) {
-        self.pending_frames.store(frames, Ordering::Relaxed);
-        fetch_max(&self.max_pending_frames, frames);
-    }
-
-    pub fn mark_stale_command_dropped(&self) {
-        self.stale_commands_dropped.fetch_add(1, Ordering::Relaxed);
-    }
-
-    pub fn mark_program_duck_active(&self, active: bool) {
-        self.program_duck_active.store(active, Ordering::Relaxed);
-    }
-
-    pub fn mark_flush(&self, requests: usize, frames: u64) {
-        self.flush_requests
-            .fetch_add(requests as u64, Ordering::Relaxed);
-        self.flushed_frames.fetch_add(frames, Ordering::Relaxed);
-    }
-}
 
 /// What differs between the daemons that mix assistant audio.
 pub struct TtsConfig<'a> {
@@ -231,28 +67,26 @@ pub struct TtsMixer {
     daemon: &'static str,
     rx: Receiver<QueuedTtsCommand>,
     flush_rx: Receiver<QueuedFlush>,
-    metrics: TtsMetrics,
+    metrics: Arc<TtsMetrics>,
     queue: VecDeque<QueuedAudioBlock>,
     pending_samples: u64,
     active_epoch: u64,
     program_duck: ProgramDuck,
     program_duck_gain: f32,
-    program_duck_active: bool,
-    program_duck_last_refresh: Option<Instant>,
+    /// When an explicit duck was last refreshed; `None` while there is none.
+    program_duck_refreshed: Option<Instant>,
     program_duck_idle_release_ttl: Duration,
     /// A measurement or commissioning run owns the speaker.
     content_meter_paused: bool,
     /// The period's program narrowed for the loudness meter, sized once.
     content_meter_buf: Vec<i16>,
-    active_segment_gain_db: Option<f32>,
-    active_segment_kind: Option<SegmentKind>,
-    active_segment_decision: Option<Arc<AssistantGainDecision>>,
-    active_segment_serial: u64,
-    next_segment_serial: u64,
+    /// The segment that arriving PCM belongs to. The one that plays can be older.
+    active_segment: Option<ActiveSegment>,
+    last_segment_serial: u64,
     assistant_segment_playback: Option<AssistantSegmentPlayback>,
     /// The last segment that had a muted frame: it never trains the reference. Serials
     /// are unique, so an old value cannot match a later segment.
-    assistant_reference_disqualified_serial: Option<u64>,
+    muted_segment_serial: Option<u64>,
     gain_ramp: GainRamp,
     assistant_reference_tx: Option<Sender<HeldLoudnessReference>>,
     assistant_reference_writer: Option<JoinHandle<()>>,
@@ -275,7 +109,7 @@ impl TtsMixer {
     ///
     /// Best-effort for the learned level: without its writer nothing is learned, and
     /// the audio still plays.
-    pub fn start(config: &TtsConfig) -> Result<(Self, TtsMetrics)> {
+    pub fn start(config: &TtsConfig) -> Result<(Self, Arc<TtsMetrics>)> {
         let daemon = config.daemon;
         let path = config.reference_path;
         let held = assistant_reference::load(path, daemon);
@@ -288,16 +122,25 @@ impl TtsMixer {
             })
             .ok();
         let (tx, rx, flush_tx, flush_rx, epoch) = flush::channels();
-        let metrics = TtsMetrics::new(MAX_PENDING_FRAMES);
-        spawn_tts_server(
+        let metrics = Arc::new(TtsMetrics::new(MAX_PENDING_FRAMES));
+        let sink = TtsCommandSink {
             daemon,
-            config.socket_path,
             tx,
             flush_tx,
             epoch,
-            metrics.clone(),
+            metrics: Arc::clone(&metrics),
+        };
+        crate::serve(
+            daemon,
+            config.socket_path,
+            metrics.clients.clone(),
+            move |stream| serve_client(&sink, stream, TTS_FRAME_DEADLINE),
         )?;
-        let mut mixer = Self::new(config, rx, flush_rx, metrics.clone(), held);
+        info!(
+            "event={daemon}.tts_socket.listening path={}",
+            config.socket_path.display()
+        );
+        let mut mixer = Self::new(config, rx, flush_rx, Arc::clone(&metrics), held);
         if let Some((tx, handle)) = writer {
             mixer.assistant_reference_tx = Some(tx);
             mixer.assistant_reference_writer = Some(handle);
@@ -309,7 +152,7 @@ impl TtsMixer {
         config: &TtsConfig,
         rx: Receiver<QueuedTtsCommand>,
         flush_rx: Receiver<QueuedFlush>,
-        metrics: TtsMetrics,
+        metrics: Arc<TtsMetrics>,
         held: Option<HeldLoudnessReference>,
     ) -> Self {
         let mut loudness = AssistantLoudness::new(AssistantLoudnessConfig {
@@ -327,18 +170,14 @@ impl TtsMixer {
             active_epoch: 0,
             program_duck: ProgramDuck::default(),
             program_duck_gain: gain_db_to_linear(config.program_duck_db),
-            program_duck_active: false,
-            program_duck_last_refresh: None,
+            program_duck_refreshed: None,
             program_duck_idle_release_ttl: PROGRAM_DUCK_IDLE_RELEASE_TTL,
             content_meter_paused: false,
             content_meter_buf: vec![0; config.period_frames as usize * CHANNELS as usize],
-            active_segment_gain_db: None,
-            active_segment_kind: None,
-            active_segment_decision: None,
-            active_segment_serial: 0,
-            next_segment_serial: 1,
+            active_segment: None,
+            last_segment_serial: 0,
             assistant_segment_playback: None,
-            assistant_reference_disqualified_serial: None,
+            muted_segment_serial: None,
             gain_ramp: GainRamp::default(),
             assistant_reference_tx: None,
             assistant_reference_writer: None,
@@ -374,7 +213,7 @@ impl TtsMixer {
         self.drain_flushes();
         self.drain_commands();
         self.release_expired_program_duck();
-        self.program_duck_active || self.pending_frames() > 0
+        self.program_duck_refreshed.is_some() || self.pending_frames() > 0
     }
 
     /// Before the duck, so the loudness reference tracks the program and not its
@@ -397,7 +236,11 @@ impl TtsMixer {
         // because speech has to stay intelligible over the music for seconds at a time.
         // A standalone earcon or chirp is quick and self-loud, so it ducks lightly;
         // assistant audio without an explicit duck still ducks hard.
-        if self.program_duck_active || self.active_segment_kind == Some(SegmentKind::Assistant) {
+        let speech = self
+            .active_segment
+            .as_ref()
+            .is_some_and(|segment| segment.kind == SegmentKind::Assistant);
+        if self.program_duck_refreshed.is_some() || speech {
             self.program_duck_gain
         } else {
             gain_db_to_linear(CUE_DUCK_DB)
@@ -417,98 +260,61 @@ impl TtsMixer {
         // The ramp TARGET changes only when the queue head does;
         // `gain_ramp.next_frame()` stays per frame, because that is the glide.
         let mut head_target_gain_db: Option<f32> = None;
-        let mut played_segment: Option<u64> = None;
         for frame_sum in sum.chunks_exact_mut(CHANNELS as usize) {
-            let Some(front) = self.queue.front() else {
+            let Some(block) = self.queue.front_mut() else {
                 break;
             };
-            let target_gain_db = match head_target_gain_db {
-                Some(value) => value,
-                None => *head_target_gain_db.insert(self.target_gain_db(front)),
-            };
-            let segment_serial = front.segment_serial;
-            played_segment = Some(segment_serial);
-            let assistant_reference_eligible = front.assistant_reference_eligible;
-            let starts_assistant_playback = assistant_reference_eligible
-                && !muted
-                && playout_context.is_some()
-                && self.assistant_reference_disqualified_serial != Some(segment_serial)
-                && self
-                    .assistant_segment_playback
-                    .as_ref()
-                    .is_none_or(|playback| playback.segment_serial != segment_serial);
-            // Once per segment, never once per audio frame.
-            let playback_decision = starts_assistant_playback
-                .then(|| front.decision.as_ref().map(Arc::clone))
-                .flatten();
+            let serial = block.segment_serial;
+            self.played_segment = Some(serial);
             let gain = if muted {
                 self.gain_ramp.force_silent();
                 0.0
             } else {
-                self.gain_ramp.retarget(target_gain_db);
+                self.gain_ramp.retarget(
+                    *head_target_gain_db
+                        .get_or_insert_with(|| live_gain_db(&self.loudness, &block.decision)),
+                );
                 // The ramp is continuous across segments, but a new segment can have a
                 // lower peak ceiling. Attenuation for hearing/clip safety takes effect
                 // immediately, even on its first frame.
-                self.gain_ramp.next_frame().min(front.peak_cap_linear)
+                self.gain_ramp.next_frame().min(block.peak_cap_linear)
             };
-
-            let block_finished;
-            let completes_assistant_reference;
-            {
-                let Some(front) = self.queue.front_mut() else {
-                    break;
-                };
-                for (channel, sample_sum) in frame_sum.iter_mut().enumerate() {
-                    let contribution = front.gained_contribution(front.cursor + channel, gain);
-                    *sample_sum = sample_sum.saturating_add(contribution);
-                }
-                front.cursor += CHANNELS as usize;
-                self.pending_samples = self.pending_samples.saturating_sub(CHANNELS as u64);
-                block_finished = front.cursor >= front.samples.len();
-                completes_assistant_reference = front.completes_assistant_reference;
+            for (sum, &sample) in frame_sum.iter_mut().zip(&block.samples[block.cursor..]) {
+                *sum = sum.saturating_add(i64::from(apply_gain(sample, gain)));
             }
-            if assistant_reference_eligible && muted {
-                self.assistant_reference_disqualified_serial = Some(segment_serial);
-                if self
-                    .assistant_segment_playback
-                    .as_ref()
-                    .is_some_and(|playback| playback.segment_serial == segment_serial)
-                {
-                    self.assistant_segment_playback = None;
-                }
-            } else if assistant_reference_eligible {
-                if let (Some(decision), Some(context)) = (playback_decision, playout_context) {
-                    self.assistant_segment_playback = Some(AssistantSegmentPlayback {
-                        segment_serial,
-                        decision,
-                        last_gain_linear: gain,
-                        context,
-                    });
-                } else if let (Some(playback), Some(context)) =
-                    (self.assistant_segment_playback.as_mut(), playout_context)
-                {
-                    if playback.segment_serial == segment_serial {
+            block.cursor += CHANNELS as usize;
+            self.pending_samples = self.pending_samples.saturating_sub(CHANNELS as u64);
+
+            if block.is_assistant && muted {
+                self.muted_segment_serial = Some(serial);
+                self.assistant_segment_playback
+                    .take_if(|playback| playback.segment_serial == serial);
+            } else if let (true, Some(context)) = (block.is_assistant, playout_context) {
+                match &mut self.assistant_segment_playback {
+                    Some(playback) if playback.segment_serial == serial => {
                         playback.last_gain_linear = gain;
                         playback.context = context;
                     }
-                }
-            }
-            if block_finished {
-                self.queue.pop_front();
-                head_target_gain_db = None;
-            }
-            if block_finished && completes_assistant_reference {
-                if let Some(playback) = self.assistant_segment_playback.take() {
-                    if playback.segment_serial == segment_serial {
-                        self.complete_assistant_reference(
-                            &playback.decision,
-                            linear_to_db(playback.last_gain_linear),
-                            playback.context,
-                        );
-                    } else {
-                        self.assistant_segment_playback = Some(playback);
+                    playback if self.muted_segment_serial != Some(serial) => {
+                        *playback = Some(AssistantSegmentPlayback {
+                            segment_serial: serial,
+                            decision: Arc::clone(&block.decision),
+                            last_gain_linear: gain,
+                            context,
+                        });
                     }
+                    _ => {}
                 }
+            }
+
+            if block.cursor < block.samples.len() {
+                continue;
+            }
+            let ends_segment = block.ends_segment;
+            self.queue.pop_front();
+            head_target_gain_db = None;
+            if ends_segment {
+                self.complete_assistant_reference(serial);
             }
         }
         let popped_samples = queued_samples_before.saturating_sub(self.pending_samples);
@@ -520,10 +326,7 @@ impl TtsMixer {
             // Nothing reports what is still on its way to the DAC. See `playout.rs`.
             self.ledger.advance_played(0);
         }
-        self.metrics.mark_pending(self.pending_frames());
-        if played_segment.is_some() {
-            self.played_segment = played_segment;
-        }
+        self.publish_pending();
         self.observe_starvation(
             sum.len() as u64,
             popped_samples,
@@ -550,14 +353,21 @@ impl TtsMixer {
         if self.starved_run_samples > 0 && popped_samples > 0 {
             let frames = self.starved_run_samples / (CHANNELS as u64);
             self.starved_run_samples = 0;
+            let metrics = &self.metrics;
             if resumed_segment != Some(self.starved_run_segment) {
-                self.metrics.mark_boundary_gap(frames);
+                add(&metrics.boundary_gap_runs, 1);
+                add(&metrics.boundary_gap_frames, frames);
             } else {
                 let ms = frames_to_ms(frames);
                 if ms > STARVED_DROPOUT_MAX_MS {
-                    self.metrics.mark_starved_long_run(frames);
+                    add(&metrics.starved_long_runs, 1);
+                    add(&metrics.starved_long_frames, frames);
                 } else {
-                    self.metrics.mark_starved_run(frames);
+                    add(&metrics.starved_runs, 1);
+                    add(&metrics.starved_frames, frames);
+                    metrics
+                        .starved_max_run_frames
+                        .fetch_max(frames, Ordering::Relaxed);
                     if ms >= STARVED_LOG_MIN_MS {
                         warn!(
                             "event={}.tts_starved frames={} ms={} segment={} queued_frames_at_resume={}",
@@ -609,14 +419,8 @@ impl TtsMixer {
             let Ok(queued) = self.rx.try_recv() else {
                 break;
             };
-            let is_restore = matches!(
-                &queued.command,
-                TtsCommand::ProgramDuckOff
-                    | TtsCommand::ContentMeterResume
-                    | TtsCommand::VolumeContext(_)
-            );
-            if queued.epoch != self.active_epoch && !is_restore {
-                self.metrics.mark_stale_command_dropped();
+            if queued.epoch != self.active_epoch && !queued.command.restores_state() {
+                add(&self.metrics.stale_commands_dropped, 1);
                 if !queued.command.is_audio() {
                     warn!(
                         "event={}.tts_command_dropped reason=stale_epoch command={} epoch={} active_epoch={}",
@@ -628,73 +432,25 @@ impl TtsMixer {
                 }
                 continue;
             }
-            let incoming_frames = queued.command.audio_frames();
             match queued.command {
                 TtsCommand::AudioWide(samples) => {
-                    if samples.is_empty() {
-                        continue;
-                    }
-                    let budget_frames = self.metrics.budget_frames();
-                    if self.pending_frames().saturating_add(incoming_frames) > budget_frames {
-                        self.metrics.counters.mark_dropped_audio(incoming_frames);
-                        warn!(
-                            "event={}.tts_command_dropped reason=pending_budget_exceeded command=audio epoch={} frames={} pending_frames={} budget_frames={}",
-                            self.daemon,
-                            queued.epoch,
-                            incoming_frames,
-                            self.pending_frames(),
-                            budget_frames
-                        );
-                        continue;
-                    }
-                    if self.active_segment_gain_db.is_none() {
-                        self.begin_segment_gain(SegmentKind::Assistant, None);
-                    }
-                    let gain_db = self.active_segment_gain_db.unwrap_or(DEFAULT_TTS_GAIN_DB);
-                    let decision = self.active_segment_decision.clone();
-                    let peak_cap_gain_db = decision
-                        .as_ref()
-                        .map_or(gain_db, |value| value.peak_cap_gain_db);
-                    self.pending_samples =
-                        self.pending_samples.saturating_add(samples.len() as u64);
-                    self.queue.push_back(QueuedAudioBlock {
-                        samples,
-                        cursor: 0,
-                        base_gain_db: gain_db,
-                        peak_cap_gain_db,
-                        peak_cap_linear: gain_db_to_linear(peak_cap_gain_db),
-                        decision,
-                        segment_serial: self.active_segment_serial,
-                        assistant_reference_eligible: self.active_segment_kind
-                            == Some(SegmentKind::Assistant),
-                        completes_assistant_reference: false,
-                    });
-                    // After the budget check, so the ledger tracks exactly what is on
-                    // the queue.
-                    self.ledger.note_queued(incoming_frames);
-                    if self.program_duck_active {
-                        self.refresh_program_duck();
-                    }
+                    self.queue_audio(samples);
                 }
                 TtsCommand::ProgramDuckOn => {
-                    if !self.program_duck_active {
+                    if self.program_duck_refreshed.is_none() {
                         info!(
                             "event={}.program_duck on=true gain_db={:.1}",
                             self.daemon,
                             linear_to_db(self.program_duck_gain)
                         );
                     }
-                    self.program_duck_active = true;
-                    self.metrics.mark_program_duck_active(true);
-                    self.refresh_program_duck();
+                    self.set_program_duck(Some(Instant::now()));
                 }
                 TtsCommand::ProgramDuckOff => {
-                    if self.program_duck_active {
+                    if self.program_duck_refreshed.is_some() {
                         info!("event={}.program_duck on=false", self.daemon);
                     }
-                    self.program_duck_active = false;
-                    self.program_duck_last_refresh = None;
-                    self.metrics.mark_program_duck_active(false);
+                    self.set_program_duck(None);
                 }
                 TtsCommand::PrepareAssistant {
                     provider,
@@ -732,52 +488,77 @@ impl TtsMixer {
                     profile,
                 } => {
                     self.ledger.start_segment(provider_item_id, kind);
-                    self.begin_segment_gain(kind, profile);
+                    self.begin_segment(kind, profile);
                 }
-                TtsCommand::SegmentEnd => {
-                    let mut drained_completion = None;
-                    if self.active_segment_kind == Some(SegmentKind::Assistant) {
-                        if let Some(block) = self
-                            .queue
-                            .iter_mut()
-                            .rev()
-                            .find(|block| block.segment_serial == self.active_segment_serial)
-                        {
-                            block.completes_assistant_reference = true;
-                        } else if let Some(playback) = self.assistant_segment_playback.take() {
-                            if playback.segment_serial == self.active_segment_serial {
-                                drained_completion = Some(playback);
-                            }
-                        }
-                    }
-                    self.active_segment_gain_db = None;
-                    self.active_segment_kind = None;
-                    self.active_segment_decision = None;
-                    self.ledger.end_segment();
-                    if let Some(playback) = drained_completion {
-                        self.complete_assistant_reference(
-                            &playback.decision,
-                            linear_to_db(playback.last_gain_linear),
-                            playback.context,
-                        );
-                    }
-                }
+                TtsCommand::SegmentEnd => self.end_segment(),
                 // The socket server handles these two; they never reach this queue.
                 TtsCommand::FlushSync | TtsCommand::Close => {}
             }
         }
-        self.metrics.mark_pending(self.pending_frames());
+        self.publish_pending();
     }
 
-    fn refresh_program_duck(&mut self) {
-        self.program_duck_last_refresh = Some(Instant::now());
+    fn queue_audio(&mut self, samples: Vec<i32>) {
+        if samples.is_empty() {
+            return;
+        }
+        let frames = samples.len() as u64 / CHANNELS as u64;
+        if self.pending_frames() + frames > self.metrics.budget_frames {
+            self.metrics.mark_dropped_audio(frames);
+            warn!(
+                "event={}.tts_command_dropped reason=pending_budget_exceeded command=audio epoch={} frames={} pending_frames={} budget_frames={}",
+                self.daemon,
+                self.active_epoch,
+                frames,
+                self.pending_frames(),
+                self.metrics.budget_frames
+            );
+            return;
+        }
+        if self.active_segment.is_none() {
+            self.begin_segment(SegmentKind::Assistant, None);
+        }
+        // `begin_segment` always leaves a segment.
+        let Some(segment) = &self.active_segment else {
+            return;
+        };
+        self.pending_samples += samples.len() as u64;
+        self.queue.push_back(QueuedAudioBlock {
+            samples,
+            cursor: 0,
+            peak_cap_linear: gain_db_to_linear(segment.decision.peak_cap_gain_db),
+            decision: Arc::clone(&segment.decision),
+            segment_serial: segment.serial,
+            is_assistant: segment.kind == SegmentKind::Assistant,
+            ends_segment: false,
+        });
+        // After the budget check, so the ledger tracks exactly what is on the queue.
+        self.ledger.note_queued(frames);
+        if self.program_duck_refreshed.is_some() {
+            self.program_duck_refreshed = Some(Instant::now());
+        }
+    }
+
+    fn set_program_duck(&mut self, refreshed: Option<Instant>) {
+        self.program_duck_refreshed = refreshed;
+        self.metrics
+            .program_duck_active
+            .store(refreshed.is_some(), Ordering::Relaxed);
+    }
+
+    fn publish_pending(&self) {
+        let frames = self.pending_frames();
+        self.metrics.pending_frames.store(frames, Ordering::Relaxed);
+        self.metrics
+            .max_pending_frames
+            .fetch_max(frames, Ordering::Relaxed);
     }
 
     fn release_expired_program_duck(&mut self) {
-        if !self.program_duck_active || self.pending_frames() > 0 {
+        if self.pending_frames() > 0 {
             return;
         }
-        let Some(last_refresh) = self.program_duck_last_refresh else {
+        let Some(last_refresh) = self.program_duck_refreshed else {
             return;
         };
         let idle = last_refresh.elapsed();
@@ -789,43 +570,54 @@ impl TtsMixer {
             self.daemon,
             idle.as_millis()
         );
-        self.program_duck_active = false;
-        self.program_duck_last_refresh = None;
-        self.metrics.mark_program_duck_active(false);
+        self.set_program_duck(None);
     }
 
-    fn begin_segment_gain(&mut self, kind: SegmentKind, profile: Option<AssistantProfile>) -> f32 {
+    fn begin_segment(&mut self, kind: SegmentKind, profile: Option<AssistantProfile>) {
         self.assistant_segment_playback = None;
         let decision = Arc::new(self.loudness.decide_gain(profile));
-        let gain_db = decision.final_gain_db;
         log_assistant_loudness_decision(self.daemon, kind, &decision);
-        self.active_segment_gain_db = Some(gain_db);
-        self.active_segment_kind = Some(kind);
-        self.active_segment_decision = Some(decision);
-        self.active_segment_serial = self.next_segment_serial;
-        self.next_segment_serial = self.next_segment_serial.saturating_add(1);
-        gain_db
-    }
-
-    fn target_gain_db(&self, block: &QueuedAudioBlock) -> f32 {
-        let residual = block
-            .decision
-            .as_ref()
-            .map_or(0.0, |decision| self.loudness.live_gain_delta_db(decision));
-        sanitize_tts_gain_db((block.base_gain_db + residual).min(block.peak_cap_gain_db))
-            .max(MIN_TTS_GAIN_DB)
-    }
-
-    fn complete_assistant_reference(
-        &mut self,
-        decision: &AssistantGainDecision,
-        effective_gain_db: f32,
-        playout_context: VolumeContext,
-    ) {
-        let Some(reference) = self.loudness.complete_assistant_segment_at(
+        self.last_segment_serial += 1;
+        self.active_segment = Some(ActiveSegment {
+            kind,
             decision,
-            effective_gain_db,
-            playout_context,
+            serial: self.last_segment_serial,
+        });
+    }
+
+    /// The segment can still have audio on the queue: then its last block ends it.
+    fn end_segment(&mut self) {
+        self.ledger.end_segment();
+        let Some(ActiveSegment {
+            kind: SegmentKind::Assistant,
+            serial,
+            ..
+        }) = self.active_segment.take()
+        else {
+            return;
+        };
+        match self
+            .queue
+            .iter_mut()
+            .rfind(|block| block.segment_serial == serial)
+        {
+            Some(last) => last.ends_segment = true,
+            None => self.complete_assistant_reference(serial),
+        }
+    }
+
+    /// Learn from a finished reply. One that was muted has no playback record.
+    fn complete_assistant_reference(&mut self, serial: u64) {
+        let Some(playback) = self
+            .assistant_segment_playback
+            .take_if(|playback| playback.segment_serial == serial)
+        else {
+            return;
+        };
+        let Some(reference) = self.loudness.complete_assistant_segment_at(
+            &playback.decision,
+            linear_to_db(playback.last_gain_linear),
+            playback.context,
         ) else {
             return;
         };
@@ -842,7 +634,7 @@ impl TtsMixer {
     }
 
     fn drain_flushes(&mut self) {
-        let mut requests = 0usize;
+        let mut requests = 0u64;
         let mut newest_epoch = self.active_epoch;
         let mut ack_txs = Vec::new();
         while let Ok(flush) = self.flush_rx.try_recv() {
@@ -866,13 +658,12 @@ impl TtsMixer {
             events.iter().map(|e| e.flushed_frames).sum::<u64>(),
             "ledger flushed-frame total must equal the cleared audio queue depth"
         );
-        self.active_segment_gain_db = None;
-        self.active_segment_kind = None;
-        self.active_segment_decision = None;
+        self.active_segment = None;
         self.assistant_segment_playback = None;
-        self.metrics.mark_flush(requests, flushed);
-        self.metrics.mark_pending(0);
-        let summary = FlushSummary::new(requests as u64, flushed, events);
+        add(&self.metrics.flush_requests, requests);
+        add(&self.metrics.flushed_frames, flushed);
+        self.publish_pending();
+        let summary = FlushSummary::new(requests, flushed, events);
         info!(
             "event={}.tts_flush requests={} pending_frames={} flushed_frames={} segments={} max_audio_played_ms={}",
             self.daemon,
@@ -913,25 +704,24 @@ impl Drop for TtsMixer {
     }
 }
 
+struct ActiveSegment {
+    kind: SegmentKind,
+    decision: Arc<AssistantGainDecision>,
+    serial: u64,
+}
+
 struct QueuedAudioBlock {
     samples: Vec<i32>,
     cursor: usize,
-    base_gain_db: f32,
-    peak_cap_gain_db: f32,
+    decision: Arc<AssistantGainDecision>,
     peak_cap_linear: f32,
-    decision: Option<Arc<AssistantGainDecision>>,
     segment_serial: u64,
-    assistant_reference_eligible: bool,
-    completes_assistant_reference: bool,
+    is_assistant: bool,
+    /// The last block of a segment that has ended.
+    ends_segment: bool,
 }
 
-impl QueuedAudioBlock {
-    #[inline]
-    fn gained_contribution(&self, index: usize, gain: f32) -> i64 {
-        apply_gain(self.samples[index], gain) as i64
-    }
-}
-
+/// What the loudness reference learns from, while a reply plays.
 struct AssistantSegmentPlayback {
     segment_serial: u64,
     decision: Arc<AssistantGainDecision>,
@@ -939,63 +729,11 @@ struct AssistantSegmentPlayback {
     context: VolumeContext,
 }
 
-fn spawn_tts_server(
-    daemon: &'static str,
-    path: &Path,
-    tx: SyncSender<QueuedTtsCommand>,
-    flush_tx: SyncSender<QueuedFlush>,
-    epoch: Arc<AtomicU64>,
-    metrics: TtsMetrics,
-) -> Result<()> {
-    let slots = metrics.counters.slots().clone();
-    let sink = tts_sink(daemon, tx, epoch, &metrics);
-    crate::serve(daemon, path, slots, move |stream| {
-        handle_tts_client(stream, &sink, &flush_tx, TTS_FRAME_DEADLINE)
-    })?;
-    info!(
-        "event={daemon}.tts_socket.listening path={}",
-        path.display()
-    );
-    Ok(())
-}
-
-fn tts_sink(
-    daemon: &'static str,
-    tx: SyncSender<QueuedTtsCommand>,
-    epoch: Arc<AtomicU64>,
-    metrics: &TtsMetrics,
-) -> TtsCommandSink {
-    TtsCommandSink {
-        daemon,
-        tx,
-        epoch,
-        counters: metrics.counters.clone(),
-    }
-}
-
-fn handle_tts_client(
-    stream: UnixStream,
-    sink: &TtsCommandSink,
-    flush_tx: &SyncSender<QueuedFlush>,
-    frame_deadline: Duration,
-) {
-    serve_client(
-        sink,
-        stream,
-        frame_deadline,
-        || {},
-        |reader| flush::queue_flush(reader, flush_tx, &sink.epoch),
-    );
-}
-
-fn fetch_max(cell: &AtomicU64, value: u64) {
-    let mut current = cell.load(Ordering::Relaxed);
-    while value > current {
-        match cell.compare_exchange_weak(current, value, Ordering::Relaxed, Ordering::Relaxed) {
-            Ok(_) => break,
-            Err(next) => current = next,
-        }
-    }
+/// The gain that was decided at the start of the segment, moved by the volume changes
+/// since then.
+fn live_gain_db(loudness: &AssistantLoudness, decision: &AssistantGainDecision) -> f32 {
+    let gain_db = decision.final_gain_db + loudness.live_gain_delta_db(decision);
+    sanitize_tts_gain_db(gain_db.min(decision.peak_cap_gain_db))
 }
 
 /// Renders without allocating, for a line that an audio thread logs.
@@ -1042,13 +780,15 @@ mod tests {
     use super::*;
 
     use std::cell::RefCell;
-    use std::io::{self, Cursor, Write};
+    use std::io::Write;
+    use std::os::unix::net::UnixStream;
     use std::sync::mpsc;
     use std::sync::Once;
     use std::thread;
 
-    use crate::read_command;
+    use crate::loudness::TtsLoudnessSnapshot;
     use jasper_pcm::{widen_i16_to_i32, SAMPLE_RATE};
+    use serde_json::Value;
 
     /// One i16 LSB at spine scale.
     const I16_STEP: i64 = 1 << 16;
@@ -1097,10 +837,7 @@ mod tests {
     /// A mixer and the client side of its channels.
     struct Harness {
         mixer: TtsMixer,
-        metrics: TtsMetrics,
-        tx: SyncSender<QueuedTtsCommand>,
-        flush_tx: SyncSender<QueuedFlush>,
-        epoch: Arc<AtomicU64>,
+        sink: TtsCommandSink,
     }
 
     impl Harness {
@@ -1134,21 +871,32 @@ mod tests {
                 reference_path: Path::new(""),
             };
             let (tx, rx, flush_tx, flush_rx, epoch) = flush::channels();
-            let metrics = TtsMetrics::new(budget_frames);
-            let mut mixer = TtsMixer::new(&config, rx, flush_rx, metrics.clone(), held);
+            let metrics = Arc::new(TtsMetrics::new(budget_frames));
+            let mut mixer = TtsMixer::new(&config, rx, flush_rx, Arc::clone(&metrics), held);
             mixer.assistant_reference_tx = learned_tx;
-            Self {
-                mixer,
-                metrics,
+            let sink = TtsCommandSink {
+                daemon: config.daemon,
                 tx,
                 flush_tx,
                 epoch,
-            }
+                metrics,
+            };
+            Self { mixer, sink }
+        }
+
+        /// One value of the STATUS `tts` block.
+        fn status(&self, key: &str) -> Value {
+            self.sink.metrics.status()[key].take()
+        }
+
+        fn loudness(&self) -> TtsLoudnessSnapshot {
+            self.sink.metrics.loudness.read()
         }
 
         fn send(&self, command: TtsCommand) {
-            let epoch = self.epoch.load(Ordering::SeqCst);
-            self.tx.send(QueuedTtsCommand { epoch, command }).unwrap();
+            let epoch = self.sink.epoch.load(Ordering::SeqCst);
+            let queued = QueuedTtsCommand { epoch, command };
+            self.sink.tx.send(queued).unwrap();
         }
 
         fn start(&self, kind: SegmentKind) {
@@ -1168,9 +916,10 @@ mod tests {
 
         /// What a client's `FLUSH_SYNC` does: each command sent before it is now stale.
         fn flush(&self) -> Receiver<FlushSummary> {
-            let epoch = self.epoch.fetch_add(1, Ordering::SeqCst) + 1;
+            let epoch = self.sink.epoch.fetch_add(1, Ordering::SeqCst) + 1;
             let (ack, answer) = mpsc::sync_channel(1);
-            self.flush_tx
+            self.sink
+                .flush_tx
                 .send(QueuedFlush {
                     epoch,
                     ack: Some(ack),
@@ -1192,15 +941,9 @@ mod tests {
 
         fn client(&self) -> (UnixStream, thread::JoinHandle<()>) {
             let (client, server) = UnixStream::pair().unwrap();
-            let sink = tts_sink(
-                "fanin",
-                self.tx.clone(),
-                Arc::clone(&self.epoch),
-                &self.metrics,
-            );
-            let flush_tx = self.flush_tx.clone();
+            let sink = self.sink.clone();
             let handle = thread::spawn(move || {
-                handle_tts_client(server, &sink, &flush_tx, Duration::from_millis(20));
+                serve_client(&sink, server, Duration::from_millis(20));
             });
             (client, handle)
         }
@@ -1258,38 +1001,6 @@ mod tests {
     }
 
     #[test]
-    fn reads_outputd_compatible_loudness_metadata() {
-        let mut reader = Cursor::new(
-            b"PREPARE_ASSISTANT openai gpt-realtime-2 marin -38.5\nSEGMENT_START assistant item_1 openai gpt-realtime-2 marin -25.0 -7.5 1.0\nSEGMENT_END\n".to_vec(),
-        );
-
-        for expected in [
-            prepare(-38.5, None),
-            reply("item_1", profile(-25.0, -7.5)),
-            TtsCommand::SegmentEnd,
-        ] {
-            assert_eq!(read_command(&mut reader).unwrap(), Some(expected));
-        }
-    }
-
-    #[test]
-    fn rejects_non_stereo_audio_chunks() {
-        let mut reader = Cursor::new(b"AUDIO32 4\n\0\0\x01\0".to_vec());
-        let err = read_command(&mut reader).unwrap_err();
-        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
-    }
-
-    /// The STATUS field reads the socket counter, not a second tally of the mixer's own.
-    #[test]
-    fn tts_metrics_publish_the_shared_protocol_error_counter() {
-        let metrics = Harness::new().metrics;
-
-        metrics.counters.mark_protocol_error();
-
-        assert_eq!(metrics.protocol_errors(), 1);
-    }
-
-    #[test]
     fn tts_mixer_uses_loudness_for_implicit_segment_and_mixes_period() {
         let mut h = Harness::new();
         h.send(TtsCommand::AudioWide(vec![
@@ -1305,8 +1016,9 @@ mod tests {
         // Quiet-room speech: the music-relative assistant offset does not apply.
         let expected = apply_gain(widen_i16_to_i32(10_000), gain_db_to_linear(-17.0)) as i64;
         assert_eq!(sum, vec![expected, -expected, expected, -expected]);
-        assert_eq!(h.metrics.pending_frames(), 0);
-        assert!(h.metrics.loudness.read().decision_seen);
+        assert_eq!(h.status("pending_frames"), 0);
+        assert_eq!(h.status("max_pending_frames"), 2);
+        assert!(h.loudness().decision_seen);
     }
 
     #[test]
@@ -1371,7 +1083,7 @@ mod tests {
                     .collect();
                 h.mixer.mix_period(&mut program);
             }
-            h.metrics.loudness.read().content_short_lufs
+            h.loudness().content_short_lufs
         };
         assert!(measure(false).is_some());
         assert_eq!(measure(true), measure(false));
@@ -1426,7 +1138,7 @@ mod tests {
 
         let expected = apply_gain(widen_i16_to_i32(10_000), gain_db_to_linear(-13.0)) as i64;
         assert_eq!(sum, vec![expected, -expected]);
-        let loudness = h.metrics.loudness.read();
+        let loudness = h.loudness();
         assert!(loudness.decision_seen);
         assert!(loudness.calibrated);
         assert!(loudness
@@ -1579,7 +1291,7 @@ mod tests {
         }));
         h.period(1);
 
-        let snapshot = h.metrics.loudness.read();
+        let snapshot = h.loudness();
         assert_eq!(snapshot.volume_context, Some(accepted));
         assert_eq!(snapshot.volume_context_rejected, 1);
         assert_eq!(snapshot.held_assistant, Some(held));
@@ -1652,11 +1364,11 @@ mod tests {
         let mut h = Harness::new();
         h.send(TtsCommand::ProgramDuckOn);
         assert!(h.mixer.prepare_period());
-        assert!(h.metrics.program_duck_active());
+        assert_eq!(h.status("program_duck_active"), true);
 
         h.send(TtsCommand::ProgramDuckOff);
         assert!(!h.mixer.prepare_period());
-        assert!(!h.metrics.program_duck_active());
+        assert_eq!(h.status("program_duck_active"), false);
     }
 
     #[test]
@@ -1664,16 +1376,16 @@ mod tests {
         let mut h = Harness::new();
         h.run_client(b"PROGRAM_DUCK_ON\nCLOSE\n");
         assert!(h.mixer.prepare_period());
-        assert!(h.metrics.program_duck_active());
+        assert_eq!(h.status("program_duck_active"), true);
 
         h.run_client(b"AUDIO32 16\n\0\0\x01\0\0\0\x02\0\0\0\x03\0\0\0\x04\0CLOSE\n");
         assert!(h.mixer.prepare_period());
         h.mix(2);
-        assert!(h.metrics.program_duck_active());
+        assert_eq!(h.status("program_duck_active"), true);
 
         h.run_client(b"PROGRAM_DUCK_OFF\nCLOSE\n");
         assert!(!h.mixer.prepare_period());
-        assert!(!h.metrics.program_duck_active());
+        assert_eq!(h.status("program_duck_active"), false);
     }
 
     #[test]
@@ -1691,7 +1403,7 @@ mod tests {
             thread::sleep(Duration::from_millis(10));
         }
         assert!(ducked, "PROGRAM_DUCK_ON did not reach mixer");
-        assert!(h.metrics.program_duck_active());
+        assert_eq!(h.status("program_duck_active"), true);
 
         client.write_all(b"FLUSH_SYNC\n").unwrap();
         drop(client);
@@ -1707,12 +1419,12 @@ mod tests {
             "FLUSH_SYNC client handler did not exit"
         );
         handle.join().unwrap();
-        assert!(h.metrics.program_duck_active());
+        assert_eq!(h.status("program_duck_active"), true);
 
         h.mixer.program_duck_idle_release_ttl = Duration::from_millis(1);
-        h.mixer.program_duck_last_refresh = Instant::now().checked_sub(Duration::from_secs(1));
+        h.mixer.program_duck_refreshed = Instant::now().checked_sub(Duration::from_secs(1));
         assert!(!h.mixer.prepare_period());
-        assert!(!h.metrics.program_duck_active());
+        assert_eq!(h.status("program_duck_active"), false);
     }
 
     #[test]
@@ -1721,13 +1433,13 @@ mod tests {
         h.mixer.program_duck_idle_release_ttl = Duration::from_secs(60);
         h.send(TtsCommand::ProgramDuckOn);
         assert!(h.mixer.prepare_period());
-        h.mixer.program_duck_last_refresh = Instant::now().checked_sub(Duration::from_secs(120));
+        h.mixer.program_duck_refreshed = Instant::now().checked_sub(Duration::from_secs(120));
         h.audio(2);
 
         assert!(h.mixer.prepare_period());
         h.mix(2);
         assert!(h.mixer.prepare_period());
-        assert!(h.metrics.program_duck_active());
+        assert_eq!(h.status("program_duck_active"), true);
     }
 
     #[test]
@@ -1739,14 +1451,14 @@ mod tests {
         h.audio(2);
         assert!(h.mixer.prepare_period());
         assert_eq!(h.mixer.pending_frames(), 2);
-        h.mixer.program_duck_last_refresh = Instant::now().checked_sub(Duration::from_secs(1));
+        h.mixer.program_duck_refreshed = Instant::now().checked_sub(Duration::from_secs(1));
 
         assert!(h.mixer.prepare_period());
-        assert!(h.metrics.program_duck_active());
+        assert_eq!(h.status("program_duck_active"), true);
         h.mix(2);
         assert_eq!(h.mixer.pending_frames(), 0);
         assert!(!h.mixer.prepare_period());
-        assert!(!h.metrics.program_duck_active());
+        assert_eq!(h.status("program_duck_active"), false);
     }
 
     #[test]
@@ -1756,9 +1468,9 @@ mod tests {
         h.send(TtsCommand::ProgramDuckOn);
 
         assert!(h.mixer.prepare_period());
-        h.mixer.program_duck_last_refresh = Instant::now().checked_sub(Duration::from_secs(1));
+        h.mixer.program_duck_refreshed = Instant::now().checked_sub(Duration::from_secs(1));
         assert!(!h.mixer.prepare_period());
-        assert!(!h.metrics.program_duck_active());
+        assert_eq!(h.status("program_duck_active"), false);
     }
 
     #[test]
@@ -1780,7 +1492,7 @@ mod tests {
         h.flush();
 
         assert!(!h.mixer.prepare_period());
-        assert_eq!(h.metrics.stale_commands_dropped(), 1);
+        assert_eq!(h.status("stale_commands_dropped"), 1);
         assert!(captured_logs().iter().any(|line| {
             line.contains("event=fanin.tts_command_dropped reason=stale_epoch")
                 && line.contains("command=program_duck_on")
@@ -1795,7 +1507,7 @@ mod tests {
         h.flush();
 
         assert!(!h.mixer.prepare_period());
-        assert_eq!(h.metrics.stale_commands_dropped(), 1);
+        assert_eq!(h.status("stale_commands_dropped"), 1);
         assert!(!captured_logs().iter().any(|line| {
             line.contains("event=fanin.tts_command_dropped reason=stale_epoch")
                 && line.contains("command=audio")
@@ -1867,7 +1579,7 @@ mod tests {
         h.audio(4);
         h.mixer.prepare_period();
         assert_eq!(
-            h.metrics.counters.dropped_audio_frames(),
+            h.status("dropped_audio_frames"),
             4,
             "an over-budget wide payload must be dropped and counted, not queued",
         );
@@ -1882,7 +1594,7 @@ mod tests {
             h.period(2);
             h.period(2);
             h.period(2);
-            assert_eq!(h.metrics.starved_runs(), 0);
+            assert_eq!(h.status("starved_runs"), 0);
 
             h.audio(2);
             if close_mode > 0 {
@@ -1893,9 +1605,9 @@ mod tests {
                 h.audio(2);
             }
             h.period(if close_mode == 2 { 4 } else { 2 });
-            assert_eq!(h.metrics.starved_runs(), 1, "close_mode={close_mode}");
-            assert_eq!(h.metrics.starved_frames(), 4);
-            assert_eq!(h.metrics.starved_max_run_frames(), 4);
+            assert_eq!(h.status("starved_runs"), 1, "close_mode={close_mode}");
+            assert_eq!(h.status("starved_frames"), 4);
+            assert_eq!(h.status("starved_max_run_frames"), 4);
         }
     }
 
@@ -1907,20 +1619,20 @@ mod tests {
         h.period(240);
         h.period(240);
         h.period(240);
-        assert_eq!(h.metrics.starved_runs(), 0);
+        assert_eq!(h.status("starved_runs"), 0);
 
         h.audio(120);
         h.period(240);
-        assert_eq!(h.metrics.starved_runs(), 1);
-        assert_eq!(h.metrics.starved_frames(), 600);
+        assert_eq!(h.status("starved_runs"), 1);
+        assert_eq!(h.status("starved_frames"), 600);
 
         h.period(240);
-        assert_eq!(h.metrics.starved_runs(), 1);
+        assert_eq!(h.status("starved_runs"), 1);
         h.audio(240);
         h.period(240);
-        assert_eq!(h.metrics.starved_runs(), 2);
-        assert_eq!(h.metrics.starved_frames(), 960);
-        assert_eq!(h.metrics.starved_max_run_frames(), 600);
+        assert_eq!(h.status("starved_runs"), 2);
+        assert_eq!(h.status("starved_frames"), 960);
+        assert_eq!(h.status("starved_max_run_frames"), 600);
     }
 
     #[test]
@@ -1934,11 +1646,11 @@ mod tests {
             }
             h.audio(240);
             h.period(240);
-            assert_eq!(h.metrics.starved_runs(), runs);
-            assert_eq!(h.metrics.starved_frames(), gap_frames as u64 * runs);
-            assert_eq!(h.metrics.starved_max_run_frames(), gap_frames as u64);
-            assert_eq!(h.metrics.starved_long_runs(), 0);
-            assert_eq!(h.metrics.boundary_gap_runs(), 0);
+            assert_eq!(h.status("starved_runs"), runs);
+            assert_eq!(h.status("starved_frames"), gap_frames as u64 * runs);
+            assert_eq!(h.status("starved_max_run_frames"), gap_frames as u64);
+            assert_eq!(h.status("starved_long_runs"), 0);
+            assert_eq!(h.status("boundary_gap_runs"), 0);
         }
     }
 
@@ -1953,9 +1665,9 @@ mod tests {
         h.send(TtsCommand::SegmentEnd);
         h.period(2);
 
-        assert_eq!(h.metrics.starved_runs(), 0);
-        assert_eq!(h.metrics.starved_frames(), 0);
-        assert_eq!(h.metrics.boundary_gap_runs(), 0);
+        assert_eq!(h.status("starved_runs"), 0);
+        assert_eq!(h.status("starved_frames"), 0);
+        assert_eq!(h.status("boundary_gap_runs"), 0);
     }
 
     #[test]
@@ -1974,11 +1686,11 @@ mod tests {
 
         h.audio(480);
         h.period(480);
-        assert_eq!(h.metrics.starved_runs(), 0);
-        assert_eq!(h.metrics.starved_frames(), 0);
-        assert_eq!(h.metrics.starved_long_runs(), 1, "but still counted");
+        assert_eq!(h.status("starved_runs"), 0);
+        assert_eq!(h.status("starved_frames"), 0);
+        assert_eq!(h.status("starved_long_runs"), 1, "but still counted");
         assert!(
-            h.metrics.starved_long_frames() > 0,
+            h.status("starved_long_frames").as_u64() > Some(0),
             "with its duration kept"
         );
     }
@@ -1994,9 +1706,9 @@ mod tests {
 
         h.audio(2);
         h.period(2);
-        assert_eq!(h.metrics.starved_runs(), 0);
-        assert_eq!(h.metrics.starved_frames(), 0);
-        assert_eq!(h.metrics.starved_long_runs(), 0);
+        assert_eq!(h.status("starved_runs"), 0);
+        assert_eq!(h.status("starved_frames"), 0);
+        assert_eq!(h.status("starved_long_runs"), 0);
     }
 
     #[test]
@@ -2011,17 +1723,17 @@ mod tests {
                     h.send(TtsCommand::SegmentEnd);
                     h.start(SegmentKind::Assistant);
                 }
-                assert_eq!(h.metrics.boundary_gap_runs(), 0);
+                assert_eq!(h.status("boundary_gap_runs"), 0);
                 if period == 8 {
                     h.audio(480);
                 }
                 h.period(480);
             }
-            assert_eq!(h.metrics.starved_runs(), 0);
-            assert_eq!(h.metrics.starved_frames(), 0);
-            assert_eq!(h.metrics.starved_long_runs(), 0);
-            assert_eq!(h.metrics.boundary_gap_runs(), 1);
-            assert_eq!(h.metrics.boundary_gap_frames(), 3_840);
+            assert_eq!(h.status("starved_runs"), 0);
+            assert_eq!(h.status("starved_frames"), 0);
+            assert_eq!(h.status("starved_long_runs"), 0);
+            assert_eq!(h.status("boundary_gap_runs"), 1);
+            assert_eq!(h.status("boundary_gap_frames"), 3_840);
         }
     }
 
@@ -2039,8 +1751,8 @@ mod tests {
         h.start(SegmentKind::Assistant);
         h.audio(2);
         h.period(2);
-        assert_eq!(h.metrics.starved_runs(), 0);
-        assert_eq!(h.metrics.starved_frames(), 0);
-        assert_eq!(h.metrics.boundary_gap_runs(), 0);
+        assert_eq!(h.status("starved_runs"), 0);
+        assert_eq!(h.status("starved_frames"), 0);
+        assert_eq!(h.status("boundary_gap_runs"), 0);
     }
 }

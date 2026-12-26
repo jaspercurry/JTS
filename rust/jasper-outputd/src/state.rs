@@ -26,7 +26,7 @@ use jasper_daemon::json::{round_to, NEVER_MS};
 use jasper_daemon::uds::{CommandLimits, UdsCommandServer};
 use jasper_daemon::Heartbeat;
 use jasper_ring::RingMetrics;
-use jasper_tts_protocol::mixer::TtsMetrics;
+use jasper_tts_protocol::metrics::TtsMetrics;
 use serde_json::json;
 
 /// What one control exchange may cost outputd's single server thread. The longest
@@ -115,7 +115,7 @@ pub struct OutputdState {
     heartbeat: Arc<Heartbeat>,
     // Set once at startup when the bonded member's socket env is configured; a STATUS
     // read before that reports enabled:false.
-    tts: OnceLock<(String, TtsMetrics)>,
+    tts: OnceLock<(String, Arc<TtsMetrics>)>,
 }
 
 fn trim_db_tenths(trim_db: f32) -> i32 {
@@ -189,7 +189,7 @@ impl OutputdState {
         }
     }
 
-    pub fn set_tts(&self, socket: String, metrics: TtsMetrics) {
+    pub fn set_tts(&self, socket: String, metrics: Arc<TtsMetrics>) {
         let _ = self.tts.set((socket, metrics));
     }
 
@@ -528,9 +528,15 @@ pub(crate) mod tests {
                 serving_fifo: true,
                 fifo_periods: 23,
             });
-            let metrics = TtsMetrics::new(96_000);
-            metrics.mark_pending(123);
-            metrics.mark_flush(1, 7);
+            let metrics = Arc::new(TtsMetrics::new(96_000));
+            for (counter, value) in [
+                (&metrics.pending_frames, 123),
+                (&metrics.max_pending_frames, 123),
+                (&metrics.flush_requests, 1),
+                (&metrics.flushed_frames, 7),
+            ] {
+                counter.store(value, Ordering::Relaxed);
+            }
             state.set_tts("/run/jasper-outputd/tts.sock".to_string(), metrics);
             state.mark_reference_udp_active(true);
             state.mark_reference_udp_dropped();
