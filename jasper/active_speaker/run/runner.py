@@ -24,9 +24,9 @@ from jasper.active_speaker.capture.program_transaction import StimulusCaptureSto
 from jasper.active_speaker.capture.session import TuningSession
 from jasper.active_speaker.declaration.driver_fields import MeasurementGraphRefused
 from jasper.active_speaker.plan.phases import PHASE_CHECK
-from jasper.active_speaker.plan.programs import BASE_CANDIDATE, PoseLevel, run_level
+from jasper.active_speaker.plan.programs import BASE_CANDIDATE
 from jasper.active_speaker.plan.spec import MeasureSpec, branch_probes, solo_target
-from jasper.active_speaker.plan.stimuli import predictive_program_for_spec, probe_fader_db, run_fader_db
+from jasper.active_speaker.plan.stimuli import predictive_program_for_spec
 from jasper.active_speaker.refusals import (
     CAPTURE_QUALITY_REFUSAL_CODES, REASON_INTERNAL_ERROR, REASON_LEVEL_UNSOLVED, REASON_REGISTRY, REASON_RETRIES_SPENT,
     REASON_USER_STOPPED, TakeVerdict, channel_map_failed_roles, exception_detail,
@@ -39,6 +39,7 @@ from jasper.active_speaker.run.stops import (
     WALK_COMMISSIONING_STOP_UNSET, WALK_LEVEL_POLICY_INVALID, WALK_SPL_CALIBRATION_REQUIRED, AngleCaptureRequest,
     LateralWalkRefused, level_sets, resolve_request, take_level,
 )
+from jasper.active_speaker.run.take_levels import TakeLevels, Work
 from jasper.active_speaker.run.take_verdict import assess, level_drift_verdict
 from jasper.active_speaker.run.walk import announce_run, pose_batch_screens, position_geometry, position_screen_keys
 from jasper.active_speaker.run.words import PLACE_MICROPHONE, take_counts
@@ -47,9 +48,7 @@ from jasper.active_speaker.tune.apply.restore_wait import resilient_restore
 from jasper.audio_measurement.mic.identity import SUPPORTED_MODELS
 from jasper.audio_measurement.mic.wired_capture import WIRED_POST_ROLL_S, WiredSplMonitor
 from jasper.audio_measurement.program_analysis.model import ProgramAnalysis
-from jasper.audio_measurement.stimulus.program import (
-    KIND_PILOT, KIND_SUMMED_SWEEP, KIND_SWEEP, ExcitationProgram, is_level_probe,
-)
+from jasper.audio_measurement.stimulus.program import KIND_PILOT, KIND_SUMMED_SWEEP, ExcitationProgram, is_level_probe
 from jasper.measurement_window.window import MeasurementWindowError
 from jasper.platform.log_event import log_event
 
@@ -58,10 +57,6 @@ _OWN_CODE = (CaptureBeginRefused, StimulusCaptureStopped)
 Analyze = Callable[[Mapping[str, Any]], ProgramAnalysis]
 #: What a take's assessment may raise and still answer with a stop; any other ends the run.
 _ASSESSMENT_FAILURES = (ValueError, KeyError, OSError)
-#: dB a branch take's sum plays under the lower of its branches' levels: two
-#: branches in phase read at most 6 dB over the louder one alone (ADR-0403 §3).
-BRANCH_SUM_MARGIN_DB = 6.0
-
 
 @dataclass
 class RunSignals:
@@ -106,46 +101,6 @@ class RunDoor:
     program_for_spec: Callable[..., ExcitationProgram] | None = None
     #: The session's driver caps; a door that states them finds its run's fader (ADR-0403 §4).
     caps_dbfs: Mapping[str, float] | None = None
-
-
-@dataclass(frozen=True)
-class _Work:
-    spec: MeasureSpec
-    stop: Mapping[str, Any]
-    pose_index: int
-    config: int
-    size: int
-    entry: Any
-    #: The rule this take is levelled and graded by; ``None`` plays at the fader or carries its set's level.
-    pose_level: PoseLevel | None
-    #: The take whose landed level this take's set shares (``run.stops.level_sets``).
-    level_set: int | None
-
-
-def _first_play(spec: MeasureSpec) -> MeasureSpec:
-    """A branch take that finds its level plays its first branch's probe first (ADR-0403 §3)."""
-    return next(iter(branch_probes(spec)), spec)
-
-
-def _relevelled(spec: MeasureSpec, played: ExcitationProgram, probes: Sequence[float], peak_db: float) -> MeasureSpec:
-    """A branch take's level retake to the new peak its assessment names, from what
-    each segment played (ADR-0407). A cut lowers every segment by what the peak
-    moves, even one its ceiling held. A raise lifts each by that much, never over its
-    own probe's level (the sum's: 6 dB under the lower), and lifts nothing when the
-    peak played under what it asked, held at its ceiling."""
-    alone = {segment.role: segment.gain_db for segment in played.stimulus_segments() if segment.kind == KIND_SWEEP}
-    plays = [*(alone[target] for target in spec.branch_target_ids), played.segment("sweep_verify").gain_db]
-    assert spec.level_dbfs is not None
-    asked = [*spec.branch_levels_dbfs, spec.level_dbfs]
-    loudest = max(range(len(plays)), key=plays.__getitem__)
-    shift = peak_db - plays[loudest]
-    if shift > 0.0:
-        held = plays[loudest] < asked[loudest] - 1e-6
-        tops = [*probes, min(probes) - BRANCH_SUM_MARGIN_DB]
-        moved = [play if held else min(play + shift, top) for play, top in zip(plays, tops)]
-    else:
-        moved = [play + shift for play in plays]
-    return replace(spec, level_dbfs=moved[-1], branch_levels_dbfs=tuple(moved[:-1]))
 
 
 def _pose(stop: Any) -> dict[str, Any]:
@@ -268,41 +223,27 @@ async def run_plan(
     specs = tuple(replace(capture.spec, candidate_id=baseline_id)
                   if capture.spec.candidate_id == BASE_CANDIDATE else capture.spec for capture in captures)
     stops = [capture.resolved(request) for capture in captures]
-    manifest.planned = [_planned_row(index, capture.stop) for index, capture in enumerate(captures, 1)]
-    angle_stops = [capture.stop for capture in captures]
-    places = [stop.pose.place for stop in angle_stops]
-    scopes = [spec.graph_scope for spec in specs]
-    level_starts = level_sets(angle_stops, scopes)
+    level_starts = level_sets([capture.stop for capture in captures], [spec.graph_scope for spec in specs])
     level = request.level.level_db
     if level is None and not door.caps_dbfs:
         raise LateralWalkRefused(WALK_LEVEL_POLICY_INVALID, "The plan needs a level or a probe to find one")
-    specs = announce_run(specs)
     manifest.level = {"run": {"level_db": level, "level_source": request.level_source}}
-    expanded = []
-    planned: list[dict[str, Any]] = []
-    for pose_index, (_place, batch) in enumerate(groupby(enumerate(specs), key=lambda row: places[row[0]])):
-        for offset, spec in batch:
-            stop = {**manifest.planned[offset], "index": len(planned) + 1,
-                    "pose": {**manifest.planned[offset]["pose"],
-                             "distance_m": position_geometry(stops[offset].prompt).mark_distance_m},
-                    "capture_index": manifest.planned[offset]["index"]}
-            planned.append(stop)
-            if spec is not None:
-                expanded.append((spec, stop, pose_index, stops[offset],
-                                 take_level(angle_stops[offset], scope=spec.graph_scope) if spec.level_probe else None,
-                                 level_starts[offset]))
-    manifest.planned = planned
-    screens = pose_batch_screens(list(range(1, len(expanded) + 1)),
-                                 [row[3].prompt for row in expanded], [row[3].candidate_id for row in expanded])
-    work: list[_Work] = []
-    for _pose_index, expanded_batch in groupby(enumerate(expanded), key=lambda row: row[1][2]):
-        expanded_rows = list(expanded_batch)
-        for config, (index, (played_spec, stop, pose_index, resolved_stop, rule, level_set)) in enumerate(
-                expanded_rows, 1):
-            entry = SimpleNamespace(screen={**resolved_stop.screen,
-                                    "title": resolved_stop.prompt.headline, "body": resolved_stop.prompt.detail,
-                                    **position_screen_keys(resolved_stop.prompt), **screens.get(index + 1, {})})
-            work.append(_Work(played_spec, stop, pose_index, config, len(expanded_rows), entry, rule, level_set))
+    manifest.planned = [{**_planned_row(index, capture.stop), "capture_index": index}
+                        for index, capture in enumerate(captures, 1)]
+    for row, stop in zip(manifest.planned, stops):
+        row["pose"]["distance_m"] = position_geometry(stop.prompt).mark_distance_m
+    screens = pose_batch_screens(list(range(1, len(stops) + 1)), [stop.prompt for stop in stops],
+                                 [stop.candidate_id for stop in stops])
+    work: list[Work] = []
+    for pose_index, (_place, batch) in enumerate(groupby(enumerate(announce_run(specs)),
+                                                         key=lambda row: captures[row[0]].stop.pose.place)):
+        rows = list(batch)
+        for config, (index, spec) in enumerate(rows, 1):
+            prompt = stops[index].prompt
+            entry = SimpleNamespace(screen={**stops[index].screen, "title": prompt.headline, "body": prompt.detail,
+                                            **position_screen_keys(prompt), **screens.get(index + 1, {})})
+            rule = take_level(captures[index].stop, scope=spec.graph_scope) if spec.level_probe else None
+            work.append(Work(spec, manifest.planned[index], pose_index, config, len(rows), entry, rule, level_starts[index]))
     return await _run(work, door=door, level=level, manifest=manifest, analyze=analyze, gate=gate,
                       mover=request.mover, aborts=aborts, signals=signals or RunSignals(),
                       clock=clock, gain_ceiling_db=gain_ceiling_db, admit=admit, assessor=assessor, measure=measure)
@@ -334,53 +275,42 @@ async def _grant(gate: PositionGate | None, index: int, attempt: int, entry: Any
             await asyncio.sleep(POSITION_HOLD_POLL_S)
 
 
-async def _run(
-    work: Sequence[_Work], *, manifest: RunManifest, analyze: Analyze,
-    door: RunDoor, level: float | None, mover: str,
-    gate: PositionGate | None, aborts: Mapping[type[BaseException], str], signals: RunSignals,
-    clock: Callable[[], float], gain_ceiling_db: Mapping[str, float] | None,
-    admit: Callable[[int, int, Any, SlotAttempts], None] | None = None,
-    assessor: Callable[..., TakeVerdict] | None = None,
-    measure: Callable[[TuningSession, MeasureSpec], Awaitable[Any]] | None = None,
-) -> RunManifest:
-    def default_admit(index: int, attempt: int, entry: Any, ledger: SlotAttempts) -> None:
-        ledger.admit()
+def _failure_reason(exc: BaseException) -> str:
+    classified = classify_program_failure(exc)
+    code = classified[0] if classified else getattr(exc, "code", None) or getattr(exc, "reason", None)
+    return code if isinstance(code, str) and code in REASON_REGISTRY else REASON_INTERNAL_ERROR
 
-    def failure_reason(exc: BaseException) -> str:
-        classified = classify_program_failure(exc)
-        code = classified[0] if classified else getattr(exc, "code", None) or getattr(exc, "reason", None)
-        return code if isinstance(code, str) and code in REASON_REGISTRY else REASON_INTERNAL_ERROR
 
-    def attempt_record() -> tuple[Mapping[str, Any], str]:
-        return manifest.pending or ({"take_id": manifest.allocate_take_id()}, "")
+class _TakeJudge:
+    """Grades each take before the bank writes its record (ADR-0383)."""
 
-    level_observations: dict[str, TakeVerdict] = {}
+    def __init__(self, manifest: RunManifest, analyze: Analyze, assessor: Callable[..., TakeVerdict],
+                 gain_ceiling_db: Mapping[str, float] | None) -> None:
+        self._manifest, self._analyze, self._assessor, self._ceiling = manifest, analyze, assessor, gain_ceiling_db
+        self._run_task = asyncio.current_task()
+        self._drift: dict[str, TakeVerdict] = {}
+        self.failures: dict[str, Exception] = {}
 
-    def observe_level(item: _Work, record: Mapping[str, Any]) -> TakeVerdict:
+    def drift(self, item: Work, record: Mapping[str, Any]) -> TakeVerdict:
         take_id = str(record["take_id"])
-        if take_id not in level_observations:
-            observation = manifest.level_observation(record)
+        if take_id not in self._drift:
+            observation = self._manifest.level_observation(record)
             if item.pose_level is not None:
                 # A take at a pose that levels itself answers to its target, never its repeats (ADR-0361).
                 observation["level_reference_db_spl"] = None
-            level_observations[take_id] = level_drift_verdict(**observation)
-        return level_observations[take_id]
+            self._drift[take_id] = level_drift_verdict(**observation)
+        return self._drift[take_id]
 
-    run_task = asyncio.current_task()
-    failures: dict[str, Exception] = {}
-
-    def grade(item: _Work, spec: MeasureSpec, record: Mapping[str, Any], level_verdict: TakeVerdict) -> TakeVerdict:
+    def _grade(self, item: Work, spec: MeasureSpec, record: Mapping[str, Any], drift: TakeVerdict) -> TakeVerdict:
         try:
-            analysis = analyze(record)
+            analysis = self._analyze(record)
             program = ExcitationProgram.from_dict(record["program"]) if record.get("program") else None
-            assessed = (assessor or assess)(analysis, phase=program.phase if program else spec.program_phase or "verify",
-                                            spl=(record.get("capture_integrity") or {}).get("spl"),
-                                            program=program, gain_ceiling_db=gain_ceiling_db, level_verdict=level_verdict,
-                                            # A branch take is levelled by its branches' probes, never by
-                                            # its own reading (ADR-0403 §3).
-                                            pose_level=None if spec.graph_scope == "candidate_branches"
-                                            else item.pose_level,
-                                            level_asked_dbfs=spec.level_dbfs)
+            assessed = self._assessor(
+                analysis, phase=program.phase if program else spec.program_phase or "verify",
+                spl=(record.get("capture_integrity") or {}).get("spl"), program=program,
+                gain_ceiling_db=self._ceiling, level_verdict=drift, level_asked_dbfs=spec.level_dbfs,
+                # A branch take is levelled by its branches' probes, never by its own reading (ADR-0403 §3).
+                pose_level=None if spec.graph_scope == "candidate_branches" else item.pose_level)
             if program is not None and is_level_probe(program):
                 log_event(logger, "active_speaker.level_probe", fields={
                     "pose": item.pose_index + 1, "driver": solo_target(spec) or None,
@@ -390,73 +320,110 @@ async def _run(
                        if key.startswith("level_")}})
             return assessed
         except Exception as exc:  # noqa: BLE001 - the take banks a stop; the loop raises an unexpected error after measure
-            failures[str(record["take_id"])] = exc
+            self.failures[str(record["take_id"])] = exc
             log_event(logger, "active_speaker.take_assessment_failed", level=logging.WARNING,
                       take_id=record["take_id"], error_type=type(exc).__name__)
             return TakeVerdict(False, fault=REASON_INTERNAL_ERROR, next="stop", evidence={"error_type": type(exc).__name__})
 
-    async def judge(item: _Work, spec: MeasureSpec, record: Mapping[str, Any]) -> tuple[TakeVerdict, Mapping[str, Any]]:
-        level_verdict = observe_level(item, record)
+    async def __call__(self, item: Work, spec: MeasureSpec, record: Mapping[str, Any]) -> tuple[TakeVerdict, Mapping[str, Any]]:
+        drift = self.drift(item, record)
         # Grading a take banked as its run is cancelled would hold the cancel, and one
         # after its capture's assessment raised would run host effects for a capture
         # the run abandons (ADR-0383).
-        if ((run_task is not None and run_task.cancelling())
-                or any(not isinstance(failure, _ASSESSMENT_FAILURES) for failure in failures.values())):
+        if ((self._run_task is not None and self._run_task.cancelling())
+                or any(not isinstance(failure, _ASSESSMENT_FAILURES) for failure in self.failures.values())):
             unassessed = TakeVerdict(False, fault=REASON_INTERNAL_ERROR, next="stop", evidence={"assessed": False})
-            return unassessed, level_verdict.evidence
-        return await asyncio.to_thread(grade, item, spec, record, level_verdict), level_verdict.evidence
+            return unassessed, drift.evidence
+        return await asyncio.to_thread(self._grade, item, spec, record, drift), drift.evidence
 
-    admit = admit or default_admit
+    def answer(self, outcome: Any, record: Mapping[str, Any], record_id: str) -> TakeVerdict:
+        """The verdict of a played take: its banked record's, or a stop when none was banked."""
+        if record_id:
+            if (failure := self.failures.pop(str(record["take_id"]), None)) is not None:
+                if not isinstance(failure, _ASSESSMENT_FAILURES):
+                    raise failure
+                self._manifest.detail = exception_detail(failure)
+            verdict = TakeVerdict(**record["verdict"])
+        else:
+            verdict = TakeVerdict(False, fault=outcome.incident if outcome.incident in REASON_REGISTRY
+                                  else REASON_INTERNAL_ERROR,
+                                  next="stop", evidence={"incident": outcome.incident, **outcome.evidence})
+        if outcome.complete:
+            return verdict
+        incident = str(record.get("incident") or outcome.incident)
+        return replace(verdict, ok=False,
+                       fault=verdict.fault or (incident if incident in REASON_REGISTRY else REASON_INTERNAL_ERROR),
+                       next="stop" if verdict.next == "accept" else verdict.next,
+                       evidence={**verdict.evidence, "incident": incident})
+
+
+def _take_progress(schedule: Mapping[str, Any], manifest: RunManifest, item: Work, spec: MeasureSpec, *, offset: int,
+                   attempt: int, before: int, sweeps: int, retry: TakeVerdict | None) -> dict[str, Any]:
+    """What the page shows of the take about to play; ``before`` counts its pose's sweeps ahead of it."""
+    notices: dict[str, Any] = {}
+    if retry:
+        reason = retry.fault or ("operator" if retry.next == "fix_and_retake" and retry.charge == "operator" else None)
+        notices = dict(retake_measurement=offset + 1, retake_sweep=before + 1, retake_pose=item.pose_index + 1,
+                       retake_action=retry.next, retake_sweep_end=before + sweeps,
+                       **({"retake_reason": reason} if reason else {}),
+                       **({"level_raise_dbfs": retry.next_gain_db} if retry.next == "retake_louder" else {}))
+    if item.pose_level is not None:
+        notices["level_step"] = "levelled" if spec.level_dbfs is not None else "probe"
+    return {**schedule, **notices, "pose": item.pose_index + 1,
+            "level": manifest.level, "config": item.config, "configs": item.size, "attempt": attempt,
+            "fault": retry.fault if retry else None, "next_action": retry.next if retry else None,
+            "sweep": before + 1, "measurement": offset + 1,
+            "level_mismatches": driver_level_mismatches(manifest.joined())}
+
+
+async def _finish(manifest: RunManifest, gate: PositionGate | None, progress: Mapping[str, Any],
+                  last: TakeVerdict | None) -> None:
+    manifest.finalized = True
+    document = manifest.to_dict()
+    mismatches = driver_level_mismatches(manifest.joined())
+    if gate:
+        gate.abandon_hold()
+        gate.publish({**progress, "status": manifest.status, "manifest": manifest.path,
+                      "level": manifest.level, **take_counts(document), "not_measured": manifest.takes_skipped,
+                      "level_mismatches": mismatches,
+                      "fault": manifest.reason or (last.fault if last else None),
+                      "next_action": "accept" if manifest.status == "complete" else "stop"})
+    for finding in mismatches:
+        log_event(logger, "active_speaker.driver_level_mismatch", level=logging.WARNING, fields={
+            "role": finding["role"], **finding["pose"], "spread_db": finding["spread_db"],
+            "unit_drive_db_spl": finding["unit_drive_db_spl"]})
+    log_event(logger, "active_speaker.plan_run", status=manifest.status, reason=manifest.reason,
+              takes=manifest.takes_measured, skipped=manifest.takes_skipped, mic_moves=manifest.mic_moves)
+    await manifest.persist()
+
+
+async def _run(
+    work: Sequence[Work], *, manifest: RunManifest, analyze: Analyze,
+    door: RunDoor, level: float | None, mover: str,
+    gate: PositionGate | None, aborts: Mapping[type[BaseException], str], signals: RunSignals,
+    clock: Callable[[], float], gain_ceiling_db: Mapping[str, float] | None,
+    admit: Callable[[int, int, Any, SlotAttempts], None] | None = None,
+    assessor: Callable[..., TakeVerdict] | None = None,
+    measure: Callable[[TuningSession, MeasureSpec], Awaitable[Any]] | None = None,
+) -> RunManifest:
+    def attempt_record() -> tuple[Mapping[str, Any], str]:
+        return manifest.pending or ({"take_id": manifest.allocate_take_id()}, "")
+
+    judge = _TakeJudge(manifest, analyze, assessor or assess, gain_ceiling_db)
+    admit = admit or (lambda _index, _attempt, _entry, ledger: ledger.admit())
     aborting: tuple[type[BaseException], ...] = (*_OWN_CODE, *aborts, CaptureStopped, asyncio.CancelledError)
     ledgers = {item.pose_index: SlotAttempts() for item in work}
     attempts = [0] * len(work)
     offset, grant_epoch = 0, 0
     retry: TakeVerdict | None = None
     retry_was_measured = False
-    playing = [_first_play(item.spec) for item in work]
-    branch_levels: dict[int, list[float]] = {}
-    #: Each branch set's probe levels, and a branch take's next levels after its own level retake.
-    set_probes: dict[int | None, tuple[float, ...]] = {}
-    relevelled: dict[int, MeasureSpec] = {}
-    unlevelled: set[int] = set()
-    # A run finds its fader with a probe of its first summed take that plays at the run's
-    # fader, before the first take of that take's placement, banked as that take's attempts.
-    # Until then only takes that level themselves play, at the probe fader; no plan places a take
-    # at its fader first. The fader held is the one the probe solves, never above the level the
-    # plan states (ADR-0403 §4, ADR-0432).
-    caps, cap = door.caps_dbfs, level
-    probe_at = probe_start = None
-
-    def hold_fader(found: float, source: str) -> float:
-        held = found if cap is None else min(found, cap)
-        manifest.level["run"].update(level_db=held,
-                                     source=source if held == found else manifest.level["run"]["level_source"])
-        return held
-
-    if caps:
-        probe_at = run_probe_index([(item.spec.graph_scope, item.level_set is not None) for item in work])
-        level = hold_fader(probe_fader_db(caps), "probe_fader")
-        manifest.level["run"]["probe_fader_db"] = level
-        if probe_at is not None:
-            probe_start = next(index for index, item in enumerate(work) if item.pose_index == work[probe_at].pose_index)
-            manifest.level["run"]["level_db"] = None
-            playing[probe_at] = replace(work[probe_at].spec, level_probe=True)
-
-    def solved_level(offset: int, pending: TakeVerdict) -> float | None:
-        """The last level solved for a take that levels itself, never above the last it
-        played; a branch take's needs both its branches' levels (ADR-0403 §3)."""
-        probes, found = branch_probes(work[offset].spec), branch_levels.get(offset, [])
-        if len(found) < len(probes):
-            return None
-        solved = [playing[offset].level_dbfs, min(found) - BRANCH_SUM_MARGIN_DB if probes else None,
-                  pending.next_gain_db if pending.next in _LEVEL_RETAKES else None]
-        return min((level for level in solved if level is not None), default=None)
-
+    levels = TakeLevels(work, caps_dbfs=door.caps_dbfs, level_db=level, run=manifest.level["run"])
     moved: set[int] = set()
     verdict: TakeVerdict | None = None
-    schedule: dict[str, Any] = schedule_facts([(item.stop["pose"], playing[index] if index == probe_at else item.spec)
-                                               for index, item in enumerate(work)], door.program_for_spec,
-                              mover=mover, program=manifest.preset or "") if door.program_for_spec else {"poses": len(ledgers)}
+    schedule: dict[str, Any] = schedule_facts(
+        [(item.stop["pose"], levels.playing[index] if index == levels.probe_at else item.spec)
+         for index, item in enumerate(work)], door.program_for_spec,
+        mover=mover, program=manifest.preset or "") if door.program_for_spec else {"poses": len(ledgers)}
     sweep_offsets = list(accumulate(schedule.get("work_sweeps", [0] * len(work)), initial=0))
     progress: dict[str, Any] = {}
     stack, window = AsyncExitStack(), AsyncExitStack()
@@ -474,11 +441,8 @@ async def _run(
             if signals.retake.is_set():
                 signals.retake.clear()
                 pose = work[offset].pose_index
-                offset = next(i for i, row in enumerate(work) if row.pose_index == pose)
-                if offset == probe_start and probe_at is not None:
-                    offset = probe_at
-                retry = TakeVerdict(True, next="fix_and_retake", charge="operator")
-                retry_was_measured = False
+                offset = levels.first(next(i for i, row in enumerate(work) if row.pose_index == pose))
+                retry, retry_was_measured = TakeVerdict(True, next="fix_and_retake", charge="operator"), False
                 manifest.discard_pose(pose)
                 if not attempts[offset]:
                     # Before any take played, a redo only asks for the placement again.
@@ -489,86 +453,48 @@ async def _run(
                 elif work[offset].pose_level is not None:
                     # A pose that levels itself starts over with its retries, so its redo is free (ADR-0361).
                     ledgers[pose] = SlotAttempts()
-            if offset == probe_start and probe_at is not None:
-                offset = probe_at
-            if offset in unlevelled:
-                # A take of a set that found no level plays at none, never at the run's fader (ADR-0361 §3).
+            offset = levels.first(offset)
+            if offset in levels.unlevelled:
                 manifest.mark_not_measured(work[offset].stop["index"], REASON_LEVEL_UNSOLVED)
                 retry = None
-                retry_was_measured = False
                 offset += 1
                 continue
-            item = work[offset]
-            if offset == probe_at:
-                item = replace(item, pose_level=run_level(item.stop["pose"]["kind"]))
+            item = replace(work[offset], pose_level=levels.rule(offset))
             ledger = ledgers[item.pose_index]
             if retry is not None:
                 if not ledger.can_admit(retry.charge):
                     if (retry_was_measured and retry.fault in CAPTURE_QUALITY_REFUSAL_CODES
-                            and item.spec.program_phase != PHASE_CHECK and offset != probe_at):
+                            and item.spec.program_phase != PHASE_CHECK and offset != levels.probe_at):
                         manifest.mark_not_measured(item.stop["index"], retry.fault)
-                        if item.pose_level is not None:
-                            # The rest of a set that levels itself plays only at a level solved for it,
-                            # the last one, or not at all (ADR-0361 §3, ADR-0403).
-                            found = solved_level(offset, retry)
-                            for index in range(offset + 1, len(work)):
-                                if work[index].level_set == item.level_set:
-                                    if found is None:
-                                        unlevelled.add(index)
-                                    else:
-                                        # Each branch alone carries the last level solved for it too (ADR-0407).
-                                        pending = relevelled.get(offset, playing[offset]).branch_levels_dbfs
-                                        playing[index] = replace(
-                                            work[index].spec, level_dbfs=found, branch_levels_dbfs=tuple(
-                                                map(min, playing[offset].branch_levels_dbfs, pending)))
-                        relevelled.pop(offset, None)
+                        levels.give_up(offset, retry)
                         retry = None
-                        retry_was_measured = False
                         offset += 1
                         continue
                     manifest.reason = retry.fault or REASON_RETRIES_SPENT
                     break
                 if retry.next == "fix_and_retake":
-                    if probe_at is not None and session is not None:
+                    if levels.probe_at is not None and session is not None:
                         # The fader sits at the probe fader only while the probe plays (ADR-0403 §4).
                         await window.aclose()
                         session = None
                     grant_epoch += 1
                     if gate:
                         gate.abandon_hold()
-                    # A new placement starts each take there that levels itself at its probe again (ADR-0365).
-                    for index, row in enumerate(work):
-                        if row.pose_index == item.pose_index and row.pose_level is not None:
-                            playing[index] = _first_play(row.spec)
-                            branch_levels.pop(index, None)
-                            relevelled.pop(index, None)
+                    levels.new_placement(item.pose_index)
                 if retry.next in _LEVEL_RETAKES:
                     if retry.next_gain_db is None:
                         manifest.reason = retry.fault or "retry_gain_missing"
                         break
-                    playing[offset] = (relevelled.pop(offset) if offset in relevelled
-                                       else replace(playing[offset], level_dbfs=retry.next_gain_db))
+                    levels.retake(offset, retry.next_gain_db)
                 if retry.charge == "replay":
                     # A level probe's next play is the take, not a retake (ADR-0365).
                     retry = None
-            spec = playing[offset]
+            spec = levels.playing[offset]
             attempt = attempts[offset] + 1
             before = sweep_offsets[offset] - sweep_offsets[offset - item.config + 1]
-            notices = {}
-            if retry:
-                reason = retry.fault or ("operator" if retry.next == "fix_and_retake" and retry.charge == "operator" else None)
-                notices = dict(retake_measurement=offset + 1, retake_sweep=before + 1, retake_pose=item.pose_index + 1, retake_action=retry.next,
-                               retake_sweep_end=before + sweep_offsets[offset + 1] - sweep_offsets[offset],
-                               **({"retake_reason": reason} if reason else {}),
-                               **({"level_raise_dbfs": retry.next_gain_db} if retry.next == "retake_louder" else {}))
-            if item.pose_level is not None:
-                notices["level_step"] = "levelled" if spec.level_dbfs is not None else "probe"
-            progress = {**schedule, **notices, "pose": item.pose_index + 1,
-                        "level": manifest.level, "config": item.config, "configs": item.size, "attempt": attempt,
-                        "fault": retry.fault if retry else None, "next_action": retry.next if retry else None,
-                        "sweep": before + 1, "measurement": offset + 1,
-                        "level_mismatches": driver_level_mismatches(manifest.joined())}
-            placed = probe_start if offset == probe_at and probe_start is not None else offset
+            progress = _take_progress(schedule, manifest, item, spec, offset=offset, attempt=attempt, before=before,
+                                      sweeps=sweep_offsets[offset + 1] - sweep_offsets[offset], retry=retry)
+            placed = levels.placed(offset)
             entry = work[placed].entry
             if retry and retry.next == "fix_and_retake" and retry.fault and entry:
                 entry = SimpleNamespace(screen={**entry.screen, "body": f"{REASON_REGISTRY[retry.fault].message} {PLACE_MICROPHONE}"})
@@ -583,21 +509,19 @@ async def _run(
                     gate.publish(progress)
                 await _grant(gate, placed + 1, placed + 1 + grant_epoch, entry, signals,
                              lambda: admit(placed + 1, attempt, entry, ledger))
-                if gate:
-                    if item.pose_index not in moved:
-                        manifest.mic_moves += 1
-                        moved.add(item.pose_index)
+                if gate and item.pose_index not in moved:
+                    manifest.mic_moves += 1
+                    moved.add(item.pose_index)
                 if session is None:
-                    assert level is not None
+                    assert levels.fader is not None
                     monitor, manifest.spl_monitor = spl_watch(
                         ceiling_db_spl=door.ceiling_db_spl, sensitivity=door.sensitivity, device=door.device)
-                    opened = await window.enter_async_context(level_window(level, hold=hold, spl_monitor=monitor))
+                    opened = await window.enter_async_context(level_window(levels.fader, hold=hold, spl_monitor=monitor))
                     session = door.build_session(opened, manifest.allocate_take_id)
                 take_started = clock()
                 attempts[offset] = attempt
                 manifest.begin(item.stop, attempt=attempt, pose_index=item.pose_index,
                                replay=_is_replay(attempt, ledger, spent))
-                # The bank judges each take before it writes the record (ADR-0383).
                 manifest.judge = partial(judge, item, spec)
                 token = playback_observer.set(partial(publish_sweeps, progress, gate, before) if gate else None)
                 try:
@@ -607,25 +531,10 @@ async def _run(
                     manifest.judge = None
                 manifest.detail = outcome.detail
                 record, record_id = attempt_record()
-                level_verdict = observe_level(item, record)
-                if record_id:
-                    if (failure := failures.pop(str(record["take_id"]), None)) is not None:
-                        if not isinstance(failure, _ASSESSMENT_FAILURES):
-                            raise failure
-                        manifest.detail = exception_detail(failure)
-                    verdict = TakeVerdict(**record["verdict"])
-                else:
-                    verdict = TakeVerdict(False, fault=outcome.incident if outcome.incident in REASON_REGISTRY
-                                          else REASON_INTERNAL_ERROR,
-                                          next="stop", evidence={"incident": outcome.incident, **outcome.evidence})
-                if not outcome.complete:
-                    incident = str(record.get("incident") or outcome.incident)
-                    verdict = replace(verdict, ok=False,
-                                      fault=verdict.fault or (incident if incident in REASON_REGISTRY else REASON_INTERNAL_ERROR),
-                                      next="stop" if verdict.next == "accept" else verdict.next,
-                                      evidence={**verdict.evidence, "incident": incident})
+                drift = judge.drift(item, record)
+                verdict = judge.answer(outcome, record, record_id)
                 await manifest.append(record, record_id, verdict, complete=outcome.complete,
-                                      level_observation=level_verdict.evidence)
+                                      level_observation=drift.evidence)
                 ledger.note(verdict)
                 if gate:
                     gate.publish({**progress, "fault": verdict.fault, "next_action": verdict.next})
@@ -638,53 +547,20 @@ async def _run(
                         manifest.reason = "complete_requested"
                     break
                 if verdict.next != "accept":
-                    retry = verdict
-                    retry_was_measured = outcome.complete
-                    if offset == probe_at and verdict.next in _LEVEL_RETAKES and verdict.next_gain_db is not None:
-                        # The run holds the fader its probe found and plays its placement from its
-                        # first take (ADR-0403 §4).
-                        assert caps is not None and probe_start is not None
-                        probe = ExcitationProgram.from_dict(record["program"])
-                        solved = run_fader_db(probe, verdict.next_gain_db, caps)
-                        level = hold_fader(solved, "probe")
-                        manifest.level["run"]["probe_level_db"] = solved
+                    if offset == levels.probe_at and verdict.next in _LEVEL_RETAKES and verdict.next_gain_db is not None:
+                        start = levels.found_fader(ExcitationProgram.from_dict(record["program"]), verdict.next_gain_db)
                         await window.aclose()
-                        session, playing[offset], probe_at = None, work[offset].spec, None
-                        offset, retry, retry_was_measured = probe_start, None, False
+                        # Moved on only once the window is closed: a stop while it closes is a stop at the probe.
+                        session, offset, retry = None, start, None
                         continue
-                    probes = branch_probes(item.spec)
-                    if spec in probes and verdict.next in _LEVEL_RETAKES and verdict.next_gain_db is not None:
-                        # A branch take probes each branch alone, then plays each alone at its own
-                        # level and their sum under the lower one by what two in phase add (ADR-0407).
-                        levels = branch_levels.setdefault(offset, [])
-                        levels.append(verdict.next_gain_db)
-                        if len(levels) < len(probes):
-                            playing[offset] = probes[len(levels)]
-                            retry = replace(verdict, next="retake_same", next_gain_db=None)
-                        else:
-                            set_probes[item.level_set] = tuple(levels)
-                            playing[offset] = replace(item.spec, branch_levels_dbfs=tuple(levels))
-                            relevelled.pop(offset, None)
-                            retry = replace(verdict, next_gain_db=min(levels) - BRANCH_SUM_MARGIN_DB)
-                    elif spec.branch_levels_dbfs and verdict.next in _LEVEL_RETAKES and verdict.next_gain_db is not None:
-                        # Its own retake names the take's new peak (ADR-0407).
-                        played = ExcitationProgram.from_dict(record["program"])
-                        relevelled[offset] = _relevelled(spec, played, set_probes[item.level_set], verdict.next_gain_db)
-                        retry = replace(verdict, next_gain_db=relevelled[offset].level_dbfs)
+                    retry, retry_was_measured = levels.answered(offset, record, verdict), outcome.complete
                     continue
                 retry = None
-                retry_was_measured = False
-                if offset == probe_at:
+                if offset == levels.probe_at:
                     # A probe is never kept (ADR-0365): the run found no fader, so nothing else plays.
                     manifest.reason = REASON_LEVEL_UNSOLVED
                     break
-                if item.pose_level is not None:
-                    # The rest of this take's set plays at the level it landed (ADR-0361, ADR-0403).
-                    for index in range(offset + 1, len(work)):
-                        if work[index].level_set == item.level_set:
-                            playing[index] = replace(work[index].spec, level_dbfs=spec.level_dbfs,
-                                                     branch_levels_dbfs=spec.branch_levels_dbfs)
-                            unlevelled.discard(index)
+                levels.landed(offset)
                 if signals.retake.is_set():
                     continue
                 offset += 1
@@ -706,10 +582,10 @@ async def _run(
                 if not record_id or record_id not in {take["record_id"] for take in manifest.takes}:
                     await manifest.append(record, record_id, TakeVerdict(False, fault=fault, next="stop",
                                           evidence={"incident": manifest.reason}), complete=False,
-                                          level_observation=observe_level(item, record).evidence)
+                                          level_observation=judge.drift(item, record).evidence)
                 break
             finally:
-                failures.clear()
+                judge.failures.clear()
                 if take_started is not None:
                     while len(manifest.wall_s) <= item.pose_index:
                         manifest.wall_s.append(0.0)
@@ -718,39 +594,22 @@ async def _run(
         if not manifest.reason:
             manifest.reason, manifest.detail = exc.reason, exc.detail
     except BaseException as exc:  # noqa: BLE001 - finalize failure evidence, then propagate unchanged
-        manifest.reason = manifest.reason or failure_reason(exc)
+        manifest.reason = manifest.reason or _failure_reason(exc)
         manifest.detail = manifest.detail or exception_detail(exc)
         raise
     finally:
         try:
-            try:
-                await resilient_restore(stack.__aexit__(*sys.exc_info()))
-            except MeasurementDoorRefused as exc:
-                if not manifest.reason:
-                    manifest.reason, manifest.detail = exc.reason, exc.detail
-            except BaseException as exc:  # noqa: BLE001 - preserve cleanup failures after finalizing
-                # A window that cancelled the run names why, as its page does.
-                code = failure_reason(exc)
-                manifest.reason = (code if isinstance(exc, MeasurementWindowError) and manifest.cancelled
-                                   and code != REASON_INTERNAL_ERROR else manifest.reason or code)
-                manifest.detail = manifest.detail or exception_detail(exc)
-                raise
+            await resilient_restore(stack.__aexit__(*sys.exc_info()))
+        except MeasurementDoorRefused as exc:
+            if not manifest.reason:
+                manifest.reason, manifest.detail = exc.reason, exc.detail
+        except BaseException as exc:  # noqa: BLE001 - preserve cleanup failures after finalizing
+            # A window that cancelled the run names why, as its page does.
+            code = _failure_reason(exc)
+            manifest.reason = (code if isinstance(exc, MeasurementWindowError) and manifest.cancelled
+                               and code != REASON_INTERNAL_ERROR else manifest.reason or code)
+            manifest.detail = manifest.detail or exception_detail(exc)
+            raise
         finally:
-            manifest.finalized = True
-            document = manifest.to_dict()
-            mismatches = driver_level_mismatches(manifest.joined())
-            if gate:
-                gate.abandon_hold()
-                gate.publish({**progress, "status": manifest.status, "manifest": manifest.path,
-                              "level": manifest.level, **take_counts(document), "not_measured": manifest.takes_skipped,
-                              "level_mismatches": mismatches,
-                              "fault": manifest.reason or (verdict.fault if verdict else None),
-                              "next_action": "accept" if manifest.status == "complete" else "stop"})
-            for finding in mismatches:
-                log_event(logger, "active_speaker.driver_level_mismatch", level=logging.WARNING, fields={
-                    "role": finding["role"], **finding["pose"], "spread_db": finding["spread_db"],
-                    "unit_drive_db_spl": finding["unit_drive_db_spl"]})
-            log_event(logger, "active_speaker.plan_run", status=manifest.status, reason=manifest.reason,
-                      takes=manifest.takes_measured, skipped=manifest.takes_skipped, mic_moves=manifest.mic_moves)
-            await manifest.persist()
+            await _finish(manifest, gate, progress, verdict)
     return manifest

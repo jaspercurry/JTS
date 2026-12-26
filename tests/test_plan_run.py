@@ -1452,10 +1452,10 @@ def _accept_unlevelled(analysis, **kw):
 
 
 async def _run_found(request, *, caps, chain_db, gate=None, signals=None, events=None, assessor=None,
-                     scope_gains=None, graph_db=None):
+                     scope_gains=None, graph_db=None, fader=_Fader):
     """Answers the result, the plays, and the fader of each level window in order. A take that does not level
     itself is accepted."""
-    fakes = FakeSeams(volume=_Fader(events=[] if events is None else events))
+    fakes = FakeSeams(volume=fader(events=[] if events is None else events))
     manifest = RunManifest("run", _Store(fakes.records))
     chain = _RunChain(manifest, fakes.play, caps, chain_db, scope_gains, graph_db)
     result = await runner.run_plan(
@@ -1590,6 +1590,23 @@ def test_a_run_probe_that_finds_no_level_ends_the_run_before_any_take(chain_db, 
     assert events == ["placement", 0.0, None] * placements
     assert all(call["spec"].level_probe and call["spec"].graph_scope == "timing" for call in plays)
     assert result.level["run"]["level_db"] is None
+
+
+def test_a_run_cancelled_as_its_probe_window_closes_ends_at_the_probe():
+    """The placement's first take has not begun, so no row names it (ADR-0403 §4)."""
+    class CancelledOnClose(_Fader):
+        async def release(self):
+            await super().release()
+            if self.releases == 1:
+                raise asyncio.CancelledError
+
+    result, plays, _ = asyncio.run(_run_found(
+        ac.request_for_preset(run_preset("speaker", "speaker_mark"), level=ac.LevelPolicy(level_db=0.0)),
+        caps={"woofer": 0.0, "tweeter": -6.0}, chain_db={"bearing": 100.0}, fader=CancelledOnClose))
+
+    take, = result.takes
+    assert (result.status, len(plays), result.attempts) == ("cancelled", 1, 1)
+    assert result.stopped_at == {"pose_index": take["pose_index"], "index": take["index"]}
 
 
 def test_a_redo_before_the_run_probe_places_the_microphone_for_the_probe_again():
