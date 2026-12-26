@@ -422,12 +422,12 @@ def test_capture_recovers_stranded_volume_before_preparing(monkeypatch, recovery
         assert plan.needs_recovery
 
 
-def test_a_status_poll_names_the_applied_tune_and_compiles_no_graph(monkeypatch, tmp_path):
+def test_a_status_poll_names_the_applied_tune_and_its_round_and_compiles_no_graph(monkeypatch, tmp_path):
     """The open page asks every 5 s (#6674)."""
     from jasper.active_speaker.tune import compile as tune_compile
     from jasper.active_speaker.tune.apply import status as apply_status
     from jasper.active_speaker.declaration.draft import load_design_draft
-    from jasper.web import correction_crossover_flow as flow
+    from jasper.web import correction_crossover_backend as backend, correction_crossover_flow as flow
     from tests.apply_fixtures import prepare_candidate
     from tests.test_correction_crossover_v2_endpoints import _run6_measured_candidate, _seed_baseline_apply_environment
 
@@ -439,10 +439,12 @@ def test_a_status_poll_names_the_applied_tune_and_compiles_no_graph(monkeypatch,
     monkeypatch.setattr(apply_status, "active_config_path_from_statefile", lambda: str(tmp_path / "applied.yml"))
     compiled = []
     monkeypatch.setattr(tune_compile, "compile_tuning_graph", lambda *_args, **_kwargs: compiled.append(1) or "")
+    monkeypatch.setattr(backend, "latest_banked_rounds",
+                        lambda *_args, **_kwargs: {"speaker": {"next_action": {"id": "reset_timing"}}})
 
     envelope, _ = flow.handle_envelope()
 
-    assert (envelope["applied"]["state"], compiled) == ("automatic", [])
+    assert (envelope["applied"]["state"], envelope["next_action"]["id"], compiled) == ("automatic", "reset_timing", [])
 
 def test_capture_stop_callback_is_atomic_with_starting_state():
     stopped = threading.Event()

@@ -1940,7 +1940,7 @@ def test_inline_preparation_binds_the_real_engine_without_fitting(monkeypatch, t
     monkeypatch.setattr(v2host, "_build_wired_run", build)
     opened = prepared.open()
     assert opened.pi_session.session_id == prepared.session_id
-    assert bound["door"].isolation is None
+    assert (bound["door"].isolation, bound["door"].ceiling_db_spl) == (None, 85)
     assert len(prepared.entries) == len(bound["captures"])
     assert tuple(capture.spec.program_phase for capture in bound["captures"]) == ("timing", "lateral", "lateral")
 

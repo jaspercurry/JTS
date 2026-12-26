@@ -551,9 +551,9 @@ async def _run(
                 offset += 1
             except _Control:
                 continue
-            except (MeasurementDoorRefused, LateralWalkRefused):
+            except (MeasurementDoorRefused, LateralWalkRefused):  # ends the run by its own reason and names no take
                 raise
-            except BaseException as exc:  # noqa: BLE001 - every end names its take (ADR-0395); an unexpected error still propagates
+            except BaseException as exc:  # noqa: BLE001 - any other error names its take (ADR-0395); an unexpected one still propagates
                 manifest.reason = (signals.stop_reason if isinstance(exc, CaptureStopped) or
                                    (isinstance(exc, asyncio.CancelledError) and signals.stop.is_set()) else
                                    str(exc.code) if isinstance(exc, _OWN_CODE) else

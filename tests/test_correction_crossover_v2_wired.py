@@ -1176,7 +1176,7 @@ def test_host_aims_only_check_at_the_first_spots_target(monkeypatch, caplog, sen
                 analyze(record)
                 assert fakes.analyzed[-1][3].target_capture_dbfs == pytest.approx(expected.target_capture_dbfs)
     resolve.assert_called_once_with(_device())
-    assert (door.sensitivity, door.caps_dbfs) == (sensitivity, conductor.caps_dbfs)
+    assert (door.sensitivity, door.ceiling_db_spl, door.caps_dbfs) == (sensitivity, 85, conductor.caps_dbfs)
     events = event_field_maps(caplog, "correction.check_level_target")
     assert len(events) == (0 if target is None else 1)
     if target is not None:
