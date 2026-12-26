@@ -1295,7 +1295,6 @@ class TakeVerdict:
     ok: bool
     fault: str | None = None
     evidence: dict[str, float | bool | str] = field(default_factory=dict)
-    capabilities: dict[str, bool] = field(default_factory=dict)
     next: TakeNext = "accept"
     # Absolute stimulus dBFS. Per-role targets are carried in evidence.
     next_gain_db: float | None = None

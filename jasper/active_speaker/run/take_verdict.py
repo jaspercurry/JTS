@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Per-take recording integrity, capabilities and the next capture action."""
+"""Per-take recording integrity and the next capture action."""
 
 from __future__ import annotations
 
@@ -19,8 +19,8 @@ from jasper.audio_measurement.mic.calibration import MicSensitivity
 from jasper.audio_measurement.mic.wired_capture import WIRED_POST_ROLL_S
 from jasper.audio_measurement.program_analysis.check import alignment_snr_gain_adjustment
 from jasper.audio_measurement.program_analysis.model import (
-    ALIGNMENT_OK, DRIVER_SNR_ALIGNMENT_KEY, GAIN_MAX_DIGITAL_PEAK_DBFS, INTEGRITY_CHECK_SWEEP_HEARD, PILOT_MIN_SNR_DB,
-    SWEEP_LOCATE_CONFIDENCE_FLOOR, SWEEP_SCHEDULE_RESIDUAL_CEILING_MS, MeasurementPriors, ProgramAnalysis,
+    DRIVER_SNR_ALIGNMENT_KEY, GAIN_MAX_DIGITAL_PEAK_DBFS, INTEGRITY_CHECK_SWEEP_HEARD, PILOT_MIN_SNR_DB,
+    SWEEP_LOCATE_CONFIDENCE_FLOOR, SWEEP_SCHEDULE_RESIDUAL_CEILING_MS, ProgramAnalysis,
 )
 from jasper.audio_measurement.program_analysis.summary import driver_alignment_snr_verdict, driver_snr_verdict
 from jasper.audio_measurement.response.level import LevelReading, solve_gain
@@ -214,16 +214,13 @@ def assess(
     verdict = replace(verdict, evidence={**verdict.evidence, **level_verdict.evidence})
     if verdict.ok and verdict.next == "accept" and not level_verdict.ok:
         return replace(verdict, ok=False, fault=level_verdict.fault, next=level_verdict.next,
-                       charge=level_verdict.charge, next_gain_db=level_verdict.next_gain_db,
-                       capabilities={key: False for key in verdict.capabilities})
+                       charge=level_verdict.charge, next_gain_db=level_verdict.next_gain_db)
     return verdict
 
 
 def _assess_recording(
     analysis: ProgramAnalysis, *, phase: str,
-    priors: MeasurementPriors | None = None,
     program: ExcitationProgram | None = None,
-    gain_db: Mapping[str, float] | None = None,
     gain_ceiling_db: Mapping[str, float] | None = None,
     caps_dbfs: Mapping[str, float] | None = None,
     session_volume_db: float = 0.0,
@@ -234,11 +231,8 @@ def _assess_recording(
 ) -> TakeVerdict:
     if phase not in {"check", "measure", "verify"}:
         raise ValueError(f"unsupported assessment phase: {phase}")
-    priors = priors or MeasurementPriors()
-    gains = dict(gain_db) if gain_db is not None else {
-        seg.role or "summed": seg.gain_db for seg in program.segments
-        if seg.kind in STIMULUS_KINDS
-    } if program is not None else {}
+    gains = {seg.role or "summed": seg.gain_db for seg in program.segments
+             if seg.kind in STIMULUS_KINDS} if program is not None else {}
     ceilings = gain_ceiling_db or {}
     if caps_dbfs is not None:
         ceilings = capped_gain_ceilings(caps_dbfs, session_volume_db, ceilings)
@@ -283,12 +277,6 @@ def _assess_recording(
     evidence.update({key: value if isinstance(value, bool) else float(value)
                      for key, value in figures.items() if value is not None})
     responses = (*analysis.driver_responses, *((analysis.summed_response,) if analysis.summed_response else ()))
-    capabilities = {
-        "magnitude": bool(responses),
-        "mic_level": analysis.mic_meter_status not in {None, "unmeasured"},
-        "delay_estimate": alignment is not None and alignment.status == ALIGNMENT_OK,
-        "level_solve": analysis.gain_plan is not None and analysis.gain_plan.snr_floor_ok,
-    }
     for response in responses:
         for decision, snr_verdict in (("magnitude", driver_snr_verdict(response)),
                                       (DRIVER_SNR_ALIGNMENT_KEY, driver_alignment_snr_verdict(response))):
@@ -304,16 +292,10 @@ def _assess_recording(
                 if value is not None:
                     evidence[f"{prefix}.{key}"] = value
             evidence[f"{prefix}.verdict"] = snr_verdict or "unknown"
-            if snr_verdict == "insufficient":
-                capabilities["delay_estimate" if decision == "alignment" else "magnitude"] = False
     if alignment is not None:
         evidence.update(alignment_status=alignment.status, delay_us=float(alignment.delay_us))
-        bounds = priors.alignment_delay_bounds_us
-        plausible = bounds is None or bounds[0] <= abs(alignment.delay_us) <= bounds[1]
-        evidence["delay_physically_plausible"] = plausible
-        capabilities["delay_estimate"] &= plausible
 
-    verdict = TakeVerdict(True, evidence=evidence, capabilities=capabilities)
+    verdict = TakeVerdict(True, evidence=evidence)
 
     def program_peak(targets: Mapping[str, float]) -> float | None:
         return max({**gains, **targets}.values()) if targets else None
@@ -324,8 +306,7 @@ def _assess_recording(
         return replace(verdict, ok=ok, fault=code, next=next, charge=charge,
                        next_gain_db=program_peak(targets),
                        evidence={**evidence, **{f"next_gain_db.{role}": float(gain)
-                                               for role, gain in targets.items()}},
-                       capabilities=capabilities if ok else {key: False for key in capabilities})
+                                               for role, gain in targets.items()}})
 
     def quiet(code: str, *, charge: TakeCharge = "operator") -> TakeVerdict:
         adjusted, levels = alignment_snr_gain_adjustment(analysis.driver_responses, gains, ceilings)
@@ -372,14 +353,15 @@ def _assess_recording(
         code = (reasons.REASON_NOISY_ROOM_LINEARITY if phase == "check" and analysis.gain_plan
                 and not analysis.gain_plan.snr_floor_ok else reasons.REASON_AGC_BEHAVIORAL_FAIL)
         return refuse(code)
-    if phase == "check" and not capabilities["level_solve"]:
+    if phase == "check" and not (analysis.gain_plan and analysis.gain_plan.snr_floor_ok):
         return quiet(reasons.REASON_SNR_FLOOR)
     spl = spl or {}
     peak_spl = finite_float(spl.get("max_window_db_spl"))
     stop = finite_float(spl.get("ceiling_db_spl"))
     headroom = (max(0.0, spl_raise_bound_db_spl(spl_stop_db_spl, measured_stop_db_spl=stop) - peak_spl)
                 if peak_spl is not None and stop is not None and spl_stop_db_spl is not None else None)
-    alignment_only = phase == "measure" and capabilities["magnitude"]
+    alignment_only = (phase == "measure" and bool(responses)
+                      and all(driver_snr_verdict(response) != "insufficient" for response in responses))
     alignment_ceiling_db = (capped_gain_ceilings(caps_dbfs, session_volume_db,
                             dict.fromkeys(caps_dbfs, GAIN_MAX_DIGITAL_PEAK_DBFS))
                             if alignment_only and headroom is not None and caps_dbfs is not None else None)
