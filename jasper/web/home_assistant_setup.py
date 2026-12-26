@@ -193,9 +193,9 @@ def discover_sync(timeout: float = DISCOVERY_TIMEOUT_SEC) -> list[dict[str, str]
 async def _verify_async(
     url: str, token: str, *, verify_ssl: bool = True,
 ) -> dict[str, Any]:
-    """The answer of ./verify: {ok, error}, and on success also instance_name,
-    version and the agents. HAClient owns every HA REST detail; this function only
-    maps failures to user-facing strings.
+    """The answer of ./verify: {ok, error}, with the outcome when HA was asked, and
+    on success also instance_name, version and the agents. HAClient owns every HA
+    REST detail; this function only maps failures to user-facing strings.
     """
     url = _normalize_url(url)
     if not url:
@@ -209,7 +209,10 @@ async def _verify_async(
     finally:
         await client.aclose()
     if not health.ok:
-        return {"ok": False, "error": _health_error(url, health.outcome)}
+        return {
+            "ok": False, "outcome": health.outcome,
+            "error": _health_error(url, health.outcome),
+        }
 
     return {
         "ok": True,
@@ -867,10 +870,8 @@ def _post_save(
     else:
         verify_ssl = _ha_mod.verify_ssl_from_state(existing)
 
-    page = functools.partial(
-        _render_index,
-        {**existing, ENV_VERIFY_SSL: "1" if verify_ssl else "0"}, submitted=form,
-    )
+    shown = {**existing, ENV_VERIFY_SSL: "1" if verify_ssl else "0"}
+    page = functools.partial(_render_index, shown, submitted=form)
     normalized_url = _normalize_url(raw_url)
     if not normalized_url:
         raise Refused(
@@ -897,13 +898,20 @@ def _post_save(
     # a dead URL.
     result = verify_sync(normalized_url, token, verify_ssl=verify_ssl)
     if not result.get("ok"):
-        # Keep the URL so the user lands in state 2; only the token gets dropped.
-        with saving(render=page):
-            write(verify_ssl=verify_ssl)
+        error = result.get("error", "Connection failed.")
+        # HA shows a long-lived token only once: a failed check never removes a
+        # stored one.
+        if not existing_token:
+            with saving(render=page):
+                write(verify_ssl=verify_ssl)
+        elif not raw_token and result.get("outcome") != _ha_mod.OUTCOME_AUTH:
+            raise Refused(error, render=page)
+        # State 2 is the only page with a token field.
         raise Refused(
-            result.get("error", "Connection failed.")
-            + " Paste the token again.",
-            render=functools.partial(_render_index, read_env_file(cfg["state_path"])),
+            error + " Paste the token again.",
+            render=functools.partial(
+                _render_index, {**shown, ENV_URL: normalized_url, ENV_TOKEN: ""},
+            ),
         )
 
     with saving(render=page):
