@@ -19,7 +19,7 @@ FAILURE_RECONCILE = REPO / "deploy" / "bin" / "jasper-outputd-failure-reconcile"
 UNPARK = REPO / "deploy" / "bin" / "jasper-unpark"
 HARDWARE_RECONCILE = REPO / "deploy" / "bin" / "jasper-audio-hardware-reconcile"
 RECOVER = REPO / "deploy" / "bin" / "jasper-recover"
-INSTALL_UNITS = REPO / "deploy" / "lib" / "install" / "systemd-units.sh"
+INSTALL_PARK = REPO / "deploy" / "lib" / "install" / "unit-park.sh"
 
 
 def _write_executable(path: Path, text: str) -> Path:
@@ -148,7 +148,7 @@ def test_the_stop_hook_writes_the_marker_that_closes_the_units_start_gate() -> N
     assert values_for(unit, "ExecStopPost") == (f"-/usr/local/sbin/{FAILURE_RECONCILE.name}",)
     for script in (FAILURE_RECONCILE, UNPARK, HARDWARE_RECONCILE, RECOVER):
         assert default in script.read_text(encoding="utf-8"), script.name
-    assert f'"{marker}"' in INSTALL_UNITS.read_text(encoding="utf-8")
+    assert f'"{marker}"' in INSTALL_PARK.read_text(encoding="utf-8")
     assert park_record.OUTPUTD_PARK_MARKER == marker
     # systemd deletes RuntimeDirectory= at the stop that this marker reports.
     assert not marker.startswith("/run/jasper-outputd/")
