@@ -1,0 +1,470 @@
+# SPDX-FileCopyrightText: 2026 Jasper Curry
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""The doctor's per-run evidence memo and the shared systemd reader."""
+from __future__ import annotations
+
+import ast
+import asyncio
+import threading
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from jasper.platform import service_units
+from jasper.cli.doctor import _evidence
+from jasper.cli.doctor._evidence import Evidence, StatusRead
+from jasper.control.system_metrics import VCGENCMD_INTERVAL_SEC
+
+from tests.doctor_test_support import _fresh_cfg
+
+
+def _patch_systemctl(monkeypatch, stdout: str) -> None:
+    """One successful ``systemctl show`` answering with ``stdout``."""
+    monkeypatch.setattr(
+        service_units.subprocess,
+        "run",
+        lambda *a, **k: SimpleNamespace(returncode=0, stdout=stdout, stderr=""),
+    )
+
+
+def test_a_key_is_read_once_even_under_concurrent_readers():
+    ev = Evidence()
+    reads = []
+    gate = threading.Barrier(4)
+
+    def read():
+        reads.append(threading.get_ident())
+        return "value"
+
+    def worker():
+        gate.wait()
+        assert ev.get("k", read) == "value"
+
+    threads = [threading.Thread(target=worker) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(reads) == 1
+
+
+def test_reset_clears_and_seed_preempts_the_reader():
+    ev = Evidence()
+    ev.seed("k", 1)
+    assert ev.get("k", lambda: 2) == 1
+    ev.reset()
+    assert ev.get("k", lambda: 2) == 2
+
+
+@pytest.mark.parametrize("install_profile", ["full", "streambox"])
+def test_grouping_config_is_read_once_per_registry_run(
+    monkeypatch, install_profile,
+):
+    """ADR-0233 rule 4, end to end: whatever subset of the ~170 registered
+    checks consumes the household's grouping config, it is read AT MOST ONCE
+    per run — the whole point of routing every consumer through
+    ``evidence.grouping_config()`` instead of calling the reader directly.
+    """
+    import jasper.grouping.config as mr_config
+    from jasper.cli import doctor
+    from jasper.cli.doctor import _cli, _harness
+
+    load_config_calls: list[None] = []
+    real_load_config = mr_config.load_config
+
+    def counting_load_config(*args, **kwargs):
+        load_config_calls.append(None)
+        return real_load_config(*args, **kwargs)
+
+    monkeypatch.setattr(mr_config, "load_config", counting_load_config)
+    monkeypatch.setattr(
+        "jasper.route.plan.build_audio_runtime_plan_from_system",
+        lambda *a, **k: None,
+    )
+    monkeypatch.setattr(_harness, "read_install_profile", lambda: install_profile)
+
+    cfg = (
+        _fresh_cfg(monkeypatch, GEMINI_API_KEY="AIzaSyTest")
+        if install_profile == "full"
+        else _cli._doctor_config_from_env("streambox")
+    )
+
+    results = asyncio.run(doctor.run_async(cfg))
+
+    assert results, "registry is empty — nothing ran"
+    assert len(load_config_calls) <= 1
+
+
+def test_the_fanin_env_reader_is_memoized_and_fails_soft_to_none(monkeypatch, tmp_path):
+    """``fanin_env``: the file's parsed mapping, read once per
+    run (several checks each used to open it themselves — ADR-0233 rule 4); a
+    missing or unreadable file reads as None, matching every consuming
+    check's prior broad ``except OSError``."""
+    import jasper.platform.env_load as env_load
+
+    path = tmp_path / "env"
+    path.write_text("FOO=bar\n")
+    monkeypatch.setattr(env_load, "FANIN_ENV_PATH", str(path))
+
+    ev = Evidence()
+    assert ev.fanin_env() == {"FOO": "bar"}
+
+    # Read once per Evidence instance: a rewrite after the first call must
+    # not appear.
+    path.write_text("FOO=changed\n")
+    assert ev.fanin_env() == {"FOO": "bar"}
+
+    monkeypatch.setattr(env_load, "FANIN_ENV_PATH", str(tmp_path / "missing"))
+    assert Evidence().fanin_env() is None
+
+
+def test_daemon_status_is_fail_soft_and_classifies_unreachable(monkeypatch):
+    def unreachable(path, *, timeout):
+        raise ConnectionRefusedError(path)
+
+    monkeypatch.setattr(_evidence, "read_status_socket", unreachable)
+    ev = Evidence()
+    read = ev.fanin_status()
+    assert read.payload is None
+    assert read.unreachable is True
+
+    def malformed(path, *, timeout):
+        raise ValueError("root is not an object")
+
+    monkeypatch.setattr(_evidence, "read_status_socket", malformed)
+    read = Evidence().outputd_status()
+    assert read.payload is None
+    assert read.unreachable is False
+
+
+def test_unit_state_batches_the_roster_and_reads_an_unlisted_unit_once(monkeypatch):
+    calls: list[tuple[str, ...]] = []
+
+    def fake_read(units, *, timeout):
+        calls.append(tuple(units))
+        return {
+            unit: {
+                "unit": unit,
+                "active_state": "active",
+                "load_state": "not-found" if unit == "ghost.service" else "loaded",
+            }
+            for unit in units
+        }
+
+    monkeypatch.setattr(_evidence, "read_unit_states", fake_read)
+    ev = Evidence()
+    assert ev.unit_active("jasper-fanin.service") is True
+    assert ev.unit_active("jasper-outputd.service") is True
+    assert ev.unit_state("ghost.service")["load_state"] == "not-found"
+    assert ev.unit_state("ghost.service")["load_state"] == "not-found"
+    assert calls == [service_units.DOCTOR_UNIT_ROSTER, ("ghost.service",)]
+
+
+@pytest.mark.parametrize(
+    "stdout, expected_keys",
+    [
+        # systemctl ran and answered nothing (no D-Bus, a host not booted with
+        # systemd): unknown, not "none of these units exist".
+        ("", None),
+        ("Id=jasper-fanin.service\nLoadState=not-found\n", {"jasper-fanin.service"}),
+    ],
+    ids=["empty-body", "a-real-not-found-record"],
+)
+def test_read_unit_states_separates_no_answer_from_a_not_found_answer(
+    monkeypatch, stdout, expected_keys
+):
+    _patch_systemctl(monkeypatch, stdout)
+
+    states = service_units.read_unit_states(("jasper-fanin.service",))
+
+    assert (states if states is None else set(states)) == expected_keys
+
+
+def test_a_reply_carrying_no_record_for_the_unit_is_unknown_not_not_found(
+    monkeypatch,
+):
+    """A name systemd answers about at all comes back with its own
+    ``not-found`` record."""
+    monkeypatch.setattr(
+        _evidence, "read_unit_states", lambda units, *, timeout: {"other.service": {}},
+    )
+
+    assert Evidence().unit_state("ghost.service") is None
+
+
+def test_unit_state_is_none_without_systemctl(monkeypatch):
+    monkeypatch.setattr(_evidence, "read_unit_states", lambda units, *, timeout: None)
+    ev = Evidence()
+    assert ev.unit_states() is None
+    assert ev.unit_state("jasper-fanin.service") is None
+    assert ev.unit_active("jasper-fanin.service") is None
+
+
+@pytest.mark.parametrize(
+    "make_metrics, expect_current",
+    [
+        (lambda now: {"last_sample_at": now, "current": {"a": 1}}, True),
+        (
+            lambda now: {
+                "last_sample_at": now - 2 * VCGENCMD_INTERVAL_SEC - 1,
+                "current": {"a": 1},
+            },
+            False,
+        ),
+        (lambda now: {"last_sample_at": None, "current": {"a": 1}}, False),
+        (lambda now: None, False),
+    ],
+    ids=["fresh", "stale", "warming_up", "absent_snapshot"],
+)
+def test_system_metrics_current_gates_on_sampler_freshness(
+    monkeypatch, make_metrics, expect_current,
+):
+    """``check_supply_voltage`` must not trust a wedged or still-warming-up
+    sampler's last throttled bits forever (ADR-0226)."""
+    import jasper.platform.control_client as control
+
+    now = 1_700_000_000.0
+    monkeypatch.setattr(_evidence.time, "time", lambda: now)
+    metrics = make_metrics(now)
+    payload = {} if metrics is None else {"metrics": metrics}
+    monkeypatch.setattr(control, "get_system_snapshot", lambda **kw: payload)
+
+    current = Evidence().system_metrics_current()
+    assert current == ({"a": 1} if expect_current else None)
+
+
+def test_unit_property_batches_and_memoizes(monkeypatch):
+    calls: list[tuple[str, tuple[str, ...]]] = []
+
+    def fake_show(prop, units, *, timeout):
+        calls.append((prop, tuple(units)))
+        return [f"{prop}:{u}" for u in units]
+
+    monkeypatch.setattr(_evidence, "read_unit_property", fake_show)
+    ev = Evidence()
+    units = ("jasper-voice", "jasper-mux")
+    expected = ["OOMScoreAdjust:jasper-voice", "OOMScoreAdjust:jasper-mux"]
+    assert ev.unit_property("OOMScoreAdjust", units) == expected
+    assert ev.unit_property("OOMScoreAdjust", units) == expected
+    assert calls == [("OOMScoreAdjust", units)]
+
+
+def test_unit_property_is_none_when_the_reply_shape_mismatches(monkeypatch):
+    monkeypatch.setattr(
+        _evidence, "read_unit_property", lambda prop, units, *, timeout: None,
+    )
+    ev = Evidence()
+    assert ev.unit_property("StartLimitAction", ("jasper-voice",)) is None
+
+
+@pytest.mark.parametrize(
+    "stdout,units,expected",
+    [
+        ("User=root\n", ["a"], ["root"]),
+        ("User=\n", ["a"], [""]),
+        ("User=root\n\nUser=jasper\n", ["a", "b"], ["root", "jasper"]),
+        # A unit whose value is empty still emits `<prop>=`, so it keeps its
+        # slot whether it is first, in the middle, or last.
+        (
+            "User=root\n\nUser=\n\nUser=jasper\n",
+            ["a", "b", "c"],
+            ["root", "", "jasper"],
+        ),
+        (
+            "User=root\n\nUser=jasper\n\nUser=\n",
+            ["a", "b", "c"],
+            ["root", "jasper", ""],
+        ),
+        ("User=\n\nUser=\n\nUser=\n", ["a", "b", "c"], ["", "", ""]),
+    ],
+)
+def test_read_unit_property_yields_one_value_per_unit(
+    monkeypatch, stdout, units, expected,
+):
+    _patch_systemctl(monkeypatch, stdout)
+    assert service_units.read_unit_property("User", units) == expected
+
+
+def test_read_unit_property_is_none_when_blocks_do_not_cover_the_units(monkeypatch):
+    _patch_systemctl(monkeypatch, "User=root\n")
+    assert service_units.read_unit_property("User", ["a", "b"]) is None
+
+
+def test_read_unit_property_is_none_without_systemctl(monkeypatch):
+    def raises(*a, **k):
+        raise FileNotFoundError("systemctl not found")
+
+    monkeypatch.setattr(service_units.subprocess, "run", raises)
+    assert service_units.read_unit_property("MainPID", ["unit-a"]) is None
+
+
+@pytest.mark.parametrize(
+    ("stdout", "expected"),
+    [
+        ("RuntimeWatchdogUSec=1min\nWatchdogLastPingTimestampMonotonic=5\n",
+         {"RuntimeWatchdogUSec": "1min", "WatchdogLastPingTimestampMonotonic": "5"}),
+        ("RuntimeWatchdogUSec=\nWatchdogLastPingTimestampMonotonic=0\n",
+         {"WatchdogLastPingTimestampMonotonic": "0"}),
+        ("", None),
+    ],
+)
+def test_read_manager_properties(monkeypatch, stdout, expected):
+    _patch_systemctl(monkeypatch, stdout)
+    assert service_units.read_manager_properties(
+        "RuntimeWatchdogUSec", "WatchdogLastPingTimestampMonotonic",
+    ) == expected
+
+
+def test_status_read_retries_once_when_the_socket_refuses(monkeypatch):
+    attempts: list[str] = []
+
+    def reader(path, *, timeout):
+        attempts.append(path)
+        if len(attempts) == 1:
+            raise ConnectionRefusedError(path)
+        return {"ok": True}
+
+    monkeypatch.setattr(_evidence, "read_status_socket", reader)
+    read = Evidence().fanin_status()
+    assert read.payload == {"ok": True}
+    assert len(attempts) == 2
+
+
+def test_status_read_gives_up_after_a_second_refusal(monkeypatch):
+    attempts: list[str] = []
+
+    def reader(path, *, timeout):
+        attempts.append(path)
+        raise FileNotFoundError(path)
+
+    monkeypatch.setattr(_evidence, "read_status_socket", reader)
+    read = Evidence().outputd_status()
+    assert read.payload is None
+    assert read.unreachable is True
+    assert len(attempts) == 2
+
+
+def _literal_unit_arguments() -> dict[str, set[str]]:
+    """Every string-literal unit name a doctor module passes to
+    ``unit_state``/``unit_active``, keyed by module file name."""
+    found: dict[str, set[str]] = {}
+    for path in sorted(Path(_evidence.__file__).parent.glob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not isinstance(node, ast.Call) or not node.args:
+                continue
+            func = node.func
+            if isinstance(func, ast.Attribute):
+                name = func.attr
+            elif isinstance(func, ast.Name):
+                name = func.id
+            else:
+                continue
+            if name not in ("unit_state", "unit_active"):
+                continue
+            arg = node.args[0]
+            if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                found.setdefault(path.name, set()).add(arg.value)
+    return found
+
+
+def test_every_literal_unit_the_doctor_asks_about_is_rostered():
+    """A unit named by a literal costs a second ``systemctl show`` unless it
+    rides the roster batch. Names built at runtime are exempt."""
+    roster = set(service_units.DOCTOR_UNIT_ROSTER)
+    off_roster = {
+        module: sorted(units - roster)
+        for module, units in _literal_unit_arguments().items()
+        if units - roster
+    }
+    assert off_roster == {}
+
+
+def test_control_state_wraps_the_control_client(monkeypatch):
+    import jasper.platform.control_client as control
+
+    monkeypatch.setattr(control, "get_state", lambda **kw: {"resilience": {}})
+    ev = Evidence()
+    read = ev.control_state()
+    assert read.payload == {"resilience": {}}
+    assert read.error is None
+
+
+def test_control_state_is_fail_soft_on_transport_error(monkeypatch):
+    import jasper.platform.control_client as control
+
+    def raises(**kw):
+        raise control.ControlError("connection refused")
+
+    monkeypatch.setattr(control, "get_state", raises)
+    ev = Evidence()
+    read = ev.control_state()
+    assert read.payload is None
+    assert isinstance(read.error, control.ControlError)
+
+
+def test_control_system_snapshot_wraps_the_control_client(monkeypatch):
+    import jasper.platform.control_client as control
+
+    monkeypatch.setattr(
+        control, "get_system_snapshot", lambda **kw: {"metrics": {"current": {}}},
+    )
+    ev = Evidence()
+    read = ev.control_system_snapshot()
+    assert read.payload == {"metrics": {"current": {}}}
+    assert read.error is None
+
+
+def test_control_system_snapshot_is_fail_soft_on_transport_error(monkeypatch):
+    import jasper.platform.control_client as control
+
+    def raises(**kw):
+        raise control.ControlError("connection refused")
+
+    monkeypatch.setattr(control, "get_system_snapshot", raises)
+    ev = Evidence()
+    read = ev.control_system_snapshot()
+    assert read.payload is None
+    assert isinstance(read.error, control.ControlError)
+
+
+def test_parse_systemctl_show_units_shapes_one_record_per_unit():
+    text = (
+        "Id=a.service\nLoadState=loaded\nActiveState=active\nSubState=running\n"
+        "UnitFileState=enabled\nResult=success\nNRestarts=2\nMainPID=41\n"
+        "TasksCurrent=4\nMemoryCurrent=[not set]\n"
+        "CPUUsageNSec=18446744073709551615\n"
+        "ControlGroup=/jts.slice/jts-audio.slice/jasper-outputd.service\n"
+        "\n"
+        "Id=b.service\nLoadState=not-found\nActiveState=inactive\n"
+        "Result=exit-code\nNRestarts=\nMemoryCurrent=10485760\n"
+    )
+    parsed = service_units.parse_systemctl_show_units(text)
+    assert parsed["a.service"]["unit_file_state"] == "enabled"
+    assert parsed["a.service"]["result"] == "success"
+    assert parsed["a.service"]["cpu_usage_nsec"] is None
+    assert parsed["b.service"]["result"] == "exit-code"
+    assert parsed["a.service"]["n_restarts"] == 2
+    assert parsed["a.service"]["main_pid"] == 41
+    assert parsed["a.service"]["tasks_current"] == 4
+    assert parsed["a.service"]["memory_current_bytes"] is None
+    assert parsed["a.service"]["control_group"] == (
+        "/jts.slice/jts-audio.slice/jasper-outputd.service"
+    )
+    assert parsed["b.service"]["load_state"] == "not-found"
+    assert parsed["b.service"]["n_restarts"] == 0
+    assert parsed["b.service"]["memory_current_bytes"] == 10485760
+
+
+@pytest.mark.parametrize(
+    "raw,expected",
+    [("7", 7), ("", None), ("[not set]", None), (str(1 << 63), None), ("x", None)],
+)
+def test_systemd_int(raw, expected):
+    assert service_units.systemd_int(raw) == expected
+
+
+def test_status_read_default_is_reachable():
+    assert StatusRead({"ok": True}).unreachable is False

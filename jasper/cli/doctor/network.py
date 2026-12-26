@@ -879,7 +879,7 @@ def _usbnet_management_probe() -> CheckResult:
     if status == 403:
         hint = (
             " — the management-host guard rejected the fallback address; "
-            "check tests/test_http_security.py's private-address acceptance "
+            "check tests/net/test_http_security.py's private-address acceptance "
             "and `journalctl -u jasper-web | grep event=http.reject`"
         )
     elif status == 502:

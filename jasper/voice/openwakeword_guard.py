@@ -19,7 +19,7 @@ the guard sets that too.
 
 **Call** ``ensure_openwakeword_import_safe()`` **immediately before every**
 ``import openwakeword`` **in the same function, every time**, because any of
-several processes may reach openWakeWord first. ``tests/test_lazy_imports.py``
+several processes may reach openWakeWord first. ``tests/repo/test_lazy_imports.py``
 probes each import site under ``jasper/``.
 """
 from __future__ import annotations

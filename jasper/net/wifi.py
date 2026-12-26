@@ -114,7 +114,7 @@ def _harden_wifi_profile(profile_name: str) -> None:
 
     A hardening failure MUST NOT turn a successful user connect into a failed one. The
     guardian (`harden_profile`) writes the same key set;
-    tests/test_wifi_profile_hardening_contract.py guards the drift.
+    tests/net/test_wifi_profile_hardening_contract.py guards the drift.
     """
     try:
         proc = _run_nmcli(

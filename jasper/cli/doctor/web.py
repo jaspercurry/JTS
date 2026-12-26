@@ -236,7 +236,7 @@ def check_conversation_history() -> CheckResult:
 
 # The socket-activated wizard family, by unit basename, on both profiles. Canonical
 # membership is the installer's WIZARD_UNITS array
-# (deploy/lib/install/systemd-units.sh); tests/test_doctor_web.py pins this tuple to it.
+# (deploy/lib/install/systemd-units.sh); tests/cli/test_doctor_web.py pins this tuple to it.
 WIZARD_UNITS = (
     "jasper-web",
     "jasper-correction-web",

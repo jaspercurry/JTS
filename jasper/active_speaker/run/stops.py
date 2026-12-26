@@ -43,7 +43,7 @@ LEVEL_SOURCES = ("program_default", "operator")
 MAX_ANGLE_DEG = 80
 
 #: How far the lab positioner travels, degrees: the adapter (``jasper/turntable/jts_turntable.py``) refuses a
-#: ``position`` outside it. The adapter runs under system Python; ``tests/test_arm_walk.py`` pins this bound to it.
+#: ``position`` outside it. The adapter runs under system Python; ``tests/active_speaker/run/test_arm_walk.py`` pins this bound to it.
 ARM_ENVELOPE_DEG = 45
 
 #: How far ABOVE or BELOW mark height a person may be asked to hold the microphone, degrees: a +/-20 deg vertical walk

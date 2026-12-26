@@ -1,0 +1,570 @@
+# SPDX-FileCopyrightText: 2026 Jasper Curry
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""Unit tests for the jasper-doctor active-speaker domain.
+See ADR-0233.
+"""
+
+import json
+from pathlib import Path
+
+import pytest
+
+import jasper.active_speaker.tune.apply.status as setup_status_mod
+from jasper.cli.doctor import active_speaker
+from jasper.cli.doctor._evidence import StatusRead, evidence
+from jasper.multiroom.active_leader_config import CROSSOVER_CONFIG_PATH, LEADER_BAKE_CONFIG_PATH
+from tests.active_speaker_fixtures import isolated_candidate_bank as isolated_candidate_bank
+from tests.output_topology_fixtures import saved_group, saved_hardware, saved_topology
+
+from tests.cli.test_doctor_audio_runtime_camilla import _point_at_config
+from jasper.output.topology_store import save_output_topology
+from jasper.sound.profile import SimpleEq
+
+
+# ------------------------------------------------- active speaker runtime graph
+
+
+def _save_topology(monkeypatch, tmp_path, topology):
+    topology_path = tmp_path / "output_topology.json"
+    save_output_topology(topology, path=topology_path)
+    monkeypatch.setenv("JASPER_OUTPUT_TOPOLOGY_PATH", str(topology_path))
+    return topology_path
+
+
+def _point_at_topology_and_config(monkeypatch, tmp_path, topology, config_text, name):
+    _save_topology(monkeypatch, tmp_path, topology)
+    return _point_at_config(monkeypatch, tmp_path, config_text, name=name)
+
+
+def _blocker_bearing_roleful_topology():
+    """A roleful topology whose tweeter has no DAC output assigned."""
+    from dataclasses import replace
+
+    from tests.active_speaker_fixtures import _active_topology
+
+    topology = _active_topology("mono", "active_2_way")
+    return replace(
+        topology,
+        speaker_groups=tuple(
+            replace(
+                group,
+                channels=tuple(
+                    replace(channel, physical_output_index=None)
+                    if channel.role == "tweeter"
+                    else channel
+                    for channel in group.channels
+                ),
+            )
+            for group in topology.speaker_groups
+        ),
+    )
+
+
+def _incomplete_passive_topology():
+    """A passive stereo layout whose right channels have no DAC output."""
+    from dataclasses import replace
+
+    from tests.active_speaker_fixtures import _full_range_stereo
+
+    complete = _full_range_stereo()
+    return replace(
+        complete,
+        speaker_groups=tuple(
+            replace(
+                group,
+                channels=tuple(
+                    replace(channel, physical_output_index=None)
+                    if group.kind == "right"
+                    else channel
+                    for channel in group.channels
+                ),
+            )
+            for group in complete.speaker_groups
+        ),
+    )
+
+
+def _stage_parked(monkeypatch, tmp_path, topology):
+    """Point the box at the independently PROVED parked graph for ``topology``."""
+    from jasper.active_speaker.tune.apply.select import build_parked_muted_graph
+
+    text, graph = build_parked_muted_graph(topology)
+    assert graph.allowed, "fixture must stage a proved parked graph"
+    _point_at_topology_and_config(
+        monkeypatch, tmp_path, topology, text, "active_speaker_parked.yml",
+    )
+
+
+def _stage_corrupt_topology(monkeypatch, tmp_path):
+    topology_path = tmp_path / "output_topology.json"
+    topology_path.write_text("{not json", encoding="utf-8")
+    monkeypatch.setenv("JASPER_OUTPUT_TOPOLOGY_PATH", str(topology_path))
+
+
+def _stage_complete_passive_layout(monkeypatch, tmp_path):
+    from tests.active_speaker_fixtures import _full_range_stereo
+
+    _save_topology(monkeypatch, tmp_path, _full_range_stereo())
+
+
+def _stage_unreadable_statefile(monkeypatch, tmp_path):
+    from tests.active_speaker_fixtures import _active_topology
+
+    _save_topology(monkeypatch, tmp_path, _active_topology("mono", "active_2_way"))
+    monkeypatch.setenv("JASPER_CAMILLA_STATEFILE", str(tmp_path / "gone-statefile.yml"))
+
+
+def _stage_unconfigured_parked(monkeypatch, tmp_path):
+    from tests.active_speaker_fixtures import _topology
+
+    _stage_parked(monkeypatch, tmp_path, _topology([]))
+
+
+def _stage_roleful_parked(monkeypatch, tmp_path):
+    from tests.active_speaker_fixtures import _active_topology
+
+    _stage_parked(monkeypatch, tmp_path, _active_topology("mono", "active_2_way"))
+
+
+def _stage_blocker_bearing_parked(monkeypatch, tmp_path):
+    _stage_parked(monkeypatch, tmp_path, _blocker_bearing_roleful_topology())
+
+
+def _stage_incomplete_passive_parked(monkeypatch, tmp_path):
+    _stage_parked(monkeypatch, tmp_path, _incomplete_passive_topology())
+
+
+def _stage_complete_passive_still_parked(monkeypatch, tmp_path):
+    from tests.active_speaker_fixtures import _full_range_stereo
+
+    _stage_parked(monkeypatch, tmp_path, _full_range_stereo())
+
+
+def _stage_flat_graph_without_a_layout(monkeypatch, tmp_path):
+    from tests.active_speaker.graph.test_active_speaker_runtime_contract import _flat_yaml
+    from tests.active_speaker_fixtures import _topology
+
+    _point_at_topology_and_config(
+        monkeypatch, tmp_path, _topology([]), _flat_yaml(), "outputd-cutover.yml",
+    )
+
+
+def _stage_flat_graph_on_a_tweeter_layout(monkeypatch, tmp_path):
+    from tests.active_speaker.graph.test_active_speaker_runtime_contract import _flat_yaml
+    from tests.active_speaker_fixtures import _active_topology
+
+    _point_at_topology_and_config(
+        monkeypatch,
+        tmp_path,
+        _active_topology("mono", "active_2_way"),
+        _flat_yaml(),
+        "outputd-cutover.yml",
+    )
+
+
+def _stage_unproved_split_graph_loaded(monkeypatch, tmp_path):
+    from tests.active_speaker.graph.test_active_speaker_runtime_contract import _unproved_split_yaml
+    from tests.active_speaker_fixtures import _active_topology
+
+    _point_at_topology_and_config(
+        monkeypatch,
+        tmp_path,
+        _active_topology("mono", "active_2_way"),
+        _unproved_split_yaml(),
+        "unproved_split.yml",
+    )
+
+
+def _seed_control_reports_playing() -> None:
+    """A published `clean` verdict: a muted-but-running graph is a silence
+    jasper-control cannot see, so these rows must flag it anyway."""
+    evidence.seed(
+        "control_system_snapshot",
+        StatusRead({"audio_health": {"signal_path": {"code": "clean"}}}),
+    )
+
+
+@pytest.mark.parametrize(
+    "stage, status, reason, silent",
+    [
+        (_stage_corrupt_topology, "fail", active_speaker.REASON_TOPOLOGY_UNREADABLE, False),
+        (
+            _stage_complete_passive_layout, "ok",
+            active_speaker.REASON_GRAPH_PASSIVE_LAYOUT, False,
+        ),
+        (
+            _stage_complete_passive_still_parked, "fail",
+            active_speaker.REASON_GRAPH_PASSIVE_LAYOUT_PARKED, True,
+        ),
+        (
+            _stage_unreadable_statefile, "fail",
+            active_speaker.REASON_CAMILLA_STATEFILE_UNREADABLE, False,
+        ),
+        (
+            _stage_unconfigured_parked, "warn",
+            active_speaker.REASON_GRAPH_PARKED_SILENT, True,
+        ),
+        (_stage_roleful_parked, "warn", active_speaker.REASON_GRAPH_PARKED_SILENT, True),
+        (
+            _stage_blocker_bearing_parked, "warn",
+            active_speaker.REASON_GRAPH_PARKED_SILENT, True,
+        ),
+        (
+            _stage_incomplete_passive_parked, "fail",
+            active_speaker.REASON_GRAPH_LAYOUT_INCOMPLETE, True,
+        ),
+        (
+            _stage_flat_graph_without_a_layout, "fail",
+            active_speaker.REASON_GRAPH_UNSAFE, False,
+        ),
+        (
+            _stage_flat_graph_on_a_tweeter_layout, "fail",
+            active_speaker.REASON_GRAPH_UNSAFE, False,
+        ),
+        (
+            _stage_unproved_split_graph_loaded, "fail",
+            active_speaker.REASON_GRAPH_UNSAFE, False,
+        ),
+    ],
+    ids=lambda value: getattr(value, "__name__", None),
+)
+def test_active_speaker_runtime_graph_branches(
+    monkeypatch, tmp_path, stage, status, reason, silent
+):
+    """One row per outcome of the merged check, each under a jasper-control
+    verdict of `clean`: only the parked branches claim ``speaker_silent``, and
+    they claim it without consulting that verdict."""
+    _seed_control_reports_playing()
+    stage(monkeypatch, tmp_path)
+
+    r = active_speaker.check_active_speaker_runtime_graph()
+
+    assert (r.status, r.reason, r.speaker_silent) == (status, reason, silent)
+
+
+def test_active_speaker_runtime_graph_names_the_blockers_it_is_parked_over(
+    monkeypatch, tmp_path
+):
+    """Parking is gated on the missing approved graph, not on the blockers, so
+    the parked row still has to name the layout blockers a household must clear.
+    Asserted on the contract's own blocker CODES, not on the sentence."""
+    from jasper.active_speaker.graph.output_contract import classify_output_contract
+
+    topology = _blocker_bearing_roleful_topology()
+    _stage_parked(monkeypatch, tmp_path, topology)
+    codes = [str(issue["code"]) for issue in classify_output_contract(topology).issues]
+    assert codes, "fixture must carry at least one topology blocker"
+
+    r = active_speaker.check_active_speaker_runtime_graph()
+
+    assert r.status == "warn"
+    assert r.reason == active_speaker.REASON_GRAPH_PARKED_SILENT
+    assert all(code in r.detail for code in codes)
+
+
+def test_active_speaker_runtime_graph_exits_are_capability_aware(monkeypatch, tmp_path):
+    """The doctor detail must resolve the exits through the OWNED helper."""
+    from jasper.active_speaker.tune.apply.select import PARKED_MUTED_EXITS, parked_muted_exits
+    from tests.active_speaker_fixtures import register_passive_only_dac
+
+    profile = register_passive_only_dac(monkeypatch)
+    group = saved_group("mono", "active_2_way")
+    # Unassigned -> the topology-level blocker this row names.
+    group["channels"][1]["physical_output_index"] = None
+    topology = saved_topology(group, hardware=saved_hardware(profile.id))
+    # The fixture is only meaningful if the helper and the constant DISAGREE.
+    assert parked_muted_exits(topology) != PARKED_MUTED_EXITS
+    _stage_parked(monkeypatch, tmp_path, topology)
+
+    r = active_speaker.check_active_speaker_runtime_graph()
+
+    assert r.status == "warn"
+    assert r.reason == active_speaker.REASON_GRAPH_PARKED_SILENT
+    # Follows the helper, and therefore does NOT offer the impossible action.
+    assert parked_muted_exits(topology) in r.detail
+    assert PARKED_MUTED_EXITS not in r.detail
+
+
+# ------------------------------------------------------------- sound profile
+
+
+def test_check_sound_profile_reports_default_when_missing(monkeypatch, tmp_path):
+    monkeypatch.setenv("JASPER_SOUND_PROFILE_PATH", str(tmp_path / "missing.json"))
+
+    r = active_speaker.check_sound_profile()
+
+    assert r.status == "ok"
+    assert r.reason == active_speaker.REASON_SOUND_PROFILE_DEFAULT
+
+
+_SAVED_SOUND_PROFILE = {
+    "enabled": True,
+    "curve_id": "harman",
+    "simple_eq": SimpleEq(bass_db=1.0).to_dict(),
+}
+
+
+@pytest.mark.parametrize(
+    "active_name",
+    [
+        "v1.yml",
+        "grouping_active_leader.yml",
+        "grouping_active_leader_other.yml",
+        "grouping_active_leader_bake.yml.bak",
+        "grouping_active_leader_crossover_extra.yml",
+    ],
+)
+def test_check_sound_profile_warns_when_saved_profile_not_active(
+    monkeypatch, tmp_path, active_name,
+):
+    profile = tmp_path / "sound_profile.json"
+    profile.write_text(json.dumps(_SAVED_SOUND_PROFILE))
+    _point_at_config(monkeypatch, tmp_path, "# base\n", name=active_name)
+    monkeypatch.setenv("JASPER_SOUND_PROFILE_PATH", str(profile))
+
+    r = active_speaker.check_sound_profile()
+
+    assert r.status == "warn"
+    assert r.reason == active_speaker.REASON_SOUND_PROFILE_NOT_ACTIVE
+
+
+@pytest.mark.parametrize(
+    "active_name",
+    [
+        "grouping_leader.yml",
+        Path(LEADER_BAKE_CONFIG_PATH).name,
+        Path(CROSSOVER_CONFIG_PATH).name,
+    ],
+)
+def test_check_sound_profile_accepts_every_jts_generated_active_name(
+    monkeypatch, tmp_path, active_name,
+):
+    """The doctor recognizes graphs emitted by every supported JTS writer."""
+    from jasper.active_speaker.graph.emit.flat import emit_sound_config
+    from jasper.sound.profile import SoundProfile, build_sound_filters
+
+    profile = tmp_path / "sound_profile.json"
+    profile.write_text(json.dumps(_SAVED_SOUND_PROFILE))
+
+    # The active graph genuinely carries the saved preference EQ.
+    saved = SoundProfile.from_mapping(_SAVED_SOUND_PROFILE)
+    assert build_sound_filters(saved)
+    _point_at_config(
+        monkeypatch,
+        tmp_path,
+        emit_sound_config(saved, profile_id="t"),
+        name=active_name,
+    )
+    monkeypatch.setenv("JASPER_SOUND_PROFILE_PATH", str(profile))
+
+    r = active_speaker.check_sound_profile()
+
+    assert r.status == "ok"
+    assert r.reason == ""
+
+
+@pytest.mark.parametrize("baseline, status, reason", [
+    (True, "ok", ""),
+    (False, "warn", active_speaker.REASON_SOUND_PROFILE_NOT_ACTIVE),
+])
+def test_check_sound_profile_follows_the_active_graph_carrier(monkeypatch, tmp_path, baseline, status, reason):
+    from tests.active_speaker.graph.test_active_speaker_runtime_contract import _active_baseline_yaml, _unproved_split_yaml
+
+    profile = tmp_path / "sound_profile.json"
+    profile.write_text(json.dumps(_SAVED_SOUND_PROFILE))
+    text = _active_baseline_yaml("mono", 2) if baseline else _unproved_split_yaml()
+    _point_at_config(monkeypatch, tmp_path, text, name="active_speaker_baseline_candidate_abc123def456.yml")
+    monkeypatch.setenv("JASPER_SOUND_PROFILE_PATH", str(profile))
+
+    r = active_speaker.check_sound_profile()
+
+    assert (r.status, r.reason) == (status, reason)
+
+
+@pytest.mark.parametrize("content", ["{not json", json.dumps({"simple_eq": {"bass_db": 1.0}})])
+def test_check_sound_profile_fails_on_an_unreadable_profile(monkeypatch, tmp_path, content):
+    profile = tmp_path / "sound_profile.json"
+    profile.write_text(content)
+    monkeypatch.setenv("JASPER_SOUND_PROFILE_PATH", str(profile))
+
+    r = active_speaker.check_sound_profile()
+
+    assert r.status == "fail"
+    assert r.reason == active_speaker.REASON_SOUND_PROFILE_UNREADABLE
+
+
+# ----------------------------------------------------------- DSP apply state
+
+
+@pytest.mark.parametrize(
+    "state, status, reason",
+    [
+        (None, "ok", active_speaker.REASON_DSP_APPLY_NONE),
+        (
+            {
+                "op_id": "abcdef123456",
+                "source": "sound",
+                "phase": "done",
+                "result": "success",
+                "candidate_config_path":
+                    "/var/lib/camilladsp/configs/sound_current.yml",
+            },
+            "ok", "",
+        ),
+        (
+            {
+                "op_id": "abcdef123456",
+                "source": "correction",
+                "phase": "load",
+                "result": "load_failed_rollback_failed",
+                "rollback_attempted": True,
+                "rollback_succeeded": False,
+            },
+            "fail", active_speaker.REASON_DSP_APPLY_ROLLBACK_FAILED,
+        ),
+        (
+            {
+                "op_id": "abcdef123456",
+                "source": "correction",
+                "phase": "load",
+                "result": "load_failed",
+                "rollback_attempted": True,
+                "rollback_succeeded": True,
+            },
+            "warn", active_speaker.REASON_DSP_APPLY_UNSUCCESSFUL,
+        ),
+    ],
+    ids=["none-recorded", "success", "rollback-failed", "rolled-back"],
+)
+def test_check_dsp_apply_state_verdicts(monkeypatch, tmp_path, state, status, reason):
+    path = tmp_path / "dsp_apply_state.json"
+    if state is not None:
+        path.write_text(json.dumps(state))
+    monkeypatch.setenv("JASPER_DSP_APPLY_STATE_PATH", str(path))
+
+    r = active_speaker.check_dsp_apply_state()
+
+    assert r.status == status
+    assert r.reason == reason
+
+
+# ------------------------------------------------- active speaker setup notices
+
+
+@pytest.mark.parametrize(
+    "issues, status, reason",
+    [
+        pytest.param([], "ok", active_speaker.REASON_SETUP_NOTICES_NONE, id="nothing_standing"),
+        pytest.param(
+            [{"severity": "blocker", "code": "x", "message": "m"}],
+            "ok", active_speaker.REASON_SETUP_NOTICES_NONE,
+            id="blockers_have_their_own_surfaces",
+        ),
+        pytest.param(
+            [{
+                "severity": "warning",
+                "code": "active_baseline_topology_changed",
+                "message": "topology changed since the applied baseline",
+            }],
+            "ok", active_speaker.REASON_SETUP_NOTICES_STANDING, id="topology_notice",
+        ),
+    ],
+)
+def test_active_speaker_setup_notices_renders_only_non_blockers(
+    monkeypatch, issues, status, reason,
+):
+    """Nothing else in the tree renders a non-blocker setup issue, so demoting
+    the topology block without this line would have been a silent deletion."""
+    monkeypatch.setattr(
+        setup_status_mod,
+        "read_active_speaker_setup_status",
+        lambda **_kwargs: {"issues": issues},
+    )
+
+    r = active_speaker.check_active_speaker_setup_notices()
+
+    assert r.status == status
+    assert r.reason == reason
+
+
+# -------------------------------------------------- active speaker applied graph
+
+
+@pytest.mark.parametrize(
+    "payload, status, reason",
+    [
+        pytest.param(
+            {"protected_profile": None}, "skipped",
+            active_speaker.REASON_APPLIED_GRAPH_NO_PROFILE, id="nothing_applied_to_bind",
+        ),
+        pytest.param(
+            {"protected_profile": {"layer_a_binding": {
+                "status": "current", "matches": True, "loaded_fingerprint": "a",
+            }}},
+            "ok", "", id="durable_graph_is_the_profiles",
+        ),
+        pytest.param(
+            {"protected_profile": {"layer_a_binding": {
+                "status": "distributed_active_unsupported", "matches": False,
+            }}},
+            "skipped", active_speaker.REASON_APPLIED_GRAPH_NOT_EVALUATED,
+            id="grouped_active_is_not_drift",
+        ),
+        pytest.param(
+            {
+                "active_config_path": "/var/lib/camilladsp/configs/candidate.yml",
+                "protected_profile": {"layer_a_binding": {
+                    "status": "mismatch", "matches": False,
+                    "expected_fingerprint": "a", "loaded_fingerprint": "b",
+                    "differences": [{
+                        "field": "as_woofer_delay.delay",
+                        "expected": "0.0",
+                        "loaded": "0.1286",
+                    }],
+                }},
+            },
+            "warn", active_speaker.REASON_APPLIED_GRAPH_MISMATCH,
+            id="f6_rejected_delay_left_on_the_durable_anchor",
+        ),
+    ],
+)
+def test_active_speaker_applied_graph_discloses_never_gates(
+    monkeypatch, payload, status, reason,
+):
+    """Blind-run finding F-6 had no surface that named the disagreement."""
+    monkeypatch.setattr(
+        setup_status_mod,
+        "read_active_speaker_setup_status",
+        lambda **_kwargs: payload,
+    )
+
+    r = active_speaker.check_active_speaker_applied_graph()
+
+    assert r.status == status
+    assert r.reason == reason
+
+
+def test_active_speaker_applied_graph_warns_when_setup_cannot_be_read(monkeypatch):
+    def _unreadable(**_kwargs):
+        raise OSError("secret filesystem detail")
+
+    monkeypatch.setattr(
+        setup_status_mod, "read_active_speaker_setup_status", _unreadable
+    )
+
+    r = active_speaker.check_active_speaker_applied_graph()
+
+    assert r.status == "warn"
+    assert r.reason == active_speaker.REASON_SPEAKER_SETUP_UNREADABLE
+
+
+@pytest.mark.parametrize("layer", [None, "baseline", "rear_compare"])
+def test_speaker_audition_is_only_a_warning(monkeypatch, layer):
+    monkeypatch.setattr(active_speaker, "audition_summary", lambda: None if layer is None else {
+        "layer": layer, "state": "off", "expires_in_s": 42,
+    })
+    result = active_speaker.check_speaker_audition()
+    assert result.status == ("warn" if layer else "ok")
+    assert result.reason == (active_speaker.REASON_AUDITION_ACTIVE if layer else "")

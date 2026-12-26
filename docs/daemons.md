@@ -81,7 +81,7 @@ Drop-ins for third-party units live in `deploy/systemd/<unit>.d/`: `NetworkManag
 | `core` | 5 | 300 | 5 | reboot |
 | `default` | 5 | 600 | 20 | none |
 
-`default; own X` names the values a unit sets apart from its class; the reason sits beside the value in the unit file. librespot also backs off (`RestartSteps=`, `RestartMaxDelaySec=`), which is outside the class values. `tests/test_restart_classes.py` holds every unit with `Restart=` to this roster. Units not listed above that restart:
+`default; own X` names the values a unit sets apart from its class; the reason sits beside the value in the unit file. librespot also backs off (`RestartSteps=`, `RestartMaxDelaySec=`), which is outside the class values. `tests/install/test_restart_classes.py` holds every unit with `Restart=` to this roster. Units not listed above that restart:
 
 | Unit | Class |
 |---|---|

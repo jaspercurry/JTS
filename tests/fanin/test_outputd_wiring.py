@@ -1,0 +1,275 @@
+# SPDX-FileCopyrightText: 2026 Jasper Curry
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""The outputd topology's wiring: declarative pins plus the steps that run."""
+from __future__ import annotations
+
+import os
+import shlex
+import subprocess
+from pathlib import Path
+
+from jasper.output import dac
+from jasper.fanin.tts_routing import (
+    FANIN_TTS_SOCKET,
+    OUTPUTD_TTS_SOCKET,
+    VOICE_TTS_SOCKET_ENV,
+)
+from tests.install_surface import INSTALL_LIB_DIR, installer_text
+
+
+REPO = Path(__file__).resolve().parents[2]
+
+
+def _env_file_text_to_map(text: str) -> dict[str, str]:
+    env: dict[str, str] = {}
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        env[key.strip()] = value.strip().strip('"').strip("'")
+    return env
+
+
+def _resolve_systemd_unit_env(
+    unit_text: str,
+    env_files: dict[str, str],
+) -> dict[str, str]:
+    """systemd applies Environment* directives in declaration order."""
+    env: dict[str, str] = {}
+    for raw in unit_text.splitlines():
+        line = raw.strip()
+        if line.startswith("EnvironmentFile="):
+            path = line.partition("=")[2].strip().strip('"').strip("'")
+            if path.startswith("-"):
+                path = path[1:]
+            if path in env_files:
+                env.update(_env_file_text_to_map(env_files[path]))
+            continue
+        if line.startswith("Environment="):
+            payload = line.partition("=")[2].strip()
+            for assignment in shlex.split(payload):
+                if "=" not in assignment:
+                    continue
+                key, _, value = assignment.partition("=")
+                env[key] = value
+    return env
+
+
+def test_every_single_dac_profile_renders_raw_hw_with_no_plug():
+    render_lib = REPO / "deploy" / "lib" / "jasper-asound-render.sh"
+    for profile in dac.all_profiles():
+        env = os.environ.copy()
+        env.update({
+            "OUTPUT_DAC_ID": profile.id,
+            "OUTPUT_DAC_CARD": "testcard",
+            "OUTPUT_DAC_RECOGNIZED": "1",
+        })
+        result = subprocess.run(
+            [
+                "bash",
+                "-c",
+                'source "$1"; jasper_asound_outputd_dac_pcm_block',
+                "bash",
+                str(render_lib),
+            ],
+            check=False,
+            text=True,
+            capture_output=True,
+            env=env,
+        )
+        assert result.returncode == 0, (profile.id, result.stderr)
+        assert "type hw" in result.stdout, profile.id
+        assert "card testcard" in result.stdout, profile.id
+        assert "plug" not in result.stdout, profile.id
+
+
+def test_install_consumes_reconciled_output_without_reusing_dongle_mixer_card():
+    install_sh = installer_text()
+    assert "select_audio_hardware_roles()" in install_sh
+    assert "jasper-audio-hardware-reconcile\" --print-env" in install_sh
+    assert "jasper_asound_render_template" in install_sh
+    assert "asoundrc.jasper.source" in install_sh
+    assert "JASPER_AUDIO_DAC_ID" in install_sh
+    assert "OUTPUT_DAC_ROUTE" not in installer_text()
+
+
+def _bash_function(path: Path, name: str) -> str:
+    text = path.read_text()
+    start = text.index(f"\n{name}() {{")
+    return text[start : text.index("\n}\n", start) + 3]
+
+
+def test_the_boot_pin_resolves_its_card_at_runtime():
+    """The pin reads the card off the reconciler's record. It runs after
+    alsa-restore, so that a restored snapshot cannot outrun it."""
+    init_unit = (REPO / "deploy" / "systemd" / "jasper-dac-init.service").read_text()
+    assert "ExecStart=/usr/local/bin/jasper-dac-init\n" in init_unit
+    assert "After=sound.target alsa-restore.service" in init_unit
+
+
+def test_apple_dongle_udev_rule_escapes_literal_headphone_percent():
+    rule = (REPO / "deploy" / "udev" / "99-jasper-apple-dongle.rules").read_text()
+    run_line = next(
+        line
+        for line in rule.splitlines()
+        if "RUN+=" in line and not line.lstrip().startswith("#")
+    )
+    assert "100%% unmute" in run_line
+    assert "100% unmute" not in run_line
+
+
+def test_audio_hardware_reconciler_is_installed_and_udev_triggered():
+    install_sh = installer_text()
+    unit = (REPO / "deploy" / "systemd" / "jasper-audio-hardware-reconcile.service").read_text()
+    rule = (REPO / "deploy" / "udev" / "99-jasper-audio-hardware-reconcile.rules").read_text()
+    outputd_active_lane = (REPO / "jasper" / "route" / "outputd_lane.py").read_text()
+    assert "deploy/systemd/jasper-audio-hardware-reconcile.service" in install_sh
+    assert "deploy/bin/jasper-audio-hardware-reconcile" in install_sh
+    assert "deploy/bin/jasper-output-hardware-hotplug" in install_sh
+    assert "deploy/bin/jasper-outputd-failure-reconcile" in install_sh
+    assert "deploy/lib/jasper-asound-render.sh" in install_sh
+    assert "/usr/local/lib/jasper/jasper-asound-render.sh" in install_sh
+    assert "99-jasper-audio-hardware-reconcile.rules" in install_sh
+    assert "ExecStart=/usr/local/sbin/jasper-audio-hardware-reconcile --reason unit-start" in unit
+    assert (
+        "ExecCondition=/usr/local/sbin/jasper-audio-hardware-reconcile --reason unit-start --changed" in unit
+    )
+    # RemainAfterExit would make every later `start` a no-op, so a hot-plug
+    # would never reconcile.
+    assert not any(
+        line.startswith("RemainAfterExit") for line in unit.splitlines()
+    )
+    assert "Before=jasper-outputd.service" in unit
+    before_line = next(
+        line for line in unit.splitlines() if line.startswith("Before=")
+    )
+    assert "jasper-dac-init.service" not in before_line
+    # SYSTEMD_WANTS does nothing on a removal, and the control node goes away before the
+    # card list changes.
+    assert [line for line in rule.splitlines() if 'SUBSYSTEM=="sound"' in line] == [
+        'ACTION=="add|change", SUBSYSTEM=="sound", KERNEL=="controlC*", TAG+="systemd", '
+        'ENV{SYSTEMD_WANTS}+="jasper-audio-hardware-reconcile.service"',
+        'ACTION=="remove", SUBSYSTEM=="sound", KERNEL=="card*", '
+        'RUN+="/usr/bin/systemctl --no-block start jasper-audio-hardware-reconcile.service"',
+    ]
+    # The kernel prints the USB uevent as `PRODUCT=%x/%x/%x`, so the vendor id is
+    # unpadded: a `05ac` spelling matches nothing.
+    apple_matches = [
+        line
+        for line in rule.splitlines()
+        if "ENV{PRODUCT}" in line and not line.lstrip().startswith("#")
+    ]
+    assert apple_matches == [
+        'ACTION=="remove", SUBSYSTEM=="usb", ENV{PRODUCT}=="5ac/110a/*", '
+        'RUN+="/usr/local/sbin/jasper-output-hardware-hotplug"'
+    ]
+    assert 'RUN+="/usr/local/sbin/jasper-output-hardware-hotplug"' in rule
+    hotplug = (REPO / "deploy" / "bin" / "jasper-output-hardware-hotplug").read_text()
+    assert "--no-block start jasper-audio-hardware-reconcile.service" in hotplug
+    assert "event=audio_hardware_hotplug.reconcile_requested" in hotplug
+    assert "/usr/local/sbin/jasper-audio-hardware-reconcile --reason install" in install_sh
+    assert "active_graph_width_out_of_range" in outputd_active_lane
+
+
+def test_voice_tts_socket_resolves_fanin_solo_and_outputd_when_bonded(monkeypatch):
+    """systemd resolves env directives in order; the bonded override must win."""
+    from tests.doctor_test_support import _fresh_cfg
+
+    unit = (REPO / "deploy" / "systemd" / "jasper-voice.service").read_text()
+    assert "EnvironmentFile=-/var/lib/jasper/tts.env" not in unit
+    env_directives = [
+        line.strip() for line in unit.splitlines()
+        if line.strip().startswith(("Environment=", "EnvironmentFile="))
+    ]
+    assert env_directives[-1] == "EnvironmentFile=-/var/lib/jasper/grouping-voice.env"
+
+    solo = _resolve_systemd_unit_env(unit, {})
+    solo_cfg = _fresh_cfg(monkeypatch, GEMINI_API_KEY="AIzaSyTest", **solo)
+    assert solo_cfg.tts_socket == FANIN_TTS_SOCKET
+
+    bonded = _resolve_systemd_unit_env(
+        unit,
+        {
+            "/var/lib/jasper/grouping-voice.env": (
+                f"{VOICE_TTS_SOCKET_ENV}={OUTPUTD_TTS_SOCKET}\n"
+                "JASPER_GROUPING_VOICE_PARK=1\n"
+            ),
+        },
+    )
+    bonded_cfg = _fresh_cfg(monkeypatch, GEMINI_API_KEY="AIzaSyTest", **bonded)
+    assert bonded_cfg.tts_socket == OUTPUTD_TTS_SOCKET
+    assert bonded["JASPER_GROUPING_VOICE_PARK"] == "1"
+
+
+def test_fanin_tts_socket_default_matches_the_python_constant():
+    """Rust owns the socket path; Python mirrors it."""
+    config_rs = (REPO / "rust" / "jasper-fanin" / "src" / "config.rs").read_text()
+    assert f'"{FANIN_TTS_SOCKET}"' in config_rs, (
+        f"jasper-fanin no longer defaults its TTS socket to {FANIN_TTS_SOCKET} "
+        "— jasper.fanin.tts_routing.FANIN_TTS_SOCKET must move with it"
+    )
+
+
+def test_camilla_loads_the_outputd_statefile():
+    camilla_unit = (REPO / "deploy" / "systemd" / "jasper-camilla.service").read_text()
+    # outputd's OWN statefile, never /var/lib/camilladsp/statefile.yml.
+    assert "--statefile /var/lib/camilladsp/outputd-statefile.yml" in camilla_unit
+
+
+def _run_ensure_outputd_camilla_statefile(
+    tmp_path, *, graph_output: str, graph_status: int = 0,
+) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+    """Run install.sh's statefile step with its graph command stubbed out."""
+    workdir = tmp_path / f"run{sum(1 for _ in tmp_path.iterdir())}"
+    workdir.mkdir()
+    graph_log = workdir / "graph.log"
+    step = _bash_function(INSTALL_LIB_DIR / "dsp-runtime.sh", "ensure_outputd_camilla_statefile")
+    result = subprocess.run(
+        [
+            "/bin/bash",
+            "-c",
+            "set -uo pipefail\n"
+            f'CAMILLA_CONF="{workdir}/camilladsp"\n'
+            "install_run_bounded() {\n"
+            "  shift 2\n"
+            f'  printf "%s\\n" "$*" >> "{graph_log}"\n'
+            f'  printf "%s" {shlex.quote(graph_output)}\n'
+            f"  return {graph_status}\n"
+            "}\n"
+            f"{step}\nensure_outputd_camilla_statefile",
+        ],
+        env={
+            "PATH": "/usr/bin:/bin",
+        },
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    return result, graph_log.read_text().splitlines()
+
+
+def test_install_seeds_the_separate_outputd_statefile_through_the_runtime_contract(
+    tmp_path,
+):
+    """Runtime graph selection belongs to jasper.active_speaker, not install.sh."""
+    result, graph = _run_ensure_outputd_camilla_statefile(
+        tmp_path, graph_output="statefile written: no",
+    )
+    assert result.returncode == 0, result.stderr
+    assert len(graph) == 1
+    argv = graph[0].split()
+    assert argv[:2] == ["/opt/jasper/.venv/bin/jasper-active-speaker", "runtime-safe-graph"]
+    assert "--write-statefile" in argv
+    assert argv[argv.index("--statefile") + 1] == (
+        "/var/lib/camilladsp/outputd-statefile.yml"
+    )
+    assert argv[argv.index("--flat-config") + 1].endswith("/outputd-cutover.yml")
+    assert "--ring-flat-config" not in argv
+
+    refused, _graph = _run_ensure_outputd_camilla_statefile(
+        tmp_path, graph_output="", graph_status=1,
+    )
+    assert refused.returncode != 0

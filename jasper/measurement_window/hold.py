@@ -37,7 +37,7 @@ __all__ = [
 # How long one acquire keeps the hold alive without a renewal. Mirrors
 # voice_lease.MEASUREMENT_AUTOCLEAR_SEC. Must stay above
 # window.MEASUREMENT_LEASE_REFRESH_SEC plus one failed renewal and its
-# MEASUREMENT_LEASE_RETRY_SEC back-off; tests/test_measurement_hold.py pins it.
+# MEASUREMENT_LEASE_RETRY_SEC back-off; tests/measurement_window/test_measurement_hold.py pins it.
 MEASUREMENT_HOLD_TTL_SEC = 120.0
 
 

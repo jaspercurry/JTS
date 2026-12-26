@@ -1,0 +1,194 @@
+# SPDX-FileCopyrightText: 2026 Jasper Curry
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""fan-in -> CamillaDSP coupling selector contracts."""
+
+from __future__ import annotations
+
+
+from jasper.fanin.coupling import (
+    RING_CAPTURE_DEVICE,
+    RING_PLAYBACK_DEVICE,
+    RING_WIRE_FORMAT_WIDE,
+    ring_capacity_frames,
+)
+from jasper.active_speaker.graph.ring_wire import capture_kwargs_for_coupling
+from jasper.camilla.config_contract import parse_camilla_devices_config
+from jasper.active_speaker.graph.emit.flat import emit_sound_config
+from jasper.sound.profile import SoundProfile
+
+
+def test_shm_ring_kwargs_are_full_ring_topology_capture_and_playback():
+    # P2: shm_ring is the END-TO-END ring topology — Ring A capture
+    # (jts_ring_capture) AND Ring B playback (jts_ring_playback), both at the
+    # box's resolved wire (resolve_ring_wire()). The two ends flip together; a
+    # half-ring config (ring capture + ALSA loopback playback) would strand one
+    # end, so the emit kwargs MUST carry both devices.
+    kwargs = capture_kwargs_for_coupling()
+    assert kwargs == {
+        "capture_device": RING_CAPTURE_DEVICE,
+        "capture_format": RING_WIRE_FORMAT_WIDE,
+        "playback_device": RING_PLAYBACK_DEVICE,
+        "playback_format": RING_WIRE_FORMAT_WIDE,
+    }
+    assert RING_WIRE_FORMAT_WIDE == "S32_LE"
+    assert RING_CAPTURE_DEVICE == "jts_ring_capture"
+    assert RING_PLAYBACK_DEVICE == "jts_ring_playback"
+
+
+def test_ring_kwargs_emit_ring_capture_device_s32le():
+    armed_kwargs = capture_kwargs_for_coupling()
+    cfg = emit_sound_config(SoundProfile(), profile_id="x", **armed_kwargs)
+
+    capture_block = cfg.split("  capture:\n", 1)[1].split("\n  playback:\n", 1)[0]
+    assert "type: Alsa" in capture_block
+    assert f'device: "{RING_CAPTURE_DEVICE}"' in capture_block
+    assert f"format: {RING_WIRE_FORMAT_WIDE}" in capture_block
+    # It is NOT the transport_pipe RawFile/pipe shape, and NOT the dsnoop default.
+    assert "type: RawFile" not in capture_block
+    assert 'device: "plug:jasper_capture"' not in capture_block
+    # P2: the Ring B playback end flips together with capture — the emit names the
+    # ring PLAYBACK device too, so the config is coherent end-to-end (not a
+    # half-ring capture-only config that strands outputd).
+    playback_block = cfg.split("\n  playback:\n", 1)[1].split("\nfilters:\n", 1)[0]
+    assert "type: Alsa" in playback_block
+    assert f'device: "{RING_PLAYBACK_DEVICE}"' in playback_block
+    assert f"format: {RING_WIRE_FORMAT_WIDE}" in playback_block
+    assert 'device: "outputd_content_playback"' not in playback_block
+    assert RING_WIRE_FORMAT_WIDE == "S32_LE"
+    # The coupling carries DEVICES, not geometry: this emit resolves its own
+    # chunk through resolve_camilla_latency_for_devices, which answers a ring
+    # end with what the transport can negotiate.
+    devices = parse_camilla_devices_config(cfg)
+    assert devices["chunksize"] <= ring_capacity_frames(RING_CAPTURE_DEVICE)
+    assert devices["chunksize"] <= ring_capacity_frames(RING_PLAYBACK_DEVICE)
+
+
+def test_capture_kwargs_are_the_ring():
+    """THE PIN for ADR-0100's capture seam: the answer is UNCONDITIONAL."""
+    from jasper.active_speaker.graph import ring_wire
+
+    assert ring_wire.capture_kwargs_for_coupling() == {
+        "capture_device": RING_CAPTURE_DEVICE,
+        "capture_format": RING_WIRE_FORMAT_WIDE,
+        "playback_device": RING_PLAYBACK_DEVICE,
+        "playback_format": RING_WIRE_FORMAT_WIDE,
+    }
+
+
+# --- Ring B (outputd content) vocabulary -------------------------------------
+
+
+def test_the_marker_predicate_reads_the_key_the_ring_module_owns():
+    """One key, one owner: the reader and the writer's constant must agree."""
+    from jasper.fanin.coupling import dac_content_lane_marker_armed
+    from jasper.fanin.coupling import DAC_CONTENT_LANE_ENV
+
+    assert DAC_CONTENT_LANE_ENV == "JASPER_OUTPUTD_DAC_CONTENT_LANE"
+    assert dac_content_lane_marker_armed({DAC_CONTENT_LANE_ENV: "1"}) is True
+    assert dac_content_lane_marker_armed({DAC_CONTENT_LANE_ENV: "0"}) is False
+
+
+# --- resolve_ring_wire: one resolution, four declarers -------------------------
+
+
+def test_resolve_ring_wire_answers_the_shipped_geometry_with_no_topology():
+    from jasper.fanin.coupling import RING_A_CHANNELS, RING_SLOT_FRAMES
+    from jasper.active_speaker.graph.ring_wire import resolve_ring_wire
+
+    wire = resolve_ring_wire()
+    assert wire.sample_format == RING_WIRE_FORMAT_WIDE
+    assert wire.ring_a_channels == RING_A_CHANNELS
+    assert wire.ring_b_channels == RING_A_CHANNELS
+    assert wire.period_frames == RING_SLOT_FRAMES
+
+
+def test_resolve_ring_wire_is_the_same_wide_wire_on_every_topology():
+    """Only channel geometry varies with topology; the program format is fixed."""
+    from jasper.fanin.coupling import RING_A_CHANNELS
+    from jasper.active_speaker.graph.ring_wire import resolve_ring_wire
+    from tests.active_speaker_fixtures import (
+        _active_topology, _full_range_mono, _full_range_stereo, _subwoofer_topology, _topology,
+    )
+
+    for label, topology in (
+        ("none", None),
+        ("unconfigured", _topology([])),
+        ("full_range_stereo", _full_range_stereo()),
+        ("full_range_mono", _full_range_mono()),
+        ("subwoofer", _subwoofer_topology()),
+        ("active_2_way", _active_topology("stereo", "active_2_way")),
+    ):
+        wire = resolve_ring_wire(topology)
+        assert wire.sample_format == RING_WIRE_FORMAT_WIDE, label
+        assert wire.ring_a_channels == RING_A_CHANNELS, label
+        assert wire.ring_b_channels == RING_A_CHANNELS, label
+
+
+def test_resolve_ring_wire_reads_ring_b_channels_from_the_topology(monkeypatch):
+    """The Ring B channel axis is genuinely wired to the topology resolver."""
+    import jasper.active_speaker.graph.output_contract as oc
+    from jasper.fanin.coupling import RING_A_CHANNELS
+    from jasper.active_speaker.graph.ring_wire import resolve_ring_wire
+    from tests.active_speaker_fixtures import _full_range_stereo
+
+    topology = _full_range_stereo()
+    monkeypatch.setattr(oc, "ring_channels_for_topology", lambda _t: 6)
+    wire = resolve_ring_wire(topology)
+    assert wire.ring_b_channels == 6
+    # Ring A is NOT a topology axis — the program upstream of Camilla is stereo.
+    assert wire.ring_a_channels == RING_A_CHANNELS
+
+
+def test_resolve_ring_wire_falls_back_to_the_shipped_width_for_no_ring_topology(
+    monkeypatch,
+):
+    # An ineligible topology has no ring width; the wire still describes what
+    # the conf.d on that box declares, which is the shipped stereo geometry.
+    # Refusing to ARM is the preflights' job, not the resolver's.
+    import jasper.active_speaker.graph.output_contract as oc
+    from jasper.fanin.coupling import RING_A_CHANNELS
+    from jasper.active_speaker.graph.ring_wire import resolve_ring_wire
+    from tests.active_speaker_fixtures import _full_range_stereo
+
+    monkeypatch.setattr(oc, "ring_channels_for_topology", lambda _t: None)
+    wire = resolve_ring_wire(_full_range_stereo())
+    assert wire.ring_b_channels == RING_A_CHANNELS
+
+
+def test_ring_wire_formats_are_exactly_the_two_the_ioplug_accepts():
+    """The Python vocabulary must be the C parser's, token for token."""
+    from pathlib import Path
+
+    from jasper.fanin.ring_header import RING_SAMPLE_FORMAT_NAMES
+
+    c_src = (
+        Path(__file__).resolve().parents[2]
+        / "c" / "jts-ring-ioplug" / "pcm_jts_ring.c"
+    ).read_text(encoding="utf-8")
+    assert set(RING_SAMPLE_FORMAT_NAMES.values()) == {"S16_LE", "S32_LE"}
+    for token in RING_SAMPLE_FORMAT_NAMES.values():
+        assert f'strcmp(format_name, "{token}")' in c_src, token
+    assert 'format %s unsupported (S16_LE|S32_LE)' in c_src
+
+
+def test_capture_kwargs_take_their_format_from_the_resolver(monkeypatch):
+    # The emitted config's width is the resolver's answer, not a constant the
+    # emitter re-derives. Patch the resolver; both ring ends must follow.
+    import jasper.fanin.coupling as fc
+    import jasper.active_speaker.graph.ring_wire as ring_wire
+
+    monkeypatch.setattr(
+        ring_wire,
+        "resolve_ring_wire",
+        lambda topology=None: fc.RingWire(
+            sample_format="S32_LE",
+            ring_a_channels=2,
+            ring_b_channels=6,
+            period_frames=fc.RING_SLOT_FRAMES,
+        ),
+    )
+    kwargs = ring_wire.capture_kwargs_for_coupling()
+    assert kwargs["capture_format"] == "S32_LE"
+    assert kwargs["playback_format"] == "S32_LE"

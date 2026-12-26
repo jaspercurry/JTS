@@ -23,7 +23,7 @@ from jasper.aec import wake_ports
 
 # `sounddevice` (PortAudio bindings) is a Pi-side dep absent from the dev venv,
 # so the two places that open a stream import it lazily and this module stays
-# importable off-hardware. Pinned by tests/test_lazy_imports.py.
+# importable off-hardware. Pinned by tests/repo/test_lazy_imports.py.
 
 logger = logging.getLogger(__name__)
 

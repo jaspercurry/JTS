@@ -62,7 +62,7 @@ async def _flush_for_interrupt(turn: LiveTurn, tts: TtsPlayout) -> bool:
         log_event(logger, "barge.dropped_pending_audio", chunks=dropped)
     if not isinstance(turn, Interruptible):
         # `Interruptible`, not `continuous_input`: they are exclusive per
-        # catalog provider (tests/test_voice_barge_in_contract.py). See ADR-0294.
+        # catalog provider (tests/voice/test_voice_barge_in_contract.py). See ADR-0294.
         return confirmed
     await turn.cancel_response("barge_in")
     if confirmed and ack is not None:

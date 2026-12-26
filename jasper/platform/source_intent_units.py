@@ -190,7 +190,7 @@ _MAX_ENABLEMENT_TRANSITIONS = 7
 _MAX_ENSURE_ACTIVE_TRANSITIONS = len(_WORST_CASE_ORDINARY_START_ACTIONS)
 # Ordinary/Bluetooth appliers converge every runtime unit; USB converges only its intent
 # unit, because the gadget is an ordered dependency. Frozen rather than computed, so this
-# leaf does not import jasper.local_sources; tests/test_source_intent_systemd.py compares it
+# leaf does not import jasper.local_sources; tests/platform/test_source_intent_systemd.py compares it
 # with the registry.
 _MAX_FAILED_RESET_TRANSITIONS = 7
 _ENABLEMENT_TRANSITION_BUDGET_SEC = (

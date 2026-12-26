@@ -204,27 +204,27 @@ while IFS= read -r changed; do
     jasper/platform/secret_redaction.py|scripts/_diagnostic_redaction.sh|scripts/tail-pi-logs.sh|scripts/fetch-pi-logs.sh|scripts/pi-bundle.sh|scripts/pi-run-diagnostic.sh)
       # The Python and the bash redactor share one case table, so an edit to either runs the tests of
       # both.
-      add_test_if_present "tests/test_secret_redaction.py"
-      add_test_if_present "tests/test_diagnostic_redaction_scripts.py"
+      add_test_if_present "tests/platform/test_secret_redaction.py"
+      add_test_if_present "tests/cli/test_diagnostic_redaction_scripts.py"
       # These run redact_secrets on the surfaces of non-negotiable 3, or pin its key vocabulary
       # (test_doctor_env.py).
-      add_test_if_present "tests/test_logging_setup.py"
-      add_test_if_present "tests/test_flight_recorder.py"
-      add_test_if_present "tests/test_failure_detail.py"
-      add_test_if_present "tests/test_doctor_core.py"
-      add_test_if_present "tests/test_doctor_env.py"
-      add_test_if_present "tests/test_wifi.py"
-      add_test_if_present "tests/test_web_wifi_setup.py"
-      add_test_if_present "tests/test_voice_setup.py"
-      add_test_if_present "tests/test_web_transit_setup.py"
+      add_test_if_present "tests/platform/test_logging_setup.py"
+      add_test_if_present "tests/platform/test_flight_recorder.py"
+      add_test_if_present "tests/voice/test_failure_detail.py"
+      add_test_if_present "tests/cli/test_doctor_core.py"
+      add_test_if_present "tests/cli/test_doctor_env.py"
+      add_test_if_present "tests/net/test_wifi.py"
+      add_test_if_present "tests/web/test_web_wifi_setup.py"
+      add_test_if_present "tests/web/test_voice_setup.py"
+      add_test_if_present "tests/web/test_web_transit_setup.py"
       # Also whatever else names this script (#4194, #4248).
       case "${changed}" in
         *.sh) add_tests_naming "${changed}" || echo "==> no test names ${changed}" ;;
       esac
       ;;
     jasper/turntable/*)
-      add_test_if_present "tests/test_turntable.py"
-      add_test_if_present "tests/test_arm_walk.py"
+      add_test_if_present "tests/turntable/test_turntable.py"
+      add_test_if_present "tests/active_speaker/run/test_arm_walk.py"
       ;;
     jasper/*/*.py)
       # `parent` is the directory of the file. For a nested package `package` alone would miss the
@@ -249,7 +249,7 @@ while IFS= read -r changed; do
         add_test_if_present "tests/test_web_${sibling}_setup.py"
       fi
       # Also whatever imports this module: jasper/web/chrome.py, for one, is pinned by
-      # tests/test_web_landing.py, which no name above reaches.
+      # tests/web/test_web_landing.py, which no name above reaches.
       add_tests_importing "${module}" || echo "==> no test imports ${changed}"
       ;;
     jasper/*.py)
@@ -259,10 +259,10 @@ while IFS= read -r changed; do
       add_globbed_tests "test_${module}_*.py" >/dev/null || true
       ;;
     .github/workflows/tests.yml|pyproject.toml|uv.lock|.github/CONTRIBUTING.md|AGENTS.md|scripts/test-*|scripts/_test_lane.sh|scripts/check-rust.sh|scripts/ci-classify.py)
-      add_test_if_present "tests/test_dependency_groups.py"
-      add_test_if_present "tests/test_check_rust_script.py"
+      add_test_if_present "tests/repo/test_dependency_groups.py"
+      add_test_if_present "tests/repo/test_check_rust_script.py"
       # `scripts/test-*` does not match _test_lane.sh, whose own guard this is (#1836).
-      add_test_if_present "tests/test_test_lane_tool_resolution.py"
+      add_test_if_present "tests/repo/test_test_lane_tool_resolution.py"
       # Also whatever else names the changed script (#4194, #4248). Not for AGENTS.md or
       # pyproject.toml, which dozens of test docstrings name.
       case "${changed}" in
@@ -270,8 +270,8 @@ while IFS= read -r changed; do
       esac
       ;;
     deploy/assets/*/js/*.js|tests/js/*.mjs)
-      add_test_if_present "tests/test_dialog_helper.py"
-      add_test_if_present "tests/test_local_web_host_js.py"
+      add_test_if_present "tests/web/test_dialog_helper.py"
+      add_test_if_present "tests/web/test_local_web_host_js.py"
       ;;
     deploy/index.html|deploy/assets/*)
       # After the js/*.js arm: `case` runs the first match only, so a page module keeps its own tests.
@@ -304,14 +304,14 @@ while IFS= read -r changed; do
       ;;
     deploy/systemd/jasper-wifi-guardian*)
       # The tests of the guardian's unit are in the test file of its script.
-      add_test_if_present "tests/test_wifi_guardian_script.py"
+      add_test_if_present "tests/net/test_wifi_guardian_script.py"
       ;;
     rust/*)
       # The static guards of the Rust sources are Python tests, because not every machine can run
       # cargo.
-      add_test_if_present "tests/test_rust_runtime_panic_freedom.py"
-      add_test_if_present "tests/test_outputd_wiring.py"
-      add_test_if_present "tests/test_route_health_counter_contract.py"
+      add_test_if_present "tests/repo/test_rust_runtime_panic_freedom.py"
+      add_test_if_present "tests/fanin/test_outputd_wiring.py"
+      add_test_if_present "tests/fanin/test_route_health_counter_contract.py"
       ;;
   esac
 done < "${changed_file_tmp}"
@@ -396,11 +396,11 @@ fi
 # test_lazy_imports is also one, but slow: test-merge runs it. The routing-policy phase above runs
 # test_ci_classifier.
 printf '%s\n' \
-  tests/test_dependency_groups.py tests/test_lint_contracts.py \
-  tests/test_deploy_wiring_guards.py tests/test_shell_awk_environ_convention.py \
-  tests/test_shell_env_source_convention.py \
-  tests/test_audio_measurement_boundary_ssot.py \
-  tests/test_runtime_import_closure.py tests/test_log_event_conventions.py \
+  tests/repo/test_dependency_groups.py tests/repo/test_lint_contracts.py \
+  tests/install/test_deploy_wiring_guards.py tests/repo/test_shell_awk_environ_convention.py \
+  tests/platform/test_shell_env_source_convention.py \
+  tests/audio_measurement/test_audio_measurement_boundary_ssot.py \
+  tests/repo/test_runtime_import_closure.py tests/repo/test_log_event_conventions.py \
   >> "${selected_test_tmp}"
 
 sort -u "${selected_test_tmp}" -o "${selected_test_tmp}"

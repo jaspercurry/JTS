@@ -27,7 +27,7 @@ from jasper.fanin.ring_header import (
 # The same request is what makes slot COUNT load-bearing rather than cosmetic:
 # chunk 256 with 128-frame slots negotiates a 1024-frame request, which only an
 # 8-slot ring geometry satisfies. That pairing is pinned as a hardware anchor by
-# tests/test_ring_emitter_ioplug_negotiation.py.
+# tests/fanin/test_ring_emitter_ioplug_negotiation.py.
 _CAMILLA_BUFFER_CHUNK_FACTOR = 3
 _CAMILLA_BUFFER_MIN_PERIODS = 4
 _CAMILLA_PERIOD_REQUEST_DIVISOR = 8

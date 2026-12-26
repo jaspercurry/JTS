@@ -42,7 +42,7 @@ impl BackendMode {
 }
 
 /// The physical DAC: the PCM that deploy/lib/jasper-asound-render.sh renders for the
-/// detected card. tests/test_outputd_sole_dac_writer.py pins outputd as its one writer.
+/// detected card. tests/output/test_outputd_sole_dac_writer.py pins outputd as its one writer.
 pub const DAC_PCM: &str = "outputd_dac";
 
 /// The CENTRAL ring's file. No other geometry axis is an env: the slot is
@@ -51,12 +51,12 @@ pub const DAC_PCM: &str = "outputd_dac";
 pub const DEFAULT_SHM_RING_PATH: &str = "/dev/shm/jts-ring/content.ring";
 /// The ACTIVE ring's file: a roleful (crossover) box's POST-crossover per-driver hop.
 /// Only an armed `JASPER_OUTPUTD_ACTIVE_LANE` selects it. See ADR-0529.
-/// tests/test_ring_active_endpoint.py pins it equal to the Python and conf.d literals.
+/// tests/fanin/test_ring_active_endpoint.py pins it equal to the Python and conf.d literals.
 pub const DEFAULT_ACTIVE_SHM_RING_PATH: &str = "/dev/shm/jts-ring/active-content.ring";
 
 /// The DAC-content return ring, an armed bonded member's ingress. The path is never
 /// operator input, so `JASPER_OUTPUTD_DAC_CONTENT_LANE` is a bare marker.
-/// tests/test_dac_content_ring_platform.py pins it equal to the Python and conf.d
+/// tests/route/test_dac_content_ring_platform.py pins it equal to the Python and conf.d
 /// literals.
 pub const DEFAULT_DAC_CONTENT_RING_PATH: &str = "/dev/shm/jts-ring/dac-content.ring";
 

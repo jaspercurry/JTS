@@ -931,7 +931,7 @@ mod tests {
 
     #[test]
     fn bs1770_impulse_matches_cross_language_golden() {
-        // Shared with `tests/test_assistant_loudness.py`.
+        // Shared with `tests/voice/test_assistant_loudness.py`.
         let mut meter = KWeightedWindow::new(256);
         let mut samples = vec![0i16; 256 * (CHANNELS as usize)];
         samples[0] = 1000;

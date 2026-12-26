@@ -5,7 +5,7 @@
 """The shapes of the fan-in and outputd STATUS replies.
 
 The key lists are the daemons' committed ``rust/jasper-<daemon>/status-contract.json``;
-tests/test_wire_contracts.py compares these types with them. A block typed
+tests/platform/test_wire_contracts.py compares these types with them. A block typed
 ``dict[str, Any]`` is one no reader indexes by name. ``NotRequired`` marks a key the daemon
 omits.
 

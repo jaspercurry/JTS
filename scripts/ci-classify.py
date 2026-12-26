@@ -27,13 +27,13 @@ ROOT = Path(__file__).resolve().parents[1]
 
 # The tests of deploy/index.html, for scripts/test-fast.
 LANDING_TEST_FILES = (
-    "tests/test_landing_page_html.py",
-    "tests/test_web_design_system.py",
-    "tests/test_web_landing.py",
+    "tests/web/test_landing_page_html.py",
+    "tests/web/test_web_design_system.py",
+    "tests/web/test_web_landing.py",
 )
 LANDING_PYTEST_TARGETS = (
     *LANDING_TEST_FILES,
-    "tests/test_install_helpers.py"
+    "tests/install/test_install_helpers.py"
     "::test_landing_page_app_css_version_uses_resolved_build_sha",
 )
 RUST_PATHS = frozenset((
@@ -44,7 +44,7 @@ RUST_PATHS = frozenset((
     "scripts/check-rust.sh",
 ))
 
-ROUTING_POLICY_PYTEST_TARGETS = ("tests/test_ci_classifier.py",)
+ROUTING_POLICY_PYTEST_TARGETS = ("tests/repo/test_ci_classifier.py",)
 
 DOCS_PROSE_FILES = frozenset((
     ".github/PULL_REQUEST_TEMPLATE.md",
@@ -57,14 +57,14 @@ DOCS_PROSE_FILES = frozenset((
     "README.md",
     "SECURITY.md",
 ))
-# Bundle members whose document read tests/test_ci_classifier.py's AST
+# Bundle members whose document read tests/repo/test_ci_classifier.py's AST
 # discovery structurally cannot see: a generic `rglob("*")` sweep, or a read
 # in a child process.  The value is the reason, held as data so the guard can
 # assert this set is exactly ``DOCS_TEST_FILES - discovered`` in BOTH
 # directions -- an undiscoverable entry cannot arrive with no reason, and a
 # note cannot outlive the entry becoming discoverable.
 DOCS_HAND_REGISTERED_READERS = {
-    "tests/test_launch_blocker_docs_exist.py": (
+    "tests/repo/test_launch_blocker_docs_exist.py": (
         "stats each document for existence and size; reads no text"
     ),
 }
@@ -72,13 +72,13 @@ DOCS_HAND_REGISTERED_READERS = {
 # safe (a few seconds of bundle runtime); under-registering would let a prose
 # edit merge green past a contract it breaks.
 DOCS_TEST_FILES = (
-    "tests/test_build_and_ci_contracts.py",
-    "tests/test_ci_classifier.py",
-    "tests/test_docs_linkcheck.py",
-    "tests/test_launch_blocker_docs_exist.py",
-    "tests/test_restart_classes.py",
-    "tests/test_tune_docs.py",
-    "tests/test_voice_eval_registry.py",
+    "tests/repo/test_build_and_ci_contracts.py",
+    "tests/repo/test_ci_classifier.py",
+    "tests/repo/test_docs_linkcheck.py",
+    "tests/repo/test_launch_blocker_docs_exist.py",
+    "tests/install/test_restart_classes.py",
+    "tests/cli/test_tune_docs.py",
+    "tests/voice/test_voice_eval_registry.py",
 )
 # The bundle RUNS the routing-policy test, so every docs PR re-validates its
 # own registration guard.  Admitting it as a COMPANION as well would let a

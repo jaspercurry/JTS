@@ -8,7 +8,7 @@ vars the daemons see without sourcing `/etc/jasper/jasper.env` first.
 ``ENV_FILES`` MUST be a SUPERSET of every ``deploy/systemd/*.service``'s persistent
 ``EnvironmentFile=`` directives, NOT one daemon's: ``jasper-doctor`` checks
 subsystems owned by many daemons and must see the union.
-``tests/test_env_load_mirrors_unit.py`` asserts it.
+``tests/platform/test_env_load_mirrors_unit.py`` asserts it.
 
 ``jasper.env`` is first (operator base), then the wizard-owned
 ``/var/lib/jasper/*.env`` files; later wins on conflict. ``/run/*`` env files are

@@ -8,7 +8,7 @@
 //! [`layout_json`] renders the numbers as the committed `rust/jasper-ring/layout.json`.
 //! The C header (`c/jts-ring-ioplug/jts_ring_shm.h`, checked by `test_ring_core`) and
 //! the Python reader (`jasper.fanin.ring_header`, checked by
-//! `tests/test_ring_header.py`) are compared against that file. After a change here,
+//! `tests/fanin/test_ring_header.py`) are compared against that file. After a change here,
 //! regenerate it (command in `examples/layout_dump.rs`); both consumers then fail until
 //! they follow.
 

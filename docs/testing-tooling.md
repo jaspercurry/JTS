@@ -27,7 +27,7 @@ tests, comments and evidence.
 | Make a fixed track of wake phrases (OpenAI speech, paid) | [`scripts/make-wake-test-track.sh`](../scripts/make-wake-test-track.sh) |
 | Dump the state of the XVF3800 chip | [`scripts/xvf-interrogate.sh`](../scripts/xvf-interrogate.sh) |
 | Read the delay of the USB microphone export | The "USB microphone export" row of `jasper-doctor`. It covers the time from the bridge to the ALSA write, not from the room to the host |
-| Replay a crossover field incident in CI | `tests/test_crossover_v2_incident_replay.py`; [`scripts/derive-crossover-incident-fixture.py`](../scripts/derive-crossover-incident-fixture.py) makes its fixture |
+| Replay a crossover field incident in CI | `tests/audio_measurement/test_crossover_v2_incident_replay.py`; [`scripts/derive-crossover-incident-fixture.py`](../scripts/derive-crossover-incident-fixture.py) makes its fixture |
 | Find, probe or move the USB turntable | [`jasper/turntable/README.md`](../jasper/turntable/README.md) |
 | Run, read, prescribe or apply a tuning round | `jts-tune --help` and the [tuning Skill](../jasper/skills/jts-tuning/SKILL.md) |
 | Read a tuning round on a laptop | Copy `/var/lib/jasper/active_speaker/campaigns/<round-id>/` from the speaker |

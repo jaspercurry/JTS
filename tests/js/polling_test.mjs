@@ -11,7 +11,7 @@
 // swallowed mid-run is re-run as soon as that run settles), and stop() is
 // final.
 //
-// Run via tests/test_web_http_helper.py. A virtual clock stands in for real
+// Run via tests/web/test_web_http_helper.py. A virtual clock stands in for real
 // timers so the pins are deterministic and instant.
 import assert from "node:assert/strict";
 

@@ -10,7 +10,7 @@ SHA-verified, under ``captures/jts3-incident-20260810-issue2291/`` — 93 MB of
 session bundles, WAVs and DSP state that ``captures/`` keeps out of git. This
 script reduces that bank to the small NON-AUDIO JSON set under
 ``tests/fixtures/crossover_v2_incident_20260810/`` that
-``tests/test_crossover_v2_incident_replay.py`` replays, so the fixture is
+``tests/audio_measurement/test_crossover_v2_incident_replay.py`` replays, so the fixture is
 reproducible rather than hand-copied.
 
 Usage (laptop-side, offline — it reads files and nothing else)::

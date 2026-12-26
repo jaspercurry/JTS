@@ -13,7 +13,7 @@
 #
 # Pure sed: this is the only guard on the `cat` of the secret files in fetch-pi-logs.sh and
 # pi-bundle.sh, and it must work when the Python venv is what is broken.
-# tests/test_secret_redaction.py pins it beside jasper/platform/secret_redaction.py.
+# tests/platform/test_secret_redaction.py pins it beside jasper/platform/secret_redaction.py.
 
 JASPER_SECRET_ENV_NAME_RE='([A-Za-z_][A-Za-z0-9_]*(_API_KEY|_TOKEN|_SECRET|_PSK|_PASSWORD|_PASSPHRASE)|JASPER_MTA_BUSTIME_KEY)'
 

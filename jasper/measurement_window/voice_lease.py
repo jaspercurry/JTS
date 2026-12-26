@@ -43,7 +43,7 @@ MEASUREMENT_INFLIGHT_DRAIN_SEC = 2.0
 # window.VOICE_MEASURE_PAUSE_TIMEOUT_SEC (3.0 s): 0.5 s stays outside our budget
 # for UDS response scheduling on a loaded 1 GB Pi, and the final 0.25 s *inside*
 # it is reserved for local rollback if setup cannot complete.
-# tests/test_voice_daemon_measurement_inflight.py pins the arithmetic.
+# tests/voice/test_voice_daemon_measurement_inflight.py pins the arithmetic.
 MEASUREMENT_PAUSE_TOTAL_TIMEOUT_SEC = 2.5
 MEASUREMENT_PAUSE_REPLY_MARGIN_SEC = 0.5
 MEASUREMENT_PAUSE_ROLLBACK_RESERVE_SEC = 0.25

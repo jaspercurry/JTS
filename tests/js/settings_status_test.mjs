@@ -13,7 +13,7 @@
 //
 // startPolling()'s own scheduling — the cadence, the hidden-tab backoff,
 // stop() — is polling_test.mjs's subject, so this only pins the interval this
-// module asks for. Run via tests/test_web_http_helper.py.
+// module asks for. Run via tests/web/test_web_http_helper.py.
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
 import { FakeElement, installFixedDocument } from "./_dom.mjs";

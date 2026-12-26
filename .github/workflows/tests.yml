@@ -42,7 +42,7 @@ jobs:
     # change this lane can carry reaches it.
     #
     # The bundle is the registered set of tests that read documentation: the ones a prose
-    # edit can break. It runs tests/test_ci_classifier.py, so every docs PR re-validates the
+    # edit can break. It runs tests/repo/test_ci_classifier.py, so every docs PR re-validates the
     # lane's own registration guard -- but that file is NOT an allowed companion, so a docs
     # PR cannot edit the guard while only the edited guard runs.
     needs: classify

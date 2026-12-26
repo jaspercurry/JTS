@@ -867,7 +867,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     configure_logging()
     # `prepare_volume`/`restore_volume` write the main fader through the process owner. See
-    # tests/test_canonical_target_registration.py.
+    # tests/camilla/test_canonical_target_registration.py.
     install_env_canonical_target_provider()
     handlers = {
         signum: signal.signal(signum, _signal) for signum in (signal.SIGTERM, signal.SIGHUP)

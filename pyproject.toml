@@ -130,7 +130,7 @@ norecursedirs = ["voice_eval", "*.egg", ".*", "build", "dist", "node_modules", "
 python_files = ["test_*.py"]
 # `auto` mode applies @pytest.mark.asyncio implicitly to every async
 # def test, so we don't have to repeat the marker on every test.
-# Required by tests/test_gemini_session.py and tests/test_gemini_connection.py.
+# Required by tests/voice/test_gemini_session.py and tests/voice/test_gemini_connection.py.
 asyncio_mode = "auto"
 # Hang backstop. An unbounded await whose producer dies never returns —
 # before this, one such test blocked the entire local suite with no

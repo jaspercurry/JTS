@@ -49,7 +49,7 @@ RestartSec=5
 # writes; neither end of that ring has a STATUS. The group also grants ring
 # WRITE, so the ring is opened O_RDONLY only
 # (jasper.fanin.ring_header.read_ring_header, pinned by
-# tests/test_grouping_ring_observability.py). See deploy/tmpfiles/jts-ring.conf.
+# tests/route/test_grouping_ring_observability.py). See deploy/tmpfiles/jts-ring.conf.
 User=jasper-control
 Group=jasper
 SupplementaryGroups=systemd-journal jasper-intsecrets jts-ring video

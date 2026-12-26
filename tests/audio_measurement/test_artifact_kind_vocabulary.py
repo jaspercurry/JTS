@@ -1,0 +1,154 @@
+# SPDX-FileCopyrightText: 2026 Jasper Curry
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""The one artifact-``kind`` vocabulary: namespaced writes, tolerant reads."""
+
+from __future__ import annotations
+
+import ast
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from jasper.audio_measurement import bundles
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+# Functions whose `kind=` keyword argument becomes ArtifactEntry.kind.
+_KIND_WRITERS = {
+    "record_artifact",
+    "write_json_artifact",
+    "record_existing",
+    "write_json",
+    "write_bytes",
+}
+
+UNKNOWN_KIND = "jts_some_future_feature_artifact"
+
+
+# --------------------------------------------------------------------------
+# Write side: a new kind carries its owner.
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "jts_room_capture",
+        "jts_active_round_receipt",
+        UNKNOWN_KIND,
+    ],
+)
+def test_namespaced_kinds_are_accepted(kind: str) -> None:
+    assert bundles.is_namespaced_kind(kind)
+    assert bundles.validate_artifact_kind(kind) == kind
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "capture",
+        "derived",
+        "replay_response",
+        "evidence_packet",
+        "jts_room",  # a prefix with no artifact name is not a namespace
+        "jts__capture",  # an empty owner segment is not an owner
+        "notjts_room_capture",
+    ],
+)
+def test_unnamespaced_new_kinds_are_refused(kind: str) -> None:
+    assert not bundles.is_namespaced_kind(kind)
+    with pytest.raises(bundles.BundleError) as excinfo:
+        bundles.validate_artifact_kind(kind)
+    # The refusal names the offending kind and the shape that fixes it.
+    assert kind in str(excinfo.value)
+    assert "jts_<owner>_<name>" in str(excinfo.value)
+
+
+@pytest.mark.parametrize("kind", ["", None, 7])
+def test_a_kind_must_be_a_non_empty_string(kind: object) -> None:
+    with pytest.raises(bundles.BundleError):
+        bundles.validate_artifact_kind(kind)  # type: ignore[arg-type]
+
+
+def _kind_literals_written_under(package: Path) -> dict[str, str]:
+    """Every literal `kind=` a manifest writer is handed, by AST."""
+
+    found: dict[str, str] = {}
+    for path in sorted(package.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            name = (
+                func.attr
+                if isinstance(func, ast.Attribute)
+                else (func.id if isinstance(func, ast.Name) else None)
+            )
+            if name not in _KIND_WRITERS:
+                continue
+            for keyword in node.keywords:
+                if keyword.arg != "kind":
+                    continue
+                value = keyword.value
+                if isinstance(value, ast.Constant) and isinstance(value.value, str):
+                    found.setdefault(
+                        value.value,
+                        f"{path.relative_to(REPO_ROOT)}:{keyword.lineno}",
+                    )
+    return found
+
+
+def test_no_production_writer_adds_an_unnamespaced_kind() -> None:
+    """Every literal kind is namespaced, across paths no test runs."""
+
+    written = _kind_literals_written_under(REPO_ROOT / "jasper")
+    assert written, "found no kind= writers — the AST walk is looking wrong"
+
+    offenders = {
+        kind: site
+        for kind, site in written.items()
+        if not bundles.is_namespaced_kind(kind)
+    }
+    assert offenders == {}, (
+        "artifact kinds must be namespaced as jts_<owner>_<name>: "
+        + ", ".join(f"{kind!r} at {site}" for kind, site in sorted(offenders.items()))
+    )
+
+
+# --------------------------------------------------------------------------
+# Read side: an unknown kind is data, not an error.
+# --------------------------------------------------------------------------
+
+
+def _bundle_with_unknown_kind(tmp_path: Path) -> Path:
+    """A bundle whose manifest carries a kind no reader in this tree knows."""
+
+    bundle = tmp_path / "bundle"
+    bundle.mkdir()
+    bundles.write_json_artifact(
+        bundle,
+        "info.json",
+        {"bundle_schema_version": 5},
+        kind="jts_active_speaker_metadata",
+    )
+    payload = bundle / "mystery.json"
+    payload.write_text(json.dumps({"from": "a newer JTS"}))
+    bundles.record_artifact(bundle, payload, kind=UNKNOWN_KIND)
+    return bundle
+
+
+def _manifest_kinds(bundle: Path) -> list[str]:
+    manifest: dict[str, Any] = bundles.read_artifact_manifest(bundle)
+    return [entry.get("kind") for entry in manifest["artifacts"]]
+
+
+def test_the_neutral_reader_returns_an_unknown_kind_untouched(tmp_path: Path) -> None:
+    bundle = _bundle_with_unknown_kind(tmp_path)
+    assert UNKNOWN_KIND in _manifest_kinds(bundle)
+
+

@@ -15,7 +15,7 @@
 //
 // dom.js has no import-time side effects; appendChildren touches document/Node
 // only at call time, so a tiny global stub before the call is enough — no
-// browser, no JSDOM. Run via tests/test_web_rooms_setup.py.
+// browser, no JSDOM. Run via tests/web/test_web_rooms_setup.py.
 import assert from "node:assert/strict";
 
 // Minimal DOM stubs: a Node class for the `instanceof Node` branch, a

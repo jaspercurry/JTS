@@ -16,7 +16,7 @@
 // (regression guard: JSON error payloads must keep surfacing their own
 // copy) and is never classified as a stale session.
 //
-// Run via tests/test_web_http_helper.py against the canonical module
+// Run via tests/web/test_web_http_helper.py against the canonical module
 // (deploy/assets/shared/js/http.js). http.js has no internal imports, so a
 // direct dynamic import works here (mirrors tests/js/dom_test.mjs).
 import assert from "node:assert/strict";

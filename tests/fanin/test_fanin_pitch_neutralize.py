@@ -1,0 +1,154 @@
+# SPDX-FileCopyrightText: 2026 Jasper Curry
+#
+# SPDX-License-Identifier: Apache-2.0
+
+from __future__ import annotations
+
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+
+
+ROOT = Path(__file__).resolve().parents[2]
+HELPER = ROOT / "deploy" / "bin" / "jasper-fanin-pitch-neutralize"
+
+
+def _fake_amixer(tmp_path: Path, *, exit_code: int = 0) -> tuple[Path, Path]:
+    log = tmp_path / "amixer.log"
+    fake = tmp_path / "amixer"
+    fake.write_text(
+        "#!/usr/bin/env bash\n"
+        'printf "%s\\n" "$*" >> "$JASPER_FAKE_AMIXER_LOG"\n'
+        f"exit {exit_code}\n",
+        encoding="utf-8",
+    )
+    fake.chmod(0o755)
+    return fake, log
+
+
+def _run(
+    tmp_path: Path,
+    *,
+    usb_direct: str | None,
+    device: str | None = None,
+    amixer_exit: int = 0,
+) -> tuple[subprocess.CompletedProcess[str], Path]:
+    fake_amixer, log = _fake_amixer(tmp_path, exit_code=amixer_exit)
+    env = os.environ.copy()
+    env["JASPER_AMIXER"] = str(fake_amixer)
+    env["JASPER_FAKE_AMIXER_LOG"] = str(log)
+    # Start from a clean slate — the harness env may carry these.
+    for key in (
+        "JASPER_FANIN_USB_DIRECT",
+        "JASPER_FANIN_USB_DIRECT_DEVICE",
+    ):
+        env.pop(key, None)
+    if usb_direct is not None:
+        env["JASPER_FANIN_USB_DIRECT"] = usb_direct
+    if device is not None:
+        env["JASPER_FANIN_USB_DIRECT_DEVICE"] = device
+    proc = subprocess.run(
+        [str(HELPER)],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    return proc, log
+
+
+def test_helper_exists_and_is_executable():
+    assert HELPER.exists(), f"missing helper at {HELPER}"
+    assert os.access(HELPER, os.X_OK), "helper must be executable (0755)"
+
+
+def test_fires_and_writes_neutral_when_usb_direct_is_on(tmp_path: Path):
+    proc, log = _run(tmp_path, usb_direct="enabled")
+    assert proc.returncode == 0, proc.stderr
+    logged = log.read_text() if log.exists() else ""
+    # The fake amixer logs `$*`, which word-splits away the shell quotes, so the
+    # element name reaches the log as `name=Capture Pitch 1000000` (one arg to
+    # amixer, quoting preserved on the real wire).
+    assert "name=Capture Pitch 1000000" in logged, (
+        f"helper must cset the pitch ctl by name; amixer log={logged!r}"
+    )
+    # The neutral value is the last token.
+    assert logged.strip().endswith("1000000"), (
+        f"helper must reset the pitch to neutral 1000000; amixer log={logged!r}"
+    )
+    # Default card token (no device override) is the bare UAC2Gadget.
+    assert "-c UAC2Gadget " in logged, (
+        f"default card must be UAC2Gadget (from hw:UAC2Gadget); log={logged!r}"
+    )
+
+
+def test_no_write_when_usb_direct_off(tmp_path: Path):
+    proc, log = _run(tmp_path, usb_direct=None)
+    assert proc.returncode == 0
+    assert not log.exists() or log.read_text() == ""
+
+
+@pytest.mark.parametrize(
+    "flag", ["Enabled", "ENABLED", "eNaBlEd", "1", "true", "Yes", "ON", " on "]
+)
+def test_gate_takes_every_word_the_daemon_arms_on(tmp_path: Path, flag: str):
+    """The daemon arms on any `env_switch` on-word; the belt must match, or a
+    box armed with one runs the servo with a DEAD belt (review F3)."""
+    proc, log = _run(tmp_path, usb_direct=flag)
+    assert proc.returncode == 0, proc.stderr
+    assert log.exists() and "1000000" in log.read_text(), (
+        f"helper must treat {flag!r} as on"
+    )
+
+
+def test_card_derives_from_device_override_with_longest_match_tail_strip(
+    tmp_path: Path,
+):
+    """The card is derived from JASPER_FANIN_USB_DIRECT_DEVICE (review N6)."""
+    proc, log = _run(
+        tmp_path,
+        usb_direct="enabled",
+        device="hw:MyGadget,0,0",
+    )
+    assert proc.returncode == 0, proc.stderr
+    logged = log.read_text()
+    assert "-c MyGadget " in logged, (
+        "helper must strip the plughw:/hw: prefix AND the full ,dev,subdev tail "
+        f"(longest-match) to the bare card; got amixer log={logged!r}"
+    )
+    assert "MyGadget,0" not in logged, (
+        "the ,dev,subdev tail must be fully stripped (defect E: shortest-match "
+        f"left a trailing ,0); got {logged!r}"
+    )
+
+
+def test_plughw_prefix_is_stripped(tmp_path: Path):
+    proc, log = _run(
+        tmp_path,
+        usb_direct="enabled",
+        device="plughw:UAC2Gadget",
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert "-c UAC2Gadget " in log.read_text()
+
+
+def test_amixer_failure_propagates_nonzero_exit_not_swallowed(tmp_path: Path):
+    # Defect E comment correctness (2026-07-05): the helper `exec`s amixer, so a
+    # missing card / amixer error is NOT swallowed to exit 0 — the script's exit
+    # status IS amixer's. (jasper-fanin.service's leading `-` on the ExecStopPost
+    # line is what makes that non-fatal to the stop; the helper itself surfaces the
+    # real failure code for the journal.) This pins that the "exec, don't mask"
+    # behaviour matches the corrected comment.
+    proc, log = _run(
+        tmp_path,
+        usb_direct="enabled",
+        amixer_exit=1,
+    )
+    assert proc.returncode == 1, (
+        "helper must PROPAGATE amixer's non-zero exit (exec, not swallow-to-0); "
+        f"got returncode={proc.returncode}"
+    )
+    # It still attempted the cset (the failure came from amixer, not a skipped call).
+    assert "Capture Pitch 1000000" in log.read_text()

@@ -35,7 +35,7 @@ def install_env_canonical_target_provider() -> None:
     The owner is held, not per call: it carries the claim ledger, so a fresh
     one per call would arbitrate nothing. Its controller connects on first use.
 
-    ``tests/test_canonical_target_registration.py`` pins which processes call
+    ``tests/camilla/test_canonical_target_registration.py`` pins which processes call
     this.
     """
     camilla_client.set_canonical_target_db_provider(env_canonical_target_db)

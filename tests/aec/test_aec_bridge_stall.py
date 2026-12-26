@@ -1,0 +1,560 @@
+# SPDX-FileCopyrightText: 2026 Jasper Curry
+#
+# SPDX-License-Identifier: Apache-2.0
+
+from __future__ import annotations
+
+from dataclasses import replace
+import logging
+import os
+from queue import Empty
+import struct
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import numpy as np
+import pytest
+
+from jasper.cli import aec_bridge
+from jasper.cli.aec_bridge import (
+    BridgeStalled,
+    _aec_loop,
+    _shutdown,
+)
+from jasper.aec.bridge_capture import FRAME_SAMPLES
+from jasper.aec.bridge_telemetry import OUT_FRAME_BYTES, BridgeStats
+from jasper.aec.wake_ports import AEC_ON_PORT, AEC_UDP_HOST
+from jasper.usbsink.usb_mic import (
+    USB_HOST_MIC_UDP_PORT,
+    USB_MIC_HEADER_BYTES,
+    USB_MIC_HEADER_STRUCT,
+)
+from jasper.voice.cues.registry import (
+    VOICE_ASSETS_MISSING_CUE_SLUG,
+)
+from tests._log_events import event_fields
+from tests._sounddevice_stub import stub_sounddevice
+from jasper.mics import xvf3800
+from tests._playout import FakeTts
+from tests.voice.test_voice_input_gate import _ParkCues
+
+PLAN = xvf3800.SQUARE_FIXED_150_210_PLAN
+
+
+class _AlwaysEmptyQ:
+    """`get` raises Empty at once, without the real 1 s wait."""
+
+    def get(self, timeout=None):
+        raise Empty
+
+    def get_nowait(self):
+        raise Empty
+
+    def qsize(self):
+        return 0
+
+
+class _ScriptedMicQ:
+    """An exhausted script sets `_shutdown`: the loop exits without a BridgeStalled."""
+
+    def __init__(self, script):
+        self._script = list(script)
+        self._i = 0
+
+    def get(self, timeout=None):
+        if self._i >= len(self._script):
+            aec_bridge._shutdown.set()  # live module ref, reload-safe
+            raise Empty
+        item = self._script[self._i]
+        self._i += 1
+        if item is Empty:
+            raise Empty
+        return item
+
+    def get_nowait(self):
+        return self.get(timeout=0)
+
+    def qsize(self):
+        return max(0, len(self._script) - self._i)
+
+
+@pytest.fixture(autouse=True)
+def _reset_shutdown_and_stub_sd(monkeypatch):
+    aec_bridge._shutdown.clear()
+    _shutdown.clear()
+    stub_sounddevice(monkeypatch)
+    aec_bridge._bridge_stats.reset()
+    yield
+    aec_bridge._shutdown.clear()
+    _shutdown.clear()
+    aec_bridge._bridge_stats.reset()
+
+
+def test_bridge_stats_reference_input_is_null_before_first_frame(
+    monkeypatch,
+) -> None:
+    clock = SimpleNamespace(now=100.0)
+    monkeypatch.setattr(aec_bridge.time, "monotonic", lambda: clock.now)
+    stats = BridgeStats(aec_bridge._STATS_IDENTITY)
+
+    assert stats.snapshot()["reference_input"] == {
+        "source": "outputd_udp",
+        "endpoint": "127.0.0.1:9891",
+        "frames_enqueued": 0,
+        "last_frame_age_ms": None,
+        "snapshot_monotonic_ms": 100_000,
+        "process_age_ms": 0,
+    }
+
+
+def test_bridge_stats_reference_input_block_is_bounded_and_additive() -> None:
+    stats = BridgeStats(aec_bridge._STATS_IDENTITY)
+    snapshot = stats.snapshot()
+
+    assert snapshot["schema_version"] == 5
+    assert set(snapshot["reference_input"]) == {
+        "source",
+        "endpoint",
+        "frames_enqueued",
+        "last_frame_age_ms",
+        "snapshot_monotonic_ms",
+        "process_age_ms",
+    }
+    assert isinstance(snapshot["counters"], dict)
+
+
+def _pcm(value: int) -> bytes:
+    return np.full(FRAME_SAMPLES, value, dtype=np.int16).tobytes()
+
+
+def _frames(base: int, n: int = 4) -> list[bytes]:
+    return [_pcm(base + i) for i in range(n)]
+
+
+def _run_loop(mic_script, *, chip150=None, chip210=None, raw0_q=None,
+              ref_q=None, config=None):
+    _aec_loop(
+        ref_q or _AlwaysEmptyQ(),
+        _ScriptedMicQ(mic_script),
+        raw0_q=raw0_q,
+        chip_aec_qs={
+            "chip_aec_150": _ScriptedMicQ(chip150 or []),
+            "chip_aec_210": _ScriptedMicQ(chip210) if chip210 else _AlwaysEmptyQ(),
+        },
+        chip_beam_plan=PLAN,
+        chip_aec_primary_leg="chip_aec_150",
+        config=config,
+    )
+
+
+class _Sockets:
+    def __init__(self, monkeypatch):
+        import socket as real_socket
+
+        self.created: list[MagicMock] = []
+        monkeypatch.setattr(real_socket, "socket", self._make)
+
+    def _make(self, *_a, **_kw):
+        sock = MagicMock()
+        self.created.append(sock)
+        return sock
+
+    def sent_to(self, port: int) -> list[bytes]:
+        return [
+            call.args[0]
+            for sock in self.created
+            for call in sock.sendto.call_args_list
+            if call.args[1] == (AEC_UDP_HOST, port)
+        ]
+
+
+@pytest.fixture
+def quiet_loop(monkeypatch):
+    monkeypatch.setenv("JASPER_AEC_STALL_RESTART_SEC", "0")
+    monkeypatch.setenv("JASPER_AEC_MIC_GAIN_DB", "0")
+    monkeypatch.delenv("JASPER_MIC_DEVICE_CHIP_AEC_150", raising=False)
+    monkeypatch.delenv("JASPER_MIC_DEVICE_CHIP_AEC_210", raising=False)
+    return _Sockets(monkeypatch)
+
+
+def test_raises_bridge_stalled_at_threshold(monkeypatch):
+    """`main()` then returns 1 and systemd restarts the bridge."""
+    monkeypatch.setenv("JASPER_AEC_STALL_RESTART_SEC", "3")
+
+    with pytest.raises(BridgeStalled) as excinfo:
+        _aec_loop(_AlwaysEmptyQ(), _AlwaysEmptyQ(), chip_beam_plan=PLAN)
+
+    assert "3s" in str(excinfo.value)
+    assert aec_bridge._bridge_stats.snapshot()["counters"]["frames_processed"] == 0
+
+
+def test_counter_resets_on_successful_frame(monkeypatch, quiet_loop):
+    """Only *consecutive* empties count."""
+    monkeypatch.setenv("JASPER_AEC_STALL_RESTART_SEC", "3")
+
+    _run_loop([Empty, Empty, _pcm(1), Empty], chip150=[_pcm(2)])
+
+    assert aec_bridge._bridge_stats.snapshot()["counters"]["frames_processed"] == 1
+
+
+def test_disabled_when_threshold_is_zero(quiet_loop):
+    """`JASPER_AEC_STALL_RESTART_SEC=0` logs forever instead of exiting."""
+    _run_loop([Empty] * 10)
+
+    assert aec_bridge._bridge_stats.snapshot()["counters"]["frames_processed"] == 0
+
+
+def test_aec_loop_forwards_the_primary_chip_beam_only(monkeypatch, quiet_loop):
+    """A stale per-beam device in the environment opens no extra output (ADR-0458)."""
+    monkeypatch.setenv("JASPER_MIC_DEVICE_CHIP_AEC_210", "udp:9888")
+    chip150, chip210 = _frames(1000), _frames(2000)
+
+    _run_loop(_frames(1), chip150=chip150, chip210=chip210)
+
+    assert quiet_loop.sent_to(AEC_ON_PORT) == [b"".join(chip150)]
+    assert len(quiet_loop.sent_to(AEC_ON_PORT)[0]) == OUT_FRAME_BYTES
+    sent = aec_bridge._bridge_stats.snapshot()["counters"]["packets_sent_by_leg"]
+    assert sent == {"on": 1}
+    assert all(sock.close.called for sock in quiet_loop.created)
+
+
+def test_aec_loop_skips_a_frame_with_no_primary_beam(quiet_loop, caplog):
+    caplog.set_level(logging.WARNING, logger="jasper.aec.bridge_telemetry")
+
+    _run_loop(_frames(1), chip150=[], chip210=_frames(2000))
+
+    assert quiet_loop.sent_to(AEC_ON_PORT) == []
+    assert event_fields(caplog, "aec_bridge.chip_primary_missing")["leg"] == "chip_aec_150"
+
+
+@pytest.mark.parametrize(
+    "raw0_supplied", [True, False],
+    ids=["raw0-drained", "window-drained-no-raw0"],
+)
+def test_chip_rms_window_reports_the_raw_capture_level(quiet_loop, raw0_supplied):
+    """The chip beams are already cancelled, so doctor's near-end gate needs
+    the uncancelled capture channel."""
+    # `last_log` starts at 0.0, so the first frame closes a window: each
+    # level below is the RMS of exactly one constant-amplitude frame.
+    near, raw0 = 800, 2_900
+
+    _run_loop(
+        [_pcm(near)] * 4,
+        chip150=[_pcm(300)] * 4,
+        chip210=[_pcm(near)] * 4,
+        raw0_q=_ScriptedMicQ([_pcm(raw0)] * 4) if raw0_supplied else None,
+    )
+
+    window = aec_bridge._bridge_stats.snapshot()["rms"]["windows"][-1]
+    assert window["mic"] == (raw0 if raw0_supplied else near)
+
+
+@pytest.mark.parametrize(
+    ("starved", "out_clipped", "ref_clipped", "lines"),
+    [(0, 0, 0, 0), (1, 0, 0, 1), (0, 1, 0, 1), (0, 0, 1, 1)],
+    ids=["clean", "starved", "output-clipped", "reference-clipped"],
+)
+def test_rms_window_writes_its_journal_line_only_for_a_fault(
+    monkeypatch, caplog, starved, out_clipped, ref_clipped, lines,
+):
+    caplog.set_level(logging.INFO, logger="jasper.aec.bridge_telemetry")
+    monkeypatch.setattr(aec_bridge, "ref_clip_percent", lambda: float(ref_clipped))
+    window = aec_bridge._RmsWindow(chip_primary_leg="chip_aec_150")
+    window.add(_pcm(1), _pcm(1), _pcm(1), b"")
+    window.ref_starved_frames = starved
+    window.out_clipped_samples = out_clipped
+
+    window.publish_if_due(1, _ScriptedMicQ([]), _ScriptedMicQ([]))
+
+    assert len(caplog.records) == lines
+
+
+def _usb_config(monkeypatch, usb_mic_leg="primary"):
+    monkeypatch.setattr(
+        aec_bridge.time, "clock_gettime_ns", MagicMock(side_effect=(1, 2, 3, 4)),
+    )
+    return replace(
+        aec_bridge.BridgeConfig.from_env(),
+        emit_usb_host_mic=True,
+        usb_mic_leg=usb_mic_leg,
+    )
+
+
+def _usb_payloads(sockets) -> list[bytes]:
+    return [
+        packet[USB_MIC_HEADER_BYTES:]
+        for packet in sockets.sent_to(USB_HOST_MIC_UDP_PORT)
+    ]
+
+
+def test_aec_loop_selects_timestamped_emitter_for_usb_host(monkeypatch, quiet_loop):
+    config = _usb_config(monkeypatch)
+    chip150 = _frames(1000)
+
+    _run_loop(_frames(1), chip150=chip150, config=config)
+
+    assert quiet_loop.sent_to(AEC_ON_PORT) == [b"".join(chip150)]
+    packets = quiet_loop.sent_to(USB_HOST_MIC_UDP_PORT)
+    assert [p[USB_MIC_HEADER_BYTES:] for p in packets] == chip150
+    assert [
+        struct.unpack(USB_MIC_HEADER_STRUCT, p[:USB_MIC_HEADER_BYTES])[3]
+        for p in packets
+    ] == [0, 1, 2, 3]
+
+
+def test_usb_host_mic_selects_plan_beam_without_changing_voice_gain(
+    monkeypatch, quiet_loop,
+):
+    monkeypatch.setenv("JASPER_AEC_MIC_GAIN_DB", "6")
+    config = _usb_config(monkeypatch, "chip_aec_210")
+    chip150, chip210 = _frames(1000), _frames(2000)
+
+    _run_loop(_frames(1), chip150=chip150, chip210=chip210, config=config)
+
+    gain_lin = 10.0 ** (6.0 / 20.0)
+    gained = lambda frames: [  # noqa: E731
+        aec_bridge._apply_mic_output_gain(f, gain_lin)[0] for f in frames
+    ]
+    assert quiet_loop.sent_to(AEC_ON_PORT) == [b"".join(gained(chip150))]
+    assert _usb_payloads(quiet_loop) == gained(chip210)
+    assert aec_bridge._bridge_stats.snapshot()["active_capture_plan"][
+        "usb_mic_source"
+    ] == {
+        "selection": "chip_aec_210",
+        "mode": "chip_aec",
+        "leg": "chip_aec_210",
+        "fallback_active": False,
+    }
+
+
+def test_usb_host_mic_routes_existing_raw0_without_changing_managed_voice(
+    monkeypatch, quiet_loop,
+):
+    """Raw comparison export reuses channel 2 and leaves :9876 on chip AEC."""
+    monkeypatch.setenv("JASPER_AEC_MIC_GAIN_DB", "6")
+    config = _usb_config(monkeypatch, "raw0")
+    raw0_frames, chip150 = _frames(3000), _frames(1000)
+
+    _run_loop(
+        _frames(1), chip150=chip150, raw0_q=_ScriptedMicQ(raw0_frames),
+        config=config,
+    )
+
+    gain_lin = 10.0 ** (6.0 / 20.0)
+    assert quiet_loop.sent_to(AEC_ON_PORT) == [b"".join(
+        aec_bridge._apply_mic_output_gain(f, gain_lin)[0] for f in chip150
+    )]
+    assert _usb_payloads(quiet_loop) == raw0_frames
+    stats = aec_bridge._bridge_stats.snapshot()
+    assert set(stats["counters"]["packets_sent_by_leg"]) == {"on", "usb_host_mic"}
+    assert stats["active_capture_plan"]["usb_mic_source"] == {
+        "selection": "raw0",
+        "mode": "raw",
+        "leg": "raw0",
+        "fallback_active": False,
+    }
+
+
+def test_usb_host_mic_raw0_never_falls_back_to_managed_voice(monkeypatch, quiet_loop):
+    config = _usb_config(monkeypatch, "raw0")
+    chip150 = _frames(1000)
+
+    _run_loop(_frames(1), chip150=chip150, raw0_q=_AlwaysEmptyQ(), config=config)
+
+    assert quiet_loop.sent_to(AEC_ON_PORT) == [b"".join(chip150)]
+    assert _usb_payloads(quiet_loop) == []
+    stats = aec_bridge._bridge_stats.snapshot()
+    assert stats["active_capture_plan"]["usb_mic_source"]["fallback_active"] is False
+
+
+def test_usb_host_mic_missing_selected_beam_falls_back_to_primary(
+    monkeypatch, quiet_loop,
+):
+    config = _usb_config(monkeypatch, "chip_aec_210")
+    chip150 = _frames(1000)
+
+    _run_loop(_frames(1), chip150=chip150, config=config)
+
+    assert _usb_payloads(quiet_loop) == chip150
+    stats = aec_bridge._bridge_stats.snapshot()
+    assert stats["active_capture_plan"]["usb_mic_source"] == {
+        "selection": "chip_aec_210",
+        "mode": "chip_aec",
+        "leg": "chip_aec_150",
+        "fallback_active": True,
+    }
+
+
+# main()'s exit contract. jasper-aec-bridge.service has RestartSec=5 /
+# StartLimitBurst=4, so a permanent fault that systemd counts as a failure spends the
+# burst in ~20 s. Those faults exit on the unit's SuccessExitStatus +
+# RestartPreventExitStatus codes (66 78) and park; BridgeStalled is transient: exit 1.
+
+_MIC_DEVICE = "test-array"
+
+
+def _arm_main(monkeypatch, tmp_path, *, mic_ok=True):
+    monkeypatch.setenv(
+        "JASPER_AEC_BRIDGE_STATS_PATH", str(tmp_path / "aec_bridge_stats.json")
+    )
+    monkeypatch.setenv("JASPER_AEC_MIC_DEVICE", _MIC_DEVICE)
+    monkeypatch.setenv("JASPER_OUTPUTD_CHIP_REF_PCM", "hw:Array,0")
+    monkeypatch.setattr(
+        aec_bridge._mic_profile, "chip_beam_plan_from_env", lambda _env: PLAN,
+    )
+
+    def _query_devices(device, kind):
+        if device == _MIC_DEVICE and not mic_ok:
+            raise ValueError(f"no input device matching {device!r}")
+        return {"name": device}
+
+    sd_mod = MagicMock()
+    sd_mod.query_devices.side_effect = _query_devices
+    stub_sounddevice(monkeypatch, sd_mod)
+
+
+def _arm_park_cue(monkeypatch, *, cue_result: bool | BaseException = True):
+    from jasper.voice.cues import park as cue_park
+
+    spy = _ParkCues(cue_result)
+    monkeypatch.setattr(cue_park, "TtsPlayout", lambda **_kw: FakeTts())
+    monkeypatch.setattr(cue_park, "build_env_cue_manager", lambda **_kw: spy)
+    monkeypatch.setattr(cue_park, "read_measurement_hold", lambda **_kw: {"active": False})
+    return spy
+
+
+def _shape_no_beam_plan(monkeypatch, tmp_path):
+    _arm_main(monkeypatch, tmp_path)
+    monkeypatch.setattr(aec_bridge._mic_profile, "chip_beam_plan_from_env", lambda _env: None)
+
+
+def _shape_chip_aec_without_reference(monkeypatch, tmp_path):
+    _arm_main(monkeypatch, tmp_path)
+    monkeypatch.setenv("JASPER_OUTPUTD_CHIP_REF_PCM", "")
+
+
+def _shape_mic_absent(monkeypatch, tmp_path):
+    _arm_main(monkeypatch, tmp_path, mic_ok=False)
+
+
+@pytest.mark.parametrize(
+    "shape,expected_code,expected_reason,expected_slug",
+    [
+        (
+            _shape_no_beam_plan,
+            os.EX_CONFIG,
+            "no_validated_chip_beam_plan",
+            VOICE_ASSETS_MISSING_CUE_SLUG,
+        ),
+        (
+            _shape_chip_aec_without_reference,
+            os.EX_CONFIG,
+            "chip_aec_without_chip_reference",
+            VOICE_ASSETS_MISSING_CUE_SLUG,
+        ),
+        (
+            _shape_mic_absent,
+            os.EX_NOINPUT,
+            "mic_device_unavailable",
+            None,
+        ),
+    ],
+    ids=lambda value: getattr(value, "__name__", value),
+)
+def test_permanent_faults_park_on_a_code_the_unit_holds(
+    shape, expected_code, expected_reason, expected_slug,
+    monkeypatch, tmp_path, caplog,
+):
+    spy = _arm_park_cue(monkeypatch)
+    shape(monkeypatch, tmp_path)
+
+    with caplog.at_level(logging.INFO, logger="jasper.aec.bridge_telemetry"):
+        assert aec_bridge.main() == expected_code
+
+    fields = event_fields(caplog, "aec_bridge.park")
+    assert fields["reason"] == expected_reason
+    assert fields["exit_code"] == str(expected_code)
+    assert spy.played == ([expected_slug] if expected_slug else [])
+    if expected_slug:
+        assert event_fields(caplog, "aec_bridge.park_cue")["result"] == "ok"
+
+
+def test_a_park_cue_that_cannot_play_still_parks_on_the_same_code(
+    monkeypatch, tmp_path, caplog
+):
+    """The bridge has only `After=`/`Wants=` on fan-in, so the socket that the cue
+    writes to can be missing."""
+    _arm_park_cue(monkeypatch, cue_result=OSError("no output path"))
+    _shape_no_beam_plan(monkeypatch, tmp_path)
+
+    with caplog.at_level(logging.INFO, logger="jasper.aec.bridge_telemetry"):
+        assert aec_bridge.main() == os.EX_CONFIG
+
+    assert event_fields(caplog, "aec_bridge.park_cue")["result"] == "play_error"
+
+
+def test_a_stalled_loop_still_exits_1_so_systemd_restarts_the_bridge(
+    monkeypatch, tmp_path
+):
+    _arm_main(monkeypatch, tmp_path)
+    monkeypatch.setattr(aec_bridge, "Heartbeat", lambda **kw: MagicMock())
+    for name in ("outputd_ref_udp_thread", "mic_thread", "_bridge_stats_writer"):
+        monkeypatch.setattr(aec_bridge, name, lambda *a, **kw: None)
+
+    def _stalled(*a, **kw):
+        raise BridgeStalled("mic queue empty for 30 s")
+
+    monkeypatch.setattr(aec_bridge, "_aec_loop", _stalled)
+
+    assert aec_bridge.main() == 1
+
+
+# Each frame of a trickle resets the consecutive-empty count: the bridge once ran ~13 h
+# deaf without a restart. _MicStarvationWatchdog counts frames per window.
+
+
+def test_starvation_watchdog_flags_sustained_slow_drip(caplog):
+    wd = aec_bridge._MicStarvationWatchdog(
+        window_sec=10.0, min_frames_per_window=10, max_starved_windows=3,
+    )
+    stalled_at = None
+    with caplog.at_level("WARNING"):
+        for step in range(500):          # 50 s in 0.1 s steps
+            now = step * 0.1
+            if step % 150 == 0:          # one frame every 15 s
+                wd.record_frame()
+            if wd.stalled(now):
+                stalled_at = now
+                break
+    assert stalled_at is not None, "watchdog never escalated on a slow drip"
+    # 3 starved windows of 10 s, scored at window boundaries.
+    assert 29.0 <= stalled_at <= 41.0
+    assert any("mic starvation" in r.message for r in caplog.records)
+
+
+def test_starvation_watchdog_healthy_mic_never_trips():
+    wd = aec_bridge._MicStarvationWatchdog(
+        window_sec=10.0, min_frames_per_window=10, max_starved_windows=3,
+    )
+    for step in range(900):              # 72 s at ~12.5 frames/s
+        now = step * 0.08
+        wd.record_frame()
+        assert not wd.stalled(now)
+
+
+def test_starvation_watchdog_brief_blip_recovers():
+    """A brief ALSA stutter must not flap the daemon."""
+    wd = aec_bridge._MicStarvationWatchdog(
+        window_sec=10.0, min_frames_per_window=10, max_starved_windows=3,
+    )
+    for step in range(900):
+        now = step * 0.1
+        if now >= 10.0:                  # silent for the first window, then healthy
+            wd.record_frame()
+        assert not wd.stalled(now)
+
+
+def test_starvation_watchdog_disabled_when_max_windows_zero():
+    wd = aec_bridge._MicStarvationWatchdog(max_starved_windows=0)
+    for step in range(1000):
+        assert not wd.stalled(step * 1.0)

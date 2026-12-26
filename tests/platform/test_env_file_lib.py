@@ -1,0 +1,443 @@
+# SPDX-FileCopyrightText: 2026 Jasper Curry
+#
+# SPDX-License-Identifier: Apache-2.0
+
+from __future__ import annotations
+
+import os
+import shlex
+import shutil
+import stat
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from jasper.platform.env_file import read_env_file
+from tests._lock_holder import spawn_lock_holder
+from tests.install_surface import installer_text
+
+
+ROOT = Path(__file__).resolve().parents[2]
+LIB = ROOT / "deploy" / "lib" / "jasper-env-file.sh"
+LIB_CONSUMERS = [
+    ROOT / "deploy" / "bin" / "jasper-apply-airplay-mode",
+    ROOT / "deploy" / "bin" / "jasper-wifi-guardian",
+]
+
+
+def _bash(
+    script: str,
+    *,
+    env: dict[str, str] | None = None,
+    strict: bool = False,
+) -> subprocess.CompletedProcess[str]:
+    run_env = os.environ.copy()
+    if env:
+        run_env.update(env)
+    prelude = "set -euo pipefail\n" if strict else ""
+    return subprocess.run(
+        ["bash", "-c", f'{prelude}source "{LIB}"\n{script}'],
+        check=False,
+        text=True,
+        capture_output=True,
+        env=run_env,
+    )
+
+
+def _quote(value: str) -> str:
+    result = _bash(f"jasper_env_quote_value {shlex.quote(value)}")
+    assert result.returncode == 0, result.stderr
+    return result.stdout
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        # Commas must pass through unescaped.
+        ("hw:CARD=A,DEV=0", "hw:CARD=A,DEV=0"),
+        ("plughw:CARD=Array,DEV=0", "plughw:CARD=Array,DEV=0"),
+        ("stereo:5,6", "stereo:5,6"),
+        ("udp:9876", "udp:9876"),
+        ("127.0.0.1:9891", "127.0.0.1:9891"),
+        ("", "''"),
+        ("has space", "'has space'"),
+        ("semi;colon", "'semi;colon'"),
+        ("it's", '"it\'s"'),
+    ],
+)
+def test_quote_env_value(value: str, expected: str) -> None:
+    assert _quote(value) == expected
+
+
+@pytest.mark.parametrize("value", [
+    "hw:CARD=A,DEV=0", "has space", "it's", "a,b;c d'e", "x=1,y=2 z", "",
+    " leading and trailing ", r"back\slash", "both \"quotes\" and apostrophe's",
+    "'\\\"`$", "'$(touch should-not-exist)`false`$HOME", "'\\n\\t\\q",
+])
+def test_shell_writer_round_trips_through_all_readers(tmp_path: Path, value: str) -> None:
+    env_file = tmp_path / "round.env"
+    result = _bash(f'jasper_env_file_set "{env_file}" KEY {shlex.quote(value)}')
+    assert result.returncode == 0, result.stderr
+    assert read_env_file(str(env_file)) == {"KEY": value}
+    for read in [
+        f'jasper_env_file_get "{env_file}" KEY',
+        f'source "{env_file}"; printf "%s\\n" "$KEY"',
+    ]:
+        result = _bash(read)
+        assert result.returncode == 0, result.stderr
+        assert result.stdout == value + "\n"
+
+
+def test_env_file_set_waits_out_a_concurrent_holder(tmp_path: Path) -> None:
+    env_file = tmp_path / "jasper.env"
+    env_file.write_text("SEED=1\n", encoding="utf-8")
+
+    with spawn_lock_holder(env_file, hold_seconds=0.5, write_back="HOLDER=1\n"):
+        result = _bash(f'jasper_env_file_set "{env_file}" WRITER 2')
+
+    assert result.returncode == 0, result.stderr
+    assert env_file.read_text(encoding="utf-8") == "SEED=1\nHOLDER=1\nWRITER=2\n"
+
+
+def test_env_file_seed_absent_keeps_a_concurrent_holders_value(
+    tmp_path: Path,
+) -> None:
+    """The test for presence must run inside the lock, not before it."""
+    env_file = tmp_path / "aec_mode.env"
+    env_file.write_text("SEED=1\n", encoding="utf-8")
+
+    with spawn_lock_holder(env_file, hold_seconds=0.5, write_back="KEY=1\n"):
+        result = _bash(f'jasper_env_file_seed_absent "{env_file}" 0644 0755 KEY=0')
+
+    assert result.returncode == 0, result.stderr
+    assert env_file.read_text(encoding="utf-8") == "SEED=1\nKEY=1\n"
+
+
+def test_env_file_seed_absent_appends_only_the_keys_the_file_omits(
+    tmp_path: Path,
+) -> None:
+    env_file = tmp_path / "aec_mode.env"
+    env_file.write_text("KEEP=1\nSTATED=operator\n", encoding="utf-8")
+    result = _bash(
+        f'jasper_env_file_seed_absent "{env_file}" 0644 0755 '
+        "STATED=build A=0 B=1"
+    )
+    assert result.returncode == 0, result.stderr
+    assert env_file.read_text(encoding="utf-8") == (
+        "KEEP=1\nSTATED=operator\nA=0\nB=1\n"
+    )
+    assert (env_file.stat().st_mode & 0o777) == 0o644
+
+
+def test_env_file_seed_absent_noop_leaves_the_inode_unchanged(
+    tmp_path: Path,
+) -> None:
+    env_file = tmp_path / "aec_mode.env"
+    env_file.write_text("KEY=1\n", encoding="utf-8")
+    before = env_file.stat().st_ino
+
+    result = _bash(f'jasper_env_file_seed_absent "{env_file}" 0644 0755 KEY=0')
+
+    assert result.returncode == 0, result.stderr
+    assert env_file.stat().st_ino == before
+    assert env_file.read_text(encoding="utf-8") == "KEY=1\n"
+
+
+def test_env_file_seed_absent_reports_a_refused_lock_apart_from_a_failed_write(
+    tmp_path: Path,
+) -> None:
+    """A refused lock is EX_TEMPFAIL (75), not a write failure."""
+    env_file = tmp_path / "aec_mode.env"
+    env_file.write_text("KEEP=1\n", encoding="utf-8")
+    os.mkfifo(tmp_path / f".{env_file.name}.lock")
+
+    result = _bash(f'jasper_env_file_seed_absent "{env_file}" 0644 0755 KEY=0')
+
+    assert result.returncode == 75
+    assert env_file.read_text(encoding="utf-8") == "KEEP=1\n"
+
+
+@pytest.mark.skipif(
+    os.geteuid() == 0, reason="root bypasses the mode bits this asserts"
+)
+def test_env_file_seed_absent_reports_a_failed_write_apart_from_a_refusal(
+    tmp_path: Path,
+) -> None:
+    env_dir = tmp_path / "state"
+    env_dir.mkdir()
+    env_file = env_dir / "aec_mode.env"
+    env_file.write_text("KEEP=1\n", encoding="utf-8")
+    (env_dir / f".{env_file.name}.lock").touch()
+    env_dir.chmod(0o500)
+    try:
+        result = _bash(f'jasper_env_file_seed_absent "{env_file}" 0644 0755 KEY=0')
+    finally:
+        env_dir.chmod(0o700)
+
+    assert result.returncode == 1
+    assert env_file.read_text(encoding="utf-8") == "KEEP=1\n"
+
+
+@pytest.mark.skipif(
+    shutil.which("flock") is None,
+    reason="without flock the lock is refused and the render is never reached",
+)
+@pytest.mark.parametrize("strict", [False, True], ids=["lax", "euo-pipefail"])
+@pytest.mark.parametrize(
+    "call",
+    [
+        'jasper_env_file_set "{path}" KEEP two 0644 0755',
+        'jasper_env_file_unset "{path}" KEEP 0644',
+    ],
+)
+def test_env_file_writers_never_publish_a_truncated_render(
+    tmp_path: Path, call: str, strict: bool
+) -> None:
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    fake_awk = bindir / "awk"
+    fake_awk.write_text("#!/bin/sh\nprintf 'KEE'\nexit 1\n", encoding="utf-8")
+    fake_awk.chmod(0o755)
+    env_file = tmp_path / "outputd.env"
+    env_file.write_text("KEEP=one\n", encoding="utf-8")
+
+    result = _bash(
+        call.format(path=env_file),
+        env={"PATH": f"{bindir}{os.pathsep}{os.environ['PATH']}"},
+        strict=strict,
+    )
+
+    # A refused lock also returns 1, but with no render, so the checks below would prove nothing.
+    assert "event=env_file.lock_failed" not in result.stderr, result.stderr
+    assert (tmp_path / f".{env_file.name}.lock").is_file()
+    assert result.returncode == 1, result.stderr
+    assert env_file.read_text(encoding="utf-8") == "KEEP=one\n"
+    assert list(tmp_path.glob(".KEEP.*")) == []
+
+
+def test_env_lock_path_matches_atomic_io(tmp_path: Path) -> None:
+    from jasper.platform.atomic_io import env_lock_path
+
+    target = tmp_path / "outputd.env"
+    result = _bash(f'jasper_env_lock_path "{target}"')
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == env_lock_path(str(target))
+
+
+@pytest.mark.parametrize(
+    "plant", ["live_symlink", "dangling_symlink", "device_symlink", "fifo"]
+)
+def test_env_file_set_refuses_a_planted_lock(tmp_path: Path, plant: str) -> None:
+    """/var/lib/jasper is group-writable, so a jasper-group process can plant anything at the lock
+    path, and bash has no O_NOFOLLOW."""
+    env_file = tmp_path / "jasper.env"
+    env_file.write_text("A=1\n", encoding="utf-8")
+    victim = tmp_path / "victim"
+    device = Path("/dev/null")
+    device_mode = stat.S_IMODE(device.stat().st_mode)
+    lock = tmp_path / f".{env_file.name}.lock"
+    if plant == "fifo":
+        os.mkfifo(lock)
+    elif plant == "device_symlink":
+        lock.symlink_to(device)
+    else:
+        if plant == "live_symlink":
+            victim.write_text("secret\n", encoding="utf-8")
+            victim.chmod(0o600)
+        lock.symlink_to(victim)
+
+    result = _bash(f'jasper_env_file_set "{env_file}" A 2')
+
+    assert result.returncode == 1
+    assert "reason=not_regular" in result.stderr
+    assert env_file.read_text(encoding="utf-8") == "A=1\n"
+    if plant == "live_symlink":
+        assert victim.read_text(encoding="utf-8") == "secret\n"
+        assert stat.S_IMODE(victim.stat().st_mode) == 0o600
+    elif plant == "device_symlink":
+        assert stat.S_IMODE(device.stat().st_mode) == device_mode
+    elif plant == "dangling_symlink":
+        assert not victim.exists(), "root created the symlink's dangling target"
+
+
+def test_env_file_set_upserts_and_dedupes(tmp_path: Path) -> None:
+    env_file = tmp_path / "jasper.env"
+    env_file.write_text(
+        "JASPER_A=1\nJASPER_B=old\nJASPER_B=older\nJASPER_C=3\n"
+    )
+    result = _bash(f'jasper_env_file_set "{env_file}" JASPER_B new-value')
+    assert result.returncode == 0, result.stderr
+    assert env_file.read_text() == (
+        "JASPER_A=1\nJASPER_B=new-value\nJASPER_C=3\n"
+    )
+
+
+def test_env_file_set_creates_file_with_requested_mode(tmp_path: Path) -> None:
+    env_file = tmp_path / "sub" / "new.env"
+    result = _bash(
+        f'jasper_env_file_set "{env_file}" KEY "v,w" 0640 0750'
+    )
+    assert result.returncode == 0, result.stderr
+    assert env_file.read_text() == "KEY=v,w\n"
+    assert (env_file.stat().st_mode & 0o777) == 0o640
+    assert (env_file.parent.stat().st_mode & 0o777) == 0o750
+
+
+def test_env_file_set_assigns_parent_group_before_publish(tmp_path: Path) -> None:
+    env_file = tmp_path / "sub" / "new.env"
+    env_file.parent.mkdir()
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    chgrp_log = tmp_path / "chgrp.log"
+    fake_chgrp = fake_bin / "chgrp"
+    fake_chgrp.write_text(
+        "#!/usr/bin/env bash\n"
+        "printf '%s\\n' \"$@\" >> \"$JTS_CHGRP_LOG\"\n"
+    )
+    fake_chgrp.chmod(0o755)
+
+    result = _bash(
+        f'PATH="{fake_bin}:$PATH" '
+        f'JTS_CHGRP_LOG="{chgrp_log}" '
+        f'jasper_env_file_set "{env_file}" KEY value 0640 0750'
+    )
+
+    assert result.returncode == 0, result.stderr
+    # First the advisory lock, by descriptor so that a rename cannot redirect the chgrp. Then the
+    # tempfile that becomes the env file.
+    args = chgrp_log.read_text().splitlines()
+    assert args[0] == f"--reference={env_file.parent}"
+    assert args[1].startswith("/dev/fd/")
+    assert args[2] == f"--reference={env_file.parent}"
+    assert args[3].startswith(str(env_file.parent / ".KEY."))
+
+
+def test_env_file_set_preserves_existing_ownership_before_rename(
+    tmp_path: Path,
+) -> None:
+    env_file = tmp_path / "jasper.env"
+    env_file.write_text("A=1\n")
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    chown_log = tmp_path / "chown.log"
+    fake_chown = fake_bin / "chown"
+    fake_chown.write_text(
+        "#!/usr/bin/env bash\n"
+        "printf '%s\\n' \"$@\" >> \"$JTS_CHOWN_LOG\"\n"
+    )
+    fake_chown.chmod(0o755)
+    chgrp_log = tmp_path / "chgrp.log"
+    fake_chgrp = fake_bin / "chgrp"
+    fake_chgrp.write_text(
+        "#!/usr/bin/env bash\n"
+        "printf '%s\\n' \"$@\" >> \"$JTS_CHGRP_LOG\"\n"
+    )
+    fake_chgrp.chmod(0o755)
+
+    result = _bash(
+        f'PATH="{fake_bin}:$PATH" '
+        f'JTS_CHOWN_LOG="{chown_log}" '
+        f'JTS_CHGRP_LOG="{chgrp_log}" '
+        f'jasper_env_file_set "{env_file}" A 2 0640 0755'
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert env_file.read_text() == "A=2\n"
+    args = chown_log.read_text().splitlines()
+    assert args[0] == f"--reference={env_file}"
+    assert args[1].startswith(str(env_file.parent / ".A."))
+    assert args[1] != str(env_file)
+    chgrp_args = chgrp_log.read_text().splitlines()
+    assert chgrp_args[0] == f"--reference={env_file.parent}"
+    assert chgrp_args[1].startswith("/dev/fd/"), chgrp_args
+    assert len(chgrp_args) == 2, "the rewrite must keep the file's own group"
+
+
+@pytest.mark.parametrize(
+    ("initial", "key", "expected"),
+    [
+        pytest.param(
+            "KEEP=1\nDROP=stale\nKEEP2=2\n",
+            "DROP",
+            "KEEP=1\nKEEP2=2\n",
+            id="removes_key",
+        ),
+        pytest.param(
+            "DROP=a\nKEEP=1\nDROP=b\n",
+            "DROP",
+            "KEEP=1\n",
+            id="removes_all_duplicate_lines",
+        ),
+        pytest.param(
+            "KEEP=1\n", "MISSING", "KEEP=1\n", id="noop_when_key_absent"
+        ),
+    ],
+)
+def test_env_file_unset_removes_key(
+    tmp_path: Path, initial: str, key: str, expected: str
+) -> None:
+    env_file = tmp_path / "outputd.env"
+    env_file.write_text(initial)
+    result = _bash(f'jasper_env_file_unset "{env_file}" {key}')
+    assert result.returncode == 0, result.stderr
+    assert env_file.read_text() == expected
+    assert f"{key}=" not in env_file.read_text()
+
+
+def test_env_file_unset_noop_when_file_absent(tmp_path: Path) -> None:
+    env_file = tmp_path / "absent.env"
+    result = _bash(f'jasper_env_file_unset "{env_file}" KEY')
+    assert result.returncode == 0, result.stderr
+    assert not env_file.exists()
+
+
+@pytest.mark.parametrize(
+    "body,expected",
+    [
+        ("WANT=plain\n", "plain"),
+        # The last assignment wins, as in read_stash.
+        ("WANT=first\nOTHER=x\nWANT=last\n", "last"),
+        ("WANT='pass word'\n", "pass word"),
+        ('WANT="pass word"\n', "pass word"),
+        # `#` is a legal PSK character, not a comment introducer mid-line.
+        ("WANT=hash#tag\n", "hash#tag"),
+        # Nothing is evaluated.
+        ("WANT=$(id)`x`;rm -rf /\n", "$(id)`x`;rm -rf /"),
+        ("# WANT=commented\nOTHER=x\n", None),
+        ("OTHER=x\n", None),
+    ],
+)
+def test_env_file_get(tmp_path: Path, body: str, expected: str | None) -> None:
+    env_file = tmp_path / "stash.env"
+    env_file.write_text(body)
+    result = _bash(f'jasper_env_file_get "{env_file}" WANT')
+    if expected is None:
+        assert result.returncode == 1
+        assert result.stdout == ""
+    else:
+        assert result.returncode == 0, result.stderr
+        assert result.stdout == expected + "\n"
+
+
+def test_env_file_get_missing_file_returns_one(tmp_path: Path) -> None:
+    result = _bash(f'jasper_env_file_get "{tmp_path / "absent.env"}" WANT')
+    assert result.returncode == 1
+    assert result.stdout == ""
+
+
+def test_lib_consumers_prefer_script_dir_sibling_lib() -> None:
+    """install_alsa runs before the support_files step publishes the installed copy."""
+    sibling = '"${SCRIPT_DIR}/../lib/jasper-env-file.sh"'
+    installed = "/usr/local/lib/jasper/jasper-env-file.sh"
+    for script in LIB_CONSUMERS:
+        text = script.read_text()
+        body = text[text.index("load_env_file_lib() {"):]
+        assert body.index(sibling) < body.index(installed), script.name
+
+
+def test_install_sh_installs_env_file_lib() -> None:
+    install_sh = installer_text()
+    assert "deploy/lib/jasper-env-file.sh" in install_sh
+    assert "/usr/local/lib/jasper/jasper-env-file.sh" in install_sh

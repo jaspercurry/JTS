@@ -64,7 +64,7 @@ from jasper.audio_measurement.mic.wired_capture import WiredCaptureAnswer
 
 from tests.active_speaker_fixtures import empty_protection, epique_preset
 from tests.output_topology_fixtures import saved_group, saved_hardware, saved_topology
-from tests.test_active_speaker_profile import _two_way_preset
+from tests.active_speaker.declaration.test_active_speaker_profile import _two_way_preset
 from jasper.active_speaker.declaration.crossover_section import CrossoverSection, sections_by_role
 from jasper.active_speaker.graph.branch_chain import crossover_response_db
 
@@ -784,7 +784,7 @@ def _jasper_modules_binding(symbol: str, value: Any):
 @pytest.fixture(autouse=True)
 def _production_host_seams(monkeypatch, tmp_path):
     from jasper.active_speaker.run import preflight_facts
-    from tests.test_preflight import ready_facts
+    from tests.active_speaker.run.test_preflight import ready_facts
 
     fake_program_baselines(monkeypatch)
     monkeypatch.setattr(preflight_facts, "read_preflight_facts", lambda plan, **kw: ready_facts(plan))

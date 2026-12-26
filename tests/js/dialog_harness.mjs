@@ -5,7 +5,7 @@
 // Exercises a JTS dialog implementation against a minimal DOM shim, simulating
 // the <dialog> `close` event that headless Chrome won't fire — so the
 // Promise-resolve contract of jtsConfirm/jtsAlert gets real automated coverage.
-// Driven by tests/test_dialog_helper.py against the canonical ES module
+// Driven by tests/web/test_dialog_helper.py against the canonical ES module
 // (deploy/assets/shared/js/dialog.js).
 // Prints one JSON line of observations.
 //

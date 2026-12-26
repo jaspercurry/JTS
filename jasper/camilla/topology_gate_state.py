@@ -21,7 +21,7 @@ from jasper.platform import park_record
 
 #: Must equal ``GATE_STATE``'s default in
 #: ``deploy/bin/jasper-camilla-topology-gate``. Pinned against that script by
-#: ``tests/test_camilla_topology_gate_script.py``.
+#: ``tests/camilla/test_camilla_topology_gate_script.py``.
 DEFAULT_STATE_PATH = "/run/jasper-camilla-topology-gate.state"
 
 

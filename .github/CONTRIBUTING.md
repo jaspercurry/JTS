@@ -121,7 +121,7 @@ blockers fixed before merge
 - **CI lanes.** `ci` is an always-reported aggregate that fails closed. It
   covers the lane that `scripts/ci-classify.py` selects: `docs` for a change of
   documents only, otherwise the full farm. That script owns the rule.
-- **Adding a test that reads a doc?** `tests/test_ci_classifier.py`'s docs
+- **Adding a test that reads a doc?** `tests/repo/test_ci_classifier.py`'s docs
   guard auto-discovers any test whose source names or globs a `*.md` path and
   fails until it is registered in `DOCS_TEST_FILES`. The guard is a subset
   assertion, so over-registering is safe. A reader that reaches a document

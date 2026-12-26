@@ -1,0 +1,178 @@
+# SPDX-FileCopyrightText: 2026 Jasper Curry
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""Lock down the jasper-outputd service shape."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from jasper.fanin.tts_routing import (
+    FANIN_TTS_SOCKET,
+    OUTPUTD_TTS_SOCKET_ENV,
+    VOICE_TTS_SOCKET_ENV,
+)
+from tests.install_surface import installer_text
+from tests.systemd_unit_helpers import (
+    assignments_for as _assignments_for,
+    value_for as _value_for,
+    values_for as _values_for,
+)
+
+
+REPO = Path(__file__).resolve().parents[2]
+UNIT_PATH = REPO / "deploy" / "systemd" / "jasper-outputd.service"
+VOICE_UNIT_PATH = REPO / "deploy" / "systemd" / "jasper-voice.service"
+
+
+def _read_unit() -> str:
+    return UNIT_PATH.read_text()
+
+
+def test_outputd_unit_file_exists():
+    assert UNIT_PATH.exists()
+
+
+def test_outputd_unit_is_notify_and_watchdog_managed():
+    unit = _read_unit()
+    assert _value_for(unit, "Type") == "notify"
+    assert _value_for(unit, "WatchdogSec") == "30s"
+
+
+def test_outputd_unit_blocks_every_start_while_config_fault_is_parked():
+    unit = _read_unit()
+    assert _values_for(unit, "ConditionPathExists") == (
+        "!/run/jasper-outputd-failure-reconcile.park",
+    )
+
+
+def test_outputd_starts_before_camilla_for_local_pipe_reader():
+    unit = _read_unit()
+
+    assert "jasper-camilla.service" not in _values_for(unit, "After")
+    assert "jasper-fanin.service" not in _values_for(unit, "After")
+    assert "jasper-camilla.service" in _values_for(unit, "Before")
+
+
+def test_outputd_unit_has_audio_realtime_shape():
+    unit = _read_unit()
+    assert _value_for(unit, "Slice") == "jts-audio.slice"
+    assert _value_for(unit, "LimitMEMLOCK") == "infinity"
+    assert _value_for(unit, "CPUSchedulingPolicy") == "fifo"
+    assert _value_for(unit, "CPUSchedulingPriority") == "35"
+    # G4: every FIFO unit caps RT-thread runaway so a spinning thread can't
+    # starve PID 1 and trip the hardware watchdog into a reboot. outputd owns
+    # the DAC write loop at the top FIFO priority (35), so this bound matters
+    # most here.
+    assert _value_for(unit, "LimitRTTIME") == "200000"
+
+
+def test_outputd_unit_runtime_and_exec_paths():
+    unit = _read_unit()
+    assert _values_for(unit, "RuntimeDirectory") == ("jasper-outputd",)
+    assert _value_for(unit, "RuntimeDirectoryPreserve") == "restart"
+    assert _assignments_for(unit, "ExecStart") == (
+        "/opt/jasper/bin/jasper-outputd",
+    )
+    assert _assignments_for(unit, "ExecStopPost") == (
+        "-/usr/local/sbin/jasper-outputd-failure-reconcile",
+    )
+    assert OUTPUTD_TTS_SOCKET_ENV not in unit
+    for expected in [
+        'Environment="JASPER_OUTPUTD_BACKEND=alsa"',
+        'Environment="JASPER_OUTPUTD_CONTROL_SOCKET=/run/jasper-outputd/control.sock"',
+    ]:
+        assert expected in unit
+    read_write = " ".join(
+        line.split("=", 1)[1]
+        for line in unit.splitlines()
+        if line.strip().startswith("ReadWritePaths=")
+    )
+    assert "/var/lib/jasper" in read_write
+    assert "/run/jasper-outputd" in read_write
+
+
+def test_the_unit_does_not_pin_the_dac_buffer_over_the_operator_seam():
+    """systemd applies env in FILE ORDER and a later line wins."""
+    unit = _read_unit()
+
+    assert 'Environment="JASPER_OUTPUTD_DAC_BUFFER_FRAMES=' not in unit
+    assert unit.index("EnvironmentFile=/etc/jasper/jasper.env") < unit.index(
+        "EnvironmentFile=-/var/lib/jasper/outputd.env"
+    )
+
+
+def test_install_builds_installs_and_enables_outputd():
+    install_sh = installer_text()
+    assert "build_install_jasper_outputd" in install_sh
+    assert "/opt/jasper/bin/jasper-outputd" in install_sh
+    assert "deploy/systemd/jasper-outputd.service" in install_sh
+    assert "systemctl restart jasper-outputd.service" in install_sh
+    assert "jasper-outputd STATUS probe failed" in install_sh
+    restart_block = install_sh.split("_start_core_graph_units() {", 1)[1].split(
+        "\n}", 1
+    )[0]
+    assert restart_block.index(
+        "park_audio_clients_for_core_graph_restart"
+    ) < restart_block.index(
+        "jasper-audio-hardware-reconcile --reason install"
+    )
+    assert restart_block.index(
+        "jasper-audio-hardware-reconcile --reason install"
+    ) < restart_block.index("require_outputd_ready")
+    assert restart_block.index("require_outputd_ready") < restart_block.index(
+        "reconcile_sound_dsp_state"
+    )
+
+
+def test_install_reloads_audio_udev_rules_without_synthetic_hotplug():
+    install_sh = installer_text()
+
+    assert "reload_audio_recovery_udev_rules_for_install" in install_sh
+    assert "pin_attached_apple_dongle_power_control" in install_sh
+    assert "udevadm control --reload-rules" in install_sh
+    assert 'printf \'on\\n\' 2>/dev/null > "${control}"' in install_sh
+    assert "udevadm trigger --action=add --subsystem-match=sound" not in install_sh
+    assert "udevadm trigger --action=add --subsystem-match=usb" not in install_sh
+
+
+def test_voice_unit_routes_tts_to_fanin_pre_dsp_on_mainline():
+    unit = VOICE_UNIT_PATH.read_text()
+    after = set(_values_for(unit, "After"))
+    assert {
+        "jasper-fanin.service",
+        "jasper-camilla.service",
+        "jasper-outputd.service",
+        "network-online.target",
+        "jasper-accessory-reconcile.service",
+    } <= after
+    assert "jasper-fanin.service" in _values_for(unit, "Wants")
+    assert "jasper-outputd.service" in _values_for(unit, "Wants")
+    assert "jasper-accessory-reconcile.service" in _values_for(unit, "Wants")
+    assert f'Environment="{VOICE_TTS_SOCKET_ENV}={FANIN_TTS_SOCKET}"' in unit
+    assert "EnvironmentFile=-/var/lib/jasper/tts.env" not in unit
+
+
+def test_every_config_fault_parks_on_the_code_the_unit_calls_clean():
+    """The join this file owns."""
+    # lazy: import cost — jasper.voice.wake_loop pulls numpy/onnx, and every
+    # other test in this file reads unit files only.
+    from jasper.voice.wake_loop import (
+        VOICE_PROVIDER_NOT_CONFIGURED_EXIT,
+        VOICE_STARTUP_CONFIG_ERROR_EXIT,
+    )
+
+    unit = VOICE_UNIT_PATH.read_text()
+    for code in {VOICE_PROVIDER_NOT_CONFIGURED_EXIT, VOICE_STARTUP_CONFIG_ERROR_EXIT}:
+        assert str(code) in _values_for(unit, "SuccessExitStatus")
+        assert str(code) in _values_for(unit, "RestartPreventExitStatus")
+
+
+def test_voice_unit_has_stage2_memory_high_throttle():
+    """Stage 2 memory bound. MemoryHigh (throttle) not MemoryMax (kill) —
+    voice is the most-protected daemon and must never be cgroup-killed
+    outright; value sized ~2.5x the daemon's steady-state footprint."""
+    unit = VOICE_UNIT_PATH.read_text()
+    assert _value_for(unit, "MemoryHigh") == "256M"
+    assert _value_for(unit, "MemoryMax") is None

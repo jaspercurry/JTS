@@ -11,7 +11,7 @@
 // sources with nothing of their own to export, as a constructed Function.
 //
 // Not a test suite: the underscore prefix keeps this out of the
-// `crossover_*_test.mjs` glob (tests/test_crossover_wizard_js.py) and every
+// `crossover_*_test.mjs` glob (tests/active_speaker/run/test_crossover_wizard_js.py) and every
 // hardcoded per-file pytest wrapper. scripts/check-js-syntax.sh's
 // `tests/js/*.mjs` sweep still syntax-checks it, which is fine — this
 // module has no side effects at import time.

@@ -206,7 +206,7 @@ def check_grouping() -> CheckResult:
 # string. So this resolves the name AND dlopen()s the ioplug while it touches no
 # ring file, takes no writer flock and stamps no pid, which makes it safe against
 # a LIVE bond. `_jts_ring_pcm_resolves` in the audio_runtime domain is not: it runs
-# `aplay`/`arecord`, which reach `prepare`. `tests/test_grouping_ring_observability.py`
+# `aplay`/`arecord`, which reach `prepare`. `tests/route/test_grouping_ring_observability.py`
 # pins the attach-site claim against the C source.
 #
 # In a CHILD interpreter: `snd_pcm_open` dlopens plugin code, and a fault in it

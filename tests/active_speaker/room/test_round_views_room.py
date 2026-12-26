@@ -1,0 +1,461 @@
+# SPDX-FileCopyrightText: 2026 Jasper Curry
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""Room medians and capture selection."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import replace
+from pathlib import Path
+from unittest.mock import patch
+
+import numpy as np
+import pytest
+
+from jasper.active_speaker.room import views as room_views
+from jasper.active_speaker.rounds.bank import _bookkeeping
+from jasper.active_speaker.rounds.packet import write_round_packet
+from tests.active_speaker.drivers.test_speaker_fit import speaker_round as speaker_round
+from jasper.active_speaker.rounds.prescription.contract import prescription_contracts
+from jasper.active_speaker.tune.applied import BASELINE_PROFILE_KIND, SCHEMA_VERSION
+from jasper.active_speaker.tune.applied_record import recomposition_snapshot_for
+from jasper.active_speaker.tune.compile import MeasurementGraphProfile
+from jasper.active_speaker.takes.round_inputs import take_artifact_path
+from jasper.active_speaker.takes.index import measurement_documents
+from tests.run_manifest_fixture import manifest_set, write_manifest
+from jasper.active_speaker.takes.round_inputs import prescription_sources, round_artifact_dir, round_inputs
+from jasper.audio_measurement.evidence_reasons import REASON_TOO_FEW_POSITIONS, EvidenceUnavailable
+from jasper.audio_measurement.response.room_boundary import (
+    ROOM_BOUNDARY_DEFAULT_HZ,
+    ROOM_BOUNDARY_MAX_HZ,
+    ROOM_BOUNDARY_MIN_HZ,
+    room_ceiling_hz,
+)
+from jasper.cli import tune_document
+from jasper.cli._refusal import EXIT_REFUSED, EXIT_UNREADABLE
+from jasper.active_speaker.rounds.bookkeeping import run_bookkeeping
+from jasper.audio_measurement.evidence_reasons import REASON_UNREADABLE
+from jasper.cli import tune
+from jasper.active_speaker.rounds.view_builders import REFUSE_NO_SEAT_TAKES
+from jasper.active_speaker.takes.round_inputs import resolve_set
+from jasper.active_speaker.room.selection import select_seat_takes
+from jasper.active_speaker.room.prescription import read_room_median, read_room_prescription
+from jasper.active_speaker.room.grade import grade_room_median
+from jasper.active_speaker.room import limits as room_limits
+from jasper.audio_measurement.geometry.rig import DeclaredGeometry, boundary_prior
+from tests.active_speaker.rear.test_active_speaker_audition import _applied_profile
+from tests.active_speaker.tune.test_active_speaker_measured_crossover_candidate import _candidate
+from tests.active_speaker_fixtures import _active_topology, mono_output_topology
+from tests.active_speaker.tune.test_active_speaker_baseline_profile import _ROOM_CORRECTION
+from tests.active_speaker.room.test_crossover_v2_room_prescription import _document
+from tests.crossover_v2_banked_round import SEAT_GRID_HZ, bank_measure_round, bank_seat_round, located_calls
+from jasper.active_speaker.diagnosis.view_catalog import PROG
+from tests.room_median_fixture import analyzed_room_documents as analyzed_room_documents
+
+_QUIET_HZ = 200.0
+
+
+def _bump(centre_hz: float, depth_db: float) -> np.ndarray:
+    return depth_db * np.exp(-0.5 * (np.log2(SEAT_GRID_HZ / centre_hz) / 0.12) ** 2)
+
+
+def _cube() -> list[np.ndarray]:
+    return [
+        np.full(SEAT_GRID_HZ.shape, -30.0) + i + _bump(63.0, -8.0)
+        + (_bump(100.0, 6.0) if i < 3 else 0.0)
+        for i in range(7)
+    ]
+
+
+def _run(capsys: pytest.CaptureFixture[str], argv: list[str]) -> dict:
+    assert tune.main(["view", *argv]) == 0
+    return json.loads(capsys.readouterr().out)
+
+
+@pytest.fixture
+def room_round(tmp_path):
+    root = bank_seat_round(tmp_path, magnitudes_db=_cube())
+    session = round_inputs(root).session_dir
+    group = manifest_set([(row.path, record) for row, record in measurement_documents(session)])
+    write_manifest(root, program="room", groups=[{**group, "base": True}])
+    profile = _applied_profile(_active_topology("mono", "active_2_way"))
+    profile.update(kind=BASELINE_PROFILE_KIND, artifact_schema_version=SCHEMA_VERSION)
+    profile["recomposition_snapshot"]["room_correction"] = _ROOM_CORRECTION
+    (root / "applied-profile.json").write_text(json.dumps(profile))
+    return root
+
+
+@pytest.mark.parametrize("n_positions,sufficient,reason", [
+    (1, False, REASON_TOO_FEW_POSITIONS), (2, True, ""), (3, True, ""),
+])
+def test_room_views_disclose_spatial_support(tmp_path, capsys, n_positions, sufficient, reason):
+    round_dir = bank_seat_round(tmp_path, magnitudes_db=_cube()[:n_positions])
+    support = {"n_positions": n_positions, "sufficient": sufficient, "reason": reason}
+    median = _run(capsys, ["room", "--round", str(round_dir)])
+    doc = json.loads((round_dir / "room.json").read_text())["median"]
+
+    assert median["spatial_support"] == doc["spatial_support"] == support
+    at = int(np.argmin(np.abs(np.asarray(doc["freqs_hz"]) - _QUIET_HZ)))
+    assert doc["median_db"][at] == pytest.approx(-30.0 + (n_positions - 1) / 2)
+    if sufficient:
+        assert isinstance(doc["spread_db"][at], float)
+        assert doc["spread_db"][at] == pytest.approx(np.std(np.arange(n_positions)))
+    else:
+        assert doc["spread_db"] is None
+
+
+@pytest.mark.parametrize("floor_hz", [20.0, 30.0, 60.0, 120.0, 150.0])
+@pytest.mark.parametrize("n_positions", [1, 3])
+def test_room_band_follows_coverage_and_support_counts_positions(tmp_path, floor_hz, n_positions):
+    round_dir = bank_seat_round(tmp_path, magnitudes_db=_cube()[:n_positions])
+    inputs = round_inputs(round_dir)
+    selected = select_seat_takes(inputs.session_dir)
+    takes = tuple(replace(take, band_hz=(floor_hz, take.band_hz[1])) for take in selected.takes)
+    room = room_views.room_document(
+        takes, set_id="base", evidence=selected.evidence,
+        applied_profile_path=None, geometry_path=None, manifest={},
+    )
+    document = room["median"]
+
+    support = {"n_positions": n_positions, "sufficient": n_positions > 1,
+               "reason": "" if n_positions > 1 else REASON_TOO_FEW_POSITIONS}
+    assert document["freqs_hz"][0] == document["coverage_hz"][0] == floor_hz
+    assert document["spatial_support"] == support
+    freqs = np.asarray(document["freqs_hz"])
+    band = (freqs >= floor_hz) & (freqs < document["ceiling_hz"])
+    assert "spread_rms_db" not in document
+    assert room["spread_rms_db"] == (
+        pytest.approx(np.sqrt(np.mean(np.asarray(document["spread_db"])[band] ** 2)))
+        if n_positions > 1 else None)
+    median = read_room_median(document)
+    assert median.coverage_hz == pytest.approx(document["coverage_hz"])
+    bands = grade_room_median(median).bands
+    assert [band.lo_hz for band in bands] == [floor_hz, *(split for split in (60.0, 120.0) if split > floor_hz)]
+    assert all(band.n_bins > 0 for band in bands)
+
+
+def test_a_round_with_no_seat_takes_is_refused_by_name(tmp_path: Path, capsys) -> None:
+    round_dir = bank_measure_round(tmp_path)
+
+    code = tune.main(["view", "room", "--round", str(round_dir)])
+
+    assert code == EXIT_REFUSED
+    assert json.loads(capsys.readouterr().out)["code"] == REFUSE_NO_SEAT_TAKES
+
+
+@pytest.mark.parametrize("trusted_floor_hz,ceiling_hz", [
+    (None, ROOM_BOUNDARY_DEFAULT_HZ), (150.0, ROOM_BOUNDARY_MIN_HZ),
+    (325.0, 325.0), (1000.0, ROOM_BOUNDARY_MAX_HZ),
+])
+def test_the_ceiling_is_the_trusted_floor_clamped(trusted_floor_hz, ceiling_hz) -> None:
+    """ADR-0256 rule 1, at the module that owns the bounds."""
+    assert room_ceiling_hz(trusted_floor_hz) == ceiling_hz
+
+
+@pytest.mark.parametrize("floor_hz,ceiling_hz", [
+    (None, ROOM_BOUNDARY_DEFAULT_HZ), (357.1, 357.1), (900.0, ROOM_BOUNDARY_MAX_HZ),
+])
+def test_the_ceiling_is_the_applied_tunes_trusted_floor_else_the_disclosed_fallback(
+    tmp_path, capsys, floor_hz, ceiling_hz,
+) -> None:
+    """ADR-0256 rule 1, ADR-0424: the room layer stops at the trusted floor the
+    apply's snapshot carries, clamped; with none it stops at the default and says why."""
+    round_dir = bank_seat_round(tmp_path)
+    candidate = _candidate(exclusion_evidence={} if floor_hz is None else {"trusted_floor_hz": floor_hz})
+    snapshot = recomposition_snapshot_for(candidate, design_draft={}, declaration=MeasurementGraphProfile(
+        candidate.source_preset, mono_output_topology(), {}, "null", {}))
+    (round_dir / "applied-profile.json").write_text(json.dumps({
+        "artifact_schema_version": SCHEMA_VERSION, "kind": BASELINE_PROFILE_KIND, "status": "applied",
+        "recomposition_snapshot": snapshot}))
+
+    ceiling = json.loads(Path(_run(capsys, ["room", "--round", str(round_dir)])["out"]).read_text())["ceiling"]
+
+    provenance = ceiling.pop("provenance")
+    reason = provenance.pop("reason")
+    assert ceiling == {"hz": ceiling_hz}
+    assert provenance == {"ceiling_hz": ceiling_hz, "trusted_floor_hz": floor_hz,
+                          "ceiling_source": "fallback" if floor_hz is None else "applied_candidate",
+                          "clamp_hz": [ROOM_BOUNDARY_MIN_HZ, ROOM_BOUNDARY_MAX_HZ]}
+    assert bool(reason) is (floor_hz is None)
+
+
+def test_room_views_accept_explicit_arm_positions_and_exclude_speaker_takes(tmp_path, capsys):
+    round_dir = bank_seat_round(tmp_path)
+    root = round_inputs(round_dir).session_dir
+    seats = [(row, record) for row, record in measurement_documents(root) if record.get("pose_kind") == "seat"]
+    for index, (row, record) in enumerate(seats):
+        record.update(pose_kind="bearing", position_deg=[0, -20, 20][index % 3],
+                      mark_distance_m=1.0, measurement_purpose="room" if index < 3 else "speaker")
+        record.pop("seat_offset_m")
+        take_artifact_path(root, row.path).write_text(json.dumps(record))
+    write_manifest(round_dir, program="room")
+    _run(capsys, ["room", "--round", str(round_dir)])
+    result = json.loads((round_dir / "room.json").read_text())["median"]
+    assert result["n_positions"] == 3
+    assert result["window"] == "ungated"
+    assert "pose_kind" not in result["evidence"]["basis"]
+    assert len(set(result["evidence"]["pose_keys"])) == 3
+
+
+@pytest.mark.parametrize("view", ["room", "room-grade", "bookkeeping"])
+def test_room_views_analyze_wired_takes_without_banked_curves(tmp_path, capsys, analyzed_room_documents, view):
+    root = bank_seat_round(tmp_path, magnitudes_db=_cube()[:3])
+    bundle = round_inputs(root).session_dir
+    takes = list(analyzed_room_documents.side_effect(bundle))
+    for take, bearing in zip(takes, (0, -20, 20)):
+        record = take.document()
+        record.update(pose_kind="bearing", position_deg=bearing, mark_distance_m=1.0,
+                      measurement_purpose="room")
+        record.pop("seat_offset_m")
+        (bundle / take.record_path).write_text(json.dumps({**record, "curves": []}))
+    write_manifest(root, program="room")
+    analyzed_room_documents.side_effect = lambda *args, **kwargs: iter(takes)
+    if view == "bookkeeping":
+        for verb in ("room", "room-grade"):
+            result = run_bookkeeping(verb, root)
+            assert result["status"] == "written"
+            assert result["n_positions"] == 3
+    else:
+        if view == "room-grade":
+            _run(capsys, ["room", "--round", str(root)])  # room-grade grades the document the room view writes
+        assert _run(capsys, [view, "--round", str(root)])["n_positions"] == 3
+    median = json.loads((root / "room.json").read_text())["median"]
+    assert median["n_positions"] == 3
+    assert set(median["evidence"]["pose_keys"]) == {
+        "az+0.00_el+0.00_d+1.00", "az-20.00_el+0.00_d+1.00", "az+20.00_el+0.00_d+1.00",
+    }
+    assert all(not record["curves"] for _, record in measurement_documents(bundle))
+
+
+@pytest.mark.parametrize("view", ["room", "room-grade", "bookkeeping"])
+@pytest.mark.parametrize("code", [
+    "measurement_capture_identity_mismatch", "measurement_program_manifest_missing",
+    "measurement_analysis_program_unsupported",
+])
+def test_room_analysis_refusals_name_their_code(tmp_path, capsys, analyzed_room_documents, view, code):
+    root = bank_seat_round(tmp_path)
+    analyzed_room_documents.side_effect = EvidenceUnavailable(code, {})
+    if view == "bookkeeping":
+        result = run_bookkeeping("room", root)
+        assert (result["status"], result["reason"]) == ("unavailable", code)
+    elif view == "room":
+        assert tune.main(["view", view, "--round", str(root)]) == EXIT_REFUSED
+        assert json.loads(capsys.readouterr().out)["code"] == code
+    else:
+        tune.main(["view", "room", "--round", str(root)])  # the room view refuses, so no document is written to grade
+        capsys.readouterr()
+        assert tune.main(["view", view, "--round", str(root)]) == EXIT_UNREADABLE
+        result = json.loads(capsys.readouterr().out)
+        assert (result["status"], result["code"]) == ("unreadable", REASON_UNREADABLE)
+    assert not (root / "room.json").exists()
+
+
+@pytest.mark.parametrize("geometry,walls,boundary_reason", [
+    (None, {}, "geometry_undeclared"),
+    ({}, {}, "walls_undeclared"),
+    ({"cabinet_back_wall_m": 0.2}, {}, "front_baffle_geometry_undeclared"),
+    ({"cabinet_back_wall_m": 0.2, "side_wall_m": 1.4}, {"side": 1.4}, "front_baffle_geometry_undeclared"),
+    ({"cabinet_back_wall_m": 0.2, "cabinet_depth_m": 0.3, "toe_in_degrees": 0}, {"front": 0.5}, ""),
+])
+def test_room_document_sections_and_owners(room_round, capsys, geometry, walls, boundary_reason):
+    root = room_round
+    if geometry is not None:
+        DeclaredGeometry(speaker_height_m=0.84, mic_height_m=0.84, distance_m=1.0,
+                         **geometry).save(root / "declared-geometry.json")
+    inputs = round_inputs(root)
+    selected = resolve_set(inputs)
+    with patch.object(room_views, "applied_profile_source", wraps=room_views.applied_profile_source) as source:
+        result = _run(capsys, ["room", "--round", str(root), "--set", selected.set_id])
+    source.assert_called_once_with(inputs.applied_profile_path)
+    document = json.loads(Path(result["out"]).read_text())
+    assert set(document) == {"ceiling", "median", "spread_rms_db", "limits", "incumbent",
+                             "boundary", "boundary_reason", "incumbent_reason", "room_median_sha256", "admit_boost",
+                             "schema"}
+    median = document["median"]
+    selection = select_seat_takes(inputs.session_dir, take_ids=selected.selected_ids,
+                                  basis=selected.capture_basis)
+    assert median == {**room_views.room_median(selection.takes, room_views.room_ceiling(None)),
+                      "set_id": selected.set_id, "evidence": selection.evidence}
+    value = read_room_median(median)
+    assert document["limits"] == {
+        "cut_floor_db": room_limits.cut_floor_db(value.spread_db, value.freqs_hz, value.ceiling_hz).tolist(),
+        "boost_cap_db": room_limits.boost_cap_db(value.freqs_hz, value.ceiling_hz).tolist(),
+    }
+    bounds = prescription_contracts(room_median=median)["room"]["advisory_thresholds"]
+    assert document["admit_boost"] == bounds["admit_boost"]
+    assert {key: bounds[key] for key in document["limits"]} == document["limits"]
+    assert document["incumbent"]["round_id"] == _ROOM_CORRECTION["basis"]["round_id"]
+    assert document["incumbent"]["room_median_sha256"] == _ROOM_CORRECTION["basis"]["room_median_sha256"]
+    assert document["incumbent_reason"] == result["incumbent_reason"] == ""
+    assert document["ceiling"]["hz"] == median["ceiling_hz"]
+    if walls:
+        expected = {"advisory": True, **boundary_prior(value.freqs_hz, walls=walls)}
+        if "cabinet_back_wall_m" in geometry:
+            expected["geometry"] = {"speaker_height_m": 0.84, "mic_height_m": 0.84, "distance_m": 1.0, **geometry}
+            expected["front_reference"] = "front_panel_centre" if "front" in walls else None
+        assert document["boundary"] == expected
+    else:
+        assert document["boundary"] is None
+    assert document["boundary_reason"] == boundary_reason
+    assert not {"freqs_hz", "median_db", "positions"} & result.keys()
+    assert isinstance(result["features"], int)
+    room, = (call for call in located_calls(root, set_id=selected.set_id) if call["tool"] == f"{PROG} room")
+    assert (room["out"].is_file(), str(room["out"])) == (True, result["out"])
+
+
+@pytest.mark.parametrize("matches,reason", [
+    (0, "room_incumbent_set_unavailable"), (2, "room_incumbent_set_ambiguous"),
+])
+def test_room_without_an_incumbent_discloses_null_and_reason(room_round, capsys, matches, reason):
+    groups = [{"set_id": str(index), "base": True, "capture_basis": {}, "takes": []}
+              for index in range(matches)]
+    inputs = round_inputs(room_round)
+    selection = select_seat_takes(inputs.session_dir)
+    document = room_views.room_document(
+        selection.takes, set_id="candidate", evidence=selection.evidence,
+        applied_profile_path=inputs.applied_profile_path, geometry_path=None, manifest={"sets": groups},
+    )
+    assert document["incumbent"] is document["boundary"] is None
+    assert document["incumbent_reason"] == reason
+    assert document["boundary_reason"] == "geometry_undeclared"
+    (room_round / "room.json").write_text(json.dumps(document))
+    answer = _run(capsys, ["room-grade", "--round", str(room_round)])
+    assert answer["incumbent"] is None
+    assert answer["incumbent_reason"] == reason
+
+
+@pytest.mark.parametrize("bases", [1, 2])
+@pytest.mark.parametrize("timing", [False, True])
+def test_incumbent_room_requires_one_base(bases, timing):
+    groups = [{"set_id": f"base-{i}", "base": True, "capture_basis": {"candidate_id": "38395a08"}} for i in range(bases)]
+    if timing:
+        groups.append({"set_id": "timing", "base": True, "capture_basis": {"graph_scope": "timing"}})
+    groups.append({"set_id": "trial", "base": False, "capture_basis": {"candidate_id": "trial"}})
+    incumbent, reason = room_views.incumbent_room(
+        {"source": {"measured_candidate_fingerprint": "another-fingerprint"}}, {"sets": groups}, set_id="trial")
+    assert incumbent == ({"set_id": "base-0", "round_id": None, "room_median_sha256": None} if bases == 1 else None)
+    assert reason == ("" if bases == 1 else "room_incumbent_set_ambiguous")
+
+
+def test_room_grade_never_grades_a_set_against_itself(room_round, capsys):
+    inputs = round_inputs(room_round)
+    own = resolve_set(inputs, None).set_id
+    selection = select_seat_takes(inputs.session_dir)
+    document = room_views.room_document(
+        selection.takes, set_id=own, evidence=selection.evidence,
+        applied_profile_path=inputs.applied_profile_path, geometry_path=None,
+        manifest={"sets": [{"set_id": own, "base": True, "capture_basis": {}, "takes": []}]},
+    )
+    assert document["incumbent"]["set_id"] == own
+    (room_round / "room.json").write_text(json.dumps(document))
+    answer = _run(capsys, ["room-grade", "--round", str(room_round)])
+    assert answer["incumbent"] is answer["incumbent_set_id"] is None
+    assert answer["incumbent_reason"] == "room_incumbent_set_unavailable"
+
+
+@pytest.mark.parametrize("change", ["incumbent", "median", "spread_rms_db"])
+def test_room_median_digest_tracks_only_the_measured_section(room_round, capsys, monkeypatch, change):
+    inputs = round_inputs(room_round)
+    selected = resolve_set(inputs)
+    argv = ["room", "--round", str(room_round), "--set", selected.set_id]
+    path = Path(_run(capsys, argv)["out"])
+    before = json.loads(path.read_text())
+    profile_path = room_round / "applied-profile.json"
+    profile = json.loads(profile_path.read_text())
+    profile["recomposition_snapshot"]["room_correction"]["basis"].update(
+        round_id="another-round", room_median_sha256="b" * 64,
+    )
+    profile_path.write_text(json.dumps(profile))
+    if change == "spread_rms_db":
+        monkeypatch.setattr(room_views, "spread_rms_db", lambda *a, **kw: before["spread_rms_db"] + 1.0)
+    _run(capsys, argv)
+    after = json.loads(path.read_text())
+    if change == "spread_rms_db":
+        assert after["spread_rms_db"] == before["spread_rms_db"] + 1.0
+    assert before["incumbent"] != after["incumbent"]
+    assert before["median"] == after["median"]
+    digest = before["room_median_sha256"]
+    assert digest == after["room_median_sha256"]
+    if change == "median":
+        after["median"]["median_db"][0] += 1.0
+        path.write_text(json.dumps(after))
+    median, read_digest = tune_document._bound_room_median(path)
+    assert (read_digest == digest) is (change != "median")
+    prescription = _document(sha256=digest, filters=[{"freq": 33.0, "q": 3.0, "gain": -1.0}])
+    kwargs = dict(room_median=median, room_median_sha256=read_digest, round_id="round-7", sides=("mono",))
+    receipt = read_room_prescription(prescription, **kwargs).to_dict()
+    assert receipt["answers_median"] is (change != "median")
+    assert receipt["room_median_sha256"] == read_digest
+
+
+def test_room_with_unreadable_geometry(tmp_path, capsys):
+    root = bank_seat_round(tmp_path)
+    (root / "declared-geometry.json").write_text("{not json")
+    assert tune.main(["view", "room", "--round", str(root)]) == EXIT_UNREADABLE
+    assert json.loads(capsys.readouterr().out)["status"] == "unreadable"
+
+
+@pytest.mark.parametrize("purpose,floor_hz", [("speaker", 20.0), ("room", 30.0)])
+def test_a_speaker_packet_holds_driver_fits_and_a_room_packet_holds_the_room(
+    speaker_round, tmp_path, capsys, purpose, floor_hz,
+):
+    """A speaker round's packet holds each driver's fit at three poses and no
+    room section; a room round's summed takes at the same poses hold the room
+    evidence (ADR-0400)."""
+    root, driver, *_ = speaker_round
+    inputs = round_inputs(root)
+    directory, _ = round_artifact_dir(inputs.session_dir)
+    analysis = json.loads((directory / "candidate.json").read_text())["analysis"]
+    seat_root = bank_seat_round(tmp_path / "room", magnitudes_db=_cube()[:3])
+    summed = [record for _, record in measurement_documents(round_inputs(seat_root).session_dir)]
+    for record in summed:
+        record["curves"][0]["band_hz"][0] = floor_hz
+    groups = []
+    for role in ("woofer", "tweeter") if purpose == "speaker" else ("summed",):
+        rows = []
+        for index, degrees in enumerate((0, -20, 20)):
+            source = summed[index] if role == "summed" else driver
+            record = {**source, "take_id": f"{role}-{index}", "pose_kind": "bearing",
+                      "position_deg": degrees, "vertical_deg": 0, "mark_distance_m": 1.0,
+                      "gating_applied": role != "summed", "graph_scope": "candidate" if role == "summed" else "drivers",
+                      "measurement_purpose": purpose}
+            record.pop("seat_offset_m", None)
+            path = directory / "positions" / f"{record['take_id']}.json"
+            path.write_text(json.dumps(record))
+            rows.append((str(path.relative_to(inputs.session_dir / "evidence/v1/artifacts")), record))
+        group = manifest_set(rows, set_id=role)
+        group.update(base=True)
+        group["capture_basis"]["role"] = role
+        for take, (_, record) in zip(group["takes"], rows):
+            take.update(role=role, analysis=analysis,
+                        curve=next(curve for curve in record["curves"] if curve["role"] == role))
+        groups.append(group)
+    groups.append({**groups[-1], "set_id": "timing", "takes": [{**groups[-1]["takes"][0], "phase": "timing"}],
+                   "capture_basis": {**groups[-1]["capture_basis"], "graph_scope": "timing", "candidate_id": "projected-timing"}})
+    write_manifest(root, program=purpose, groups=groups)
+    manifest_path, views = _bookkeeping(root, inputs.session_dir, run_bookkeeping)
+    packet = write_round_packet(root, manifest_path, views)
+    room_calls = {call["set_id"] for call in located_calls(root)
+                  if call["tool"] == f"{PROG} room" and call["out"].is_file()}
+    if purpose == "speaker":
+        assert {(fit["pose"]["azimuth_deg"], fit["role"]) for fit in packet["fits"]} == {
+            (degrees, role) for degrees in (0, -20, 20) for role in ("woofer", "tweeter")}
+        assert all(isinstance(fit["filters"], list) and fit["residual_rms_db"] is not None for fit in packet["fits"])
+        assert (packet["room"], room_calls) == ([], set())
+        return
+    room, = packet["room"]
+    assert room["set_id"] == room["incumbent"]["set_id"] == "summed"
+    assert room["median"]["n_positions"] == 3
+    assert room["median"]["window"] == "ungated"
+    assert set(room) == {"ceiling", "median", "spread_rms_db", "incumbent", "boundary", "boundary_reason",
+                         "incumbent_reason", "room_median_sha256", "admit_boost", "out", "set_id", "schema"}
+    limits = prescription_contracts(programs=("room",), **prescription_sources(inputs, set_id="summed"))["room"]
+    assert limits["advisory_thresholds"]["admit_boost"] == room["admit_boost"]
+    assert limits["status"] == "available"
+    assert limits["advisory_thresholds"]["band_hz"][0] == room["median"]["coverage_hz"][0] == floor_hz
+    assert limits["bounds"]["freqs_hz"] == room["median"]["freqs_hz"]
+    assert len(limits["advisory_thresholds"]["cut_floor_db"]) == len(room["median"]["freqs_hz"])
+    assert {row["set_id"] for row in views if row["view"] == "room" and row["status"] == "written"} == {"summed"}
+    assert room_calls == {"summed"}

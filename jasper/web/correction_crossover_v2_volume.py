@@ -59,7 +59,7 @@ def _refuse_without_a_volume_owner(where: str) -> "CrossoverV2Refused":
     copy comes from the registry because the wizard's 500 arm renders an unmapped
     exception's own string, and internals are not household copy.
     """
-    from jasper.active_speaker.refusals import (  # lazy: test boundary (tests/test_crossover_v2_refusal_copy.py)
+    from jasper.active_speaker.refusals import (  # lazy: test boundary (tests/active_speaker/test_crossover_v2_refusal_copy.py)
         REASON_INTERNAL_ERROR, REASON_REGISTRY,
     )
 

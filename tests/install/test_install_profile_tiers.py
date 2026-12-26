@@ -1,0 +1,563 @@
+# SPDX-FileCopyrightText: 2026 Jasper Curry
+#
+# SPDX-License-Identifier: Apache-2.0
+
+from __future__ import annotations
+
+import os
+import re
+import shlex
+import subprocess
+import tempfile
+import tomllib
+from pathlib import Path
+
+import pytest
+
+from tests.install_surface import installer_text
+from tests.shell_runner import run_bash
+
+
+REPO_ROOT = Path(__file__).parents[2]
+INSTALL_SH = REPO_ROOT / "deploy" / "install.sh"
+PYPROJECT = REPO_ROOT / "pyproject.toml"
+
+
+def _run_install_plan(*, profile: str | None = None) -> subprocess.CompletedProcess[str]:
+    env = os.environ.copy()
+    if profile is not None:
+        env["JASPER_INSTALL_PROFILE"] = profile
+    else:
+        env.pop("JASPER_INSTALL_PROFILE", None)
+    return run_bash(
+        [str(INSTALL_SH), "--dry-run"],
+        timeout=5,
+        env=env,
+    )
+
+
+def _run_install_helper(script: str) -> subprocess.CompletedProcess[str]:
+    return run_bash(
+        ["-c", f"source {shlex.quote(str(INSTALL_SH))} >/dev/null && {script}"],
+        timeout=5,
+    )
+
+
+#: Functions that the step driver below does NOT stub: main() and its control
+#: flow, the EXIT trap and its helpers, the journal wrapper, and the advisory
+#: doctor wrapper. Everything else in install.sh becomes a no-op.
+_KEEP_REAL = (
+    "main",
+    "install_steps_for_profile",
+    "install_exit_cleanup",
+    "_call_if_defined",
+    "record_install_outcome",
+    "jasper_install_log",
+    "run_doctor_summary_advisory",
+    "_is_truthy",
+    "_is_falsey_or_empty",
+)
+
+
+def _run_main(
+    profile: str, *, extra: str = ""
+) -> subprocess.CompletedProcess[str]:
+    """Run main() for `profile` with every install step neutered."""
+    script = "\n".join(
+        [
+            f"source {shlex.quote(str(INSTALL_SH))}",
+            "for f in $(declare -F | awk '{print $3}'); do",
+            f'    case "${{f}}" in {"|".join(_KEEP_REAL)}) continue ;; esac',
+            '    eval "${f}() { :; }"',
+            "done",
+            """logger() { printf 'JOURNAL %s\\n' "$*"; }""",
+            f"resolve_install_profile() {{ printf '%s\\n' {profile}; }}",
+            extra,
+            "main",
+        ]
+    )
+    env = os.environ.copy()
+    env.pop("JASPER_INSTALL_DRY_RUN", None)
+    with tempfile.TemporaryDirectory() as run_dir:
+        env["JTS_REBOOT_REQUIRED_MARKER"] = f"{run_dir}/reboot_required"
+        return run_bash(
+            ["-c", script], timeout=60, env=env
+        )
+
+
+def _journal(stdout: str, field: str) -> list[str]:
+    found = []
+    for line in stdout.splitlines():
+        if not line.startswith("JOURNAL "):
+            continue
+        match = re.search(rf"\b{field}=(\S+)", line)
+        if match:
+            found.append(match.group(1))
+    return found
+
+
+def _executed(profile: str) -> tuple[list[str], list[str]]:
+    result = _run_main(profile)
+    assert result.returncode == 0, result.stderr
+    return _journal(result.stdout, "step"), _journal(result.stdout, "fn")
+
+
+def _step_rows() -> list[tuple[str, str, str, int]]:
+    """Every INSTALL_STEPS row as (name, profiles, fn, phrase length), read by
+    EXECUTING the table in bash."""
+    result = _run_install_helper(
+        'for row in "${INSTALL_STEPS[@]}"; do '
+        """IFS='|' read -r name profiles fn phrase <<<"${row}"; """
+        'printf "%s %s %s %s\\n" "${name}" "${profiles}" "${fn}" "${#phrase}"; '
+        "done"
+    )
+    assert result.returncode == 0, result.stderr
+    rows = [line.split() for line in result.stdout.splitlines()]
+    # A row that misses a field loses a token here.
+    assert all(len(row) == 4 for row in rows), rows
+    return [(name, profiles, fn, int(size)) for name, profiles, fn, size in rows]
+
+
+def _plan_steps(profile: str) -> list[str]:
+    result = _run_install_plan(profile=profile)
+    assert result.returncode == 0, result.stderr
+    return [
+        match.group(1)
+        for match in (
+            re.match(r"^  ([a-z0-9_]+): \S", line)
+            for line in result.stdout.splitlines()
+        )
+        if match
+    ]
+
+
+def test_python_normalize_passes_the_two_profiles_and_refuses_the_rest():
+    from jasper.identity.install_profile import (
+        VALID_INSTALL_PROFILES,
+        normalize_install_profile,
+    )
+
+    assert VALID_INSTALL_PROFILES == frozenset({"full", "streambox"})
+    assert normalize_install_profile("streambox") == "streambox"
+    assert normalize_install_profile("full") == "full"
+    assert normalize_install_profile("") == "full"
+    assert normalize_install_profile(None) == "full"
+
+    with pytest.raises(ValueError, match="invalid install profile"):
+        normalize_install_profile("bogus")
+
+
+def test_bash_normalize_passes_the_two_profiles_and_refuses_the_rest():
+    for token, expected in [
+        ("streambox", "streambox"),
+        ("full", "full"),
+        ("", "full"),
+    ]:
+        r = _run_install_helper(f"normalize_install_profile {shlex.quote(token)}")
+        assert r.returncode == 0, r.stderr
+        assert r.stdout.strip() == expected
+
+    bogus = _run_install_helper("normalize_install_profile bogus")
+    assert bogus.returncode == 2
+    assert "use full or streambox" in bogus.stderr
+
+
+def test_python_and_bash_normalize_agree():
+    from jasper.identity.install_profile import normalize_install_profile
+
+    for token in ("", "full", "streambox"):
+        py = normalize_install_profile(token)
+        bash = _run_install_helper(
+            f"normalize_install_profile {shlex.quote(token)}"
+        ).stdout.strip()
+        assert py == bash, f"{token!r}: py={py} bash={bash}"
+
+
+@pytest.mark.parametrize(
+    ("persisted", "requested", "resolved", "returncode", "conversion"),
+    [
+        ("full", "streambox", "streambox", 0, True),
+        ("streambox", "full", "full", 0, True),
+        ("full", "full", "full", 0, False),
+        ("streambox", "streambox", "streambox", 0, False),
+        ("full", "", "full", 0, False),
+        ("streambox", "", "streambox", 0, False),
+        ("full", "invalid", "", 2, False),
+        ("streambox", "invalid", "", 2, False),
+        ("endpoint", "", "", 2, False),
+    ],
+)
+def test_explicit_install_profile_resolution(
+    tmp_path: Path, persisted: str, requested: str, resolved: str,
+    returncode: int, conversion: bool,
+):
+    marker = tmp_path / "install_profile"
+    marker.write_text(f"{persisted}\n")
+    result = _run_install_helper(
+        "unset JASPER_ACCEPT_INSTALL_PROFILE_CHANGE; "
+        f"JASPER_INSTALL_PROFILE={shlex.quote(requested)} "
+        f"resolve_install_profile {shlex.quote(str(marker))}"
+    )
+    assert result.returncode == returncode
+    assert result.stdout.strip() == resolved
+    assert marker.read_text() == f"{persisted}\n"
+    if conversion:
+        fields = dict(field.split("=", 1) for field in result.stderr.split())
+        assert fields == {
+            "event": "install_profile.conversion_requested",
+            "previous": persisted, "profile": resolved, "source": "explicit",
+        }
+    elif returncode == 0:
+        assert not result.stderr
+
+
+#: Step names by the profiles that reach them, in execution order. Their union is
+#: asserted against the table, so a deleted row and a row that stops running both
+#: fail.
+_ON_EVERY_PROFILE = (
+    "build_swap",
+    "service_users",
+    "park_build_units",
+    "deps",
+    "alsa",
+    "camilladsp",
+    "support_files",
+    "renderers",
+    "headless_boot",
+    "usb_role",
+    "jasper",
+    "nginx_site",
+    "wifi",
+    "secrets_perms",
+    "intsecrets_perms",
+    "output_hw_state",
+    "outputd_config",
+    "outputd_statefile",
+    "crossover_statefile",
+    "fanin",
+    "outputd",
+    "ring_platform",
+    "avahi_control",
+    "peering_template",
+    "state_modes",
+    "retired",
+    "systemd_units",
+    "memory_resilience",
+    "cgroup_memory",
+    "journald",
+    "web_writable_dirs",
+    "control_env_modes",
+    "build_manifest",
+    "doctor",
+)
+_FULL_ONLY_STEPS = ("audio_cues",)
+
+#: (earlier, later) orderings, each with the failure it prevents.
+_REQUIRED_ORDER = (
+    ("support_files", "renderers"),
+    ("support_files", "systemd_units"),
+    # The heal resolves the `jasper` gid and is a silent no-op without the group.
+    ("service_users", "state_modes"),
+    # Directories are created with `install -g jasper`, so the group must exist.
+    ("service_users", "alsa"),
+    # The unit install restarts jasper-control and the reconcilers, which read
+    # /var/lib/jasper as group `jasper`.
+    ("state_modes", "systemd_units"),
+    # `systemctl disable --now` is never part of a unit-staging transaction.
+    ("retired", "systemd_units"),
+    # The retire list holds a CamillaDSP graph, so the statefiles must name
+    # another graph before it goes (ADR-0504).
+    ("outputd_statefile", "retired"),
+    ("crossover_statefile", "retired"),
+    # The step drops outputd.env lines that an older outputd exits 78 without, so the
+    # new binary must be in place first (ADR-0529).
+    ("outputd", "retired"),
+    # Before service_users the compartment re-assert is a silent no-op; before the
+    # python step there is no jasper.env to sweep a key out of; after the unit
+    # install the daemons that read the compartments already run.
+    ("service_users", "secrets_perms"),
+    ("jasper", "secrets_perms"),
+    ("secrets_perms", "systemd_units"),
+    # The step runs the installed package, and root writes the stash that jasper-web owns.
+    ("jasper", "wifi"),
+    ("wifi", "secrets_perms"),
+    ("service_users", "intsecrets_perms"),
+    ("jasper", "intsecrets_perms"),
+    ("intsecrets_perms", "systemd_units"),
+    # The outputd readiness probe in the unit install is non-fatal because the
+    # doctor runs after it.
+    ("systemd_units", "doctor"),
+    # nginx passes the public paths that jasper-web answers: a gap between the two
+    # is a gap in every settings page (ADR-0520).
+    ("jasper", "nginx_site"),
+    ("nginx_site", "systemd_units"),
+    # The daemons that the unit install restarts open /etc/asound.conf.
+    ("alsa", "systemd_units"),
+    # jasper-control reads its advert template and peer_id at startup.
+    ("avahi_control", "systemd_units"),
+    ("peering_template", "systemd_units"),
+    # Fresh-flat startup needs output_hardware.json before the base graph.
+    ("jasper", "output_hw_state"),
+    ("output_hw_state", "outputd_config"),
+    ("outputd_config", "outputd_statefile"),
+    # #2135: the `camilladsp --check` preflight silently no-ops when the binary
+    # is not on disk; camilla#2's seed follows outputd's.
+    ("camilladsp", "outputd_statefile"),
+    ("outputd_statefile", "crossover_statefile"),
+    # apt beside the audio daemons does not fit in 415 MB (ADR-0226).
+    ("park_build_units", "deps"),
+    # ADR-0100: the ring is the only transport; the units that open it start here.
+    ("ring_platform", "systemd_units"),
+    # ADR-0172: reaching the manifest proves every build step succeeded.
+    ("outputd", "build_manifest"),
+)
+
+
+def test_an_unset_profile_plans_the_same_install_as_explicit_full():
+    unset = _run_install_plan()
+    explicit_full = _run_install_plan(profile="full")
+
+    assert unset.returncode == 0, unset.stderr
+    assert explicit_full.returncode == 0, explicit_full.stderr
+    assert unset.stdout == explicit_full.stdout
+
+
+@pytest.mark.parametrize("profile", ["full", "streambox"])
+def test_dry_run_renders_exactly_the_steps_the_install_runs(profile):
+    plan = _plan_steps(profile)
+    assert plan == _executed(profile)[0]
+    assert len(set(plan)) == len(plan), plan
+
+
+def test_every_row_is_well_formed_and_named_by_exactly_one_membership_pin():
+    rows = _step_rows()
+    assert {profiles for _, profiles, _, _ in rows} <= {"both", "full", "streambox"}
+    assert all(size > 0 for _, _, _, size in rows), rows
+
+    names = {name for name, _, _, _ in rows}
+    assert not set(_ON_EVERY_PROFILE) & set(_FULL_ONLY_STEPS)
+    assert set(_ON_EVERY_PROFILE) | set(_FULL_ONLY_STEPS) == names
+    assert set(_plan_steps("full")) == names
+    assert set(_plan_steps("streambox")) == set(_ON_EVERY_PROFILE)
+
+
+@pytest.mark.parametrize(
+    ("profile", "own", "other"),
+    [
+        ("full", ("dfu-util", "nginx-jasper.conf"), ("snapserver", "nginx-jasper-streambox.conf")),
+        ("streambox", ("snapserver", "nginx-jasper-streambox.conf"), ("dfu-util", "nginx-jasper.conf")),
+    ],
+)
+def test_a_shared_step_installs_what_its_profile_needs(profile, own, other):
+    result = _run_main(
+        profile,
+        extra=(
+            'apt-get() { printf "GOT %s\\n" "$@"; }\n'
+            'install_nginx_site_conf() { echo "GOT ${1##*/}"; }\n'
+            f"source {shlex.quote(str(INSTALL_SH.parent / 'lib/install/deps.sh'))}\n"
+            f"eval \"$(sed -n '/^install_nginx_site() {{/,/^}}/p' "
+            f"{shlex.quote(str(INSTALL_SH.parent / 'lib/install/web-services.sh'))})\""
+        ),
+    )
+    assert result.returncode == 0, result.stderr
+    got = {line[4:] for line in result.stdout.splitlines() if line.startswith("GOT ")}
+    assert set(own) <= got
+    assert not set(other) & got
+
+
+@pytest.mark.parametrize("profile", ["full", "streambox"])
+def test_required_step_order_holds_on_both_profiles(profile):
+    steps = _executed(profile)[0]
+    assert set(_ON_EVERY_PROFILE) <= set(steps), sorted(
+        set(_ON_EVERY_PROFILE) - set(steps)
+    )
+    assert (set(_FULL_ONLY_STEPS) <= set(steps)) is (profile == "full"), steps
+    for earlier, later in _REQUIRED_ORDER:
+        assert steps.index(earlier) < steps.index(later), (earlier, later, steps)
+    # ADR-0172: the manifest is the last mutation; nothing may come after it but the doctor.
+    assert steps[-2:] == ["build_manifest", "doctor"], steps
+
+
+def test_audio_cues_is_baked_before_the_unit_install_can_restart_jasper_voice():
+    """`install_systemd_units` can restart an unconfigured jasper-voice; its
+    no-provider park needs a cue WAV on disk, or it fires into silence (#4814)."""
+    steps = _executed("full")[0]
+    assert (
+        steps.index("jasper") < steps.index("audio_cues") < steps.index("systemd_units")
+    ), steps
+
+
+@pytest.mark.parametrize("profile", ["full", "streambox"])
+def test_a_failing_step_aborts_the_install_and_is_recorded(profile):
+    """journald is persistent, so the record outlives a reboot."""
+    result = _run_main(profile, extra="install_camilladsp() { return 7; }")
+
+    assert result.returncode == 7, result.stderr
+    fns = _journal(result.stdout, "fn")
+    assert fns[-1] == "install_camilladsp", fns
+    assert "install_renderers" not in fns, fns
+    assert _journal(result.stdout, "event")[-1] == "install.failed"
+    assert _journal(result.stdout, "rc") == ["7"]
+    assert _journal(result.stdout, "step")[-1] == "camilladsp"
+
+
+def test_a_clean_run_records_no_failure(profile="full"):
+    result = _run_main(profile)
+
+    assert result.returncode == 0, result.stderr
+    assert "install.failed" not in result.stdout
+
+
+@pytest.mark.parametrize("profile", ["full", "streambox"])
+def test_a_failed_core_doctor_does_not_abort_either_install_profile(profile):
+    """Removal condition: expect a non-zero rc here once run_doctor_summary
+    stops being wrapped by run_doctor_summary_advisory (ADR-0242)."""
+    result = _run_main(
+        profile,
+        extra="run_doctor_summary() { return 1; }",
+    )
+
+    assert result.returncode == 0, result.stderr + result.stdout
+    assert _journal(result.stdout, "step")[-1] == "doctor"
+
+
+def _distribution_name(requirement: str) -> str:
+    """The text before any version specifier, environment marker or direct-reference
+    URL of a PEP 508 requirement."""
+    return re.split(r"[<>=!;@ ]", requirement, maxsplit=1)[0].strip()
+
+
+def test_pyproject_base_install_stays_minimal():
+    project = tomllib.loads(PYPROJECT.read_text())["project"]
+    extras = project["optional-dependencies"]
+    shared, *full_only = extras["full"]
+    names = {_distribution_name(dep) for dep in full_only}
+    streambox = {_distribution_name(dep) for dep in extras["streambox"]}
+
+    assert project["dependencies"] == []
+    assert shared == f"{project['name']}[plots,streambox]"
+    # A push-to-talk-only streambox runs the assistant but never a wake detector
+    # or the XVF3800. pyalsaaudio is not full-only: jasper-mux reads the USB
+    # gadget's mixer through it. See ADR-0217.
+    assert names == {"onnxruntime", "pyusb", "libusb_package"}
+    assert {"camilladsp", "google-genai", "openai[realtime]", "pyalsaaudio"} <= streambox
+    assert not streambox & {*names, "matplotlib"}
+
+
+def test_streambox_parking_disables_brain_units():
+    text = installer_text()
+    parking = text.split("park_streambox_brain_units() {", 1)[1].split("\n}", 1)[0]
+    assert "jasper-voice.service" in parking
+    assert "systemctl disable --now" in parking
+    # #4139: the relay's ExecCondition needs the AEC bridge that is parked above.
+    assert "jasper-usbmic.service" in parking
+
+
+def _installer_function_body(name: str) -> str:
+    return installer_text().split(f"{name}() {{", 1)[1].split("\n}", 1)[0]
+
+
+def test_streambox_keeps_hid_accessory_bridge():
+    """A volume remote is renderer-side, not a voice-brain feature."""
+    parking = _installer_function_body("park_streambox_brain_units")
+    assert "jasper-input.service" not in parking
+
+
+def test_streambox_keeps_coupling_auto_for_usb_direct_capture():
+    """Fan-in coupling is data-plane ownership, not a voice-brain feature."""
+    text = installer_text()
+    parking = text.split("park_streambox_brain_units() {", 1)[1].split("\n}", 1)[0]
+    assert "jasper-fanin-coupling-auto.service" not in parking
+
+
+def test_fresh_zero2w_defaults_to_streambox(tmp_path: Path):
+    marker = tmp_path / "missing_profile_marker"
+    model = tmp_path / "model"
+    model.write_bytes(b"Raspberry Pi Zero 2 W Rev 1.0\x00")
+
+    result = _run_install_helper(
+        "unset JASPER_INSTALL_PROFILE; "
+        f"JASPER_PI_MODEL_FILE={shlex.quote(str(model))} "
+        f"resolve_install_profile {shlex.quote(str(marker))}"
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "streambox"
+
+
+def test_unknown_hardware_defaults_to_full(tmp_path: Path):
+    marker = tmp_path / "missing_profile_marker"
+    model = tmp_path / "model"
+    model.write_bytes(b"Raspberry Pi 5 Model B Rev 1.0\x00")
+
+    result = _run_install_helper(
+        "unset JASPER_INSTALL_PROFILE; "
+        f"JASPER_PI_MODEL_FILE={shlex.quote(str(model))} "
+        f"resolve_install_profile {shlex.quote(str(marker))}"
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "full"
+
+
+def test_follower_role_plan_hands_sources_to_canonical_owner():
+    """Grouping owns Snapcast state and one blocking source handoff."""
+    from jasper.grouping.config import (
+        DEFAULT_BUFFER_MS,
+        DEFAULT_CODEC,
+        GroupingConfig,
+    )
+    from jasper.multiroom.reconcile import SOURCE_INTENT_RECONCILE_UNIT
+    from jasper.multiroom.reconcile_plan import plan
+
+    cfg = GroupingConfig(
+        enabled=True, role="follower", channel="left",
+        bond_id="bond-1", leader_addr="jts.local",
+        buffer_ms=DEFAULT_BUFFER_MS, codec=DEFAULT_CODEC, error=None,
+    )
+    units = {intent.unit for intent in plan(cfg).intents}
+    assert units == {"jasper-snapserver.service", "jasper-snapclient.service"}
+    assert SOURCE_INTENT_RECONCILE_UNIT == "jasper-source-intent-reconcile.service"
+
+
+def test_streambox_parking_clears_the_stale_voice_input_marker(tmp_path: Path):
+    """Parking the marker's writer must also drop the marker."""
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    marker = state_dir / "voice-input-absent"
+    marker.write_text("", encoding="utf-8")
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    calls = tmp_path / "calls"
+    fake_systemctl = bin_dir / "systemctl"
+    fake_systemctl.write_text(
+        f'#!/usr/bin/env bash\nprintf "%s\\n" "$*" >>{shlex.quote(str(calls))}\n'
+        "exit 0\n",
+        encoding="utf-8",
+    )
+    fake_systemctl.chmod(0o755)
+
+    result = run_bash(
+        [
+            "-c",
+            'set -euo pipefail\n'
+            'source "${REPO_DIR}/deploy/lib/install/systemd-units.sh"\n'
+            "park_streambox_brain_units\n",
+        ],
+        env={
+            **os.environ,
+            "REPO_DIR": str(REPO_ROOT),
+            "SYSTEMD_DIR": str(tmp_path / "systemd"),
+            "STATE_DIR": str(state_dir),
+            "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}",
+        },
+        timeout=60,
+    )
+
+    assert result.returncode == 0, result.stderr
+    # A driver that died while sourcing would keep the marker for the wrong reason.
+    assert calls.exists() and calls.read_text(encoding="utf-8").strip(), (
+        f"parking never reached systemctl; stderr={result.stderr!r}"
+    )
+    assert not marker.exists()
