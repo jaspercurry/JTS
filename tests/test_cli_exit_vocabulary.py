@@ -77,14 +77,10 @@ _DISPATCHED = {"jasper.cli.tune": ("jasper.cli.round_views", "jasper.cli.tune_do
                                     "jasper.cli.mic_calibration", "jasper.cli.declare_geometry", "jasper.cli.basic_profile")}
 
 
-def _modules(module_name: str) -> tuple[str, ...]:
-    return (module_name, *_DISPATCHED.get(module_name, ()))
-
-
 def _sources(module_name: str) -> list[Path]:
     """The tool's own modules, and the packages it dispatches to."""
 
-    leaves = [CLI_DIR / name.rsplit(".", 1)[-1] for name in _modules(module_name)]
+    leaves = [CLI_DIR / name.rsplit(".", 1)[-1] for name in (module_name, *_DISPATCHED.get(module_name, ()))]
     return sorted(path for leaf in leaves
                   for path in (leaf.glob("*.py") if leaf.is_dir() else [leaf.with_suffix(".py")]))
 
@@ -116,7 +112,9 @@ def test_no_tuning_cli_numbers_its_own_exits(module_name: str) -> None:
 
 @pytest.mark.parametrize("module_name", SHARED_RULE)
 def test_every_tuning_cli_exit_name_is_the_shared_constant(module_name: str) -> None:
-    for module in map(importlib.import_module, _modules(module_name)):
+    for path in _sources(module_name):
+        parts = path.relative_to(CLI_DIR).with_suffix("").parts
+        module = importlib.import_module(".".join(("jasper.cli", *parts)).removesuffix(".__init__"))
         for name in (name for name in vars(module) if name.startswith("EXIT_")):
             assert getattr(module, name) is getattr(_refusal, name)
 
