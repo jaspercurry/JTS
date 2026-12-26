@@ -198,9 +198,9 @@ impl TtsMixer {
         // A standalone earcon or chirp is quick and self-loud, so it ducks lightly;
         // assistant audio without an explicit duck still ducks hard.
         let speech = self
-            .active_segment
-            .as_ref()
-            .is_some_and(|segment| segment.kind == SegmentKind::Assistant);
+            .queue
+            .front()
+            .is_some_and(|block| block.kind == SegmentKind::Assistant);
         if self.program_duck_refreshed.is_some() || speech {
             self.program_duck_gain
         } else {
@@ -349,10 +349,7 @@ impl TtsMixer {
     }
 
     fn drain_commands(&mut self) {
-        loop {
-            let Ok(queued) = self.rx.try_recv() else {
-                break;
-            };
+        while let Ok(queued) = self.rx.try_recv() {
             if queued.epoch != self.active_epoch && !queued.command.restores_state() {
                 add(&self.metrics.stale_commands_dropped, 1);
                 if !queued.command.is_audio() {
@@ -465,6 +462,7 @@ impl TtsMixer {
             cursor: 0,
             peak_cap_linear: gain_db_to_linear(segment.decision.peak_cap_gain_db),
             decision: segment.decision,
+            kind: segment.kind,
             segment_serial: segment.serial,
         });
         // After the budget check, so the ledger tracks exactly what is on the queue.
@@ -590,6 +588,7 @@ struct QueuedAudioBlock {
     samples: Vec<i32>,
     cursor: usize,
     decision: AssistantGainDecision,
+    kind: SegmentKind,
     peak_cap_linear: f32,
     segment_serial: u64,
 }
@@ -873,15 +872,17 @@ mod tests {
 
     #[test]
     fn segment_driven_auto_duck_is_light_for_cues_but_full_for_speech() {
-        for (explicit, kind, expected_db) in [
+        for (explicit, kind, ended, expected_db) in [
             // Standalone mute/unmute sparkle.
-            (false, SegmentKind::Cue, CUE_DUCK_DB),
+            (false, SegmentKind::Cue, false, CUE_DUCK_DB),
             // Standalone wake/end chirp.
-            (false, SegmentKind::Chirp, CUE_DUCK_DB),
+            (false, SegmentKind::Chirp, false, CUE_DUCK_DB),
             // Assistant audio, even absent an explicit duck.
-            (false, SegmentKind::Assistant, PROGRAM_DUCK_DB),
+            (false, SegmentKind::Assistant, false, PROGRAM_DUCK_DB),
+            // The rest of a reply that ended is still speech.
+            (false, SegmentKind::Assistant, true, PROGRAM_DUCK_DB),
             // Explicit PROGRAM_DUCK_ON, whatever is queued.
-            (true, SegmentKind::Cue, PROGRAM_DUCK_DB),
+            (true, SegmentKind::Cue, false, PROGRAM_DUCK_DB),
         ] {
             let mut h = Harness::new();
             if explicit {
@@ -889,6 +890,9 @@ mod tests {
             }
             h.start(kind);
             h.audio(1);
+            if ended {
+                h.send(TtsCommand::SegmentEnd);
+            }
             assert!(h.mixer.prepare_period());
             let expected = gain_db_to_linear(expected_db);
             assert!((h.mixer.duck_target() - expected).abs() < 1e-6);
