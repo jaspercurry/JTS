@@ -23,9 +23,11 @@ install_renderers() {
         DEBIAN_FRONTEND=noninteractive apt install -y --allow-downgrades "${tmpdir}/raspotify.deb"
         stamp_artifact /usr/bin/librespot "${RASPOTIFY_SHA256}"
         rm -rf "${tmpdir}"
-        systemctl disable --now raspotify.service 2>/dev/null || true
         echo "  Installed /usr/bin/librespot ($(librespot --version 2>&1 | head -1 || echo unknown))"
     fi
+    # The package starts this unit when dpkg configures it, also in install_deps after
+    # a cut run.
+    systemctl disable --now raspotify.service 2>/dev/null || true
 
     if ! pinned_binary_current /usr/local/bin/nqptp "${NQPTP_SHA256}" \
             "${NQPTP_VERSION}" -V; then

@@ -2350,6 +2350,7 @@ make() {{
 
 def test_a_renderer_is_fetched_or_built_only_for_a_new_pin_and_parks_first(tmp_path):
     result = _run_install_renderers(tmp_path, """
+systemctl() { [[ "$*" != "disable --now raspotify.service" ]] || echo "event raspotify off"; }
 for pass in first current unstamped repinned; do
     echo "event $pass"
     [[ $pass != unstamped ]] || rm "$ROOT"/usr/bin/*.jts-key "$ROOT"/usr/local/bin/*.jts-key
@@ -2360,7 +2361,7 @@ done
 
     assert result.returncode == 0, result.stderr
     pinned = [
-        "fetch librespot", "fetch nqptp", "park", "build nqptp",
+        "fetch librespot", "raspotify off", "fetch nqptp", "park", "build nqptp",
         "fetch shairport-sync", "park", "build shairport-sync",
     ]
     assert [
@@ -2368,7 +2369,8 @@ done
         for line in result.stdout.splitlines()
         if line.startswith("event ")
     ] == [
-        "first", *pinned, "current", "unstamped", "repinned", *pinned,
+        "first", *pinned, "current", "raspotify off", "unstamped", "raspotify off",
+        "repinned", *pinned,
     ]
 
 
