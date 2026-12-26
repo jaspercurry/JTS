@@ -56,35 +56,24 @@ _install_renderer_native_deps() {
 }
 
 install_deps() {
+    # A full speaker gets Snapcast on its first grouping opt-in
+    # (jasper.multiroom.provision).
+    local -a profile_packages=(dfu-util)
+    [[ "$1" == full ]] || profile_packages=(snapclient snapserver)
     apt-get update
     apt-get install -y --no-install-recommends \
         python3 python3-venv python3-dev \
         build-essential libasound2-dev libasound2 portaudio19-dev \
         libasound2-plugins \
         libsndfile1 curl ca-certificates rsync \
-        dfu-util \
         nginx-light \
         dnsmasq-base \
-        rustc cargo
+        rustc cargo \
+        "${profile_packages[@]}"
     # dnsmasq-base and not dnsmasq, which would enable a global dnsmasq.service.
     # Without libasound2-plugins the rate_converter line of
     # deploy/alsa/asoundrc.jasper silently falls back to a linear resampler:
     # 12 dB less at 4-8 kHz, which hurts the AEC.
-
-    _install_renderer_native_deps
-}
-
-install_streambox_deps() {
-    apt-get update
-    apt-get install -y --no-install-recommends \
-        python3 python3-venv python3-dev \
-        build-essential rustc cargo \
-        libasound2-dev libasound2 portaudio19-dev \
-        libasound2-plugins libsndfile1 \
-        curl ca-certificates rsync \
-        nginx-light \
-        dnsmasq-base \
-        snapclient snapserver
 
     _install_renderer_native_deps
 }

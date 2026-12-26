@@ -72,8 +72,7 @@ def test_require_outputd_ready_call_is_non_fatal_and_loud():
 
 
 def test_require_outputd_ready_is_owned_by_the_shared_core_graph_tail():
-    """Both install profiles (full + streambox) own outputd runtime startup,
-    through the one core-graph tail they both call."""
+    """The one core-graph tail owns outputd runtime startup."""
     text = installer_text()
     tail = re.search(
         r"^_start_core_graph_units\(\)\s*\{\n(.*?)\n\}",
@@ -85,11 +84,6 @@ def test_require_outputd_ready_is_owned_by_the_shared_core_graph_tail():
     assert tail.group(1).index("require_outputd_ready") < tail.group(1).index(
         "reconcile_sound_dsp_state"
     )
-
-    for starter in ("start_streambox_runtime_units", "install_systemd_units"):
-        block = re.search(rf"^{starter}\(\)\s*\{{\n(.*?)\n\}}", text, re.S | re.M)
-        assert block, f"could not locate {starter}()"
-        assert "_start_core_graph_units" in block.group(1)
 
 
 def test_the_readiness_probe_makes_no_content_lane_claim():

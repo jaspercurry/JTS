@@ -156,36 +156,7 @@ install_staged_dependencies() {
     stamp_artifact "${venv}/pyvenv.cfg" "${key}"
 }
 
-install_jasper() {
-    install -d -m 0755 "${INSTALL_DIR}"
-    ensure_state_dir
-    install -d -m 0755 "${ENV_DIR}"
-
-    # Main re-narrows both compartments after the last step that writes them.
-    ensure_secrets_dir
-    ensure_intsecrets_dir
-
-    local extra=full
-    stage_install_tree
-    copy_install_sources
-
-    if [[ ! -d "${INSTALL_DIR}/.venv" ]]; then
-        python3 -m venv "${INSTALL_DIR}/.venv"
-    fi
-    "${INSTALL_DIR}/.venv/bin/pip" install --upgrade pip==26.1.2 wheel==0.47.0
-
-    # Not in uv.lock: openwakeword requires tflite-runtime, which has no Python
-    # 3.13 wheel. The lock's openwakeword-onnx group has the deps it does use.
-    "${INSTALL_DIR}/.venv/bin/pip" install --no-deps openwakeword==0.6.0
-
-    install_staged_dependencies "${extra}"
-    publish_staged_install_tree
-    "${INSTALL_DIR}/.venv/bin/pip" install --no-deps -e "${INSTALL_DIR}[${extra}]"
-
-    stage_openwakeword_assets
-    stage_wake_models
-    seed_default_wake_model_env
-
+_seed_full_env() {
     if [[ ! -f "${ENV_DIR}/jasper.env" ]]; then
         # A PortAudio device-name substring, not an ALSA pcm. The square mic's
         # card is "Array", the Flex linear one is "L16K6Ch".
@@ -212,30 +183,12 @@ install_jasper() {
             JASPER_AUDIO_DAC_ID "${OUTPUT_DAC_ID}" 0640 0750
         echo "  audio DAC id: ${OUTPUT_DAC_ID}"
     fi
-    render_voice_provider_ids_manifest
 }
 
-install_streambox_jasper() {
-    install -d -m 0755 "${INSTALL_DIR}"
-    ensure_state_dir
-    install -d -m 0755 "${ENV_DIR}"
-
-    local extra=streambox
-    stage_install_tree
-    copy_install_sources
-
-    if [[ ! -d "${INSTALL_DIR}/.venv" ]]; then
-        python3 -m venv "${INSTALL_DIR}/.venv"
-    fi
-    "${INSTALL_DIR}/.venv/bin/pip" install --upgrade pip==26.1.2 wheel==0.47.0
-    install_staged_dependencies "${extra}"
-    publish_staged_install_tree
-    "${INSTALL_DIR}/.venv/bin/pip" install --no-deps -e "${INSTALL_DIR}[${extra}]"
-
-    local hostname_value="${JASPER_HOSTNAME:-$(hostname).local}"
+_seed_streambox_env() {
     if [[ ! -f "${ENV_DIR}/jasper.env" ]]; then
         cat > "${ENV_DIR}/jasper.env" <<EOF
-JASPER_HOSTNAME=${hostname_value}
+JASPER_HOSTNAME=${JASPER_HOSTNAME:-$(hostname).local}
 JASPER_INSTALL_PROFILE=streambox
 EOF
         chmod 0640 "${ENV_DIR}/jasper.env"
@@ -244,5 +197,43 @@ EOF
         jasper_env_file_set "${ENV_DIR}/jasper.env" \
             JASPER_INSTALL_PROFILE streambox 0640 0750
         echo "  streambox env: refreshed streambox defaults"
+    fi
+}
+
+install_jasper() {
+    local profile="$1"
+    install -d -m 0755 "${INSTALL_DIR}"
+    ensure_state_dir
+    install -d -m 0755 "${ENV_DIR}"
+
+    # Main re-narrows both compartments after the last step that writes them.
+    ensure_secrets_dir
+    ensure_intsecrets_dir
+
+    stage_install_tree
+    copy_install_sources
+
+    if [[ ! -d "${INSTALL_DIR}/.venv" ]]; then
+        python3 -m venv "${INSTALL_DIR}/.venv"
+    fi
+    "${INSTALL_DIR}/.venv/bin/pip" install --upgrade pip==26.1.2 wheel==0.47.0
+    if [[ "${profile}" == full ]]; then
+        # Not in uv.lock: openwakeword requires tflite-runtime, which has no Python
+        # 3.13 wheel. The lock's openwakeword-onnx group has the deps it does use.
+        "${INSTALL_DIR}/.venv/bin/pip" install --no-deps openwakeword==0.6.0
+    fi
+
+    install_staged_dependencies "${profile}"
+    publish_staged_install_tree
+    "${INSTALL_DIR}/.venv/bin/pip" install --no-deps -e "${INSTALL_DIR}[${profile}]"
+
+    if [[ "${profile}" == full ]]; then
+        stage_openwakeword_assets
+        stage_wake_models
+        seed_default_wake_model_env
+        _seed_full_env
+        render_voice_provider_ids_manifest
+    else
+        _seed_streambox_env
     fi
 }

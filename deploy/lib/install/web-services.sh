@@ -116,20 +116,13 @@ install_nginx_site_conf() {
     systemctl stop jasper-web.service 2>/dev/null || true
 }
 
-NGINX_PUBLIC_SURFACE="http://<host>/{,sources/,sound/,assistant/,system/} are live"
-
 install_nginx_site() {
+    local conf=nginx-jasper.conf
+    [[ "$1" == full ]] || conf=nginx-jasper-streambox.conf
     install_management_static_assets "${REPO_DIR}/deploy/index.html"
     tune_nginx_worker_processes
-    install_nginx_site_conf "${REPO_DIR}/deploy/nginx-jasper.conf" /etc/nginx
-    echo "  nginx reloaded — ${NGINX_PUBLIC_SURFACE}"
-}
-
-install_streambox_nginx_site() {
-    install_management_static_assets "${REPO_DIR}/deploy/index.html"
-    tune_nginx_worker_processes
-    install_nginx_site_conf "${REPO_DIR}/deploy/nginx-jasper-streambox.conf" /etc/nginx
-    echo "  streambox nginx reloaded — ${NGINX_PUBLIC_SURFACE}"
+    install_nginx_site_conf "${REPO_DIR}/deploy/${conf}" /etc/nginx
+    echo "  nginx reloaded — http://<host>/{,sources/,sound/,assistant/,system/} are live"
 }
 
 install_jasper_control_polkit() {

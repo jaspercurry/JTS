@@ -194,10 +194,10 @@ def _stop_units(calls: list[str]) -> list[str]:
 @pytest.mark.parametrize(
     ("profile", "low_memory"),
     (
-        ("install_systemd_units", False),
-        ("install_systemd_units", True),
-        ("start_streambox_runtime_units", False),
-        ("start_streambox_runtime_units", True),
+        ("full", False),
+        ("full", True),
+        ("streambox", False),
+        ("streambox", True),
     ),
 )
 def test_runtime_profiles_stop_all_holders_before_one_cleanup(
@@ -238,7 +238,7 @@ def test_runtime_profiles_stop_all_holders_before_one_cleanup(
 def test_present_holder_stop_failure_prevents_ring_cleanup(tmp_path: Path) -> None:
     result, calls, _ = _run_profile(
         tmp_path,
-        "install_systemd_units",
+        "full",
         stop_failure="jasper-outputd.service",
     )
     assert result.returncode != 0
@@ -248,7 +248,7 @@ def test_present_holder_stop_failure_prevents_ring_cleanup(tmp_path: Path) -> No
 def test_missing_holder_does_not_block_ring_cleanup(tmp_path: Path) -> None:
     result, calls, _ = _run_profile(
         tmp_path,
-        "install_systemd_units",
+        "full",
         missing_unit="jasper-outputd.service",
     )
     assert result.returncode == 0, result.stderr
@@ -261,7 +261,7 @@ def test_abort_after_cleanup_restores_entry_active_units(
 ) -> None:
     result, calls, down = _run_profile(
         tmp_path,
-        "install_systemd_units",
+        "full",
         low_memory=low_memory,
         cleanup_fails=True,
     )
@@ -274,9 +274,7 @@ def test_abort_after_cleanup_restores_entry_active_units(
     assert not (expected & down)
 
 
-@pytest.mark.parametrize(
-    "profile", ("install_systemd_units", "start_streambox_runtime_units")
-)
+@pytest.mark.parametrize("profile", ("full", "streambox"))
 def test_entry_inactive_camilla_stays_inactive_after_dsp_reconcile(
     tmp_path: Path, profile: str
 ) -> None:

@@ -326,8 +326,8 @@ def check_voice_provider_ids_manifest() -> CheckResult:
     exact line here, so missing and stale both `fail` (ADR-0165; non-negotiable 6). Line
     order does not matter to that reader.
 
-    `install_streambox_jasper` never renders this file
-    (`deploy/lib/install/python-runtime.sh`), so its absence there is not a fault."""
+    On a streambox `install_jasper` (`deploy/lib/install/python-runtime.sh`) never renders
+    this file, so its absence there is not a fault."""
     if evidence.install_profile_is_streambox():
         return CheckResult(
             "voice provider ids", "skipped",

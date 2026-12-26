@@ -915,17 +915,6 @@ _converge_runtime_units() {
         echo "  (identity reconcile failed — non-fatal; doctor will flag)"
 }
 
-start_streambox_runtime_units() {
-    _start_core_graph_units jasper-camilla.service jasper-fanin.service \
-        jasper-outputd.service jasper-audio-hardware-reconcile.service \
-        jasper-control.service jasper-source-intent-reconcile.service \
-        jasper-accessory-reconcile.service jasper-input.service
-
-    enable_usbgadget
-    systemctl enable jasper-fanin-coupling-auto.service
-    _converge_runtime_units streambox
-}
-
 mask_distro_background_units() {
     # On a 415 MB board an apt-daily or man-db run evicts the page cache of the
     # audio path, and cloud-init costs 6.9 s of boot. Undo by hand with
@@ -947,35 +936,32 @@ mask_distro_background_units() {
     fi
 }
 
-install_streambox_systemd_units() {
-    _with_unit_install_transaction _stage_unit_files streambox
-    activate_staged_unit_files
-    park_streambox_brain_units
-    mask_distro_background_units
-    systemctl enable --now jts-audio.slice >/dev/null 2>&1 || true
-    enable_wizard_sockets
-    start_streambox_runtime_units
-    echo "Streambox units enabled. Local sources, DSP, /sound/, /system/, and grouping reconcile are live; voice/AEC remain parked."
-}
-
 install_systemd_units() {
-    _with_unit_install_transaction _stage_unit_files full
+    local profile="$1"
+    local -a slices=(jts-audio.slice)
+    local -a boot_units=(
+        jasper-camilla.service jasper-fanin.service jasper-outputd.service
+        jasper-audio-hardware-reconcile.service
+        jasper-source-intent-reconcile.service
+        jasper-accessory-reconcile.service
+        jasper-control.service jasper-input.service
+    )
+    _with_unit_install_transaction _stage_unit_files "${profile}"
     activate_staged_unit_files
-    systemctl enable --now jts-audio.slice jts-mic.slice
-
+    if [[ "${profile}" == full ]]; then
+        slices+=(jts-mic.slice)
+        boot_units+=(jasper-voice.service)
+        enable_usbmic_relay
+    else
+        park_streambox_brain_units
+    fi
+    # Not fatal: a unit's Slice= starts its slice without the enable.
+    systemctl enable --now "${slices[@]}" || \
+        echo "  WARN: could not enable ${slices[*]}"
     mask_distro_background_units
-    enable_usbmic_relay
-    enable_usbgadget
     enable_wizard_sockets
-    _start_core_graph_units jasper-camilla.service jasper-fanin.service \
-        jasper-outputd.service \
-        jasper-audio-hardware-reconcile.service \
-        jasper-source-intent-reconcile.service \
-        jasper-accessory-reconcile.service \
-        jasper-voice.service \
-        jasper-control.service \
-        jasper-input.service
-    _converge_runtime_units full
-    echo
-    echo "Units enabled. Start with: systemctl start jasper-fanin jasper-camilla jasper-outputd jasper-voice"
+    _start_core_graph_units "${boot_units[@]}"
+    # A failure here stops the install, so the audio graph is back first.
+    enable_usbgadget
+    _converge_runtime_units "${profile}"
 }

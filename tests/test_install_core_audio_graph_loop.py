@@ -217,7 +217,7 @@ mktemp() {{ local d; d="{tmp_path}/txn"; mkdir -p "$d"; printf '%s\\n' "$d"; }}
 
 def _profile_runtime_harness(
     tmp_path: Path,
-    function: str,
+    profile: str,
     keep: tuple[str, ...] = (),
     *,
     extra_shims: str = "",
@@ -225,7 +225,7 @@ def _profile_runtime_harness(
 ) -> str:
     real = " ".join(
         shlex.quote(name)
-        for name in (function, "_converge_runtime_units", *keep, *_RECORDER_SHIMS)
+        for name in ("install_systemd_units", "_converge_runtime_units", *keep, *_RECORDER_SHIMS)
     )
     return f"""{_shim_preamble(tmp_path, errexit=False)}
 LOG='{tmp_path}/calls.log'
@@ -237,7 +237,7 @@ for _stub in $(declare -F | awk '{{print $3}}'); do
 done
 {_transaction_recorder(tmp_path)}
 {extra_shims}
-{function}
+install_systemd_units {profile}
 {epilogue}
 """
 
@@ -286,7 +286,7 @@ _build_sandbox_log() { :; }
 
 def _run_tail(
     tmp_path: Path,
-    function: str,
+    profile: str,
     *,
     low_memory: bool = False,
     degraded: str = "",
@@ -309,7 +309,7 @@ def _run_tail(
             "-c",
             _profile_runtime_harness(
                 tmp_path,
-                function,
+                profile,
                 keep=(*_PARK_RECORD_CHAIN, "park_units_before_build"),
                 extra_shims=shims,
                 epilogue=(
@@ -331,16 +331,16 @@ def _run_tail(
 
 
 @pytest.mark.parametrize(
-    "function",
-    ("start_streambox_runtime_units", "install_systemd_units"),
+    "profile",
+    ("streambox", "full"),
 )
 def test_the_exit_trap_starts_nothing_after_a_green_restart_tail(
-    tmp_path, function
+    tmp_path, profile
 ):
     """After a green tail the reconcilers own the units, and one that is stopped is
     stopped ON PURPOSE. To replay the park record would start a renderer on a
     refused lane, or a second snapserver on a leader."""
-    tail, trap = _run_tail(tmp_path, function)
+    tail, trap = _run_tail(tmp_path, profile)
 
     # Not vacuous: the park recorded these and the tail left them down.
     parked = {c.split()[2] for c in tail if c.startswith("systemctl stop ")}
@@ -360,7 +360,7 @@ def test_the_exit_trap_starts_nothing_after_a_green_restart_tail(
 def test_a_green_tail_keeps_the_low_memory_build_park_restorable(tmp_path):
     """The build park stops bt-agent, and the tail only runs `try-restart` on it,
     which does nothing to a stopped unit. The trap is its only restore."""
-    _, trap = _run_tail(tmp_path, "install_systemd_units", low_memory=True)
+    _, trap = _run_tail(tmp_path, "full", low_memory=True)
     started = {
         call.split()[2] for call in trap if call.startswith("systemctl start ")
     }
@@ -373,13 +373,13 @@ def test_a_green_tail_keeps_the_low_memory_build_park_restorable(tmp_path):
     ("/usr/local/sbin/jasper-audio-hardware-reconcile", "/opt/jasper/.venv/bin/jasper-accessory-reconcile"),
 )
 @pytest.mark.parametrize(
-    "function",
-    ("start_streambox_runtime_units", "install_systemd_units"),
+    "profile",
+    ("streambox", "full"),
 )
-def test_a_degraded_tail_keeps_the_core_graph_park_restorable(tmp_path, function, failing):
+def test_a_degraded_tail_keeps_the_core_graph_park_restorable(tmp_path, profile, failing):
     """Every reconcile step is `|| WARN`. After a WARN no reconciler owns the parked
     units, so the trap must still have the record, or the speaker stays silent."""
-    tail, trap = _run_tail(tmp_path, function, degraded=failing)
+    tail, trap = _run_tail(tmp_path, profile, degraded=failing)
 
     # Not vacuous: the park did stop the speaker.
     parked = {c.split()[2] for c in tail if c.startswith("systemctl stop ")}
@@ -392,11 +392,11 @@ def test_a_degraded_tail_keeps_the_core_graph_park_restorable(tmp_path, function
 
 
 @pytest.mark.parametrize(
-    "function",
-    ("start_streambox_runtime_units", "install_systemd_units"),
+    "profile",
+    ("streambox", "full"),
 )
 def test_a_fresh_outputd_park_blocks_direct_dependency_and_exit_starts(
-    tmp_path, function
+    tmp_path, profile
 ):
     park = tmp_path / "outputd.park"
     systemctl = f"""
@@ -460,7 +460,7 @@ require_outputd_ready() {{
             "-c",
             _profile_runtime_harness(
                 tmp_path,
-                function,
+                profile,
                 keep=(
                     *_PARK_RECORD_CHAIN,
                     "restart_core_camilla_after_dsp_reconcile",
@@ -579,11 +579,11 @@ remove_stale_jts_ring_data_files
 
 @pytest.mark.parametrize("abort", (False, True))
 @pytest.mark.parametrize(
-    "function",
-    ("start_streambox_runtime_units", "install_systemd_units"),
+    "profile",
+    ("streambox", "full"),
 )
 def test_the_graph_park_drains_the_coupling_pass_and_fences_new_ones(
-    tmp_path, function, abort
+    tmp_path, profile, abort
 ):
     """A coupling pass that is still running can cancel the install's fan-in stop
     (#5470). So the park waits for the pass's entry lock and refuses new
@@ -659,7 +659,7 @@ trap install_exit_cleanup EXIT
             "-c",
             _profile_runtime_harness(
                 tmp_path,
-                function,
+                profile,
                 keep=(
                     *_PARK_RECORD_CHAIN,
                     "restart_core_camilla_after_dsp_reconcile",
@@ -722,10 +722,15 @@ _TAIL_AFTER_AEC = (
     "systemctl enable --now jasper-recover.timer", "systemctl enable jasper-bootloop-guard.service", "fn enable_usb_hcd_recover",
     "systemctl enable --now jasper-identity-reconcile.timer", "systemctl start jasper-identity-reconcile.service",
 )
+# The gadget step can stop the install, so it comes when the core graph is back.
 _RUNTIME_TAILS = {
-    "start_streambox_runtime_units": ("fn enable_usbgadget", "systemctl enable jasper-fanin-coupling-auto.service",
-                                      *_TAIL_TO_AEC, *_TAIL_AFTER_AEC),
-    "install_systemd_units": (*_TAIL_TO_AEC, "fn reconcile_aec_state", *_TAIL_AFTER_AEC),
+    "streambox": ("fn enable_usbgadget", *_TAIL_TO_AEC, *_TAIL_AFTER_AEC),
+    "full": ("fn enable_usbgadget", *_TAIL_TO_AEC, "fn reconcile_aec_state", *_TAIL_AFTER_AEC),
+}
+_BOOT_UNITS = {
+    "jasper-camilla.service", "jasper-fanin.service", "jasper-outputd.service",
+    "jasper-audio-hardware-reconcile.service", "jasper-source-intent-reconcile.service",
+    "jasper-accessory-reconcile.service", "jasper-control.service", "jasper-input.service",
 }
 
 
@@ -747,15 +752,15 @@ install_run_bounded() {{
 
 
 @pytest.mark.parametrize("pass_restarts_input", (True, False))
-@pytest.mark.parametrize("function", tuple(_RUNTIME_TAILS))
-def test_both_profiles_run_one_ordered_runtime_tail(tmp_path, function, pass_restarts_input):
+@pytest.mark.parametrize("profile", tuple(_RUNTIME_TAILS))
+def test_both_profiles_run_one_ordered_runtime_tail(tmp_path, profile, pass_restarts_input):
     result = subprocess.run(
         [
             "bash",
             "-c",
             _profile_runtime_harness(
                 tmp_path,
-                function,
+                profile,
                 keep=("_start_core_graph_units", "restart_jasper_control_and_input"),
                 extra_shims=_install_sh_recorders(tmp_path, pass_restarts_input=pass_restarts_input),
             ),
@@ -767,7 +772,7 @@ def test_both_profiles_run_one_ordered_runtime_tail(tmp_path, function, pass_res
     assert result.returncode == 0, result.stderr
     calls = (tmp_path / "calls.log").read_text().splitlines()
 
-    expected = list(_RUNTIME_TAILS[function])
+    expected = list(_RUNTIME_TAILS[profile])
     if not pass_restarts_input:
         # A pass that ended before its restart must not leave the old code running.
         expected.insert(expected.index(_ACCESSORY_PASS) + 2, "systemctl restart jasper-input.service")
@@ -780,43 +785,42 @@ def test_both_profiles_run_one_ordered_runtime_tail(tmp_path, function, pass_res
 
     # A deploy must never start a renderer that the household turned off. Only the
     # last step may start one.
-    assert calls.count("fn enable_usbgadget") == 1
-    assert calls.index("fn enable_usbgadget") < calls.index("fn reapply_source_intent")
     assert not [
         call
         for call in calls
         if "nqptp" in call and not call.startswith("systemctl try-restart ")
     ]
-    assert any(
-        call.startswith("systemctl enable ")
-        and "jasper-source-intent-reconcile.service" in call
-        for call in calls
-    )
+    # A reconciler starts the assistant of a streambox (ADR-0217), and the relay
+    # needs the AEC bridge that a streambox parks (#4139).
+    full = profile == "full"
+    boot = next(c for c in calls if c.startswith("systemctl enable jasper-camilla.service "))
+    assert set(boot.split()[2:]) == _BOOT_UNITS | ({"jasper-voice.service"} if full else set())
+    assert "systemctl enable --now jasper-accessory-reconcile.path" in calls
+    assert ("fn enable_usbmic_relay" in calls) is full
+    assert ("fn park_streambox_brain_units" in calls) is not full
 
 
 @pytest.mark.parametrize(
-    ("entry", "first_runtime_call", "post_commit"),
+    ("profile", "first_runtime_call", "post_commit"),
     (
         (
-            "install_systemd_units",
+            "full",
             "systemctl enable --now jts-audio.slice jts-mic.slice",
             ("activate_staged_unit_files", "mask_distro_background_units"),
         ),
         (
-            "install_streambox_systemd_units",
+            "streambox",
             "systemctl enable --now jts-audio.slice",
             ("activate_staged_unit_files", "park_streambox_brain_units", "mask_distro_background_units"),
         ),
     ),
 )
 def test_both_profiles_close_the_install_window_between_staging_and_runtime(
-    tmp_path, entry, first_runtime_call, post_commit
+    tmp_path, profile, first_runtime_call, post_commit
 ):
     keep = ("_with_unit_install_transaction", "restart_jasper_control_and_input")
-    if entry == "install_streambox_systemd_units":
-        keep += ("start_streambox_runtime_units",)
     result = subprocess.run(
-        ["bash", "-c", _profile_runtime_harness(tmp_path, entry, keep=keep)],
+        ["bash", "-c", _profile_runtime_harness(tmp_path, profile, keep=keep)],
         capture_output=True,
         text=True,
         timeout=60,
