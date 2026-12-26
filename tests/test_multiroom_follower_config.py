@@ -22,10 +22,11 @@ import yaml
 
 from jasper.platform.log_event import log_event
 
-import jasper.active_speaker.crossover_preview as crossover_preview_mod
-import jasper.active_speaker.design_draft as design_draft_mod
-from jasper.active_speaker.graph import bass_extension
-from jasper.active_speaker import graph_selector, graph_types
+import jasper.active_speaker.declaration.crossover_preview as crossover_preview_mod
+import jasper.active_speaker.declaration.draft as design_draft_mod
+from jasper.active_speaker.graph.proof import dynamic_bass as bass_extension
+from jasper.active_speaker.tune.apply import select as graph_selector
+from jasper.active_speaker.graph.proof import verdict as graph_types
 import jasper.camilla.apply as dsp_apply_mod
 import jasper.output.topology_store as output_topology_mod
 from jasper.multiroom import follower_config as fc
@@ -38,13 +39,13 @@ from tests.test_active_speaker_baseline_profile import (
     _dac8x_topology,
     _valid_config,
 )
-from jasper.active_speaker.candidate_parts import candidate_from_design_draft
-from jasper.active_speaker.crossover_preview import build_crossover_preview
-from jasper.active_speaker.layout import build_speaker_layout
-from jasper.audio_measurement import measurement_geometry
+from jasper.active_speaker.tune.base import candidate_from_design_draft
+from jasper.active_speaker.declaration.crossover_preview import build_crossover_preview
+from jasper.active_speaker.declaration.layout import build_speaker_layout
+from jasper.audio_measurement.geometry import rig as measurement_geometry
 
-from jasper.active_speaker.profile import ActiveSpeakerPreset
-from jasper.active_speaker.camilla_yaml.devices import active_emit_devices
+from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset
+from jasper.active_speaker.graph.emit.devices import active_emit_devices
 from jasper.camilla.config_contract import DEFAULT_CHUNKSIZE
 from jasper.fanin.coupling import RING_ACTIVE_PLAYBACK_DEVICE
 from jasper.route.grouping_ring import (
@@ -99,7 +100,7 @@ def _cfg(channel: str = "left", trim_db: float = 0.0) -> GroupingConfig:
 def _patch_evidence(monkeypatch, tmp_path, topology, draft, preview):
     from tests.active_speaker_fixtures import declared_graph_fixture
 
-    monkeypatch.setattr("jasper.active_speaker.measurement_emit.load_tuning_declaration",
+    monkeypatch.setattr("jasper.active_speaker.tune.compile.load_tuning_declaration",
                         lambda topology: declared_graph_fixture(topology, draft)[0])
     # The re-proof uses the strict, fail-closed loader.
     monkeypatch.setattr(
@@ -248,7 +249,7 @@ def test_apply_refuses_unprovable_graph_no_emit(monkeypatch, tmp_path) -> None:
     preview = build_crossover_preview(draft)
     _patch_evidence(monkeypatch, tmp_path, topology, draft, preview)
     monkeypatch.setattr(dsp_apply_mod, "apply_dsp_config", _fake_apply_dsp_config())
-    import jasper.active_speaker.camilla_yaml.pipeline as camilla_yaml
+    import jasper.active_speaker.graph.emit.pipeline as camilla_yaml
 
     original = camilla_yaml._driver_baseline_filter_chain
 
@@ -274,7 +275,7 @@ def test_apply_emit_gate_refusal_surfaces_as_follower_error(
 ) -> None:
     """The L0 emit gate refuses an unprotected tweeter with a ValueError. It must become a
     RuntimeError, the only type on which the reconciler falls back to solo."""
-    import jasper.active_speaker.camilla_yaml.pipeline as camilla_yaml
+    import jasper.active_speaker.graph.emit.pipeline as camilla_yaml
 
     topology = _dac8x_topology()
     draft = _draft(topology)

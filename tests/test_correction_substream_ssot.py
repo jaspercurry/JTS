@@ -14,13 +14,13 @@ from pathlib import Path
 
 import pytest
 
-from jasper.audio_measurement.correction_lane import CORRECTION_SUBSTREAM
+from jasper.audio_measurement.stimulus.playback_lane import CORRECTION_SUBSTREAM
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 JASPER_ROOT = REPO_ROOT / "jasper"
 
 # The one file allowed to declare the literal.
-OWNING_MODULE = JASPER_ROOT / "audio_measurement" / "correction_lane.py"
+OWNING_MODULE = JASPER_ROOT / "audio_measurement" / "stimulus" / "playback_lane.py"
 
 
 def _literal_occurrences(path: Path) -> list[tuple[int, str]]:
@@ -48,7 +48,7 @@ def test_no_new_literal_declarations_outside_the_owning_module() -> None:
         "the correction/commissioning fan-in lane literal "
         f"{CORRECTION_SUBSTREAM!r} was re-declared outside its owning module "
         f"({OWNING_MODULE.relative_to(REPO_ROOT)}) — import "
-        "CORRECTION_SUBSTREAM from jasper.audio_measurement.correction_lane "
+        "CORRECTION_SUBSTREAM from jasper.audio_measurement.stimulus.playback_lane "
         "instead of spelling the string again:\n" + "\n".join(offenders)
     )
 
@@ -72,7 +72,7 @@ def test_guard_detects_a_reintroduced_literal(tmp_path) -> None:
         '"""Docstring mentioning correction_substream in prose."""\n'
         "# comment about correction_substream\n"
         'DERIVED_TAG = "correction_substream_continuous_tone"\n'
-        "from jasper.audio_measurement.correction_lane import CORRECTION_SUBSTREAM\n"
+        "from jasper.audio_measurement.stimulus.playback_lane import CORRECTION_SUBSTREAM\n"
         "ALSA_DEVICE = CORRECTION_SUBSTREAM\n"
     )
     assert _literal_occurrences(clean) == []
@@ -83,7 +83,7 @@ def test_guard_detects_a_reintroduced_literal(tmp_path) -> None:
 # ---------------------------------------------------------------------------
 
 # The consumers whose numpy-freeness is the whole reason the constant lives in
-# jasper.audio_measurement.correction_lane and not beside the sweep kernel.
+# jasper.audio_measurement.stimulus.playback_lane and not beside the sweep kernel.
 _LIGHT_CONSUMERS = (
     "jasper.web.sound_setup",
 )
@@ -108,7 +108,7 @@ def test_lane_constant_consumers_stay_numpy_free(module: str) -> None:
     assert result.returncode == 0, (
         f"{module} cannot be imported with {_HEAVY_MODULES} poisoned — its "
         "import chain now transitively imports numpy or scipy. This is the "
-        "placement promise jasper/audio_measurement/correction_lane.py's "
+        "placement promise jasper/audio_measurement/stimulus/playback_lane.py's "
         "docstring makes: the constant lives there, not beside the sweep "
         "kernel, precisely so this socket-activated module never pays for "
         "numpy on a 1 GB Pi. Check whether "

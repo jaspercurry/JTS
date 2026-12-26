@@ -2,9 +2,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Shared acoustic-measurement kernel.
+"""The measurement kernel: stimuli, microphones and the analysis of a recording.
 
-This package imports no feature layer: not :mod:`jasper.active_speaker`, not the
-web flows. That is what lets every consumer read from it without a new
-cross-package edge, and ``tests/test_audio_measurement_boundary_ssot.py`` pins it.
+It imports no feature package, so each of them can read from it. The layer
+contracts in ``pyproject.toml`` hold that.
 """

@@ -41,12 +41,12 @@ class _Box:
             lambda _t: 4 if self.roleful else None,
         )
         monkeypatch.setattr(
-            "jasper.active_speaker.baseline_profile."
+            "jasper.active_speaker.tune.applied."
             "load_applied_baseline_profile_state",
             lambda *a, **k: {"config": {"path": "/x.yml"}},
         )
         monkeypatch.setattr(
-            "jasper.active_speaker.baseline_profile.applied_profile_displacement",
+            "jasper.active_speaker.tune.applied.applied_profile_displacement",
             lambda *a, **k: self.displacement,
         )
         monkeypatch.setattr(f"{cr}.read_loaded_camilla_graph", lambda *a, **k: _graph())

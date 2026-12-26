@@ -10,14 +10,14 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
-from jasper.active_speaker.crossover_declaration import declared_crossover_geometry, manual_settings_for_crossover
-from jasper.active_speaker.design_draft import load_design_draft, save_design_draft
-from jasper.active_speaker.installation import installation_view
+from jasper.active_speaker.declaration.crossover import declared_crossover_geometry, manual_settings_for_crossover
+from jasper.active_speaker.declaration.draft import load_design_draft, save_design_draft
+from jasper.active_speaker.declaration.installation import installation_view
 from jasper.platform.log_event import log_event
 from jasper.output.topology_store import load_output_topology
 
 if TYPE_CHECKING:
-    from jasper.active_speaker.crossover_declaration import CrossoverGeometry
+    from jasper.active_speaker.declaration.crossover import CrossoverGeometry
 
 logger = logging.getLogger(__name__)
 

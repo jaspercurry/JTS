@@ -4,7 +4,7 @@ from dataclasses import dataclass, replace
 
 import pytest
 
-from jasper.active_speaker.crossover_declaration import (
+from jasper.active_speaker.declaration.crossover import (
     CROSSOVER_BELOW_DECLARED_FLOOR,
     CrossoverBelowDeclaredFloor,
     CrossoverGeometry,
@@ -14,8 +14,8 @@ from jasper.active_speaker.crossover_declaration import (
     matching_declared_candidate_index,
     preset_crossover_geometry,
 )
-from jasper.active_speaker.profile import CrossoverRegion, DriverSpec
-from jasper.active_speaker.declaration_vocabulary import (
+from jasper.active_speaker.declaration.preset import CrossoverRegion, DriverSpec
+from jasper.active_speaker.declaration.vocabulary import (
     _slope_to_lr_order,
     declaration_filter_type,
     declaration_slope_db_per_octave,

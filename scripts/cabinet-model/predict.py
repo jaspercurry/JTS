@@ -33,8 +33,8 @@ from typing import Any
 import numpy as np
 
 from _cabinet import WOOFERS, Cabinet, db, farfield_takes, gated_db, rear_ratio, roughness_db
-from jasper.active_speaker.bass_fit import sealed_fit
-from jasper.audio_measurement.series_stats import curve_difference, deviation_summary
+from jasper.active_speaker.bass.fit import sealed_fit
+from jasper.audio_measurement.response.series_stats import curve_difference, deviation_summary
 
 TABLE_HZ = (30, 40, 50, 63, 80, 100, 125, 160, 200, 250, 315, 400, 500, 600)
 TRAVEL_HZ = (20, 25, 30, 40, 50)

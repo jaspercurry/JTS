@@ -11,22 +11,22 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from jasper.active_speaker import audition_claim
-from jasper.active_speaker.branch_chain import camilla_filter_response, rear_stage_response
-from jasper.active_speaker.candidate_bank import BankedCandidate
-from jasper.active_speaker.crossover_v2 import rear_preview
-from jasper.active_speaker.crossover_v2.pose_curve import lateral_pose_curve
-from jasper.active_speaker.crossover_v2.prescription_document import read_prescription_document
-from jasper.active_speaker.crossover_v2.rear_views import pair_takes
-from jasper.active_speaker.crossover_v2.room_selection import purpose_take_records
-from jasper.active_speaker.crossover_v2.round_inputs import read_run_manifest, round_inputs
-from jasper.active_speaker.rear_calibration import MAX_CHAIN_BOOST_DB, rear_operating_facts
-from jasper.active_speaker.rear_compare import rear_compare_level
-from jasper.audio_measurement import seat_figures as figures
-from jasper.audio_measurement.analysis import band_levels_from_magnitude, smooth_fractional_octave
-from jasper.audio_measurement.band_ladders import LATE_ENERGY_BAND_HZ, LEVEL_BANDS_HZ
+from jasper.camilla import audition_claim
+from jasper.active_speaker.graph.branch_chain import camilla_filter_response, rear_stage_response
+from jasper.active_speaker.tune.bank import BankedCandidate
+from jasper.active_speaker.rear import preview as rear_preview
+from jasper.active_speaker.takes.pose_curve import lateral_pose_curve
+from jasper.active_speaker.rounds.prescription.judge import read_prescription_document
+from jasper.active_speaker.rear.views import pair_takes
+from jasper.active_speaker.room.selection import purpose_take_records
+from jasper.active_speaker.takes.round_inputs import read_run_manifest, round_inputs
+from jasper.active_speaker.graph.rear_stage import MAX_CHAIN_BOOST_DB, rear_operating_facts
+from jasper.active_speaker.rear.compare import rear_compare_level
+from jasper.audio_measurement.response import seat_figures as figures
+from jasper.audio_measurement.response.magnitude import band_levels_from_magnitude, smooth_fractional_octave
+from jasper.audio_measurement.response.band_ladders import LATE_ENERGY_BAND_HZ, LEVEL_BANDS_HZ
 from jasper.audio_measurement.evidence_reasons import REASON_COVERAGE_SHORT, REASON_GAP_NOT_CONFIDENT
-from jasper.audio_measurement.rear_evidence import confident_arrival_gap_s, gradient_residual_db, magnitude_db
+from jasper.active_speaker.rear.pair_evidence import confident_arrival_gap_s, gradient_residual_db, magnitude_db
 from jasper.cli import tune, tune_document
 from jasper.cli._refusal import EXIT_UNREADABLE
 from tests.test_active_speaker_measured_crossover_candidate import _candidate
@@ -391,8 +391,10 @@ def test_compare_delta_is_broadband(pose, key):
 
 @pytest.fixture
 def compare_evidence(tmp_path, monkeypatch):
-    from jasper.active_speaker import baseline_profile, rear_compare, state_paths
-    from jasper.active_speaker.crossover_v2 import rear_pair_round as readers
+    from jasper.active_speaker.tune import applied as baseline_profile
+    from jasper.active_speaker.rear import compare as rear_compare
+    from jasper.active_speaker import state_paths
+    from jasper.active_speaker.rear import pair_round as readers
 
     root = pair_round(tmp_path)
     runtime = tmp_path / "run"
@@ -415,9 +417,9 @@ def compare_evidence(tmp_path, monkeypatch):
 
 def test_compare_level_real_model_cached_without_ffts(compare_evidence, monkeypatch):
     from unittest.mock import Mock
-    from jasper.active_speaker import rear_compare
-    from jasper.active_speaker.crossover_v2 import rear_pair_round as readers
-    from jasper.active_speaker.rear_compare import rear_compare_level
+    from jasper.active_speaker.rear import compare as rear_compare
+    from jasper.active_speaker.rear import pair_round as readers
+    from jasper.active_speaker.rear.compare import rear_compare_level
 
     reader = Mock(wraps=rear_compare._detect_build_sha)
     monkeypatch.setattr(rear_compare, "_detect_build_sha", reader)
@@ -442,8 +444,8 @@ def test_compare_level_real_model_cached_without_ffts(compare_evidence, monkeypa
 def test_compare_trim_is_a_plain_float(compare_evidence, monkeypatch):
     """A numpy scalar clears every bound check and then the graph write fails."""
     import numpy as np
-    from jasper.active_speaker import rear_compare
-    from jasper.active_speaker.crossover_v2 import rear_preview
+    from jasper.active_speaker.rear import compare as rear_compare
+    from jasper.active_speaker.rear import preview as rear_preview
 
     monkeypatch.setattr(rear_preview, "rear_compare_delta_db", lambda preview: np.float64(0.41))
     level = rear_compare.rear_compare_level()
@@ -477,7 +479,7 @@ def test_compare_trim_is_the_previewed_change_alone(compare_evidence, seed, delt
     (float("nan"), None, None, "delta_out_of_range"), (float("inf"), None, None, "delta_out_of_range"),
     (None, None, None, "no_front_pose")])
 def test_compare_level_bounds(compare_evidence, monkeypatch, delta, trim, louder, reason):
-    from jasper.active_speaker.rear_compare import rear_compare_level
+    from jasper.active_speaker.rear.compare import rear_compare_level
 
     monkeypatch.setattr(rear_preview, "preview_rear_section", lambda *a, **k: {})
     monkeypatch.setattr(rear_preview, "rear_compare_delta_db", lambda preview: delta)
@@ -491,7 +493,8 @@ def test_compare_level_bounds(compare_evidence, monkeypatch, delta, trim, louder
 def test_compare_cache_invalidates_for_each_identity_field(compare_evidence, monkeypatch, identity_field, fresh):
     import os
     from unittest.mock import Mock
-    from jasper.active_speaker import bundles, rear_compare
+    from jasper.active_speaker.takes import bundle as bundles
+    from jasper.active_speaker.rear import compare as rear_compare
 
     build = compare_evidence[0].parents[1] / "build.txt"
     build.write_text("JASPER_GIT_SHA=build-a\n")
@@ -526,7 +529,7 @@ def test_compare_cache_invalidates_for_each_identity_field(compare_evidence, mon
 @pytest.mark.parametrize("damage", ["missing", "json", "shape", "key", "negative", "excess", "nan"])
 def test_compare_cache_damage_recomputes(compare_evidence, monkeypatch, damage):
     from unittest.mock import Mock
-    from jasper.active_speaker import rear_compare
+    from jasper.active_speaker.rear import compare as rear_compare
 
     preview = Mock(return_value={})
     monkeypatch.setattr(rear_preview, "preview_rear_section", preview)
@@ -554,7 +557,7 @@ def test_compare_cache_damage_recomputes(compare_evidence, monkeypatch, damage):
 
 def test_compare_cache_write_failure_keeps_memo(compare_evidence, monkeypatch):
     from unittest.mock import Mock
-    from jasper.active_speaker import rear_compare
+    from jasper.active_speaker.rear import compare as rear_compare
 
     preview = Mock(return_value={})
     monkeypatch.setattr(rear_preview, "preview_rear_section", preview)
@@ -571,8 +574,8 @@ def test_compare_cache_write_failure_keeps_memo(compare_evidence, monkeypatch):
 
 def test_compare_cold_flip_does_not_wait_for_preview(compare_evidence, monkeypatch):
     from unittest.mock import Mock
-    from jasper.active_speaker import rear_compare
-    from jasper.active_speaker.crossover_v2 import rear_pair_round as readers
+    from jasper.active_speaker.rear import compare as rear_compare
+    from jasper.active_speaker.rear import pair_round as readers
 
     selector = Mock(side_effect=AssertionError())
     monkeypatch.setattr(readers, "newest_rear_pair_round", selector)

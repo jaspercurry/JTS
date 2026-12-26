@@ -130,8 +130,8 @@ def reset_to_unconfigured(
     ``needs_attention``.
     """
 
-    from jasper.active_speaker.reset import clear_active_speaker_setup_state  # lazy: import cost (yaml)
-    from jasper.active_speaker.runtime_convergence import park_and_commit_topology  # lazy: import cost (numpy/scipy)
+    from jasper.active_speaker.declaration.reset import clear_active_speaker_setup_state  # lazy: import cost (yaml)
+    from jasper.active_speaker.tune.apply.converge import park_and_commit_topology  # lazy: import cost (numpy/scipy)
 
     target = topology_path(path)
     with output_topology_mutation(target) as mutation:

@@ -10,7 +10,7 @@ import inspect
 
 import pytest
 
-from jasper.active_speaker.crossover_v2 import intervention as iv
+from jasper.active_speaker.drivers import branch_fit as iv
 
 _ROLES = ("woofer", "tweeter")
 

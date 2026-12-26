@@ -12,8 +12,8 @@ from http import HTTPStatus
 from typing import Any, Mapping
 
 from jasper.platform.log_event import log_event
-from jasper.active_speaker.capture_status import SESSION_ENDED_STATUSES
-from jasper.active_speaker.crossover_v2.refusal_copy import FAILURE_SCOPE_DAEMON, REASON_GRAPH_RESTORE_FAILED
+from jasper.active_speaker.run.capture_status import SESSION_ENDED_STATUSES
+from jasper.active_speaker.refusals import FAILURE_SCOPE_DAEMON, REASON_GRAPH_RESTORE_FAILED
 from . import correction_capture, correction_runtime
 from .chrome import canonical_page
 
@@ -49,7 +49,7 @@ def render_page(hostname: str, csrf_token: str = "") -> bytes:
     <div id="crossover-walk" class="capture-walk" hidden>
       <!-- Page-local metric/imperial preference (#3629, #1941). Every
            prompt below already carries both units in one string
-           (capture_plan.py's format_position_distance); the toggle only
+           (run.walk's format_position_distance); the toggle only
            reorders which one leads -- see units.js. -->
       <div class="segmented" role="group" aria-label="Distance units">
         <button type="button" class="segmented__btn" id="crossover-units-imperial" aria-pressed="true">in</button>
@@ -104,9 +104,7 @@ def handle_status(
 
 
 def _build_envelope_logged(status: Mapping[str, Any]) -> dict[str, Any]:
-    from jasper.active_speaker.crossover_envelope_v2 import (
-        build_crossover_envelope_v2,
-    )
+    from jasper.active_speaker.run.mover_screens import build_crossover_envelope_v2
 
     envelope = build_crossover_envelope_v2(status)
     envelope["snapshot_at"] = status.get("snapshot_at")
@@ -134,7 +132,7 @@ def handle_envelope(
     envelope = _build_envelope_logged(status)
     live = status.get("capture") or {}
     if envelope["screen"] in {"awaiting_plan", "finished"} and (not live or live.get("status") in SESSION_ENDED_STATUSES):
-        from jasper.active_speaker.measurement_view import round_choices  # lazy: planning reads measurement
+        from jasper.active_speaker.run.plan_choices import round_choices  # lazy: planning reads measurement
 
         envelope["round_choices"] = round_choices(status, selected_program)
     return envelope, HTTPStatus.OK

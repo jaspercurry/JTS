@@ -12,8 +12,8 @@ import pytest
 
 pytestmark = pytest.mark.usefixtures("isolated_candidate_bank")
 
-import jasper.active_speaker.baseline_profile as baseline_mod
-import jasper.active_speaker.setup_status as setup_mod
+import jasper.active_speaker.tune.applied as baseline_mod
+import jasper.active_speaker.tune.apply.status as setup_mod
 from jasper.cli.doctor import active_speaker as doctor
 from jasper.output.topology import OutputTopology, OutputTopologyError
 from jasper.output.topology_store import save_output_topology
@@ -109,9 +109,9 @@ def test_an_unreadable_applied_record_fails_closed_and_is_named(monkeypatch, tmp
 
 
 def test_setup_binding_uses_the_banked_candidate_and_live_declaration(tmp_path, monkeypatch):
-    from jasper.active_speaker.graph_evidence import active_layer_a_fingerprint
-    from jasper.active_speaker.design_draft import load_design_draft
-    from jasper.active_speaker.measurement_emit import compile_tuning_graph, load_tuning_declaration
+    from jasper.active_speaker.graph.layer_identity import active_layer_a_fingerprint
+    from jasper.active_speaker.declaration.draft import load_design_draft
+    from jasper.active_speaker.tune.compile import compile_tuning_graph, load_tuning_declaration
     from tests.apply_fixtures import prepare_candidate
     from jasper.sound.settings import saved_sound_layers
     from tests.test_correction_crossover_v2_endpoints import _seed_baseline_apply_environment, _run6_measured_candidate

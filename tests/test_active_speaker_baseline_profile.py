@@ -12,25 +12,25 @@ from typing import Any
 import pytest
 import yaml as yaml_lib
 
-from jasper.active_speaker import baseline_record
-from jasper.active_speaker.candidate_bank import bank_candidate, publish_authored_candidate
-from jasper.active_speaker.crossover_v2.compose_candidate import compose_candidate
-from jasper.active_speaker.crossover_v2.planning import applied_profile_timing
-import jasper.active_speaker.baseline_profile as baseline_profile_mod
-from jasper.active_speaker import baseline_apply
-from jasper.active_speaker.camilla_yaml.emit_baseline import emit_active_speaker_baseline_config
-from jasper.active_speaker.graph_evidence import active_layer_a_fingerprint
-from jasper.active_speaker.design_draft import DRIVER_RESEARCH_KIND, design_draft_view, save_design_draft
-from jasper.active_speaker.crossover_contract import crossover_snapshot_state
-from jasper.active_speaker.measured_crossover_candidate import (
+from jasper.active_speaker.tune import applied_record as baseline_record
+from jasper.active_speaker.tune.bank import bank_candidate, publish_authored_candidate
+from jasper.active_speaker.rounds.prescription.compose import compose_candidate
+from jasper.active_speaker.run.analysis_record import applied_profile_timing
+import jasper.active_speaker.tune.applied as baseline_profile_mod
+from jasper.active_speaker.tune.apply import load as baseline_apply
+from jasper.active_speaker.graph.emit.baseline import emit_active_speaker_baseline_config
+from jasper.active_speaker.graph.layer_identity import active_layer_a_fingerprint
+from jasper.active_speaker.declaration.draft import DRIVER_RESEARCH_KIND, design_draft_view, save_design_draft
+from jasper.active_speaker.crossover.applied_verdict import crossover_snapshot_state
+from jasper.active_speaker.tune.candidate import (
     MeasuredCrossoverAlignment,
     MeasuredCrossoverCandidate,
     compile_candidate_config,
 )
-from jasper.active_speaker.measurement_emit import compile_tuning_graph
-from jasper.active_speaker.profile import ActiveSpeakerPreset
-from jasper.active_speaker.graph_types import GRAPH_APPROVED_ACTIVE_RUNTIME
-from jasper.active_speaker.graph.bass_extension import classify_bass_extension_graph
+from jasper.active_speaker.tune.compile import compile_tuning_graph
+from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset
+from jasper.active_speaker.graph.proof.verdict import GRAPH_APPROVED_ACTIVE_RUNTIME
+from jasper.active_speaker.graph.proof.dynamic_bass import classify_bass_extension_graph
 from jasper.output.topology import OutputTopology
 from tests.active_speaker_fixtures import (
     current_research, declared_profile_fixture, declared_graph_fixture, research_design_draft, standard_design_draft,
@@ -71,7 +71,7 @@ def _research(*, tweeter_gain_db: float = -18.5) -> dict:
             "model": "F110M-8",
             # Alternative-Fc tests lower 2500 Hz to 2250 Hz; keep the declared
             # floor at 2000 Hz so those candidates remain above the floor
-            # camilla_yaml.gates._assert_tweeter_crossover_honours_declared_floor
+            # graph.emit.gates._assert_tweeter_crossover_honours_declared_floor
             # enforces (#2603).
             "recommended_highpass_hz": 2000,
             "gain_offset_db": tweeter_gain_db,
@@ -318,7 +318,7 @@ def test_frozen_applied_profile_carries_linearization_top_level():
             "linearization": {"woofer": [{"biquad_type": "Peaking"}]},
         },
     }
-    from jasper.active_speaker.baseline_profile import _frozen_applied_profile
+    from jasper.active_speaker.tune.applied import _frozen_applied_profile
 
     frozen = _frozen_applied_profile(saved)
     assert frozen is not None
@@ -329,7 +329,7 @@ def test_frozen_applied_profile_carries_linearization_top_level():
 
 
 def test_frozen_applied_profile_defaults_linearization_when_absent():
-    from jasper.active_speaker.baseline_profile import _frozen_applied_profile
+    from jasper.active_speaker.tune.applied import _frozen_applied_profile
 
     saved = {
         "status": "applied",

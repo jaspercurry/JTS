@@ -14,14 +14,14 @@ from typing import Any
 import pytest
 from types import SimpleNamespace
 import yaml
-from jasper.active_speaker.crossover_v2.composition import bind_program_composer
+from jasper.active_speaker.capture.wiring import bind_program_composer
 from tests.test_active_speaker_program_admission import _profile_and_targets
 from tests.crossover_v2_fixtures import _roles
 
-from jasper.active_speaker.crossover_v2.measure_spec import MeasureSpec
-from jasper.active_speaker.crossover_v2.contracts import MEASURE_KIND_BASELINE
-from jasper.active_speaker.crossover_v2.playback_transaction import PlaybackInterrupted
-from jasper.active_speaker.crossover_v2.program_transaction import (
+from jasper.active_speaker.plan.spec import MeasureSpec
+from jasper.active_speaker.plan.vocabulary import MEASURE_KIND_BASELINE
+from jasper.active_speaker.capture.playback_transaction import PlaybackInterrupted
+from jasper.active_speaker.capture.program_transaction import (
     STIMULUS_ADMISSION_REFUSED,
     STIMULUS_EMISSION_FAILED,
     STIMULUS_LEVEL_NOT_READY,
@@ -33,14 +33,14 @@ from jasper.active_speaker.crossover_v2.program_transaction import (
     StimulusCaptureError,
     StimulusCaptureStopped,
 )
-from jasper.active_speaker.crossover_v2.wired_stimulus import WiredStimulusCapture
-from jasper.audio_measurement.wired_capture import (
+from jasper.active_speaker.capture.wired_stimulus import WiredStimulusCapture
+from jasper.audio_measurement.mic.wired_capture import (
     WiredCaptureError, WiredSplCeilingExceeded, WiredSplMonitor,
 )
-from jasper.active_speaker.program_playback import ProgramPlaybackError
-from jasper.active_speaker.program_admission import ProgramAdmission, ProgramAdmissionRefusal
-from jasper.active_speaker.session_volume_plan import SessionVolumePlanError
-from jasper.audio_measurement.admission.playback import (
+from jasper.active_speaker.capture.playback import ProgramPlaybackError
+from jasper.active_speaker.capture.admission import ProgramAdmission, ProgramAdmissionRefusal
+from jasper.active_speaker.capture.session_volume import SessionVolumePlanError
+from jasper.audio_measurement.stimulus.playback import (
     PlaybackError, PlaybackFailureCode, PlaybackCleanupState, PlaybackObservation,
     WavPlaybackCancelled, WavPlaybackCancelledBeforeSpawn,
 )
@@ -505,9 +505,11 @@ async def test_shared_composer_mints_each_take_and_proves_graph_inside_play_lock
     from contextlib import asynccontextmanager
     from types import SimpleNamespace
 
-    from jasper.active_speaker import program_admission, program_playback
-    from jasper.active_speaker.crossover_v2.composition import bind_program_composer
-    from jasper.audio_measurement.program import build_verify_program
+    from jasper.active_speaker.capture import (
+        admission as program_admission, playback as program_playback,
+    )
+    from jasper.active_speaker.capture.wiring import bind_program_composer
+    from jasper.audio_measurement.stimulus.program import build_verify_program
     from tests.test_active_speaker_program_admission import _measure_program
     import jasper.camilla.apply as dsp_apply
 

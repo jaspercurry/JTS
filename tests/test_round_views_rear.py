@@ -19,27 +19,28 @@ from unittest.mock import Mock
 import numpy as np
 import pytest
 
-from jasper.active_speaker.measurement_programs import BASE_CANDIDATE
-from jasper.active_speaker.baseline_profile import BASELINE_PROFILE_KIND, SCHEMA_VERSION
-from jasper.active_speaker.candidate_bank import CandidateBankRefusal
-from jasper.active_speaker import measurement_analysis
-from jasper.active_speaker.crossover_v2 import rear_pair_round, rear_views, room_selection
-from jasper.active_speaker.crossover_v2.rear_views import REAR_SCORE_CAP_DB
-from jasper.active_speaker.crossover_v2.pose_curve import pose_curve_record
-from jasper.active_speaker.crossover_v2.record_index import measurement_documents, record_path
-from jasper.active_speaker.crossover_v2.round_captures import doc_pose_key
-from jasper.active_speaker.crossover_v2.round_inputs import latest_banked_rounds, round_inputs
-from jasper.active_speaker.measurement_programs import POSE_KIND_BEHIND
-from jasper.active_speaker.round_bank import _bookkeeping
-from jasper.active_speaker.bundles import mark_state
-from jasper.active_speaker.round_packet import write_round_packet
-from jasper.active_speaker.round_view_artifacts import ARTIFACT_BY_VIEW
-from jasper.active_speaker.run_manifest import RUN_MANIFEST_FILENAME
-from jasper.audio_measurement.branch_program import build_branch_program
-from jasper.audio_measurement.measurement_geometry import DeclaredGeometry
-from jasper.audio_measurement.null_walk import DEFAULT_SOUND_SPEED_M_S
-from jasper.audio_measurement.program import ExcitationProgram
-from jasper.audio_measurement.band_ladders import (
+from jasper.active_speaker.plan.programs import BASE_CANDIDATE
+from jasper.active_speaker.tune.applied import BASELINE_PROFILE_KIND, SCHEMA_VERSION
+from jasper.active_speaker.tune.bank import CandidateBankRefusal
+from jasper.active_speaker.takes import banked_analysis as measurement_analysis
+from jasper.active_speaker.rear import pair_round as rear_pair_round, views as rear_views
+from jasper.active_speaker.room import selection as room_selection
+from jasper.active_speaker.rear.views import REAR_SCORE_CAP_DB
+from jasper.active_speaker.takes.pose_curve import pose_curve_record
+from jasper.active_speaker.takes.index import measurement_documents, record_path
+from jasper.active_speaker.takes.captures import doc_pose_key
+from jasper.active_speaker.takes.round_inputs import latest_banked_rounds, round_inputs
+from jasper.active_speaker.plan.programs import POSE_KIND_BEHIND
+from jasper.active_speaker.rounds.bank import _bookkeeping
+from jasper.active_speaker.takes.bundle import mark_state
+from jasper.active_speaker.rounds.packet import write_round_packet
+from jasper.active_speaker.diagnosis.view_catalog import ARTIFACT_BY_VIEW
+from jasper.active_speaker.takes.manifest import RUN_MANIFEST_FILENAME
+from jasper.audio_measurement.stimulus.branch_program import build_branch_program
+from jasper.audio_measurement.geometry.rig import DeclaredGeometry
+from jasper.audio_measurement.response.null_walk import DEFAULT_SOUND_SPEED_M_S
+from jasper.audio_measurement.stimulus.program import ExcitationProgram
+from jasper.audio_measurement.response.band_ladders import (
     ARRIVAL_GAP_BAND_HZ, BAND_LADDERS, BASS_BANDS_HZ, FRONT_GUARD_BANDS_HZ, LEVEL_BANDS_HZ,
     THIRD_OCTAVE_BASS_BANDS_HZ, UPPER_BANDS_HZ,
 )
@@ -48,8 +49,8 @@ from jasper.audio_measurement.evidence_reasons import (
     REASON_COVERAGE_SHORT, REASON_NO_COMPARISON, REASON_NO_EARLIER_REFERENCE, REASON_NO_REPEATS,
     REASON_POLARITY_SNR_SHORT, REASON_TOO_FEW_POSITIONS, REASON_UNREADABLE, TAKE_CURVES_NOT_BANKED,
 )
-from jasper.audio_measurement.rear_evidence import POLARITY_INVERTED, POLARITY_SAME, POLARITY_UNCLEAR
-from jasper.audio_measurement.seat_figures import (
+from jasper.active_speaker.rear.pair_evidence import POLARITY_INVERTED, POLARITY_SAME, POLARITY_UNCLEAR
+from jasper.audio_measurement.response.seat_figures import (
     BAND_SOURCE_DECLARED_GEOMETRY, BAND_SOURCE_MEASURED_DIP, band_level_changes,
 )
 from jasper.cli import round_views

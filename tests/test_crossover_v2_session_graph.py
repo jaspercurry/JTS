@@ -17,21 +17,25 @@ from pathlib import Path
 import pytest
 import yaml
 
-from jasper.active_speaker import program_admission, program_playback
-from jasper.active_speaker import baseline_profile, candidate_bank, candidate_parts
-from jasper.active_speaker.crossover_v2 import door
-from jasper.active_speaker.crossover_v2.measure_spec import MeasureSpec
-from jasper.active_speaker.crossover_v2.programs import SessionExcitation, program_for_spec
-from jasper.active_speaker.measurement_emit import MeasurementGraphRefused, compile_tuning_graph
-from jasper.active_speaker.measurement_level import scope_gains_db
+from jasper.active_speaker.capture import (
+    admission as program_admission, playback as program_playback,
+)
+from jasper.active_speaker.tune import (
+    applied as baseline_profile, bank as candidate_bank, base as candidate_parts,
+)
+from jasper.active_speaker.capture import door
+from jasper.active_speaker.plan.spec import MeasureSpec
+from jasper.active_speaker.plan.stimuli import SessionExcitation, program_for_spec
+from jasper.active_speaker.tune.compile import MeasurementGraphRefused, compile_tuning_graph
+from jasper.active_speaker.graph.static_gain import scope_gains_db
 from tests.test_active_speaker_measurement_door import _profile
-from jasper.active_speaker.crossover_v2.composition import bind_program_composer, bind_program_playback_seams
-from jasper.active_speaker.crossover_v2.session_graph import (
+from jasper.active_speaker.capture.wiring import bind_program_composer, bind_program_playback_seams
+from jasper.active_speaker.capture.session_graph import (
     MeasurementSessionGraph,
     SessionGraphError,
     temporary_graph_anchor,
 )
-from jasper.active_speaker.crossover_v2.tuning_scope import COMPARABILITY_BOUNDARY
+from jasper.active_speaker.capture.standing_graph import COMPARABILITY_BOUNDARY
 from jasper.camilla.client import CamillaUnavailable
 from jasper.sound.profile import build_sound_filters
 from tests._log_events import event_fields, event_records, parse_event
@@ -42,7 +46,7 @@ from tests.test_crossover_v2_tuning_scope import tuning_profile as tuning_profil
 
 ENTRY_PATH_NAME = "entry.yml"
 GRAPH = "program: graph\n"
-_LOGGER = "jasper.active_speaker.crossover_v2.session_graph"
+_LOGGER = "jasper.active_speaker.capture.session_graph"
 
 
 def _graph(cam, *, tmp_path, emits=None, emit_scoped=None):
@@ -139,7 +143,7 @@ def test_the_reinstall_is_disclosed_loudly(tmp_path, caplog):
     asyncio.run(graph.install())
     cam.live = "somebody: else\n"
 
-    with caplog.at_level(logging.WARNING, logger="jasper.active_speaker.crossover_v2.session_graph"):
+    with caplog.at_level(logging.WARNING, logger="jasper.active_speaker.capture.session_graph"):
         asyncio.run(graph.install())
 
     assert event_fields(caplog, "active_speaker.session_graph")["result"] == "reinstall"
@@ -263,7 +267,7 @@ def test_an_unavailable_dsp_during_restore_raises_a_named_error_and_says_so(
     asyncio.run(graph.install())
     cam.load_raises = CamillaUnavailable("websocket closed")
 
-    with caplog.at_level(logging.CRITICAL, logger="jasper.active_speaker.crossover_v2.session_graph"):
+    with caplog.at_level(logging.CRITICAL, logger="jasper.active_speaker.capture.session_graph"):
         with pytest.raises(SessionGraphError, match="websocket closed"):
             asyncio.run(graph.restore())
 
@@ -279,7 +283,7 @@ def test_a_rejected_restore_is_a_different_line_from_a_raised_one(tmp_path, capl
     asyncio.run(graph.install())
     cam.load_ok = False
 
-    with caplog.at_level(logging.CRITICAL, logger="jasper.active_speaker.crossover_v2.session_graph"):
+    with caplog.at_level(logging.CRITICAL, logger="jasper.active_speaker.capture.session_graph"):
         with pytest.raises(SessionGraphError, match="could not be restored"):
             asyncio.run(graph.restore())
 
@@ -367,7 +371,7 @@ def test_scoped_graphs_have_distinct_cached_identities_and_one_entry_snapshot(tm
 async def test_scoped_startup_recovery_matches_real_graph_and_retained_anchor(
     tmp_path, tuning_profile, scope, change, monkeypatch,
 ):
-    from jasper.active_speaker.measurement_emit import compile_tuning_graph
+    from jasper.active_speaker.tune.compile import compile_tuning_graph
     from jasper.web import correction_runtime, correction_setup
     from jasper.camilla import apply as dsp_apply
     from tests.test_crossover_v2_tuning_scope import _trial_candidate

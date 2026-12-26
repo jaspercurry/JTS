@@ -14,16 +14,16 @@ from types import SimpleNamespace
 
 import pytest
 
-from jasper.active_speaker.program_admission import ProgramAdmission, ProgramAdmissionRefusal
-from jasper.active_speaker.program_playback import (
+from jasper.active_speaker.capture.admission import ProgramAdmission, ProgramAdmissionRefusal
+from jasper.active_speaker.capture.playback import (
     ProgramPlaybackError,
     ProgramPlaybackRefused,
     play_program,
 )
-from jasper.active_speaker.session_volume_plan import SessionVolumePlanError
-from jasper.audio_measurement.admission.excitation_admission import FrequencyBand
-from jasper.audio_measurement.admission.playback import PlaybackResult
-from jasper.audio_measurement.program import RoleBand, build_measure_program
+from jasper.active_speaker.capture.session_volume import SessionVolumePlanError
+from jasper.audio_measurement.stimulus.frequency_band import FrequencyBand
+from jasper.audio_measurement.stimulus.playback import PlaybackResult
+from jasper.audio_measurement.stimulus.program import RoleBand, build_measure_program
 
 
 def _program():
@@ -159,8 +159,8 @@ def _production_seams(tmp_path, monkeypatch, program, readmit):
 
     Returns the seams, the WAV path and the bytes each fake aplay spawn read.
     """
-    from jasper.active_speaker import program_admission
-    from jasper.active_speaker.crossover_v2.composition import bind_program_playback_seams
+    from jasper.active_speaker.capture import admission as program_admission
+    from jasper.active_speaker.capture.wiring import bind_program_playback_seams
     from jasper.camilla import apply as dsp_apply
 
     wav_path = tmp_path / "program.wav"

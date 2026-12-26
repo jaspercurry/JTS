@@ -13,24 +13,24 @@ from typing import Any, Sequence
 import numpy as np
 import pytest
 
-from jasper.active_speaker.commissioning_evidence_store import EVIDENCE_ROOT
-from jasper.active_speaker.crossover_v2.record_index import bundle_measurements
-from jasper.active_speaker.crossover_v2.room_grade import (
+from jasper.active_speaker.takes.evidence_store import EVIDENCE_ROOT
+from jasper.active_speaker.takes.index import bundle_measurements
+from jasper.active_speaker.room.grade import (
     ROOM_GRADE_KIND,
     ROOM_GRADE_RESOLUTION_DB,
     grade_room_median,
     read_room_median,
 )
-from jasper.active_speaker.crossover_v2.room_views import ROOM_BAND_SPLITS_HZ, band_edges, band_masks
-from jasper.active_speaker.crossover_v2.room_prescription import ROOM_MEDIAN_UNAVAILABLE
-from jasper.audio_measurement.room_boundary import ROOM_BOUNDARY_MIN_HZ
+from jasper.active_speaker.room.views import ROOM_BAND_SPLITS_HZ, band_edges, band_masks
+from jasper.active_speaker.room.prescription import ROOM_MEDIAN_UNAVAILABLE
+from jasper.audio_measurement.response.room_boundary import ROOM_BOUNDARY_MIN_HZ
 from jasper.cli import round_views
 from jasper.cli import tune
 from jasper.cli._refusal import EXIT_OK, EXIT_UNREADABLE
 
 from tests.crossover_v2_banked_round import bank_measure_round
 from tests.run_manifest_fixture import write_manifest
-from jasper.active_speaker.crossover_v2.round_inputs import set_artifact_name
+from jasper.active_speaker.takes.round_inputs import set_artifact_name
 
 from tests.room_median_fixture import (
     BAND_BINS,

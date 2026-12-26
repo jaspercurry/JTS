@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from http import HTTPStatus
 from typing import Any
 
-from jasper.active_speaker.audition import recover_web_audition
+from jasper.active_speaker.rear.audition import recover_web_audition
 from jasper.camilla.client import primary_controller
 from jasper.identity.install_profile import (
     VALID_INSTALL_PROFILES,

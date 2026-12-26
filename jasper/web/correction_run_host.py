@@ -12,28 +12,28 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from jasper.active_speaker.crossover_v2.programs import program_for_spec, predictive_program_for_spec
-from jasper.active_speaker.crossover_v2.composition import bind_engine_seams
-from jasper.active_speaker.crossover_v2.door import isolation_hold
-from jasper.active_speaker.crossover_v2.capture_provenance import (
+from jasper.active_speaker.plan.stimuli import program_for_spec, predictive_program_for_spec
+from jasper.active_speaker.capture.wiring import bind_engine_seams
+from jasper.active_speaker.capture.door import isolation_hold
+from jasper.active_speaker.run.analysis_provenance import (
     analysis_blocks, enrich_capture_record, take_distance_m, take_trusted_bands,
 )
-from jasper.active_speaker.crossover_v2.session import TuningSession
-from jasper.active_speaker.crossover_v2.summed_alignment import timing_prior
-from jasper.active_speaker.crossover_v2.take_impulses import IMPULSES_KEY, write_take_impulses
-from jasper.active_speaker.crossover_v2.wired_stimulus import CapturedRecordStore
-from jasper.active_speaker.measurement_programs import SPOT_LEVEL, gate_exemption
-from jasper.active_speaker.plan_run import RunDoor
+from jasper.active_speaker.capture.session import TuningSession
+from jasper.active_speaker.crossover.summed_alignment import timing_prior
+from jasper.active_speaker.takes.impulses import IMPULSES_KEY, write_take_impulses
+from jasper.active_speaker.capture.wired_stimulus import CapturedRecordStore
+from jasper.active_speaker.plan.programs import SPOT_LEVEL, gate_exemption
+from jasper.active_speaker.run.runner import RunDoor
 from jasper.audio_measurement.bundles import BundleError
-from jasper.audio_measurement.household_mic import resolved_household_sensitivity
-from jasper.audio_measurement.measurement_geometry import load_declared_geometry
+from jasper.audio_measurement.mic.household import resolved_household_sensitivity
+from jasper.audio_measurement.geometry.rig import load_declared_geometry
 from jasper.audio_measurement.program_analysis.model import SWEEP_PEAK_TO_RMS_DB
 from jasper.platform.log_event import log_event
 
-from jasper.active_speaker.crossover_v2.capture_dispatch import assess
-from jasper.active_speaker.crossover_v2.journey import PHASE_CHECK, PHASE_MEASURE, PHASE_TIMING
-from jasper.active_speaker.crossover_v2.refusal_copy import REASON_INTERNAL_ERROR, TakeVerdict
-from jasper.audio_measurement.program import ExcitationProgram
+from jasper.active_speaker.run.take_verdict import assess
+from jasper.active_speaker.plan.phases import PHASE_CHECK, PHASE_MEASURE, PHASE_TIMING
+from jasper.active_speaker.refusals import REASON_INTERNAL_ERROR, TakeVerdict
+from jasper.audio_measurement.stimulus.program import ExcitationProgram
 
 logger = logging.getLogger(__name__)
 
@@ -219,7 +219,7 @@ def bind_run_door(*, host: Any, device: Any, evidence_store: Any,
 
 
 async def publish_round_packet(bundle: Path, gate: Any) -> None:
-    from jasper.active_speaker.round_bank import finish_round  # lazy: packet analysis
+    from jasper.active_speaker.rounds.bank import finish_round  # lazy: packet analysis
 
     progress = gate.published().get("run") or {}
     banked, _ = await asyncio.to_thread(finish_round, bundle)

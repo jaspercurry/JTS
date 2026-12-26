@@ -115,7 +115,7 @@ DEFAULT_OUTPUTD_RING_SLOTS = 2
 DEFAULT_PLAYBACK_FORMAT = "S32_LE"
 
 # The layout's accept-set (``jasper_ring::Geometry::validate_self``) admits both
-# S16LE and S32LE, so :func:`jasper.route.ring_wire.resolve_ring_wire`, not the
+# S16LE and S32LE, so :func:`jasper.active_speaker.graph.ring_wire.resolve_ring_wire`, not the
 # layout, holds this ring's wire to one of them.
 RING_PLAYBACK_DEVICE = "jts_ring_playback"
 
@@ -125,7 +125,7 @@ RING_PLAYBACK_DEVICE = "jts_ring_playback"
 # test can tell it apart from Ring B's stereo program.
 #
 # THE SPELLING IS LOAD-BEARING. ``forbidden_playback_token``
-# (:mod:`jasper.active_speaker.camilla_yaml`) is a case-insensitive SUBSTRING
+# (:mod:`jasper.active_speaker.graph.emit`) is a case-insensitive SUBSTRING
 # test over tokens that include Ring B's name, so ``jts_ring_playback_active``
 # would self-block every active emit.
 RING_ACTIVE_PLAYBACK_DEVICE = "jts_ring_active_playback"
@@ -339,5 +339,5 @@ CAPTURE_HALF_KEYS = ("capture_device", "capture_format")
 
 def capture_half(kwargs: Mapping[str, object]) -> dict[str, object]:
     """Keep only :data:`CAPTURE_HALF_KEYS`, for an emit whose sink is already
-    owned; see :func:`jasper.route.ring_wire.capture_kwargs_for_coupling`."""
+    owned; see :func:`jasper.active_speaker.graph.ring_wire.capture_kwargs_for_coupling`."""
     return {key: value for key, value in kwargs.items() if key in CAPTURE_HALF_KEYS}

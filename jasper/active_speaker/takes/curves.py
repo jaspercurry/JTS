@@ -1,0 +1,240 @@
+# SPDX-FileCopyrightText: 2026 Jasper Curry
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""Read banked take records: their curves and pose pairs."""
+
+from __future__ import annotations
+
+from collections import Counter
+from pathlib import Path
+from typing import Any, Literal, Mapping, NamedTuple, overload
+
+import numpy as np
+
+from jasper.audio_measurement.evidence_reasons import TAKE_CURVES_NOT_BANKED, EvidenceUnavailable
+from jasper.audio_measurement.response.gating import f_trusted_floor_hz
+from jasper.audio_measurement.geometry.trusted_band import TrustedBand, banked_band
+from jasper.platform.json_fields import finite_float
+
+from ..plan.programs import PURPOSE_BASS, PURPOSE_REAR, PURPOSE_ROOM, PURPOSE_SPEAKER
+from .manifest import kept_measurements
+from .pose_curve import WINDOW_GATED, WINDOW_UNGATED
+from .index import Measurement
+
+#: The window a reader names to read each role through its take's own
+#: (:func:`take_window`).
+OWN_WINDOW = "own"
+
+
+def take_window(record: Mapping[str, Any], role: str) -> str:
+    """The window a take's own analysis graded for ``role``: gated wherever the
+    gate windowed that role's response, which banks its gated curve (ADR-0383 §2)."""
+    return WINDOW_GATED if any(
+        isinstance(curve, Mapping) and curve.get("role") == role and curve.get("window") == WINDOW_GATED
+        for curve in record.get("curves") or ()) else WINDOW_UNGATED
+
+
+_PROGRAM_WINDOWS: Mapping[Any, str] = {PURPOSE_SPEAKER: WINDOW_GATED, PURPOSE_ROOM: WINDOW_UNGATED,
+                                        PURPOSE_BASS: WINDOW_UNGATED, PURPOSE_REAR: WINDOW_UNGATED}
+
+
+def program_window(record: Mapping[str, Any]) -> str:
+    """The window a take's program reads (ADR-0400 §2): gated for a speaker
+    take, ungated for a room, bass or rear take. A take no program reads, a
+    reference take, reads its own (:data:`OWN_WINDOW`)."""
+    return _PROGRAM_WINDOWS.get(record.get("measurement_purpose"), OWN_WINDOW)
+
+
+def _named(record: Mapping[str, Any], role: Any, window: str) -> str:
+    return take_window(record, role) if window == OWN_WINDOW else window
+
+
+def take_curves(raw: Mapping[str, Any], window: str) -> list[Mapping[str, Any]] | None:
+    """The curves one take record banked through ``window``, each role through
+    its own for :data:`OWN_WINDOW`; ``None`` when it banked none."""
+    curves = raw.get("curves")
+    if not isinstance(curves, list):
+        return None
+    return [curve for curve in curves if isinstance(curve, Mapping)
+            and curve.get("window") == _named(raw, curve.get("role"), window)] or None
+
+
+@overload
+def take_curve(
+    record: Mapping[str, Any], role: str, window: str, *, required: Literal[True],
+) -> Mapping[str, Any]: ...
+@overload
+def take_curve(
+    record: Mapping[str, Any], role: str, window: str, *, required: bool = False,
+) -> Mapping[str, Any] | None: ...
+def take_curve(
+    record: Mapping[str, Any], role: str, window: str, *, required: bool = False,
+) -> Mapping[str, Any] | None:
+    """The curve a take record banked for ``role`` through ``window`` (its own
+    for :data:`OWN_WINDOW`); ``None`` when it banked none for it, as a take
+    whose analysis failed banks none (ADR-0383). A record that banked neither,
+    or none for a ``required`` role, refuses by that field, naming the role and
+    window."""
+    window = _named(record, role, window)
+    curve = next((curve for curve in record.get("curves") or ()
+                  if curve.get("role") == role and curve.get("window") == window), None)
+    if curve is None and (required or ("curves" not in record and "analysis_error" not in record)):
+        raise EvidenceUnavailable(TAKE_CURVES_NOT_BANKED, {
+            "record": record.get("record_id"), "take_id": record.get("take_id"), "field": "curves",
+            "role": role, "window": window})
+    return curve
+
+
+def gate_fields(curve: Mapping[str, Any] | None) -> dict[str, Any]:
+    """The gate a banked curve was read through; each field is ``None`` for no curve or no gate."""
+    curve = curve or {}
+    window = finite_float(curve.get("gate_window_ms"))
+    return {**{key: curve.get(key) for key in ("gate_window_ms", "validity_floor_hz", "floor_source")},
+            "trusted_floor_hz": finite_float(f_trusted_floor_hz(window / 1000)) if window is not None else None}
+
+
+def curve_band(record: Mapping[str, Any], curve: Mapping[str, Any]) -> TrustedBand:
+    """The band ``record`` banked on ``curve``, its window's own (ADR-0366
+    §3). A curve banked without one refuses by that field, naming the take,
+    role and window."""
+    band = curve.get("trusted_band")
+    if not isinstance(band, Mapping):
+        raise EvidenceUnavailable(TAKE_CURVES_NOT_BANKED, {
+            "record": record.get("record_id"), "take_id": record.get("take_id"), "field": "trusted_band",
+            "role": curve.get("role"), "window": curve.get("window")})
+    return banked_band(band)
+
+
+def parse_curve_magnitude(
+    curve: Mapping[str, Any],
+) -> tuple[np.ndarray, np.ndarray, tuple[float, float]] | None:
+    """One banked curve's magnitude subset, coerced and validated, or ``None``.
+
+    ``freqs_hz`` and ``magnitude_db`` as equal-length float arrays with finite
+    frequencies, and ``band_hz`` as an ordered ``(lo, hi)``, falling back to
+    the grid extent when the curve declares none. ``None`` when the mapping
+    cannot supply that subset, or carries no ``sample_db``: its
+    ``magnitude_db`` is then a point sample, not a level (ADR-0507).
+    """
+    try:
+        freqs, magnitude, sample = (
+            np.asarray([float(value) for value in curve[field]], dtype=float)
+            for field in ("freqs_hz", "magnitude_db", "sample_db"))
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not (freqs.size and freqs.size == magnitude.size == sample.size):
+        return None
+    if not np.all(np.isfinite(freqs)):
+        return None
+    band = curve.get("band_hz")
+    if (
+        isinstance(band, (list, tuple))
+        and len(band) == 2
+        and all(isinstance(edge, (int, float)) for edge in band)
+    ):
+        swept = (float(band[0]), float(band[1]))
+    else:
+        swept = (float(freqs[0]), float(freqs[-1]))
+    if not swept[0] < swept[1]:
+        return None
+    return freqs, magnitude, swept
+
+
+def curve_level(
+    record: Mapping[str, Any], curve: Mapping[str, Any],
+) -> tuple[np.ndarray, np.ndarray, tuple[float, float]]:
+    """:func:`parse_curve_magnitude` of a ``curve`` that ``record`` banked. A
+    curve that states no level refuses by ``sample_db``, naming the take, role
+    and window."""
+    parsed = parse_curve_magnitude(curve)
+    if parsed is None:
+        raise EvidenceUnavailable(TAKE_CURVES_NOT_BANKED, {
+            "record": record.get("record_id"), "take_id": record.get("take_id"), "field": "sample_db",
+            "role": curve.get("role"), "window": curve.get("window")})
+    return parsed
+
+
+def measured_curve_band(
+    curve: Mapping[str, Any],
+) -> tuple[np.ndarray, np.ndarray, tuple[float, float]] | None:
+    """:func:`parse_curve_magnitude`, its band narrowed to what the take can
+    speak for: its own grid and driven band, above its trusted floor (else its
+    validity floor)."""
+    parsed = parse_curve_magnitude(curve)
+    if parsed is None:
+        return None
+    freqs, magnitude, band = parsed
+    floor = curve.get("trusted_floor_hz") or curve.get("validity_floor_hz") or 0
+    return freqs, magnitude, (float(max(freqs[0], band[0], floor)), float(min(freqs[-1], band[1])))
+
+
+class PoseCurvePair(NamedTuple):
+    lower: Mapping[str, Any]
+    upper: Mapping[str, Any]
+    take: Measurement
+    document: Mapping[str, Any]
+
+
+def select_pose_curve_pair(
+    bundle_dir: Path, *, phases: tuple[str, ...], position_deg: int | None,
+    roles: tuple[str, str], take_id: str | None = None,
+    search_detail: dict[str, Any] | None = None,
+) -> PoseCurvePair | None:
+    """Newest matching speaker take the round kept, with both gated curves.
+
+    Both roles must ride ONE take: combining transfers from different captures
+    would sum across whatever moved between them. Take ids are zero-padded
+    ordinals, so the index's path order is capture order. A raised take cannot
+    stand in for a measurement at mark height.
+    """
+    purposes = (PURPOSE_SPEAKER,)
+    if search_detail is not None:
+        search_detail.update(bundle_dir=str(bundle_dir), phases_searched=list(phases),
+                             purposes_searched=list(purposes), roles_required=list(roles),
+                             takes_seen=0, roles_per_take={}, poses=[])
+    for row, document in reversed(list(kept_measurements(bundle_dir, phases=phases, purposes=purposes))):
+        if (row.vertical_deg != 0
+            or (position_deg is not None and row.position_deg != position_deg)
+            or (take_id is not None and document.get("take_id") != take_id)):
+            continue
+        curves = take_curves(document, WINDOW_GATED)
+        if search_detail is not None:
+            search_detail["takes_seen"] += 1
+            search_detail["roles_per_take"][row.path] = dict(Counter(
+                str(curve.get("role") or "") for curve in curves or []))
+            pose = {"position_deg": row.position_deg, "vertical_deg": row.vertical_deg}
+            if pose not in search_detail["poses"]:
+                search_detail["poses"].append(pose)
+        if curves is None:
+            continue
+        by_role = {str(curve.get("role")): curve for curve in curves}
+        if roles[0] in by_role and roles[1] in by_role:
+            return PoseCurvePair(by_role[roles[0]], by_role[roles[1]], row, document)
+    return None
+
+
+def parse_curve_complex(
+    curve: Mapping[str, Any],
+) -> tuple[np.ndarray, np.ndarray, tuple[float, float]] | None:
+    """One banked curve's complex transfer, ``10 ** (sample_db / 20) *
+    exp(1j * radians(phase_deg))``, or ``None``: on everything
+    :func:`parse_curve_magnitude` rejects, plus a missing ``phase_deg`` or one
+    whose length differs from the grid. Phase is banked WRAPPED to (-180, 180].
+    """
+    parsed = parse_curve_magnitude(curve)
+    if parsed is None:
+        return None
+    freqs, _, swept = parsed
+    try:
+        phase_deg = np.asarray(
+            [float(deg) for deg in curve["phase_deg"]], dtype=float
+        )
+    except (KeyError, TypeError, ValueError):
+        return None
+    if phase_deg.size != freqs.size:
+        return None
+    sample_db = np.asarray(curve["sample_db"], dtype=float)
+    tf = 10.0 ** (sample_db / 20.0) * np.exp(1j * np.radians(phase_deg))
+    return freqs, tf, swept
+

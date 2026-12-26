@@ -18,42 +18,44 @@ from pathlib import Path
 
 import pytest
 
-from jasper.audio_measurement.gating import f_trusted_floor_hz
-from jasper.active_speaker import baseline_profile as bp
-from jasper.active_speaker.applied_identity import layer_fingerprints
-from jasper.active_speaker.bundles import mark_state
-from jasper.active_speaker.candidate_bank import publish_authored_candidate
-from jasper.active_speaker.frequency_reference import band_limited_curve
-from jasper.active_speaker.frequency_view import FrequencyRun, build_frequency_view, frequency_series
-from jasper.active_speaker.crossover_v2.evidence_packet import document as evidence_packet_document
-from jasper.active_speaker.crossover_v2.evidence_packet.document import EVIDENCE_KEY
+from jasper.audio_measurement.response.gating import f_trusted_floor_hz
+from jasper.active_speaker.tune import applied as bp
+from jasper.active_speaker.tune.applied_identity import layer_fingerprints
+from jasper.active_speaker.takes.bundle import mark_state
+from jasper.active_speaker.tune.bank import publish_authored_candidate
+from jasper.audio_measurement.charts.reference_level import band_limited_curve
+from jasper.audio_measurement.charts.frequency_view import FrequencyRun, build_frequency_view, frequency_series
+from jasper.active_speaker.rounds.evidence import document as evidence_packet_document
+from jasper.active_speaker.rounds.evidence.document import EVIDENCE_KEY
 from jasper.audio_measurement.evidence_reasons import EVIDENCE_NOT_BANKED
 from jasper.cli import tune
-from jasper.active_speaker.round_bookkeeping import run_bookkeeping
-from jasper.active_speaker.crossover_v2.round_inputs import take_artifact_path
-from jasper.active_speaker.crossover_v2.record_index import measurement_documents
+from jasper.active_speaker.rounds.bookkeeping import run_bookkeeping
+from jasper.active_speaker.takes.round_inputs import take_artifact_path
+from jasper.active_speaker.takes.index import measurement_documents
 from jasper.audio_measurement.evidence_reasons import (
     CAPTURE_UNREADABLE_SIDECAR, TAKE_CURVES_NOT_BANKED, EvidenceUnavailable, unavailable,
 )
-from jasper.active_speaker.crossover_v2.round_inputs import (
+from jasper.active_speaker.takes.round_inputs import (
     RoundSetRefused, RoundViewsError, packet_purposes, resolve_set, round_artifact_dir,
     round_inputs,
 )
-from jasper.active_speaker.run_manifest import RUN_MANIFEST_FILENAME
+from jasper.active_speaker.takes.manifest import RUN_MANIFEST_FILENAME
 from tests.run_manifest_fixture import manifest_set, write_bundle_manifest, write_manifest
 from tests.test_crossover_v2_round_frequency_view import summed_capture_bundle  # noqa: F401
-from jasper.active_speaker import angle_capture, measurement_programs, round_view_artifacts
-from jasper.active_speaker.round_view_artifacts import bookkeeping_views
+from jasper.active_speaker.run import stops as angle_capture
+from jasper.active_speaker.plan import programs as measurement_programs
+from jasper.active_speaker.diagnosis import view_catalog as round_view_artifacts
+from jasper.active_speaker.diagnosis.view_catalog import bookkeeping_views
 
-from jasper.active_speaker.round_bank import (
+from jasper.active_speaker.rounds.bank import (
     REASON_NOT_A_BUNDLE,
     REASON_SESSION_UNFINISHED,
     RoundBankError,
 )
 
-from jasper.active_speaker.baseline_record import recomposition_snapshot_for
-from jasper.active_speaker.crossover_section import sections_by_role
-from jasper.active_speaker.measurement_emit import MeasurementGraphProfile
+from jasper.active_speaker.tune.applied_record import recomposition_snapshot_for
+from jasper.active_speaker.declaration.crossover_section import sections_by_role
+from jasper.active_speaker.tune.compile import MeasurementGraphProfile
 from tests.active_speaker_fixtures import base_is, mono_output_topology
 from tests.crossover_v2_banked_round import bank_measure_round, bank_round_beside, bank_seat_round, located_calls
 from tests.test_active_speaker_measured_crossover_candidate import _candidate, _room_correction
@@ -247,7 +249,7 @@ def test_banking_hard_links_the_bundle_and_copies_where_a_link_is_refused(tmp_pa
     if fallback:
         def denied(*args, **kwargs):
             raise OSError(fallback, "link unavailable")
-        monkeypatch.setattr("jasper.active_speaker.round_bank.os.link", denied)
+        monkeypatch.setattr("jasper.active_speaker.rounds.bank.os.link", denied)
     bank = bank_round_beside(session, campaign_root=tmp_path / "bank")
     bundle = round_inputs(bank.path).session_dir
     for source in session.rglob("*"):
@@ -645,7 +647,7 @@ def test_the_bank_tags_every_series_and_draws_the_kept_takes(tmp_path, monkeypat
     write_bundle_manifest(session, program="room", refused={refused})
     mark_state(session, "applied")
     drawn: list[str] = []
-    monkeypatch.setattr("jasper.active_speaker.round_view_builders.render_frequency_view",
+    monkeypatch.setattr("jasper.active_speaker.rounds.view_builders.render_frequency_view",
                         lambda view, path, *, selected, **kwargs: drawn.extend(selected))
 
     banked = bank_round_beside(session, campaign_root=tmp_path / "bank",
@@ -817,7 +819,7 @@ def test_candidates_reads_every_pose_and_window_of_a_banked_trial(request, tmp_p
 def test_finish_round_banks_packet_or_records_save_failure(tmp_path, monkeypatch, failure):
     """A bank that fails, on the disk or on evidence that refuses by code, is
     logged and handed back, never raised (#5737 C1b)."""
-    from jasper.active_speaker import round_bank
+    from jasper.active_speaker.rounds import bank as round_bank
 
     def bank(*args, **kwargs):
         if failure is not None:

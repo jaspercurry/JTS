@@ -11,17 +11,15 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from jasper.audio_measurement import calibration as calibration_mod, gating
-from jasper.audio_measurement.alignment import (
-    cross_correlation_alignment,
-    parabolic_peak,
-)
-from jasper.audio_measurement.program import ProgramSegment
-from jasper.audio_measurement.series_stats import SILENT_BAND_DB, power_mean_db
+from jasper.audio_measurement.mic import calibration as calibration_mod
+from jasper.audio_measurement.response import gating
+from jasper.audio_measurement.response.alignment import cross_correlation_alignment, parabolic_peak
+from jasper.audio_measurement.stimulus.program import ProgramSegment
+from jasper.audio_measurement.response.series_stats import SILENT_BAND_DB, power_mean_db
 from .model import ANALYSIS_NFFT, CLIP_ABS_THRESHOLD, CLIP_RUN_SAMPLES, DBFS_FLOOR, WITNESS_BAND_FLOOR_HZ
 
 if TYPE_CHECKING:
-    from jasper.audio_measurement.calibration import CalibrationCurve
+    from jasper.audio_measurement.mic.calibration import CalibrationCurve
 
 
 def _above_modal_tails_hz(sweep: ProgramSegment) -> tuple[float, float] | None:

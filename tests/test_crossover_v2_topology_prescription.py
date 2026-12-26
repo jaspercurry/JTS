@@ -12,13 +12,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from jasper.active_speaker.crossover_section import sections_by_role
-from jasper.active_speaker.crossover_v2.corner_admissibility import (
+from jasper.active_speaker.declaration.crossover_section import sections_by_role
+from jasper.active_speaker.crossover.corner_admissibility import (
     FC_REJECT_ABOVE_LOWER_DRIVER_BAND,
     FC_REJECT_BELOW_DECLARED_FLOOR,
     recornered_preset,
 )
-from jasper.active_speaker.crossover_v2.topology_prescription import (
+from jasper.active_speaker.crossover.topology_prescription import (
     TOPOLOGY_AUTHORITY_OPERATOR_PINNED,
     TOPOLOGY_BELOW_UPPER_DRIVER_BAND,
     TOPOLOGY_MALFORMED,
@@ -32,8 +32,8 @@ from jasper.active_speaker.crossover_v2.topology_prescription import (
     candidate_topology,
     read_topology_prescription,
 )
-from jasper.active_speaker.profile import SUPPORTED_LR_ORDERS
-from jasper.audio_measurement.program import build_verify_program
+from jasper.active_speaker.declaration.preset import SUPPORTED_LR_ORDERS
+from jasper.audio_measurement.stimulus.program import build_verify_program
 
 # The declarations of a real two-way: the floor of the tweeter's permitted band
 # and the top of the woofer's.

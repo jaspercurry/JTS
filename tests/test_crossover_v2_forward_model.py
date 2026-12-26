@@ -14,24 +14,24 @@ import numpy as np
 import pytest
 import yaml
 
-from jasper.active_speaker.measurement_emit import compile_tuning_graph
+from jasper.active_speaker.tune.compile import compile_tuning_graph
 from jasper.audio_measurement.evidence_identity import json_fingerprint
 from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable
-from jasper.active_speaker.crossover_v2 import record_index, round_captures
-from jasper.active_speaker.crossover_v2.capture_prediction import (
+from jasper.active_speaker.takes import index as record_index, captures as round_captures
+from jasper.active_speaker.rounds.prescription.capture_prediction import (
     ForwardModelError,
     capture_prediction,
     compare_transfer,
     predict_transfer,
     read_diagnostic,
 )
-from jasper.active_speaker.crossover_v2.position_cycle import parse_curve_complex
-from jasper.active_speaker.crossover_v2.round_captures import REFUSE_CLOSE_REFERENCE_NO_CAPTURE
-from jasper.audio_measurement.branch_program import build_branch_program
-from jasper.audio_measurement.program import build_verify_program
+from jasper.active_speaker.takes.curves import parse_curve_complex
+from jasper.active_speaker.takes.captures import REFUSE_CLOSE_REFERENCE_NO_CAPTURE
+from jasper.audio_measurement.stimulus.branch_program import build_branch_program
+from jasper.audio_measurement.stimulus.program import build_verify_program
 from jasper.audio_measurement.program_analysis.model import MeasurementPriors
 from jasper.audio_measurement.program_analysis.dispatch import analyze_program_capture
-from jasper.active_speaker.crossover_v2.refusal_copy import NEXT_CALLS
+from jasper.active_speaker.refusals import NEXT_CALLS
 from jasper.active_speaker.tuning_calls import program_call, tune_call
 from jasper.cli import tune, tune_document
 from jasper.cli.round_views import ARTIFACT_BY_VIEW
@@ -45,12 +45,12 @@ from tests.test_audio_measurement_program_analysis import (
 )
 from tests.test_crossover_v2_tuning_scope import _trial_candidate
 from tests.test_rear_output_foundation import _rear_pair
-from jasper.active_speaker.candidate_bank import find_banked_candidate
+from jasper.active_speaker.tune.bank import find_banked_candidate
 from tests.crossover_v2_banked_round import store_banked_evidence
-from jasper.active_speaker.crossover_v2.prescription_document import judge_prescription_document
-from jasper.active_speaker.crossover_v2.evidence_packet.document import round_evidence
-from jasper.active_speaker.crossover_v2.round_inputs import round_inputs
-from jasper.active_speaker.crossover_v2.take_impulses import write_take_impulses
+from jasper.active_speaker.rounds.prescription.judge import judge_prescription_document
+from jasper.active_speaker.rounds.evidence.document import round_evidence
+from jasper.active_speaker.takes.round_inputs import round_inputs
+from jasper.active_speaker.takes.impulses import write_take_impulses
 from tests.test_crossover_v2_candidate_republish import _publish
 from tests.test_crossover_v2_driver_prescription import _draft, _document as driver_document
 from tests.test_crossover_v2_blend_prescription import _document as blend_document

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from jasper.active_speaker.candidate_bank import (
+from jasper.active_speaker.tune.bank import (
     CandidateBankRefusal, banked_candidates, find_banked_candidate, named_candidate_fingerprint,
 )
 from jasper.platform.id_prefix import ID_AMBIGUOUS
@@ -111,7 +111,7 @@ def test_copies_sharing_a_fingerprint_resolve_to_the_campaign_store(bank, caplog
     """R2-F15: the fingerprint hashes the whole candidate, so every copy that
     carries it is one candidate, not an ambiguity.
     """
-    caplog.set_level(logging.INFO, logger="jasper.active_speaker.candidate_bank")
+    caplog.set_level(logging.INFO, logger="jasper.active_speaker.tune.bank")
     candidate = _candidate()
     _publish(bank, candidate, bundle=live_bundle)
     campaign = _publish(

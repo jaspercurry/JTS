@@ -13,15 +13,18 @@ from importlib import import_module
 import pytest
 
 import jasper
-from jasper.active_speaker.angle_capture import WALK_REFUSAL_REASONS
-from jasper.active_speaker import measured_crossover_candidate, wizard_client
-from jasper.active_speaker.commissioning_evidence_store import CommissioningEvidenceStoreErrorCode
-from jasper.active_speaker.crossover_v2 import (
-    _prescription_common, corner_admissibility, intervention, refusal_copy, take_reading,
-)
-from jasper.active_speaker.crossover_v2.evidence_packet import document as evidence_packet_document
-from jasper.active_speaker.crossover_v2.room_views import incumbent_room
-from jasper.active_speaker.measurement_programs import DRIVER_NOT_OFFERED, LAYOUT_NOT_OFFERED, POSES_NAME_A_LAYOUT
+from jasper.active_speaker.run.stops import WALK_REFUSAL_REASONS
+from jasper.active_speaker.tune import candidate as measured_crossover_candidate
+from jasper.active_speaker.run import wizard_client
+from jasper.active_speaker.takes.evidence_store import CommissioningEvidenceStoreErrorCode
+from jasper.active_speaker.tune import section_rules as _prescription_common
+from jasper.active_speaker.crossover import corner_admissibility
+from jasper.active_speaker.drivers import branch_fit as intervention
+from jasper.active_speaker import refusals as refusal_copy
+from jasper.active_speaker.diagnosis import take_reading
+from jasper.active_speaker.rounds.evidence import document as evidence_packet_document
+from jasper.active_speaker.room.views import incumbent_room
+from jasper.active_speaker.plan.programs import DRIVER_NOT_OFFERED, LAYOUT_NOT_OFFERED, POSES_NAME_A_LAYOUT
 from jasper.audio_measurement import evidence_reasons
 from jasper.bass_extension.dynamic import DYNAMIC_BASS_REFUSAL_REASONS
 from jasper.cli import _refusal, mic_calibration
@@ -117,17 +120,17 @@ def test_an_action_links_to_the_page_its_label_names(code, href):
 
 @pytest.mark.parametrize("module_name, prefixes", [
     ('jasper.audio_measurement.evidence_reasons', ''),
-    ('jasper.audio_measurement.rear_evidence', 'REASON_'),
-    ('jasper.audio_measurement.interference_nulls', 'REASON_'),
-    ('jasper.audio_measurement.room_limits', 'REASON_'),
-    ('jasper.audio_measurement.timing_verification', 'REASON_'),
-    ('jasper.active_speaker.crossover_v2.rear_views', ('REASON_', 'REFUSE_')),
-    ('jasper.active_speaker.crossover_v2.feature_classifier.classify', ('NO_ADMISSIBLE_', 'NO_FEATURES_', 'ROUND_SHAPE_')),
-    ('jasper.active_speaker.round_verdicts', 'REASON_'),
-    ('jasper.active_speaker.round_view_artifacts', 'REASON_'),
+    ('jasper.active_speaker.rear.pair_evidence', 'REASON_'),
+    ('jasper.audio_measurement.response.interference_nulls', 'REASON_'),
+    ('jasper.active_speaker.room.limits', 'REASON_'),
+    ('jasper.audio_measurement.program_analysis.timing_verification', 'REASON_'),
+    ('jasper.active_speaker.rear.views', ('REASON_', 'REFUSE_')),
+    ('jasper.active_speaker.diagnosis.features.classify', ('NO_ADMISSIBLE_', 'NO_FEATURES_', 'ROUND_SHAPE_')),
+    ('jasper.active_speaker.rounds.verdicts', 'REASON_'),
+    ('jasper.active_speaker.diagnosis.view_catalog', 'REASON_'),
     ('jasper.cli.round_views._common', 'REASON_'),
     ('jasper.cli.round_views.repeat', 'REASON_'),
-    ('jasper.active_speaker.crossover_v2.round_views.directivity', 'REASON_'),
+    ('jasper.active_speaker.drivers.directivity', 'REASON_'),
 ])
 def test_every_analysis_reason_is_one_evidence_code_with_a_next_action(module_name, prefixes):
     constants = {name: value for name, value in vars(evidence_reasons).items()

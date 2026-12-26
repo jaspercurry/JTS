@@ -8,8 +8,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from jasper.active_speaker.crossover_v2.prescription_document import read_prescription_document
-from jasper.active_speaker.rear_calibration import read_rear_calibration
+from jasper.active_speaker.rounds.prescription.judge import read_prescription_document
+from jasper.active_speaker.graph.rear_stage import read_rear_calibration
 from jasper.bass_extension.dynamic import validate_dynamic_bass_descriptor
 
 ROOT = Path(__file__).resolve().parents[1] / "docs" / "examples"

@@ -27,8 +27,8 @@ from jasper.web import (
     correction_runtime,
     correction_setup,
 )
-from jasper.active_speaker.measurement_emit import MeasurementGraphRefused
-from jasper.active_speaker.crossover_v2.refusal_copy import (
+from jasper.active_speaker.tune.compile import MeasurementGraphRefused
+from jasper.active_speaker.refusals import (
     CrossoverV2Refused, REASON_INTERNAL_ERROR, REASON_REGISTRY,
 )
 from jasper.web.correction_runtime import refusal_envelope
@@ -362,7 +362,7 @@ def test_the_v2_dispatch_carries_its_routes_stage_into_the_capture_kind(
     "recovery", ["exact_restored", "failed", v2volume.RECOVERY_DEFERRED]
 )
 def test_capture_recovers_stranded_volume_before_preparing(monkeypatch, recovery):
-    from jasper.active_speaker.crossover_v2.refusal_copy import CrossoverV2Refused
+    from jasper.active_speaker.refusals import CrossoverV2Refused
     from jasper.web import correction_crossover_backend
     from jasper.web import correction_crossover_v2 as v2host
 
@@ -486,8 +486,9 @@ def test_status_outside_a_live_capture_reads_the_timing_fresh(monkeypatch, tmp_p
 
 def test_a_status_poll_names_the_applied_tune_and_compiles_no_graph(monkeypatch, tmp_path):
     """The open page asks every 5 s (#6674)."""
-    from jasper.active_speaker import measurement_emit, setup_status
-    from jasper.active_speaker.design_draft import load_design_draft
+    from jasper.active_speaker.tune import compile as measurement_emit
+    from jasper.active_speaker.tune.apply import status as setup_status
+    from jasper.active_speaker.declaration.draft import load_design_draft
     from jasper.web import correction_crossover_flow as flow
     from tests.apply_fixtures import prepare_candidate
     from tests.test_correction_crossover_v2_endpoints import _run6_measured_candidate, _seed_baseline_apply_environment
@@ -757,8 +758,8 @@ def test_e2e_invalid_json_returns_400():
 
 def _stored_umik2(tmp_path, *, serial="000-0001"):
     """Establish a UMIK-2 calibration and remember it as the household mic."""
-    from jasper.audio_measurement import calibration
-    from jasper.audio_measurement.household_mic import (
+    from jasper.audio_measurement.mic import calibration
+    from jasper.audio_measurement.mic.household import (
         household_mic_from_calibration,
         write_household_mic,
     )
@@ -805,8 +806,8 @@ def test_setup_reference_resolves_an_uploaded_calibration(tmp_path, monkeypatch)
     monkeypatch.setenv(
         "JASPER_CORRECTION_HOUSEHOLD_MIC_PATH", str(tmp_path / "household_mic.json"),
     )
-    from jasper.audio_measurement import calibration
-    from jasper.audio_measurement.household_mic import (
+    from jasper.audio_measurement.mic import calibration
+    from jasper.audio_measurement.mic.household import (
         household_mic_from_calibration,
         write_household_mic,
     )
@@ -864,7 +865,7 @@ def test_setup_reference_mismatch_is_journalled(tmp_path, monkeypatch, caplog):
     monkeypatch.setenv(
         "JASPER_CORRECTION_HOUSEHOLD_MIC_PATH", str(tmp_path / "household_mic.json"),
     )
-    caplog.set_level(logging.WARNING, logger="jasper.audio_measurement.household_mic")
+    caplog.set_level(logging.WARNING, logger="jasper.audio_measurement.mic.household")
 
     record = _stored_umik2(tmp_path)
     v2evidence.resolve_setup_calibration(
@@ -937,7 +938,7 @@ def test_e2e_correction_posts_require_csrf():
 @pytest.mark.parametrize("code", [None, "unknown_refusal", "measure_box_not_ready"])
 @pytest.mark.parametrize("explicit", [False, True])
 def test_refusal_envelope_preserves_codes_and_classifies_at_most_once(code, explicit, monkeypatch):
-    from jasper.active_speaker import program_failure  # lazy: numpy import cost
+    from jasper.active_speaker.capture import failures as program_failure  # lazy: numpy import cost
 
     classified = []
     classify = program_failure.classify_program_failure
@@ -966,7 +967,7 @@ def test_refusal_envelope_preserves_codes_and_classifies_at_most_once(code, expl
 def test_refusal_envelope_carries_an_independent_resolution_action():
     """The response action is a copy of the refusal's registry action."""
 
-    from jasper.active_speaker.crossover_v2.refusal_copy import (
+    from jasper.active_speaker.refusals import (
         CrossoverV2Refused, REASON_PROGRAM_MEASUREMENT_INPUTS_INVALID, REASON_REGISTRY,
     )
 

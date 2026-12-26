@@ -17,23 +17,27 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from jasper.active_speaker import applied_tune, baseline_profile, camilla_yaml, measured_crossover_candidate
-from jasper.active_speaker.camilla_yaml import devices as active_camilla_yaml_devices
-from jasper.active_speaker.camilla_yaml import emit_baseline as active_camilla_yaml_emit_baseline
-from jasper.active_speaker.camilla_yaml import emit_parked as active_camilla_yaml_emit_parked
-from jasper.active_speaker.camilla_yaml import emit_program as active_camilla_yaml_emit_program
-from jasper.active_speaker.camilla_yaml.devices import active_emit_devices
-from jasper.active_speaker.camilla_yaml.devices import (
+from jasper.active_speaker.tune import (
+    review as applied_tune, applied as baseline_profile,
+    candidate as measured_crossover_candidate,
+)
+from jasper.active_speaker.graph import emit as camilla_yaml
+from jasper.active_speaker.graph.emit import devices as active_camilla_yaml_devices
+from jasper.active_speaker.graph.emit import baseline as active_camilla_yaml_emit_baseline
+from jasper.active_speaker.graph.emit import parked as active_camilla_yaml_emit_parked
+from jasper.active_speaker.graph.emit import program as active_camilla_yaml_emit_program
+from jasper.active_speaker.graph.emit.devices import active_emit_devices
+from jasper.active_speaker.graph.emit.devices import (
     FORBIDDEN_ACTIVE_PLAYBACK_TOKENS,
     _assert_ring_playback_width,
 )
-from jasper.active_speaker.crossover_section import sections_by_role
-from jasper.active_speaker.graph.bass_extension import classify_bass_extension_graph
-from jasper.active_speaker.graph_types import GRAPH_APPROVED_ACTIVE_RUNTIME, GraphSafety
-from jasper.active_speaker.measurement_emit import MeasurementGraphProfile, emit_measurement_graph
-from jasper.active_speaker.output_contract import active_ring_channels_for_topology, ring_channels_for_topology
-from jasper.active_speaker.playback_route import resolve_output_layout
-from jasper.active_speaker.profile import ActiveSpeakerConfigError, ActiveSpeakerPreset
+from jasper.active_speaker.declaration.crossover_section import sections_by_role
+from jasper.active_speaker.graph.proof.dynamic_bass import classify_bass_extension_graph
+from jasper.active_speaker.graph.proof.verdict import GRAPH_APPROVED_ACTIVE_RUNTIME, GraphSafety
+from jasper.active_speaker.tune.compile import MeasurementGraphProfile, emit_measurement_graph
+from jasper.active_speaker.graph.output_contract import active_ring_channels_for_topology, ring_channels_for_topology
+from jasper.active_speaker.graph.output_route import resolve_output_layout
+from jasper.active_speaker.declaration.preset import ActiveSpeakerConfigError, ActiveSpeakerPreset
 from jasper.audio_hardware import reconcile as audio_hardware_reconcile
 from jasper.audio_hardware import reconcile_outputd_lane
 from jasper.camilla.config_contract import (
@@ -79,9 +83,9 @@ from jasper.route.outputd_lane import (
     OutputdActiveLaneDecision,
     _outputd_endpoint_width,
 )
-from jasper.route.ring_wire import capture_kwargs_for_coupling, resolve_ring_wire
+from jasper.active_speaker.graph.ring_wire import capture_kwargs_for_coupling, resolve_ring_wire
 from jasper.route.transport_coherence import transport_coherence_errors, transport_topology_for_coupling
-from jasper.sound.flat_verifier import FLAT_PROGRAM_GRAPH_PROTECTED_TWEETER, flat_program_graph_block
+from jasper.active_speaker.graph.proof.flat import FLAT_PROGRAM_GRAPH_PROTECTED_TWEETER, flat_program_graph_block
 from jasper.web.correction_crossover_v2_apply import apply_candidate
 from tests.active_speaker_fixtures import (
     _active_topology,
@@ -463,7 +467,7 @@ def test_the_active_ring_carries_two_to_eight_channels(device, width, carried):
 
 def test_every_active_emitter_refuses_a_width_the_ring_cannot_carry(monkeypatch):
     emitters = _active_emitters(_mono_two_way_preset()).values()
-    monkeypatch.setattr("jasper.active_speaker.camilla_yaml.devices.MAX_RING_CHANNELS", 1)
+    monkeypatch.setattr("jasper.active_speaker.graph.emit.devices.MAX_RING_CHANNELS", 1)
     for emit in emitters:
         emit(playback_device=ACTIVE_OUTPUTD_PLAYBACK_DEVICE)
         with pytest.raises(ActiveSpeakerConfigError):
@@ -722,13 +726,13 @@ def _reemit(monkeypatch, tmp_path, *args: str, applied: bool = True, allowed: bo
     for target, replacement in {
         "jasper.cli.active_speaker.load_output_topology_strict":
             lambda *a, **k: _active_topology("mono", "active_2_way"),
-        "jasper.active_speaker.baseline_profile.load_applied_baseline_profile_state": lambda *a, **k: record,
-        "jasper.active_speaker.baseline_apply.promote_applied_baseline_candidate": lambda *a, **k: None,
-        "jasper.active_speaker.measurement_emit.load_tuning_declaration":
+        "jasper.active_speaker.tune.applied.load_applied_baseline_profile_state": lambda *a, **k: record,
+        "jasper.active_speaker.tune.apply.load.promote_applied_baseline_candidate": lambda *a, **k: None,
+        "jasper.active_speaker.tune.compile.load_tuning_declaration":
             lambda topology, *, playback_device: SimpleNamespace(playback_device=playback_device),
-        "jasper.active_speaker.candidate_parts.candidate_from_applied_profile": lambda *args: object(),
-        "jasper.active_speaker.measurement_emit.compile_tuning_graph": compile_graph,
-        "jasper.active_speaker.graph.bass_extension.classify_bass_extension_graph": lambda *a, **k: GraphSafety(
+        "jasper.active_speaker.tune.base.candidate_from_applied_profile": lambda *args: object(),
+        "jasper.active_speaker.tune.compile.compile_tuning_graph": compile_graph,
+        "jasper.active_speaker.graph.proof.dynamic_bass.classify_bass_extension_graph": lambda *a, **k: GraphSafety(
             classification=GRAPH_APPROVED_ACTIVE_RUNTIME if allowed else "unsafe", allowed=allowed, issues=issues),
         "jasper.platform.atomic_io.atomic_write_text": write,
     }.items():

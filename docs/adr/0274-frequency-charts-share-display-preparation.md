@@ -6,7 +6,7 @@
   Image export used the same measurements but had separate display rules.
   For saved JTS3 run `3964f898c03f`, it drew points below the 357 Hz trusted
   floor without the shading shown by the browser.
-- **Decision:** [frequency_display.py](../../jasper/active_speaker/frequency_display.py)
+- **Decision:** [frequency_display.py](../../jasper/audio_measurement/charts/display.py)
   owns reference subtraction, valid-band clipping, and trust intervals for
   saved views, live measurements, predictions, and image export. The shared
   view carries these prepared display values beside the original numerical

@@ -16,35 +16,37 @@ from tests.crossover_v2_banked_round import bank_executor_take
 from tests.crossover_v2_fixtures import FC_HZ
 from tests.test_crossover_v2_feature_classifier import _bundle as feature_bundle, _resonant_ir, RESONANCE_HZ
 from tests.run_manifest_fixture import write_bundle_manifest
-from jasper.audio_measurement import harmonic_windows
+from jasper.audio_measurement.stimulus import harmonic_windows
 from jasper.cli import tune
 from jasper.cli.round_views import ARTIFACT_BY_VIEW
 from jasper.cli._refusal import EXIT_REFUSED
-from jasper.active_speaker.bundles import mark_state
-from jasper.active_speaker.round_bank import bank_round
-from jasper.active_speaker.crossover_v2.round_inputs import round_inputs, view_path
+from jasper.active_speaker.takes.bundle import mark_state
+from jasper.active_speaker.rounds.bank import bank_round
+from jasper.active_speaker.takes.round_inputs import round_inputs, view_path
 
-from jasper.active_speaker.crossover_v2 import harmonic_evidence as he
-from jasper.active_speaker.crossover_v2.evidence_packet.readers import DERIVED_VIEWS
-from jasper.active_speaker.crossover_v2.evidence_packet.offline_reads import HARMONICS_ARTIFACT
-from jasper.active_speaker.crossover_v2.evidence_packet.document import build_crossover_evidence_packet
-from jasper.active_speaker.crossover_v2.measure_spec import branch_target_ids_for
-from jasper.active_speaker.crossover_v2.programs import pilot_gains
-from jasper.active_speaker.crossover_v2.record_index import measurement_documents, measurement_reader, record_path
-from jasper.audio_measurement.branch_program import build_branch_program
-from jasper.audio_measurement.distortion import DriveLevel, HarmonicReading, read_segment_distortion
+from jasper.active_speaker.diagnosis import harmonics as he
+from jasper.active_speaker.rounds.evidence.readers import DERIVED_VIEWS
+from jasper.active_speaker.rounds.evidence.offline_reads import HARMONICS_ARTIFACT
+from jasper.active_speaker.rounds.evidence.document import build_crossover_evidence_packet
+from jasper.active_speaker.plan.spec import branch_target_ids_for
+from jasper.active_speaker.plan.stimuli import pilot_gains
+from jasper.active_speaker.takes.index import measurement_documents, measurement_reader, record_path
+from jasper.audio_measurement.stimulus.branch_program import build_branch_program
+from jasper.audio_measurement.program_analysis.distortion import (
+    DriveLevel, HarmonicReading, read_segment_distortion,
+)
 from jasper.audio_measurement.evidence_reasons import (
     REASON_HARMONIC_WINDOW_OUT_OF_RANGE, TAKE_CURVES_NOT_BANKED, EvidenceUnavailable, unavailable,
 )
-from jasper.audio_measurement.household_mic import resolve_setup_calibration
-from jasper.audio_measurement.program import (
-    KIND_SWEEP, ExcitationProgram, FrequencyBand, RoleBand, build_level_probe_program, build_measure_program,
-    build_verify_program, render_program_pcm,
+from jasper.audio_measurement.mic.household import resolve_setup_calibration
+from jasper.audio_measurement.stimulus.program import (
+    KIND_SWEEP, ExcitationProgram, FrequencyBand, RoleBand, build_level_probe_program,
+    build_measure_program, build_verify_program, render_program_pcm,
 )
 from jasper.audio_measurement.program_analysis.model import MeasurementPriors
 from jasper.audio_measurement.program_analysis.dispatch import analyze_program_capture
-from jasper.audio_measurement.sweep import synchronized_sweep_metadata
-from jasper.audio_measurement.wired_capture import decode_wav_to_mono
+from jasper.audio_measurement.stimulus.sweep import synchronized_sweep_metadata
+from jasper.audio_measurement.mic.wired_capture import decode_wav_to_mono
 
 ORDERS = (2, 3)
 _ROLE_BANDS = (RoleBand("woofer", 0, FrequencyBand(150.0, 4000.0)), RoleBand("tweeter", 1, FrequencyBand(1600.0, 20000.0)))

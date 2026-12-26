@@ -8,18 +8,18 @@ from __future__ import annotations
 import pytest
 
 
-from jasper.active_speaker.crossover_envelope_v2 import (
+from jasper.active_speaker.run.mover_screens import (
     CROSSOVER_V2_ENVELOPE_SCHEMA_VERSION,
     NOT_APPLICABLE_IDLE,
     NOT_APPLICABLE_LIVE,
     build_crossover_envelope_v2,
 )
-from jasper.active_speaker.measurement_programs import PROGRAM_ROWS, preset
-from jasper.active_speaker.timing_status import timing_status_lines
-from jasper.active_speaker.wizard_client import APPLY_PATH, SESSION_PATH
-from jasper.audio_measurement.timing_verification import timing_verification
+from jasper.active_speaker.plan.programs import PROGRAM_ROWS, preset
+from jasper.active_speaker.crossover.timing_status import timing_status_lines
+from jasper.active_speaker.run.wizard_client import APPLY_PATH, SESSION_PATH
+from jasper.audio_measurement.program_analysis.timing_verification import timing_verification
 from jasper.identity.reader import SPEAKER_SETUP_PAGE_PATH
-from jasper.active_speaker.crossover_v2.refusal_copy import (
+from jasper.active_speaker.refusals import (
     FAILURE_SCOPE_DAEMON,
     REASON_COMPLETE_REQUESTED,
     REASON_GRAPH_RESTORE_FAILED,
@@ -29,9 +29,9 @@ from jasper.active_speaker.crossover_v2.refusal_copy import (
     exception_detail,
     reason_message,
 )
-from jasper.active_speaker.crossover_v2.program_transaction import StimulusCaptureStopped
-from jasper.audio_measurement.wired_capture import WiredSplCeilingExceeded
-from jasper.active_speaker.round_copy import RUN_ENDED, RUN_UNDER_WAY, round_lines
+from jasper.active_speaker.capture.program_transaction import StimulusCaptureStopped
+from jasper.audio_measurement.mic.wired_capture import WiredSplCeilingExceeded
+from jasper.active_speaker.run.words import RUN_ENDED, RUN_UNDER_WAY, round_lines
 
 V2_STEP_IDS = ("speaker_setup", "microphone_check", "measure", "done")
 #: A run under way, as the capture slot holds it.

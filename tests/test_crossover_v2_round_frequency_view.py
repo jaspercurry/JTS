@@ -15,36 +15,36 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from jasper.active_speaker.bundles import open_bundle
-from jasper.active_speaker.commissioning_evidence_store import CommissioningEvidenceStore, EVIDENCE_ROOT
-from jasper.active_speaker.crossover_v2.capture_provenance import analysis_blocks, analysis_provenance
-from jasper.active_speaker.crossover_v2.record_index import measurement_reader
-from jasper.active_speaker.crossover_v2.record_store import BankedRecordStore
-from jasper.active_speaker.crossover_v2.room_selection import select_seat_takes
-from jasper.active_speaker.crossover_v2.take_impulses import write_take_impulses
-from jasper.active_speaker.crossover_v2.wired_stimulus import CapturedRecordStore, WiredStimulusCapture
-from jasper.active_speaker.measurement_analysis import analyzed_measurements
-from jasper.active_speaker.measurement_bass import bass_evidence
-from jasper.audio_measurement.calibration import CalibrationCurve, CalibrationRecord
+from jasper.active_speaker.takes.bundle import open_bundle
+from jasper.active_speaker.takes.evidence_store import CommissioningEvidenceStore, EVIDENCE_ROOT
+from jasper.active_speaker.run.analysis_provenance import analysis_blocks, analysis_provenance
+from jasper.active_speaker.takes.index import measurement_reader
+from jasper.active_speaker.takes.store import BankedRecordStore
+from jasper.active_speaker.room.selection import select_seat_takes
+from jasper.active_speaker.takes.impulses import write_take_impulses
+from jasper.active_speaker.capture.wired_stimulus import CapturedRecordStore, WiredStimulusCapture
+from jasper.active_speaker.takes.banked_analysis import analyzed_measurements
+from jasper.active_speaker.bass.evidence import bass_evidence
+from jasper.audio_measurement.mic.calibration import CalibrationCurve, CalibrationRecord
 from jasper.audio_measurement.evidence_reasons import REASON_COVERAGE_SHORT, TAKE_CURVES_NOT_BANKED, EvidenceUnavailable
-from jasper.active_speaker.measurement_programs import POSE_KIND_BEARING, POSE_KIND_SEAT, gate_exemption
-from jasper.audio_measurement.household_mic import resolve_setup_calibration
-from jasper.audio_measurement.program import ExcitationProgram, build_verify_program, render_program_pcm
+from jasper.active_speaker.plan.programs import POSE_KIND_BEARING, POSE_KIND_SEAT, gate_exemption
+from jasper.audio_measurement.mic.household import resolve_setup_calibration
+from jasper.audio_measurement.stimulus.program import ExcitationProgram, build_verify_program, render_program_pcm
 from jasper.audio_measurement.program_analysis.model import MeasurementGeometry
 from jasper.audio_measurement.program_analysis.dispatch import analyze_program_capture
-from jasper.audio_measurement.wired_capture import WiredMicDevice, WiredRecording, WiredSplMonitor, decode_wav_to_mono
+from jasper.audio_measurement.mic.wired_capture import WiredMicDevice, WiredRecording, WiredSplMonitor, decode_wav_to_mono
 from tests.test_wired_capture import _Sensitivity
 from tests.active_speaker_fixtures import mono_output_topology
 from tests.run_manifest_fixture import manifest_set, write_bundle_manifest, write_manifest
-from jasper.active_speaker.crossover_v2.contracts import POSITION_EVIDENCE_KIND
-from jasper.active_speaker.measurement_archive import ArchivedMeasurement
-from jasper.active_speaker.measurement_document import frequency_run_from_documents
-from jasper.active_speaker.frequency_view import (
+from jasper.active_speaker.plan.vocabulary import POSITION_EVIDENCE_KIND
+from jasper.active_speaker.rounds.measurement_archive import ArchivedMeasurement
+from jasper.active_speaker.rounds.measurement_document import frequency_run_from_documents
+from jasper.audio_measurement.charts.frequency_view import (
     FrequencyRun, FrequencyViewError, frequency_series, build_frequency_view as neutral_view,
 )
-from jasper.active_speaker.frequency_plot import render_frequency_view
-from jasper.active_speaker import frequency_plot
-from jasper.active_speaker import measurement_archive
+from jasper.audio_measurement.charts.plot import render_frequency_view
+from jasper.audio_measurement.charts import plot as frequency_plot
+from jasper.active_speaker.rounds import measurement_archive
 from tests.crossover_v2_banked_round import bank_executor_take, bank_round_beside
 from jasper.cli._refusal import EXIT_REFUSED
 from jasper.cli import tune

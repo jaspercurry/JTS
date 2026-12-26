@@ -6,8 +6,8 @@
 
 from __future__ import annotations
 
-from jasper.active_speaker.crossover_v2.refusal_copy import CrossoverV2Refused
-from jasper.active_speaker.crossover_v2.volume_claim import OwnerVolumeDoor, camilla_fader_reader
+from jasper.active_speaker.refusals import CrossoverV2Refused
+from jasper.active_speaker.capture.volume_claim import OwnerVolumeDoor, camilla_fader_reader
 
 
 import concurrent.futures
@@ -15,11 +15,11 @@ import logging
 import threading
 from typing import TYPE_CHECKING, Any
 
-from jasper.active_speaker.session_volume_plan import SessionVolumeRestoreResult
+from jasper.active_speaker.capture.session_volume import SessionVolumeRestoreResult
 from jasper.platform.log_event import log_event
 
 if TYPE_CHECKING:
-    from jasper.active_speaker.session_volume_plan import VolumeDoor
+    from jasper.active_speaker.capture.session_volume import VolumeDoor
 
 logger = logging.getLogger(__name__)
 
@@ -30,7 +30,7 @@ _volume_plan: Any = None
 def session_volume_plan() -> Any:
     """The one durable-state-backed SessionVolumePlan this process owns."""
     global _volume_plan
-    from jasper.active_speaker.session_volume_plan import (
+    from jasper.active_speaker.capture.session_volume import (
         DEFAULT_SESSION_VOLUME_STATE_PATH,
         SessionVolumePlan,
     )
@@ -61,10 +61,7 @@ def _refuse_without_a_volume_owner(where: str) -> "CrossoverV2Refused":
     copy comes from the registry because the wizard's 500 arm renders an unmapped
     exception's own string, and internals are not household copy.
     """
-    from jasper.active_speaker.crossover_v2.refusal_copy import (
-        REASON_INTERNAL_ERROR,
-        REASON_REGISTRY,
-    )
+    from jasper.active_speaker.refusals import REASON_INTERNAL_ERROR, REASON_REGISTRY
 
     log_event(
         logger,

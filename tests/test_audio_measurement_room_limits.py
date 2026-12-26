@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from jasper.audio_measurement.evidence_reasons import REASON_TOO_FEW_POSITIONS
-from jasper.audio_measurement import room_limits
+from jasper.active_speaker.room import limits as room_limits
 
 #: An arbitrary ceiling: it arrives as an argument, never from a constant.
 CEILING_HZ = 300.0

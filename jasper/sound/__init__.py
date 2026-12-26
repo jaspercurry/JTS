@@ -2,4 +2,4 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Preference-EQ and sound-curve substrate."""
+"""The preference EQ of the household: its profile and its saved settings."""

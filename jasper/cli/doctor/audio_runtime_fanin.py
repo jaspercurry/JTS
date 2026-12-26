@@ -16,7 +16,7 @@ import os
 import re
 from pathlib import Path
 
-from ...audio_measurement.correction_lane import CORRECTION_SUBSTREAM
+from jasper.audio_measurement.stimulus.playback_lane import CORRECTION_SUBSTREAM
 from jasper.fanin.coupling import RING_WIRE_FORMAT_WIDE
 from jasper.measurement_window.window import MEASUREMENT_FANIN_LABEL
 from jasper.local_sources.music_sources import SOURCE_SPECS, Source

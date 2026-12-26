@@ -228,7 +228,7 @@ def _expected_playback_format(
         RING_ACTIVE_PLAYBACK_DEVICE,
         RING_PLAYBACK_DEVICE,
     )
-    from jasper.route.ring_wire import resolve_ring_wire
+    from jasper.active_speaker.graph.ring_wire import resolve_ring_wire
 
     if playback_type == "File":
         return DEFAULT_PIPE_SINK_FORMAT, "DEFAULT_PIPE_SINK_FORMAT"

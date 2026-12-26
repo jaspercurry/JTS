@@ -21,11 +21,11 @@ pytestmark = pytest.mark.usefixtures("isolated_candidate_bank")
 from jasper.active_speaker.state_paths import (
     BASELINE_PROFILE_STATE_ENV as STATE_PATH_ENV,
 )
-from jasper.active_speaker.environment import read_camilla_statefile_config_path
+from jasper.active_speaker.graph.proof.loaded_graph import read_camilla_statefile_config_path
 from jasper.camilla.client import CamillaConfigRejected, CamillaUnavailable
 from jasper.fanin.coupling import DEFAULT_PLAYBACK_FORMAT
 from jasper.sound.profile import SoundProfile, save_profile
-from jasper.sound.runtime import reconcile_current_dsp
+from jasper.active_speaker.tune.apply.preference_eq import reconcile_current_dsp
 from tests.test_active_speaker_baseline_profile import (
     _draft,
     _dac8x_topology,
@@ -175,7 +175,7 @@ async def test_the_jts4_deploy_converges_instead_of_aborting(
 
     profile_path = tmp_path / "sound_profile.json"
     save_profile(SoundProfile(), profile_path)
-    caplog.set_level(logging.INFO, logger="jasper.sound.runtime")
+    caplog.set_level(logging.INFO, logger="jasper.active_speaker.tune.apply.preference_eq")
 
     camilla = _DownCamilla()
     payload = await reconcile_current_dsp(

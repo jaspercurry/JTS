@@ -16,8 +16,8 @@ from typing import Any, get_args
 import numpy as np
 import pytest
 
-from jasper.audio_measurement import excess_phase as ep
-from jasper.audio_measurement.deconv import magnitude_response
+from jasper.audio_measurement.response import excess_phase as ep
+from jasper.audio_measurement.response.deconv import magnitude_response
 from jasper.audio_measurement.evidence_reasons import (
     NO_KEPT_TAKES,
     REASON_NO_REPEATS,
@@ -25,35 +25,35 @@ from jasper.audio_measurement.evidence_reasons import (
     TAKE_CURVES_NOT_BANKED,
     EvidenceUnavailable,
 )
-from jasper.audio_measurement.gating import f_trusted_floor_hz
-from jasper.audio_measurement.program import DEFAULT_VERIFY_TAIL_S, build_verify_program, render_program_pcm
+from jasper.audio_measurement.response.gating import f_trusted_floor_hz
+from jasper.audio_measurement.stimulus.program import DEFAULT_VERIFY_TAIL_S, build_verify_program, render_program_pcm
 from jasper.audio_measurement.program_analysis.dispatch import analyze_program_capture
-from jasper.audio_measurement.excitation import DECONV_PRE_GUARD_S
+from jasper.audio_measurement.stimulus.excitation import DECONV_PRE_GUARD_S
 from jasper.audio_measurement.program_analysis import dispatch as analysis_dispatch
 from jasper.audio_measurement.program_analysis.response import recorded_impulse
-from jasper.audio_measurement.quality_model import TrustLevel
-from jasper.audio_measurement.recorded_impulse import RecordedImpulse
-from jasper.audio_measurement.wired_capture import decode_wav_to_mono
+from jasper.audio_measurement.response.quality_model import TrustLevel
+from jasper.audio_measurement.response.recorded_impulse import RecordedImpulse
+from jasper.audio_measurement.mic.wired_capture import decode_wav_to_mono
 
 from jasper.audio_measurement.bundles import BUNDLE_SCHEMA_VERSION
-from jasper.active_speaker.crossover_v2 import feature_classifier as fx
-from jasper.active_speaker.crossover_v2.feature_classifier import captures as fx_captures
-from jasper.active_speaker.crossover_v2.feature_classifier import classify as fx_classify
-from jasper.active_speaker.crossover_v2.feature_classifier import compose as fx_compose
-from jasper.active_speaker.crossover_v2.feature_classifier import controls as fx_controls
+from jasper.active_speaker.diagnosis import features as fx
+from jasper.active_speaker.diagnosis.features import captures as fx_captures
+from jasper.active_speaker.diagnosis.features import classify as fx_classify
+from jasper.active_speaker.diagnosis.features import compose as fx_compose
+from jasper.active_speaker.diagnosis.features import controls as fx_controls
 from jasper.audio_measurement import evidence_reasons as fx_evidence_reasons
-from jasper.active_speaker.crossover_v2 import feature_classification as fx_feature_classification
-from jasper.active_speaker.crossover_v2 import feature_optics as fx_feature_optics
-from jasper.active_speaker.crossover_v2 import gate_sweep as fx_gate_sweep
-from jasper.audio_measurement import gating as fx_gating
-from jasper.active_speaker.crossover_v2 import journey as fx_journey
-from jasper.active_speaker.crossover_v2.feature_classifier import ladders as fx_ladders
-from jasper.active_speaker.crossover_v2.feature_classifier import takes as fx_takes
-from jasper.active_speaker.crossover_v2.contracts import POSITION_EVIDENCE_KIND
-from jasper.active_speaker.crossover_v2.evidence_packet.offline_reads import CLASSIFICATION_ARTIFACT
-from jasper.active_speaker.crossover_v2.evidence_packet.document import build_crossover_evidence_packet
-from jasper.active_speaker.crossover_v2.evidence_packet.readers import packet_feature_classifications
-from jasper.active_speaker.crossover_v2.feature_classification import (
+from jasper.active_speaker.diagnosis import feature_verdicts as fx_feature_classification
+from jasper.active_speaker.diagnosis import feature_optics as fx_feature_optics
+from jasper.active_speaker.diagnosis import gate_sweep as fx_gate_sweep
+from jasper.audio_measurement.response import gating as fx_gating
+from jasper.active_speaker.plan import phases as fx_journey
+from jasper.active_speaker.diagnosis.features import ladders as fx_ladders
+from jasper.active_speaker.diagnosis.features import takes as fx_takes
+from jasper.active_speaker.plan.vocabulary import POSITION_EVIDENCE_KIND
+from jasper.active_speaker.rounds.evidence.offline_reads import CLASSIFICATION_ARTIFACT
+from jasper.active_speaker.rounds.evidence.document import build_crossover_evidence_packet
+from jasper.active_speaker.rounds.evidence.readers import packet_feature_classifications
+from jasper.active_speaker.diagnosis.feature_verdicts import (
     CLASSIFICATIONS,
     DEFECT_BOOSTABLE,
     DEFECT_CUTTABLE,
@@ -69,7 +69,7 @@ from jasper.active_speaker.crossover_v2.feature_classification import (
     UNRESOLVED,
     read_feature_verdicts,
 )
-from jasper.active_speaker.crossover_v2.gate_sweep import (
+from jasper.active_speaker.diagnosis.gate_sweep import (
     DEFAULT_RUNGS_MS,
     NULL_INSUFFICIENT_VALID_RUNGS,
     ROUTE_CENTRE_SHIFT,
@@ -80,9 +80,9 @@ from jasper.active_speaker.crossover_v2.gate_sweep import (
     WINDOW_UNRESOLVED,
     frame_descriptor,
 )
-from jasper.active_speaker.crossover_v2.gate_sweep import analysis_grid as sweep_grid
-from jasper.active_speaker.crossover_v2.take_impulses import IMPULSES_KEY, write_take_impulses
-from jasper.active_speaker.measurement_programs import PURPOSE_ROOM, PURPOSE_SPEAKER
+from jasper.active_speaker.diagnosis.gate_sweep import analysis_grid as sweep_grid
+from jasper.active_speaker.takes.impulses import IMPULSES_KEY, write_take_impulses
+from jasper.active_speaker.plan.programs import PURPOSE_ROOM, PURPOSE_SPEAKER
 from jasper.cli import round_views as cli
 from jasper.cli import tune
 from tests.crossover_v2_banked_round import bank_executor_take

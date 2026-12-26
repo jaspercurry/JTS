@@ -9,8 +9,9 @@ import numpy as np
 import pytest
 from scipy.signal import fftconvolve
 
-from jasper.audio_measurement import analysis, deconv, quality, sweep
-from jasper.audio_measurement.quality_model import DRIVER, QualityModel
+from jasper.audio_measurement.response import magnitude as analysis, deconv, dbfs as quality
+from jasper.audio_measurement.stimulus import sweep
+from jasper.audio_measurement.response.quality_model import DRIVER, QualityModel
 from tests._deconvolve import deconvolve
 
 SR = 48000

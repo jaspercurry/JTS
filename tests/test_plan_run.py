@@ -16,51 +16,51 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from jasper.active_speaker import angle_capture as ac, plan_run
-from jasper.active_speaker.preflight import preflight
-from jasper.active_speaker.excitation_safety_plan import resolve_driver_excitation_ceilings
-from jasper.active_speaker.measurement_programs import (
-    Pose, Preset, preset, run_preset,
-)
-from jasper.active_speaker.crossover_v2 import capture_dispatch
-from jasper.active_speaker.crossover_v2.programs import (
+from jasper.active_speaker.run import stops as ac, runner as plan_run
+from jasper.active_speaker.run.preflight import preflight
+from jasper.active_speaker.declaration.excitation_limits import resolve_driver_excitation_ceilings
+from jasper.active_speaker.plan.programs import Pose, Preset, preset, run_preset
+from jasper.active_speaker.run import take_verdict as capture_dispatch
+from jasper.active_speaker.plan.stimuli import (
     SessionExcitation, predictive_program_for_spec, program_for_spec,
 )
-from jasper.active_speaker.crossover_v2.round_inputs import take_artifact_path
-from jasper.active_speaker.crossover_v2.round_inputs import SetTakes, round_inputs, with_records
-from jasper.active_speaker.crossover_v2.round_views.directivity import _pose as directivity_pose
-from jasper.active_speaker.crossover_v2.admission import MAX_EXTRA_ATTEMPTS_PER_POSITION
-from jasper.active_speaker.crossover_v2.capture_source import CaptureBeginDeferred
-from jasper.active_speaker.crossover_v2.measure_spec import MeasureSpec, branch_probes
-from jasper.active_speaker.crossover_v2.position_gate import POSITION_HOLD_EXPIRED_CODE, PositionGate
-from jasper.active_speaker.crossover_v2.room_selection import purpose_take_records
-from jasper.active_speaker.crossover_v2.refusal_copy import (
-    REASON_REGISTRY, REASON_DRIFT_BASELINES_DISAGREE, REASON_CLIPPED, REASON_ANCHOR_AMBIGUOUS, REASON_CHANNEL_MAP_MISMATCH,
-    REASON_SPL_CEILING_EXCEEDED, REASON_LEVEL_OFF_TARGET, REASON_INTERNAL_ERROR, REASON_CAPTURE_OVERRUN, REASON_LEVEL_UNSOLVED, REASON_NOT_REACHED, REASON_SNR_FLOOR,
-    REASON_USER_STOPPED, REASON_LEVEL_DRIFT_AT_SESSION_GAIN, REASON_RETRIES_SPENT, TakeVerdict,
+from jasper.active_speaker.takes.round_inputs import take_artifact_path
+from jasper.active_speaker.takes.round_inputs import SetTakes, round_inputs, with_records
+from jasper.active_speaker.drivers.directivity import _pose as directivity_pose
+from jasper.active_speaker.run.retakes import MAX_EXTRA_ATTEMPTS_PER_POSITION
+from jasper.active_speaker.run.capture_source import CaptureBeginDeferred
+from jasper.active_speaker.plan.spec import MeasureSpec, branch_probes
+from jasper.active_speaker.run.position_gate import POSITION_HOLD_EXPIRED_CODE, PositionGate
+from jasper.active_speaker.room.selection import purpose_take_records
+from jasper.active_speaker.refusals import (
+    REASON_REGISTRY, REASON_DRIFT_BASELINES_DISAGREE, REASON_CLIPPED, REASON_ANCHOR_AMBIGUOUS,
+    REASON_CHANNEL_MAP_MISMATCH, REASON_SPL_CEILING_EXCEEDED, REASON_LEVEL_OFF_TARGET,
+    REASON_INTERNAL_ERROR, REASON_CAPTURE_OVERRUN, REASON_LEVEL_UNSOLVED, REASON_NOT_REACHED,
+    REASON_SNR_FLOOR, REASON_USER_STOPPED, REASON_LEVEL_DRIFT_AT_SESSION_GAIN,
+    REASON_RETRIES_SPENT, TakeVerdict,
 )
-from jasper.active_speaker.program_admission import ProgramAdmission, ProgramAdmissionRefusal, SegmentAdmission
-from jasper.active_speaker.program_playback import ProgramPlaybackRefused
-from jasper.active_speaker.crossover_v2.playback_transaction import PlaybackInterrupted
-from jasper.active_speaker.crossover_v2.program_transaction import ProgramForStimulus, ProgramPlaybackTransaction
-from jasper.active_speaker.run_manifest import (
+from jasper.active_speaker.capture.admission import ProgramAdmission, ProgramAdmissionRefusal, SegmentAdmission
+from jasper.active_speaker.capture.playback import ProgramPlaybackRefused
+from jasper.active_speaker.capture.playback_transaction import PlaybackInterrupted
+from jasper.active_speaker.capture.program_transaction import ProgramForStimulus, ProgramPlaybackTransaction
+from jasper.active_speaker.takes.manifest import (
     RunManifest, RUN_MANIFEST_KIND, TAKE_INCOMPLETE, TAKE_MEASURED, kept_measurements,
 )
-from jasper.active_speaker.round_packet import write_round_packet
-from jasper.active_speaker.alignment_evidence import commissioning_alignment
-from jasper.active_speaker.round_copy import PLACE_MICROPHONE, coverage_lines, pose_name, round_lines
-from jasper.active_speaker.capture_provenance import stimulus_peak_dbfs
-from jasper.active_speaker.session_volume_plan import SessionVolumeRestoreResult
-from jasper.audio_measurement.calibration import MicSensitivity
-from jasper.audio_measurement.admission.excitation_admission import FrequencyBand
-from jasper.audio_measurement.admission.playback import PlaybackObservation
-from jasper.audio_measurement.level import LevelReading
-from jasper.audio_measurement.program import (
-    ExcitationProgram, RoleBand, build_level_probe_program, build_measure_program, build_summed_level_probe_program,
-    is_level_probe,
+from jasper.active_speaker.rounds.packet import write_round_packet
+from jasper.active_speaker.crossover.alignment_evidence import commissioning_alignment
+from jasper.active_speaker.run.words import PLACE_MICROPHONE, coverage_lines, pose_name, round_lines
+from jasper.active_speaker.capture.play_context import stimulus_peak_dbfs
+from jasper.active_speaker.capture.session_volume import SessionVolumeRestoreResult
+from jasper.audio_measurement.mic.calibration import MicSensitivity
+from jasper.audio_measurement.stimulus.frequency_band import FrequencyBand
+from jasper.audio_measurement.stimulus.playback import PlaybackObservation
+from jasper.audio_measurement.response.level import LevelReading
+from jasper.audio_measurement.stimulus.program import (
+    ExcitationProgram, RoleBand, build_level_probe_program, build_measure_program,
+    build_summed_level_probe_program, is_level_probe,
 )
 from jasper.audio_measurement.program_analysis.model import ProgramAnalysis
-from jasper.audio_measurement.wired_capture import WIRED_POST_ROLL_S
+from jasper.audio_measurement.mic.wired_capture import WIRED_POST_ROLL_S
 from jasper.camilla.volume_owner import ClaimKind, volume_owner
 from jasper.platform.json_fields import CodedFieldError
 from tests.program_baseline_fixtures import banked_program_baselines  # noqa: F401
@@ -506,9 +506,9 @@ def test_run_never_applies_a_tune(monkeypatch, action):
 
 def test_run_allocates_unique_take_ids_across_engine_instances(tmp_path):
     from pathlib import Path
-    from jasper.active_speaker.bundles import open_bundle
-    from jasper.active_speaker.commissioning_evidence_store import CommissioningEvidenceStore
-    from jasper.active_speaker.crossover_v2.record_store import BankedRecordStore
+    from jasper.active_speaker.takes.bundle import open_bundle
+    from jasper.active_speaker.takes.evidence_store import CommissioningEvidenceStore
+    from jasper.active_speaker.takes.store import BankedRecordStore
     from tests.active_speaker_fixtures import mono_output_topology
 
     info = open_bundle(mono_output_topology(), calibration_id="", sessions_dir=tmp_path)
@@ -669,14 +669,14 @@ def test_a_set_holds_one_stimulus_shape_and_each_row_its_own_level(first, sets, 
 @pytest.mark.parametrize("available", [True, False])
 @pytest.mark.parametrize("prepared", [True, False])
 def test_run_resolves_one_baseline_before_any_take(monkeypatch, available, prepared):
-    from jasper.active_speaker.measurement_emit import MeasurementGraphRefused
+    from jasper.active_speaker.tune.compile import MeasurementGraphRefused
     calls = []
     def baselines():
         calls.append(True)
         if not available:
             raise MeasurementGraphRefused("measurement_baseline_unavailable", {})
         return "banked-base"
-    monkeypatch.setattr("jasper.active_speaker.candidate_parts.baseline_candidate_id", baselines)
+    monkeypatch.setattr("jasper.active_speaker.tune.base.baseline_candidate_id", baselines)
     monkeypatch.setattr(plan_run, "assess", lambda *args, **kwargs: TakeVerdict(True, next="accept"))
     request = _walk([0, 20, -20], ("base",), repeats=2)
     captures = plan_run.prepare_plan_captures(request) if prepared else None
@@ -708,7 +708,7 @@ def test_manifest_stamps_base_sets_after_graph_resolution(candidate, base):
 ])
 async def test_run_door_requires_a_resolved_ceiling_and_watch(tmp_path, box, ceiling, sensitivity, reason):
     from types import SimpleNamespace
-    from jasper.active_speaker.crossover_v2.door import isolation_hold
+    from jasper.active_speaker.capture.door import isolation_hold
 
     graph = FakeGraph()
     manifest = RunManifest("run", _Store(FakeSeams().records))

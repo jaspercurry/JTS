@@ -4,7 +4,7 @@
 
 import pytest
 
-from jasper.active_speaker import baseline_profile
+from jasper.active_speaker.tune import applied as baseline_profile
 from jasper.cli.doctor.active_speaker import REASON_BASS_EXTENSION_NOT_COMMISSIONED, check_bass_extension_profile
 from tests.test_bass_extension_dynamic import _descriptor
 

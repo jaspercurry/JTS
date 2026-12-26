@@ -10,23 +10,19 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from jasper.audio_measurement.gating import FLOOR_SEARCH_BOUND
-from jasper.active_speaker.crossover_v2 import pose_curve, spatial
-from jasper.active_speaker.crossover_v2 import contracts as spatial_contracts
-from jasper.active_speaker.crossover_v2 import measure_spec as spatial_measure_spec
-from jasper.active_speaker import measurement_programs as spatial_measurement_programs
-from jasper.active_speaker.crossover_v2.spatial import records as spatial_records
-from jasper.active_speaker.crossover_v2.contracts import (
-    MEASURE_KINDS,
-)
-from jasper.active_speaker.crossover_v2.journey import PHASE_VERIFY
-from jasper.active_speaker.crossover_v2.contracts import POSITION_EVIDENCE_KIND
-from jasper.active_speaker.crossover_v2.position_cycle import (
-    parse_curve_complex, parse_curve_magnitude,
-)
-from jasper.active_speaker.measurement_programs import POSE_KIND_BEARING, POSE_KIND_SEAT, gate_exemption
-from jasper.audio_measurement import program
-from jasper.audio_measurement.admission.excitation_admission import FrequencyBand
+from jasper.audio_measurement.response.gating import FLOOR_SEARCH_BOUND
+from jasper.active_speaker.takes import pose_curve
+from jasper.active_speaker.plan import vocabulary as spatial_contracts
+from jasper.active_speaker.plan import spec as spatial_measure_spec
+from jasper.active_speaker.plan import programs as spatial_measurement_programs
+from jasper.active_speaker.takes import curve_records as spatial_records
+from jasper.active_speaker.plan.vocabulary import MEASURE_KINDS
+from jasper.active_speaker.plan.phases import PHASE_VERIFY
+from jasper.active_speaker.plan.vocabulary import POSITION_EVIDENCE_KIND
+from jasper.active_speaker.takes.curves import parse_curve_complex, parse_curve_magnitude
+from jasper.active_speaker.plan.programs import POSE_KIND_BEARING, POSE_KIND_SEAT, gate_exemption
+from jasper.audio_measurement.stimulus import program
+from jasper.audio_measurement.stimulus.frequency_band import FrequencyBand
 from jasper.audio_measurement.program_analysis.model import MeasurementGeometry, MeasurementPriors
 from jasper.audio_measurement.program_analysis.dispatch import analyze_program_capture
 from tests.test_audio_measurement_program_analysis import FC_HZ, SR, _band_impulse, _synthesize
@@ -577,44 +573,3 @@ def test_a_timing_take_id_carries_index_and_attempt():
 
     assert record["take_id"] == "timing_09_a02"
     assert record["position_id"] == record["take_id"]
-
-
-def _spatial_tree():
-    import ast
-    from pathlib import Path
-
-    return ast.parse("\n".join(
-        path.read_text() for path in sorted(Path(spatial.__file__).parent.glob("*.py"))
-    ))
-
-
-def _spatial_imports() -> set[str]:
-    import ast
-
-    names: set[str] = set()
-    for node in ast.walk(_spatial_tree()):
-        if isinstance(node, ast.Import):
-            names.update(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.module:
-            names.add(node.module)
-    return names
-
-
-def test_the_module_reaches_neither_the_flow_nor_the_web_layer():
-    imported = _spatial_imports()
-
-    assert not [n for n in imported if "crossover_v2_flow" in n], imported
-    assert not [n for n in imported if n.startswith("jasper.web")], imported
-
-
-def test_the_module_writes_no_journal_lines():
-    import ast
-
-    assert "jasper.platform.log_event" not in _spatial_imports()
-    assert not hasattr(spatial, "logger")
-
-    called = {
-        node.func.id for node in ast.walk(_spatial_tree())
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-    }
-    assert "log_event" not in called

@@ -23,7 +23,7 @@ from jasper.fanin.coupling import (
     RING_SLOT_FRAMES,
 )
 from tests._ring_negotiation_model import accept, ioplug_constraints, negotiate
-from jasper.sound.camilla_yaml import emit_flat_outputd_cutover_config
+from jasper.active_speaker.graph.emit.flat import emit_flat_outputd_cutover_config
 from tests.ring_abi import ring_abi
 from jasper.fanin.ring_header import (
     RING_SAMPLE_FORMAT_NAMES,

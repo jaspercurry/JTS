@@ -13,7 +13,7 @@ import argparse
 from pathlib import Path
 from typing import Any
 
-from jasper.active_speaker.crossover_v2.harmonic_evidence import read_round_harmonics
+from jasper.active_speaker.diagnosis.harmonics import read_round_harmonics
 from jasper.cli._refusal import EXIT_UNREADABLE, stage
 
 from ._common import (

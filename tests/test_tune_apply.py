@@ -19,18 +19,21 @@ from unittest.mock import Mock
 import pytest
 import yaml
 
-from jasper.active_speaker.angle_capture import played_layers, request_for_preset
-from jasper.active_speaker import baseline_apply, baseline_profile, baseline_record, candidate_bank, candidate_parts, graph_safety, wizard_client as wc
-from jasper.active_speaker.baseline_profile import REASON_NO_PREVIOUS_TUNE, baseline_candidate_fingerprint
-from jasper.active_speaker.candidate_bank import publish_authored_candidate
-from jasper.active_speaker.candidate_parts import candidate_from_design_draft
-from jasper.active_speaker.crossover_declaration import CROSSOVER_BELOW_DECLARED_FLOOR
-from jasper.active_speaker.crossover_envelope_v2 import build_crossover_envelope_v2
-from jasper.active_speaker.crossover_v2.prescription_document import judge_prescription_document
-from jasper.active_speaker.crossover_v2.refusal_copy import REASON_SAVED_TUNE_UNAVAILABLE, CrossoverV2Refused
-from jasper.active_speaker.design_draft import load_design_draft
-from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverAlignment, compile_candidate_config
-from jasper.active_speaker.measurement_programs import run_preset
+from jasper.active_speaker.run.stops import played_layers, request_for_preset
+from jasper.active_speaker.tune.apply import load as baseline_apply
+from jasper.active_speaker.tune import applied as baseline_profile, applied_record as baseline_record, bank as candidate_bank, base as candidate_parts
+from jasper.active_speaker.graph import predicates as graph_safety
+from jasper.active_speaker.run import wizard_client as wc
+from jasper.active_speaker.tune.applied import REASON_NO_PREVIOUS_TUNE, baseline_candidate_fingerprint
+from jasper.active_speaker.tune.bank import publish_authored_candidate
+from jasper.active_speaker.tune.base import candidate_from_design_draft
+from jasper.active_speaker.declaration.crossover import CROSSOVER_BELOW_DECLARED_FLOOR
+from jasper.active_speaker.run.mover_screens import build_crossover_envelope_v2
+from jasper.active_speaker.rounds.prescription.judge import judge_prescription_document
+from jasper.active_speaker.refusals import REASON_SAVED_TUNE_UNAVAILABLE, CrossoverV2Refused
+from jasper.active_speaker.declaration.draft import load_design_draft
+from jasper.active_speaker.tune.candidate import MeasuredCrossoverAlignment, compile_candidate_config
+from jasper.active_speaker.plan.programs import run_preset
 from jasper.active_speaker.tuning_calls import BIN, TUNE
 from jasper.cli import tune, tune_apply
 from jasper.cli._refusal import EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE, EXIT_WRITE_FAILED, STATUS_BY_CODE

@@ -20,8 +20,8 @@ import numpy as np
 import pytest
 import yaml
 
-from jasper.active_speaker.bench import bass_replay, render
-from jasper.active_speaker.bench.replay import replay_graph, replay_levels
+from jasper.active_speaker.diagnosis.replay import bass as bass_replay, render
+from jasper.active_speaker.diagnosis.replay.levels import replay_graph, replay_levels
 from jasper.platform.json_fields import sha256_file
 from jasper.bass_extension.dynamic_graph import apply_dynamic_bass_graph
 from jasper.cli.round_views import dsp_replay
@@ -81,8 +81,8 @@ def test_replay_graph_renders_unless_the_graph_reads_aux1(tmp_path, monkeypatch,
         rendered.append(fader_db)
         return render.RenderInvocation((), 0, 0.0, "", "", "", 0)
 
-    monkeypatch.setattr("jasper.active_speaker.bench.replay.render_config", render_config)
-    monkeypatch.setattr("jasper.active_speaker.bench.replay.resolve_render_binary",
+    monkeypatch.setattr("jasper.active_speaker.diagnosis.replay.levels.render_config", render_config)
+    monkeypatch.setattr("jasper.active_speaker.diagnosis.replay.levels.resolve_render_binary",
                         lambda: SimpleNamespace(path="camilladsp", identity_artifact=dict))
     if taper:
         with pytest.raises(ValueError, match="^dsp_replay_fader_invalid$"):

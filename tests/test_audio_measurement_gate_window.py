@@ -9,7 +9,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from jasper.audio_measurement.gating import (
+from jasper.audio_measurement.response.gating import (
     TAPER_FRACTION,
     build_gate_window,
     gate_impulse_response,

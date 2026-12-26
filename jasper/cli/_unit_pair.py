@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import argparse
 
-from jasper.audio_measurement.measurement_geometry import METERS_PER_INCH
+from jasper.audio_measurement.geometry.rig import METERS_PER_INCH
 
 #: Each metric suffix's ``--help`` metavar and word.
 _UNIT_WORDS = {"m": ("METERS", "meters"), "mm": ("MM", "millimetres")}

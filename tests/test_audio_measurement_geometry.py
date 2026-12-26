@@ -11,12 +11,12 @@ import math
 
 import pytest
 
-from jasper.audio_measurement.gating import (
+from jasper.audio_measurement.response.gating import (
     ENTANGLEMENT_SOURCE_DECLARED,
     TRUSTED_FLOOR_MULTIPLIER,
 )
-from jasper.audio_measurement.null_walk import DEFAULT_SOUND_SPEED_M_S
-from jasper.audio_measurement.measurement_geometry import (
+from jasper.audio_measurement.response.null_walk import DEFAULT_SOUND_SPEED_M_S
+from jasper.audio_measurement.geometry.rig import (
     BOUNDARY_PRIOR_NULL_FLOOR_DB,
     MAX_CEILING_M,
     MAX_DISTANCE_M,

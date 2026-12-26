@@ -9,7 +9,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from jasper.audio_measurement.decay import octave_decays
+from jasper.audio_measurement.response.decay import octave_decays
 
 RATE = 48_000
 START = 12_000

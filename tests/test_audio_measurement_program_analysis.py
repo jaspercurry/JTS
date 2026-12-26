@@ -28,28 +28,24 @@ from jasper.audio_measurement.program_analysis.response import (
 )
 from scipy.signal import butter, fftconvolve, resample_poly, sosfilt, sosfreqz
 
-from jasper.active_speaker.crossover_v2.planning import analysis_json
-from jasper.active_speaker.measurement_programs import POSE_KIND_SEAT, SEAT_LEVEL
-from jasper.audio_measurement import (
-    deconv,
-    gating,
-    program_analysis,
-    snr_policy,
-)
+from jasper.active_speaker.run.analysis_record import analysis_json
+from jasper.active_speaker.plan.programs import POSE_KIND_SEAT, SEAT_LEVEL
+from jasper.audio_measurement.response import deconv, gating, snr_policy
+from jasper.audio_measurement import program_analysis
 from jasper.audio_measurement.program_analysis import dispatch as program_analysis_dispatch
 from jasper.audio_measurement.program_analysis import model as program_analysis_model
-from jasper.audio_measurement.alignment import (
+from jasper.audio_measurement.response.alignment import (
     GCC_UPSAMPLE,
     _gcc_correlation,
     _gcc_local_peak_snap,
     gcc_phat,
 )
-from jasper.audio_measurement.quality_model import DRIVER
-from jasper.audio_measurement.wired_capture import WIRED_POST_ROLL_S
-from jasper.audio_measurement.admission.excitation_admission import FrequencyBand
-from jasper.audio_measurement.calibration import MicSensitivity
-from jasper.audio_measurement.level import stimulus_level
-from jasper.audio_measurement.program import (
+from jasper.audio_measurement.response.quality_model import DRIVER
+from jasper.audio_measurement.mic.wired_capture import WIRED_POST_ROLL_S
+from jasper.audio_measurement.stimulus.frequency_band import FrequencyBand
+from jasper.audio_measurement.mic.calibration import MicSensitivity
+from jasper.audio_measurement.response.level import stimulus_level
+from jasper.audio_measurement.stimulus.program import (
     AMBIENT_SEGMENT_ID,
     KIND_SUMMED_SWEEP,
     KIND_SWEEP,
@@ -65,13 +61,10 @@ from jasper.audio_measurement.program import (
     occurrence_index,
     render_program_pcm,
 )
-from jasper.audio_measurement.comparison_bands import (
-    branch_snr_band_hz,
-    overlap_band_hz,
-)
+from jasper.audio_measurement.response.comparison_bands import branch_snr_band_hz, overlap_band_hz
 from jasper.audio_measurement.program_analysis import alignment_pairs, dispatch
 from jasper.audio_measurement.program_analysis.summary import timing_fit_json as summary_timing_fit_json
-from jasper.audio_measurement.timing_verification import timing_next_action
+from jasper.audio_measurement.program_analysis.timing_verification import timing_next_action
 from jasper.audio_measurement.program_analysis.summed_fit import alignment_delay_grid, fit_summed_alignment, summed_fit_comparator
 from jasper.audio_measurement.program_analysis.model import (
     ANALYSIS_NFFT,
@@ -141,19 +134,12 @@ from jasper.audio_measurement.program_analysis.dispatch import (
 )
 from jasper.audio_measurement.program_analysis.drift import estimate_drift
 from jasper.audio_measurement.program_analysis.signals import _band_average_db, _complex_tf, _peak_dbfs
-from jasper.active_speaker.branch_chain import (
-    crossover_response_complex,
-    radiating_band_hz,
-)
-from jasper.active_speaker.crossover_section import CrossoverSection
-from jasper.active_speaker.crossover_v2 import capture_dispatch as _capture_dispatch
-from jasper.active_speaker.crossover_v2.refusal_copy import (
-    REASON_CAPTURE_OVERRUN, REASON_LOCATE_FAILED,
-)
-from jasper.active_speaker.driver_protection import driver_protection_profile
-from jasper.active_speaker.excitation_safety_plan import (
-    resolve_driver_excitation_ceilings,
-)
+from jasper.active_speaker.graph.branch_chain import crossover_response_complex, radiating_band_hz
+from jasper.active_speaker.declaration.crossover_section import CrossoverSection
+from jasper.active_speaker.run import take_verdict as _capture_dispatch
+from jasper.active_speaker.refusals import REASON_CAPTURE_OVERRUN, REASON_LOCATE_FAILED
+from jasper.active_speaker.declaration.driver_protection import driver_protection_profile
+from jasper.active_speaker.declaration.excitation_limits import resolve_driver_excitation_ceilings
 from tests._flat_lin_corpus import (
     CDHORN_CALIBRATION,
     CDHORN_ROOT,
@@ -473,7 +459,7 @@ def _checkpoint_priors(fc_hz, protection):
             _transfers(protection), _transfers(configured), tweeter_sign=1,
         ),
         crossover_fc_hz=fc_hz,
-        # An independent copy of ``crossover_v2.priors.candidate_required_band_hz``:
+        # An independent copy of ``crossover.analysis_priors.candidate_required_band_hz``:
         # a drift in the owner must disagree here.
         candidate_required_band_hz_by_role={
             role: (min(radiating_band_hz(sec)[0], lo),
@@ -2837,7 +2823,7 @@ def test_measure_level_solve_is_per_driver_on_the_jts3_shape():
 
 def test_sweep_band_crest_factor_matches_the_rendered_sweep():
     """The crest law is measured against the real stimulus (#1838)."""
-    from jasper.audio_measurement.sweep import synchronized_swept_sine
+    from jasper.audio_measurement.stimulus.sweep import synchronized_swept_sine
 
     def measured_crest_db(x, sample_rate, lo, hi):
         n = x.size
@@ -4045,7 +4031,7 @@ def _cdhorn_run5_analysis(monkeypatch):
     import glob
     import wave
 
-    from jasper.audio_measurement.calibration import parse_calibration_text
+    from jasper.audio_measurement.mic.calibration import parse_calibration_text
 
     def load(path: str) -> np.ndarray:
         with wave.open(path) as handle:
@@ -4089,7 +4075,7 @@ def _cdhorn_run5_analysis(monkeypatch):
 
 
 def _cdhorn_run5_envelope(role, response):
-    from jasper.active_speaker.linearization_envelope import compose_envelope
+    from jasper.active_speaker.drivers.envelope import compose_envelope
 
     band = CDHORN_RUN5_BANDS_HZ[role]
     seed = compose_envelope(
@@ -4106,7 +4092,7 @@ def _cdhorn_run5_envelope(role, response):
 @requires_cdhorn
 def test_level_match_frame_agrees_with_the_fit_frame_on_the_jts3_corpus(forecast_trims, monkeypatch):
     """Pinned from an offline replay of a real session."""
-    from jasper.active_speaker.linearization_fit import fit_driver_linearization
+    from jasper.active_speaker.drivers.fit import fit_driver_linearization
 
     analysis, program, capture, offset, calibration = _cdhorn_run5_analysis(monkeypatch)
     candidate = analysis.candidate
@@ -4179,7 +4165,7 @@ def test_alignment_snr_uses_the_shared_sweep_band(monkeypatch):
 
 @pytest.mark.parametrize("bins", [4097, 262145])
 def test_summed_fit_sliced_comparator_matches_full_axis(bins):
-    from jasper.audio_measurement import analysis
+    from jasper.audio_measurement.response import magnitude as analysis
     freqs = np.linspace(0, SR / 2, bins)
     W = np.ones(bins, dtype=complex)
     T = .45 * np.exp(.02j * (freqs / FC_HZ) ** 2)

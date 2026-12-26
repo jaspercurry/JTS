@@ -15,11 +15,11 @@ import argparse
 import json
 from pathlib import Path
 
-from jasper.active_speaker.frequency_view import frequency_run_from_view
-from jasper.active_speaker.frequency_plot import DEFAULT_REF_BAND_HZ
-from jasper.active_speaker.measurement_document import frequency_run_from_documents
-from jasper.active_speaker.round_view_builders import analyzed_frequency_run, frequency_payload, frequency_image
-from jasper.active_speaker.crossover_v2.round_inputs import banked_round_of, round_inputs
+from jasper.audio_measurement.charts.frequency_view import frequency_run_from_view
+from jasper.audio_measurement.charts.plot import DEFAULT_REF_BAND_HZ
+from jasper.active_speaker.rounds.measurement_document import frequency_run_from_documents
+from jasper.active_speaker.rounds.view_builders import analyzed_frequency_run, frequency_payload, frequency_image
+from jasper.active_speaker.takes.round_inputs import banked_round_of, round_inputs
 from jasper.cli._refusal import EXIT_UNREADABLE, stage
 
 from ._common import (

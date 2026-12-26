@@ -11,9 +11,9 @@ from functools import partial
 from importlib import import_module
 from pathlib import Path
 
-from jasper.active_speaker.crossover_v2.gate_sweep import REFUSE_SINGLE_POSE
-from jasper.active_speaker.crossover_v2.round_captures import REFUSE_NO_CAPTURES
-from jasper.active_speaker.crossover_v2.round_inputs import round_inputs
+from jasper.active_speaker.diagnosis.gate_sweep import REFUSE_SINGLE_POSE
+from jasper.active_speaker.takes.captures import REFUSE_NO_CAPTURES
+from jasper.active_speaker.takes.round_inputs import round_inputs
 from jasper.active_speaker.tuning_calls import TUNE
 from jasper.audio_measurement.evidence_reasons import SET_REQUIRED, EvidenceUnavailable
 from jasper.platform.id_prefix import ID_AMBIGUOUS
@@ -47,7 +47,7 @@ from ._common import (
     view_rows,
 )
 from .catalog import add_arguments as add_list_arguments
-from jasper.active_speaker.round_bookkeeping import run_bookkeeping as run_bookkeeping
+from jasper.active_speaker.rounds.bookkeeping import run_bookkeeping as run_bookkeeping
 
 __all__ = [
     "ARTIFACT_BY_VIEW",

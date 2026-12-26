@@ -11,9 +11,9 @@ import argparse
 from pathlib import Path
 from typing import Any
 
-from jasper.active_speaker.crossover_v2.round_inputs import with_records
-from jasper.active_speaker.measurement_programs import PURPOSES, available_presets, preset
-from jasper.active_speaker.round_catalog import round_calls
+from jasper.active_speaker.takes.round_inputs import with_records
+from jasper.active_speaker.plan.programs import PURPOSES, available_presets, preset
+from jasper.active_speaker.rounds.next_calls import round_calls
 from jasper.cli._refusal import EXIT_UNREADABLE, stage
 
 from ._common import (

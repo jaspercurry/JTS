@@ -16,7 +16,7 @@ from typing import Any
 
 from jasper.platform.log_event import log_event
 from jasper.sound.profile import PROFILE_PATH
-from jasper.sound.runtime import DEFAULT_CONFIG_DIR, reconcile_current_dsp
+from jasper.active_speaker.tune.apply.preference_eq import DEFAULT_CONFIG_DIR, reconcile_current_dsp
 from jasper.platform.logging_setup import configure_logging
 
 logger = logging.getLogger(__name__)
@@ -83,12 +83,12 @@ def _cmd_render_flat_cutover(args: argparse.Namespace) -> int:
     """Render both flat startup configs through the product emitter, which
     jasper-audio-hardware-reconcile calls too, so the file a box boots cannot depend on which of
     them ran last. Write-on-change, and the graph is width-matched to the saved output topology
-    (see jasper.sound.camilla_yaml.flat_graph_channel_plan).
+    (see jasper.active_speaker.graph.emit.flat.flat_graph_channel_plan).
     """
 
     from jasper.camilla.config_contract import parse_camilla_devices_config
     from jasper.output.topology import OutputTopologyError
-    from jasper.sound.camilla_yaml import render_flat_cutover_configs
+    from jasper.active_speaker.graph.emit.flat import render_flat_cutover_configs
 
     try:
         result = render_flat_cutover_configs(config_dir=args.config_dir)

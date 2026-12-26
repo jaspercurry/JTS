@@ -20,19 +20,19 @@ from contextvars import ContextVar
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Collection, Iterable, Iterator, Mapping, Sequence, TypeVar
 
-from jasper.active_speaker import round_bank
-from jasper.active_speaker.crossover_v2.refusal_copy import NEXT_CALLS
+from jasper.active_speaker.rounds import bank as round_bank
+from jasper.active_speaker.refusals import NEXT_CALLS
 from jasper.active_speaker.state_paths import baseline_profile_state_path
 from jasper.active_speaker.tuning_calls import TUNE, program_call
-from jasper.active_speaker.wizard_client import error_of
-from jasper.audio_measurement.household_mic import household_mic_path
+from jasper.active_speaker.run.wizard_client import error_of
+from jasper.audio_measurement.mic.household import household_mic_path
 from jasper.output.topology_store import topology_path
 from jasper.platform.id_prefix import ID_AMBIGUOUS
 
 from ._report import render_report
 
 if TYPE_CHECKING:  # type only: the catalog loads NumPy (ADR-0393)
-    from jasper.active_speaker.round_view_artifacts import CatalogRow
+    from jasper.active_speaker.diagnosis.view_catalog import CatalogRow
 
 _T = TypeVar("_T")
 
@@ -190,7 +190,7 @@ def answer(
 
 def _registered_action(*codes: str | None) -> Mapping[str, Any] | None:
     """The next action ``REASON_REGISTRY`` holds for the first of ``codes`` that has one (ADR-0300)."""
-    from jasper.active_speaker.crossover_v2.refusal_copy import REASON_REGISTRY  # lazy: import cost (NumPy, ADR-0393)
+    from jasper.active_speaker.refusals import REASON_REGISTRY  # lazy: import cost (NumPy, ADR-0393)
 
     return next((spec.next_action for code in codes if code and (spec := REASON_REGISTRY.get(code)) and spec.next_action), None)
 
@@ -203,7 +203,7 @@ def _tune_record(
     id of the speaker's next action among them), a deciding ``{value, limit, unit}`` in ``failed``, and ``next``,
     never empty, whose ``person`` says what the person must confirm or give before that call (ADR-0460 §6). A code
     that means setup is missing names its setup call, whatever the caller offered: no run starts without it."""
-    from jasper.active_speaker.crossover_v2.refusal_copy import NEXT_CALLS, REASON_REGISTRY, SETUP_CALLS  # lazy: import cost (NumPy)
+    from jasper.active_speaker.refusals import NEXT_CALLS, REASON_REGISTRY, SETUP_CALLS  # lazy: import cost (NumPy)
 
     detail, reason = record["detail"], record["reason"]
     facts = (dict(detail) if isinstance(detail, Mapping) else {} if isinstance(detail, str) else {"detail": detail})

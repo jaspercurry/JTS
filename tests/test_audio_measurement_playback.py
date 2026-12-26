@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from jasper.audio_measurement.admission import playback
+from jasper.audio_measurement.stimulus import playback
 from tests._log_events import event_fields
 
 from ._async_wait import wait_signalled
@@ -255,7 +255,7 @@ def test_shared_playback_holds_no_powerful_host_reference() -> None:
     # The import graph, in a fresh interpreter: this module must never be the
     # thing that drags the DSP controller into a measurement process.
     probe = (
-        "import sys, jasper.audio_measurement.admission.playback;"
+        "import sys, jasper.audio_measurement.stimulus.playback;"
         "print('jasper.camilla.client' in sys.modules)"
     )
     out = subprocess.check_output(

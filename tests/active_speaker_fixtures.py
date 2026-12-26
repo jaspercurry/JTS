@@ -14,17 +14,17 @@ from pathlib import Path
 import pytest
 import yaml
 
-from jasper.active_speaker.camilla_yaml.emit_baseline import emit_active_speaker_baseline_config
-from jasper.active_speaker.camilla_yaml.decorate_dynamic_bass import _dynamic_bass_graph
-from jasper.active_speaker.camilla_yaml.document import _reserialize_keeping_header
-from jasper.active_speaker.candidate_bank import BankedCandidate, bank_candidate
-from jasper.active_speaker.design_draft import DRIVER_RESEARCH_KIND, build_design_draft
-from jasper.active_speaker.driver_safety import driver_research_targets
-from jasper.active_speaker.output_contract import ACTIVE_BASELINE_SOURCE, ACTIVE_DRIVER_DOMAIN_SOURCE
-from jasper.active_speaker.profile import ActiveSpeakerPreset, required_driver_roles
-from jasper.active_speaker.rear_recipe import rear_recipe
-from jasper.active_speaker.tone_plan import load_active_speaker_preset
-from jasper.audio_measurement.measurement_geometry import DeclaredGeometry
+from jasper.active_speaker.graph.emit.baseline import emit_active_speaker_baseline_config
+from jasper.active_speaker.graph.emit.dynamic_bass import _dynamic_bass_graph
+from jasper.active_speaker.graph.emit.document import _reserialize_keeping_header
+from jasper.active_speaker.tune.bank import BankedCandidate, bank_candidate
+from jasper.active_speaker.declaration.draft import DRIVER_RESEARCH_KIND, build_design_draft
+from jasper.active_speaker.declaration.driver_safety import driver_research_targets
+from jasper.active_speaker.graph.output_contract import ACTIVE_BASELINE_SOURCE, ACTIVE_DRIVER_DOMAIN_SOURCE
+from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset, required_driver_roles
+from jasper.active_speaker.tune.rear_recipe import rear_recipe
+from jasper.active_speaker.declaration.preset_file import load_active_speaker_preset
+from jasper.audio_measurement.geometry.rig import DeclaredGeometry
 from jasper.output import dac as dac_registry
 from jasper.cli import tune_document
 from jasper.output.dac import DacProfile
@@ -192,7 +192,7 @@ def standard_driver_research(*, tweeter_gain_db: float = -18.5) -> dict:
             # floor. So this speaker has zero downward headroom -- any test that
             # nudges its crossover DOWN is proposing a crossover the driver's own
             # declaration forbids, and the apply-time gate
-            # (camilla_yaml.gates._assert_tweeter_crossover_honours_declared_floor)
+            # (graph.emit.gates._assert_tweeter_crossover_honours_declared_floor)
             # will refuse it. That is not a bug in the gate; it is this fixture
             # declaring a floor it does not itself leave room under. The twin of
             # this block in tests/test_active_speaker_baseline_profile.py::_research
@@ -262,10 +262,11 @@ def snapshot_candidate(snapshot):
     """The candidate an applied record's snapshot describes: its preset, trims, layers, and the
     alignment whose driver corrections equal the snapshot's."""
     from dataclasses import replace
-    from jasper.active_speaker.measured_crossover_candidate import (
-        MeasuredCrossoverAlignment, MeasuredCrossoverCandidate, MeasuredCrossoverCandidateError, driver_corrections,
+    from jasper.active_speaker.tune.candidate import (
+        MeasuredCrossoverAlignment, MeasuredCrossoverCandidate, MeasuredCrossoverCandidateError,
+        driver_corrections,
     )
-    from jasper.active_speaker.profile import ActiveSpeakerPreset
+    from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset
 
     preset = ActiveSpeakerPreset.from_mapping(snapshot["preset"])
     corrections = snapshot["corrections"]
@@ -291,7 +292,7 @@ def snapshot_candidate(snapshot):
 def bank_applied_fixture(applied, topology=None):
     """The candidate ``applied`` names; one that names none gets its snapshot's candidate banked
     and named on the record, as an apply does."""
-    from jasper.active_speaker.candidate_parts import candidate_from_applied_profile
+    from jasper.active_speaker.tune.base import candidate_from_applied_profile
 
     if (applied.get("source") or {}).get("measured_candidate_fingerprint"):
         return candidate_from_applied_profile(topology, applied)
@@ -301,9 +302,9 @@ def bank_applied_fixture(applied, topology=None):
 
 
 def applied_graph_fixture(topology, applied, *, playback_device=None):
-    from jasper.active_speaker.branch_chain import confirmed_protection_sections
-    from jasper.active_speaker.measurement_emit import MeasurementGraphProfile
-    from jasper.active_speaker.profile import ActiveSpeakerPreset
+    from jasper.active_speaker.graph.branch_chain import confirmed_protection_sections
+    from jasper.active_speaker.tune.compile import MeasurementGraphProfile
+    from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset
 
     snapshot = applied["recomposition_snapshot"]
     preset = ActiveSpeakerPreset.from_mapping(snapshot["preset"])
@@ -317,7 +318,7 @@ def compile_applied_fixture(topology, *, applied_profile, playback_device=None,
                             preference_filters=(), output_trim_db=0.0,
                             bass_extension=None, room_peqs=None, out_path=None):
     from dataclasses import replace
-    from jasper.active_speaker.measurement_emit import compile_tuning_graph
+    from jasper.active_speaker.tune.compile import compile_tuning_graph
 
     declaration, candidate = applied_graph_fixture(topology, applied_profile, playback_device=playback_device)
     if bass_extension is not None:
@@ -334,14 +335,14 @@ def compile_applied_fixture(topology, *, applied_profile, playback_device=None,
 
 def declare_applied_fixture(monkeypatch, topology, applied, *, live_endpoint=False):
     from dataclasses import replace
-    from jasper.active_speaker.playback_route import resolve_active_playback_device
+    from jasper.active_speaker.graph.output_route import resolve_active_playback_device
 
     declaration, _candidate = applied_graph_fixture(topology, applied)
     draft = standard_design_draft(topology)
     def load(live_topology=None, *, playback_device=None, design_draft=None):
         return replace(declaration, playback_device=playback_device or (resolve_active_playback_device(topology)[0] if live_endpoint else declaration.playback_device))
-    monkeypatch.setattr("jasper.active_speaker.measurement_emit.load_tuning_declaration", load)
-    monkeypatch.setattr("jasper.active_speaker.design_draft.load_design_draft",
+    monkeypatch.setattr("jasper.active_speaker.tune.compile.load_tuning_declaration", load)
+    monkeypatch.setattr("jasper.active_speaker.declaration.draft.load_design_draft",
                         lambda **kw: draft)
 
 
@@ -364,10 +365,10 @@ def deny_reading(monkeypatch, *paths: Path) -> None:
 
 def declared_profile_fixture(topology, *, design_draft, config_path, write=False):
     import hashlib
-    from jasper.active_speaker.baseline_profile import baseline_candidate_fingerprint
-    from jasper.active_speaker.baseline_record import prepare_applied_baseline_profile
+    from jasper.active_speaker.tune.applied import baseline_candidate_fingerprint
+    from jasper.active_speaker.tune.applied_record import prepare_applied_baseline_profile
     from jasper.active_speaker.state_paths import baseline_candidate_config_path
-    from jasper.active_speaker.measurement_emit import compile_tuning_graph
+    from jasper.active_speaker.tune.compile import compile_tuning_graph
 
     declaration, candidate = declared_graph_fixture(topology, design_draft)
     text = compile_tuning_graph(declaration, candidate=candidate)
@@ -386,9 +387,9 @@ def declared_profile_fixture(topology, *, design_draft, config_path, write=False
 
 
 def declared_graph_fixture(topology, draft):
-    from jasper.active_speaker.candidate_parts import candidate_from_design_draft
-    from jasper.active_speaker.measurement_emit import MeasurementGraphProfile
-    from jasper.active_speaker.playback_route import resolve_active_playback_device
+    from jasper.active_speaker.tune.base import candidate_from_design_draft
+    from jasper.active_speaker.tune.compile import MeasurementGraphProfile
+    from jasper.active_speaker.graph.output_route import resolve_active_playback_device
 
     candidate = candidate_from_design_draft(topology, draft)
     return MeasurementGraphProfile(candidate.source_preset, topology, {}, resolve_active_playback_device(topology)[0],

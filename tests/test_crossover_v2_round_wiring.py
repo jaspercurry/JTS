@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import asyncio
 from tests._async_wait import wait_signalled
-from jasper.active_speaker.crossover_v2.programs import probe_fader_db
+from jasper.active_speaker.plan.stimuli import probe_fader_db
 from tests.crossover_v2_fixtures import (
     SESSION_VOLUME_DB,
     _MINTED_CAPTURE_SESSION_ID,
@@ -31,9 +31,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from jasper.active_speaker import candidate_bank, commissioning_coordinator, measurement_view
-from jasper.active_speaker.crossover_v2 import conductor_context as v2ctx
-from jasper.active_speaker.measurement_programs import RUNNABLE_PROGRAMS
+from jasper.active_speaker.tune import bank as candidate_bank
+from jasper.active_speaker.rounds import setup_steps as commissioning_coordinator
+from jasper.active_speaker.run import plan_choices as measurement_view
+from jasper.active_speaker.plan import speaker_inputs as v2ctx
+from jasper.active_speaker.plan.programs import RUNNABLE_PROGRAMS
 from tests.active_speaker_fixtures import isolated_candidate_bank as isolated_candidate_bank
 from jasper.web import correction_crossover_v2 as v2host
 
@@ -88,8 +90,8 @@ def test_an_ordinary_conductor_persist_is_not_fsynced(monkeypatch):
 async def test_prepared_run_closes_its_bundle_after_confirmed_cleanup(
     monkeypatch, tmp_path, restore, failure, write_failed, expected_state,
 ):
-    from jasper.active_speaker.bundles import open_bundle
-    from jasper.active_speaker.commissioning_evidence_store import CommissioningEvidenceStore
+    from jasper.active_speaker.takes.bundle import open_bundle
+    from jasper.active_speaker.takes.evidence_store import CommissioningEvidenceStore
 
     info = open_bundle(_topology(), calibration_id="", sessions_dir=tmp_path / "sessions")
     bundle = Path(info["bundle_dir"])
@@ -154,8 +156,8 @@ def test_the_real_preparer_builds_a_session_over_the_five_seams(monkeypatch):
 
 
 async def test_a_session_from_the_real_preparer_drives_the_measure_verb(monkeypatch):
-    from jasper.active_speaker.crossover_v2.contracts import MEASURE_KIND_BASELINE
-    from jasper.active_speaker.crossover_v2.measure_spec import MeasureSpec
+    from jasper.active_speaker.plan.vocabulary import MEASURE_KIND_BASELINE
+    from jasper.active_speaker.plan.spec import MeasureSpec
     from tests.engine_twin import FakeSeams
 
     fakes = FakeSeams()

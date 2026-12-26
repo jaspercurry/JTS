@@ -14,8 +14,8 @@ import hashlib
 import json
 from pathlib import Path
 
-from jasper.active_speaker import baseline_profile
-from jasper.active_speaker.measurement_emit import compile_tuning_graph, load_tuning_declaration
+from jasper.active_speaker.tune import applied as baseline_profile
+from jasper.active_speaker.tune.compile import compile_tuning_graph, load_tuning_declaration
 from jasper.sound.profile import SoundProfile, SimpleEq, save_profile
 from jasper.sound.settings import saved_sound_layers
 

@@ -54,7 +54,7 @@ def test_persisted_candidate_source_is_owned_only_by_safe_graph_host() -> None:
 
     assert owners == {
         (
-            "jasper/active_speaker/graph_selector.py",
+            "jasper/active_speaker/tune/apply/select.py",
             "safe_graph_for_current_topology",
         )
     }
@@ -112,7 +112,7 @@ def test_runtime_safe_graph_cli_composes_flat_before_writing_statefile(
         return decision
 
     monkeypatch.setattr(
-        "jasper.active_speaker.runtime_convergence.compose_selected_flat_graph",
+        "jasper.active_speaker.tune.apply.converge.compose_selected_flat_graph",
         compose,
     )
 
@@ -197,7 +197,7 @@ def test_runtime_safe_graph_cli_parks_and_exits_success(
     # #2135: the install step invokes this CLI and fails the deploy on a nonzero
     # exit. A parked box must exit 0 so the deploy completes and the manifest
     # advances, and the transcript must print the two exits, not a blocker wall.
-    from jasper.active_speaker.graph_selector import PARKED_MUTED_EXITS
+    from jasper.active_speaker.tune.apply.select import PARKED_MUTED_EXITS
     from tests.test_active_speaker_runtime_contract import _flat_yaml
     from tests.active_speaker_fixtures import _active_topology
 
@@ -243,7 +243,7 @@ def test_runtime_safe_graph_cli_parks_a_blocker_bearing_draft_and_prints_it(
     # refusal that used to carry it.
     from dataclasses import replace
 
-    from jasper.active_speaker.graph_selector import PARKED_MUTED_EXITS
+    from jasper.active_speaker.tune.apply.select import PARKED_MUTED_EXITS
     from tests.test_active_speaker_runtime_contract import _flat_yaml
     from tests.active_speaker_fixtures import _active_topology
 
@@ -300,10 +300,7 @@ def test_runtime_safe_graph_cli_names_capability_aware_exits(
     monkeypatch,
 ):
     """The CLI must resolve the parked exits through the OWNED helper."""
-    from jasper.active_speaker.graph_selector import (
-        PARKED_MUTED_EXITS,
-        parked_muted_exits,
-    )
+    from jasper.active_speaker.tune.apply.select import PARKED_MUTED_EXITS, parked_muted_exits
     from tests.active_speaker_fixtures import register_passive_only_dac
     from tests.test_active_speaker_runtime_contract import _flat_yaml
 

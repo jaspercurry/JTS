@@ -5,17 +5,18 @@ import re
 
 import pytest
 
-from jasper.active_speaker.crossover_v2.refusal_copy import (
-    CAPTURE_QUALITY_REFUSAL_CODES, REASON_CAPTURE_OVERRUN, REASON_CLIPPED, REASON_LEVEL_UNSOLVED, REASON_NOT_REACHED,
-    REASON_REGISTRY, REASON_SNR_FLOOR, TEMPLATE_SILENT_AUTO_RETRY, refusal_copy_for,
+from jasper.active_speaker.refusals import (
+    CAPTURE_QUALITY_REFUSAL_CODES, REASON_CAPTURE_OVERRUN, REASON_CLIPPED, REASON_LEVEL_UNSOLVED,
+    REASON_NOT_REACHED, REASON_REGISTRY, REASON_SNR_FLOOR, TEMPLATE_SILENT_AUTO_RETRY,
+    refusal_copy_for,
 )
-from jasper.active_speaker import round_copy
-from jasper.active_speaker.round_copy import (
-    LEVEL_STEP_LINES, PLACE_MICROPHONE, RUN_ENDED, round_lines, coverage_lines, pose_name, round_verdict, status_lines,
-    take_counts,
+from jasper.active_speaker.run import words as round_copy
+from jasper.active_speaker.run.words import (
+    LEVEL_STEP_LINES, PLACE_MICROPHONE, RUN_ENDED, round_lines, coverage_lines, pose_name,
+    round_verdict, status_lines, take_counts,
 )
-from jasper.active_speaker.measurement_programs import plan_poses, run_preset
-from jasper.active_speaker.measurement_view import round_status
+from jasper.active_speaker.plan.programs import plan_poses, run_preset
+from jasper.active_speaker.run.plan_choices import round_status
 
 
 @pytest.mark.parametrize("pending", [False, True])

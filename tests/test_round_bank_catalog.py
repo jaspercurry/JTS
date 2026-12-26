@@ -10,12 +10,12 @@ from pathlib import Path
 
 import pytest
 
-from jasper.active_speaker import baseline_profile
-from jasper.active_speaker.applied_identity import applied_identity
-from jasper.active_speaker.bundles import mark_state
-from jasper.active_speaker.crossover_v2.round_inputs import take_artifact_path
-from jasper.active_speaker.crossover_v2.round_inputs import resolve_set, round_inputs
-from jasper.active_speaker.round_bank import (
+from jasper.active_speaker.tune import applied as baseline_profile
+from jasper.active_speaker.tune.applied_identity import applied_identity
+from jasper.active_speaker.takes.bundle import mark_state
+from jasper.active_speaker.takes.round_inputs import take_artifact_path
+from jasper.active_speaker.takes.round_inputs import resolve_set, round_inputs
+from jasper.active_speaker.rounds.bank import (
     REASON_ROUND_AMBIGUOUS, REASON_ROUND_NOT_FOUND, RoundBankError, list_rounds, resolve_round,
 )
 from jasper.cli import tune

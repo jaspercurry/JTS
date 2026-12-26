@@ -12,13 +12,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from jasper.active_speaker.crossover_v2 import round_captures
-from jasper.active_speaker.crossover_v2.record_index import played_graph_fingerprint
-from jasper.active_speaker.crossover_v2.round_captures import (
-    discover_captures,
-    doc_pose_key,
-    select_capture,
-)
+from jasper.active_speaker.takes import captures as round_captures
+from jasper.active_speaker.takes.index import played_graph_fingerprint
+from jasper.active_speaker.takes.captures import discover_captures, doc_pose_key, select_capture
 from jasper.audio_measurement.evidence_reasons import TAKE_CURVES_NOT_BANKED, EvidenceUnavailable
 from tests.crossover_v2_fixtures import CAPTURE_RATE as RATE, bank_capture_round, capture_record
 
@@ -283,8 +279,8 @@ def test_a_take_banked_without_its_pose_refuses_by_that_field(tmp_path: Path, fi
 
 
 def test_window_view_keeps_one_capture_reference_and_exact_window_math(tmp_path):
-    from jasper.active_speaker.crossover_v2 import gate_sweep
-    from jasper.active_speaker.crossover_v2.window_view import window_view
+    from jasper.active_speaker.diagnosis import gate_sweep
+    from jasper.active_speaker.diagnosis.window_view import window_view
     root = _write_round(tmp_path)
     cap = select_capture(root, capture_id="cloud_verify_00")
     result = window_view(root, capture_id=cap.capture_id, rungs_ms=(2, 7))

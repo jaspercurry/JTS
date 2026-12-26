@@ -11,10 +11,10 @@ import json
 from pathlib import Path
 from typing import Any
 
-from jasper.active_speaker.crossover_v2.round_inputs import comparand, take_artifact_name
-from jasper.active_speaker.crossover_v2.take_reading import (
-    REFUSE_COMPARE_NO_COMPARAND, REFUSE_PREVIEW_UNREADABLE, compare_preview_report, compare_report, read_preview,
-    read_take,
+from jasper.active_speaker.takes.round_inputs import comparand, take_artifact_name
+from jasper.active_speaker.diagnosis.take_reading import (
+    REFUSE_COMPARE_NO_COMPARAND, REFUSE_PREVIEW_UNREADABLE, compare_preview_report,
+    compare_report, read_preview, read_take,
 )
 from jasper.cli._refusal import EXIT_UNREADABLE
 

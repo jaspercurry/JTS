@@ -21,57 +21,52 @@ import numpy as np
 
 from jasper.audio_measurement.bundles import record_artifact
 from jasper.platform.atomic_io import atomic_write_json
-from jasper.audio_measurement.calibration import store_calibration
-from jasper.audio_measurement.wired_capture import WiredMicDevice, WiredRecording, mint_wired_answer
-from jasper.active_speaker.capture_provenance import CaptureProvenance, CaptureProvenanceRecorder
-from jasper.active_speaker.crossover_v2.wired_stimulus import CapturedRecordStore, place_wired_answer
-from jasper.active_speaker.run_manifest import RunManifest
-from jasper.active_speaker.plan_run import PlanCapture, run_plan
-from jasper.active_speaker.crossover_v2.measure_spec import MeasureSpec
-from jasper.active_speaker.crossover_v2.refusal_copy import TakeVerdict
+from jasper.audio_measurement.mic.calibration import store_calibration
+from jasper.audio_measurement.mic.wired_capture import WiredMicDevice, WiredRecording, mint_wired_answer
+from jasper.active_speaker.capture.play_context import CaptureProvenance, CaptureProvenanceRecorder
+from jasper.active_speaker.capture.wired_stimulus import CapturedRecordStore, place_wired_answer
+from jasper.active_speaker.takes.manifest import RunManifest
+from jasper.active_speaker.run.runner import PlanCapture, run_plan
+from jasper.active_speaker.plan.spec import MeasureSpec
+from jasper.active_speaker.refusals import TakeVerdict
 from jasper.web.correction_crossover_v2_evidence import bind_production_analyze
 from jasper.web.correction_run_host import bind_plan_analysis
 from tests.crossover_v2_fixtures import (
     FakeSeams, _check_analysis, _conductor, _measure_analysis, _verify_analysis, smooth_pose_curve,
 )
 from tests.engine_twin import FakePlay, FakeSeams as TwinSeams, twin_door
-from jasper.audio_measurement.program import ExcitationProgram, build_verify_program, render_program_pcm
-from jasper.audio_measurement.wired_capture import encode_wav_s32
-from jasper.active_speaker.bundles import open_bundle
-from jasper.active_speaker.commissioning_evidence_store import (
-    EVIDENCE_ROOT,
-    CommissioningEvidenceStore,
-)
-from jasper.active_speaker import angle_capture, bundles, measurement_programs
-from jasper.active_speaker.measurement_programs import Pose
-from jasper.active_speaker.crossover_v2 import contracts as spatial_contracts
-from jasper.audio_measurement import evidence_grid as spatial_evidence_grid
-from jasper.audio_measurement.design_axis import DESIGN_AXIS_DEG
-from jasper.active_speaker.crossover_v2 import measure_spec as spatial_measure_spec
-from jasper.active_speaker import measurement_programs as spatial_measurement_programs
-from jasper.active_speaker.crossover_v2 import pose_curve as spatial_pose_curve
-from jasper.active_speaker.crossover_v2.capture_plan import position_geometry
-from jasper.active_speaker.crossover_v2.contracts import (
-    DRIVER_ROLE_TWEETER,
-    DRIVER_ROLE_WOOFER,
-)
-from jasper.active_speaker.crossover_v2.journey import (
+from jasper.audio_measurement.stimulus.program import ExcitationProgram, build_verify_program, render_program_pcm
+from jasper.audio_measurement.mic.wired_capture import encode_wav_s32
+from jasper.active_speaker.takes.bundle import open_bundle
+from jasper.active_speaker.takes.evidence_store import EVIDENCE_ROOT, CommissioningEvidenceStore
+from jasper.active_speaker.run import stops as angle_capture
+from jasper.active_speaker.takes import bundle as bundles
+from jasper.active_speaker.plan import programs as measurement_programs
+from jasper.active_speaker.plan.programs import Pose
+from jasper.active_speaker.plan import vocabulary as spatial_contracts
+from jasper.audio_measurement.response import evidence_grid as spatial_evidence_grid
+from jasper.audio_measurement.geometry.design_axis import DESIGN_AXIS_DEG
+from jasper.active_speaker.plan import spec as spatial_measure_spec
+from jasper.active_speaker.plan import programs as spatial_measurement_programs
+from jasper.active_speaker.takes import pose_curve as spatial_pose_curve
+from jasper.active_speaker.run.walk import position_geometry
+from jasper.active_speaker.plan.vocabulary import DRIVER_ROLE_TWEETER, DRIVER_ROLE_WOOFER
+from jasper.active_speaker.plan.phases import (
     PHASE_CHECK,
     PHASE_LATERAL,
     PHASE_MEASURE,
     PHASE_TIMING,
     PHASE_VERIFY,
 )
-from jasper.active_speaker.crossover_v2.record_store import (
-    BankedRecordStore,
+from jasper.active_speaker.takes.store import BankedRecordStore
+from jasper.active_speaker.takes import round_inputs as round_paths
+from jasper.active_speaker.takes.round_inputs import (
+    PACKET_FILENAME, ROUND_PACKET_SCHEMA, default_out, read_run_manifest, round_inputs,
+    with_records,
 )
-from jasper.active_speaker.crossover_v2 import round_inputs as round_paths
-from jasper.active_speaker.crossover_v2.round_inputs import (
-    PACKET_FILENAME, ROUND_PACKET_SCHEMA, default_out, read_run_manifest, round_inputs, with_records,
-)
-from jasper.active_speaker.round_bank import BankedRound, bank_round
-from jasper.active_speaker.round_catalog import round_calls
-from jasper.active_speaker.round_packet import banked_evidence
+from jasper.active_speaker.rounds.bank import BankedRound, bank_round
+from jasper.active_speaker.rounds.next_calls import round_calls
+from jasper.active_speaker.rounds.packet import banked_evidence
 
 from tests.active_speaker_fixtures import mono_output_topology
 

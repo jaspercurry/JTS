@@ -18,7 +18,7 @@ import pytest
 pytestmark = pytest.mark.usefixtures("isolated_candidate_bank")
 import yaml as yaml_lib
 
-from jasper.active_speaker.audition import (
+from jasper.active_speaker.rear.audition import (
     _refuse_if_graph_is_claimed,
     AUDITION_LAYER_FULL,
     AuditionRefused,
@@ -28,10 +28,10 @@ from jasper.active_speaker.audition import (
     start_audition,
     stop_audition,
 )
-from jasper.active_speaker.audition_claim import graph_replaced
-from jasper.active_speaker.audition_claim import audition_state_path
+from jasper.camilla.audition_claim import graph_replaced
+from jasper.camilla.audition_claim import audition_state_path
 from jasper.output.topology import topology_config_fingerprint
-from jasper.active_speaker.profile import ActiveSpeakerPreset
+from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset
 
 from tests.test_active_speaker_profile import _two_way_preset
 from tests.active_speaker_fixtures import _active_topology
@@ -116,7 +116,7 @@ class _Cam:
 def audition_box(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """A box with an applied profile, a durable anchor, and no session claims."""
 
-    from jasper.active_speaker import audition as audition_module
+    from jasper.active_speaker.rear import audition as audition_module
 
     topology = _active_topology("mono", "active_2_way")
     applied = _applied_profile(topology)
@@ -136,15 +136,15 @@ def audition_box(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
     monkeypatch.setattr(audition_module, "_refuse_if_graph_is_claimed", lambda: None)
     monkeypatch.setattr(
-        "jasper.active_speaker.baseline_profile.load_applied_baseline_profile_state",
+        "jasper.active_speaker.tune.applied.load_applied_baseline_profile_state",
         lambda *_a, **_k: applied,
     )
     monkeypatch.setattr(
-        "jasper.active_speaker.baseline_profile.applied_profile_displacement",
+        "jasper.active_speaker.tune.applied.applied_profile_displacement",
         lambda *_a, **_k: "",
     )
     monkeypatch.setattr(
-        "jasper.active_speaker.crossover_v2.composition.confirm_graph_is_live",
+        "jasper.active_speaker.capture.wiring.confirm_graph_is_live",
         _noop_confirm,
     )
     return _Cam(anchor), anchor, full_text, state
@@ -194,7 +194,7 @@ def _exit_by_deadline(cam, full_text, monkeypatch):
 def _exit_by_expired_deadline(cam, full_text, monkeypatch):
     # `stop_audition` re-reads the record, so the hold must pass its OWN token, or a
     # `start` that lands in between is undone with no record of it.
-    from jasper.active_speaker import audition as audition_module
+    from jasper.active_speaker.rear import audition as audition_module
 
     started = _arm(cam, full_text)
     seen: dict[str, object] = {}
@@ -244,7 +244,7 @@ def _exit_by_cancellation(cam, full_text, monkeypatch):
 def _exit_by_unrecordable_arm(cam, full_text, monkeypatch):
     # Nothing else repairs swapped-but-unrecorded: it has no owner, no deadline and no
     # /state disclosure. `start` must put the applied graph back before the error escapes.
-    from jasper.active_speaker import audition as audition_module
+    from jasper.active_speaker.rear import audition as audition_module
 
     def _cannot_write(*_args, **_kwargs):
         raise OSError("read-only /run")
@@ -315,7 +315,7 @@ def test_an_undo_that_also_fails_is_loud_and_keeps_the_real_error(
 
     import logging as _logging
 
-    from jasper.active_speaker import audition as audition_module
+    from jasper.active_speaker.rear import audition as audition_module
 
     cam, _anchor, _full_text, _state = compare_box
 
@@ -340,10 +340,7 @@ def test_start_is_refused_while_a_measurement_session_holds_the_graph(
 ) -> None:
     """A swap under a tuning session would measure through a graph nobody chose."""
 
-    from jasper.active_speaker.session_volume_plan import (
-        SCHEMA_VERSION,
-        STATE_KIND,
-    )
+    from jasper.active_speaker.capture.session_volume import SCHEMA_VERSION, STATE_KIND
 
     session_state = tmp_path / "session_volume.json"
     # Opened NOW: `live_measurement_session` does not treat a session past its own
@@ -361,7 +358,7 @@ def test_start_is_refused_while_a_measurement_session_holds_the_graph(
         encoding="utf-8",
     )
     monkeypatch.setattr(
-        "jasper.active_speaker.session_volume_plan.DEFAULT_SESSION_VOLUME_STATE_PATH",
+        "jasper.active_speaker.capture.session_volume.DEFAULT_SESSION_VOLUME_STATE_PATH",
         session_state,
     )
 
@@ -377,11 +374,11 @@ def test_start_is_refused_by_a_control_hold_with_no_volume_statefile(
     """A measurement sweep holds control and writes no volume statefile."""
 
     monkeypatch.setattr(
-        "jasper.active_speaker.session_volume_plan.DEFAULT_SESSION_VOLUME_STATE_PATH",
+        "jasper.active_speaker.capture.session_volume.DEFAULT_SESSION_VOLUME_STATE_PATH",
         tmp_path / "no-such-session-volume.json",
     )
     monkeypatch.setattr(
-        "jasper.active_speaker.session_volume_plan.read_measurement_hold",
+        "jasper.active_speaker.capture.session_volume.read_measurement_hold",
         lambda *_a, **_k: {"active": True},
     )
 
@@ -407,7 +404,7 @@ def test_a_restore_that_raises_outside_the_old_tuple_is_still_a_refusal(
 
     import logging as _logging
 
-    from jasper.active_speaker import audition as audition_module
+    from jasper.active_speaker.rear import audition as audition_module
 
     cam, _anchor, _full_text, _state = compare_box
 
@@ -433,9 +430,9 @@ def test_a_restore_that_raises_outside_the_old_tuple_is_still_a_refusal(
 @pytest.mark.parametrize("muted,trim,method", [(False, 0.0, "unchanged"), (True, 1.5, "parameters")])
 def test_rear_compare_changes_only_the_rear_mutes_and_the_headroom(muted, trim, method, layout, rears):
     """Off mutes the rear stage of every side; On plays every side (ADR-0481)."""
-    from jasper.active_speaker.audition import rear_compare_yaml
-    from jasper.active_speaker.rear_calibration import rear_stage_gain_name
-    from jasper.sound.live_edit import plan_live_edit
+    from jasper.active_speaker.rear.audition import rear_compare_yaml
+    from jasper.active_speaker.graph.rear_stage import rear_stage_gain_name
+    from jasper.active_speaker.tune.apply.live_edit import plan_live_edit
     from tests.test_rear_output_foundation import _cardioid_baseline
 
     applied = _cardioid_baseline(layout=layout)[2]
@@ -456,7 +453,7 @@ def test_rear_compare_yaml_writes_a_dumpable_graph_for_a_numpy_trim():
     """A numpy scalar passes the bound check, but the YAML dumper cannot represent it."""
     import numpy as np
 
-    from jasper.active_speaker.audition import rear_compare_yaml
+    from jasper.active_speaker.rear.audition import rear_compare_yaml
     from tests.test_rear_output_foundation import _cardioid_baseline
 
     applied = _cardioid_baseline()[2]
@@ -468,7 +465,7 @@ def test_rear_compare_yaml_writes_a_dumpable_graph_for_a_numpy_trim():
 
 @pytest.mark.parametrize("trim", [-0.1, 6.1, float("nan"), float("inf")])
 def test_rear_compare_trim_bounds(trim):
-    from jasper.active_speaker.audition import rear_compare_yaml
+    from jasper.active_speaker.rear.audition import rear_compare_yaml
     from tests.test_rear_output_foundation import _cardioid_baseline
 
     with pytest.raises(ValueError):
@@ -477,8 +474,8 @@ def test_rear_compare_trim_bounds(trim):
 
 @pytest.mark.parametrize("case,code", [("missing", "audition_no_rear_stage"), ("muted", "audition_rear_muted_in_tune")])
 def test_rear_compare_requires_an_audible_rear_stage(case, code):
-    from jasper.active_speaker.audition import rear_compare_yaml
-    from jasper.active_speaker.rear_calibration import rear_stage_gain_name
+    from jasper.active_speaker.rear.audition import rear_compare_yaml
+    from jasper.active_speaker.graph.rear_stage import rear_stage_gain_name
     from tests.test_rear_output_foundation import _cardioid_baseline, _rear_document
 
     graph = yaml_lib.safe_load(_cardioid_baseline(_rear_document(rear_muted=case == "muted"))[2])
@@ -501,8 +498,8 @@ def compare_box(audition_box, monkeypatch):
 
 
 def test_web_compare_off_on_normal_and_unchanged(compare_box):
-    from jasper.active_speaker.audition import set_compare_state, rear_compare_yaml
-    from jasper.sound.live_edit import plan_live_edit
+    from jasper.active_speaker.rear.audition import set_compare_state, rear_compare_yaml
+    from jasper.active_speaker.tune.apply.live_edit import plan_live_edit
 
     cam, anchor, applied, path = compare_box
     first = asyncio.run(set_compare_state("off", cam=cam, trim_db=0.0))
@@ -523,8 +520,8 @@ def test_web_compare_off_on_normal_and_unchanged(compare_box):
 
 @pytest.mark.parametrize("exit_kind", ["normal", "deadline"])
 def test_compare_restore_and_takeover(compare_box, monkeypatch, exit_kind):
-    from jasper.active_speaker import audition
-    from jasper.sound.live_edit import plan_live_edit
+    from jasper.active_speaker.rear import audition
+    from jasper.active_speaker.tune.apply.live_edit import plan_live_edit
 
     cam, _, applied, path = compare_box
     state = asyncio.run(audition.set_compare_state("off", cam=cam, trim_db=0.0))
@@ -539,7 +536,7 @@ def test_compare_restore_and_takeover(compare_box, monkeypatch, exit_kind):
 
 @pytest.mark.parametrize("state", ["off", "on"])
 def test_compare_interlocks_on_every_flip(compare_box, monkeypatch, state):
-    from jasper.active_speaker import audition
+    from jasper.active_speaker.rear import audition
 
     code = audition.REFUSE_MEASUREMENT_ACTIVE
     cam, _, applied, path = compare_box
@@ -555,7 +552,7 @@ def test_compare_interlocks_on_every_flip(compare_box, monkeypatch, state):
 
 def test_displaced_token_is_checked_after_writer_lock(compare_box, monkeypatch):
     from contextlib import asynccontextmanager
-    from jasper.active_speaker.audition import set_compare_state
+    from jasper.active_speaker.rear.audition import set_compare_state
 
     cam, _, _, path = compare_box
     state = asyncio.run(set_compare_state("off", cam=cam, trim_db=0.0))
@@ -573,7 +570,7 @@ def test_displaced_token_is_checked_after_writer_lock(compare_box, monkeypatch):
 @pytest.mark.parametrize("layer", ["baseline", "rear_compare"])
 def test_audition_summary_excludes_ownership_fields(audition_box, monkeypatch, layer):
     """A layer that no writer makes reads as no audition."""
-    from jasper.active_speaker import audition
+    from jasper.active_speaker.rear import audition
 
     _, _, _, path = audition_box
     path.write_text(json.dumps({"kind": audition.AUDITION_STATE_KIND, "schema_version": 1,
@@ -588,8 +585,8 @@ def test_audition_summary_excludes_ownership_fields(audition_box, monkeypatch, l
 def test_web_holder_ends_and_releases_idle_hold(compare_box, monkeypatch, cause):
     import threading
     from contextlib import contextmanager
-    from jasper.active_speaker import audition
-    from jasper.sound.live_edit import plan_live_edit
+    from jasper.active_speaker.rear import audition
+    from jasper.active_speaker.tune.apply.live_edit import plan_live_edit
 
     cam, _, applied, path = compare_box
     if cause == "expiry":
@@ -650,7 +647,7 @@ def test_web_holder_ends_and_releases_idle_hold(compare_box, monkeypatch, cause)
 
 @pytest.mark.parametrize("failure,code", [("no_anchor", "audition_no_durable_anchor"), ("load", "audition_load_refused"), ("transport", "audition_load_refused"), ("restore", "audition_restore_failed")])
 def test_compare_failure_codes_and_restore_record(compare_box, monkeypatch, failure, code):
-    from jasper.active_speaker import audition
+    from jasper.active_speaker.rear import audition
     from jasper.camilla.client import CamillaUnavailable
 
     cam, _, _, path = compare_box
@@ -673,8 +670,8 @@ def test_compare_failure_codes_and_restore_record(compare_box, monkeypatch, fail
 
 
 def test_failed_compare_takeover_clears_record_after_successful_undo(compare_box, monkeypatch):
-    from jasper.active_speaker import audition
-    from jasper.sound.live_edit import plan_live_edit
+    from jasper.active_speaker.rear import audition
+    from jasper.active_speaker.tune.apply.live_edit import plan_live_edit
 
     cam, _, applied, path = compare_box
     asyncio.run(audition.set_compare_state("off", cam=cam, trim_db=0.0))
@@ -688,13 +685,13 @@ def test_failed_compare_takeover_clears_record_after_successful_undo(compare_box
 
 
 def test_restore_ignores_measurement_refusal(compare_box, monkeypatch):
-    from jasper.active_speaker import audition
-    from jasper.sound.live_edit import plan_live_edit
+    from jasper.active_speaker.rear import audition
+    from jasper.active_speaker.tune.apply.live_edit import plan_live_edit
 
     cam, _, applied, path = compare_box
     asyncio.run(start_audition(cam=cam, compare_state="off"))
     monkeypatch.setattr(audition, "_refuse_if_graph_is_claimed", _refuse_if_graph_is_claimed)
-    monkeypatch.setattr("jasper.active_speaker.session_volume_plan.live_measurement_session",
+    monkeypatch.setattr("jasper.active_speaker.capture.session_volume.live_measurement_session",
                         lambda **kwargs: "unresolved_volume_safety")
     with pytest.raises(AuditionRefused) as exc:
         audition._refuse_if_graph_is_claimed()
@@ -708,8 +705,8 @@ def test_restore_ignores_measurement_refusal(compare_box, monkeypatch):
 @pytest.mark.parametrize("pid_case", ["recycled", "other_user", "self"])
 def test_startup_recovers_every_other_web_owner(compare_box, monkeypatch, pid_case):
     from unittest.mock import Mock
-    from jasper.active_speaker import audition
-    from jasper.sound.live_edit import plan_live_edit
+    from jasper.active_speaker.rear import audition
+    from jasper.active_speaker.tune.apply.live_edit import plan_live_edit
 
     cam, _, applied, path = compare_box
     state = asyncio.run(audition.set_compare_state("off", cam=cam, trim_db=0.0))
@@ -727,7 +724,7 @@ def test_startup_recovers_every_other_web_owner(compare_box, monkeypatch, pid_ca
 
 @pytest.mark.parametrize("change", ["parameters", "pipeline"])
 def test_compare_refuses_unsaved_live_edit(compare_box, change):
-    from jasper.active_speaker import audition
+    from jasper.active_speaker.rear import audition
 
     cam, anchor, applied, path = compare_box
     graph = yaml_lib.safe_load(applied)
@@ -750,7 +747,7 @@ def test_compare_refuses_unsaved_live_edit(compare_box, change):
     ("filters", "active_baseline_headroom"), ("filters", "active_baseline_headroom", "parameters")])
 @pytest.mark.parametrize("damage", ["missing", "null"])
 def test_malformed_compare_graph_is_named(path, damage):
-    from jasper.active_speaker.audition import rear_compare_yaml
+    from jasper.active_speaker.rear.audition import rear_compare_yaml
     from tests.test_rear_output_foundation import _cardioid_baseline
 
     graph = yaml_lib.safe_load(_cardioid_baseline()[2])
@@ -768,7 +765,7 @@ def test_malformed_compare_graph_is_named(path, damage):
 
 @pytest.mark.parametrize("deadline", [None, "1800", [], {}, True, float("nan"), float("inf")])
 def test_malformed_record_has_no_summary(compare_box, deadline):
-    from jasper.active_speaker import audition
+    from jasper.active_speaker.rear import audition
 
     cam, _, _, path = compare_box
     state = asyncio.run(audition.set_compare_state("off", cam=cam, trim_db=0.0))

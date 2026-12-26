@@ -6,8 +6,8 @@ from __future__ import annotations
 
 import pytest
 
-from jasper.audio_measurement.measurement_geometry import DeclaredGeometry
-from jasper.audio_measurement.trusted_band import trusted_band
+from jasper.audio_measurement.geometry.rig import DeclaredGeometry
+from jasper.audio_measurement.geometry.trusted_band import trusted_band
 
 #: Speaker and microphone 1 m up: the floor bounce is 5.0 ms late at 0.3 m.
 ROOM = DeclaredGeometry(speaker_height_m=1.0, mic_height_m=1.0, distance_m=1.0)

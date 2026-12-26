@@ -4,7 +4,7 @@
 
 import pytest
 
-from jasper.active_speaker.rear_calibration import (
+from jasper.active_speaker.graph.rear_stage import (
     MAX_ALLPASS_Q, RearCalibrationError, compile_rear_stage, read_rear_calibration,
 )
 from tests.active_speaker_fixtures import rear_recipe_document

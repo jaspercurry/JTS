@@ -23,54 +23,54 @@ from tests.test_prescription_contract import bass_packet as bass_packet
 from tests.test_prescription_contract import measure_take
 from tests.crossover_v2_fixtures import _one_way_preset
 from tests.test_active_speaker_audition import _applied_profile
-from jasper.active_speaker.measurement_emit import MeasurementGraphProfile, compile_tuning_graph
-from jasper.active_speaker.profile import ActiveSpeakerPreset, SIDES_BY_LAYOUT
-from jasper.active_speaker.preset_binding import build_passive_mains_preset
+from jasper.active_speaker.tune.compile import MeasurementGraphProfile, compile_tuning_graph
+from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset, SIDES_BY_LAYOUT
+from jasper.active_speaker.declaration.preset_binding import build_passive_mains_preset
 from jasper.bass_extension.dynamic_graph import validated_base_graph
 from tests.test_crossover_v2_tuning_scope import BASS_EXTENSION
 from tests.test_bass_extension_dynamic import _descriptor as _bass_descriptor
 from tests.test_crossover_v2_blend_prescription import _document as blend_document
-from jasper.active_speaker.crossover_v2.topology_prescription import candidate_topology
-from jasper.active_speaker.measured_crossover_candidate import compile_candidate_config, prove_candidate_config
+from jasper.active_speaker.crossover.topology_prescription import candidate_topology
+from jasper.active_speaker.tune.candidate import compile_candidate_config, prove_candidate_config
 from tests.crossover_v2_banked_round import store_banked_evidence
-from jasper.audio_measurement.admission.excitation_admission import FrequencyBand
-from jasper.audio_measurement.piston import beaming_onset_hz
-from jasper.audio_measurement.program import RoleBand, build_measure_program
-from jasper.active_speaker import candidate_parts
-from jasper.active_speaker.camilla_yaml.filters import ProgramHeadroomExhausted
-from jasper.active_speaker.measured_crossover_candidate import (
+from jasper.audio_measurement.stimulus.frequency_band import FrequencyBand
+from jasper.audio_measurement.geometry.piston import beaming_onset_hz
+from jasper.audio_measurement.stimulus.program import RoleBand, build_measure_program
+from jasper.active_speaker.tune import base as candidate_parts
+from jasper.active_speaker.graph.emit.filters import ProgramHeadroomExhausted
+from jasper.active_speaker.tune.candidate import (
     MeasuredCrossoverCandidate, MeasuredCrossoverCandidateError,
 )
-from jasper.active_speaker.crossover_v2.blend_prescription import REGION_UNAVAILABLE, prescription_sha256
-from jasper.active_speaker.crossover_v2.room_views import room_median_sha256
-from jasper.active_speaker.protection_floor import GAIN_BELOW_PROTECTION_FLOOR
-from jasper.active_speaker.crossover_v2 import room_prescription
+from jasper.active_speaker.crossover.blend_prescription import REGION_UNAVAILABLE, prescription_sha256
+from jasper.active_speaker.room.views import room_median_sha256
+from jasper.active_speaker.tune.protection_floor import GAIN_BELOW_PROTECTION_FLOOR
+from jasper.active_speaker.room import prescription as room_prescription
 import yaml
 
-from jasper.active_speaker.round_facts import BASS_FIT_ASSUMES_SEALED
+from jasper.active_speaker.rounds.facts import BASS_FIT_ASSUMES_SEALED
 
-from jasper.active_speaker.candidate_bank import banked_candidates, find_banked_candidate, publish_authored_candidate
-from jasper.active_speaker.candidate_parts import candidate_from_applied_profile
-from jasper.active_speaker.crossover_v2.compose_candidate import compose_candidate
-from jasper.active_speaker.crossover_v2.prescription_contract import contract_digests, contract_json, contract_programs, prescription_contracts
-from jasper.active_speaker.crossover_v2.round_inputs import prescription_sources, round_inputs
-from jasper.active_speaker.crossover_v2 import prescription_document as prescription_document_mod
-from jasper.active_speaker.crossover_v2.prescription_document import (
-    ROOM_MEDIAN_PLAYED_LAYER, PrescriptionDocumentRefused, PrescriptionEvidence, judge_prescription_document,
-    parse_vary_axis, preview_prescription_document, vary_document,
+from jasper.active_speaker.tune.bank import banked_candidates, find_banked_candidate, publish_authored_candidate
+from jasper.active_speaker.tune.base import candidate_from_applied_profile
+from jasper.active_speaker.rounds.prescription.compose import compose_candidate
+from jasper.active_speaker.rounds.prescription.contract import contract_digests, contract_json, contract_programs, prescription_contracts
+from jasper.active_speaker.takes.round_inputs import prescription_sources, round_inputs
+from jasper.active_speaker.rounds.prescription import judge as prescription_document_mod
+from jasper.active_speaker.rounds.prescription.judge import (
+    ROOM_MEDIAN_PLAYED_LAYER, PrescriptionDocumentRefused, PrescriptionEvidence,
+    judge_prescription_document, parse_vary_axis, preview_prescription_document, vary_document,
 )
-from jasper.active_speaker.crossover_v2.bass_prescription import BASS_VALUE_OUT_OF_RANGE
-from jasper.active_speaker.crossover_v2.round_inputs import BASS_PACKET_ROUND_MISMATCH
-from jasper.active_speaker.branch_chain import chain_response
+from jasper.active_speaker.bass.prescription import BASS_VALUE_OUT_OF_RANGE
+from jasper.active_speaker.takes.round_inputs import BASS_PACKET_ROUND_MISMATCH
+from jasper.active_speaker.graph.branch_chain import chain_response
 from jasper.bass_extension.dynamic import DYNAMIC_BASS_REFUSAL_REASONS, dynamic_bass_gain_reserve_db, expected_boost_db
 from tests.run_manifest_fixture import IN_ROOM_CLEARED, write_manifest
-from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverAlignment, driver_corrections
+from jasper.active_speaker.tune.candidate import MeasuredCrossoverAlignment, driver_corrections
 from jasper.active_speaker.tuning_calls import tune_call
 from jasper.cli import tune, tune_document
-from jasper.active_speaker.tuning_status import read_round
+from jasper.active_speaker.rounds.status import read_round
 from jasper.cli._refusal import EXIT_REFUSED, speaker_refused, tune_answers
-from jasper.active_speaker.crossover_declaration import CrossoverBelowDeclaredFloor, assert_crossover_honours_declared_floor
-from jasper.active_speaker.crossover_v2.refusal_copy import CrossoverV2Refused
+from jasper.active_speaker.declaration.crossover import CrossoverBelowDeclaredFloor, assert_crossover_honours_declared_floor
+from jasper.active_speaker.refusals import CrossoverV2Refused
 from jasper.platform.driver_gain import DRIVER_TRIM_MIN_DB
 from jasper.web.correction_runtime import refusal_envelope
 from tests.test_crossover_declaration import _preset as _floor_preset, _region as _floor_region
@@ -301,7 +301,7 @@ def test_document_resolves_timing_once(base, monkeypatch, source, saved, verdict
     record = {"delay_us": 22, "polarity": "normal", "provenance": "set_by_user"} if saved else None
     evidence = timing_evidence(base, saved=record, verdict=verdict, axis=axis)
     if not has_round or base_name == "saved":
-        monkeypatch.setattr("jasper.active_speaker.crossover_v2.prescription_document.load_applied_baseline_profile_state",
+        monkeypatch.setattr("jasper.active_speaker.rounds.prescription.judge.load_applied_baseline_profile_state",
                             lambda: {"timing": record} if record else None)
     if base_name == "saved":
         evidence = replace(evidence, sources={**evidence.sources, "applied_profile": None})
@@ -790,7 +790,7 @@ def test_status_names_the_one_banked_base_that_loads_past_seventy_that_do_not(
     base, bank, bass_round, tmp_path, capsys, monkeypatch,
 ):
     """Status lists the base over the full scan ``check`` resolves it over, so no pile of old artifacts hides it."""
-    from jasper.active_speaker import tuning_status  # lazy: only this pin reads status
+    from jasper.active_speaker.rounds import status as tuning_status  # lazy: only this pin reads status
 
     for index in range(70):
         broken = bank / f"zz-old-{index:02d}" / "evidence/v1/artifacts/crossover_v2/capture/candidate.json"
@@ -1105,7 +1105,7 @@ def test_whole_graph_proof_refusal_banks_nothing(base, bank, tmp_path, monkeypat
     def refuse(candidate, config):
         raise MeasuredCrossoverCandidateError("composed_graph_invalid", "test proof refusal")
 
-    monkeypatch.setattr("jasper.active_speaker.crossover_v2.compose_candidate.prove_candidate_config", refuse)
+    monkeypatch.setattr("jasper.active_speaker.rounds.prescription.compose.prove_candidate_config", refuse)
     path = tmp_path / "prescription.json"
     path.write_text(json.dumps(document(base.fingerprint)))
     assert tune.main(["save", str(path), "--root", str(bank)]) == 1

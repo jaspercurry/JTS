@@ -6,24 +6,24 @@ from __future__ import annotations
 
 import pytest
 
-import jasper.active_speaker.declaration_vocabulary as vocabulary_mod
-from jasper.active_speaker import preset_binding
-from jasper.active_speaker.crossover_preview import build_crossover_preview
-from jasper.active_speaker.crossover_preview import (
+import jasper.active_speaker.declaration.vocabulary as vocabulary_mod
+from jasper.active_speaker.declaration import preset_binding
+from jasper.active_speaker.declaration.crossover_preview import build_crossover_preview
+from jasper.active_speaker.declaration.crossover_preview import (
     DEFAULT_FILTER_TYPE,
     DEFAULT_SLOPE_DB_PER_OCTAVE,
 )
-from jasper.active_speaker.design_draft import (
+from jasper.active_speaker.declaration.draft import (
     DRIVER_RESEARCH_KIND,
     ActiveSpeakerDesignDraftError,
     normalise_manual_settings,
 )
-from jasper.active_speaker.profile import (
+from jasper.active_speaker.declaration.preset import (
     SUPPORTED_CROSSOVER_TYPES,
     SUPPORTED_LR_ORDERS,
     ActiveSpeakerConfigError,
 )
-from jasper.active_speaker.declaration_vocabulary import (
+from jasper.active_speaker.declaration.vocabulary import (
     declared_filter_type_compiles,
     declared_slope_db_per_octave_compiles,
     supported_declaration_filter_types,
@@ -392,7 +392,7 @@ def test_a_refused_declaration_compiles_to_no_preset(overrides, sub_output, code
 # The tests above hand-mutate an already-built preview dict, which never
 # exercises _normalise_candidate's validation or crossover_preview's
 # between_roles realignment. These two start from a manual_settings candidate
-# shaped exactly like jasper/active_speaker/design_draft.py's manualSettingsPayload
+# shaped exactly like jasper/active_speaker/declaration/draft.py's manualSettingsPayload
 # (deploy/assets/sound-profile/js/main.js) sends, and follow it through the
 # real chain: build_design_draft -> build_crossover_preview ->
 # compile_preset_from_crossover_preview.

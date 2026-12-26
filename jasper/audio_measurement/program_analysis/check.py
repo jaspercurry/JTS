@@ -12,17 +12,17 @@ from typing import Any, Mapping, Sequence
 
 import numpy as np
 
-from jasper.audio_measurement import snr_policy
-from jasper.audio_measurement.alignment import _bandlimit
-from jasper.audio_measurement.comparison_bands import overlap_band_hz
-from jasper.audio_measurement.level import LevelReading, solve_gain
-from jasper.audio_measurement.program import (
+from jasper.audio_measurement.response import snr_policy
+from jasper.audio_measurement.response.alignment import _bandlimit
+from jasper.audio_measurement.response.comparison_bands import overlap_band_hz
+from jasper.audio_measurement.response.level import LevelReading, solve_gain
+from jasper.audio_measurement.stimulus.program import (
     AMBIENT_SEGMENT_ID,
     ExcitationProgram,
     KIND_PILOT,
     ProgramSegment,
 )
-from jasper.audio_measurement.quality_model import DRIVER
+from jasper.audio_measurement.response.quality_model import DRIVER
 from jasper.platform.json_fields import finite_float
 from jasper.platform.log_event import log_event
 from .model import (

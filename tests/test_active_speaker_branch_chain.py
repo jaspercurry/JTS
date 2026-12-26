@@ -9,7 +9,7 @@ import math
 import numpy as np
 import pytest
 
-from jasper.active_speaker.branch_chain import (
+from jasper.active_speaker.graph.branch_chain import (
     CHAIN_GRID_HZ,
     _GRID_HF_TAIL_FROM_HZ,
     _GRID_HF_TAIL_STEP_HZ,
@@ -26,10 +26,10 @@ from jasper.active_speaker.branch_chain import (
     camilla_evaluation_grid,
     rear_stage_response,
 )
-from jasper.active_speaker.crossover_section import CrossoverSection
-from jasper.active_speaker.camilla_yaml.filters import BASELINE_LIMITER_CLIP_LIMIT_DB
-from jasper.active_speaker.graph_transfer import complex_channel_transfer
-from jasper.active_speaker.rear_calibration import MAX_ALLPASS_Q, compile_rear_stage, read_rear_calibration
+from jasper.active_speaker.declaration.crossover_section import CrossoverSection
+from jasper.active_speaker.graph.emit.filters import BASELINE_LIMITER_CLIP_LIMIT_DB
+from jasper.active_speaker.graph.transfer import complex_channel_transfer
+from jasper.active_speaker.graph.rear_stage import MAX_ALLPASS_Q, compile_rear_stage, read_rear_calibration
 from jasper.platform.biquad import (
     EVALUABLE_HZ_MAX, EVALUABLE_HZ_MIN, HEADROOM_MARGIN_DB, PEAK_EPS_DB, RESPONSE_SAMPLE_RATE_HZ,
     headroom_charge_db,
@@ -530,8 +530,8 @@ def test_the_shared_grid_only_ever_reads_a_chain_higher():
 def test_the_classifier_cannot_vouch_into_the_under_read_band():
     """The one thing that keeps the honest loop out of the open under-read band
     from about 22 kHz to Nyquist."""
-    from jasper.active_speaker.crossover_v2.feature_classifier.classify import TRUSTED_CEILING_HZ
-    from jasper.active_speaker.crossover_v2.feature_classifier.compose import classifiable_band_hz
+    from jasper.active_speaker.diagnosis.features.classify import TRUSTED_CEILING_HZ
+    from jasper.active_speaker.diagnosis.features.compose import classifiable_band_hz
 
     # The floor does not matter here; any value does.
     classifiable_hi_hz = classifiable_band_hz((100.0, TRUSTED_CEILING_HZ))[1]
@@ -641,7 +641,7 @@ def test_a_cascade_peak_between_two_centres_is_not_missed(q, separation):
 
 def test_the_honest_emitters_worst_case_was_already_inside_the_margin():
     """At the fit engine's own Q ceiling the grid error stays inside the margin."""
-    from jasper.active_speaker.linearization_fit import _PEAKING_Q_MAX
+    from jasper.active_speaker.drivers.fit import _PEAKING_Q_MAX
 
     filters = (_peaking(_between_grid_bins_hz(), _PEAKING_Q_MAX, 12.0),)
     on_the_fixed_grid = float(np.max(20.0 * np.log10(

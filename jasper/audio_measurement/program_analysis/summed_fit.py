@@ -15,7 +15,7 @@ from typing import Callable
 import numpy as np
 from scipy.optimize import minimize_scalar
 
-from jasper.audio_measurement import analysis
+from jasper.audio_measurement.response import magnitude as analysis
 from .model import (
     ALIGNMENT_FLATNESS_MAX_STEPS,
     ALIGNMENT_FLATNESS_SPAN_PERIODS,

@@ -9,8 +9,8 @@ from __future__ import annotations
 import logging
 from typing import Sequence
 
-from jasper.audio_measurement.frame_ledger import FrameLedger
-from jasper.audio_measurement.program import (
+from jasper.audio_measurement.mic.frame_ledger import FrameLedger
+from jasper.audio_measurement.stimulus.program import (
     ExcitationProgram,
     KIND_SUMMED_SWEEP,
     STIMULUS_KINDS,

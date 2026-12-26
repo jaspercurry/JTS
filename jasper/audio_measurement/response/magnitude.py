@@ -1,0 +1,272 @@
+# SPDX-FileCopyrightText: 2026 Jasper Curry
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""Magnitude-response reductions. Smoothing is power-mean (RMS-of-amplitude), not dB-mean,
+which over-emphasizes deep nulls (Toole, *Sound Reproduction* 3rd ed. Ch. 4; Welti; REW and
+Acourate default to it too).
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from typing import Any
+
+import numpy as np
+
+from jasper.audio_measurement.response.band_ladders import THIRD_OCTAVE_BASS_BANDS_HZ as THIRD_OCTAVE_BASS_BANDS_HZ
+from jasper.audio_measurement.response.series_stats import SILENT_BAND_DB, power_mean_db
+
+#: The canonical shoulders, as multiples of Fc (one octave either side).
+CANONICAL_SHOULDER_RATIOS: tuple[float, float] = (0.5, 2.0)
+
+#: Samples a shoulder read needs strictly either side of Fc. Two, because
+#: :func:`numpy.interp` interpolates between two and repeats a lone one — with
+#: one sample on a side the subtraction below is that sample minus itself.
+MIN_SHOULDER_SAMPLES = 2
+
+
+@dataclass(frozen=True)
+class ShoulderSpan:
+    """Where a null depth's shoulders were read, and how far in they were forced.
+
+    A real 2-way overlaps by less than the canonical two octaves (the reference speaker's is
+    1.32); the span is the canonical one clamped into that overlap. **A clamped depth is not
+    the same quantity as a full-span one** — shoulders inside the crossover's own rolloff sit
+    below the passband, so the subtraction reads smaller.
+    """
+
+    crossover_fc_hz: float
+    overlap_hz: tuple[float, float]
+    used_hz: tuple[float, float]
+    samples_below_fc: int
+    samples_above_fc: int
+
+    @property
+    def canonical_hz(self) -> tuple[float, float]:
+        return (
+            self.crossover_fc_hz * CANONICAL_SHOULDER_RATIOS[0],
+            self.crossover_fc_hz * CANONICAL_SHOULDER_RATIOS[1],
+        )
+
+    @property
+    def lower_clamped(self) -> bool:
+        return self.used_hz[0] > self.canonical_hz[0]
+
+    @property
+    def upper_clamped(self) -> bool:
+        return self.used_hz[1] < self.canonical_hz[1]
+
+    @property
+    def used_octaves(self) -> float:
+        lower, upper = self.used_hz
+        if not lower > 0.0 or not upper > lower:
+            return 0.0
+        return math.log2(upper / lower)
+
+    @property
+    def usable(self) -> bool:
+        """Not a quality bar — narrowness is disclosed, not refused. The floor below which
+        there is nothing to read."""
+        return (
+            self.used_hz[0] < self.crossover_fc_hz < self.used_hz[1]
+            and self.samples_below_fc >= MIN_SHOULDER_SAMPLES
+            and self.samples_above_fc >= MIN_SHOULDER_SAMPLES
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "crossover_fc_hz": self.crossover_fc_hz,
+            "overlap_hz": list(self.overlap_hz),
+            "canonical_hz": list(self.canonical_hz),
+            "used_hz": list(self.used_hz),
+            "used_octaves": self.used_octaves,
+            "lower_clamped": self.lower_clamped,
+            "upper_clamped": self.upper_clamped,
+            "samples_below_fc": self.samples_below_fc,
+            "samples_above_fc": self.samples_above_fc,
+        }
+
+
+def shoulder_span(
+    freqs, *, crossover_fc_hz: float, overlap_hz: tuple[float, float]
+) -> ShoulderSpan:
+    """``overlap_hz`` is the band both branches carry evidence over."""
+    lower_ratio, upper_ratio = CANONICAL_SHOULDER_RATIOS
+    grid = np.asarray(freqs, dtype=float)
+    return ShoulderSpan(
+        crossover_fc_hz=float(crossover_fc_hz),
+        overlap_hz=(float(overlap_hz[0]), float(overlap_hz[1])),
+        used_hz=(
+            max(crossover_fc_hz * lower_ratio, float(overlap_hz[0])),
+            min(crossover_fc_hz * upper_ratio, float(overlap_hz[1])),
+        ),
+        samples_below_fc=int(np.count_nonzero(grid < crossover_fc_hz)),
+        samples_above_fc=int(np.count_nonzero(grid > crossover_fc_hz)),
+    )
+
+
+def crossover_null_depth_db(
+    freqs,
+    mag_db,
+    crossover_fc_hz: float,
+    *,
+    shoulders_hz: tuple[float, float] | None = None,
+) -> float:
+    """THE definition of null depth in this repo: the mean of the two shoulders minus the level
+    at Fc, read off an already calibrated, already gated magnitude curve. Positive is a notch.
+
+    A caller may narrow the shoulders with ``shoulders_hz`` (from :func:`shoulder_span`)
+    rather than letting :func:`numpy.interp` clamp silently at the grid edge.
+    """
+    lower_hz, upper_hz = (
+        (
+            crossover_fc_hz * CANONICAL_SHOULDER_RATIOS[0],
+            crossover_fc_hz * CANONICAL_SHOULDER_RATIOS[1],
+        )
+        if shoulders_hz is None
+        else (float(shoulders_hz[0]), float(shoulders_hz[1]))
+    )
+    at_fc = float(np.interp(crossover_fc_hz, freqs, mag_db))
+    lower_shoulder = float(np.interp(lower_hz, freqs, mag_db))
+    upper_shoulder = float(np.interp(upper_hz, freqs, mag_db))
+    return (lower_shoulder + upper_shoulder) / 2.0 - at_fc
+
+
+def fractional_octave_windows(
+    freqs: np.ndarray, centers: np.ndarray, fraction: int,
+) -> tuple[np.ndarray, np.ndarray]:
+    """The ``[lo, hi)`` spans of ``freqs`` that :func:`smooth_fractional_octave` averages
+    around each positive ``centers`` frequency: its 1/``fraction``-octave box, at least one bin."""
+    factor = 2.0 ** (1.0 / (2.0 * fraction))
+    lo_idx = np.searchsorted(freqs, centers / factor, side="left")
+    return lo_idx, np.maximum(lo_idx + 1, np.searchsorted(freqs, centers * factor, side="right"))
+
+
+def smooth_fractional_octave(
+    freqs: np.ndarray,
+    magnitude_db: np.ndarray,
+    fraction: int = 48,
+) -> np.ndarray:
+    """1/N-octave magnitude smoothing in linear power. ``fraction`` 48 ~= "psychoacoustic
+    detail" (REW terminology), 3 = audiometric; higher is sharper."""
+    if fraction <= 0:
+        raise ValueError(f"fraction must be positive, got {fraction}")
+    if len(freqs) != len(magnitude_db):
+        raise ValueError(
+            f"length mismatch: freqs={len(freqs)} magnitude={len(magnitude_db)}"
+        )
+    power = 10.0 ** (magnitude_db / 10.0)
+
+    smoothed = np.empty_like(power)
+    n = len(freqs)
+    finite = np.all(np.isfinite(freqs)) and np.all(np.isfinite(power))
+    positive = freqs > 0
+    smoothed[~positive] = power[~positive]
+
+    if finite and np.any(positive):
+        lo_idx, hi_idx = fractional_octave_windows(freqs, freqs[positive], fraction)
+
+        prefix_dtype = np.result_type(power.dtype, np.float64)
+        prefix = np.empty(n + 1, dtype=prefix_dtype)
+        prefix[0] = 0
+        np.cumsum(power, dtype=prefix_dtype, out=prefix[1:])
+        reverse_prefix = np.empty(n + 1, dtype=prefix_dtype)
+        reverse_prefix[0] = 0
+        np.cumsum(power[::-1], dtype=prefix_dtype, out=reverse_prefix[1:])
+        finite = (
+            np.all(np.isfinite(prefix))
+            and np.all(np.isfinite(reverse_prefix))
+            and np.all(hi_idx <= n)
+        )
+        if finite:
+            forward_sum = prefix[hi_idx] - prefix[lo_idx]
+            reverse_sum = (
+                reverse_prefix[n - lo_idx] - reverse_prefix[n - hi_idx]
+            )
+            use_reverse = reverse_prefix[n - hi_idx] < prefix[lo_idx]
+            window_sum = np.where(use_reverse, reverse_sum, forward_sum)
+            subtraction_scale = np.where(
+                use_reverse,
+                reverse_prefix[n - lo_idx] + reverse_prefix[n - hi_idx],
+                prefix[hi_idx] + prefix[lo_idx],
+            )
+            # Even the better-direction subtraction can be ill-conditioned.
+            suspect = (subtraction_scale > 0) & (
+                window_sum
+                <= np.finfo(prefix_dtype).eps * 1e12 * subtraction_scale
+            )
+            smoothed[positive] = window_sum / (hi_idx - lo_idx)
+            positive_idx = np.flatnonzero(positive)
+            for position in np.flatnonzero(suspect):
+                i = positive_idx[position]
+                smoothed[i] = float(
+                    np.mean(power[lo_idx[position]:hi_idx[position]])
+                )
+
+    if not finite:
+        # Prefix subtraction can contaminate windows after NaN/+inf or overflow.
+        for i in range(n):
+            if freqs[i] <= 0:
+                smoothed[i] = power[i]
+                continue
+            # One center per search: numpy seeds a multi-key search from the previous key's
+            # answer, which disagrees with a fresh search once a NaN unsorts ``freqs``.
+            lo, hi = fractional_octave_windows(freqs, freqs[i:i + 1], fraction)
+            smoothed[i] = float(np.mean(power[lo[0]:hi[0]]))
+
+    return 10.0 * np.log10(np.maximum(smoothed, 1e-12))
+
+
+from typing import Mapping
+
+
+def band_levels_from_magnitude(
+    freqs,
+    magnitude_db,
+    bands,
+) -> tuple[float, ...]:
+    frequencies = np.asarray(freqs, dtype=np.float64)
+    magnitude = np.asarray(magnitude_db, dtype=np.float64)
+    if frequencies.ndim != 1 or magnitude.ndim != 1 or len(frequencies) != len(magnitude):
+        raise ValueError("frequency and magnitude arrays must be matched 1-D data")
+    levels = []
+    for low, high in bands:
+        mask = (frequencies >= low) & (frequencies < high)
+        if not np.any(mask):
+            raise ValueError(f"band {low:g}-{high:g} Hz has no frequency bins")
+        levels.append(power_mean_db(magnitude[mask], SILENT_BAND_DB))
+    return tuple(levels)
+
+
+def thd_curve(
+    fund_freqs,
+    fund_db,
+    harmonics: Mapping[int, tuple[np.ndarray, np.ndarray]],
+    band=(20.0, 200.0),
+) -> tuple[np.ndarray, np.ndarray]:
+    frequencies = np.asarray(fund_freqs, dtype=np.float64)
+    fundamental_db = np.asarray(fund_db, dtype=np.float64)
+    if frequencies.ndim != 1 or len(frequencies) != len(fundamental_db):
+        raise ValueError("fundamental frequency and magnitude arrays must match")
+    mask = (frequencies >= band[0]) & (frequencies <= band[1])
+    output_freqs = frequencies[mask]
+    fundamental = 10.0 ** (fundamental_db[mask] / 20.0)
+    harmonic_power = np.zeros_like(output_freqs)
+    for order, (harmonic_freqs, harmonic_db) in harmonics.items():
+        if type(order) is not int or order < 2:
+            raise ValueError("harmonic orders must be integers of at least 2")
+        source_freqs = np.asarray(harmonic_freqs, dtype=np.float64)
+        source_db = np.asarray(harmonic_db, dtype=np.float64)
+        if source_freqs.ndim != 1 or len(source_freqs) != len(source_db):
+            raise ValueError("harmonic frequency and magnitude arrays must match")
+        interpolated = np.interp(
+            output_freqs,
+            source_freqs,
+            source_db,
+            left=-6000.0,
+            right=-6000.0,
+        )
+        harmonic_power += 10.0 ** (interpolated / 10.0)
+    ratio = np.sqrt(harmonic_power) / np.maximum(fundamental, 1e-300)
+    return output_freqs, ratio

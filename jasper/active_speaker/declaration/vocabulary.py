@@ -1,0 +1,118 @@
+# SPDX-FileCopyrightText: 2026 Jasper Curry
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""The words Sound declares a crossover in, and what they compile to, in both directions: the declared ``filter_type``
+/ ``slope_db_per_octave`` and the compiled ``target_type`` / LR order.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from .preset import SUPPORTED_CROSSOVER_TYPES, SUPPORTED_LR_ORDERS, ActiveSpeakerConfigError
+
+
+def _slope_to_lr_order(raw: Any) -> int | None:
+    try:
+        slope = float(raw)
+    except (TypeError, ValueError):
+        return None
+    if not (slope > 0):
+        return None
+    order = int(round(slope / 6.0))
+    return (
+        order
+        if order in SUPPORTED_LR_ORDERS and abs(slope - order * 6.0) < 0.01
+        else None
+    )
+
+
+def _filter_type_token(raw: Any) -> str:
+    return str(raw or "").replace("-", "").replace(" ", "").lower()
+
+
+#: Declared spellings that are NOT merely a separator/case variant of a supported ``target_type``; one whose target is
+#: not supported resolves to nothing.
+_FILTER_TYPE_ALIASES = {"lr": "LinkwitzRiley"}
+
+
+def _normalise_filter_type(raw: Any) -> str | None:
+    token = _filter_type_token(raw)
+    for target_type in SUPPORTED_CROSSOVER_TYPES:
+        if token == _filter_type_token(target_type):
+            return target_type
+    aliased = _FILTER_TYPE_ALIASES.get(token)
+    return aliased if aliased in SUPPORTED_CROSSOVER_TYPES else None
+
+
+#: The declaration spelling this module compiles from, one per preset ``target_type``: the INVERSE of
+#: :func:`_normalise_filter_type`.
+_DECLARATION_FILTER_TYPES = ("Linkwitz-Riley",)
+
+
+def declaration_filter_type(target_type: Any) -> str | None:
+    """What Sound must declare for this module to compile ``target_type``, checked through
+    :func:`_normalise_filter_type`; ``None`` when no declared spelling compiles to it.
+    """
+
+    for spelling in _DECLARATION_FILTER_TYPES:
+        if _normalise_filter_type(spelling) == target_type:
+            return spelling
+    return None
+
+
+def same_declared_filter_type(left: Any, right: Any) -> bool:
+    """Whether two declared spellings mean the same filter. Compiled, not compared as text: a household's own ``"LR"``
+    must not read as a crossover change. A spelling that does not compile is not the same as anything, itself
+    included.
+    """
+
+    compiled = _normalise_filter_type(left)
+    return compiled is not None and compiled == _normalise_filter_type(right)
+
+
+def declaration_slope_db_per_octave(order: Any) -> float | None:
+    """What Sound must declare for this module to compile ``order``, checked through :func:`_slope_to_lr_order`;
+    ``None`` for an order it refuses.
+    """
+
+    if isinstance(order, bool) or not isinstance(order, int):
+        return None
+    slope = float(order) * 6.0
+    return slope if _slope_to_lr_order(slope) == order else None
+
+
+def supported_declaration_filter_types() -> tuple[str, ...]:
+    """Every ``filter_type`` spelling Sound may OFFER, one per supported ``target_type``. A supported type with no
+    spelling raises rather than silently narrowing the offer.
+    """
+
+    spellings: list[str] = []
+    for target_type in sorted(SUPPORTED_CROSSOVER_TYPES):
+        spelling = declaration_filter_type(target_type)
+        if spelling is None:
+            raise ActiveSpeakerConfigError(
+                f"no declared filter-type spelling compiles to {target_type!r}"
+            )
+        spellings.append(spelling)
+    return tuple(spellings)
+
+
+def supported_declaration_slopes_db_per_octave() -> tuple[float, ...]:
+    """Every ``slope_db_per_octave`` Sound may OFFER, ascending."""
+
+    slopes = [declaration_slope_db_per_octave(order) for order in SUPPORTED_LR_ORDERS]
+    return tuple(sorted(slope for slope in slopes if slope is not None))
+
+
+def declared_filter_type_compiles(value: Any) -> bool:
+    """Wider than :func:`supported_declaration_filter_types` on purpose: a declaration written by hand or by the
+    research assistant may spell the same filter differently (``"LR"``, ``"linkwitz riley"``).
+    """
+
+    return _normalise_filter_type(value) is not None
+
+
+def declared_slope_db_per_octave_compiles(value: Any) -> bool:
+    return _slope_to_lr_order(value) is not None

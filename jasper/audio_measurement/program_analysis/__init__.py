@@ -2,17 +2,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Pure analysis of a crossover excitation-program capture.
+"""Analysis of one recorded excitation program, from the program and the recording alone.
 
-``analyze_program_capture(program, samples, sample_rate) -> ProgramAnalysis``
-derives segment locations, per-segment integrity, in-capture clock drift,
-per-driver gated responses, tweeter-vs-woofer alignment and the crossover
-candidate from the ``(program, capture)`` pair alone. No I/O, no product
-policy, and no ``jasper.active_speaker`` import
-(``tests/test_audio_measurement_boundary_ssot.py`` pins that boundary), so product
-crossover transfers arrive as host-evaluated per-role callables on
-:class:`MeasurementPriors`.
-
-This module lists only the names product code reads through the package; a test
-reaches any other name through the submodule that defines it.
+:func:`~jasper.audio_measurement.program_analysis.dispatch.analyze_program_capture`
+is the entry. It finds each segment, checks its integrity, reads the clock
+drift, the response of each driver, their alignment and the crossover
+candidate. It does no I/O and holds no product policy: the product's crossover
+transfers arrive as callables on
+:class:`~jasper.audio_measurement.program_analysis.model.MeasurementPriors`.
 """

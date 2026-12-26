@@ -11,14 +11,14 @@ from pathlib import Path
 
 import pytest
 
-from jasper.active_speaker.crossover_v2.contracts import POSITION_EVIDENCE_KIND
-from jasper.active_speaker.crossover_v2.evidence_packet.document import build_crossover_evidence_packet
-from jasper.active_speaker.crossover_v2.journey import PHASE_LATERAL
-from jasper.active_speaker.crossover_v2.position_cycle import select_pose_curve_pair
-from jasper.active_speaker.measurement_programs import PURPOSE_SPEAKER
-from jasper.active_speaker.measurement_programs import MARK_DISTANCE_M
-from jasper.active_speaker.crossover_v2.contracts import POSITION_AXIS_HORIZONTAL
-from jasper.active_speaker.crossover_v2.measure_spec import PositionGeometry
+from jasper.active_speaker.plan.vocabulary import POSITION_EVIDENCE_KIND
+from jasper.active_speaker.rounds.evidence.document import build_crossover_evidence_packet
+from jasper.active_speaker.plan.phases import PHASE_LATERAL
+from jasper.active_speaker.takes.curves import select_pose_curve_pair
+from jasper.active_speaker.plan.programs import PURPOSE_SPEAKER
+from jasper.active_speaker.plan.programs import MARK_DISTANCE_M
+from jasper.active_speaker.plan.vocabulary import POSITION_AXIS_HORIZONTAL
+from jasper.active_speaker.plan.spec import PositionGeometry
 from tests.crossover_v2_banked_round import (
     LateralPose,
     TakeClaim,
@@ -102,10 +102,8 @@ def test_the_evidence_packet_finds_a_record_the_REAL_store_wrote(tmp_path):
     """The packet's ``lateral_poses`` block reaches the sidecars from the
     session bundle; published through the REAL store, so a wrong subdirectory
     name cannot pass as a round with no bearings."""
-    from jasper.active_speaker.bundles import open_bundle
-    from jasper.active_speaker.commissioning_evidence_store import (
-        CommissioningEvidenceStore,
-    )
+    from jasper.active_speaker.takes.bundle import open_bundle
+    from jasper.active_speaker.takes.evidence_store import CommissioningEvidenceStore
     from tests.active_speaker_fixtures import mono_output_topology
 
     info = open_bundle(
@@ -139,7 +137,7 @@ def test_the_evidence_packet_finds_a_record_the_REAL_store_wrote(tmp_path):
 
 def test_the_fixture_tree_and_the_real_store_agree_on_the_layout(tmp_path):
     """The fixture literal above is the same path the store actually writes."""
-    from jasper.active_speaker.commissioning_evidence_store import _artifact_path
+    from jasper.active_speaker.takes.evidence_store import _artifact_path
 
     written = _artifact_path("crossover_v2/capture-1/positions/lateral_01_a01.json")
 

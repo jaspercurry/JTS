@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from jasper.route import plan as audio_plan
-from jasper.active_speaker import environment as env_mod
+from jasper.active_speaker.graph.proof import loaded_graph as env_mod
 from jasper.cli.doctor import correction as doctor_correction
 from jasper.multiroom import leader_config
 from jasper.platform.paths import DEFAULT_CAMILLA_STATEFILE, camilla_statefile
@@ -21,7 +21,7 @@ def _pipe_wired_config(tmp_path: Path) -> Path:
     """A REAL emitted leader config whose playback sink is the snapserver pipe."""
 
     from jasper.grouping.snapfifo import SNAPFIFO
-    from jasper.sound.camilla_yaml import emit_sound_config
+    from jasper.active_speaker.graph.emit.flat import emit_sound_config
     from jasper.sound.profile import SoundProfile
 
     config = tmp_path / "grouping_leader.yml"

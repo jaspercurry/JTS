@@ -12,8 +12,8 @@ from typing import Any
 import numpy as np
 import pytest
 
-from jasper.audio_measurement import rear_evidence
-from jasper.audio_measurement.alignment import DEFAULT_CONFIDENCE_THRESHOLD
+from jasper.active_speaker.rear import pair_evidence as rear_evidence
+from jasper.audio_measurement.response.alignment import DEFAULT_CONFIDENCE_THRESHOLD
 from tests.test_seat_figures import COVERAGE_HZ, FREQS_HZ
 
 

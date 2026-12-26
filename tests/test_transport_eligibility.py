@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from jasper.active_speaker.output_contract import RING_STEREO_PROGRAM_CHANNELS, ring_channels_for_topology
+from jasper.active_speaker.graph.output_contract import RING_STEREO_PROGRAM_CHANNELS, ring_channels_for_topology
 from jasper.cli.doctor import audio_runtime_ring as doctor
 from jasper.control import transport_eligibility
 from jasper.control.audio_signal_path import SIGNAL_PATH_CODES, transport_park_signal
@@ -23,7 +23,7 @@ from jasper.output import topology_store
 from jasper.output.classify import OutputHardwareState, write_state
 from jasper.platform import env_load
 from jasper.route import ring_readiness
-from jasper.route.ring_wire import resolve_ring_wire
+from jasper.active_speaker.graph.ring_wire import resolve_ring_wire
 from tests.active_speaker_fixtures import (
     _active_topology,
     _full_range_mono,

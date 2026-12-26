@@ -8,13 +8,13 @@ from __future__ import annotations
 
 import types
 from dataclasses import replace
-from jasper.active_speaker.measured_crossover_candidate import alignment_to_candidate_fields
+from jasper.active_speaker.tune.candidate import alignment_to_candidate_fields
 from jasper.audio_measurement.program_analysis.model import ALIGNMENT_OK
 from jasper.audio_measurement.program_analysis.model import (
     ALIGNMENT_DELAY_EXCEEDS_SEARCH_WINDOW,
     SegmentLocation,
 )
-from jasper.active_speaker.crossover_v2.refusal_copy import REASON_REGISTRY
+from jasper.active_speaker.refusals import REASON_REGISTRY
 from tests.crossover_v2_fixtures import (
     FakeSeams,
     _check_analysis,
@@ -27,7 +27,7 @@ def test_stimulus_locate_floor_is_per_role_not_per_capture():
     """D8 (#1838): one clearly-located driver must not clear the gate for a
     driver nobody heard.
     """
-    from jasper.active_speaker.crossover_v2.capture_dispatch import (  # lazy: avoid measurement-stack import cost on unused paths
+    from jasper.active_speaker.run.take_verdict import (  # lazy: avoid measurement-stack import cost on unused paths
         _stimulus_locate_ok,
     )
 

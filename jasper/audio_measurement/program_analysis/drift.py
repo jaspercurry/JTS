@@ -11,8 +11,8 @@ from typing import Mapping, Sequence
 
 import numpy as np
 
-from jasper.audio_measurement.program import ExcitationProgram, KIND_SWEEP, KIND_SUMMED_SWEEP, occurrence_index
-from jasper.audio_measurement.timeline_slip import (
+from jasper.audio_measurement.stimulus.program import ExcitationProgram, KIND_SWEEP, KIND_SUMMED_SWEEP, occurrence_index
+from jasper.audio_measurement.program_analysis.timeline_slip import (
     fit_timeline_step,
     GLITCH_INPUT_TIMELINE_SLIP,
     slip_rejects_capture,

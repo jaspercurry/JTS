@@ -9,26 +9,27 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from jasper.active_speaker.angle_capture import LevelPolicy, request_for_preset
-from jasper.active_speaker.branch_chain import confirmed_protection_sections
-from jasper.active_speaker.commission_wiring import resolve_commission_preset
-from jasper.active_speaker.crossover_v2.measure_spec import branch_channels_for
-from jasper.active_speaker.crossover_v2.programs import SessionExcitation
-from jasper.active_speaker.excitation_safety_plan import (
+from jasper.active_speaker.run.stops import LevelPolicy, request_for_preset
+from jasper.active_speaker.graph.branch_chain import confirmed_protection_sections
+from jasper.active_speaker.declaration.commission_preset import resolve_commission_preset
+from jasper.active_speaker.plan.spec import branch_channels_for
+from jasper.active_speaker.plan.stimuli import SessionExcitation
+from jasper.active_speaker.declaration.excitation_limits import (
     effective_sweep_duration_limit_s, resolve_driver_excitation_ceilings,
 )
-from jasper.active_speaker.measurement_emit import (
-    MeasurementGraphProfile, compile_tuning_graph, emit_measurement_graph, measurement_graph_evidence,
+from jasper.active_speaker.tune.compile import (
+    MeasurementGraphProfile, compile_tuning_graph, emit_measurement_graph,
+    measurement_graph_evidence,
 )
-from jasper.active_speaker.measurement_programs import (
+from jasper.active_speaker.plan.programs import (
     RUNNABLE_PROGRAMS, available_presets, near_field_drivers, offered_here, prescription_sections,
     programs_for_topology, run_preset, trial_preset,
 )
-from jasper.active_speaker.plan_run import prepare_plan_captures
-from jasper.active_speaker.preflight import preflight
-from jasper.active_speaker.profile import ActiveSpeakerPreset, required_driver_roles
-from jasper.active_speaker.program_admission import readmit_program_from_wav, readmit_summed_program_from_wav
-from jasper.audio_measurement.program import BASE_STIMULUS_PEAK_DBFS, RoleBand, write_program_wav
+from jasper.active_speaker.run.runner import prepare_plan_captures
+from jasper.active_speaker.run.preflight import preflight
+from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset, required_driver_roles
+from jasper.active_speaker.capture.admission import readmit_program_from_wav, readmit_summed_program_from_wav
+from jasper.audio_measurement.stimulus.program import BASE_STIMULUS_PEAK_DBFS, RoleBand, write_program_wav
 from jasper.web.correction_run_host import compose_plan_program
 from tests.test_active_speaker_excitation_safety_plan import _profile_and_targets as _three_way_safety
 from tests.test_active_speaker_profile import _three_way_preset, _two_way_preset

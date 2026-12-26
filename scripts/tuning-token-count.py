@@ -80,8 +80,8 @@ def build_fixture(root: Path) -> Path:
 
 
 def newest_speaker_round() -> Path:
-    from jasper.active_speaker.crossover_v2.round_inputs import banked_rounds, packet_purposes  # lazy: no jasper import before the fixture env is set
-    from jasper.active_speaker.measurement_programs import PURPOSE_SPEAKER
+    from jasper.active_speaker.takes.round_inputs import banked_rounds, packet_purposes  # lazy: no jasper import before the fixture env is set
+    from jasper.active_speaker.plan.programs import PURPOSE_SPEAKER
 
     rows = [(at, d) for d, packet, at in banked_rounds() if PURPOSE_SPEAKER in packet_purposes(packet)]
     if not rows:
@@ -90,8 +90,8 @@ def newest_speaker_round() -> Path:
 
 
 def prompt_text() -> str:
-    from jasper.active_speaker.design_draft import load_design_draft  # lazy: no jasper import before the fixture env is set
-    from jasper.active_speaker.tuning_handoff import build_tuning_handoff_binding, build_tuning_handoff_prompt
+    from jasper.active_speaker.declaration.draft import load_design_draft  # lazy: no jasper import before the fixture env is set
+    from jasper.active_speaker.rounds.handoff import build_tuning_handoff_binding, build_tuning_handoff_prompt
 
     binding = build_tuning_handoff_binding(load_design_draft())
     return build_tuning_handoff_prompt(binding, "speaker")

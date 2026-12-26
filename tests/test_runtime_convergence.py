@@ -16,10 +16,11 @@ from pathlib import Path
 import pytest
 import yaml
 
-from jasper.active_speaker import baseline_reemit, measurement_emit
-from jasper.active_speaker.baseline_record import prepare_applied_baseline_profile
-from jasper.active_speaker.candidate_bank import publish_authored_candidate
-from jasper.active_speaker.environment import read_camilla_statefile_config_path
+from jasper.active_speaker.tune.apply import reemit as baseline_reemit
+from jasper.active_speaker.tune import compile as measurement_emit
+from jasper.active_speaker.tune.applied_record import prepare_applied_baseline_profile
+from jasper.active_speaker.tune.bank import publish_authored_candidate
+from jasper.active_speaker.graph.proof.loaded_graph import read_camilla_statefile_config_path
 from tests.active_speaker_fixtures import (
     _full_range_mono,
     declared_graph_fixture,
@@ -27,8 +28,8 @@ from tests.active_speaker_fixtures import (
     standard_design_draft,
 )
 
-from jasper.active_speaker import runtime_convergence
-from jasper.active_speaker.graph_selector import parked_safe_graph_decision
+from jasper.active_speaker.tune.apply import converge as runtime_convergence
+from jasper.active_speaker.tune.apply.select import parked_safe_graph_decision
 from jasper.output.topology import OutputTopology
 from jasper.output.topology_store import (
     read_topology_fingerprint_stamp,
@@ -291,7 +292,7 @@ def test_flat_fallback_is_composed_before_load(
         "safe_graph_for_current_topology",
         lambda *_args, **_kwargs: decisions.pop(0),
     )
-    import jasper.sound.runtime as sound_runtime
+    import jasper.active_speaker.tune.apply.preference_eq as sound_runtime
 
     calls: list[str] = []
     monkeypatch.setattr(

@@ -1,0 +1,311 @@
+# SPDX-FileCopyrightText: 2026 Jasper Curry
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""Prove bass-extension graph snapshots against their saved authority."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from dataclasses import replace
+from functools import partial
+from pathlib import Path
+from typing import Any, Awaitable, Callable, Collection, Literal, Mapping, NamedTuple
+
+import yaml
+
+from jasper.audio_measurement.evidence_identity import json_fingerprint
+from jasper.bass_extension.dynamic import validate_dynamic_bass_descriptor
+from jasper.bass_extension.dynamic_graph import dynamic_bass_owner_groups, validated_base_graph
+from jasper.camilla.graph_yaml import load_graph_yaml
+from jasper.output.topology import OutputTopology
+
+from jasper.active_speaker.graph.emit.document import _reserialize_keeping_header
+from .loaded_graph import classify_camilla_config_text, parse_camilla_statefile_config_path
+from .verdict import GRAPH_APPROVED_ACTIVE_RUNTIME, GraphSafety
+from ..output_contract import (
+    ACTIVE_BASELINE_SOURCE,
+    ACTIVE_DRIVER_DOMAIN_SOURCE,
+    bass_extension_output_indexes,
+    classify_output_contract,
+)
+from .classify import _unsafe_boundary, classify_camilla_graph
+
+
+def _json_mapping(raw: bytes | None) -> dict[str, Any] | None:
+    if raw is None:
+        return None
+    try:
+        value = json.loads(raw.decode("utf-8"))
+    except (UnicodeError, json.JSONDecodeError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def _normalized_graph_fingerprint(text: str) -> str | None:
+    try:
+        parsed = load_graph_yaml(text)
+        return json_fingerprint(parsed)
+    except (RecursionError, UnicodeError, ValueError, yaml.YAMLError):
+        return None
+
+
+def _classify_bass_extension_snapshot(
+    topology: OutputTopology,
+    *,
+    graph_text: str,
+    config_path: str | None,
+    applied: Mapping[str, Any] | None,
+    excited_target_ids: Collection[str] = (),
+) -> GraphSafety:
+    snapshot = (applied or {}).get("recomposition_snapshot") or {}
+    if not isinstance(snapshot, Mapping):
+        return _unsafe_boundary("bass_extension_block_invalid", "saved tune snapshot is invalid")
+    descriptor = snapshot.get("bass_extension") or {}
+    channels: tuple[int, ...] = ()
+    if descriptor:
+        try:
+            descriptor = validate_dynamic_bass_descriptor(descriptor)
+            contract = classify_output_contract(topology)
+            channels = tuple(sorted(bass_extension_output_indexes(contract)))
+            # A parked graph has its own proof and contains no extension.
+            source = str(classify_camilla_config_text(graph_text).get("source") or "")
+            if source in (ACTIVE_BASELINE_SOURCE, ACTIVE_DRIVER_DOMAIN_SOURCE):
+                graph_text = _reserialize_keeping_header(graph_text, validated_base_graph(
+                    load_graph_yaml(graph_text), descriptor, channels,
+                    owner_groups=dynamic_bass_owner_groups(channels, (
+                        (item.speaker_group_id, item.role, item.output_variant, item.physical_output_index)
+                        for item in contract.assignments
+                    )),
+                ))
+        except (AttributeError, KeyError, TypeError, ValueError, yaml.YAMLError):
+            return _unsafe_boundary("bass_extension_block_invalid", "bass graph differs from the saved tune")
+    graph = classify_camilla_graph(
+        config_path,
+        topology,
+        text=graph_text,
+        # The saved snapshot's rear section is the only authority the stage is proved against. Absent, a rear output
+        # must be terminally muted.
+        rear_calibration=(
+            snapshot.get("rear_calibration")
+            if isinstance(snapshot.get("rear_calibration"), Mapping)
+            else None
+        ),
+        excited_target_ids=excited_target_ids,
+    )
+    return replace(
+        graph,
+        details={
+            **graph.details,
+            "bass_extension": dict(descriptor),
+            "bass_output_channels": list(channels),
+        },
+    )
+
+
+def _read_optional_bytes(path: Path) -> bytes | None:
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+
+
+def _candidate_locator(kind: str, explicit_path: Path | None, applied_bytes: bytes | None) -> Path | None:
+    if kind == "explicit":
+        return explicit_path
+    authority = _json_mapping(applied_bytes)
+    config = authority.get("config") if isinstance(authority, Mapping) else None
+    raw = config.get("path") if isinstance(config, Mapping) else None
+    return Path(raw) if isinstance(raw, str) and raw.strip() == raw else None
+
+
+def _statefile_locator(statefile_path: Path, _applied_bytes: bytes | None) -> Path | None:
+    selected = parse_camilla_statefile_config_path(statefile_path.read_bytes().decode("utf-8"))
+    return Path(selected) if selected else None
+
+
+class _Authority(NamedTuple):
+    """The files one persisted proof rests on. Two equal reads bracket one instant at which all of them stood."""
+
+    applied: bytes | None
+    config_path: Path
+    graph_text: str
+
+    def classify(self, topology: OutputTopology) -> GraphSafety:
+        return _classify_bass_extension_snapshot(
+            topology, graph_text=self.graph_text, config_path=str(self.config_path),
+            applied=_json_mapping(self.applied),
+        )
+
+
+def _read_authority(
+    applied_baseline_path: Path, locate: Callable[[bytes | None], Path | None],
+) -> _Authority | None:
+    """One read of the applied record and the graph ``locate`` selects, or None when it selects none.
+
+    Raises ``OSError`` or ``ValueError`` when a file cannot be read or decoded.
+    """
+    applied = _read_optional_bytes(applied_baseline_path)
+    config_path = locate(applied)
+    if config_path is None:
+        return None
+    return _Authority(applied, config_path, config_path.read_bytes().decode("utf-8"))
+
+
+def prove_desired_graph(
+    topology: OutputTopology,
+    graph_text: str,
+    *,
+    snapshot: Mapping[str, Any] | None,
+    excited_target_ids: Collection[str] = (),
+) -> GraphSafety:
+    """The proof a graph this box compiled must pass before it is written or loaded. ``snapshot`` is the saved tune's
+    ``recomposition_snapshot``. :func:`desired_graph_approved` says whether the answer lets the graph run.
+    """
+    return classify_bass_extension_graph(
+        topology, evidence_source="desired", graph_text=graph_text,
+        applied_baseline_state={"recomposition_snapshot": snapshot},
+        excited_target_ids=excited_target_ids,
+    )
+
+
+def desired_graph_approved(graph: GraphSafety) -> bool:
+    return graph.allowed and graph.classification == GRAPH_APPROVED_ACTIVE_RUNTIME
+
+
+def classify_bass_extension_graph(
+    topology: OutputTopology,
+    *,
+    evidence_source: Literal["persisted_boot", "persisted_candidate", "desired"],
+    statefile_path: Path | None = None,
+    candidate_kind: Literal["explicit", "applied_baseline"] | None = None,
+    candidate_path: Path | None = None,
+    graph_text: str | None = None,
+    applied_baseline_path: Path | None = None,
+    applied_baseline_state: Mapping[str, Any] | None = None,
+    excited_target_ids: Collection[str] = (),
+) -> GraphSafety:
+    """The synchronous graph/evidence boundary. ``excited_target_ids`` is a live measurement take's own evidence and
+    is honoured on the ``desired`` source ALONE: it travels in memory from the admission call that holds the DSP
+    writer lock, never from a saved file a tampered statefile could author.
+    """
+
+    if evidence_source == "desired":
+        if (
+            any(path is not None for path in (
+                statefile_path, candidate_path, applied_baseline_path,
+            ))
+            or candidate_kind is not None
+            or not isinstance(graph_text, str)
+            or not isinstance(applied_baseline_state, Mapping)
+        ):
+            return _unsafe_boundary("bass_extension_source_invalid", "desired evidence is incomplete")
+        return _classify_bass_extension_snapshot(
+            topology,
+            graph_text=graph_text,
+            config_path=None,
+            applied=applied_baseline_state,
+            excited_target_ids=excited_target_ids,
+        )
+
+    if (
+        graph_text is not None
+        or applied_baseline_state is not None
+        or applied_baseline_path is None
+    ):
+        return _unsafe_boundary("bass_extension_source_invalid", "persisted evidence paths are incomplete")
+    locate: Callable[[bytes | None], Path | None]
+    if evidence_source == "persisted_boot":
+        if statefile_path is None or candidate_kind is not None or candidate_path is not None:
+            return _unsafe_boundary("bass_extension_source_invalid", "persisted boot evidence is invalid")
+        locate = partial(_statefile_locator, statefile_path)
+    elif evidence_source == "persisted_candidate":
+        if statefile_path is not None or candidate_kind is None:
+            return _unsafe_boundary("bass_extension_source_invalid", "persisted candidate evidence is invalid")
+        if (candidate_kind == "explicit") != (candidate_path is not None):
+            return _unsafe_boundary("bass_extension_candidate_invalid", "candidate path provenance is invalid")
+        locate = partial(_candidate_locator, candidate_kind, candidate_path)
+    else:
+        return _unsafe_boundary("bass_extension_source_invalid", "unknown evidence source")
+
+    for _attempt in range(2):
+        try:
+            authority = _read_authority(applied_baseline_path, locate)
+            if authority is None or authority != _read_authority(applied_baseline_path, locate):
+                continue
+        except (OSError, ValueError):
+            continue
+        return authority.classify(topology)
+    return _unsafe_boundary("bass_extension_snapshot_unstable", "graph authority changed while it was read")
+
+
+async def classify_active_bass_extension_graph(
+    topology: OutputTopology,
+    *,
+    statefile_path: Path,
+    read_active_graph_text: Callable[[], Awaitable[str | None]],
+    canonicalize_graph_text: Callable[[str], Awaitable[str | None]],
+    applied_baseline_path: Path,
+) -> GraphSafety:
+    """The live-graph boundary, with the readback between two equal reads of the authority.
+
+    Both sides of the fingerprint comparison MUST come from CamillaDSP: ``read_active_graph_text`` is its own
+    re-serialization, which default-fills every omitted key, while the statefile-selected file leaves defaults out, so
+    that file goes through CamillaDSP's ``ReadConfig`` (``canonicalize_graph_text``) first. Compared raw, the two can
+    never match and the gate refuses everything.
+    """
+
+    reason = "live graph authority could not be proved"
+    locate = partial(_statefile_locator, statefile_path)
+    for _attempt in range(2):
+        try:
+            authority = _read_authority(applied_baseline_path, locate)
+        except (OSError, ValueError):
+            reason = "the graph authority could not be read"
+            continue
+        if authority is None:
+            reason = "the CamillaDSP statefile names no config"
+            continue
+
+        # Both queries sit in the ONE await window the two authority reads bracket. Safe to gather: the caller hands
+        # both callables the SAME CamillaController, whose lock is held for a whole call, so they serialize on one
+        # websocket.
+        active_result, canonical_result = await asyncio.gather(
+            read_active_graph_text(),
+            canonicalize_graph_text(authority.graph_text),
+            return_exceptions=True,
+        )
+        for result in (active_result, canonical_result):
+            if isinstance(result, asyncio.CancelledError):
+                raise result
+        if isinstance(active_result, BaseException):
+            reason = "the running CamillaDSP graph could not be read"
+            continue
+        if isinstance(canonical_result, BaseException):
+            reason = (
+                "CamillaDSP could not canonicalize the statefile-selected config"
+            )
+            continue
+        try:
+            if authority != _read_authority(applied_baseline_path, locate):
+                reason = "the graph authority changed while it was read"
+                continue
+        except (OSError, ValueError):
+            reason = "the graph authority could not be re-read"
+            continue
+        if not isinstance(active_result, str) or not isinstance(canonical_result, str):
+            reason = "CamillaDSP returned no graph to compare"
+            continue
+        active_fingerprint = _normalized_graph_fingerprint(active_result)
+        if (
+            active_fingerprint is None
+            or active_fingerprint != _normalized_graph_fingerprint(canonical_result)
+        ):
+            reason = (
+                "the running CamillaDSP graph does not match the "
+                "statefile-selected config"
+            )
+            continue
+        return authority.classify(topology)
+    return _unsafe_boundary("bass_extension_active_snapshot_unstable", reason)

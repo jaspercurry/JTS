@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from jasper.active_speaker.playback_route import (
+from jasper.active_speaker.graph.output_route import (
     EXPLICIT_SOURCE,
     MISSING_SOURCE,
     OUTPUTD_ACTIVE_LANE_SOURCE,
@@ -23,7 +23,7 @@ from jasper.output.dac import (
     INNOMAKER_HIFI_AMP_PRO,
 )
 from jasper.fanin.coupling import RING_ACTIVE_PLAYBACK_DEVICE
-from jasper.active_speaker.playback_route import resolve_output_layout
+from jasper.active_speaker.graph.output_route import resolve_output_layout
 from jasper.output.topology import (
     OutputTopology,
 )

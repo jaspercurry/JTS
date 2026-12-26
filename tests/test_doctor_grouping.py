@@ -97,7 +97,7 @@ def test_check_grouping_household_credential_verdicts(
 
 def _wired_leader_config_text() -> str:
     """A real emitted bake, so that ``playback_is_pipe`` accepts it."""
-    from jasper.active_speaker.camilla_yaml.emit_program_bake import (
+    from jasper.active_speaker.graph.emit.program_bake import (
         emit_active_speaker_program_bake_config,
     )
     from jasper.sound.profile import SoundProfile

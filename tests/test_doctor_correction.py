@@ -146,7 +146,7 @@ def test_check_correction_state_dirs_flags_uploaded_calibrations_needing_review(
 ):
     """A deploy repairs vendor records by itself. The convention of an UPLOADED record is
     the household's own declaration, so the doctor only asks for a review."""
-    from jasper.audio_measurement import calibration as cal
+    from jasper.audio_measurement.mic import calibration as cal
 
     _pretend_group_is_jasper(monkeypatch)
     root = tmp_path / "correction"
@@ -205,20 +205,20 @@ def test_check_correction_state_dirs_flags_uploaded_calibrations_needing_review(
 def _sound_config_text(room_peqs=()):
     """A real ``emit_sound_config`` graph, so the fixture cannot drift from the reader."""
 
-    from jasper.sound.camilla_yaml import emit_sound_config
+    from jasper.active_speaker.graph.emit.flat import emit_sound_config
     from jasper.sound.profile import SoundProfile
 
     return emit_sound_config(SoundProfile(), room_peqs=list(room_peqs))
 
 
 def _room_peq(freq=63.0, q=2.0, gain=-4.5):
-    from jasper.sound.camilla_yaml import PeqFilter
+    from jasper.active_speaker.graph.emit.flat import PeqFilter
 
     return PeqFilter(freq=freq, q=q, gain=gain)
 
 
 _ACTIVE_CONFIG = (
-    "# Source: jasper.active_speaker.camilla_yaml."
+    "# Source: jasper.active_speaker.graph.emit."
     "emit_active_speaker_baseline_config\n"
     "devices:\n"
     "  playback:\n"
@@ -266,7 +266,7 @@ def _patch_measurement(monkeypatch, hold=None, error=None):
 
 
 def _hold(**overrides):
-    from jasper.active_speaker.session_volume_plan import MAX_WALL_CLOCK_CEILING_S
+    from jasper.active_speaker.capture.session_volume import MAX_WALL_CLOCK_CEILING_S
 
     hold = {
         "active": True, "owner": "seat-level", "held_for_s": 90.0,
@@ -312,10 +312,7 @@ def test_measurement_hold_skips_when_control_is_down(monkeypatch):
 
 
 def _write_session_volume(path, *, status, opened_at, ceiling_s=1800.0):
-    from jasper.active_speaker.session_volume_plan import (
-        SCHEMA_VERSION,
-        STATE_KIND,
-    )
+    from jasper.active_speaker.capture.session_volume import SCHEMA_VERSION, STATE_KIND
 
     path.write_text(json.dumps({
         "kind": STATE_KIND,

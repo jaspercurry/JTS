@@ -41,7 +41,7 @@ requires_cdhorn = pytest.mark.skipif(
 #
 # CDHORN_CALIBRATION resolves to umik2-000000000001.txt, which is
 # byte-identical to the raw miniDSP 0-degree file, i.e. the MIC'S RESPONSE, and
-# the product negates it (jasper.audio_measurement.calibration.SUPPORTED_MODELS,
+# the product negates it (jasper.audio_measurement.mic.calibration.SUPPORTED_MODELS,
 # fixed 2026-07-27). The 2026-07-24/25 analyses were performed on the parser's
 # "correction" default, so every pinned number downstream of this module is
 # that analysis -- including PR-L3's L3_RUN5_* pins in
@@ -62,7 +62,7 @@ def sweep_anchor(captured: np.ndarray, segment: Any) -> int:
     """Where ``segment``'s own stimulus sits inside an archived capture.
     See ADR-0417.
     """
-    from jasper.audio_measurement.program import segment_stimulus
+    from jasper.audio_measurement.stimulus.program import segment_stimulus
 
     stimulus = np.asarray(segment_stimulus(segment), dtype=np.float64)
     return _offset_of(captured, stimulus)

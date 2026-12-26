@@ -10,9 +10,9 @@ import argparse
 from pathlib import Path
 from typing import Any, Mapping
 
-from jasper.active_speaker.crossover_v2.gate_sweep import summary_lines, sweep_round
-from jasper.active_speaker.crossover_v2.round_inputs import take_artifact_name
-from jasper.active_speaker.crossover_v2.window_view import window_view
+from jasper.active_speaker.diagnosis.gate_sweep import summary_lines, sweep_round
+from jasper.active_speaker.takes.round_inputs import take_artifact_name
+from jasper.active_speaker.diagnosis.window_view import window_view
 from .frequency import add_image_args, render_image
 from jasper.cli._refusal import EXIT_UNREADABLE, stage
 

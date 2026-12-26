@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 
-from jasper.active_speaker.crossover_v2 import commanded as cmd
+from jasper.active_speaker.crossover import applied_corner as cmd
 
 #: The round-3 profile the round-1 apply replaced.
 PREVIOUS_TWEETER_TRIM_DB = -10.2141

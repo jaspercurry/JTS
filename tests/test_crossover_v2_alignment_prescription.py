@@ -9,8 +9,8 @@ import dataclasses
 import numpy as np
 import pytest
 
-from jasper.active_speaker.crossover_v2.contracts import POLARITY_INVERT, POLARITY_KEEP
-from jasper.active_speaker.crossover_v2.alignment_prescription import (
+from jasper.active_speaker.plan.vocabulary import POLARITY_INVERT, POLARITY_KEEP
+from jasper.active_speaker.crossover.alignment_prescription import (
     ALIGNMENT_NO_CROSSOVER_REGION,
     ALIGNMENT_PRESCRIPTION_KIND,
     ALIGNMENT_PRESCRIPTION_REFUSAL_REASONS,
@@ -22,15 +22,15 @@ from jasper.active_speaker.crossover_v2.alignment_prescription import (
     AlignmentPrescriptionRefused,
     read_alignment_prescription,
 )
-from jasper.active_speaker.measured_crossover_candidate import alignment_to_candidate_fields
-from jasper.active_speaker.measured_crossover_candidate import (
+from jasper.active_speaker.tune.candidate import alignment_to_candidate_fields
+from jasper.active_speaker.tune.candidate import (
     MeasuredCrossoverAlignment,
     MeasuredCrossoverCandidate,
     MeasuredCrossoverCandidateError,
     compile_candidate_config,
     prove_candidate_config,
 )
-from jasper.active_speaker.profile import ActiveSpeakerPreset
+from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset
 from jasper.audio_measurement.program_analysis.model import ALIGNMENT_OK
 from jasper.audio_measurement.program_analysis.response import half_period_us
 
@@ -199,8 +199,8 @@ def test_an_unpinned_prescription_is_the_automatic_path_for_the_polarity():
 
 
 def test_the_pinnable_basins_are_exactly_the_ones_a_candidate_admits():
-    from jasper.active_speaker import measured_crossover_candidate as mcc
-    from jasper.active_speaker.crossover_v2 import alignment_prescription as ap
+    from jasper.active_speaker.tune import candidate as mcc
+    from jasper.active_speaker.crossover import alignment_prescription as ap
 
     assert ap._PINNABLE_POLARITIES == mcc._POLARITY_VALUES
 

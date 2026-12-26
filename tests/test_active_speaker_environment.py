@@ -9,10 +9,10 @@ from pathlib import Path
 
 import pytest
 
-from jasper.active_speaker.camilla_yaml.emit_program import emit_active_speaker_program_config
-from jasper.active_speaker.crossover_section import sections_by_role
-from jasper.active_speaker.profile import ActiveSpeakerPreset
-from jasper.active_speaker.environment import (
+from jasper.active_speaker.graph.emit.program import emit_active_speaker_program_config
+from jasper.active_speaker.declaration.crossover_section import sections_by_role
+from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset
+from jasper.active_speaker.graph.proof.loaded_graph import (
     classify_camilla_config_text,
     parse_aplay_playback_devices,
     parse_camilla_statefile_config_path,

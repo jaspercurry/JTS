@@ -13,13 +13,14 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from jasper.active_speaker import baseline_apply, baseline_record
-from jasper.active_speaker.candidate_bank import bank_candidate
+from jasper.active_speaker.tune.apply import load as baseline_apply
+from jasper.active_speaker.tune import applied_record as baseline_record
+from jasper.active_speaker.tune.bank import bank_candidate
 
 
 @pytest.fixture
 def commissioning_box(tmp_path, monkeypatch):
-    from jasper.active_speaker.design_draft import load_design_draft
+    from jasper.active_speaker.declaration.draft import load_design_draft
     from tests.test_correction_crossover_v2_endpoints import _seed_baseline_apply_environment, _FakeApplyCam
 
     topology, _ = _seed_baseline_apply_environment(monkeypatch, tmp_path)
@@ -38,14 +39,14 @@ def commissioning_box(tmp_path, monkeypatch):
 @pytest.mark.parametrize("applied", [False, True], ids=["declared", "banked"])
 async def test_accepted_candidate_can_compile_without_a_banked_candidate_id(monkeypatch, commissioning_box, applied):
     from dataclasses import replace
-    from jasper.active_speaker import baseline_profile
+    from jasper.active_speaker.tune import applied as baseline_profile
     from jasper.platform.json_fields import sha256_text
-    from jasper.active_speaker.candidate_bank import find_banked_candidate
-    from jasper.active_speaker.candidate_parts import candidate_from_design_draft
-    from jasper.active_speaker.crossover_v2 import door
-    from jasper.active_speaker.crossover_v2.conductor_context import measurement_role_channels
-    from jasper.active_speaker.design_draft import load_design_draft
-    from jasper.active_speaker.measurement_emit import compile_tuning_graph, load_tuning_declaration
+    from jasper.active_speaker.tune.bank import find_banked_candidate
+    from jasper.active_speaker.tune.base import candidate_from_design_draft
+    from jasper.active_speaker.capture import door
+    from jasper.active_speaker.plan.speaker_inputs import measurement_role_channels
+    from jasper.active_speaker.declaration.draft import load_design_draft
+    from jasper.active_speaker.tune.compile import compile_tuning_graph, load_tuning_declaration
     from jasper.web import sound_active_speaker as web
 
     topology, cam = commissioning_box
@@ -79,7 +80,7 @@ async def test_accepted_candidate_can_compile_without_a_banked_candidate_id(monk
     assert Path(cam.path).read_text() == graph.graph_yaml()
     assert baseline_profile.load_applied_baseline_profile_state()["source"]["measured_candidate_fingerprint"] == candidate.fingerprint
     graph.select_scope("drivers")
-    from jasper.active_speaker.measurement_emit import emit_measurement_graph
+    from jasper.active_speaker.tune.compile import emit_measurement_graph
     assert graph.graph_yaml() == emit_measurement_graph(profile)
     lookup.assert_not_called()
 
@@ -120,7 +121,7 @@ def test_commissioning_review_compiles_without_writing_the_config(commissioning_
     ("validation", "baseline_config_validation_failed"),
 ])
 async def test_commissioning_uses_current_draft_and_checks_protection_before_loading(tmp_path, monkeypatch, commissioning_box, change, code):
-    from jasper.active_speaker import baseline_profile
+    from jasper.active_speaker.tune import applied as baseline_profile
     from jasper.camilla.apply import CamillaConfigValidationResult, ValidationStatus
     from jasper.web import correction_crossover_v2_apply as apply_host
     from jasper.web import sound_active_speaker as web
@@ -160,8 +161,8 @@ async def test_commissioning_uses_current_draft_and_checks_protection_before_loa
 ])
 async def test_commissioning_and_declaration_refuse_unusable_routes(monkeypatch, commissioning_box, route, code):
     from dataclasses import replace
-    from jasper.active_speaker import playback_route
-    from jasper.active_speaker.measurement_emit import load_tuning_declaration, MeasurementGraphRefused
+    from jasper.active_speaker.graph import output_route as playback_route
+    from jasper.active_speaker.tune.compile import load_tuning_declaration, MeasurementGraphRefused
     from jasper.web import sound_active_speaker as web
 
     topology, cam = commissioning_box
@@ -198,11 +199,11 @@ async def test_commissioning_and_declaration_refuse_unusable_routes(monkeypatch,
 ])
 @pytest.mark.parametrize("phase", ["review", "apply_preflight"])
 async def test_commissioning_maps_composer_refusals(monkeypatch, commissioning_box, error_kind, code, phase):
-    from jasper.active_speaker import measurement_emit
+    from jasper.active_speaker.tune import compile as measurement_emit
     from jasper.web import correction_crossover_v2_apply as apply_host
-    from jasper.active_speaker.candidate_bank import CandidateBankRefusal
-    from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverCandidateError
-    from jasper.active_speaker.profile import ActiveSpeakerConfigError
+    from jasper.active_speaker.tune.bank import CandidateBankRefusal
+    from jasper.active_speaker.tune.candidate import MeasuredCrossoverCandidateError
+    from jasper.active_speaker.declaration.preset import ActiveSpeakerConfigError
     from jasper.web import sound_active_speaker as web
 
     _, cam = commissioning_box
@@ -228,7 +229,7 @@ async def test_commissioning_maps_composer_refusals(monkeypatch, commissioning_b
 
 @pytest.mark.parametrize("outcome", ["applied", "apply_failed"])
 async def test_commissioning_records_apply_outcomes(tmp_path, monkeypatch, caplog, commissioning_box, outcome):
-    from jasper.active_speaker import baseline_profile
+    from jasper.active_speaker.tune import applied as baseline_profile
     from jasper.web import sound_active_speaker as web
     from tests._log_events import event_fields
 

@@ -98,7 +98,7 @@ def _jts_ring_probe_wire(pcm: str) -> tuple[int, str] | None:
     declaration).
 
     From the conf.d block itself, NOT from
-    :func:`~jasper.route.ring_wire.resolve_ring_wire`: the ioplug advertises exactly
+    :func:`~jasper.active_speaker.graph.ring_wire.resolve_ring_wire`: the ioplug advertises exactly
     what the file on disk declares as its hw_params constraint. An absent
     ``format``/``channels`` key means the ioplug default, which both parsers encode.
     """
@@ -190,7 +190,7 @@ def _transport_park_snapshot() -> dict[str, Any]:
 def requires_roleful_graph() -> bool:
     """Does the saved topology need a per-driver (crossover) graph? Fail-soft to
     False, because it picks a remedy and never gates anything."""
-    from jasper.active_speaker.output_contract import classify_output_contract
+    from jasper.active_speaker.graph.output_contract import classify_output_contract
     from jasper.output.topology import OutputTopologyError
 
     try:
@@ -207,7 +207,7 @@ def _transport_remedy() -> str:
     A roleful box is never pointed at the stereo ring: it carries a full-range
     program, and every active emitter refuses that device.
     """
-    from jasper.active_speaker.playback_route import (
+    from jasper.active_speaker.graph.output_route import (
         ActiveLaneCapabilityGap,
         UnrecognizedDacProfile,
         active_lane_capability_gap,
@@ -485,7 +485,7 @@ def check_ring_platform_assets() -> CheckResult:
 def _resolved_ring_wire():
     """The ring wire an arm would render, or None when evidence is unavailable."""
     try:
-        from jasper.route.ring_wire import resolve_ring_wire
+        from jasper.active_speaker.graph.ring_wire import resolve_ring_wire
 
         wire = resolve_ring_wire(evidence.saved_topology_for_wire())
     except (ImportError, OSError):

@@ -83,8 +83,8 @@ async def apply_bonded_leader_config(
     /sound), and the member policy supplies the pipe sink.
     """
     from jasper.camilla.apply import apply_dsp_config
-    from jasper.sound.camilla_yaml import BASE_CONFIG_PATH
-    from jasper.sound.graph_carrier import carrier_for_loaded_config
+    from jasper.active_speaker.graph.emit.flat import BASE_CONFIG_PATH
+    from jasper.active_speaker.tune.apply.carrier import carrier_for_loaded_config
     from jasper.sound.profile import load_profile
     from jasper.sound.settings import load_sound_settings, output_trim_db
 
@@ -143,7 +143,7 @@ async def restore_solo_config(*, camilla_factory=role_stash.camilla) -> str | No
     (stash kept; the next reconcile retries).
     """
     from jasper.camilla.apply import apply_dsp_config
-    from jasper.sound.camilla_yaml import (
+    from jasper.active_speaker.graph.emit.flat import (
         FlatChannelPlan,
         emit_sound_config,
         extract_room_peqs_from_config,
@@ -246,7 +246,7 @@ def active_leader_pipe_path() -> str:
     ``""``. The producer-liveness signal for runtime health, never a mirror of env intent:
     CamillaDSP's own statefile names the loaded config. Any read failure resolves to
     ``""`` (degraded, fail visible)."""
-    from jasper.active_speaker.environment import read_camilla_statefile_config_path
+    from jasper.active_speaker.graph.proof.loaded_graph import read_camilla_statefile_config_path
 
     devices = read_camilla_devices_config(read_camilla_statefile_config_path()) or {}
     return SNAPFIFO if devices_playback_is_pipe(devices, SNAPFIFO) else ""

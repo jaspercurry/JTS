@@ -37,7 +37,7 @@ limit. An estimate must remain an estimate, never a manufactured datasheet fact.
 A corner at the declared low limit is allowed when its slope condition is met.
 [ADR-0227](adr/0227-owner-rulings-the-prose-pass-surfaced.md) records the current
 rule; the declaration and its consumers live in
-[driver_protection.py](../jasper/active_speaker/driver_protection.py).
+[driver_protection.py](../jasper/active_speaker/declaration/driver_protection.py).
 
 **Decision 10 — the blend belongs to the sum.** A solo driver's magnitude does
 not identify the cause of a dip made by two drivers. The
@@ -51,7 +51,7 @@ A simulated improvement is a prediction until a suitable capture tests it.
 ## Layer 1a concretely
 
 The default fitter in
-[linearization_fit.py](../jasper/active_speaker/linearization_fit.py) uses
+[drivers/fit.py](../jasper/active_speaker/drivers/fit.py) uses
 measured response and the correction envelope below to propose driver EQ. Its
 selection policy is one tool. It does not define every experiment an external
 prescriber may author. Missing classification, a sparse pose set, or uncertain
@@ -64,7 +64,7 @@ the measured case; it does not impose a new fixed campaign on all speakers.
 
 ### The correction envelope
 
-[linearization_envelope.py](../jasper/active_speaker/linearization_envelope.py)
+[drivers/envelope.py](../jasper/active_speaker/drivers/envelope.py)
 owns the fitter's per-frequency allowance. Its terms combine microphone trust,
 repeat agreement, and optional spatial exclusion. The smallest allowance limits
 the fit. Driver class and position spread are disclosures for the prescriber.
@@ -130,7 +130,7 @@ There are three different ways to address a crossover-region feature:
 1. Per-driver EQ changes the driver's own useful-band response. Its solo fit
    cannot decide how two branches interfere.
 2. Summed blend correction acts on the measured combined response.
-   [blend_prescription.py](../jasper/active_speaker/crossover_v2/blend_prescription.py)
+   [blend_prescription.py](../jasper/active_speaker/crossover/blend_prescription.py)
    reads the cuts that a document prescribes; it takes no boost.
 3. Relative trim, delay, polarity, and crossover choices change how the drivers
    combine. A dip caused by cancellation may call for one of these changes
@@ -154,7 +154,7 @@ There is no prescribed number of rounds or compulsory classifier pass.
 
 ## Measurement geometry and composition
 
-[measurement_programs.py](../jasper/active_speaker/measurement_programs.py)
+[plan/programs.py](../jasper/active_speaker/plan/programs.py)
 owns supported programs. Use `jts-tune plan --program <program>` to inspect preflight
 and the schedule. Same-pose repeats estimate repeatability;
 distinct angles test spatial behaviour. Increasing one cannot replace the other.
@@ -164,7 +164,7 @@ DAC do not acquire a shared sample clock merely by sharing a computer. Timing
 claims need the evidence the analysis requires. Room measures through the same
 wired microphone, as a layer of the one toolbox (ADR-0259).
 
-The [measurement door](../jasper/active_speaker/crossover_v2/door.py) holds the fader
+The [measurement door](../jasper/active_speaker/capture/door.py) holds the fader
 and the graph for a run. Domain tools retain analysis, fitting, and application policy.
 Layer separation does not require a second capture host or an automatic phase
 machine.
@@ -178,7 +178,7 @@ the default fitter's confidence policy, not universal permission to experiment.
 
 ### Cold-start priors
 
-The microphone and driver-class tables live in `linearization_envelope.py`.
+The microphone and driver-class tables live in `drivers/envelope.py`.
 They are heuristics for a first proposal. Measured repeatability and spatial
 coverage retain their separate meaning; a repeated systematic error can look
 stable. Do not copy the tables into another operating guide.

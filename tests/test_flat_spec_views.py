@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for jasper.active_speaker.flat_spec_views."""
+"""Tests for jasper.active_speaker.drivers.off_axis."""
 from __future__ import annotations
 
 import json
@@ -11,7 +11,7 @@ import math
 import numpy as np
 import pytest
 
-from jasper.active_speaker.flat_spec_views import DirectivityTable, PositionCurve, directivity_table
+from jasper.active_speaker.drivers.off_axis import DirectivityTable, PositionCurve, directivity_table
 
 ONAX = "onax"
 OFFAX = "offax"

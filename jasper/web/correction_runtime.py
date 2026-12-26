@@ -47,10 +47,10 @@ class BadRequest(ValueError):
 def refusal_envelope(
     exc: BaseException | None = None, *, code: str | None = None, message: str | None = None,
 ) -> dict[str, Any]:
-    from jasper.active_speaker.crossover_v2.refusal_copy import (  # lazy: numpy import cost
+    from jasper.active_speaker.refusals import (  # lazy: numpy import cost
         CrossoverV2Refused, refusal_copy_for,
     )
-    from jasper.active_speaker.program_failure import classify_program_failure  # lazy: numpy import cost
+    from jasper.active_speaker.capture.failures import classify_program_failure  # lazy: numpy import cost
 
     if exc is not None:
         code = getattr(exc, "code", None) or getattr(exc, "reason", None)

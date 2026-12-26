@@ -11,10 +11,10 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from jasper.active_speaker.crossover_v2.room_analysis import median_features
-from jasper.active_speaker.crossover_v2.room_prescription import read_room_median
-from jasper.active_speaker.crossover_v2.round_inputs import RoundInputs, RoundSetRefused, round_inputs
-from jasper.active_speaker.round_view_builders import room_payload, REFUSE_NO_SEAT_TAKES as REFUSE_NO_SEAT_TAKES
+from jasper.active_speaker.room.analysis import median_features
+from jasper.active_speaker.room.prescription import read_room_median
+from jasper.active_speaker.takes.round_inputs import RoundInputs, RoundSetRefused, round_inputs
+from jasper.active_speaker.rounds.view_builders import room_payload, REFUSE_NO_SEAT_TAKES as REFUSE_NO_SEAT_TAKES
 from jasper.cli._refusal import EXIT_UNREADABLE, StageFailed, stage
 
 from ._common import (

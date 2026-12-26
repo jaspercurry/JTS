@@ -888,9 +888,7 @@ def check_crossover_unit_installed() -> CheckResult:
 
     # Only a box that runs a per-driver crossover needs camilla#2; a passive
     # leader skips.
-    from ...active_speaker.output_contract import (
-        active_topology_requires_roleful_graph,
-    )
+    from jasper.active_speaker.graph.output_contract import active_topology_requires_roleful_graph
 
     try:
         topology = evidence.output_topology_strict()

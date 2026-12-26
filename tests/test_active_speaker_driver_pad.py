@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import pytest
 
-from jasper.active_speaker.driver_pad import (
+from jasper.active_speaker.declaration.driver_pad import (
     PAD_KINDS,
     DriverPadError,
     effective_sensitivity_db,
@@ -254,7 +254,7 @@ def test_effective_sensitivity_db_ignores_a_malformed_attenuation():
 @pytest.mark.parametrize("source,expected", [(None, -10.0), ("operator_pinned", -10.0),
     ("research_estimate", -22.2), ("sensitivity_estimate", -22.2)])
 def test_declared_trims_refresh_estimates_and_keep_explicit_values(source, expected):
-    from jasper.active_speaker.level_trim import declared_driver_gains
+    from jasper.active_speaker.declaration.level_trim import declared_driver_gains
 
     drivers = {"woofer": {"sensitivity_db_2v83_1m": 83.3}, "tweeter": {
         "sensitivity_db_2v83_1m": 108.5, "pad": {"attenuation_db": -3.0},

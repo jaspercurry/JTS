@@ -22,44 +22,40 @@ import pytest
 pytestmark = pytest.mark.usefixtures("isolated_candidate_bank")
 import yaml
 
-from jasper.active_speaker.commissioning_admission import (
+from jasper.active_speaker.graph.running_graph import (
     ActiveCommissioningAdmissionError,
     running_graph_fingerprint,
 )
-from jasper.active_speaker.crossover_v2.measure_spec import (
-    CANDIDATE_SCOPES,
-    GRAPH_SCOPES,
-    MeasureSpec,
+from jasper.active_speaker.plan.spec import CANDIDATE_SCOPES, GRAPH_SCOPES, MeasureSpec
+from jasper.active_speaker.graph.branch_chain import crossover_response_complex
+from jasper.active_speaker.declaration.crossover_section import CrossoverSection
+from jasper.active_speaker.graph.names import driver_baseline_gain_name
+from jasper.active_speaker.crossover.analysis_priors import configured_crossover_transfers
+from jasper.active_speaker.crossover.summed_alignment import reference_from_graph
+from jasper.active_speaker.capture.standing_graph import tuning_scope_fingerprint
+from jasper.active_speaker.tune.base import candidate_from_applied_profile
+from jasper.active_speaker.run import stops as ac
+from jasper.active_speaker.tune import base as candidate_parts
+from jasper.active_speaker.plan import programs as mp
+from jasper.active_speaker.tune.bank import (
+    CandidateBankRefusal, find_banked_candidate, load_candidate_artifact,
+    publish_authored_candidate,
 )
-from jasper.active_speaker.branch_chain import crossover_response_complex
-from jasper.active_speaker.crossover_section import CrossoverSection
-from jasper.active_speaker.camilla_names import driver_baseline_gain_name
-from jasper.active_speaker.crossover_v2.priors import configured_crossover_transfers
-from jasper.active_speaker.crossover_v2.summed_alignment import reference_from_graph
-from jasper.active_speaker.crossover_v2.tuning_scope import tuning_scope_fingerprint
-from jasper.active_speaker.candidate_parts import candidate_from_applied_profile
-from jasper.active_speaker import angle_capture as ac, candidate_parts, measurement_programs as mp
-from jasper.active_speaker.candidate_bank import (
-    CandidateBankRefusal, find_banked_candidate, load_candidate_artifact, publish_authored_candidate,
+from jasper.active_speaker.refusals import REASON_REGISTRY
+from jasper.active_speaker.tune.compile import (
+    MeasurementGraphProfile, MeasurementGraphRefused, compile_tuning_graph,
+    measurement_graph_evidence, timing_candidate,
 )
-from jasper.active_speaker.crossover_v2.refusal_copy import REASON_REGISTRY
-from jasper.active_speaker.measurement_emit import (
-    MeasurementGraphProfile,
-    MeasurementGraphRefused,
-    compile_tuning_graph, measurement_graph_evidence, timing_candidate,
+from jasper.active_speaker.tune.candidate import (
+    MeasuredCrossoverAlignment, MeasuredCrossoverCandidate, MeasuredCrossoverCandidateError,
+    compile_candidate_config, candidate_room_peqs, driver_corrections, effective_preset,
+    prove_candidate_config,
 )
-from jasper.active_speaker.measured_crossover_candidate import (
-    MeasuredCrossoverAlignment,
-    MeasuredCrossoverCandidate,
-    MeasuredCrossoverCandidateError,
-    compile_candidate_config,
-    candidate_room_peqs, driver_corrections, effective_preset, prove_candidate_config,
-)
-from jasper.active_speaker.profile import ActiveSpeakerPreset
+from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset
 from jasper.platform.biquad import FilterSpec
 from jasper.camilla.emit import emit_gain_filter
 from jasper.camilla.stereo_prefix import emit_filter_spec
-from jasper.sound.camilla_yaml import extract_room_peqs_from_config_text
+from jasper.active_speaker.graph.emit.flat import extract_room_peqs_from_config_text
 from jasper.sound.profile import (
     CURVE_PRESETS,
     MAX_PARAMETRIC_BANDS,
@@ -388,7 +384,7 @@ def test_trial_plays_composed_layers_independent_of_the_applied_profile(tuning_p
             entry["gain"] = -1.0
     applied = _saved_tuning(tuning_profile)
     applied["recomposition_snapshot"]["room_correction"] = applied_room
-    monkeypatch.setattr("jasper.active_speaker.baseline_profile.load_applied_baseline_profile_state", lambda: applied)
+    monkeypatch.setattr("jasper.active_speaker.tune.applied.load_applied_baseline_profile_state", lambda: applied)
     text = compile_tuning_graph(tuning_profile, candidate=candidate)
     expected = compile_candidate_config(candidate, playback_device=tuning_profile.playback_device,
                                         room_peqs=candidate_room_peqs(candidate))
@@ -398,7 +394,7 @@ def test_trial_plays_composed_layers_independent_of_the_applied_profile(tuning_p
 
 @pytest.mark.parametrize("scope", sorted(CANDIDATE_SCOPES))
 def test_an_unprovable_composed_graph_refuses_before_play(tuning_profile, monkeypatch, scope):
-    from jasper.active_speaker import measurement_emit
+    from jasper.active_speaker.tune import compile as measurement_emit
 
     candidate = replace(_room_candidate(tuning_profile), bass_extension=BASS_EXTENSION)
     graph = yaml.safe_load(compile_tuning_graph(tuning_profile, candidate=candidate))
@@ -470,7 +466,7 @@ def test_an_authored_file_that_no_longer_loads_is_rewritten(tuning_profile, monk
     assert load_candidate_artifact(path) is None
     monkeypatch.setattr(candidate_parts, "load_output_topology_strict", lambda: topology)
     monkeypatch.setattr(candidate_parts, "load_applied_baseline_profile_state", lambda: None)
-    monkeypatch.setattr("jasper.active_speaker.candidate_parts.load_design_draft", lambda **kw: draft)
+    monkeypatch.setattr("jasper.active_speaker.tune.base.load_design_draft", lambda **kw: draft)
 
     assert candidate_parts.baseline_candidate_id() == candidate.fingerprint
     reopened = load_candidate_artifact(path)

@@ -12,16 +12,16 @@ from pathlib import Path
 from typing import Any, Callable
 
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
-from jasper.active_speaker.bass_fit import bass_enclosures
-from jasper.active_speaker.crossover_v2.round_inputs import (
-    PACKET_FILENAME, ROUND_INPUT_ERRORS, RoundInputs, banked_packet, read_banked_round, read_run_manifest, round_inputs,
-    with_records,
+from jasper.active_speaker.bass.fit import bass_enclosures
+from jasper.active_speaker.takes.round_inputs import (
+    PACKET_FILENAME, ROUND_INPUT_ERRORS, RoundInputs, banked_packet, read_banked_round,
+    read_run_manifest, round_inputs, with_records,
 )
-from jasper.active_speaker.measurement_programs import PURPOSE_SPEAKER
-from jasper.active_speaker.round_bank import REASON_ROUND_NOT_FOUND
-from jasper.active_speaker.round_facts import STAGES, StageNotHeld, held_stages, round_facts
-from jasper.active_speaker.round_view_artifacts import view_rows
-from jasper.active_speaker.run_manifest import RoundSetRefused, view_sets
+from jasper.active_speaker.plan.programs import PURPOSE_SPEAKER
+from jasper.active_speaker.rounds.bank import REASON_ROUND_NOT_FOUND
+from jasper.active_speaker.rounds.facts import STAGES, StageNotHeld, held_stages, round_facts
+from jasper.active_speaker.diagnosis.view_catalog import view_rows
+from jasper.active_speaker.takes.manifest import RoundSetRefused, view_sets
 from jasper.active_speaker.tuning_calls import TUNE
 from jasper.audio_measurement.evidence_reasons import EVIDENCE_NOT_BANKED, REASON_UNREADABLE
 from jasper.platform.atomic_io import read_json_mapping

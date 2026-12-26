@@ -10,7 +10,7 @@ import math
 
 import pytest
 
-from jasper.audio_measurement import design_axis
+from jasper.audio_measurement.geometry import design_axis
 
 
 @pytest.mark.parametrize(

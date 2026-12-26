@@ -9,8 +9,8 @@ from __future__ import annotations
 import json
 import pytest
 
-from jasper.active_speaker.design_draft import load_design_draft, save_design_draft
-from jasper.active_speaker.driver_protection import (
+from jasper.active_speaker.declaration.draft import load_design_draft, save_design_draft
+from jasper.active_speaker.declaration.driver_protection import (
     LOW_LIMIT_DECLARED,
     LOW_LIMIT_PLAUSIBILITY_FACTOR,
     LOW_LIMIT_STYLE_DEFAULT,
@@ -22,7 +22,7 @@ from jasper.active_speaker.driver_protection import (
     driver_protection_profile,
     resolve_driver_low_limit,
 )
-from jasper.active_speaker.driver_safety import DriverSafetyProfileError, build_driver_research_context
+from jasper.active_speaker.declaration.driver_safety import DriverSafetyProfileError, build_driver_research_context
 from tests.active_speaker_fixtures import mono_output_topology
 from tests.test_active_speaker_driver_safety import _manual_settings, _operator_inputs, _research_result
 

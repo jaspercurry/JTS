@@ -24,7 +24,7 @@ from jasper.multiroom.state import (
     read_grouping_state,
 )
 from jasper.platform import systemd_probe
-from jasper.sound.camilla_yaml import emit_sound_config
+from jasper.active_speaker.graph.emit.flat import emit_sound_config
 from jasper.sound.profile import SoundProfile
 
 SNAPSERVER = "jasper-snapserver.service"

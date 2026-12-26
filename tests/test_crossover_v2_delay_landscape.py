@@ -8,15 +8,15 @@ from typing import Any
 import numpy as np
 import pytest
 
-from jasper.audio_measurement.analysis import MIN_SHOULDER_SAMPLES
-from jasper.active_speaker.crossover_v2.delay_landscape import (
+from jasper.audio_measurement.response.magnitude import MIN_SHOULDER_SAMPLES
+from jasper.active_speaker.crossover.delay_landscape import (
     REFUSAL_FC_OUTSIDE_OVERLAP,
     REFUSAL_SHOULDER_RUN_UP,
     DelayLandscapeError,
     compute_landscape,
     predicted_null_depth_db,
 )
-from jasper.active_speaker.delay_sweep import sweep_spec
+from jasper.active_speaker.crossover.delay_sweep import sweep_spec
 
 #: A null deep enough to read an offset from, dB re the shoulder mean.
 _DEEP_NULL_DB = 20.0

@@ -209,8 +209,8 @@ def test_voice_daemon_import_does_not_require_declared_leaf_dependencies() -> No
             "jasper.control.server",
             (
                 "dbus_next",
-                "jasper.active_speaker.baseline_profile",
-                "jasper.active_speaker.design_draft",
+                "jasper.active_speaker.tune.applied",
+                "jasper.active_speaker.declaration.draft",
                 "jasper.multiroom.reconcile",
                 "numpy",
                 "scipy",
@@ -242,17 +242,17 @@ def test_voice_daemon_import_does_not_require_declared_leaf_dependencies() -> No
         # The Sound page's /state and the correction wizard's measurements page
         # read stored tuning records; the program analysis is scipy.
         pytest.param(
-            "jasper.active_speaker.applied_tune",
+            "jasper.active_speaker.tune.review",
             ("scipy", "jasper.audio_measurement.program_analysis"), id="sound-state",
         ),
         pytest.param(
-            "jasper.active_speaker.measurement_document",
+            "jasper.active_speaker.rounds.measurement_document",
             ("scipy", "jasper.audio_measurement.program_analysis"), id="measurements-page",
         ),
         # crossover_v2's package init re-exports only this module, and
         # measure_spec copies its vocabulary, because it is the light one.
         pytest.param(
-            "jasper.active_speaker.crossover_v2.contracts", ("numpy",),
+            "jasper.active_speaker.plan.vocabulary", ("numpy",),
             id="crossover-v2-contracts",
         ),
     ],

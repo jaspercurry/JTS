@@ -11,7 +11,7 @@ import subprocess
 from dataclasses import dataclass, replace
 from typing import Any
 
-from ...active_speaker.setup_status import read_active_speaker_setup_status
+from jasper.active_speaker.tune.apply.status import read_active_speaker_setup_status
 from jasper.platform.atomic_io import locked_update_env_file
 from jasper.platform.env_load import GROUPING_ENV_FILE
 from jasper.platform.log_event import log_event

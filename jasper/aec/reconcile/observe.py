@@ -12,7 +12,7 @@ from pathlib import Path
 from collections.abc import Mapping
 
 from jasper.accessories.mic_env import read_accessory_mic_sources
-from jasper.audio_measurement.mic_identity import measurement_mic_usb_ids, read_card_usb_id
+from jasper.audio_measurement.mic.identity import measurement_mic_usb_ids, read_card_usb_id
 from jasper.mics import xvf3800
 
 

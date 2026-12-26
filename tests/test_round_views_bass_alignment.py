@@ -12,11 +12,11 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from jasper.active_speaker.bass_fit import bass_alignment, take_alignment
-from jasper.active_speaker.measurement_bass import qualified_bands
-from jasper.audio_measurement.band_ladders import BASS_BANDS_HZ
-from jasper.audio_measurement.quality_model import DRIVER
-from jasper.audio_measurement.trusted_band import TrustedBand
+from jasper.active_speaker.bass.fit import bass_alignment, take_alignment
+from jasper.active_speaker.bass.evidence import qualified_bands
+from jasper.audio_measurement.response.band_ladders import BASS_BANDS_HZ
+from jasper.audio_measurement.response.quality_model import DRIVER
+from jasper.audio_measurement.geometry.trusted_band import TrustedBand
 from jasper.cli import round_views
 from jasper.cli import tune
 from tests.run_manifest_fixture import write_manifest

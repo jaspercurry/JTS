@@ -1,0 +1,196 @@
+# SPDX-FileCopyrightText: 2026 Jasper Curry
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""Route raw records and the live run manifest into a commissioning bundle.
+
+Raw evidence is write-once; the manifest is an atomic snapshot. Record ids are
+store-relative paths (ADR-0198). Store errors propagate to the host.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from dataclasses import dataclass
+from typing import Any, Callable, Mapping
+
+from jasper.active_speaker.tune.apply.restore_wait import resilient_restore
+from jasper.audio_measurement.bundles import record_artifact
+from jasper.platform.log_event import log_event
+
+from .evidence_store import CommissioningEvidenceStore
+from .manifest import RUN_MANIFEST_KIND, RUN_MANIFEST_FILENAME
+from ..tune.candidate import CANDIDATE_KIND, MeasuredCrossoverCandidate
+from ..plan.vocabulary import MEASURE_KIND_KEY, MEASURE_KINDS, POSITION_EVIDENCE_KIND
+
+__all__ = [
+    "BankedRecordStore",
+]
+
+logger = logging.getLogger(__name__)
+
+_SCHEMA_VERSION = 4
+#: The keys the STORE owns on an enveloped record. A record that arrives
+#: carrying one is refused rather than overwritten.
+_ENVELOPE_KEYS = ("schema_version", "capture_session_id")
+
+
+@dataclass(frozen=True)
+class _Route:
+    """Path, envelope and publication policy for one artifact kind."""
+
+    relative_path: Callable[[str, Mapping[str, Any]], str]
+    enveloped: bool
+    live: bool = False
+    verify: Callable[[Mapping[str, Any], Mapping[str, Any]], None] | None = None
+
+
+def _round_dir(capture_session_id: str) -> str:
+    return f"crossover_v2/{capture_session_id}"
+
+
+def _verify_candidate(
+    written: Mapping[str, Any], reopened: Mapping[str, Any],
+) -> None:
+    """A candidate must survive exact reopen."""
+    if MeasuredCrossoverCandidate.from_mapping(
+        reopened
+    ).fingerprint != written.get("fingerprint"):
+        raise RuntimeError("published measured candidate changed on exact readback")
+
+
+def _required(record: Mapping[str, Any], field: str) -> str:
+    value = str(record.get(field) or "")
+    if not value:
+        raise ValueError(
+            f"a banked {_discriminator(record)!r} record needs {field}"
+        )
+    return value
+
+
+_ROUTES: dict[str, _Route] = {
+    RUN_MANIFEST_KIND: _Route(
+        lambda capture, _r: f"{_round_dir(capture)}/{RUN_MANIFEST_FILENAME}",
+        enveloped=False, live=True,
+    ),
+    # ``take_id`` is REQUIRED and never re-minted here: a geometry retake
+    # reuses its position id, so two takes would collide on one path.
+    POSITION_EVIDENCE_KIND: _Route(
+        lambda capture, r: (
+            f"{_round_dir(capture)}/positions/{_required(r, 'take_id')}.json"
+        ),
+        enveloped=True,
+    ),
+    CANDIDATE_KIND: _Route(
+        lambda capture, _r: f"{_round_dir(capture)}/candidate.json",
+        enveloped=False,
+        verify=_verify_candidate,
+    ),
+}
+
+
+def _measure_kind(record: Mapping[str, Any]) -> str | None:
+    """This record's MEASUREMENT kind under either spelling, or ``None``.
+
+    ``None`` means not a capture record; ``""`` means an unstated measurement kind.
+    """
+    kind = record.get("kind")
+    if isinstance(kind, str) and kind in MEASURE_KINDS:
+        return kind
+    if MEASURE_KIND_KEY in record:
+        return str(record.get(MEASURE_KIND_KEY) or "")
+    return None
+
+
+def _classify(record: Mapping[str, Any]) -> tuple[str | None, str]:
+    """This record's measurement kind, and the artifact kind that routes it. A
+    capture names its MEASUREMENT kind only; the artifact kind is the store's to
+    supply."""
+    measure = _measure_kind(record)
+    if measure is not None:
+        return measure, POSITION_EVIDENCE_KIND
+    return None, str(record.get("kind") or record.get("schema") or "")
+
+
+def _discriminator(record: Mapping[str, Any]) -> str:
+    return _classify(record)[1]
+
+
+@dataclass(frozen=True)
+class BankedRecordStore:
+    """:class:`~jasper.active_speaker.capture.seams.RecordStore` over the evidence bundle.
+
+    Keyed on ``capture_session_id``, not the bundle id: every reader globs
+    ``evidence/v1/artifacts/crossover_v2/{capture}/…`` and
+    ``evidence_packet.round_artifact_dir`` reports that directory's name AS the
+    capture id.
+    """
+
+    evidence: CommissioningEvidenceStore
+    capture_session_id: str
+
+    async def bank(self, record: Mapping[str, Any]) -> str:
+        """Publish a raw record once, or atomically update the run manifest."""
+        measure, discriminator = _classify(record)
+        route = self._route(discriminator)
+        relative = route.relative_path(self.capture_session_id, record)
+        payload = self._payload(record, route, discriminator, measure)
+        size = await resilient_restore(asyncio.to_thread(self._publish, relative, payload, route))
+        log_event(logger, "active_speaker.record_banked", kind=discriminator, path=relative,
+                  live=route.live, bytes=size)
+        return relative
+
+    def _route(self, discriminator: str) -> _Route:
+        route = _ROUTES.get(discriminator)
+        if route is None:
+            raise ValueError(
+                f"no banked artifact kind for record {discriminator!r}"
+            )
+        return route
+
+    def _payload(
+        self,
+        record: Mapping[str, Any],
+        route: _Route,
+        discriminator: str,
+        measure: str | None,
+    ) -> Mapping[str, Any]:
+        if not route.enveloped:
+            return dict(record)
+        owned = [key for key in _ENVELOPE_KEYS if key in record]
+        if owned:
+            raise ValueError(
+                f"a banked {discriminator!r} record must not carry "
+                f"{owned} — the store writes those and takes them back off"
+            )
+        payload = {
+            key: value for key, value in record.items()
+            if key not in ("kind", MEASURE_KIND_KEY)
+        }
+        if measure is not None:
+            payload[MEASURE_KIND_KEY] = measure
+        return {
+            "schema_version": _SCHEMA_VERSION,
+            "kind": discriminator,
+            "capture_session_id": self.capture_session_id,
+            **payload,
+        }
+
+    def _publish(
+        self, relative: str, payload: Mapping[str, Any], route: _Route,
+    ) -> int:
+        if route.live:
+            return self.evidence.write_live(relative, payload)
+        artifact = self.evidence.publish_json_artifact(relative, payload)
+        if _measure_kind(payload) is not None and payload.get("wav_path"):
+            record_artifact(
+                self.evidence.bundle_dir, artifact.relative_path,
+                kind=POSITION_EVIDENCE_KIND, dependencies=(str(payload["wav_path"]),),
+            )
+        if route.verify is not None:
+            # The PAYLOAD, not the record it came from: a route's verify asks
+            # whether what was written comes back, and the store owns keys the
+            # caller supplied.
+            route.verify(payload, self.evidence.reopen_json_artifact(artifact))
+        return artifact.byte_size

@@ -177,10 +177,10 @@ def test_parked_null_sink_is_a_noop_and_matches_the_python_constant(tmp_path):
     the Python emitter (``PARKED_SINK_PATH``) and this guard's own label
     branch.
     """
-    from jasper.active_speaker.camilla_yaml.emit_parked import PARKED_SINK_PATH
+    from jasper.active_speaker.graph.emit.parked import PARKED_SINK_PATH
 
     # `_pipe_config` takes a Path, and Path() NORMALIZES; the emitter does not
-    # (camilla_yaml.py interpolates the raw constant: `filename:
+    # (graph.emit.flat interpolates the raw constant: `filename:
     # "{PARKED_SINK_PATH}"`). Without this line a drift to e.g. "/dev//null"
     # would keep this test green while production wrote bytes the guard's
     # branch no longer matches — measured, and the one gap in the pin (#2164).

@@ -31,7 +31,7 @@ def _isolate_base_jasper_env(tmp_path, monkeypatch):
 def _wide_wire(monkeypatch):
     """Resolve a wire that renders a conf.d field a pre-ring-v2 ioplug refuses."""
     import jasper.fanin.coupling as fc
-    import jasper.route.ring_wire as ring_wire
+    import jasper.active_speaker.graph.ring_wire as ring_wire
 
     monkeypatch.setattr(
         ring_wire,
@@ -344,7 +344,7 @@ def test_wire_gate_holds_the_active_ring_to_its_OWN_width_not_ring_bs(
         RING_ACTIVE_PLAYBACK_DEVICE,
         RING_WIRE_FORMAT_WIDE,
     )
-    from jasper.route.ring_wire import resolve_ring_wire
+    from jasper.active_speaker.graph.ring_wire import resolve_ring_wire
 
     monkeypatch.setattr(ra, "RING_CONF_D", str(SHIPPED_RING_CONF_D))
     monkeypatch.setattr(

@@ -17,11 +17,8 @@ from typing import Any
 
 # Numpy-free, so `models` and the label default cost nothing to import; `calibration` pulls
 # numpy, so everything else here imports it lazily.
-from jasper.audio_measurement.mic_identity import (
-    DEFAULT_SIGN_CONVENTION,
-    SUPPORTED_MODELS,
-)
-from jasper.audio_measurement.household_mic import (
+from jasper.audio_measurement.mic.identity import DEFAULT_SIGN_CONVENTION, SUPPORTED_MODELS
+from jasper.audio_measurement.mic.household import (
     household_mic_path,
     read_household_mic,
     resolved_household_mic,
@@ -63,9 +60,7 @@ MAX_UPLOAD_BYTES = 1024 * 1024
 
 
 def _calibration_root() -> Path:
-    from jasper.audio_measurement.calibration import (  # lazy: numpy
-        configured_calibration_root,
-    )
+    from jasper.audio_measurement.mic.calibration import configured_calibration_root  # lazy: numpy
 
     return configured_calibration_root()
 
@@ -152,7 +147,7 @@ def _cmd_fetch(args: argparse.Namespace) -> int:
 
 
 def _cmd_upload(args: argparse.Namespace) -> int:
-    from jasper.audio_measurement.calibration import store_calibration  # lazy: numpy
+    from jasper.audio_measurement.mic.calibration import store_calibration  # lazy: numpy
 
     try:
         size = args.path.stat().st_size

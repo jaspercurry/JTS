@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from jasper.active_speaker.output_contract import (
+from jasper.active_speaker.graph.output_contract import (
     CONTRACT_SUBWOOFER_PRESENT,
     RING_STEREO_PROGRAM_CHANNELS,
     classify_output_contract,

@@ -4,7 +4,7 @@
 
 """The named parks of the one-audio-transport rule: which park a box is in.
 
-Ring eligibility is read from ``jasper.active_speaker.output_contract``, never
+Ring eligibility is read from ``jasper.active_speaker.graph.output_contract``, never
 re-derived here. Topology and env are re-read per call, never from
 ``os.environ``: jasper-control does not restart when a bond forms or
 ``outputd.env`` changes. See ADR-0100, ADR-0178 and ADR-0187; the three
@@ -153,7 +153,7 @@ def _assess(
     topology: "OutputTopology | None",
     env: Mapping[str, str] | None,
 ) -> _Assessment:
-    from ..active_speaker.output_contract import (  # lazy: import cost
+    from jasper.active_speaker.graph.output_contract import (  # lazy: import cost
         CONTRACT_NORMAL_MONO_FULL_RANGE,
         active_ring_channels_for_topology,
         classify_output_contract,

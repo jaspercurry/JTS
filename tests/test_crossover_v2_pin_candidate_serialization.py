@@ -11,11 +11,11 @@ import json
 
 import pytest
 
-from jasper.active_speaker.measured_crossover_candidate import (
+from jasper.active_speaker.tune.candidate import (
     MeasuredCrossoverAlignment,
     MeasuredCrossoverCandidate,
 )
-from jasper.active_speaker.profile import ActiveSpeakerPreset
+from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset
 
 from tests.test_active_speaker_profile import _three_way_preset, _two_way_preset
 

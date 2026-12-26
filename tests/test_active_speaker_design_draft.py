@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from jasper.active_speaker.design_draft import (
+from jasper.active_speaker.declaration.draft import (
     DESIGN_DRAFT_KIND,
     DRIVER_RESEARCH_KIND,
     ActiveSpeakerDesignDraftError,
@@ -18,24 +18,24 @@ from jasper.active_speaker.design_draft import (
     load_design_draft,
     save_design_draft,
 )
-from jasper.active_speaker.design_draft import (
+from jasper.active_speaker.declaration.draft import (
     normalise_driver_research,
     normalise_manual_settings,
     _normalise_candidate,
     design_draft_view,
     declared_driver_spacing_m,
 )
-from jasper.active_speaker.declaration_vocabulary import (
+from jasper.active_speaker.declaration.vocabulary import (
     supported_declaration_filter_types,
     supported_declaration_slopes_db_per_octave,
 )
 from jasper.platform.json_fields import CodedFieldError
-from jasper.active_speaker.driver_pad import DriverPadError
+from jasper.active_speaker.declaration.driver_pad import DriverPadError
 from jasper.output.topology import OutputTopology
-from jasper.active_speaker.installation import installation_evidence, normalise_installation
-from jasper.active_speaker.layout import build_speaker_layout
-from jasper.active_speaker._common import DRIVER_CLASSES
-from jasper.active_speaker.driver_safety import build_driver_research_context
+from jasper.active_speaker.declaration.installation import installation_evidence, normalise_installation
+from jasper.active_speaker.declaration.layout import build_speaker_layout
+from jasper.active_speaker.declaration.driver_fields import DRIVER_CLASSES
+from jasper.active_speaker.declaration.driver_safety import build_driver_research_context
 from tests.active_speaker_fixtures import current_research, mono_output_topology, research_design_draft
 from tests.test_active_speaker_driver_safety import _manual_settings, _operator_inputs, _research_result
 
@@ -180,7 +180,7 @@ def test_save_design_draft_refuses_a_non_finite_number_and_writes_nothing(
     tmp_path: Path, monkeypatch,
 ) -> None:
     """Non-finite stored values fail before the atomic write."""
-    from jasper.active_speaker import design_draft as design_draft_mod
+    from jasper.active_speaker.declaration import draft as design_draft_mod
 
     path = tmp_path / "active_speaker_design_draft.json"
     save_design_draft(_topology(), path=path)

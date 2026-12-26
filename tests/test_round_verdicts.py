@@ -7,11 +7,11 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from jasper.active_speaker.linearization_envelope import DEFAULT_ENVELOPE_GRID_HZ
-from jasper.active_speaker.round_verdicts import common_measured_band, round_verdicts
-from jasper.active_speaker.speaker_fit import design_clouds
+from jasper.active_speaker.drivers.envelope import DEFAULT_ENVELOPE_GRID_HZ
+from jasper.active_speaker.rounds.verdicts import common_measured_band, round_verdicts
+from jasper.active_speaker.drivers.round_fit import design_clouds
 from jasper.audio_measurement.evidence_reasons import REASON_TOO_FEW_POSITIONS
-from jasper.audio_measurement.interference_nulls import feature_position_variance
+from jasper.audio_measurement.response.interference_nulls import feature_position_variance
 from tests.crossover_v2_fixtures import _one_way_preset
 
 

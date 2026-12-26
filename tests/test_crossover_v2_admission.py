@@ -4,7 +4,7 @@
 
 import pytest
 
-from jasper.active_speaker.crossover_v2 import admission
+from jasper.active_speaker.run import retakes as admission
 
 
 @pytest.mark.parametrize("charges", [["speaker"] * 2, ["operator", "speaker"], ["operator"] * 2])

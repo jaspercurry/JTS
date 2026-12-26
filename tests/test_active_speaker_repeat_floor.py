@@ -7,8 +7,8 @@ from __future__ import annotations
 
 import pytest
 
-from jasper.active_speaker.attempts_loop import percentile
-from jasper.active_speaker.repeat_floor import (
+from jasper.active_speaker.takes.repeat_percentiles import percentile
+from jasper.active_speaker.takes.repeat_floor import (
     REPEAT_FLOOR_KIND,
     SCHEMA_VERSION,
     derive_repeat_floor,

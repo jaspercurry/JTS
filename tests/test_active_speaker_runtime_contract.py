@@ -18,27 +18,27 @@ import yaml
 
 from pathlib import Path
 
-from jasper.active_speaker import graph_selector
-from jasper.active_speaker.graph import bass_extension
-from jasper.active_speaker.graph.active_verifier import LINEARIZATION_HEADROOM_UNPROVEN_CODE
-from jasper.active_speaker.camilla_yaml.emit_baseline import emit_active_speaker_baseline_config
-from jasper.active_speaker.camilla_yaml.emit_program_bake import (
+from jasper.active_speaker.tune.apply import select as graph_selector
+from jasper.active_speaker.graph.proof import dynamic_bass as bass_extension
+from jasper.active_speaker.graph.proof.active import LINEARIZATION_HEADROOM_UNPROVEN_CODE
+from jasper.active_speaker.graph.emit.baseline import emit_active_speaker_baseline_config
+from jasper.active_speaker.graph.emit.program_bake import (
     ACTIVE_PROGRAM_BAKE_SOURCE,
     emit_active_speaker_program_bake_config,
 )
-from jasper.active_speaker.profile import ActiveSpeakerConfigError, ActiveSpeakerPreset
-from jasper.active_speaker.camilla_yaml.filters import BASELINE_LIMITER_CLIP_LIMIT_DB
-from jasper.active_speaker.camilla_names import STARTUP_MUTE_GAIN_DB
-from jasper.active_speaker.camilla_names import driver_linearization_shelf_name, driver_linearization_taper_name
-from jasper.active_speaker.environment import (
+from jasper.active_speaker.declaration.preset import ActiveSpeakerConfigError, ActiveSpeakerPreset
+from jasper.active_speaker.graph.emit.filters import BASELINE_LIMITER_CLIP_LIMIT_DB
+from jasper.active_speaker.graph.names import STARTUP_MUTE_GAIN_DB
+from jasper.active_speaker.graph.names import driver_linearization_shelf_name, driver_linearization_taper_name
+from jasper.active_speaker.graph.proof.loaded_graph import (
     CAMILLA_CLASS_ACTIVE_PARKED,
     read_camilla_statefile_config_path,
 )
-from jasper.active_speaker.commission_wiring import resolve_commission_preset
-from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverCandidate
-from jasper.active_speaker.measurement_emit import MeasurementGraphProfile, compile_tuning_graph
+from jasper.active_speaker.declaration.commission_preset import resolve_commission_preset
+from jasper.active_speaker.tune.candidate import MeasuredCrossoverCandidate
+from jasper.active_speaker.tune.compile import MeasurementGraphProfile, compile_tuning_graph
 from jasper.camilla.emit import MONO_SUM_GAIN_DB, mono_sum_sources
-from jasper.active_speaker.output_contract import (
+from jasper.active_speaker.graph.output_contract import (
     ACTIVE_PROGRAM_SOURCE,
     CONTRACT_ACTIVE_MONO_2WAY,
     CONTRACT_ACTIVE_MONO_3WAY,
@@ -50,8 +50,8 @@ from jasper.active_speaker.output_contract import (
     classify_output_contract,
 )
 from jasper.route.outputd_lane import OUTPUTD_ENDPOINT_GRAPH_CLASSIFICATIONS
-from jasper.sound.flat_verifier import FLAT_PROGRAM_GRAPH_NOT_AUTHORIZED, FLAT_PROGRAM_GRAPH_PROTECTED_TWEETER, FLAT_PROGRAM_GRAPH_UNCONFIGURED, flat_program_graph_block
-from jasper.active_speaker.graph_types import (
+from jasper.active_speaker.graph.proof.flat import FLAT_PROGRAM_GRAPH_NOT_AUTHORIZED, FLAT_PROGRAM_GRAPH_PROTECTED_TWEETER, FLAT_PROGRAM_GRAPH_UNCONFIGURED, flat_program_graph_block
+from jasper.active_speaker.graph.proof.verdict import (
     GRAPH_APPROVED_ACTIVE_RUNTIME,
     GRAPH_DRIVER_DOMAIN_BASELINE,
     GRAPH_FLAT_FULL_RANGE,
@@ -59,21 +59,19 @@ from jasper.active_speaker.graph_types import (
     GRAPH_PROGRAM_BAKE_PIPE,
     GRAPH_UNSAFE,
 )
-from jasper.active_speaker.environment import active_graph_is_parked
-from jasper.active_speaker.graph_selector import (
+from jasper.active_speaker.graph.proof.loaded_graph import active_graph_is_parked
+from jasper.active_speaker.tune.apply.select import (
     PARKED_MUTED_STATUS,
     build_parked_muted_graph,
     apply_safe_graph_decision_to_statefile,
     safe_graph_for_current_topology,
 )
-from jasper.active_speaker.graph.bass_extension import (
+from jasper.active_speaker.graph.proof.dynamic_bass import (
     _normalized_graph_fingerprint,
     classify_active_bass_extension_graph,
     classify_bass_extension_graph,
 )
-from jasper.active_speaker.runtime_contract import (
-    classify_camilla_graph,
-)
+from jasper.active_speaker.graph.proof.classify import classify_camilla_graph
 from jasper.platform.biquad import FilterSpec, PeqFilter
 from jasper.sound.profile import SimpleEq, SoundProfile
 
@@ -102,7 +100,7 @@ ACTIVE_PCM = "hw:CARD=DAC8x,DEV=0"
 
 def test_runtime_contract_import_leaves_numpy_unloaded():
     result = subprocess.run(
-        [sys.executable, "-c", "import sys; import jasper.active_speaker.runtime_contract; "
+        [sys.executable, "-c", "import sys; import jasper.active_speaker.graph.proof.classify; "
          "raise SystemExit('numpy' in sys.modules)"],
         cwd=Path(__file__).resolve().parents[1], timeout=30, check=False,
     )
@@ -226,7 +224,7 @@ def _dynamic_bass_descriptor() -> dict:
 @pytest.mark.parametrize("muted", [False, True])
 async def test_compare_trim_cannot_become_durable_headroom_proof(tmp_path, monkeypatch, muted):
     from unittest.mock import Mock
-    from jasper.active_speaker.audition import MAX_COMPARE_TRIM_DB, rear_compare_yaml
+    from jasper.active_speaker.rear.audition import MAX_COMPARE_TRIM_DB, rear_compare_yaml
     from tests.test_camilla_controller import _controller, _FakeClient
     from tests.test_rear_output_foundation import _cardioid_baseline
 
@@ -564,7 +562,7 @@ def test_persisted_boundary_retries_once_then_refuses_unstable_authority(
     changing_path = authority["applied_baseline_path"]
     calls = 0
 
-    from jasper.active_speaker.graph import bass_extension as contract_module
+    from jasper.active_speaker.graph.proof import dynamic_bass as contract_module
 
     real_read = contract_module._read_optional_bytes
 
@@ -678,7 +676,7 @@ def test_persisted_candidate_boundary_refuses_each_mutating_seam(
 
         monkeypatch.setattr(Path, "read_bytes", alternating_read)
     else:
-        from jasper.active_speaker.graph import bass_extension as contract_module
+        from jasper.active_speaker.graph.proof import dynamic_bass as contract_module
 
         def alternating_locator(*_args, **_kwargs):
             nonlocal calls
@@ -725,7 +723,7 @@ def test_persisted_candidate_refuses_an_authority_mutation(
     )
     calls = 0
 
-    from jasper.active_speaker.graph import bass_extension as contract_module
+    from jasper.active_speaker.graph.proof import dynamic_bass as contract_module
 
     real_read = contract_module._read_optional_bytes
 
@@ -1062,7 +1060,7 @@ def test_full_range_mono_allows_flat_cutover_with_unclaimed_channel_muted(
 def test_rendered_mono_cutover_passes_the_statefile_guard_end_to_end(
     tmp_path: Path,
 ) -> None:
-    from jasper.sound.camilla_yaml import emit_flat_outputd_cutover_config
+    from jasper.active_speaker.graph.emit.flat import emit_flat_outputd_cutover_config
 
     topology = _full_range_mono_on(0)
     flat = tmp_path / "outputd-cutover.yml"
@@ -1178,7 +1176,7 @@ def test_stereo_flat_graph_verdict_is_untouched_by_the_fold_proof() -> None:
 
 def test_bonded_leader_pipe_config_on_a_mono_box_stays_exempt() -> None:
     from jasper.grouping.snapfifo import SNAPFIFO
-    from jasper.sound.camilla_yaml import emit_sound_config
+    from jasper.active_speaker.graph.emit.flat import emit_sound_config
 
     text = emit_sound_config(
         SoundProfile(enabled=False),
@@ -2600,7 +2598,7 @@ def test_parked_verifier_refuses_a_graph_narrower_than_the_topology() -> None:
 
 
 def test_parked_emitter_gate_refuses_before_the_graph_leaves_the_emitter() -> None:
-    from jasper.active_speaker.camilla_yaml.gates import _assert_parked_outputs_muted
+    from jasper.active_speaker.graph.emit.gates import _assert_parked_outputs_muted
 
     text, _graph = build_parked_muted_graph(_active_topology("mono", "active_2_way"))
     _assert_parked_outputs_muted(yaml.safe_load(text), 2)
@@ -2850,7 +2848,7 @@ def test_parked_decision_emits_no_event_until_something_is_written(
     statefile = tmp_path / "outputd-statefile.yml"
     statefile.write_text("config_path: /nonexistent.yml\n", encoding="utf-8")
 
-    with caplog.at_level(logging.INFO, logger="jasper.active_speaker.graph_selector"):
+    with caplog.at_level(logging.INFO, logger="jasper.active_speaker.tune.apply.select"):
         decision = safe_graph_for_current_topology(
             topology,
             statefile_path=statefile,
@@ -2860,7 +2858,7 @@ def test_parked_decision_emits_no_event_until_something_is_written(
     assert decision.status == PARKED_MUTED_STATUS
     assert not event_records(caplog, "active_speaker.runtime_graph")
 
-    with caplog.at_level(logging.INFO, logger="jasper.active_speaker.graph_selector"):
+    with caplog.at_level(logging.INFO, logger="jasper.active_speaker.tune.apply.select"):
         apply_safe_graph_decision_to_statefile(
             decision, statefile_path=statefile, topology=topology
         )
@@ -2952,7 +2950,7 @@ def test_blocked_path_still_dedupes_topology_issues_when_parking_fails(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from jasper.active_speaker.camilla_yaml import emit_parked as camilla_yaml_emit_parked
+    from jasper.active_speaker.graph.emit import parked as camilla_yaml_emit_parked
 
     real_emit = camilla_yaml_emit_parked.emit_active_speaker_parked_config
 
@@ -3447,7 +3445,7 @@ def test_an_apply_that_writes_no_statefile_stamps_nothing(tmp_path: Path) -> Non
 
 def test_parked_config_format_stays_pinned_regardless_of_playback_format():
     """The /dev/null File sink always has DEFAULT_PIPE_SINK_FORMAT."""
-    from jasper.active_speaker.camilla_yaml.emit_parked import emit_active_speaker_parked_config
+    from jasper.active_speaker.graph.emit.parked import emit_active_speaker_parked_config
 
     yaml = emit_active_speaker_parked_config(output_count=2)
     # The playback block only: the capture block always has S32_LE.
@@ -3459,7 +3457,7 @@ def test_parked_config_format_stays_pinned_regardless_of_playback_format():
 def test_parked_config_format_stays_pinned_after_the_default_rebinds(
     monkeypatch,
 ):
-    from jasper.active_speaker.camilla_yaml import emit_parked as camilla_yaml_emit_parked
+    from jasper.active_speaker.graph.emit import parked as camilla_yaml_emit_parked
 
     monkeypatch.setattr("jasper.fanin.coupling.DEFAULT_PLAYBACK_FORMAT", "S32_LE")
     yaml = camilla_yaml_emit_parked.emit_active_speaker_parked_config(output_count=2)

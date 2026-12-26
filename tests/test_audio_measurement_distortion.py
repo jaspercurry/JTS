@@ -11,8 +11,8 @@ import math
 import numpy as np
 import pytest
 
-from jasper.audio_measurement import deconv
-from jasper.audio_measurement.harmonic_windows import (
+from jasper.audio_measurement.response import deconv
+from jasper.audio_measurement.stimulus.harmonic_windows import (
     harmonic_time_advance_s,
     DEFAULT_HARMONIC_ORDERS,
     PHANTOM_WINDOW_SAFETY,
@@ -20,7 +20,7 @@ from jasper.audio_measurement.harmonic_windows import (
     phantom_window_s,
     required_pre_guard_s,
 )
-from jasper.audio_measurement.distortion import (
+from jasper.audio_measurement.program_analysis.distortion import (
     BAND_EDGE_TRIM_OCTAVES,
     DriveLevel,
     analysis_band_hz,
@@ -29,7 +29,7 @@ from jasper.audio_measurement.distortion import (
     order_band_hz,
     read_segment_distortion,
 )
-from jasper.audio_measurement.program import (
+from jasper.audio_measurement.stimulus.program import (
     FrequencyBand,
     RoleBand,
     build_measure_program,
@@ -37,7 +37,7 @@ from jasper.audio_measurement.program import (
     render_program_pcm,
     segment_sweep_meta,
 )
-from jasper.audio_measurement.excitation import DECONV_PRE_GUARD_S
+from jasper.audio_measurement.stimulus.excitation import DECONV_PRE_GUARD_S
 
 # From the owner's banked 2-way rounds, so the fixtures use `L` values that the corpus has.
 WOOFER_BAND_HZ = (150.0, 4000.0)
@@ -224,7 +224,7 @@ def test_each_order_reaches_its_own_edge_and_no_further():
 
 def test_calibration_is_applied_at_each_curve_s_own_acoustic_frequency():
     """A harmonic is corrected at ``N·f``, never at ``f``."""
-    from jasper.audio_measurement.calibration import CalibrationCurve
+    from jasper.audio_measurement.mic.calibration import CalibrationCurve
 
     program = _program()
     capture = _captured_through(program, a=0.03, b=0.01)
@@ -367,7 +367,7 @@ def _ir_layout(meta, rate: int = 48_000) -> tuple[np.ndarray, int]:
 
 
 def test_the_phantom_window_sees_no_image_and_sits_where_it_claims():
-    from jasper.audio_measurement.distortion import _phantom_floor_ir
+    from jasper.audio_measurement.program_analysis.distortion import _phantom_floor_ir
 
     rate = 48_000
     meta = segment_sweep_meta(_program().segment("sweep_w"))

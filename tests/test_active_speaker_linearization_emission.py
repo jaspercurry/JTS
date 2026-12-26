@@ -12,18 +12,18 @@ import sys
 import pytest
 import yaml
 
-from jasper.active_speaker import program_headroom
-from jasper.active_speaker.branch_chain import branch_headroom_db
-from jasper.active_speaker.camilla_names import (
+from jasper.active_speaker.graph import headroom as program_headroom
+from jasper.active_speaker.graph.branch_chain import branch_headroom_db
+from jasper.active_speaker.graph.names import (
     blend_correction_name, driver_linearization_peak_name, driver_linearization_shelf_name,
     driver_linearization_taper_name, room_peq_name,
 )
-from jasper.active_speaker.camilla_yaml.emit_baseline import emit_active_speaker_baseline_config
-from jasper.active_speaker.crossover_section import CrossoverSection
-from jasper.active_speaker.graph.active_verifier import LINEARIZATION_HEADROOM_UNPROVEN_CODE
-from jasper.active_speaker.graph_types import GRAPH_APPROVED_ACTIVE_RUNTIME
-from jasper.active_speaker.profile import ActiveSpeakerConfigError, ActiveSpeakerPreset
-from jasper.active_speaker.runtime_contract import classify_camilla_graph
+from jasper.active_speaker.graph.emit.baseline import emit_active_speaker_baseline_config
+from jasper.active_speaker.declaration.crossover_section import CrossoverSection
+from jasper.active_speaker.graph.proof.active import LINEARIZATION_HEADROOM_UNPROVEN_CODE
+from jasper.active_speaker.graph.proof.verdict import GRAPH_APPROVED_ACTIVE_RUNTIME
+from jasper.active_speaker.declaration.preset import ActiveSpeakerConfigError, ActiveSpeakerPreset
+from jasper.active_speaker.graph.proof.classify import classify_camilla_graph
 from jasper.bass_extension.dynamic_graph import PREFIX, validated_base_graph
 from jasper.platform.biquad import PEAK_EPS_DB, SHELF_Q, PeqFilter
 from tests._log_events import event_fields
@@ -37,7 +37,7 @@ ACTIVE_PCM = "hw:CARD=DAC8x,DEV=0"
 
 def test_importing_camilla_yaml_does_not_load_numpy():
     subprocess.run(
-        [sys.executable, "-c", "import sys; import jasper.active_speaker.camilla_yaml; assert 'numpy' not in sys.modules"],
+        [sys.executable, "-c", "import sys; import jasper.active_speaker.graph.emit; assert 'numpy' not in sys.modules"],
         check=True,
         timeout=30,
     )
@@ -148,7 +148,7 @@ def test_a_chain_the_fit_cannot_make_is_refused(filters):
 
 def test_baseline_write_logs_the_shelf_realization(tmp_path, caplog):
     out = tmp_path / "baseline.yml"
-    with caplog.at_level("INFO", logger="jasper.active_speaker.camilla_yaml.document"):
+    with caplog.at_level("INFO", logger="jasper.active_speaker.graph.emit.document"):
         text = _emit(out_path=out, linearization={
             "tweeter": [_lowshelf(), _peak(6000.0, -4.0), _taper()], "woofer": [_peak(300.0, -2.0)]})
     assert out.read_text() == text

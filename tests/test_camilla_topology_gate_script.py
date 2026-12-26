@@ -252,7 +252,7 @@ def test_a_real_failed_convergence_refuses_the_real_gate(
         _empty_topology,
         _unassigned_passive_mono,
     )
-    from jasper.active_speaker import runtime_convergence
+    from jasper.active_speaker.tune.apply import converge as runtime_convergence
 
     # Redirects only where the generated PARKED graph lands.
     monkeypatch.setattr(

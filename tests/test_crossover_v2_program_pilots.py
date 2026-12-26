@@ -13,9 +13,10 @@ import numpy as np
 import pytest
 from scipy.signal import fftconvolve, resample_poly
 
-from jasper.active_speaker.crossover_v2 import capture_dispatch, refusal_copy
-from jasper.audio_measurement.admission.excitation_admission import FrequencyBand
-from jasper.audio_measurement.program import (
+from jasper.active_speaker.run import take_verdict as capture_dispatch
+from jasper.active_speaker import refusals as refusal_copy
+from jasper.audio_measurement.stimulus.frequency_band import FrequencyBand
+from jasper.audio_measurement.stimulus.program import (
     AMBIENT_SEGMENT_ID,
     KIND_COURTESY_TONE,
     KIND_PILOT,
@@ -27,7 +28,7 @@ from jasper.audio_measurement.program import (
     build_verify_program,
     render_program_pcm,
 )
-from jasper.audio_measurement.frame_ledger import reconcile_capture_frames
+from jasper.audio_measurement.mic.frame_ledger import reconcile_capture_frames
 from jasper.audio_measurement.program_analysis.model import (
     INTEGRITY_CHECK_SWEEP_HEARD,
     MeasurementGeometry,

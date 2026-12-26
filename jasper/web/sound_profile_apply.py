@@ -228,7 +228,7 @@ def _carrier_refusal(exc: BaseException):
     and as the ``__cause__`` of a ``DspApplyError`` from the in-lock re-check. Both
     map to a typed 200 body instead of a 502.
     """
-    from jasper.sound.graph_carrier import CarrierCannotHostEq
+    from jasper.active_speaker.tune.apply.carrier import CarrierCannotHostEq
 
     if isinstance(exc, CarrierCannotHostEq):
         return exc
@@ -383,9 +383,9 @@ async def _live_draft_profile(
     change, no shared apply-state mutation. `_apply_profile` is the durable one.
     """
     from jasper.camilla.apply import dsp_write_epoch, dsp_writer_lock
-    from jasper.route.ring_wire import capture_kwargs_for_coupling
-    from jasper.sound.graph_carrier import carrier_for_loaded_config
-    from jasper.sound.live_edit import does_live_edits, plan_live_edit_for
+    from jasper.active_speaker.graph.ring_wire import capture_kwargs_for_coupling
+    from jasper.active_speaker.tune.apply.carrier import carrier_for_loaded_config
+    from jasper.active_speaker.tune.apply.live_edit import does_live_edits, plan_live_edit_for
 
     cam = camilla_factory()
     config_path = Path(config_dir)
@@ -442,7 +442,7 @@ async def _live_draft_profile(
         method = plan.method
 
         try:
-            # Duck-or-not is decided in jasper.sound.live_edit.
+            # Duck-or-not is decided in jasper.active_speaker.tune.apply.live_edit.
             if method != "unchanged":
                 await cam.set_active_config_raw(
                     yaml, best_effort=False, duck=plan.duck,
@@ -484,7 +484,7 @@ async def _load_profile_config(
     persist_profile: bool,
     output_trim_db: float = 0.0,
 ) -> tuple[Any, Path, SoundProfile]:
-    from jasper.sound.runtime import load_profile_config
+    from jasper.active_speaker.tune.apply.preference_eq import load_profile_config
 
     return await load_profile_config(
         profile,

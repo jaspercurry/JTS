@@ -316,7 +316,7 @@ Notes:
 - `master_gain` is the CamillaDSP mixer the graph changes WIDTH at — identity
   on a flat stereo passive box, but carrying the mono fold and the active
   split on the shapes that need them
-  (`jasper/sound/camilla_yaml.py`). Ducking never touches it; Camilla-side
+  (`jasper/active_speaker/graph/emit/flat.py`). Ducking never touches it; Camilla-side
   ducking operates on `main_volume`.
 - The voice loop owns the duck/restore lifecycle and sends it through
   `TtsPlayout` down the same socket as the speech it is ducking for
@@ -466,7 +466,7 @@ last server activity, not acoustic latency.
 **Test the music chain** (volume-controlled): `aplay -D correction_substream
 file.wav`. It goes through CamillaDSP, so `main_volume` applies. The product's
 own measurement spawns resolve the same device through
-`jasper.audio_measurement.correction_lane.correction_play_device`.
+`jasper.audio_measurement.stimulus.playback_lane.correction_play_device`.
 
 **Test the TTS chain**: use `jasper-voice`/cue playback or the canonical
 local TTS socket, `/run/jasper-fanin/tts.sock`.

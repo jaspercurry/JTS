@@ -14,22 +14,22 @@ from typing import Any
 
 import pytest
 
-from jasper.active_speaker.baseline_record import _candidate_timing
-from jasper.active_speaker.bundles import mark_state
-from jasper.active_speaker.candidate_bank import find_banked_candidate, publish_authored_candidate
-from jasper.active_speaker.crossover_v2.round_inputs import take_artifact_path
-from jasper.active_speaker.crossover_v2.prescription_document import (
+from jasper.active_speaker.tune.applied_record import _candidate_timing
+from jasper.active_speaker.takes.bundle import mark_state
+from jasper.active_speaker.tune.bank import find_banked_candidate, publish_authored_candidate
+from jasper.active_speaker.takes.round_inputs import take_artifact_path
+from jasper.active_speaker.rounds.prescription.judge import (
     PrescriptionDocumentRefused, PrescriptionEvidence, judge_prescription_document,
 )
-from jasper.active_speaker.crossover_v2.record_index import measurement_documents
-from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverAlignment
-from jasper.active_speaker.crossover_v2.round_inputs import PACKET_FILENAME, prescription_sources, round_inputs
-from jasper.active_speaker.round_bookkeeping import run_bookkeeping
-from jasper.active_speaker.round_facts import round_facts
+from jasper.active_speaker.takes.index import measurement_documents
+from jasper.active_speaker.tune.candidate import MeasuredCrossoverAlignment
+from jasper.active_speaker.takes.round_inputs import PACKET_FILENAME, prescription_sources, round_inputs
+from jasper.active_speaker.rounds.bookkeeping import run_bookkeeping
+from jasper.active_speaker.rounds.facts import round_facts
 from jasper.audio_measurement.program_analysis.model import (
     FIT_LEFT_SEED_LOBE, FIT_MARGIN_NOT_ABOVE_SPREAD, FIT_ONE_REPEAT, fit_held_back,
 )
-from jasper.audio_measurement.timing_verification import timing_next_action
+from jasper.audio_measurement.program_analysis.timing_verification import timing_next_action
 from jasper.cli import tune
 
 from tests.crossover_v2_banked_round import bank_round_beside

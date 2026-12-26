@@ -16,47 +16,49 @@ import numpy as np
 import pytest
 import yaml
 
-from jasper.active_speaker import protection_floor
+from jasper.active_speaker.tune import protection_floor
 from jasper.audio_measurement.evidence_reasons import TAKE_CURVES_NOT_BANKED
-from jasper.audio_measurement.measurement_geometry import DeclaredGeometry
-from jasper.audio_measurement.trusted_band import TrustedBand
-from jasper.active_speaker import rear_calibration as rear_cal
-from jasper.active_speaker.crossover_v2 import alignment_prescription as alignment
-from jasper.active_speaker.crossover_v2 import bass_prescription as bass
-from jasper.active_speaker.crossover_v2 import blend_prescription as blend
-from jasper.active_speaker.crossover_v2 import driver_prescription as driver
-from jasper.active_speaker.driver_safety import driver_passbands_from_safety_profile
-from jasper.active_speaker.crossover_v2 import room_prescription as room
-from jasper.active_speaker.crossover_v2 import topology_prescription as topology
-from jasper.active_speaker.crossover_v2.evidence_packet.readers import DERIVED_VIEWS
-from jasper.active_speaker.crossover_v2.evidence_packet.document import (
+from jasper.audio_measurement.geometry.rig import DeclaredGeometry
+from jasper.audio_measurement.geometry.trusted_band import TrustedBand
+from jasper.active_speaker.graph import rear_stage as rear_cal
+from jasper.active_speaker.crossover import alignment_prescription as alignment
+from jasper.active_speaker.bass import prescription as bass
+from jasper.active_speaker.crossover import blend_prescription as blend
+from jasper.active_speaker.drivers import prescription as driver
+from jasper.active_speaker.declaration.driver_safety import driver_passbands_from_safety_profile
+from jasper.active_speaker.room import prescription as room
+from jasper.active_speaker.crossover import topology_prescription as topology
+from jasper.active_speaker.rounds.evidence.readers import DERIVED_VIEWS
+from jasper.active_speaker.rounds.evidence.document import (
     EVIDENCE_KEY,
     build_crossover_evidence_packet,
     contract_currency,
 )
-from jasper.active_speaker.crossover_v2.corner_admissibility import FC_REJECT_BELOW_DECLARED_FLOOR
-from jasper.active_speaker.crossover_v2.prescription_contract import (
-    BASE_NOT_BANKED, CONTRACT_COMMAND, contract_digests, contract_json, contract_programs, prescription_contracts,
+from jasper.active_speaker.crossover.corner_admissibility import FC_REJECT_BELOW_DECLARED_FLOOR
+from jasper.active_speaker.rounds.prescription.contract import (
+    BASE_NOT_BANKED, CONTRACT_COMMAND, contract_digests, contract_json, contract_programs,
+    prescription_contracts,
 )
-from jasper.active_speaker.crossover_v2.room_analysis import median_features
-from jasper.active_speaker.crossover_v2.round_inputs import (
-    DESIGN_DRAFT_FILENAME, ROUND_PACKET_SCHEMA, contract_sources, default_out, prescription_sources, read_run_manifest,
-    RoundViewsError, round_inputs,
+from jasper.active_speaker.room.analysis import median_features
+from jasper.active_speaker.takes.round_inputs import (
+    DESIGN_DRAFT_FILENAME, ROUND_PACKET_SCHEMA, contract_sources, default_out,
+    prescription_sources, read_run_manifest, RoundViewsError, round_inputs,
 )
-from jasper.active_speaker import candidate_bank, candidate_parts, program_headroom
-from jasper.active_speaker.camilla_yaml.filters import ProgramHeadroomExhausted
-from jasper.active_speaker.camilla_yaml.gates import _assert_tweeter_crossover_honours_declared_floor
-from jasper.active_speaker.measured_crossover_candidate import compile_candidate_config
-from jasper.active_speaker.speaker_fit import _fit_vocabularies
-from jasper.active_speaker.profile import ActiveSpeakerPreset
-from jasper.active_speaker.design_draft import DESIGN_DRAFT_PATH_ENV, build_design_draft, design_draft_view
-from jasper.active_speaker.measurement_bass import BASS_BANDS_HZ
-from jasper.active_speaker.measurement_programs import programs_for_topology
-from jasper.active_speaker.rear_recipe import rear_recipe
-from jasper.active_speaker.round_packet import banked_evidence
+from jasper.active_speaker.tune import bank as candidate_bank, base as candidate_parts
+from jasper.active_speaker.graph import headroom as program_headroom
+from jasper.active_speaker.graph.emit.filters import ProgramHeadroomExhausted
+from jasper.active_speaker.graph.emit.gates import _assert_tweeter_crossover_honours_declared_floor
+from jasper.active_speaker.tune.candidate import compile_candidate_config
+from jasper.active_speaker.drivers.round_fit import _fit_vocabularies
+from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset
+from jasper.active_speaker.declaration.draft import DESIGN_DRAFT_PATH_ENV, build_design_draft, design_draft_view
+from jasper.active_speaker.bass.evidence import BASS_BANDS_HZ
+from jasper.active_speaker.plan.programs import programs_for_topology
+from jasper.active_speaker.tune.rear_recipe import rear_recipe
+from jasper.active_speaker.rounds.packet import banked_evidence
 from jasper.platform.biquad import EVALUABLE_Q_MAX, EVALUABLE_Q_MIN
 from tests.crossover_v2_banked_round import store_banked_evidence
-from jasper.audio_measurement import room_limits as limits
+from jasper.active_speaker.room import limits
 from jasper.bass_extension import dynamic
 from jasper.camilla.config_contract import DEFAULT_SAMPLE_RATE
 from jasper.active_speaker.tuning_calls import tune_call
@@ -73,12 +75,12 @@ from tests.run_manifest_fixture import write_manifest
 from tests.active_speaker_fixtures import (
     base_is, bind_role_rows, mono_output_topology, rear_recipe_document,
 )
-from jasper.active_speaker.crossover_v2.contract_short import short_section
-from jasper.active_speaker.crossover_v2.prescription_document import (
+from jasper.active_speaker.rounds.prescription.contract_short import short_section
+from jasper.active_speaker.rounds.prescription.judge import (
     SECTION_PROGRAMS, PrescriptionEvidence, judge_prescription_document, judge_topology,
 )
-from jasper.active_speaker.crossover_v2.corner_admissibility import recornered_preset
-from jasper.active_speaker.candidate_bank import BankedCandidate, publish_authored_candidate
+from jasper.active_speaker.crossover.corner_admissibility import recornered_preset
+from jasper.active_speaker.tune.bank import BankedCandidate, publish_authored_candidate
 from tests.test_rear_calibration import ACCEPTED, REFUSED
 from tests.test_rear_output_foundation import _rear_document, _rear_pair
 from tests.test_round_views_rear import packet_of, pair_round
@@ -90,10 +92,10 @@ PLAIN_PROGRAMS = programs_for_topology(mono_output_topology())
 
 
 @pytest.mark.parametrize("layout,rear,digest", [
-    ("mono", False, "0b489e3e6d9b093db6bbefb77079db2cf6d72322b32b9aaa5960a5fb12d8dbbd"),
-    ("mono", True, "4eaf2b23606f018262d5fd7c5d2ec648a39e3295a44a916dde309b77e6bc2265"),
-    ("stereo", False, "5d42b0acaede7c5bb0108e94f247dd4c77b6fb7add9c386293dd5e758fc1610a"),
-    ("stereo", True, "cac86baabab62c87eb21cd9a212077b2ac751c420b7e1bad4ac24fac79cbc895"),
+    ("mono", False, "3ea30f1198257af0e16177043c1c8caea8a48d5f7226e77c3cb07f1694f11f5a"),
+    ("mono", True, "145c586423b8b1d0fba54d1384884ba43fef10b6c8e0e40390746fad1519b173"),
+    ("stereo", False, "85aa324f99d5906f5793e091b3145b546ceec927efe46371c620d2df79d520bd"),
+    ("stereo", True, "0949c108eb926c3b04cdd2c9c2e523137efce7aa904fa0b3ee979518d3333057"),
 ])
 def test_contracts_publish_only_the_boxes_programs(round_bank, monkeypatch, capsys, layout, rear, digest):
     preset = _rear_pair(layout)[0].to_dict() if rear else _two_way_preset(layout)

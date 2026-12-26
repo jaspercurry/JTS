@@ -8,18 +8,14 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from jasper.active_speaker import angle_capture as ac
-from jasper.active_speaker.measurement_programs import Pose
-from jasper.active_speaker.crossover_v2 import capture_plan
-from jasper.active_speaker.crossover_v2 import pose_curve
-from jasper.active_speaker.crossover_v2.journey import (
-    PHASE_CHECK,
-    PHASE_LATERAL,
-    PHASE_MEASURE,
-)
-from jasper.audio_measurement import evidence_grid
-from jasper.audio_measurement.evidence_grid import lateral_evidence_grid_hz
-from jasper.active_speaker.plan_run import prepare_plan_captures
+from jasper.active_speaker.run import stops as ac
+from jasper.active_speaker.plan.programs import Pose
+from jasper.active_speaker.run import walk as capture_plan
+from jasper.active_speaker.takes import pose_curve
+from jasper.active_speaker.plan.phases import PHASE_CHECK, PHASE_LATERAL, PHASE_MEASURE
+from jasper.audio_measurement.response import evidence_grid
+from jasper.audio_measurement.response.evidence_grid import lateral_evidence_grid_hz
+from jasper.active_speaker.run.runner import prepare_plan_captures
 from jasper.audio_measurement.program_analysis.model import DriverResponse
 
 from tests.crossover_v2_fixtures import (

@@ -11,13 +11,11 @@ import math
 import numpy as np
 import pytest
 
-from jasper.audio_measurement import program as program_mod
-from jasper.audio_measurement.admission.excitation_admission import FrequencyBand
-from jasper.audio_measurement.harmonic_windows import required_pre_guard_s
-from jasper.audio_measurement.program import (
-    preceding_silence_s, segment_sweep_meta,
-)
-from jasper.audio_measurement.program import (
+from jasper.audio_measurement.stimulus import program as program_mod
+from jasper.audio_measurement.stimulus.frequency_band import FrequencyBand
+from jasper.audio_measurement.stimulus.harmonic_windows import required_pre_guard_s
+from jasper.audio_measurement.stimulus.program import preceding_silence_s, segment_sweep_meta
+from jasper.audio_measurement.stimulus.program import (
     AMBIENT_SEGMENT_ID,
     BASE_STIMULUS_PEAK_DBFS,
     COURTESY_TONE_BEEP_COUNT,
@@ -54,7 +52,7 @@ from jasper.audio_measurement.program import (
     segment_stimulus,
     write_program_wav,
 )
-from jasper.audio_measurement.sweep import synchronized_sweep_metadata
+from jasper.audio_measurement.stimulus.sweep import synchronized_sweep_metadata
 
 
 def _roles() -> list[RoleBand]:
@@ -169,7 +167,7 @@ def test_measure_sweep_window_widened_to_23khz():
 
 def test_measure_sweep_ceiling_constant_is_in_lockstep_with_test_signal_plan():
     """Both constants name the one "no driver test signal goes above this" ceiling."""
-    from jasper.active_speaker.test_signal_plan import MAX_DRIVER_TEST_FREQUENCY_HZ
+    from jasper.active_speaker.declaration.sweep_bounds import MAX_DRIVER_TEST_FREQUENCY_HZ
 
     assert MEASURE_SWEEP_F_HI_HZ == MAX_DRIVER_TEST_FREQUENCY_HZ
 
@@ -827,14 +825,14 @@ def _phase_names(module) -> set[str]:
 
 
 def test_program_phase_names_stay_disjoint_from_journey_phase_names():
-    from jasper.active_speaker.crossover_v2 import journey
-    from jasper.audio_measurement import program
+    from jasper.active_speaker.plan import phases as journey
+    from jasper.audio_measurement.stimulus import program
 
     collisions = _phase_names(program) & _phase_names(journey)
     assert not collisions, (
         f"PHASE vocabularies collided again: {sorted(collisions)} is declared "
-        "by BOTH jasper.audio_measurement.program (the stimulus phase) and "
-        "jasper.active_speaker.crossover_v2.journey (the session phase). Give "
+        "by BOTH jasper.audio_measurement.stimulus.program (the stimulus phase) and "
+        "jasper.active_speaker.plan.phases (the session phase). Give "
         "one family a distinguishing prefix — and do NOT resolve it by "
         "changing a string value: both value sets are banked (see the note "
         "above PROGRAM_PHASE_CHECK)."
@@ -843,8 +841,8 @@ def test_program_phase_names_stay_disjoint_from_journey_phase_names():
 
 def test_program_and_journey_phase_values_stay_identical():
     """Both value sets are banked, so neither may change."""
-    from jasper.active_speaker.crossover_v2 import journey
-    from jasper.audio_measurement import program
+    from jasper.active_speaker.plan import phases as journey
+    from jasper.audio_measurement.stimulus import program
 
     assert program.PROGRAM_PHASE_CHECK == journey.PHASE_CHECK
     assert program.PROGRAM_PHASE_MEASURE == journey.PHASE_MEASURE

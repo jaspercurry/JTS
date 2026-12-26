@@ -12,11 +12,11 @@ import numpy as np
 import pytest
 from scipy.signal import fftconvolve
 
-from jasper.audio_measurement.frame_ledger import (
+from jasper.audio_measurement.mic.frame_ledger import (
     LOST_AT_CAPTURE_OVERRUN,
     reconcile_capture_frames,
 )
-from jasper.audio_measurement.program import (
+from jasper.audio_measurement.stimulus.program import (
     build_measure_program,
     build_verify_program,
     render_program_pcm,
@@ -31,8 +31,8 @@ from jasper.audio_measurement.program_analysis.model import (
     INTEGRITY_NOT_EVALUATED,
     INTEGRITY_PASS,
 )
-from jasper.audio_measurement.admission.excitation_admission import FrequencyBand
-from jasper.audio_measurement.program import RoleBand
+from jasper.audio_measurement.stimulus.frequency_band import FrequencyBand
+from jasper.audio_measurement.stimulus.program import RoleBand
 from tests._log_events import event_fields, event_records
 
 SR = 48_000

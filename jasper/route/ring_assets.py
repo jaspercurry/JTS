@@ -14,7 +14,7 @@ from jasper.fanin import ring_conf
 from jasper.fanin import ring_header
 from jasper.output.dac import latency_floor_for
 from jasper.fanin.coupling import RingWire
-from jasper.route.ring_wire import resolve_ring_wire
+from jasper.active_speaker.graph.ring_wire import resolve_ring_wire
 from jasper.platform.json_fields import sha256_file
 
 # lazy: import cost — keep ring asset readers import-cheap.

@@ -4,18 +4,19 @@
 import re
 from dataclasses import replace
 
-from jasper.active_speaker.crossover_envelope_v2 import build_crossover_envelope_v2
-from jasper.active_speaker.round_copy import RUN_ENDED
-from jasper.active_speaker.crossover_v2.refusal_copy import REASON_MEASUREMENT_PROGRAM_NOT_OFFERED
-from jasper.active_speaker.measurement_view import round_choices
+from jasper.active_speaker.run.mover_screens import build_crossover_envelope_v2
+from jasper.active_speaker.run.words import RUN_ENDED
+from jasper.active_speaker.refusals import REASON_MEASUREMENT_PROGRAM_NOT_OFFERED
+from jasper.active_speaker.run.plan_choices import round_choices
 from tests.crossover_v2_fixtures import with_rear_target
 
-from jasper.active_speaker import applied_tune, baseline_profile, commissioning_coordinator as coordinator
-from jasper.active_speaker.applied_identity import applied_identity, layer_fingerprints
-from jasper.active_speaker.commissioning_coordinator import next_program_action, load_commissioning_view
-from jasper.active_speaker.measurement_programs import RUNNABLE_PROGRAMS, near_field_drivers
-from jasper.active_speaker import tuning_handoff
-from jasper.active_speaker.crossover_v2 import round_inputs
+from jasper.active_speaker.tune import review as applied_tune, applied as baseline_profile
+from jasper.active_speaker.rounds import setup_steps as coordinator
+from jasper.active_speaker.tune.applied_identity import applied_identity, layer_fingerprints
+from jasper.active_speaker.rounds.setup_steps import next_program_action, load_commissioning_view
+from jasper.active_speaker.plan.programs import RUNNABLE_PROGRAMS, near_field_drivers
+from jasper.active_speaker.rounds import handoff as tuning_handoff
+from jasper.active_speaker.takes import round_inputs
 from jasper.cli.doctor import active_speaker as doctor
 from jasper.platform.doctor_contract import check_row
 from jasper.identity.reader import SPEAKER_SETUP_PAGE_PATH
@@ -24,8 +25,8 @@ from tests.test_correction_crossover_v2_endpoints import _inline_context, _seed_
 
 import pytest
 
-from jasper.active_speaker.baseline_profile import APPLIED_PROFILE_DISPLACED
-from jasper.active_speaker.commissioning_coordinator import build_commissioning_view
+from jasper.active_speaker.tune.applied import APPLIED_PROFILE_DISPLACED
+from jasper.active_speaker.rounds.setup_steps import build_commissioning_view
 from tests.active_speaker_fixtures import mono_output_topology as _topology, passive_stereo_output_topology
 
 
@@ -332,7 +333,7 @@ def _plannable(monkeypatch, next_program):
     topology, context = _topology(), _inline_context()
     context = with_rear_target(replace(context, topology=topology,
                                        driver_bands={role.role: role.band for role in context.roles_bands}))
-    monkeypatch.setattr("jasper.active_speaker.crossover_v2.conductor_context.resolve_conductor_context", lambda *a, **kw: context)
+    monkeypatch.setattr("jasper.active_speaker.plan.speaker_inputs.resolve_conductor_context", lambda *a, **kw: context)
     monkeypatch.setattr(coordinator, "load_commissioning_view", lambda **_: {
         "next_action": {"program": next_program}, "programs": RUNNABLE_PROGRAMS,
         "near_field_drivers": near_field_drivers(topology)})

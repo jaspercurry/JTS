@@ -15,22 +15,22 @@ from typing import Any
 import numpy as np
 import pytest
 
-from jasper.active_speaker.branch_chain import chain_response
-from jasper.active_speaker.bundles import mark_state
-from jasper.active_speaker.candidate_bank import find_banked_candidate, publish_authored_candidate
-from jasper.active_speaker.crossover_v2.driver_prescription import DRIVER_TRIM_CHANGED
-from jasper.active_speaker.crossover_v2.planning import analysis_json
-from jasper.active_speaker.crossover_v2.record_index import measurement_documents
-from jasper.active_speaker.crossover_v2.round_inputs import (
+from jasper.active_speaker.graph.branch_chain import chain_response
+from jasper.active_speaker.takes.bundle import mark_state
+from jasper.active_speaker.tune.bank import find_banked_candidate, publish_authored_candidate
+from jasper.active_speaker.drivers.prescription import DRIVER_TRIM_CHANGED
+from jasper.active_speaker.run.analysis_record import analysis_json
+from jasper.active_speaker.takes.index import measurement_documents
+from jasper.active_speaker.takes.round_inputs import (
     PACKET_FILENAME, read_run_manifest, round_artifact_dir, round_inputs, with_records,
 )
-from jasper.active_speaker.crossover_v2.spatial.records import analysis_curve_records
-from jasper.active_speaker.round_bookkeeping import run_bookkeeping
-from jasper.active_speaker.round_facts import round_facts
-from jasper.active_speaker.speaker_fit import BOOST_ON_FEW_POSITIONS, speaker_fit
+from jasper.active_speaker.takes.curve_records import analysis_curve_records
+from jasper.active_speaker.rounds.bookkeeping import run_bookkeeping
+from jasper.active_speaker.rounds.facts import round_facts
+from jasper.active_speaker.drivers.round_fit import BOOST_ON_FEW_POSITIONS, speaker_fit
 from jasper.active_speaker.tuning_calls import BIN, TUNE
-from jasper.audio_measurement.admission.excitation_admission import FrequencyBand
-from jasper.audio_measurement.program import RoleBand, build_measure_program
+from jasper.audio_measurement.stimulus.frequency_band import FrequencyBand
+from jasper.audio_measurement.stimulus.program import RoleBand, build_measure_program
 from jasper.audio_measurement.program_analysis.model import DriverResponse, ProgramAnalysis
 from jasper.cli import tune
 from jasper.cli.tune_fit import TRIM_ROLE_WITHOUT_FILTER

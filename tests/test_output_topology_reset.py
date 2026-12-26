@@ -83,7 +83,7 @@ def _stub_park(monkeypatch: pytest.MonkeyPatch, seen: list[OutputTopology]) -> N
         )()
 
     monkeypatch.setattr(
-        "jasper.active_speaker.runtime_convergence.park_and_commit_topology",
+        "jasper.active_speaker.tune.apply.converge.park_and_commit_topology",
         park_and_commit,
     )
 
@@ -133,8 +133,8 @@ def test_reset_adopts_the_hardware_it_reads_after_parking(
         return type("_MutationResult", (), {"parked": _ParkResult(), "convergence": _ParkResult()})()
 
     monkeypatch.setattr(OutputTopologyMutation, "save", record("write", OutputTopologyMutation.save))
-    monkeypatch.setattr("jasper.active_speaker.runtime_convergence.park_and_commit_topology", park_and_commit)
-    monkeypatch.setattr("jasper.active_speaker.reset.clear_active_speaker_setup_state",
+    monkeypatch.setattr("jasper.active_speaker.tune.apply.converge.park_and_commit_topology", park_and_commit)
+    monkeypatch.setattr("jasper.active_speaker.declaration.reset.clear_active_speaker_setup_state",
                         record("clear", lambda: {"status": "cleared"}))
 
     result = topology_runtime.reset_to_unconfigured(reconcile=False)
@@ -167,7 +167,7 @@ def test_reset_does_not_write_when_parking_fails(
     save_output_topology(stale)
 
     monkeypatch.setattr(
-        "jasper.active_speaker.runtime_convergence.park_and_commit_topology",
+        "jasper.active_speaker.tune.apply.converge.park_and_commit_topology",
         lambda _topology, _commit, **_kwargs: (_ for _ in ()).throw(
             RuntimeError("could not park")
         ),
@@ -279,7 +279,7 @@ def test_cleanup_failure_keeps_new_topology_and_does_not_restore_old_graph(
         )()
 
     monkeypatch.setattr(
-        "jasper.active_speaker.runtime_convergence.park_and_commit_topology",
+        "jasper.active_speaker.tune.apply.converge.park_and_commit_topology",
         park_and_commit,
     )
 
@@ -288,7 +288,7 @@ def test_cleanup_failure_keeps_new_topology_and_does_not_restore_old_graph(
         raise OSError("cleanup failed")
 
     monkeypatch.setattr(
-        "jasper.active_speaker.reset.clear_active_speaker_setup_state",
+        "jasper.active_speaker.declaration.reset.clear_active_speaker_setup_state",
         fail_cleanup,
     )
 

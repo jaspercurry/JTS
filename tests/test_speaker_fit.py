@@ -10,42 +10,45 @@ import numpy as np
 import yaml
 import pytest
 
-from jasper.active_speaker import angle_capture as ac
-from jasper.active_speaker.bundles import mark_state
-from jasper.active_speaker.alignment_evidence import round_alignment
-from jasper.active_speaker.capture_schedule import prepare_plan_captures
-from jasper.active_speaker.crossover_envelope_v2 import _envelope
-from jasper.active_speaker.timing_status import timing_status_lines
-from jasper.active_speaker.baseline_profile import BASELINE_PROFILE_KIND, SCHEMA_VERSION
-from jasper.active_speaker.branch_chain import radiating_band_hz
-from jasper.active_speaker.crossover_section import sections_by_role
-from jasper.active_speaker.branch_target import branch_target
-from jasper.active_speaker.crossover_v2.intervention import (
+from jasper.active_speaker.run import stops as ac
+from jasper.active_speaker.takes.bundle import mark_state
+from jasper.active_speaker.crossover.alignment_evidence import round_alignment
+from jasper.active_speaker.run.schedule import prepare_plan_captures
+from jasper.active_speaker.run.mover_screens import _envelope
+from jasper.active_speaker.crossover.timing_status import timing_status_lines
+from jasper.active_speaker.tune.applied import BASELINE_PROFILE_KIND, SCHEMA_VERSION
+from jasper.active_speaker.graph.branch_chain import radiating_band_hz
+from jasper.active_speaker.declaration.crossover_section import sections_by_role
+from jasper.active_speaker.graph.branch_target import branch_target
+from jasper.active_speaker.drivers.branch_fit import (
     CloudFitTerms, DriverEvidence, compose_sigma_db, fit_branches,
 )
-from jasper.active_speaker.crossover_v2.driver_prescription import _check_composed
-from jasper.active_speaker.crossover_v2.planning import analysis_json
-from jasper.active_speaker.crossover_v2.round_inputs import take_artifact_path
-from jasper.active_speaker.crossover_v2.programs import predictive_program_for_spec
-from jasper.active_speaker.crossover_v2.record_index import measurement_documents
-from jasper.active_speaker.crossover_v2.refusal_copy import TakeVerdict, exception_detail
-from jasper.active_speaker.crossover_v2.round_inputs import (
-    RoundViewsError, prescription_sources, read_run_manifest, round_artifact_dir, round_inputs, with_records,
+from jasper.active_speaker.drivers.prescription import _check_composed
+from jasper.active_speaker.run.analysis_record import analysis_json
+from jasper.active_speaker.takes.round_inputs import take_artifact_path
+from jasper.active_speaker.plan.stimuli import predictive_program_for_spec
+from jasper.active_speaker.takes.index import measurement_documents
+from jasper.active_speaker.refusals import TakeVerdict, exception_detail
+from jasper.active_speaker.takes.round_inputs import (
+    RoundViewsError, prescription_sources, read_run_manifest, round_artifact_dir, round_inputs,
+    with_records,
 )
-from jasper.active_speaker.crossover_v2.round_views.banked import response_from_banked_curve
-from jasper.active_speaker.crossover_v2.spatial.records import primary_sweep_bands, analysis_curve_records
-from jasper.active_speaker.linearization_envelope import compose_envelope
-from jasper.active_speaker.linearization_fit import (
+from jasper.active_speaker.drivers.banked_response import response_from_banked_curve
+from jasper.active_speaker.takes.curve_records import primary_sweep_bands, analysis_curve_records
+from jasper.active_speaker.drivers.envelope import compose_envelope
+from jasper.active_speaker.drivers.fit import (
     FitVocabulary, LinearizationFilter, complex_correction_response, fit_driver_linearization,
 )
-from jasper.active_speaker.measurement_programs import run_preset
-from jasper.active_speaker.profile import ActiveSpeakerPreset, CrossoverRegion, required_driver_roles
-from jasper.active_speaker.run_manifest import RunManifest
-from jasper.audio_measurement.admission.excitation_admission import FrequencyBand
+from jasper.active_speaker.plan.programs import run_preset
+from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset, CrossoverRegion, required_driver_roles
+from jasper.active_speaker.takes.manifest import RunManifest
+from jasper.audio_measurement.stimulus.frequency_band import FrequencyBand
 from jasper.audio_measurement.evidence_reasons import REASON_FIT_TOO_FEW_SWEEPS, TAKE_CURVES_NOT_BANKED, EvidenceUnavailable
-from jasper.audio_measurement.gating import FLOOR_SEARCH_BOUND, f_trusted_floor_hz
-from jasper.audio_measurement.program import RoleBand, build_measure_program
-from jasper.audio_measurement.timing_verification import TIMING_RESIDUAL_FLOOR_DB, timing_verification
+from jasper.audio_measurement.response.gating import FLOOR_SEARCH_BOUND, f_trusted_floor_hz
+from jasper.audio_measurement.stimulus.program import RoleBand, build_measure_program
+from jasper.audio_measurement.program_analysis.timing_verification import (
+    TIMING_RESIDUAL_FLOOR_DB, timing_verification,
+)
 from jasper.audio_measurement.program_analysis.model import ALIGNMENT_OK, DriverResponse, ProgramAnalysis
 from jasper.audio_measurement.program_analysis.model import (
     AlignmentEstimate,
@@ -58,21 +61,21 @@ from jasper.active_speaker.tuning_calls import tune_call
 from jasper.cli import round_views, tune
 from tests.crossover_v2_banked_round import bank_executor_take, bank_measure_round, bank_round_beside
 from tests.engine_twin import FakeRecords
-from jasper.active_speaker.crossover_v2.evidence_packet.document import EVIDENCE_KEY
-from jasper.active_speaker.round_packet import _fits, write_round_packet
-from jasper.active_speaker.speaker_fit import (
-    TakeFitTerms, _fit_vocabularies, design_clouds, fit_feature_curves, fit_take, solved_trims, speaker_fit,
-    take_fit_terms, terms_at,
+from jasper.active_speaker.rounds.evidence.document import EVIDENCE_KEY
+from jasper.active_speaker.rounds.packet import _fits, write_round_packet
+from jasper.active_speaker.drivers.round_fit import (
+    TakeFitTerms, _fit_vocabularies, design_clouds, fit_feature_curves, fit_take, solved_trims,
+    speaker_fit, take_fit_terms, terms_at,
 )
-from jasper.active_speaker.crossover_v2.corner_admissibility import recornered_preset
-from jasper.active_speaker.crossover_v2.priors import configured_crossover_transfers
-from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverCandidate, compile_candidate_config
+from jasper.active_speaker.crossover.corner_admissibility import recornered_preset
+from jasper.active_speaker.crossover.analysis_priors import configured_crossover_transfers
+from jasper.active_speaker.tune.candidate import MeasuredCrossoverCandidate, compile_candidate_config
 from tests.test_active_speaker_measured_crossover_candidate import _candidate
 from tests.test_active_speaker_profile import _two_way_preset
 from tests.test_rear_output_foundation import _rear_document, _rear_pair
-from jasper.active_speaker.candidate_bank import find_banked_candidate
-from jasper.active_speaker import candidate_parts
-from jasper.active_speaker.candidate_parts import baseline_candidate_id, candidate_from_design_draft
+from jasper.active_speaker.tune.bank import find_banked_candidate
+from jasper.active_speaker.tune import base as candidate_parts
+from jasper.active_speaker.tune.base import baseline_candidate_id, candidate_from_design_draft
 from tests.active_speaker_fixtures import base_is, mono_output_topology, standard_design_draft
 from tests.run_manifest_fixture import manifest_set, own_record, write_manifest
 from tests.crossover_v2_fixtures import _fixture_applied_profile, _one_way_preset
@@ -256,7 +259,7 @@ def test_speaker_fit_discloses_handover_level_shift(speaker_round, monkeypatch, 
             "woofer": replace(fit, filters=(LinearizationFilter("Peaking", fc_hz, 0.1, gain_db),)),
         })
 
-    monkeypatch.setattr("jasper.active_speaker.speaker_fit.fit_branches", one_wide_cut)
+    monkeypatch.setattr("jasper.active_speaker.drivers.round_fit.fit_branches", one_wide_cut)
     result = speaker_fit(inputs, manifest, "speaker-set")
     woofer = result["linearization"]["woofer"]
     if np.isnan(gain_db):
@@ -291,7 +294,7 @@ def test_fit_resolves_trim_after_tweeter_cut(speaker_round, monkeypatch, cut_db)
     path.write_text(json.dumps(record))
     manifest = _joined(inputs)
     manifest["sets"][0]["capture_basis"].update(role="tweeter")
-    monkeypatch.setattr("jasper.active_speaker.speaker_fit.fit_branches", controlled_fit)
+    monkeypatch.setattr("jasper.active_speaker.drivers.round_fit.fit_branches", controlled_fit)
     rows = _fits(inputs, manifest, prescription_sources(inputs), {})
     assert rows
     trims = rows[0]["resolved_trim_db"]
@@ -1031,9 +1034,9 @@ def test_first_speaker_round_banks_its_timing_read_and_no_candidate(
     draft = standard_design_draft(topology)
     declared = candidate_from_design_draft(topology, draft)
     monkeypatch.setattr("jasper.active_speaker.state_paths.sessions_dir", lambda: tmp_path / "sessions")
-    monkeypatch.setattr("jasper.active_speaker.candidate_parts.load_output_topology_strict", lambda: topology)
-    monkeypatch.setattr("jasper.active_speaker.candidate_parts.load_applied_baseline_profile_state", lambda: None)
-    monkeypatch.setattr("jasper.active_speaker.candidate_parts.load_design_draft", lambda **kw: draft)
+    monkeypatch.setattr("jasper.active_speaker.tune.base.load_output_topology_strict", lambda: topology)
+    monkeypatch.setattr("jasper.active_speaker.tune.base.load_applied_baseline_profile_state", lambda: None)
+    monkeypatch.setattr("jasper.active_speaker.tune.base.load_design_draft", lambda **kw: draft)
     assert baseline_candidate_id() == declared.fingerprint
     assert find_banked_candidate(declared.fingerprint).candidate == declared
     (root / "design-draft.json").write_text(json.dumps(draft))

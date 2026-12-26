@@ -131,7 +131,7 @@ def test_member_camilla_kwargs_resolves_config_at_call_time(monkeypatch):
 def test_the_leader_bake_emits_rate_adjust_off_unasked():
     """The File/pipe sink resolves the field, so no caller has to pass the flag."""
     from jasper.camilla.config_contract import parse_camilla_devices_config
-    from jasper.sound.camilla_yaml import emit_sound_config
+    from jasper.active_speaker.graph.emit.flat import emit_sound_config
     from jasper.sound.profile import SimpleEq, SoundProfile
 
     profile = SoundProfile(enabled=True, simple_eq=SimpleEq(bass_db=6.0))
@@ -332,7 +332,7 @@ def test_leader_pipe_check_warns_on_solo_config_and_passes_on_emitted_pipe(
     import jasper.grouping.config as cfgmod
     from jasper.cli.doctor.grouping import check_grouping_leader_pipe
     from jasper.grouping.snapfifo import SNAPFIFO
-    from jasper.sound.camilla_yaml import emit_sound_config
+    from jasper.active_speaker.graph.emit.flat import emit_sound_config
     from jasper.sound.profile import SoundProfile
 
     leader = _cfg(enabled=True, role="leader", channel="left", bond_id="b")

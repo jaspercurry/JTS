@@ -28,8 +28,8 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 
-from jasper.active_speaker import session_volume_plan as volume_plan
-from jasper.active_speaker.crossover_v2.refusal_copy import REASON_GRAPH_RESTORE_FAILED
+from jasper.active_speaker.capture import session_volume as volume_plan
+from jasper.active_speaker.refusals import REASON_GRAPH_RESTORE_FAILED
 from jasper.active_speaker.state_paths import DEFAULT_CAMPAIGN_ROOT
 from jasper.camilla.client import CamillaUnavailable
 from jasper.volume.volume_process import install_env_canonical_target_provider
@@ -206,7 +206,7 @@ def _dispatch_crossover(handler: _Handler) -> None:
         except ValueError as e:
             # A refusal or a malformed body is the caller being told no: WARNING.
             # Anything else is the speaker faulting on its own apply path: ERROR.
-            from jasper.active_speaker.crossover_v2.refusal_copy import CrossoverV2Refused
+            from jasper.active_speaker.refusals import CrossoverV2Refused
             if isinstance(e, (BadRequest, CrossoverV2Refused)):
                 log_event(
                     logger,
@@ -444,9 +444,9 @@ def make_server(
 async def _restore_protected_neutral_program_graph() -> None:
     """Restore an owned temporary graph while its retained anchor still matches."""
 
-    from jasper.active_speaker.camilla_yaml.emit_program import protected_neutral_program_origin
-    from jasper.active_speaker.crossover_v2.composition import confirm_graph_is_live
-    from jasper.active_speaker.crossover_v2.session_graph import temporary_graph_anchor
+    from jasper.active_speaker.graph.emit.program import protected_neutral_program_origin
+    from jasper.active_speaker.capture.wiring import confirm_graph_is_live
+    from jasper.active_speaker.capture.session_graph import temporary_graph_anchor
     from jasper.camilla.apply import dsp_writer_lock
 
     cam = correction_runtime.camilla_controller()

@@ -13,8 +13,8 @@ import asyncio
 
 import pytest
 
-from jasper.sound import runtime
-from jasper.sound.graph_carrier import ReemitResult
+from jasper.active_speaker.tune.apply import preference_eq as runtime
+from jasper.active_speaker.tune.apply.carrier import ReemitResult
 
 from tests.sound_camilla_fixtures import FakeCamilla
 
@@ -56,7 +56,7 @@ def _capture_reemit_coupling(monkeypatch, tmp_path):
             return ReemitResult(yaml="# dry\n", room_peq_count=0)
 
     monkeypatch.setattr(
-        "jasper.sound.graph_carrier.carrier_for_loaded_config",
+        "jasper.active_speaker.tune.apply.carrier.carrier_for_loaded_config",
         lambda *a, **k: _FakeCarrier(),
     )
     # A flat profile + no settings => sound_filter_count 0, trim 0.0 => noop.

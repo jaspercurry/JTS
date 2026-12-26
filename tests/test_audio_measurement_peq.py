@@ -9,7 +9,7 @@ import math
 import numpy as np
 import pytest
 
-from jasper.audio_measurement import peq
+from jasper.audio_measurement.response import peq
 from jasper.platform.biquad import total_positive_boost_db
 
 
@@ -134,7 +134,7 @@ def test_q_clamped_to_range():
     assert all(1.0 <= p.q <= 8.0 for p in peqs)
 
 
-# jasper.active_speaker.linearization_fit needs a per-bin cut ceiling: the correction
+# jasper.active_speaker.drivers.fit needs a per-bin cut ceiling: the correction
 # envelope's allowed_depth_db.
 
 
@@ -207,7 +207,7 @@ def test_max_cut_db_array_shape_mismatch_raises():
 
 
 # The room layer's boost ceiling tapers to zero below the correction ceiling
-# (jasper.audio_measurement.room_limits.boost_cap_db).
+# (jasper.active_speaker.room.limits.boost_cap_db).
 
 
 def test_max_boost_db_array_of_uniform_scalar_is_byte_identical_to_scalar():

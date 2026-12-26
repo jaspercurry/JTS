@@ -17,26 +17,24 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Iterator
 
-from jasper.active_speaker.crossover_v2.capture_source import (
-    CaptureBeginRefused,
-    CaptureStopped,
-)
-from jasper.active_speaker.crossover_v2.program_transaction import (
+from jasper.active_speaker.run.capture_source import CaptureBeginRefused, CaptureStopped
+from jasper.active_speaker.capture.program_transaction import (
     StimulusCaptureError as StimulusCaptureError,
 )
-from jasper.audio_measurement.wired_capture import (
+from jasper.audio_measurement.mic.wired_capture import (
     WiredCaptureAnswer as WiredCaptureAnswer,
     WiredMicDevice,
     require_wired_mic,
 )
-from jasper.active_speaker.crossover_v2.wired_stimulus import (
+from jasper.active_speaker.capture.wired_stimulus import (
     WiredStimulusCapture as WiredStimulusCapture,
 )
 from jasper.platform.log_event import log_event
-from jasper.active_speaker import plan_run
-from jasper.active_speaker.crossover_envelope_v2 import unfinished_fault
-from jasper.active_speaker.crossover_v2.refusal_copy import (
-    CrossoverV2Refused, REASON_COMPLETE_REQUESTED, REASON_REGISTRY, exception_detail, failure_message,
+from jasper.active_speaker.run import runner as plan_run
+from jasper.active_speaker.run.mover_screens import unfinished_fault
+from jasper.active_speaker.refusals import (
+    CrossoverV2Refused, REASON_COMPLETE_REQUESTED, REASON_REGISTRY, exception_detail,
+    failure_message,
 )
 from jasper.web.correction_runtime import refusal_envelope
 

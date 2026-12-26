@@ -22,24 +22,28 @@ from unittest.mock import Mock
 
 import pytest
 
-from jasper.active_speaker import arm_walk as aw, candidate_bank, preflight_live, round_bank, round_packet, wizard_client as wc
-from jasper.active_speaker import commissioning_coordinator, measurement_view, plan_run, round_copy
+from jasper.active_speaker.run import arm_walk as aw, preflight_facts as preflight_live, wizard_client as wc
+from jasper.active_speaker.tune import bank as candidate_bank
+from jasper.active_speaker.rounds import bank as round_bank, packet as round_packet
+from jasper.active_speaker.rounds import setup_steps as commissioning_coordinator
+from jasper.active_speaker.run import plan_choices as measurement_view, runner as plan_run, words as round_copy
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
-from jasper.active_speaker.bundles import mark_state
+from jasper.active_speaker.takes.bundle import mark_state
 from jasper.active_speaker.state_paths import SESSIONS_DIR_ENV
-from jasper.active_speaker.candidate_bank import publish_authored_candidate
-from jasper.active_speaker.candidate_parts import candidate_from_design_draft
-from jasper.active_speaker.crossover_v2.conductor_context import resolve_conductor_context
-from jasper.active_speaker.crossover_v2.refusal_copy import REASON_REGISTRY, CrossoverV2Refused
-from jasper.active_speaker.crossover_v2.round_inputs import round_inputs
-from jasper.active_speaker.measurement import active_driver_targets
-from jasper.active_speaker.measurement_programs import (
-    RUNNABLE_PROGRAMS, available_presets, near_field_drivers, preset, programs_for_topology, run_preset,
+from jasper.active_speaker.tune.bank import publish_authored_candidate
+from jasper.active_speaker.tune.base import candidate_from_design_draft
+from jasper.active_speaker.plan.speaker_inputs import resolve_conductor_context
+from jasper.active_speaker.refusals import REASON_REGISTRY, CrossoverV2Refused
+from jasper.active_speaker.takes.round_inputs import round_inputs
+from jasper.active_speaker.declaration.driver_targets import active_driver_targets
+from jasper.active_speaker.plan.programs import (
+    RUNNABLE_PROGRAMS, available_presets, near_field_drivers, preset, programs_for_topology,
+    run_preset,
 )
-from jasper.active_speaker.movers import MOVERS
-from jasper.active_speaker.preflight import PreflightReport, preflight
-from jasper.active_speaker.round_copy import round_lines
-from jasper.active_speaker.run_request import REQUEST_KEYS, RunRequest, resolve_plan
+from jasper.active_speaker.plan.movers import MOVERS
+from jasper.active_speaker.run.preflight import PreflightReport, preflight
+from jasper.active_speaker.run.words import round_lines
+from jasper.active_speaker.run.request import REQUEST_KEYS, RunRequest, resolve_plan
 from jasper.active_speaker.tuning_calls import tune_call
 from jasper.cli import tune, tune_run
 from jasper.cli._refusal import EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE, EXIT_WRITE_FAILED, LOCAL_STATE_PATHS
@@ -58,11 +62,11 @@ from tests.test_arm_walk import (
 )
 from tests.test_correction_crossover_v2_endpoints import _inline_context
 from tests.test_correction_crossover_v2_conductor_context import stereo_declaration
-from jasper.active_speaker import design_draft
-from jasper.active_speaker.playback_route import ACTIVE_PLAYBACK_DEVICE_ENV
+from jasper.active_speaker.declaration import draft as design_draft
+from jasper.active_speaker.graph.output_route import ACTIVE_PLAYBACK_DEVICE_ENV
 from jasper.output import topology_store as output_topology_store
 from tests.test_crossover_v2_tuning_scope import tuning_profile as tuning_profile, _room_candidate
-from jasper.active_speaker.preflight import PreflightIssue
+from jasper.active_speaker.run.preflight import PreflightIssue
 from tests.test_preflight import ready_facts
 from tests.test_rear_output_foundation import _rear_document, _rear_pair
 
@@ -557,7 +561,7 @@ def test_wait_stop_posts_the_stop_only_for_a_live_run(status, session_id, monkey
 @pytest.mark.parametrize("mover", MOVERS)
 def test_wait_placed_releases_only_confirmed_holds_then_waits(joining, mover, monkeypatch, capsys):
     """The run still holds the next spot, so the wait answers at once."""
-    from jasper.active_speaker.crossover_v2.position_gate import POSITION_READY_ENDPOINT
+    from jasper.active_speaker.run.position_gate import POSITION_READY_ENDPOINT
     hold = {"index": 1, "attempt": 1, "mover": mover, "prompt": {"title": "Place it", "body": "At the seat."}}
     opener = _run_opener({"status": "awaiting_join" if joining else "running",
                           "join" if joining else "position_pending": hold})
@@ -891,7 +895,7 @@ def test_one_request_is_one_plan_from_the_cli_the_page_and_the_door(
     topology, context = mono_output_topology(), _inline_context()
     context = with_rear_target(replace(context, topology=topology,
                                        driver_bands={role.role: role.band for role in context.roles_bands}))
-    monkeypatch.setattr("jasper.active_speaker.crossover_v2.conductor_context.resolve_conductor_context",
+    monkeypatch.setattr("jasper.active_speaker.plan.speaker_inputs.resolve_conductor_context",
                         lambda *_args, **_kwargs: context)
     monkeypatch.setattr(commissioning_coordinator, "load_commissioning_view", lambda **_: {
         "programs": RUNNABLE_PROGRAMS, "near_field_drivers": near_field_drivers(topology),
@@ -922,7 +926,7 @@ def test_the_page_and_the_session_preview_the_takes_the_run_plays(monkeypatch, c
     topology, context = mono_output_topology(), _inline_context()
     context = with_rear_target(replace(context, topology=topology,
                                        driver_bands={role.role: role.band for role in context.roles_bands}))
-    monkeypatch.setattr("jasper.active_speaker.crossover_v2.conductor_context.resolve_conductor_context",
+    monkeypatch.setattr("jasper.active_speaker.plan.speaker_inputs.resolve_conductor_context",
                         lambda *_args, **_kwargs: context)
     monkeypatch.setattr(commissioning_coordinator, "load_commissioning_view", lambda **_: {
         "programs": RUNNABLE_PROGRAMS, "near_field_drivers": near_field_drivers(topology),
@@ -1155,7 +1159,7 @@ def test_measure_names_a_lost_response(preflight_ready, monkeypatch, capsys):
 
 
 def test_status_fault_history_keeps_each_code_once():
-    from jasper.active_speaker.crossover_v2.position_gate import PositionGate
+    from jasper.active_speaker.run.position_gate import PositionGate
     gate = PositionGate()
     gate.publish({"fault": "capture_clipped", "attempt": 1})
     gate.publish({"fault": "capture_clipped", "attempt": 2})

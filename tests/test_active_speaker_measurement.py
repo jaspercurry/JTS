@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from jasper.active_speaker.measurement import active_driver_targets
+from jasper.active_speaker.declaration.driver_targets import active_driver_targets
 from jasper.output.topology import OutputTopology
 from tests.active_speaker_fixtures import mono_output_topology
 

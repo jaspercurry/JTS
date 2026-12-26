@@ -11,13 +11,11 @@ import inspect
 
 import pytest
 
-from jasper.audio_measurement.excitation import (
-    AUTOMATIC_MEASUREMENT_STIMULUS_PEAK_DBFS,
-)
+from jasper.audio_measurement.stimulus.excitation import AUTOMATIC_MEASUREMENT_STIMULUS_PEAK_DBFS
 
 
 def test_automatic_measurement_source_peak_is_one_shared_default():
-    from jasper.audio_measurement.sweep import synchronized_swept_sine
+    from jasper.audio_measurement.stimulus.sweep import synchronized_swept_sine
 
     sweep_default = inspect.signature(synchronized_swept_sine).parameters[
         "amplitude_dbfs"
@@ -29,7 +27,7 @@ def test_automatic_measurement_source_peak_is_one_shared_default():
 def test_resilient_restore_does_not_retry_cancelled_child(monkeypatch):
     # A cancel that lands on the shield rather than the restore task must not
     # retry the already-cancelled task on a repeat cancellation.
-    from jasper.active_speaker import restore_wait
+    from jasper.active_speaker.tune.apply import restore_wait
 
     shield_calls = 0
 

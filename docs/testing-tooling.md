@@ -291,7 +291,7 @@ Each tuning CLI's `--help` owns its calls, flags and exit codes
   may write, judge it and bank its tune; `jts-tune status`
   reports where the speaker stands. See `jts-tune --help`.
 - `jts-tune measure --mover arm` walks the lab turntable arm.
-  [`arm_walk.py`](../jasper/active_speaker/arm_walk.py) owns its loop and
+  [`arm_walk.py`](../jasper/active_speaker/run/arm_walk.py) owns its loop and
   safety checks.
 
 - `scripts/tuning-token-count.py` counts the tokens that a tuning session reads.

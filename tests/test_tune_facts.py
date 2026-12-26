@@ -13,17 +13,18 @@ from typing import Any, Callable
 
 import pytest
 
-from jasper.active_speaker import angle_capture, measurement_programs
-from jasper.active_speaker.bundles import mark_state
-from jasper.active_speaker.crossover_v2.round_inputs import take_artifact_path
-from jasper.active_speaker.crossover_v2.record_index import measurement_documents
-from jasper.active_speaker.crossover_v2.round_inputs import DESIGN_DRAFT_FILENAME, PACKET_FILENAME, named_set_id, resolve_set, round_inputs
-from jasper.active_speaker.round_bank import bank_round
-from jasper.active_speaker.round_bookkeeping import run_bookkeeping
-from jasper.active_speaker.bass_fit import bass_enclosures, take_alignment
-from jasper.active_speaker.measurement_bass import qualified_bands
-from jasper.active_speaker.round_facts import BASS_FIT_ASSUMES_SEALED, SHORT_ID_CHARS, round_facts
-from jasper.active_speaker.run_manifest import RUN_MANIFEST_FILENAME
+from jasper.active_speaker.run import stops as angle_capture
+from jasper.active_speaker.plan import programs as measurement_programs
+from jasper.active_speaker.takes.bundle import mark_state
+from jasper.active_speaker.takes.round_inputs import take_artifact_path
+from jasper.active_speaker.takes.index import measurement_documents
+from jasper.active_speaker.takes.round_inputs import DESIGN_DRAFT_FILENAME, PACKET_FILENAME, named_set_id, resolve_set, round_inputs
+from jasper.active_speaker.rounds.bank import bank_round
+from jasper.active_speaker.rounds.bookkeeping import run_bookkeeping
+from jasper.active_speaker.bass.fit import bass_enclosures, take_alignment
+from jasper.active_speaker.bass.evidence import qualified_bands
+from jasper.active_speaker.rounds.facts import BASS_FIT_ASSUMES_SEALED, SHORT_ID_CHARS, round_facts
+from jasper.active_speaker.takes.manifest import RUN_MANIFEST_FILENAME
 from jasper.active_speaker.tuning_calls import BIN, TUNE
 from jasper.bass_extension.dynamic import LINKWITZ_Q_MAX
 from jasper.cli import round_views, tune

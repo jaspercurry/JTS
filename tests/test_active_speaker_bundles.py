@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the active-speaker commissioning bundle (jasper/active_speaker/bundles.py)."""
+"""Tests for the active-speaker commissioning bundle (jasper/active_speaker/takes/bundle.py)."""
 
 from __future__ import annotations
 
@@ -14,8 +14,8 @@ from pathlib import Path
 import pytest
 
 from jasper.audio_measurement.bundles import BUNDLE_SCHEMA_VERSION
-from jasper.active_speaker import bundles
-from jasper.active_speaker import bundles as active_bundles
+from jasper.active_speaker.takes import bundle as bundles
+from jasper.active_speaker.takes import bundle as active_bundles
 from jasper.audio_measurement import bundles as shared_bundles
 from jasper.audio_measurement.bundles import read_artifact_manifest
 from tests._log_events import event_fields

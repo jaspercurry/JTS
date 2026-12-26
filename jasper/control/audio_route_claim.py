@@ -16,7 +16,7 @@ from typing import Any
 
 from ._health_fields import MONITOR_ERRORS
 from jasper.platform import paths
-from ..active_speaker.playback_route import (
+from jasper.active_speaker.graph.output_route import (
     ActiveLaneCapabilityGap,
     active_lane_capability_gap,
 )
@@ -66,7 +66,7 @@ def _parked_graph_transport() -> dict[str, Any]:
     :func:`~jasper.control.audio_signal_path.parked_signal` stays the one writer
     of the parked wording.
     """
-    from ..active_speaker.graph_selector import parked_muted_exits  # lazy: import cost, the graph verifier loads only for a parked graph
+    from jasper.active_speaker.tune.apply.select import parked_muted_exits  # lazy: import cost, the graph verifier loads only for a parked graph
 
     try:
         topology = load_output_topology_strict()

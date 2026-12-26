@@ -13,9 +13,9 @@ from http.server import ThreadingHTTPServer
 
 import pytest
 
-import jasper.active_speaker.applied_tune as applied_tune
-import jasper.active_speaker.baseline_profile as baseline
-import jasper.active_speaker.setup_status as setup
+import jasper.active_speaker.tune.review as applied_tune
+import jasper.active_speaker.tune.applied as baseline
+import jasper.active_speaker.tune.apply.status as setup
 from jasper.control.server import _make_handler
 from jasper.output.topology_store import save_output_topology
 from jasper.volume.volume_curve import percent_to_db

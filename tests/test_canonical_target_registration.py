@@ -42,7 +42,7 @@ _ENTRY_POINTS = {
     # active_leader_config).
     "jasper/multiroom/reconcile.py": "main",
     # `jasper-fanin-coupling-reconcile` — `reconcile_current_dsp` reloads the
-    # profile config (jasper/sound/runtime.py).
+    # profile config (jasper/active_speaker/tune/apply/preference_eq.py).
     "jasper/cli/fanin_coupling_reconcile.py": "main",
     # `jasper-aec-commission` — an OWNER-reason row rather than a graph-swap
     # one, and the one that shows why the reason matters: it swaps nothing,
@@ -61,19 +61,19 @@ _GRAPH_SWAP_MODULES = {
     # jasper.web` (in _ENTRY_POINTS above). It never repoints the durable config
     # path — that is what makes a restart revert it — so its mutator is
     # `set_active_config_raw` only.
-    "jasper/active_speaker/audition.py",
-    # Wave 6b: the measurement swap moved OUT of ``crossover_v2_flow.py`` and
+    "jasper/active_speaker/rear/audition.py",
+    # Wave 6b: the measurement swap moved OUT of ``run.analysis_session`` and
     # into the session graph. Same daemon (jasper-correction-web, entry
     # ``jasper/web/correction_crossover_v2.py`` below), same registration
     # requirement — one module swapped for another, not a new host.
-    "jasper/active_speaker/crossover_v2/session_graph.py",
-    "jasper/active_speaker/runtime_convergence.py",
+    "jasper/active_speaker/capture/session_graph.py",
+    "jasper/active_speaker/tune/apply/converge.py",
     "jasper/camilla/client.py",
     "jasper/multiroom/active_leader_config.py",
     "jasper/multiroom/follower_config.py",
     "jasper/multiroom/leader_config.py",
     "jasper/multiroom/runtime_balance.py",
-    "jasper/sound/runtime.py",
+    "jasper/active_speaker/tune/apply/preference_eq.py",
     "jasper/web/correction_crossover_v2_state.py",
     "jasper/web/correction_setup.py",
     "jasper/web/sound_profile_apply.py",

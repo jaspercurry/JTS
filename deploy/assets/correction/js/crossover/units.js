@@ -4,7 +4,7 @@
 
 // Per-device metric/imperial preference for the crossover walk. Every walk distance carries BOTH
 // units in one string ("NN in (MM cm)", from
-// jasper.active_speaker.crossover_v2.capture_plan's format_position_distance), so this only
+// jasper.active_speaker.run.walk's format_position_distance), so this only
 // reorders which one leads (#1805).
 
 const STORAGE_KEY = "jts-crossover-units";

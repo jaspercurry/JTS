@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import pytest
 
-from jasper.audio_measurement.admission.excitation_admission import FrequencyBand
+from jasper.audio_measurement.stimulus.frequency_band import FrequencyBand
 
 
 def test_a_band_is_inside_another_only_when_both_edges_are() -> None:

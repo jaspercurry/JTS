@@ -10,19 +10,17 @@ import logging
 
 import pytest
 
-from jasper.active_speaker.driver_safety import compute_driver_safety_profile
-from jasper.active_speaker.excitation_safety_plan import (
-    effective_sweep_duration_limit_s,
-)
-from jasper.active_speaker.measurement import active_driver_targets
-from jasper.active_speaker.program_admission import (
+from jasper.active_speaker.declaration.driver_safety import compute_driver_safety_profile
+from jasper.active_speaker.declaration.excitation_limits import effective_sweep_duration_limit_s
+from jasper.active_speaker.declaration.driver_targets import active_driver_targets
+from jasper.active_speaker.capture.admission import (
     ProgramAdmissionRefusal,
     readmit_program_from_wav,
 )
-from jasper.active_speaker.test_signal_plan import driver_sweep_duration_s
-from jasper.audio_measurement.admission.excitation_admission import FrequencyBand
-from jasper.audio_measurement.excitation import SWEEPS_PER_TAKE
-from jasper.audio_measurement.program import (
+from jasper.active_speaker.declaration.sweep_bounds import driver_sweep_duration_s
+from jasper.audio_measurement.stimulus.frequency_band import FrequencyBand
+from jasper.audio_measurement.stimulus.excitation import SWEEPS_PER_TAKE
+from jasper.audio_measurement.stimulus.program import (
     DEFAULT_TWEETER_SWEEP_S,
     DEFAULT_WOOFER_SWEEP_S,
     PROGRAM_SAMPLE_RATE_HZ,
@@ -30,7 +28,7 @@ from jasper.audio_measurement.program import (
     build_measure_program,
     write_program_wav,
 )
-from jasper.audio_measurement.sweep import (
+from jasper.audio_measurement.stimulus.sweep import (
     phase_closing_duration_s,
     synchronized_sweep_metadata,
 )
@@ -324,8 +322,8 @@ def test_a_tweeter_declaration_below_its_nominal_sweep_is_fitted_too():
 def test_the_production_composer_admits_the_shape_it_actually_plays():
     """Through ``SessionExcitation.measure_program``, pilots and ambient window
     included."""
-    from jasper.active_speaker.crossover_v2.programs import SessionExcitation
-    from jasper.active_speaker.excitation_safety_plan import (
+    from jasper.active_speaker.plan.stimuli import SessionExcitation
+    from jasper.active_speaker.declaration.excitation_limits import (
         resolve_driver_excitation_ceilings,
     )
 
@@ -411,12 +409,12 @@ def test_a_non_positive_or_non_finite_ceiling_refuses(bad):
 
 def test_the_compose_path_discloses_only_when_the_fit_shortened_the_request(caplog):
     gains = {"woofer": -6.0, "tweeter": -46.0}
-    with caplog.at_level(logging.INFO, logger="jasper.audio_measurement.program"):
+    with caplog.at_level(logging.INFO, logger="jasper.audio_measurement.stimulus.program"):
         _compose(gains, -20.0, {"woofer": 12.0, "tweeter": 12.0})
     assert event_records(caplog, "measure_program.sweep_fitted") == []
 
     caplog.clear()
-    with caplog.at_level(logging.INFO, logger="jasper.audio_measurement.program"):
+    with caplog.at_level(logging.INFO, logger="jasper.audio_measurement.stimulus.program"):
         _compose(gains, -20.0, {"woofer": 4.0, "tweeter": 4.0})
     # Only the woofer's fit acts: the tweeter's 3 s nominal clears 4 s.
     fields = event_fields(caplog, "measure_program.sweep_fitted")

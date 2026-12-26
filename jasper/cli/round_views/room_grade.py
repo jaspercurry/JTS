@@ -11,10 +11,8 @@ import sys
 from pathlib import Path
 from typing import Any, Mapping
 
-from jasper.active_speaker.crossover_v2.room_prescription import (
-    RoomPrescriptionRefused,
-)
-from jasper.active_speaker.round_view_builders import room_grade_payload
+from jasper.active_speaker.room.prescription import RoomPrescriptionRefused
+from jasper.active_speaker.rounds.view_builders import room_grade_payload
 from jasper.cli._refusal import EXIT_UNREADABLE, StageFailed, stage
 
 from ._common import (

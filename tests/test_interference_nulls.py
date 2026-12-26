@@ -9,7 +9,7 @@ import math
 
 import pytest
 
-from jasper.audio_measurement.interference_nulls import branch_gap_null_depth_ceiling_db
+from jasper.audio_measurement.response.interference_nulls import branch_gap_null_depth_ceiling_db
 
 
 @pytest.mark.parametrize(

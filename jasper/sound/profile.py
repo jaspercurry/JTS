@@ -712,7 +712,7 @@ def _advanced_filters(bands: Iterable[ParametricBand]) -> tuple[FilterSpec, ...]
 
 def _neutralised(spec: FilterSpec) -> FilterSpec:
     """One slot at unity, keeping its name and filter kind so the write stays in
-    place (:mod:`jasper.sound.live_edit`).
+    place (:mod:`jasper.active_speaker.tune.apply.live_edit`).
 
     A gain-bearing biquad at 0 dB is an exact identity. A gainless type
     (Highpass, Lowpass, Notch) filters regardless of gain, so its slot becomes

@@ -17,40 +17,42 @@ from typing import Any
 
 import pytest
 
-from jasper.active_speaker import commission_wiring, design_draft
-from jasper.active_speaker.crossover_v2.refusal_copy import (
+from jasper.active_speaker.declaration import (
+    commission_preset as commission_wiring, draft as design_draft,
+)
+from jasper.active_speaker.refusals import (
     REASON_MEASUREMENT_TARGETS_MISSING,
     REASON_SPEAKER_SHAPE_UNSUPPORTED,
     REASON_WALK_LAYOUT_UNSUPPORTED_FOR_PER_DRIVER_PROGRAMS,
     CrossoverV2Refused,
 )
-from jasper.active_speaker import excitation_safety_plan as excitation_safety_plan_mod
-from jasper.active_speaker.profile import ActiveSpeakerPreset, DRIVER_ROLES_BY_WAY
+from jasper.active_speaker.declaration import excitation_limits as excitation_safety_plan_mod
+from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset, DRIVER_ROLES_BY_WAY
 from jasper.output.dac import HIFIBERRY_DAC8X
-from jasper.audio_measurement.admission.excitation_admission import FrequencyBand
-from jasper.active_speaker.playback_route import ACTIVE_PLAYBACK_DEVICE_ENV
+from jasper.audio_measurement.stimulus.frequency_band import FrequencyBand
+from jasper.active_speaker.graph.output_route import ACTIVE_PLAYBACK_DEVICE_ENV
 from jasper.output.topology import (
     OutputTopology,
     crossover_speaker_groups,
 )
-from jasper.active_speaker.crossover_v2 import conductor_context as v2ctx
+from jasper.active_speaker.plan import speaker_inputs as v2ctx
 from jasper.web import correction_crossover_v2 as v2host
 from tests._log_events import event_fields
 from tests.crossover_v2_fixtures import fake_measurement_mic
 from tests.active_speaker_fixtures import _active_topology, _full_range_stereo, current_research, epique_preset, mono_output_topology
 from tests.output_topology_fixtures import saved_group, saved_hardware, saved_topology
 from tests.test_active_speaker_protection_floor import _driver_research
-from jasper.active_speaker.measurement import active_driver_targets
+from jasper.active_speaker.declaration.driver_targets import active_driver_targets
 from tests.test_active_speaker_crossover_preview import _research as preview_research
 from tests.test_active_speaker_profile import _three_way_preset
 from tests.test_rear_output_foundation import _rear_pair
-from jasper.active_speaker.crossover_preview import build_crossover_preview
-from jasper.active_speaker.branch_chain import confirmed_protection_sections
-from jasper.active_speaker.candidate_parts import candidate_from_design_draft
-from jasper.active_speaker.crossover_v2.programs import excitation_from_context
-from jasper.active_speaker.measurement_emit import MeasurementGraphProfile, compile_tuning_graph, park_muted_outputs
-from jasper.active_speaker.program_admission import readmit_summed_program_from_wav
-from jasper.audio_measurement.program import write_program_wav
+from jasper.active_speaker.declaration.crossover_preview import build_crossover_preview
+from jasper.active_speaker.graph.branch_chain import confirmed_protection_sections
+from jasper.active_speaker.tune.base import candidate_from_design_draft
+from jasper.active_speaker.plan.stimuli import excitation_from_context
+from jasper.active_speaker.tune.compile import MeasurementGraphProfile, compile_tuning_graph, park_muted_outputs
+from jasper.active_speaker.capture.admission import readmit_summed_program_from_wav
+from jasper.audio_measurement.stimulus.program import write_program_wav
 
 def _topology(device_id: str, count: int, *, card_id: str | None = None) -> OutputTopology:
     return saved_topology(
@@ -243,7 +245,7 @@ def test_resolves_real_playback_device_from_a_verified_topology(monkeypatch):
 def test_a_stale_baseline_topology_opens_the_session_and_says_so(
     monkeypatch, caplog,
 ):
-    from jasper.active_speaker._common import BASELINE_TOPOLOGY_CHANGED
+    from jasper.active_speaker.declaration.driver_fields import BASELINE_TOPOLOGY_CHANGED
 
     topo = _topology(HIFIBERRY_DAC8X.id, 8, card_id="DAC8")
     _patch_topology(monkeypatch, topo)
@@ -337,8 +339,8 @@ def test_declared_driver_spacing_reaches_the_conductor_context(monkeypatch):
 
 def test_context_caps_equal_admission_caps_with_jts3_declaration(monkeypatch):
     """The driver caps that the session uses must equal the caps at admission."""
-    from jasper.active_speaker.driver_safety import compute_driver_safety_profile
-    from jasper.active_speaker.measurement import active_driver_targets
+    from jasper.active_speaker.declaration.driver_safety import compute_driver_safety_profile
+    from jasper.active_speaker.declaration.driver_targets import active_driver_targets
 
     topo = _topology(HIFIBERRY_DAC8X.id, 8, card_id="DAC8")
     _patch_topology(monkeypatch, topo)
@@ -425,9 +427,7 @@ def test_context_caps_equal_admission_caps_with_jts3_declaration(monkeypatch):
     # The composer must get the number that admission compares against. Both
     # drivers declare 6 s; the code allows 12 s and 4 s, so each side of the min
     # decides one role.
-    from jasper.active_speaker.excitation_safety_plan import (
-        effective_sweep_duration_limit_s,
-    )
+    from jasper.active_speaker.declaration.excitation_limits import effective_sweep_duration_limit_s
 
     assert context.driver_sweep_duration_limits_s == {
         "woofer": 6.0,
@@ -452,8 +452,8 @@ def test_a_role_with_no_resolvable_measurement_band_is_simply_absent(monkeypatch
 def test_a_declared_pad_and_diameter_reach_the_conductor_context(monkeypatch):
     """The tweeter's cap comes from its sensitivity with the pad included. Each
     diameter is keyed by its measurement target (ADR-0384)."""
-    from jasper.active_speaker.driver_safety import compute_driver_safety_profile
-    from jasper.active_speaker.measurement import active_driver_targets
+    from jasper.active_speaker.declaration.driver_safety import compute_driver_safety_profile
+    from jasper.active_speaker.declaration.driver_targets import active_driver_targets
 
     topo = _topology(HIFIBERRY_DAC8X.id, 8, card_id="DAC8")
     _patch_topology(monkeypatch, topo)
@@ -536,7 +536,7 @@ def _isolated_v2_state(tmp_path, monkeypatch):
 
 
 def test_prepare_v2_session_runs_the_real_conductor_context_resolver(monkeypatch):
-    from jasper.active_speaker import preflight_live
+    from jasper.active_speaker.run import preflight_facts as preflight_live
     from tests.test_preflight import ready_facts
     from tests.crossover_v2_fixtures import _inline_body
 

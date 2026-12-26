@@ -14,13 +14,13 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from jasper.active_speaker.branch_chain import radiating_band_hz
-from jasper.active_speaker.crossover_section import sections_by_role
-from jasper.active_speaker.camilla_names import driver_baseline_gain_name, driver_delay_name
-from jasper.active_speaker.crossover_v2 import priors, summed_alignment
-from jasper.active_speaker.crossover_v2.record_index import Measurement
-from jasper.active_speaker.crossover_v2.summed_alignment import timing_prior
-from jasper.audio_measurement.comparison_bands import overlap_band_hz
+from jasper.active_speaker.graph.branch_chain import radiating_band_hz
+from jasper.active_speaker.declaration.crossover_section import sections_by_role
+from jasper.active_speaker.graph.names import driver_baseline_gain_name, driver_delay_name
+from jasper.active_speaker.crossover import analysis_priors as priors, summed_alignment
+from jasper.active_speaker.takes.index import Measurement
+from jasper.active_speaker.crossover.summed_alignment import timing_prior
+from jasper.audio_measurement.response.comparison_bands import overlap_band_hz
 
 from tests.crossover_v2_fixtures import FC_HZ, _preset
 from tests.test_rear_output_foundation import _rear_pair
@@ -119,7 +119,7 @@ def test_role_transfers_hands_over_callables_never_sections():
 
 
 def _wired_conductor(**kwargs):
-    from jasper.active_speaker import crossover_v2_flow as flow
+    from jasper.active_speaker.run import analysis_session as flow
     from tests.crossover_v2_fixtures import (
         CAPS, SESSION, SESSION_VOLUME_DB, FakeSeams, _roles,
     )
@@ -134,7 +134,7 @@ def _wired_conductor(**kwargs):
 
 def test_measure_is_handed_the_room_floor_and_the_declared_delay_bounds():
     """CHECK's ambient report and the preset's delay range both reach MEASURE."""
-    from jasper.active_speaker.crossover_v2.alignment_prescription import (  # lazy: avoid measurement-stack import cost on unused paths
+    from jasper.active_speaker.crossover.alignment_prescription import (  # lazy: avoid measurement-stack import cost on unused paths
         alignment_delay_search_bounds_us,
     )
 
@@ -148,103 +148,6 @@ def test_measure_is_handed_the_room_floor_and_the_declared_delay_bounds():
     assert got.alignment_delay_bounds_us is not None, (
         "the fixture preset must declare a delay range, or this pins nothing"
     )
-
-
-# 5. the guard this extraction earned
-
-
-def shadowed_methods(source: str) -> dict[str, list[str]]:
-    """Class name → the method names a LATER definition silently shadows."""
-    import ast
-
-    duplicates: dict[str, list[str]] = {}
-    for node in ast.walk(ast.parse(source)):
-        if not isinstance(node, ast.ClassDef):
-            continue
-        seen: set[str] = set()
-        for item in node.body:
-            if not isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                continue
-            # A property and its setter legitimately share a name; they are
-            # distinguished by the decorator, not by the ``def``.
-            if any(
-                isinstance(d, ast.Attribute) and d.attr in {"setter", "deleter"}
-                for d in item.decorator_list
-            ):
-                continue
-            if item.name in seen:
-                duplicates.setdefault(node.name, []).append(item.name)
-            seen.add(item.name)
-    return duplicates
-
-
-#: The defect this guard exists for, in the shape it actually took: a delegate
-#: written where the original was expected to have been removed, with the
-#: original still further down the class body. Private name, decorated exactly
-#: as the real pair was, and separated by an unrelated method — every property
-#: a naive predicate could be blind to.
-SHADOW_PROBE = '''\
-class CrossoverV2Session:
-    def _check_priors(self):
-        return _priors.check_priors(fc_hz=self._fc_hz)
-
-    def _measure_sweep_bounds(self):
-        return (None, None)
-
-    def _check_priors(self):
-        return MeasurementPriors(crossover_fc_hz=self._fc_hz)
-
-    @property
-    def tier(self):
-        return self._tier
-
-    @tier.setter
-    def tier(self, value):
-        self._tier = value
-'''
-
-
-def test_no_class_in_the_flow_defines_a_method_twice():
-    """A shadowed method is a silent extraction failure, and it happened here."""
-    from pathlib import Path
-
-    module = (
-        Path(__file__).resolve().parents[1]
-        / "jasper" / "active_speaker" / "crossover_v2_flow.py"
-    )
-
-    duplicates = shadowed_methods(module.read_text())
-
-    assert duplicates == {}, (
-        f"a later definition silently shadows an earlier one: {duplicates}"
-    )
-
-
-def test_the_guard_finds_the_defect_it_exists_for():
-    """The positive control, on the REAL shape and through the REAL predicate."""
-    assert shadowed_methods(SHADOW_PROBE) == {
-        "CrossoverV2Session": ["_check_priors"]
-    }
-
-
-def test_the_guard_does_not_cry_wolf_on_a_property_setter():
-    """The other direction, which is what stops the guard from being deleted."""
-    legitimate = '''\
-class C:
-    @property
-    def tier(self):
-        return self._tier
-
-    @tier.setter
-    def tier(self, value):
-        self._tier = value
-
-    @tier.deleter
-    def tier(self):
-        del self._tier
-'''
-
-    assert shadowed_methods(legitimate) == {}
 
 
 @pytest.mark.parametrize("position_deg, shape, reason", [
@@ -337,7 +240,7 @@ def test_session_summed_alignment_uses_raw_capture_and_played_chain(
 
 @pytest.mark.parametrize("available", [True, False])
 def test_two_measure_attempts_share_reference_until_the_timing_prior_changes(available):
-    from jasper.active_speaker.crossover_v2 import journey  # lazy: avoid measurement-stack import cost outside this test
+    from jasper.active_speaker.plan import phases as journey  # lazy: avoid measurement-stack import cost outside this test
     from unittest.mock import Mock
 
     from tests.crossover_v2_fixtures import FakeSeams, _conductor, _run_phase
@@ -360,7 +263,7 @@ def test_two_measure_attempts_share_reference_until_the_timing_prior_changes(ava
 
 @pytest.mark.parametrize("position, vertical", [(0, 0), (-20, 0), (20, 0), (0, 20)])
 def test_measure_attempt_geometry_carries_its_pose(position, vertical):
-    from jasper.active_speaker.crossover_v2.measure_spec import MeasureSpec
+    from jasper.active_speaker.plan.spec import MeasureSpec
     from tests.crossover_v2_fixtures import FakeSeams, _conductor, _run_phase
 
     fakes = FakeSeams()

@@ -15,13 +15,14 @@ from typing import Any
 
 import pytest
 
-from jasper.active_speaker import design_draft, wizard_client as wc
-from jasper.active_speaker.applied_tune import compile_commissioning_profile
-from jasper.active_speaker.bundles import mark_state, open_bundle
+from jasper.active_speaker.declaration import draft as design_draft
+from jasper.active_speaker.run import wizard_client as wc
+from jasper.active_speaker.tune.review import compile_commissioning_profile
+from jasper.active_speaker.takes.bundle import mark_state, open_bundle
 from jasper.active_speaker.state_paths import SESSIONS_DIR_ENV
-from jasper.active_speaker.crossover_v2.refusal_copy import REASON_SAVED_TUNE_UNAVAILABLE, CrossoverV2Refused
-from jasper.active_speaker.measurement_programs import first_plan, preset
-from jasper.active_speaker.session_volume_plan import MAX_WALL_CLOCK_CEILING_S
+from jasper.active_speaker.refusals import REASON_SAVED_TUNE_UNAVAILABLE, CrossoverV2Refused
+from jasper.active_speaker.plan.programs import first_plan, preset
+from jasper.active_speaker.capture.session_volume import MAX_WALL_CLOCK_CEILING_S
 from jasper.active_speaker.tuning_calls import BIN, TUNE
 from jasper.output.topology_store import save_output_topology
 from jasper.cli import tune, tune_apply

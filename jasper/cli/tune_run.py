@@ -15,28 +15,33 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
-from jasper.active_speaker import arm_walk, commissioning_coordinator, round_bank, round_packet
+from jasper.active_speaker.run import arm_walk
+from jasper.active_speaker.rounds import (
+    setup_steps as commissioning_coordinator, bank as round_bank, packet as round_packet,
+)
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
 from jasper.active_speaker.state_paths import sessions_dir
-from jasper.active_speaker.candidate_bank import CandidateBankRefusal, find_banked_candidate, named_candidate_fingerprint
-from jasper.active_speaker.crossover_v2.conductor_context import resolve_conductor_context
-from jasper.active_speaker.crossover_v2.contracts import CrossoverV2FlowError
-from jasper.active_speaker.crossover_v2.refusal_copy import NEXT_CALLS, REASON_USER_STOPPED, SETUP_CALLS, CrossoverV2Refused
-from jasper.active_speaker.crossover_v2.round_inputs import round_artifact_dir
-from jasper.active_speaker.measurement_programs import (
-    PURPOSE_REAR, RUNNABLE_PROGRAMS, DriverNotOfferedError, LayoutNotOfferedError, PosesNameALayoutError, UnknownPresetError,
-    available_presets, first_plan, near_field_drivers, trial_preset,
+from jasper.active_speaker.tune.bank import CandidateBankRefusal, find_banked_candidate, named_candidate_fingerprint
+from jasper.active_speaker.plan.speaker_inputs import resolve_conductor_context
+from jasper.active_speaker.plan.vocabulary import CrossoverV2FlowError
+from jasper.active_speaker.refusals import NEXT_CALLS, REASON_USER_STOPPED, SETUP_CALLS, CrossoverV2Refused
+from jasper.active_speaker.takes.round_inputs import round_artifact_dir
+from jasper.active_speaker.plan.programs import (
+    PURPOSE_REAR, RUNNABLE_PROGRAMS, DriverNotOfferedError, LayoutNotOfferedError,
+    PosesNameALayoutError, UnknownPresetError, available_presets, first_plan, near_field_drivers,
+    trial_preset,
 )
-from jasper.active_speaker.movers import MOVER_ARM, MOVER_CONFIRMED, MOVERS
-from jasper.active_speaker.preflight import PreflightReport, preflight
-from jasper.active_speaker.preflight_live import read_preflight_facts
-from jasper.active_speaker.preset_catalog import preset_catalog
-from jasper.active_speaker.round_copy import packet_lines, status_lines
-from jasper.active_speaker.run_request import REQUEST_KEYS, RunRequest, resolve_plan, run_envelope, run_mover
-from jasper.active_speaker.setup_status import conductor_status
+from jasper.active_speaker.plan.movers import MOVER_ARM, MOVER_CONFIRMED, MOVERS
+from jasper.active_speaker.run.preflight import PreflightReport, preflight
+from jasper.active_speaker.run.preflight_facts import read_preflight_facts
+from jasper.active_speaker.run.preset_catalog import preset_catalog
+from jasper.active_speaker.run.words import packet_lines, status_lines
+from jasper.active_speaker.run.request import REQUEST_KEYS, RunRequest, resolve_plan, run_envelope, run_mover
+from jasper.active_speaker.tune.apply.status import conductor_status
 from jasper.active_speaker.tuning_calls import FIT_REAR, TUNE, program_call, tune_call
-from jasper.active_speaker.wizard_client import (
-    CSRF_PAGE_PATH, REASON_RUN_NOT_LIVE, REASON_WAIT_TIMEOUT, WizardClient, connection_args, error_of, wait_for_round,
+from jasper.active_speaker.run.wizard_client import (
+    CSRF_PAGE_PATH, REASON_RUN_NOT_LIVE, REASON_WAIT_TIMEOUT, WizardClient, connection_args,
+    error_of, wait_for_round,
 )
 from jasper.output.topology_store import load_output_topology
 from jasper.identity.reader import CROSSOVER_PAGE_PATH, speaker_url

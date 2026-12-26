@@ -6,14 +6,15 @@
 
 from __future__ import annotations
 
-from jasper.active_speaker.crossover_envelope_v2 import build_crossover_envelope_v2
-from jasper.active_speaker.crossover_v2 import capture_dispatch, refusal_copy
-from jasper.active_speaker.round_copy import coverage_lines
-from jasper.active_speaker.crossover_v2.capture_plan import CloudPositionPrompt
-from jasper.active_speaker.crossover_v2.measure_spec import MeasureSpec
-from jasper.active_speaker.crossover_v2.programs import predictive_program_for_spec
-from jasper.active_speaker.crossover_v2.planning import analysis_json
-from jasper.active_speaker.crossover_v2.spatial.records import analysis_curve_records
+from jasper.active_speaker.run.mover_screens import build_crossover_envelope_v2
+from jasper.active_speaker.run import take_verdict as capture_dispatch
+from jasper.active_speaker import refusals as refusal_copy
+from jasper.active_speaker.run.words import coverage_lines
+from jasper.active_speaker.run.walk import CloudPositionPrompt
+from jasper.active_speaker.plan.spec import MeasureSpec
+from jasper.active_speaker.plan.stimuli import predictive_program_for_spec
+from jasper.active_speaker.run.analysis_record import analysis_json
+from jasper.active_speaker.takes.curve_records import analysis_curve_records
 from jasper.web.correction_run_host import compose_plan_program
 from jasper.web import correction_crossover_v2_evidence as v2evidence
 from jasper.web import correction_crossover_v2_state as v2state
@@ -31,35 +32,35 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 import numpy as np
-from jasper.active_speaker.angle_capture import LevelPolicy
-from jasper.active_speaker.arm_walk import CAPTURE_CANCEL_PATH, LoopbackSession
-from jasper.active_speaker import arm_walk
+from jasper.active_speaker.run.stops import LevelPolicy
+from jasper.active_speaker.run.arm_walk import CAPTURE_CANCEL_PATH, LoopbackSession
+from jasper.active_speaker.run import arm_walk
 from tests.test_arm_walk import FakeMover, _walk as arm_run
-from jasper.active_speaker.plan_run import RunSignals
-from jasper.active_speaker.angle_capture import AngleCaptureRequest, AngleStop, request_for_preset
-from jasper.active_speaker.measurement_programs import Pose, run_preset
-from jasper.active_speaker.run_manifest import RUN_MANIFEST_FILENAME, RunManifest
-from jasper.active_speaker.crossover_v2.round_inputs import take_artifact_path
-from jasper.active_speaker.session_volume_plan import SessionVolumeRestoreResult
-from jasper.active_speaker.crossover_v2.program_transaction import ProgramPlaybackTransaction, StimulusCaptureStopped
-from jasper.active_speaker import plan_run
+from jasper.active_speaker.run.runner import RunSignals
+from jasper.active_speaker.run.stops import AngleCaptureRequest, AngleStop, request_for_preset
+from jasper.active_speaker.plan.programs import Pose, run_preset
+from jasper.active_speaker.takes.manifest import RUN_MANIFEST_FILENAME, RunManifest
+from jasper.active_speaker.takes.round_inputs import take_artifact_path
+from jasper.active_speaker.capture.session_volume import SessionVolumeRestoreResult
+from jasper.active_speaker.capture.program_transaction import ProgramPlaybackTransaction, StimulusCaptureStopped
+from jasper.active_speaker.run import runner as plan_run
 from tests.test_active_speaker_measurement_door import box as box
 from tests.program_baseline_fixtures import banked_program_baselines  # noqa: F401
 
-from jasper.active_speaker.crossover_v2.capture_source import (
+from jasper.active_speaker.run.capture_source import (
     CaptureAnswer,
     CaptureBeginDeferred,
     CaptureStopped,
 )
-from jasper.active_speaker.crossover_v2.evidence_packet.document import build_crossover_evidence_packet
-from jasper.audio_measurement import snr_policy
-from jasper.audio_measurement.quality_model import DRIVER
-from jasper.audio_measurement.calibration import MicSensitivity
-from jasper.audio_measurement.measurement_geometry import DeclaredGeometry
+from jasper.active_speaker.rounds.evidence.document import build_crossover_evidence_packet
+from jasper.audio_measurement.response import snr_policy
+from jasper.audio_measurement.response.quality_model import DRIVER
+from jasper.audio_measurement.mic.calibration import MicSensitivity
+from jasper.audio_measurement.geometry.rig import DeclaredGeometry
 from jasper.audio_measurement.program_analysis.model import SWEEP_PEAK_TO_RMS_DB
-from jasper.audio_measurement.program import ExcitationProgram, build_check_program, build_measure_program
+from jasper.audio_measurement.stimulus.program import ExcitationProgram, build_check_program, build_measure_program
 from jasper.audio_measurement.program_analysis.model import ANALYSIS_NFFT, AppliedAlignment, SummedAlignmentReference
-from jasper.audio_measurement.wired_capture import (
+from jasper.audio_measurement.mic.wired_capture import (
     CODE_WIRED_MIC_MISSING,
     WiredCaptureAnswer,
     WiredCaptureError,
@@ -75,8 +76,8 @@ from jasper.web import correction_crossover_v2 as v2host
 from jasper.web import correction_crossover_v2_wired as v2wired
 from jasper.web import correction_run_host
 from jasper.web import correction_capture, correction_setup
-from jasper.active_speaker.crossover_v2 import wired_stimulus as core_capture
-from jasper.active_speaker.crossover_v2 import summed_alignment
+from jasper.active_speaker.capture import wired_stimulus as core_capture
+from jasper.active_speaker.crossover import summed_alignment
 
 from tests.test_wired_capture import UMIK2_USB_ID, _Sensitivity, _make_card
 from tests.test_plan_run import AnsweredGate, _Store, _walk
@@ -498,9 +499,9 @@ def test_state_save_refreshes_activity(tmp_path, monkeypatch):
 
 
 def _run_door(tmp_path, box, fakes, manifest, records=None):
-    from jasper.active_speaker.crossover_v2.door import isolation_hold
-    from jasper.active_speaker.plan_run import RunDoor
-    from jasper.audio_measurement.calibration import MicSensitivity
+    from jasper.active_speaker.capture.door import isolation_hold
+    from jasper.active_speaker.run.runner import RunDoor
+    from jasper.audio_measurement.mic.calibration import MicSensitivity
     from tests.engine_twin import tuning_session
 
     def build(door, allocate):
@@ -516,14 +517,14 @@ def _run_door(tmp_path, box, fakes, manifest, records=None):
 
 
 def _plan_host(monkeypatch, tmp_path, box, *, gate=None, signals=None, phase=None, request=None):
-    from jasper.active_speaker import plan_run
-    from jasper.active_speaker.run_manifest import RunManifest
+    from jasper.active_speaker.run import runner as plan_run
+    from jasper.active_speaker.takes.manifest import RunManifest
     from tests.engine_twin import FakeSeams as EngineSeams
     from tests.test_plan_run import _Store, _analysis
     from tests.crossover_v2_fixtures import _conductor, FakeSeams as FlowSeams
-    from jasper.active_speaker.plan_run import PlanCapture
-    from jasper.active_speaker.angle_capture import LevelPolicy
-    from jasper.active_speaker.crossover_v2.measure_spec import MeasureSpec
+    from jasper.active_speaker.run.runner import PlanCapture
+    from jasper.active_speaker.run.stops import LevelPolicy
+    from jasper.active_speaker.plan.spec import MeasureSpec
 
     fakes, flow = EngineSeams(), FlowSeams()
     manifest = RunManifest("host-run", _Store(fakes.records))
@@ -551,8 +552,8 @@ def _plan_host(monkeypatch, tmp_path, box, *, gate=None, signals=None, phase=Non
 @pytest.mark.parametrize("phase", [None, "verify"])
 def test_plan_host_completes_without_publishing_or_applying_a_candidate(monkeypatch, tmp_path, box, phase):
     from tests.test_plan_run import AnsweredGate
-    from jasper.active_speaker import plan_run
-    from jasper.active_speaker.crossover_v2.refusal_copy import TakeVerdict
+    from jasper.active_speaker.run import runner as plan_run
+    from jasper.active_speaker.refusals import TakeVerdict
 
     import jasper.camilla.apply as dsp_apply
 
@@ -579,9 +580,9 @@ def test_plan_host_completes_without_publishing_or_applying_a_candidate(monkeypa
 def test_a_run_writes_its_fader_first_at_its_level_window(monkeypatch, tmp_path, box):
     """ADR-0403 §4: the conductor only composes, so the first fader write is the
     level window's, at the run's own level, and the household level comes back."""
-    from jasper.active_speaker import plan_run
-    from jasper.active_speaker.crossover_v2.programs import probe_fader_db
-    from jasper.active_speaker.crossover_v2.refusal_copy import TakeVerdict
+    from jasper.active_speaker.run import runner as plan_run
+    from jasper.active_speaker.plan.stimuli import probe_fader_db
+    from jasper.active_speaker.refusals import TakeVerdict
     from tests import crossover_v2_fixtures as fixtures
 
     monkeypatch.setattr(fixtures, "SESSION_VOLUME_DB", probe_fader_db(fixtures.CAPS))
@@ -977,8 +978,8 @@ def test_capture_cancel_reason_reaches_the_executor_manifest(monkeypatch, tmp_pa
 
 
 async def test_plan_host_waits_for_the_gate_before_admission_and_capture(monkeypatch, tmp_path, box):
-    from jasper.active_speaker.crossover_v2.position_gate import PositionGate
-    from jasper.active_speaker import plan_run
+    from jasper.active_speaker.run.position_gate import PositionGate
+    from jasper.active_speaker.run import runner as plan_run
 
     monkeypatch.setattr(plan_run, "POSITION_HOLD_POLL_S", 0)
     gate = PositionGate()
@@ -997,8 +998,8 @@ async def test_plan_host_waits_for_the_gate_before_admission_and_capture(monkeyp
 
 
 async def test_host_retake_uses_the_run_ledger_once_and_returns_to_the_gate(monkeypatch, tmp_path, box):
-    from jasper.active_speaker import plan_run
-    from jasper.active_speaker.crossover_v2.refusal_copy import TakeVerdict
+    from jasper.active_speaker.run import runner as plan_run
+    from jasper.active_speaker.refusals import TakeVerdict
     from tests.test_plan_run import AnsweredGate
 
     signals = plan_run.RunSignals()
@@ -1100,8 +1101,8 @@ def test_executor_anchors_the_first_readable_summed_repeat(responses):
 @pytest.mark.parametrize("phase", ["check", "measure"])
 @pytest.mark.parametrize("clipped_take", [False, True])
 async def test_host_binds_assessment_and_applies_its_retry_level(monkeypatch, phase, clipped_take):
-    from jasper.active_speaker.crossover_v2.measure_spec import MeasureSpec
-    from jasper.audio_measurement.program import STIMULUS_KINDS
+    from jasper.active_speaker.plan.spec import MeasureSpec
+    from jasper.audio_measurement.stimulus.program import STIMULUS_KINDS
     from jasper.web.correction_run_host import bind_plan_analysis, compose_plan_program
     from tests.crossover_v2_fixtures import FakeSeams, _conductor, _check_analysis, _measure_analysis, _verify_analysis
 
@@ -1291,7 +1292,7 @@ def test_predictive_segment_count_survives_solved_gains_and_live_level(scope, ph
 
 @pytest.mark.parametrize("target", [None, -48.0, -60.0])
 def test_driver_retry_program_preserves_the_solved_role_levels(target):
-    from jasper.active_speaker.crossover_v2.measure_spec import MeasureSpec
+    from jasper.active_speaker.plan.spec import MeasureSpec
     from jasper.web.correction_run_host import compose_plan_program
     from tests.crossover_v2_fixtures import FakeSeams, _conductor
 
@@ -1304,7 +1305,7 @@ def test_driver_retry_program_preserves_the_solved_role_levels(target):
 
 @pytest.mark.parametrize("gain_plan", [None, {"woofer": -50.0, "tweeter": -57.0}])
 def test_summed_takes_keep_the_session_backoff_with_a_check_gain_plan(gain_plan):
-    from jasper.active_speaker.crossover_v2.measure_spec import MeasureSpec
+    from jasper.active_speaker.plan.spec import MeasureSpec
     from jasper.web.correction_run_host import compose_plan_program
     from tests.crossover_v2_fixtures import FakeSeams, _conductor
 
@@ -1426,9 +1427,9 @@ def test_every_take_banks_one_record_shape(tmp_path, monkeypatch, box, name, pos
 
 
 async def test_host_drift_preempts_consumption_and_reaches_the_manifest(monkeypatch):
-    from jasper.active_speaker.crossover_v2.capture_dispatch import level_drift_verdict
-    from jasper.active_speaker.crossover_v2.measure_spec import MeasureSpec
-    from jasper.active_speaker.run_manifest import RunManifest
+    from jasper.active_speaker.run.take_verdict import level_drift_verdict
+    from jasper.active_speaker.plan.spec import MeasureSpec
+    from jasper.active_speaker.takes.manifest import RunManifest
     from jasper.web.correction_run_host import bind_plan_analysis, compose_plan_program
     from tests.crossover_v2_fixtures import FakeSeams, _conductor
     from tests.test_plan_run import _Store

@@ -174,7 +174,7 @@ include = ["jasper", "jasper.*"]
 "jasper" = ["py.typed"]
 "jasper.data" = ["*.csv"]
 "jasper.turntable" = ["README.md", "vendor/*.md", "vendor/*.json", "vendor/LICENSE"]
-"jasper.active_speaker" = ["measurement_plans.json"]
+"jasper.active_speaker.plan" = ["measurement_plans.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -244,15 +244,14 @@ follow_imports = "skip"
 [[tool.mypy.overrides]]
 # Keep type debt explicit; remove entries as local type fixes land.
 module = [
-    "jasper.active_speaker.camilla_yaml",
-    "jasper.active_speaker.commissioning_coordinator",
-    "jasper.active_speaker.crossover_preview",
-    "jasper.active_speaker.graph.active_verifier",
-    "jasper.active_speaker.graph.bass_extension",
-    "jasper.active_speaker.graph_selector",
-    "jasper.active_speaker.runtime_contract",
+    "jasper.active_speaker.rounds.setup_steps",
+    "jasper.active_speaker.declaration.crossover_preview",
+    "jasper.active_speaker.graph.proof.active",
+    "jasper.active_speaker.graph.proof.dynamic_bass",
+    "jasper.active_speaker.tune.apply.select",
+    "jasper.active_speaker.graph.proof.classify",
     # peq: latent type debt kept on the baseline, not fixed inside a relocation.
-    "jasper.audio_measurement.peq",
+    "jasper.audio_measurement.response.peq",
     "jasper.web.sound_active_speaker",
     "jasper.web.sound_profile_apply",
 ]
@@ -270,16 +269,39 @@ exclude_type_checking_imports = true
 name = "Tuning subtrees are acyclic"
 type = "acyclic_siblings"
 ancestors = [
+  "jasper.active_speaker",
   "jasper.audio_measurement",
   "jasper.sound",
-  "jasper.active_speaker.crossover_v2",
-  "jasper.active_speaker.camilla_yaml",
-  "jasper.active_speaker.bench",
+  "jasper.bass_extension",
+  "jasper.active_speaker.bass",
+  "jasper.active_speaker.capture",
+  "jasper.active_speaker.crossover",
+  "jasper.active_speaker.declaration",
+  "jasper.active_speaker.diagnosis",
+  "jasper.active_speaker.diagnosis.features",
+  "jasper.active_speaker.diagnosis.replay",
+  "jasper.active_speaker.drivers",
   "jasper.active_speaker.graph",
+  "jasper.active_speaker.graph.emit",
+  "jasper.active_speaker.graph.proof",
+  "jasper.active_speaker.plan",
+  "jasper.active_speaker.rear",
+  "jasper.active_speaker.room",
+  "jasper.active_speaker.rounds",
+  "jasper.active_speaker.rounds.evidence",
+  "jasper.active_speaker.rounds.prescription",
+  "jasper.active_speaker.run",
+  "jasper.active_speaker.takes",
+  "jasper.active_speaker.tune",
+  "jasper.active_speaker.tune.apply",
+  "jasper.audio_measurement.charts",
+  "jasper.audio_measurement.geometry",
+  "jasper.audio_measurement.mic",
+  "jasper.audio_measurement.program_analysis",
+  "jasper.audio_measurement.response",
+  "jasper.audio_measurement.stimulus",
 ]
 broken_contract_guidance = "Sibling modules here must not import each other in a cycle, directly or through a chain; grimp counts function-local imports, so deferring an import does not fix it. Move the shared fact down to the module that owns it."
-# Removal condition: redundant once these packages are ranked in "JTS layers"
-# instead of listed in its exhaustive_ignores.
 
 [[tool.importlinter.contracts]]
 name = "JTS layers"
@@ -297,6 +319,8 @@ layers = [
   "aec",
   "accessories | usbsink",
   "route",
+  "active_speaker",
+  "sound",
   "local_sources",
   "grouping",
   "bluetooth",
@@ -310,10 +334,47 @@ layers = [
   "platform | data",
 ]
 exhaustive = true
-# Not yet ranked.
-exhaustive_ignores = [
-  "active_speaker",
-  "sound",
+
+[[tool.importlinter.contracts]]
+name = "The command line is not a client of the web pages"
+type = "forbidden"
+source_modules = ["jasper.cli"]
+forbidden_modules = ["jasper.web"]
+
+[[tool.importlinter.contracts]]
+name = "Active speaker layers"
+type = "layers"
+containers = ["jasper.active_speaker"]
+exhaustive = true
+layers = [
+  "run",
+  "rounds",
+  "bass : drivers : rear",
+  "diagnosis : room",
+  "crossover",
+  "capture",
+  "takes",
+  "tune",
+  "plan",
+  "graph : refusals",
+  "declaration",
+  "state_paths : tuning_calls",
+  "answer_schemas",
+]
+
+[[tool.importlinter.contracts]]
+name = "Audio measurement layers"
+type = "layers"
+containers = ["jasper.audio_measurement"]
+exhaustive = true
+layers = [
+  "program_analysis",
+  "charts : geometry",
+  "response",
+  "mic",
+  "stimulus",
+  "bundles : evidence_identity",
+  "evidence_reasons : fingerprinted_record",
 ]
 
 [[tool.importlinter.contracts]]
@@ -329,7 +390,7 @@ layers = [
   "dac_content_ring | grouping_ring",
   "aux_ring",
   "fanin_env_actions : outputd_lane : ring_assets",
-  "latency_mode : ring_wire : settings",
+  "latency_mode : settings",
   "runtime_overrides",
 ]
 
@@ -344,7 +405,7 @@ layers = [
   "apply : latency : volume_owner",
   "config_contract : stereo_prefix : volume_latch",
   "emit",
-  "graph_yaml : volume_floor",
+  "audition_claim : graph_yaml : volume_floor",
 ]
 
 [[tool.importlinter.contracts]]

@@ -15,27 +15,25 @@ from typing import Any, Callable, NamedTuple
 import numpy as np
 import pytest
 
-from jasper.active_speaker.commissioning_evidence_store import (
-    CommissioningEvidenceStore,
-)
-from jasper.active_speaker.crossover_v2.candidate_ladder import candidate_ladder
+from jasper.active_speaker.takes.evidence_store import CommissioningEvidenceStore
+from jasper.active_speaker.crossover.candidate_ladder import candidate_ladder
 from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable
-from jasper.active_speaker.crossover_v2.contracts import POSITION_EVIDENCE_KIND
-from jasper.active_speaker.crossover_v2.feature_classifier.captures import load_round_pose_curves
-from jasper.active_speaker.crossover_v2.journey import (
+from jasper.active_speaker.plan.vocabulary import POSITION_EVIDENCE_KIND
+from jasper.active_speaker.diagnosis.features.captures import load_round_pose_curves
+from jasper.active_speaker.plan.phases import (
     PHASE_CHECK,
     PHASE_TIMING,
     PHASE_LATERAL,
     PHASE_MEASURE,
 )
-from jasper.active_speaker.crossover_v2.position_cycle import select_pose_curve_pair
-from jasper.active_speaker.crossover_v2.record_index import bundle_measurements, measurement_documents
-from jasper.active_speaker.crossover_v2.record_store import BankedRecordStore
-from jasper.active_speaker.run_manifest import RUN_MANIFEST_KIND
-from jasper.active_speaker.crossover_v2.round_inputs import round_inputs
-from jasper.active_speaker.measurement_programs import PURPOSE_REAR, PURPOSE_ROOM, PURPOSE_SPEAKER
-from jasper.audio_measurement.admission.excitation_admission import FrequencyBand
-from jasper.audio_measurement.program import RoleBand, build_measure_program
+from jasper.active_speaker.takes.curves import select_pose_curve_pair
+from jasper.active_speaker.takes.index import bundle_measurements, measurement_documents
+from jasper.active_speaker.takes.store import BankedRecordStore
+from jasper.active_speaker.takes.manifest import RUN_MANIFEST_KIND
+from jasper.active_speaker.takes.round_inputs import round_inputs
+from jasper.active_speaker.plan.programs import PURPOSE_REAR, PURPOSE_ROOM, PURPOSE_SPEAKER
+from jasper.audio_measurement.stimulus.frequency_band import FrequencyBand
+from jasper.audio_measurement.stimulus.program import RoleBand, build_measure_program
 from tests.crossover_v2_banked_round import (
     _DESIGN_AXIS_GEOMETRY,
     LateralPose,

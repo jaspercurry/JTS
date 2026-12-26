@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from jasper.active_speaker import session_volume_plan
+from jasper.active_speaker.capture import session_volume as session_volume_plan
 from jasper.local_sources.source_events import bluetooth_volume_from_signal
 from jasper.camilla.client import CamillaUnavailable
 from jasper.camilla.volume_floor import RECONCILE_DRIFT_DB

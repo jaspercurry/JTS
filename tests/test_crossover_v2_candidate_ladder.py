@@ -12,10 +12,10 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from jasper.active_speaker.crossover_v2.candidate_ladder import REFUSE_NO_LADDER, candidate_ladder
-from jasper.active_speaker.crossover_v2.round_inputs import round_inputs
-from jasper.active_speaker.crossover_v2.round_captures import REFUSE_CAPTURE_UNREADABLE, doc_pose_key
-from jasper.active_speaker.measurement_programs import run_preset
+from jasper.active_speaker.crossover.candidate_ladder import REFUSE_NO_LADDER, candidate_ladder
+from jasper.active_speaker.takes.round_inputs import round_inputs
+from jasper.active_speaker.takes.captures import REFUSE_CAPTURE_UNREADABLE, doc_pose_key
+from jasper.active_speaker.plan.programs import run_preset
 from jasper.audio_measurement.evidence_reasons import REASON_NO_COMPARISON, EvidenceUnavailable
 
 from tests.crossover_v2_banked_round import bank_measure_round

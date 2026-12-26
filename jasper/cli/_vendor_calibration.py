@@ -5,7 +5,7 @@
 """Fetch a measurement mic's calibration file from its vendor, by serial.
 
 The network half of ``jts-tune setup mic fetch``. What a fetch returns is parsed and filed by
-:mod:`jasper.audio_measurement.calibration`.
+:mod:`jasper.audio_measurement.mic.calibration`.
 """
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ import urllib.request
 from pathlib import Path
 from typing import Callable
 
-from jasper.audio_measurement.calibration import (
+from jasper.audio_measurement.mic.calibration import (
     DEFAULT_CALIBRATION_DIR,
     CalibrationRecord,
     find_stored_calibration,
@@ -27,10 +27,7 @@ from jasper.audio_measurement.calibration import (
     serial_hash,
     store_calibration,
 )
-from jasper.audio_measurement.mic_identity import (
-    DEFAULT_SIGN_CONVENTION,
-    SUPPORTED_MODELS,
-)
+from jasper.audio_measurement.mic.identity import DEFAULT_SIGN_CONVENTION, SUPPORTED_MODELS
 from jasper.platform.log_event import log_event
 
 from .mic_calibration import MAX_UPLOAD_BYTES

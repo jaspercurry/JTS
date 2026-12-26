@@ -10,10 +10,10 @@ import argparse
 from pathlib import Path
 from typing import Any
 
-from jasper.active_speaker.crossover_v2.nearfield_view import nearfield_view
-from jasper.active_speaker.crossover_v2.round_inputs import RoundInputs, with_records
-from jasper.active_speaker.design_inputs import declared_by_target
-from jasper.active_speaker.run_manifest import LEVEL_MISMATCH_DB, driver_level_mismatches, view_sets
+from jasper.active_speaker.drivers.nearfield import nearfield_view
+from jasper.active_speaker.takes.round_inputs import RoundInputs, with_records
+from jasper.active_speaker.declaration.draft_inputs import declared_by_target
+from jasper.active_speaker.takes.manifest import LEVEL_MISMATCH_DB, driver_level_mismatches, view_sets
 from jasper.platform.atomic_io import read_json_mapping
 from jasper.audio_measurement.evidence_reasons import REFUSE_NO_NEAR_FIELD_TAKES, EvidenceUnavailable
 from jasper.cli._refusal import EXIT_UNREADABLE, stage

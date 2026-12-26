@@ -13,9 +13,9 @@ import numpy as np
 from scipy.fft import next_fast_len
 from scipy.signal import correlate, resample_poly
 
-from jasper.audio_measurement.alignment import _bandlimit, _bandlimit_padded
-from jasper.audio_measurement.branch_program import is_branch_program
-from jasper.audio_measurement.program import (
+from jasper.audio_measurement.response.alignment import _bandlimit, _bandlimit_padded
+from jasper.audio_measurement.stimulus.branch_program import is_branch_program
+from jasper.audio_measurement.stimulus.program import (
     ExcitationProgram,
     KIND_SUMMED_SWEEP,
     ProgramSegment,

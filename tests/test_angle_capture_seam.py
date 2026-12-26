@@ -19,31 +19,28 @@ import pytest
 from tests.program_baseline_fixtures import banked_program_baselines  # noqa: F401
 from tests.active_speaker_fixtures import FRONT_AND_BEHIND_POSES
 
-from jasper.active_speaker import angle_capture as ac
-from jasper.active_speaker import measurement_programs as mp
-from jasper.active_speaker.plan_run import prepare_plan_captures
-from jasper.active_speaker.crossover_v2 import capture_plan
-from jasper.active_speaker.crossover_v2 import contracts
-from jasper.active_speaker.crossover_v2 import measure_spec as spatial_measure_spec
-from jasper.active_speaker import measurement_programs as spatial_measurement_programs
-from jasper.active_speaker.crossover_v2.journey import PHASE_LATERAL
-from jasper.active_speaker.crossover_v2.capture_plan import (
+from jasper.active_speaker.run import stops as ac
+from jasper.active_speaker.plan import programs as mp
+from jasper.active_speaker.run.runner import prepare_plan_captures
+from jasper.active_speaker.run import walk as capture_plan
+from jasper.active_speaker.plan import vocabulary as contracts
+from jasper.active_speaker.plan import spec as spatial_measure_spec
+from jasper.active_speaker.plan import programs as spatial_measurement_programs
+from jasper.active_speaker.plan.phases import PHASE_LATERAL
+from jasper.active_speaker.run.walk import (
     POSITION_BATCH_CONFIG_KEY,
     POSITION_BATCH_SIZE_KEY,
     POSITION_BATCH_START_KEY,
 )
-from jasper.active_speaker.crossover_v2.contracts import (
-    MEASURE_KIND_CANDIDATE,
-    MEASURE_KIND_VERIFY,
-)
-from jasper.active_speaker.crossover_v2.measure_spec import MeasureSpec
-from jasper.active_speaker.crossover_v2.capture_source import CaptureBeginDeferred
-from jasper.active_speaker.crossover_v2.position_gate import PositionGate
-from jasper.audio_measurement.admission.excitation_admission import FrequencyBand
-from jasper.audio_measurement.program import RoleBand
-from jasper.active_speaker.crossover_v2.round_inputs import take_artifact_path
-from jasper.active_speaker.crossover_v2.record_index import bundle_measurements
-from jasper.active_speaker.crossover_v2.round_captures import doc_pose_key
+from jasper.active_speaker.plan.vocabulary import MEASURE_KIND_CANDIDATE, MEASURE_KIND_VERIFY
+from jasper.active_speaker.plan.spec import MeasureSpec
+from jasper.active_speaker.run.capture_source import CaptureBeginDeferred
+from jasper.active_speaker.run.position_gate import PositionGate
+from jasper.audio_measurement.stimulus.frequency_band import FrequencyBand
+from jasper.audio_measurement.stimulus.program import RoleBand
+from jasper.active_speaker.takes.round_inputs import take_artifact_path
+from jasper.active_speaker.takes.index import bundle_measurements
+from jasper.active_speaker.takes.captures import doc_pose_key
 from tests.crossover_v2_banked_round import (
     bank_seat_round,
     cloud_position_record,
@@ -741,7 +738,7 @@ def test_program_mover_constraints_refuse_by_name(program, layout, mover, reason
 def test_stop_specs_places_the_banked_baseline_without_opening_it(monkeypatch):
     def unexpected(*args, **kwargs):
         pytest.fail("pure planning opened the candidate bank")
-    monkeypatch.setattr("jasper.active_speaker.candidate_parts.baseline_candidate_id", unexpected)
+    monkeypatch.setattr("jasper.active_speaker.tune.base.baseline_candidate_id", unexpected)
     request = _stops_at([0, 20], regimes=(ac.REGIME_SUMMED,))
     specs = ac.stop_specs(request, baseline_id="banked-base",
                           prompts=[stop.prompt for stop in ac.resolve_request(request)])

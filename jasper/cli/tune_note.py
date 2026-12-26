@@ -9,7 +9,7 @@ import argparse
 
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
 from jasper.active_speaker.tuning_calls import TUNE, tune_call
-from jasper.active_speaker.tuning_notes import MAX_NOTE_CHARS, NoteRefused, append_note, notes_path, read_notes
+from jasper.active_speaker.tune.notes import MAX_NOTE_CHARS, NoteRefused, append_note, notes_path, read_notes
 
 from ._refusal import EXIT_REFUSED, EXIT_WRITE_FAILED, answer, failed
 

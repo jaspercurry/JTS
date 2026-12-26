@@ -16,10 +16,10 @@ from dataclasses import asdict
 from typing import Any, Callable, Sequence, TypeVar
 
 from ..accessories import status as accessory_status
-from ..active_speaker.audition import audition_summary
+from jasper.active_speaker.rear.audition import audition_summary
 from jasper.platform.json_fields import as_mapping
 from jasper.output.classify import load_state as load_output_hardware_state
-from ..active_speaker.setup_status import read_active_speaker_setup_status
+from jasper.active_speaker.tune.apply.status import read_active_speaker_setup_status
 from jasper.platform.log_event import log_event
 from ..identity.speaker_name import read_state as _read_speaker_name_state
 from ..platform import wire

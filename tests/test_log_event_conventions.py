@@ -44,10 +44,10 @@ _READER_PATHS = (
 # Active-crossover and sound files that still hold hand-written event= lines. {"*"} exempts
 # the whole file. An entry goes when its file is migrated.
 DEFERRED_ACTIVE_ZONE: dict[str, set[str]] = {
-    "jasper/active_speaker/camilla_yaml/emit_baseline.py": {"*"},
-    "jasper/active_speaker/camilla_yaml/emit_program.py": {"*"},
-    "jasper/active_speaker/camilla_yaml/emit_program_bake.py": {"*"},
-    "jasper/sound/camilla_yaml.py": {"*"},
+    "jasper/active_speaker/graph/emit/baseline.py": {"*"},
+    "jasper/active_speaker/graph/emit/program.py": {"*"},
+    "jasper/active_speaker/graph/emit/program_bake.py": {"*"},
+    "jasper/active_speaker/graph/emit/flat.py": {"*"},
 }
 
 # These keep DEFERRED_ACTIVE_ZONE from taking in other files.

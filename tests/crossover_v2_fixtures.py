@@ -10,14 +10,14 @@ from jasper.web import correction_crossover_v2_state as v2state
 from jasper.web import correction_crossover_v2_volume as v2volume
 import sys
 import pytest
-from jasper.active_speaker import commission_wiring
-from jasper.active_speaker import design_draft
-from jasper.active_speaker import excitation_safety_plan as excitation_safety_plan_mod
-from jasper.active_speaker.playback_route import ACTIVE_PLAYBACK_DEVICE_ENV
+from jasper.active_speaker.declaration import commission_preset as commission_wiring
+from jasper.active_speaker.declaration import draft as design_draft
+from jasper.active_speaker.declaration import excitation_limits as excitation_safety_plan_mod
+from jasper.active_speaker.graph.output_route import ACTIVE_PLAYBACK_DEVICE_ENV
 from jasper.output.topology import (
     OutputTopology,
 )
-from jasper.active_speaker.crossover_v2 import conductor_context as v2ctx
+from jasper.active_speaker.plan import speaker_inputs as v2ctx
 from jasper.web import correction_crossover_v2 as v2host
 
 from tests.run_manifest_fixture import write_manifest
@@ -34,24 +34,21 @@ from typing import Any, Mapping, Sequence
 import numpy as np
 
 from jasper.audio_measurement.bundles import BUNDLE_SCHEMA_VERSION
-from jasper.active_speaker.crossover_v2 import journey
-from jasper.active_speaker.crossover_v2.contracts import POSITION_EVIDENCE_KIND
-from jasper.active_speaker.measurement_programs import POSE_KIND_BEARING
-from jasper.active_speaker.crossover_v2.pose_curve import LateralPoseCurve
-from jasper.active_speaker.crossover_v2.take_impulses import IMPULSES_KEY, write_take_impulses
-from jasper.active_speaker.crossover_v2.journey import (
-    PHASE_CHECK,
-    PHASE_MEASURE,
-)
-from jasper.active_speaker.crossover_v2_flow import CrossoverV2Session
-from jasper.active_speaker.crossover_v2.measure_spec import MeasureSpec
+from jasper.active_speaker.plan import phases as journey
+from jasper.active_speaker.plan.vocabulary import POSITION_EVIDENCE_KIND
+from jasper.active_speaker.plan.programs import POSE_KIND_BEARING
+from jasper.active_speaker.takes.pose_curve import LateralPoseCurve
+from jasper.active_speaker.takes.impulses import IMPULSES_KEY, write_take_impulses
+from jasper.active_speaker.plan.phases import PHASE_CHECK, PHASE_MEASURE
+from jasper.active_speaker.run.analysis_session import CrossoverV2Session
+from jasper.active_speaker.plan.spec import MeasureSpec
 from jasper.web import correction_run_host
 from jasper.web.correction_run_host import compose_plan_program
-from jasper.active_speaker.profile import ActiveSpeakerPreset
-from jasper.audio_measurement.admission.excitation_admission import FrequencyBand
-from jasper.audio_measurement.program import RoleBand
-from jasper.audio_measurement.frame_ledger import reconcile_capture_frames
-from jasper.audio_measurement.recorded_impulse import RecordedImpulse
+from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset
+from jasper.audio_measurement.stimulus.frequency_band import FrequencyBand
+from jasper.audio_measurement.stimulus.program import RoleBand
+from jasper.audio_measurement.mic.frame_ledger import reconcile_capture_frames
+from jasper.audio_measurement.response.recorded_impulse import RecordedImpulse
 from jasper.audio_measurement.program_analysis.model import ALIGNMENT_OK, DriverResponse, GainPlan, ProgramAnalysis
 from jasper.audio_measurement.program_analysis.response import solve_branch_trims
 from jasper.audio_measurement.program_analysis.dispatch import MEASURE_PAIR_SINGLE_DRIVER
@@ -69,8 +66,8 @@ from jasper.web.correction_crossover_v2_wired import WiredCaptureAnswer
 from tests.active_speaker_fixtures import empty_protection, epique_preset
 from tests.output_topology_fixtures import saved_group, saved_hardware, saved_topology
 from tests.test_active_speaker_profile import _two_way_preset
-from jasper.active_speaker.crossover_section import CrossoverSection, sections_by_role
-from jasper.active_speaker.branch_chain import crossover_response_db
+from jasper.active_speaker.declaration.crossover_section import CrossoverSection, sections_by_role
+from jasper.active_speaker.graph.branch_chain import crossover_response_db
 
 SESSION = "cap_test_session_1"
 
@@ -104,7 +101,7 @@ def _roles_way1() -> list[RoleBand]:
 
 def _one_way_preset() -> ActiveSpeakerPreset:
     """The preset the PRODUCTION resolver answers for a subless passive box."""
-    from jasper.active_speaker import commission_wiring
+    from jasper.active_speaker.declaration import commission_preset as commission_wiring
     from tests.active_speaker_fixtures import mono_output_topology
 
     return commission_wiring.resolve_commission_preset(
@@ -418,7 +415,7 @@ def _phase_program(conductor, phase, spec=None):
 
 
 def _run_phase(conductor, index, attempt, result=None):
-    from jasper.active_speaker.run_manifest import RunManifest
+    from jasper.active_speaker.takes.manifest import RunManifest
     from jasper.web.correction_run_host import bind_plan_analysis
 
     phase = conductor.phase_of_index(index)
@@ -456,7 +453,7 @@ def _snr_pilot(role: str, snr_db: float) -> PilotObservation:
 
 
 def _dummy_program():
-    from jasper.audio_measurement.program import build_check_program
+    from jasper.audio_measurement.stimulus.program import build_check_program
 
     return build_check_program(_roles(), ambient_s=0.5, pilot_duration_s=0.3)
 
@@ -672,7 +669,7 @@ def capture_record(root: Path, capture_id: str) -> Path:
 
 
 def fake_measurement_mic():
-    from jasper.audio_measurement.wired_capture import WiredMicDevice
+    from jasper.audio_measurement.mic.wired_capture import WiredMicDevice
 
     return WiredMicDevice(
         card_id="UMIK2", card_index=9, usb_id="2752:0072",
@@ -787,7 +784,7 @@ def _jasper_modules_binding(symbol: str, value: Any):
 
 @pytest.fixture(autouse=True)
 def _production_host_seams(monkeypatch, tmp_path):
-    from jasper.active_speaker import preflight_live
+    from jasper.active_speaker.run import preflight_facts as preflight_live
     from tests.test_preflight import ready_facts
 
     fake_program_baselines(monkeypatch)
@@ -795,7 +792,7 @@ def _production_host_seams(monkeypatch, tmp_path):
     monkeypatch.setattr(v2host, "secrets", SimpleNamespace(
         token_hex=lambda _: "minted_by_this_stage", token_urlsafe=v2host.secrets.token_urlsafe))
     monkeypatch.setattr(v2host, "_resolve_prepare_wired_mic", fake_measurement_mic)
-    from jasper.active_speaker.session_volume_plan import SessionVolumePlan
+    from jasper.active_speaker.capture.session_volume import SessionVolumePlan
 
     preset = epique_preset()
     _originals = {
@@ -935,8 +932,8 @@ class _RecordingCheckStore:
 
 
 def _session_from_real_open(monkeypatch, fakes) -> Any:
-    from jasper.active_speaker.crossover_v2.door import OpenMeasurementDoor
-    from jasper.audio_measurement.wired_capture import WiredSplMonitor
+    from jasper.active_speaker.capture.door import OpenMeasurementDoor
+    from jasper.audio_measurement.mic.wired_capture import WiredSplMonitor
 
     captured = {}
     real_bind = v2host.bind_run_door

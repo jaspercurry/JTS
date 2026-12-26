@@ -17,21 +17,22 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from jasper.active_speaker.crossover_v2 import capture_prediction
-from jasper.active_speaker.crossover_v2.programs import SessionExcitation
-from jasper.active_speaker.crossover_v2.round_captures import PoseCapture
-from jasper.active_speaker.crossover_v2.round_inputs import COMPARAND_EARLIER_ROUND, COMPARAND_SAME_ROUND, comparand
-from jasper.active_speaker.crossover_v2.take_impulses import write_take_impulses
-from jasper.active_speaker.run_manifest import RUN_MANIFEST_FILENAME
+from jasper.active_speaker.rounds.prescription import capture_prediction
+from jasper.active_speaker.plan.stimuli import SessionExcitation
+from jasper.active_speaker.takes.captures import PoseCapture
+from jasper.active_speaker.takes.round_inputs import COMPARAND_EARLIER_ROUND, COMPARAND_SAME_ROUND, comparand
+from jasper.active_speaker.takes.impulses import write_take_impulses
+from jasper.active_speaker.takes.manifest import RUN_MANIFEST_FILENAME
 from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable
 from jasper.platform.json_fields import parse_utc_iso
-from jasper.active_speaker.crossover_v2.take_reading import (
-    REFUSE_COMPARE_NO_COMMON_BAND, REFUSE_COMPARE_NO_COMPARAND, REFUSE_TAKE_BAND_TOO_NARROW, TakeRead,
-    compare_preview_report, compare_report, decay_report, group_delay_report, read_preview, read_take,
+from jasper.active_speaker.diagnosis.take_reading import (
+    REFUSE_COMPARE_NO_COMMON_BAND, REFUSE_COMPARE_NO_COMPARAND, REFUSE_TAKE_BAND_TOO_NARROW,
+    TakeRead, compare_preview_report, compare_report, decay_report, group_delay_report,
+    read_preview, read_take,
 )
 from jasper.cli import tune
 from jasper.cli._refusal import EXIT_REFUSED
-from jasper.audio_measurement.program import ExcitationProgram
+from jasper.audio_measurement.stimulus.program import ExcitationProgram
 from tests.crossover_v2_fixtures import CAPTURE_RECORDS, _roles, bank_capture_round, capture_record
 from tests.run_manifest_fixture import manifest_set, write_manifest
 from tests.test_audio_measurement_decay import _decay

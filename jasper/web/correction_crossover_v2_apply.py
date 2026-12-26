@@ -9,19 +9,23 @@ import logging
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
-from jasper.active_speaker import applied_tune, baseline_apply, baseline_profile, baseline_record
-from jasper.active_speaker.graph import bass_extension
-from jasper.active_speaker.candidate_bank import CandidateBankRefusal, bank_candidate, find_banked_candidate, load_applied_candidate
-from jasper.active_speaker.candidate_parts import candidate_from_applied_profile, candidate_from_design_draft
-from jasper.active_speaker.crossover_declaration import (
-    CrossoverBelowDeclaredFloor, assert_crossover_honours_declared_floor, declaration_change_for_candidate,
+from jasper.active_speaker.tune import (
+    review as applied_tune, applied as baseline_profile, applied_record as baseline_record,
 )
-from jasper.active_speaker.crossover_v2.refusal_copy import REASON_SAVED_TUNE_UNAVAILABLE, CrossoverV2Refused
-from jasper.active_speaker.design_draft import load_design_draft
-from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverCandidate, MeasuredCrossoverCandidateError, candidate_on_declaration
-from jasper.active_speaker.measurement_emit import MeasurementGraphRefused, compile_tuning_graph, load_tuning_declaration
-from jasper.active_speaker.profile import ActiveSpeakerConfigError
-from jasper.active_speaker.program_headroom import written_headroom_db
+from jasper.active_speaker.tune.apply import load as baseline_apply
+from jasper.active_speaker.graph.proof import dynamic_bass as bass_extension
+from jasper.active_speaker.tune.bank import CandidateBankRefusal, bank_candidate, find_banked_candidate, load_applied_candidate
+from jasper.active_speaker.tune.base import candidate_from_applied_profile, candidate_from_design_draft
+from jasper.active_speaker.declaration.crossover import (
+    CrossoverBelowDeclaredFloor, assert_crossover_honours_declared_floor,
+    declaration_change_for_candidate,
+)
+from jasper.active_speaker.refusals import REASON_SAVED_TUNE_UNAVAILABLE, CrossoverV2Refused
+from jasper.active_speaker.declaration.draft import load_design_draft
+from jasper.active_speaker.tune.candidate import MeasuredCrossoverCandidate, MeasuredCrossoverCandidateError, candidate_on_declaration
+from jasper.active_speaker.tune.compile import MeasurementGraphRefused, compile_tuning_graph, load_tuning_declaration
+from jasper.active_speaker.declaration.preset import ActiveSpeakerConfigError
+from jasper.active_speaker.graph.headroom import written_headroom_db
 from jasper.active_speaker.state_paths import baseline_candidate_config_path
 from jasper.platform.atomic_io import CONFIG_FILE_MODE, atomic_write_text
 from jasper.camilla.apply import DspApplyError, dsp_writer_lock, validate_camilla_config

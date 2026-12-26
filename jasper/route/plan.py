@@ -594,7 +594,7 @@ def build_audio_runtime_plan_from_system(
     # The statefile's own reader, not a second one: this plan and the doctor's
     # `current correction` check must never disagree about which config is
     # loaded.
-    from jasper.active_speaker.environment import (  # lazy: import cost, keeps the plan off the active-speaker tree (ADR-0226)
+    from jasper.active_speaker.graph.proof.loaded_graph import (  # lazy: import cost, keeps the plan off the active-speaker tree (ADR-0226)
         read_camilla_statefile_config_path,
     )
 

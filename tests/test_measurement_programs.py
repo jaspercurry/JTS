@@ -15,22 +15,26 @@ from pathlib import Path
 import pytest
 from tests.program_baseline_fixtures import banked_program_baselines  # noqa: F401
 
-from jasper.active_speaker import baseline_record
-from jasper.active_speaker import measurement_programs as mp, baseline_profile as bp, commissioning_coordinator as cc
-from jasper.active_speaker import measured_crossover_candidate as mc, measurement_emit as me, tuning_handoff as th, tuning_calls
-from jasper.active_speaker import angle_capture as ac
-from jasper.active_speaker.capture_schedule import prepare_plan_captures
-from jasper.active_speaker.crossover_v2.contracts import CrossoverV2FlowError
-from jasper.active_speaker.crossover_v2.intervention import LINEARIZATION_MIN_PAIRED_OCCURRENCES
-from jasper.active_speaker.candidate_bank import BankedCandidate
-from jasper.active_speaker.crossover_v2.compose_candidate import compose_candidate
-from jasper.active_speaker.crossover_v2 import prescription_document as pd, prescription_contract as pc
+from jasper.active_speaker.tune import applied_record as baseline_record
+from jasper.active_speaker.plan import programs as mp
+from jasper.active_speaker.tune import applied as bp
+from jasper.active_speaker.rounds import setup_steps as cc
+from jasper.active_speaker.tune import candidate as mc, compile as me
+from jasper.active_speaker.rounds import handoff as th
+from jasper.active_speaker import tuning_calls
+from jasper.active_speaker.run import stops as ac
+from jasper.active_speaker.run.schedule import prepare_plan_captures
+from jasper.active_speaker.plan.vocabulary import CrossoverV2FlowError
+from jasper.active_speaker.drivers.branch_fit import LINEARIZATION_MIN_PAIRED_OCCURRENCES
+from jasper.active_speaker.tune.bank import BankedCandidate
+from jasper.active_speaker.rounds.prescription.compose import compose_candidate
+from jasper.active_speaker.rounds.prescription import judge as pd, contract as pc
 from tests.test_active_speaker_measured_crossover_candidate import _candidate
 from tests.active_speaker_fixtures import mono_output_topology
-from jasper.active_speaker.round_view_artifacts import ARTIFACT_BY_VIEW, BOOKKEEPING_ORDER, bookkeeping_views
-from jasper.audio_measurement.gating import NEAR_FIELD_EXEMPT
-from jasper.audio_measurement.interference_nulls import FEATURE_MIN_DEEP_POSITIONS
-from jasper.audio_measurement.piston import NEAR_FIELD_MAX_DISTANCE_M
+from jasper.active_speaker.diagnosis.view_catalog import ARTIFACT_BY_VIEW, BOOKKEEPING_ORDER, bookkeeping_views
+from jasper.audio_measurement.response.gating import NEAR_FIELD_EXEMPT
+from jasper.audio_measurement.response.interference_nulls import FEATURE_MIN_DEEP_POSITIONS
+from jasper.audio_measurement.geometry.piston import NEAR_FIELD_MAX_DISTANCE_M
 from jasper.cli import tune
 
 
@@ -161,7 +165,7 @@ def test_the_view_table_answers_every_automatic_view(purposes, expected):
     for view, _, _ in expected:
         row = ARTIFACT_BY_VIEW[view]
         module, _, builder = row.builder.rpartition(".")
-        assert callable(getattr(import_module(f".{module}", "jasper.active_speaker"), builder))
+        assert callable(getattr(import_module(f".{module}", "jasper.active_speaker.rounds"), builder))
 
 
 @pytest.mark.parametrize("preset,pair", [("branches/express", "drivers"), ("front_rear/express", "front_rear")])

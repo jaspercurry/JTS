@@ -13,16 +13,17 @@ import numpy as np
 import pytest
 from scipy.special import eval_legendre, spherical_jn, spherical_yn
 
-from jasper.active_speaker.branch_chain import rear_stage_response
-from jasper.active_speaker.crossover_v2._prescription_common import BriefRefused
-from jasper.active_speaker.rear_calibration import read_rear_calibration
-from jasper.active_speaker.rear_recipe import (
-    REAR_BAND_TOP_LOW, REAR_CABINET_IS_A_TOWER, REAR_PATTERN_FACTOR_HELD, REAR_RECIPE_GEOMETRY_UNDECLARED,
-    REAR_WALL_DIP_BELOW_BAND, MeasuredCabinet, rear_basis_changes, rear_recipe, rear_recipe_advice,
+from jasper.active_speaker.graph.branch_chain import rear_stage_response
+from jasper.active_speaker.tune.section_rules import BriefRefused
+from jasper.active_speaker.graph.rear_stage import read_rear_calibration
+from jasper.active_speaker.tune.rear_recipe import (
+    REAR_BAND_TOP_LOW, REAR_CABINET_IS_A_TOWER, REAR_PATTERN_FACTOR_HELD,
+    REAR_RECIPE_GEOMETRY_UNDECLARED, REAR_WALL_DIP_BELOW_BAND, MeasuredCabinet,
+    rear_basis_changes, rear_recipe, rear_recipe_advice,
 )
 from jasper.audio_measurement.evidence_reasons import unavailable
-from jasper.audio_measurement.measurement_geometry import DeclaredGeometry
-from jasper.audio_measurement.null_walk import DEFAULT_SOUND_SPEED_M_S as C
+from jasper.audio_measurement.geometry.rig import DeclaredGeometry
+from jasper.audio_measurement.response.null_walk import DEFAULT_SOUND_SPEED_M_S as C
 
 RATE = 48000
 

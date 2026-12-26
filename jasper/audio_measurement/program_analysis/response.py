@@ -11,21 +11,21 @@ from typing import Any, Mapping, TYPE_CHECKING
 
 import numpy as np
 
-from jasper.audio_measurement import deconv, gating, snr_policy
-from jasper.audio_measurement.alignment import _bandlimit
-from jasper.audio_measurement.excitation import DECONV_PRE_GUARD_S
-from jasper.audio_measurement.comparison_bands import (
+from jasper.audio_measurement.response import deconv, gating, snr_policy
+from jasper.audio_measurement.response.alignment import _bandlimit
+from jasper.audio_measurement.stimulus.excitation import DECONV_PRE_GUARD_S
+from jasper.audio_measurement.response.comparison_bands import (
     branch_snr_band_hz,
     OVERLAP_OCTAVE_RATIO,
 )
-from jasper.audio_measurement.program import (
+from jasper.audio_measurement.stimulus.program import (
     DEFAULT_VERIFY_TAIL_S,
     ProgramSegment,
     segment_stimulus,
 )
-from jasper.audio_measurement.quality_model import DRIVER
-from jasper.audio_measurement.recorded_impulse import kept_end
-from jasper.audio_measurement.series_stats import magnitude_db
+from jasper.audio_measurement.response.quality_model import DRIVER
+from jasper.audio_measurement.response.recorded_impulse import kept_end
+from jasper.audio_measurement.response.series_stats import magnitude_db
 from .model import (
     DRIVER_SNR_ALIGNMENT_KEY,
     DriverResponse,
@@ -38,7 +38,7 @@ from .model import (
 from .signals import _above_modal_tails_hz, _band_average_db, _complex_tf
 
 if TYPE_CHECKING:
-    from jasper.audio_measurement.calibration import CalibrationCurve
+    from jasper.audio_measurement.mic.calibration import CalibrationCurve
 
 
 def deconvolve_window(
@@ -200,7 +200,7 @@ def _driver_snr_block(
     :func:`_raw_sweep_segment` hands exactly ``segment.n_samples``.
 
     ``radiated_band_hz`` scopes the verdict to the band this branch's stimulus
-    actually drove (:func:`~..comparison_bands.branch_snr_band_hz`). A raw report
+    actually drove (:func:`~jasper.audio_measurement.response.comparison_bands.branch_snr_band_hz`). A raw report
     with no captured segment, or a branch with no corner/radiated band, produces
     no verdict at all ("no evidence offered"); a present-but-degenerate segment
     yields ``verdict: "unknown"`` ("evidence was unusable").

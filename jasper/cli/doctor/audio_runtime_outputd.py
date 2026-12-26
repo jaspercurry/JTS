@@ -175,7 +175,7 @@ def _outputd_buffer_health(
         # disagreement with the resolver is a real shear. Before attach it reports its
         # own declaration, which proves nothing.
         if ring_attached and isinstance(shm_ring_block, dict):
-            from jasper.route.ring_wire import resolve_ring_wire
+            from jasper.active_speaker.graph.ring_wire import resolve_ring_wire
 
             # The channel counts are PER-TOPOLOGY axes: resolving with ``None`` would
             # answer the shipped stereo declaration and FAIL a box whose post-DSP ring

@@ -11,9 +11,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from jasper.active_speaker import plan_run
-from jasper.active_speaker.crossover_v2.capture_source import CaptureStopped
-from jasper.active_speaker.session_volume_plan import SessionVolumeRestoreResult
+from jasper.active_speaker.run import runner as plan_run
+from jasper.active_speaker.run.capture_source import CaptureStopped
+from jasper.active_speaker.capture.session_volume import SessionVolumeRestoreResult
 from jasper.web.correction_crossover_v2_wired import build_v2_wired_run_and_consume
 from tests._async_wait import wait_signalled
 from tests._lock_holder import spawn_lock_holder

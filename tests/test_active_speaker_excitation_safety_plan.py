@@ -9,9 +9,9 @@ import logging
 
 import pytest
 
-from jasper.active_speaker.driver_protection import apply_driver_low_limit
-from jasper.active_speaker.driver_safety import compute_driver_safety_profile
-from jasper.active_speaker.excitation_safety_plan import (
+from jasper.active_speaker.declaration.driver_protection import apply_driver_low_limit
+from jasper.active_speaker.declaration.driver_safety import compute_driver_safety_profile
+from jasper.active_speaker.declaration.excitation_limits import (
     ExcitationSafetyPlanError,
     ExcitationSafetyPlanRefusal,
     driver_cap_dbfs,
@@ -22,8 +22,8 @@ from jasper.active_speaker.excitation_safety_plan import (
     resolve_driver_measurement_band_hz,
     resolve_driver_protection_slope_db_per_octave,
 )
-from jasper.active_speaker.measurement import active_driver_targets
-from jasper.audio_measurement.admission.excitation_admission import FrequencyBand
+from jasper.active_speaker.declaration.driver_targets import active_driver_targets
+from jasper.audio_measurement.stimulus.frequency_band import FrequencyBand
 from tests._log_events import event_fields, event_records
 from tests.active_speaker_fixtures import _full_range_mono, _full_range_stereo, mono_output_topology
 
@@ -250,7 +250,7 @@ def test_driver_limits_refuse_a_target_the_topology_does_not_carry():
     ("effective_sweep_duration_limit_s", 0.0),
 ])
 def test_driver_limits_raise_for_a_cap_above_full_scale_or_no_duration(monkeypatch, patched, value):
-    import jasper.active_speaker.excitation_safety_plan as plan
+    import jasper.active_speaker.declaration.excitation_limits as plan
 
     topology, profile, targets = _profile_and_targets()
     monkeypatch.setattr(plan, patched, lambda *args, **kwargs: value)
@@ -263,8 +263,8 @@ def test_driver_limits_raise_for_a_cap_above_full_scale_or_no_duration(monkeypat
 
 def test_the_level_ceiling_reports_where_its_number_came_from() -> None:
     """See ADR-0382."""
-    from jasper.active_speaker.driver_protection import driver_protection_profile
-    from jasper.active_speaker.excitation_safety_plan import (
+    from jasper.active_speaker.declaration.driver_protection import driver_protection_profile
+    from jasper.active_speaker.declaration.excitation_limits import (
         LEVEL_CEILING_DECLARED,
         LEVEL_CEILING_CLASS_DEFAULT,
         declared_level_ceiling_dbfs,
@@ -368,7 +368,7 @@ def test_ceiling_supersession_logs_event(caplog):
         woofer_peak=-8, tweeter_peak=None, sensitivities=_JTS3_SENSITIVITIES,
     )
     with caplog.at_level(
-        logging.DEBUG, logger="jasper.active_speaker.excitation_safety_plan"
+        logging.DEBUG, logger="jasper.active_speaker.declaration.excitation_limits"
     ):
         resolve_driver_excitation_ceilings(
             profile,
@@ -381,7 +381,7 @@ def test_ceiling_supersession_logs_event(caplog):
 @pytest.mark.parametrize("hard_upper, expected_upper", [(12000, 12000), (20000, 20000), (30000, 23000)])
 @pytest.mark.parametrize("global_max", [18000, 23000])
 def test_excitation_band_uses_audio_edges_and_keeps_interior_limits(monkeypatch, role, hard_upper, expected_upper, global_max):
-    monkeypatch.setattr("jasper.active_speaker.excitation_safety_plan.MAX_DRIVER_TEST_FREQUENCY_HZ", global_max)
+    monkeypatch.setattr("jasper.active_speaker.declaration.excitation_limits.MAX_DRIVER_TEST_FREQUENCY_HZ", global_max)
     target = {
         "role": role, "target_id": f"mono:{role}", "target_fingerprint": "f" * 64,
         "hard_excitation_band_hz": [45, hard_upper],

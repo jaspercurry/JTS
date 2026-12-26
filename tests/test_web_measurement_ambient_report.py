@@ -4,7 +4,7 @@
 
 """Retained ambient evidence remains readable."""
 
-from jasper.audio_measurement import snr_policy
+from jasper.audio_measurement.response import snr_policy
 
 
 def test_a_legacy_stored_report_with_the_removed_fields_still_reads_as_no_bands():

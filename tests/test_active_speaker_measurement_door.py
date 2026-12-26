@@ -18,7 +18,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from jasper.active_speaker.crossover_v2.door import (
+from jasper.active_speaker.capture.door import (
     REFUSE_NO_VOLUME_OWNER,
     REFUSE_SESSION_LIVE,
     MeasurementDoorRefused,
@@ -26,20 +26,17 @@ from jasper.active_speaker.crossover_v2.door import (
     isolation_hold,
     level_window,
 )
-from jasper.active_speaker.crossover_v2.session_graph import MeasurementSessionGraph
-from jasper.active_speaker.crossover_v2.volume_claim import MeasurementVolumeClaim, OwnerVolumeDoor
-from jasper.active_speaker.measurement_emit import MeasurementGraphProfile, compile_tuning_graph
-from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverCandidate
-from jasper.active_speaker.session_volume_plan import (
-    SessionVolumePlan,
-    live_measurement_session,
-)
+from jasper.active_speaker.capture.session_graph import MeasurementSessionGraph
+from jasper.active_speaker.capture.volume_claim import MeasurementVolumeClaim, OwnerVolumeDoor
+from jasper.active_speaker.tune.compile import MeasurementGraphProfile, compile_tuning_graph
+from jasper.active_speaker.tune.candidate import MeasuredCrossoverCandidate
+from jasper.active_speaker.capture.session_volume import SessionVolumePlan, live_measurement_session
 from jasper.camilla.volume_owner import VolumeOwner, install_volume_owner, volume_owner
 from tests.active_speaker_fixtures import mono_output_topology
 from tests.crossover_v2_fixtures import HOUSEHOLD_DB, FakeCam, _preset
 from tests._async_wait import wait_signalled
 from tests.test_crossover_v2_tuning_scope import BASS_EXTENSION, _trial_candidate
-from jasper.active_speaker.crossover_section import sections_by_role
+from jasper.active_speaker.declaration.crossover_section import sections_by_role
 
 ENTRY_CONFIG = "entry.yml"
 VOLUME_STATE = "session_volume.json"
@@ -54,7 +51,7 @@ GIVE_BACK = [
 @pytest.fixture(autouse=True)
 def applied_reference(monkeypatch):
     candidate = MeasuredCrossoverCandidate(program_id="test", analysis={"measurement_status": "unmeasured"}, role_attenuations_db={"woofer": 0, "tweeter": 0}, source_preset=_preset())
-    monkeypatch.setattr("jasper.active_speaker.crossover_v2.door.find_banked_candidate",
+    monkeypatch.setattr("jasper.active_speaker.capture.door.find_banked_candidate",
                         lambda *a, **kw: SimpleNamespace(candidate=candidate))
 
 
@@ -289,7 +286,7 @@ async def test_the_interlock_refuses_before_anything_is_taken(tmp_path, box):
     busy = "another measurement holds the speaker"
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(
-            "jasper.active_speaker.session_volume_plan.live_measurement_session",
+            "jasper.active_speaker.capture.session_volume.live_measurement_session",
             lambda **kw: busy,
         )
         with pytest.raises(MeasurementDoorRefused) as caught:
@@ -425,7 +422,7 @@ def test_the_door_compiles_a_take_with_the_layers_its_purpose_clears(box):
 def test_the_wizard_emits_through_the_shared_home(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
-    from jasper.active_speaker.measurement_emit import emit_measurement_graph
+    from jasper.active_speaker.tune.compile import emit_measurement_graph
 
     profile = _profile()
     playback = v2evidence.bind_production_play(
@@ -455,8 +452,8 @@ async def test_door_needs_a_watch_before_any_volume_write(tmp_path, box):
 @pytest.mark.parametrize("fail_body", [False, True])
 async def test_a_window_gives_the_fader_back_and_the_hold_the_graph_after_it(tmp_path, box, fail_body):
     """See ADR-0510."""
-    from jasper.audio_measurement.calibration import MicSensitivity
-    from jasper.audio_measurement.wired_capture import WiredSplMonitor
+    from jasper.audio_measurement.mic.calibration import MicSensitivity
+    from jasper.audio_measurement.mic.wired_capture import WiredSplMonitor
 
     graph = bind_measurement_graph(_profile(), camilla_factory=lambda: box)
     async def run():

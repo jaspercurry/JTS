@@ -7,11 +7,11 @@ import json
 import os
 from pathlib import Path
 
-from jasper.active_speaker.crossover_v2.measurement_context import capture_basis
-from jasper.active_speaker.crossover_v2.round_inputs import take_artifact_path
-from jasper.active_speaker.crossover_v2.record_index import measurement_documents
-from jasper.active_speaker.crossover_v2.round_inputs import round_artifact_dir, round_inputs
-from jasper.active_speaker.run_manifest import RUN_MANIFEST_FILENAME, set_basis
+from jasper.active_speaker.takes.capture_basis import capture_basis
+from jasper.active_speaker.takes.round_inputs import take_artifact_path
+from jasper.active_speaker.takes.index import measurement_documents
+from jasper.active_speaker.takes.round_inputs import round_artifact_dir, round_inputs
+from jasper.active_speaker.takes.manifest import RUN_MANIFEST_FILENAME, set_basis
 from jasper.audio_measurement.bundles import ARTIFACT_MANIFEST_NAME
 from jasper.audio_measurement.evidence_identity import json_fingerprint
 from jasper.platform.json_fields import canonical_json_bytes, sha256_file

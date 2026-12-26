@@ -11,18 +11,16 @@ import argparse
 from pathlib import Path
 from typing import Any
 
-from jasper.active_speaker.crossover_v2.contracts import DRIVER_ROLES
-from jasper.active_speaker.crossover_v2.commanded import profile_crossover_fc_hz
-from jasper.active_speaker.crossover_v2.evidence_packet.incumbent import applied_profile_source
-from jasper.active_speaker.crossover_v2.position_cycle import PoseCurvePair, select_pose_curve_pair
-from jasper.active_speaker.crossover_v2.round_inputs import RoundInputs, banked_round_of, round_inputs
-from jasper.active_speaker.crossover_v2.delay_landscape import (
-    BankedLandscape, DelayLandscapeError,
-    landscape_from_bank,
-    optimum_line,
+from jasper.active_speaker.plan.vocabulary import DRIVER_ROLES
+from jasper.active_speaker.crossover.applied_corner import profile_crossover_fc_hz
+from jasper.active_speaker.tune.incumbent import applied_profile_source
+from jasper.active_speaker.takes.curves import PoseCurvePair, select_pose_curve_pair
+from jasper.active_speaker.takes.round_inputs import RoundInputs, banked_round_of, round_inputs
+from jasper.active_speaker.crossover.delay_landscape import (
+    BankedLandscape, DelayLandscapeError, landscape_from_bank, optimum_line,
 )
-from jasper.active_speaker.crossover_v2.journey import PHASE_LATERAL, PHASE_MEASURE
-from jasper.active_speaker.delay_sweep import sweep_spec
+from jasper.active_speaker.plan.phases import PHASE_LATERAL, PHASE_MEASURE
+from jasper.active_speaker.crossover.delay_sweep import sweep_spec
 from jasper.active_speaker.tuning_calls import tune_call
 from jasper.cli._refusal import EXIT_REFUSED, EXIT_UNREADABLE, StageFailed, failed
 

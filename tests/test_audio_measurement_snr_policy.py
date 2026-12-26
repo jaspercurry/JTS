@@ -9,11 +9,12 @@ import math
 import numpy as np
 import pytest
 
-from jasper.audio_measurement import snr_policy, sweep
+from jasper.audio_measurement.response import snr_policy
+from jasper.audio_measurement.stimulus import sweep
 from jasper.audio_measurement.program_analysis.model import sweep_band_crest_factor_db
-from jasper.audio_measurement.quality import dbfs
-from jasper.audio_measurement.quality_model import DRIVER
-from jasper.audio_measurement.sweep_levels import sweep_band_levels
+from jasper.audio_measurement.response.dbfs import dbfs
+from jasper.audio_measurement.response.quality_model import DRIVER
+from jasper.audio_measurement.response.sweep_levels import sweep_band_levels
 
 SR = 48000
 

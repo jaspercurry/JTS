@@ -173,13 +173,13 @@ def output_topology_state() -> tuple[bool | None, bool]:
     passive could bypass crossover protection.
     """
     try:
-        from jasper.active_speaker.playback_route import (
+        from jasper.active_speaker.graph.output_route import (  # lazy: import cost — jasper.active_speaker is a named-heavy import under ADR-0226
             active_playback_route_capability,
-        )  # lazy: import cost — jasper.active_speaker is a named-heavy import under ADR-0226
-        from jasper.active_speaker.output_contract import (
+        )
+        from jasper.active_speaker.graph.output_contract import (  # lazy: import cost — same active_speaker tree
             classify_output_contract,
             topology_allows_flat_dac_graph,
-        )  # lazy: import cost — same active_speaker tree
+        )
         from jasper.output.topology_store import load_output_topology_strict  # lazy: test_multiroom_reconcile pins the store lookup
 
         topology = load_output_topology_strict()

@@ -11,8 +11,8 @@ import argparse
 from pathlib import Path
 from typing import Any, Callable
 
-from jasper.active_speaker.crossover_v2.round_inputs import take_artifact_name
-from jasper.active_speaker.crossover_v2.take_reading import (
+from jasper.active_speaker.takes.round_inputs import take_artifact_name
+from jasper.active_speaker.diagnosis.take_reading import (
     TakeRead, decay_report, group_delay_report, impulse_report, read_take,
 )
 

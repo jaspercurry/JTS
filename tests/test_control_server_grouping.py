@@ -12,7 +12,7 @@ import logging
 
 import pytest
 
-from jasper.active_speaker import applied_tune
+from jasper.active_speaker.tune import review as applied_tune
 from jasper.control.handlers import grouping
 from jasper.multiroom.runtime_balance import LiveTrimApplyResult
 from jasper.multiroom.state import parse_grouping_response

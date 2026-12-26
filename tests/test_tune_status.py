@@ -4,7 +4,7 @@
 
 """``jts-tune status``: where tuning stands, read from the records (ADR-0460 §10).
 
-The logic is pinned on the library (:mod:`jasper.active_speaker.tuning_status`); a few tests pin the verb.
+The logic is pinned on the library (:mod:`jasper.active_speaker.rounds.status`); a few tests pin the verb.
 """
 
 from __future__ import annotations
@@ -20,28 +20,31 @@ from typing import Any
 
 import pytest
 
-from jasper.active_speaker import baseline_profile, candidate_parts, state_paths, tuning_status
-from jasper.active_speaker import rear_recipe as rear_recipe_mod
-from jasper.active_speaker.applied_identity import applied_identity
-from jasper.active_speaker.bundles import open_bundle
+from jasper.active_speaker.tune import applied as baseline_profile, base as candidate_parts
+from jasper.active_speaker import state_paths
+from jasper.active_speaker.rounds import status as tuning_status
+from jasper.active_speaker.tune import rear_recipe as rear_recipe_mod
+from jasper.active_speaker.tune.applied_identity import applied_identity
+from jasper.active_speaker.takes.bundle import open_bundle
 from jasper.active_speaker.state_paths import SESSIONS_DIR_ENV
-from jasper.active_speaker.commissioning_coordinator import build_commissioning_view
-from jasper.active_speaker.crossover_v2 import round_inputs as round_inputs_mod
-from jasper.active_speaker.crossover_v2.evidence_packet import document as evidence_packet_document, readers
-from jasper.active_speaker.crossover_v2.contracts import POLARITY_INVERT
-from jasper.active_speaker.crossover_v2.evidence_packet.offline_reads import CLASSIFICATION_ARTIFACT
-from jasper.active_speaker.crossover_v2.refusal_copy import (
-    REASON_MEASURE_SPL_CALIBRATION_REQUIRED, REASON_MEASUREMENT_BASELINE_UNAVAILABLE, REASON_REGISTRY, SETUP_CALLS,
+from jasper.active_speaker.rounds.setup_steps import build_commissioning_view
+from jasper.active_speaker.takes import round_inputs as round_inputs_mod
+from jasper.active_speaker.rounds.evidence import document as evidence_packet_document, readers
+from jasper.active_speaker.plan.vocabulary import POLARITY_INVERT
+from jasper.active_speaker.rounds.evidence.offline_reads import CLASSIFICATION_ARTIFACT
+from jasper.active_speaker.refusals import (
+    REASON_MEASURE_SPL_CALIBRATION_REQUIRED, REASON_MEASUREMENT_BASELINE_UNAVAILABLE,
+    REASON_REGISTRY, SETUP_CALLS,
 )
-from jasper.active_speaker.driver_safety import DriverSafetyProfileError
-from jasper.active_speaker.measured_crossover_candidate import MeasuredCrossoverAlignment
-from jasper.active_speaker.session_volume_plan import MAX_WALL_CLOCK_CEILING_S
+from jasper.active_speaker.declaration.driver_safety import DriverSafetyProfileError
+from jasper.active_speaker.tune.candidate import MeasuredCrossoverAlignment
+from jasper.active_speaker.capture.session_volume import MAX_WALL_CLOCK_CEILING_S
 from jasper.active_speaker.tuning_calls import BIN, TUNE
-from jasper.audio_measurement import measurement_geometry
-from jasper.audio_measurement.calibration import store_calibration
+from jasper.audio_measurement.geometry import rig as measurement_geometry
+from jasper.audio_measurement.mic.calibration import store_calibration
 from jasper.audio_measurement.evidence_reasons import TAKE_CURVES_NOT_BANKED, unavailable
-from jasper.audio_measurement.household_mic import save_household_mic
-from jasper.audio_measurement.measurement_geometry import DeclaredGeometry
+from jasper.audio_measurement.mic.household import save_household_mic
+from jasper.audio_measurement.geometry.rig import DeclaredGeometry
 from jasper.cli import round_views, tune
 from jasper.cli._refusal import EXIT_REFUSED, EXIT_UNREADABLE
 from jasper.identity.reader import CROSSOVER_PAGE_PATH, SPEAKER_SETUP_PAGE_PATH
@@ -306,7 +309,7 @@ def test_each_state_comes_from_the_named_reader_its_gate_uses(tmp_path, monkeypa
 
 
 def test_a_speaker_with_no_crossover_has_the_one_door_it_has(tmp_path):
-    from jasper.active_speaker.design_draft import build_design_draft
+    from jasper.active_speaker.declaration.draft import build_design_draft
 
     draft = tmp_path / "draft.json"
     draft.write_text(json.dumps(build_design_draft(mono_output_topology(mode="full_range_passive"), manual_settings={

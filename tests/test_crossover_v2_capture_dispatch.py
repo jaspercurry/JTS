@@ -9,26 +9,27 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from jasper.active_speaker.crossover_v2 import capture_dispatch as cd, refusal_copy
-from jasper.active_speaker.alignment_evidence import round_alignment
-from jasper.active_speaker.crossover_v2.measure_spec import MeasureSpec
-from jasper.active_speaker.measurement_programs import SEAT_LEVEL, SPOT_LEVEL
-from jasper.active_speaker.crossover_v2.planning import analysis_json
-from jasper.active_speaker.run_manifest import RunManifest
-from jasper.audio_measurement.wired_capture import WIRED_POST_ROLL_S, WiredCaptureAnswer
+from jasper.active_speaker.run import take_verdict as cd
+from jasper.active_speaker import refusals as refusal_copy
+from jasper.active_speaker.crossover.alignment_evidence import round_alignment
+from jasper.active_speaker.plan.spec import MeasureSpec
+from jasper.active_speaker.plan.programs import SEAT_LEVEL, SPOT_LEVEL
+from jasper.active_speaker.run.analysis_record import analysis_json
+from jasper.active_speaker.takes.manifest import RunManifest
+from jasper.audio_measurement.mic.wired_capture import WIRED_POST_ROLL_S, WiredCaptureAnswer
 from jasper.web.correction_run_host import bind_plan_analysis, compose_plan_program
-from jasper.audio_measurement import snr_policy
-from jasper.audio_measurement.frame_ledger import FrameLedger
-from jasper.audio_measurement.level import LevelReading
-from jasper.audio_measurement.admission.excitation_admission import FrequencyBand
-from jasper.audio_measurement.program import (
+from jasper.audio_measurement.response import snr_policy
+from jasper.audio_measurement.mic.frame_ledger import FrameLedger
+from jasper.audio_measurement.response.level import LevelReading
+from jasper.audio_measurement.stimulus.frequency_band import FrequencyBand
+from jasper.audio_measurement.stimulus.program import (
     KIND_SWEEP, RoleBand, build_level_probe_program, build_measure_program,
 )
 from jasper.audio_measurement.program_analysis.model import (
     SWEEP_LOCATE_CONFIDENCE_FLOOR, SWEEP_SCHEDULE_RESIDUAL_CEILING_MS,
     AnchorEvidence, DriftEstimate, GainPlan, MeasurementPriors, ProgramAnalysis,
 )
-from jasper.audio_measurement.quality_model import DRIVER
+from jasper.audio_measurement.response.quality_model import DRIVER
 from jasper.platform import control_client
 from tests.crossover_v2_fixtures import (
     FakeSeams,

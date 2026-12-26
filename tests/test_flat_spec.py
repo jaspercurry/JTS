@@ -9,7 +9,7 @@ import math
 
 import pytest
 
-from jasper.active_speaker.flat_spec import reference_band_hz, reference_level_db
+from jasper.audio_measurement.charts.zero_db_band import reference_band_hz, reference_level_db
 
 AXIS = (250.0, 600.0, 1000.0, 1500.0, 2000.0, 5000.0)
 LEVELS = (3.0, -4.0, 0.0, 2.6, 40.0, 40.0)

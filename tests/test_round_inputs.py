@@ -8,17 +8,17 @@ from datetime import datetime, timezone
 
 import pytest
 
-from jasper.active_speaker.applied_identity import BASE_LAYER, applied_identity, layer_fingerprints
-from jasper.active_speaker.candidate_bank import BankedCandidate
-from jasper.active_speaker.commissioning_coordinator import next_program_action
-from jasper.active_speaker.crossover_v2.prescription_document import PrescriptionEvidence, preview_prescription_document
+from jasper.active_speaker.tune.applied_identity import BASE_LAYER, applied_identity, layer_fingerprints
+from jasper.active_speaker.tune.bank import BankedCandidate
+from jasper.active_speaker.rounds.setup_steps import next_program_action
+from jasper.active_speaker.rounds.prescription.judge import PrescriptionEvidence, preview_prescription_document
 from jasper.platform.atomic_io import atomic_write_json
 from jasper.platform.json_fields import parse_utc_iso
 from tests.test_active_speaker_commissioning_coordinator import _applied_anchor
 from tests.test_active_speaker_measured_crossover_candidate import _candidate
 from tests.test_crossover_v2_room_prescription import MEDIAN_SHA256, _document as room_document, _room_median
-from jasper.active_speaker.crossover_v2.round_inputs import latest_banked_rounds, packet_purposes, take_artifact_name
-from jasper.active_speaker.measurement_programs import REGIME_SUMMED, RUNNABLE_PROGRAMS, cleared_layers, run_purpose
+from jasper.active_speaker.takes.round_inputs import latest_banked_rounds, packet_purposes, take_artifact_name
+from jasper.active_speaker.plan.programs import REGIME_SUMMED, RUNNABLE_PROGRAMS, cleared_layers, run_purpose
 from jasper.active_speaker import state_paths
 
 

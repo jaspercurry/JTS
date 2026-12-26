@@ -8,24 +8,25 @@ import numpy as np
 import pytest
 import yaml
 
-from jasper.active_speaker.program_headroom import program_peak
-from jasper.active_speaker.camilla_yaml import decorate_rear as emit_decorate_rear
-from jasper.active_speaker.camilla_yaml import emit_baseline as emit_emit_baseline
-from jasper.active_speaker.camilla_yaml import emit_program as emit_emit_program
-from jasper.active_speaker import graph_safety as gs
-from jasper.active_speaker.graph_transfer import complex_channel_transfer
-from jasper.active_speaker.crossover_section import sections_by_role
-from jasper.active_speaker.measurement import active_driver_targets
-from jasper.active_speaker.profile import ActiveSpeakerConfigError, ActiveSpeakerPreset
-from jasper.active_speaker.audition import rear_compare_yaml
-from jasper.active_speaker.rear_calibration import rear_is_silent, rear_off, rear_stage_mixer_names
-from jasper.active_speaker.measurement_programs import PURPOSE_REAR, programs_for_topology
-from jasper.active_speaker.output_contract import (
-    active_ring_channels_for_topology, classify_output_contract, rear_cabinets, topology_rear_cabinets,
+from jasper.active_speaker.graph.headroom import program_peak
+from jasper.active_speaker.graph.emit import rear as emit_decorate_rear
+from jasper.active_speaker.graph.emit import baseline as emit_emit_baseline
+from jasper.active_speaker.graph.emit import program as emit_emit_program
+from jasper.active_speaker.graph import predicates as gs
+from jasper.active_speaker.graph.transfer import complex_channel_transfer
+from jasper.active_speaker.declaration.crossover_section import sections_by_role
+from jasper.active_speaker.declaration.driver_targets import active_driver_targets
+from jasper.active_speaker.declaration.preset import ActiveSpeakerConfigError, ActiveSpeakerPreset
+from jasper.active_speaker.rear.audition import rear_compare_yaml
+from jasper.active_speaker.graph.rear_stage import rear_is_silent, rear_off, rear_stage_mixer_names
+from jasper.active_speaker.plan.programs import PURPOSE_REAR, programs_for_topology
+from jasper.active_speaker.graph.output_contract import (
+    active_ring_channels_for_topology, classify_output_contract, rear_cabinets,
+    topology_rear_cabinets,
 )
 from jasper.bass_extension.dynamic_graph import validated_base_graph
 from jasper.output.speaker_layout import cardioid_cabinets
-from jasper.active_speaker.preset_binding import compile_preset_from_crossover_preview
+from jasper.active_speaker.declaration.preset_binding import compile_preset_from_crossover_preview
 from jasper.output.topology import (
     OutputTopology, OutputTopologyError,
     topology_config_fingerprint,

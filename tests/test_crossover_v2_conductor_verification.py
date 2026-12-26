@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from jasper.active_speaker.crossover_v2.journey import PHASE_MEASURE
+from jasper.active_speaker.plan.phases import PHASE_MEASURE
 
 from tests.crossover_v2_fixtures import (
     FakeSeams,

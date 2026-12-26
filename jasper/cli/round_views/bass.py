@@ -9,8 +9,8 @@ import argparse
 from pathlib import Path
 from typing import Any
 
-from jasper.active_speaker.crossover_v2.refusal_copy import CrossoverV2Refused, refusal_copy_for
-from jasper.active_speaker.round_view_builders import bass_payload
+from jasper.active_speaker.refusals import CrossoverV2Refused, refusal_copy_for
+from jasper.active_speaker.rounds.view_builders import bass_payload
 from jasper.cli._refusal import EXIT_REFUSED, EXIT_UNREADABLE, failed
 
 from ._common import (

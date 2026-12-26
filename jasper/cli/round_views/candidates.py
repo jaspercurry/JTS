@@ -9,8 +9,8 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from jasper.active_speaker.crossover_v2.candidate_ladder import candidate_ladder
-from jasper.active_speaker.crossover_v2.round_inputs import round_inputs
+from jasper.active_speaker.crossover.candidate_ladder import candidate_ladder
+from jasper.active_speaker.takes.round_inputs import round_inputs
 from jasper.cli._refusal import EXIT_UNREADABLE, stage
 
 from ._common import (

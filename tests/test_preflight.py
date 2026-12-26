@@ -12,26 +12,28 @@ from unittest.mock import Mock
 
 import pytest
 
-from jasper.active_speaker.angle_capture import (
-    AngleCaptureRequest, AngleStop, REGIME_PER_DRIVER, REGIME_SUMMED, level_sets, request_for_preset,
+from jasper.active_speaker.run.stops import (
+    AngleCaptureRequest, AngleStop, REGIME_PER_DRIVER, REGIME_SUMMED, level_sets,
+    request_for_preset,
 )
 from jasper.active_speaker.state_paths import SESSIONS_DIR_ENV
-from jasper.active_speaker.candidate_bank import CandidateBankRefusal, find_banked_candidate
-from jasper.active_speaker.capture_schedule import prepare_plan_captures, run_probe_index
-from jasper.active_speaker.crossover_v2.refusal_copy import (
-    REASON_MEASUREMENT_PROGRAM_NOT_OFFERED, REASON_MEASUREMENT_SIDE_UNKNOWN, REASON_REGISTRY, REASON_WALK_BRANCH_PAIR_UNDECLARED,
-    REASON_WALK_LAYOUT_UNSUPPORTED_FOR_PER_DRIVER_PROGRAMS, TEMPLATE_HARD_STOP, CrossoverV2Refused,
+from jasper.active_speaker.tune.bank import CandidateBankRefusal, find_banked_candidate
+from jasper.active_speaker.run.schedule import prepare_plan_captures, run_probe_index
+from jasper.active_speaker.refusals import (
+    REASON_MEASUREMENT_PROGRAM_NOT_OFFERED, REASON_MEASUREMENT_SIDE_UNKNOWN, REASON_REGISTRY,
+    REASON_WALK_BRANCH_PAIR_UNDECLARED, REASON_WALK_LAYOUT_UNSUPPORTED_FOR_PER_DRIVER_PROGRAMS,
+    TEMPLATE_HARD_STOP, CrossoverV2Refused,
 )
-from jasper.active_speaker.measurement import active_driver_targets
-from jasper.active_speaker.measurement_programs import REGIME_BRANCHES, Pose, available_presets, preset, run_preset
-from jasper.active_speaker.preflight import PreflightFacts, PreflightIssue, preflight
-from jasper.active_speaker.profile import DRIVER_ROLES_BY_WAY
-from jasper.active_speaker.run_request import RunRequest
-from jasper.active_speaker import arm_walk, preflight_live
-from jasper.audio_measurement import measurement_geometry
-from jasper.audio_measurement.calibration import MicSensitivity
-from jasper.audio_measurement.measurement_geometry import DECLARED_GEOMETRY_UNREADABLE
-from jasper.audio_measurement.program import FrequencyBand, RoleBand
+from jasper.active_speaker.declaration.driver_targets import active_driver_targets
+from jasper.active_speaker.plan.programs import REGIME_BRANCHES, Pose, available_presets, preset, run_preset
+from jasper.active_speaker.run.preflight import PreflightFacts, PreflightIssue, preflight
+from jasper.active_speaker.declaration.preset import DRIVER_ROLES_BY_WAY
+from jasper.active_speaker.run.request import RunRequest
+from jasper.active_speaker.run import arm_walk, preflight_facts as preflight_live
+from jasper.audio_measurement.geometry import rig as measurement_geometry
+from jasper.audio_measurement.mic.calibration import MicSensitivity
+from jasper.audio_measurement.geometry.rig import DECLARED_GEOMETRY_UNREADABLE
+from jasper.audio_measurement.stimulus.program import FrequencyBand, RoleBand
 from jasper.output.topology_store import save_output_topology
 from jasper.cli import tune, tune_run
 from jasper.output.speaker_layout import measurement_target_id
@@ -224,7 +226,7 @@ def test_a_pair_take_opens_with_an_undeclared_cabinet_on_a_side_the_speaker_has(
     topology = _rear_pair(layout)[1]
     _live_context(monkeypatch, topology, geometry=replace(REAR_RECIPE_GEOMETRY, cabinet_width_m=None))
     monkeypatch.setattr(tune_run, "load_output_topology", lambda: topology)
-    monkeypatch.setattr("jasper.active_speaker.preflight.preview_schedule", lambda *_: {"estimated_seconds": 0.0})
+    monkeypatch.setattr("jasper.active_speaker.run.preflight.preview_schedule", lambda *_: {"estimated_seconds": 0.0})
     report = tune_run.preflight_run(RunRequest(program="rear/pair", side=side))
     assert [(issue.code, issue.evidence.get("unknown_sides")) for issue in report.issues if issue.blocking] == (
         [(REASON_MEASUREMENT_SIDE_UNKNOWN, (side,))] if refused else [])
@@ -370,7 +372,7 @@ def test_clean_schedule_preserves_consecutive_places_and_repeat_order(tuning_pro
 
 @pytest.mark.parametrize("fault,branch", [("box", False), ("box", True), ("wrong_mic", False), ("no_calibration", False)])
 def test_live_facts_surface_owner_refusals(monkeypatch, fault, branch):
-    from jasper.audio_measurement import household_mic
+    from jasper.audio_measurement.mic import household as household_mic
 
     plan = request_for_preset(preset("branches/express"), candidates=("candidate",)) if branch else AngleCaptureRequest((AngleStop(Pose(0, 0), REGIME_SUMMED, purpose="speaker"),))
     facts = ready_facts(plan)
@@ -394,7 +396,7 @@ def test_live_facts_surface_owner_refusals(monkeypatch, fault, branch):
 
 
 def test_supplied_facts_do_not_read_files(monkeypatch):
-    from jasper.audio_measurement import household_mic
+    from jasper.audio_measurement.mic import household as household_mic
 
     def unexpected_read(*args, **kwargs):
         pytest.fail("preflight attempted an external read")
@@ -422,7 +424,7 @@ def test_incomplete_candidate_graph_refuses_preflight(monkeypatch, tuning_profil
     import importlib
     import yaml
 
-    owner = importlib.import_module("jasper.active_speaker.preflight")
+    owner = importlib.import_module("jasper.active_speaker.run.preflight")
     candidate = _room_candidate(tuning_profile)
     name = candidate.fingerprint
     graph = yaml.safe_load(owner.compile_candidate_config(candidate, playback_device="null"))

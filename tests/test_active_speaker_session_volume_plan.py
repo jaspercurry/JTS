@@ -10,12 +10,10 @@ import json
 
 import pytest
 
-from jasper.active_speaker.driver_safety import compute_driver_safety_profile
-from jasper.active_speaker.excitation_safety_plan import (
-    resolve_driver_excitation_ceilings,
-)
-from jasper.active_speaker.measurement import active_driver_targets
-from jasper.active_speaker.session_volume_plan import (
+from jasper.active_speaker.declaration.driver_safety import compute_driver_safety_profile
+from jasper.active_speaker.declaration.excitation_limits import resolve_driver_excitation_ceilings
+from jasper.active_speaker.declaration.driver_targets import active_driver_targets
+from jasper.active_speaker.capture.session_volume import (
     DEFAULT_WALL_CLOCK_CEILING_S,
     RestoreOutcome,
     MAX_WALL_CLOCK_CEILING_S,
@@ -132,7 +130,7 @@ def test_the_hf_ceiling_moves_with_its_ANCHOR_contract_shape(
         )[1]
 
     with caplog.at_level(
-        "DEBUG", logger="jasper.active_speaker.excitation_safety_plan"
+        "DEBUG", logger="jasper.active_speaker.declaration.excitation_limits"
     ):
         assert _cap("woofer") == pytest.approx(expected_woofer_cap)
         assert _cap("tweeter") == pytest.approx(expected_tweeter_cap)

@@ -15,38 +15,38 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from jasper.active_speaker.crossover_v2 import journey
-from jasper.active_speaker.excitation_safety_plan import resolve_driver_excitation_ceilings
-from jasper.active_speaker.angle_capture import request_for_preset
-from jasper.active_speaker.measurement_programs import (
+from jasper.active_speaker.plan import phases as journey
+from jasper.active_speaker.declaration.excitation_limits import resolve_driver_excitation_ceilings
+from jasper.active_speaker.run.stops import request_for_preset
+from jasper.active_speaker.plan.programs import (
     REGIME_BRANCHES, available_presets, near_field_drivers, preset, run_preset,
 )
-from jasper.active_speaker.measurement_level import scope_gains_db
-from jasper.active_speaker.crossover_v2.measure_spec import MeasureSpec
-from jasper.active_speaker.plan_run import prepare_plan_captures
-from jasper.active_speaker.crossover_v2 import programs
-from jasper.active_speaker.crossover_v2.programs import (
+from jasper.active_speaker.graph.static_gain import scope_gains_db
+from jasper.active_speaker.plan.spec import MeasureSpec
+from jasper.active_speaker.run.runner import prepare_plan_captures
+from jasper.active_speaker.plan import stimuli as programs
+from jasper.active_speaker.plan.stimuli import (
     SessionExcitation,
     back_off_gain,
     compose_target_program,
     program_for_spec,
 )
-from jasper.active_speaker import graph_safety as gs
-from jasper.active_speaker.branch_chain import confirmed_protection_sections
-from jasper.active_speaker.crossover_v2.measure_spec import branch_channels_for, branch_probes, solo_target
-from jasper.active_speaker.measurement_emit import MeasurementGraphProfile, emit_measurement_graph
-from jasper.audio_measurement.admission.excitation_admission import FrequencyBand
-from jasper.audio_measurement.excitation import SWEEPS_PER_TAKE
-from jasper.audio_measurement.program import (
+from jasper.active_speaker.graph import predicates as gs
+from jasper.active_speaker.graph.branch_chain import confirmed_protection_sections
+from jasper.active_speaker.plan.spec import branch_channels_for, branch_probes, solo_target
+from jasper.active_speaker.tune.compile import MeasurementGraphProfile, emit_measurement_graph
+from jasper.audio_measurement.stimulus.frequency_band import FrequencyBand
+from jasper.audio_measurement.stimulus.excitation import SWEEPS_PER_TAKE
+from jasper.audio_measurement.stimulus.program import (
     KIND_COURTESY_TONE,
     KIND_SUMMED_SWEEP,
     KIND_SWEEP,
     RoleBand,
     is_level_probe,
 )
-from jasper.active_speaker.profile import ramp_bound_db_spl
-from jasper.audio_measurement.ramp import MAX_STEP_DB
-from jasper.active_speaker.crossover_v2.composition import bass_reserve_db
+from jasper.active_speaker.declaration.preset import ramp_bound_db_spl
+from jasper.audio_measurement.stimulus.ramp import MAX_STEP_DB
+from jasper.active_speaker.capture.wiring import bass_reserve_db
 from jasper.bass_extension.dynamic import dynamic_bass_gain_reserve_db
 from jasper.output.speaker_layout import measurement_target_id
 from jasper.web.correction_run_host import compose_plan_program
@@ -380,8 +380,8 @@ def test_prepared_summed_captures_name_no_band_of_their_purpose(purpose, poses):
 def test_a_branch_take_the_plan_host_composes_is_admitted(tmp_path, row):
     """The PRODUCTION composer: ``compose_plan_program`` is what ``bind_production_play`` plays, and
     admission has to accept it."""
-    from jasper.active_speaker.program_admission import readmit_summed_program_from_wav
-    from jasper.audio_measurement.program import write_program_wav
+    from jasper.active_speaker.capture.admission import readmit_summed_program_from_wav
+    from jasper.audio_measurement.stimulus.program import write_program_wav
     from tests.test_active_speaker_program_admission import (
         CARDIOID_TAKE, CROSSOVER_TAKE, _rear_take_inputs, _roles as _declared_roles,
     )

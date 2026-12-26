@@ -14,37 +14,37 @@ from typing import Any
 import numpy as np
 import pytest
 
-from jasper.active_speaker import protection_floor
+from jasper.active_speaker.tune import protection_floor
 from jasper.platform.driver_gain import DRIVER_TRIM_MIN_DB
-from jasper.active_speaker.camilla_yaml.filters import _validated_linearization
-from jasper.active_speaker.camilla_yaml.filters import LINEARIZATION_BIQUAD_TYPES
-from jasper.active_speaker.design_draft import build_design_draft, design_draft_view
+from jasper.active_speaker.graph.emit.filters import _validated_linearization
+from jasper.active_speaker.graph.emit.filters import LINEARIZATION_BIQUAD_TYPES
+from jasper.active_speaker.declaration.draft import build_design_draft, design_draft_view
 from tests.active_speaker_fixtures import _active_topology, mono_output_topology
-from jasper.active_speaker.candidate_parts import program_charge_db
-from jasper.active_speaker.baseline_profile import (
+from jasper.active_speaker.tune.base import program_charge_db
+from jasper.active_speaker.tune.applied import (
     BASELINE_PROFILE_KIND,
     SCHEMA_VERSION as BASELINE_SCHEMA_VERSION,
 )
-from jasper.active_speaker.branch_chain import (
+from jasper.active_speaker.graph.branch_chain import (
     CHAIN_GRID_HZ,
     chain_response,
     crossover_response_db,
     _evaluation_grid,
     radiating_band_hz,
 )
-from jasper.active_speaker.crossover_v2 import driver_prescription as dp
-from jasper.active_speaker.crossover_v2.driver_fit import door_judge
-from jasper.active_speaker.crossover_v2._prescription_common import RATIONALE_MAX_CHARS, SECTION_PRESCRIPTION_MAX_BYTES
-from jasper.active_speaker.branch_target import SIGNIFICANT_GAIN_DB, STOPBAND_GAIN_MARGIN_OCTAVES, branch_target
-from jasper.active_speaker.linearization_envelope import compose_envelope
-from jasper.active_speaker.linearization_fit import FitVocabulary, fit_driver_linearization
+from jasper.active_speaker.drivers import prescription as dp
+from jasper.active_speaker.drivers.brief import door_judge
+from jasper.active_speaker.tune.section_rules import RATIONALE_MAX_CHARS, SECTION_PRESCRIPTION_MAX_BYTES
+from jasper.active_speaker.graph.branch_target import SIGNIFICANT_GAIN_DB, STOPBAND_GAIN_MARGIN_OCTAVES, branch_target
+from jasper.active_speaker.drivers.envelope import compose_envelope
+from jasper.active_speaker.drivers.fit import FitVocabulary, fit_driver_linearization
 from jasper.audio_measurement.program_analysis.model import DriverResponse
 from jasper.platform.biquad import EVALUABLE_HZ_MIN
-from jasper.active_speaker.crossover_v2.blend_prescription import (
+from jasper.active_speaker.crossover.blend_prescription import (
     PRESCRIPTION_SCHEMA_VERSION,
     BlendPrescriptionRefused,
 )
-from jasper.active_speaker.crossover_v2.driver_prescription import (
+from jasper.active_speaker.drivers.prescription import (
     DRIVER_MAX_BOOST_Q,
     DRIVER_MAX_FILTERS_PER_ROLE,
     DRIVER_PRESCRIPTION_KIND,
@@ -55,13 +55,13 @@ from jasper.active_speaker.crossover_v2.driver_prescription import (
     driver_prescription_to_candidate_fields,
     read_driver_prescription,
 )
-from jasper.active_speaker.crossover_v2.evidence_packet.readers import (
+from jasper.active_speaker.rounds.evidence.readers import (
     DERIVED_VIEWS,
     packet_driver_passbands_hz,
     packet_feature_classifications,
 )
-from jasper.active_speaker.crossover_v2.evidence_packet.document import build_crossover_evidence_packet
-from jasper.active_speaker.crossover_v2.feature_classification import (
+from jasper.active_speaker.rounds.evidence.document import build_crossover_evidence_packet
+from jasper.active_speaker.diagnosis.feature_verdicts import (
     DEFECT_BOOSTABLE,
     DEFECT_CUTTABLE,
     LAB_ROW_FIELDS,
@@ -70,18 +70,16 @@ from jasper.active_speaker.crossover_v2.feature_classification import (
     UNCERTAINTY_KINDS,
     read_feature_verdicts,
 )
-from jasper.active_speaker.driver_safety import driver_passbands_from_safety_profile
-from jasper.active_speaker.measured_crossover_candidate import linearization_filters_by_role
-from jasper.active_speaker.linearization_fit import (
-    MAX_FILTERS_PER_DRIVER, LinearizationFilter,
-)
+from jasper.active_speaker.declaration.driver_safety import driver_passbands_from_safety_profile
+from jasper.active_speaker.tune.candidate import linearization_filters_by_role
+from jasper.active_speaker.drivers.fit import MAX_FILTERS_PER_DRIVER, LinearizationFilter
 from jasper.platform.biquad import RESPONSE_SAMPLE_RATE_HZ, SHELF_Q
 from jasper.platform.json_fields import as_mapping
 
 from tests.test_crossover_v2_blend_prescription import _bundle
 from tests.test_active_speaker_measured_crossover_candidate import _candidate
-from jasper.active_speaker.crossover_section import CrossoverSection
-from jasper.active_speaker.crossover_v2.round_inputs import round_inputs, view_path
+from jasper.active_speaker.declaration.crossover_section import CrossoverSection
+from jasper.active_speaker.takes.round_inputs import round_inputs, view_path
 
 #: The CLI tests here build a packet from a live session bundle with no
 #: --drivers/--applied-profile, so none may read this machine's own.
@@ -336,7 +334,7 @@ def test_the_band_is_the_published_range_narrowed_by_declared_protection():
 
 
 def test_an_undeclared_protection_corner_leaves_the_published_edge_standing():
-    from jasper.active_speaker.design_draft import design_draft_view
+    from jasper.active_speaker.declaration.draft import design_draft_view
 
     draft = _draft()
     for driver in draft["manual_settings"]["drivers"]:
@@ -1145,7 +1143,7 @@ def test_the_terms_the_composed_cap_ignores_are_non_positive(tmp_path):
     """The composed cap ignores the crossover terms, so they must never exceed unity."""
     import numpy as np
 
-    from jasper.active_speaker.profile import SUPPORTED_LR_ORDERS
+    from jasper.active_speaker.declaration.preset import SUPPORTED_LR_ORDERS
 
     grid = np.unique(np.concatenate([
         _evaluation_grid([], None), np.geomspace(1.0, 23995.0, 20000),
@@ -1285,7 +1283,7 @@ def test_the_candidate_field_reduces_to_exactly_the_prescribed_filters(packet):
 def test_the_emitters_own_gate_re_validates_and_accepts_the_prescribed_filters(
     packet,
 ):
-    from jasper.active_speaker.profile import ActiveSpeakerPreset
+    from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset
 
     from tests.test_active_speaker_profile import _two_way_preset
 
@@ -1310,10 +1308,10 @@ def test_the_emitters_own_gate_re_validates_and_accepts_the_prescribed_filters(
 
 
 def test_an_admitted_boost_is_still_charged_and_re_proved_at_the_graph(tmp_path):
-    from jasper.active_speaker.camilla_yaml.emit_baseline import emit_active_speaker_baseline_config
-    from jasper.active_speaker.profile import ActiveSpeakerPreset
+    from jasper.active_speaker.graph.emit.baseline import emit_active_speaker_baseline_config
+    from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset
 
-    from jasper.active_speaker.graph_types import GRAPH_APPROVED_ACTIVE_RUNTIME
+    from jasper.active_speaker.graph.proof.verdict import GRAPH_APPROVED_ACTIVE_RUNTIME
     from tests.test_active_speaker_linearization_emission import (
         ACTIVE_PCM,
         _active_topology,
@@ -1353,9 +1351,7 @@ def test_an_admitted_boost_is_still_charged_and_re_proved_at_the_graph(tmp_path)
 def test_the_prescribed_field_enters_at_candidate_build_and_is_tamper_protected(
     packet,
 ):
-    from jasper.active_speaker.measured_crossover_candidate import (
-        MeasuredCrossoverCandidateError,
-    )
+    from jasper.active_speaker.tune.candidate import MeasuredCrossoverCandidateError
 
     from tests.test_crossover_v2_blend_prescription import _candidate
 
@@ -1441,7 +1437,7 @@ def test_the_section_size_cap_keeps_a_wide_margin_over_the_largest_honest_docume
 
 def test_every_bound_is_the_constant_the_fit_engine_already_emits_up_to():
     """Restated, not imported, so that drift fails here."""
-    from jasper.active_speaker.linearization_fit import _PEAKING_Q_MAX
+    from jasper.active_speaker.drivers.fit import _PEAKING_Q_MAX
 
     assert DRIVER_MAX_BOOST_Q == _PEAKING_Q_MAX
     assert DRIVER_MAX_FILTERS_PER_ROLE == MAX_FILTERS_PER_DRIVER

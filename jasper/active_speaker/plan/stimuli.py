@@ -1,0 +1,377 @@
+# SPDX-FileCopyrightText: 2026 Jasper Curry
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""Compose bounded per-driver and summed measurement programs."""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, replace
+from functools import partial
+from types import MappingProxyType
+from typing import Any, Callable, Mapping, Sequence
+
+from jasper.audio_measurement.stimulus.program import (
+    BASE_STIMULUS_PEAK_DBFS,
+    DEFAULT_PILOT_LEVELS_DB,
+    MEASURE_SWEEP_BAND_HZ,
+    ExcitationProgram,
+    RoleBand,
+    build_check_program,
+    build_level_probe_program,
+    build_measure_program,
+    build_summed_level_probe_program,
+    build_verify_program,
+)
+from jasper.audio_measurement.stimulus.excitation import NEAR_FIELD_SILENCE_S
+from jasper.audio_measurement.stimulus.ramp import MAX_STEP_DB
+
+from jasper.audio_measurement.stimulus.branch_program import build_branch_program
+from jasper.output.speaker_layout import measurement_target_parts
+
+from .spec import branch_channels_for, solo_target
+from .phases import PHASE_CHECK
+
+
+#: The gain solver backs off this far below each driver's exact cap: admission
+#: refuses at ``>`` and can refuse an exactly-at-cap plan by one ulp.
+GAIN_CAP_BACKOFF_DB = 0.01
+
+# Without a graph-to-anchor gain reference, blind pilots keep a conservative cut.
+CHECK_PROBE_BACKOFF_DB = 12.0
+
+#: A level probe's first burst at the output: its fader plus its digital gain
+#: (ADR-0405).
+LEVEL_PROBE_START_OUTPUT_DBFS = -60.0
+
+#: A driver's take plays up to digital full scale, under its cap and the run's
+#: fader (ADR-0403 §4).
+DRIVER_TAKE_CEILING_DBFS = 0.0
+
+#: The two pilot levels are this far apart.
+PILOT_LEVEL_DELTA_DB = abs(DEFAULT_PILOT_LEVELS_DB[1] - DEFAULT_PILOT_LEVELS_DB[0])
+
+
+def leading_pilot_role(roles: Sequence[RoleBand]) -> str:
+    """The role whose solved gain the leading pilot pair rides — the lowest."""
+    return roles[0].role
+
+
+def pilot_gains(hi_gain_db: float) -> tuple[float, float]:
+    return (hi_gain_db - PILOT_LEVEL_DELTA_DB, hi_gain_db)
+
+
+def back_off_gain(gain_db: float, session_volume_db: float, cap_dbfs: float) -> float:
+    """Clamp a per-driver digital gain so its effective peak
+    (``gain_db + session_volume_db``) stays under the driver's ``cap_dbfs``."""
+    ceiling = cap_dbfs - session_volume_db - GAIN_CAP_BACKOFF_DB
+    return min(float(gain_db), ceiling)
+
+
+def _scope_backoff_db(spec: Any) -> float:
+    """How far, dB, a summed take's graph plays over the level anchor's, never
+    negative. A branch take counts its own targets, but not a rear woofer whose
+    layer it clears: the anchor plays that woofer through its rear stage, the
+    take without it (ADR-0386)."""
+    counted = [target for target in spec.branch_target_ids if not (
+        "rear_calibration" in spec.cleared_layers and measurement_target_parts(target)[1] == "rear")]
+    return max(0.0, max((gain for role, gain in (spec.scope_gains_db or {}).items()
+                         if not spec.branch_target_ids or role in counted), default=0.0))
+
+
+def _stimulus_backoff_db(spec: Any, stimulus_dbfs: float | None) -> float:
+    """How far under the base peak a summed take's stimulus plays: its graph's rise
+    over the level anchor's, or the peak it asks for, whichever is lower. A retake
+    plays the peak it asks for, never above its first attempt's."""
+    backoff = _scope_backoff_db(spec)
+    return backoff if stimulus_dbfs is None else max(backoff, BASE_STIMULUS_PEAK_DBFS - stimulus_dbfs)
+
+
+def _reserved_caps(excitation: SessionExcitation, spec: Any) -> dict[str, float]:
+    """Each driver's cap less the dynamic bass boost the take's graph keeps on its
+    output, the cap admission checks it against (ADR-0359)."""
+    reserve = spec.bass_reserve_db or {}
+    return {target: cap - reserve.get(target, 0.0) for target, cap in excitation.caps_dbfs.items()}
+
+
+def _alone_gains_db(excitation: SessionExcitation, spec: Any) -> dict[str, float]:
+    """Each branch of a branch take alone at its own level, by the sum's stimulus rule,
+    under the tightest reserved cap of the take's two branches: the ceiling admission
+    holds every channel of the take to (ADR-0407)."""
+    if not spec.branch_levels_dbfs:
+        return {}
+    caps = _reserved_caps(excitation, spec)
+    ceiling = min(caps[target] for target in spec.branch_target_ids)
+    return {target: back_off_gain(BASE_STIMULUS_PEAK_DBFS - _stimulus_backoff_db(spec, level),
+                                  excitation.session_volume_db, ceiling)
+            for target, level in zip(spec.branch_target_ids, spec.branch_levels_dbfs)}
+
+
+def compose_summed_program(excitation: SessionExcitation, spec: Any,
+                           stimulus_dbfs: float | None = None) -> ExcitationProgram:
+    # The sum plays under every driver's reserved cap, so admission refuses none of it (ADR-0408).
+    excitation = replace(excitation, summed_sweep_band_hz=spec.sweep_band_hz or None,
+                         caps_dbfs=_reserved_caps(excitation, spec))
+    return excitation.verify_program(extra_backoff_db=_stimulus_backoff_db(spec, stimulus_dbfs), sweep_s=spec.sweep_s,
+                                     courtesy_prelude=spec.courtesy_prelude)
+
+
+def _solo_take(excitation: SessionExcitation, spec: Any) -> tuple[RoleBand, float, int]:
+    """A driver pose's target and band, its take's ceiling (full scale under the
+    target's cap and the run's fader), and the width of the graph that plays it."""
+    from jasper.active_speaker.graph.emit.pipeline import program_channel_count  # lazy: import cost, the emitter package for one max()
+
+    target = solo_target(spec)
+    return (RoleBand(target, 0, excitation.target_bands[target]),
+            back_off_gain(DRIVER_TAKE_CEILING_DBFS, excitation.session_volume_db, excitation.caps_dbfs[target]),
+            program_channel_count(branch_channels_for(spec)))
+
+
+def _solo_sweeps(spec: Any, role: str) -> dict[str, Any]:
+    """A one-driver take plays its declared stimulus's band, sweep length and
+    silences (the near-field row: ADR-0360 §4); with none, the band its
+    spec states (a branch probe's: ADR-0403 §3), else MEASURE's band,
+    with MEASURE's spacing."""
+    if spec.stimulus is None:
+        return {"sweep_band_hz": spec.sweep_band_hz or MEASURE_SWEEP_BAND_HZ}
+    gap_s = spec.stimulus["gap_s"]
+    return {"sweep_band_hz": tuple(spec.stimulus["band_hz"]), "sweep_durations": {role: spec.stimulus["sweep_s"]},
+            "gap_s": gap_s, "guard_s": gap_s / 2, "pilot_gap_s": gap_s / 2}
+
+
+def compose_target_program(excitation: SessionExcitation, spec: Any,
+                           stimulus_dbfs: float | None = None) -> ExcitationProgram:
+    """A one-driver take's program: the one target its spec names, alone, its
+    pilots and its ``sweeps_per_take`` bit-identical sweeps at its own band, cap
+    and duration limit.
+
+    The program is as wide as the graph that plays it, so every channel but the
+    target's is written silent rather than left to the ring. ``stimulus_dbfs``
+    is the peak a take asks for, never above its ceiling (ADR-0403 §4).
+    """
+    band, ceiling, channels = _solo_take(excitation, spec)
+    gain = ceiling if stimulus_dbfs is None else min(ceiling, stimulus_dbfs)
+    return build_measure_program(
+        {band.role: gain}, (band,), **_solo_sweeps(spec, band.role), repeat_count=spec.sweeps_per_take,
+        sweep_duration_limits_s={band.role: excitation.sweep_duration_limits_s[band.role]},
+        downstream_gain_db=excitation.session_volume_db,
+        leading_pilot_gains_db=pilot_gains(gain), leading_pilot_role=band.role,
+        courtesy_prelude=spec.courtesy_prelude, channels=channels,
+    )
+
+
+def _probe_gains(fader_db: float, ceiling: float) -> tuple[float, ...]:
+    """A probe's burst gains: at most ``MAX_STEP_DB`` apart, from −60 dBFS at the
+    output to the take's own ceiling (ADR-0365, ADR-0405)."""
+    start = min(LEVEL_PROBE_START_OUTPUT_DBFS - fader_db, ceiling)
+    steps = math.ceil(round((ceiling - start) / MAX_STEP_DB, 6))
+    return tuple(min(start + step * MAX_STEP_DB, ceiling) for step in range(steps + 1))
+
+
+def probe_fader_db(caps_dbfs: Mapping[str, float]) -> float:
+    """The fader a run's probe plays at: full scale reaches the loudest driver
+    cap, never over 0 dB (ADR-0403 §4)."""
+    return min(0.0, max(caps_dbfs.values()))
+
+
+def run_fader_db(probe: ExcitationProgram, solved_dbfs: float, caps_dbfs: Mapping[str, float]) -> float:
+    """The fader at which the take a run probed, with no level asked, plays no
+    louder than the peak its probe solved, or than its own last burst when that
+    is lower, never above the probe's own fader (ADR-0403 §4). The probe's last
+    burst is that take's level unless the tightest cap held it lower; then the
+    fader is solved against the summed level before any scope cut, which no
+    summed take plays over."""
+    last = max(probe.stimulus_segments(), key=lambda segment: segment.gain_db)
+    ceiling, fader = last.gain_db, last.effective_peak_dbfs - last.gain_db
+    held = ceiling >= back_off_gain(math.inf, fader, min(caps_dbfs.values())) - 1e-9
+    target = min(solved_dbfs, ceiling)
+    level = BASE_STIMULUS_PEAK_DBFS if held and target < ceiling else ceiling
+    return min(fader, fader + target - level)
+
+
+def compose_level_probe(excitation: SessionExcitation, spec: Any) -> ExcitationProgram:
+    """A driver pose's level probe: its take's target, band and ceiling (ADR-0365)."""
+    band, ceiling, channels = _solo_take(excitation, spec)
+    return build_level_probe_program(
+        band, _probe_gains(excitation.session_volume_db, ceiling),
+        sweep_band_hz=_solo_sweeps(spec, band.role)["sweep_band_hz"], gap_s=NEAR_FIELD_SILENCE_S,
+        downstream_gain_db=excitation.session_volume_db, channels=channels,
+    )
+
+
+def compose_summed_probe(excitation: SessionExcitation, spec: Any) -> ExcitationProgram:
+    """A driverless summed take's level probe: bursts of the band its take sweeps, up to the
+    summed gain its take plays at when no level is asked (ADR-0403)."""
+    return build_summed_level_probe_program(
+        _probe_gains(excitation.session_volume_db, excitation._summed_gain(_scope_backoff_db(spec))),
+        sweep_band_hz=spec.sweep_band_hz or measurement_band_hz(excitation.roles), gap_s=NEAR_FIELD_SILENCE_S,
+        downstream_gain_db=excitation.session_volume_db,
+    )
+
+
+def measurement_band_hz(roles: Sequence[RoleBand]) -> tuple[float, float]:
+    """The summed system's swept band: the union of every declared ``RoleBand.band``."""
+    return (
+        min(float(rb.band.lower_hz) for rb in roles),
+        max(float(rb.band.upper_hz) for rb in roles),
+    )
+
+
+@dataclass(frozen=True)
+class SessionExcitation:
+    """What one session may play, how loud, and for how long. Construction copies
+    the mappings behind read-only views."""
+
+    #: Lowest first. Two on a 2-way; one on a 1-way passive main.
+    roles: tuple[RoleBand, ...]
+    #: Per-role excitation ceiling, dBFS. The min across roles clamps a summed
+    #: signal, which reaches every driver.
+    caps_dbfs: Mapping[str, float]
+    #: The session's own output level, dB, which every gain folds through.
+    session_volume_db: float
+    #: The declared crossover corner, for the summed sweep's shape. ``None`` on
+    #: a 1-way main, whose summed sweep takes its shape from the declared band.
+    fc_hz: float | None
+    #: Per-target longest admissible ONE sweep, seconds: the
+    #: ``effective_sweep_duration_limit_s`` admission compares each segment
+    #: against. A role absent here composes at its nominal.
+    sweep_duration_limits_s: Mapping[str, float]
+    summed_sweep_band_hz: tuple[float, float] | None = None
+    #: Per-target permitted band, measurement target id -> band, for a take
+    #: that plays one target alone.
+    target_bands: Mapping[str, Any] = MappingProxyType({})
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "roles", tuple(self.roles))
+        for name in ("caps_dbfs", "sweep_duration_limits_s", "target_bands"):
+            object.__setattr__(self, name, MappingProxyType(dict(getattr(self, name))))
+
+    @property
+    def leading_pilot_role(self) -> str:
+        return leading_pilot_role(self.roles)
+
+    def pilot_gains(self, hi_gain_db: float) -> tuple[float, float]:
+        return pilot_gains(hi_gain_db)
+
+    def check_program(self, *, courtesy_prelude: bool, extra_backoff_db: float = 0.0,
+                      scope_gains_db: Mapping[str, float] | None = None) -> ExcitationProgram:
+        """Probe at the summed base, with paired backoff for the graph and retries."""
+        summed_base = self._summed_gain()
+        role_base = {
+            rb.role: min(
+                back_off_gain(
+                    BASE_STIMULUS_PEAK_DBFS,
+                    self.session_volume_db,
+                    self.caps_dbfs.get(rb.role, 0.0),
+                ),
+                summed_base,
+            ) - max(0.0, extra_backoff_db) - max(0.0, (scope_gains_db or {}).get(rb.role, 0.0))
+            for rb in self.roles
+        }
+        return build_check_program(
+            self.roles,
+            downstream_gain_db=self.session_volume_db,
+            role_base_peak_dbfs=role_base,
+            courtesy_prelude=courtesy_prelude,
+        )
+
+    def measure_program(
+        self, gain_plan_db: Mapping[str, float], *, courtesy_prelude: bool, repeat_count: int,
+        extra_backoff_db: float = 0.0,
+    ) -> ExcitationProgram:
+        """MEASURE's per-driver sweeps, ``repeat_count`` of each, at the solved
+        gains, clamped PER ROLE and fitted to each role's duration limit.
+
+        A sweep realizes at the nearest phase-closing length (a nominal 4 s
+        woofer realizes 4.00577 s), so :attr:`sweep_duration_limits_s` makes the
+        composer pick the longest phase-closing sweep AT OR BELOW the limit;
+        admission's comparison stays the independent tripwire.
+        """
+        gains = {}
+        for rb in self.roles:
+            cap = self.caps_dbfs.get(rb.role, 0.0)
+            gains[rb.role] = back_off_gain(
+                float(gain_plan_db[rb.role]) - extra_backoff_db,
+                self.session_volume_db,
+                cap,
+            )
+        return build_measure_program(
+            gains, self.roles, repeat_count=repeat_count,
+            sweep_duration_limits_s=self.sweep_duration_limits_s,
+            downstream_gain_db=self.session_volume_db,
+            leading_pilot_gains_db=self.pilot_gains(gains[self.leading_pilot_role]),
+            leading_pilot_role=self.leading_pilot_role,
+            courtesy_prelude=courtesy_prelude,
+        )
+
+    def verify_program(
+        self, *, courtesy_prelude: bool, extra_backoff_db: float = 0.0, sweep_s: float | None = None,
+        leading_pilots: bool = True,
+    ) -> ExcitationProgram:
+        """The mono summed sweep, bounded by every driven role's cap and duration."""
+        gain = self._summed_gain(extra_backoff_db)
+        band = measurement_band_hz(self.roles)
+        return build_verify_program(
+            self.fc_hz,
+            roles=self.roles,
+            sweep_duration_limits_s=self.sweep_duration_limits_s,
+            measurement_band_hz=band,
+            sweep_band_hz=self.summed_sweep_band_hz or band,
+            gain_db=gain,
+            downstream_gain_db=self.session_volume_db,
+            leading_pilot_gains_db=self.pilot_gains(gain) if leading_pilots else None,
+            courtesy_prelude=courtesy_prelude,
+            **({"sweep_s": sweep_s} if sweep_s is not None else {}),
+        )
+
+    def _summed_gain(self, extra_backoff_db: float = 0.0) -> float:
+        binding_cap = min(self.caps_dbfs.values()) if self.caps_dbfs else 0.0
+        return back_off_gain(
+            BASE_STIMULUS_PEAK_DBFS - extra_backoff_db,
+            self.session_volume_db,
+            binding_cap,
+        )
+
+
+def program_for_spec(spec: Any, excitation: SessionExcitation, gain_plan_db: Mapping[str, float] | None,
+                     stimulus_dbfs: float | None = None) -> ExcitationProgram:
+    if spec.level_probe and stimulus_dbfs is None and spec.graph_scope != "candidate_branches":
+        # A take that finds its level plays its probe until a level is asked; a branch take
+        # plays its branches' own probes first (branch_probes; ADR-0365, ADR-0403).
+        return compose_level_probe(excitation, spec) if solo_target(spec) else compose_summed_probe(excitation, spec)
+    if solo_target(spec):
+        return compose_target_program(excitation, spec, stimulus_dbfs)
+    if spec.program_phase == PHASE_CHECK:
+        fallback = CHECK_PROBE_BACKOFF_DB if spec.scope_gains_db is None else 0.0
+        program = excitation.check_program(courtesy_prelude=spec.courtesy_prelude, extra_backoff_db=fallback)
+        peak = max(segment.gain_db for segment in program.stimulus_segments())
+        return excitation.check_program(
+            courtesy_prelude=spec.courtesy_prelude,
+            extra_backoff_db=fallback + (0.0 if stimulus_dbfs is None else max(0.0, peak - stimulus_dbfs)),
+            scope_gains_db=spec.scope_gains_db)
+    if spec.graph_scope == "drivers":
+        gains = gain_plan_db
+        if not gains:
+            raise ValueError("The CHECK level solve is unavailable")
+        if stimulus_dbfs is not None and stimulus_dbfs != max(gains.values()):
+            delta = stimulus_dbfs - max(gains.values())
+            gains = {role: gain + delta for role, gain in gains.items()}
+        return excitation.measure_program(gains, courtesy_prelude=spec.courtesy_prelude,
+                                          repeat_count=spec.sweeps_per_take)
+    program = compose_summed_program(excitation, spec, stimulus_dbfs)
+    if spec.graph_scope == "candidate_branches":
+        program = build_branch_program(program, branch_channels_for(spec), _alone_gains_db(excitation, spec))
+    return program
+
+
+def excitation_from_context(context: Any) -> SessionExcitation:
+    return SessionExcitation(context.roles_bands, context.driver_caps_dbfs, 0.0, context.fc_hz,
+                             context.driver_sweep_duration_limits_s, target_bands=context.driver_bands)
+
+
+def predictive_program_for_spec(context: Any) -> Callable[..., ExcitationProgram]:
+    # A take's gain never changes its segment count; preview can precede the CHECK level solve.
+    excitation = excitation_from_context(context)
+    return partial(program_for_spec, excitation=excitation,
+                   gain_plan_db={r.role: BASE_STIMULUS_PEAK_DBFS for r in excitation.roles})

@@ -12,23 +12,23 @@ from typing import Any, Mapping, Sequence, TYPE_CHECKING
 
 import numpy as np
 
-from jasper.audio_measurement.mic_meter import classify_mic_meter
-from jasper.audio_measurement.branch_program import is_branch_program
-from jasper.audio_measurement.design_axis import on_design_axis
-from jasper.audio_measurement.seat_figures import impulse_late_energy
-from jasper.audio_measurement.timing_verification import timing_verification
+from jasper.audio_measurement.mic.meter import classify_mic_meter
+from jasper.audio_measurement.stimulus.branch_program import is_branch_program
+from jasper.audio_measurement.geometry.design_axis import on_design_axis
+from jasper.audio_measurement.response.seat_figures import impulse_late_energy
+from jasper.audio_measurement.program_analysis.timing_verification import timing_verification
 from .branches import analyze_branches
 from .alignment_pairs import estimate_adjacent_alignment
 
-from jasper.audio_measurement import deconv
-from jasper.audio_measurement.comparison_bands import (
+from jasper.audio_measurement.response import deconv
+from jasper.audio_measurement.response.comparison_bands import (
     overlap_band_hz,
     OVERLAP_OCTAVE_RATIO,
     timing_fit_band_hz,
 )
-from jasper.audio_measurement.frame_ledger import reconcile_capture_frames
-from jasper.audio_measurement.level import LevelReading, stimulus_level
-from jasper.audio_measurement.program import (
+from jasper.audio_measurement.mic.frame_ledger import reconcile_capture_frames
+from jasper.audio_measurement.response.level import LevelReading, stimulus_level
+from jasper.audio_measurement.stimulus.program import (
     AMBIENT_SEGMENT_ID,
     ExcitationProgram,
     PROGRAM_PHASE_CHECK,
@@ -93,7 +93,7 @@ from .summed_fit import fit_summed_alignment
 from .verify_integrity import _log_frame_ledger, _verify_capture_integrity
 
 if TYPE_CHECKING:
-    from jasper.audio_measurement.calibration import CalibrationCurve
+    from jasper.audio_measurement.mic.calibration import CalibrationCurve
 
 
 def analyze_program_capture(
@@ -109,7 +109,7 @@ def analyze_program_capture(
     """Analyze a program capture into a :class:`ProgramAnalysis`.
 
     ``capture_report`` is the recorder's own per-take account; ``None`` leaves the
-    :class:`~.frame_ledger.FrameLedger`'s counts unreported, which grades as
+    :class:`~jasper.audio_measurement.mic.frame_ledger.FrameLedger`'s counts unreported, which grades as
     not-evaluated rather than loss.
     """
     if sample_rate != program.sample_rate_hz:

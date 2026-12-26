@@ -17,11 +17,11 @@ from typing import Any, Mapping
 
 import pytest
 
-from jasper.active_speaker.crossover_v2 import program_transaction as transaction
-from jasper.active_speaker.crossover_v2 import measure_spec as spatial_measure_spec
-from jasper.active_speaker import measurement_programs as spatial_measurement_programs
-from jasper.audio_measurement.design_axis import DESIGN_AXIS_DEG
-from jasper.active_speaker.crossover_v2.contracts import (
+from jasper.active_speaker.capture import program_transaction as transaction
+from jasper.active_speaker.plan import spec as spatial_measure_spec
+from jasper.active_speaker.plan import programs as spatial_measurement_programs
+from jasper.audio_measurement.geometry.design_axis import DESIGN_AXIS_DEG
+from jasper.active_speaker.plan.vocabulary import (
     DRIVER_ROLE_TWEETER,
     DRIVER_ROLE_WOOFER,
     DRIVER_ROLES,
@@ -32,15 +32,15 @@ from jasper.active_speaker.crossover_v2.contracts import (
     POSITION_AXIS_HORIZONTAL,
     POSITION_AXIS_VERTICAL,
 )
-from jasper.active_speaker.crossover_v2.measure_spec import MeasureSpec
-from jasper.active_speaker.crossover_v2.playback_transaction import PlaybackInterrupted, PlaybackOutcome
-from jasper.active_speaker.crossover_v2.session import UNPROVEN_LEVEL, TuningSession
-from jasper.active_speaker.crossover_v2.session_seams import EngineSeams
-from jasper.active_speaker.crossover_v2.wired_stimulus import (
+from jasper.active_speaker.plan.spec import MeasureSpec
+from jasper.active_speaker.capture.playback_transaction import PlaybackInterrupted, PlaybackOutcome
+from jasper.active_speaker.capture.session import UNPROVEN_LEVEL, TuningSession
+from jasper.active_speaker.capture.seams import EngineSeams
+from jasper.active_speaker.capture.wired_stimulus import (
     CapturedRecordStore, WiredCaptureAnswer, WiredSplMonitor, WiredStimulusCapture,
 )
-from jasper.active_speaker.profile import DRIVER_ROLES_BY_WAY
-from jasper.audio_measurement.admission.playback import PlaybackObservation
+from jasper.active_speaker.declaration.preset import DRIVER_ROLES_BY_WAY
+from jasper.audio_measurement.stimulus.playback import PlaybackObservation
 from jasper.camilla.volume_latch import READBACK_TOLERANCE_DB
 from tests._log_events import event_field_maps
 from tests.crossover_v2_banked_round import _DESIGN_AXIS_GEOMETRY

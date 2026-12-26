@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from jasper.active_speaker.reset import clear_active_speaker_setup_state
-from jasper.audio_measurement import measurement_geometry
+from jasper.active_speaker.declaration.reset import clear_active_speaker_setup_state
+from jasper.audio_measurement.geometry import rig as measurement_geometry
 
 
 @pytest.fixture(autouse=True)

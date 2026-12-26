@@ -12,16 +12,16 @@ from typing import Any
 import numpy as np
 import pytest
 
-from jasper.active_speaker.crossover_v2.round_inputs import round_inputs
-from jasper.active_speaker.crossover_v2.contracts import POSITION_EVIDENCE_KIND
+from jasper.active_speaker.takes.round_inputs import round_inputs
+from jasper.active_speaker.plan.vocabulary import POSITION_EVIDENCE_KIND
 
-from jasper.active_speaker.crossover_v2 import round_inputs as round_inputs_mod
-from jasper.active_speaker.crossover_v2.candidate_ladder import REFUSE_NO_LADDER
-from jasper.active_speaker.crossover_v2.journey import PHASE_LATERAL
-from jasper.active_speaker.crossover_v2.round_inputs import RoundViewsError
-from jasper.active_speaker.crossover_v2.gate_sweep import REFUSE_SINGLE_POSE
-from jasper.active_speaker.crossover_v2.round_captures import REFUSE_CAPTURE_UNREADABLE, REFUSE_NO_CAPTURES
-from jasper.active_speaker.measurement_programs import PURPOSE_SPEAKER
+from jasper.active_speaker.takes import round_inputs as round_inputs_mod
+from jasper.active_speaker.crossover.candidate_ladder import REFUSE_NO_LADDER
+from jasper.active_speaker.plan.phases import PHASE_LATERAL
+from jasper.active_speaker.takes.round_inputs import RoundViewsError
+from jasper.active_speaker.diagnosis.gate_sweep import REFUSE_SINGLE_POSE
+from jasper.active_speaker.takes.captures import REFUSE_CAPTURE_UNREADABLE, REFUSE_NO_CAPTURES
+from jasper.active_speaker.plan.programs import PURPOSE_SPEAKER
 from jasper.cli import tune
 
 from tests.crossover_v2_banked_round import bank_measure_round, store_banked_evidence
@@ -283,7 +283,7 @@ def gate_sweep_round(tmp_path):
 def test_cli_gate_sweep_writes_its_report_beside_the_round(gate_sweep_round, set_id, ids):
     from jasper.cli import round_views as cli
     from jasper.cli._report import render_report
-    from jasper.active_speaker.crossover_v2.gate_sweep import sweep_round
+    from jasper.active_speaker.diagnosis.gate_sweep import sweep_round
 
     expected = {**sweep_round(gate_sweep_round, rungs_ms=[5, 20], take_ids=ids),
                 "schema": cli.ARTIFACT_BY_VIEW["sweep --scope round"].schema}

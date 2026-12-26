@@ -17,8 +17,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from jasper.audio_measurement import calibration
-from jasper.audio_measurement.mic_identity import MIC_TIERS
+from jasper.audio_measurement.mic import calibration
+from jasper.audio_measurement.mic.identity import MIC_TIERS
 from jasper.cli import _vendor_calibration as vendor
 from tests._log_events import event_fields
 
@@ -635,7 +635,7 @@ def test_fetch_vendor_calibration_cache_hit_survives_unknown_hint_across_calls(
 
 
 # An upload has no serial, so `find_stored_calibration` cannot reach it.
-# jasper.audio_measurement.household_mic finds it by content hash.
+# jasper.audio_measurement.mic.household finds it by content hash.
 def test_find_stored_calibration_by_content_hash_resolves_upload_with_no_serial(
     tmp_path: Path,
 ):

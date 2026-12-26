@@ -7,19 +7,19 @@ import math
 import numpy as np
 import pytest
 
-from jasper.audio_measurement.analysis import (
+from jasper.audio_measurement.response.magnitude import (
     THIRD_OCTAVE_BASS_BANDS_HZ,
     band_levels_from_magnitude,
     thd_curve,
 )
-from jasper.audio_measurement.deconv import (
+from jasper.audio_measurement.response.deconv import (
     HarmonicWindowOutOfRange,
     extract_harmonic_ir,
     harmonic_magnitude_response,
     regularized_deconvolution_full,
 )
-from jasper.audio_measurement.harmonic_windows import harmonic_time_advance_s
-from jasper.audio_measurement.sweep import synchronized_swept_sine
+from jasper.audio_measurement.stimulus.harmonic_windows import harmonic_time_advance_s
+from jasper.audio_measurement.stimulus.sweep import synchronized_swept_sine
 
 
 SR = 48000

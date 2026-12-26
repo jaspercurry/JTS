@@ -12,14 +12,14 @@ from typing import Any
 
 import numpy as np
 
-from jasper.active_speaker.bass_fit import bass_alignment
-from jasper.active_speaker.crossover_v2.contracts import DRIVER_ROLE_WOOFER
-from jasper.active_speaker.crossover_v2.nearfield_view import nearest_raw
-from jasper.active_speaker.crossover_v2.round_inputs import RoundInputs
-from jasper.active_speaker.measurement_bass import qualified_bins
-from jasper.audio_measurement.band_ladders import BASS_ALIGNMENT_BAND_HZ
+from jasper.active_speaker.bass.fit import bass_alignment
+from jasper.active_speaker.plan.vocabulary import DRIVER_ROLE_WOOFER
+from jasper.active_speaker.drivers.nearfield import nearest_raw
+from jasper.active_speaker.takes.round_inputs import RoundInputs
+from jasper.active_speaker.bass.evidence import qualified_bins
+from jasper.audio_measurement.response.band_ladders import BASS_ALIGNMENT_BAND_HZ
 from jasper.audio_measurement.evidence_reasons import TAKE_CURVES_NOT_BANKED, EvidenceUnavailable, unavailable
-from jasper.audio_measurement.trusted_band import banked_band
+from jasper.audio_measurement.geometry.trusted_band import banked_band
 from jasper.cli._refusal import EXIT_UNREADABLE, stage
 from jasper.output.speaker_layout import measurement_target_parts
 

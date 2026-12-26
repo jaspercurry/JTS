@@ -24,11 +24,12 @@ import pytest
 pytestmark = pytest.mark.usefixtures("isolated_candidate_bank")
 import yaml
 
-import jasper.active_speaker.crossover_preview as crossover_preview_mod
-import jasper.active_speaker.baseline_profile as baseline_profile_mod
-import jasper.active_speaker.design_draft as design_draft_mod
-from jasper.active_speaker.graph import bass_extension
-from jasper.active_speaker import graph_selector, graph_types
+import jasper.active_speaker.declaration.crossover_preview as crossover_preview_mod
+import jasper.active_speaker.tune.applied as baseline_profile_mod
+import jasper.active_speaker.declaration.draft as design_draft_mod
+from jasper.active_speaker.graph.proof import dynamic_bass as bass_extension
+from jasper.active_speaker.tune.apply import select as graph_selector
+from jasper.active_speaker.graph.proof import verdict as graph_types
 import jasper.camilla.apply as dsp_apply_mod
 import jasper.sound.profile as sound_profile_mod
 import jasper.sound.settings as sound_settings_mod
@@ -45,7 +46,7 @@ from tests.test_active_speaker_baseline_profile import (
     _dac8x_topology,
     _valid_config,
 )
-from jasper.active_speaker.crossover_preview import build_crossover_preview
+from jasper.active_speaker.declaration.crossover_preview import build_crossover_preview
 from jasper.output.topology import OutputTopologyError
 
 
@@ -90,7 +91,7 @@ def _cfg(channel: str = "left", trim_db: float = 0.0) -> GroupingConfig:
 def _patch_evidence(monkeypatch, tmp_path, topology, draft, preview):
     from tests.active_speaker_fixtures import declared_graph_fixture
 
-    monkeypatch.setattr("jasper.active_speaker.measurement_emit.load_tuning_declaration",
+    monkeypatch.setattr("jasper.active_speaker.tune.compile.load_tuning_declaration",
                         lambda topology: declared_graph_fixture(topology, draft)[0])
     monkeypatch.setattr(
         output_topology_mod, "load_output_topology_strict", lambda *a, **k: topology
@@ -173,7 +174,7 @@ def test_leader_bake_captures_ring_a_and_keeps_the_snapfifo_sink(
     """camilla#1 makes the audio of the whole bond: with a wrong capture the group is silent
     while every daemon is healthy."""
     from jasper.fanin.coupling import RING_CAPTURE_DEVICE
-    from jasper.route.ring_wire import resolve_ring_wire
+    from jasper.active_speaker.graph.ring_wire import resolve_ring_wire
     from jasper.grouping.snapfifo import SNAPFIFO
 
     topology = _dac8x_topology()
@@ -346,7 +347,7 @@ def test_precheck_refuses_unprovable_crossover_graph(monkeypatch, tmp_path) -> N
     draft = _draft(topology)
     preview = build_crossover_preview(draft)
     _patch_evidence(monkeypatch, tmp_path, topology, draft, preview)
-    import jasper.active_speaker.camilla_yaml.pipeline as camilla_yaml
+    import jasper.active_speaker.graph.emit.pipeline as camilla_yaml
 
     original = camilla_yaml._driver_baseline_filter_chain
 
@@ -370,7 +371,7 @@ def test_precheck_emit_gate_refusal_surfaces_as_leader_error(
 ) -> None:
     """The emit gate refuses an unprotected tweeter with a ValueError. The reconciler's
     fail-safe to solo catches only RuntimeError, so the arm must convert it."""
-    import jasper.active_speaker.camilla_yaml.pipeline as camilla_yaml
+    import jasper.active_speaker.graph.emit.pipeline as camilla_yaml
 
     topology = _dac8x_topology()
     draft = _draft(topology)
@@ -545,7 +546,7 @@ def test_apply_bake_does_not_stash_itself(monkeypatch, tmp_path) -> None:
 
 def test_seed_crossover_statefile_points_at_driver_domain(monkeypatch, tmp_path) -> None:
     """The install seed is flat."""
-    from jasper.active_speaker.environment import parse_camilla_statefile_config_path
+    from jasper.active_speaker.graph.proof.loaded_graph import parse_camilla_statefile_config_path
 
     monkeypatch.setattr(
         alc, "CROSSOVER_CONFIG_PATH", str(tmp_path / "grouping_active_leader_crossover.yml")

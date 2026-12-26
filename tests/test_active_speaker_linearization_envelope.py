@@ -10,7 +10,7 @@ import warnings
 import numpy as np
 import pytest
 
-from jasper.active_speaker.linearization_envelope import (
+from jasper.active_speaker.drivers.envelope import (
     DEFAULT_ENVELOPE_GRID_HZ,
     DRIVER_CLASSES,
     ENVELOPE_CEILING_SENTINEL_DB,
@@ -24,15 +24,11 @@ from jasper.active_speaker.linearization_envelope import (
     repeatability_limit,
     spatial_exclusion_limit,
 )
-from jasper.audio_measurement.mic_identity import MIC_TIERS
-from jasper.active_speaker.linearization_fit import (
-    fit_driver_linearization,
-)
-from jasper.audio_measurement.analysis import smooth_fractional_octave
+from jasper.audio_measurement.mic.identity import MIC_TIERS
+from jasper.active_speaker.drivers.fit import fit_driver_linearization
+from jasper.audio_measurement.response.magnitude import smooth_fractional_octave
 from jasper.audio_measurement.program_analysis.model import DriverResponse
-from jasper.audio_measurement.spatial_combine import (
-    BandSpread,
-)
+from jasper.audio_measurement.response.spatial_combine import BandSpread
 
 # Not the envelope grid, so the basic sigma tests also exercise the resample step.
 _NATIVE_FREQS_HZ = np.linspace(20.0, 22_000.0, 4096)

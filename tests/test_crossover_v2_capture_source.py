@@ -12,7 +12,7 @@ import wave
 from dataclasses import dataclass
 from typing import Any, Mapping
 
-from jasper.active_speaker.crossover_v2.capture_source import CaptureAnswer
+from jasper.active_speaker.run.capture_source import CaptureAnswer
 from jasper.web.correction_crossover_v2_wired import WiredCaptureAnswer
 
 
@@ -47,7 +47,7 @@ def test_a_contract_only_answer_satisfies_the_production_analyze_seam(
 ):
     """The analyze seam reads NOTHING beyond the contract's four attributes."""
     from jasper.audio_measurement.program_analysis import dispatch as pa_mod_dispatch
-    from jasper.audio_measurement.program import build_verify_program
+    from jasper.audio_measurement.stimulus.program import build_verify_program
     from jasper.audio_measurement.program_analysis.model import MeasurementGeometry, MeasurementPriors
 
     seen: dict[str, Any] = {}

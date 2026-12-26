@@ -9,9 +9,9 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from jasper.active_speaker.branch_chain import crossover_response_complex
-from jasper.active_speaker.crossover_section import sections_by_role
-from jasper.audio_measurement.comparison_bands import overlap_band_hz
+from jasper.active_speaker.graph.branch_chain import crossover_response_complex
+from jasper.active_speaker.declaration.crossover_section import sections_by_role
+from jasper.audio_measurement.response.comparison_bands import overlap_band_hz
 from jasper.audio_measurement.program_analysis.model import ALIGNMENT_OK
 from jasper.audio_measurement.program_analysis.response import (
     _ripple_db,

@@ -22,11 +22,11 @@ from ._shared import (
     systemctl_unavailable_result,
 )
 from jasper.platform.paths import CANONICAL_CAMILLA_CONFIG_DIR, camilla_statefile
-from ...active_speaker.environment import (
+from jasper.active_speaker.graph.proof.loaded_graph import (
     classify_camilla_config_text,
     read_camilla_statefile_config_path,
 )
-from ...active_speaker.session_volume_plan import (
+from jasper.active_speaker.capture.session_volume import (
     DEFAULT_SESSION_VOLUME_STATE_PATH,
     MAX_WALL_CLOCK_CEILING_S,
     SessionVolumePlan,
@@ -234,7 +234,7 @@ def _uploaded_calibrations_needing_sign_review() -> list[str]:
     record carries the household's own declaration about a file JTS never saw, so it is
     surfaced for review and never flipped silently.
     """
-    from jasper.audio_measurement import calibration
+    from jasper.audio_measurement.mic import calibration
 
     root = calibration.configured_calibration_root()
     flagged: list[str] = []
@@ -310,7 +310,7 @@ def active_camilla_config_path() -> tuple[Path, str | None]:
 
 @doctor_check(needs=("check_camilla_volume_limit",))
 def check_correction_current_config() -> CheckResult:
-    from jasper.sound.camilla_yaml import (
+    from jasper.active_speaker.graph.emit.flat import (
         extract_room_peqs_from_config_text,
         is_base_config,
         is_jts_generated_config,

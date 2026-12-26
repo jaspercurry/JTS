@@ -312,7 +312,7 @@ def test_a_hold_may_be_taken_on_one_thread_and_released_on_another() -> None:
 
 
 def test_the_leak_bound_keeps_its_margin_over_the_longest_legitimate_hold() -> None:
-    from jasper.active_speaker import session_volume_plan
+    from jasper.active_speaker.capture import session_volume as session_volume_plan
 
     assert _systemd.HOLD_LEAK_WARN_AFTER_SEC >= (
         2 * session_volume_plan.MAX_WALL_CLOCK_CEILING_S

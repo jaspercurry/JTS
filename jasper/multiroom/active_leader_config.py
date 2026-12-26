@@ -17,7 +17,7 @@ import logging
 import shutil
 from pathlib import Path
 
-from jasper.active_speaker.graph_types import (
+from jasper.active_speaker.graph.proof.verdict import (
     GRAPH_DRIVER_DOMAIN_BASELINE,
     GRAPH_PROGRAM_BAKE_PIPE,
 )
@@ -67,11 +67,11 @@ async def precheck_active_leader(
     playing its own content.
     """
     from .active_profile import build_grouped_profile  # lazy: optional tuning dependencies
-    from jasper.active_speaker.camilla_yaml.emit_program_bake import emit_active_speaker_program_bake_config
-    from jasper.active_speaker.profile import ActiveSpeakerConfigError
-    from jasper.active_speaker.graph.bass_extension import classify_bass_extension_graph
+    from jasper.active_speaker.graph.emit.program_bake import emit_active_speaker_program_bake_config
+    from jasper.active_speaker.declaration.preset import ActiveSpeakerConfigError
+    from jasper.active_speaker.graph.proof.dynamic_bass import classify_bass_extension_graph
     from jasper.fanin.coupling import capture_half
-    from jasper.route.ring_wire import capture_kwargs_for_coupling
+    from jasper.active_speaker.graph.ring_wire import capture_kwargs_for_coupling
     from jasper.output.topology_store import load_output_topology_strict  # lazy: test_multiroom_active_leader_config pins the store lookup
     from jasper.sound.profile import load_profile
     from jasper.sound.settings import load_sound_settings, output_trim_db
@@ -257,7 +257,7 @@ def seed_crossover_statefile(
     The install seed can be flat, so the never-full-range-to-a-tweeter guarantee for
     an ARMED camilla#2 rests on THIS re-seed. Returns the statefile path written.
     """
-    from jasper.active_speaker.graph_selector import write_camilla_statefile
+    from jasper.active_speaker.tune.apply.select import write_camilla_statefile
 
     target_config = config_path or CROSSOVER_CONFIG_PATH
     target_statefile = str(crossover_statefile(statefile))

@@ -15,13 +15,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from jasper.active_speaker import commissioning_evidence_store
-from jasper.active_speaker.bundles import (
-    BUNDLE_KIND,
-    DEFAULT_SESSIONS_MAX_BYTES,
-    open_bundle,
-)
-from jasper.active_speaker.commissioning_evidence_store import (
+from jasper.active_speaker.takes import evidence_store as commissioning_evidence_store
+from jasper.active_speaker.takes.bundle import BUNDLE_KIND, DEFAULT_SESSIONS_MAX_BYTES, open_bundle
+from jasper.active_speaker.takes.evidence_store import (
     MAX_EVIDENCE_ARTIFACT_BYTES,
     MAX_NON_ARTIFACT_READ_BYTES,
     MIN_FREE_SPACE_AFTER_PUBLISH_BYTES,
@@ -249,7 +245,7 @@ def test_disk_usage_failure_is_a_stable_store_error(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import jasper.active_speaker.commissioning_evidence_store as evidence_store
+    import jasper.active_speaker.takes.evidence_store as evidence_store
 
     store = _open_store(tmp_path)
 
@@ -302,7 +298,7 @@ def test_publish_refuses_per_artifact_and_free_space_limits(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import jasper.active_speaker.commissioning_evidence_store as evidence_store
+    import jasper.active_speaker.takes.evidence_store as evidence_store
 
     store = _open_store(tmp_path)
 

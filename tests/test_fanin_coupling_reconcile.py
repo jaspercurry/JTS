@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from jasper.active_speaker.camilla_yaml.emit_parked import emit_active_speaker_parked_config
+from jasper.active_speaker.graph.emit.parked import emit_active_speaker_parked_config
 from jasper.camilla.client import CamillaUnavailable
 from jasper.cli import fanin_coupling_reconcile
 from jasper.fanin import ring_header
@@ -23,12 +23,13 @@ from jasper.platform import source_intent_units as units
 from jasper.platform.atomic_io import advisory_file_lock
 from jasper.platform.env_load import FANIN_ENV_PATH, OUTPUTD_ENV_PATH
 from jasper.platform.log_event import log_event
-from jasper.route import coupling, ring_assets, ring_wire
+from jasper.route import coupling, ring_assets
+from jasper.active_speaker.graph import ring_wire
 from jasper.route.coupling import CAMILLA_PARKED_DETAIL, SPEAKER_PARKED_REFUSAL, reconcile_coupling
 from jasper.route.fanin_env_actions import _write_env_actions
 from jasper.route.ring_readiness import ring_edge_width_ready
 from jasper.route.settings import RuntimeEnvAction
-from jasper.sound import runtime
+from jasper.active_speaker.tune.apply import preference_eq as runtime
 from jasper.sound.profile import SoundProfile, save_profile
 from tests._lock_holder import spawn_lock_holder
 from tests._log_events import event_fields, event_records

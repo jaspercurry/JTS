@@ -47,7 +47,7 @@ def test_handle_reset_clears_stale_v2_state_under_v2_flow(monkeypatch, tmp_path)
 
 @pytest.mark.parametrize("terminal", ["complete", "stopped", "failed"])
 def test_reset_clears_the_terminal_capture_from_the_page(monkeypatch, terminal):
-    from jasper.active_speaker.crossover_envelope_v2 import build_crossover_envelope_v2
+    from jasper.active_speaker.run.mover_screens import build_crossover_envelope_v2
     from jasper.web import correction_capture, correction_handlers
 
     _reset_scaffold(monkeypatch)

@@ -429,7 +429,7 @@ def check_active_speaker_output_hardware_match() -> CheckResult:
     """The attached output hardware matches the saved speaker topology. A mismatch is a
     ``fail`` on an active speaker, whose actions it blocks, and a ``warn`` elsewhere."""
 
-    from jasper.active_speaker.output_contract import classify_output_contract
+    from jasper.active_speaker.graph.output_contract import classify_output_contract
     from jasper.output.topology import OutputTopologyError  # lazy: doctor per-check import budget (ADR-0233)
     from jasper.output.topology_observation import declared_hardware_mismatch  # lazy: doctor per-check import budget (ADR-0233)
 

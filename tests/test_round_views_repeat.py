@@ -11,14 +11,14 @@ import pytest
 from jasper.cli import round_views
 from jasper.cli import tune
 from jasper.audio_measurement.evidence_reasons import REASON_NO_SHARED_MARK_TAKES
-from jasper.active_speaker import plan_run
-from jasper.active_speaker.crossover_v2.capture_provenance import analysis_blocks
-from jasper.active_speaker.crossover_v2.round_inputs import take_artifact_path
-from jasper.active_speaker.crossover_v2.round_inputs import round_inputs
-from jasper.active_speaker.crossover_v2.planning import analysis_json
-from jasper.active_speaker.crossover_v2.refusal_copy import TakeVerdict
-from jasper.audio_measurement.program import build_measure_program, RoleBand
-from jasper.audio_measurement.admission.excitation_admission import FrequencyBand
+from jasper.active_speaker.run import runner as plan_run
+from jasper.active_speaker.run.analysis_provenance import analysis_blocks
+from jasper.active_speaker.takes.round_inputs import take_artifact_path
+from jasper.active_speaker.takes.round_inputs import round_inputs
+from jasper.active_speaker.run.analysis_record import analysis_json
+from jasper.active_speaker.refusals import TakeVerdict
+from jasper.audio_measurement.stimulus.program import build_measure_program, RoleBand
+from jasper.audio_measurement.stimulus.frequency_band import FrequencyBand
 from tests.crossover_v2_fixtures import _measure_analysis
 from tests.engine_twin import FakeSeams, FakeRecords
 from tests.test_plan_run import _run_gated, _walk, AnsweredGate

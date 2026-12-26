@@ -9,26 +9,30 @@ from typing import Callable
 import pytest
 import yaml
 
-from jasper.active_speaker.camilla_yaml.emit_baseline import emit_active_speaker_baseline_config
-from jasper.active_speaker.camilla_yaml.emit_program import emit_active_speaker_program_config
-from jasper.active_speaker.crossover_section import sections_by_role
-from jasper.active_speaker.profile import ActiveSpeakerConfigError, ActiveSpeakerPreset, required_driver_roles
-from jasper.active_speaker.camilla_yaml import decorate_dynamic_bass, emit_baseline, emit_program, pipeline
-from jasper.active_speaker.camilla_yaml import emit_program as camilla_yaml_emit_program
-from jasper.active_speaker.camilla_yaml.emit_parked import emit_active_speaker_parked_config
-from jasper.active_speaker.camilla_yaml.document import _read_graph
-from jasper.active_speaker.camilla_yaml.gates import (
-    _assert_parked_outputs_muted, _assert_pipeline_references_closed, _assert_tweeter_outputs_protected,
+from jasper.active_speaker.graph.emit.baseline import emit_active_speaker_baseline_config
+from jasper.active_speaker.graph.emit.program import emit_active_speaker_program_config
+from jasper.active_speaker.declaration.crossover_section import sections_by_role
+from jasper.active_speaker.declaration.preset import ActiveSpeakerConfigError, ActiveSpeakerPreset, required_driver_roles
+from jasper.active_speaker.graph.emit import (
+    dynamic_bass as decorate_dynamic_bass, baseline as emit_baseline, program as emit_program,
+    pipeline,
 )
-from jasper.active_speaker.graph_safety import (
+from jasper.active_speaker.graph.emit import program as camilla_yaml_emit_program
+from jasper.active_speaker.graph.emit.parked import emit_active_speaker_parked_config
+from jasper.active_speaker.graph.emit.document import _read_graph
+from jasper.active_speaker.graph.emit.gates import (
+    _assert_parked_outputs_muted, _assert_pipeline_references_closed,
+    _assert_tweeter_outputs_protected,
+)
+from jasper.active_speaker.graph.predicates import (
     TWEETER_PROTECTIVE_HP_MIN_CORNER_HZ,
     output_highpass_protected,
     pipeline_reference_closure_errors,
     unprotected_tweeter_outputs,
     view_from_yaml_dict,
 )
-from jasper.active_speaker.graph_types import GRAPH_APPROVED_ACTIVE_RUNTIME
-from jasper.active_speaker.graph.bass_extension import classify_bass_extension_graph
+from jasper.active_speaker.graph.proof.verdict import GRAPH_APPROVED_ACTIVE_RUNTIME
+from jasper.active_speaker.graph.proof.dynamic_bass import classify_bass_extension_graph
 
 from tests._log_events import event_fields
 from tests.test_active_speaker_profile import _three_way_preset, _two_way_preset
@@ -36,7 +40,7 @@ from tests.test_active_speaker_runtime_contract import _dynamic_bass_descriptor
 from tests.active_speaker_fixtures import _active_topology
 from tests.test_rear_output_foundation import _rear_pair
 from jasper.bass_extension.dynamic_graph import PREFIX, validated_base_graph
-from jasper.sound.camilla_yaml import emit_sound_config
+from jasper.active_speaker.graph.emit.flat import emit_sound_config
 from jasper.sound.profile import SoundProfile
 
 ACTIVE_PCM = "hw:CARD=DAC8x,DEV=0"
@@ -427,7 +431,7 @@ def test_build_and_prove_refuses_baseline_graph_with_dropped_mixer(monkeypatch) 
 
 def test_program_config_mixer_is_named_split_active_not_program_route() -> None:
     """The program mixer must have the name of the baseline split mixer: the pipeline
-    and _ACTIVE_SPLIT_RE in jasper.active_speaker.environment both use it."""
+    and _ACTIVE_SPLIT_RE in jasper.active_speaker.graph.proof.loaded_graph both use it."""
     yaml_text = emit_active_speaker_program_config(
         _preset("mono", 2), role_channels=ROLE_CHANNELS, playback_device=ACTIVE_PCM,
         protection_sections_by_role=_program_protection(_preset("mono", 2)),

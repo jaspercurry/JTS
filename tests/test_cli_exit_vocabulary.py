@@ -19,17 +19,21 @@ from unittest.mock import Mock
 import numpy as np
 import pytest
 
-from jasper.active_speaker import commissioning_coordinator, round_bank
-from jasper.active_speaker import round_view_builders
-from jasper.active_speaker.bench.replay import DSP_REPLAY_SCHEMA
-from jasper.active_speaker.bundles import mark_state
-from jasper.active_speaker.commissioning_evidence_store import EVIDENCE_ROOT
-from jasper.active_speaker.crossover_v2.round_inputs import round_inputs
-from jasper.active_speaker.wizard_client import WizardClient
-from jasper.active_speaker.crossover_v2 import harmonic_evidence, prescription_document, room_selection
-from jasper.active_speaker.crossover_v2.refusal_copy import NEXT_CALLS
+from jasper.active_speaker.rounds import (
+    setup_steps as commissioning_coordinator, bank as round_bank,
+)
+from jasper.active_speaker.rounds import view_builders as round_view_builders
+from jasper.active_speaker.diagnosis.replay.levels import DSP_REPLAY_SCHEMA
+from jasper.active_speaker.takes.bundle import mark_state
+from jasper.active_speaker.takes.evidence_store import EVIDENCE_ROOT
+from jasper.active_speaker.takes.round_inputs import round_inputs
+from jasper.active_speaker.run.wizard_client import WizardClient
+from jasper.active_speaker.diagnosis import harmonics as harmonic_evidence
+from jasper.active_speaker.rounds.prescription import judge as prescription_document
+from jasper.active_speaker.room import selection as room_selection
+from jasper.active_speaker.refusals import NEXT_CALLS
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
-from jasper.active_speaker.round_view_artifacts import CATALOG
+from jasper.active_speaker.diagnosis.view_catalog import CATALOG
 from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable
 from jasper.cli import (
     _refusal, round_views, tune, tune_apply, tune_docs, tune_document, tune_facts, tune_run, tune_status,

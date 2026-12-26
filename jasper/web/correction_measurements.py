@@ -11,7 +11,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from jasper.active_speaker.crossover_v2.round_inputs import (
+from jasper.active_speaker.takes.round_inputs import (
     COMPARAND_EARLIER_ROUND,
     ROUND_INPUT_ERRORS,
     RoundViewsError,
@@ -21,13 +21,13 @@ from jasper.active_speaker.crossover_v2.round_inputs import (
     read_run_manifest,
     round_inputs,
 )
-from jasper.active_speaker.frequency_view import build_frequency_view
-from jasper.active_speaker.measurement_archive import (
+from jasper.audio_measurement.charts.frequency_view import build_frequency_view
+from jasper.active_speaker.rounds.measurement_archive import (
     ArchivedMeasurement,
     list_measurements,
     load_measurement,
 )
-from jasper.active_speaker.run_manifest import view_sets
+from jasper.active_speaker.takes.manifest import view_sets
 
 from .chrome import canonical_page
 
