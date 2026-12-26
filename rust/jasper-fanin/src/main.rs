@@ -22,20 +22,21 @@ mod usb_clock;
 
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
 use jasper_daemon::{Heartbeat, NotifyState};
+use jasper_pcm::SAMPLE_RATE;
 use jasper_tts_protocol::assistant_reference;
 use jasper_tts_protocol::flush::MAX_PENDING_FRAMES;
 use jasper_tts_protocol::loudness::AssistantLoudnessConfig;
 use log::{error, info, warn};
 
 use crate::config::{
-    Config, ASSISTANT_REFERENCE_PATH, INPUT_LANES, TTS_CUE_DUCK_DB, TTS_SOCKET_PATH,
+    Config, ASSISTANT_REFERENCE_PATH, INPUT_LANES, PERIOD_FRAMES, TTS_CUE_DUCK_DB, TTS_SOCKET_PATH,
 };
 use crate::mixer::Mixer;
-use crate::state::{StateServer, StateServerConfig};
+use crate::state::StateServer;
 use crate::tts::{spawn_tts_server, tts_channels, TtsInput};
 
 pub(crate) use jasper_daemon::{ConfigClassError, EXIT_CONFIG};
@@ -97,8 +98,8 @@ fn run() -> Result<()> {
     info!(
         "event=fanin.config_loaded inputs={} sample_rate={} period_frames={} input_buffer_frames={}",
         INPUT_LANES.len(),
-        config.sample_rate,
-        config.period_frames,
+        SAMPLE_RATE,
+        PERIOD_FRAMES,
         config.input_buffer_frames,
     );
 
@@ -173,48 +174,19 @@ fn run() -> Result<()> {
         .transpose()?;
 
     let host_clock_signals = mixer.host_clock_signals();
-    // The `armed` line below reports the held target at arm time, before any cushion
-    // decay.
-    let host_clock_setpoint = host_clock_signals
-        .as_ref()
-        .map(|s| {
-            s.resampler
-                .held_target_frames
-                .load(std::sync::atomic::Ordering::Relaxed)
-        })
-        .unwrap_or_else(|| {
-            u64::from(config.input_resampler_target_frames)
-                + u64::from(config.input_resampler_warmup_cushion_frames)
-        });
-    let host_clock_fragment = Arc::new(std::sync::Mutex::new(crate::usb_clock::initial_fragment(
-        config.usb_direct_enabled,
+    let host_clock_fragment = Arc::new(Mutex::new(usb_clock::initial_fragment(
+        host_clock_signals.is_some(),
     )));
-    let host_clock_thread = match host_clock_signals {
-        Some(signals) => {
-            // The `AlsaPitchCtl` handle is `!Send`, so it must be opened inside the
-            // thread.
-            let ctl_card =
-                crate::usb_clock::servo::ctl_card_from_capture(&config.usb_direct_device);
-            let hc_fragment = Arc::clone(&host_clock_fragment);
-            let hc_shutdown = Arc::clone(&shutdown);
-            info!(
-                "event=fanin.host_clock.armed setpoint_frames={}",
-                host_clock_setpoint,
-            );
-            Some(
-                jasper_daemon::spawn_helper("fanin-host-clock".into(), move || {
-                    crate::usb_clock::run_host_clock_thread(
-                        signals,
-                        ctl_card,
-                        hc_fragment,
-                        hc_shutdown,
-                    );
-                })
-                .context("spawning fanin-host-clock thread")?,
+    let host_clock_thread = host_clock_signals
+        .map(|signals| {
+            usb_clock::spawn(
+                signals,
+                Arc::clone(&host_clock_fragment),
+                Arc::clone(&shutdown),
             )
-        }
-        None => None,
-    };
+            .context("spawning fanin-host-clock thread")
+        })
+        .transpose()?;
 
     // The unit asks for SCHED_FIFO process-wide; a box that lost RT scheduling says so
     // in STATUS instead of only in its xrun rate.
@@ -223,15 +195,10 @@ fn run() -> Result<()> {
     let state_server = StateServer::new(
         &mixer,
         Arc::clone(&heartbeat),
-        StateServerConfig {
-            socket_path: PathBuf::from(&config.control_socket_path),
-            sample_rate: config.sample_rate,
-            period_frames: config.period_frames,
-            input_buffer_frames: config.input_buffer_frames,
-            tts_metrics: Some(tts_metrics),
-            host_clock_fragment: Arc::clone(&host_clock_fragment),
-            sched_policy,
-        },
+        config.input_buffer_frames,
+        tts_metrics,
+        host_clock_fragment,
+        sched_policy,
     );
     let output_clock_thread = output_clock::spawn(
         mixer.ring_observability(),

@@ -28,7 +28,7 @@ use alsa::pcm::{IO, PCM};
 use anyhow::{Context, Result};
 use jasper_daemon::Heartbeat;
 use jasper_pcm::hw::is_xrun_errno;
-use jasper_pcm::CHANNELS;
+use jasper_pcm::{CHANNELS, SAMPLE_RATE};
 use log::{info, warn};
 
 use jasper_ring::{Geometry, RingWriter, PROGRAM_RING_SLOTS, SAMPLE_FORMAT_S32LE};
@@ -36,8 +36,8 @@ use jasper_ring::{Geometry, RingWriter, PROGRAM_RING_SLOTS, SAMPLE_FORMAT_S32LE}
 use jasper_resampler::RMS_DBFS_FLOOR;
 
 use crate::config::{
-    Config, INPUT_LANES, MEASUREMENT_LANE, RING_PATH, RING_SLOT_FRAMES, TTS_DUCK_ATTACK_MS,
-    TTS_DUCK_RELEASE_MS, USB_DIRECT_LANE,
+    Config, INPUT_LANES, MEASUREMENT_LANE, PERIOD_FRAMES, RING_PATH, RING_SLOT_FRAMES,
+    TTS_DUCK_ATTACK_MS, TTS_DUCK_RELEASE_MS, USB_DIRECT_LANE,
 };
 use crate::lane_clock::SteeredLane;
 use crate::tts::{TtsInput, TtsMixer};
@@ -256,9 +256,9 @@ impl Input {
         Ok(Self {
             label: label.to_string(),
             pcm_name: device.to_string(),
-            read_buf: vec![0i32; (config.period_frames as usize) * (CHANNELS as usize)],
+            read_buf: vec![0i32; (PERIOD_FRAMES as usize) * (CHANNELS as usize)],
             obs: Arc::default(),
-            lane_fade: LaneFade::for_lane(label, config.sample_rate),
+            lane_fade: LaneFade::for_lane(label, SAMPLE_RATE),
             transport,
         })
     }
@@ -277,7 +277,7 @@ impl Input {
 
 impl Mixer {
     pub fn new(config: &Config, tts: TtsInput) -> Result<Self> {
-        let period_samples = (config.period_frames as usize) * (CHANNELS as usize);
+        let period_samples = (PERIOD_FRAMES as usize) * (CHANNELS as usize);
 
         let mut inputs = Vec::with_capacity(INPUT_LANES.len());
         for (label, pcm_name) in INPUT_LANES {
@@ -286,7 +286,7 @@ impl Mixer {
                 "event=fanin.input.opened label={} pcm={} period_frames={} buffer_frames={} source={}",
                 label,
                 input.pcm_name,
-                config.period_frames,
+                PERIOD_FRAMES,
                 config.input_buffer_frames,
                 input.source(),
             );
@@ -298,7 +298,7 @@ impl Mixer {
         // and keeps the restart ladder. See
         // `jasper_ring::ring_open_error_is_config_class`.
         let geometry = Geometry {
-            rate: config.sample_rate,
+            rate: SAMPLE_RATE,
             channels: u32::from(CHANNELS),
             sample_format: SAMPLE_FORMAT_S32LE,
             period_frames: RING_SLOT_FRAMES,
@@ -307,14 +307,14 @@ impl Mixer {
         let writer = RingWriter::create_or_attach(RING_PATH, geometry)
             .map_err(|e| ring_open_error(RING_PATH, e))
             .with_context(|| format!("opening fan-in→camilla SHM ring {RING_PATH}"))?;
-        let period_ns = (config.period_frames as u64) * 1_000_000_000 / (config.sample_rate as u64);
+        let period_ns = (PERIOD_FRAMES as u64) * 1_000_000_000 / (SAMPLE_RATE as u64);
         // Read back from the header the writer attached against, so it is what the
         // reader on the other end sees.
         let attached = writer.geometry();
         info!(
             "event=fanin.ring.opened path={RING_PATH} slots={PROGRAM_RING_SLOTS} slot_frames={RING_SLOT_FRAMES} period_frames={} slots_per_step={} channels={}",
-            config.period_frames,
-            config.period_frames / RING_SLOT_FRAMES,
+            PERIOD_FRAMES,
+            PERIOD_FRAMES / RING_SLOT_FRAMES,
             attached.channels,
         );
         let obs = Arc::new(RingObservability {
@@ -342,11 +342,11 @@ impl Mixer {
             content_meter_buf: vec![0i16; period_samples],
             frames_written: Arc::new(AtomicU64::new(0)),
             selected_input_index: Arc::new(AtomicI32::new(-2)),
-            period_frames: config.period_frames,
+            period_frames: PERIOD_FRAMES,
             tts: TtsMixer::new(tts),
             program_duck_current: 1.0,
-            program_duck_attack_step: duck_step_per_frame(TTS_DUCK_ATTACK_MS, config.sample_rate),
-            program_duck_release_step: duck_step_per_frame(TTS_DUCK_RELEASE_MS, config.sample_rate),
+            program_duck_attack_step: duck_step_per_frame(TTS_DUCK_ATTACK_MS, SAMPLE_RATE),
+            program_duck_release_step: duck_step_per_frame(TTS_DUCK_RELEASE_MS, SAMPLE_RATE),
             host_clock_ladder_l0: Arc::new(AtomicBool::new(false)),
             usb_connection_epoch: Arc::new(AtomicU64::new(0)),
             host_clock_timing_failed: Arc::new(AtomicBool::new(false)),

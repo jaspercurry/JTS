@@ -28,6 +28,7 @@ pub(crate) const PERIOD_FRAMES: u32 = 256;
 // PANIC-AUDITED: compile-time; a mixer step publishes whole ring slots.
 const _: () = assert!(PERIOD_FRAMES % RING_SLOT_FRAMES == 0);
 
+pub(crate) const STATE_SOCKET_PATH: &str = "/run/jasper-fanin/control.sock";
 pub(crate) const TTS_SOCKET_PATH: &str = "/run/jasper-fanin/tts.sock";
 /// Last-achieved assistant loudness. Fan-in is its sole writer; not the canonical
 /// speaker-volume record.
@@ -40,16 +41,9 @@ pub(crate) const TTS_DUCK_ATTACK_MS: u32 = 15;
 pub(crate) const TTS_DUCK_RELEASE_MS: u32 = 150;
 
 /// Render periods spanning `ms`, floored at 1 so a sub-period interval still ticks. The
-/// ONE ms→periods conversion for the period-counted cadences. A zero `period_frames`
-/// counts as 1, so a const caller cannot divide by zero.
-pub(crate) const fn periods_for_ms(ms: u64, period_frames: u32, sample_rate: u32) -> u64 {
-    let period_frames = if period_frames == 0 {
-        1
-    } else {
-        period_frames as u64
-    };
-    let sample_rate = sample_rate as u64;
-    let periods = ms.saturating_mul(sample_rate) / (1000 * period_frames);
+/// ONE ms→periods conversion for the period-counted cadences.
+pub(crate) const fn periods_for_ms(ms: u64) -> u64 {
+    let periods = ms.saturating_mul(SAMPLE_RATE as u64) / (1000 * PERIOD_FRAMES as u64);
     if periods == 0 {
         1
     } else {
@@ -85,18 +79,10 @@ pub const STATIC_CUSHION_JITTER_MARGIN_FRAMES: u32 = 32;
 
 #[derive(Debug, Clone)]
 pub struct Config {
-    /// All inputs and the output use this rate; the per-renderer plug wrappers in
-    /// `/etc/asound.conf` convert each renderer's native rate before the substream.
-    pub sample_rate: u32,
-
-    pub period_frames: u32,
-
     /// ALSA input buffer in frames, for each renderer lane. Below the catch-up
     /// high-water of the mixer it cannot hold the steered fill and a stall of the audio
     /// thread. See ADR-0521.
     pub input_buffer_frames: u32,
-
-    pub control_socket_path: String,
 
     /// Program-lane attenuation (dB) while TTS/cue audio is mixed. TTS itself stays
     /// unattenuated.
@@ -147,7 +133,7 @@ impl Config {
     }
 
     fn parse_env() -> Result<Self> {
-        let (sample_rate, period_frames, input_buffer_frames) = parse_capture_geometry()?;
+        let input_buffer_frames = parse_input_buffer_frames()?;
         let input_resampler_target_frames =
             env_u32("JASPER_FANIN_INPUT_RESAMPLER_TARGET_FRAMES", 512)?;
         let input_resampler_max_adjust_ppm =
@@ -163,7 +149,6 @@ impl Config {
             usb_direct_enabled && mode.is_some_and(|mode| mode != LatencyMode::High);
         let (input_resampler_cushion_decay_floor_frames, cushion_decay_min_safe_fill) =
             parse_cushion_decay(
-                period_frames,
                 input_resampler_target_frames,
                 input_resampler_max_adjust_ppm,
                 input_resampler_warmup_cushion_frames,
@@ -175,13 +160,9 @@ impl Config {
             cushion_decay_min_safe_fill,
             input_resampler_target_frames,
             input_resampler_warmup_cushion_frames,
-            period_frames,
         )?;
         Ok(Self {
-            sample_rate,
-            period_frames,
             input_buffer_frames,
-            control_socket_path: "/run/jasper-fanin/control.sock".to_string(),
             tts_program_duck_db: jasper_tts_protocol::program_duck_db_from_env()?,
             input_resampler_target_frames,
             input_resampler_max_adjust_ppm,
@@ -196,27 +177,19 @@ impl Config {
     }
 }
 
-fn parse_capture_geometry() -> Result<(u32, u32, u32)> {
-    let sample_rate = SAMPLE_RATE;
-    let period_frames = PERIOD_FRAMES;
+fn parse_input_buffer_frames() -> Result<u32> {
     let input_buffer_frames = env_u32("JASPER_FANIN_INPUT_BUFFER_FRAMES", 4096)?;
-
-    let min_buffer_frames = period_frames * crate::mixer::CATCHUP_HIGH_WATER_PERIODS as u32;
+    let min_buffer_frames = PERIOD_FRAMES * crate::mixer::CATCHUP_HIGH_WATER_PERIODS as u32;
     if input_buffer_frames < min_buffer_frames {
         log::warn!(
             "event=fanin.config.input_buffer_raised configured={input_buffer_frames} \
              used={min_buffer_frames}",
         );
     }
-    Ok((
-        sample_rate,
-        period_frames,
-        input_buffer_frames.max(min_buffer_frames),
-    ))
+    Ok(input_buffer_frames.max(min_buffer_frames))
 }
 
 fn parse_cushion_decay(
-    period_frames: u32,
     input_resampler_target_frames: u32,
     input_resampler_max_adjust_ppm: u32,
     input_resampler_warmup_cushion_frames: u32,
@@ -224,7 +197,7 @@ fn parse_cushion_decay(
     input_resampler_cushion_decay_enabled: bool,
 ) -> Result<(u32, u32)> {
     let cushion_decay_min_safe_fill = jasper_resampler::minimum_safe_fill_frames(
-        period_frames,
+        PERIOD_FRAMES,
         input_resampler_max_adjust_ppm as f64 + crate::lane_resampler::BUFFER_ADJUST_PPM,
     ) as u32;
     let cushion_decay_floor_min = (input_resampler_target_frames
@@ -291,14 +264,13 @@ fn validate_static_cushion(
     cushion_decay_min_safe_fill: u32,
     input_resampler_target_frames: u32,
     input_resampler_warmup_cushion_frames: u32,
-    period_frames: u32,
 ) -> Result<()> {
     if usb_direct_enabled {
         let min_safe = cushion_decay_min_safe_fill;
         let held_target = input_resampler_target_frames + input_resampler_warmup_cushion_frames;
-        let required_held = min_safe + period_frames + STATIC_CUSHION_JITTER_MARGIN_FRAMES;
+        let required_held = min_safe + PERIOD_FRAMES + STATIC_CUSHION_JITTER_MARGIN_FRAMES;
         if held_target < required_held {
-            let post_render_headroom = held_target as i64 - period_frames as i64 - min_safe as i64;
+            let post_render_headroom = held_target as i64 - PERIOD_FRAMES as i64 - min_safe as i64;
             anyhow::bail!(
                 "resampler held target (target {} + warm-up cushion {} \
                  = {}) is too shallow for the armed clock-crossing lane: it must be >= \
@@ -313,7 +285,7 @@ fn validate_static_cushion(
                 input_resampler_warmup_cushion_frames,
                 held_target,
                 min_safe,
-                period_frames,
+                PERIOD_FRAMES,
                 STATIC_CUSHION_JITTER_MARGIN_FRAMES,
                 required_held,
                 post_render_headroom,
@@ -388,9 +360,9 @@ mod tests {
 
     #[test]
     fn periods_for_ms_converts_at_the_shipped_geometry() {
-        assert_eq!(periods_for_ms(1000, 256, 48_000), 187);
-        assert_eq!(periods_for_ms(10_000, 256, 48_000), 1875);
-        assert_eq!(periods_for_ms(1, 256, 48_000), 1);
+        assert_eq!(periods_for_ms(1000), 187);
+        assert_eq!(periods_for_ms(10_000), 1875);
+        assert_eq!(periods_for_ms(1), 1);
     }
 
     #[test]
@@ -412,8 +384,6 @@ mod tests {
                         ("correction", "hw:Loopback,1,4"),
                     ]
                 );
-                assert_eq!(cfg.sample_rate, 48_000);
-                assert_eq!(cfg.period_frames, 256);
                 assert_eq!(cfg.input_buffer_frames, 4096);
                 assert_eq!(cfg.tts_program_duck_db, -25.0);
                 assert_eq!(cfg.input_resampler_target_frames, 512);

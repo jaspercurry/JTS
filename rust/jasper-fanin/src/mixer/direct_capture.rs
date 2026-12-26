@@ -8,11 +8,10 @@
 use std::sync::mpsc::{channel, Receiver, SendError, Sender, TryRecvError};
 
 use alsa::pcm::{Frames, State};
-use jasper_pcm::SAMPLE_RATE;
 
 use super::pcm_open::{open_direct_capture, resolve_direct_buffer_frames};
 use super::*;
-use crate::config::{periods_for_ms, PERIOD_FRAMES};
+use crate::config::periods_for_ms;
 use crate::lane_resampler::{DecayParams, LaneResampler};
 
 /// The compile-time DEFAULT open period of the USB DIRECT capture. Hardware-proven on
@@ -52,8 +51,7 @@ const DIRECT_RECOVERY_MS: u64 = 2_000;
 const DIRECT_LIVENESS_PROBE_MS: u64 = 1_000;
 
 /// Reopen retry cadence while the gadget is Absent.
-const DIRECT_REOPEN_RETRY_PERIODS: u64 =
-    periods_for_ms(DIRECT_RECOVERY_MS, PERIOD_FRAMES, SAMPLE_RATE);
+const DIRECT_REOPEN_RETRY_PERIODS: u64 = periods_for_ms(DIRECT_RECOVERY_MS);
 
 /// Consecutive zero-avail drains that mark a ZOMBIE capture handle. When the gadget
 /// function is REBUILT underneath fan-in (a UDC rebind / usbsink stop-start), the open
@@ -61,8 +59,7 @@ const DIRECT_REOPEN_RETRY_PERIODS: u64 =
 /// forever, NOT an errno, so the DeviceLost path never triggers. A host that stopped
 /// its stream also reads zero; a reopen is harmless there, because no audio was
 /// flowing.
-const DIRECT_ZOMBIE_ZERO_AVAIL_PERIODS: u64 =
-    periods_for_ms(DIRECT_RECOVERY_MS, PERIOD_FRAMES, SAMPLE_RATE);
+const DIRECT_ZOMBIE_ZERO_AVAIL_PERIODS: u64 = periods_for_ms(DIRECT_RECOVERY_MS);
 
 /// `frames_flowed` is the arming gate: an attached host that is silent drains avail≈0
 /// forever, so it builds the streak but must never trip.
@@ -72,8 +69,7 @@ fn zombie_handle_suspected(frames_flowed: bool, zero_avail_streak: u64) -> bool 
 
 /// Cadence of the HANDLE-LIVENESS probe. `snd_pcm_status(2)` is a real syscall, unlike
 /// the mmap-served `avail_update`, so it does not run on every period.
-const DIRECT_LIVENESS_PROBE_EVERY_PERIODS: u64 =
-    periods_for_ms(DIRECT_LIVENESS_PROBE_MS, PERIOD_FRAMES, SAMPLE_RATE);
+const DIRECT_LIVENESS_PROBE_EVERY_PERIODS: u64 = periods_for_ms(DIRECT_LIVENESS_PROBE_MS);
 
 /// Whether the open capture handle is dead, from the PCM `State` one `snd_pcm_status`
 /// ioctl reported, or `None` when the ioctl ITSELF errored.
@@ -730,7 +726,7 @@ fn build_lane_resampler(label: &str, config: &Config) -> Result<LaneResampler> {
         config.input_buffer_frames,
         config.input_resampler_target_frames,
         config.input_resampler_warmup_cushion_frames,
-        config.period_frames,
+        PERIOD_FRAMES,
     );
     let cushion = config.input_resampler_warmup_cushion_frames as usize;
     let target = config.input_resampler_target_frames as usize;
@@ -741,8 +737,8 @@ fn build_lane_resampler(label: &str, config: &Config) -> Result<LaneResampler> {
     };
     let resampler = LaneResampler::new(
         CHANNELS as usize,
-        config.period_frames,
-        config.sample_rate,
+        PERIOD_FRAMES,
+        SAMPLE_RATE,
         target,
         cushion,
         config.input_resampler_max_adjust_ppm as f64,

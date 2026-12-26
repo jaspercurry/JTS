@@ -8,7 +8,6 @@
 use alsa::pcm::Format;
 use alsa::Direction;
 use jasper_pcm::hw::{prepare_hw_params, BufferSize, HwRequest};
-use jasper_pcm::SAMPLE_RATE;
 
 use super::*;
 
@@ -40,7 +39,7 @@ pub(super) fn open_aloop_capture(pcm_name: &str, config: &Config) -> Result<PCM>
     // Non-blocking, so a silent renderer's substream cannot stall the work loop.
     let pcm = PCM::new(pcm_name, Direction::Capture, true)
         .with_context(|| format!("opening capture PCM {}", pcm_name))?;
-    configure_pcm(&pcm, config, config.input_buffer_frames)
+    configure_pcm(&pcm, config.input_buffer_frames)
         .with_context(|| format!("configuring capture PCM {}", pcm_name))?;
     // Reads would block forever in the PREPARED state.
     pcm.start()
@@ -128,12 +127,12 @@ pub(super) fn direct_open_params_ok(
     Ok(())
 }
 
-fn configure_pcm(pcm: &PCM, config: &Config, buffer_frames: u32) -> Result<()> {
+fn configure_pcm(pcm: &PCM, buffer_frames: u32) -> Result<()> {
     let request = HwRequest {
         channels: u32::from(CHANNELS),
-        sample_rate: config.sample_rate,
+        sample_rate: SAMPLE_RATE,
         format: LANE_CAPTURE_FORMAT,
-        period_frames: config.period_frames,
+        period_frames: PERIOD_FRAMES,
         buffer: BufferSize::Exact(buffer_frames),
     };
     let hwp = prepare_hw_params(pcm, request)

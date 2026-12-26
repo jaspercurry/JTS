@@ -8,6 +8,7 @@ use usb_connection::UsbConnection;
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -66,8 +67,7 @@ pub const CONTROL_REOPEN_INTERVAL_MS: u64 = 1_000;
 /// and publishes telemetry.
 ///
 /// `alsa::ctl::ElemValue` is `!Send`, so the handle can never cross a thread boundary:
-/// the actuator is constructed INSIDE the `fanin-host-clock` thread, from the card
-/// string `main` moves in. The type parameters let tests inject a fake handle and
+/// the actuator is constructed INSIDE the `fanin-host-clock` thread. The type parameters let tests inject a fake handle and
 /// factory.
 struct HostClockActuator<C, F>
 where
@@ -265,16 +265,27 @@ where
     }
 }
 
-/// The `fanin-host-clock` thread body, spawned only when the feature is armed. It owns
-/// the [`HostClock`] ladder and the pitch-ctl actuator, and forces a neutral pitch on
-/// startup, at every session end and on exit.
-pub fn run_host_clock_thread(
+/// Start the `fanin-host-clock` thread, which publishes the STATUS `host_clock` block in
+/// `fragment`.
+pub fn spawn(
     signals: HostClockSignals,
-    ctl_card: String,
     fragment: Arc<Mutex<Value>>,
     shutdown: Arc<AtomicBool>,
-) {
+) -> std::io::Result<JoinHandle<()>> {
+    log::info!(
+        "event=fanin.host_clock.armed setpoint_frames={}",
+        signals.resampler.held_target_frames.load(Ordering::Relaxed),
+    );
+    jasper_daemon::spawn_helper("fanin-host-clock".into(), move || {
+        run(signals, fragment, shutdown);
+    })
+}
+
+/// The thread body. It owns the [`HostClock`] ladder and the pitch-ctl actuator, and
+/// forces a neutral pitch on startup, at every session end and on exit.
+fn run(signals: HostClockSignals, fragment: Arc<Mutex<Value>>, shutdown: Arc<AtomicBool>) {
     let mut connection = UsbConnection::default();
+    let ctl_card = servo::ctl_card_from_capture(&signals.direct.device);
     let mut actuator = HostClockActuator::new(ctl_card, |card: &str| {
         AlsaPitchCtl::open(card, PITCH_CONTROL, 0, 0)
     });
@@ -352,8 +363,7 @@ pub fn run_host_clock_thread(
     signals.connection_epoch.store(0, Ordering::Relaxed);
 }
 
-/// The first STATUS block, before the thread ticks, so `/state` carries a definite
-/// `host_clock` from boot.
+/// The STATUS block before the first tick, so it is definite from boot.
 pub fn initial_fragment(enabled: bool) -> Value {
     HostClock::new(enabled).status_fragment()
 }
