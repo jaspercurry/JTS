@@ -117,8 +117,7 @@ function renderSaved() {
   const saved = state.saved || [];
   const curName = state.current ? state.current.profileName : null;
   const key = JSON.stringify([saved, curName, state.hasEthernet]);
-  // A rebuild would replace the panel of a running or refused Forget.
-  if (key === savedKey || list.querySelector('[data-locked="1"]')) return;
+  if (key === savedKey) return;
   savedKey = key;
   countEl.textContent = saved.length ? `(${saved.length})` : '(none)';
   if (!saved.length) {
@@ -134,6 +133,8 @@ function renderSaved() {
 function savedRow(p, curName) {
   const isCurrent = p.name === curName;
   const idsafe = cssIdSafe(p.name);
+  // The panel of a running or refused Forget moves into the new row.
+  const slot = document.getElementById(`sv-panel-${idsafe}`);
   // The SSID is what the user knows; the profile NAME is the API's key.
   return h(`div.net-row#sv-${idsafe}`, null,
     h("div.head", null,
@@ -144,7 +145,7 @@ function savedRow(p, curName) {
         h("button.btn.btn--danger", {
           "data-action": "open-forget", "data-name": p.name,
         }, "Forget"))),
-    h(`div#sv-panel-${idsafe}`));
+    slot && slot.dataset.locked === '1' ? slot : h(`div#sv-panel-${idsafe}`));
 }
 
 function renderScanHealth() {
@@ -295,7 +296,7 @@ async function confirmManualLockoutRisk(ssid) {
 function openConnect(ssid, keepOpen) {
   if (openSsid && openSsid !== ssid && !keepOpen) {
     const prev = document.getElementById('av-panel-' + cssIdSafe(openSsid));
-    if (prev) prev.replaceChildren();
+    if (prev && prev.dataset.locked !== '1') prev.replaceChildren();
   }
   setOpenSsid(ssid);
   const slot = document.getElementById('av-panel-' + cssIdSafe(ssid));
@@ -419,7 +420,7 @@ async function submitManualConnect() {
 function openForget(name, keepOpen) {
   if (openSavedName && openSavedName !== name && !keepOpen) {
     const prev = document.getElementById('sv-panel-' + cssIdSafe(openSavedName));
-    if (prev) prev.replaceChildren();
+    if (prev && prev.dataset.locked !== '1') prev.replaceChildren();
   }
   openSavedName = name;
   const slot = document.getElementById('sv-panel-' + cssIdSafe(name));

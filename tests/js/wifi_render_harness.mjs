@@ -73,11 +73,6 @@ class El {
       ? this.attributes[key] : null;
   }
   addEventListener() {}
-  // The one selector the module uses on an element.
-  querySelector(selector) {
-    assert.equal(selector, '[data-locked="1"]');
-    return findAll(this, (n) => n.dataset.locked === "1")[0] || null;
-  }
 }
 
 globalThis.Node = El;
@@ -261,7 +256,7 @@ for (const c of SAVED_CASES) {
   }
 }
 
-// ---- a poll leaves the panel of a running or refused Forget alone ----
+// ---- the panel of a running or refused Forget stays, and the list follows each poll ----
 {
   let answer;
   forgetResponse = new Promise((resolve) => { answer = resolve; });
@@ -274,8 +269,12 @@ for (const c of SAVED_CASES) {
     "running-forget: no second Forget control");
   answer({ ok: false, status: 502, json: async () => ({ ok: false, message: "nope" }) });
   await done;
+  openForget("new");
+  fixtureState = { ...fixtureState, saved: fixtureState.saved.filter((p) => p.name !== "new") };
   await fetchState();
   assert.equal(shown((n) => hasClass(n, "err")), 1, "refused-forget: the reason stays on the page");
+  assert.deepEqual(elements.savedList.children.map((row) => row.id),
+    fixtureState.saved.map((p) => `sv-${cssIdSafe(p.name)}`), "refused-forget: the list is current");
 }
 
 // ---- scan health notice ----
@@ -401,7 +400,8 @@ for (const c of CONNECT_FAILURE_CASES) {
   };
   await fetchState();
   fixtureScan = {
-    networks: [{ ssid: "OpenNet", secured: false, channel: 6, signal: 40, inUse: false }],
+    networks: ["OpenNet", "Other"].map((ssid) => (
+      { ssid, secured: false, channel: 6, signal: 40, inUse: false })),
     scan: { degraded: false, suspect: false, debug: {} },
   };
   await rescan();
@@ -409,6 +409,7 @@ for (const c of CONNECT_FAILURE_CASES) {
   connectResponse = c.response;
   await submitConnect("OpenNet", false);
   connectResponse = null;
+  openConnect("Other");
 
   const slot = document.getElementById(`av-panel-${cssIdSafe("OpenNet")}`);
   const [panel] = slot.children;
