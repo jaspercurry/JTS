@@ -27,7 +27,6 @@ from .driver_pad import effective_sensitivity_db
 from .driver_protection import (
     FULL_RANGE_ROLES,
     LOW_LIMIT_DECLARED,
-    LOW_LIMIT_PLAUSIBILITY_FACTOR,
     apply_driver_low_limit,
     declared_protection_highpass_floor_hz,
     declared_protection_lowpass_ceiling_hz,
@@ -378,61 +377,14 @@ def validate_research_result_binding(
 # absolute corner floor, the declared-floor gates, and the excitation level ceilings.
 
 
-#: How much of a ``driver_style`` a diagnosis may quote: the style is FREE-FORM up to 80 characters, and the longest
-#: one a table here describes is 23.
-_DIAGNOSIS_STYLE_MAX_CHARS = 24
-
-
-def _ellipsised(text: str, max_chars: int) -> str:
-    if len(text) <= max_chars:
-        return text
-    if max_chars <= 3:
-        return "..."[:max_chars]
-    return text[: max_chars - 3] + "..."
-
-
-def _low_limit_implausibility_diagnosis(
-    *,
-    role: Any,
-    driver_style: Any,
-    frequency_hz: float,
-) -> str | None:
-    """One sentence naming WHY a declared low limit is not believable, or ``None``. Both authors' arms ask it, so they
-    cannot judge one number differently.
-    """
-
-    band = driver_low_limit_plausibility_band_hz(role, driver_style=driver_style)
-    if band is None or driver_low_limit_plausible(
-        frequency_hz, role=role, driver_style=driver_style
-    ):
-        return None
-    # The band IS the class anchor divided and multiplied by the factor, so this recovers the anchor.
-    anchor_hz = band[0] * LOW_LIMIT_PLAUSIBILITY_FACTOR
-    style = _ellipsised(
-        str(driver_style or "").strip() or "undeclared",
-        _DIAGNOSIS_STYLE_MAX_CHARS,
-    )
-    direction = "below" if float(frequency_hz) < band[0] else "above"
-    return (
-        f"declared {float(frequency_hz):g} Hz is more than "
-        f"{LOW_LIMIT_PLAUSIBILITY_FACTOR:g}x {direction} the {style} class "
-        f"band of {band[0]:g}-{band[1]:g} Hz (class default {anchor_hz:g} Hz)"
-    )
-
-
 def validate_research_low_limit_plausibility(
     result: Mapping[str, Any],
     expected_request: Mapping[str, Any],
 ) -> None:
     """The REFUSING arm of the author split above: it reads the pasted packet, never a saved declaration."""
 
-    styles = {
-        str(target.get("target_id") or ""): target.get("driver_style")
-        for target in expected_request.get("targets", [])
-        if isinstance(target, Mapping)
-    }
-    roles = {
-        str(target.get("target_id") or ""): target.get("role")
+    targets = {
+        str(target.get("target_id") or ""): target
         for target in expected_request.get("targets", [])
         if isinstance(target, Mapping)
     }
@@ -444,20 +396,17 @@ def validate_research_low_limit_plausibility(
             driver.get("recommended_highpass_hz"),
             f"driver_research.{target_id}.recommended_highpass_hz",
         )
-        if frequency is None:
+        role, style = (targets.get(target_id, {}).get(key) for key in ("role", "driver_style"))
+        band = driver_low_limit_plausibility_band_hz(role, driver_style=style)
+        if frequency is None or band is None or driver_low_limit_plausible(frequency, role=role, driver_style=style):
             continue
-        diagnosis = _low_limit_implausibility_diagnosis(
-            role=roles.get(target_id),
-            driver_style=styles.get(target_id),
-            frequency_hz=frequency,
-        )
-        if diagnosis is None:
-            continue
+        given = f"The research gives the {role} a minimum crossover of {frequency:g} Hz"
         raise DriverSafetyProfileError(
-            f"driver_research {target_id} recommended_highpass_hz is not "
-            f"believable for its driver type: {diagnosis}. Ask again with the "
-            "datasheet page for this driver, or enter the figure by hand under "
-            "Advanced if you have read it yourself.",
+            f'{given}, and JTS cannot check it without the driver\'s type. Choose the "High-frequency driver type" in '
+            '"2. Driver details", save, then paste the result again.'
+            if style in (None, "", "unspecified") else
+            f"{given}, but JTS expects {band[0]:g} to {band[1]:g} Hz for this type. Ask again with the driver's "
+            f"datasheet. If you read the figure yourself, type it in {_MINIMUM_CROSSOVER_FIELD}.",
             code="research_low_limit_implausible",
         )
 
@@ -660,11 +609,7 @@ def _target_low_limit_warnings(target: Mapping[str, Any]) -> list[dict[str, str]
     role = str(target.get("role") or "")
     style = target.get("driver_style")
     low_limit = resolve_driver_low_limit(target, role=role, driver_style=style)
-    if low_limit is None:
-        return []
-    if _low_limit_implausibility_diagnosis(
-        role=role, driver_style=style, frequency_hz=low_limit.frequency_hz,
-    ) is None:
+    if low_limit is None or driver_low_limit_plausible(low_limit.frequency_hz, role=role, driver_style=style):
         return []
     return [issue("warning", f"{role}:low_limit_implausible_for_style",
                   f"{target['target_id']}: " + _ISSUE_MESSAGES["low_limit_implausible_for_style"])]

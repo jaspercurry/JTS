@@ -829,11 +829,11 @@ def test_code_policy_refuses_unsafe_peak_and_highpass() -> None:
     assert warning["severity"] == "warning"
 
 
-def test_an_implausible_low_limit_refuses_the_research_reply_and_warns_the_typist(
-) -> None:
+@pytest.mark.parametrize("style", [None, "dome_tweeter"])
+def test_an_implausible_low_limit_refuses_the_research_reply_and_warns_the_typist(style) -> None:
     """#2874's author split, both arms, on the same number."""
 
-    topology = mono_output_topology(card_id=None)
+    topology = _topology_with_tweeter_style(style) if style else mono_output_topology(card_id=None)
     request = build_driver_research_context(topology, _operator_inputs())
 
     implausible_reply = _research_result(request)
