@@ -16,6 +16,7 @@ from jasper.fanin.coupling import (
     RING_ACTIVE_PLAYBACK_DEVICE,
     outputd_ring_path_for,
 )
+from jasper.output import dac as dac_registry
 from jasper.platform.atomic_io import EnvKeyAction as EnvAction
 from jasper.platform.env_file import read_env_file
 
@@ -33,15 +34,8 @@ def active_lane_channels_for_dac(run: Pass, dac_id: str) -> tuple[int | None, bo
     if not dac_id:
         return None, False
     try:
-        # lazy: patch target — the tests replace it on the source
-        # module, which only a per-call import sees.
-        from jasper.output.dac import (
-            active_outputd_lane_channels_for,
-            is_known_profile_id,
-        )
-
-        width = active_outputd_lane_channels_for(dac_id)
-        known = is_known_profile_id(dac_id)
+        width = dac_registry.active_outputd_lane_channels_for(dac_id)
+        known = dac_registry.is_known_profile_id(dac_id)
     # noqa reason: three-valued by design — a probe that failed for any reason
     # answers "no answer", which the caller reports as the transient it is.
     except Exception:  # noqa: BLE001
@@ -58,11 +52,7 @@ def final_edge_format_for_dac(run: Pass, dac_id: str) -> str:
     if not dac_id:
         return ""
     try:
-        # lazy: patch target — the tests replace it on the source
-        # module, which only a per-call import sees.
-        from jasper.output.dac import final_edge_format_for
-
-        fmt = final_edge_format_for(dac_id)
+        fmt = dac_registry.final_edge_format_for(dac_id)
     # noqa reason: any failure preserves the previous edge format; writing a
     # guess would silently narrow a wide DAC edge.
     except Exception:  # noqa: BLE001

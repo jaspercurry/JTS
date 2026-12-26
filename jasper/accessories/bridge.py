@@ -829,7 +829,7 @@ async def _run_hid_bridge(control_url: str, readers: _ReaderHealth) -> None:
 
 
 async def _run_wiim_remote_mic(link: MicLink) -> None:
-    from .wiim_remote_mic import MicAdapterConfig, run  # lazy: import cost, dbus-next and the ADPCM decoder wait for a paired WiiM Remote 2
+    from .wiim_remote_mic import MicAdapterConfig, run  # lazy: import cost
 
     await run(MicAdapterConfig(), link)
 

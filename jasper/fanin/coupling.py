@@ -20,7 +20,7 @@ from types import MappingProxyType
 from typing import Any, Final, TypedDict, cast
 
 from jasper.platform.env_file import read_value
-from jasper.platform.env_load import parse_bool_value
+from jasper.platform.env_load import OUTPUTD_ENV_PATH, parse_bool_value
 
 COUPLING_SHM_RING = "shm_ring"
 
@@ -134,8 +134,6 @@ def ring_active_endpoint_armed(env: "Mapping[str, str] | None" = None) -> bool:
     reconcile, so their ``os.environ`` cannot answer. An unreadable file means no.
     """
     if env is None:
-        from jasper.platform.env_load import OUTPUTD_ENV_PATH  # lazy: read at call time
-
         try:
             with open(OUTPUTD_ENV_PATH, encoding="utf-8") as fh:
                 raw = read_value(fh.read(), OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR)

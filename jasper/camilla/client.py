@@ -15,6 +15,8 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, TypeVar
 
+from jasper.camilla import apply as dsp_apply
+from jasper.camilla.audition_claim import graph_replaced
 from jasper.platform.atomic_io import flock_held
 from jasper.camilla.config_contract import (
     DEFAULT_CAMILLA_PORT,
@@ -180,8 +182,6 @@ class CamillaController:
     a worker thread, bounded in time, with one reconnect retry."""
 
     def __init__(self, host: str, port: int) -> None:
-        from jasper.camilla.apply import CANONICAL_DSP_WRITER_LOCK_PATH
-
         self._host = host
         self._port = port
         self._client: CamillaClient | None = None
@@ -189,7 +189,7 @@ class CamillaController:
         self._failed_at: float | None = None
         self._abandon_logged = False
         # Tests replace this attribute; there is no env or config override.
-        self._graph_mutation_lock_path = CANONICAL_DSP_WRITER_LOCK_PATH
+        self._graph_mutation_lock_path = dsp_apply.CANONICAL_DSP_WRITER_LOCK_PATH
 
     def _ensure(
         self,
@@ -579,9 +579,7 @@ class CamillaController:
         (ADR-0004) is stated in dB. ``duck=False`` keeps the lock and drops the
         fader bracket, for a write with no gain step to hide.
         """
-        from jasper.camilla.apply import camilla_graph_mutation
-
-        async with camilla_graph_mutation(
+        async with dsp_apply.camilla_graph_mutation(
             source=source,
             lock_path=self._graph_mutation_lock_path,
         ):
@@ -671,8 +669,6 @@ class CamillaController:
 
     def _graph_replaced(self) -> None:
         if (self._host, self._port) == _primary_endpoint():
-            from jasper.camilla.audition_claim import graph_replaced  # lazy: import cost (keeps active_speaker out of every camilla importer)
-
             graph_replaced()
 
     async def set_config_file_path(

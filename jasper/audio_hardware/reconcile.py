@@ -64,6 +64,7 @@ from jasper.output.classify import (
 )
 from jasper.platform.shell_env import render_shell_assignments
 from jasper.identity.install_profile import INSTALL_PROFILE_FILE
+from jasper.output.topology_store import load_output_topology_strict
 
 logger = logging.getLogger(__name__)
 
@@ -234,9 +235,6 @@ class Pass:
         if not self._topology_read:
             self._topology_read = True
             try:
-                # lazy: import cost (ADR-0226).
-                from jasper.output.topology_store import load_output_topology_strict  # lazy: topology parse cost
-
                 self._topology = load_output_topology_strict(
                     self.output_topology_path
                 )
@@ -256,9 +254,7 @@ class Pass:
         graph. Otherwise ``(False, reason)`` and every caller fails closed.
         """
         try:
-            from jasper.route.outputd_lane import (  # lazy: graph proof import cost on active-endpoint paths
-                outputd_active_lane_decision,
-            )
+            from jasper.route.outputd_lane import outputd_active_lane_decision  # lazy: import cost (ADR-0226)
 
             decision = outputd_active_lane_decision(
                 cap_channels,

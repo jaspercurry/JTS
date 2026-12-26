@@ -123,10 +123,10 @@ def _reconcile_camilla(
     ``skipped`` is a success only on a parked box whose statefile also names the
     parked graph. An answer over the statefile is never one: CamillaDSP is down.
     """
-    from jasper.active_speaker.tune.apply import preference_eq as sound_runtime  # lazy: import cost, the doctor imports this module for two cheap reads (ADR-0226)
+    from jasper.active_speaker.tune.apply import preference_eq as sound_runtime  # lazy: import cost
 
     try:
-        from jasper.active_speaker.graph.proof.loaded_graph import (  # lazy: import cost, as sound_runtime above
+        from jasper.active_speaker.graph.proof.loaded_graph import (  # lazy: import cost
             active_graph_is_parked,
             read_camilla_statefile_config_path,
         )

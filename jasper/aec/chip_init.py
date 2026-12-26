@@ -918,7 +918,7 @@ def main() -> int:
     dev = None
     record: chip_aec_health.AlignmentHealth | None = None
     try:
-        from jasper.xvf import xvf_host
+        from jasper.xvf import xvf_host  # lazy: optional dependency (libusb)
 
         dev = _find_device(xvf_host)
         card = xvf3800.alsa_card_name()
