@@ -27,8 +27,7 @@ IDX_MAX = 50
 
 # ----------------------------------------------------------------------
 # Fake `alsaaudio` binding. The real one is Linux-only and needs a live
-# UAC2 gadget card; the shapes below are the ones jts3 reports (see
-# test_raw_step_index_matches_pyalsaaudio_normalized_percent).
+# UAC2 gadget card; the shapes below are the ones jts3 reports.
 # ----------------------------------------------------------------------
 
 
@@ -139,13 +138,6 @@ def _bridge_on(*mixers: _FakeMixer | Exception, **kwargs: Any) -> VolumeBridge:
         **kwargs,
     }
     return VolumeBridge(options.pop("on_move"), **options)
-
-
-def _bridge_in_range() -> VolumeBridge:
-    """A bridge with the range that opening the real mixer leaves."""
-    bridge = _bridge_on()
-    bridge._vol_min, bridge._vol_max = IDX_MIN, IDX_MAX
-    return bridge
 
 
 # ----------------------------------------------------------------------
@@ -314,72 +306,22 @@ async def test_a_missing_binding_does_not_stop_the_caller(tmp_path, monkeypatch)
 
 
 # ----------------------------------------------------------------------
-# _raw_to_pct() — step-index -> visible macOS slider percent (#1698)
-#
-# HARDWARE-REAL inputs: the kernel reports a 0-based STEP INDEX (0..50),
-# not dB. On the live Mac/UAC2 path, the normalized step fraction is the
-# square root of the visible slider fraction, so _raw_to_pct squares it.
+# _raw_to_pct(): step index -> the percent on the Mac's slider (#1698)
 # ----------------------------------------------------------------------
 
 
-def test_raw_to_pct_square_curve_endpoints():
-    """Endpoints are preserved: the min step index (0) maps to 0%, the
-    max step index (50) maps to 100%."""
-    bridge = _bridge_in_range()
-    assert bridge._raw_to_pct(IDX_MIN) == 0
-    assert bridge._raw_to_pct(IDX_MAX) == 100
-
-
-@pytest.mark.parametrize(
-    ("step_index", "expected_pct"),
-    [
-        (18, 13),  # observed Mac 13%: (18/50)^2 = 12.96%
-        (25, 25),  # observed Mac 25%: (25/50)^2 = 25%
-        (35, 49),  # one quantized side of Mac 50%
-        (36, 52),  # the other quantized side of Mac 50%
-        (40, 64),  # observed screenshot: Mac 64%, formerly JTS 31%
-        (43, 74),  # expected quantized Mac 75%
-    ],
-)
-def test_raw_to_pct_inverts_observed_macos_step_transfer(
-    step_index: int,
-    expected_pct: int,
-):
-    """The square curve reproduces live Mac slider points and the expected
-    one-step quantization around 50% and 75%."""
-    bridge = _bridge_in_range()
-    assert bridge._raw_to_pct(step_index) == expected_pct
-
-
-def test_raw_to_pct_does_not_treat_physical_db_as_slider_percent():
-    """The logged dB range proves the advertised physical scale, but physical
-    amplitude is not the visible Mac slider. Step 40 is -10 dB: amplitude
-    normalization produced the broken 31%, while the step inverse is 64%."""
-    bridge = _bridge_in_range()
-    assert bridge._raw_to_pct(40) == 64
-
-
-def test_raw_to_pct_clamps_out_of_range_values():
-    """Defensive: if the mixer reports a step outside the declared range
-    (unusual but possible during a transient), clamp to [0, 100]."""
-    bridge = _bridge_in_range()
-    assert bridge._raw_to_pct(-10) == 0   # below step 0 (< -50 dB)
-    assert bridge._raw_to_pct(60) == 100  # above step 50 (> 0 dB)
-
-
-def test_raw_to_pct_degenerate_range_returns_50():
-    """If somehow max == min, return 50 — sane default avoids
-    division-by-zero crash and keeps the bridge running."""
-    bridge = _bridge_in_range()
-    bridge._vol_min = 50
-    bridge._vol_max = 50
-    assert bridge._raw_to_pct(50) == 50
-
-
-def test_raw_step_index_matches_pyalsaaudio_normalized_percent():
-    """jts3 hardware, step 41 of 0..50: pyalsaaudio's
-    DEFAULT (linear, normalized) percent view reports 82, which is NOT a
-    listening level; the bridge's own curve maps that slider position to 67."""
-    bridge = _bridge_in_range()
-    assert round(41 * 100 / (IDX_MAX - IDX_MIN)) == 82
-    assert bridge._raw_to_pct(41) == 67
+@pytest.mark.parametrize(("span", "step", "percent"), [
+    ((0, 50), 0, 0), ((0, 50), 50, 100),
+    # Points read on a Mac: its slider is the square of the step fraction. Step
+    # 40 is -10 dB, which is 31 % in amplitude, and step 41 is 82 % for pyalsaaudio.
+    ((0, 50), 18, 13), ((0, 50), 25, 25), ((0, 50), 40, 64), ((0, 50), 41, 67), ((0, 50), 43, 74),
+    # The two steps on each side of 50 %.
+    ((0, 50), 35, 49), ((0, 50), 36, 52),
+    # A transient outside the range.
+    ((0, 50), -10, 0), ((0, 50), 60, 100),
+    ((50, 50), 50, 50),
+])
+def test_the_step_index_becomes_the_percent_that_the_mac_shows(span, step, percent):
+    bridge = _bridge_on()
+    bridge._vol_min, bridge._vol_max = span
+    assert bridge._raw_to_pct(step) == percent
