@@ -334,13 +334,14 @@ deploy_fail() {
 
 # Each path must answer 200 as a browser reaches it: nginx, then a socket-activated wizard, or
 # jasper-control behind its host guard, under the speaker's own name. The /system/ page must link the
-# stylesheet of this build. The retries cover a restart and a cold start of the wizard.
+# stylesheet of this build. The retries cover a restart and a cold start of the wizard. A request may
+# take 8 s, because /sources/state waits up to 5 s for a hung BlueZ and then answers.
 verify_surface() {
     local body css="/assets/app.css?v=${SHA}${DIRTY}"
     echo "==> Verifying management surface (Host: ${HOSTNAME_FOR_INSTALL}): $*, and ${css}"
     remote_body body \
         'host="$1"; css="$2"; shift 2; n=5' \
-        'get() { curl -s -m 4 -H "Host: $host" "$@"; }' \
+        'get() { curl -s -m 8 -H "Host: $host" "$@"; }' \
         'while :; do bad=""; for u in "$@"; do code=$(get -o /dev/null -w "%{http_code}" "http://127.0.0.1$u") || code=000; [ "$code" = 200 ] || bad="$bad $u=$code"; done; get -f http://127.0.0.1/system/ | grep -Fq "$css" || bad="$bad /system/=not_this_build"; [ -n "$bad" ] || exit 0; n=$(( n - 1 )); [ "$n" -gt 0 ] || break; sleep 3; done' \
         'echo "event=deploy.surface_probe status=fail$bad" >&2; exit 1'
     ssh_remote "$(remote_sh jts-surface "$body" "$HOSTNAME_FOR_INSTALL" "${css}\"" "$@")" || \

@@ -16,6 +16,7 @@ import textwrap
 import unittest
 
 from jasper.cli.doctor._cli import render
+from jasper.local_sources.status import _BLUETOOTH_STATE_TIMEOUT_SEC
 from jasper.platform.doctor_contract import CheckResult
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -242,6 +243,10 @@ FAKE_CURL = r"""#!/usr/bin/env bash
 url="${*: -1}"
 printf 'CURL %s\n' "$*" >> "$FAKE_LOG"
 if [[ "$url" == "${FAKE_DEAD_URL:-}" ]]; then printf 000; exit 7; fi
+args="$*" limit="${args#*-m }"
+if [[ "$url" == */sources/state ]] && ((${limit%% *} <= ${FAKE_BLUEZ_WAIT:-0})); then
+  printf 000; exit 28
+fi
 if [[ "$url" == */system/ ]]; then
   # The page links the stylesheet under the installed commit.
   printf '<link href="/assets/app.css?v=%s">' "${FAKE_ASSET_SHA-$(git describe --always --dirty)}"
@@ -888,6 +893,7 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
             ("full", {}, 0, 7),
             ("streambox", {"FAKE_INSTALL_PROFILE": "streambox"}, 0, 7),
             ("dead page", {"FAKE_DEAD_URL": f"{base}/spotify/"}, 1, 35),
+            ("hung BlueZ", {"FAKE_BLUEZ_WAIT": f"{_BLUETOOTH_STATE_TIMEOUT_SEC:.0f}"}, 0, 7),
             ("no profile", {"FAKE_INSTALL_PROFILE": "other"}, 1, 0),
             ("old stylesheet", {"FAKE_ASSET_SHA": "0" * 9}, 1, 35),
             ("old manifest", {"FAKE_INSTALLED_SHA": "0" * 40}, 1, 7),
