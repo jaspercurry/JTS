@@ -1,44 +1,14 @@
 #!/usr/bin/env bash
-# Bring up the Jasper composite USB gadget descriptor in ConfigFS.
+# Compose the one USB gadget in ConfigFS: ncm.usb0 (the management network) and
+# uac2.usb0 (USB audio, plus a mono Pi-to-host microphone when it is on). Runs
+# as jasper-usbgadget.service's ExecStart; the unit modprobes libcomposite.
 #
-# The gadget carries up to two functions:
-#   - ncm.usb0  — a USB management NETWORK link (default-on where the resolved
-#     hardware transport is available): a
-#     laptop plugged into the Pi's USB-C port gets an IP link to the Pi so
-#     http://<hostname>/ works even with Wi-Fi off.
-#   - uac2.usb0 — USB AUDIO. The host-to-Pi direction is the wizard-toggled
-#     jasper-usbsink source. When the separate /wake USB-microphone intent is
-#     enabled, the same function also advertises a mono Pi-to-host direction.
-#     The default microphone-Off attribute block remains byte-identical to the
-#     pre-composite gadget; the doctor's check_usbsink_low_latency_contract
-#     enforces this low-latency contract.
+# A descriptor that is bound and already carries the wanted functions stays as
+# it is. Anything else is torn down and rebuilt once, so a plain `systemctl
+# start` cannot accept a stale composition.
 #
-# Runs at jasper-usbgadget.service start (oneshot + RemainAfterExit).
-# libcomposite is modprobed by the systemd unit's ExecStartPre, not here,
-# so this script stays side-effect-free beyond ConfigFS writes.
-#
-# NAMING DEBT: the ConfigFS gadget dir name stays `jts-usb-audio` even
-# though the gadget is not audio-only — the doctor's low-latency
-# contract check reads that exact path, and renaming it would break the
-# byte-identical attribute contract. Accepted debt.
-#
-# Idempotent by COMPOSITION, not by mere existence: a descriptor that is bound
-# AND already carries the desired function set exits 0 without a single write.
-# Anything else — unbound, absent, or bound with a different function set — is
-# torn down and rebuilt once. The truth table is computed once and logged as a
-# structured `event=usb_gadget.compose` line.
-#
-# Callers do not run this script; they run jasper-usbgadget-converge, which
-# makes the same comparison before deciding whether a unit restart is needed at
-# all. This check is what keeps a plain `systemctl start` on an already-bound
-# descriptor from silently accepting a STALE composition.
-#
-# Testability: the ConfigFS root, UDC class dir, canonical audio-allowed probe,
-# and derived-lifecycle-readiness probe are overridable via env (defaults are
-# the real paths), so
-# pytest can drive this hermetically against a temp dir — see
-# tests/test_usbgadget_script.py. Overriding them does NOT change runtime
-# behavior on a real Pi (the defaults are the production values).
+# The gadget directory keeps the name `jts-usb-audio`, although it is not
+# audio-only: the doctor and the USB units read that exact path.
 #
 # Reference: Linux Documentation/usb/gadget-testing.txt (UAC2 + NCM).
 set -euo pipefail
@@ -62,9 +32,7 @@ if [[ "${HARDWARE_OK}" == "0" ]]; then
     exit 0
 fi
 
-# One OTG controller on the BCM2712 (dwc2). The ExecCondition already ensured a
-# UDC exists; re-check for the operator-hand-start path, before building a
-# descriptor that could not be bound.
+# For a start by hand: the unit's ExecCondition already skips a box with no UDC.
 if [[ -z "${GADGET_UDC}" ]]; then
     log "no UDC available under ${UDC_CLASS_DIR} — is dwc2 loaded and the dtoverlay set?" >&2
     emit skip "reason=no_udc"
@@ -84,21 +52,7 @@ write_if_present() {
     fi
 }
 
-# ---- Function truth table (already computed by the shared fragment) --------
-#
-# network is on unless the kill switch is the exact literal `disabled`
-# (case-insensitive; any other value logs a warning and stays enabled).
-# Audio is on only when canonical /sources intent + role authorize it, the
-# derived usbsink unit is enabled, AND live fan-in STATUS proves the DIRECT
-# consumer is armed.
-#
-#   network  audio            functions
-#   -------  ---------------  ----------------------
-#   on       on               ncm.usb0 + uac2.usb0
-#   on       off/parked       ncm.usb0
-#   off      on               uac2.usb0  (legacy shape)
-#   off      off              none  (ExecCondition already skipped the unit)
-
+# The truth table is in jasper_usbgadget_desired (ADR-0191).
 if [[ "${NET_INTENT}" != "enabled" && "${NET_INTENT}" != "disabled" \
       && -n "${NET_INTENT}" ]]; then
     log "WARN JASPER_USB_NETWORK=${NET_INTENT} is not 'enabled'/'disabled'; staying enabled" >&2
@@ -108,16 +62,12 @@ emit compose \
     "network=${WANT_NETWORK} audio=${WANT_AUDIO} usb_mic=${WANT_USB_MIC} net_intent=${NET_INTENT:-enabled} audio_reason=${AUDIO_REASON}"
 
 if [[ "${WANTED}" == "0" ]]; then
-    # Nothing to compose. The unit's ExecCondition (jasper-usbgadget-wanted)
-    # normally skips the unit in this state, so reaching here means an operator
-    # started it by hand — tear any stale descriptor down and exit clean so we
-    # never publish an empty gadget.
+    # Only a start by hand gets here: the unit's ExecCondition skips this state.
+    # Tear a stale descriptor down; never publish an empty gadget.
     emit skip "reason=no_function_wanted"
     "$(dirname "$0")/jasper-usbgadget-down" || true
     exit 0
 fi
-
-# ---- Idempotency: bound descriptor carrying the desired functions => done --
 
 jasper_usbgadget_live
 if [[ "${LIVE_BOUND}" == "1" && "${LIVE_COMPOSITION}" == "${COMPOSITION}" ]]; then
@@ -147,28 +97,21 @@ cd "${CONFIGFS}/usb_gadget"
 mkdir "${NAME}"
 cd "${NAME}"
 
-# USB device identifiers. Linux Foundation VID + Multifunction Composite PID
-# is the "no commercial vendor ID needed" convention. bcdDevice bumped
-# 0x0100 -> 0x0200 with the composite change so hosts that cache descriptors
-# by VID:PID:bcdDevice re-read the new function set. HARDWARE-VERIFY: confirm
-# the host re-enumerates on the bump.
+# Linux Foundation VID + Multifunction Composite PID: no commercial vendor ID
+# is necessary.
 echo 0x1d6b > idVendor    # Linux Foundation
 echo 0x0104 > idProduct   # Multifunction Composite Gadget
 if [[ "${WANT_USB_MIC}" == "1" ]]; then
-    # Stable descriptor revision for the bidirectional audio shape. macOS
-    # caches by VID:PID:bcdDevice, so On and Off intentionally differ.
+    # macOS caches descriptors by VID:PID:bcdDevice, so the shapes with and
+    # without a microphone need different revisions.
     echo 0x0210 > bcdDevice
 else
     echo 0x0200 > bcdDevice   # JTS revision 2.00 (no host microphone)
 fi
 echo 0x0200 > bcdUSB      # USB 2.0
 
-# Device strings (English / 0x409). Serial is the Pi's CPU serial so a host
-# pairing multiple JTS units doesn't see them as the same device — and it is
-# ALSO the seed for the deterministic NCM MACs below. Product string is
-# just the speaker name (the gadget is not audio-only; the host-side
-# audio label is owned by the name-patch, and the NIC label shouldn't say
-# "USB Audio"). HARDWARE-VERIFY: host audio device label unchanged.
+# The serial is the Pi's CPU serial, so that a host does not see two speakers as
+# one device; the NCM MACs below derive from it too.
 mkdir -p strings/0x409
 SERIAL=$(awk -F': ' '/^Serial/{print $2; exit}' "${CPUINFO}" 2>/dev/null || true)
 SERIAL="${SERIAL:-jts-unknown}"
@@ -176,27 +119,16 @@ echo "${SERIAL}" > strings/0x409/serialnumber
 echo "Jasper Tech Speaker" > strings/0x409/manufacturer
 echo "${SPEAKER_NAME}" > strings/0x409/product
 
-# Configuration descriptor. One configuration "c.1" holding whichever
-# functions are wanted. MaxPower is informational (we draw power via the
-# 8086 splitter).
+# MaxPower is only informational: the 8086 splitter supplies the power.
 mkdir -p configs/c.1/strings/0x409
 echo "${SPEAKER_NAME} Configuration" > configs/c.1/strings/0x409/configuration
 echo 500 > configs/c.1/MaxPower
 
-# ---- NCM network function --------------------------------------------------
-#
-# Deterministic, locally-administered MACs derived from the CPU serial. If the
-# MACs were left at libcomposite's random default, the host would see a
-# brand-new network adapter on every boot (new interface name, dropped
-# routes/leases) — this determinism is load-bearing for "it just works". Two
-# different speakers derive different MACs (different serials -> different
-# hash). host_addr and dev_addr differ in the final byte so the two ends of
-# the link never collide.
+# Fixed, locally administered MACs from the CPU serial. libcomposite's default
+# MACs are random: the host would see a new network adapter at each boot (new
+# interface name, lost routes and leases). The salt keeps the two ends different.
 derive_mac() {
-    # $1 = salt (distinguishes host vs dev). Emit a locally-administered
-    # unicast MAC: first octet 0x02 (LAA bit set, multicast bit clear). The
-    # remaining five octets come from a sha256 of serial+salt. Pure-shell
-    # hashing via sha256sum (coreutils, always present on the Pi).
+    # First octet 0x02: locally administered, unicast.
     local salt="$1" hash
     hash=$(printf '%s' "${SERIAL}-${salt}" | sha256sum | cut -c1-10)
     printf '02:%s:%s:%s:%s:%s' \
@@ -207,20 +139,15 @@ if [[ "${WANT_NETWORK}" == "1" ]]; then
     mkdir -p functions/ncm.usb0
     host_mac="$(derive_mac host)"
     dev_mac="$(derive_mac dev)"
-    # host_addr/dev_addr always exist on an NCM function (unlike the
-    # kernel-version-dependent uac2 low-latency attrs), so write them
-    # unconditionally — the determinism is load-bearing.
+    # Written unconditionally: an NCM function always has these two attributes.
     echo "${host_mac}" > functions/ncm.usb0/host_addr
     echo "${dev_mac}" > functions/ncm.usb0/dev_addr
     ln -s functions/ncm.usb0 configs/c.1/
     log "ncm.usb0 host_addr=${host_mac} dev_addr=${dev_mac}"
 fi
 
-# ---- UAC2 audio function ---------------------------------------------------
-#
-# The host-to-Pi side is byte-identical to the pre-composite gadget
-# (low-latency contract, protection list). p_* is the Pi-to-host side: it stays
-# disabled at p_chmask=0 unless the separate USB microphone intent is On.
+# c_* is the host-to-Pi side; its values are the low-latency contract that the
+# doctor checks. p_* is the Pi-to-host side, off at p_chmask=0.
 if [[ "${WANT_AUDIO}" == "1" ]]; then
     mkdir -p functions/uac2.usb0
     echo 48000 > functions/uac2.usb0/c_srate
@@ -228,22 +155,11 @@ if [[ "${WANT_AUDIO}" == "1" ]]; then
     echo 3 > functions/uac2.usb0/c_chmask
     echo 1 > functions/uac2.usb0/c_volume_present
     echo 1 > functions/uac2.usb0/c_mute_present
-    # Advertised capture-volume range, in UAC2 1/256-dB units (the kernel
-    # configfs unit for c_volume_*; see u_audio_volume_tlv "UAC volume
-    # resolution is 1/256 dB"). We narrow it from the kernel's wide ~-128..0 dB
-    # default to -50..0 dB so macOS tapers its slider POSITION over a range
-    # aligned with JTS's own volume curve (jasper.volume.volume_curve.percent_to_db's
-    # -50 dB floor). WHY: a wide default compresses the whole Mac slider into
-    # the top few dB, so a low-mid slider read ~73% on JTS (issue #1698).
-    # WHAT: min=-12800 (-50 dB = -50*256), max=0 (0 dB), res=256 (1 dB step).
-    # Bind-time validity requires (max-min) % res == 0: 12800 % 256 == 0 (50
-    # steps). tests/test_usbgadget_script.py pins the range to
-    # jasper.camilla.volume_floor. The read side is
-    # jasper.volume.volume_bridge._raw_to_pct. Best-effort via write_if_present:
-    # older kernels may not expose these attrs, and a missing attr must not fail
-    # gadget bring-up (the kernel default range then applies). Keep the min
-    # at/above -60 dB so the slider bottom stays useful; final feel needs an
-    # on-Mac slider check.
+    # c_volume_* are in 1/256 dB (see u_audio_volume_tlv): -50..0 dB in 1 dB
+    # steps. macOS spreads its slider over this range; the kernel default of
+    # about -128..0 dB puts the whole slider into the top few dB (#1698). -50 is
+    # jasper.camilla.volume_floor's floor. The kernel refuses the bind unless
+    # (max - min) % res == 0. An older kernel may not have these attributes.
     write_if_present functions/uac2.usb0/c_volume_min -12800
     write_if_present functions/uac2.usb0/c_volume_max 0
     write_if_present functions/uac2.usb0/c_volume_res 256
@@ -259,7 +175,7 @@ if [[ "${WANT_AUDIO}" == "1" ]]; then
     else
         echo 0 > functions/uac2.usb0/p_chmask
     fi
-    # Low-latency route hints, only where the running kernel exposes them.
+    # Low-latency hints; not every kernel has these attributes.
     write_if_present functions/uac2.usb0/c_sync async
     write_if_present functions/uac2.usb0/req_number 2
     write_if_present functions/uac2.usb0/c_hs_bint 1
@@ -270,8 +186,6 @@ if [[ "${WANT_AUDIO}" == "1" ]]; then
     ln -s functions/uac2.usb0 configs/c.1/
     log "uac2.usb0 linked (USB audio input enabled, USB microphone=${WANT_USB_MIC})"
 fi
-
-# ---- Bind to the UDC -------------------------------------------------------
 
 echo "${GADGET_UDC}" > UDC
 

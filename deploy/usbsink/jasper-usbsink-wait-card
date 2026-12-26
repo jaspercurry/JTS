@@ -1,22 +1,12 @@
 #!/usr/bin/env bash
-# Poll for /proc/asound/UAC2Gadget to appear after the UDC bind.
+# jasper-usbsink.service's ExecStartPre: wait for /proc/asound/UAC2Gadget.
 #
-# Writing to ConfigFS/UDC returns before the kernel finishes
-# registering the ALSA card — typically <500 ms on a Pi 5, but with
-# enough jitter that fan-in can race the card's existence and fail to open its
-# direct capture device. Runs as jasper-usbsink.service's ExecStartPre so the
-# lifecycle readiness marker becomes active only after ALSA is genuinely ready.
-# (It moved here from the retired jasper-usbsink-init unit: the composite
-# gadget owner may also carry the hardware-permitted USB network and must not
-# block on a card that only exists when the uac2 audio function is composed.)
+# The write to ConfigFS/UDC returns before the kernel registers the ALSA card,
+# usually under 500 ms on a Pi 5 but with enough jitter that fan-in can lose the
+# race and fail to open its capture device. No card after the timeout usually
+# means that libcomposite did not load or that the UDC bind failed silently.
 #
-# Argument: timeout in seconds (default 30). Returns 0 if the card
-# appears, non-zero on timeout.
-#
-# PiCorrect uses the same pattern in setup.sh — 30 s is more than
-# enough; failure here usually indicates libcomposite didn't load or
-# the UDC bind failed silently, and we want a clear timeout rather
-# than publishing readiness before fan-in can capture the card.
+# Argument: timeout in seconds (default 30).
 set -euo pipefail
 
 TIMEOUT="${1:-30}"
