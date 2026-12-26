@@ -184,7 +184,10 @@ def kick_fanin_coupling_auto(run: Pass, dac_changed: int, render_moved: int) -> 
     --no-block: the coupling pass can run for minutes, and this unit's
     TimeoutStartSec is 50 s.
     """
-    # Refused while an install owns the core-graph window.
+    # The installer refuses this start (fence_fanin_coupling) and runs the coupling
+    # pass itself later (resolve_fanin_coupling_default).
+    if run.reason == "install":
+        return
     rc = systemctl_call(run, "--no-block", "start", COUPLING_AUTO_UNIT, quiet=True)
     result = "started" if rc == 0 else "start_failed"
     run.log(

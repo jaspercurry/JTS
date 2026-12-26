@@ -817,6 +817,14 @@ def test_one_pass_leaves_the_whole_role(tmp_path: Path, listing: str, stage, fix
     assert _left(tmp_path, result) == _role(listing, **left)
 
 
+def test_an_install_pass_leaves_the_coupling_pass_to_the_installer(tmp_path: Path):
+    """The installer refuses a start of that unit here, and runs the pass itself later."""
+    result = _run_reconcile(tmp_path, INNOMAKER_LISTING, "--reason", "install")
+
+    assert result.returncode == 0, result.stderr
+    assert _left(tmp_path, result) == _role(INNOMAKER_LISTING, calls=DAC_CHANGED[:-1])
+
+
 @pytest.mark.parametrize("layout_moved", [False, True])
 def test_a_second_pass_only_starts_what_should_run(tmp_path: Path, layout_moved: bool):
     """A failure path never resets outputd's start count (ADR-0409), and a pin
