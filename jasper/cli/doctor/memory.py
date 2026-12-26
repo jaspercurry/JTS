@@ -7,6 +7,8 @@ swap, disk space and the supply voltage. The installed memory settings are rows 
 drift table (``drift.py``)."""
 from __future__ import annotations
 
+import errno
+import tempfile
 import time
 from pathlib import Path
 from jasper.platform.memory_policy import (
@@ -38,6 +40,7 @@ REASON_AUDIO_PATH_SOME_NOT_RUNNING = "audio_path_some_not_running"
 REASON_AUDIO_PATH_ALL_SWAP_FREE = "audio_path_all_swap_free"
 
 REASON_DISK_NOT_POSIX = "disk_not_posix"
+REASON_DISK_READ_ONLY = "disk_read_only"
 REASON_DISK_STATVFS_FAILED = "disk_statvfs_failed"
 REASON_DISK_ZERO_SIZED = "disk_zero_sized_filesystem"
 REASON_DISK_FULL = "disk_full"
@@ -205,12 +208,32 @@ def check_audio_path_no_swap() -> CheckResult:
 # takes precedence over warn, so raising the warn threshold cannot suppress it.
 
 _GIB = 1024 ** 3
+_STATE_DIR = "/var/lib/jasper"
+
+
+def _write_refusal() -> str | None:
+    """The error code when the card takes no write at all. A real write, because ext4
+    goes read-only after an error without a sign in statvfs (Linux 6.6.57 and later)."""
+    try:
+        tempfile.TemporaryFile(dir=_STATE_DIR).close()
+    except OSError as e:
+        if e.errno in (errno.EROFS, errno.EIO):
+            return errno.errorcode[e.errno]
+    return None
 
 
 @doctor_check()
 def check_disk_space() -> CheckResult:
-    """WARN/FAIL on root-filesystem fullness before writes start failing. A filesystem
-    that cannot be measured is skipped."""
+    """FAIL when the card takes no write, and WARN/FAIL on root-filesystem fullness before
+    writes start failing. A filesystem that cannot be measured is skipped."""
+    refusal = _write_refusal()
+    if refusal is not None:
+        return CheckResult(
+            "disk space", "fail",
+            f"{_STATE_DIR} takes no writes ({refusal}): no setting is saved. Restart the "
+            "speaker, which checks the card; replace the card when this comes back.",
+            reason=REASON_DISK_READ_ONLY,
+        )
     path = "/"
     try:
         usage = disk_usage(path)
