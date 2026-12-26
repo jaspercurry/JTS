@@ -361,26 +361,37 @@ for (const label of ['Save to speaker', 'Load values']) test(`a details save tha
 
 for (const stage of ['research', 'apply', 'tune']) test(`in the ${stage} stage an import stores the typed details first, and a refused one keeps them and the pasted text`, async () => {
   const stored = state(stage);
+  stored.draft.targets.push({target_id: 'main:tweeter', role: 'tweeter', label: 'Tweeter', model: 'T1', values: {}});
+  stored.layout.driver_styles = [{value: 'dome_tweeter', label: 'Dome tweeter'}];
+  stored.layout.topology.speaker_groups = [{id: 'main', label: 'Speaker', channels: [
+    {role: 'woofer', physical_output_index: 0}, {role: 'tweeter', driver_style: null, physical_output_index: 1}]}];
   let refuse = true;
-  const ui = setup(state(stage), async (path, body) => {
+  const ui = setup(structuredClone(stored), async (path, body) => {
     if (path === './setup/research' && refuse) throw new Error('Wrong driver target');
     if (path === './setup/details') {
       stored.draft.operator_inputs = body.operator_inputs;
       stored.draft.prompt = `Research with ${body.operator_inputs.notes}`;
+      stored.layout.topology.speaker_groups[0].channels[1].driver_style = body.driver_styles['main:tweeter'];
     }
     return {setup: structuredClone(stored)};
   });
   await flush();
   const pasted = 'Paste research result';
   type(ui, 'Build notes', 'a sealed box');
+  control(ui, 'High-frequency driver type', 'select').on.change({target: {value: 'dome_tweeter'}});
   typeText(ui, pasted, 'the complete reply');
   const form = editor(ui, pasted);
   await ui.button('Load values').click();
   assert.equal(ui.status.textContent, 'Wrong driver target');
   assert.deepEqual([control(ui, 'Build notes').value, editor(ui, pasted).value], ['a sealed box', 'the complete reply']);
   assert.equal(editor(ui, pasted), form, 'a refused import does not draw the page again');
+  const customLayout = JSON.parse(editor(ui, 'Custom output layout').value);
   await ui.button('Copy prompt').click();
   assert.deepEqual(ui.copies, ['Research with a sealed box']);
+  await ui.button('Save layout').click();
+  for (const saved of [ui.requests.pop().body.output_topology, customLayout]) {
+    assert.equal(saved.speaker_groups[0].channels[1].driver_style, 'dome_tweeter');
+  }
   refuse = false;
   await ui.button('Load values').click();
   assert.deepEqual([control(ui, 'Build notes').value, editor(ui, pasted).value], ['a sealed box', '']);

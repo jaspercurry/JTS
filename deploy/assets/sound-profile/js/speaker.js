@@ -10,7 +10,7 @@ import { badge } from '/assets/shared/js/ui.js';
 
 const root = document.getElementById('view-body');
 const status = document.getElementById('status');
-let view, layout, inputs, manual, driverStyles, geometry, customEditor, customFrom, unedited, busy = false;
+let view, layout, inputs, manual, driverStyles, geometry, layoutEditor, customEditor, customFrom, unedited, busy = false;
 const openSections = new Map();
 const LAYOUT = 'Save custom layout', RESEARCH = 'Load values', SETTINGS = 'Save custom settings';
 // The text that a person typed into an editor, by the button that stores it. It stays until that button did.
@@ -151,9 +151,11 @@ async function saveLayout(label, operation) {
   return run(operation, 'Layout saved.');
 }
 
+const layoutText = () => JSON.stringify(layout.topology, null, 2);
+
 function layoutCard() {
   const choices = layout.choices;
-  const editor = textEditor(LAYOUT, JSON.stringify(layout.topology, null, 2), 'Custom output layout');
+  layoutEditor = textEditor(LAYOUT, layoutText(), 'Custom output layout');
   return section('1. Speaker layout', view.stage === 'layout',
     view.stage === 'layout' && issueLines(),
     field('Speaker type', choices.crossover, value => changeLayout('crossover', value), { options: [
@@ -172,8 +174,8 @@ function layoutCard() {
       group.channels.map(channel => h('div.speaker-driver', {},
         field(channel.output_variant === 'rear' ? 'Rear woofer output' : `${channel.role.replaceAll('_', ' ')} output`,
           channel.physical_output_index, value => { channel.physical_output_index = Number(value); }, { options: layout.outputs }))))),
-    h('details', { open: typed.has(LAYOUT) }, h('summary', {}, 'Custom output layout'), editor,
-      button(LAYOUT, () => saveLayout(LAYOUT, () => storeText(LAYOUT, './setup/save-layout', { output_topology: JSON.parse(editor.value) })))),
+    h('details', { open: typed.has(LAYOUT) }, h('summary', {}, 'Custom output layout'), layoutEditor,
+      button(LAYOUT, () => saveLayout(LAYOUT, () => storeText(LAYOUT, './setup/save-layout', { output_topology: JSON.parse(layoutEditor.value) })))),
     button('Save layout', () => saveLayout('Save layout', async () => {
       if (!layout.topology.speaker_groups.length) {
         const response = await postJSON('./setup/layout', layout.choices);
@@ -314,7 +316,13 @@ function researchForm() {
         // Without a new render: a refused import leaves the pasted text where it is.
         view.draft.prompt = saved.setup.draft.prompt;
         view.geometry = saved.setup.geometry;
-        unedited = JSON.stringify(driverDetails());
+        const details = driverDetails();
+        unedited = JSON.stringify(details);
+        // “Save layout” posts the driver types too.
+        for (const { id, channels } of layout.topology.speaker_groups) for (const channel of channels) {
+          if (channel.role === 'tweeter') channel.driver_style = details.driver_styles[`${id}:tweeter`] || null;
+        }
+        if (!typed.has(LAYOUT)) layoutEditor.value = layoutText();
       }
       return storeText(RESEARCH, './setup/research', { text: input.value });
     }, 'Starting values loaded.'), true));
