@@ -58,6 +58,7 @@ Analyze = Callable[[Mapping[str, Any]], ProgramAnalysis]
 #: What a take's assessment may raise and still answer with a stop; any other ends the run.
 _ASSESSMENT_FAILURES = (ValueError, KeyError, OSError)
 
+
 @dataclass
 class RunSignals:
     """Thread-safe host inputs, consumed only by the executor."""
