@@ -19,6 +19,7 @@ from jasper.active_speaker.tune.candidate import (
     compile_candidate_config,
     driver_corrections,
     effective_preset,
+    linearization_filters_by_role,
     prove_candidate_config,
     quantized_delay_ms,
     room_peqs_from_correction,
@@ -922,3 +923,52 @@ def test_prove_candidate_config_rejects_unprotected_tweeter():
     with pytest.raises(MeasuredCrossoverCandidateError) as excinfo:
         prove_candidate_config(candidate, tampered)
     assert excinfo.value.code == "tweeter_unprotected"
+
+
+def test_linearization_filters_by_role_reduces_rich_shape_to_filter_lists():
+    rich = {
+        "woofer": {
+            "role": "woofer",
+            "filters": [{"biquad_type": "Peaking", "freq": 900.0, "q": 3.0, "gain": -1.2}],
+            "fit_band_hz": [150.0, 3951.5], "target_level_db": -20.22,
+            "residual_rms_db": 0.4, "residual_max_db": 1.1,
+            "reason_summary": {"250": "envelope_fitted"},
+            "mic_tier": "reference", "driver_class": "unknown", "n_repeats": 2,
+        },
+    }
+    reduced = linearization_filters_by_role(rich)
+    assert reduced == {
+        "woofer": [{"biquad_type": "Peaking", "freq": 900.0, "q": 3.0, "gain": -1.2}],
+    }
+
+
+def test_linearization_filters_by_role_empty_input_is_empty_output():
+    assert linearization_filters_by_role({}) == {}
+    assert linearization_filters_by_role(None) == {}  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "malformed",
+    [
+        {"woofer": "not-a-mapping"},
+        {"woofer": {"filters": "not-a-list"}},
+        {"woofer": {"no_filters_key": True}},
+        {"woofer": None},
+    ],
+)
+def test_linearization_filters_by_role_drops_malformed_role_entries(malformed):
+    """A persisted candidate can be malformed: the reader degrades, it does not raise."""
+    assert linearization_filters_by_role(malformed) == {}
+
+
+def test_linearization_filters_by_role_drops_non_mapping_filter_entries():
+    rich = {"woofer": {"filters": ["not-a-mapping", {"biquad_type": "Peaking"}]}}
+    reduced = linearization_filters_by_role(rich)
+    assert reduced == {"woofer": [{"biquad_type": "Peaking"}]}
+
+
+def test_linearization_filters_by_role_on_already_reduced_shape_is_empty():
+    already_reduced = {
+        "woofer": [{"biquad_type": "Peaking", "freq": 900.0, "q": 3.0, "gain": -1.2}],
+    }
+    assert linearization_filters_by_role(already_reduced) == {}
