@@ -45,6 +45,8 @@ from jasper.camilla import topology_gate_state as camilla_topology_gate_state
 from .. import debug_control
 from .. import reboot_record
 from jasper.platform import restart_broker
+from jasper.voice import provider_state
+from jasper.voice.catalog import provider_label
 from .. import state_aggregate
 from .. import transport_eligibility
 from . import peering as _peering
@@ -335,8 +337,6 @@ class SystemRoutes(ControlHandlerMixin):
     def _get_system_snapshot(self) -> JsonAnswer:
         # Without a sampler (tests, direct CLI) surface an empty history rather
         # than a 500.
-        from ...voice.catalog import provider_label  # lazy: import cost
-        from ...voice.provider_state import read_active_provider  # lazy: import cost, jasper.voice.* stays off control startup
 
         ha_status = state_aggregate.ha_status(self._ha_status_cache.snapshot)
 
@@ -363,7 +363,7 @@ class SystemRoutes(ControlHandlerMixin):
             ),
         )
         park_reader = self._transport_park_reader()
-        voice_provider = _safe("voice provider", read_active_provider)
+        voice_provider = _safe("voice provider", provider_state.read_active_provider)
 
         return {
             "build": _safe("build info", lambda: read_env_file(BUILD_MANIFEST_FILE)),

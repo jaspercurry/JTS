@@ -9,13 +9,12 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from jasper.camilla.client import primary_controller
 from jasper.platform import atomic_io
 
 
 def camilla():
     """Return camilla#1 (jasper.camilla.client.primary_controller)."""
-    from jasper.camilla.client import primary_controller
-
     return primary_controller()
 
 

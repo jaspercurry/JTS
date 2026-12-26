@@ -38,6 +38,7 @@ from jasper.tools.google_oauth import resolved_google_redirect_uri
 from ..identity.reader import resolve_hostname
 from jasper.local_sources.spotify_oauth import resolved_spotify_redirect_uri
 from jasper.fanin.tts_routing import FANIN_TTS_SOCKET, VOICE_TTS_SOCKET_ENV
+from jasper.mics import mute_persistence
 from jasper.voice.usage import (
     DEFAULT_DAILY_SPEND_CAP_SAFETY_MULTIPLIER,
     DEFAULT_DAILY_SPEND_CAP_USD,
@@ -459,8 +460,6 @@ class Config:
 
     @classmethod
     def from_env(cls) -> "Config":
-        from jasper.mics import mute_persistence  # lazy: keep config imports light
-
         # No default: an empty value means first-time setup hasn't happened
         # yet, not a silent "use gemini" fallback.
         provider = _env("JASPER_VOICE_PROVIDER", "")

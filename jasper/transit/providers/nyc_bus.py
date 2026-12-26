@@ -23,6 +23,7 @@ if TYPE_CHECKING:
 
 from jasper.platform.log_event import log_event
 from jasper.platform.secret_redaction import redact_secrets
+from jasper.transit.bus import BusClient, parse_bus_stops
 from ..base import CredentialSpec, ProviderKind, Stop, TransitError, haversine_miles
 from ._nyc import NYC_BBOX
 
@@ -274,8 +275,6 @@ class _NycBus:
         return None
 
     def build_client(self, env: Mapping[str, str]) -> object | None:
-        from ..bus import BusClient, parse_bus_stops  # lazy: keep wizard light
-
         stops = tuple(parse_bus_stops(env.get("JASPER_BUS_STOPS", "")))
         api_key = env.get("JASPER_MTA_BUSTIME_KEY", "")
         if not (stops and api_key):

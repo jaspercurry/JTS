@@ -25,10 +25,6 @@ from jasper.volume.volume_state import VolumeState
 if TYPE_CHECKING:
     from jasper.local_sources.spotify_router import Router
 
-# Every `# lazy: import cost` below has one reason: jasper-control is resident, so
-# the coordinator/actuator graph (~16 modules, ~1.5 MB) must stay out of a
-# process that never reaches those endpoints.
-
 logger = logging.getLogger(__name__)
 
 # jasper-control's one router: the shared `build_router_or_none`, built on first
@@ -51,7 +47,7 @@ async def spotify_router_or_none() -> "Router | None":
     volume_push_sources.push_spotify_volume treats as "skip Spotify"."""
     global _spotify_router
     try:
-        from jasper.local_sources.spotify_router import build_router_or_none  # lazy: import cost, see module header
+        from jasper.local_sources.spotify_router import build_router_or_none  # lazy: import cost
 
         with _spotify_router_lock:
             if _spotify_router is None:
@@ -71,7 +67,7 @@ async def spotify_router_or_none() -> "Router | None":
 async def with_coordinator(op: Callable[[Any], Any]) -> Any:
     """Build a VolumeCoordinator for one operation, run `op(coord)`, dispose.
     Per request, so this stdlib HTTP server holds no long-lived asyncio loop."""
-    from jasper.volume.volume_coordinator import build_volume_coordinator  # lazy: import cost, see module header
+    from jasper.volume.volume_coordinator import build_volume_coordinator  # lazy: import cost
 
     coord = build_volume_coordinator(
         camilla=primary_controller(),
@@ -138,8 +134,7 @@ async def dispatch_transport(
 ) -> dict:
     """Dispatch one transport action against clients built in this loop.
     `action` is "toggle", "next" or "previous"."""
-    from jasper.local_sources.renderer import RendererClient  # lazy: test patch boundary (tests/test_control_server_volume.py)
-    from ..tools.transport import make_transport_dispatcher  # lazy: import cost (rapidfuzz), see module header; test patch boundary (tests/test_control_server_volume.py)
+    from ..tools.transport import make_transport_dispatcher  # lazy: import cost
 
     renderer = RendererClient(
         librespot_state_path=librespot_state.configured_path(),

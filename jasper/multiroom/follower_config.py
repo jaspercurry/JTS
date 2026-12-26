@@ -16,16 +16,20 @@ import asyncio
 import logging
 from pathlib import Path
 
+from jasper.active_speaker.declaration.preset import ActiveSpeakerConfigError
 from jasper.active_speaker.graph.proof.verdict import (
     GRAPH_APPROVED_ACTIVE_RUNTIME,
     GRAPH_DRIVER_DOMAIN_BASELINE,
 )
-from ..active_speaker.state_paths import baseline_config_path
+from jasper.camilla import apply as dsp_apply
+from ..active_speaker.state_paths import baseline_config_path, baseline_profile_state_path
 from jasper.platform.paths import CANONICAL_CAMILLA_CONFIG_DIR, camilla_statefile
 from jasper.platform.log_event import log_event
 from jasper.grouping.config import GroupingConfig
+from jasper.output import topology_store
 from . import role_stash
 from jasper.output.topology import OutputTopologyError
+from jasper.route.grouping_ring import GROUPING_RING_PCM
 
 logger = logging.getLogger(__name__)
 
@@ -82,10 +86,8 @@ async def precheck_active_follower(
     fail-closed condition. The reconciler runs this BEFORE it tears down the solo path,
     so a follower that cannot be made safe falls back to solo active.
     """
-    from jasper.active_speaker.declaration.preset import ActiveSpeakerConfigError
-    from .active_profile import build_grouped_profile  # lazy: optional tuning dependencies
-    from jasper.active_speaker.graph.proof.dynamic_bass import classify_bass_extension_graph
-    from jasper.output.topology_store import load_output_topology_strict  # lazy: test_multiroom_follower_config pins the store lookup
+    from .active_profile import build_grouped_profile  # lazy: import cost
+    from jasper.active_speaker.graph.proof.dynamic_bass import classify_bass_extension_graph  # lazy: import cost
 
     program_channel = program_channel_for(cfg.channel)
 
@@ -93,7 +95,7 @@ async def precheck_active_follower(
     # re-proof an empty draft (requires_roleful_graph=False), and a flat full-range graph
     # would then RE-PROVE as allowed.
     try:
-        topology = load_output_topology_strict()
+        topology = topology_store.load_output_topology_strict()
     except OutputTopologyError as exc:
         raise ActiveFollowerError(
             "topology_unreadable",
@@ -158,14 +160,10 @@ async def apply_prebuilt_follower_config(*, camilla_factory=role_stash.camilla) 
     Call ONLY after :func:`precheck_active_follower`, and after snapclient is feeding the
     grouping ring, so CamillaDSP locks at once.
     """
-    from jasper.camilla.apply import apply_dsp_config, dsp_writer_lock
-
-    from jasper.route.grouping_ring import GROUPING_RING_PCM
-
     cam = camilla_factory()
-    async with dsp_writer_lock(source=REGEN_SOURCE):
+    async with dsp_apply.dsp_writer_lock(source=REGEN_SOURCE):
         current = await cam.get_config_file_path(best_effort=True)
-        await apply_dsp_config(
+        await dsp_apply.apply_dsp_config(
             source=REGEN_SOURCE,
             candidate_path=FOLLOWER_CONFIG_PATH,
             load_config=lambda p: cam.set_config_file_path(p, best_effort=False),
@@ -181,7 +179,7 @@ async def apply_prebuilt_follower_config(*, camilla_factory=role_stash.camilla) 
             )
         except RuntimeError as exc:
             if current and current != FOLLOWER_CONFIG_PATH:
-                await apply_dsp_config(
+                await dsp_apply.apply_dsp_config(
                     source=f"{REGEN_SOURCE}-proof-rollback",
                     candidate_path=current,
                     load_config=lambda p: cam.set_config_file_path(
@@ -234,12 +232,10 @@ async def restore_active_camilla_solo(
     ``own_config_path`` is the arm's own graph, never a restore candidate. ``log_kind``
     and ``apply_source`` keep the two arms distinguishable in the journal.
     """
-    from jasper.active_speaker.tune.apply.select import safe_graph_for_current_topology
-    from jasper.camilla.apply import apply_dsp_config, dsp_writer_lock
-    from jasper.output.topology_store import load_output_topology_strict  # lazy: test_multiroom_follower_config pins the store lookup
+    from jasper.active_speaker.tune.apply.select import safe_graph_for_current_topology  # lazy: import cost
 
     cam = camilla_factory()
-    async with dsp_writer_lock(source=apply_source):
+    async with dsp_apply.dsp_writer_lock(source=apply_source):
         current = await cam.get_config_file_path(best_effort=True)
         stash = role_stash.read_stash(stash_path)
 
@@ -250,7 +246,7 @@ async def restore_active_camilla_solo(
         # STRICT topology load, as in precheck_active_follower. On an unreadable
         # topology, load nothing.
         try:
-            topology = load_output_topology_strict()
+            topology = topology_store.load_output_topology_strict()
         except OutputTopologyError as exc:
             log_event(
                 logger,
@@ -323,7 +319,7 @@ async def restore_active_camilla_solo(
             role_stash.clear_stash(stash_path)
             return None
 
-        await apply_dsp_config(
+        await dsp_apply.apply_dsp_config(
             source=apply_source,
             candidate_path=candidate,
             load_config=lambda p: cam.set_config_file_path(p, best_effort=False),
@@ -339,7 +335,7 @@ async def restore_active_camilla_solo(
             )
         except RuntimeError as exc:
             if current and current != candidate:
-                await apply_dsp_config(
+                await dsp_apply.apply_dsp_config(
                     source=f"{apply_source}-proof-rollback",
                     candidate_path=current,
                     load_config=lambda p: cam.set_config_file_path(
@@ -374,14 +370,12 @@ async def prove_live_bass_extension_graph(
 ):
     """Canonical live graph/profile proof shared by both active bond roles."""
 
-    from jasper.active_speaker.state_paths import baseline_profile_state_path
-    from jasper.active_speaker.graph.proof.dynamic_bass import classify_active_bass_extension_graph
-    from jasper.output.topology_store import load_output_topology_strict  # lazy: test_multiroom_follower_config pins the store lookup
+    from jasper.active_speaker.graph.proof.dynamic_bass import classify_active_bass_extension_graph  # lazy: import cost
 
     deadline = asyncio.get_running_loop().time() + settle_timeout_s
     while True:
         proof = await classify_active_bass_extension_graph(
-            load_output_topology_strict(),
+            topology_store.load_output_topology_strict(),
             statefile_path=camilla_statefile(),
             read_active_graph_text=lambda: cam.get_active_config_raw(best_effort=False),
             canonicalize_graph_text=lambda raw: cam.normalize_config_raw(

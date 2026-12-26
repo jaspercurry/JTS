@@ -16,6 +16,7 @@ import math
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Literal
 
+from jasper.camilla.client import crossover_controller, primary_controller
 from jasper.camilla.config_contract import DRIVER_DOMAIN_PAIR_TRIM_FILTER
 from jasper.platform.log_event import log_event
 from jasper.platform.status_socket import OUTPUTD_STATUS_SOCKET
@@ -94,11 +95,7 @@ def camilla_patch_for_trim(trim_db: float) -> dict[str, Any]:
 
 def _active_endpoint_camilla(cfg: GroupingConfig):
     if cfg.role == "leader":
-        from jasper.camilla.client import crossover_controller
-
         return crossover_controller()
-
-    from jasper.camilla.client import primary_controller
 
     return primary_controller()
 

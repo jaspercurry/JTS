@@ -59,6 +59,7 @@ from jasper.grouping.effective_role import (
     grouping_request_fingerprint,
     read_effective_role_status,
 )
+from jasper.multiroom import provision as snapcast_provision
 from .grouping_env import (
     airplay_grouping_env,
     output_topology_state,
@@ -75,6 +76,7 @@ from .reconcile_plan import (
 )
 from .tts_route import VOICE_PARK_ENV
 from jasper.platform.logging_setup import configure_logging
+from jasper.volume.volume_process import install_env_canonical_target_provider
 
 logger = logging.getLogger(__name__)
 
@@ -982,8 +984,6 @@ def main(argv: list[str] | None = None) -> int:
     configure_logging()
     # The CamillaDSP graph swap below ducks, and needs a canonical target to release
     # to.
-    from jasper.volume.volume_process import install_env_canonical_target_provider  # lazy: import cost — only main()'s CLI oneshot needs this; callers that import this module for its pure plan()/probe functions never reach main()
-
     install_env_canonical_target_provider()
 
     requested_cfg = config.load_config()
@@ -1051,9 +1051,7 @@ def main(argv: list[str] | None = None) -> int:
     # active-endpoint gate, whose precheck needs them. A failed install flips rc but
     # never raises: the snap units fail to start and the next reconcile retries.
     if role.active:
-        from .provision import ensure_snapcast_installed  # lazy: import cost — only the active role branch of main() needs this
-
-        prov = ensure_snapcast_installed()
+        prov = snapcast_provision.ensure_snapcast_installed()
         if prov["state"] == "failed":
             log_event(
                 logger,
@@ -1077,11 +1075,11 @@ def main(argv: list[str] | None = None) -> int:
     if role.active_endpoint:
         try:
             if role.active_speaker_leader:
-                from .active_leader_config import precheck_active_leader_sync  # lazy: import cost — only this role branch of main() needs it
+                from .active_leader_config import precheck_active_leader_sync  # lazy: import cost
 
                 precheck_active_leader_sync(role.cfg)
             else:
-                from .follower_config import precheck_active_follower_sync  # lazy: import cost — only this role branch of main() needs it
+                from .follower_config import precheck_active_follower_sync  # lazy: import cost
 
                 precheck_active_follower_sync(role.cfg)
         except RuntimeError as e:
@@ -1228,7 +1226,7 @@ def main(argv: list[str] | None = None) -> int:
         # Unbond of an ACTIVE LEADER. The gate above has already disabled camilla#2
         # and proved it inactive, so camilla#1 can take the active ring back.
         try:
-            from .active_leader_config import restore_active_leader_solo_sync  # lazy: import cost — only this role branch of main() needs it
+            from .active_leader_config import restore_active_leader_solo_sync  # lazy: import cost
 
             restored = restore_active_leader_solo_sync()
             if restored:
@@ -1250,7 +1248,7 @@ def main(argv: list[str] | None = None) -> int:
             rc = 1
     elif role.box_is_active:
         try:
-            from .follower_config import restore_active_follower_solo_sync  # lazy: import cost — only this role branch of main() needs it
+            from .follower_config import restore_active_follower_solo_sync  # lazy: import cost
 
             restored = restore_active_follower_solo_sync()
             if restored:
@@ -1272,7 +1270,7 @@ def main(argv: list[str] | None = None) -> int:
             rc = 1
     else:
         try:
-            from .leader_config import restore_solo_config_sync  # lazy: import cost — only this role branch of main() needs it
+            from .leader_config import restore_solo_config_sync  # lazy: import cost
 
             restored = restore_solo_config_sync()
             if restored:
@@ -1373,7 +1371,7 @@ def main(argv: list[str] | None = None) -> int:
     #    is up → the grouping ring has its writer).
     if role.passive_leader:
         try:
-            from .leader_config import apply_bonded_leader_config_sync  # lazy: import cost — only the passive-leader branch of main() needs it
+            from .leader_config import apply_bonded_leader_config_sync  # lazy: import cost
 
             applied = apply_bonded_leader_config_sync(role.cfg)
             log_event(
@@ -1425,10 +1423,10 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 active_leader_action = "active_leader_bake_apply"
                 try:
-                    from .active_leader_config import (
+                    from .active_leader_config import (  # lazy: import cost
                         apply_active_leader_bake_sync,
                         seed_crossover_statefile,
-                    )  # lazy: import cost — only the active-leader-bake branch of main() needs it
+                    )
 
                     applied = apply_active_leader_bake_sync()
                     log_event(
@@ -1518,9 +1516,7 @@ def main(argv: list[str] | None = None) -> int:
                     level=logging.ERROR,
                 )
                 try:
-                    from .active_leader_config import (
-                        restore_active_leader_solo_sync,
-                    )  # lazy: import cost — only this rollback path needs it
+                    from .active_leader_config import restore_active_leader_solo_sync  # lazy: import cost
 
                     restored = restore_active_leader_solo_sync()
                     if restored:
@@ -1559,7 +1555,7 @@ def main(argv: list[str] | None = None) -> int:
         # server.json binding silently mutes the whole bond behind green health. Last,
         # so snapserver has had its longest warm-up; an unreachable snapserver flips
         # the exit code.
-        from .snapcast_rpc import ensure_groups_on_stream  # lazy: import cost — only main()'s bonded-leader stream-binding step needs it
+        from .snapcast_rpc import ensure_groups_on_stream  # lazy: import cost
 
         report = ensure_groups_on_stream(SNAP_STREAM_ID)
         log_event(
@@ -1580,7 +1576,7 @@ def main(argv: list[str] | None = None) -> int:
     #     feed. A failed swap keeps CamillaDSP on its prior safe solo-active graph.
     if role.active_follower:
         try:
-            from .follower_config import apply_prebuilt_follower_config_sync  # lazy: import cost — only the active-follower branch of main() needs it
+            from .follower_config import apply_prebuilt_follower_config_sync  # lazy: import cost
 
             applied = apply_prebuilt_follower_config_sync()
             log_event(

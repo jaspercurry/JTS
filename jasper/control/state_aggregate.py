@@ -36,6 +36,8 @@ from . import (
     system_supervisor,
 )
 from jasper.measurement_window import hold as measurement_hold
+from jasper.voice import provider_state
+from jasper.voice.mic_presence import read_mic_presence
 from ..platform import park_record
 from ..platform.uds import local_status_json, mux_socket_command, voice_socket_command
 
@@ -310,15 +312,10 @@ async def get_state(
     """
     from datetime import datetime, timezone
 
-    from ..voice.provider_state import (  # lazy: import cost, jasper.voice.* stays off control startup; test patch boundary (tests/test_wire_contracts.py)
-        read_active_provider_state,
-        read_barge_in_enabled,
-    )
-
     # Fresh on every call: a provider switch restarts jasper-voice, not
     # jasper-control, so os.environ here would show a stale provider. ("", None)
     # when unconfigured; never a guessed default.
-    active_provider = read_active_provider_state()
+    active_provider = provider_state.read_active_provider_state()
 
     deadline = time.monotonic() + _STATE_AGGREGATE_BUDGET_SEC
     _STATE_DEADLINE.set(deadline)
@@ -354,8 +351,6 @@ async def get_state(
         _soft_read("output_hardware", _read_output_hardware),
     )
 
-    from jasper.voice.mic_presence import read_mic_presence  # lazy: import cost, jasper.voice.* stays off control startup
-
     mic_presence = read_mic_presence()
     counts = park_record.recovery_counts()
     return {
@@ -376,7 +371,7 @@ async def get_state(
             ),
             "barge_in": {
                 "enabled": (
-                    read_barge_in_enabled(active_provider.provider)
+                    provider_state.read_barge_in_enabled(active_provider.provider)
                     if active_provider.provider else False
                 ),
                 **{

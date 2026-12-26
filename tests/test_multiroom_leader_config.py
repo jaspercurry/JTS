@@ -364,7 +364,6 @@ async def test_un_bonding_never_refuses_when_the_emit_rejects_the_plan(
     tmp_path, monkeypatch, caplog
 ):
     """The plan is derived, but the emitter refuses it at its own API boundary."""
-    import jasper.active_speaker.graph.emit.flat as sound_yaml
     from jasper.multiroom import leader_config
     from jasper.active_speaker.graph.emit.flat import FlatChannelPlan
     from tests.test_active_speaker_runtime_contract import _full_range_mono_on
@@ -373,7 +372,7 @@ async def test_un_bonding_never_refuses_when_the_emit_rejects_the_plan(
     # A fold whose complement is not muted would put raw program on an output that
     # the topology never assigned.
     monkeypatch.setattr(
-        sound_yaml,
+        leader_config,
         "flat_graph_channel_plan",
         lambda *a, **kw: FlatChannelPlan(mono_fold_output=0),
     )

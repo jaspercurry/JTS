@@ -13,12 +13,15 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 
+from jasper.active_speaker.graph.output_contract import classify_output_contract, topology_allows_flat_dac_graph
+from jasper.active_speaker.graph.output_route import active_playback_route_capability
 from jasper.fanin import tts_routing as _tts_routing
 from jasper.platform.env_load import AIRPLAY_BONDED_EXTRA_DELAY_ENV
 from jasper.fanin.coupling import DAC_CONTENT_LANE_ENV
 from jasper.platform.log_event import log_event
 from jasper.grouping import config
 from jasper.grouping.config import GroupingConfig
+from jasper.output import topology_store
 from jasper.route.dac_content_ring import (
     OUTPUTD_DAC_CONTENT_CHANNEL_ENV,
     OUTPUTD_DAC_CONTENT_TRIM_ENV,
@@ -173,23 +176,12 @@ def output_topology_state() -> tuple[bool | None, bool]:
     passive could bypass crossover protection.
     """
     try:
-        from jasper.active_speaker.graph.output_route import (  # lazy: import cost — jasper.active_speaker is a named-heavy import under ADR-0226
-            active_playback_route_capability,
-        )
-        from jasper.active_speaker.graph.output_contract import (  # lazy: import cost — same active_speaker tree
-            classify_output_contract,
-            topology_allows_flat_dac_graph,
-        )
-        from jasper.output.topology_store import load_output_topology_strict  # lazy: test_multiroom_reconcile pins the store lookup
-
-        topology = load_output_topology_strict()
+        topology = topology_store.load_output_topology_strict()
         active = active_playback_route_capability(topology).active_group_count > 0
         flat_allowed = topology_allows_flat_dac_graph(
             classify_output_contract(topology)
         )
         return active, flat_allowed
-    except ImportError:
-        return None, False  # ORDER IS LOAD-BEARING: binds OutputTopologyError.
     except OutputTopologyError as e:
         log_event(
             logger,

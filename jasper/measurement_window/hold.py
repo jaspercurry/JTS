@@ -275,7 +275,7 @@ def read_measurement_hold(*, timeout: float | None = None) -> dict[str, Any] | N
     that must degrade conservatively needs the two apart. ``timeout`` bounds the
     round trip in seconds; ``None`` keeps the control client's default.
     """
-    from jasper.platform.control_client import ControlError, get_measurement  # lazy: test patch boundary (tests/test_measurement_hold.py)
+    from jasper.platform.control_client import ControlError, get_measurement  # lazy: import cost
 
     try:
         hold = get_measurement() if timeout is None else get_measurement(timeout=timeout)
