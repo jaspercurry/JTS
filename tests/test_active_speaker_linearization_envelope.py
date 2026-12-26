@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for jasper.active_speaker.linearization_envelope (#1668 PR-B)."""
 from __future__ import annotations
 
 import math
@@ -35,17 +34,8 @@ from jasper.audio_measurement.spatial_combine import (
     BandSpread,
 )
 
-# A finer, non-grid frequency axis -- used by the basic sigma tests so they
-# also exercise compute_sigma_curve's np.interp resample step, not just the
-# smoothing/centering/std steps (the corpus-anchor / notch / offset tests
-# build directly on DEFAULT_ENVELOPE_GRID_HZ instead, to keep their
-# hand-computed expected values exact rather than interpolation-smeared).
+# Not the envelope grid, so the basic sigma tests also exercise the resample step.
 _NATIVE_FREQS_HZ = np.linspace(20.0, 22_000.0, 4096)
-
-
-# --------------------------------------------------------------------------- #
-# fixtures / helpers
-# --------------------------------------------------------------------------- #
 
 
 def _driver_response(
@@ -57,10 +47,7 @@ def _driver_response(
     validity_floor_hz: float | None = 150.0,
     repeat_index: int | None = None,
 ) -> DriverResponse:
-    """Minimal, directly-constructed DriverResponse -- mirrors the
-    direct-construction helper pattern in
-    tests/test_crossover_v2_conductor.py (complex_tf/gating/snr are unused
-    by this module; filled with innocuous placeholders)."""
+    """``complex_tf``, ``gating`` and ``snr`` are placeholders: this module does not read them."""
     return DriverResponse(
         role=role,
         freqs_hz=freqs_hz,
@@ -77,8 +64,6 @@ def _driver_response(
 def _with_occurrences(
     role: str, curves_db: list[np.ndarray], **kwargs
 ) -> DriverResponse:
-    """Build a primary DriverResponse with curves_db[1:] attached as
-    repeat_responses, in order."""
     repeats = tuple(
         _driver_response(role, c, repeat_index=i + 1, **kwargs)
         for i, c in enumerate(curves_db[1:])
@@ -93,8 +78,6 @@ def _flat(value_db: float = 0.0, *, freqs_hz: np.ndarray = _NATIVE_FREQS_HZ) -> 
 def _plateau(
     grid_hz: np.ndarray, center_hz: float, height_db: float, half_width_oct: float
 ) -> np.ndarray:
-    """A curve that is 0 dB everywhere except a constant `height_db`
-    plateau spanning +/-half_width_oct around center_hz."""
     lo = center_hz / (2.0**half_width_oct)
     hi = center_hz * (2.0**half_width_oct)
     out = np.zeros_like(grid_hz)
@@ -103,11 +86,7 @@ def _plateau(
 
 
 def _hand_ladder_smooth(freqs_hz: np.ndarray, magnitude_db: np.ndarray) -> np.ndarray:
-    """Independent re-implementation of the design doc's smoothing ladder
-    (1/6 oct <4 kHz, 1/3 oct 4-10 kHz, 1/2 oct >=10 kHz) -- written fresh
-    here rather than imported from linearization_envelope, so the
-    corpus-anchor cross-check below tests the module's COMPOSITION, not
-    just that it calls itself twice."""
+    """Written fresh, not imported, so that the cross-check tests the module's composition."""
     fine = smooth_fractional_octave(freqs_hz, magnitude_db, fraction=6)
     mid = smooth_fractional_octave(freqs_hz, magnitude_db, fraction=3)
     coarse = smooth_fractional_octave(freqs_hz, magnitude_db, fraction=2)
@@ -119,9 +98,8 @@ def _hand_compute_sigma(
     grid_hz: np.ndarray,
     valid_band_hz: tuple[float, float],
 ) -> np.ndarray:
-    """Independent re-derivation of compute_sigma_curve's formula (smooth
-    each occurrence individually, center each to its own valid-band mean,
-    sample std ddof=1 across occurrences) for the corpus-anchor tests."""
+    """Written fresh, not imported: smooth each occurrence, center it on its valid-band mean, then
+    take the sample std."""
     mask = (grid_hz >= valid_band_hz[0]) & (grid_hz <= valid_band_hz[1])
     centered = []
     for c in curves_db:
@@ -131,24 +109,16 @@ def _hand_compute_sigma(
     return np.std(np.stack(centered), axis=0, ddof=1)
 
 
-# --------------------------------------------------------------------------- #
-# compute_sigma_curve -- basic occurrence-count behavior
-# --------------------------------------------------------------------------- #
-
-
 def test_three_identical_repeats_sigma_is_at_the_floor():
     primary = _with_occurrences("woofer", [_flat(0.0)] * 3)
     sigma = compute_sigma_curve(primary, valid_band_hz=(150.0, 4000.0))
     assert sigma is not None
     assert not np.isnan(sigma).any()
-    # Bit-identical inputs through a deterministic pipeline -> exactly 0,
-    # modulo floating-point round-trip noise.
+    # Zero, apart from floating-point noise.
     assert np.abs(sigma).max() < 1e-9
 
 
 def test_single_occurrence_returns_none_not_nan():
-    """No repeats at all -- compute_sigma_curve must refuse (None), never
-    silently compute a 1-sample 'spread'."""
     primary = _driver_response("woofer", _flat(0.0))
     assert primary.repeat_responses == ()
     sigma = compute_sigma_curve(primary, valid_band_hz=(150.0, 4000.0))
@@ -156,9 +126,8 @@ def test_single_occurrence_returns_none_not_nan():
 
 
 def test_ddof1_at_n1_is_silently_nan_not_an_exception():
-    """Documents WHY compute_sigma_curve's N<2 guard exists: np.std with
-    ddof=1 on a SINGLE sample divides by (1 - 1) == 0 and returns NaN with
-    a RuntimeWarning, not a raised exception."""
+    """Why the N<2 guard exists: ``np.std`` with ddof=1 on one sample gives NaN and a
+    RuntimeWarning, not an exception."""
     single_row = np.array([[1.0, 2.0, 3.0]])
     with pytest.warns(RuntimeWarning):
         result = np.std(single_row, axis=0, ddof=1)
@@ -176,11 +145,8 @@ def test_two_occurrences_returns_defined_curve_no_nan_no_warning():
 
 
 def test_compute_sigma_curve_off_grid_valid_band_returns_none_no_warning():
-    """valid_band_hz that does not overlap grid_hz at all (here: entirely
-    below DEFAULT_ENVELOPE_GRID_HZ's 150 Hz floor) must return None -- the
-    same 'no evidence, no guess' contract as the N<2 occurrence guard --
-    and must NEVER silently produce an all-NaN curve via np.mean on an
-    empty valid-mask slice (which would also emit a RuntimeWarning)."""
+    """The band is below the grid's 150 Hz floor. ``np.mean`` of that empty slice would give NaN
+    and a RuntimeWarning."""
     primary = _with_occurrences("woofer", [_flat(0.0), _flat(0.2)])
     with warnings.catch_warnings():
         warnings.simplefilter("error")
@@ -188,18 +154,9 @@ def test_compute_sigma_curve_off_grid_valid_band_returns_none_no_warning():
     assert sigma is None
 
 
-# --------------------------------------------------------------------------- #
-# compute_sigma_curve -- formula correctness
-# --------------------------------------------------------------------------- #
-
-
 def test_injected_known_offset_pattern_recovered_within_smoothing_tolerance():
-    """A deliberately simple plateau, injected with a KNOWN per-occurrence
-    deviation -- a pure formula-correctness check, not tied to any
-    REPORT.md number. sample_std([-d, 0, d], ddof=1) == d exactly is the
-    un-diluted target; valid-band centering dilutes it down (never up,
-    never past 0) because the plateau is a real, nonzero slice of the
-    wide valid band -- the recovered value must land in (0, d]."""
+    """sample_std([-d, 0, d], ddof=1) == d is the undiluted target. The plateau is part of the
+    valid band, so centering can only lower the value."""
     grid = DEFAULT_ENVELOPE_GRID_HZ
     center_hz = 1000.0
     idx = int(np.argmin(np.abs(grid - center_hz)))
@@ -216,17 +173,14 @@ def test_injected_known_offset_pattern_recovered_within_smoothing_tolerance():
     sigma = compute_sigma_curve(primary, valid_band_hz=(150.0, 20000.0), grid_hz=grid)
     assert sigma is not None
     assert 0.0 < sigma[idx] <= deviation_db
-    # Not a hard floor -- just proof the smoothing/centering dilution is a
-    # modest fraction of the un-diluted value, not the whole thing.
+    # Smoothing and centering may take only a modest part of the value.
     assert sigma[idx] >= 0.5 * deviation_db
 
 
 @pytest.mark.parametrize(
     "center_hz,target_sigma_db,label",
     [
-        # REPORT.md "ACROSS-SESSION sigma (centered, smoothed)" octave
-        # table -- see this file's module docstring for why these are
-        # realistic-scale targets, not literal corpus-replay inputs.
+        # Realistic sigma scales from measured sessions, not inputs to replay.
         (250.0, 0.081, "umik_woofer_250hz"),
         (16000.0, 0.018, "imm_tweeter_16khz"),
     ],
@@ -249,15 +203,10 @@ def test_compute_sigma_corpus_regression_anchor(center_hz, target_sigma_db, labe
     got = compute_sigma_curve(primary, valid_band_hz=valid_band, grid_hz=grid)
     assert got is not None
 
-    # Rigorous check: the module matches an independently-written
-    # reimplementation of its own documented formula, everywhere.
     expected = _hand_compute_sigma(curves, grid, valid_band)
     np.testing.assert_allclose(got, expected, rtol=1e-9, atol=1e-12)
 
-    # Loose check: the REPORT.md-seeded target is a realistic scale, not a
-    # literal replay -- mean-centering dilution shrinks the recovered
-    # value below the un-diluted target (never above), but not below half
-    # of it on this construction.
+    # Centering lowers the value below the target, but not below half of it here.
     assert 0.0 < got[idx] <= target_sigma_db, (
         f"{label}: {got[idx]} outside (0, {target_sigma_db}]"
     )
@@ -269,17 +218,11 @@ def test_compute_sigma_corpus_regression_anchor(center_hz, target_sigma_db, labe
 
 
 def test_imm_3400hz_notch_uses_smoothed_sigma_never_raw_bin_spike():
-    """Regression pin for REPORT.md finding 2: a narrow (~100 Hz),
-    mic-intrinsic-shaped notch whose exact center wanders a few Hz between
-    occurrences produces a RAW-bin sigma spike (REPORT.md observed
-    0.74-1.19 dB there) -- but compute_sigma_curve must report the
-    SMOOTHED value, which REPORT.md pins at <=0.485 dB ("compute
-    repeatability limits from SMOOTHED sigma(f), never raw bins")."""
+    """A narrow notch whose center wanders a few Hz between occurrences makes a spike in raw-bin
+    sigma. The limit must come from the smoothed sigma."""
     grid = DEFAULT_ENVELOPE_GRID_HZ
-    # Literal, fixed wander centers (not derived from the grid) -- what
-    # matters is that the grid's nearest bin to 3.4 kHz sits on each
-    # notch's steep flank at a different offset per occurrence, which a
-    # grid-derived center would not reliably reproduce.
+    # Fixed centers, not taken from the grid, so the bin nearest 3.4 kHz sits on the steep flank
+    # of each notch at a different offset.
     wander_centers_hz = [3390.0, 3397.0, 3405.0]
 
     def notch(center_hz: float, depth_db: float = 12.0, width_hz: float = 100.0):
@@ -297,24 +240,15 @@ def test_imm_3400hz_notch_uses_smoothed_sigma_never_raw_bin_spike():
     idx = int(np.argmin(np.abs(grid - 3400.0)))
     assert got[idx] <= 0.485
 
-    # Prove this WOULD have failed the same bound on raw (unsmoothed)
-    # bins -- the smoothing step is load-bearing for the assertion above,
-    # not incidental.
+    # Raw bins would fail the same bound.
     mask = (grid >= valid_band[0]) & (grid <= valid_band[1])
     raw_centered = [c - np.mean(c[mask]) for c in curves]
     raw_sigma = np.std(np.stack(raw_centered), axis=0, ddof=1)
     assert raw_sigma[idx] > 0.485
 
 
-# --------------------------------------------------------------------------- #
-# repeatability_limit
-# --------------------------------------------------------------------------- #
-
-
 def test_repeatability_limit_none_sigma_is_all_zero():
-    """No evidence = no permission, never 'no constraint' -- a missing
-    sigma (fewer than 2 occurrences) must never be treated as an
-    unconstrained pass-through."""
+    """No evidence means no permission, never "no constraint"."""
     zero = repeatability_limit(None, tier="reference")
     assert np.all(zero == 0.0)
     assert zero.shape == DEFAULT_ENVELOPE_GRID_HZ.shape
@@ -339,11 +273,6 @@ def test_repeatability_limit_rejects_unknown_tier():
         repeatability_limit(None, tier="bogus")
 
 
-# --------------------------------------------------------------------------- #
-# mic_trust_limit
-# --------------------------------------------------------------------------- #
-
-
 @pytest.mark.parametrize("tier", MIC_TIERS)
 def test_mic_trust_limit_taper_monotone_non_increasing(tier):
     curve = mic_trust_limit(DEFAULT_ENVELOPE_GRID_HZ, tier=tier)
@@ -353,9 +282,7 @@ def test_mic_trust_limit_taper_monotone_non_increasing(tier):
 
 
 def test_mic_trust_limit_phone_is_conservative_vs_every_other_tier():
-    """phone is the most conservative mic tier -- 'absent'/unknown mic
-    information (mic_tier_for_model(None) -> 'phone') must never trust
-    more than a tier we have real pedigree for."""
+    """An unknown mic maps to ``phone``, so that tier must never trust more than a known one."""
     grid = DEFAULT_ENVELOPE_GRID_HZ
     phone = mic_trust_limit(grid, tier="phone")
     for tier in MIC_TIERS:
@@ -373,13 +300,8 @@ def test_mic_trust_limit_rejects_unknown_tier():
 @pytest.mark.parametrize(
     "tier,full_to_hz,taper_zero_hz",
     [
-        # 2026-08-29 horn-droop correction ruling: reference widens from
-        # 8 k/16 k to 12 k/20 k so the allowance stays full through the
-        # horn's measured droop and only backs off past the tweeter's own
-        # beaming onset (docs/active-speaker-tuning-layers-design.md,
-        # "Cold-start priors"). Consumer/phone are the unchanged pre-ruling
-        # design-doc rows -- parametrized here too so a retune of either
-        # cannot slip through unnoticed.
+        # Full trust through the horn's measured droop, then back off past the tweeter's own
+        # beaming onset.
         ("reference", 12_000.0, 20_000.0),
         ("consumer", 6_000.0, 12_000.0),
         ("phone", 3_000.0, 8_000.0),
@@ -388,7 +310,6 @@ def test_mic_trust_limit_rejects_unknown_tier():
 def test_mic_trust_limit_pins_full_to_and_taper_zero_hz_by_tier(
     tier, full_to_hz, taper_zero_hz
 ):
-    """Pins ``_MIC_TRUST_TABLE_HZ``'s actual per-tier breakpoints in Hz."""
     freqs_hz = np.array(
         [full_to_hz, math.sqrt(full_to_hz * taper_zero_hz), taper_zero_hz]
     )
@@ -398,15 +319,8 @@ def test_mic_trust_limit_pins_full_to_and_taper_zero_hz_by_tier(
     assert curve[2] == pytest.approx(0.0, abs=1e-9)
 
 
-# --------------------------------------------------------------------------- #
-# compose_envelope
-# --------------------------------------------------------------------------- #
-
-
 def _zero_sigma_primary(role: str, freqs_hz: np.ndarray = _NATIVE_FREQS_HZ) -> DriverResponse:
-    """3 bit-identical occurrences -> sigma ~ 0 everywhere, so
-    repeatability_limit saturates at the sentinel and doesn't mask the
-    mic_trust / class_prior shapes under test."""
+    """Three identical occurrences, so repeatability saturates and does not mask the other terms."""
     flat = _flat(0.0, freqs_hz=freqs_hz)
     return _with_occurrences(role, [flat, flat.copy(), flat.copy()], freqs_hz=freqs_hz)
 
@@ -425,15 +339,14 @@ def test_compose_envelope_out_of_band_bins_are_zero_fixed_reason_and_win_over_ar
     below_excited = grid < 2000.0
     above_excited = grid > 18000.0
     out_of_band = below_excited | above_excited
-    assert out_of_band.any()  # sanity: the fixture actually has OOB bins
+    assert out_of_band.any()
     assert np.all(curve.allowed_depth_db[out_of_band] == 0.0)
     for i in np.where(out_of_band)[0]:
         assert curve.reason[i] == ReasonCode.OUT_OF_BAND
 
 
 def test_compose_envelope_out_of_band_respects_conservative_validity_floor():
-    """The in-band region also excludes bins below the WORST (highest)
-    validity_floor_hz across primary + repeats, not the best."""
+    """The highest validity floor of the primary and its repeats governs."""
     grid = DEFAULT_ENVELOPE_GRID_HZ
     flat = _flat(0.0, freqs_hz=grid)
     lenient = _driver_response("woofer", flat, freqs_hz=grid, validity_floor_hz=150.0)
@@ -448,9 +361,6 @@ def test_compose_envelope_out_of_band_respects_conservative_validity_floor():
         mic_tier="reference",
         grid_hz=grid,
     )
-    # Between the two floors (150-400 Hz): OUT_OF_BAND despite being
-    # inside excited_band_hz, because the worst occurrence's floor (400)
-    # governs.
     between = (grid >= 150.0) & (grid < 400.0)
     assert between.any()
     for i in np.where(between)[0]:
@@ -459,9 +369,7 @@ def test_compose_envelope_out_of_band_respects_conservative_validity_floor():
 
 
 def test_compose_envelope_all_floors_none_is_entirely_out_of_band():
-    """No occurrence has a validity floor at all -- no gating evidence
-    anywhere means no in-band claim anywhere (same doctrine as
-    sigma_db=None -> all-zero repeatability)."""
+    """No validity floor means no gating evidence, so there is no in-band claim."""
     grid = DEFAULT_ENVELOPE_GRID_HZ
     flat = _flat(0.0, freqs_hz=grid)
     repeat = _driver_response("woofer", flat, freqs_hz=grid, validity_floor_hz=None)
@@ -479,10 +387,8 @@ def test_compose_envelope_all_floors_none_is_entirely_out_of_band():
 
 
 def test_compose_envelope_fitted_reason_when_no_term_binds():
-    """Deep inside every term's flat/unconstrained region, the winning
-    value equals the sentinel -- the honest reason is FITTED, not
-    whichever term happened to tie for the win (argmin's first-index
-    tie-break would otherwise always blame mic-tier)."""
+    """On a tie argmin takes the first term, so it would always blame the mic tier. The honest
+    reason is FITTED."""
     grid = DEFAULT_ENVELOPE_GRID_HZ
     primary = _zero_sigma_primary("tweeter", freqs_hz=grid)
     curve = compose_envelope(
@@ -513,14 +419,8 @@ def test_compose_envelope_reports_limiting_term_reason_outside_flat_region():
 
 
 def test_compose_envelope_allowed_depth_bounded_by_every_smoothed_term():
-    """allowed_depth_db <= every term, everywhere -- compared against each
-    term's OWN independently-smoothed curve, not its raw curve.
-    allowed_depth_db is itself ladder-smoothed once more after the min()
-    (design doc: 'so term handoffs have no cliffs'); smoothing is a
-    non-negative weighted average, so if min_curve(j) <= term_k(j) for
-    every j (true by definition of min), then
-    smooth(min_curve)(i) <= smooth(term_k)(i) for every i too (averaging
-    preserves a pointwise <= ordering)."""
+    """``allowed_depth_db`` is smoothed after the min(), so each term is smoothed before the
+    comparison. Smoothing is a non-negative weighted average, so it keeps a pointwise <= order."""
     grid = DEFAULT_ENVELOPE_GRID_HZ
     primary = _zero_sigma_primary("tweeter", freqs_hz=grid)
     for tier in MIC_TIERS:
@@ -537,14 +437,9 @@ def test_compose_envelope_allowed_depth_bounded_by_every_smoothed_term():
                 assert np.all(curve.allowed_depth_db <= smoothed_term + 1e-9)
 
 
-# --------------------------------------------------------------------------- #
-# A term's EXACT zero is a hard boundary, like OUT_OF_BAND (issue #1752)
-# --------------------------------------------------------------------------- #
-
-
 @pytest.mark.parametrize("tier", MIC_TIERS)
 def test_compose_envelope_zeroes_where_mic_trust_reaches_exactly_zero(tier):
-    """#1752: no allowed depth survives past a term's own exact zero."""
+    """A term's exact zero is a hard boundary, like OUT_OF_BAND (#1752)."""
     grid = DEFAULT_ENVELOPE_GRID_HZ
     primary = _zero_sigma_primary("tweeter", freqs_hz=grid)
     curve = compose_envelope(
@@ -557,16 +452,13 @@ def test_compose_envelope_zeroes_where_mic_trust_reaches_exactly_zero(tier):
     mic_trust = curve.terms[ReasonCode.LIMITED_BY_MIC_TIER]
     zero_bins = mic_trust <= 0.0
     assert zero_bins.any(), "fixture must reach the taper zero on this grid"
-    # Exactly 0 — not "small", not "close to".
     assert np.all(curve.allowed_depth_db[zero_bins] == 0.0)
-    # ...and there is still real permission just below the boundary, so this
-    # is a boundary assertion rather than an all-zero envelope trivially
-    # satisfying it.
+    # Permission just below the boundary, so an all-zero envelope cannot pass this test.
     assert curve.allowed_depth_db[~zero_bins].max() > 1.0
 
 
 def test_compose_envelope_still_smooths_inside_the_non_zero_region():
-    """Hardening the boundary must not introduce a cliff INSIDE the band."""
+    """The hard boundary must not put a cliff inside the band."""
     grid = DEFAULT_ENVELOPE_GRID_HZ
     primary = _zero_sigma_primary("tweeter", freqs_hz=grid)
     curve = compose_envelope(
@@ -583,9 +475,6 @@ def test_compose_envelope_still_smooths_inside_the_non_zero_region():
 
 
 def test_compose_envelope_out_of_band_treatment_is_unchanged_by_the_zero_rule():
-    """OUT_OF_BAND keeps its own behaviour: zeroed on both sides of the
-    smoothing pass, and still reported as ``OUT_OF_BAND`` rather than being
-    relabelled by the term-zero rule that now sits beside it."""
     grid = DEFAULT_ENVELOPE_GRID_HZ
     primary = _zero_sigma_primary("tweeter", freqs_hz=grid)
     curve = compose_envelope(
@@ -603,9 +492,7 @@ def test_compose_envelope_out_of_band_treatment_is_unchanged_by_the_zero_rule():
 
 
 def test_compose_envelope_no_evidence_sigma_is_all_zero_as_before():
-    """``sigma_db=None`` makes ``repeatability_limit`` an ALL-zero term, so
-    every bin is now a hard zero — which is exactly the all-zero envelope
-    that composition already produced (smoothing zeros yields zeros)."""
+    """``sigma_db=None`` makes ``repeatability_limit`` zero in every bin."""
     grid = DEFAULT_ENVELOPE_GRID_HZ
     primary = _zero_sigma_primary("tweeter", freqs_hz=grid)
     curve = compose_envelope(
@@ -636,10 +523,6 @@ def test_compose_envelope_n_repeats_and_sigma_reported():
 
 
 def test_compose_envelope_no_repeats_sigma_none_but_still_composes():
-    """A driver that never repeated (old-shaped program, or a
-    single-occurrence session) still gets a real envelope -- repeatability
-    just contributes zero everywhere (no evidence, no permission), it
-    does not crash composition."""
     grid = DEFAULT_ENVELOPE_GRID_HZ
     primary = _driver_response("woofer", _flat(0.0, freqs_hz=grid), freqs_hz=grid)
     curve = compose_envelope(
@@ -656,16 +539,8 @@ def test_compose_envelope_no_repeats_sigma_none_but_still_composes():
         assert curve.reason[i] == ReasonCode.LIMITED_BY_REPEATABILITY
 
 
-# --------------------------------------------------------------------------- #
-# compose_envelope -- sigma_db injection seam (review finding S1)
-# --------------------------------------------------------------------------- #
-
-
 def test_compose_envelope_caller_supplied_sigma_db_used_verbatim():
-    """sigma_db passed explicitly to compose_envelope must be used AS-IS
-    for the repeatability term, bypassing compute_sigma_curve entirely --
-    the seam PR-C's wiring layer uses to inject its own composed (floored,
-    N-gated) sigma."""
+    """The wiring layer injects its own floored, N-gated sigma through this argument."""
     grid = DEFAULT_ENVELOPE_GRID_HZ
     primary = _zero_sigma_primary("tweeter", freqs_hz=grid)  # internal sigma ~ 0 everywhere
     idx = int(np.argmin(np.abs(grid - 3000.0)))  # inside every flat/unconstrained region
@@ -677,8 +552,6 @@ def test_compose_envelope_caller_supplied_sigma_db_used_verbatim():
         driver_class="beryllium_diamond_dome",
         grid_hz=grid,
     )
-    # Same fixture/bin as test_compose_envelope_fitted_reason_when_no_term_binds:
-    # near-zero internal sigma means repeatability saturates, so nothing binds.
     assert default_curve.reason[idx] == ReasonCode.FITTED
 
     caller_sigma = np.full(grid.shape, 50.0)  # far past sigma_tolerable for every tier
@@ -690,30 +563,20 @@ def test_compose_envelope_caller_supplied_sigma_db_used_verbatim():
         grid_hz=grid,
         sigma_db=caller_sigma,
     )
-    # Recorded verbatim -- not the internally-computed near-zero value.
     assert explicit_curve.sigma_db is not None
     np.testing.assert_array_equal(explicit_curve.sigma_db, caller_sigma)
     assert not np.allclose(explicit_curve.sigma_db, default_curve.sigma_db)
 
-    # The (now loose) repeatability term binds where nothing bound before,
-    # so the two envelopes provably differ at this bin.
     assert explicit_curve.reason[idx] == ReasonCode.LIMITED_BY_REPEATABILITY
     assert explicit_curve.allowed_depth_db[idx] < default_curve.allowed_depth_db[idx]
 
-    # n_repeats is unaffected by which sigma source was used -- it always
-    # reports primary's own occurrence count.
+    # n_repeats is the primary's own occurrence count, whatever the sigma source.
     assert explicit_curve.n_repeats == default_curve.n_repeats == 2
 
 
 def test_compose_envelope_explicit_none_sigma_forces_all_zero_repeatability():
-    """Explicit sigma_db=None must force the SAME 'no evidence' contract as
-    compute_sigma_curve's own <2-occurrence guard, even when primary DOES
-    have real in-capture repeats -- e.g. PR-C's paired N>=3-for-both-
-    drivers gate deciding this driver's repeats don't count yet because its
-    partner hasn't repeated enough. n_repeats still reports the real
-    occurrence count, distinguishing this from an actually-unrepeated
-    capture (test_compose_envelope_no_repeats_sigma_none_but_still_composes,
-    where n_repeats == 0)."""
+    """The wiring layer passes None when the partner driver has not repeated enough. ``n_repeats``
+    still reports the real count."""
     grid = DEFAULT_ENVELOPE_GRID_HZ
     primary = _zero_sigma_primary("woofer", freqs_hz=grid)  # 2 real in-capture repeats
     curve = compose_envelope(
@@ -746,11 +609,7 @@ def test_compose_envelope_sigma_db_shape_mismatch_raises_value_error():
 
 
 def test_compose_envelope_sigma_db_wrong_type_raises_type_error():
-    """Belt-and-braces for the sigma_db: np.ndarray | None | object
-    signature: the `object` arm exists only so the module-private
-    _COMPUTE sentinel type-checks as a default value, not to accept
-    arbitrary types as real input -- anything that is neither the
-    sentinel, None, nor an ndarray is a caller bug, not a fourth state."""
+    """The ``object`` arm of the signature exists only for the private _COMPUTE sentinel."""
     grid = DEFAULT_ENVELOPE_GRID_HZ
     primary = _zero_sigma_primary("woofer", freqs_hz=grid)
     with pytest.raises(TypeError):
@@ -778,15 +637,8 @@ def test_compose_envelope_rejects_unknown_tier_and_class():
         )
 
 
-# --------------------------------------------------------------------------- #
-# vocabulary pins
-# --------------------------------------------------------------------------- #
-
-
 def test_reason_code_vocabulary_is_stable():
-    """Values are persisted/serialized surfaces once wired to UI (design
-    doc: 'every band emits a reason code'). Pin the exact strings so a
-    rename doesn't silently change what's on disk / in the API."""
+    """These strings are persisted and serialized, so a rename must be deliberate."""
     assert ReasonCode.FITTED == "envelope_fitted"
     assert ReasonCode.LIMITED_BY_MIC_TIER == "envelope_limited_by_mic_tier"
     assert ReasonCode.LIMITED_BY_REPEATABILITY == "envelope_limited_by_repeatability"
@@ -819,7 +671,7 @@ def test_default_envelope_grid_shape_and_range():
     assert grid.shape == (176,)
     assert grid[0] == pytest.approx(150.0)
     assert grid[-1] == pytest.approx(20_000.0)
-    assert np.all(np.diff(grid) > 0)  # strictly increasing
+    assert np.all(np.diff(grid) > 0)
 
 
 def test_envelope_term_and_curve_are_frozen_dataclasses():
@@ -838,15 +690,8 @@ def test_envelope_term_and_curve_are_frozen_dataclasses():
         curve.role = "tweeter"  # type: ignore[misc]
 
 
-# --------------------------------------------------------------------------- #
-# spatial_exclusion_limit -- interval rasterization (PR-6a)
-# --------------------------------------------------------------------------- #
-
-# An octave-spaced 3-bin grid, chosen so every cell edge is exactly a
-# geometric midpoint this test can write down: cells are
-#   1000 Hz -> [1000/sqrt2, 1414.214] = [707.107, 1414.214]
-#   2000 Hz -> [1414.214, 2828.427]
-#   4000 Hz -> [2828.427, 4000*sqrt2] = [2828.427, 5656.854]
+# Octave steps, so each cell edge is a geometric midpoint: 707.107, 1414.214, 2828.427 and
+# 5656.854 Hz.
 _COARSE_GRID_HZ = np.array([1000.0, 2000.0, 4000.0])
 _SQRT2 = float(np.sqrt(2.0))
 
@@ -858,7 +703,6 @@ def test_spatial_exclusion_limit_no_intervals_is_all_sentinel():
 
 
 def test_spatial_exclusion_limit_any_overlap_excludes_a_partly_covered_bin():
-    """The edge rule, on the case where the two candidate rules disagree."""
     both = spatial_exclusion_limit(_COARSE_GRID_HZ, ((1400.0, 1420.0),))
     assert list(both) == [0.0, 0.0, ENVELOPE_CEILING_SENTINEL_DB]
 
@@ -867,16 +711,14 @@ def test_spatial_exclusion_limit_any_overlap_excludes_a_partly_covered_bin():
         ENVELOPE_CEILING_SENTINEL_DB, ENVELOPE_CEILING_SENTINEL_DB, 0.0,
     ]
 
-    # The point-in-interval alternative this rule was chosen over: neither
-    # interval contains a single grid frequency.
+    # A point-in-interval rule would miss both: neither interval contains a grid frequency.
     for interval in ((1400.0, 1420.0), (2900.0, 3000.0)):
         assert not ((_COARSE_GRID_HZ >= interval[0])
                     & (_COARSE_GRID_HZ <= interval[1])).any()
 
 
 def test_spatial_exclusion_limit_outer_cell_edges_mirror_the_inner_half_step():
-    """The first and last bins have no neighbour on one side, so their outer
-    cell edge mirrors their own inner half-step: 1000/sqrt2 and 4000*sqrt2."""
+    """An outer bin has no neighbour on one side, so its outer edge mirrors its inner half-step."""
     lo_edge = 1000.0 / _SQRT2
     hi_edge = 4000.0 * _SQRT2
 
@@ -903,9 +745,7 @@ def test_spatial_exclusion_limit_intervals_off_the_grid_exclude_nothing():
 
 
 def test_spatial_exclusion_limit_unions_overlapping_and_unsorted_intervals():
-    """Two producers' intervals arrive already merged in production, but the
-    function must not depend on that: overlapping and out-of-order pairs
-    simply union."""
+    """In production the intervals arrive merged; the function must not depend on that."""
     unsorted_overlapping = spatial_exclusion_limit(
         _COARSE_GRID_HZ, ((2900.0, 3000.0), (1400.0, 1420.0), (2950.0, 3100.0)),
     )
@@ -913,8 +753,7 @@ def test_spatial_exclusion_limit_unions_overlapping_and_unsorted_intervals():
 
 
 def test_spatial_exclusion_limit_rejects_a_descending_interval():
-    """A reversed pair would intersect nothing and silently UNDER-exclude --
-    the unsafe direction -- so it raises instead of quietly passing."""
+    """A reversed pair would intersect nothing and exclude too little, the unsafe direction."""
     with pytest.raises(ValueError, match="descending"):
         spatial_exclusion_limit(_COARSE_GRID_HZ, ((2000.0, 1000.0),))
 
@@ -927,20 +766,13 @@ def test_spatial_exclusion_limit_single_bin_grid_reduces_to_containment():
     )
 
 
-# --------------------------------------------------------------------------- #
-# Position spread
-# --------------------------------------------------------------------------- #
-
-
 def _band(center_hz: float, sigma_db: float, *, f_lo=None, f_hi=None) -> BandSpread:
     return BandSpread(
         center_hz=center_hz,
         f_lo=center_hz / _SQRT2 if f_lo is None else f_lo,
         f_hi=center_hz * _SQRT2 if f_hi is None else f_hi,
         sigma_db=sigma_db,
-        # Deliberately huge: this term must never read max_sigma_db (the
-        # structure spread the null instruments own). If it ever did, every
-        # assertion below would collapse toward zero.
+        # Huge on purpose: this term must not read max_sigma_db, which the null instruments own.
         max_sigma_db=99.0,
         n_bins=100,
     )
@@ -961,9 +793,6 @@ def _compose(primary, **kwargs) -> EnvelopeCurve:
 
 
 def test_compose_envelope_absent_cloud_evidence_is_byte_identical():
-    """The additivity contract: omitted, ``None``, and empty all compose to
-    the pre-PR-6a curve exactly -- same numbers, same reasons, and a
-    ``terms`` mapping still holding exactly the two depth terms."""
     primary = _zero_sigma_primary("tweeter", freqs_hz=DEFAULT_ENVELOPE_GRID_HZ)
     baseline = _compose(primary)
     variants = (
@@ -983,10 +812,6 @@ def test_compose_envelope_absent_cloud_evidence_is_byte_identical():
 
 
 def test_compose_envelope_spatial_exclusion_hard_zeroes_and_names_itself():
-    """Excluded bins read EXACTLY 0.0 and report
-    ``LIMITED_BY_SPATIAL_EXCLUSION``; every OTHER bin is untouched, bit for
-    bit.
-    """
     grid = DEFAULT_ENVELOPE_GRID_HZ
     primary = _zero_sigma_primary("tweeter", freqs_hz=grid)
     curve = _compose(primary, excluded_bands_hz=((8000.0, 9500.0),))
@@ -1068,7 +893,7 @@ def test_position_spread_overlapping_bands_report_the_larger_error():
 
 
 def test_default_grid_step_pins_the_coarseness_the_edge_rule_is_about():
-    """Pins the grid coarseness that makes a partial-coverage rule necessary."""
+    """The grid is coarse enough that a partial-coverage rule matters."""
     grid = DEFAULT_ENVELOPE_GRID_HZ
     step_pct = float(grid[1] / grid[0] - 1.0) * 100.0
     assert step_pct == pytest.approx(2.8354, abs=0.0002)

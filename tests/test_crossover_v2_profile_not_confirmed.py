@@ -63,29 +63,19 @@ def _refused(*refusals: ProgramAdmissionRefusal) -> ProgramPlaybackRefused:
     return ProgramPlaybackRefused(_admission(*refusals))
 
 
-# --------------------------------------------------------------------------- #
-# defect 1 — the contract that had no test
-# --------------------------------------------------------------------------- #
-
-
 def _assert_household_copy(code: str, field: str, text: str) -> None:
     """One rendered string must be prose a household can read, never a slug."""
 
     where = f"{code}.{field}"
     assert text != code, f"{where} is the bare code"
     assert code not in text, f"{where} leaks its own code into its copy"
-    # A slug is lower_snake_case; household copy is prose. Any bare snake_case
-    # token is a leak of an internal identifier.
+    # A bare snake_case token is an internal identifier.
     leaked = re.findall(r"\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b", text)
     assert not leaked, f"{where} carries internal identifiers: {leaked}"
     assert text[0].isupper(), f"{where} does not start a sentence"
 
 
 def test_every_reason_renders_household_copy_never_a_bare_code():
-    """``crossover_v2_flow``'s §5.10 header states the contract in prose —
-    "never a bare code reaches the household; the envelope renders each through
-    its template copy" — and nothing asserted it."""
-
     assert REASON_REGISTRY, "the registry must not be empty"
     for code, spec in REASON_REGISTRY.items():
         assert spec.message, f"{code} renders no household copy"
@@ -93,9 +83,7 @@ def test_every_reason_renders_household_copy_never_a_bare_code():
         if spec.next_action is None:
             continue
         action = spec.next_action
-        # The action is a rendered control: its label is household copy, its id
-        # is internal, and its destination must be a same-origin management
-        # path (never an absolute URL the household could be walked off to).
+        # The label is household copy; the href must stay on the speaker's own pages.
         assert set(action) >= {"id", "label", "href"}, f"{code} action is incomplete"
         _assert_household_copy(code, "next_action.label", str(action["label"]))
         assert str(action["id"]), f"{code} action has no id"
@@ -110,9 +98,7 @@ def test_reasons_that_name_a_page_action_carry_one(code):
 
 
 def test_program_refusal_reaches_the_wizard_as_copy_not_a_slug():
-    """The observed leak. ``str(exc)`` is built from raw enum values at the
-    raise site; the wizard's capture status line echoes whatever this mapper
-    returns."""
+    """``str(exc)`` holds raw enum values, and the wizard shows what this mapper returns."""
 
     exc = _refused(ProgramAdmissionRefusal.MEASUREMENT_INPUTS_INVALID)
     assert str(exc) == "program re-admission refused: program_measurement_inputs_invalid"
@@ -140,23 +126,15 @@ def test_program_refusal_reaches_the_wizard_as_copy_not_a_slug():
     ],
 )
 def test_whole_program_family_is_mapped_at_the_wizard_boundary(exc, expected_code):
-    """Not just the refusal shape: every member of the family the session
-    runner classifies must also be mapped here, or the next one to fire leaks
-    its own programmer string."""
+    """The session runner classifies this whole family. A member that is not mapped here leaks
+    its programmer string."""
 
     assert refusal_envelope(exc)["code"] == expected_code
     assert expected_code in REASON_REGISTRY
 
 
 def test_non_program_exceptions_still_fall_through_unchanged():
-    """Scope guard: this fix must not swallow every other exception's message."""
-
     assert refusal_envelope(ValueError("device mismatch"))["error"] == "device mismatch"
-
-
-# --------------------------------------------------------------------------- #
-# defect 4 — classification collapse
-# --------------------------------------------------------------------------- #
 
 
 def test_classifier_preserves_refusal_identity_and_slugs():
@@ -174,8 +152,7 @@ def test_classifier_preserves_refusal_identity_and_slugs():
         "program_admission_refused", ("program_channel_peak_over_cap",)
     )
 
-    # A mixed refusal keeps the specific screen — the confirmation is the one
-    # the household can act on, and every other slug still rides out.
+    # A mixed refusal keeps the screen that the household can act on; every slug still goes out.
     mixed = classify_program_failure(_refused(
         ProgramAdmissionRefusal.CHANNEL_PEAK_OVER_CAP,
         ProgramAdmissionRefusal.MEASUREMENT_INPUTS_INVALID,
@@ -187,17 +164,16 @@ def test_classifier_preserves_refusal_identity_and_slugs():
 
 
 def test_classifier_returns_none_outside_the_program_family():
-    """"Not mine" must be distinguishable from "mine, program_unplayable" — the
-    capture mapper's fall-through depends on it."""
+    """The capture mapper's fall-through depends on "not mine" being distinct from
+    program_unplayable."""
 
     assert classify_program_failure(ValueError("device mismatch")) is None
     assert classify_program_failure(TimeoutError("read timed out")) is None
 
 
 def test_classifier_gives_a_wired_spl_ceiling_trip_its_own_code():
-    """A capture stop is outside the program family (it stops a TAKE, not an
-    admission), but a ceiling trip must not fall back to internal_error — the
-    household can act on this one by waiting for quiet."""
+    """An SPL ceiling trip stops a take, not an admission, so it is outside the program family.
+    The household can act on it (wait for quiet), so it must not become internal_error."""
     ceiling_trip = StimulusCaptureStopped(
         "spl_ceiling_exceeded", "measured above ceiling", PlaybackObservation(),
     )
@@ -205,7 +181,6 @@ def test_classifier_gives_a_wired_spl_ceiling_trip_its_own_code():
         REASON_SPL_CEILING_EXCEEDED, (),
     )
 
-    # Every other capture-stop code keeps today's behaviour.
     other_stop = StimulusCaptureStopped(
         "wired_capture_failed", "mic vanished", PlaybackObservation(),
     )
@@ -219,10 +194,7 @@ def test_classifier_preserves_typed_conditioning_slug():
     )
 
     exc = ConfiguredPathConditioningError("P below -12 dB for tweeter")
-    # NOT program_unplayable: that code's copy claims JTS "could not play the
-    # measurement signal within the speaker's safe limits", and the program
-    # played fine — the offline evidence math refused. The slug still rides out
-    # in the detail so the journal and state stay correlatable.
+    # Not program_unplayable: the program played, and the offline math refused the evidence.
     assert classify_program_failure(exc) == (
         REASON_PROTECTION_NOT_SEPARABLE, (ILL_CONDITIONED_PROTECTION_DEEMBEDDING,),
     )
@@ -230,7 +202,7 @@ def test_classifier_preserves_typed_conditioning_slug():
 
 
 def test_the_two_conditioning_branches_name_two_different_levers():
-    """#1820 again: a refusal must not send the household to a dead control."""
+    """A refusal must not send the household to a dead control (#1820)."""
     from jasper.audio_measurement.program_analysis import ConfiguredPathConditioningError
     from jasper.audio_measurement.program_analysis.model import (
         ILL_CONDITIONED_PROTECTION_DEEMBEDDING,
@@ -248,34 +220,17 @@ def test_the_two_conditioning_branches_name_two_different_levers():
 
     ratio_copy = REASON_REGISTRY[ratio_code].message
     floor_copy = REASON_REGISTRY[floor_code].message
-    # The dead lever must NOT appear on the branch it cannot move.
+    # The lever that cannot move the floor must not appear on its screen.
     assert "crossover frequency" in ratio_copy and "protection" in floor_copy
     assert "crossover frequency" not in floor_copy
 
 
 def test_the_flow_reason_code_is_the_admission_slug():
-    """The 1:1 that makes ``state["failure"]`` correlatable with the journal.
-    Pinned so the two vocabularies cannot drift apart silently."""
+    """Equal codes let ``state["failure"]`` match the journal."""
 
     assert REASON_PROGRAM_MEASUREMENT_INPUTS_INVALID == (
         ProgramAdmissionRefusal.MEASUREMENT_INPUTS_INVALID.value
     )
-
-
-# --------------------------------------------------------------------------- #
-# defect 2 — the banner that looped
-# --------------------------------------------------------------------------- #
-
-
-# --------------------------------------------------------------------------- #
-# the two states where "review and save" is the WRONG action (review round,
-# S2/S3)
-# --------------------------------------------------------------------------- #
-
-
-# --------------------------------------------------------------------------- #
-# #1821 — the pre-flight, end to end at session open
-# --------------------------------------------------------------------------- #
 
 
 def _profile(topology, *, saved_at: str = "2026-07-28T12:00:00Z"):
@@ -332,9 +287,8 @@ def session_open(monkeypatch, tmp_path):
 
     from jasper.active_speaker.measurement import active_driver_targets
 
-    # The REAL per-role target fingerprints — the same values
-    # ``compute_driver_safety_profile`` stores — so the confirmed case reaches the
-    # ceiling resolution instead of refusing on an invented fingerprint.
+    # The same target fingerprints that ``compute_driver_safety_profile`` stores, so the confirmed
+    # case does not refuse on an invented one.
     status = {
         "active": True,
         "setup": {"status": "ready"},
