@@ -221,8 +221,8 @@ def test_run_help_names_every_registry_pose_set(capsys):
 
 
 def test_express_gives_the_angle_reader_six_positions_and_the_fit_its_floor_at_the_mark() -> None:
-    """The fit's repeatability floor needs the mark twice, and six positions are the
-    fewest that the feature classifier reads (ADR-0435)."""
+    """The fit needs three sweeps per driver in one take, which only the mark has, and six
+    positions are the fewest that the feature classifier reads (ADR-0435)."""
     row = mp.run_preset("speaker", "baseline_express")
     mark, *spots = row.poses
 
@@ -568,8 +568,8 @@ _IN_ROOM = ("room_correction", "bass_extension")
     (None, True, mp.REGIME_SUMMED, ()),
 ])
 def test_a_purpose_row_declares_the_applied_layers_its_takes_clear(purpose, base, regime, cleared) -> None:
-    """A rear take plays bass and room off, and a rear pair take its parent's rear stage
-    too (ADR-0370, ADR-0386, ADR-0429, ADR-0436)."""
+    """A rear take plays with bass and room off, and a rear pair take with its parent's
+    rear stage off too (ADR-0370, ADR-0386, ADR-0429, ADR-0436)."""
     assert mp.cleared_layers(purpose, base=base, regime=regime) == cleared
 
 

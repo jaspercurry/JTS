@@ -617,7 +617,8 @@ def test_a_whole_walk_emits_only_the_allowed_verbs():
 
 
 def test_every_emitted_argv_is_one_the_adapter_actually_accepts():
-    """This module never imports the adapter."""
+    """`arm_walk` runs the adapter as a subprocess and never imports it, so the argv is
+    a contract."""
     recorded: list[list[str]] = []
 
     def fake_run(argv, **_):

@@ -1879,8 +1879,8 @@ def test_diagnostic_summary_alignment_snr_trio_is_distinct_from_the_magnitude_on
 
 
 # `_driver_snr_block`'s six acoustic rows. Written out here, not imported, so that
-# a changed row fails instead of moving the ambient report with it. #2613: a row
-# that only OVERLAPS the decision window was admitted to the veto.
+# a renamed row fails. Most moved edges do not fail. #2613: a row that only
+# OVERLAPS the decision window was admitted to the veto.
 _SNR_ROWS_HZ = (
     ("sub_bass", 20.0, 80.0),
     ("bass", 80.0, 160.0),
@@ -2631,8 +2631,8 @@ def _solve(
 
 def test_measure_level_solve_backs_off_in_a_quiet_room():
     """A quiet room meets the fit's SNR need below the flat capture target."""
-    # Fc 2000 Hz ⇒ overlap window [1000, 4000]: the woofer's `transition` band and
-    # the tweeter's `mid` band carry the alignment requirement.
+    # Fc 2000 Hz ⇒ overlap window [1000, 4000]: for both drivers the `mid` band carries
+    # the alignment requirement. The woofer's `transition` band ends at 1000 Hz.
     plan = _solve(_ambient(upper_bass=-62.0, transition=-64.0, mid=-70.0, treble=-78.0))
     for role in ("woofer", "tweeter"):
         solve = plan.role_solves[role]
@@ -4024,7 +4024,8 @@ def test_rate_mismatch_is_rejected():
 
 
 # The jts3 cdhorn MEASURE captures are gitignored, so this skips in CI. Root, skip
-# gate, sweep anchor and program parameters come from tests/_flat_lin_corpus.py.
+# gate, calibration sign and sweep anchor come from tests/_flat_lin_corpus.py. The
+# run-5 program parameters are written out here.
 
 # The tweeter trim from a wrong level-match frame, as the run-5 session stored it.
 # The fit frame on the same capture sets the two drivers 13.4440 dB apart.

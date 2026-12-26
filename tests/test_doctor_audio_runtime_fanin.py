@@ -377,9 +377,9 @@ def test_check_fanin_sched_policy(monkeypatch, policy, status, reason):
     assert (r.status, r.reason) == (status, reason)
 
 
-# Every OPEN snd-aloop substream must have a purpose registered by a constant that
-# owns part of the pair allocation. The guard covers fan-in's lanes and outputd's
-# passive content lane; the grouping ingress rides an SHM ring, not an aloop pair.
+# Every OPEN snd-aloop substream must have a purpose registered in `_ALOOP_LANES`,
+# fan-in's input lanes. outputd's content lane and the grouping ingress ride SHM
+# rings, not an aloop pair.
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _MODPROBE_CONF = _REPO_ROOT / "deploy" / "modprobe.d" / "snd-aloop.conf"
