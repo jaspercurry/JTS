@@ -1056,7 +1056,7 @@ async def test_a_termination_signal_runs_every_bridge_teardown_to_completion(
                     started.set()
                 await asyncio.Event().wait()
             finally:
-                await asyncio.sleep(0)  # an awaiting teardown, like StopNotify
+                await asyncio.sleep(0)  # a teardown that awaits
                 torn_down.append(name)
 
         return run

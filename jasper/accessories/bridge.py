@@ -880,9 +880,8 @@ async def _run_bridges(control_url: str, status_path: str = STATUS_PATH) -> None
         bridges[source] = functools.partial(adapter, link)
         details[source] = link.register
     # Cancel on the signal: every pair/forget try-restarts this unit, and the
-    # bridges' cleanup (GATT StopNotify, the udev observer thread, evdev fds) only
-    # runs if asyncio unwinds them. NotImplementedError: not every loop carries
-    # signal handlers.
+    # bridges' cleanup (the udev observer thread, evdev fds) only runs if asyncio
+    # unwinds them. NotImplementedError: not every loop carries signal handlers.
     current = asyncio.current_task()
     loop = asyncio.get_running_loop()
     if current is not None:

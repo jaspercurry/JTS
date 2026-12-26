@@ -11,7 +11,7 @@ import threading
 from types import SimpleNamespace
 
 import pytest
-from dbus_next import Variant
+from dbus_next import Message, Variant
 
 from jasper.accessories import wiim_remote_mic
 from jasper.accessories.constants import WIIM_REMOTE_2_MIC_UDP_PORT
@@ -381,6 +381,7 @@ class _SubscriptionBus:
         self.device_path = device_path
         self.journal: list[str] = []
         self.handlers: dict = {}
+        self.message_handlers: list = []
         self._gone: asyncio.Future = asyncio.get_running_loop().create_future()
 
     async def connect(self):
@@ -388,6 +389,9 @@ class _SubscriptionBus:
 
     async def wait_for_disconnect(self) -> None:
         await self._gone
+
+    def add_message_handler(self, handler) -> None:
+        self.message_handlers.append(handler)
 
     async def call(self, _msg):
         return managed_reply(self.managed)
@@ -408,7 +412,7 @@ class _SubscriptionBus:
 
         return SimpleNamespace(get_interface={
             BLUEZ_GATT_CHARACTERISTIC_IFACE: SimpleNamespace(
-                call_start_notify=recorded("start_notify"), call_stop_notify=recorded("stop_notify")),
+                call_start_notify=recorded("start_notify")),
             BLUEZ_PROPERTIES_IFACE: SimpleNamespace(
                 on_properties_changed=lambda handler: self.handlers.__setitem__(path, handler)),
         }.__getitem__)
@@ -433,6 +437,13 @@ class _SubscriptionBus:
     def push_bus_loss(self) -> None:
         if not self._gone.done():
             self._gone.set_result(None)
+
+    def push_bluez_loss(self) -> None:
+        for handler in self.message_handlers:
+            handler(Message.new_signal(
+                "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameOwnerChanged",
+                "sss", ["org.bluez", ":1.7", ""],
+            ))
 
 
 def _subscription_harness(monkeypatch, broker_answer=None) -> tuple[_SubscriptionBus, _FakeSink]:
@@ -486,7 +497,7 @@ async def test_subscription_setup_failure_releases_acquired_resources(
     with pytest.raises(error):
         await _subscribe()
 
-    expected = ["start_notify", "stop_notify"] if stage == "reservation" else []
+    expected = ["start_notify"] if stage == "reservation" else []
     assert bus.journal == [*expected, "bus_disconnect"]
     assert sink.closed == (stage not in {"connect", "sink"})
 
@@ -522,7 +533,7 @@ async def test_a_subscription_streams_and_tears_down_with_or_without_the_reserva
 
     await _subscribed_until(bus, hold_then_drop)
 
-    assert bus.journal == ["start_notify", "ce_request", "stop_notify", "bus_disconnect"]
+    assert bus.journal == ["start_notify", "ce_request", "bus_disconnect"]
     assert (len(sink.frames), sink.closed) == (1, True)
     # No gap published the rate; the teardown did.
     assert event_field_maps(caplog, "wiim_remote_mic.stream_reset") == []
@@ -530,19 +541,23 @@ async def test_a_subscription_streams_and_tears_down_with_or_without_the_reserva
 
 
 @pytest.mark.parametrize(
-    ("lost", "connected_after"), [("remote", False), ("bus", None)],
+    ("lose", "connected_after"), [
+        (_SubscriptionBus.push_disconnect, False),
+        (_SubscriptionBus.push_bluez_loss, None),
+        (_SubscriptionBus.push_bus_loss, None),
+    ],
 )
 async def test_the_link_is_ready_from_notify_start_until_it_goes(
-    monkeypatch, lost, connected_after,
+    monkeypatch, lose, connected_after,
 ):
-    """Issue #3346: a sleeping remote reads disconnected. A dead bus (bluetoothd
-    restarted) says nothing about the remote."""
+    """Issue #3346: a sleeping remote reads disconnected. A dead bluetoothd or a
+    dead bus says nothing about the remote."""
     bus, sink = _subscription_harness(monkeypatch)
     link = MicLink()
     published: list[dict] = []
     link.register(lambda: published.append(dict(link.facts)))
 
-    await _subscribed_until(bus, bus.push_disconnect if lost == "remote" else bus.push_bus_loss, link)
+    await _subscribed_until(bus, lambda: lose(bus), link)
 
     assert published == [
         {"connected": True, "subscribed": True},
