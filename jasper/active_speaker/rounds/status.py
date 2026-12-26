@@ -350,9 +350,9 @@ class _Speaker:
 
     def next(self, mic: list[dict[str, str]], geometry: list[dict[str, str]]) -> list[dict[str, str]]:
         """The first call on each round that waits for its document, then the ``mic`` and ``geometry`` setup calls, then
-        a saved tune's ``apply``, then the call :func:`next_program_action` leads to. With no base, the first call says how one comes to
-        exist, and the setup calls come last: no run starts before the person has made one. Bass is designed on the
-        room's round, so the room row names it too while that round is bass's and bass is not applied.
+        a saved tune's ``apply``, then the call :func:`next_program_action` leads to. With no base, the first call says
+        how one comes to exist, and the setup calls come last: no run starts before the person has made one. Bass is
+        designed on the room's round, so the room row names it too while that round is bass's and bass is not applied.
         """
         bass = (self.rounds.get(PURPOSE_BASS) or {}).get("round_id") if not self.layers.get(PURPOSE_BASS) else None
         calls = [one for name, waiting in self._waiting().items()
