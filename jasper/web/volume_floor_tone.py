@@ -251,6 +251,9 @@ class VolumeFloorToneSession:
 
     def __init__(self) -> None:
         self._audition: _Audition | None = None
+        # Stops so far: one must also reach a start that waits for the last restore.
+        # See ADR-0368.
+        self._stops = 0
         # Keeps the CamillaDSP writes of an update apart from those of the restore.
         self._camilla_op = asyncio.Lock()
 
@@ -268,10 +271,13 @@ class VolumeFloorToneSession:
             }
         )
         floor_db = settings.volume_floor_db
+        stops = self._stops
         while (audition := self._audition) is not None:
             if audition.state == "playing":
                 return await self._update(audition, floor_db)
             await asyncio.sleep(VOLUME_FLOOR_TONE_POLL_S)
+            if self._stops != stops:
+                return _payload(floor_db=floor_db, status="stopped", active=False)
 
         audition = self._audition = _Audition(floor_db)
         task = audition.task = asyncio.create_task(
@@ -316,6 +322,7 @@ class VolumeFloorToneSession:
         return _playing(action="update", status="updated", floor_db=floor_db)
 
     async def stop(self, *, reason: str) -> dict[str, Any]:
+        self._stops += 1
         audition = self._audition
         status = "idle" if audition is None else "stopped"
         payload = {"ok": True, "active": False, "status": status, "reason": reason}

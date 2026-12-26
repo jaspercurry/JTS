@@ -15,6 +15,7 @@ from jasper.camilla import apply as dsp_apply
 from jasper.camilla.volume_owner import install_volume_owner
 from jasper.web import volume_floor_tone
 
+from ._async_wait import wait_until
 from ._log_events import event_field_maps
 from .volume_coordinator_fixtures import _FakeCamilla
 
@@ -98,6 +99,44 @@ async def test_a_start_whose_unmute_fails_fails_the_start(audition, caplog):
     assert event_field_maps(caplog, "volume.main_mute", context=context) == [
         {"muted": "false", "context": context, "result": "failed"},
     ]
+
+
+async def test_a_stop_reaches_a_start_that_waits_for_the_last_restore(audition):
+    session, camilla, _owner = audition
+    await _start(session, camilla)
+    first_stop = asyncio.create_task(session.stop(reason="stop"))
+    waiting = asyncio.create_task(_start(session, camilla))
+    await asyncio.sleep(0)
+
+    await session.stop(reason="pagehide")
+
+    assert (await asyncio.wait_for(waiting, timeout=5.0))["status"] == "stopped"
+    assert (await first_stop)["status"] == "stopped"
+    assert len(FakePlayer.started) == 1
+    assert await camilla.get_volume_db() == pytest.approx(HOUSEHOLD_DB)
+
+
+async def test_a_cancelled_stop_does_not_cut_the_restore_short(audition):
+    """``run_async`` cancels a stop request that takes 60 s."""
+    session, camilla, _owner = audition
+    await _start(session, camilla)
+    stop = asyncio.create_task(session.stop(reason="stop"))
+    write_fader = camilla.set_volume_db
+
+    async def cancel_the_stop(db: float, *, best_effort: bool = False) -> bool:
+        stop.cancel()
+        await asyncio.sleep(0.01)
+        return await write_fader(db, best_effort=best_effort)
+
+    camilla.set_volume_db = cancel_the_stop
+    with pytest.raises(asyncio.CancelledError):
+        await stop
+
+    await wait_until(
+        lambda: flock_held(dsp_apply.CANONICAL_DSP_WRITER_LOCK_PATH, missing=False) is False,
+        timeout=5.0,
+    )
+    assert await camilla.get_volume_db() == pytest.approx(HOUSEHOLD_DB)
 
 
 @pytest.mark.parametrize("failure", ["refused", "cancelled"])
