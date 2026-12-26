@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import subprocess
 from dataclasses import dataclass, replace
 from typing import Any
@@ -74,6 +75,8 @@ def _parse_grouping_optional_fields(body: dict[str, Any]) -> _GroupingOptionalFi
             continue
         try:
             parsed[key] = caster(body[key])
+            if not math.isfinite(parsed[key]):
+                raise ValueError("not finite")
         except (OverflowError, TypeError, ValueError):
             raise Refused(error)
 
