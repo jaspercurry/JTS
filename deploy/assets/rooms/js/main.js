@@ -135,7 +135,7 @@ function selfBody(self) {
 
 function peerRow(peer) {
   const p = peer || {};
-  const label = p.room || p.name || "(unnamed)";
+  const label = [p.name, p.room].filter(Boolean).join(" · ") || "(unnamed)";
   const addr = p.address || "?";
   const href = safeHttpUrl(p.system_url);
 
@@ -540,7 +540,7 @@ function makeBondCard() {
       if (data && data.ok) {
         status.textContent = data.unconfirmed
           ? "This speaker plays on its own again. " + data.unconfirmed +
-            " did not confirm: open its Stereo pair page and dissolve the group there too."
+            " did not confirm. If its Stereo pair page still shows a group, dissolve it there too."
           : "Pair dissolved.";
         setTimeout(refresh, 1200);
       }

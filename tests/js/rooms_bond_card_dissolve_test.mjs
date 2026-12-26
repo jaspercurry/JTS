@@ -148,6 +148,13 @@ assert.deepEqual(picker.children.map((el) => el.value ?? el.attributes.value),
   ["192.168.1.20", DEN.address]);
 assert.equal(picker.value, DEN.address);
 
+// Two speakers in one room stay apart in the list.
+const room = "Living Room";
+await poll(solo({ ...DEN, room }, { address: "192.168.1.20", name: "Attic", room }));
+const labels = find(appRoot, (el) => el.className === "room-row__name").map((el) => el.textContent);
+assert.equal(new Set(labels).size, 2);
+assert.ok(labels.every((label) => label.includes(room)));
+
 // The result of an action stays on the page when the poll shows the new pair state.
 const result = byClass("bond-status");
 await button("Create stereo pair").fire("click");
