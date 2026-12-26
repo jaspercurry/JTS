@@ -203,7 +203,7 @@ fn run_alsa(
     // A missing AEC consumer must degrade that consumer, never stop the speaker from
     // reaching READY.
     let mut ref_outputs = ReferenceSideOutputs::new(config, shutdown, Arc::clone(state));
-    state.set_negotiated(sink.content_negotiated, sink.dac_negotiated);
+    state.set_negotiated(sink.dac_negotiated);
     // Readback-verified: `dac.format` now reports what is running, not the declaration.
     state.set_dac_format(sink.dac_format());
     state.set_dac_channels(sink.dac_negotiated.channels);

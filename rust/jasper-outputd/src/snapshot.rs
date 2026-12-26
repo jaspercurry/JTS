@@ -66,16 +66,8 @@ impl OutputdState {
         let mut content = json!({
             "source": self.content_source(),
             "format": CONTENT_FORMAT.as_str(),
-            "period_frames": self.content_period_frames,
-            // Period-sized: outputd opens no content PCM. The ring's true
-            // capacity is `content.ring`.
-            "buffer_frames": self.content_buffer_frames,
-            "frames_read": self.content_frames_read,
-            "empty_periods": self.content_empty_period_count,
             "consecutive_empty_periods": self.content_consecutive_empty_periods,
             "deaf": self.content_deaf,
-            "partial_periods": self.content_partial_period_count,
-            "eagain_count": self.content_eagain_count,
         });
         if self.shm_ring_path.is_some() {
             let ring = self.shm_ring.read();

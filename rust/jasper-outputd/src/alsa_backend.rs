@@ -65,10 +65,6 @@ pub struct NegotiatedPcm {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct IoCounters {
-    pub content_frames_read: u64,
-    pub content_empty_period_count: u64,
-    pub content_partial_period_count: u64,
-    pub content_eagain_count: u64,
     pub dac_frames_written: u64,
     pub dac_xrun_count: u64,
 }
@@ -76,8 +72,6 @@ pub struct IoCounters {
 pub struct AlsaBackend {
     dac: PCM,
     pub dac_pcm: String,
-    /// Stand-in geometry for the content hop; see `synthetic_content_negotiated`.
-    pub content_negotiated: NegotiatedPcm,
     pub dac_negotiated: NegotiatedPcm,
     counters: IoCounters,
     /// JASPER_OUTPUTD_ACTIVE_CHANNELS sets the lane width; reference/chip-ref stays stereo.
@@ -109,21 +103,8 @@ fn final_sink_startup<T>(result: Result<T>) -> Result<T> {
     result.context(FinalSinkStartupConfigError)
 }
 
-/// Keeps `/state`'s `content` shape although no content PCM is opened.
-/// `buffer_frames = period_frames` is a stand-in, **NOT** a jitter buffer: the ring's
-/// real capacity is `content.ring.capacity_frames`, which jasper-doctor validates.
-fn synthetic_content_negotiated(config: &Config) -> NegotiatedPcm {
-    NegotiatedPcm {
-        sample_rate: config.sample_rate,
-        channels: u32::from(config.content_channels),
-        period_frames: config.period_frames,
-        buffer_frames: config.period_frames,
-    }
-}
-
 impl AlsaBackend {
     pub fn new(config: &Config) -> Result<Self> {
-        let content_negotiated = synthetic_content_negotiated(config);
         let dac = final_sink_startup(
             PCM::new(&config.dac_pcm, Direction::Playback, false)
                 .with_context(|| format!("opening outputd DAC PCM {}", config.dac_pcm)),
@@ -147,14 +128,12 @@ impl AlsaBackend {
         // `format=` is the DAC edge, `content_format=` the ring's wire. Operators and
         // journal-grep recipes read these keys; keep them stable.
         log::info!(
-            "event=outputd.alsa.opened content_source=shm_ring content_format={} dac_pcm={} channels={} dac_channels={} sample_rate={} content_period_frames={} content_buffer_frames={} dac_period_frames={} dac_buffer_frames={} format={}",
+            "event=outputd.alsa.opened content_source=shm_ring content_format={} dac_pcm={} channels={} dac_channels={} sample_rate={} dac_period_frames={} dac_buffer_frames={} format={}",
             CONTENT_FORMAT.as_str(),
             config.dac_pcm,
             config.content_channels,
             dac_negotiated.channels,
             dac_negotiated.sample_rate,
-            content_negotiated.period_frames,
-            content_negotiated.buffer_frames,
             dac_negotiated.period_frames,
             dac_negotiated.buffer_frames,
             config.declared_dac_format.as_str()
@@ -163,7 +142,6 @@ impl AlsaBackend {
         Ok(Self {
             dac,
             dac_pcm: config.dac_pcm.clone(),
-            content_negotiated,
             dac_negotiated,
             counters: IoCounters::default(),
             content_channels: config.content_channels,

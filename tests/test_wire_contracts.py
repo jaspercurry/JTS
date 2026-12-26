@@ -232,6 +232,7 @@ STATUS_PATH_CONSUMERS: dict[str, dict[str, str]] = {
     "jasper/cli/doctor/audio_runtime_fanin.py": {"evidence.fanin_status": "fanin"},
     "jasper/cli/doctor/audio_runtime_outputd.py": {
         "evidence.outputd_status": "outputd",
+        "_outputd_status_payload": "outputd",
     },
     "jasper/cli/doctor/audio_runtime_ring.py": {"evidence.fanin_status": "fanin"},
     "jasper/cli/doctor/aec.py": {

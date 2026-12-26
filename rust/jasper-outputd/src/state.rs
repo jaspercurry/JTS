@@ -162,9 +162,7 @@ pub struct OutputdState {
     // (#3509).
     reference_udp_dropped_count: AtomicU64,
     sample_rate: AtomicU64,
-    content_period_frames: AtomicU64,
     dac_period_frames: AtomicU64,
-    content_buffer_frames: AtomicU64,
     dac_buffer_frames: AtomicU64,
     // Some iff the content source is the central ring.
     shm_ring_path: Option<String>,
@@ -220,14 +218,10 @@ pub struct OutputdState {
     // `chip_ref_frames_written` at the last estimator feed; decimates the per-write
     // ticks to ~1 Hz.
     sro_last_fed_chip_ref_frames: AtomicU64,
-    content_frames_read: AtomicU64,
-    content_empty_period_count: AtomicU64,
     // The live source's CURRENT run of zero-filled periods and the `ContentFill`
     // verdict on it; the cumulative counters cannot say "right now" (#3458).
     content_consecutive_empty_periods: AtomicU64,
     content_deaf: AtomicBool,
-    content_partial_period_count: AtomicU64,
-    content_eagain_count: AtomicU64,
     dac_frames_written: AtomicU64,
     dac_xrun_count: AtomicU64,
     last_dac_xrun_ms: AtomicU64,
@@ -296,11 +290,7 @@ impl OutputdState {
             reference_udp_error_count: AtomicU64::new(0),
             reference_udp_dropped_count: AtomicU64::new(0),
             sample_rate: AtomicU64::new(config.sample_rate as u64),
-            content_period_frames: AtomicU64::new(config.period_frames as u64),
             dac_period_frames: AtomicU64::new(config.period_frames as u64),
-            // The period, as `set_negotiated` installs at open: outputd opens no
-            // content PCM (ADR-0100). The real depth is `content.ring.capacity_frames`.
-            content_buffer_frames: AtomicU64::new(config.period_frames as u64),
             dac_buffer_frames: AtomicU64::new(config.dac_buffer_frames as u64),
             shm_ring_path: config.shm_ring.clone(),
             shm_ring: GaugeCell(Mutex::new(RingMetrics {
@@ -345,12 +335,8 @@ impl OutputdState {
             sro_estimator: Mutex::new(SroEstimator::new()),
             sro_estimator_lock_skips: AtomicU64::new(0),
             sro_last_fed_chip_ref_frames: AtomicU64::new(0),
-            content_frames_read: AtomicU64::new(0),
-            content_empty_period_count: AtomicU64::new(0),
             content_consecutive_empty_periods: AtomicU64::new(0),
             content_deaf: AtomicBool::new(false),
-            content_partial_period_count: AtomicU64::new(0),
-            content_eagain_count: AtomicU64::new(0),
             dac_frames_written: AtomicU64::new(0),
             dac_xrun_count: AtomicU64::new(0),
             last_dac_xrun_ms: AtomicU64::new(NEVER_MS),
@@ -386,15 +372,11 @@ impl OutputdState {
         Ok(tenths as f32 / 10.0)
     }
 
-    pub fn set_negotiated(&self, content: NegotiatedPcm, dac: NegotiatedPcm) {
+    pub fn set_negotiated(&self, dac: NegotiatedPcm) {
         self.sample_rate
             .store(dac.sample_rate as u64, Ordering::Relaxed);
-        self.content_period_frames
-            .store(content.period_frames as u64, Ordering::Relaxed);
         self.dac_period_frames
             .store(dac.period_frames as u64, Ordering::Relaxed);
-        self.content_buffer_frames
-            .store(content.buffer_frames as u64, Ordering::Relaxed);
         self.dac_buffer_frames
             .store(dac.buffer_frames as u64, Ordering::Relaxed);
     }
@@ -411,14 +393,6 @@ impl OutputdState {
 
     pub fn mark_period(&self, counters: IoCounters, reference_sequence: u64, clipped_samples: u32) {
         let uptime_ms = self.uptime_ms();
-        self.content_frames_read
-            .store(counters.content_frames_read, Ordering::Relaxed);
-        self.content_empty_period_count
-            .store(counters.content_empty_period_count, Ordering::Relaxed);
-        self.content_partial_period_count
-            .store(counters.content_partial_period_count, Ordering::Relaxed);
-        self.content_eagain_count
-            .store(counters.content_eagain_count, Ordering::Relaxed);
         self.dac_frames_written
             .store(counters.dac_frames_written, Ordering::Relaxed);
         let previous_dac_xruns = self
@@ -853,11 +827,7 @@ pub(crate) mod tests {
             state.set_dac_channels(4);
             state.mark_period(
                 IoCounters {
-                    content_frames_read: 8192,
                     dac_frames_written: 12288,
-                    content_empty_period_count: 3,
-                    content_partial_period_count: 5,
-                    content_eagain_count: 7,
                     dac_xrun_count: 13,
                 },
                 41,

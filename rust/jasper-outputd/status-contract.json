@@ -1,15 +1,9 @@
 {
   "backend": "string",
   "content": {
-    "buffer_frames": "number",
     "consecutive_empty_periods": "number",
     "deaf": "bool",
-    "eagain_count": "number",
-    "empty_periods": "number",
     "format": "string",
-    "frames_read": "number",
-    "partial_periods": "number",
-    "period_frames": "number",
     "ring": {
       "capacity_frames": "number",
       "slot_frames": "number",
