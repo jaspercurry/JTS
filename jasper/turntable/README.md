@@ -75,9 +75,11 @@ degrees; never aim for it. No flag, variable or setting widens the limit. It is 
 constant, `TRAVEL_ENVELOPE_DEGREES`, and only the owner approves a change to it.
 
 `left` and `right` read the offset, work out where the move ends, and refuse a move
-that ends outside. From outside the limit, one move is allowed: it must stay on the
-same side of the zero and end nearer to it. A larger move would swing through and
-out on the other side. `home` and `stop` are not limited.
+that ends outside. From outside the limit, a move may end inside the limit (it can
+cross the zero), or on the same side of the zero and nearer to it. The largest move
+back is the present offset (without its sign) plus 45 degrees. A larger one would
+swing through and out on the other side, and is refused. `home` and `stop` are not
+limited.
 
 The limit counts from the believed zero. It stops a wrong command, not a wrong zero.
 
