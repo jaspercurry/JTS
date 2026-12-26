@@ -654,20 +654,27 @@ def test_rounds_lists_one_short_row_per_banked_round(tmp_path, monkeypatch, caps
 
 
 def _setup_words(entry: dict[str, Any]) -> list[str]:
-    """A setup call's words, after it runs through ``jts-tune``'s parser (a ``--help`` call exits 0) with a number
-    for each one the person measures."""
+    """A setup call's words, after it runs through ``jts-tune``'s parser with a number for each one the person
+    measures."""
     words = ["1" if word in ("<m>", "<mm>", "<degrees>") else word for word in _local(entry["call"])]
-    try:
-        tune.build_parser().parse_args(words)
-    except SystemExit as exc:
-        assert exc.code == 0 and words[-1] == "--help"
+    tune.build_parser().parse_args(words)
     return words[:3]
+
+
+def _flags(entry: dict[str, Any]) -> set[str]:
+    return {word for word in _local(entry["call"]) if word.startswith("--")}
+
+
+#: The surfaces an echo comes from: a gate counts only the declared ones.
+_SURFACE_FLAGS = {"--ceiling-height-m", "--side-wall-m", "--cabinet-back-wall-mm"}
+_PLACEMENT_FLAGS = {"--speaker-height-m", "--mic-height-m", "--distance-m"}
 
 
 @pytest.mark.parametrize("cabinet", [None, DeclaredGeometry(cabinet_depth_m=0.22)])
 def test_with_no_microphone_facts_the_setup_calls_come_first_and_say_what_the_person_gives(
         tmp_path, monkeypatch, capsys, cabinet):
-    """The page declares the cabinet alone: a run still needs the heights and the distance."""
+    """The page declares the cabinet alone: a run still needs the heights and the distance, and the band is too good
+    without the walls."""
     _save_starting_tune(monkeypatch, mono_output_topology())
     _declare_setup(tmp_path, monkeypatch, mic=False, geometry=False)
     if cabinet:
@@ -678,6 +685,8 @@ def test_with_no_microphone_facts_the_setup_calls_come_first_and_say_what_the_pe
     assert answer["setup"] == {"mic": None, "geometry": "none"}
     assert [_setup_words(one) for one in answer["next"][:2]] == [["setup", "mic", "models"], ["setup", "geometry", "set"]]
     assert all(one["person"] for one in answer["next"][:2])
+    assert _flags(answer["next"][1]) == {*_PLACEMENT_FLAGS, *_SURFACE_FLAGS, "--toe-in-degrees",
+                                         *(() if cabinet else ("--cabinet-depth-mm",))}
     assert _local(answer["next"][2]["call"]) == STARTS["speaker"]
 
 
@@ -701,8 +710,8 @@ _CABINET_FLAGS = {"--cabinet-width-mm", "--cabinet-height-mm", "--cabinet-depth-
 
 @pytest.mark.parametrize("geometry, asked", [
     (_PLACED, set()),
-    (DeclaredGeometry(speaker_height_m=0.9, mic_height_m=0.9, distance_m=1.0), _CABINET_FLAGS),
-    (None, {"--speaker-height-m", "--mic-height-m", "--distance-m", *_CABINET_FLAGS}),
+    (DeclaredGeometry(speaker_height_m=0.9, mic_height_m=0.9, distance_m=1.0), {*_SURFACE_FLAGS, *_CABINET_FLAGS}),
+    (None, {*_PLACEMENT_FLAGS, *_SURFACE_FLAGS, *_CABINET_FLAGS}),
 ], ids=["all", "placement", "none"])
 def test_an_empty_rear_stage_asks_for_the_cabinet_before_its_recipe_and_the_mic_after(
         tmp_path, monkeypatch, capsys, geometry, asked):
@@ -719,7 +728,7 @@ def test_an_empty_rear_stage_asks_for_the_cabinet_before_its_recipe_and_the_mic_
 
     assert [_setup_words(one) for one in answer["next"]] == [
         *([["setup", "geometry", "set"]] if asked else []), ["fit", "rear", "--out"], ["setup", "mic", "models"]]
-    assert {word for word in _local(answer["next"][0]["call"]) if asked and word.startswith("--")} == asked
+    assert not asked or _flags(answer["next"][0]) == asked
 
 
 def test_with_both_declared_the_setup_key_is_small_and_next_is_the_run(capsys):

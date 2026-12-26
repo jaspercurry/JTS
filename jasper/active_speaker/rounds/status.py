@@ -23,8 +23,8 @@ from jasper.active_speaker.plan.programs import (
 )
 from jasper.active_speaker.plan.speaker_inputs import published_driver_caps
 from jasper.active_speaker.refusals import (
-    CABINET_SET, NEXT_CALLS, REASON_MEASURE_SPL_CALIBRATION_REQUIRED, REASON_SAVED_TUNE_UNAVAILABLE, SAVE_STARTING_TUNE,
-    SETUP_CALLS, SetupCall,
+    CABINET_WHY, GATE_WHY, NEXT_CALLS, REASON_MEASURE_SPL_CALIBRATION_REQUIRED, REASON_SAVED_TUNE_UNAVAILABLE,
+    SAVE_STARTING_TUNE, SETUP_CALLS, geometry_set,
 )
 from jasper.active_speaker.rounds.bank import RoundBankError, list_rounds, resolve_round
 from jasper.active_speaker.rounds.evidence.readers import (
@@ -46,9 +46,9 @@ from jasper.active_speaker.tune.bank import BankedCandidate, banked_candidates
 from jasper.active_speaker.tune.base import declared_layer_fingerprints, tuning_base
 from jasper.active_speaker.tune.notes import read_notes
 from jasper.active_speaker.tune.rear_recipe import DECLARED_INPUTS, REAR_BASIS_STALE, rear_basis_changes
-from jasper.active_speaker.tuning_calls import FIT_REAR, geometry_set_words, program_call, tune_call
+from jasper.active_speaker.tuning_calls import FIT_REAR, program_call, tune_call
 from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable, evidence_code, unavailable
-from jasper.audio_measurement.geometry.rig import DECLARED_GEOMETRY_UNREADABLE, PLACEMENT_FIELDS, load_declared_geometry
+from jasper.audio_measurement.geometry.rig import GATE_FIELDS, load_declared_geometry
 from jasper.audio_measurement.mic.household import (
     household_mic_path, household_sensitivity, read_household_mic, resolved_household_mic,
 )
@@ -113,8 +113,6 @@ def _setup(*, detail: bool, gated: bool, rear: bool) -> tuple[dict[str, Any], li
         declared = "none" if geometry is None or geometry.first_bounce_s() is None else "declared"
     except (OSError, ValueError, KeyError, TypeError):
         geometry, declared = None, "unreadable"
-    unplaced = {"unreadable": [DECLARED_GEOMETRY_UNREADABLE],
-                "none": ["declared_geometry_absent"] if gated else []}.get(declared, [])
     setup: dict[str, Any] = {
         "mic": None if household is None else {"model": household.model_key, "calibrated": found is not None,
                                                "sensitivity": sensitivity},
@@ -124,12 +122,10 @@ def _setup(*, detail: bool, gated: bool, rear: bool) -> tuple[dict[str, Any], li
         setup.update(mic_record=household.to_dict() if household else None,
                      calibration=found[1].public_metadata() if found else None,
                      geometry_facts=geometry.facts() if geometry else None)
-    asks = [SETUP_CALLS[code] for code in unplaced]
-    if rear and any(getattr(geometry, name, None) is None for name in DECLARED_INPUTS):
-        fields = [name for name in (*PLACEMENT_FIELDS, *DECLARED_INPUTS) if getattr(geometry, name, None) is None]
-        both = (CABINET_SET, *asks)
-        asks = [SetupCall(geometry_set_words(fields), "; ".join(one.why for one in both),
-                          "; ".join(str(one.person) for one in both))]
+    unmeasured = [name for name in (*GATE_FIELDS, *(DECLARED_INPUTS if rear else ())) if getattr(geometry, name, None) is None]
+    why = [*([CABINET_WHY] if rear and {*DECLARED_INPUTS} & {*unmeasured} else []),
+           *([GATE_WHY] if declared == "unreadable" or declared == "none" and gated else [])]
+    asks = [geometry_set(unmeasured, "; ".join(why))] if why else []
     mic_calls, geometry_calls = ([{
         "call": program_call(*ask.words, installed=True), "why": ask.why, **({"person": ask.person} if ask.person else {})}
         for ask in one] for one in ([SETUP_CALLS[code] for code in missing], asks))

@@ -34,7 +34,7 @@ def _given(args: argparse.Namespace) -> dict[str, float]:
     """The fields this call names, in metres and degrees."""
     values = {name: args.toe_in_degrees if name == "toe_in_degrees" else unit_pair_meters(
         args, name.removesuffix("_m"), metric=MILLIMETRES if flag.endswith("-mm") else METRES)
-        for name, (flag, _) in GEOMETRY_FLAGS.items()}
+        for name, (flag, *_) in GEOMETRY_FLAGS.items()}
     return {name: value for name, value in values.items() if value is not None}
 
 
@@ -79,20 +79,13 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     verbs = parser.add_subparsers(dest="setup_verb", required=True)
     set_parser = verbs.add_parser("set", help="store the flags given and keep every other stored field")
     set_parser.set_defaults(usage=set_parser.error)
-    add_unit_pair(set_parser, "speaker-height", label="speaker acoustic-centre height, from the floor")
-    add_unit_pair(set_parser, "mic-height", label="microphone capsule height, from the floor")
-    add_unit_pair(set_parser, "distance",
-                  label="horizontal distance from the speaker's acoustic centre to the microphone capsule")
-    add_unit_pair(set_parser, "ceiling-height", label="ceiling height (optional)")
-    add_unit_pair(set_parser, "cabinet-back-wall", metric=MILLIMETRES,
-                  label="perpendicular rear-panel centre to the wall behind the speaker (optional)")
-    add_unit_pair(set_parser, "cabinet-depth", metric=MILLIMETRES,
-                  label="rear-to-front panel centre distance (optional)")
-    add_unit_pair(set_parser, "cabinet-width", metric=MILLIMETRES, label="cabinet outside width (optional)")
-    add_unit_pair(set_parser, "cabinet-height", metric=MILLIMETRES, label="cabinet outside height (optional)")
-    set_parser.add_argument("--toe-in-degrees", type=float, default=None,
-                            help="angle from wall normal; 0 faces straight away (optional)")
-    add_unit_pair(set_parser, "side-wall", label="speaker to the nearest side wall (optional)")
+    for name, (flag, placeholder, what) in GEOMETRY_FLAGS.items():
+        label = what if name in PLACEMENT_FIELDS else f"{what} (optional)"
+        if placeholder == "<degrees>":
+            set_parser.add_argument(flag, type=float, default=None, help=label)
+        else:
+            add_unit_pair(set_parser, name.removesuffix("_m").replace("_", "-"), label=label,
+                          metric=MILLIMETRES if placeholder == "<mm>" else METRES)
     show_parser = verbs.add_parser("show", help="the stored declared rig geometry")
     for verb, function in ((set_parser, _cmd_set), (show_parser, _cmd_show)):
         verb.add_argument("--path", default=DEFAULT_PATH, help=f"the stored file (default: {DEFAULT_PATH})")

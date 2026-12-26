@@ -11,8 +11,8 @@ cabinet depth, nearest side wall, toe-in and, for a rear woofer, cabinet width
 and cabinet height. For a run at the mark, get also the speaker height, the
 microphone height, speaker to microphone and the ceiling height: its gate ends
 at the earliest declared bounce. A seat take has no gate and does not use them,
-so do not ask the owner of a normal speaker for them. A missing field is
-unknown, not zero, and it costs you trusted bandwidth.
+so do not ask the owner of a normal speaker for them. A missing wall is not
+counted (`not_counted`): the trusted band can then look better than it is.
 
 On an active speaker, ask for the driver facts only the person can read off
 a datasheet: the tweeter's type, the maker's minimum crossover and slope, each driver's

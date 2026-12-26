@@ -48,6 +48,8 @@ _RANGES = {
 
 #: The fields that place the speaker and the microphone: without all of them no first bounce is derived.
 PLACEMENT_FIELDS = ("speaker_height_m", "mic_height_m", "distance_m")
+#: Every field that the first bounce reads: a surface that is not declared has no bounce in it.
+GATE_FIELDS = (*PLACEMENT_FIELDS, "ceiling_height_m", "side_wall_m", "cabinet_back_wall_m", "cabinet_depth_m", "toe_in_degrees")
 
 #: The one code every reader reports an unreadable declaration under. See ADR-0388.
 DECLARED_GEOMETRY_UNREADABLE = "declared_geometry_unreadable"
@@ -224,8 +226,12 @@ class DeclaredGeometry:
         derived: dict[str, Any] = {} if bounce_s is None else {
             "first_bounce_ms": round(bounce_s * 1000, 3),
             "entanglement_floor_hz": round(f_entanglement_floor_hz(bounce_s), 1)}
+        walls = self.boundary_walls()[0]
+        front = walls.get("front")
+        if derived:
+            derived["not_counted"] = [surface for surface, at in (
+                ("ceiling", self.ceiling_height_m), ("back wall", front), ("side wall", walls.get("side"))) if at is None]
         if self.cabinet_back_wall_m is not None:
-            front = self.boundary_walls()[0].get("front")
             derived["front_panel_to_wall_m"] = None if front is None else round(front, 4)
         return {"declared": self.to_dict(), "derived_at_declared_distance": derived}
 

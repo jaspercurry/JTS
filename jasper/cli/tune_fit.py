@@ -31,7 +31,6 @@ from jasper.active_speaker.crossover.alignment_prescription import (
 from jasper.active_speaker.tune.section_rules import BlendPrescriptionRefused
 from jasper.active_speaker.crossover.blend_prescription import read_prescription_bytes
 from jasper.active_speaker.plan.vocabulary import POLARITY_INVERT, POLARITY_KEEP
-from jasper.active_speaker.refusals import CABINET_SET
 from jasper.active_speaker.declaration.commission_preset import resolve_commission_preset
 from jasper.active_speaker.declaration.crossover_preview import build_crossover_preview
 from jasper.active_speaker.crossover.corner_admissibility import recornered_preset
@@ -96,7 +95,7 @@ from jasper.active_speaker.drivers.round_fit import (
     briefed_fit, corner_tunes, corners, design_clouds, few_position_boosts, kept_driver_takes,
     solved_trims, take_fit_terms,
 )
-from jasper.active_speaker.tuning_calls import TUNE, geometry_set_words
+from jasper.active_speaker.tuning_calls import TUNE, geometry_person, geometry_set_words
 from jasper.audio_measurement.response.band_ladders import BASS_BANDS_HZ
 from jasper.audio_measurement.evidence_reasons import (
     REASON_UNREADABLE, REASON_UNWRITABLE, EvidenceUnavailable, is_available,
@@ -795,7 +794,7 @@ def _fit_rear(args: argparse.Namespace, raw_brief: Any) -> int:
     if not is_available(recipe):
         missing = recipe["detail"]["missing"]
         return failed(EXIT_REFUSED, recipe["reason"], f"declare {', '.join(missing)}: the recipe computes from them",
-                      code=recipe["reason"], evidence=recipe["detail"], person=CABINET_SET.person,
+                      code=recipe["reason"], evidence=recipe["detail"], person=geometry_person(missing),
                       next_call=(geometry_set_words(missing), "declares the cabinet; set keeps every other stored field"))
     base = _args_base(args)
     basis = recipe["basis"]
