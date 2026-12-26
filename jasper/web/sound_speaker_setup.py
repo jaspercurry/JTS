@@ -345,7 +345,13 @@ def update_setup(path: str, raw: Mapping[str, Any], *, camilla_factory) -> dict[
 
         # A form posts the fields a person changed, a cleared one as null; `jts-tune` can store others meanwhile.
         stored = _geometry_view(load_output_topology())["values"]
-        rig.DeclaredGeometry.from_dict({**stored, **raw}).save(rig.DEFAULT_PATH)
+        try:
+            rig.DeclaredGeometry.from_dict({**stored, **raw}).save(rig.DEFAULT_PATH)
+        except rig.GeometryFieldError as exc:
+            if exc.limits is None:
+                raise
+            lowest, highest = (limit * (1000 if exc.field in MILLIMETRE_FIELDS else 1) for limit in exc.limits)
+            raise ValueError(f"{GEOMETRY_FIELDS[exc.field]} must be from {lowest:g} to {highest:g}.") from exc
     elif path == "/setup/apply":
         from jasper.active_speaker.candidate_parts import candidate_from_design_draft  # lazy: graph compilation
 

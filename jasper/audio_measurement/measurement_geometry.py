@@ -33,16 +33,17 @@ MAX_DISTANCE_M = 3.0
 MAX_CEILING_M = 6.0
 MIN_WALL_M = 0.05
 MAX_WALL_M = 10.0
-#: A cabinet size typed in millimetres is refused here, not computed from.
+#: A cabinet size typed in the wrong unit is refused here, not computed from.
+MIN_CABINET_M = 0.05
 MAX_CABINET_M = 3.0
 
-#: Each field's lowest and highest value, and its unit; a cabinet size is also above 0.
+#: Each field's lowest and highest value, and its unit.
 _RANGES = {
     "speaker_height_m": (MIN_HEIGHT_M, MAX_HEIGHT_M, "m"), "mic_height_m": (MIN_HEIGHT_M, MAX_HEIGHT_M, "m"),
     "distance_m": (MIN_DISTANCE_M, MAX_DISTANCE_M, "m"), "ceiling_height_m": (MIN_HEIGHT_M, MAX_CEILING_M, "m"),
     "side_wall_m": (MIN_WALL_M, MAX_WALL_M, "m"), "cabinet_back_wall_m": (0.0, MAX_WALL_M, "m"),
-    "cabinet_depth_m": (0.0, MAX_CABINET_M, "m"), "cabinet_width_m": (0.0, MAX_CABINET_M, "m"),
-    "cabinet_height_m": (0.0, MAX_CABINET_M, "m"), "toe_in_degrees": (-90.0, 90.0, "degrees"),
+    "cabinet_depth_m": (MIN_CABINET_M, MAX_CABINET_M, "m"), "cabinet_width_m": (MIN_CABINET_M, MAX_CABINET_M, "m"),
+    "cabinet_height_m": (MIN_CABINET_M, MAX_CABINET_M, "m"), "toe_in_degrees": (-90.0, 90.0, "degrees"),
 }
 
 #: The fields that place the speaker and the microphone: without all of them no first bounce is derived.
@@ -63,9 +64,12 @@ _NULL_FLOOR_MAGNITUDE = 10.0 ** (BOUNDARY_PRIOR_NULL_FLOOR_DB / 20.0)
 
 
 class GeometryFieldError(ValueError):
-    def __init__(self, field: str, message: str, *, declared: Mapping[str, float] | None = None) -> None:
+    def __init__(self, field: str, message: str, *, declared: Mapping[str, float] | None = None,
+                 limits: tuple[float, float] | None = None) -> None:
         super().__init__(message)
         self.field = field
+        #: The lowest and highest value of the field, when the value is outside them.
+        self.limits = limits
         #: The refused file's values its fix declares again, so none is lost unseen (ADR-0388).
         self.declared = dict(declared or {})
 
@@ -76,7 +80,7 @@ def _require_range(name: str, value: object, lo: float, hi: float, unit: str) ->
         raise GeometryFieldError(name, f"{name} must be a finite number (got {value!r})")
     if not (lo <= number <= hi):
         raise GeometryFieldError(
-            name, f"{name} must be within [{lo:g}, {hi:g}] {unit} (got {number:g})"
+            name, f"{name} must be within [{lo:g}, {hi:g}] {unit} (got {number:g})", limits=(lo, hi)
         )
 
 
@@ -110,9 +114,6 @@ class DeclaredGeometry:
         for name, (lo, hi, unit) in _RANGES.items():
             if (value := getattr(self, name)) is not None:
                 _require_range(name, value, lo, hi, unit)
-        for name in ("cabinet_depth_m", "cabinet_width_m", "cabinet_height_m"):
-            if getattr(self, name) == 0.0:
-                raise GeometryFieldError(name, f"{name} must be positive")
         for name in ("speaker_height_m", "mic_height_m"):
             height = getattr(self, name)
             if self.ceiling_height_m is not None and height is not None and self.ceiling_height_m <= height:
