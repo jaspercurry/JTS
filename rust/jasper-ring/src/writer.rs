@@ -127,10 +127,6 @@ impl RingWriter {
         self.map.geometry
     }
 
-    pub fn write_seq(&self) -> u64 {
-        self.write_seq
-    }
-
     /// Publish exactly one slot from `payload` (`payload.len()` must equal
     /// [`Geometry::slot_bytes`]). ALWAYS returns within the bounded wait cap (see
     /// [`MAX_FULL_WAIT_TICKS`]), so the caller's watchdog stays fresh. On a dropped
@@ -261,10 +257,9 @@ impl RingWriter {
         self.map.reader_liveness(monotonic_ns())
     }
 
-    /// Test-only seam: pretend the reader's last `read_seq` advance happened
-    /// `elapsed_ns` ago, so a test in another crate can cross [`STUCK_READER_GRACE_NS`]
-    /// without a real wait.
-    #[doc(hidden)]
+    /// Pretend the reader's last `read_seq` advance happened `elapsed_ns` ago, so a test
+    /// in another crate can cross [`STUCK_READER_GRACE_NS`] without a real wait.
+    #[cfg(feature = "test-support")]
     pub fn set_read_seq_advance_age_for_test(&mut self, elapsed_ns: u64) {
         self.last_read_seq_advance_ns = monotonic_ns().saturating_sub(elapsed_ns);
     }
@@ -284,67 +279,8 @@ fn clamped_sleep(period_frames: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layout::SAMPLE_FORMAT_S16LE;
+    use crate::tests::{cleanup, proto_geometry, publish, tmp_ring_path};
     use crate::{RingReader, SlotRead};
-    use std::sync::atomic::AtomicU64;
-
-    static RING_TEST_SEQ: AtomicU64 = AtomicU64::new(0);
-
-    fn tmp_ring_path(tag: &str) -> String {
-        let dir = std::env::temp_dir().join(format!(
-            "jts-ring-writer-test-{}-{}-{}",
-            tag,
-            std::process::id(),
-            RING_TEST_SEQ.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir.join("program.ring").to_string_lossy().into_owned()
-    }
-
-    fn proto_geometry() -> Geometry {
-        Geometry {
-            rate: jasper_pcm::SAMPLE_RATE,
-            channels: 2,
-            sample_format: SAMPLE_FORMAT_S16LE,
-            period_frames: 128,
-            n_slots: 2,
-        }
-    }
-
-    fn publish(writer: &mut RingWriter, samples: &[i16]) -> PublishOutcome {
-        writer.publish_bytes(crate::i16_samples_as_bytes(samples))
-    }
-
-    fn cleanup(path: &str) {
-        let _ = std::fs::remove_file(path);
-        if let Some(parent) = std::path::Path::new(path).parent() {
-            let _ = std::fs::remove_dir(parent);
-        }
-    }
-
-    #[test]
-    fn writer_to_reader_roundtrips_payload() {
-        let path = tmp_ring_path("roundtrip");
-        let g = proto_geometry();
-        let mut writer = RingWriter::create_or_attach(&path, g).unwrap();
-        let mut reader = RingReader::create_or_attach(&path, g).unwrap();
-        // Prime the reader's heartbeat so the writer takes the publish path, not
-        // free-run.
-        let n = g.samples_per_slot();
-        let mut out = vec![0i16; n];
-        assert_eq!(reader.try_consume_slot(&mut out), SlotRead::Empty);
-
-        let payload: Vec<i16> = (0..n)
-            .map(|i| (i as i16).wrapping_mul(7).wrapping_sub(11))
-            .collect();
-        assert_eq!(publish(&mut writer, &payload), PublishOutcome::Published);
-        assert_eq!(writer.metrics().published_slots, 1);
-
-        assert_eq!(reader.try_consume_slot(&mut out), SlotRead::Filled);
-        assert_eq!(out, payload);
-        assert_eq!(reader.try_consume_slot(&mut out), SlotRead::Empty);
-        cleanup(&path);
-    }
 
     #[test]
     #[should_panic(expected = "ring publish requires exactly one complete slot")]
@@ -619,10 +555,10 @@ mod tests {
             let mut w1 = RingWriter::create_or_attach(&path, g).unwrap();
             publish(&mut w1, &s);
             publish(&mut w1, &s);
-            assert_eq!(w1.write_seq(), 2);
+            assert_eq!(w1.write_seq, 2);
         }
         let w2 = RingWriter::create_or_attach(&path, g).unwrap();
-        assert_eq!(w2.write_seq(), 2, "write_seq must resume, not reset to 0");
+        assert_eq!(w2.write_seq, 2, "write_seq must resume, not reset to 0");
         cleanup(&path);
     }
 

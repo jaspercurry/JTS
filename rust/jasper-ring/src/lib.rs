@@ -401,7 +401,7 @@ impl RingMapping {
     /// samples: it memcpys, and the format only decides how many bytes a slot holds.
     /// The caller does the Release-store of `OFF_WRITE_SEQ`.
     pub(crate) fn write_slot_bytes(&self, write_seq: u64, payload: &[u8]) {
-        // PANIC-AUDITED: both callers size the payload from the attached geometry
+        // PANIC-AUDITED: RingWriter::publish_bytes checks the same length first
         assert_eq!(
             payload.len(),
             self.slot_bytes(),
@@ -419,21 +419,10 @@ impl RingMapping {
     }
 }
 
-fn i16_samples_as_bytes(samples: &[i16]) -> &[u8] {
-    // SAFETY: `i16` has no padding and no invalid bit patterns, and `u8` has alignment
-    // 1. The returned borrow is tied to `samples`.
-    unsafe {
-        std::slice::from_raw_parts(
-            samples.as_ptr() as *const u8,
-            std::mem::size_of_val(samples),
-        )
-    }
-}
-
 fn i16_samples_as_bytes_mut(samples: &mut [i16]) -> &mut [u8] {
     let bytes = std::mem::size_of_val(samples);
-    // SAFETY: as above; the `&mut` borrow rules out an aliasing `[i16]`, and every byte
-    // pattern is a valid `i16`.
+    // SAFETY: `i16` has no padding, every byte pattern is a valid `i16`, and `u8` has
+    // alignment 1. The returned borrow holds the `&mut`, so no `[i16]` aliases it.
     unsafe { std::slice::from_raw_parts_mut(samples.as_mut_ptr() as *mut u8, bytes) }
 }
 
@@ -1076,63 +1065,12 @@ pub fn monotonic_ns() -> u64 {
     (ts.tv_sec as u64) * 1_000_000_000 + (ts.tv_nsec as u64)
 }
 
-/// A minimal in-process WRITER, for tests only (outputd's too). It is NON-BLOCKING:
-/// `try_publish_slot` returns `false` on a full ring, where the product writers wait or
-/// free-run.
-pub struct TestRingWriter {
-    map: RingMapping,
-    write_seq: u64,
-}
-
-impl TestRingWriter {
-    pub fn create_or_attach(path: &str, expected: Geometry) -> io::Result<Self> {
-        expected.validate_self()?;
-        let map = attach_or_create(path, expected, RingRole::Writer)?;
-        let write_seq = map.attach_writer();
-        Ok(Self { map, write_seq })
-    }
-
-    pub fn try_publish_slot(&mut self, samples: &[i16]) -> bool {
-        let g = self.map.geometry;
-        // PANIC-AUDITED: test/bench-only writer with no product caller
-        assert_eq!(samples.len(), g.samples_per_slot());
-        self.map
-            .header_atomic(layout::OFF_WRITER_HEARTBEAT_NS)
-            .store(monotonic_ns(), Ordering::Relaxed);
-        let r = self
-            .map
-            .header_atomic(layout::OFF_READ_SEQ)
-            .load(Ordering::Acquire);
-        let w = self.write_seq;
-        if w.wrapping_sub(r) >= g.n_slots as u64 {
-            return false; // full
-        }
-        self.map.write_slot_bytes(w, i16_samples_as_bytes(samples));
-        let next = w.wrapping_add(1);
-        self.write_seq = next;
-        self.map
-            .header_atomic(layout::OFF_WRITE_SEQ)
-            .store(next, Ordering::Release);
-        true
-    }
-
-    pub fn write_seq(&self) -> u64 {
-        self.write_seq
-    }
-}
-
-impl Drop for TestRingWriter {
-    fn drop(&mut self) {
-        self.map.release_pid(layout::OFF_WRITER_PID);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::mpsc;
 
-    fn tmp_ring_path(tag: &str) -> String {
+    pub(crate) fn tmp_ring_path(tag: &str) -> String {
         // Not /dev/shm, which macOS lacks.
         let dir = std::env::temp_dir().join(format!(
             "jts-ring-test-{}-{}-{}",
@@ -1146,7 +1084,7 @@ mod tests {
 
     static RING_TEST_SEQ: AtomicU64 = AtomicU64::new(0);
 
-    fn proto_geometry() -> Geometry {
+    pub(crate) fn proto_geometry() -> Geometry {
         Geometry {
             rate: jasper_pcm::SAMPLE_RATE,
             channels: 2,
@@ -1181,7 +1119,13 @@ mod tests {
         assert_open_event_vocabulary(RingRole::Writer, "writer");
     }
 
-    fn cleanup(path: &str) {
+    /// Publish one S16 slot as its little-endian wire bytes.
+    pub(crate) fn publish(writer: &mut RingWriter, samples: &[i16]) -> PublishOutcome {
+        let wire: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
+        writer.publish_bytes(&wire)
+    }
+
+    pub(crate) fn cleanup(path: &str) {
         let _ = std::fs::remove_file(path);
         let _ = std::fs::remove_file(format!("{path}{OPEN_LOCK_SUFFIX}"));
         if let Some(parent) = std::path::Path::new(path).parent() {
@@ -1234,17 +1178,18 @@ mod tests {
     }
 
     #[test]
-    fn publish_then_consume_roundtrips_payload() {
+    fn publish_then_consume_roundtrips_little_endian_samples() {
         let path = tmp_ring_path("roundtrip");
         let g = proto_geometry();
-        let mut writer = TestRingWriter::create_or_attach(&path, g).unwrap();
+        let mut writer = RingWriter::create_or_attach(&path, g).unwrap();
         let mut reader = RingReader::create_or_attach(&path, g).unwrap();
 
         let n = g.samples_per_slot();
         let payload: Vec<i16> = (0..n)
-            .map(|i| (i as i16).wrapping_mul(3).wrapping_sub(5))
+            .map(|i| (i as i16).wrapping_mul(613).wrapping_sub(7))
             .collect();
-        assert!(writer.try_publish_slot(&payload));
+        assert_eq!(publish(&mut writer, &payload), PublishOutcome::Published);
+        assert_eq!(writer.metrics().published_slots, 1);
 
         let mut out = vec![0i16; n];
         assert_eq!(reader.try_consume_slot(&mut out), SlotRead::Filled);
@@ -1258,40 +1203,19 @@ mod tests {
     }
 
     #[test]
-    fn ping_pong_bounded_at_n_slots() {
-        let path = tmp_ring_path("pingpong");
-        let g = proto_geometry();
-        let mut writer = TestRingWriter::create_or_attach(&path, g).unwrap();
-        let mut reader = RingReader::create_or_attach(&path, g).unwrap();
-        let n = g.samples_per_slot();
-        let s = vec![1i16; n];
-
-        assert!(writer.try_publish_slot(&s));
-        assert!(writer.try_publish_slot(&s));
-        assert!(!writer.try_publish_slot(&s));
-
-        let mut out = vec![0i16; n];
-        assert_eq!(reader.try_consume_slot(&mut out), SlotRead::Filled);
-        assert_eq!(reader.metrics().occupancy, 1);
-        assert!(writer.try_publish_slot(&s));
-        assert!(!writer.try_publish_slot(&s));
-        cleanup(&path);
-    }
-
-    #[test]
     fn occupancy_tracks_write_minus_read() {
         let path = tmp_ring_path("occ");
         let g = Geometry {
             n_slots: 4,
             ..proto_geometry()
         };
-        let mut writer = TestRingWriter::create_or_attach(&path, g).unwrap();
+        let mut writer = RingWriter::create_or_attach(&path, g).unwrap();
         let mut reader = RingReader::create_or_attach(&path, g).unwrap();
         let n = g.samples_per_slot();
         let s = vec![2i16; n];
-        writer.try_publish_slot(&s);
-        writer.try_publish_slot(&s);
-        writer.try_publish_slot(&s);
+        for _ in 0..3 {
+            assert_eq!(publish(&mut writer, &s), PublishOutcome::Published);
+        }
         let mut out = vec![0i16; n];
         assert_eq!(reader.try_consume_slot(&mut out), SlotRead::Filled);
         assert_eq!(reader.metrics().occupancy, 2); // 3 written, 1 read
@@ -1302,41 +1226,14 @@ mod tests {
     fn attach_resyncs_reader_to_writer_tip() {
         let path = tmp_ring_path("resync");
         let g = proto_geometry();
-        let mut writer = TestRingWriter::create_or_attach(&path, g).unwrap();
+        let mut writer = RingWriter::create_or_attach(&path, g).unwrap();
         let n = g.samples_per_slot();
         let s = vec![9i16; n];
-        assert!(writer.try_publish_slot(&s));
+        assert_eq!(publish(&mut writer, &s), PublishOutcome::Published);
         // Must resync to the tip (drop the stale slot) rather than replay it.
         let mut reader = RingReader::create_or_attach(&path, g).unwrap();
         let mut out = vec![0i16; n];
         assert_eq!(reader.try_consume_slot(&mut out), SlotRead::Empty);
-        cleanup(&path);
-    }
-
-    #[test]
-    fn writer_reattach_bumps_epoch_reset() {
-        let path = tmp_ring_path("epoch");
-        let g = proto_geometry();
-        let mut reader = RingReader::create_or_attach(&path, g).unwrap();
-        let n = g.samples_per_slot();
-        let mut out = vec![0i16; n];
-        {
-            let mut w1 = TestRingWriter::create_or_attach(&path, g).unwrap();
-            assert!(w1.try_publish_slot(&vec![1i16; n]));
-        }
-        reader.try_consume_slot(&mut out); // observes epoch 1
-        let e1 = reader.metrics().epoch_resets;
-        {
-            let mut w2 = TestRingWriter::create_or_attach(&path, g).unwrap();
-            assert!(w2.try_publish_slot(&vec![2i16; n]));
-        }
-        reader.try_consume_slot(&mut out);
-        assert!(
-            reader.metrics().epoch_resets > e1,
-            "epoch_resets should advance on writer reattach: {} !> {}",
-            reader.metrics().epoch_resets,
-            e1
-        );
         cleanup(&path);
     }
 
@@ -1350,7 +1247,7 @@ mod tests {
         reader.try_consume_slot(&mut out);
         assert!(!reader.metrics().writer_alive);
         assert_eq!(reader.metrics().writer_pid, 0);
-        let _writer = TestRingWriter::create_or_attach(&path, g).unwrap();
+        let _writer = RingWriter::create_or_attach(&path, g).unwrap();
         reader.try_consume_slot(&mut out);
         assert!(reader.metrics().writer_alive);
         assert_ne!(reader.metrics().writer_pid, 0);
@@ -1361,7 +1258,7 @@ mod tests {
     fn geometry_mismatch_on_attach_is_fatal() {
         let path = tmp_ring_path("mismatch");
         let g = proto_geometry();
-        let _writer = TestRingWriter::create_or_attach(&path, g).unwrap();
+        let _writer = RingWriter::create_or_attach(&path, g).unwrap();
         let wrong = Geometry {
             period_frames: 256,
             ..g
@@ -1453,31 +1350,12 @@ mod tests {
     }
 
     #[test]
-    fn typed_consume_reads_little_endian_samples() {
-        let path = tmp_ring_path("typed-consume");
-        let g = proto_geometry();
-        let mut writer = RingWriter::create_or_attach(&path, g).unwrap();
-        let mut reader = RingReader::create_or_attach(&path, g).unwrap();
-        let mut out = vec![0i16; g.samples_per_slot()];
-        assert_eq!(reader.try_consume_slot(&mut out), SlotRead::Empty);
-
-        let samples: Vec<i16> = (0..g.samples_per_slot())
-            .map(|i| (i as i16).wrapping_mul(613).wrapping_sub(7))
-            .collect();
-        let wire: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
-        assert_eq!(writer.publish_bytes(&wire), PublishOutcome::Published);
-        assert_eq!(reader.try_consume_slot(&mut out), SlotRead::Filled);
-        assert_eq!(out, samples);
-        cleanup(&path);
-    }
-
-    #[test]
     fn unsupported_header_format_returns_invalid_data_without_panicking() {
         use std::io::{Seek, SeekFrom, Write};
 
         let path = tmp_ring_path("unsupported-format");
         let g = proto_geometry();
-        drop(TestRingWriter::create_or_attach(&path, g).unwrap());
+        drop(RingWriter::create_or_attach(&path, g).unwrap());
         let mut file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
         file.seek(SeekFrom::Start(layout::OFF_SAMPLE_FORMAT as u64))
             .unwrap();
@@ -1912,16 +1790,6 @@ mod tests {
     }
 
     #[test]
-    fn create_race_second_opener_attaches() {
-        let path = tmp_ring_path("race");
-        let g = proto_geometry();
-        let _reader = RingReader::create_or_attach(&path, g).unwrap();
-        let writer = TestRingWriter::create_or_attach(&path, g).unwrap();
-        assert_eq!(writer.write_seq(), 0);
-        cleanup(&path);
-    }
-
-    #[test]
     fn reader_drop_only_clears_its_own_pid() {
         // If a second reader has stamped its own pid, this drop must not clear it, or
         // the writer would free-run against a live reader.
@@ -2111,10 +1979,10 @@ mod tests {
     }
 
     #[test]
-    fn test_writer_drop_only_clears_its_own_pid() {
-        let path = tmp_ring_path("testwriterpid");
+    fn writer_drop_only_clears_its_own_pid() {
+        let path = tmp_ring_path("writerpid");
         let g = proto_geometry();
-        let writer = TestRingWriter::create_or_attach(&path, g).unwrap();
+        let writer = RingWriter::create_or_attach(&path, g).unwrap();
         let checker = RingReader::create_or_attach(&path, g).unwrap();
         let ours = std::process::id() as u64;
         let foreign = ours.wrapping_add(1);
@@ -2131,7 +1999,7 @@ mod tests {
                 .header_atomic(layout::OFF_WRITER_PID)
                 .load(Ordering::Relaxed),
             foreign,
-            "dropping a test writer must not clear a newer writer's pid"
+            "dropping a writer must not clear a newer writer's pid"
         );
         drop(checker);
         cleanup(&path);
