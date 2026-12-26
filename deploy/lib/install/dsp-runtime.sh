@@ -26,41 +26,24 @@ require_outputd_ready() {
         journalctl -u jasper-outputd.service -n 40 --no-pager >&2 || true
         return 1
     }
-    python3 - <<'PY'
-import json
-import socket
+    /opt/jasper/.venv/bin/python - <<'PY'
 import sys
 import time
 
-path = "/run/jasper-outputd/control.sock"
+from jasper.platform.status_socket import OUTPUTD_STATUS_SOCKET, read_status_socket
+
 deadline = time.monotonic() + 3.0
-last_error = None
-while time.monotonic() < deadline:
+while True:
     try:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
-            sock.settimeout(0.5)
-            sock.connect(path)
-            sock.sendall(b"STATUS\n")
-            body = b""
-            while True:
-                chunk = sock.recv(4096)
-                if not chunk:
-                    break
-                body += chunk
-        data = json.loads(body.decode("utf-8", errors="replace"))
-        if data.get("backend") != "alsa":
-            raise RuntimeError(f"backend={data.get('backend')!r}, expected 'alsa'")
-        expected_dac = "outputd_dac"
-        if data.get("dac", {}).get("pcm") != expected_dac:
-            raise RuntimeError(
-                f"dac.pcm={data.get('dac', {}).get('pcm')!r}, expected {expected_dac!r}"
-            )
-        sys.exit(0)
-    except Exception as e:
-        last_error = e
-        time.sleep(0.1)
-print(f"jasper-outputd STATUS probe failed: {last_error}", file=sys.stderr)
-sys.exit(1)
+        status = read_status_socket(OUTPUTD_STATUS_SOCKET, timeout=0.5)
+        if status.get("backend") == "alsa":
+            sys.exit(0)
+        problem = f"backend={status.get('backend')!r}"
+    except (OSError, ValueError) as e:
+        problem = str(e)
+    if time.monotonic() >= deadline:
+        sys.exit(f"jasper-outputd STATUS probe failed: {problem}")
+    time.sleep(0.1)
 PY
 }
 
@@ -89,81 +72,41 @@ install_camilladsp() {
         local tmpdir
         tmpdir="$(mktemp -d)"
         echo "Fetching CamillaDSP ${CAMILLA_VERSION}..."
-        curl -fsSL --retry 3 --retry-connrefused --max-time 300 \
-            -o "${tmpdir}/${CAMILLA_TARBALL}" "${CAMILLA_URL}"
-        echo "${CAMILLA_SHA256}  ${tmpdir}/${CAMILLA_TARBALL}" | sha256sum -c -
+        fetch_verified_file "${CAMILLA_URL}" "${CAMILLA_SHA256}" "${tmpdir}/${CAMILLA_TARBALL}"
         tar -xzf "${tmpdir}/${CAMILLA_TARBALL}" -C "${tmpdir}" camilladsp
         install_file_atomic -m 0755 "${tmpdir}/camilladsp" "${CAMILLA_DIR}/camilladsp"
         stamp_artifact "${CAMILLA_DIR}/camilladsp" "${CAMILLA_SHA256}"
         rm -rf "${tmpdir}"
         echo "Installed CamillaDSP to ${CAMILLA_DIR}/camilladsp"
     fi
-
-    # A template: render_outputd_cutover_config writes the real one when the
-    # Python package and the output hardware state are there.
-    install -m 0644 \
-        "${REPO_DIR}/deploy/camilladsp/outputd-cutover.yml" \
-        "${CAMILLA_CONF}/outputd-cutover.yml"
-}
-
-run_captured_command() {
-    # <output-variable> <command...>: print the combined output, keep it in the
-    # variable and return the command's status.
-    local output_variable="$1"
-    shift
-    local command_output
-    if ! command_output="$("$@" 2>&1)"; then
-        printf -v "${output_variable}" '%s' "${command_output}"
-        printf '%s\n' "${command_output}"
-        return 1
-    fi
-    printf -v "${output_variable}" '%s' "${command_output}"
-    printf '%s\n' "${command_output}"
 }
 
 ensure_output_hardware_state() {
     # Before the startup graph: without this file its generator uses the global
     # 1024/2048 default.
-    local output
     echo "  Writing output hardware state before Camilla statefile seed"
-    if ! run_captured_command output env \
-        JASPER_OUTPUT_HARDWARE_STATE_PATH=/run/jasper-output-hardware/output_hardware.json \
+    JASPER_OUTPUT_HARDWARE_STATE_PATH=/run/jasper-output-hardware/output_hardware.json \
         JASPER_APLAY="${JASPER_APLAY:-aplay}" \
-        /opt/jasper/.venv/bin/python -m jasper.cli.output_hardware --write; then
-        return 1
-    fi
+        /opt/jasper/.venv/bin/python -m jasper.cli.output_hardware --write
 }
 
 render_outputd_cutover_config() {
     # The reconciler and jasper-output-topology-reset call this same command, so
     # one writer owns the graph that a box boots.
-    local output
     echo "  Rendering outputd flat startup config (ring geometry)"
-    if ! run_captured_command output \
-        /opt/jasper/.venv/bin/jasper-sound render-flat-cutover; then
-        return 1
-    fi
+    /opt/jasper/.venv/bin/jasper-sound render-flat-cutover
 }
 
 ensure_outputd_camilla_statefile() {
     # The flat graph sends full range to the DAC. The active-speaker contract
     # picks it only for a declared passive mono or stereo layout; anything else
     # parks.
-    local output
     echo "  Checking outputd Camilla statefile against active-speaker runtime contract"
-    if ! run_captured_command output install_run_bounded 60 -- \
+    install_run_bounded 60 -- \
         /opt/jasper/.venv/bin/jasper-active-speaker runtime-safe-graph \
         --statefile /var/lib/camilladsp/outputd-statefile.yml \
         --flat-config "${CAMILLA_CONF}/outputd-cutover.yml" \
-        --write-statefile; then
-        return 1
-    fi
-    if [[ "${JASPER_RESTART_CAMILLA_ON_STATEFILE_REPAIR:-0}" == "1" ]] \
-       && [[ "${output}" == *"statefile written: yes"* ]]; then
-        echo "  Restarting jasper-camilla.service after statefile repair"
-        systemctl restart jasper-camilla.service 2>/dev/null || \
-            echo "  WARN: jasper-camilla restart failed after statefile repair. Check logs with: journalctl -u jasper-camilla -e"
-    fi
+        --write-statefile
 }
 
 reconcile_sound_dsp_state() {
@@ -196,14 +139,10 @@ ensure_crossover_camilla_statefile() {
     # The same contract as above, so a box with a tweeter gets a driver-domain or
     # a parked (silent) graph and never the flat one. Nothing starts camilla#2
     # here: the grouping reconciler repoints this file before it does.
-    local output
     echo "  Seeding camilla#2 crossover statefile via active-speaker runtime contract"
-    if ! run_captured_command output install_run_bounded 60 -- \
+    install_run_bounded 60 -- \
         /opt/jasper/.venv/bin/jasper-active-speaker runtime-safe-graph \
         --statefile /var/lib/camilladsp/crossover-statefile.yml \
         --flat-config "${CAMILLA_CONF}/outputd-cutover.yml" \
-        --write-statefile; then
-        return 1
-    fi
+        --write-statefile
 }
-

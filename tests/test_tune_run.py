@@ -64,7 +64,6 @@ from tests.test_arm_walk import (
 from tests.test_correction_crossover_v2_endpoints import _inline_context
 from tests.test_correction_crossover_v2_conductor_context import stereo_declaration
 from jasper.active_speaker.declaration import draft as declaration_draft
-from jasper.active_speaker.graph.output_route import ACTIVE_PLAYBACK_DEVICE_ENV
 from jasper.output import topology_store as output_topology_store
 from tests.test_crossover_v2_tuning_scope import tuning_profile as tuning_profile, _room_candidate
 from jasper.active_speaker.run.preflight import PreflightIssue
@@ -660,9 +659,16 @@ def test_wait_banks_a_round_that_a_restart_cut(record, monkeypatch, capsys, tmp_
     assert json.loads((banked.path / "provenance.json").read_text())["session_id"] == session.name
 
 
-def test_a_stop_the_speaker_did_not_answer_names_the_stop_again(monkeypatch, capsys):
-    code, body = _tune(["wait", "--stop"], _opener(raises={wc.STATUS_PATH: _lost(0)}), monkeypatch, capsys)
-    assert (code, _calls(body)) == (EXIT_UNREADABLE, [tune_call("wait", "--stop", installed=True)])
+@pytest.mark.parametrize("argv, again", [
+    (["wait", "--stop"], ["wait", "--stop"]), (["wait", "--timeout", "0"], ["wait", "--timeout", "0"]),
+    (["measure"], ["wait", "--timeout", "0"]),
+])
+def test_a_call_the_speaker_did_not_answer_is_lost_not_refused(preflight_ready, monkeypatch, capsys, argv, again):
+    """The state is asked for one more time; when that fails too, status is the way on."""
+    lost = {path: _lost(0) for path in (wc.STATUS_PATH, wc.SESSION_PATH)}
+    code, body = _tune(argv, _opener(raises=lost), monkeypatch, capsys)
+    assert (code, body["code"]) == (EXIT_UNREADABLE, wc.REASON_ANSWER_LOST)
+    assert _calls(body) == [tune_call(*words, installed=True) for words in (again, ["status"])]
 
 
 def test_wait_prints_composed_measurement_lines(capsys, monkeypatch):
@@ -797,14 +803,23 @@ def test_a_finished_wait_states_how_the_run_ended(capture, state, reason, banked
     code, body = _tune(["wait", "--timeout", "0"], opener, monkeypatch, capsys)
     assert (code, body["state"], body["reason"], body["subject"].get("round_id")) == (
         EXIT_OK, state, reason, tmp_path.name if banked else None)
-    view = tune_call("view", "--round", tmp_path.name, installed=True)
-    assert _calls(body) == ([view] if state == "done" else [view, tune_call("plan", "--program", "room/seat", installed=True)]
+    facts = tune_call("facts", "--round", tmp_path.name, installed=True)
+    assert _calls(body) == ([facts] if state == "done" else [facts, tune_call("plan", "--program", "room/seat", installed=True)]
                             if banked else [tune_call("plan", installed=True)])
     assert len(opener.requests) == 1
 
 
-@pytest.mark.parametrize("detail", [False, True])
-def test_wait_banks_the_round_once_and_names_its_views(monkeypatch, capsys, tmp_path, detail):
+@pytest.mark.parametrize("detail,run_preset_name,sets,first", [
+    (False, "speaker/mark", [(None, True, True), ("a" * 64, True, True)], ["facts"]),
+    (True, "speaker/mark", [("a" * 64, True, True), ("b" * 64, False, True)], ["view candidates", "facts"]),
+    (False, "speaker/mark", [("a" * 64, True, True), ("b" * 64, False, False)], ["facts"]),
+    (False, "room/seat", [("a" * 64, True, True), ("a" * 64, False, True)], ["facts"]),
+    (False, "nearfield/each", [(None, True, True)], ["view"]),
+], ids=["base", "trial", "trial_with_no_kept_take", "check_of_the_applied_tune", "no_stage"])
+def test_wait_banks_the_round_once_and_names_what_reads_it_first(monkeypatch, capsys, tmp_path, detail, run_preset_name,
+                                                                 sets, first):
+    """A trial is compared before its facts, which are the base's; ``facts`` refuses a round of no stage. The check
+    run after an apply plays one tune twice, its base without the room and bass layers: ``view candidates`` refuses it."""
     from jasper.active_speaker.rounds.bookkeeping import run_bookkeeping
 
     views = [{"view": "frequency", "status": "written", "out": "frequency_view.json", "image": "frequency.png"}]
@@ -814,15 +829,17 @@ def test_wait_banks_the_round_once_and_names_its_views(monkeypatch, capsys, tmp_
     monkeypatch.setattr(tune_run, "_round_session_dir", lambda run: str(tmp_path))
     opener = _run_opener({"status": "complete", "run": {"status": "complete", "manifest": "run_manifest.json"}})
     (tmp_path / "frequency.png").touch()
+    (tmp_path / "packet.json").write_text(json.dumps({"preset": run_preset_name, "sets": [
+        {"candidate_id": tune_id, "base": base, "takes": [{"selected": kept}]} for tune_id, base, kept in sets]}))
     code, body = _tune(["wait", "--timeout", "0", *(["--detail"] if detail else [])], opener, monkeypatch, capsys)
+    assert _calls({"next": body.pop("next")}) == [tune_call(*verb.split(), "--round", tmp_path.name, installed=True)
+                                                  for verb in first]
     assert code == 0 and calls == [(tmp_path, {"view_runner": run_bookkeeping})]
     assert body == {"view": "wait", "schema": ANSWER_SCHEMAS["wait"], "parameters": {},
                     "subject": {"round_id": tmp_path.name}, "state": "done",
-                    "result": "complete", "reason": None, "preset": None, "round_dir": str(tmp_path),
+                    "result": "complete", "reason": None, "preset": run_preset_name, "round_dir": str(tmp_path),
                     "packet": str(tmp_path / "packet.json"), "picture": str(tmp_path / "frequency.png"),
-                    **({"views": views} if detail else {}),
-                    "next": [{"call": tune_call("view", "--round", tmp_path.name, installed=True),
-                              "why": "lists the views that read this round"}]}
+                    **({"views": views} if detail else {})}
     assert detail or _size(body) <= _RUN_BYTES
 
 
@@ -995,7 +1012,7 @@ def _speaker_context(topology):
 ])
 def test_plan_lists_every_preset_and_prices_what_the_page_offers(monkeypatch, capsys, topology, hidden, targets):
     """`plan --detail` lists every layout, prices those that the measure page offers
-    this speaker, and marks the rest (#5737). `plan` answers one row per preset."""
+    this speaker, and marks the rest (#5737). `plan` answers one row per preset this speaker offers."""
     context, programs = _speaker_context(topology), programs_for_topology(topology)
     monkeypatch.setattr(tune_run, "resolve_conductor_context", lambda *_args, **_kwargs: context)
     monkeypatch.setattr(tune_run, "conductor_status", lambda: {})
@@ -1026,7 +1043,8 @@ def test_plan_lists_every_preset_and_prices_what_the_page_offers(monkeypatch, ca
 
     code, short = _tune(["plan"], _opener(), monkeypatch, capsys)
     assert code == EXIT_OK and _size(short) <= _PLAN_BYTES
-    defaults = {row["preset"]: layout for row, layout in rows if layout["layout"] == row["layout"]}
+    defaults = {row["preset"]: layout for row, layout in rows
+                if layout["layout"] == row["layout"] and layout["refused"] != _NOT_OFFERED}
     assert {row["preset"]: row.get("reason") for row in short["presets"] if not row["ready"]} == {
         name: layout["refused"] for name, layout in defaults.items() if layout["refused"]}
     assert [(row["preset"], row["spots"], row["seconds"]) for row in short["presets"]] == [
@@ -1068,7 +1086,6 @@ def test_plan_refuses_two_sides_with_different_caps_with_each_sides_number(monke
     topology, view, status = stereo_declaration(caps=(-40.0, -30.0))
     monkeypatch.setattr(output_topology_store, "load_output_topology", lambda *a, **k: topology)
     monkeypatch.setattr(declaration_draft, "load_design_draft", lambda **kw: view)
-    monkeypatch.setenv(ACTIVE_PLAYBACK_DEVICE_ENV, "hw:Lab")
     monkeypatch.setattr(tune_run, "conductor_status", lambda: status)
     monkeypatch.setattr(preflight_facts, "conductor_status", lambda: status)
     for name, value in (("require_wired_mic", lambda: SimpleNamespace(model_key="minidsp_umik2")),
@@ -1271,8 +1288,8 @@ def test_run_refusals_keep_their_exit_and_code(
     attest = action == "attest_rig_clear"
     assert _calls(body) == [tune_call("measure" if attest else "plan", *words, *(["--attest-rig-clear"] if attest else []),
                                       installed=True)]
-    # The flag states the person's word, so only this call names what they confirm.
-    assert bool(body["next"][0].get("person")) == attest
+    # The flag states the person's word; a speaker setup is the person's to finish.
+    assert bool(body["next"][0].get("person")) == (action in {"attest_rig_clear", "speaker_setup"})
     assert verb != "plan" or body["evidence"]["issues"][0]["code"] == reason
     assert (len(opener.posts()), opener.staged) == (int(verb == "measure"), [])
     assert not arm_runtime.mover.moves and not arm_runtime.threads

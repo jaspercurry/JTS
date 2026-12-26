@@ -1,6 +1,8 @@
 [Unit]
 Description=Jasper Bluetooth no-code pairing agent
-Requires=bluetooth.service
+# A new bluetoothd knows no agent, so this unit stops with the old one. The
+# bluetooth.service drop-in starts it again.
+BindsTo=bluetooth.service
 After=bluetooth.service
 StartLimitIntervalSec=600
 StartLimitBurst=20

@@ -175,7 +175,7 @@ def teardown_trace(monkeypatch, tmp_path) -> _Trace:
     # controller caches its websocket for the process). Its close() is
     # still traced, so re-adding that registration shows up below as an
     # exit with no matching entry.
-    patch("CamillaController", lambda *a, **k: _resource(
+    patch("primary_controller", lambda *a, **k: _resource(
         trace, "camilla", "close", is_async=True, enter=False,
     ))
     patch("WeatherClient", lambda *a, **k: _resource(

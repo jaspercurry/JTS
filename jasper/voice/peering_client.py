@@ -12,7 +12,8 @@ from __future__ import annotations
 import asyncio
 import logging
 
-from ..peering.config import ARBITRATE_RPC_TIMEOUT_SEC
+from jasper.peering import uds as peering_uds
+from ..peering.config import ARBITRATE_RPC_TIMEOUT_SEC, PEERING_UDS_PATH
 
 logger = logging.getLogger(__name__)
 
@@ -22,7 +23,9 @@ DEFAULT_RPC_TIMEOUT_SEC = ARBITRATE_RPC_TIMEOUT_SEC + 0.1
 
 
 class PeeringClient:
-    def __init__(self, *, enabled: bool, socket_path: str) -> None:
+    def __init__(
+        self, *, enabled: bool, socket_path: str = PEERING_UDS_PATH,
+    ) -> None:
         self._enabled = enabled
         self._socket_path = socket_path
         # Empty means "no peer-tracked session".
@@ -37,11 +40,7 @@ class PeeringClient:
         if not self._enabled:
             return None
         try:
-            from ..peering.uds import send_request  # lazy: optional transport stays fail-open (ADR-0128)
-        except ImportError:
-            return None
-        try:
-            return await send_request(
+            return await peering_uds.send_request(
                 self._socket_path, cmd, timeout=timeout,
             )
         except FileNotFoundError:

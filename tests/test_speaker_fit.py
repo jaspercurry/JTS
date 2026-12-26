@@ -58,7 +58,8 @@ from jasper.audio_measurement.program_analysis.model import (
     SummedFit,
 )
 from jasper.active_speaker.tuning_calls import tune_call
-from jasper.cli import round_views, tune
+from jasper.cli import tune
+from jasper.cli._refusal import EXIT_OK
 from jasper.active_speaker.rounds.bookkeeping import run_bookkeeping
 from tests.crossover_v2_banked_round import bank_executor_take, bank_measure_round, bank_round_beside
 from tests.engine_twin import FakeRecords
@@ -490,7 +491,7 @@ async def test_a_six_spot_round_keeps_each_driver_in_one_set_that_every_angle_re
     fit = speaker_fit(inputs, joined, tweeter_set, "six-2")["linearization"]["tweeter"]
     (lo, hi), = fit["boost_evidence"]["excluded_bands_hz"]
     assert (lo, hi) == pytest.approx((5300, 7000), rel=0.02)
-    assert tune.main(["view", "directivity", "--round", str(root), "--set", tweeter_set]) == round_views.EXIT_OK
+    assert tune.main(["view", "directivity", "--round", str(root), "--set", tweeter_set]) == EXIT_OK
     answer = json.loads(capsys.readouterr().out)
     assert (len(answer["reference_take_ids"]), len(answer["poses"])) == (2, 5)
     with pytest.raises(EvidenceUnavailable) as refused:
@@ -743,9 +744,9 @@ def test_a_base_that_does_not_reopen_refuses_by_its_code_and_the_packet_still_bu
         speaker_fit(inputs, _joined(inputs), "speaker-set")
     assert refused.value.code == code
     base_is(monkeypatch, _candidate())
-    assert tune.main(["schema", "--round", str(root)]) == round_views.EXIT_OK
+    assert tune.main(["schema", "--round", str(root)]) == EXIT_OK
     capsys.readouterr()
-    assert tune.main(["schema", "room", "--round", str(root)]) == round_views.EXIT_OK
+    assert tune.main(["schema", "room", "--round", str(root)]) == EXIT_OK
     assert json.loads(capsys.readouterr().out)["section"] == "room"
     packet = write_round_packet(root, str(directory / "run_manifest.json"), [])
     digests = packet[EVIDENCE_KEY]["contracts"]

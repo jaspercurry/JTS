@@ -16,6 +16,7 @@ from jasper.camilla.volume_owner import (
     VolumeClaimConflict,
     VolumeClaimRefused,
     VolumeOwner,
+    holding,
     install_volume_owner,
     volume_owner,
 )
@@ -340,3 +341,21 @@ async def test_interrupted_relevel_retains_the_callers_claim(box, failure):
     fader.set = original_set
     await owner.release(claim)
     assert (owner.holds(claim), fader.db) == (False, HOUSEHOLD_DB)
+
+
+async def test_a_waiter_that_is_cancelled_leaves_no_lock_behind():
+    """A lock left behind would block every later claim, with the fader where it is."""
+    lock = threading.Lock()
+
+    async def take() -> None:
+        async with holding(lock):
+            pass
+
+    async with holding(lock):
+        waiter = asyncio.create_task(take())
+        await asyncio.sleep(0.05)
+        waiter.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiter
+
+    await asyncio.wait_for(take(), timeout=2.0)

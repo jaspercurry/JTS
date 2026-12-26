@@ -176,6 +176,7 @@ def test_travel_routes_card_ignores_stale_process_env_key(stub_gbfs, monkeypatch
 
 def test_with_coords_renders_citibike_ebike_toggle(stub_gbfs):
     out = _render(NYC_STATE)
+    assert_canonical_page(out)
     assert "Citi Bike" in out
     assert "Only mention e-bikes" in out
     # The household toggle uses the canonical .toggle markup contract, posted

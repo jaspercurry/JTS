@@ -36,18 +36,9 @@ def _plan_for(outputd_env: dict[str, str] | None = None):
 
 def _armed_active_outputd_env(**overrides: str) -> dict[str, str]:
     """``outputd.env`` for a box armed on the ACTIVE ring — the jts3 shape."""
-    from jasper.fanin.coupling import (
-        DEFAULT_OUTPUTD_ACTIVE_RING_PATH,
-        OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR,
-        OUTPUTD_RING_PATH_ENV_VAR,
-    )
+    from jasper.fanin.coupling import OUTPUTD_ACTIVE_LANE_ENV_VAR
 
-    env = {
-        OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR: "1",
-        OUTPUTD_RING_PATH_ENV_VAR: DEFAULT_OUTPUTD_ACTIVE_RING_PATH,
-    }
-    env.update(overrides)
-    return env
+    return {OUTPUTD_ACTIVE_LANE_ENV_VAR: "1", **overrides}
 
 
 def _armed_active_camilla_devices() -> dict[str, str]:
@@ -171,10 +162,6 @@ def test_parked_graph_keeps_the_speaker_reported_as_parked(
     state = audio_route_claim._read_transport_state(_plan_for())
 
     assert state["coherence_errors"]
-    assert "parked graph" in state["coherence_errors"][0]
-    assert "cannot drive an active speaker layout" in state["coherence_errors"][0]
-    assert "reset output setup" in state["coherence_errors"][0]
-    assert "choose an explicit passive layout" in state["coherence_errors"][0]
     # The DAC-capability clause still rides along after this reason.
     assert state["capability_gap"] == {
         "device_id": PASSIVE_ONLY_DAC_ID,

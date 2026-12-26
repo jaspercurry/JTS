@@ -31,18 +31,18 @@ from ..multiroom.airplay_latency import with_airplay_latency_fit
 from ..grouping.config import TRIM_DB_MIN, TRIM_DB_MAX
 from ..multiroom.state import read_grouping_state
 from ..peering import config as peering_config
+from jasper.platform.http_json import JsonAnswer, send_json_response
 from jasper.platform.log_event import log_event
 from jasper.platform.atomic_io import locked_transform_env_file
+from jasper.platform.env_load import GROUPING_ENV_FILE
 from ..multiroom import peers as rooms_peers
 from ..control.service_restart import restart_systemd_units
 from ._common import (
-    JsonAnswer,
     WizardHandler,
     begin_request,
     local_web_host,
     read_json_body,
     send_html_response,
-    send_json_response,
 )
 from .chrome import canonical_page
 
@@ -251,12 +251,10 @@ def _save_peering(handler: BaseHTTPRequestHandler) -> JsonAnswer:
 
 
 def _save_bond(handler: BaseHTTPRequestHandler) -> None:
-    """Handle POST /bond: form a bond by configuring every member's role.
+    """Handle POST /bond, body ``{peer_addr}``: pair this speaker (leader, left)
+    with that one (follower, right).
 
-    The browser sends ``{peer_addr}`` and the backend builds the stereo
-    topology (this speaker leader/left, peer follower/right); advanced
-    same-bond edits may send ``{members: [...]}`` explicitly. The leader is
-    always this speaker, so followers get its STABLE mDNS handle
+    The follower gets the leader's STABLE mDNS handle
     (:func:`rooms_peers.leader_handle`) as ``leader_addr``, never a NIC IP.
 
     A partial failure is surfaced per member, not auto-rolled-back — the
@@ -268,87 +266,35 @@ def _save_bond(handler: BaseHTTPRequestHandler) -> None:
         send_json_response(handler, {"ok": False, "error": err}, status=HTTPStatus.BAD_REQUEST)
         return
 
-    members = parsed.get("members")
-    if members is None:
-        peer_addr = str(parsed.get("peer_addr") or "").strip()
-        if not peer_addr:
-            send_json_response(
-                handler,
-                {"ok": False, "error": "peer_addr is required"},
-                status=HTTPStatus.BAD_REQUEST,
-            )
-            return
-        members = rooms_peers.stereo_pair_members_from_intent(peer_addr)
-    if not isinstance(members, list) or not members:
+    peer_addr = str(parsed.get("peer_addr") or "").strip()
+    if not peer_addr:
         send_json_response(
-            handler, {"ok": False, "error": "members must be a non-empty list"},
+            handler,
+            {"ok": False, "error": "peer_addr is required"},
             status=HTTPStatus.BAD_REQUEST,
         )
         return
 
-    requested_bond_id = str(parsed.get("bond_id") or "").strip()
-    fresh_bond = not requested_bond_id
-    bond_id = requested_bond_id or rooms_peers.generate_bond_id()
-    leader_addr = rooms_peers.leader_handle()
-
-    results: list[dict] = [None] * len(members)  # type: ignore[list-item]
-    targets: list[tuple[str, dict]] = []
-    target_idx: list[int] = []
-    for i, m in enumerate(members):
-        if not isinstance(m, dict):
-            results[i] = {"ok": False, "detail": "member must be an object"}
-            continue
-        addr = str(m.get("addr") or "").strip()
-        role = str(m.get("role") or "").strip()
-        channel = str(m.get("channel") or "").strip()
-        body = {
-            "enabled": True,
-            "role": role,
-            "channel": channel,
-            "bond_id": bond_id,
-            "leader_addr": "" if role == "leader" else leader_addr,
-            # Explicit empties CLEAR stale state: a member that led a previous
-            # bond must not keep pointing at its old sibling or roster. The
-            # leader gets the real peer/roster below.
-            "peer_addr": "",
-            "peer_name": "",
-            "roster": [],
-        }
-        if fresh_bond:
-            # Existing-bond edits preserve calibration; a new pair must not inherit it.
-            body.update(trim_db=0.0, left_delay_ms=0.0, right_delay_ms=0.0)
-        if role == "leader":
-            # The LEADER records every OTHER member so _unbond can disable ALL
-            # of them. peer_addr / peer_name stay the PRIMARY L/R sibling so
-            # swap/trim/balance keep operating on the stereo pair.
-            roster: list[dict] = []
-            for j, mm in enumerate(members):
-                if j == i or not isinstance(mm, dict):
-                    continue
-                m_addr = str(mm.get("addr") or "").strip()
-                if not m_addr:
-                    continue
-                roster.append({
-                    "addr": m_addr,
-                    "name": str(mm.get("name") or "").strip(),
-                    "channel": str(mm.get("channel") or "").strip(),
-                })
-            body["roster"] = roster
-            others = [
-                mm for j, mm in enumerate(members)
-                if j != i and isinstance(mm, dict)
-                and str(mm.get("addr") or "").strip()
-            ]
-            primary = next(
-                (mm for mm in others
-                 if str(mm.get("channel") or "").strip() in ("left", "right")),
-                others[0] if others else None,
-            )
-            if primary is not None:
-                body["peer_addr"] = str(primary.get("addr") or "").strip()
-                body["peer_name"] = str(primary.get("name") or "").strip()
-        targets.append((addr, body))
-        target_idx.append(i)
+    bond_id = rooms_peers.generate_bond_id()
+    # A new pair must not inherit an old one's calibration.
+    common = {
+        "enabled": True, "bond_id": bond_id,
+        "trim_db": 0.0, "left_delay_ms": 0.0, "right_delay_ms": 0.0,
+    }
+    targets: list[tuple[str, dict]] = [
+        ("", {
+            **common, "role": "leader", "channel": "left", "leader_addr": "",
+            "peer_addr": peer_addr,
+            "peer_name": rooms_peers.peer_name_from_directory(peer_addr),
+        }),
+        # Explicit empties CLEAR stale state: a speaker that led a previous bond must
+        # not keep pointing at its old sibling.
+        (peer_addr, {
+            **common, "role": "follower", "channel": "right",
+            "leader_addr": rooms_peers.leader_handle(),
+            "peer_addr": "", "peer_name": "",
+        }),
+    ]
 
     known = rooms_peers.self_addresses()
     preflight = rooms_peers.map_peers(
@@ -404,10 +350,12 @@ def _save_bond(handler: BaseHTTPRequestHandler) -> None:
             logger, "household_credential.ensure_failed",
             error=str(exc), level=logging.WARNING,
         )
-    for slot, (addr, body), (ok, detail) in zip(
-        target_idx, targets, rooms_peers.fan_out_grouping(targets, known=known)
-    ):
-        results[slot] = {"addr": addr, "role": body["role"], "ok": ok, "detail": detail}
+    results = [
+        {"addr": addr, "role": body["role"], "ok": ok, "detail": detail}
+        for (addr, body), (ok, detail) in zip(
+            targets, rooms_peers.fan_out_grouping(targets, known=known)
+        )
+    ]
 
     all_ok = all(r["ok"] for r in results)
     # On a headless speaker the HTTP response is not a diagnostic surface, so
@@ -427,7 +375,6 @@ def _save_bond(handler: BaseHTTPRequestHandler) -> None:
         logger,
         "rooms.bond.save",
         bond=bond_id,
-        members=len(members),
         ok=all_ok,
     )
     send_json_response(
@@ -440,9 +387,9 @@ def _save_bond(handler: BaseHTTPRequestHandler) -> None:
 def _unbond(handler: BaseHTTPRequestHandler) -> None:
     """Handle POST /unbond: dissolve the bond THIS speaker is in.
 
-    A peer in a DIFFERENT bond is left alone, never disabled. Self is ALWAYS
-    in the disable set, so "leave the bond" works locally even when no peer is
-    reachable: HTTP 200 when self disabled OK, 502 otherwise."""
+    Self is ALWAYS in the disable set, so "leave the bond" works locally even when
+    the peer is not reachable: HTTP 200 when self disabled OK, 502 otherwise. A peer
+    that did not take its disable is named in ``unconfirmed``."""
     grouping = read_grouping_state()
     bond_id = str(grouping.get("bond_id") or "").strip()
     if not grouping.get("enabled") or not bond_id:
@@ -452,41 +399,12 @@ def _unbond(handler: BaseHTTPRequestHandler) -> None:
         )
         return
 
-    # Self is excluded here (it is in `known`) and disabled explicitly below.
     known = rooms_peers.self_addresses()
-    roster = grouping.get("roster")
-    candidate_groupings: list = []
-    if isinstance(roster, list) and roster:
-        # The roster is every follower of this bond. The disable is aimed at each
-        # recorded address even when offline, so a powered-off follower is named
-        # as failed below.
-        peer_addrs = [
-            a for a in (
-                str(m.get("addr") or "").strip()
-                for m in roster if isinstance(m, dict)
-            ) if a
-        ]
-    else:
-        # A follower holds no roster: every reachable device claiming our
-        # bond_id is a member.
-        candidate_addrs = [
-            a for a in (
-                str(s.get("address") or "").strip()
-                for s in rooms_peers.discover_speakers_cached()
-            ) if a and a not in known
-        ]
-        candidate_groupings = rooms_peers.map_peers(
-            lambda a: rooms_peers.get_member_grouping(a, known), candidate_addrs,
-        )
-        peer_addrs = [
-            a for a, pg in zip(candidate_addrs, candidate_groupings)
-            if pg is not None
-            and str(pg.get("bond_id") or "").strip() == bond_id
-        ]
-
+    peer_addr, _peer_grouping, perr = resolve_bond_peer(grouping, known)
     disabled_body = {"enabled": False, "trim_db": 0.0, "left_delay_ms": 0.0, "right_delay_ms": 0.0}
-    targets: list[tuple[str, dict]] = [("", dict(disabled_body))]
-    targets += [(addr, dict(disabled_body)) for addr in peer_addrs]
+    targets: list[tuple[str, dict]] = [("", disabled_body)]
+    if peer_addr:
+        targets.append((peer_addr, disabled_body))
     addrs = [t[0] for t in targets]
 
     # Read the household credential ONCE before the fan-out: each member's
@@ -502,8 +420,8 @@ def _unbond(handler: BaseHTTPRequestHandler) -> None:
         {"addr": addr, "ok": ok, "detail": detail}
         for addr, (ok, detail) in zip(addrs, fan_results)
     ]
-    dissolved = [r["addr"] for r in results if r["ok"]]
     self_ok = results[0]["ok"]  # self is always targets[0]
+    peer_ok = len(results) == 2 and results[1]["ok"]
 
     # Name each member we could not disable: a follower offline at dissolve time
     # is left stranded.
@@ -517,25 +435,45 @@ def _unbond(handler: BaseHTTPRequestHandler) -> None:
                 detail=r["detail"],
                 level=logging.WARNING,
             )
-    # Candidates whose discovery GET failed: a same-bond follower offline at
-    # dissolve time never becomes a disable target and stays grouped.
-    unreachable = sum(1 for pg in candidate_groupings if pg is None)
     log_event(
         logger,
         "rooms.unbond",
         bond=bond_id,
-        path="full" if (isinstance(roster, list) and roster) else "discovery",
-        roster_n=len(roster or []),
-        unreachable=unreachable,
-        peers=len(peer_addrs),
         self_ok=self_ok,
-        dissolved=len(dissolved),
+        peer=peer_addr or "(none)",
+        peer_ok=peer_ok,
+        reason=perr or "(none)",
     )
+    payload = {"ok": self_ok, "bond_id": bond_id, "results": results}
+    if not peer_ok:
+        payload["unconfirmed"] = (
+            str(grouping.get("peer_name") or "").strip() or "The other speaker"
+        )
     send_json_response(
-        handler,
-        {"ok": self_ok, "bond_id": bond_id, "dissolved": dissolved, "results": results},
+        handler, payload,
         status=HTTPStatus.OK if self_ok else HTTPStatus.BAD_GATEWAY,
     )
+
+
+def _record_peer_addr(old: str, new: str) -> None:
+    """Save the address a moved sibling answers at. The grouping supervisor reads
+    ``peer_addr`` fresh on each tick and no graph depends on it, so the reconciler is
+    not kicked. A failed write only means the next call searches again."""
+
+    def _move(state: dict[str, str]) -> dict[str, str]:
+        # The household can re-pair while the sibling is searched for.
+        if state.get("JASPER_GROUPING_PEER_ADDR") == old:
+            state["JASPER_GROUPING_PEER_ADDR"] = new
+        return state
+
+    try:
+        locked_transform_env_file(
+            GROUPING_ENV_FILE, _move, mode=0o644, owner="JTS /sound/pair/ grouping control",
+        )
+    except OSError as exc:
+        log_event(
+            logger, "rooms.peer_addr_save_failed", error=str(exc), level=logging.WARNING,
+        )
 
 
 def resolve_bond_peer(
@@ -543,12 +481,14 @@ def resolve_bond_peer(
     grouping_reader=None,
 ) -> tuple[str, dict | None, str]:
     """Resolve THIS speaker's one pair sibling → (addr, peer_grouping, err).
-    ``err`` is "" on success; on failure addr is "" and grouping None.
+    ``err`` is "" on success. On failure grouping is None, and addr is the recorded
+    address if nothing answered there, else "": a speaker that answers there for
+    another bond, or for none, is not our sibling.
 
-    Roster-first: the bond flow records the chosen peer on the leader
-    (``peer_addr`` + ``peer_name`` in grouping.env). When the recorded IP no
-    longer answers for OUR bond, ``peer_name`` is re-found in the live directory
-    (DHCP moved the IP). An unreachable recorded peer is a hard, NAMED error,
+    The bond flow records the chosen peer on the leader (``peer_addr`` +
+    ``peer_name`` in grouping.env). When the recorded IP no longer answers for OUR
+    bond, ``peer_name`` is re-found in the live directory (DHCP moved the IP) and its
+    new address is saved. An unreachable recorded peer is a hard, NAMED error,
     never an excuse to guess: a FOREIGN device can transiently claim our bond_id.
     A follower records no peer and infers its sibling (every discovered device
     claiming our bond_id), which still errors on ambiguity.
@@ -557,20 +497,20 @@ def resolve_bond_peer(
         known = rooms_peers.self_addresses()
     read_grouping = grouping_reader or rooms_peers.get_member_grouping
     bond_id = str(grouping.get("bond_id") or "").strip()
-    roster_addr = str(grouping.get("peer_addr") or "").strip()
-    roster_name = str(grouping.get("peer_name") or "").strip()
+    recorded_addr = str(grouping.get("peer_addr") or "").strip()
+    recorded_name = str(grouping.get("peer_name") or "").strip()
 
-    if roster_addr:
-        pg = read_grouping(roster_addr, known)
+    if recorded_addr:
+        pg = read_grouping(recorded_addr, known)
         if (pg is not None
                 and str(pg.get("bond_id") or "").strip() == bond_id):
-            return roster_addr, pg, ""
-        if roster_name:
+            return recorded_addr, pg, ""
+        if recorded_name:
             for row in rooms_peers.discover_speakers_cached():
-                if str(row.get("name") or "").strip() != roster_name:
+                if str(row.get("name") or "").strip() != recorded_name:
                     continue
                 addr = str(row.get("address") or "").strip()
-                if not addr or addr in known or addr == roster_addr:
+                if not addr or addr in known or addr == recorded_addr:
                     continue
                 pg2 = read_grouping(addr, known)
                 if (pg2 is not None
@@ -579,15 +519,16 @@ def resolve_bond_peer(
                     log_event(
                         logger,
                         "rooms.peer_addr_drift",
-                        name=roster_name,
-                        old=roster_addr,
+                        name=recorded_name,
+                        old=recorded_addr,
                         new=addr,
                     )
+                    _record_peer_addr(recorded_addr, addr)
                     return addr, pg2, ""
-        label = roster_name or roster_addr
-        return "", None, (
+        label = recorded_name or recorded_addr
+        return "" if pg is not None else recorded_addr, None, (
             f"paired speaker '{label}' is unreachable (last known "
-            f"{roster_addr}) — check its power and network, or re-pair "
+            f"{recorded_addr}) — check its power and network, or re-pair "
             "at /sound/pair/"
         )
 

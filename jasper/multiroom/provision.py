@@ -5,7 +5,7 @@
 """Snapcast install on the grouping opt-in.
 
 The full-speaker install ships only the JTS units; the streambox install also puts the two
-binaries there (``install_streambox_deps`` in ``deploy/lib/install/deps.sh``).
+binaries there (``install_deps`` in ``deploy/lib/install/deps.sh``).
 
 Snapcast (GPL-3.0) is installed from the distro repos and runs as a separate process:
 never bundled or linked into a JTS artifact. A failed install records a ``failed`` status

@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import subprocess
 from dataclasses import dataclass, replace
 from typing import Any
@@ -14,20 +15,18 @@ from typing import Any
 from jasper.active_speaker.tune.apply.status import read_active_speaker_setup_status
 from jasper.platform.atomic_io import locked_update_env_file
 from jasper.platform.env_load import GROUPING_ENV_FILE
+from jasper.platform.http_json import JsonAnswer, Refused
 from jasper.platform.log_event import log_event
 from ...grouping.config import (
-    BondMember,
     GroupingConfig,
-    format_roster,
     load_config as load_grouping_config,
     validate_grouping,
-    validate_roster,
 )
 from ...multiroom.runtime_balance import apply_local_trim as apply_live_grouping_trim
 from ...multiroom.state import grouping_response, read_grouping_state
 from .. import grouping_supervisor
 from ...multiroom import household_credential
-from ._base import ControlHandlerMixin, logger
+from ._base import ControlHandlerMixin, logger, refusing_failure
 
 def _kick_grouping_reconciler() -> None:
     """Apply a persisted grouping change through jasper-grouping-reconcile.
@@ -58,9 +57,7 @@ class _GroupingOptionalFields:
     right_delay_ms: float | None
 
 
-def _parse_grouping_optional_fields(
-    body: dict[str, Any],
-) -> tuple[_GroupingOptionalFields | None, str | None]:
+def _parse_grouping_optional_fields(body: dict[str, Any]) -> _GroupingOptionalFields:
     """Parse the optional ``/grouping/set`` scalars; Python ``int``/``float``
     coercion is intended."""
     parsed: dict[str, Any] = {}
@@ -78,15 +75,17 @@ def _parse_grouping_optional_fields(
             continue
         try:
             parsed[key] = caster(body[key])
-        except (TypeError, ValueError):
-            return None, error
+            if not math.isfinite(parsed[key]):
+                raise ValueError("not finite")
+        except (OverflowError, TypeError, ValueError):
+            raise Refused(error)
 
     return _GroupingOptionalFields(
         trim_db=parsed.get("trim_db"),
         client_latency_ms=parsed.get("client_latency_ms"),
         left_delay_ms=parsed.get("left_delay_ms"),
         right_delay_ms=parsed.get("right_delay_ms"),
-    ), None
+    )
 
 
 def _write_grouping(
@@ -97,7 +96,6 @@ def _write_grouping(
     right_delay_ms: "float | None" = None,
     peer_addr: "str | None" = None,
     peer_name: "str | None" = None,
-    roster: "str | None" = None,
 ) -> None:
     """Persist a grouping role into the wizard-owned grouping.env.
 
@@ -123,13 +121,11 @@ def _write_grouping(
     if right_delay_ms is not None:
         updates["JASPER_GROUPING_RIGHT_DELAY_MS"] = f"{right_delay_ms:.3f}"
     # Leader only. Omitted means preserved; an EXPLICIT empty string clears, so
-    # a role flip cannot leave a stale roster behind.
+    # a role flip cannot leave a stale peer behind.
     if peer_addr is not None:
         updates["JASPER_GROUPING_PEER_ADDR"] = peer_addr
     if peer_name is not None:
         updates["JASPER_GROUPING_PEER_NAME"] = peer_name
-    if roster is not None:
-        updates["JASPER_GROUPING_ROSTER"] = roster
     locked_update_env_file(
         GROUPING_ENV_FILE, updates, mode=0o644, owner="JTS /sound/pair/ grouping control",
     )
@@ -153,9 +149,9 @@ def _active_speaker_grouping_block() -> dict[str, Any] | None:
 
 
 class GroupingRoutes(ControlHandlerMixin):
-    def _get_grouping(self) -> None:
-        # Also read by another speaker's /sound/pair/: the unbond fan-out finds the
-        # members of a bond_id here, and the bond preflight reads readiness. The
+    def _get_grouping(self) -> JsonAnswer:
+        # Also read by another speaker's /sound/pair/: it finds its pair sibling by
+        # bond_id here, and the bond preflight reads readiness. The
         # landing-page pair banner polls it every 10 s through nginx.
         # No CSRF guard: a read on the same no-auth LAN surface as /state. Each
         # block fails soft to null, which is not a real disabled/blocked value.
@@ -185,27 +181,20 @@ class GroupingRoutes(ControlHandlerMixin):
             readiness = None
         # The paired parse functions for this envelope are in
         # jasper/multiroom/state.py.
-        self._send_json(
-            grouping_response(
-                grouping,
-                readiness=readiness,
-            )
-        )
+        return grouping_response(grouping, readiness=readiness)
 
-    def _post_grouping_set(self) -> None:
+    def _post_grouping_set(self) -> JsonAnswer:
         # Another speaker's /sound/pair/ page POSTs here to form a bond, authenticated
         # by the household credential (server._guard_household_credential).
         body = self._read_json()
-        enabled = bool(body.get("enabled"))
+        enabled = body.get("enabled")
+        if not isinstance(enabled, bool):
+            raise Refused("enabled must be a boolean")
         role = str(body.get("role", "")).strip()
         channel = str(body.get("channel", "")).strip()
         bond_id = str(body.get("bond_id", "")).strip()
         leader_addr = str(body.get("leader_addr", "")).strip()
-        optional_fields, parse_error = _parse_grouping_optional_fields(body)
-        if parse_error is not None:
-            self._send_json({"error": parse_error}, status=400)
-            return
-        assert optional_fields is not None
+        optional_fields = _parse_grouping_optional_fields(body)
         trim_db = optional_fields.trim_db
         client_latency_ms = optional_fields.client_latency_ms
         left_delay_ms = optional_fields.left_delay_ms
@@ -216,35 +205,6 @@ class GroupingRoutes(ControlHandlerMixin):
         peer_name: str | None = None
         if "peer_name" in body:
             peer_name = str(body.get("peer_name") or "").strip()
-        # Leader only: a list of {addr,name,channel}. Omitted preserves; an
-        # explicit [] serializes to "", which clears it.
-        roster_members: tuple[BondMember, ...] = ()
-        roster_str: str | None = None
-        if "roster" in body:
-            raw_roster = body.get("roster")
-            if not isinstance(raw_roster, list):
-                self._send_json(
-                    {"error": "roster must be a list"},
-                    status=400,
-                )
-                return
-            roster_members = tuple(
-                BondMember(
-                    addr=str((m or {}).get("addr") or ""),
-                    name=str((m or {}).get("name") or ""),
-                    channel=str((m or {}).get("channel") or ""),
-                )
-                for m in raw_roster
-                if isinstance(m, dict)
-            )
-            roster_str = format_roster(roster_members)
-            # Validate the roster even on a disabled request, which skips
-            # validate_grouping below: the persisted roster is the unbond disable
-            # list, so an injected foreign addr must never land on disk.
-            roster_err = validate_roster(roster_members)
-            if roster_err:
-                self._send_json({"error": roster_err}, status=400)
-                return
         # The same rule the config loader applies on read, so an invalid config
         # is never persisted. A disabled request needs no fields.
         if enabled:
@@ -261,32 +221,20 @@ class GroupingRoutes(ControlHandlerMixin):
                 right_delay_ms=(right_delay_ms if right_delay_ms is not None else 0.0),
                 peer_addr=peer_addr or "",
                 peer_name=peer_name or "",
-                roster=roster_members,
             )
             if err:
-                self._send_json({"error": err}, status=400)
-                return
-            blocked = (
-                _active_speaker_grouping_block()
-                if body.get("enabled")
-                else None
-            )
+                raise Refused(err)
+            blocked = _active_speaker_grouping_block()
             if blocked is not None:
-                self._send_json(
-                    {
-                        "error": (
-                            blocked.get("detail")
-                            or "active speaker setup is not ready for grouping"
-                        ),
-                        "active_speaker_setup": blocked,
-                    },
-                    status=409,
+                raise Refused(
+                    blocked.get("detail")
+                    or "active speaker setup is not ready for grouping",
+                    409, active_speaker_setup=blocked,
                 )
-                return
         before_grouping = load_grouping_config(GROUPING_ENV_FILE)
         live_apply_payload: dict[str, Any] | None = None
         reconciler_kicked = False
-        try:
+        with refusing_failure("grouping set"):
             _write_grouping(
                 enabled=enabled,
                 role=role,
@@ -299,7 +247,6 @@ class GroupingRoutes(ControlHandlerMixin):
                 right_delay_ms=right_delay_ms,
                 peer_addr=peer_addr,
                 peer_name=peer_name,
-                roster=roster_str,
             )
             after_grouping = load_grouping_config(GROUPING_ENV_FILE)
             grouping_supervisor.sync_supervisor(after_grouping)
@@ -325,10 +272,6 @@ class GroupingRoutes(ControlHandlerMixin):
             else:
                 _kick_grouping_reconciler()
                 reconciler_kicked = True
-        except Exception as e:  # noqa: BLE001
-            logger.exception("grouping set failed")
-            self._send_json({"error": str(e)}, status=502)
-            return
         # An enabled fan-out carries the leader's X-JTS-Household; an unpaired
         # member adopts it (trust on first use over the trusted LAN). An unbond
         # clears it so the speaker can pair again. The leader reads its secret
@@ -370,5 +313,4 @@ class GroupingRoutes(ControlHandlerMixin):
         }
         if live_apply_payload is not None:
             response["live_apply"] = live_apply_payload
-        self._send_json(response)
-        return
+        return response

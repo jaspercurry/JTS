@@ -14,8 +14,8 @@ import urllib.request
 from typing import Any, Callable, Mapping
 
 from jasper.active_speaker.plan.movers import MOVER_CONFIRMED
-from jasper.active_speaker.run.capture_status import CAPTURE_STOPPED, SESSION_ENDED_STATUSES
-from jasper.active_speaker.run.poll_backoff import next_poll_s
+from jasper.active_speaker.refusals import REASON_WALK_MOVER_MISMATCH
+from jasper.active_speaker.run.capture_source import CAPTURE_STOPPED, SESSION_ENDED_STATUSES
 
 #: The page that mints the CSRF cookie + meta token pair, and this client's default. A caller POSTing to a DIFFERENT
 #: wizard daemon passes that daemon's own page as ``csrf_page_path``.
@@ -161,10 +161,7 @@ class WizardClient:
                       "faults": progress.get("faults", [])}
 
     def placed(self, run_id: str | None, pose: int | None = None) -> tuple[int, Any]:
-        from jasper.active_speaker.refusals import REASON_WALK_MOVER_MISMATCH  # lazy: placement-only measurement imports
-        from jasper.active_speaker.run.position_gate import (  # lazy: placement-only measurement imports
-            POSITION_READY_ENDPOINT,
-        )
+        from jasper.active_speaker.run.position_gate import POSITION_READY_ENDPOINT  # lazy: import cost
 
         http, status = self.run_status(run_id)
         if http != 200:
@@ -180,7 +177,9 @@ class WizardClient:
                               "attempt": pending["attempt"], "run_id": status["run_id"]})
 
     def stop(self, run_id: str | None) -> tuple[int, Any]:
-        from jasper.active_speaker.refusals import REASON_USER_STOPPED  # lazy: stop-only measurement imports
+        from jasper.active_speaker.refusals import (  # lazy: test boundary (tests/test_crossover_v2_refusal_copy.py)
+            REASON_USER_STOPPED,
+        )
 
         http, status = self.run_status(run_id)
         if http != 200:
@@ -261,6 +260,11 @@ def _blocked(reason: str, named: str, live: str) -> dict[str, Any]:
         "outcome": "",
         "payload": None,
     }
+
+
+def next_poll_s(current_s: float, *, changed: bool, initial_s: float) -> float:
+    """Reset on change; otherwise double up to 15 s or a slower explicit override."""
+    return initial_s if changed else min(current_s * 2, max(15.0, initial_s))
 
 
 def wait_for_round(

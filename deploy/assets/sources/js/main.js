@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-import { jsonHeaders, startPolling } from "/assets/shared/js/http.js";
+import { getJSON, jsonHeaders, postJSON, startPolling } from "/assets/shared/js/http.js";
 import { jtsAlert, jtsConfirm } from "/assets/shared/js/dialog.js";
 
 const POLL_MS = 4000;
@@ -118,20 +118,13 @@ async function fetchState() {
   if (stateFetchPromise !== null) return stateFetchPromise;
   stateFetchPromise = (async () => {
     try {
-      const resp = await fetch("./state", { cache: "no-store" });
-      if (resp.ok) {
-        applyState(await resp.json());
-        return;
-      }
-      const payload = await resp.json().catch(() => ({}));
-      showStateError(
-        payload.error ||
-          "Source settings could not be read. Run jasper-doctor or re-run install.sh."
-      );
-    } catch (_) {
+      applyState(await getJSON("./state"));
+    } catch (err) {
       // Keep a previously-authoritative snapshot through a transient network miss. On initial
       // load there is none, so say so plainly.
-      if (!stateKnown) {
+      if (err.status) {
+        showStateError(err.message);
+      } else if (!stateKnown) {
         showStateError(
           "Source settings are unavailable. Check the speaker connection and retry."
         );
@@ -219,11 +212,7 @@ el("airplay-reset").addEventListener("click", async () => {
   const button = el("airplay-reset");
   button.textContent = "Resetting…";
   try {
-    const resp = await fetch("./airplay/reset", {
-      method: "POST", headers: jsonHeaders(), body: "{}",
-    });
-    const payload = await resp.json();
-    if (!resp.ok) throw new Error(payload.error || "AirPlay reset failed. Try again.");
+    const payload = await postJSON("./airplay/reset");
     await jtsAlert(payload.airplay_session_cleanup.reason === "receiver_absent"
       ? "AirPlay is not running. Turn AirPlay off and on, then connect again."
       : "AirPlay connection reset. Select this speaker again on your device.");

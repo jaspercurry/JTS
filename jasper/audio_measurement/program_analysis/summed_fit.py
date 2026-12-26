@@ -13,7 +13,7 @@ import math
 from typing import Callable
 
 import numpy as np
-from scipy.optimize import minimize_scalar
+import scipy
 
 from jasper.audio_measurement.program_analysis.model import (
     ALIGNMENT_FLATNESS_MAX_STEPS, ALIGNMENT_FLATNESS_SPAN_PERIODS, ALIGNMENT_FLATNESS_STEP_US, RepeatFit,
@@ -119,7 +119,8 @@ def fit_summed_alignment(
             if (lo == hi or values[d] > min(values[lo], values[hi])
                     or values[d] == values[lo] == values[hi] or (lower > 0 and lo < 0 < hi)):
                 continue
-            optimum = minimize_scalar(lambda d: evaluate(sign, d), bounds=(lo, hi), method="bounded", options={"xatol": .1}).x
+            optimum = scipy.optimize.minimize_scalar(
+                lambda d: evaluate(sign, d), bounds=(lo, hi), method="bounded", options={"xatol": .1}).x
             for refined in (math.floor(optimum), math.ceil(optimum)):
                 if lo <= refined <= hi:
                     values[refined] = evaluate(sign, refined)

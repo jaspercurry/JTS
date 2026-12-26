@@ -147,7 +147,7 @@ ARTIFACT_BY_VIEW: dict[str, CatalogRow] = {
         needs="a dsp-replay render: its dsp_replay.json and the copied output.f64le",
         avoid="a render dsp-replay did not write; run dsp-replay first",
         answer_fields=("channels",)),
-    "classify-features": CatalogRow(CLASSIFICATION_ARTIFACT, programs=(PURPOSE_SPEAKER,), schema="jts_feature_classification/3",
+    "classify-features": CatalogRow(CLASSIFICATION_ARTIFACT, programs=(PURPOSE_SPEAKER,), schema="jts_feature_classification/4",
         question="Is a feature in the response a driver defect, an interference, or the room?",
         needs="a round's kept verify or lateral speaker takes, each with the impulse it kept",
         avoid="a round with no kept verify or lateral speaker take",

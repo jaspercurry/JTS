@@ -30,7 +30,6 @@ from jasper.active_speaker.declaration import excitation_limits as excitation_sa
 from jasper.active_speaker.declaration.preset import ActiveSpeakerPreset, DRIVER_ROLES_BY_WAY
 from jasper.output.dac import HIFIBERRY_DAC8X
 from jasper.audio_measurement.stimulus.frequency_band import FrequencyBand
-from jasper.active_speaker.graph.output_route import ACTIVE_PLAYBACK_DEVICE_ENV
 from jasper.output.topology import (
     OutputTopology,
     crossover_speaker_groups,
@@ -126,7 +125,6 @@ def _stub_non_topology_inputs(monkeypatch):
         "effective_sweep_duration_limit_s",
         lambda safety_profile, fingerprint: 6.0,
     )
-    monkeypatch.delenv(ACTIVE_PLAYBACK_DEVICE_ENV, raising=False)
     yield
 
 
@@ -147,7 +145,6 @@ def _passive_topology(monkeypatch) -> OutputTopology:
     _patch_topology(monkeypatch, topology)
     # Not the 2-way preset of the autouse stub.
     monkeypatch.setattr(commission_preset, "resolve_commission_preset", _REAL_RESOLVE_PRESET)
-    monkeypatch.setenv(ACTIVE_PLAYBACK_DEVICE_ENV, "hw:Lab")
     return topology
 
 
@@ -216,7 +213,6 @@ def test_cardioid_opens_a_session(monkeypatch, layout):
     status = _passive_status(topology)
     monkeypatch.setattr(commission_preset, "resolve_commission_preset", lambda topo, preview: preset)
     monkeypatch.setattr(declaration_draft, "load_design_draft", lambda **kw: _stub_draft(status["targets"]["drivers"]))
-    monkeypatch.setenv(ACTIVE_PLAYBACK_DEVICE_ENV, "hw:Lab")
 
     context = v2ctx.resolve_conductor_context(status, topology=topology)
 
@@ -276,16 +272,6 @@ def test_refuses_when_the_layout_has_no_resolvable_playback_route(monkeypatch):
         v2ctx.resolve_conductor_context(_status())
 
     assert excinfo.value.code == "measure_box_not_ready"
-
-
-def test_explicit_env_playback_device_is_honored(monkeypatch):
-    topo = _topology("generic_single_dac", 8, card_id="DAC8")
-    _patch_topology(monkeypatch, topo)
-    monkeypatch.setenv(ACTIVE_PLAYBACK_DEVICE_ENV, "hw:Lab")
-
-    context = v2ctx.resolve_conductor_context(_status())
-
-    assert context.playback_device == "hw:Lab"
 
 
 def test_driver_spacing_m_resolver_default_pins_todays_unknown_behavior(monkeypatch):
@@ -561,7 +547,6 @@ def test_prepare_v2_session_runs_the_real_conductor_context_resolver(monkeypatch
 def test_a_run_needs_no_saved_level(monkeypatch):
     """See ADR-0403 §4-§5."""
     topology = _topology(HIFIBERRY_DAC8X.id, 8)
-    monkeypatch.setenv(ACTIVE_PLAYBACK_DEVICE_ENV, "hw:Lab")
 
     context = v2ctx.resolve_conductor_context(_status(), topology=topology)
 
@@ -573,7 +558,6 @@ def _open_with_real_readers(monkeypatch, topology, view, status):
     monkeypatch.setattr(excitation_safety_plan_mod, "effective_sweep_duration_limit_s", _REAL_SWEEP_DURATION_LIMIT)
     monkeypatch.setattr(declaration_draft, "load_design_draft",
                         _REAL_LOAD_DESIGN_DRAFT if view is None else lambda **kw: view)
-    monkeypatch.setenv(ACTIVE_PLAYBACK_DEVICE_ENV, "hw:Lab")
     return v2ctx.resolve_conductor_context(status, topology=topology)
 
 
@@ -621,7 +605,6 @@ def test_every_output_of_a_role_is_judged_not_the_first_and_last_alone(monkeypat
     monkeypatch.setattr(excitation_safety_plan_mod, "resolve_driver_excitation_ceilings",
                         lambda safety_profile, fingerprint, **kw: (FrequencyBand(20.0, 20000.0),
                                                                     -40.0 if fingerprint == "fp-a" else -30.0))
-    monkeypatch.setenv(ACTIVE_PLAYBACK_DEVICE_ENV, "hw:Lab")
 
     with pytest.raises(CrossoverV2Refused) as refused:
         v2ctx.resolve_conductor_context(status, topology=_topology(HIFIBERRY_DAC8X.id, 8))
@@ -635,7 +618,7 @@ def test_the_session_map_of_a_two_sided_speaker_admits_a_whole_speaker_take(monk
     topology, view, status = stereo_declaration()
     monkeypatch.setattr(v2ctx, "ensure_crossover_preview_ready", build_crossover_preview)
     context = _open_with_real_readers(monkeypatch, topology, view, status)
-    profile = MeasurementGraphProfile(context.preset, topology, context.role_channels, "hw:Lab",
+    profile = MeasurementGraphProfile(context.preset, topology, context.role_channels, context.playback_device,
                                       confirmed_protection_sections(context.safety_profile, context.role_targets))
     graph = park_muted_outputs(compile_tuning_graph(profile, candidate_from_design_draft(topology, view)))
     program = replace(excitation_from_context(context), session_volume_db=-20.0).verify_program(courtesy_prelude=True)

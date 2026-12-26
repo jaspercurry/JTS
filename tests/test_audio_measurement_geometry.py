@@ -151,7 +151,8 @@ _ROOM = {"speaker_height_m": 0.9, "mic_height_m": 1.0, "distance_m": 1.05}
     [
         pytest.param({}, "", id="no_ceiling"),
         pytest.param({"ceiling_height_m": 2.4}, "", id="with_ceiling"),
-        pytest.param({"cabinet_depth_m": 220.0}, "cabinet_depth_m", id="depth_in_millimetres"),
+        pytest.param({"cabinet_depth_m": 220.0}, "cabinet_depth_m", id="millimetres_as_metres"),
+        pytest.param({"cabinet_depth_m": 0.00022}, "cabinet_depth_m", id="metres_as_millimetres"),
         pytest.param({"distance_m": "tall"}, "distance_m", id="not_a_number"),
         pytest.param({"distance_m": float("nan")}, "distance_m", id="nan"),
         pytest.param({"ceiling_height_m": float("inf")}, "ceiling_height_m", id="inf"),

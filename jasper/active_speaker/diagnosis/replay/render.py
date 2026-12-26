@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Binary resolution and bounded-subprocess offline render invocation. See ADR-0304.
+"""Binary resolution and bounded-subprocess offline render invocation.
 
 Facts of the pinned CamillaDSP v4.1.3 (``src/bin.rs``) that the argv rests on:
 

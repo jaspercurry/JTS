@@ -13,7 +13,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, AsyncIterator, Awaitable, Callable, Literal, Mapping
 
-from jasper.active_speaker.graph.emit.flat import extract_room_peqs_from_config_text, sound_audition_config_path
+from jasper.active_speaker.graph.emit.flat import extract_room_peqs_from_config_text
 from jasper.active_speaker.state_paths import (
     baseline_candidate_config_path, baseline_config_path, baseline_profile_state_path,
 )
@@ -38,13 +38,12 @@ async def load_composed_graph(
     get_current_config_path: Callable[[], Awaitable[str | None]],
     persist: Callable[[], Any] | None = None,
     config_dir: str | Path | None = None,
-    audition: bool = False,
-    record: Literal["apply", "sound"] | None = "apply",
+    record: Literal["apply", "sound"] = "apply",
     sound_filter_count: int | None = None,
     applied_at: str | None = None,
 ) -> AsyncIterator[tuple[DspApplyState, dict[str, Any]]]:
     directory = Path(config_dir) if config_dir is not None else baseline_config_path().parent
-    target = sound_audition_config_path(directory) if audition else directory / baseline_config_path().name
+    target = directory / baseline_config_path().name
     applied = dict(profile)
     async with dsp_writer_lock(source=source):
         async def write_graph() -> dict[str, Any]:
@@ -61,8 +60,7 @@ async def load_composed_graph(
                            "driver_protection_fingerprint": _fingerprint(protection)},
                            "recomposition_snapshot": {**anchor.get("recomposition_snapshot", {}), "driver_protection": protection}}
                 applied["source"]["fingerprint"] = _fingerprint({key: value for key, value in applied["source"].items() if key != "fingerprint"})
-            if not audition:
-                target = baseline_candidate_config_path(rendered, directory / baseline_config_path().name)
+            target = baseline_candidate_config_path(rendered, directory / baseline_config_path().name)
             sha256 = sha256_text(rendered)
             applied["config"] = {**profile.get("config", {}), "path": str(target), "basename": target.name,
                                  "sha256": sha256, "exists": True}
@@ -78,7 +76,7 @@ async def load_composed_graph(
         )
         if record == "apply":
             applied = persist_applied_baseline_profile(applied, apply_state=state.to_dict(), applied_at=applied_at)
-        elif record == "sound":
+        else:
             saved = load_baseline_profile_state() or {}
             if saved.get("status") == "applied":
                 saved = applied
@@ -86,8 +84,7 @@ async def load_composed_graph(
                 saved["applied_recomposition_profile"] = applied
             atomic_write_text(baseline_profile_state_path(), json.dumps(saved, indent=2, sort_keys=True) + "\n",
                               mode=CONFIG_FILE_MODE, durable=True)
-        if record:
-            promote_applied_baseline_candidate(applied)
+        promote_applied_baseline_candidate(applied)
         yield state, applied
 
 
@@ -115,7 +112,7 @@ async def apply_result(
         if previous is not None:
             profile["applied_recomposition_profile"] = previous
         atomic_write_text(target, json.dumps(profile, indent=2, sort_keys=True) + "\n", mode=0o640, durable=True)
-        # See docs/active-crossover-information-design.md: this event includes failed rollbacks.
+        # This event includes failed rollbacks.
         log_event(
             logger, "correction.crossover_apply_rolled_back", topology_id=topology.topology_id,
             graph_fingerprint=graph_fingerprint, reason=str(error),

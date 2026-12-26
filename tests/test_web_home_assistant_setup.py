@@ -20,6 +20,7 @@ import pytest
 
 from jasper.web import home_assistant_setup as ha
 from jasper.control.service_restart import RestartOutcome
+from jasper.tools.home_assistant_client import OUTCOME_AUTH, OUTCOME_NETWORK, HealthProbe
 from tests._log_events import leaked_lines
 from tests._web_test_helpers import assert_canonical_page, make_real_handler
 
@@ -381,6 +382,41 @@ def test_post_save_persistence(branch, recent, verify_ssl, write_fails, tmp_path
     assert not leaked_lines(caplog, llat)
 
 
+@pytest.mark.parametrize("pasted, outcome, asks_for_a_token", [
+    ("", OUTCOME_NETWORK, False),
+    ("", OUTCOME_AUTH, True),
+    ("eyJ0eXAi" + "b" * 180, OUTCOME_AUTH, True),
+], ids=["ha-is-off", "ha-refuses-the-stored-token", "ha-refuses-the-pasted-token"])
+def test_a_failed_check_leaves_the_stored_connection_as_it_was(
+    pasted, outcome, asks_for_a_token, tmp_path, monkeypatch,
+):
+    path = tmp_path / "home_assistant.env"
+    url, stored = "http://ha.local:8123", "eyJ0eXAi" + "z" * 180
+    ha.write_env_file(
+        path, {ha.ENV_URL: url, ha.ENV_TOKEN: stored, ha.ENV_AGENT_ID: "old-agent"},
+        mode=ha.SECRET_ENV_MODE, owner=ha.HA_ENV_OWNER,
+    )
+    before = path.read_bytes()
+
+    async def probe(self):
+        return HealthProbe(outcome), {}, []
+
+    monkeypatch.setattr(ha._ha_mod.HAClient, "probe", probe)
+    form = {"csrf_token": CSRF, "url": url, "token": pasted, "agent_id": "new-agent"}
+    h, _ = make_real_handler(
+        ha._make_handler({"state_path": str(path)}), "/save",
+        body=urlencode(form).encode(), headers={"Cookie": "jts_csrf=" + CSRF},
+    )
+    h.do_POST()
+
+    page = h.wfile.getvalue().decode()
+    assert h.status == 422
+    assert path.read_bytes() == before
+    assert ('<textarea name="token"' in page) is asks_for_a_token
+    assert ('"currentAgent": "new-agent"' in page) is not asks_for_a_token
+    assert stored not in page and (not pasted or pasted not in page)
+
+
 def test_post_disconnect_clears_and_restarts(monkeypatch):
     token = "d" * 64
     deleted = {"n": 0}
@@ -440,12 +476,13 @@ def test_no_route_returns_the_stored_token(monkeypatch):
     assert h.status == int(http.HTTPStatus.NOT_FOUND)
 
 
-def test_confirm_and_copy_via_node():
+@pytest.mark.parametrize("script", ["confirm_forms_copy_test", "home_assistant_discover_test"])
+def test_page_scripts_via_node(script):
     node = shutil.which("node")
     if node is None:
         pytest.skip("node not on PATH")
     result = subprocess.run(
-        [node, "tests/js/confirm_forms_copy_test.mjs"],
+        [node, f"tests/js/{script}.mjs"],
         capture_output=True, text=True, timeout=30,
     )
     assert result.returncode == 0, result.stderr

@@ -5,9 +5,7 @@
 //! Shared audio/reference types, and the program spine's width conversions.
 
 use anyhow::Result;
-use jasper_pcm::{ProgramSample, CHANNELS, SAMPLE_RATE};
-
-pub use jasper_tts_protocol::{AssistantProfile, SegmentKind};
+use jasper_pcm::ProgramSample;
 
 /// The crate's ONE sample-format vocabulary, for two independent hops; neither is the
 /// internal program width ([`ProgramSample`]):
@@ -56,8 +54,8 @@ pub fn widen_period(samples: &[i16], out: &mut [ProgramSample]) -> Result<()> {
     Ok(())
 }
 
-/// Narrow one program period to S16, rounding to nearest: the S16 DAC edge, the S16
-/// reference taps and the loudness meter's scratch.
+/// Narrow one program period to S16, rounding to nearest: the S16 DAC edge and the S16
+/// reference taps.
 pub fn narrow_period(samples: &[ProgramSample], out: &mut [i16]) -> Result<()> {
     if !jasper_pcm::narrow_i32_to_i16_round_slice(samples, out) {
         anyhow::bail!(
@@ -94,32 +92,13 @@ pub fn narrow_period_i24_le(samples: &[ProgramSample], out: &mut [u8]) -> Result
 /// slice and send 2x-length datagrams to `jasper-aec-bridge`, with every counter still
 /// reporting success.
 pub fn i16_bytes(samples: &[i16]) -> &[u8] {
+    // SAFETY: `i16` has no padding and `u8` has alignment 1. The borrow is tied to
+    // `samples`.
     unsafe {
         std::slice::from_raw_parts(
             samples.as_ptr() as *const u8,
             std::mem::size_of_val(samples),
         )
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct AudioFormat {
-    pub sample_rate: u32,
-    pub channels: u16,
-}
-
-impl Default for AudioFormat {
-    fn default() -> Self {
-        Self {
-            sample_rate: SAMPLE_RATE,
-            channels: CHANNELS,
-        }
-    }
-}
-
-impl AudioFormat {
-    pub fn samples_for_frames(&self, frames: u32) -> usize {
-        (frames as usize) * (self.channels as usize)
     }
 }
 

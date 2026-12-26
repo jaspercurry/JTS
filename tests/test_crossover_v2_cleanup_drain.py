@@ -13,6 +13,7 @@ import pytest
 
 from jasper.active_speaker.run import runner as run_runner
 from jasper.active_speaker.run.capture_source import CaptureStopped
+from jasper.active_speaker.run.position_gate import PositionGate
 from jasper.active_speaker.capture.session_volume import SessionVolumeRestoreResult
 from jasper.web.correction_crossover_v2_wired import build_v2_wired_run_and_consume
 from tests._async_wait import wait_signalled
@@ -44,7 +45,7 @@ async def test_terminal_restore_replaces_the_previous_run(monkeypatch, tmp_path,
     runner = build_v2_wired_run_and_consume(
         SimpleNamespace(measure_gain_ceiling_db={}), door=door,
         signals=run_runner.RunSignals(), ceiling_s=30,
-        manifest=None, request=None, captures=None, analyze=None, assessor=None,
+        manifest=None, request=None, captures=None, analyze=None, assessor=None, position_gate=PositionGate(),
     )
     if failure:
         with pytest.raises(failure):
@@ -67,7 +68,7 @@ async def test_a_cancelled_run_stays_cancelled_when_its_terminal_persists_time_o
     runner = build_v2_wired_run_and_consume(
         SimpleNamespace(measure_gain_ceiling_db={}), door=SimpleNamespace(isolation=None),
         signals=run_runner.RunSignals(), ceiling_s=30,
-        manifest=None, request=None, captures=None, analyze=None, assessor=None,
+        manifest=None, request=None, captures=None, analyze=None, assessor=None, position_gate=PositionGate(),
     )
 
     with spawn_lock_holder(tmp_path / "state.json", hold_seconds=60):

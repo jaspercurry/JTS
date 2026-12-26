@@ -35,7 +35,7 @@ VERBS = ("apply",)
 ALL = "all"
 #: The resets that empty the timing, so ``--keep-timing`` may keep it.
 TIMED_RESETS = (PURPOSE_SPEAKER, ALL)
-_STATUS: NextCall = ((TUNE, "status"), "shows the applied tune and where tuning stands")
+_STATUS: NextCall = ((TUNE, "status"), "shows the applied tune and what to do next")
 #: The stage whose measurement checks a moved layer: the base layer is the speaker's crossover and timing.
 _STAGE_OF_LAYER = {BASE_LAYER: PURPOSE_SPEAKER, **{row.candidate_fields[0].name: row.purpose for row in PROGRAM_ROWS}}
 _ID_CHARS = 12
@@ -147,10 +147,10 @@ def _answer(args: argparse.Namespace, result: Mapping[str, Any], before: Mapping
              "graph_sha256": (profile.get("config") or {}).get("sha256"),
              "expected_post_apply_offset_db": payload.get("expected_post_apply_offset_db"),
              "declaration_update": (payload.get("declaration_update") or {}).get("status")}
+    next_calls = [{"call": tune_call(*_STATUS[0][1:], installed=True), "why": _STATUS[1]}]
     if args.undo:
         # An undo recomposes the old tune on today's sound layers: the same bytes only when they have not moved.
         proof["same_graph"] = proof["graph_sha256"] == (applied_previous(before) or {}).get("graph")
-        next_calls = [{"call": tune_call(*_STATUS[0][1:], installed=True), "why": _STATUS[1]}]
     else:
         stage = changed[0] if changed else args.reset if args.reset not in (None, ALL) else PURPOSE_SPEAKER
         # The first run of the rear program plays the rear stage off (ADR-0386); its trial plays it.
@@ -162,14 +162,15 @@ def _answer(args: argparse.Namespace, result: Mapping[str, Any], before: Mapping
         off = layer_fingerprints(profile).keys() & set(cleared_layers(plan.purpose, base=True, regime=plan.regime)).difference(
             cleared_layers(plan.purpose, base=False, regime=plan.regime))
         named = ("--candidates", f"base,{tune}") if off else ()
-        next_calls = [{"call": tune_call("plan", "--program", run, *named, installed=True),
-                       "why": f"the run that measures the {stage} stage{where}, to check the result"
-                              + (", beside the same tune without its room and bass layers" if off else "")
-                              + ("; the declared tune plays as it is, its level trims too" if stranded else "")}]
+        next_calls[0]["person"] = "listens to music they know first"
         if previous and not stranded:
             next_calls.append({"call": tune_call("apply", "--undo", installed=True),
                                "why": f"puts back the previous tune {str(previous['tune'])[:_ID_CHARS]}",
                                "person": "listens first, and says which of the two they like more"})
+        next_calls.append({"call": tune_call("plan", "--program", run, *named, installed=True),
+                           "why": f"only if its answer could change a decision: the run that measures the {stage} stage{where}"
+                                  + (", beside the same tune without its room and bass layers" if off else "")
+                                  + ("; the declared tune plays as it is, its level trims too" if stranded else "")})
     fields: dict[str, Any] = {"applied": {**_entry(profile), "tune": tune}, "base": {"source": "declared" if stranded else _source(before)},
                               "changed": changed, "proof": proof, "next": next_calls}
     if previous:

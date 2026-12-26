@@ -4,7 +4,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# Management web surface for deploy/install.sh: landing page, nginx, polkit rules, writable dirs.
+# Management web surface for deploy/install.sh: landing page, nginx, writable dirs.
 
 install_management_static_assets() {
     local index_src="$1"
@@ -116,42 +116,13 @@ install_nginx_site_conf() {
     systemctl stop jasper-web.service 2>/dev/null || true
 }
 
-NGINX_PUBLIC_SURFACE="http://<host>/{,sources/,sound/,assistant/,system/} are live"
-
 install_nginx_site() {
+    local conf=nginx-jasper.conf
+    [[ "$1" == full ]] || conf=nginx-jasper-streambox.conf
     install_management_static_assets "${REPO_DIR}/deploy/index.html"
     tune_nginx_worker_processes
-    install_nginx_site_conf "${REPO_DIR}/deploy/nginx-jasper.conf" /etc/nginx
-    echo "  nginx reloaded — ${NGINX_PUBLIC_SURFACE}"
-}
-
-install_streambox_nginx_site() {
-    install_management_static_assets "${REPO_DIR}/deploy/index.html"
-    tune_nginx_worker_processes
-    install_nginx_site_conf "${REPO_DIR}/deploy/nginx-jasper-streambox.conf" /etc/nginx
-    echo "  streambox nginx reloaded — ${NGINX_PUBLIC_SURFACE}"
-}
-
-install_jasper_control_polkit() {
-    # Without this grant each systemctl, reboot and poweroff of the non-root
-    # jasper-control is DENIED with "Interactive authentication required", and the
-    # recovery paths break without a sign. polkitd reloads its rules by itself.
-    install -d -m 0755 /etc/polkit-1/rules.d
-    install -m 0644 \
-        "${REPO_DIR}/deploy/polkit/49-jasper-control.rules" \
-        /etc/polkit-1/rules.d/49-jasper-control.rules
-    echo "  Installed polkit rule for jasper-control (manage-units allowlist + reboot/power-off)"
-}
-
-install_jasper_web_polkit() {
-    # NetworkManager's implicit defaults DENY a sessionless daemon to scan, connect,
-    # forget, switch the radio and read a PSK again. Without this grant /wifi/ cannot
-    # repair a headless speaker, which often has no Ethernet.
-    install -d -m 0755 /etc/polkit-1/rules.d
-    install -m 0644 \
-        "${REPO_DIR}/deploy/polkit/49-jasper-web.rules" \
-        /etc/polkit-1/rules.d/49-jasper-web.rules
-    echo "  Installed polkit rule for jasper-web (NetworkManager wifi management)"
+    install_nginx_site_conf "${REPO_DIR}/deploy/${conf}" /etc/nginx
+    echo "  nginx reloaded — http://<host>/{,sources/,sound/,assistant/,system/} are live"
 }
 
 widen_jasper_web_writable_dirs() {

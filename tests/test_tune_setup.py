@@ -138,8 +138,9 @@ def test_geometry_set_then_show_gives_the_numbers_with_units_and_the_owner_s_byt
     ["--speaker-height-m", "0.84", "--speaker-height-in", "33", "--mic-height-m", "0.84", "--distance-m", "1.0"],
     ["--speaker-height-m", "0.84", "--mic-height-m", "0.84", "--distance-m", "1.0",
      "--cabinet-back-wall-mm", "203.2", "--cabinet-back-wall-in", "8"],
+    [],
 ])
-def test_geometry_set_takes_exactly_one_unit_for_each_field(tmp_path, capsys, flags):
+def test_geometry_set_takes_a_field_and_exactly_one_unit_for_each(tmp_path, capsys, flags):
     path = tmp_path / "geometry.json"
     with pytest.raises(SystemExit) as usage:
         tune.main(["setup", "geometry", "set", *flags, "--path", str(path)])

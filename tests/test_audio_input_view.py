@@ -22,7 +22,6 @@ def _base_status() -> dict:
             "name": "Legacy square/circular XVF3800 USB 6-channel",
             "firmware": {"state": "ok", "label": "6-channel firmware"},
             "processing_mode": "Chip-AEC",
-            "wake_legs": ["Primary chip beam", "Chip AEC 150", "Chip AEC 210"],
             "variant_id": "xvf3800_legacy_square_6ch",
             "geometry": "square",
             "chip_beam_plan": "xvf_square_fixed_150_210",
@@ -56,7 +55,7 @@ def test_no_mic_reads_as_no_mic() -> None:
     status["microphone"] = {
         "detected": False,
         "firmware": {"state": "absent", "label": "not detected"},
-        "warnings": ["XVF3800 mic is not detected."],
+        "warnings": [],
     }
     status["legs"]["chip_aec"] = {"configured": False, "available": False}
 
@@ -89,7 +88,6 @@ def test_xvf_without_chip_plan_reads_as_direct_mic() -> None:
         "variant_id": "xvf3800_flex_linear_6ch",
         "geometry": "linear",
         "chip_beam_plan": "",
-        "wake_legs": ["Direct mic"],
     })
 
     view = build_microphone_settings_view(status)
@@ -131,7 +129,6 @@ def test_a_two_channel_xvf_discloses_its_direct_mic() -> None:
     }
     status["microphone"].update({
         "processing_mode": "Direct mic",
-        "wake_legs": ["Direct mic"],
         "firmware": {"state": "warn", "label": "2-channel firmware"},
     })
 

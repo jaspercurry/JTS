@@ -27,10 +27,7 @@ from ._health_sources import (
 )
 
 _SOURCE_PRIMARY_UNITS = {
-    lifecycle.source.value: (
-        lifecycle.intent_unit
-        or (lifecycle.runtime_units[0] if lifecycle.runtime_units else None)
-    )
+    lifecycle.source.value: lifecycle.audio_refresh_units[0]
     for lifecycle in local_source_lifecycles()
 }
 
@@ -73,7 +70,7 @@ def usb_timing(
     mode = {
         "l0_locked": "lowest_latency",
         "l2_fallback": "fallback",
-        "probing": "checking",
+        "waiting": "waiting",
         "disabled": "standard",
     }.get(str(raw_mode), "unknown")
     runtime: dict[str, Any] = {
@@ -110,18 +107,13 @@ def usb_timing(
             )
         if phase == "buffer_adjusting":
             return card(
-                "warn", f"Recovery buffer active · {buffer}",
-                "Latency will fall after USB host timing stabilizes.",
+                "idle", f"Latency is adjusting · {buffer}",
+                "The USB input buffer moves to its selected size while audio plays.",
             )
         if phase == "buffer_held":
             return card(
                 "warn", f"Extra buffer in use · {buffer}",
                 f"JTS keeps this buffer to prevent audio gaps. {label} remains selected.",
-            )
-        if phase == "checking":
-            return card(
-                "idle", "Checking USB host timing",
-                "Playback is safe while JTS checks USB timing.",
             )
         return card(
             "ok", f"{label} latency · {buffer}",
@@ -151,10 +143,10 @@ def usb_timing(
             "warn", "Stable fallback · latency increased",
             "Playback is protected by resampling while host timing recovers.",
         )
-    if raw_mode == "probing":
+    if raw_mode == "waiting":
         return card(
-            "idle", "Checking USB host timing",
-            "Playback is safe while JTS checks USB timing.",
+            "idle", "USB audio is starting",
+            "JTS waits for a steady USB signal before it tunes the timing.",
         )
     if raw_mode != "l0_locked":
         return card(

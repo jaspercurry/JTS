@@ -26,6 +26,8 @@ DEFAULT_OUTPUTD_DAC_BUFFER_FRAMES = 3072
 PACKAGED_OUTPUTD_DEFAULT_SOURCE = "packaged outputd default"
 FANIN_INPUT_BUFFER_KEY = "JASPER_FANIN_INPUT_BUFFER_FRAMES"
 DEFAULT_FANIN_INPUT_BUFFER_FRAMES = 4096
+# Fan-in raises a smaller value to this (rust/jasper-fanin/src/config.rs).
+MIN_FANIN_INPUT_BUFFER_FRAMES = 3584
 FANIN_INPUT_RESAMPLER_TARGET_KEY = "JASPER_FANIN_INPUT_RESAMPLER_TARGET_FRAMES"
 FANIN_INPUT_RESAMPLER_MAX_ADJUST_KEY = "JASPER_FANIN_INPUT_RESAMPLER_MAX_ADJUST_PPM"
 FANIN_INPUT_RESAMPLER_CUSHION_KEY = "JASPER_FANIN_INPUT_RESAMPLER_WARMUP_CUSHION_FRAMES"
@@ -48,9 +50,9 @@ OUTPUTD_LATENCY_KEYS = (
     "JASPER_CAMILLA_TARGET_LEVEL",
     OUTPUTD_DAC_BUFFER_KEY,
 )
-AUDIO_RUNTIME_OVERRIDE_KEYS = frozenset(
-    OUTPUTD_LATENCY_KEYS + (FANIN_INPUT_BUFFER_KEY,)
-)
+# The override store reaches a daemon only through outputd.env, so it takes no
+# fan-in key.
+AUDIO_RUNTIME_OVERRIDE_KEYS = frozenset(OUTPUTD_LATENCY_KEYS)
 
 
 SourceKind = Literal[
@@ -77,6 +79,7 @@ BASE_ENV_PROCESS_FALLBACK_KEYS = frozenset(
     AUDIO_RUNTIME_OVERRIDE_KEYS
     | {
         AUDIO_ROUTE_PROFILE_KEY,
+        FANIN_INPUT_BUFFER_KEY,
         FANIN_USB_DIRECT_PERIOD_KEY,
     }
 )
@@ -310,53 +313,49 @@ def _effective_outputd_positive_int(
     return default, None, None
 
 
-@dataclass(frozen=True)
-class _PositiveIntPolicy:
-    value: int | None
-    source_kind: SourceKind
-    source: str
-    name: str
-    owner_id: str
-    absent_detail: str
-    override_scope: str
-    packaged_default: int
-    packaged_source: str
-
-
-def _resolve_layered_policy_int(
+def resolve_layered_int(
     *,
     key: str,
-    policy: _PositiveIntPolicy,
+    default: int,
+    default_source: str,
     base_env: Mapping[str, str],
-    override_env: Mapping[str, str],
     generated_env: Mapping[str, str],
     base_label: str,
-    override_label: str,
     generated_label: str,
+    override_env: Mapping[str, str] | None = None,
+    override_label: str = "",
+    floor: int | None = None,
+    profile_id: str = "",
+    generated_wins: bool = False,
+    bounds: tuple[int, int] | None = None,
+    raised_to: int = 1,
 ) -> RuntimeSetting:
-    operator_raw = raw(base_env, key)
-    override_raw = raw(override_env, key)
-    generated_raw = raw(generated_env, key)
-    operator_value, operator_error = positive_int(operator_raw)
-    override_value, override_error = positive_int(override_raw)
-    generated_value, generated_error = positive_int(generated_raw)
-    warnings: list[str] = []
+    """One integer knob from its first valid layer: lab override, operator env,
+    DAC-profile ``floor``, default.
 
-    if override_error is not None:
-        warnings.append(
-            f"{key} in {override_label} is invalid ({override_raw!r}: "
-            f"{override_error}); ignored"
-        )
-    if operator_error is not None:
-        warnings.append(
-            f"{key} in {base_label} is invalid ({operator_raw!r}: "
-            f"{operator_error}); ignored"
-        )
-    if generated_error is not None:
-        warnings.append(
-            f"{key} in {generated_label} is invalid ({generated_raw!r}: "
-            f"{generated_error}); remove it or rerun audio hardware reconcile"
-        )
+    ``generated_wins`` puts the generated env before the operator env, as a daemon
+    that loads the generated file last sees it. Without it the generated value is
+    only compared with the answer, never used. A layer's value outside ``bounds`` is
+    ignored; one below ``raised_to`` counts as ``raised_to``.
+    """
+    layers: dict[SourceKind, tuple[str | None, str]] = {
+        "lab_override": (raw(override_env or {}, key), override_label),
+        "operator_env": (raw(base_env, key), base_label),
+        "generated_env": (raw(generated_env, key), generated_label),
+    }
+    valid: dict[SourceKind, int] = {}
+    warnings: list[str] = []
+    for kind, (text, label) in layers.items():
+        number, error = positive_int(text)
+        if number is not None and bounds is not None:
+            if not bounds[0] <= number <= bounds[1]:
+                error = f"must be {bounds[0]}..{bounds[1]}"
+        if error is not None:
+            warnings.append(f"{key} in {label} is invalid ({text!r}: {error}); ignored")
+        elif number is not None:
+            valid[kind] = max(number, raised_to)
+
+    override_raw, operator_raw, generated_raw = (text for text, _ in layers.values())
     if operator_raw is not None and generated_raw is not None:
         warnings.append(
             f"{key} is set in both {base_label} and {generated_label}; "
@@ -366,230 +365,39 @@ def _resolve_layered_policy_int(
         operator_raw is not None or generated_raw is not None
     ):
         warnings.append(
-            f"{key} lab override in {override_label} is active; it intentionally "
-            f"wins over env/{policy.override_scope} values"
+            f"{key} lab override in {override_label} is active; it wins over the "
+            "env and profile values"
         )
 
-    if override_value is not None:
-        return RuntimeSetting(
-            key=key,
-            value=override_value,
-            source_kind="lab_override",
-            source=override_label,
-            unit="frames",
-            override_value=override_raw,
-            operator_value=operator_raw,
-            generated_value=generated_raw,
-            warnings=tuple(warnings),
-        )
-
-    if operator_value is not None:
-        return RuntimeSetting(
-            key=key,
-            value=operator_value,
-            source_kind="operator_env",
-            source=base_label,
-            unit="frames",
-            operator_value=operator_raw,
-            generated_value=generated_raw,
-            warnings=tuple(warnings),
-        )
-
-    if policy.value is not None:
-        if generated_value is None:
+    order: tuple[SourceKind, ...] = (
+        ("lab_override", "generated_env", "operator_env")
+        if generated_wins
+        else ("lab_override", "operator_env")
+    )
+    source_kind = next((kind for kind in order if kind in valid), None)
+    if source_kind is not None:
+        value, source = valid[source_kind], layers[source_kind][1]
+    else:
+        generated = valid.get("generated_env")
+        if floor is not None:
+            source_kind = "device_profile"
+            value, source = floor, f"DacProfile:{profile_id}"
+            stale = generated != floor
+        else:
+            source_kind, value, source = "packaged_default", default, default_source
+            stale = generated not in (None, default)
+        if stale:
             warnings.append(
-                f"{key} {policy.name} for {policy.owner_id} is {policy.value}, but "
-                f"{generated_label} does not emit it; run "
-                "jasper-audio-hardware-reconcile"
+                f"{key} is {generated or 'absent'} in {generated_label}, not the "
+                f"{source} value {value}; rerun audio hardware reconcile"
             )
-        elif generated_value != policy.value:
-            warnings.append(
-                f"{key} in {generated_label} is {generated_value}, but the "
-                f"{policy.owner_id} {policy.name} is {policy.value}; rerun "
-                "audio hardware reconcile"
-            )
-        return RuntimeSetting(
-            key=key,
-            value=policy.value,
-            source_kind=policy.source_kind,
-            source=policy.source,
-            unit="frames",
-            operator_value=operator_raw,
-            generated_value=generated_raw,
-            warnings=tuple(warnings),
-        )
-
-    if generated_value is not None and generated_value != policy.packaged_default:
-        warnings.append(
-            f"{key} in {generated_label} is {generated_value}, but the active "
-            f"{policy.absent_detail}; stale generated value will override the "
-            f"packaged default {policy.packaged_default}"
-        )
     return RuntimeSetting(
         key=key,
-        value=policy.packaged_default,
-        source_kind="packaged_default",
-        source=policy.packaged_source,
+        value=value,
+        source_kind=source_kind,
+        source=source,
         unit="frames",
-        operator_value=operator_raw,
-        generated_value=generated_raw,
-        warnings=tuple(warnings),
-    )
-
-
-def resolve_profile_floor_int(
-    *,
-    key: str,
-    default: int,
-    floor_value: int | None,
-    base_env: Mapping[str, str],
-    override_env: Mapping[str, str],
-    generated_env: Mapping[str, str],
-    base_label: str,
-    override_label: str,
-    generated_label: str,
-    profile_id: str,
-) -> RuntimeSetting:
-    return _resolve_layered_policy_int(
-        key=key,
-        policy=_PositiveIntPolicy(
-            value=floor_value,
-            source_kind="device_profile",
-            source=f"DacProfile:{profile_id}",
-            name="profile floor",
-            owner_id=profile_id,
-            absent_detail="profile has no floor",
-            override_scope="profile",
-            packaged_default=default,
-            packaged_source="packaged systemd/Camilla default",
-        ),
-        base_env=base_env,
-        override_env=override_env,
-        generated_env=generated_env,
-        base_label=base_label,
-        override_label=override_label,
-        generated_label=generated_label,
-    )
-
-
-def resolve_fanin_int(
-    *,
-    key: str,
-    default: int,
-    base_env: Mapping[str, str],
-    override_env: Mapping[str, str],
-    fanin_env: Mapping[str, str],
-    base_label: str,
-    override_label: str,
-    fanin_label: str,
-    operator_env_allowed: bool = False,
-    min_value: int = 1,
-    max_value: int | None = None,
-) -> RuntimeSetting:
-    operator_raw = raw(base_env, key)
-    override_raw = raw(override_env, key)
-    generated_raw = raw(fanin_env, key)
-    operator_value, operator_error = positive_int(operator_raw)
-    override_value, override_error = positive_int(override_raw)
-    generated_value, generated_error = positive_int(generated_raw)
-
-    def enforce_bounds(
-        value: int | None,
-        error: str | None,
-    ) -> tuple[int | None, str | None]:
-        if value is None or error is not None:
-            return value, error
-        if value < min_value or (max_value is not None and value > max_value):
-            upper = f"..{max_value}" if max_value is not None else " or greater"
-            return None, f"must be {min_value}{upper}"
-        return value, None
-
-    operator_value, operator_error = enforce_bounds(
-        operator_value,
-        operator_error,
-    )
-    override_value, override_error = enforce_bounds(
-        override_value,
-        override_error,
-    )
-    generated_value, generated_error = enforce_bounds(
-        generated_value,
-        generated_error,
-    )
-    warnings: list[str] = []
-
-    if override_error is not None:
-        warnings.append(
-            f"{key} in {override_label} is invalid ({override_raw!r}: "
-            f"{override_error}); ignored"
-        )
-    if operator_error is not None:
-        warnings.append(
-            f"{key} in {base_label} is invalid ({operator_raw!r}: "
-            f"{operator_error}); ignored"
-        )
-    if generated_error is not None:
-        warnings.append(
-            f"{key} in {fanin_label} is invalid ({generated_raw!r}: "
-            f"{generated_error}); using the next safe source"
-        )
-    if operator_raw is not None and not operator_env_allowed:
-        warnings.append(
-            f"{key} is present in {base_label}; fan-in tuning belongs in "
-            f"{fanin_label} or the audio runtime lab override artifact"
-        )
-    if operator_raw is not None and generated_raw is not None:
-        warnings.append(
-            f"{key} is set in both {base_label} and {fanin_label}; "
-            f"{fanin_label} is the reconciler-owned home"
-        )
-    if override_raw is not None and (
-        operator_raw is not None or generated_raw is not None
-    ):
-        warnings.append(
-            f"{key} lab override in {override_label} is active; it intentionally "
-            "wins over env/default values"
-        )
-    if override_value is not None:
-        return RuntimeSetting(
-            key=key,
-            value=override_value,
-            source_kind="lab_override",
-            source=override_label,
-            unit="frames",
-            override_value=override_raw,
-            operator_value=operator_raw,
-            generated_value=generated_raw,
-            warnings=tuple(warnings),
-        )
-    if generated_value is not None:
-        return RuntimeSetting(
-            key=key,
-            value=generated_value,
-            source_kind="generated_env",
-            source=fanin_label,
-            unit="frames",
-            operator_value=operator_raw,
-            generated_value=generated_raw,
-            warnings=tuple(warnings),
-        )
-    if operator_value is not None:
-        return RuntimeSetting(
-            key=key,
-            value=operator_value,
-            source_kind="operator_env",
-            source=base_label,
-            unit="frames",
-            operator_value=operator_raw,
-            generated_value=generated_raw,
-            warnings=tuple(warnings),
-        )
-    return RuntimeSetting(
-        key=key,
-        value=default,
-        source_kind="packaged_default",
-        source="packaged fan-in default",
-        unit="frames",
+        override_value=override_raw if source_kind == "lab_override" else None,
         operator_value=operator_raw,
         generated_value=generated_raw,
         warnings=tuple(warnings),

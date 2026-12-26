@@ -135,10 +135,9 @@ def _publish_parent_group(fd: int, parent_gid: int, *, path: str) -> None:
         )
 
 
-# Taking an advisory lock opens the file O_RDWR, so a peer that has only group
-# READ cannot take it at all; and units disagree on ``UMask=``, so the mode is
-# asserted on every acquire rather than left to whichever unit creates the
-# file. See ADR-0196.
+# A peer that cannot open the lock file cannot take the lock, and units disagree
+# on ``UMask=``, so the mode is asserted on every acquire rather than left to
+# whichever unit creates the file. See ADR-0196.
 SHARED_LOCK_MODE = 0o660
 
 # Per-request web paths wait on these locks; a coarser sleep would round every
@@ -202,7 +201,12 @@ def advisory_file_lock(
     fspath = os.fspath(path)
     parent = os.path.dirname(fspath) or "."
     os.makedirs(parent, exist_ok=True)
-    flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+    # Read-only: flock needs no more, and a card that went read-only still opens
+    # an existing file this way. O_NONBLOCK: a read-only open of a FIFO waits for
+    # a writer, before its type is checked; a regular file ignores the flag.
+    flags = (
+        os.O_RDONLY | os.O_CREAT | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0)
+    )
     fd = os.open(fspath, flags, 0o666)
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
@@ -223,7 +227,7 @@ def advisory_file_lock(
                     path=fspath,
                     mode=f"0o{mode:o}",
                 )
-        lock: TextIOWrapper = os.fdopen(fd, "a+", encoding="utf-8")
+        lock: TextIOWrapper = os.fdopen(fd, encoding="utf-8")
     except (OSError, ValueError):
         os.close(fd)
         raise

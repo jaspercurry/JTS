@@ -135,15 +135,10 @@ def check_openwakeword_model(cfg: Config) -> CheckResult:
             "openWakeWord models", "fail", str(e), reason=REASON_MODEL_CHECK_CRASHED,
         )
 
-def _voice_state() -> "dict | None":
-    payload = evidence.control_state().payload
-    voice = payload.get("voice") if isinstance(payload, dict) else None
-    return voice if isinstance(voice, dict) else None
-
 def _voice_wake_legs_runtime() -> "set[str] | None":
     """Wake-leg tokens jasper-voice actually opened, from /state.voice.wake_legs. None
     means "can't tell", not "no legs"."""
-    voice = _voice_state()
+    voice = evidence.voice_state()
     if voice is None:
         return None
     legs = voice.get("wake_legs")
@@ -213,7 +208,7 @@ def check_wake_recency() -> CheckResult:
     """Warns after WAKE_RECENCY_STALE_SEC of silence."""
     if _push_to_talk_only_speaker():
         return _push_to_talk_only_skip("Wake recency")
-    voice = _voice_state()
+    voice = evidence.voice_state()
     if voice is None or not voice.get("reachable"):
         return CheckResult(
             "Wake recency", "skipped",

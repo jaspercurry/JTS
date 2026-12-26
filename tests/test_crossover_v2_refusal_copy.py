@@ -21,6 +21,7 @@ from jasper.active_speaker.tune import section_rules
 from jasper.active_speaker.crossover import corner_admissibility
 from jasper.active_speaker.drivers import branch_fit
 from jasper.active_speaker import refusals
+from jasper.identity.reader import CROSSOVER_PAGE_PATH
 from jasper.active_speaker.diagnosis import take_reading
 from jasper.active_speaker.rounds.evidence import document as evidence_packet_document
 from jasper.active_speaker.room.views import incumbent_room
@@ -44,7 +45,7 @@ def test_graph_and_walk_refusals_have_household_copy_and_retry_policy(code):
     spec = refusals.REASON_REGISTRY[code]
     assert spec.code == code
     assert isinstance(spec.message, str) and spec.message.strip()
-    assert spec.retry_budget == 0
+    assert spec.template in (refusals.TEMPLATE_HARD_STOP, refusals.TEMPLATE_SESSION_RESTART)
 
 
 @pytest.mark.parametrize("code", ["measurement_candidate_required", "measurement_unregistered"])
@@ -66,6 +67,10 @@ def test_the_web_envelope_carries_a_rows_own_action_and_never_its_templates(code
         "ok": False, "code": code, "error": refusals.reason_message(code, spec),
         "next_action": dict(spec.own_action) if spec.own_action else None,
     }
+
+
+def test_no_two_rows_state_one_code():
+    assert [spec.code for spec in refusals._REASONS] == list(refusals.REASON_REGISTRY)
 
 
 def test_every_registry_row_offers_a_next_action_except_a_silent_auto_retry():
@@ -100,11 +105,12 @@ def test_a_round_view_refusal_resolves_to_its_registry_action(code, action):
     # The commissioning stop stays a stop no retry clears (non-negotiable 1); its copy names the room as a cause.
     (refusals.REASON_SPL_CEILING_EXCEEDED, refusals.TEMPLATE_HARD_STOP, "speaker_setup"),
     (refusals.REASON_LEVEL_UNSOLVED, refusals.TEMPLATE_SESSION_RESTART, "restart_session"),
+    (refusals.REASON_INTERNAL_ERROR, refusals.TEMPLATE_SESSION_RESTART, "restart_session"),
     (refusals.REASON_NOT_REACHED, refusals.TEMPLATE_SESSION_RESTART, "restart_session"),
 ])
 def test_a_stop_with_no_action_of_its_own_offers_its_templates(code, template, action):
     spec = refusals.REASON_REGISTRY[code]
-    assert (spec.template, spec.retry_budget, spec.own_action, spec.next_action["id"]) == (template, 0, None, action)
+    assert (spec.template, spec.own_action, spec.next_action["id"]) == (template, None, action)
 
 
 #: The web failure screen shows a hard stop's action as a link, so each link names the page its label names.
@@ -141,6 +147,12 @@ def test_every_analysis_reason_is_one_evidence_code_with_a_next_action(module_na
     for code in codes:
         spec = refusals.REASON_REGISTRY[code]
         assert spec.code == code and spec.message and spec.own_action
+
+
+def test_a_setup_step_links_to_a_page_that_has_the_setup():
+    links = {spec.own_action["href"] for spec in refusals.REASON_REGISTRY.values()
+             if spec.own_action and spec.own_action["id"] == "speaker_setup"}
+    assert links and CROSSOVER_PAGE_PATH not in links
 
 
 _BASE_SET = {"set_id": "a", "base": True, "capture_basis": {}}

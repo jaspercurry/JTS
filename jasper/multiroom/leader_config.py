@@ -16,6 +16,12 @@ import asyncio
 import logging
 from pathlib import Path
 
+from jasper.active_speaker.graph.emit.flat import (
+    BASE_CONFIG_PATH, FlatChannelPlan, emit_sound_config, extract_room_peqs_from_config,
+    flat_graph_channel_plan, is_jts_generated_config,
+)
+from jasper.active_speaker.tune.apply.carrier import carrier_for_loaded_config
+from jasper.camilla import apply as dsp_apply
 from jasper.camilla.config_contract import (
     devices_playback_is_pipe,
     read_camilla_devices_config,
@@ -27,6 +33,8 @@ from jasper.grouping.member_config import member_camilla_kwargs
 from . import role_stash
 from jasper.grouping.snapfifo import SNAPFIFO
 from jasper.output.topology_store import load_output_topology_strict
+from jasper.sound.profile import load_profile
+from jasper.sound.settings import load_sound_settings, output_trim_db
 
 logger = logging.getLogger(__name__)
 
@@ -82,12 +90,6 @@ async def apply_bonded_leader_config(
     Room PEQs are preserved from the active config, custom configs are refused (same as
     /sound), and the member policy supplies the pipe sink.
     """
-    from jasper.camilla.apply import apply_dsp_config
-    from jasper.active_speaker.graph.emit.flat import BASE_CONFIG_PATH
-    from jasper.active_speaker.tune.apply.carrier import carrier_for_loaded_config
-    from jasper.sound.profile import load_profile
-    from jasper.sound.settings import load_sound_settings, output_trim_db
-
     cam = camilla_factory()
     current = await cam.get_config_file_path(best_effort=True)
 
@@ -109,7 +111,7 @@ async def apply_bonded_leader_config(
         )
         return {"room_peq_count": result.room_peq_count}
 
-    await apply_dsp_config(
+    await dsp_apply.apply_dsp_config(
         source=REGEN_SOURCE,
         candidate_path=BONDED_CONFIG_PATH,
         prepare=_prepare,
@@ -142,17 +144,6 @@ async def restore_solo_config(*, camilla_factory=role_stash.camilla) -> str | No
     Returns the applied path, or None when there was nothing to do. Raises on a failed apply
     (stash kept; the next reconcile retries).
     """
-    from jasper.camilla.apply import apply_dsp_config
-    from jasper.active_speaker.graph.emit.flat import (
-        FlatChannelPlan,
-        emit_sound_config,
-        extract_room_peqs_from_config,
-        flat_graph_channel_plan,
-        is_jts_generated_config,
-    )
-    from jasper.sound.profile import load_profile
-    from jasper.sound.settings import load_sound_settings, output_trim_db
-
     stash = role_stash.read_stash(PRIOR_STASH)
     cam = camilla_factory()
     current = await cam.get_config_file_path(best_effort=True)
@@ -221,7 +212,7 @@ async def restore_solo_config(*, camilla_factory=role_stash.camilla) -> str | No
                 emit(FlatChannelPlan())
             return {"room_peq_count": len(peqs)}
 
-    await apply_dsp_config(
+    await dsp_apply.apply_dsp_config(
         source=REGEN_SOURCE,
         candidate_path=candidate,
         prepare=prepare,
@@ -246,7 +237,7 @@ def active_leader_pipe_path() -> str:
     ``""``. The producer-liveness signal for runtime health, never a mirror of env intent:
     CamillaDSP's own statefile names the loaded config. Any read failure resolves to
     ``""`` (degraded, fail visible)."""
-    from jasper.active_speaker.graph.proof.loaded_graph import read_camilla_statefile_config_path
+    from jasper.active_speaker.graph.proof.loaded_graph import read_camilla_statefile_config_path  # lazy: import cost
 
     devices = read_camilla_devices_config(read_camilla_statefile_config_path()) or {}
     return SNAPFIFO if devices_playback_is_pipe(devices, SNAPFIFO) else ""

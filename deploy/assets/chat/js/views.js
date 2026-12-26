@@ -4,7 +4,7 @@
 
 import { h } from "/assets/shared/js/dom.js";
 import { appHeader } from "/assets/shared/js/chrome.js";
-import { actionButton, livePill, titledCard } from "/assets/shared/js/ui.js";
+import { actionButton, livePill, renderSection, titledCard } from "/assets/shared/js/ui.js";
 
 const NO_USER_TRANSCRIPT = "No user transcript captured for this turn.";
 const NO_ASSISTANT_TRANSCRIPT = "No transcript for this turn.";
@@ -41,8 +41,8 @@ export function buildPage(root, handlers, opts = {}) {
   errorDetails.hidden = true;
 
   capture.body.append(
-    h("div.chat-setting", null,
-      h("div.chat-setting__main", null,
+    h("div.control-row", null,
+      h("div", null,
         h("div.chat-setting__label", null, "Conversation capture"),
         captureStatus),
       h("label.toggle", null,
@@ -215,7 +215,7 @@ function historyContent(snap, turns) {
 function turnCard(turn) {
   const metadata = parseDataJson(turn && turn.data_json);
   const provider = h("div.chat-provider", null,
-    h("span.chat-provider__name", null, providerLabel(turn.provider)));
+    h("span.chat-provider__name", null, turn.provider_label || "Unknown"));
   return h("article.chat-turn-card", null,
     h("div.chat-turn-card__meta", null,
       h("time", { dateTime: textOrEmpty(turn.ts_utc) }, formatTimestamp(turn.ts_utc)),
@@ -281,22 +281,6 @@ function newestFirst(turns) {
   });
 }
 
-function renderSection(refs, key, container, data, build) {
-  let memo = null;
-  try { memo = JSON.stringify(data); } catch (_) { /* render every time */ }
-  if (memo !== null && refs._memo[key] === memo) return;
-  try {
-    const out = build();
-    container.replaceChildren(...(Array.isArray(out) ? out : [out]));
-    refs._memo[key] = memo;
-  } catch (e) {
-    console.error(`chat: rendering section '${key}' failed`, e);
-    refs._memo[key] = null;
-    container.replaceChildren(
-      h("p.info-card__note", null, "Couldn't render this section; see the console."));
-  }
-}
-
 function formatTimestamp(value) {
   const raw = textOrEmpty(value);
   if (!raw) return "Unknown";
@@ -309,11 +293,6 @@ function formatTimestamp(value) {
     hour: "numeric",
     minute: "2-digit",
   });
-}
-
-function providerLabel(value) {
-  const raw = textOrEmpty(value);
-  return raw || "Unknown";
 }
 
 function textOrEmpty(value) {

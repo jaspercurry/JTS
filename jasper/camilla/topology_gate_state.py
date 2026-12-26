@@ -6,11 +6,13 @@
 
 The gate (``jasper-camilla.service``'s ``ExecCondition=``) skips the start
 when the graph was proved against a different topology (#4416 R8), and clears
-the record on every start it allows, so a present record is the current
-refusal. The read half lives in ``jasper.platform.park_record``.
+the record on every start it allows. The hardware pass clears it when it proves
+a graph. So a present record is the current refusal. The read half lives in
+``jasper.platform.park_record``.
 """
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from jasper.platform.json_fields import parse_utc_iso
@@ -21,6 +23,12 @@ from jasper.platform import park_record
 #: ``deploy/bin/jasper-camilla-topology-gate``. Pinned against that script by
 #: ``tests/test_camilla_topology_gate_script.py``.
 DEFAULT_STATE_PATH = "/run/jasper-camilla-topology-gate.state"
+
+
+def state_path(path: str | None = None) -> Path:
+    return resolve_state_path(
+        path, "JASPER_CAMILLA_TOPOLOGY_GATE_STATE", DEFAULT_STATE_PATH
+    )
 
 
 def snapshot(path: str | None = None) -> dict[str, Any]:
@@ -35,9 +43,7 @@ def snapshot(path: str | None = None) -> dict[str, Any]:
 
     ``refused`` is the single boolean a consumer branches on. Never raises.
     """
-    target = str(resolve_state_path(
-        path, "JASPER_CAMILLA_TOPOLOGY_GATE_STATE", DEFAULT_STATE_PATH
-    ))
+    target = str(state_path(path))
     terminal, fields = park_record.read(target)
     if terminal is not None:
         terminal.pop("parked", None)

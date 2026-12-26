@@ -18,7 +18,7 @@ from typing import Any
 from jasper.route import ring_assets
 from jasper.fanin import ring_conf
 from jasper.fanin import ring_header
-from jasper.fanin.coupling import RING_SLOT_FRAMES
+from jasper.fanin.coupling import DEFAULT_FANIN_RING_SLOTS, RING_SLOT_FRAMES
 from ._evidence import evidence
 from ._registry import doctor_check
 from ._shared import CheckResult, PROBE_FRAMES, run
@@ -49,8 +49,6 @@ REASON_SPLIT_RING_UNFED = "split_ring_unfed"
 REASON_SPLIT_ENDS_DISAGREE = "split_ends_disagree"
 REASON_SPLIT_GRAPH_UNREADABLE = "split_graph_unreadable"
 
-REASON_RING_PATH_LAGS_MARKER = "ring_path_lags_marker"
-
 REASON_RING_ASSET_MISSING = "ring_asset_missing"
 REASON_RING_OPEN_PROBE_SKIPPED = "ring_open_probe_skipped"
 REASON_RING_IOPLUG_UNOPENABLE = "ring_ioplug_unopenable"
@@ -64,10 +62,8 @@ REASON_RING_READER_STALLED = "ring_reader_stalled"
 REASON_RING_READER_NO_LIVE_RING = "ring_reader_no_live_ring"
 REASON_RING_READER_STALL_DROPS = "ring_reader_stall_drops"
 
-REASON_RING_SLOTS_ENV_INVALID = "ring_slots_env_invalid"
 REASON_RING_CONF_INDETERMINATE = "ring_conf_indeterminate"
-REASON_RING_CONF_PERIOD_OFF_SLOT = "ring_conf_period_off_slot"
-REASON_RING_SLOTS_ENV_CONF_MISMATCH = "ring_slots_env_conf_mismatch"
+REASON_RING_CONF_OFF_GEOMETRY = "ring_conf_off_geometry"
 REASON_RING_HEADER_ABSENT = "ring_header_absent"
 REASON_RING_HEADER_CONF_MISMATCH = "ring_header_conf_mismatch"
 
@@ -277,10 +273,7 @@ def check_content_transport_coherence() -> CheckResult:
 
     * a graph that names no playback device while outputd waits on the ring;
     * the program capture of a graph that function does not see
-      (:func:`_program_capture_error`);
-    * ``JASPER_OUTPUTD_SHM_RING_PATH`` lagging the endpoint marker. outputd
-      refuses that pair at startup and ``RestartPreventExitStatus=78`` keeps it
-      down.
+      (:func:`_program_capture_error`).
 
     The coupling ladder moves the graph and the env one rung at a time, so a run
     taken inside one legitimately reads crossed. The reconcile entry lock is held
@@ -291,12 +284,9 @@ def check_content_transport_coherence() -> CheckResult:
     from jasper.route.transport_coherence import transport_coherence_errors
     from jasper.platform.paths import crossover_statefile
     from jasper.fanin.coupling import (
-        OUTPUTD_RING_PATH_ENV_VAR,
         RING_ACTIVE_PLAYBACK_DEVICE,
         RING_PLAYBACK_DEVICE,
         dac_content_lane_marker_armed,
-        outputd_ring_path_for,
-        resolve_outputd_ring_path,
         ring_active_endpoint_armed,
     )
 
@@ -305,21 +295,6 @@ def check_content_transport_coherence() -> CheckResult:
     # that file last, so this sees what outputd sees.
     outputd_env = outputd_reconciled_env()
     bond_served = dac_content_lane_marker_armed(outputd_env)
-    # outputd.env's own keys: the marker and the path move in one write, so no pass
-    # in flight explains a crossed pair.
-    own_outputd_env = evidence.outputd_env() or {}
-    carried = resolve_outputd_ring_path(own_outputd_env.get(OUTPUTD_RING_PATH_ENV_VAR))
-    derived = outputd_ring_path_for(ring_active_endpoint_armed(own_outputd_env))
-    if not bond_served and carried != derived:
-        return CheckResult(
-            label,
-            "fail",
-            f"CROSSED TRANSPORT PAIR: {OUTPUTD_RING_PATH_ENV_VAR}={carried} but "
-            f"this box's endpoint marker needs {derived}; outputd refuses that "
-            "pair at startup (exit 78, no restart). Rewrite both: sudo "
-            "systemctl start jasper-audio-hardware-reconcile.",
-            reason=REASON_RING_PATH_LAGS_MARKER,
-        )
 
     # BOTH STATEFILES, first-recognized-endpoint-wins: an active leader keeps a
     # program-bake graph in the primary one and its real output endpoint in
@@ -360,7 +335,7 @@ def check_content_transport_coherence() -> CheckResult:
         and not ring_active_endpoint_armed(outputd_env)
     ):
         # Those errors expect the stereo ring here.
-        findings = "outputd's active-ring endpoint marker is not armed"
+        findings = "outputd's active lane is not armed"
     findings = findings or _program_capture_error(bonded=bonded)
     if findings:
         stranded = f"loaded graph playback={playback_device or '(none)'}: {findings}"
@@ -405,15 +380,10 @@ def check_content_transport_coherence() -> CheckResult:
             label,
             "ok",
             "CamillaDSP holds the parked graph, so every output is muted and no "
-            f"post-DSP ring is fed; {OUTPUTD_RING_PATH_ENV_VAR}={carried}",
+            "post-DSP ring is fed",
             reason=REASON_SPLIT_PARKED,
         )
-    return CheckResult(
-        label,
-        "ok",
-        f"loaded graph playback={playback_device}, "
-        f"{OUTPUTD_RING_PATH_ENV_VAR}={carried}",
-    )
+    return CheckResult(label, "ok", f"loaded graph playback={playback_device}")
 
 
 @doctor_check(exclusive_group="audio-probe", probe=True)
@@ -669,38 +639,15 @@ def check_ring_reader_stall() -> CheckResult:
 
 @doctor_check()
 def check_ring_geometry_coherence() -> CheckResult:
-    """The Ring-A geometry agrees across env, conf.d, and on-disk. A mismatch fails
-    the ioplug attach (hw_params EINVAL → crash-loop → start-limit-hit). Three axes:
-
-      1. fan-in's resolved ``JASPER_FANIN_RING_SLOTS``
-      2. the conf.d: ``jts_ring_capture`` ``n_slots`` against axis 1, and the one
-         ``period_frames`` of every block against ``RING_SLOT_FRAMES``, the only
-         period fan-in and outputd build
-      3. the on-disk ``program.ring`` header vs that conf.d block, on ``n_slots``,
-         ``period_frames`` (the ring slot IS one outputd period), ``sample_format``
-         and ``channels``
+    """The conf.d declares the compiled Ring A geometry, and the on-disk
+    ``program.ring`` header matches the conf.d. A mismatch fails the ioplug attach
+    (hw_params EINVAL → crash-loop → start-limit-hit).
 
     A mismatch is ``fail``: Ring A is the only fan-in → CamillaDSP transport
     (ADR-0100). A torn conf.d is ``warn``; a ring file with no header yet is ``ok``,
     the ordinary state between fan-in restarts.
     """
     label = "ring geometry"
-    from jasper.route.ring_readiness import resolve_effective_fanin_ring_slots
-    from jasper.fanin.coupling import RING_SLOTS_ENV_VAR
-
-    # Axis 1: fan-in's resolved env slot count.
-    resolution = resolve_effective_fanin_ring_slots(evidence.fanin_env() or {})
-    if resolution.value is None:
-        return CheckResult(
-            label, "fail",
-            f"effective {RING_SLOTS_ENV_VAR} from {resolution.source} is invalid: "
-            f"{resolution.error}. fan-in will refuse to create Ring A, which is "
-            "this box's only transport. Clear the stale value.",
-            reason=REASON_RING_SLOTS_ENV_INVALID,
-        )
-    fanin_slots = resolution.value
-
-    # Axis 2: the conf.d attach authority.
     conf_slots = ring_conf.ring_conf_n_slots(
         ring_conf.RING_A_CONF_PCM, _JTS_RING_CONF_D
     )
@@ -713,33 +660,23 @@ def check_ring_geometry_coherence() -> CheckResult:
             "geometry is indeterminate — redeploy to reinstall the ring conf.d.",
             reason=REASON_RING_CONF_INDETERMINATE,
         )
-    if conf_period != RING_SLOT_FRAMES:
+    if (conf_period, conf_slots) != (RING_SLOT_FRAMES, DEFAULT_FANIN_RING_SLOTS):
         return CheckResult(
             label, "fail",
-            f"{_JTS_RING_CONF_D} pins period_frames={conf_period}, not the ring "
-            f"slot {RING_SLOT_FRAMES}, so CamillaDSP cannot attach to any ring. Run: "
-            "bash scripts/deploy-to-pi.sh (it reinstalls and renders the conf.d).",
-            reason=REASON_RING_CONF_PERIOD_OFF_SLOT,
-        )
-    if fanin_slots != conf_slots:
-        return CheckResult(
-            label, "fail",
-            f"Ring A slot mismatch: JASPER_FANIN_RING_SLOTS resolves to {fanin_slots} "
-            f"but conf.d pcm.{ring_conf.RING_A_CONF_PCM} pins n_slots={conf_slots}. "
-            "CamillaDSP's ioplug attach fails (hw_params EINVAL) "
-            "and crash-loops. Run: sudo /opt/jasper/.venv/bin/"
-            "jasper-fanin-coupling-reconcile shm_ring (it self-heals a stale env), "
-            "or match the two values.",
-            reason=REASON_RING_SLOTS_ENV_CONF_MISMATCH,
+            f"{_JTS_RING_CONF_D} pins period_frames={conf_period} and "
+            f"pcm.{ring_conf.RING_A_CONF_PCM} n_slots={conf_slots}, but fan-in builds "
+            f"{RING_SLOT_FRAMES} and {DEFAULT_FANIN_RING_SLOTS}, so CamillaDSP cannot "
+            "attach. Run: bash scripts/deploy-to-pi.sh (it reinstalls and renders "
+            "the conf.d).",
+            reason=REASON_RING_CONF_OFF_GEOMETRY,
         )
 
-    # Axis 3: the on-disk ring header (what the writer actually created).
     header = ring_header.read_ring_header(ring_assets.RING_A_PROGRAM_FILE)
     if not header.valid:
         # Fan-in between restarts, or the ring was cleared.
         return CheckResult(
             label, "ok",
-            f"env + conf.d agree (n_slots={fanin_slots}) but {ring_assets.RING_A_PROGRAM_FILE} "
+            f"conf.d declares n_slots={conf_slots}, but {ring_assets.RING_A_PROGRAM_FILE} "
             "has no valid ring header yet (fan-in restarting / ring cleared). It "
             "will be created coherently on the next fan-in start.",
             reason=REASON_RING_HEADER_ABSENT,
@@ -762,7 +699,7 @@ def check_ring_geometry_coherence() -> CheckResult:
         )
     return CheckResult(
         label, "ok",
-        f"Ring A geometry coherent across env + conf.d + on-disk header "
+        f"Ring A geometry coherent across conf.d + on-disk header "
         f"(n_slots={header.n_slots}, period_frames={header.period_frames}, "
         f"wire {header.sample_format_name}/{header.channels}ch); rate "
         f"{header.rate} Hz",
@@ -804,7 +741,7 @@ def check_ring_transport_park() -> CheckResult:
                 label,
                 "ok",
                 "the wide ring resolves a width for this box, but outputd's "
-                "active-ring endpoint marker is not armed and this is not an "
+                "active lane is not armed and this is not an "
                 "active-crossover layout, so none of the named parks "
                 "describes it (ADR-0184). Unproven, not parked — nothing is "
                 "claimed to the household. Report the saved layout "
@@ -829,7 +766,7 @@ def check_ring_transport_park() -> CheckResult:
             return CheckResult(
                 label,
                 "ok",
-                "outputd's active-ring endpoint marker is armed, but this "
+                "outputd's active lane is armed, but this "
                 "layout declares no active-crossover mode, so nothing here "
                 "should have armed it (ADR-0189). Not parked — whatever graph "
                 "is loaded keeps playing. A reconcile in flight clears this on "

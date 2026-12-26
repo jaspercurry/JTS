@@ -11,7 +11,7 @@ from collections.abc import Mapping
 from typing import Any
 
 import numpy as np
-from scipy.signal import find_peaks
+import scipy
 
 from jasper.active_speaker.diagnosis.feature_verdicts import (
     DEFECT_BOOSTABLE, DEFECT_CUTTABLE, EGD_AMBIGUOUS, EGD_MIN_PHASE, EGD_NON_MIN_PHASE, GATE_MOVED, GATE_STABLE,
@@ -93,7 +93,7 @@ def _detect_features(
 
     candidates: list[int] = []
     for sign, curve in ((+1.0, pooled_curve), (-1.0, -pooled_curve)):
-        found, _ = find_peaks(
+        found, _ = scipy.signal.find_peaks(
             curve, prominence=FEATURE_MIN_DEPARTURE_DB, wlen=wlen
         )
         candidates.extend(

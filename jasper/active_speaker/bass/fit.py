@@ -9,7 +9,7 @@ from dataclasses import asdict, fields
 from typing import Any, NamedTuple
 
 import numpy as np
-from scipy.optimize import least_squares
+import scipy
 
 from jasper.active_speaker.bass.evidence import qualified_bins
 from jasper.active_speaker.bass.prescription import ADVISED_RANGES
@@ -23,7 +23,7 @@ from jasper.audio_measurement.geometry.trusted_band import TrustedBand, within_t
 from jasper.audio_measurement.response.band_ladders import BASS_ALIGNMENT_BAND_HZ, BASS_BANDS_HZ
 from jasper.audio_measurement.response.magnitude import smooth_fractional_octave
 from jasper.bass_extension.dynamic import (
-    COMPRESSOR_THRESHOLD_DBFS_MAX, LINKWITZ_SOURCE_HZ_MAX, OPTIONAL_FIELDS, DynamicBassDescriptor,
+    COMPRESSOR_THRESHOLD_DBFS_MAX, LINKWITZ_Q_MAX, LINKWITZ_SOURCE_HZ_MAX, OPTIONAL_FIELDS, DynamicBassDescriptor,
     DynamicBassDescriptorError, as_dynamic_bass_descriptor, dynamic_bass_gain_reserve_db, expected_boost_db,
 )
 from jasper.output.speaker_layout import measurement_target_id
@@ -53,8 +53,8 @@ class SealedFit(NamedTuple):
 
 
 def sealed_fit(freqs: np.ndarray, y_db: np.ndarray, lo: float, hi: float,
-               smooth: Callable[[np.ndarray], np.ndarray] = lambda db: db) -> SealedFit:
-    """2nd-order high-pass fit of a level curve over lo..hi Hz, its model put
+               smooth: Callable[[np.ndarray], np.ndarray] = lambda db: db, q_max: float = 3.0) -> SealedFit:
+    """2nd-order high-pass fit of a level curve over lo..hi Hz and up to ``q_max``, its model put
     through ``smooth``, the smoothing the curve had: its corner, Q, rms miss,
     passband level, the fitted curve at the bins it read, and which parameters
     stopped on a bound."""
@@ -64,9 +64,10 @@ def sealed_fit(freqs: np.ndarray, y_db: np.ndarray, lo: float, hi: float,
         s = 1j * freqs[sel] / p[1]
         return smooth(p[0] + 20 * np.log10(np.abs(s * s / (s * s + s / p[2] + 1))))
 
-    fit = least_squares(lambda p: model(p) - y_db[sel], x0=(np.median(y_db[sel]), 70.0, 0.7),
-                        bounds=((-300, ADVISED_RANGES["source_hz"][0], ADVISED_RANGES["source_q"][0]),
-                                (300, LINKWITZ_SOURCE_HZ_MAX, 3.0)))
+    fit = scipy.optimize.least_squares(
+        lambda p: model(p) - y_db[sel], x0=(np.median(y_db[sel]), 70.0, 0.7),
+        bounds=((-300, ADVISED_RANGES["source_hz"][0], ADVISED_RANGES["source_q"][0]),
+                (300, LINKWITZ_SOURCE_HZ_MAX, q_max)))
     return SealedFit(float(fit.x[1]), float(fit.x[2]), float(np.sqrt(np.mean(fit.fun ** 2))), float(fit.x[0]),
                      y_db[sel] + fit.fun, fit.active_mask)
 
@@ -97,7 +98,7 @@ def bass_alignment(freqs_hz: np.ndarray, level_db: np.ndarray, band_hz: Sequence
         return smooth_bass_curve(grid, full)[read]
 
     freqs, level = grid[read], smoothed(level[read])
-    fit = sealed_fit(freqs, level, freqs.min(), freqs.max(), smoothed)
+    fit = sealed_fit(freqs, level, freqs.min(), freqs.max(), smoothed, LINKWITZ_Q_MAX)
     at_bound = [name for name, active in zip(("source_hz", "source_q"), fit.active_mask[1:]) if active]
     if at_bound or not freqs.min() < fit.corner_hz < freqs.max():
         return unavailable(REASON_COVERAGE_SHORT, {**gap, "source_hz": round(fit.corner_hz, 1),
@@ -205,23 +206,11 @@ def bass_section(source: Mapping[str, Any], brief: Mapping[str, Any]) -> dict[st
             **{field.name: field.default for field in fields(DynamicBassDescriptor) if field.name in OPTIONAL_FIELDS}}
 
 
-class BassRefused(ValueError):
-    """A section the descriptor refuses: its code and field, and the number its bound refused."""
-
-    def __init__(self, error: DynamicBassDescriptorError) -> None:
-        super().__init__(str(error))
-        self.reason, self.field = error.reason, error.field
-        self.breach = error.breach
-
-
 def bass_cost(section: Mapping[str, Any]) -> dict[str, Any]:
     """The boost at the target and at the low bass bands' floors, by hertz, and the reserve the owner prices, dB.
     The threshold enters neither, so a section the engineer has not set one on is priced at full scale. Raises
-    :class:`BassRefused` for a section the descriptor refuses."""
-    try:
-        descriptor = as_dynamic_bass_descriptor({**section, "compressor_threshold_dbfs": COMPRESSOR_THRESHOLD_DBFS_MAX})
-    except DynamicBassDescriptorError as exc:
-        raise BassRefused(exc) from exc
+    :class:`DynamicBassDescriptorError` for a section the descriptor refuses."""
+    descriptor = as_dynamic_bass_descriptor({**section, "compressor_threshold_dbfs": COMPRESSOR_THRESHOLD_DBFS_MAX})
     points = sorted({descriptor.linkwitz_transform.target_hz, *(low for low, _ in BASS_BANDS_HZ[:3])})
     return {"boost_db": [[hz, round(db, 1)] for hz, db in zip(points, expected_boost_db(descriptor, points))],
             "reserve_db": round(dynamic_bass_gain_reserve_db(descriptor), 1)}
@@ -231,15 +220,15 @@ def bass_ladder(source: Mapping[str, Any], brief: Mapping[str, Any]) -> tuple[li
     """``[target_hz, reserve_db]`` from the source corner (no extension) down in thirds of an octave, each a
     section of its own: the brief's source, ``target_q`` and corners, every other field at its default, to the
     first target the descriptor refuses; with that rung's ``at_hz`` and ``code``, ``None`` for a full ladder. A
-    first rung whose transform it refuses raises :class:`BassRefused`: the source or the Q cannot be extended."""
+    first rung whose transform it refuses raises: the source or the Q cannot be extended."""
     table = [[source["hz"], 0.0]]
     for step in range(1, _LADDER_ROWS):
         target = round(source["hz"] / _THIRD_OCTAVE ** step, 1)
         try:
             table.append([target, bass_cost(bass_section(source, {**brief, "target_hz": target}))["reserve_db"]])
-        except BassRefused as exc:
+        except DynamicBassDescriptorError as exc:
             if step == 1 and exc.field == "linkwitz_transform":
                 raise
-            return table, {"at_hz": target, "code": exc.reason}
+            return table, {"at_hz": target, "code": exc.code}
     return table, None
 

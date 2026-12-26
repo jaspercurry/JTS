@@ -12,6 +12,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 SYSTEMD_DIR = REPO / "deploy" / "systemd"
+RUST_DIR = REPO / "rust"
 
 # The one ALSA PCM alias that the outputd topology wires to the physical DAC
 # (``type hw; card <detected>`` — see deploy/lib/jasper-asound-render.sh).
@@ -24,19 +25,6 @@ PHYSICAL_DAC_PCM = "outputd_dac"
 # to the physical sink. Matched at a word boundary so it never collides with
 # the ``jasper-outputd`` unit name or ``JASPER_OUTPUTD_`` env prefix.
 ROLLBACK_DAC_PCM_RE = re.compile(r"\bjasper_out\b")
-
-# The audio daemons that sit on the output path and could plausibly be
-# mis-wired to open the physical DAC. jasper-outputd is the sanctioned writer;
-# the rest must route to loopback lanes / local sockets.
-PEER_AUDIO_UNITS = (
-    "jasper-voice.service",
-    "jasper-camilla.service",
-    "jasper-fanin.service",
-    "jasper-mux.service",
-    "jasper-usbsink.service",
-)
-
-OUTPUTD_UNIT = "jasper-outputd.service"
 
 
 def _non_comment_lines(text: str) -> list[str]:
@@ -51,31 +39,32 @@ def _all_units() -> dict[str, str]:
     return {p.name: p.read_text() for p in sorted(SYSTEMD_DIR.glob("*.service"))}
 
 
-def test_physical_dac_pcm_is_wired_into_exactly_one_unit():
-    """``outputd_dac`` (the physical DAC PCM) is opened by exactly one shipped
-    systemd unit — jasper-outputd — and via its ``JASPER_OUTPUTD_DAC_PCM`` env.
+def test_only_outputd_names_the_physical_dac():
+    """jasper-outputd opens ``outputd_dac`` by a constant in its own source. No
+    unit names it, so no other daemon can be pointed at the card from there, and
+    no other Rust daemon names it either.
     """
     units = _all_units()
     assert units, "expected shipped systemd units under deploy/systemd/"
-
-    writers = {
+    assert not {
         name
         for name, text in units.items()
         if any(PHYSICAL_DAC_PCM in line for line in _non_comment_lines(text))
     }
-    assert writers == {OUTPUTD_UNIT}, (
-        "physical DAC PCM 'outputd_dac' must be wired into exactly "
-        f"jasper-outputd.service, found: {sorted(writers)}"
-    )
 
-    # The writer opens it through the documented env knob, not an incidental
-    # comment/token match — so a rename can't leave outputd not-opening while
-    # this test still passes on a stray occurrence.
-    outputd_non_comment = "\n".join(_non_comment_lines(units[OUTPUTD_UNIT]))
+    sources = {
+        path.relative_to(RUST_DIR): path.read_text()
+        for path in RUST_DIR.glob("*/src/**/*.rs")
+    }
+    assert {
+        path.parts[0]
+        for path, text in sources.items()
+        if f'"{PHYSICAL_DAC_PCM}"' in text
+    } == {"jasper-outputd"}
     assert (
-        f'Environment="JASPER_OUTPUTD_DAC_PCM={PHYSICAL_DAC_PCM}"'
-        in outputd_non_comment
-    ), "jasper-outputd must open the physical DAC via JASPER_OUTPUTD_DAC_PCM"
+        f'pub const DAC_PCM: &str = "{PHYSICAL_DAC_PCM}";'
+        in sources[Path("jasper-outputd/src/config.rs")]
+    )
 
 
 def test_rollback_dac_alias_is_wired_into_no_unit():
@@ -92,19 +81,6 @@ def test_rollback_dac_alias_is_wired_into_no_unit():
         "rollback alias 'jasper_out' must not be wired into any systemd unit; "
         f"found in: {sorted(offenders)}"
     )
-
-
-def test_peer_audio_daemons_do_not_open_the_physical_dac():
-    """The sibling output-path daemons never reference the physical DAC PCM —
-    they route to loopback lanes / local sockets, per the topology.
-    """
-    for name in PEER_AUDIO_UNITS:
-        text = _unit_text(name)
-        for line in _non_comment_lines(text):
-            assert PHYSICAL_DAC_PCM not in line, (
-                f"{name} must not open the physical DAC ('outputd_dac'); "
-                f"offending line: {line.strip()!r}"
-            )
 
 
 def test_voice_routes_assistant_audio_through_a_socket_not_the_dac():

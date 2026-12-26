@@ -3,7 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import json
-from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -18,241 +17,212 @@ from jasper.voice.mic_presence import MicPresence
 from .doctor_test_support import _stub_unit_active_states
 
 
-# The monotonic clock that the fixtures share with the doctor.
+# The monotonic clock that the bridge fixtures share with the doctor.
 _NOW_MONOTONIC = 1_000.0
-_WINDOW_MONOTONIC_MS = 999_000.0
+_ENDPOINT = "127.0.0.1:9891"
+
+# A loud mic with no reference: the signature that the output check exists for.
+_SILENT = (0, 2_500)
+_HEALTHY = (1_200, 2_400)
+_IDLE = (0, 200)
 
 
-def _window(
+def _bridge_stats(
+    windows=(),
     *,
-    ref: int,
-    mic: int,
-    monotonic_ms: float = _WINDOW_MONOTONIC_MS,
+    window_age_sec: float = 1.0,
+    snapshot_age_sec: float = 0.5,
+    process_age_sec: float = 60.0,
+    frame_age_ms: int | None = 100,
+    source: str = "outputd_udp",
+    endpoint: str = _ENDPOINT,
+    updated_epoch_sec: float = 50_000.0,
+    schema_version: int | None = BRIDGE_STATS_SCHEMA_VERSION,
 ) -> dict:
-    """One entry of the bridge snapshot's `rms.windows` list."""
-    return {"ref": ref, "mic": mic, "monotonic_ms": monotonic_ms}
-
-
-def _windows(entries: list[dict]) -> list:
-    """Fixture entries read back through the real snapshot reader."""
-    return aec._rms_windows_from_stats(
-        {
-            "schema_version": BRIDGE_STATS_SCHEMA_VERSION,
-            "rms": {"windows": entries},
-        },
-        _NOW_MONOTONIC,
-    )
-
-
-def _outputd_reference_status(
-    *,
-    target: object = "127.0.0.1:9891",
-    active: bool = True,
-    error_count: int = 0,
-) -> dict:
+    """One bridge snapshot; `windows` holds (ref, mic) RMS pairs."""
     return {
-        "reference_outputs": {
-            "udp_target": target,
-            "udp_active": active,
-            "udp_error_count": error_count,
+        "schema_version": schema_version,
+        "updated_epoch_sec": updated_epoch_sec,
+        "reference_input": {
+            "source": source,
+            "endpoint": endpoint,
+            "frames_enqueued": 0 if frame_age_ms is None else 100,
+            "last_frame_age_ms": frame_age_ms,
+            "snapshot_monotonic_ms": (_NOW_MONOTONIC - snapshot_age_sec) * 1000,
+            "process_age_ms": (process_age_sec - snapshot_age_sec) * 1000,
         },
+        "rms": {"windows": [
+            {"ref": ref, "mic": mic, "monotonic_ms": (_NOW_MONOTONIC - window_age_sec) * 1000}
+            for ref, mic in windows
+        ]},
     }
 
 
-_TRUSTED = ("outputd_udp", "127.0.0.1:9891")
+def _outputd_status(target: str | None = _ENDPOINT, active: bool = True) -> dict:
+    return {"reference_outputs": {
+        "udp_target": target, "udp_active": active, "udp_error_count": 3,
+    }}
 
 
-def _silent_ref_entries(count: int = 8) -> list[dict]:
-    """Loud mic, silent ref: the dsnoop rate-lock signature that this check exists for."""
-    return [_window(ref=0, mic=2_500)] * count
+@pytest.fixture
+def bridge_output_row(monkeypatch, tmp_path):
+    """Run the output check on one bridge snapshot; `stats=None` stages no readable
+    file. `reads` counts the reads of outputd's STATUS."""
+    path = tmp_path / "aec_bridge_stats.json"
+    monkeypatch.setenv("JASPER_AEC_BRIDGE_STATS_PATH", str(path))
+    monkeypatch.setattr(aec.time, "monotonic", lambda: _NOW_MONOTONIC)
+    monkeypatch.setattr(aec, "parked_follower_result", lambda _label: None)
+    monkeypatch.setattr(
+        aec, "run", lambda *_a, **_k: pytest.fail("the check must fork no subprocess"),
+    )
+    _stub_unit_active_states(monkeypatch, {"jasper-aec-bridge.service": "active"})
 
+    def row(stats: dict | None, *, playing: bool = True, outputd=_outputd_status()):
+        def outputd_status():
+            row.reads += 1
+            return _evidence.StatusRead(outputd, None if outputd else OSError("refused"))
 
-def _healthy_entries(count: int = 8) -> list[dict]:
-    return [_window(ref=1_200, mic=2_400)] * count
+        row.reads = 0
+        path.write_text("not-json" if stats is None else json.dumps(stats), encoding="utf-8")
+        monkeypatch.setattr(_evidence.evidence, "outputd_status", outputd_status)
+        monkeypatch.setattr(aec, "_loopback_playback_active", lambda: playing)
+        return aec.check_aec_bridge_output_health()
+
+    return row
 
 
 @pytest.mark.parametrize(
-    "entries, status, reason",
+    "stats, playing, status, reason",
     [
-        # An active bridge publishes a window every RMS_LOG_INTERVAL_SEC
-        # (jasper/cli/aec_bridge.py).
-        ([], "warn", aec.REASON_BRIDGE_OUTPUT_NO_WINDOWS),
+        # An active bridge publishes a window every RMS_LOG_INTERVAL_SEC.
+        (_bridge_stats(), True, "warn", aec.REASON_BRIDGE_OUTPUT_NO_WINDOWS),
         # The stats writer republishes an old window long after the loop wedged.
         (
-            [
-                _window(
-                    ref=1_200, mic=2_400,
-                    monotonic_ms=_WINDOW_MONOTONIC_MS - 91_000,
-                )
-            ],
-            "warn",
-            aec.REASON_BRIDGE_OUTPUT_NO_WINDOWS,
+            _bridge_stats([_HEALTHY], window_age_sec=92.0), True,
+            "warn", aec.REASON_BRIDGE_OUTPUT_NO_WINDOWS,
         ),
-        # Mic and ref both quiet: the speaker is idle.
+        (_bridge_stats([_IDLE] * 10), True, "ok", aec.REASON_BRIDGE_OUTPUT_CHIP_ONLY),
+        (_bridge_stats([_HEALTHY] * 8), True, "ok", aec.REASON_BRIDGE_OUTPUT_CHIP_ONLY),
+        # The alarm starts at 5 silent-ref windows.
         (
-            [_window(ref=0, mic=200)] * 10,
-            "ok",
-            aec.REASON_BRIDGE_OUTPUT_CHIP_ONLY,
+            _bridge_stats([_HEALTHY] * 6 + [_SILENT] * 3), True,
+            "ok", aec.REASON_BRIDGE_OUTPUT_CHIP_ONLY,
         ),
-        (_healthy_entries(), "ok", aec.REASON_BRIDGE_OUTPUT_CHIP_ONLY),
         (
-            _silent_ref_entries(),
-            "fail",
-            aec.REASON_BRIDGE_OUTPUT_REF_SILENT_TARGET_UNKNOWN,
+            _bridge_stats([_SILENT] * 5), True,
+            "fail", aec.REASON_BRIDGE_OUTPUT_REF_SILENT_UNCONFIRMED,
         ),
         # One healthy window proves the ref chain.
         (
-            _silent_ref_entries(7)
-            + [_window(ref=300, mic=400)],
-            "ok",
-            aec.REASON_BRIDGE_OUTPUT_REF_PROVEN_HEALTHY,
+            _bridge_stats([_SILENT] * 7 + [_HEALTHY]), True,
+            "ok", aec.REASON_BRIDGE_OUTPUT_REF_PROVEN_HEALTHY,
         ),
-        # The alarm starts at 5 silent-ref windows.
+        # With no renderer on the loopback a silent ref is expected.
         (
-            _healthy_entries(6)
-            + [_window(ref=0, mic=2_200)] * 3,
-            "ok",
-            aec.REASON_BRIDGE_OUTPUT_CHIP_ONLY,
+            _bridge_stats([_SILENT] * 5), False,
+            "ok", aec.REASON_BRIDGE_OUTPUT_REF_SILENT_NO_MUSIC,
+        ),
+        # The wall clock steps; only the monotonic stamps count.
+        (
+            _bridge_stats([_SILENT] * 5, updated_epoch_sec=10**12), True,
+            "fail", aec.REASON_BRIDGE_OUTPUT_REF_SILENT_UNCONFIRMED,
+        ),
+        (
+            _bridge_stats([_HEALTHY] * 8, updated_epoch_sec=-(10**12)), True,
+            "ok", aec.REASON_BRIDGE_OUTPUT_CHIP_ONLY,
+        ),
+        # A healthy RMS history never overrides a receiver that stopped.
+        (
+            _bridge_stats([_HEALTHY] * 8, frame_age_ms=8_000), False,
+            "fail", aec.REASON_REF_RECEIVER_STALE,
+        ),
+        (
+            _bridge_stats([_HEALTHY] * 8, frame_age_ms=None), True,
+            "fail", aec.REASON_REF_ZERO_FRAMES_AFTER_GRACE,
+        ),
+        (
+            _bridge_stats([_HEALTHY] * 8, source="alsa"), True,
+            "fail", aec.REASON_REF_ROUTE_MISMATCH,
+        ),
+        (
+            _bridge_stats([_HEALTHY] * 8, endpoint="127.0.0.1:9999"), True,
+            "fail", aec.REASON_REF_ROUTE_MISMATCH,
+        ),
+        # A young bridge gets a grace, also over silent windows.
+        (
+            _bridge_stats([_SILENT] * 8, process_age_sec=9.9, frame_age_ms=None), True,
+            "ok", aec.REASON_REF_STARTUP_GRACE,
+        ),
+        # The snapshot is still fresh, so the receiver is stale, not the writer.
+        (
+            _bridge_stats(
+                snapshot_age_sec=BRIDGE_STATS_STALE_SEC - 0.5, frame_age_ms=1_000,
+            ), True,
+            "fail", aec.REASON_REF_RECEIVER_STALE,
+        ),
+        (
+            _bridge_stats(
+                snapshot_age_sec=BRIDGE_STATS_STALE_SEC + 0.5, frame_age_ms=1_000,
+            ), True,
+            "fail", aec.REASON_REF_STATS_WRITER_STALE,
+        ),
+        (
+            _bridge_stats([_HEALTHY] * 8, snapshot_age_sec=-0.1), True,
+            "fail", aec.REASON_REF_STATS_UNREADABLE,
+        ),
+        # No snapshot of the current schema is missing evidence.
+        (None, False, "warn", aec.REASON_BRIDGE_OUTPUT_WINDOWS_UNREADABLE),
+        (
+            _bridge_stats(schema_version=BRIDGE_STATS_SCHEMA_VERSION - 1), False,
+            "warn", aec.REASON_BRIDGE_OUTPUT_WINDOWS_UNREADABLE,
+        ),
+        (
+            _bridge_stats(schema_version=None), False,
+            "warn", aec.REASON_BRIDGE_OUTPUT_WINDOWS_UNREADABLE,
         ),
     ],
-    ids=["empty", "aged-out", "idle", "healthy", "silent-ref",
-         "one-healthy-window", "below-alarm"],
-)
-def test_assess_aec_bridge_output_verdicts(entries, status, reason):
-    r = aec._assess_aec_bridge_output(
-        _windows(entries), trusted_reference_identity=_TRUSTED,
-    )
-
-    assert r.status == status
-    assert r.reason == reason
-
-
-def test_assess_aec_output_silent_ref_with_a_healthy_window_names_the_cause():
-    """Loud room voice alone can push silent_ref over the threshold."""
-    r = aec._assess_aec_bridge_output(
-        _windows(
-            _silent_ref_entries(5)
-            + [
-                _window(ref=800, mic=2_400),
-                _window(ref=1_100, mic=2_800),
-            ]
-        ),
-        trusted_reference_identity=_TRUSTED,
-    )
-
-    assert r.status == "ok"
-    assert r.reason == aec.REASON_BRIDGE_OUTPUT_REF_PROVEN_HEALTHY
-
-
-@pytest.mark.parametrize(
-    "music_chain_active, status",
-    [(False, "ok"), (True, "fail")],
-    ids=["loopback-closed", "loopback-open"],
-)
-def test_assess_aec_output_relaxes_only_on_positive_idle_evidence(
-    music_chain_active, status
-):
-    """With no renderer on the loopback a silent ref is expected. Uncertainty never
-    relaxes the check."""
-    r = aec._assess_aec_bridge_output(
-        _windows(_silent_ref_entries()),
-        music_chain_active=music_chain_active,
-        trusted_reference_identity=_TRUSTED,
-    )
-
-    assert r.status == status
-    assert r.reason == (
-        aec.REASON_BRIDGE_OUTPUT_REF_SILENT_NO_MUSIC
-        if status == "ok"
-        else aec.REASON_BRIDGE_OUTPUT_REF_SILENT_TARGET_UNKNOWN
-    )
-
-
-@pytest.mark.parametrize(
-    "outputd_status, reason",
-    [
-        (
-            _outputd_reference_status(error_count=3),
-            "REASON_BRIDGE_OUTPUT_REF_SILENT_UNCONFIRMED",
-        ),
-        # Publisher and receiver disagree: both hops need reconciling.
-        (
-            _outputd_reference_status(
-                target="127.0.0.1:9999", active=False, error_count=4
-            ),
-            "REASON_BRIDGE_OUTPUT_REF_SILENT_ENDPOINT_MISMATCH",
-        ),
-        (None, "REASON_BRIDGE_OUTPUT_REF_SILENT_TARGET_UNKNOWN"),
+    ids=[
+        "no-windows", "aged-out-windows", "idle", "healthy", "below-alarm", "silent-ref",
+        "one-healthy-window", "loopback-closed", "clock-forward", "clock-backward",
+        "receiver-stale", "zero-frames", "other-source", "other-endpoint",
+        "startup-grace", "fresh-writer", "stale-writer", "future-snapshot",
+        "no-snapshot", "other-schema", "no-schema",
     ],
-    ids=["outputd-udp", "endpoint-mismatch", "no-outputd-status"],
 )
-def test_assess_aec_output_remediation_names_only_a_hop_it_can_prove(
-    outputd_status, reason
-):
-    result = aec._assess_aec_bridge_output(
-        _windows(_silent_ref_entries()),
-        trusted_reference_identity=_TRUSTED,
-        outputd_status=outputd_status,
+def test_bridge_output_row(bridge_output_row, stats, playing, status, reason):
+    result = bridge_output_row(stats, playing=playing)
+
+    assert (result.status, result.reason) == (status, reason)
+    # outputd's STATUS costs a socket read, and only a failing row needs it.
+    assert bridge_output_row.reads == (status == "fail")
+    assert bool(result.remedy) == (status == "fail")
+
+
+def test_a_silent_reference_names_the_hop_that_outputd_reports(bridge_output_row):
+    def row(outputd):
+        result = bridge_output_row(_bridge_stats([_SILENT] * 8), outputd=outputd)
+        assert result.status == "fail"
+        return result
+
+    sending = row(_outputd_status())
+    inactive = row(_outputd_status(active=False))
+    elsewhere = row(_outputd_status("127.0.0.1:9999"))
+    switched_off = row(_outputd_status(None, active=False))
+    unread = row(None)
+
+    assert sending.reason == inactive.reason == aec.REASON_BRIDGE_OUTPUT_REF_SILENT_UNCONFIRMED
+    assert elsewhere.reason == aec.REASON_BRIDGE_OUTPUT_REF_SILENT_ENDPOINT_MISMATCH
+    assert switched_off.reason == unread.reason == (
+        aec.REASON_BRIDGE_OUTPUT_REF_SILENT_TARGET_UNKNOWN
     )
-
-    assert result.status == "fail"
-    assert result.reason == getattr(aec, reason)
-
-
-@pytest.mark.parametrize(
-    "outputd_status",
-    [
-        {"reference_outputs": {"udp_active": True, "udp_error_count": 0}},
-        _outputd_reference_status(target=9891),
-        _outputd_reference_status(target="not-an-endpoint"),
-    ],
-    ids=["missing", "non-string", "malformed"],
-)
-def test_assess_aec_output_unusable_outputd_target_is_comparison_neutral(
-    outputd_status,
-):
-    result = aec._assess_aec_bridge_output(
-        _windows(_silent_ref_entries()),
-        trusted_reference_identity=_TRUSTED,
-        outputd_status=outputd_status,
-    )
-
-    assert result.status == "fail"
-    assert result.reason == aec.REASON_BRIDGE_OUTPUT_REF_SILENT_TARGET_UNKNOWN
+    # A STATUS that could not be read is not a STATUS with no target.
+    assert unread.detail != switched_off.detail
+    # outputd is the hop to repair in each row but the one where it sends.
+    assert sending.remedy != inactive.remedy
+    assert inactive.remedy == elsewhere.remedy == switched_off.remedy == unread.remedy
 
 
-def test_check_aec_output_health_uses_live_outputd_status_on_failure(monkeypatch):
-    _stage_bridge_windows(monkeypatch, _silent_ref_entries())
-    monkeypatch.setattr(
-        aec,
-        "_read_outputd_status_for_aec_reference",
-        lambda: _outputd_reference_status(error_count=7),
-    )
-
-    result = aec.check_aec_bridge_output_health()
-
-    assert result.status == "fail"
-    # Only the LIVE outputd status can give this reason.
-    assert result.reason == aec.REASON_BRIDGE_OUTPUT_REF_SILENT_UNCONFIRMED
-
-
-def test_check_aec_output_health_skips_outputd_status_when_reference_is_healthy(
-    monkeypatch,
-):
-    _stage_bridge_windows(monkeypatch, _healthy_entries())
-    monkeypatch.setattr(
-        aec,
-        "_read_outputd_status_for_aec_reference",
-        lambda: pytest.fail("healthy passive check must not probe outputd STATUS"),
-    )
-
-    result = aec.check_aec_bridge_output_health()
-
-    assert result.status == "ok"
-    assert result.reason == aec.REASON_BRIDGE_OUTPUT_CHIP_ONLY
-
-
-def test_check_aec_output_health_skips_when_bridge_not_running(monkeypatch):
+def test_bridge_output_row_skips_when_the_bridge_is_down(monkeypatch):
     """A skip, not an ok: the row it defers to is check_aec_bridge_running."""
     monkeypatch.setattr(aec, "parked_follower_result", lambda _label: None)
     _stub_unit_active_states(monkeypatch, {})
@@ -261,22 +231,6 @@ def test_check_aec_output_health_skips_when_bridge_not_running(monkeypatch):
 
     assert result.status == "skipped"
     assert result.reason == aec.REASON_BRIDGE_OUTPUT_BRIDGE_NOT_RUNNING
-
-
-def _no_subprocess(*_args, **_kwargs):
-    """The check reads only the bridge's stats snapshot."""
-    pytest.fail("check_aec_bridge_output_health must fork no subprocess")
-
-
-def _stage_bridge_windows(monkeypatch, entries: list[dict]) -> None:
-    stats = _reference_input_stats(rms_entries=entries)
-    monkeypatch.setattr(aec, "parked_follower_result", lambda _label: None)
-    _stub_unit_active_states(monkeypatch, {"jasper-aec-bridge.service": "active"})
-    monkeypatch.setattr(aec, "run", _no_subprocess)
-    monkeypatch.setattr(aec, "_loopback_playback_active", lambda: True)
-    monkeypatch.setattr(aec, "_read_bridge_stats_snapshot", lambda: stats)
-    monkeypatch.setattr(aec.time, "time", lambda: 50_000.0)
-    monkeypatch.setattr(aec.time, "monotonic", lambda: _NOW_MONOTONIC)
 
 
 def test_loopback_playback_active_reads_proc_status(tmp_path):
@@ -305,541 +259,6 @@ def test_loopback_playback_active_reads_proc_status(tmp_path):
     _evidence.evidence.reset()
     with patch("glob.glob", return_value=[]):
         assert aec._loopback_playback_active() is False
-
-
-def _reference_input_stats(
-    *,
-    now_monotonic: float = _NOW_MONOTONIC,
-    schema_version: int = BRIDGE_STATS_SCHEMA_VERSION,
-    rms_entries: list[dict] | None = None,
-    snapshot_age_sec: float = 0.5,
-    process_age_sec: float = 60.0,
-    updated_epoch_sec: float = 50_000.0,
-    source: str = "outputd_udp",
-    endpoint: str = "127.0.0.1:9891",
-    frames_enqueued: int = 100,
-    last_frame_age_ms: float | None = 100.0,
-    ref_starved_frames: int = 0,
-) -> dict:
-    return {
-        "schema_version": schema_version,
-        "updated_epoch_sec": updated_epoch_sec,
-        "reference_input": {
-            "source": source,
-            "endpoint": endpoint,
-            "frames_enqueued": frames_enqueued,
-            "last_frame_age_ms": last_frame_age_ms,
-            "snapshot_monotonic_ms": (
-                now_monotonic - snapshot_age_sec
-            ) * 1000,
-            "process_age_ms": max(
-                0.0,
-                process_age_sec - snapshot_age_sec,
-            ) * 1000,
-        },
-        "counters": {"ref_starved_frames": ref_starved_frames},
-        "rms": {"windows": [] if rms_entries is None else rms_entries},
-    }
-
-
-def _active_outputd_reference_status(
-    *,
-    target: str = "127.0.0.1:9891",
-    active: bool = True,
-    errors: int = 0,
-) -> dict:
-    return {
-        "reference_outputs": {
-            "udp_target": target,
-            "udp_active": active,
-            "udp_error_count": errors,
-        }
-    }
-
-
-def _assess_reference_stats(stats: dict, *, now_monotonic: float = _NOW_MONOTONIC):
-    return aec._assess_aec_reference_input_from_stats(
-        stats,
-        now_monotonic,
-        expected_endpoint="127.0.0.1:9891",
-        outputd_status=_active_outputd_reference_status(),
-    )
-
-
-@pytest.mark.parametrize(
-    ("stats_kwargs", "expected_status", "expected_startup_grace", "expected_reason"),
-    [
-        ({}, "ok", False, "REASON_REF_RECEIVER_CURRENT"),
-        (
-            {"frames_enqueued": 0, "last_frame_age_ms": None},
-            "fail", False, "REASON_REF_ZERO_FRAMES_AFTER_GRACE",
-        ),
-        (
-            {"source": "alsa", "endpoint": "jasper_ref"},
-            "fail", False, "REASON_REF_ROUTE_MISMATCH",
-        ),
-        (
-            {"source": "outputd_udp", "endpoint": "127.0.0.1:9999"},
-            "fail", False, "REASON_REF_ROUTE_MISMATCH",
-        ),
-        (
-            {"frames_enqueued": 55_000, "last_frame_age_ms": 5_100},
-            "fail", False, "REASON_REF_RECEIVER_STALE",
-        ),
-        (
-            {
-                "process_age_sec": 9.9,
-                "frames_enqueued": 0,
-                "last_frame_age_ms": None,
-            },
-            "ok", True, "REASON_REF_STARTUP_GRACE",
-        ),
-    ],
-    ids=[
-        "recent-receiver-ok",
-        "zero-frames-after-grace-fails",
-        "route-mismatch-alsa",
-        "route-mismatch-wrong-udp-endpoint",
-        "formerly-nonzero-now-frozen-fails",
-        "young-process-explicit-grace",
-    ],
-)
-def test_assess_reference_input_status_and_grace(
-    stats_kwargs, expected_status, expected_startup_grace, expected_reason,
-):
-    assessed = _assess_reference_stats(_reference_input_stats(**stats_kwargs))
-
-    result, startup_grace = assessed
-    assert result.status == expected_status
-    assert startup_grace is expected_startup_grace
-    assert result.reason == getattr(aec, expected_reason)
-
-
-@pytest.mark.parametrize(
-    ("stats", "reason"),
-    [
-        (
-            {
-                **_reference_input_stats(),
-                "reference_input": {"source": "outputd_udp"},
-            },
-            "REASON_REF_CONTRACT_MISSING_FIELD",
-        ),
-        (
-            _reference_input_stats(snapshot_age_sec=31.0),
-            "REASON_REF_STATS_WRITER_STALE",
-        ),
-        (
-            _reference_input_stats(snapshot_age_sec=-0.1),
-            "REASON_REF_CONTRACT_SNAPSHOT_IN_FUTURE",
-        ),
-        # To skip a malformed current-schema snapshot would hide a silent reference.
-        (
-            {**_reference_input_stats(), "rms": {"windows": "malformed"}},
-            "REASON_REF_CONTRACT_MISSING_FIELD",
-        ),
-        (
-            {k: v for k, v in _reference_input_stats().items() if k != "rms"},
-            "REASON_REF_CONTRACT_MISSING_FIELD",
-        ),
-    ],
-    ids=["malformed", "writer-stale", "future-monotonic",
-         "rms-block-malformed", "rms-block-absent"],
-)
-def test_assess_reference_input_declared_schema_fails_closed(stats, reason):
-    assessed = _assess_reference_stats(stats)
-
-    result, startup_grace = assessed
-    assert result.status == "fail"
-    assert startup_grace is False
-    assert result.reason == getattr(aec, reason)
-
-
-@pytest.mark.parametrize(
-    ("field", "value"),
-    [
-        ("snapshot_monotonic_ms", float("nan")),
-        ("snapshot_monotonic_ms", float("inf")),
-        ("snapshot_monotonic_ms", -1),
-        ("snapshot_monotonic_ms", 10**1000),
-        ("process_age_ms", float("nan")),
-        ("process_age_ms", -1),
-        ("last_frame_age_ms", float("inf")),
-        ("last_frame_age_ms", -1),
-        ("last_frame_age_ms", 10**1000),
-        ("frames_enqueued", 1 << 64),
-    ],
-)
-def test_assess_reference_input_rejects_untrusted_numeric_fields(field, value):
-    stats = _reference_input_stats()
-    stats["reference_input"][field] = value
-
-    assessed = _assess_reference_stats(stats)
-
-    result, _startup_grace = assessed
-    assert result.status == "fail"
-    # frames_enqueued has its own uint64 bounds check.
-    assert result.reason == (
-        aec.REASON_REF_CONTRACT_INVALID_FRAMES_ENQUEUED
-        if field == "frames_enqueued"
-        else aec.REASON_REF_CONTRACT_INVALID_NUMERIC
-    )
-
-
-@pytest.mark.parametrize(
-    "updated_epoch_sec", [10**12, -10**12],
-    ids=["wall-clock-forward", "wall-clock-backward"],
-)
-def test_assess_reference_input_ignores_wall_clock_jumps(updated_epoch_sec):
-    fresh = _assess_reference_stats(
-        _reference_input_stats(
-            updated_epoch_sec=updated_epoch_sec,
-            last_frame_age_ms=100,
-        )
-    )
-    startup = _assess_reference_stats(
-        _reference_input_stats(
-            updated_epoch_sec=updated_epoch_sec,
-            process_age_sec=9.0,
-            frames_enqueued=0,
-            last_frame_age_ms=None,
-        )
-    )
-    stale = _assess_reference_stats(
-        _reference_input_stats(
-            updated_epoch_sec=updated_epoch_sec,
-            last_frame_age_ms=9_000,
-        )
-    )
-
-    assert fresh[0].status == "ok" and fresh[1] is False
-    assert startup[0].status == "ok" and startup[1] is True
-    assert stale[0].status == "fail"
-    assert fresh[0].reason == aec.REASON_REF_RECEIVER_CURRENT
-    assert startup[0].reason == aec.REASON_REF_STARTUP_GRACE
-    assert stale[0].reason == aec.REASON_REF_RECEIVER_STALE
-
-
-def test_assess_reference_input_young_process_gets_explicit_grace():
-    assessed = _assess_reference_stats(
-        _reference_input_stats(
-            process_age_sec=9.9,
-            frames_enqueued=0,
-            last_frame_age_ms=None,
-        )
-    )
-
-    result, startup_grace = assessed
-    assert result.status == "ok"
-    assert startup_grace is True
-    assert result.reason == aec.REASON_REF_STARTUP_GRACE
-
-
-@pytest.mark.parametrize(
-    ("status", "error"),
-    [
-        ({}, None),
-        (_active_outputd_reference_status(target="127.0.0.1:9999"), None),
-        (_active_outputd_reference_status(active=False, errors=2), None),
-        (None, "socket unavailable"),
-    ],
-    ids=["missing", "non-string-target", "inactive", "unavailable"],
-)
-def test_reference_input_failure_localizes_outputd_without_using_it_as_proof(
-    status,
-    error,
-):
-    """No claim of outputd about the sender turns a stale receiver into a pass."""
-    assessed = aec._assess_aec_reference_input_from_stats(
-        _reference_input_stats(last_frame_age_ms=9_000),
-        1_000.0,
-        expected_endpoint="127.0.0.1:9891",
-        outputd_status=status,
-        outputd_status_error=error,
-    )
-
-    result, _startup_grace = assessed
-    assert result.status == "fail"
-    assert result.reason == aec.REASON_REF_RECEIVER_STALE
-
-
-def test_assess_reference_input_historical_starvation_does_not_fail_recent_ref():
-    assessed = _assess_reference_stats(
-        _reference_input_stats(
-            last_frame_age_ms=50,
-            ref_starved_frames=1_000_000,
-        )
-    )
-
-    result, _startup_grace = assessed
-    assert result.status == "ok"
-
-
-def _install_reference_health_check_fakes(
-    monkeypatch,
-    tmp_path: Path,
-    *,
-    stats: dict | str,
-) -> list[list[str]]:
-    stats_path = tmp_path / "aec_bridge_stats.json"
-    stats_path.write_text(
-        stats if isinstance(stats, str) else json.dumps(stats),
-        encoding="utf-8",
-    )
-    monkeypatch.setenv("JASPER_AEC_OUTPUTD_REF_UDP_HOST", "127.0.0.1")
-    monkeypatch.setenv("JASPER_AEC_OUTPUTD_REF_UDP_PORT", "9891")
-    monkeypatch.setenv("JASPER_AEC_BRIDGE_STATS_PATH", str(stats_path))
-    monkeypatch.setattr(aec.time, "monotonic", lambda: _NOW_MONOTONIC)
-    monkeypatch.setattr(aec.time, "time", lambda: 50_000.0)
-    monkeypatch.setattr(aec, "parked_follower_result", lambda _label: None)
-    _stub_unit_active_states(monkeypatch, {"jasper-aec-bridge.service": "active"})
-    calls: list[list[str]] = []
-
-    def fake_outputd_status():
-        calls.append(["outputd-status"])
-        return _active_outputd_reference_status()
-
-    monkeypatch.setattr(
-        aec,
-        "_read_outputd_status_for_aec_reference",
-        fake_outputd_status,
-    )
-
-    monkeypatch.setattr(aec, "run", _no_subprocess)
-    return calls
-
-
-@pytest.mark.parametrize(
-    (
-        "stats", "loopback_active", "expected_status",
-        "expected_reason", "outputd_status_calls",
-    ),
-    [
-        (
-            _reference_input_stats(last_frame_age_ms=8_000), False,
-            "fail", "REASON_REF_RECEIVER_STALE", 1,
-        ),
-        (
-            _reference_input_stats(
-                last_frame_age_ms=8_000, rms_entries=_healthy_entries(8),
-            ),
-            False, "fail", "REASON_REF_RECEIVER_STALE", 1,
-        ),
-        # No snapshot of the current schema is missing evidence.
-        ("not-json", False, "warn", "REASON_BRIDGE_OUTPUT_WINDOWS_UNREADABLE", 0),
-        (
-            _reference_input_stats(schema_version=BRIDGE_STATS_SCHEMA_VERSION - 1),
-            False, "warn", "REASON_BRIDGE_OUTPUT_WINDOWS_UNREADABLE", 0,
-        ),
-        (
-            {k: v for k, v in _reference_input_stats().items()
-             if k != "schema_version"},
-            False, "warn", "REASON_BRIDGE_OUTPUT_WINDOWS_UNREADABLE", 0,
-        ),
-        (
-            _reference_input_stats(
-                last_frame_age_ms=100, rms_entries=_silent_ref_entries(5),
-            ),
-            True, "fail", "REASON_BRIDGE_OUTPUT_REF_SILENT_UNCONFIRMED", 1,
-        ),
-        (
-            _reference_input_stats(
-                last_frame_age_ms=100,
-                rms_entries=_silent_ref_entries(5)
-                + [_window(ref=900, mic=2_500)],
-            ),
-            True, "ok", "REASON_BRIDGE_OUTPUT_REF_PROVEN_HEALTHY", 0,
-        ),
-    ],
-    ids=[
-        "usb-invisible-to-loopback",
-        "rms-cannot-override-stale-receiver",
-        "no-snapshot",
-        "other-schema",
-        "no-schema",
-        "fresh-receiver-silent-content-fails",
-        "fresh-receiver-one-healthy-window-ok",
-    ],
-)
-def test_check_reference_freshness_and_content(
-    monkeypatch,
-    tmp_path: Path,
-    stats,
-    loopback_active,
-    expected_status,
-    expected_reason,
-    outputd_status_calls,
-):
-    """Healthy RMS history never overrides a stale receiver."""
-    calls = _install_reference_health_check_fakes(
-        monkeypatch,
-        tmp_path,
-        stats=stats,
-    )
-    monkeypatch.setattr(
-        aec, "_loopback_playback_active", lambda: loopback_active
-    )
-
-    result = aec.check_aec_bridge_output_health()
-
-    assert result.status == expected_status
-    assert result.reason == getattr(aec, expected_reason)
-    assert sum(c[0] == "outputd-status" for c in calls) == outputd_status_calls
-
-
-@pytest.mark.parametrize(
-    ("snapshot_age_sec", "reason"),
-    [
-        # The snapshot is still fresh, so the RECEIVER is stale, not the writer.
-        (BRIDGE_STATS_STALE_SEC - 0.5, "REASON_REF_RECEIVER_STALE"),
-        (BRIDGE_STATS_STALE_SEC + 0.5, "REASON_REF_STATS_WRITER_STALE"),
-    ],
-    ids=["receiver-stale", "writer-stale"],
-)
-def test_check_declared_schema_never_ages_from_fail_into_a_skip(
-    monkeypatch,
-    tmp_path: Path,
-    snapshot_age_sec,
-    reason,
-):
-    calls = _install_reference_health_check_fakes(
-        monkeypatch,
-        tmp_path,
-        stats=_reference_input_stats(
-            snapshot_age_sec=snapshot_age_sec,
-            last_frame_age_ms=1_000,
-        ),
-    )
-
-    result = aec.check_aec_bridge_output_health()
-
-    assert result.status == "fail"
-    assert result.reason == getattr(aec, reason)
-    assert sum(command[0] == "outputd-status" for command in calls) == 1
-
-
-def test_check_malformed_snapshot_fails_without_row_traceback(
-    monkeypatch,
-    tmp_path: Path,
-):
-    stats = _reference_input_stats()
-    del stats["reference_input"]["process_age_ms"]
-    calls = _install_reference_health_check_fakes(
-        monkeypatch,
-        tmp_path,
-        stats=stats,
-    )
-
-    result = aec.check_aec_bridge_output_health()
-
-    assert result.status == "fail"
-    assert result.reason == aec.REASON_REF_CONTRACT_MISSING_FIELD
-    assert sum(command[0] == "outputd-status" for command in calls) == 1
-
-
-def test_check_oversized_json_integer_fails_without_a_row_traceback(
-    monkeypatch,
-    tmp_path: Path,
-):
-    """A JSON-valid but absurd integer fails the row, never with a traceback."""
-    stats = _reference_input_stats()
-    stats["reference_input"]["snapshot_monotonic_ms"] = 10**4_000
-    calls = _install_reference_health_check_fakes(
-        monkeypatch,
-        tmp_path,
-        stats=stats,
-    )
-    monkeypatch.setattr(aec, "_loopback_playback_active", lambda: False)
-
-    result = aec.check_aec_bridge_output_health()
-
-    assert result.status == "fail"
-    assert result.reason == aec.REASON_REF_CONTRACT_INVALID_NUMERIC
-    assert sum(command[0] == "outputd-status" for command in calls) == 1
-
-
-def test_reference_receiver_reports_a_different_source(
-    monkeypatch,
-    tmp_path: Path,
-):
-    stats = _reference_input_stats()
-    stats["reference_input"]["source"] = "alsa"
-    _install_reference_health_check_fakes(
-        monkeypatch,
-        tmp_path,
-        stats=stats,
-    )
-
-    result = aec.check_aec_bridge_output_health()
-
-    assert result.status == "fail"
-    assert result.reason == aec.REASON_REF_ROUTE_MISMATCH
-
-
-def test_reference_startup_grace_precedes_silent_content(
-    monkeypatch,
-    tmp_path: Path,
-):
-    _install_reference_health_check_fakes(
-        monkeypatch,
-        tmp_path,
-        stats=_reference_input_stats(
-            process_age_sec=3.0, rms_entries=_silent_ref_entries(8),
-        ),
-    )
-    monkeypatch.setattr(aec, "_loopback_playback_active", lambda: True)
-
-    result = aec.check_aec_bridge_output_health()
-
-    assert result.status == "ok"
-    assert result.reason == aec.REASON_REF_STARTUP_GRACE
-
-
-def test_the_same_box_past_the_startup_grace_fails(
-    monkeypatch,
-    tmp_path: Path,
-):
-    _install_reference_health_check_fakes(
-        monkeypatch,
-        tmp_path,
-        stats=_reference_input_stats(
-            process_age_sec=60.0, rms_entries=_silent_ref_entries(8),
-        ),
-    )
-    monkeypatch.setattr(aec, "_loopback_playback_active", lambda: True)
-
-    result = aec.check_aec_bridge_output_health()
-
-    assert result.status == "fail"
-    assert result.reason == aec.REASON_BRIDGE_OUTPUT_REF_SILENT_UNCONFIRMED
-
-
-@pytest.mark.parametrize(
-    "updated_epoch_sec",
-    [10**12, -(10**12)],
-    ids=["future-wall-clock", "backward-wall-clock"],
-)
-def test_check_fresh_journal_failure_uses_monotonic_identity(
-    monkeypatch,
-    tmp_path: Path,
-    updated_epoch_sec,
-):
-    calls = _install_reference_health_check_fakes(
-        monkeypatch,
-        tmp_path,
-        stats=_reference_input_stats(
-            updated_epoch_sec=updated_epoch_sec,
-            last_frame_age_ms=100,
-            rms_entries=_silent_ref_entries(5),
-        ),
-    )
-    monkeypatch.setattr(aec, "_loopback_playback_active", lambda: True)
-
-    result = aec.check_aec_bridge_output_health()
-
-    assert result.status == "fail"
-    assert result.reason == aec.REASON_BRIDGE_OUTPUT_REF_SILENT_UNCONFIRMED
-    assert sum(command[0] == "outputd-status" for command in calls) == 1
 
 
 def _alignment_env(status: str) -> RuntimeAecEnv:

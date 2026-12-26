@@ -28,7 +28,7 @@ FULL_RANGE_ROLES = frozenset({"full_range"})
 _UNKNOWN_HF_STYLE = "unknown_high_frequency"
 # Per-style high-pass, Hz: the DEFAULT when a manufacturer publishes nothing, and the anchor for
 # ``driver_low_limit_plausibility_band_hz``. NOT a veto: a published minimum crossover wins outright, also below the
-# figure here (docs/active-speaker-tuning-layers-design.md decisions 8-9).
+# figure here (docs/active-speaker-tuning.md "One declared low limit").
 _STYLE_HIGH_PASS_HZ = {
     "compression_driver": 2000.0,
     "horn_compression_driver": 2000.0,
@@ -159,7 +159,7 @@ def format_protection_hz(value: float) -> str:
 
 # A driver's bottom allowed frequency IS the manufacturer's minimum recommended crossover: ``recommended_highpass_hz``
 # and the optional ``recommended_highpass_slope_db_per_octave`` are the OWNER
-# (docs/active-speaker-tuning-layers-design.md decisions 8-9), and :func:`apply_driver_low_limit` derives the protective
+# (docs/active-speaker-tuning.md "One declared low limit"), and :func:`apply_driver_low_limit` derives the protective
 # high-pass and the low edges of ``hard_excitation_band_hz`` and ``measurement_band_hz`` from it. The rest of
 # ``measurement_band_hz`` stays a separate published fact, the datasheet's response range.
 

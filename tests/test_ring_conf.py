@@ -114,10 +114,9 @@ A_WIDE, WIDE_2 = (DEFAULT_FANIN_RING_SLOTS, 2, WIDE), (2, 2, WIDE)
     # One ring of two moved: there is no one previous period.
     (SHIPPED.replace("period_frames 128", "period_frames 1024", 1), {}, None, (128, A_WIDE, WIDE_2, WIDE_2),
      {"    period_frames 128": 1}, {"    period_frames 1024": 1}),
-    # The depth of Ring A belongs to jasper-fanin: an operator's own value
-    # stays, and a missing one is not made up.
-    (OTHER_DEPTH, {}, 128, (128, (8, 2, WIDE), WIDE_2, WIDE_2), {"    n_slots 2": 2}, {"    n_slots 8": 2}),
-    (NO_DEPTH, {}, 128, (128, (None, 2, WIDE), WIDE_2, WIDE_2), {"    n_slots 2": 2}, {}),
+    # Each ring gets its own compiled depth back.
+    (OTHER_DEPTH, {}, 128, (128, A_WIDE, WIDE_2, WIDE_2), {"    n_slots 4": 1, "    n_slots 2": 2}, {"    n_slots 8": 3}),
+    (NO_DEPTH, {}, 128, (128, A_WIDE, WIDE_2, WIDE_2), {"    n_slots 4": 1, "    n_slots 2": 2}, {}),
     # Only a width that is not the default of the plugin is written, in its own ring.
     (SHIPPED, {"ring_b_channels": 6}, 128, (128, A_WIDE, (2, 6, WIDE), WIDE_2), {"    channels 6": 1}, {}),
     (SHIPPED, {"ring_active_channels": 6}, 128, (128, A_WIDE, WIDE_2, (2, 6, WIDE)), {"    channels 6": 1}, {}),
@@ -126,9 +125,9 @@ A_WIDE, WIDE_2 = (DEFAULT_FANIN_RING_SLOTS, 2, WIDE), (2, 2, WIDE)
      (128, (DEFAULT_FANIN_RING_SLOTS, 2, NARROW), (2, 2, NARROW), (2, 2, NARROW)),
      {"    format S16_LE": 3, "    channels 2": 3}, {"    format S32_LE": 3, "    channels 6": 3}),
     # The nested block hides nothing after it, and stays.
-    (NESTED, {"ring_b_channels": 6}, 128, (128, (2, 2, WIDE), (2, 6, WIDE), UNREAD),
-     {"    format S32_LE": 2, "    channels 2": 1, "    channels 6": 1},
-     {"    format S16_LE": 1, '    format "S32_LE"': 1, "    channels 6": 1, "    channels 4": 1}),
+    (NESTED, {"ring_b_channels": 6}, 128, (128, A_WIDE, (2, 6, WIDE), UNREAD),
+     {"    n_slots 4": 1, "    format S32_LE": 2, "    channels 2": 1, "    channels 6": 1},
+     {"    n_slots 2": 1, "    format S16_LE": 1, '    format "S32_LE"': 1, "    channels 6": 1, "    channels 4": 1}),
 ], ids=["period", "one-period", "depth", "no-depth", "ring-b-width", "active-width", "narrow", "nested"])
 def test_a_conf_that_does_not_fit_gets_only_the_lines_of_the_wire(conf, text, wire, previous, declared, added, removed):
     conf.write_text(text, encoding="utf-8")

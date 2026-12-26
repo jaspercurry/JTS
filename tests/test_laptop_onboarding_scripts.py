@@ -16,6 +16,7 @@ import textwrap
 import unittest
 
 from jasper.cli.doctor._cli import render
+from jasper.local_sources.status import _BLUETOOTH_STATE_TIMEOUT_SEC
 from jasper.platform.doctor_contract import CheckResult
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -23,8 +24,9 @@ DEPLOY = ROOT / "scripts" / "deploy-to-pi.sh"
 ONBOARD = ROOT / "scripts" / "onboard.sh"
 LIB = ROOT / "scripts" / "_lib.sh"
 USE = ROOT / "scripts" / "use"
+RENAME = ROOT / "scripts" / "rename-speaker.sh"
 ENV_LOCAL = ROOT / ".env.local"
-ISOLATED_SCRIPTS = (DEPLOY, ONBOARD, LIB, USE)
+ISOLATED_SCRIPTS = (DEPLOY, ONBOARD, LIB, USE, RENAME)
 # Catches a hung script, not a slow one: a run takes ~1.5 s alone, over 10 s on a
 # crowded CI runner.
 SCRIPT_RUN_TIMEOUT_S = 30
@@ -200,9 +202,6 @@ case "$cmd" in
     printf '%s\n' "${FAKE_SETTLE_SECONDS:-0}"
     exit "${FAKE_SETTLE_RC:-0}"
     ;;
-  *assets/app.css*)
-    exit "${FAKE_ASSET_RC:-0}"
-    ;;
   *jts-surface*)
     eval "$cmd"
     ;;
@@ -244,6 +243,15 @@ FAKE_CURL = r"""#!/usr/bin/env bash
 url="${*: -1}"
 printf 'CURL %s\n' "$*" >> "$FAKE_LOG"
 if [[ "$url" == "${FAKE_DEAD_URL:-}" ]]; then printf 000; exit 7; fi
+args="$*" limit="${args#*-m }"
+if [[ "$url" == */sources/state ]] && ((${limit%% *} <= ${FAKE_BLUEZ_WAIT:-0})); then
+  printf 000; exit 28
+fi
+if [[ "$url" == */system/ ]]; then
+  # The page links the stylesheet under the installed commit.
+  printf '<link href="/assets/app.css?v=%s">' "${FAKE_ASSET_SHA-$(git describe --always --dirty)}"
+  exit 0
+fi
 printf 200
 """
 
@@ -444,7 +452,7 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
             )
 
     def test_laptop_onboarding_scripts_are_valid_bash(self):
-        for script in (LIB, ONBOARD, DEPLOY, USE):
+        for script in ISOLATED_SCRIPTS:
             subprocess.run(["bash", "-n", str(script)], check=True)
 
     def test_onboard_help_leads_with_adopt_beginner_path(self):
@@ -503,8 +511,6 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, combined)
         self.assertIn("Install profile:   full", result.stdout)
         self.assertIn("http://jts4.local/sound/speaker/", result.stdout)
-        self.assertIn("choose mono/stereo + passive/active", result.stdout)
-        self.assertIn("audio stays off until saved", result.stdout)
         self.assertIn("http://jts4.local/assistant/voice/", result.stdout)
         self.assertIn("http://jts4.local/assistant/transit/", result.stdout)
         self.assertNotIn("This Streambox provides", result.stdout)
@@ -882,22 +888,15 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
         )
         base = "http://127.0.0.1"
         for label, overrides, expect_rc, probed in (
-            ("full", {}, 0, 1),
-            ("streambox", {"FAKE_INSTALL_PROFILE": "streambox"}, 0, 6),
-            ("dead page", {"FAKE_DEAD_URL": f"{base}/system/data.json"}, 1, 5),
+            ("full", {}, 0, 7),
+            ("streambox", {"FAKE_INSTALL_PROFILE": "streambox"}, 0, 7),
+            ("dead page", {"FAKE_DEAD_URL": f"{base}/spotify/"}, 1, 35),
+            ("hung BlueZ", {"FAKE_BLUEZ_WAIT": f"{_BLUETOOTH_STATE_TIMEOUT_SEC:.0f}"}, 0, 7),
             ("no profile", {"FAKE_INSTALL_PROFILE": "other"}, 1, 0),
-            ("old stylesheet", {"FAKE_ASSET_RC": "1"}, 1, 1),
-            ("old manifest", {"FAKE_INSTALLED_SHA": "0" * 40}, 1, 1),
-            (
-                "dead control",
-                {
-                    "FAKE_INSTALL_PROFILE": "streambox",
-                    "FAKE_DEAD_URL": f"{base}:8780/healthz",
-                },
-                1,
-                30,
-            ),
-            ("killed daemon", {"FAKE_JOURNAL": killed}, 1, 1),
+            ("old stylesheet", {"FAKE_ASSET_SHA": "0" * 9}, 1, 35),
+            ("old manifest", {"FAKE_INSTALLED_SHA": "0" * 40}, 1, 7),
+            ("dead control", {"FAKE_DEAD_URL": f"{base}:8780/healthz"}, 1, 35),
+            ("killed daemon", {"FAKE_JOURNAL": killed}, 1, 7),
         ):
             with self.subTest(label):
                 fake = FakeRemote(self)
@@ -1449,6 +1448,38 @@ class LaptopOnboardingScriptsTest(unittest.TestCase):
                         [line for line in lines if line.startswith("PI_PEER_ID=")],
                         [record] if kept else [],
                     )
+
+    def test_a_rename_keeps_the_identity_that_its_deploy_checks(self):
+        """The new name can resolve to another speaker; without the record, the deploy
+        that follows would accept it."""
+        renamed, other = fake_peer_id("jts3.local"), fake_peer_id("jts4.local")
+        for label, env, answers, recorded in (
+            ("the renamed speaker answers", {}, renamed, renamed),
+            ("another speaker answers", {}, other, renamed),
+            ("not the speaker on record", {"PI_HOST": "jts9.local"}, other, other),
+        ):
+            with self.subTest(label):
+                fake = FakeRemote(self)
+                with isolated_checkout(
+                    f"PI_HOST=jts3.local\nPI_USER=pi\nPI_PEER_ID={renamed}\n"
+                ) as checkout:
+                    result = subprocess.run(
+                        ["bash", str(checkout / "scripts" / "rename-speaker.sh"), "jts4"],
+                        cwd=checkout,
+                        env=fake.env(FAKE_PEER_ID=answers, SKIP_INSTALL="1", **env),
+                        capture_output=True,
+                        text=True,
+                        timeout=SCRIPT_RUN_TIMEOUT_S,
+                    )
+                    state = (checkout / ".env.local").read_text(encoding="utf-8")
+
+                accepted = answers == recorded
+                self.assertEqual(
+                    result.returncode == 0, accepted, result.stdout + result.stderr
+                )
+                self.assertEqual("RSYNC" in fake.calls(), accepted)
+                self.assertIn("PI_HOST=jts4.local\n", state)
+                self.assertIn(f"PI_PEER_ID={recorded}\n", state)
 
 
 if __name__ == "__main__":

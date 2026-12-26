@@ -159,7 +159,7 @@ assert.doesNotMatch(issueText, /l2_fallback/,
 for (const [rawMode, householdLabel] of [
   ["l0_locked", "Low latency stable"],
   ["l2_fallback", "Stable fallback"],
-  ["probing", "Timing check in progress"],
+  ["waiting", "Waiting for steady audio"],
   ["disabled", "Standard buffering"],
 ]) {
   const translated = strings(api.issuesBody({

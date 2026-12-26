@@ -61,6 +61,7 @@ network. If you choose another hostname, use `<hostname>.local` instead.
 | Computer | Raspberry Pi 5, 2 GB recommended (1 GB fits). A Pi Zero 2 W runs the `streambox` profile only. |
 | SD card | microSD, 32 GB or larger. |
 | Microphone | Seeed ReSpeaker XVF3800 USB, legacy square/circular board, on 6-channel firmware: chip echo cancel. On 2-channel firmware, the ReSpeaker Flex boards, or any other microphone: works with no echo cancel. |
+| Measurement microphone | miniDSP UMIK-2, on a USB port of the speaker. Optional: only tuning needs it. |
 | Output DAC | Apple USB-C to 3.5 mm adapter, HiFiBerry DAC8x, HiFiBerry DAC8x Studio or InnoMaker HiFi AMP Pro. Any other USB stereo DAC runs as a generic DAC. Fit one DAC only: two Apple adapters do not work as one output, and the speaker is silent until you remove one. |
 | Amplifier and speakers | Your choice. |
 
@@ -155,7 +156,7 @@ rust/              jasper-fanin (mixer), jasper-outputd (final output owner),
                      jasper-ring, jasper-pcm (format), jasper-resampler and crates
 c/                 jts-ring-ioplug: ALSA shared-memory ring plugin
 deploy/            install.sh + lib/install/, systemd units, nginx confs,
-                     ALSA/CamillaDSP templates, web assets (app.css)
+                     ALSA templates, web assets (app.css)
 scripts/           Laptop-side operator tools (deploy, logs, diagnostics)
 tests/             Hardware-free pytest suite; voice_eval/ makes paid calls
 docs/              Operator manuals, ADRs, designs

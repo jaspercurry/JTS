@@ -19,11 +19,8 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from jasper.camilla.client import CamillaController
-from jasper.camilla.config_contract import (
-    DEFAULT_CAMILLA_PORT,
-    read_camilla_devices_config,
-)
+from jasper.camilla.client import primary_controller
+from jasper.camilla.config_contract import read_camilla_devices_config
 from jasper.control._health_fields import as_int
 from jasper.platform.service_units import CAMILLA_SERVICE
 
@@ -97,11 +94,9 @@ class CamillaHealth:
         self,
         *,
         probe: Callable[[], dict[str, Any] | None] | None = None,
-        host: str = "127.0.0.1",
-        port: int = DEFAULT_CAMILLA_PORT,
         time_fn: Callable[[], float] = time.time,
     ) -> None:
-        self._probe = probe or (lambda: self._read_camilla_state(host, port))
+        self._probe = probe or self._read_camilla_state
         self._current: dict[str, Any] | None = None
         self._last_sample_at = 0.0
         self._last_scan_at = 0.0
@@ -151,10 +146,10 @@ class CamillaHealth:
         self._last_scan_at = now
 
     @staticmethod
-    def _read_camilla_state(host: str, port: int) -> dict[str, Any] | None:
+    def _read_camilla_state() -> dict[str, Any] | None:
         try:
             async def read() -> tuple[dict[str, Any], str | None]:
-                controller = CamillaController(host, port)
+                controller = primary_controller()
                 try:
                     status = await controller.get_runtime_status()
                     if status is None or not all(

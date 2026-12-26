@@ -9,7 +9,7 @@
 //!
 //! Per [`RingWriter::publish_bytes`] on a full ring:
 //!
-//! - **Live reader:** back-pressure. Clamped nanosleep (`min(period/4, 2 ms)`),
+//! - **Live reader:** back-pressure. Clamped sleep (`min(period/4, 2 ms)`),
 //!   re-checked up to [`MAX_FULL_WAIT_TICKS`] times, then
 //!   [`PublishOutcome::DroppedStuck`].
 //! - **Dead reader:** free-run, dropping the OLDEST slot
@@ -28,9 +28,10 @@
 
 use std::io;
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use crate::layout::{self, Geometry};
-use crate::{monotonic_ns, RingMapping, RingRole, WRITER_LIVENESS_TIMEOUT_NS};
+use crate::{monotonic_ns, PeerLiveness, RingMapping, RingRole};
 
 /// Full-ring wait ticks before a live-reader publish gives up and drops: ~21 ms with a
 /// 128-frame slot at 48 kHz (~0.667 ms tick), ~64 ms at the 2 ms tick clamp. The C
@@ -77,16 +78,6 @@ pub struct WriterMetrics {
     pub slot_frames: u32,
 }
 
-/// Reader liveness + identity for the labels of fan-in's stall event.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ReaderLiveness {
-    /// 0 = detached.
-    pub pid: u64,
-    /// `u64::MAX` = never stamped.
-    pub heartbeat_age_ms: u64,
-    pub live: bool,
-}
-
 pub struct RingWriter {
     map: RingMapping,
     write_seq: u64,
@@ -99,10 +90,6 @@ pub struct RingWriter {
     last_read_seq_advance_ns: u64,
     metrics: WriterMetrics,
 }
-
-// SAFETY: the SPSC discipline makes this the sole producer and the atomics carry the
-// cross-process synchronization. A single owner may move it between threads.
-unsafe impl Send for RingWriter {}
 
 impl RingWriter {
     /// Attach to (or create) the ring as the WRITER and continue from the stored
@@ -138,10 +125,6 @@ impl RingWriter {
 
     pub fn geometry(&self) -> Geometry {
         self.map.geometry
-    }
-
-    pub fn write_seq(&self) -> u64 {
-        self.write_seq
     }
 
     /// Publish exactly one slot from `payload` (`payload.len()` must equal
@@ -180,7 +163,7 @@ impl RingWriter {
             }
 
             // See the crate module doc's "Writer free-run".
-            if !self.reader_is_live(now_check) {
+            if !self.map.reader_liveness(now_check).live {
                 self.free_run_drop_oldest(r);
                 dropped_oldest = true;
                 break;
@@ -205,7 +188,7 @@ impl RingWriter {
                 self.metrics.occupancy = w.wrapping_sub(r);
                 return PublishOutcome::DroppedStuck;
             }
-            clamped_nanosleep(g.period_frames);
+            clamped_sleep(g.period_frames);
             self.map
                 .header_atomic(layout::OFF_WRITER_HEARTBEAT_NS)
                 .store(monotonic_ns(), Ordering::Relaxed);
@@ -270,151 +253,34 @@ impl RingWriter {
         monotonic_ns().saturating_sub(self.last_read_seq_advance_ns)
     }
 
-    pub fn reader_liveness(&self) -> ReaderLiveness {
-        let now = monotonic_ns();
-        let pid = self
-            .map
-            .header_atomic(layout::OFF_READER_PID)
-            .load(Ordering::Relaxed);
-        let hb = self
-            .map
-            .header_atomic(layout::OFF_READER_HEARTBEAT_NS)
-            .load(Ordering::Relaxed);
-        let heartbeat_age_ms = if hb == 0 {
-            u64::MAX
-        } else {
-            now.saturating_sub(hb) / 1_000_000
-        };
-        ReaderLiveness {
-            pid,
-            heartbeat_age_ms,
-            live: self.reader_is_live(now),
-        }
+    pub fn reader_liveness(&self) -> PeerLiveness {
+        self.map.reader_liveness(monotonic_ns())
     }
 
-    /// Test-only seam: pretend the reader's last `read_seq` advance happened
-    /// `elapsed_ns` ago, so a test in another crate can cross [`STUCK_READER_GRACE_NS`]
-    /// without a real wait.
-    #[doc(hidden)]
+    /// Pretend the reader's last `read_seq` advance happened `elapsed_ns` ago, so a test
+    /// in another crate can cross [`STUCK_READER_GRACE_NS`] without a real wait.
+    #[cfg(feature = "test-support")]
     pub fn set_read_seq_advance_age_for_test(&mut self, elapsed_ns: u64) {
         self.last_read_seq_advance_ns = monotonic_ns().saturating_sub(elapsed_ns);
-    }
-
-    fn reader_is_live(&self, now_ns: u64) -> bool {
-        let pid = self
-            .map
-            .header_atomic(layout::OFF_READER_PID)
-            .load(Ordering::Relaxed);
-        if pid == 0 {
-            return false;
-        }
-        let hb = self
-            .map
-            .header_atomic(layout::OFF_READER_HEARTBEAT_NS)
-            .load(Ordering::Relaxed);
-        if hb == 0 {
-            return false;
-        }
-        // Saturating: the reader stamps its heartbeat concurrently, so one taken AFTER
-        // we sampled now_ns would underflow and read as dead.
-        let age = now_ns.saturating_sub(hb);
-        age < WRITER_LIVENESS_TIMEOUT_NS
     }
 }
 
 impl Drop for RingWriter {
     fn drop(&mut self) {
-        // Clear writer_pid only if it is ours: a re-attached writer owns it now.
-        let slot = self.map.header_atomic(layout::OFF_WRITER_PID);
-        let mine = std::process::id() as u64;
-        let _ = slot.compare_exchange(mine, 0, Ordering::Relaxed, Ordering::Relaxed);
+        self.map.release_pid(layout::OFF_WRITER_PID);
     }
 }
 
-fn clamped_nanosleep(period_frames: u32) {
+fn clamped_sleep(period_frames: u32) {
     let period_ns = (period_frames as u64) * 1_000_000_000 / u64::from(jasper_pcm::SAMPLE_RATE);
-    let mut nap_ns = period_ns / 4;
-    if nap_ns > MAX_TICK_NS {
-        nap_ns = MAX_TICK_NS;
-    }
-    if nap_ns == 0 {
-        nap_ns = 1_000; // never spin hot
-    }
-    let ts = libc::timespec {
-        tv_sec: 0,
-        tv_nsec: nap_ns as _,
-    };
-    // SAFETY: a valid timespec pointer; a NULL remainder is fine, because the caller
-    // re-loops and re-checks.
-    unsafe {
-        libc::nanosleep(&ts, std::ptr::null_mut());
-    }
+    std::thread::sleep(Duration::from_nanos((period_ns / 4).min(MAX_TICK_NS)));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layout::SAMPLE_FORMAT_S16LE;
+    use crate::tests::{cleanup, proto_geometry, publish, tmp_ring_path};
     use crate::{RingReader, SlotRead};
-    use std::sync::atomic::AtomicU64;
-
-    static RING_TEST_SEQ: AtomicU64 = AtomicU64::new(0);
-
-    fn tmp_ring_path(tag: &str) -> String {
-        let dir = std::env::temp_dir().join(format!(
-            "jts-ring-writer-test-{}-{}-{}",
-            tag,
-            std::process::id(),
-            RING_TEST_SEQ.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir.join("program.ring").to_string_lossy().into_owned()
-    }
-
-    fn proto_geometry() -> Geometry {
-        Geometry {
-            rate: jasper_pcm::SAMPLE_RATE,
-            channels: 2,
-            sample_format: SAMPLE_FORMAT_S16LE,
-            period_frames: 128,
-            n_slots: 2,
-        }
-    }
-
-    fn publish(writer: &mut RingWriter, samples: &[i16]) -> PublishOutcome {
-        writer.publish_bytes(crate::i16_samples_as_bytes(samples))
-    }
-
-    fn cleanup(path: &str) {
-        let _ = std::fs::remove_file(path);
-        if let Some(parent) = std::path::Path::new(path).parent() {
-            let _ = std::fs::remove_dir(parent);
-        }
-    }
-
-    #[test]
-    fn writer_to_reader_roundtrips_payload() {
-        let path = tmp_ring_path("roundtrip");
-        let g = proto_geometry();
-        let mut writer = RingWriter::create_or_attach(&path, g).unwrap();
-        let mut reader = RingReader::create_or_attach(&path, g).unwrap();
-        // Prime the reader's heartbeat so the writer takes the publish path, not
-        // free-run.
-        let n = g.samples_per_slot();
-        let mut out = vec![0i16; n];
-        assert_eq!(reader.try_consume_slot(&mut out), SlotRead::Empty);
-
-        let payload: Vec<i16> = (0..n)
-            .map(|i| (i as i16).wrapping_mul(7).wrapping_sub(11))
-            .collect();
-        assert_eq!(publish(&mut writer, &payload), PublishOutcome::Published);
-        assert_eq!(writer.metrics().published_slots, 1);
-
-        assert_eq!(reader.try_consume_slot(&mut out), SlotRead::Filled);
-        assert_eq!(out, payload);
-        assert_eq!(reader.try_consume_slot(&mut out), SlotRead::Empty);
-        cleanup(&path);
-    }
 
     #[test]
     #[should_panic(expected = "ring publish requires exactly one complete slot")]
@@ -689,10 +555,10 @@ mod tests {
             let mut w1 = RingWriter::create_or_attach(&path, g).unwrap();
             publish(&mut w1, &s);
             publish(&mut w1, &s);
-            assert_eq!(w1.write_seq(), 2);
+            assert_eq!(w1.write_seq, 2);
         }
         let w2 = RingWriter::create_or_attach(&path, g).unwrap();
-        assert_eq!(w2.write_seq(), 2, "write_seq must resume, not reset to 0");
+        assert_eq!(w2.write_seq, 2, "write_seq must resume, not reset to 0");
         cleanup(&path);
     }
 

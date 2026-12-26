@@ -31,6 +31,7 @@ from ..identity.speaker_name import (
     validate_room,
     write_state,
 )
+from jasper.bluetooth import adapter as bluetooth_adapter
 from jasper.platform.atomic_io import atomic_write_text
 from jasper.platform.env_load import SPEAKER_NAME_ENV_PATH
 from ..identity.reader import resolve_hostname
@@ -257,27 +258,8 @@ def _refresh_gadget_consumers_after_rebuild() -> bool:
     return True
 
 
-def _apply_name(name: str) -> bool:
-    units = list(RESTART_UNITS)
-
-    _write_bluez_main_conf_name(name)
-    bluetooth_alias_applied = False
-    try:
-        from ..bluetooth.adapter import set_alias as set_bluetooth_alias  # lazy: optional dbus-next
-
-        asyncio.run(set_bluetooth_alias(name))
-        bluetooth_alias_applied = True
-        log_event(logger, "speaker_name.bluetooth_alias", name=repr(name), result="ok")
-    except Exception as e:  # noqa: BLE001
-        log_event(
-            logger,
-            "speaker_name.bluetooth_alias",
-            name=repr(name),
-            result="failed",
-            error=e,
-            level=logging.WARNING,
-        )
-
+def _refresh_advert(name: str) -> None:
+    """Publish the saved name and room to the other speakers. Best effort."""
     try:
         ok = control_advert.render_control_advert(name)
         log_event(
@@ -296,6 +278,27 @@ def _apply_name(name: str) -> bool:
             level=logging.WARNING,
         )
 
+
+def _apply_name(name: str) -> bool:
+    units = list(RESTART_UNITS)
+
+    _write_bluez_main_conf_name(name)
+    bluetooth_alias_applied = False
+    try:
+        asyncio.run(bluetooth_adapter.set_alias(name))
+        bluetooth_alias_applied = True
+        log_event(logger, "speaker_name.bluetooth_alias", name=repr(name), result="ok")
+    except Exception as e:  # noqa: BLE001
+        log_event(
+            logger,
+            "speaker_name.bluetooth_alias",
+            name=repr(name),
+            result="failed",
+            error=e,
+            level=logging.WARNING,
+        )
+
+    _refresh_advert(name)
     log_event(
         logger,
         "speaker_name.restart",
@@ -304,8 +307,7 @@ def _apply_name(name: str) -> bool:
     )
     # A successful D-Bus alias update needs no bluetoothd restart. If it failed,
     # reload the persisted main.conf first and WAIT: a later source pass must be the
-    # final Bluetooth lifecycle mutation, so Requires= cannot strand the agent and
-    # dependents after they were restored.
+    # final Bluetooth lifecycle mutation.
     if not bluetooth_alias_applied:
         _restart_units(
             ["bluetooth.service"],
@@ -435,8 +437,8 @@ def _make_handler(overrides: Mapping[str, Any] | None = None) -> type[WizardHand
         if requested == current and requested_room == state.room:
             return Flash("Name unchanged.", "info")
 
-        # The room is only shown on this speaker's own pages: no conflict check,
-        # and no restart below.
+        # Two speakers can be in one room, so a room has no conflict check. No
+        # renderer shows it, so nothing restarts below.
         if requested != current:
             conflicts = _find_conflicts(requested)
             if conflicts:
@@ -467,6 +469,7 @@ def _make_handler(overrides: Mapping[str, Any] | None = None) -> type[WizardHand
             room=repr(requested_room),
         )
         if saved == current:
+            _refresh_advert(saved)
             return Flash("Saved the room.")
         if not _apply_name(saved):
             return Flash(

@@ -18,8 +18,7 @@
     display: flex; align-items: flex-end; justify-content: space-between;
     gap: 8px; padding: 0 4px; margin-bottom: 12px;
   }
-  .now-playing { padding-bottom: 28px; }
-  #cardioid-compare-card { margin-bottom: 28px; }
+  .now-playing, #cardioid-compare-card { margin-bottom: 28px; }
   .now-playing__label {
     font-family: var(--font-display); font-size: 12px; font-weight: 500;
     color: var(--foreground);
@@ -60,17 +59,19 @@
      first-child flex:1 below. */
   .off-card .form-actions .btn:first-child { flex: 0 1 auto; }
 
-  .saved-stack { display: flex; flex-direction: column; gap: 24px; }
+  .saved-stack, #view-body { display: flex; flex-direction: column; gap: 24px; }
   .section-header {
     display: flex; align-items: flex-end; justify-content: space-between;
     padding: 0 4px; margin-bottom: 12px;
   }
   .text-button {
+    position: relative;
     font-family: var(--font-display); font-size: 11px; font-weight: 600;
     text-transform: uppercase; letter-spacing: 0;
     color: var(--primary); cursor: pointer;
     display: inline-flex; align-items: center; gap: 4px;
   }
+  .text-button::after { content: ""; position: absolute; inset: -12px; }
   .text-button:hover { color: color-mix(in oklab, var(--primary) 80%, black); }
   .text-button--muted { color: var(--muted-foreground); }
   .text-button--muted:hover { color: var(--foreground); }
@@ -252,11 +253,6 @@
     border-radius: var(--radius-md); background: var(--foreground-005);
     box-shadow: inset 0 0 0 1px var(--border);
   }
-  .naming-card input {
-    padding: 10px 12px; border-radius: var(--radius-md); background: var(--background);
-    box-shadow: inset 0 0 0 1px var(--border); font-size: 14px; font-weight: 500; outline: none;
-  }
-  .naming-card input:focus { box-shadow: inset 0 0 0 1px var(--primary); }
 
   .sound-settings { display: flex; flex-direction: column; gap: 6px; }
   .setting-row {
@@ -277,7 +273,8 @@
     font-weight: 600; font-size: 13px; list-style: none;
   }
   .advanced > summary::-webkit-details-marker { display: none; }
-  .btn--compact { min-height: 34px; padding: 0 12px; font-size: 12px; }
+  .advanced > .setting-row + .setting-row { margin-top: 6px; }
+  .btn--compact { padding: 0 12px; }
   .headroom-control { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
   .headroom-range { flex: 1 1 12rem; accent-color: var(--primary); }
   .headroom-readout {
@@ -291,4 +288,3 @@
   .speaker-section .btn { justify-self: start; }
   .speaker-driver, .speaker-program { display: grid; gap: 10px; }
   .speaker-section pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
-  .speaker-textarea { width: 100%; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 10px; background: var(--background); color: var(--foreground); }

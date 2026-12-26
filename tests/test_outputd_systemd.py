@@ -81,7 +81,6 @@ def test_outputd_unit_runtime_and_exec_paths():
     assert OUTPUTD_TTS_SOCKET_ENV not in unit
     for expected in [
         'Environment="JASPER_OUTPUTD_BACKEND=alsa"',
-        'Environment="JASPER_OUTPUTD_DAC_PCM=outputd_dac"',
         'Environment="JASPER_OUTPUTD_CONTROL_SOCKET=/run/jasper-outputd/control.sock"',
     ]:
         assert expected in unit
@@ -111,11 +110,6 @@ def test_install_builds_installs_and_enables_outputd():
     assert "deploy/systemd/jasper-outputd.service" in install_sh
     assert "systemctl restart jasper-outputd.service" in install_sh
     assert "jasper-outputd STATUS probe failed" in install_sh
-    for profile in ("install_systemd_units", "start_streambox_runtime_units"):
-        body = install_sh.split(f"{profile}() {{", 1)[1].split("\n}", 1)[0]
-        enable_block = body.split("_start_core_graph_units", 1)[1]
-        assert "jasper-outputd.service" in enable_block, profile
-        assert "jasper-audio-hardware-reconcile.service" in enable_block, profile
     restart_block = install_sh.split("_start_core_graph_units() {", 1)[1].split(
         "\n}", 1
     )[0]

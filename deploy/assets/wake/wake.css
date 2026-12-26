@@ -35,30 +35,13 @@
   margin-top: 0.16rem;
   overflow-wrap: anywhere;
 }
-.mic-status-warning {
-  margin-top: 0.85rem;
-  padding: 0.65rem 0.75rem;
-  border: 1px solid color-mix(in oklch, var(--status-warn) 35%, var(--border));
-  border-radius: var(--radius-sm);
-  background: color-mix(in oklch, var(--status-warn) 10%, transparent);
-  color: var(--foreground);
-  font-size: 0.86rem;
-  line-height: 1.4;
-}
 .usb-mic-row {
-  display: flex;
-  align-items: center;
-  gap: 0.9rem;
   margin-top: 1rem;
   padding-top: 0.9rem;
   border-top: 1px solid var(--border);
 }
 .usb-mic-row.is-disabled {
   opacity: 0.58;
-}
-.usb-mic-copy {
-  min-width: 0;
-  flex: 1;
 }
 .usb-mic-name {
   color: var(--foreground);
@@ -117,7 +100,7 @@
 }
 .echo-status__action {
   color: var(--foreground);
-  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 0.82rem;
   line-height: 1.4;
   margin-top: 0.45rem;

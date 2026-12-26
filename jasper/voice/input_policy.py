@@ -16,7 +16,7 @@ from .catalog import provider_by_id
 
 from jasper.aec.audio_profile_state import PROFILE_XVF_CHIP_AEC
 from jasper.mics.xvf3800 import ALSA_CARD_NAMES
-from jasper.aec.wake_ports import DEFAULT_AEC_ON_PORT, DEFAULT_AEC_UDP_HOST, parse_udp_device
+from jasper.aec.wake_ports import AEC_ON_PORT, AEC_UDP_HOST, parse_udp_device
 
 
 # The endpointer JTS ships. Provider server VAD was measured and ruled out
@@ -94,10 +94,8 @@ def contract_from_config(cfg: Any) -> SpeechInputContract:
     udp = parse_udp_device(mic_device.strip())
     chip_enabled = bool(getattr(cfg, "aec_chip_aec_enabled", False))
     cancelling = bool(getattr(cfg, "aec_echo_cancelling", False))
-    aec_port = getattr(cfg, "aec_udp_port", DEFAULT_AEC_ON_PORT)
-    aec_host = getattr(cfg, "aec_udp_host", DEFAULT_AEC_UDP_HOST).strip().lower()
-    if chip_enabled and udp is not None and udp[1] == aec_port and (
-        udp[0].lower() in ("", "0.0.0.0", aec_host)
+    if chip_enabled and udp is not None and udp[1] == AEC_ON_PORT and (
+        udp[0] in ("", "0.0.0.0", AEC_UDP_HOST)
     ):
         return SpeechInputContract(
             profile=PROFILE_XVF_CHIP_AEC,

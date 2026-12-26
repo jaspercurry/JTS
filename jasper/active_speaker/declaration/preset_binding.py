@@ -20,7 +20,7 @@ from jasper.active_speaker.declaration.vocabulary import (
     supported_declaration_slopes_db_per_octave,
 )
 from jasper.output.speaker_layout import ADJACENT_PAIRS_BY_MAIN_MODE, DEFAULT_SUB_CROSSOVER_HZ, WAY_COUNT_BY_MAIN_MODE
-from jasper.output.topology import OutputTopology, main_speaker_groups, subwoofer_speaker_groups
+from jasper.output.topology import OutputTopology, SpeakerChannel, main_speaker_groups, subwoofer_speaker_groups
 from jasper.platform.json_fields import issue as _issue
 
 _SAFE_STEM_RE = re.compile(r"[^A-Za-z0-9_.:-]+")
@@ -58,6 +58,13 @@ def _driver_spec_from_preview(role: str, raw: Any) -> DriverSpec:
         # The ONE point that reads the confirmed ``required_protection_filters`` into the preset, so every floor gate
         # compares with the same number (#2491).
         protection_highpass_floor_hz=declared_protection_highpass_floor_hz(driver),
+    )
+
+
+def _output_channel(side: str, channel: SpeakerChannel, index: int) -> OutputChannel:
+    return OutputChannel(
+        index=index, side=side, driver_role=channel.role, output_variant=channel.output_variant,
+        label=channel.human_output_label or f"DAC output {index + 1}", startup_muted=True,
     )
 
 
@@ -222,27 +229,15 @@ def compile_preset_from_crossover_preview(
                 f"preview group {group_id or '<unknown>'} is not in saved topology",
             ))
             continue
-        side = group.kind if group.kind in {"left", "right"} else "mono"
         for channel in group.channels:
-            role = channel.role
             if channel.physical_output_index is None:
                 issues.append(_issue(
                     "blocker",
                     "crossover_preview_channel_unassigned",
-                    f"{group.label} {role} is not assigned to a DAC output",
+                    f"{group.label} {channel.role} is not assigned to a DAC output",
                 ))
                 continue
-            outputs.append(OutputChannel(
-                index=channel.physical_output_index,
-                side=side,
-                driver_role=role,
-                output_variant=channel.output_variant,
-                label=(
-                    channel.human_output_label
-                    or f"DAC output {channel.physical_output_index + 1}"
-                ),
-                startup_muted=True,
-            ))
+            outputs.append(_output_channel(group.kind, channel, channel.physical_output_index))
 
     crossover_values: dict[tuple[str, str], dict[str, Any]] = {}
     for preview_group in preview_groups:
@@ -253,16 +248,10 @@ def compile_preset_from_crossover_preview(
             if key is None:
                 continue
             frequency = crossover.get("proposed_frequency_hz")
-            filters = [
-                item for item in crossover.get("filters", [])
-                if isinstance(item, dict)
-            ]
-            filter_type = filters[0].get("filter_type") if filters else None
-            slope = filters[0].get("slope_db_per_octave") if filters else None
             current = {
                 "frequency_hz": frequency,
-                "filter_type": filter_type,
-                "slope_db_per_octave": slope,
+                "filter_type": crossover.get("filter_type"),
+                "slope_db_per_octave": crossover.get("slope_db_per_octave"),
                 # A per-side mismatch in these trips the stereo-consistency blocker below, as a frequency or slope
                 # mismatch does.
                 "lower_polarity": crossover.get("lower_polarity"),
@@ -392,7 +381,6 @@ def build_passive_mains_preset(
 
     outputs: list[OutputChannel] = []
     for group in ordered:
-        side = group.kind if group.kind in {"left", "right"} else "mono"
         channel = next(
             (c for c in group.channels if c.role == _PASSIVE_MAIN_ROLE), None
         )
@@ -403,34 +391,15 @@ def build_passive_mains_preset(
                 f"{group.label} full-range driver is not assigned to a DAC output",
             ))
             continue
-        outputs.append(OutputChannel(
-            index=channel.physical_output_index,
-            side=side,
-            driver_role=_PASSIVE_MAIN_ROLE,
-            label=(
-                channel.human_output_label
-                or f"DAC output {channel.physical_output_index + 1}"
-            ),
-            startup_muted=True,
-        ))
+        outputs.append(_output_channel(group.kind, channel, channel.physical_output_index))
 
-    local_subwoofer = None
-    if subwoofer_speaker_groups(topology):
-        local_subwoofer, sub_issues = _local_subwoofer_from_topology(
-            topology, main_output_count=len(outputs)
-        )
-        issues.extend(sub_issues)
-        if local_subwoofer is None:
-            # Never a mains-only graph that drops a declared sub: that leaves it un-band-limited or full-range.
-            if not any(i.get("severity") == "blocker" for i in issues):
-                issues.append(_issue(
-                    "blocker",
-                    "passive_sub_unresolved",
-                    "routed subwoofer could not be resolved for the passive mains",
-                ))
-            return None, issues
+    # A declared sub that does not resolve always brings an issue, so the mains never build without it.
+    local_subwoofer, sub_issues = _local_subwoofer_from_topology(
+        topology, main_output_count=len(outputs)
+    )
+    issues.extend(sub_issues)
 
-    if any(i.get("severity") == "blocker" for i in issues):
+    if issues:
         return None, issues
 
     try:

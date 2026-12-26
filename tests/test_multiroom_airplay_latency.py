@@ -36,12 +36,12 @@ def _reset_frames_cache():
 
 def test_default_budget_is_the_free_regime():
     """No Notified-latency line: 77175 default frames give a ~2.0 s budget, far above
-    the ~0.610 s threshold (0.565 s need + 0.045 s shairport backend buffer)."""
+    the ~0.635 s threshold (0.590 s need + 0.045 s shairport backend buffer)."""
     fit = al.assess_fit(buffer_ms=400, notified_frames=None)
     assert fit.budget_source == "default"
     assert fit.negotiated_frames == al.AP2_DEFAULT_NOTIFIED_FRAMES
     assert fit.budget_sec == pytest.approx(2.0, abs=1e-9)
-    assert fit.need_sec == pytest.approx(0.565, abs=1e-9)
+    assert fit.need_sec == pytest.approx(0.590, abs=1e-9)
     assert fit.tight is False
     assert fit.residual_lag_sec == 0.0
 
@@ -49,39 +49,39 @@ def test_default_budget_is_the_free_regime():
 def test_high_buffer_is_tight_even_at_the_default_budget():
     """shairport drops the whole offset when the budget is less than need + backend
     buffer, so the residual lag is the FULL need."""
-    tight = al.assess_fit(buffer_ms=1791, notified_frames=None)
+    tight = al.assess_fit(buffer_ms=1766, notified_frames=None)
     assert tight.need_sec == pytest.approx(1.956, abs=1e-9)
     assert tight.tight is True
     assert tight.residual_lag_sec == pytest.approx(1.956, abs=1e-9)
 
-    fits = al.assess_fit(buffer_ms=1790, notified_frames=None)
+    fits = al.assess_fit(buffer_ms=1765, notified_frames=None)
     assert fits.tight is False
 
 
 def test_small_negotiated_budget_is_tight_residual_is_full_need():
     fit = al.assess_fit(buffer_ms=400, notified_frames=5000)
     assert fit.budget_source == "journal"
-    # (5000 + 11025) / 44100 ≈ 0.3634 s budget vs 0.565 s need.
+    # (5000 + 11025) / 44100 ≈ 0.3634 s budget vs 0.590 s need.
     assert fit.budget_sec == pytest.approx(0.36338, abs=1e-4)
     assert fit.tight is True
-    assert fit.residual_lag_sec == pytest.approx(0.565, abs=1e-9)
+    assert fit.residual_lag_sec == pytest.approx(0.590, abs=1e-9)
 
 
 def test_backend_buffer_band_is_tight_against_the_production_backend_buffer():
-    """A budget between need (0.565 s) and need + the backend buffer (0.610 s):
+    """A budget between need (0.590 s) and need + the backend buffer (0.635 s):
     shairport warns and drops the offset there."""
-    # frames=14543 -> budget = 25568/44100 ≈ 0.5798 s, inside (0.565, 0.610).
-    fit = al.assess_fit(buffer_ms=400, notified_frames=14543)
-    assert fit.budget_sec == pytest.approx(0.57977, abs=1e-4)
+    # frames=15600 -> budget = 26625/44100 ≈ 0.6037 s, inside (0.590, 0.635).
+    fit = al.assess_fit(buffer_ms=400, notified_frames=15600)
+    assert fit.budget_sec == pytest.approx(0.60374, abs=1e-4)
     assert fit.tight is True
-    assert fit.residual_lag_sec == pytest.approx(0.565, abs=1e-9)
+    assert fit.residual_lag_sec == pytest.approx(0.590, abs=1e-9)
 
 
 def test_budget_just_above_need_plus_backend_buffer_is_not_tight():
-    # frames=16087 -> budget = 27112/44100 = 0.615 s > 0.610 s threshold.
-    assert al.assess_fit(buffer_ms=400, notified_frames=16087).tight is False
-    # frames=15646 -> budget = 26671/44100 = 0.605 s < 0.610 s threshold.
-    assert al.assess_fit(buffer_ms=400, notified_frames=15646).tight is True
+    # frames=17199 -> budget = 28224/44100 = 0.640 s > 0.635 s threshold.
+    assert al.assess_fit(buffer_ms=400, notified_frames=17199).tight is False
+    # frames=16758 -> budget = 27783/44100 = 0.630 s < 0.635 s threshold.
+    assert al.assess_fit(buffer_ms=400, notified_frames=16758).tight is True
 
 
 def test_backend_buffer_constant_tracks_the_shipped_template():
@@ -139,7 +139,7 @@ def test_read_notified_frames_is_fail_soft(exc):
 
 
 def test_real_journal_line_makes_tight_reachable_at_a_clamped_buffer_ms():
-    """The default 2.0 s budget needs buffer_ms > 1790 to go tight, above the 1500
+    """The default 2.0 s budget needs buffer_ms > 1765 to go tight, above the 1500
     clamp of GroupingConfig. Only this journal line can make tight show."""
     line = "Stream-specified latency is 5000 frames. Normally it is 77175.\n"
     frames = al.read_notified_frames(runner=lambda u, lb: _proc(line))

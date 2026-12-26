@@ -22,6 +22,7 @@ from jasper.active_speaker.graph.output_route import (
 )
 from jasper.output.topology import OutputTopologyError
 from jasper.output.topology_store import load_output_topology_strict, load_output_topology
+from jasper.route.transport_coherence import transport_coherence_errors
 
 logger = logging.getLogger(__name__)
 
@@ -45,8 +46,6 @@ def _transport_state(
     why they cannot self-heal when the saved layout needs hardware the DAC does
     not have.
     """
-    from jasper.route.transport_coherence import transport_coherence_errors  # lazy: import cost, keeps route assembly off control startup
-
     errors = transport_coherence_errors(
         outputd_env=dict(outputd_env),
         camilla_devices=camilla_devices,
@@ -66,7 +65,7 @@ def _parked_graph_transport() -> dict[str, Any]:
     :func:`~jasper.control.audio_signal_path.parked_signal` stays the one writer
     of the parked wording.
     """
-    from jasper.active_speaker.tune.apply.select import parked_muted_exits  # lazy: import cost, the graph verifier loads only for a parked graph
+    from jasper.active_speaker.tune.apply.select import parked_muted_exits  # lazy: import cost
 
     try:
         topology = load_output_topology_strict()
@@ -100,7 +99,7 @@ def _read_transport_state(plan: Any) -> dict[str, Any]:
     these contradictions with USB low-latency route-policy errors, and a policy
     error is not a reason to tell a household its speaker is parked.
     """
-    from jasper.route.observe import output_endpoint_evidence_from_statefiles  # lazy: import cost, keeps route assembly off control startup
+    from jasper.route.observe import output_endpoint_evidence_from_statefiles  # lazy: import cost
 
     evidence = output_endpoint_evidence_from_statefiles(
         paths.camilla_statefile(), paths.crossover_statefile()
@@ -124,7 +123,7 @@ def _read_transport_state(plan: Any) -> dict[str, Any]:
 def read_route_claim() -> dict[str, Any]:
     """The declared route and its transport coherence, from files alone."""
     try:
-        from jasper.route.plan import build_audio_runtime_plan_from_system  # lazy: import cost, keeps route assembly off control startup
+        from jasper.route.plan import build_audio_runtime_plan_from_system  # lazy: import cost
 
         plan = build_audio_runtime_plan_from_system()
         profile = plan.route_profile

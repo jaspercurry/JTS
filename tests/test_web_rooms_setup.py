@@ -26,6 +26,7 @@ from jasper.platform.control_client import (
     ControlResponse,
     ControlResponseTooLarge,
 )
+from jasper.platform.env_file import parse_env_mapping
 from jasper.multiroom import peers as rooms_peers
 from jasper.web import _common, rooms_setup
 
@@ -44,8 +45,6 @@ _OFF_GROUPING = {
     "leader_addr": "",
     "buffer_ms": 400,
     "codec": "flac",
-    "mains_highpass_enabled": True,
-    "subwoofer_present": False,
     "error": None,
 }
 
@@ -66,10 +65,8 @@ def _identity(hostname: str = "jts-living.local"):
     )
 
 
-_PAIR = [
-    {"addr": "192.168.1.5", "role": "leader", "channel": "left"},
-    {"addr": "192.168.1.9", "role": "follower", "channel": "right"},
-]
+_RIGHT = {"peer_addr": "192.168.1.9", "peer_name": "Right"}
+_DISABLE = {"enabled": False, "trim_db": 0.0, "left_delay_ms": 0.0, "right_delay_ms": 0.0}
 
 
 class _Lan:
@@ -150,6 +147,7 @@ def _hermetic(monkeypatch, tmp_path, restarts):
     monkeypatch.setattr(
         rooms_setup.peering_config, "PEERING_ENV_FILE", str(tmp_path / "peering.env"),
     )
+    monkeypatch.setattr(rooms_setup, "GROUPING_ENV_FILE", str(tmp_path / "grouping.env"))
     for name in ("JASPER_PEERING", "JASPER_PEER_PRIMARY"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(_common, "guard_mutating_request", lambda *_a, **_k: True)
@@ -299,11 +297,10 @@ def test_the_view_model_follows_the_grouping_state(lan, grouping, view):
     assert "balance" not in data["self"]["grouping"]
 
 
-@pytest.mark.parametrize("recorded", [False, True], ids=["by-bond-id", "by-roster"])
+@pytest.mark.parametrize("recorded", [False, True], ids=["by-bond-id", "by-record"])
 def test_rooms_json_carries_the_live_pair_balance(lan, recorded):
     """A powered-off peer must not stall the 7 s poll, hence the short snapshot timeout."""
-    roster = {"peer_addr": "192.168.1.9", "peer_name": "Right"} if recorded else {}
-    lan.grouping = _leader(trim_db=-3.0, **roster)
+    lan.grouping = _leader(trim_db=-3.0, **(_RIGHT if recorded else {}))
     if not recorded:
         lan.speakers = [{"name": "Right", "hostname": "jts3", "address": "192.168.1.9"}]
     lan.peer_groupings = {"192.168.1.9": _follower(trim_db=0.0)}
@@ -429,7 +426,7 @@ def test_post_peering_rewrites_only_the_wake_response_keys(
     assert _rooms()["self"]["peering"] == request_body
 
 
-_BOND_BODY = b'{"members":[{"addr":"","role":"leader","channel":"left"}],"bond_id":"bond-1"}'
+_BOND_BODY = b'{"peer_addr":"192.168.1.9"}'
 _TRIM_BODY = b'{"target":"pair","balance_db":1.5}'
 
 
@@ -488,77 +485,23 @@ def test_post_bond_route_matches_regardless_of_slash_or_query(monkeypatch, path)
     assert reached == [path]
 
 
-@pytest.mark.parametrize(
-    ("request_body", "members"),
-    [
-        pytest.param(
-            {"peer_addr": "192.168.1.9"},
-            {
-                "": {"role": "leader", "channel": "left", "leader_addr": "",
-                     "peer_addr": "192.168.1.9", "peer_name": "Right Box",
-                     "roster": [{"addr": "192.168.1.9", "name": "Right Box",
-                                 "channel": "right"}]},
-                "192.168.1.9": {"role": "follower", "channel": "right",
-                                "leader_addr": "jts-living.local",
-                                "peer_addr": "", "peer_name": "", "roster": []},
-            },
-            id="stereo-pair-from-peer-addr",
-        ),
-        pytest.param(
-            {"members": [
-                {"addr": "", "role": "leader", "channel": "left"},
-                {"addr": "192.168.1.9", "role": "follower", "channel": "right",
-                 "name": "Right"},
-                {"addr": "192.168.1.8", "role": "follower", "channel": "sub",
-                 "name": "Sub", "crossover_hz": 90},
-            ]},
-            {
-                "": {"role": "leader", "leader_addr": "",
-                     "peer_addr": "192.168.1.9", "peer_name": "Right",
-                     "roster": [
-                         {"addr": "192.168.1.9", "name": "Right", "channel": "right"},
-                         {"addr": "192.168.1.8", "name": "Sub", "channel": "sub"},
-                     ]},
-                "192.168.1.9": {"role": "follower", "channel": "right",
-                                "leader_addr": "jts-living.local",
-                                "peer_addr": "", "peer_name": "", "roster": []},
-                "192.168.1.8": {"role": "follower", "channel": "sub",
-                                "leader_addr": "jts-living.local",
-                                "peer_addr": "", "peer_name": "", "roster": []},
-            },
-            id="2.1-roster-keeps-the-lr-sibling-primary",
-        ),
-    ],
-)
-def test_a_new_bond_configures_every_member(lan, request_body, members):
+def test_a_new_bond_configures_both_speakers(lan):
     lan.speakers = [{"address": "192.168.1.9", "name": "Right Box"}]
     assert household_credential.is_paired() is False
 
-    handler = _post("/bond", request_body)
+    handler = _post("/bond", {"peer_addr": "192.168.1.9"})
 
     reply = _reply(handler)
     assert (handler.status, reply["ok"]) == (200, True)
     assert reply["bond_id"].startswith("bond-")
-    posted = lan.posted()
-    assert set(posted) == set(members)
-    for addr, expected in members.items():
-        body = posted[addr]
-        assert {key: body[key] for key in expected} == expected
-        assert (body["enabled"], body["bond_id"], body["trim_db"], body["left_delay_ms"], body["right_delay_ms"]) == (
-            True, reply["bond_id"], 0.0, 0.0, 0.0,
-        )
+    common = {**_DISABLE, "enabled": True, "bond_id": reply["bond_id"]}
+    assert lan.posted() == {
+        "": {**common, "role": "leader", "channel": "left", "leader_addr": "",
+             "peer_addr": "192.168.1.9", "peer_name": "Right Box"},
+        "192.168.1.9": {**common, "role": "follower", "channel": "right",
+                        "leader_addr": "jts-living.local", "peer_addr": "", "peer_name": ""},
+    }
     assert household_credential.is_paired() is True
-
-
-def test_re_posting_an_existing_bond_keeps_its_balance(lan):
-    """A new subwoofer must not reset a calibrated left/right balance."""
-    sub = {"addr": "192.168.1.8", "role": "follower", "channel": "sub",
-           "crossover_hz": 90}
-
-    handler = _post("/bond", {"bond_id": "bond-existing", "members": [*_PAIR, sub]})
-
-    assert handler.status == 200
-    assert all(not {"trim_db", "left_delay_ms", "right_delay_ms"}.intersection(body) for body in lan.posted().values())
 
 
 @pytest.mark.parametrize(
@@ -573,7 +516,7 @@ def test_a_member_that_is_not_ready_blocks_the_whole_bond(lan, readiness):
     lan.readiness["192.168.1.9"] = readiness
     verdict, error = readiness
 
-    handler = _post("/bond", {"members": _PAIR})
+    handler = _post("/bond", {"peer_addr": "192.168.1.9"})
 
     reply = _reply(handler)
     assert (handler.status, reply["ok"]) == (409, False)
@@ -584,8 +527,8 @@ def test_a_member_that_is_not_ready_blocks_the_whole_bond(lan, readiness):
     assert lan.posts == []
 
 
-@pytest.mark.parametrize("request_body", [{"members": []}, {}], ids=["empty", "absent"])
-def test_a_bond_without_members_is_refused(lan, request_body):
+@pytest.mark.parametrize("request_body", [{"peer_addr": " "}, {}], ids=["blank", "absent"])
+def test_a_bond_without_a_peer_is_refused(lan, request_body):
     assert _post("/bond", request_body).status == 400
     assert lan.posts == []
 
@@ -595,12 +538,12 @@ def test_a_half_formed_bond_is_a_502_that_names_the_failed_member(lan, caplog):
     lan.replies["192.168.1.9"] = (False, "Connection refused")
 
     with caplog.at_level(logging.WARNING, logger=_ROOMS_LOGGER):
-        handler = _post("/bond", {"members": _PAIR})
+        handler = _post("/bond", {"peer_addr": "192.168.1.9"})
 
     reply = _reply(handler)
     assert (handler.status, reply["ok"]) == (502, False)
     assert [(r["addr"], r["ok"], r["detail"]) for r in reply["results"]] == [
-        ("192.168.1.5", True, "HTTP 200"),
+        ("", True, "HTTP 200"),
         ("192.168.1.9", False, "Connection refused"),
     ]
     assert [
@@ -626,89 +569,73 @@ def test_a_speaker_outside_a_bond_has_nothing_to_dissolve_swap_or_balance(
     assert lan.posts == []
 
 
-def test_unbond_disables_self_and_every_same_bond_peer_it_can_read(lan, caplog):
-    """An unreadable peer is counted: it explains a speaker that stayed grouped."""
-    secret = household_credential.ensure()
-    lan.grouping = _leader()
-    lan.speakers = [{"address": a} for a in ("192.168.1.9", "192.168.1.20", "192.168.1.30")]
-    lan.peer_groupings = {
-        "192.168.1.9": {"enabled": True, "bond_id": "bond-1"},
-        "192.168.1.20": {"enabled": True, "bond_id": "bond-OTHER"},
-        "192.168.1.30": None,
-    }
-
-    with caplog.at_level(logging.INFO, logger=_ROOMS_LOGGER):
-        handler = _post("/unbond")
-
-    reply = _reply(handler)
-    assert handler.status == 200
-    assert (reply["ok"], reply["bond_id"], reply["dissolved"]) == (
-        True, "bond-1", ["", "192.168.1.9"],
-    )
-    assert lan.posted() == {
-        "": {"enabled": False, "trim_db": 0.0, "left_delay_ms": 0.0, "right_delay_ms": 0.0},
-        "192.168.1.9": {"enabled": False, "trim_db": 0.0, "left_delay_ms": 0.0, "right_delay_ms": 0.0},
-    }
-    assert {household for *_, household in lan.posts} == {secret}
-    (fields,) = event_field_maps(caplog, "rooms.unbond")
-    assert (fields["path"], fields["peers"], fields["unreachable"]) == (
-        "discovery", "1", "1",
-    )
-
-
 @pytest.mark.parametrize(
-    ("grouping", "peer_groupings", "disabled"),
+    ("grouping", "speakers", "peer_groupings", "disabled"),
     [
         pytest.param(
-            _leader(peer_addr="192.168.1.9", peer_name="JTS3", roster=[
-                {"addr": "192.168.1.9", "name": "JTS3", "channel": "right"},
-            ]),
-            {"192.168.1.9": None},
-            ["", "192.168.1.9"],
-            id="offline-sibling-still-gets-its-disable",
+            _leader(**_RIGHT), {"192.168.1.9": "Right", "192.168.1.162": "Foreign"},
+            {"192.168.1.9": _follower(), "192.168.1.162": _follower()},
+            "192.168.1.9", id="recorded-peer-never-a-foreign-claimer",
         ),
         pytest.param(
-            _leader(peer_addr="192.168.1.9", peer_name="Right", roster=[
-                {"addr": "192.168.1.9", "name": "Right", "channel": "right"},
-                {"addr": "192.168.1.8", "name": "Sub", "channel": "sub"},
-            ]),
-            {"192.168.1.162": {"enabled": True, "bond_id": "bond-1"}},
-            ["", "192.168.1.8", "192.168.1.9"],
-            id="full-roster-disables-every-member",
+            _leader(**_RIGHT), {"192.168.1.77": "Right"}, {"192.168.1.77": _follower()},
+            "192.168.1.77", id="recorded-peer-that-moved",
+        ),
+        pytest.param(
+            _leader(**_RIGHT), {"192.168.1.162": "Foreign"}, {"192.168.1.162": _follower()},
+            "192.168.1.9", id="offline-peer-still-gets-its-disable",
+        ),
+        pytest.param(
+            _leader(**_RIGHT), {}, {"192.168.1.9": _follower(bond_id="bond-OTHER")},
+            None, id="another-pair-has-the-recorded-address",
+        ),
+        pytest.param(
+            _follower(), {"192.168.1.9": "Left", "192.168.1.20": "Other", "192.168.1.30": "Off"},
+            {"192.168.1.9": _leader(), "192.168.1.20": _leader(bond_id="bond-OTHER")},
+            "192.168.1.9", id="follower-finds-its-leader",
+        ),
+        pytest.param(
+            _follower(), {"192.168.1.9": "Left", "192.168.1.20": "Other"},
+            {"192.168.1.9": _leader(), "192.168.1.20": _leader()},
+            None, id="follower-with-two-claimants-guesses-none",
         ),
     ],
 )
-def test_unbond_follows_the_recorded_roster_never_a_foreign_claimer(
-    lan, grouping, peer_groupings, disabled,
+def test_unbond_disables_self_and_its_one_sibling(
+    lan, grouping, speakers, peer_groupings, disabled,
 ):
     """A foreign device can claim our bond_id; to disable it would be cross-household sabotage."""
+    secret = household_credential.ensure()
     lan.grouping = grouping
-    lan.speakers = [{"address": "192.168.1.9", "name": "JTS3"},
-                    {"address": "192.168.1.162", "name": "JTS Endpoint"}]
+    lan.speakers = [{"address": addr, "name": name} for addr, name in speakers.items()]
     lan.peer_groupings = peer_groupings
 
     handler = _post("/unbond")
 
-    assert (handler.status, _reply(handler)["ok"]) == (200, True)
-    assert sorted(lan.posted()) == disabled
-    assert all(body == {"enabled": False, "trim_db": 0.0, "left_delay_ms": 0.0, "right_delay_ms": 0.0} for body in lan.posted().values())
+    reply = _reply(handler)
+    assert (handler.status, reply["ok"], reply["bond_id"]) == (200, True, "bond-1")
+    assert lan.posted() == dict.fromkeys(["", disabled] if disabled else [""], _DISABLE)
+    assert {household for *_, household in lan.posts} == {secret}
+    assert ("unconfirmed" in reply) is (disabled is None)
 
 
 @pytest.mark.parametrize(
-    ("speakers", "replies", "status", "dissolved", "failed"),
+    ("grouping", "replies", "status", "unconfirmed", "failed"),
     [
-        ([], {"": (False, "write failed")}, 502, [], "(self)"),
-        ([{"address": "192.168.1.9"}], {"192.168.1.9": (False, "Connection refused")},
-         200, [""], "192.168.1.9"),
+        (_leader(**_RIGHT), {"": (False, "write failed")}, 502, None, "(self)"),
+        (_leader(**_RIGHT), {"192.168.1.9": (False, "Connection refused")},
+         200, "Right", "192.168.1.9"),
+        (_follower(), {"192.168.1.9": (False, "Connection refused")},
+         200, "The other speaker", "192.168.1.9"),
     ],
-    ids=["self-disable-failed", "peer-disable-failed"],
+    ids=["self-disable-failed", "named-peer-disable-failed", "peer-disable-failed"],
 )
 def test_unbond_succeeds_exactly_when_self_is_disabled(
-    lan, caplog, speakers, replies, status, dissolved, failed,
+    lan, caplog, grouping, replies, status, unconfirmed, failed,
 ):
-    """Leaving the bond always works locally; the journal names a stranded member."""
-    lan.grouping = _leader()
-    lan.speakers = speakers
+    """Leaving the bond always works locally; the answer and the journal name a stranded member."""
+    lan.grouping = grouping
+    lan.speakers = [{"address": "192.168.1.9"}]
     lan.peer_groupings = {"192.168.1.9": {"enabled": True, "bond_id": "bond-1"}}
     lan.replies = replies
 
@@ -716,12 +643,30 @@ def test_unbond_succeeds_exactly_when_self_is_disabled(
         handler = _post("/unbond")
 
     reply = _reply(handler)
-    assert (handler.status, reply["ok"], reply["dissolved"]) == (
-        status, status == 200, dissolved,
+    assert (handler.status, reply["ok"], reply.get("unconfirmed")) == (
+        status, status == 200, unconfirmed,
     )
     assert [
         fields["addr"] for fields in event_field_maps(caplog, "rooms.unbond.member_failed")
     ] == [failed]
+
+
+@pytest.mark.parametrize(
+    ("saved", "then"), [("192.168.1.9", "192.168.1.77"), ("192.168.1.20", "192.168.1.20")],
+    ids=["moved", "paired-again-meanwhile"],
+)
+def test_the_page_saves_the_address_of_a_sibling_that_moved(lan, tmp_path, saved, then):
+    env = tmp_path / "grouping.env"
+    env.write_text(f"JASPER_GROUPING=on\nJASPER_GROUPING_PEER_ADDR={saved}\n")
+    lan.grouping = _leader(**_RIGHT)
+    lan.speakers = [{"address": "192.168.1.77", "name": "Right"}]
+    lan.peer_groupings = {"192.168.1.77": _follower()}
+
+    assert _rooms()["self"]["grouping"]["balance"]["peer_addr"] == "192.168.1.77"
+
+    assert parse_env_mapping(env.read_text()) == {
+        "JASPER_GROUPING": "on", "JASPER_GROUPING_PEER_ADDR": then,
+    }
 
 
 @pytest.mark.parametrize(
@@ -766,7 +711,7 @@ def test_swap_exchanges_the_pairs_channels_and_keeps_roles(
     ids=["foreign-claimer-ignored", "sibling-found-by-name-after-dhcp-move"],
 )
 def test_swap_resolves_the_recorded_sibling(lan, speakers, peer_groupings, sibling):
-    """Two devices can claim our bond_id; the leader's roster names the household's choice."""
+    """Two devices can claim our bond_id; the leader's record names the household's choice."""
     lan.grouping = _leader(peer_addr="192.168.1.9", peer_name="JTS3")
     lan.speakers = speakers
     lan.peer_groupings = peer_groupings
@@ -885,15 +830,16 @@ def test_a_failed_local_trim_restores_the_peer(lan):
     }]
 
 
-def test_balance_trim_python_matches_fixture():
-    """CI's js job holds the JS slider to the same fixture (scripts/check-balance-trim-parity.mjs)."""
-    fixture = json.loads(
-        (_REPO / "tests" / "fixtures" / "balance_trim_parity_fixture.json").read_text(),
-    )
-    for case in fixture["cases"]:
-        assert rooms_setup._balance_trims_from_db(case["balance_db"]) == (
-            case["left"], case["right"], case["clamped"],
-        ), case["balance_db"]
+@pytest.mark.parametrize(("balance_db", "left", "right", "clamped"), [
+    (0.0, 0.0, 0.0, False),
+    (3.0, -3.0, 0.0, False),
+    (-2.5, 0.0, -2.5, False),
+    (12.7, -12.7, 0.0, False),
+    (30.0, -24.0, 0.0, True),
+    (-30.0, 0.0, -24.0, True),
+])
+def test_the_balance_only_attenuates_the_quieter_side(balance_db, left, right, clamped):
+    assert rooms_setup._balance_trims_from_db(balance_db) == (left, right, clamped)
 
 
 def _service(host: str, address: str, **txt: str) -> DiscoveredService:

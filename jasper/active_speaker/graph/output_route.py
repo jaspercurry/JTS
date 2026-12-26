@@ -6,19 +6,17 @@
 
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass
-from typing import Any, Mapping
+from typing import Any
 
 from jasper.active_speaker.declaration.driver_fields import MeasurementGraphRefused
+from jasper.active_speaker.graph.output_contract import active_topology_requires_roleful_graph
 from jasper.fanin.coupling import RING_ACTIVE_PLAYBACK_DEVICE
 from jasper.output.dac import by_id as _dac_by_id
 from jasper.output.topology import OutputTopology, SpeakerGroup, crossover_speaker_groups, subwoofer_speaker_groups
 from jasper.platform.json_fields import issue as _issue
 
-ACTIVE_PLAYBACK_DEVICE_ENV = "JASPER_ACTIVE_SPEAKER_PLAYBACK_DEVICE"
 OUTPUTD_ACTIVE_LANE_SOURCE = "outputd_active_lane"
-EXPLICIT_SOURCE = "explicit"
 MISSING_SOURCE = "missing"
 
 
@@ -31,62 +29,34 @@ class OutputLayout:
     numeric card index, so a boot/udev topology recompute flows straight through.
     """
 
-    device_id: str
-    card_id: str | None
     playback_device: str | None
     playback_device_source: str
     transport_channel_count: int
     subwoofer_supported: bool
 
 
-def resolve_output_layout(
-    topology: OutputTopology,
-    *,
-    playback_device: str | None = None,
-    env: Mapping[str, str] | None = None,
-) -> OutputLayout:
-    """Resolve the active-output route for ``topology`` with stable card identity: an explicit lab/CI device first,
-    else the outputd active lane when the resolved ``DacProfile`` declares one, else no route (no width, no
-    subwoofer support). ``playback_device_source`` names the lane ROLE, not the transport.
+def resolve_output_layout(topology: OutputTopology) -> OutputLayout:
+    """The outputd active lane when the resolved ``DacProfile`` declares one, else no route (no width, no subwoofer
+    support). ``playback_device_source`` names the lane ROLE, not the transport.
     """
 
-    env = env if env is not None else os.environ
-    hardware = topology.hardware
-    profile = _dac_by_id(hardware.device_id)
-    physical_width = max(0, int(hardware.physical_output_count or 0))
-
-    explicit = playback_device or env.get(ACTIVE_PLAYBACK_DEVICE_ENV)
-    if explicit and explicit.strip():
-        return OutputLayout(
-            device_id=hardware.device_id,
-            card_id=hardware.card_id,
-            playback_device=explicit.strip(),
-            playback_device_source=EXPLICIT_SOURCE,
-            transport_channel_count=physical_width,
-            subwoofer_supported=True,
-        )
-
+    profile = _dac_by_id(topology.hardware.device_id)
     if (
         profile is not None
         and profile.supports_active_outputd_lane
         and profile.active_outputd_lane_channels
     ):
         # The ACTIVE ring, unconditionally: it is the only legal endpoint. Reading `ring_active_endpoint_armed()` here
-        # would make this chooser a FIXED POINT, because that marker derives from the loaded graph and the graph's
-        # device would derive from the marker.
-        active_device = RING_ACTIVE_PLAYBACK_DEVICE
+        # would make this chooser a FIXED POINT, because that lane derives from the loaded graph and the graph's
+        # device would derive from the lane.
         return OutputLayout(
-            device_id=hardware.device_id,
-            card_id=hardware.card_id,
-            playback_device=active_device,
+            playback_device=RING_ACTIVE_PLAYBACK_DEVICE,
             playback_device_source=OUTPUTD_ACTIVE_LANE_SOURCE,
             transport_channel_count=profile.active_outputd_lane_channels,
             subwoofer_supported=True,
         )
 
     return OutputLayout(
-        device_id=hardware.device_id,
-        card_id=hardware.card_id,
         playback_device=None,
         playback_device_source=MISSING_SOURCE,
         transport_channel_count=0,
@@ -132,8 +102,6 @@ def active_lane_capability_gap(
     different layout or hardware fixes it. An unrecognized ``device_id`` is neither a gap nor ``None``.
     """
 
-    from jasper.active_speaker.graph.output_contract import active_topology_requires_roleful_graph  # lazy: import cost
-
     if not active_topology_requires_roleful_graph(topology):
         return None
     device_id = topology.hardware.device_id
@@ -154,13 +122,14 @@ def resolve_active_playback_device(
     playback_device: str | None = None,
     required_output_count: int | None = None,
 ) -> tuple[str | None, str]:
-    layout = resolve_output_layout(topology, playback_device=playback_device)
+    """The route's device and source. ``playback_device`` is the device that a graph already names: any device but the
+    route's own is refused.
+    """
+
+    layout = resolve_output_layout(topology)
+    if playback_device and playback_device != layout.playback_device:
+        raise MeasurementGraphRefused("baseline_output_handoff_not_supported", playback_device)
     if required_output_count is not None:
-        # Saved graphs name the same PCM explicitly; use its registered wire width.
-        if layout.playback_device_source == EXPLICIT_SOURCE:
-            registered = resolve_output_layout(topology, env={})
-            if layout.playback_device == registered.playback_device:
-                layout = registered
         if not layout.playback_device:
             raise MeasurementGraphRefused("baseline_playback_device_missing", layout.playback_device_source)
         if required_output_count > layout.transport_channel_count:
@@ -168,8 +137,6 @@ def resolve_active_playback_device(
                 "required_active_output_count": required_output_count,
                 "transport_channel_count": layout.transport_channel_count,
             })
-        if layout.playback_device_source != OUTPUTD_ACTIVE_LANE_SOURCE:
-            raise MeasurementGraphRefused("baseline_output_handoff_not_supported", layout.playback_device_source)
     return layout.playback_device, layout.playback_device_source
 
 
@@ -212,17 +179,10 @@ class ActivePlaybackRouteCapability:
         }
 
 
-def active_playback_route_capability(
-    topology: OutputTopology,
-    *,
-    playback_device: str | None = None,
-) -> ActivePlaybackRouteCapability:
+def active_playback_route_capability(topology: OutputTopology) -> ActivePlaybackRouteCapability:
     """Transport width is profile-declared, not the DAC's analog output count."""
 
-    layout: OutputLayout = resolve_output_layout(
-        topology,
-        playback_device=playback_device,
-    )
+    layout = resolve_output_layout(topology)
     active_groups = crossover_speaker_groups(topology)
     subwoofer_groups = subwoofer_speaker_groups(topology)
     required_outputs = _required_active_output_count(
@@ -238,12 +198,6 @@ def active_playback_route_capability(
             "blocker",
             "active_playback_route_unavailable",
             "active-speaker tests need a resolved playback route",
-        ))
-    if active_groups and resolved_device and transport_channels <= 0:
-        issues.append(_issue(
-            "blocker",
-            "active_playback_route_width_unknown",
-            "active-speaker tests need a profile-declared playback route width",
         ))
     if transport_channels and required_outputs > transport_channels:
         issues.append(_issue(

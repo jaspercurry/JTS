@@ -27,7 +27,6 @@ from jasper.active_speaker.room.prescription import RoomPrescriptionRefused, rea
 from jasper.active_speaker.takes.round_inputs import default_take
 from jasper.active_speaker.tuning_calls import tune_call
 from jasper.audio_measurement.evidence_reasons import REASON_UNREADABLE, EvidenceUnavailable
-from jasper.bass_extension.dynamic import LINKWITZ_Q_MAX
 
 #: The stages ``facts`` reads, in tuning order.
 STAGES = (PURPOSE_SPEAKER, PURPOSE_REAR, PURPOSE_BASS, PURPOSE_ROOM)
@@ -117,11 +116,13 @@ def round_facts(
 
 
 def _fit_call(packet: Mapping[str, Any], section: str, round_id: str) -> dict[str, str]:
-    """The section's fit call; for a driver section that no kept driver take can feed, the measurement the fit's
+    """The section's fit call; for a driver or room section that no kept take can feed, the measurement the fit's
     own refusal names instead."""
-    if section == "driver" and not any(series.get("selected") and series.get("role") not in (None, "summed")
-                                       for series in packet.get("series") or ()):
-        return _call("plan", "--program", str(packet.get("preset")), why="measures a driver take the fit can use")
+    fed = {"driver": any(series.get("selected") and series.get("role") not in (None, "summed")
+                         for series in packet.get("series") or ()),
+           PURPOSE_ROOM: bool(packet.get("room"))}
+    if not fed.get(section, True):
+        return _call("plan", "--program", str(packet.get("preset")), why=f"measures a {section} take the fit can use")
     return _call("fit", section, "--round", round_id, why="prices bass extension from the box fit" if section == PURPOSE_BASS
                  else f"fits {section} filters to the default brief")
 
@@ -318,8 +319,10 @@ def _room(packet: Mapping[str, Any], round_id: str, unviewed: Mapping[str, str])
             **_room_median(median),
             "room_median_sha256": entry.get("room_median_sha256"),
         })
-    first = _short((packet.get("room") or [{}])[0].get("set_id"))
-    return {"rooms": rooms}, None, [], _call("view", "room", "--round", round_id, "--set", str(first),
+    if not rooms:
+        return {"rooms": rooms}, None, [_missing("rooms", "the round kept no room set",
+                                                 _fit_call(packet, PURPOSE_ROOM, round_id))], None
+    return {"rooms": rooms}, None, [], _call("view", "room", "--round", round_id, "--set", str(_short(packet["room"][0].get("set_id"))),
                                              why="writes the median, spread and each seat at every bin to the file it names")
 
 
@@ -361,7 +364,8 @@ def _bass(packet: Mapping[str, Any], round_id: str, unviewed: Mapping[str, str],
 
 
 def _take_fit(record: Mapping[str, Any], take: Mapping[str, Any]) -> dict[str, Any]:
-    """The sealed-box corner and Q the take's curve fits as played, or the reason it fits none."""
+    """The sealed-box corner and Q the take's curve fits as played, or the reason it fits none and which of the two
+    stopped on the fit's bound."""
     try:
         fit = take_alignment(record, take.get("frequency_curve") or {}, take.get("bands") or ())
     except EvidenceUnavailable as exc:
@@ -369,20 +373,18 @@ def _take_fit(record: Mapping[str, Any], take: Mapping[str, Any]) -> dict[str, A
     except ValueError:
         return {"reason": REASON_UNREADABLE}
     if fit["status"] != "available":
-        return {"reason": fit["reason"]}
+        at_bound = fit["detail"].get("at_bound")
+        return {"reason": fit["reason"], **({"at_bound": at_bound} if at_bound else {})}
     return {key: fit[key] for key in ("source_hz", "source_q", "residual_db", "band_hz")}
 
 
 def _alignment(takes: Sequence[Mapping[str, Any]], enclosures: Mapping[str, str]) -> dict[str, Any]:
-    """Over the fitted takes: the spread of corner and Q, the transform's Q bound when a fit stands above it, and
-    the declared box of each boosted target; one advisory names the targets not declared sealed."""
+    """Over the fitted takes: the spread of corner and Q, and the declared box of each boosted target; one
+    advisory names the targets not declared sealed."""
     fits = [take["fit"] for take in takes if "source_q" in take["fit"]]
-    highest = max((fit["source_q"] for fit in fits), default=None)
     return {
         "spread": {"n_fits": len(fits), **({key: _n(max(fit[key] for fit in fits) - min(fit[key] for fit in fits))
                                             for key in ("source_hz", "source_q")} if len(fits) > 1 else {})},
-        **({"limit": {"at": "linkwitz_transform.source_q", "value": highest, "limit": LINKWITZ_Q_MAX, "unit": "Q"}}
-           if highest is not None and highest > LINKWITZ_Q_MAX else {}),
         "enclosure_kind": dict(enclosures),
         **({"advisories": advisories} if (advisories := sealed_advisories(enclosures)) else {}),
     }

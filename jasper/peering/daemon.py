@@ -100,7 +100,6 @@ class PeeringDaemon:
             await asyncio.to_thread(
                 avahi.render_and_install,
                 peer_id=self._cfg.peer_id,
-                room=self._cfg.room,
                 primary=self._cfg.primary,
             )
             self._advert_installed = True
@@ -145,7 +144,6 @@ class PeeringDaemon:
             logger,
             "peering.daemon.started",
             peer_id=self._cfg.peer_id,
-            room=self._cfg.room,
             primary=int(self._cfg.primary),
             arb_window_ms=self._cfg.arb_window_ms,
         )

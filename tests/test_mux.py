@@ -239,18 +239,13 @@ async def _control(mux, command: str) -> dict:
 
 async def test_alerts_only_mark_their_source_dirty(mux):
     """An alert is a wake hint, never a route."""
-    for _ in range(2):
-        assert await _control(mux, "NOTIFY usbsink") == {
-            "accepted": True,
-            "source": "usbsink",
-            "policy_applied": False,
-        }
+    assert await _control(mux, "NOTIFY usbsink") == {
+        "accepted": True,
+        "source": "usbsink",
+        "policy_applied": False,
+    }
 
-    status = mux._status_payload()
-    usb = status["sources"]["usbsink"]
-    assert (usb["notifications"], usb["notifications_coalesced"]) == (2, 1)
-    assert usb["last_notification_via"] == "uds"
-    assert status["reconciler"]["pending_sources"] == ["usbsink"]
+    assert mux._dirty_sources == {U}
     mux._fanin_select.assert_not_awaited()
 
 
@@ -313,8 +308,9 @@ async def test_preempt_control_command_serves_airplay_only(mux, command):
     ids=["alerted", "lost-alert-inside-window", "lost-alert-repaired"],
 )
 async def test_a_start_is_noticed_by_its_event_or_within_the_repair_window(
-    mux, probes, mux_clock, alerted, elapsed_sec, winner,
+    mux, probes, mux_clock, caplog, alerted, elapsed_sec, winner,
 ):
+    caplog.set_level(logging.INFO, logger="jasper.mux")
     _stub_pauses(mux)
     await mux._reconcile(trigger="patrol", dirty_sources=set())
 
@@ -327,11 +323,10 @@ async def test_a_start_is_noticed_by_its_event_or_within_the_repair_window(
     await mux._reconcile(trigger="alert" if dirty else "patrol", dirty_sources=dirty)
 
     assert mux._winner is winner
-    reconciler = mux._status_payload()["reconciler"]
-    assert reconciler["patrol_repairs"] == int(winner is not None and not alerted)
-    assert (reconciler["last"]["dirty_sources"], reconciler["last"]["changed"]) == (
-        ["airplay"] if alerted else [], winner is not None,
-    )
+    assert [
+        (fields["dirty"], fields["changed"])
+        for fields in event_field_maps(caplog, "mux.source_reconcile")
+    ] == ([("airplay" if alerted else "none", "true")] if winner else [])
 
 
 async def test_idle_patrols_defer_the_subprocess_backed_probes(
@@ -860,6 +855,52 @@ async def test_a_held_test_gate_keeps_the_lane_whatever_plays(mux, probes, pin):
     mux._fanin_select_label.assert_awaited_with("correction", reason=ANY)
 
 
+async def _tick_queued_behind(mux, probes, first) -> list[str]:
+    """The gate commands of ``first`` and of a tick that has already observed the
+    sources and passed its first checks when ``first`` gets the lock."""
+    async with mux._transition_lock:
+        ahead = asyncio.create_task(first)
+        await asyncio.sleep(0)
+        tick = asyncio.create_task(mux._tick())
+        while not probes[U].await_count or mux._observation_lock.locked():
+            await asyncio.sleep(0)
+    await asyncio.gather(ahead, tick)
+    return [c.args[0] for c in mux_module.fanin_command.await_args_list]
+
+
+@pytest.mark.parametrize(
+    ("pin", "winner", "playing"),
+    [(S, S, (S,)), (None, S, (S,)), (None, A, (S,)), (None, S, ()), (None, A, ())],
+    ids=["manual", "winner-plays-on", "switch", "push-winner-stopped", "winner-stopped"],
+)
+async def test_a_tick_queued_behind_a_test_claim_leaves_the_lane_alone(
+    mux, probes, pin, winner, playing,
+):
+    _stub_pauses(mux)
+    mux._manual_source, mux._winner = pin, winner
+    mux._state.playing = {source: source is winner for source in MUSIC_SOURCES}
+    probes.play(*playing)
+
+    claim = mux.select_test_fanin_label("correction", "correction-measurement")
+
+    assert await _tick_queued_behind(mux, probes, claim) == ["SELECT correction"]
+    assert mux._volume_coordinator.events == []
+
+
+@pytest.mark.parametrize(
+    ("picked", "command"), [(B, "SELECT bluealsa"), (A, "SELECT airplay")],
+    ids=["another-source", "the-stopped-source"],
+)
+async def test_an_idle_tick_queued_behind_a_manual_pick_leaves_its_gate_open(
+    mux, probes, picked, command,
+):
+    mux._winner = A
+    mux._state.playing[A] = True
+
+    assert await _tick_queued_behind(mux, probes, mux.select_source(picked)) == [command]
+    assert mux._winner is picked
+
+
 @pytest.mark.parametrize(
     ("pin", "recorded"), [(A, True), (None, False)],
     ids=["restores-the-pin", "unrecorded-owner-restores-idle"],
@@ -870,8 +911,7 @@ async def test_releasing_the_test_gate_restores_the_household_gate(
     """An owner whose SELECT landed but whose reply was lost can release too."""
     mux._manual_source = mux._winner = pin
     if recorded:
-        mux._test_fanin_label = "correction"
-        mux._test_fanin_owner = "correction-measurement"
+        mux._test_gate = mux_module._TestGate("correction", "correction-measurement", 100.0)
 
     status = await mux.release_test_fanin_label("correction-measurement")
 
@@ -910,9 +950,7 @@ async def test_the_test_gate_is_idempotent_for_its_owner_and_busy_for_others(mux
 async def test_source_selection_is_refused_before_any_probe_during_test_gate(
     mux, probes, action,
 ):
-    mux._test_fanin_label = "correction"
-    mux._test_fanin_owner = "correction-measurement"
-    mux._test_fanin_expires_at = 100.0
+    mux._test_gate = mux_module._TestGate("correction", "correction-measurement", 100.0)
 
     result = await (mux.select_source(A) if action == "manual" else mux.auto_select())
 
@@ -922,7 +960,7 @@ async def test_source_selection_is_refused_before_any_probe_during_test_gate(
     assert mux._volume_coordinator.events == []
     for source in MUSIC_SOURCES:
         probes[source].assert_not_awaited()
-    assert mux._test_fanin_owner == "correction-measurement"
+    assert mux._test_gate.owner == "correction-measurement"
 
 
 async def test_renewing_the_test_gate_extends_its_lease(mux, mux_clock):
@@ -955,9 +993,7 @@ async def test_a_failed_test_select_keeps_the_owner_unless_rolled_back(
 
 
 async def test_a_failed_test_release_keeps_the_owner_until_a_retry_lands(mux):
-    mux._test_fanin_label = "correction"
-    mux._test_fanin_owner = "correction-measurement"
-    mux._test_fanin_expires_at = 100.0
+    mux._test_gate = mux_module._TestGate("correction", "correction-measurement", 100.0)
     mux_module.fanin_command.side_effect = [RuntimeError("fanin down"), {}]
 
     assert "error" in await mux.release_test_fanin_label("correction-measurement")
@@ -984,9 +1020,7 @@ async def _fanin_refuses_none(command, **_):
 async def test_an_expired_test_gate_clears_only_through_a_landed_restore(
     mux, probes, none_lands, owner,
 ):
-    mux._test_fanin_label = "correction"
-    mux._test_fanin_owner = "correction-measurement"
-    mux._test_fanin_expires_at = 0.0
+    mux._test_gate = mux_module._TestGate("correction", "correction-measurement", 0.0)
     if not none_lands:
         mux_module.fanin_command.side_effect = _fanin_refuses_none
 
@@ -1172,21 +1206,25 @@ async def test_a_failed_auto_handoff_is_retried_unless_a_newer_start_wins(
     )
 
 
+@pytest.mark.parametrize("pinned", [False, True], ids=["tick", "return-to-auto"])
 @pytest.mark.parametrize(
     ("winner", "handed_back"), [(S, True), (B, False), (A, False)],
 )
 async def test_a_push_mode_winner_stopping_hands_camilla_the_idle_level(
-    mux, probes, winner, handed_back,
+    mux, probes, winner, handed_back, pinned,
 ):
     """ADR-0455: a push-mode lane leaves Camilla at its pin, so Camilla gets the
     idle level before the gate closes."""
     events = _record_order(mux)
     probes.play(winner)
-    await mux._tick()
+    if pinned:
+        await mux.select_source(winner)
+    else:
+        await mux._tick()
     events.clear()
 
     probes.play()
-    await mux._tick()
+    await (mux.auto_select() if pinned else mux._tick())
 
     assert events == (_handoff(Source.IDLE) if handed_back else [])
     assert mux._winner is None

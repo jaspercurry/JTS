@@ -57,6 +57,13 @@ pub fn widen_i16_to_i32_slice(input: &[i16], output: &mut [i32]) -> bool {
     true
 }
 
+/// Bring a mix sum back to the i32 spine. The sums are i64, because a clamp before the
+/// last gain would spend headroom that the gain gives back.
+#[inline]
+pub fn saturate_i64_to_i32(sum: i64) -> i32 {
+    sum.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+}
+
 /// Narrow one S32 sample to S16 by **rounding to nearest** and saturating.
 ///
 /// This is the S16 speaker-edge quantizer. Never replace it with a truncating shift:

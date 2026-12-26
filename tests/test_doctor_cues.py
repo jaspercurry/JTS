@@ -6,7 +6,6 @@
 delivery record the running daemon publishes."""
 from __future__ import annotations
 
-import urllib.parse
 from pathlib import Path
 
 import pytest
@@ -25,8 +24,7 @@ def _manager_for(cfg) -> AudioCueManager:
     """Same construction as ``check_cue_cache`` itself, for laying out
     fixture files at the paths the check will actually look for."""
     backend, voice = build_cue_tts_backend(cfg)
-    hostname = urllib.parse.urlparse(cfg.management_url).hostname or "this speaker"
-    return AudioCueManager(cfg.sounds_dir, hostname, voice, backend)
+    return AudioCueManager(cfg.sounds_dir, cfg.hostname, voice, backend)
 
 
 # A primary cue plus its fallback target — enough to exercise every branch

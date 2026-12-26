@@ -453,80 +453,103 @@ def _silence(segment_id: str, start: int, n_samples: int) -> ProgramSegment:
     )
 
 
-def _stimulus(
-    *,
-    segment_id: str,
-    kind: str,
-    role: str | None,
-    channel: int,
-    start: int,
-    f1_hz: float,
-    f2_hz: float,
-    duration_s: float,
-    gain_db: float,
-    downstream_gain_db: float,
-) -> ProgramSegment:
-    meta = _sweep_meta(f1_hz, f2_hz, duration_s, gain_db)
-    return ProgramSegment(
-        segment_id=segment_id,
-        kind=kind,
-        role=role,
-        channel=channel,
-        start_sample=start,
-        n_samples=meta.n_samples,
-        f1_hz=meta.f1,
-        f2_hz=meta.f2,
-        gain_db=float(gain_db),
-        effective_peak_dbfs=float(gain_db + downstream_gain_db),
-    )
+class _Schedule:
+    """A program's segments, laid one after another."""
 
+    def __init__(self, phase: str, channels: int, downstream_gain_db: float) -> None:
+        self.phase = phase
+        self.channels = channels
+        self.downstream_gain_db = downstream_gain_db
+        self.segments: list[ProgramSegment] = []
+        self.cursor = 0
+        #: Where the courtesy prelude goes in.
+        self.prelude_at = 0
 
-def _append_pilot_ambient_window(
-    segments: list[ProgramSegment], cursor: int,
-) -> int:
-    n = _seconds_to_samples(PILOT_AMBIENT_WINDOW_S, PROGRAM_SAMPLE_RATE_HZ)
-    segments.append(_silence(AMBIENT_SEGMENT_ID, cursor, n))
-    return cursor + n
+    def _add(self, segment: ProgramSegment) -> None:
+        self.segments.append(segment)
+        self.cursor += segment.n_samples
 
+    def gap(self, segment_id: str, n_samples: int) -> None:
+        self._add(_silence(segment_id, self.cursor, n_samples))
 
-def _append_leading_pilot_pair(
-    segments: list[ProgramSegment],
-    cursor: int,
-    *,
-    role: str,
-    channel: int,
-    f1_hz: float,
-    f2_hz: float,
-    gains_db: tuple[float, float],
-    pilot_duration_s: float,
-    pilot_gap_s: float,
-    downstream_gain_db: float,
-) -> int:
-    """Append a two-level pilot pair (lo then hi) + trailing gaps; return cursor.
+    def silence(self, segment_id: str, seconds: float) -> None:
+        self.gap(segment_id, _seconds_to_samples(seconds, PROGRAM_SAMPLE_RATE_HZ))
 
-    Same segment-id shape as CHECK's pilots (``pilot_{role}_lo``/``_hi``) so
-    ``program_analysis`` reuses one pilot reader across all phases. ``gains_db``
-    is ``(lo, hi)`` absolute digital gains (dBFS, non-positive).
-    """
-    gap_n = _seconds_to_samples(pilot_gap_s, PROGRAM_SAMPLE_RATE_HZ)
-    for suffix, gain_db in (("lo", gains_db[0]), ("hi", gains_db[1])):
-        seg = _stimulus(
-            segment_id=f"pilot_{role}_{suffix}",
-            kind=KIND_PILOT,
+    def stimulus(
+        self, segment_id: str, kind: str, role: str | None, channel: int,
+        band_hz: tuple[float, float], duration_s: float, gain_db: float,
+    ) -> None:
+        meta = _sweep_meta(*band_hz, duration_s, gain_db)
+        self._add(ProgramSegment(
+            segment_id=segment_id,
+            kind=kind,
             role=role,
             channel=channel,
-            start=cursor,
-            f1_hz=f1_hz,
-            f2_hz=f2_hz,
-            duration_s=pilot_duration_s,
-            gain_db=gain_db,
-            downstream_gain_db=downstream_gain_db,
-        )
-        segments.append(seg)
-        cursor += seg.n_samples
-        segments.append(_silence(f"pilot_gap_{role}_{suffix}", cursor, gap_n))
-        cursor += gap_n
-    return cursor
+            start_sample=self.cursor,
+            n_samples=meta.n_samples,
+            f1_hz=meta.f1,
+            f2_hz=meta.f2,
+            gain_db=float(gain_db),
+            effective_peak_dbfs=float(gain_db + self.downstream_gain_db),
+        ))
+
+    def pilots(
+        self, role: str, channel: int, band_hz: tuple[float, float], gains_db: Sequence[float],
+        *, duration_s: float, gap_s: float, gap_prefix: str = "pilot_gap",
+    ) -> None:
+        """A two-level pilot pair, lo then hi, each with its gap. ``gains_db`` are
+        absolute digital gains (dBFS, non-positive)."""
+        if len(gains_db) != 2:
+            raise ValueError("a pilot pair takes exactly two levels")
+        for suffix, gain_db in zip(("lo", "hi"), gains_db):
+            self.stimulus(f"pilot_{role}_{suffix}", KIND_PILOT, role, channel, band_hz, duration_s, gain_db)
+            self.silence(f"{gap_prefix}_{role}_{suffix}", gap_s)
+
+    def guard(self, seconds: float) -> None:
+        """The quiet before the first sweep. The courtesy prelude goes before the
+        leading pilots, or after the guard of a program that has none."""
+        leads = not self.segments
+        self.silence("guard", seconds)
+        if leads:
+            self.prelude_at = self.cursor
+
+    def finish(self, *, courtesy_prelude: bool = False) -> ExcitationProgram:
+        if courtesy_prelude:
+            self._insert_courtesy_prelude()
+        return _finalize(self.phase, self.channels, self.segments, self.cursor)
+
+    def _insert_courtesy_prelude(self) -> None:
+        """One tone segment per channel that plays, its gain derived from that
+        channel's own loudest scheduled stimulus."""
+        at, tone_n = self.prelude_at, _courtesy_tone_n_samples()
+        tones = []
+        for channel in range(self.channels):
+            gains = [seg.gain_db for seg in self.segments if seg.kind in STIMULUS_KINDS and seg.channel == channel]
+            if not gains:
+                continue
+            gain_db = courtesy_tone_gain_db(max(gains))
+            tones.append(ProgramSegment(
+                segment_id=f"courtesy_tone_ch{channel}",
+                kind=KIND_COURTESY_TONE,
+                role=None,
+                channel=channel,
+                start_sample=at,
+                n_samples=tone_n,
+                f1_hz=COURTESY_TONE_BEEP_HZ,
+                f2_hz=COURTESY_TONE_BEEP_HZ,
+                gain_db=gain_db,
+                effective_peak_dbfs=gain_db + self.downstream_gain_db,
+            ))
+        gap_n = _seconds_to_samples(COURTESY_TONE_TRAILING_SILENCE_S, PROGRAM_SAMPLE_RATE_HZ)
+        prelude_n = tone_n + gap_n
+        self.segments = [
+            *(seg for seg in self.segments if seg.start_sample < at),
+            *tones,
+            _silence(COURTESY_GAP_SEGMENT_ID, at + tone_n, gap_n),
+            *(replace(seg, start_sample=seg.start_sample + prelude_n)
+              for seg in self.segments if seg.start_sample >= at),
+        ]
+        self.cursor += prelude_n
 
 
 def _validate_roles(roles_bands: Sequence[RoleBand]) -> tuple[RoleBand, ...]:
@@ -612,54 +635,6 @@ def courtesy_tone_stimulus(segment: ProgramSegment):
     return tone
 
 
-def _insert_courtesy_prelude(
-    segments: list[ProgramSegment],
-    total_samples: int,
-    *,
-    at_sample: int,
-    channels: int,
-    downstream_gain_db: float,
-) -> tuple[list[ProgramSegment], int]:
-    """Splice the courtesy-tone prelude in at ``at_sample``, shifting the rest.
-
-    One tone segment per channel, its gain derived from that channel's own
-    loudest scheduled stimulus.
-    """
-    tone_n = _courtesy_tone_n_samples()
-    at = int(at_sample)
-    tone_segments: list[ProgramSegment] = []
-    for channel in range(channels):
-        channel_gains = [
-            seg.gain_db for seg in segments
-            if seg.kind in STIMULUS_KINDS and seg.channel == channel
-        ]
-        if not channel_gains:
-            continue
-        gain_db = courtesy_tone_gain_db(max(channel_gains))
-        tone_segments.append(ProgramSegment(
-            segment_id=f"courtesy_tone_ch{channel}",
-            kind=KIND_COURTESY_TONE,
-            role=None,
-            channel=channel,
-            start_sample=at,
-            n_samples=tone_n,
-            f1_hz=COURTESY_TONE_BEEP_HZ,
-            f2_hz=COURTESY_TONE_BEEP_HZ,
-            gain_db=gain_db,
-            effective_peak_dbfs=gain_db + downstream_gain_db,
-        ))
-    gap_n = _seconds_to_samples(COURTESY_TONE_TRAILING_SILENCE_S, PROGRAM_SAMPLE_RATE_HZ)
-    gap_seg = _silence(COURTESY_GAP_SEGMENT_ID, at + tone_n, gap_n)
-    prelude_n = tone_n + gap_n
-    head = [seg for seg in segments if seg.start_sample < at]
-    tail = [
-        replace(seg, start_sample=seg.start_sample + prelude_n)
-        for seg in segments
-        if seg.start_sample >= at
-    ]
-    return [*head, *tone_segments, gap_seg, *tail], total_samples + prelude_n
-
-
 def build_check_program(
     roles_bands: Sequence[RoleBand],
     *,
@@ -679,53 +654,18 @@ def build_check_program(
     offsets: pilot digital gain = ``base_peak_dbfs + level``).
     """
     roles = _validate_roles(roles_bands)
-    if len(pilot_levels_db) != 2:
-        raise ValueError("pilot_levels_db must be exactly two levels")
-    channels = 1 + max(rb.channel for rb in roles)
-
-    segments: list[ProgramSegment] = []
-    cursor = 0
-    ambient_n = _seconds_to_samples(ambient_s, PROGRAM_SAMPLE_RATE_HZ)
-    segments.append(_silence(AMBIENT_SEGMENT_ID, cursor, ambient_n))
-    cursor += ambient_n
+    schedule = _Schedule(PROGRAM_PHASE_CHECK, 1 + max(rb.channel for rb in roles), downstream_gain_db)
+    schedule.silence(AMBIENT_SEGMENT_ID, ambient_s)
     # The ambient window is silent, so it may sit between the beeps and the pilots.
-    prelude_at = cursor
-
-    gap_n = _seconds_to_samples(pilot_gap_s, PROGRAM_SAMPLE_RATE_HZ)
+    schedule.prelude_at = schedule.cursor
     for rb in roles:
-        f1_hz, f2_hz = _intersect_band(
-            rb.band, MEASURE_SWEEP_F_LO_HZ, MEASURE_SWEEP_F_HI_HZ
+        base = (role_base_peak_dbfs or {}).get(rb.role, base_peak_dbfs)
+        schedule.pilots(
+            rb.role, rb.channel, _intersect_band(rb.band, *MEASURE_SWEEP_BAND_HZ),
+            [base + level for level in pilot_levels_db],
+            duration_s=pilot_duration_s, gap_s=pilot_gap_s, gap_prefix="gap",
         )
-        role_base = (
-            role_base_peak_dbfs.get(rb.role, base_peak_dbfs)
-            if role_base_peak_dbfs is not None
-            else base_peak_dbfs
-        )
-        for suffix, level in (("lo", pilot_levels_db[0]), ("hi", pilot_levels_db[1])):
-            gain_db = role_base + level
-            seg = _stimulus(
-                segment_id=f"pilot_{rb.role}_{suffix}",
-                kind=KIND_PILOT,
-                role=rb.role,
-                channel=rb.channel,
-                start=cursor,
-                f1_hz=f1_hz,
-                f2_hz=f2_hz,
-                duration_s=pilot_duration_s,
-                gain_db=gain_db,
-                downstream_gain_db=downstream_gain_db,
-            )
-            segments.append(seg)
-            cursor += seg.n_samples
-            segments.append(_silence(f"gap_{rb.role}_{suffix}", cursor, gap_n))
-            cursor += gap_n
-
-    if courtesy_prelude:
-        segments, cursor = _insert_courtesy_prelude(
-            segments, cursor, at_sample=prelude_at, channels=channels,
-            downstream_gain_db=downstream_gain_db,
-        )
-    return _finalize(PROGRAM_PHASE_CHECK, channels, segments, cursor)
+    return schedule.finish(courtesy_prelude=courtesy_prelude)
 
 
 def _occurrence_suffix(index: int) -> str:
@@ -754,8 +694,6 @@ def build_measure_program(
     sweep_durations: Mapping[str, float] | None = None,
     sweep_duration_limits_s: Mapping[str, float] | None = None,
     guard_s: float = DEFAULT_MEASURE_GUARD_S,
-    tail_s: float = DEFAULT_MEASURE_TAIL_S,
-    ir_tail_s: float = DEFAULT_IR_TAIL_S,
     downstream_gain_db: float = 0.0,
     leading_pilot_gains_db: tuple[float, float] | None = None,
     leading_pilot_role: str | None = None,
@@ -788,18 +726,13 @@ def build_measure_program(
     roles = _validate_roles(roles_bands)
     if not 1 <= len(roles) <= 2:
         raise ValueError("MEASURE takes one or two drivers")
-    woofer = roles[0]
-    tweeter = roles[1] if len(roles) == 2 else None
     for rb in roles:
         if rb.role not in gain_plan:
             raise ValueError(f"gain_plan is missing role {rb.role!r}")
     if type(repeat_count) is not int or repeat_count < 1:
         raise ValueError("repeat_count must be a positive integer")
-    durations = {woofer.role: DEFAULT_WOOFER_SWEEP_S}
-    if tweeter is not None:
-        durations[tweeter.role] = DEFAULT_TWEETER_SWEEP_S
-    if sweep_durations:
-        durations.update(sweep_durations)
+    durations = dict(zip((rb.role for rb in roles), (DEFAULT_WOOFER_SWEEP_S, DEFAULT_TWEETER_SWEEP_S)))
+    durations.update(sweep_durations or {})
     width = 1 + max(rb.channel for rb in roles)
     if channels is None:
         channels = width
@@ -852,98 +785,38 @@ def build_measure_program(
 
     def _gap_n(meta: SweepMeta) -> int:
         if gap_s is None:
-            return mesm_gap_samples(meta, ir_tail_s=ir_tail_s)
+            return mesm_gap_samples(meta)
         return _seconds_to_samples(gap_s, PROGRAM_SAMPLE_RATE_HZ)
 
-    w_f1, w_f2 = _band(woofer)
-    gap_w_n = _gap_n(_fitted_meta(woofer, w_f1, w_f2))
-    t_band: tuple[float, float] | None = None
-    gap_t_n = 0
-    if tweeter is not None:
-        t_band = _band(tweeter)
-        gap_t_n = _gap_n(_fitted_meta(tweeter, *t_band))
+    bands: dict[str, tuple[float, float]] = {}
+    gaps_n: dict[str, int] = {}
+    for rb in roles:
+        bands[rb.role] = band = _band(rb)
+        gaps_n[rb.role] = _gap_n(_fitted_meta(rb, *band))
 
-    segments: list[ProgramSegment] = []
-    cursor = 0
-    prelude_at: int | None = None
+    schedule = _Schedule(PROGRAM_PHASE_MEASURE, channels, downstream_gain_db)
     if leading_pilot_gains_db is not None:
-        if len(leading_pilot_gains_db) != 2:
-            raise ValueError("leading_pilot_gains_db must be exactly two levels")
-        pilot_rb = woofer
-        if leading_pilot_role is not None:
-            matches = [rb for rb in roles if rb.role == leading_pilot_role]
-            if not matches:
-                raise ValueError(
-                    f"leading_pilot_role {leading_pilot_role!r} is not a declared role"
-                )
-            pilot_rb = matches[0]
-        p_f1, p_f2 = _band(pilot_rb)
-        prelude_at = cursor
-        cursor = _append_pilot_ambient_window(segments, cursor)
-        cursor = _append_leading_pilot_pair(
-            segments, cursor,
-            role=pilot_rb.role,
-            channel=pilot_rb.channel,
-            f1_hz=p_f1,
-            f2_hz=p_f2,
-            gains_db=leading_pilot_gains_db,
-            pilot_duration_s=pilot_duration_s,
-            pilot_gap_s=pilot_gap_s,
-            downstream_gain_db=downstream_gain_db,
+        pilot_role = roles[0].role if leading_pilot_role is None else leading_pilot_role
+        pilot = next((rb for rb in roles if rb.role == pilot_role), None)
+        if pilot is None:
+            raise ValueError(f"leading_pilot_role {leading_pilot_role!r} is not a declared role")
+        schedule.silence(AMBIENT_SEGMENT_ID, PILOT_AMBIENT_WINDOW_S)
+        schedule.pilots(
+            pilot.role, pilot.channel, bands[pilot.role], leading_pilot_gains_db,
+            duration_s=pilot_duration_s, gap_s=pilot_gap_s,
         )
-    guard_n = _seconds_to_samples(guard_s, PROGRAM_SAMPLE_RATE_HZ)
-    segments.append(_silence("guard", cursor, guard_n))
-    cursor += guard_n
-    if prelude_at is None:
-        prelude_at = cursor
-
-    def _sweep(segment_id: str, rb: RoleBand, f1: float, f2: float, dur: float) -> ProgramSegment:
-        seg = _stimulus(
-            segment_id=segment_id,
-            kind=KIND_SWEEP,
-            role=rb.role,
-            channel=rb.channel,
-            start=cursor,
-            f1_hz=f1,
-            f2_hz=f2,
-            duration_s=dur,
-            gain_db=gain_plan[rb.role],
-            downstream_gain_db=downstream_gain_db,
+    schedule.guard(guard_s)
+    arms = tuple(zip("wt", roles))
+    sweeps = [(arm, rb, _occurrence_suffix(cycle)) for cycle in range(repeat_count) for arm, rb in arms]
+    for index, (arm, rb, suffix) in enumerate(sweeps, start=1):
+        schedule.stimulus(
+            f"sweep_{arm}{suffix}", KIND_SWEEP, rb.role, rb.channel,
+            bands[rb.role], durations[rb.role], gain_plan[rb.role],
         )
-        return seg
-
-    for cycle in range(repeat_count):
-        suffix = _occurrence_suffix(cycle)
-        sweep_w = _sweep(f"sweep_w{suffix}", woofer, w_f1, w_f2, durations[woofer.role])
-        segments.append(sweep_w)
-        cursor += sweep_w.n_samples
-        if tweeter is None or t_band is None:
-            if cycle < repeat_count - 1:
-                segments.append(_silence(f"gap_w_w{suffix}", cursor, gap_w_n))
-                cursor += gap_w_n
-            continue
-        segments.append(_silence(f"gap_w_t{suffix}", cursor, gap_w_n))
-        cursor += gap_w_n
-
-        sweep_t = _sweep(
-            f"sweep_t{suffix}", tweeter, t_band[0], t_band[1], durations[tweeter.role]
-        )
-        segments.append(sweep_t)
-        cursor += sweep_t.n_samples
-        if cycle < repeat_count - 1:
-            segments.append(_silence(f"gap_t_w{suffix}", cursor, gap_t_n))
-            cursor += gap_t_n
-
-    tail_n = _seconds_to_samples(tail_s, PROGRAM_SAMPLE_RATE_HZ)
-    segments.append(_silence("tail", cursor, tail_n))
-    cursor += tail_n
-
-    if courtesy_prelude:
-        segments, cursor = _insert_courtesy_prelude(
-            segments, cursor, at_sample=prelude_at, channels=channels,
-            downstream_gain_db=downstream_gain_db,
-        )
-    return _finalize(PROGRAM_PHASE_MEASURE, channels, segments, cursor)
+        if index < len(sweeps):
+            schedule.gap(f"gap_{arm}_{sweeps[index][0]}{suffix}", gaps_n[rb.role])
+    schedule.silence("tail", DEFAULT_MEASURE_TAIL_S)
+    return schedule.finish(courtesy_prelude=courtesy_prelude)
 
 
 VERIFY_PILOT_ROLE = "summed"
@@ -955,13 +828,10 @@ def build_verify_program(
     measurement_band_hz: tuple[float, float] | None = None,
     sweep_band_hz: tuple[float, float] | None = None,
     gain_db: float = BASE_STIMULUS_PEAK_DBFS,
-    guard_s: float = DEFAULT_VERIFY_GUARD_S,
     sweep_s: float = DEFAULT_VERIFY_SWEEP_S,
-    tail_s: float = DEFAULT_VERIFY_TAIL_S,
     downstream_gain_db: float = 0.0,
     leading_pilot_gains_db: tuple[float, float] | None = None,
     pilot_duration_s: float = DEFAULT_PILOT_DURATION_S,
-    pilot_gap_s: float = DEFAULT_PILOT_GAP_S,
     courtesy_prelude: bool = False,
     roles: Sequence[RoleBand] = (),
     sweep_duration_limits_s: Mapping[str, float] | None = None,
@@ -1003,12 +873,8 @@ def build_verify_program(
             f1_hz, f2_hz, roles, sweep_duration_limits_s, nominal_s=sweep_s,
         )
 
-    segments: list[ProgramSegment] = []
-    cursor = 0
-    prelude_at: int | None = None
+    schedule = _Schedule(PROGRAM_PHASE_VERIFY, 1, downstream_gain_db)
     if leading_pilot_gains_db is not None:
-        if len(leading_pilot_gains_db) != 2:
-            raise ValueError("leading_pilot_gains_db must be exactly two levels")
         if fc_hz is None:
             pilot_lo = max(VERIFY_PILOT_F_LO_HZ, band_lo)
             pilot_hi = min(VERIFY_PILOT_F_HI_HZ, band_hi)
@@ -1019,50 +885,15 @@ def build_verify_program(
             pilot_hi = min(VERIFY_PILOT_F_HI_HZ, fc_hz / VERIFY_PILOT_FC_CLEARANCE_RATIO)
             if not pilot_lo < pilot_hi:
                 pilot_lo, pilot_hi = fc_hz / 8.0, fc_hz / 4.0
-        prelude_at = cursor
-        cursor = _append_pilot_ambient_window(segments, cursor)
-        cursor = _append_leading_pilot_pair(
-            segments, cursor,
-            role=VERIFY_PILOT_ROLE,
-            channel=0,
-            f1_hz=pilot_lo,
-            f2_hz=pilot_hi,
-            gains_db=leading_pilot_gains_db,
-            pilot_duration_s=pilot_duration_s,
-            pilot_gap_s=pilot_gap_s,
-            downstream_gain_db=downstream_gain_db,
+        schedule.silence(AMBIENT_SEGMENT_ID, PILOT_AMBIENT_WINDOW_S)
+        schedule.pilots(
+            VERIFY_PILOT_ROLE, 0, (pilot_lo, pilot_hi), leading_pilot_gains_db,
+            duration_s=pilot_duration_s, gap_s=DEFAULT_PILOT_GAP_S,
         )
-    guard_n = _seconds_to_samples(guard_s, PROGRAM_SAMPLE_RATE_HZ)
-    segments.append(_silence("guard", cursor, guard_n))
-    cursor += guard_n
-    if prelude_at is None:
-        prelude_at = cursor
-
-    sweep = _stimulus(
-        segment_id="sweep_verify",
-        kind=KIND_SUMMED_SWEEP,
-        role=None,
-        channel=0,
-        start=cursor,
-        f1_hz=f1_hz,
-        f2_hz=f2_hz,
-        duration_s=sweep_s,
-        gain_db=gain_db,
-        downstream_gain_db=downstream_gain_db,
-    )
-    segments.append(sweep)
-    cursor += sweep.n_samples
-
-    tail_n = _seconds_to_samples(tail_s, PROGRAM_SAMPLE_RATE_HZ)
-    segments.append(_silence("tail", cursor, tail_n))
-    cursor += tail_n
-
-    if courtesy_prelude:
-        segments, cursor = _insert_courtesy_prelude(
-            segments, cursor, at_sample=prelude_at, channels=1,
-            downstream_gain_db=downstream_gain_db,
-        )
-    program = _finalize(PROGRAM_PHASE_VERIFY, 1, segments, cursor)
+    schedule.guard(DEFAULT_VERIFY_GUARD_S)
+    schedule.stimulus("sweep_verify", KIND_SUMMED_SWEEP, None, 0, (f1_hz, f2_hz), sweep_s, gain_db)
+    schedule.silence("tail", DEFAULT_VERIFY_TAIL_S)
+    program = schedule.finish(courtesy_prelude=courtesy_prelude)
     if sweep_band_hz is None:
         return program
     from jasper.audio_measurement.stimulus.harmonic_windows import required_pre_guard_s  # lazy: import cost
@@ -1073,6 +904,7 @@ def build_verify_program(
     extra_n = max(0, required_n - quiet_n)
     if not extra_n:
         return program
+    segments = list(program.segments)
     sweep_index = segments.index(sweep)
     gap = segments[sweep_index - 1]
     segments[sweep_index - 1] = replace(gap, n_samples=gap.n_samples + extra_n)
@@ -1080,7 +912,7 @@ def build_verify_program(
         replace(segment, start_sample=segment.start_sample + extra_n)
         for segment in segments[sweep_index:]
     ]
-    return _finalize(PROGRAM_PHASE_VERIFY, 1, segments, cursor + extra_n)
+    return _finalize(PROGRAM_PHASE_VERIFY, 1, segments, program.total_samples + extra_n)
 
 
 SUMMED_REFUSE_FC_INVALID = "summed_sweep_fc_invalid"
@@ -1117,21 +949,15 @@ def _level_probe(
 ) -> ExcitationProgram:
     f1_hz, f2_hz = band_hz
     step_s = max(math.log(f2_hz / f1_hz) / f1_hz, LEVEL_PROBE_GROWTH_S)
-    gap_n = _seconds_to_samples(gap_s, PROGRAM_SAMPLE_RATE_HZ)
-    segments: list[ProgramSegment] = []
-    cursor = _append_pilot_ambient_window(segments, 0)
+    schedule = _Schedule(phase, channels, downstream_gain_db)
+    schedule.silence(AMBIENT_SEGMENT_ID, PILOT_AMBIENT_WINDOW_S)
     for index, gain_db in enumerate(gains_db):
-        burst = _stimulus(
-            segment_id=f"{LEVEL_PROBE_SEGMENT_PREFIX}{index}", kind=kind, role=role,
-            channel=channel, start=cursor, f1_hz=f1_hz, f2_hz=f2_hz,
-            duration_s=LEVEL_PROBE_BURST_S + index * step_s, gain_db=gain_db,
-            downstream_gain_db=downstream_gain_db,
+        schedule.stimulus(
+            f"{LEVEL_PROBE_SEGMENT_PREFIX}{index}", kind, role, channel,
+            band_hz, LEVEL_PROBE_BURST_S + index * step_s, gain_db,
         )
-        segments.append(burst)
-        cursor += burst.n_samples
-        segments.append(_silence(f"{LEVEL_PROBE_SEGMENT_PREFIX}gap_{index}", cursor, gap_n))
-        cursor += gap_n
-    return _finalize(phase, channels, segments, cursor)
+        schedule.silence(f"{LEVEL_PROBE_SEGMENT_PREFIX}gap_{index}", gap_s)
+    return schedule.finish()
 
 
 def is_level_probe(program: ExcitationProgram) -> bool:

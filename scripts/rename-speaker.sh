@@ -105,8 +105,11 @@ remote_sudo "systemctl start jasper-identity-reconcile" || \
     echo "  (identity reconcile not installed yet — deploy will install it)"
 
 echo "==> [laptop] pointing this checkout at ${NEW_FQDN}"
-ALIAS="${NEW_FQDN%%.*}"
-write_laptop_state "$NEW_FQDN" "$PI_USER" "$ALIAS" "$NEW_FQDN"
+PEER_ID=""
+if target_is_on_record; then
+    PEER_ID="$(build_manifest_value "$(cat "${REPO_ROOT}/.env.local" 2>/dev/null)" PI_PEER_ID)"
+fi
+write_laptop_state "$NEW_FQDN" "$PI_USER" "${NEW_FQDN%%.*}" "$NEW_FQDN" "$PEER_ID"
 
 echo "==> Waiting for ${NEW_FQDN} to answer (mDNS re-advertisement)…"
 NEW_TARGET="${PI_USER}@${NEW_FQDN}"

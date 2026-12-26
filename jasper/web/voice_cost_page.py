@@ -238,7 +238,7 @@ def _pricing_refresh_html(
         <p class="form-hint">Use this prompt with a research assistant to check official prices for all providers.</p>
         <div class="field">
           <label for="pricing-prompt">1. Copy the research prompt</label>
-          <textarea id="pricing-prompt" class="prompt-box" readonly rows="6">{prompt}</textarea>
+          <textarea id="pricing-prompt" readonly rows="6">{prompt}</textarea>
           <div class="form-actions">
             <button type="button" class="btn btn--default"
                     id="copy-prompt" data-copy="pricing-prompt">Copy prompt</button>
@@ -249,7 +249,7 @@ def _pricing_refresh_html(
             <input type="hidden" name="provider" value="{selected}">
             <div class="field">
               <label for="pricing-payload">2. Paste the JSON response</label>
-              <textarea id="pricing-payload" name="payload" class="prompt-box" rows="6"
+              <textarea id="pricing-payload" name="payload" rows="6"
                 placeholder="{{&quot;models&quot;: {{&quot;gpt-realtime-2&quot;: {{&quot;audio_input_per_million_usd&quot;: 32}}}}}}"></textarea>
             </div>
             <div class="form-actions">

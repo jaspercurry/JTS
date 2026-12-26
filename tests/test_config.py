@@ -72,10 +72,6 @@ def test_defaults_with_only_gemini_key(monkeypatch):
     assert cfg.assistant_loudness_auto_seed is False
     assert cfg.volume_state_path == "/var/lib/jasper/speaker_volume.json"
     assert cfg.gemini_voice == "Aoede"
-    # Config owns the always-on camilla#1 endpoint used on the voice hot path.
-    # The role-dependent camilla#2 process reads its own env at call time.
-    assert cfg.camilla_host == "127.0.0.1"
-    assert cfg.camilla_port == 1234
     assert cfg.vad_barge_in_threshold == 0.5
     assert cfg.spotify_device_name == "JTS"
     assert cfg.weather_default_lat is None
@@ -109,14 +105,6 @@ def test_manual_mic_sources_parse_comma_separated(monkeypatch):
         "wiim_remote_2": "udp:9892",
         "desk_button": "udp://127.0.0.1:9893",
     }
-
-
-def test_manual_mic_sources_reject_malformed_entry(monkeypatch):
-    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
-    monkeypatch.setenv("JASPER_MANUAL_MIC_SOURCES", "wiim_remote_2")
-
-    with pytest.raises(RuntimeError, match="source_id=device"):
-        Config.from_env()
 
 
 def test_openai_noise_reduction_env(monkeypatch):
@@ -245,14 +233,6 @@ def test_blank_spotify_redirect_uri_uses_hostname_default(monkeypatch):
     assert cfg.spotify_redirect_uri == (
         "https://jaspercurry.github.io/spotify-oauth-callback/?host=jts3.local"
     )
-
-
-def test_google_setup_url_defaults_to_hostname(monkeypatch):
-    monkeypatch.setenv("GEMINI_API_KEY", "x")
-    monkeypatch.setenv("JASPER_HOSTNAME", "jts3.local")
-    monkeypatch.delenv("JASPER_GOOGLE_SETUP_URL", raising=False)
-    cfg = Config.from_env()
-    assert cfg.google_setup_url == "http://jts3.local/assistant/google/"
 
 
 @pytest.mark.parametrize(

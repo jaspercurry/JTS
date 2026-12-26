@@ -43,10 +43,13 @@ general = {
     resync_threshold_in_seconds = 0.2;
     // The fixed downstream delay the lane's own snd_pcm_delay() cannot
     // see, so video and multi-room sync stay honest. Computed at every
-    // render by jasper-apply-airplay-mode, never a constant. Full ledger
-    // and empirical validation path: ADR-0205.
-    //   -( (ring_a_frames + camilla_frames + ring_b_frames + outputd_frames)
-    //      / samplerate + bonded_extra_sec )
+    // render by jasper-apply-airplay-mode, never a constant. See ADR-0205
+    // and ADR-0524.
+    //   -( (lane_frames + ring_a_frames + camilla_frames + ring_b_frames
+    //       + outputd_frames) / samplerate + bonded_extra_sec )
+    // lane_frames — what jasper-fanin holds in the capture end of this
+    //   lane: 1100, the fill its lane clock steers to (ADR-0521).
+    //   shairport's snd_pcm_delay() sees the playback end only.
     // ring_a_frames — Ring A (fan-in -> CamillaDSP), richest evidence
     //   first: jasper-fanin STATUS output.ring.occupancy (a SLOT count) x
     //   RING_A_SLOT_FRAMES (the ring's LIVE fill, refreshed every render

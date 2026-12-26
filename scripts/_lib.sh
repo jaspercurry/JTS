@@ -37,6 +37,9 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 # usual, which is how onboard.sh creates the record. A DIFFERENT host is a redirect, and
 # deploy-to-pi.sh then gives the guard no state file: to read it would bless the wrong Pi, and to
 # write it would corrupt the checkout's own record.
+target_is_on_record() {
+    [[ "${JTS_TARGET_FROM:-}" != "caller" || "$PI_HOST" == "${JTS_TARGET_FILE_HOST:-}" ]]
+}
 
 # A script whose --help runs AFTER the source sets JTS_LIB_TARGET_OPTIONAL=1 and calls this once
 # it knows that it needs a speaker.
@@ -95,6 +98,11 @@ SSH_BATCH_OPTS=(-o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectT
 
 ssh_remote() {
     ssh "${SSH_BATCH_OPTS[@]}" "${PI_USER}@${PI_HOST}" "$@"
+}
+
+# With a terminal on the Pi, for a sudo that asks for a password.
+ssh_remote_tty() {
+    ssh -tt "${SSH_BATCH_OPTS[@]}" "${PI_USER}@${PI_HOST}" "$@"
 }
 
 die() {
@@ -171,12 +179,39 @@ normalize_speaker_hostname() {
     printf '%s\n' "$host"
 }
 
-# write_laptop_state SSH_TARGET USER ALIAS [SPEAKER_HOSTNAME]
+# resolve_speaker_hostname [NAME]
+# Print the speaker's name: NAME, else PI_HOST, else, for an IP, the hostname that the Pi reports. An
+# IP is never the name. On failure, say why and return 2 (NAME is wrong) or 1 (the Pi's answer is).
+resolve_speaker_hostname() {
+    local name="${1:-}" reported
+    if [[ -n "$name" ]] || ! is_ipv4_host "$PI_HOST"; then
+        if ! normalize_speaker_hostname "${name:-$PI_HOST}"; then
+            echo "The speaker's name must be a hostname, not an IP: ${name}" >&2
+            return 2
+        fi
+        return 0
+    fi
+    echo "==> Resolving speaker hostname from ${PI_USER}@${PI_HOST}" >&2
+    if ! reported="$(ssh_remote 'hostname -s 2>/dev/null || hostname')"; then
+        echo "The target is an IP address, and the Pi's hostname could not be queried." >&2
+        return 1
+    fi
+    reported="${reported%%$'\n'*}"
+    if ! normalize_speaker_hostname "$reported"; then
+        echo "The target is an IP address, and the Pi reported an unusable hostname: ${reported}" >&2
+        return 1
+    fi
+    echo "    remote hostname: ${reported}" >&2
+}
+
+# write_laptop_state SSH_TARGET USER ALIAS [SPEAKER_HOSTNAME] [PEER_ID]
 # Write .env.local and CLAUDE.local.md, both gitignored. ALIAS is empty for a raw IP;
-# SPEAKER_HOSTNAME is optional when only an IP is known.
+# SPEAKER_HOSTNAME is optional when only an IP is known. PEER_ID is the identity on record, from a
+# caller who knows that this is still the same speaker; without it, the next deploy records whichever
+# speaker answers (verify_or_record_peer_id).
 write_laptop_state() {
     local host="$1" usr="$2" alias="$3"
-    local speaker_hostname="${4:-}"
+    local speaker_hostname="${4:-}" peer_id="${5:-}"
     local active_line ssh_guidance speaker_line env_speaker_line
     if [[ -z "$speaker_hostname" ]]; then
         speaker_hostname="$(normalize_speaker_hostname "$host" 2>/dev/null || true)"
@@ -201,7 +236,8 @@ write_laptop_state() {
         "# (full setup) or scripts/use (quick target switch)." \
         "PI_HOST=${host}" \
         "PI_USER=${usr}" \
-        "${env_speaker_line}" > "${REPO_ROOT}/.env.local"
+        "${env_speaker_line}" \
+        ${peer_id:+"PI_PEER_ID=${peer_id}"} > "${REPO_ROOT}/.env.local"
     printf '%s\n' \
         "# Active speaker for this checkout (gitignored)" \
         "" "${active_line}" \
@@ -243,8 +279,7 @@ verify_or_record_peer_id() {
         return 0
     fi
     local recorded
-    recorded="$(grep -E '^PI_PEER_ID=' "$env_file" 2>/dev/null \
-        | tail -n1 | cut -d= -f2- | tr -d '[:space:]')"
+    recorded="$(build_manifest_value "$(cat "$env_file")" PI_PEER_ID)"
     if [[ -z "$recorded" ]]; then
         # A hand-edited file can lack the last newline; the append would then corrupt the last
         # line (`PI_USER=piPI_PEER_ID=…`). $() is empty when the last byte is a newline.
@@ -273,11 +308,13 @@ verify_or_record_peer_id() {
 }
 
 # build_manifest_value <text> <key>
-# The last KEY=value of a text read over ssh, or "": a build.txt, or a `systemctl show` reply,
-# whose properties come in D-Bus order, not in the order asked for. `ssh -tt` rewrites line
-# endings to CRLF. No match is not an error under pipefail.
+# The last KEY=value of a text, or "": .env.local, a build.txt, or a `systemctl show` reply, whose
+# properties come in D-Bus order, not in the order asked for. `ssh -tt` rewrites line endings to
+# CRLF. No match is not an error under pipefail. In a UTF-8 locale, the tr and sed of macOS stop at a
+# byte that is not UTF-8, and the lines after it would be lost.
 build_manifest_value() {
     local manifest="$1" key="$2"
+    local -x LC_ALL=C
     printf '%s\n' "$manifest" | tr -d '\r' \
         | sed -n "s/^${key}=//p" | tail -n1 | tr -d '[:space:]'
     return 0
@@ -398,12 +435,12 @@ oom_killed_comms() {
 }
 
 # oom_unit_is_production <unit_name>
-# 0 when the unit is a live daemon, whose death in an update is an incident (ADR-0174). Keep the
-# names without `jasper-` in step with UNITS in jasper/cli/doctor/units.py.
+# 0 when the unit is a live daemon, whose death in an update is an incident (ADR-0174). A test holds
+# the names in step with UNITS in jasper/cli/doctor/units.py.
 oom_unit_is_production() {
     case "$1" in
-        jasper-*.service|nginx.service|shairport-sync.service|\
-        librespot.service|bluealsa-aplay.service|nqptp.service)
+        jasper-*.service|nginx.service|shairport-sync.service|librespot.service|\
+        nqptp.service|bluealsa.service|bluealsa-aplay.service|bt-agent.service)
             return 0
             ;;
         *)

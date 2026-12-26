@@ -18,7 +18,8 @@ from jasper.active_speaker.plan.programs import PURPOSES, available_presets, pre
 from jasper.active_speaker.rounds.next_calls import round_calls
 from jasper.active_speaker.diagnosis.view_catalog import CATALOG, PROG, READS, READS_LAPTOP, bookkeeping_views
 from jasper.active_speaker.tuning_calls import TUNE
-from jasper.cli import round_views, tune
+from jasper.cli import tune
+from jasper.cli._refusal import EXIT_OK
 from tests.crossover_v2_banked_round import bank_seat_round, located_calls
 from tests.run_manifest_fixture import write_manifest
 from tests.test_round_views_rear import packet_of
@@ -73,7 +74,7 @@ def test_every_verbs_help_has_a_description_and_examples_its_parser_accepts(prog
 
 
 def _listed(capsys, *argv: str) -> dict:
-    assert tune.main(["view", *argv]) == round_views.EXIT_OK
+    assert tune.main(["view", *argv]) == EXIT_OK
     printed = capsys.readouterr().out
     assert len(printed.encode()) / 4 < _LIST_TOKENS
     return json.loads(printed)
@@ -108,10 +109,10 @@ def test_a_rounds_calls_and_its_view_list_name_what_reads_it_from_one_function(t
 
     view, = (call["out"] for call in located_calls(root) if call["tool"] == f"{PROG} frequency")
     banked = view.read_bytes()
-    assert tune.main(["view", "frequency", "--round", str(root)]) == round_views.EXIT_OK
+    assert tune.main(["view", "frequency", "--round", str(root)]) == EXIT_OK
     assert "out" not in json.loads(capsys.readouterr().out) and view.read_bytes() == banked
     grade = next(argv for argv in calls if argv[1:3] == ["view", "room-grade"])
-    assert tune.main(grade[1:]) == round_views.EXIT_OK
+    assert tune.main(grade[1:]) == EXIT_OK
     capsys.readouterr()
     assert _listed(capsys, "--round", str(root), "--program", "speaker")["views"] == {}
 

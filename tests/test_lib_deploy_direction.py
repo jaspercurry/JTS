@@ -131,14 +131,10 @@ def test_split_histories_are_diverged(history):
     assert _classify(repo, c, b) == "diverged"
 
 
-def test_unresolvable_installed_sha_is_unknown(history):
+@pytest.mark.parametrize("installed", ["f" * 40, "", "unknown"])
+def test_an_installed_sha_that_names_no_commit_is_unknown(history, installed):
     repo, _a, b, _c = history
-    assert _classify(repo, b, "f" * 40) == "unknown_installed"
-
-
-def test_empty_installed_sha_is_unknown(history):
-    repo, _a, b, _c = history
-    assert _classify(repo, b, "") == "unknown_installed"
+    assert _classify(repo, b, installed) == "unknown_installed"
 
 
 def test_git_error_during_ancestry_is_unknown_not_diverged(history, tmp_path):

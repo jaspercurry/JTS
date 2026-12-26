@@ -102,7 +102,7 @@ def emit_active_speaker_parked_config(
 # every physical output hard-muted behind a File sink. It claims no crossover
 # and no driver protection; it exists so the speaker holds SILENCE instead of
 # running an illegal full-range graph. Save the driver values and press Save to
-# speaker, or reset output setup and choose an explicit passive layout.""",
+# speaker, or press Reset speaker setup and pick Normal speaker.""",
         devices=emit_devices_block(
             samplerate=sample_rate, chunksize=chunksize, queuelimit=queuelimit,
             target_level=target_level, enable_rate_adjust=False,

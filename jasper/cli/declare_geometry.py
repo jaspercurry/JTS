@@ -11,7 +11,7 @@ from __future__ import annotations
 import argparse
 
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
-from jasper.active_speaker.tuning_calls import TUNE, tune_call
+from jasper.active_speaker.tuning_calls import GEOMETRY_FLAGS, TUNE, tune_call
 from jasper.audio_measurement.geometry.rig import (
     DECLARED_GEOMETRY_UNREADABLE,
     DEFAULT_PATH,
@@ -22,22 +22,6 @@ from jasper.audio_measurement.geometry.rig import (
 
 from ._refusal import EXIT_REFUSED, EXIT_UNREADABLE, EXIT_WRITE_FAILED, answer, failed
 from ._unit_pair import METRES, MILLIMETRES, add_unit_pair, unit_pair_meters
-
-#: Each declared field's ``set`` flag and its placeholder.
-_FLAGS = {
-    "speaker_height_m": ("--speaker-height-m", "<m>"), "mic_height_m": ("--mic-height-m", "<m>"),
-    "distance_m": ("--distance-m", "<m>"), "ceiling_height_m": ("--ceiling-height-m", "<m>"),
-    "cabinet_back_wall_m": ("--cabinet-back-wall-mm", "<mm>"),
-    "cabinet_depth_m": ("--cabinet-depth-mm", "<mm>"), "cabinet_width_m": ("--cabinet-width-mm", "<mm>"),
-    "cabinet_height_m": ("--cabinet-height-mm", "<mm>"), "toe_in_degrees": ("--toe-in-degrees", "<degrees>"),
-    "side_wall_m": ("--side-wall-m", "<m>"),
-}
-
-
-def set_words(missing: list[str]) -> tuple[str, ...]:
-    """The ``setup geometry set`` call that asks for each ``missing`` field."""
-    return (TUNE, "setup", "geometry", "set",
-            *(word for name, words in _FLAGS.items() if name in missing for word in words))
 
 
 def _answered(view: str, path: str, geometry: DeclaredGeometry) -> int:
@@ -50,18 +34,19 @@ def _given(args: argparse.Namespace) -> dict[str, float]:
     """The fields this call names, in metres and degrees."""
     values = {name: args.toe_in_degrees if name == "toe_in_degrees" else unit_pair_meters(
         args, name.removesuffix("_m"), metric=MILLIMETRES if flag.endswith("-mm") else METRES)
-        for name, (flag, _) in _FLAGS.items()}
+        for name, (flag, _) in GEOMETRY_FLAGS.items()}
     return {name: value for name, value in values.items() if value is not None}
 
 
 def _cmd_set(args: argparse.Namespace) -> int:
-    given = _given(args)
+    if not (given := _given(args)):
+        args.usage("name at least one field to store")
     try:
         stored = load_declared_geometry(args.path)
     except (OSError, ValueError, KeyError, TypeError):
         # This call is the repair of a file that cannot be read, so it takes the whole placement (ADR-0388).
         stored = None
-        if unplaced := [_FLAGS[name][0] for name in PLACEMENT_FIELDS if name not in given]:
+        if unplaced := [GEOMETRY_FLAGS[name][0] for name in PLACEMENT_FIELDS if name not in given]:
             args.usage(f"the stored geometry cannot be read, so this call needs {', '.join(unplaced)}")
     try:
         geometry = DeclaredGeometry(**{**(stored.to_dict() if stored is not None else {}), **given})

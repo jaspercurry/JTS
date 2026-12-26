@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Refusal codes, templates, retry budgets and operator copy."""
+"""Refusal codes, templates and operator copy."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from jasper.active_speaker.tuning_calls import TUNE
 from jasper.audio_measurement import evidence_reasons
 from jasper.audio_measurement.geometry.rig import DECLARED_GEOMETRY_UNREADABLE
 from jasper.audio_measurement.mic.frame_ledger import LOST_AT_CAPTURE_OVERRUN
+from jasper.audio_measurement.mic.identity import SUPPORTED_MODELS
 from jasper.audio_measurement.mic.wired_capture import CODE_CAPTURE_GAIN_UNVERIFIED
 from jasper.audio_measurement.response.gating import SEARCH_T_MAX_MS
 from jasper.audio_measurement.stimulus.ramp import SPL_CEILING_EXCEEDED
@@ -203,23 +204,6 @@ def driver_sensitivity_undeclared_message(undeclared: Sequence[str], disagreeing
                               "declared driver sensitivities."])
 
 
-@dataclass(frozen=True)
-class RetryableReasonCopy:
-    """One retryable reason's copy: what was observed, then the action that may clear it."""
-
-    diagnosis: str
-    retry_action: str
-    joiner: str = " "
-    strip_before_join: str = ""
-
-    @property
-    def message(self) -> str:
-        diagnosis = self.diagnosis
-        if self.strip_before_join and diagnosis.endswith(self.strip_before_join):
-            diagnosis = diagnosis[: -len(self.strip_before_join)]
-        return f"{diagnosis}{self.joiner}{self.retry_action}"
-
-
 _RETAKE = {"id": "crossover_v2_retake", "label": "Record the last spot again", "href": "/sound/speaker/crossover/"}
 #: What a row with no action of its own offers, as an id, a household label and a page: the button its template's
 #: failure screen shows (``run.mover_screens._failure_envelope``). A silent auto-retry has none.
@@ -234,9 +218,6 @@ _TEMPLATE_ACTIONS: dict[str, Mapping[str, Any]] = {
 class ReasonSpec:
     code: str
     template: str
-    # Zero: no extra attempt can help, and the run stops. Any other value says
-    # only "retriable": the COUNT is :data:`MAX_EXTRA_ATTEMPTS_PER_POSITION`.
-    retry_budget: int
     # What a run that ended on this code says: the fix/action copy the
     # decision-screen template renders, or a silent auto-retry's diagnosis alone.
     message: str
@@ -249,24 +230,7 @@ class ReasonSpec:
     @property
     def next_action(self) -> Mapping[str, Any] | None:
         """What a CLI prints for this reason: the row's own action, else its template's (ADR-0300)."""
-        template = self.template
-        # A retry that no extra attempt can clear stops the run, as a restart does.
-        if template == TEMPLATE_FIX_AND_RETRY and not self.retry_budget:
-            template = TEMPLATE_SESSION_RESTART
-        return self.own_action or _TEMPLATE_ACTIONS.get(template)
-
-
-def _retriable_reason(
-    code: str,
-    template: str,
-    retry_budget: int,
-    copy: RetryableReasonCopy,
-    *,
-    capture_quality: bool = False,
-) -> ReasonSpec:
-    if retry_budget <= 0:
-        raise ValueError("a retryable reason needs a positive retry budget")
-    return ReasonSpec(code, template, retry_budget, copy.message, capture_quality=capture_quality)
+        return self.own_action or _TEMPLATE_ACTIONS.get(self.template)
 
 
 ARM_STOP_COPY = {
@@ -454,19 +418,21 @@ _EVIDENCE_COPY: dict[tuple[str, ...], dict[str, str]] = {
         "mic_calibration_vendor_not_found": "The vendor holds no calibration for that serial.",
         "mic_calibration_vendor_unreachable": "The vendor could not be reached, so nothing was fetched.",
     },
-    ("speaker_setup", "Finish the protected speaker setup"): {
+    ("speaker_setup", "Finish the protected speaker setup", "/sound/speaker/"): {
         "audition_no_applied_profile": "No speaker tune is applied, so there is no graph to reduce.",
         REASON_SAVED_TUNE_UNAVAILABLE: "The saved tune is not available to build on.",
         "driver_passband_unavailable": "The speaker declares no band for this driver, so a boost on it has "
                                        "nothing to check against.",
         "prescription_fc_unknown": "The crossover corner is unknown, so an alignment cannot be checked at it.",
     },
-    ("speaker_setup", "Review speaker outputs"): {
+    ("speaker_setup", "Review speaker outputs", "/sound/speaker/"): {
         "aplay_failed": "The aplay tool failed, so the speaker cannot list its playback devices.",
         "aplay_missing": "The aplay tool is missing, so the speaker cannot list its playback devices.",
         "aplay_timeout": "The aplay tool timed out, so the speaker cannot list its playback devices.",
     },
     ("speaker_setup", "Review the protected speaker graph.", "/sound/speaker/"): {
+        "baseline_config_validation_failed": "Review the protected speaker graph.",
+        "baseline_graph_safety_proof_failed": "Review the protected speaker graph.",
         "audition_applied_profile_displaced": "The saved applied tune is not the one the speaker plays.",
         "audition_malformed_graph": "The applied graph is malformed, so no comparison can be built.",
         "audition_no_rear_stage": "The applied graph has no single rear stage to compare.",
@@ -649,7 +615,7 @@ _EVIDENCE_COPY: dict[tuple[str, ...], dict[str, str]] = {
     },
 }
 
-#: The evidence store's failure codes. ``run.runner.failure_reason`` keeps the registered code of an exception that
+#: The evidence store's failure codes. ``run.runner._failure_reason`` keeps the registered code of an exception that
 #: stops a run, so the household reads these, and the failure envelope answers a session restart with Start over.
 _STORE_COPY: dict[str, str] = {
     "commissioning_evidence_insufficient_space": "The speaker has too little free space to save this measurement, so free "
@@ -667,216 +633,156 @@ _STORE_COPY: dict[str, str] = {
 }
 
 
-# The one table of copy and budget: a verdict and its screen both read it.
-REASON_REGISTRY: dict[str, ReasonSpec] = {
+# The one table of codes: a verdict and its screen both read it.
+_REASONS: tuple[ReasonSpec, ...] = (
     # See ADR-0371
-    "room_not_banked": ReasonSpec(
-        "room_not_banked", TEMPLATE_HARD_STOP, 0, "This round banked no room measurement for this set.",
+    ReasonSpec("room_not_banked", TEMPLATE_HARD_STOP, "This round banked no room measurement for this set.",
         own_action={"id": "measure_room", "label": "Measure a new room round", "href": "/sound/speaker/crossover/"},
     ),
-    **{code: ReasonSpec(code, TEMPLATE_HARD_STOP, 0, message,
-                        own_action={"id": action, "label": label, "href": next(iter(page), "/sound/speaker/crossover/")})
-       for (action, label, *page), rows in _EVIDENCE_COPY.items() for code, message in rows.items()},
-    **{code: ReasonSpec(code, TEMPLATE_SESSION_RESTART, 0, message,
-                        own_action={"id": "measure_again", "label": "Measure this round again",
-                                    "href": "/sound/speaker/crossover/"})
-       for code, message in _STORE_COPY.items()},
-    **{code: ReasonSpec(code, TEMPLATE_HARD_STOP, 0, label,
-                       own_action={"id": action, "label": label, "href": "/sound/speaker/crossover/"})
-       for code, action, label in (
-           ("compose_refused", "review_candidate", "Review the candidate graph and driver declaration."),
-           ("composition_invalid", "review_candidate", "Review the candidate graph and driver declaration."),
-           ("reset_compose_failed", "review_candidate", "Review the candidate graph and driver declaration."),
-           ("program_headroom_exhausted", "reduce_boosts", "Reduce the room, driver or rear boosts, or lower the Extra headroom setting."),
-           ("crossover_below_declared_protection_floor", "raise_crossover", "Raise the crossover to the declared driver protection floor."),
-           ("baseline_graph_safety_proof_failed", "speaker_setup", "Review the protected speaker graph."),
-           ("baseline_config_validation_failed", "speaker_setup", "Review the protected speaker graph."),
-       )},
-    "wired_mic_missing": ReasonSpec(
-        "wired_mic_missing", TEMPLATE_HARD_STOP, 0, "Connect the measurement microphone.",
+    *(ReasonSpec(code, TEMPLATE_HARD_STOP, message,
+                 own_action={"id": action, "label": label, "href": next(iter(page), "/sound/speaker/crossover/")})
+      for (action, label, *page), rows in _EVIDENCE_COPY.items() for code, message in rows.items()),
+    *(ReasonSpec(code, TEMPLATE_SESSION_RESTART, message,
+                 own_action={"id": "measure_again", "label": "Measure this round again",
+                             "href": "/sound/speaker/crossover/"})
+      for code, message in _STORE_COPY.items()),
+    *(ReasonSpec(code, TEMPLATE_HARD_STOP, label,
+                 own_action={"id": action, "label": label, "href": "/sound/speaker/crossover/"})
+      for code, action, label in (
+          ("compose_refused", "review_candidate", "Review the candidate graph and driver declaration."),
+          ("composition_invalid", "review_candidate", "Review the candidate graph and driver declaration."),
+          ("reset_compose_failed", "review_candidate", "Review the candidate graph and driver declaration."),
+          ("program_headroom_exhausted", "reduce_boosts", "Reduce the room, driver or rear boosts, or lower the Extra headroom setting."),
+          ("crossover_below_declared_protection_floor", "raise_crossover", "Raise the crossover to the declared driver protection floor."),
+      )),
+    ReasonSpec("wired_mic_missing", TEMPLATE_HARD_STOP,
+        # The recorder finds a microphone only by the USB id its registry row declares.
+        f"Connect a {' or a '.join(model['label'] for model in SUPPORTED_MODELS.values() if model['usb_ids'])} "
+        "to the speaker.",
         own_action={"id": "connect_mic", "label": "Connect the measurement microphone", "href": "/sound/speaker/crossover/"},
     ),
-    CODE_CAPTURE_GAIN_UNVERIFIED: ReasonSpec(
-        CODE_CAPTURE_GAIN_UNVERIFIED, TEMPLATE_HARD_STOP, 0,
+    ReasonSpec(CODE_CAPTURE_GAIN_UNVERIFIED, TEMPLATE_HARD_STOP,
         "JTS could not set the measurement microphone's input level to full, so it cannot check the sound level. "
         "Reconnect the microphone, then measure again.",
         own_action={"id": "connect_mic", "label": "Reconnect the measurement microphone", "href": "/sound/speaker/crossover/"},
     ),
-    "measurement_mic_unidentified": ReasonSpec(
-        "measurement_mic_unidentified", TEMPLATE_HARD_STOP, 0, "Select a known measurement microphone.",
-        own_action={"id": "identify_mic", "label": "Select a known measurement microphone", "href": "/sound/speaker/crossover/"},
-    ),
-    "measure_box_not_ready": ReasonSpec(
-        "measure_box_not_ready", TEMPLATE_HARD_STOP, 0, "Finish the protected speaker setup.",
+    ReasonSpec("measure_box_not_ready", TEMPLATE_HARD_STOP, "Finish the protected speaker setup.",
         own_action={"id": "speaker_setup", "label": "Finish the protected speaker setup", "href": SPEAKER_SETUP_PAGE_PATH},
     ),
-    DECLARED_GEOMETRY_UNREADABLE: ReasonSpec(
-        DECLARED_GEOMETRY_UNREADABLE, TEMPLATE_HARD_STOP, 0,
+    ReasonSpec(DECLARED_GEOMETRY_UNREADABLE, TEMPLATE_HARD_STOP,
         "Save the speaker and microphone placement again on the speaker page, or with jts-tune setup geometry set.",
         own_action={"id": "declare_geometry", "label": "Save the placement again", "href": "/sound/speaker/"},
     ),
-    "not_found": ReasonSpec(
-        "not_found", TEMPLATE_HARD_STOP, 0, "Select a candidate from the bank.",
+    ReasonSpec("not_found", TEMPLATE_HARD_STOP, "Select a candidate from the bank.",
         own_action={"id": "select_candidate", "label": "Select a candidate from the bank", "href": "/sound/speaker/crossover/"},
     ),
-    "ambiguous": ReasonSpec(
-        "ambiguous", TEMPLATE_HARD_STOP, 0, "Select a candidate with one banked identity.",
+    ReasonSpec("ambiguous", TEMPLATE_HARD_STOP, "Select a candidate with one banked identity.",
         own_action={"id": "select_candidate", "label": "Select a candidate with one banked identity", "href": "/sound/speaker/crossover/"},
     ),
-    "fingerprint_required": ReasonSpec(
-        "fingerprint_required", TEMPLATE_HARD_STOP, 0, "Supply a candidate fingerprint.",
+    ReasonSpec("fingerprint_required", TEMPLATE_HARD_STOP, "Supply a candidate fingerprint.",
         own_action={"id": "select_candidate", "label": "Supply a candidate fingerprint", "href": "/sound/speaker/crossover/"},
     ),
-    REASON_AGC_BEHAVIORAL_FAIL: _retriable_reason(
-        REASON_AGC_BEHAVIORAL_FAIL, TEMPLATE_FIX_AND_RETRY, 1,
+    ReasonSpec(REASON_AGC_BEHAVIORAL_FAIL, TEMPLATE_FIX_AND_RETRY,
         # The captured two-pilot level delta did not match the programmed one
         # where it should have. Input-chain gain or the speaker compressing both
         # produce that, so the copy names the observation, not a cause.
-        RetryableReasonCopy(
-            "The two test tones didn't come back at the levels JTS played them.",
-            LOCATE_RETRY_ACTION,
-        ),
+        f"The two test tones didn't come back at the levels JTS played them. {LOCATE_RETRY_ACTION}",
         capture_quality=True,
     ),
-    REASON_NOISY_ROOM_LINEARITY: _retriable_reason(
-        REASON_NOISY_ROOM_LINEARITY, TEMPLATE_FIX_AND_RETRY, 1,
-        RetryableReasonCopy(
-            "The room got loud during that measurement.",
-            "quiet it and try again.",
-            joiner=" — ",
-            strip_before_join=".",
-        ),
+    ReasonSpec(REASON_NOISY_ROOM_LINEARITY, TEMPLATE_FIX_AND_RETRY,
+        "The room got loud during that measurement — quiet it and try again.",
         capture_quality=True,
     ),
-    REASON_PILOT_LEVEL_COLLAPSE: _retriable_reason(
-        REASON_PILOT_LEVEL_COLLAPSE, TEMPLATE_FIX_AND_RETRY, 1,
+    ReasonSpec(REASON_PILOT_LEVEL_COLLAPSE, TEMPLATE_FIX_AND_RETRY,
         # The cause is two-sided, so the copy names both.
-        RetryableReasonCopy(
-            "The test tones didn't rise clearly above the room — it was too "
-            "loud, or the speaker too quiet, for this check.",
-            "Quiet the room or move the microphone closer, then try again.",
-        ),
+        "The test tones didn't rise clearly above the room — it was too loud, or the speaker too quiet, for this "
+        "check. Quiet the room or move the microphone closer, then try again.",
         capture_quality=True,
     ),
-    REASON_SNR_FLOOR: _retriable_reason(
-        REASON_SNR_FLOOR, TEMPLATE_FIX_AND_RETRY, 1,
-        RetryableReasonCopy(
-            "The measurement didn't rise clearly above the room — the room was "
-            "too loud, or the speaker too quiet.",
-            "Quiet the room or move the microphone closer, then try again. "
-            "If one driver stays quiet, check its wiring and its amp.",
-        ),
+    ReasonSpec(REASON_SNR_FLOOR, TEMPLATE_FIX_AND_RETRY,
+        "The measurement didn't rise clearly above the room — the room was too loud, or the speaker too quiet. "
+        "Quiet the room or move the microphone closer, then try again. "
+        "If one driver stays quiet, check its wiring and its amp.",
         capture_quality=True,
     ),
-    REASON_CHANNEL_MAP_MISMATCH: ReasonSpec(
-        REASON_CHANNEL_MAP_MISMATCH, TEMPLATE_HARD_STOP, 0,
-        channel_map_mismatch_message(()),
-    ),
-    REASON_ANCHOR_AMBIGUOUS: _retriable_reason(
-        REASON_ANCHOR_AMBIGUOUS, TEMPLATE_FIX_AND_RETRY, 1,
-        RetryableReasonCopy(
-            "JTS couldn't line that recording up with the test tones it played.",
-            "Try that measurement again.",
-        ),
+    ReasonSpec(REASON_CHANNEL_MAP_MISMATCH, TEMPLATE_HARD_STOP, channel_map_mismatch_message(())),
+    ReasonSpec(REASON_ANCHOR_AMBIGUOUS, TEMPLATE_FIX_AND_RETRY,
+        "JTS couldn't line that recording up with the test tones it played. Try that measurement again.",
         capture_quality=True,
     ),
-    REASON_PILOT_STEP_IMPLAUSIBLE: _retriable_reason(
-        REASON_PILOT_STEP_IMPLAUSIBLE, TEMPLATE_FIX_AND_RETRY, 1,
-        RetryableReasonCopy(
-            "The two level-check tones did not differ by the programmed step, so this recording cannot be trusted.",
-            "Take it again.",
-        ),
+    ReasonSpec(REASON_PILOT_STEP_IMPLAUSIBLE, TEMPLATE_FIX_AND_RETRY,
+        "The two level-check tones did not differ by the programmed step, so this recording cannot be trusted. "
+        "Take it again.",
         capture_quality=True,
     ),
-    REASON_CLIPPED: ReasonSpec(
-        REASON_CLIPPED, TEMPLATE_SILENT_AUTO_RETRY, 1, "That was a touch loud.",
-    ),
-    REASON_LEVEL_DRIFT_AT_SESSION_GAIN: _retriable_reason(
-        REASON_LEVEL_DRIFT_AT_SESSION_GAIN, TEMPLATE_FIX_AND_RETRY, 1,
-        RetryableReasonCopy("The microphone read a different level at the same gain — something changed in the room.",
-                            "Retake."),
+    ReasonSpec(REASON_CLIPPED, TEMPLATE_SILENT_AUTO_RETRY, "That was a touch loud."),
+    ReasonSpec(REASON_LEVEL_DRIFT_AT_SESSION_GAIN, TEMPLATE_FIX_AND_RETRY,
+        "The microphone read a different level at the same gain — something changed in the room. Retake.",
         capture_quality=True,
     ),
-    REASON_LEVEL_OFF_TARGET: ReasonSpec(
-        REASON_LEVEL_OFF_TARGET, TEMPLATE_SILENT_AUTO_RETRY, 1, "That was not at the measuring level.",
+    ReasonSpec(REASON_LEVEL_OFF_TARGET, TEMPLATE_SILENT_AUTO_RETRY, "That was not at the measuring level.",
         capture_quality=True,
     ),
-    REASON_CAPTURE_OVERRUN: ReasonSpec(
-        REASON_CAPTURE_OVERRUN, TEMPLATE_SILENT_AUTO_RETRY, 1, "JTS was busy and missed part of the recording.",
+    ReasonSpec(REASON_CAPTURE_OVERRUN, TEMPLATE_SILENT_AUTO_RETRY, "JTS was busy and missed part of the recording.",
         capture_quality=True,
     ),
-    REASON_DRIFT_BASELINES_DISAGREE: ReasonSpec(
-        REASON_DRIFT_BASELINES_DISAGREE, TEMPLATE_SILENT_AUTO_RETRY, 1, "The capture glitched.",
+    ReasonSpec(REASON_DRIFT_BASELINES_DISAGREE, TEMPLATE_SILENT_AUTO_RETRY, "The capture glitched.",
         capture_quality=True,
     ),
-    REASON_SWEEP_MISSING: ReasonSpec(
-        REASON_SWEEP_MISSING, TEMPLATE_SILENT_AUTO_RETRY, 1, "JTS heard the test tones, but not the sweep after them.",
+    ReasonSpec(REASON_SWEEP_MISSING, TEMPLATE_SILENT_AUTO_RETRY,
+        "JTS heard the test tones, but not the sweep after them.",
         capture_quality=True,
     ),
-    REASON_DELAY_EXCEEDS_SEARCH_WINDOW: _retriable_reason(
-        REASON_DELAY_EXCEEDS_SEARCH_WINDOW, TEMPLATE_FIX_AND_RETRY, 1,
-        RetryableReasonCopy(
-            "The microphone may be off the spot in the picture.",
-            "Re-check its placement, then try again.",
-        ),
+    ReasonSpec(REASON_DELAY_EXCEEDS_SEARCH_WINDOW, TEMPLATE_FIX_AND_RETRY,
+        "The microphone may be off the spot in the picture. Re-check its placement, then try again.",
         capture_quality=True,
     ),
-    REASON_LOCATE_FAILED: _retriable_reason(
-        REASON_LOCATE_FAILED, TEMPLATE_FIX_AND_RETRY, 1,
-        RetryableReasonCopy("Couldn't hear the speaker clearly.", LOCATE_RETRY_ACTION),
+    ReasonSpec(REASON_LOCATE_FAILED, TEMPLATE_FIX_AND_RETRY,
+        f"Couldn't hear the speaker clearly. {LOCATE_RETRY_ACTION}",
         capture_quality=True,
     ),
-    REASON_VOLUME_UNRESOLVED: ReasonSpec(
-        REASON_VOLUME_UNRESOLVED, TEMPLATE_VOLUME_RECOVERY, 0,
+    ReasonSpec(REASON_VOLUME_UNRESOLVED, TEMPLATE_VOLUME_RECOVERY,
         "JTS could not confirm the listening volume was restored. Recover the "
         "safe volume before continuing.",
         own_action={"id": "recover_volume", "label": "Recover safe listening volume",
                     "href": "/sound/speaker/crossover/"},
     ),
-    REASON_GRAPH_RESTORE_FAILED: ReasonSpec(
-        REASON_GRAPH_RESTORE_FAILED, TEMPLATE_SESSION_RESTART, 0,
+    ReasonSpec(REASON_GRAPH_RESTORE_FAILED, TEMPLATE_SESSION_RESTART,
         "JTS could not put the speaker's normal sound back after a measurement. "
         "Check that CamillaDSP is running, then start over.",
     ),
-    "driver_protection_invalid": ReasonSpec(
-        "driver_protection_invalid", TEMPLATE_HARD_STOP, 0,
+    ReasonSpec("driver_protection_invalid", TEMPLATE_HARD_STOP,
         "The driver protection confirmed in speaker setup cannot be used for "
         "this measurement. Review the driver limits, then measure again.",
         own_action={"id": "review_safety_limits", "label": "Review driver limits",
                     "href": "/sound/speaker/#driver-safety-issues"},
     ),
-    "program_admission_refused": ReasonSpec(
-        "program_admission_refused", TEMPLATE_HARD_STOP, 0,
+    ReasonSpec("program_admission_refused", TEMPLATE_HARD_STOP,
         "The speaker's safety limits refused this sweep. Nothing was played for the refused sweep. "
         "Correct the sweep band, level or length before retrying.",
     ),
-    REASON_PROGRAM_OUTPUT_MUTED: ReasonSpec(
-        REASON_PROGRAM_OUTPUT_MUTED, TEMPLATE_HARD_STOP, 0,
+    ReasonSpec(REASON_PROGRAM_OUTPUT_MUTED, TEMPLATE_HARD_STOP,
         "This sweep would play through the rear woofer output, and that output stays muted until "
         "cardioid tuning is applied. Nothing was played. On speaker setup, measure the rear woofer with "
         "Cardioid tuning first.",
         own_action={"id": "measure_rear_woofer", "label": "Measure the rear woofer with Cardioid tuning",
                     "href": "/sound/speaker/"},
     ),
-    "session_level_not_ready": ReasonSpec(
-        "session_level_not_ready", TEMPLATE_SESSION_RESTART, 0,
+    ReasonSpec("session_level_not_ready", TEMPLATE_SESSION_RESTART,
         "The measurement volume was not ready. Nothing was played for this sweep. "
         "Check the speaker's volume status, then start the measurement again.",
     ),
-    "program_play_failed": ReasonSpec(
-        "program_play_failed", TEMPLATE_SESSION_RESTART, 0,
+    ReasonSpec("program_play_failed", TEMPLATE_SESSION_RESTART,
         "The speaker could not play the measurement program. Check the playback status before retrying.",
     ),
-    **{code: ReasonSpec(code, TEMPLATE_SESSION_RESTART, 0, message + " The remaining poses were not measured.")
-       for code, message in ARM_STOP_COPY.items()},
-    REASON_PROGRAM_UNPLAYABLE: ReasonSpec(
-        REASON_PROGRAM_UNPLAYABLE, TEMPLATE_HARD_STOP, 0,
+    *(ReasonSpec(code, TEMPLATE_SESSION_RESTART, message + " The remaining poses were not measured.")
+      for code, message in ARM_STOP_COPY.items()),
+    ReasonSpec(REASON_PROGRAM_UNPLAYABLE, TEMPLATE_HARD_STOP,
         "JTS could not play the measurement signal within the speaker's safe "
         "limits. Re-check the driver details in speaker setup, then measure "
         "again.",
     ),
-    REASON_PROGRAM_PLAN_SHAPE_INVALID: ReasonSpec(
-        REASON_PROGRAM_PLAN_SHAPE_INVALID, TEMPLATE_HARD_STOP, 0,
+    ReasonSpec(REASON_PROGRAM_PLAN_SHAPE_INVALID, TEMPLATE_HARD_STOP,
         "JTS could not read the measurement plan. Submit a complete plan in the current format.",
         own_action={
             "id": "review_plan",
@@ -884,8 +790,7 @@ REASON_REGISTRY: dict[str, ReasonSpec] = {
             "href": "/sound/speaker/crossover/",
         },
     ),
-    REASON_MEASUREMENT_VOLUME_DRIFT: ReasonSpec(
-        REASON_MEASUREMENT_VOLUME_DRIFT, TEMPLATE_HARD_STOP, 0,
+    ReasonSpec(REASON_MEASUREMENT_VOLUME_DRIFT, TEMPLATE_HARD_STOP,
         # NAMES THE OBSERVATION, NOT A CAUSE: the fader was read and would not
         # hold, or it could not be read at all. An empty ``observed_db`` on the
         # ``event=active_speaker.measurement_fader_drift result=refused`` line
@@ -895,42 +800,36 @@ REASON_REGISTRY: dict[str, ReasonSpec] = {
         "trust. Try measuring again; if it keeps happening, restart the "
         "speaker from the system page.",
     ),
-    REASON_MEASUREMENT_OUTPUT_MUTED: ReasonSpec(
-        REASON_MEASUREMENT_OUTPUT_MUTED, TEMPLATE_HARD_STOP, 0,
+    ReasonSpec(REASON_MEASUREMENT_OUTPUT_MUTED, TEMPLATE_HARD_STOP,
         "The speaker is muted. Raise the speaker volume above zero, then measure again.",
         own_action={"id": "raise_volume", "label": "Raise speaker volume above zero", "href": "/"},
     ),
-    REASON_PROTECTION_SWEEP_TOO_LOW: ReasonSpec(
-        REASON_PROTECTION_SWEEP_TOO_LOW, TEMPLATE_HARD_STOP, 0,
+    ReasonSpec(REASON_PROTECTION_SWEEP_TOO_LOW, TEMPLATE_HARD_STOP,
         "JTS played the measurement fine, but it swept this driver lower than "
         "the driver's own protection lets through, so the bottom of the sweep "
         "is too quiet to trust. Re-check this driver's protection settings in "
         "speaker setup, then measure again.",
     ),
-    REASON_PROTECTION_NOT_SEPARABLE: ReasonSpec(
-        REASON_PROTECTION_NOT_SEPARABLE, TEMPLATE_HARD_STOP, 0,
+    ReasonSpec(REASON_PROTECTION_NOT_SEPARABLE, TEMPLATE_HARD_STOP,
         "JTS played the measurement fine, but the safety limits it had to keep "
         "in place overlap the crossover you have set, so it cannot tell the two "
         "apart well enough to trust the result. Change the crossover frequency "
         "in speaker setup, then measure again.",
     ),
-    REASON_PROGRAM_MEASUREMENT_INPUTS_INVALID: ReasonSpec(
-        REASON_PROGRAM_MEASUREMENT_INPUTS_INVALID, TEMPLATE_HARD_STOP, 0,
+    ReasonSpec(REASON_PROGRAM_MEASUREMENT_INPUTS_INVALID, TEMPLATE_HARD_STOP,
         "The driver limits needed for measurement are missing or do not fit. "
         "Check the listed driver issues in speaker setup before measuring.",
         own_action={"id": "review_safety_limits", "label": "Review driver limits",
                     "href": "/sound/speaker/#driver-safety-issues"},
     ),
-    REASON_DRIVER_SENSITIVITY_UNDECLARED: ReasonSpec(
-        REASON_DRIVER_SENSITIVITY_UNDECLARED, TEMPLATE_HARD_STOP, 0,
+    ReasonSpec(REASON_DRIVER_SENSITIVITY_UNDECLARED, TEMPLATE_HARD_STOP,
         "JTS sets a tweeter's measurement level from the declared driver sensitivities, and one is "
         "missing or differs between a driver's outputs. Declare one sensitivity for each driver in "
         "speaker setup, then measure again.",
         own_action={"id": "declare_driver_sensitivity", "label": "Declare this driver's sensitivity",
                     "href": "/sound/speaker/"},
     ),
-    REASON_MEASUREMENT_TARGETS_MISSING: ReasonSpec(
-        REASON_MEASUREMENT_TARGETS_MISSING, TEMPLATE_HARD_STOP, 0,
+    ReasonSpec(REASON_MEASUREMENT_TARGETS_MISSING, TEMPLATE_HARD_STOP,
         "JTS does not have a measurement target for every driver this speaker "
         "declares, so it cannot measure them. Finish speaker setup so each "
         "driver is assigned to an output, then measure again.",
@@ -940,8 +839,7 @@ REASON_REGISTRY: dict[str, ReasonSpec] = {
             "href": "/sound/speaker/",
         },
     ),
-    REASON_SPEAKER_SHAPE_UNSUPPORTED: ReasonSpec(
-        REASON_SPEAKER_SHAPE_UNSUPPORTED, TEMPLATE_HARD_STOP, 0,
+    ReasonSpec(REASON_SPEAKER_SHAPE_UNSUPPORTED, TEMPLATE_HARD_STOP,
         "JTS can measure a single full-range speaker or a two-way active "
         "crossover, and this speaker is neither. There is nothing to retry — "
         "check the drivers declared in speaker setup.",
@@ -951,167 +849,140 @@ REASON_REGISTRY: dict[str, ReasonSpec] = {
             "href": "/sound/speaker/",
         },
     ),
-    REASON_MEASUREMENT_GRAPH_UNAVAILABLE: ReasonSpec(
-        REASON_MEASUREMENT_GRAPH_UNAVAILABLE, TEMPLATE_HARD_STOP, 0,
+    ReasonSpec(REASON_MEASUREMENT_GRAPH_UNAVAILABLE, TEMPLATE_HARD_STOP,
         "JTS could not install or restore the measurement audio setup. Check the speaker's audio state, then start a new session.",
         own_action={"id": "new_measurement_session", "label": "Start a new session",
                     "href": "/sound/speaker/crossover/"},
     ),
-    REASON_MEASUREMENT_BASELINE_UNAVAILABLE: ReasonSpec(
-        REASON_MEASUREMENT_BASELINE_UNAVAILABLE, TEMPLATE_HARD_STOP, 0,
+    ReasonSpec(REASON_MEASUREMENT_BASELINE_UNAVAILABLE, TEMPLATE_HARD_STOP,
         "JTS could not build this program's baseline. Review the saved speaker setup before measuring.",
         own_action={"id": "speaker_setup", "label": "Review speaker setup", "href": "/sound/speaker/"},
     ),
-    REASON_MEASUREMENT_CANDIDATE_SPEAKER_MISMATCH: ReasonSpec(
-        REASON_MEASUREMENT_CANDIDATE_SPEAKER_MISMATCH, TEMPLATE_HARD_STOP, 0,
+    ReasonSpec(REASON_MEASUREMENT_CANDIDATE_SPEAKER_MISMATCH, TEMPLATE_HARD_STOP,
         "The selected tuning uses a different speaker setup. Select a tuning for this speaker.",
         own_action={"id": "speaker_setup", "label": "Review speaker outputs", "href": "/sound/speaker/"},
     ),
-    REASON_MEASUREMENT_CANDIDATE_REQUIRED: ReasonSpec(
-        REASON_MEASUREMENT_CANDIDATE_REQUIRED, TEMPLATE_HARD_STOP, 0,
+    ReasonSpec(REASON_MEASUREMENT_CANDIDATE_REQUIRED, TEMPLATE_HARD_STOP,
         "This measurement needs a saved tuning. Your AI assistant makes it. "
         "On speaker setup, copy a tuning prompt and give it to your assistant.",
         own_action={"id": "copy_tuning_prompt", "label": "Copy a tuning prompt", "href": "/sound/speaker/"},
     ),
-    REASON_MEASUREMENT_PROGRAM_NOT_OFFERED: ReasonSpec(
-        REASON_MEASUREMENT_PROGRAM_NOT_OFFERED, TEMPLATE_HARD_STOP, 0,
+    ReasonSpec(REASON_MEASUREMENT_PROGRAM_NOT_OFFERED, TEMPLATE_HARD_STOP,
         "This speaker does not offer that measurement. Choose one from the list.",
     ),
-    REASON_MEASUREMENT_SIDE_UNKNOWN: ReasonSpec(
-        REASON_MEASUREMENT_SIDE_UNKNOWN, TEMPLATE_HARD_STOP, 0,
+    ReasonSpec(REASON_MEASUREMENT_SIDE_UNKNOWN, TEMPLATE_HARD_STOP,
         "This speaker does not have that side. Choose left or right on a speaker with two sides; "
         "choose no side on any other speaker.",
     ),
-    REASON_MEASUREMENT_CANDIDATE_INVALID: ReasonSpec(
-        REASON_MEASUREMENT_CANDIDATE_INVALID, TEMPLATE_HARD_STOP, 0,
+    ReasonSpec(REASON_MEASUREMENT_CANDIDATE_INVALID, TEMPLATE_HARD_STOP,
         'JTS cannot read the selected tuning. Select a valid saved tuning, then measure again.',
         own_action={"id": 'select_candidate', "label": 'Select a valid tuning',
                     "href": '/sound/speaker/crossover/'},
     ),
-    REASON_MEASUREMENT_SCOPE_INVALID: ReasonSpec(
-        REASON_MEASUREMENT_SCOPE_INVALID, TEMPLATE_HARD_STOP, 0,
+    ReasonSpec(REASON_MEASUREMENT_SCOPE_INVALID, TEMPLATE_HARD_STOP,
         'JTS cannot measure the selected tuning layer. Select a supported measurement layer.',
         own_action={"id": 'select_measurement_scope', "label": 'Select a measurement layer',
                     "href": '/sound/speaker/crossover/'},
     ),
-    REASON_MEASUREMENT_FILTERS_INVALID: ReasonSpec(
-        REASON_MEASUREMENT_FILTERS_INVALID, TEMPLATE_HARD_STOP, 0,
+    ReasonSpec(REASON_MEASUREMENT_FILTERS_INVALID, TEMPLATE_HARD_STOP,
         'JTS cannot read all the filters in this tuning. Select a valid saved tuning before '
         'measuring again.',
         own_action={"id": 'select_candidate', "label": 'Select a valid tuning',
                     "href": '/sound/speaker/crossover/'},
     ),
-    REASON_MEASUREMENT_BRANCH_CHANNELS: ReasonSpec(
-        REASON_MEASUREMENT_BRANCH_CHANNELS, TEMPLATE_HARD_STOP, 0,
+    ReasonSpec(REASON_MEASUREMENT_BRANCH_CHANNELS, TEMPLATE_HARD_STOP,
         'This measurement needs the woofer and tweeter on separate supported outputs. Review their '
         'output assignments in speaker setup.',
         own_action={"id": 'speaker_setup', "label": 'Review speaker outputs',
                     "href": '/sound/speaker/'},
     ),
-    REASON_WALK_RIG_CLEAR_NOT_ATTESTED: ReasonSpec(
-        REASON_WALK_RIG_CLEAR_NOT_ATTESTED, TEMPLATE_HARD_STOP, 0,
+    ReasonSpec(REASON_WALK_RIG_CLEAR_NOT_ATTESTED, TEMPLATE_HARD_STOP,
         "Confirm that the arm's full sweep path is clear with --attest-rig-clear.",
         own_action={"id": "attest_rig_clear", "label": "Check the full sweep path and attest",
                     "href": "/sound/speaker/crossover/"},
     ),
-    REASON_ARM_PARK_UNCONFIRMED: ReasonSpec(
-        REASON_ARM_PARK_UNCONFIRMED, TEMPLATE_HARD_STOP, 0,
+    ReasonSpec(REASON_ARM_PARK_UNCONFIRMED, TEMPLATE_HARD_STOP,
         "Check the arm and its parked journal row before starting another round.",
         own_action={"id": "check_arm_park", "label": "Check the arm park",
                     "href": "/sound/speaker/crossover/"},
     ),
-    REASON_WALK_MOVER_UNAVAILABLE: ReasonSpec(
-        REASON_WALK_MOVER_UNAVAILABLE, TEMPLATE_HARD_STOP, 0,
+    ReasonSpec(REASON_WALK_MOVER_UNAVAILABLE, TEMPLATE_HARD_STOP,
         "Connect the arm adapter and check that root can detect it.",
         own_action={"id": "connect_arm", "label": "Connect and detect the arm adapter",
                     "href": "/sound/speaker/crossover/"},
     ),
-    REASON_WALK_MOVER_MISMATCH: ReasonSpec(
-        REASON_WALK_MOVER_MISMATCH, TEMPLATE_HARD_STOP, 0,
+    ReasonSpec(REASON_WALK_MOVER_MISMATCH, TEMPLATE_HARD_STOP,
         'Match the microphone movement settings in the plan and session.',
         own_action={"id": 'match_walk_mover', "label": 'Match the movement settings',
                     "href": '/sound/speaker/crossover/'},
     ),
-    REASON_WALK_OVER_MOVER_ENVELOPE: ReasonSpec(
-        REASON_WALK_OVER_MOVER_ENVELOPE, TEMPLATE_HARD_STOP, 0,
+    ReasonSpec(REASON_WALK_OVER_MOVER_ENVELOPE, TEMPLATE_HARD_STOP,
         'A measurement position is beyond the stated movement range. Move that position within the '
         'range.',
         own_action={"id": 'adjust_walk_positions', "label": 'Adjust the positions',
                     "href": '/sound/speaker/crossover/'},
     ),
-    REASON_WALK_LEVEL_POLICY_INVALID: ReasonSpec(
-        REASON_WALK_LEVEL_POLICY_INVALID, TEMPLATE_HARD_STOP, 0,
+    ReasonSpec(REASON_WALK_LEVEL_POLICY_INVALID, TEMPLATE_HARD_STOP,
         'Correct the measurement level settings before starting.',
         own_action={"id": 'correct_walk_levels', "label": 'Correct the level settings',
                     "href": '/sound/speaker/crossover/'},
     ),
-    REASON_VOLUME_RESTORE_DEFERRED: ReasonSpec(
-        REASON_VOLUME_RESTORE_DEFERRED, TEMPLATE_HARD_STOP, 0,
+    ReasonSpec(REASON_VOLUME_RESTORE_DEFERRED, TEMPLATE_HARD_STOP,
         'Measurement stopped because another volume claim is active.',
         own_action={"id": "new_measurement_session", "label": "Start a new measurement after playback settles",
                     "href": "/sound/speaker/crossover/"},
     ),
-    REASON_MEASURE_SPL_CALIBRATION_REQUIRED: ReasonSpec(
-        REASON_MEASURE_SPL_CALIBRATION_REQUIRED, TEMPLATE_HARD_STOP, 0,
+    ReasonSpec(REASON_MEASURE_SPL_CALIBRATION_REQUIRED, TEMPLATE_HARD_STOP,
         "JTS needs the measurement microphone's calibration to check the sound level. Your AI assistant registers it. "
         "Give your assistant the microphone's model and serial number, then measure again.",
         own_action={"id": 'register_mic_calibration', "label": 'Register microphone calibration',
                     "href": '/sound/speaker/crossover/'},
     ),
-    REASON_WALK_COMMISSIONING_STOP_UNSET: ReasonSpec(
-        REASON_WALK_COMMISSIONING_STOP_UNSET, TEMPLATE_HARD_STOP, 0,
+    ReasonSpec(REASON_WALK_COMMISSIONING_STOP_UNSET, TEMPLATE_HARD_STOP,
         'This speaker has no sound level stop set for measurements. Set the stop level in speaker '
         'setup before measuring.',
         own_action={"id": 'speaker_setup', "label": 'Set the measurement stop level',
                     "href": '/sound/speaker/'},
     ),
-    REASON_WALK_STIMULUS_NOT_ACCEPTED: ReasonSpec(
-        REASON_WALK_STIMULUS_NOT_ACCEPTED, TEMPLATE_HARD_STOP, 0,
+    ReasonSpec(REASON_WALK_STIMULUS_NOT_ACCEPTED, TEMPLATE_HARD_STOP,
         'The test signal does not fit this measurement plan. Choose a supported signal for its '
         'positions.',
         own_action={"id": 'correct_walk_stimulus', "label": 'Correct the test signal',
                     "href": '/sound/speaker/crossover/'},
     ),
-    REASON_WALK_OVER_CAPTURE_CAPACITY: ReasonSpec(
-        REASON_WALK_OVER_CAPTURE_CAPACITY, TEMPLATE_HARD_STOP, 0,
+    ReasonSpec(REASON_WALK_OVER_CAPTURE_CAPACITY, TEMPLATE_HARD_STOP,
         'This plan has more recordings than one session can hold. Split the positions across '
         'separate sessions.',
         own_action={"id": 'split_walk', "label": 'Split the measurement plan',
                     "href": '/sound/speaker/crossover/'},
     ),
-    REASON_WALK_BRANCH_PAIR_UNDECLARED: ReasonSpec(
-        REASON_WALK_BRANCH_PAIR_UNDECLARED, TEMPLATE_HARD_STOP, 0,
+    ReasonSpec(REASON_WALK_BRANCH_PAIR_UNDECLARED, TEMPLATE_HARD_STOP,
         'This measurement plays a driver output this speaker does not declare. Check the outputs '
         'in speaker setup, then measure again.',
         own_action={"id": 'speaker_setup', "label": 'Open speaker setup',
                     "href": '/sound/speaker/'},
     ),
-    REASON_WALK_LAYOUT_UNSUPPORTED_FOR_PER_DRIVER_PROGRAMS: ReasonSpec(
-        REASON_WALK_LAYOUT_UNSUPPORTED_FOR_PER_DRIVER_PROGRAMS, TEMPLATE_HARD_STOP, 0,
+    ReasonSpec(REASON_WALK_LAYOUT_UNSUPPORTED_FOR_PER_DRIVER_PROGRAMS, TEMPLATE_HARD_STOP,
         'This layout declares three driver roles: woofer, mid and tweeter. '
         'The measurement programs are not built for it yet.',
     ),
-    REASON_SPL_CEILING_EXCEEDED: ReasonSpec(
-        REASON_SPL_CEILING_EXCEEDED, TEMPLATE_HARD_STOP, 0,
+    ReasonSpec(REASON_SPL_CEILING_EXCEEDED, TEMPLATE_HARD_STOP,
         "The measurement stopped because the microphone heard a sound over this speaker's level stop. "
         "The sound may have come from the speaker or from the room. "
         "Wait for quiet, then measure again. If it stops again in a quiet room, report it.",
     ),
-    REASON_INTERNAL_ERROR: ReasonSpec(
-        REASON_INTERNAL_ERROR, TEMPLATE_FIX_AND_RETRY, 0,
+    ReasonSpec(REASON_INTERNAL_ERROR, TEMPLATE_SESSION_RESTART,
         "Something went wrong on the speaker during that measurement. "
         "Try again.",
     ),
-    REASON_COMPLETE_REQUESTED: ReasonSpec(
-        REASON_COMPLETE_REQUESTED, TEMPLATE_SESSION_RESTART, 0,
+    ReasonSpec(REASON_COMPLETE_REQUESTED, TEMPLATE_SESSION_RESTART,
         "Done was pressed before every spot was measured. "
         "To measure the rest, ask your AI assistant to start a new round.",
     ),
-    REASON_RETRIES_SPENT: ReasonSpec(
-        REASON_RETRIES_SPENT, TEMPLATE_SESSION_RESTART, 0,
+    ReasonSpec(REASON_RETRIES_SPENT, TEMPLATE_SESSION_RESTART,
         "The retakes for this position are used up. Start another run to measure it again.",
     ),
-    **{code: ReasonSpec(code, TEMPLATE_SESSION_RESTART, 0, message) for code, message in {
+    *(ReasonSpec(code, TEMPLATE_SESSION_RESTART, message) for code, message in {
         REASON_LEVEL_UNSOLVED: "No measuring level was found at this position, so no measurement was taken there.",
         REASON_NOT_REACHED: "The run stopped before JTS took this measurement.",
         "retry_gain_missing": "The retake has no test level to use.",
@@ -1124,63 +995,50 @@ REASON_REGISTRY: dict[str, ReasonSpec] = {
         "program_not_composed": "The speaker could not prepare the test signal.",
         "level_unreachable": "Even at its loudest allowed level, the speaker did not rise clearly above the room. "
                              "Check the driver's wiring and its amp, or quiet the room, then start over.",
-    }.items()},
-    REASON_APPLY_FAILED: _retriable_reason(
-        REASON_APPLY_FAILED, TEMPLATE_FIX_AND_RETRY, 1,
-        RetryableReasonCopy(
-            "JTS could not apply the measured crossover automatically.",
-            "Try again.",
-        ),
+    }.items()),
+    ReasonSpec(REASON_APPLY_FAILED, TEMPLATE_FIX_AND_RETRY,
+        "JTS could not apply the measured crossover automatically. Try again.",
     ),
-    REASON_USER_STOPPED: ReasonSpec(
-        REASON_USER_STOPPED, TEMPLATE_SESSION_RESTART, 0,
+    ReasonSpec(REASON_USER_STOPPED, TEMPLATE_SESSION_RESTART,
         "You stopped the measurement. Start over from this page when you're "
         "ready.",
     ),
-    REASON_ARM_HOST_STUCK: ReasonSpec(
-        REASON_ARM_HOST_STUCK, TEMPLATE_HARD_STOP, 0,
+    ReasonSpec(REASON_ARM_HOST_STUCK, TEMPLATE_HARD_STOP,
         "The arm host stopped the measurement because the executor made no progress. "
         "Check the run status and arm trail before starting another measurement.",
     ),
     # The isolation window's own codes (jasper.measurement_window.window), where the door holds voice strictly.
-    **{code: ReasonSpec(code, TEMPLATE_SESSION_RESTART, 0,
-                        "The voice assistant did not stay paused, so the measurement stopped before it played on. "
-                        "Try again.",
-                        own_action={"id": "measure_again", "label": "Measure again", "href": "/sound/speaker/crossover/"})
-       for code in ("voice_pause_failed", "voice_lease_lost")},
-    "voice_status_unavailable": ReasonSpec(
-        "voice_status_unavailable", TEMPLATE_SESSION_RESTART, 0,
+    *(ReasonSpec(code, TEMPLATE_SESSION_RESTART,
+                 "The voice assistant did not stay paused, so the measurement stopped before it played on. "
+                 "Try again.",
+                 own_action={"id": "measure_again", "label": "Measure again", "href": "/sound/speaker/crossover/"})
+      for code in ("voice_pause_failed", "voice_lease_lost")),
+    ReasonSpec("voice_status_unavailable", TEMPLATE_SESSION_RESTART,
         "The voice assistant is not answering, so the measurement cannot hold it quiet. Check the voice "
         "assistant, or try again after it starts.",
         own_action={"id": "check_voice", "label": "Check the voice assistant", "href": "/assistant/voice/"},
     ),
-    REASON_POSITION_HOLD_EXPIRED: ReasonSpec(
-        REASON_POSITION_HOLD_EXPIRED, TEMPLATE_SESSION_RESTART, 0,
+    ReasonSpec(REASON_POSITION_HOLD_EXPIRED, TEMPLATE_SESSION_RESTART,
         "Nothing reported the microphone reaching its next position, so the "
         "measurement stopped waiting. Start over from this page when every "
         "position can be confirmed as the microphone arrives.",
     ),
-    REASON_POSITION_TARGET_MISSING: ReasonSpec(
-        REASON_POSITION_TARGET_MISSING, TEMPLATE_SESSION_RESTART, 0,
+    ReasonSpec(REASON_POSITION_TARGET_MISSING, TEMPLATE_SESSION_RESTART,
         "This measurement did not say where the microphone should be, so it "
         "stopped rather than record an unknown position. Start over from this "
         "page.",
     ),
-    REASON_SESSION_CEILING_EXPIRED: ReasonSpec(
-        REASON_SESSION_CEILING_EXPIRED, TEMPLATE_SESSION_RESTART, 0,
+    ReasonSpec(REASON_SESSION_CEILING_EXPIRED, TEMPLATE_SESSION_RESTART,
         "The whole measurement ran out of time while it was still waiting for "
         "the microphone to reach a position. Start over from this page once "
         "the microphone can be moved through the walk more quickly.",
     ),
-    REASON_ANCHOR_TOO_QUIET: _retriable_reason(
-        REASON_ANCHOR_TOO_QUIET, TEMPLATE_FIX_AND_RETRY, 1,
-        RetryableReasonCopy(
-            "JTS heard the speaker, but the test tones were too quiet to line up.",
-            LOCATE_RETRY_ACTION,
-        ),
+    ReasonSpec(REASON_ANCHOR_TOO_QUIET, TEMPLATE_FIX_AND_RETRY,
+        f"JTS heard the speaker, but the test tones were too quiet to line up. {LOCATE_RETRY_ACTION}",
         capture_quality=True,
     ),
-}
+)
+REASON_REGISTRY: dict[str, ReasonSpec] = {spec.code: spec for spec in _REASONS}
 
 
 #: The call a ``jts-tune`` refusal names next, as the program and its words and why, for the codes whose default
@@ -1226,6 +1084,9 @@ _GEOMETRY_SET = SetupCall(
     f"{SEARCH_T_MAX_MS:g} ms with its band marked room_undeclared: the flags that declare it",
     "measure, from the floor, the speaker's acoustic-centre height and the microphone capsule's height, and the "
     "horizontal distance between them")
+#: What the rear stage needs beside the placement, for a call that names each missing flag.
+CABINET_SET = SetupCall((TUNE, "setup", "geometry", "set"), "the rear stage is computed from the cabinet",
+                        "measure the cabinet's outside width, height and depth, and its toe-in")
 SAVE_STARTING_TUNE = f"first finish the speaker on its {SPEAKER_SETUP_PAGE_PATH} page and save its starting tune there"
 _SAVE_STARTING_TUNE = SetupCall(
     (TUNE, "status"), "names the base a run can start from, or the page where the person saves the starting tune",
@@ -1277,9 +1138,6 @@ def reason_message(
     return spec.message
 
 
-NON_RETRIABLE_CODES = frozenset(
-    code for code, spec in REASON_REGISTRY.items() if spec.retry_budget == 0
-)
 CAPTURE_QUALITY_REFUSAL_CODES = frozenset(
     code for code, spec in REASON_REGISTRY.items() if spec.capture_quality
 )
@@ -1295,7 +1153,6 @@ class TakeVerdict:
     ok: bool
     fault: str | None = None
     evidence: dict[str, float | bool | str] = field(default_factory=dict)
-    capabilities: dict[str, bool] = field(default_factory=dict)
     next: TakeNext = "accept"
     # Absolute stimulus dBFS. Per-role targets are carried in evidence.
     next_gain_db: float | None = None

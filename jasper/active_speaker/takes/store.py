@@ -55,61 +55,29 @@ def _verify_candidate(
         raise RuntimeError("published measured candidate changed on exact readback")
 
 
-def _required(record: Mapping[str, Any], field: str) -> str:
-    value = str(record.get(field) or "")
-    if not value:
-        raise ValueError(
-            f"a banked {_discriminator(record)!r} record needs {field}"
-        )
-    return value
+def _take_path(capture_session_id: str, record: Mapping[str, Any]) -> str:
+    """``take_id`` is REQUIRED and never re-minted here: a geometry retake
+    reuses its position id, so two takes would collide on one path."""
+    take_id = str(record.get("take_id") or "")
+    if not take_id:
+        raise ValueError("a banked take needs take_id")
+    return f"{_round_dir(capture_session_id)}/positions/{take_id}.json"
 
 
+#: By a record's own ``kind``. A take names its MEASUREMENT kind; the store
+#: supplies its artifact kind.
 _ROUTES: dict[str, _Route] = {
     RUN_MANIFEST_KIND: _Route(
         lambda capture, _r: f"{_round_dir(capture)}/{RUN_MANIFEST_FILENAME}",
         enveloped=False, live=True,
     ),
-    # ``take_id`` is REQUIRED and never re-minted here: a geometry retake
-    # reuses its position id, so two takes would collide on one path.
-    POSITION_EVIDENCE_KIND: _Route(
-        lambda capture, r: (
-            f"{_round_dir(capture)}/positions/{_required(r, 'take_id')}.json"
-        ),
-        enveloped=True,
-    ),
+    **dict.fromkeys(MEASURE_KINDS, _Route(_take_path, enveloped=True)),
     CANDIDATE_KIND: _Route(
         lambda capture, _r: f"{_round_dir(capture)}/candidate.json",
         enveloped=False,
         verify=_verify_candidate,
     ),
 }
-
-
-def _measure_kind(record: Mapping[str, Any]) -> str | None:
-    """This record's MEASUREMENT kind under either spelling, or ``None``.
-
-    ``None`` means not a capture record; ``""`` means an unstated measurement kind.
-    """
-    kind = record.get("kind")
-    if isinstance(kind, str) and kind in MEASURE_KINDS:
-        return kind
-    if MEASURE_KIND_KEY in record:
-        return str(record.get(MEASURE_KIND_KEY) or "")
-    return None
-
-
-def _classify(record: Mapping[str, Any]) -> tuple[str | None, str]:
-    """This record's measurement kind, and the artifact kind that routes it. A
-    capture names its MEASUREMENT kind only; the artifact kind is the store's to
-    supply."""
-    measure = _measure_kind(record)
-    if measure is not None:
-        return measure, POSITION_EVIDENCE_KIND
-    return None, str(record.get("kind") or record.get("schema") or "")
-
-
-def _discriminator(record: Mapping[str, Any]) -> str:
-    return _classify(record)[1]
 
 
 @dataclass(frozen=True)
@@ -127,49 +95,27 @@ class BankedRecordStore:
 
     async def bank(self, record: Mapping[str, Any]) -> str:
         """Publish a raw record once, or atomically update the run manifest."""
-        measure, discriminator = _classify(record)
-        route = self._route(discriminator)
+        kind = str(record.get("kind") or "")
+        route = _ROUTES.get(kind)
+        if route is None:
+            raise ValueError(f"no banked artifact kind for record {kind!r}")
         relative = route.relative_path(self.capture_session_id, record)
-        payload = self._payload(record, route, discriminator, measure)
+        payload = self._enveloped(record) if route.enveloped else dict(record)
         size = await resilient_restore(asyncio.to_thread(self._publish, relative, payload, route))
-        log_event(logger, "active_speaker.record_banked", kind=discriminator, path=relative,
+        log_event(logger, "active_speaker.record_banked", kind=payload["kind"], path=relative,
                   live=route.live, bytes=size)
         return relative
 
-    def _route(self, discriminator: str) -> _Route:
-        route = _ROUTES.get(discriminator)
-        if route is None:
-            raise ValueError(
-                f"no banked artifact kind for record {discriminator!r}"
-            )
-        return route
-
-    def _payload(
-        self,
-        record: Mapping[str, Any],
-        route: _Route,
-        discriminator: str,
-        measure: str | None,
-    ) -> Mapping[str, Any]:
-        if not route.enveloped:
-            return dict(record)
+    def _enveloped(self, record: Mapping[str, Any]) -> dict[str, Any]:
         owned = [key for key in _ENVELOPE_KEYS if key in record]
         if owned:
-            raise ValueError(
-                f"a banked {discriminator!r} record must not carry "
-                f"{owned} — the store writes those and takes them back off"
-            )
-        payload = {
-            key: value for key, value in record.items()
-            if key not in ("kind", MEASURE_KIND_KEY)
-        }
-        if measure is not None:
-            payload[MEASURE_KIND_KEY] = measure
+            raise ValueError(f"a banked take must not carry {owned}: the store writes those")
         return {
+            **record,
             "schema_version": _SCHEMA_VERSION,
-            "kind": discriminator,
+            "kind": POSITION_EVIDENCE_KIND,
             "capture_session_id": self.capture_session_id,
-            **payload,
+            MEASURE_KIND_KEY: record["kind"],
         }
 
     def _publish(
@@ -178,7 +124,7 @@ class BankedRecordStore:
         if route.live:
             return self.evidence.write_live(relative, payload)
         artifact = self.evidence.publish_json_artifact(relative, payload)
-        if _measure_kind(payload) is not None and payload.get("wav_path"):
+        if route.enveloped and payload.get("wav_path"):
             record_artifact(
                 self.evidence.bundle_dir, artifact.relative_path,
                 kind=POSITION_EVIDENCE_KIND, dependencies=(str(payload["wav_path"]),),

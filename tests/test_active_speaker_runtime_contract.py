@@ -50,7 +50,10 @@ from jasper.active_speaker.graph.output_contract import (
     classify_output_contract,
 )
 from jasper.route.outputd_lane import OUTPUTD_ENDPOINT_GRAPH_CLASSIFICATIONS
-from jasper.active_speaker.graph.proof.flat import FLAT_PROGRAM_GRAPH_NOT_AUTHORIZED, FLAT_PROGRAM_GRAPH_PROTECTED_TWEETER, FLAT_PROGRAM_GRAPH_UNCONFIGURED, flat_program_graph_block
+from jasper.active_speaker.graph.proof.flat import (
+    FLAT_PROGRAM_GRAPH_NOT_AUTHORIZED, FLAT_PROGRAM_GRAPH_PROTECTED_TWEETER, FLAT_PROGRAM_GRAPH_UNCONFIGURED,
+    flat_program_graph_block,
+)
 from jasper.active_speaker.graph.proof.verdict import (
     GRAPH_APPROVED_ACTIVE_RUNTIME,
     GRAPH_DRIVER_DOMAIN_BASELINE,
@@ -2957,9 +2960,7 @@ def test_blocked_path_still_dedupes_topology_issues_when_parking_fails(
     def _too_narrow(*, output_count: int, topology_id: str) -> str:
         return real_emit(output_count=1, topology_id=topology_id)
 
-    monkeypatch.setattr(
-        emit_parked, "emit_active_speaker_parked_config", _too_narrow
-    )
+    monkeypatch.setattr(apply_select, "emit_active_speaker_parked_config", _too_narrow)
 
     broken = _topology_with_unmuted_tweeter()
     decision = safe_graph_for_current_topology(

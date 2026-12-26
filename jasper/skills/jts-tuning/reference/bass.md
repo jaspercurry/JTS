@@ -44,6 +44,9 @@ choose the bass target before you accept a room fit.
 `jts-tune fit bass --round <id>` prints the price list. Pick the target with
 the person (how deep against how loud) and the threshold from the recipe
 below. Distrust a seat-fit source when the spread is wide or a Q is high.
+`source.unfitted` names the takes that the median leaves out. One with
+`at_bound: ["source_q"]` has a Q outside the range that the transform is
+fitted in: do not trust the seat median then.
 A `delta_highpass_hz` nearer the target drives the cone less below 20 Hz, at
 a little depth. Lower `detector_lowpass_hz` only where the chain already cuts
 above it.

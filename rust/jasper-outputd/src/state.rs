@@ -11,22 +11,22 @@
 mod snapshot;
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 
-use crate::aec_clock::SroEstimator;
 use crate::alsa_backend::{IoCounters, NegotiatedPcm};
-use crate::config::Config;
+use crate::chip_ref_stats::{ChipRefStats, ChipRefWrite};
+use crate::config::{Config, ContentSource};
 use crate::dac_content::DacContentMetrics;
-use crate::tts::TtsMetrics;
 use crate::types::SampleFormat;
 use jasper_daemon::json::{round_to, NEVER_MS};
 use jasper_daemon::uds::{CommandLimits, UdsCommandServer};
 use jasper_daemon::Heartbeat;
 use jasper_ring::RingMetrics;
+use jasper_tts_protocol::metrics::TtsMetrics;
 use serde_json::json;
 
 /// What one control exchange may cost outputd's single server thread. The longest
@@ -35,87 +35,9 @@ const COMMAND_LIMITS: CommandLimits = CommandLimits {
     max_command_bytes: 256,
     read_timeout: Duration::from_secs(2),
 };
-const OPTIONAL_U64_NONE: u64 = u64::MAX;
+pub(crate) const OPTIONAL_U64_NONE: u64 = u64::MAX;
 const DAC_CONTENT_TRIM_DB_MIN_TENTHS: i32 = -240;
 const DAC_CONTENT_TRIM_DB_MAX_TENTHS: i32 = 0;
-
-#[derive(Debug, Clone, Copy, Default)]
-pub struct ChipRefWrite {
-    pub frames_written: u64,
-    pub delay_frames: Option<u64>,
-    pub reference_sequence: u64,
-    pub underruns: u64,
-    pub xruns: u64,
-    pub recoveries: u64,
-    pub write_failed: bool,
-}
-
-/// How many of the chip-reference writer's most recent completed writes STATUS reports
-/// under `reference_outputs.chip_ref_writer.recent_writes`.
-///
-/// The reader, `jasper-aec-init`, needs a RUN of per-write `snd_pcm_delay` readings to
-/// resolve `SYS_DELAY = K - median(live queue)`. It cannot get that run by polling:
-/// this server is one thread that answers one command per connection. 256 entries cover
-/// 0.68 s at one write per 128-frame period (375 writes/s), against a poll every 0.25
-/// s. A reader that falls further behind thins its window rather than corrupting it. A
-/// fixed array (256 x 32 B = 8 KiB), because outputd runs under `mlockall` and must not
-/// grow at runtime.
-pub const CHIP_REF_RECENT_WRITES: usize = 256;
-
-/// One completed chip-reference write. Raw observations only: `jasper-aec-init` owns
-/// every acceptance rule over them.
-#[derive(Debug, Clone, Copy)]
-struct ChipRefObservation {
-    /// outputd uptime at write completion; published as an age.
-    uptime_ms: u64,
-    /// `snd_pcm_delay` read when this write returned.
-    delay_frames: u64,
-    /// Cumulative `frames_written` AFTER this write: strictly increasing, so it
-    /// identifies the observation.
-    frames_written: u64,
-    /// The mix period this write carried.
-    reference_sequence: u64,
-}
-
-/// Bounded ring of the most recent [`ChipRefObservation`]s, oldest first.
-struct ChipRefWriteRing {
-    entries: [ChipRefObservation; CHIP_REF_RECENT_WRITES],
-    len: usize,
-    next: usize,
-}
-
-impl ChipRefWriteRing {
-    fn new() -> Self {
-        Self {
-            entries: [ChipRefObservation {
-                uptime_ms: 0,
-                delay_frames: 0,
-                frames_written: 0,
-                reference_sequence: OPTIONAL_U64_NONE,
-            }; CHIP_REF_RECENT_WRITES],
-            len: 0,
-            next: 0,
-        }
-    }
-
-    fn push(&mut self, observation: ChipRefObservation) {
-        self.entries[self.next] = observation;
-        self.next = (self.next + 1) % CHIP_REF_RECENT_WRITES;
-        if self.len < CHIP_REF_RECENT_WRITES {
-            self.len += 1;
-        }
-    }
-
-    /// Append the ring oldest-first. `out` must already own its capacity: this
-    /// runs under the ring lock, and the writer thread must never wait on the
-    /// state thread's heap allocator.
-    fn copy_into(&self, out: &mut Vec<ChipRefObservation>) {
-        let start = (self.next + CHIP_REF_RECENT_WRITES - self.len) % CHIP_REF_RECENT_WRITES;
-        for offset in 0..self.len {
-            out.push(self.entries[(start + offset) % CHIP_REF_RECENT_WRITES]);
-        }
-    }
-}
 
 /// A gauge block the audio thread publishes once per period. It only ever
 /// `try_lock`s: a publish that meets a STATUS read is dropped, and the next
@@ -144,7 +66,6 @@ pub struct OutputdState {
     /// The DECLARED content-hop channel count (`Config::content_channels`): what
     /// `shm_ring.channels` reports before the reader attaches.
     declared_content_channels: u64,
-    dac_pcm: String,
     /// The registry-DECLARED format of the final hardware edge. `dac.format` reports it
     /// only UNTIL outputd opens an edge of its own; the fake backend never does.
     declared_dac_format: String,
@@ -161,13 +82,9 @@ pub struct OutputdState {
     // so a full send buffer drops the period, and only this count shows the hole
     // (#3509).
     reference_udp_dropped_count: AtomicU64,
-    sample_rate: AtomicU64,
-    content_period_frames: AtomicU64,
     dac_period_frames: AtomicU64,
-    content_buffer_frames: AtomicU64,
     dac_buffer_frames: AtomicU64,
-    // Some iff the content source is the central ring.
-    shm_ring_path: Option<String>,
+    content_source: ContentSource,
     shm_ring: GaugeCell<RingMetrics>,
     /// The attached ring's wire (format, channels), from the reader via
     /// [`Self::mark_shm_ring_wire`]. ONE cell, so a snapshot never mixes an attached
@@ -178,56 +95,15 @@ pub struct OutputdState {
     /// served before `run_alsa` builds the reader, and the fake backend never builds
     /// one.
     shm_ring_wire: OnceLock<(&'static str, u64)>,
-    /// The armed round-trip lane's ring path. `None` = solo.
-    dac_content_lane: Option<String>,
-    dac_content_channel: String,
     dac_content_trim_db_tenths: AtomicI32,
-    dac_content_trim_gain_bits: AtomicU32,
     dac_content: GaugeCell<DacContentMetrics>,
-    chip_ref_sample_rate: AtomicU64,
-    chip_ref_period_frames: AtomicU64,
-    chip_ref_buffer_frames: AtomicU64,
     dac_snd_pcm_delay_frames: AtomicU64,
     dac_snd_pcm_delay_sample_ms: AtomicU64,
-    chip_ref_queue_depth_periods: AtomicU64,
-    chip_ref_queued_frames: AtomicU64,
-    chip_ref_frames_written: AtomicU64,
-    chip_ref_snd_pcm_delay_frames: AtomicU64,
-    chip_ref_snd_pcm_delay_sample_ms: AtomicU64,
-    chip_ref_write_underrun_count: AtomicU64,
-    chip_ref_write_xrun_count: AtomicU64,
-    chip_ref_write_recovery_count: AtomicU64,
-    chip_ref_write_error_count: AtomicU64,
-    chip_ref_writer_active: AtomicBool,
-    chip_ref_terminal_failure: AtomicBool,
-    chip_ref_open_error_count: AtomicU64,
-    chip_ref_retry_count: AtomicU64,
-    chip_ref_dropped_unavailable_periods: AtomicU64,
-    chip_ref_dropped_full_periods: AtomicU64,
-    chip_ref_dropped_disconnected_periods: AtomicU64,
-    chip_ref_last_write_ms: AtomicU64,
-    chip_ref_last_enqueued_reference_sequence: AtomicU64,
-    chip_ref_last_written_reference_sequence: AtomicU64,
-    // Pushed once per completed write, 375 Hz at a 128-frame period. The chip-ref
-    // writer is a real-time thread and the state server is not, so the writer only ever
-    // `try_lock`s this and `sro_estimator`, and counts what it skipped.
-    chip_ref_writes: Mutex<ChipRefWriteRing>,
-    chip_ref_writes_lock_skips: AtomicU64,
-    // Observe-only drift estimate, ticked from `mark_chip_ref_write`, where the
-    // chip-ref delay is freshly sampled.
-    sro_estimator: Mutex<SroEstimator>,
-    sro_estimator_lock_skips: AtomicU64,
-    // `chip_ref_frames_written` at the last estimator feed; decimates the per-write
-    // ticks to ~1 Hz.
-    sro_last_fed_chip_ref_frames: AtomicU64,
-    content_frames_read: AtomicU64,
-    content_empty_period_count: AtomicU64,
+    pub chip_ref: ChipRefStats,
     // The live source's CURRENT run of zero-filled periods and the `ContentFill`
     // verdict on it; the cumulative counters cannot say "right now" (#3458).
     content_consecutive_empty_periods: AtomicU64,
     content_deaf: AtomicBool,
-    content_partial_period_count: AtomicU64,
-    content_eagain_count: AtomicU64,
     dac_frames_written: AtomicU64,
     dac_xrun_count: AtomicU64,
     last_dac_xrun_ms: AtomicU64,
@@ -238,7 +114,7 @@ pub struct OutputdState {
     heartbeat: Arc<Heartbeat>,
     // Set once at startup when the bonded member's socket env is configured; a STATUS
     // read before that reports enabled:false.
-    tts: OnceLock<(String, TtsMetrics)>,
+    tts: OnceLock<(String, Arc<TtsMetrics>)>,
 }
 
 fn trim_db_tenths(trim_db: f32) -> i32 {
@@ -260,16 +136,6 @@ fn validate_trim_db_tenths(trim_db: f32) -> Result<i32> {
     Ok(tenths)
 }
 
-fn trim_gain_bits(trim_db_tenths: i32) -> u32 {
-    let trim_db = trim_db_tenths as f32 / 10.0;
-    let gain = if trim_db < 0.0 {
-        10f32.powf(trim_db / 20.0)
-    } else {
-        1.0
-    };
-    gain.to_bits()
-}
-
 impl OutputdState {
     pub fn latch_sched_policy(&self, policy: String) {
         let _ = self.sched_policy.set(policy);
@@ -286,7 +152,6 @@ impl OutputdState {
             backend: config.backend.as_str().to_string(),
             sched_policy: OnceLock::new(),
             declared_content_channels: u64::from(config.content_channels),
-            dac_pcm: config.dac_pcm.clone(),
             declared_dac_format: config.declared_dac_format.as_str().to_string(),
             negotiated_dac_format: OnceLock::new(),
             negotiated_dac_channels: OnceLock::new(),
@@ -295,62 +160,22 @@ impl OutputdState {
             reference_udp_active: AtomicBool::new(false),
             reference_udp_error_count: AtomicU64::new(0),
             reference_udp_dropped_count: AtomicU64::new(0),
-            sample_rate: AtomicU64::new(config.sample_rate as u64),
-            content_period_frames: AtomicU64::new(config.period_frames as u64),
             dac_period_frames: AtomicU64::new(config.period_frames as u64),
-            // The period, as `set_negotiated` installs at open: outputd opens no
-            // content PCM (ADR-0100). The real depth is `content.ring.capacity_frames`.
-            content_buffer_frames: AtomicU64::new(config.period_frames as u64),
             dac_buffer_frames: AtomicU64::new(config.dac_buffer_frames as u64),
-            shm_ring_path: config.shm_ring.clone(),
+            content_source: config.content_source.clone(),
             shm_ring: GaugeCell(Mutex::new(RingMetrics {
                 n_slots: jasper_ring::RING_SLOTS,
                 slot_frames: config.period_frames,
                 ..Default::default()
             })),
             shm_ring_wire: OnceLock::new(),
-            dac_content_lane: config.dac_content_ring.clone(),
-            dac_content_channel: config.dac_content_channel.as_str().to_string(),
             dac_content_trim_db_tenths: AtomicI32::new(trim_db_tenths(config.dac_content_trim_db)),
-            dac_content_trim_gain_bits: AtomicU32::new(trim_gain_bits(trim_db_tenths(
-                config.dac_content_trim_db,
-            ))),
             dac_content: GaugeCell::default(),
-            chip_ref_sample_rate: AtomicU64::new(config.chip_ref_sample_rate as u64),
-            chip_ref_period_frames: AtomicU64::new(config.chip_ref_period_frames as u64),
-            chip_ref_buffer_frames: AtomicU64::new(config.chip_ref_buffer_frames as u64),
             dac_snd_pcm_delay_frames: AtomicU64::new(OPTIONAL_U64_NONE),
             dac_snd_pcm_delay_sample_ms: AtomicU64::new(NEVER_MS),
-            chip_ref_queue_depth_periods: AtomicU64::new(0),
-            chip_ref_queued_frames: AtomicU64::new(0),
-            chip_ref_frames_written: AtomicU64::new(0),
-            chip_ref_snd_pcm_delay_frames: AtomicU64::new(OPTIONAL_U64_NONE),
-            chip_ref_snd_pcm_delay_sample_ms: AtomicU64::new(NEVER_MS),
-            chip_ref_write_underrun_count: AtomicU64::new(0),
-            chip_ref_write_xrun_count: AtomicU64::new(0),
-            chip_ref_write_recovery_count: AtomicU64::new(0),
-            chip_ref_write_error_count: AtomicU64::new(0),
-            chip_ref_writer_active: AtomicBool::new(false),
-            chip_ref_terminal_failure: AtomicBool::new(false),
-            chip_ref_open_error_count: AtomicU64::new(0),
-            chip_ref_retry_count: AtomicU64::new(0),
-            chip_ref_dropped_unavailable_periods: AtomicU64::new(0),
-            chip_ref_dropped_full_periods: AtomicU64::new(0),
-            chip_ref_dropped_disconnected_periods: AtomicU64::new(0),
-            chip_ref_last_write_ms: AtomicU64::new(NEVER_MS),
-            chip_ref_last_enqueued_reference_sequence: AtomicU64::new(OPTIONAL_U64_NONE),
-            chip_ref_last_written_reference_sequence: AtomicU64::new(OPTIONAL_U64_NONE),
-            chip_ref_writes: Mutex::new(ChipRefWriteRing::new()),
-            chip_ref_writes_lock_skips: AtomicU64::new(0),
-            sro_estimator: Mutex::new(SroEstimator::new()),
-            sro_estimator_lock_skips: AtomicU64::new(0),
-            sro_last_fed_chip_ref_frames: AtomicU64::new(0),
-            content_frames_read: AtomicU64::new(0),
-            content_empty_period_count: AtomicU64::new(0),
+            chip_ref: ChipRefStats::new(),
             content_consecutive_empty_periods: AtomicU64::new(0),
             content_deaf: AtomicBool::new(false),
-            content_partial_period_count: AtomicU64::new(0),
-            content_eagain_count: AtomicU64::new(0),
             dac_frames_written: AtomicU64::new(0),
             dac_xrun_count: AtomicU64::new(0),
             last_dac_xrun_ms: AtomicU64::new(NEVER_MS),
@@ -362,12 +187,8 @@ impl OutputdState {
         }
     }
 
-    pub fn set_tts(&self, socket: String, metrics: TtsMetrics) {
+    pub fn set_tts(&self, socket: String, metrics: Arc<TtsMetrics>) {
         let _ = self.tts.set((socket, metrics));
-    }
-
-    pub fn dac_content_trim_gain(&self) -> f32 {
-        f32::from_bits(self.dac_content_trim_gain_bits.load(Ordering::Relaxed))
     }
 
     pub fn dac_content_trim_db(&self) -> f32 {
@@ -375,26 +196,18 @@ impl OutputdState {
     }
 
     pub fn set_dac_content_trim_db(&self, trim_db: f32) -> Result<f32> {
-        if self.dac_content_lane.is_none() {
+        if !matches!(self.content_source, ContentSource::DacContent(_)) {
             anyhow::bail!("dac_content lane is not enabled");
         }
         let tenths = validate_trim_db_tenths(trim_db)?;
         self.dac_content_trim_db_tenths
             .store(tenths, Ordering::Relaxed);
-        self.dac_content_trim_gain_bits
-            .store(trim_gain_bits(tenths), Ordering::Relaxed);
         Ok(tenths as f32 / 10.0)
     }
 
-    pub fn set_negotiated(&self, content: NegotiatedPcm, dac: NegotiatedPcm) {
-        self.sample_rate
-            .store(dac.sample_rate as u64, Ordering::Relaxed);
-        self.content_period_frames
-            .store(content.period_frames as u64, Ordering::Relaxed);
+    pub fn set_negotiated(&self, dac: NegotiatedPcm) {
         self.dac_period_frames
             .store(dac.period_frames as u64, Ordering::Relaxed);
-        self.content_buffer_frames
-            .store(content.buffer_frames as u64, Ordering::Relaxed);
         self.dac_buffer_frames
             .store(dac.buffer_frames as u64, Ordering::Relaxed);
     }
@@ -411,14 +224,6 @@ impl OutputdState {
 
     pub fn mark_period(&self, counters: IoCounters, reference_sequence: u64, clipped_samples: u32) {
         let uptime_ms = self.uptime_ms();
-        self.content_frames_read
-            .store(counters.content_frames_read, Ordering::Relaxed);
-        self.content_empty_period_count
-            .store(counters.content_empty_period_count, Ordering::Relaxed);
-        self.content_partial_period_count
-            .store(counters.content_partial_period_count, Ordering::Relaxed);
-        self.content_eagain_count
-            .store(counters.content_eagain_count, Ordering::Relaxed);
         self.dac_frames_written
             .store(counters.dac_frames_written, Ordering::Relaxed);
         let previous_dac_xruns = self
@@ -458,33 +263,6 @@ impl OutputdState {
             .store(uptime_ms, Ordering::Relaxed);
     }
 
-    pub fn mark_chip_ref_queue_admitted(&self, frames: u64) {
-        self.chip_ref_queue_depth_periods
-            .fetch_add(1, Ordering::Relaxed);
-        self.chip_ref_queued_frames
-            .fetch_add(frames, Ordering::Relaxed);
-    }
-
-    pub fn mark_chip_ref_enqueued(&self, reference_sequence: u64) {
-        self.chip_ref_last_enqueued_reference_sequence
-            .store(reference_sequence, Ordering::Relaxed);
-    }
-
-    pub fn mark_chip_ref_dequeued(&self, frames: u64) {
-        subtract_saturating(&self.chip_ref_queue_depth_periods, 1);
-        subtract_saturating(&self.chip_ref_queued_frames, frames);
-    }
-
-    pub fn mark_chip_ref_dropped_full(&self) {
-        self.chip_ref_dropped_full_periods
-            .fetch_add(1, Ordering::Relaxed);
-    }
-
-    pub fn mark_chip_ref_dropped_disconnected(&self) {
-        self.chip_ref_dropped_disconnected_periods
-            .fetch_add(1, Ordering::Relaxed);
-    }
-
     pub fn mark_reference_udp_active(&self, active: bool) {
         self.reference_udp_active.store(active, Ordering::Relaxed);
     }
@@ -502,127 +280,18 @@ impl OutputdState {
             .fetch_add(1, Ordering::Relaxed);
     }
 
-    pub fn mark_chip_ref_writer_active(&self, active: bool) {
-        self.chip_ref_writer_active.store(active, Ordering::Relaxed);
-        if active {
-            self.chip_ref_terminal_failure
-                .store(false, Ordering::Relaxed);
-        }
+    /// Called once per completed chip-reference write, on its writer thread.
+    pub fn mark_chip_ref_write(&self, write: ChipRefWrite) {
+        self.chip_ref.mark_write(
+            write,
+            self.uptime_ms(),
+            self.dac_frames_written.load(Ordering::Relaxed),
+            self.dac_delay_frames(),
+        );
     }
 
-    pub fn mark_chip_ref_terminal_failure(&self) {
-        self.chip_ref_writer_active.store(false, Ordering::Relaxed);
-        self.chip_ref_terminal_failure
-            .store(true, Ordering::Relaxed);
-    }
-
-    pub fn mark_chip_ref_open_error(&self) {
-        self.chip_ref_writer_active.store(false, Ordering::Relaxed);
-        self.chip_ref_open_error_count
-            .fetch_add(1, Ordering::Relaxed);
-    }
-
-    pub fn mark_chip_ref_retry(&self) {
-        self.chip_ref_retry_count.fetch_add(1, Ordering::Relaxed);
-    }
-
-    pub fn mark_chip_ref_dropped_unavailable(&self) {
-        self.chip_ref_dropped_unavailable_periods
-            .fetch_add(1, Ordering::Relaxed);
-    }
-
-    pub fn mark_chip_ref_write(&self, event: ChipRefWrite) {
-        let ChipRefWrite {
-            frames_written,
-            delay_frames,
-            reference_sequence,
-            underruns,
-            xruns,
-            recoveries,
-            write_failed,
-        } = event;
-        if frames_written > 0 {
-            let uptime_ms = self.uptime_ms();
-            self.chip_ref_frames_written
-                .fetch_add(frames_written, Ordering::Relaxed);
-            self.chip_ref_last_write_ms
-                .store(uptime_ms, Ordering::Relaxed);
-            self.chip_ref_last_written_reference_sequence
-                .store(reference_sequence, Ordering::Relaxed);
-            if let Some(delay_frames) = delay_frames {
-                self.chip_ref_snd_pcm_delay_frames
-                    .store(delay_frames, Ordering::Relaxed);
-                self.chip_ref_snd_pcm_delay_sample_ms
-                    .store(uptime_ms, Ordering::Relaxed);
-                // A write without a delay reading carries no observation. A STATUS read
-                // holding the ring costs this one observation, never a wait.
-                match self.chip_ref_writes.try_lock() {
-                    Ok(mut ring) => ring.push(ChipRefObservation {
-                        uptime_ms,
-                        delay_frames,
-                        frames_written: self.chip_ref_frames_written.load(Ordering::Relaxed),
-                        reference_sequence,
-                    }),
-                    Err(_) => {
-                        self.chip_ref_writes_lock_skips
-                            .fetch_add(1, Ordering::Relaxed);
-                    }
-                }
-                // Pair the fresh chip-ref count, which includes this write, with the
-                // most recent DAC snapshot.
-                let dac_written = self.dac_frames_written.load(Ordering::Relaxed);
-                let dac_delay =
-                    unpack_optional_u64(self.dac_snd_pcm_delay_frames.load(Ordering::Relaxed));
-                let chip_ref_written = self.chip_ref_frames_written.load(Ordering::Relaxed);
-                let chip_ref_rate = self.chip_ref_sample_rate.load(Ordering::Relaxed) as u32;
-                // Without a DAC delay sample the pair is incomplete.
-                if let Some(dac_delay) = dac_delay {
-                    // Feed the estimator at the ~1 Hz its window is tuned for: faster
-                    // feeds shrink its slope baseline until `snd_pcm_delay` jitter
-                    // swamps the ppm estimate. Only the chip-ref writer thread runs
-                    // this gate, so it needs no compare-and-swap. A STATUS read holding
-                    // the estimator defers the sample to the next write: `sro_last_fed`
-                    // only advances on a feed.
-                    let interval = u64::from(chip_ref_rate.max(1));
-                    let last_fed = self.sro_last_fed_chip_ref_frames.load(Ordering::Relaxed);
-                    if chip_ref_written.saturating_sub(last_fed) >= interval {
-                        match self.sro_estimator.try_lock() {
-                            Ok(mut est) => {
-                                self.sro_last_fed_chip_ref_frames
-                                    .store(chip_ref_written, Ordering::Relaxed);
-                                est.update(
-                                    dac_written,
-                                    dac_delay,
-                                    chip_ref_written,
-                                    delay_frames,
-                                    chip_ref_rate,
-                                );
-                            }
-                            Err(_) => {
-                                self.sro_estimator_lock_skips
-                                    .fetch_add(1, Ordering::Relaxed);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        if underruns > 0 {
-            self.chip_ref_write_underrun_count
-                .fetch_add(underruns, Ordering::Relaxed);
-        }
-        if xruns > 0 {
-            self.chip_ref_write_xrun_count
-                .fetch_add(xruns, Ordering::Relaxed);
-        }
-        if recoveries > 0 {
-            self.chip_ref_write_recovery_count
-                .fetch_add(recoveries, Ordering::Relaxed);
-        }
-        if write_failed {
-            self.chip_ref_write_error_count
-                .fetch_add(1, Ordering::Relaxed);
-        }
+    fn dac_delay_frames(&self) -> Option<u64> {
+        unpack_optional_u64(self.dac_snd_pcm_delay_frames.load(Ordering::Relaxed))
     }
 
     pub fn mark_dac_content(&self, metrics: DacContentMetrics) {
@@ -699,7 +368,7 @@ impl StateServer {
     }
 }
 
-fn unpack_optional_u64(value: u64) -> Option<u64> {
+pub(crate) fn unpack_optional_u64(value: u64) -> Option<u64> {
     if value == OPTIONAL_U64_NONE {
         None
     } else {
@@ -707,18 +376,9 @@ fn unpack_optional_u64(value: u64) -> Option<u64> {
     }
 }
 
-/// Milliseconds at three decimals, `None` while the sample rate is unknown.
-fn frames_to_ms_opt(frames: Option<u64>, sample_rate: u64) -> Option<f64> {
-    if sample_rate == 0 {
-        return None;
-    }
-    frames.map(|frames| round_to(frames as f64 * 1000.0 / sample_rate as f64, 3))
-}
-
-fn subtract_saturating(value: &AtomicU64, delta: u64) {
-    let _ = value.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
-        Some(current.saturating_sub(delta))
-    });
+/// Milliseconds at three decimals.
+pub(crate) fn frames_to_ms(frames: u64, sample_rate: u32) -> f64 {
+    round_to(frames as f64 * 1000.0 / f64::from(sample_rate), 3)
 }
 
 fn rate_per_hour(count: u64, uptime_ms: u64) -> f64 {
@@ -731,33 +391,24 @@ fn rate_per_hour(count: u64, uptime_ms: u64) -> f64 {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::config::{BackendMode, Config};
+    use crate::config::{BackendMode, DEFAULT_ACTIVE_SHM_RING_PATH, DEFAULT_SHM_RING_PATH};
+    use crate::dac_content::ChannelPick;
     use serde_json::Value;
 
     pub(crate) fn test_config() -> Config {
         Config {
             backend: BackendMode::Alsa,
             content_channels: 2,
-            dac_pcm: "outputd_dac".to_string(),
             declared_dac_format: SampleFormat::S16Le,
-            sample_rate: 48_000,
             period_frames: 1024,
             dac_buffer_frames: 3072,
-            // Left UNATTACHED so the default-off blocks below are reachable.
-            shm_ring: None,
+            content_source: ContentSource::Ring(DEFAULT_SHM_RING_PATH.to_string()),
             chip_ref_pcm: None,
-            chip_ref_sample_rate: 16_000,
-            chip_ref_period_frames: crate::config::CHIP_REF_PERIOD_FRAMES,
-            chip_ref_buffer_frames: crate::config::CHIP_REF_BUFFER_FRAMES,
             reference_udp_target: None,
             control_socket_path: None,
-            dac_content_ring: None,
-            dac_content_channel: crate::dac_content::ChannelPick::Stereo,
             dac_content_trim_db: 0.0,
             tts_socket_path: None,
             tts_program_duck_db: -25.0,
-            active_lane: false,
-            ring_active_endpoint: false,
         }
     }
 
@@ -805,7 +456,6 @@ pub(crate) mod tests {
     fn negotiated_dac_channels_leave_the_ring_at_the_lane_width() {
         let state = OutputdState::new(&Config {
             content_channels: 3,
-            shm_ring: Some("/dev/shm/jts-ring/active-content.ring".to_string()),
             ..test_config()
         });
         let before = status(&state);
@@ -828,20 +478,14 @@ pub(crate) mod tests {
         for cfg in [
             test_config(),
             Config {
-                shm_ring: Some("/dev/shm/jts-ring/content.ring".to_string()),
-                ..test_config()
-            },
-            Config {
-                dac_content_ring: Some("/dev/shm/jts-ring/dac-content.ring".to_string()),
-                dac_content_channel: crate::dac_content::ChannelPick::Right,
+                content_source: ContentSource::DacContent(ChannelPick::Right),
                 dac_content_trim_db: -3.5,
                 ..test_config()
             },
             Config {
-                shm_ring: Some("/dev/shm/jts-ring/active-content.ring".to_string()),
+                content_source: ContentSource::Ring(DEFAULT_ACTIVE_SHM_RING_PATH.to_string()),
                 chip_ref_pcm: Some("hw:CARD=Array,DEV=0".to_string()),
                 reference_udp_target: Some("127.0.0.1:18200".to_string()),
-                ring_active_endpoint: true,
                 content_channels: 4,
                 ..test_config()
             },
@@ -853,11 +497,7 @@ pub(crate) mod tests {
             state.set_dac_channels(4);
             state.mark_period(
                 IoCounters {
-                    content_frames_read: 8192,
                     dac_frames_written: 12288,
-                    content_empty_period_count: 3,
-                    content_partial_period_count: 5,
-                    content_eagain_count: 7,
                     dac_xrun_count: 13,
                 },
                 41,
@@ -885,17 +525,23 @@ pub(crate) mod tests {
                 serving_fifo: true,
                 fifo_periods: 23,
             });
-            let metrics = TtsMetrics::new(96_000);
-            metrics.pending_frames.store(123, Ordering::Relaxed);
-            metrics.flushed_frames.store(7, Ordering::Relaxed);
+            let metrics = Arc::new(TtsMetrics::new(96_000));
+            for (counter, value) in [
+                (&metrics.pending_frames, 123),
+                (&metrics.max_pending_frames, 123),
+                (&metrics.flush_requests, 1),
+                (&metrics.flushed_frames, 7),
+            ] {
+                counter.store(value, Ordering::Relaxed);
+            }
             state.set_tts("/run/jasper-outputd/tts.sock".to_string(), metrics);
             state.mark_reference_udp_active(true);
             state.mark_reference_udp_dropped();
-            state.mark_chip_ref_queue_admitted(320);
-            state.mark_chip_ref_enqueued(41);
-            state.mark_chip_ref_dropped_full();
-            state.mark_chip_ref_dropped_disconnected();
-            state.mark_chip_ref_write(ChipRefWrite {
+            state.chip_ref.mark_queue_admitted(320);
+            state.chip_ref.mark_enqueued(41);
+            state.chip_ref.mark_dropped_full();
+            state.chip_ref.mark_dropped_disconnected();
+            let write = ChipRefWrite {
                 frames_written: 640,
                 delay_frames: Some(83),
                 reference_sequence: 37,
@@ -903,35 +549,25 @@ pub(crate) mod tests {
                 xruns: 5,
                 recoveries: 7,
                 write_failed: false,
-            });
-            for timestamp in [
-                &state.last_dac_xrun_ms,
-                &state.dac_snd_pcm_delay_sample_ms,
-                &state.chip_ref_snd_pcm_delay_sample_ms,
-                &state.chip_ref_last_write_ms,
-            ] {
+            };
+            state.chip_ref.mark_write(write, 119_000, 12288, Some(257));
+            for timestamp in [&state.last_dac_xrun_ms, &state.dac_snd_pcm_delay_sample_ms] {
                 timestamp.store(119_000, Ordering::Relaxed);
             }
             state
                 .heartbeat()
                 .record_progress_at(Duration::from_millis(119_000));
+            capture(&state);
+            state.chip_ref.mark_open_error();
+            state.chip_ref.mark_retry();
+            capture(&state);
+            state.chip_ref.mark_terminal_failure();
+            capture(&state);
+            state.chip_ref.mark_writer_active(true);
             {
-                let mut ring = state.chip_ref_writes.lock().unwrap();
-                for entry in &mut ring.entries {
-                    entry.uptime_ms = 119_000;
-                }
-            }
-            capture(&state);
-            state.mark_chip_ref_open_error();
-            state.mark_chip_ref_retry();
-            capture(&state);
-            state.mark_chip_ref_terminal_failure();
-            capture(&state);
-            state.mark_chip_ref_writer_active(true);
-            {
-                let mut estimator = state.sro_estimator.lock().unwrap();
+                let mut estimator = state.chip_ref.sro_estimator.lock().unwrap();
                 for step in 1..=40u64 {
-                    estimator.update(step * 48_000, 257, step * 16_000, 83, 16_000);
+                    estimator.update(step * 48_000, 257, step * 16_000, 83);
                 }
             }
             capture(&state);
@@ -949,44 +585,6 @@ pub(crate) mod tests {
         assert_eq!(derived, include_str!("../status-contract.json"));
     }
 
-    /// The real-time chip-ref writer never waits on a lock a /state read holds:
-    /// it skips that update, counts it, and the next write feeds the estimator.
-    #[test]
-    fn a_held_status_lock_costs_the_chip_ref_writer_a_counted_skip_not_a_wait() {
-        let state = OutputdState::new(&test_config());
-        state.mark_dac_delay(257);
-        let write = ChipRefWrite {
-            frames_written: 16_000,
-            delay_frames: Some(83),
-            reference_sequence: 1,
-            underruns: 0,
-            xruns: 0,
-            recoveries: 0,
-            write_failed: false,
-        };
-        {
-            let _ring = state.chip_ref_writes.lock().unwrap();
-            let _estimator = state.sro_estimator.lock().unwrap();
-            state.mark_chip_ref_write(write);
-        }
-        let skips = status(&state)["rt_lock_skips"].clone();
-        assert_eq!(skips["chip_ref_writes"], 1);
-        assert_eq!(skips["sro_estimator"], 1);
-        assert_eq!(
-            state.sro_last_fed_chip_ref_frames.load(Ordering::Relaxed),
-            0
-        );
-
-        state.mark_chip_ref_write(ChipRefWrite {
-            frames_written: 1,
-            ..write
-        });
-        assert_eq!(
-            state.sro_last_fed_chip_ref_frames.load(Ordering::Relaxed),
-            16_001
-        );
-    }
-
     #[test]
     fn a_status_read_costs_the_audio_thread_a_dropped_publish_not_a_wait() {
         let cell = GaugeCell(Mutex::new(1));
@@ -1002,8 +600,7 @@ pub(crate) mod tests {
     #[test]
     fn state_server_wire_contract_returns_valid_json_for_status_trim_and_errors() {
         let cfg = Config {
-            dac_content_ring: Some(crate::config::DEFAULT_DAC_CONTENT_RING_PATH.to_string()),
-            dac_content_channel: crate::dac_content::ChannelPick::Left,
+            content_source: ContentSource::DacContent(ChannelPick::Left),
             ..test_config()
         };
         let state = Arc::new(OutputdState::new(&cfg));
@@ -1059,10 +656,7 @@ pub(crate) mod tests {
     /// A reader that has not attached reports no geometry; the configured one stands.
     #[test]
     fn an_unattached_ring_keeps_the_configured_geometry() {
-        let state = OutputdState::new(&Config {
-            shm_ring: Some("/dev/shm/jts-ring/content.ring".to_string()),
-            ..test_config()
-        });
+        let state = OutputdState::new(&test_config());
         state.mark_shm_ring(RingMetrics {
             writer_heartbeat_age_ms: 12,
             ..RingMetrics::default()
@@ -1076,12 +670,7 @@ pub(crate) mod tests {
     /// The ring wire is what the reader reported, not what was declared.
     #[test]
     fn snapshot_json_shm_ring_reports_a_wide_wire_as_the_reader_holds_it() {
-        let cfg = Config {
-            content_channels: 2,
-            shm_ring: Some("/dev/shm/jts-ring/content.ring".to_string()),
-            ..test_config()
-        };
-        let state = OutputdState::new(&cfg);
+        let state = OutputdState::new(&test_config());
         state.mark_shm_ring_wire(SampleFormat::S32Le, 6);
         state.mark_shm_ring(RingMetrics {
             attached: true,
@@ -1105,21 +694,16 @@ pub(crate) mod tests {
     #[test]
     fn dac_content_trim_can_update_live_without_restarting_outputd() {
         let cfg = Config {
-            dac_content_ring: Some(crate::config::DEFAULT_DAC_CONTENT_RING_PATH.to_string()),
-            dac_content_channel: crate::dac_content::ChannelPick::Right,
-            dac_content_trim_db: 0.0,
+            content_source: ContentSource::DacContent(ChannelPick::Right),
             ..test_config()
         };
         let state = OutputdState::new(&cfg);
 
         assert_eq!(state.dac_content_trim_db(), 0.0);
-        assert_eq!(state.dac_content_trim_gain(), 1.0);
 
         assert_eq!(state.set_dac_content_trim_db(-3.54).unwrap(), -3.5);
 
-        let expected_gain = 10f32.powf(-3.5 / 20.0);
         assert_eq!(state.dac_content_trim_db(), -3.5);
-        assert!((state.dac_content_trim_gain() - expected_gain).abs() < 0.000_001);
         assert_eq!(status(&state)["dac_content"]["trim_db"], -3.5);
     }
 
@@ -1129,8 +713,7 @@ pub(crate) mod tests {
         assert!(state.set_dac_content_trim_db(-1.0).is_err());
 
         let cfg = Config {
-            dac_content_ring: Some(crate::config::DEFAULT_DAC_CONTENT_RING_PATH.to_string()),
-            dac_content_channel: crate::dac_content::ChannelPick::Left,
+            content_source: ContentSource::DacContent(ChannelPick::Left),
             ..test_config()
         };
         let state = OutputdState::new(&cfg);
@@ -1149,112 +732,6 @@ pub(crate) mod tests {
         let mix = &status(&state)["mix"];
         assert_eq!(mix["last_period_clipped_samples"], 5);
         assert_eq!(mix["clipped_samples"], 7);
-    }
-
-    #[test]
-    fn the_chip_ref_queue_drains_and_the_lag_follows_the_mix() {
-        let state = OutputdState::new(&test_config());
-        state.mark_period(IoCounters::default(), 12, 0);
-        state.mark_chip_ref_queue_admitted(320);
-        state.mark_chip_ref_queue_admitted(320);
-        state.mark_chip_ref_dequeued(320);
-        state.mark_chip_ref_write(ChipRefWrite {
-            frames_written: 320,
-            reference_sequence: 10,
-            ..ChipRefWrite::default()
-        });
-        state.mark_chip_ref_dropped_unavailable();
-        let writer = &status(&state)["reference_outputs"]["chip_ref_writer"];
-        assert_eq!(writer["queue_depth_periods"], 1);
-        assert_eq!(writer["queued_frames"], 320);
-        assert_eq!(writer["reference_sequence_lag"], 2);
-        assert_eq!(writer["dropped_periods_while_unavailable"], 1);
-    }
-
-    /// `jasper-aec-init` resolves SYS_DELAY from a run of per-write delay
-    /// readings, and one STATUS read has to carry the run.
-    #[test]
-    fn snapshot_json_reports_the_chip_ref_writers_recent_observations() {
-        let cfg = Config {
-            chip_ref_pcm: Some("plughw:CARD=Array,DEV=0".to_string()),
-            ..test_config()
-        };
-        let state = OutputdState::new(&cfg);
-        // The last write has no delay reading, so it is no observation.
-        for (sequence, delay_frames) in [Some(400), Some(401), Some(402), None].iter().enumerate() {
-            state.mark_chip_ref_write(ChipRefWrite {
-                frames_written: 128,
-                delay_frames: *delay_frames,
-                reference_sequence: sequence as u64,
-                ..ChipRefWrite::default()
-            });
-        }
-        let status = status(&state);
-        let writer = &status["reference_outputs"]["chip_ref_writer"];
-        let writes = writer["recent_writes"].as_array().unwrap();
-        let column = |key: &str| -> Vec<u64> {
-            writes
-                .iter()
-                .map(|write| write[key].as_u64().unwrap())
-                .collect()
-        };
-        assert_eq!(column("frames_written"), [128, 256, 384]);
-        assert_eq!(column("snd_pcm_delay_frames"), [400, 401, 402]);
-        assert_eq!(column("reference_sequence"), [0, 1, 2]);
-        // The newest observation and the writer-level delay sample are the same
-        // write, so their ages share one base.
-        assert_eq!(writes[2]["age_ms"], writer["snd_pcm_delay_sample_age_ms"]);
-    }
-
-    #[test]
-    fn the_chip_ref_write_ring_keeps_the_newest_entries_and_never_grows() {
-        // outputd runs under mlockall, so the ring evicts rather than growing.
-        let mut ring = ChipRefWriteRing::new();
-        for index in 0..(CHIP_REF_RECENT_WRITES as u64 * 2 + 7) {
-            ring.push(ChipRefObservation {
-                uptime_ms: index,
-                delay_frames: index,
-                frames_written: index,
-                reference_sequence: index,
-            });
-        }
-        let mut out = Vec::with_capacity(CHIP_REF_RECENT_WRITES);
-        ring.copy_into(&mut out);
-
-        assert_eq!(out.len(), CHIP_REF_RECENT_WRITES);
-        let newest = CHIP_REF_RECENT_WRITES as u64 * 2 + 6;
-        assert_eq!(out[CHIP_REF_RECENT_WRITES - 1].frames_written, newest);
-        assert_eq!(
-            out[0].frames_written,
-            newest - CHIP_REF_RECENT_WRITES as u64 + 1
-        );
-        for pair in out.windows(2) {
-            assert!(pair[0].frames_written < pair[1].frames_written);
-        }
-    }
-
-    #[test]
-    fn chip_ref_writer_status_tracks_recoverable_and_terminal_failures() {
-        let cfg = Config {
-            chip_ref_pcm: Some("plughw:CARD=Array,DEV=0".to_string()),
-            ..test_config()
-        };
-        let state = OutputdState::new(&cfg);
-        let writer_status =
-            || status(&state)["reference_outputs"]["chip_ref_writer"]["status"].take();
-        assert_eq!(writer_status(), "connecting");
-
-        state.mark_chip_ref_write(ChipRefWrite {
-            write_failed: true,
-            ..ChipRefWrite::default()
-        });
-        assert_eq!(writer_status(), "degraded");
-
-        state.mark_chip_ref_terminal_failure();
-        assert_eq!(writer_status(), "failed");
-
-        state.mark_chip_ref_writer_active(true);
-        assert_eq!(writer_status(), "active");
     }
 
     #[test]
@@ -1288,35 +765,5 @@ pub(crate) mod tests {
         assert_eq!(clock["verdict"], "compensable");
         let sro_ppm = clock["chip_ref_sro_ppm"].as_f64().unwrap();
         assert!((sro_ppm - 50.0).abs() < 1.0, "{sro_ppm}");
-    }
-
-    #[test]
-    fn aec_clock_decimates_sub_interval_chip_ref_writes() {
-        // Undecimated, 100 sub-interval feeds would be enough samples to lock.
-        let cfg = Config {
-            chip_ref_pcm: Some("plughw:CARD=Array,DEV=0".to_string()),
-            ..test_config()
-        };
-        let state = OutputdState::new(&cfg);
-        let mut dac: u64 = 0;
-        for _ in 0..100u64 {
-            dac += 960; // 48k/16k ratio, clock-coherent
-            state.mark_period(
-                IoCounters {
-                    dac_frames_written: dac,
-                    ..IoCounters::default()
-                },
-                1,
-                0,
-            );
-            state.mark_dac_delay(1024);
-            state.mark_chip_ref_write(ChipRefWrite {
-                frames_written: 320,
-                delay_frames: Some(320),
-                ..ChipRefWrite::default()
-            });
-        }
-        let clock = &status(&state)["reference_outputs"]["aec_clock"];
-        assert_eq!(clock["sro_estimator_status"], "observing");
     }
 }

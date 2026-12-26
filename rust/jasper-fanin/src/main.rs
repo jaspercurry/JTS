@@ -14,43 +14,28 @@ mod lane_clock;
 mod lane_resampler;
 mod mixer;
 mod output_clock;
-mod playout;
 mod source_notify;
 mod state;
-mod tts;
 mod usb_clock;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
-use jasper_daemon::{Heartbeat, NotifyState};
-use jasper_tts_protocol::assistant_reference;
-use jasper_tts_protocol::flush::MAX_PENDING_FRAMES;
-use jasper_tts_protocol::loudness::AssistantLoudnessConfig;
+use jasper_daemon::{config_class_exit_code, Heartbeat, NotifyState};
+use jasper_pcm::SAMPLE_RATE;
+use jasper_tts_protocol::loudness::MixStage;
+use jasper_tts_protocol::mixer::{TtsConfig, TtsMixer};
 use log::{error, info, warn};
 
 use crate::config::{
-    Config, ASSISTANT_REFERENCE_PATH, INPUT_LANES, TTS_CUE_DUCK_DB, TTS_SOCKET_PATH,
+    Config, ASSISTANT_REFERENCE_PATH, INPUT_LANES, PERIOD_FRAMES, TTS_SOCKET_PATH,
 };
 use crate::mixer::Mixer;
-use crate::state::{StateServer, StateServerConfig};
-use crate::tts::{spawn_tts_server, tts_channels, TtsInput};
-
-pub(crate) use jasper_daemon::{ConfigClassError, EXIT_CONFIG};
+use crate::state::StateServer;
 
 pub(crate) const EVENT_PREFIX: &str = "fanin";
-
-/// [`EXIT_CONFIG`] when `error` carries the [`ConfigClassError`] marker ANYWHERE in its
-/// context chain.
-fn config_class_exit_code(error: &anyhow::Error) -> Option<i32> {
-    if error.downcast_ref::<ConfigClassError>().is_some() {
-        Some(EXIT_CONFIG)
-    } else {
-        None
-    }
-}
 
 /// Every other failure returns, and keeps the ordinary `Restart=on-failure` path.
 fn park_on_config_class(error: &anyhow::Error) {
@@ -97,8 +82,8 @@ fn run() -> Result<()> {
     info!(
         "event=fanin.config_loaded inputs={} sample_rate={} period_frames={} input_buffer_frames={}",
         INPUT_LANES.len(),
-        config.sample_rate,
-        config.period_frames,
+        SAMPLE_RATE,
+        PERIOD_FRAMES,
         config.input_buffer_frames,
     );
 
@@ -114,45 +99,13 @@ fn run() -> Result<()> {
     let shutdown = Arc::new(AtomicBool::new(false));
     install_signal_handlers(&shutdown)?;
 
-    let assistant_reference =
-        assistant_reference::load(std::path::Path::new(ASSISTANT_REFERENCE_PATH), EVENT_PREFIX);
-    let (assistant_reference_tx, assistant_reference_writer) =
-        match assistant_reference::spawn_writer(
-            PathBuf::from(ASSISTANT_REFERENCE_PATH),
-            assistant_reference,
-            EVENT_PREFIX,
-        ) {
-            Ok((tx, handle)) => (Some(tx), Some(handle)),
-            Err(error) => {
-                warn!(
-                    "event=fanin.assistant_reference.writer_unavailable path={} detail={}",
-                    ASSISTANT_REFERENCE_PATH, error
-                );
-                (None, None)
-            }
-        };
-    let (tts_tx, tts_rx, tts_flush_tx, tts_flush_rx, tts_metrics, epoch) =
-        tts_channels(MAX_PENDING_FRAMES);
-    spawn_tts_server(
-        PathBuf::from(TTS_SOCKET_PATH),
-        tts_tx,
-        tts_flush_tx,
-        epoch,
-        tts_metrics.clone(),
-    )?;
-    let tts_input = TtsInput {
-        rx: tts_rx,
-        flush_rx: tts_flush_rx,
-        metrics: tts_metrics.clone(),
-        max_pending_frames: MAX_PENDING_FRAMES,
-        program_duck_db: config.tts_program_duck_db,
-        cue_duck_db: TTS_CUE_DUCK_DB,
-        assistant_loudness: AssistantLoudnessConfig::default(),
-        assistant_reference,
-        assistant_reference_tx,
-    };
+    let (tts, tts_metrics) = TtsMixer::start(&assistant_config(
+        config.tts_program_duck_db,
+        Path::new(TTS_SOCKET_PATH),
+        Path::new(ASSISTANT_REFERENCE_PATH),
+    ))?;
 
-    let mut mixer = Mixer::new(&config, tts_input).context("opening ALSA PCMs")?;
+    let mut mixer = Mixer::new(&config, tts).context("opening ALSA PCMs")?;
     info!(
         "event=fanin.mixer.ready inputs_opened={} (of {} configured)",
         mixer.input_count(),
@@ -172,70 +125,20 @@ fn run() -> Result<()> {
         })
         .transpose()?;
 
-    // The process that owns the direct gadget capture also owns its pitch control, so
-    // `enabled` + direct-off is inert and never opens the ctl.
-    let host_clock_enabled_effective = config.host_clock_servo_armed();
-    if config.host_clock_enabled && !host_clock_enabled_effective {
-        warn!("event=fanin.host_clock.noop reason=usb_direct_off");
-    }
     let host_clock_signals = mixer.host_clock_signals();
-    // The `armed` line below reports the held target at arm time, before any cushion
-    // decay.
-    let host_clock_setpoint = host_clock_signals
-        .as_ref()
-        .map(|s| {
-            s.resampler
-                .held_target_frames
-                .load(std::sync::atomic::Ordering::Relaxed)
-        })
-        .unwrap_or_else(|| {
-            u64::from(config.input_resampler_target_frames)
-                + u64::from(config.input_resampler_warmup_cushion_frames)
-        });
-    let host_clock_config = crate::usb_clock::build_config(host_clock_enabled_effective);
-    let host_clock_fragment = Arc::new(std::sync::Mutex::new(crate::usb_clock::initial_fragment(
-        host_clock_config,
+    let host_clock_fragment = Arc::new(Mutex::new(usb_clock::initial_fragment(
+        host_clock_signals.is_some(),
     )));
-    // `enabled` without signals means the resampler construction failed: no thread.
-    let host_clock_thread = match (host_clock_enabled_effective, host_clock_signals) {
-        (true, Some(signals)) => {
-            // The `AlsaPitchCtl` handle is `!Send`, so it must be opened inside the
-            // thread.
-            let ctl_card =
-                crate::usb_clock::servo::ctl_card_from_capture(&config.usb_direct_device);
-            let hc_fragment = Arc::clone(&host_clock_fragment);
-            let hc_shutdown = Arc::clone(&shutdown);
-            info!(
-                "event=fanin.host_clock.armed probe_ppm={} correction_probe_secs={} setpoint_frames={}",
-                crate::usb_clock::PROBE_PPM,
-                crate::usb_clock::servo::CORRECTION_PROBE_STEP_SECS,
-                host_clock_setpoint,
-            );
-            Some(
-                jasper_daemon::spawn_helper("fanin-host-clock".into(), move || {
-                    crate::usb_clock::run_host_clock_thread(
-                        host_clock_config,
-                        signals,
-                        ctl_card,
-                        hc_fragment,
-                        hc_shutdown,
-                    );
-                })
-                .context("spawning fanin-host-clock thread")?,
+    let host_clock_thread = host_clock_signals
+        .map(|signals| {
+            usb_clock::spawn(
+                signals,
+                Arc::clone(&host_clock_fragment),
+                Arc::clone(&shutdown),
             )
-        }
-        (true, None) => {
-            warn!("event=fanin.host_clock.noop reason=no_direct_resampler");
-            // The fragment was seeded from the enabled config and no thread will update
-            // it, so `/state.fanin.host_clock.enabled` would read `true` forever.
-            let disabled = crate::usb_clock::build_config(false);
-            *host_clock_fragment
-                .lock()
-                .unwrap_or_else(|p| p.into_inner()) = crate::usb_clock::initial_fragment(disabled);
-            None
-        }
-        (false, _) => None,
-    };
+            .context("spawning fanin-host-clock thread")
+        })
+        .transpose()?;
 
     // The unit asks for SCHED_FIFO process-wide; a box that lost RT scheduling says so
     // in STATUS instead of only in its xrun rate.
@@ -244,15 +147,10 @@ fn run() -> Result<()> {
     let state_server = StateServer::new(
         &mixer,
         Arc::clone(&heartbeat),
-        StateServerConfig {
-            socket_path: PathBuf::from(&config.control_socket_path),
-            sample_rate: config.sample_rate,
-            period_frames: config.period_frames,
-            input_buffer_frames: config.input_buffer_frames,
-            tts_metrics: Some(tts_metrics),
-            host_clock_fragment: Arc::clone(&host_clock_fragment),
-            sched_policy,
-        },
+        config.input_buffer_frames,
+        tts_metrics,
+        host_clock_fragment,
+        sched_policy,
     );
     let output_clock_thread = output_clock::spawn(
         mixer.ring_observability(),
@@ -282,12 +180,8 @@ fn run() -> Result<()> {
     // every helper loops on it: without this the joins wait out the systemd watchdog.
     shutdown.store(true, std::sync::atomic::Ordering::Relaxed);
 
-    // Dropping the mixer ends the assistant-reference writer's loop. A helper that hangs
-    // here meets the unit's TimeoutStopSec=5s.
+    // A helper that hangs here meets the unit's TimeoutStopSec=5s.
     drop(mixer);
-    if let Some(handle) = assistant_reference_writer {
-        let _ = handle.join();
-    }
     let _ = state_thread.join();
     let _ = output_clock_thread.join();
     if let Some(handle) = source_notify_thread {
@@ -313,6 +207,21 @@ fn run() -> Result<()> {
     result
 }
 
+fn assistant_config<'a>(
+    program_duck_db: f32,
+    socket_path: &'a Path,
+    reference_path: &'a Path,
+) -> TtsConfig<'a> {
+    TtsConfig {
+        daemon: EVENT_PREFIX,
+        stage: MixStage::PreDsp,
+        period_frames: PERIOD_FRAMES,
+        program_duck_db,
+        socket_path,
+        reference_path,
+    }
+}
+
 fn install_signal_handlers(shutdown: &Arc<AtomicBool>) -> Result<()> {
     use signal_hook::consts::{SIGINT, SIGTERM};
     use signal_hook::flag;
@@ -325,34 +234,9 @@ fn install_signal_handlers(shutdown: &Arc<AtomicBool>) -> Result<()> {
 mod tests {
     use super::*;
 
+    use jasper_daemon::EXIT_CONFIG;
+
     use crate::mixer::ring_output::ring_open_error;
-
-    /// `Mixer::new`'s ring error is wrapped twice on the way out, so a downcast that
-    /// only inspected the outermost error would restart-loop into a reboot instead of
-    /// parking.
-    #[test]
-    fn config_class_marker_survives_the_real_context_depth() {
-        let error = anyhow::Error::new(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "ring geometry mismatch: sample_format 2 != 1",
-        ))
-        .context(ConfigClassError)
-        .context("opening fan-in→camilla SHM ring /dev/shm/jts-ring/program.ring")
-        .context("opening ALSA PCMs");
-        assert_eq!(config_class_exit_code(&error), Some(EXIT_CONFIG));
-    }
-
-    /// The transient hardware faults `Restart=on-failure` exists to ride out must NOT
-    /// park the unit.
-    #[test]
-    fn ordinary_startup_errors_keep_the_restart_path() {
-        let error = anyhow::Error::new(std::io::Error::new(
-            std::io::ErrorKind::NotFound,
-            "No such file or directory (os error 2)",
-        ))
-        .context("opening ALSA PCMs");
-        assert_eq!(config_class_exit_code(&error), None);
-    }
 
     /// Drive the REAL ring-open classifier over the `io::ErrorKind`s
     /// `RingWriter::create_or_attach` can return. Parking on a fault that clears itself
@@ -368,7 +252,7 @@ mod tests {
                 std::io::ErrorKind::InvalidData,
                 "ring header sample_format mismatch: file has 2, expected 1",
             ),
-            // The geometry fan-in built from its own env is invalid.
+            // An invalid geometry.
             (
                 std::io::ErrorKind::InvalidInput,
                 "ring n_slots 1 out of range 2..=64",

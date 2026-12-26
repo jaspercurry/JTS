@@ -6,7 +6,7 @@
 // the assistant pause. Capability gating and the status-* sublabels are shared with the area
 // hubs, in shared/js/settings-status.js.
 
-import { jsonHeaders, startPolling } from "/assets/shared/js/http.js";
+import { getJSON, jsonHeaders, postJSON, startPolling } from "/assets/shared/js/http.js";
 import { localWebHost } from "/assets/shared/js/local-web-host.js";
 import {
   bakedCaps,
@@ -261,24 +261,21 @@ function initVolume() {
     if (pollInFlight) return;
     pollInFlight = true;
     try {
-      var resp = await fetch('/volume');
-      if (resp.ok) {
-        var data = await resp.json();
-        pollFails = 0;
-        var holdOwner = holdOwnerFrom(data);
-        if (holdOwner !== null) {
-          if (heldOwner !== holdOwner) applyMeasurementHold(holdOwner);
-        } else if (heldOwner !== null) {
-          clearMeasurementHold();
-        }
-        if (typeof data.percent === 'number') {
-          if (data.percent !== lastServerPct) followUntil = Date.now() + FOLLOW_MS;
-          lastServerPct = data.percent;
-          if (holdOwner === null) setUI(data.percent);
-        }
-        if (Date.now() >= followUntil) nextAskAt = Date.now() + IDLE_MS;
-        return;
+      var data = await getJSON('/volume');
+      pollFails = 0;
+      var holdOwner = holdOwnerFrom(data);
+      if (holdOwner !== null) {
+        if (heldOwner !== holdOwner) applyMeasurementHold(holdOwner);
+      } else if (heldOwner !== null) {
+        clearMeasurementHold();
       }
+      if (typeof data.percent === 'number') {
+        if (data.percent !== lastServerPct) followUntil = Date.now() + FOLLOW_MS;
+        lastServerPct = data.percent;
+        if (holdOwner === null) setUI(data.percent);
+      }
+      if (Date.now() >= followUntil) nextAskAt = Date.now() + IDLE_MS;
+      return;
     } catch (_) {
     } finally {
       pollInFlight = false;
@@ -361,10 +358,7 @@ function initPairBanner() {
   async function poll() {
     if (document.visibilityState === 'hidden') return;
     try {
-      var resp = await fetch('/grouping');
-      if (!resp.ok) return;
-      var data = await resp.json();
-      apply(data && data.grouping);
+      apply((await getJSON('/grouping')).grouping);
     } catch (_) {}
   }
   startPolling(poll, { intervalMs: POLL_MS });
@@ -443,12 +437,7 @@ function initSources() {
   async function fetchState() {
     if (document.visibilityState === 'hidden') return;
     try {
-      var resp = await fetch('/source/state', {cache: 'no-store'});
-      if (resp.ok) {
-        applyState(await resp.json());
-      } else {
-        offline();
-      }
+      applyState(await getJSON('/source/state'));
     } catch (_) { offline(); }
   }
 
@@ -460,20 +449,10 @@ function initSources() {
                 selected_source: source === 'auto' ? null : source,
                 active_source: source, sources: {}});
     try {
-      var resp = await fetch('/source/select', {
-        method: 'POST',
-        headers: jsonHeaders(),
-        body: JSON.stringify({source: source}),
-      });
-      if (resp.ok) {
-        if (requestId !== requestSeq) return;
-        pendingSource = null;
-        applyState(await resp.json());
-      } else {
-        if (requestId !== requestSeq) return;
-        pendingSource = null;
-        await fetchState();
-      }
+      var state = await postJSON('/source/select', {source: source});
+      if (requestId !== requestSeq) return;
+      pendingSource = null;
+      applyState(state);
     } catch (_) {
       if (requestId !== requestSeq) return;
       pendingSource = null;

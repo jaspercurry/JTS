@@ -27,6 +27,7 @@ from tests.control_server_fixtures import (
     _get,
     _isolate_household_secret,
     _post,
+    _post_raw,
     server_with_coordinator,
 )
 
@@ -46,11 +47,9 @@ def test_get_volume_uses_persistence_only_read_path(
     async def coordinator_construction_is_forbidden(*args, **kwargs):
         raise AssertionError("GET /volume must not construct volume actuators")
 
-    import jasper.control.server as srv_mod
+    from jasper.control import volume_ops
     monkeypatch.setattr(
-        srv_mod,
-        "_with_coordinator",
-        coordinator_construction_is_forbidden,
+        volume_ops, "with_coordinator", coordinator_construction_is_forbidden,
     )
 
     status, body = _get(f"{base}/volume")
@@ -177,6 +176,18 @@ def test_volume_set_clamps(server_with_coordinator):
     status, body = _post(f"{base}/volume/set", {"percent": 200})
     assert status == 200
     assert body["percent"] == 100
+
+
+@pytest.mark.parametrize(("route", "body"), [
+    ("/volume/set", b'{"percent": Infinity}'),
+    ("/volume/set", b'{"db": Infinity}'),
+    ("/volume/set", b'{"db": 1e999}'),
+    ("/volume/adjust", b'{"delta_percent": Infinity}'),
+])
+def test_a_level_that_is_not_finite_changes_nothing(server_with_coordinator, route, body):
+    base, fake = server_with_coordinator
+    assert _post_raw(f"{base}{route}", body)[0] == 400
+    assert fake.calls == []
 
 
 def test_adjust_missing_field_400(server_with_coordinator):
@@ -401,7 +412,7 @@ def server_with_transport_stub(monkeypatch):
     import jasper.control.handlers.volume as volume_mod
     monkeypatch.setattr(volume_mod, "_dispatch_transport", fake_dispatch)
 
-    handler = _make_handler("127.0.0.1", 1234, "/nonexistent.sock")
+    handler = _make_handler("/nonexistent.sock")
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -437,7 +448,7 @@ def test_transport_dispatcher_error_propagates_as_502(monkeypatch):
     import jasper.control.handlers.volume as volume_mod
     monkeypatch.setattr(volume_mod, "_dispatch_transport", fake_dispatch)
 
-    handler = _make_handler("127.0.0.1", 1234, "/nonexistent.sock")
+    handler = _make_handler("/nonexistent.sock")
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -460,7 +471,7 @@ def test_transport_dispatcher_error_field_propagates_as_502(monkeypatch):
     import jasper.control.handlers.volume as volume_mod
     monkeypatch.setattr(volume_mod, "_dispatch_transport", fake_dispatch)
 
-    handler = _make_handler("127.0.0.1", 1234, "/nonexistent.sock")
+    handler = _make_handler("/nonexistent.sock")
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -509,7 +520,7 @@ def server_with_mux_stub(monkeypatch):
 
     monkeypatch.setattr(volume_handlers, "_augment_source_payload", fake_augment)
 
-    handler = _make_handler("127.0.0.1", 1234, "/nonexistent.sock")
+    handler = _make_handler("/nonexistent.sock")
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -717,7 +728,6 @@ async def test_control_builds_one_router_and_hides_an_empty_one(
 async def test_dispatch_transport_reuses_spotify_router_helper(monkeypatch):
     import jasper.control.handlers.volume as volume_mod
     import jasper.control.volume_ops as volume_ops_mod
-    import jasper.local_sources.renderer as renderer_mod
     import jasper.tools.transport as transport_mod
 
     router = object()
@@ -739,7 +749,7 @@ async def test_dispatch_transport_reuses_spotify_router_helper(monkeypatch):
     monkeypatch.setattr(
         volume_ops_mod, "spotify_router_or_none", AsyncMock(return_value=router),
     )
-    monkeypatch.setattr(renderer_mod, "RendererClient", FakeRendererClient)
+    monkeypatch.setattr(volume_ops_mod, "RendererClient", FakeRendererClient)
     monkeypatch.setattr(
         transport_mod,
         "make_transport_dispatcher",

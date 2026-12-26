@@ -15,6 +15,10 @@ rust-version.workspace = true
 [lib]
 name = "jasper_ring"
 
+[features]
+# Test seams for the tests of other crates; only a dev-dependency turns it on.
+test-support = []
+
 [dependencies]
 jasper-pcm = { path = "../jasper-pcm" }
 libc = "0.2"

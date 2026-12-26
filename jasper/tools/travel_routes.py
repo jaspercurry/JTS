@@ -19,25 +19,11 @@ TRAVEL_ROUTES_TOOL_PARAMETERS = {
         },
         "travel_mode": {
             "type": "string",
-            "enum": [
-                "transit",
-                "public transit",
-                "train",
-                "subway",
-                "bus",
-                "drive",
-                "driving",
-                "car",
-                "walk",
-                "walking",
-                "bicycle",
-                "bike",
-                "biking",
-                "cycling",
-            ],
+            "enum": ["transit", "drive", "walk", "bicycle"],
             "description": (
                 "Omit to use the speaker's saved default. Set only "
-                "when the user explicitly asks for a mode."
+                "when the user explicitly asks for a mode. Train, subway "
+                "and bus are transit."
             ),
         },
         "max_routes": {

@@ -7,6 +7,7 @@ from __future__ import annotations
 from jasper.output import topology_store as topology_mod
 
 import asyncio
+import functools
 import io
 import json
 import logging
@@ -20,28 +21,27 @@ import urllib.request
 import wave
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import AsyncExitStack, contextmanager
+from contextlib import AsyncExitStack, contextmanager, nullcontext
 from dataclasses import fields as dataclass_fields, replace
 from pathlib import Path
 from unittest.mock import Mock, call
 from tests.test_rear_preview import compare_evidence as compare_evidence
 from tests.test_active_speaker_program_admission import _profile_and_targets
+from tests.test_volume_floor_tone import FakePlayer
 
 import numpy as np
 import pytest
 
-from jasper.active_speaker.plan.programs import RUNNABLE_PROGRAMS, programs_for_topology
+from jasper.active_speaker.plan.programs import programs_for_topology
 from jasper.active_speaker.tune import applied as tune_applied
 from jasper.active_speaker.declaration import commission_preset
 from jasper.active_speaker.graph import output_route
 from jasper.active_speaker.plan import speaker_inputs
 from jasper.active_speaker.refusals import CrossoverV2Refused
 from jasper.active_speaker.declaration.driver_targets import active_driver_targets
-from jasper.active_speaker.rounds.setup_steps import build_commissioning_view
 from jasper.active_speaker.declaration.draft import declared_driver_spacing_m, load_design_draft
 from jasper.active_speaker.declaration.draft_inputs import resolve_design_inputs
 from jasper.active_speaker.declaration.layout import build_speaker_layout, layout_choices
-from jasper.active_speaker.rounds.handoff import build_tuning_handoff
 from jasper.audio_measurement.geometry import rig as geometry_rig
 from jasper.audio_measurement.program_analysis.model import MeasurementGeometry
 from jasper.active_speaker.tune.apply.converge import PARK_SKIPPED, park_and_commit_topology
@@ -52,6 +52,7 @@ from jasper.output.dac import (
 )
 from jasper.platform.biquad import PeqFilter
 from jasper.platform.systemd import make_http_server
+from jasper.camilla import apply as dsp_apply
 from jasper.camilla.client import CamillaController, CamillaUnavailable
 from jasper.measurement_window import hold as measurement_hold
 from jasper.camilla.apply import (
@@ -111,6 +112,7 @@ from .active_speaker_fixtures import (
     mono_output_topology,
     rear_recipe_document,
 )
+from ._async_wait import wait_until
 from ._hat_eeprom import write_hat_eeprom
 from ._log_events import event_field_maps, event_records, parse_event
 from ._web_test_helpers import (
@@ -315,50 +317,18 @@ def _owned(camilla):
     return camilla
 
 
-class FakeVolumeFloorToneRunner:
-    instances: list["FakeVolumeFloorToneRunner"] = []
-
-    def __init__(self, wav_path: Path, *, on_finish=None) -> None:
-        self.wav_path = wav_path
-        self.on_finish = on_finish
-        self.started = False
-        self.stopped = False
-        self.error: str | None = None
-        FakeVolumeFloorToneRunner.instances.append(self)
-
-    def start(self) -> None:
-        self.started = True
-
-    def stop(self) -> None:
-        self.stopped = True
-
-    @property
-    def running(self) -> bool:
-        return self.started and not self.stopped and self.error is None
-
-
 @pytest.fixture
 def floor_tone(tmp_path: Path, monkeypatch) -> volume_floor_tone.VolumeFloorToneSession:
     monkeypatch.setenv("JASPER_SOUND_SETTINGS_PATH", str(tmp_path / "settings.json"))
     monkeypatch.setenv("JASPER_VOLUME_FLOOR_TONE_DIR", str(tmp_path / "tones"))
-    FakeVolumeFloorToneRunner.instances.clear()
-    session = volume_floor_tone.VolumeFloorToneSession()
-    session._writer_lock_dir = tmp_path
-    return session
+    FakePlayer.install(monkeypatch)
+    return volume_floor_tone.VolumeFloorToneSession()
 
 
-async def _play(
-    session, camilla, floor_db: float = -24.0, *, runner=FakeVolumeFloorToneRunner,
-) -> dict:
+async def _play(session, camilla, floor_db: float = -24.0) -> dict:
     return await session.start_or_update(
-        {"volume_floor_db": floor_db},
-        camilla_factory=lambda: camilla,
-        runner_factory=runner,
+        {"volume_floor_db": floor_db}, camilla_factory=lambda: camilla, idle_hold=sound_setup.no_hold,
     )
-
-
-async def _stop(session, camilla, reason: str = "stop") -> dict:
-    return await session.stop(camilla_factory=lambda: camilla, reason=reason)
 
 
 def _writer_lock_held() -> Callable[[], bool | None]:
@@ -376,6 +346,7 @@ class _WitnessCamilla(_FakeCamilla):
         self.breaks = breaks
         self.held_at_write: list[bool] = []
         self.unmute_entered = asyncio.Event()
+        self.unmute_released = asyncio.Event()
 
     async def get_volume_and_mute(
         self, *, best_effort: bool = False,
@@ -391,9 +362,10 @@ class _WitnessCamilla(_FakeCamilla):
     async def set_main_mute(self, muted: bool, *, best_effort: bool = False) -> bool:
         self.held_at_write.append(self._held())
         if not muted and self.breaks.startswith("unmute"):
-            self.unmute_entered.set()
-            if self.breaks == "unmute_hang":
-                await asyncio.Event().wait()
+            if self.breaks == "unmute_slow":
+                self.unmute_entered.set()
+                await self.unmute_released.wait()
+                return await super().set_main_mute(muted, best_effort=best_effort)
             if best_effort:
                 return False
             raise CamillaUnavailable("camilla restarting")
@@ -671,6 +643,7 @@ def test_index_html_renders_the_page_shell_for_its_mode(page_mode, title):
 
     if page_mode == "eq":
         assert all(marker in html for marker in _EQ_ONLY_CHROME[:3])
+        assert '<div class="segmented" role="group" aria-label="Sound source">' in html
         # The editor hides this wrapper: with an inner div, its bottom border would stay.
         assert '<div class="app-header__tabs" id="eq-tabs">' in html
     else:
@@ -746,8 +719,7 @@ def test_a_bonded_follower_page_delegates_to_its_leader(monkeypatch, page_mode):
     )
     assert ('href="/sound/speaker/">Open local speaker setup</a>' in html) is not local
     assert not any(
-        marker in html
-        for marker in (*_EQ_ONLY_CHROME, 'class="now-playing"', 'role="tablist"')
+        marker in html for marker in (*_EQ_ONLY_CHROME, 'class="now-playing"')
     )
     assert _crossover_child_row()[1] + "</a>" not in html
 
@@ -1124,10 +1096,8 @@ RECONCILE_FAILED = {"ok": False, "error": "private backend detail"}
 
 
 def _stub_reconcile(monkeypatch, result: dict) -> None:
-    monkeypatch.setattr(
-        "jasper.audio_hardware.output_topology_runtime.trigger_reconcile",
-        lambda **_kwargs: result,
-    )
+    for owner in ("jasper.audio_hardware.output_topology_runtime", "jasper.web.sound_active_speaker"):
+        monkeypatch.setattr(f"{owner}.trigger_reconcile", lambda **_kwargs: result)
 
 
 @pytest.mark.parametrize(
@@ -1369,7 +1339,7 @@ def test_output_topology_payload_serializes_with_populated_hardware_state():
 
 @pytest.mark.parametrize("cardioid", [False, True])
 @pytest.mark.parametrize("spacing", [{}, {"driver_spacing_mm": None}, {"driver_spacing_mm": 200}])
-def test_driver_spacing_draft_save_reaches_geometry_and_handoff(monkeypatch, tmp_path, spacing, cardioid):
+def test_driver_spacing_draft_save_reaches_geometry(monkeypatch, tmp_path, spacing, cardioid):
     paths = _set_active_speaker_state_paths(monkeypatch, tmp_path)
     topology = mono_output_topology(card_id=None)
     if cardioid:
@@ -1385,10 +1355,8 @@ def test_driver_spacing_draft_save_reaches_geometry_and_handoff(monkeypatch, tmp
     expected = spacing.get("driver_spacing_mm")
     geometry = MeasurementGeometry(driver_spacing_m=declared_driver_spacing_m(loaded) or 0.0, mic_distance_m=1.0)
     assert geometry.parallax_us() == pytest.approx(57.7 if expected else 0.0, abs=0.05)
-    view = build_commissioning_view(topology, design_draft=loaded)
-    for reader in (saved["manual_settings"], loaded["manual_settings"], view,
-                   resolve_design_inputs(topology, loaded["manual_settings"], None),
-                   build_tuning_handoff(commissioning_view=view, design_draft=loaded)):
+    for reader in (saved["manual_settings"], loaded["manual_settings"],
+                   resolve_design_inputs(topology, loaded["manual_settings"], None)):
         assert reader["driver_spacing_mm"] == expected
 
 
@@ -2015,29 +1983,6 @@ async def test_reconcile_current_dsp_skips_unknown_config(
     assert fields["reason"] == "unknown_config"
 
 
-async def test_reconcile_current_dsp_skips_active_audition_without_promoting(
-    tmp_path: Path, monkeypatch,
-):
-    config_dir, fake = _eq_box(monkeypatch, tmp_path, "sound_audition.yml", layout=False)
-    audition = config_dir / "sound_audition.yml"
-    profile_path = tmp_path / "sound_profile.json"
-    save_profile(SoundProfile(simple_eq=SimpleEq(bass_db=6.0)), profile_path)
-
-    payload = await reconcile_current_dsp(
-        profile_path=profile_path,
-        config_dir=config_dir,
-        camilla_factory=lambda: fake,
-    )
-
-    assert payload["status"] == "skipped"
-    assert payload["reason"] == "active_audition"
-    assert fake.loaded_path is None
-    # The preference frame is in the file either way; the proof is that nothing was loaded.
-    assert "sound_simple_bass:" in audition.read_text()
-    assert not (config_dir / "sound_current.yml").exists()
-    assert not (tmp_path / "dsp.json").exists()
-
-
 async def test_reconcile_current_dsp_logs_unchanged_config(
     tmp_path: Path, monkeypatch, caplog,
 ):
@@ -2523,8 +2468,7 @@ async def test_audition_volume_floor_holds_updates_and_restores_on_stop(floor_to
         "percent": 1,
         "db": round(percent_to_db(1, floor_db=-24.0), 3),
     }
-    assert len(FakeVolumeFloorToneRunner.instances) == 1
-    assert FakeVolumeFloorToneRunner.instances[0].started is True
+    assert [player.returncode for player in FakePlayer.started] == [None]
     assert fake.events[0] == (
         "volume", pytest.approx(percent_to_db(1, floor_db=-24.0)),
     )
@@ -2537,7 +2481,7 @@ async def test_audition_volume_floor_holds_updates_and_restores_on_stop(floor_to
 
     assert payload["status"] == "updated"
     assert payload["volume_floor_db"] == -36.0
-    assert len(FakeVolumeFloorToneRunner.instances) == 1
+    assert [player.returncode for player in FakePlayer.started] == [None]
     assert fake.events[-2:] == [
         ("volume", pytest.approx(percent_to_db(1, floor_db=-36.0))),
         ("mute", False),
@@ -2545,7 +2489,7 @@ async def test_audition_volume_floor_holds_updates_and_restores_on_stop(floor_to
     assert fake._db == pytest.approx(percent_to_db(1, floor_db=-36.0))
     assert fake.muted is False
 
-    stop_payload = await _stop(floor_tone, fake)
+    stop_payload = await floor_tone.stop(reason="stop")
 
     assert stop_payload == {
         "ok": True,
@@ -2554,7 +2498,7 @@ async def test_audition_volume_floor_holds_updates_and_restores_on_stop(floor_to
         "reason": "stop",
         "volume_floor_db": -36.0,
     }
-    assert FakeVolumeFloorToneRunner.instances[0].stopped is True
+    assert FakePlayer.started[0].returncode is not None
     assert fake.events[-2:] == [("mute", True), ("volume", pytest.approx(-18.0))]
     assert fake._db == pytest.approx(-18.0)
     assert fake.muted is True
@@ -2573,8 +2517,8 @@ async def test_audition_volume_floor_update_survives_a_withdrawn_owner(floor_ton
     assert payload["status"] == "updated"
     assert payload["volume_floor_db"] == -36.0
     assert fake._db == pytest.approx(held_db)
-    assert FakeVolumeFloorToneRunner.instances[0].stopped is False
-    await _stop(floor_tone, fake)
+    assert FakePlayer.started[0].returncode is None
+    await floor_tone.stop(reason="stop")
 
 
 def _dominant_frequency_hz(samples: np.ndarray, sample_rate: int) -> float:
@@ -2583,34 +2527,6 @@ def _dominant_frequency_hz(samples: np.ndarray, sample_rate: int) -> float:
     bins = np.fft.rfftfreq(len(samples), d=1.0 / sample_rate)
     peak = int(np.argmax(np.abs(spectrum)))
     return float(bins[peak])
-
-
-async def test_camilla_op_lock_is_released_when_a_waiter_is_cancelled():
-    """A lock left behind would block every later audition and stop, with the fader at the floor."""
-    session = volume_floor_tone.VolumeFloorToneSession()
-    entered = asyncio.Event()
-    release = asyncio.Event()
-
-    async def hold() -> None:
-        async with session._camilla_op():
-            entered.set()
-            await release.wait()
-
-    async def take() -> None:
-        async with session._camilla_op():
-            pass
-
-    holder = asyncio.create_task(hold())
-    await asyncio.wait_for(entered.wait(), timeout=2.0)
-    waiter = asyncio.create_task(take())
-    await asyncio.sleep(0.1)
-    waiter.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await waiter
-    release.set()
-    await holder
-
-    await asyncio.wait_for(take(), timeout=2.0)
 
 
 def test_volume_floor_reference_tone_uses_low_mid_high_sequence(
@@ -2643,11 +2559,10 @@ def test_volume_floor_reference_tone_uses_low_mid_high_sequence(
         assert np.max(np.abs(segment[steady] - exact[steady])) <= 0.5 + 1e-6
 
 
-async def test_volume_floor_stop_stops_runner_before_slow_update_restore(floor_tone):
+async def test_volume_floor_stop_silences_the_tone_before_a_slow_update_ends(floor_tone):
     fake = _owned(_FakeCamilla(db=-18.0))
     fake.muted = True
     await _play(floor_tone, fake)
-    runner = FakeVolumeFloorToneRunner.instances[0]
     update_entered, release_update = asyncio.Event(), asyncio.Event()
     write_fader = fake.set_volume_db
 
@@ -2661,10 +2576,8 @@ async def test_volume_floor_stop_stops_runner_before_slow_update_restore(floor_t
     update_task = asyncio.create_task(_play(floor_tone, fake, -36.0))
     await asyncio.wait_for(update_entered.wait(), timeout=1.0)
 
-    stop_task = asyncio.create_task(_stop(floor_tone, fake))
-    await asyncio.sleep(0)
-
-    assert runner.stopped is True
+    stop_task = asyncio.create_task(floor_tone.stop(reason="stop"))
+    await wait_until(lambda: FakePlayer.started[0].returncode is not None, timeout=5.0)
     assert stop_task.done() is False
 
     release_update.set()
@@ -2679,25 +2592,30 @@ async def test_volume_floor_stop_stops_runner_before_slow_update_restore(floor_t
     assert fake.muted is True
 
 
-@pytest.mark.parametrize("ending", ["stop", "max_duration"])
+@pytest.mark.parametrize("ending", ["stop", "time_limit", "player_exits"])
 async def test_floor_tone_moves_the_fader_only_under_the_dsp_writer_lock(
-    floor_tone, ending: str,
+    floor_tone, monkeypatch, ending: str,
 ):
     """The lock that every reconciler probes covers each audition write, until the fader is back.
-    The runner's 10-minute limit ends a tone whose page vanished (ADR-0368)."""
+    The 10-minute limit ends a tone whose page vanished (ADR-0368)."""
+    assert volume_floor_tone.VOLUME_FLOOR_TONE_MAX_DURATION_S == 600.0
+    if ending == "time_limit":
+        monkeypatch.setattr(volume_floor_tone, "VOLUME_FLOOR_TONE_MAX_DURATION_S", 1.0)
     held = _writer_lock_held()
     fake = _owned(_WitnessCamilla(held))
 
     await _play(floor_tone, fake)
     assert held() is True
-    runner = FakeVolumeFloorToneRunner.instances[0]
+    player = FakePlayer.started[0]
     if ending == "stop":
-        await _stop(floor_tone, fake, "pagehide")
-    else:
-        # The runner's thread restores under an asyncio.run of its own.
-        await asyncio.to_thread(runner.on_finish, runner, "timeout")
+        await floor_tone.stop(reason="pagehide")
+        assert held() is False
+    elif ending == "player_exits":
+        player.returncode = 1
+    await wait_until(lambda: held() is False, timeout=5.0)
 
-    assert held() is False
+    assert player.returncode is not None
+    assert (await floor_tone.stop(reason="stop"))["status"] == "idle"
     assert fake._db == pytest.approx(-18.0)
     assert fake.muted is True
     assert fake.held_at_write and all(fake.held_at_write)
@@ -2708,11 +2626,11 @@ async def test_floor_tone_moves_the_fader_only_under_the_dsp_writer_lock(
     [
         ("lock_directory_missing", RuntimeError, False),
         ("lock_held_by_a_dsp_writer", RuntimeError, False),
-        ("lock_thread_died", RuntimeError, False),
         ("camilla_unbuildable", ValueError, False),
         ("camilla_unreadable", RuntimeError, False),
         ("camilla_unavailable", RuntimeError, True),
-        ("cancelled", asyncio.CancelledError, True),
+        ("player_missing", RuntimeError, True),
+        ("player_exits", RuntimeError, True),
     ],
 )
 async def test_a_floor_tone_that_cannot_start_leaves_fader_and_lock_as_found(
@@ -2725,7 +2643,6 @@ async def test_a_floor_tone_that_cannot_start_leaves_fader_and_lock_as_found(
     fake = _owned(_WitnessCamilla(held, breaks={
         "camilla_unreadable": "read",
         "camilla_unavailable": "unmute",
-        "cancelled": "unmute_hang",
     }.get(failure, "")))
 
     def unbuildable() -> _FakeCamilla:
@@ -2733,25 +2650,31 @@ async def test_a_floor_tone_that_cannot_start_leaves_fader_and_lock_as_found(
 
     with monkeypatch.context() as broken:
         if failure == "lock_directory_missing":
-            broken.setattr(floor_tone, "_writer_lock_dir", tmp_path / "absent")
-        if failure == "lock_thread_died":
-            broken.setattr(volume_floor_tone._WriterLockHold, "_run", lambda self: None)
+            broken.setattr(
+                dsp_apply, "CANONICAL_DSP_WRITER_LOCK_PATH",
+                tmp_path / "absent" / ".dsp_apply.lock",
+            )
+        if failure == "player_missing":
+            broken.setattr(
+                volume_floor_tone, "popen_correction_play",
+                Mock(side_effect=FileNotFoundError("aplay")),
+            )
+        if failure == "player_exits":
+            broken.setattr(FakePlayer, "exits", 1)
         async with AsyncExitStack() as writer:
             if failure == "lock_held_by_a_dsp_writer":
                 broken.setattr(
-                    volume_floor_tone, "DEFAULT_DSP_WRITER_LOCK_TIMEOUT_S", 0.05,
+                    dsp_apply, "dsp_writer_lock",
+                    functools.partial(dsp_writer_lock, timeout_s=0.05),
                 )
                 await writer.enter_async_context(dsp_writer_lock(source="test.swap"))
-            start = asyncio.create_task(floor_tone.start_or_update(
+            start = floor_tone.start_or_update(
                 {"volume_floor_db": -24.0},
                 camilla_factory=(
                     unbuildable if failure == "camilla_unbuildable" else lambda: fake
                 ),
-                runner_factory=FakeVolumeFloorToneRunner,
-            ))
-            if failure == "cancelled":
-                await asyncio.wait_for(fake.unmute_entered.wait(), timeout=2.0)
-                start.cancel()
+                idle_hold=sound_setup.no_hold,
+            )
             with pytest.raises(raised):
                 await asyncio.wait_for(start, timeout=5.0)
 
@@ -2760,7 +2683,7 @@ async def test_a_floor_tone_that_cannot_start_leaves_fader_and_lock_as_found(
     assert fake.muted is True
     assert bool(fake.held_at_write) is fader_moved
     assert all(fake.held_at_write)
-    assert FakeVolumeFloorToneRunner.instances[0].started is False
+    assert len(FakePlayer.started) == (failure == "player_exits")
     assert not (tmp_path / "absent").exists()
     # The refusal reads like that of any other DSP writer.
     assert len(event_field_maps(
@@ -2770,7 +2693,7 @@ async def test_a_floor_tone_that_cannot_start_leaves_fader_and_lock_as_found(
     fake.breaks = ""
     payload = await asyncio.wait_for(_play(floor_tone, fake), timeout=5.0)
     assert payload["status"] == "started"
-    await _stop(floor_tone, fake)
+    await floor_tone.stop(reason="stop")
     assert held() is False
 
 
@@ -2778,75 +2701,89 @@ async def test_a_floor_tone_that_cannot_start_leaves_fader_and_lock_as_found(
 async def test_a_floor_tone_interrupted_while_it_waits_never_plays(
     floor_tone, interruption: str,
 ):
-    """The lock that its thread wins too late must be released."""
+    """The lock that it wins too late must be released, with the fader never moved."""
     held = _writer_lock_held()
     fake = _owned(_WitnessCamilla(held))
 
     async with dsp_writer_lock(source="test.swap"):
         start = asyncio.create_task(_play(floor_tone, fake))
         await asyncio.sleep(0.1)
-        if interruption == "cancel":
-            start.cancel()
-        else:
-            stopped = await _stop(floor_tone, fake)
-            assert stopped["status"] == "stopped"
-    if interruption == "cancel":
-        with pytest.raises(asyncio.CancelledError):
-            await start
-    else:
-        assert (await asyncio.wait_for(start, timeout=5.0))["status"] == "stopped"
-    # Well past the thread's 10 ms acquire poll, so that a kept late win shows.
-    await asyncio.sleep(0.2)
+        await _interrupt(floor_tone, start, interruption)
+    await _assert_never_played(start, interruption)
 
     assert held() is False
     assert fake.events == []
-    assert FakeVolumeFloorToneRunner.instances[0].started is False
 
 
-@pytest.mark.parametrize("runner_stop", ["returns", "raises"])
-async def test_a_stop_between_publishing_and_starting_the_runner_still_restores(
-    floor_tone, runner_stop: str,
+async def _interrupt(floor_tone, start: asyncio.Task, interruption: str) -> None:
+    if interruption == "cancel":
+        start.cancel()
+    else:
+        # At once: a start can wait 10 s for the lock.
+        stopped = await asyncio.wait_for(floor_tone.stop(reason="pagehide"), timeout=0.5)
+        assert stopped["status"] == "stopped"
+
+
+async def _assert_never_played(start: asyncio.Task, interruption: str) -> None:
+    if interruption == "cancel":
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(start, timeout=5.0)
+    else:
+        assert (await asyncio.wait_for(start, timeout=5.0))["status"] == "stopped"
+    assert FakePlayer.started == []
+
+
+@pytest.mark.parametrize("interruption", ["cancel", "stop"])
+async def test_a_floor_tone_interrupted_after_the_fader_moved_restores_it(
+    floor_tone, interruption: str,
 ):
-    """The real runner is published but not started, so its thread cannot be joined yet."""
     held = _writer_lock_held()
-    fake = _owned(_WitnessCamilla(held))
-    stop_called = threading.Event()
-    stoppers: list[threading.Thread] = []
-    answers: list[str] = []
+    fake = _owned(_WitnessCamilla(held, breaks="unmute_slow"))
 
-    def page_stop() -> None:
-        try:
-            answers.append(asyncio.run(_stop(floor_tone, fake, "pagehide"))["status"])
-        except RuntimeError as exc:
-            answers.append(type(exc).__name__)
+    start = asyncio.create_task(_play(floor_tone, fake))
+    await asyncio.wait_for(fake.unmute_entered.wait(), timeout=5.0)
+    assert fake._db < -18.0
+    await _interrupt(floor_tone, start, interruption)
+    fake.unmute_released.set()
+    await _assert_never_played(start, interruption)
 
-    class StoppedBeforeStart(volume_floor_tone._LoopingVolumeFloorTone):
-        def stop(self) -> None:
-            try:
-                super().stop()
-                if runner_stop == "raises":
-                    raise RuntimeError("the runner would not stop")
-            finally:
-                stop_called.set()
-
-        def start(self) -> None:
-            stoppers.append(threading.Thread(target=page_stop))
-            stoppers[0].start()
-            assert stop_called.wait(timeout=2.0)
-            super().start()
-
-    await _play(floor_tone, fake, runner=StoppedBeforeStart)
-    await asyncio.to_thread(stoppers[0].join, 5.0)
-
-    assert answers == ["stopped" if runner_stop == "returns" else "RuntimeError"]
     assert held() is False
     assert fake._db == pytest.approx(-18.0)
     assert fake.muted is True
     assert all(fake.held_at_write)
     payload = await asyncio.wait_for(_play(floor_tone, fake), timeout=5.0)
     assert payload["status"] == "started"
-    await _stop(floor_tone, fake)
+    await floor_tone.stop(reason="stop")
     assert held() is False
+
+
+def test_the_floor_tone_outlives_the_request_that_starts_it(
+    floor_tone, tmp_path: Path, monkeypatch,
+):
+    """Each request comes on its own thread, and one tone with one idle hold serves them all."""
+    monkeypatch.setattr(_common, "guard_mutating_request", lambda handler: True)
+    monkeypatch.setattr(sound_setup, "VOLUME_FLOOR_TONE_SESSION", floor_tone)
+    fake = _owned(_FakeCamilla(db=-18.0))
+    holds: list[str] = []
+
+    def post(path: str, fields: dict) -> dict:
+        body = json.dumps(fields).encode()
+        response, _ = _drive_raw_sound_post(
+            tmp_path, path=path, content_length=len(body), body=body,
+            camilla_factory=lambda: fake,
+            idle_hold=lambda label: holds.append(label) or nullcontext(),
+        )
+        return json.loads(response.split(b"\r\n\r\n", 1)[1])
+
+    answers = [
+        post("/volume-floor/audition", {"volume_floor_db": -24.0}),
+        post("/volume-floor/audition", {"volume_floor_db": -36.0}),
+        post("/volume-floor/stop", {"reason": "pagehide"}),
+    ]
+
+    assert [answer["status"] for answer in answers] == ["started", "updated", "stopped"]
+    assert len(FakePlayer.started) == len(holds) == 1
+    assert fake._db == pytest.approx(-18.0)
 
 
 @pytest.mark.parametrize("reconciler", ["mux_observer", "floor_save"])
@@ -2880,7 +2817,7 @@ async def test_no_reconciler_corrects_the_floor_tone_up_but_each_repairs_it_afte
     assert await reconcile() is False
     assert client.db == pytest.approx(floor_db)
 
-    await _stop(floor_tone, web)
+    await floor_tone.stop(reason="stop")
     assert client.db == pytest.approx(household_db)
 
     client.db = floor_db
@@ -2951,7 +2888,7 @@ async def test_saving_the_floor_while_the_tone_plays_neither_waits_nor_fails(
     assert payload["sound_settings"]["volume_floor_db"] == -40.0
     assert payload["volume_reconciled"] is False
     assert client.db == pytest.approx(tone_db)
-    await _stop(floor_tone, web)
+    await floor_tone.stop(reason="stop")
 
 
 async def test_apply_settings_warns_but_keeps_settings_on_reapply_failure(
@@ -3385,7 +3322,7 @@ def test_tuning_handoff_follows_the_pages_applied_record(monkeypatch, review_rea
 
     monkeypatch.setenv("JASPER_HOSTNAME", "jts7.local")
     payload = rounds_handoff.build_tuning_handoff(
-        commissioning_view={"programs": RUNNABLE_PROGRAMS, "review": {"ready": review_ready}, "applied_profile": {
+        commissioning_view={"review": {"ready": review_ready}, "applied_profile": {
             "exists": exists, "stands": stands, "candidate_fingerprint": "applied-fp",
             "applied_at": "2026-09-13T12:00:00Z", "config_path": "/var/lib/camilladsp/applied.yml",
         }},
@@ -3415,7 +3352,7 @@ def test_tuning_handoff_prompt_binds_this_speaker_and_carries_no_credential(
         "applied_at": "2026-09-13T12:00:00Z" if has_applied else None,
     }
     payload = rounds_handoff.build_tuning_handoff(
-        commissioning_view={"programs": RUNNABLE_PROGRAMS, "applied_profile": applied,
+        commissioning_view={"applied_profile": applied,
                             "next_action": {"round_dir": "/var/lib/jasper/active_speaker/campaigns/round-7"}},
         design_draft={"revision": 5},
         program_id=program_id,
@@ -3434,7 +3371,7 @@ def test_tuning_handoff_route_serves_the_minted_payload(tmp_path, monkeypatch):
     monkeypatch.setenv("JASPER_HOSTNAME", "jts7.local")
     monkeypatch.setattr(
         "jasper.active_speaker.rounds.setup_steps.load_commissioning_view",
-        lambda *a, **k: {"programs": ("speaker", "bass", "room"), "applied_profile": {
+        lambda *a, **k: {"applied_profile": {
             "exists": True, "stands": True, "candidate_fingerprint": "applied-fp",
             "record": "record-12", "applied_at": "2026-09-13T12:00:00Z",
         }},
@@ -3454,12 +3391,8 @@ def test_tuning_handoff_route_serves_the_minted_payload(tmp_path, monkeypatch):
 
     assert payload["status"] == "ready"
     assert payload["binding"]["design_draft_revision"] == 2
-    assert tuple(entry["id"] for entry in payload["programs"]) == ("speaker", "bass", "room")
-    assert all("prompt" not in entry for entry in payload["programs"])
-    assert payload["program"] == "room"
     assert payload["prompt"] == rounds_handoff.build_tuning_handoff_prompt(
         payload["binding"], "room")
-    assert default_payload["program"] == "speaker"
     assert default_payload["prompt"] == rounds_handoff.build_tuning_handoff_prompt(
         default_payload["binding"], "speaker")
     assert invalid.value.code == 400
@@ -3850,11 +3783,11 @@ def test_setup_opens_refused_research_where_it_is_fixed(tmp_path, monkeypatch, f
 
     refused = setup.load_setup_view()
     assert (refused['stage'], [issue['code'] for issue in refused['issues']]) == ('research', ['unknown_driver_fields'])
-    if fix == 'import':
-        setup.import_research({'text': json.dumps(research)})
-    else:
-        setup.save_details({'operator_inputs': inputs, 'manual_settings': refused['draft']['manual_settings']})
-    fixed = setup.load_setup_view()
+    body = {'text': json.dumps(research)} if fix == 'import' else {
+        'operator_inputs': inputs, 'manual_settings': refused['draft']['manual_settings']}
+    with sound_server(tmp_path) as base:
+        route = '/setup/research' if fix == 'import' else '/setup/details'
+        fixed = json.loads(json_post_with_csrf(base, route, body).read())['setup']
     assert (fixed['stage'], fixed['issues']) == (then, [])
 
 
@@ -3928,6 +3861,30 @@ def test_setup_asks_a_normal_speaker_for_its_layout_only_and_keeps_an_active_spe
     assert setup.load_setup_view() == before
 
 
+@pytest.mark.parametrize('rows,own_cards', [
+    ([], set()),
+    ([{'target_id': f'{side}:tweeter', 'role': 'tweeter', 'gain_offset_db': -2} for side in ('left', 'right')], set()),
+    ([{'target_id': 'left:tweeter', 'role': 'tweeter', 'gain_offset_db': -2}], {'right:tweeter'}),
+    ([{'target_id': 'right:woofer', 'role': 'woofer', 'pad': {'kind': 'direct_db', 'attenuation_db': -3}}], {'right:woofer'}),
+], ids=['nothing_typed', 'equal', 'left_only', 'right_only'])
+def test_a_pair_shares_a_card_while_its_typed_values_are_equal(tmp_path, monkeypatch, rows, own_cards):
+    from tests.active_speaker_fixtures import standard_design_draft
+    from tests.test_correction_crossover_v2_endpoints import _seed_baseline_apply_environment
+
+    _seed_baseline_apply_environment(monkeypatch, tmp_path)
+    topology = build_speaker_layout(mono_output_topology(), dict(layout='stereo', crossover='active', channels=3, cardioid=True))
+    save_output_topology(topology)
+    (tmp_path / 'design_draft.json').write_text(json.dumps(
+        {**standard_design_draft(topology), 'manual_settings': {'drivers': rows}}))
+    targets = {target['target_id']: target for target in sound_speaker_setup.load_setup_view()['draft']['targets']}
+    outputs = ('woofer', 'tweeter', 'woofer:rear')
+    assert {target_id: target.get('same_as') for target_id, target in targets.items()} == {
+        **{f'left:{output}': None for output in outputs},
+        **{f'right:{output}': None if f'right:{output}' in own_cards else f'left:{output}' for output in outputs}}
+    assert {target_id: target['front'] for target_id, target in targets.items() if 'front' in target} == {
+        'left:woofer:rear': 'left:woofer'}
+
+
 def test_setup_opens_a_high_pass_without_its_owner_in_its_driver_card(tmp_path, monkeypatch):
     setup, _topology, inputs, _research, path = _stored_setup(tmp_path, monkeypatch, stereo=False)
     _store(path, rows=[{'role': 'tweeter', 'target_id': 'mono:tweeter', 'required_protection_filters': [
@@ -3982,17 +3939,15 @@ def test_setup_partial_details_return_research_action_without_measurement_errors
         'applied_profile': {'stands': False}, 'driver_values': {'complete': False},
         'review': {'issues': [{'code': 'measurement_band_missing'}]},
     })
-    response = setup.update_setup('/setup/details', {
+    setup.save_details({
         'operator_inputs': _operator_inputs(), 'manual_settings': {}, 'driver_styles': {target: style},
-    }, camilla_factory=lambda: None)
-    view = response['setup']
+    })
+    view = setup.load_setup_view()
     assert view['stage'] == 'research'
-    assert view['next_action']['id'] == 'copy_research'
     assert view['draft']['prompt']
     assert len(saved_layouts) == bool(style)
     assert view['draft']['targets'][1]['driver_style'] == (style or None)
     assert view['issues'] == []
-    assert view == setup.load_setup_view()
     assert [p['id'] for p in view['programs']] == ['speaker', 'bass', 'room']
 
 
@@ -4018,8 +3973,9 @@ def test_a_speaker_in_use_lists_what_the_run_door_refuses(monkeypatch, shape, re
     monkeypatch.setattr('jasper.active_speaker.tune.applied.load_applied_baseline_profile_state', lambda: None)
     monkeypatch.setattr(sound_speaker_setup.setup_steps, 'load_commissioning_view', lambda topology: {
         'programs': programs_for_topology(topology), 'applied_profile': {'stands': True},
-        'driver_values': {'complete': True}, 'review': {'issues': []}})
+        'driver_values': {'complete': True}, 'review': {'issues': []}, 'next_action': {'program': 'rear'}})
     view = sound_speaker_setup.load_setup_view()
+    assert [program['id'] for program in view['programs'] if program['next']] == ['rear']
     listed = [issue for issue in profile['issues'] if issue['severity'] == 'blocker']
     assert (view['stage'], view['issues']) == (
         'tune', [{'severity': 'blocker', 'code': refused.value.code, 'message': str(refused.value)}, *listed])
@@ -4059,10 +4015,7 @@ def test_setup_apply_uses_declared_base_instead_of_the_incumbent(tmp_path, monke
         seen.append(kwargs['candidate'])
         return {'status': 'applied'}
     monkeypatch.setattr(sound_active_speaker, '_active_speaker_baseline_profile_apply_payload', apply)
-    monkeypatch.setattr(setup, 'load_setup_view', lambda: {'stage': 'tune', 'programs': [{'id': 'speaker'}]})
-    response = setup.update_setup('/setup/apply', {}, camilla_factory=lambda: None)
-    assert response['result']['status'] == 'applied'
-    assert response['setup'] == setup.load_setup_view()
+    assert setup.apply_draft(lambda: None)['status'] == 'applied'
     assert seen[0].analysis['measurement_status'] == 'unmeasured'
     assert not seen[0].linearization
 
@@ -4120,7 +4073,7 @@ def test_a_refused_reset_keeps_the_stored_run(tmp_path, monkeypatch):
     monkeypatch.setattr(v2state, '_state_path_override', tmp_path / 'v2_state.json')
     v2state.save_v2_state({'session_id': 'old-speaker', 'failure': {'code': 'capture_timeout'}})
     with pytest.raises(RuntimeError):
-        setup.update_setup('/setup/reset', {}, camilla_factory=lambda: None)
+        setup.reset({})
     assert v2state.load_v2_state() is not None
 
 
@@ -4133,8 +4086,8 @@ _CABINET = {'cabinet_width_m': 0.2, 'cabinet_height_m': 0.35, 'cabinet_depth_m':
 
 @pytest.mark.parametrize('stored,rear_on,missing', [
     (json.dumps(_CABINET), True, []),
-    (json.dumps({**_CABINET, 'cabinet_depth_m': None}), False, ['Cabinet depth (m)']),
-    (None, False, ['Cabinet width (m)', 'Cabinet height (m)', 'Cabinet depth (m)', 'Toe-in (degrees)']),
+    (json.dumps({**_CABINET, 'cabinet_depth_m': None}), False, ['Cabinet depth (mm)']),
+    (None, False, ['Cabinet width (mm)', 'Cabinet height (mm)', 'Cabinet depth (mm)', 'Toe-in (degrees)']),
     ('{', False, []),
 ], ids=['sizes', 'one_size_missing', 'no_file', 'unreadable'])
 def test_save_to_speaker_plays_the_computed_cardioid_or_keeps_the_rear_muted(tmp_path, monkeypatch, stored, rear_on, missing):
@@ -4157,13 +4110,16 @@ def test_save_to_speaker_plays_the_computed_cardioid_or_keeps_the_rear_muted(tmp
     async def auto(command):
         return {'mode': 'auto'}
     monkeypatch.setattr(sound_active_speaker, 'mux_socket_command', auto)
+    monkeypatch.setattr('jasper.camilla.client.primary_controller', _FakeApplyCam)
 
     before = sound_speaker_setup.load_setup_view()['cardioid']
-    response = sound_speaker_setup.update_setup('/setup/apply', {}, camilla_factory=_FakeApplyCam)
+    with sound_server(tmp_path) as base:
+        answer = json.loads(json_post_with_csrf(base, '/setup/apply', {}).read())
+    after = answer['setup']
 
-    assert (response['result']['status'], response['setup']['stage']) == ('applied', 'tune')
+    assert (answer['result']['status'], after['stage']) == ('applied', 'tune')
     assert before['declared'] == {'on': rear_on, 'missing': missing}
-    assert (before['applied']['on'], response['setup']['cardioid']['applied']) == (
+    assert (before['applied']['on'], after['cardioid']['applied']) == (
         False, {'on': rear_on, 'source': 'geometry' if rear_on else None, 'stale': False})
     if rear_on:
         geometry_rig.DeclaredGeometry(**{**_CABINET, 'cabinet_depth_m': 0.3}).save(tmp_path / 'geometry.json')
@@ -4203,5 +4159,6 @@ def test_setup_placement_declares_the_rig_through_its_one_writer(tmp_path, monke
         json_post_with_csrf(base, '/setup/geometry', {'side_wall_m': None})
     assert saved['setup']['geometry'] == {
         'fields': {name: sound_speaker_setup.GEOMETRY_FIELDS[name] for name in fields}, 'cabinet_fields': cabinet,
+        'millimetre_fields': list(sound_speaker_setup.MILLIMETRE_FIELDS),
         'placement_fields': placement, 'values': rig}
     assert geometry_rig.load_declared_geometry(path).to_dict() == {k: v for k, v in rig.items() if k != 'side_wall_m'}

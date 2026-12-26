@@ -35,16 +35,14 @@ from jasper.local_sources.status import (
 )
 from ..control.service_restart import bonded_follower_active
 from ._common import (
-    JsonAnswer,
-    JsonBodyError,
     Refused,
     RouteFn,
     WizardHandler,
     begin_request,
     close_awaitable,
     first_match,
+    json_body,
     prefix_route,
-    read_json_object,
     resolve_samples,
     RouteTable,
     route_path,
@@ -57,6 +55,7 @@ from ..bluetooth.adapter import (
 )
 from ..bluetooth import engine_loop
 from ..bluetooth.models import BluetoothActionResult
+from jasper.platform.http_json import JsonAnswer
 from jasper.platform.log_event import log_event
 from ..local_sources.registry import local_source_lifecycle
 from jasper.local_sources.music_sources import Source
@@ -202,14 +201,14 @@ def _landing_html(csrf_token: str = "") -> bytes:
 
   <section class="section">
     <div class="info-card">
-      <div class="toggle-row">
+      <div class="control-row toggle-row">
         <div>
           <label class="label" for="sw-power">Bluetooth</label>
           <div class="hint" id="bt-hint">Loading…</div>
         </div>
         {toggle_html("sw-power", disabled=True)}
       </div>
-      <div class="toggle-row">
+      <div class="control-row toggle-row">
         <div>
           <label class="label" for="sw-disc">Pairing mode</label>
           <div class="hint" id="disc-hint">
@@ -320,11 +319,7 @@ _GET_ROUTES = {
 }
 
 
-def _prepare_action(handler: BaseHTTPRequestHandler, path: str) -> dict[str, Any]:
-    try:
-        body = read_json_object(handler, max_bytes=1_000_000)
-    except (JsonBodyError, OSError):
-        body = {}
+def _prepare_action(path: str, body: dict[str, Any]) -> None:
     if path in {"/power", "/discoverable"} and not isinstance(body.get("on"), bool):
         raise Refused("on must be true or false")
     if path in {"/pair", "/connect", "/disconnect", "/forget"}:
@@ -359,14 +354,14 @@ def _prepare_action(handler: BaseHTTPRequestHandler, path: str) -> dict[str, Any
         blocker = enable_blocker(Source.BLUETOOTH)
         if blocker:
             raise Refused(blocker, HTTPStatus.CONFLICT)
-    return body
 
 
 def _action(fn: Callable[[dict[str, Any]], JsonAnswer]) -> RouteFn:
     """A POST that changes the adapter or a device; what `fn` raises answers 502."""
-    def route(handler: BaseHTTPRequestHandler) -> JsonAnswer:
+    @json_body
+    def route(handler: BaseHTTPRequestHandler, body: dict[str, Any]) -> JsonAnswer:
         path = route_path(handler.path)
-        body = _prepare_action(handler, path)
+        _prepare_action(path, body)
         try:
             return fn(body)
         except Refused:

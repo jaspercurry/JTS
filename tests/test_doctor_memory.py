@@ -5,6 +5,7 @@
 """Unit tests for the jasper-doctor memory domain."""
 from __future__ import annotations
 
+import errno
 import io
 from pathlib import Path
 from types import SimpleNamespace
@@ -249,6 +250,22 @@ def test_check_disk_space_verdicts(total_gib, free_fraction, status, reason):
     assert r.status == status
     if reason:
         assert r.reason == reason
+
+
+@pytest.mark.parametrize("refusal", [errno.EROFS, errno.EIO], ids=errno.errorcode.get)
+def test_check_disk_space_fails_on_a_card_that_takes_no_writes(monkeypatch, refusal):
+    """statvfs still shows a writable file system with free space."""
+    def refuse(**_kwargs):
+        raise OSError(refusal, "refused")
+
+    monkeypatch.setattr(doctor_memory.tempfile, "TemporaryFile", refuse)
+    monkeypatch.setattr(
+        memory_policy.os, "statvfs", _fake_statvfs(total_bytes=64 * 1024**3, free_bytes=40 * 1024**3)
+    )
+
+    r = doctor_memory.check_disk_space()
+
+    assert (r.status, r.reason) == ("fail", doctor_memory.REASON_DISK_READ_ONLY)
 
 
 def test_check_disk_space_skips_on_a_non_posix_host():

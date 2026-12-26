@@ -30,6 +30,7 @@ from jasper.active_speaker.run.request import RunRequest
 from jasper.active_speaker.run import arm_walk, preflight_facts
 from jasper.audio_measurement.geometry import rig
 from jasper.audio_measurement.mic.calibration import MicSensitivity
+from jasper.audio_measurement.mic.identity import SUPPORTED_MODELS
 from jasper.audio_measurement.geometry.rig import DECLARED_GEOMETRY_UNREADABLE
 from jasper.audio_measurement.stimulus.frequency_band import FrequencyBand
 from jasper.audio_measurement.stimulus.program import RoleBand
@@ -62,7 +63,7 @@ _MIC = MicSensitivity(-12.0, 18.0, "1234")
 
 def ready_facts(plan, **changes):
     return replace(PreflightFacts(
-        candidates={}, mic_present=True, mic_identified=True, mic_sensitivity=_MIC,
+        candidates={}, mic_present=True, mic_sensitivity=_MIC,
         commissioning_stop_db_spl=85.0, mover=plan.mover,
     ), **changes)
 
@@ -108,7 +109,7 @@ def test_preflight_output_mute(monkeypatch, caplog, muted):
         assert issue.code == "measurement_output_muted" and issue.blocking
         assert issue.evidence == {"muted": True, "household_percent": 0}
         assert issue.next_action["id"] == "raise_volume"
-        assert REASON_REGISTRY[issue.code].retry_budget == 0
+        assert REASON_REGISTRY[issue.code].template == TEMPLATE_HARD_STOP
     else:
         assert report.issues == ()
 
@@ -209,7 +210,6 @@ def test_preflight_requires_declared_capture_targets(monkeypatch, tuning_profile
         assert issue.evidence == {"missing_target_ids": missing, "declared_target_ids": tuple(role_targets),
                                   "invalid_branch_target_ids": invalid_pairs}
         assert REASON_REGISTRY[issue.code].template == TEMPLATE_HARD_STOP
-        assert REASON_REGISTRY[issue.code].retry_budget == 0
     else:
         assert report.issues == ()
 
@@ -308,7 +308,6 @@ def test_preflight_per_driver_layout(layout):
         assert issue.evidence == {"driver_roles": DRIVER_ROLES_BY_WAY[3]}
         assert report.schedule == ()
         assert REASON_REGISTRY[issue.code].template == TEMPLATE_HARD_STOP
-        assert REASON_REGISTRY[issue.code].retry_budget == 0
     else:
         assert report.issues == ()
 
@@ -317,7 +316,6 @@ def test_preflight_per_driver_layout(layout):
     ("calibration", "measure_spl_calibration_required"),
     ("mover", "walk_over_mover_envelope"),
     ("mic", "wired_mic_missing"),
-    ("identity", "measurement_mic_unidentified"),
     ("stop", "walk_commissioning_stop_unset"),
     ("context", "measure_box_not_ready"),
     ("context", "program_measurement_inputs_invalid"),
@@ -336,8 +334,6 @@ def test_preflight_issues(change, code):
     elif change == "mic":
         # No device, so no sensitivity read off it: the missing microphone is the one blocker.
         facts = replace(facts, mic_present=False, mic_sensitivity=None)
-    elif change == "identity":
-        facts = replace(facts, mic_identified=False)
     elif change in {"stop", "context"}:
         facts = replace(facts, commissioning_stop_db_spl=None,
                         issues=(PreflightIssue.from_code(code, ""),) if change == "context" else ())
@@ -347,8 +343,11 @@ def test_preflight_issues(change, code):
     issue, = report.issues
     assert issue.code == code
     assert report.blocking and issue.blocking and issue.next_action
-    if change in {"mic", "identity", "calibration"}:
+    if change in {"mic", "calibration"}:
         assert issue.detail == REASON_REGISTRY[code].message
+    if change == "mic":
+        # It names every model the recorder can open, and no other.
+        assert all((model["label"] in issue.detail) is bool(model["usb_ids"]) for model in SUPPORTED_MODELS.values())
     if change == "capacity":
         assert report.schedule == ()
 

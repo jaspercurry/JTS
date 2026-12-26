@@ -158,6 +158,6 @@ def render_frequency_view(
         ir_ax.set(xlabel="Time from retained direct peak (ms)", ylabel="Impulse amplitude", title=f"{run['id']} · sample {meta['direct_peak_sample']}")
         ir_ax.grid(alpha=.2)
     axes[-1].axis("off")
-    axes[-1].text(0, 1, "\n".join(labels) + "\n\nShaded areas are untrusted. Curves use 1/6-octave smoothing. Reference modes are recorded in the JSON.", va="top", fontsize=8, wrap=True)
+    axes[-1].text(0, 1, "\n".join(labels) + "\n\nShaded areas are untrusted. Curves use 1/6-octave smoothing. Reference modes are recorded in the JSON.", va="top", fontsize=8)
     path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(path, dpi=140)

@@ -11,7 +11,7 @@ from jasper.accessories import reconcile
 from jasper.accessories import status as accessory_status
 from jasper.accessories.constants import WIIM_REMOTE_2_MIC_DEVICE
 from jasper.accessories.mic_env import ADAPTER_PLAN_HEADER, adapter_plan_path
-from jasper.bluetooth import accessory_request
+from jasper.bluetooth import accessory_request, adapter
 from jasper.local_sources.music_sources import Source
 from tests._log_events import event_field_maps, event_fields
 from tests.systemd_unit_helpers import value_for as _value_for
@@ -82,7 +82,7 @@ def _run_pass(monkeypatch, tmp_path, *flags, armed=None, planned=None, profile="
     monkeypatch.setattr("jasper.platform.systemd_probe.subprocess.run", run)
     monkeypatch.setattr(accessory_status, "snapshot", adapter_status)
     monkeypatch.setattr(reconcile, "read_install_profile", lambda: profile)
-    monkeypatch.setattr(reconcile, "bluez_managed_objects", bluez)
+    monkeypatch.setattr(adapter, "managed_objects", bluez)
     monkeypatch.setattr(reconcile, "source_intent_enabled", intent)
     monkeypatch.setattr(reconcile, "local_sources_allowed", lambda: verdict)
     monkeypatch.setattr(reconcile, "_ADAPTER_VERIFY_TIMEOUT_SEC", 0.05)
@@ -237,7 +237,7 @@ def test_bluez_discovery_timeout_is_bounded_and_observable(monkeypatch, tmp_path
         finally:
             cancelled.append(True)
 
-    monkeypatch.setattr(reconcile, "bluez_managed_objects", hanging_bluez)
+    monkeypatch.setattr(adapter, "managed_objects", hanging_bluez)
     monkeypatch.setattr(reconcile, "source_intent_enabled", lambda _source: True)
     monkeypatch.setattr(reconcile, "local_sources_allowed", lambda: (True, None))
     monkeypatch.setattr(reconcile, "BLUEZ_DISCOVERY_TIMEOUT_SEC", 0.01)

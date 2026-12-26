@@ -17,9 +17,6 @@
 # string equality. The token covers the function set only. Descriptor STRINGS
 # (the speaker name) are not in it: jasper/web/speaker_setup.py restarts the
 # gadget unit itself after a rename.
-#
-# The gadget unit strips the env overrides below from its environment, except
-# the systemctl one, which only the converge uses.
 
 CONFIGFS="${JASPER_CONFIGFS_ROOT:-/sys/kernel/config}"
 UDC_CLASS_DIR="${JASPER_UDC_CLASS_DIR:-/sys/class/udc}"

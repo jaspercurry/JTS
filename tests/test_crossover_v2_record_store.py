@@ -302,32 +302,6 @@ async def test_a_banked_candidate_is_where_candidate_bank_globs(real_store):
     ]
 
 
-async def test_a_builder_shaped_record_routes_on_its_measure_kind(real_store):
-    """B1: the measurement kind arrives under either spelling."""
-    record = {**_take(), "measure_kind": MEASURE_KIND_BASELINE}
-    del record["kind"]
-
-    record_id = await real_store.bank(record)
-
-    assert record_id == f"crossover_v2/{CAPTURE}/positions/{record['take_id']}.json"
-    banked = _banked_file(real_store, record_id)
-    assert banked["kind"] == POSITION_EVIDENCE_KIND
-    assert banked["measure_kind"] == MEASURE_KIND_BASELINE
-
-
-async def test_a_take_whose_measure_kind_is_unresolved_still_banks(real_store):
-    """An UNRESOLVED measurement kind is a value, not a missing key."""
-    record = {**_take(), "measure_kind": ""}
-    del record["kind"]
-
-    record_id = await real_store.bank(record)
-
-    assert record_id == f"crossover_v2/{CAPTURE}/positions/{record['take_id']}.json"
-    banked = _banked_file(real_store, record_id)
-    assert banked["kind"] == POSITION_EVIDENCE_KIND
-    assert banked["measure_kind"] == ""
-
-
 async def test_a_candidate_that_changed_on_readback_refuses(real_store):
     """F4: the apply path's tamper check, carried into the store."""
     with pytest.raises(MeasuredCrossoverCandidateError):

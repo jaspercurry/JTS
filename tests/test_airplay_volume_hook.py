@@ -21,6 +21,7 @@ from tests.shairport_template_helpers import (
     SHAIRPORT_TEMPLATE,
     template_string_value,
 )
+from tests.test_install_core_audio_graph_loop import staged_file_copies
 
 REPO = Path(__file__).resolve().parents[1]
 HOOK = REPO / "deploy" / "bin" / "jasper-airplay-volume"
@@ -426,12 +427,9 @@ def test_the_same_ramp_without_a_session_start_still_tracks_the_slider(
     assert percents == sorted(percents)
 
 
-def test_template_points_shairport_at_the_installed_hook():
+def test_template_points_shairport_at_the_installed_hook(tmp_path):
     """The renderer substitutes only placeholders, so these values ship as they are."""
     conf = SHAIRPORT_TEMPLATE.read_text(encoding="utf-8")
-    installer = (
-        REPO / "deploy" / "lib" / "install" / "renderers.sh"
-    ).read_text(encoding="utf-8")
 
     assert (
         template_string_value(conf, "run_this_when_volume_is_set")
@@ -440,7 +438,8 @@ def test_template_points_shairport_at_the_installed_hook():
     assert template_string_value(conf, "run_this_before_play_begins") == (
         f"{INSTALLED_HOOK_PATH} --session-start"
     )
-    assert INSTALLED_HOOK_PATH in installer
+    copies = dict(staged_file_copies(tmp_path, "_stage_unit_files streambox"))
+    assert copies[str(HOOK)] == INSTALLED_HOOK_PATH
     assert template_string_value(conf, "wait_for_completion") == "yes"
 
 

@@ -11,6 +11,7 @@ from tests.run_manifest_fixture import write_manifest
 import asyncio
 import json
 import math
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from types import SimpleNamespace
 from unittest import mock
@@ -35,7 +36,7 @@ from jasper.web.correction_run_host import bind_plan_analysis
 from tests.crossover_v2_fixtures import (
     FakeSeams, _check_analysis, _conductor, _measure_analysis, _verify_analysis, smooth_pose_curve,
 )
-from tests.engine_twin import FakePlay, FakeSeams as TwinSeams, twin_door
+from tests.engine_twin import AnsweredGate, FakePlay, FakeSeams as TwinSeams, twin_door
 from jasper.audio_measurement.stimulus.program import ExcitationProgram, build_verify_program, render_program_pcm
 from jasper.audio_measurement.mic.wired_capture import encode_wav_s32
 from jasper.active_speaker.takes.bundle import open_bundle
@@ -176,7 +177,7 @@ def _open_round(
 def _bank(store: BankedRecordStore, *records: Mapping[str, Any]) -> None:
     async def _run() -> None:
         for record in records:
-            await store.bank(record)
+            await store.bank({"kind": vocabulary.MEASURE_KIND_BASELINE, **record})
 
     asyncio.run(_run())
 
@@ -225,7 +226,6 @@ def take_id_for(position_id: str, attempt: int) -> str:
 
 @dataclass(frozen=True)
 class TakeClaim:
-    measure_kind: str = ""
     baseline_record_id: str = ""
     candidate_id: str = ""
     level_db: float | None = None
@@ -254,7 +254,6 @@ def _take_identity(
         "take_id": take_id_for(position_id, attempt),
         "run_id": run_id,
         "wav_sha256": wav_sha256,
-        "measure_kind": claim.measure_kind,
         "graph_fingerprint": graph_fingerprint,
         "baseline_record_id": claim.baseline_record_id,
         "candidate_id": claim.candidate_id,
@@ -675,6 +674,9 @@ def bank_executor_take(root, monkeypatch, *, program=None, raw_record=None, anal
         seams = TwinSeams(play=FakePlay(wav_path=answer.wav_path))
 
         def assessor(*_args, **_kwargs):
+            played = seams.play.calls[-1]["spec"]
+            if played.level_probe and played.graph_scope == "timing":  # The run's probe (ADR-0403 §4).
+                return TakeVerdict(False, next="retake_quieter", charge="replay", next_gain_db=-40.0)
             return TakeVerdict(True)
 
         def bound(run):
@@ -684,11 +686,11 @@ def bank_executor_take(root, monkeypatch, *, program=None, raw_record=None, anal
 
         async def bank():
             records, analyze = bound(manifest)
-            await run_plan(replace(request, level=run_stops.LevelPolicy(level_db=-20)),
-                           door=twin_door(replace(seams, records=records), session_id=manifest.run_id),
-                           manifest=manifest, analyze=analyze,
-                           captures=(PlanCapture(stop, spec),), assessor=assessor,
-                           aborts={Exception: "internal_error"})
+            with suppress(type(analysis_error)):
+                await run_plan(replace(request, level=run_stops.LevelPolicy(level_db=-20)),
+                               door=twin_door(replace(seams, records=records), session_id=manifest.run_id),
+                               manifest=manifest, analyze=analyze,
+                               captures=(PlanCapture(stop, spec),), assessor=assessor, gate=AnsweredGate())
             assert manifest.status == ("partial" if analysis_error is not None else "complete")
             _, record_id = manifest.pending
             return json.loads((store.bundle_dir / EVIDENCE_ROOT / "artifacts" / record_id).read_text())

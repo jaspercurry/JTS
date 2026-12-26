@@ -8,9 +8,15 @@ whole install.
 
 from __future__ import annotations
 
+import os
 import re
+import subprocess
+import sys
 
-from tests.install_surface import installer_text
+import pytest
+
+from tests.install_surface import INSTALL_LIB_DIR, REPO, installer_text
+from tests.status_socket_fixtures import JsonStatusSocket
 
 
 def _call_site_indices(lines: list[str]) -> list[int]:
@@ -72,8 +78,7 @@ def test_require_outputd_ready_call_is_non_fatal_and_loud():
 
 
 def test_require_outputd_ready_is_owned_by_the_shared_core_graph_tail():
-    """Both install profiles (full + streambox) own outputd runtime startup,
-    through the one core-graph tail they both call."""
+    """The one core-graph tail owns outputd runtime startup."""
     text = installer_text()
     tail = re.search(
         r"^_start_core_graph_units\(\)\s*\{\n(.*?)\n\}",
@@ -86,40 +91,35 @@ def test_require_outputd_ready_is_owned_by_the_shared_core_graph_tail():
         "reconcile_sound_dsp_state"
     )
 
-    for starter in ("start_streambox_runtime_units", "install_systemd_units"):
-        block = re.search(rf"^{starter}\(\)\s*\{{\n(.*?)\n\}}", text, re.S | re.M)
-        assert block, f"could not locate {starter}()"
-        assert "_start_core_graph_units" in block.group(1)
 
+@pytest.mark.parametrize(("backend", "ready"), [("alsa", True), ("null", False)])
+def test_the_probe_reads_the_dac_edge_and_makes_no_content_lane_claim(tmp_path, backend, ready):
+    daemon = tmp_path / "jasper-outputd"
+    daemon.write_text("#!/bin/sh\n", encoding="utf-8")
+    daemon.chmod(0o755)
+    # The content lane belongs to the doctor (#2285).
+    reply = {"backend": backend, "content": {"pcm": "unattached"}}
+    with JsonStatusSocket(reply) as socket_path:
+        python = tmp_path / "python"
+        python.write_text(
+            f"#!{sys.executable}\nimport sys\n"
+            "import jasper.platform.status_socket as status_socket\n"
+            f"status_socket.OUTPUTD_STATUS_SOCKET = {str(socket_path)!r}\n"
+            "exec(sys.stdin.read())\n",
+            encoding="utf-8",
+        )
+        python.chmod(0o755)
+        library = (INSTALL_LIB_DIR / "dsp-runtime.sh").read_text(encoding="utf-8")
+        for installed, stub in (
+            ("/opt/jasper/bin/jasper-outputd", daemon),
+            ("/opt/jasper/.venv/bin/python", python),
+            ("monotonic() + 3.0", "monotonic() + 0.3"),
+        ):
+            library = library.replace(installed, str(stub))
+        result = subprocess.run(
+            ["bash", "-c", f"systemctl() {{ :; }}\n{library}\nrequire_outputd_ready"],
+            env={**os.environ, "PYTHONPATH": str(REPO)},
+            capture_output=True, text=True, timeout=30,
+        )
 
-def test_the_readiness_probe_makes_no_content_lane_claim():
-    """#2285 P2 (A6/A8 fallout): the probe carried a SECOND copy of doctor's rule."""
-    text = installer_text()
-
-    demands = [
-        line
-        for line in text.splitlines()
-        if "outputd_active_content_capture" in line
-        and not line.lstrip().startswith("#")
-    ]
-    assert demands == [], demands
-
-    body = _require_outputd_ready_body(text)
-    code = "\n".join(
-        line for line in body.splitlines() if not line.lstrip().startswith("#")
-    )
-    for claim in ("content", "JASPER_OUTPUTD_ACTIVE_CHANNELS"):
-        assert claim not in code, (claim, code)
-    # ...and it still checks the edge it does own, so "no content claim" cannot
-    # be satisfied by a probe that checks nothing.
-    assert '"backend"' in code and '"dac"' in code, code
-
-
-def _require_outputd_ready_body(text: str) -> str:
-    match = re.search(
-        r"require_outputd_ready\(\) \{.*?python3 - <<'PY'\n(?P<body>.*?)\nPY\n",
-        text,
-        re.S,
-    )
-    assert match is not None, "could not locate the require_outputd_ready probe"
-    return match.group("body")
+    assert (result.returncode == 0) is ready, result.stderr

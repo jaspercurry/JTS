@@ -9,7 +9,7 @@
 # as root before each start; install.sh runs it once to seed the file.
 #
 # The offset formula and its terms are beside the placeholder in
-# deploy/shairport-sync.conf.template; the derivation is ADR-0205.
+# deploy/shairport-sync.conf.template; the derivation is ADR-0205 and ADR-0524.
 #
 # The interpreter is optional: the CamillaDSP reader, the formula and every
 # default stay in shell, so that AirPlay starts with a broken venv.
@@ -27,6 +27,9 @@ OUTPUTD_ENV_FILE="${JASPER_OUTPUTD_ENV_FILE:-/var/lib/jasper/outputd.env}"
 GROUPING_AIRPLAY_ENV_FILE="${JASPER_GROUPING_AIRPLAY_ENV_FILE:-/var/lib/jasper/grouping-airplay.env}"
 FANIN_STATUS_SOCKET="${JASPER_FANIN_STATUS_SOCKET:-/run/jasper-fanin/control.sock}"
 OUTPUTD_STATUS_SOCKET="${JASPER_OUTPUTD_STATUS_SOCKET:-/run/jasper-outputd/control.sock}"
+# Frames that fan-in holds in the capture end of each lane: TARGET_FILL_FRAMES
+# in rust/jasper-fanin/src/lane_clock.rs.
+LANE_FILL_FRAMES=1100
 # Frames. test_airplay_default_dac_buffer_matches_the_runtime_plan pins this
 # equal to jasper.route.settings' copy.
 DEFAULT_OUTPUTD_DAC_BUFFER_FRAMES=3072
@@ -151,11 +154,11 @@ nonnegative_int_or_empty() {
 # The live line goes out before the conf import and parse, so neither can cost
 # it. Heredoc, not a module: install.sh installs this script before the package.
 queue_depths() {
-    local python="${JASPER_STATUS_PYTHON:-}"
-    if [[ -z "$python" && -x /opt/jasper/.venv/bin/python ]]; then
+    local python=python3
+    if [[ -x /opt/jasper/.venv/bin/python ]]; then
         python=/opt/jasper/.venv/bin/python
     fi
-    "${python:-python3}" - "$FANIN_STATUS_SOCKET" "$OUTPUTD_STATUS_SOCKET" \
+    "$python" - "$FANIN_STATUS_SOCKET" "$OUTPUTD_STATUS_SOCKET" \
         "$RING_ALSA_CONF" <<'PY' 2>/dev/null || true
 import sys
 
@@ -295,6 +298,7 @@ derive_audio_backend_latency_offset() {
     LC_ALL=C awk -v sample_rate="$sample_rate" \
         -v chunksize="$chunksize" \
         -v target_level="$target_level" \
+        -v lane_fill="$LANE_FILL_FRAMES" \
         -v ring_a_latency="$ring_a_latency" \
         -v ring_b_latency="$ring_b_latency" \
         -v outputd_dac_latency="$outputd_dac_latency" \
@@ -309,7 +313,7 @@ derive_audio_backend_latency_offset() {
                 camilla_term = 0
             }
             camilla_term = camilla_term + chunksize
-            invisible_frames = ring_a_latency + camilla_term + ring_b_latency + outputd_dac_latency
+            invisible_frames = lane_fill + ring_a_latency + camilla_term + ring_b_latency + outputd_dac_latency
             offset = -((invisible_frames / sample_rate) + bonded_extra_sec)
             if ((offset > -0.0000005) && (offset < 0.0000005)) {
                 offset = 0

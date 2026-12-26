@@ -27,6 +27,7 @@ from jasper.output.topology_store import (
     topology_hardware_from_state,
     topology_path,
 )
+from jasper.platform import restart_broker
 from jasper.platform.service_units import (
     AUDIO_HARDWARE_RECONCILE_UNIT,
     GROUPING_RECONCILE_SERVICE,
@@ -68,12 +69,10 @@ def read_before(path: str | Path | None) -> dict[str, Any]:
 def trigger_reconcile(*, reason: str = "output_topology_reset") -> dict[str, Any]:
     """Synchronously ask every unit in ``RECONCILE_UNITS`` to apply saved state."""
 
-    from jasper.platform.restart_broker import manage_units  # lazy: test patch boundary (tests/test_output_topology_reset.py)
-
     result: dict[str, Any] = {"ok": True}
     for unit in RECONCILE_UNITS:
         try:
-            result = manage_units(
+            result = restart_broker.manage_units(
                 unit,
                 verb="start",
                 reason=reason,
@@ -130,8 +129,8 @@ def reset_to_unconfigured(
     ``needs_attention``.
     """
 
-    from jasper.active_speaker.declaration.reset import clear_active_speaker_setup_state  # lazy: import cost (yaml)
-    from jasper.active_speaker.tune.apply.converge import park_and_commit_topology  # lazy: import cost (numpy/scipy)
+    from jasper.active_speaker.declaration.reset import clear_active_speaker_setup_state  # lazy: import cost
+    from jasper.active_speaker.tune.apply.converge import park_and_commit_topology  # lazy: import cost
 
     target = topology_path(path)
     with output_topology_mutation(target) as mutation:

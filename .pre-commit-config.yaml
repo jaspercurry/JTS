@@ -1,13 +1,14 @@
 minimum_pre_commit_version: "3.0.0"
 
 repos:
-  - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.16.5
-    hooks:
-      - id: ruff-check
-
   - repo: local
     hooks:
+      - id: ruff-check
+        name: ruff check
+        # The git hook runs without the venv on PATH.
+        entry: .venv/bin/ruff check --force-exclude
+        language: system
+        types: [python]
       - id: node-check-static-js
         name: node --check static JS
         entry: scripts/check-js-syntax.sh

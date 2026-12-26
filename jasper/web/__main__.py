@@ -20,6 +20,8 @@ import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from http import HTTPStatus
+from http.server import SimpleHTTPRequestHandler
+from pathlib import Path
 from typing import Any
 
 from jasper.active_speaker.rear.audition import recover_web_audition
@@ -48,6 +50,7 @@ from . import (
     tools_setup,
     transit_setup,
     voice_setup,
+    wake_setup,
     weather_setup,
     wifi_setup,
 )
@@ -81,12 +84,6 @@ class Page:
         return install_profile_has_capability(role, self.requires)
 
 
-def _make_wake_handler() -> type[WizardHandler]:
-    from . import wake_setup  # lazy: only a wake-detection tier builds it
-
-    return wake_setup._make_handler()
-
-
 PAGES: tuple[Page, ...] = (
     Page(("/spotify/",), spotify_setup._make_handler, requires=None),
     Page(("/sources/",), sources_setup._make_handler, requires=None),
@@ -101,7 +98,7 @@ PAGES: tuple[Page, ...] = (
     Page(("/sound/pair/",), rooms_setup._make_handler, requires=None),
     Page(("/assistant/voice/",), voice_setup._make_handler, requires=None),
     Page(
-        ("/assistant/wake/",), _make_wake_handler,
+        ("/assistant/wake/",), wake_setup._make_handler,
         requires=Capability.WAKE_DETECTION,
     ),
     Page(("/assistant/tools/",), tools_setup._make_handler, requires=None),
@@ -139,12 +136,27 @@ def _handlers_for(
     return handlers
 
 
+class CheckoutAssets(SimpleHTTPRequestHandler):
+    """`/assets/` for a server started in a checkout. An install has no such folder,
+    and nginx serves the assets there."""
+
+    directory = str(Path(__file__).resolve().parents[2] / "deploy" / "assets")
+
+    def end_headers(self) -> None:
+        self.send_header("Cache-Control", "no-cache")
+        super().end_headers()
+
+
 def _make_host(pages: Mapping[str, type[WizardHandler]]) -> type[WizardHandler]:
     class Host(WizardHandler):
         def parse_request(self) -> bool:
             if not super().parse_request():
                 return False
             path, mark, query = self.path.partition("?")
+            if path.startswith("/assets/"):
+                self.path = path.removeprefix("/assets")
+                self.__class__ = CheckoutAssets  # type: ignore[assignment]
+                return True
             if f"{path}/" in pages:
                 self.send_response(HTTPStatus.MOVED_PERMANENTLY)
                 self.send_header("Location", f"{path}/{mark}{query}")

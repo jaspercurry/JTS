@@ -211,22 +211,6 @@ def test_explicit_install_profile_resolution(
         assert not result.stderr
 
 
-#: The step functions of one tier only. Every other row runs on `both`, so a row
-#: that lost its profile field shows up as the other tier's function.
-_FULL_TIER_FNS = (
-    "install_deps",
-    "install_jasper",
-    "install_systemd_units",
-    "install_nginx_site",
-    "regenerate_audio_cues",
-)
-_STREAMBOX_TIER_FNS = (
-    "install_streambox_deps",
-    "install_streambox_jasper",
-    "install_streambox_systemd_units",
-    "install_streambox_nginx_site",
-)
-
 #: Step names by the profiles that reach them, in execution order. Their union is
 #: asserted against the table, so a deleted row and a row that stops running both
 #: fail.
@@ -241,9 +225,9 @@ _ON_EVERY_PROFILE = (
     "renderers",
     "headless_boot",
     "usb_role",
-    "wifi_airplay",
     "jasper",
     "nginx_site",
+    "wifi",
     "secrets_perms",
     "intsecrets_perms",
     "output_hw_state",
@@ -257,13 +241,10 @@ _ON_EVERY_PROFILE = (
     "peering_template",
     "state_modes",
     "retired",
-    "control_polkit",
     "systemd_units",
-    "wifi_guardian",
     "memory_resilience",
     "cgroup_memory",
     "journald",
-    "web_polkit",
     "web_writable_dirs",
     "control_env_modes",
     "build_manifest",
@@ -288,14 +269,18 @@ _REQUIRED_ORDER = (
     # another graph before it goes (ADR-0504).
     ("outputd_statefile", "retired"),
     ("crossover_statefile", "retired"),
-    # The unit install's coupling pass calls the broker; a polkit denial has no root fallback.
-    ("control_polkit", "systemd_units"),
+    # The step drops outputd.env lines that an older outputd exits 78 without, so the
+    # new binary must be in place first (ADR-0529).
+    ("outputd", "retired"),
     # Before service_users the compartment re-assert is a silent no-op; before the
     # python step there is no jasper.env to sweep a key out of; after the unit
     # install the daemons that read the compartments already run.
     ("service_users", "secrets_perms"),
     ("jasper", "secrets_perms"),
     ("secrets_perms", "systemd_units"),
+    # The step runs the installed package, and root writes the stash that jasper-web owns.
+    ("jasper", "wifi"),
+    ("wifi", "secrets_perms"),
     ("service_users", "intsecrets_perms"),
     ("jasper", "intsecrets_perms"),
     ("intsecrets_perms", "systemd_units"),
@@ -357,18 +342,27 @@ def test_every_row_is_well_formed_and_named_by_exactly_one_membership_pin():
 
 
 @pytest.mark.parametrize(
-    ("profile", "tier_fns", "other_tier_fns"),
+    ("profile", "own", "other"),
     [
-        ("full", _FULL_TIER_FNS, _STREAMBOX_TIER_FNS),
-        ("streambox", _STREAMBOX_TIER_FNS, _FULL_TIER_FNS),
+        ("full", ("dfu-util", "nginx-jasper.conf"), ("snapserver", "nginx-jasper-streambox.conf")),
+        ("streambox", ("snapserver", "nginx-jasper-streambox.conf"), ("dfu-util", "nginx-jasper.conf")),
     ],
 )
-def test_each_profile_runs_its_own_tier_functions_only(
-    profile, tier_fns, other_tier_fns
-):
-    fns = set(_executed(profile)[1])
-    assert set(tier_fns) <= fns, sorted(set(tier_fns) - fns)
-    assert not fns & set(other_tier_fns), sorted(fns & set(other_tier_fns))
+def test_a_shared_step_installs_what_its_profile_needs(profile, own, other):
+    result = _run_main(
+        profile,
+        extra=(
+            'apt-get() { printf "GOT %s\\n" "$@"; }\n'
+            'install_nginx_site_conf() { echo "GOT ${1##*/}"; }\n'
+            f"source {shlex.quote(str(INSTALL_SH.parent / 'lib/install/deps.sh'))}\n"
+            f"eval \"$(sed -n '/^install_nginx_site() {{/,/^}}/p' "
+            f"{shlex.quote(str(INSTALL_SH.parent / 'lib/install/web-services.sh'))})\""
+        ),
+    )
+    assert result.returncode == 0, result.stderr
+    got = {line[4:] for line in result.stdout.splitlines() if line.startswith("GOT ")}
+    assert set(own) <= got
+    assert not set(other) & got
 
 
 @pytest.mark.parametrize("profile", ["full", "streambox"])
@@ -434,25 +428,20 @@ def _distribution_name(requirement: str) -> str:
 
 
 def test_pyproject_base_install_stays_minimal():
-    data = tomllib.loads(PYPROJECT.read_text())
-    base = data["project"]["dependencies"]
-    full = data["project"]["optional-dependencies"]["full"]
-    streambox = data["project"]["optional-dependencies"]["streambox"]
+    project = tomllib.loads(PYPROJECT.read_text())["project"]
+    extras = project["optional-dependencies"]
+    shared, *full_only = extras["full"]
+    names = {_distribution_name(dep) for dep in full_only}
+    streambox = {_distribution_name(dep) for dep in extras["streambox"]}
 
-    assert base == []
-    for dep_prefix in ["camilladsp", "google-genai", "openai", "onnxruntime"]:
-        assert not any(dep.startswith(dep_prefix) for dep in base)
-        assert any(dep.startswith(dep_prefix) for dep in full)
+    assert project["dependencies"] == []
+    assert shared == f"{project['name']}[plots,streambox]"
     # A push-to-talk-only streambox runs the assistant but never a wake detector
     # or the XVF3800. pyalsaaudio is not full-only: jasper-mux reads the USB
     # gadget's mixer through it. See ADR-0217.
-    assert set(streambox) < set(full)
-    assert {_distribution_name(dep) for dep in set(full) - set(streambox)} == {
-        "matplotlib",
-        "onnxruntime",
-        "pyusb",
-        "libusb_package",
-    }
+    assert names == {"onnxruntime", "pyusb", "libusb_package"}
+    assert {"camilladsp", "google-genai", "openai[realtime]", "pyalsaaudio"} <= streambox
+    assert not streambox & {*names, "matplotlib"}
 
 
 def test_streambox_parking_disables_brain_units():
@@ -468,31 +457,10 @@ def _installer_function_body(name: str) -> str:
     return installer_text().split(f"{name}() {{", 1)[1].split("\n}", 1)[0]
 
 
-def test_usbmic_relay_is_enabled_on_the_full_profile_only():
-    assert "jasper-usbmic" not in _installer_function_body("enable_usbgadget")
-    assert "enable_usbmic_relay" in _installer_function_body("install_systemd_units")
-    for streambox_entry in (
-        "install_streambox_systemd_units",
-        "start_streambox_runtime_units",
-    ):
-        assert "enable_usbmic_relay" not in _installer_function_body(
-            streambox_entry
-        ), streambox_entry
-
-
 def test_streambox_keeps_hid_accessory_bridge():
     """A volume remote is renderer-side, not a voice-brain feature."""
     parking = _installer_function_body("park_streambox_brain_units")
     assert "jasper-input.service" not in parking
-
-
-def test_streambox_runtime_covers_the_accessory_bridge():
-    runtime = _installer_function_body("start_streambox_runtime_units")
-    assert "jasper-input.service" in runtime
-    assert "_start_core_graph_units" in runtime
-    assert "systemctl enable --now jasper-accessory-reconcile.path" in (
-        _installer_function_body("_start_core_graph_units")
-    )
 
 
 def test_streambox_keeps_coupling_auto_for_usb_direct_capture():
@@ -550,12 +518,6 @@ def test_follower_role_plan_hands_sources_to_canonical_owner():
     units = {intent.unit for intent in plan(cfg).intents}
     assert units == {"jasper-snapserver.service", "jasper-snapclient.service"}
     assert SOURCE_INTENT_RECONCILE_UNIT == "jasper-source-intent-reconcile.service"
-
-
-def test_streambox_does_not_boot_enable_the_voice_unit():
-    """The reconciler owns when the assistant runs. See ADR-0217."""
-    runtime = _installer_function_body("start_streambox_runtime_units")
-    assert "jasper-voice.service" not in runtime
 
 
 def test_streambox_parking_clears_the_stale_voice_input_marker(tmp_path: Path):

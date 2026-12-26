@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from typing import Any, Mapping
 
 from jasper.accessories.constants import WIIM_REMOTE_2_NAME_RE
+from jasper.bluetooth.models import variant_value
 from jasper.platform.log_event import log_event
 from jasper.platform.logging_setup import configure_logging
 
@@ -209,8 +210,6 @@ def connected_bluez_names(
     managed_objects: Mapping[str, Mapping[str, Mapping[str, Any]]],
 ) -> dict[str, str]:
     """Upper-case BD_ADDR -> advertised name, for *connected* devices only."""
-    from jasper.accessories._dbus import variant_value
-
     names: dict[str, str] = {}
     for ifaces in managed_objects.values():
         props = ifaces.get(BLUEZ_DEVICE_IFACE)
@@ -371,10 +370,9 @@ def apply_reservation(
 async def _bluez_managed_objects(
     timeout: float,
 ) -> Mapping[str, Mapping[str, Mapping[str, Any]]]:
-    # lazy: import cost, on the paths that never get this far
-    from jasper.accessories.reconcile import bluez_managed_objects
+    from jasper.bluetooth.adapter import managed_objects  # lazy: import cost
 
-    return await asyncio.wait_for(bluez_managed_objects(), timeout)
+    return await asyncio.wait_for(managed_objects(), timeout)
 
 
 def run(

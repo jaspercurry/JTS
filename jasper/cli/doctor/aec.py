@@ -8,7 +8,7 @@ from __future__ import annotations
 import os
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple, TypeGuard
+from typing import NamedTuple, TypeGuard
 from jasper.aec.ready import aec_bridge_ready_marker_path, read_aec_bridge_ready
 from jasper.aec.audio_profile_state import (
     MicProbe,
@@ -21,13 +21,9 @@ from jasper.platform.env_load import (
     env_file_path,
     parse_env_file as _shared_parse_env_file,
 )
-from jasper.platform.json_fields import finite_float
+from jasper.platform.paths import AEC_COMMISSION_MARKER_PATH
 from jasper.platform.service_units import AEC_BRIDGE_SERVICE
-from ...aec.bridge_config import (
-    OUTPUTD_REF_UDP_HOST_ENV,
-    OUTPUTD_REF_UDP_PORT_ENV, OUTPUTD_REF_UDP_PORT,
-    REF_SOURCE,
-)
+from ...aec.bridge_config import OUTPUTD_REF_ENDPOINT, REF_SOURCE
 from ...aec.bridge_telemetry import (
     BRIDGE_STATS_SCHEMA_VERSION,
     BRIDGE_STATS_STALE_SEC,
@@ -45,9 +41,6 @@ from ._shared import (
     run,
 )
 
-if TYPE_CHECKING:
-    from jasper.platform.status_types import OutputdStatus
-
 REASON_AUDIO_PROFILE_OK = "audio_profile_ok"
 REASON_AUDIO_PROFILE_NEEDS_ATTENTION = "audio_profile_needs_attention"
 
@@ -61,21 +54,8 @@ REASON_BRIDGE_WRONG_FIRMWARE = "bridge_off_wrong_firmware"
 REASON_BRIDGE_DOWN_READY_PRESENT = "bridge_down_ready_marker_present"
 REASON_BRIDGE_DOWN_READY_ABSENT = "bridge_down_ready_marker_absent"
 
-REASON_REF_CONTRACT_NOT_OBJECT = "ref_contract_not_object"
-REASON_REF_CONTRACT_MISSING_FIELD = "ref_contract_missing_field"
-REASON_REF_CONTRACT_INVALID_NUMERIC = "ref_contract_invalid_numeric"
-REASON_REF_CONTRACT_INVALID_SOURCE = "ref_contract_invalid_source"
-REASON_REF_CONTRACT_INVALID_ENDPOINT = "ref_contract_invalid_endpoint"
-REASON_REF_CONTRACT_INVALID_FRAMES_ENQUEUED = "ref_contract_invalid_frames_enqueued"
-REASON_REF_CONTRACT_SNAPSHOT_IN_FUTURE = "ref_contract_snapshot_in_future"
-REASON_REF_CONTRACT_PROCESS_AGE_EXCEEDS_SNAPSHOT = (
-    "ref_contract_process_age_exceeds_snapshot"
-)
+REASON_REF_STATS_UNREADABLE = "ref_stats_unreadable"
 REASON_REF_STATS_WRITER_STALE = "ref_stats_writer_stale"
-REASON_REF_CONTRACT_FRAME_AGE_NOT_NULL = "ref_contract_frame_age_not_null"
-REASON_REF_CONTRACT_FRAME_AGE_EXCEEDS_PROCESS_AGE = (
-    "ref_contract_frame_age_exceeds_process_age"
-)
 REASON_REF_ROUTE_MISMATCH = "ref_route_mismatch"
 REASON_REF_STARTUP_GRACE = "ref_startup_grace"
 REASON_REF_ZERO_FRAMES_AFTER_GRACE = "ref_zero_frames_after_grace"
@@ -84,7 +64,7 @@ REASON_REF_RECEIVER_CURRENT = "ref_receiver_current"
 
 REASON_BRIDGE_OUTPUT_BRIDGE_NOT_RUNNING = "bridge_output_bridge_not_running"
 REASON_BRIDGE_OUTPUT_REF_SILENT_NO_MUSIC = "bridge_output_ref_silent_no_music"
-# Which hop `_aec_reference_failure_remediation` could name.
+# Which hop `_publisher` could name.
 REASON_BRIDGE_OUTPUT_REF_SILENT_TARGET_UNKNOWN = (
     "bridge_output_ref_silent_target_unknown"
 )
@@ -261,7 +241,7 @@ def check_aec_bridge_running() -> CheckResult:
     commission_unit = evidence.unit_state("jasper-aec-commission.service") or {}
     commission_state = str(commission_unit.get("active_state") or "")
     if commission_state in {"active", "activating", "reloading"} or Path(
-        "/run/jasper-chip-aec-commission/active"
+        AEC_COMMISSION_MARKER_PATH
     ).exists():
         return CheckResult(
             "AEC bridge service", "ok",
@@ -311,21 +291,6 @@ def check_aec_bridge_running() -> CheckResult:
     )
 
 
-def _finite_number(value: object, field: str) -> float:
-    """A finite float from untrusted snapshot JSON, else ValueError."""
-    number = finite_float(value)
-    if number is None:
-        raise ValueError(f"{field} is not a number")
-    return number
-
-
-def _nonnegative_number(value: object, field: str) -> float:
-    number = _finite_number(value, field)
-    if number < 0:
-        raise ValueError(f"{field} must be finite and nonnegative")
-    return number
-
-
 class _RmsWindow(NamedTuple):
     """One finished RMS window as the bridge publishes it
     (`jasper/aec/bridge_telemetry.py`, `rms.windows`). `mic` is the chip's raw
@@ -344,44 +309,19 @@ def _current_schema(stats: dict | None) -> TypeGuard[dict]:
     )
 
 
-def _rms_window_entries(stats: dict) -> list | None:
-    """The raw `rms.windows` list, or None when there is no usable block."""
-    rms = stats.get("rms")
-    entries = rms.get("windows") if isinstance(rms, dict) else None
-    return entries if isinstance(entries, list) else None
-
-
-def _rms_windows_from_stats(
-    stats: dict, now_monotonic: float,
-) -> list[_RmsWindow] | None:
-    """The RMS windows the running bridge published, or None when there is no usable
-    `rms.windows` block.
+def _rms_windows_from_stats(stats: dict, now_monotonic: float) -> list[_RmsWindow]:
+    """The RMS windows the running bridge published.
 
     The stats writer is its own thread, so a wedged processing loop keeps
     republishing the last windows it produced; windows older than
     `_AEC_RMS_WINDOW_SPAN_SEC` are dropped as stale.
     """
-    entries = _rms_window_entries(stats)
-    if entries is None:
-        return None
     cutoff_ms = (now_monotonic - _AEC_RMS_WINDOW_SPAN_SEC) * 1000.0
-    windows: list[_RmsWindow] = []
-    for entry in entries:
-        if not isinstance(entry, dict):
-            continue
-        try:
-            at_ms = _nonnegative_number(
-                entry.get("monotonic_ms"), "monotonic_ms",
-            )
-            window = _RmsWindow(
-                ref=_nonnegative_number(entry.get("ref"), "ref"),
-                mic=_nonnegative_number(entry.get("mic"), "mic"),
-            )
-        except ValueError:
-            continue
-        if at_ms >= cutoff_ms:
-            windows.append(window)
-    return windows
+    return [
+        _RmsWindow(ref=float(w["ref"]), mic=float(w["mic"]))
+        for w in stats["rms"]["windows"]
+        if w["monotonic_ms"] >= cutoff_ms
+    ]
 
 
 # RMS. Ambient room (no music) puts mic at ~600 at our chip-side AGC config; music
@@ -402,250 +342,89 @@ _AEC_REFERENCE_INPUT_STARTUP_GRACE_SEC = 10.0
 _AEC_REFERENCE_INPUT_STALE_SEC = 5.0
 
 
-def _outputd_reference_localization(
-    status: OutputdStatus | None,
-    *,
-    expected_endpoint: str,
-    error: str | None = None,
-) -> str:
-    """Sender-side state. It is not proof that the receiver got anything."""
-
-    if error:
-        return f"outputd STATUS unavailable ({error})"
-    if not isinstance(status, dict):
-        return "outputd STATUS unavailable"
-    reference_outputs = status.get("reference_outputs")
-    if not isinstance(reference_outputs, dict):
-        return "outputd STATUS missing reference_outputs"
-
-    target = reference_outputs.get("udp_target")
-    active = reference_outputs.get("udp_active")
-    error_count = reference_outputs.get("udp_error_count")
-    if target != expected_endpoint:
+def _publisher() -> tuple[str, str, str]:
+    """(reason, what outputd STATUS says of its UDP sender, the remedy). Read only
+    for a failing row; a successful send is not receiver proof."""
+    restart = (
+        "Run `sudo systemctl start jasper-aec-reconcile`, then restart "
+        "jasper-outputd and jasper-aec-bridge."
+    )
+    status = evidence.outputd_status().payload
+    if status is None:
         return (
-            f"outputd STATUS udp_target={target!r}, expected "
-            f"{expected_endpoint!r}"
+            REASON_BRIDGE_OUTPUT_REF_SILENT_TARGET_UNKNOWN,
+            "outputd STATUS unavailable", restart,
         )
-    if active is not True:
-        return (
-            "outputd STATUS reports UDP inactive "
-            f"(cumulative udp_error_count={error_count!r})"
-        )
-    if isinstance(error_count, int) and not isinstance(error_count, bool):
-        error_detail = f", cumulative udp_error_count={error_count}"
-    else:
-        error_detail = ", udp_error_count unavailable"
-    return (
-        "outputd STATUS claims UDP sender active"
-        f"{error_detail}; send success is not receiver proof"
+    out = status["reference_outputs"]
+    target, active = out["udp_target"], out["udp_active"]
+    seen = (
+        f"outputd sends to {target}, udp_active={active}, "
+        f"udp_error_count={out['udp_error_count']}"
+    )
+    if not target:
+        return REASON_BRIDGE_OUTPUT_REF_SILENT_TARGET_UNKNOWN, seen, restart
+    if target != OUTPUTD_REF_ENDPOINT:
+        return REASON_BRIDGE_OUTPUT_REF_SILENT_ENDPOINT_MISMATCH, seen, restart
+    return REASON_BRIDGE_OUTPUT_REF_SILENT_UNCONFIRMED, seen, (
+        "Restart jasper-aec-bridge, then jasper-outputd if the reference stays silent."
+        if active else restart
     )
 
 
-def _assess_aec_reference_input_from_stats(
-    stats: dict[str, object],
-    now_monotonic: float,
-    *,
-    expected_endpoint: str,
-    outputd_status: OutputdStatus | None = None,
-    outputd_status_error: str | None = None,
+def _assess_reference_receiver(
+    stats: dict, now_monotonic: float,
 ) -> tuple[CheckResult, bool]:
-    """Assess the bridge-side reference receiver's progress.
+    """``(row, startup_grace)``: whether the bridge's reference receiver makes
+    progress. The caller skips the window assessment during the grace."""
+    label = "AEC bridge output"
 
-    ``(result, startup_grace)``: the caller skips the window content assessment
-    during the startup grace. A malformed or stale snapshot fails closed.
-    """
-    localization = _outputd_reference_localization(
-        outputd_status,
-        expected_endpoint=expected_endpoint,
-        error=outputd_status_error,
-    )
+    def failed(reason: str, detail: str) -> tuple[CheckResult, bool]:
+        _reason, seen, remedy = _publisher()
+        return CheckResult(label, "fail", f"{detail}; {seen}", reason=reason, remedy=remedy), False
 
-    def fail_contract(detail: str, reason: str) -> tuple[CheckResult, bool]:
-        return (
-            CheckResult(
-                "AEC bridge output", "fail",
-                f"bridge stats schema v{BRIDGE_STATS_SCHEMA_VERSION} is "
-                f"untrustworthy: "
-                f"{detail}. {localization}",
-                reason=reason,
-            ),
-            False,
-        )
-
-    if _rms_window_entries(stats) is None:
-        return fail_contract(
-            "rms.windows is missing or not a list",
-            REASON_REF_CONTRACT_MISSING_FIELD,
-        )
-
-    reference_input = stats.get("reference_input")
-    if not isinstance(reference_input, dict):
-        return fail_contract(
-            "reference_input is missing or not an object",
-            REASON_REF_CONTRACT_NOT_OBJECT,
-        )
-    try:
-        source = reference_input["source"]
-        endpoint = reference_input["endpoint"]
-        frames_enqueued = reference_input["frames_enqueued"]
-        last_frame_age_ms = reference_input["last_frame_age_ms"]
-        snapshot_monotonic_ms = _nonnegative_number(
-            reference_input["snapshot_monotonic_ms"],
-            "reference_input.snapshot_monotonic_ms",
-        )
-        process_age_ms = _nonnegative_number(
-            reference_input["process_age_ms"],
-            "reference_input.process_age_ms",
-        )
-        current_monotonic_sec = _nonnegative_number(
-            now_monotonic,
-            "doctor monotonic clock",
-        )
-    except KeyError as exc:
-        return fail_contract(
-            f"missing required field {exc.args[0]!r}",
-            REASON_REF_CONTRACT_MISSING_FIELD,
-        )
-    except (TypeError, ValueError, OverflowError) as exc:
-        return fail_contract(str(exc), REASON_REF_CONTRACT_INVALID_NUMERIC)
-
-    if not isinstance(source, str) or not source:
-        return fail_contract(
-            "reference_input.source is not a nonempty string",
-            REASON_REF_CONTRACT_INVALID_SOURCE,
-        )
-    if not isinstance(endpoint, str) or not endpoint:
-        return fail_contract(
-            "reference_input.endpoint is not a nonempty string",
-            REASON_REF_CONTRACT_INVALID_ENDPOINT,
-        )
-    if (
-        isinstance(frames_enqueued, bool)
-        or not isinstance(frames_enqueued, int)
-        or frames_enqueued < 0
-        or frames_enqueued > (1 << 64) - 1
-    ):
-        return fail_contract(
-            "reference_input.frames_enqueued is not a nonnegative uint64",
-            REASON_REF_CONTRACT_INVALID_FRAMES_ENQUEUED,
-        )
-
-    snapshot_monotonic_sec = snapshot_monotonic_ms / 1000.0
-    process_age_at_snapshot_sec = process_age_ms / 1000.0
-    snapshot_age_sec = current_monotonic_sec - snapshot_monotonic_sec
-    if snapshot_age_sec < 0:
-        return fail_contract(
-            "reference_input.snapshot_monotonic_ms is in the future",
-            REASON_REF_CONTRACT_SNAPSHOT_IN_FUTURE,
-        )
-    if process_age_at_snapshot_sec > snapshot_monotonic_sec:
-        return fail_contract(
-            "reference_input.process_age_ms exceeds the same-boot monotonic snapshot",
-            REASON_REF_CONTRACT_PROCESS_AGE_EXCEEDS_SNAPSHOT,
-        )
-    freshness = bridge_stats_freshness(stats, current_monotonic_sec)
-    if freshness.state == "stale":
-        return fail_contract(
-            f"stats writer has not advanced for {snapshot_age_sec:.2f}s "
-            f"(limit {BRIDGE_STATS_STALE_SEC:g}s)",
+    fresh = bridge_stats_freshness(stats, now_monotonic)
+    if fresh.state == "stale":
+        return failed(
             REASON_REF_STATS_WRITER_STALE,
+            f"the bridge's stats writer has not advanced for {fresh.age_sec:.2f}s "
+            f"(limit {BRIDGE_STATS_STALE_SEC:g}s)",
         )
-
-    process_age_sec = process_age_at_snapshot_sec + snapshot_age_sec
-    if frames_enqueued == 0:
-        if last_frame_age_ms is not None:
-            return fail_contract(
-                "last_frame_age_ms must be null when frames_enqueued is zero",
-                REASON_REF_CONTRACT_FRAME_AGE_NOT_NULL,
-            )
-        receiver_age_sec: float | None = None
-    else:
-        try:
-            receiver_age_at_snapshot_sec = _nonnegative_number(
-                last_frame_age_ms,
-                "reference_input.last_frame_age_ms",
-            ) / 1000.0
-        except (TypeError, ValueError, OverflowError) as exc:
-            return fail_contract(str(exc), REASON_REF_CONTRACT_INVALID_NUMERIC)
-        if receiver_age_at_snapshot_sec > process_age_at_snapshot_sec:
-            return fail_contract(
-                "last_frame_age_ms exceeds process_age_ms",
-                REASON_REF_CONTRACT_FRAME_AGE_EXCEEDS_PROCESS_AGE,
-            )
-        receiver_age_sec = receiver_age_at_snapshot_sec + snapshot_age_sec
-
-    if source != REF_SOURCE or endpoint != expected_endpoint:
-        return (
-            CheckResult(
-                "AEC bridge output", "fail",
-                "bridge reference receiver does not match configured "
-                f"outputd UDP input: source={source!r}, endpoint={endpoint!r}, "
-                f"expected source='outputd_udp', endpoint={expected_endpoint!r}; "
-                f"{localization}",
-                reason=REASON_REF_ROUTE_MISMATCH,
-            ),
-            False,
+    if fresh.state != "fresh" or fresh.age_sec is None:
+        return failed(REASON_REF_STATS_UNREADABLE, "the bridge's stats snapshot is unreadable")
+    ref = stats["reference_input"]
+    if (ref["source"], ref["endpoint"]) != (REF_SOURCE, OUTPUTD_REF_ENDPOINT):
+        return failed(
+            REASON_REF_ROUTE_MISMATCH,
+            f"the bridge listens on {ref['source']} {ref['endpoint']}, not on "
+            f"{REF_SOURCE} {OUTPUTD_REF_ENDPOINT}",
         )
-
-    if process_age_sec <= _AEC_REFERENCE_INPUT_STARTUP_GRACE_SEC:
-        age_detail = (
-            "no reference frame received yet"
-            if receiver_age_sec is None
-            else f"last reference frame age={receiver_age_sec:.2f}s"
-        )
-        return (
-            CheckResult(
-                "AEC bridge output", "ok",
-                f"reference receiver is within its "
-                f"{_AEC_REFERENCE_INPUT_STARTUP_GRACE_SEC:g}s startup grace "
-                f"({age_detail}; process age={process_age_sec:.2f}s)",
-                reason=REASON_REF_STARTUP_GRACE,
-            ),
-            True,
-        )
-
-    if receiver_age_sec is None:
-        return (
-            CheckResult(
-                "AEC bridge output", "fail",
-                "bridge has received zero complete 20 ms reference frames "
-                f"after {process_age_sec:.1f}s; outputd UDP reference receiver "
-                f"is not making progress. {localization}",
-                reason=REASON_REF_ZERO_FRAMES_AFTER_GRACE,
-            ),
-            False,
-        )
-    if receiver_age_sec > _AEC_REFERENCE_INPUT_STALE_SEC:
-        return (
-            CheckResult(
-                "AEC bridge output", "fail",
-                f"bridge outputd UDP reference receiver is stale: last complete "
-                f"20 ms frame age={receiver_age_sec:.2f}s exceeds "
-                f"{_AEC_REFERENCE_INPUT_STALE_SEC:g}s; frames_enqueued="
-                f"{frames_enqueued}. A carried-forward AEC frame and historical "
-                f"RMS cannot prove current receiver progress. {localization}",
-                reason=REASON_REF_RECEIVER_STALE,
-            ),
-            False,
-        )
-    return (
-        CheckResult(
-            "AEC bridge output", "ok",
-            f"outputd UDP reference receiver current: last complete 20 ms frame "
-            f"age={receiver_age_sec:.2f}s, frames_enqueued={frames_enqueued}",
-            reason=REASON_REF_RECEIVER_CURRENT,
-        ),
-        False,
+    process_age = ref["process_age_ms"] / 1000.0 + fresh.age_sec
+    frame_age = (
+        None if ref["last_frame_age_ms"] is None
+        else ref["last_frame_age_ms"] / 1000.0 + fresh.age_sec
     )
+    seen = "no reference frame yet" if frame_age is None else (
+        f"last reference frame {frame_age:.2f}s ago"
+    )
+    if process_age <= _AEC_REFERENCE_INPUT_STARTUP_GRACE_SEC:
+        return CheckResult(
+            label, "ok", f"the bridge started {process_age:.1f}s ago; {seen}",
+            reason=REASON_REF_STARTUP_GRACE,
+        ), True
+    if frame_age is None:
+        return failed(REASON_REF_ZERO_FRAMES_AFTER_GRACE, f"{seen} after {process_age:.1f}s")
+    if frame_age > _AEC_REFERENCE_INPUT_STALE_SEC:
+        return failed(REASON_REF_RECEIVER_STALE, seen)
+    return CheckResult(
+        label, "ok", f"{seen}, frames_enqueued={ref['frames_enqueued']}",
+        reason=REASON_REF_RECEIVER_CURRENT,
+    ), False
+
 
 def _assess_aec_bridge_output(
-    windows: list[_RmsWindow],
-    music_chain_active: bool | None = None,
-    *,
-    trusted_reference_identity: tuple[str, str | None],
-    outputd_status: OutputdStatus | None = None,
+    windows: list[_RmsWindow], *, music_chain_active: bool,
 ) -> CheckResult:
-    """Assess the RMS windows the bridge published. Pure function.
+    """Assess the RMS windows the bridge published.
 
     ONE recent window with reference signal proves that the reference chain works.
     Silent-reference windows beside it are acoustic sources the speaker never played
@@ -655,7 +434,7 @@ def _assess_aec_bridge_output(
     `music_chain_active=False` turns the FAIL into an OK: with no renderer writing
     the loopback, a silent reference proves nothing. It means "no snd-aloop renderer
     lane is open", NOT "the speaker is silent": USB Audio Input reaches the DAC
-    without one (ADR-0107). None is unknown, so the FAIL stands.
+    without one (ADR-0107).
     """
     silent_ref_count = 0
     healthy_ref_windows = 0
@@ -671,7 +450,7 @@ def _assess_aec_bridge_output(
 
     if silent_ref_count >= 5 and healthy_ref_windows == 0:
         # No renderer writes the loopback, so a silent ref is expected.
-        if music_chain_active is False:
+        if not music_chain_active:
             return CheckResult(
                 "AEC bridge output", "ok",
                 f"{silent_ref_count} mic-loud windows have "
@@ -686,17 +465,13 @@ def _assess_aec_bridge_output(
                 f"exercises the ref path; only this gate is snd-aloop-scoped.",
                 reason=REASON_BRIDGE_OUTPUT_REF_SILENT_NO_MUSIC,
             )
-        remediation_text, remediation_reason = _aec_reference_failure_remediation(
-            outputd_status=outputd_status,
-            trusted_reference_identity=trusted_reference_identity,
-        )
+        reason, seen, remedy = _publisher()
         return CheckResult(
             "AEC bridge output", "fail",
             f"{silent_ref_count} recent windows show mic>{_AEC_MIC_MUSIC_THRESHOLD} "
-            f"RMS with ref<{_AEC_REF_SILENT_THRESHOLD} RMS and zero windows show "
-            f"ref signal — the bridge receives speaker-monitor frames, but "
-            f"they are silent while the mic captures audio. " + remediation_text,
-            reason=remediation_reason,
+            f"RMS with ref<{_AEC_REF_SILENT_THRESHOLD} RMS and no window shows a ref "
+            f"signal: the reference arrives silent; {seen}",
+            reason=reason, remedy=remedy,
         )
 
     # An active bridge publishes a window every RMS_LOG_INTERVAL_SEC, so an empty
@@ -773,11 +548,7 @@ def check_aec_bridge_output_health() -> CheckResult:
             reason=REASON_BRIDGE_OUTPUT_BRIDGE_NOT_RUNNING,
         )
 
-    expected_endpoint = (
-        f"{os.environ.get(OUTPUTD_REF_UDP_HOST_ENV, '127.0.0.1').strip()}:"
-        f"{os.environ.get(OUTPUTD_REF_UDP_PORT_ENV, str(OUTPUTD_REF_UDP_PORT)).strip()}"
-    )
-    bridge_stats = _read_bridge_stats_snapshot()
+    bridge_stats = read_bridge_stats()
     if not _current_schema(bridge_stats):
         return CheckResult(
             "AEC bridge output", "warn",
@@ -786,134 +557,15 @@ def check_aec_bridge_output_health() -> CheckResult:
             reason=REASON_BRIDGE_OUTPUT_WINDOWS_UNREADABLE,
         )
     now_monotonic = time.monotonic()
-    stats_result, startup_grace = _assess_aec_reference_input_from_stats(
-        bridge_stats,
-        now_monotonic,
-        expected_endpoint=expected_endpoint,
+    receiver, startup_grace = _assess_reference_receiver(bridge_stats, now_monotonic)
+    if receiver.status == "fail" or startup_grace:
+        return receiver
+    result = _assess_aec_bridge_output(
+        _rms_windows_from_stats(bridge_stats, now_monotonic),
+        music_chain_active=_loopback_playback_active(),
     )
-    if stats_result.status == "fail":
-        return _assess_aec_reference_input_from_stats(
-            bridge_stats,
-            now_monotonic,
-            expected_endpoint=expected_endpoint,
-            outputd_status=_read_outputd_status_for_aec_reference(),
-        )[0]
-    if startup_grace:
-        return stats_result
-    # The reference assessor proved that source and endpoint match this outputd
-    # route.
-    trusted_reference_identity = ("outputd_udp", expected_endpoint)
-
-    # A missing `rms.windows` block already failed above.
-    windows = _rms_windows_from_stats(bridge_stats, now_monotonic) or []
-    music_chain_active = _loopback_playback_active()
-    content_result = _assess_aec_bridge_output(
-        windows,
-        music_chain_active=music_chain_active,
-        trusted_reference_identity=trusted_reference_identity,
-    )
-    if content_result.status == "fail":
-        content_result = _assess_aec_bridge_output(
-            windows,
-            music_chain_active=music_chain_active,
-            trusted_reference_identity=trusted_reference_identity,
-            outputd_status=_read_outputd_status_for_aec_reference(),
-        )
-    content_result.detail += f"; {stats_result.detail}"
-    return content_result
-
-
-def _read_bridge_stats_snapshot() -> dict | None:
-    return read_bridge_stats()
-
-
-def _valid_udp_endpoint(value: object) -> bool:
-    if not isinstance(value, str):
-        return False
-    host, separator, raw_port = value.rpartition(":")
-    try:
-        port = int(raw_port)
-    except ValueError:
-        return False
-    return bool(separator and host and 0 < port <= 65535)
-
-
-def _read_outputd_status_for_aec_reference() -> OutputdStatus | None:
-    """The per-run cached outputd STATUS read, fail-soft."""
-    return evidence.outputd_status().payload
-
-
-def _aec_reference_failure_remediation(
-    *,
-    outputd_status: OutputdStatus | None,
-    trusted_reference_identity: tuple[str, str | None],
-) -> tuple[str, str]:
-    """(advice text, reason) for the silent-reference FAIL row; the reason names the
-    hop the localization could prove broken."""
-    source, bridge_endpoint = trusted_reference_identity
-    references = (
-        outputd_status.get("reference_outputs")
-        if isinstance(outputd_status, dict)
-        else None
-    )
-    if not isinstance(references, dict):
-        return (
-            f"Bridge runtime provenance reports source={source} at "
-            f"{bridge_endpoint}, but outputd STATUS/reference_outputs is "
-            "unavailable, so the publisher endpoint and health cannot be "
-            "compared. Run `sudo systemctl start jasper-aec-reconcile`, "
-            "restart jasper-outputd and jasper-aec-bridge, and inspect both "
-            "service journals if the reference remains silent.",
-            REASON_BRIDGE_OUTPUT_REF_SILENT_TARGET_UNKNOWN,
-        )
-
-    outputd_target = references.get("udp_target")
-    udp_active = references.get("udp_active")
-    udp_error_count = references.get("udp_error_count")
-    target_text = outputd_target if isinstance(outputd_target, str) else "unknown"
-    active_text = str(udp_active) if isinstance(udp_active, bool) else "unknown"
-    error_text = (
-        str(udp_error_count)
-        if isinstance(udp_error_count, int)
-        and not isinstance(udp_error_count, bool)
-        and udp_error_count >= 0
-        else "unknown"
-    )
-    observed = (
-        f"Bridge runtime provenance reports source={source} at "
-        f"{bridge_endpoint}; outputd STATUS reports "
-        f"reference_outputs.udp_target={target_text!r}, "
-        f"udp_active={active_text}, udp_error_count={error_text}. "
-    )
-    if not _valid_udp_endpoint(outputd_target):
-        return observed + (
-            "outputd STATUS has no comparable UDP target, so doctor cannot "
-            "declare an endpoint match or mismatch. Run `sudo systemctl start "
-            "jasper-aec-reconcile`, restart jasper-outputd and "
-            "jasper-aec-bridge, and inspect outputd's STATUS/journal if the "
-            "target remains unavailable."
-        ), REASON_BRIDGE_OUTPUT_REF_SILENT_TARGET_UNKNOWN
-    if outputd_target != bridge_endpoint:
-        return observed + (
-            "The publisher target and bridge receiver do not match. Run "
-            "`sudo systemctl start jasper-aec-reconcile`, then restart "
-            "jasper-outputd and jasper-aec-bridge so both ends load the same "
-            "endpoint."
-        ), REASON_BRIDGE_OUTPUT_REF_SILENT_ENDPOINT_MISMATCH
-    if udp_active is not True:
-        return observed + (
-            "The configured endpoint matches, but outputd does not report its "
-            "UDP publisher active. Reconcile the reference route and restart "
-            "jasper-outputd; restart jasper-aec-bridge too if the receiver "
-            "still sees silence."
-        ), REASON_BRIDGE_OUTPUT_REF_SILENT_UNCONFIRMED
-    return observed + (
-        "The endpoint matches and outputd reports the publisher active; a UDP "
-        "send does not prove the receiver consumed it. Restart "
-        "jasper-aec-bridge to rebind the receiver, then reconcile/restart "
-        "jasper-outputd if silence persists. udp_error_count is cumulative; "
-        "inspect the outputd journal if it is increasing."
-    ), REASON_BRIDGE_OUTPUT_REF_SILENT_UNCONFIRMED
+    result.detail += f"; {receiver.detail}"
+    return result
 
 
 @doctor_check(exclusive_group="audio-probe", probe=True)

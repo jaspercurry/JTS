@@ -17,6 +17,8 @@
 //! `jasper_resampler`'s delay-locked loop: its slew clamp collapses offsets of
 //! ~500-5000 ppm toward zero, which would report a compensable mismatch as coherent.
 
+use crate::config::CHIP_REF_SAMPLE_RATE;
+
 /// Up to this absolute ppm the chip reference needs no compensation. PROVISIONAL: tune
 /// per DAC profile on hardware. The HiFiBerry DAC8x measured 0.157 ppm mean over ~18
 /// min.
@@ -116,19 +118,14 @@ impl SroEstimator {
         }
     }
 
-    /// `*_delay_frames` is `snd_pcm_delay`. The estimate is `None` while observing or
-    /// untrusted.
+    /// `*_delay_frames` is `snd_pcm_delay`.
     pub fn update(
         &mut self,
         dac_frames_written: u64,
         dac_delay_frames: u64,
         chip_ref_frames_written: u64,
         chip_ref_delay_frames: u64,
-        chip_ref_rate: u32,
-    ) -> (Option<f64>, SroStatus) {
-        if chip_ref_rate == 0 {
-            return self.mark_untrusted();
-        }
+    ) {
         // Delay greater than written is implausible; fail soft.
         let dac_consumed = match (dac_frames_written).checked_sub(dac_delay_frames) {
             Some(v) => v as f64,
@@ -148,7 +145,7 @@ impl SroEstimator {
                 self.reset_window();
                 self.last_dac_consumed = Some(dac_consumed);
                 self.last_chip_ref_consumed = Some(chip_ref_consumed);
-                return (self.sro_ppm, self.status);
+                return;
             }
         }
         self.last_dac_consumed = Some(dac_consumed);
@@ -157,7 +154,7 @@ impl SroEstimator {
         // u64->f64 is lossless below 2^53 frames (~6000 years at 48 kHz).
         let sample = Sample {
             dac_seconds: dac_consumed / f64::from(jasper_pcm::SAMPLE_RATE),
-            chip_ref_seconds: chip_ref_consumed / f64::from(chip_ref_rate),
+            chip_ref_seconds: chip_ref_consumed / f64::from(CHIP_REF_SAMPLE_RATE),
         };
         self.ring[self.next] = sample;
         self.next = (self.next + 1) % WINDOW;
@@ -166,13 +163,13 @@ impl SroEstimator {
         }
 
         self.recompute();
-        (self.sro_ppm, self.status)
     }
 
     pub fn status(&self) -> SroStatus {
         self.status
     }
 
+    /// `None` while observing or untrusted.
     pub fn sro_ppm(&self) -> Option<f64> {
         self.sro_ppm
     }
@@ -241,10 +238,9 @@ impl SroEstimator {
         self.sro_ppm = None;
     }
 
-    fn mark_untrusted(&mut self) -> (Option<f64>, SroStatus) {
+    fn mark_untrusted(&mut self) {
         self.status = SroStatus::Untrusted;
         self.sro_ppm = None;
-        (self.sro_ppm, self.status)
     }
 }
 
@@ -286,82 +282,67 @@ pub fn verdict_reason_for(status: SroStatus, sro_ppm: Option<f64>) -> String {
 mod tests {
     use super::*;
 
-    const CHIP_RATE: u32 = 16_000;
-
     /// Each step advances ~1 s of XVF time; the DAC clock runs `ppm` fast.
-    fn drive(estimator: &mut SroEstimator, samples: usize, ppm: f64) -> (Option<f64>, SroStatus) {
+    fn drive(samples: usize, ppm: f64) -> SroEstimator {
+        let mut estimator = SroEstimator::new();
         let mut chip_written: u64 = 0;
         // A constant in-flight depth does not affect the slope.
         let dac_delay: u64 = 1024;
         let chip_delay: u64 = 320;
-        let mut out = (None, SroStatus::Observing);
         for step in 1..=samples {
-            chip_written += u64::from(CHIP_RATE);
+            chip_written += u64::from(CHIP_REF_SAMPLE_RATE);
             // Round the CUMULATIVE target, not the per-step increment, or the counter
             // accumulates a one-sided rounding bias.
             let dac_written = (48_000.0 * step as f64 * (1.0 + ppm / 1.0e6)).round() as u64;
-            out = estimator.update(dac_written, dac_delay, chip_written, chip_delay, CHIP_RATE);
+            estimator.update(dac_written, dac_delay, chip_written, chip_delay);
         }
-        out
+        estimator
     }
 
     #[test]
     fn coherent_clocks_read_near_zero_ppm() {
-        let mut est = SroEstimator::new();
-        let (ppm, status) = drive(&mut est, WINDOW, 0.0);
-        assert_eq!(status, SroStatus::Locked);
-        let ppm = ppm.expect("locked estimate present");
+        let est = drive(WINDOW, 0.0);
+        assert_eq!(est.status(), SroStatus::Locked);
+        let ppm = est.sro_ppm().expect("locked estimate present");
         assert!(ppm.abs() < 0.5, "expected ~0 ppm, got {ppm}");
         assert_eq!(est.verdict(), AecClockVerdict::Coherent);
     }
 
     #[test]
     fn fast_dac_reads_positive_fifty_ppm() {
-        let mut est = SroEstimator::new();
-        let (ppm, status) = drive(&mut est, WINDOW, 50.0);
-        assert_eq!(status, SroStatus::Locked);
-        let ppm = ppm.expect("locked estimate present");
+        let est = drive(WINDOW, 50.0);
+        assert_eq!(est.status(), SroStatus::Locked);
+        let ppm = est.sro_ppm().expect("locked estimate present");
         assert!((ppm - 50.0).abs() < 2.0, "expected ~+50 ppm, got {ppm}");
         assert_eq!(est.verdict(), AecClockVerdict::Compensable);
     }
 
     #[test]
     fn non_monotonic_counter_marks_untrusted_or_resets() {
-        let mut est = SroEstimator::new();
-        let (_, status) = drive(&mut est, WINDOW, 50.0);
-        assert_eq!(status, SroStatus::Locked);
+        let mut est = drive(WINDOW, 50.0);
+        assert_eq!(est.status(), SroStatus::Locked);
         // Delay exceeds written.
-        let (ppm, status) = est.update(100, 200, 16_000, 320, CHIP_RATE);
-        assert_eq!(status, SroStatus::Untrusted);
-        assert!(ppm.is_none());
+        est.update(100, 200, 16_000, 320);
+        assert_eq!(est.status(), SroStatus::Untrusted);
+        assert!(est.sro_ppm().is_none());
         assert_eq!(est.verdict(), AecClockVerdict::Fallback);
     }
 
     #[test]
     fn too_few_samples_stay_observing() {
-        let mut est = SroEstimator::new();
-        let (ppm, status) = drive(&mut est, MIN_SAMPLES - 1, 50.0);
-        assert_eq!(status, SroStatus::Observing);
-        assert!(ppm.is_none());
+        let est = drive(MIN_SAMPLES - 1, 50.0);
+        assert_eq!(est.status(), SroStatus::Observing);
+        assert!(est.sro_ppm().is_none());
         assert_eq!(est.verdict(), AecClockVerdict::Fallback);
         assert!(verdict_reason_for(est.status(), est.sro_ppm()).contains("observing"));
     }
 
     #[test]
-    fn zero_chip_rate_is_untrusted_not_panic() {
-        let mut est = SroEstimator::new();
-        let (ppm, status) = est.update(48_000, 1024, 16_000, 320, 0);
-        assert_eq!(status, SroStatus::Untrusted);
-        assert!(ppm.is_none());
-    }
-
-    #[test]
     fn implausible_slope_is_untrusted() {
-        let mut est = SroEstimator::new();
         // 50000 ppm (5%) is far beyond any real crystal pair.
-        let (ppm, status) = drive(&mut est, WINDOW, 50_000.0);
-        assert_eq!(status, SroStatus::Untrusted);
-        assert!(ppm.is_none());
+        let est = drive(WINDOW, 50_000.0);
+        assert_eq!(est.status(), SroStatus::Untrusted);
+        assert!(est.sro_ppm().is_none());
         assert_eq!(est.verdict(), AecClockVerdict::Fallback);
     }
 }

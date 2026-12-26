@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Callable, Collection, Iterable, Iterator, Mapping, NamedTuple, Sequence
 
@@ -186,10 +187,13 @@ def recent_round_sessions(session_dir: Path | None = None, *, limit: int = 32) -
     return [bundle for _started_at, bundle in sorted(sessions.values(), reverse=True)][:max(0, limit)]
 
 
+@lru_cache(maxsize=32)
 def read_banked_round(directory: Path, modified_at: float) -> tuple[dict[str, Any], float] | None:
-    """A banked round's packet and when it was banked; ``None`` for any other directory.
+    """A banked round's packet and when it was banked; ``None`` for any other directory. Callers share the
+    packet: never change it.
 
-    ``modified_at`` dates only a round whose provenance and packet name no time.
+    ``modified_at``, the directory's own, moves with each rewrite, which is a rename into it. It dates only a
+    round whose provenance and packet name no time.
     """
     if not (directory / "bundle").is_dir():
         return None

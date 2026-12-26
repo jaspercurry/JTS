@@ -48,17 +48,13 @@ from jasper.platform.log_event import log_event
 from jasper.mics import xvf3800
 from jasper.platform.status_socket import OUTPUTD_STATUS_SOCKET, outputd_backend, read_status_socket
 from jasper.platform.logging_setup import configure_logging
+from jasper.platform.paths import AEC_ALIGNMENT_RECORD_PATH
 from jasper.platform.service_units import OUTPUTD_SERVICE
 
 if TYPE_CHECKING:
     from jasper.platform.status_types import OutputdStatus
 
 logger = logging.getLogger("jasper.aec_init")
-# This run's `jasper.chip_aec.health` verdict, as shell assignments that
-# jasper-aec-reconcile copies into /etc/jasper/jasper.env. The reconciler clears it
-# before every restart and pairs absence with the exit status: a zero exit without a
-# record is a fully applied alignment, a non-zero one is a fault.
-ALIGNMENT_RECORD_PATH = "/run/jasper-aec-init/alignment"
 OUTPUTD_ENV_STALE_EXIT = 3
 OUTPUTD_UNIT = OUTPUTD_SERVICE
 # Seconds for a queued outputd restart to land before this run refuses.
@@ -68,11 +64,13 @@ OUTPUTD_UNIT = OUTPUTD_SERVICE
 #   _find_device            <= 10 s
 #   this settle wait        <= 10 s + one SYSTEMCTL_QUERY_TIMEOUT_SEC overrun
 #   collect_reference_queue <= 30 s
-# = <= 55 s, under this unit's own TimeoutStartSec; tests/test_aec_init.py pins it.
+#   4 amixer calls          <= 4 s
+# = <= 59 s, under this unit's own TimeoutStartSec; tests/test_aec_init.py pins it.
 OUTPUTD_ENV_SETTLE_SEC = 10.0
 # A timeout is treated as STALE, not as unknown: an unanswerable systemctl is not
 # evidence that outputd is current.
 SYSTEMCTL_QUERY_TIMEOUT_SEC = 5.0
+AMIXER_TIMEOUT_SEC = 1.0
 _MIXER_UNITY = re.compile(r"\[0\.00dB\].*\[on\]", re.IGNORECASE)
 # How many mix periods outputd may have in flight to the chip-reference writer when
 # STATUS is read: the one being written, plus the next one published before the
@@ -724,16 +722,17 @@ def write_required(dev, name: str, values: list[int | float]) -> None:
 
 def set_uac_unity(card: str) -> None:
     for control in ("PCM,0", "PCM,1"):
-        result = subprocess.run(
-            ["amixer", "-c", card, "sset", control, "60", "unmute"],
-            capture_output=True,
-            text=True,
-        )  # unbounded: operator-present CLI; amixer sset has no bound today
-        readback = subprocess.run(
-            ["amixer", "-c", card, "sget", control],
-            capture_output=True,
-            text=True,
-        )  # unbounded: operator-present CLI; amixer sget readback has no bound today
+        try:
+            result = subprocess.run(
+                ["amixer", "-c", card, "sset", control, "60", "unmute"],
+                capture_output=True, text=True, timeout=AMIXER_TIMEOUT_SEC,
+            )
+            readback = subprocess.run(
+                ["amixer", "-c", card, "sget", control],
+                capture_output=True, text=True, timeout=AMIXER_TIMEOUT_SEC,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise ChipProfileError(f"{control}: {exc}") from exc
         lines = [
             line
             for line in readback.stdout.splitlines()
@@ -889,11 +888,16 @@ def publish_alignment_record(
 ) -> None:
     """Publish this run's verdict for jasper-aec-reconcile, or clear it.
 
+    The reconciler copies these shell assignments into /etc/jasper/jasper.env. It
+    clears the file before every restart and pairs absence with the exit status: a
+    zero exit without a record is a fully applied alignment, a non-zero one is a
+    fault.
+
     Best-effort: on a disclosed pass the box is already hearing, so a failed ``/run``
     write must not turn a disclosure back into a park.
     """
 
-    path = os.environ.get("JASPER_AEC_ALIGNMENT_RECORD_FILE") or ALIGNMENT_RECORD_PATH
+    path = os.environ.get("JASPER_AEC_ALIGNMENT_RECORD_FILE") or AEC_ALIGNMENT_RECORD_PATH
     try:
         if health is None:
             Path(path).unlink(missing_ok=True)
@@ -914,7 +918,7 @@ def main() -> int:
     dev = None
     record: chip_aec_health.AlignmentHealth | None = None
     try:
-        from jasper.xvf import xvf_host
+        from jasper.xvf import xvf_host  # lazy: optional dependency (libusb)
 
         dev = _find_device(xvf_host)
         card = xvf3800.alsa_card_name()

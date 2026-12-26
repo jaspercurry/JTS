@@ -13,8 +13,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
+from jasper.active_speaker.graph.emit.flat import sound_config_path
 from jasper.active_speaker.graph.ring_wire import capture_kwargs_for_coupling
-from jasper.camilla.apply import dsp_writer_lock, same_config_file
+from jasper.active_speaker.tune.apply import carrier as graph_carrier
+from jasper.active_speaker.tune.apply.carrier import CarrierCannotHostEq, ReemitResult
+from jasper.camilla.apply import apply_dsp_config, dsp_writer_lock, same_config_file
 from jasper.platform.atomic_io import CONFIG_FILE_MODE, atomic_write_text
 from jasper.platform.log_event import log_event
 from jasper.platform.paths import CANONICAL_CAMILLA_CONFIG_DIR as DEFAULT_CONFIG_DIR, camilla_statefile
@@ -91,7 +94,7 @@ def _log_reconcile_result(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def default_camilla_factory():
-    from jasper.camilla.client import primary_controller
+    from jasper.camilla.client import primary_controller  # lazy: import cost
 
     return primary_controller()
 
@@ -111,14 +114,14 @@ class StatefileCamillaController:
     async def get_config_file_path(
         self, *, best_effort: bool = False
     ) -> str | None:
-        from jasper.active_speaker.graph.proof.loaded_graph import read_camilla_statefile_config_path
+        from jasper.active_speaker.graph.proof.loaded_graph import read_camilla_statefile_config_path  # lazy: import cost
 
         return read_camilla_statefile_config_path(self.statefile_path)
 
     async def set_config_file_path(
         self, path: str, *, best_effort: bool = False
     ) -> bool:
-        from jasper.active_speaker.tune.apply.select import write_camilla_statefile
+        from jasper.active_speaker.tune.apply.select import write_camilla_statefile  # lazy: import cost
 
         write_camilla_statefile(self.statefile_path, path)
         return True
@@ -136,13 +139,11 @@ def _render_saved_dsp_on_carrier(
     """Compose persisted program DSP onto ``base_config_path``. ``write``
     controls the DSP config file; reconcile's dry run leaves it off."""
 
-    from jasper.active_speaker.tune.apply.carrier import CarrierCannotHostEq, carrier_for_loaded_config
-
     config_path = Path(config_dir)
     selected_profile = profile if profile is not None else load_profile(profile_path)
     selected_settings = settings if settings is not None else load_sound_settings()
     trim_db = output_trim_db(selected_profile, selected_settings)
-    carrier = carrier_for_loaded_config(base_config_path, config_dir=config_path)
+    carrier = graph_carrier.carrier_for_loaded_config(base_config_path, config_dir=config_path)
     if write:
         config_path.mkdir(parents=True, exist_ok=True)
     try:
@@ -202,16 +203,12 @@ async def load_profile_config(
     camilla_factory: Callable[[], Any] = default_camilla_factory,
     source: str,
     persist_profile: bool,
-    audition: bool = False,
     output_trim_db: float = 0.0,
     profile_id: str | None = None,
 ) -> tuple[Any, Path, SoundProfile]:
     """Render and load ``profile`` on top of the currently loaded DSP graph, and
     optionally persist it."""
-    from jasper.active_speaker.graph.emit.flat import sound_audition_config_path, sound_config_path
-    from jasper.active_speaker.tune.apply.carrier import ReemitResult, carrier_for_loaded_config
-    from jasper.active_speaker.tune.apply.live_edit import does_live_edits, plan_live_edit_for
-    from jasper.camilla.apply import apply_dsp_config
+    from jasper.active_speaker.tune.apply.live_edit import does_live_edits, plan_live_edit_for  # lazy: import cost
 
     config_path = Path(config_dir)
     config_path.mkdir(parents=True, exist_ok=True)
@@ -221,17 +218,17 @@ async def load_profile_config(
     pre_path = await cam.get_config_file_path(best_effort=False)
     if not pre_path:
         raise RuntimeError("CamillaDSP did not report a loaded config path")
-    carrier = carrier_for_loaded_config(pre_path, config_dir=config_path)
+    carrier = graph_carrier.carrier_for_loaded_config(pre_path, config_dir=config_path)
     if carrier.kind != "active" or not carrier.can_host_eq:
         carrier.prepare_eq()
 
-    from jasper.active_speaker.tune.apply.load import load_composed_graph  # lazy: active graph owner
+    from jasper.active_speaker.tune.apply.load import load_composed_graph  # lazy: import cost
 
     async with dsp_writer_lock(source=source):
         active = carrier.kind == "active"
         tune = carrier.prepare_eq() if active else None
         prepared: dict[str, Any] = {}
-        out_path = sound_audition_config_path(config_path) if audition else sound_config_path(config_path)
+        out_path = sound_config_path(config_path)
         coupling_capture_kwargs = capture_kwargs_for_coupling()
 
         # One shot: apply_dsp_config reuses load_config to ROLL BACK, and an
@@ -243,7 +240,7 @@ async def load_profile_config(
             current_path = await cam.get_config_file_path(best_effort=False)
             if not current_path:
                 raise RuntimeError("CamillaDSP did not report a loaded config path")
-            current_carrier = carrier_for_loaded_config(current_path, config_dir=config_path)
+            current_carrier = graph_carrier.carrier_for_loaded_config(current_path, config_dir=config_path)
             rendered = current_carrier.reemit(
                 profile, profile_id=render_id, output_trim_db=output_trim_db,
                 fanin_coupling_capture_kwargs=coupling_capture_kwargs,
@@ -276,10 +273,10 @@ async def load_profile_config(
 
             async with load_composed_graph(
                 _prepare_active, source=source, profile=prepared, config_dir=config_path,
-                audition=audition, load_config=_load_config,
+                load_config=_load_config,
                 get_current_config_path=lambda: cam.get_config_file_path(best_effort=True),
                 persist=(lambda: save_profile(profile, profile_path)) if persist_profile else None,
-                record=None if audition else "sound",
+                record="sound",
                 sound_filter_count=len(build_sound_filter_slots(profile)),
             ) as (state, _applied):
                 return state, Path(state.candidate_config_path), profile
@@ -325,9 +322,7 @@ async def reconcile_current_dsp(
     (``transport=statefile`` on the result line). There is no retry ladder.
     """
 
-    from jasper.active_speaker.graph.emit.flat import sound_audition_config_path, sound_config_path
-    from jasper.active_speaker.tune.apply.carrier import CarrierCannotHostEq
-    from jasper.camilla.client import CamillaConfigRejected, CamillaUnavailable
+    from jasper.camilla.client import CamillaConfigRejected, CamillaUnavailable  # lazy: import cost
 
     config_path = Path(config_dir)
     profile = load_profile(profile_path)
@@ -336,7 +331,6 @@ async def reconcile_current_dsp(
     sound_filter_count = len(build_sound_filters(profile))
     cam = camilla_factory()
     default_out_path = sound_config_path(config_path)
-    audition_path = sound_audition_config_path(config_path)
 
     async with dsp_writer_lock(source="sound_reconcile_current_dsp"):
         transport = "websocket"
@@ -361,19 +355,6 @@ async def reconcile_current_dsp(
                     "transport": transport,
                     "current_config_path": None,
                     "candidate_config_path": str(default_out_path),
-                    "output_trim_db": trim_db,
-                    "sound_filter_count": sound_filter_count,
-                }
-            )
-
-        if same_config_file(current_path, audition_path):
-            return _log_reconcile_result(
-                {
-                    "status": "skipped",
-                    "reason": "active_audition",
-                    "transport": transport,
-                    "message": "sound_audition.yml is an unsaved preview",
-                    "current_config_path": str(current_path),
                     "output_trim_db": trim_db,
                     "sound_filter_count": sound_filter_count,
                 }

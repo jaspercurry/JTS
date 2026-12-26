@@ -13,18 +13,17 @@ from jasper.camilla.config_contract import DEFAULT_SAMPLE_RATE
 from jasper.route.ring_readiness import load_topology_for_wire
 from jasper.fanin.coupling import (
     COUPLING_SHM_RING,
-    OUTPUTD_RING_PATH_ENV_VAR,
+    DEFAULT_FANIN_RING_PATH,
+    DEFAULT_OUTPUTD_ACTIVE_RING_PATH,
+    DEFAULT_OUTPUTD_RING_PATH,
     RING_ACTIVE_PLAYBACK_DEVICE,
     RING_CAPTURE_DEVICE,
-    RING_PATH_ENV_VAR,
     RING_PLAYBACK_DEVICE,
     RING_TRANSPORT_SHAPES,
     TRANSPORT_DAC_CONTENT_RING,
     TRANSPORT_SHM_RING_ACTIVE,
     TransportTopology,
     dac_content_lane_marker_armed,
-    resolve_outputd_ring_path,
-    resolve_ring_path,
     ring_active_endpoint_armed,
 )
 from jasper.active_speaker.graph.ring_wire import resolve_ring_wire
@@ -39,21 +38,19 @@ from jasper.route.grouping_ring import GROUPING_RING_PCM
 
 def transport_topology_for_coupling(
     *,
-    fanin_env: Mapping[str, str] | None = None,
     outputd_env: Mapping[str, str] | None = None,
     read_saved_topology: Callable[[], Any] | None = None,
 ) -> TransportTopology:
     """Return the concrete transport topology this box's env implies.
 
     Its three shapes (:data:`jasper.fanin.coupling.TRANSPORT_SHAPES`) are told
-    apart by the two markers in ``outputd_env``. THE FAN-IN -> CAMILLADSP HOP DOES
+    apart by the two lane keys in ``outputd_env``. THE FAN-IN -> CAMILLADSP HOP DOES
     NOT BRANCH: it is Ring A on every box (ADR-0100).
 
     ``read_saved_topology`` replaces the saved-topology read the ACTIVE width
     needs, so one pass's consumers can share a single memoized read.
     """
 
-    fanin_values: Mapping[str, str] = fanin_env or {}
     outputd_values: Mapping[str, str] = outputd_env or {}
     active_endpoint = ring_active_endpoint_armed(outputd_values)
     dac_content_lane = dac_content_lane_marker_armed(outputd_values)
@@ -67,7 +64,7 @@ def transport_topology_for_coupling(
     wire_format = wire.sample_format
     fanin_to_camilla: dict[str, Any] = {
         "transport": "shm_ring",
-        "path": resolve_ring_path(fanin_values.get(RING_PATH_ENV_VAR)),
+        "path": DEFAULT_FANIN_RING_PATH,
         "writer": "jasper-fanin",
         "camilla_capture_device": RING_CAPTURE_DEVICE,
         "format": wire_format,
@@ -95,13 +92,12 @@ def transport_topology_for_coupling(
             # outputd's own STATUS spelling (`rust/jasper-outputd/src/snapshot.rs`).
             outputd_content_source="dac_content_ring",
         )
-    post_dsp_path = resolve_outputd_ring_path(
-        outputd_values.get(OUTPUTD_RING_PATH_ENV_VAR)
-    )
     if active_endpoint:
+        post_dsp_path = DEFAULT_OUTPUTD_ACTIVE_RING_PATH
         post_dsp_device = RING_ACTIVE_PLAYBACK_DEVICE
         post_dsp_channels: int | None = wire.ring_active_channels
     else:
+        post_dsp_path = DEFAULT_OUTPUTD_RING_PATH
         post_dsp_device = RING_PLAYBACK_DEVICE
         post_dsp_channels = wire.ring_b_channels
     return TransportTopology(

@@ -6,16 +6,35 @@
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 from statistics import mean, stdev
 from typing import Any, Mapping, Sequence
 
-from jasper.active_speaker.takes.repeat_percentiles import percentile
 from jasper.platform.json_fields import finite_float, utc_now_iso as _utc_now
 
 SCHEMA_VERSION = 1
 REPEAT_FLOOR_KIND = "jts_active_speaker_repeat_floor"
 DEFAULT_STATE_PATH = Path("/var/lib/jasper/active_speaker_repeat_floor.json")
+
+
+def percentile(values: Sequence[float], q: float) -> float:
+    """Linear-interpolated percentile, NumPy's default method, spelled out so the floor's provenance is auditable
+    without pinning a NumPy version.
+    """
+
+    ordered = sorted(float(value) for value in values)
+    if not ordered:
+        raise ValueError("percentile of an empty sample")
+    if len(ordered) == 1:
+        return ordered[0]
+    position = (q / 100.0) * (len(ordered) - 1)
+    low = math.floor(position)
+    high = math.ceil(position)
+    if low == high:
+        return ordered[int(low)]
+    weight = position - low
+    return ordered[int(low)] + weight * (ordered[int(high)] - ordered[int(low)])
 
 
 def pairwise_abs_deltas(values: Sequence[float]) -> list[float]:

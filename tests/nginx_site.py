@@ -16,12 +16,6 @@ PROFILE_CONFS = {
     "streambox": REPO_ROOT / "deploy" / "nginx-jasper-streambox.conf",
 }
 
-# The reverse-proxy header snippet stays an unresolved `include` line: it is
-# what a proxying block carries INSTEAD of its own proxy_set_header
-# directives, so the parity check for it reads that line, not the headers it
-# would expand to.
-_KEEP_AS_INCLUDE = frozenset({"jts-proxy-headers.conf"})
-
 _INCLUDE_RX = re.compile(r"^\s*include\s+(\S+);\s*$")
 
 
@@ -41,7 +35,7 @@ def _resolve(text: str) -> str:
             if target.startswith(INSTALLED_SNIPPET_DIR)
             else ""
         )
-        if not name or name in _KEEP_AS_INCLUDE:
+        if not name:
             out.append(line)
             continue
         snippet = SNIPPET_SOURCE_DIR / name

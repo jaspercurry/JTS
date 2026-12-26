@@ -2,12 +2,8 @@
   max-width: 44rem;
 }
 
-.voice-setup > .disclosure {
-  margin-block: 0.75rem;
-}
-
-.voice-savebar, .voice-cost-link {
-  margin-block: 1rem;
+.voice-savebar {
+  margin-bottom: 1rem;
 }
 
 .voice-model {
@@ -59,11 +55,6 @@
 .price-model legend {
   padding: 0;
   overflow-wrap: anywhere;
-}
-
-.prompt-box {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 13px;
 }
 
 @media (max-width: 700px) {

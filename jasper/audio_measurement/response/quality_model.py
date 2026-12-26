@@ -28,8 +28,7 @@ class QualityModel:
 
     ``alignment_snr_ok_db`` is the overlap-band SNR at/above which a polarity/delay decision
     is trusted: higher than ``snr_ok_db`` because a null of depth D is provably that deep only
-    with roughly D + 10 dB of SNR ("Level control and SNR" in
-    docs/active-crossover-information-design.md).
+    with roughly D + 10 dB of SNR ("Level control and SNR" in docs/active-speaker-tuning.md).
     """
 
     dbfs_floor: float = -120.0

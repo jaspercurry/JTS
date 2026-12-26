@@ -16,6 +16,7 @@ import json
 import time
 from typing import Any
 
+from . import wire
 from .status_socket import (
     FANIN_STATUS_SOCKET,
     MUX_CONTROL_SOCKET_PATH,
@@ -24,9 +25,10 @@ from .status_socket import (
 )
 
 # Seconds. voice_daemon creates its control socket last during startup (~2 s after process
-# start), and a connect in that window would surface as a hard "not running" 503. Well under
+# start), and a command in that window would surface as a hard "not running" 503. Well under
 # the client's 2.0 s HTTP timeout (control_client.DEFAULT_TIMEOUT), so a caller sees one
-# clean 503 rather than its own request timing out mid-retry.
+# clean 503 rather than its own request timing out mid-retry. A STATUS read does not wait:
+# "not there" is its answer.
 _CONNECT_RETRY_INTERVAL_SEC = 0.25
 _CONNECT_RETRY_BUDGET_SEC = 1.2
 
@@ -102,7 +104,7 @@ async def voice_socket_command(
         cmd,
         timeout=timeout,
         daemon="voice_daemon",
-        connect_retry_budget_sec=_CONNECT_RETRY_BUDGET_SEC,
+        connect_retry_budget_sec=0.0 if cmd == wire.STATUS else _CONNECT_RETRY_BUDGET_SEC,
     )
 
 

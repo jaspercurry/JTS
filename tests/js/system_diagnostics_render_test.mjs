@@ -38,7 +38,9 @@ const out = makeOut();
 
 globalThis.fetch = async () => ({
   json: async () => ({
-    results: [{ name: "bravo", status: "fail", detail: "down", reason: "bravo_down" }],
+    results: [{
+      name: "bravo", status: "fail", detail: "down", reason: "bravo_down", remedy: "restart bravo",
+    }],
     fails: 1,
     warns: 0,
     speaker_silent: false,
@@ -49,6 +51,7 @@ await runDiagnostics(btn, out);
 const [first, second] = out.lastChildren;
 assert.equal(first.tag, "p.info-card__note", "the verdict leads the diagnostics panel");
 assert.equal(second.tag, "div.table-wrap", "the row table follows the verdict");
+assert.match(JSON.stringify(second), /restart bravo/, "a failing row shows its remedy");
 
 // With jasper-control down, nginx answers with its own HTML page.
 globalThis.fetch = async () => new Response("<html>", { status: 502 });

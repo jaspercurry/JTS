@@ -817,6 +817,15 @@ def test_guard_watches_the_same_env_file_the_outputd_unit_loads() -> None:
     assert f"EnvironmentFile=-{aec_init.OUTPUTD_ENV_PATH}\n" in unit
 
 
+def test_a_hung_amixer_is_a_chip_profile_fault(monkeypatch) -> None:
+    def hang(args, **kwargs):
+        raise subprocess.TimeoutExpired(args, kwargs["timeout"])
+
+    monkeypatch.setattr(aec_init.subprocess, "run", hang)
+    with pytest.raises(aec_init.ChipProfileError):
+        aec_init.set_uac_unity("Array")
+
+
 def test_settle_wait_fits_inside_the_calling_reconcilers_start_budget() -> None:
     # After an outputd_env_stale exit the bridge restart runs aec-init once more,
     # so two runs must fit inside the reconciler's TimeoutStartSec. A SIGTERM there
@@ -836,9 +845,10 @@ def test_settle_wait_fits_inside_the_calling_reconcilers_start_budget() -> None:
     # The settle deadline is checked after a poll, so one systemctl probe can
     # overrun it.
     settle_worst = aec_init.OUTPUTD_ENV_SETTLE_SEC + aec_init.SYSTEMCTL_QUERY_TIMEOUT_SEC
-    inner_worst = find_device_worst + settle_worst + queue_worst
+    mixer_worst = 4 * aec_init.AMIXER_TIMEOUT_SEC
+    inner_worst = find_device_worst + settle_worst + queue_worst + mixer_worst
 
-    assert inner_worst == 55.0, "re-derive the budget comment if this moves"
+    assert inner_worst == 59.0, "re-derive the budget comment if this moves"
     assert init_timeout > inner_worst
     # Run 1 exits within inner_worst; the re-run may hang to init's timeout.
     # 60 s is the headroom for the rest of the reconciler.
@@ -888,8 +898,7 @@ def test_a_chip_profile_that_cannot_apply_fails_and_releases_the_device(
     if linear:
         _install_fake_xvf(monkeypatch, dev)
         monkeypatch.setenv("JASPER_AEC_CHIP_AEC_ENABLED", "1")
-        monkeypatch.setenv("JASPER_XVF_GEOMETRY", "linear")
-        monkeypatch.delenv("JASPER_XVF_CHIP_BEAM_PLAN", raising=False)
+        monkeypatch.setenv("JASPER_XVF_VARIANT", "xvf3800_flex_linear_6ch")
     else:
         _arm_chip_aec(
             monkeypatch, dev, artifact=lambda: AlignmentArtifact(_live_identity(), 245, -38)

@@ -8,9 +8,9 @@ A write ducks exactly when CamillaDSP will rebuild its pipeline (a changed
 ``devices``, ``pipeline`` or ``mixers`` section, a changed filter set, or a
 filter whose kind changed); a change confined to filters' ``parameters`` goes
 in place and does not (ADR-0211). Decided by comparing the RUNNING graph
-against the WANTED one, never by a caller declaring its own change safe
-(ADR-0177). The test is structural only: a moved broadband trim lands as a
-level step rather than a fade, which ADR-0219 accepts to keep an A/B unfaded.
+against the WANTED one, never by a caller declaring its own change safe.
+The test is structural only: a moved broadband trim lands as a level step
+rather than a fade, which ADR-0219 accepts to keep an A/B unfaded.
 """
 
 from __future__ import annotations

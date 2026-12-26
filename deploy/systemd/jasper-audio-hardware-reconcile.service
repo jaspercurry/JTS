@@ -14,8 +14,6 @@ StartLimitIntervalSec=0
 Type=oneshot
 TimeoutStartSec=50s
 EnvironmentFile=-/etc/jasper/jasper.env
-# Test seams: the root pass must read the real board, boot config, UDC and card list.
-UnsetEnvironment=JASPER_PI_MODEL_FILE JTS_BOOT_CONFIG_FILE JASPER_UDC_CLASS_DIR JASPER_PROC_ASOUND JASPER_I2S_HAT_INTENT_FILE JASPER_I2S_HAT_REBOOT_REQUIRED_PATH JASPER_INSTALL_PROFILE_FILE
 # Skip the pass when nothing that it reads or writes moved since the last successful
 # one. Exit 0 runs ExecStart=; exit 1..254 skips it, and the unit stays inactive
 # without an error, so `start` still satisfies each caller. Not RemainAfterExit=yes:

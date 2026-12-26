@@ -22,14 +22,6 @@ export function balanceText(value) {
     + formatBalanceDb(Math.abs(db));
 }
 
-export function trimsForBalance(value) {
-  const db = clampBalanceDb(value);
-  return {
-    left: Math.min(0, -db),
-    right: Math.min(0, db),
-  };
-}
-
 export function balanceTrimRequest(value) {
   return { target: "pair", balance_db: clampBalanceDb(value) };
 }
@@ -45,7 +37,7 @@ export function airplayLipSyncRow(fit) {
   const lagMs = Math.round((Number(fit.residual_lag_sec) || 0) * 1000);
   return {
     tight,
-    tone: tight ? "var(--status-warn)" : "var(--status-ok)",
+    tone: tight ? "warn" : "ok",
     label: tight ? `Lagging ~${lagMs} ms` : "Synced",
     note: tight
       ? `AirPlay audio plays ~${lagMs} ms after video: the sender's latency `
@@ -68,7 +60,7 @@ export function snapcastProvisionRow(g) {
   if (!prov) return null;
   if (prov.state === "installing") {
     return {
-      tone: "var(--status-warn)",
+      tone: "warn",
       label: "Installing Snapcast…",
       note:
         "Multi-room needs Snapcast. Installing it now — this takes about a "
@@ -77,7 +69,7 @@ export function snapcastProvisionRow(g) {
   }
   if (prov.state === "failed") {
     return {
-      tone: "var(--status-danger)",
+      tone: "danger",
       label: "Snapcast install failed",
       note:
         "Couldn't install Snapcast — check this speaker's internet connection. "

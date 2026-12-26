@@ -17,6 +17,7 @@ from typing import Any, Callable, Sequence, TypeVar
 
 from ..accessories import status as accessory_status
 from jasper.active_speaker.rear.audition import audition_summary
+from jasper.camilla.client import primary_controller
 from jasper.platform.json_fields import as_mapping
 from jasper.output.classify import load_state as load_output_hardware_state
 from jasper.active_speaker.tune.apply.status import read_active_speaker_setup_status
@@ -35,6 +36,8 @@ from . import (
     system_supervisor,
 )
 from jasper.measurement_window import hold as measurement_hold
+from jasper.voice import provider_state
+from jasper.voice.mic_presence import read_mic_presence
 from ..platform import park_record
 from ..platform.uds import local_status_json, mux_socket_command, voice_socket_command
 
@@ -219,9 +222,7 @@ def _round_levels(levels: Sequence[float] | None) -> list[float | None] | None:
     return [_round_db(v) for v in levels]
 
 
-async def _camilla_status(*, host: str, port: int) -> dict[str, Any]:
-    from jasper.camilla.client import CamillaController  # lazy: test patch boundary (tests/test_control_server_system.py)
-
+async def _camilla_status() -> dict[str, Any]:
     status: dict[str, Any] = {
         "main_volume_db": None,
         "playback_rms_dbfs": None,
@@ -230,23 +231,15 @@ async def _camilla_status(*, host: str, port: int) -> dict[str, Any]:
         "active_config_path": None,
     }
 
-    async def _no_config_path() -> None:
-        return None
-
     try:
-        cam = CamillaController(host=host, port=port)
-        config_path_probe = (
-            cam.get_config_file_path(best_effort=True)
-            if hasattr(cam, "get_config_file_path")
-            else _no_config_path()
-        )
+        cam = primary_controller()
         vol, rms, peak, clipped, active_config_path = await asyncio.wait_for(
             asyncio.gather(
                 cam.get_volume_db(best_effort=True),
                 cam.get_playback_rms_all(best_effort=True),
                 cam.get_playback_peak_all(best_effort=True),
                 cam.get_clipped_samples(best_effort=True),
-                config_path_probe,
+                cam.get_config_file_path(best_effort=True),
             ),
             timeout=_CAMILLA_PROBE_TIMEOUT_SEC,
         )
@@ -302,8 +295,6 @@ def speaker_name_section() -> dict[str, Any]:
 
 async def get_state(
     *,
-    camilla_host: str,
-    camilla_port: int,
     voice_socket_path: str,
     voice_socket_command: Callable[..., Any] = voice_socket_command,
     mux_socket_command: Callable[..., Any] = mux_socket_command,
@@ -321,15 +312,10 @@ async def get_state(
     """
     from datetime import datetime, timezone
 
-    from ..voice.provider_state import (  # lazy: import cost, jasper.voice.* stays off control startup; test patch boundary (tests/test_wire_contracts.py)
-        read_active_provider_state,
-        read_barge_in_enabled,
-    )
-
     # Fresh on every call: a provider switch restarts jasper-voice, not
     # jasper-control, so os.environ here would show a stale provider. ("", None)
     # when unconfigured; never a guessed default.
-    active_provider = read_active_provider_state()
+    active_provider = provider_state.read_active_provider_state()
 
     deadline = time.monotonic() + _STATE_AGGREGATE_BUDGET_SEC
     _STATE_DEADLINE.set(deadline)
@@ -337,7 +323,7 @@ async def get_state(
     try:
         gathered = await asyncio.wait_for(
             asyncio.gather(
-                _camilla_status(host=camilla_host, port=camilla_port),
+                _camilla_status(),
                 _voice_status(voice_socket_command, voice_socket_path),
                 local_status_json(FANIN_STATUS_SOCKET),
                 outputd_status(local_status_json=local_status_json),
@@ -365,8 +351,6 @@ async def get_state(
         _soft_read("output_hardware", _read_output_hardware),
     )
 
-    from jasper.voice.mic_presence import read_mic_presence  # lazy: import cost, jasper.voice.* stays off control startup
-
     mic_presence = read_mic_presence()
     counts = park_record.recovery_counts()
     return {
@@ -387,7 +371,7 @@ async def get_state(
             ),
             "barge_in": {
                 "enabled": (
-                    read_barge_in_enabled(active_provider.provider)
+                    provider_state.read_barge_in_enabled(active_provider.provider)
                     if active_provider.provider else False
                 ),
                 **{

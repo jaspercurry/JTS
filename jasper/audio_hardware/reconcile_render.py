@@ -15,6 +15,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from jasper.audio_hardware.reconcile_common import _Abort, _ensure_dir, _log_token
+from jasper.camilla import topology_gate_state
+from jasper.output.topology import OutputTopologyError
+from jasper.output.topology_store import stamp_statefile_convergence
 
 if TYPE_CHECKING:
     from jasper.audio_hardware.reconcile import Pass
@@ -106,7 +109,7 @@ def render_ring_conf_if_needed(run: Pass) -> None:
     Restarts nothing: ALSA reads the conf.d at the next PCM open, and the
     coupling reconciler owns arming.
     """
-    from jasper.route.ring_assets import ring_conf_wire_report  # lazy: --print-env skips it (ADR-0226)
+    from jasper.route.ring_assets import ring_conf_wire_report  # lazy: import cost, --print-env skips it (ADR-0226)
 
     if not run.output_dac_recognized:
         run.log("ring_conf", result="skipped", reason="dac_unrecognized")
@@ -151,10 +154,9 @@ def render_flat_cutover_if_needed(run: Pass) -> None:
     it run in jasper-web's sandbox, which cannot write /etc/camilladsp.
     Write-on-change; a failed render leaves the previous bytes.
     """
-    # lazy: import cost: the --print-env path never reaches the YAML emitters
-    # (ADR-0226).
-    from jasper.output.topology import OutputTopologyError
-    from jasper.active_speaker.graph.emit.flat import render_flat_cutover_configs
+    from jasper.active_speaker.graph.emit.flat import (  # lazy: import cost, --print-env skips it (ADR-0226)
+        render_flat_cutover_configs,
+    )
 
     try:
         result = render_flat_cutover_configs(
@@ -187,9 +189,6 @@ def open_runtime_graph_attempt(run: Pass) -> None:
     topology = run.saved_topology()
     if topology is None:
         return
-    # lazy: import cost — the stamp writers live beside the topology, and
-    # the --print-env path returns before this point (ADR-0226).
-    from jasper.output.topology_store import stamp_statefile_convergence  # lazy: --print-env skips topology imports
 
     stamp_statefile_convergence(run.camilla_statefile, topology, proved=False)
 
@@ -200,8 +199,9 @@ def converge_runtime_graph(run: Pass) -> bool:
     Never mutates live CamillaDSP: web save/reset owns the immediate locked
     convergence, and coupling reconciliation the live route transitions.
     """
-    # lazy: import cost: the --print-env path never reaches it (ADR-0226).
-    from jasper.active_speaker.tune.apply.converge import converge_boot_statefile
+    from jasper.active_speaker.tune.apply.converge import (  # lazy: import cost, --print-env skips it (ADR-0226)
+        converge_boot_statefile,
+    )
 
     try:
         result = converge_boot_statefile(
@@ -232,6 +232,9 @@ def converge_runtime_graph(run: Pass) -> bool:
             ),
         )
         return False
+    # jasper-recover leaves CamillaDSP stopped while a refusal stands. This proof ends
+    # the refusal; the gate reads the stamps again at each start.
+    topology_gate_state.state_path().unlink(missing_ok=True)
     run.log(
         "runtime_graph",
         result="ok",

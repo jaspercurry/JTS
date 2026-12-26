@@ -114,17 +114,14 @@ async def find_mdns_conflicts(
     return sorted(conflicts.values(), key=lambda c: (c.protocol, c.name, c.detail))
 
 
-def _variant_value(value, default=None):  # noqa: ANN001
-    return getattr(value, "value", value) if value is not None else default
-
-
 def _bluetooth_names_from_managed_objects(managed: dict) -> Iterable[str]:
     for ifaces in managed.values():
         props = ifaces.get("org.bluez.Device1")
         if not props:
             continue
         for key in ("Name", "Alias"):
-            value = str(_variant_value(props.get(key), "") or "").strip()
+            raw = props.get(key)
+            value = str(getattr(raw, "value", raw) or "").strip()
             if value:
                 yield value
 

@@ -2,82 +2,51 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Shared typing and logging boundary for control-server route mixins."""
+"""What the control-server route mixins share. A route returns its `JsonAnswer`
+or raises `Refused`."""
 
 from __future__ import annotations
 
+import contextlib
 import logging
+from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
-if TYPE_CHECKING:
-    from ..server import VolumeOps
+from jasper.platform.http_json import JsonAnswer, Refused, read_json_object
 
 # Not `__name__`: one journal name for every route body, not one per mixin.
 logger = logging.getLogger(__name__)
 
+CONTROL_MAX_POST_BYTES = 4096
+
 
 class ControlHandlerMixin(BaseHTTPRequestHandler):
-    """What the route mixins may use: methods from ``server._ControlHandler`` and
-    ``PeeringRoutes``, attributes bound by ``server._make_handler``. Declared here
-    so mypy can check the route bodies.
-    """
+    """What the route mixins may use. ``server._make_handler`` binds the attributes."""
 
     _audio_health_sampler: Any
-    _camilla_host: str
-    _camilla_port: int
     _ha_status_cache: Any
     _sampler: Any
     _state_response_cache: Any
     _voice_socket_path: str
-    _volume: VolumeOps
     server: ThreadingHTTPServer
 
-    def _collect_state(
-        self,
-        *,
-        camilla_host: str,
-        camilla_port: int,
-        voice_socket_path: str,
-        audio_health_snapshot: Any = None,
-    ) -> Any:
-        """The /state aggregate, as an awaitable. Route-level tests replace it."""
-        raise NotImplementedError
-
-    def _maybe_forward_pair_action_to_leader(self) -> bool:
-        raise NotImplementedError
-
     def _read_json(self) -> dict[str, Any]:
-        raise NotImplementedError
+        return read_json_object(self, max_bytes=CONTROL_MAX_POST_BYTES)
 
-    def _send_json(
-        self,
-        payload: dict[str, Any],
-        *,
-        status: int = 200,
-    ) -> None:
-        raise NotImplementedError
 
-    def _send_accepted(self, **extra: Any) -> None:
-        """Answer 202 for work handed to systemd but not yet confirmed done."""
-        self._send_json({**extra, "ok": True, "status": "accepted"}, status=202)
+def accepted(**fields: Any) -> JsonAnswer:
+    """202 for work handed to systemd but not yet confirmed done."""
+    return {**fields, "ok": True, "status": "accepted"}, 202
 
-    def _send_refused(self, *, error: str, code: str, **extra: Any) -> None:
-        """Answer 502 for work systemd would not take. The envelope keys are
-        written last, so an `extra` field can never turn a refusal into an ok.
-        """
-        self._send_json({**extra, "error": error, "code": code}, status=502)
 
-    def _voice_cmd_or_error(
-        self,
-        cmd: str,
-        *,
-        timeout: float | None = None,
-        missing_error: str | None = "voice_daemon not running",
-        log_label: str = "voice command",
-        refusal_event: str | None = None,
-    ) -> dict[str, Any] | None:
-        raise NotImplementedError
-
-    def _volume_payload(self, state: Any) -> dict[str, Any]:
-        raise NotImplementedError
+@contextlib.contextmanager
+def refusing_failure(label: str) -> Iterator[None]:
+    """Log an unexpected exception as `<label> failed` and refuse with 502."""
+    try:
+        yield
+    except Refused:
+        raise
+    except Exception as e:  # noqa: BLE001
+        logger.exception("%s failed", label)
+        raise Refused(str(e), 502) from e

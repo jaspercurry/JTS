@@ -26,6 +26,7 @@ from jasper.audio_hardware.reconcile_common import (
     _ensure_dir,
     _log_token,
 )
+from jasper.platform.env_load import read_env_file_state
 
 if TYPE_CHECKING:
     from jasper.audio_hardware.reconcile import Pass
@@ -113,9 +114,7 @@ def finish_outputd_env_stage(run: Pass) -> None:
 
 
 def validate_outputd_env_stage(run: Pass) -> bool:
-    # lazy: patch target — the tests replace it on the source module,
-    # which only a per-call import sees.
-    from jasper.route.observe import validate_outputd_env
+    from jasper.route.observe import validate_outputd_env  # lazy: import cost (ADR-0226)
 
     stage = run.outputd_env_stage
     if stage is None:
@@ -177,10 +176,9 @@ def commit_outputd_env_stage(run: Pass) -> bool:
 
 def apply_route_env(run: Pass) -> bool:
     """Apply the route-owned fan-in env actions; whether the file moved."""
-    # lazy: import cost — the route plan is a policy layer the --print-env
-    # path never reaches (ADR-0226).
-    from jasper.route.plan import resolve_audio_route_profile, route_owned_env_actions
-    from jasper.platform.env_load import read_env_file_state  # lazy: with the plan
+    from jasper.route.plan import (  # lazy: import cost, --print-env skips it (ADR-0226)
+        resolve_audio_route_profile, route_owned_env_actions,
+    )
 
     run.route_fanin_changed = False
     try:
@@ -214,8 +212,7 @@ def apply_latency_floor_env(run: Pass, dac_id: str) -> None:
     would silently drop a tuned box to packaged defaults, while a stale floor
     is the loud option.
     """
-    # lazy: import cost — --print-env never reaches the floor policy (ADR-0226).
-    from jasper.route.plan import outputd_floor_plan
+    from jasper.route.plan import outputd_floor_plan  # lazy: import cost, --print-env skips it (ADR-0226)
 
     try:
         summary, actions = outputd_floor_plan(

@@ -25,13 +25,6 @@ export function setStatusText(id, value) {
   if (el && value != null && value !== "") el.textContent = value;
 }
 
-function providerName(provider) {
-  if (provider === "openai") return "OpenAI";
-  if (provider === "grok") return "Grok";
-  if (provider === "gemini") return "Gemini";
-  return provider || "Provider";
-}
-
 function homeAssistantStatus(ha) {
   if (!ha.configured) return "Not connected";
   return ha.connected ? ha.instance_name || "Connected" : "Unreachable";
@@ -58,9 +51,7 @@ function renderSnapshot(snap, titleFollowsSpeakerName) {
     // Only the landing page IS the speaker (docs/web-ia.md §2).
     if (titleFollowsSpeakerName) document.title = name;
   }
-  if (snap.voice_provider) {
-    setStatusText("status-voice", providerName(snap.voice_provider));
-  }
+  setStatusText("status-voice", snap.voice_provider_label);
   if (snap.home_assistant) {
     setStatusText("status-ha", homeAssistantStatus(snap.home_assistant));
   }

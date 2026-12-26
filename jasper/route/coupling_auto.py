@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from jasper.fanin.coupling import switch_is_on
+from jasper.local_sources import source_intent
 from jasper.route.settings import RuntimeEnvAction
 from jasper.platform.env_file import env_value
 from jasper.platform.env_load import FANIN_ENV_PATH
@@ -28,12 +29,10 @@ from jasper.platform.systemd_probe import unit_state
 
 logger = logging.getLogger(__name__)
 
-# The USB low-latency combo's feature flags; this module is their SINGLE writer.
-# Off a combo box each is written the EXPLICIT off literal, NOT unset: an unset
-# key lets a stale ``enabled`` in /etc/jasper/jasper.env, loaded BEFORE fanin.env,
-# win.
+# The USB low-latency combo's switch; this module is its SINGLE writer. Off a combo
+# box it gets the EXPLICIT off literal, NOT unset: an unset key lets a stale
+# ``enabled`` in /etc/jasper/jasper.env, loaded BEFORE fanin.env, win.
 USB_DIRECT_ENV_VAR = "JASPER_FANIN_USB_DIRECT"
-HOST_CLOCK_ENV_VAR = "JASPER_FANIN_HOST_CLOCK"
 USB_COMBO_ENABLED_VALUE = "enabled"
 USB_COMBO_DISABLED_VALUE = "disabled"
 
@@ -62,8 +61,8 @@ def usb_combo_actions(
     feature_value = USB_COMBO_ENABLED_VALUE if armed else USB_COMBO_DISABLED_VALUE
     return (
         RuntimeEnvAction("set", USB_DIRECT_ENV_VAR, feature_value),
-        RuntimeEnvAction("set", HOST_CLOCK_ENV_VAR, feature_value),
         RuntimeEnvAction("set", STATE_ENV_KEY, mode),
+        RuntimeEnvAction("unset", "JASPER_FANIN_HOST_CLOCK"),
         RuntimeEnvAction("unset", "JASPER_FANIN_RESAMPLER_CUSHION_DECAY"),
         RuntimeEnvAction("unset", "JASPER_FANIN_RESAMPLER_CUSHION_DECAY_FLOOR_FRAMES"),
     )
@@ -95,10 +94,9 @@ def usbsink_effectively_enabled() -> bool:
     an unadvertised UAC2 function. A malformed or unreadable intent raises
     visibly.
     """
-    from jasper.local_sources.markers import local_sources_allowed  # lazy: test patch boundary (tests/test_fanin_coupling_auto.py)
-    from jasper.local_sources.source_intent import source_intent_enabled  # lazy: test patch boundary (tests/test_fanin_coupling_auto.py)
+    from jasper.local_sources.markers import local_sources_allowed  # lazy: import cost
 
-    if not source_intent_enabled(Source.USBSINK):
+    if not source_intent.source_intent_enabled(Source.USBSINK):
         return False
     if not local_sources_allowed()[0]:
         return False
@@ -125,7 +123,7 @@ def converge_usb_combo(
     gadget_present: bool | None = None,
     usb_intent_enabled: bool | None = None,
 ) -> UsbComboResult:
-    from jasper.route.ring_readiness import read_snapshot  # lazy: import cost; doctor uses the decision helpers without ring readers
+    from jasper.route.ring_readiness import read_snapshot  # lazy: import cost
 
     fanin_snapshot = read_snapshot(env_path)
     gadget = (

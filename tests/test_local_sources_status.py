@@ -48,10 +48,10 @@ def stub_backends(monkeypatch):
         resolved_intents = dict(intents) if intents is not None else dict(DEFAULT_INTENTS)
         active_set = set(active)
         if AIRPLAY_UNIT in active_set:
-            active_set.update(local_source_lifecycle(Source.AIRPLAY).health_units)
+            active_set.update(local_source_lifecycle(Source.AIRPLAY).runtime_units)
         if available_units is None:
             available_units = {
-                *local_source_lifecycle(Source.AIRPLAY).health_units,
+                *local_source_lifecycle(Source.AIRPLAY).runtime_units,
                 *status.BLUETOOTH_RUNTIME_UNITS,
                 status.BLUETOOTH_CONTROL_PLANE_UNIT,
                 SPOTIFY_UNIT,

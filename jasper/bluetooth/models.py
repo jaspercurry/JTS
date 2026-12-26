@@ -36,6 +36,11 @@ def adapter_not_ready_result() -> BluetoothActionResult:
     )
 
 
+def variant_value(value: Any) -> Any:
+    """Unwrap a dbus-next Variant; a plain value passes through."""
+    return getattr(value, "value", value)
+
+
 def is_hid_uuids(uuids: list[str]) -> bool:
     """Whether this UUID set indicates a HID accessory (knob, keyboard, mouse,
     remote). Both UUIDs: the VK-01 advertises HOGP only, not classic HID."""
@@ -164,5 +169,5 @@ class BluetoothDevice:
             "connected": self.connected,
             "servicesResolved": self.services_resolved,
             "trusted": self.trusted,
-            "uuids": self.uuids,
+            "hid": is_hid_uuids(self.uuids),
         }

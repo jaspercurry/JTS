@@ -62,7 +62,7 @@ def test_a_snapshot_before_the_first_tick_says_nothing_is_known() -> None:
     assert snap["last_sample_at"] is None
     assert snap["services"] == []
     assert snap["history"] == {key: [] for key in (
-        "t", "mem_available_mb", "mem_used_mb", "swap_used_mb", "load_1m", "fan_rpm", "fan_pwm", "temp_c")}
+        "mem_available_mb", "mem_used_mb", "swap_used_mb", "load_1m", "fan_rpm", "temp_c")}
     assert snap["current"].items() >= {
         "fan_present": False, "fan_rpm": None, "fan_pwm": None, "fan_pwm_max": 255, "per_core_cpu_pct": [],
         "memory_cgroup_enabled": None, "memory_cgroup": None, "temp_c": None, "throttled_now": None,
@@ -72,9 +72,9 @@ def test_a_snapshot_before_the_first_tick_says_nothing_is_known() -> None:
 
 
 @pytest.mark.parametrize(("fan", "present", "current", "history"), [
-    ([{"rpm": 1200, "pwm": 40}, {"rpm": 2404, "pwm": 75}], True, (2404, 75), ([1200.0, 2404.0], [40.0, 75.0])),
-    # No fan: the arrays stay as long as `t`, so the sparkline does not desync.
-    ([None, None], False, (None, None), ([0.0] * 2, [0.0] * 2)),
+    ([{"rpm": 1200, "pwm": 40}, {"rpm": 2404, "pwm": 75}], True, (2404, 75), [1200.0, 2404.0]),
+    # The fan is gone: no old reading stays, and the series is as long as the others.
+    ([{"rpm": 1200, "pwm": 40}, None], False, (None, None), [1200.0, 0.0]),
 ])
 def test_a_tick_publishes_every_reading(sampler, monkeypatch, fan, present, current, history) -> None:
     s = sampler()
@@ -88,11 +88,10 @@ def test_a_tick_publishes_every_reading(sampler, monkeypatch, fan, present, curr
         "uptime_sec": 3600.0, "per_core_cpu_pct": [12.5, 87.5], "memory_cgroup_enabled": False,
         "memory_cgroup": {"anon_mb": 900.0}, "fan_present": present, "fan_rpm": current[0], "fan_pwm": current[1],
     }.items()
-    ticks = snap["history"].pop("t")
-    assert len(ticks) == 2 and snap["last_sample_at"] >= ticks[-1] > 1.7e9
+    assert snap["last_sample_at"] > 1.7e9
     assert snap["history"] == {
         "mem_available_mb": [1024.0] * 2, "mem_used_mb": [1000.0] * 2, "swap_used_mb": [24.0] * 2,
-        "load_1m": [0.5] * 2, "fan_rpm": history[0], "fan_pwm": history[1], "temp_c": []}
+        "load_1m": [0.5] * 2, "fan_rpm": history, "temp_c": []}
 
 
 @pytest.mark.parametrize("psi,oom,expected", [
@@ -128,9 +127,9 @@ def test_the_history_rotates_and_a_reader_gets_its_own_copy() -> None:
     """The dashboard serializes a snapshot while the sampler keeps ticking."""
     s = SystemSampler(history_points=4)
     for i in range(10):
-        s._append(s._t, float(i))
-    s.snapshot()["history"]["t"].append(999.0)
-    assert s.snapshot()["history"]["t"] == [6.0, 7.0, 8.0, 9.0]
+        s._append(s._load_1m, float(i))
+    s.snapshot()["history"]["load_1m"].append(999.0)
+    assert s.snapshot()["history"]["load_1m"] == [6.0, 7.0, 8.0, 9.0]
 
     s._service_state_snapshot = {"librespot.service": {"active_state": "failed"}}
     s.service_states_snapshot()["librespot.service"]["active_state"] = "active"
@@ -428,8 +427,7 @@ def test_snapshot_endpoint_returns_metrics_and_build(monkeypatch, sampler, wired
     if ticked:
         ticked._tick()
     monkeypatch.setattr(system_handler, "read_env_file", lambda *a, **kw: {"JASPER_GIT_SHA": "test123"})
-    server = ThreadingHTTPServer(("127.0.0.1", 0), _make_handler(
-        "127.0.0.1", 1234, "/nonexistent.sock", ticked, ha_status_cache=FakeHaStatus()))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _make_handler("/nonexistent.sock", ticked, ha_status_cache=FakeHaStatus()))
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:

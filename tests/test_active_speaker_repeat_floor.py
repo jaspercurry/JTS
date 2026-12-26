@@ -7,13 +7,13 @@ from __future__ import annotations
 
 import pytest
 
-from jasper.active_speaker.takes.repeat_percentiles import percentile
 from jasper.active_speaker.takes.repeat_floor import (
     REPEAT_FLOOR_KIND,
     SCHEMA_VERSION,
     derive_repeat_floor,
     metric_summaries,
     pairwise_abs_deltas,
+    percentile,
 )
 
 def test_pairwise_abs_deltas_over_a_hand_derivable_set():

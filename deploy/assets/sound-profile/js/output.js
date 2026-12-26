@@ -7,24 +7,18 @@ import { getJSON, postJSON } from "/assets/shared/js/http.js";
 import { clamp, fmtTrim } from "/assets/sound-profile/js/format.js";
 import { el, status } from "/assets/sound-profile/js/state.js";
 
-var LIMIT_DEFAULTS = {
-  headroom_trim_max_db: 12,
-  // Payload-absent fallbacks; the backend owns the values (/state limits).
-  volume_floor_min_db: -60, volume_floor_max_db: -10, volume_floor_default_db: -50
-};
 // The per-reason remedy belongs on /sound/eq/, not on a setting's card.
 var EQ_BLOCKED_CARD_MESSAGE = 'The setting is saved, but sound EQ is not ' +
   'audible until this speaker’s setup can carry it.';
 
 // The page's record: the saved sound settings it edits plus its in-flight picks.
 var outputPage = {
-  // volume_floor_db is absent until /state carries it; savedVolumeFloorDb() then falls back.
-  soundSettings: {headroom_trim_db: 0, match_loudness: false},
+  soundSettings: null,     // from /state
+  limits: null,            // from /state
   blocked: false,          // ./settings: the graph refused to carry EQ
   i2sHat: null,
   volumeFloorDraftDb: null,
 };
-var limits = Object.assign({}, LIMIT_DEFAULTS);
 var volumeFloorSaving = false;
 var volumeFloorTone = {
   active: false,
@@ -81,37 +75,14 @@ function renderI2sHatSetting() {
 }
 
 function fmtVolumeFloor(v) {
-  v = Number(v);
-  if (!isFinite(v)) v = volumeFloorDefault();
-  return v.toFixed(1) + ' dB';
-}
-function volumeFloorLimits() {
-  var floorMin = Number(limits.volume_floor_min_db);
-  var floorMax = Number(limits.volume_floor_max_db);
-  if (!isFinite(floorMin)) floorMin = -60;
-  if (!isFinite(floorMax)) floorMax = -10;
-  return {min: floorMin, max: floorMax};
-}
-// The one read point of the default floor.
-function volumeFloorDefault() {
-  var value = Number(limits.volume_floor_default_db);
-  if (!isFinite(value)) value = Number(LIMIT_DEFAULTS.volume_floor_default_db);
-  return value;
-}
-function savedVolumeFloorDb() {
-  var bounds = volumeFloorLimits();
-  var floor = Number(outputPage.soundSettings.volume_floor_db);
-  if (!isFinite(floor)) floor = volumeFloorDefault();
-  return clamp(floor, bounds.min, bounds.max);
+  return Number(v).toFixed(1) + ' dB';
 }
 function coerceVolumeFloorDb(value) {
-  var bounds = volumeFloorLimits();
-  var floor = Number(value);
-  if (!isFinite(floor)) floor = savedVolumeFloorDb();
-  return clamp(floor, bounds.min, bounds.max);
+  return clamp(value, outputPage.limits.volume_floor_min_db, outputPage.limits.volume_floor_max_db);
 }
+function savedVolumeFloorDb() { return coerceVolumeFloorDb(outputPage.soundSettings.volume_floor_db); }
 function volumeFloorValue() {
-  return outputPage.volumeFloorDraftDb === null || outputPage.volumeFloorDraftDb === undefined ?
+  return outputPage.volumeFloorDraftDb === null ?
     savedVolumeFloorDb() : coerceVolumeFloorDb(outputPage.volumeFloorDraftDb);
 }
 function volumeFloorDirty(v) {
@@ -122,7 +93,7 @@ function syncVolumeFloorControls(v) {
   var node = el('set-volume-floor-readout');
   if (node) node.textContent = fmtVolumeFloor(value);
   var resetButton = el('view-body').querySelector('[data-act="reset-volume-floor"]');
-  if (resetButton) resetButton.disabled = Math.abs(value - volumeFloorDefault()) < 0.05;
+  if (resetButton) resetButton.disabled = Math.abs(value - outputPage.limits.volume_floor_default_db) < 0.05;
   var saveButton = el('volume-floor-save-button');
   if (saveButton) {
     var dirty = volumeFloorDirty(value);
@@ -147,11 +118,8 @@ function renderMatchLoudnessSetting() {
 }
 function renderSetupSoundSettings() {
   var trim = Number(outputPage.soundSettings.headroom_trim_db) || 0;
-  var trimMax = Number(limits.headroom_trim_max_db) || 12;  // backend clamps authoritatively
-  var floorBounds = volumeFloorLimits();
-  var floorMin = floorBounds.min;
-  var floorMax = floorBounds.max;
-  var defaultFloor = volumeFloorDefault();
+  var limits = outputPage.limits;
+  var defaultFloor = limits.volume_floor_default_db;
   var floor = volumeFloorValue();
   var advancedOpen = trim > 0 || Math.abs(floor - defaultFloor) >= 0.05;
   var toneLabel = volumeFloorTone.active ? 'Stop tone' : 'Start tone';
@@ -171,8 +139,8 @@ function renderSetupSoundSettings() {
           '<p class="setting-row__hint">The 1% listening level. 0% stays fully muted.</p>' +
         '</div>' +
         '<div class="headroom-control">' +
-          '<input type="range" class="headroom-range" id="set-volume-floor" min="' + floorMin +
-            '" max="' + floorMax + '" step="1" value="' + floor + '" aria-label="Volume floor in dB">' +
+          '<input type="range" class="headroom-range" id="set-volume-floor" min="' + limits.volume_floor_min_db +
+            '" max="' + limits.volume_floor_max_db + '" step="1" value="' + floor + '" aria-label="Volume floor in dB">' +
           '<button type="button" class="btn btn--ghost btn--compact" id="volume-floor-tone-button" ' +
             'data-act="toggle-volume-floor-tone">' + toneLabel + '</button>' +
           '<button type="button" class="btn btn--primary btn--compact" id="volume-floor-save-button" ' +
@@ -189,7 +157,7 @@ function renderSetupSoundSettings() {
             'Leave at Off unless you hear clipping.</p>' +
         '</div>' +
         '<div class="headroom-control">' +
-          '<input type="range" class="headroom-range" id="set-headroom" min="0" max="' + trimMax +
+          '<input type="range" class="headroom-range" id="set-headroom" min="0" max="' + limits.headroom_trim_max_db +
             '" step="0.5" value="' + trim + '" aria-label="Extra headroom in dB">' +
           '<span class="headroom-readout" id="set-headroom-readout">' + fmtTrim(trim) + '</span>' +
         '</div>' +
@@ -304,7 +272,7 @@ function startVolumeFloorTone() {
 }
 
 async function resetVolumeFloor() {
-  var floor = volumeFloorDefault();
+  var floor = outputPage.limits.volume_floor_default_db;
   var floorInput = el('set-volume-floor');
   if (floorInput) floorInput.value = floor;
   setVolumeFloorDraft(floor);
@@ -352,8 +320,8 @@ async function stopVolumeFloorTone(options) {
 }
 
 function ingestState(payload) {
-  limits = Object.assign({}, LIMIT_DEFAULTS, payload.limits || {});
-  if (payload.sound_settings) outputPage.soundSettings = payload.sound_settings;
+  outputPage.limits = payload.limits;
+  outputPage.soundSettings = payload.sound_settings;
 }
 
 async function loadOutputHardware() {
@@ -372,7 +340,6 @@ async function loadState() {
   }
 }
 
-el('back').addEventListener('click', function(e) { e.preventDefault(); window.location.href = '/sound/'; });
 el('view-body').addEventListener('click', function(ev) {
   var t = ev.target.closest('[data-act]');
   if (!t) return;

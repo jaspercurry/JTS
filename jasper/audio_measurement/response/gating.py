@@ -7,8 +7,7 @@
 A domestic room contaminates a far-field capture with a floor/wall/ceiling reflection a few
 milliseconds after the direct sound, so any quantity derived from the deconvolved impulse
 response is trustworthy only above ``f_valid ~= 1 / window_seconds``; see
-docs/active-crossover-information-design.md "Measurement validity: gating and the low-frequency
-floor".
+docs/active-speaker-tuning.md "Measurement validity: gating and the low-frequency floor".
 
 JTS never searches the impulse for the reflection; the declared geometry is the bound
 (:func:`search_bound_ms`).

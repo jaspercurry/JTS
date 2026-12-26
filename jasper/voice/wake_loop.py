@@ -226,9 +226,7 @@ class WakeLoop:
         self._input_admit_after = 0.0
         self._input_invalidation_reason = "MUTED"
 
-        self._peering = PeeringClient(
-            enabled=cfg.peering_enabled, socket_path=cfg.peering_uds_socket,
-        )
+        self._peering = PeeringClient(enabled=cfg.peering_enabled)
         # Late-bound: a test that rebinds `_play_cue` or
         # `_create_fire_and_forget_task` must still be the one teardown reaches.
         self._turns = TurnLifecycle(

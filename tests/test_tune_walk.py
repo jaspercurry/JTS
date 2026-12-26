@@ -130,7 +130,7 @@ def test_a_first_session_walks_to_its_tune_by_next_alone(stage, topology, first_
 
     assert walk.verbs == ["status", "facts", "fit", "fit", "check", "save", "apply", "status"]
     assert (status["base"]["source"], status["stages"][stage]["stale"]) == ("declared", False)
-    assert [shlex.split(one["call"])[2] for one in saved["next"]] == ["measure", "apply"]
+    assert [shlex.split(one["call"])[2] for one in saved["next"]] == ["apply", "measure"]
     if stage == "speaker":
         assert {role["take"] for role in facts["facts"]["roles"].values()} == {fit["take"]}
 
@@ -166,7 +166,8 @@ def test_a_reset_with_nothing_applied_changes_no_stage_of_the_declared_tune(tmp_
     answer = json.loads(capsys.readouterr().out)
 
     assert (answer["changed"], answer["base"]) == ([], {"source": "declared"})
-    assert [shlex.split(one["call"])[2:] for one in answer["next"]] == [["plan", "--program", first_plan("room").preset]]
+    assert [shlex.split(one["call"])[2:] for one in answer["next"]] == [
+        ["status"], ["plan", "--program", first_plan("room").preset]]
 
 
 def _status(capsys: pytest.CaptureFixture[str]) -> dict[str, Any]:
@@ -207,6 +208,8 @@ def test_status_leads_to_every_round_that_waits_for_its_document(tmp_path, monke
 
     assert facts == [["facts", "--round", status["stages"]["speaker"]["round"]], ["facts", "--round", room.name]]
     assert walk.next("facts", having=room.name)["subject"]["round_id"] == room.name
+    walk.call(["status", "--round", room.name])
+    assert walk.next("facts")["subject"]["round_id"] == room.name
 
 
 @pytest.mark.parametrize(("named", "refused"), [
@@ -236,8 +239,8 @@ def test_a_hand_written_document_checks_on_the_base_status_names(named, refused,
 @pytest.mark.parametrize("named", [(), ("--take", "no-such-take")])
 def test_a_forecast_grid_that_fails_everywhere_is_refused_once(named, tmp_path, monkeypatch, capsys):
     """Every variant fails: the grid exits as the round's refusal, before any set or take it would read, counts
-    each code once, names the run to plan, and prints no store path. That plan, on a speaker whose driver limits
-    are not declared, names each missing limit and the page where the person sets it."""
+    each code once, names the run to plan, and prints no store path. That plan and the list of programs, on a speaker
+    whose driver limits are not declared, name each missing limit and the page where the person sets it."""
     _speaker(tmp_path, monkeypatch, mono_output_topology())
     _first_speaker_round(tmp_path)
     document = tmp_path / "corner.json"
@@ -257,12 +260,14 @@ def test_a_forecast_grid_that_fails_everywhere_is_refused_once(named, tmp_path, 
     assert preset(words[2]).regime == "branches"
     assert str(tmp_path) not in printed
 
-    assert tune.main(words) == 1
-    plan = json.loads(capsys.readouterr().out)
-    assert plan["code"] == "program_measurement_inputs_invalid"
-    assert plan["evidence"]["person_sets_at"] == speaker_url(SPEAKER_SETUP_PAGE_PATH)
-    assert {issue.split(":")[0] for issue in plan["evidence"]["driver_issues"]} == {"woofer", "tweeter"}
-    assert [shlex.split(one["call"])[2:] for one in plan["next"]] == [words]
+    for asked, follows in ((words, words), (["plan"], ["status"])):
+        assert tune.main(asked) == 1
+        plan = json.loads(capsys.readouterr().out)
+        assert plan["code"] == "program_measurement_inputs_invalid"
+        assert plan["evidence"]["person_sets_at"] == speaker_url(SPEAKER_SETUP_PAGE_PATH)
+        assert {issue.split(":")[0] for issue in plan["evidence"]["driver_issues"]} == {"woofer", "tweeter"}
+        assert [shlex.split(one["call"])[2:] for one in plan["next"]] == [follows]
+        assert speaker_url(SPEAKER_SETUP_PAGE_PATH) in plan["next"][0]["person"]
 
 
 def test_a_speaker_with_no_driver_profile_is_led_to_the_page_that_sets_it(tmp_path, monkeypatch, capsys):
@@ -371,7 +376,7 @@ def test_an_applied_tune_that_no_longer_loads_is_left_by_the_first_next_call(fir
         led = status
     else:
         led = _refused(["check", str(walk.document), "--round", round_id], capsys)
-        assert led["code"] == REASON_SAVED_TUNE_UNAVAILABLE
+        assert led["code"] == REASON_SAVED_TUNE_UNAVAILABLE and "person" not in led["next"][0]
         walk.answers.append(led)
     assert shlex.split(led["next"][0]["call"])[2:] == RESET_ALL
     for stage in (["--reset", "room"], [*RESET_ALL[1:], "--keep-timing"]):  # the timing cannot be kept from it

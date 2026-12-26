@@ -5,9 +5,12 @@
 """Fixtures and payload builders shared by the audio-runtime test files."""
 
 import json
+from pathlib import Path
 
-from jasper.cli.doctor import _evidence, audio_runtime_fanin, audio_runtime_outputd
+from jasper.cli.doctor import _evidence, audio_runtime_fanin
 from jasper.cli.doctor._evidence import evidence
+
+_OUTPUTD_SNAPSHOTS = Path(__file__).parent / "fixtures" / "outputd-snapshots.jsonl"
 
 #: Every unit the audio-runtime checks ask about, so a seeded run never falls
 #: through to a real ``systemctl show`` for one of them.
@@ -112,95 +115,18 @@ def _fanin_status_payload(
 
 
 def _outputd_status_payload(
-    *,
-    backend: str = "alsa",
-    dac_pcm: str = audio_runtime_outputd._OUTPUTD_EXPECTED_DAC_PCM,
-    # Period-sized, because that is the honest synthetic every box publishes:
-    # outputd opens no content ALSA PCM at all, so there is no negotiated
-    # content buffer behind this number (ADR-0100).
-    content_buffer_frames: int = 1024,
-    period_frames: int = 1024,
-    progress_age_ms: int = 2,
-    content_source: str = "shm_ring",
-    shm_ring_slots: int = 2,
-    shm_ring_occupancy: int = 0,
+    *, backend: str = "alsa", content_source: str = "shm_ring"
 ) -> bytes:
-    content = {
-        "source": content_source,
-        "period_frames": period_frames,
-        "buffer_frames": content_buffer_frames,
-        "frames_read": 1234,
-        "empty_periods": 2,
-        "partial_periods": 1,
-        "eagain_count": 1,
-        "xrun_count": 0,
-    }
-    if content_source == "shm_ring":
-        # Ring B: outputd reports the honest capacity contract in content.ring
-        # next to the synthetic content.buffer_frames (period-sized). Full runtime
-        # health rides the top-level shm_ring block. Mirror both here.
-        content["ring"] = {
-            "slots": shm_ring_slots,
-            "slot_frames": period_frames,
-            "capacity_frames": shm_ring_slots * period_frames,
-        }
-    payload = {
-        "backend": backend,
-        "sink_mode": "single_alsa",
-        "content": content,
-        "dac": {
-            "pcm": dac_pcm,
-            "sample_rate": 48000,
-            "period_frames": period_frames,
-            "buffer_frames": 3072,
-            "frames_written": 2048,
-            "xrun_count": 0,
-        },
-        "mix": {"reference_sequence": 1, "clipped_samples": 0},
-        "reference_outputs": {
-            "speaker_reference_source": "outputd_final_electrical",
-            "speaker_reference_is_fallback": False,
-            "speaker_reference_active": False,
-            "speaker_reference_sample_rate": 48000,
-            "speaker_reference_channels": 2,
-            "chip_ref_pcm": None,
-            "chip_ref_sample_rate": 16000,
-            "chip_ref_period_frames": 128,
-            "chip_ref_buffer_frames": 256,
-            "udp_target": None,
-        },
-        "content_bridge": {"mode": content_source},
-        "tts": {
-            "pending_frames": 0,
-            "budget_frames": 96000,
-            "max_pending_frames": 4096,
-            "over_budget": False,
-            "over_budget_periods": 0,
-            "over_budget_ms": 0,
-            "over_budget_streak_ms": 0,
-            "dropped_commands": 0,
-            "dropped_audio_frames": 0,
-        },
-        "watchdog": {"last_progress_age_ms": progress_age_ms},
-    }
-    if content_source == "shm_ring":
-        content_ring = content["ring"]
-        payload["shm_ring"] = {
-            "enabled": True,
-            "path": "/dev/shm/jts-ring/content.ring",
-            "attached": True,
-            "slots": content_ring["slots"],
-            "slot_frames": content_ring["slot_frames"],
-            "capacity_frames": content_ring["capacity_frames"],
-            "occupancy": shm_ring_occupancy,
-            "frames_read": 2048,
-            "startup_empty_reads": 4,
-            "empty_reads": 3,
-            "writer_alive": True,
-            "writer_pid": 4242,
-            "writer_heartbeat_age_ms": 12,
-        }
-    return json.dumps(payload).encode()
+    """The STATUS reply that outputd's own test captured at startup on
+    ``content_source``, with the period loop running."""
+    status = next(
+        snapshot
+        for snapshot in map(json.loads, _OUTPUTD_SNAPSHOTS.read_text().splitlines())
+        if snapshot["content"]["source"] == content_source
+    )
+    status["backend"] = backend
+    status["watchdog"]["last_progress_age_ms"] = 2
+    return json.dumps(status).encode()
 
 
 def _patch_status_reader(monkeypatch, payload: bytes):

@@ -28,12 +28,12 @@ import contextlib
 import logging
 import os
 import socket
-import sys
 import threading
 import time
 from collections.abc import Iterator
 from http.server import ThreadingHTTPServer
 
+from jasper.platform.http_json import RequestFailureAnswer
 from jasper.platform.log_event import log_event
 
 logger = logging.getLogger(__name__)
@@ -89,28 +89,8 @@ def adopt_systemd_sockets() -> list[socket.socket]:
     return sockets
 
 
-_REQUEST_FAILED = (
-    b"HTTP/1.0 500 Internal Server Error\r\n"
-    b"Content-Length: 0\r\n"
-    b"Connection: close\r\n\r\n"
-)
-
-
-class _WizardHTTPServer(ThreadingHTTPServer):
-    def handle_error(self, request, client_address) -> None:
-        """Answer 500 and log one event, where socketserver would print to stderr and drop
-        the connection. A hung-up client is no event."""
-        exc = sys.exc_info()[1]
-        if not isinstance(exc, (BrokenPipeError, ConnectionResetError)):
-            log_event(
-                logger,
-                "web.request_failed",
-                level=logging.ERROR,
-                exc_info=True,
-                error=type(exc).__name__,
-            )
-        with contextlib.suppress(OSError):
-            request.sendall(_REQUEST_FAILED)
+class _WizardHTTPServer(RequestFailureAnswer, ThreadingHTTPServer):
+    pass
 
 
 def make_http_server(target, handler_cls) -> ThreadingHTTPServer:

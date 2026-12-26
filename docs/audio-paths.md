@@ -47,7 +47,7 @@ substream: its `INPUT_LANES` pair has an empty PCM. Pair 3 stays unused, and
 `JASPER_FANIN_USB_DIRECT` decides whether the lane has a transport at all.
 Armed (any on word; the reconciler writes `enabled`), fan-in opens `hw:UAC2Gadget` as an S32_LE
 capture and feeds the lane resampler, which is the whole USB data plane
-(ADR-0107). Unarmed, the lane is `LaneSource::Disabled`: it opens nothing and
+(ADR-0107). Unarmed, the lane is `LaneTransport::Disabled`: it opens nothing and
 renders silence, keeps its roster label so mux can still address it, and
 publishes `source: "disabled"` in `STATUS`. USB audio is then *unavailable*
 rather than degraded — there is no aloop fallback for USB. Arming is not an
@@ -91,8 +91,9 @@ Ring B one DAC-sized slot at a time. A roleful (active-crossover) box has a
 ring of its own, carrying POST-crossover per-driver channels rather than a
 full-range stereo program. That role rides the device NAME because it cannot
 ride the width — on a 2-way speaker both rings are 2 channels — so outputd
-admits the ACTIVE ring only when the hardware reconciler's
-`JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT` marker says so. The snd-aloop route
+reads the ACTIVE ring only when the hardware reconciler arms
+`JASPER_OUTPUTD_ACTIVE_LANE`
+([ADR-0529](adr/0529-one-key-arms-outputds-active-ring.md)). The snd-aloop route
 between those three daemons, and the machinery that migrated a live box between
 the two, were retired under [ADR-0100](adr/0100-one-audio-transport.md).
 
@@ -156,10 +157,10 @@ Ownership is deliberately split:
   re-read on that patrol once per `EVENT_BACKED_PROBE_SEC` instead of every
   tick; an alert naming either source still probes it at once. Source metadata
   (fan-in lane label, volume carrier) lives in `jasper/local_sources/music_sources.py`;
-  operational lifecycle resources — the units that run, advertise, park while
-  paired as a follower, restore on unpair and refresh after audio-graph
-  changes, plus the `health_units` subset whose failure means the source is
-  broken — live in `jasper/local_sources/registry.py`, which declares
+  operational lifecycle resources — the units that run (a failure of any one
+  means the source is broken), advertise, park while paired as a follower,
+  restore on unpair and refresh after audio-graph changes — live in
+  `jasper/local_sources/registry.py`, which declares
   resources while the handoff below owns how intent is applied.
 - Mux's `STATUS` already answers "what is audible now" in one field,
   `active_source`, which folds the test lease, the manual pin and a still-playing
@@ -188,15 +189,13 @@ Ownership is deliberately split:
   the guard against loud source-switch transients such as Spotify (Camilla
   0 dB) → AirPlay (Camilla-as-master). Mux logs one
   `event=source.handoff_start` and one terminal `event=source.handoff` per
-  transition, both with a stable `id` also exposed in
-  `/source/state.last_handoff`; a converge that fails after the gate has
-  already moved logs `event=source.handoff_finalize_failed` with that same
-  `id`, and the terminal record carries `result=finalize_failed`. So a switch
-  is correlatable across journal, dashboard and control API without
-  phase-by-phase log spam. When a Spotify winner stops, mux runs
-  the same handoff to idle before the gate closes, so Camilla carries the
-  listening level again. Mux also runs the volume observer and the boot
-  restore (ADR-0455).
+  transition, both with a stable `id`. The terminal record is
+  `/source/state.last_handoff` field for field; a converge that fails after the
+  gate has already moved gives it `result=finalize_failed`, with any exception
+  text in `detail`. When a Spotify winner stops, or Auto finds nothing playing after a
+  Spotify pin, mux runs the same handoff to idle before the gate closes, so
+  Camilla carries the listening level again. Mux also runs the volume observer
+  and the boot restore (ADR-0455).
 - `jasper-fanin` owns the cheap audio gate and nothing above it. Its control
   socket takes `STATUS`, `SELECT <label>` (pass one renderer lane) and `NONE`
   (pass none). None of them carry policy — fan-in never chooses a source. The correction/test lane is always mixed so diagnostics and room
@@ -324,7 +323,8 @@ Notes:
   prefix, because the voice loop is what ducked); fan-in owns where the
   attenuation happens, logs its own
   transitions as `event=fanin.program_duck`, and takes the depth from
-  `JASPER_DUCK_DB` (cues: a fixed -6 dB).
+  `JASPER_DUCK_DB` (cues: a fixed -6 dB). On the leader of a passive pair
+  outputd does this with the same code and logs `event=outputd.program_duck`.
 - `listening_level` is the canonical user-facing volume in the
   VolumeCoordinator. It maps to `main_volume` for IDLE, AirPlay, Bluetooth,
   and USB; for Spotify, `main_volume` stays pinned at 0 dB and
@@ -336,11 +336,12 @@ Notes:
 ## Assistant loudness matching
 
 Assistant audio enters the same DSP path as music, so a fixed provider PCM
-level would ignore how the user currently listens. One owner compensates: the
-pre-DSP TTS mix boundary in `jasper-fanin`. What follows is the cross-process
-contract; the reference/held-content algorithm itself lives in
-`rust/jasper-tts-protocol/src/loudness.rs` and `rust/jasper-fanin/src/tts.rs`
-and is not restated here.
+level would ignore how the user currently listens. One mixer compensates,
+`rust/jasper-tts-protocol/src/mixer.rs`: `jasper-fanin` runs it before the DSP, and
+outputd runs it after the DSP on the leader of a passive pair
+([ADR-0526](adr/0526-one-assistant-mixer-serves-both-audio-daemons.md)). What follows
+is the cross-process contract; the reference/held-content algorithm itself lives in
+`rust/jasper-tts-protocol/src/loudness.rs` and is not restated here.
 
 **What Python sends fan-in over `/run/jasper-fanin/tts.sock`:**
 
@@ -438,9 +439,8 @@ applied (`target`, `peak_cap`, `fallback_profile`, `gain_floor`).
 
 TTS writes record bytes accepted by the output transport. They do not prove
 DAC output or what a listener heard. `TtsPlayout` (`jasper/voice/tts_playout.py`)
-estimates a drain deadline from accepted sample duration plus
-`Config.tts_drain_tail_sec`
-(`JASPER_TTS_DRAIN_TAIL_SEC`). `expected_drain_at()` returns that deadline;
+estimates a drain deadline from accepted sample duration plus its
+`drain_tail_sec`. `expected_drain_at()` returns that deadline;
 `wait_drained()` waits for it. `play_responses()` and `idle_watchdog()` in
 [`jasper/voice/turn_playback.py`](../jasper/voice/turn_playback.py) share that
 one anchor to end a turn: the consumer awaits `wait_drained()` after its final
@@ -466,7 +466,7 @@ last server activity, not acoustic latency.
 **Test the music chain** (volume-controlled): `aplay -D correction_substream
 file.wav`. It goes through CamillaDSP, so `main_volume` applies. The product's
 own measurement spawns resolve the same device through
-`jasper.audio_measurement.stimulus.playback_lane.correction_play_device`.
+`jasper.audio_measurement.stimulus.playback_lane.CORRECTION_SUBSTREAM`.
 
 **Test the TTS chain**: use `jasper-voice`/cue playback or the canonical
 local TTS socket, `/run/jasper-fanin/tts.sock`.
@@ -474,9 +474,9 @@ local TTS socket, `/run/jasper-fanin/tts.sock`.
 On Apple-dongle installs, the dongle `Headphone` control is pinned at 100%
 at boot by `jasper-dac-init` and on every replug by the udev rule
 `deploy/udev/99-jasper-apple-dongle.rules`, and checked by `jasper-doctor`.
-`jasper-audio-hardware-reconcile` runs at install/boot and from udev
-`controlC*` events, so DAC changes converge without a deploy-only scan, and
-`outputd_dac` follows the detected single-device final-output card. The same pass writes
+`jasper-audio-hardware-reconcile` runs at install/boot and from udev when a
+sound card is added, changed or removed, so DAC changes converge without a
+deploy-only scan, and `outputd_dac` follows the detected single-device final-output card. The same pass writes
 `/run/jasper-output-hardware/output_hardware.json`, the observed state `/state`
 exposes as `audio.output_hardware` and `GET /sound/output-topology` returns
 beside the saved layout. JTS drives one final-output device: with two Apple

@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 
@@ -63,10 +64,12 @@ def test_volume_floor_exception_keeps_error_level_and_traceback(
 
     monkeypatch.setenv("JASPER_LOG_JSON", str(int(json_logs)))
     monkeypatch.setattr(volume_floor_tone.subprocess, "Popen", fail)
-    runner = volume_floor_tone._LoopingVolumeFloorTone(tmp_path / "tone.wav")
+    session = volume_floor_tone.VolumeFloorToneSession()
 
     with caplog.at_level(logging.ERROR, logger=volume_floor_tone.__name__):
-        runner._run()
+        asyncio.run(session._play(
+            volume_floor_tone._Audition(-24.0), tmp_path / "tone.wav",
+        ))
 
     (record,) = caplog.records
     expected = {"action": "play", "result": "error"}

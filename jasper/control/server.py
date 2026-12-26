@@ -5,36 +5,29 @@
 """HTTP control surface (stdlib ``ThreadingHTTPServer``) for local and
 household-network clients.
 
-Volume dispatch builds a fresh ``VolumeCoordinator`` per call from the persisted
-volume state. Inbound volume observers run in jasper-mux (ADR-0455), not here.
+Inbound volume observers run in jasper-mux (ADR-0455), not here.
 """
 from __future__ import annotations
 
 import argparse
-import asyncio
 import concurrent.futures
 import json
 import logging
 import os
 import signal
-import sys
 import threading
 import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import TYPE_CHECKING, Any, Callable
+from typing import Any, Callable
 
+from jasper.control.system_metrics import SystemSampler
+from jasper.platform.http_json import Refused, RequestFailureAnswer, answer_json
 from jasper.platform.log_event import log_event
 from jasper.platform import flight_recorder
 from jasper.platform.logging_setup import configure_logging
 
-if TYPE_CHECKING:
-    from jasper.volume.volume_state import VolumeState
-
-from jasper.camilla.config_contract import DEFAULT_CAMILLA_PORT
-from jasper.platform.env_load import bounded_env_int
 from ..identity.identity_state import management_read_allowed, mutating_request_allowed
-from jasper.local_sources.music_sources import Source
 from ..platform.control_client import CONTROL_PORT
 from ..platform.status_socket import VOICE_CONTROL_SOCKET_PATH
 from . import (
@@ -42,7 +35,6 @@ from . import (
     shairport_supervisor,
     system_supervisor,
 )
-from jasper.measurement_window import hold as measurement_hold
 from jasper.identity.install_profile import (
     STREAMBOX_INSTALL_PROFILE,
     Capability,
@@ -52,71 +44,65 @@ from jasper.identity.install_profile import (
 from ..multiroom import household_credential
 from . import reboot_record
 from jasper.platform import restart_broker
-from . import state_aggregate as _state_aggregate
-from . import volume_ops as _volume_ops
-from jasper.volume.volume_curve import percent_to_db
 from jasper.volume.volume_process import install_env_canonical_target_provider
 from jasper.platform.watchdog import Heartbeat
+from .audio_health_sampler import AudioHealthSampler
 from .audio_incidents import IncidentStore
 from .ha_status_cache import HomeAssistantStatusCache
+from .handlers._base import CONTROL_MAX_POST_BYTES
 from .handlers.aec import AecRoutes
 from .handlers.grouping import GroupingRoutes
 from .handlers.measurement import MeasurementRoutes
-from .handlers.peering import PeeringRoutes
 from .handlers.system import SystemRoutes
 from .handlers.voice import VoiceRoutes
 from .handlers.volume import VolumeRoutes
 from .peering_supervisor import start_peering_daemon_if_enabled, stop_peering_daemon
 from .single_flight import SingleFlightTTLCache
-from ..platform.uds import (
-    local_status_json as _local_status_json,
-    mux_socket_command as _mux_socket_command,
-    voice_socket_command as _voice_socket_command,
-)
 
 logger = logging.getLogger(__name__)
 
 
-# Each route names its handler method and the Capability an install profile
-# must grant to be served it (None: every profile).
-_GET_ROUTES: dict[str, tuple[str, Capability | None]] = {
-    "/healthz": ("_get_healthz", None),
-    "/volume": ("_get_volume", None),
-    "/mic": ("_get_mic", Capability.WAKE_DETECTION),
-    "/source/state": ("_get_source_state", None),
-    "/aec": ("_get_aec", Capability.WAKE_DETECTION),
-    "/debug": ("_get_debug", None),
-    "/state": ("_get_state", None),
-    "/measurement": ("_get_measurement", None),
-    "/grouping": ("_get_grouping", None),
-    "/system/snapshot": ("_get_system_snapshot", None),
-    "/system/diagnostics": ("_get_system_diagnostics", None),
+# Each route names its body and the Capability an install profile must grant to
+# be served it (None: every profile).
+_RouteTable = dict[str, tuple[Callable[[Any], Any], Capability | None]]
+_GET_ROUTES: _RouteTable = {
+    "/healthz": (SystemRoutes._get_healthz, None),
+    "/volume": (VolumeRoutes._get_volume, None),
+    "/mic": (VoiceRoutes._get_mic, Capability.WAKE_DETECTION),
+    "/source/state": (VolumeRoutes._get_source_state, None),
+    "/aec": (AecRoutes._get_aec, Capability.WAKE_DETECTION),
+    "/debug": (SystemRoutes._get_debug, None),
+    "/state": (SystemRoutes._get_state, None),
+    "/measurement": (MeasurementRoutes._get_measurement, None),
+    "/grouping": (GroupingRoutes._get_grouping, None),
+    "/system/snapshot": (SystemRoutes._get_system_snapshot, None),
+    "/system/diagnostics": (SystemRoutes._get_system_diagnostics, None),
 }
-_POST_ROUTES: dict[str, tuple[str, Capability | None]] = {
-    "/volume/adjust": ("_post_volume_adjust", None),
-    "/volume/set": ("_post_volume_set", None),
-    "/grouping/set": ("_post_grouping_set", None),
-    "/volume/mute": ("_post_volume_mute", None),
-    "/transport/toggle": ("_post_transport", None),
-    "/transport/next": ("_post_transport", None),
-    "/transport/previous": ("_post_transport", None),
-    "/source/select": ("_post_source_select", None),
-    "/session/start": ("_post_session", None),
-    "/session/end": ("_post_session", None),
-    "/cue/play": ("_post_cue_play", None),
-    "/mic/mute": ("_post_mic_mute", Capability.WAKE_DETECTION),
-    "/aec/usb-mic": ("_post_aec_usb_mic", Capability.WAKE_DETECTION),
-    "/aec/usb-mic-leg": ("_post_aec_usb_mic_leg", Capability.WAKE_DETECTION),
-    "/aec/firmware/update": ("_post_aec_firmware_update", Capability.WAKE_DETECTION),
-    "/aec/commission": ("_post_aec_commission", Capability.WAKE_DETECTION),
-    "/debug": ("_post_debug", None),
-    "/system/usb-latency": ("_post_system_usb_latency", None),
-    "/measurement/hold": ("_post_measurement_hold", None),
-    "/measurement/release": ("_post_measurement_release", None),
-    "/system/restart/voice": ("_post_system_action", None),
-    "/system/restart/audio": ("_post_system_action", None),
-    "/system/reboot": ("_post_system_action", None),
-    "/system/poweroff": ("_post_system_action", None),
+_POST_ROUTES: _RouteTable = {
+    "/volume/adjust": (VolumeRoutes._post_volume_adjust, None),
+    "/volume/set": (VolumeRoutes._post_volume_set, None),
+    "/grouping/set": (GroupingRoutes._post_grouping_set, None),
+    "/volume/mute": (VolumeRoutes._post_volume_mute, None),
+    "/transport/toggle": (VolumeRoutes._post_transport, None),
+    "/transport/next": (VolumeRoutes._post_transport, None),
+    "/transport/previous": (VolumeRoutes._post_transport, None),
+    "/source/select": (VolumeRoutes._post_source_select, None),
+    "/session/start": (VoiceRoutes._post_session, None),
+    "/session/end": (VoiceRoutes._post_session, None),
+    "/cue/play": (VoiceRoutes._post_cue_play, None),
+    "/mic/mute": (VoiceRoutes._post_mic_mute, Capability.WAKE_DETECTION),
+    "/aec/usb-mic": (AecRoutes._post_aec_usb_mic, Capability.WAKE_DETECTION),
+    "/aec/usb-mic-leg": (AecRoutes._post_aec_usb_mic_leg, Capability.WAKE_DETECTION),
+    "/aec/firmware/update": (AecRoutes._post_aec_firmware_update, Capability.WAKE_DETECTION),
+    "/aec/commission": (AecRoutes._post_aec_commission, Capability.WAKE_DETECTION),
+    "/debug": (SystemRoutes._post_debug, None),
+    "/system/usb-latency": (SystemRoutes._post_system_usb_latency, None),
+    "/measurement/hold": (MeasurementRoutes._post_measurement_hold, None),
+    "/measurement/release": (MeasurementRoutes._post_measurement_release, None),
+    "/system/restart/voice": (SystemRoutes._post_restart_voice, None),
+    "/system/restart/audio": (SystemRoutes._post_restart_audio, None),
+    "/system/reboot": (SystemRoutes._post_reboot, None),
+    "/system/poweroff": (SystemRoutes._post_poweroff, None),
 }
 
 
@@ -145,13 +131,10 @@ def _control_route_allowed_for_install_profile(
     if route is None:
         # Not a route for this method: dispatch 404s it after the other guards.
         return True
-    _handler_name, requires = route
+    _body, requires = route
     return requires is None or install_profile_has_capability(profile, requires)
 
 
-CONTROL_MAX_POST_BYTES = bounded_env_int(
-    "JASPER_CONTROL_MAX_POST_BYTES", 4096, lo=1, hi=sys.maxsize,
-)
 CONTROL_MAX_WORKERS = 8
 CONTROL_REQUEST_QUEUE_SIZE = 16
 CONTROL_REQUEST_TIMEOUT_SEC = 5.0
@@ -164,119 +147,15 @@ STATE_RESPONSE_CACHE_TTL_SEC = 1.0
 STATE_RESPONSE_WAIT_SEC = 2.0
 
 
-_read_volume_state = _volume_ops.read_volume_state
-
-
-async def _get_state(
-    *,
-    camilla_host: str,
-    camilla_port: int,
-    voice_socket_path: str,
-    audio_health_snapshot: Callable[[], dict[str, Any] | None] | None = None,
-) -> dict[str, Any]:
-    return await _state_aggregate.get_state(
-        audio_health_snapshot=audio_health_snapshot,
-        camilla_host=camilla_host,
-        camilla_port=camilla_port,
-        voice_socket_path=voice_socket_path,
-        voice_socket_command=_voice_socket_command,
-        mux_socket_command=_mux_socket_command,
-        local_status_json=_local_status_json,
-    )
-
-
-async def _with_coordinator(
-    op: Callable[[Any], Any],
-    *,
-    camilla_host: str,
-    camilla_port: int,
-) -> Any:
-    return await _volume_ops.with_coordinator(
-        op,
-        camilla_host=camilla_host,
-        camilla_port=camilla_port,
-    )
-
-
-class VolumeOps:
-    """The volume operations one handler class serves. `get` reads the persisted
-    state without building a coordinator or actuators."""
-
-    def __init__(self, camilla_host: str, camilla_port: int) -> None:
-        self._camilla_host = camilla_host
-        self._camilla_port = camilla_port
-
-    async def _run(self, op: Callable[[Any], Any]) -> Any:
-        return await _with_coordinator(
-            op,
-            camilla_host=self._camilla_host, camilla_port=self._camilla_port,
-        )
-
-    async def set(self, percent: int) -> VolumeState:
-        async def _op(coord):
-            await coord.set_listening_level(percent)
-            return coord.get_volume_state()
-        return await self._run(_op)
-
-    async def observe(
-        self,
-        source_name: str,
-        percent: int,
-        *,
-        initial: bool = False,
-    ) -> tuple[VolumeState, bool]:
-        """Route a source-observed volume change (AirPlay's volume hook,
-        ADR-0206) through the coordinator's echo-prevented observe path. An
-        unknown source name falls back to the authoritative set path.
-
-        Returns the level plus whether the observation was accepted: HTTP 200
-        alone does not say so.
-        """
-        try:
-            source_enum = Source(source_name)
-        except ValueError:
-            return await self.set(percent), True
-
-        async def _op(coord):
-            applied = await coord.observe_source_volume(
-                source_enum,
-                percent,
-                initial=initial,
-            )
-            return coord.get_volume_state(), bool(applied)
-        return await self._run(_op)
-
-    async def adjust(self, delta_percent: int) -> VolumeState:
-        async def _op(coord):
-            await coord.adjust_listening_level(delta_percent)
-            return coord.get_volume_state()
-        return await self._run(_op)
-
-    @staticmethod
-    def get() -> VolumeState:
-        return _read_volume_state()
-
-    async def mute_set(self, want_muted: bool) -> VolumeState:
-        async def _op(coord):
-            return await coord.set_muted(want_muted)
-        return await self._run(_op)
-
-    async def mute_toggle(self) -> VolumeState:
-        async def _op(coord):
-            return await coord.toggle_mute()
-        return await self._run(_op)
-
-
 class _ControlHandler(
     VolumeRoutes,
     VoiceRoutes,
     AecRoutes,
     GroupingRoutes,
     MeasurementRoutes,
-    PeeringRoutes,
     SystemRoutes,
 ):
-    """Request guards, JSON I/O and dispatch around the concern route mixins."""
+    """Request guards and dispatch around the concern route mixins."""
 
     def log_message(self, fmt: str, *args: Any) -> None:  # noqa: A003
         logger.info("%s - %s", self.address_string(), fmt % args)
@@ -290,85 +169,7 @@ class _ControlHandler(
             return
         super().log_request(code, size)
 
-    def _send_json(self, payload: dict[str, Any], *, status: int = 200) -> None:
-        body = json.dumps(payload).encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(body)
-
-    def _read_json(self) -> dict[str, Any]:
-        """The JSON object body; empty/malformed/non-object => {}. The
-        mutating-request guard has already validated Content-Length."""
-        length = int(self.headers.get("Content-Length") or "0")
-        if length < 0 or length > CONTROL_MAX_POST_BYTES:
-            raise ValueError("invalid body length")
-        if not length:
-            return {}
-        raw = self.rfile.read(length)
-        try:
-            payload = json.loads(raw.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError):
-            return {}
-        return payload if isinstance(payload, dict) else {}
-
-    def _voice_cmd_or_error(
-        self,
-        cmd: str,
-        *,
-        timeout: float | None = None,
-        missing_error: str | None = "voice_daemon not running",
-        log_label: str = "voice command",
-        refusal_event: str | None = None,
-    ) -> dict[str, Any] | None:
-        try:
-            kwargs = {} if timeout is None else {"timeout": timeout}
-            return asyncio.run(
-                _voice_socket_command(self._voice_socket_path, cmd, **kwargs),
-            )
-        except (OSError, asyncio.TimeoutError) as e:
-            # All of these mean the daemon could not be reached right now; a
-            # missing socket gets the caller's friendlier missing_error text.
-            error = (
-                missing_error
-                if isinstance(e, FileNotFoundError) and missing_error is not None
-                else f"voice_daemon unreachable: {e}"
-            )
-            if refusal_event:
-                log_event(
-                    logger, refusal_event,
-                    reason="voice_daemon_unreachable", cmd=cmd,
-                )
-            self._send_json(
-                {"error": error, "reason": "voice_daemon_unreachable"},
-                status=503,
-            )
-            return None
-        except Exception as e:  # noqa: BLE001
-            logger.exception("%s failed", log_label)
-            self._send_json({"error": str(e)}, status=502)
-            return None
-
-    def _collect_state(
-        self,
-        *,
-        camilla_host: str,
-        camilla_port: int,
-        voice_socket_path: str,
-        audio_health_snapshot: Any = None,
-    ) -> Any:
-        # A bare-name call: tests patch `_get_state` on the module after the
-        # handler is built.
-        return _get_state(
-            camilla_host=camilla_host,
-            camilla_port=camilla_port,
-            voice_socket_path=voice_socket_path,
-            audio_health_snapshot=audio_health_snapshot,
-        )
-
-    def _guard_management_read(self) -> bool:
+    def _guard_management_read(self) -> None:
         if self.path == "/healthz":
             ok, reason = management_read_allowed(
                 {"Host": self.headers.get("Host") or ""},
@@ -376,7 +177,7 @@ class _ControlHandler(
         else:
             ok, reason = management_read_allowed(self.headers)
         if ok:
-            return True
+            return
         log_event(
             logger,
             "http.reject",
@@ -387,10 +188,9 @@ class _ControlHandler(
             client=self.address_string(),
             level=logging.WARNING,
         )
-        self._send_json({"error": reason}, status=403)
-        return False
+        raise Refused(reason, 403)
 
-    def _guard_mutating_request(self) -> bool:
+    def _guard_mutating_request(self) -> None:
         ok, reason = mutating_request_allowed(self.headers)
         if not ok:
             log_event(
@@ -403,17 +203,14 @@ class _ControlHandler(
                 client=self.address_string(),
                 level=logging.WARNING,
             )
-            self._send_json({"error": reason}, status=403)
-            return False
+            raise Refused(reason, 403)
         raw_length = self.headers.get("Content-Length") or "0"
         try:
             length = int(raw_length)
         except ValueError:
-            self._send_json({"error": "invalid_content_length"}, status=400)
-            return False
+            length = -1
         if length < 0:
-            self._send_json({"error": "invalid_content_length"}, status=400)
-            return False
+            raise Refused("invalid_content_length")
         if length > CONTROL_MAX_POST_BYTES:
             log_event(
                 logger,
@@ -425,15 +222,10 @@ class _ControlHandler(
                 client=self.address_string(),
                 level=logging.WARNING,
             )
-            self._send_json(
-                {
-                    "error": "request_body_too_large",
-                    "max_bytes": CONTROL_MAX_POST_BYTES,
-                },
-                status=HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+            raise Refused(
+                "request_body_too_large", HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+                max_bytes=CONTROL_MAX_POST_BYTES,
             )
-            return False
-        return True
 
     def _guard_install_profile_route(self) -> bool:
         profile = _control_install_profile()
@@ -455,57 +247,39 @@ class _ControlHandler(
         self.send_error(HTTPStatus.NOT_FOUND)
         return False
 
-    def _volume_payload(self, state: VolumeState) -> dict[str, Any]:
-        """The coordinator's one canonical volume projection, as JSON.
-
-        ``percent`` and ``db`` are always the effective values: a temporary mute
-        reports 0 and ``restore_percent`` keeps the separate restore target, so
-        no client has to infer mute.
-
-        ``measurement`` is measurement_hold's own snapshot, so every volume
-        response tells a poller whether a measurement still owns the fader.
-        """
-        percent = int(state.effective_percent)
-        return {
-            "db": round(percent_to_db(percent), 3),
-            "percent": percent,
-            "muted": bool(state.muted),
-            "restore_percent": state.restore_percent,
-            "measurement": measurement_hold.snapshot(),
-        }
-
     # SECURITY ORDERING IS LOAD-BEARING: the management-read / mutating-request
     # guard runs FIRST, then install-profile route scope, and the table lookup
     # LAST. An unknown path under a hostile Host/Origin is then rejected by the
     # guard (403/400/413) before it can 404.
 
     def do_GET(self) -> None:  # noqa: N802
-        if not self._guard_management_read():
-            return
-        if not self._guard_install_profile_route():
-            return
-        route = _GET_ROUTES.get(self.path)
-        if route is None:
-            self.send_error(HTTPStatus.NOT_FOUND)
-            return
-        handler_name, _requires = route
-        getattr(self, handler_name)()
+        answer_json(self, _ControlHandler._get)
 
     def do_POST(self) -> None:  # noqa: N802
-        if not self._guard_mutating_request():
-            return
+        answer_json(self, _ControlHandler._post)
+
+    def _get(self) -> Any:
+        self._guard_management_read()
         if not self._guard_install_profile_route():
-            return
-        if not self._guard_household_credential():
-            return
-        route = _POST_ROUTES.get(self.path)
+            return None
+        return self._run_route(_GET_ROUTES)
+
+    def _post(self) -> Any:
+        self._guard_mutating_request()
+        if not self._guard_install_profile_route():
+            return None
+        self._guard_household_credential()
+        return self._run_route(_POST_ROUTES)
+
+    def _run_route(self, routes: _RouteTable) -> Any:
+        route = routes.get(self.path)
         if route is None:
             self.send_error(HTTPStatus.NOT_FOUND)
-            return
-        handler_name, _requires = route
-        getattr(self, handler_name)()
+            return None
+        body, _requires = route
+        return body(self)
 
-    def _guard_household_credential(self) -> bool:
+    def _guard_household_credential(self) -> None:
         """On a paired speaker, /grouping/set needs the household credential.
 
         Its callers read the household secret from disk and send it as
@@ -516,7 +290,7 @@ class _ControlHandler(
         if self.path != "/grouping/set" or household_credential.verify(
             self.headers.get("X-JTS-Household")
         ):
-            return True
+            return
         log_event(
             logger,
             "household_credential.denied",
@@ -524,13 +298,10 @@ class _ControlHandler(
             client=self.address_string(),
             level=logging.WARNING,
         )
-        self._send_json({"error": "household_credential_required"}, status=403)
-        return False
+        raise Refused("household_credential_required", 403)
 
 
 def _make_handler(
-    camilla_host: str,
-    camilla_port: int,
     voice_socket_path: str,
     sampler: Any = None,
     audio_health_sampler: Any = None,
@@ -544,18 +315,15 @@ def _make_handler(
 
     class Handler(_ControlHandler):
         _audio_health_sampler = audio_health_sampler
-        _camilla_host = camilla_host
-        _camilla_port = camilla_port
         _ha_status_cache = ha_status_cache
         _sampler = sampler
         _state_response_cache = state_response_cache
         _voice_socket_path = voice_socket_path
-        _volume = VolumeOps(camilla_host, camilla_port)
 
     return Handler
 
 
-class ControlHTTPServer(ThreadingHTTPServer):
+class ControlHTTPServer(RequestFailureAnswer, ThreadingHTTPServer):
     """Bounded ThreadingHTTPServer whose accept loop drives the watchdog.
 
     `service_actions()` runs on every `serve_forever()` poll (~0.5 s) **in the
@@ -676,21 +444,13 @@ class ControlHTTPServer(ThreadingHTTPServer):
 def build_server(
     host: str,
     port: int,
-    camilla_host: str,
-    camilla_port: int,
     voice_socket_path: str = VOICE_CONTROL_SOCKET_PATH,
     sampler: Any = None,
     audio_health_sampler: Any = None,
 ) -> ControlHTTPServer:
     return ControlHTTPServer(
         (host, port),
-        _make_handler(
-            camilla_host,
-            camilla_port,
-            voice_socket_path,
-            sampler,
-            audio_health_sampler,
-        ),
+        _make_handler(voice_socket_path, sampler, audio_health_sampler),
     )
 
 
@@ -727,14 +487,8 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         help="bind host (default 0.0.0.0 — LAN-reachable)",
     )
     parser.add_argument("--port", type=int, default=CONTROL_PORT)
-    parser.add_argument("--camilla-host", default=os.environ.get("JASPER_CAMILLA_HOST", "127.0.0.1"))
     parser.add_argument(
-        "--camilla-port", type=int,
-        default=int(os.environ.get("JASPER_CAMILLA_PORT", DEFAULT_CAMILLA_PORT)),
-    )
-    parser.add_argument(
-        "--voice-socket",
-        default=os.environ.get("JASPER_VOICE_CONTROL_SOCKET", VOICE_CONTROL_SOCKET_PATH),
+        "--voice-socket", default=VOICE_CONTROL_SOCKET_PATH,
         help="path to voice_daemon's control UDS",
     )
     return parser.parse_args(argv)
@@ -768,14 +522,10 @@ def main(argv: list[str] | None = None) -> int:
     # swap duck needs a canonical target to release to.
     install_env_canonical_target_provider()
 
-    from .system_metrics import SystemSampler  # lazy: test patch boundary (tests/test_control_server.py)
     sampler = SystemSampler()
     sampler.start()
     # The ONE resident audio-monitor thread; it runs the AirPlay probes too.
-    from .audio_health_sampler import AudioHealthSampler  # lazy: test patch boundary (tests/test_control_server.py)
     audio_health_sampler = AudioHealthSampler(
-        camilla_host=args.camilla_host,
-        camilla_port=args.camilla_port,
         service_probe=sampler.service_states_snapshot,
         system_probe=sampler.pressure_snapshot,
         incident_store=IncidentStore(),
@@ -783,9 +533,7 @@ def main(argv: list[str] | None = None) -> int:
     audio_health_sampler.start()
 
     server = build_server(
-        args.host, args.port,
-        args.camilla_host, args.camilla_port,
-        args.voice_socket,
+        args.host, args.port, args.voice_socket,
         sampler=sampler,
         audio_health_sampler=audio_health_sampler,
     )
@@ -797,7 +545,6 @@ def main(argv: list[str] | None = None) -> int:
     heartbeat.start()
     log_event(
         logger, "control.ready", host=args.host, port=args.port,
-        camilla_host=args.camilla_host, camilla_port=args.camilla_port,
         voice_socket=args.voice_socket,
     )
     restore_sigterm = _install_sigterm_shutdown(server)

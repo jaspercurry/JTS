@@ -16,20 +16,18 @@ from dbus_next.aio import MessageBus  # type: ignore
 from dbus_next.errors import DBusError  # type: ignore
 
 from .adapter import (
+    BLUEZ_BUS,
     BLUEZ_CALL_TIMEOUT_SEC,
     BUS_CONNECT_TIMEOUT_SEC,
     connect_bounded,
 )
-from .models import BluetoothDevice, UUID_BATTERY_LEVEL
+from .models import BluetoothDevice, UUID_BATTERY_LEVEL, variant_value
 
 logger = logging.getLogger(__name__)
 
-BLUEZ_BUS = "org.bluez"
+BLUEZ_BATTERY_IFACE = "org.bluez.Battery1"
+BLUEZ_DEVICE_IFACE = "org.bluez.Device1"
 BLUEZ_GATT_CHARACTERISTIC_IFACE = "org.bluez.GattCharacteristic1"
-
-
-def _variant_value(value):
-    return getattr(value, "value", value)
 
 
 def _battery_level_characteristic_path(
@@ -43,7 +41,7 @@ def _battery_level_characteristic_path(
         char_props = ifaces.get(BLUEZ_GATT_CHARACTERISTIC_IFACE)
         if char_props is None:
             continue
-        uuid = str(_variant_value(char_props.get("UUID")) or "").lower()
+        uuid = str(variant_value(char_props.get("UUID")) or "").lower()
         if UUID_BATTERY_LEVEL in uuid:
             return str(path)
     return None
@@ -147,11 +145,11 @@ class DeviceObserver:
         om = self._om
 
         for path, ifaces in managed.items():
-            dev_props = ifaces.get("org.bluez.Device1")
+            dev_props = ifaces.get(BLUEZ_DEVICE_IFACE)
             if dev_props is None:
                 continue
             self._device_props[path] = dict(dev_props)
-            batt_props = ifaces.get("org.bluez.Battery1")
+            batt_props = ifaces.get(BLUEZ_BATTERY_IFACE)
             if batt_props is not None:
                 self._battery_props[path] = dict(batt_props)
             self._devices[path] = self._build(path)
@@ -159,8 +157,8 @@ class DeviceObserver:
         def _on_added(path: str, ifaces: dict) -> None:
             if self._bus is not bus or self._om is not om:
                 return
-            dev_props = ifaces.get("org.bluez.Device1")
-            batt_props = ifaces.get("org.bluez.Battery1")
+            dev_props = ifaces.get(BLUEZ_DEVICE_IFACE)
+            batt_props = ifaces.get(BLUEZ_BATTERY_IFACE)
             if dev_props is not None:
                 self._unsubscribe_path(self._device_unsubscribes, path)
                 self._unsubscribe_path(self._battery_unsubscribes, path)
@@ -177,14 +175,10 @@ class DeviceObserver:
                     self._battery_props.pop(path, None)
                 self._devices[path] = self._build(path)
                 self._broadcast("add", self._devices[path])
-                task = asyncio.create_task(self._watch_device_props(path))
-                self._watch_tasks.add(task)
-                task.add_done_callback(self._watch_tasks.discard)
+                self._start_watch(path, BLUEZ_DEVICE_IFACE)
                 self._schedule_battery_refresh(path)
                 if batt_props is not None:
-                    task = asyncio.create_task(self._watch_battery_props(path))
-                    self._watch_tasks.add(task)
-                    task.add_done_callback(self._watch_tasks.discard)
+                    self._start_watch(path, BLUEZ_BATTERY_IFACE)
             elif batt_props is not None and path in self._device_props:
                 # Typical right after pairing: BlueZ attaches Battery1 once it
                 # reads the GATT 0x180f service.
@@ -195,15 +189,13 @@ class DeviceObserver:
                 self._battery_props[path] = dict(batt_props)
                 self._devices[path] = self._build(path)
                 self._broadcast("update", self._devices[path])
-                task = asyncio.create_task(self._watch_battery_props(path))
-                self._watch_tasks.add(task)
-                task.add_done_callback(self._watch_tasks.discard)
+                self._start_watch(path, BLUEZ_BATTERY_IFACE)
                 self._schedule_battery_refresh(path)
 
         def _on_removed(path: str, interfaces: list[str]) -> None:
             if self._bus is not bus or self._om is not om:
                 return
-            if "org.bluez.Device1" in interfaces:
+            if BLUEZ_DEVICE_IFACE in interfaces:
                 self._unsubscribe_path(self._device_unsubscribes, path)
                 self._unsubscribe_path(self._battery_unsubscribes, path)
                 battery_task = self._battery_read_tasks.pop(path, None)
@@ -214,7 +206,7 @@ class DeviceObserver:
                 dev = self._devices.pop(path, None)
                 if dev is not None:
                     self._broadcast("remove", dev)
-            elif "org.bluez.Battery1" in interfaces:
+            elif BLUEZ_BATTERY_IFACE in interfaces:
                 # Battery interface dropped (device disconnected).
                 self._unsubscribe_path(self._battery_unsubscribes, path)
                 battery_task = self._battery_read_tasks.pop(path, None)
@@ -231,13 +223,9 @@ class DeviceObserver:
         self._unsubscribes.append(lambda: om.off_interfaces_removed(_on_removed))
 
         for path in list(self._devices.keys()):
-            task = asyncio.create_task(self._watch_device_props(path))
-            self._watch_tasks.add(task)
-            task.add_done_callback(self._watch_tasks.discard)
+            self._start_watch(path, BLUEZ_DEVICE_IFACE)
             if path in self._battery_props:
-                task = asyncio.create_task(self._watch_battery_props(path))
-                self._watch_tasks.add(task)
-                task.add_done_callback(self._watch_tasks.discard)
+                self._start_watch(path, BLUEZ_BATTERY_IFACE)
             self._schedule_battery_refresh(path)
 
     async def stop(self) -> None:
@@ -297,16 +285,34 @@ class DeviceObserver:
             self._battery_props.get(path),
         )
 
-    async def _watch_device_props(self, path: str) -> None:
+    def _start_watch(self, path: str, iface: str) -> None:
+        task = asyncio.create_task(self._watch_props(path, iface))
+        self._watch_tasks.add(task)
+        task.add_done_callback(self._watch_tasks.discard)
+
+    async def _watch_props(self, path: str, iface: str) -> None:
+        """Keep the cached `iface` props of one device current, until BlueZ
+        replaces the device or the interface."""
+        cache, unsubscribes = (
+            (self._battery_props, self._battery_unsubscribes)
+            if iface == BLUEZ_BATTERY_IFACE
+            else (self._device_props, self._device_unsubscribes)
+        )
         bus = self._bus
-        live_props = self._device_props.get(path)
-        if bus is None or live_props is None:
+        live_device_props = self._device_props.get(path)
+        live_props = cache.get(path)
+        if bus is None or live_device_props is None or live_props is None:
             return
+
+        def _replaced() -> bool:
+            return (
+                self._bus is not bus
+                or self._device_props.get(path) is not live_device_props
+                or cache.get(path) is not live_props
+            )
+
         try:
             intro = await bus.introspect(BLUEZ_BUS, path)
-        except Exception:  # noqa: BLE001
-            return
-        try:
             props = bus.get_proxy_object(
                 BLUEZ_BUS,
                 path,
@@ -314,15 +320,11 @@ class DeviceObserver:
             ).get_interface("org.freedesktop.DBus.Properties")
         except Exception:  # noqa: BLE001
             return
-        if self._bus is not bus or self._device_props.get(path) is not live_props:
+        if _replaced():
             return
 
-        def _on_changed(iface: str, changed: dict, invalidated: list) -> None:
-            if (
-                iface != "org.bluez.Device1"
-                or self._bus is not bus
-                or self._device_props.get(path) is not live_props
-            ):
+        def _on_changed(changed_iface: str, changed: dict, invalidated: list) -> None:
+            if changed_iface != iface or _replaced():
                 return
             live_props.update(changed)
             for k in invalidated:
@@ -333,63 +335,11 @@ class DeviceObserver:
             self._schedule_battery_refresh(path)
 
         try:
-            self._unsubscribe_path(self._device_unsubscribes, path)
+            self._unsubscribe_path(unsubscribes, path)
             props.on_properties_changed(_on_changed)
         except Exception:  # noqa: BLE001
             return
-        self._device_unsubscribes[path] = lambda: props.off_properties_changed(
-            _on_changed
-        )
-
-    async def _watch_battery_props(self, path: str) -> None:
-        bus = self._bus
-        live_device_props = self._device_props.get(path)
-        live_battery_props = self._battery_props.get(path)
-        if bus is None or live_device_props is None or live_battery_props is None:
-            return
-        try:
-            intro = await bus.introspect(BLUEZ_BUS, path)
-        except Exception:  # noqa: BLE001
-            return
-        try:
-            props = bus.get_proxy_object(
-                BLUEZ_BUS,
-                path,
-                intro,
-            ).get_interface("org.freedesktop.DBus.Properties")
-        except Exception:  # noqa: BLE001
-            return
-        if (
-            self._bus is not bus
-            or self._device_props.get(path) is not live_device_props
-            or self._battery_props.get(path) is not live_battery_props
-        ):
-            return
-
-        def _on_changed(iface: str, changed: dict, invalidated: list) -> None:
-            if (
-                iface != "org.bluez.Battery1"
-                or self._bus is not bus
-                or self._device_props.get(path) is not live_device_props
-                or self._battery_props.get(path) is not live_battery_props
-            ):
-                return
-            live_battery_props.update(changed)
-            for k in invalidated:
-                live_battery_props.pop(k, None)
-            new = self._build(path)
-            self._devices[path] = new
-            self._broadcast("update", new)
-            self._schedule_battery_refresh(path)
-
-        try:
-            self._unsubscribe_path(self._battery_unsubscribes, path)
-            props.on_properties_changed(_on_changed)
-        except Exception:  # noqa: BLE001
-            return
-        self._battery_unsubscribes[path] = lambda: props.off_properties_changed(
-            _on_changed
-        )
+        unsubscribes[path] = lambda: props.off_properties_changed(_on_changed)
 
     def _schedule_battery_refresh(self, path: str) -> None:
         if self._bus is None or self._om is None or path not in self._device_props:
@@ -454,7 +404,7 @@ class DeviceObserver:
         ):
             return
         cur = self._battery_props.setdefault(path, {})
-        old = _variant_value(cur.get("Percentage"))
+        old = variant_value(cur.get("Percentage"))
         cur["Percentage"] = pct
         cur.setdefault("Source", "GATT Battery Service")
         new = self._build(path)

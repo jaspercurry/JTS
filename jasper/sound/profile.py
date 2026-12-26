@@ -24,6 +24,7 @@ from typing import Any, Iterable
 
 from jasper.platform.atomic_io import CONFIG_FILE_MODE, atomic_write_json
 from jasper.platform.biquad import GAINLESS_BIQUAD_TYPES, SHELF_BIQUAD_TYPES, FilterSpec, filter_response_db, freq_trig
+from jasper.platform.env_load import parse_bool_value
 from jasper.platform.json_fields import CodedFieldError
 
 logger = logging.getLogger(__name__)
@@ -76,17 +77,9 @@ def _coerce_float(value: Any, default: float) -> float:
 
 
 def _coerce_bool(value: Any, default: bool) -> bool:
-    if isinstance(value, bool):
-        return value
-    if value is None:
-        return default
     if isinstance(value, str):
-        normalized = value.strip().lower()
-        if normalized in {"1", "true", "yes", "on"}:
-            return True
-        if normalized in {"0", "false", "no", "off"}:
-            return False
-        return default
+        parsed = parse_bool_value(value)
+        return default if parsed is None else parsed
     if isinstance(value, (int, float)):
         return bool(value)
     return default
@@ -146,8 +139,7 @@ class SoundProfileRefused(CodedFieldError):
     code = "sound_profile_field_missing"
 
     def __init__(self, field: str) -> None:
-        super().__init__(f"sound profile has no {field}; save it again at /sound/eq/")
-        self.field = field
+        super().__init__(f"sound profile has no {field}; save it again at /sound/eq/", field=field)
 
 
 @dataclass(frozen=True)

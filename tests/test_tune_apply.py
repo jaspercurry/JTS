@@ -129,8 +129,9 @@ def test_each_form_answers_what_it_applied_what_it_replaced_and_what_to_do_next(
         assert [call.verb for call in calls] == ["status"]
     else:
         assert "same_graph" not in body["proof"]
-        assert (calls[0].verb, calls[0].program) == ("plan", "room/seat")
-        assert calls[1].undo and B[:12] in body["next"][1]["why"] and body["next"][1]["person"]
+        assert [call.verb for call in calls] == ["status", "apply", "plan"]
+        assert calls[1].undo and B[:12] in body["next"][1]["why"] and calls[2].program == "room/seat"
+        assert [bool(entry.get("person")) for entry in body["next"]] == [True, True, False]
 
 
 @pytest.mark.parametrize("stage,layer,old,new", [
@@ -143,7 +144,7 @@ def test_the_run_an_apply_names_plays_the_stage_it_applied(stage, layer, old, ne
     _, body, size = _apply_cli([A], _opener(apply=_applied_page(A, snapshot={"preset": {}, layer: new})), monkeypatch, capsys,
                                before=_record(B, snapshot={"preset": {}, layer: old}))
     assert body["changed"] == [stage] and size < _ANSWER_BYTES
-    named = _parsed(body["next"][0]["call"])
+    named = _parsed(body["next"][-1]["call"])
     run = run_preset(named.program, named.layout)
     takes = request_for_preset(run, candidates=tuple((named.candidates or "base").split(","))).stops
     assert stage in run.purposes and any(layer not in played_layers(take) for take in takes)
@@ -154,7 +155,7 @@ def test_a_first_apply_names_no_previous_tune_and_no_undo(monkeypatch, capsys):
     opener = _opener(apply=_applied_page(A))
     code, body, _ = _apply_cli([A], opener, monkeypatch, capsys)
     assert code == EXIT_OK and "previous" not in body
-    assert [_parsed(entry["call"]).verb for entry in body["next"]] == ["plan"]
+    assert [_parsed(entry["call"]).verb for entry in body["next"]] == ["status", "plan"]
 
 
 def test_apply_sends_no_explicit_host_header_by_default(monkeypatch, capsys):

@@ -189,8 +189,7 @@ def test_classifier_catches_known_bad_shapes(bad):
         'read_lib() {\n    local file="$1"\n    source "$file"\n}\n',
         # Prose about the pattern.
         '# Never `source /etc/jasper/jasper.env` — read it instead.\n',
-        'jasper_env_file_get /etc/jasper/jasper.env JASPER_MIC_DEVICE\n'
-        'jasper_env_file_export /var/lib/jasper/aec_mode.env\n',
+        'jasper_env_file_get /etc/jasper/jasper.env JASPER_MIC_DEVICE\n',
         'ENV_FILE_LIB="/usr/local/lib/jasper/jasper-env-file.sh"\n'
         'command source "$ENV_FILE_LIB"\n',
         'REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"\n'
@@ -214,6 +213,6 @@ def test_no_bash_script_sources_a_jasper_env_file():
     assert not failures, (
         "JTS env files carry operator text and must never be shell-sourced "
         "(a `$(…)`, space or `#` in a value executes, splits or truncates); "
-        "use jasper_env_file_get / jasper_env_file_export from "
+        "use jasper_env_file_get from "
         "deploy/lib/jasper-env-file.sh:\n" + "\n".join(failures)
     )

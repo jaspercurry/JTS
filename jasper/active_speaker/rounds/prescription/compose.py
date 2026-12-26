@@ -19,6 +19,7 @@ from jasper.active_speaker.tune.candidate import (
     ROOM_MEDIAN_FIELD, MeasuredCrossoverAlignment, MeasuredCrossoverCandidate, alignment_to_candidate_fields,
     prove_candidate_config,
 )
+from jasper.audio_measurement.program_analysis.model import TIMING_MEASURED
 
 COMPOSITION_KIND = "jts_candidate_composition"
 AlignmentSource = Literal["document", "cleared", "saved", "measured", "base"]
@@ -44,8 +45,6 @@ def resolve_alignment(
     saved: Mapping[str, Any] | None, read: Mapping[str, Any],
 ) -> tuple[MeasuredCrossoverAlignment, AlignmentSource]:
     """Resolve timing once for the trial graph and apply record. See ADR-0319."""
-    from jasper.audio_measurement.program_analysis.model import TIMING_MEASURED  # lazy: import cost
-
     if "alignment" in selected:
         pin = selected["alignment"]
         if not pin:
@@ -77,8 +76,6 @@ def compose_candidate(
 
     ``trusted_floor_hz`` is the floor of the round the document was judged on;
     a document that names no speaker section keeps its base's (ADR-0424)."""
-    from jasper.audio_measurement.program_analysis.model import TIMING_MEASURED  # lazy: import cost
-
     selected = dict(sections or {})
     evidence = dict(evidence or {})
     if "topology" in selected and not selected["topology"]:

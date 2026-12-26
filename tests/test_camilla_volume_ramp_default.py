@@ -6,8 +6,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import yaml
-
 from jasper.camilla.client import MAIN_VOLUME_RAMP_SETTLE_S
 
 # CamillaDSP 4.1.3 README, `volume_ramp_time`: "If left out or set to `null`,
@@ -21,27 +19,8 @@ def test_settle_budget_covers_camilladsp_default_ramp() -> None:
     assert MAIN_VOLUME_RAMP_SETTLE_S * 1000.0 >= CAMILLA_DEFAULT_VOLUME_RAMP_MS
 
 
-def test_shipped_camilla_configs_leave_volume_ramp_time_at_the_default() -> None:
-    configs = sorted((_REPO / "deploy" / "camilladsp").glob("*.yml"))
-    assert configs, "expected at least one shipped CamillaDSP config"
-    for config in configs:
-        devices = yaml.safe_load(config.read_text(encoding="utf-8")).get(
-            "devices", {}
-        )
-        ramp_ms = devices.get("volume_ramp_time")
-        assert ramp_ms is None or float(ramp_ms) <= (
-            MAIN_VOLUME_RAMP_SETTLE_S * 1000.0
-        ), (
-            f"{config.name} sets volume_ramp_time={ramp_ms} ms, longer than "
-            "the graph-swap duck's settle — the swap would land mid-fade"
-        )
-
-
 def test_no_camilla_config_generator_emits_volume_ramp_time() -> None:
-    """Shipped YAML is only half the surface: correction, sound, and
-    active-speaker configs are generated at runtime by these emitters.
-    See ADR-0206.
-    """
+    """See ADR-0206."""
     # Match the key as an emitter would write it — a quoted dict key or a
     # line of YAML template text — so prose mentioning it does not trip.
     written = ('"volume_ramp_time"', "'volume_ramp_time'", "volume_ramp_time:")

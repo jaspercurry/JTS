@@ -31,6 +31,7 @@ from jasper.voice.catalog import (
     default_model_id,
     default_voice_id,
     provider_by_id,
+    provider_label,
 )
 from jasper.voice.provider_state import (
     KEYS_FILE,
@@ -58,6 +59,7 @@ from jasper.platform.env_file import read_env_file
 from ._common import (
     Flash,
     Refused,
+    RouteTable,
     WizardHandler,
     api_key_token_is_valid,
     begin_request,
@@ -120,10 +122,6 @@ def _write_split(
     _write_half(cfg, before, after, secret=False, **refusal)
 
 
-def _provider_label(provider_id: str) -> str:
-    return next((p.label for p in PROVIDERS if p.id == provider_id), provider_id)
-
-
 def _seed_config_from_state(state: dict[str, str]) -> SimpleNamespace:
     """The part of `Config` that a speech generator reads, from the state that
     was just saved: this process does not hold jasper-voice's settings."""
@@ -140,7 +138,6 @@ def _seed_config_from_state(state: dict[str, str]) -> SimpleNamespace:
 
     return SimpleNamespace(
         voice_provider=_active_provider_id(state),
-        gemini_tts_model=os.environ.get("JASPER_GEMINI_TTS_MODEL", ""),
         provider_setting=provider_setting,
     )
 
@@ -206,6 +203,295 @@ def _apply_clear(form: dict[str, str], current: dict[str, str]) -> tuple[dict[st
     return new, None
 
 
+def _page(cfg: dict[str, Any], state: dict[str, str], selected: str | None = None):
+    return partial(
+        index_html, state, selected=selected,
+        discovery=load_cache(cfg["discovery_cache_path"]),
+    )
+
+
+def _get_index(cfg: dict[str, Any], handler: BaseHTTPRequestHandler) -> None:
+    query = parse_qs(urlsplit(handler.path).query, keep_blank_values=True)
+    ctx = begin_request(handler)
+    page = _page(cfg, _load_merged(cfg), query.get("provider", [None])[0])
+    send_html_response(
+        handler, page(csrf_token=ctx["csrf_token"], status_msg=ctx["flash"]),
+    )
+
+
+def _get_costs(cfg: dict[str, Any], handler: BaseHTTPRequestHandler) -> None:
+    query = parse_qs(urlsplit(handler.path).query, keep_blank_values=True)
+    ctx = begin_request(handler)
+    send_html_response(handler, costs_html(
+        _load_merged(cfg), ctx["csrf_token"], status_msg=ctx["flash"],
+        selected=query.get("provider", [None])[0],
+        discovery=load_cache(cfg["discovery_cache_path"]),
+        overrides=load_pricing_overrides(cfg["pricing_path"]),
+        default_as_of=default_pricing_as_of(),
+    ))
+
+
+def _costs_location(form: dict[str, str]) -> str:
+    provider = provider_by_id(form.get("provider", ""))
+    return f"costs?provider={provider.id}" if provider else "costs"
+
+
+def _save_provider_state(
+    cfg: dict[str, Any], handler: BaseHTTPRequestHandler, form: dict[str, str],
+) -> dict[str, str]:
+    """The merged state saved. A refusal shows the page with what was sent."""
+    keys_saved = False
+    try:
+        current = _load_merged(cfg)
+        new, err = _apply_save(form, current)
+        if err is not None:
+            raise Refused(err)
+        provider = provider_by_id(new["JASPER_VOICE_PROVIDER"])
+        assert provider is not None  # _apply_save refused an unknown one
+        selection = ("JASPER_VOICE_PROVIDER", provider.model_env, provider.voice_env)
+        settings = {k: v for k, v in new.items() if k not in selection}
+        settings.update((k, current[k]) for k in selection if k in current)
+        # Keys first, so select_voice finds a key this form brought; the
+        # rest after, so a refused selection saves no other setting.
+        _write_half(cfg, current, settings, secret=True)
+        keys_saved = True
+        with saving():
+            try:
+                select_voice(
+                    provider.id, new.get(provider.model_env), voice=new.get(provider.voice_env),
+                    via="wizard", client=handler.address_string(),
+                    path=cfg["state_path"], keys_path=cfg["keys_path"],
+                    discovery_path=cfg["discovery_cache_path"],
+                )
+            except VoiceSelectionRefused as e:
+                raise Refused(str(e)) from e
+        _write_half(cfg, current, settings, secret=False)
+        return new
+    except Refused as refused:
+        message, state = refused.message, _load_merged(cfg)
+        provider = provider_by_id(form.get("active", ""))
+        if provider:
+            state.update(submitted_settings(provider, form))
+            if form.get(f"{provider.id}_key") and not keys_saved:
+                message += " Enter the new key again."
+        raise Refused(
+            message, render=_page(cfg, state, provider.id if provider else ""),
+        ) from refused
+
+
+def _post_save(
+    cfg: dict[str, Any], handler: BaseHTTPRequestHandler, form: dict[str, str],
+) -> Flash:
+    new = _save_provider_state(cfg, handler, form)
+    label = provider_label(new["JASPER_VOICE_PROVIDER"])
+    return Flash(f"Saved {label}.", restart=restart_voice_daemon().outcome)
+
+
+def _post_save_test(
+    cfg: dict[str, Any], handler: BaseHTTPRequestHandler, form: dict[str, str],
+) -> Flash:
+    new = _save_provider_state(cfg, handler, form)
+    active = new.get("JASPER_VOICE_PROVIDER", "")
+    label = provider_label(active)
+    profile = None
+    seed_error = ""
+    try:
+        profile = cfg["loudness_seed_fn"](
+            _seed_config_from_state(new),
+            path=cfg["assistant_loudness_profile_path"],
+            force=True,
+            max_attempts=1,
+            retry_backoff_sec=0.0,
+        )
+    except Exception as e:  # noqa: BLE001
+        seed_error = _redact_provider_error(e, new)
+        log_event(
+            logger,
+            "voice.loudness_seed",
+            provider=active,
+            result="error",
+            error=e.__class__.__name__,
+            level=logging.WARNING,
+        )
+    else:
+        if profile is not None:
+            log_event(
+                logger,
+                "voice.loudness_seed",
+                provider=active,
+                result="ok",
+                source_lufs=f"{profile.source_lufs:.1f}",
+                confidence=f"{profile.confidence:.2f}",
+            )
+        else:
+            seed_error = "provider key, model, or voice is incomplete."
+            log_event(
+                logger,
+                "voice.loudness_seed",
+                provider=active,
+                result="skipped",
+                level=logging.WARNING,
+            )
+    outcome = restart_voice_daemon().outcome
+    if seed_error:
+        return Flash(
+            f"Saved, but {label} voice test failed: {seed_error}", "danger",
+            restart=outcome,
+        )
+    assert profile is not None
+    return Flash(
+        f"Saved and tested {label}. "
+        f"Measured voice at {profile.source_lufs:.1f} LUFS.",
+        restart=outcome,
+    )
+
+
+def _post_clear_credentials(
+    cfg: dict[str, Any], handler: BaseHTTPRequestHandler, form: dict[str, str],
+) -> Flash:
+    pid = (form.get("provider") or "").strip()
+    current = _load_merged(cfg)
+    new, err = _apply_clear(form, current)
+    if err is not None:
+        raise Refused(err)
+    back = f"./?provider={pid}"
+    _write_split(cfg, current, new, to=back)
+    outcome = restart_voice_daemon().outcome
+    log_event(
+        logger,
+        "voice.clear",
+        provider=pid,
+        client=handler.address_string(),
+    )
+    return Flash(f"Cleared {provider_label(pid)} credentials.", to=back, restart=outcome)
+
+
+def _post_refresh_models(
+    cfg: dict[str, Any], _handler: BaseHTTPRequestHandler, form: dict[str, str],
+) -> Flash:
+    current = _load_merged(cfg)
+    pid = (form.get("provider") or "").strip()
+    provider = provider_by_id(pid)
+    if provider is None:
+        raise Refused("Choose a provider.")
+    back = f"./?provider={pid}"
+    api_key = current.get(provider.key_env, "").strip()
+    if not api_key:
+        raise Refused(
+            f"{provider.label} has no API key configured yet. "
+            f"Paste a {provider.key_env} value before refreshing "
+            "available models.",
+            to=back,
+        )
+    try:
+        snapshot = refresh_provider_cache(
+            provider.id,
+            api_key,
+            path=cfg["discovery_cache_path"],
+            http=cfg.get("discovery_http_client"),
+        )
+    except (ModelDiscoveryError, OSError) as e:
+        log_event(
+            logger,
+            "voice.model_discovery",
+            provider=provider.id,
+            result="error",
+            error=repr(str(e)),
+            level=logging.WARNING,
+        )
+        raise Refused(
+            failure_text(f"Could not refresh {provider.label} models", e), to=back,
+        ) from e
+    log_event(
+        logger,
+        "voice.model_discovery",
+        provider=provider.id,
+        result="ok",
+        count=len(snapshot.models),
+    )
+    return Flash(
+        f"Refreshed {provider.label} models. "
+        "Newly discovered models are experimental until tested.",
+        to=back,
+    )
+
+
+def _post_spend_cap(
+    cfg: dict[str, Any], handler: BaseHTTPRequestHandler, form: dict[str, str],
+) -> Flash:
+    back = _costs_location(form)
+    current = _load_merged(cfg)
+    new, err = apply_spend_cap(form, current)
+    if err is not None:
+        raise Refused(err, to=back)
+    _write_split(cfg, current, new, text="Could not save spend cap", to=back)
+    outcome = restart_voice_daemon().outcome
+    log_event(logger, "voice.spend_cap", client=handler.address_string())
+    return Flash("Saved spend cap.", to=back, restart=outcome)
+
+
+def _write_pricing(
+    cfg: dict[str, Any], models: dict[str, Any], *, as_of: str, source: str, to: str,
+) -> None:
+    """Without overrides the daemon falls back to the bundled defaults."""
+    with saving("Could not save pricing", to=to):
+        if models:
+            atomic_write_json(
+                cfg["pricing_path"], {"as_of": as_of, "source": source, "models": models},
+            )
+        else:
+            Path(cfg["pricing_path"]).unlink(missing_ok=True)
+
+
+def _post_pricing(
+    cfg: dict[str, Any], _handler: BaseHTTPRequestHandler, form: dict[str, str],
+) -> Flash:
+    back = _costs_location(form)
+    pid = (form.get("provider") or "").strip()
+    provider = provider_by_id(pid)
+    if provider is None:
+        raise Refused(f"Unknown provider {pid!r}.", to=back)
+    discovery = load_cache(cfg["discovery_cache_path"])
+    model_ids = _provider_model_ids(provider, discovery.get(provider.id))
+    existing = load_pricing_overrides(cfg["pricing_path"])
+    new_models = apply_pricing_save(form, provider, model_ids, existing)
+    _write_pricing(cfg, new_models, as_of=today_iso(), source="edited via /voice", to=back)
+    log_event(
+        logger,
+        "pricing.edit",
+        provider=provider.id,
+        models=len(new_models),
+    )
+    outcome = restart_voice_daemon().outcome
+    return Flash(f"Saved {provider.label} pricing.", to=back, restart=outcome)
+
+
+def _post_pricing_import(
+    cfg: dict[str, Any], _handler: BaseHTTPRequestHandler, form: dict[str, str],
+) -> Flash:
+    models, as_of, err = apply_pricing_paste(form.get("payload") or "")
+    back = _costs_location(form)
+    if models is None:
+        raise Refused(err or "", to=back)
+    # MERGE into the existing overrides: a full replace would silently drop a
+    # hand-priced model the chatbot didn't return.
+    existing = load_pricing_overrides(cfg["pricing_path"])
+    merged = sparsify_overrides({**existing, **models})
+    _write_pricing(
+        cfg, merged, as_of=as_of or today_iso(), source="imported via /voice", to=back,
+    )
+    log_event(
+        logger,
+        "pricing.import",
+        imported=len(models),
+        total=len(merged),
+    )
+    outcome = restart_voice_daemon().outcome
+    return Flash(
+        f"Imported rates for {len(models)} model(s).", to=back, restart=outcome,
+    )
+
+
 def _make_handler(overrides: Mapping[str, Any] | None = None) -> type[WizardHandler]:
     """Tests move the paths through `overrides`. `pricing_path` is the file the
     daemon reads, so an edit lands where it looks."""
@@ -220,295 +506,18 @@ def _make_handler(overrides: Mapping[str, Any] | None = None) -> type[WizardHand
         "loudness_seed_fn": ensure_seed_profile,
         **(overrides or {}),
     }
-
-    def _page(state: dict[str, str], selected: str | None = None):
-        return partial(
-            index_html, state, selected=selected,
-            discovery=load_cache(cfg["discovery_cache_path"]),
-        )
-
-    def _get_index(handler: BaseHTTPRequestHandler) -> None:
-        query = parse_qs(urlsplit(handler.path).query, keep_blank_values=True)
-        ctx = begin_request(handler)
-        send_html_response(handler, _page(
-            _load_merged(cfg), query.get("provider", [None])[0],
-        )(
-            csrf_token=ctx["csrf_token"],
-            status_msg=ctx["flash"],
-        ))
-
-    def _get_costs(handler: BaseHTTPRequestHandler) -> None:
-        query = parse_qs(urlsplit(handler.path).query, keep_blank_values=True)
-        ctx = begin_request(handler)
-        send_html_response(handler, costs_html(
-            _load_merged(cfg), ctx["csrf_token"], status_msg=ctx["flash"],
-            selected=query.get("provider", [None])[0],
-            discovery=load_cache(cfg["discovery_cache_path"]),
-            overrides=load_pricing_overrides(cfg["pricing_path"]),
-            default_as_of=default_pricing_as_of(),
-        ))
-
-    def _costs_location(form: dict[str, str]) -> str:
-        provider = provider_by_id(form.get("provider", ""))
-        return f"costs?provider={provider.id}" if provider else "costs"
-
-    def _save_provider_state(
-        handler: BaseHTTPRequestHandler, form: dict[str, str],
-    ) -> dict[str, str]:
-        """The merged state saved. A refusal shows the page with what was sent."""
-        keys_saved = False
-        try:
-            current = _load_merged(cfg)
-            new, err = _apply_save(form, current)
-            if err is not None:
-                raise Refused(err)
-            provider = provider_by_id(new["JASPER_VOICE_PROVIDER"])
-            assert provider is not None  # _apply_save refused an unknown one
-            selection = ("JASPER_VOICE_PROVIDER", provider.model_env, provider.voice_env)
-            settings = {k: v for k, v in new.items() if k not in selection}
-            settings.update((k, current[k]) for k in selection if k in current)
-            # Keys first, so select_voice finds a key this form brought; the
-            # rest after, so a refused selection saves no other setting.
-            _write_half(cfg, current, settings, secret=True)
-            keys_saved = True
-            with saving():
-                try:
-                    select_voice(
-                        provider.id, new.get(provider.model_env), voice=new.get(provider.voice_env),
-                        via="wizard", client=handler.address_string(),
-                        path=cfg["state_path"], keys_path=cfg["keys_path"],
-                        discovery_path=cfg["discovery_cache_path"],
-                    )
-                except VoiceSelectionRefused as e:
-                    raise Refused(str(e)) from e
-            _write_half(cfg, current, settings, secret=False)
-            return new
-        except Refused as refused:
-            message, state = refused.message, _load_merged(cfg)
-            provider = provider_by_id(form.get("active", ""))
-            if provider:
-                state.update(submitted_settings(provider, form))
-                if form.get(f"{provider.id}_key") and not keys_saved:
-                    message += " Enter the new key again."
-            raise Refused(
-                message, render=_page(state, provider.id if provider else ""),
-            ) from refused
-
-    @form_guarded
-    def _post_save(handler: BaseHTTPRequestHandler, form: dict[str, str]) -> Flash:
-        new = _save_provider_state(handler, form)
-        label = _provider_label(new["JASPER_VOICE_PROVIDER"])
-        return Flash(f"Saved {label}.", restart=restart_voice_daemon().outcome)
-
-    @form_guarded
-    def _post_save_test(handler: BaseHTTPRequestHandler, form: dict[str, str]) -> Flash:
-        new = _save_provider_state(handler, form)
-        active = new.get("JASPER_VOICE_PROVIDER", "")
-        label = _provider_label(active)
-        profile = None
-        seed_error = ""
-        try:
-            profile = cfg["loudness_seed_fn"](
-                _seed_config_from_state(new),
-                path=cfg["assistant_loudness_profile_path"],
-                force=True,
-                max_attempts=1,
-                retry_backoff_sec=0.0,
-            )
-        except Exception as e:  # noqa: BLE001
-            seed_error = _redact_provider_error(e, new)
-            log_event(
-                logger,
-                "voice.loudness_seed",
-                provider=active,
-                result="error",
-                error=e.__class__.__name__,
-                level=logging.WARNING,
-            )
-        else:
-            if profile is not None:
-                log_event(
-                    logger,
-                    "voice.loudness_seed",
-                    provider=active,
-                    result="ok",
-                    source_lufs=f"{profile.source_lufs:.1f}",
-                    confidence=f"{profile.confidence:.2f}",
-                )
-            else:
-                seed_error = "provider key, model, or voice is incomplete."
-                log_event(
-                    logger,
-                    "voice.loudness_seed",
-                    provider=active,
-                    result="skipped",
-                    level=logging.WARNING,
-                )
-        outcome = restart_voice_daemon().outcome
-        if seed_error:
-            return Flash(
-                f"Saved, but {label} voice test failed: {seed_error}", "danger",
-                restart=outcome,
-            )
-        assert profile is not None
-        return Flash(
-            f"Saved and tested {label}. "
-            f"Measured voice at {profile.source_lufs:.1f} LUFS.",
-            restart=outcome,
-        )
-
-    @form_guarded
-    def _post_clear_credentials(
-        handler: BaseHTTPRequestHandler, form: dict[str, str],
-    ) -> Flash:
-        pid = (form.get("provider") or "").strip()
-        current = _load_merged(cfg)
-        new, err = _apply_clear(form, current)
-        if err is not None:
-            raise Refused(err)
-        back = f"./?provider={pid}"
-        _write_split(cfg, current, new, to=back)
-        outcome = restart_voice_daemon().outcome
-        log_event(
-            logger,
-            "voice.clear",
-            provider=pid,
-            client=handler.address_string(),
-        )
-        return Flash(f"Cleared {_provider_label(pid)} credentials.", to=back, restart=outcome)
-
-    @form_guarded
-    def _post_refresh_models(
-        _handler: BaseHTTPRequestHandler, form: dict[str, str],
-    ) -> Flash:
-        current = _load_merged(cfg)
-        pid = (form.get("provider") or "").strip()
-        provider = provider_by_id(pid)
-        if provider is None:
-            raise Refused("Choose a provider.")
-        back = f"./?provider={pid}"
-        api_key = current.get(provider.key_env, "").strip()
-        if not api_key:
-            raise Refused(
-                f"{provider.label} has no API key configured yet. "
-                f"Paste a {provider.key_env} value before refreshing "
-                "available models.",
-                to=back,
-            )
-        try:
-            snapshot = refresh_provider_cache(
-                provider.id,
-                api_key,
-                path=cfg["discovery_cache_path"],
-                http=cfg.get("discovery_http_client"),
-            )
-        except (ModelDiscoveryError, OSError) as e:
-            log_event(
-                logger,
-                "voice.model_discovery",
-                provider=provider.id,
-                result="error",
-                error=repr(str(e)),
-                level=logging.WARNING,
-            )
-            raise Refused(
-                failure_text(f"Could not refresh {provider.label} models", e), to=back,
-            ) from e
-        log_event(
-            logger,
-            "voice.model_discovery",
-            provider=provider.id,
-            result="ok",
-            count=len(snapshot.models),
-        )
-        return Flash(
-            f"Refreshed {provider.label} models. "
-            "Newly discovered models are experimental until tested.",
-            to=back,
-        )
-
-    @form_guarded
-    def _post_spend_cap(
-        handler: BaseHTTPRequestHandler, form: dict[str, str],
-    ) -> Flash:
-        back = _costs_location(form)
-        current = _load_merged(cfg)
-        new, err = apply_spend_cap(form, current)
-        if err is not None:
-            raise Refused(err, to=back)
-        _write_split(cfg, current, new, text="Could not save spend cap", to=back)
-        outcome = restart_voice_daemon().outcome
-        log_event(logger, "voice.spend_cap", client=handler.address_string())
-        return Flash("Saved spend cap.", to=back, restart=outcome)
-
-    def _write_pricing(models: dict[str, Any], *, as_of: str, source: str, to: str) -> None:
-        """Without overrides the daemon falls back to the bundled defaults."""
-        with saving("Could not save pricing", to=to):
-            if models:
-                atomic_write_json(
-                    cfg["pricing_path"], {"as_of": as_of, "source": source, "models": models},
-                )
-            else:
-                Path(cfg["pricing_path"]).unlink(missing_ok=True)
-
-    @form_guarded
-    def _post_pricing(
-        _handler: BaseHTTPRequestHandler, form: dict[str, str],
-    ) -> Flash:
-        back = _costs_location(form)
-        pid = (form.get("provider") or "").strip()
-        provider = provider_by_id(pid)
-        if provider is None:
-            raise Refused(f"Unknown provider {pid!r}.", to=back)
-        discovery = load_cache(cfg["discovery_cache_path"])
-        model_ids = _provider_model_ids(provider, discovery.get(provider.id))
-        existing = load_pricing_overrides(cfg["pricing_path"])
-        new_models = apply_pricing_save(form, provider, model_ids, existing)
-        _write_pricing(new_models, as_of=today_iso(), source="edited via /voice", to=back)
-        log_event(
-            logger,
-            "pricing.edit",
-            provider=provider.id,
-            models=len(new_models),
-        )
-        outcome = restart_voice_daemon().outcome
-        return Flash(f"Saved {provider.label} pricing.", to=back, restart=outcome)
-
-    @form_guarded
-    def _post_pricing_import(
-        _handler: BaseHTTPRequestHandler, form: dict[str, str],
-    ) -> Flash:
-        models, as_of, err = apply_pricing_paste(form.get("payload") or "")
-        back = _costs_location(form)
-        if models is None:
-            raise Refused(err or "", to=back)
-        # MERGE into the existing overrides: a full replace would silently drop a
-        # hand-priced model the chatbot didn't return.
-        existing = load_pricing_overrides(cfg["pricing_path"])
-        merged = sparsify_overrides({**existing, **models})
-        _write_pricing(
-            merged, as_of=as_of or today_iso(), source="imported via /voice", to=back,
-        )
-        log_event(
-            logger,
-            "pricing.import",
-            imported=len(models),
-            total=len(merged),
-        )
-        outcome = restart_voice_daemon().outcome
-        return Flash(
-            f"Imported rates for {len(models)} model(s).", to=back, restart=outcome,
-        )
-
-    _GET_ROUTES = {"/": _get_index, "/costs": _get_costs}
+    _GET_ROUTES: RouteTable = {
+        "/": partial(_get_index, cfg),
+        "/costs": partial(_get_costs, cfg),
+    }
     _POST_ROUTES = {
-        "/save": _post_save,
-        "/save-test": _post_save_test,
-        "/clear-credentials": _post_clear_credentials,
-        "/refresh-models": _post_refresh_models,
-        "/spend-cap": _post_spend_cap,
-        "/pricing": _post_pricing,
-        "/pricing-import": _post_pricing_import,
+        "/save": form_guarded(partial(_post_save, cfg)),
+        "/save-test": form_guarded(partial(_post_save_test, cfg)),
+        "/clear-credentials": form_guarded(partial(_post_clear_credentials, cfg)),
+        "/refresh-models": form_guarded(partial(_post_refresh_models, cfg)),
+        "/spend-cap": form_guarded(partial(_post_spend_cap, cfg)),
+        "/pricing": form_guarded(partial(_post_pricing, cfg)),
+        "/pricing-import": form_guarded(partial(_post_pricing_import, cfg)),
     }
 
     class Handler(WizardHandler):

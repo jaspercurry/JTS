@@ -8,8 +8,6 @@
   --measurement-run-b: var(--primary);
 }
 
-.measurements-page > * + * { margin-top: 16px; }
-
 .measurement-run-pickers {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -27,18 +25,7 @@
   text-transform: uppercase;
 }
 
-.measurement-run-pickers select {
-  width: 100%;
-  min-width: 0;
-  padding: 10px 12px;
-  color: var(--text);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  font-family: var(--font-sans);
-  font-size: 13px;
-  text-transform: none;
-}
+.measurement-run-pickers select { min-width: 0; }
 
 .measurement-chart-wrap {
   width: 100%;
@@ -127,7 +114,7 @@
   gap: 8px;
 }
 .measurement-frequency__label { font-size: 13px; font-variant-numeric: tabular-nums; }
-.measurement-frequency__heading .btn { padding: 0 8px; font-size: 12px; white-space: nowrap; }
+.measurement-frequency__heading .btn { padding: 0 8px; white-space: nowrap; }
 .measurement-frequency__limits { font-size: 11px; color: var(--muted); }
 .measurement-frequency__slider { position: relative; height: 44px; }
 .measurement-frequency__track {

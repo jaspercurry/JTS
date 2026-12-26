@@ -62,12 +62,6 @@ function setupUrlWithReturn(u) {
   return url.pathname + url.search;
 }
 
-function safePackUrl(id) {
-  return typeof id === "string" && id
-    ? "/assistant/tools/pack/" + encodeURIComponent(id) + "/"
-    : null;
-}
-
 function badge(status) {
   const spec = STATUS_BADGE[status];
   if (!spec) return "";
@@ -102,7 +96,7 @@ function packControl(pack) {
   );
 }
 
-function toolControl(tool) {
+export function toolControl(tool) {
   if (tool.status === "needs_setup") {
     return '<span class="tool-unavailable">Needs setup</span>';
   }
@@ -149,25 +143,19 @@ function packSearchText(pack, tools) {
   ].join(" ").toLowerCase();
 }
 
-function toolsForPack(catalog, pack) {
-  const names = Array.isArray(pack.tool_names) ? new Set(pack.tool_names) : null;
-  const tools = Array.isArray(catalog.tools) ? catalog.tools : [];
-  return names ? tools.filter((t) => names.has(t.name)) : [];
+export function toolsForPack(catalog, pack) {
+  const names = new Set(pack.tool_names);
+  return catalog.tools.filter((t) => names.has(t.name));
 }
 
-export function packCard(pack, tools = []) {
-  const href = safePackUrl(pack.id);
-  const title = pack.title || pack.id || "Tool pack";
-  const linkAttrs = href
-    ? ' data-pack-href="' + escapeHtml(href) +
-      '" role="link" tabindex="0" aria-label="' + escapeHtml(title) + '"'
-    : "";
+function packCard(pack, tools) {
   return (
-    '<article class="info-card tool-pack-card"' + linkAttrs + ">" +
+    '<article class="info-card tool-pack-card">' +
     '<div class="tool-pack-card__head">' +
     "<div>" +
     '<div class="tool-pack-card__id">' +
-    '<span class="tool-pack-card__title">' + escapeHtml(title) + "</span>" +
+    '<a class="tool-pack-card__title" href="/assistant/tools/pack/' +
+    escapeHtml(encodeURIComponent(pack.id)) + '/">' + escapeHtml(pack.title || pack.id) + "</a>" +
     '<span class="tool-count tool-count--title">' +
       escapeHtml(countLabel(tools.length)) + "</span>" +
     badge(pack.status) + "</div>" +
@@ -189,19 +177,17 @@ function categorySection(category, cards) {
   );
 }
 
-export function toolList(catalog, { query = "", unavailable } = {}) {
-  if (unavailable || (catalog && catalog.unavailable)) {
+export function toolList(catalog, { query = "" } = {}) {
+  if (catalog.unavailable) {
     return (
       '<div class="info-card tool-empty">' +
       '<p>Tool catalog isn&rsquo;t ready yet. Check <a href="/system/">System</a> if it persists.</p>' +
       "</div>"
     );
   }
-  const view = catalog || {};
-  const q = (query || "").trim().toLowerCase();
-  const packs = sortedPacks(Array.isArray(view.packs) ? view.packs : []);
-  const filtered = packs
-    .map((pack) => ({ pack, tools: toolsForPack(view, pack) }))
+  const q = query.trim().toLowerCase();
+  const filtered = sortedPacks(catalog.packs)
+    .map((pack) => ({ pack, tools: toolsForPack(catalog, pack) }))
     .filter(({ pack, tools }) => !q || packSearchText(pack, tools).includes(q));
   if (!filtered.length) {
     return '<div class="info-card tool-empty"><p>No tools match.</p></div>';
@@ -223,11 +209,15 @@ function schemaBlock(tool) {
   return escapeHtml(JSON.stringify(schema, null, 2));
 }
 
-function toolRow(tool) {
+export function toolTitle(tool) {
+  return (
+    '<span class="tool-name">' + escapeHtml(tool.name) + "</span>" + badge(tool.status) +
+    (tool.prompt_customized ? '<span class="badge badge--warn">Custom prompt</span>' : "")
+  );
+}
+
+export function toolRow(tool) {
   const prompt = tool.description || "";
-  const customized = tool.prompt_customized
-    ? '<span class="badge badge--warn">Custom prompt</span>'
-    : "";
   const resetButton = tool.prompt_customized
     ? '<button type="button" class="btn btn--ghost" data-action="reset-prompt" data-tool="' +
       escapeHtml(tool.name) + '">Reset to default</button>'
@@ -237,10 +227,7 @@ function toolRow(tool) {
     '<div class="tool-row__frame">' +
     '<details class="tool-row__details">' +
     '<summary class="tool-row__summary">' +
-    '<span class="tool-row__summary-title">' +
-    '<span class="tool-name">' + escapeHtml(tool.name) + "</span>" +
-    badge(tool.status) + customized +
-    "</span>" +
+    '<span class="tool-row__summary-title">' + toolTitle(tool) + "</span>" +
     '<span class="tool-desc">' + escapeHtml(tool.summary || "") + "</span>" +
     "</summary>" +
     labelChips(tool.labels) +
@@ -258,7 +245,7 @@ function toolRow(tool) {
     '<p class="prompt-editor__warning">Advanced: prompt overrides change model behavior and can weaken safety guidance.</p>' +
     '<pre class="prompt-view">' +
     escapeHtml(prompt) + "</pre>" +
-    '<textarea class="prompt-edit" hidden>' + escapeHtml(prompt) + "</textarea>" +
+    '<textarea class="prompt-edit" aria-label="Prompt" hidden>' + escapeHtml(prompt) + "</textarea>" +
     "</div>" +
     '<h4 class="tool-section-title">Input schema</h4>' +
     '<pre class="tool-schema">' + schemaBlock(tool) + "</pre>" +
@@ -269,20 +256,16 @@ function toolRow(tool) {
   );
 }
 
-export function packDetail(pack, tools = []) {
-  if (!pack) {
-    return (
-      '<div class="info-card tool-empty">' +
-      '<p>Tool pack not found. <a href="/assistant/tools/">Back to tools</a>.</p>' +
-      "</div>"
-    );
-  }
+export function packActions(pack) {
   const setupHref = setupUrlWithReturn(pack.setup_url);
-  const setupLabel = pack.status === "needs_setup" ? "Set up" : "Configure";
   const setup = setupHref
     ? '<a class="btn btn--ghost" href="' + escapeHtml(setupHref) + '">' +
-      escapeHtml(setupLabel) + "</a>"
+      (pack.status === "needs_setup" ? "Set up" : "Configure") + "</a>"
     : "";
+  return badge(pack.status) + setup + packControl(pack);
+}
+
+export function packDetail(pack, tools) {
   return (
     '<article class="info-card tool-detail">' +
     '<div class="tool-detail__head">' +
@@ -294,9 +277,7 @@ export function packDetail(pack, tools = []) {
     "</div>" +
     '<p class="tool-detail__summary">' + escapeHtml(pack.summary || "") + "</p>" +
     "</div>" +
-    '<div class="tool-detail__actions">' +
-    badge(pack.status) + setup + packControl(pack) +
-    "</div>" +
+    '<div class="tool-detail__actions">' + packActions(pack) + "</div>" +
     "</div>" +
     '<dl class="deflist tool-detail__meta">' +
     '<div><dt>Category</dt><dd>' + escapeHtml(pack.category || "Other") + "</dd></div>" +
@@ -305,20 +286,4 @@ export function packDetail(pack, tools = []) {
     '<div class="tool-rows">' + tools.map(toolRow).join("") + "</div>" +
     "</article>"
   );
-}
-
-export function toolDetail(tool) {
-  if (!tool) {
-    return packDetail(null, []);
-  }
-  const pack = tool.pack || {
-    id: "tool:" + tool.name,
-    title: tool.name,
-    summary: tool.summary || "",
-    setup_url: tool.setup_url || null,
-    category: tool.category || "Other",
-    status: tool.status,
-    tool_count: 1,
-  };
-  return packDetail(pack, [tool]);
 }

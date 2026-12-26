@@ -220,7 +220,8 @@ mod tests {
         assert_eq!(p, [0, 0]);
     }
 
-    use jasper_ring::{Geometry, TestRingWriter, SAMPLE_FORMAT_S16LE, SAMPLE_FORMAT_S32LE};
+    use crate::shm_ring_source::publish_s16;
+    use jasper_ring::{Geometry, RingWriter, SAMPLE_FORMAT_S16LE, SAMPLE_FORMAT_S32LE};
 
     /// 4-frame periods keep the byte math tiny: 16 bytes per period.
     const TEST_PERIOD_FRAMES: u32 = 4;
@@ -282,11 +283,11 @@ mod tests {
         let ring = TempRing::create("one-slot");
         let mut src = ring_source(&ring, ChannelPick::Stereo);
         let mut writer =
-            TestRingWriter::create_or_attach(ring.path_str(), ring_geometry(TEST_PERIOD_FRAMES, 2))
+            RingWriter::create_or_attach(ring.path_str(), ring_geometry(TEST_PERIOD_FRAMES, 2))
                 .unwrap();
 
-        assert!(writer.try_publish_slot(&[1i16; 8]));
-        assert!(writer.try_publish_slot(&[2i16; 8]));
+        publish_s16(&mut writer, &[1i16; 8]);
+        publish_s16(&mut writer, &[2i16; 8]);
 
         let mut out = vec![0 as ProgramSample; 8];
         src.fill_period(&mut out).unwrap();
@@ -308,9 +309,9 @@ mod tests {
         let ring = TempRing::create("starve");
         let mut src = ring_source(&ring, ChannelPick::Stereo);
         let mut writer =
-            TestRingWriter::create_or_attach(ring.path_str(), ring_geometry(TEST_PERIOD_FRAMES, 2))
+            RingWriter::create_or_attach(ring.path_str(), ring_geometry(TEST_PERIOD_FRAMES, 2))
                 .unwrap();
-        assert!(writer.try_publish_slot(&[i16::MAX; 8]));
+        publish_s16(&mut writer, &[i16::MAX; 8]);
 
         let mut out = vec![0 as ProgramSample; 8];
         src.fill_period(&mut out).unwrap();
@@ -347,8 +348,7 @@ mod tests {
         ];
         for (label, written) in cases {
             let ring = TempRing::create(&format!("mismatch-{label}"));
-            let _writer =
-                jasper_ring::RingWriter::create_or_attach(ring.path_str(), written).unwrap();
+            let _writer = RingWriter::create_or_attach(ring.path_str(), written).unwrap();
             let err = match DacContentSource::ring(
                 ring.path_str(),
                 ChannelPick::Stereo,
@@ -373,12 +373,10 @@ mod tests {
         ] {
             let ring = TempRing::create(&format!("pick-{}", pick.as_str()));
             let mut src = ring_source(&ring, pick);
-            let mut writer = TestRingWriter::create_or_attach(
-                ring.path_str(),
-                ring_geometry(TEST_PERIOD_FRAMES, 2),
-            )
-            .unwrap();
-            assert!(writer.try_publish_slot(&wire));
+            let mut writer =
+                RingWriter::create_or_attach(ring.path_str(), ring_geometry(TEST_PERIOD_FRAMES, 2))
+                    .unwrap();
+            publish_s16(&mut writer, &wire);
 
             let mut out = vec![0 as ProgramSample; 8];
             src.fill_period(&mut out).unwrap();

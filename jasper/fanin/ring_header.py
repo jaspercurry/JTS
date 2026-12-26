@@ -171,12 +171,12 @@ def _heartbeat_age_ns(stamp: int, now_ns: int) -> int | None:
 def _end_is_live(pid: int, heartbeat_ns: int, now_ns: int, timeout_ns: int) -> bool:
     """Is one end of a ring live, by the C ioplug's OWN predicate?
 
-    ``reader_is_live`` / ``writer_is_live`` (``c/jts-ring-ioplug/jts_ring_shm.c``)
-    require a non-zero pid, a non-zero heartbeat, and an age inside the liveness
-    window. The pid clause must not be dropped: ``jts_ring_reader_close`` clears
-    ``reader_pid`` but leaves the last heartbeat standing, so the heartbeat alone
-    would report a cleanly-closed end as healthy for a full window while the
-    writer is already free-running and losing audio.
+    ``peer_is_live`` (``c/jts-ring-ioplug/jts_ring_shm.c``) requires a non-zero
+    pid, a non-zero heartbeat, and an age inside the liveness window. The pid
+    clause must not be dropped: ``jts_ring_reader_close`` clears ``reader_pid``
+    but leaves the last heartbeat standing, so the heartbeat alone would report a
+    cleanly-closed end as healthy for a full window while the writer is already
+    free-running and losing audio.
     """
     if pid == 0 or heartbeat_ns == 0:
         return False

@@ -12,6 +12,7 @@ from types import ModuleType
 from typing import NoReturn, Sequence
 
 from jasper.active_speaker.tuning_calls import TUNE
+from jasper.cli import tune_docs, tune_note
 from jasper.cli._refusal import (
     EXIT_UNREADABLE, ArgumentRefused, failed, refuse_unreadable, refuse_unreadable_state, tune_answers,
 )
@@ -69,7 +70,7 @@ def _group(name: str) -> ModuleType:
         from jasper.cli import tune_status  # lazy: import cost
         return tune_status
     if name == "view":
-        from jasper.cli import round_views  # lazy: import cost
+        from jasper.cli.round_views import main as round_views  # lazy: import cost
         return round_views
     if name == "document":
         from jasper.cli import tune_document  # lazy: import cost
@@ -90,9 +91,7 @@ def _group(name: str) -> ModuleType:
         from jasper.cli import tune_setup  # lazy: import cost
         return tune_setup
     if name == "note":
-        from jasper.cli import tune_note  # lazy: import cost
         return tune_note
-    from jasper.cli import tune_docs  # lazy: import cost
     return tune_docs
 
 

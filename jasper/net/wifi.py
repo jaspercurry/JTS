@@ -21,6 +21,7 @@ from jasper.platform.restart_broker import manage_units
 from jasper.platform.atomic_io import read_json_mapping
 from jasper.platform.json_fields import as_float
 from jasper.platform.log_event import log_event
+from jasper.platform.logging_setup import configure_logging
 from jasper.platform.secret_redaction import redact_secrets
 from . import wifi_guardian_persistence, wifi_scan_repair
 
@@ -102,6 +103,9 @@ def _run_nmcli(
 def _harden_wifi_profile(profile_name: str) -> None:
     """Best-effort NetworkManager resilience settings for JTS-owned WiFi.
 
+    `802-11-wireless.powersave 2` is off: radio sleeps stall AirPlay 2's UDP, which has no
+    retransmit.
+
     `connection.autoconnect-retries 0` is NetworkManager's "retry forever" value: `-1` falls
     back to NM's global default, and a long router flap can exhaust those retries before the
     AP is healthy again. `ipv6.method link-local` keeps mDNS fast for `.local` hostnames
@@ -109,8 +113,8 @@ def _harden_wifi_profile(profile_name: str) -> None:
     IPv4 when the profile is set to `ignore`.
 
     A hardening failure MUST NOT turn a successful user connect into a failed one. The
-    install (`tune_wifi_for_airplay`) and the guardian (`harden_profile`) write the same key
-    set; tests/test_wifi_profile_hardening_contract.py guards the drift.
+    guardian (`harden_profile`) writes the same key set;
+    tests/test_wifi_profile_hardening_contract.py guards the drift.
     """
     try:
         proc = _run_nmcli(
@@ -167,13 +171,13 @@ def _parse_terse(line: str) -> list[str]:
 
 
 def _devices() -> list[tuple[str, str]]:
-    """(type, state) of each device NetworkManager sees; [] when nmcli fails."""
+    """(type, state) of each device NetworkManager sees; raises when nmcli fails."""
     proc = _run_nmcli(
         ["nmcli", "-t", "-f", "TYPE,STATE", "device", "status"],
         timeout=5, log_argv=False,
     )
     if proc.returncode != 0:
-        return []
+        raise RuntimeError((proc.stderr or proc.stdout or "").strip() or "nmcli failed")
     rows = map(_parse_terse, proc.stdout.splitlines())
     return [(row[0], row[1]) for row in rows if len(row) >= 2]
 
@@ -184,7 +188,10 @@ def _profile_fields(
     """The given fields of a saved connection profile; {} when nmcli fails.
 
     ``secrets`` adds ``nmcli -s``, which root, or jasper-web through its polkit
-    grant, needs to read the PSK. Without it no PSK reaches this process."""
+    grant, needs to read the PSK. Without it no PSK reaches this process.
+
+    nmcli prints a single profile in multiline mode, where ``-t`` escapes nothing: a value
+    is all of the line after the first ``:``."""
     proc = _run_nmcli(
         ["nmcli", *(["-s"] if secrets else []), "-t", "-f", ",".join(fields),
          "connection", "show", profile_name],
@@ -192,8 +199,8 @@ def _profile_fields(
     )
     if proc.returncode != 0:
         return {}
-    rows = map(_parse_terse, proc.stdout.splitlines())
-    return {row[0]: row[1] for row in rows if len(row) >= 2}
+    rows = (line.partition(":") for line in proc.stdout.splitlines())
+    return {field: value for field, colon, value in rows if colon}
 
 
 def _radio_on() -> bool:
@@ -659,6 +666,34 @@ def _stash_after_saved(profile_name: str) -> None:
         )
 
 
+def adopt_active_profile() -> None:
+    """The install's Wi-Fi step, for a speaker that got its Wi-Fi from the Imager, raspi-config
+    or nmcli: harden the active profile, and stash it when no stash exists.
+
+    Remove the stash part when the /wifi/ page is the only way to set up Wi-Fi."""
+    try:
+        active = _run_nmcli(
+            ["nmcli", "-t", "-f", wifi_guardian_persistence.NMCLI_ACTIVE_WIFI_FIELDS,
+             "connection", "show", "--active"],
+            log_argv=False,
+        )
+    except OSError as exc:
+        log_event(
+            logger, "wifi.adopt_skip", reason="nmcli_unavailable",
+            err=type(exc).__name__, level=logging.WARNING,
+        )
+        return
+    profile, device = wifi_guardian_persistence.active_wifi_connection(active.stdout)
+    if not profile or not device:
+        log_event(logger, "wifi.adopt_skip", reason="no_active_wifi")
+        return
+    _harden_wifi_profile(profile)
+    # Some brcmfmac variants refuse this; the change then waits for a reconnect.
+    _run_nmcli(["nmcli", "device", "reapply", device])
+    if not os.path.exists(_STASH_PATH):
+        _stash_after_saved(profile)
+
+
 def _stash_clear_if_matches(ssid: str) -> None:
     """Clear the stash if it points at ``ssid``, so the guardian does not recreate a forgotten
     network at next boot. Forgetting a DIFFERENT SSID leaves it alone."""
@@ -826,3 +861,8 @@ def gather_state() -> dict[str, Any]:
         "current": current,
         "saved": saved,
     }
+
+
+if __name__ == "__main__":
+    configure_logging(fmt="%(message)s")
+    adopt_active_profile()

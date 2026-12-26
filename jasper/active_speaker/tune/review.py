@@ -16,6 +16,7 @@ from jasper.active_speaker.state_paths import baseline_candidate_config_path
 from jasper.active_speaker.tune import (
     applied as tune_applied, applied_record, bank as tune_bank, compile as tune_compile,
 )
+from jasper.active_speaker.tune.base import candidate_from_design_draft
 from jasper.active_speaker.tune.candidate import candidate_on_declaration
 from jasper.output import topology_store as output_topology
 from jasper.output.topology import OutputTopology
@@ -103,10 +104,6 @@ def compile_commissioning_profile(
             banked = (find_candidate(fingerprint) if find_candidate is not None
                       else tune_bank.load_applied_candidate(fingerprint, applied_profile=applied))
         else:
-            from jasper.active_speaker.tune.base import (  # lazy: import cost (the program analysis)
-                candidate_from_design_draft,
-            )
-
             banked = tune_bank.bank_candidate(
                 candidate_from_design_draft(topology, draft), find_candidate=find_candidate)
         candidate = banked.candidate

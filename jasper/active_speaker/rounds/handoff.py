@@ -76,8 +76,5 @@ def build_tuning_handoff(
         "status": HANDOFF_READY if ready else HANDOFF_NOT_READY,
         "reason": reason,
         "binding": binding,
-        "driver_spacing_mm": commissioning_view.get("driver_spacing_mm"),
-        "programs": [_program_entry(name) for name in commissioning_view["programs"]],
-        "program": program_id,
         "prompt": build_tuning_handoff_prompt(binding, program_id) if ready else "",
     }

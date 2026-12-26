@@ -9,6 +9,7 @@ from __future__ import annotations
 from jasper.active_speaker.run.analysis_provenance import analysis_provenance
 from jasper.active_speaker.diagnosis.harmonics import distortion_evidence
 from jasper.active_speaker.bass.evidence import bass_evidence
+from jasper.active_speaker.capture import door as capture_door, wiring as capture_wiring
 from jasper.active_speaker.refusals import CrossoverV2Refused
 from jasper.active_speaker.capture.volume_claim import camilla_fader_reader
 from jasper.web import correction_crossover_v2_volume as v2volume
@@ -21,12 +22,19 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Mapping, Sequence
 
 from jasper.active_speaker.capture.play_context import CaptureProvenanceRecorder, record_capture_provenance
-from jasper.audio_measurement.mic.calibration import configured_calibration_root
+from jasper.active_speaker.takes.bundle import open_bundle
+from jasper.active_speaker.takes.evidence_store import CommissioningEvidenceStore
+from jasper.active_speaker.takes.store import BankedRecordStore
+from jasper.active_speaker.tune import compile as tune_compile
+from jasper.audio_measurement.mic.calibration import CalibrationCurve, configured_calibration_root
 from jasper.audio_measurement.mic.household import (
     household_mic_path,
     resolve_setup_calibration as resolve_household_setup_calibration,
     stored_setup_reference,
 )
+from jasper.audio_measurement.mic.identity import mic_tier_for_model
+from jasper.audio_measurement.mic.wired_capture import decode_wav_to_mono
+from jasper.audio_measurement.program_analysis import dispatch as _pa_dispatch
 from jasper.platform.log_event import log_event
 
 if TYPE_CHECKING:
@@ -35,8 +43,6 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 def _wav_bytes_to_samples(wav_bytes: bytes) -> tuple[Any, int]:
-    from jasper.audio_measurement.mic.wired_capture import decode_wav_to_mono
-
     return decode_wav_to_mono(wav_bytes)
 
 
@@ -104,9 +110,6 @@ def bind_production_analyze(
     def _analyze(
         program: Any, result: Any, priors: Any, geometry: Any, *, phase: str,
     ) -> Any:
-        from jasper.audio_measurement.program_analysis import dispatch as _pa_dispatch
-        from jasper.audio_measurement.mic.identity import mic_tier_for_model
-
         wav = getattr(result, "wav", result)
         samples, rate = _wav_bytes_to_samples(wav)
         setup = getattr(result, "setup", None)
@@ -129,8 +132,6 @@ def bind_production_analyze(
         curve = getattr(record, "curve", None)
         if record is not None and curve is None:
             # A bare CalibrationCurve is accepted; anything else is uncalibrated.
-            from jasper.audio_measurement.mic.calibration import CalibrationCurve
-
             if isinstance(record, CalibrationCurve):
                 curve = record
         if curve is None:
@@ -176,9 +177,6 @@ def open_v2_evidence_store(topology: Any) -> tuple[Any, str]:
     """Open a fresh v2 commissioning bundle + its exact evidence store: its own
     retention-bounded bundle under ``sessions_dir()``. Returns ``(store,
     bundle_session_id)``."""
-    from jasper.active_speaker.takes.bundle import open_bundle
-    from jasper.active_speaker.takes.evidence_store import CommissioningEvidenceStore
-
     info = open_bundle(topology, calibration_id="")
     if not isinstance(info, Mapping) or not info.get("session_id"):
         raise CrossoverV2Refused(
@@ -195,18 +193,7 @@ def _record_store(store: Any, capture_session_id: str) -> Any:
     """The durable-write seam for this session's evidence (ADR-0227 §12): a frozen
     dataclass over the bundle, so building it several times makes one writer, not
     several."""
-    from jasper.active_speaker.takes.store import BankedRecordStore
-
     return BankedRecordStore(evidence=store, capture_session_id=capture_session_id)
-
-
-@dataclass(frozen=True)
-class _HeldSession:
-    """What one prepared capture hosting holds between ``open`` and the run: the
-    engine's session and the source walk, which have different lifetimes."""
-
-    tuning: Any
-    run: Any
 
 
 @dataclass(frozen=True)
@@ -232,12 +219,8 @@ def bind_production_play(
     roles: Sequence[Any],
 ) -> "ProductionPlay":
     """Bind the shared graph and stimulus owners to this session's state."""
-    from jasper.active_speaker.capture.wiring import bind_program_composer
-    from jasper.active_speaker.capture.door import bind_measurement_graph
-    from jasper.active_speaker.tune.compile import MeasurementGraphProfile, measurement_graph_evidence
-
-    session_graph = bind_measurement_graph(
-        MeasurementGraphProfile(
+    session_graph = capture_door.bind_measurement_graph(
+        tune_compile.MeasurementGraphProfile(
             preset=preset, topology=topology, role_channels=role_channels,
             playback_device=playback_device,
             protection_sections_by_role=protection_sections_by_role,
@@ -255,7 +238,7 @@ def bind_production_play(
             read_volume_plan=v2volume.session_volume_plan,
         )
 
-    compose = bind_program_composer(
+    compose = capture_wiring.bind_program_composer(
         program_for_spec=program_for_spec, store=evidence_store,
         capture_session_id=capture_session_id, cam_factory=camilla_factory,
         topology=topology,
@@ -263,7 +246,7 @@ def bind_production_play(
         before_play=_before_play, graph_yaml=session_graph.installed_graph_yaml,
         level_reference_yaml=session_graph.level_reference_yaml,
         roles=roles,
-        graph_evidence_for_spec=lambda spec: measurement_graph_evidence(
+        graph_evidence_for_spec=lambda spec: tune_compile.measurement_graph_evidence(
             scope=spec.graph_scope, candidate_id=spec.candidate_id, cleared_layers=spec.cleared_layers),
     )
 

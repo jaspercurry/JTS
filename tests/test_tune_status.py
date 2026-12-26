@@ -29,7 +29,7 @@ from jasper.active_speaker.takes.bundle import open_bundle
 from jasper.active_speaker.state_paths import SESSIONS_DIR_ENV
 from jasper.active_speaker.rounds.setup_steps import build_commissioning_view
 from jasper.active_speaker.takes import round_inputs as round_inputs_mod
-from jasper.active_speaker.rounds.evidence import document as evidence_packet_document, readers
+from jasper.active_speaker.rounds.evidence import document as evidence_packet_document
 from jasper.active_speaker.plan.vocabulary import POLARITY_INVERT
 from jasper.active_speaker.takes.round_inputs import CLASSIFICATION_ARTIFACT
 from jasper.active_speaker.refusals import (
@@ -90,6 +90,11 @@ def bank(tmp_path, monkeypatch) -> Path:
     return root
 
 
+#: A speaker and a microphone placed, and the cabinet that a rear stage is computed from.
+_PLACED = DeclaredGeometry(speaker_height_m=0.9, mic_height_m=0.9, distance_m=1.0, cabinet_depth_m=0.25,
+                           cabinet_width_m=0.2, cabinet_height_m=0.35, toe_in_degrees=0.0)
+
+
 def _declare_setup(tmp_path: Path, monkeypatch, *, mic: bool, geometry: bool, sensitivity: bool = True) -> None:
     """The setup facts a run needs, each declared through its owner, or absent."""
     record = tmp_path / "household_mic.json"
@@ -102,9 +107,17 @@ def _declare_setup(tmp_path: Path, monkeypatch, *, mic: bool, geometry: bool, se
         save_household_mic(store_calibration(text=f"{header}20 -1\n100 0\n1000 1\n", provider="manual_upload", model="other",
                                              label="Lab mic", source="uploaded:lab.txt", sign_convention="response", root=tmp_path / "cal"))
     if geometry:
-        DeclaredGeometry(speaker_height_m=0.9, mic_height_m=0.9, distance_m=1.0).save(tmp_path / "geometry.json")
+        _PLACED.save(tmp_path / "geometry.json")
     else:
         (tmp_path / "geometry.json").unlink(missing_ok=True)
+
+
+def _save_starting_tune(monkeypatch, topology: OutputTopology) -> dict[str, Any]:
+    """The design a person saves on the speaker page: a call then has a base, so its setup calls come first."""
+    draft = standard_design_draft(topology)
+    monkeypatch.setattr(tune_base, "load_output_topology_strict", lambda: topology)
+    monkeypatch.setattr(tune_base, "load_design_draft", lambda **_kw: draft)
+    return draft
 
 
 def _rear_topology() -> OutputTopology:
@@ -304,7 +317,7 @@ def test_a_bank_input_the_currency_check_cannot_read_is_a_gap_with_a_registered_
 def test_each_state_comes_from_the_named_reader_its_gate_uses(tmp_path, monkeypatch, reader, replacement, section, expected):
     """The packet owns its layout; status asks it through the named readers."""
     session = _speaker_dirs(tmp_path, classification=_classification())
-    monkeypatch.setattr(readers, reader, replacement)
+    monkeypatch.setattr(rounds_status, reader, replacement)
 
     assert section(rounds_status.round_status(session)[1]) == expected
 
@@ -418,10 +431,7 @@ def test_status_names_the_base_a_call_uses_and_its_source(tmp_path, monkeypatch,
     """Nothing applied: the declared tune (ADR-0465); when it cannot be made, the page where the person makes one,
     and the first call says so. An applied tune that does not load is ``test_tune_walk``'s."""
     topology = mono_output_topology()
-    draft = standard_design_draft(topology)
-    if designed:
-        monkeypatch.setattr(tune_base, "load_output_topology_strict", lambda: topology)
-        monkeypatch.setattr(tune_base, "load_design_draft", lambda **_kw: draft)
+    draft = _save_starting_tune(monkeypatch, topology) if designed else standard_design_draft(topology)
     banked = _candidate()
     _publish(bank, banked, capture="capture-0")
 
@@ -645,8 +655,9 @@ def test_rounds_lists_one_short_row_per_banked_round(tmp_path, monkeypatch, caps
 
 
 def _setup_words(entry: dict[str, Any]) -> list[str]:
-    """A setup call's words, after it runs through ``jts-tune``'s parser (a ``--help`` call exits 0)."""
-    words = _local(entry["call"])
+    """A setup call's words, after it runs through ``jts-tune``'s parser (a ``--help`` call exits 0) with a number
+    for each one the person measures."""
+    words = ["1" if word in ("<m>", "<mm>", "<degrees>") else word for word in _local(entry["call"])]
     try:
         tune.build_parser().parse_args(words)
     except SystemExit as exc:
@@ -658,6 +669,7 @@ def _setup_words(entry: dict[str, Any]) -> list[str]:
 def test_with_no_microphone_facts_the_setup_calls_come_first_and_say_what_the_person_gives(
         tmp_path, monkeypatch, capsys, cabinet):
     """The page declares the cabinet alone: a run still needs the heights and the distance."""
+    _save_starting_tune(monkeypatch, mono_output_topology())
     _declare_setup(tmp_path, monkeypatch, mic=False, geometry=False)
     if cabinet:
         cabinet.save(tmp_path / "geometry.json")
@@ -670,30 +682,45 @@ def test_with_no_microphone_facts_the_setup_calls_come_first_and_say_what_the_pe
     assert _local(answer["next"][2]["call"]) == STARTS["speaker"]
 
 
-def test_a_normal_speaker_is_not_asked_for_the_geometry_that_only_a_gated_take_uses(tmp_path, monkeypatch, capsys):
-    monkeypatch.setattr(rounds_status, "load_output_topology", lambda: mono_output_topology(mode="full_range_passive"))
+@pytest.mark.parametrize("topology, program", [
+    (mono_output_topology(mode="full_range_passive"), "room"),
+    (replace(mono_output_topology(), speaker_groups=()), "speaker"),
+], ids=["normal", "unconfigured"])
+def test_only_a_speaker_known_to_be_active_is_asked_for_the_geometry(tmp_path, monkeypatch, capsys, topology, program):
+    """Only a gated take uses it, and a speaker that is not configured can still turn out to be a normal one."""
+    monkeypatch.setattr(rounds_status, "load_output_topology", lambda: topology)
     _declare_setup(tmp_path, monkeypatch, mic=False, geometry=False)
 
     _, answer = _tune([], capsys)
 
     assert answer["setup"]["geometry"] == "none"
-    assert [_local(one["call"])[:2] for one in answer["next"]] == [["setup", "mic"], STARTS["room"][:2]]
+    assert [_local(one["call"])[:2] for one in answer["next"]] == [STARTS[program][:2], ["setup", "mic"]]
 
 
-@pytest.mark.parametrize("geometry, expected", [
-    (True, [["fit", "rear", "--out"], ["setup", "mic", "models"]]),
-    (False, [["setup", "geometry", "set"], ["fit", "rear", "--out"], ["setup", "mic", "models"]]),
-])
+_CABINET_FLAGS = {"--cabinet-width-mm", "--cabinet-height-mm", "--cabinet-depth-mm", "--toe-in-degrees"}
+
+
+@pytest.mark.parametrize("geometry, asked", [
+    (_PLACED, set()),
+    (DeclaredGeometry(speaker_height_m=0.9, mic_height_m=0.9, distance_m=1.0), _CABINET_FLAGS),
+    (None, {"--speaker-height-m", "--mic-height-m", "--distance-m", *_CABINET_FLAGS}),
+], ids=["all", "placement", "none"])
 def test_an_empty_rear_stage_asks_for_the_cabinet_before_its_recipe_and_the_mic_after(
-        tmp_path, monkeypatch, capsys, geometry, expected):
-    """The recipe computes from the declared cabinet and refuses without it; it plays nothing."""
+        tmp_path, monkeypatch, capsys, geometry, asked):
+    """The recipe computes from the declared cabinet and refuses without it; it plays nothing. One call asks for all
+    that is missing, so the person measures one time."""
     monkeypatch.setattr(rounds_status, "load_output_topology", _rear_topology)
+    monkeypatch.setattr(rounds_status, "tuning_base", lambda **_kw: (None, None, "applied"))
     _write_profile(tmp_path, monkeypatch, _applied_anchor(layers=("speaker",)))
-    _declare_setup(tmp_path, monkeypatch, mic=False, geometry=geometry)
+    _declare_setup(tmp_path, monkeypatch, mic=False, geometry=False)
+    if geometry:
+        geometry.save(tmp_path / "geometry.json")
 
     _, answer = _tune([], capsys)
 
-    assert [_setup_words(one) for one in answer["next"]] == expected
+    assert [_setup_words(one) for one in answer["next"]] == [
+        *([["setup", "geometry", "set"]] if asked else []), ["fit", "rear", "--out"], ["setup", "mic", "models"]]
+    assert {word for word in _local(answer["next"][0]["call"]) if asked and word.startswith("--")} == asked
 
 
 def test_with_both_declared_the_setup_key_is_small_and_next_is_the_run(capsys):
@@ -703,7 +730,8 @@ def test_with_both_declared_the_setup_key_is_small_and_next_is_the_run(capsys):
     assert _local(answer["next"][0]["call"]) == STARTS["speaker"]
 
 
-def test_a_mic_whose_calibration_is_gone_is_uncalibrated_and_names_the_mic_call(tmp_path, capsys):
+def test_a_mic_whose_calibration_is_gone_is_uncalibrated_and_names_the_mic_call(tmp_path, monkeypatch, capsys):
+    _save_starting_tune(monkeypatch, mono_output_topology())
     for stale in (tmp_path / "cal").rglob("*.json"):
         stale.unlink()
 
@@ -715,6 +743,7 @@ def test_a_mic_whose_calibration_is_gone_is_uncalibrated_and_names_the_mic_call(
 
 def test_a_calibration_with_no_sensitivity_puts_the_mic_step_first_with_the_preflight_s_person_text(
         tmp_path, monkeypatch, capsys):
+    _save_starting_tune(monkeypatch, mono_output_topology())
     _declare_setup(tmp_path, monkeypatch, mic=True, geometry=True, sensitivity=False)
 
     _, answer = _tune([], capsys)
@@ -724,17 +753,15 @@ def test_a_calibration_with_no_sensitivity_puts_the_mic_step_first_with_the_pref
     assert answer["next"][0]["person"] == SETUP_CALLS[REASON_MEASURE_SPL_CALIBRATION_REQUIRED].person
 
 
-def test_missing_setup_keeps_the_person_s_save_step_on_the_run_call(tmp_path, monkeypatch, capsys):
-    """A run needs the microphone and the placement before it starts from the saved tune: the setup calls come
-    first, and the run call after them still carries the person's save."""
+def test_the_person_s_save_step_comes_before_the_missing_setup(tmp_path, monkeypatch, capsys):
+    """No run starts before the person saves a starting tune, whatever the microphone and the placement are."""
     _declare_setup(tmp_path, monkeypatch, mic=False, geometry=False)
 
     _, answer = _tune([], capsys)
 
     assert answer["base"]["person_saves_tune_at"]
-    assert len(answer["next"]) == 3
-    assert [_setup_words(one)[0] for one in answer["next"][:2]] == ["setup", "setup"]
-    assert _local(answer["next"][2]["call"])[0] == "plan" and answer["next"][2]["person"]
+    assert _local(answer["next"][0]["call"]) == STARTS["speaker"] and answer["next"][0]["person"]
+    assert [_setup_words(one) for one in answer["next"][1:]] == [["setup", "mic", "models"], ["setup", "geometry", "set"]]
 
 
 def test_status_quotes_the_last_three_notes_and_detail_the_last_twenty(tmp_path, capsys):
@@ -749,8 +776,7 @@ def test_status_quotes_the_last_three_notes_and_detail_the_last_twenty(tmp_path,
     assert (short["notes"]["n"], [line.split(" ", 1)[1] for line in short["notes"]["latest"]]) == (
         25, ["note 22", "note 23", "note 24"])
     assert len(detail["notes"]["latest"]) == 20
-    assert detail["setup"]["geometry_facts"]["declared"] == {"speaker_height_m": 0.9, "mic_height_m": 0.9,
-                                                             "distance_m": 1.0}
+    assert detail["setup"]["geometry_facts"]["declared"] == _PLACED.to_dict()
     assert detail["setup"]["calibration"]["provider"] == "manual_upload"
     assert "curve" not in detail["setup"]["calibration"]
 

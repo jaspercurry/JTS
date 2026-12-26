@@ -57,7 +57,7 @@ def _descriptor(**changes) -> DynamicBassDescriptor:
 def test_descriptor_refuses_a_section_outside_its_bounds(changes, reason) -> None:
     with pytest.raises(ValueError) as refused:
         validate_dynamic_bass_descriptor({**_descriptor().payload(), **changes})
-    assert refused.value.reason == reason
+    assert refused.value.code == reason
 
 
 @pytest.mark.parametrize(("section", "field"), [
@@ -68,7 +68,7 @@ def test_descriptor_refuses_a_section_outside_its_bounds(changes, reason) -> Non
 def test_an_adr_0352_section_refuses_by_its_field_before_any_graph(section, field) -> None:
     with pytest.raises(DynamicBassDescriptorError) as refused:
         apply_dynamic_bass_graph(_base_graph(), section, (0, 2))
-    assert (refused.value.reason, refused.value.field) == ("bass_descriptor_malformed", field)
+    assert (refused.value.code, refused.value.field) == ("bass_descriptor_malformed", field)
 
 
 def _response(definition: dict, freqs: np.ndarray, trig):

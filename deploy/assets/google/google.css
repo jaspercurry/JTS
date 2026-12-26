@@ -4,7 +4,6 @@
 ul.accounts {
   list-style: none;
   padding: 0;
-  margin: 0 0 1em;
 }
 ul.accounts li {
   background: var(--card);
@@ -163,13 +162,9 @@ li.setup-step.done button.mark-done {
   padding-top: 1em;
   border-top: 1px dashed var(--border);
 }
+.creds-form-wrap .field ~ * { margin-top: 16px; }
 
-.wizard-progress-reset {
-  float: right;
-  font-size: 0.82em;
-  padding: 0.25em 0.6em;
-  margin-top: -0.4em;
-}
+.wizard-progress-reset { float: right; margin-left: 12px; }
 
 .callout {
   background: color-mix(in oklch, var(--status-warn) 12%, var(--surface));
@@ -198,10 +193,6 @@ li.setup-step.done button.mark-done {
 
 .redirect-hint {
   margin-top: 0.6em;
-}
-
-.reveal-btn {
-  padding: 0.2em 0.7em;
 }
 
 .reset-credentials-form {

@@ -15,7 +15,8 @@ export function escapeHtml(s) {
 // Reads correctly at an attribute call site.
 export { escapeHtml as escapeAttr };
 
-// A token safe in a DOM id or class fragment, e.g. `av-panel-${cssIdSafe(ssid)}`.
+// A token safe in a DOM id or class fragment, e.g. `av-panel-${cssIdSafe(ssid)}`. Two different
+// strings never give the same token.
 export function cssIdSafe(s) {
-  return String(s).replace(/[^a-zA-Z0-9]/g, "_");
+  return String(s).replace(/[^a-zA-Z0-9]/g, (c) => `_${c.charCodeAt(0).toString(16)}_`);
 }

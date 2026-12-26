@@ -472,7 +472,6 @@ async def test_a_restart_inside_a_hold_adopts_it_before_anything_can_speak(
     async with contextlib.AsyncExitStack() as stack:
         await daemon_main._serve_until_stopped(
             stack,
-            SimpleNamespace(voice_control_socket="unused"),
             wake_loop=wl,
             timer_scheduler=TimerScheduler(store=store),
             connect_live_session=AsyncMock(),

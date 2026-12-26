@@ -10,10 +10,9 @@ import logging
 import os
 import socket
 import tempfile
-import types
 
 import pytest
-from dbus_next import MessageType, Variant
+from dbus_next import Variant
 from dbus_next.aio import MessageBus
 from dbus_next.errors import DBusError
 
@@ -26,7 +25,7 @@ from jasper.bluetooth.agent import (
     register_agent,
 )
 from tests._log_events import event_fields, event_records
-from tests._bluez_fakes import HangingBus
+from tests._bluez_fakes import HangingBus, managed_reply
 
 
 class _FakeProps:
@@ -245,32 +244,22 @@ class _FakeManagedProps:
         self._writes.append((self._path, bool(value.value)))
 
 
-def _managed_reply(managed: dict):
-    return types.SimpleNamespace(message_type=MessageType.METHOD_RETURN, body=[managed])
-
-
 class _FakeManagedBus:
     def __init__(self, managed: dict, writes: list[tuple[str, bool]]) -> None:
         self._managed = managed
         self.writes = writes
 
     async def call(self, _msg):
-        return _managed_reply(self._managed)
+        return managed_reply(self._managed)
 
     async def introspect(self, _service: str, _path: str):
         return object()
 
     def get_proxy_object(self, _service: str, path: str, _intro):
-        managed = self._managed
         writes = self.writes
 
         class _Obj:
-            def get_interface(self, name: str):
-                if name == "org.freedesktop.DBus.ObjectManager":
-                    class _OM:
-                        async def call_get_managed_objects(self):
-                            return managed
-                    return _OM()
+            def get_interface(self, _name: str):
                 return _FakeManagedProps(writes, path)
 
         return _Obj()
@@ -478,7 +467,7 @@ class _CountingBus:
         self.sweeps += 1
         if self.sweeps >= self._stop_after:
             self.done.set()
-        return _managed_reply({})
+        return managed_reply({})
 
 
 async def test_connect_bounded_times_out_and_names_its_caller(caplog):
@@ -490,6 +479,22 @@ async def test_connect_bounded_times_out_and_names_its_caller(caplog):
     fields = event_fields(caplog, "bluetooth.connect_timeout")
     assert fields["timeout_sec"] == "0.01"
     assert fields["site"] == "probe"
+    assert bus.journal == ["bus_disconnect"]
+
+
+@pytest.mark.parametrize(("module", "use", "site"), [
+    (adapter, adapter.managed_objects, "adapter"),
+    (no_code_agent, no_code_agent._run, "no_code_agent"),
+])
+async def test_a_bus_that_never_answers_fails_its_user(monkeypatch, caplog, module, use, site):
+    bus = HangingBus()
+    monkeypatch.setattr(module, "MessageBus", lambda **_kwargs: bus)
+    monkeypatch.setattr(module, "BUS_CONNECT_TIMEOUT_SEC", 0.01)
+
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(use(), timeout=2.0)
+
+    assert event_fields(caplog, "bluetooth.connect_timeout")["site"] == site
     assert bus.journal == ["bus_disconnect"]
 
 

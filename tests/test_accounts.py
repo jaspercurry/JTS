@@ -227,13 +227,10 @@ def test_remove_playlist_returns_false_for_unknown_account():
 
 
 def test_add_or_update_preserves_existing_playlists():
-    """A subsequent add_or_update with an empty playlists field shouldn't
-    nuke previously-configured entries — the OAuth re-flow path passes
-    a freshly-constructed Account whose default playlists field is {}."""
+    """An update with an empty playlists field keeps the stored playlists."""
     r = Registry()
     r.add_or_update(Account(name="jasper"), make_default=True)
     r.add_playlist("jasper", "spotify:playlist:abc", "Discover Weekly")
-    # Second add_or_update (e.g. on re-OAuth) with no playlists field set:
     r.add_or_update(Account(name="jasper", cache_path="/new/path.json"))
     a = r.get("jasper")
     assert a.cache_path == "/new/path.json"

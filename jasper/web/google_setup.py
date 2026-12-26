@@ -21,7 +21,11 @@ from typing import Any
 
 from jasper.control.service_restart import restart_voice_daemon
 from jasper.platform.account_registry import ACCOUNT_NAME_PATTERN, valid_account_name
-from jasper.platform.atomic_io import write_env_file
+from jasper.platform.atomic_io import (
+    atomic_write_json,
+    read_json_mapping,
+    write_env_file,
+)
 from jasper.platform.env_file import delete_env_file, read_env_file
 from jasper.platform.env_load import GOOGLE_CREDENTIALS_ENV_PATH as CREDS_FILE
 from jasper.tools.google_creds import (
@@ -127,7 +131,7 @@ def _setup_wizard_body(
         intro = '<p class="form-hint">Create one Google Cloud OAuth client, then paste its Client ID and Secret here. Each step links to the right Google page.</p>'
         mark_done = '<button class="btn btn--primary mark-done" type="button">I\'ve done this →</button>'
         redirect_widget = f"""<div class="copy-row step4-redirect">
-              <input id="step4-redirect" type="text" readonly value="{redirect_safe}" data-select-on-click>
+              <input id="step4-redirect" type="text" readonly value="{redirect_safe}" aria-label="Redirect URL" data-select-on-click>
               <button type="button" class="btn btn--default" data-copy="step4-redirect">Copy</button>
             </div>"""
         # Only a whole client ID comes back: a Client Secret can be in this field
@@ -300,7 +304,7 @@ def _redirect_uri_section_html(redirect_uri: str) -> str:
 <p>Your OAuth client needs this URL in its <strong>Authorized redirect URIs</strong> list. The setup wizard's step 4 included this when you created the client; if you skipped it or recreated the client, add it now.</p>
 
 <div class="copy-row">
-  <input id="redirect-uri" type="text" readonly value="{redirect_safe}" data-select-on-click>
+  <input id="redirect-uri" type="text" readonly value="{redirect_safe}" aria-label="Redirect URL" data-select-on-click>
   <button type="button" class="btn btn--default" data-copy="redirect-uri">Copy</button>
 </div>
 
@@ -368,7 +372,7 @@ def _connection_details_html(client_id: str) -> str:
 
     <h3>OAuth client</h3>
     <p>Client ID: <code id="client-id-display">{masked}</code>
-       <button type="button" id="reveal-client-id" class="btn btn--default reveal-btn"
+       <button type="button" id="reveal-client-id" class="btn btn--default"
                data-action="reveal-client-id" data-full="{full_attr}">Show full</button>
     </p>
     <p>Client Secret: hidden. Rotate it in Cloud Console, then reset credentials here.</p>
@@ -703,11 +707,6 @@ def _post_start(
     name = form.get("name", "").strip()
     if not valid_account_name(name):
         raise Refused("Invalid name (letters/digits/_- only)", render=page)
-    registry = GoogleRegistry.load(cfg["registry_path"])
-    token_path = default_token_path_for(name)
-    registry.add_or_update(GoogleAccount(name=name, token_path=token_path))
-    with saving(render=page):
-        registry.save()
     nonce = new_nonce()
     try:
         flow = _build_flow(cfg, creds, state=nonce)
@@ -759,20 +758,17 @@ def _post_default(
         raise Refused("Account not found")
     with saving():
         registry.save()
-    # jasper-voice keeps the registry it loaded at start, so the new default
-    # applies from its next restart.
+    outcome = restart_voice_daemon().outcome
     log_event(logger, "google.default", client=handler.address_string())
-    return Flash(f"Default set to {name}")
+    return Flash(f"Default set to {name}.", restart=outcome)
 
 
 def _exchange_code(
     cfg: dict[str, Any], account_name: str, code: str, verifier: str | None,
     creds: tuple[str, str],
 ) -> None:
-    registry = GoogleRegistry.load(cfg["registry_path"])
-    account = registry.get(account_name)
-    if account is None:
-        raise RuntimeError(f"unknown account: {account_name}")
+    """Save the token, then the account that points to it. A sign-in that fails
+    adds no account and leaves a stored one as it was."""
     flow = _build_flow(cfg, creds, state=account_name)
     if verifier is not None:
         flow.code_verifier = verifier
@@ -786,20 +782,34 @@ def _exchange_code(
             "in a moment, or revoke this app at "
             "myaccount.google.com/permissions and re-link."
         )
+    # Best effort: the account still works for tools without the email.
+    info = _fetch_userinfo(granted.token or "")
+    registry = GoogleRegistry.load(cfg["registry_path"])
+    stored = registry.get(account_name)
+    account = GoogleAccount(
+        name=account_name,
+        token_path=(stored.token_path if stored else "")
+        or default_token_path_for(account_name),
+        email=(info.get("email") or "").strip(),
+        display_name=(info.get("name") or "").strip(),
+    )
+    old_token = read_json_mapping(account.token_path)
     save_token(
         account.token_path,
         refresh_token=granted.refresh_token,
         scopes=list(granted.scopes or GOOGLE_SCOPES),
         token_uri=granted.token_uri or _TOKEN_URI,
     )
-    # Best effort: the account still works for tools without the email.
-    info = _fetch_userinfo(granted.token or "")
-    email = (info.get("email") or "").strip()
-    display = (info.get("name") or "").strip()
-    if email or display:
-        account.email = email
-        account.display_name = display
+    registry.add_or_update(account)
+    try:
         registry.save()
+    except OSError:
+        # No page can remove a token that no account points to.
+        if old_token is None:
+            delete_env_file(account.token_path)
+        else:
+            atomic_write_json(account.token_path, old_token, mode=SECRET_ENV_MODE)
+        raise
 
 
 def _make_handler(overrides: Mapping[str, Any] | None = None) -> type[WizardHandler]:

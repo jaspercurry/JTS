@@ -249,6 +249,8 @@ def test_voice_daemon_import_does_not_require_declared_leaf_dependencies() -> No
             "jasper.active_speaker.rounds.measurement_document",
             ("scipy", "jasper.audio_measurement.program_analysis"), id="measurements-page",
         ),
+        *(pytest.param(module, ("scipy.fft", "scipy.optimize", "scipy.signal"), id=module.rpartition(".")[2])
+          for module in ("jasper.web.correction_run_host", "jasper.cli.round_views.main")),
         # crossover_v2's package init re-exports only this module, and
         # measure_spec copies its vocabulary, because it is the light one.
         pytest.param(

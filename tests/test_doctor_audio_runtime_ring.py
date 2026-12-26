@@ -23,17 +23,14 @@ from jasper.cli.doctor.audio_runtime_ring import (
     REASON_RECONCILE_IN_FLIGHT,
     REASON_RING_ASSET_MISSING,
     REASON_RING_CONF_INDETERMINATE,
-    REASON_RING_CONF_PERIOD_OFF_SLOT,
+    REASON_RING_CONF_OFF_GEOMETRY,
     REASON_RING_HEADER_ABSENT,
     REASON_RING_HEADER_CONF_MISMATCH,
     REASON_RING_IOPLUG_UNOPENABLE,
     REASON_RING_OPEN_PROBE_SKIPPED,
-    REASON_RING_PATH_LAGS_MARKER,
     REASON_RING_READER_NO_LIVE_RING,
     REASON_RING_READER_STALL_DROPS,
     REASON_RING_READER_STALLED,
-    REASON_RING_SLOTS_ENV_CONF_MISMATCH,
-    REASON_RING_SLOTS_ENV_INVALID,
     REASON_SPLIT_BONDED_RETURN_RING,
     REASON_SPLIT_ENDS_DISAGREE,
     REASON_SPLIT_GRAPH_UNREADABLE,
@@ -47,7 +44,6 @@ from jasper.cli.doctor.audio_runtime_ring import (
 )
 from jasper.control.transport_eligibility import ACTIVE_ENDPOINT_REMEDY, SAVED_DAC_NOT_ATTACHED_REMEDY
 from jasper.fanin.coupling import (
-    DEFAULT_OUTPUTD_ACTIVE_RING_PATH,
     RING_ACTIVE_PLAYBACK_DEVICE,
     RING_PLAYBACK_DEVICE,
 )
@@ -74,49 +70,40 @@ from .test_ring_header import _ring
 SHIPPED_CONF = Path(__file__).resolve().parents[1] / "deploy" / "alsa" / "conf.d" / "60-jts-ring.conf"
 
 
-# --- the geometry of Ring A: fan-in's env, the conf.d and the file on disk ----------------------
+# --- the geometry of Ring A: the conf.d and the file on disk ------------------------------------
 
-SLOTS_8 = "JASPER_FANIN_RING_SLOTS=8\n"
 RING = {"channels": 2, "sample_format": 1, "period_frames": 128, "n_slots": 4}
 
 
-@pytest.mark.parametrize(("fanin_env", "base_env", "conf_period", "header", "status", "reason"), [
-    ("", "", 128, RING, "ok", ""),
+@pytest.mark.parametrize(("conf_slots", "conf_period", "header", "status", "reason"), [
+    (4, 128, RING, "ok", ""),
     # fan-in is restarting: the next writer creates a ring that fits.
-    ("", "", 128, None, "ok", REASON_RING_HEADER_ABSENT),
+    (4, 128, None, "ok", REASON_RING_HEADER_ABSENT),
     # Named before the ring file that disagrees: the file is right.
-    ("", "", 1024, RING, "fail", REASON_RING_CONF_PERIOD_OFF_SLOT),
-    ("", "", "x", RING, "warn", REASON_RING_CONF_INDETERMINATE),
+    (4, 1024, RING, "fail", REASON_RING_CONF_OFF_GEOMETRY),
+    (8, 128, RING, "fail", REASON_RING_CONF_OFF_GEOMETRY),
+    # A file that agrees with the conf.d does not hide it.
+    (8, 128, {**RING, "n_slots": 8}, "fail", REASON_RING_CONF_OFF_GEOMETRY),
+    (4, "x", RING, "warn", REASON_RING_CONF_INDETERMINATE),
     # The ioplug refuses to attach to a ring that differs on any axis. The
     # conf.d declares no rate, so there is no row for it.
-    *(("", "", 128, {**RING, axis: other}, "fail", REASON_RING_HEADER_CONF_MISMATCH) for axis, other in (
+    *((4, 128, {**RING, axis: other}, "fail", REASON_RING_HEADER_CONF_MISMATCH) for axis, other in (
         ("sample_format", 2), ("channels", 6), ("n_slots", 8), ("period_frames", 256))),
-    (SLOTS_8, "", 128, None, "fail", REASON_RING_SLOTS_ENV_CONF_MISMATCH),
-    (SLOTS_8, "", 128, {**RING, "n_slots": 8}, "fail", REASON_RING_SLOTS_ENV_CONF_MISMATCH),
-    # jasper.env still decides the next start of fan-in, unless fanin.env does.
-    ("", SLOTS_8, 128, {**RING, "n_slots": 8}, "fail", REASON_RING_SLOTS_ENV_CONF_MISMATCH),
-    ("JASPER_FANIN_RING_SLOTS=4\n", SLOTS_8, 128, RING, "ok", ""),
-    ("JASPER_FANIN_RING_SLOTS=99\n", "", 128, None, "fail", REASON_RING_SLOTS_ENV_INVALID),
 ])
 def test_ring_geometry_coherence_verdicts(
-    monkeypatch, tmp_path, fanin_env, base_env, conf_period, header, status, reason,
+    monkeypatch, tmp_path, conf_slots, conf_period, header, status, reason,
 ):
-    paths = {name: tmp_path / name for name in ("fanin.env", "jasper.env", "ring.conf", "program.ring")}
-    paths["fanin.env"].write_text(fanin_env)
-    paths["jasper.env"].write_text(base_env)
+    paths = {name: tmp_path / name for name in ("ring.conf", "program.ring")}
     paths["ring.conf"].write_text("".join(
         f"pcm.{pcm} {{\n    period_frames {conf_period}\n    n_slots {slots}\n}}\n"
-        for pcm, slots in (("jts_ring_capture", 4), ("jts_ring_playback", 2))))
+        for pcm, slots in (("jts_ring_capture", conf_slots), ("jts_ring_playback", 2))))
     if header is not None:
         words = (0x4A52_494E, 1, 48000, *(header[key] for key in ("channels", "sample_format", "period_frames", "n_slots")))
         paths["program.ring"].write_bytes(struct.pack("<7I", *words).ljust(384, b"\0"))
     for target, name in (
             ("jasper.route.ring_assets.RING_CONF_D", "ring.conf"),
             ("jasper.cli.doctor.audio_runtime_ring._JTS_RING_CONF_D", "ring.conf"),
-            ("jasper.route.ring_assets.RING_A_PROGRAM_FILE", "program.ring"),
-            ("jasper.platform.env_load.FANIN_ENV_PATH", "fanin.env"),
-            ("jasper.route.ring_readiness.FANIN_ENV_PATH", "fanin.env"),
-            ("jasper.route.ring_readiness.BASE_ENV_PATH", "jasper.env")):
+            ("jasper.route.ring_assets.RING_A_PROGRAM_FILE", "program.ring")):
         monkeypatch.setattr(target, str(paths[name]))
 
     result = check_ring_geometry_coherence()
@@ -311,9 +298,7 @@ RETIRED_LANE = _alsa(ACTIVE_OUTPUTD_PLAYBACK_DEVICE)
 SNAPFIFO_SINK, BAKE = _file("File", SNAPFIFO), _file("File", "/dev/null")
 PARKED = emit_active_speaker_parked_config(output_count=3)
 
-ACTIVE_PATH = f"JASPER_OUTPUTD_SHM_RING_PATH={DEFAULT_OUTPUTD_ACTIVE_RING_PATH}\n"
-#: The two keys that the hardware reconciler writes together on an armed active box.
-ARMED = "JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT=1\n" + ACTIVE_PATH
+ARMED = "JASPER_OUTPUTD_ACTIVE_LANE=1\n"
 
 
 @pytest.fixture
@@ -345,7 +330,6 @@ def box(monkeypatch, tmp_path):
 OK = ("ok", "")
 DISAGREE = ("fail", REASON_SPLIT_ENDS_DISAGREE)
 UNFED = ("fail", REASON_SPLIT_RING_UNFED)
-LAGS = ("fail", REASON_RING_PATH_LAGS_MARKER)
 RETURN_RING = ("skipped", REASON_SPLIT_BONDED_RETURN_RING)
 
 
@@ -358,7 +342,6 @@ RETURN_RING = ("skipped", REASON_SPLIT_BONDED_RETURN_RING)
     (_graph(GROUPING_RING, RING_B), {}, DISAGREE),
     (_graph(GROUPING_RING, ACTIVE_RING), {"env": ARMED, "bonded": True}, OK),
     (_graph(RING_A, SNAPFIFO_SINK), {"member": True, "bonded": True}, RETURN_RING),
-    (_graph(RING_A, SNAPFIFO_SINK), {"member": True, "bonded": True, "env": ACTIVE_PATH}, RETURN_RING),
     (_graph(ALOOP_TAP, SNAPFIFO_SINK), {"member": True, "bonded": True}, DISAGREE),
     # A member on the stereo ring: its content comes from the bond.
     (_graph(RING_A, RING_B), {"member": True}, RETURN_RING),
@@ -371,21 +354,16 @@ RETURN_RING = ("skipped", REASON_SPLIT_BONDED_RETURN_RING)
     # endpoint. A primary that names a deleted config looks the same.
     (_graph(RING_A, BAKE), {"crossover": _graph(RING_A, ACTIVE_RING), "env": ARMED}, OK),
     (None, {"crossover": _graph(RING_A, ACTIVE_RING), "env": ARMED}, OK),
-    # outputd refuses a ring path that lags its marker and stays down.
-    (_graph(RING_A, RING_B), {"env": "JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT=1\n"
-                                     "JASPER_OUTPUTD_SHM_RING_PATH=/dev/shm/jts-ring/content.ring\n"}, LAGS),
-    (_graph(RING_A, RING_B), {"env": "JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT=\n" + ACTIVE_PATH}, LAGS),
     # A reset box (#6113): a parked graph feeds no ring by decision, whatever
     # camilla#2's old statefile names.
     (PARKED, {"crossover": _graph(RING_A, ACTIVE_RING)}, ("ok", REASON_SPLIT_PARKED)),
-    (PARKED, {"crossover": _graph(RING_A, ACTIVE_RING), "env": ACTIVE_PATH}, LAGS),
     (PARKED.replace("jts_ring_capture", "plug:jasper_capture"), {}, ("warn", REASON_SPLIT_ENDS_DISAGREE)),
     # Two `devices:` blocks: nothing says which one is live.
     (_graph(RING_A, RING_B) * 2, {}, ("skipped", REASON_SPLIT_GRAPH_UNREADABLE)),
 ], ids=["stereo", "active", "capture-aloop", "capture-pipe", "capture-bond-on-a-solo-box", "active-follower",
-        "bonded-leader", "bonded-leader-stale-path", "bonded-leader-capture-aloop", "member", "local-pipe",
-        "retired-lane", "stereo-ring-under-the-marker", "width", "active-leader", "primary-gone", "marker-without-path",
-        "path-without-marker", "parked", "parked-crossed-path", "parked-capture-aloop", "two-devices-blocks"])
+        "bonded-leader", "bonded-leader-capture-aloop", "member", "local-pipe",
+        "retired-lane", "stereo-ring-under-the-active-lane", "width", "active-leader", "primary-gone",
+        "parked", "parked-capture-aloop", "two-devices-blocks"])
 def test_one_row_judges_every_end_of_the_transport(box, primary, options, expected):
     result = box(primary, **options)
     assert (result.status, result.reason) == expected, result.detail

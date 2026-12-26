@@ -17,16 +17,22 @@ import logging
 import shutil
 from pathlib import Path
 
+from jasper.active_speaker.declaration.preset import ActiveSpeakerConfigError
 from jasper.active_speaker.graph.proof.verdict import (
     GRAPH_DRIVER_DOMAIN_BASELINE,
     GRAPH_PROGRAM_BAKE_PIPE,
 )
+from jasper.active_speaker.graph.ring_wire import capture_kwargs_for_coupling
+from jasper.camilla import apply as dsp_apply
+from jasper.fanin.coupling import capture_half
 from jasper.platform.paths import CANONICAL_CAMILLA_CONFIG_DIR, crossover_statefile
 from jasper.platform.log_event import log_event
 from . import follower_config, role_stash
 from jasper.grouping.config import GroupingConfig
+from jasper.output import topology_store
 from .follower_config import program_channel_for
 from jasper.output.topology import OutputTopologyError
+from jasper.sound import profile as sound_profile, settings as sound_settings
 
 logger = logging.getLogger(__name__)
 
@@ -66,15 +72,9 @@ async def precheck_active_leader(
     path, so a leader that cannot be made safe falls back to solo active and keeps
     playing its own content.
     """
-    from .active_profile import build_grouped_profile  # lazy: optional tuning dependencies
-    from jasper.active_speaker.graph.emit.program_bake import emit_active_speaker_program_bake_config
-    from jasper.active_speaker.declaration.preset import ActiveSpeakerConfigError
-    from jasper.active_speaker.graph.proof.dynamic_bass import classify_bass_extension_graph
-    from jasper.fanin.coupling import capture_half
-    from jasper.active_speaker.graph.ring_wire import capture_kwargs_for_coupling
-    from jasper.output.topology_store import load_output_topology_strict  # lazy: test_multiroom_active_leader_config pins the store lookup
-    from jasper.sound.profile import load_profile
-    from jasper.sound.settings import load_sound_settings, output_trim_db
+    from .active_profile import build_grouped_profile  # lazy: import cost
+    from jasper.active_speaker.graph.emit.program_bake import emit_active_speaker_program_bake_config  # lazy: import cost
+    from jasper.active_speaker.graph.proof.dynamic_bass import classify_bass_extension_graph  # lazy: import cost
 
     # Re-raise the shared channel pick's follower-flavoured error as this arm's type;
     # the ``reason`` token is role-neutral.
@@ -99,7 +99,7 @@ async def precheck_active_leader(
     # re-proofs an empty draft (requires_roleful_graph=False), and a flat full-range
     # graph would then RE-PROVE as allowed.
     try:
-        topology = load_output_topology_strict()
+        topology = topology_store.load_output_topology_strict()
     except OutputTopologyError as exc:
         raise ActiveLeaderError(
             "topology_unreadable",
@@ -162,15 +162,15 @@ async def precheck_active_leader(
     #    resolves to the same pipe sink. room_peqs is empty because a tune with room
     #    filters never gets here: build_grouped_profile refuses every filter before
     #    the split but the headroom.
-    profile = load_profile()
-    settings = load_sound_settings()
+    profile = sound_profile.load_profile()
+    settings = sound_settings.load_sound_settings()
     # CAPTURE HALF ONLY: this sink is a `File` at SNAPFIFO and the emitter takes no
     # playback parameter.
     bake_capture_kwargs = capture_half(capture_kwargs_for_coupling())
     emit_active_speaker_program_bake_config(
         profile,
         room_peqs=[],
-        output_trim_db=output_trim_db(profile, settings),
+        output_trim_db=sound_settings.output_trim_db(profile, settings),
         out_path=LEADER_BAKE_CONFIG_PATH,
         profile_id=f"grouping-{cfg.bond_id or 'bond'}",
         # mypy cannot narrow a ``**`` splat to the two keys it carries.
@@ -197,12 +197,10 @@ async def apply_active_leader_bake(*, camilla_factory=role_stash.camilla) -> str
     Call ONLY after :func:`precheck_active_leader`, and after snapserver is up: a FIFO
     write-open blocks until a reader exists.
     """
-    from jasper.camilla.apply import apply_dsp_config, dsp_writer_lock
-
     cam = camilla_factory()
-    async with dsp_writer_lock(source=REGEN_SOURCE):
+    async with dsp_apply.dsp_writer_lock(source=REGEN_SOURCE):
         current = await cam.get_config_file_path(best_effort=True)
-        await apply_dsp_config(
+        await dsp_apply.apply_dsp_config(
             source=REGEN_SOURCE,
             candidate_path=LEADER_BAKE_CONFIG_PATH,
             load_config=lambda p: cam.set_config_file_path(p, best_effort=False),
@@ -218,7 +216,7 @@ async def apply_active_leader_bake(*, camilla_factory=role_stash.camilla) -> str
             )
         except RuntimeError as exc:
             if current and current != LEADER_BAKE_CONFIG_PATH:
-                await apply_dsp_config(
+                await dsp_apply.apply_dsp_config(
                     source=f"{REGEN_SOURCE}-proof-rollback",
                     candidate_path=current,
                     load_config=lambda p: cam.set_config_file_path(
@@ -257,7 +255,7 @@ def seed_crossover_statefile(
     The install seed can be flat, so the never-full-range-to-a-tweeter guarantee for
     an ARMED camilla#2 rests on THIS re-seed. Returns the statefile path written.
     """
-    from jasper.active_speaker.tune.apply.select import write_camilla_statefile
+    from jasper.active_speaker.tune.apply.select import write_camilla_statefile  # lazy: import cost
 
     target_config = config_path or CROSSOVER_CONFIG_PATH
     target_statefile = str(crossover_statefile(statefile))

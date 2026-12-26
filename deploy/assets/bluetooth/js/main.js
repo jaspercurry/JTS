@@ -8,11 +8,10 @@
 // only as an h() text child or a DOM property, never innerHTML, and cssIdSafe()/iconSlug()
 // keep MAC- and icon-derived id and class fragments syntactically safe.
 
-import { jsonHeaders, postJSON, startPolling } from "/assets/shared/js/http.js";
+import { getJSON, postJSON, startPolling } from "/assets/shared/js/http.js";
 import { jtsConfirm, jtsAlert } from "/assets/shared/js/dialog.js";
 import { cssIdSafe } from "/assets/shared/js/escape.js";
 import { h, appendChildren } from "/assets/shared/js/dom.js";
-import { toggleScanRequest } from "./scan.js";
 
 let state = {
   desired: false,
@@ -26,7 +25,7 @@ let state = {
 let devices = new Map(); // path → device
 let evtSrc = null;
 let pairs = new Map(); // mac → {device, events}: a pair attempt and its server events by stage
-let deviceMutations = new Map(); // mac → accepted server-owned action
+let deviceMutations = new Map(); // mac → {action, mac, device}: an action that the server runs
 let stopPoll = null;
 let pollMs = 0;
 let scanIntentUntil = 0;  // ms; client-side window where we treat
@@ -43,24 +42,8 @@ async function fetchState(force = false) {
   if (stateFetchPromise !== null) return stateFetchPromise;
   stateFetchPromise = (async () => {
     try {
-      const r = await fetch('state', { cache: 'no-store' });
-      const payload = await r.json().catch(() => ({}));
-      if (!r.ok) {
-        state = {
-          ...state,
-          available: false,
-          effective: 'unavailable',
-          powered: null,
-          discoverable: false,
-          discovering: false,
-          error: payload.error || `Bluetooth state request failed (${r.status})`,
-        };
-        renderToggles();
-        return;
-      }
-      state = payload;
+      state = await getJSON('state');
       powerIntentUnknown = false;
-      renderToggles();
     } catch (e) {
       state = {
         ...state,
@@ -69,9 +52,10 @@ async function fetchState(force = false) {
         powered: null,
         discoverable: false,
         discovering: false,
+        error: e.body && e.body.error,
       };
-      renderToggles();
     }
+    renderToggles();
   })();
   try {
     return await stateFetchPromise;
@@ -149,38 +133,32 @@ function beginMutation() {
   return true;
 }
 
+// A read that is already on its way can hold the state from before the action.
+async function fetchFreshState() {
+  await stateFetchPromise;
+  await fetchState(true);
+}
+
 async function finishMutation() {
   try {
-    if (stateFetchPromise !== null) {
-      try {
-        await stateFetchPromise;
-      } catch (_) {
-        // fetchState already owns rendering failure policy.
-      }
-    }
     // Device SSE events can redraw action buttons during this await, so mutationInFlight
     // stays true until the authoritative snapshot has landed.
-    await fetchState(true);
+    await fetchFreshState();
   } finally {
     mutationInFlight = false;
     renderToggles();
   }
 }
 
-// HID profile fragments: 0x1124 (BR/EDR HID) and 0x1812 (BLE HOGP). VK-01-class knobs
-// advertise HOGP only. Mirrors jasper.bluetooth.models.is_hid_uuids.
-const HID_UUID_FRAGMENTS = ['00001124-', '00001812-'];
+function failureText(what, err) {
+  return err.status
+    ? `${what} failed: ${err.message}`
+    : 'Network error talking to the Bluetooth backend.';
+}
 
 function pairedHidNames() {
-  const names = [];
-  for (const d of devices.values()) {
-    if (!d.paired) continue;
-    const uu = (d.uuids || []).join(' ').toLowerCase();
-    if (HID_UUID_FRAGMENTS.some(f => uu.includes(f))) {
-      names.push(d.name || 'Unknown device');
-    }
-  }
-  return names;
+  return [...devices.values()].filter(d => d.paired && d.hid)
+    .map(d => d.name || 'Unknown device');
 }
 
 async function togglePower() {
@@ -220,26 +198,20 @@ async function togglePower() {
   powerIntentUnknown = true;
   renderToggles();
   try {
-    const r = await fetch('power', {
-      method: 'POST', headers: jsonHeaders(),
-      body: JSON.stringify({on: target}),
-    });
-    if (!r.ok) {
-      const data = await r.json().catch(() => ({}));
-      if (data.state && typeof data.state === 'object') {
-        state = data.state;
-        powerIntentUnknown = false;
-        renderToggles();
-      } else {
-        restoreToggle();
-      }
-      await jtsAlert('Bluetooth toggle failed: ' + (data.error || data.message || r.status));
-    }
+    await postJSON('power', {on: target});
   } catch (e) {
-    // The POST may have landed even when its response was lost: never invent a rollback.
-    powerIntentUnknown = true;
-    renderToggles();
-    await jtsAlert('Network error talking to the Bluetooth backend.');
+    if (!e.status) {
+      // The POST may have landed even when its response was lost: never invent a rollback.
+      powerIntentUnknown = true;
+      renderToggles();
+    } else if (e.body && e.body.state) {
+      state = e.body.state;
+      powerIntentUnknown = false;
+      renderToggles();
+    } else {
+      restoreToggle();
+    }
+    await jtsAlert(failureText('Bluetooth toggle', e));
   } finally {
     await finishMutation();
   }
@@ -264,18 +236,10 @@ async function toggleDisc() {
     return;
   }
   try {
-    const r = await fetch('discoverable', {
-      method: 'POST', headers: jsonHeaders(),
-      body: JSON.stringify({on: target}),
-    });
-    if (!r.ok) {
-      const data = await r.json().catch(() => ({}));
-      restoreToggle();
-      jtsAlert('Pairing mode toggle failed: ' + (data.error || data.message || r.status));
-    }
+    await postJSON('discoverable', {on: target});
   } catch (e) {
     restoreToggle();
-    jtsAlert('Network error talking to the Bluetooth backend.');
+    jtsAlert(failureText('Pairing mode toggle', e));
   } finally {
     await finishMutation();
   }
@@ -283,15 +247,15 @@ async function toggleDisc() {
 
 async function toggleScan() {
   if (!beginMutation()) return;
+  const stop = state.discovering || Date.now() < scanIntentUntil;
+  scanIntentUntil = stop ? 0 : Date.now() + 3000;
+  renderToggles();
   try {
-    return await toggleScanRequest({
-      discovering: !!state.discovering || Date.now() < scanIntentUntil,
-      setIntentUntil(value) { scanIntentUntil = value; },
-      render: renderToggles,
-      postScan(action) { return postJSON('scan', {action}); },
-      refreshState() {},
-      showAlert: jtsAlert,
-    });
+    await postJSON('scan', {action: stop ? 'stop' : 'start'});
+  } catch (e) {
+    scanIntentUntil = 0;
+    renderToggles();
+    await jtsAlert(failureText('Bluetooth scan', e));
   } finally {
     await finishMutation();
   }
@@ -308,14 +272,14 @@ function startDeviceStream() {
   evtSrc.onerror = () => {};
 }
 
-function applyDeviceEvent(data, target = devices) {
+function applyDeviceEvent(data) {
   if (data.action === 'reset') {
-    target.clear();
+    devices.clear();
     return true;
   }
   if (!data.device || !data.device.path) return false;
-  if (data.action === 'remove') target.delete(data.device.path);
-  else target.set(data.device.path, data.device);
+  if (data.action === 'remove') devices.delete(data.device.path);
+  else devices.set(data.device.path, data.device);
   return true;
 }
 
@@ -353,12 +317,6 @@ function renderDevices() {
   }
   paired.sort((a, b) => (b.d.connected - a.d.connected)
     || (a.d.name || a.d.address).localeCompare(b.d.name || b.d.address));
-  // RSSI desc (nulls last), then name.
-  other.sort((a, b) => {
-    const ar = a.d.rssi ?? -200, br = b.d.rssi ?? -200;
-    if (ar !== br) return br - ar;
-    return (a.d.name || a.d.address).localeCompare(b.d.name || b.d.address);
-  });
 
   document.getElementById('paired-list').replaceChildren(...(paired.length
     ? paired.map(({d, pending}) => deviceRow(d, pending))
@@ -476,103 +434,10 @@ function deviceMutationLabel(action, pending = false) {
   return (labels[action] || ['Bluetooth action', 'Working…'])[pending ? 1 : 0];
 }
 
-function deviceMutationOutcome(status) {
-  if (status === 'succeeded') return 'success';
-  if (status === 'interrupted') return 'unknown';
-  return status === 'failed' ? 'failure' : 'pending';
-}
-
 function newDeviceMutationId() {
   const words = new Uint32Array(4);
   crypto.getRandomValues(words);
   return Array.from(words, value => value.toString(16).padStart(8, '0')).join('');
-}
-
-async function submitDeviceMutation(mutation, options = {}) {
-  const post = options.post || (async current => {
-    const response = await fetch(current.action, {
-      method: 'POST', headers: jsonHeaders(),
-      body: JSON.stringify({
-        mac: current.mac,
-        mutationId: current.mutationId,
-      }),
-    });
-    return {
-      ok: response.ok,
-      status: response.status,
-      data: await response.json().catch(() => ({})),
-    };
-  });
-  let response;
-  try {
-    response = await post(mutation);
-  } catch (error) {
-    mutation.stream = `actions/${encodeURIComponent(mutation.mutationId)}/stream`;
-    const accept = options.onAccepted || watchDeviceMutation;
-    await accept(mutation);
-    return 'probing';
-  }
-  const data = response.data || {};
-  const ambiguousServerFailure = !response.ok && response.status >= 500;
-  if (!response.ok && !ambiguousServerFailure) {
-    const reject = options.onRejected || rejectDeviceMutation;
-    await reject(mutation, data.error || data.message || response.status);
-    return 'rejected';
-  }
-  mutation.status = data.status || 'pending';
-  mutation.stream = (response.ok && data.stream)
-    || `actions/${encodeURIComponent(mutation.mutationId)}/stream`;
-  const accept = options.onAccepted || watchDeviceMutation;
-  await accept(mutation);
-  return data.stream ? 'accepted' : 'probing';
-}
-
-async function recoverUnknownDeviceMutation(mutation, options = {}) {
-  const refreshDevices = options.refreshDevices || startDeviceStream;
-  const drainState = options.drainState || (async () => {
-    if (stateFetchPromise !== null) {
-      try { await stateFetchPromise; } catch (error) {}
-    }
-  });
-  const refreshState = options.refreshState || (() => fetchState(true));
-  const release = options.release || (() => {
-    if (deviceMutations.get(mutation.mac) === mutation) {
-      deviceMutations.delete(mutation.mac);
-      renderToggles();
-    }
-  });
-  const notify = options.notify || (() => jtsAlert(
-    `${deviceMutationLabel(mutation.action)} outcome is unknown. `
-    + 'Check the current device state before trying again.',
-  ));
-  refreshDevices();
-  await drainState();
-  await refreshState();
-  await release();
-  await notify();
-}
-
-function bindDeviceMutationStream(mutation, {
-  openStream = path => new EventSource(path),
-  onStatus = () => {},
-  onTerminal = () => {},
-} = {}) {
-  const stream = openStream(mutation.stream);
-  mutation.eventSource = stream;
-  stream.onmessage = async event => {
-    let data;
-    try { data = JSON.parse(event.data); } catch (error) { return; }
-    mutation.status = data.status;
-    onStatus(data);
-    if (['succeeded', 'failed', 'interrupted'].includes(data.status)) {
-      stream.close();
-      await onTerminal(data);
-    }
-  };
-  // EventSource reconnects by itself, and the server owns the BlueZ call: a dropped stream is
-  // not a terminal state.
-  stream.onerror = () => {};
-  return stream;
 }
 
 function rssiBars(rssi) {
@@ -582,7 +447,7 @@ function rssiBars(rssi) {
   return '●○○○';
 }
 
-// -------- pair flow -------- (tests/js/bluetooth_scan_test.mjs cuts the module here)
+// -------- pair flow --------
 
 const PAIR_STAGE_TEXT = {
   starting: 'Starting pair…',
@@ -663,56 +528,53 @@ function deviceByAddress(mac) {
   return Array.from(devices.values()).find(device => macKey(device) === wanted) || null;
 }
 
-function watchDeviceMutation(mutation) {
-  try {
-    bindDeviceMutationStream(mutation, {
-      onStatus() { renderDevices(); },
-      async onTerminal(data) {
-        if (deviceMutations.get(mutation.mac) !== mutation) return;
-        const outcome = deviceMutationOutcome(data.status);
-        if (outcome === 'unknown') {
-          await recoverUnknownDeviceMutation(mutation);
-          return;
-        }
-        deviceMutations.delete(mutation.mac);
-        renderToggles();
-        if (outcome === 'failure') {
-          await jtsAlert(`${deviceMutationLabel(mutation.action)} failed: `
-            + (data.message || 'unknown error'));
-        }
-      },
-    });
-  } catch (error) {
-    setTimeout(() => {
-      if (deviceMutations.get(mutation.mac) === mutation) {
-        watchDeviceMutation(mutation);
-      }
-    }, 2000);
-  }
-}
-
-async function rejectDeviceMutation(mutation, message) {
-  if (deviceMutations.get(mutation.mac) === mutation) {
-    deviceMutations.delete(mutation.mac);
-    renderToggles();
-  }
-  await jtsAlert(`${deviceMutationLabel(mutation.action)} failed: ${message}`);
-}
-
-function requestDeviceMutation(action, mac) {
-  const normalizedMac = macKey(mac);
-  if (deviceMutations.has(normalizedMac)) return;
-  const mutation = {
-    action,
-    mac: normalizedMac,
-    mutationId: newDeviceMutationId(),
-    status: 'accepting',
-    stream: '',
-    device: deviceByAddress(normalizedMac),
-  };
-  deviceMutations.set(normalizedMac, mutation);
+async function requestDeviceMutation(action, address) {
+  const mac = macKey(address);
+  if (deviceMutations.has(mac)) return;
+  const mutation = {action, mac, device: deviceByAddress(mac)};
+  const mutationId = newDeviceMutationId();
+  let stream = `actions/${mutationId}/stream`;
+  deviceMutations.set(mac, mutation);
   renderToggles();
-  submitDeviceMutation(mutation);
+  try {
+    // Another page can have started this action already, and then the stream is its own.
+    stream = (await postJSON(action, {mac, mutationId})).stream;
+  } catch (error) {
+    // After a lost answer or a 5xx the action may run, and only its stream knows.
+    if (error.status && error.status < 500) {
+      await endDeviceMutation(mutation, `failed: ${error.message}`);
+      return;
+    }
+  }
+  watchDeviceMutation(mutation, stream);
+}
+
+// The server owns the BlueZ call, and EventSource reconnects by itself: a dropped stream is
+// not an end.
+function watchDeviceMutation(mutation, url) {
+  const stream = new EventSource(url);
+  stream.onmessage = async event => {
+    const data = JSON.parse(event.data);
+    if (data.status === 'pending') return;
+    stream.close();
+    if (data.status === 'succeeded') {
+      await endDeviceMutation(mutation);
+    } else if (data.status === 'failed') {
+      await endDeviceMutation(mutation, `failed: ${data.message}`);
+    } else {
+      // The service restarted: the controls stay off until the page knows the devices again.
+      startDeviceStream();
+      await fetchFreshState();
+      await endDeviceMutation(mutation,
+        'outcome is unknown. Check the current device state before trying again.');
+    }
+  };
+}
+
+async function endDeviceMutation(mutation, problem) {
+  deviceMutations.delete(mutation.mac);
+  renderToggles();
+  if (problem) await jtsAlert(`${deviceMutationLabel(mutation.action)} ${problem}`);
 }
 
 function connectDevice(mac, connect) {
@@ -724,10 +586,18 @@ async function forget(mac, label) {
   requestDeviceMutation('forget', mac);
 }
 
+// Rows shift when a device above comes or goes, so a pointer click acts only on the
+// device it went down on. A keyboard click has detail 0.
+let pressedMac;
+document.addEventListener('pointerdown', function(e) {
+  pressedMac = e.target.closest('button[data-action]')?.dataset.mac;
+});
+
 document.addEventListener('click', function(e) {
   const actionBtn = e.target.closest('button[data-action]');
   if (actionBtn) {
     const mac = actionBtn.dataset.mac || '';
+    if (e.detail && mac !== pressedMac) return;
     if (actionBtn.dataset.action === 'pair') startPair(mac);
     if (actionBtn.dataset.action === 'connect') connectDevice(mac, true);
     if (actionBtn.dataset.action === 'disconnect') connectDevice(mac, false);

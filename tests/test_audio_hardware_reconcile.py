@@ -161,7 +161,9 @@ def _reconcile_env(
             "JASPER_CAMILLA_STATEFILE": str(tmp_path / "outputd-statefile.yml"),
             "JASPER_OUTPUT_TOPOLOGY_PATH": str(tmp_path / "output_topology.json"),
             "JASPER_CAMILLA2_STATEFILE": str(tmp_path / "crossover-statefile.yml"),
+            "JASPER_CAMILLA_TOPOLOGY_GATE_STATE": str(tmp_path / "topology-gate.state"),
             "JASPER_CAMILLA_CONF_DIR": str(tmp_path / "camilladsp"),
+            "JASPER_OUTPUTD_RECONCILE_PARK_STATE": str(tmp_path / "outputd.park"),
             # The repo's copy, never an installed one under /usr/local/lib.
             "JASPER_ASOUND_RENDER_LIB": str(
                 ROOT / "deploy" / "lib" / "jasper-asound-render.sh"
@@ -281,16 +283,12 @@ def test_mutating_reconcile_retries_only_the_same_preexisting_outputd_park(
 
     result = _run_shim(
         tmp_path, "", "--reason", "test",
-        extra_env={
-            "JASPER_OUTPUT_HARDWARE_PYTHON": str(interpreter),
-            "JASPER_OUTPUTD_RECONCILE_PARK_STATE": str(park),
-        },
+        extra_env={"JASPER_OUTPUT_HARDWARE_PYTHON": str(interpreter)},
     )
 
     assert result.returncode == expected_rc, result.stderr
     if expected_live is None:
         assert not park.exists()
-        assert Path(f"{park}.last").exists()
     else:
         assert park.read_text().strip() == expected_live
     retry = ["reset-failed jasper-outputd.service", "--no-block start jasper-outputd.service"]
@@ -301,12 +299,7 @@ def test_mutating_reconcile_retries_only_the_same_preexisting_outputd_park(
 def test_read_only_reconcile_modes_never_release_an_outputd_park(tmp_path, args):
     park = tmp_path / "outputd.park"
     park.write_text("old\n")
-    result = _run_shim(
-        tmp_path,
-        "",
-        *args,
-        extra_env={"JASPER_OUTPUTD_RECONCILE_PARK_STATE": str(park)},
-    )
+    result = _run_shim(tmp_path, "", *args)
 
     assert result.returncode in (0, 1), result.stderr
     assert park.read_text().strip() == "old"
@@ -314,7 +307,7 @@ def test_read_only_reconcile_modes_never_release_an_outputd_park(tmp_path, args)
 
 
 def _log_token(value: str) -> str:
-    """Mirror `jasper_asound_log_token`'s `tr -c 'A-Za-z0-9_.:,-' '_'`."""
+    """The token that the reconciler logs for a non-empty value."""
     return re.sub(r"[^A-Za-z0-9_.:,-]", "_", value)
 
 
@@ -520,19 +513,15 @@ hw:CARD=sndrpimerusamp,DEV=0
 def _lane(dac_format: str, **changed: str) -> dict[str, str]:
     """outputd's env by key, without the JASPER_OUTPUTD_ prefix."""
     return {
-        "BACKEND": "alsa", "DAC_PCM": "outputd_dac", "DAC_FORMAT": dac_format,
-        "ACTIVE_CHANNELS": "", "ACTIVE_LANE": "", "RING_ACTIVE_ENDPOINT": "",
-        "SHM_RING_PATH": "/dev/shm/jts-ring/content.ring", "DAC_BUFFER_FRAMES": "256",
+        "BACKEND": "alsa", "DAC_FORMAT": dac_format,
+        "ACTIVE_CHANNELS": "", "ACTIVE_LANE": "", "DAC_BUFFER_FRAMES": "256",
     } | changed
 
 
 def _armed(width: int) -> dict[str, str]:
-    """The keys an active lane moves. outputd refuses an endpoint marker whose ring
-    path did not move with it, and ACTIVE_LANE turns off its stereo-only TTS mixer."""
-    return {
-        "ACTIVE_CHANNELS": str(width), "ACTIVE_LANE": "1", "RING_ACTIVE_ENDPOINT": "1",
-        "SHM_RING_PATH": "/dev/shm/jts-ring/active-content.ring",
-    }
+    """The keys an active lane moves. ACTIVE_LANE picks outputd's ring and turns off its
+    stereo-only TTS mixer."""
+    return {"ACTIVE_CHANNELS": str(width), "ACTIVE_LANE": "1"}
 
 
 def _without(env: dict[str, str], *keys: str) -> dict[str, str]:
@@ -813,6 +802,10 @@ _EDGE_FORMAT_PROBE_FAILS = {"jasper.output.dac.final_edge_format_for": _GONE}
               ("unreadable", None, _NO_BRAIN, pytest.mark.skipif(
                   os.geteuid() == 0, reason="root bypasses the mode bits this asserts")),
           )),
+        # Nothing here starts voice again on a box where the accessory pass owns it (ADR-0217).
+        pytest.param("", _profile("streambox\n"), {}, {
+            "calls": [*PIN_RESTART, "stop jasper-outputd.service", "reset-failed jasper-outputd.service"]},
+                     id="no-dac-on-a-streambox"),
     ],
 )
 def test_one_pass_leaves_the_whole_role(tmp_path: Path, listing: str, stage, fixtures, left):
@@ -821,6 +814,14 @@ def test_one_pass_leaves_the_whole_role(tmp_path: Path, listing: str, stage, fix
 
     assert result.returncode == 0, result.stderr
     assert _left(tmp_path, result) == _role(listing, **left)
+
+
+def test_an_install_pass_leaves_the_coupling_pass_to_the_installer(tmp_path: Path):
+    """The installer refuses a start of that unit here, and runs the pass itself later."""
+    result = _run_reconcile(tmp_path, INNOMAKER_LISTING, "--reason", "install")
+
+    assert result.returncode == 0, result.stderr
+    assert _left(tmp_path, result) == _role(INNOMAKER_LISTING, calls=DAC_CHANGED[:-1])
 
 
 @pytest.mark.parametrize("layout_moved", [False, True])
@@ -973,11 +974,7 @@ def test_a_candidate_refused_after_convergence_keeps_the_preliminary_env(
 
     assert result.returncode == 78, result.stderr
     assert len(seen) == 2, seen
-    _assert_states(
-        _outputd_env(tmp_path),
-        "JASPER_OUTPUTD_BACKEND=alsa",
-        "JASPER_OUTPUTD_DAC_PCM=outputd_dac",
-    )
+    _assert_states(_outputd_env(tmp_path), "JASPER_OUTPUTD_BACKEND=alsa")
     refusal = stderr_events(result.stderr, "audio_hardware_reconcile.runtime_graph")[-1]
     assert refusal["reason"] == "post_convergence_outputd_env_rejected"
     assert refusal["action"] == "preserve_preliminary_env"
@@ -1619,13 +1616,8 @@ def test_an_armed_active_lane_stands_only_on_the_dac_its_layout_was_saved_for(
     lane = read_env_file(str(tmp_path / "outputd.env"))
     assert (
         lane["JASPER_OUTPUTD_ACTIVE_LANE"],
-        lane["JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT"],
         lane["JASPER_OUTPUTD_ACTIVE_CHANNELS"],
-        lane["JASPER_OUTPUTD_SHM_RING_PATH"],
-    ) == (
-        ("1", "1", "2", "/dev/shm/jts-ring/active-content.ring") if armed
-        else ("", "", "", "/dev/shm/jts-ring/content.ring")
-    )
+    ) == (("1", "2") if armed else ("", ""))
     assert {
         found.get("active_graph")
         for found in stderr_events(result.stderr, "audio_hardware_reconcile.runtime_env")
@@ -1967,13 +1959,25 @@ def test_the_flat_cutover_follows_the_saved_layout(tmp_path: Path):
     assert cutover.stat().st_mode & 0o777 == 0o644
 
 
+def _refused(**_kwargs: Any) -> SimpleNamespace:
+    return SimpleNamespace(ok=False, error="statefile refused", statefile_written=False, topology=None,
+                           decision=SimpleNamespace(ok=False, status="parked_muted", reason="stale"))
+
+
+@pytest.mark.parametrize(("converge", "stands"), [(_converged, False), (_refused, True)])
+def test_only_a_proved_graph_ends_the_topology_gates_refusal(tmp_path: Path, converge, stands: bool):
+    """jasper-recover starts no stopped CamillaDSP while the refusal stands."""
+    refusal = tmp_path / "topology-gate.state"
+    refusal.write_text("reason=topology_mismatch\n", encoding="utf-8")
+
+    _run_reconcile(tmp_path, INNOMAKER_LISTING, "--reason", "test", converge=converge)
+
+    assert refusal.exists() is stands
+
+
 @pytest.mark.parametrize(
     ("converge", "degraded"),
-    [
-        (lambda **_: SimpleNamespace(ok=False, error="statefile refused", statefile_written=False, topology=None,
-                                     decision=SimpleNamespace(ok=False, status="parked_muted", reason="stale")), False),
-        (_raises(RuntimeError("selector gone")), True),
-    ],
+    [(_refused, False), (_raises(RuntimeError("selector gone")), True)],
     ids=["refused", "died"],
 )
 def test_a_failed_runtime_convergence_fails_the_pass_and_withholds_the_coupling_kick(
@@ -2033,7 +2037,6 @@ def test_a_failed_outputd_retry_leaves_no_successful_reconcile_stamp(tmp_path):
         extra_env={
             **common,
             **_stub_pass(tmp_path, "retry-fails"),
-            "JASPER_OUTPUTD_RECONCILE_PARK_STATE": str(park),
             "JASPER_SYSTEMCTL": str(failing_systemctl),
         },
     )
@@ -2092,6 +2095,8 @@ _MOVED_INPUTS = {
     "build": lambda tmp: (tmp / "build.txt").write_text("new build\n"),
     # A `--print-env` during an install leaves this marker and the older stamp.
     "degraded": lambda tmp: (tmp / "reconcile.degraded").touch(),
+    # Only a full pass tries a parked outputd again (ADR-0409).
+    "outputd-park": lambda tmp: (tmp / "outputd.park").touch(),
 }
 
 
@@ -2109,6 +2114,7 @@ _MOVED_INPUTS = {
         pytest.param("clean", "code", 0, id="new-code-runs"),
         pytest.param("clean", "build", 0, id="new-build-runs"),
         pytest.param("clean", "degraded", 0, id="degraded-marker-runs"),
+        pytest.param("clean", "outputd-park", 0, id="parked-outputd-runs"),
         pytest.param("first-pass", None, 0, id="first-list-needs-hardware-snapshot"),
         pytest.param("invalid-list", None, 0, id="invalid-prior-list-cannot-stamp"),
         pytest.param("print-env", None, 0, id="print-env-leaves-no-stamp"),

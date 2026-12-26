@@ -7,14 +7,12 @@
 from __future__ import annotations
 
 from jasper.active_speaker.graph.output_route import (
-    EXPLICIT_SOURCE,
     MISSING_SOURCE,
     OUTPUTD_ACTIVE_LANE_SOURCE,
     ActiveLaneCapabilityGap,
     UnrecognizedDacProfile,
     active_lane_capability_gap,
     active_playback_route_capability,
-    resolve_active_playback_device,
 )
 from jasper.output import dac
 from jasper.output.dac import (
@@ -135,16 +133,6 @@ def test_innomaker_capability_reads_the_width_two_active_ring() -> None:
     # No blockers: this is the whole point of the flip.
     assert cap.issues == ()
     assert cap.ready is True
-
-
-def test_explicit_lab_pcm_is_the_only_non_outputd_route() -> None:
-    topo = _topology(GENERIC_SINGLE_DAC, 8, card_id="DAC8")
-
-    assert resolve_active_playback_device(topo) == (None, MISSING_SOURCE)
-    assert resolve_active_playback_device(topo, playback_device="hw:Lab") == (
-        "hw:Lab",
-        EXPLICIT_SOURCE,
-    )
 
 
 # ---- active-lane capability gap -------------------------------------------

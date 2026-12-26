@@ -179,7 +179,6 @@ def test_the_drift_reason_is_terminal_and_not_retried_around():
 
     spec = REASON_REGISTRY[REASON_MEASUREMENT_VOLUME_DRIFT]
     assert spec.template == TEMPLATE_HARD_STOP
-    assert spec.retry_budget == 0
     assert REASON_MEASUREMENT_VOLUME_DRIFT not in spec.message
 
 
@@ -457,7 +456,7 @@ def _drive(
     from jasper.camilla import apply as dsp_apply
     from jasper.active_speaker.tune import compile as tune_compile
     from jasper.active_speaker.capture import (
-        admission as capture_admission, playback as capture_playback,
+        admission as capture_admission, playback as capture_playback, wiring,
     )
     from jasper.active_speaker.capture import door
     from jasper.active_speaker.plan.spec import MeasureSpec
@@ -466,14 +465,14 @@ def _drive(
     if played is None:
         played = []
 
-    async def emit(wav, wav_path, *, timeout_s):
+    async def emit(wav, *, wav_path, timeout_s):
         assert cam.locked
         played.append(phase)
         if on_emit is not None:
             on_emit()
         return SimpleNamespace(ok=True)
 
-    monkeypatch.setattr(capture_playback, "verified_program_aplay", emit)
+    monkeypatch.setattr(wiring, "play_wav_bytes", emit)
     monkeypatch.setattr(tune_compile, "measurement_graph_evidence", lambda **kw: {})
     monkeypatch.setattr(dsp_apply, "dsp_writer_lock", lambda *a, **kw: _Window(cam))
     monkeypatch.setattr(program_mod, "write_program_wav", lambda path, program: open(path, "wb").close())

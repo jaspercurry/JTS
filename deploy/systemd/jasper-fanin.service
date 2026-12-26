@@ -73,8 +73,8 @@ EnvironmentFile=-/var/lib/jasper/fanin.env
 
 ExecStart=/opt/jasper/bin/jasper-fanin
 
-# With JASPER_FANIN_USB_DIRECT and JASPER_FANIN_HOST_CLOCK on, the daemon steers
-# the gadget's "Capture Pitch 1000000" control and resets it on a clean exit.
+# With JASPER_FANIN_USB_DIRECT on, the daemon steers the gadget's "Capture Pitch
+# 1000000" control and resets it on a clean exit.
 # SIGKILL, OOM, a watchdog abort and a panic abort skip that, and a host must not
 # stay slaved to a dead daemon. `-`: an absent card is not a failure.
 ExecStopPost=-/usr/local/sbin/jasper-fanin-pitch-neutralize

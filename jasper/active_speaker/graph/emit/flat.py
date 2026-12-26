@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from jasper.active_speaker.graph import ring_wire
 from jasper.active_speaker.graph.names import STARTUP_MUTE_GAIN_DB, output_commission_mute_name
 from jasper.camilla.config_contract import (
     DEFAULT_CAPTURE_DEVICE, DEFAULT_CAPTURE_FORMAT, DEFAULT_PIPE_SINK_FORMAT, DEFAULT_PLAYBACK_DEVICE,
@@ -30,7 +31,7 @@ from jasper.camilla.emit import (
 )
 from jasper.camilla.latency import resolve_camilla_latency_for_devices
 from jasper.camilla.stereo_prefix import build_stereo_prefix
-from jasper.fanin.coupling import DEFAULT_PLAYBACK_FORMAT
+from jasper.fanin.coupling import DEFAULT_PLAYBACK_FORMAT, RING_CAMILLA_GEOMETRY
 from jasper.platform.atomic_io import CONFIG_FILE_MODE, atomic_write_text
 from jasper.platform.biquad import PeqFilter
 from jasper.sound.profile import SoundProfile, build_sound_filter_slots
@@ -42,7 +43,7 @@ logger = logging.getLogger(__name__)
 
 BASE_CONFIG_PATH = Path("/etc/camilladsp/outputd-cutover.yml")
 SOUND_CONFIG_NAME = "sound_current.yml"
-SOUND_AUDITION_CONFIG_NAME = "sound_audition.yml"
+# A saved statefile can still name sound_audition, which no writer makes.
 _JTS_GENERATED_RE = re.compile(
     r"^(?:sound_current|sound_audition"
     r"|grouping_(?:leader|solo_restore|follower|active_leader_(?:bake|crossover)))\.yml$"
@@ -376,11 +377,11 @@ def flat_graph_channel_plan(topology: OutputTopology | None = None) -> FlatChann
     and ``safe_graph_for_current_topology`` both fail closed on it.
     """
 
-    from jasper.active_speaker.graph.output_contract import (  # lazy: keep topology off the base emitter path
+    from jasper.active_speaker.graph.output_contract import (  # lazy: import cost
         CONTRACT_NORMAL_MONO_FULL_RANGE, classify_output_contract, flat_full_range_outputs, flat_graph_muted_outputs,
     )
-    from jasper.output.topology import OutputTopologyError  # lazy: keep topology off the base emitter path
-    from jasper.output.topology_store import load_output_topology_strict  # lazy: keep topology off the base emitter path
+    from jasper.output.topology import OutputTopologyError  # lazy: import cost
+    from jasper.output.topology_store import load_output_topology_strict  # lazy: import cost
 
     try:
         if topology is None:
@@ -413,9 +414,6 @@ def emit_flat_outputd_cutover_config(
     ``topology`` is a test seam; production reads the saved topology.
     """
 
-    from jasper.active_speaker.graph.ring_wire import resolve_ring_wire
-    from jasper.fanin.coupling import RING_CAMILLA_GEOMETRY
-
     # Capture and playback are both rings (ADR-0100), so pass the certified ring
     # geometry rather than a box floor: the ioplug pins the ring's period bytes
     # min==max, so a 1024-frame chunk cannot negotiate either ring.
@@ -423,7 +421,7 @@ def emit_flat_outputd_cutover_config(
     # The wire comes from the resolver `capture_kwargs_for_coupling` reads, so
     # the startup graph and a live `/sound/` re-emit declare one width. No
     # topology: a roleful box is seeded from the driver-domain emitters instead.
-    wire = resolve_ring_wire()
+    wire = ring_wire.resolve_ring_wire()
     plan = flat_graph_channel_plan(topology)
 
     return emit_sound_config(
@@ -487,7 +485,7 @@ def render_flat_cutover_configs(
     if topology is None:
         # A corrupt artifact must raise HERE, not become "mute nothing". A
         # missing file returns an empty draft and does not raise.
-        from jasper.output.topology_store import load_output_topology_strict  # lazy: topology needed only for cutover
+        from jasper.output.topology_store import load_output_topology_strict  # lazy: import cost
 
         topology = load_output_topology_strict()
     directory = Path(config_dir) if config_dir is not None else BASE_CONFIG_PATH.parent
@@ -513,10 +511,6 @@ def render_flat_cutover_configs(
 
 def sound_config_path(config_dir: str | Path) -> Path:
     return Path(config_dir) / SOUND_CONFIG_NAME
-
-
-def sound_audition_config_path(config_dir: str | Path) -> Path:
-    return Path(config_dir) / SOUND_AUDITION_CONFIG_NAME
 
 
 def is_base_config(path: str | Path | None) -> bool:

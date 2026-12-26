@@ -82,6 +82,14 @@ async def test_voice_socket_command_gives_up_after_retry_budget(monkeypatch):
     assert clock.now < uds._CONNECT_RETRY_BUDGET_SEC + uds._CONNECT_RETRY_INTERVAL_SEC
 
 
+async def test_a_status_read_of_a_missing_voice_socket_does_not_wait(monkeypatch):
+    connect = AsyncMock(side_effect=FileNotFoundError)
+    monkeypatch.setattr(uds.asyncio, "open_unix_connection", connect)
+    with pytest.raises(FileNotFoundError):
+        await uds.voice_socket_command("/run/jasper/voice.sock", "STATUS")
+    assert connect.await_count == 1
+
+
 async def test_voice_socket_command_retries_connection_refused_too(monkeypatch):
     """A stale socket file mid-teardown/startup race refuses the connect
     (ECONNREFUSED) rather than ENOENT -- same transient condition, same

@@ -17,16 +17,13 @@ import time
 from types import SimpleNamespace
 
 from jasper.local_sources.spotify_accounts import registry_path
-from jasper.camilla.config_contract import DEFAULT_CAMILLA_PORT
 from jasper.local_sources.librespot_state import DEFAULT_PATH as DEFAULT_LIBRESPOT_STATE
 from jasper.volume.volume_persistence import configured_path as volume_state_path
 from ...voice.config import Config, VoiceProviderNotConfigured
 from jasper.platform.env_file import read_env_file
 from jasper.platform.env_load import (
-    bounded_env_int,
     load_env_files as _load_env_files,
 )
-from ...identity.reader import resolve_hostname
 from jasper.identity.install_profile import (
     BUILD_MANIFEST_FILE,
     is_streambox_install_profile,
@@ -169,6 +166,8 @@ def render(
         else:
             color, mark = RED, "✗"
         print(f"  {color}{mark}{RESET} {r.name:24s} {r.detail}")
+        if r.remedy:
+            print(f"      remedy: {r.remedy}")
     if hidden:
         print(f"  {DIM}{hidden} ok or skipped rows not shown (--all shows them){RESET}")
     print()
@@ -231,14 +230,9 @@ def _local_audio_config_from_env() -> SimpleNamespace:
     """Cfg surface for a box without a voice brain: a streambox needs no voice provider and a
     full box may have none yet. Carries only the attributes the retained checks read.
     """
-    hostname = resolve_hostname()
     spotify_client_id = os.environ.get("SPOTIFY_CLIENT_ID", "")
     return SimpleNamespace(
         usage_db=os.environ.get("JASPER_USAGE_DB", DEFAULT_USAGE_DB),
-        camilla_host=os.environ.get("JASPER_CAMILLA_HOST", "127.0.0.1"),
-        camilla_port=bounded_env_int(
-            "JASPER_CAMILLA_PORT", DEFAULT_CAMILLA_PORT, lo=1, hi=65535,
-        ),
         volume_state_path=volume_state_path(),
         librespot_state_path=os.environ.get(
             "JASPER_LIBRESPOT_STATE", DEFAULT_LIBRESPOT_STATE,
@@ -247,10 +241,6 @@ def _local_audio_config_from_env() -> SimpleNamespace:
         spotify_redirect_uri=resolved_spotify_redirect_uri(),
         spotify_device_name=_speaker_runtime_name(),
         spotify_accounts_path=registry_path(),
-        spotify_setup_url=os.environ.get(
-            "JASPER_SPOTIFY_SETUP_URL",
-            f"http://{hostname}/spotify",
-        ),
         spotify_enabled=bool(spotify_client_id),
     )
 

@@ -24,12 +24,14 @@ if TYPE_CHECKING:
     from jasper.tools.google_routes import GoogleRoutesClient
 
 from jasper.platform import flight_recorder
+from jasper.platform.status_socket import VOICE_CONTROL_SOCKET_PATH
 from ..tools.transit_pack import active_transit
 from jasper.voice.mic_capture import InputDeviceUnavailable, make_mic_capture
 from jasper.voice.tts_playout import TtsPlayout
 from jasper.voice.assistant_loudness import active_voice_identity, ensure_seed_profile
 from jasper.camilla.client import (
     CamillaController,
+    primary_controller,
     set_canonical_target_db_provider,
 )
 from .config import Config, VoiceConfigError, VoiceProviderNotConfigured
@@ -47,6 +49,7 @@ from .cues.registry import (
 from jasper.tools.google_creds import GoogleClients, build_google_clients
 from jasper.tools.google_routes import build_google_routes_client
 from jasper.tools.home_assistant_client import HAClient, build_ha_client
+from jasper.identity.reader import speaker_url
 from jasper.identity.install_profile import (
     install_profile_supports_wake_detection,
     read_install_profile,
@@ -205,10 +208,6 @@ def _build_cues_manager(
 ) -> AudioCueManager:
     """`tts` may be None: cue-aware tools (timer pre-render) register before
     the TtsPlayout opens, and `attach_tts` wires it later."""
-    import urllib.parse
-    hostname = (
-        urllib.parse.urlparse(cfg.management_url).hostname or "this speaker"
-    )
     backend, voice = build_cue_tts_backend(cfg)
     if backend is not None:
         logger.info(
@@ -217,7 +216,7 @@ def _build_cues_manager(
         )
     return AudioCueManager(
         sounds_dir=cfg.sounds_dir,
-        hostname=hostname,
+        hostname=cfg.hostname,
         voice=voice,
         backend=backend,
         tts_playout=tts,
@@ -299,7 +298,7 @@ def _build_router(cfg: Config) -> Router | None:
             logger,
             "spotify.startup_empty",
             statuses=[(s.name, s.state) for s in router.statuses],
-            setup_url=cfg.spotify_setup_url,
+            setup_url=speaker_url("/spotify/"),
         )
     return router
 
@@ -328,8 +327,8 @@ def _build_registry(
         router=spotify_router,
         weather=weather,
         spotify_device_name=cfg.spotify_device_name,
-        spotify_setup_url=cfg.spotify_setup_url,
-        google_setup_url=cfg.google_setup_url,
+        spotify_setup_url=speaker_url("/spotify/"),
+        google_setup_url=speaker_url("/assistant/google/"),
         transit_tools=transit_tools,
         google_routes=google_routes,
         ha=ha,
@@ -555,7 +554,7 @@ async def _open_integrations(
             logger.info(
                 "google: CLIENT_ID/SECRET configured but no accounts "
                 "linked yet — visit %s to add one",
-                cfg.google_setup_url,
+                speaker_url("/assistant/google/"),
             )
     return _Integrations(
         weather=weather,
@@ -777,7 +776,6 @@ async def _open_assistant_output(
 ) -> tuple[TtsPlayout, FanInDucker, ContentActivityTracker]:
     tts = await _aenter(stack, "tts", TtsPlayout(
         socket_path=cfg.tts_socket,
-        drain_tail_sec=cfg.tts_drain_tail_sec,
         provider=cfg.voice_provider,
         model=cfg.active_voice_model,
         voice=_active_voice(cfg),
@@ -823,7 +821,6 @@ def _wire_wake_loop(
 
 async def _serve_until_stopped(
     stack: contextlib.AsyncExitStack,
-    cfg: Config,
     *,
     wake_loop: WakeLoop,
     timer_scheduler: TimerScheduler,
@@ -841,9 +838,7 @@ async def _serve_until_stopped(
     # Registered after the TtsPlayout so the unwind cancels in-flight
     # announcements before the playout they speak through closes.
     _arelease(stack, "timer_scheduler", timer_scheduler.stop)
-    control_socket = await control_socket_mod.serve(
-        wake_loop, cfg.voice_control_socket,
-    )
+    control_socket = await control_socket_mod.serve(wake_loop, VOICE_CONTROL_SOCKET_PATH)
     # Registered last, so it unwinds first: the socket dispatches into the
     # wake loop and must not take a command after that teardown began.
     _arelease(
@@ -873,7 +868,7 @@ async def run() -> None:
         # No release registered: the controller caches its websocket for the
         # process lifetime by design, and close() can spend
         # CAMILLA_ATTEMPT_BUDGET_S on a wedged socket during shutdown.
-        camilla = CamillaController(cfg.camilla_host, cfg.camilla_port)
+        camilla = primary_controller()
         renderer = RendererClient(
             librespot_state_path=cfg.librespot_state_path,
         )
@@ -973,7 +968,7 @@ async def run() -> None:
         )
         _wire_wake_loop(stack, registry, connection, wake_loop)
         await _serve_until_stopped(
-            stack, cfg,
+            stack,
             wake_loop=wake_loop,
             timer_scheduler=timer_scheduler,
             connect_live_session=connect_live_session,

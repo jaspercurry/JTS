@@ -12,7 +12,8 @@
 #                            of interest; retire the record of a unit that has
 #                            stayed active for RECOVERED_AFTER_SEC, or of a
 #                            oneshot whose last pass succeeded; start again a
-#                            core unit that was stopped cleanly (ADR-0501).
+#                            core unit that was stopped cleanly (ADR-0501), or
+#                            the hardware pass while no DAC is recognized.
 #
 # The park kind comes from the unit's current exit on every pass; recovery never
 # depends on a record that was written.
@@ -29,7 +30,7 @@ ASOUND_ROOT="${JASPER_ASOUND_ROOT:-/proc/asound}"
 DEV_SND_ROOT="${JASPER_DEV_SND_ROOT:-/dev/snd}"
 INSTALL_MARKER="${JASPER_INSTALL_IN_PROGRESS_MARKER:-/run/jasper-install/in_progress}"
 TOPOLOGY_GATE_STATE="${JASPER_CAMILLA_TOPOLOGY_GATE_STATE:-/run/jasper-camilla-topology-gate.state}"
-OUTPUTD_PARK_RECORD="${JASPER_OUTPUTD_RECONCILE_PARK_STATE:-/run/jasper-outputd-failure-reconcile.park}"
+OUTPUTD_PARK_MARKER="${JASPER_OUTPUTD_RECONCILE_PARK_STATE:-/run/jasper-outputd-failure-reconcile.park}"
 OUTPUTD_ENV_FILE="${JASPER_OUTPUTD_ENV_FILE:-/var/lib/jasper/outputd.env}"
 # A unit this install placed or changed has its file or a drop-in here.
 INSTALL_UNIT_DIR=/etc/systemd/system/
@@ -51,10 +52,10 @@ CUE_DEFERRED_RC=75
 # jasper-cues lives in the venv; appended so a PATH entry ahead of it wins.
 PATH="${PATH}:/opt/jasper/.venv/bin"
 
-# The only oneshots swept: idempotent observe-plan-apply passes that leave
-# every source or remote mic off, or voice stopped behind its marker, when a
-# pass fails or is killed.
-REPEATABLE_ONESHOTS=" jasper-source-intent-reconcile.service jasper-accessory-reconcile.service jasper-aec-reconcile.service "
+# The only oneshots swept: idempotent passes that nothing else repeats. After a pass
+# that failed or was killed, a source or a remote mic stays off, voice or outputd
+# stays stopped, or a DAC keeps a gain that nobody pinned.
+REPEATABLE_ONESHOTS=" jasper-source-intent-reconcile.service jasper-accessory-reconcile.service jasper-aec-reconcile.service jasper-audio-hardware-reconcile.service jasper-dac-init.service "
 
 WRITE_FAILED_LOGGED=0
 
@@ -291,8 +292,9 @@ retire_recovered() {
             log "record_dropped unit=${unit} reason=not_loaded"
             continue
         fi
-        # A oneshot without RemainAfterExit= ends a good pass inactive.
-        if [[ "$PROP_Type/$PROP_ActiveState/$PROP_Result" != oneshot/inactive/success ]]; then
+        # A oneshot without RemainAfterExit= ends a good pass inactive. A skip by its
+        # ExecCondition= (exec-condition) follows a good pass: a bad one leaves no stamp.
+        if [[ ! "$PROP_Type/$PROP_ActiveState/$PROP_Result" =~ ^oneshot/inactive/(success|exec-condition)$ ]]; then
             [[ "$PROP_ActiveState" == active ]] \
                 && older_than "$PROP_ActiveEnterTimestampMonotonic" "$RECOVERED_AFTER_SEC" || continue
         fi
@@ -309,9 +311,22 @@ retire_recovered() {
 # CamillaDSP's memory holds. See ADR-0501.
 start_stopped_core() {
     local unit rc
-    # Deliberate parks: the topology gate, outputd's config, no recognized DAC.
-    [[ -e "$TOPOLOGY_GATE_STATE" || -e "$OUTPUTD_PARK_RECORD" ]] && return 0
-    grep -qsx 'JASPER_OUTPUTD_BACKEND=fake' "$OUTPUTD_ENV_FILE" && return 0
+    # Deliberate parks: outputd's config, no recognized DAC, the topology gate.
+    if [[ -e "$OUTPUTD_PARK_MARKER" ]]; then
+        # A reset-failed takes the parked unit off the list of failed units.
+        read_unit jasper-outputd.service
+        [[ "$PROP_ActiveState" == inactive ]] && park jasper-outputd.service
+        return 0
+    fi
+    if grep -qsx 'JASPER_OUTPUTD_BACKEND=fake' "$OUTPUTD_ENV_FILE"; then
+        # A DAC that came back while the pass still ran got no pass of its own. The
+        # unit's --changed check skips this start when nothing moved since the pass.
+        read_unit jasper-audio-hardware-reconcile.service
+        [[ "$PROP_ActiveState" == inactive ]] \
+            && systemctl --no-block start -- jasper-audio-hardware-reconcile.service >/dev/null 2>&1
+        return 0
+    fi
+    [[ -e "$TOPOLOGY_GATE_STATE" ]] && return 0
     for unit in jasper-outputd.service jasper-camilla.service; do
         read_unit "$unit"
         [[ "$PROP_ActiveState" == inactive && "$PROP_UnitFileState" == enabled ]] \

@@ -216,7 +216,7 @@ def _bus_card_html(
     <h2 class="provider-card__title">{html.escape(provider.label)}</h2>
     <span class="badge badge--warn">needs an API key</span>
   </div>
-  <div class="locked-card">
+  <div class="banner banner--warn">
     <p>🔑 <strong>MTA BusTime needs a free API key</strong></p>
     <p>The endpoint that finds nearby bus stops requires a key. It's free, no payment info — but takes about 30 minutes to approve after you request one.</p>
     <p>
@@ -435,13 +435,13 @@ def _citibike_card_html(
     # omits name/form.
     checked_attr = " checked" if ebike_only else ""
     ebike_checkbox_html = f"""
-<div class="toggle-row">
-  <span class="toggle-row__text">
-    <span class="name">Only mention e-bikes in voice answers</span>
+<div class="control-row toggle-row">
+  <span>
+    <label class="name" for="ebike-only">Only mention e-bikes in voice answers</label>
     <span class="meta">classic-bike counts are hidden when on</span>
   </span>
   <label class="toggle">
-    <input type="checkbox" name="citibike_ebike_only" form="save-form"{checked_attr}>
+    <input id="ebike-only" type="checkbox" name="citibike_ebike_only" form="save-form"{checked_attr}>
     <span class="track"></span>
   </label>
 </div>"""

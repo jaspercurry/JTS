@@ -319,7 +319,7 @@ def test_the_report_follows_its_schema_and_a_failed_root_blocks_its_dependent(ru
 
 _OK = CheckResult("alpha", "ok", "up")
 _SKIPPED = CheckResult("bravo", "skipped", "not installed", reason="not_installed")
-_FAIL = CheckResult("charlie", "fail", "down", reason="c_down")
+_FAIL = CheckResult("charlie", "fail", "down", reason="c_down", remedy="restart charlie")
 _WARN = CheckResult("delta", "warn", "flaky", reason="d_flaky")
 _SILENT_FAIL = CheckResult("echo", "fail", "unsafe", speaker_silent=True, reason="graph_unsafe")
 _SILENT_WARN = CheckResult("foxtrot", "warn", "parked", speaker_silent=True, reason="graph_parked")
@@ -344,6 +344,7 @@ def test_the_printed_report_leads_with_its_verdict_and_sorts_worst_first(capsys,
 
     lines, named = render()
     assert (lines[:2], named) == (["jasper-doctor", verdict], shown)
+    assert any("restart charlie" in line for line in lines) == (_FAIL in results)
     _, named = render(all_rows=True)
     assert named == [*shown, *(r.name for r in (_SKIPPED, _OK) if r in results)]
     lines, _ = render(core=True)
@@ -471,12 +472,12 @@ def test_only_refuses_a_module_it_cannot_run(main, argv):
 
 
 def test_a_box_with_no_voice_provider_still_reports_its_audio_path(main, monkeypatch):
-    monkeypatch.delenv("JASPER_CAMILLA_PORT", raising=False)
+    monkeypatch.setenv("JASPER_USAGE_DB", "/tmp/usage.db")
     monkeypatch.setattr(_harness, "read_install_profile", lambda: "full")
     monkeypatch.setattr(_harness, "registered_checks", lambda **_scope: [
         _entry("check_provider_key", AssertionError(), module="voice", needs_cfg=True, label="provider key"),
         _entry("disk"),
-        _entry("camilla", lambda cfg: CheckResult("camilla", "ok", evidence={"port": cfg.camilla_port}),
+        _entry("camilla", lambda cfg: CheckResult("camilla", "ok", evidence={"db": cfg.usage_db}),
                module="audio_runtime_camilla", needs_cfg=True),
     ])
     code, report, _ = main(from_env=_no_provider, rows=_harness.run_async)
@@ -486,20 +487,17 @@ def test_a_box_with_no_voice_provider_still_reports_its_audio_path(main, monkeyp
     assert {row["name"]: (row["status"], row["evidence"]) for row in rows} == {
         "provider key": ("skipped", {"blocked_by": config_row["id"]}),
         "disk": ("ok", {}),
-        "camilla": ("ok", {"port": 1234}),
+        "camilla": ("ok", {"db": "/tmp/usage.db"}),
     }
 
 
 def test_the_streambox_config_comes_from_the_environment_alone(monkeypatch):
     for name in ("JASPER_VOICE_PROVIDER", "SPOTIFY_CLIENT_ID"):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("JASPER_HOSTNAME", "jts4.local")
     monkeypatch.setenv("JASPER_SPEAKER_NAME", "JTS4")
     monkeypatch.setenv("JASPER_USAGE_DB", "/tmp/jasper-streambox-usage.db")
 
     cfg = _cli._doctor_config_from_env("streambox")
 
-    assert (cfg.usage_db, cfg.camilla_host, cfg.camilla_port) == (
-        "/tmp/jasper-streambox-usage.db", "127.0.0.1", 1234)
-    assert (cfg.spotify_enabled, cfg.spotify_device_name, cfg.spotify_setup_url) == (
-        False, "JTS4", "http://jts4.local/spotify")
+    assert cfg.usage_db == "/tmp/jasper-streambox-usage.db"
+    assert (cfg.spotify_enabled, cfg.spotify_device_name) == (False, "JTS4")

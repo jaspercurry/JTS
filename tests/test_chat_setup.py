@@ -23,6 +23,7 @@ from jasper.voice.conversation_history import (
     ConversationStore,
     ConversationTurn,
     DB_PATH_ENV,
+    DEFAULT_DB_PATH,
     make_turn_id,
     read_settings,
 )
@@ -287,6 +288,7 @@ def test_data_json_returns_recent_turns_with_limit_and_since(chat_server) -> Non
         "turn on the lights",
     ]
     assert payload["turns"][0]["assistant_text"] == "Turning on the lights."
+    assert payload["turns"][0]["provider_label"] == "Gemini Live"
 
 
 def test_data_json_invalid_limit_is_400(chat_server) -> None:
@@ -325,10 +327,9 @@ def test_capture_enable_writes_settings_file_and_initializes_db(
     assert payload["capture_enabled"] is True
     assert db_path.exists() is True
     assert stat.S_IMODE(db_path.stat().st_mode) & stat.S_IWGRP
-    text = settings_path.read_text(encoding="utf-8")
-    assert f"{CAPTURE_ENABLED_ENV}=1" in text
-    assert f"{DB_PATH_ENV}={db_path}" in text
-    assert read_settings(path=str(settings_path), environ={}).capture_enabled is True
+    saved = read_settings(path=str(settings_path), environ={})
+    # The save stores the switch only, so the code's default path still applies.
+    assert (saved.capture_enabled, saved.db_path) == (True, DEFAULT_DB_PATH)
 
 
 def test_capture_enable_does_not_persist_when_db_initialization_fails(

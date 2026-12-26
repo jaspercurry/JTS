@@ -11,7 +11,6 @@ from jasper.web import correction_crossover_v2_state as v2state
 import asyncio
 import logging
 import os
-import secrets
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -22,6 +21,7 @@ from jasper.audio_measurement.mic.wired_capture import WiredMicDevice, require_w
 from jasper.platform.log_event import log_event
 from jasper.active_speaker.run import runner
 from jasper.active_speaker.run.mover_screens import unfinished_fault
+from jasper.active_speaker.run.position_gate import PositionGate
 from jasper.active_speaker.refusals import (
     CrossoverV2Refused, REASON_COMPLETE_REQUESTED, REASON_REGISTRY, exception_detail,
     failure_message,
@@ -57,17 +57,14 @@ class WiredCaptureSession:
 
 @dataclass(frozen=True)
 class WiredOpened:
-    """The mint result the shared capture slot is handed."""
+    """The opened session the shared capture slot is handed."""
 
     pi_session: WiredCaptureSession
 
 
-def open_wired_capture(device: WiredMicDevice) -> WiredOpened:
-    """Mint the wired session's identity. The session exists the moment this returns."""
-    session = WiredCaptureSession(
-        session_id=f"wired-{secrets.token_urlsafe(16)}",
-        device=device,
-    )
+def open_wired_capture(device: WiredMicDevice, session_id: str) -> WiredOpened:
+    """Open ``session_id`` on ``device``. The session exists the moment this returns."""
+    session = WiredCaptureSession(session_id=session_id, device=device)
     log_event(
         logger,
         "correction.crossover_v2_wired_open",
@@ -95,7 +92,7 @@ def _terminal_persist(terminal: BaseException, **fields: Any) -> Iterator[None]:
 def build_v2_wired_run_and_consume(
     conductor: Any, *, signals: runner.RunSignals, ceiling_s: float,
     door: runner.RunDoor, manifest: Any, request: Any, captures: Any, analyze: Any, assessor: Any,
-    position_gate: Any = None,
+    position_gate: PositionGate,
     monotonic: Callable[[], float] = time.monotonic,
 ) -> Callable[[Any], Awaitable[Any]]:
     async def run(pi_session: Any) -> None:
@@ -121,10 +118,8 @@ def build_v2_wired_run_and_consume(
             if isinstance(exc, (asyncio.CancelledError, CaptureStopped)):
                 code = signals.stop_reason
             envelope = refusal_envelope(code=code)
-            if position_gate is not None:
-                position_gate.abandon_hold()
-                position_gate.publish({"status": "failed", "fault": code,
-                                       "next_action": envelope["next_action"]})
+            position_gate.abandon_hold()
+            position_gate.publish({"status": "failed", "fault": code, "next_action": envelope["next_action"]})
             return str(code)
 
         def record_restore() -> None:
@@ -137,7 +132,7 @@ def build_v2_wired_run_and_consume(
                 result = await runner.run_plan(
                     request, door=door, manifest=manifest, analyze=analyze, assessor=assessor,
                     gate=position_gate, captures=captures,
-                    signals=signals, admit=admit, aborts={},
+                    signals=signals, admit=admit,
                     gain_ceiling_db=conductor.measure_gain_ceiling_db,
                 )
             except BaseException as exc:  # noqa: BLE001 - record the restore on every terminal arm
@@ -160,8 +155,7 @@ def build_v2_wired_run_and_consume(
             raise
         else:
             try:
-                run_ended = position_gate.published().get("run") if position_gate is not None else None
-                fault = unfinished_fault(run_ended or {})
+                fault = unfinished_fault(position_gate.published().get("run") or {})
                 v2state.persist_conductor_state(
                     conductor, failure_code=fault or None,
                     failure_detail=result.detail if fault else "", failure_roles=result.failed_roles if fault else ())

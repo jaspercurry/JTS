@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import asyncio
-import inspect
 import logging
 import os
 import subprocess
@@ -15,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from jasper.audio_measurement.stimulus import playback
+from jasper.audio_measurement.stimulus.playback_lane import correction_play_argv
 from tests._log_events import event_fields
 
 from ._async_wait import wait_signalled
@@ -37,13 +37,12 @@ _WAV = b"RIFF" + bytes(range(256)) * 4
 async def _play(
     tmp_path: Path,
     *,
-    alsa_device: str = "test_pcm",
     timeout_s: float = 1.0,
     bound_s: float | None = None,
 ) -> playback.PlaybackResult:
     """Play fixed bytes through the player; ``bound_s`` time-boxes only the play."""
     play = playback.play_wav_bytes(
-        _WAV, wav_path=tmp_path / "sweep.wav", alsa_device=alsa_device, timeout_s=timeout_s,
+        _WAV, wav_path=tmp_path / "sweep.wav", timeout_s=timeout_s,
     )
     return await (play if bound_s is None else asyncio.wait_for(play, timeout=bound_s))
 
@@ -67,14 +66,14 @@ async def test_aplay_reads_an_anonymous_copy_of_the_bytes_through_an_inherited_f
 
     (args, kwargs), = calls
     inherited_fd, = kwargs["pass_fds"]
-    assert args == ("aplay", "-D", "test_pcm", "-q", f"/proc/self/fd/{inherited_fd}")
+    assert args == tuple(correction_play_argv(f"/proc/self/fd/{inherited_fd}"))
     assert kwargs["stdout"] is asyncio.subprocess.DEVNULL
     assert "stdin" not in kwargs
     assert not (tmp_path / "sweep.wav").exists()
     with pytest.raises(OSError):
         os.fstat(inherited_fd)
     assert result == playback.PlaybackResult(
-        wav_path=tmp_path / "sweep.wav", alsa_device="test_pcm", returncode=0,
+        wav_path=tmp_path / "sweep.wav", returncode=0,
     )
     assert event_fields(caplog, "audio_measurement.playback")["result"] == "completed"
 
@@ -224,17 +223,7 @@ async def test_startup_failure_is_typed(
     assert fields["failure_code"] == "start_failed"
 
 
-@pytest.mark.parametrize("alsa_device", ["", "  "])
-async def test_empty_device_is_refused(
-    tmp_path: Path,
-    alsa_device: str,
-) -> None:
-    with pytest.raises(playback.PlaybackError) as caught:
-        await _play(tmp_path, alsa_device=alsa_device)
-    assert caught.value.code is playback.PlaybackFailureCode.INVALID_REQUEST
-
-
-@pytest.mark.parametrize("timeout_s", [0.0, -1.0, float("inf"), float("nan")])
+@pytest.mark.parametrize("timeout_s", [0.0, -1.0, float("inf"), float("nan"), True, "1"])
 async def test_invalid_timeout_is_refused(
     tmp_path: Path,
     timeout_s: float,
@@ -242,13 +231,6 @@ async def test_invalid_timeout_is_refused(
     with pytest.raises(playback.PlaybackError) as caught:
         await _play(tmp_path, timeout_s=timeout_s)
     assert caught.value.code is playback.PlaybackFailureCode.INVALID_REQUEST
-
-
-def test_neutral_surface_requires_owner_policy() -> None:
-    play_signature = inspect.signature(playback.play_wav_bytes)
-
-    assert play_signature.parameters["alsa_device"].default is inspect.Parameter.empty
-    assert not hasattr(playback, "DEFAULT_ALSA_DEVICE")
 
 
 def test_shared_playback_holds_no_powerful_host_reference() -> None:
@@ -287,7 +269,7 @@ async def test_wav_cancel_reports_observed_child_cleanup(tmp_path, monkeypatch, 
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
     monkeypatch.setattr(playback, "_PROCESS_CLEANUP_TIMEOUT_S", 0.01)
-    task = asyncio.create_task(_play(tmp_path, alsa_device="null", timeout_s=10))
+    task = asyncio.create_task(_play(tmp_path, timeout_s=10))
     await wait_signalled(started, "process wait() started", producer=task)
     task.cancel()
     with pytest.raises(playback.WavPlaybackCancelled) as error:

@@ -21,8 +21,7 @@ from jasper.active_speaker.crossover.alignment_evidence import (
 )
 from jasper.active_speaker.answer_schemas import ANSWER_SCHEMAS
 from jasper.active_speaker.bass.fit import (
-    BASS_BRIEF, BASS_CHOICES, BassRefused, bass_brief, bass_cost, bass_enclosures, bass_ladder,
-    bass_section, bass_source,
+    BASS_BRIEF, BASS_CHOICES, bass_brief, bass_cost, bass_enclosures, bass_ladder, bass_section, bass_source,
 )
 from jasper.active_speaker.tune.bank import CandidateBankRefusal
 from jasper.active_speaker.tune.base import program_charge_db
@@ -32,6 +31,7 @@ from jasper.active_speaker.crossover.alignment_prescription import (
 from jasper.active_speaker.tune.section_rules import BlendPrescriptionRefused
 from jasper.active_speaker.crossover.blend_prescription import read_prescription_bytes
 from jasper.active_speaker.plan.vocabulary import POLARITY_INVERT, POLARITY_KEEP
+from jasper.active_speaker.refusals import CABINET_SET
 from jasper.active_speaker.declaration.commission_preset import resolve_commission_preset
 from jasper.active_speaker.declaration.crossover_preview import build_crossover_preview
 from jasper.active_speaker.crossover.corner_admissibility import recornered_preset
@@ -96,7 +96,7 @@ from jasper.active_speaker.drivers.round_fit import (
     briefed_fit, corner_tunes, corners, design_clouds, few_position_boosts, kept_driver_takes,
     solved_trims, take_fit_terms,
 )
-from jasper.active_speaker.tuning_calls import TUNE
+from jasper.active_speaker.tuning_calls import TUNE, geometry_set_words
 from jasper.audio_measurement.response.band_ladders import BASS_BANDS_HZ
 from jasper.audio_measurement.evidence_reasons import (
     REASON_UNREADABLE, REASON_UNWRITABLE, EvidenceUnavailable, is_available,
@@ -105,6 +105,7 @@ from jasper.audio_measurement.geometry.rig import DECLARED_GEOMETRY_UNREADABLE, 
 from jasper.audio_measurement.program_analysis.model import FIT_SAVED_TIMING_KEPT
 from jasper.audio_measurement.response.series_stats import magnitude_db
 from jasper.audio_measurement.program_analysis.timing_verification import timing_needs_hint
+from jasper.bass_extension.dynamic import DynamicBassDescriptorError
 from jasper.output.topology_store import load_output_topology
 from jasper.camilla.config_contract import DEFAULT_SAMPLE_RATE
 from jasper.platform.atomic_io import atomic_write_json, read_json_mapping
@@ -112,10 +113,9 @@ from jasper.platform.atomic_io import atomic_write_json, read_json_mapping
 from ._refusal import (
     _ROUND_DIR_HELP, EXIT_REFUSED, EXIT_UNREADABLE, NextCall, answer, failed, help_from_rows, read_source_bytes, round_ref,
 )
-from .declare_geometry import set_words
 from .round_views._common import add_set_argument
 from .tune_document import (
-    _BASE_HELP, _bound_room_median, _document_base, _document_evidence, _document_failure, _next, _on,
+    _BASE_HELP, _args_base, _bound_room_median, _document_evidence, _document_failure, _next, _on,
     _preview_document, _preview_summary, _resolving, evidence_code,
 )
 
@@ -197,6 +197,15 @@ def _write_out(args: argparse.Namespace, document: Mapping[str, Any], stage: str
     return out, {"sections": sorted(document["sections"])}
 
 
+def _answer_fit(args: argparse.Namespace, fields: Mapping[str, Any], out: Path | None, written: Mapping[str, Any], *,
+                read: Mapping[str, Any] | None = None, line: str = "") -> int:
+    """The stage's answer; what it read is the round alone, unless ``read`` says more."""
+    detail = {"detail": args.detail} if args.stage in ("room", "driver", "alignment") else {}
+    subject = read if read is not None else {"round_id": Path(args.round).name} if args.round else {}
+    return answer("fit", schema=ANSWER_SCHEMAS["fit"], subject=subject, parameters={"stage": args.stage, **detail},
+                  out=out, line=line, stage=args.stage, **fields, **written)
+
+
 def _fit_room(args: argparse.Namespace, raw_brief: Any) -> int:
     inputs = round_inputs(Path(args.round)) if args.round else None
     sources = prescription_sources(inputs, set_id=args.set)
@@ -205,15 +214,10 @@ def _fit_room(args: argparse.Namespace, raw_brief: Any) -> int:
         reason = str(contract.get("reason", ""))
         return failed(EXIT_REFUSED, reason, "this round has no room median to fit; plan or measure a room round",
                       code=reason, evidence=contract.get("detail"), next_call=_resolving(args, reason))
-    base, _ = _document_base({"base": args.base} if args.base else {}, Path(args.root) if args.root else None)
+    base = _args_base(args)
     sides = SIDES_BY_LAYOUT[base.candidate.source_preset.channel_map.layout]
     thresholds = contract["advisory_thresholds"]
-    try:
-        brief, notes = room_brief(raw_brief, contract, sides)
-    except BriefRefused as exc:
-        return failed(EXIT_UNREADABLE, "fit_brief_malformed", exc.detail, code="fit_brief_malformed",
-                      evidence={"field": exc.field, **exc.failed},
-                      next_call=((TUNE, "fit", "room", *_again(args)), "prints the default brief, every field filled"))
+    brief, notes = room_brief(raw_brief, contract, sides)
     document = _fit_document(args, "room", brief, {"room": {"sides": {side: [] for side in sides}}})
     before, _ = _preview_document(args, document, inputs)
     # The door reads the seat median with the composed bass boost added; the fit answers that same curve.
@@ -240,7 +244,7 @@ def _fit_room(args: argparse.Namespace, raw_brief: Any) -> int:
                  for side, entries in receipt["sides"].items() for index, entry in enumerate(entries)
                  if "cut_beyond_spread_db" in entry]
     fields: dict[str, Any] = {
-        "stage": "room", "brief": brief, "room": section,
+        "brief": brief, "room": section,
         "predicted": {**_preview_summary(after),
                       "brief_band": _band_figures(before["preview"], after["preview"], brief["band_hz"])},
         "cost": {"filters": {side: len(entries) for side, entries in section["sides"].items()},
@@ -251,8 +255,7 @@ def _fit_room(args: argparse.Namespace, raw_brief: Any) -> int:
                   _next("check", str(out), "--preview", *on, why="the predicted seat curves, to judge the fit")] if out else
                  [_next("fit", "room", *on, *(("--base", args.base) if args.base else ()),
                         *(("--brief", args.brief) if args.brief else ()), "--out", "<document.json>",
-                        why="write the fitted document, then check it"),
-                  _next("check", "<document.json>", *on, why="its verdict: check the fitted document")]),
+                        why="write the fitted document, then check it")]),
     }
     if args.detail:
         residual = after["preview"]["residual"]
@@ -260,8 +263,7 @@ def _fit_room(args: argparse.Namespace, raw_brief: Any) -> int:
                             "spread_db": None if median.spread_db is None else median.spread_db.tolist(),
                             "sides": {side: {"before_db": before["preview"]["residual"]["sides"][side], "after_db": curve}
                                       for side, curve in residual["sides"].items()}}
-    return answer("fit", schema=ANSWER_SCHEMAS["fit"], subject=read, out=out, line="",
-                  parameters={"stage": "room", "detail": args.detail}, **fields, **written)
+    return _answer_fit(args, fields, out, written, read=read)
 
 
 def _chosen_take(inputs: Any, manifest: Mapping[str, Any], set_id: str | None, kept: dict[str, str],
@@ -288,7 +290,7 @@ def _fit_driver(args: argparse.Namespace, raw_brief: Any) -> int:
     kept, takes, default = kept_driver_takes(manifest, set_id)
     if default is None:
         return _no_kept_driver_take(manifest, takes)
-    base, _ = _document_base({"base": args.base} if args.base else {}, Path(args.root) if args.root else None)
+    base = _args_base(args)
     bounds = contract["bounds"]
     passbands, floors = bounds["passbands_hz"], bounds["boost_gain_below_protection_floor"]["floors_hz"]
     roles = required_driver_roles(base.candidate.source_preset.way_count)
@@ -313,12 +315,7 @@ def _fit_driver(args: argparse.Namespace, raw_brief: Any) -> int:
                             composed=composed, target=target) for take_id, held in kept.items()]
     fitted = corners(terms[-1].regions)
     fitted_at = Corner(*fitted[0]) if measured is not None and fitted != (tuple(measured),) else None
-    try:
-        whole, briefs = driver_brief(raw_brief, terms[-1].vocabularies)
-    except BriefRefused as exc:
-        return failed(EXIT_UNREADABLE, "fit_brief_malformed", exc.detail, code="fit_brief_malformed",
-                      evidence={"field": exc.field, **exc.failed},
-                      next_call=((TUNE, "fit", "driver", *_again(args)), "prints the default brief, every field filled"))
+    whole, briefs = driver_brief(raw_brief, terms[-1].vocabularies)
     fits = [(one.take_id, *briefed_fit(one, briefs, passbands, floors, roles)) for one in terms]
     index = list(kept).index(chosen)
     take_id, branches, verdicts, clouds = fits[index]
@@ -344,7 +341,7 @@ def _fit_driver(args: argparse.Namespace, raw_brief: Any) -> int:
         roles_fitted[role]["trim"] = trim
     on = [*_on(args, {}), *(("--root", args.root) if args.root else ())]
     fields: dict[str, Any] = {
-        "stage": "driver", "take": take_id, **({"fitted_at": fitted_at._asdict()} if fitted_at else {}),
+        "take": take_id, **({"fitted_at": fitted_at._asdict()} if fitted_at else {}),
         "brief": brief, "driver": section, "roles": roles_fitted, "trust": trust,
         "cost": {"composed_boost_db": round(receipt.get("composed_boost_db") or 0.0, 2), "program_charge_db": program_charge_db(candidate)},
         "advisories": [*receipt.get("advisories", []), *few_position_boosts(section, manifest, set_id)],
@@ -358,8 +355,7 @@ def _fit_driver(args: argparse.Namespace, raw_brief: Any) -> int:
         fields["envelopes"] = {role: {"freqs_hz": envelope.freqs_hz.round(1).tolist(),
                                       "allowed_depth_db": envelope.allowed_depth_db.round(2).tolist()}
                                for role, envelope in branches.envelopes.items()}
-    return answer("fit", schema=ANSWER_SCHEMAS["fit"], subject={"round_id": Path(args.round).name}, out=out, line="",
-                  parameters={"stage": "driver", "detail": args.detail}, **fields, **written)
+    return _answer_fit(args, fields, out, written)
 
 
 #: The alignment brief, one row per key: (key, values, default). ``rule`` writes no section, so the timing is
@@ -394,12 +390,7 @@ def _fit_alignment(args: argparse.Namespace, raw_brief: Any) -> int:
     if not args.round:
         return failed(EXIT_REFUSED, "round_required", "the timing fit reads a speaker round; name one",
                       code="round_required", next_call=_resolving(args, "round_required"))
-    try:
-        brief = _alignment_brief(raw_brief)
-    except BriefRefused as exc:
-        return failed(EXIT_UNREADABLE, "fit_brief_malformed", exc.detail, code="fit_brief_malformed",
-                      evidence={"field": exc.field, **exc.failed},
-                      next_call=((TUNE, "fit", "alignment", *_again(args)), "prints the default brief, every field filled"))
+    brief = _alignment_brief(raw_brief)
     round_id = Path(args.round).name
     inputs = round_inputs(Path(args.round))
     sources = prescription_sources(inputs, set_id=args.set)
@@ -419,7 +410,7 @@ def _fit_alignment(args: argparse.Namespace, raw_brief: Any) -> int:
     # Before the base: a round with no fit refuses with the measurement to make, whatever the base.
     if timing_numbers(any_row := commissioning_alignment(rows), saved)["fit"] is None:
         return no_fit(any_row)
-    base, _ = _document_base({"base": args.base} if args.base else {}, Path(args.root) if args.root else None)
+    base = _args_base(args)
     row = commissioning_alignment(rows, base.fingerprint)
     numbers = timing_numbers(row, saved)
     if (fit := numbers["fit"]) is None:
@@ -454,15 +445,14 @@ def _fit_alignment(args: argparse.Namespace, raw_brief: Any) -> int:
         follow = [_next("plan", *timing_measurement(manifest),
                         why="the margin is inside the spread; one more run at the mark can settle it"), pin]
     fields: dict[str, Any] = {
-        "stage": "alignment", "brief": brief, "alignment": section, "source": source,
+        "brief": brief, "alignment": section, "source": source,
         **{key: numbers[key] for key in ("roles", "fit", "saved", "difference_us")}, "held": held,
         "advisories": (candidate.analysis["evidence"]["prescriptions"].get("alignment") or {}).get("advisories", []),
         "next": follow,
     }
     if args.detail:
         fields["repeats"] = (row or {}).get("repeat_fits")
-    return answer("fit", schema=ANSWER_SCHEMAS["fit"], subject={"round_id": round_id}, out=out, line="",
-                  parameters={"stage": "alignment", "detail": args.detail}, **fields, **written)
+    return _answer_fit(args, fields, out, written)
 
 
 #: A round that holds no bass take whose curve fits a corner, under a brief that names no source of its own.
@@ -493,44 +483,34 @@ def _box_lead(args: argparse.Namespace) -> list[NextCall]:
 
 
 def _fit_bass(args: argparse.Namespace, raw_brief: Any) -> int:
-    def malformed(exc: BriefRefused) -> int:
-        return failed(EXIT_UNREADABLE, "fit_brief_malformed", exc.detail, code="fit_brief_malformed",
-                      evidence={"field": exc.field, **exc.failed},
-                      next_call=((TUNE, "fit", "bass", *_again(args)), "the price list: the source and each target's cost"))
-
     if not args.round:
         return failed(EXIT_REFUSED, "round_required", "the bass fit reads a bass round; name one",
                       code="round_required", next_call=_resolving(args, "round_required"))
-    try:
-        brief = bass_brief(raw_brief)
-    except BriefRefused as exc:
-        return malformed(exc)
+    brief = bass_brief(raw_brief)
     inputs = round_inputs(Path(args.round))
     enclosures = bass_enclosures(read_json_mapping(inputs.design_draft_path) or {} if inputs.design_draft_path else {})
     try:
         facts = round_facts(banked_packet(inputs), banked_at=None, stage=PURPOSE_BASS, enclosures=enclosures)["facts"]
     except StageNotHeld:
         facts = {"takes": [], "alignment": {}}
-    try:
-        source = bass_source(brief["source"], [(take["take"], take["fit"]) for take in facts["takes"]
-                                               if "source_q" in take["fit"]])
-    except BriefRefused as exc:
-        return malformed(exc)
+    source = bass_source(brief["source"], [(take["take"], take["fit"]) for take in facts["takes"]
+                                           if "source_q" in take["fit"]])
+    unfitted = {take["take"]: take["fit"] for take in facts["takes"] if "source_q" not in take["fit"]}
     if source is None:
         return failed(EXIT_REFUSED, NO_BASS_FIT, "this round holds no bass take whose curve fits a corner",
-                      code=NO_BASS_FIT, evidence={"takes": len(facts["takes"])}, next_call=_box_lead(args))
+                      code=NO_BASS_FIT, evidence={"takes": len(facts["takes"]), "unfitted": unfitted}, next_call=_box_lead(args))
     spread = {key: value for key, value in facts["alignment"].get("spread", {}).items() if key != "n_fits"}
-    if source["from"] == "median" and spread:
-        source["spread"] = spread
+    if source["from"] == "median":
+        source.update({key: value for key, value in (("spread", spread), ("unfitted", unfitted)) if value})
     needs = [key for key in BASS_CHOICES if key not in brief]
     try:
         table, stopped = bass_ladder(source, brief)
         proposed = bass_section(source, brief) if "target_hz" in brief else None
         cost = bass_cost(proposed) if proposed else None
-    except BassRefused as exc:
+    except DynamicBassDescriptorError as exc:
         lead = (_box_lead(args) if str(exc.breach.get("at", "")).startswith("linkwitz_transform.source")
                 else ((TUNE, "fit", "bass", *_again(args)), "the price list: the targets this source allows"))
-        return failed(EXIT_REFUSED, exc.reason, str(exc), code=exc.reason,
+        return failed(EXIT_REFUSED, exc.code, str(exc), code=exc.code,
                       evidence={"section": "bass", "field": exc.field, **exc.breach}, next_call=lead)
     on = [*_on(args, {}), *(("--root", args.root) if args.root else ())]
     advisories = sealed_advisories(enclosures)
@@ -551,7 +531,7 @@ def _fit_bass(args: argparse.Namespace, raw_brief: Any) -> int:
                                                   ("delta_highpass_hz", BASS_BRIEF["delta_highpass_hz"][1].source))
                     if key not in brief}
     else:
-        base, _ = _document_base({"base": args.base} if args.base else {}, Path(args.root) if args.root else None)
+        base = _args_base(args)
         held = _held(args)
         # The rear stage the written document composes: its own section, else the base's (ADR-0480).
         kept = held["sections"] if held is not None else {}
@@ -574,14 +554,13 @@ def _fit_bass(args: argparse.Namespace, raw_brief: Any) -> int:
         follow = (_judge(out, on) if out else
                   [_next("fit", "bass", *_again(args), "--brief", _compact(raw_brief), "--out", "<document.json>",
                          why="write the fitted document, then check it")])
-    fields: dict[str, Any] = {"stage": "bass", "brief": brief, "source": source, "bass": section, "cost": cost,
+    fields: dict[str, Any] = {"brief": brief, "source": source, "bass": section, "cost": cost,
                               "rear_excess": excess,
                               "table": {"columns": ["target_hz", "reserve_db"], "rows": table,
                                         **({"stopped": stopped} if stopped else {})},
                               "advisories": advisories, **({"needs": needs, "optional": optional} if needs else {}),
                               "next": follow}
-    return answer("fit", schema=ANSWER_SCHEMAS["fit"], subject={"round_id": Path(args.round).name}, out=out, line=line,
-                  parameters={"stage": "bass"}, **fields, **written)
+    return _answer_fit(args, fields, out, written, line=line)
 
 
 #: The topology brief, one row per key: (key, shape, default).
@@ -705,7 +684,7 @@ def _fit_topology(args: argparse.Namespace, raw_brief: Any) -> int:
         return failed(EXIT_REFUSED, "round_required", "the corner table reads a speaker round; name one",
                       code="round_required", next_call=_resolving(args, "round_required"))
     inputs = round_inputs(Path(args.round))
-    base, _ = _document_base({"base": args.base} if args.base else {}, Path(args.root) if args.root else None)
+    base = _args_base(args)
     sources = prescription_sources(inputs, set_id=args.set)
     contract = section_contract(base_contracts(sources, base, (SECTION_PROGRAMS["topology"],)), "topology")
     if not is_available(contract):
@@ -714,12 +693,8 @@ def _fit_topology(args: argparse.Namespace, raw_brief: Any) -> int:
                       evidence=contract.get("detail"), next_call=_resolving(args, reason))
     bounds, ceiling = contract["bounds"], contract[ADVISORY_THRESHOLDS_KEY]["fc_ceiling_hz"]
     band_low = contract[ADVISORY_THRESHOLDS_KEY]["tweeter_band_low_hz"]
-    table_call = ((TUNE, "fit", "topology", *_again(args)), "the table: each corner from the floor to the ceiling")
-    try:
-        brief = _topology_brief(raw_brief, bounds["supported_orders"])
-    except BriefRefused as exc:
-        return failed(EXIT_UNREADABLE, "fit_brief_malformed", exc.detail, code="fit_brief_malformed",
-                      evidence={"field": exc.field, **exc.failed}, next_call=table_call)
+    table_call = ((TUNE, "fit", "topology", *_again(args)), _TABLE_WHY)
+    brief = _topology_brief(raw_brief, bounds["supported_orders"])
     manifest = with_records(inputs.session_dir, read_run_manifest(inputs))
     set_id = named_set_id(inputs, args.set) if args.set else None
     try:
@@ -793,7 +768,7 @@ def _fit_topology(args: argparse.Namespace, raw_brief: Any) -> int:
     advisories += lacks
     base_c = tune_crossover(pair.freqs_hz, presets[corner])
     fields: dict[str, Any] = {
-        "stage": "topology", "brief": brief, "take": chosen["take_id"], "base": corner._asdict(),
+        "brief": brief, "take": chosen["take_id"], "base": corner._asdict(),
         "measured_at": measured._asdict(), "floor_hz": bounds["fc_floor_hz"], "ceiling_hz": ceiling_hz,
         **({"tweeter_band_low_hz": band_low} if band_low is not None and band_low > bounds["fc_floor_hz"] else {}),
         "supported_orders": bounds["supported_orders"],
@@ -806,8 +781,7 @@ def _fit_topology(args: argparse.Namespace, raw_brief: Any) -> int:
             for figures in (corner_row(pair, measured_c, base_c, row, tune_crossover(pair.freqs_hz, preset), timing,
                                        tunes.get(row), anchor_us),)]},
         "topology": section, "advisories": advisories, **({} if section else {"needs": ["fc_hz"]}), "next": follow}
-    return answer("fit", schema=ANSWER_SCHEMAS["fit"], subject={"round_id": Path(args.round).name}, out=out, line="",
-                  parameters={"stage": "topology"}, **fields, **written)
+    return _answer_fit(args, fields, out, written)
 
 
 def _fit_rear(args: argparse.Namespace, raw_brief: Any) -> int:
@@ -823,19 +797,14 @@ def _fit_rear(args: argparse.Namespace, raw_brief: Any) -> int:
     measured, take_advice = (None, []) if not args.round else measured_cabinet(
         rear_document(inputs := round_inputs(Path(args.round)), manifest=read_run_manifest(inputs)),
         Path(args.round).name)
-    try:
-        recipe = rear_recipe(geometry, sides=sides, sample_rate=DEFAULT_SAMPLE_RATE, brief=raw_brief,
-                             measured=measured)
-    except BriefRefused as exc:
-        return failed(EXIT_UNREADABLE, "fit_brief_malformed", exc.detail, code="fit_brief_malformed",
-                      evidence={"field": exc.field, **exc.failed},
-                      next_call=((TUNE, "fit", "rear", *_again(args)), "the recipe from the declared cabinet alone"))
+    recipe = rear_recipe(geometry, sides=sides, sample_rate=DEFAULT_SAMPLE_RATE, brief=raw_brief,
+                         measured=measured)
     if not is_available(recipe):
         missing = recipe["detail"]["missing"]
         return failed(EXIT_REFUSED, recipe["reason"], f"declare {', '.join(missing)}: the recipe computes from them",
-                      code=recipe["reason"], evidence=recipe["detail"],
-                      next_call=(set_words(missing), "declares the cabinet; set keeps every other stored field"))
-    base, _ = _document_base({"base": args.base} if args.base else {}, Path(args.root) if args.root else None)
+                      code=recipe["reason"], evidence=recipe["detail"], person=CABINET_SET.person,
+                      next_call=(geometry_set_words(missing), "declares the cabinet; set keeps every other stored field"))
+    base = _args_base(args)
     basis = recipe["basis"]
     document = _fit_document(args, "rear", raw_brief or {}, {"rear_calibration": recipe})
     candidate = judge_prescription_document(document, base=base, evidence=_document_evidence(args, document, None))
@@ -844,7 +813,7 @@ def _fit_rear(args: argparse.Namespace, raw_brief: Any) -> int:
     delay_ms = recipe["rear"]["cancellation"]["delay_ms"]
     root = ("--root", args.root) if args.root else ()
     fields: dict[str, Any] = {
-        "stage": "rear", "sides": sides,
+        "sides": sides,
         "brief": {key: {"value": basis[key], "from": "brief" if key in basis["overridden"]
                         else f"measured, round {measured.round_id}" if measured and key in basis["measured"]["used"]
                         else source}
@@ -861,9 +830,7 @@ def _fit_rear(args: argparse.Namespace, raw_brief: Any) -> int:
                  [_next("fit", "rear", *_again(args), *(("--brief", args.brief) if args.brief else ()),
                         "--out", "<document.json>", why="write the fitted document, then check it")]),
     }
-    return answer("fit", schema=ANSWER_SCHEMAS["fit"], subject={"round_id": Path(args.round).name} if args.round else {},
-                  out=out, line="", parameters={"stage": "rear"},
-                  **fields, **written)
+    return _answer_fit(args, fields, out, written)
 
 
 #: Each stage's fitter, by the stage it fits; a stage adds its brief reader and fitter here, never a
@@ -873,6 +840,13 @@ STAGES: dict[str, Callable[[argparse.Namespace, Any], int]] = {"room": _fit_room
                                                                "topology": _fit_topology, "rear": _fit_rear}
 
 
+_DEFAULT_BRIEF_WHY = "prints the default brief, every field filled"
+_TABLE_WHY = "the table: each corner from the floor to the ceiling"
+#: What a stage's call with no brief prints, where that is not the default brief.
+_BRIEF_WHY = {"bass": "the price list: the source and each target's cost", "topology": _TABLE_WHY,
+              "rear": "the recipe from the declared cabinet alone"}
+
+
 def _cmd_fit(args: argparse.Namespace) -> int:
     try:
         try:
@@ -880,8 +854,12 @@ def _cmd_fit(args: argparse.Namespace) -> int:
         except (OSError, ValueError) as exc:
             return failed(EXIT_UNREADABLE, "fit_brief_malformed", f"--brief is not readable JSON: {exc}",
                           code="fit_brief_malformed", evidence={"field": "brief"},
-                          next_call=((TUNE, "fit", args.stage, *_again(args)), "prints the default brief, every field filled"))
+                          next_call=((TUNE, "fit", args.stage, *_again(args)), _DEFAULT_BRIEF_WHY))
         return STAGES[args.stage](args, raw_brief)
+    except BriefRefused as exc:
+        return failed(EXIT_UNREADABLE, "fit_brief_malformed", exc.detail, code="fit_brief_malformed",
+                      evidence={"field": exc.field, **exc.failed},
+                      next_call=((TUNE, "fit", args.stage, *_again(args)), _BRIEF_WHY.get(args.stage, _DEFAULT_BRIEF_WHY)))
     except PrescriptionDocumentRefused as exc:
         return _document_failure(args, exc)
     except RoomPrescriptionRefused as exc:

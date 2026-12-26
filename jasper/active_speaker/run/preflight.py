@@ -76,7 +76,6 @@ def mover_unavailable_issue(program: str) -> PreflightIssue:
 class PreflightFacts:
     candidates: Mapping[str, MeasuredCrossoverCandidate | PreflightIssue]
     mic_present: bool
-    mic_identified: bool
     mic_sensitivity: MicSensitivity | None
     commissioning_stop_db_spl: float | None
     mover: str
@@ -227,8 +226,6 @@ def preflight(plan: AngleCaptureRequest, facts: PreflightFacts) -> PreflightRepo
 
     if not facts.mic_present:
         add_known("wired_mic_missing", {})
-    elif not facts.mic_identified:
-        add_known("measurement_mic_unidentified", {})
     # An absent microphone is the one blocker it causes: its sensitivity is read off the device plugged in.
     if facts.mic_present and facts.mic_sensitivity is None:
         add_known("measure_spl_calibration_required", {})

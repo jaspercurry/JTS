@@ -6,7 +6,6 @@
 
 import os
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -152,7 +151,7 @@ def _camilla_controller(monkeypatch, *, volume, clipped):
         async def close(self):
             pass
 
-    monkeypatch.setattr(audio_runtime_camilla, "CamillaController", Controller)
+    monkeypatch.setattr("jasper.camilla.client.CamillaController", Controller)
     return constructed
 
 
@@ -175,9 +174,8 @@ async def test_check_camilla_websocket_verdicts(
     monkeypatch, volume, clipped, status, reason
 ):
     constructed = _camilla_controller(monkeypatch, volume=volume, clipped=clipped)
-    cfg = SimpleNamespace(camilla_host="127.0.0.1", camilla_port=1234)
 
-    result = await audio_runtime_camilla.check_camilla_websocket(cfg)
+    result = await audio_runtime_camilla.check_camilla_websocket()
 
     assert result.status == status
     assert result.reason == reason

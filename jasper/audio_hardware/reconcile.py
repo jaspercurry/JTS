@@ -52,6 +52,7 @@ from jasper.platform.env_load import BASE_ENV_PATH, FANIN_ENV_PATH, OUTPUTD_ENV_
 from jasper.platform.log_event import log_event
 from jasper.platform.logging_setup import configure_logging
 from jasper.platform.paths import (
+    I2S_HAT_REBOOT_REQUIRED_PATH,
     OUTPUT_TOPOLOGY_PATH as DEFAULT_TOPOLOGY_PATH,
     camilla_statefile,
     crossover_statefile,
@@ -63,6 +64,7 @@ from jasper.output.classify import (
 )
 from jasper.platform.shell_env import render_shell_assignments
 from jasper.identity.install_profile import INSTALL_PROFILE_FILE
+from jasper.output.topology_store import load_output_topology_strict
 
 logger = logging.getLogger(__name__)
 
@@ -133,7 +135,7 @@ class Pass:
         self.i2s_hat_intent_file = str(i2s_hat_intent_path())
         self.i2s_hat_reboot_required_path = (
             env.get("JASPER_I2S_HAT_REBOOT_REQUIRED_PATH")
-            or "/run/jasper-output-hardware/i2s-hat-reboot-required"
+            or I2S_HAT_REBOOT_REQUIRED_PATH
         )
         self.install_profile_file = (
             env.get("JASPER_INSTALL_PROFILE_FILE") or str(INSTALL_PROFILE_FILE)
@@ -199,7 +201,7 @@ class Pass:
 
         A refused lock writes NOTHING, and the callers' ``changed`` idiom would
         read that as "changed" and restart jasper-outputd onto the old
-        lane/PCM/format. A write that did not happen fails the pass instead.
+        lane/format. A write that did not happen fails the pass instead.
         """
         try:
             # An emptied file is published as ZERO BYTES, never unlinked.
@@ -233,9 +235,6 @@ class Pass:
         if not self._topology_read:
             self._topology_read = True
             try:
-                # lazy: import cost (ADR-0226).
-                from jasper.output.topology_store import load_output_topology_strict  # lazy: topology parse cost
-
                 self._topology = load_output_topology_strict(
                     self.output_topology_path
                 )
@@ -245,19 +244,16 @@ class Pass:
                 self._topology = None
         return self._topology
 
-    def active_graph_status(self, cap_channels: int) -> tuple[bool, Any]:
+    def active_graph_status(self, cap_channels: int) -> tuple[bool, str]:
         """The active-graph cutover gate, from the DRIVEN width, not the DAC's
         full channel count.
 
         ``cap_channels`` is the resolved profile's active-lane cap. Success is
-        ``(True, (width, endpoint_device))``: the width the config drives
-        (2..cap) and its accepted endpoint, both from ONE classification of one
-        graph. Otherwise ``(False, reason)`` and every caller fails closed.
+        ``(True, width)``: the width the config drives (2..cap). Otherwise
+        ``(False, reason)`` and every caller fails closed.
         """
         try:
-            from jasper.route.outputd_lane import (  # lazy: graph proof import cost on active-endpoint paths
-                outputd_active_lane_decision,
-            )
+            from jasper.route.outputd_lane import outputd_active_lane_decision  # lazy: import cost (ADR-0226)
 
             decision = outputd_active_lane_decision(
                 cap_channels,
@@ -278,7 +274,7 @@ class Pass:
             )
         if not decision.ok:
             return False, decision.reason
-        return True, (str(decision.width), decision.endpoint_device or "")
+        return True, str(decision.width)
 
     # -- the pass -----------------------------------------------------------
 

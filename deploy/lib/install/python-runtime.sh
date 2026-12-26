@@ -7,6 +7,16 @@
 # Python runtime install steps. They assume install.sh's globals and
 # `set -euo pipefail`.
 
+# The source packages build with this setuptools: a build in isolation downloads
+# the newest one.
+PYTHON_BUILD_TOOLS=(pip==26.1.2 wheel==0.47.0 setuptools==84.2.1)
+# Not in uv.lock: openwakeword requires tflite-runtime, which has no Python
+# 3.13 wheel. The lock's openwakeword-onnx group has the deps it does use.
+OPENWAKEWORD_REQUIREMENT="openwakeword==0.6.0"
+# An installed wheel is never read from the cache again, and the cache is as big
+# as the venv.
+export PIP_NO_CACHE_DIR=1
+
 seed_speaker_name_env() {
     # The /speaker wizard owns this file after the first install: an existing
     # path stays byte for byte. It runs before install_renderers, which renders
@@ -145,47 +155,38 @@ require_python_requirements() {
     return 1
 }
 
-# See ADR-0252. This IS the dependency install — the editable install after
-# the publish takes --no-deps.
-install_staged_dependencies() {
-    local requirements key venv="${INSTALL_DIR}/.venv"
-    requirements="$(python_requirements_file "$1")"
-    key="$(sha256sum <"${requirements}" | cut -d' ' -f1)"
-    artifact_is_current "${venv}/pyvenv.cfg" "${key}" || park_units_before_build
-    "${venv}/bin/pip" install --require-hashes --no-deps -r "${requirements}"
-    stamp_artifact "${venv}/pyvenv.cfg" "${key}"
+# What the venv is made from, and the names in it: when a package, a console
+# script or the interpreter is gone, the key changes and pip runs again. The
+# source tree is not an input, because the editable install only points at it.
+python_env_key() {
+    local venv="${INSTALL_DIR}/.venv"
+    {
+        printf '%s\n' "$1" "${PYTHON_BUILD_TOOLS[@]}" "${OPENWAKEWORD_REQUIREMENT}"
+        cat "$(python_requirements_file "$1")" "${REPO_DIR}/pyproject.toml"
+        readlink -f "${venv}/bin/python3" || true
+        # An import can add __pycache__.
+        { LC_ALL=C ls "${venv}/bin" "${venv}"/lib/python3*/site-packages 2>/dev/null || true; } \
+            | sed '/^__pycache__$/d'
+    } | sha256sum | cut -d' ' -f1
 }
 
-install_jasper() {
-    install -d -m 0755 "${INSTALL_DIR}"
-    ensure_state_dir
-    install -d -m 0755 "${ENV_DIR}"
-
-    # Main re-narrows both compartments after the last step that writes them.
-    ensure_secrets_dir
-    ensure_intsecrets_dir
-
-    local extra=full
-    stage_install_tree
-    copy_install_sources
-
-    if [[ ! -d "${INSTALL_DIR}/.venv" ]]; then
-        python3 -m venv "${INSTALL_DIR}/.venv"
+# See ADR-0252. This IS the dependency install: the editable install after the
+# publish takes --no-deps.
+install_staged_dependencies() {
+    local profile="$1" venv="${INSTALL_DIR}/.venv"
+    park_units_before_build
+    # First, so that an install that stops halfway leaves no stamp.
+    rm -f "${venv}/pyvenv.cfg.jts-key"
+    "${venv}/bin/pip" --version >/dev/null 2>&1 || python3 -m venv "${venv}"
+    "${venv}/bin/pip" install --upgrade "${PYTHON_BUILD_TOOLS[@]}"
+    if [[ "${profile}" == full ]]; then
+        "${venv}/bin/pip" install --no-deps "${OPENWAKEWORD_REQUIREMENT}"
     fi
-    "${INSTALL_DIR}/.venv/bin/pip" install --upgrade pip==26.1.2 wheel==0.47.0
+    "${venv}/bin/pip" install --require-hashes --no-deps --no-build-isolation \
+        -r "$(python_requirements_file "${profile}")"
+}
 
-    # Not in uv.lock: openwakeword requires tflite-runtime, which has no Python
-    # 3.13 wheel. The lock's openwakeword-onnx group has the deps it does use.
-    "${INSTALL_DIR}/.venv/bin/pip" install --no-deps openwakeword==0.6.0
-
-    install_staged_dependencies "${extra}"
-    publish_staged_install_tree
-    "${INSTALL_DIR}/.venv/bin/pip" install --no-deps -e "${INSTALL_DIR}[${extra}]"
-
-    stage_openwakeword_assets
-    stage_wake_models
-    seed_default_wake_model_env
-
+_seed_full_env() {
     if [[ ! -f "${ENV_DIR}/jasper.env" ]]; then
         # A PortAudio device-name substring, not an ALSA pcm. The square mic's
         # card is "Array", the Flex linear one is "L16K6Ch".
@@ -212,30 +213,12 @@ install_jasper() {
             JASPER_AUDIO_DAC_ID "${OUTPUT_DAC_ID}" 0640 0750
         echo "  audio DAC id: ${OUTPUT_DAC_ID}"
     fi
-    render_voice_provider_ids_manifest
 }
 
-install_streambox_jasper() {
-    install -d -m 0755 "${INSTALL_DIR}"
-    ensure_state_dir
-    install -d -m 0755 "${ENV_DIR}"
-
-    local extra=streambox
-    stage_install_tree
-    copy_install_sources
-
-    if [[ ! -d "${INSTALL_DIR}/.venv" ]]; then
-        python3 -m venv "${INSTALL_DIR}/.venv"
-    fi
-    "${INSTALL_DIR}/.venv/bin/pip" install --upgrade pip==26.1.2 wheel==0.47.0
-    install_staged_dependencies "${extra}"
-    publish_staged_install_tree
-    "${INSTALL_DIR}/.venv/bin/pip" install --no-deps -e "${INSTALL_DIR}[${extra}]"
-
-    local hostname_value="${JASPER_HOSTNAME:-$(hostname).local}"
+_seed_streambox_env() {
     if [[ ! -f "${ENV_DIR}/jasper.env" ]]; then
         cat > "${ENV_DIR}/jasper.env" <<EOF
-JASPER_HOSTNAME=${hostname_value}
+JASPER_HOSTNAME=${JASPER_HOSTNAME:-$(hostname).local}
 JASPER_INSTALL_PROFILE=streambox
 EOF
         chmod 0640 "${ENV_DIR}/jasper.env"
@@ -244,5 +227,43 @@ EOF
         jasper_env_file_set "${ENV_DIR}/jasper.env" \
             JASPER_INSTALL_PROFILE streambox 0640 0750
         echo "  streambox env: refreshed streambox defaults"
+    fi
+}
+
+install_jasper() {
+    local profile="$1"
+    install -d -m 0755 "${INSTALL_DIR}"
+    ensure_state_dir
+    install -d -m 0755 "${ENV_DIR}"
+
+    # Main re-narrows both compartments after the last step that writes them.
+    ensure_secrets_dir
+    ensure_intsecrets_dir
+
+    stage_install_tree
+    copy_install_sources
+
+    local venv="${INSTALL_DIR}/.venv" current=1
+    artifact_is_current "${venv}/pyvenv.cfg" "$(python_env_key "${profile}")" || current=0
+    if (( current )); then
+        echo "  Python packages: the lock and the venv are unchanged; no pip run"
+        publish_staged_install_tree
+    else
+        install_staged_dependencies "${profile}"
+        publish_staged_install_tree
+        "${venv}/bin/pip" install --no-deps --no-build-isolation -e "${INSTALL_DIR}[${profile}]"
+        # Before the stamp, which holds the names in the venv.
+        retire_python_packages
+        stamp_artifact "${venv}/pyvenv.cfg" "$(python_env_key "${profile}")"
+    fi
+
+    if [[ "${profile}" == full ]]; then
+        stage_openwakeword_assets
+        stage_wake_models
+        seed_default_wake_model_env
+        _seed_full_env
+        render_voice_provider_ids_manifest
+    else
+        _seed_streambox_env
     fi
 }

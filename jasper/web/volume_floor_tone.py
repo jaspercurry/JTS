@@ -4,10 +4,10 @@
 
 """Held reference tone for the /sound/output/ volume-floor audition.
 
-Owns the tone's process, its COMMISSIONING claim on the main fader, the DSP
-writer lock that announces it to other processes, and the session that
-arbitrates them. The sound page's two routes drive that session directly,
-handing it their own CamillaDSP factory.
+One coroutine holds the DSP writer lock that announces the tone to other
+processes, a COMMISSIONING claim on the main fader, and the player. A tone
+outlives its request, so the sound page's two routes reach the session through
+``correction_runtime.run_async``. See ADR-0368.
 """
 
 from __future__ import annotations
@@ -17,24 +17,24 @@ import logging
 import math
 import os
 import subprocess
-import threading
 import time
 import uuid
-from contextlib import AbstractAsyncContextManager
+from collections.abc import AsyncIterator
+from contextlib import AbstractContextManager, AsyncExitStack, asynccontextmanager
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Literal
 
 from jasper.audio_measurement.stimulus.playback_lane import (
     CORRECTION_TONE_DIR,
     popen_correction_play,
 )
-from jasper.camilla.apply import DEFAULT_DSP_WRITER_LOCK_TIMEOUT_S, dsp_writer_lock
+from jasper.camilla import apply as dsp_apply
 from jasper.platform.log_event import log_event
-from jasper.platform.paths import CANONICAL_CAMILLA_CONFIG_DIR
 from jasper.sound.settings import SoundSettings, load_sound_settings
 from jasper.volume.volume_carrier import write_main_mute
 from jasper.volume.volume_curve import percent_to_db
-from jasper.camilla.volume_owner import ClaimKind, VolumeClaimHandle, holding, volume_owner
+from jasper.camilla.volume_owner import ClaimKind, VolumeClaimHandle, volume_owner
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +44,8 @@ VOLUME_FLOOR_TONE_CHUNK_DURATION_S = 8.0
 VOLUME_FLOOR_TONE_SEGMENT_DURATION_S = 0.75
 VOLUME_FLOOR_TONE_MAX_DURATION_S = 10 * 60.0
 VOLUME_FLOOR_TONE_SAMPLE_RATE = 48000
-VOLUME_FLOOR_TONE_STARTUP_CHECK_S = 0.08
+# A player that lives this long has opened the device, so the tone has started.
+VOLUME_FLOOR_TONE_POLL_S = 0.08
 
 
 def _volume_floor_tone_wav_path() -> Path:
@@ -136,190 +137,29 @@ def terminate_process(
         pass
 
 
-class _LoopingVolumeFloorTone:
-    """Small `aplay` loop independent of per-request asyncio loops."""
-
-    def __init__(
-        self,
-        wav_path: str | Path,
-        *,
-        on_finish: Callable[[Any, str], None] | None = None,
-        max_duration_s: float = VOLUME_FLOOR_TONE_MAX_DURATION_S,
-    ) -> None:
-        self._wav_path = Path(wav_path)
-        self._max_duration_s = max_duration_s
-        self._on_finish = on_finish
-        self._stop = threading.Event()
-        self._proc_lock = threading.Lock()
-        self._error_lock = threading.Lock()
-        self._proc: subprocess.Popen | None = None
-        self._error: str | None = None
-        self._thread = threading.Thread(
-            target=self._run,
-            name="jts-volume-floor-tone",
-            daemon=True,
-        )
-
-    def start(self) -> None:
-        self._thread.start()
-
-    def stop(self) -> None:
-        self._stop.set()
-        self._terminate_current()
-        # A thread not started yet has nothing to join, and the event keeps it
-        # from playing when it does start.
-        if self._thread.is_alive() and threading.current_thread() is not self._thread:
-            self._thread.join(timeout=2.0)
-
-    @property
-    def error(self) -> str | None:
-        with self._error_lock:
-            return self._error
-
-    @property
-    def running(self) -> bool:
-        return self._thread.is_alive() and not self._stop.is_set() and not self.error
-
-    def _set_error(self, message: str) -> None:
-        with self._error_lock:
-            self._error = message
-
-    def _terminate_current(self) -> None:
-        with self._proc_lock:
-            proc = self._proc
-        terminate_process(proc)
-
-    def _run(self) -> None:
-        deadline = time.monotonic() + self._max_duration_s
-        finish_reason = ""
+@asynccontextmanager
+async def _announced(
+    idle_hold: Callable[[str], AbstractContextManager[Any]],
+) -> AsyncIterator[None]:
+    """Hold the DSP writer lock, or raise ``RuntimeError``: never play unannounced.
+    The process that must restore the fader stays up as long."""
+    config_dir = dsp_apply.CANONICAL_DSP_WRITER_LOCK_PATH.parent
+    if not config_dir.is_dir():
+        raise RuntimeError(f"CamillaDSP's config directory {config_dir} is missing")
+    async with AsyncExitStack() as stack:
+        stack.enter_context(idle_hold("volume floor tone"))
         try:
-            while not self._stop.is_set():
-                if time.monotonic() >= deadline:
-                    finish_reason = "timeout"
-                    self._set_error("volume floor tone safety timeout")
-                    break
-                try:
-                    proc = popen_correction_play(
-                        self._wav_path,
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL,
-                    )
-                except OSError as exc:
-                    finish_reason = "error"
-                    self._set_error(str(exc))
-                    log_event(
-                        logger,
-                        "sound.volume_floor_tone",
-                        level=logging.ERROR,
-                        exc_info=True,
-                        action="play",
-                        result="error",
-                    )
-                    break
-
-                with self._proc_lock:
-                    self._proc = proc
-
-                rc: int | None = None
-                while True:
-                    rc = proc.poll()
-                    if rc is not None:
-                        break
-                    if self._stop.is_set() or time.monotonic() >= deadline:
-                        self._terminate_current()
-                        break
-                    time.sleep(0.05)
-
-                with self._proc_lock:
-                    if self._proc is proc:
-                        self._proc = None
-
-                if self._stop.is_set():
-                    finish_reason = "stopped"
-                    break
-                if rc not in (0, None):
-                    finish_reason = "error"
-                    self._set_error(f"aplay exited with rc={rc}")
-                    log_event(
-                        logger,
-                        "sound.volume_floor_tone",
-                        level=logging.WARNING,
-                        action="play",
-                        result="error",
-                        rc=rc,
-                    )
-                    break
-                # Natural EOF of the short cached WAV: immediately loop it. A
-                # deadline reached mid-WAV lands on the check at the top.
-        finally:
-            if finish_reason in {"error", "timeout"} and self._on_finish:
-                self._on_finish(self, finish_reason)
-
-
-class _WriterLockHold:
-    """The DSP writer lock, admitted like any writer's and held for one
-    audition on a daemon thread of its own.
-
-    Each /sound request runs its own ``asyncio.run``, which closes the async
-    generators it started as it returns, so a hold entered in the start request
-    would end with it. The kernel drops the flock if jasper-web dies. See
-    ADR-0368.
-
-    Pair every hold with :meth:`release`, whatever :meth:`take` did: the thread
-    can still win the lock after a cancelled take has left.
-    """
-
-    def __init__(self, config_dir: Path) -> None:
-        self._config_dir = config_dir
-        self._held = False
-        self._refusal: BaseException | None = None
-        self._settled = threading.Event()
-        self._let_go = threading.Event()
-        self._thread = threading.Thread(
-            target=self._run, name="jts-volume-floor-lock", daemon=True,
-        )
-
-    async def take(self) -> None:
-        """Hold the lock, or raise ``RuntimeError``: never play unannounced."""
-        if not self._config_dir.is_dir():
-            raise RuntimeError(
-                f"CamillaDSP's config directory {self._config_dir} is missing"
+            await stack.enter_async_context(
+                dsp_apply.dsp_writer_lock(source="volume_floor_tone")
             )
-        self._thread.start()
-        while not self._settled.is_set() and self._thread.is_alive():
-            await asyncio.sleep(0.02)
-        if not self._held:
+        except (OSError, ValueError) as exc:  # a lock timeout is an OSError
             raise RuntimeError(
                 "another change to the speaker's sound is in progress; try the "
                 "tone again when it finishes"
-                if isinstance(self._refusal, TimeoutError)
+                if isinstance(exc, TimeoutError)
                 else "the tone could not take the DSP writer lock"
-            ) from self._refusal
-
-    async def release(self) -> None:
-        """Let the lock go and wait until it is gone. Idempotent."""
-        self._let_go.set()
-        while self._thread.is_alive():
-            await asyncio.sleep(0.02)
-
-    def _run(self) -> None:
-        asyncio.run(self._hold())
-
-    async def _hold(self) -> None:
-        try:
-            async with dsp_writer_lock(
-                source="volume_floor_tone",
-                timeout_s=DEFAULT_DSP_WRITER_LOCK_TIMEOUT_S,
-            ):
-                self._held = True
-                self._settled.set()
-                # Blocks this thread's own loop, which runs nothing else while
-                # the lock is held.
-                self._let_go.wait()
-        except (OSError, ValueError) as exc:  # a lock timeout is an OSError
-            self._refusal = exc
-        finally:
-            self._settled.set()
+            ) from exc
+        yield
 
 
 async def _unmute(camilla: Any, *, context: str) -> None:
@@ -363,6 +203,17 @@ async def _release_floor_level(
     await owner.release(claim)
 
 
+async def _restore(
+    camilla: Any, claim: VolumeClaimHandle | None, household_db: float, muted: bool,
+) -> None:
+    if muted:
+        await write_main_mute(camilla, True, context="floor_tone_restore_mute")
+        await _release_floor_level(claim, household_db)
+    else:
+        await _release_floor_level(claim, household_db)
+        await write_main_mute(camilla, False, context="floor_tone_restore_unmute")
+
+
 def _payload(*, floor_db: float, status: str, active: bool) -> dict[str, Any]:
     return {
         "ok": True,
@@ -375,38 +226,44 @@ def _payload(*, floor_db: float, status: str, active: bool) -> dict[str, Any]:
     }
 
 
-class VolumeFloorToneSession:
-    def __init__(self) -> None:
-        self._lock = threading.RLock()
-        # A threading lock, not an asyncio one: the tone thread's
-        # _runner_finished restores under its own asyncio.run, so this is
-        # contended across two event loops.
-        self._camilla_op_lock = threading.Lock()
-        self._runner: Any | None = None
-        # The COMMISSIONING claim this audition holds on the main fader. The
-        # level it sits at moves with the slider, so the claim outlives it.
-        self._claim: VolumeClaimHandle | None = None
-        # Held from before the fader moves until the restore funnel has put it
-        # back. Tests replace the directory; there is no env/config override.
-        self._writer_lock_dir = CANONICAL_CAMILLA_CONFIG_DIR
-        self._writer_lock: _WriterLockHold | None = None
-        self._original_db: float | None = None
-        self._original_mute: bool | None = None
-        self._floor_db: float | None = None
-        self._camilla_factory: Callable[[], Any] | None = None
-        self._starting = False
-        self._cancel_start = False
-        self._generation = 0
+def _playing(*, action: str, status: str, floor_db: float) -> dict[str, Any]:
+    log_event(
+        logger,
+        "sound.volume_floor_tone",
+        action=action,
+        floor_db=f"{floor_db:.1f}",
+        result="ok",
+    )
+    return _payload(floor_db=floor_db, status=status, active=True)
 
-    def _camilla_op(self) -> AbstractAsyncContextManager[None]:
-        return holding(self._camilla_op_lock)
+
+@dataclass
+class _Audition:
+    """One tone, from its start request until its restore is done."""
+
+    floor_db: float
+    # "ending" is final. Whatever ends the tone sets it, a stop included.
+    state: Literal["starting", "playing", "ending"] = "starting"
+    error: str = ""
+    camilla: Any = None
+    claim: VolumeClaimHandle | None = None
+    task: asyncio.Task[None] = field(init=False)
+
+
+class VolumeFloorToneSession:
+    """At most one tone. Every call must run on one long-lived event loop."""
+
+    def __init__(self) -> None:
+        self._audition: _Audition | None = None
+        # Stops so far: one must also reach a start that waits for the last restore.
+        # See ADR-0368.
+        self._stops = 0
+        # Keeps the CamillaDSP writes of an update apart from those of the restore.
+        self._camilla_op = asyncio.Lock()
 
     async def start_or_update(
-        self,
-        raw: dict[str, Any],
-        *,
-        camilla_factory: Callable[[], Any],
-        runner_factory: Callable[..., Any] | None = None,
+        self, raw: dict[str, Any], *, camilla_factory: Callable[[], Any],
+        idle_hold: Callable[[str], AbstractContextManager[Any]],
     ) -> dict[str, Any]:
         """Start or update a held tone at the proposed 1% volume floor.
 
@@ -419,205 +276,68 @@ class VolumeFloorToneSession:
             }
         )
         floor_db = settings.volume_floor_db
-        await self._stop_if_finished(camilla_factory=camilla_factory)
+        stops = self._stops
+        while (audition := self._audition) is not None:
+            if audition.state == "playing":
+                return await self._update(audition, floor_db)
+            await asyncio.sleep(VOLUME_FLOOR_TONE_POLL_S)
+            if self._stops != stops:
+                return _payload(floor_db=floor_db, status="stopped", active=False)
 
-        runner_factory = runner_factory or _LoopingVolumeFloorTone
-        started_runner: Any | None = None
-        runner: Any | None
-        generation: int
-        action: str
-        while True:
-            with self._lock:
-                if self._runner is not None:
-                    runner = self._runner
-                    generation = self._generation
-                    action = "update"
-                    break
-                if not self._starting:
-                    self._starting = True
-                    self._cancel_start = False
-                    runner = None
-                    generation = self._generation
-                    action = "start"
-                    break
-            await asyncio.sleep(0.02)
+        audition = self._audition = _Audition(floor_db)
+        task = audition.task = asyncio.create_task(
+            self._hold(audition, camilla_factory, idle_hold),
+        )
+        try:
+            while audition.state != "playing" and not task.done():
+                await asyncio.sleep(VOLUME_FLOOR_TONE_POLL_S)
+        except asyncio.CancelledError:
+            audition.state = "ending"
+            await asyncio.wait({task})
+            raise
+        if not task.done():
+            return _playing(action="start", status="started", floor_db=floor_db)
+        task.result()
+        if audition.error:
+            raise RuntimeError(audition.error)
+        return _payload(floor_db=floor_db, status="stopped", active=False)
 
-        if action == "start":
-            original: tuple[float, bool] | None = None
-            hold = _WriterLockHold(self._writer_lock_dir)
-            # Cleared by the paths that settle this start themselves; any other
-            # exit, whatever it raises, restores and releases in the finally.
-            unsettled = True
-            try:
-                # Outside the op lock: a cold cache imports numpy/scipy and
-                # synthesizes the WAV, which must not block a concurrent
-                # stop's restore.
-                runner = runner_factory(
-                    _volume_floor_tone_wav_path(),
-                    on_finish=self._runner_finished,
-                )
-                # Outside the op lock too: a previous tone's restore, which
-                # needs it, is what releases the lock this may wait for.
-                await hold.take()
-                with self._lock:
-                    stopped = self._cancel_start
-                    if stopped:
-                        self._starting = self._cancel_start = False
-                if stopped:
-                    # A stop answered while this waited; nothing has moved.
-                    unsettled = False
-                    await hold.release()
-                    return _payload(floor_db=floor_db, status="stopped", active=False)
-                async with self._camilla_op():
-                    camilla = camilla_factory()
-                    original = await camilla.get_volume_and_mute(best_effort=True)
-                    if original is None:
-                        raise RuntimeError("CamillaDSP volume state is unavailable")
-                    self._writer_lock = hold
-                    self._claim = await _claim_floor_level(
-                        original[0], percent_to_db(1, floor_db=floor_db),
-                    )
-                    await _unmute(camilla, context="floor_tone_start_unmute")
-                    with self._lock:
-                        cancelled = self._cancel_start
-                        self._starting = False
-                        self._cancel_start = False
-                        if not cancelled:
-                            self._original_db, self._original_mute = original
-                            self._camilla_factory = camilla_factory
-                            self._runner = runner
-                            self._floor_db = floor_db
-                            self._generation += 1
-                    if cancelled:
-                        unsettled = False
-                        await self._restore_snapshot(
-                            camilla_factory=camilla_factory,
-                            original_db=original[0],
-                            original_mute=original[1],
-                        )
-                        return _payload(
-                            floor_db=floor_db, status="stopped", active=False,
-                        )
-                    try:
-                        runner.start()
-                        started_runner = runner
-                    finally:
-                        if started_runner is None:
-                            with self._lock:
-                                if self._runner is runner:
-                                    self._clear_active_locked()
-                                    self._generation += 1
-                            await self._restore_snapshot(
-                                camilla_factory=camilla_factory,
-                                original_db=original[0],
-                                original_mute=original[1],
-                            )
-                            original = None
-                unsettled = False
-            finally:
-                if unsettled:
-                    with self._lock:
-                        self._starting = False
-                        self._cancel_start = False
-                    try:
-                        # A CamillaDSP write like any other: retake the op lock.
-                        await self._restore_snapshot_locked(
-                            camilla_factory=camilla_factory,
-                            original_db=None if original is None else original[0],
-                            original_mute=(
-                                None if original is None else original[1]
-                            ),
-                        )
-                    finally:
-                        # A no-op after the funnel; before a snapshot, the only
-                        # release, and the one that lets go of a late win.
-                        await hold.release()
-        else:
-            try:
-                async with self._camilla_op():
-                    with self._lock:
-                        active = self._runner is runner and self._generation == generation
-                    if not active:
-                        return _payload(floor_db=floor_db, status="stale", active=False)
-                    camilla = camilla_factory()
-                    # The claim is held; only the level it sits at moves. One
-                    # settle, so the tone steps between floors instead of
+    async def _update(self, audition: _Audition, floor_db: float) -> dict[str, Any]:
+        try:
+            async with self._camilla_op:
+                if audition.state == "playing":
+                    # One settle, so the tone steps between floors instead of
                     # jumping to the household level and back down.
                     owner = volume_owner()
-                    if owner is not None and self._claim is not None:
-                        self._claim = await owner.relevel(
-                            self._claim, percent_to_db(1, floor_db=floor_db),
+                    if owner is not None and audition.claim is not None:
+                        audition.claim = await owner.relevel(
+                            audition.claim, percent_to_db(1, floor_db=floor_db),
                         )
-                    await _unmute(camilla, context="floor_tone_update_unmute")
-                    with self._lock:
-                        if self._runner is runner and self._generation == generation:
-                            self._floor_db = floor_db
-                        else:
-                            return _payload(
-                                floor_db=floor_db, status="stale", active=False,
-                            )
-            except (OSError, RuntimeError, ValueError, TypeError):
-                # The route answers these 502, and the page shows that as
-                # stopped and sends no stop: the tone, its claim and the
-                # writer lock stop here.
-                with self._lock:
-                    ours = self._runner is runner and self._generation == generation
-                if ours:
-                    await self.stop(camilla_factory=camilla_factory, reason="update_failed")
-                raise
+                    await _unmute(audition.camilla, context="floor_tone_update_unmute")
+        except (
+            asyncio.CancelledError, OSError, RuntimeError, ValueError, TypeError,
+        ):
+            # The route answers these 502, and the page shows that as stopped
+            # and sends no stop: the tone stops here.
+            await self.stop(reason="update_failed")
+            raise
+        if audition.state != "playing":
+            return _payload(floor_db=floor_db, status="stale", active=False)
+        audition.floor_db = floor_db
+        return _playing(action="update", status="updated", floor_db=floor_db)
 
-        if started_runner is not None:
-            await asyncio.sleep(VOLUME_FLOOR_TONE_STARTUP_CHECK_S)
-            error = getattr(started_runner, "error", None)
-            if error:
-                await self.stop(
-                    camilla_factory=camilla_factory,
-                    reason="startup_failed",
-                )
-                raise RuntimeError(str(error))
-
-        log_event(
-            logger,
-            "sound.volume_floor_tone",
-            action=action,
-            floor_db=f"{floor_db:.1f}",
-            result="ok",
-        )
-        return _payload(
-            floor_db=floor_db,
-            status="started" if action == "start" else "updated",
-            active=True,
-        )
-
-    async def stop(
-        self,
-        *,
-        camilla_factory: Callable[[], Any],
-        reason: str,
-    ) -> dict[str, Any]:
-        original_db: float | None
-        original_mute: bool | None
-        with self._lock:
-            starting = self._starting
-            if starting:
-                self._cancel_start = True
-            runner = self._runner
-            floor_db = self._floor_db
-            original_db = self._original_db
-            original_mute = self._original_mute
-            if runner is not None:
-                self._clear_active_locked()
-                self._generation += 1
-        try:
-            if runner is not None:
-                runner.stop()
-        finally:
-            await self._restore_snapshot_locked(
-                camilla_factory=camilla_factory,
-                original_db=original_db,
-                original_mute=original_mute,
-            )
-        status = "stopped" if runner is not None or starting else "idle"
+    async def stop(self, *, reason: str) -> dict[str, Any]:
+        self._stops += 1
+        audition = self._audition
+        status = "idle" if audition is None else "stopped"
+        payload = {"ok": True, "active": False, "status": status, "reason": reason}
+        if audition is not None:
+            playing = audition.state == "playing"
+            audition.state = "ending"
+            # Not after a start, which can wait 10 s for the writer lock.
+            if playing:
+                payload["volume_floor_db"] = audition.floor_db
+                await asyncio.shield(audition.task)
         log_event(
             logger,
             "sound.volume_floor_tone",
@@ -625,129 +345,94 @@ class VolumeFloorToneSession:
             reason=reason,
             status=status,
         )
-        payload = {"ok": True, "active": False, "status": status, "reason": reason}
-        if floor_db is not None:
-            payload["volume_floor_db"] = floor_db
         return payload
 
-    async def _stop_if_finished(
-        self,
-        *,
-        camilla_factory: Callable[[], Any],
+    async def _hold(
+        self, audition: _Audition, camilla_factory: Callable[[], Any],
+        idle_hold: Callable[[str], AbstractContextManager[Any]],
     ) -> None:
-        with self._lock:
-            runner = self._runner
-            finished = runner is not None and not getattr(runner, "running", False)
-        if finished:
-            await self.stop(camilla_factory=camilla_factory, reason="expired")
-
-    def _runner_finished(self, runner: Any, reason: str) -> None:
-        original_db: float | None
-        original_mute: bool | None
-        with self._lock:
-            if self._runner is not runner:
-                return
-            camilla_factory = self._camilla_factory
-            floor_db = self._floor_db
-            original_db = self._original_db
-            original_mute = self._original_mute
-            self._clear_active_locked()
-            self._generation += 1
-        if camilla_factory is None:
-            return
+        """The tone's whole life. Nothing may cancel this task, which would cut the
+        restore short: a stop sets the state.
+        """
         try:
-            asyncio.run(
-                self._restore_after_runner_finish(
-                    camilla_factory=camilla_factory,
-                    reason=reason,
-                    floor_db=floor_db,
-                    original_db=original_db,
-                    original_mute=original_mute,
-                )
-            )
-        except (OSError, RuntimeError):
-            log_event(
-                logger,
-                "sound.volume_floor_tone",
-                level=logging.ERROR,
-                exc_info=True,
-                action="restore",
-                result="error",
-                reason=reason,
-            )
-
-    async def _restore_after_runner_finish(
-        self,
-        *,
-        camilla_factory: Callable[[], Any],
-        reason: str,
-        floor_db: float | None,
-        original_db: float | None,
-        original_mute: bool | None,
-    ) -> None:
-        await self._restore_snapshot_locked(
-            camilla_factory=camilla_factory,
-            original_db=original_db,
-            original_mute=original_mute,
-        )
-        log_event(
-            logger,
-            "sound.volume_floor_tone",
-            level=logging.WARNING,
-            action="restore",
-            reason=reason,
-            floor_db="" if floor_db is None else f"{floor_db:.1f}",
-        )
-
-    async def _restore_snapshot_locked(
-        self,
-        *,
-        camilla_factory: Callable[[], Any],
-        original_db: float | None,
-        original_mute: bool | None,
-    ) -> None:
-        """Take the op lock, then restore. No snapshot means nothing moved."""
-        if original_db is None or original_mute is None:
-            return
-        async with self._camilla_op():
-            await self._restore_snapshot(
-                camilla_factory=camilla_factory,
-                original_db=original_db,
-                original_mute=original_mute,
-            )
-
-    async def _restore_snapshot(
-        self,
-        *,
-        camilla_factory: Callable[[], Any],
-        original_db: float,
-        original_mute: bool,
-    ) -> None:
-        # The ONE restore funnel: the cancelled start, the failed runner and the
-        # outer error path release the claim here too.
-        claim, self._claim = self._claim, None
-        hold, self._writer_lock = self._writer_lock, None
-        try:
-            camilla = camilla_factory()
-            if original_mute:
-                await write_main_mute(camilla, True, context="floor_tone_restore_mute")
-                await _release_floor_level(claim, original_db)
-            else:
-                await _release_floor_level(claim, original_db)
-                await write_main_mute(camilla, False, context="floor_tone_restore_unmute")
+            # In a thread: a cold cache imports numpy/scipy and synthesizes the WAV.
+            wav_path = await asyncio.to_thread(_volume_floor_tone_wav_path)
+            async with _announced(idle_hold):
+                if audition.state == "ending":
+                    return
+                camilla = audition.camilla = camilla_factory()
+                original = await camilla.get_volume_and_mute(best_effort=True)
+                if original is None:
+                    raise RuntimeError("CamillaDSP volume state is unavailable")
+                household_db, muted = original
+                try:
+                    audition.claim = await _claim_floor_level(
+                        household_db, percent_to_db(1, floor_db=audition.floor_db),
+                    )
+                    await _unmute(camilla, context="floor_tone_start_unmute")
+                    ended = await self._play(audition, wav_path)
+                finally:
+                    # Under the lock, so no reconciler sees the floor unannounced.
+                    # A failed restore releases it too: a reconciler can repair
+                    # the fader.
+                    audition.state = "ending"
+                    async with self._camilla_op:
+                        await _restore(camilla, audition.claim, household_db, muted)
+                if ended != "stopped":
+                    log_event(
+                        logger,
+                        "sound.volume_floor_tone",
+                        level=logging.WARNING,
+                        action="restore",
+                        reason=ended,
+                        floor_db=f"{audition.floor_db:.1f}",
+                    )
         finally:
-            # After the fader is back, so no reconciler sees the floor
-            # unannounced; and even after a failed restore, so one can
-            # repair it.
-            if hold is not None:
-                await hold.release()
+            self._audition = None
 
-    def _clear_active_locked(self) -> None:
-        self._runner = None
-        self._original_db = None
-        self._original_mute = None
-        self._floor_db = None
-        self._camilla_factory = None
+    async def _play(self, audition: _Audition, wav_path: Path) -> str:
+        """Loop the WAV until the tone ends; ``stopped``, ``timeout`` or ``error``."""
+        deadline = time.monotonic() + VOLUME_FLOOR_TONE_MAX_DURATION_S
+        while audition.state != "ending":
+            try:
+                proc = popen_correction_play(
+                    wav_path, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                )
+            except OSError as exc:
+                audition.error = str(exc)
+                log_event(
+                    logger,
+                    "sound.volume_floor_tone",
+                    level=logging.ERROR,
+                    exc_info=True,
+                    action="play",
+                    result="error",
+                )
+                return "error"
+            try:
+                while True:
+                    await asyncio.sleep(VOLUME_FLOOR_TONE_POLL_S)
+                    if audition.state == "ending":
+                        return "stopped"
+                    if time.monotonic() >= deadline:
+                        return "timeout"
+                    if proc.poll() is not None:
+                        break
+                    audition.state = "playing"
+            finally:
+                terminate_process(proc)
+            if proc.returncode != 0:
+                audition.error = f"aplay exited with rc={proc.returncode}"
+                log_event(
+                    logger,
+                    "sound.volume_floor_tone",
+                    level=logging.WARNING,
+                    action="play",
+                    result="error",
+                    rc=proc.returncode,
+                )
+                return "error"
+        return "stopped"
 
 
 VOLUME_FLOOR_TONE_SESSION = VolumeFloorToneSession()

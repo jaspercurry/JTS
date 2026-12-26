@@ -33,3 +33,21 @@ export function titledCard(title, opts = {}) {
   );
   return { section, body };
 }
+
+// Refresh one poll-driven section: a malformed block must not blank the page. The JSON memo
+// preserves text selection when a slice is unchanged.
+export function renderSection(refs, key, container, data, build) {
+  let json = null;
+  try { json = JSON.stringify(data) ?? null; } catch { /* unserialisable -> always render */ }
+  if (json !== null && refs._memo[key] === json) return;
+  try {
+    const out = build();
+    container.replaceChildren(...(Array.isArray(out) ? out : [out]));
+    refs._memo[key] = json;
+  } catch (e) {
+    console.error(`rendering section '${key}' failed`, e);
+    refs._memo[key] = null;
+    container.replaceChildren(
+      h("p.info-card__note", null, "Couldn't render this section; see the console."));
+  }
+}

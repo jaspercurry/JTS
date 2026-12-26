@@ -1,10 +1,5 @@
 /* Page-specific styles of the measurement page. */
 
-.correction-measurement {
-  display: grid;
-  gap: 1rem;
-}
-
 .correction-measurement .segmented {
   margin-bottom: 0.25rem;
 }
@@ -23,21 +18,7 @@
   margin-top: 0;
 }
 
-.wizard-nudge {
-  margin: 0;
-  padding: 0.55rem 0.7rem;
-  border-radius: var(--radius-sm);
-  font-size: 0.9rem;
-  line-height: 1.35;
-}
-.wizard-nudge.info {
-  background: color-mix(in oklab, var(--status-ok) 10%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--status-ok) 30%, transparent);
-}
-.wizard-nudge.warn {
-  background: color-mix(in oklab, var(--status-warn) 12%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--status-warn) 38%, transparent);
-}
+#crossover-nudges > * + * { margin-top: 8px; }
 
 .measurement-row__meta,
 .capture-status {
@@ -54,14 +35,6 @@
   gap: 0.5rem;
   justify-content: flex-end;
   flex-wrap: wrap;
-}
-
-.action-form {
-  display: grid;
-  grid-template-columns: minmax(12rem, 1fr) auto;
-  gap: 0.75rem;
-  align-items: end;
-  width: min(100%, 34rem);
 }
 
 .capture-status {
@@ -147,11 +120,6 @@
 @media (max-width: 620px) {
   .measurement-row__actions {
     justify-content: stretch;
-  }
-
-  .action-form {
-    grid-template-columns: 1fr;
-    width: 100%;
   }
 }
 

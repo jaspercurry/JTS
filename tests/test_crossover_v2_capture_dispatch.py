@@ -27,7 +27,7 @@ from jasper.audio_measurement.stimulus.program import (
 )
 from jasper.audio_measurement.program_analysis.model import (
     SWEEP_LOCATE_CONFIDENCE_FLOOR, SWEEP_SCHEDULE_RESIDUAL_CEILING_MS,
-    AnchorEvidence, DriftEstimate, GainPlan, MeasurementPriors, ProgramAnalysis,
+    AnchorEvidence, DriftEstimate, GainPlan, ProgramAnalysis,
 )
 from jasper.audio_measurement.response.quality_model import DRIVER
 from jasper.platform import control_client
@@ -41,11 +41,18 @@ from tests.crossover_v2_fixtures import (
     _measure_analysis,
     _snr_pilot,
 )
-from tests.test_plan_run import AnsweredGate, _run_gated, _walk
+from tests.engine_twin import AnsweredGate
+from tests.test_plan_run import _run_gated, _walk
 from tests._log_events import event_field_maps
 
 PHASES = ("check", "measure", "verify")
 GAINS = {"woofer": -30.0, "tweeter": -30.0}
+
+
+def _program(gains=GAINS):
+    return build_measure_program(gains, tuple(RoleBand(role, channel, FrequencyBand(20, 2000))
+                                              for channel, role in enumerate(gains)),
+                                 repeat_count=1, sweep_durations=dict.fromkeys(gains, 0.2))
 
 
 @pytest.fixture(autouse=True)
@@ -132,12 +139,11 @@ def test_check_run_host_reads_mute_once(monkeypatch, muted):
     ({"linearity_ok": False}, refusals.REASON_AGC_BEHAVIORAL_FAIL, "fix_and_retake", "operator"),
 ])
 def test_integrity_verdict(phase, changes, code, next, charge):
-    verdict = cd.assess(_analysis(**changes), phase=phase, gain_db=GAINS)
+    verdict = cd.assess(_analysis(**changes), phase=phase, program=_program())
     assert not verdict.ok and verdict.fault == code
     assert code in refusals.REASON_REGISTRY
     assert (verdict.next, verdict.charge) == (next, charge)
     assert all(type(value) in (float, bool, str) for value in verdict.evidence.values())
-    assert not any(verdict.capabilities.values())
     if next == "retake_quieter":
         assert verdict.next_gain_db == -33.0
 
@@ -174,7 +180,7 @@ def test_take_carries_anchor_margin_and_each_roles_sweep_confidence(rear_role, a
     analysis = replace(analysis, anchor=anchor, locations=(*analysis.locations,
         replace(_loc("pilot", kind="pilot", confidence=.1), role="woofer"),
         _loc("sum", kind="summed_sweep", confidence=.12)))
-    evidence = cd.assess(analysis, phase="measure", gain_db=GAINS).evidence
+    evidence = cd.assess(analysis, phase="measure", program=_program()).evidence
     assert {key: value for key, value in evidence.items() if key.startswith("locate_confidence.")} == {
         "locate_confidence.woofer": .6954, f"locate_confidence.{rear_role or 'summed'}": .2376,
     }
@@ -212,7 +218,7 @@ def test_sweep_schedule_is_absolute_for_anchored_roles(role, branches, direction
         locations=locations, pilots=(_snr_pilot(role, 30.0),),
         branch_diagnostic={"responses": [{"role": role}]} if branches else None,
     )
-    verdict = cd.assess(analysis, phase="measure", gain_db=GAINS)
+    verdict = cd.assess(analysis, phase="measure", program=_program())
     assert not verdict.ok and verdict.fault == refusals.REASON_DRIFT_BASELINES_DISAGREE
     assert (verdict.next, verdict.charge) == ("retake_same", "speaker")
     assert verdict.evidence["guard"] == "sweep_schedule"
@@ -246,7 +252,7 @@ def test_failed_schedule_routes_by_sweep_confidence_and_available_gain(
                      for segment in ("sweep_w", "sweep_t", "sweep_w_rep"))),
         driver_responses=(replace(_driver_response("woofer", 8.0), snr={"alignment": band}),),
     )
-    verdict = cd.assess(analysis, phase="measure", gain_db=GAINS, gain_ceiling_db={"woofer": ceiling})
+    verdict = cd.assess(analysis, phase="measure", program=_program(), gain_ceiling_db={"woofer": ceiling})
     assert not verdict.ok and verdict.fault == code
     assert (verdict.next, verdict.charge, verdict.next_gain_db) == (next, charge, target)
     assert {
@@ -292,7 +298,6 @@ def test_mic_meter_grade_is_a_disclosure(phase, status):
     verdict = cd.assess(_analysis(mic_meter_status=status), phase=phase)
     assert verdict.ok and verdict.fault is None
     assert verdict.evidence["mic_meter_status"] == (status or "unmeasured")
-    assert verdict.capabilities["mic_level"] is (status in {"too_loud", "too_quiet", "low"})
 
 
 @pytest.mark.parametrize("phase", ["check", "verify"])
@@ -325,11 +330,8 @@ def test_repeat_level_is_published_but_clock_and_frame_loss_still_refuse(glitch_
 @pytest.mark.parametrize("phase", PHASES)
 @pytest.mark.parametrize("alignment", [_alignment(status="unresolved"), _alignment(delay_us=2000.0), None])
 def test_solver_failure_preserves_the_recording(phase, alignment):
-    verdict = cd.assess(_analysis(alignment=alignment), phase=phase,
-                        priors=MeasurementPriors(alignment_delay_bounds_us=(50.0, 300.0)))
+    verdict = cd.assess(_analysis(alignment=alignment), phase=phase)
     assert verdict.ok and verdict.fault is None
-    assert verdict.capabilities["delay_estimate"] is False
-    assert verdict.capabilities["magnitude"] is True
     assert verdict.next == "accept"
 
 
@@ -343,7 +345,7 @@ def test_louder_retake_on_a_quieter_role_keeps_the_program_peak(anchor_corrobora
     response = replace(_driver_response("tweeter", 8.0), snr={"alignment": band})
     anchor = AnchorEvidence(corroborated=anchor_corroborated, ambiguous=False)
     verdict = cd.assess(_analysis(driver_responses=(response,), anchor=anchor), phase="measure",
-                        gain_db={"woofer": -20.0, "tweeter": -30.0}, gain_ceiling_db={"tweeter": -22.0})
+                        program=_program({"woofer": -20.0, "tweeter": -30.0}), gain_ceiling_db={"tweeter": -22.0})
     assert verdict.fault == (None if anchor_corroborated else refusals.REASON_ANCHOR_TOO_QUIET)
     assert verdict.next == "retake_louder"
     assert {
@@ -365,7 +367,7 @@ def test_effective_caps_become_digital_gain_ceilings(cap, volume, expected):
         "worst_relevant": {"verdict": "insufficient", "band_id": "mid"},
         "bands": [{"band_id": "mid", "shortfall_db": 40}],
     }})
-    verdict = cd.assess(_analysis(driver_responses=(response,)), phase="measure", gain_db={"tweeter": -50},
+    verdict = cd.assess(_analysis(driver_responses=(response,)), phase="measure", program=_program({"tweeter": -50}),
                         gain_ceiling_db={"tweeter": -50}, caps_dbfs=caps, session_volume_db=volume,
                         spl_stop_db_spl=85, spl={"max_window_db_spl": 30, "ceiling_db_spl": 85})
     assert verdict.evidence.get("next_gain_db.tweeter") == (pytest.approx(expected) if expected is not None else None)
@@ -407,7 +409,7 @@ def test_alignment_only_retry_uses_driver_and_spl_headroom(
     )
     response = replace(_driver_response("woofer", 8.0),
                        snr={"alignment": band, "worst_relevant": {"verdict": magnitude}})
-    verdict = cd.assess(_analysis(driver_responses=(response,)), phase="measure", gain_db=GAINS,
+    verdict = cd.assess(_analysis(driver_responses=(response,)), phase="measure", program=_program(),
         gain_ceiling_db={"woofer": -30 + session_headroom}, caps_dbfs={"woofer": cap} if cap is not None else {},
         session_volume_db=volume, spl_stop_db_spl=stop,
         spl={"max_window_db_spl": stop - 3 - spl_headroom if spl_headroom is not None else None, "ceiling_db_spl": 85})
@@ -420,7 +422,6 @@ def test_alignment_only_retry_uses_driver_and_spl_headroom(
         for key, value in verdict.evidence.items()
         if key.startswith("next_gain_db.")
     } == ({"woofer": pytest.approx(-30 + raise_db)} if raise_db else {})
-    assert verdict.capabilities["delay_estimate"] is False
     assert verdict.evidence["alignment.woofer.alignment_level_db"] == -30
     assert verdict.evidence["alignment.woofer.alignment_snr_shortfall_db"] == 6
     assert verdict.evidence.get("alignment.woofer.alignment_level_capped_by") == capped_by
@@ -505,7 +506,7 @@ def test_low_snr_prices_a_louder_take(phase, pilot_ok, objective):
 
     verdict = cd.assess(_analysis(driver_responses=(response,), pilot_snr_ok=pilot_ok, linearity_ok=pilot_ok,
         candidate=CrossoverCandidate("normal", 0, 1, .9, alignment_objective=objective)), phase=phase,
-                        gain_db=GAINS, gain_ceiling_db={"woofer": -20.0})
+                        program=_program(), gain_ceiling_db={"woofer": -20.0})
     assert verdict.ok is pilot_ok
     assert verdict.next == "retake_louder" and verdict.next_gain_db == -20.0
     assert type(verdict.next_gain_db) is float
@@ -576,8 +577,7 @@ def test_a_near_field_take_is_levelled_toward_its_target(heard, prior, reading, 
     """80 dB ± 2, never above the admission bound under its own stop. Outside the band the retake
     aims 1 dB under the target, raised at most 15 dB a step, unless the ceiling already held the
     take. See ADR-0361, ADR-0364."""
-    program = build_measure_program({"woofer": -40.0}, (RoleBand("woofer", 0, FrequencyBand(20, 2000)),),
-                                    repeat_count=1, sweep_durations={"woofer": 0.2})
+    program = _program({"woofer": -40.0})
     # sens_factor_db -12 reads dBFS + 106 as dB SPL; the floor sits 30 dB under.
     levels = () if reading is None else (LevelReading(-40.0, reading - 106.0, reading - 136.0),)
     analysis = _analysis(stimulus_levels=levels, **({} if heard else {"locations": (_loc("sweep_w", confidence=0.05),)}))
@@ -594,8 +594,7 @@ def test_a_near_field_take_is_levelled_toward_its_target(heard, prior, reading, 
 
 def test_a_take_whose_ledger_names_lost_frames_is_never_levelled():
     """See ADR-0443."""
-    program = build_measure_program({"woofer": -40.0}, (RoleBand("woofer", 0, FrequencyBand(20, 2000)),),
-                                    repeat_count=1, sweep_durations={"woofer": 0.2})
+    program = _program({"woofer": -40.0})
     analysis = _analysis(stimulus_levels=(LevelReading(-40.0, 66.0 - 106.0, 36.0 - 106.0),),
                          frame_ledger=FrameLedger(received_frames=128, capture_gaps=1, capture_gap_frames=48))
     verdict = cd.assess(analysis, phase="measure", program=program, spl={"sens_factor_db": -12.0, "ceiling_db_spl": 85.0},

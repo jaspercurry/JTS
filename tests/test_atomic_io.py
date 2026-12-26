@@ -488,8 +488,8 @@ async def test_async_lock_retrieves_an_acquire_that_fails_after_a_cancel(
 
 @pytest.mark.parametrize("writer", ["update", "transform"])
 def test_env_lock_is_group_writable_whatever_the_creators_umask(tmp_path, writer):
-    """Two service users write some env files, and their units differ in ``UMask=``.
-    The lock is opened ``O_RDWR``, so 0644 would shut out the second user."""
+    """Two service users write some env files, and their units differ in ``UMask=``:
+    a lock that the second user cannot open would shut it out."""
     path = tmp_path / "wake_model.env"
     previous_umask = os.umask(0o022)
     try:

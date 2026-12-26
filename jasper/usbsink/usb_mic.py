@@ -48,9 +48,6 @@ USB_MIC_PACKET_MAGIC = b"JM"
 USB_MIC_PACKET_VERSION = 2
 USB_MIC_HEADER_STRUCT = "<2sBBIQ"
 USB_MIC_HEADER_BYTES = struct.calcsize(USB_MIC_HEADER_STRUCT)
-USB_MIC_RELAY_SCHEMA_VERSION = 4
-USB_MIC_SOURCE_AGE_BASIS = "bridge_emit_monotonic_v2"
-USB_MIC_SOURCE_AGE_SCOPE = "bridge_emit_to_alsa_write"
 USB_MIC_LATENCY_WARN_MS = 120.0
 USB_MIC_BCD_DEVICE = "0x0210"
 USB_NO_MIC_BCD_DEVICE = "0x0200"
@@ -210,37 +207,13 @@ def _status_int(value: Any, default: int = 0) -> int:
         return default
 
 
-def _status_text(value: Any) -> str:
-    return str(value or "")
-
-
 # The relay's own status fields the switch payload carries through, in payload order.
 _RELAY_REPORT_FIELDS: tuple[tuple[str, Callable[[Any], Any]], ...] = (
-    ("source_age_basis", _status_text),
-    ("source_age_scope", _status_text),
-    ("source_age_sample_count", _status_int),
-    ("source_age_samples_appended", _status_int),
-    ("source_age_window_generation", _status_int),
-    ("source_age_window_started_epoch_sec", as_float),
-    ("source_age_ms_p50", as_float),
     ("source_age_ms_p95", as_float),
-    ("source_age_ms_p99", as_float),
     ("packets_lost", _status_int),
-    ("sequence_resets", _status_int),
-    ("sequence_reorders", _status_int),
-    ("sequence_discontinuities", _status_int),
-    ("periods_dropped_streaming", _status_int),
-    ("periods_dropped_idle", _status_int),
-    ("drop_regime_basis", _status_text),
     ("periods_dropped", _status_int),
-    ("writer_fill_ms", as_float),
-    ("writer_target_ms", as_float),
-    ("writer_pcm_rate_hz", _status_int),
-    ("writer_pcm_period_frames", _status_int),
-    ("writer_pcm_buffer_frames", _status_int),
     ("writer_splices", _status_int),
     ("writer_xruns", _status_int),
-    ("writer_resets", _status_int),
 )
 
 
@@ -315,7 +288,6 @@ def _relay_report(relay: Mapping[str, Any], fresh: bool) -> dict[str, Any]:
         "host_streaming": bool(report.get("host_streaming")),
         "relay_audio_healthy": fresh and bool(report.get("audio_healthy", True)),
         "relay_audio_issue": relay_audio_issue(report),
-        "relay_schema_version": _status_int(report.get("schema_version")),
         **{key: read(report.get(key)) for key, read in _RELAY_REPORT_FIELDS},
         "drop_rate_periods_per_sec": float(
             report.get("drop_rate_periods_per_sec", 0.0) or 0.0

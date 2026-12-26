@@ -273,79 +273,10 @@ migrate_google_routes_key() {
     fi
 }
 
-# Saves the active Wi-Fi profile as the guardian's recovery stash, for a box that got its
-# Wi-Fi from the Imager, raspi-config or nmcli and never opened /wifi/. No WPA-EAP: the
-# guardian cannot recreate it.
-#
-# The PSK is plaintext at 0600, as it is in NetworkManager's own keyfile. Never `echo` it.
-#
-# Remove this when the /wifi/ page is the only way to set up Wi-Fi.
-migrate_wifi_guardian() {
-    # Nested, not top-level: tests/test_install_wifi_guardian_migration.py extracts this
-    # function with sed, up to the first '}' in column 0.
-    #
-    # `nmcli -t` escapes ':' in a value as '\:'. A literal '\' stays as it is, as in
-    # nm_unescape in deploy/bin/jasper-wifi-guardian; the full parser is
-    # jasper.net.wifi._parse_terse.
-    _migrate_wifi_unescape_nmcli() {
-        printf '%s' "${1//\\:/:}"
-    }
-
-    local stash="${SECRETS_DIR}/wifi_guardian.env"
-
-    [[ -f "${stash}" ]] && return 0
-
-    command -v nmcli >/dev/null 2>&1 || return 0
-
-    # TYPE first: it never contains ':', so the first ':' is the field boundary even when
-    # NAME has one.
-    local active
-    active=$(nmcli -t -f TYPE,NAME connection show --active 2>/dev/null \
-             | awk -F: '$1 ~ /wifi|wireless/ { sub(/^[^:]*:/, ""); print; exit }')
-    active="$(_migrate_wifi_unescape_nmcli "${active}")"
-    [[ -z "${active}" ]] && return 0
-
-    # `-s` shows secrets and needs root. A `read` loop, not awk, keeps the PSK out of the
-    # argv of another process.
-    local ssid="" psk="" key_mgmt=""
-    while IFS=: read -r key value; do
-        value="$(_migrate_wifi_unescape_nmcli "${value}")"
-        case "${key}" in
-            "802-11-wireless.ssid")              ssid="${value}" ;;
-            "802-11-wireless-security.psk")      psk="${value}" ;;
-            "802-11-wireless-security.key-mgmt") key_mgmt="${value}" ;;
-        esac
-    done < <(
-        nmcli -s -t -f \
-            802-11-wireless.ssid,\
-802-11-wireless-security.psk,\
-802-11-wireless-security.key-mgmt \
-            connection show "${active}" 2>/dev/null
-    )
-
-    [[ -z "${ssid}" ]] && return 0
-
-    [[ "${key_mgmt}" == "wpa-eap" ]] && return 0
-
-    [[ -z "${key_mgmt}" ]] && key_mgmt="none"
-
-    ensure_secrets_dir
-    local tmp
-    tmp=$(mktemp "${SECRETS_DIR}/.wifi_guardian.XXXXXX")
-    # umask first, so that no other user can read the PSK even for a moment.
-    (
-        umask 077
-        cat > "${tmp}" <<EOF
-JASPER_WIFI_SSID=${ssid}
-JASPER_WIFI_PSK=${psk}
-JASPER_WIFI_KEY_MGMT=${key_mgmt}
-EOF
-    )
-    chmod 0600 "${tmp}"
-    chown jasper-web "${tmp}" 2>/dev/null || true
-    mv "${tmp}" "${stash}"
-
-    echo "  migrate_wifi_guardian: seeded ${stash} from active profile (SSID=${ssid}, key-mgmt=${key_mgmt})"
+# Never fails the install: the speaker works without either result.
+adopt_active_wifi() {
+    "${INSTALL_DIR}/.venv/bin/python" -m jasper.net.wifi \
+        || echo "  WARN: could not harden or stash the active Wi-Fi profile" >&2
 }
 
 # So that jasper-control, which is not root, can read these from disk: it is not restarted

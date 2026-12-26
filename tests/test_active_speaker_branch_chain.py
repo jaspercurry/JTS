@@ -24,6 +24,7 @@ from jasper.active_speaker.graph.branch_chain import (
     crossover_response_db,
     radiating_band_hz,
     camilla_evaluation_grid,
+    camilla_filter_response,
     rear_stage_response,
 )
 from jasper.active_speaker.declaration.crossover_section import CrossoverSection
@@ -31,8 +32,8 @@ from jasper.active_speaker.graph.emit.filters import BASELINE_LIMITER_CLIP_LIMIT
 from jasper.active_speaker.graph.transfer import complex_channel_transfer
 from jasper.active_speaker.graph.rear_stage import MAX_ALLPASS_Q, compile_rear_stage, read_rear_calibration
 from jasper.platform.biquad import (
-    EVALUABLE_HZ_MAX, EVALUABLE_HZ_MIN, HEADROOM_MARGIN_DB, PEAK_EPS_DB, RESPONSE_SAMPLE_RATE_HZ,
-    headroom_charge_db,
+    EVALUABLE_HZ_MAX, EVALUABLE_HZ_MIN, HEADROOM_MARGIN_DB, PEAK_EPS_DB, RESPONSE_NYQUIST_HZ, RESPONSE_SAMPLE_RATE_HZ,
+    SHELF_BIQUAD_TYPES, FilterSpec, filter_response_complex, headroom_charge_db,
 )
 from tests.test_rear_output_foundation import _rear_document
 
@@ -421,6 +422,23 @@ def test_a_centre_above_nyquist_is_read_by_the_background_it_mirrors_into():
     assert branch_chain_peak_db(above) == pytest.approx(12.0, abs=0.11)
 
 
+@pytest.mark.parametrize("shape", ["Peaking", "Lowshelf", "Highshelf", "Notch", "Highpass", "Lowpass"])
+def test_both_chain_evaluators_read_what_the_scalar_evaluator_reads(shape):
+    """The grid ends on Nyquist, where some filters centred on it read 0/0."""
+    rng = np.random.default_rng(0)
+    freqs = np.append(np.geomspace(EVALUABLE_HZ_MIN, EVALUABLE_HZ_MAX, 200), RESPONSE_NYQUIST_HZ)
+    for freq in [*10.0 ** rng.uniform(0.0, 4.3, 25), RESPONSE_NYQUIST_HZ]:
+        gain, q = rng.uniform(-40.0, 20.0), 10.0 ** rng.uniform(-1.0, 3.0)
+        defined = {"type": "Biquad", "parameters": {"type": shape, "freq": freq, "gain": gain, "q": q}}
+        record = {"biquad_type": shape, "freq": freq, "gain": gain, "q": q}
+        for response, width in (
+            (camilla_filter_response([defined], freqs), q),
+            (chain_response([record], freqs), None if shape in SHELF_BIQUAD_TYPES else q),
+        ):
+            expected = filter_response_complex(FilterSpec("scalar", shape, freq, gain, width), freqs)
+            np.testing.assert_allclose(response, expected, rtol=1e-10, atol=1e-12, err_msg=f"{freq} Hz")
+
+
 def test_the_peak_accessor_names_where_the_chain_peaks():
     """A refusal is not actionable without the frequency."""
     peak_db, peak_hz = branch_chain_peak(_ULTRASONIC_CASCADE, sections=_HP_1600)
@@ -641,9 +659,9 @@ def test_a_cascade_peak_between_two_centres_is_not_missed(q, separation):
 
 def test_the_honest_emitters_worst_case_was_already_inside_the_margin():
     """At the fit engine's own Q ceiling the grid error stays inside the margin."""
-    from jasper.active_speaker.drivers.fit import _PEAKING_Q_MAX
+    from jasper.active_speaker.drivers.fit import PEAKING_Q_MAX
 
-    filters = (_peaking(_between_grid_bins_hz(), _PEAKING_Q_MAX, 12.0),)
+    filters = (_peaking(_between_grid_bins_hz(), PEAKING_Q_MAX, 12.0),)
     on_the_fixed_grid = float(np.max(20.0 * np.log10(
         np.abs(chain_response(filters, CHAIN_GRID_HZ))
     )))

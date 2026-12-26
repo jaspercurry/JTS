@@ -46,12 +46,12 @@ from jasper.route.settings import (
     FANIN_USB_DIRECT_MIN_BUFFER_PERIODS,
     FANIN_USB_DIRECT_PERIOD_KEY,
     MAX_FANIN_USB_DIRECT_PERIOD_FRAMES,
+    MIN_FANIN_INPUT_BUFFER_FRAMES,
     MIN_FANIN_USB_DIRECT_PERIOD_FRAMES,
     OUTPUTD_LATENCY_KEYS,
     RuntimeEnvAction,
     RuntimeSetting,
-    resolve_fanin_int,
-    resolve_profile_floor_int,
+    resolve_layered_int,
 )
 from jasper.camilla.config_contract import (
     DEFAULT_CHUNKSIZE,
@@ -594,9 +594,7 @@ def build_audio_runtime_plan_from_system(
     # The statefile's own reader, not a second one: this plan and the doctor's
     # `current correction` check must never disagree about which config is
     # loaded.
-    from jasper.active_speaker.graph.proof.loaded_graph import (  # lazy: import cost, keeps the plan off the active-speaker tree (ADR-0226)
-        read_camilla_statefile_config_path,
-    )
+    from jasper.active_speaker.graph.proof.loaded_graph import read_camilla_statefile_config_path  # lazy: import cost
 
     correction_config_path = read_camilla_statefile_config_path()
     return build_audio_runtime_plan(
@@ -662,40 +660,38 @@ def build_audio_runtime_plan(
             override_label=override_label,
             generated_label=outputd_env_label,
         ),
-        resolve_fanin_int(
+        resolve_layered_int(
             key=FANIN_INPUT_BUFFER_KEY,
             default=DEFAULT_FANIN_INPUT_BUFFER_FRAMES,
+            default_source="packaged fan-in default",
             base_env=base_values,
-            override_env=override_values,
-            fanin_env=fanin_values,
+            generated_env=fanin_values,
             base_label=base_env_label,
-            override_label=override_label,
-            fanin_label=fanin_env_label,
+            generated_label=fanin_env_label,
+            generated_wins=True,
+            raised_to=MIN_FANIN_INPUT_BUFFER_FRAMES,
         ),
     ]
     if route_profile.fanin_usb_direct_required:
         settings.append(
-            resolve_fanin_int(
+            resolve_layered_int(
                 key=FANIN_USB_DIRECT_PERIOD_KEY,
                 default=DEFAULT_FANIN_USB_DIRECT_PERIOD_FRAMES,
+                default_source="packaged fan-in default",
                 base_env=base_values,
-                # This lever is read by fan-in from its environment; the lab
-                # override artifact has no writer for it and must not create a
-                # plan-only value that the daemon never receives.
-                override_env={},
-                fanin_env=fanin_values,
+                generated_env=fanin_values,
                 base_label=base_env_label,
-                override_label=override_label,
-                fanin_label=fanin_env_label,
-                operator_env_allowed=True,
-                min_value=MIN_FANIN_USB_DIRECT_PERIOD_FRAMES,
-                max_value=MAX_FANIN_USB_DIRECT_PERIOD_FRAMES,
+                generated_label=fanin_env_label,
+                generated_wins=True,
+                bounds=(
+                    MIN_FANIN_USB_DIRECT_PERIOD_FRAMES,
+                    MAX_FANIN_USB_DIRECT_PERIOD_FRAMES,
+                ),
             )
         )
     camilla_devices = read_camilla_devices_config(correction_config_path)
     read_saved_topology = saved_topology_reader()
     topology = transport_topology_for_coupling(
-        fanin_env=fanin_values,
         outputd_env=outputd_layered,
         read_saved_topology=read_saved_topology,
     )
@@ -752,10 +748,11 @@ def _latency_settings(
         ),
     )
     return tuple(
-        resolve_profile_floor_int(
+        resolve_layered_int(
             key=key,
             default=default,
-            floor_value=floor_value,
+            default_source="packaged systemd/Camilla default",
+            floor=floor_value,
             base_env=base_env,
             override_env=override_env,
             generated_env=generated_env,

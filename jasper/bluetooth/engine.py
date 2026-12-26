@@ -21,13 +21,16 @@ from dbus_next import BusType, Variant  # type: ignore
 from dbus_next.aio import MessageBus  # type: ignore
 from dbus_next.errors import DBusError  # type: ignore
 
+from jasper.bluetooth import adapter as bluetooth_adapter
 from jasper.platform.log_event import log_event
 
 from .accessory_request import request_reconcile
 from .adapter import (
+    BLUEZ_BUS,
     BLUEZ_CALL_TIMEOUT_SEC,
     BLUEZ_ERRORS,
     BUS_CONNECT_TIMEOUT_SEC,
+    DEFAULT_ADAPTER,
     connect_bounded,
 )
 from .handlers.registry import pick
@@ -40,8 +43,6 @@ from .scan import DeviceObserver
 
 logger = logging.getLogger(__name__)
 
-BLUEZ_BUS = "org.bluez"
-DEFAULT_ADAPTER = "hci0"
 SCAN_DBUS_TIMEOUT_SEC = BLUEZ_CALL_TIMEOUT_SEC
 CONNECT_TIMEOUT_S = 30.0
 SCAN_OPERATION_ERRORS = (*BLUEZ_ERRORS, RuntimeError)
@@ -98,16 +99,14 @@ async def _bondable_for_pair(adapter: str):
     Best-effort on both edges. A speaker that cannot raise the flag still
     attempts the pair; `untrust_unbonded` keeps that from stranding the device.
     """
-    from .adapter import set_pairable, state as adapter_state  # lazy: test patch boundary (tests/test_bluetooth_engine.py)
-
     # Tri-state on purpose: treating an unreadable adapter as "was off" would
     # lower Pairable under a pairing window the user opened. That leaves
     # Discoverable=yes with Pairable=no, which the floor watch never heals,
     # because it only closes a window that is still pairable.
     was_pairable: bool | None = None
     try:
-        was_pairable = bool((await adapter_state(adapter)).get("pairable"))
-        await set_pairable(True, adapter)
+        was_pairable = bool((await bluetooth_adapter.state(adapter)).get("pairable"))
+        await bluetooth_adapter.set_pairable(True, adapter)
     except Exception as exc:  # noqa: BLE001
         log_event(
             logger,
@@ -120,7 +119,7 @@ async def _bondable_for_pair(adapter: str):
     finally:
         if was_pairable is False:
             try:
-                await set_pairable(False, adapter)
+                await bluetooth_adapter.set_pairable(False, adapter)
             except Exception as exc:  # noqa: BLE001
                 log_event(
                     logger,
@@ -664,10 +663,8 @@ class BluetoothEngine:
     async def forget(self, mac: str) -> BluetoothActionResult:
         """Remove a known device from BlueZ: its pair and link-key state, or
         the stale BLE cache record of one that is no longer paired."""
-        from .adapter import remove_device  # lazy: test patch boundary (tests/test_bluetooth_engine.py)
-
         try:
-            await remove_device(mac, self._adapter)
+            await bluetooth_adapter.remove_device(mac, self._adapter)
             result = BluetoothActionResult(True, "removed")
         except DBusError as error:
             result = _device_action_error(error)

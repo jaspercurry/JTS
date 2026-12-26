@@ -97,7 +97,8 @@ class TtsPlayout:
         self,
         socket_path: str = FANIN_TTS_SOCKET,
         *,
-        drain_tail_sec: float = 0.085,  # production wires from cfg.tts_drain_tail_sec
+        # An Apple dongle drains in ~60-85 ms.
+        drain_tail_sec: float = 0.085,
         provider: str = "",
         model: str = "",
         voice: str = "",

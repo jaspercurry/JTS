@@ -88,8 +88,8 @@ UNIT_STATE_UNAVAILABLE_REASON = (
 BLUETOOTH_RUNTIME_UNITS = local_source_lifecycle(Source.BLUETOOTH).runtime_units
 _BLUETOOTH_LIFECYCLE = local_source_lifecycle(Source.BLUETOOTH)
 _STATE_UNITS = tuple(dict.fromkeys((
-    *local_source_lifecycle(Source.AIRPLAY).health_units,
-    *local_source_lifecycle(Source.SPOTIFY).health_units,
+    *local_source_lifecycle(Source.AIRPLAY).runtime_units,
+    *local_source_lifecycle(Source.SPOTIFY).runtime_units,
     USBSINK_UNIT,
     USBSINK_GADGET_UNIT,
     BLUETOOTH_CONTROL_PLANE_UNIT,
@@ -174,7 +174,7 @@ def _source_availability(
         gadget_available, reason = _usbsink_capability()
         return gadget_available, ("" if gadget_available else reason)
     lifecycle = local_source_lifecycle(source)
-    if not all(unit_loaded(records.get(unit)) for unit in lifecycle.health_units):
+    if not all(unit_loaded(records.get(unit)) for unit in lifecycle.runtime_units):
         return False, SOURCE_UNAVAILABLE[wizard_key]
     return True, ""
 
@@ -192,7 +192,7 @@ def _systemd_source_state(
     # never a fabricated "still active" degradation.
     records_map = records or {}
     active = {
-        unit: unit_active(records_map.get(unit)) for unit in lifecycle.health_units
+        unit: unit_active(records_map.get(unit)) for unit in lifecycle.runtime_units
     }
     observed = all(active.values()) if desired else any(active.values())
     inactive = [unit for unit, running in active.items() if not running]
@@ -450,7 +450,7 @@ def enable_blocker(source: Source) -> str:
     """Return "" when ``source`` may be turned on now, else the reason."""
     units = (
         _bluetooth_units() if source == Source.BLUETOOTH
-        else local_source_lifecycle(source).health_units
+        else local_source_lifecycle(source).runtime_units
     )
     available, reason = _source_availability(
         source, records=read_unit_states(units, timeout=5.0),

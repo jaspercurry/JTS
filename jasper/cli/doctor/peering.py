@@ -60,7 +60,7 @@ def check_peering_discovery() -> CheckResult:
     peer_ids: set[str] = set()
     for line in proc.stdout.splitlines():
         # avahi-browse -r output includes lines like:
-        #     txt = ["peer_id=abc-uuid" "room=kitchen" "primary=0" "proto=1"]
+        #     txt = ["peer_id=abc-uuid" "primary=0" "proto=1"]
         if "peer_id=" in line:
             for token in line.replace('"', " ").split():
                 if token.startswith("peer_id="):

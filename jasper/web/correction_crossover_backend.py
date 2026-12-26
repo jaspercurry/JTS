@@ -17,37 +17,36 @@ from jasper.active_speaker.crossover.applied_verdict import crossover_snapshot_s
 from jasper.active_speaker.tune.apply.status import conductor_status
 from jasper.active_speaker.takes.round_inputs import latest_banked_rounds
 from jasper.active_speaker.crossover.timing_status import timing_status_lines
+from jasper.active_speaker.declaration.draft import load_design_draft
 from jasper.output.topology import topology_config_fingerprint
 from jasper.output.topology_store import load_output_topology
-
-from . import correction_capture
+from jasper.web import correction_crossover_v2_state as v2state
+from jasper.web import correction_crossover_v2_volume as v2volume
 
 logger = logging.getLogger(__name__)
 
-#: The timing block of the live run's first answer, keyed by (run, applied
-#: record); see :func:`status_payload`.
-_run_snapshot: dict[str, Any] | None = None
+
+def crossover_v2_status_block() -> dict[str, Any]:
+    """The stored run failure, and whether the session volume needs recovery. Key on
+    ``needs_recovery``, never ``unresolved_volume_safety`` alone: a crash-hydrated active
+    plan surfaces no unresolved payload but still needs draining before a new session."""
+    state = v2state.load_v2_state()
+    try:
+        needs_recovery = bool(v2volume.session_volume_plan().needs_recovery)
+    except (OSError, RuntimeError, ValueError):
+        needs_recovery = True  # unreadable volume state fails closed
+    return {
+        "failure": (state or {}).get("failure"),
+        "needs_recovery": needs_recovery,
+    }
 
 
 def status_payload() -> dict[str, Any]:
-    """Return active-crossover targets and saved measurement evidence.
-
-    While a capture holds the microphone, its reader thread shares this
-    process (#5632). So the slow block, the banked-round timing, comes from
-    the run's first answer, and ``snapshot_at`` says when that was read. The
-    run's own packet shows in the first answer after the run ends. An apply
-    changes the applied record, which ends the reuse.
-    """
-    global _run_snapshot
+    """Return active-crossover targets and saved measurement evidence."""
     applied = load_applied_baseline_profile_state()
     identity = applied_identity(applied)
-    run = correction_capture.live_run_id()
-    held = _run_snapshot
-    snapshot = held if held is not None and held["key"] == (run, identity) else None
     payload = conductor_status()
     if payload["active"]:
-        from jasper.active_speaker.declaration.draft import load_design_draft
-
         topology = load_output_topology()
         payload["setup"]["applied_crossover"] = crossover_snapshot_state(
             applied, expected_topology_id=topology.topology_id,
@@ -62,25 +61,12 @@ def status_payload() -> dict[str, Any]:
             payload["driver_safety_profile"] = None
     payload["applied_profile"] = applied
     payload["previous_tune"] = applied_previous(load_baseline_profile_state())
-    if snapshot is None:
-        recent = latest_banked_rounds(identity, programs=("speaker",)) if identity is not None else {}
-        payload["timing"] = timing_status_lines(applied, recent.get("speaker"))
-    else:
-        payload["timing"] = snapshot["timing"]
+    recent = latest_banked_rounds(identity, programs=("speaker",)) if identity is not None else {}
+    payload["timing"] = timing_status_lines(applied, recent.get("speaker"))
     # An unreadable v2 state must never take down the whole status surface.
     try:
-        from .correction_crossover_v2_status import crossover_v2_status_block
-
-        v2_block = crossover_v2_status_block()
+        payload["crossover_v2"] = crossover_v2_status_block()
     except (OSError, RuntimeError, TypeError, ValueError):
         logger.warning("crossover v2 status block unavailable", exc_info=True)
-        v2_block = None
-    if v2_block is not None:
-        payload["crossover_v2"] = v2_block
-    payload["snapshot_at"] = snapshot["at"] if snapshot else None
-    if snapshot is None:
-        _run_snapshot = None if run is None else {
-            "key": (run, identity), "at": payload["generated_at"], "timing": payload["timing"],
-        }
     logger.debug("crossover status active=%s drivers=%d", payload["active"], len(payload["targets"]["drivers"]))
     return payload

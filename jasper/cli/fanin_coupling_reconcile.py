@@ -18,6 +18,7 @@ from jasper.platform import (
     env_load, )
 from jasper.platform.atomic_io import advisory_file_lock
 from jasper.platform.logging_setup import configure_logging
+from jasper.volume.volume_process import install_env_canonical_target_provider
 from jasper.route.coupling import (
     ENTRY_LOCK_PATH,
     ENTRY_LOCK_TIMEOUT_SECONDS,
@@ -40,10 +41,6 @@ def main(argv: "list[str] | None" = None) -> int:
 
     # `reconcile_current_dsp` swaps the live graph from this process, so its swap duck needs a
     # canonical target to release to.
-    from jasper.volume.volume_process import (  # lazy: import cost, CLI-only (ADR-0226)
-        install_env_canonical_target_provider,
-    )
-
     install_env_canonical_target_provider()
 
     parser = argparse.ArgumentParser(
@@ -135,7 +132,7 @@ def _run_entry_verb(args) -> int:
     # Converge the ACTIVE endpoint before the ring convergence reads it, UNATTENDED PATH ONLY. A
     # refusal is NOT an abort: it leaves the box as it found it.
     if args.auto:
-        from jasper.control.fanin_converge import converge_active_endpoint  # lazy: test patch boundary (tests/test_active_endpoint_convergence.py); --auto only
+        from jasper.control.fanin_converge import converge_active_endpoint  # lazy: import cost, --auto only
 
         # Guarded because this step runs BEFORE the rest of the pass: a convergence that cannot
         # decide must cost the box its convergence, never its reconcile. A corrupt fanin.env

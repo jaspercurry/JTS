@@ -565,8 +565,7 @@ def test_the_band_limited_locate_puts_the_whole_timeline_back():
     assert screen != "channel_map_mismatch"
     if screen is not None:
         from jasper.active_speaker import refusals
-        code = screen
-        assert code not in refusals.NON_RETRIABLE_CODES
+        assert refusals.REASON_REGISTRY[screen].template == refusals.TEMPLATE_FIX_AND_RETRY
 
 
 def test_a_loud_mic_meter_does_not_invent_clipping():

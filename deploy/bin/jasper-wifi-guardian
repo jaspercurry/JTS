@@ -127,7 +127,7 @@ nm_unescape() {
 
 # Autoconnect on, retry forever (0, not NetworkManager's small default), power save off,
 # link-local IPv6 for fast `.local` names. A failure must not undo the recovery. The same
-# keys are in jasper.net.wifi._harden_wifi_profile and tune_wifi_for_airplay
+# keys are in jasper.net.wifi._harden_wifi_profile
 # (tests/test_wifi_profile_hardening_contract.py).
 harden_profile() {
     "$NMCLI" connection modify "$1" \
@@ -145,12 +145,13 @@ ACTIVE_NAME="$("$NMCLI" -t -f TYPE,NAME connection show --active 2>/dev/null \
 ACTIVE_NAME="$(nm_unescape "$ACTIVE_NAME")"
 
 profile_ssid_for_name() {
-    # The key has no ':', so the first ':' ends it. The value can have escaped ones.
+    # The key has no ':', so the first ':' ends it. nmcli escapes nothing in a single
+    # profile.
     local line
     line="$("$NMCLI" -t -s -f 802-11-wireless.ssid connection show \
         "$1" 2>/dev/null | sed -n '1p')"
     [[ "$line" == 802-11-wireless.ssid:* ]] || return 0
-    nm_unescape "${line#*:}"
+    printf '%s' "${line#*:}"
 }
 
 # The SSID, not the profile name: netplan makes names like `netplan-wlan0-foo`.

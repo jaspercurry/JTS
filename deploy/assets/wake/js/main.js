@@ -12,6 +12,9 @@ let ignorePollUntil = 0;
 let firmwareUpdateBusy = false;
 let usbMicBusy = false;
 let usbMicLegBusy = false;
+// The choices in the source list, as JSON. A rebuild closes an open picker, so an equal
+// answer rebuilds nothing.
+let usbMicLegShown = "";
 let commissionBusy = false;
 
 const el = (id) => document.getElementById(id);
@@ -151,34 +154,34 @@ function applyUsbMicStatus(s) {
   const select = el("usb-mic-leg-select");
   const choices = Array.isArray(source.choices) ? source.choices : [];
   const requested = typeof source.requested === "string" ? source.requested : "";
-  if (select && !usbMicLegBusy) {
-    select.replaceChildren();
-    choices.forEach((choice) => {
-      if (!choice || typeof choice.value !== "string") return;
-      const option = document.createElement("option");
-      option.value = choice.value;
-      option.textContent = choice.label || choice.value;
-      if (choice.description) {
-        option.title = choice.description;
-        option.dataset.description = choice.description;
-      }
-      option.dataset.comparisonOnly = choice.comparison_only ? "true" : "false";
-      select.appendChild(option);
-    });
-    if (requested && !choices.some((choice) => choice && choice.value === requested)) {
-      const unavailable = document.createElement("option");
-      unavailable.value = requested;
-      unavailable.textContent = requested + " (unavailable)";
-      unavailable.disabled = true;
-      select.appendChild(unavailable);
-    }
-    select.value = requested;
-    select.dataset.requested = requested;
-    select.disabled = choices.length === 0;
-  }
   const requestedChoice = choices.find(
     (choice) => choice && choice.value === requested,
   );
+  if (select && !usbMicLegBusy) {
+    const shown = JSON.stringify([choices, requested]);
+    if (shown !== usbMicLegShown) {
+      usbMicLegShown = shown;
+      const options = choices.map((choice) => {
+        const option = document.createElement("option");
+        option.value = choice.value;
+        option.textContent = choice.label;
+        option.title = choice.description;
+        option.dataset.description = choice.description;
+        option.dataset.comparisonOnly = String(!!choice.comparison_only);
+        return option;
+      });
+      if (requested && !requestedChoice) {
+        const unavailable = document.createElement("option");
+        unavailable.value = requested;
+        unavailable.textContent = requested + " (unavailable)";
+        unavailable.disabled = true;
+        options.push(unavailable);
+      }
+      select.replaceChildren(...options);
+    }
+    select.value = requested;
+    select.disabled = choices.length === 0;
+  }
   const requestedLabel = (requestedChoice && requestedChoice.label) || requested || "—";
   setUsbMicSourceDescription(
     requestedChoice

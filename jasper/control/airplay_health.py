@@ -21,7 +21,6 @@ from collections.abc import Callable
 from statistics import median
 from typing import Any
 
-from jasper.camilla.config_contract import DEFAULT_CAMILLA_PORT
 from jasper.control._health_fields import (
     as_int,
     as_int_or_none,
@@ -246,8 +245,6 @@ class AirPlayHealthSampler:
             | None
         ) = None,
         link_probe: Callable[[], dict[str, Any]] | None = None,
-        camilla_host: str = "127.0.0.1",
-        camilla_port: int = DEFAULT_CAMILLA_PORT,
         maintenance_suppress_path: str | None = MAINTENANCE_SUPPRESS_UNTIL_PATH,
         warmup_sec: float = DEFAULT_WARMUP_SEC,
         connect_grace_sec: float = DEFAULT_CONNECT_GRACE_SEC,
@@ -275,9 +272,7 @@ class AirPlayHealthSampler:
         self._warmup_active = warmup_sec > 0.0
         self._suppressed_reason: str | None = None
         self._fanin = fanin_view or FaninView()
-        self._camilla = camilla or CamillaHealth(
-            host=camilla_host, port=camilla_port, time_fn=time_fn,
-        )
+        self._camilla = camilla or CamillaHealth(time_fn=time_fn)
 
         self._lock = threading.Lock()
         self._buckets: deque[dict[str, Any]] = deque(maxlen=self._history_points)

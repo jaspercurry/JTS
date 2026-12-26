@@ -242,10 +242,11 @@ def test_volume_slider_pointer_drag_updates_from_bar_coordinates(tmp_path: Path)
             }},
             fetch: async (url, options = {{}}) => {{
               if (url === '/volume/set') posted.push(JSON.parse(options.body));
-              return {{ ok: true, json: async () => ({{ percent: 50 }}) }};
+              return {{ ok: true }};
             }},
-            // Both http.js imports are stripped from the slice; the module
+            // The http.js imports are stripped from the slice; the module
             // runs bare, so the harness supplies a stand-in for each.
+            getJSON: async () => ({{ percent: 50 }}),
             jsonHeaders: () => ({{ 'Content-Type': 'application/json' }}),
             startPolling(fn) {{ fn(); return () => {{}}; }},
             setTimeout,
@@ -347,28 +348,22 @@ def test_volume_slider_lock_state_machine(tmp_path: Path) -> None:
               visibilityState: 'visible',
               getElementById(id) {{ return elements[id]; }},
             }},
-            fetch: async (url, options = {{}}) => {{
-              if (url === '/volume/set') {{
-                const body = refusals[posted.length];
-                posted.push(JSON.parse(options.body));
-                return {{ ok: false, status: 409, json: async () => body }};
-              }}
-              if (url === '/volume') {{
-                volumeGets += 1;
-                // First tick is the boot poll; the second stands in for
-                // the hold's own release() landing server-side.
-                return {{
-                  ok: true,
-                  json: async () => ({{
-                    percent: volumeGets < 2 ? 50 : 55,
-                    measurement: {{
-                      active: false, owner: null, mode: null,
-                      expires_in_s: null, held_for_s: null,
-                    }},
-                  }}),
-                }};
-              }}
-              return {{ ok: true, json: async () => ({{}}) }};
+            fetch: async (_url, options) => {{
+              const body = refusals[posted.length];
+              posted.push(JSON.parse(options.body));
+              return {{ ok: false, status: 409, json: async () => body }};
+            }},
+            getJSON: async () => {{
+              volumeGets += 1;
+              // First tick is the boot poll; the second stands in for
+              // the hold's own release() landing server-side.
+              return {{
+                percent: volumeGets < 2 ? 50 : 55,
+                measurement: {{
+                  active: false, owner: null, mode: null,
+                  expires_in_s: null, held_for_s: null,
+                }},
+              }};
             }},
             jsonHeaders: () => ({{ 'Content-Type': 'application/json' }}),
             startPolling(fn) {{ pollers.push(fn); fn(); return () => {{}}; }},
@@ -476,9 +471,9 @@ def test_volume_slider_asks_slowly_at_rest_and_follows_a_moving_level(tmp_path: 
         (async () => {{
           vm.runInNewContext({json.dumps(slider)}, {{
             document: {{ visibilityState: 'visible', getElementById: (id) => elements[id] }},
-            fetch: async () => {{
+            getJSON: async () => {{
               asked.push(clock);
-              return {{ ok: true, json: async () => ({{ percent: level }}) }};
+              return {{ percent: level }};
             }},
             startPolling(fn) {{ poll = fn; }},
             Date: {{ now: () => clock }},
@@ -637,18 +632,13 @@ def test_both_nginx_profiles_mount_the_same_locations() -> None:
         )
 
 
-def test_every_proxying_block_includes_the_shared_proxy_headers() -> None:
-    include = "include /etc/nginx/snippets/jts-proxy-headers.conf;"
-    for path in (_NGINX_PATH, _STREAMBOX_NGINX_PATH):
-        missing = sorted(
-            f"{sorted(ports)} " + f"{modifier} {location}".strip()
-            for ports, locations in _nginx_servers(_nginx_conf(path))
-            for (modifier, location), body in locations.items()
-            if "proxy_pass" in body and include not in body
-        )
-        assert not missing, (
-            f"{path.name} blocks proxy without the shared headers: {missing}"
-        )
+@pytest.mark.parametrize("profile", tuple(nginx_site.PROFILE_CONFS))
+def test_every_location_keeps_the_shared_proxy_headers(profile) -> None:
+    """A location with a proxy_set_header of its own inherits none from the server."""
+    conf = nginx_site.conf_text(profile)
+    [(_ports, locations)] = nginx_site.servers(conf)
+    assert "\n    proxy_set_header Host $host;" in conf
+    assert [key for key, body in locations.items() if "proxy_set_header" in body] == []
 
 
 _WEB_UPSTREAM = "127.0.0.1:8772/"
@@ -784,7 +774,6 @@ def test_landing_page_stereo_pair_banner_wiring() -> None:
     assert 'id="source-section"' in html
     assert 'id="volume-eyebrow"' in html
     assert '<a id="pair-manage-link" href="/sound/pair/">Manage pair</a>' in html
-    assert "fetch('/grouping')" in js
     assert "'Pair volume'" in js
     assert 'from "/assets/shared/js/local-web-host.js"' in js
     assert "leaderLink.href = 'http://' + leaderHost + '/';" in js

@@ -422,10 +422,7 @@ def test_coherence_names_the_one_end_that_disagrees(outputd_env, camilla, named)
 
 def test_a_shared_topology_reader_reads_once_and_changes_no_verdict(monkeypatch):
     """The pass-scoped saved-topology reader is an optimization, not a verdict."""
-    armed = {
-        "JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT": "1",
-        "JASPER_OUTPUTD_SHM_RING_PATH": "/dev/shm/jts-ring/active-content.ring",
-    }
+    armed = {"JASPER_OUTPUTD_ACTIVE_LANE": "1"}
     reads: list[int] = []
     # Built BEFORE the patch: the reader must look its loader up when it reads,
     # not capture the one that existed when it was made.

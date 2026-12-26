@@ -21,10 +21,9 @@ WatchdogSec=30s
 TimeoutStopSec=5s
 Restart=on-failure
 RestartSec=5
-# Exit 78 (EX_CONFIG) must not climb into the reboot above. ExecStopPost records
-# the park, and the next audio-hardware reconcile pass tries outputd again
-# (ADR-0409). By hand: fix the env, reset-failed, retire the park with
-# jasper-unpark, then start jasper-outputd.
+# Exit 78 (EX_CONFIG) must not climb into the reboot above. ExecStopPost closes
+# the start gate, and the next audio-hardware reconcile pass tries outputd again
+# (ADR-0409, ADR-0527). By hand: fix the cause, then run jasper-unpark.
 RestartPreventExitStatus=78
 
 # Above Camilla (-900): this unit owns the DAC write loop.
@@ -53,7 +52,6 @@ RuntimeDirectoryMode=0750
 
 EnvironmentFile=/etc/jasper/jasper.env
 Environment="JASPER_OUTPUTD_BACKEND=alsa"
-Environment="JASPER_OUTPUTD_DAC_PCM=outputd_dac"
 # No JASPER_OUTPUTD_DAC_BUFFER_FRAMES here: its default is in
 # rust/jasper-outputd/src/config.rs, the bottom layer of jasper.route.plan.
 Environment="JASPER_OUTPUTD_CONTROL_SOCKET=/run/jasper-outputd/control.sock"
@@ -69,15 +67,10 @@ EnvironmentFile=-/var/lib/jasper/grouping-outputd.env
 # inactive and spends no restart, and the audio-hardware reconciler starts
 # outputd when a recognized DAC returns. The fake backend opens no card.
 ExecCondition=/bin/sh -c 'backend="$${JASPER_OUTPUTD_BACKEND:-alsa}"; card="$${JASPER_AUDIO_DAC_CARD:-}"; id="$${JASPER_AUDIO_DAC_ID:-unknown}"; if [ "$$backend" = "fake" ] || [ -z "$$card" ] || [ -e "/proc/asound/$$card" ]; then exit 0; fi; echo "event=outputd.output_device_gate.park reason=missing_dac output_dac_id=$$id output_dac_card=$$card outputd_backend=$$backend" >&2; exit 1'
-# On exit 78 the helper records the park and starts no reconcile pass: this
-# unit's sandbox makes /etc read-only (ADR-0409). The path must be the one in
-# ConditionPathExists=, which cannot expand an Environment= value.
-Environment="JASPER_OUTPUTD_RECONCILE_PARK_STATE=/run/jasper-outputd-failure-reconcile.park"
+# On exit 78 the helper writes the marker of ConditionPathExists= and starts no
+# reconcile pass: this unit's sandbox makes /etc read-only (ADR-0409).
 ExecStopPost=-/usr/local/sbin/jasper-outputd-failure-reconcile
 ExecStart=/opt/jasper/bin/jasper-outputd
-# Retire the park record. Type=notify runs this only after READY=1, so a start
-# that exits 78 again keeps the record.
-ExecStartPost=-/usr/local/sbin/jasper-unpark $JASPER_OUTPUTD_RECONCILE_PARK_STATE outputd.unparked
 
 [Install]
 WantedBy=multi-user.target

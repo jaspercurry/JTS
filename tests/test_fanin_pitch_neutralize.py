@@ -31,7 +31,6 @@ def _fake_amixer(tmp_path: Path, *, exit_code: int = 0) -> tuple[Path, Path]:
 def _run(
     tmp_path: Path,
     *,
-    host_clock: str | None,
     usb_direct: str | None,
     device: str | None = None,
     amixer_exit: int = 0,
@@ -42,13 +41,10 @@ def _run(
     env["JASPER_FAKE_AMIXER_LOG"] = str(log)
     # Start from a clean slate — the harness env may carry these.
     for key in (
-        "JASPER_FANIN_HOST_CLOCK",
         "JASPER_FANIN_USB_DIRECT",
         "JASPER_FANIN_USB_DIRECT_DEVICE",
     ):
         env.pop(key, None)
-    if host_clock is not None:
-        env["JASPER_FANIN_HOST_CLOCK"] = host_clock
     if usb_direct is not None:
         env["JASPER_FANIN_USB_DIRECT"] = usb_direct
     if device is not None:
@@ -68,8 +64,8 @@ def test_helper_exists_and_is_executable():
     assert os.access(HELPER, os.X_OK), "helper must be executable (0755)"
 
 
-def test_fires_and_writes_neutral_when_both_flags_enabled(tmp_path: Path):
-    proc, log = _run(tmp_path, host_clock="enabled", usb_direct="enabled")
+def test_fires_and_writes_neutral_when_usb_direct_is_on(tmp_path: Path):
+    proc, log = _run(tmp_path, usb_direct="enabled")
     assert proc.returncode == 0, proc.stderr
     logged = log.read_text() if log.exists() else ""
     # The fake amixer logs `$*`, which word-splits away the shell quotes, so the
@@ -88,24 +84,10 @@ def test_fires_and_writes_neutral_when_both_flags_enabled(tmp_path: Path):
     )
 
 
-def test_no_write_when_host_clock_off(tmp_path: Path):
-    proc, log = _run(tmp_path, host_clock=None, usb_direct="enabled")
-    assert proc.returncode == 0
-    assert not log.exists() or log.read_text() == "", (
-        "helper must NOT touch amixer when HOST_CLOCK is unset — an unconditional "
-        "neutralize would stomp a solo-mode usbsink L0 command"
-    )
-
-
 def test_no_write_when_usb_direct_off(tmp_path: Path):
-    """HOST_CLOCK=enabled alone (part-rolled-back combo) must NOT fire the belt:
-    fan-in owns the ctl only when BOTH flags are set (review F2)."""
-    proc, log = _run(tmp_path, host_clock="enabled", usb_direct=None)
+    proc, log = _run(tmp_path, usb_direct=None)
     assert proc.returncode == 0
-    assert not log.exists() or log.read_text() == "", (
-        "helper must NOT touch amixer when USB_DIRECT is unset (HOST_CLOCK-only is "
-        "a part-rolled-back combo box where solo usbsink owns the ctl)"
-    )
+    assert not log.exists() or log.read_text() == ""
 
 
 @pytest.mark.parametrize(
@@ -114,7 +96,7 @@ def test_no_write_when_usb_direct_off(tmp_path: Path):
 def test_gate_takes_every_word_the_daemon_arms_on(tmp_path: Path, flag: str):
     """The daemon arms on any `env_switch` on-word; the belt must match, or a
     box armed with one runs the servo with a DEAD belt (review F3)."""
-    proc, log = _run(tmp_path, host_clock=flag, usb_direct=flag)
+    proc, log = _run(tmp_path, usb_direct=flag)
     assert proc.returncode == 0, proc.stderr
     assert log.exists() and "1000000" in log.read_text(), (
         f"helper must treat {flag!r} as on"
@@ -127,7 +109,6 @@ def test_card_derives_from_device_override_with_longest_match_tail_strip(
     """The card is derived from JASPER_FANIN_USB_DIRECT_DEVICE (review N6)."""
     proc, log = _run(
         tmp_path,
-        host_clock="enabled",
         usb_direct="enabled",
         device="hw:MyGadget,0,0",
     )
@@ -146,7 +127,6 @@ def test_card_derives_from_device_override_with_longest_match_tail_strip(
 def test_plughw_prefix_is_stripped(tmp_path: Path):
     proc, log = _run(
         tmp_path,
-        host_clock="enabled",
         usb_direct="enabled",
         device="plughw:UAC2Gadget",
     )
@@ -163,7 +143,6 @@ def test_amixer_failure_propagates_nonzero_exit_not_swallowed(tmp_path: Path):
     # behaviour matches the corrected comment.
     proc, log = _run(
         tmp_path,
-        host_clock="enabled",
         usb_direct="enabled",
         amixer_exit=1,
     )

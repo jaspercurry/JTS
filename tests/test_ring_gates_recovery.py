@@ -101,7 +101,7 @@ def test_stale_file_guard_deletes_a_format_mismatched_ring(tmp_path, monkeypatch
     _ring_file(ring_a, sample_format=ring_header.RING_SAMPLE_FORMAT_S16LE)
     _ring_file(ring_b, sample_format=ring_header.RING_SAMPLE_FORMAT_S32LE)
 
-    cr._delete_stale_ring_files("t", "")
+    cr._delete_stale_ring_files("t")
 
     assert not ring_a.exists(), "a format-stale ring file must be deleted"
     assert ring_b.exists(), "a coherent ring file must be left alone"

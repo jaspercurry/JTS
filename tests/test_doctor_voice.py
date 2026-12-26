@@ -521,7 +521,7 @@ def _gated_check_rows(monkeypatch, tmp_path: Path):
         doctor_voice, "read_active_provider_state", lambda: _state("missing"),
     )
     monkeypatch.setattr(doctor_voice, "_voice_tool_packs_runtime", lambda: None)
-    monkeypatch.setattr(doctor_voice, "_voice_runtime", lambda: None)
+    monkeypatch.setattr(doctor_voice.evidence, "voice_state", lambda: None)
     manifest = tmp_path / "voice_provider_ids"
     manifest.write_text(provider_ids_manifest_text())
     monkeypatch.setenv("JASPER_VOICE_PROVIDER_IDS_FILE", str(manifest))
@@ -580,7 +580,7 @@ def test_voice_checks_gate_on_streambox_without_accessory(
 def test_doctor_reports_actual_wake_storage_pressure(monkeypatch, changes, status, reason):
     store = dict(accepting=True, pending_work=0, pending_bytes=0, max_pending_work=64,
                  max_pending_bytes=2 * 1024 * 1024, discarded_work=0, write_errors=0, last_error=None)
-    monkeypatch.setattr(doctor_voice, "_voice_runtime", lambda: {"wake_event_store": store | changes})
+    monkeypatch.setattr(doctor_voice.evidence, "voice_state", lambda: {"wake_event_store": store | changes})
     result = doctor_voice.check_wake_event_storage()
     assert (result.status, result.reason) == (status, reason)
 
@@ -594,7 +594,7 @@ def test_doctor_warns_when_wake_storage_on_disk_outgrows_its_cap(
     monkeypatch.setenv("JASPER_WAKE_EVENTS_DIR", str(tmp_path))
     monkeypatch.setenv("JASPER_WAKE_EVENTS_MAX_AUDIO_BYTES", "1000")
     monkeypatch.setattr(doctor_voice, "_WAKE_EVENTS_DB_ALLOWANCE_BYTES", 200)
-    monkeypatch.setattr(doctor_voice, "_voice_runtime", lambda: None)
+    monkeypatch.setattr(doctor_voice.evidence, "voice_state", lambda: None)
     result = doctor_voice.check_wake_event_storage()
     assert result.reason == f"wake_event_storage_{status}"
     assert result.evidence["on_disk_bytes"] == size
@@ -606,7 +606,7 @@ def test_doctor_warns_when_wake_storage_on_disk_outgrows_its_cap(
     ({"wake_event_store": None}, "warn", "wake_event_storage_disabled"),
 ])
 def test_doctor_distinguishes_disabled_storage_from_missing_status(monkeypatch, voice, status, reason):
-    monkeypatch.setattr(doctor_voice, "_voice_runtime", lambda: voice)
+    monkeypatch.setattr(doctor_voice.evidence, "voice_state", lambda: voice)
     result = doctor_voice.check_wake_event_storage()
     assert (result.status, result.reason) == (status, reason)
 

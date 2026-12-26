@@ -498,15 +498,10 @@ TABLED_POST_WIZARDS = [
 ]
 
 
-# `_read_json` turns a malformed body into {} here, on purpose. See tests/test_web_wifi_setup.py.
-_COERCES_MALFORMED_BODY = frozenset({"wifi_setup"})
-
-
 _JSON_BODY_POST_ROUTES = [
     (name, cls, path)
     for name, cls, _, posts in TABLED_WIZARDS
-    if posts and name not in _COERCES_MALFORMED_BODY
-    for path in posts
+    for path in posts or ()
     if getattr(cls.post_routes.get(path), "reads_json_body", False)
 ]
 
@@ -1106,6 +1101,6 @@ def test_nav_row_labels_match_their_pages_or_the_shrink_only_allowlist():
 
     assert mismatched == _TITLE_ALLOWLIST, (
         "landing label, <title>, header title and back link must agree "
-        "(docs/web-ia.md §2, docs/UX-AUDIT-2026-09-03.md §5.1) — drop an "
-        f"allowlist entry as its page is fixed: {mismatched}"
+        "(docs/web-ia.md §2) — drop an allowlist entry as its page is fixed: "
+        f"{mismatched}"
     )

@@ -10,6 +10,7 @@ import json
 import re
 import time
 from pathlib import Path
+from typing import Any
 
 from jasper.control import reboot_record
 from jasper.platform import park_record
@@ -17,15 +18,17 @@ from jasper.control.bootloop_guard_state import snapshot as _bootloop_guard_snap
 from jasper.control.system_supervisor import DEFAULT_REBOOT_STATE_PATH
 from jasper.platform.service_units import (
     CAMILLA_SERVICE,
+    OUTPUTD_SERVICE,
     USB_HCD_RECOVER_UNIT,
     read_manager_properties,
+    unit_active,
+    unit_failed,
+    unit_unstable,
 )
-from jasper.control import outputd_failure_reconcile_state
 from ._evidence import evidence
 from ._registry import doctor_check
 from ._shared import (
     CheckResult,
-    parked_ago,
     run,
     silence_unobserved,
     systemctl_unavailable_result,
@@ -48,12 +51,8 @@ REASON_REBOOT_STATE_CORRUPT = "reboot_state_corrupt"
 REASON_REBOOT_STATE_FUTURE_DATED = "reboot_state_future_dated"
 REASON_REBOOT_STATE_ARMED = "reboot_state_armed"
 
-REASON_OUTPUTD_RECONCILE_UNOBSERVED = "outputd_failure_reconcile_unobserved"
-REASON_OUTPUTD_PARK_RECORD_STALE = "outputd_park_record_stale"
-REASON_OUTPUTD_UNIT_FAILED = "outputd_failed_without_park_record"
-REASON_OUTPUTD_UNIT_UNSTABLE = "outputd_unstable_without_park_record"
-REASON_OUTPUTD_PARKED = "outputd_failure_reconcile_parked"
-REASON_OUTPUTD_PREVIOUSLY_PARKED = "outputd_previously_parked"
+REASON_OUTPUTD_UNIT_FAILED = "outputd_unit_failed"
+REASON_OUTPUTD_UNIT_UNSTABLE = "outputd_unit_unstable"
 
 REASON_USB_HCD_DEAD = "usb_host_controller_dead"
 REASON_USB_HCD_UNOBSERVED = "usb_host_controllers_unobserved"
@@ -109,6 +108,13 @@ def check_recovery_parks() -> CheckResult:
     return CheckResult(label, "ok", "no unit parked", evidence=facts)
 
 
+def _park_seen(record: dict[str, Any]) -> str:
+    return (
+        f"{record['kind']} park since {record['parked_utc']} (result={record['result']}, "
+        f"exit={record['exit_status']}, started again {record['retries']}x)"
+    )
+
+
 @doctor_check(core=True)
 def check_camilla_recover_park() -> CheckResult:
     """The core DSP graph is not parked by ``jasper-recover`` (ADR-0487).
@@ -131,14 +137,10 @@ def check_camilla_recover_park() -> CheckResult:
             else REASON_CAMILLA_PARK_RECORD_UNINTELLIGIBLE,
             remedy=journal, unit=CAMILLA_SERVICE,
         )
-    kind = record["kind"]
-    seen = (
-        f"{kind} park since {record['parked_utc']} (result={record['result']}, "
-        f"exit={record['exit_status']}, started again {record['retries']}x)"
-    )
+    seen = _park_seen(record)
     if evidence.unit_active(CAMILLA_SERVICE):
         return CheckResult(label, "ok", f"running again after a {seen}")
-    deliberate = kind == "deliberate"
+    deliberate = record["kind"] == "deliberate"
     return CheckResult(
         label, "fail",
         f"PARKED: {seen}; " + (
@@ -154,80 +156,43 @@ def check_camilla_recover_park() -> CheckResult:
 
 
 @doctor_check(core=True)
-def check_outputd_failure_reconcile_park() -> CheckResult:
-    """outputd is running, and carries no park record from its stop helper
-    (deploy/bin/jasper-outputd-failure-reconcile says why a stop can park it for good).
-
-    This check owns outputd's runtime state (it is deliberately not in ``units.UNITS``),
-    a stuck ``activating``/``deactivating`` unit included, which warns rather than fails:
-    not yet silent, but not settled either.
-    """
-    label = "outputd failure-reconcile"
-    reader = outputd_failure_reconcile_state
-    unit_state = evidence.unit_state(reader.UNIT)
-    state = reader.snapshot(unit_state)
-    reason = state.get("reason")
-    path = state.get("path")
-
-    if reason == reader.REASON_UNOBSERVED:
-        error = state.get("error")
-        return CheckResult(
-            label, "skipped",
-            f"park record at {path} unreadable ({error})" if error
-            else "systemctl unavailable — a park cannot be ruled out",
-            reason=REASON_OUTPUTD_RECONCILE_UNOBSERVED,
-        )
-    if reason == reader.REASON_PARKED:
+def check_outputd_runtime_state() -> CheckResult:
+    """outputd is neither failed, parked nor stuck between states, and a failed one names
+    its park. ``units.UNITS`` leaves the audio daemons out. A stuck unit warns: it is not
+    silent yet."""
+    label = "outputd runtime state"
+    state = evidence.unit_state(OUTPUTD_SERVICE)
+    if state is None:
+        return systemctl_unavailable_result(label)
+    seen = (
+        f"{OUTPUTD_SERVICE} is {state.get('active_state') or '?'}/"
+        f"{state.get('sub_state') or '?'}"
+    )
+    # After a reset-failed a parked unit reads `inactive`, not `failed`.
+    parked = park_record.outputd_gate_closed() and not unit_active(state)
+    if parked or unit_failed(state):
+        # jasper-recover writes the record up to 3 minutes after the exit.
+        record = park_record.read_unit(OUTPUTD_SERVICE)
         return CheckResult(
             label, "fail",
-            "PARKED — jasper-outputd's stop helper recorded a park "
-            f"{parked_ago(state.get('parked_at'))} "
-            f"(exit_status={state.get('exit_status') or '?'}, "
-            f"reason={state.get('park_reason') or '?'}) and nothing retries "
-            "it. Fix the output env, then run "
-            "`systemctl reset-failed jasper-outputd && "
-            f"jasper-unpark {path} outputd.retry_admitted && "
-            "systemctl start jasper-outputd`.",
+            f"{seen}, result={state.get('result') or '?'}"
+            + ("; parked: a start of the unit does nothing" if parked else "")
+            + (f"; {_park_seen(record)}" if record["parked"] else ""),
             speaker_silent=silence_unobserved(),
-            reason=REASON_OUTPUTD_PARKED,
+            reason=REASON_OUTPUTD_UNIT_FAILED, unit=OUTPUTD_SERVICE,
+            evidence={"park_kind": record.get("kind"), "parked_utc": record.get("parked_utc")},
+            remedy=(
+                "journalctl -u jasper-outputd names the fault; after a config refusal "
+                "(exit 78), systemctl start jasper-audio-hardware-reconcile tries it again"
+            ),
         )
-    if reason == reader.REASON_UNIT_FAILED:
+    if unit_unstable(state):
         return CheckResult(
-            label, "fail",
-            f"{reader.UNIT} is failed with no park record — its stop helper "
-            "did not judge this terminal, so systemd's Restart=on-failure "
-            "should be retrying. Check `journalctl -u jasper-outputd`.",
-            speaker_silent=silence_unobserved(),
-            reason=REASON_OUTPUTD_UNIT_FAILED,
+            label, "warn", f"{seen}, NRestarts={state.get('n_restarts') or 0}",
+            reason=REASON_OUTPUTD_UNIT_UNSTABLE, unit=OUTPUTD_SERVICE,
+            remedy="systemctl status jasper-outputd",
         )
-    if reason == reader.REASON_UNIT_UNSTABLE:
-        active = str((unit_state or {}).get("active_state") or "?")
-        sub = str((unit_state or {}).get("sub_state") or "?")
-        n_restarts = (unit_state or {}).get("n_restarts")
-        detail = (
-            f"{reader.UNIT} is {active}/{sub} with no park record — stuck "
-            "mid-transition. Check `systemctl status jasper-outputd`."
-        )
-        if n_restarts:
-            detail += f" NRestarts={n_restarts}."
-        return CheckResult(
-            label, "warn", detail,
-            reason=REASON_OUTPUTD_UNIT_UNSTABLE,
-        )
-    if reason == reader.REASON_RECORD_STALE:
-        return CheckResult(
-            label, "warn",
-            f"park record at {path} is stale — outputd is running, so the "
-            "unit's ExecStartPost removal did not fire. Delete it; a later "
-            "unrelated failure would otherwise read as this park.",
-            reason=REASON_OUTPUTD_PARK_RECORD_STALE,
-        )
-    last_park = state.get("last_park")
-    detail = f"{reader.UNIT} is running and carries no park record"
-    if isinstance(last_park, dict):
-        detail += f" (last park {parked_ago(last_park.get('parked_at'))})"
-        return CheckResult(label, "ok", detail, reason=REASON_OUTPUTD_PREVIOUSLY_PARKED)
-    return CheckResult(label, "ok", detail)
+    return CheckResult(label, "ok", seen)
 
 
 # e.g. `xhci-hcd xhci-hcd.0: <message>`.

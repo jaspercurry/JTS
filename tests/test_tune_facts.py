@@ -26,9 +26,9 @@ from jasper.active_speaker.bass.evidence import qualified_bands
 from jasper.active_speaker.rounds.facts import BASS_FIT_ASSUMES_SEALED, SHORT_ID_CHARS, round_facts
 from jasper.active_speaker.takes.manifest import RUN_MANIFEST_FILENAME
 from jasper.active_speaker.tuning_calls import BIN, TUNE
-from jasper.bass_extension.dynamic import LINKWITZ_Q_MAX
-from jasper.cli import round_views, tune
+from jasper.cli import tune
 from jasper.cli._refusal import EXIT_OK, EXIT_REFUSED, EXIT_UNREADABLE, tune_answers
+from jasper.cli.round_views import main as round_views
 from jasper.cli.round_views._common import expand_ids
 from jasper.platform.id_prefix import ID_AMBIGUOUS
 from tests.active_speaker_fixtures import mono_output_topology, standard_design_draft
@@ -234,16 +234,15 @@ def _bass_take(take_id: str, corner_hz: float, q: float, capture: str) -> dict[s
             "bands": qualified_bands(record)}
 
 
-@pytest.mark.parametrize("fits,capture,enclosures,spread,limited,advisory", [
-    ([(84.0, 1.0), (102.0, 2.8)], "seat", {"woofer": "sealed"},
-     {"n_fits": 2, "source_hz": pytest.approx(18.0, abs=0.5), "source_q": pytest.approx(1.8, abs=0.05)}, True, None),
-    ([(84.0, 1.5)], "seat", {"woofer": "sealed"}, {"n_fits": 1}, False, None),
-    ([(84.0, 1.0)], "bearing", {"woofer": "vented", "woofer:rear": "sealed"}, {"n_fits": 1}, False,
+@pytest.mark.parametrize("fits,capture,enclosures,spread,advisory", [
+    ([(84.0, 1.0), (102.0, 1.4)], "seat", {"woofer": "sealed"},
+     {"n_fits": 2, "source_hz": pytest.approx(18.0, abs=0.5), "source_q": pytest.approx(0.4, abs=0.05)}, None),
+    ([(84.0, 1.0)], "bearing", {"woofer": "vented", "woofer:rear": "sealed"}, {"n_fits": 1},
      (["woofer"], ["vented"])),
-    ([(84.0, 1.0)], "seat", {}, {"n_fits": 1}, False, ([], ["unknown"])),
-], ids=["two seat takes, a sealed box", "a Q on the bound", "one take at the mark, one target vented", "no declared box"])
-def test_the_bass_block_carries_each_takes_fit_its_spread_the_q_bound_and_the_box(
-        fits, capture, enclosures, spread, limited, advisory):
+    ([(84.0, 1.0)], "seat", {}, {"n_fits": 1}, ([], ["unknown"])),
+], ids=["two seat takes, a sealed box", "one take at the mark, one target vented", "no declared box"])
+def test_the_bass_block_carries_each_takes_fit_its_spread_and_the_box(
+        fits, capture, enclosures, spread, advisory):
     takes = [_bass_take(f"b{index}", corner, q, capture) for index, (corner, q) in enumerate(fits)]
     packet = {"round_id": "r", "preset": "room/seat", "bass": [{"set_id": "s", "takes": takes}]}
 
@@ -258,23 +257,24 @@ def test_the_bass_block_carries_each_takes_fit_its_spread_the_q_bound_and_the_bo
                                                                        pytest.approx(q, abs=0.05))
     alignment = facts["alignment"]
     assert alignment["spread"] == spread
-    highest = max(row["fit"]["source_q"] for row in facts["takes"])
-    assert alignment.get("limit") == ({"at": "linkwitz_transform.source_q", "value": highest, "limit": LINKWITZ_Q_MAX,
-                                       "unit": "Q"} if limited else None)
     assert alignment["enclosure_kind"] == enclosures
     assert alignment.get("advisories") == ([{"code": BASS_FIT_ASSUMES_SEALED, "section": "bass",
                                              "at": {"targets": advisory[0]}, "value": advisory[1], "limit": "sealed"}]
                                            if advisory else None)
 
 
-def test_a_take_whose_curve_cannot_place_a_corner_names_why_and_counts_in_no_spread():
-    take = _bass_take("b0", 84.0, 1.0, "seat")
-    take["frequency_curve"] = {**take["frequency_curve"], "trusted_band": None}
+@pytest.mark.parametrize("q,banked,fit", [
+    (1.0, {"trusted_band": None}, {"reason": "take_curves_not_banked"}),
+    (1.8, {}, {"reason": "coverage_short", "at_bound": ["source_q"]}),
+], ids=["no trusted band", "a Q above what the transform takes"])
+def test_a_take_whose_curve_cannot_place_a_corner_names_why_and_counts_in_no_spread(q, banked, fit):
+    take = _bass_take("b0", 84.0, q, "seat")
+    take["frequency_curve"] = {**take["frequency_curve"], **banked}
     packet = {"round_id": "r", "preset": "room/seat", "bass": [{"set_id": "s", "takes": [take]}]}
 
     facts = round_facts(packet, banked_at=None, stage="bass")["facts"]
 
-    assert facts["takes"][0]["fit"] == {"reason": "take_curves_not_banked"}
+    assert facts["takes"][0]["fit"] == fit
     assert facts["alignment"]["spread"] == {"n_fits": 0}
 
 
@@ -300,9 +300,10 @@ def test_the_cli_reads_the_box_from_the_rounds_banked_declaration(in_room, capsy
     assert json.loads(capsys.readouterr().out)["facts"]["alignment"]["enclosure_kind"] == {"woofer": "vented"}
 
 
-def test_a_rear_round_with_no_comparison_calls_no_view(rear):
-    packet = {**_stored(rear), "rear": []}
-    answer = round_facts(packet, banked_at=None, stage="rear")
+@pytest.mark.parametrize("stage", ["rear", "room"])
+def test_a_round_that_banked_nothing_for_its_stage_calls_no_view_and_no_room_fit(request, stage):
+    packet = {**_stored(request.getfixturevalue(_ROUND_OF[stage])), stage: []}
+    answer = round_facts(packet, banked_at=None, stage=stage, fit_stages=("room",))
     assert [entry["call"].split()[2] for entry in answer["next"]] == ["schema"]
     assert [entry["call"].split()[2] for entry in answer["missing"]] == ["plan"]
 

@@ -125,17 +125,16 @@ def test_a_speaker_that_is_not_set_up_can_leave_a_bond_but_not_join_one(box):
 
 
 @pytest.mark.parametrize("body", [
+    # Nothing may stand for "leave the bond" but a plain false.
+    {}, {**LEADER, "enabled": "yes"},
     {**LEADER, "role": "boss"},
     {**FOLLOWER, "leader_addr": ""},
     {**LEADER, "left_delay_ms": -0.1},
     # A trim only takes away.
     {**FOLLOWER, "trim_db": 1.5},
-    # An address outside the household network, also in a request to leave: the
-    # roster on disk is the list of speakers that an unbond goes to.
+    # An address outside the household network.
     {**LEADER, "peer_addr": "8.8.8.8"},
-    {**LEADER, "roster": [{"addr": "8.8.8.8", "name": "x", "channel": "right"}]},
-    {"enabled": False, "roster": [{"addr": "8.8.8.8", "name": "x", "channel": "right"}]},
-], ids=["role", "no-leader", "delay", "gain", "peer", "roster", "roster-on-leave"])
+], ids=["no-enabled", "enabled-text", "role", "no-leader", "delay", "gain", "peer"])
 def test_a_request_that_the_config_rules_refuse_changes_nothing(box, body):
     status, answer = box.set(body)
     assert status == 400 and answer["error"]
@@ -144,10 +143,12 @@ def test_a_request_that_the_config_rules_refuse_changes_nothing(box, body):
 
 @pytest.mark.parametrize(("field", "value", "message"), [
     ("trim_db", "loud", "trim_db must be a number"),
+    ("trim_db", float("inf"), "trim_db must be a number"),
     ("client_latency_ms", "soon", "client_latency_ms must be an integer"),
+    ("client_latency_ms", float("inf"), "client_latency_ms must be an integer"),
     ("left_delay_ms", {}, "left_delay_ms must be a number"),
+    ("left_delay_ms", float("nan"), "left_delay_ms must be a number"),
     ("right_delay_ms", None, "right_delay_ms must be a number"),
-    ("roster", "nope", "roster must be a list"),
 ])
 def test_grouping_set_optional_field_invalid_type_returns_exact_400(box, field, value, message):
     assert box.set({"enabled": False, field: value}) == (400, {"error": message})
@@ -162,25 +163,21 @@ def test_grouping_set_optional_field_invalid_type_returns_exact_400(box, field, 
     ({"trim_db": False, "client_latency_ms": 2.9, "left_delay_ms": "1.25", "right_delay_ms": True},
      {"TRIM_DB": "0.0", "CLIENT_LATENCY_MS": "2", "LEFT_DELAY_MS": "1.250", "RIGHT_DELAY_MS": "1.000"}),
     ({"peer_addr": "192.168.1.9", "peer_name": "JTS3"}, {"PEER_ADDR": "192.168.1.9", "PEER_NAME": "JTS3"}),
-    ({"roster": [{"addr": "192.168.1.7", "name": "Right", "channel": "right"},
-                 {"addr": "10.0.0.8", "name": "Den", "channel": "mono"}]},
-     {"ROSTER": "192.168.1.7|Right|right,10.0.0.8|Den|mono"}),
-], ids=["trim", "timing", "coerced", "peer", "roster"])
+], ids=["trim", "timing", "coerced", "peer"])
 def test_an_optional_field_stays_when_a_later_request_leaves_it_out(box, fields, written):
-    """A role swap never sends the balance or the roster, and must keep them."""
+    """A role swap never sends the balance or the peer, and must keep them."""
     structure = {"", "ROLE", "CHANNEL", "BOND_ID", "LEADER_ADDR"}
     for body in ({**LEADER, **fields}, LEADER):
         assert box.set(body)[0] == 200
         assert {key: value for key, value in box.settings().items() if key not in structure} == written
 
 
-def test_an_empty_roster_or_peer_clears_the_one_on_disk(box):
-    """So that a role change leaves no old roster behind."""
-    box.set({**LEADER, "peer_addr": "192.168.1.9", "peer_name": "JTS3",
-             "roster": [{"addr": "192.168.1.7", "name": "Right", "channel": "right"}]})
-    assert box.set({**LEADER, "peer_addr": "", "peer_name": "", "roster": []})[0] == 200
-    assert {key: box.settings()[key] for key in ("PEER_ADDR", "PEER_NAME", "ROSTER")} == {
-        "PEER_ADDR": "", "PEER_NAME": "", "ROSTER": ""}
+def test_an_empty_peer_clears_the_one_on_disk(box):
+    """So that a role change leaves no old peer behind."""
+    box.set({**LEADER, "peer_addr": "192.168.1.9", "peer_name": "JTS3"})
+    assert box.set({**LEADER, "peer_addr": "", "peer_name": ""})[0] == 200
+    assert {key: box.settings()[key] for key in ("PEER_ADDR", "PEER_NAME")} == {
+        "PEER_ADDR": "", "PEER_NAME": ""}
 
 
 @pytest.mark.parametrize("applied", [True, False])

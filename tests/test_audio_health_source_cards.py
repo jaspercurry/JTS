@@ -35,11 +35,11 @@ def test_usb_l2_degrades_latency_without_claiming_continuity_failed() -> None:
     assert usb["timing"]["status"] == "warn"
 
 
-@pytest.mark.parametrize("mode,held,floor,reason,headline,summary", [
-    ("medium", 2560, 1024, "", "Recovery buffer active · 53.3 ms input buffer", "latency adjusting"),
-    ("low", 1088, 576, "backoff", "Extra buffer in use · 22.7 ms input buffer", "extra buffer in use"),
+@pytest.mark.parametrize("mode,held,floor,reason,status,headline,summary", [
+    ("medium", 2560, 1024, "", "idle", "Latency is adjusting · 53.3 ms input buffer", "latency adjusting"),
+    ("low", 1088, 576, "backoff", "warn", "Extra buffer in use · 22.7 ms input buffer", "extra buffer in use"),
 ])
-def test_usb_runtime_preset_outranks_stale_route_label(mode, held, floor, reason, headline, summary) -> None:
+def test_usb_runtime_preset_outranks_stale_route_label(mode, held, floor, reason, status, headline, summary) -> None:
     airplay = _airplay(selected="usbsink", ladder="l0_locked")
     usb = airplay["current"]["fanin"]["inputs"]["usbsink"]
     usb["resampler"] = {
@@ -59,7 +59,7 @@ def test_usb_runtime_preset_outranks_stale_route_label(mode, held, floor, reason
 
     assert health["latency"]["runtime"]["preset"] == mode
     assert health["latency"]["headline"] == headline
-    assert health["latency"]["status"] == "warn"
+    assert health["latency"]["status"] == status
     assert health["current_stream"]["latency"]["summary"].endswith(
         f"ms · {summary}"
     )
@@ -67,9 +67,7 @@ def test_usb_runtime_preset_outranks_stale_route_label(mode, held, floor, reason
 
 def test_usb_terminal_fallback_outranks_raised_recovery_buffer() -> None:
     airplay = _airplay(selected="usbsink", ladder="l2_fallback")
-    airplay["current"]["fanin"]["host_clock"]["fallback_reason"] = (
-        "probe_noncompliant"
-    )
+    airplay["current"]["fanin"]["host_clock"]["fallback_reason"] = "lost_authority"
     usb = airplay["current"]["fanin"]["inputs"]["usbsink"]
     usb["resampler"] = {
         "locked": True,
@@ -129,11 +127,14 @@ def test_cached_service_state_distinguishes_ready_from_not_running() -> None:
             "active_state": "inactive",
             "result": "success",
         },
+        "bluealsa.service": {"active_state": "active"},
+        "bluealsa-aplay.service": {"active_state": "inactive"},
     })
 
     sources = {source["id"]: source for source in health["sources"]}
     assert sources["airplay"]["state"] == "ready"
     assert sources["spotify"]["state"] == "not_running"
+    assert sources["bluetooth"]["state"] == "not_running"
 
 
 def test_household_off_is_labeled_without_inactive_failure_noise() -> None:

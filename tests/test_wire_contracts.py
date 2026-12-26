@@ -185,6 +185,8 @@ def _walk_reads(node: ast.AST, env: dict, out: set[tuple[str, ...]]) -> None:
     if isinstance(node, ast.expr):
         _record_reads(node, env, out)
         return
+    if isinstance(node, ast.AnnAssign) and node.value is not None:
+        node = ast.Assign([node.target], node.value)
     if (
         isinstance(node, ast.Assign)
         and len(node.targets) == 1
@@ -232,6 +234,10 @@ STATUS_PATH_CONSUMERS: dict[str, dict[str, str]] = {
     "jasper/cli/doctor/audio_runtime_fanin.py": {"evidence.fanin_status": "fanin"},
     "jasper/cli/doctor/audio_runtime_outputd.py": {
         "evidence.outputd_status": "outputd",
+        "_outputd_status_payload": "outputd",
+        "data": "outputd",
+        "content": "outputd.content",
+        "dac": "outputd.dac",
     },
     "jasper/cli/doctor/audio_runtime_ring.py": {"evidence.fanin_status": "fanin"},
     "jasper/cli/doctor/aec.py": {
@@ -372,7 +378,7 @@ async def test_fanin_control_command_vocabulary_matches_mux(monkeypatch, tmp_pat
     assert {socket_path for _, socket_path in sent} == {override}
 
 
-def test_control_socket_paths_agree_across_processes(monkeypatch):
+def test_control_socket_paths_agree_across_processes():
     """fan-in's path is a hardcoded Rust constant, outputd's unit pins the env,
     and mux's is hardcoded on both sides."""
     from jasper import mux
@@ -380,8 +386,6 @@ def test_control_socket_paths_agree_across_processes(monkeypatch):
     from jasper.fanin import status as fanin_status
     from jasper.peering.config import PEERING_UDS_PATH
     from jasper.platform import status_socket, uds
-
-    from .doctor_test_support import _fresh_cfg
 
     fanin_sock = "/run/jasper-fanin/control.sock"
     outputd_sock = "/run/jasper-outputd/control.sock"
@@ -407,11 +411,8 @@ def test_control_socket_paths_agree_across_processes(monkeypatch):
         uds.MUX_CONTROL_SOCKET_PATH,
     } == {mux_sock}
 
-    # voice connects where jasper-control's peering daemon binds.
-    monkeypatch.delenv("JASPER_PEERING_UDS", raising=False)
-    cfg = _fresh_cfg(monkeypatch, GEMINI_API_KEY="AIzaSyTest")
-    assert cfg.peering_uds_socket == PEERING_UDS_PATH
-
+    # jasper-control owns the directory of the peering socket; voice reaches it by group.
+    assert PEERING_UDS_PATH.startswith("/run/jasper-control/")
     control_unit = (REPO / "deploy/systemd/jasper-control.service").read_text()
     voice_unit = (REPO / "deploy/systemd/jasper-voice.service").read_text()
     assert "User=jasper-control" in control_unit
@@ -448,8 +449,6 @@ async def test_state_aggregate_probes_both_daemon_control_sockets(
     monkeypatch.setattr(asyncio, "create_subprocess_shell", record_spawn)
     monkeypatch.setenv("JASPER_VOLUME_STATE_PATH", str(tmp_path / "volume.json"))
     await state_aggregate.get_state(
-        camilla_host="127.0.0.1",
-        camilla_port=1234,
         voice_socket_path=str(tmp_path / "voice.sock"),
         voice_socket_command=no_status,
         mux_socket_command=no_status,
@@ -508,8 +507,6 @@ async def _state_payload(monkeypatch, tmp_path, **overrides):
 
     monkeypatch.setenv("JASPER_VOLUME_STATE_PATH", str(tmp_path / "volume.json"))
     return await state_aggregate.get_state(**{
-        "camilla_host": "127.0.0.1",
-        "camilla_port": 1234,
         "voice_socket_path": str(tmp_path / "voice.sock"),
         "voice_socket_command": no_status,
         "mux_socket_command": no_status,
@@ -602,15 +599,8 @@ def _system_snapshot_payload() -> dict:
             self._ha_status_cache = type(
                 "_HaCache", (), {"snapshot": staticmethod(dict)},
             )
-            self._install_profile = staticmethod(lambda: "full")
-            self.payload: dict = {}
 
-        def _send_json(self, payload, **_status) -> None:
-            self.payload = payload
-
-    probe = _Probe()
-    probe._get_system_snapshot()
-    return probe.payload
+    return _Probe()._get_system_snapshot()
 
 
 def test_dashboard_snapshot_top_level_keys_exist_in_server_payload():

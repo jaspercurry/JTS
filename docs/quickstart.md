@@ -134,8 +134,10 @@ To deploy a later change from this checkout, use
 
 Open these pages from a device on the same Wi-Fi.
 
-- **`http://jts.local/sound/speaker/`** — required first. Choose mono or
-  stereo, then passive or active. Audio stays off until you save a layout.
+- **`http://jts.local/sound/speaker/`** — required first. Pick Normal speaker (a
+  finished speaker) or Active speaker (JTS is the crossover), then one speaker or
+  a pair. A normal speaker plays when you save the layout. An active speaker
+  plays after you fill in its drivers and press **Save to speaker**.
 - **`http://jts.local/assistant/voice/`** — required for the assistant. Pick
   Gemini Live, OpenAI Realtime, OpenAI Live or Grok and paste your API key
   (paid; see above).
@@ -164,6 +166,10 @@ while a remote with a microphone is paired
 If the banner says audio is parked because no output DAC was found, connect a
 supported DAC and open `/sound/`. The install did not fail.
 
+Optional: make it sound better. Plug a miniDSP UMIK-2 into the speaker, open
+`/sound/speaker/`, **Tuning**, and copy a program's prompt into Claude Code or
+Codex.
+
 ---
 
 ## 5. Microphone echo cancel (full speaker)
@@ -181,10 +187,10 @@ any other microphone also works, with no echo cancel ([ADR-0458](adr/0458-there-
 2. On the same page, start the alignment. It plays audible sweeps for about
    two minutes: keep the room quiet and nothing else playing. From a shell:
    `sudo /opt/jasper/.venv/bin/jasper-aec-commission`.
-3. Check `http://jts.local/aec`. When it worked:
-   `firmware_update.state` is `current`, `commission.state` is `passed`, and
-   `audio_profile.active` is `xvf_chip_aec`. A microphone with no echo cancel
-   shows `audio_profile.active` as `direct_mic`.
+3. On the same page the firmware card must say the firmware is current, and the
+   alignment line must say **Aligned.** The echo title is then "Using microphone
+   hardware echo cancellation". A microphone with no echo cancel shows "Using
+   direct microphone input".
 
 Never send `SAVE_CONFIGURATION` to the XVF3800: it can brick the chip.
 

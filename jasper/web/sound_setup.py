@@ -27,6 +27,7 @@ from jasper.active_speaker.rear.audition import (
     AuditionRefused, REFUSE_LOAD, REFUSE_RESTORE, set_compare_state, start_web_audition_holder,
 )
 from jasper.platform.systemd import no_hold
+from jasper.platform.http_json import JsonAnswer, read_json_object
 from jasper.platform.log_event import log_event
 from jasper.platform.paths import CANONICAL_CAMILLA_CONFIG_DIR
 from jasper.sound.profile import (
@@ -42,15 +43,12 @@ from jasper.sound.settings import load_sound_settings
 
 from ..control.service_restart import bonded_follower_active
 from ._common import (
-    JsonAnswer,
     Refused,
     RouteFn,
     WizardHandler,
     begin_request,
     bonded_follower_leader_web_url,
     json_body,
-    read_json_object,
-    route_path,
     send_html_response,
 )
 from .chrome import (
@@ -58,7 +56,7 @@ from .chrome import (
     follower_delegation_page,
 )
 from .volume_floor_tone import VOLUME_FLOOR_TONE_SESSION
-from . import sound_speaker_setup
+from . import correction_runtime, sound_speaker_setup
 from .sound_active_speaker import (
     _active_speaker_baseline_profile_payload,
     _active_speaker_tuning_handoff_payload,
@@ -105,16 +103,16 @@ _VIEW_BODY = """
   <div class="status-line" id="status" role="status" aria-live="polite"></div>
 """
 _EQ_TABS = (
-    '<div><div class="segmented" role="tablist" aria-label="Sound source">'
+    '<div><div class="segmented" role="group" aria-label="Sound source">'
     '<button class="segmented__btn" id="tab-off" data-view="off" aria-pressed="true">Off</button>'
     '<button class="segmented__btn" id="tab-saved" data-view="saved" aria-pressed="false">Saved</button>'
     '<button class="segmented__btn" id="tab-draft" data-view="draft" aria-pressed="false">Draft</button>'
     '</div></div>'
 )
-_NOW_PLAYING = """  <section class="now-playing" id="now-playing">
+_NOW_PLAYING = """  <section class="now-playing" id="now-playing" hidden>
     <div class="row-between">
       <h2 class="eyebrow">Now playing</h2>
-      <span class="now-playing__label" id="live-label">Bypass</span>
+      <span class="now-playing__label" id="live-label"></span>
     </div>
     <div class="graph-card">
       <svg class="eq-graph" id="plot" viewBox="0 0 620 200" preserveAspectRatio="none"
@@ -144,7 +142,7 @@ def _follower_sound_html(
         main_extra=_VIEW_BODY if local else "",
         csrf_token=csrf_token,
         page_css_href=PAGE_CSS_HREF,
-        back_href="/sound/", back_label="Sound", back_id="back",
+        back_href="/sound/", back_label="Sound",
         module="/assets/sound-profile/js/speaker.js" if local else "",
     )
 
@@ -165,7 +163,7 @@ def _index_html(csrf_token: str = "", *, page_mode: str = "eq") -> bytes:
         _NOW_PLAYING + _VIEW_BODY if is_eq else _VIEW_BODY,
         csrf_token=csrf_token,
         page_css_href=PAGE_CSS_HREF,
-        back_href="/sound/", back_label="Sound", back_id="back",
+        back_href="/sound/", back_label="Sound",
         tabs_html=_EQ_TABS if is_eq else "", tabs_id="eq-tabs",
         module=f"/assets/sound-profile/js/{'main' if is_eq else page_mode}.js",
     )
@@ -187,7 +185,7 @@ def _error_body(exc: BaseException) -> dict[str, Any]:
 
 def _eq_carrier_block(*, config_dir: str | Path, camilla_factory: Callable[[], Any]) -> Any:
     """An unavailable controller leaves the editor open; writes still validate."""
-    from jasper.active_speaker.tune.apply.carrier import eq_block_for_loaded_config
+    from jasper.active_speaker.tune.apply.carrier import eq_block_for_loaded_config  # lazy: import cost
 
     try:
         current_path = asyncio.run(
@@ -267,10 +265,24 @@ def _write_profile(path: str, write: Coroutine[Any, Any, dict[str, Any]]) -> Jso
 
 def _play_volume_floor(tone: Coroutine[Any, Any, dict[str, Any]]) -> JsonAnswer:
     try:
-        return asyncio.run(tone)
+        return correction_runtime.run_async(tone)
     except (OSError, RuntimeError, ValueError, TypeError) as e:
         logger.exception("volume floor tone failed")
         return _error_body(e), 502
+
+
+@json_body
+def _post_setup_layout(_handler: Any, body: dict[str, Any]) -> dict[str, Any]:
+    return {"layout": sound_speaker_setup.preview_layout(body)}
+
+
+def _setup_write(write: Callable[[dict[str, Any]], dict[str, Any] | None]) -> RouteFn:
+    """A route that writes the speaker setup, then answers with the page state it left."""
+    @json_body
+    def route(_handler: Any, body: dict[str, Any]) -> dict[str, Any]:
+        result = write(body) or {}
+        return {"result": result, "setup": sound_speaker_setup.load_setup_view()}
+    return route
 
 
 @json_body
@@ -321,12 +333,6 @@ def _make_handler(
 
     def _get_setup(_handler: BaseHTTPRequestHandler) -> dict[str, Any]:
         return dict(sound_speaker_setup.load_setup_view())
-
-    @json_body
-    def _post_setup(handler: BaseHTTPRequestHandler, body: dict[str, Any]) -> dict[str, Any]:
-        return sound_speaker_setup.update_setup(
-            route_path(handler.path), body, camilla_factory=camilla_factory,
-        )
 
     @json_body
     def _post_cardioid_compare(_handler: Any, body: dict[str, Any]) -> JsonAnswer:
@@ -389,14 +395,14 @@ def _make_handler(
     @json_body
     def _post_volume_floor_audition(_handler: Any, body: dict[str, Any]) -> JsonAnswer:
         return _play_volume_floor(VOLUME_FLOOR_TONE_SESSION.start_or_update(
-            body, camilla_factory=camilla_factory,
+            body, camilla_factory=camilla_factory, idle_hold=idle_hold,
         ))
 
     @json_body
     def _post_volume_floor_stop(_handler: Any, body: dict[str, Any]) -> JsonAnswer:
-        return _play_volume_floor(VOLUME_FLOOR_TONE_SESSION.stop(
-            camilla_factory=camilla_factory, reason=str(body.get("reason") or "stop"),
-        ))
+        return _play_volume_floor(
+            VOLUME_FLOOR_TONE_SESSION.stop(reason=str(body.get("reason") or "stop")),
+        )
 
     def _entry_saved(entry: Any, action: str) -> dict[str, Any]:
         log_event(
@@ -453,13 +459,15 @@ def _make_handler(
         ),
     }
     _POST_ROUTES = {
-        "/setup/layout": _post_setup,
-        "/setup/save-layout": _post_setup,
-        "/setup/details": _post_setup,
-        "/setup/research": _post_setup,
-        "/setup/geometry": _post_setup,
-        "/setup/apply": _post_setup,
-        "/setup/reset": _post_setup,
+        "/setup/layout": _post_setup_layout,
+        "/setup/save-layout": _setup_write(sound_speaker_setup.save_layout),
+        "/setup/details": _setup_write(sound_speaker_setup.save_details),
+        "/setup/research": _setup_write(sound_speaker_setup.import_research),
+        "/setup/geometry": _setup_write(sound_speaker_setup.save_geometry),
+        "/setup/apply": _setup_write(
+            lambda _: sound_speaker_setup.apply_draft(camilla_factory),
+        ),
+        "/setup/reset": _setup_write(sound_speaker_setup.reset),
         "/cardioid-compare": _post_cardioid_compare,
         "/apply": _post_apply,
         "/live-draft": _post_live_draft,

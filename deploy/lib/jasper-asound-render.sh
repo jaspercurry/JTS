@@ -8,15 +8,6 @@
 # deploy/alsa/asoundrc.jasper. The inputs are OUTPUT_DAC_CARD and OUTPUT_DAC_ID, which the
 # caller has already detected.
 
-jasper_asound_log_token() {
-    local value="${1:-}"
-    if [[ -z "$value" ]]; then
-        printf 'direct'
-        return
-    fi
-    printf '%s' "$value" | tr -c 'A-Za-z0-9_.:,-' '_'
-}
-
 jasper_asound_require_output_dac_card() {
     if [[ -n "${OUTPUT_DAC_CARD:-}" ]]; then
         return 0

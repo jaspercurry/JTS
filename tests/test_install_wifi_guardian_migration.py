@@ -2,259 +2,92 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Test the install.sh `migrate_wifi_guardian` shell helper."""
+"""The Wi-Fi step of the install, against a fake `nmcli`."""
 from __future__ import annotations
 
 import os
-import shutil
-import subprocess
+import shlex
+import sys
 from pathlib import Path
 
+import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
-MIGRATIONS_LIB = ROOT / "deploy" / "lib" / "install" / "state-and-secrets.sh"
+from jasper.net.wifi_guardian_persistence import WifiStash, read_stash, write_stash
+from tests.install_surface import INSTALL_LIB_DIR, REPO
+from tests.shell_runner import run_bash
 
-
-def _write_fake_nmcli(
-    bin_dir: Path,
-    *,
-    active: str,
-    secrets: str,
-    secrets_name: str = "",
-) -> None:
-    """Write a fake nmcli that responds to the two queries the
-    migration helper makes.
-    """
-    fake = bin_dir / "nmcli"
-    fake.write_text(rf"""#!/bin/bash
-# Detect whether `--active` is in argv.
-active_flag=0
-for a in "$@"; do
-    [[ "$a" == "--active" ]] && active_flag=1
-done
-if [[ "$active_flag" == "1" ]]; then
-    cat <<'NMCLI_ACTIVE'
-{active}
-NMCLI_ACTIVE
-    exit 0
-fi
-
-# Show-secrets variant for `connection show <NAME>`. NAME is nmcli's last
-# positional argument.
-secrets_flag=0
-for a in "$@"; do
-    [[ "$a" == "-s" ]] && secrets_flag=1
-done
-if [[ "$secrets_flag" == "1" ]]; then
-    if [[ -n "{secrets_name}" && "${{!#}}" != "{secrets_name}" ]]; then
-        exit 0
-    fi
-    cat <<'NMCLI_SECRETS'
-{secrets}
-NMCLI_SECRETS
-    exit 0
-fi
-exit 0
-""")
-    fake.chmod(0o755)
+_PSK = r"blue:horse\42"
+_HOME = WifiStash("Home:2.4G", _PSK, "wpa-psk")
+_WIZARD = WifiStash("WizardNet", "wizardpsk", "sae")
+_HARDEN = [
+    "connection modify Home:2.4G connection.autoconnect yes "
+    "connection.autoconnect-retries 0 802-11-wireless.powersave 2 "
+    "ipv6.method link-local",
+    "device reapply wlan0",
+]
 
 
-def _run_migrate(
-    tmp_path: Path,
-    *,
-    active: str = "",
-    secrets: str = "",
-    secrets_name: str = "",
-    pre_stash: str | None = None,
-    with_nmcli: bool = True,
-) -> subprocess.CompletedProcess[str]:
-    """Extract + run migrate_wifi_guardian against tmp_path."""
-    secrets_dir = tmp_path / "secrets"
-    secrets_dir.mkdir()
-    if pre_stash is not None:
-        (secrets_dir / "wifi_guardian.env").write_text(pre_stash)
-
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    for name in ("awk", "cat", "chmod", "mktemp", "mv"):
-        target = shutil.which(name)
-        assert target is not None, f"{name} is required for this test"
-        (bin_dir / name).symlink_to(target)
-    if with_nmcli:
-        _write_fake_nmcli(bin_dir, active=active, secrets=secrets, secrets_name=secrets_name)
-
-    # Build a shell wrapper that sources only the helper definitions
-    # (NOT the full install run — install.sh isn't designed to be
-    # sourced in isolation since it has side-effecting top-level
-    # statements). We extract the function body via sed.
-    helper = subprocess.run(
-        ["bash", "-c",
-         rf"sed -n '/^migrate_wifi_guardian()/,/^}}/p' '{MIGRATIONS_LIB}'"],
-        capture_output=True, text=True, check=True,
-    ).stdout
-    assert "migrate_wifi_guardian()" in helper, (
-        "couldn't extract helper from state-and-secrets.sh — has the "
-        "function been renamed or restructured?"
+@pytest.mark.parametrize(
+    ("active", "key_mgmt", "before", "changes", "after"),
+    [
+        (r"802-11-wireless:wlan0:Home\:2.4G", "wpa-psk", None, _HARDEN, _HOME),
+        (r"802-11-wireless:wlan0:Home\:2.4G", "wpa-psk", _WIZARD, _HARDEN, _WIZARD),
+        # The guardian cannot recreate an enterprise network.
+        (r"802-11-wireless:wlan0:Home\:2.4G", "wpa-eap", None, _HARDEN, None),
+        ("802-3-ethernet:eth0:Wired", "", None, [], None),
+        # No nmcli at all.
+        (None, "", None, [], None),
+    ],
+    ids=["seeds", "keeps_the_saved_stash", "enterprise", "wired", "no_nmcli"],
+)
+def test_the_install_hardens_and_stashes_the_active_wifi(
+    tmp_path: Path, active, key_mgmt, before, changes, after
+):
+    stash = tmp_path / "wifi_guardian.env"
+    if before is not None:
+        write_stash(stash, before.ssid, before.psk, before.key_mgmt)
+    python = tmp_path / "opt/.venv/bin/python"
+    python.parent.mkdir(parents=True)
+    # nmcli is found on this PATH only.
+    python.write_text(
+        f'#!/bin/sh\nPATH={shlex.quote(str(tmp_path / "bin"))}:/nonexistent '
+        f'PYTHONPATH={shlex.quote(str(REPO))} exec {shlex.quote(sys.executable)} "$@"\n',
+        encoding="utf-8",
     )
-    helper = "ensure_secrets_dir() { :; }\n" + helper
+    python.chmod(0o755)
+    calls = tmp_path / "calls"
+    if active is not None:
+        nmcli = tmp_path / "bin/nmcli"
+        nmcli.parent.mkdir()
+        nmcli.write_text(
+            f"""#!/bin/bash
+case "$*" in
+    *" --active") echo {shlex.quote(active)} ;;
+    "-s "*"connection show Home:2.4G")
+        # Unlike a row of a list, a single profile has no escapes.
+        printf '%s\\n' '802-11-wireless.ssid:Home:2.4G' \\
+            '802-11-wireless-security.psk:{_PSK}' \\
+            '802-11-wireless-security.key-mgmt:{key_mgmt}' ;;
+    *) echo "$*" >>{shlex.quote(str(calls))} ;;
+esac
+""",
+            encoding="utf-8",
+        )
+        nmcli.chmod(0o755)
 
-    # Run the helper with a hermetic PATH so a real Pi's /usr/bin/nmcli
-    # cannot leak into the "nmcli missing" test case.
-    path = str(bin_dir)
-    env = {
-        "PATH": path,
-        "SECRETS_DIR": str(secrets_dir),
-        "HOME": str(tmp_path),
-    }
-    return subprocess.run(
-        ["/bin/bash", "-c", f"{helper}\nmigrate_wifi_guardian"],
-        env=env, capture_output=True, text=True,
+    result = run_bash(
+        ["-c", f"set -euo pipefail; REPO_DIR={shlex.quote(str(REPO))}; "
+         f"INSTALL_DIR={shlex.quote(str(tmp_path / 'opt'))}; "
+         f"source {shlex.quote(str(INSTALL_LIB_DIR / 'state-and-secrets.sh'))}; "
+         "adopt_active_wifi"],
+        timeout=30,
+        env={**os.environ, "JASPER_WIFI_STASH_FILE": str(stash)},
     )
 
-
-def _stash_lines(tmp_path: Path) -> dict[str, str]:
-    """Parse the resulting stash into a dict for assertions."""
-    p = tmp_path / "secrets" / "wifi_guardian.env"
-    if not p.exists():
-        return {}
-    out = {}
-    for line in p.read_text().splitlines():
-        if "=" in line:
-            k, _, v = line.partition("=")
-            out[k.strip()] = v.strip()
-    return out
-
-
-def test_migrate_wifi_guardian_seeds_from_active_profile(tmp_path):
-    """The canonical SSH-driven setup case: operator ran `nmcli connect`
-    via SSH; install.sh runs later and seeds the guardian stash from
-    the live NM profile."""
-    proc = _run_migrate(
-        tmp_path,
-        active="802-11-wireless:Home\n",
-        secrets=(
-            "802-11-wireless.ssid:Home\n"
-            "802-11-wireless-security.psk:homepsk\n"
-            "802-11-wireless-security.key-mgmt:wpa-psk\n"
-        ),
-    )
-    assert proc.returncode == 0, proc.stderr
-    fields = _stash_lines(tmp_path)
-    assert fields["JASPER_WIFI_SSID"] == "Home"
-    assert fields["JASPER_WIFI_PSK"] == "homepsk"
-    assert fields["JASPER_WIFI_KEY_MGMT"] == "wpa-psk"
-
-
-def test_migrate_wifi_guardian_seeded_file_is_mode_0600(tmp_path):
-    """The stash contains the PSK — must be root-readable only."""
-    _run_migrate(
-        tmp_path,
-        active="802-11-wireless:Home\n",
-        secrets=(
-            "802-11-wireless.ssid:Home\n"
-            "802-11-wireless-security.psk:p\n"
-            "802-11-wireless-security.key-mgmt:wpa-psk\n"
-        ),
-    )
-    stash = tmp_path / "secrets" / "wifi_guardian.env"
-    mode = os.stat(stash).st_mode & 0o777
-    assert mode == 0o600
-
-
-def test_migrate_wifi_guardian_idempotent_when_stash_exists(tmp_path):
-    """Stash already exists → no-op. Don't overwrite operator's
-    wizard-saved file just because nmcli has a different opinion."""
-    pre = (
-        "JASPER_WIFI_SSID=WizardNet\n"
-        "JASPER_WIFI_PSK=wizardpsk\n"
-        "JASPER_WIFI_KEY_MGMT=wpa-psk\n"
-    )
-    _run_migrate(
-        tmp_path,
-        active="802-11-wireless:DifferentNet\n",
-        secrets=(
-            "802-11-wireless.ssid:DifferentNet\n"
-            "802-11-wireless-security.psk:differentpsk\n"
-            "802-11-wireless-security.key-mgmt:wpa-psk\n"
-        ),
-        pre_stash=pre,
-    )
-    fields = _stash_lines(tmp_path)
-    # Stash kept the wizard-saved values; the active profile is ignored.
-    assert fields["JASPER_WIFI_SSID"] == "WizardNet"
-    assert fields["JASPER_WIFI_PSK"] == "wizardpsk"
-
-
-def test_migrate_wifi_guardian_noop_without_nmcli(tmp_path):
-    """nmcli missing → no-op, no error. Ethernet-only / headless-CI hosts."""
-    proc = _run_migrate(tmp_path, with_nmcli=False)
-    assert proc.returncode == 0
-    assert not (tmp_path / "secrets" / "wifi_guardian.env").exists()
-
-
-def test_migrate_wifi_guardian_noop_without_active_wifi(tmp_path):
-    """No active wifi connection → no-op (Ethernet-only Pi). Don't
-    create an empty stash."""
-    proc = _run_migrate(
-        tmp_path,
-        active="802-3-ethernet:eth0\n",
-    )
-    assert proc.returncode == 0
-    assert not (tmp_path / "secrets" / "wifi_guardian.env").exists()
-
-
-def test_migrate_wifi_guardian_skips_enterprise(tmp_path):
-    """key_mgmt=wpa-eap → don't write a stash the guardian would
-    refuse to act on."""
-    proc = _run_migrate(
-        tmp_path,
-        active="802-11-wireless:EnterpriseNet\n",
-        secrets=(
-            "802-11-wireless.ssid:EnterpriseNet\n"
-            "802-11-wireless-security.psk:\n"
-            "802-11-wireless-security.key-mgmt:wpa-eap\n"
-        ),
-    )
-    assert proc.returncode == 0
-    assert not (tmp_path / "secrets" / "wifi_guardian.env").exists()
-
-
-def test_migrate_wifi_guardian_unescapes_colon_in_profile_name(tmp_path):
-    """nmcli terse output escapes a literal ':' in a field as '\\:'."""
-    proc = _run_migrate(
-        tmp_path,
-        active=r"802-11-wireless:Kitchen\:Office" + "\n",
-        secrets=(
-            r"802-11-wireless.ssid:Kitchen\:Office" + "\n"
-            "802-11-wireless-security.psk:homepsk\n"
-            "802-11-wireless-security.key-mgmt:wpa-psk\n"
-        ),
-        secrets_name="Kitchen:Office",
-    )
-    assert proc.returncode == 0, proc.stderr
-    fields = _stash_lines(tmp_path)
-    assert fields["JASPER_WIFI_SSID"] == "Kitchen:Office"
-    assert fields["JASPER_WIFI_PSK"] == "homepsk"
-
-
-def test_migrate_wifi_guardian_psk_not_in_stdout(tmp_path):
-    """The success log line must not include the PSK — install.sh
-    output streams to journalctl during deploy and ends up in the
-    install transcript pasted into bug reports."""
-    secret_psk = "ultra-secret-install-time-psk"
-    proc = _run_migrate(
-        tmp_path,
-        active="802-11-wireless:Home\n",
-        secrets=(
-            f"802-11-wireless.ssid:Home\n"
-            f"802-11-wireless-security.psk:{secret_psk}\n"
-            f"802-11-wireless-security.key-mgmt:wpa-psk\n"
-        ),
-    )
-    assert proc.returncode == 0
-    # The PSK is in the file (mode 0600) but not in stdout/stderr.
-    assert secret_psk not in proc.stdout
-    assert secret_psk not in proc.stderr
-    # The file does contain it.
-    assert secret_psk in (tmp_path / "secrets" / "wifi_guardian.env").read_text()
-
+    assert result.returncode == 0, result.stderr
+    assert "WARN" not in result.stderr
+    assert (calls.read_text(encoding="utf-8").splitlines() if calls.exists() else []) == changes
+    assert read_stash(stash) == after
+    if after is not None:
+        assert stash.stat().st_mode & 0o777 == 0o600
+    assert "horse" not in result.stdout + result.stderr

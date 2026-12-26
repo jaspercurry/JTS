@@ -18,8 +18,7 @@ import math
 from dataclasses import dataclass
 
 import numpy as np
-from scipy import signal as scipy_signal
-from scipy.fft import next_fast_len
+import scipy
 
 from jasper.platform.biquad import RESPONSE_SAMPLE_RATE_HZ
 
@@ -90,7 +89,7 @@ def correlation(
     stim = _normalize(stim_input)
     if cap.size < stim.size:
         return np.empty(0)
-    return np.abs(scipy_signal.correlate(cap, stim, mode="valid", method="fft"))
+    return np.abs(scipy.signal.correlate(cap, stim, mode="valid", method="fft"))
 
 
 def alignment_at(
@@ -168,7 +167,7 @@ def _bandlimit(ir: np.ndarray, sample_rate: int, lo_hz: float, hi_hz: float) -> 
 def _bandlimit_padded(x: np.ndarray, sample_rate: int, lo_hz: float, hi_hz: float) -> np.ndarray:
     """:func:`_bandlimit` over ``x`` zero-padded to a fast FFT length, cut back to its own.
     Sweep lengths carry large prime factors, which put an unpadded FFT on its slow path."""
-    padded = np.pad(x, (0, next_fast_len(x.size, real=True) - x.size))
+    padded = np.pad(x, (0, scipy.fft.next_fast_len(x.size, real=True) - x.size))
     return _bandlimit(padded, sample_rate, lo_hz, hi_hz)[:x.size]
 
 

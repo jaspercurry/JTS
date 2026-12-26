@@ -40,7 +40,6 @@ from jasper.audio_measurement.mic.calibration import CalibrationCurve
 from jasper.audio_measurement.evidence_identity import json_fingerprint
 from jasper.active_speaker.plan.speaker_inputs import V2ConductorContext
 from jasper.active_speaker.declaration import draft as declaration_draft
-from jasper.active_speaker.graph.output_route import ACTIVE_PLAYBACK_DEVICE_ENV
 from jasper.output import topology_store as output_topology_store
 from tests.test_correction_crossover_v2_conductor_context import stereo_declaration
 from jasper.active_speaker.plan.phases import PHASE_VERIFY
@@ -57,7 +56,6 @@ from jasper.web import correction_crossover_v2 as v2host
 from jasper.web import correction_crossover_backend, correction_runtime, correction_setup
 from jasper.web import correction_crossover_v2_apply as v2apply
 from jasper.active_speaker.plan.speaker_inputs import ensure_crossover_preview_ready
-from jasper.web import correction_crossover_v2_status as v2status
 from jasper.audio_measurement.mic.wired_capture import WiredCaptureAnswer
 
 from tests._lock_holder import spawn_lock_holder
@@ -186,9 +184,7 @@ def test_position_retention_survives_a_retake_through_the_real_evidence_store(
         "position_id": position_id, "phase": PHASE_VERIFY, "index": 10,
         "wide": False, "role": "onax", "captured_at": 1.0,
         "session_id": "cap_retake_session",
-        # The store routes a take by this. Empty means that its graph names no
-        # fingerprint, and the take must still bank.
-        "measure_kind": "",
+        "kind": "verify",
         "gate_window_ms": 8.0, "validity_floor_hz": 140.0,
         "gating_applied": True, "summed_ripple_db": 1.0,
         "glitch_detected": False,
@@ -256,7 +252,7 @@ def test_retained_position_is_recorded_in_the_bundle_it_was_written_into(
     bank_id = bank(
         WiredCaptureAnswer(wav=take),
         {"position_id": f"{PHASE_VERIFY}_04",
-         "take_id": f"{PHASE_VERIFY}_04_a04", "measure_kind": "",
+         "take_id": f"{PHASE_VERIFY}_04_a04", "kind": "verify",
          "phase": PHASE_VERIFY, "index": 4, "attempt": 4,
          "wide": False, "role": "onax", "captured_at": 1.0,
          "session_id": "cap_record_session", "prompt": "on the mark",
@@ -368,7 +364,6 @@ def test_prepare_refuses_two_sides_with_different_floors_before_bundle(monkeypat
     v2volume.set_volume_plan_for_tests(_Ready())
     monkeypatch.setattr(output_topology_store, "load_output_topology", lambda *a, **k: topology)
     monkeypatch.setattr(declaration_draft, "load_design_draft", lambda **kw: view)
-    monkeypatch.setenv(ACTIVE_PLAYBACK_DEVICE_ENV, "hw:Lab")
     monkeypatch.setattr(v2evidence, "open_v2_evidence_store", lambda *_: pytest.fail("bundle opened"))
     with pytest.raises(refusals.CrossoverV2Refused) as refused:
         v2host.prepare_v2_session(_inline_body(), status=status, camilla_factory=None)
@@ -849,7 +844,7 @@ def test_the_status_block_is_the_stored_failure_and_the_recovery_flag():
 
     v2volume.set_volume_plan_for_tests(_NeedsRecovery())
     v2state.save_v2_state({"session_id": "cap_x", "failure": {"code": "clipped"}})
-    assert v2status.crossover_v2_status_block() == {"failure": {"code": "clipped"}, "needs_recovery": True}
+    assert correction_crossover_backend.crossover_v2_status_block() == {"failure": {"code": "clipped"}, "needs_recovery": True}
 
 
 def test_enforce_ceiling_drains_a_stale_active_and_is_cheap_otherwise(monkeypatch):
@@ -1940,7 +1935,7 @@ def test_inline_preparation_binds_the_real_engine_without_fitting(monkeypatch, t
     monkeypatch.setattr(v2host, "_build_wired_run", build)
     opened = prepared.open()
     assert opened.pi_session.session_id == prepared.session_id
-    assert bound["door"].isolation is None
+    assert (bound["door"].isolation, bound["door"].ceiling_db_spl) == (None, 85)
     assert len(prepared.entries) == len(bound["captures"])
     assert tuple(capture.spec.program_phase for capture in bound["captures"]) == ("timing", "lateral", "lateral")
 

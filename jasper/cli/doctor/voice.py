@@ -12,6 +12,7 @@ from contextlib import closing
 from pathlib import Path
 from ...transit.bus import parse_bus_stops
 from ...voice.config import Config
+from jasper.identity.reader import speaker_url
 from jasper.platform.env_load import bounded_env_int, parse_bool_value
 from jasper.platform.paths import VOICE_PROVIDER_IDS_FILE, WAKE_EVENTS_DIR
 from jasper.voice.wake_events import DEFAULT_MAX_AUDIO_BYTES
@@ -323,11 +324,11 @@ def check_voice_provider_ids_manifest() -> CheckResult:
     """The shell-readable provider-id projection is in sync.
 
     `jasper-aec-reconcile` restarts jasper-voice only when the active provider is an
-    exact line here, so missing and stale both `fail` (ADR-0165; non-negotiable 6). Line
+    exact line here, so missing and stale both `fail` (non-negotiable 6). Line
     order does not matter to that reader.
 
-    `install_streambox_jasper` never renders this file
-    (`deploy/lib/install/python-runtime.sh`), so its absence there is not a fault."""
+    On a streambox `install_jasper` (`deploy/lib/install/python-runtime.sh`) never renders
+    this file, so its absence there is not a fault."""
     if evidence.install_profile_is_streambox():
         return CheckResult(
             "voice provider ids", "skipped",
@@ -367,14 +368,9 @@ def check_voice_provider_ids_manifest() -> CheckResult:
         reason=REASON_MANIFEST_STALE,
     )
 
-def _voice_runtime() -> dict | None:
-    payload = evidence.control_state().payload
-    voice = payload.get("voice") if isinstance(payload, dict) else None
-    return voice if isinstance(voice, dict) else None
-
 
 def _voice_tool_packs_runtime() -> list[dict] | None:
-    voice = _voice_runtime()
+    voice = evidence.voice_state()
     packs = voice.get("tool_packs") if voice else None
     return packs if isinstance(packs, list) else None
 
@@ -419,7 +415,7 @@ def check_wake_event_storage() -> CheckResult:
             reason=REASON_WAKE_STORAGE_OVER_CAP, evidence=disk,
             remedy="Check the ring reaper: journalctl -u jasper-voice (wake_events lines).",
         )
-    voice = _voice_runtime()
+    voice = evidence.voice_state()
     if voice is None or "wake_event_store" not in voice:
         return CheckResult(label, "skipped", "Runtime status unavailable.",
                            reason=REASON_WAKE_STORAGE_UNAVAILABLE, evidence=disk)
@@ -662,10 +658,11 @@ def check_google_tokens(cfg: Config) -> CheckResult:
     tools are silently unregistered; an account that fails to refresh is likely revoked
     or password-changed, and the user needs to re-link."""
     label = "Google OAuth"
+    setup_url = speaker_url("/assistant/google/")
     if not cfg.google_enabled:
         return CheckResult(
             label, "skipped",
-            f"not configured — visit {cfg.google_setup_url} "
+            f"not configured — visit {setup_url} "
             f"to enable Calendar + Gmail tools",
             reason=REASON_GOOGLE_TOKENS_NOT_CONFIGURED,
         )
@@ -675,7 +672,7 @@ def check_google_tokens(cfg: Config) -> CheckResult:
         return CheckResult(
             label, "warn",
             f"CLIENT_ID/SECRET set but no accounts linked. Visit "
-            f"{cfg.google_setup_url} to link a household member's "
+            f"{setup_url} to link a household member's "
             f"Calendar + Gmail.",
             reason=REASON_GOOGLE_TOKENS_NO_ACCOUNTS,
         )
@@ -695,7 +692,7 @@ def check_google_tokens(cfg: Config) -> CheckResult:
         return CheckResult(
             label, "warn",
             f"refresh failed for {broken}; healthy: {healthy or 'none'}. "
-            f"Re-link the broken account(s) at {cfg.google_setup_url}.",
+            f"Re-link the broken account(s) at {setup_url}.",
             reason=REASON_GOOGLE_TOKENS_REFRESH_FAILED,
         )
     return CheckResult(

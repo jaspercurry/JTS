@@ -168,7 +168,7 @@ class _DeferredDispatcher:
         return _PendingFuture()
 
 
-def _make_request(path: str, body: bytes = b"", *, idle_hold=None, token=CSRF, **kwargs):
+def _make_request(path: str, body: bytes = b"", *, idle_hold=None, token=CSRF):
     """Use real request handling without a live socket."""
     handler_cls = (
         bluetooth_setup._make_handler()
@@ -177,7 +177,7 @@ def _make_request(path: str, body: bytes = b"", *, idle_hold=None, token=CSRF, *
     )
     handler, _ = make_real_handler(
         handler_cls, path, body=body, content_type="application/json",
-        headers={"Cookie": "jts_csrf=" + CSRF, "X-CSRF-Token": token}, **kwargs,
+        headers={"Cookie": "jts_csrf=" + CSRF, "X-CSRF-Token": token},
     )
     return handler
 
@@ -188,11 +188,9 @@ def _get(path: str):
     return handler
 
 
-def _post(path: str, body, *, rfile=None, **kwargs):
+def _post(path: str, body, **kwargs):
     raw = body if isinstance(body, bytes) else json.dumps(body).encode()
     handler = _make_request(path, raw, **kwargs)
-    if rfile is not None:
-        handler.rfile = rfile
     handler.do_POST()
     text = handler.wfile.getvalue()
     return handler.status, json.loads(text) if text.startswith(b"{") else None
@@ -278,23 +276,12 @@ def test_bad_csrf_is_rejected_before_the_engine(monkeypatch):
     assert fake.engine.calls == []
 
 
-class _BrokenReader:
-    def read(self, _length):
-        raise OSError("socket reset")
-
-
-@pytest.mark.parametrize("body, kwargs", (
-    (b"{", {}),
-    (b"", {}),
-    (b"[]", {}),
-    (b"{}", {}),
-    ({"on": False, "mac": MAC}, {"content_length": "not-a-number"}),
-    ({"on": False, "mac": MAC}, {"content_length": "16"}),
-    (b"", {"content_length": "1000001"}),
-    ({"on": "false", "mac": None}, {}),
-    ({"on": 0, "mac": 123}, {}),
-    ({"on": None, "mac": "AA:BB"}, {}),
-    (b"x", {"rfile": _BrokenReader()}),
+@pytest.mark.parametrize("body", (
+    b"",
+    b"{}",
+    {"on": "false", "mac": None},
+    {"on": 0, "mac": 123},
+    {"on": None, "mac": "AA:BB"},
 ))
 @pytest.mark.parametrize("path, error", (
     ("/power", "on must be true or false"),
@@ -304,13 +291,13 @@ class _BrokenReader:
     ("/disconnect", "invalid mac"),
     ("/forget", "invalid mac"),
 ))
-def test_an_invalid_body_is_refused_without_dispatch(monkeypatch, path, error, body, kwargs):
+def test_an_invalid_body_is_refused_without_dispatch(monkeypatch, path, error, body):
     fake = _FakeDispatcher()
     pair_start = mock.Mock()
     monkeypatch.setattr(engine_loop, "DISPATCH", fake)
     monkeypatch.setattr(bluetooth_setup, "_start_pair_stream", pair_start)
 
-    assert _post(path, body, **kwargs) == (400, {"error": error})
+    assert _post(path, body) == (400, {"error": error})
     assert (fake.run_calls, fake.engine.calls, pair_start.call_count) == (0, [], 0)
 
 

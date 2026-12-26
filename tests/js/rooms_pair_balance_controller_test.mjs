@@ -57,7 +57,6 @@ function makeHarness() {
   const errors = [];
   const timers = makeTimers();
   const controller = createPairBalanceController({
-    commitDelayMs: 150,
     timers,
     readValue: () => value,
     reflectBalance(db) {
@@ -123,20 +122,14 @@ function makeHarness() {
   await flushPromises();
   assert.equal(h.value, 10);
   assert.equal(h.statuses.at(-1), "Applied.");
-  assert.deepEqual(h.controller.snapshot(), {
-    confirmedDb: 10,
-    dirty: false,
-    queued: false,
-    saving: false,
-    timerActive: false,
-  });
+  assert.equal(h.timers.activeCount(), 0);
 }
 
 // A final failed save restores the last confirmed backend value immediately,
 // instead of leaving the UI to snap back on a later poll.
 {
   const h = makeHarness();
-  assert.equal(h.controller.syncConfirmed(6), true);
+  h.controller.syncConfirmed(6);
   assert.equal(h.value, 6);
 
   h.controller.input(18);
@@ -149,7 +142,8 @@ function makeHarness() {
   assert.equal(h.errors.length, 1);
   assert.match(h.statuses.at(-1), /restored saved value/);
   assert.match(h.statuses.at(-1), /peer offline/);
-  assert.equal(h.controller.snapshot().dirty, false);
+  h.controller.syncConfirmed(7);
+  assert.equal(h.value, 7);
 }
 
 // Poll reconciliation updates the rollback target without moving a dirty
@@ -159,7 +153,7 @@ function makeHarness() {
   const h = makeHarness();
   h.controller.syncConfirmed(4);
   h.controller.input(12);
-  assert.equal(h.controller.syncConfirmed(8), false);
+  h.controller.syncConfirmed(8);
   assert.equal(h.value, 12);
 
   h.timers.runNext();

@@ -19,11 +19,14 @@ from jasper.active_speaker.plan.spec import MeasureSpec
 from jasper.active_speaker.capture.playback_transaction import PlaybackOutcome
 from jasper.active_speaker.capture.session import TuningSession
 from jasper.active_speaker.capture.seams import EngineSeams
+from jasper.active_speaker.run.capture_source import CaptureBeginDeferred
+from jasper.active_speaker.run.position_gate import PositionGate
 from jasper.active_speaker.run.runner import RunDoor
 from jasper.active_speaker.capture.session_volume import SessionVolumeOpenResult, SessionVolumeRestoreResult
 from jasper.audio_measurement.mic.calibration import MicSensitivity
 
 __all__ = [
+    "AnsweredGate",
     "FakeGraph",
     "FakePlay",
     "FakeRecords",
@@ -202,14 +205,41 @@ async def _twin_hold(fakes: FakeSeams) -> AsyncIterator[IsolationHold]:
         await fakes.graph.restore()
 
 
-def twin_door(fakes: FakeSeams, *, session_id: str = SESSION_ID, **kwargs: Any) -> RunDoor:
+class AnsweredGate(PositionGate):
+    """A gate whose every placement is confirmed at once."""
+
+    def __init__(self):
+        super().__init__()
+        self.grants = []
+        self.pending = []
+        self.progress = []
+
+    def publish(self, progress):
+        super().publish(progress)
+        self.progress.append(self.published()["run"])
+
+    def gate(self, index, attempt, entry):
+        try:
+            super().gate(index, attempt, entry)
+        except CaptureBeginDeferred:
+            pending = self.published()["pending"]
+            self.pending.append(pending)
+            held = (pending["index"], pending["attempt"])
+            self.grants.append(held)
+            self.release(*held)
+            super().gate(index, attempt, entry)
+
+
+def twin_door(fakes: FakeSeams, *, session_id: str = SESSION_ID, caps_dbfs: Mapping[str, float] | None = None,
+              **kwargs: Any) -> RunDoor:
     """A run's door over the twin: the real level window holds the twin's fader and graph."""
     def build(opened: Any, allocate_take_id: Any) -> TuningSession:
         return tuning_session(fakes, session_id=session_id, measurement_level_db=opened.measurement_volume_db,
                               allocate_take_id=allocate_take_id)[0]
 
     return RunDoor(_twin_hold(fakes), build, MicSensitivity(-12, 18, "1234"),
-                   SimpleNamespace(model_key="minidsp_umik2"), 85.0, **kwargs)
+                   SimpleNamespace(model_key="minidsp_umik2"), 85.0,
+                   {"woofer": 0.0, "tweeter": 0.0} if caps_dbfs is None else caps_dbfs, **kwargs)
 
 
 def retained_take_writer(store, capture_session_id, run_async):

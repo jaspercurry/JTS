@@ -6,10 +6,11 @@ import { getJSON, postJSON } from '/assets/shared/js/http.js';
 import { copyText } from '/assets/shared/js/copy.js';
 import { fmtFreq } from '/assets/shared/js/frequency-scale.js';
 import { jtsConfirm } from '/assets/shared/js/dialog.js';
+import { badge } from '/assets/shared/js/ui.js';
 
 const root = document.getElementById('view-body');
 const status = document.getElementById('status');
-let view, layout, inputs, manual, driverStyles, geometry, busy = false;
+let view, layout, inputs, manual, driverStyles, geometry, customText, customEditor, unedited, busy = false;
 const openSections = new Map();
 
 function adopt(next) {
@@ -22,8 +23,10 @@ function adopt(next) {
   driverStyles = Object.fromEntries(view.draft.targets.filter(t => t.role === 'tweeter').map(t => [t.target_id, t.driver_style || '']));
   manual = structuredClone(view.draft.manual_settings);
   manual.drivers ||= [];
-  geometry = structuredClone(view.geometry.values);
+  customText = null;
+  geometry = shownGeometry();
   render();
+  unedited = JSON.stringify(driverDetails());
 }
 
 function message(text, error = false) {
@@ -77,6 +80,27 @@ function edit(object, path, value) {
   else parent[key] = value;
 }
 
+const SAME_AS_FRONT = 'Same as the front woofer';
+
+// What is stored: one entry for each output. A card holds both sides of a pair, and a rear woofer
+// without a model or an enclosure gets those of the front woofer.
+function driverDetails() {
+  const models = { ...inputs.target_models }, styles = { ...driverStyles };
+  const rows = Object.fromEntries(structuredClone(manual.drivers).map(row => [row.target_id, row]));
+  for (const { target_id: id, same_as: card, front } of view.draft.targets) {
+    if (card) {
+      models[id] = models[card];
+      if (card in styles) styles[id] = styles[card];
+      rows[id] = { ...rows[card], target_id: id };
+    } else if (front) {
+      models[id] ||= models[front];
+      const enclosure = rows[id].cabinet?.enclosure_kind || rows[front]?.cabinet?.enclosure_kind;
+      if (enclosure) edit(rows[id], 'cabinet.enclosure_kind', enclosure);
+    }
+  }
+  return { operator_inputs: { ...inputs, target_models: models }, manual_settings: { ...manual, drivers: Object.values(rows) }, driver_styles: styles };
+}
+
 function driverEdits(target) {
   let driver = manual.drivers.find(item => item.target_id === target.target_id);
   if (!driver) {
@@ -94,7 +118,7 @@ async function changeLayout(key, value) {
 
 function layoutCard() {
   const choices = layout.choices;
-  const editor = h('textarea', { className: 'speaker-textarea', rows: 12, value: JSON.stringify(layout.topology, null, 2), 'aria-label': 'Custom output layout' });
+  const editor = h('textarea', { rows: 12, value: JSON.stringify(layout.topology, null, 2), 'aria-label': 'Custom output layout' });
   return section('1. Speaker layout', view.stage === 'layout',
     view.stage === 'layout' && issueLines(),
     field('Speaker type', choices.crossover, value => changeLayout('crossover', value), { options: [
@@ -136,12 +160,14 @@ function driverCard(target) {
   const driver = driverEdits(target);
   const pad = driver.pad || { kind: 'none' };
   return h('fieldset', {}, h('legend', {}, target.label),
-    field('Manufacturer and model', inputs.target_models[target.target_id], value => { inputs.target_models[target.target_id] = value; }),
+    field('Manufacturer and model', inputs.target_models[target.target_id], value => { inputs.target_models[target.target_id] = value; },
+      { placeholder: target.front ? SAME_AS_FRONT : '' }),
     target.role === 'tweeter' && field('High-frequency driver type', driverStyles[target.target_id],
       value => { driverStyles[target.target_id] = value; render(); }, { options: [
         { value: '', label: 'Choose a type' }, ...layout.driver_styles] }),
-    target.role !== 'tweeter' && field('Enclosure', driver.cabinet?.enclosure_kind || 'unknown',
-      value => { edit(driver, 'cabinet.enclosure_kind', value); render(); }, { options: view.draft.enclosures }),
+    target.role !== 'tweeter' && field('Enclosure', driver.cabinet?.enclosure_kind || (target.front ? '' : 'unknown'),
+      value => { edit(driver, 'cabinet.enclosure_kind', value); render(); },
+      { options: [...(target.front ? [{ value: '', label: SAME_AS_FRONT }] : []), ...view.draft.enclosures] }),
     driverStyles[target.target_id] === 'compression_driver' && field('Horn or waveguide (if known)', driver.installation?.horn_model,
       value => edit(driver, 'installation.horn_model', value)),
     field('Resistor or L-pad', pad.kind, value => { driver.pad = { kind: value }; render(); }, { options: view.draft.pads }),
@@ -165,39 +191,48 @@ function driverCard(target) {
 
 const TOE_IN = 'Toe-in is 0 when the speaker faces straight out from the wall.';
 
+// The page shows the cabinet in millimetres; the speaker stores metres.
+const inMillimetres = (key, value) => typeof value === 'number' && view.geometry.millimetre_fields.includes(key);
+const shown = (key, value) => inMillimetres(key, value) ? Math.round(value * 1e4) / 10 : value;
+const shownGeometry = () => Object.fromEntries(Object.entries(view.geometry.values).map(([key, value]) => [key, shown(key, value)]));
+const edited = keys => keys.filter(key => geometry[key] !== shown(key, view.geometry.values[key]));
+
 function geometryFields(keys) {
   return keys.map(key => field(view.geometry.fields[key], geometry[key], value => edit(geometry, key, value), { type: 'number' }));
 }
 
 // The fields a person changed; the server keeps the others, which an assistant can store while the page is open.
 function geometryEdits(keys) {
-  return Object.fromEntries(keys.filter(key => geometry[key] !== view.geometry.values[key]).map(key => [key, geometry[key] ?? null]));
+  return Object.fromEntries(edited(keys).map(key => [key, inMillimetres(key, geometry[key]) ? geometry[key] / 1000 : geometry[key] ?? null]));
 }
 
 const cabinetCard = () => h('fieldset', {}, h('legend', {}, 'Cabinet'),
   view.geometry.issue && h('p.form-hint', {}, view.geometry.issue.message),
-  h('p.form-hint', {}, 'JTS computes the cardioid from the outside sizes. No microphone is necessary. Type metres: 220 mm is 0.22. ' + TOE_IN),
+  h('p.form-hint', {}, 'JTS computes the cardioid from the outside sizes. No microphone is necessary. ' + TOE_IN),
   geometryFields(view.geometry.cabinet_fields));
 
 const issueLines = () => view.issues.map(issue => h('p.form-hint', {}, issue.message));
 // In use, the issues are what a measurement run refuses; its refusal links to this card.
 const detailsIssues = () => ['details', 'tune'].includes(view.stage);
 
+async function postDetails(manual_settings = driverDetails().manual_settings) {
+  const sizes = geometryEdits(view.geometry.cabinet_fields);
+  if (Object.keys(sizes).length) await postJSON('./setup/geometry', sizes);
+  return postJSON('./setup/details', { ...driverDetails(), manual_settings });
+}
+
 function detailsCard() {
   const cabinet = view.geometry.cabinet_fields;
   const card = section('2. Driver details', view.stage === 'details' || (detailsIssues() && view.issues.length > 0),
     detailsIssues() && issueLines(),
-    view.draft.targets.map(driverCard),
+    view.draft.targets.filter(target => !target.same_as).map(driverCard),
     field('Distance between woofer and tweeter centres (mm)', manual.driver_spacing_mm,
       value => edit(manual, 'driver_spacing_mm', value), { type: 'number' }),
     cabinet.length > 0 && cabinetCard(),
     field('Build notes (optional)', inputs.notes, value => { inputs.notes = value; }),
-    button('Save details', () => run(async () => {
-      const sizes = geometryEdits(cabinet);
-      if (Object.keys(sizes).length) await postJSON('./setup/geometry', sizes);
-      return postJSON('./setup/details', { operator_inputs: inputs, manual_settings: manual, driver_styles: driverStyles });
-    }, 'Details saved.'), true));
+    button('Save details', () => run(postDetails, 'Details saved.'), true));
   card.id = 'driver-safety-issues';
+  card.addEventListener('input', () => { if (customText === null) customEditor.value = manualText(); });
   return card;
 }
 
@@ -216,7 +251,7 @@ function promptCopy(getPrompt) {
     }
     holder.replaceChildren(copy);
     if (!ok) {
-      text.className = 'speaker-textarea';
+      text.className = '';
       text.removeAttribute('aria-hidden');
       text.setAttribute('aria-label', 'Prompt');
       holder.appendChild(text);
@@ -229,7 +264,7 @@ function promptCopy(getPrompt) {
 }
 
 function researchForm() {
-  const input = h('textarea', { className: 'speaker-textarea', rows: 6, 'aria-label': 'Paste research result', placeholder: 'Paste the JSON result here' });
+  const input = h('textarea', { rows: 6, 'aria-label': 'Paste research result', placeholder: 'Paste the JSON result here' });
   return h('div', {}, h('p', {}, 'Copy the prompt into your research assistant, then paste its result below.'),
     promptCopy(() => ({ prompt: view.draft.prompt })), input,
     button('Load values', () => run(() => postJSON('./setup/research', { text: input.value }), 'Starting values loaded.'), true));
@@ -264,14 +299,15 @@ function baseSummary() {
     view.stage === 'apply' && view.cardioid && h('p', {}, cardioidLine()));
 }
 
+const manualText = () => JSON.stringify(driverDetails().manual_settings, null, 2);
+
 function advancedSettings() {
-  const editor = h('textarea', { className: 'speaker-textarea', rows: 12, value: JSON.stringify(manual, null, 2), 'aria-label': 'Custom driver and crossover settings' });
+  customEditor = h('textarea', { rows: 12, value: customText ?? manualText(),
+    oninput: event => { customText = event.target.value; }, 'aria-label': 'Custom driver and crossover settings' });
   return h('details', {}, h('summary', {}, 'Details and custom settings'),
     h('p.form-hint', {}, 'Blank driver fields use research. Custom values take priority. Remove a custom value to use research again.'),
     h('details', {}, h('summary', {}, 'All resolved values'), h('pre', {}, JSON.stringify(view.draft.resolved, null, 2))),
-    editor, button('Save custom settings', () => run(() => postJSON('./setup/details', {
-      operator_inputs: inputs, manual_settings: JSON.parse(editor.value)
-    }), 'Custom settings saved.')));
+    customEditor, button('Save custom settings', () => run(() => postDetails(JSON.parse(customEditor.value)), 'Custom settings saved.')));
 }
 
 function startingCard() {
@@ -281,14 +317,23 @@ function startingCard() {
     ['apply', 'tune'].includes(view.stage) && baseSummary(),
     !detailsIssues() && issueLines(),
     advancedSettings(),
-    ['apply', 'tune'].includes(view.stage) && button('Save to speaker', saveToSpeaker, true));
+    ['apply', 'tune'].includes(view.stage) && button('Save to speaker', () =>
+      applySetup('Save to speaker', ' The speaker then uses the starting values on this page.', 'Base setup is active.'), true));
 }
 
-async function saveToSpeaker() {
+async function applySetup(label, after, done) {
+  if (customText !== null) return message('The custom settings have changes. Press “Save custom settings” first.', true);
   // setup/apply rebuilds the declared base without its measured layers (#5925).
-  if (view.stage === 'tune' && !await jtsConfirm('This removes all corrections that came from your measurements. The speaker then uses the starting values on this page.',
-    { title: 'Save to speaker?', confirmLabel: 'Save to speaker', danger: true })) return;
+  if (view.stage === 'tune' && !await jtsConfirm(`This removes all corrections that came from your measurements.${after}`,
+    { title: `${label}?`, confirmLabel: label, danger: true })) return;
   return run(async () => {
+    // The server applies the stored details, so what a person typed is stored first. A page without an edit
+    // posts nothing: a tune can store a measured crossover while the page is open.
+    if (JSON.stringify(driverDetails()) !== unedited || edited(view.geometry.cabinet_fields).length) {
+      const saved = await postDetails();
+      adopt(saved.setup);
+      if (saved.result?.save?.status === 'needs_attention') return saved;
+    }
     const response = await postJSON('./setup/apply', {});
     if (response.result?.status !== 'applied') {
       if (response.setup) adopt(response.setup);
@@ -297,7 +342,7 @@ async function saveToSpeaker() {
         'The configuration could not be applied. Check the details and try again.');
     }
     return response;
-  }, 'Base setup is active.');
+  }, done);
 }
 
 function placementForm() {
@@ -309,7 +354,15 @@ function placementForm() {
       missing.length > 0 && h('p.form-hint', {}, `Not set: ${missing.join(', ')}. A measurement uses them to separate the speaker’s sound from the first room echo. Without them it uses a fixed time.`),
       h('p.form-hint', {}, [placement.length && 'Heights are from the floor to the speaker centre and to the microphone.', !cabinet.length && TOE_IN].filter(Boolean).join(' ')),
       geometryFields(keys),
-      button('Save placement', () => run(() => postJSON('./setup/geometry', geometryEdits(keys)), 'Placement saved.'))));
+      button('Save placement', () => run(async () => {
+        const { setup } = await postJSON('./setup/geometry', geometryEdits(keys));
+        // Only the placement is stored: the open edits of the other cards stay.
+        const open = edited(cabinet).map(key => [key, geometry[key]]);
+        view.geometry = setup.geometry;
+        geometry = { ...shownGeometry(), ...Object.fromEntries(open) };
+        render();
+        return {};
+      }, 'Placement saved.'))));
 }
 
 function tuningCard() {
@@ -320,11 +373,11 @@ function tuningCard() {
     // A button, not a link: `.disclosure__body a` (app.css) sets the text color of an anchor, so a primary anchor shows green on green.
     view.programs.some(program => program.id === 'speaker') && button('Take measurements', () => location.assign('crossover/'), true),
     view.programs.map(program =>
-      h('div.speaker-program', {}, h('h3', {}, program.title), h('p', {}, program.description),
+      h('div.speaker-program', {}, h('h3', {}, program.title, program.next && [' ', badge('Next', 'idle')]), h('p', {}, program.description),
         program.applied && h('p.form-hint', {}, 'Correction applied'),
         promptCopy(() => getJSON(`./active-speaker/tuning-handoff?program=${program.id}`)))),
     view.kind === 'normal' && view.applied.has_previous && button('Undo the last tune', () => location.assign('crossover/')),
-    view.kind === 'normal' && view.programs.some(program => program.applied) && button('Remove tuning', saveToSpeaker));
+    view.kind === 'normal' && view.programs.some(program => program.applied) && button('Remove tuning', () => applySetup('Remove tuning', '', 'Tuning removed.')));
 }
 
 function render() {

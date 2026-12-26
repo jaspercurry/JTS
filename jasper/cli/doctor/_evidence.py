@@ -270,14 +270,6 @@ class Evidence:
 
         return self.get("fanin_env", lambda: _read_env_mapping(FANIN_ENV_PATH))
 
-    def outputd_env(self) -> dict[str, str] | None:
-        """``outputd.env``'s own parsed mapping, NOT the layered
-        ``audio_runtime_outputd.outputd_reconciled_env``. None when it could not be
-        read."""
-        from jasper.platform.env_load import OUTPUTD_ENV_PATH  # lazy: tests patch env_load.OUTPUTD_ENV_PATH at call time
-
-        return self.get("outputd_env", lambda: _read_env_mapping(OUTPUTD_ENV_PATH))
-
     def parked_bonded_follower(self) -> bool:
         return self.get("parked_bonded_follower", _parked_as_bonded_follower)
 
@@ -382,6 +374,12 @@ class Evidence:
                 return StatusRead(None, exc)
 
         return self.get("control_state", read)
+
+    def voice_state(self) -> dict[str, Any] | None:
+        """jasper-voice's block in jasper-control's /state."""
+        payload = self.control_state().payload
+        voice = payload.get("voice") if isinstance(payload, dict) else None
+        return voice if isinstance(voice, dict) else None
 
     def control_system_snapshot(self) -> StatusRead:
         """jasper-control's /system/snapshot, fetched once per run; the read

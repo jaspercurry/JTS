@@ -15,8 +15,8 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping
 
+from jasper.platform.env_file import parse_env_mapping
 from jasper.platform.env_load import ACCESSORY_MIC_ENV_FILE as DEFAULT_ACCESSORY_MIC_ENV_FILE
-
 
 
 def adapter_plan_path(env_file: str) -> str:
@@ -30,12 +30,11 @@ ADAPTER_PLAN_HEADER = (
     "Read by jasper-input.\n"
 )
 
-# Must match the key jasper/voice/config.py parses into Config.manual_mic_sources.
 MANUAL_MIC_SOURCES_KEY = "JASPER_MANUAL_MIC_SOURCES"
 
 
 class ManualMicSourcesError(ValueError):
-    """The published file exists and was read, but its content is not parsable.
+    """The published value was read, but it is not parsable.
 
     A ``ValueError`` subclass, so display surfaces such as
     ``jasper.voice.mic_presence`` degrade it to "no accessory" with their
@@ -62,33 +61,15 @@ def render_manual_mic_env(sources: Mapping[str, str], *, header: str = "") -> st
     return f"{header}{MANUAL_MIC_SOURCES_KEY}={value}\n"
 
 
-def parse_manual_mic_sources(body: str) -> tuple[str, ...]:
-    """Source ids in ``body``, or ``()`` when it publishes none: an absent key, an
-    empty value, or only separators.
-
-    Raises ``ManualMicSourcesError`` when the key IS present with a value that does
-    not parse. Must accept and refuse the same values, with the same messages, as
-    ``jasper.voice.config._env_mapping``, the daemon's own parser.
-    """
-    raw: str | None = None
-    for line in body.splitlines():
-        line = line.strip()
-        if line.startswith(f"{MANUAL_MIC_SOURCES_KEY}="):
-            # Last assignment wins, mirroring systemd EnvironmentFile=.
-            raw = line[len(MANUAL_MIC_SOURCES_KEY) + 1:].strip()
-    if raw is None:
-        return ()
-    if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in ("'", '"'):
-        raw = raw[1:-1]
-    ids: list[str] = []
+def parse_manual_mic_value(raw: str) -> dict[str, str]:
+    """``source_id=device`` pairs from the key's value; empty when it holds none."""
+    sources: dict[str, str] = {}
     for part in raw.replace("\n", ",").split(","):
         item = part.strip()
         if not item:
             continue
-        key, separator, value = item.partition("=")
-        key = key.strip()
-        value = value.strip()
-        if not separator or not key or not value:
+        key, _, device = (field.strip() for field in item.partition("="))
+        if not key or not device:
             raise ManualMicSourcesError(
                 f"{MANUAL_MIC_SOURCES_KEY} entries must be source_id=device, "
                 "separated by commas"
@@ -97,12 +78,19 @@ def parse_manual_mic_sources(body: str) -> tuple[str, ...]:
             raise ManualMicSourcesError(
                 f"{MANUAL_MIC_SOURCES_KEY} source ids must not contain whitespace"
             )
-        if key in ids:
+        if key in sources:
             raise ManualMicSourcesError(
                 f"{MANUAL_MIC_SOURCES_KEY} contains duplicate source id {key!r}"
             )
-        ids.append(key)
-    return tuple(ids)
+        sources[key] = device
+    return sources
+
+
+def parse_manual_mic_sources(body: str) -> tuple[str, ...]:
+    """Source ids in the env file ``body``; ``()`` when it publishes none."""
+    return tuple(parse_manual_mic_value(
+        parse_env_mapping(body).get(MANUAL_MIC_SOURCES_KEY, ""),
+    ))
 
 
 def read_accessory_mic_sources(path: str | None = None) -> tuple[str, ...]:

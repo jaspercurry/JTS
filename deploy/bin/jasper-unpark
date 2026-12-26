@@ -4,47 +4,21 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# Retires a park record (ADR-0409). Usage:
-#
-#   jasper-unpark <park-record-path> <event-name>
-#
-# jasper-outputd.service calls this after READY. A repair owner can also call it to allow one
-# more try, so `unparked_at` does not mean that a later start reached READY.
-#
-# The fields and `unparked_at` go to a `.last` sibling first, so that a reader still knows
-# whether and how long this was parked. A missing argument exits 1; every runtime path exits
-# 0, so that a failed write never fails the start of the unit.
+# Tries a parked jasper-outputd again now. Shows the park record, then starts the
+# hardware pass, which is the one thing that ends this park (ADR-0527).
 
 set -uo pipefail
 
-usage="usage: jasper-unpark <park-record-path> <event-name>"
-PARK_RECORD="${1:?${usage}}"
-EVENT="${2:?${usage}}"
-LAST_RECORD="${PARK_RECORD}.last"
+PARK_MARKER="${JASPER_OUTPUTD_RECONCILE_PARK_STATE:-/run/jasper-outputd-failure-reconcile.park}"
+PARK_RECORD="${JASPER_PARK_DIR:-/run/jasper-park}/jasper-outputd.service.json"
 
-log() {
-    echo "event=${EVENT} ${*}" >&2
-}
-
-now_sec() {
-    date +%s
-}
-
-if [[ ! -e "$PARK_RECORD" ]]; then
+if (( $# )); then
+    echo "usage: jasper-unpark" >&2
+    exit 2
+fi
+if [[ ! -e "$PARK_MARKER" ]]; then
+    echo "jasper-outputd is not parked"
     exit 0
 fi
-
-preserved=0
-tmp="${LAST_RECORD}.tmp.$$"
-if {
-    cat "$PARK_RECORD" 2>/dev/null
-    printf 'unparked_at=%s\n' "$(now_sec)"
-} >"$tmp" 2>/dev/null && mv -f "$tmp" "$LAST_RECORD" 2>/dev/null; then
-    preserved=1
-else
-    rm -f "$tmp" 2>/dev/null || true
-fi
-log state="$LAST_RECORD" preserved="$preserved"
-
-rm -f "$PARK_RECORD" 2>/dev/null || true
-exit 0
+cat -- "$PARK_RECORD" 2>/dev/null
+exec "${JASPER_SYSTEMCTL:-systemctl}" start jasper-audio-hardware-reconcile.service

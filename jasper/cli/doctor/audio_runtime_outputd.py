@@ -37,12 +37,10 @@ REASON_OUTPUTD_STATUS_UNREACHABLE = "outputd_status_unreachable"
 REASON_OUTPUTD_STATUS_MALFORMED = "outputd_status_malformed"
 REASON_OUTPUTD_BACKEND_NOT_ALSA = "outputd_backend_not_alsa"
 REASON_OUTPUTD_PROGRESS_STALE = "outputd_progress_stale"
-REASON_OUTPUTD_TTS_OVER_BUDGET = "outputd_tts_over_budget"
 REASON_OUTPUTD_TTS_CONNECTIONS_REJECTED = "outputd_tts_connections_rejected"
 REASON_OUTPUTD_TTS_FRAME_TIMEOUTS = "outputd_tts_frame_timeouts"
 REASON_OUTPUTD_XRUN_RATE_SUSTAINED = "outputd_xrun_rate_sustained"
 REASON_OUTPUTD_CONTENT_SOURCE_MISMATCH = "outputd_content_source_mismatch"
-REASON_OUTPUTD_DAC_PCM_MISMATCH = "outputd_dac_pcm_mismatch"
 REASON_OUTPUTD_RING_FORMAT_SHEAR = "outputd_ring_format_shear"
 REASON_OUTPUTD_RING_CHANNELS_SHEAR = "outputd_ring_channels_shear"
 REASON_OUTPUTD_DAC_RENDERED_NULL = "outputd_dac_rendered_null"
@@ -53,7 +51,8 @@ REASON_AEC_CLOCK_CHIP_REF_NOT_CONFIGURED = "aec_clock_chip_ref_not_configured"
 REASON_AEC_CLOCK_CHIP_REF_UNAVAILABLE = "aec_clock_chip_ref_unavailable"
 REASON_AEC_CLOCK_UNTRUSTED = "aec_clock_untrusted"
 
-_OUTPUTD_EXPECTED_DAC_PCM = "outputd_dac"
+#: ``DAC_PCM`` in rust/jasper-outputd/src/config.rs.
+_OUTPUTD_DAC_PCM = "outputd_dac"
 
 #: The `type` of a rendered top-level ALSA block: our own blocks state it first,
 #: ahead of any nested slave.
@@ -162,19 +161,15 @@ def _outputd_buffer_health(
         ring_slot_frames = ring.get("slot_frames")
         ring_capacity = ring.get("capacity_frames")
         # An empty ring is normal (idle), so occupancy/attach never gate.
-        shm_ring_block = data.get("shm_ring")
-        ring_occupancy = (
-            shm_ring_block.get("occupancy")
-            if isinstance(shm_ring_block, dict) else None
-        )
-        ring_attached = (
-            bool(shm_ring_block.get("attached", False))
-            if isinstance(shm_ring_block, dict) else None
-        )
+        shm_ring_raw = data.get("shm_ring")
+        shm_ring = shm_ring_raw if isinstance(shm_ring_raw, dict) else {}
+        ring_attached = bool(shm_ring.get("attached", False))
+        observed_format = shm_ring.get("format")
+        observed_channels = shm_ring.get("channels")
         # outputd publishes the format/channels of the header it ATTACHED to, so a
         # disagreement with the resolver is a real shear. Before attach it reports its
         # own declaration, which proves nothing.
-        if ring_attached and isinstance(shm_ring_block, dict):
+        if ring_attached:
             from jasper.active_speaker.graph.ring_wire import resolve_ring_wire
 
             # The channel counts are PER-TOPOLOGY axes: resolving with ``None`` would
@@ -189,8 +184,6 @@ def _outputd_buffer_health(
                 wire.ring_active_channels if active_endpoint else wire.ring_b_channels
             )
             ring_label = "the active ring" if active_endpoint else "Ring B"
-            observed_format = shm_ring_block.get("format")
-            observed_channels = shm_ring_block.get("channels")
             if observed_format is not None and observed_format != wire.sample_format:
                 return CheckResult(
                     "jasper-outputd",
@@ -220,11 +213,10 @@ def _outputd_buffer_health(
         ring_detail = (
             f", shm_ring_slots={ring_slots}, shm_ring_slot_frames={ring_slot_frames}"
             f", shm_ring_capacity_frames={ring_capacity}"
-            f", shm_ring_occupancy={ring_occupancy}"
+            f", shm_ring_occupancy={shm_ring.get('occupancy')}"
+            f", shm_ring_empty_reads={shm_ring.get('empty_reads')}"
             f", shm_ring_attached={ring_attached}"
-            f", shm_ring_wire="
-            f"{shm_ring_block.get('format') if isinstance(shm_ring_block, dict) else None}"
-            f"/{shm_ring_block.get('channels') if isinstance(shm_ring_block, dict) else None}ch"
+            f", shm_ring_wire={observed_format}/{observed_channels}ch"
         )
     return ring_detail
 
@@ -233,13 +225,11 @@ def _outputd_buffer_health(
 def _outputd_transport_health(
     data: OutputdStatus,
     content: dict[str, object],
-    dac: OutputdDac,
     *,
     outputd_env: dict[str, str],
-    active_channels: int | None,
 ) -> tuple[str, str] | CheckResult:
-    """The live content source and DAC PCM match the env outputd was last given.
-    Whether that env is the RIGHT one is :func:`check_content_transport_coherence`'s."""
+    """The live content source matches the env outputd was last given. Whether that env is
+    the RIGHT one is :func:`check_content_transport_coherence`'s."""
     from jasper.fanin.coupling import DAC_CONTENT_LANE_ENV
     from jasper.route.transport_coherence import transport_topology_for_coupling
 
@@ -261,14 +251,6 @@ def _outputd_transport_health(
             "env than the file. Run jasper-fanin-coupling-reconcile --auto to "
             "restart outputd onto it.",
             reason=REASON_OUTPUTD_CONTENT_SOURCE_MISMATCH,
-        )
-    if dac.get("pcm") != _OUTPUTD_EXPECTED_DAC_PCM:
-        return CheckResult(
-            "jasper-outputd",
-            "fail",
-            f"dac.pcm={dac.get('pcm')!r}; expected {_OUTPUTD_EXPECTED_DAC_PCM!r} "
-            f"for active_channels={active_channels!r}",
-            reason=REASON_OUTPUTD_DAC_PCM_MISMATCH,
         )
     reference_outputs_raw = data.get("reference_outputs")
     reference_outputs = reference_outputs_raw if isinstance(reference_outputs_raw, dict) else {}
@@ -320,13 +302,7 @@ def check_outputd_service() -> CheckResult:
         )
     outputd_env = outputd_reconciled_env()
     active_channels = _outputd_active_channels_from_env(outputd_env)
-    transport_health = _outputd_transport_health(
-        data,
-        content,
-        dac,
-        outputd_env=outputd_env,
-        active_channels=active_channels,
-    )
+    transport_health = _outputd_transport_health(data, content, outputd_env=outputd_env)
     if isinstance(transport_health, CheckResult):
         return transport_health
     reference_detail, content_hop = transport_health
@@ -340,20 +316,12 @@ def check_outputd_service() -> CheckResult:
     progress = work_loop_progress(data, "outputd")
     dac_xruns = int(dac.get("xrun_count", 0) or 0)
     xrun_warning = _outputd_xrun_rate_warning(dac)
-    content_empty = int(content.get("empty_periods", 0) or 0)
-    content_partial = int(content.get("partial_periods", 0) or 0)
-    content_eagain = int(content.get("eagain_count", 0) or 0)
     frames = int(dac.get("frames_written", 0) or 0)
     bridge_detail = _outputd_content_bridge_detail(data)
     tts_raw = data.get("tts")
     tts = tts_raw if isinstance(tts_raw, dict) else {}
     tts_pending = int(tts.get("pending_frames", 0) or 0)
-    tts_over_budget = bool(tts.get("over_budget", False))
-    tts_over_budget_ms = int(tts.get("over_budget_ms", 0) or 0)
-    tts_over_budget_streak_ms = int(
-        tts.get("over_budget_streak_ms", 0) or 0
-    )
-    tts_max_pending = int(tts.get("max_pending_frames", 0) or 0)
+    tts_budget = int(tts.get("budget_frames", 0) or 0)
     tts_dropped_commands = int(tts.get("dropped_commands", 0) or 0)
     tts_dropped_audio_frames = int(
         tts.get("dropped_audio_frames", 0) or 0
@@ -367,15 +335,6 @@ def check_outputd_service() -> CheckResult:
             f"active but last_progress_age_ms={progress.age_ms} "
             "(work loop may be wedged; watchdog should fire soon)",
             reason=REASON_OUTPUTD_PROGRESS_STALE,
-        )
-    if tts_over_budget or tts_pending > 48000 * 2:
-        return CheckResult(
-            "jasper-outputd",
-            "warn",
-            f"active but tts.pending_frames={tts_pending} (>2s). "
-            f"over_budget_streak_ms={tts_over_budget_streak_ms}. "
-            "TTS producer may be outrunning outputd playback.",
-            reason=REASON_OUTPUTD_TTS_OVER_BUDGET,
         )
     if xrun_warning is not None:
         return CheckResult(
@@ -400,16 +359,11 @@ def check_outputd_service() -> CheckResult:
         "jasper-outputd",
         "ok",
         f"active, backend=alsa, frames_written={frames}, "
-        f"content_buffer_frames={content.get('buffer_frames')}, "
         f"dac_buffer_frames={dac.get('buffer_frames')}, "
         f"xruns={dac_xruns}, "
-        f"content_empty_periods={content_empty}, "
-        f"content_partial_periods={content_partial}, "
-        f"content_eagain_count={content_eagain}, "
         f"content_source={content.get('source')}, "
         f"tts_pending_frames={tts_pending}, "
-        f"tts_max_pending_frames={tts_max_pending}, "
-        f"tts_over_budget_ms={tts_over_budget_ms}, "
+        f"tts_budget_frames={tts_budget}, "
         f"tts_dropped_commands={tts_dropped_commands}, "
         f"tts_dropped_audio_frames={tts_dropped_audio_frames}, "
         f"tts_connections_rejected={tts_connections_rejected}, "
@@ -433,19 +387,14 @@ def check_outputd_dac_render() -> CheckResult:
     """
     label = "outputd DAC render"
     env = outputd_reconciled_env()
-    # Both defaults are the unit's own Environment= lines
+    # The default is the unit's own Environment= line
     # (deploy/systemd/jasper-outputd.service), for a box with no outputd.env.
     backend = str(env.get("JASPER_OUTPUTD_BACKEND") or "alsa").strip()
-    dac_pcm = (
-        str(env.get("JASPER_OUTPUTD_DAC_PCM") or "").strip()
-        or _OUTPUTD_EXPECTED_DAC_PCM
-    )
-    if backend != "alsa" or dac_pcm != _OUTPUTD_EXPECTED_DAC_PCM:
+    if backend != "alsa":
         return CheckResult(
             label,
             "skipped",
-            f"outputd does not open pcm.{_OUTPUTD_EXPECTED_DAC_PCM}: "
-            f"backend={backend!r}, dac_pcm={dac_pcm!r}",
+            f"outputd does not open pcm.{_OUTPUTD_DAC_PCM}: backend={backend!r}",
             reason=REASON_OUTPUTD_DAC_RENDER_NOT_OPENED,
         )
     active = evidence.asound_conf_text(ASOUND_CONF_PATH)
@@ -456,20 +405,20 @@ def check_outputd_dac_render() -> CheckResult:
             f"can't read {ASOUND_CONF_PATH}",
             reason=REASON_OUTPUTD_DAC_RENDER_UNRESOLVED,
         )
-    block = asound_pcm_block(active, dac_pcm)
+    block = asound_pcm_block(active, _OUTPUTD_DAC_PCM)
     rendered = _ASOUND_BLOCK_TYPE_RE.search(block) if block is not None else None
     if rendered is None:
         return CheckResult(
             label,
             "skipped",
-            f"{ASOUND_CONF_PATH} declares no pcm.{dac_pcm} type",
+            f"{ASOUND_CONF_PATH} declares no pcm.{_OUTPUTD_DAC_PCM} type",
             reason=REASON_OUTPUTD_DAC_RENDER_UNRESOLVED,
         )
     if rendered.group(1) == "null":
         return CheckResult(
             label,
             "fail",
-            f"{ASOUND_CONF_PATH} renders pcm.{dac_pcm} as `type null` while "
+            f"{ASOUND_CONF_PATH} renders pcm.{_OUTPUTD_DAC_PCM} as `type null` while "
             f"outputd opens it as the DAC (JASPER_OUTPUTD_BACKEND={backend}): "
             "playback is discarded. Re-run jasper-audio-hardware-reconcile "
             "with the DAC attached.",
@@ -478,7 +427,7 @@ def check_outputd_dac_render() -> CheckResult:
             # names this silence.
             speaker_silent=True,
         )
-    return CheckResult(label, "ok", f"pcm.{dac_pcm} type {rendered.group(1)}")
+    return CheckResult(label, "ok", f"pcm.{_OUTPUTD_DAC_PCM} type {rendered.group(1)}")
 
 
 @doctor_check(needs=("check_outputd_service",))

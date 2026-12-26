@@ -19,37 +19,25 @@ use jasper_pcm::SAMPLE_RATE;
 /// A mixer step publishes `PERIOD_FRAMES / RING_SLOT_FRAMES` whole slots.
 pub use jasper_ring::RING_SLOT_FRAMES;
 
-/// A value outside this range FAILS the parse, never a silent clamp; Python's
-/// `fanin.coupling.resolve_ring_slots` raises on the same range.
-pub use jasper_ring::{MAX_N_SLOTS as RING_SLOTS_MAX, MIN_N_SLOTS as RING_SLOTS_MIN};
+/// Ring A's SHM file. The ioplug conf.d block and `jasper.fanin.coupling` name the same
+/// file.
+pub(crate) const RING_PATH: &str = "/dev/shm/jts-ring/program.ring";
 
 /// Compile-time render period (256 frames = 5.3 ms at 48 kHz).
 pub(crate) const PERIOD_FRAMES: u32 = 256;
 // PANIC-AUDITED: compile-time; a mixer step publishes whole ring slots.
 const _: () = assert!(PERIOD_FRAMES % RING_SLOT_FRAMES == 0);
 
+pub(crate) const STATE_SOCKET_PATH: &str = "/run/jasper-fanin/control.sock";
 pub(crate) const TTS_SOCKET_PATH: &str = "/run/jasper-fanin/tts.sock";
 /// Last-achieved assistant loudness. Fan-in is its sole writer; not the canonical
 /// speaker-volume record.
 pub(crate) const ASSISTANT_REFERENCE_PATH: &str = "/var/lib/jasper/assistant_volume_reference.json";
-/// Program-lane duck (dB, <= 0) for a standalone cue (wake/end chirps).
-pub(crate) const TTS_CUE_DUCK_DB: f32 = -6.0;
-/// Program-duck glide times (ms): a short attack so speech is not masked, a longer
-/// release so the music swells back without a click or pump.
-pub(crate) const TTS_DUCK_ATTACK_MS: u32 = 15;
-pub(crate) const TTS_DUCK_RELEASE_MS: u32 = 150;
 
 /// Render periods spanning `ms`, floored at 1 so a sub-period interval still ticks. The
-/// ONE ms→periods conversion for the period-counted cadences. A zero `period_frames`
-/// counts as 1, so a const caller cannot divide by zero.
-pub(crate) const fn periods_for_ms(ms: u64, period_frames: u32, sample_rate: u32) -> u64 {
-    let period_frames = if period_frames == 0 {
-        1
-    } else {
-        period_frames as u64
-    };
-    let sample_rate = sample_rate as u64;
-    let periods = ms.saturating_mul(sample_rate) / (1000 * period_frames);
+/// ONE ms→periods conversion for the period-counted cadences.
+pub(crate) const fn periods_for_ms(ms: u64) -> u64 {
+    let periods = ms.saturating_mul(SAMPLE_RATE as u64) / (1000 * PERIOD_FRAMES as u64);
     if periods == 0 {
         1
     } else {
@@ -62,14 +50,13 @@ pub(crate) const fn periods_for_ms(ms: u64, period_frames: u32, sample_rate: u32
 /// stimuli are never faded, because the measurement loop deconvolves against the signal
 /// it believes it played (`mixer::lane_fade`).
 pub const MEASUREMENT_LANE: &str = "correction";
-pub const USB_DIRECT_LANE: &str = "usbsink";
 
 /// STATUS order; USB has no aloop pair, and correction keeps pair 4 (ADR-0281).
 pub const INPUT_LANES: [(&str, &str); 5] = [
     ("spotify", "hw:Loopback,1,0"),
     ("airplay", "hw:Loopback,1,1"),
     ("bluealsa", "hw:Loopback,1,2"),
-    (USB_DIRECT_LANE, ""),
+    ("usbsink", ""),
     (MEASUREMENT_LANE, "hw:Loopback,1,4"),
 ];
 
@@ -85,32 +72,14 @@ pub const STATIC_CUSHION_JITTER_MARGIN_FRAMES: u32 = 32;
 
 #[derive(Debug, Clone)]
 pub struct Config {
-    /// All inputs and the output use this rate; the per-renderer plug wrappers in
-    /// `/etc/asound.conf` convert each renderer's native rate before the substream.
-    pub sample_rate: u32,
-
-    pub period_frames: u32,
-
     /// ALSA input buffer in frames, for each renderer lane. Below the catch-up
     /// high-water of the mixer it cannot hold the steered fill and a stall of the audio
     /// thread. See ADR-0521.
     pub input_buffer_frames: u32,
 
-    pub control_socket_path: String,
-
     /// Program-lane attenuation (dB) while TTS/cue audio is mixed. TTS itself stays
     /// unattenuated.
     pub tts_program_duck_db: f32,
-
-    /// The SPSC SHM ring file toward CamillaDSP (Ring A). Python's
-    /// `fanin.coupling.resolve_ring_path` uses the same default.
-    pub ring_path: String,
-
-    /// Ring A's slot count; the buffer depth is `ring_slots * RING_SLOT_FRAMES`.
-    /// Default 4 (512 frames ≈ 10.7 ms): at 2 slots a speaker measured full_waits on
-    /// nearly every period (#4124). It must match `n_slots` in the ioplug conf.d block;
-    /// the ring header's attach-time validation is the runtime backstop.
-    pub ring_slots: u32,
 
     /// Base fill (frames) at which the input resampler holds the USB lane's ring.
     /// Smaller = lower latency but less jitter headroom before an underfill → silence.
@@ -135,7 +104,7 @@ pub struct Config {
     /// Held-target floor in frames.
     pub input_resampler_cushion_decay_floor_frames: u32,
 
-    /// Fan-in captures the USB gadget itself.
+    /// Fan-in captures the USB gadget itself, and steers its clock.
     pub usb_direct_enabled: bool,
 
     /// The ALSA capture device of the USB DIRECT lane.
@@ -146,29 +115,18 @@ pub struct Config {
     /// The capture BUFFER stays DEEP regardless
     /// (`mixer::resolve_direct_buffer_frames`).
     pub usb_direct_period_frames: u32,
-
-    /// Host-slaved USB clock (default off). Without `usb_direct_enabled` it is inert:
-    /// fan-in must own the gadget capture to own the pitch ctl.
-    pub host_clock_enabled: bool,
 }
 
 impl Config {
-    /// Whether the `fanin-host-clock` servo thread is CONFIGURED to run. At runtime it
-    /// ALSO needs a live direct-lane resampler.
-    pub fn host_clock_servo_armed(&self) -> bool {
-        self.host_clock_enabled && self.usb_direct_enabled
-    }
-
     /// Every failure here is config-class: a restart re-reads the same env and fails
     /// identically. The marker makes `main` exit 78, so the unit parks instead of
     /// reaching `StartLimitAction=reboot`.
     pub fn from_env() -> Result<Self> {
-        Self::parse_env().map_err(|error| error.context(crate::ConfigClassError))
+        Self::parse_env().map_err(|error| error.context(jasper_daemon::ConfigClassError))
     }
 
     fn parse_env() -> Result<Self> {
-        let (sample_rate, period_frames, input_buffer_frames) = parse_capture_geometry()?;
-        let (ring_path, ring_slots) = parse_ring()?;
+        let input_buffer_frames = parse_input_buffer_frames()?;
         let input_resampler_target_frames =
             env_u32("JASPER_FANIN_INPUT_RESAMPLER_TARGET_FRAMES", 512)?;
         let input_resampler_max_adjust_ppm =
@@ -184,7 +142,6 @@ impl Config {
             usb_direct_enabled && mode.is_some_and(|mode| mode != LatencyMode::High);
         let (input_resampler_cushion_decay_floor_frames, cushion_decay_min_safe_fill) =
             parse_cushion_decay(
-                period_frames,
                 input_resampler_target_frames,
                 input_resampler_max_adjust_ppm,
                 input_resampler_warmup_cushion_frames,
@@ -196,17 +153,10 @@ impl Config {
             cushion_decay_min_safe_fill,
             input_resampler_target_frames,
             input_resampler_warmup_cushion_frames,
-            period_frames,
         )?;
-        let host_clock_enabled = feature_switch("JASPER_FANIN_HOST_CLOCK");
         Ok(Self {
-            sample_rate,
-            period_frames,
             input_buffer_frames,
-            control_socket_path: "/run/jasper-fanin/control.sock".to_string(),
             tts_program_duck_db: jasper_tts_protocol::program_duck_db_from_env()?,
-            ring_path,
-            ring_slots,
             input_resampler_target_frames,
             input_resampler_max_adjust_ppm,
             input_resampler_warmup_cushion_frames,
@@ -216,48 +166,23 @@ impl Config {
             usb_direct_enabled,
             usb_direct_device,
             usb_direct_period_frames,
-            host_clock_enabled,
         })
     }
 }
 
-fn parse_capture_geometry() -> Result<(u32, u32, u32)> {
-    let sample_rate = SAMPLE_RATE;
-    let period_frames = PERIOD_FRAMES;
+fn parse_input_buffer_frames() -> Result<u32> {
     let input_buffer_frames = env_u32("JASPER_FANIN_INPUT_BUFFER_FRAMES", 4096)?;
-
-    let min_buffer_frames = period_frames * crate::mixer::CATCHUP_HIGH_WATER_PERIODS as u32;
+    let min_buffer_frames = PERIOD_FRAMES * crate::mixer::CATCHUP_HIGH_WATER_PERIODS as u32;
     if input_buffer_frames < min_buffer_frames {
         log::warn!(
             "event=fanin.config.input_buffer_raised configured={input_buffer_frames} \
              used={min_buffer_frames}",
         );
     }
-    Ok((
-        sample_rate,
-        period_frames,
-        input_buffer_frames.max(min_buffer_frames),
-    ))
-}
-
-fn parse_ring() -> Result<(String, u32)> {
-    let ring_path = env_str("JASPER_FANIN_RING_PATH", "/dev/shm/jts-ring/program.ring");
-    let ring_slots = env_u32("JASPER_FANIN_RING_SLOTS", 4)?;
-    if !(RING_SLOTS_MIN..=RING_SLOTS_MAX).contains(&ring_slots) {
-        return Err(anyhow::anyhow!(
-            "JASPER_FANIN_RING_SLOTS={} out of range {}..={} — the SHM ring \
-             header validates this at attach; a shear-prone geometry must \
-             fail loud at config, not at runtime",
-            ring_slots,
-            RING_SLOTS_MIN,
-            RING_SLOTS_MAX,
-        ));
-    }
-    Ok((ring_path, ring_slots))
+    Ok(input_buffer_frames.max(min_buffer_frames))
 }
 
 fn parse_cushion_decay(
-    period_frames: u32,
     input_resampler_target_frames: u32,
     input_resampler_max_adjust_ppm: u32,
     input_resampler_warmup_cushion_frames: u32,
@@ -265,7 +190,7 @@ fn parse_cushion_decay(
     input_resampler_cushion_decay_enabled: bool,
 ) -> Result<(u32, u32)> {
     let cushion_decay_min_safe_fill = jasper_resampler::minimum_safe_fill_frames(
-        period_frames,
+        PERIOD_FRAMES,
         input_resampler_max_adjust_ppm as f64 + crate::lane_resampler::BUFFER_ADJUST_PPM,
     ) as u32;
     let cushion_decay_floor_min = (input_resampler_target_frames
@@ -332,14 +257,13 @@ fn validate_static_cushion(
     cushion_decay_min_safe_fill: u32,
     input_resampler_target_frames: u32,
     input_resampler_warmup_cushion_frames: u32,
-    period_frames: u32,
 ) -> Result<()> {
     if usb_direct_enabled {
         let min_safe = cushion_decay_min_safe_fill;
         let held_target = input_resampler_target_frames + input_resampler_warmup_cushion_frames;
-        let required_held = min_safe + period_frames + STATIC_CUSHION_JITTER_MARGIN_FRAMES;
+        let required_held = min_safe + PERIOD_FRAMES + STATIC_CUSHION_JITTER_MARGIN_FRAMES;
         if held_target < required_held {
-            let post_render_headroom = held_target as i64 - period_frames as i64 - min_safe as i64;
+            let post_render_headroom = held_target as i64 - PERIOD_FRAMES as i64 - min_safe as i64;
             anyhow::bail!(
                 "resampler held target (target {} + warm-up cushion {} \
                  = {}) is too shallow for the armed clock-crossing lane: it must be >= \
@@ -354,7 +278,7 @@ fn validate_static_cushion(
                 input_resampler_warmup_cushion_frames,
                 held_target,
                 min_safe,
-                period_frames,
+                PERIOD_FRAMES,
                 STATIC_CUSHION_JITTER_MARGIN_FRAMES,
                 required_held,
                 post_render_headroom,
@@ -380,7 +304,7 @@ fn feature_switch(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mixer::{planned_lane_source, LaneSource};
+    use crate::mixer::LaneTransport;
 
     use std::sync::Mutex;
 
@@ -391,7 +315,8 @@ mod tests {
     /// Whether an error carries the config-class marker, the one observable difference
     /// between exit 78 (parked) and the restart ladder.
     fn parks_the_unit(err: &anyhow::Error) -> bool {
-        err.downcast_ref::<crate::ConfigClassError>().is_some()
+        err.downcast_ref::<jasper_daemon::ConfigClassError>()
+            .is_some()
     }
 
     fn with_env<F: FnOnce()>(vars: &[(&str, Option<&str>)], f: F) {
@@ -429,9 +354,9 @@ mod tests {
 
     #[test]
     fn periods_for_ms_converts_at_the_shipped_geometry() {
-        assert_eq!(periods_for_ms(1000, 256, 48_000), 187);
-        assert_eq!(periods_for_ms(10_000, 256, 48_000), 1875);
-        assert_eq!(periods_for_ms(1, 256, 48_000), 1);
+        assert_eq!(periods_for_ms(1000), 187);
+        assert_eq!(periods_for_ms(10_000), 1875);
+        assert_eq!(periods_for_ms(1), 1);
     }
 
     #[test]
@@ -453,11 +378,8 @@ mod tests {
                         ("correction", "hw:Loopback,1,4"),
                     ]
                 );
-                assert_eq!(cfg.sample_rate, 48_000);
-                assert_eq!(cfg.period_frames, 256);
                 assert_eq!(cfg.input_buffer_frames, 4096);
                 assert_eq!(cfg.tts_program_duck_db, -25.0);
-                assert!(!cfg.host_clock_enabled, "host-clock defaults OFF");
                 assert_eq!(cfg.input_resampler_target_frames, 512);
                 assert_eq!(cfg.input_resampler_max_adjust_ppm, 500);
                 assert_eq!(cfg.input_resampler_warmup_cushion_frames, 2048);
@@ -478,18 +400,11 @@ mod tests {
 
     #[test]
     fn an_unknown_switch_word_reads_off_without_failing_the_parse() {
-        with_env(
-            &[
-                ("JASPER_FANIN_USB_DIRECT", Some("maybe")),
-                ("JASPER_FANIN_HOST_CLOCK", Some("maybe")),
-            ],
-            || {
-                let cfg = Config::from_env().expect("an ignored switch value must parse");
-                assert!(!cfg.usb_direct_enabled);
-                assert!(!cfg.host_clock_enabled);
-                assert!(!cfg.input_resampler_cushion_decay_enabled);
-            },
-        );
+        with_env(&[("JASPER_FANIN_USB_DIRECT", Some("maybe"))], || {
+            let cfg = Config::from_env().expect("an ignored switch value must parse");
+            assert!(!cfg.usb_direct_enabled);
+            assert!(!cfg.input_resampler_cushion_decay_enabled);
+        });
     }
 
     #[test]
@@ -511,47 +426,27 @@ mod tests {
         );
     }
 
+    /// No test machine has these devices, so an aloop lane fails its open and the USB
+    /// lane starts without its gadget.
     #[test]
-    fn usb_direct_default_off_is_inert() {
-        with_env(&[("JASPER_FANIN_USB_DIRECT", None)], || {
-            let cfg = Config::from_env().unwrap();
-            assert!(!cfg.usb_direct_enabled);
-            assert!(
-                planned_lane_source(&cfg, "") != LaneSource::Direct,
-                "no resampler on any lane with direct off"
-            );
-        });
-    }
-
-    #[test]
-    fn usb_direct_implies_resampler_on_the_usbsink_lane() {
-        // Only the direct lane owns a resampler.
-        with_env(&[("JASPER_FANIN_USB_DIRECT", Some("enabled"))], || {
-            let cfg = Config::from_env().unwrap();
-            assert!(cfg.usb_direct_enabled);
-            assert!(
-                planned_lane_source(&cfg, "") == LaneSource::Direct,
-                "direct mode must imply a resampler on the usbsink lane"
-            );
-            assert!(
-                planned_lane_source(&cfg, "hw:Loopback,1,1") != LaneSource::Direct,
-                "only direct capture needs a resampler"
-            );
-        });
-    }
-
-    #[test]
-    fn planned_lane_source_follows_pcm_and_direct_enablement() {
+    fn only_the_usb_lane_opens_without_its_device() {
         for (direct, pcm, expected) in [
-            (None, "", LaneSource::Disabled),
-            (Some("enabled"), "", LaneSource::Direct),
-            (None, "hw:Loopback,1,1", LaneSource::Lane),
-            (Some("enabled"), "hw:Loopback,1,1", LaneSource::Lane),
+            (None, "", Some("disabled")),
+            (Some("enabled"), "", Some("direct")),
+            (None, "hw:JtsAbsentLoopback,1,1", None),
+            (Some("enabled"), "hw:JtsAbsentLoopback,1,1", None),
         ] {
-            with_env(&[("JASPER_FANIN_USB_DIRECT", direct)], || {
-                let cfg = Config::from_env().unwrap();
-                assert_eq!(planned_lane_source(&cfg, pcm), expected);
-            });
+            with_env(
+                &[
+                    ("JASPER_FANIN_USB_DIRECT", direct),
+                    ("JASPER_FANIN_USB_DIRECT_DEVICE", Some("hw:JtsAbsentGadget")),
+                ],
+                || {
+                    let cfg = Config::from_env().unwrap();
+                    let lane = LaneTransport::open("any", pcm, &cfg).ok();
+                    assert_eq!(lane.map(|lane| lane.as_str()), expected);
+                },
+            );
         }
     }
 
@@ -573,53 +468,6 @@ mod tests {
                 assert_eq!(cfg.input_resampler_max_adjust_ppm, 300);
                 assert_eq!(cfg.input_resampler_warmup_cushion_frames, 384);
                 assert_eq!(cfg.input_resampler_ring_frames, 8192);
-            },
-        );
-    }
-
-    #[test]
-    fn host_clock_servo_armed_requires_both_host_clock_and_direct() {
-        let cases = [
-            (None, None, false),
-            (Some("enabled"), None, false), // inert (no ctl owner)
-            (None, Some("enabled"), false),
-            (Some("enabled"), Some("enabled"), true),
-        ];
-        for (host_clock, direct, want) in cases {
-            with_env(
-                &[
-                    ("JASPER_FANIN_HOST_CLOCK", host_clock),
-                    ("JASPER_FANIN_USB_DIRECT", direct),
-                ],
-                || {
-                    let cfg = Config::from_env().expect("parses");
-                    assert_eq!(
-                        cfg.host_clock_servo_armed(),
-                        want,
-                        "host_clock={host_clock:?} usb_direct={direct:?} \
-                         → servo_armed should be {want}"
-                    );
-                    assert_eq!(
-                        cfg.host_clock_servo_armed(),
-                        cfg.host_clock_enabled && cfg.usb_direct_enabled,
-                    );
-                },
-            );
-        }
-    }
-
-    #[test]
-    fn host_clock_enabled_without_direct_still_parses_the_intent() {
-        // Config records the raw intent; `main` resolves the direct-off gate.
-        with_env(
-            &[
-                ("JASPER_FANIN_HOST_CLOCK", Some("enabled")),
-                ("JASPER_FANIN_USB_DIRECT", None),
-            ],
-            || {
-                let cfg = Config::from_env().expect("parses");
-                assert!(cfg.host_clock_enabled);
-                assert!(!cfg.usb_direct_enabled);
             },
         );
     }
@@ -840,53 +688,6 @@ mod tests {
     }
 
     #[test]
-    fn ring_defaults_parse() {
-        with_env(
-            &[
-                ("JASPER_FANIN_RING_PATH", None),
-                ("JASPER_FANIN_RING_SLOTS", None),
-            ],
-            || {
-                let cfg = Config::from_env().expect("ring defaults must parse");
-                assert_eq!(cfg.ring_path, "/dev/shm/jts-ring/program.ring");
-                assert_eq!(cfg.ring_slots, 4);
-                assert_eq!(cfg.period_frames, 256);
-            },
-        );
-    }
-
-    #[test]
-    fn shm_ring_ring_path_and_slots_override() {
-        with_env(
-            &[
-                ("JASPER_FANIN_RING_PATH", Some("/dev/shm/jts-ring/lab.ring")),
-                ("JASPER_FANIN_RING_SLOTS", Some("16")),
-            ],
-            || {
-                let cfg = Config::from_env().expect("shm_ring overrides must parse");
-                assert_eq!(cfg.ring_path, "/dev/shm/jts-ring/lab.ring");
-                assert_eq!(cfg.ring_slots, 16);
-            },
-        );
-    }
-
-    #[test]
-    fn shm_ring_slots_out_of_range_fails_loud() {
-        // The non-numeric one rejects the same key, so it must carry the config-class
-        // marker too.
-        for bad in ["1", "17", "0", "100", "abc"] {
-            with_env(&[("JASPER_FANIN_RING_SLOTS", Some(bad))], || {
-                let err = Config::from_env().expect_err("out-of-range ring slots must error");
-                assert!(
-                    parks_the_unit(&err),
-                    "a bad ring geometry must park at 78, not restart-loop \
-                         into StartLimitAction=reboot: {err:#}",
-                );
-            });
-        }
-    }
-
-    #[test]
     fn an_input_buffer_too_small_for_a_stall_is_raised() {
         for (configured, used) in [("512", 3584), ("3584", 3584), ("8192", 8192)] {
             with_env(
@@ -902,7 +703,13 @@ mod tests {
             vec![("JASPER_FANIN_INPUT_BUFFER_FRAMES", Some("not-a-number"))],
             vec![("JASPER_FANIN_USB_DIRECT_PERIOD_FRAMES", Some("1025"))],
             vec![("JASPER_DUCK_DB", Some("3.0"))],
-            vec![("JASPER_FANIN_RING_SLOTS", Some("1"))],
+            vec![
+                ("JASPER_FANIN_USB_DIRECT", Some("enabled")),
+                (
+                    "JASPER_FANIN_INPUT_RESAMPLER_WARMUP_CUSHION_FRAMES",
+                    Some("0"),
+                ),
+            ],
         ] {
             with_env(&vars, || {
                 let err = Config::from_env()

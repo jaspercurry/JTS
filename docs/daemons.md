@@ -13,7 +13,7 @@ Class is the unit's restart class (see [Restart classes](#restart-classes)). Run
 | [`jasper-camilla-crossover.service`](../deploy/systemd/jasper-camilla-crossover.service) | Second CamillaDSP, endpoint crossover | CamillaDSP (`/opt/camilladsp/camilladsp`) | 127.0.0.1:1235 | root | `default`; own `RestartSec`, `StartLimitIntervalSec`, `StartLimitBurst` |
 | [`jasper-camilla.service`](../deploy/systemd/jasper-camilla.service) | Main CamillaDSP, always on | CamillaDSP (`/opt/camilladsp/camilladsp`) | 127.0.0.1:1234 | root | `default`; own `RestartSec`, `StartLimitIntervalSec`, `StartLimitBurst` |
 | [`jasper-control.service`](../deploy/systemd/jasper-control.service) | HTTP control API and restart broker | `jasper.control.server` | 0.0.0.0:8780 (code default); `/run/jasper-control/restart.sock` | jasper-control | `default` |
-| [`jasper-correction-web.service`](../deploy/systemd/jasper-correction-web.service) | Room correction wizard | `jasper.web.correction_setup` | 127.0.0.1:8770 (socket) | jasper-web | `default` |
+| [`jasper-correction-web.service`](../deploy/systemd/jasper-correction-web.service) | Measurement pages: crossover walk, measurements browser | `jasper.web.correction_setup` | 127.0.0.1:8770 (socket) | jasper-web | `default` |
 | [`jasper-fanin.service`](../deploy/systemd/jasper-fanin.service) | Sums renderer lanes into one music stream | Rust `rust/jasper-fanin` | `/run/jasper-fanin/control.sock`, `/run/jasper-fanin/tts.sock` | root | `core` |
 | [`jasper-input.service`](../deploy/systemd/jasper-input.service) | HID buttons and accessory mics | `jasper.accessories.bridge` | see unit | jasper-input | `default` |
 | [`jasper-mux.service`](../deploy/systemd/jasper-mux.service) | Picks the active audio source; follows a USB host's volume slider | `jasper.mux` | `/run/jasper-mux/control.sock` | jasper-mux | `default` |
@@ -43,7 +43,7 @@ Web pages listen on loopback only. nginx (`:80`, [`nginx-jasper.conf`](../deploy
 | [`jasper-aec-commission.service`](../deploy/systemd/jasper-aec-commission.service) | on demand | Re-measure chip-AEC alignment (audible) |
 | [`jasper-aec-init.service`](../deploy/systemd/jasper-aec-init.service) | boot; `OnFailure=` aec-reconcile | Restore chip-AEC alignment, silent |
 | [`jasper-aec-reconcile.service`](../deploy/systemd/jasper-aec-reconcile.service) | boot; udev, sound control add or remove | Reconcile mic and chip-AEC state |
-| [`jasper-audio-hardware-reconcile.service`](../deploy/systemd/jasper-audio-hardware-reconcile.service) | boot; udev, sound control change | Reconcile the output DAC role |
+| [`jasper-audio-hardware-reconcile.service`](../deploy/systemd/jasper-audio-hardware-reconcile.service) | boot; udev, sound card add, change or remove | Reconcile the output DAC role |
 | [`jasper-bootloop-guard.service`](../deploy/systemd/jasper-bootloop-guard.service) | boot | Disarm reboot-on-limit in a boot loop |
 | [`jasper-dac-init.service`](../deploy/systemd/jasper-dac-init.service) | boot | Pin the DAC mixer controls |
 | [`jasper-doctor-json.service`](../deploy/systemd/jasper-doctor-json.service) | on demand | Write doctor JSON for the dashboard |

@@ -14,11 +14,13 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 from typing import Optional
+from jasper.identity.reader import speaker_url
 from jasper.local_sources.airplay_session import REASONS as AIRPLAY_CLEANUP_REASONS
 from ...bluetooth.rfkill import read_bluetooth_rfkill_state
 from ...voice.config import Config
 from jasper.local_sources.mux_mode_persistence import DEFAULT_PATH as _MUX_MODE_DEFAULT_PATH
 from jasper.local_sources.music_sources import MUSIC_SOURCES, Source
+from jasper.local_sources.registry import local_source_lifecycle
 from jasper.local_sources.source_intent import source_intent_enabled
 from jasper.local_sources.spotify_accounts import Registry
 from jasper.platform.service_units import LIBRESPOT_SERVICE
@@ -141,11 +143,11 @@ def _intentional_source_off(
     source: Source,
     label: str,
     *,
-    units: tuple[str, ...],
+    units: tuple[str, ...] = (),
     check_bluetooth_radio: bool = False,
 ) -> CheckResult | None:
-    """The row for a source the household turned Off, red when its units or radio
-    still run; None when the source is on."""
+    """The row for a source the household turned Off, red when its units (all of
+    them by default) or radio still run; None when the source is on."""
     try:
         enabled = source_intent_enabled(source)
     except RuntimeError as exc:
@@ -157,7 +159,7 @@ def _intentional_source_off(
         )
     if not enabled:
         drift: list[str] = []
-        for unit in units:
+        for unit in units or local_source_lifecycle(source).runtime_units:
             if evidence.unit_active(unit):
                 drift.append(f"{unit} is still active")
         if check_bluetooth_radio:
@@ -251,11 +253,7 @@ def check_librespot_binary() -> CheckResult:
     parked = parked_follower_result(label)
     if parked is not None:
         return parked
-    intentional_off = _intentional_source_off(
-        Source.SPOTIFY,
-        label,
-        units=(LIBRESPOT_SERVICE,),
-    )
+    intentional_off = _intentional_source_off(Source.SPOTIFY, label)
     if intentional_off is not None:
         return intentional_off
     bin_path = "/usr/bin/librespot"
@@ -276,11 +274,7 @@ def check_shairport_sync_ap2() -> CheckResult:
     parked = parked_follower_result("shairport-sync AP2")
     if parked is not None:
         return parked
-    intentional_off = _intentional_source_off(
-        Source.AIRPLAY,
-        "shairport-sync AP2",
-        units=("shairport-sync.service", "nqptp.service"),
-    )
+    intentional_off = _intentional_source_off(Source.AIRPLAY, "shairport-sync AP2")
     if intentional_off is not None:
         return intentional_off
     if shutil.which("shairport-sync") is None:
@@ -325,11 +319,7 @@ def check_airplay_advert_resolves() -> CheckResult:
     parked = parked_follower_result(label)
     if parked is not None:
         return parked
-    intentional_off = _intentional_source_off(
-        Source.AIRPLAY,
-        label,
-        units=("shairport-sync.service", "nqptp.service"),
-    )
+    intentional_off = _intentional_source_off(Source.AIRPLAY, label)
     if intentional_off is not None:
         return intentional_off
     bin_path = shutil.which("avahi-browse")
@@ -375,10 +365,7 @@ def check_bluetooth_radio() -> CheckResult:
     if parked is not None:
         return parked
     intentional_off = _intentional_source_off(
-        Source.BLUETOOTH,
-        label,
-        units=("bluealsa.service", "bluealsa-aplay.service", "bt-agent.service"),
-        check_bluetooth_radio=True,
+        Source.BLUETOOTH, label, check_bluetooth_radio=True,
     )
     if intentional_off is not None:
         return intentional_off
@@ -492,7 +479,7 @@ def check_spotify_cache(cfg: Config) -> CheckResult:
     if not cfg.spotify_enabled or not registry.accounts:
         return CheckResult(
             label, "skipped",
-            f"not configured — visit {cfg.spotify_setup_url} to link an account",
+            f"not configured — visit {speaker_url('/spotify/')} to link an account",
             reason=REASON_SPOTIFY_NOT_CONFIGURED,
         )
     unlinked = _unlinked_spotify_accounts(registry)
@@ -500,7 +487,7 @@ def check_spotify_cache(cfg: Config) -> CheckResult:
         return CheckResult(
             label, "warn",
             f"no saved token for {', '.join(unlinked)}, so Spotify cannot play "
-            f"for them. Visit {cfg.spotify_setup_url} and link again.",
+            f"for them. Visit {speaker_url('/spotify/')} and link again.",
             reason=REASON_SPOTIFY_NO_TOKENS,
         )
     return CheckResult(
@@ -522,11 +509,7 @@ def check_spotify_connect_device(cfg: Config) -> CheckResult:
     if parked is not None:
         return parked
     label = "Spotify Connect device"
-    intentional_off = _intentional_source_off(
-        Source.SPOTIFY,
-        label,
-        units=(LIBRESPOT_SERVICE,),
-    )
+    intentional_off = _intentional_source_off(Source.SPOTIFY, label)
     if intentional_off is not None:
         return intentional_off
     if not cfg.spotify_enabled:
@@ -562,7 +545,7 @@ def check_spotify_connect_device(cfg: Config) -> CheckResult:
             label, "warn",
             f"could not build Spotify clients: {exception_detail(e)}. "
             f"This usually means no accounts have OAuth tokens — visit "
-            f"{cfg.spotify_setup_url} to link an account.",
+            f"{speaker_url('/spotify/')} to link an account.",
             reason=REASON_SPOTIFY_CLIENT_BUILD_FAILED,
         )
     unlinked = _unlinked_spotify_accounts(accounts)
@@ -579,7 +562,7 @@ def check_spotify_connect_device(cfg: Config) -> CheckResult:
         login_problem = CheckResult(
             label, "warn",
             f"the saved Spotify login of {', '.join(relink)} no longer works. "
-            f"Visit {cfg.spotify_setup_url} and link again.",
+            f"Visit {speaker_url('/spotify/')} and link again.",
             reason=REASON_SPOTIFY_RELINK_NEEDED,
         )
     elif unchecked:

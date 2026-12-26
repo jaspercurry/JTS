@@ -13,7 +13,7 @@ Before=jasper-voice.service jasper-control.service
 [Service]
 Type=oneshot
 ExecStart=/usr/local/sbin/jasper-identity-reconcile --reason systemd
-# A few subprocesses (hostname, busctl, grep). Slower means that D-Bus is wedged.
+# A few subprocesses (hostname, busctl, awk). Slower means that D-Bus is wedged.
 TimeoutStartSec=30
 # Drops systemd's own info lines about each timed run; the script's lines go out
 # at notice and stay.

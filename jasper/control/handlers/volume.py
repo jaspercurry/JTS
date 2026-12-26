@@ -8,20 +8,26 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import threading
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from jasper.active_speaker.tune.apply.status import read_active_speaker_setup_status
 from ...local_sources import status as source_status
+from jasper.platform.http_json import JsonAnswer, Refused
 from jasper.platform.log_event import log_event
 from jasper.local_sources.music_sources import MUSIC_SOURCE_SPECS
 from ...platform import wire
 from ...platform.uds import mux_socket_command
-from jasper.volume.volume_curve import db_to_percent
+from jasper.volume.volume_curve import db_to_percent, percent_to_db
 from jasper.measurement_window import hold as measurement_hold
 from .. import volume_ops
-from ._base import ControlHandlerMixin, logger
+from ._base import ControlHandlerMixin, logger, refusing_failure
+from .peering import pair_action
+
+if TYPE_CHECKING:
+    from jasper.volume.volume_state import VolumeState
 
 SOURCE_AVAILABILITY_TTL_SEC = 10.0
 SOURCE_SELECT_IDS = {spec.id.value for spec in MUSIC_SOURCE_SPECS}
@@ -65,11 +71,14 @@ def _augment_source_payload(payload: dict[str, Any]) -> dict[str, Any]:
     return payload
 
 
-def _active_speaker_volume_block() -> dict[str, Any] | None:
+def _refuse_unready_speaker() -> None:
+    """Refuse with 409 while the speaker setup blocks volume."""
     setup = read_active_speaker_setup_status(include_diagnostics=False)
     if setup.get("volume_allowed") is not True:
-        return setup
-    return None
+        raise Refused(
+            setup.get("detail") or "speaker output is not ready", 409,
+            active_speaker_setup=setup,
+        )
 
 
 async def _dispatch_transport(action: str) -> dict:
@@ -79,45 +88,45 @@ async def _dispatch_transport(action: str) -> dict:
     )
 
 
-class VolumeRoutes(ControlHandlerMixin):
-    def _get_volume(self) -> None:
-        if self._maybe_forward_pair_action_to_leader():
-            return
-        try:
-            state = self._volume.get()
-        except Exception as e:  # noqa: BLE001
-            logger.exception("get volume failed")
-            self._send_json({"error": str(e)}, status=502)
-            return
-        self._send_json(self._volume_payload(state))
+def _volume_payload(state: VolumeState) -> dict[str, Any]:
+    """The coordinator's one canonical volume projection, as JSON.
 
-    def _mux_cmd_or_error(
-        self,
-        cmd: str,
-        *,
-        log_label: str,
-        timeout: float | None = None,
-    ) -> dict[str, Any] | None:
+    ``percent`` and ``db`` are always the effective values: a temporary mute
+    reports 0 and ``restore_percent`` keeps the separate restore target, so
+    no client has to infer mute.
+
+    ``measurement`` is measurement_hold's own snapshot, so every volume
+    response tells a poller whether a measurement still owns the fader.
+    """
+    percent = int(state.effective_percent)
+    return {
+        "db": round(percent_to_db(percent), 3),
+        "percent": percent,
+        "muted": bool(state.muted),
+        "restore_percent": state.restore_percent,
+        "measurement": measurement_hold.snapshot(),
+    }
+
+
+def _mux_command(cmd: str, *, label: str, **options: Any) -> dict[str, Any]:
+    """The mux's answer to one command, with source availability added."""
+    with refusing_failure(label):
         try:
-            command = (
-                mux_socket_command(cmd) if timeout is None
-                else mux_socket_command(cmd, timeout=timeout)
-            )
-            return asyncio.run(command)
+            result = asyncio.run(mux_socket_command(cmd, **options))
         except (OSError, asyncio.TimeoutError) as e:
-            self._send_json(
-                {"error": f"jasper-mux unreachable: {e}"},
-                status=503,
-            )
-        except Exception as e:  # noqa: BLE001
-            logger.exception("%s failed", log_label)
-            self._send_json({"error": str(e)}, status=502)
-        return None
+            raise Refused(f"jasper-mux unreachable: {e}", 503) from e
+    return _augment_source_payload(result)
 
-    def _get_source_state(self) -> None:
-        result = self._mux_cmd_or_error(wire.STATUS, log_label="source STATUS")
-        if result is not None:
-            self._send_json(_augment_source_payload(result))
+
+class VolumeRoutes(ControlHandlerMixin):
+    @pair_action
+    def _get_volume(self) -> JsonAnswer:
+        with refusing_failure("get volume"):
+            state = volume_ops.read_volume_state()
+        return _volume_payload(state)
+
+    def _get_source_state(self) -> JsonAnswer:
+        return _mux_command(wire.STATUS, label="source STATUS")
 
     def _measurement_hold_decline(
         self, *, source: str, **fields: Any
@@ -138,15 +147,15 @@ class VolumeRoutes(ControlHandlerMixin):
         )
         return hold_owner
 
-    def _refuse_authoritative_write(self, *, kind: str, **fields: Any) -> bool:
-        """Refuse a fader write the measurement owns; True once the 409 is sent.
+    def _refuse_authoritative_write(self, *, kind: str, **fields: Any) -> None:
+        """Refuse a fader write that a measurement owns.
 
         The first line per hold is INFO and the rest DEBUG: a slider drag and a
         spun HID knob repeat.
         """
         refused = measurement_hold.record_refused_write()
         if refused is None:
-            return False
+            return
         hold_owner, first_refusal, snapshot = refused
         log_event(
             logger,
@@ -157,62 +166,27 @@ class VolumeRoutes(ControlHandlerMixin):
             level=logging.INFO if first_refusal else logging.DEBUG,
             **fields,
         )
-        self._send_json(
-            {
-                "error": f"a measurement is in progress (owner={hold_owner})",
-                "owner": hold_owner,
-                "measurement": snapshot,
-            },
-            status=409,
+        raise Refused(
+            f"a measurement is in progress (owner={hold_owner})", 409,
+            owner=hold_owner, measurement=snapshot,
         )
-        return True
 
-    def _refuse_unready_speaker(self) -> bool:
-        """Answer 409 and return True while the speaker setup blocks volume."""
-        blocked = _active_speaker_volume_block()
-        if blocked is None:
-            return False
-        self._send_json(
-            {
-                "error": blocked.get("detail") or "speaker output is not ready",
-                "active_speaker_setup": blocked,
-            },
-            status=409,
-        )
-        return True
-
-    def _post_volume_adjust(self) -> None:
-        if self._maybe_forward_pair_action_to_leader():
-            return
-        if self._refuse_unready_speaker():
-            return
+    @pair_action
+    def _post_volume_adjust(self) -> JsonAnswer:
+        _refuse_unready_speaker()
         body = self._read_json()
         if "delta_percent" not in body:
-            self._send_json(
-                {"error": "missing delta_percent"},
-                status=400,
-            )
-            return
+            raise Refused("missing delta_percent")
         try:
             delta_pct = int(body["delta_percent"])
-        except (TypeError, ValueError):
-            self._send_json(
-                {"error": "delta_percent must be an integer"},
-                status=400,
-            )
-            return
+        except (OverflowError, TypeError, ValueError):
+            raise Refused("delta_percent must be an integer")
         # Either direction is refused while a measurement holds the fader; see
         # _post_volume_set.
-        if measurement_hold.held() and self._refuse_authoritative_write(
-            kind="adjust", delta_pct=delta_pct,
-        ):
-            return
-        try:
-            state = asyncio.run(self._volume.adjust(delta_pct))
-        except Exception as e:  # noqa: BLE001
-            logger.exception("adjust volume failed")
-            self._send_json({"error": str(e)}, status=502)
-            return
+        if measurement_hold.held():
+            self._refuse_authoritative_write(kind="adjust", delta_pct=delta_pct)
+        with refusing_failure("adjust volume"):
+            state = asyncio.run(volume_ops.adjust(delta_pct))
         log_event(
             logger,
             "volume.adjust",
@@ -220,48 +194,33 @@ class VolumeRoutes(ControlHandlerMixin):
             new_pct=state.effective_percent,
             client=self.address_string(),
         )
-        self._send_json(self._volume_payload(state))
+        return _volume_payload(state)
 
-    def _post_volume_set(self) -> None:
-        if self._maybe_forward_pair_action_to_leader():
-            return
-        if self._refuse_unready_speaker():
-            return
+    @pair_action
+    def _post_volume_set(self) -> JsonAnswer:
+        _refuse_unready_speaker()
         body = self._read_json()
         # Percent is the canonical listening-level unit; absolute dB is still
         # accepted.
         if "percent" in body:
             try:
                 target_pct = int(body["percent"])
-            except (TypeError, ValueError):
-                self._send_json(
-                    {"error": "percent must be an integer"},
-                    status=400,
-                )
-                return
+            except (OverflowError, TypeError, ValueError):
+                raise Refused("percent must be an integer")
         elif "db" in body:
             try:
-                target_pct = db_to_percent(float(body["db"]))
-            except (TypeError, ValueError):
-                self._send_json(
-                    {"error": "db must be a number"},
-                    status=400,
-                )
-                return
+                target_db = float(body["db"])
+                if not math.isfinite(target_db):
+                    raise ValueError("not finite")
+                target_pct = db_to_percent(target_db)
+            except (OverflowError, TypeError, ValueError):
+                raise Refused("db must be a number")
         else:
-            self._send_json(
-                {"error": "missing db or percent"},
-                status=400,
-            )
-            return
+            raise Refused("missing db or percent")
         source_name = body.get("source")
         observation_initial = body.get("observation_initial", False)
         if not isinstance(observation_initial, bool):
-            self._send_json(
-                {"error": "observation_initial must be a boolean"},
-                status=400,
-            )
-            return
+            raise Refused("observation_initial must be a boolean")
         # A live measurement OWNS the fader: it drives camilla's main_volume
         # directly and never writes the persistence file, so the persisted level
         # says nothing about where the fader sits. A write of ANY size can
@@ -272,42 +231,26 @@ class VolumeRoutes(ControlHandlerMixin):
         # an AUTHORITATIVE one gets /measurement/hold's own 409 envelope.
         if measurement_hold.held():
             if not source_name:
-                if self._refuse_authoritative_write(
-                    kind="set", requested_pct=target_pct,
-                ):
-                    return
+                self._refuse_authoritative_write(kind="set", requested_pct=target_pct)
             else:
-                try:
-                    state = self._volume.get()
-                except Exception as e:  # noqa: BLE001
-                    # A read failure of the persisted projection is a 502, not a
-                    # 200 with a half-built payload.
-                    logger.exception("declined observation state read failed")
-                    self._send_json({"error": str(e)}, status=502)
-                    return
+                with refusing_failure("declined observation state read"):
+                    state = volume_ops.read_volume_state()
                 if self._measurement_hold_decline(
                     source=str(source_name), requested_pct=target_pct,
                 ) is not None:
-                    payload = self._volume_payload(state)
-                    payload["observation_applied"] = False
-                    self._send_json(payload)
-                    return
+                    return {**_volume_payload(state), "observation_applied": False}
         observation_applied: bool | None = None
-        try:
+        with refusing_failure("set volume"):
             if source_name:
                 state, observation_applied = asyncio.run(
-                    self._volume.observe(
+                    volume_ops.observe(
                         str(source_name),
                         target_pct,
                         initial=observation_initial,
                     ),
                 )
             else:
-                state = asyncio.run(self._volume.set(target_pct))
-        except Exception as e:  # noqa: BLE001
-            logger.exception("set volume failed")
-            self._send_json({"error": str(e)}, status=502)
-            return
+                state = asyncio.run(volume_ops.set_level(target_pct))
         log_event(
             logger,
             "volume.set",
@@ -322,26 +265,20 @@ class VolumeRoutes(ControlHandlerMixin):
                 else logging.INFO
             ),
         )
-        payload = self._volume_payload(state)
+        payload = _volume_payload(state)
         if observation_applied is not None:
             payload["observation_applied"] = observation_applied
-        self._send_json(payload)
+        return payload
 
-    def _post_volume_mute(self) -> None:
-        if self._maybe_forward_pair_action_to_leader():
-            return
-        if self._refuse_unready_speaker():
-            return
+    @pair_action
+    def _post_volume_mute(self) -> JsonAnswer:
+        _refuse_unready_speaker()
         # An absent `muted` toggles: a mute, or a restore of the pre-mute level.
         # {"muted": true|false} sets the state idempotently.
         body = self._read_json()
         explicit = body.get("muted")
         if explicit is not None and not isinstance(explicit, bool):
-            self._send_json(
-                {"error": "muted must be a boolean"},
-                status=400,
-            )
-            return
+            raise Refused("muted must be a boolean")
         # Unmuting restores the household level onto the fader the measurement is
         # holding, so it is a level write and is refused (see _post_volume_set).
         # Muting is the emergency door and stays open in both its shapes, explicit
@@ -350,7 +287,7 @@ class VolumeRoutes(ControlHandlerMixin):
             resolves_unmuted = explicit is False
             if explicit is None:
                 try:
-                    state = self._volume.get()
+                    state = volume_ops.read_volume_state()
                 except Exception:  # noqa: BLE001
                     # An unreadable latch must not close the emergency door: the
                     # toggle proceeds as a MUTE, and toggle_mute's own read under
@@ -361,19 +298,13 @@ class VolumeRoutes(ControlHandlerMixin):
                     # The latch toggle_mute itself branches on, so the refusal
                     # cannot disagree with what the toggle would do.
                     resolves_unmuted = state.restore_percent is not None
-            if resolves_unmuted and self._refuse_authoritative_write(
-                kind="unmute", explicit=str(explicit),
-            ):
-                return
-        try:
+            if resolves_unmuted:
+                self._refuse_authoritative_write(kind="unmute", explicit=str(explicit))
+        with refusing_failure("mute"):
             if explicit is None:
-                state = asyncio.run(self._volume.mute_toggle())
+                state = asyncio.run(volume_ops.toggle_mute())
             else:
-                state = asyncio.run(self._volume.mute_set(explicit))
-        except Exception as e:  # noqa: BLE001
-            logger.exception("mute failed")
-            self._send_json({"error": str(e)}, status=502)
-            return
+                state = asyncio.run(volume_ops.set_muted(explicit))
         log_event(
             logger,
             "volume.mute",
@@ -381,39 +312,26 @@ class VolumeRoutes(ControlHandlerMixin):
             explicit=str(explicit),
             client=self.address_string(),
         )
-        self._send_json(self._volume_payload(state))
-        return
+        return _volume_payload(state)
 
-    def _post_transport(self) -> None:
-        # Bonded-follower: transport targets the PAIR. The follower's own
-        # renderers are parked and the leader owns playback, so the request
-        # forwards like /volume*.
-        if self._maybe_forward_pair_action_to_leader():
-            return
+    @pair_action
+    def _post_transport(self) -> JsonAnswer:
+        # A bonded follower's own renderers are parked: the leader owns playback.
         action = self.path.rsplit("/", 1)[1]  # toggle | next | previous
-        try:
+        with refusing_failure(f"transport {action}"):
             result = asyncio.run(_dispatch_transport(action))
-        except Exception as e:  # noqa: BLE001
-            logger.exception("transport %s failed", action)
-            self._send_json({"error": str(e)}, status=502)
-            return
         log_event(
             logger,
             "transport.dispatch",
             action=action,
             client=self.address_string(),
         )
-        if "error" in result:
-            self._send_json(result, status=502)
-            return
-        self._send_json(result)
-        return
+        return result, 502 if "error" in result else 200
 
-    def _post_source_select(self) -> None:
+    @pair_action
+    def _post_source_select(self) -> JsonAnswer:
         # Body: {"source": "airplay"} or {"source": "auto"}. The mux validates
         # policy and forwards the low-level lane choice to fan-in.
-        if self._maybe_forward_pair_action_to_leader():
-            return
         body = self._read_json()
         source = str(body.get("source") or "").strip().lower()
         if source == "auto":
@@ -422,21 +340,12 @@ class VolumeRoutes(ControlHandlerMixin):
             cmd = wire.mux_select(source)
         else:
             choices = ", ".join(sorted(SOURCE_SELECT_IDS))
-            self._send_json(
-                {
-                    "error": (f"source must be {choices}, or auto"),
-                },
-                status=400,
-            )
-            return
-        result = self._mux_cmd_or_error(cmd, timeout=6.0, log_label="source select")
-        if result is None:
-            return
+            raise Refused(f"source must be {choices}, or auto")
+        result = _mux_command(cmd, timeout=6.0, label="source select")
         log_event(
             logger,
             "source.select",
             source=source,
             client=self.address_string(),
         )
-        self._send_json(_augment_source_payload(result))
-        return
+        return result
