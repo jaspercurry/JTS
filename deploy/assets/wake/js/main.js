@@ -8,7 +8,6 @@ import { jtsConfirm, jtsAlert } from "/assets/shared/js/dialog.js";
 const POLL_MS = 3000;
 
 let ignorePollUntil = 0;
-let lastServerThreshold = null;
 let firmwareUpdateBusy = false;
 let usbMicBusy = false;
 let usbMicLegBusy = false;
@@ -103,12 +102,11 @@ function applyEchoStatus(s) {
   }
 }
 
-function wakePhraseText(wakeWord, threshold) {
+function wakePhraseText(wakeWord) {
   if (!wakeWord) return "—";
   const bits = [];
   if (wakeWord.label) bits.push(wakeWord.label);
   if (wakeWord.pronunciation) bits.push(wakeWord.pronunciation);
-  if (typeof threshold === "number") bits.push("threshold " + threshold.toFixed(2));
   return bits.join(" · ") || "—";
 }
 
@@ -121,7 +119,7 @@ function applyMicStatus(s) {
   setText("mic-status-firmware", micView.subtitle || firmware.label || "unknown");
   setText("mic-status-mode", mic.processing_mode || "unknown");
   setText("mic-status-session-source", mic.session_source || "unknown");
-  setText("mic-status-wake-word", wakePhraseText(s.wake_word, s.threshold));
+  setText("mic-status-wake-word", wakePhraseText(s.wake_word));
 
   const warning = el("mic-status-warning");
   const warnings = Array.isArray(mic.warnings) ? mic.warnings : [];
@@ -199,32 +197,11 @@ function applyUsbMicStatus(s) {
   );
 }
 
-// Reconcile server state into the cards + slider. Leaves the slider alone
-// while it holds an unsaved change.
 function applyState(s) {
   applyEchoStatus(s);
   applyMicStatus(s);
   applyUsbMicStatus(s);
   applyFirmwareUpdateStatus(s);
-
-  // Sensitivity — only overwrite from the server when the user isn't mid-drag
-  // and hasn't queued an unsaved change.
-  const slider = el("sensitivity-input");
-  const valueLabel = el("sensitivity-value");
-  const saveBtn = el("sensitivity-save");
-  const serverThr = typeof s.threshold === "number" ? s.threshold : 0.5;
-  slider.disabled = false;
-  if (
-    lastServerThreshold === null ||
-    (Math.abs(parseFloat(slider.value) - lastServerThreshold) < 0.001 &&
-      !saveBtn.classList.contains("is-dirty"))
-  ) {
-    slider.value = serverThr.toFixed(2);
-    valueLabel.textContent = serverThr.toFixed(2);
-    saveBtn.disabled = true;
-    saveBtn.classList.remove("is-dirty");
-  }
-  lastServerThreshold = serverThr;
 }
 
 async function pollDetection() {
@@ -325,34 +302,6 @@ if (usbMicLegSelect) {
     postUsbMicLeg(usbMicLegSelect.value);
   });
 }
-
-// Sensitivity slider: track unsaved changes, save on explicit click.
-const slider = el("sensitivity-input");
-const valueLabel = el("sensitivity-value");
-const saveBtn = el("sensitivity-save");
-
-slider.addEventListener("input", () => {
-  const v = parseFloat(slider.value);
-  valueLabel.textContent = v.toFixed(2);
-  const changed =
-    lastServerThreshold === null || Math.abs(v - lastServerThreshold) > 0.001;
-  saveBtn.disabled = !changed;
-  saveBtn.classList.toggle("is-dirty", changed);
-});
-
-saveBtn.addEventListener("click", async () => {
-  const v = parseFloat(slider.value);
-  saveBtn.disabled = true;
-  saveBtn.textContent = "…";
-  try {
-    await postJSON("/aec/threshold", { threshold: v });
-    saveBtn.classList.remove("is-dirty");
-  } catch (err) {
-    await jtsAlert("Save failed: " + err.message);
-  }
-  saveBtn.textContent = "Save";
-  setTimeout(pollDetection, 500);
-});
 
 const firmwareButton = el("firmware-update-button");
 if (firmwareButton) {

@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from jasper.control import aec_endpoints
-from jasper.platform import atomic_io
+from jasper.platform.env_file import read_env_file
 from jasper.platform.systemd import make_http_server
 from jasper.voice import wake_models
 from jasper.voice.config import Config
@@ -189,18 +189,6 @@ def test_only_one_recommended_entry():
 # ---------- Pure helpers ---------------------------------------------------
 
 
-def test_load_state_returns_empty_for_missing_file(tmp_path: Path):
-    assert wake_setup._load_state(str(tmp_path / "nope.env")) == {}
-
-
-def test_load_state_round_trips(tmp_path: Path):
-    p = str(tmp_path / "w.env")
-    atomic_io.write_env_file(p, {"JASPER_WAKE_MODEL": "/var/lib/jasper/wake/jarvis_v2.onnx"})
-    assert wake_setup._load_state(p) == {
-        "JASPER_WAKE_MODEL": "/var/lib/jasper/wake/jarvis_v2.onnx",
-    }
-
-
 def test_active_model_prefers_state_over_env(monkeypatch):
     """When wake_model.env has a value AND JASPER_WAKE_MODEL is in
     the process env (operator set it in /etc/jasper/jasper.env), the
@@ -362,8 +350,7 @@ def test_index_html_includes_sensitivity_slider():
     """Sensitivity is on /assistant/wake/ as a native wake-word tuning control."""
     html = wake_setup._index_html({}).decode()
     assert 'type="range"' in html
-    assert 'id="sensitivity-input"' in html
-    assert 'id="sensitivity-save"' in html
+    assert 'name="sensitivity"' in html
 
 
 def test_index_html_discloses_wake_event_recordings():
@@ -389,14 +376,13 @@ def test_index_html_no_system_crosslink_for_wake_detection():
 
 
 @pytest.fixture
-def running_server(tmp_path: Path):
+def running_server(tmp_path: Path, monkeypatch):
     """Spin up the actual ThreadingHTTPServer on a kernel-picked port
     so a request against it goes through the real handler — same
     coverage shape as test_voice_setup."""
     state_path = str(tmp_path / "wake_model.env")
-    server = make_http_server(
-        ("127.0.0.1", 0), wake_setup._make_handler({"state_path": state_path}),
-    )
+    monkeypatch.setattr(wake_models, "WAKE_MODEL_FILE", state_path)
+    server = make_http_server(("127.0.0.1", 0), wake_setup._make_handler())
     port = server.server_address[1]
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -430,7 +416,7 @@ def test_http_post_save_persists_state(running_server, monkeypatch):
     # Wizard wrote the env file at mode 0644 (path-only, no secret).
     assert os.path.exists(state_path)
     assert os.stat(state_path).st_mode & 0o777 == 0o644
-    assert wake_setup._load_state(state_path) == {
+    assert read_env_file(state_path) == {
         "JASPER_WAKE_MODEL": "hey_mycroft",
     }
     assert called == ["restart"]
@@ -455,9 +441,14 @@ def test_http_post_save_describes_the_restart_it_actually_got(
     assert flash.partition(":")[2] == f"Saved {label}.{RESTART_CLAUSE[outcome]}"
 
 
-def test_http_post_save_preserves_existing_threshold(running_server, monkeypatch):
-    """Form save (model picker) and JSON POST /sensitivity write the
-    same wake_model.env."""
+@pytest.mark.parametrize(("model", "position", "stored"), [
+    pytest.param("jarvis_v2", "0.65", "0.35", id="moved_right_wakes_more_easily"),
+    pytest.param("jarvis_v2", "0.6", "0.42", id="an_unmoved_slider_keeps_a_value_between_steps"),
+    pytest.param("/opt/mine.onnx", "0.30", "0.70", id="a_custom_model_posts_no_model"),
+])
+def test_one_save_writes_the_model_and_the_sensitivity(
+    running_server, monkeypatch, model, position, stored,
+):
     from ._web_test_helpers import post_with_csrf
     base, state_path = running_server
     _stage_bundled_asset(monkeypatch, Path(state_path).parent)
@@ -466,18 +457,25 @@ def test_http_post_save_preserves_existing_threshold(running_server, monkeypatch
         wake_setup, "restart_voice_daemon",
         lambda: RestartResult(called.append("restart") or RestartOutcome.RAN),
     )
-    # Seed wake_model.env as if /sensitivity had previously landed.
-    with open(state_path, "w") as f:
-        f.write("JASPER_WAKE_THRESHOLD=0.42\nJASPER_WAKE_MODEL=jarvis_v2\n")
-    post_with_csrf(base, "/save", {"model": "hey_mycroft"})
-    state = wake_setup._load_state(state_path)
-    assert state["JASPER_WAKE_MODEL"] == "hey_mycroft"
-    assert state["JASPER_WAKE_THRESHOLD"] == "0.42"
+    Path(state_path).write_text(
+        f"JASPER_WAKE_THRESHOLD=0.42\nJASPER_WAKE_MODEL={model}\n",
+    )
+    with urllib.request.urlopen(base + "/") as resp:
+        assert 'max="0.95" step="0.05" value="0.60"' in resp.read().decode()
+    form = {"sensitivity": position}
+    if model == "jarvis_v2":
+        form["model"] = model = "hey_mycroft"
+
+    post_with_csrf(base, "/save", form)
+
+    assert read_env_file(state_path) == {
+        "JASPER_WAKE_THRESHOLD": stored, "JASPER_WAKE_MODEL": model,
+    }
     assert called == ["restart"]
 
 
 @pytest.mark.parametrize("model", [
-    pytest.param("", id="custom_active_posts_no_model"),
+    pytest.param("", id="custom_active_and_an_unmoved_slider"),
     pytest.param("__custom__", id="custom_placeholder"),
     pytest.param("totally-not-a-thing", id="unknown"),
     pytest.param("hey_jarvis", id="not_downloaded"),
@@ -510,8 +508,9 @@ def test_a_failed_model_save_keeps_the_picked_row_checked(monkeypatch, tmp_path)
     monkeypatch.setattr(wake_models, "select_wake_model", fails)
     state_path = tmp_path / "wake_model.env"
     state_path.write_text("JASPER_WAKE_MODEL=hey_mycroft\n")
+    monkeypatch.setattr(wake_models, "WAKE_MODEL_FILE", str(state_path))
     h, _ = make_real_handler(
-        wake_setup._make_handler({"state_path": str(state_path)}), "/save",
+        wake_setup._make_handler(), "/save",
         body=b"model=hey_jarvis&csrf_token=" + b"t" * 64,
         headers={"Cookie": "jts_csrf=" + "t" * 64},
     )

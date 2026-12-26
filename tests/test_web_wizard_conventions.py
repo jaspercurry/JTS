@@ -424,9 +424,7 @@ _TABLED_WIZARD_FACTORIES = {
         "assistant_loudness_profile_path": str(_SCRATCH / "voice-loudness.json"),
         "loudness_seed_fn": lambda *a, **k: None,
     }),
-    "wake_setup": lambda: wake_setup._make_handler(
-        {"state_path": str(_SCRATCH / "wake.env")},
-    ),
+    "wake_setup": wake_setup._make_handler,
     "weather_setup": lambda: weather_setup._make_handler({
         "state_path": str(_SCRATCH / "weather.env"),
     }),

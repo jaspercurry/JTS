@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from jasper.platform import atomic_io
+from jasper.platform.env_file import read_env_file
 from jasper.voice import wake_models
 from jasper.aec.bridge_telemetry import BRIDGE_STATS_PATH_ENV, BRIDGE_STATS_STALE_SEC
 from jasper.chip_aec.health import (
@@ -20,7 +21,6 @@ from jasper.chip_aec.health import (
 from jasper.cli.doctor import aec
 from jasper.control import aec_endpoints
 from jasper.mics import xvf3800
-from jasper.web import wake_setup
 
 
 _MAINTENANCE_UNIT = aec_endpoints.AEC_COMMISSION_SERVICE
@@ -158,7 +158,7 @@ def test_wake_model_and_threshold_interleaved_writers_preserve_both_keys(
     assert not model_thread.is_alive()
     assert not threshold_thread.is_alive()
     assert not errors
-    assert wake_setup._load_state(str(wake_model_file)) == {
+    assert read_env_file(str(wake_model_file)) == {
         "JASPER_WAKE_MODEL": "hey_mycroft",
         "JASPER_WAKE_THRESHOLD": "0.42",
     }
