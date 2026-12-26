@@ -156,10 +156,10 @@ Ownership is deliberately split:
   re-read on that patrol once per `EVENT_BACKED_PROBE_SEC` instead of every
   tick; an alert naming either source still probes it at once. Source metadata
   (fan-in lane label, volume carrier) lives in `jasper/local_sources/music_sources.py`;
-  operational lifecycle resources — the units that run, advertise, park while
-  paired as a follower, restore on unpair and refresh after audio-graph
-  changes, plus the `health_units` subset whose failure means the source is
-  broken — live in `jasper/local_sources/registry.py`, which declares
+  operational lifecycle resources — the units that run (a failure of any one
+  means the source is broken), advertise, park while paired as a follower,
+  restore on unpair and refresh after audio-graph changes — live in
+  `jasper/local_sources/registry.py`, which declares
   resources while the handoff below owns how intent is applied.
 - Mux's `STATUS` already answers "what is audible now" in one field,
   `active_source`, which folds the test lease, the manual pin and a still-playing
@@ -188,15 +188,13 @@ Ownership is deliberately split:
   the guard against loud source-switch transients such as Spotify (Camilla
   0 dB) → AirPlay (Camilla-as-master). Mux logs one
   `event=source.handoff_start` and one terminal `event=source.handoff` per
-  transition, both with a stable `id` also exposed in
-  `/source/state.last_handoff`; a converge that fails after the gate has
-  already moved logs `event=source.handoff_finalize_failed` with that same
-  `id`, and the terminal record carries `result=finalize_failed`. So a switch
-  is correlatable across journal, dashboard and control API without
-  phase-by-phase log spam. When a Spotify winner stops, mux runs
-  the same handoff to idle before the gate closes, so Camilla carries the
-  listening level again. Mux also runs the volume observer and the boot
-  restore (ADR-0455).
+  transition, both with a stable `id`. The terminal record is
+  `/source/state.last_handoff` field for field; a converge that fails after the
+  gate has already moved gives it `result=finalize_failed`, with any exception
+  text in `detail`. When a Spotify winner stops, or Auto finds nothing playing after a
+  Spotify pin, mux runs the same handoff to idle before the gate closes, so
+  Camilla carries the listening level again. Mux also runs the volume observer
+  and the boot restore (ADR-0455).
 - `jasper-fanin` owns the cheap audio gate and nothing above it. Its control
   socket takes `STATUS`, `SELECT <label>` (pass one renderer lane) and `NONE`
   (pass none). None of them carry policy — fan-in never chooses a source. The correction/test lane is always mixed so diagnostics and room

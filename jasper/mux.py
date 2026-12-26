@@ -164,6 +164,15 @@ def _source_error(name: str, rejected: str) -> dict[str, str]:
     return {"error": f"{rejected} {name!r}"}
 
 
+class _TestGate(NamedTuple):
+    """A diagnostic lane that owns the fan-in gate until its lease ends. It leaves
+    the household's stored manual-or-auto choice alone."""
+
+    label: str
+    owner: str
+    expires_at: float
+
+
 @dataclass
 class _State:
     """Per-source playing flag from the previous tick. Preemption is driven by
@@ -227,26 +236,12 @@ class Mux:
         # carrier against a lane this mux is about to leave.
         self._last_active_source_name = Source.IDLE.value
         self._pending_auto_target: Source | None = None
-        # Non-music diagnostic lanes (currently the correction/test lane) can
-        # temporarily own the fan-in gate without changing the household's
-        # persisted manual-vs-auto source selection.
-        self._test_fanin_label: str | None = None
-        self._test_fanin_owner: str | None = None
-        self._test_fanin_expires_at: float | None = None
+        self._test_gate: _TestGate | None = None
         # Alert/patrol reconciliation. Producers may only mark a source dirty
         # and wake this event; `_reconcile` is the single policy entry point.
         self._reconcile_wake = asyncio.Event()
         self._dirty_sources: set[Source] = set()
-        self._notification_received = {s: 0 for s in MUSIC_SOURCES}
-        self._notification_coalesced = {s: 0 for s in MUSIC_SOURCES}
-        self._notification_last: dict[Source, tuple[str, float] | None] = {
-            s: None for s in MUSIC_SOURCES
-        }
-        self._reconcile_seq = 0
         self._probe_due_at = {s: 0.0 for s in event_backed_probes()}
-        self._patrol_count = 0
-        self._patrol_repairs = 0
-        self._last_reconcile: dict[str, Any] | None = None
         self._last_alert_reconcile_at = 0.0
         # True when the last landed gate command was NONE, so steady idle
         # re-asserts nothing at the 1 Hz tick. SELECT clears it before its
@@ -365,11 +360,7 @@ class Mux:
         """Record a wake hint without making or applying a routing decision."""
         if source not in MUSIC_SOURCES:
             return
-        self._notification_received[source] += 1
-        if source in self._dirty_sources:
-            self._notification_coalesced[source] += 1
         self._dirty_sources.add(source)
-        self._notification_last[source] = (via, time.monotonic())
         self._reconcile_wake.set()
         logger.debug("source alert source=%s via=%s", source.value, via)
 
@@ -383,26 +374,10 @@ class Mux:
         started = time.monotonic()
         before = (self._winner, tuple(self._state.playing.items()))
         await self._tick(defer_probes=self._deferrable_probes(dirty_sources))
-        after = (self._winner, tuple(self._state.playing.items()))
-        elapsed_ms = round((time.monotonic() - started) * 1000, 1)
-        changed = before != after
-        patrol = "patrol" in trigger
-        if patrol:
-            self._patrol_count += 1
-            if changed and not dirty_sources:
-                self._patrol_repairs += 1
-        self._reconcile_seq += 1
+        changed = before != (self._winner, tuple(self._state.playing.items()))
         if dirty_sources:
             self._last_alert_reconcile_at = asyncio.get_running_loop().time()
-        self._last_reconcile = {
-            "id": self._reconcile_seq,
-            "trigger": trigger,
-            "dirty_sources": sorted(s.value for s in dirty_sources),
-            "changed": changed,
-            "winner": self._winner.value if self._winner else None,
-            "elapsed_ms": elapsed_ms,
-        }
-        if dirty_sources or (patrol and changed):
+        if dirty_sources or ("patrol" in trigger and changed):
             log_event(
                 logger,
                 "mux.source_reconcile",
@@ -411,7 +386,7 @@ class Mux:
                 dirty=",".join(sorted(s.value for s in dirty_sources)) or "none",
                 changed=changed,
                 winner=self._winner.value if self._winner else "idle",
-                elapsed_ms=elapsed_ms,
+                elapsed_ms=round((time.monotonic() - started) * 1000, 1),
             )
 
     def _deferrable_probes(
@@ -503,12 +478,10 @@ class Mux:
         self._winner_age_ticks += 1
 
         if (
-            self._test_fanin_label is not None
-            and self._test_fanin_owner is not None
-            and self._test_fanin_expires_at is not None
-            and time.monotonic() >= self._test_fanin_expires_at
+            self._test_gate is not None
+            and time.monotonic() >= self._test_gate.expires_at
         ):
-            expired_owner = self._test_fanin_owner
+            expired_owner = self._test_gate.owner
             payload = await self.release_test_fanin_label(
                 expired_owner, reason="lease_expired",
             )
@@ -519,7 +492,7 @@ class Mux:
                     payload["error"],
                 )
 
-        if self._test_fanin_label is not None:
+        if self._test_gate is not None:
             await self._reassert_test_fanin_label()
             return
 
@@ -564,56 +537,79 @@ class Mux:
 
         if target is not None and target != self._winner:
             async with self._transition_lock:
-                if self._manual_source is not None:
+                # A manual pick or a test gate may have taken the lock first.
+                if self._manual_source is not None or self._test_gate is not None:
                     return
-                prev_winner = self._winner or Source.IDLE
-                selected = await self._transition_to_source_locked(
-                    prev_winner,
+                selected = await self._auto_switch_locked(
                     target,
                     reason=transition_reason,
                     commit_selection=lambda: self._commit_auto_winner(target),
                 )
-                if not selected:
-                    self._pending_auto_target = target
-                    if self._winner is None:
-                        await self._fanin_none_best_effort(
-                            reason="handoff_prepare_failed",
-                        )
-                else:
-                    await self._release_airplay_locked(target)
-            if not selected:
-                return
-
-            # Pause every OTHER active source only after the fan-in gate has
-            # moved: slow cloud/Web API pause paths must not delay the switch.
-            # Best-effort per source — one renderer's pause raising must not
-            # abort pausing the rest.
-            for source, is_playing in current.items():
-                if source not in (target, Source.AIRPLAY) and is_playing:
-                    await self._pause_best_effort(
-                        source, reason=transition_reason,
-                    )
+            if selected:
+                await self._pause_others(target, current, reason=transition_reason)
         elif target is None:
-            if self._winner is not None and current.get(self._winner, False):
+            winner = self._winner
+            if winner is not None and current.get(winner, False):
                 await self._reassert_auto_winner(current)
-            else:
-                stopped = self._winner
-                if stopped is not None and volume_mode(stopped) == VolumeMode.PUSH:
-                    # Camilla sits at the push pin; hand it the idle level
-                    # through the same handoff as any switch.
-                    async with self._transition_lock:
-                        if self._manual_source is not None or self._winner != stopped:
-                            return
-                        await self._transition_to_source_locked(
-                            stopped,
-                            Source.IDLE,
-                            reason="auto_idle",
-                            commit_selection=lambda: self._commit_auto_winner(None),
-                        )
-                self._winner = None
-                self._pending_auto_target = None
-                if not self._fanin_none_asserted:
-                    await self._fanin_none_best_effort(reason="auto_idle")
+            elif winner is not None or not self._fanin_none_asserted:
+                async with self._transition_lock:
+                    if (
+                        self._manual_source is not None
+                        or self._test_gate is not None
+                        or self._winner != winner
+                    ):
+                        return
+                    closed = await self._idle_handoff_locked(
+                        reason="auto_idle",
+                        commit_selection=lambda: self._commit_auto_winner(None),
+                    )
+                    if not closed and not self._fanin_none_asserted:
+                        await self._fanin_none_best_effort(reason="auto_idle")
+
+    async def _idle_handoff_locked(
+        self, *, reason: str, commit_selection: Callable[[], None],
+    ) -> bool:
+        """Commit to no winner; True when a handoff closed the gate. A push source
+        leaves Camilla at its pin, so only that one needs a handoff to the idle level."""
+        stopped = self._winner or self._manual_source or Source.IDLE
+        if volume_mode(stopped) == VolumeMode.PUSH and (
+            await self._transition_to_source_locked(
+                stopped,
+                Source.IDLE,
+                reason=reason,
+                commit_selection=commit_selection,
+            )
+        ):
+            return True
+        commit_selection()
+        return False
+
+    async def _auto_switch_locked(
+        self, target: Source, *, reason: str, commit_selection: Callable[[], None],
+    ) -> bool:
+        """Move the gate to an automatic target, or leave it pending for a retry."""
+        selected = await self._transition_to_source_locked(
+            self._winner or self._manual_source or Source.IDLE,
+            target,
+            reason=reason,
+            commit_selection=commit_selection,
+        )
+        if selected:
+            await self._release_airplay_locked(target)
+        else:
+            self._pending_auto_target = target
+            if self._winner is None:
+                await self._fanin_none_best_effort(reason=f"{reason}_handoff_failed")
+        return selected
+
+    async def _pause_others(
+        self, target: Source, current: dict[Source, bool], *, reason: str,
+    ) -> None:
+        """Only after the fan-in gate has moved: slow cloud/Web API pause paths must
+        not delay the switch."""
+        for source in self._active_sources(current):
+            if source not in (target, Source.AIRPLAY):
+                await self._pause_best_effort(source, reason=reason)
 
     async def select_source(self, source: Source) -> dict[str, Any]:
         """Manual source selection from the web UI.
@@ -658,30 +654,17 @@ class Mux:
         if gate_error is not None:
             return gate_error
         current, _ = await self._observe_sources()
-        active_sources = self._active_sources(current)
         new_winner = self._pick_winner(current)
         if new_winner is not None:
             async with self._transition_lock:
                 gate_error = self._test_gate_error("automatic selection")
                 if gate_error is not None:
                     return gate_error
-                previous = self._winner or self._manual_source or Source.IDLE
-                selected = await self._transition_to_source_locked(
-                    previous,
+                selected = await self._auto_switch_locked(
                     new_winner,
                     reason="auto_select",
-                    commit_selection=lambda: self._commit_auto_selection(
-                        new_winner,
-                    ),
+                    commit_selection=lambda: self._commit_auto_selection(new_winner),
                 )
-                if selected:
-                    await self._release_airplay_locked(new_winner)
-                else:
-                    self._pending_auto_target = new_winner
-                    if self._winner is None:
-                        await self._fanin_none_best_effort(
-                            reason="auto_select_handoff_failed",
-                        )
             if not selected:
                 log_event(
                     logger,
@@ -690,32 +673,29 @@ class Mux:
                     level=logging.WARNING,
                 )
                 return self._status_payload(current)
-            for source in active_sources:
-                if source not in (new_winner, Source.AIRPLAY):
-                    await self._pause_best_effort(
-                        source, reason="auto_select",
-                    )
+            await self._pause_others(new_winner, current, reason="auto_select")
         else:
             async with self._transition_lock:
                 gate_error = self._test_gate_error("automatic selection")
                 if gate_error is not None:
                     return gate_error
-                self._winner = None
-                self._manual_source = None
-                self._pending_auto_target = None
-                mux_mode_persistence.write_mode(self._mode_state_path, None)
-                await self._fanin_none(reason="auto_select")
+                closed = await self._idle_handoff_locked(
+                    reason="auto_select",
+                    commit_selection=lambda: self._commit_auto_selection(None),
+                )
+                if not closed:
+                    await self._fanin_none(reason="auto_select")
 
         log_event(logger, "source.auto_select")
         return self._status_payload(current)
 
     def _test_gate_error(self, action: str) -> dict[str, str] | None:
-        if self._test_fanin_owner is None:
+        if self._test_gate is None:
             return None
         return {
             "error": (
                 f"{action} is unavailable while test gate is owned by "
-                f"{self._test_fanin_owner!r}"
+                f"{self._test_gate.owner!r}"
             ),
         }
 
@@ -737,20 +717,17 @@ class Mux:
         if not owner:
             return {"error": "test fan-in owner must be non-empty"}
         async with self._transition_lock:
-            if self._test_fanin_owner not in {None, owner}:
+            if self._test_gate is not None and self._test_gate.owner != owner:
                 return {
-                    "error": (
-                        "test fan-in gate is owned by "
-                        f"{self._test_fanin_owner!r}"
-                    ),
+                    "error": f"test fan-in gate is owned by {self._test_gate.owner!r}",
                 }
-            already_owned = self._test_fanin_owner == owner
+            already_owned = self._test_gate is not None
             # Claim BEFORE low-level SELECT: its command may land even if the
             # response is lost. The owner-scoped release/lease can then recover
             # without risking another feature's gate.
-            self._test_fanin_label = label
-            self._test_fanin_owner = owner
-            self._test_fanin_expires_at = time.monotonic() + FANIN_TEST_LEASE_SEC
+            self._test_gate = _TestGate(
+                label, owner, time.monotonic() + FANIN_TEST_LEASE_SEC,
+            )
             await self._note_test_lane(True)
             try:
                 await self._fanin_select_label(label, reason="test_select")
@@ -775,9 +752,7 @@ class Mux:
                             level=logging.ERROR,
                         )
                     else:
-                        self._test_fanin_label = None
-                        self._test_fanin_owner = None
-                        self._test_fanin_expires_at = None
+                        self._test_gate = None
                         await self._note_test_lane(False)
                 return {"error": f"could not select the test source gate: {exc}"}
         log_event(logger, "source.test_select", label=label, owner=owner)
@@ -808,14 +783,11 @@ class Mux:
         if not owner:
             return {"error": "test fan-in owner must be non-empty"}
         async with self._transition_lock:
-            if self._test_fanin_owner not in {None, owner}:
+            if self._test_gate is not None and self._test_gate.owner != owner:
                 return {
-                    "error": (
-                        "test fan-in gate is owned by "
-                        f"{self._test_fanin_owner!r}"
-                    ),
+                    "error": f"test fan-in gate is owned by {self._test_gate.owner!r}",
                 }
-            released = self._test_fanin_label
+            released = self._test_gate.label if self._test_gate else None
             try:
                 await self._restore_normal_fanin_gate(reason="test_release")
             except (OSError, asyncio.TimeoutError, RuntimeError, ValueError) as exc:
@@ -830,9 +802,7 @@ class Mux:
                     level=logging.ERROR,
                 )
                 return {"error": f"could not restore the source gate: {exc}"}
-            self._test_fanin_label = None
-            self._test_fanin_owner = None
-            self._test_fanin_expires_at = None
+            self._test_gate = None
             await self._note_test_lane(False)
         log_event(
             logger,
@@ -848,60 +818,31 @@ class Mux:
     ) -> dict[str, Any]:
         current = current or self._state.playing
         active = self._active_source_name(current)
+        gate = self._test_gate
         return {
             "mode": "manual" if self._manual_source is not None else "auto",
             "selected_source": (
                 self._manual_source.value if self._manual_source else None
             ),
-            "test_source": self._test_fanin_label,
-            "test_owner": self._test_fanin_owner,
+            "test_source": gate.label if gate else None,
+            "test_owner": gate.owner if gate else None,
             "test_lease_remaining_sec": (
-                max(0.0, self._test_fanin_expires_at - time.monotonic())
-                if self._test_fanin_expires_at is not None
-                else None
+                max(0.0, gate.expires_at - time.monotonic()) if gate else None
             ),
             "active_source": active,
             "winner": self._winner.value if self._winner else None,
             "last_handoff": self._last_handoff,
             "airplay_session_cleanup": self._airplay_session.snapshot(),
             "sources": {
-                source.value: self._source_status_payload(source, current)
+                source.value: {
+                    "playing": bool(current.get(source, False)),
+                    "observation": self._state.observations[source],
+                    # Process-local, monotonic evidence for latest-start-wins. Zero
+                    # means no confirmed inactive→active edge has been observed.
+                    "started_seq": self._state.started_seq[source],
+                }
                 for source in MUSIC_SOURCES
             },
-            "reconciler": {
-                "patrol_interval_sec": self.POLL_INTERVAL_SEC,
-                "event_backed_probe_sec": EVENT_BACKED_PROBE_SEC,
-                "patrols": self._patrol_count,
-                "patrol_repairs": self._patrol_repairs,
-                "pending_sources": sorted(
-                    source.value for source in self._dirty_sources
-                ),
-                "last": self._last_reconcile,
-            },
-        }
-
-    def _source_status_payload(
-        self,
-        source: Source,
-        current: dict[Source, bool],
-    ) -> dict[str, Any]:
-        last_notification = self._notification_last[source]
-        return {
-            "playing": bool(current.get(source, False)),
-            "observation": self._state.observations[source],
-            "notifications": self._notification_received[source],
-            "notifications_coalesced": self._notification_coalesced[source],
-            "last_notification_via": (
-                last_notification[0] if last_notification is not None else None
-            ),
-            "last_notification_age_ms": (
-                round((time.monotonic() - last_notification[1]) * 1000)
-                if last_notification is not None
-                else None
-            ),
-            # Process-local, monotonic evidence for latest-start-wins. Zero
-            # means no confirmed inactive→active edge has been observed.
-            "started_seq": self._state.started_seq[source],
         }
 
     def _active_source_name(self, current: dict[Source, bool]) -> str:
@@ -912,8 +853,8 @@ class Mux:
         return name
 
     def _resolve_active_source_name(self, current: dict[Source, bool]) -> str:
-        if self._test_fanin_label is not None:
-            return self._test_fanin_label
+        if self._test_gate is not None:
+            return self._test_gate.label
         if self._manual_source is not None:
             return self._manual_source.value
         if self._winner is not None and current.get(self._winner, False):
@@ -985,7 +926,7 @@ class Mux:
     async def _reassert_manual_source(self) -> None:
         async with self._transition_lock:
             source = self._manual_source
-            if source is None:
+            if source is None or self._test_gate is not None:
                 return
             with contextlib.suppress(Exception):
                 await self._fanin_select(source, reason="manual_tick")
@@ -996,7 +937,7 @@ class Mux:
         self, current: dict[Source, bool],
     ) -> None:
         async with self._transition_lock:
-            if self._manual_source is not None:
+            if self._manual_source is not None or self._test_gate is not None:
                 return
             winner = self._winner
             if winner is None or not current.get(winner, False):
@@ -1006,7 +947,7 @@ class Mux:
 
     async def _reassert_test_fanin_label(self) -> None:
         async with self._transition_lock:
-            label = self._test_fanin_label
+            label = self._test_gate.label if self._test_gate else None
             if label is None:
                 return
             with contextlib.suppress(Exception):
@@ -1072,7 +1013,8 @@ class Mux:
         reason: str,
     ) -> bool:
         started = time.monotonic()
-        handoff_id = self._next_handoff_id()
+        self._handoff_seq += 1
+        handoff_id = self._handoff_seq
         log_event(
             logger,
             "source.handoff_start",
@@ -1086,22 +1028,9 @@ class Mux:
         handoff = await coordinator.prepare_source_handoff(
             prev_source, source, reason=reason,
         )
-        if not getattr(handoff, "ok", False):
-            self._record_handoff(
-                handoff, started, handoff_id=handoff_id, result=handoff.result,
-            )
-            log_event(
-                logger,
-                "source.handoff",
-                **{
-                    "id": handoff_id,
-                    "from": prev_source.value,
-                    "to": source.value,
-                    "reason": reason,
-                    "result": handoff.result,
-                    "detail": handoff.detail,
-                },
-                level=logging.WARNING,
+        if not handoff.ok:
+            self._report_handoff(
+                handoff, started, handoff_id, handoff.result, handoff.detail,
             )
             return False
         try:
@@ -1109,67 +1038,17 @@ class Mux:
         except Exception as e:  # noqa: BLE001
             with contextlib.suppress(Exception):
                 await coordinator.abort_source_handoff(handoff)
-            self._record_handoff(
-                handoff, started,
-                handoff_id=handoff_id,
-                result="fanin_select_failed",
-            )
-            log_event(
-                logger,
-                "source.handoff",
-                fields={
-                    "id": handoff_id,
-                    "from": prev_source.value,
-                    "to": source.value,
-                    "reason": reason,
-                    "result": "fanin_select_failed",
-                    "detail": str(e),
-                },
-                level=logging.WARNING,
+            self._report_handoff(
+                handoff, started, handoff_id, "fanin_select_failed", str(e),
             )
             return False
+        result, detail = handoff.result, handoff.detail
         try:
-            finalized = await coordinator.finalize_source_handoff(handoff)
+            if not await coordinator.finalize_source_handoff(handoff):
+                result = "finalize_failed"
         except Exception as e:  # noqa: BLE001
-            finalized = False
-            log_event(
-                logger,
-                "source.handoff_finalize_failed",
-                fields={
-                    "id": handoff_id,
-                    "from": prev_source.value,
-                    "to": source.value,
-                    "reason": reason,
-                    "detail": str(e),
-                },
-                level=logging.WARNING,
-            )
-        result = handoff.result if finalized else "finalize_failed"
-        self._record_handoff(
-            handoff, started, handoff_id=handoff_id, result=result,
-        )
-        log_event(
-            logger,
-            "source.handoff",
-            # `from` is a Python keyword and `level` (the volume level)
-            # collides with log_event's reserved level= param, so every
-            # field rides the explicit fields= mapping (order preserved).
-            fields={
-                "id": handoff_id,
-                "from": prev_source.value,
-                "to": source.value,
-                "reason": reason,
-                "level": handoff.level,
-                "guard_db": _fmt_db(handoff.guard_db),
-                "camilla_before": _fmt_db(handoff.camilla_before_db),
-                "prev_mode": handoff.prev_mode.value,
-                "target_mode": handoff.current_mode.value,
-                "push_ok": handoff.push_ok,
-                "settled_ms": handoff.settled_ms,
-                "result": result,
-                "elapsed_ms": round((time.monotonic() - started) * 1000),
-            },
-        )
+            result, detail = "finalize_failed", str(e)
+        self._report_handoff(handoff, started, handoff_id, result, detail)
         return True
 
     def _commit_auto_winner(self, source: Source | None) -> None:
@@ -1184,19 +1063,16 @@ class Mux:
         self._manual_source = source
         mux_mode_persistence.write_mode(self._mode_state_path, source)
 
-    def _commit_auto_selection(self, source: Source) -> None:
+    def _commit_auto_selection(self, source: Source | None) -> None:
         """Publish return-to-auto state inside the handoff lease."""
         self._commit_auto_winner(source)
         self._manual_source = None
         mux_mode_persistence.write_mode(self._mode_state_path, None)
 
-    def _next_handoff_id(self) -> int:
-        self._handoff_seq += 1
-        return self._handoff_seq
-
-    def _record_handoff(
-        self, handoff: Any, started: float, *, handoff_id: int, result: str,
+    def _report_handoff(
+        self, handoff: Any, started: float, handoff_id: int, result: str, detail: str,
     ) -> None:
+        """One record of a finished handoff, for STATUS and for the journal."""
         self._last_handoff = {
             "id": handoff_id,
             "from": handoff.prev_source.value,
@@ -1210,9 +1086,16 @@ class Mux:
             "push_ok": handoff.push_ok,
             "settled_ms": handoff.settled_ms,
             "result": result,
-            "detail": handoff.detail,
+            "detail": detail,
             "elapsed_ms": round((time.monotonic() - started) * 1000),
         }
+        landed = handoff.ok and result == handoff.result
+        log_event(
+            logger,
+            "source.handoff",
+            fields=self._last_handoff,
+            level=logging.INFO if landed else logging.WARNING,
+        )
 
     async def _release_airplay_locked(self, target: Source) -> None:
         # A pause (or mux restart) can leave a receiver connection alive even
@@ -1491,33 +1374,12 @@ class Mux:
                 continue
         return False
 
-    async def _spotify_force_restart_librespot(self) -> bool:
-        """Tier 2 escalation: try-restart librespot.service to force an
-        active instance to drop its FD on the Spotify fan-in lane.
+    async def _spotify_force_restart_librespot(self) -> None:
+        """Make an un-pauseable librespot close its fan-in lane: systemd respawns it
+        idle, so only the session's position and queue are lost.
 
-        librespot exits and closes its private Spotify lane writer,
-        `librespot_substream`; fan-in then reads silence on that lane while
-        the new winner's continues. systemd respawns librespot in ~2-3 s
-        (Restart=always), and during that gap the new winner is heard alone.
-        After respawn librespot is back as an idle Spotify
-        Connect device: the credential cache (--system-cache
-        /var/cache/librespot) persists, so the phone re-sees the speaker in the
-        Connect picker without re-authenticating, but any state inside the
-        current session (track position, queue) is lost.
-
-        `systemctl try-restart` rather than `restart` or `kill -TERM`, so the
-        same `Restart=always` policy that handles every other active librespot
-        exit handles this one, while a concurrent household Off or follower park
-        wins the race and stays stopped.
-
-        Returns True when the active-only mutation succeeds, including systemd's
-        intentional no-op for an already-inactive unit. Logged but not retried
-        on failure: the failure mode is "try-restart unavailable", which does
-        not self-heal.
-
-        Routed through jasper-control's restart broker (off-thread, since the
-        broker client is blocking) so jasper-mux needs no privilege of its own.
-        Only root can fall back to direct systemctl when the broker is unreachable.
+        ``try-restart``, so a concurrent household Off or follower park stays
+        stopped. Not retried: "try-restart unavailable" does not self-heal.
         """
         resp = await asyncio.to_thread(
             restart_broker.manage_units,
@@ -1529,16 +1391,6 @@ class Mux:
                 "spotify force-restart: librespot try-restart failed: %s",
                 resp.get("error") or f"rc={resp.get('rc')}",
             )
-            return False
-        logger.info(
-            "spotify force-restart: librespot.service try-restart completed "
-            "(active-only Tier 2 escalation succeeded)",
-        )
-        return True
-
-
-def _fmt_db(value: float | None) -> str:
-    return "none" if value is None else f"{value:.1f}"
 
 
 async def _amain(args: argparse.Namespace) -> None:

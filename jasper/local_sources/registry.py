@@ -24,20 +24,23 @@ class LocalSourceLifecycle:
     ``default_enabled`` is the household intent when the wizard has not written an
     override. ``intent_unit`` is the unit whose enabled state mirrors that intent;
     Bluetooth has none, its radio and units are reconciled together.
-    ``health_units`` are the units whose failure means the source needs attention:
-    Bluetooth pairing is a product capability, so its agent is health-critical even
-    though it carries no audio. ``park_units`` are stopped while local sources are
-    role-parked.
+    ``runtime_units`` are in start order. A failure of any one of them means the
+    source needs attention: Bluetooth pairing is a product capability, so its agent
+    is health-critical even though it carries no audio.
     """
 
     source: Source
     default_enabled: bool
     intent_unit: str | None
     runtime_units: tuple[str, ...]
-    health_units: tuple[str, ...]
-    park_units: tuple[str, ...]
+    park_exempt_units: tuple[str, ...] = ()
     advertise_units: tuple[str, ...] = ()
     audio_refresh_units: tuple[str, ...] = ()
+
+    @property
+    def park_units(self) -> tuple[str, ...]:
+        """The units stopped while local sources are role-parked."""
+        return tuple(u for u in self.runtime_units if u not in self.park_exempt_units)
 
 
 _LIFECYCLES: tuple[LocalSourceLifecycle, ...] = (
@@ -45,9 +48,8 @@ _LIFECYCLES: tuple[LocalSourceLifecycle, ...] = (
         source=Source.AIRPLAY,
         default_enabled=True,
         intent_unit=SHAIRPORT_SYNC_SERVICE,
+        # shairport-sync first: its Requires= starts nqptp.
         runtime_units=(SHAIRPORT_SYNC_SERVICE, "nqptp.service"),
-        health_units=(SHAIRPORT_SYNC_SERVICE, "nqptp.service"),
-        park_units=(SHAIRPORT_SYNC_SERVICE, "nqptp.service"),
         advertise_units=(SHAIRPORT_SYNC_SERVICE,),
         audio_refresh_units=(SHAIRPORT_SYNC_SERVICE,),
     ),
@@ -56,8 +58,6 @@ _LIFECYCLES: tuple[LocalSourceLifecycle, ...] = (
         default_enabled=True,
         intent_unit=LIBRESPOT_SERVICE,
         runtime_units=(LIBRESPOT_SERVICE,),
-        health_units=(LIBRESPOT_SERVICE,),
-        park_units=(LIBRESPOT_SERVICE,),
         advertise_units=(LIBRESPOT_SERVICE,),
         audio_refresh_units=(LIBRESPOT_SERVICE,),
     ),
@@ -66,18 +66,8 @@ _LIFECYCLES: tuple[LocalSourceLifecycle, ...] = (
         default_enabled=True,
         intent_unit=None,
         runtime_units=(
-            "bluealsa-aplay.service",
             "bluealsa.service",
-            "bt-agent.service",
-        ),
-        health_units=(
             "bluealsa-aplay.service",
-            "bluealsa.service",
-            "bt-agent.service",
-        ),
-        park_units=(
-            "bluealsa-aplay.service",
-            "bluealsa.service",
             "bt-agent.service",
         ),
         advertise_units=("bt-agent.service",),
@@ -91,14 +81,10 @@ _LIFECYCLES: tuple[LocalSourceLifecycle, ...] = (
             USBGADGET_SERVICE,
             "jasper-usbsink.service",
         ),
-        health_units=(
-            USBGADGET_SERVICE,
-            "jasper-usbsink.service",
-        ),
-        # Not the composite gadget owner: stopping it would also drop the USB
-        # management network. The source coordinator recomposes the gadget to remove
-        # UAC2 while preserving NCM.
-        park_units=("jasper-usbsink.service",),
+        # Stopping the composite gadget owner would also drop the USB management
+        # network. The source coordinator recomposes the gadget to remove UAC2 while
+        # preserving NCM.
+        park_exempt_units=(USBGADGET_SERVICE,),
         advertise_units=(USBGADGET_SERVICE,),
         audio_refresh_units=("jasper-usbsink.service",),
     ),
@@ -106,17 +92,6 @@ _LIFECYCLES: tuple[LocalSourceLifecycle, ...] = (
 
 
 _SHARED_PARK_UNITS = ("jasper-mux.service",)
-
-
-def _unique(units: tuple[str, ...]) -> tuple[str, ...]:
-    seen: set[str] = set()
-    out: list[str] = []
-    for unit in units:
-        if unit in seen:
-            continue
-        seen.add(unit)
-        out.append(unit)
-    return tuple(out)
 
 
 def local_source_lifecycles() -> tuple[LocalSourceLifecycle, ...]:
@@ -130,15 +105,9 @@ def local_source_lifecycle(source: Source) -> LocalSourceLifecycle:
     raise KeyError(source)
 
 
-def _flatten(attr: str) -> tuple[str, ...]:
-    units: list[str] = []
-    for lifecycle in _LIFECYCLES:
-        units.extend(getattr(lifecycle, attr))
-    return _unique(tuple(units))
-
-
 def local_source_park_units() -> tuple[str, ...]:
-    return _unique((*_flatten("park_units"), *_SHARED_PARK_UNITS))
+    parked = (unit for lifecycle in _LIFECYCLES for unit in lifecycle.park_units)
+    return tuple(dict.fromkeys((*parked, *_SHARED_PARK_UNITS)))
 
 
 def local_source_audio_refresh_units() -> tuple[str, ...]:
@@ -147,4 +116,6 @@ def local_source_audio_refresh_units() -> tuple[str, ...]:
     Never pass these to plain ``systemctl restart``: a dashboard audio restart must
     not resurrect a disabled optional source.
     """
-    return _flatten("audio_refresh_units")
+    return tuple(dict.fromkeys(
+        unit for lifecycle in _LIFECYCLES for unit in lifecycle.audio_refresh_units
+    ))

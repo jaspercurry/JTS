@@ -234,7 +234,7 @@ def test_required_pairing_agent_failure_degrades_bluetooth() -> None:
 # `jasper-camilla.service` has no Condition gate and, per its own unit file,
 # "must NEVER stay stopped" — but a CLEAN stop passed every surface: doctor's
 # `check_service_runtime_state` flags only `failed`, `system_metrics` hides
-# cleanly-inactive units, and camilla is in no source's `health_units`.
+# cleanly-inactive units, and camilla is in no source's `runtime_units`.
 # --------------------------------------------------------------------------- #
 
 def _camilla_issues(camilla_state: dict | None, *, warmup: bool = False) -> list[dict]:

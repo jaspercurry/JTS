@@ -79,7 +79,7 @@ async def test_spotify_recovery_cannot_resurrect_concurrently_stopped_source(mux
         "jasper.platform.restart_broker.manage_units",
         side_effect=fake_broker,
     ):
-        assert await mux._spotify_force_restart_librespot() is True
+        await mux._spotify_force_restart_librespot()
 
     assert calls[0][1]["verb"] == "try-restart"
     assert unit_active is False

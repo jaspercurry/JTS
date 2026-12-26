@@ -27,10 +27,7 @@ from ._health_sources import (
 )
 
 _SOURCE_PRIMARY_UNITS = {
-    lifecycle.source.value: (
-        lifecycle.intent_unit
-        or (lifecycle.runtime_units[0] if lifecycle.runtime_units else None)
-    )
+    lifecycle.source.value: lifecycle.audio_refresh_units[0]
     for lifecycle in local_source_lifecycles()
 }
 
