@@ -90,18 +90,6 @@ def test_the_marker_predicate_reads_the_key_the_ring_module_owns():
     assert dac_content_lane_marker_armed({DAC_CONTENT_LANE_ENV: "0"}) is False
 
 
-def test_resolve_outputd_ring_path_fail_safe():
-    from jasper.fanin.coupling import (
-        DEFAULT_OUTPUTD_RING_PATH,
-        resolve_outputd_ring_path,
-    )
-
-    assert resolve_outputd_ring_path(None) == DEFAULT_OUTPUTD_RING_PATH
-    assert resolve_outputd_ring_path("  ") == DEFAULT_OUTPUTD_RING_PATH
-    assert resolve_outputd_ring_path(" /dev/shm/x.ring ") == "/dev/shm/x.ring"
-    assert DEFAULT_OUTPUTD_RING_PATH == "/dev/shm/jts-ring/content.ring"
-
-
 # --- resolve_ring_wire: one resolution, four declarers -------------------------
 
 

@@ -46,8 +46,8 @@ def resolve_output_layout(topology: OutputTopology) -> OutputLayout:
         and profile.active_outputd_lane_channels
     ):
         # The ACTIVE ring, unconditionally: it is the only legal endpoint. Reading `ring_active_endpoint_armed()` here
-        # would make this chooser a FIXED POINT, because that marker derives from the loaded graph and the graph's
-        # device would derive from the marker.
+        # would make this chooser a FIXED POINT, because that lane derives from the loaded graph and the graph's
+        # device would derive from the lane.
         return OutputLayout(
             playback_device=RING_ACTIVE_PLAYBACK_DEVICE,
             playback_device_source=OUTPUTD_ACTIVE_LANE_SOURCE,

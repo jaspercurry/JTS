@@ -146,6 +146,8 @@ JASPER_RETIRED_OUTPUTD_KEYS=(
     "JASPER_OUTPUTD_CONTENT_BRIDGE"
     "JASPER_OUTPUTD_CONTENT_FORMAT"
     "JASPER_OUTPUTD_DAC_PCM"
+    "JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT"
+    "JASPER_OUTPUTD_SHM_RING_PATH"
 )
 
 retire_python_packages() {
@@ -164,7 +166,8 @@ retire_leftovers() {
     done
     rm -rf -- "${JASPER_RETIRED_FILES[@]}" || true
     # Only here, after the `outputd` step: an older outputd reads an unset
-    # content format as S16_LE, which cannot attach to the ring (ADR-0518).
+    # content format as S16_LE, which cannot attach to the ring (ADR-0518), and
+    # exits 78 on an active lane without its marker and ring path (ADR-0529).
     local key
     for key in "${JASPER_RETIRED_OUTPUTD_KEYS[@]}"; do
         jasper_env_file_unset "${JASPER_OUTPUTD_ENV_FILE:-/var/lib/jasper/outputd.env}" "${key}" 0640 || true

@@ -82,9 +82,9 @@ later records' Status lines too.
 | [0125](0125-leader-tts-and-the-follower-cue-inject-pre-crossover.md) | Leader TTS and the follower fail-closed cue inject pre-crossover | accepted |
 | [0169](0169-the-outputd-ordering-guard-compares-recorded-instants-not-computed-ages.md) | the outputd ordering guard compares recorded instants, not computed ages | accepted |
 | [0175](0175-a-failed-camilla-recovery-parks-the-core-graph-once.md) | a failed Camilla recovery parks the core graph once | amended by 0264; its park superseded by 0487 |
-| [0178](0178-every-shape-the-ring-cannot-serve-parks-under-its-own-name.md) | Every shape the ring cannot serve parks under its own name | amended by 0187; the `passive_stereo_composite` class superseded by 0500, the bonded-lane row by 0518 |
-| [0184](0184-a-resolvable-width-with-no-armed-endpoint-signals-rather-than-parks.md) | A resolvable width with no armed endpoint signals, it does not park | accepted; its staged-anchor arm is gone (0504) |
-| [0189](0189-an-armed-endpoint-under-no-active-modes-discloses-on-non-composite-sinks.md) | An armed endpoint under no active modes discloses, on non-composite sinks | accepted; its composite exclusion superseded by 0500 |
+| [0178](0178-every-shape-the-ring-cannot-serve-parks-under-its-own-name.md) | Every shape the ring cannot serve parks under its own name | amended by 0187; the `passive_stereo_composite` class superseded by 0500, the bonded-lane row by 0518; its endpoint marker is the active lane key by 0529 |
+| [0184](0184-a-resolvable-width-with-no-armed-endpoint-signals-rather-than-parks.md) | A resolvable width with no armed endpoint signals, it does not park | accepted; its staged-anchor arm is gone (0504); its endpoint marker is the active lane key by 0529 |
+| [0189](0189-an-armed-endpoint-under-no-active-modes-discloses-on-non-composite-sinks.md) | An armed endpoint under no active modes discloses, on non-composite sinks | accepted; its composite exclusion superseded by 0500; its endpoint marker is the active lane key by 0529 |
 | [0220](0220-the-dac-content-marker-is-served-and-its-contradiction-parks.md) | The dac-content marker is served, and its contradiction parks | amended by 0262; the contradiction's park class superseded by 0518 |
 | [0236](0236-independent-subwoofers-are-deleted-a-dac-channel-sub-stays.md) | Independent subwoofers are deleted; a subwoofer on a DAC channel stays the active-speaker crossover's concern | accepted |
 | [0261](0261-the-grouping-and-dac-content-rings-are-128-frame-16-slot-s16-and-governed.md) | the grouping and dac-content rings are 128-frame, 16-slot, S16, and governed | partly superseded by 0490 |
@@ -98,8 +98,9 @@ later records' Status lines too.
 | [0409](0409-outputds-stop-hook-only-records-the-park.md) | outputd's stop hook only records the park | accepted; the record is an empty marker by 0527 |
 | [0497](0497-the-ring-protocol-keeps-its-two-implementations-until-it-next-changes.md) | The ring protocol keeps its two implementations until it next changes | accepted |
 | [0504](0504-the-parked-graph-is-the-only-silent-boot-graph.md) | The parked graph is the only silent boot graph | accepted |
-| [0518](0518-one-legal-content-format-is-a-constant.md) | One legal content format is a constant | accepted |
+| [0518](0518-one-legal-content-format-is-a-constant.md) | One legal content format is a constant | accepted; its ring-path doctor line superseded by 0529 |
 | [0526](0526-one-assistant-mixer-serves-both-audio-daemons.md) | One assistant mixer serves both audio daemons | accepted |
+| [0529](0529-one-key-arms-outputds-active-ring.md) | One key arms outputd's active ring | accepted |
 
 ### Volume & hearing
 

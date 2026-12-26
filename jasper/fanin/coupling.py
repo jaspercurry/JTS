@@ -19,7 +19,6 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, Final, TypedDict, cast
 
-from jasper.platform.env_file import read_value
 from jasper.platform.env_load import parse_bool_value
 
 COUPLING_SHM_RING = "shm_ring"
@@ -68,7 +67,7 @@ RING_WIRE_FORMAT_WIDE = "S32_LE"
 # ``CHANNELS`` in ``rust/jasper-pcm/src/lib.rs``.
 RING_A_CHANNELS = 2
 
-OUTPUTD_RING_PATH_ENV_VAR = "JASPER_OUTPUTD_SHM_RING_PATH"
+# ``DEFAULT_SHM_RING_PATH`` in ``rust/jasper-outputd/src/config.rs``.
 DEFAULT_OUTPUTD_RING_PATH = "/dev/shm/jts-ring/content.ring"
 # ``jasper_ring::RING_SLOTS`` (rust/jasper-ring/src/layout.rs).
 DEFAULT_OUTPUTD_RING_SLOTS = 2
@@ -87,12 +86,12 @@ RING_PLAYBACK_DEVICE = "jts_ring_playback"
 RING_ACTIVE_PLAYBACK_DEVICE = "jts_ring_active_playback"
 DEFAULT_OUTPUTD_ACTIVE_RING_PATH = "/dev/shm/jts-ring/active-content.ring"
 
-# Written together with ``JASPER_OUTPUTD_ACTIVE_LANE``. outputd refuses to start on the
-# marker without the lane, and on a ring path that does not agree with the marker.
-OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR = "JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT"
+#: On or off, never a path: outputd reads the ACTIVE ring when it is on and Ring B when
+#: it is off, and has both paths compiled in. See ADR-0529.
+OUTPUTD_ACTIVE_LANE_ENV_VAR = "JASPER_OUTPUTD_ACTIVE_LANE"
 
 
-# Selected on the endpoint MARKER, not on the observed ``camilla_playback_device``:
+# Selected on the active LANE key, not on the observed ``camilla_playback_device``:
 # :func:`jasper.route.transport_coherence.transport_coherence_errors` compares the two.
 TRANSPORT_SHM_RING_ACTIVE = "shm_ring_active"
 # A bonded member: outputd reads the dac-content RETURN ring and no post-DSP ring.
@@ -127,23 +126,9 @@ class TransportTopology:
         }
 
 
-def ring_active_endpoint_armed(env: "Mapping[str, str] | None" = None) -> bool:
-    """Is outputd's content endpoint armed as the ACTIVE ring?
-
-    ``None`` reads ``outputd.env`` from disk: the callers do not load it and outlive a
-    reconcile, so their ``os.environ`` cannot answer. An unreadable file means no.
-    """
-    if env is None:
-        from jasper.platform.env_load import OUTPUTD_ENV_PATH  # lazy: read at call time
-
-        try:
-            with open(OUTPUTD_ENV_PATH, encoding="utf-8") as fh:
-                raw = read_value(fh.read(), OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR)
-        except OSError:
-            return False
-    else:
-        raw = env.get(OUTPUTD_RING_ACTIVE_ENDPOINT_ENV_VAR)
-    return switch_is_on(raw)
+def ring_active_endpoint_armed(env: "Mapping[str, str]") -> bool:
+    """Is outputd's content endpoint armed as the ACTIVE ring?"""
+    return switch_is_on(env.get(OUTPUTD_ACTIVE_LANE_ENV_VAR))
 
 
 def switch_is_on(raw: "str | None") -> bool:
@@ -198,18 +183,6 @@ def dac_content_lane_marker_armed(env: "Mapping[str, str]") -> bool:
     marker is in ``grouping-outputd.env``.
     """
     return switch_is_on(env.get(DAC_CONTENT_LANE_ENV))
-
-
-def resolve_outputd_ring_path(raw_path: str | None) -> str:
-    if raw_path is None:
-        return DEFAULT_OUTPUTD_RING_PATH
-    value = raw_path.strip()
-    return value or DEFAULT_OUTPUTD_RING_PATH
-
-
-def outputd_ring_path_for(armed: bool) -> str:
-    """outputd exits 78 on any other pair of marker and path, so write both together."""
-    return DEFAULT_OUTPUTD_ACTIVE_RING_PATH if armed else DEFAULT_OUTPUTD_RING_PATH
 
 
 CAPTURE_HALF_KEYS = ("capture_device", "capture_format")

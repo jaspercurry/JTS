@@ -514,18 +514,14 @@ def _lane(dac_format: str, **changed: str) -> dict[str, str]:
     """outputd's env by key, without the JASPER_OUTPUTD_ prefix."""
     return {
         "BACKEND": "alsa", "DAC_FORMAT": dac_format,
-        "ACTIVE_CHANNELS": "", "ACTIVE_LANE": "", "RING_ACTIVE_ENDPOINT": "",
-        "SHM_RING_PATH": "/dev/shm/jts-ring/content.ring", "DAC_BUFFER_FRAMES": "256",
+        "ACTIVE_CHANNELS": "", "ACTIVE_LANE": "", "DAC_BUFFER_FRAMES": "256",
     } | changed
 
 
 def _armed(width: int) -> dict[str, str]:
-    """The keys an active lane moves. outputd refuses an endpoint marker whose ring
-    path did not move with it, and ACTIVE_LANE turns off its stereo-only TTS mixer."""
-    return {
-        "ACTIVE_CHANNELS": str(width), "ACTIVE_LANE": "1", "RING_ACTIVE_ENDPOINT": "1",
-        "SHM_RING_PATH": "/dev/shm/jts-ring/active-content.ring",
-    }
+    """The keys an active lane moves. ACTIVE_LANE picks outputd's ring and turns off its
+    stereo-only TTS mixer."""
+    return {"ACTIVE_CHANNELS": str(width), "ACTIVE_LANE": "1"}
 
 
 def _without(env: dict[str, str], *keys: str) -> dict[str, str]:
@@ -1620,13 +1616,8 @@ def test_an_armed_active_lane_stands_only_on_the_dac_its_layout_was_saved_for(
     lane = read_env_file(str(tmp_path / "outputd.env"))
     assert (
         lane["JASPER_OUTPUTD_ACTIVE_LANE"],
-        lane["JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT"],
         lane["JASPER_OUTPUTD_ACTIVE_CHANNELS"],
-        lane["JASPER_OUTPUTD_SHM_RING_PATH"],
-    ) == (
-        ("1", "1", "2", "/dev/shm/jts-ring/active-content.ring") if armed
-        else ("", "", "", "/dev/shm/jts-ring/content.ring")
-    )
+    ) == (("1", "2") if armed else ("", ""))
     assert {
         found.get("active_graph")
         for found in stderr_events(result.stderr, "audio_hardware_reconcile.runtime_env")

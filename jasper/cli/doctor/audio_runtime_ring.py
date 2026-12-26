@@ -49,8 +49,6 @@ REASON_SPLIT_RING_UNFED = "split_ring_unfed"
 REASON_SPLIT_ENDS_DISAGREE = "split_ends_disagree"
 REASON_SPLIT_GRAPH_UNREADABLE = "split_graph_unreadable"
 
-REASON_RING_PATH_LAGS_MARKER = "ring_path_lags_marker"
-
 REASON_RING_ASSET_MISSING = "ring_asset_missing"
 REASON_RING_OPEN_PROBE_SKIPPED = "ring_open_probe_skipped"
 REASON_RING_IOPLUG_UNOPENABLE = "ring_ioplug_unopenable"
@@ -275,10 +273,7 @@ def check_content_transport_coherence() -> CheckResult:
 
     * a graph that names no playback device while outputd waits on the ring;
     * the program capture of a graph that function does not see
-      (:func:`_program_capture_error`);
-    * ``JASPER_OUTPUTD_SHM_RING_PATH`` lagging the endpoint marker. outputd
-      refuses that pair at startup and ``RestartPreventExitStatus=78`` keeps it
-      down.
+      (:func:`_program_capture_error`).
 
     The coupling ladder moves the graph and the env one rung at a time, so a run
     taken inside one legitimately reads crossed. The reconcile entry lock is held
@@ -289,12 +284,9 @@ def check_content_transport_coherence() -> CheckResult:
     from jasper.route.transport_coherence import transport_coherence_errors
     from jasper.platform.paths import crossover_statefile
     from jasper.fanin.coupling import (
-        OUTPUTD_RING_PATH_ENV_VAR,
         RING_ACTIVE_PLAYBACK_DEVICE,
         RING_PLAYBACK_DEVICE,
         dac_content_lane_marker_armed,
-        outputd_ring_path_for,
-        resolve_outputd_ring_path,
         ring_active_endpoint_armed,
     )
 
@@ -303,21 +295,6 @@ def check_content_transport_coherence() -> CheckResult:
     # that file last, so this sees what outputd sees.
     outputd_env = outputd_reconciled_env()
     bond_served = dac_content_lane_marker_armed(outputd_env)
-    # outputd.env's own keys: the marker and the path move in one write, so no pass
-    # in flight explains a crossed pair.
-    own_outputd_env = evidence.outputd_env() or {}
-    carried = resolve_outputd_ring_path(own_outputd_env.get(OUTPUTD_RING_PATH_ENV_VAR))
-    derived = outputd_ring_path_for(ring_active_endpoint_armed(own_outputd_env))
-    if not bond_served and carried != derived:
-        return CheckResult(
-            label,
-            "fail",
-            f"CROSSED TRANSPORT PAIR: {OUTPUTD_RING_PATH_ENV_VAR}={carried} but "
-            f"this box's endpoint marker needs {derived}; outputd refuses that "
-            "pair at startup (exit 78, no restart). Rewrite both: sudo "
-            "systemctl start jasper-audio-hardware-reconcile.",
-            reason=REASON_RING_PATH_LAGS_MARKER,
-        )
 
     # BOTH STATEFILES, first-recognized-endpoint-wins: an active leader keeps a
     # program-bake graph in the primary one and its real output endpoint in
@@ -358,7 +335,7 @@ def check_content_transport_coherence() -> CheckResult:
         and not ring_active_endpoint_armed(outputd_env)
     ):
         # Those errors expect the stereo ring here.
-        findings = "outputd's active-ring endpoint marker is not armed"
+        findings = "outputd's active lane is not armed"
     findings = findings or _program_capture_error(bonded=bonded)
     if findings:
         stranded = f"loaded graph playback={playback_device or '(none)'}: {findings}"
@@ -403,15 +380,10 @@ def check_content_transport_coherence() -> CheckResult:
             label,
             "ok",
             "CamillaDSP holds the parked graph, so every output is muted and no "
-            f"post-DSP ring is fed; {OUTPUTD_RING_PATH_ENV_VAR}={carried}",
+            "post-DSP ring is fed",
             reason=REASON_SPLIT_PARKED,
         )
-    return CheckResult(
-        label,
-        "ok",
-        f"loaded graph playback={playback_device}, "
-        f"{OUTPUTD_RING_PATH_ENV_VAR}={carried}",
-    )
+    return CheckResult(label, "ok", f"loaded graph playback={playback_device}")
 
 
 @doctor_check(exclusive_group="audio-probe", probe=True)
@@ -769,7 +741,7 @@ def check_ring_transport_park() -> CheckResult:
                 label,
                 "ok",
                 "the wide ring resolves a width for this box, but outputd's "
-                "active-ring endpoint marker is not armed and this is not an "
+                "active lane is not armed and this is not an "
                 "active-crossover layout, so none of the named parks "
                 "describes it (ADR-0184). Unproven, not parked — nothing is "
                 "claimed to the household. Report the saved layout "
@@ -794,7 +766,7 @@ def check_ring_transport_park() -> CheckResult:
             return CheckResult(
                 label,
                 "ok",
-                "outputd's active-ring endpoint marker is armed, but this "
+                "outputd's active lane is armed, but this "
                 "layout declares no active-crossover mode, so nothing here "
                 "should have armed it (ADR-0189). Not parked — whatever graph "
                 "is loaded keeps playing. A reconcile in flight clears this on "

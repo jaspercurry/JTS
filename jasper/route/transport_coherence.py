@@ -14,7 +14,8 @@ from jasper.route.ring_readiness import load_topology_for_wire
 from jasper.fanin.coupling import (
     COUPLING_SHM_RING,
     DEFAULT_FANIN_RING_PATH,
-    OUTPUTD_RING_PATH_ENV_VAR,
+    DEFAULT_OUTPUTD_ACTIVE_RING_PATH,
+    DEFAULT_OUTPUTD_RING_PATH,
     RING_ACTIVE_PLAYBACK_DEVICE,
     RING_CAPTURE_DEVICE,
     RING_PLAYBACK_DEVICE,
@@ -23,7 +24,6 @@ from jasper.fanin.coupling import (
     TRANSPORT_SHM_RING_ACTIVE,
     TransportTopology,
     dac_content_lane_marker_armed,
-    resolve_outputd_ring_path,
     ring_active_endpoint_armed,
 )
 from jasper.active_speaker.graph.ring_wire import resolve_ring_wire
@@ -44,7 +44,7 @@ def transport_topology_for_coupling(
     """Return the concrete transport topology this box's env implies.
 
     Its three shapes (:data:`jasper.fanin.coupling.TRANSPORT_SHAPES`) are told
-    apart by the two markers in ``outputd_env``. THE FAN-IN -> CAMILLADSP HOP DOES
+    apart by the two lane keys in ``outputd_env``. THE FAN-IN -> CAMILLADSP HOP DOES
     NOT BRANCH: it is Ring A on every box (ADR-0100).
 
     ``read_saved_topology`` replaces the saved-topology read the ACTIVE width
@@ -92,13 +92,12 @@ def transport_topology_for_coupling(
             # outputd's own STATUS spelling (`rust/jasper-outputd/src/snapshot.rs`).
             outputd_content_source="dac_content_ring",
         )
-    post_dsp_path = resolve_outputd_ring_path(
-        outputd_values.get(OUTPUTD_RING_PATH_ENV_VAR)
-    )
     if active_endpoint:
+        post_dsp_path = DEFAULT_OUTPUTD_ACTIVE_RING_PATH
         post_dsp_device = RING_ACTIVE_PLAYBACK_DEVICE
         post_dsp_channels: int | None = wire.ring_active_channels
     else:
+        post_dsp_path = DEFAULT_OUTPUTD_RING_PATH
         post_dsp_device = RING_PLAYBACK_DEVICE
         post_dsp_channels = wire.ring_b_channels
     return TransportTopology(

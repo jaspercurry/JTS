@@ -28,7 +28,6 @@ from jasper.cli.doctor.audio_runtime_ring import (
     REASON_RING_HEADER_CONF_MISMATCH,
     REASON_RING_IOPLUG_UNOPENABLE,
     REASON_RING_OPEN_PROBE_SKIPPED,
-    REASON_RING_PATH_LAGS_MARKER,
     REASON_RING_READER_NO_LIVE_RING,
     REASON_RING_READER_STALL_DROPS,
     REASON_RING_READER_STALLED,
@@ -45,7 +44,6 @@ from jasper.cli.doctor.audio_runtime_ring import (
 )
 from jasper.control.transport_eligibility import ACTIVE_ENDPOINT_REMEDY, SAVED_DAC_NOT_ATTACHED_REMEDY
 from jasper.fanin.coupling import (
-    DEFAULT_OUTPUTD_ACTIVE_RING_PATH,
     RING_ACTIVE_PLAYBACK_DEVICE,
     RING_PLAYBACK_DEVICE,
 )
@@ -300,9 +298,7 @@ RETIRED_LANE = _alsa(ACTIVE_OUTPUTD_PLAYBACK_DEVICE)
 SNAPFIFO_SINK, BAKE = _file("File", SNAPFIFO), _file("File", "/dev/null")
 PARKED = emit_active_speaker_parked_config(output_count=3)
 
-ACTIVE_PATH = f"JASPER_OUTPUTD_SHM_RING_PATH={DEFAULT_OUTPUTD_ACTIVE_RING_PATH}\n"
-#: The two keys that the hardware reconciler writes together on an armed active box.
-ARMED = "JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT=1\n" + ACTIVE_PATH
+ARMED = "JASPER_OUTPUTD_ACTIVE_LANE=1\n"
 
 
 @pytest.fixture
@@ -334,7 +330,6 @@ def box(monkeypatch, tmp_path):
 OK = ("ok", "")
 DISAGREE = ("fail", REASON_SPLIT_ENDS_DISAGREE)
 UNFED = ("fail", REASON_SPLIT_RING_UNFED)
-LAGS = ("fail", REASON_RING_PATH_LAGS_MARKER)
 RETURN_RING = ("skipped", REASON_SPLIT_BONDED_RETURN_RING)
 
 
@@ -347,7 +342,6 @@ RETURN_RING = ("skipped", REASON_SPLIT_BONDED_RETURN_RING)
     (_graph(GROUPING_RING, RING_B), {}, DISAGREE),
     (_graph(GROUPING_RING, ACTIVE_RING), {"env": ARMED, "bonded": True}, OK),
     (_graph(RING_A, SNAPFIFO_SINK), {"member": True, "bonded": True}, RETURN_RING),
-    (_graph(RING_A, SNAPFIFO_SINK), {"member": True, "bonded": True, "env": ACTIVE_PATH}, RETURN_RING),
     (_graph(ALOOP_TAP, SNAPFIFO_SINK), {"member": True, "bonded": True}, DISAGREE),
     # A member on the stereo ring: its content comes from the bond.
     (_graph(RING_A, RING_B), {"member": True}, RETURN_RING),
@@ -360,21 +354,16 @@ RETURN_RING = ("skipped", REASON_SPLIT_BONDED_RETURN_RING)
     # endpoint. A primary that names a deleted config looks the same.
     (_graph(RING_A, BAKE), {"crossover": _graph(RING_A, ACTIVE_RING), "env": ARMED}, OK),
     (None, {"crossover": _graph(RING_A, ACTIVE_RING), "env": ARMED}, OK),
-    # outputd refuses a ring path that lags its marker and stays down.
-    (_graph(RING_A, RING_B), {"env": "JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT=1\n"
-                                     "JASPER_OUTPUTD_SHM_RING_PATH=/dev/shm/jts-ring/content.ring\n"}, LAGS),
-    (_graph(RING_A, RING_B), {"env": "JASPER_OUTPUTD_RING_ACTIVE_ENDPOINT=\n" + ACTIVE_PATH}, LAGS),
     # A reset box (#6113): a parked graph feeds no ring by decision, whatever
     # camilla#2's old statefile names.
     (PARKED, {"crossover": _graph(RING_A, ACTIVE_RING)}, ("ok", REASON_SPLIT_PARKED)),
-    (PARKED, {"crossover": _graph(RING_A, ACTIVE_RING), "env": ACTIVE_PATH}, LAGS),
     (PARKED.replace("jts_ring_capture", "plug:jasper_capture"), {}, ("warn", REASON_SPLIT_ENDS_DISAGREE)),
     # Two `devices:` blocks: nothing says which one is live.
     (_graph(RING_A, RING_B) * 2, {}, ("skipped", REASON_SPLIT_GRAPH_UNREADABLE)),
 ], ids=["stereo", "active", "capture-aloop", "capture-pipe", "capture-bond-on-a-solo-box", "active-follower",
-        "bonded-leader", "bonded-leader-stale-path", "bonded-leader-capture-aloop", "member", "local-pipe",
-        "retired-lane", "stereo-ring-under-the-marker", "width", "active-leader", "primary-gone", "marker-without-path",
-        "path-without-marker", "parked", "parked-crossed-path", "parked-capture-aloop", "two-devices-blocks"])
+        "bonded-leader", "bonded-leader-capture-aloop", "member", "local-pipe",
+        "retired-lane", "stereo-ring-under-the-active-lane", "width", "active-leader", "primary-gone",
+        "parked", "parked-capture-aloop", "two-devices-blocks"])
 def test_one_row_judges_every_end_of_the_transport(box, primary, options, expected):
     result = box(primary, **options)
     assert (result.status, result.reason) == expected, result.detail

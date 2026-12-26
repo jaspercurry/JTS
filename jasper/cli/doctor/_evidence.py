@@ -270,14 +270,6 @@ class Evidence:
 
         return self.get("fanin_env", lambda: _read_env_mapping(FANIN_ENV_PATH))
 
-    def outputd_env(self) -> dict[str, str] | None:
-        """``outputd.env``'s own parsed mapping, NOT the layered
-        ``audio_runtime_outputd.outputd_reconciled_env``. None when it could not be
-        read."""
-        from jasper.platform.env_load import OUTPUTD_ENV_PATH  # lazy: tests patch env_load.OUTPUTD_ENV_PATH at call time
-
-        return self.get("outputd_env", lambda: _read_env_mapping(OUTPUTD_ENV_PATH))
-
     def parked_bonded_follower(self) -> bool:
         return self.get("parked_bonded_follower", _parked_as_bonded_follower)
 
