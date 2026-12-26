@@ -96,9 +96,9 @@ def _packet(seq: int, *, predictor: int = 0, index: int = 0) -> bytes:
     return predictor.to_bytes(2, "big", signed=True) + bytes((index,)) + adpcm
 
 
-# Six consecutive reports captured off a WiiM Remote 2 on jts3 (issue #2198),
-# starting at a button press — the remote restarts its encoder at predictor 0 /
-# index 0 on each press, which is why the first header is all zeroes.
+# Six consecutive reports from a WiiM Remote 2 (issue #2198). The remote restarts
+# its encoder at predictor 0 / index 0 on each press, so the first header is all
+# zeroes.
 _HW_PACKETS = tuple(bytes.fromhex(h) for h in (
     (
         "0000000000000000000000000000000000000000000000000000000000000000"
@@ -154,14 +154,12 @@ def _header(packet: bytes, byteorder: str = "big") -> int:
 
 
 def _decoded(packet: bytes) -> list[int]:
-    """One report on its own, from the state in its own header."""
     decoder = ImaAdpcmDecoder()
     decoder.resync(_header(packet), packet[2])
     return decoder.decode(packet[3:])
 
 
 def _fed(stream: WiimVoicePacketStream, packets, *, start: float = 0.0, spacing: float = 0.016) -> list[bytes]:
-    """The UDP frames that a burst of reports yields."""
     return [frame for step, packet in enumerate(packets)
             for frame in stream.feed_notification(packet, now=start + step * spacing)]
 
@@ -171,16 +169,15 @@ def test_default_udp_port_matches_profile_constant():
 
 
 def test_a_stream_batches_80ms_frames_and_a_gap_drops_the_partial_one():
-    """Five reports make one frame. Nothing is discarded at stream start: the
-    first header is what aligns the decoder with the encoder (issue #2198)."""
+    """Five reports make one frame, and nothing is discarded at stream start (issue
+    #2198)."""
     stream = WiimVoicePacketStream()
     assert _fed(stream, map(_packet, range(4))) == []
     (frame,) = _fed(stream, [_packet(4)], start=0.064)
     assert len(frame) == MANUAL_MIC_FRAME_BYTES == WIIM_VOICE_PACKET_SAMPLES * 5 * 2
     assert (stream.packets, stream.frames, stream.resets) == (5, 1, 0)
 
-    # Two held reports are not spliced onto audio from the far side of a
-    # silence: a full five are needed again.
+    # Two held reports are not joined to audio from after a silence.
     assert _fed(stream, map(_packet, (5, 6)), start=0.080) == []
     after_gap = 0.096 + WIIM_STREAM_GAP_SEC + 0.010
     assert _fed(stream, map(_packet, range(10, 14)), start=after_gap) == []
@@ -208,8 +205,7 @@ def test_framing_header_is_big_endian_ima_state():
 
 
 def test_resync_acts_only_after_a_real_break():
-    """Adopting the header state is a no-op on an unbroken stream, and a lost
-    report costs only that report."""
+    """A lost report costs only that report."""
     decoder = ImaAdpcmDecoder()
     unbroken = [sample for packet in _HW_PACKETS for sample in decoder.decode(packet[3:])]
     survivors = _HW_PACKETS[:2] + _HW_PACKETS[3:]
@@ -221,9 +217,8 @@ def test_resync_acts_only_after_a_real_break():
 
 
 def test_first_packet_after_a_gap_decodes_from_its_own_header():
-    """The packet after the gap is not the natural continuation of the burst
-    before it: consecutive packets share state by construction, so they cannot
-    tell "adopted the header" from "carried state across"."""
+    """Consecutive packets share state, so only a packet that does not continue the
+    burst can show that the stream used its header."""
     stream = WiimVoicePacketStream()
     _fed(stream, _HW_PACKETS[:2])
     assert _fed(stream, [_HW_PACKETS[4]], start=0.032 + WIIM_STREAM_GAP_SEC + 0.010) == []
@@ -250,14 +245,12 @@ def test_voice_characteristic_candidates_are_reports_of_a_connected_remote():
 
 
 @pytest.mark.parametrize(("values", "shape", "reads", "answer"), [
-    # A cached value needs no read; a missing one is read once.
     ([b"\x01\x01", Variant("ay", WIIM_VOICE_REPORT_REFERENCE)], {}, {}, 1),
     ([None], {}, {0: Variant("ay", WIIM_VOICE_REPORT_REFERENCE)}, 0),
     ([b"\x02\x01"], {"descriptorless": 1}, {}, DeviceNotReady),
     # Two remotes: which one to listen to is the person's call.
     ([WIIM_VOICE_REPORT_REFERENCE] * 2, {"separate_devices": True}, {}, DeviceNotReady),
     ([None], {}, {0: OSError("BlueZ read failed")}, OSError),
-    # A match does not hide a later read that failed.
     ([WIIM_VOICE_REPORT_REFERENCE, None], {}, {1: OSError("BlueZ read failed")}, OSError),
 ], ids=["cached", "read", "no-match", "two-remotes", "read-fails", "read-fails-after-a-match"])
 async def test_find_voice_characteristic_answers_one_report_or_raises(values, shape, reads, answer):
@@ -272,11 +265,6 @@ async def test_find_voice_characteristic_answers_one_report_or_raises(values, sh
     assert bus.introspected == [descs[index] for index in reads]
 
 
-# ---------------------------------------------------------------------------
-# Per-segment delivery rate — the starved-link instrument.
-# ---------------------------------------------------------------------------
-
-
 def _segments(caplog) -> list[tuple[str, str, str]]:
     return [(row["packets"], row["duration_ms"], row["rate_hz"])
             for row in event_field_maps(caplog, "wiim_remote_mic.segment")]
@@ -284,8 +272,7 @@ def _segments(caplog) -> list[tuple[str, str, str]]:
 
 @pytest.mark.parametrize(("packets", "spacing", "segments"), [
     (63, 0.016, [("63", "992", "62.5")]),
-    # A starved link delivers the same packet count and never trips the gap
-    # detector: only the rate can tell it from a healthy one.
+    # Same packet count and no gap: only the rate shows the starved link.
     (63, 6 * 0.01125, [("63", "4185", "14.8")]),
     # One packet spans no gap, so it has no rate.
     (1, 0.016, []),
@@ -309,19 +296,14 @@ def test_a_hold_reports_its_delivery_rate_once(caplog, packets, spacing, segment
     assert stream.bad_packets == 0
 
 
-# ---------------------------------------------------------------------------
-# BLE connection-event reservation request (see jasper/accessories/wiim_remote_ce.py).
-#
-# The adapter asks a root helper to reserve connection-event length on the
-# live link every time notifications start. Without it BlueZ's hardcoded
-# min/max CE of 0 leaves the remote's mic at ~24 % of realtime on a Pi Zero
-# 2 W (measured on jts4: 196/190 packets vs 794/805 with the reservation).
-# ---------------------------------------------------------------------------
+# The adapter asks a root helper to reserve connection-event length each time
+# notifications start (jasper/accessories/wiim_remote_ce.py). Without it, BlueZ's
+# hardcoded min/max CE of 0 gives ~24 % of realtime on a Pi Zero 2 W.
 
 
 async def test_ce_reservation_request_uses_the_start_only_helper(monkeypatch):
-    """Exact broker call arguments. `start` is the only verb the helper is in
-    the broker allowlist for, and the unit name has to match it verbatim."""
+    """The broker allowlist permits only `start`, and only for this exact unit
+    name."""
     calls = []
 
     def fake_manage_units(*units, **kwargs):
@@ -343,9 +325,8 @@ async def test_ce_reservation_request_uses_the_start_only_helper(monkeypatch):
 
 
 async def test_ce_reservation_request_does_not_block_the_event_loop(monkeypatch):
-    """The 3c trap. `manage_units` is a blocking socket call and this loop is
-    also delivering the mic notifications; running it inline stalls the loop
-    and drops exactly the packets the reservation exists to save."""
+    """This loop also delivers the mic notifications, so a stalled loop drops
+    packets."""
     released = threading.Event()
     ticks = 0
 
@@ -475,7 +456,6 @@ def _subscribe(link: MicLink | None = None):
 
 
 async def _subscribed_until(bus, end, link: MicLink | None = None) -> None:
-    """Run one subscription, and ``end`` once its reservation was asked for."""
     async def drive():
         await wait_until(lambda: "ce_request" in bus.journal, timeout=5.0)
         end()
@@ -544,7 +524,7 @@ async def test_a_subscription_streams_and_tears_down_with_or_without_the_reserva
 
     assert bus.journal == ["start_notify", "ce_request", "stop_notify", "bus_disconnect"]
     assert (len(sink.frames), sink.closed) == (1, True)
-    # The hold was still active: no gap published its rate, the teardown did.
+    # No gap published the rate; the teardown did.
     assert event_field_maps(caplog, "wiim_remote_mic.stream_reset") == []
     assert [packets for packets, _duration, _rate in _segments(caplog)] == ["5"]
 
@@ -555,10 +535,8 @@ async def test_a_subscription_streams_and_tears_down_with_or_without_the_reserva
 async def test_the_link_is_ready_from_notify_start_until_it_goes(
     monkeypatch, lost, connected_after,
 ):
-    """The published link facts (issue #3346): a reconnect goes straight to
-    ready, a remote that goes to sleep reads disconnected, and a dead bus
-    (bluetoothd restarted) ends the subscription and says nothing about the
-    remote."""
+    """Issue #3346: a sleeping remote reads disconnected. A dead bus (bluetoothd
+    restarted) says nothing about the remote."""
     bus, sink = _subscription_harness(monkeypatch)
     link = MicLink()
     published: list[dict] = []
@@ -584,8 +562,7 @@ async def test_the_link_is_ready_from_notify_start_until_it_goes(
 async def test_an_attempt_that_cannot_subscribe_publishes_what_bluez_said(
     monkeypatch, remote_connected, report, connected,
 ):
-    """A sleeping remote reads disconnected, not a fault; a connected one the
-    adapter cannot subscribe to stays visible as such."""
+    """A sleeping remote is not a fault."""
     bus, _sink = _subscription_harness(monkeypatch)
     for ifaces in bus.managed.values():
         if BLUEZ_DEVICE_IFACE in ifaces:

@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for jasper.volume.volume_reconcile, driven through VolumeCoordinator."""
 from __future__ import annotations
 
 import asyncio
@@ -36,9 +35,6 @@ from jasper.volume.volume_observers import VolumeObserver
 from jasper.volume.volume_persistence import VolumePersistence
 
 
-# ---------- maybe_reconcile_camilla ------------------------------------------
-
-
 @pytest.mark.parametrize("source", [Source.SPOTIFY, Source.IDLE])
 async def test_every_tick_refreshes_the_level_another_process_saved(tmp_path, source):
     coord, _cam, persistence = _coord(tmp_path, selected=source.value, level=40)
@@ -57,8 +53,7 @@ async def test_every_tick_refreshes_the_level_another_process_saved(tmp_path, so
         pytest.param(-18.0, 76, True, id="quiet_drift"),
         pytest.param(-8.0, 70, True, id="loud_drift"),
         pytest.param(0.0, 0, True, id="deep_loud_drift"),
-        # No depth is exempt: a quiet drift nobody announced at the writer
-        # lock is a stranded fader, not somebody's duck (ADR-0368).
+        # No depth is exempt: a duck announces itself at the writer lock (ADR-0368).
         pytest.param(percent_to_db(70) - 25.0, 70, True, id="deep_quiet_drift"),
     ],
 )
@@ -83,20 +78,15 @@ async def test_which_drift_the_reconciler_corrects(
     ("active", "expected_source"),
     [
         pytest.param({}, Source.IDLE, id="idle"),
-        # Push-mode source: `_tick` awaits `_read_spotify_percent()`
-        # between resolving `current_active` and calling
-        # `maybe_reconcile_camilla(source=...)`, unlike the idle
-        # branch — the pass-through must survive that intervening await.
+        # `_tick` awaits `_read_spotify_percent()` between the resolve and the
+        # reconcile.
         pytest.param({"spotactive": True}, Source.SPOTIFY, id="spotify"),
     ],
 )
 async def test_observer_tick_resolves_active_source_once(
     tmp_path, active, expected_source,
 ):
-    """VolumeObserver._tick forwards its own resolved source into
-    maybe_reconcile_camilla instead of letting the reconciler re-resolve
-    it — one `active_renderers()` fork per tick, not two.
-    """
+    """One `active_renderers()` fork per tick: the tick passes its source on."""
     backend = _FakeBackend(active=active)
     coord, _, _ = _real_coord(
         tmp_path, backend=backend, db=percent_to_db(70) - 0.3, level=70,
@@ -167,8 +157,6 @@ async def test_reconcile_repairs_zero_percent_mute_drift(tmp_path):
 
     await coord.maybe_reconcile_camilla()
 
-    # The fader already carried the floor, so the owner leaves it alone and
-    # only the mute is repaired — which is what this test is about.
     assert cam._db == pytest.approx(percent_to_db(0))
     assert cam.mute_calls[-1] is True
 
@@ -209,10 +197,8 @@ async def _gate_none(coord, cam):
     ],
 )
 async def test_the_reconciler_stands_down_behind_each_gate(tmp_path, active, gate):
-    """Measurement → correction's
-    ramp lease owns camilla. Push-mode source → camilla is pinned at 0 dB by
-    design and the level lives on the source's own slider.
-    """
+    """In a measurement, correction's ramp lease owns camilla. For a push-mode source
+    camilla stays at 0 dB, and the level lives on the source's own slider."""
     coord, cam, _ = _real_coord(
         tmp_path,
         active=active,
@@ -231,7 +217,6 @@ async def test_the_reconciler_stands_down_behind_each_gate(tmp_path, active, gat
 async def test_the_reconciler_tick_clears_a_stranded_measurement_flag(
     tmp_path, monkeypatch, caplog,
 ):
-    """Same bound, applied on the tick's OWN clock."""
     now = [0.0]
     monkeypatch.setattr(voice_measurement, "measurement_monotonic", lambda: now[0])
     coord, cam, _ = _real_coord(
@@ -279,7 +264,6 @@ async def test_reconcile_in_flight_stops_when_measurement_begins(tmp_path):
 
 
 async def test_measurement_pause_waits_for_in_flight_reconcile_write(tmp_path):
-    """Pause acknowledges only after an older Camilla write has finished."""
     coord, cam, _ = _real_coord(
         tmp_path, active={}, db=-3.15, level=70, mark_user_change=True,
     )
@@ -312,8 +296,7 @@ async def test_measurement_pause_waits_for_in_flight_reconcile_write(tmp_path):
 
 
 async def test_reconcile_emits_structured_event(tmp_path, caplog):
-    """The reconciler's write carries enough context that a debugger can
-    answer "who caused the drift" from journalctl alone."""
+    """The journal alone must show what caused the drift."""
     coord, _, _ = _real_coord(
         tmp_path, active={}, db=-18.0, level=76, mark_user_change=True,
     )
@@ -329,8 +312,6 @@ async def test_reconcile_emits_structured_event(tmp_path, caplog):
 
 
 async def test_reconcile_no_loop_when_already_converged(tmp_path):
-    """After one reconcile fires and camilla is at expected, the next
-    tick must be a no-op (no write loop)."""
     coord, cam, _ = _real_coord(
         tmp_path, active={}, db=-18.0, level=76, mark_user_change=True,
     )
@@ -343,15 +324,10 @@ async def test_reconcile_no_loop_when_already_converged(tmp_path):
     assert len(cam.set_calls) == first_write_count
 
 
-# ---------- graph-swap duck vs. the 1 Hz reconciler -------------------------
-
-
 async def test_reconciler_stands_down_while_a_dsp_writer_holds_the_graph(
     tmp_path, caplog,
 ):
-    """The swap's claim on the fader is the writer lock, not the duck's depth.
-    See ADR-0368.
-    """
+    """The writer lock claims the fader, not the depth of the duck. See ADR-0368."""
     caplog.set_level(logging.INFO, logger="jasper")
     expected_db = percent_to_db(40)
     coord, cam, client = _owned_coord(tmp_path, db=expected_db)
@@ -384,10 +360,8 @@ async def test_a_held_fader_is_never_corrected_and_an_unreadable_hold_blocks_onl
     tmp_path, monkeypatch, caplog, measurement_hold_served,
     hold_state, current_db, writes,
 ):
-    """jasper-control's hold is the reconciler's only measurement signal in
-    jasper-mux. ``held``: the measurement owns the fader, so neither direction
-    is written.
-    See ADR-0455."""
+    """In jasper-mux, jasper-control's hold is the only measurement signal. See
+    ADR-0455."""
     caplog.set_level(logging.INFO, logger="jasper")
     coord, cam, _ = _real_coord(
         tmp_path, active={}, db=current_db, level=70, mark_user_change=True,
@@ -415,9 +389,7 @@ async def test_a_held_fader_is_never_corrected_and_an_unreadable_hold_blocks_onl
 async def test_a_user_lowering_never_waits_on_the_measurement_hold(
     tmp_path, monkeypatch, measurement_hold_served, hold_state,
 ):
-    """The hold rules are the reconciler's: a user's own change (key, slider,
-    voice command) reaches the fader through the level doors, which never
-    read jasper-control's hold (ADR-0455)."""
+    """The level doors never read jasper-control's hold (ADR-0455)."""
     coord, cam, _ = _real_coord(
         tmp_path, active={}, db=percent_to_db(70), level=70, mark_user_change=True,
     )
@@ -436,10 +408,8 @@ async def test_a_user_lowering_never_waits_on_the_measurement_hold(
 async def test_a_writer_admitted_while_the_hold_is_read_still_defers_the_raise(
     tmp_path, monkeypatch, measurement_hold_served,
 ):
-    """The writer lock is asked after the measurement hold, with nothing
-    between it and the write, so a graph swap or a tone admitted while the
-    hold is read still holds the raise off; the read itself gives up sooner
-    than the control client's default (ADR-0368)."""
+    """The reconciler asks for the writer lock last, with nothing between it and the
+    write (ADR-0368). The hold read gives up sooner than the client's default."""
     expected_db = percent_to_db(70)
     coord, cam, client = _owned_coord(tmp_path, db=expected_db)
     await coord.set_listening_level(70)
@@ -468,10 +438,7 @@ async def test_a_writer_admitted_while_the_hold_is_read_still_defers_the_raise(
 async def test_a_refused_write_speaks_once_and_says_when_it_lands(
     tmp_path, caplog,
 ):
-    """A camilla that refuses writes refuses them at the observer's 1 Hz, so
-    the retries are not news: one line opens the fault, one closes it, and
-    `volume.reconciled` claims only a write that landed.
-    """
+    """The observer retries at 1 Hz, so the retries are not news."""
     caplog.set_level(logging.INFO, logger="jasper")
     coord, cam, _ = _real_coord(
         tmp_path, active={}, db=-18.0, level=76, mark_user_change=True,

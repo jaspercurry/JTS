@@ -38,7 +38,6 @@ def _cfg(primary=False) -> PeeringConfig:
 
 @pytest.fixture(autouse=True)
 def _silence_avahi(monkeypatch):
-    """Don't touch real avahi-daemon during tests."""
     monkeypatch.setattr(daemon_mod.avahi, "render_and_install", lambda **kw: True)
     monkeypatch.setattr(daemon_mod.avahi, "uninstall", lambda **kw: None)
 
@@ -54,14 +53,11 @@ def avahi_uninstalls(monkeypatch, _silence_avahi):
 
 @pytest.fixture(autouse=True)
 def _fake_uds_path(monkeypatch):
-    """Point the daemon's UDS at a short tmp path so it fits in sun_path."""
+    """``sun_path`` limits the length of a socket path."""
     monkeypatch.setattr(daemon_mod, "PEERING_UDS_PATH", _short_socket_path())
 
 
 class _FakeTransport:
-    """Mock MulticastTransport that captures sent bytes + lets tests
-    inject incoming messages."""
-
     def __init__(self, *, raise_on_start: BaseException | None = None, **kwargs):
         self.sent: list[bytes] = []
         self._on_message = None
@@ -86,7 +82,6 @@ class _FakeTransport:
 
 
 async def _await_pending_epoch(d, timeout: float = 2.0) -> None:
-    """Block until the daemon publishes a pending epoch."""
     async def _poll() -> None:
         while d._pending_epoch is None:
             await asyncio.sleep(0)
@@ -107,18 +102,11 @@ async def daemon_setup(monkeypatch):
         await d.stop()
 
 
-# ---------- start() failure paths ----------
-
-
 @pytest.mark.parametrize(
     ("interrupt_at", "start_raises", "transport_torn_down"),
     (
-        # The bind itself fails, so start() re-raises and leaves no
-        # bound transport for stop() to release.
         ("multicast_bind", True, False),
-        # The transport is already bound when the UDS listen fails, so
-        # start() re-raises and stop() must release the socket rather
-        # than leave it holding the fd with its recv task pending.
+        # The transport is already bound here.
         ("uds_listen", True, True),
     ),
 )
@@ -129,8 +117,6 @@ async def test_start_failure_unwinds_exactly_what_it_acquired(
     start_raises,
     transport_torn_down,
 ):
-    """However far start() got, stop() releases exactly that and no
-    more."""
     bind_fails = interrupt_at == "multicast_bind"
     transport = _FakeTransport(
         raise_on_start=OSError("address in use") if bind_fails else None,
@@ -155,14 +141,9 @@ async def test_start_failure_unwinds_exactly_what_it_acquired(
     assert avahi_uninstalls == [1]
 
 
-# ---------- R18 (#4416): bind retry / cancel-safety ----------
-
-
 async def test_retry_does_not_rerender_avahi_advert(monkeypatch):
-    """A failed multicast bind is retried by re-calling start() (see
-    jasper.control.peering_supervisor's tick); the Avahi advert
-    render/install (an atomic file write Avahi picks up via inotify) must
-    happen once per daemon lifetime, not once per retry."""
+    """A retry calls start() again (see jasper.control.peering_supervisor). Avahi
+    picks the advert up through inotify, so it is written once per daemon."""
     render_calls: list[int] = []
     monkeypatch.setattr(
         daemon_mod.avahi, "render_and_install",
@@ -189,9 +170,7 @@ async def test_retry_does_not_rerender_avahi_advert(monkeypatch):
 async def test_cancel_during_uds_bind_still_lets_stop_close_the_socket(
     monkeypatch,
 ):
-    """A cancellation landing while the UDS bind is in flight must not
-    discard the server it bound: stop() has to be able to find and close
-    it, not leak a live listening socket start() lost track of."""
+    """stop() must find the server that the bind returned, or its socket leaks."""
     monkeypatch.setattr(daemon_mod, "MulticastTransport", lambda **kw: _FakeTransport())
 
     bind_started = asyncio.Event()
@@ -262,8 +241,7 @@ async def test_stop_refuses_send_spawned_while_cancellation_yields(daemon_setup)
             await asyncio.Event().wait()
         except asyncio.CancelledError:
             first_cancelled.set()
-            # Reproduce a state-machine action racing with stop's gather. The
-            # late send must be refused, not created and then erased un-drained.
+            # A state-machine action that races with stop's gather.
             daemon._spawn_send(b"late")
             await asyncio.sleep(0)
             raise
@@ -280,12 +258,7 @@ async def test_stop_refuses_send_spawned_while_cancellation_yields(daemon_setup)
     assert daemon._send_tasks == set()
 
 
-# ---------- solo arbitration ----------
-
-
 async def test_solo_arbitrate_wins(daemon_setup):
-    """No peer reports during the arb window → we win our own
-    arbitration."""
     d, transport = daemon_setup
     result = await d._handle_arbitrate({
         "score": 0.8, "snr_db": 18.0, "rms_dbfs": -22.0, "can_serve": True,
@@ -295,28 +268,18 @@ async def test_solo_arbitrate_wins(daemon_setup):
 
 
 async def test_solo_arbitrate_broadcasts_wake_then_claim(daemon_setup):
-    """A winning solo arbitration produces a WAKE broadcast immediately
-    + a CLAIM broadcast after the window closes."""
     d, transport = daemon_setup
     await d._handle_arbitrate({
         "score": 0.8, "snr_db": 18.0, "rms_dbfs": -22.0, "can_serve": True,
     })
-    # Both should be in transport.sent. Verify by decoding.
     parsed = [decode(p, 0.0) for p in transport.sent]
     assert any(isinstance(m, PeerWake) for m in parsed)
     assert any(isinstance(m, PeerClaim) for m in parsed)
 
 
-# ---------- peer outbids us ----------
-
-
 async def test_peer_higher_confidence_makes_us_lose(daemon_setup):
-    """We bid 0.6; bob bids 0.9. We should lose after the window
-    closes."""
     d, transport = daemon_setup
 
-    # Start arbitration in the background — it'll block on the arb
-    # window timer.
     task = asyncio.create_task(d._handle_arbitrate({
         "score": 0.6, "snr_db": 10.0, "rms_dbfs": -25.0, "can_serve": True,
     }))
@@ -324,21 +287,17 @@ async def test_peer_higher_confidence_makes_us_lose(daemon_setup):
     epoch = d._pending_epoch
     assert epoch is not None
 
-    # Bob's WAKE arrives during the window with higher confidence.
     bob_report = WakeReport(
         peer_id="bob-uuid", score=0.9, snr_db=22.0, rms_dbfs=-15.0,
         primary=False, can_serve=True,
     )
     await transport.inject(encode_wake(epoch=epoch, report=bob_report, ts_ns=0))
 
-    # Wait for arb window to close + dispatch to complete.
     result = await task
     assert result["result"] == "LOSE"
 
 
 async def test_foreign_claim_makes_us_lose(daemon_setup):
-    """If a foreign CLAIM arrives during our window, we concede
-    immediately (don't even wait for the window to close)."""
     d, transport = daemon_setup
 
     task = asyncio.create_task(d._handle_arbitrate({
@@ -348,22 +307,15 @@ async def test_foreign_claim_makes_us_lose(daemon_setup):
     epoch = d._pending_epoch
     assert epoch is not None
 
-    # Bob CLAIMs the session right away.
     await transport.inject(encode_claim(epoch=epoch, peer_id="bob-uuid", ts_ns=0))
 
     result = await task
     assert result["result"] == "LOSE"
 
 
-# ---------- session lifecycle on WIN ----------
-
-
 async def test_session_started_then_ended(daemon_setup):
-    """After WIN, voice notifies session started → we send heartbeats.
-    Voice notifies session ended → we send END."""
     d, transport = daemon_setup
 
-    # Win an arbitration.
     result = await d._handle_arbitrate({
         "score": 0.8, "snr_db": 18.0, "rms_dbfs": -22.0, "can_serve": True,
     })
@@ -371,15 +323,13 @@ async def test_session_started_then_ended(daemon_setup):
     epoch = result["epoch"]
     transport.sent.clear()  # ignore the CLAIM from arbitration
 
-    # Voice tells us the turn opened.
     await d._handle_session_started(epoch)
-    # Send is spawned as a fire-and-forget task — yield to let it run.
+    # The send is a fire-and-forget task.
     await asyncio.sleep(0)
     parsed = [decode(p, 0.0) for p in transport.sent]
     assert any(isinstance(m, PeerHeartbeat) for m in parsed)
 
     transport.sent.clear()
-    # Voice tells us the turn ended.
     await d._handle_session_ended(epoch, "user_silence")
     await asyncio.sleep(0)
     parsed = [decode(p, 0.0) for p in transport.sent]
@@ -389,13 +339,9 @@ async def test_session_started_then_ended(daemon_setup):
     )
 
 
-# ---------- self-loopback filter ----------
-
-
 async def test_own_datagram_is_dropped_before_dispatch(daemon_setup):
-    """IP_MULTICAST_LOOP=1 echoes every send back to us. A datagram whose
-    sender is this speaker must not reach the state machine, or a peer
-    would ingest its own WAKE as a foreign report and self-CLAIM."""
+    """IP_MULTICAST_LOOP=1 echoes every send back to us. A peer that ingests its
+    own WAKE as a foreign report would CLAIM for itself."""
     d, transport = daemon_setup
     own = d._cfg.peer_id
     before = d._sm.state
@@ -412,9 +358,6 @@ async def test_own_datagram_is_dropped_before_dispatch(daemon_setup):
 
     assert d._sm.state is before
     assert d._pending_epoch is None
-
-
-# ---------- terminal wake paths resolve the RPC ----------
 
 
 async def _arm_suppressed(d, transport):
@@ -449,29 +392,23 @@ async def _claim_for_our_epoch(d, transport):
 async def test_terminal_wake_paths_resolve_arbitrate_as_lose(
     monkeypatch, daemon_setup, arm, during, end_state, broadcasts,
 ):
-    """Every wake path that declines to arbitrate must still resolve
-    the ARBITRATE RPC as LOSE, without leaking a WAKE for a round we
-    are not bidding in.
-    """
     d, transport = daemon_setup
     if arm is not None:
         await arm(d, transport)
     await asyncio.sleep(0)  # let the arm's own sends land before we clear
     transport.sent.clear()
-    # Well under the 80 ms arb window: these paths must decide without
-    # it, so a regression fails fast instead of failing open.
+    # Well under the 80 ms arb window, so a regression fails fast instead of
+    # failing open.
     monkeypatch.setattr(daemon_mod, "ARBITRATE_RPC_TIMEOUT_SEC", 0.02)
 
     rpc = asyncio.ensure_future(d._handle_arbitrate({
-        # Under break_threshold=0.85, which the SUPPRESSED path keys
-        # off; the other paths never look at the score.
+        # Under break_threshold=0.85, which only the SUPPRESSED path reads.
         "score": 0.60, "snr_db": 18.0, "rms_dbfs": -22.0, "can_serve": True,
     }))
     if during is not None:
         await during(d, transport)
 
-    # Comfortably above the fail-open timeout: a regression shows up as
-    # "WIN", not as a hung test.
+    # Above the fail-open timeout, so a regression shows as "WIN", not as a hang.
     result = await asyncio.wait_for(rpc, timeout=daemon_mod.ARBITRATE_RPC_TIMEOUT_SEC * 2)
     assert result["result"] == "LOSE"
     assert d._sm.state is end_state
@@ -489,8 +426,7 @@ async def test_terminal_wake_paths_resolve_arbitrate_as_lose(
 async def test_a_wake_after_a_win_that_never_closed_is_answered(
     daemon_setup, started, ended, end_reason,
 ):
-    """However voice left the last WIN, the next wake wins a new round and
-    the peers that round had suppressed are released."""
+    """The peers that the old round had suppressed must be released."""
     d, transport = daemon_setup
     wake = {"score": 0.60, "snr_db": 18.0, "rms_dbfs": -22.0, "can_serve": True}
     old = (await d._handle_arbitrate(wake))["epoch"]
@@ -505,7 +441,7 @@ async def test_a_wake_after_a_win_that_never_closed_is_answered(
 
     assert reply["result"] == "WIN"
     assert reply["epoch"] not in ("", old)
-    # A round that closed by itself, not the RPC failing open.
+    # The round closed by itself; the RPC did not fail open.
     assert d._sm.state is PeerState.WINNER
     sent = [decode(p, 0.0) for p in transport.sent]
     assert [
@@ -515,9 +451,8 @@ async def test_a_wake_after_a_win_that_never_closed_is_answered(
 
 
 async def test_foreign_claim_for_another_epoch_leaves_us_arbitrating(daemon_setup):
-    """DA-0021, candidate side: a CLAIM belonging to an unrelated wake
-    elsewhere in the house must not cancel our round. Conceding to it
-    stands voice down with no cue, so nobody answers the local user."""
+    """DA-0021: a concession stands voice down with no cue, so a CLAIM for an
+    unrelated wake would leave the local user without an answer."""
     d, transport = daemon_setup
 
     rpc = asyncio.ensure_future(d._handle_arbitrate({
@@ -530,24 +465,16 @@ async def test_foreign_claim_for_another_epoch_leaves_us_arbitrating(daemon_setu
 
     result = await asyncio.wait_for(rpc, timeout=daemon_mod.ARBITRATE_RPC_TIMEOUT_SEC * 2)
     assert result["result"] == "WIN"
-    # WINNER, not CANDIDATE: the arb window closed and decided, so this
-    # is a real WIN rather than the RPC failing open.
+    # WINNER, not CANDIDATE: a real WIN, not the RPC failing open.
     assert d._sm.state is PeerState.WINNER
 
 
-# ---------- timeout fail-open ----------
-
-
 async def test_arbitrate_timeout_fails_open_as_win(monkeypatch, daemon_setup):
-    """If the state machine somehow doesn't emit StartSession/StandDown
-    within the RPC timeout, we resolve as WIN — voice falls back to
-    solo behavior rather than hanging."""
+    """Voice falls back to solo behavior; it must not hang."""
     d, transport = daemon_setup
-    # Force a very short timeout so the test runs fast.
     monkeypatch.setattr(daemon_mod, "ARBITRATE_RPC_TIMEOUT_SEC", 0.02)
 
-    # Break the state machine deliberately — replace handle() with a
-    # noop so neither StartSession nor StandDown ever fires.
+    # Neither StartSession nor StandDown ever fires.
     d._sm.handle = MagicMock(return_value=[])
 
     result = await d._handle_arbitrate({
@@ -556,17 +483,11 @@ async def test_arbitrate_timeout_fails_open_as_win(monkeypatch, daemon_setup):
     assert result["result"] == "WIN"
 
 
-# ---------- fail-open timeout margin (DA-0020) ----------
-
-
 def test_arbitrate_rpc_timeout_strictly_above_max_arb_window():
-    """DA-0020: the fail-open ARBITRATE RPC timeout must sit strictly
-    ABOVE the widest configured arb window (the clamp ceiling), not
-    merely equal it."""
+    """DA-0020: above the widest arb window, not equal to it."""
     from jasper.peering.config import ARBITRATE_RPC_MARGIN_SEC, MAX_ARB_WINDOW_MS
 
     assert daemon_mod.ARBITRATE_RPC_TIMEOUT_SEC > MAX_ARB_WINDOW_MS / 1000.0
-    # And the margin is the one we intend — a real, non-zero gap.
     assert ARBITRATE_RPC_MARGIN_SEC > 0.0
     assert daemon_mod.ARBITRATE_RPC_TIMEOUT_SEC == (
         MAX_ARB_WINDOW_MS / 1000.0 + ARBITRATE_RPC_MARGIN_SEC
@@ -574,11 +495,8 @@ def test_arbitrate_rpc_timeout_strictly_above_max_arb_window():
 
 
 async def test_stop_resolves_pending_decision_as_win(monkeypatch, daemon_setup):
-    """If stop() is called mid-arbitration (e.g. systemd restart), the
-    pending RPC should resolve as WIN so the voice caller doesn't
-    hang on the read."""
+    """A restart in mid-arbitration must not leave voice hanging on the read."""
     d, transport = daemon_setup
-    # Don't let the state machine emit anything.
     d._sm.handle = MagicMock(return_value=[])
     monkeypatch.setattr(daemon_mod, "ARBITRATE_RPC_TIMEOUT_SEC", 5.0)
 
