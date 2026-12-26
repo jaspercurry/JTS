@@ -26,6 +26,7 @@ from jasper.active_speaker.state_paths import baseline_profile_state_path
 from jasper.active_speaker.tuning_calls import TUNE, program_call
 from jasper.active_speaker.run.wizard_client import error_of
 from jasper.audio_measurement.mic.household import household_mic_path
+from jasper.identity.reader import speaker_url
 from jasper.output.topology_store import topology_path
 from jasper.platform.id_prefix import ID_AMBIGUOUS
 
@@ -75,6 +76,9 @@ def exit_codes_help(codes: Sequence[int] = tuple(EXIT_MEANINGS), *, tune: bool =
 _TUNE_ANSWER: ContextVar[bool] = ContextVar("tune_answer", default=False)
 _NEXT_HELP = {False: 'with a "next_action" when its code\n  has one',
               True: 'with "evidence", the facts it read,\n  and "next", the call to make next'}
+
+#: The registry's own actions that only the person can take, on a page of the speaker.
+_PERSON_ACTIONS = ("speaker_setup", "review_safety_limits", "declare_driver_sensitivity")
 
 #: A call's program and words, and why to make it; only the tuning speller spells it (``program_call``).
 NextCall = tuple[Sequence[str], str]
@@ -201,8 +205,9 @@ def _tune_record(
 ) -> dict[str, Any]:
     """``record`` as ``jts-tune`` answers it: ``code`` (with ``reason`` only where it differs), ``detail`` one sentence, the facts it carried in ``evidence`` (the
     id of the speaker's next action among them), a deciding ``{value, limit, unit}`` in ``failed``, and ``next``,
-    never empty, whose ``person`` says what the person must confirm or give before that call (ADR-0460 §6). A code
-    that means setup is missing names its setup call, whatever the caller offered: no run starts without it."""
+    never empty, whose ``person`` says what the person must confirm, give or do on a page of the speaker before that call
+    (ADR-0460 §6). A code that means setup is missing names its setup call, whatever the caller offered: no run
+    starts without it."""
     from jasper.active_speaker.refusals import NEXT_CALLS, REASON_REGISTRY, SETUP_CALLS  # lazy: import cost (NumPy)
 
     detail, reason = record["detail"], record["reason"]
@@ -211,8 +216,8 @@ def _tune_record(
     section = facts.pop("section", None)
     facts = {**(facts.pop("evidence", None) or {}), **facts, **(evidence or {}),
              **({"next_action": next_action["id"]} if next_action and next_action.get("id") else {})}
+    spec = next((REASON_REGISTRY[one] for one in (code, reason) if one in REASON_REGISTRY), None)
     if not isinstance(sentence, str):
-        spec = next((REASON_REGISTRY[one] for one in (code, reason) if one in REASON_REGISTRY), None)
         sentence = spec.message if spec else reason.replace("_", " ").capitalize() + "."
     record["detail"] = sentence
     record["code"] = code or reason
@@ -224,6 +229,9 @@ def _tune_record(
         record["evidence"] = facts
     if (setup := next((SETUP_CALLS[one] for one in (code, reason) if one in SETUP_CALLS), None)) is not None:
         next_call, person = (setup.words, setup.why), setup.person
+    own = (spec.own_action if spec else None) or {}
+    if person is None and own.get("id") in _PERSON_ACTIONS:
+        person = f"{own['label'][0].lower()}{own['label'][1:].rstrip('.')} on {speaker_url(own['href'])}"
     if next_call is None and section:
         next_call = ((TUNE, "schema", str(section)), "prints what this section may hold")
     if next_call is None:

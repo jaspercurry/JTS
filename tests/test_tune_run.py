@@ -1280,8 +1280,8 @@ def test_run_refusals_keep_their_exit_and_code(
     attest = action == "attest_rig_clear"
     assert _calls(body) == [tune_call("measure" if attest else "plan", *words, *(["--attest-rig-clear"] if attest else []),
                                       installed=True)]
-    # The flag states the person's word, so only this call names what they confirm.
-    assert bool(body["next"][0].get("person")) == attest
+    # The flag states the person's word; a speaker setup is the person's to finish.
+    assert bool(body["next"][0].get("person")) == (action in {"attest_rig_clear", "speaker_setup"})
     assert verb != "plan" or body["evidence"]["issues"][0]["code"] == reason
     assert (len(opener.posts()), opener.staged) == (int(verb == "measure"), [])
     assert not arm_runtime.mover.moves and not arm_runtime.threads

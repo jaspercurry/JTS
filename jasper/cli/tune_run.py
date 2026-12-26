@@ -33,7 +33,7 @@ from jasper.active_speaker.plan.programs import (
 )
 from jasper.active_speaker.plan.movers import MOVER_ARM, MOVER_CONFIRMED, MOVERS
 from jasper.active_speaker.run.preflight import PreflightReport, preflight
-from jasper.active_speaker.run.preflight_facts import read_preflight_facts
+from jasper.active_speaker.run.preflight_facts import context_refusal_evidence, read_preflight_facts
 from jasper.active_speaker.run.preset_catalog import preset_catalog
 from jasper.active_speaker.run.words import packet_lines, status_lines
 from jasper.active_speaker.run.request import REQUEST_KEYS, RunRequest, resolve_plan, run_envelope, run_mover
@@ -167,7 +167,7 @@ def _cmd_catalog(args: argparse.Namespace) -> int:
         context = resolve_conductor_context(conductor_status())
     except CrossoverV2Refused as exc:
         code = exc.code or "measure_box_not_ready"
-        return failed(EXIT_REFUSED, code, str(exc), code=code, evidence=exc.evidence or None)
+        return failed(EXIT_REFUSED, code, str(exc), code=code, evidence=context_refusal_evidence(exc) or None)
     presets = preset_catalog(context)
     rows = presets if args.detail else [_catalog_row(row) for row in presets]
     action = setup_steps.load_commissioning_view(review=False).get("next_action") or {}

@@ -39,6 +39,14 @@ def _geometry_unreadable() -> str | None:
     return None
 
 
+def context_refusal_evidence(exc: CrossoverV2Refused) -> dict[str, Any]:
+    """What :func:`resolve_conductor_context` refused on: for the driver declaration, its own blockers and the page
+    where the person sets them."""
+    if exc.code != REASON_PROGRAM_MEASUREMENT_INPUTS_INVALID:
+        return exc.evidence
+    return {"driver_issues": [one["code"] for one in exc.issues], "person_sets_at": speaker_url(SPEAKER_SETUP_PAGE_PATH)}
+
+
 def read_preflight_facts(
     plan: AngleCaptureRequest, *, context: Any = None,
     rig_clear_attested: bool | None = None, mover_available: bool = False,
@@ -48,12 +56,8 @@ def read_preflight_facts(
         try:
             context = resolve_conductor_context(conductor_status())
         except CrossoverV2Refused as exc:
-            issue = PreflightIssue.from_code(exc.code or "measure_box_not_ready", str(exc))
-            # The driver declaration's own blockers, and the page where the person sets them.
-            issues.append(replace(issue, evidence={"driver_issues": [one["code"] for one in exc.issues],
-                                                   "person_sets_at": speaker_url(SPEAKER_SETUP_PAGE_PATH)})
-                          if exc.code == REASON_PROGRAM_MEASUREMENT_INPUTS_INVALID
-                          else replace(issue, evidence=exc.evidence))
+            issues.append(replace(PreflightIssue.from_code(exc.code or "measure_box_not_ready", str(exc)),
+                                  evidence=context_refusal_evidence(exc)))
     device = None
     try:
         device = require_wired_mic()

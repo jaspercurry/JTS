@@ -238,8 +238,8 @@ def test_a_hand_written_document_checks_on_the_base_status_names(named, refused,
 @pytest.mark.parametrize("named", [(), ("--take", "no-such-take")])
 def test_a_forecast_grid_that_fails_everywhere_is_refused_once(named, tmp_path, monkeypatch, capsys):
     """Every variant fails: the grid exits as the round's refusal, before any set or take it would read, counts
-    each code once, names the run to plan, and prints no store path. That plan, on a speaker whose driver limits
-    are not declared, names each missing limit and the page where the person sets it."""
+    each code once, names the run to plan, and prints no store path. That plan and the list of programs, on a speaker
+    whose driver limits are not declared, name each missing limit and the page where the person sets it."""
     _speaker(tmp_path, monkeypatch, mono_output_topology())
     _first_speaker_round(tmp_path)
     document = tmp_path / "corner.json"
@@ -259,12 +259,14 @@ def test_a_forecast_grid_that_fails_everywhere_is_refused_once(named, tmp_path, 
     assert preset(words[2]).regime == "branches"
     assert str(tmp_path) not in printed
 
-    assert tune.main(words) == 1
-    plan = json.loads(capsys.readouterr().out)
-    assert plan["code"] == "program_measurement_inputs_invalid"
-    assert plan["evidence"]["person_sets_at"] == speaker_url(SPEAKER_SETUP_PAGE_PATH)
-    assert {issue.split(":")[0] for issue in plan["evidence"]["driver_issues"]} == {"woofer", "tweeter"}
-    assert [shlex.split(one["call"])[2:] for one in plan["next"]] == [words]
+    for asked, follows in ((words, words), (["plan"], ["status"])):
+        assert tune.main(asked) == 1
+        plan = json.loads(capsys.readouterr().out)
+        assert plan["code"] == "program_measurement_inputs_invalid"
+        assert plan["evidence"]["person_sets_at"] == speaker_url(SPEAKER_SETUP_PAGE_PATH)
+        assert {issue.split(":")[0] for issue in plan["evidence"]["driver_issues"]} == {"woofer", "tweeter"}
+        assert [shlex.split(one["call"])[2:] for one in plan["next"]] == [follows]
+        assert speaker_url(SPEAKER_SETUP_PAGE_PATH) in plan["next"][0]["person"]
 
 
 def test_a_speaker_with_no_driver_profile_is_led_to_the_page_that_sets_it(tmp_path, monkeypatch, capsys):

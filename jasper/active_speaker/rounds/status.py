@@ -15,7 +15,7 @@ from jasper.active_speaker.declaration.crossover import preset_crossover_geometr
 from jasper.active_speaker.declaration.draft import ActiveSpeakerDesignDraftError, load_design_draft
 from jasper.active_speaker.declaration.driver_fields import MeasurementGraphRefused
 from jasper.active_speaker.declaration.driver_safety import driver_passbands_from_safety_profile
-from jasper.active_speaker.graph.output_contract import classify_output_contract, topology_rear_cabinets
+from jasper.active_speaker.graph.output_contract import CONTRACT_UNCONFIGURED, classify_output_contract, topology_rear_cabinets
 from jasper.active_speaker.plan.programs import (
     IN_ROOM_OPTIONS, PURPOSE_BASS, PURPOSE_REAR, PURPOSE_ROOM, PURPOSE_SPEAKER, first_plan, programs_for_topology,
 )
@@ -320,8 +320,8 @@ class _Speaker:
     def next(self, mic: list[dict[str, str]], geometry: list[dict[str, str]]) -> list[dict[str, str]]:
         """A ``facts`` call for each round that waits for its document, then the ``mic`` and ``geometry`` setup calls,
         then the call :func:`next_program_action` leads to. With no base, the first call says how one comes to
-        exist. Bass is designed on the room's round, so the room row names it too while that round is bass's and
-        bass is not applied.
+        exist, and the setup calls come last: no run starts before the person has made one. Bass is designed on the
+        room's round, so the room row names it too while that round is bass's and bass is not applied.
         """
         bass = (self.rounds.get(PURPOSE_BASS) or {}).get("round_id") if not self.layers.get(PURPOSE_BASS) else None
         calls = [_call("facts", "--round", round_id, *(("--stage", name) if name in IN_ROOM_OPTIONS else ()),
@@ -341,13 +341,14 @@ class _Speaker:
             plan = first_plan(program)
             tail = [_needs_round(program, f"{program} needs a new round ({action['reason_code']}); its first "
                                           f"run is {plan.preset} at {plan.layout}")]
-        if self.base.get("person_saves_tune_at") and (first := calls or tail):
+        unsaved = "person_saves_tune_at" in self.base
+        if unsaved and (first := calls or tail):
             first[0] = {**first[0], "person": SAVE_STARTING_TUNE}
-        if self.base.get("reason") == REASON_SAVED_TUNE_UNAVAILABLE and not self.base.get("person_saves_tune_at"):
+        if self.base.get("reason") == REASON_SAVED_TUNE_UNAVAILABLE and not unsaved:
             words, why = NEXT_CALLS[REASON_SAVED_TUNE_UNAVAILABLE]
             calls.insert(0, {"call": program_call(*words, installed=True), "why": why})
         # A waiting round is the work at hand and is never cut; setup calls are for the next run.
-        return [*calls, *setup, *tail][:MAX_NEXT]
+        return [*calls, *([*tail, *setup] if unsaved else [*setup, *tail])][:MAX_NEXT]
 
 
 def speaker_status(*, detail: bool = False) -> dict[str, Any]:
@@ -356,7 +357,9 @@ def speaker_status(*, detail: bool = False) -> dict[str, Any]:
     identity = read_identity()
     bundles, context_error = _recent(None)
     context_error = context_error or speaker.bank_error
-    setup, mic, geometry = _setup(detail=detail, gated=PURPOSE_SPEAKER in speaker.programs)
+    # Whether an unconfigured speaker takes gated runs is not known yet: a normal one never does.
+    setup, mic, geometry = _setup(detail=detail, gated=PURPOSE_SPEAKER in speaker.programs
+                                  and speaker.topology != CONTRACT_UNCONFIGURED)
     now = time.time()
     # A run lives in the daemon; a bundle still open on disk is a live run or one a restart cut, until no run could
     # still be held open.
