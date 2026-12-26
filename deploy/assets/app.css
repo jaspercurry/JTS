@@ -827,6 +827,15 @@ ol.steps > li { margin-bottom: 8px; line-height: 1.5; }
   .toggle .track::before { transition: none; }
 }
 
+/* Text on the left, a switch on the right. */
+.control-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.control-row > :first-child { min-width: 0; }
+
 .sr-only {
   position: absolute;
   width: 1px;

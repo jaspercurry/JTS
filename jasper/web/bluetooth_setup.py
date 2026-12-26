@@ -202,14 +202,14 @@ def _landing_html(csrf_token: str = "") -> bytes:
 
   <section class="section">
     <div class="info-card">
-      <div class="toggle-row">
+      <div class="control-row toggle-row">
         <div>
           <label class="label" for="sw-power">Bluetooth</label>
           <div class="hint" id="bt-hint">Loading…</div>
         </div>
         {toggle_html("sw-power", disabled=True)}
       </div>
-      <div class="toggle-row">
+      <div class="control-row toggle-row">
         <div>
           <label class="label" for="sw-disc">Pairing mode</label>
           <div class="hint" id="disc-hint">

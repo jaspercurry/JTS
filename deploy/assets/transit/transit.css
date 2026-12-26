@@ -92,16 +92,12 @@
 .no-coverage strong { color: var(--foreground); }
 
 .toggle-row {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
   padding: 0.6rem 0.75rem;
   margin: 0.3rem 0;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
 }
-.toggle-row .toggle-row__text { flex: 1; }
 .toggle-row .name { font-weight: 600; display: block; }
 .toggle-row .meta { color: var(--muted); font-size: 0.8125rem; }
 

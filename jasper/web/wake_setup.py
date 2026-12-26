@@ -119,8 +119,8 @@ def _mic_status_card_html() -> str:
       </div>
     </div>
     <div class="banner banner--warn" id="mic-status-warning" hidden></div>
-    <div class="usb-mic-row is-disabled" id="usb-mic-row">
-      <div class="usb-mic-copy">
+    <div class="control-row usb-mic-row is-disabled" id="usb-mic-row">
+      <div>
         <label class="usb-mic-name" for="usb-mic-toggle">Use JTS as a computer microphone</label>
         <div class="usb-mic-desc">
           Exports a selectable microphone to the same USB connection. This

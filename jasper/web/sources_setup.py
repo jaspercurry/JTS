@@ -63,8 +63,8 @@ def _source_row(
     if unavailable_html:
         notes += unavailable_html
     return f"""
-    <div class="source-row">
-      <div class="source-text">
+    <div class="control-row source-row">
+      <div>
         <div class="source-name"><label for="{input_id}">{name}</label>{actions_html}</div>
         {notes}
       </div>

@@ -97,7 +97,7 @@ function renderCurrent() {
 
   // No lockout warning here: it appears only in the dialog that fires when the user turns the
   // radio off.
-  inner.push(h("div.radio-row", null,
+  inner.push(h("div.control-row.radio-row", null,
     h("div.label", null, "Wi-Fi radio"),
     h("label.toggle", null,
       h("input#radio-toggle", {

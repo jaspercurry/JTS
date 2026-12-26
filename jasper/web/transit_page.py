@@ -435,8 +435,8 @@ def _citibike_card_html(
     # omits name/form.
     checked_attr = " checked" if ebike_only else ""
     ebike_checkbox_html = f"""
-<div class="toggle-row">
-  <span class="toggle-row__text">
+<div class="control-row toggle-row">
+  <span>
     <label class="name" for="ebike-only">Only mention e-bikes in voice answers</label>
     <span class="meta">classic-bike counts are hidden when on</span>
   </span>

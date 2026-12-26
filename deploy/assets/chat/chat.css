@@ -14,15 +14,6 @@
 
 body.stale { opacity: 0.72; }
 
-.chat-setting {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-}
-.chat-setting__main {
-  min-width: 0;
-}
 .chat-setting__label {
   font-family: var(--font-display);
   font-size: 13px;

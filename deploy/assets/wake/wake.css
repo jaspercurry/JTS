@@ -36,19 +36,12 @@
   overflow-wrap: anywhere;
 }
 .usb-mic-row {
-  display: flex;
-  align-items: center;
-  gap: 0.9rem;
   margin-top: 1rem;
   padding-top: 0.9rem;
   border-top: 1px solid var(--border);
 }
 .usb-mic-row.is-disabled {
   opacity: 0.58;
-}
-.usb-mic-copy {
-  min-width: 0;
-  flex: 1;
 }
 .usb-mic-name {
   color: var(--foreground);
