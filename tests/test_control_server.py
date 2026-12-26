@@ -9,6 +9,7 @@ import json
 import logging
 import re
 import signal
+import socket
 import threading
 import time
 from http.server import BaseHTTPRequestHandler
@@ -49,6 +50,7 @@ from tests.control_server_fixtures import (
     _isolate_household_secret,
     _post,
     _post_raw,
+    _record_broker,
     server_with_coordinator,
     server_with_voice_socket,
 )
@@ -122,6 +124,29 @@ def test_a_request_that_no_route_can_take(server_with_coordinator):
     fake.fail_next = True
     status, body = _post(f"{base}/volume/adjust", {"delta_percent": -10})
     assert status == 502 and body["error"]
+
+
+# These take no field, so they never read a body.
+BODYLESS = {
+    "/transport/toggle", "/transport/next", "/transport/previous", "/session/end", "/aec/commission",
+    "/aec/firmware/update", "/system/restart/voice", "/system/restart/audio", "/system/reboot", "/system/poweroff"}
+
+
+@pytest.mark.parametrize(("sent", "length", "code"), [
+    (b'{"enabled": false}', 40, "incomplete_body"), (b'{"muted": tru', 13, "invalid_json"), (b"[]", 2, "non_object")])
+@pytest.mark.parametrize("route", sorted(set(_POST_ROUTES) - BODYLESS))
+def test_a_broken_body_changes_nothing(server_with_coordinator, monkeypatch, tmp_path, route, sent, length, code):
+    """An empty body has a meaning on some routes: it toggles the mute."""
+    base, fake = server_with_coordinator
+    env, kicks = _grouping_test_setup(monkeypatch, tmp_path)
+    broker = _record_broker(monkeypatch)
+    with socket.create_connection(("127.0.0.1", int(base.rsplit(":", 1)[1])), timeout=5) as client:
+        client.sendall(f"POST {route} HTTP/1.0\r\nHost: 127.0.0.1\r\nContent-Length: {length}\r\n\r\n".encode() + sent)
+        client.shutdown(socket.SHUT_WR)
+        answer = client.makefile("rb").read()
+    assert answer.split()[1] == b"400"
+    assert json.loads(answer.split(b"\r\n\r\n", 1)[1])["code"] == code
+    assert (fake.calls, broker, env.exists(), kicks) == ([], [], False, [])
 
 
 @pytest.mark.parametrize(("request_", "status", "lines"), [

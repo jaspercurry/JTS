@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import threading
 import time
 from typing import Any
@@ -195,7 +196,7 @@ class VolumeRoutes(ControlHandlerMixin):
             return
         try:
             delta_pct = int(body["delta_percent"])
-        except (TypeError, ValueError):
+        except (OverflowError, TypeError, ValueError):
             self._send_json(
                 {"error": "delta_percent must be an integer"},
                 status=400,
@@ -233,7 +234,7 @@ class VolumeRoutes(ControlHandlerMixin):
         if "percent" in body:
             try:
                 target_pct = int(body["percent"])
-            except (TypeError, ValueError):
+            except (OverflowError, TypeError, ValueError):
                 self._send_json(
                     {"error": "percent must be an integer"},
                     status=400,
@@ -241,8 +242,11 @@ class VolumeRoutes(ControlHandlerMixin):
                 return
         elif "db" in body:
             try:
-                target_pct = db_to_percent(float(body["db"]))
-            except (TypeError, ValueError):
+                target_db = float(body["db"])
+                if not math.isfinite(target_db):
+                    raise ValueError("not finite")
+                target_pct = db_to_percent(target_db)
+            except (OverflowError, TypeError, ValueError):
                 self._send_json(
                     {"error": "db must be a number"},
                     status=400,

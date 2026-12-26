@@ -21,11 +21,10 @@ from jasper.local_sources.music_sources import MUSIC_SOURCE_SPECS, Source
 from jasper.local_sources.source_intent import request_source_intent, source_intent_enabled
 from ._common import (
     JsonAnswer,
-    JsonBodyError,
     Refused,
     WizardHandler,
     begin_request,
-    read_json_object,
+    json_body,
     send_html_response,
 )
 from .chrome import canonical_page, toggle_html
@@ -33,8 +32,6 @@ from .chrome import canonical_page, toggle_html
 logger = logging.getLogger(__name__)
 
 
-# /set carries only a source key and a boolean.
-_JSON_BODY_LIMIT = 4096
 VALID_SOURCES = tuple(spec.wizard_key for spec in MUSIC_SOURCE_SPECS)
 SOURCE_BY_WIZARD_KEY = {spec.wizard_key: spec.id for spec in MUSIC_SOURCE_SPECS}
 
@@ -174,8 +171,8 @@ def _get_state(_handler: _Handler) -> dict[str, Any]:
         raise Refused(str(e), 502) from e
 
 
-def _post_set(handler: _Handler) -> JsonAnswer:
-    body = handler._read_json()
+@json_body
+def _post_set(handler: _Handler, body: dict[str, Any]) -> JsonAnswer:
     source = str(body.get("source") or "")
     if source not in VALID_SOURCES:
         raise Refused(f"unknown source {source!r}")
@@ -250,12 +247,6 @@ _POST_ROUTES = {"/set": _post_set, "/airplay/reset": _post_reset_airplay}
 class _Handler(WizardHandler):
     get_routes = _GET_ROUTES
     post_routes = _POST_ROUTES
-
-    def _read_json(self) -> dict[str, Any]:
-        try:
-            return read_json_object(self, max_bytes=_JSON_BODY_LIMIT)
-        except JsonBodyError:
-            return {}
 
 
 def _make_handler() -> type[WizardHandler]:

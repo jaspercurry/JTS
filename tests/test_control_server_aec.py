@@ -14,7 +14,6 @@ from tests.control_server_fixtures import (
     _explicit_passive_output_topology,
     _isolate_household_secret,
     _post,
-    _post_raw,
     _record_broker,
     server_with_coordinator,
 )
@@ -24,15 +23,6 @@ _IMPORTED_FIXTURES = (
     _isolate_household_secret,
     server_with_coordinator,
 )
-
-
-def test_json_array_body_is_treated_as_empty_body(server_with_coordinator):
-    base, _ = server_with_coordinator
-
-    status, body = _post_raw(f"{base}/aec/usb-mic", b"[]")
-
-    assert status == 400
-    assert "error" in body
 
 
 @pytest.mark.parametrize(("route", "payload"), [

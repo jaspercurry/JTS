@@ -28,6 +28,7 @@ from jasper.active_speaker.audition import (
     set_compare_state, start_web_audition_holder,
 )
 from jasper.platform.systemd import no_hold
+from jasper.platform.http_json import read_json_object
 from jasper.platform.log_event import log_event
 from jasper.platform.paths import CANONICAL_CAMILLA_CONFIG_DIR
 from jasper.sound.profile import (
@@ -50,7 +51,6 @@ from ._common import (
     begin_request,
     bonded_follower_leader_web_url,
     json_body,
-    read_json_object,
     route_path,
     send_html_response,
 )

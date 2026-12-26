@@ -77,6 +77,7 @@ from ..control.service_restart import (
 )
 from ..identity.identity_state import management_read_allowed, mutating_request_allowed
 from jasper.platform.atomic_io import locked_transform_env_file
+from jasper.platform.http_json import JsonBodyError, read_json_object
 from jasper.platform.log_event import log_event
 from ..grouping import config as grouping_config, effective_role
 from jasper.platform.secret_redaction import redact_secrets
@@ -192,67 +193,6 @@ def close_awaitable(awaitable: Any) -> None:
 # hit on the socket, where a bogus Content-Length must not allocate an unbounded
 # read.
 MAX_FORM_BODY_BYTES = 1024 * 1024
-
-
-class JsonBodyError(ValueError):
-    """Validation failure from :func:`read_json_object`."""
-
-    def __init__(self, code: str, message: str) -> None:
-        super().__init__(message)
-        self.code = code
-
-
-def read_json_object(
-    handler: BaseHTTPRequestHandler,
-    *,
-    max_bytes: int,
-) -> dict[str, Any]:
-    """Read one bounded UTF-8 JSON object from a stdlib request handler.
-
-    Missing and zero Content-Length represent an empty object. A stream
-    ``OSError`` stays distinct from ``JsonBodyError``.
-    """
-    if max_bytes <= 0:
-        raise ValueError("max_bytes must be positive")
-
-    raw_length = handler.headers.get("Content-Length") or "0"
-    try:
-        length = int(raw_length)
-    except (TypeError, ValueError) as exc:
-        raise JsonBodyError(
-            "invalid_content_length",
-            "Content-Length must be an integer",
-        ) from exc
-    if length < 0:
-        raise JsonBodyError(
-            "negative_content_length",
-            "Content-Length must not be negative",
-        )
-    if length > max_bytes:
-        raise JsonBodyError(
-            "body_too_large",
-            f"JSON body exceeds {max_bytes} bytes",
-        )
-    if length == 0:
-        return {}
-
-    raw = handler.rfile.read(length)
-    if len(raw) != length:
-        raise JsonBodyError(
-            "incomplete_body",
-            f"incomplete JSON body: expected {length} bytes, received {len(raw)}",
-        )
-    try:
-        text = raw.decode("utf-8")
-    except UnicodeDecodeError as exc:
-        raise JsonBodyError("invalid_utf8", "JSON body must be valid UTF-8") from exc
-    try:
-        parsed = json.loads(text)
-    except (ValueError, RecursionError) as exc:
-        raise JsonBodyError("invalid_json", "invalid JSON body") from exc
-    if not isinstance(parsed, dict):
-        raise JsonBodyError("non_object", "JSON body must be an object")
-    return parsed
 
 
 _JSON_BODY_ERRORS = {
@@ -684,8 +624,7 @@ def read_guarded(
 
 def json_body(fn: Callable[[Any, dict[str, Any]], Any]) -> Callable[[Any], Any]:
     """Wrap a JSON route body for a route table. The handler's `_read_json()`
-    refuses a bad body; a wizard may instead coerce it to {} (wifi_setup,
-    sources_setup)."""
+    refuses a bad body."""
     @functools.wraps(fn)
     def route(handler: Any) -> Any:
         return fn(handler, handler._read_json())

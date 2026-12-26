@@ -78,7 +78,7 @@ def _parse_grouping_optional_fields(
             continue
         try:
             parsed[key] = caster(body[key])
-        except (TypeError, ValueError):
+        except (OverflowError, TypeError, ValueError):
             return None, error
 
     return _GroupingOptionalFields(
@@ -196,7 +196,10 @@ class GroupingRoutes(ControlHandlerMixin):
         # Another speaker's /sound/pair/ page POSTs here to form a bond, authenticated
         # by the household credential (server._guard_household_credential).
         body = self._read_json()
-        enabled = bool(body.get("enabled"))
+        enabled = body.get("enabled")
+        if not isinstance(enabled, bool):
+            self._send_json({"error": "enabled must be a boolean"}, status=400)
+            return
         role = str(body.get("role", "")).strip()
         channel = str(body.get("channel", "")).strip()
         bond_id = str(body.get("bond_id", "")).strip()

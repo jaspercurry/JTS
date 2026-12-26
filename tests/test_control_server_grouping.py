@@ -125,6 +125,8 @@ def test_a_speaker_that_is_not_set_up_can_leave_a_bond_but_not_join_one(box):
 
 
 @pytest.mark.parametrize("body", [
+    # Nothing may stand for "leave the bond" but a plain false.
+    {}, {**LEADER, "enabled": "yes"},
     {**LEADER, "role": "boss"},
     {**FOLLOWER, "leader_addr": ""},
     {**LEADER, "left_delay_ms": -0.1},
@@ -135,7 +137,7 @@ def test_a_speaker_that_is_not_set_up_can_leave_a_bond_but_not_join_one(box):
     {**LEADER, "peer_addr": "8.8.8.8"},
     {**LEADER, "roster": [{"addr": "8.8.8.8", "name": "x", "channel": "right"}]},
     {"enabled": False, "roster": [{"addr": "8.8.8.8", "name": "x", "channel": "right"}]},
-], ids=["role", "no-leader", "delay", "gain", "peer", "roster", "roster-on-leave"])
+], ids=["no-enabled", "enabled-text", "role", "no-leader", "delay", "gain", "peer", "roster", "roster-on-leave"])
 def test_a_request_that_the_config_rules_refuse_changes_nothing(box, body):
     status, answer = box.set(body)
     assert status == 400 and answer["error"]
@@ -145,6 +147,7 @@ def test_a_request_that_the_config_rules_refuse_changes_nothing(box, body):
 @pytest.mark.parametrize(("field", "value", "message"), [
     ("trim_db", "loud", "trim_db must be a number"),
     ("client_latency_ms", "soon", "client_latency_ms must be an integer"),
+    ("client_latency_ms", float("inf"), "client_latency_ms must be an integer"),
     ("left_delay_ms", {}, "left_delay_ms must be a number"),
     ("right_delay_ms", None, "right_delay_ms must be a number"),
     ("roster", "nope", "roster must be a list"),

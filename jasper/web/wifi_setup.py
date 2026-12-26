@@ -11,15 +11,12 @@ from typing import Any
 from jasper.net import wifi
 from jasper.platform.log_event import log_event
 from ._common import (
-    JsonAnswer, JsonBodyError, Refused, RouteFn, WizardHandler, begin_request,
-    json_body, read_json_object, send_html_response,
+    JsonAnswer, Refused, RouteFn, WizardHandler, begin_request, json_body,
+    send_html_response,
 )
 from .chrome import canonical_page
 
 logger = logging.getLogger(__name__)
-
-# Direct-socket request ceiling; nginx has its own body limit.
-_JSON_BODY_LIMIT = 100_000
 
 
 def _landing_html(csrf_token: str = "") -> bytes:
@@ -158,6 +155,8 @@ def _post_radio(handler: _Handler, body: dict[str, Any]) -> JsonAnswer:
 def _run_action(handler: _Handler, route: RouteFn, path: str) -> JsonAnswer:
     try:
         return route(handler)
+    except Refused:
+        raise
     except Exception as e:  # noqa: BLE001
         log_event(
             logger,
@@ -184,12 +183,8 @@ class _Handler(WizardHandler):
     get_routes = _GET_ROUTES
     post_routes = _POST_ROUTES
     post_run = _run_action
-
-    def _read_json(self) -> dict[str, Any]:
-        try:
-            return read_json_object(self, max_bytes=_JSON_BODY_LIMIT)
-        except (JsonBodyError, OSError):
-            return {}
+    # Direct-socket request ceiling; nginx has its own body limit.
+    max_json_bytes = 100_000
 
 
 def _make_handler() -> type[WizardHandler]:

@@ -13,6 +13,7 @@ from io import BytesIO
 
 import pytest
 
+from jasper.platform import http_json
 from jasper.platform.env_file import read_env_file
 from jasper.web import _common, chrome
 
@@ -72,7 +73,7 @@ def test_read_json_object_accepts_empty_or_valid_object(
     content_length: str | None,
     expected: dict,
 ):
-    assert _common.read_json_object(
+    assert http_json.read_json_object(
         _json_request(body, content_length=content_length),
         max_bytes=64,
     ) == expected
@@ -99,8 +100,8 @@ def test_read_json_object_rejects_invalid_body_with_structured_error(
     content_length: str,
     code: str,
 ):
-    with pytest.raises(_common.JsonBodyError) as exc_info:
-        _common.read_json_object(
+    with pytest.raises(http_json.JsonBodyError) as exc_info:
+        http_json.read_json_object(
             _json_request(body, content_length=content_length),
             max_bytes=64,
         )
@@ -114,8 +115,8 @@ def test_read_json_object_rejects_oversize_before_reading():
 
     handler = _json_request(content_length="65")
     handler.rfile = Unreadable()
-    with pytest.raises(_common.JsonBodyError) as exc_info:
-        _common.read_json_object(handler, max_bytes=64)
+    with pytest.raises(http_json.JsonBodyError) as exc_info:
+        http_json.read_json_object(handler, max_bytes=64)
     assert exc_info.value.code == "body_too_large"
 
 
@@ -127,7 +128,7 @@ def test_read_json_object_leaves_stream_oserror_distinct():
     handler = _json_request(content_length="1")
     handler.rfile = BrokenReader()
     with pytest.raises(OSError, match="socket reset"):
-        _common.read_json_object(handler, max_bytes=64)
+        http_json.read_json_object(handler, max_bytes=64)
 
 
 @pytest.mark.parametrize("failure", [ValueError(), RecursionError()])
@@ -135,9 +136,9 @@ def test_read_json_object_maps_decoder_failure(monkeypatch, failure):
     def fail_decode(_text: str):
         raise failure
 
-    monkeypatch.setattr(_common.json, "loads", fail_decode)
-    with pytest.raises(_common.JsonBodyError) as exc_info:
-        _common.read_json_object(
+    monkeypatch.setattr(http_json.json, "loads", fail_decode)
+    with pytest.raises(http_json.JsonBodyError) as exc_info:
+        http_json.read_json_object(
             _json_request(b"{}", content_length="2"),
             max_bytes=64,
         )
@@ -150,7 +151,7 @@ def test_read_json_object_maps_decoder_failure(monkeypatch, failure):
 
 def test_read_json_object_requires_positive_cap():
     with pytest.raises(ValueError, match="max_bytes must be positive"):
-        _common.read_json_object(_json_request(), max_bytes=0)
+        http_json.read_json_object(_json_request(), max_bytes=0)
 
 
 def test_read_request_cookies_handles_no_header():

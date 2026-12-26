@@ -24,6 +24,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import TYPE_CHECKING, Any, Callable
 
+from jasper.platform.http_json import JsonBodyError, read_json_object
 from jasper.platform.log_event import log_event
 from jasper.platform import flight_recorder
 from jasper.platform.logging_setup import configure_logging
@@ -300,19 +301,7 @@ class _ControlHandler(
         self.wfile.write(body)
 
     def _read_json(self) -> dict[str, Any]:
-        """The JSON object body; empty/malformed/non-object => {}. The
-        mutating-request guard has already validated Content-Length."""
-        length = int(self.headers.get("Content-Length") or "0")
-        if length < 0 or length > CONTROL_MAX_POST_BYTES:
-            raise ValueError("invalid body length")
-        if not length:
-            return {}
-        raw = self.rfile.read(length)
-        try:
-            payload = json.loads(raw.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError):
-            return {}
-        return payload if isinstance(payload, dict) else {}
+        return read_json_object(self, max_bytes=CONTROL_MAX_POST_BYTES)
 
     def _voice_cmd_or_error(
         self,
@@ -503,7 +492,10 @@ class _ControlHandler(
             self.send_error(HTTPStatus.NOT_FOUND)
             return
         handler_name, _requires = route
-        getattr(self, handler_name)()
+        try:
+            getattr(self, handler_name)()
+        except JsonBodyError as e:
+            self._send_json({"error": str(e), "code": e.code}, status=400)
 
     def _guard_household_credential(self) -> bool:
         """On a paired speaker, /grouping/set needs the household credential.

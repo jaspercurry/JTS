@@ -27,6 +27,7 @@ from tests.control_server_fixtures import (
     _get,
     _isolate_household_secret,
     _post,
+    _post_raw,
     server_with_coordinator,
 )
 
@@ -177,6 +178,18 @@ def test_volume_set_clamps(server_with_coordinator):
     status, body = _post(f"{base}/volume/set", {"percent": 200})
     assert status == 200
     assert body["percent"] == 100
+
+
+@pytest.mark.parametrize(("route", "body"), [
+    ("/volume/set", b'{"percent": Infinity}'),
+    ("/volume/set", b'{"db": Infinity}'),
+    ("/volume/set", b'{"db": 1e999}'),
+    ("/volume/adjust", b'{"delta_percent": Infinity}'),
+])
+def test_a_level_that_is_not_finite_changes_nothing(server_with_coordinator, route, body):
+    base, fake = server_with_coordinator
+    assert _post_raw(f"{base}{route}", body)[0] == 400
+    assert fake.calls == []
 
 
 def test_adjust_missing_field_400(server_with_coordinator):
