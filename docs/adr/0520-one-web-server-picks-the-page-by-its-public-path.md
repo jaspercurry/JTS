@@ -21,9 +21,9 @@
      guards, methods, logger and socket timeout then apply as if it were alone. This is safe because each
      answer is HTTP/1.0 and closes its connection: a second request would skip the host.
   5. The install publishes the nginx routes directly after the Python code, because the two share the paths.
-- **Consequences:** A new page is one row in `PAGES` and one row in the site map. An address that differs
-  only by its missing last slash gets its 301 from jasper-web, and an unknown name under `/assistant/` now
-  starts the process to get its 404. An nginx conf that `nginx -t` rejects now stops the install before the
-  units restart. jasper-correction-web on 127.0.0.1:8770 stays its own process. Rejected: a second
-  allow-list of page names in nginx, which is one more table to keep equal; and the first listener that
-  systemd passes, because an install changes the code before the unit.
+- **Consequences:** A new page is one row in `PAGES` and one row in the site map. A page without an nginx
+  block or redirect of its own now gets the 301 for its missing last slash from jasper-web, and an unknown
+  name under `/assistant/` gets its 404 there; both start the process. An nginx conf that `nginx -t` rejects
+  now stops the install before the units restart. jasper-correction-web on 127.0.0.1:8770 stays its own
+  process. Rejected: a second allow-list of page names in nginx, which is one more table to keep equal; and
+  the first listener that systemd passes, because an install changes the code before the unit.
