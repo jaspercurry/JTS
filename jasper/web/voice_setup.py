@@ -31,6 +31,7 @@ from jasper.voice.catalog import (
     default_model_id,
     default_voice_id,
     provider_by_id,
+    provider_label,
 )
 from jasper.voice.provider_state import (
     KEYS_FILE,
@@ -118,10 +119,6 @@ def _write_split(
 ) -> None:
     _write_half(cfg, before, after, secret=True, **refusal)
     _write_half(cfg, before, after, secret=False, **refusal)
-
-
-def _provider_label(provider_id: str) -> str:
-    return next((p.label for p in PROVIDERS if p.id == provider_id), provider_id)
 
 
 def _seed_config_from_state(state: dict[str, str]) -> SimpleNamespace:
@@ -297,14 +294,14 @@ def _make_handler(overrides: Mapping[str, Any] | None = None) -> type[WizardHand
     @form_guarded
     def _post_save(handler: BaseHTTPRequestHandler, form: dict[str, str]) -> Flash:
         new = _save_provider_state(handler, form)
-        label = _provider_label(new["JASPER_VOICE_PROVIDER"])
+        label = provider_label(new["JASPER_VOICE_PROVIDER"])
         return Flash(f"Saved {label}.", restart=restart_voice_daemon().outcome)
 
     @form_guarded
     def _post_save_test(handler: BaseHTTPRequestHandler, form: dict[str, str]) -> Flash:
         new = _save_provider_state(handler, form)
         active = new.get("JASPER_VOICE_PROVIDER", "")
-        label = _provider_label(active)
+        label = provider_label(active)
         profile = None
         seed_error = ""
         try:
@@ -375,7 +372,7 @@ def _make_handler(overrides: Mapping[str, Any] | None = None) -> type[WizardHand
             provider=pid,
             client=handler.address_string(),
         )
-        return Flash(f"Cleared {_provider_label(pid)} credentials.", to=back, restart=outcome)
+        return Flash(f"Cleared {provider_label(pid)} credentials.", to=back, restart=outcome)
 
     @form_guarded
     def _post_refresh_models(
