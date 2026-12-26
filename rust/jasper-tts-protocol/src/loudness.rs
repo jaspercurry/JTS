@@ -873,24 +873,32 @@ mod tests {
         assert!(loudness.held_content.is_some());
     }
 
+    /// Speech sits 1.5 LU above the program, or above the last program at the volume of
+    /// now, and nothing but the curve decides after that.
     #[test]
     fn reference_priority_is_live_then_held_content_then_the_quiet_room() {
         let mut loudness = AssistantLoudness::new(MixStage::PreDsp);
         loudness.update_volume_context(volume_context(-30.0, -30.0, -41.0, 1));
         loudness.observe_content_period(&stereo_sine(0.08, (SAMPLE_RATE as usize) * 3));
-        let half_second = vec![0i16; (SAMPLE_RATE as usize) / 2 * (CHANNELS as usize)];
-        let decide = |loudness: &mut AssistantLoudness| {
-            prepare(loudness, -41.0, None);
-            loudness.decide_gain(None).reference_kind
-        };
-        assert_eq!(decide(&mut loudness), ReferenceKind::LiveContent);
+        let program_lufs = loudness.content.short_lufs().unwrap();
+        let live = loudness.decide_gain(None);
+        assert_eq!(live.reference_kind, ReferenceKind::LiveContent);
+        assert_eq!(live.target_lufs, program_lufs + 1.5);
 
+        let half_second = vec![0i16; (SAMPLE_RATE as usize) / 2 * (CHANNELS as usize)];
         loudness.observe_content_period(&half_second);
-        assert_eq!(decide(&mut loudness), ReferenceKind::HeldContent);
+        loudness.update_volume_context(volume_context(-24.0, -20.0, -38.0, 2));
+        let held = loudness.decide_gain(None);
+        assert_eq!(held.reference_kind, ReferenceKind::HeldContent);
+        let speaker_lufs = program_lufs - 30.0 + 6.0 + 1.5;
+        assert!((held.target_speaker_lufs.unwrap() - speaker_lufs).abs() < 0.001);
+        assert!((held.target_lufs - (speaker_lufs + 20.0)).abs() < 0.001);
 
         loudness.content_silence_frames = HELD_CONTENT_TTL_FRAMES;
         loudness.observe_content_period(&half_second);
-        assert_eq!(decide(&mut loudness), ReferenceKind::QuietRoom);
+        let quiet = loudness.decide_gain(None);
+        assert_eq!(quiet.reference_kind, ReferenceKind::QuietRoom);
+        assert_eq!(quiet.target_speaker_lufs, Some(-38.0));
     }
 
     #[test]

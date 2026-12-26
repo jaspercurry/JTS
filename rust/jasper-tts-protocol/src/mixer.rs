@@ -845,27 +845,6 @@ mod tests {
     }
 
     #[test]
-    fn tts_mixer_uses_loudness_for_implicit_segment_and_mixes_period() {
-        let mut h = Harness::new();
-        h.send(TtsCommand::AudioWide(vec![
-            10_000 << 16,
-            -10_000 << 16,
-            10_000 << 16,
-            -10_000 << 16,
-        ]));
-
-        assert!(h.mixer.prepare_period());
-        let sum = h.mix(2);
-
-        // Quiet-room speech: the music-relative assistant offset does not apply.
-        let expected = apply_gain(widen_i16_to_i32(10_000), gain_db_to_linear(-17.0)) as i64;
-        assert_eq!(sum, vec![expected, -expected, expected, -expected]);
-        assert_eq!(h.status("pending_frames"), 0);
-        assert_eq!(h.status("max_pending_frames"), 2);
-        assert!(h.loudness().decision.is_some());
-    }
-
-    #[test]
     fn segment_driven_auto_duck_is_light_for_cues_but_full_for_speech() {
         for (explicit, kind, ended, expected_db) in [
             // Standalone mute/unmute sparkle.
@@ -1357,6 +1336,9 @@ mod tests {
             sum[0],
             apply_gain(widen_i16_to_i32(10_000), gain_db_to_linear(-17.0)) as i64,
         );
+        assert_eq!(h.status("pending_frames"), 0);
+        assert_eq!(h.status("max_pending_frames"), 2);
+        assert!(h.loudness().decision.is_some());
     }
 
     #[test]
