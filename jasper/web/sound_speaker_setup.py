@@ -56,7 +56,7 @@ DRIVER_STYLES = (
     ("amt_tweeter", "AMT tweeter"), ("ribbon_tweeter", "Ribbon tweeter"),
     ("planar_tweeter", "Planar tweeter"), ("supertweeter", "Supertweeter"),
 )
-#: Every field of the declared rig, in the units of ``jasper-declare-geometry``. The rig stores metres.
+#: Every field of the declared rig, in the units of ``jts-tune setup geometry``. The rig stores metres.
 GEOMETRY_FIELDS = {
     "speaker_height_m": "Speaker height (m)",
     "mic_height_m": "Microphone height (m)",
