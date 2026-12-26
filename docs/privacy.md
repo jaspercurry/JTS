@@ -48,10 +48,11 @@ provider).
 ### Install time only
 
 The installer downloads Debian packages with `apt`, Python packages from
-PyPI, pinned release archives from GitHub (checked by SHA-256), and the wake
-word models. The web pages load no scripts, fonts or images from other sites.
-The installer masks the distribution's daily `apt` timers, so the speaker
-does not update itself in the background.
+PyPI, Rust crates from crates.io (checked by the lock file), pinned release
+archives from GitHub (checked by SHA-256), and the wake word models. The web
+pages load no scripts, fonts or images from other sites. The installer masks
+the distribution's daily `apt` timers, so the speaker does not update itself
+in the background.
 
 ### Laptop and operator tools
 
@@ -179,8 +180,8 @@ change voice, wake, or cloud-provider routing.
 
 Voice-assistant pause also does not cover every operator-initiated measurement
 path. Room correction and active-speaker sweep flows are explicit
-setup/calibration actions that use the browser or measurement mic after the
-operator starts them.
+setup/calibration actions that use the measurement mic after the operator
+starts them.
 
 ## Trust Boundary
 

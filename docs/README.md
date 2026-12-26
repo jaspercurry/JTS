@@ -7,7 +7,7 @@ state are authoritative when prose conflicts with either.
 
 - [Project overview and architecture](../README.md)
 - [Quick start](quickstart.md)
-- [Full hardware bring-up](bringup.md)
+- [Optional setup and troubleshooting](bringup.md)
 - [Roadmap](../PLAN.md)
 - [Contribution guide](../.github/CONTRIBUTING.md)
 - [Security policy](../SECURITY.md) and [privacy policy](privacy.md)
