@@ -41,8 +41,8 @@ export function buildPage(root, handlers, opts = {}) {
   errorDetails.hidden = true;
 
   capture.body.append(
-    h("div.chat-setting", null,
-      h("div.chat-setting__main", null,
+    h("div.control-row", null,
+      h("div", null,
         h("div.chat-setting__label", null, "Conversation capture"),
         captureStatus),
       h("label.toggle", null,

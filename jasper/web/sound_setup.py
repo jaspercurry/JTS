@@ -105,7 +105,7 @@ _VIEW_BODY = """
   <div class="status-line" id="status" role="status" aria-live="polite"></div>
 """
 _EQ_TABS = (
-    '<div><div class="segmented" role="tablist" aria-label="Sound source">'
+    '<div><div class="segmented" role="group" aria-label="Sound source">'
     '<button class="segmented__btn" id="tab-off" data-view="off" aria-pressed="true">Off</button>'
     '<button class="segmented__btn" id="tab-saved" data-view="saved" aria-pressed="false">Saved</button>'
     '<button class="segmented__btn" id="tab-draft" data-view="draft" aria-pressed="false">Draft</button>'

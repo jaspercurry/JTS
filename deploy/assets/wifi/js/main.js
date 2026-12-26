@@ -97,7 +97,7 @@ function renderCurrent() {
 
   // No lockout warning here: it appears only in the dialog that fires when the user turns the
   // radio off.
-  inner.push(h("div.radio-row", null,
+  inner.push(h("div.control-row.radio-row", null,
     h("div.label", null, "Wi-Fi radio"),
     h("label.toggle", null,
       h("input#radio-toggle", {
@@ -159,11 +159,11 @@ function renderScanHealth() {
       msg += 'The scan command did not complete cleanly.';
     }
     msg += ' Join by name still works and keeps rollback enabled.';
-    box.replaceChildren(h("div.scan-note.warn", null, msg));
+    box.replaceChildren(h("div.banner.banner--warn", null, msg));
     return;
   }
   if (scanHealth.suspect || debug.onlyCurrentNetwork) {
-    box.replaceChildren(h("div.scan-note", null,
+    box.replaceChildren(h("div.banner.banner--info", null,
       "Scan only found the current network. Join by name is available below."));
   }
 }
@@ -248,12 +248,12 @@ async function rescan() {
 
 function connectRiskWarningEl() {
   if (state.lockoutRisk === 'high' && state.current) {
-    return h("div.warn", null,
+    return h("div.banner.banner--warn", null,
       h("span.lead", null, "⚠ Lockout risk:"),
       ` You're reaching this page over Wi-Fi and the Pi has no Ethernet fallback. If the new network fails, the Pi will try to reconnect to ${state.current.ssid} automatically. The full switch and recovery attempt can take up to 3 minutes. If that also fails you'll need physical access to recover.`);
   }
   if (state.current) {
-    return h("div.warn", null,
+    return h("div.banner.banner--warn", null,
       `Switching from ${state.current.ssid}. Connection will drop briefly — page will reload.`);
   }
   return null;
@@ -261,7 +261,7 @@ function connectRiskWarningEl() {
 
 function errorPanel(message, action, dataAttr, dataValue) {
   return h("div.panel", null,
-    h("div.result.err", null, message),
+    h("div.banner.banner--danger", null, message),
     h("div.btns", null,
       h("button.btn.btn--ghost", { "data-action": action, [dataAttr]: dataValue },
         "Dismiss")));
@@ -363,7 +363,7 @@ async function submitConnect(ssid, secured) {
     const data = await r.json();
     if (r.ok && data.ok) {
       slot.replaceChildren(h("div.panel", null,
-        h("div.result.ok", null, `✓ ${data.message || 'Connected'}`)));
+        h("div.banner.banner--ok", null, `✓ ${data.message || 'Connected'}`)));
       setTimeout(fetchState, 500);
       setTimeout(function() {
         slot.dataset.locked = '';
@@ -420,16 +420,16 @@ async function submitManualConnect() {
     });
     const data = await r.json();
     if (r.ok && data.ok) {
-      result.replaceChildren(h("div.result.ok", null, `✓ ${data.message || 'Connected'}`));
+      result.replaceChildren(h("div.banner.banner--ok", null, `✓ ${data.message || 'Connected'}`));
       setTimeout(fetchState, 500);
       rescan();
     } else {
-      result.replaceChildren(h("div.result.err", null,
+      result.replaceChildren(h("div.banner.banner--danger", null,
         data.message || data.error || 'Connection failed'));
       setTimeout(fetchState, 500);
     }
   } catch (e) {
-    result.replaceChildren(h("div.result.err", null,
+    result.replaceChildren(h("div.banner.banner--danger", null,
       "Network error talking to the Wi-Fi backend."));
   } finally {
     if (btn) btn.disabled = false;
@@ -451,7 +451,7 @@ function openForget(name, keepOpen) {
   const profile = (state.saved || []).find(p => p.name === name);
   const displayName = (profile && profile.ssid) || name;
   const extra = isCurrent
-    ? h("div.warn.kill", null,
+    ? h("div.banner.banner--danger", null,
         "⚠ This is the network the Pi is currently using. Forgetting it will disconnect Wi-Fi."
         + (state.hasEthernet
           ? " (Ethernet is connected so the Pi stays reachable.)"
@@ -490,7 +490,7 @@ async function submitForget(name) {
     const data = await r.json();
     if (r.ok && data.ok) {
       slot.replaceChildren(h("div.panel", null,
-        h("div.result.ok", null, `✓ ${data.message || 'Forgotten'}`)));
+        h("div.banner.banner--ok", null, `✓ ${data.message || 'Forgotten'}`)));
       setTimeout(function() {
         slot.dataset.locked = '';
         openSavedName = null;

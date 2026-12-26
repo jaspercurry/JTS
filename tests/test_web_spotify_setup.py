@@ -103,6 +103,7 @@ def test_management_page_links_to_spotify_tool_pack():
         CSRF,
     ).decode()
     assert 'href="/assistant/tools/pack/spotify/"' in out
+    assert_canonical_page(out)
     assert "Manage Spotify tool prompts" in out
 
 
@@ -159,7 +160,6 @@ def test_manual_prewarn_page_is_canonical():
         CSRF,
     ).decode()
     assert_canonical_page(out)
-    assert "prewarn" in out
     assert 'name="csrf_token"' in out
     assert "https://accounts.spotify.com/authorize?x=1" in out
 

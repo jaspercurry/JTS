@@ -502,7 +502,7 @@ import {
     if (eqEditor.naming) {
       var isRename = eqEditor.nameMode === 'rename';
       return '<div class="naming-card">' +
-        '<label class="eyebrow">' + (isRename ? 'Rename profile' : 'Name your profile') + '</label>' +
+        '<label class="eyebrow" for="name-input">' + (isRename ? 'Rename profile' : 'Name your profile') + '</label>' +
         '<input type="text" id="name-input" maxlength="48" autocomplete="off" value="' + escapeHtml(eqEditor.nameDraft) + '">' +
         '<div class="form-actions">' +
           '<button type="button" class="btn btn--primary" data-act="finalize-name">' +

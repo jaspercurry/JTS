@@ -145,9 +145,14 @@ svg { display: block; }
 @media (min-width: 768px) {
   .page { padding: 3rem 2.5rem 6rem; }
 }
+/* The space between the blocks of a page, and of a form on it. A page block can set its
+   own space with one class. A form block and a .form-actions row cannot: their rules
+   are stronger. */
+.page > * + *,
+.page > .form-actions,
+.page > form > :not([type="hidden"]) ~ * { margin-top: 16px; }
 
 .eyebrow {
-  margin: 0;
   color: var(--muted);
   font-family: var(--font-display);
   font-size: 11px;
@@ -199,12 +204,16 @@ svg { display: block; }
 .segmented::-webkit-scrollbar { display: none; }
 .segmented__btn {
   flex: 1 0 auto;
-  padding: 8px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 40px;
+  padding: 0 12px;
   border-radius: var(--radius-sm);
   color: var(--muted-foreground);
   font-size: 12px;
   font-weight: 500;
-  text-align: center;
   cursor: pointer;
   transition: background-color 150ms ease, color 150ms ease;
 }
@@ -222,6 +231,7 @@ svg { display: block; }
   align-items: center;
   justify-content: center;
   gap: 8px;
+  min-height: 40px;
   padding: 10px 16px;
   border-radius: var(--radius-sm);
   font-family: var(--font-display);
@@ -500,6 +510,7 @@ svg { display: block; }
   display: flex;
   flex-direction: column;
   gap: 2.5rem;
+  margin-top: 0;
   padding-top: 1.5rem;
 }
 .group-title {
@@ -683,17 +694,13 @@ svg { display: block; }
   text-transform: uppercase;
   color: var(--muted);
 }
-/* Enumerated text-ish types + select + textarea, so checkboxes and radios are not
-   restyled (the `.toggle` checkbox below is visually hidden and must keep its native
-   box model). */
-.field input[type="text"],
-.field input[type="email"],
-.field input[type="password"],
-.field input[type="number"],
-.field input[type="search"],
-.field input[type="url"],
-.field select,
-.field textarea {
+/* Every text field, list and text area. iOS zooms the page into a field with text
+   under 16px. The types are listed so that checkboxes, radios and ranges keep their own
+   box. */
+input:where([type="text"], [type="email"], [type="password"], [type="number"],
+            [type="search"], [type="url"], [type="date"]),
+select,
+textarea {
   width: 100%;
   padding: 10px 12px;
   border-radius: var(--radius-sm);
@@ -701,22 +708,15 @@ svg { display: block; }
   background: var(--card);
   color: var(--text);
   font-family: var(--font-sans);
-  font-size: 14px;
-  transition: border-color 150ms ease, box-shadow 150ms ease;
+  font-size: 16px;
+  font-weight: 400;
+  transition: border-color 150ms ease;
 }
-.field input:hover,
-.field select:hover,
-.field textarea:hover { border-color: var(--foreground-020); }
-.field input:focus,
-.field select:focus,
-.field textarea:focus {
-  outline: none;
-  border-color: var(--primary);
-}
-.field input:disabled,
-.field select:disabled,
-.field textarea:disabled { opacity: 0.6; cursor: not-allowed; }
-.field textarea { min-height: 5rem; resize: vertical; }
+input:hover, select:hover, textarea:hover { border-color: var(--foreground-020); }
+input:focus, select:focus, textarea:focus { border-color: var(--primary); }
+select { text-overflow: ellipsis; }
+select:disabled { opacity: 0.6; cursor: not-allowed; }
+textarea { min-height: 5rem; resize: vertical; }
 .form-actions {
   display: flex;
   flex-wrap: wrap;
@@ -737,13 +737,7 @@ ol.steps > li { margin-bottom: 8px; line-height: 1.5; }
 .copy-row { display: flex; gap: 8px; align-items: stretch; flex-wrap: wrap; }
 .copy-row input {
   flex: 1 1 14em; min-width: 0;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  color: var(--foreground);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 13px;
 }
 /* One line of live status text: <p class="status-line" role="status"
    aria-live="polite">…</p>. --boot is the placeholder a client-rendered page shows
@@ -768,8 +762,10 @@ ol.steps > li { margin-bottom: 8px; line-height: 1.5; }
   background: color-mix(in oklab, var(--tone, var(--status-idle)) 14%, transparent);
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--tone, var(--status-idle)) 45%, transparent);
 }
+.banner > * + * { margin-top: 8px; }
 .banner--ok { --tone: var(--status-ok); }
 .banner--info { --tone: var(--status-idle); }
+.banner--warn { --tone: var(--status-warn); }
 .banner--danger { --tone: var(--status-danger); }
 
 /* The markup is toggle_html()'s. The native checkbox carries the state (keyboard and
@@ -820,6 +816,15 @@ ol.steps > li { margin-bottom: 8px; line-height: 1.5; }
   .toggle .track,
   .toggle .track::before { transition: none; }
 }
+
+/* Text on the left, a switch on the right. */
+.control-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.control-row > :first-child { min-width: 0; }
 
 .sr-only {
   position: absolute;

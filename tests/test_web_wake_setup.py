@@ -17,6 +17,7 @@ import pytest
 
 from jasper.web import _common, chrome, wake_setup
 from jasper.control.service_restart import RestartOutcome
+from tests._web_test_helpers import assert_canonical_page
 
 
 def _bundled_entry():
@@ -58,17 +59,13 @@ def _render(state=None, *, status_msg=""):
     ).decode()
 
 
-def test_render_links_canonical_stylesheet():
-    assert "/assets/app.css" in _render()
-
-
 def test_render_links_page_css():
     assert "/assets/wake/wake.css" in _render()
 
 
 def test_render_emits_app_header():
     html = _render()
-    assert 'class="app-header"' in html
+    assert_canonical_page(html)
     assert 'class="app-header__title"' in html
     # Back affordance to the Assistant hub, using the shared icon sprite.
     assert "#icon-back" in html

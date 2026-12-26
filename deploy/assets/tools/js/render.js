@@ -258,7 +258,7 @@ function toolRow(tool) {
     '<p class="prompt-editor__warning">Advanced: prompt overrides change model behavior and can weaken safety guidance.</p>' +
     '<pre class="prompt-view">' +
     escapeHtml(prompt) + "</pre>" +
-    '<textarea class="prompt-edit" hidden>' + escapeHtml(prompt) + "</textarea>" +
+    '<textarea class="prompt-edit" aria-label="Prompt" hidden>' + escapeHtml(prompt) + "</textarea>" +
     "</div>" +
     '<h4 class="tool-section-title">Input schema</h4>' +
     '<pre class="tool-schema">' + schemaBlock(tool) + "</pre>" +

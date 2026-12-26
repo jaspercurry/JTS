@@ -1,11 +1,9 @@
 /* /spotify/ — page-specific styles. */
 
-.page > * + * { margin-top: 18px; }
 .page h2 {
   font-family: var(--font-display);
   font-size: 17px;
   font-weight: 600;
-  margin: 4px 0 0;
 }
 .page h3 {
   font-family: var(--font-display);
@@ -14,7 +12,7 @@
   margin: 12px 0 4px;
   color: var(--foreground);
 }
-.page p { margin: 0; line-height: 1.55; }
+.page p { line-height: 1.55; }
 
 .advanced-note { --tone: var(--status-ok); }
 .advanced-note a { color: var(--primary); font-weight: 600; }
@@ -85,15 +83,7 @@
 .account-actions { display: flex; gap: 8px; margin: 12px 0; flex-wrap: wrap; }
 .account-actions form { margin: 0; }
 
-.relink-notice {
-  --tone: var(--status-danger);
-  background: color-mix(in oklab, var(--tone) 10%, transparent);
-  border: 1px solid color-mix(in oklab, var(--tone) 30%, transparent);
-  border-radius: var(--radius-md);
-  padding: 12px 14px;
-  margin-bottom: 12px;
-}
-.relink-notice p { margin: 0 0 10px; }
+.account .banner { margin: 12px 0; }
 
 .pl-list { list-style: none; padding: 0; margin: 4px 0 8px; }
 .pl-list li {
@@ -122,13 +112,7 @@
 .pl-add[hidden] { display: none !important; }
 .pl-add .pl-input {
   flex: 1 1 240px; min-width: 0;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  color: var(--foreground);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 13px;
 }
 .pl-preview {
   flex-basis: 100%;
@@ -139,31 +123,7 @@
 .pl-preview.success { color: var(--status-ok); font-weight: 600; }
 .pl-preview.error { color: var(--status-danger); }
 
-/* Manual-mode pre-warn callout (after /start in manual mode). */
-.prewarn {
-  --tone: var(--status-warn);
-  background: color-mix(in oklab, var(--tone) 10%, transparent);
-  border: 1px solid color-mix(in oklab, var(--tone) 30%, transparent);
-  border-radius: var(--radius-md);
-  padding: 12px 14px;
-}
-.prewarn h3 { margin-top: 0; }
-.prewarn ol { padding-left: 1.3em; margin: 8px 0 0; }
-.prewarn ol > li { margin-bottom: 6px; line-height: 1.5; }
-
-/* Paste-the-callback-URL textarea (manual mode + bounce fallback). */
-.paste {
-  width: 100%;
-  min-height: 5em;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  box-sizing: border-box;
-  background: var(--surface);
-  color: var(--foreground);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 13px;
-}
+.banner h3 { margin-top: 0; }
 
 .credchip {
   display: inline-block;

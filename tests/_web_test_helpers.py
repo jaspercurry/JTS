@@ -12,6 +12,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from email.message import Message
+from html.parser import HTMLParser
 from io import BytesIO
 from typing import Any
 
@@ -205,14 +206,51 @@ def json_post_with_csrf(
     )
 
 
+class _FieldNames(HTMLParser):
+    """Collects each form field, and the label text that names it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.fields: list[tuple[dict[str, str | None], str]] = []
+        self.label_text: dict[str, str] = {}
+        self._label = ""
+
+    def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        if tag == "label":
+            self._label = attributes.get("for") or f"label at {self.getpos()}"
+        elif tag in ("input", "select", "textarea") and attributes.get("type") != "hidden":
+            self.fields.append((attributes, self._label))
+
+    def handle_endtag(self, tag):
+        if tag == "label":
+            self._label = ""
+
+    def handle_data(self, data):
+        if self._label:
+            self.label_text[self._label] = self.label_text.get(self._label, "") + data.strip()
+
+
+def unnamed_fields(html: str) -> list[dict[str, str | None]]:
+    """The form fields that a screen reader announces without a name."""
+    page = _FieldNames()
+    page.feed(html)
+    return [
+        field for field, around in page.fields
+        if not (field.get("aria-label") or page.label_text.get(around)
+                or page.label_text.get(field.get("id") or ""))
+    ]
+
+
 def assert_canonical_page(html: str) -> None:
     """A wizard page rendered through ``chrome.canonical_page`` +
     ``canonical_header``: doctype, the cache-busted shared stylesheet link,
-    and the shared ``.app-header`` top bar.
+    the shared ``.app-header`` top bar, and a name on every form field.
     """
     assert html.startswith("<!doctype html>")
     assert "/assets/app.css?v=" in html
     assert 'class="app-header"' in html
+    assert unnamed_fields(html) == []
 
 
 def assert_verify_uses_constant_time_compare(monkeypatch, tmp_path, module, file_attr, secret):

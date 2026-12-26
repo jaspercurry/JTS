@@ -182,7 +182,7 @@ function renderApplied(applied) {
 function renderNudges(nudges) {
   const rows = (Array.isArray(nudges) ? nudges : []).map((nudge) =>
     el('p', {
-      class: `wizard-nudge ${nudge.severity === 'warn' ? 'warn' : 'info'}`,
+      class: `banner banner--${nudge.severity === 'warn' ? 'warn' : 'info'}`,
       text: nudge.text || '',
     }),
   );

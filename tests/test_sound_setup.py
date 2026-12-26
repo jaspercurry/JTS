@@ -671,6 +671,7 @@ def test_index_html_renders_the_page_shell_for_its_mode(page_mode, title):
 
     if page_mode == "eq":
         assert all(marker in html for marker in _EQ_ONLY_CHROME[:3])
+        assert '<div class="segmented" role="group" aria-label="Sound source">' in html
         # The editor hides this wrapper: with an inner div, its bottom border would stay.
         assert '<div class="app-header__tabs" id="eq-tabs">' in html
     else:
@@ -746,8 +747,7 @@ def test_a_bonded_follower_page_delegates_to_its_leader(monkeypatch, page_mode):
     )
     assert ('href="/sound/speaker/">Open local speaker setup</a>' in html) is not local
     assert not any(
-        marker in html
-        for marker in (*_EQ_ONLY_CHROME, 'class="now-playing"', 'role="tablist"')
+        marker in html for marker in (*_EQ_ONLY_CHROME, 'class="now-playing"')
     )
     assert _crossover_child_row()[1] + "</a>" not in html
 

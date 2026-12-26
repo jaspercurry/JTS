@@ -94,7 +94,7 @@ async function changeLayout(key, value) {
 
 function layoutCard() {
   const choices = layout.choices;
-  const editor = h('textarea', { className: 'speaker-textarea', rows: 12, value: JSON.stringify(layout.topology, null, 2), 'aria-label': 'Custom output layout' });
+  const editor = h('textarea', { rows: 12, value: JSON.stringify(layout.topology, null, 2), 'aria-label': 'Custom output layout' });
   return section('1. Speaker layout', view.stage === 'layout',
     view.stage === 'layout' && issueLines(),
     field('Speaker type', choices.crossover, value => changeLayout('crossover', value), { options: [
@@ -216,7 +216,7 @@ function promptCopy(getPrompt) {
     }
     holder.replaceChildren(copy);
     if (!ok) {
-      text.className = 'speaker-textarea';
+      text.className = '';
       text.removeAttribute('aria-hidden');
       text.setAttribute('aria-label', 'Prompt');
       holder.appendChild(text);
@@ -229,7 +229,7 @@ function promptCopy(getPrompt) {
 }
 
 function researchForm() {
-  const input = h('textarea', { className: 'speaker-textarea', rows: 6, 'aria-label': 'Paste research result', placeholder: 'Paste the JSON result here' });
+  const input = h('textarea', { rows: 6, 'aria-label': 'Paste research result', placeholder: 'Paste the JSON result here' });
   return h('div', {}, h('p', {}, 'Copy the prompt into your research assistant, then paste its result below.'),
     promptCopy(() => ({ prompt: view.draft.prompt })), input,
     button('Load values', () => run(() => postJSON('./setup/research', { text: input.value }), 'Starting values loaded.'), true));
@@ -265,7 +265,7 @@ function baseSummary() {
 }
 
 function advancedSettings() {
-  const editor = h('textarea', { className: 'speaker-textarea', rows: 12, value: JSON.stringify(manual, null, 2), 'aria-label': 'Custom driver and crossover settings' });
+  const editor = h('textarea', { rows: 12, value: JSON.stringify(manual, null, 2), 'aria-label': 'Custom driver and crossover settings' });
   return h('details', {}, h('summary', {}, 'Details and custom settings'),
     h('p.form-hint', {}, 'Blank driver fields use research. Custom values take priority. Remove a custom value to use research again.'),
     h('details', {}, h('summary', {}, 'All resolved values'), h('pre', {}, JSON.stringify(view.draft.resolved, null, 2))),

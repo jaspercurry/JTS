@@ -19,6 +19,7 @@ from unittest import mock
 
 import pytest
 from tests._log_events import leaked_lines
+from tests._web_test_helpers import assert_canonical_page
 from jasper.web.oauth_pending import PendingFlows
 
 web_common = importlib.import_module("jasper.web._common")
@@ -37,8 +38,7 @@ def pending_flows(monkeypatch):
 
 def _assert_canonical(page: bytes) -> str:
     text = page.decode()
-    assert "/assets/app.css" in text, "app.css link missing"
-    assert 'class="app-header"' in text, ".app-header top bar missing"
+    assert_canonical_page(text)
     assert 'name="jts-csrf"' in text, "CSRF meta tag missing"
     assert "/assets/google/google.css" in text, "page CSS link missing"
     assert '/assets/google/js/main.js' in text, "page ES module missing"

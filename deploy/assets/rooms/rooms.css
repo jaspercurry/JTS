@@ -137,12 +137,6 @@ a.room-row:hover .room-row__go {
 .bond-select {
   flex: 1 1 12rem;
   min-width: 0;
-  padding: 0.4rem 0.55rem;
-  border-radius: 8px;
-  font: inherit;
-}
-.bond-select:disabled {
-  opacity: 0.6;
 }
 .bond-status:empty {
   display: none;

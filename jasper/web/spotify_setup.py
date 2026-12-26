@@ -241,7 +241,7 @@ def _redirect_uri_section_html(redirect_uri: str, client_id: str, mode: str) -> 
 
 <div class="copy-row">
   <input id="redirect-uri" type="text" readonly value="{redirect_safe}"
-         data-select-on-click>
+         aria-label="Redirect URL" data-select-on-click>
   <button type="button" class="btn btn--default"
           data-copy="redirect-uri">Copy</button>
 </div>
@@ -327,7 +327,7 @@ def _manual_paste_form_html(csrf_token: str = "", *, hint: str | None = None) ->
   {csrf}
   <div class="field">
     <label for="pasted">Paste the redirect URL Spotify sent you to</label>
-    <textarea id="pasted" name="pasted" class="paste" required
+    <textarea id="pasted" name="pasted" required
               autocomplete="off" autocapitalize="off" autocorrect="off"
               spellcheck="false"
               placeholder="http://127.0.0.1:8888/callback?code=AQAAA&hellip;&amp;state=&hellip;"></textarea>
@@ -350,9 +350,9 @@ def _manual_prewarn_page_html(
 <p class="form-hint">Adding account <strong>{html.escape(account_name)}</strong>
    in manual mode.</p>
 
-<div class="prewarn">
+<div class="banner banner--warn">
   <h3>What's going to happen</h3>
-  <ol>
+  <ol class="steps">
     <li>Tap <strong>Open Spotify Authorization</strong> below.</li>
     <li>Approve on Spotify.</li>
     <li>Your phone will try to load <code>http://127.0.0.1:8888/&hellip;</code>
@@ -414,7 +414,7 @@ def _account_playlists_section_html(
   <form method="post" action="playlist-add" class="pl-add" id="pl-add-{acct}"{" hidden" * (not typed_playlist)}>
     {csrf}
     <input type="hidden" name="account" value="{acct}">
-    <input type="text" class="pl-input" name="url_or_uri"
+    <input type="text" class="pl-input" name="url_or_uri" aria-label="Playlist link"
            value="{html.escape(typed_playlist)}"
            placeholder="https://open.spotify.com/playlist/&hellip; or spotify:playlist:&hellip;"
            autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
@@ -460,7 +460,7 @@ def _relink_notice_html(status: AccountStatus | None, name: str, csrf_token: str
         return ""
     safe_name = html.escape(name)
     return f"""
-<div class="relink-notice">
+<div class="banner banner--danger">
   <p><strong>Spotify signed {safe_name} out of this speaker.</strong>
      Voice commands targeting this account won't work until you re-link.
      This usually happens after a password change, signing out of all

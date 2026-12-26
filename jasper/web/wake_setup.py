@@ -118,10 +118,10 @@ def _mic_status_card_html() -> str:
         <div class="mic-status-value" id="mic-status-wake-word">checking…</div>
       </div>
     </div>
-    <div class="mic-status-warning" id="mic-status-warning" hidden></div>
-    <div class="usb-mic-row is-disabled" id="usb-mic-row">
-      <div class="usb-mic-copy">
-        <div class="usb-mic-name">Use JTS as a computer microphone</div>
+    <div class="banner banner--warn" id="mic-status-warning" hidden></div>
+    <div class="control-row usb-mic-row is-disabled" id="usb-mic-row">
+      <div>
+        <label class="usb-mic-name" for="usb-mic-toggle">Use JTS as a computer microphone</label>
         <div class="usb-mic-desc">
           Exports a selectable microphone to the same USB connection. This
           never changes what JTS uses for voice or wake.
