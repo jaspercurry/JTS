@@ -16,28 +16,28 @@ first PR."
 
 Recommended path is [uv](https://docs.astral.sh/uv/) — it reads
 `requires-python` from `pyproject.toml` and refuses to build a venv
-below the 3.13 floor, the interpreter CI and the Pi run (uv also accepts
-a newer one, so check `.venv/bin/python --version`). (Plain `python -m venv` silently accepts
-whatever python you invoked it with, which on macOS defaults to
-Apple's 3.9 — produces a broken venv that fails with confusing
-errors deep in `jasper/peering/`.)
+below the 3.13 floor. `--python 3.13` picks the interpreter that CI and
+the Pi run, because uv also accepts a newer one. (Plain `python -m venv`
+silently accepts whatever python you invoked it with, which on macOS
+defaults to Apple's 3.9 — produces a broken venv that fails with
+confusing errors deep in `jasper/peering/`.)
 
 ```sh
 git clone https://github.com/jaspercurry/JTS.git
 cd JTS
-uv sync --extra full --extra streambox
+uv sync --python 3.13 --extra full
 scripts/test-fast
 ```
 
 `uv.lock` is the canonical lockfile for contributor development
-environments. The `--extra full --extra streambox` flags pull in the
+environments. The `--extra full` flag pulls in the
 runtime packages the hardware-free suite imports (`numpy`, `httpx`,
 `scipy`, `spotipy`, …) alongside the default `dev` group (test and lint
 tools; see `pyproject.toml`). A bare `uv sync`
 installs only the `dev` group, so pytest would fail collection with
-missing-module errors — the extras carry the code under test. (uv 0.11 has
-no `default-extras` setting to fold these into a bare sync, so the flags
-are explicit; a regression test pins this command.) `scripts/test-fast` is
+missing-module errors. (uv has no `default-extras` setting to fold the
+extra into a bare sync, so the flag is explicit; a regression test pins
+it.) `scripts/test-fast` is
 the normal local iteration lane: it runs lint, last-failed tests, a
 changed-file pytest selection, and a small always-on guard set.
 
@@ -127,7 +127,7 @@ blockers fixed before merge
   ```sh
   gh api -X PUT repos/<owner>/<repo>/branches/main/protection \
     -H "Accept: application/vnd.github+json" --input - <<'JSON'
-  {"required_status_checks":{"strict":false,"contexts":["pytest (0)","pytest (1)","pytest (2)","python policy","rust"]},
+  {"required_status_checks":{"strict":false,"contexts":["pytest (0)","pytest (1)","pytest (2)","python policy","shell","js","rust"]},
    "enforce_admins":true,"required_pull_request_reviews":null,
    "restrictions":null,"allow_force_pushes":false,"allow_deletions":false,
    "required_conversation_resolution":true}
@@ -144,11 +144,12 @@ blockers fixed before merge
   `lint-imports` layers contract and then the lenient, baselined `mypy`
   gate (pyproject.toml config) as steps before pytest, then the
   hardware-free suite in parallel (paid `tests/voice_eval` is never collected
-  by default).
-  Full CI's `pytest` job runs this lane in three shards.
-- **Python static checks** — `ruff check .` runs in the first `pytest` shard,
-  in `scripts/test-fast` and in `pre-commit`; `mypy` runs in
-  `scripts/test-merge`. Existing type debt is baselined; a new error fails.
+  by default). A call with arguments runs pytest alone.
+  Full CI's `pytest` job runs this lane in three shards, by file name.
+- **Static checks** — CI's `python policy` job runs `ruff check .`,
+  `lint-imports`, `mypy` and `python3 scripts/docs-linkcheck.py` (a dead local
+  Markdown link fails) once. `scripts/test-fast` and `pre-commit` also run
+  ruff. Existing type debt is baselined; a new error fails.
 - **Rust gate** — `scripts/check-rust.sh` owns the pinned-toolchain formatting
   and Clippy pass for the whole workspace, on Linux and on macOS; use it before
   you push a Rust edit. The `rust` CI job runs it, then the Rust unit tests,

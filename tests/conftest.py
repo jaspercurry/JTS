@@ -4,12 +4,14 @@
 
 """Shared pytest fixtures and shims. See ADR-0347."""
 import contextlib
+import functools
 import io
 import itertools
 import logging
 import os
 import socketserver
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -21,9 +23,9 @@ if sys.version_info < (3, 13):
         f"`pip install` time, not at venv creation, so a wrong-version "
         f"venv silently happens (most often on macOS where the default "
         f"`python3` is Apple's 3.9).\n\n"
-        f"Rebuild (the extras carry the runtime packages the suite imports;\n"
+        f"Rebuild (the extra carries the runtime packages the suite imports;\n"
         f"a bare `uv sync` installs only the dev tools):\n"
-        f"  rm -rf .venv && uv sync --extra full --extra streambox   # recommended\n"
+        f"  rm -rf .venv && uv sync --python 3.13 --extra full   # recommended\n"
         f"  # or:\n"
         f"  rm -rf .venv && python3.13 -m venv --upgrade-deps .venv && \\\n"
         f"    .venv/bin/pip install -e '.[full]' --group dev\n"
@@ -60,6 +62,12 @@ def _serve_forever_with_fast_shutdown(
 socketserver.BaseServer.serve_forever = _serve_forever_with_fast_shutdown
 
 
+# pytest lists the whole tests/ folder again for each file on its command line, and a CI
+# shard names hundreds. One listing per run is enough.
+_collect_package = pytest.Package.collect
+pytest.Package.collect = functools.cache(lambda self: list(_collect_package(self)))
+
+
 def pytest_addoption(parser: pytest.Parser) -> None:
     parser.addoption(
         "--regenerate-goldens",
@@ -92,6 +100,24 @@ def _reset_doctor_evidence():
     module = sys.modules.get("jasper.cli.doctor._evidence")
     if module is not None:
         module.evidence.reset()
+
+
+@pytest.fixture
+def real_savefig():
+    """The test that asks for this keeps matplotlib's own picture writer."""
+
+
+@pytest.fixture(autouse=True)
+def _stub_savefig(request, monkeypatch):
+    """The layout and the raster are nearly all the cost of a graph, and most tests that
+    bank a round draw one or more. matplotlib loads lazily, so the first test of a
+    process that draws one stays real. pytest sets autouse fixtures up in name order: a name
+    before `_isolate_*` would undo monkeypatch after those fixtures restore their state."""
+    figure = sys.modules.get("matplotlib.figure")
+    if figure is not None and "real_savefig" not in request.fixturenames:
+        monkeypatch.setattr(
+            figure.Figure, "savefig", lambda _, path, **kw: Path(path).write_bytes(b"\x89PNG")
+        )
 
 
 @pytest.fixture(autouse=True)

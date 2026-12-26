@@ -82,9 +82,10 @@ def _run(
     *,
     cwd: Path | None = None,
     argv0: str | None = None,
+    args: tuple[str, ...] = (),
 ) -> subprocess.CompletedProcess:
     return subprocess.run(
-        [BASH, argv0 or f"scripts/{lane}"],
+        [BASH, argv0 or f"scripts/{lane}", *args],
         cwd=cwd or repo,
         env=env,
         capture_output=True,
@@ -820,8 +821,12 @@ def _recording_stub(repo: Path, name: str, calls_path: Path, *, exit_code: int =
     return path
 
 
-def test_test_merge_runs_its_gates_before_pytest(
-    lane_sandbox: tuple[Path, dict[str, str]],
+@pytest.mark.parametrize(
+    ("args", "ran"),
+    [((), ["lint-imports", "mypy", "pytest"]), (("tests/test_a.py",), ["pytest"])],
+)
+def test_test_merge_runs_its_gates_before_a_whole_suite_only(
+    args: tuple[str, ...], ran: list[str], lane_sandbox: tuple[Path, dict[str, str]]
 ) -> None:
     repo, env = lane_sandbox
     calls = repo / "calls.jsonl"
@@ -838,14 +843,11 @@ def test_test_merge_runs_its_gates_before_pytest(
             "PYTEST": str(pytest_stub),
         },
         "test-merge",
+        args=args,
     )
 
     assert result.returncode == 0, result
-    assert calls.read_text(encoding="utf-8").splitlines() == [
-        "lint-imports",
-        "mypy",
-        "pytest",
-    ], result.stdout + result.stderr
+    assert calls.read_text(encoding="utf-8").splitlines() == ran, result.stdout + result.stderr
 
 
 @pytest.mark.parametrize("failing_gate", ("lint-imports", "mypy"))

@@ -9,93 +9,44 @@ dependencies = []
 
 [project.optional-dependencies]
 plots = ["matplotlib>=3.8,<4"]
+# Streambox = local renderers, CamillaDSP, and the assistant reached only through a
+# paired remote's mic (push-to-talk, no wake word).
+# See docs/adr/0217-a-streambox-runs-the-assistant-only-while-a-mic-bearing-remote-is-paired.md
 streambox = [
-    # Streambox = local renderers, CamillaDSP, and the assistant reached only
-    # through a paired remote's mic (push-to-talk, no wake word). Exactly
-    # [full] minus plots and the wake/mic/AEC/XVF runtimes that path never loads.
-    # See docs/adr/0217-a-streambox-runs-the-assistant-only-while-a-mic-bearing-remote-is-paired.md
-    "google-genai==2.25.0",
-    "openai[realtime]>=3.12.0",
-    "camilladsp @ https://github.com/HEnquist/pycamilladsp/archive/fdc0d163e02dd73206a493402b43c83502ad83d7.tar.gz#sha256=d9d33cab26c4cabcd85daccfbb39a3294579eed8816fbe0ca77f36fe0370f087",
-    "sounddevice==0.5.6",
-    "numpy>=1.26,<3",
-    "scipy>=1.13,<2",
-    "spotipy==2.26.0",
-    "httpx==0.28.1",
-    "gtfs-realtime-bindings==3.0.0",
-    "protobuf==7.36.2",
-    "rapidfuzz>=3.6,<4",
-    "google-auth-oauthlib>=1.2",
-    "evdev>=2.0; sys_platform == 'linux'",
-    "pyalsaaudio>=0.11; sys_platform == 'linux'",
-    "pyudev>=0.24",
-    "dbus-next>=0.2.3",
-    "zeroconf>=0.151.3,<1.0",
-]
-
-full = [
-    "matplotlib>=3.8,<4",
     "google-genai==2.25.0",
     "openai[realtime]>=3.12.0",
     # pycamilladsp v4.0.0, fetched as a hash-checked archive at the
     # tag commit so Pi installs do not need git.
     "camilladsp @ https://github.com/HEnquist/pycamilladsp/archive/fdc0d163e02dd73206a493402b43c83502ad83d7.tar.gz#sha256=d9d33cab26c4cabcd85daccfbb39a3294579eed8816fbe0ca77f36fe0370f087",
-    # openwakeword==0.6.0 is installed by deploy/install.sh with --no-deps
-    # because its transitive tflite-runtime dep has no Python 3.13 wheel
-    # (PiOS Trixie's default python). We use ONNX models exclusively, so
-    # tflite-runtime is never imported at runtime. See install.sh.
     "sounddevice==0.5.6",
     "numpy>=1.26,<3",
-    # SciPy is needed for the jasper.audio_measurement kernel: synchronized
-    # swept-sine generation, FFT-based deconvolution, and fractional-octave
-    # smoothing.
-    # Pi 5 1 GB has plenty of free disk for the install (~200 MB) and
-    # the runtime RAM cost during measurement is bounded by the
-    # measurement_window() pause that frees librespot/shairport/
-    # voice-daemon RAM first. ≥1.13 is the first release built against the
-    # numpy 2.0 ABI, which numpy>=1.26,<3 above allows.
+    # 1.13 is the first release built against the numpy 2.0 ABI.
     "scipy>=1.13,<2",
     "spotipy==2.26.0",
     "httpx==0.28.1",
-    "onnxruntime>=1.29",
-    # The subway fallback only needs the standard GTFS-Realtime wire
-    # schema. nyct-gtfs hard-pins the unsupported protobuf 4.25.3 runtime;
-    # use the maintained schema bindings and keep the shared protobuf
-    # runtime explicit because ONNX Runtime consumes it too.
+    # The bare GTFS-Realtime schema: nyct-gtfs hard-pins the unsupported
+    # protobuf 4.25.3, and ONNX Runtime uses the same protobuf runtime.
     "gtfs-realtime-bindings==3.0.0",
     "protobuf==7.36.2",
     "rapidfuzz>=3.6,<4",
-    # XVF3800 control: jasper.xvf.xvf_host talks to the chip's USB
-    # vendor-control interface for boot-time profile writes and diagnostics.
+    "google-auth-oauthlib>=1.2",
+    "evdev>=2.0; sys_platform == 'linux'",
+    # The USB-mic relay needs nonblocking period writes and control of the
+    # gadget ring's fill.
+    "pyalsaaudio>=0.11; sys_platform == 'linux'",
+    "pyudev>=0.24",
+    "dbus-next>=0.2.3",
+    # Browse only: the host's Avahi daemon stays the one mDNS responder
+    # (pyvisa-py#378).
+    "zeroconf>=0.151.3,<1.0",
+]
+# openwakeword==0.6.0 is not here: deploy/install.sh installs it with --no-deps,
+# because its tflite-runtime dep has no Python 3.13 wheel. JTS uses ONNX models only.
+full = [
+    "jasper-speaker[plots,streambox]",
+    "onnxruntime>=1.29",
     "pyusb>=1.2",
     "libusb_package>=1.0",
-    # ALSA-native PCM access for jasper-usbmic and the AEC probe scripts —
-    # needed because the USB-mic relay wants nonblocking period writes and
-    # explicit gadget-ring occupancy control, and the probes capture the XVF
-    # mic directly. NOT for an AEC reference: every reference consumer reads
-    # jasper-outputd's UDP speaker monitor now (the bridge since U4/P7-1),
-    # so nothing opens a custom asoundrc PCM for it any more.
-    "pyalsaaudio>=0.11; sys_platform == 'linux'",
-    # The OAuth exchange of the Google link page. The Calendar and Gmail voice
-    # tools use httpx alone.
-    "google-auth-oauthlib>=1.2",
-    # jasper-input: third-party HID accessory bridge (volume knobs,
-    # macro pads, etc.) reads /dev/input/event* via python-evdev and
-    # watches for hot-plug via pyudev. Tiny pure-Python deps.
-    "evdev>=2.0; sys_platform == 'linux'",
-    "pyudev>=0.24",
-    # Web-driven BT pairing for HID accessories. dbus-next is the
-    # asyncio-native bluez D-Bus client; lighter and more reliable
-    # than shelling to `bluetoothctl` (parsing its output is flaky
-    # across versions). Pure-Python, no C extension.
-    "dbus-next>=0.2.3",
-    # mDNS-SD browsing: jasper.net.mdns (the one-shot browse primitive behind
-    # jasper.multiroom.peers and jasper.web.home_assistant_setup) and
-    # jasper.identity.speaker_name_discovery. Browse-only — the host's Avahi
-    # daemon remains the only mDNS responder, avoiding the dual-stack conflict
-    # (pyvisa-py#378). Every importer loads it lazily, so a speaker that
-    # never browses never pays it. ~5-8 MB Pss when active.
-    "zeroconf>=0.151.3,<1.0",
 ]
 
 [dependency-groups]
@@ -109,10 +60,6 @@ dev = [
     # The day-one baseline is checker-version-sensitive. Bump this
     # deliberately when tightening or regenerating the baseline.
     "mypy>=2.3.0,<2.4",
-]
-ci-policy = [
-    # tests/test_ci_classifier.py reads the workflow files.
-    "pyyaml==6.0.3",
 ]
 openwakeword-onnx = [
     # Support deps for the ONNX-only openWakeWord runtime installed with

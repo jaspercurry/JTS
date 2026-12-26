@@ -434,25 +434,20 @@ def _distribution_name(requirement: str) -> str:
 
 
 def test_pyproject_base_install_stays_minimal():
-    data = tomllib.loads(PYPROJECT.read_text())
-    base = data["project"]["dependencies"]
-    full = data["project"]["optional-dependencies"]["full"]
-    streambox = data["project"]["optional-dependencies"]["streambox"]
+    project = tomllib.loads(PYPROJECT.read_text())["project"]
+    extras = project["optional-dependencies"]
+    shared, *full_only = extras["full"]
+    names = {_distribution_name(dep) for dep in full_only}
+    streambox = {_distribution_name(dep) for dep in extras["streambox"]}
 
-    assert base == []
-    for dep_prefix in ["camilladsp", "google-genai", "openai", "onnxruntime"]:
-        assert not any(dep.startswith(dep_prefix) for dep in base)
-        assert any(dep.startswith(dep_prefix) for dep in full)
+    assert project["dependencies"] == []
+    assert shared == f"{project['name']}[plots,streambox]"
     # A push-to-talk-only streambox runs the assistant but never a wake detector
     # or the XVF3800. pyalsaaudio is not full-only: jasper-mux reads the USB
     # gadget's mixer through it. See ADR-0217.
-    assert set(streambox) < set(full)
-    assert {_distribution_name(dep) for dep in set(full) - set(streambox)} == {
-        "matplotlib",
-        "onnxruntime",
-        "pyusb",
-        "libusb_package",
-    }
+    assert names == {"onnxruntime", "pyusb", "libusb_package"}
+    assert {"camilladsp", "google-genai", "openai[realtime]", "pyalsaaudio"} <= streambox
+    assert not streambox & {*names, "matplotlib"}
 
 
 def test_streambox_parking_disables_brain_units():

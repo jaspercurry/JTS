@@ -327,7 +327,6 @@ def test_linux_only_c_extensions_have_platform_markers() -> None:
         "evdev": "evdev>=2.0; sys_platform == 'linux'",
     }
 
-    # evdev is in both install profiles, and every occurrence must carry the marker.
     for package, requirement in expected.items():
         matches = [dep for dep in dependencies if dep.startswith(f"{package}>=")]
         assert matches, package
@@ -336,11 +335,11 @@ def test_linux_only_c_extensions_have_platform_markers() -> None:
 
 def test_documented_venv_build_commands_install_test_runtime_extras() -> None:
     """A bare `uv sync` installs only the dev tools, and uv has no
-    `default-extras` setting, so every surface must spell the extras out.
+    `default-extras` setting, so every surface must spell the extra out.
 
     `--all-groups` is the plausible wrong answer: it syncs dependency GROUPS and
-    uninstalls the `full`/`streambox` extras that the suite imports, after which
-    pytest still resolves (#1836).
+    uninstalls the `full` extra that the suite imports, after which pytest still
+    resolves (#1836).
     """
 
     # Tokens, not the exact command, so that a reformat does not fail.
@@ -354,13 +353,10 @@ def test_documented_venv_build_commands_install_test_runtime_extras() -> None:
     for name, text in surfaces.items():
         assert "uv sync" in text, f"{name} should document `uv sync`"
         assert "--extra full" in text, f"{name} `uv sync` must include `--extra full`"
-        assert "--extra streambox" in text, (
-            f"{name} `uv sync` must include `--extra streambox`"
-        )
         assert "--all-groups" not in text, (
             f"{name} must not tell anyone to run `uv sync --all-groups`; it syncs "
-            "dependency groups and uninstalls the extras the suite imports"
+            "dependency groups and uninstalls the extra the suite imports"
         )
 
-    # The conftest pip fallback must also pull the extras.
+    # The conftest pip fallback must also pull the extra.
     assert "'.[full]' --group dev" in surfaces["tests/conftest.py"]
