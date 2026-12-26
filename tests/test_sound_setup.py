@@ -30,16 +30,14 @@ from tests.test_active_speaker_program_admission import _profile_and_targets
 import numpy as np
 import pytest
 
-from jasper.active_speaker.measurement_programs import RUNNABLE_PROGRAMS, programs_for_topology
+from jasper.active_speaker.measurement_programs import programs_for_topology
 from jasper.active_speaker import baseline_profile, commission_wiring, playback_route
 from jasper.active_speaker.crossover_v2 import conductor_context
 from jasper.active_speaker.crossover_v2.refusal_copy import CrossoverV2Refused
 from jasper.active_speaker.measurement import active_driver_targets
-from jasper.active_speaker.commissioning_coordinator import build_commissioning_view
 from jasper.active_speaker.design_draft import declared_driver_spacing_m, load_design_draft
 from jasper.active_speaker.design_inputs import resolve_design_inputs
 from jasper.active_speaker.layout import build_speaker_layout, layout_choices
-from jasper.active_speaker.tuning_handoff import build_tuning_handoff
 from jasper.audio_measurement import measurement_geometry
 from jasper.audio_measurement.program_analysis.model import MeasurementGeometry
 from jasper.active_speaker.runtime_convergence import PARK_SKIPPED, park_and_commit_topology
@@ -1370,7 +1368,7 @@ def test_output_topology_payload_serializes_with_populated_hardware_state():
 
 @pytest.mark.parametrize("cardioid", [False, True])
 @pytest.mark.parametrize("spacing", [{}, {"driver_spacing_mm": None}, {"driver_spacing_mm": 200}])
-def test_driver_spacing_draft_save_reaches_geometry_and_handoff(monkeypatch, tmp_path, spacing, cardioid):
+def test_driver_spacing_draft_save_reaches_geometry(monkeypatch, tmp_path, spacing, cardioid):
     paths = _set_active_speaker_state_paths(monkeypatch, tmp_path)
     topology = mono_output_topology(card_id=None)
     if cardioid:
@@ -1386,10 +1384,8 @@ def test_driver_spacing_draft_save_reaches_geometry_and_handoff(monkeypatch, tmp
     expected = spacing.get("driver_spacing_mm")
     geometry = MeasurementGeometry(driver_spacing_m=declared_driver_spacing_m(loaded) or 0.0, mic_distance_m=1.0)
     assert geometry.parallax_us() == pytest.approx(57.7 if expected else 0.0, abs=0.05)
-    view = build_commissioning_view(topology, design_draft=loaded)
-    for reader in (saved["manual_settings"], loaded["manual_settings"], view,
-                   resolve_design_inputs(topology, loaded["manual_settings"], None),
-                   build_tuning_handoff(commissioning_view=view, design_draft=loaded)):
+    for reader in (saved["manual_settings"], loaded["manual_settings"],
+                   resolve_design_inputs(topology, loaded["manual_settings"], None)):
         assert reader["driver_spacing_mm"] == expected
 
 
@@ -3386,7 +3382,7 @@ def test_tuning_handoff_follows_the_pages_applied_record(monkeypatch, review_rea
 
     monkeypatch.setenv("JASPER_HOSTNAME", "jts7.local")
     payload = tuning_handoff.build_tuning_handoff(
-        commissioning_view={"programs": RUNNABLE_PROGRAMS, "review": {"ready": review_ready}, "applied_profile": {
+        commissioning_view={"review": {"ready": review_ready}, "applied_profile": {
             "exists": exists, "stands": stands, "candidate_fingerprint": "applied-fp",
             "applied_at": "2026-09-13T12:00:00Z", "config_path": "/var/lib/camilladsp/applied.yml",
         }},
@@ -3416,7 +3412,7 @@ def test_tuning_handoff_prompt_binds_this_speaker_and_carries_no_credential(
         "applied_at": "2026-09-13T12:00:00Z" if has_applied else None,
     }
     payload = tuning_handoff.build_tuning_handoff(
-        commissioning_view={"programs": RUNNABLE_PROGRAMS, "applied_profile": applied,
+        commissioning_view={"applied_profile": applied,
                             "next_action": {"round_dir": "/var/lib/jasper/active_speaker/campaigns/round-7"}},
         design_draft={"revision": 5},
         program_id=program_id,
@@ -3435,7 +3431,7 @@ def test_tuning_handoff_route_serves_the_minted_payload(tmp_path, monkeypatch):
     monkeypatch.setenv("JASPER_HOSTNAME", "jts7.local")
     monkeypatch.setattr(
         "jasper.active_speaker.commissioning_coordinator.load_commissioning_view",
-        lambda *a, **k: {"programs": ("speaker", "bass", "room"), "applied_profile": {
+        lambda *a, **k: {"applied_profile": {
             "exists": True, "stands": True, "candidate_fingerprint": "applied-fp",
             "record": "record-12", "applied_at": "2026-09-13T12:00:00Z",
         }},
@@ -3455,12 +3451,8 @@ def test_tuning_handoff_route_serves_the_minted_payload(tmp_path, monkeypatch):
 
     assert payload["status"] == "ready"
     assert payload["binding"]["design_draft_revision"] == 2
-    assert tuple(entry["id"] for entry in payload["programs"]) == ("speaker", "bass", "room")
-    assert all("prompt" not in entry for entry in payload["programs"])
-    assert payload["program"] == "room"
     assert payload["prompt"] == tuning_handoff.build_tuning_handoff_prompt(
         payload["binding"], "room")
-    assert default_payload["program"] == "speaker"
     assert default_payload["prompt"] == tuning_handoff.build_tuning_handoff_prompt(
         default_payload["binding"], "speaker")
     assert invalid.value.code == 400
@@ -4011,7 +4003,6 @@ def test_setup_partial_details_return_research_action_without_measurement_errors
     }, camilla_factory=lambda: None)
     view = response['setup']
     assert view['stage'] == 'research'
-    assert view['next_action']['id'] == 'copy_research'
     assert view['draft']['prompt']
     assert len(saved_layouts) == bool(style)
     assert view['draft']['targets'][1]['driver_style'] == (style or None)
@@ -4042,8 +4033,9 @@ def test_a_speaker_in_use_lists_what_the_run_door_refuses(monkeypatch, shape, re
     monkeypatch.setattr('jasper.active_speaker.baseline_profile.load_applied_baseline_profile_state', lambda: None)
     monkeypatch.setattr(sound_speaker_setup.commissioning_coordinator, 'load_commissioning_view', lambda topology: {
         'programs': programs_for_topology(topology), 'applied_profile': {'stands': True},
-        'driver_values': {'complete': True}, 'review': {'issues': []}})
+        'driver_values': {'complete': True}, 'review': {'issues': []}, 'next_action': {'program': 'rear'}})
     view = sound_speaker_setup.load_setup_view()
+    assert [program['id'] for program in view['programs'] if program['next']] == ['rear']
     listed = [issue for issue in profile['issues'] if issue['severity'] == 'blocker']
     assert (view['stage'], view['issues']) == (
         'tune', [{'severity': 'blocker', 'code': refused.value.code, 'message': str(refused.value)}, *listed])

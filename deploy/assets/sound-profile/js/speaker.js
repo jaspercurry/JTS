@@ -6,6 +6,7 @@ import { getJSON, postJSON } from '/assets/shared/js/http.js';
 import { copyText } from '/assets/shared/js/copy.js';
 import { fmtFreq } from '/assets/shared/js/frequency-scale.js';
 import { jtsConfirm } from '/assets/shared/js/dialog.js';
+import { badge } from '/assets/shared/js/ui.js';
 
 const root = document.getElementById('view-body');
 const status = document.getElementById('status');
@@ -363,7 +364,7 @@ function tuningCard() {
     // A button, not a link: `.disclosure__body a` (app.css) sets the text color of an anchor, so a primary anchor shows green on green.
     view.programs.some(program => program.id === 'speaker') && button('Take measurements', () => location.assign('crossover/'), true),
     view.programs.map(program =>
-      h('div.speaker-program', {}, h('h3', {}, program.title), h('p', {}, program.description),
+      h('div.speaker-program', {}, h('h3', {}, program.title, program.next && [' ', badge('Next', 'idle')]), h('p', {}, program.description),
         program.applied && h('p.form-hint', {}, 'Correction applied'),
         promptCopy(() => getJSON(`./active-speaker/tuning-handoff?program=${program.id}`)))),
     view.kind === 'normal' && view.applied.has_previous && button('Undo the last tune', () => location.assign('crossover/')),

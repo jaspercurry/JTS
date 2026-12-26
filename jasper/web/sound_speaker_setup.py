@@ -37,7 +37,6 @@ class SpeakerSetupView(TypedDict):
     draft: dict[str, Any]
     base_preview: dict[str, Any]
     applied: dict[str, Any]
-    next_action: dict[str, Any]
     programs: list[dict[str, Any]]
     geometry: dict[str, Any]
     cardioid: dict[str, Any] | None
@@ -182,8 +181,8 @@ def _run_refusals(topology) -> list[dict[str, Any]]:
             for entry in (issue("blocker", refusal.code, str(refusal)), *refusal.issues)]
 
 
-def _programs(topology, layers) -> list[dict[str, Any]]:
-    return [{**entry, "applied": layers[entry["id"]]} for entry in program_entries(topology)]
+def _programs(topology, layers, next_program: str | None = None) -> list[dict[str, Any]]:
+    return [{**entry, "applied": layers[entry["id"]], "next": entry["id"] == next_program} for entry in program_entries(topology)]
 
 
 def _normal_setup_view(topology, layers) -> SpeakerSetupView:
@@ -195,7 +194,6 @@ def _normal_setup_view(topology, layers) -> SpeakerSetupView:
         "draft": {"operator_inputs": {}, "manual_settings": {}, "targets": []},
         "base_preview": {},
         "applied": {"layers": layers, "has_previous": applied_previous(load_baseline_profile_state()) is not None},
-        "next_action": {"id": "tune", "label": "Tune the speaker"},
         "programs": _programs(topology, layers), "geometry": _geometry_view(topology), "cardioid": None,
         "issues": [],
     }
@@ -248,9 +246,6 @@ def load_setup_view() -> SpeakerSetupView:
              ("research" if _research_refuses(draft.get("driver_research")) else "details") if refused else
              "tune" if applied["stands"] else
              "details" if not has_models else "apply" if coordinator["driver_values"]["complete"] or draft.get("driver_research") or manual.get("crossover_candidates") else "research")
-    action = {"layout": ("save_layout", "Save layout"), "details": ("save_details", "Save details"),
-              "research": ("copy_research", "Copy prompt"), "apply": ("apply", "Save to speaker"),
-              "tune": ("tune", "Driver linearization")}[stage]
     prompt = ""
     if has_models:
         context = build_driver_research_context(topology, {**(draft.get("operator_inputs") or {}),
@@ -276,8 +271,8 @@ def load_setup_view() -> SpeakerSetupView:
         "base_preview": {"crossovers": crossovers,
                          "trims": [{"role": role, "gain_db": gain, "source": "Custom" if provenance.get(role) == "operator_pinned" else "Estimated"}
                                    for role, gain in gains.items()]},
-        "applied": {**applied, "layers": layers}, "next_action": {"id": action[0], "label": action[1]},
-        "programs": _programs(topology, layers),
+        "applied": {**applied, "layers": layers},
+        "programs": _programs(topology, layers, coordinator.get("next_action", {}).get("program")),
         "geometry": _geometry_view(topology), "cardioid": _cardioid_view(topology, profile),
         # The save and the measurement door name one fact in the same words: a person reads it once.
         "issues": _layout_issues() if stage == "layout" else list({entry["message"]: entry for entry in issues}.values()),

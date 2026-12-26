@@ -28,12 +28,12 @@ const navigations = [];
 globalThis.location = {hash: '', assign: url => navigations.push(url)};
 const start = buildFunction([
   repoPath('deploy/assets/shared/js/dom.js'), repoPath('deploy/assets/shared/js/frequency-scale.js'),
-  repoPath('deploy/assets/sound-profile/js/speaker.js'),
+  repoPath('deploy/assets/shared/js/ui.js'), repoPath('deploy/assets/sound-profile/js/speaker.js'),
 ], { stripImports: true, stripExports: true,
   params: ['document', 'getJSON', 'postJSON', 'copyText', 'jtsConfirm'] });
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const state = stage => ({
-  stage, next_action: {id: 'copy_research', label: 'Copy prompt'}, issues: [],
+  stage, issues: [],
   layout: {choices: {layout: 'mono', crossover: 'active', channels: 2, cardioid: false},
     topology: {speaker_groups: []}, outputs: [], driver_styles: []},
   draft: {operator_inputs: {}, manual_settings: {}, targets: [{target_id: 'main:woofer', role: 'woofer', label: 'Woofer', model: 'W6', values: {}}],
@@ -241,9 +241,11 @@ for (const [stage, programs, offered] of [
   ['apply', ['speaker', 'room'], false],
 ]) test(`the ${stage} stage with ${programs.join(' and ')} ${offered ? 'offers' : 'omits'} the measurement page as an active primary button`, async () => {
   const initial = state(stage);
-  initial.programs = programs.map(id => ({id, title: id, description: ''}));
+  initial.programs = programs.map(id => ({id, title: id, description: '', next: id === 'room'}));
   const ui = setup(initial);
   await flush();
+  assert.deepEqual(nodes(ui.root).filter(n => n.className === 'speaker-program' && visible(n).includes('Next')).map(n => text(n.children[0])),
+    stage === 'tune' ? ['room Next'] : []);
   const control = ui.button('Take measurements');
   assert.equal(control !== undefined, offered);
   if (!offered) return;
