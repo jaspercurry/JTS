@@ -21,7 +21,7 @@ import urllib.request
 import wave
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import AsyncExitStack, contextmanager
+from contextlib import AsyncExitStack, contextmanager, nullcontext
 from dataclasses import fields as dataclass_fields, replace
 from pathlib import Path
 from unittest.mock import Mock, call
@@ -2785,16 +2785,18 @@ async def test_a_floor_tone_interrupted_after_the_fader_moved_restores_it(
 def test_the_floor_tone_outlives_the_request_that_starts_it(
     floor_tone, tmp_path: Path, monkeypatch,
 ):
-    """Each request comes on its own thread, and one tone serves them all."""
+    """Each request comes on its own thread, and one tone with one idle hold serves them all."""
     monkeypatch.setattr(_common, "guard_mutating_request", lambda handler: True)
     monkeypatch.setattr(sound_setup, "VOLUME_FLOOR_TONE_SESSION", floor_tone)
     fake = _owned(_FakeCamilla(db=-18.0))
+    holds: list[str] = []
 
     def post(path: str, fields: dict) -> dict:
         body = json.dumps(fields).encode()
         response, _ = _drive_raw_sound_post(
             tmp_path, path=path, content_length=len(body), body=body,
             camilla_factory=lambda: fake,
+            idle_hold=lambda label: holds.append(label) or nullcontext(),
         )
         return json.loads(response.split(b"\r\n\r\n", 1)[1])
 
@@ -2805,7 +2807,7 @@ def test_the_floor_tone_outlives_the_request_that_starts_it(
     ]
 
     assert [answer["status"] for answer in answers] == ["started", "updated", "stopped"]
-    assert len(FakePlayer.started) == 1
+    assert len(FakePlayer.started) == len(holds) == 1
     assert fake._db == pytest.approx(-18.0)
 
 
