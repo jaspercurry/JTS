@@ -51,10 +51,10 @@ CUE_DEFERRED_RC=75
 # jasper-cues lives in the venv; appended so a PATH entry ahead of it wins.
 PATH="${PATH}:/opt/jasper/.venv/bin"
 
-# The only oneshots swept: idempotent observe-plan-apply passes that leave
-# every source or remote mic off, or voice stopped behind its marker, when a
-# pass fails or is killed.
-REPEATABLE_ONESHOTS=" jasper-source-intent-reconcile.service jasper-accessory-reconcile.service jasper-aec-reconcile.service "
+# The only oneshots swept: idempotent passes that nothing else repeats. After a pass
+# that failed or was killed, a source or a remote mic stays off, voice or outputd
+# stays stopped, or a DAC keeps a gain that nobody pinned.
+REPEATABLE_ONESHOTS=" jasper-source-intent-reconcile.service jasper-accessory-reconcile.service jasper-aec-reconcile.service jasper-audio-hardware-reconcile.service jasper-dac-init.service "
 
 WRITE_FAILED_LOGGED=0
 
@@ -291,8 +291,9 @@ retire_recovered() {
             log "record_dropped unit=${unit} reason=not_loaded"
             continue
         fi
-        # A oneshot without RemainAfterExit= ends a good pass inactive.
-        if [[ "$PROP_Type/$PROP_ActiveState/$PROP_Result" != oneshot/inactive/success ]]; then
+        # A oneshot without RemainAfterExit= ends a good pass inactive. A skip by its
+        # ExecCondition= (exec-condition) follows a good pass: a bad one leaves no stamp.
+        if [[ ! "$PROP_Type/$PROP_ActiveState/$PROP_Result" =~ ^oneshot/inactive/(success|exec-condition)$ ]]; then
             [[ "$PROP_ActiveState" == active ]] \
                 && older_than "$PROP_ActiveEnterTimestampMonotonic" "$RECOVERED_AFTER_SEC" || continue
         fi

@@ -247,6 +247,9 @@ def test_sweep_waits_out_an_install(box: Box, sign: str):
         ("jasper-aec-commission.service", {"type_": "oneshot"}, False),
         ("jasper-source-intent-reconcile.service", {"type_": "oneshot"}, True),
         ("jasper-aec-reconcile.service", {"type_": "oneshot"}, True),
+        # 143: the pass's own exit on systemd's TimeoutStartSec= SIGTERM.
+        ("jasper-audio-hardware-reconcile.service", {"type_": "oneshot", "status": 143}, True),
+        ("jasper-dac-init.service", {"type_": "oneshot"}, True),
         ("jasper-recover@jasper-camilla.service.service", {}, False),
         ("jasper-recover.service", {}, False),
         ("jasper-recoverx.service", {}, True),
@@ -284,8 +287,8 @@ def test_sweep_retires_the_record_of_a_unit_active_for_a_minute(
 
 @pytest.mark.parametrize(
     ("state", "result", "retired"),
-    [("inactive", "success", True), ("activating", "success", False),
-     ("inactive", "signal", False)],
+    [("inactive", "success", True), ("inactive", "exec-condition", True),
+     ("activating", "success", False), ("inactive", "signal", False)],
 )
 def test_sweep_retires_the_record_of_a_oneshot_after_a_good_pass(
     box: Box, state: str, result: str, retired: bool,

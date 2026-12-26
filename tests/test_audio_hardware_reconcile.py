@@ -161,6 +161,7 @@ def _reconcile_env(
             "JASPER_CAMILLA_STATEFILE": str(tmp_path / "outputd-statefile.yml"),
             "JASPER_OUTPUT_TOPOLOGY_PATH": str(tmp_path / "output_topology.json"),
             "JASPER_CAMILLA2_STATEFILE": str(tmp_path / "crossover-statefile.yml"),
+            "JASPER_CAMILLA_TOPOLOGY_GATE_STATE": str(tmp_path / "topology-gate.state"),
             "JASPER_CAMILLA_CONF_DIR": str(tmp_path / "camilladsp"),
             "JASPER_OUTPUTD_RECONCILE_PARK_STATE": str(tmp_path / "outputd.park"),
             # The repo's copy, never an installed one under /usr/local/lib.
@@ -1960,13 +1961,25 @@ def test_the_flat_cutover_follows_the_saved_layout(tmp_path: Path):
     assert cutover.stat().st_mode & 0o777 == 0o644
 
 
+def _refused(**_kwargs: Any) -> SimpleNamespace:
+    return SimpleNamespace(ok=False, error="statefile refused", statefile_written=False, topology=None,
+                           decision=SimpleNamespace(ok=False, status="parked_muted", reason="stale"))
+
+
+@pytest.mark.parametrize(("converge", "stands"), [(_converged, False), (_refused, True)])
+def test_only_a_proved_graph_ends_the_topology_gates_refusal(tmp_path: Path, converge, stands: bool):
+    """jasper-recover starts no stopped CamillaDSP while the refusal stands."""
+    refusal = tmp_path / "topology-gate.state"
+    refusal.write_text("reason=topology_mismatch\n", encoding="utf-8")
+
+    _run_reconcile(tmp_path, INNOMAKER_LISTING, "--reason", "test", converge=converge)
+
+    assert refusal.exists() is stands
+
+
 @pytest.mark.parametrize(
     ("converge", "degraded"),
-    [
-        (lambda **_: SimpleNamespace(ok=False, error="statefile refused", statefile_written=False, topology=None,
-                                     decision=SimpleNamespace(ok=False, status="parked_muted", reason="stale")), False),
-        (_raises(RuntimeError("selector gone")), True),
-    ],
+    [(_refused, False), (_raises(RuntimeError("selector gone")), True)],
     ids=["refused", "died"],
 )
 def test_a_failed_runtime_convergence_fails_the_pass_and_withholds_the_coupling_kick(
