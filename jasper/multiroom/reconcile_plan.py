@@ -30,7 +30,6 @@ SNAPCLIENT_UNIT = "jasper-snapclient.service"
 # Deliberately NOT a unit RuntimeDirectory: that is reaped the moment its unit stops,
 # which would erase args a sibling unit (or a restart) still needs. /run is tmpfs, so the
 # boot reconcile recreates it before the units start.
-# units start.
 ARGS_DIR = "/run/jasper-grouping"
 ARGS_FILE = ARGS_DIR + "/snapcast-args.env"
 

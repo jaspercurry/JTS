@@ -25,7 +25,7 @@ class GroupingTtsRoute:
 
     ``voice_env_socket`` is what the reconciler writes into ``grouping-voice.env``.
     ``expected_voice_socket`` is what jasper-voice should resolve after systemd has layered
-    the unit default and that override; ``None`` only when voice is parked.
+    the unit default and that override.
     """
 
     kind: str

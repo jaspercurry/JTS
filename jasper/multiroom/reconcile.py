@@ -103,9 +103,10 @@ _SOURCE_RECONCILE_START_TIMEOUT_SEC = SOURCE_RECONCILE_SYSTEMD_TIMEOUT_SECONDS +
 OUTPUTD_UNIT = OUTPUTD_SERVICE
 CAMILLA_UNIT = CAMILLA_SERVICE
 
-# jasper-aec-reconcile is the SINGLE owner of jasper-voice + jasper-aec-bridge unit
-# state, so a role change KICKS it: it reads the derived park flag below and
-# restarts or parks voice per role + provider + mic.
+# On a full install jasper-aec-reconcile is the SINGLE owner of jasper-voice +
+# jasper-aec-bridge unit state, so a role change KICKS it: it reads the derived park
+# flag below and restarts or parks voice per role + provider + mic. A streambox does
+# not run it; there jasper-accessory-reconcile runs voice (ADR-0217).
 AEC_RECONCILE_UNIT = AEC_RECONCILE_SERVICE
 AUDIO_HARDWARE_RECONCILE = "/usr/local/sbin/jasper-audio-hardware-reconcile"
 
@@ -1297,7 +1298,7 @@ def main(argv: list[str] | None = None) -> int:
 
     # 3b. Voice's grouping-derived env (TTS socket flip + park flag). A voice restart
     # costs ~10-15 s and must happen only on a real bond/unbond. The kick goes to
-    # jasper-aec-reconcile, the single owner of the voice/bridge units.
+    # jasper-aec-reconcile.
     voice_env = voice_grouping_env(
         role.cfg,
         active_endpoint=role.active_endpoint,

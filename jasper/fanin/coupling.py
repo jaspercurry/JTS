@@ -311,9 +311,7 @@ def dac_content_lane_marker_armed(env: "Mapping[str, str]") -> bool:
     (:func:`jasper.platform.env_load.outputd_reconciled_env`): the marker lives
     in outputd's second ``EnvironmentFile=`` layer.
 
-    A reader testing mere PRESENCE would call a cleared bond armed, since the
-    writer (``jasper.multiroom.grouping_env.outputd_grouping_env``) clears the
-    marker by writing the key EMPTY.
+    Test the value, never mere presence: a blank value and ``=0`` are not armed.
     """
     return switch_is_on(env.get(DAC_CONTENT_LANE_ENV))
 
