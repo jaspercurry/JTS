@@ -26,41 +26,25 @@ require_outputd_ready() {
         journalctl -u jasper-outputd.service -n 40 --no-pager >&2 || true
         return 1
     }
-    python3 - <<'PY'
-import json
-import socket
+    /opt/jasper/.venv/bin/python - <<'PY'
 import sys
 import time
 
-path = "/run/jasper-outputd/control.sock"
+from jasper.platform.status_socket import OUTPUTD_STATUS_SOCKET, read_status_socket
+
 deadline = time.monotonic() + 3.0
-last_error = None
-while time.monotonic() < deadline:
+while True:
     try:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
-            sock.settimeout(0.5)
-            sock.connect(path)
-            sock.sendall(b"STATUS\n")
-            body = b""
-            while True:
-                chunk = sock.recv(4096)
-                if not chunk:
-                    break
-                body += chunk
-        data = json.loads(body.decode("utf-8", errors="replace"))
-        if data.get("backend") != "alsa":
-            raise RuntimeError(f"backend={data.get('backend')!r}, expected 'alsa'")
-        expected_dac = "outputd_dac"
-        if data.get("dac", {}).get("pcm") != expected_dac:
-            raise RuntimeError(
-                f"dac.pcm={data.get('dac', {}).get('pcm')!r}, expected {expected_dac!r}"
-            )
-        sys.exit(0)
-    except Exception as e:
-        last_error = e
-        time.sleep(0.1)
-print(f"jasper-outputd STATUS probe failed: {last_error}", file=sys.stderr)
-sys.exit(1)
+        status = read_status_socket(OUTPUTD_STATUS_SOCKET, timeout=0.5)
+        backend, pcm = status.get("backend"), (status.get("dac") or {}).get("pcm")
+        if (backend, pcm) == ("alsa", "outputd_dac"):
+            sys.exit(0)
+        problem = f"backend={backend!r} dac.pcm={pcm!r}"
+    except (OSError, ValueError) as e:
+        problem = str(e)
+    if time.monotonic() >= deadline:
+        sys.exit(f"jasper-outputd STATUS probe failed: {problem}")
+    time.sleep(0.1)
 PY
 }
 
