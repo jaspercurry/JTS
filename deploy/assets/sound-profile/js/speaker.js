@@ -307,7 +307,7 @@ function placementForm() {
   return h('details', { open: Boolean(issue) || missing.length > 0 }, h('summary', {}, 'Speaker and microphone placement'),
     h('fieldset', {}, issue && h('p.form-hint', {}, issue.message),
       missing.length > 0 && h('p.form-hint', {}, `Not set: ${missing.join(', ')}. A measurement uses them to separate the speaker’s sound from the first room echo. Without them it uses a fixed time.`),
-      h('p.form-hint', {}, 'Heights are from the floor to the speaker centre and to the microphone.' + (cabinet.length ? '' : ` ${TOE_IN}`)),
+      h('p.form-hint', {}, [placement.length && 'Heights are from the floor to the speaker centre and to the microphone.', !cabinet.length && TOE_IN].filter(Boolean).join(' ')),
       geometryFields(keys),
       button('Save placement', () => run(() => postJSON('./setup/geometry', geometryEdits(keys)), 'Placement saved.'))));
 }

@@ -98,13 +98,19 @@ def _research_refuses(research: Any) -> bool:
 
 
 def _geometry_view(topology) -> dict[str, Any]:
-    """The declared rig, and the fields of it that a cardioid's driver details ask for; an unreadable one opens
-    with the values it still names (ADR-0388)."""
+    """The declared rig, and the fields of it that this layout uses; an unreadable one opens with the values it
+    still names (ADR-0388)."""
     from jasper.active_speaker.rear_recipe import DECLARED_INPUTS  # lazy: numpy; sound_setup imports numpy-free
     from jasper.audio_measurement import measurement_geometry as rig  # lazy: numpy; sound_setup imports numpy-free
 
-    view: dict[str, Any] = {"fields": GEOMETRY_FIELDS, "placement_fields": list(rig.PLACEMENT_FIELDS),
-                            "cabinet_fields": list(DECLARED_INPUTS) if topology_rear_cabinets(topology) else []}
+    cabinet = list(DECLARED_INPUTS) if topology_rear_cabinets(topology) else []
+    placement = list(rig.PLACEMENT_FIELDS) if PURPOSE_SPEAKER in programs_for_topology(topology) else []
+    # Only the rear recipe uses the cabinet's face. Only an echo gate uses the placement and the ceiling, and a
+    # seat take has none (ADR-0400).
+    unused = {*(() if cabinet else ("cabinet_width_m", "cabinet_height_m")),
+              *(() if placement else (*rig.PLACEMENT_FIELDS, "ceiling_height_m"))}
+    view: dict[str, Any] = {"fields": {name: label for name, label in GEOMETRY_FIELDS.items() if name not in unused},
+                            "placement_fields": placement, "cabinet_fields": cabinet}
     declared, error = rig.read_declared_geometry(rig.DEFAULT_PATH)
     if error is not None:
         field = getattr(error, "field", None) or type(error).__name__

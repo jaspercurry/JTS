@@ -4594,11 +4594,14 @@ def test_save_to_speaker_plays_the_computed_cardioid_or_keeps_the_rear_muted(tmp
         assert not sound_speaker_setup._cardioid_view(topology, muted)['applied']['on']
 
 
-@pytest.mark.parametrize('layout,cabinet', [
-    (mono_output_topology, []),
-    (_cardioid_layout, ['cabinet_width_m', 'cabinet_height_m', 'cabinet_depth_m', 'toe_in_degrees']),
-])
-def test_setup_placement_declares_the_rig_through_its_one_writer(tmp_path, monkeypatch, layout, cabinet):
+@pytest.mark.parametrize('layout,cabinet,placement,unused', [
+    (lambda: mono_output_topology(mode='full_range_passive'), [], [],
+     {'speaker_height_m', 'mic_height_m', 'distance_m', 'ceiling_height_m', 'cabinet_width_m', 'cabinet_height_m'}),
+    (mono_output_topology, [], ['speaker_height_m', 'mic_height_m', 'distance_m'], {'cabinet_width_m', 'cabinet_height_m'}),
+    (_cardioid_layout, ['cabinet_width_m', 'cabinet_height_m', 'cabinet_depth_m', 'toe_in_degrees'],
+     ['speaker_height_m', 'mic_height_m', 'distance_m'], set()),
+], ids=['normal', 'active', 'cardioid'])
+def test_setup_placement_declares_the_rig_through_its_one_writer(tmp_path, monkeypatch, layout, cabinet, placement, unused):
     path = tmp_path / 'measurement_geometry.json'
     path.write_text(json.dumps({'speaker_height_m': 0.95, 'mic_height_m': 1.2, 'distance_m': 1.0, 'front_wall_m': 0.5}))
     monkeypatch.setattr(measurement_geometry, 'DEFAULT_PATH', str(path))
@@ -4608,7 +4611,8 @@ def test_setup_placement_declares_the_rig_through_its_one_writer(tmp_path, monke
     retired = view()
     assert retired['issue']['code'] == measurement_geometry.DECLARED_GEOMETRY_UNREADABLE
     assert retired['values'] == {'speaker_height_m': 0.95, 'mic_height_m': 1.2, 'distance_m': 1.0}
-    assert set(retired['fields']) == {field.name for field in dataclass_fields(measurement_geometry.DeclaredGeometry)}
+    fields = {field.name for field in dataclass_fields(measurement_geometry.DeclaredGeometry)} - unused
+    assert set(retired['fields']) == fields
     typed = {'ceiling_height_m': 2.4, 'side_wall_m': 0.8,
              'cabinet_back_wall_m': 0.2, 'cabinet_depth_m': 0.33, 'cabinet_width_m': 0.2, 'cabinet_height_m': 0.35,
              'toe_in_degrees': 10.0}
@@ -4619,6 +4623,6 @@ def test_setup_placement_declares_the_rig_through_its_one_writer(tmp_path, monke
         assert measurement_geometry.load_declared_geometry(path).to_dict() == rig
         json_post_with_csrf(base, '/setup/geometry', {'side_wall_m': None})
     assert saved['setup']['geometry'] == {
-        'fields': sound_speaker_setup.GEOMETRY_FIELDS, 'cabinet_fields': cabinet,
-        'placement_fields': ['speaker_height_m', 'mic_height_m', 'distance_m'], 'values': rig}
+        'fields': {name: sound_speaker_setup.GEOMETRY_FIELDS[name] for name in fields}, 'cabinet_fields': cabinet,
+        'placement_fields': placement, 'values': rig}
     assert measurement_geometry.load_declared_geometry(path).to_dict() == {k: v for k, v in rig.items() if k != 'side_wall_m'}

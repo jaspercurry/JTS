@@ -39,7 +39,7 @@ from .crossover_v2.round_inputs import (
 )
 from .design_draft import ActiveSpeakerDesignDraftError, load_design_draft
 from .driver_safety import driver_passbands_from_safety_profile
-from .measurement_programs import IN_ROOM_OPTIONS, PURPOSE_BASS, PURPOSE_REAR, PURPOSE_ROOM, first_plan
+from .measurement_programs import IN_ROOM_OPTIONS, PURPOSE_BASS, PURPOSE_REAR, PURPOSE_ROOM, PURPOSE_SPEAKER, first_plan
 from .output_contract import classify_output_contract, topology_rear_cabinets
 from .rear_recipe import REAR_BASIS_STALE, rear_basis_changes
 from .round_bank import RoundBankError, list_rounds, resolve_round
@@ -81,10 +81,11 @@ def _recent(session_dir: Path | None) -> tuple[list[Path], dict[str, Any] | None
         return [], unavailable(evidence_code(exc), str(exc))
 
 
-def _setup(*, detail: bool) -> tuple[dict[str, Any], list[dict[str, str]], list[dict[str, str]]]:
+def _setup(*, detail: bool, gated: bool) -> tuple[dict[str, Any], list[dict[str, str]], list[dict[str, str]]]:
     """The microphone's calibration and the declared geometry a run needs, then the setup calls for what is missing,
     each with what the person must give first. A geometry with no height or no distance bounds no gate, so it is
-    ``none``: the cabinet's sizes alone do not place the microphone.
+    ``none``: the cabinet's sizes alone do not place the microphone. No call asks for it when no run is ``gated``
+    (ADR-0400).
     """
     found = resolved_household_mic()
     household = found[0] if found else read_household_mic(path=household_mic_path())
@@ -96,8 +97,8 @@ def _setup(*, detail: bool) -> tuple[dict[str, Any], list[dict[str, str]], list[
         declared = "none" if geometry is None or geometry.first_bounce_s() is None else "declared"
     except (OSError, ValueError, KeyError, TypeError):
         geometry, declared = None, "unreadable"
-    unplaced = [code for state, code in (("unreadable", DECLARED_GEOMETRY_UNREADABLE),
-                                         ("none", "declared_geometry_absent")) if state == declared]
+    unplaced = {"unreadable": [DECLARED_GEOMETRY_UNREADABLE],
+                "none": ["declared_geometry_absent"] if gated else []}.get(declared, [])
     setup: dict[str, Any] = {
         "mic": None if household is None else {"model": household.model_key, "calibrated": found is not None,
                                                "sensitivity": sensitivity},
@@ -353,7 +354,7 @@ def speaker_status(*, detail: bool = False) -> dict[str, Any]:
     identity = read_identity()
     bundles, context_error = _recent(None)
     context_error = context_error or speaker.bank_error
-    setup, mic, geometry = _setup(detail=detail)
+    setup, mic, geometry = _setup(detail=detail, gated=PURPOSE_SPEAKER in speaker.programs)
     now = time.time()
     # A run lives in the daemon; a bundle still open on disk is a live run or one a restart cut, until no run could
     # still be held open.
