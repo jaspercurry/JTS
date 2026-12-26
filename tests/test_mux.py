@@ -862,8 +862,8 @@ async def test_a_held_test_gate_keeps_the_lane_whatever_plays(mux, probes, pin):
 
 @pytest.mark.parametrize(
     ("pin", "winner", "playing"),
-    [(S, S, (S,)), (None, S, (S,)), (None, A, (S,)), (None, S, ())],
-    ids=["manual", "winner-plays-on", "switch", "push-winner-stopped"],
+    [(S, S, (S,)), (None, S, (S,)), (None, A, (S,)), (None, S, ()), (None, A, ())],
+    ids=["manual", "winner-plays-on", "switch", "push-winner-stopped", "winner-stopped"],
 )
 async def test_a_tick_queued_behind_a_test_claim_leaves_the_lane_alone(
     mux, probes, pin, winner, playing,
@@ -900,8 +900,7 @@ async def test_releasing_the_test_gate_restores_the_household_gate(
     """An owner whose SELECT landed but whose reply was lost can release too."""
     mux._manual_source = mux._winner = pin
     if recorded:
-        mux._test_fanin_label = "correction"
-        mux._test_fanin_owner = "correction-measurement"
+        mux._test_gate = mux_module._TestGate("correction", "correction-measurement", 100.0)
 
     status = await mux.release_test_fanin_label("correction-measurement")
 
@@ -940,9 +939,7 @@ async def test_the_test_gate_is_idempotent_for_its_owner_and_busy_for_others(mux
 async def test_source_selection_is_refused_before_any_probe_during_test_gate(
     mux, probes, action,
 ):
-    mux._test_fanin_label = "correction"
-    mux._test_fanin_owner = "correction-measurement"
-    mux._test_fanin_expires_at = 100.0
+    mux._test_gate = mux_module._TestGate("correction", "correction-measurement", 100.0)
 
     result = await (mux.select_source(A) if action == "manual" else mux.auto_select())
 
@@ -952,7 +949,7 @@ async def test_source_selection_is_refused_before_any_probe_during_test_gate(
     assert mux._volume_coordinator.events == []
     for source in MUSIC_SOURCES:
         probes[source].assert_not_awaited()
-    assert mux._test_fanin_owner == "correction-measurement"
+    assert mux._test_gate.owner == "correction-measurement"
 
 
 async def test_renewing_the_test_gate_extends_its_lease(mux, mux_clock):
@@ -985,9 +982,7 @@ async def test_a_failed_test_select_keeps_the_owner_unless_rolled_back(
 
 
 async def test_a_failed_test_release_keeps_the_owner_until_a_retry_lands(mux):
-    mux._test_fanin_label = "correction"
-    mux._test_fanin_owner = "correction-measurement"
-    mux._test_fanin_expires_at = 100.0
+    mux._test_gate = mux_module._TestGate("correction", "correction-measurement", 100.0)
     mux_module.fanin_command.side_effect = [RuntimeError("fanin down"), {}]
 
     assert "error" in await mux.release_test_fanin_label("correction-measurement")
@@ -1014,9 +1009,7 @@ async def _fanin_refuses_none(command, **_):
 async def test_an_expired_test_gate_clears_only_through_a_landed_restore(
     mux, probes, none_lands, owner,
 ):
-    mux._test_fanin_label = "correction"
-    mux._test_fanin_owner = "correction-measurement"
-    mux._test_fanin_expires_at = 0.0
+    mux._test_gate = mux_module._TestGate("correction", "correction-measurement", 0.0)
     if not none_lands:
         mux_module.fanin_command.side_effect = _fanin_refuses_none
 
@@ -1202,21 +1195,25 @@ async def test_a_failed_auto_handoff_is_retried_unless_a_newer_start_wins(
     )
 
 
+@pytest.mark.parametrize("pinned", [False, True], ids=["tick", "return-to-auto"])
 @pytest.mark.parametrize(
     ("winner", "handed_back"), [(S, True), (B, False), (A, False)],
 )
 async def test_a_push_mode_winner_stopping_hands_camilla_the_idle_level(
-    mux, probes, winner, handed_back,
+    mux, probes, winner, handed_back, pinned,
 ):
     """ADR-0455: a push-mode lane leaves Camilla at its pin, so Camilla gets the
     idle level before the gate closes."""
     events = _record_order(mux)
     probes.play(winner)
-    await mux._tick()
+    if pinned:
+        await mux.select_source(winner)
+    else:
+        await mux._tick()
     events.clear()
 
     probes.play()
-    await mux._tick()
+    await (mux.auto_select() if pinned else mux._tick())
 
     assert events == (_handoff(Source.IDLE) if handed_back else [])
     assert mux._winner is None

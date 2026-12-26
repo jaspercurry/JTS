@@ -188,15 +188,13 @@ Ownership is deliberately split:
   the guard against loud source-switch transients such as Spotify (Camilla
   0 dB) → AirPlay (Camilla-as-master). Mux logs one
   `event=source.handoff_start` and one terminal `event=source.handoff` per
-  transition, both with a stable `id` also exposed in
-  `/source/state.last_handoff`; a converge that fails after the gate has
-  already moved logs `event=source.handoff_finalize_failed` with that same
-  `id`, and the terminal record carries `result=finalize_failed`. So a switch
-  is correlatable across journal, dashboard and control API without
-  phase-by-phase log spam. When a Spotify winner stops, mux runs
-  the same handoff to idle before the gate closes, so Camilla carries the
-  listening level again. Mux also runs the volume observer and the boot
-  restore (ADR-0455).
+  transition, both with a stable `id`. The terminal record is
+  `/source/state.last_handoff` field for field; a converge that fails after the
+  gate has already moved gives it `result=finalize_failed` and the error in
+  `detail`. When a Spotify winner stops, or Auto finds nothing playing after a
+  Spotify pin, mux runs the same handoff to idle before the gate closes, so
+  Camilla carries the listening level again. Mux also runs the volume observer
+  and the boot restore (ADR-0455).
 - `jasper-fanin` owns the cheap audio gate and nothing above it. Its control
   socket takes `STATUS`, `SELECT <label>` (pass one renderer lane) and `NONE`
   (pass none). None of them carry policy — fan-in never chooses a source. The correction/test lane is always mixed so diagnostics and room
