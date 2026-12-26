@@ -109,9 +109,9 @@ No API repairs a revoked token. The user must link the account again.
     http://jts.local/spotify."* It names every revoked account.
   - If another account worked, the command uses that account and does not
     mention the sign-out.
-  - If the token was revoked after that and the command picks that account,
-    "play X" says that Spotify Connect isn't linked to your account, and "next
-    song" says *"transport failed: … invalid_grant …"*.
+  - If the token was revoked after that and the command picks that account, the
+    answer is *"Spotify is signed out. Link the account again on the speaker's
+    Spotify page."*
 - "Next song" or "pause" over AirPlay does not name the sign-out. A signed-out
   account matches no track, so the command goes to the sender. If the sender
   takes no remote control, the answer is *"the airplay sender isn't playing a

@@ -14,7 +14,9 @@ from rapidfuzz import fuzz
 from .registry import tool
 from jasper.local_sources.music_sources import SOURCE_TO_ACTIVE_KEY, Source
 from jasper.local_sources.renderer import airplay_now_playing
-from jasper.local_sources.spotify_router import airplay_client_name
+from jasper.local_sources.spotify_router import (
+    ACCOUNT_REVOKED, airplay_client_name, classify_oauth_error,
+)
 from jasper.local_sources.spotify_routing import resolve_target, stop_renderers
 
 logger = logging.getLogger(__name__)
@@ -380,6 +382,13 @@ def spotify_error(exc: Exception) -> dict[str, str]:
             "error": (
                 "Spotify only does that with a Premium account. "
                 "Link one on the speaker's Spotify page."
+            ),
+        }
+    if classify_oauth_error(exc)[0] == ACCOUNT_REVOKED:
+        return {
+            "error": (
+                "Spotify is signed out. "
+                "Link the account again on the speaker's Spotify page."
             ),
         }
     return {"error": "Couldn't reach Spotify just now. Try again in a moment."}

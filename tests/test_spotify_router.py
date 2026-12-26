@@ -324,22 +324,22 @@ def test_build_clients_marks_missing_cache_as_needs_oauth(tmp_path):
 def test_classify_oauth_error_revoked_vs_other():
     """The revoked-vs-error classifier drives the user-facing message."""
     from jasper.local_sources.spotify_router import (
-        ACCOUNT_ERROR, ACCOUNT_REVOKED, _classify_oauth_error,
+        ACCOUNT_ERROR, ACCOUNT_REVOKED, classify_oauth_error,
     )
-    state, _ = _classify_oauth_error(
+    state, _ = classify_oauth_error(
         Exception("error: invalid_grant, error_description: Refresh token revoked"),
     )
     assert state == ACCOUNT_REVOKED
-    state, _ = _classify_oauth_error(Exception("Connection timed out"))
+    state, _ = classify_oauth_error(Exception("Connection timed out"))
     assert state == ACCOUNT_ERROR
-    state, _ = _classify_oauth_error(Exception("HTTP 500 from Spotify"))
+    state, _ = classify_oauth_error(Exception("HTTP 500 from Spotify"))
     assert state == ACCOUNT_ERROR
 
 
 def test_classify_oauth_error_inspects_error_attr_for_spotipy_exceptions():
     """spotipy's SpotifyOauthError carries structured `.error` and
     `.error_description` attributes."""
-    from jasper.local_sources.spotify_router import ACCOUNT_REVOKED, _classify_oauth_error
+    from jasper.local_sources.spotify_router import ACCOUNT_REVOKED, classify_oauth_error
 
     class FakeSpotifyOauthError(Exception):
         # Mirrors spotipy's SpotifyOauthError shape.
@@ -352,7 +352,7 @@ def test_classify_oauth_error_inspects_error_attr_for_spotipy_exceptions():
     # a substring-only classifier would misclassify.
     exc = FakeSpotifyOauthError("", error="invalid_grant",
                                 error_description="Refresh token revoked")
-    state, detail = _classify_oauth_error(exc)
+    state, detail = classify_oauth_error(exc)
     assert state == ACCOUNT_REVOKED
     assert "re-link" in detail.lower()
 

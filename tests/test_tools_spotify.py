@@ -916,6 +916,15 @@ def test_a_spotify_fault_is_spoken_as_a_spotify_fault(tool, args, failing, reaso
     assert "api.spotify.com" not in result["error"]
 
 
+def test_a_signed_out_account_has_its_own_answer():
+    revoked = Exception("error: invalid_grant, error_description: Refresh token revoked")
+    answers = {
+        spotify_error(fault)["error"]
+        for fault in (_SpotifyFault(), _SpotifyFault("PREMIUM_REQUIRED"), revoked)
+    }
+    assert len(answers) == 3
+
+
 # ============================================================
 # spotify_queue — hermetic dispatch and error contracts
 # ============================================================
