@@ -23,7 +23,7 @@ from jasper.cli.doctor.audio_runtime_ring import (
     REASON_RECONCILE_IN_FLIGHT,
     REASON_RING_ASSET_MISSING,
     REASON_RING_CONF_INDETERMINATE,
-    REASON_RING_CONF_PERIOD_OFF_SLOT,
+    REASON_RING_CONF_OFF_GEOMETRY,
     REASON_RING_HEADER_ABSENT,
     REASON_RING_HEADER_CONF_MISMATCH,
     REASON_RING_IOPLUG_UNOPENABLE,
@@ -32,8 +32,6 @@ from jasper.cli.doctor.audio_runtime_ring import (
     REASON_RING_READER_NO_LIVE_RING,
     REASON_RING_READER_STALL_DROPS,
     REASON_RING_READER_STALLED,
-    REASON_RING_SLOTS_ENV_CONF_MISMATCH,
-    REASON_RING_SLOTS_ENV_INVALID,
     REASON_SPLIT_BONDED_RETURN_RING,
     REASON_SPLIT_ENDS_DISAGREE,
     REASON_SPLIT_GRAPH_UNREADABLE,
@@ -74,49 +72,40 @@ from .test_ring_header import _ring
 SHIPPED_CONF = Path(__file__).resolve().parents[1] / "deploy" / "alsa" / "conf.d" / "60-jts-ring.conf"
 
 
-# --- the geometry of Ring A: fan-in's env, the conf.d and the file on disk ----------------------
+# --- the geometry of Ring A: the conf.d and the file on disk ------------------------------------
 
-SLOTS_8 = "JASPER_FANIN_RING_SLOTS=8\n"
 RING = {"channels": 2, "sample_format": 1, "period_frames": 128, "n_slots": 4}
 
 
-@pytest.mark.parametrize(("fanin_env", "base_env", "conf_period", "header", "status", "reason"), [
-    ("", "", 128, RING, "ok", ""),
+@pytest.mark.parametrize(("conf_slots", "conf_period", "header", "status", "reason"), [
+    (4, 128, RING, "ok", ""),
     # fan-in is restarting: the next writer creates a ring that fits.
-    ("", "", 128, None, "ok", REASON_RING_HEADER_ABSENT),
+    (4, 128, None, "ok", REASON_RING_HEADER_ABSENT),
     # Named before the ring file that disagrees: the file is right.
-    ("", "", 1024, RING, "fail", REASON_RING_CONF_PERIOD_OFF_SLOT),
-    ("", "", "x", RING, "warn", REASON_RING_CONF_INDETERMINATE),
+    (4, 1024, RING, "fail", REASON_RING_CONF_OFF_GEOMETRY),
+    (8, 128, RING, "fail", REASON_RING_CONF_OFF_GEOMETRY),
+    # A file that agrees with the conf.d does not hide it.
+    (8, 128, {**RING, "n_slots": 8}, "fail", REASON_RING_CONF_OFF_GEOMETRY),
+    (4, "x", RING, "warn", REASON_RING_CONF_INDETERMINATE),
     # The ioplug refuses to attach to a ring that differs on any axis. The
     # conf.d declares no rate, so there is no row for it.
-    *(("", "", 128, {**RING, axis: other}, "fail", REASON_RING_HEADER_CONF_MISMATCH) for axis, other in (
+    *((4, 128, {**RING, axis: other}, "fail", REASON_RING_HEADER_CONF_MISMATCH) for axis, other in (
         ("sample_format", 2), ("channels", 6), ("n_slots", 8), ("period_frames", 256))),
-    (SLOTS_8, "", 128, None, "fail", REASON_RING_SLOTS_ENV_CONF_MISMATCH),
-    (SLOTS_8, "", 128, {**RING, "n_slots": 8}, "fail", REASON_RING_SLOTS_ENV_CONF_MISMATCH),
-    # jasper.env still decides the next start of fan-in, unless fanin.env does.
-    ("", SLOTS_8, 128, {**RING, "n_slots": 8}, "fail", REASON_RING_SLOTS_ENV_CONF_MISMATCH),
-    ("JASPER_FANIN_RING_SLOTS=4\n", SLOTS_8, 128, RING, "ok", ""),
-    ("JASPER_FANIN_RING_SLOTS=99\n", "", 128, None, "fail", REASON_RING_SLOTS_ENV_INVALID),
 ])
 def test_ring_geometry_coherence_verdicts(
-    monkeypatch, tmp_path, fanin_env, base_env, conf_period, header, status, reason,
+    monkeypatch, tmp_path, conf_slots, conf_period, header, status, reason,
 ):
-    paths = {name: tmp_path / name for name in ("fanin.env", "jasper.env", "ring.conf", "program.ring")}
-    paths["fanin.env"].write_text(fanin_env)
-    paths["jasper.env"].write_text(base_env)
+    paths = {name: tmp_path / name for name in ("ring.conf", "program.ring")}
     paths["ring.conf"].write_text("".join(
         f"pcm.{pcm} {{\n    period_frames {conf_period}\n    n_slots {slots}\n}}\n"
-        for pcm, slots in (("jts_ring_capture", 4), ("jts_ring_playback", 2))))
+        for pcm, slots in (("jts_ring_capture", conf_slots), ("jts_ring_playback", 2))))
     if header is not None:
         words = (0x4A52_494E, 1, 48000, *(header[key] for key in ("channels", "sample_format", "period_frames", "n_slots")))
         paths["program.ring"].write_bytes(struct.pack("<7I", *words).ljust(384, b"\0"))
     for target, name in (
             ("jasper.route.ring_assets.RING_CONF_D", "ring.conf"),
             ("jasper.cli.doctor.audio_runtime_ring._JTS_RING_CONF_D", "ring.conf"),
-            ("jasper.route.ring_assets.RING_A_PROGRAM_FILE", "program.ring"),
-            ("jasper.platform.env_load.FANIN_ENV_PATH", "fanin.env"),
-            ("jasper.route.ring_readiness.FANIN_ENV_PATH", "fanin.env"),
-            ("jasper.route.ring_readiness.BASE_ENV_PATH", "jasper.env")):
+            ("jasper.route.ring_assets.RING_A_PROGRAM_FILE", "program.ring")):
         monkeypatch.setattr(target, str(paths[name]))
 
     result = check_ring_geometry_coherence()

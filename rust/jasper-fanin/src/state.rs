@@ -16,7 +16,7 @@
 //! The gauges are atomics the work loop writes and this server reads, both `Relaxed`; a
 //! few milliseconds of skew do not matter to a STATUS reader.
 
-use std::path::PathBuf;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -27,15 +27,15 @@ use log::{info, warn};
 use jasper_daemon::json::{event_age_ms, round_to};
 use jasper_daemon::uds::{CommandLimits, UdsCommandServer};
 use jasper_daemon::Heartbeat;
+use jasper_pcm::SAMPLE_RATE;
+use jasper_ring::PROGRAM_RING_SLOTS;
 use jasper_tts_protocol::loudness::render_assistant_loudness;
 use serde_json::{json, Value};
 
+use crate::config::{PERIOD_FRAMES, RING_PATH, STATE_SOCKET_PATH};
 use crate::lane_resampler::{DecayFrozenReason, LaneResamplerObservability, LatencyMode};
 use crate::mixer::ring_output::RingObservability;
-use crate::mixer::{
-    direct_health_str_from_obs, event_stamp_ms, DirectObservability, LaneObservability, LaneSource,
-    Mixer,
-};
+use crate::mixer::{event_stamp_ms, DirectObservability, LaneObservability, Mixer, ALOOP_SOURCE};
 use crate::tts::TtsMetrics;
 
 /// The timeout defends the single server thread against a client that connects and
@@ -47,7 +47,6 @@ const COMMAND_LIMITS: CommandLimits = CommandLimits {
 
 pub struct StateServer {
     started_at: Instant,
-    socket_path: PathBuf,
     inputs: Vec<InputSnapshotSource>,
     output_frames_written: Arc<AtomicU64>,
     /// [`jasper_daemon::sched_policy_name`], sampled by `main`.
@@ -55,11 +54,9 @@ pub struct StateServer {
     ring: Arc<RingObservability>,
     selected_input_index: Arc<AtomicI32>,
     heartbeat: Arc<Heartbeat>,
-    sample_rate: u32,
-    period_frames: u32,
     input_buffer_frames: u32,
-    tts_metrics: Option<TtsMetrics>,
-    /// Seeded by `main`; then the `fanin-host-clock` thread is the only writer.
+    tts_metrics: TtsMetrics,
+    /// The `fanin-host-clock` thread is the only writer.
     host_clock_fragment: Arc<Mutex<Value>>,
 }
 
@@ -67,7 +64,7 @@ pub struct InputSnapshotSource {
     pub label: String,
     pub pcm_name: String,
     /// Published verbatim as STATUS `source`.
-    pub source: LaneSource,
+    pub source: &'static str,
     /// `Some` only on the USB DIRECT lane.
     pub direct: Option<Arc<DirectObservability>>,
     pub obs: Arc<LaneObservability>,
@@ -75,50 +72,35 @@ pub struct InputSnapshotSource {
     pub resampler: Option<Arc<LaneResamplerObservability>>,
 }
 
-pub struct StateServerConfig {
-    pub socket_path: PathBuf,
-    pub sample_rate: u32,
-    pub period_frames: u32,
-    pub input_buffer_frames: u32,
-    pub tts_metrics: Option<TtsMetrics>,
-    pub host_clock_fragment: Arc<Mutex<Value>>,
-    pub sched_policy: String,
-}
-
 impl StateServer {
-    pub fn new(mixer: &Mixer, heartbeat: Arc<Heartbeat>, config: StateServerConfig) -> Self {
-        let StateServerConfig {
-            socket_path,
-            sample_rate,
-            period_frames,
-            input_buffer_frames,
-            tts_metrics,
-            host_clock_fragment,
-            sched_policy,
-        } = config;
+    pub fn new(
+        mixer: &Mixer,
+        heartbeat: Arc<Heartbeat>,
+        input_buffer_frames: u32,
+        tts_metrics: TtsMetrics,
+        host_clock_fragment: Arc<Mutex<Value>>,
+        sched_policy: String,
+    ) -> Self {
         let inputs = mixer
             .inputs()
             .iter()
             .map(|inp| InputSnapshotSource {
                 label: inp.label.clone(),
                 pcm_name: inp.pcm_name.clone(),
-                source: inp.lane_source(),
-                direct: inp.direct_observability(),
+                source: inp.source(),
+                direct: inp.direct().map(|direct| Arc::clone(&direct.obs)),
                 obs: Arc::clone(&inp.obs),
-                resampler: inp.resampler_observability(),
+                resampler: inp.direct().map(|direct| direct.resampler.observability()),
             })
             .collect();
         Self {
             started_at: Instant::now(),
-            socket_path,
             inputs,
             output_frames_written: Arc::clone(&mixer.frames_written),
             sched_policy,
             ring: mixer.ring_observability(),
             selected_input_index: mixer.selected_input_index(),
             heartbeat,
-            sample_rate,
-            period_frames,
             input_buffer_frames,
             tts_metrics,
             host_clock_fragment,
@@ -129,7 +111,8 @@ impl StateServer {
     pub fn run(&self, shutdown: &AtomicBool) -> Result<()> {
         // systemd's RuntimeDirectory= handles this in production. Not fatal: the bind
         // below reports what actually went wrong.
-        if let Some(parent) = self.socket_path.parent() {
+        let socket_path = Path::new(STATE_SOCKET_PATH);
+        if let Some(parent) = socket_path.parent() {
             if let Err(e) = std::fs::create_dir_all(parent) {
                 warn!(
                     "event=fanin.state_server.parent_dir_create_failed path={} detail={}",
@@ -140,11 +123,11 @@ impl StateServer {
         }
 
         let server = UdsCommandServer::bind(
-            self.socket_path.clone(),
+            socket_path.to_path_buf(),
             crate::EVENT_PREFIX,
             COMMAND_LIMITS,
         )
-        .with_context(|| format!("binding UDS socket at {}", self.socket_path.display()))?;
+        .with_context(|| format!("binding UDS socket at {STATE_SOCKET_PATH}"))?;
         server.serve(shutdown, |command| self.response_for_command(command));
         Ok(())
     }
@@ -230,15 +213,15 @@ impl StateServer {
     fn output_json(&self) -> Value {
         let ring = &self.ring;
         json!({
-            "sample_rate": self.sample_rate,
-            "period_frames": self.period_frames,
+            "sample_rate": SAMPLE_RATE,
+            "period_frames": PERIOD_FRAMES,
             "frames_written": *self.output_frames_written,
             // The doctor reads the key (ADR-0100).
             "transport": "shm_ring",
             "ring": {
                 "nominal_clock": ring.nominal_clock,
-                "path": ring.path,
-                "slots": ring.slots,
+                "path": RING_PATH,
+                "slots": PROGRAM_RING_SLOTS,
                 "channels": ring.channels,
                 "occupancy": ring.occupancy,
                 "published": ring.published,
@@ -253,11 +236,10 @@ impl StateServer {
     }
 
     fn tts_json(&self) -> Value {
-        let Some(metrics) = &self.tts_metrics else {
-            return json!({ "enabled": false });
-        };
+        let metrics = &self.tts_metrics;
         let counters = &metrics.counters;
         json!({
+            // Always true; the Python readers key on it.
             "enabled": true,
             "pending_frames": metrics.pending_frames(),
             "max_pending_frames": metrics.max_pending_frames(),
@@ -291,7 +273,7 @@ fn input_json(input: &InputSnapshotSource, now_ms: u64) -> Value {
     let mut lane = json!({
         "label": input.label,
         "pcm": input.pcm_name,
-        "source": input.source.as_str(),
+        "source": input.source,
         "frames_read": obs.frames_read,
         "rms_dbfs":
             round_to(f64::from(obs.rms_dbfs_x100.load(Ordering::Relaxed)) / 100.0, 2),
@@ -300,7 +282,7 @@ fn input_json(input: &InputSnapshotSource, now_ms: u64) -> Value {
         "catchup_resync_frames": obs.catchup_resync_frames,
         "catchup_events": obs.catchup_events,
     });
-    if input.source == LaneSource::Lane {
+    if input.source == ALOOP_SOURCE {
         let rate_shift = obs.rate_shift.load(Ordering::Relaxed);
         lane["lane_clock"] = json!({
             "fill_frames": obs.mean_fill_frames,
@@ -369,7 +351,7 @@ fn direct_json(d: &DirectObservability) -> Value {
         "stream_stops": d.stream_stops,
         "notify_attempts": d.notify_attempts,
         "notify_failures": d.notify_failures,
-        "health": direct_health_str_from_obs(d),
+        "health": d.health(),
         "opens": d.opens,
         "retries": d.retries,
         "reopen_pending": d.reopen_pending,
@@ -421,12 +403,11 @@ mod tests {
         drain_stats.record(192);
         StateServer {
             started_at: Instant::now(),
-            socket_path: PathBuf::from("/tmp/fanin-test.sock"),
             inputs: vec![
                 InputSnapshotSource {
                     label: "spotify".to_string(),
                     pcm_name: "hw:Loopback,1,0".to_string(),
-                    source: LaneSource::Lane,
+                    source: ALOOP_SOURCE,
                     direct: None,
                     obs: Arc::new(LaneObservability {
                         frames_read: AtomicU64::new(12345),
@@ -440,7 +421,7 @@ mod tests {
                 InputSnapshotSource {
                     label: "airplay".to_string(),
                     pcm_name: "hw:Loopback,1,1".to_string(),
-                    source: LaneSource::Lane,
+                    source: ALOOP_SOURCE,
                     direct: None,
                     obs: Arc::new(LaneObservability {
                         xrun_count: AtomicU64::new(2),
@@ -471,7 +452,7 @@ mod tests {
                 InputSnapshotSource {
                     label: "usbsink".to_string(),
                     pcm_name: "hw:UAC2Gadget".to_string(),
-                    source: LaneSource::Direct,
+                    source: "direct",
                     direct: Some(Arc::new(DirectObservability {
                         device: "hw:UAC2Gadget".to_string(),
                         period_frames: 256,
@@ -507,8 +488,6 @@ mod tests {
             output_frames_written: Arc::new(AtomicU64::new(98765)),
             sched_policy: "SCHED_FIFO".to_string(),
             ring: Arc::new(RingObservability {
-                path: "/dev/shm/jts-ring/program.ring".to_string(),
-                slots: 8,
                 channels: 2,
                 occupancy: AtomicU64::new(6),
                 published: AtomicU64::new(12345),
@@ -522,13 +501,9 @@ mod tests {
             }),
             selected_input_index: Arc::new(AtomicI32::new(-2)),
             heartbeat: Arc::new(Heartbeat::new("test")),
-            sample_rate: 48000,
-            period_frames: 256,
             input_buffer_frames: 4096,
-            tts_metrics: Some(TtsMetrics::new(96_000)),
-            host_clock_fragment: Arc::new(Mutex::new(crate::usb_clock::initial_fragment(
-                crate::usb_clock::build_config(false),
-            ))),
+            tts_metrics: TtsMetrics::new(96_000),
+            host_clock_fragment: Arc::new(Mutex::new(crate::usb_clock::initial_fragment(false))),
         }
     }
 
@@ -546,7 +521,7 @@ mod tests {
     #[test]
     fn status_carries_the_published_host_clock_fragment() {
         let server = make_test_server();
-        let armed = crate::usb_clock::initial_fragment(crate::usb_clock::build_config(true));
+        let armed = crate::usb_clock::initial_fragment(true);
         assert_ne!(server.snapshot()["host_clock"], armed);
         *server.host_clock_fragment.lock().unwrap() = armed.clone();
         assert_eq!(server.snapshot()["host_clock"], armed);
@@ -679,7 +654,7 @@ mod tests {
                 "ring": {
                     "nominal_clock": false,
                     "path": "/dev/shm/jts-ring/program.ring",
-                    "slots": 8,
+                    "slots": 4,
                     "channels": 2,
                     "occupancy": 6,
                     "published": 12345,
@@ -698,7 +673,7 @@ mod tests {
     #[test]
     fn status_renders_every_tts_value() {
         let server = make_test_server();
-        let metrics = server.tts_metrics.as_ref().unwrap();
+        let metrics = &server.tts_metrics;
         let counters = &metrics.counters;
         let repeat = |times: u64, mark: &dyn Fn()| (0..times).for_each(|_| mark());
         metrics.mark_pending(700);

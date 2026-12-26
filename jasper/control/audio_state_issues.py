@@ -145,7 +145,7 @@ def _usb_latency_rows(latency: Mapping[str, Any]) -> list[dict[str, Any]]:
             "USB latency state unavailable",
             "JTS cannot check this computer's USB audio delay.",
         ))
-    elif raw_mode not in {"l0_locked", "l2_fallback", "probing"}:
+    elif raw_mode not in {"l0_locked", "l2_fallback", "waiting"}:
         rows.append(_usb_latency_row(
             "usbsink.host_clock_unavailable",
             "USB low-latency clock mode unavailable",

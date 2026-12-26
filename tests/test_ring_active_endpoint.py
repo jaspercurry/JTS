@@ -387,7 +387,7 @@ def test_the_stale_active_ring_file_is_deleted_like_the_other_two(tmp_path, monk
     _ring_file(content, **wide)
     _ring_file(active, **wide, channels=6)  # the conf.d declares the ioplug default, 2
 
-    coupling._delete_stale_ring_files("t", "")
+    coupling._delete_stale_ring_files("t")
 
     assert (program.exists(), content.exists(), active.exists()) == (True, True, False)
 

@@ -5,7 +5,7 @@
 """Bonded-leader AirPlay latency-fit assessment for ``/rooms.json`` and the doctor.
 
 Observability only: it never touches the offset derivation or any audio path.
-AP2 latency is sender-authored, so a bonded leader whose ~150 ms pipeline plus
+AP2 latency is sender-authored, so a bonded leader whose pipeline plus
 ``buffer_ms`` exceeds the sender's budget plays with bounded lip-sync lag.
 The journal is read only while this speaker is an active bonded leader.
 See ADR-0118 and ADR-0205.
@@ -33,14 +33,14 @@ AP2_DEFAULT_NOTIFIED_FRAMES = 77175
 SHAIRPORT_FIXED_ADD_FRAMES = 11025
 # AP2 RTP audio frame clock.
 AIRPLAY_FRAME_RATE_HZ = 44100
-# The solo speaker's downstream delay above the AP2 anchor baseline (Ring A + CamillaDSP
-# + Ring B + outputd), as a round-number WORST CASE: the per-box offset on the shipped
-# config (chunksize = target_level = 128) is only ~0.0212 s. The bound takes the
-# last-tier defaults of deploy/bin/jasper-apply-airplay-mode at chunksize=1024,
-# target_level=4096: (512 + 4096 + 128 + 3072) / 48000 = 0.162667 s. High on purpose: a
+# The solo speaker's downstream delay above the AP2 anchor baseline (source lane + Ring A
+# + CamillaDSP + Ring B + outputd), as a round-number WORST CASE: the per-box offset on
+# the shipped config (chunksize = target_level = 128) is only ~0.044 s. The bound takes
+# the last-tier defaults of deploy/bin/jasper-apply-airplay-mode at chunksize=1024,
+# target_level=4096: (1100 + 512 + 4096 + 128 + 3072) / 48000 = 0.185583 s. High on purpose: a
 # bound below the true worst case would silently pass a leader that is actually tight.
 # Re-check it if those buffer defaults change.
-PIPELINE_FIXED_DELAY_SEC = 0.165
+PIPELINE_FIXED_DELAY_SEC = 0.19
 # shairport's own desired output backend buffer
 # (audio_backend_buffer_desired_length_in_seconds in deploy/shairport-sync.conf.template)
 # sits ALONGSIDE the offset inside the AP2 budget: shairport DROPS the whole latency

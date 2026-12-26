@@ -18,7 +18,6 @@ from jasper.active_speaker.tune.apply.carrier import ReemitResult
 
 from tests.sound_camilla_fixtures import FakeCamilla
 
-from .fanin_env_fixtures import declare_fanin_env
 from jasper.output.topology_store import save_output_topology
 
 
@@ -33,8 +32,6 @@ def _saved_passive_layout(tmp_path, monkeypatch):
 
 
 def _capture_reemit_coupling(monkeypatch, tmp_path):
-    declare_fanin_env(monkeypatch, tmp_path, "")
-
     config_dir = tmp_path / "configs"
     config_dir.mkdir()
     current = config_dir / "sound_current.yml"

@@ -30,6 +30,7 @@
   "rate_hz": 48000,
   "ring_slot_frames": 128,
   "ring_slots": 2,
+  "program_ring_slots": 4,
   "writer_liveness_timeout_ns": 2000000000,
   "magic_wait_timeout_ms": 100,
   "magic_wait_step_us": 200,

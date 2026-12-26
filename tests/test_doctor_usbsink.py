@@ -22,7 +22,6 @@ from jasper.cli.doctor._evidence import evidence
 from jasper.route import coupling_auto as _ca
 from jasper.usbsink import usb_mic
 from .doctor_test_support import _make_unit_states_fake
-from .fanin_env_fixtures import declare_fanin_env
 
 
 def _unit_state_fake(unit: str, state: str):
@@ -979,12 +978,11 @@ def _setup_combo(
         usbsink, "source_intent_enabled", lambda _source: intent
     )
     evidence.seed("parked_bonded_follower", parked)
-    fanin_env_path = declare_fanin_env(
-        monkeypatch,
-        tmp_path,
+    fanin_env_path = tmp_path / "fanin.env"
+    fanin_env_path.write_text(
         f"{_ca.USB_DIRECT_ENV_VAR}={_ca.USB_COMBO_ENABLED_VALUE}\n" if armed else "",
+        encoding="utf-8",
     )
-    # `declare_fanin_env` patches only `ring_readiness`'s copy; the check reads this one.
     monkeypatch.setattr("jasper.platform.env_load.FANIN_ENV_PATH", str(fanin_env_path))
 
 

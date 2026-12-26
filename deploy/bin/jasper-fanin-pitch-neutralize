@@ -12,9 +12,9 @@
 # `${card%%,*}` would run as the SHORTEST match `${card%,*}`, which is wrong for a
 # `hw:Card,dev,subdev` device.
 #
-# The gate is the daemon's own: it writes a pitch only when BOTH JASPER_FANIN_HOST_CLOCK
-# and JASPER_FANIN_USB_DIRECT are on, with the words of `jasper_env::env_switch` (1, true,
-# yes, on, enabled). A narrower gate would leave a box without this reset.
+# The gate is the daemon's own: it writes a pitch only when JASPER_FANIN_USB_DIRECT is on,
+# with the words of `jasper_env::env_switch` (1, true, yes, on, enabled). A narrower gate
+# would leave a box without this reset.
 #
 # The card comes from JASPER_FANIN_USB_DIRECT_DEVICE, as in `ctl_card_from_capture`.
 #
@@ -24,7 +24,6 @@
 set -uo pipefail
 
 AMIXER="${JASPER_AMIXER:-/usr/bin/amixer}"
-HOST_CLOCK="${JASPER_FANIN_HOST_CLOCK:-}"
 USB_DIRECT="${JASPER_FANIN_USB_DIRECT:-}"
 DEVICE="${JASPER_FANIN_USB_DIRECT_DEVICE:-hw:UAC2Gadget}"
 
@@ -39,7 +38,6 @@ is_on() {
     esac
 }
 
-is_on "$HOST_CLOCK" || exit 0
 is_on "$USB_DIRECT" || exit 0
 
 card="${DEVICE#plughw:}"

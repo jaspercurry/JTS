@@ -45,10 +45,13 @@ pub const RING_SLOT_FRAMES: u32 = 128;
 /// ping-pong floor. No env override: outputd reads it here and `jasper.fanin.ring_conf`
 /// renders it into the `conf.d` blocks outputd reads.
 ///
-/// The other rings are deliberately deeper: Ring A takes `JASPER_FANIN_RING_SLOTS`
-/// (default 4, as cushion against CamillaDSP short-reads) and the dac-content RETURN
-/// ring its own `DAC_CONTENT_RING_SLOTS`.
+/// The other rings are deliberately deeper: Ring A has [`PROGRAM_RING_SLOTS`] and the
+/// dac-content RETURN ring its own `DAC_CONTENT_RING_SLOTS`.
 pub const RING_SLOTS: u32 = 2;
+
+/// Depth of Ring A (fan-in -> CamillaDSP), 512 frames = 10.7 ms. At 2 slots CamillaDSP
+/// had short reads (#4124).
+pub const PROGRAM_RING_SLOTS: u32 = 4;
 
 /// `n_slots` accept-set: 2 (ping-pong) through 16. The ceiling lets the ALSA playback
 /// buffer (`n_slots * period_frames`) clear CamillaDSP's negotiated buffer size and its
@@ -214,6 +217,7 @@ pub fn layout_json() -> String {
         ("rate_hz", SAMPLE_RATE as u64),
         ("ring_slot_frames", RING_SLOT_FRAMES as u64),
         ("ring_slots", RING_SLOTS as u64),
+        ("program_ring_slots", PROGRAM_RING_SLOTS as u64),
         // `open_lock_mode` is the octal file mode as a decimal integer.
         (
             "writer_liveness_timeout_ns",
