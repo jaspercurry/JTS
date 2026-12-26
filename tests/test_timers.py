@@ -5,8 +5,11 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import sqlite3
 import time
 from contextlib import closing
+from functools import partial
 
 import pytest
 
@@ -142,6 +145,39 @@ def test_store_all_orders_by_fire_at(db_path):
     ids = [t.id for t in s.all()]
     assert ids == ["a", "b", "c"]
     s.close()
+
+
+@pytest.mark.parametrize("page", [
+    pytest.param(0, id="header"),
+    pytest.param(1, id="data"),
+    pytest.param(2, id="index"),
+])
+async def test_scheduler_starts_empty_on_a_damaged_store(db_path, page):
+    with closing(TimerStore(db_path)) as store:
+        store.add(Timer(id="abc", label=None, fire_at=1.0, total_seconds=1, created_at=0.0))
+    page_size = os.path.getsize(db_path) // 3
+    with open(db_path, "r+b") as f:
+        f.seek(page * page_size)
+        f.write(b"\xff" * page_size)
+
+    with closing(TimerStore(db_path)) as store:
+        sched = TimerScheduler(store=store)
+        await sched.start()
+        added = sched.add(60)
+        await sched.stop()
+        assert [t.id for t in store.all()] == [added.id]
+
+
+def test_a_busy_store_is_not_replaced(db_path, monkeypatch):
+    with closing(TimerStore(db_path)) as store:
+        store.add(Timer(id="abc", label=None, fire_at=1.0, total_seconds=1, created_at=0.0))
+    with closing(sqlite3.connect(db_path)) as other:
+        other.execute("BEGIN EXCLUSIVE")
+        monkeypatch.setattr(sqlite3, "connect", partial(sqlite3.connect, timeout=0))
+        with pytest.raises(sqlite3.OperationalError):
+            TimerStore(db_path)
+    with closing(TimerStore(db_path)) as store:
+        assert [t.id for t in store.all()] == ["abc"]
 
 
 # --- TimerScheduler -----------------------------------------------
