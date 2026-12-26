@@ -326,7 +326,7 @@ def test_index_html_outside_nyc_shows_no_coverage():
         {}, home=SavedLocation(51.5, -0.1, "London"),
     ).decode()
     assert "No transit support" in html
-    assert "NYC Subway" not in html or "no UI yet" in html
+    assert "NYC Subway" not in html
 
 
 @pytest.fixture
