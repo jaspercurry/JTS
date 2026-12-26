@@ -135,13 +135,16 @@ def _pick_row_html(
 </label>"""
 
 
-def _saved_rows_html(prefix: str, picks: Iterable[tuple[str, str]]) -> str:
-    """Checked rows for the saved picks no fetched row stands for: a pick
-    without a row is a pick the next save drops."""
+def _unlisted_rows_html(
+    prefix: str, picks: Iterable[tuple[str, str]], saved_ids: set[str],
+) -> str:
+    """Checked rows for the picks no fetched row stands for: a pick without a
+    row is a pick the next save drops."""
     return "".join(
         _pick_row_html(
             "checkbox", prefix + pick_id, label,
-            name=label or pick_id, metas=("saved",), checked=True,
+            name=label or pick_id, metas=("saved",) * (pick_id in saved_ids),
+            checked=True,
         )
         for pick_id, label in picks
     )
@@ -149,6 +152,7 @@ def _saved_rows_html(prefix: str, picks: Iterable[tuple[str, str]]) -> str:
 
 def _subway_card_html(
     provider: TransitProvider, state: dict[str, str], coords: Coords,
+    saved: dict[str, str],
 ) -> str:
     stops = provider.find_stops_near(*coords, count=5)
     if stops and stops[0].distance_mi > MAX_NEAREST_STOP_MILES:
@@ -173,7 +177,8 @@ def _subway_card_html(
     if active_dir not in ("uptown", "downtown"):
         active_dir = "both"
 
-    badge = _badge_html(bool(active_stop))
+    saved_stop = _value_for(saved, "JASPER_SUBWAY_STATION_ID")
+    badge = _badge_html(bool(saved_stop))
     rows_html = "".join(
         _pick_row_html(
             "radio", "nyc_subway_stop", s.stop_id, name=s.display_name,
@@ -185,7 +190,8 @@ def _subway_card_html(
         station = stations_by_id().get(active_stop)
         rows_html += _pick_row_html(
             "radio", "nyc_subway_stop", active_stop,
-            name=station.name if station else active_stop, metas=("saved",), checked=True,
+            name=station.name if station else active_stop,
+            metas=("saved",) * (active_stop == saved_stop), checked=True,
         )
     dir_options = [
         ("uptown", "Uptown (Manhattan-bound at most stations)"),
@@ -219,6 +225,7 @@ def _subway_card_html(
 
 def _bus_card_html(
     provider: TransitProvider, state: dict[str, str], coords: Coords,
+    saved: dict[str, str],
 ) -> str:
     key_source = _bus_key_source(state)
 
@@ -289,12 +296,13 @@ def _bus_card_html(
                 siri_routes_by_stop[sid] = routes
 
     # Keyed by bare id: a saved stop may lack the MTA_ prefix a fetched one has.
-    saved_picks = {
+    picks = {
         sid.removeprefix("MTA_"): (sid, label)
         for sid, label in parse_bus_stops(_value_for(state, "JASPER_BUS_STOPS"))
     }
+    saved_ids = {sid for sid, _ in parse_bus_stops(_value_for(saved, "JASPER_BUS_STOPS"))}
 
-    badge = _badge_html(bool(saved_picks))
+    badge = _badge_html(bool(saved_ids))
 
     error_html = ""
     if error:
@@ -382,7 +390,7 @@ def _bus_card_html(
                 direction_rows.append(_pick_row_html(
                     "checkbox", BUS_PICK + s.stop_id, f"{name} {dir_label}",
                     name=dir_label, metas=metas, nested=True,
-                    checked=s.stop_id.removeprefix("MTA_") in saved_picks,
+                    checked=s.stop_id.removeprefix("MTA_") in picks,
                 ))
             cluster_html.append(
                 heading + "\n" + "\n".join(direction_rows),
@@ -390,8 +398,8 @@ def _bus_card_html(
         rows_html = "\n".join(cluster_html)
 
     fetched = {s.stop_id.removeprefix("MTA_") for s in stops}
-    rows_html += _saved_rows_html(
-        BUS_PICK, [pick for bare, pick in saved_picks.items() if bare not in fetched],
+    rows_html += _unlisted_rows_html(
+        BUS_PICK, [pick for bare, pick in picks.items() if bare not in fetched], saved_ids,
     )
 
     return f"""
@@ -422,6 +430,7 @@ def _bus_card_html(
 
 def _citibike_card_html(
     provider: TransitProvider, state: dict[str, str], coords: Coords,
+    saved: dict[str, str],
 ) -> str:
     """Citi Bike picker card.
 
@@ -445,13 +454,17 @@ def _citibike_card_html(
         logger.warning("citibike stops fetch raised: %s", safe)
         error = f"unexpected error: {safe}"
 
-    saved_picks = citibike.parse_saved_stations(_value_for(state, "JASPER_CITIBIKE_STATIONS"))
-    saved_ids = {sid for sid, _ in saved_picks}
+    picks = citibike.parse_saved_stations(_value_for(state, "JASPER_CITIBIKE_STATIONS"))
+    picked_ids = {sid for sid, _ in picks}
+    saved_ids = {
+        sid for sid, _ in
+        citibike.parse_saved_stations(_value_for(saved, "JASPER_CITIBIKE_STATIONS"))
+    }
     ebike_only = parse_bool_value(
         _value_for(state, "JASPER_CITIBIKE_EBIKE_ONLY", ""),
     ) is True
 
-    badge = _badge_html(bool(saved_picks))
+    badge = _badge_html(bool(saved_ids))
 
     error_html = ""
     if error:
@@ -492,13 +505,13 @@ def _citibike_card_html(
         _pick_row_html(
             "checkbox", CITIBIKE_PICK + s.stop_id, s.display_name, name=s.display_name,
             metas=(" · ".join([f"{s.distance_mi:.2f}&nbsp;mi", *map(html.escape, s.lines)]),),
-            checked=s.stop_id in saved_ids,
+            checked=s.stop_id in picked_ids,
         )
         for s in stops
     )
     fetched = {s.stop_id for s in stops}
-    rows_html += _saved_rows_html(
-        CITIBIKE_PICK, [pick for pick in saved_picks if pick[0] not in fetched],
+    rows_html += _unlisted_rows_html(
+        CITIBIKE_PICK, [pick for pick in picks if pick[0] not in fetched], saved_ids,
     )
 
     # citibike_card tells _apply_save the card was drawn. Out of coverage it
@@ -678,8 +691,12 @@ def index_html(
     status_msg: str = "",
     back_href: str = "/assistant/",
     submitted: Mapping[str, str] | None = None,
+    saved: dict[str, str] | None = None,
 ) -> bytes:
+    """`state` fills the form. `saved` is what the speaker uses, where a refused
+    form differs from it: the badges follow it."""
     routes_state = routes_state or {}
+    saved = state if saved is None else saved
     page = functools.partial(
         transit_page, status_msg=status_msg, back_href=back_href,
     )
@@ -724,11 +741,11 @@ def index_html(
     cards: list[str] = [_travel_routes_card_html(state, routes_state, submitted)]
     for p in providers_covering:
         if p.id == "nyc_subway":
-            cards.append(_subway_card_html(p, state, coords))
+            cards.append(_subway_card_html(p, state, coords, saved))
         elif p.id == "nyc_bus":
-            cards.append(_bus_card_html(p, state, coords))
+            cards.append(_bus_card_html(p, state, coords, saved))
         elif p.id == "citibike":
-            cards.append(_citibike_card_html(p, state, coords))
+            cards.append(_citibike_card_html(p, state, coords, saved))
         else:
             cards.append(f"""
 <section class="info-card provider-card">

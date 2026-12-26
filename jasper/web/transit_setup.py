@@ -316,7 +316,7 @@ def _post_save(
         **form,
         **dict.fromkeys(("nyc_bus_key", "nyc_subway_stop_manual", "nyc_bus_stops_manual"), ""),
     }, current)
-    page = functools.partial(_render_index, cfg, picked, submitted=form)
+    page = functools.partial(_render_index, cfg, picked, saved=current, submitted=form)
     both_keys = form.get("nyc_bus_key") and form.get("google_routes_key")
     new, err = _apply_save(form, current)
     if err is None:
