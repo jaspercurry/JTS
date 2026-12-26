@@ -107,7 +107,7 @@ def test_a_stop_with_no_action_of_its_own_offers_its_templates(code, template, a
 #: The web failure screen shows a hard stop's action as a link, so each link names the page its label names.
 @pytest.mark.parametrize("code, href", [
     ("tweeter_unprotected", "/sound/speaker/"), ("delay_graph_proof_failed", "/sound/speaker/"),
-    ("key_unset", "/assistant/voice/"),
+    ("key_unset", "/assistant/voice/"), ("measurement_output_muted", "/"),
     # The measure page has no tuning picker: a household copies a prompt, and its assistant makes the tuning.
     ("measurement_candidate_required", "/sound/speaker/"),
 ])
