@@ -37,6 +37,7 @@ logger = logging.getLogger(__name__)
 GENERATOR_VERSION = "3"
 
 # These flow into the cache hash, so a provider switch re-bakes the cues.
+# Not `gemini-2.5-flash-preview-tts`: ~60 % of its calls came back empty.
 GEMINI_TTS_MODEL = "gemini-3.1-flash-tts-preview"
 OPENAI_TTS_MODEL = "gpt-4o-mini-tts"
 # xAI's TTS endpoint takes no model parameter; the voice_id selects everything.

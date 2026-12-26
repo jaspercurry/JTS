@@ -372,7 +372,7 @@ async def test_fanin_control_command_vocabulary_matches_mux(monkeypatch, tmp_pat
     assert {socket_path for _, socket_path in sent} == {override}
 
 
-def test_control_socket_paths_agree_across_processes(monkeypatch):
+def test_control_socket_paths_agree_across_processes():
     """fan-in's path is a hardcoded Rust constant, outputd's unit pins the env,
     and mux's is hardcoded on both sides."""
     from jasper import mux
@@ -380,8 +380,6 @@ def test_control_socket_paths_agree_across_processes(monkeypatch):
     from jasper.fanin import status as fanin_status
     from jasper.peering.config import PEERING_UDS_PATH
     from jasper.platform import status_socket, uds
-
-    from .doctor_test_support import _fresh_cfg
 
     fanin_sock = "/run/jasper-fanin/control.sock"
     outputd_sock = "/run/jasper-outputd/control.sock"
@@ -407,11 +405,8 @@ def test_control_socket_paths_agree_across_processes(monkeypatch):
         uds.MUX_CONTROL_SOCKET_PATH,
     } == {mux_sock}
 
-    # voice connects where jasper-control's peering daemon binds.
-    monkeypatch.delenv("JASPER_PEERING_UDS", raising=False)
-    cfg = _fresh_cfg(monkeypatch, GEMINI_API_KEY="AIzaSyTest")
-    assert cfg.peering_uds_socket == PEERING_UDS_PATH
-
+    # jasper-control owns the directory of the peering socket; voice reaches it by group.
+    assert PEERING_UDS_PATH.startswith("/run/jasper-control/")
     control_unit = (REPO / "deploy/systemd/jasper-control.service").read_text()
     voice_unit = (REPO / "deploy/systemd/jasper-voice.service").read_text()
     assert "User=jasper-control" in control_unit

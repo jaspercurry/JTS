@@ -140,7 +140,6 @@ def _seed_config_from_state(state: dict[str, str]) -> SimpleNamespace:
 
     return SimpleNamespace(
         voice_provider=_active_provider_id(state),
-        gemini_tts_model=os.environ.get("JASPER_GEMINI_TTS_MODEL", ""),
         provider_setting=provider_setting,
     )
 

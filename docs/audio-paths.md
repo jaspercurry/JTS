@@ -438,9 +438,8 @@ applied (`target`, `peak_cap`, `fallback_profile`, `gain_floor`).
 
 TTS writes record bytes accepted by the output transport. They do not prove
 DAC output or what a listener heard. `TtsPlayout` (`jasper/voice/tts_playout.py`)
-estimates a drain deadline from accepted sample duration plus
-`Config.tts_drain_tail_sec`
-(`JASPER_TTS_DRAIN_TAIL_SEC`). `expected_drain_at()` returns that deadline;
+estimates a drain deadline from accepted sample duration plus its
+`drain_tail_sec`. `expected_drain_at()` returns that deadline;
 `wait_drained()` waits for it. `play_responses()` and `idle_watchdog()` in
 [`jasper/voice/turn_playback.py`](../jasper/voice/turn_playback.py) share that
 one anchor to end a turn: the consumer awaits `wait_drained()` after its final

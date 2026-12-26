@@ -59,14 +59,11 @@ def build_provider_tts_backend(
         return None, ""
     voice = cfg.provider_setting(provider, "voice")
     generator_cls = resolve(entry.tts_generator)
-    tts_model = getattr(cfg, entry.tts_model_setting) if entry.tts_model_setting else ""
-    model = {"model": tts_model} if tts_model else {}
     backend: TTSBackend = generator_cls(
         api_key=api_key,
         voice=voice,
         max_attempts=attempts,
         retry_backoff_sec=backoff,
-        **model,
     )
     return backend, voice
 
