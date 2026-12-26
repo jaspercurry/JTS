@@ -148,10 +148,15 @@ def test_save_token_writes_mode_0640(tmp_path):
 
 
 def test_install_creates_google_dir_setgid():
-    """Secrets (ADR-0351): voice and web, which are not root, read and write the OAuth
-    tokens, and setgid gives a token that the wizard writes the group."""
-    spec = Path(__file__).resolve().parents[2] / "deploy/tmpfiles/jts-secrets.conf"
-    rows = [line.split() for line in spec.read_text().splitlines()]
+    """Secrets (ADR-0351): jasper-web writes the OAuth tokens and jasper-voice reads them.
+    setgid gives a new token file the group that both have."""
+    deploy = Path(__file__).resolve().parents[2] / "deploy"
+    assert "install -d -m 2770 -g jasper-secrets" in (
+        deploy / "lib/install/state-and-secrets.sh"
+    ).read_text()
+    rows = [
+        line.split() for line in (deploy / "tmpfiles/jts-secrets.conf").read_text().splitlines()
+    ]
     for folder in ("google", "google/tokens"):
         path = f"/var/lib/jasper-secrets/{folder}"
         assert ["d", path, "2770", "root", "jasper-secrets", "-"] in rows, path
