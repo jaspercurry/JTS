@@ -4,6 +4,7 @@
 
 """Shared pytest fixtures and shims. See ADR-0347."""
 import contextlib
+import functools
 import io
 import itertools
 import logging
@@ -58,6 +59,12 @@ def _serve_forever_with_fast_shutdown(
 
 
 socketserver.BaseServer.serve_forever = _serve_forever_with_fast_shutdown
+
+
+# pytest lists the whole tests/ folder again for each file on its command line, and a CI
+# shard names hundreds. One listing per run is enough.
+_collect_package = pytest.Package.collect
+pytest.Package.collect = functools.cache(lambda self: list(_collect_package(self)))
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
