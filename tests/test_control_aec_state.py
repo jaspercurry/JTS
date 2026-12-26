@@ -653,9 +653,6 @@ def test_aec_full_status_flex_linear_parks_without_software_fallback(
         lambda: {
             "JASPER_MIC_DEVICE": "udp:9876",
             "JASPER_AEC_MIC_DEVICE": "L16K6Ch",
-            "JASPER_XVF_VARIANT": "xvf3800_flex_linear_6ch",
-            "JASPER_XVF_GEOMETRY": "linear",
-            "JASPER_XVF_CHIP_AEC_SUPPORTED": "0",
             "JASPER_AEC_CHIP_AEC_ALIGNMENT_STATUS": "unavailable",
             "JASPER_AEC_CHIP_AEC_ALIGNMENT_REASON": "no validated beam plan",
             "JASPER_AEC_CHIP_AEC_ALIGNMENT_ACTION": "Install supported XVF hardware",

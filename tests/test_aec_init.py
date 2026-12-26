@@ -888,8 +888,7 @@ def test_a_chip_profile_that_cannot_apply_fails_and_releases_the_device(
     if linear:
         _install_fake_xvf(monkeypatch, dev)
         monkeypatch.setenv("JASPER_AEC_CHIP_AEC_ENABLED", "1")
-        monkeypatch.setenv("JASPER_XVF_GEOMETRY", "linear")
-        monkeypatch.delenv("JASPER_XVF_CHIP_BEAM_PLAN", raising=False)
+        monkeypatch.setenv("JASPER_XVF_VARIANT", "xvf3800_flex_linear_6ch")
     else:
         _arm_chip_aec(
             monkeypatch, dev, artifact=lambda: AlignmentArtifact(_live_identity(), 245, -38)

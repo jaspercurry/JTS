@@ -46,7 +46,7 @@ def test_usb_mic_leg_config_defaults_and_parses_env(monkeypatch):
     assert BridgeConfig.from_env().usb_mic_leg == "raw0"
 
     # The primary chip leg is the beam plan's first leg.
-    monkeypatch.setenv("JASPER_XVF_CHIP_BEAM_PLAN", "xvf_square_fixed_150_210")
+    monkeypatch.setenv("JASPER_XVF_VARIANT", "xvf3800_legacy_square_6ch")
     assert BridgeConfig.from_env().chip_aec_primary_leg == "chip_aec_150"
 
 

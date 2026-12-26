@@ -53,7 +53,6 @@ class BridgeConfig:
     chip_aec_primary_leg: str
     chip_reference_pcm: str
     mic_variant: str
-    mic_geometry: str
     out_host: str
     out_port: int
     out_port_usb_host_mic: int
@@ -77,7 +76,6 @@ class BridgeConfig:
             chip_aec_primary_leg=_chip_aec_primary_leg(chip_beam_plan),
             chip_reference_pcm=os.environ.get("JASPER_OUTPUTD_CHIP_REF_PCM", "").strip(),
             mic_variant=os.environ.get("JASPER_XVF_VARIANT", "unknown"),
-            mic_geometry=os.environ.get("JASPER_XVF_GEOMETRY", "unknown"),
             out_host=os.environ.get("JASPER_AEC_UDP_HOST", OUT_HOST),
             out_port=int(os.environ.get("JASPER_AEC_UDP_PORT", str(DEFAULT_AEC_ON_PORT))),
             # Product wiring, not an operator knob.

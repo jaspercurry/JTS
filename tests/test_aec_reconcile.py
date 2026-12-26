@@ -18,7 +18,7 @@ import pytest
 
 from jasper.aec.wake_ports import DEFAULT_AEC_ON_PORT
 from jasper.aec.ready import read_aec_bridge_ready
-from jasper.aec.reconcile.runtime import VOICE_IRRELEVANT_ENV_KEYS
+from jasper.aec.reconcile.runtime import RETIRED_ENV_KEYS, VOICE_IRRELEVANT_ENV_KEYS
 from jasper.aec.reconcile import runtime as reconcile_runtime
 from jasper.chip_aec import health as chip_aec_health
 from jasper.accessories.constants import WIIM_REMOTE_2_MIC_DEVICE
@@ -57,12 +57,6 @@ from tests import shell_runner
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "deploy" / "bin" / "jasper-aec-reconcile"
 VOICE_RESTART_CMD = "--no-block restart jasper-voice.service"
-
-# The registry fields the runtime writer carries into jasper.env (ADR-0235).
-_PERSISTED_REGISTRY_ENV = (
-    f"JASPER_XVF_SUPPORTED_ALSA_CARDS={','.join(xvf3800.ALSA_CARD_NAMES)}\n"
-    f"JASPER_XVF_RECOMMENDED_CHANNELS={xvf3800.RECOMMENDED_CAPTURE_CHANNELS}\n"
-)
 
 
 def _unit_command_indices(
@@ -199,7 +193,6 @@ def _write_env(
         f"JASPER_MIC_DEVICE={mic_device}\n"
         f"{port_line}"
         "JASPER_AUDIO_DAC_ID=apple_usb_c_dongle\n"
-        f"{_PERSISTED_REGISTRY_ENV}"
         f"{extra}"
     )
     if voice_provider:
@@ -339,9 +332,9 @@ def _write_synthetic_xvf_resolver(
     tmp_path: Path, card: str,
 ) -> Path:
     return _package_launcher(tmp_path / "synthetic-xvf-resolver",
-        "from jasper.mics.xvf3800 import RuntimeProfile, FirmwareVariant, chip_beam_plan\n"
+        "from jasper.mics.xvf3800 import RuntimeProfile, FirmwareVariant\n"
         f"variant = FirmwareVariant('xvf3800_future_variant', 'Future_XVF3800', '', 6, (), 'future', alsa_card_name={card!r})\n"
-        f"profile = RuntimeProfile(True, variant, {card!r}, 6, chip_beam_plan(''), 'future XVF needs a validated beam plan')\n"
+        f"profile = RuntimeProfile(True, variant, {card!r}, 6, None, 'future XVF needs a validated beam plan')\n"
         "observation.xvf3800.detect_runtime_profile = lambda **kwargs: profile\n")
 
 
@@ -1594,9 +1587,6 @@ def test_mic_profile_resolver_failure_clears_stale_chip_support(
         extra=(
             "JASPER_AUDIO_DAC_ID=apple_usb_c_dongle\n"
             "JASPER_XVF_VARIANT=xvf3800_legacy_square_6ch\n"
-            "JASPER_XVF_GEOMETRY=square\n"
-            "JASPER_XVF_CHIP_BEAM_PLAN=xvf_square_fixed_150_210\n"
-            "JASPER_XVF_CHIP_AEC_SUPPORTED=1\n"
         ),
         channels=6,
     )
@@ -1610,8 +1600,7 @@ def test_mic_profile_resolver_failure_clears_stale_chip_support(
 
     assert result.returncode == 0, result.stderr
     body = (tmp_path / "jasper.env").read_text()
-    assert "JASPER_XVF_CHIP_AEC_SUPPORTED=0" in body
-    assert "JASPER_XVF_CHIP_BEAM_PLAN=''" in body
+    assert "JASPER_XVF_VARIANT=''" in body
     assert "JASPER_AEC_CHIP_AEC_ENABLED=0" in body
     # Disarmed, not deaf: the mic is captured directly.
     values = parse_env_file(str(tmp_path / "jasper.env"))
@@ -1679,8 +1668,6 @@ def test_resolver_discovered_future_xvf_reaches_managed_policy(
     assert result.returncode == 0, result.stderr
     body = env_file.read_text()
     assert "custom JASPER_MIC_DEVICE=operator-mic" not in result.stderr
-    assert "JASPER_XVF_PRESENT=1" in body
-    assert "JASPER_XVF_ALSA_CARD=FutureXvf" in body
     assert "JASPER_AEC_MIC_DEVICE=FutureXvf" in body
     # No production beam plan, so no chip beams.
     assert "JASPER_AEC_CHIP_AEC_ALIGNMENT_STATUS=disclosed_stale" in body
@@ -1871,8 +1858,6 @@ def test_flex_linear_is_discovered_but_never_arms_the_square_chip_plan(
     assert "JASPER_AEC_MIC_DEVICE=L16K6Ch" in body
     assert "JASPER_AEC_CHIP_AEC_ALIGNMENT_STATUS=disclosed_stale" in body
     assert "JASPER_XVF_VARIANT=xvf3800_flex_linear_6ch" in body
-    assert "JASPER_XVF_GEOMETRY=linear" in body
-    assert "JASPER_XVF_CHIP_AEC_SUPPORTED=0" in body
     assert "JASPER_AEC_CHIP_AEC_ENABLED=0" in body
     assert "JASPER_MIC_DEVICE=L16K6Ch" in body
     assert "JASPER_OUTPUTD_CHIP_REF_PCM=''" in body
@@ -2377,8 +2362,9 @@ _GATE_ROWS = [
     # The change test compares against the PASS-START env file, never against
     # values the resolver already overwrote.
     _gate_row("resolver-drift", "chip",
-              _env_edit("JASPER_XVF_CAPTURE_CHANNELS=6", "JASPER_XVF_CAPTURE_CHANNELS=2"),
-              ran=(VOICE_RESTART_CMD,), env_has=("JASPER_XVF_CAPTURE_CHANNELS=6",)),
+              _env_edit("JASPER_XVF_VARIANT=xvf3800_legacy_square_6ch",
+                        "JASPER_XVF_VARIANT=xvf3800_legacy_square_2ch"),
+              ran=(VOICE_RESTART_CMD,), env_has=("JASPER_XVF_VARIANT=xvf3800_legacy_square_6ch",)),
     # A live bridge is the one observable hint that the running daemon may
     # still use a UDP topology; the default double reports every unit active.
     _gate_row("direct-live-bridge", "direct", ran=(VOICE_RESTART_CMD,)),
@@ -2496,16 +2482,22 @@ def test_a_six_channel_measurement_card_never_arms_the_aec_stack(
         assert "JASPER_MIC_DEVICE=UMIK2" not in body
 
 
-def test_runtime_readers_and_restart_filter_keys_are_all_published(tmp_path: Path) -> None:
-    _stage(tmp_path, "Array", channels=6)
+def test_a_pass_publishes_each_key_that_is_read_and_drops_the_retired_lines(
+    tmp_path: Path,
+) -> None:
+    _stage(
+        tmp_path, "Array", channels=6,
+        extra="".join(f"{key}=old\n" for key in RETIRED_ENV_KEYS),
+    )
     result = _run_reconcile(tmp_path)
     assert result.returncode == 0, result.stderr
     expected = VOICE_IRRELEVANT_ENV_KEYS | set(chip_aec_health.ENV_KEYS) | {
         xvf3800.AEC_MIC_DEVICE_ENV, xvf3800.CHIP_AEC_ENABLED_ENV,
-        OUTPUTD_REF_UDP_HOST_ENV, OUTPUTD_REF_UDP_PORT_ENV,
+        OUTPUTD_REF_UDP_HOST_ENV, OUTPUTD_REF_UDP_PORT_ENV, "JASPER_XVF_VARIANT",
     }
     keys = parse_env_file(str(tmp_path / "jasper.env")).keys()
     assert expected <= keys
+    assert keys.isdisjoint(RETIRED_ENV_KEYS)
     assert bridge_telemetry.BRIDGE_STATS_PATH_ENV not in keys
 
 

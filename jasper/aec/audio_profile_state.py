@@ -32,10 +32,6 @@ class RuntimeAecEnv:
 
     primary_device: str = "Array"
     aec_device: str = "Array"
-    mic_variant: str = ""
-    mic_geometry: str = ""
-    mic_display_name: str = ""
-    chip_beam_plan: str = ""
     chip_enabled: bool = False
     chip_aec_alignment: AlignmentHealth = AlignmentHealth("")
 
@@ -82,20 +78,6 @@ def runtime_env_from_mapping(
     return RuntimeAecEnv(
         primary_device=env_value(env, "JASPER_MIC_DEVICE", "Array", process_env=process_env),
         aec_device=env_value(env, AEC_MIC_DEVICE_ENV, "Array", process_env=process_env),
-        mic_variant=env_value(env, "JASPER_XVF_VARIANT", "", process_env=process_env),
-        mic_geometry=env_value(env, "JASPER_XVF_GEOMETRY", "", process_env=process_env),
-        mic_display_name=env_value(
-            env,
-            "JASPER_XVF_DISPLAY_NAME",
-            "",
-            process_env=process_env,
-        ),
-        chip_beam_plan=env_value(
-            env,
-            "JASPER_XVF_CHIP_BEAM_PLAN",
-            "",
-            process_env=process_env,
-        ),
         chip_enabled=parse_bool_value(
             env_value(env, CHIP_AEC_ENABLED_ENV, "0", process_env=process_env),
             default=False,
@@ -259,7 +241,7 @@ def build_audio_profile_status(
 
     direct_mic_configured = _direct_mic_configured(runtime)
     if mic.xvf_present:
-        mic_name = runtime.mic_display_name or mic.display_name
+        mic_name = mic.display_name
     elif direct_mic_configured:
         mic_name = f"Direct mic ({runtime.primary_device})"
     elif mic.probe_error:
@@ -317,9 +299,9 @@ def build_audio_profile_status(
             "firmware": _firmware_status(mic),
             "processing_mode": engine.mode,
             "session_source": engine.source,
-            "variant_id": runtime.mic_variant or mic.variant_id,
-            "geometry": runtime.mic_geometry or mic.geometry,
-            "chip_beam_plan": runtime.chip_beam_plan or mic.chip_beam_plan,
+            "variant_id": mic.variant_id,
+            "geometry": mic.geometry,
+            "chip_beam_plan": mic.chip_beam_plan,
             "warnings": warnings,
         },
     }

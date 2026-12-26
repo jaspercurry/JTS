@@ -98,7 +98,7 @@ def test_intent_reads_reject_symlinks_and_oversized_files(tmp_path: Path) -> Non
 
 def test_usb_mic_leg_choices_follow_active_chip_beam_plan() -> None:
     choices = usb_mic_leg_choices({
-        "JASPER_XVF_CHIP_BEAM_PLAN": "xvf_square_fixed_150_210",
+        "JASPER_XVF_VARIANT": "xvf3800_legacy_square_6ch",
     })
 
     assert [choice["value"] for choice in choices] == ["primary", "raw0", "chip_aec_150", "chip_aec_210"]

@@ -570,7 +570,7 @@ def main() -> int:
             os.EX_CONFIG,
             "no_validated_chip_beam_plan",
             "chip-AEC requested but no validated chip beam plan is active "
-            f"(variant={config.mic_variant} geometry={config.mic_geometry})",
+            f"(variant={config.mic_variant})",
         )
     logger.info(
         "starting: ref=%s@%d mic=%s@%d ch=%d->ch%d "
