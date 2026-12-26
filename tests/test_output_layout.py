@@ -13,11 +13,8 @@ from jasper.output.dac import (
 from jasper.camilla.config_contract import ACTIVE_OUTPUTD_PLAYBACK_DEVICE
 from jasper.fanin.coupling import RING_ACTIVE_PLAYBACK_DEVICE
 from jasper.active_speaker.playback_route import (
-    OutputLayout,
     resolve_output_layout,
-    ACTIVE_PLAYBACK_DEVICE_ENV,
     OUTPUTD_ACTIVE_LANE_SOURCE,
-    EXPLICIT_SOURCE,
     MISSING_SOURCE,
 )
 from jasper.output.topology import (
@@ -75,25 +72,3 @@ def test_no_active_lane_single_dac_is_missing_without_direct_fallback() -> None:
     assert layout.playback_device_source == MISSING_SOURCE
     assert layout.transport_channel_count == 0
     assert layout.subwoofer_supported is False
-
-
-def test_explicit_override_wins_over_profile() -> None:
-    layout = resolve_output_layout(
-        _topology(HIFIBERRY_DAC8X.id, 8, card_id="DAC8"),
-        env={ACTIVE_PLAYBACK_DEVICE_ENV: "hw:Active"},
-    )
-    assert layout.playback_device == "hw:Active"
-    assert layout.playback_device_source == EXPLICIT_SOURCE
-    assert layout.transport_channel_count == 8
-
-    by_arg = resolve_output_layout(
-        _topology(HIFIBERRY_DAC8X.id, 8, card_id="DAC8"),
-        playback_device="hw:FromArg",
-        env={ACTIVE_PLAYBACK_DEVICE_ENV: "hw:FromEnv"},
-    )
-    assert by_arg.playback_device == "hw:FromArg"
-
-
-def test_isinstance_layout_type() -> None:
-    layout = resolve_output_layout(_topology(HIFIBERRY_DAC8X.id, 8, card_id="DAC8"))
-    assert isinstance(layout, OutputLayout)

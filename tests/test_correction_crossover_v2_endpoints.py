@@ -40,7 +40,6 @@ from jasper.audio_measurement.calibration import CalibrationCurve
 from jasper.audio_measurement.evidence_identity import json_fingerprint
 from jasper.active_speaker.crossover_v2.conductor_context import V2ConductorContext
 from jasper.active_speaker import design_draft
-from jasper.active_speaker.playback_route import ACTIVE_PLAYBACK_DEVICE_ENV
 from jasper.output import topology_store as output_topology_store
 from tests.test_correction_crossover_v2_conductor_context import stereo_declaration
 from jasper.active_speaker.crossover_v2.journey import (
@@ -379,7 +378,6 @@ def test_prepare_refuses_two_sides_with_different_floors_before_bundle(monkeypat
     v2volume.set_volume_plan_for_tests(_Ready())
     monkeypatch.setattr(output_topology_store, "load_output_topology", lambda *a, **k: topology)
     monkeypatch.setattr(design_draft, "load_design_draft", lambda **kw: view)
-    monkeypatch.setenv(ACTIVE_PLAYBACK_DEVICE_ENV, "hw:Lab")
     monkeypatch.setattr(v2evidence, "open_v2_evidence_store", lambda *_: pytest.fail("bundle opened"))
     with pytest.raises(refusal_copy.CrossoverV2Refused) as refused:
         v2host.prepare_v2_session(_inline_body(), status=status, camilla_factory=None)

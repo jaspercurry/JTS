@@ -58,7 +58,6 @@ from tests.test_arm_walk import (
 from tests.test_correction_crossover_v2_endpoints import _inline_context
 from tests.test_correction_crossover_v2_conductor_context import stereo_declaration
 from jasper.active_speaker import design_draft
-from jasper.active_speaker.playback_route import ACTIVE_PLAYBACK_DEVICE_ENV
 from jasper.output import topology_store as output_topology_store
 from tests.test_crossover_v2_tuning_scope import tuning_profile as tuning_profile, _room_candidate
 from jasper.active_speaker.preflight import PreflightIssue
@@ -1063,7 +1062,6 @@ def test_plan_refuses_two_sides_with_different_caps_with_each_sides_number(monke
     topology, view, status = stereo_declaration(caps=(-40.0, -30.0))
     monkeypatch.setattr(output_topology_store, "load_output_topology", lambda *a, **k: topology)
     monkeypatch.setattr(design_draft, "load_design_draft", lambda **kw: view)
-    monkeypatch.setenv(ACTIVE_PLAYBACK_DEVICE_ENV, "hw:Lab")
     monkeypatch.setattr(tune_run, "conductor_status", lambda: status)
     monkeypatch.setattr(preflight_live, "conductor_status", lambda: status)
     for name, value in (("require_wired_mic", lambda: SimpleNamespace(model_key="minidsp_umik2")),
