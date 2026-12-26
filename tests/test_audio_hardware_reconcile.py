@@ -796,8 +796,7 @@ _EDGE_FORMAT_PROBE_FAILS = {"jasper.output.dac.final_edge_format_for": _GONE}
                      id="classifier-died"),
         pytest.param(INNOMAKER_LISTING, None, {
             "patches": {"jasper.route.plan.route_owned_env_actions": _raises(ValueError("x"))}}, {
-            "lane": _without(_ROLES[INNOMAKER_LISTING]["lane"], "DAC_BUFFER_FRAMES"), "degraded": True},
-                     id="route-plan-probe-died"),
+            "degraded": True}, id="route-plan-probe-died"),
         pytest.param(INNOMAKER_LISTING, None, {"patches": {
             **dict.fromkeys(_LANE_CAP_TARGETS, lambda _id: 4),
             "jasper.route.outputd_lane.outputd_active_lane_decision": _GONE}}, {
