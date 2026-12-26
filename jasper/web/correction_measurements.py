@@ -81,12 +81,8 @@ def render_page(hostname: str, csrf_token: str = "") -> bytes:
 
 
 def _banked_rounds(campaign_root: Path) -> tuple[ArchivedMeasurement, ...]:
-    """The campaign home's rounds, read as archive entries.
-
-    A banked round keeps its session bundle under the ``bundle/`` root that
-    ``round_inputs`` owns, so the archive's own reader lists it unchanged and
-    applies the same "carries measurements" filter; only the id is the round's.
-    """
+    """The campaign home's rounds, read as archive entries: a banked round keeps its
+    session bundle under the ``bundle/`` root that ``round_inputs`` owns."""
 
     root = Path(campaign_root)
     if not root.is_dir():
@@ -134,7 +130,7 @@ def _comparand_id(run: ArchivedMeasurement) -> str | None:
 
 
 def _newest_first(run: ArchivedMeasurement) -> float:
-    """Sort key over both halves of the catalog; an unreadable time sorts last."""
+    """An unreadable time sorts last."""
 
     try:
         return -float(run.started_at)
@@ -143,8 +139,6 @@ def _newest_first(run: ArchivedMeasurement) -> float:
 
 
 def _catalog_entry(run: ArchivedMeasurement) -> dict[str, Any]:
-    """One picker row: the selector, plus what it is and what to call it."""
-
     return {
         **run.to_dict(),
         "name": run.id.removeprefix(BANKED_ID_PREFIX),
@@ -161,11 +155,8 @@ def build_data(
 ) -> dict[str, Any]:
     """Return the archive catalog and neutral A/B frequency view.
 
-    The catalog is the live bundles under ``sessions_dir`` and the rounds
-    banked under ``campaign_root``, newest first; both are selected the same
-    way, by their catalog id. A live bundle that a bank holds lists once, as
-    its round. With no ``run_b_id``, run B is run A's comparand round, and
-    ``selected.b_source`` says ``"comparand"``.
+    A live bundle that a bank holds lists once, as its round. With no ``run_b_id``,
+    run B is run A's comparand round, and ``selected.b_source`` says ``"comparand"``.
     """
 
     banked = _banked_rounds(campaign_root)

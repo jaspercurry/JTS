@@ -233,7 +233,6 @@ def _index_html(
 def _make_handler(overrides: Mapping[str, str] | None = None) -> type[WizardHandler]:
     cfg = {"state_path": WEATHER_ENV_PATH, **(overrides or {})}
 
-    # The route tables live in this closure so the bodies can read `cfg`.
     def _get_index(handler: BaseHTTPRequestHandler) -> None:
         ctx = begin_request(handler)
         send_html_response(handler, _index_html(

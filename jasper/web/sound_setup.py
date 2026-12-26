@@ -4,18 +4,9 @@
 
 """Shared backend for three Sound pages: /sound/eq/, /sound/speaker/, /sound/output/.
 
-One handler answers all three, and its ``mount`` says which page a request is
-for; the routes are the bare paths of the tables below. EQ owns
-preference profiles, Speaker setup owns the driver/layout domain, Output owns
-the I2S HAT and volume shaping.
-
-The page is built on the canonical design system (jasper.web.chrome.
-canonical_page + /assets/app.css). The view's Off / Saved / Draft tabs
-ARE the live source: Off auditions bypass, Saved applies a chosen
-profile, Draft hot-loads the working bands via /live-draft while editing
-and commits via the Save footer. All durable writes go through /apply;
-the safety floor (volume_limit, headroom preamp, room-PEQ preservation)
-lives in the backend and is untouched here.
+One handler answers all three, and its ``mount`` says which page a request is for; the
+routes are the bare paths of the tables below. EQ owns preference profiles, Speaker
+setup owns the driver/layout domain, Output owns the I2S HAT and volume shaping.
 """
 
 from __future__ import annotations
@@ -160,8 +151,6 @@ def _follower_sound_html(
 
 
 def _index_html(csrf_token: str = "", *, page_mode: str = "eq") -> bytes:
-    # One title chain for both renderers: the §5.1 conventions guard reads
-    # these literals out of the scope that calls the page shell.
     title = (
         "EQ" if page_mode == "eq"
         else "Speaker setup" if page_mode == "speaker"
@@ -189,7 +178,6 @@ def _page_mode(handler: WizardHandler) -> str:
 
 
 def _error_body(exc: BaseException) -> dict[str, Any]:
-    """One refusal body: the prose, plus the raise site's code when it named one."""
     body: dict[str, Any] = {"error": str(exc)}
     if (code := getattr(exc, "code", None)) is not None:
         body["code"] = code
@@ -269,11 +257,9 @@ def _write_profile(path: str, write: Coroutine[Any, Any, dict[str, Any]]) -> Jso
         if refusal is None:
             logger.exception("sound profile apply failed")
             return _error_body(e), 502
-        # The loaded graph cannot host EQ: a known, handled state, not a
-        # server error. 200 with a typed body, NOT the 409 used for the
-        # follower-block — the page reads reason_code/message from the body,
-        # and a 4xx would be swallowed by its `if (!resp.ok) throw` into a
-        # generic error, losing the honest reason.
+        # The loaded graph cannot host EQ: a known, handled state. 200 with a typed
+        # body, because the page reads reason_code/message from it and would turn a
+        # 4xx into a generic error.
         log_event(logger, "sound.eq_blocked", path=path, reason=refusal.reason_code)
         return refusal.to_payload()
 

@@ -4,15 +4,9 @@
 
 """Status dashboard at /system/ (System) and /system/audio/ (Audio).
 
-This module renders the page shell. The ES modules under
-/assets/system-status/js/ read and post under /system/, and nginx sends those
-requests straight to jasper-control (127.0.0.1:8780).
-
-Wake detection and AEC controls live on /assistant/wake/; voice spend status
-and cap settings on /assistant/voice/. /system/ carries no AEC controls.
-
-Hosted by jasper-web (`jasper/web/__main__.py`); its idle exit and cold
-start apply.
+This module renders the page shell. The ES modules under /assets/system-status/js/ read
+and post under /system/, and nginx sends those requests straight to jasper-control
+(127.0.0.1:8780).
 """
 from __future__ import annotations
 
@@ -28,12 +22,9 @@ from .chrome import canonical_page
 
 def _render_page(*, view: str = "system") -> bytes:
     view = "audio" if view == "audio" else "system"
-    # The page renders entirely client-side from the snapshot, so the
-    # body is just a mount point plus the ES module entry.
     body = (
-        # A visible placeholder inside the mount point: main.js replaces
-        # it on first render, so if the ES module graph ever fails to load
-        # the page shows "Loading…" rather than a silent blank.
+        # Visible until main.js replaces it: if the ES module graph fails to load, the
+        # page says "Loading…" instead of a silent blank.
         f'<div id="app" data-view="{view}" aria-busy="true">'
         '<p class="status-line status-line--boot">Loading the dashboard…</p>'
         '</div>\n'

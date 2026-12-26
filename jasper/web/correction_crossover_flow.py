@@ -104,8 +104,6 @@ def handle_status(
 
 
 def _build_envelope_logged(status: Mapping[str, Any]) -> dict[str, Any]:
-    """Serve the v2 session crossover envelope for ``status`` and log the serve."""
-
     from jasper.active_speaker.crossover_envelope_v2 import (
         build_crossover_envelope_v2,
     )
@@ -130,10 +128,8 @@ def _build_envelope_logged(status: Mapping[str, Any]) -> dict[str, Any]:
 def handle_envelope(
     *, capture: dict[str, Any] | None = None, selected_program: str = "",
 ) -> tuple[dict[str, Any], HTTPStatus]:
-    """GET /crossover/envelope: the server-computed commissioning screen envelope
-    the dumb frontend renders each step from (revision plan §3.2), aligned with
-    the room flow's envelope-driven pattern. Additive alongside /crossover/status;
-    passive speakers get ``active=False`` (Layer A hidden)."""
+    """GET /crossover/envelope: the server-computed screen the page renders each step
+    from. Passive speakers get ``active=False``."""
     status, _ = handle_status(capture=capture)
     envelope = _build_envelope_logged(status)
     live = status.get("capture") or {}
@@ -147,13 +143,10 @@ def handle_envelope(
 def handle_reset(
     *, capture: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], HTTPStatus]:
-    """POST /crossover/reset: forget the measurement run.
-
-    Answers with the envelope :func:`handle_envelope` builds, so the page
-    re-renders from a clean start screen in one round trip. Driver research and
-    the applied crossover are untouched. The caller has already stopped any
-    crossover-owned capture; ``capture`` is only the snapshot for the response.
-    """
+    """POST /crossover/reset: forget the measurement run and answer with a clean start
+    screen. Driver research and the applied crossover are untouched. The caller has
+    already asked a running capture to stop; ``capture`` is only the snapshot for the
+    response."""
     from .correction_crossover_v2_state import reset_v2_journey_state
 
     reset_v2_journey_state()

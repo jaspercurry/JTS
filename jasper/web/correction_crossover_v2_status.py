@@ -13,13 +13,9 @@ from typing import Any
 
 
 def crossover_v2_status_block() -> dict[str, Any] | None:
-    """The stored run failure, and whether the session volume needs recovery.
-
-    ``needs_recovery`` comes from the SessionVolumePlan (the W2 gate ruling:
-    key on ``needs_recovery``, never ``unresolved_volume_safety`` alone — a
-    crash-hydrated active plan surfaces no unresolved payload but still needs
-    draining before a new session).
-    """
+    """The stored run failure, and whether the session volume needs recovery. Key on
+    ``needs_recovery``, never ``unresolved_volume_safety`` alone: a crash-hydrated active
+    plan surfaces no unresolved payload but still needs draining before a new session."""
     state = v2state.load_v2_state()
     try:
         needs_recovery = bool(v2volume.session_volume_plan().needs_recovery)

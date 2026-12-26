@@ -138,8 +138,6 @@ def _post_clear(_handler: _Handler) -> dict[str, Any]:
     }
 
 
-# ORDERING IS LOAD-BEARING: each dispatcher looks the route up first, so an
-# unknown path 404s before the read/CSRF guard runs.
 _GET_ROUTES = {"/": _get_index, "/data.json": _get_data}
 _POST_ROUTES = {"/capture": _post_capture, "/clear": _post_clear}
 

@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Jasper Curry
 # SPDX-License-Identifier: Apache-2.0
 
-"""Bind banked captures to the program analyzer and legacy preparation effects."""
+"""Bind banked captures to the program analyzer, and one run to its door."""
 from __future__ import annotations
 
 from jasper.web import correction_crossover_v2_volume as v2volume

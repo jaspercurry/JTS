@@ -2,17 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Shared helpers for the JTS web setup pages.
-
-Request-response plumbing for navigation hygiene (flash cookies, CSRF tokens,
-no-store caching) and the jasper-voice restart request, which is routed
-through jasper-control's restart broker, never a direct shell-out. The page
-shell lives in `chrome.py`.
-
-## Conventions for new wizards
+"""Shared helpers for the JTS web setup pages: routes, guards, CSRF, flash
+cookies and responses. The page shell lives in `chrome.py`.
 
 A wizard is one `WizardHandler` subclass holding two route tables of bare
-`handler_fn(handler)` callables, which the base hands to the shared seam:
+`handler_fn(handler)` callables:
 
     _GET_ROUTES = {"/": _get_index, "/state": _get_state}
     _POST_ROUTES = {"/save": _post_save, "/clear": _post_clear}
@@ -37,15 +31,12 @@ A file write belongs in `saving()` or `save_env_edit()`, which refuse with "Coul
 not save". Put nothing else inside: `URLError` and `TimeoutError` are `OSError`s,
 and a network fault must never read as a failed save.
 
-Unknown paths 404 before any guard, never revealing CSRF state. `route_path`
-makes `/save`, `/save/` and `/save?x=1` one key. A prefix family such as
-`/pair/<addr>/stream` sets `get_resolve`, a `path -> callable or None` hook that
-may only inspect the path string (no I/O, no state lookup), because it runs
-ahead of every guard on a request that has proved nothing. Wear
+Unknown paths 404 before any guard, never revealing CSRF state. A prefix family
+such as `/pair/<addr>/stream` sets `get_resolve`, a `path -> callable or None`
+hook. It runs ahead of every guard, on a request that has proved nothing, so it
+may only inspect the path string (no I/O, no state lookup). Wear
 `@resolve_samples({...})` on that hook: the generic route pins drive one sample
 path per prefix family, so a family that names no sample is pinned by nothing.
-A family shaped `prefix + <param> + suffix` is `prefix_route(...)` rather than
-a hand-rolled hook; several compose with `first_match(...)`.
 
 `post_guard = "header"` runs `guard_mutating_request` ahead of any body read,
 and those POST bodies wear `@json_body`. `post_guard = "per-body"` lets each body declare
@@ -56,27 +47,11 @@ to the strict one.
 
 Every `<form method="post">` includes `{csrf_field_html(csrf_token)}`. Every
 page that uses fetch() for state changes on a wizard route includes
-`{csrf_meta_html(csrf_token)}` and imports `deploy/assets/shared/js/http.js`,
-then uses `jsonHeaders()` or `csrfHeaders({...})` on state-changing POSTs. A
-POST that nginx sends to jasper-control needs no token. See ADR-0451.
-
-DO NOT:
-* redirect to `./?msg=Saved…`, which pollutes browser history. Return
-  `Flash("Saved.")`.
-* roll your own `_redirect` or `_send_html`; `send_see_other` /
-  `send_html_response` emit `Cache-Control: no-store`, the CSRF cookie and the
-  flash-clear cookie consistently.
-* skip the CSRF check on a form-bodied POST because "it's LAN-only": a
-  cross-origin page can still trigger a same-site POST via
-  `<form action="http://jts.local/...">`. SameSite=Strict on the CSRF cookie
-  plus the double-submit check stops it.
-
-JSON-bodied POSTs are CORS-preflighted, which blocks simple cross-origin form
-attacks, but new mutating wizard endpoints should still require the shared
-`X-CSRF-Token` header. Read-only probe endpoints may skip CSRF when they do not
-reveal secrets or mutate speaker state.
-
-See `tests/test_web_common.py` for the helpers' behavior contracts.
+`{csrf_meta_html(csrf_token)}` and sends the token with `jsonHeaders()` or
+`csrfHeaders({...})` from `deploy/assets/shared/js/http.js`. "It's LAN-only" is no
+reason to skip it: a cross-origin page can still submit
+`<form action="http://jts.local/...">`. A POST that nginx sends to
+jasper-control needs no token. See ADR-0451.
 """
 from __future__ import annotations
 
@@ -112,36 +87,21 @@ _LOCAL_WEB_HOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]{0,253}$")
 _IPV4_HOST_RE = re.compile(r"^(?:\d{1,3}\.){3}\d{1,3}$")
 _API_KEY_TOKEN_RE = re.compile(r"^[A-Za-z0-9_\-.~]+$")
 
-# ---------------------------------------------------------------------------
-# Cookie + header constants.
-# ---------------------------------------------------------------------------
-
-# Flash messages (PRG status text) live in a short-lived cookie instead of a
-# `?msg=…` query param on the redirect target. The query-param pattern
-# poisoned browser history: the post-save URL `/assistant/voice/?msg=Saved` was a
-# distinct entry from `/assistant/voice/`, so clicking Back went to "the same page
-# without the message" rather than the previous page in the wizard flow.
-# Cookies disappear on the next render; URLs stay clean and shareable.
+# A cookie and not a `?msg=…` on the redirect target: a post-save URL of its own
+# is one more browser-history entry, so Back returns to the same page.
 FLASH_COOKIE_NAME = "jts_flash"
 
-# The `.banner--<tone>` a flash renders with, carried inside its value.
+# The `.banner--<tone>` a flash renders with.
 FlashTone = Literal["ok", "info", "danger"]
 FLASH_TONES = get_args(FlashTone)
 
-# Double-submit CSRF token. Lives in a cookie set on any wizard GET and
-# echoed back as a hidden form field on every POST. Server compares the
-# two with `secrets.compare_digest`. Defends against a cross-origin
-# attacker getting the user's browser to POST to a write endpoint —
-# SameSite=Strict prevents the cookie from accompanying the cross-origin
-# request, so the token check fails and we 403.
+# Double-submit CSRF token: a cookie that a state-changing POST repeats in its
+# form or header. SameSite=Strict keeps the cookie off a cross-site request, so
+# the token check fails and the answer is a 403.
 CSRF_COOKIE_NAME = "jts_csrf"
 CSRF_FORM_FIELD = "csrf_token"
-_CSRF_TOKEN_BYTES = 32  # 32 bytes → 43 base64-url-safe chars
+_CSRF_TOKEN_BYTES = 32  # 43 base64-url-safe characters
 
-# Attribute name we stash request context on (flash text, csrf token,
-# csrf-cookie-needs-setting flag). Stashed on the handler instance so
-# the per-request begin_request → send_html_response flow can share state
-# without re-parsing cookies twice.
 _CTX_ATTR = "_jts_request_ctx"
 
 
@@ -161,26 +121,14 @@ def value_for_env(
     return os.environ.get(env_var, "") or default
 
 
-# 0o640 group-readable mode for wizard-written secret/config env files (vs
-# the 0o600 default), so the daemons that need a file can read it off disk.
-# WHICH group depends on WHERE the file lives:
-#   - Files under /var/lib/jasper (the shared StateDirectory) land group
-#     `jasper` via systemd's recursive StateDirectory chown — voice_provider.env
-#     (now keyless), etc.
-#   - The setgid /var/lib/jasper-secrets dir holds the {jasper-voice,
-#     jasper-web}-only secrets, so a file written there inherits group
-#     `jasper-secrets` instead: voice_keys.env (the LLM API keys split out
-#     of voice_provider.env) and google_credentials.env.
-#   - The setgid /var/lib/jasper-intsecrets dir holds integration secrets,
-#     so Spotify/HA files inherit group `jasper-intsecrets`.
-#     The mode is the same 0o640; only the inherited group differs, which is
-#     what narrows those secrets away from jasper-mux/-control/-input.
-# Files only one daemon reads keep the 0o600 default.
+# Group-readable, so the daemons that need a wizard-written env file can read it
+# (the default is 0o600). The file inherits the group of its setgid directory:
+# `jasper-secrets` for /var/lib/jasper-secrets (jasper-voice and jasper-web only),
+# `jasper-intsecrets` for /var/lib/jasper-intsecrets (Spotify and Home Assistant).
 SECRET_ENV_MODE = 0o640
 
 
 def bonded_follower_leader_addr() -> str:
-    """Return the effective follower's leader address, if readable."""
     try:
         return effective_role.effective_follower_leader_addr(grouping_config.load_config()) or ""
     except Exception:  # noqa: BLE001 — fail-open
@@ -188,10 +136,10 @@ def bonded_follower_leader_addr() -> str:
 
 
 def local_web_host(value: str) -> str:
-    """Return a canonical .local host for speaker web links.
+    """Return a canonical .local host for speaker web links, or "".
 
-    Speaker-to-speaker state may carry raw hostnames or addresses. UI links
-    should prefer mDNS names and must not expose raw IP links from pair state.
+    Speaker-to-speaker state may carry raw addresses; UI links must not expose
+    an IP link from pair state.
     """
     host = str(value or "").strip().rstrip(".")
     if not host or not _LOCAL_WEB_HOST_RE.match(host) or _IPV4_HOST_RE.match(host):
@@ -209,10 +157,8 @@ def bonded_follower_leader_web_url(path: str = "/") -> str:
 
 
 def pair_banner_html() -> str:
-    """A notice for wizard pages whose subject is parked/delegated while
-    this speaker is a bonded follower. Empty string when not bonded —
-    callers can interpolate unconditionally. Static text only (no
-    untrusted values)."""
+    """A notice for pages whose subject is parked while this speaker is a bonded
+    follower; empty when it is not. Static text only (no untrusted values)."""
     if not bonded_follower_active():
         return ""
     return (
@@ -223,9 +169,7 @@ def pair_banner_html() -> str:
     )
 
 
-# The one sentence every saver appends about the daemon, so two buttons
-# cannot describe the same outcome differently. A deliberate skip is
-# neither a restart nor a failure, so it adds no clause at all.
+# A deliberate skip is neither a restart nor a failure, so it adds no clause.
 RESTART_CLAUSE = {
     RestartOutcome.RAN: " Voice daemon restarting.",
     RestartOutcome.SKIPPED: "",
@@ -244,17 +188,14 @@ def close_awaitable(awaitable: Any) -> None:
         close()
 
 
-# Upper bound on a wizard form body. Every wizard POST here is a small
-# urlencoded form (a handful of short fields); the largest realistic body
-# is a pasted token or SSID list, far under this. nginx caps uploads at 1m
-# in production, but that's a proxy mitigation, not a code guard — a direct
-# hit on the socket-activated wizard (no nginx) must still be bounded so a
-# bogus Content-Length can't make the handler allocate an unbounded read.
+# Upper bound on a wizard form body. nginx's own 1 MB cap does not cover a direct
+# hit on the socket, where a bogus Content-Length must not allocate an unbounded
+# read.
 MAX_FORM_BODY_BYTES = 1024 * 1024
 
 
 class JsonBodyError(ValueError):
-    """Structured validation failure from :func:`read_json_object`."""
+    """Validation failure from :func:`read_json_object`."""
 
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
@@ -268,10 +209,8 @@ def read_json_object(
 ) -> dict[str, Any]:
     """Read one bounded UTF-8 JSON object from a stdlib request handler.
 
-    Missing and zero Content-Length represent an empty object. Validation
-    failures are policy-free structured errors; callers own response text and
-    status. Stream ``OSError`` exceptions remain distinct for callers whose
-    established error contract treats transport failures differently.
+    Missing and zero Content-Length represent an empty object. A stream
+    ``OSError`` stays distinct from ``JsonBodyError``.
     """
     if max_bytes <= 0:
         raise ValueError("max_bytes must be positive")
@@ -342,33 +281,24 @@ def read_json_body(
 
 
 # An OAuth provider returns the single-use authorization code as `?code=…` on
-# the callback request line, which the stdlib hands to `log_message` verbatim.
-# The query string carries nothing an operator reading the journal needs, so
-# it is dropped from the record rather than left to the journal redactor to
-# recognise (non-negotiable 3).
+# the callback request line, which the stdlib hands to `log_message` verbatim, so
+# the query string never reaches the journal (non-negotiable 3).
 _QUERY_STRING_RE = re.compile(r"\?\S*")
 
 
 def route_path(request_path: str) -> str:
-    """Normalise a request line into the key a wizard route table uses:
-    query string dropped, trailing slashes trimmed, "" mapped to "/".
-    Every wizard dispatcher looks its route up by this, so `/save`,
-    `/save/` and `/save?x=1` are one route. Lenient by design: `;params`
-    and an absolute-form request line are normalised away before lookup,
-    so those reach the guarded route body rather than a 404 — every guard
-    still runs."""
+    """Normalise a request line into a route-table key, so `/save`, `/save/` and
+    `/save?x=1` are one route. `;params` and an absolute-form request line are
+    normalised away too: they reach the guarded route body, not a 404."""
     return urllib.parse.urlparse(request_path).path.rstrip("/") or "/"
 
 
 def read_form(handler: BaseHTTPRequestHandler) -> dict[str, str]:
-    """Parse a urlencoded form body off a stdlib BaseHTTPRequestHandler
-    request into a single-value dict. Empty values are preserved (so
-    we can detect "user pasted nothing" vs "field absent").
+    """Parse a urlencoded form body into a single-value dict. Empty values are
+    kept, so "user pasted nothing" differs from "field absent".
 
-    Returns {} on a missing/non-numeric Content-Length or a body larger
-    than MAX_FORM_BODY_BYTES — callers then see an empty form, which the
-    CSRF/validation guards reject cleanly, rather than the handler
-    crashing on a bad header or over-reading a hostile body."""
+    {} on a missing or bad Content-Length and on a body larger than
+    MAX_FORM_BODY_BYTES: the CSRF guard then rejects the empty form."""
     try:
         length = int(handler.headers.get("Content-Length") or "0")
     except (TypeError, ValueError):
@@ -381,13 +311,7 @@ def read_form(handler: BaseHTTPRequestHandler) -> dict[str, str]:
     }
 
 
-# ---------------------------------------------------------------------------
-# Cookie parsing.
-# ---------------------------------------------------------------------------
-
-# Hand-rolled cookie parsing rather than http.cookies.SimpleCookie — that
-# class trips on dashes inside cookie values and is overkill for two named
-# cookies. parsed lazily per-request.
+# Not http.cookies.SimpleCookie: one malformed pair makes it lose every cookie.
 def _read_request_cookies(handler: BaseHTTPRequestHandler) -> dict[str, str]:
     raw = handler.headers.get("Cookie") or ""
     out: dict[str, str] = {}
@@ -399,18 +323,11 @@ def _read_request_cookies(handler: BaseHTTPRequestHandler) -> dict[str, str]:
     return out
 
 
-# ---------------------------------------------------------------------------
-# Flash cookie (PRG status messages).
-# ---------------------------------------------------------------------------
-
-
 def _format_set_cookie(
     name: str, value: str, *, max_age: int, http_only: bool = True,
 ) -> str:
-    """Render a Set-Cookie header value. SameSite=Strict everywhere; Lax
-    isn't quite enough — a cross-origin POST to /save would still send
-    Lax cookies on top-level navigations, which a malicious page can
-    arrange via `<form target="_top">`."""
+    """Render a Set-Cookie header value. SameSite=Strict everywhere: a Lax cookie
+    still goes with a cross-site top-level navigation."""
     parts = [
         f"{name}={value}",
         "Path=/",
@@ -428,10 +345,7 @@ def toned_flash(text: str, tone: FlashTone) -> str:
 
 
 def read_flash(handler: BaseHTTPRequestHandler) -> str:
-    """Read the flash cookie's value (urldecoded) off the request. Empty
-    string if not set. Caller is responsible for clearing the cookie on
-    the response — `send_html_response()` does this automatically when
-    `flash` is non-empty in the request context."""
+    """The flash on this request, or "". `send_html_response()` clears the cookie."""
     cookies = _read_request_cookies(handler)
     raw = cookies.get(FLASH_COOKIE_NAME, "")
     if not raw:
@@ -443,31 +357,21 @@ def read_flash(handler: BaseHTTPRequestHandler) -> str:
 
 
 def _flash_set_cookie_header(message: str) -> str:
-    """A Set-Cookie value that establishes the flash. 15 s Max-Age covers
-    any reasonable POST → 303 → GET round-trip, including a slow LTE
-    phone, without lingering long enough to appear on a later visit."""
+    """15 s Max-Age covers a POST → 303 → GET round trip on a slow phone, without
+    lingering long enough to appear on a later visit."""
     encoded = urllib.parse.quote(message, safe="")
     return _format_set_cookie(FLASH_COOKIE_NAME, encoded, max_age=15)
 
 
 def _flash_clear_cookie_header() -> str:
-    """A Set-Cookie value that clears the flash on the same response that
-    renders it. Belt-and-suspenders with the 15 s expiry — guarantees the
-    message doesn't linger across an unrelated subsequent GET, even if
-    the browser clock is off."""
+    """Clears the flash on the response that renders it: the 15 s expiry alone
+    depends on the browser clock."""
     return _format_set_cookie(FLASH_COOKIE_NAME, "", max_age=0)
 
 
-# ---------------------------------------------------------------------------
-# CSRF (double-submit cookie pattern).
-# ---------------------------------------------------------------------------
-
-
 def _is_valid_token(value: str) -> bool:
-    # base64-url-safe alphabet only; correct length window. Strict to
-    # reject anything weird before compare_digest, which raises TypeError
-    # on non-ASCII str — and str.isalnum() alone is Unicode-aware, so the
-    # isascii() check is load-bearing, not redundant.
+    # `compare_digest` raises TypeError on a non-ASCII str, and str.isalnum() is
+    # Unicode-aware, so the isascii() check is load-bearing.
     if not 32 <= len(value) <= 128 or not value.isascii():
         return False
     return all(
@@ -476,9 +380,8 @@ def _is_valid_token(value: str) -> bool:
 
 
 def _csrf_set_cookie_header(token: str) -> str:
-    """30-day Max-Age. Long-lived because the user might leave a wizard
-    tab open for hours between fetch and save; we don't want the CSRF
-    check to start failing because the cookie expired mid-session."""
+    """30-day Max-Age: a wizard tab can stay open for hours between fetch and
+    save, and the CSRF check must not start failing mid-session."""
     return _format_set_cookie(
         CSRF_COOKIE_NAME, token,
         max_age=30 * 24 * 3600, http_only=False,
@@ -488,8 +391,6 @@ def _csrf_set_cookie_header(token: str) -> str:
 def _read_or_mint_csrf(
     handler: BaseHTTPRequestHandler,
 ) -> tuple[str, bool]:
-    """Return (token, minted_new). `minted_new=True` means the caller must
-    arrange to send the Set-Cookie header on the response."""
     cookies = _read_request_cookies(handler)
     existing = cookies.get(CSRF_COOKIE_NAME, "")
     if _is_valid_token(existing):
@@ -500,25 +401,9 @@ def _read_or_mint_csrf(
 def guard_mutating_host(handler: BaseHTTPRequestHandler) -> bool:
     """Return True iff a state-changing request's Host/Origin is allowed.
 
-    Mirrors jasper-control's `_guard_mutating_request` (server.py): a
-    browser DNS-rebinding / cross-site shape can reach the nginx-fronted
-    wizards exactly as it can reach the control daemon, so the wizards
-    must apply the same allowlist before mutating WiFi PSKs, HA tokens,
-    API keys, or triggering reboots. Reuses
-    `jasper.identity.identity_state.mutating_request_allowed` — the same allowlist
-    the control daemon already runs in production (configured hostname,
-    `.local`, RFC1918/ULA/loopback IPs, missing Host for non-browser
-    clients). Used by the shared mutating request guard so every wizard
-    inherits it at its single mutating chokepoint without per-page edits.
-
-    Some form-rendered handlers parse the small POST form before calling
-    `guard_mutating_request(handler, form)` so they can pass the parsed
-    token. The load-bearing ordering invariant is: route-check unknown
-    POST paths first, then call this host guard before any mutation or
-    token compare.
-
-    Returns False (so the caller rejects with 403) on a disallowed
-    Host/Origin and logs one structured `event=http.reject` line."""
+    A browser DNS-rebinding or cross-site shape can reach the nginx-fronted
+    wizards exactly as it can reach jasper-control, so both apply the same
+    allowlist before mutating Wi-Fi PSKs, HA tokens or API keys."""
     ok, reason = mutating_request_allowed(handler.headers)
     if not ok:
         log_event(
@@ -538,7 +423,6 @@ def _header_value(handler: BaseHTTPRequestHandler, name: str) -> str:
 
 
 def _is_top_level_navigation(handler: BaseHTTPRequestHandler) -> bool:
-    """True for browser document navigations, false for subresource/fetch reads."""
     mode = _header_value(handler, "Sec-Fetch-Mode")
     dest = _header_value(handler, "Sec-Fetch-Dest")
     return mode == "navigate" and dest in ("", "document")
@@ -551,17 +435,12 @@ def guard_read_request(
 ) -> bool:
     """Return True iff a read request's Host / Fetch Metadata is allowed.
 
-    Mirrors jasper-control's read guard for nginx-fronted wizards. This closes
-    DNS-rebinding reads of setup pages and JSON polling endpoints without
-    adding authentication to the trusted-LAN model. Call after a GET route is
-    recognized, but before rendering or returning data, so unknown paths still
-    return 404 without revealing guard state.
-
-    Host validation still runs first. Cross-site browser fetch/subresource
-    reads fail closed, but top-level document navigations are allowed by
-    default so OAuth redirect-follow requests and ordinary links into the
-    management UI do not dead-end on a 403. State-changing GET routes should
-    pass ``allow_cross_site_navigation=False`` or, preferably, become POSTs.
+    Closes DNS-rebinding reads of setup pages and JSON polling endpoints without
+    adding authentication to the trusted-LAN model. A cross-site browser
+    fetch/subresource read fails closed, but a top-level document navigation is
+    allowed by default so OAuth redirect-follow requests and ordinary links into
+    the management UI do not dead-end on a 403. A state-changing GET route passes
+    ``allow_cross_site_navigation=False``.
     """
     ok, reason = management_read_allowed(handler.headers)
     if ok:
@@ -601,18 +480,9 @@ def guard_read_request(
 def _csrf_token_valid(
     handler: BaseHTTPRequestHandler, form: dict[str, str] | None = None,
 ) -> bool:
-    """Return True iff the request carries a CSRF token matching the
-    double-submit cookie. `secrets.compare_digest` for constant-time
-    comparison. Pure token check — no Host/Origin guarding here (that's
-    `guard_mutating_host`'s single job; `guard_mutating_request` composes
-    the two).
-
-    Accepts the token via either:
-      * `form[CSRF_FORM_FIELD]` — the form-rendered case
-      * `X-CSRF-Token` request header — for JS-driven POSTs (fetch() with
-        empty body, JSON bodies, etc.) where embedding a hidden input is
-        awkward. JS reads the token from a `<meta name="jts-csrf">` tag
-        the page renders and sends it as a header."""
+    """Return True iff the request carries a CSRF token matching the double-submit
+    cookie: in `form`, or in the `X-CSRF-Token` header for a fetch() POST.
+    `secrets.compare_digest` for constant-time comparison."""
     cookies = _read_request_cookies(handler)
     cookie_token = cookies.get(CSRF_COOKIE_NAME, "")
     candidates: list[str] = []
@@ -634,34 +504,17 @@ def _csrf_token_valid(
 def guard_mutating_request(
     handler: BaseHTTPRequestHandler, form: dict[str, str] | None = None,
 ) -> bool:
-    """Return True iff a state-changing request is allowed to proceed:
-    its Host/Origin passes the management allowlist AND it carries a CSRF
-    token that matches the cookie.
+    """Return True iff a state-changing request may proceed: its Host/Origin
+    passes the management allowlist, then its CSRF token matches the cookie.
 
-    This is the single mutating chokepoint every wizard's POST handler
-    calls. It composes two single-responsibility checks — keeping the
-    name honest about doing both — rather than burying the host guard
-    inside a "csrf" function:
-      * `guard_mutating_host(handler)` — the DNS-rebinding / cross-site
-        Host/Origin allowlist. It runs before token comparison inside
-        this function, but some form handlers parse the small request
-        body before this call so they can pass `form`. That is acceptable
-        only because route checks happen first and mutation happens after
-        this function returns True.
-      * `_csrf_token_valid(handler, form)` — the double-submit token
-        compare.
-    Both must pass; a failure of either returns False, and the wizard's
-    POST handler turns that into a 403 via `reject_csrf`.
-
-    Use at the top of every state-changing POST handler. Pair with
-    `csrf_field_html()` on form-render sites and `csrf_meta_html()` on
-    pages whose JS calls fetch."""
+    A form body is parsed before this call, because its token is inside. That is
+    acceptable only because unknown paths 404 first and nothing mutates until
+    this returns True."""
     return guard_mutating_host(handler) and _csrf_token_valid(handler, form)
 
 
 def csrf_field_html(token: str) -> str:
-    """Hidden <input> markup to include inside every <form method=post>.
-    The token comes from `begin_request()` / the request context."""
+    """Hidden <input> markup to include inside every <form method=post>."""
     return (
         f'<input type="hidden" name="{CSRF_FORM_FIELD}" '
         f'value="{html.escape(token)}">'
@@ -669,17 +522,13 @@ def csrf_field_html(token: str) -> str:
 
 
 def csrf_meta_html(token: str) -> str:
-    """<meta> tag for pages whose JS calls fetch(). The script reads
-    `document.querySelector('meta[name=jts-csrf]').content` and sends
-    it as the `X-CSRF-Token` header on every state-changing POST."""
+    """<meta> tag for pages whose JS calls fetch(); http.js sends its content as
+    the `X-CSRF-Token` header."""
     return f'<meta name="jts-csrf" content="{html.escape(token)}">'
 
 
 def reject_csrf(handler: BaseHTTPRequestHandler) -> None:
-    """Send a 403 with a tiny HTML body explaining the failure. The
-    wizards' POST handlers should call this and return on csrf-verify
-    failure. We don't redirect because that would mask a real attack as
-    "the page just glitched, try again." 403 is honest."""
+    """A 403, never a redirect: that would mask a real attack as a page glitch."""
     body = (
         b"<!doctype html><meta charset=utf-8>"
         b"<title>Session expired</title>"
@@ -726,18 +575,16 @@ class Refused(Exception):
 
 
 # Cap on the provider/OS text a failure flash quotes: the whole message is
-# percent-quoted into one Set-Cookie header value, so keep it far short of any
-# header-size limit.
+# percent-quoted into one Set-Cookie header value.
 _FLASH_DETAIL_CAP = 220
 
 
 def failure_text(text: str, exc: BaseException | str) -> str:
     """`text`, and what `exc` says.
 
-    A provider token-endpoint rejection, an `OSError`, or a raw
-    provider-echoed query value (e.g. an OAuth callback's `error=`) can
-    quote the very credential it was handed, so `exc` is scrubbed and
-    bounded before it reaches a flash cookie or a rendered banner."""
+    A provider token-endpoint rejection, an `OSError`, or an OAuth callback's
+    `error=` can quote the very credential it was handed, so `exc` is scrubbed
+    and bounded before it reaches a flash cookie or a rendered banner."""
     return f"{text}: {redact_secrets(str(exc))[:_FLASH_DETAIL_CAP]}"
 
 
@@ -807,10 +654,8 @@ def flash_refusals(fn: Callable[..., Flash | None]) -> Callable[..., Flash | Non
 def form_guarded(
     fn: Callable[[BaseHTTPRequestHandler, dict[str, str]], Flash | None],
 ) -> Callable[[BaseHTTPRequestHandler], Flash | None]:
-    """Wrap a form route body as the bare `handler_fn(handler)` a wizard
-    route table holds. A form wizard's CSRF token rides in the body, so the
-    read has to happen before the guard; doing it here means no route body
-    can be written that mutates without one."""
+    """Wrap a form route body for a route table. The CSRF token rides in the
+    body, so the read has to happen before the guard."""
     answered = flash_refusals(fn)
 
     @functools.wraps(fn)
@@ -826,11 +671,9 @@ def form_guarded(
 def read_guarded(
     fn: Callable[[BaseHTTPRequestHandler], Any],
 ) -> Callable[[BaseHTTPRequestHandler], Any]:
-    """`form_guarded`'s sibling for a POST that only reads: no CSRF token,
-    but the read guard runs with cross-site top-level navigations refused,
-    so a cross-site auto-submitting form cannot reach the body. The
-    permissive default exists for links and OAuth redirect-follows into a
-    GET page; a POST has neither."""
+    """`form_guarded`'s sibling for a POST that only reads: no CSRF token, but
+    cross-site top-level navigations are refused, so a cross-site auto-submitting
+    form cannot reach the body."""
     @functools.wraps(fn)
     def route(handler: BaseHTTPRequestHandler) -> Any:
         if not guard_read_request(handler, allow_cross_site_navigation=False):
@@ -840,9 +683,9 @@ def read_guarded(
 
 
 def json_body(fn: Callable[[Any, dict[str, Any]], Any]) -> Callable[[Any], Any]:
-    """Wrap a JSON route body as the bare `handler_fn(handler)` a wizard
-    route table holds. The handler's `_read_json()` refuses a bad body; a
-    wizard may instead coerce it to {} (wifi_setup, sources_setup)."""
+    """Wrap a JSON route body for a route table. The handler's `_read_json()`
+    refuses a bad body; a wizard may instead coerce it to {} (wifi_setup,
+    sources_setup)."""
     @functools.wraps(fn)
     def route(handler: Any) -> Any:
         return fn(handler, handler._read_json())
@@ -859,12 +702,10 @@ Runner = Callable[[Any, RouteFn, str], Any]
 
 
 def resolve_samples(samples: RouteTable) -> Callable[[Resolver], Resolver]:
-    """Name one concrete path per prefix family a `resolve=` hook answers.
-
-    `@resolve_samples({"/pair/AA:BB:CC:DD:EE:FF/stream": _get_pair_stream})`
-    stamps the mapping on the hook: dispatch ignores it, and the generic
-    route pins read it so a `/pair/<addr>/stream` family is covered
-    by the same 403 / 404 / malformed-body pins an exact table key gets.
+    """Name one concrete path per prefix family that a resolve hook answers, for
+    the generic route pins:
+    `@resolve_samples({"/pair/AA:BB:CC:DD:EE:FF/stream": _get_pair_stream})`.
+    Dispatch ignores it.
     """
     def mark(hook: Resolver) -> Resolver:
         hook.resolve_samples = dict(samples)  # type: ignore[attr-defined]
@@ -874,9 +715,8 @@ def resolve_samples(samples: RouteTable) -> Callable[[Resolver], Resolver]:
 
 def prefix_route(prefix: str, suffix: str, fn: RouteFn) -> Resolver:
     """One prefix family as data: `/pair/<mac>/stream` is
-    `prefix_route("/pair/", "/stream", _get_pair_stream)`. The body
-    re-derives its own path parameter and rejects a malformed one, which is
-    where a bad id belongs — the hook itself only inspects the string."""
+    `prefix_route("/pair/", "/stream", _get_pair_stream)`. The body re-derives
+    its own path parameter and rejects a malformed one."""
     def resolve(path: str) -> RouteFn | None:
         return fn if path.startswith(prefix) and path.endswith(suffix) else None
     return resolve
@@ -892,14 +732,7 @@ def first_match(*resolvers: Resolver) -> Resolver:
 def _route_for(
     handler: Any, table: RouteTable, resolve: Resolver | None,
 ) -> tuple[RouteFn | None, str]:
-    """Table lookup then the prefix-family hook; sends the 404 itself.
-    Returns the route (None once it has answered) and the normalised path
-    it routed on, so a caller needing the path does not parse it twice.
-
-    `resolve` runs before every guard, on a request that has proved
-    nothing, so it may only inspect the path string — no I/O, no state
-    lookup.
-    """
+    """The route and the normalised path it was found by; sends the 404 itself."""
     path = route_path(handler.path)
     route = table.get(path)
     if route is None and resolve is not None:
@@ -910,7 +743,6 @@ def _route_for(
 
 
 def _answer(handler: Any, route: RouteFn) -> None:
-    """Run `route` and write what it returned (see the module docstring)."""
     try:
         answer = route(handler)
     except Refused as exc:
@@ -933,7 +765,6 @@ def _answer(handler: Any, route: RouteFn) -> None:
 def dispatch_get(
     handler: Any, table: RouteTable, *, resolve: Resolver | None = None,
 ) -> None:
-    """Route a wizard GET. Unknown paths 404 before the read guard runs."""
     route, _ = _route_for(handler, table, resolve)
     if route is not None and guard_read_request(handler):
         _answer(handler, route)
@@ -947,17 +778,13 @@ def dispatch_post(
     resolve: Resolver | None = None,
     run: Runner | None = None,
 ) -> None:
-    """Route a wizard POST. Unknown paths 404 before any guard, never
-    revealing CSRF state. `guard="header"` runs the mutating chokepoint
-    here, ahead of any body read; `guard="per-body"` guards nothing — each
-    route body wears `@form_guarded` / `@read_guarded`.
+    """Route a wizard POST. `guard="per-body"` guards nothing here: each route
+    body wears `@form_guarded` / `@read_guarded`.
 
-    `run=` is the guarded-call hook for a dispatcher that owns a policy no
-    route body can (sound_setup blocks content DSP on a bonded
-    follower): it is handed
-    `(handler, route, path)` after the header guard, calls the route itself and
-    returns its answer. It pairs with `guard="header"` only — under `guard="per-body"`
-    there is no dispatcher guard for it to run behind, so the pairing is
+    `run=` is for a dispatcher that owns a policy no route body can (sound_setup
+    blocks content DSP on a bonded follower): it gets `(handler, route, path)`
+    after the header guard, calls the route itself and returns its answer. Under
+    `guard="per-body"` there is no guard for it to run behind, so the pairing is
     refused rather than silently unguarded."""
     if run is not None and guard != "header":
         raise ValueError('run= requires guard="header"')
@@ -1000,28 +827,16 @@ class WizardHandler(BaseHTTPRequestHandler):
         )
 
     def _read_json(self) -> dict[str, Any]:
-        """The body `json_body` hands a route."""
         parsed, err = read_json_body(self, max_bytes=self.max_json_bytes)
         if parsed is None:
             raise Refused(err or "")
         return parsed
 
 
-# ---------------------------------------------------------------------------
-# Per-request context + unified response helpers.
-# ---------------------------------------------------------------------------
-
-
 def begin_request(handler: BaseHTTPRequestHandler) -> dict[str, Any]:
-    """Read flash + CSRF cookies once per request; stash on the handler.
-
-    Call at the top of every GET handler that renders a form (or just
-    every GET, no harm in extras). The returned dict has:
-      `flash`        — text to render as the page status banner (or "")
-      `csrf_token`   — value to feed `csrf_field_html(...)` from form code
-      `_csrf_mint`   — internal; tells send_html_response to set the
-                       CSRF cookie
-    """
+    """Read the flash and CSRF cookies once per request and stash them on the
+    handler for `send_html_response`. The `flash` and `csrf_token` keys are for
+    the page's render function."""
     flash = read_flash(handler)
     csrf, minted = _read_or_mint_csrf(handler)
     ctx: dict[str, Any] = {
@@ -1044,14 +859,8 @@ def send_html_response(
     *,
     status: int = 200,
 ) -> None:
-    """Send an HTML response with the JTS conventions baked in:
-      * `Cache-Control: no-store` so back-navigation never resurrects a
-        stale form snapshot (wizards render runtime state; staleness
-        leads to "I clicked Save but it kept the old value" reports).
-      * Sets the CSRF cookie if `begin_request()` minted a new one.
-      * Clears the flash cookie if a flash was read this request, so the
-        next render doesn't keep showing the success banner.
-    """
+    """Send an HTML page. `no-store`, so Back never shows an old form snapshot;
+    mints the CSRF cookie and clears the flash as `begin_request()` found them."""
     ctx = _request_ctx(handler)
     handler.send_response(status)
     handler.send_header("Content-Type", "text/html; charset=utf-8")
@@ -1074,9 +883,6 @@ def send_see_other(
     flash: str = "",
     tone: FlashTone = "ok",
 ) -> None:
-    """Send a 303 SEE_OTHER redirect. Optionally sets the flash cookie so
-    the GET target renders a status banner without a `?msg=...` query
-    param polluting browser history."""
     handler.send_response(http.HTTPStatus.SEE_OTHER)
     handler.send_header("Location", location)
     handler.send_header("Content-Length", "0")
@@ -1094,19 +900,12 @@ def send_rejected_form(
     *,
     flash: str,
 ) -> None:
-    """Answer a rejected form POST by re-rendering the page.
+    """Answer a rejected form POST by re-rendering the page: a 303 would throw
+    away everything the user typed (docs/web-ia.md §4). `render` is the page's own
+    render function bound to the submitted values.
 
-    The `send_see_other(flash=…)` sibling for a validation failure:
-    nothing was stored, so there is nothing to redirect to, and the 303
-    would throw away everything the user typed (docs/web-ia.md §4).
-    `render` is the page's own render function bound to the submitted
-    values (`functools.partial`); it is called with the request's CSRF
-    token and the rejection text, which the page shows through
-    `canonical_banner(status_msg)`.
-
-    Never bind a key, PSK, or token into `render` — leave that field
-    blank and say in `flash` that it needs re-entering. `typed_back` puts a
-    text field back."""
+    Never bind a key, PSK, or token into `render`: leave that field blank and say
+    in `flash` that it needs re-entering. `typed_back` puts a text field back."""
     ctx = begin_request(handler)
     send_html_response(
         handler,
@@ -1123,13 +922,9 @@ def typed_back(submitted: Mapping[str, str] | None, name: str) -> str:
 
 
 def mask_secret(value: str) -> str:
-    """Render a secret as `prefix…suffix` for display.
-
-    Always shows enough of the prefix that the user can verify they
-    pasted the right key family (sk-… for OpenAI, AIzaSy… for Google,
-    xai-… for xAI), but hides the bulk so a screenshot of the page
-    doesn't leak the secret. Empty input returns an empty string so
-    the caller can render a "(not set)" placeholder."""
+    """Render a secret as `prefix…suffix` for display: enough of the prefix to
+    verify the key family (sk-… for OpenAI, AIzaSy… for Google, xai-… for xAI),
+    with the bulk hidden so a screenshot does not leak it. Empty in, empty out."""
     if not value:
         return ""
     if len(value) <= 8:
@@ -1138,15 +933,12 @@ def mask_secret(value: str) -> str:
 
 
 def api_key_token_is_valid(value: str) -> bool:
-    """Whether an API key uses the wizards' conservative token alphabet."""
-
     return bool(_API_KEY_TOKEN_RE.fullmatch(value))
 
 
 def send_proxy_json(
     handler: BaseHTTPRequestHandler, body: bytes, *, status: int = 200,
 ) -> None:
-    """Write an already encoded JSON body with its headers."""
     handler.send_response(status)
     handler.send_header("Content-Type", "application/json")
     handler.send_header("Content-Length", str(len(body)))
@@ -1161,6 +953,5 @@ def send_json_response(
     *,
     status: int = 200,
 ) -> None:
-    """Serialize a local payload and send the canonical JSON response."""
     body = json.dumps(payload).encode("utf-8")
     send_proxy_json(handler, body, status=status)

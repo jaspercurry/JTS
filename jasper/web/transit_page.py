@@ -27,7 +27,6 @@ from .chrome import canonical_page
 logger = logging.getLogger(__name__)
 
 
-# Owned by ..google_routes; transit_setup.py imports these from here.
 TRAVEL_DEFAULT_MODE_ENV = google_routes.TRAVEL_DEFAULT_MODE_ENV
 GOOGLE_ROUTES_API_KEY_ENV = google_routes.GOOGLE_ROUTES_API_KEY_ENV
 
@@ -35,11 +34,8 @@ GOOGLE_ROUTES_API_KEY_ENV = google_routes.GOOGLE_ROUTES_API_KEY_ENV
 HOME_LOCATION_HREF = "/assistant/weather/?return_to=/assistant/transit/"
 
 
-# Max distance (mi) to a nearest stop before we consider the provider
-# uncovered. NYC bbox includes some areas (e.g., Sandy Hook NJ tip)
-# that are technically in the rectangle but where the nearest subway
-# is 10+ mi away — treat those as no-coverage to spare the user a
-# misleading card.
+# The NYC bbox holds areas (e.g. Sandy Hook, NJ) where the nearest subway is 10+ mi
+# away: farther than this counts as no coverage.
 MAX_NEAREST_STOP_MILES = 5.0
 
 Coords = tuple[float, float]
@@ -51,14 +47,8 @@ CITIBIKE_PICK = "citibike_station:"
 
 
 def _bus_key_source(state: dict[str, str]) -> str:
-    """Return where the bus key lives: 'state' / 'env' / 'none'.
-
-    'state' = persisted in /var/lib/jasper/transit.env (the wizard's
-              owned file).
-    'env'   = set by the operator in jasper.env.
-    'none'  = not set anywhere.
-
-    Drives the locked / soft-unlocked / unlocked card states."""
+    """Where the bus key lives: 'state' (the wizard's own transit.env), 'env' (set
+    by the operator in jasper.env) or 'none'."""
     if state.get("JASPER_MTA_BUSTIME_KEY", "").strip():
         return "state"
     if os.environ.get("JASPER_MTA_BUSTIME_KEY", "").strip():
@@ -67,7 +57,6 @@ def _bus_key_source(state: dict[str, str]) -> str:
 
 
 def _routes_key_source(routes_state: dict[str, str]) -> str:
-    """Return where the wizard-owned Google Routes key lives."""
     if routes_state.get(GOOGLE_ROUTES_API_KEY_ENV, "").strip():
         return "state"
     return "none"
@@ -78,16 +67,9 @@ def _routes_key_value(routes_state: dict[str, str]) -> str:
 
 
 def _badge_html(configured: bool) -> str:
-    """A canonical status badge for a provider card's header."""
     if configured:
         return '<span class="badge badge--ok">configured</span>'
     return '<span class="badge badge--idle">not configured</span>'
-
-
-
-# ----------------------------------------------------------------------
-# Page rendering.
-# ----------------------------------------------------------------------
 
 
 def transit_page(
@@ -168,11 +150,8 @@ def _subway_card_html(
   <p class="provider-card__blurb">Nearest station is more than {MAX_NEAREST_STOP_MILES:.0f}&nbsp;mi away.</p>
 </section>"""
 
-    # Default-direction is unset in env when the user picked "both"
-    # (or hasn't configured yet). Render "both" selected for that
-    # case so a submit-without-touch round-trips to the same empty
-    # value — selecting "uptown" by default would silently mutate
-    # unconfigured state into "uptown" on the next save.
+    # The env key is unset for "both" and before any choice. Select "both" then, so
+    # an untouched submit stores no direction.
     active_dir = _value_for(state, "JASPER_SUBWAY_DEFAULT_DIRECTION").lower()
     if active_dir not in ("uptown", "downtown"):
         active_dir = "both"
@@ -230,9 +209,6 @@ def _bus_card_html(
     key_source = _bus_key_source(state)
 
     if key_source == "none":
-        # Locked state: ONLY a register link + key input. Everything
-        # else is intentionally hidden — there's nothing useful for
-        # the user to do until they have a key.
         register_url = provider.credentials[0].help_url
         return f"""
 <section class="info-card provider-card">
@@ -258,9 +234,6 @@ def _bus_card_html(
   </div>
 </section>"""
 
-    # A key in either the wizard state or the process environment unlocks
-    # the card; the `env` source adds a yellow banner explaining
-    # where the value lives.
     credentials = {"JASPER_MTA_BUSTIME_KEY": _value_for(state, "JASPER_MTA_BUSTIME_KEY")}
     error: str | None = None
     stops: list[Stop] = []
@@ -276,10 +249,8 @@ def _bus_card_html(
         logger.warning("bus stops fetch raised: %s", safe)
         error = f"unexpected error: {safe}"
 
-    # SIRI-probe each candidate stop in parallel to enumerate the
-    # routes ACTUALLY dispatching there. OBA's static `routes` field
-    # lags real-world dispatch (the B70-at-7 Av/42 St case); SIRI is
-    # ground truth. Fan out across stops to keep the render under the
+    # OBA's static `routes` field lags real-world dispatch; SIRI is ground truth
+    # for the routes that stop here. In parallel, to keep the render under the
     # nginx read timeout.
     siri_routes_by_stop: dict[str, tuple[str, ...]] = {}
     if stops and hasattr(provider, "enumerate_live_routes"):
@@ -327,9 +298,6 @@ def _bus_card_html(
             'The daemon is using it already; a key you save here replaces it.</div>'
         )
 
-    # Masked-key readout — same shape as voice_setup.py shows for OAuth
-    # secrets. Sourced from `_value_for` so it works whether the key
-    # lives in state or in env. Empty string → render nothing.
     saved_key = _value_for(state, "JASPER_MTA_BUSTIME_KEY")
     masked = mask_secret(saved_key.strip())
     key_source_label = {
@@ -343,11 +311,8 @@ def _bus_card_html(
         if masked else ""
     )
 
-    # Cluster stops by their MTA `name` field — both eastbound and
-    # westbound at one intersection share that string. Inside each
-    # cluster, list each direction separately so the user can pick
-    # one, the other, or both. Preserve outer ordering (closest-first)
-    # by using a dict (insertion-ordered) keyed on name.
+    # Both directions at one intersection share the MTA `name`: one cluster per
+    # name, in the closest-first order of the fetch.
     clusters: dict[str, list[Stop]] = {}
     for s in stops:
         key = s.name or s.display_name
@@ -357,9 +322,7 @@ def _bus_card_html(
     if clusters:
         cluster_html: list[str] = []
         for name, group in clusters.items():
-            # Routes shown for the cluster header are the union of
-            # SIRI-enumerated routes across its stops, or the OBA
-            # `lines` fallback when SIRI was silent.
+            # OBA's `lines` stand in where SIRI was silent (off-peak stops).
             cluster_routes_set: set[str] = set()
             for s in group:
                 live = siri_routes_by_stop.get(s.stop_id, ())
@@ -378,9 +341,6 @@ def _bus_card_html(
 
             direction_rows: list[str] = []
             for s in group:
-                # Per-stop routes (SIRI ∪ OBA). When SIRI returned
-                # nothing for this stop, fall through to whatever
-                # OBA said (better than blank for off-peak stops).
                 live = siri_routes_by_stop.get(s.stop_id, ())
                 routes_here = live or s.lines
                 dir_label = s.direction_hint or "—"
@@ -432,14 +392,8 @@ def _citibike_card_html(
     provider: TransitProvider, state: dict[str, str], coords: Coords,
     saved: dict[str, str],
 ) -> str:
-    """Citi Bike picker card.
-
-    Keyless (GBFS is public), so unlike the bus card there's no
-    locked state — once we have coords, render the household-wide
-    e-bike-only toggle on top and the nearest stations underneath.
-    Each station row shows a live snapshot (classic / ebikes / docks)
-    so the user can pick informed; the voice tool re-fetches at
-    every query so the snapshot is informational only."""
+    """Citi Bike picker card. Keyless (GBFS is public), so it has no locked
+    state."""
     error: str | None = None
     stops: list[Stop] = []
     try:
@@ -447,9 +401,7 @@ def _citibike_card_html(
     except TransitError as e:
         error = str(e)
     except Exception as e:  # noqa: BLE001
-        # Citi Bike is keyless (no live secret), but mirror the bus path's
-        # scrub discipline so an error repr with any URL is masked
-        # consistently in the log and the LAN-served error banner.
+            # Keyless, but scrubbed like the bus path.
         safe = redact_secrets(repr(e))
         logger.warning("citibike stops fetch raised: %s", safe)
         error = f"unexpected error: {safe}"
@@ -479,13 +431,8 @@ def _citibike_card_html(
             'stations within range of your coordinates.</div>'
         )
 
-    # Household-wide toggle. Sits above the picker because it changes the
-    # meaning of the picker's rendered counts (you might want to ignore
-    # stations with no e-bikes when this is on, even if they have plenty of
-    # classic bikes). This is a native form control submitted with save-form,
-    # so it can't use toggle_html() (which omits name/form); it reuses the
-    # canonical `.toggle` CSS contract directly with the attributes the POST
-    # needs. The label sits beside it in a `.toggle-row`.
+    # A native form control submitted with save-form, so not toggle_html(), which
+    # omits name/form.
     checked_attr = " checked" if ebike_only else ""
     ebike_checkbox_html = f"""
 <div class="toggle-row">
@@ -729,15 +676,7 @@ def index_html(
 {_advanced_section_html(state, submitted=submitted)}"""
         return page(body)
 
-    # Per-provider card dispatch. Discovery (bbox + find_stops_near
-    # + validate_credentials) is data-driven from the REGISTRY, but
-    # each provider's wizard card is bespoke enough — subway has a
-    # direction radio, bus has the locked-until-keyed state, and Citi Bike
-    # has a dock-capacity readout — that branching
-    # here is honest. New providers add a branch; the unknown-id
-    # fallback below keeps the page rendering while the contributor
-    # wires up theirs. See jasper/transit/registry.py for the full
-    # contribution checklist.
+    # New providers add a branch: see the checklist in jasper/transit/registry.py.
     cards: list[str] = [_travel_routes_card_html(state, routes_state, submitted)]
     for p in providers_covering:
         if p.id == "nyc_subway":
@@ -768,9 +707,6 @@ def index_html(
   </div>
 </form>"""
 
-    # The Clear form's destructive confirm rides in data-confirm, wired by
-    # the shared confirm-forms.js module — canonical pages carry no inline
-    # dialog helper.
     body = f"""
 <p class="form-hint">Configure travel-time directions plus NYC subway and bus settings.</p>
 

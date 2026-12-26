@@ -4,21 +4,15 @@
 
 """Transit configuration wizard at /assistant/transit/.
 
-The home location is read from `weather.env`, which the weather wizard at
-/assistant/weather/ owns; this page shows it and links there. One card per
-provider whose bounding box covers it. The bus card stays locked until the user
-pastes a BusTime API key (the stops-lookup endpoint itself requires one).
+The home location is read from `weather.env`, which the weather wizard owns; this
+page shows it and links there. One card per provider whose bounding box covers
+it. The bus card stays locked until the user pastes a BusTime API key (the
+stops-lookup endpoint itself requires one).
 
-All transit env vars live in `/var/lib/jasper/transit.env` at mode 0640. The
-jasper-voice unit sources it AFTER `/etc/jasper/jasper.env`, so wizard-written
-values win (same pattern as `voice_provider.env` and `wake_model.env`).
-
-`jasper.transit.registry` owns the provider registry and the provider
-contribution checklist; the on/off
-switch for transit is the tool pack at `/tools/` (ADR-0459). Every successful
-save restarts jasper-voice (non-blocking, see
-`control.service_restart.restart_voice_daemon`); the transit tools re-register
-on its next boot. Page rendering lives in jasper/web/transit_page.py.
+jasper-voice sources `/var/lib/jasper/transit.env` AFTER
+`/etc/jasper/jasper.env`, so wizard-written values win. The on/off switch for
+transit is the tool pack at `/tools/` (ADR-0459). Page rendering lives in
+transit_page.py.
 """
 from __future__ import annotations
 
@@ -69,21 +63,13 @@ from .transit_page import (
 logger = logging.getLogger(__name__)
 
 
-# Mode 0640 — the BusTime key is mildly sensitive but not as critical as an
-# OAuth token.
 TRANSIT_FILE_MODE = 0o640
 TRANSIT_ENV_OWNER = "JTS /assistant/transit wizard"
 GOOGLE_ROUTES_SECRET_FILE = GOOGLE_ROUTES_ENV_PATH
 
-# ----------------------------------------------------------------------
-# State helpers — pure functions, IO confined to read/write_env_file.
-# ----------------------------------------------------------------------
-
-
 def _owned_env_keys() -> set[str]:
-    """Every env key this wizard writes. Used to filter the env file
-    on save so foreign keys an operator placed in transit.env (rare)
-    survive unchanged."""
+    """Every env key this wizard writes: a foreign key an operator placed in
+    transit.env survives a save and a clear."""
     return {
         TRAVEL_DEFAULT_MODE_ENV,
         *all_env_keys(),
@@ -105,11 +91,6 @@ def _validate_google_routes_key(key: str) -> str | None:
             "an API key; copy it again."
         )
     return None
-
-
-# ----------------------------------------------------------------------
-# Save logic — pure where possible.
-# ----------------------------------------------------------------------
 
 
 def _checked_rows(form: dict[str, str], prefix: str) -> list[tuple[str, str]]:
@@ -137,19 +118,12 @@ def _apply_save(
     *,
     bus_provider: TransitProvider | None = None,
 ) -> tuple[dict[str, str], str | None]:
-    """Apply submitted picks to state. Validates BusTime key if pasted.
-
-    `bus_provider` is parameterised so tests can swap a stub; production
-    callers default to the registry's bus provider.
-    """
+    """Apply submitted picks to state. Validates BusTime key if pasted."""
     if bus_provider is None:
         bus_provider = by_id("nyc_bus")
 
     new = dict(current)
 
-    # Google Routes default mode. This is intentionally an overall travel
-    # mode, not a transit-subtype preference; the voice tool maps explicit
-    # user wording per call.
     if "travel_default_mode" in form:
         raw_mode = (form.get("travel_default_mode") or "").strip()
         mode = google_routes.normalize_travel_mode(raw_mode)
@@ -167,17 +141,13 @@ def _apply_save(
     if sub_stop:
         new["JASPER_SUBWAY_STATION_ID"] = sub_stop
     sub_dir = (form.get("nyc_subway_direction") or "").strip().lower()
-    # `both` explicitly drops the env var (daemon prompts each time).
-    # uptown/downtown sets the explicit default. Anything else (typo,
-    # absent field on a partial form) leaves state unchanged so a
-    # bus-only save doesn't reset the subway direction.
+    # `both` drops the env var (the daemon asks each time). An absent field leaves
+    # state unchanged, so a bus-only save does not reset the direction.
     if sub_dir == "both":
         new.pop("JASPER_SUBWAY_DEFAULT_DIRECTION", None)
     elif sub_dir in ("uptown", "downtown"):
         new["JASPER_SUBWAY_DEFAULT_DIRECTION"] = sub_dir
 
-    # Bus key — pasted means replace; blank means keep. The lookup
-    # endpoint requires a key, so we validate on paste.
     new_key = (form.get("nyc_bus_key") or "").strip()
     if new_key:
         if bus_provider is None:
@@ -208,8 +178,6 @@ def _apply_save(
 
     if "citibike_card" in form:
         _store_picks(new, "JASPER_CITIBIKE_STATIONS", _checked_rows(form, CITIBIKE_PICK))
-        # Checkbox is absent from form when unchecked (HTML form
-        # semantics). Presence implies checked.
         if form.get("citibike_ebike_only", "").strip():
             new["JASPER_CITIBIKE_EBIKE_ONLY"] = "1"
         else:
@@ -221,11 +189,8 @@ def _apply_save(
 def _apply_routes_save(
     form: dict[str, str], current: dict[str, str],
 ) -> tuple[dict[str, str], str | None]:
-    """Apply the Google Routes secret fields.
-
-    Blank key input preserves the existing saved key. The clear checkbox drops
-    it. Structural validation only — no billable API probe on save.
-    """
+    """Apply the Google Routes secret fields. A blank key input keeps the saved
+    key. Structural validation only: no billable API probe on save."""
     new = dict(current)
     if form.get("google_routes_clear_key", "").strip():
         new.pop(GOOGLE_ROUTES_API_KEY_ENV, None)
@@ -246,11 +211,6 @@ def _apply_clear(current: dict[str, str]) -> dict[str, str]:
         k: v for k, v in current.items()
         if k not in _owned_env_keys()
     }
-
-
-# ----------------------------------------------------------------------
-# HTTP handler.
-# ----------------------------------------------------------------------
 
 
 def _render_index(
@@ -334,8 +294,8 @@ def _post_save(
             cfg["routes_secret_path"], routes_new,
             render=functools.partial(_render_index, cfg, new, submitted=form),
         )
-    # No station/stop/dock IDs in the log — those reveal the
-    # household's home location. Record only that a save landed.
+    # No station/stop/dock IDs in the log: they reveal the household's home
+    # location.
     log_event(logger, "transit.save", client=handler.address_string())
     return Flash("Saved.", restart=restart_voice_daemon().outcome)
 
@@ -358,7 +318,6 @@ def _make_handler(overrides: Mapping[str, Any] | None = None) -> type[WizardHand
         **(overrides or {}),
     }
 
-    # The tables live in this closure because they bind each route body to `cfg`.
     _GET_ROUTES = {"/": functools.partial(_get_index, cfg)}
     _POST_ROUTES = {
         "/save": form_guarded(functools.partial(_post_save, cfg)),
