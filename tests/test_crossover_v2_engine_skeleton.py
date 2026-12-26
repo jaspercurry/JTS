@@ -9,14 +9,15 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from itertools import count
+import threading
 from dataclasses import dataclass, field
+from itertools import count
+from types import SimpleNamespace
 from typing import Any, Mapping
 
 import pytest
 
-from jasper.camilla.volume_latch import READBACK_TOLERANCE_DB
-
+from jasper.active_speaker.crossover_v2 import program_transaction as transaction
 from jasper.active_speaker.crossover_v2 import spatial
 from jasper.active_speaker.crossover_v2.contracts import (
     DESIGN_AXIS_DEG,
@@ -32,13 +33,14 @@ from jasper.active_speaker.crossover_v2.contracts import (
 )
 from jasper.active_speaker.crossover_v2.measure_spec import MeasureSpec
 from jasper.active_speaker.crossover_v2.playback_transaction import PlaybackInterrupted, PlaybackOutcome
-from jasper.audio_measurement.admission.playback import PlaybackObservation
-from jasper.active_speaker.crossover_v2.session import (
-    UNPROVEN_LEVEL,
-    TuningSession,
-)
+from jasper.active_speaker.crossover_v2.session import UNPROVEN_LEVEL, TuningSession
 from jasper.active_speaker.crossover_v2.session_seams import EngineSeams
-
+from jasper.active_speaker.crossover_v2.wired_stimulus import (
+    CapturedRecordStore, WiredCaptureAnswer, WiredSplMonitor, WiredStimulusCapture,
+)
+from jasper.active_speaker.profile import DRIVER_ROLES_BY_WAY
+from jasper.audio_measurement.admission.playback import PlaybackObservation
+from jasper.camilla.volume_latch import READBACK_TOLERANCE_DB
 from tests._log_events import event_field_maps
 from tests.crossover_v2_banked_round import _DESIGN_AXIS_GEOMETRY
 
@@ -50,31 +52,24 @@ from tests.crossover_v2_banked_round import _DESIGN_AXIS_GEOMETRY
 
 @dataclass
 class _Graph:
-    fingerprint: str = "graph-abc"
-    installs: int = 0
-    scopes: list = field(default_factory=list)
-    cleared_layers: list = field(default_factory=list)
+    fingerprint: str = "graph"
+    selected: list = field(default_factory=list)
 
     def select_scope(self, scope, candidate_id="", branch_channels=None, cleared_layers=(), side=""):
-        self.scopes.append((scope, candidate_id))
-        self.cleared_layers.append(tuple(cleared_layers))
+        self.selected.append((scope, candidate_id, cleared_layers))
 
     async def install(self) -> str:
-        self.installs += 1
-        if self.scopes and self.scopes[-1][0] != "drivers":
-            return f"{self.fingerprint}-{'-'.join(self.scopes[-1])}"
-        return self.fingerprint
+        """The idempotent install IS the health check, per stimulus."""
+        return f"{self.fingerprint}-{len(self.selected)}"
 
 
 @dataclass
 class _Volume:
-    proven_db: float | None = -20.0
-    #: One reading per prove() call, consumed in order; falls back to
-    #: ``proven_db`` once exhausted. A claim preempted mid-walk is a sequence.
+    #: One reading per prove() call, and then the declared level.
     readings: list[float | None] = field(default_factory=list)
 
     async def prove(self) -> float | None:
-        return self.readings.pop(0) if self.readings else self.proven_db
+        return self.readings.pop(0) if self.readings else -20.0
 
 
 @dataclass
@@ -88,31 +83,20 @@ class _Records:
 
 @dataclass
 class _Play:
-    played: bool = True
-    incident: str = ""
-    #: Where this transaction put the bytes, minted before the write because
-    #: nothing downstream can re-derive it.
     wav_path: str = ""
-    #: One (played, incident) per call, consumed in order; falls back to the
-    #: single defaults once exhausted. A mixed-outcome walk is a sequence.
+    #: One (played, incident) per call, and then a play that worked.
     script: list[tuple[bool, str]] = field(default_factory=list)
-    calls: list[dict[str, Any]] = field(default_factory=list)
+    calls: list[tuple[MeasureSpec, float]] = field(default_factory=list)
 
     async def run(self, *, spec: MeasureSpec, level_db: float) -> PlaybackOutcome:
-        index = len(self.calls)
-        self.calls.append({"spec": spec, "level_db": level_db})
-        played, incident = self.script[index] if index < len(self.script) else (self.played, self.incident)
+        self.calls.append((spec, level_db))
+        played, incident = self.script.pop(0) if self.script else (True, "")
         return PlaybackOutcome(played, incident=incident, wav_path=self.wav_path)
 
 
 def _session(**overrides: Any) -> tuple[TuningSession, dict[str, Any]]:
     parts: dict[str, Any] = {
-        "graph": _Graph(),
-        "volume": _Volume(),
-        "records": _Records(),
-        "play": _Play(),
-    }
-    parts.update(overrides)
+        "graph": _Graph(), "volume": _Volume(), "records": _Records(), "play": _Play(), **overrides}
     session = TuningSession(
         allocate_take_id=lambda ordinal=count(): f"take_{next(ordinal):04d}",
         session_id="s1",
@@ -182,141 +166,67 @@ def test_a_manually_raised_pose_is_accepted_and_carries_its_elevation(elevation)
     ).vertical_deg == 0
 
 
-def test_the_measure_kinds_are_the_index_columns_and_no_more():
-    """Wave 4j's ``kind`` column, and ruling S1's "measuring is measuring"."""
-    assert MEASURE_KINDS == (
-        MEASURE_KIND_BASELINE, MEASURE_KIND_CANDIDATE, MEASURE_KIND_VERIFY,
-    )
-
-
-# --------------------------------------------------------------------------- #
-# the cheap vocabulary copy must not drift off the modules that own the words
-# --------------------------------------------------------------------------- #
-
-
-def test_the_design_axis_is_spelled_the_way_the_take_fixture_spells_it():
-    """A spec naming no position measures the design axis, and that is ``0`` there."""
+def test_the_words_and_numbers_that_other_modules_own():
+    """The cheap copies here do not drift from their owners."""
+    assert MEASURE_KINDS == (MEASURE_KIND_BASELINE, MEASURE_KIND_CANDIDATE, MEASURE_KIND_VERIFY)
+    assert (DRIVER_ROLE_WOOFER, DRIVER_ROLE_TWEETER) == DRIVER_ROLES == DRIVER_ROLES_BY_WAY[2]
+    # A spec that names no position measures the design axis.
     assert MeasureSpec(kind=MEASURE_KIND_BASELINE).position_deg == DESIGN_AXIS_DEG == _DESIGN_AXIS_GEOMETRY.degrees
     assert _DESIGN_AXIS_GEOMETRY.axis == POSITION_AXIS_HORIZONTAL
-
-
-# --------------------------------------------------------------------------- #
-# the graph each stimulus proves
-# --------------------------------------------------------------------------- #
-
-
-async def test_measure_proves_the_graph_before_every_stimulus():
-    """MS-13/S6: the idempotent install IS the health check, per stimulus."""
-    session, parts = _session()
-
-    for _ in range(2):
-        await session.measure(MeasureSpec(kind=MEASURE_KIND_CANDIDATE))
-
-    assert parts["graph"].installs == 2
-
-
-async def test_the_record_carries_the_fingerprint_its_own_stimulus_proved():
-    """Provenance follows the prove, not the window's open."""
-    session, parts = _session()
-
-    await session.measure(MeasureSpec(kind=MEASURE_KIND_CANDIDATE))
-    parts["graph"].fingerprint = "graph-reproven"
-    await session.measure(MeasureSpec(kind=MEASURE_KIND_CANDIDATE))
-
-    assert [record["graph_fingerprint"] for record in parts["records"].banked] == ["graph-abc", "graph-reproven"]
-
-
-async def test_each_take_selects_and_records_its_graph_scope_and_phase():
-    session, parts = _session(play=_Play(wav_path="summed/take.wav"))
-    specs = [
-        MeasureSpec(kind=MEASURE_KIND_BASELINE, graph_scope="candidate", candidate_id="baseline", program_phase="timing",
-                    cleared_layers=("room_correction", "bass_extension")),
-        MeasureSpec(kind=MEASURE_KIND_VERIFY, graph_scope="candidate", candidate_id="fp-a", position_deg=15, program_phase="verify"),
-        MeasureSpec(kind=MEASURE_KIND_BASELINE),
-    ]
-    for spec in specs:
-        await session.measure(spec)
-    assert parts["graph"].scopes == [("candidate", "baseline"), ("candidate", "fp-a"), ("drivers", "")]
-    # A take names its parent candidate and the layers its graph played cleared (ADR-0370).
-    assert parts["graph"].cleared_layers == [("room_correction", "bass_extension"), (), ()]
-    records = parts["records"].banked
-    assert [record["cleared_layers"] for record in records] == [["room_correction", "bass_extension"], [], []]
-    assert [record["graph_scope"] for record in records] == ["candidate", "candidate", "drivers"]
-    assert [record.get("phase") for record in records] == ["timing", "verify", None]
-    assert len({record["graph_fingerprint"] for record in records}) == 3
-    assert all(record["measurement_status"] == "captured" for record in records)
+    # ``VolumeClaim.prove`` is specified against the tolerance of ``fader_matches``.
+    assert READBACK_TOLERANCE_DB == 0.05
 
 
 # --------------------------------------------------------------------------- #
 # the one verb
 # --------------------------------------------------------------------------- #
 
+#: What a take banks when its spec says nothing else.
+_RECORD = {
+    "run_id": "s1", "take_id": "take_0000", "kind": MEASURE_KIND_BASELINE, "measurement_status": "captured",
+    "graph_scope": "drivers", "baseline_record_id": "", "position_deg": 0, "position_axis": POSITION_AXIS_HORIZONTAL,
+    "vertical_deg": 0, "prompt": "", "candidate_id": "", "targets": [], "cleared_layers": [],
+    "graph_fingerprint": "graph-1", "level_db": -20.0, "stimulus_dbfs": None, "incident": "",
+    "wav_path": "captures/s1_a01.wav"}
 
-async def test_a_takes_level_moves_the_stimulus_never_the_claim():
-    """A take's level is a stimulus level, never a second claim on the fader (ruling S8)."""
+
+@pytest.mark.parametrize(("take", "parts", "banked"), [
+    ({}, {}, {}),
+    # No bytes on the disk is a fact about the capture, and no reason to bank nothing.
+    ({}, {"play": _Play()}, {"wav_path": "", "measurement_status": "incomplete"}),
+    # Its level moves the stimulus, and never the claim on the fader (ruling S8).
+    ({"level_dbfs": -12.0}, {}, {"stimulus_dbfs": -12.0}),
+    # The record has the reading, and not the level that was declared.
+    ({}, {"volume": _Volume([-20.0 + READBACK_TOLERANCE_DB / 2])}, {"level_db": -20.0 + READBACK_TOLERANCE_DB / 2}),
+    ({"kind": MEASURE_KIND_CANDIDATE, "candidate_id": "cand-7", "position_deg": -22, "prompt": "step 22 degrees left"}, {},
+     {"kind": MEASURE_KIND_CANDIDATE, "candidate_id": "cand-7", "position_deg": -22, "prompt": "step 22 degrees left"}),
+    # A pose that a person raised by hand.
+    ({"position_axis": POSITION_AXIS_VERTICAL, "position_deg": None, "vertical_deg": 22}, {},
+     {"position_axis": POSITION_AXIS_VERTICAL, "position_deg": None, "vertical_deg": 22}),
+    # With the layers that its graph played cleared (ADR-0370).
+    ({"graph_scope": "candidate", "candidate_id": "fp", "program_phase": "timing",
+      "cleared_layers": ("room_correction", "bass_extension")}, {},
+     {"graph_scope": "candidate", "candidate_id": "fp", "phase": "timing",
+      "cleared_layers": ["room_correction", "bass_extension"]}),
+], ids=["plain", "no-bytes", "stimulus-level", "reading", "candidate", "raised", "cleared-layers"])
+async def test_a_take_is_played_at_the_claimed_level_and_banked_whole(take, parts, banked):
+    spec = MeasureSpec(**{"kind": MEASURE_KIND_BASELINE, **take})
+    session, seams = _session(**{"play": _Play(wav_path="captures/s1_a01.wav"), **parts})
+    outcome = await session.measure(spec)
+    assert (outcome.record_id, outcome.incident, outcome.complete) == ("rec-1", "", True)
+    assert seams["play"].calls == [(spec, -20.0)]
+    assert seams["graph"].selected == [(spec.graph_scope, spec.candidate_id, spec.cleared_layers)]
+    [record] = seams["records"].banked
+    assert {key: value for key, value in record.items() if key != "playback"} == {**_RECORD, **banked}
+
+
+async def test_each_record_carries_the_graph_that_its_own_stimulus_proved():
     session, parts = _session()
-
-    outcome = await session.measure(MeasureSpec(kind=MEASURE_KIND_BASELINE, level_dbfs=-12.0))
-
-    assert outcome.complete
-    assert [(call["spec"].level_dbfs, call["level_db"]) for call in parts["play"].calls] == [(-12.0, -20.0)]
-    assert [(row["stimulus_dbfs"], row["level_db"]) for row in parts["records"].banked] == [(-12.0, -20.0)]
-
-
-async def test_a_record_names_its_take_its_bearing_and_what_the_mover_was_told():
-    """MS-17: one record shape, and the prompt rides it whichever mover
-    satisfied the precondition."""
-    session, parts = _session()
-    session.allocate_take_id = lambda: "run_take_0007"
-
-    await session.measure(MeasureSpec(
-        kind=MEASURE_KIND_CANDIDATE, candidate_id="cand-7", position_deg=-22, prompt="step 22 degrees left"))
-
-    [row] = parts["records"].banked
-    assert {key: row[key] for key in ("run_id", "take_id", "kind", "candidate_id", "position_deg", "prompt")} == {
-        "run_id": "s1", "take_id": "run_take_0007", "kind": MEASURE_KIND_CANDIDATE, "candidate_id": "cand-7",
-        "position_deg": -22, "prompt": "step 22 degrees left"}
-
-
-async def test_a_banked_record_names_the_capture_the_transaction_wrote():
-    """Without this, an offline reader reads records that reach no audio."""
-    minted = "captures/summed/s1_a01-9f2c.wav"
-    session, parts = _session(play=_Play(wav_path=minted))
-
-    await session.measure(MeasureSpec(kind=MEASURE_KIND_BASELINE))
-
-    assert [row["wav_path"] for row in parts["records"].banked] == [minted]
-
-
-async def test_a_capture_that_placed_no_bytes_banks_an_empty_pointer():
-    """``""`` is a fact about the capture, never a refusal to bank it."""
-    session, parts = _session()
-
-    await session.measure(MeasureSpec(kind=MEASURE_KIND_BASELINE))
-
-    assert parts["records"].banked[0]["wav_path"] == ""
-    assert parts["records"].banked[0]["measurement_status"] == "incomplete"
-
-
-async def test_an_unproven_level_refuses_to_bank_but_never_to_play():
-    """MS-14 in the shape ruling S10 preserves."""
-    session, parts = _session(volume=_Volume(proven_db=None))
-
-    outcome = await session.measure(MeasureSpec(kind=MEASURE_KIND_BASELINE))
-
-    assert parts["play"].calls, "the stimulus must still have played"
-    assert parts["records"].banked == []
-    assert (outcome.record_id, outcome.incident, outcome.complete) == ("", UNPROVEN_LEVEL, False)
-
-
-async def test_a_reading_inside_the_confirm_tolerance_is_proven_and_banked():
-    """The record carries the reading, not the level declared: agreement is not exact equality."""
-    nudged = _Volume(proven_db=-20.0 + (READBACK_TOLERANCE_DB / 2))
-    session, parts = _session(volume=nudged)
-
-    await session.measure(MeasureSpec(kind=MEASURE_KIND_BASELINE))
-
-    assert parts["records"].banked[0]["level_db"] == nudged.proven_db
+    await session.measure(MeasureSpec(kind=MEASURE_KIND_CANDIDATE))
+    parts["graph"].fingerprint = "reproven"
+    await session.measure(MeasureSpec(kind=MEASURE_KIND_VERIFY))
+    assert [(record["take_id"], record["graph_fingerprint"]) for record in parts["records"].banked] == [
+        ("take_0000", "graph-1"), ("take_0001", "reproven-2")]
 
 
 async def test_each_stimulus_banks_or_says_why_on_its_own(caplog):
@@ -324,13 +234,14 @@ async def test_each_stimulus_banks_or_says_why_on_its_own(caplog):
     refuse their own bank and nothing after it (the 8.712 dB shape)."""
     caplog.set_level(logging.INFO, logger=TuningSession.__module__)
     session, parts = _session(
-        play=_Play(script=[(True, ""), (False, "capture_timeout")]), volume=_Volume(readings=[-20.0, -20.0, None]))
+        play=_Play(script=[(True, ""), (False, "capture_timeout")]), volume=_Volume([-20.0, -20.0, None]))
 
     outcomes = [await session.measure(MeasureSpec(kind=MEASURE_KIND_BASELINE, position_deg=bearing))
                 for bearing in (-22, 0, 7, 22)]
 
     assert [(o.record_id, o.incident, o.complete) for o in outcomes] == [
         ("rec-1", "", True), ("", "capture_timeout", False), ("", UNPROVEN_LEVEL, False), ("rec-2", "", True)]
+    assert len(parts["play"].calls) == 4
     assert [row["position_deg"] for row in parts["records"].banked] == [-22, 22]
     assert [(event["position_deg"], event["path"], event["incident"])
             for event in event_field_maps(caplog, "active_speaker.stimulus_measured")] == [
@@ -366,54 +277,8 @@ async def test_a_stop_after_play_banks_what_played_and_still_stops(caplog, recor
     assert (event["path"], event["interrupted"], event["error"]) == (path, "true", "null")
 
 
-async def test_a_vertical_spec_plays_banks_and_labels_the_take_it_took():
-    """A hand-raised pose is measured and recorded."""
-    records = _Records()
-    session, parts = _session(records=records)
-
-    outcome = await session.measure(MeasureSpec(
-        kind=MEASURE_KIND_BASELINE,
-        position_axis=POSITION_AXIS_VERTICAL,
-        position_deg=None,
-        vertical_deg=22,
-    ))
-
-    assert parts["play"].calls != []
-    assert outcome.complete
-    banked = records.banked[0]
-    assert banked["position_axis"] == POSITION_AXIS_VERTICAL
-    assert banked["vertical_deg"] == 22
-    assert banked["position_deg"] is None
-
-
-# --------------------------------------------------------------------------- #
-# the words other modules own
-# --------------------------------------------------------------------------- #
-
-
-def test_the_confirm_tolerance_prove_is_specified_against_is_the_repos_one():
-    """``VolumeClaim.prove``'s contract names ``fader_matches``'s tolerance —
-    the confirm tolerance wave 5 collapses the other writers onto."""
-    assert READBACK_TOLERANCE_DB == 0.05
-
-
-def test_the_driver_role_words_are_the_presets_own():
-    """The cheap copy, pinned to the module that owns the roles."""
-    from jasper.active_speaker.profile import DRIVER_ROLES_BY_WAY
-
-    assert DRIVER_ROLES == DRIVER_ROLES_BY_WAY[2]
-    assert (DRIVER_ROLE_WOOFER, DRIVER_ROLE_TWEETER) == DRIVER_ROLES
-
-
 @pytest.mark.parametrize("blocked", ["finish", "place", "enrich", "publish", "after_bank"])
 async def test_cancel_settles_post_play_workers_and_counts_the_record(tmp_path, monkeypatch, blocked):
-    import threading
-    from types import SimpleNamespace
-    from jasper.active_speaker.crossover_v2 import program_transaction as transaction
-    from jasper.active_speaker.crossover_v2.wired_stimulus import (
-        CapturedRecordStore, WiredCaptureAnswer, WiredSplMonitor, WiredStimulusCapture,
-    )
-
     reached, release = asyncio.Event(), threading.Event()
     loop = asyncio.get_running_loop()
     finished = []
