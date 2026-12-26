@@ -38,8 +38,8 @@ POWER_FLAG_NAMES = (
 # config key widens it.
 #
 # The gate reasons about the CONTROLLER'S BELIEVED offset. A power event can silently
-# re-seat that belief (README, "Detect and probe"), so this caps commanded runaway, not a
-# corrupted zero: a person must confirm at the bench that zero is still the acoustic axis.
+# re-seat that belief (README, "What the zero and the offset prove"), so this caps
+# commanded runaway, not a corrupted zero: a person must confirm it at the bench.
 TRAVEL_ENVELOPE_DEGREES = 45.0
 MEASUREMENT_MIN_DEGREES = -TRAVEL_ENVELOPE_DEGREES
 MEASUREMENT_MAX_DEGREES = TRAVEL_ENVELOPE_DEGREES
