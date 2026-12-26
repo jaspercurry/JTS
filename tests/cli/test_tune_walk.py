@@ -20,6 +20,7 @@ from jasper.active_speaker.declaration import draft as declaration_draft
 from jasper.active_speaker.run import wizard_client as wc
 from jasper.active_speaker.tune.review import compile_commissioning_profile
 from jasper.active_speaker.takes.bundle import mark_state, open_bundle
+from jasper.active_speaker.takes.round_inputs import PACKET_FILENAME
 from jasper.active_speaker.state_paths import SESSIONS_DIR_ENV
 from jasper.active_speaker.refusals import REASON_SAVED_TUNE_UNAVAILABLE, CrossoverV2Refused
 from jasper.active_speaker.plan.programs import first_plan, preset
@@ -99,26 +100,20 @@ def test_a_call_that_leaves_out_its_round_is_led_to_the_same_call_on_the_current
     assert walk.verbs == ["fit", "check", "save"]
 
 
-def _first_speaker_round(tmp_path: Path) -> None:
-    """A speaker round of two kept takes at the mark, as a run's repeat writes it."""
+def _first_speaker_round(tmp_path: Path, *, trial: bool = False) -> None:
+    """A speaker round of two kept takes at the mark, as a run's repeat writes it; with ``trial``, of two tunes."""
     (tmp_path / "draft.json").write_text(json.dumps(standard_design_draft(mono_output_topology())))
-    _driver_round(tmp_path, [SHAPES, {role: 1.1 * db for role, db in SHAPES.items()}])
+    round_dir, _, base = _driver_round(tmp_path, [SHAPES, {role: 1.1 * db for role, db in SHAPES.items()}], trial=trial)
+    if trial:
+        packet = json.loads((round_dir / PACKET_FILENAME).read_text())
+        packet["sets"][0]["candidate_id"] = base
+        (round_dir / PACKET_FILENAME).write_text(json.dumps(packet))
 
 
 def _corner_round(tmp_path: Path) -> None:
     from tests.active_speaker.crossover.test_tune_fit_topology import _with_corner_evidence  # lazy: that module imports this one
     _first_speaker_round(tmp_path)
     _with_corner_evidence(tmp_path)
-
-
-def _trial_round(tmp_path: Path) -> None:
-    """A speaker round whose sets played two tunes, no pose both."""
-    _corner_round(tmp_path)
-    packet = next(tmp_path.rglob("packet.json"))
-    stored = json.loads(packet.read_text())
-    for tune_id, group in zip(("a", "b"), stored["sets"], strict=False):
-        group["candidate_id"] = tune_id
-    packet.write_text(json.dumps(stored))
 
 
 def _led(argv: list[str], document: Path, capsys: pytest.CaptureFixture[str]) -> list[str]:
@@ -136,7 +131,7 @@ def _led(argv: list[str], document: Path, capsys: pytest.CaptureFixture[str]) ->
     pytest.param(mono_output_topology, None, id="active_no_design"),
     pytest.param(mono_output_topology, _first_speaker_round, id="active"),
     pytest.param(mono_output_topology, _corner_round, id="active_corner"),
-    pytest.param(mono_output_topology, _trial_round, id="active_trial"),
+    pytest.param(mono_output_topology, partial(_first_speaker_round, trial=True), id="active_trial"),
     pytest.param(partial(mono_output_topology, mode="active_3_way"), None, id="three_way"),
     pytest.param(_rear_topology, None, id="rear"),
     pytest.param(_full_range_stereo, None, id="normal"),
