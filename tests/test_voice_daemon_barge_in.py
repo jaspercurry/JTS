@@ -376,25 +376,15 @@ def test_resolve_defaults_off(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("chip", [False, True])
-@pytest.mark.parametrize("device,port,eligible", [
-    ("udp:9876", "9876", True),
-    (" UDP:9876 ", "9876", True),
-    ("udp://127.0.0.1:5555", "5555", True),
-    ("udp:9876", "5555", False),
-    ("udp:9877", "9876", False),
-    ("udp:9999", "9876", False),
-    ("udp://192.0.2.10:9876", "9876", False),
-    ("udp://0.0.0.0:9876", "9876", True),
-    ("Array", "9876", False),
+@pytest.mark.parametrize("device,eligible", [
+    ("udp:9876", True), ("udp:9877", False), ("Array", False),
 ])
 def test_barge_in_requires_processing_on_the_selected_stream(
-    monkeypatch, tmp_path, chip, device, port, eligible,
+    monkeypatch, tmp_path, chip, device, eligible,
 ):
     monkeypatch.setenv("JASPER_VOICE_PROVIDER", "openai")
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
     monkeypatch.setenv("JASPER_MIC_DEVICE", device)
-    monkeypatch.setenv("JASPER_AEC_UDP_PORT", port)
-    monkeypatch.delenv("JASPER_AEC_UDP_HOST", raising=False)
     monkeypatch.setenv("JASPER_AEC_CHIP_AEC_ENABLED", str(int(chip)))
     monkeypatch.setenv("JASPER_AEC_CHIP_AEC_ALIGNMENT_STATUS", "ready")
     path = tmp_path / "voice_provider.env"

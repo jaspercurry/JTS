@@ -74,7 +74,8 @@ function renderDiagnostics(out, body) {
       h("td.diag-mark", { style: { color: tone(c.status) } }, mark(c.status)),
       h(c.status === "skipped" ? "td.muted" : "td", null, c.name),
       h("td.diag-reason", null, c.reason || ""),
-      h("td.muted", null, c.detail || "")));
+      h("td.muted", null, c.detail || "",
+        c.remedy ? h("div", null, "Remedy: " + c.remedy) : null)));
   const meta = [];
   if (typeof body.cache_age_seconds === "number") {
     meta.push("snapshot age " + Math.round(body.cache_age_seconds) + "s");

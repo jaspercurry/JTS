@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 from collections import deque
+import contextlib
 from dataclasses import dataclass
 import json
 import logging
@@ -19,7 +20,7 @@ import struct
 import threading
 import time
 from types import ModuleType
-from typing import Any, Callable, Iterable
+from typing import Any, Callable
 
 from jasper.platform.atomic_io import atomic_write_text
 from jasper.platform.log_event import log_event
@@ -29,9 +30,6 @@ from jasper.usbsink.usb_mic import (
     USB_HOST_MIC_UDP_PORT,
     USB_MIC_HEADER_BYTES,
     USB_MIC_HEADER_STRUCT,
-    USB_MIC_RELAY_SCHEMA_VERSION,
-    USB_MIC_SOURCE_AGE_BASIS,
-    USB_MIC_SOURCE_AGE_SCOPE,
     USB_MIC_PACKET_MAGIC,
     USB_MIC_PACKET_VERSION,
     relay_audio_issue,
@@ -49,10 +47,6 @@ PERIOD_BYTES = PERIOD_FRAMES * SAMPLE_BYTES
 PACKET_BYTES = USB_MIC_HEADER_BYTES + PERIOD_BYTES
 QUEUE_PERIODS = 2
 SOURCE_AGE_WINDOW_PERIODS = 512
-SOURCE_AGE_BASIS = USB_MIC_SOURCE_AGE_BASIS
-SOURCE_AGE_SCOPE = USB_MIC_SOURCE_AGE_SCOPE
-RELAY_SCHEMA_VERSION = USB_MIC_RELAY_SCHEMA_VERSION
-DROP_REGIME_BASIS = "status_interval_host_hw_ptr_advance"
 # Local UDP can only queue hundreds of these 656-byte packets, so a larger jump is a sender
 # discontinuity, not a loss.
 MAX_PLAUSIBLE_SEQUENCE_GAP = 4096
@@ -96,16 +90,6 @@ class QueuedFrame:
 
 
 @dataclass(frozen=True)
-class SourceAgeSnapshot:
-    """One bounded view of emit-to-final-ALSA-period ages."""
-
-    samples_ms: tuple[float, ...]
-    generation: int
-    started_epoch_sec: float
-    samples_appended: int = 0
-
-
-@dataclass(frozen=True)
 class WriterPeriod:
     """One exact pyalsaaudio period derived from a 20 ms bridge frame."""
 
@@ -114,53 +98,18 @@ class WriterPeriod:
     record_source_age: bool
 
 
-@dataclass(frozen=True)
-class WriterSnapshot:
-    """Bounded observability for the in-process gadget writer."""
-
-    fill_ms: float | None
-    splices: int
-    xruns: int
-    resets: int
-
-
-@dataclass
-class SequenceTracker:
-    """Count plausible forward loss without lying on reorder or reset."""
-
-    last_seq: int | None = None
-    resets: int = 0
-    reorders: int = 0
-    discontinuities: int = 0
-
-    def observe(self, seq: int) -> int:
-        if self.last_seq is None:
-            self.last_seq = seq
-            return 0
-        expected = (self.last_seq + 1) & 0xFFFFFFFF
-        if seq == expected:
-            self.last_seq = seq
-            return 0
-        if seq == self.last_seq:
-            return 0
-        # TimestampedLegEmitter always restarts at zero. Handle that before the modular
-        # half-range math can mistake a high-half reset for billions of forward losses.
-        if seq == 0:
-            self.last_seq = 0
-            self.resets += 1
-            return 0
-        delta = (seq - self.last_seq) & 0xFFFFFFFF
-        if delta >= 0x80000000:
-            # A late packet: moving the baseline backward would make the next in-order one
-            # look lost.
-            self.reorders += 1
-            return 0
-        gap = delta - 1
-        self.last_seq = seq
-        if gap <= MAX_PLAUSIBLE_SEQUENCE_GAP:
-            return gap
-        self.discontinuities += 1
-        return 0
+def _packets_lost(last_seq: int | None, seq: int) -> tuple[int, int]:
+    """(packets lost before ``seq``, the new baseline)."""
+    # TimestampedLegEmitter always restarts at zero, which the modular half-range math can
+    # mistake for billions of losses.
+    if last_seq is None or seq == 0:
+        return 0, seq
+    delta = (seq - last_seq) & 0xFFFFFFFF
+    if delta == 0 or delta >= 0x80000000:
+        # A repeat or a late packet: moving the baseline backward would make the next
+        # in-order one look lost.
+        return 0, last_seq
+    return (delta - 1 if delta - 1 <= MAX_PLAUSIBLE_SEQUENCE_GAP else 0), seq
 
 
 class LatestAudioQueue:
@@ -262,9 +211,6 @@ class AlsaGadgetSink:
         self.error = ""
         self._progress_lock = threading.Lock()
         self._source_ages_ms: deque[float] = deque(maxlen=SOURCE_AGE_WINDOW_PERIODS)
-        self._source_age_generation = 0
-        self._source_age_started_epoch_sec = time.time()
-        self._source_age_samples_appended = 0
         self._alsa = alsaaudio_module or _load_alsaaudio()
         alsa_error = getattr(self._alsa, "ALSAAudioError", None)
         self._alsa_error_types: tuple[type[BaseException], ...] = (
@@ -282,10 +228,9 @@ class AlsaGadgetSink:
         self._frozen_since_monotonic = time.monotonic()
         self._idle_sanitized = False
         self._settling = True
-        self._fill_ms: float | None = None
         self._invalid_fill_since_monotonic = 0.0
-        self._writer_splices = 0
-        self._writer_xruns = 0
+        self.splices = 0
+        self.xruns = 0
         self._writer_resets = 0
         self._idle_sanitizations = 0
         self._xrun_times: deque[float] = deque()
@@ -345,19 +290,12 @@ class AlsaGadgetSink:
                     target_ms=WRITER_TARGET_MS,
                 )
                 self._geometry_logged = True
-        except RelayError:
+        except self._alsa_error_types + (RelayError, TypeError, ValueError) as exc:
             if pcm is not None:
-                try:
+                with contextlib.suppress(*self._alsa_error_types):
                     pcm.close()
-                except self._alsa_error_types:
-                    pass
-            raise
-        except self._alsa_error_types + (TypeError, ValueError) as exc:
-            if pcm is not None:
-                try:
-                    pcm.close()
-                except self._alsa_error_types:
-                    pass
+            if isinstance(exc, RelayError):
+                raise
             raise RelayError(
                 f"ALSA PCM open failed: {type(exc).__name__}: {exc}"
             ) from exc
@@ -366,14 +304,9 @@ class AlsaGadgetSink:
         pcm, self._pcm = self._pcm, None
         if pcm is None:
             return
-        try:
-            pcm.drop()
-        except self._alsa_error_types:
-            pass
-        try:
-            pcm.close()
-        except self._alsa_error_types:
-            pass
+        for release in (pcm.drop, pcm.close):
+            with contextlib.suppress(*self._alsa_error_types):
+                release()
 
     @staticmethod
     def _silence_period() -> WriterPeriod:
@@ -412,7 +345,6 @@ class AlsaGadgetSink:
                     / 1_000_000.0,
                 )
                 self._source_ages_ms.append(source_age_ms)
-                self._source_age_samples_appended += 1
             self.last_progress_monotonic = now_monotonic
         return True
 
@@ -428,7 +360,6 @@ class AlsaGadgetSink:
         for period in periods:
             if not self._write_exact(period):
                 raise RelayError("ALSA PCM filled before its four-period preload")
-        self._fill_ms = self._pcm_buffer_ms
         self._settling = True
 
     def _reset_pcm(
@@ -477,7 +408,7 @@ class AlsaGadgetSink:
         return bool(pending_discarded or queue_frames_discarded)
 
     def _record_splice(self, *, direction: str, fill_ms: float) -> None:
-        self._writer_splices += 1
+        self.splices += 1
         now = time.monotonic()
         if (
             self._last_splice_log_monotonic == 0.0
@@ -488,13 +419,13 @@ class AlsaGadgetSink:
                 "usb_mic.writer_splice",
                 direction=direction,
                 fill_ms=round(fill_ms, 1),
-                splices=self._writer_splices,
+                splices=self.splices,
                 level=logging.WARNING,
             )
             self._last_splice_log_monotonic = now
 
     def _recover_xrun(self, *, detail: str, now_monotonic: float) -> None:
-        self._writer_xruns += 1
+        self.xruns += 1
         self._xrun_times.append(now_monotonic)
         while (
             self._xrun_times
@@ -514,7 +445,7 @@ class AlsaGadgetSink:
                 logger,
                 "usb_mic.writer_xrun",
                 detail=detail,
-                xruns=self._writer_xruns,
+                xruns=self.xruns,
                 level=logging.WARNING,
             )
             self._last_xrun_log_monotonic = now_monotonic
@@ -566,7 +497,6 @@ class AlsaGadgetSink:
         )
         self._last_hw_ptr = current_hw_ptr
         fill_ms = self._fill_from_snapshot(snapshot)
-        self._fill_ms = fill_ms
 
         if fill_ms is None:
             if self._invalid_fill_since_monotonic <= 0.0:
@@ -590,9 +520,6 @@ class AlsaGadgetSink:
             return
 
         if not advanced:
-            if self._frozen_since_monotonic <= 0.0:
-                self._frozen_since_monotonic = now_monotonic
-                frozen_for = 0.0
             if frozen_for >= IDLE_SANITIZE_SECONDS and not self._idle_sanitized:
                 self._discard_pending()
                 self.queue.discard_all()
@@ -673,7 +600,6 @@ class AlsaGadgetSink:
                 self._pcm_buffer_ms,
                 current_fill_ms + ALSA_PERIOD_MS,
             )
-            self._fill_ms = current_fill_ms
 
     def _write_loop(self) -> None:
         try:
@@ -701,34 +627,17 @@ class AlsaGadgetSink:
         with self._progress_lock:
             return self.last_progress_monotonic
 
-    def source_age_snapshot(self) -> SourceAgeSnapshot:
-        """Return samples plus the reset generation that owns them."""
-
+    def source_age_ms_p95(self) -> float | None:
         with self._progress_lock:
-            return SourceAgeSnapshot(
-                samples_ms=tuple(self._source_ages_ms),
-                generation=self._source_age_generation,
-                started_epoch_sec=self._source_age_started_epoch_sec,
-                samples_appended=self._source_age_samples_appended,
-            )
+            ages = tuple(self._source_ages_ms)
+        p95 = nearest_rank_percentile(ages, 0.95)
+        return None if p95 is None else round(p95, 1)
 
     def reset_source_age_window(self) -> None:
         """Exclude prior/idle-session samples from the next recording window."""
 
         with self._progress_lock:
             self._source_ages_ms.clear()
-            self._source_age_generation += 1
-            self._source_age_started_epoch_sec = time.time()
-
-    def writer_snapshot(self) -> WriterSnapshot:
-        # Unlocked on purpose: one writer thread owns these scalars, and a tick-level mixed
-        # snapshot is good enough for status.
-        return WriterSnapshot(
-            fill_ms=self._fill_ms,
-            splices=self._writer_splices,
-            xruns=self._writer_xruns,
-            resets=self._writer_resets,
-        )
 
     def close(self) -> None:
         self._stop.set()
@@ -764,20 +673,6 @@ def _decode_audio_packet(
         seq=seq,
         pcm=payload[USB_MIC_HEADER_BYTES:],
     )
-
-
-def _source_age_percentiles(samples_ms: Iterable[float]) -> dict[str, float | None]:
-    values = tuple(samples_ms)
-
-    def percentile(fraction: float) -> float | None:
-        value = nearest_rank_percentile(values, fraction)
-        return round(value, 1) if value is not None else None
-
-    return {
-        "source_age_ms_p50": percentile(0.50),
-        "source_age_ms_p95": percentile(0.95),
-        "source_age_ms_p99": percentile(0.99),
-    }
 
 
 @dataclass(frozen=True)
@@ -859,22 +754,6 @@ class HostProgressTracker:
         )
 
 
-@dataclass
-class DropRegimeCounters:
-    """Queue drops attributed by sampled host-clock status interval."""
-
-    streaming: int = 0
-    idle: int = 0
-
-    def record(self, count: int, *, host_clock_advancing: bool) -> None:
-        if count <= 0:
-            return
-        if host_clock_advancing:
-            self.streaming += count
-        else:
-            self.idle += count
-
-
 def _audio_health_snapshot(
     *,
     now_monotonic: float,
@@ -920,51 +799,20 @@ def _audio_health_snapshot(
 
 
 def _write_status(path: str, payload: dict[str, Any]) -> None:
-    payload = {
-        **payload,
-        "schema_version": RELAY_SCHEMA_VERSION,
-        "updated_epoch_sec": time.time(),
-    }
+    payload = {**payload, "updated_epoch_sec": time.time()}
     atomic_write_text(path, json.dumps(payload, sort_keys=True) + "\n", mode=0o644)
 
 
-def _status_payload(
-    state: str,
-    *,
-    sink: AlsaGadgetSink,
-    sequence: SequenceTracker,
-    packets_lost: int,
-    drop_regimes: DropRegimeCounters,
-) -> dict[str, Any]:
+def _status_payload(state: str, sink: AlsaGadgetSink, packets_lost: int) -> dict[str, Any]:
     """The counters that both a running and a stopped relay publish."""
 
-    source_age = sink.source_age_snapshot()
-    writer = sink.writer_snapshot()
     return {
         "state": state,
         "packets_lost": packets_lost,
-        "sequence_resets": sequence.resets,
-        "sequence_reorders": sequence.reorders,
-        "sequence_discontinuities": sequence.discontinuities,
         "periods_dropped": sink.queue.dropped,
-        "periods_dropped_streaming": drop_regimes.streaming,
-        "periods_dropped_idle": drop_regimes.idle,
-        "drop_regime_basis": DROP_REGIME_BASIS,
-        "source_age_basis": SOURCE_AGE_BASIS,
-        "source_age_scope": SOURCE_AGE_SCOPE,
-        "source_age_sample_count": len(source_age.samples_ms),
-        "source_age_samples_appended": source_age.samples_appended,
-        "source_age_window_generation": source_age.generation,
-        "source_age_window_started_epoch_sec": source_age.started_epoch_sec,
-        **_source_age_percentiles(source_age.samples_ms),
-        "writer_fill_ms": writer.fill_ms,
-        "writer_target_ms": WRITER_TARGET_MS,
-        "writer_pcm_rate_hz": SOURCE_RATE,
-        "writer_pcm_period_frames": ALSA_PERIOD_FRAMES,
-        "writer_pcm_buffer_frames": ALSA_BUFFER_FRAMES,
-        "writer_splices": writer.splices,
-        "writer_xruns": writer.xruns,
-        "writer_resets": writer.resets,
+        "source_age_ms_p95": sink.source_age_ms_p95(),
+        "writer_splices": sink.splices,
+        "writer_xruns": sink.xruns,
     }
 
 
@@ -987,15 +835,13 @@ def run_relay(
     sock.settimeout(0.2)
     sink = AlsaGadgetSink()
     packets_lost = 0
-    sequence = SequenceTracker()
+    last_seq: int | None = None
     started_monotonic = time.monotonic()
     last_packet_monotonic = 0.0
     last_status = 0.0
     last_status_drops = 0
-    drop_regimes = DropRegimeCounters()
     drop_streak = 0
     host_progress = HostProgressTracker()
-    last_host_clock_advancing = False
     last_audio_stalled: bool | None = None
     log_event(logger, "usb_mic.started", udp_port=udp_port)
     try:
@@ -1011,7 +857,8 @@ def run_relay(
             )
             if frame is not None:
                 last_packet_monotonic = time.monotonic()
-                packets_lost += sequence.observe(frame.seq)
+                lost, last_seq = _packets_lost(last_seq, frame.seq)
+                packets_lost += lost
                 sink.queue.put(frame)
             now = time.monotonic()
             if now - last_status >= 0.5:
@@ -1026,7 +873,6 @@ def run_relay(
                 periods_dropped = sink.queue.dropped
                 drops_since_status = max(0, periods_dropped - last_status_drops)
                 status_interval = max(0.001, now - last_status) if last_status else 0.5
-                last_host_clock_advancing = host_clock_advanced
                 if host_clock_advanced and drops_since_status:
                     drop_streak += 1
                 else:
@@ -1039,10 +885,6 @@ def run_relay(
                     host_snapshot=host_snapshot,
                     host_progress=host_progress,
                     sustained_drops=drop_streak >= DROP_STREAK_WARN_INTERVALS,
-                )
-                drop_regimes.record(
-                    drops_since_status,
-                    host_clock_advancing=host_clock_advanced,
                 )
                 audio_stalled = health["audio_stalled"]
                 if audio_stalled != last_audio_stalled:
@@ -1059,13 +901,7 @@ def run_relay(
                 _write_status(
                     status_path,
                     {
-                        **_status_payload(
-                            "running",
-                            sink=sink,
-                            sequence=sequence,
-                            packets_lost=packets_lost,
-                            drop_regimes=drop_regimes,
-                        ),
+                        **_status_payload("running", sink, packets_lost),
                         "drop_rate_periods_per_sec": round(
                             drops_since_status / status_interval,
                             1,
@@ -1078,20 +914,10 @@ def run_relay(
     finally:
         sink.close()
         sock.close()
-        drop_regimes.record(
-            max(0, sink.queue.dropped - last_status_drops),
-            host_clock_advancing=last_host_clock_advancing,
-        )
         _write_status(
             status_path,
             {
-                **_status_payload(
-                    "stopped",
-                    sink=sink,
-                    sequence=sequence,
-                    packets_lost=packets_lost,
-                    drop_regimes=drop_regimes,
-                ),
+                **_status_payload("stopped", sink, packets_lost),
                 "host_streaming": False,
                 "audio_healthy": False,
                 "audio_stalled": False,

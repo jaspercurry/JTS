@@ -37,6 +37,7 @@ from jasper.aec.bridge_capture import (
 from jasper.aec.bridge_config import (
     BridgeConfig,
     MicDeviceUnavailable,
+    OUTPUTD_REF_ENDPOINT,
     OUTPUTD_REF_UDP_HOST,
     OUTPUTD_REF_UDP_PORT,
     REF_SOURCE,
@@ -62,7 +63,8 @@ from jasper.aec.bridge_telemetry import (
     add_loop_emitter,
     logger,
 )
-from jasper.usbsink.usb_mic import USB_MIC_RAW_XVF_LEG
+from jasper.aec.wake_ports import AEC_ON_PORT, AEC_UDP_HOST
+from jasper.usbsink.usb_mic import USB_HOST_MIC_UDP_PORT, USB_MIC_RAW_XVF_LEG
 from ..mics import xvf3800 as _mic_profile
 from jasper.platform.logging_setup import configure_logging
 
@@ -77,7 +79,7 @@ _shutdown = threading.Event()
 
 _STATS_IDENTITY = StatsIdentity(
     reference_source=REF_SOURCE,
-    reference_endpoint=f"{OUTPUTD_REF_UDP_HOST}:{OUTPUTD_REF_UDP_PORT}",
+    reference_endpoint=OUTPUTD_REF_ENDPOINT,
 )
 _bridge_stats = BridgeStats(_STATS_IDENTITY)
 
@@ -174,17 +176,17 @@ def _open_production_legs(
     this rate (~256 kbps), so the main thread can always observe SIGTERM and exit inside the
     unit's `TimeoutStopSec=5s`.
     """
-    add_emitter = partial(add_loop_emitter, emitters, _bridge_stats, config.out_host)
+    add_emitter = partial(add_loop_emitter, emitters, _bridge_stats, AEC_UDP_HOST)
     # Voice/wake LegEmitters aggregate four 320-sample frames into one 1280-sample UDP packet,
     # UdpMicCapture's wire contract. The USB host-mic leg is latency-sensitive and has no
     # voice consumer, so it emits each 320-sample frame immediately.
-    on_emitter = add_emitter("on", config.out_port)
+    on_emitter = add_emitter("on", AEC_ON_PORT)
     # Its own leg, so jasper-usbmic can bind and unbind with no effect on the primary
     # wake/session carrier.
     usb_host_mic_emitter = (
         add_emitter(
             "usb_host_mic",
-            config.out_port_usb_host_mic,
+            USB_HOST_MIC_UDP_PORT,
             frame_samples=FRAME_SAMPLES,
             emitter_cls=TimestampedLegEmitter,
         )
@@ -199,11 +201,9 @@ def _publish_capture_plan(
     usb_mic_source: dict[str, object], chip_aec_primary_leg: str,
 ) -> None:
     """Publish the opened legs to the stats snapshot, then log `udp outputs`."""
-    output_parts = [f"aec={config.out_host}:{config.out_port}"]
+    output_parts = [f"aec={AEC_UDP_HOST}:{AEC_ON_PORT}"]
     if config.emit_usb_host_mic:
-        output_parts.append(
-            f"usb_host_mic={config.out_host}:{config.out_port_usb_host_mic}"
-        )
+        output_parts.append(f"usb_host_mic={AEC_UDP_HOST}:{USB_HOST_MIC_UDP_PORT}")
         output_parts.append(
             "usb_host_mic_source="
             f"{usb_mic_source['mode']}:{usb_mic_source['leg']}"
@@ -556,13 +556,7 @@ def main() -> int:
     from jasper.platform import flight_recorder
     flight_recorder.install("aec")
     config = BridgeConfig.from_env()
-    reference_endpoint = (
-        f"{config.outputd_ref_udp_host}:{config.outputd_ref_udp_port}"
-    )
-    _bridge_stats.reset(
-        reference_source=REF_SOURCE,
-        reference_endpoint=reference_endpoint,
-    )
+    _bridge_stats.reset()
     _bridge_stats.write_snapshot(config.bridge_stats_path)
     chip_beam_plan = config.chip_beam_plan
     if chip_beam_plan is None:
@@ -570,15 +564,15 @@ def main() -> int:
             os.EX_CONFIG,
             "no_validated_chip_beam_plan",
             "chip-AEC requested but no validated chip beam plan is active "
-            f"(variant={config.mic_variant} geometry={config.mic_geometry})",
+            f"(variant={config.mic_variant})",
         )
     logger.info(
         "starting: ref=%s@%d mic=%s@%d ch=%d->ch%d "
         "aec_out=udp://%s:%d @%d chip_beam_plan=%s chip_aec_primary=%s",
-        f"udp:{config.outputd_ref_udp_port}",
+        f"udp:{OUTPUTD_REF_UDP_PORT}",
         REF_RATE, config.mic_device, SAMPLE_RATE,
         MIC_CHANNELS, MIC_CHANNEL_INDEX,
-        config.out_host, config.out_port, OUT_RATE,
+        AEC_UDP_HOST, AEC_ON_PORT, OUT_RATE,
         chip_beam_plan.plan_id,
         config.chip_aec_primary_leg,
     )
@@ -614,8 +608,8 @@ def main() -> int:
         target=outputd_ref_udp_thread,
         args=(ref_q,),
         kwargs={
-            "host": config.outputd_ref_udp_host,
-            "port": config.outputd_ref_udp_port,
+            "host": OUTPUTD_REF_UDP_HOST,
+            "port": OUTPUTD_REF_UDP_PORT,
             "stats": _bridge_stats,
             "shutdown": _shutdown,
         },

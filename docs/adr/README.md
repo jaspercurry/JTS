@@ -194,7 +194,7 @@ later records' Status lines too.
 
 | ADR | Decision | Status |
 |---|---|---|
-| [0102](0102-mic-transport-is-udp-localhost.md) | The bridge→voice microphone transport is UDP localhost, not a second snd-aloop card | accepted |
+| [0102](0102-mic-transport-is-udp-localhost.md) | The bridge→voice microphone transport is UDP localhost, not a second snd-aloop card | accepted; the address is the constant `127.0.0.1:9876`, not a setting |
 | [0106](0106-a-verification-artifact-is-never-migrated-in-place.md) | A verification artifact's identity is never migrated in place — a changed edge re-measures | amended by 0190, 0448 |
 | [0127](0127-wake-arbitration-is-hubless-and-costs-a-solo-speaker-nothing.md) | Wake arbitration is hubless, and costs a solo speaker nothing | accepted |
 | [0128](0128-peering-fails-open-so-arbitration-can-never-silence-a-speaker.md) | Peering fails open, so arbitration can never silence a speaker | accepted |

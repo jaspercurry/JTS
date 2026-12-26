@@ -22,9 +22,13 @@ from jasper.cli.aec_bridge import (
     _shutdown,
 )
 from jasper.aec.bridge_capture import FRAME_SAMPLES
-from jasper.aec.bridge_config import OUT_HOST
 from jasper.aec.bridge_telemetry import OUT_FRAME_BYTES, BridgeStats
-from jasper.usbsink.usb_mic import USB_MIC_HEADER_BYTES, USB_MIC_HEADER_STRUCT
+from jasper.aec.wake_ports import AEC_ON_PORT, AEC_UDP_HOST
+from jasper.usbsink.usb_mic import (
+    USB_HOST_MIC_UDP_PORT,
+    USB_MIC_HEADER_BYTES,
+    USB_MIC_HEADER_STRUCT,
+)
 from jasper.voice.cues.registry import (
     VOICE_ASSETS_MISSING_CUE_SLUG,
 )
@@ -34,7 +38,6 @@ from jasper.mics import xvf3800
 from tests._playout import FakeTts
 from tests.test_voice_input_gate import _ParkCues
 
-from jasper.aec.wake_ports import DEFAULT_AEC_ON_PORT as OUT_PORT
 PLAN = xvf3800.SQUARE_FIXED_150_210_PLAN
 
 
@@ -93,10 +96,6 @@ def test_bridge_stats_reference_input_is_null_before_first_frame(
     clock = SimpleNamespace(now=100.0)
     monkeypatch.setattr(aec_bridge.time, "monotonic", lambda: clock.now)
     stats = BridgeStats(aec_bridge._STATS_IDENTITY)
-    stats.reset(
-        reference_source="outputd_udp",
-        reference_endpoint="127.0.0.1:9891",
-    )
 
     assert stats.snapshot()["reference_input"] == {
         "source": "outputd_udp",
@@ -165,7 +164,7 @@ class _Sockets:
             call.args[0]
             for sock in self.created
             for call in sock.sendto.call_args_list
-            if call.args[1] == (OUT_HOST, port)
+            if call.args[1] == (AEC_UDP_HOST, port)
         ]
 
 
@@ -212,8 +211,8 @@ def test_aec_loop_forwards_the_primary_chip_beam_only(monkeypatch, quiet_loop):
 
     _run_loop(_frames(1), chip150=chip150, chip210=chip210)
 
-    assert quiet_loop.sent_to(OUT_PORT) == [b"".join(chip150)]
-    assert len(quiet_loop.sent_to(OUT_PORT)[0]) == OUT_FRAME_BYTES
+    assert quiet_loop.sent_to(AEC_ON_PORT) == [b"".join(chip150)]
+    assert len(quiet_loop.sent_to(AEC_ON_PORT)[0]) == OUT_FRAME_BYTES
     sent = aec_bridge._bridge_stats.snapshot()["counters"]["packets_sent_by_leg"]
     assert sent == {"on": 1}
     assert all(sock.close.called for sock in quiet_loop.created)
@@ -224,7 +223,7 @@ def test_aec_loop_skips_a_frame_with_no_primary_beam(quiet_loop, caplog):
 
     _run_loop(_frames(1), chip150=[], chip210=_frames(2000))
 
-    assert quiet_loop.sent_to(OUT_PORT) == []
+    assert quiet_loop.sent_to(AEC_ON_PORT) == []
     assert event_fields(caplog, "aec_bridge.chip_primary_missing")["leg"] == "chip_aec_150"
 
 
@@ -281,10 +280,10 @@ def _usb_config(monkeypatch, usb_mic_leg="primary"):
     )
 
 
-def _usb_payloads(sockets, config) -> list[bytes]:
+def _usb_payloads(sockets) -> list[bytes]:
     return [
         packet[USB_MIC_HEADER_BYTES:]
-        for packet in sockets.sent_to(config.out_port_usb_host_mic)
+        for packet in sockets.sent_to(USB_HOST_MIC_UDP_PORT)
     ]
 
 
@@ -294,8 +293,8 @@ def test_aec_loop_selects_timestamped_emitter_for_usb_host(monkeypatch, quiet_lo
 
     _run_loop(_frames(1), chip150=chip150, config=config)
 
-    assert quiet_loop.sent_to(config.out_port) == [b"".join(chip150)]
-    packets = quiet_loop.sent_to(config.out_port_usb_host_mic)
+    assert quiet_loop.sent_to(AEC_ON_PORT) == [b"".join(chip150)]
+    packets = quiet_loop.sent_to(USB_HOST_MIC_UDP_PORT)
     assert [p[USB_MIC_HEADER_BYTES:] for p in packets] == chip150
     assert [
         struct.unpack(USB_MIC_HEADER_STRUCT, p[:USB_MIC_HEADER_BYTES])[3]
@@ -316,8 +315,8 @@ def test_usb_host_mic_selects_plan_beam_without_changing_voice_gain(
     gained = lambda frames: [  # noqa: E731
         aec_bridge._apply_mic_output_gain(f, gain_lin)[0] for f in frames
     ]
-    assert quiet_loop.sent_to(config.out_port) == [b"".join(gained(chip150))]
-    assert _usb_payloads(quiet_loop, config) == gained(chip210)
+    assert quiet_loop.sent_to(AEC_ON_PORT) == [b"".join(gained(chip150))]
+    assert _usb_payloads(quiet_loop) == gained(chip210)
     assert aec_bridge._bridge_stats.snapshot()["active_capture_plan"][
         "usb_mic_source"
     ] == {
@@ -342,10 +341,10 @@ def test_usb_host_mic_routes_existing_raw0_without_changing_managed_voice(
     )
 
     gain_lin = 10.0 ** (6.0 / 20.0)
-    assert quiet_loop.sent_to(config.out_port) == [b"".join(
+    assert quiet_loop.sent_to(AEC_ON_PORT) == [b"".join(
         aec_bridge._apply_mic_output_gain(f, gain_lin)[0] for f in chip150
     )]
-    assert _usb_payloads(quiet_loop, config) == raw0_frames
+    assert _usb_payloads(quiet_loop) == raw0_frames
     stats = aec_bridge._bridge_stats.snapshot()
     assert set(stats["counters"]["packets_sent_by_leg"]) == {"on", "usb_host_mic"}
     assert stats["active_capture_plan"]["usb_mic_source"] == {
@@ -362,8 +361,8 @@ def test_usb_host_mic_raw0_never_falls_back_to_managed_voice(monkeypatch, quiet_
 
     _run_loop(_frames(1), chip150=chip150, raw0_q=_AlwaysEmptyQ(), config=config)
 
-    assert quiet_loop.sent_to(config.out_port) == [b"".join(chip150)]
-    assert _usb_payloads(quiet_loop, config) == []
+    assert quiet_loop.sent_to(AEC_ON_PORT) == [b"".join(chip150)]
+    assert _usb_payloads(quiet_loop) == []
     stats = aec_bridge._bridge_stats.snapshot()
     assert stats["active_capture_plan"]["usb_mic_source"]["fallback_active"] is False
 
@@ -376,7 +375,7 @@ def test_usb_host_mic_missing_selected_beam_falls_back_to_primary(
 
     _run_loop(_frames(1), chip150=chip150, config=config)
 
-    assert _usb_payloads(quiet_loop, config) == chip150
+    assert _usb_payloads(quiet_loop) == chip150
     stats = aec_bridge._bridge_stats.snapshot()
     assert stats["active_capture_plan"]["usb_mic_source"] == {
         "selection": "chip_aec_210",

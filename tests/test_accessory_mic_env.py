@@ -10,9 +10,11 @@ from jasper.accessories.mic_env import (
     MANUAL_MIC_SOURCES_KEY,
     ManualMicSourcesError,
     parse_manual_mic_sources,
+    parse_manual_mic_value,
     read_accessory_mic_sources,
     render_manual_mic_env,
 )
+from jasper.voice.config import Config, VoiceConfigError
 
 
 def test_render_and_parse_round_trip() -> None:
@@ -27,65 +29,41 @@ def test_empty_sources_render_to_no_file_body() -> None:
     assert parse_manual_mic_sources("") == ()
 
 
-@pytest.mark.parametrize(
-    "body",
-    [
-        f"{MANUAL_MIC_SOURCES_KEY}=wiim_remote_2\n",          # no '='
-        f"{MANUAL_MIC_SOURCES_KEY}==udp:9892\n",              # empty id
-        f"{MANUAL_MIC_SOURCES_KEY}=wiim_remote_2=\n",         # empty device
-        f"{MANUAL_MIC_SOURCES_KEY}=a b=udp:9892\n",           # whitespace in id
-        f"{MANUAL_MIC_SOURCES_KEY}=a=udp:1,a=udp:2\n",        # duplicate id
-        # The dangerous one: one usable entry beside one broken entry. Partial
-        # acceptance would open the gate for a Config that then RAISES.
-        f"{MANUAL_MIC_SOURCES_KEY}=good=udp:9892,bad\n",
-        f"{MANUAL_MIC_SOURCES_KEY}=bad,good=udp:9892\n",
-    ],
-)
-def test_unparsable_bodies_raise_rather_than_reading_as_no_accessory(
-    body: str,
+@pytest.mark.parametrize(("value", "sources"), [
+    ("wiim_remote_2=udp:9892", {"wiim_remote_2": "udp:9892"}),
+    (" b = udp:9893 ,, a=udp:9892,", {"b": "udp:9893", "a": "udp:9892"}),
+    ("a=plughw:CARD=X", {"a": "plughw:CARD=X"}),
+    ("", {}),
+    (" , ", {}),
+])
+def test_value_gives_the_device_of_each_source(value: str, sources: dict) -> None:
+    assert parse_manual_mic_value(value) == sources
+    for body in (f"{MANUAL_MIC_SOURCES_KEY}={value}\n", f'{MANUAL_MIC_SOURCES_KEY}="{value}"\n'):
+        assert parse_manual_mic_sources(body) == tuple(sources)
+
+
+@pytest.mark.parametrize("value", [
+    "wiim_remote_2",
+    "=udp:9892",
+    "wiim_remote_2=",
+    "a b=udp:9892",
+    "a=udp:1,a=udp:2",
+    # One usable entry beside a broken one: partial acceptance would open the gate
+    # for a daemon that then refuses to start.
+    "good=udp:9892,bad",
+    "bad,good=udp:9892",
+])
+def test_an_unparsable_value_parks_voice_and_never_reads_as_no_accessory(
+    value: str, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Both outcomes park voice, so this is not about the verdict — it is about
-    which fact the operator is told."""
     with pytest.raises(ManualMicSourcesError):
-        parse_manual_mic_sources(body)
-
-
-@pytest.mark.parametrize(
-    "body",
-    [
-        f"{MANUAL_MIC_SOURCES_KEY}=wiim_remote_2\n",
-        f"{MANUAL_MIC_SOURCES_KEY}==udp:9892\n",
-        f"{MANUAL_MIC_SOURCES_KEY}=wiim_remote_2=\n",
-        f"{MANUAL_MIC_SOURCES_KEY}=a b=udp:9892\n",
-        f"{MANUAL_MIC_SOURCES_KEY}=a=udp:1,a=udp:2\n",
-        f"{MANUAL_MIC_SOURCES_KEY}=good=udp:9892,bad\n",
-        f"{MANUAL_MIC_SOURCES_KEY}=bad,good=udp:9892\n",
-    ],
-)
-def test_every_body_this_parser_rejects_is_one_config_also_rejects(
-    body: str, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The contract in the module docstring, asserted rather than asserted-in-prose."""
-    from jasper.voice.config import _env_mapping
-
-    raw = body.split("=", 1)[1].strip()
-    monkeypatch.setenv(MANUAL_MIC_SOURCES_KEY, raw)
-    with pytest.raises(RuntimeError) as config_error:
-        _env_mapping(MANUAL_MIC_SOURCES_KEY, "")
-    with pytest.raises(ManualMicSourcesError) as our_error:
-        parse_manual_mic_sources(body)
-    assert str(our_error.value) == str(config_error.value)
-
-
-def test_accepted_bodies_load_into_config(monkeypatch: pytest.MonkeyPatch) -> None:
-    from jasper.voice.config import _env_mapping
-
-    body = render_manual_mic_env({"wiim_remote_2": "udp:9892"})
-    assert parse_manual_mic_sources(body) == ("wiim_remote_2",)
-    monkeypatch.setenv(MANUAL_MIC_SOURCES_KEY, body.split("=", 1)[1].strip())
-    assert dict(_env_mapping(MANUAL_MIC_SOURCES_KEY, "")) == {
-        "wiim_remote_2": "udp:9892",
-    }
+        parse_manual_mic_sources(f"{MANUAL_MIC_SOURCES_KEY}={value}\n")
+    # This type is what makes the daemon speak its park cue.
+    monkeypatch.setenv("JASPER_VOICE_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.setenv(MANUAL_MIC_SOURCES_KEY, value)
+    with pytest.raises(VoiceConfigError, match=MANUAL_MIC_SOURCES_KEY):
+        Config.from_env()
 
 
 def test_last_assignment_wins_like_systemd(tmp_path, monkeypatch) -> None:

@@ -101,8 +101,7 @@ def bridge_stats_freshness(
 
 @dataclass(frozen=True)
 class StatsIdentity:
-    """Static bridge values the snapshot republishes, until `reset` brings the
-    resolved ones."""
+    """Static bridge values the snapshot republishes."""
 
     reference_source: str
     reference_endpoint: str
@@ -117,25 +116,10 @@ class BridgeStats:
         self._lock = threading.Lock()
         self.reset()
 
-    def reset(
-        self,
-        *,
-        reference_source: str | None = None,
-        reference_endpoint: str | None = None,
-    ) -> None:
+    def reset(self) -> None:
         with self._lock:
             self._started_monotonic = time.monotonic()
             self._active_capture_plan: dict[str, object] = {}
-            self._reference_source = (
-                self._identity.reference_source
-                if reference_source is None
-                else reference_source
-            )
-            self._reference_endpoint = (
-                self._identity.reference_endpoint
-                if reference_endpoint is None
-                else reference_endpoint
-            )
             self._rms_windows: deque[dict[str, object]] = deque(
                 maxlen=RMS_WINDOW_HISTORY,
             )
@@ -233,8 +217,6 @@ class BridgeStats:
             })
             active_capture_plan = json.loads(json.dumps(self._active_capture_plan))
             rms_windows = list(self._rms_windows)
-            reference_source = self._reference_source
-            reference_endpoint = self._reference_endpoint
             reference_frames_enqueued = self._reference_frames_enqueued
             reference_last_frame_monotonic = self._reference_last_frame_monotonic
             started_monotonic = self._started_monotonic
@@ -255,8 +237,8 @@ class BridgeStats:
             "counters": counters,
             "rms": {"windows": rms_windows},
             "reference_input": {
-                "source": reference_source,
-                "endpoint": reference_endpoint,
+                "source": self._identity.reference_source,
+                "endpoint": self._identity.reference_endpoint,
                 "frames_enqueued": reference_frames_enqueued,
                 "last_frame_age_ms": last_frame_age_ms,
                 "snapshot_monotonic_ms": max(0, int(now_monotonic * 1000)),

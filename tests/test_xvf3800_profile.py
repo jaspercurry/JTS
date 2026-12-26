@@ -55,13 +55,11 @@ def test_known_variant_without_beam_plan_cannot_inherit_square_beams(variant):
     flag = xvf3800.CHIP_AEC_ENABLED_ENV
     env = {
         "JASPER_XVF_VARIANT": variant.variant_id,
-        "JASPER_XVF_GEOMETRY": variant.geometry,
         flag: "1",
     }
     assert xvf3800.chip_beam_plan_from_env(env) == xvf3800.chip_beam_plan_for_variant(variant)
     assert xvf3800.chip_beam_plan_from_env({flag: "1"}) == xvf3800.SQUARE_FIXED_150_210_PLAN
-    env[flag] = "0"
-    assert xvf3800.chip_beam_plan_from_env(env) is None
+    assert xvf3800.chip_beam_plan_from_env({flag: "0"}) is None
 
 
 def test_fixed_profile_and_native_reference_are_single_source_of_truth() -> None:

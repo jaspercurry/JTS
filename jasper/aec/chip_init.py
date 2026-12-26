@@ -68,11 +68,13 @@ OUTPUTD_UNIT = OUTPUTD_SERVICE
 #   _find_device            <= 10 s
 #   this settle wait        <= 10 s + one SYSTEMCTL_QUERY_TIMEOUT_SEC overrun
 #   collect_reference_queue <= 30 s
-# = <= 55 s, under this unit's own TimeoutStartSec; tests/test_aec_init.py pins it.
+#   4 amixer calls          <= 4 s
+# = <= 59 s, under this unit's own TimeoutStartSec; tests/test_aec_init.py pins it.
 OUTPUTD_ENV_SETTLE_SEC = 10.0
 # A timeout is treated as STALE, not as unknown: an unanswerable systemctl is not
 # evidence that outputd is current.
 SYSTEMCTL_QUERY_TIMEOUT_SEC = 5.0
+AMIXER_TIMEOUT_SEC = 1.0
 _MIXER_UNITY = re.compile(r"\[0\.00dB\].*\[on\]", re.IGNORECASE)
 # How many mix periods outputd may have in flight to the chip-reference writer when
 # STATUS is read: the one being written, plus the next one published before the
@@ -724,16 +726,17 @@ def write_required(dev, name: str, values: list[int | float]) -> None:
 
 def set_uac_unity(card: str) -> None:
     for control in ("PCM,0", "PCM,1"):
-        result = subprocess.run(
-            ["amixer", "-c", card, "sset", control, "60", "unmute"],
-            capture_output=True,
-            text=True,
-        )  # unbounded: operator-present CLI; amixer sset has no bound today
-        readback = subprocess.run(
-            ["amixer", "-c", card, "sget", control],
-            capture_output=True,
-            text=True,
-        )  # unbounded: operator-present CLI; amixer sget readback has no bound today
+        try:
+            result = subprocess.run(
+                ["amixer", "-c", card, "sset", control, "60", "unmute"],
+                capture_output=True, text=True, timeout=AMIXER_TIMEOUT_SEC,
+            )
+            readback = subprocess.run(
+                ["amixer", "-c", card, "sget", control],
+                capture_output=True, text=True, timeout=AMIXER_TIMEOUT_SEC,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise ChipProfileError(f"{control}: {exc}") from exc
         lines = [
             line
             for line in readback.stdout.splitlines()

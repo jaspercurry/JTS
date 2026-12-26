@@ -10,6 +10,11 @@ from dataclasses import dataclass, field
 from types import MappingProxyType, ModuleType
 from typing import Any, Literal
 
+from jasper.accessories.mic_env import (
+    MANUAL_MIC_SOURCES_KEY,
+    ManualMicSourcesError,
+    parse_manual_mic_value,
+)
 from jasper.tools import home_assistant_client as _ha_env
 from jasper.volume import volume_persistence as _volume_persistence
 from jasper.local_sources.spotify_accounts import registry_path
@@ -51,7 +56,6 @@ from .input_policy import (
     normalize_openai_noise_reduction,
     validate_openai_noise_reduction,
 )
-from jasper.aec.wake_ports import DEFAULT_AEC_ON_PORT, DEFAULT_AEC_UDP_HOST
 from jasper.voice.wake_events import (
     DEFAULT_MAX_AUDIO_BYTES as DEFAULT_WAKE_EVENTS_MAX_AUDIO_BYTES,
 )
@@ -64,8 +68,7 @@ class VoiceConfigError(RuntimeError):
     The type is the routing: `daemon_main.main()` speaks the park cue and exits
     78, which jasper-voice.service holds the unit down on. A bare RuntimeError
     exits 1 instead and climbs Restart=on-failure until the burst is spent
-    (AGENTS.md non-negotiable 6). str(exc) stays the bare message, because the
-    accessory-mic parser mirrors it verbatim.
+    (AGENTS.md non-negotiable 6).
     """
 
 
@@ -127,28 +130,11 @@ def local_mic_present_from_env() -> bool | None:
     return parse_bool_value(os.environ.get("JASPER_LOCAL_MIC_PRESENT"))
 
 
-def _env_mapping(name: str, default: str) -> MappingProxyType[str, str]:
-    raw = os.environ.get(name, default)
-    result: dict[str, str] = {}
-    if not raw or not raw.strip():
-        return MappingProxyType(result)
-    for part in raw.replace("\n", ",").split(","):
-        item = part.strip()
-        if not item:
-            continue
-        key, sep, value = item.partition("=")
-        key = key.strip()
-        value = value.strip()
-        if not sep or not key or not value:
-            raise VoiceConfigError(
-                f"{name} entries must be source_id=device, separated by commas"
-            )
-        if any(ch.isspace() for ch in key):
-            raise VoiceConfigError(f"{name} source ids must not contain whitespace")
-        if key in result:
-            raise VoiceConfigError(f"{name} contains duplicate source id {key!r}")
-        result[key] = value
-    return MappingProxyType(result)
+def _manual_mic_sources() -> MappingProxyType[str, str]:
+    try:
+        return MappingProxyType(parse_manual_mic_value(_env(MANUAL_MIC_SOURCES_KEY)))
+    except ManualMicSourcesError as e:
+        raise VoiceConfigError(str(e)) from e
 
 
 def _weather_defaults() -> tuple[float | None, float | None, str]:
@@ -201,12 +187,7 @@ def _parse_wake_input_env() -> dict[str, Any]:
         local_mic_present=local_mic_present_from_env(),
         # Accessory reconcilers publish paired push-to-talk sources here.
         # Keys are /session/start source ids; values are make_mic_capture devices.
-        manual_mic_sources=_env_mapping(
-            "JASPER_MANUAL_MIC_SOURCES",
-            "",
-        ),
-        aec_udp_port=_env_int("JASPER_AEC_UDP_PORT", DEFAULT_AEC_ON_PORT),
-        aec_udp_host=_env("JASPER_AEC_UDP_HOST", DEFAULT_AEC_UDP_HOST),
+        manual_mic_sources=_manual_mic_sources(),
         aec_chip_aec_enabled=env_bool(
             CHIP_AEC_ENABLED_ENV, False,
         ),
@@ -457,8 +438,6 @@ class Config:
     manual_mic_sources: MappingProxyType[str, str]
     aec_chip_aec_enabled: bool
     aec_echo_cancelling: bool
-    aec_udp_port: int
-    aec_udp_host: str
     mic_capture_rate: int
     mic_capture_channels: int
     wake_events_dir: str

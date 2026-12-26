@@ -47,26 +47,19 @@ def test_auto_disables_openai_noise_reduction_for_chip_aec_input():
     (AlignmentHealth("disclosed_stale", action=ACTION_WAIT_FOR_OUTPUTD), False),
 ])
 @pytest.mark.parametrize("chip", [False, True])
-@pytest.mark.parametrize("device,port,host,processed", [
-    ("udp:9876", None, None, True),
-    (" UDP:9876 ", None, None, True),
-    ("udp://127.0.0.1:9876", None, None, True),
-    ("udp:5555", "5555", None, True),
-    ("UDP://127.0.0.1:5555", "5555", None, True),
-    ("udp:9876", "5555", None, False),
-    ("udp:9877", None, None, False),
-    ("udp:9999", None, None, False),
-    ("Array", None, None, False),
-    ("udp://192.0.2.10:9876", None, None, False),
-    ("udp:9876", None, "192.0.2.10", False),
-    ("udp://192.0.2.10:5555", "5555", "192.0.2.10", True),
-    ("udp://0.0.0.0:9876", None, None, True),
-    ("udp://:9876", None, None, True),
-    ("udp://localhost:9876", None, "localhost", True),
-    ("udp://localhost:9876", None, None, False),
+@pytest.mark.parametrize("device,processed", [
+    ("udp:9876", True),
+    (" UDP:9876 ", True),
+    ("udp://127.0.0.1:9876", True),
+    ("udp://0.0.0.0:9876", True),
+    ("udp://:9876", True),
+    ("udp:9877", False),
+    ("udp://192.0.2.10:9876", False),
+    ("udp://localhost:9876", False),
+    ("Array", False),
 ])
-def test_applied_stream_processing_uses_configured_bridge_port(
-    monkeypatch, record, cancelling, chip, device, port, host, processed,
+def test_only_the_bridge_address_is_processed_input(
+    monkeypatch, record, cancelling, chip, device, processed,
 ):
     for key, value in record.to_env().items():
         monkeypatch.setenv(key, value)
@@ -74,14 +67,6 @@ def test_applied_stream_processing_uses_configured_bridge_port(
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
     monkeypatch.setenv("JASPER_MIC_DEVICE", device)
     monkeypatch.setenv("JASPER_AEC_CHIP_AEC_ENABLED", str(int(chip)))
-    if port is None:
-        monkeypatch.delenv("JASPER_AEC_UDP_PORT", raising=False)
-    else:
-        monkeypatch.setenv("JASPER_AEC_UDP_PORT", port)
-    if host is None:
-        monkeypatch.delenv("JASPER_AEC_UDP_HOST", raising=False)
-    else:
-        monkeypatch.setenv("JASPER_AEC_UDP_HOST", host)
     contract = contract_from_config(Config.from_env())
     # Only the chip-AEC carrier is processed input (ADR-0450).
     processed = processed and chip

@@ -637,33 +637,21 @@ def firmware_update_status(
     }
 
 
-def chip_beam_plan(plan_id: str | None) -> ChipBeamPlan | None:
-    return CHIP_BEAM_PLANS.get((plan_id or "").strip())
-
-
 def chip_beam_plan_for_variant(
     variant: FirmwareVariant | None,
 ) -> ChipBeamPlan | None:
-    if variant is None or not variant.chip_beam_plan_id:
-        return None
-    return chip_beam_plan(variant.chip_beam_plan_id)
+    return CHIP_BEAM_PLANS.get(variant.chip_beam_plan_id or "") if variant else None
 
 
 def chip_beam_plan_from_env(env: Mapping[str, str]) -> ChipBeamPlan | None:
-    """The applied beams. With chip AEC on, no plan id and no geometry that lacks a
-    plan, the env means the square plan."""
-    explicit = chip_beam_plan(env.get("JASPER_XVF_CHIP_BEAM_PLAN", ""))
-    if explicit:
-        return explicit
-    geometry = (env.get("JASPER_XVF_GEOMETRY", "") or "").strip().lower()
+    """The beams of the published variant. With chip AEC on and no known variant, the
+    env means the square plan."""
     variant = next((
         item for item in FIRMWARE_VARIANTS
-        if item.variant_id == env.get("JASPER_XVF_VARIANT", "")
+        if item.variant_id == env.get("JASPER_XVF_VARIANT")
     ), None)
-    if geometry == "linear" or (
-        variant is not None and chip_beam_plan_for_variant(variant) is None
-    ):
-        return None
+    if variant is not None:
+        return chip_beam_plan_for_variant(variant)
     if parse_bool_value(env.get(CHIP_AEC_ENABLED_ENV)):
         return SQUARE_FIXED_150_210_PLAN
     return None

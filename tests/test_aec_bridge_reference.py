@@ -73,10 +73,6 @@ def test_reference_input_age_advances_and_new_input_resets(monkeypatch):
         bridge_reference.time, "monotonic", lambda: clock,
     )
     stats = BridgeStats(IDENTITY)
-    stats.reset(
-        reference_source="outputd_udp",
-        reference_endpoint="127.0.0.1:9891",
-    )
     frame = np.zeros(FRAME_SAMPLES, dtype=np.int16).tobytes()
     ref_q: Queue[bytes] = Queue(maxsize=4)
 
