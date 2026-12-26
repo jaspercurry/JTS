@@ -122,7 +122,7 @@ impl Config {
     /// identically. The marker makes `main` exit 78, so the unit parks instead of
     /// reaching `StartLimitAction=reboot`.
     pub fn from_env() -> Result<Self> {
-        Self::parse_env().map_err(|error| error.context(crate::ConfigClassError))
+        Self::parse_env().map_err(|error| error.context(jasper_daemon::ConfigClassError))
     }
 
     fn parse_env() -> Result<Self> {
@@ -315,7 +315,8 @@ mod tests {
     /// Whether an error carries the config-class marker, the one observable difference
     /// between exit 78 (parked) and the restart ladder.
     fn parks_the_unit(err: &anyhow::Error) -> bool {
-        err.downcast_ref::<crate::ConfigClassError>().is_some()
+        err.downcast_ref::<jasper_daemon::ConfigClassError>()
+            .is_some()
     }
 
     fn with_env<F: FnOnce()>(vars: &[(&str, Option<&str>)], f: F) {

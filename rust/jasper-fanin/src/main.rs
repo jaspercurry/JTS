@@ -23,7 +23,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
-use jasper_daemon::{Heartbeat, NotifyState};
+use jasper_daemon::{config_class_exit_code, Heartbeat, NotifyState};
 use jasper_pcm::SAMPLE_RATE;
 use jasper_tts_protocol::loudness::MixStage;
 use jasper_tts_protocol::mixer::{TtsConfig, TtsMixer};
@@ -35,19 +35,7 @@ use crate::config::{
 use crate::mixer::Mixer;
 use crate::state::StateServer;
 
-pub(crate) use jasper_daemon::{ConfigClassError, EXIT_CONFIG};
-
 pub(crate) const EVENT_PREFIX: &str = "fanin";
-
-/// [`EXIT_CONFIG`] when `error` carries the [`ConfigClassError`] marker ANYWHERE in its
-/// context chain.
-fn config_class_exit_code(error: &anyhow::Error) -> Option<i32> {
-    if error.downcast_ref::<ConfigClassError>().is_some() {
-        Some(EXIT_CONFIG)
-    } else {
-        None
-    }
-}
 
 /// Every other failure returns, and keeps the ordinary `Restart=on-failure` path.
 fn park_on_config_class(error: &anyhow::Error) {
@@ -246,34 +234,9 @@ fn install_signal_handlers(shutdown: &Arc<AtomicBool>) -> Result<()> {
 mod tests {
     use super::*;
 
+    use jasper_daemon::EXIT_CONFIG;
+
     use crate::mixer::ring_output::ring_open_error;
-
-    /// `Mixer::new`'s ring error is wrapped twice on the way out, so a downcast that
-    /// only inspected the outermost error would restart-loop into a reboot instead of
-    /// parking.
-    #[test]
-    fn config_class_marker_survives_the_real_context_depth() {
-        let error = anyhow::Error::new(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "ring geometry mismatch: sample_format 2 != 1",
-        ))
-        .context(ConfigClassError)
-        .context("opening fan-in→camilla SHM ring /dev/shm/jts-ring/program.ring")
-        .context("opening ALSA PCMs");
-        assert_eq!(config_class_exit_code(&error), Some(EXIT_CONFIG));
-    }
-
-    /// The transient hardware faults `Restart=on-failure` exists to ride out must NOT
-    /// park the unit.
-    #[test]
-    fn ordinary_startup_errors_keep_the_restart_path() {
-        let error = anyhow::Error::new(std::io::Error::new(
-            std::io::ErrorKind::NotFound,
-            "No such file or directory (os error 2)",
-        ))
-        .context("opening ALSA PCMs");
-        assert_eq!(config_class_exit_code(&error), None);
-    }
 
     /// Drive the REAL ring-open classifier over the `io::ErrorKind`s
     /// `RingWriter::create_or_attach` can return. Parking on a fault that clears itself
