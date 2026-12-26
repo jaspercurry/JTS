@@ -123,7 +123,7 @@ def index_html(
             csrf_token, discovery.get(provider.id),
         )
     body = f"""  <p class="form-hint">Choose a provider, add its key, then select a model. Changes apply when you save.</p>
-  <p class="form-hint voice-cost-link"><a href="costs?provider={selected_id}">Usage and costs <span aria-hidden="true">→</span></a></p>
+  <p class="form-hint"><a href="costs?provider={selected_id}">Usage and costs <span aria-hidden="true">→</span></a></p>
   <section class="section">
     <h2 class="section__title">1. Select provider</h2>
     <form method="get" action="./" id="provider-form">

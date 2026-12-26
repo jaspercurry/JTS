@@ -375,7 +375,7 @@ for (const c of CONNECT_FAILURE_CASES) {
   assert.ok(panel, `${c.name}: a panel is rendered`);
   assert.equal(hasClass(panel, "panel"), true, `${c.name}: .panel wrapper`);
   const [errDiv] = findAll(panel, (n) => hasClass(n, "banner--danger"));
-  assert.ok(errDiv, `${c.name}: .result.err present`);
+  assert.ok(errDiv, `${c.name}: .banner--danger present`);
   const [dismissBtn] = findAll(panel, (n) => n.tagName === "button" && hasClass(n, "btn--ghost"));
   assert.ok(dismissBtn, `${c.name}: Dismiss button present`);
   assert.equal(dismissBtn.getAttribute("data-action"), "dismiss-connect", `${c.name}: Dismiss data-action`);
