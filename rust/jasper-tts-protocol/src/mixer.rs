@@ -965,15 +965,18 @@ mod tests {
     use super::*;
 
     use std::cell::RefCell;
-    use std::io::{self, Write};
+    use std::io::{self, Cursor, Write};
     use std::sync::mpsc;
     use std::sync::Once;
     use std::thread;
 
     use crate::read_command;
+    use jasper_pcm::widen_i16_to_i32;
 
     /// One i16 LSB at spine scale.
     const I16_STEP: i64 = 1 << 16;
+    const PROGRAM_DUCK_DB: f32 = -25.0;
+    const CUE_DUCK_DB: f32 = -6.0;
 
     static TEST_LOGGER: TestLogger = TestLogger;
     static LOG_INIT: Once = Once::new();
@@ -1014,37 +1017,164 @@ mod tests {
         TEST_LOGS.with(|logs| logs.borrow().clone())
     }
 
-    use std::io::Cursor;
-
-    const TEST_FRAME_DEADLINE: Duration = Duration::from_millis(20);
-
-    fn spawn_test_tts_client(
-        tx: &SyncSender<QueuedTtsCommand>,
-        flush_tx: &SyncSender<QueuedFlush>,
-        epoch: &Arc<AtomicU64>,
-        metrics: &TtsMetrics,
-    ) -> (UnixStream, thread::JoinHandle<()>) {
-        let (client, server) = UnixStream::pair().unwrap();
-        let sink = tts_sink("fanin", tx.clone(), Arc::clone(epoch), metrics);
-        let flush_tx = flush_tx.clone();
-        let handle = thread::spawn(move || {
-            handle_tts_client(server, &sink, &flush_tx, TEST_FRAME_DEADLINE);
-        });
-        (client, handle)
+    /// A mixer and the client side of its channels.
+    struct Harness {
+        mixer: TtsMixer,
+        metrics: TtsMetrics,
+        tx: SyncSender<QueuedTtsCommand>,
+        flush_tx: SyncSender<QueuedFlush>,
+        epoch: Arc<AtomicU64>,
     }
 
-    fn run_tts_client_payload(
-        payload: &[u8],
-        tx: &SyncSender<QueuedTtsCommand>,
-        flush_tx: &SyncSender<QueuedFlush>,
-        epoch: &Arc<AtomicU64>,
-        metrics: &TtsMetrics,
-    ) {
-        let (mut client, handle) = spawn_test_tts_client(tx, flush_tx, epoch, metrics);
-        client.write_all(payload).unwrap();
-        client.flush().unwrap();
-        drop(client);
-        handle.join().unwrap();
+    impl Harness {
+        fn new() -> Self {
+            Self::build(48_000, None, None)
+        }
+
+        /// The receiver gets each reference that the mixer learns.
+        fn with_reference(
+            held: Option<HeldLoudnessReference>,
+        ) -> (Self, Receiver<HeldLoudnessReference>) {
+            let (learned_tx, learned) = mpsc::channel();
+            (Self::build(12_000, held, Some(learned_tx)), learned)
+        }
+
+        fn build(
+            budget_frames: u64,
+            assistant_reference: Option<HeldLoudnessReference>,
+            assistant_reference_tx: Option<Sender<HeldLoudnessReference>>,
+        ) -> Self {
+            let (tx, rx, flush_tx, flush_rx, metrics, epoch) = tts_channels(budget_frames);
+            let mixer = TtsMixer::new(TtsInput {
+                daemon: "fanin",
+                rx,
+                flush_rx,
+                metrics: metrics.clone(),
+                max_pending_frames: budget_frames,
+                program_duck_db: PROGRAM_DUCK_DB,
+                cue_duck_db: CUE_DUCK_DB,
+                assistant_loudness: AssistantLoudnessConfig::default(),
+                assistant_reference,
+                assistant_reference_tx,
+            });
+            Self {
+                mixer,
+                metrics,
+                tx,
+                flush_tx,
+                epoch,
+            }
+        }
+
+        fn send(&self, command: TtsCommand) {
+            let epoch = self.epoch.load(Ordering::SeqCst);
+            self.tx.send(QueuedTtsCommand { epoch, command }).unwrap();
+        }
+
+        fn start(&self, kind: SegmentKind) {
+            self.send(TtsCommand::SegmentStart {
+                kind,
+                provider_item_id: None,
+                profile: None,
+            });
+        }
+
+        fn audio(&self, frames: usize) {
+            self.send(TtsCommand::AudioWide(vec![
+                1_000 << 16;
+                frames * CHANNELS as usize
+            ]));
+        }
+
+        /// What a client's `FLUSH_SYNC` does: each command sent before it is now stale.
+        fn flush(&self) -> Receiver<FlushSummary> {
+            let epoch = self.epoch.fetch_add(1, Ordering::SeqCst) + 1;
+            let (ack, answer) = mpsc::sync_channel(1);
+            self.flush_tx
+                .send(QueuedFlush {
+                    epoch,
+                    ack: Some(ack),
+                })
+                .unwrap();
+            answer
+        }
+
+        fn mix(&mut self, frames: usize) -> Vec<i64> {
+            let mut sum = vec![0i64; frames * CHANNELS as usize];
+            self.mixer.mix_period(&mut sum);
+            sum
+        }
+
+        fn period(&mut self, frames: usize) -> Vec<i64> {
+            self.mixer.prepare_period();
+            self.mix(frames)
+        }
+
+        fn client(&self) -> (UnixStream, thread::JoinHandle<()>) {
+            let (client, server) = UnixStream::pair().unwrap();
+            let sink = tts_sink(
+                "fanin",
+                self.tx.clone(),
+                Arc::clone(&self.epoch),
+                &self.metrics,
+            );
+            let flush_tx = self.flush_tx.clone();
+            let handle = thread::spawn(move || {
+                handle_tts_client(server, &sink, &flush_tx, Duration::from_millis(20));
+            });
+            (client, handle)
+        }
+
+        /// One client that sends `payload`, which ends with CLOSE, and hangs up.
+        fn run_client(&self, payload: &[u8]) {
+            let (mut client, handle) = self.client();
+            client.write_all(payload).unwrap();
+            handle.join().unwrap();
+        }
+    }
+
+    fn profile(source_lufs: f32, source_peak_dbfs: f32) -> AssistantProfile {
+        AssistantProfile {
+            provider: "openai".to_string(),
+            model: "gpt-realtime-2".to_string(),
+            voice: "marin".to_string(),
+            source_lufs: Some(source_lufs),
+            source_peak_dbfs: Some(source_peak_dbfs),
+            confidence: 1.0,
+        }
+    }
+
+    fn reply(item: &str, profile: AssistantProfile) -> TtsCommand {
+        TtsCommand::SegmentStart {
+            kind: SegmentKind::Assistant,
+            provider_item_id: Some(item.to_string()),
+            profile: Some(profile),
+        }
+    }
+
+    fn prepare(tts_envelope_lufs: f32, volume_context: Option<VolumeContext>) -> TtsCommand {
+        TtsCommand::PrepareAssistant {
+            provider: "openai".to_string(),
+            model: "gpt-realtime-2".to_string(),
+            voice: "marin".to_string(),
+            tts_envelope_lufs,
+            volume_context,
+        }
+    }
+
+    fn volume(
+        canonical_db: f32,
+        tts_envelope_lufs: f32,
+        muted: bool,
+        stamp_boot_ns: u64,
+    ) -> VolumeContext {
+        VolumeContext {
+            canonical_db,
+            downstream_db: 0.0,
+            tts_envelope_lufs,
+            muted,
+            stamp_boot_ns,
+        }
     }
 
     #[test]
@@ -1053,35 +1183,13 @@ mod tests {
             b"PREPARE_ASSISTANT openai gpt-realtime-2 marin -38.5\nSEGMENT_START assistant item_1 openai gpt-realtime-2 marin -25.0 -7.5 1.0\nSEGMENT_END\n".to_vec(),
         );
 
-        assert_eq!(
-            read_command(&mut reader).unwrap(),
-            Some(TtsCommand::PrepareAssistant {
-                provider: "openai".to_string(),
-                model: "gpt-realtime-2".to_string(),
-                voice: "marin".to_string(),
-                tts_envelope_lufs: -38.5,
-                volume_context: None,
-            })
-        );
-        assert_eq!(
-            read_command(&mut reader).unwrap(),
-            Some(TtsCommand::SegmentStart {
-                kind: SegmentKind::Assistant,
-                provider_item_id: Some("item_1".to_string()),
-                profile: Some(AssistantProfile {
-                    provider: "openai".to_string(),
-                    model: "gpt-realtime-2".to_string(),
-                    voice: "marin".to_string(),
-                    source_lufs: Some(-25.0),
-                    source_peak_dbfs: Some(-7.5),
-                    confidence: 1.0,
-                }),
-            })
-        );
-        assert_eq!(
-            read_command(&mut reader).unwrap(),
-            Some(TtsCommand::SegmentEnd)
-        );
+        for expected in [
+            prepare(-38.5, None),
+            reply("item_1", profile(-25.0, -7.5)),
+            TtsCommand::SegmentEnd,
+        ] {
+            assert_eq!(read_command(&mut reader).unwrap(), Some(expected));
+        }
     }
 
     #[test]
@@ -1091,10 +1199,10 @@ mod tests {
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
     }
 
-    /// The STATUS field reads the socket counter, not a second tally of fan-in's own.
+    /// The STATUS field reads the socket counter, not a second tally of the mixer's own.
     #[test]
     fn tts_metrics_publish_the_shared_protocol_error_counter() {
-        let (.., metrics, _epoch) = tts_channels(48_000);
+        let metrics = Harness::new().metrics;
 
         metrics.counters.mark_protocol_error();
 
@@ -1103,180 +1211,61 @@ mod tests {
 
     #[test]
     fn tts_mixer_uses_loudness_for_implicit_segment_and_mixes_period() {
-        let (tx, rx, flush_tx, flush_rx, metrics, _epoch) = tts_channels(48_000);
-        let mut mixer = TtsMixer::new(TtsInput {
-            daemon: "fanin",
-            rx,
-            flush_rx,
-            metrics: metrics.clone(),
-            max_pending_frames: 48_000,
-            program_duck_db: -25.0,
-            cue_duck_db: -6.0,
-            assistant_loudness: AssistantLoudnessConfig::default(),
-            assistant_reference: None,
-            assistant_reference_tx: None,
-        });
-        tx.send(QueuedTtsCommand {
-            epoch: 0,
-            command: TtsCommand::AudioWide(vec![
-                10_000 << 16,
-                -10_000 << 16,
-                10_000 << 16,
-                -10_000 << 16,
-            ]),
-        })
-        .unwrap();
-        let mut sum = vec![0i64; 4];
+        let mut h = Harness::new();
+        h.send(TtsCommand::AudioWide(vec![
+            10_000 << 16,
+            -10_000 << 16,
+            10_000 << 16,
+            -10_000 << 16,
+        ]));
 
-        assert!(mixer.prepare_period());
-        mixer.mix_period(&mut sum);
+        assert!(h.mixer.prepare_period());
+        let sum = h.mix(2);
 
         // Quiet-room speech: the music-relative assistant offset does not apply.
-        let expected = apply_gain(
-            jasper_pcm::widen_i16_to_i32(10_000),
-            gain_db_to_linear(-17.0),
-        ) as i64;
+        let expected = apply_gain(widen_i16_to_i32(10_000), gain_db_to_linear(-17.0)) as i64;
         assert_eq!(sum, vec![expected, -expected, expected, -expected]);
-        assert_eq!(metrics.pending_frames(), 0);
-        assert!(metrics.loudness.read().decision_seen);
-        drop(flush_tx);
+        assert_eq!(h.metrics.pending_frames(), 0);
+        assert!(h.metrics.loudness.read().decision_seen);
     }
 
     #[test]
     fn segment_driven_auto_duck_is_light_for_cues_but_full_for_speech() {
-        let full = gain_db_to_linear(-24.0);
-        let light = gain_db_to_linear(-6.0);
-        let approx = |a: f32, b: f32| (a - b).abs() < 1e-6;
-
-        fn new_mixer() -> (
-            SyncSender<QueuedTtsCommand>,
-            SyncSender<QueuedFlush>,
-            TtsMixer,
-        ) {
-            let (tx, rx, flush_tx, flush_rx, metrics, _epoch) = tts_channels(48_000);
-            let mixer = TtsMixer::new(TtsInput {
-                daemon: "fanin",
-                rx,
-                flush_rx,
-                metrics,
-                max_pending_frames: 48_000,
-                program_duck_db: -24.0,
-                cue_duck_db: -6.0,
-                assistant_loudness: AssistantLoudnessConfig::default(),
-                assistant_reference: None,
-                assistant_reference_tx: None,
-            });
-            (tx, flush_tx, mixer)
+        for (explicit, kind, expected_db) in [
+            // Standalone mute/unmute sparkle.
+            (false, SegmentKind::Cue, CUE_DUCK_DB),
+            // Standalone wake/end chirp.
+            (false, SegmentKind::Chirp, CUE_DUCK_DB),
+            // Assistant audio, even absent an explicit duck.
+            (false, SegmentKind::Assistant, PROGRAM_DUCK_DB),
+            // Explicit PROGRAM_DUCK_ON, whatever is queued.
+            (true, SegmentKind::Cue, PROGRAM_DUCK_DB),
+        ] {
+            let mut h = Harness::new();
+            if explicit {
+                h.send(TtsCommand::ProgramDuckOn);
+            }
+            h.start(kind);
+            h.audio(1);
+            assert!(h.mixer.prepare_period());
+            let expected = gain_db_to_linear(expected_db);
+            assert!((h.mixer.program_duck_gain() - expected).abs() < 1e-6);
         }
-        fn queue_segment(tx: &SyncSender<QueuedTtsCommand>, kind: SegmentKind) {
-            tx.send(QueuedTtsCommand {
-                epoch: 0,
-                command: TtsCommand::SegmentStart {
-                    kind,
-                    provider_item_id: None,
-                    profile: None,
-                },
-            })
-            .unwrap();
-            tx.send(QueuedTtsCommand {
-                epoch: 0,
-                command: TtsCommand::AudioWide(vec![1_000 << 16, -1_000 << 16]),
-            })
-            .unwrap();
-        }
-
-        // Standalone mute/unmute sparkle.
-        let (tx, flush_tx, mut mixer) = new_mixer();
-        queue_segment(&tx, SegmentKind::Cue);
-        assert!(mixer.prepare_period());
-        assert!(approx(mixer.program_duck_gain(), light));
-        drop(flush_tx);
-
-        // Standalone wake/end chirp.
-        let (tx, flush_tx, mut mixer) = new_mixer();
-        queue_segment(&tx, SegmentKind::Chirp);
-        assert!(mixer.prepare_period());
-        assert!(approx(mixer.program_duck_gain(), light));
-        drop(flush_tx);
-
-        // Assistant audio, even absent an explicit duck.
-        let (tx, flush_tx, mut mixer) = new_mixer();
-        queue_segment(&tx, SegmentKind::Assistant);
-        assert!(mixer.prepare_period());
-        assert!(approx(mixer.program_duck_gain(), full));
-        drop(flush_tx);
-
-        // Explicit PROGRAM_DUCK_ON, whatever is queued.
-        let (tx, flush_tx, mut mixer) = new_mixer();
-        tx.send(QueuedTtsCommand {
-            epoch: 0,
-            command: TtsCommand::ProgramDuckOn,
-        })
-        .unwrap();
-        queue_segment(&tx, SegmentKind::Cue);
-        assert!(mixer.prepare_period());
-        assert!(approx(mixer.program_duck_gain(), full));
-        drop(flush_tx);
     }
 
     #[test]
     fn tts_mixer_uses_profiled_segment_gain() {
-        let (tx, rx, _flush_tx, flush_rx, metrics, _epoch) = tts_channels(48_000);
-        let mut mixer = TtsMixer::new(TtsInput {
-            daemon: "fanin",
-            rx,
-            flush_rx,
-            metrics: metrics.clone(),
-            max_pending_frames: 48_000,
-            program_duck_db: -25.0,
-            cue_duck_db: -6.0,
-            assistant_loudness: AssistantLoudnessConfig::default(),
-            assistant_reference: None,
-            assistant_reference_tx: None,
-        });
-        tx.send(QueuedTtsCommand {
-            epoch: 0,
-            command: TtsCommand::PrepareAssistant {
-                provider: "openai".to_string(),
-                model: "gpt-realtime-2".to_string(),
-                voice: "marin".to_string(),
-                tts_envelope_lufs: -38.0,
-                volume_context: None,
-            },
-        })
-        .unwrap();
-        tx.send(QueuedTtsCommand {
-            epoch: 0,
-            command: TtsCommand::SegmentStart {
-                kind: SegmentKind::Assistant,
-                provider_item_id: Some("item_1".to_string()),
-                profile: Some(AssistantProfile {
-                    provider: "openai".to_string(),
-                    model: "gpt-realtime-2".to_string(),
-                    voice: "marin".to_string(),
-                    source_lufs: Some(-25.0),
-                    source_peak_dbfs: Some(-8.0),
-                    confidence: 1.0,
-                }),
-            },
-        })
-        .unwrap();
-        tx.send(QueuedTtsCommand {
-            epoch: 0,
-            command: TtsCommand::AudioWide(vec![10_000 << 16, -10_000 << 16]),
-        })
-        .unwrap();
+        let mut h = Harness::new();
+        h.send(prepare(-38.0, None));
+        h.send(reply("item_1", profile(-25.0, -8.0)));
+        h.send(TtsCommand::AudioWide(vec![10_000 << 16, -10_000 << 16]));
 
-        let mut sum = vec![0i64; 2];
-        assert!(mixer.prepare_period());
-        mixer.mix_period(&mut sum);
+        assert!(h.mixer.prepare_period());
+        let sum = h.mix(1);
 
-        let expected = apply_gain(
-            jasper_pcm::widen_i16_to_i32(10_000),
-            gain_db_to_linear(-13.0),
-        ) as i64;
+        let expected = apply_gain(widen_i16_to_i32(10_000), gain_db_to_linear(-13.0)) as i64;
         assert_eq!(sum, vec![expected, -expected]);
-        let loudness = metrics.loudness.read();
+        let loudness = h.metrics.loudness.read();
         assert!(loudness.decision_seen);
         assert!(loudness.calibrated);
         assert!(loudness
@@ -1286,78 +1275,25 @@ mod tests {
 
     #[test]
     fn new_segment_peak_cap_applies_to_every_frame_during_gain_ramp() {
-        let (tx, rx, _flush_tx, flush_rx, metrics, _epoch) = tts_channels(48_000);
-        let mut mixer = TtsMixer::new(TtsInput {
-            daemon: "fanin",
-            rx,
-            flush_rx,
-            metrics,
-            max_pending_frames: 48_000,
-            program_duck_db: -25.0,
-            cue_duck_db: -6.0,
-            assistant_loudness: AssistantLoudnessConfig::default(),
-            assistant_reference: None,
-            assistant_reference_tx: None,
-        });
+        let mut h = Harness::new();
+        h.send(prepare(-30.0, None));
+        h.send(reply("loud_prior", profile(-30.0, -20.0)));
+        h.send(TtsCommand::AudioWide(vec![30_000 << 16; 2]));
+        h.send(TtsCommand::SegmentEnd);
+        assert!(h.mixer.prepare_period());
+        assert_eq!(h.mix(1), [widen_i16_to_i32(30_000) as i64; 2]);
 
-        let profile = |source_lufs, source_peak_dbfs| AssistantProfile {
-            provider: "openai".to_string(),
-            model: "gpt-realtime-2".to_string(),
-            voice: "marin".to_string(),
-            source_lufs: Some(source_lufs),
-            source_peak_dbfs: Some(source_peak_dbfs),
-            confidence: 1.0,
-        };
-        for command in [
-            TtsCommand::PrepareAssistant {
-                provider: "openai".to_string(),
-                model: "gpt-realtime-2".to_string(),
-                voice: "marin".to_string(),
-                tts_envelope_lufs: -30.0,
-                volume_context: None,
-            },
-            TtsCommand::SegmentStart {
-                kind: SegmentKind::Assistant,
-                provider_item_id: Some("loud_prior".to_string()),
-                profile: Some(profile(-30.0, -20.0)),
-            },
-            TtsCommand::AudioWide(vec![30_000 << 16, 30_000 << 16]),
-            TtsCommand::SegmentEnd,
-        ] {
-            tx.send(QueuedTtsCommand { epoch: 0, command }).unwrap();
-        }
-        let mut prior = [0i64; 2];
-        assert!(mixer.prepare_period());
-        mixer.mix_period(&mut prior);
-        assert_eq!(prior, [jasper_pcm::widen_i16_to_i32(30_000) as i64; 2]);
+        h.send(prepare(-30.0, None));
+        h.send(reply("capped_next", profile(-50.0, 0.0)));
+        h.send(TtsCommand::AudioWide(vec![
+            30_000 << 16;
+            128 * (CHANNELS as usize)
+        ]));
+        h.send(TtsCommand::SegmentEnd);
+        assert!(h.mixer.prepare_period());
+        let capped = h.mix(128);
 
-        for command in [
-            TtsCommand::PrepareAssistant {
-                provider: "openai".to_string(),
-                model: "gpt-realtime-2".to_string(),
-                voice: "marin".to_string(),
-                tts_envelope_lufs: -30.0,
-                volume_context: None,
-            },
-            TtsCommand::SegmentStart {
-                kind: SegmentKind::Assistant,
-                provider_item_id: Some("capped_next".to_string()),
-                profile: Some(profile(-50.0, 0.0)),
-            },
-            TtsCommand::AudioWide(vec![30_000 << 16; 128 * (CHANNELS as usize)]),
-            TtsCommand::SegmentEnd,
-        ] {
-            tx.send(QueuedTtsCommand { epoch: 0, command }).unwrap();
-        }
-        let mut capped = vec![0i64; 128 * (CHANNELS as usize)];
-        assert!(mixer.prepare_period());
-        mixer.mix_period(&mut capped);
-
-        let cap = apply_gain(
-            jasper_pcm::widen_i16_to_i32(30_000),
-            gain_db_to_linear(-3.0),
-        )
-        .abs() as i64;
+        let cap = apply_gain(widen_i16_to_i32(30_000), gain_db_to_linear(-3.0)).abs() as i64;
         assert!(
             capped.iter().all(|sample| sample.abs() <= cap),
             "every rendered frame must respect the new segment's -3 dB cap"
@@ -1366,196 +1302,58 @@ mod tests {
 
     #[test]
     fn live_volume_update_ramps_queued_speech_and_commits_the_achieved_reference() {
-        let (tx, rx, _flush_tx, flush_rx, metrics, _epoch) = tts_channels(12_000);
-        let (reference_tx, reference_rx) = mpsc::channel();
-        let mut mixer = TtsMixer::new(TtsInput {
-            daemon: "fanin",
-            rx,
-            flush_rx,
-            metrics,
-            max_pending_frames: 12_000,
-            program_duck_db: -25.0,
-            cue_duck_db: -6.0,
-            assistant_loudness: AssistantLoudnessConfig::default(),
-            assistant_reference: Some(HeldLoudnessReference {
-                speaker_lufs: -41.0,
-                canonical_db: -30.0,
-                calibration_offset_lu: 0.0,
-            }),
-            assistant_reference_tx: Some(reference_tx),
-        });
-        tx.send(QueuedTtsCommand {
-            epoch: 0,
-            command: TtsCommand::PrepareAssistant {
-                provider: "openai".to_string(),
-                model: "gpt-realtime-2".to_string(),
-                voice: "marin".to_string(),
-                tts_envelope_lufs: -41.0,
-                volume_context: Some(VolumeContext {
-                    canonical_db: -30.0,
-                    downstream_db: 0.0,
-                    tts_envelope_lufs: -41.0,
-                    muted: false,
-                    stamp_boot_ns: 1,
-                }),
-            },
-        })
-        .unwrap();
-        tx.send(QueuedTtsCommand {
-            epoch: 0,
-            command: TtsCommand::SegmentStart {
-                kind: SegmentKind::Assistant,
-                provider_item_id: Some("item_1".to_string()),
-                profile: Some(AssistantProfile {
-                    provider: "openai".to_string(),
-                    model: "gpt-realtime-2".to_string(),
-                    voice: "marin".to_string(),
-                    source_lufs: Some(-41.0),
-                    source_peak_dbfs: Some(-20.0),
-                    confidence: 1.0,
-                }),
-            },
-        })
-        .unwrap();
-        tx.send(QueuedTtsCommand {
-            epoch: 0,
-            command: TtsCommand::AudioWide(vec![10_000 << 16; 9_600 * (CHANNELS as usize)]),
-        })
-        .unwrap();
-        tx.send(QueuedTtsCommand {
-            epoch: 0,
-            command: TtsCommand::SegmentEnd,
-        })
-        .unwrap();
+        let (mut h, learned) = Harness::with_reference(Some(HeldLoudnessReference {
+            speaker_lufs: -41.0,
+            canonical_db: -30.0,
+            calibration_offset_lu: 0.0,
+        }));
+        h.send(prepare(-41.0, Some(volume(-30.0, -41.0, false, 1))));
+        h.send(reply("item_1", profile(-41.0, -20.0)));
+        h.send(TtsCommand::AudioWide(vec![
+            10_000 << 16;
+            9_600 * (CHANNELS as usize)
+        ]));
+        h.send(TtsCommand::SegmentEnd);
 
-        let mut first = vec![0i64; 4_800 * (CHANNELS as usize)];
-        assert!(mixer.prepare_period());
-        mixer.mix_period(&mut first);
-        assert!(first
-            .iter()
-            .all(|sample| *sample == jasper_pcm::widen_i16_to_i32(10_000) as i64));
+        assert!(h.mixer.prepare_period());
+        let unity = widen_i16_to_i32(10_000) as i64;
+        assert!(h.mix(4_800).iter().all(|sample| *sample == unity));
 
-        tx.send(QueuedTtsCommand {
-            epoch: 0,
-            command: TtsCommand::VolumeContext(VolumeContext {
-                canonical_db: -24.0,
-                downstream_db: 0.0,
-                tts_envelope_lufs: -39.44,
-                muted: false,
-                stamp_boot_ns: 2,
-            }),
-        })
-        .unwrap();
-        let mut second = vec![0i64; 4_800 * (CHANNELS as usize)];
-        assert!(mixer.prepare_period());
-        mixer.mix_period(&mut second);
+        h.send(TtsCommand::VolumeContext(volume(-24.0, -39.44, false, 2)));
+        assert!(h.mixer.prepare_period());
+        let second = h.mix(4_800);
 
         assert!(
-            (second[0] - jasper_pcm::widen_i16_to_i32(10_000) as i64).abs() <= I16_STEP,
+            (second[0] - unity).abs() <= I16_STEP,
             "ramp starts without a step discontinuity"
         );
-        assert!(
-            second[200] > jasper_pcm::widen_i16_to_i32(10_000) as i64,
-            "ramp makes audible progress"
-        );
-        let expected_last = apply_gain(
-            jasper_pcm::widen_i16_to_i32(10_000),
-            gain_db_to_linear(1.56),
-        ) as i64;
+        assert!(second[200] > unity, "ramp makes audible progress");
+        let expected_last = apply_gain(widen_i16_to_i32(10_000), gain_db_to_linear(1.56)) as i64;
         assert!((second[second.len() - 1] - expected_last).abs() <= 2 * I16_STEP);
-        let reference = reference_rx
-            .try_recv()
-            .expect("completed assistant reference");
+        let reference = learned.try_recv().expect("completed assistant reference");
         assert!((reference.speaker_lufs - -39.44).abs() < 0.02);
         assert_eq!(reference.canonical_db, -24.0);
     }
 
     #[test]
     fn drained_audio_then_segment_end_commits_playout_time_reference() {
-        let (tx, rx, _flush_tx, flush_rx, metrics, _epoch) = tts_channels(12_000);
-        let (reference_tx, reference_rx) = mpsc::channel();
-        let mut mixer = TtsMixer::new(TtsInput {
-            daemon: "fanin",
-            rx,
-            flush_rx,
-            metrics,
-            max_pending_frames: 12_000,
-            program_duck_db: -25.0,
-            cue_duck_db: -6.0,
-            assistant_loudness: AssistantLoudnessConfig::default(),
-            assistant_reference: None,
-            assistant_reference_tx: Some(reference_tx),
-        });
-        tx.send(QueuedTtsCommand {
-            epoch: 0,
-            command: TtsCommand::VolumeContext(VolumeContext {
-                canonical_db: -30.0,
-                downstream_db: 0.0,
-                tts_envelope_lufs: -41.0,
-                muted: false,
-                stamp_boot_ns: 1,
-            }),
-        })
-        .unwrap();
-        tx.send(QueuedTtsCommand {
-            epoch: 0,
-            command: TtsCommand::PrepareAssistant {
-                provider: "openai".to_string(),
-                model: "m".to_string(),
-                voice: "v".to_string(),
-                tts_envelope_lufs: -41.0,
-                volume_context: None,
-            },
-        })
-        .unwrap();
-        tx.send(QueuedTtsCommand {
-            epoch: 0,
-            command: TtsCommand::SegmentStart {
-                kind: SegmentKind::Assistant,
-                provider_item_id: Some("late_end".to_string()),
-                profile: Some(AssistantProfile {
-                    provider: "openai".to_string(),
-                    model: "m".to_string(),
-                    voice: "v".to_string(),
-                    source_lufs: Some(-30.0),
-                    source_peak_dbfs: Some(-20.0),
-                    confidence: 1.0,
-                }),
-            },
-        })
-        .unwrap();
-        tx.send(QueuedTtsCommand {
-            epoch: 0,
-            command: TtsCommand::AudioWide(vec![10_000 << 16, 10_000 << 16]),
-        })
-        .unwrap();
+        let (mut h, learned) = Harness::with_reference(None);
+        h.send(TtsCommand::VolumeContext(volume(-30.0, -41.0, false, 1)));
+        h.send(prepare(-41.0, None));
+        h.send(reply("late_end", profile(-30.0, -20.0)));
+        h.send(TtsCommand::AudioWide(vec![10_000 << 16; 2]));
 
-        let mut sum = vec![0i64; 2];
-        assert!(mixer.prepare_period());
-        mixer.mix_period(&mut sum);
-        assert!(reference_rx.try_recv().is_err());
+        assert!(h.mixer.prepare_period());
+        h.mix(1);
+        assert!(learned.try_recv().is_err());
 
         // A remote update after playout but before SEGMENT_END must not be combined
         // with the old effective gain.
-        tx.send(QueuedTtsCommand {
-            epoch: 0,
-            command: TtsCommand::VolumeContext(VolumeContext {
-                canonical_db: -20.0,
-                downstream_db: 0.0,
-                tts_envelope_lufs: -36.0,
-                muted: false,
-                stamp_boot_ns: 2,
-            }),
-        })
-        .unwrap();
-        tx.send(QueuedTtsCommand {
-            epoch: 0,
-            command: TtsCommand::SegmentEnd,
-        })
-        .unwrap();
-        mixer.prepare_period();
+        h.send(TtsCommand::VolumeContext(volume(-20.0, -36.0, false, 2)));
+        h.send(TtsCommand::SegmentEnd);
+        h.mixer.prepare_period();
 
-        let reference = reference_rx.try_recv().expect("late END commits");
+        let reference = learned.try_recv().expect("late END commits");
         assert!((reference.speaker_lufs - -41.0).abs() < 0.02);
         assert_eq!(reference.canonical_db, -30.0);
         assert!((reference.calibration_offset_lu - 0.0).abs() < 0.02);
@@ -1563,127 +1361,48 @@ mod tests {
 
     #[test]
     fn muted_frame_disqualifies_late_end_assistant_reference() {
-        let (tx, rx, _flush_tx, flush_rx, metrics, _epoch) = tts_channels(12_000);
-        let (reference_tx, reference_rx) = mpsc::channel();
-        let mut mixer = TtsMixer::new(TtsInput {
-            daemon: "fanin",
-            rx,
-            flush_rx,
-            metrics,
-            max_pending_frames: 12_000,
-            program_duck_db: -25.0,
-            cue_duck_db: -6.0,
-            assistant_loudness: AssistantLoudnessConfig::default(),
-            assistant_reference: None,
-            assistant_reference_tx: Some(reference_tx),
-        });
-        for command in [
-            TtsCommand::VolumeContext(VolumeContext {
-                canonical_db: -30.0,
-                downstream_db: 0.0,
-                tts_envelope_lufs: -41.0,
-                muted: false,
-                stamp_boot_ns: 1,
-            }),
-            TtsCommand::PrepareAssistant {
-                provider: "openai".to_string(),
-                model: "m".to_string(),
-                voice: "v".to_string(),
-                tts_envelope_lufs: -41.0,
-                volume_context: None,
-            },
-            TtsCommand::SegmentStart {
-                kind: SegmentKind::Assistant,
-                provider_item_id: Some("muted_late_end".to_string()),
-                profile: Some(AssistantProfile {
-                    provider: "openai".to_string(),
-                    model: "m".to_string(),
-                    voice: "v".to_string(),
-                    source_lufs: Some(-41.0),
-                    source_peak_dbfs: Some(-20.0),
-                    confidence: 1.0,
-                }),
-            },
-            TtsCommand::AudioWide(vec![10_000 << 16; 4 * (CHANNELS as usize)]),
-        ] {
-            tx.send(QueuedTtsCommand { epoch: 0, command }).unwrap();
-        }
+        let (mut h, learned) = Harness::with_reference(None);
+        h.send(TtsCommand::VolumeContext(volume(-30.0, -41.0, false, 1)));
+        h.send(prepare(-41.0, None));
+        h.send(reply("muted_late_end", profile(-41.0, -20.0)));
+        h.send(TtsCommand::AudioWide(vec![
+            10_000 << 16;
+            4 * (CHANNELS as usize)
+        ]));
 
-        let mut audible = [0i64; CHANNELS as usize];
-        assert!(mixer.prepare_period());
-        mixer.mix_period(&mut audible);
-        assert!(audible.iter().all(|sample| *sample != 0));
+        assert!(h.mixer.prepare_period());
+        assert!(h.mix(1).iter().all(|sample| *sample != 0));
 
-        tx.send(QueuedTtsCommand {
-            epoch: 0,
-            command: TtsCommand::VolumeContext(VolumeContext {
-                canonical_db: -30.0,
-                downstream_db: 0.0,
-                tts_envelope_lufs: -41.0,
-                muted: true,
-                stamp_boot_ns: 2,
-            }),
-        })
-        .unwrap();
-        let mut muted_tail = [1i64; 3 * (CHANNELS as usize)];
-        assert!(mixer.prepare_period());
-        mixer.mix_period(&mut muted_tail);
-        assert!(muted_tail.iter().all(|sample| *sample == 1));
+        h.send(TtsCommand::VolumeContext(volume(-30.0, -41.0, true, 2)));
+        assert!(h.mixer.prepare_period());
+        assert!(h.mix(3).iter().all(|sample| *sample == 0));
 
-        tx.send(QueuedTtsCommand {
-            epoch: 0,
-            command: TtsCommand::SegmentEnd,
-        })
-        .unwrap();
-        mixer.prepare_period();
+        h.send(TtsCommand::SegmentEnd);
+        h.mixer.prepare_period();
 
-        assert!(reference_rx.try_recv().is_err());
+        assert!(learned.try_recv().is_err());
     }
 
     #[test]
     fn loudness_metrics_expose_accepted_context_rejections_and_held_reference() {
-        let (tx, rx, _flush_tx, flush_rx, metrics, _epoch) = tts_channels(12_000);
         let held = HeldLoudnessReference {
             speaker_lufs: -41.0,
             canonical_db: -30.0,
             calibration_offset_lu: 0.5,
         };
-        let mut mixer = TtsMixer::new(TtsInput {
-            daemon: "fanin",
-            rx,
-            flush_rx,
-            metrics: metrics.clone(),
-            max_pending_frames: 12_000,
-            program_duck_db: -25.0,
-            cue_duck_db: -6.0,
-            assistant_loudness: AssistantLoudnessConfig::default(),
-            assistant_reference: Some(held),
-            assistant_reference_tx: None,
-        });
+        let (mut h, _learned) = Harness::with_reference(Some(held));
         let accepted = VolumeContext {
-            canonical_db: -20.0,
             downstream_db: -20.0,
-            tts_envelope_lufs: -38.0,
-            muted: false,
-            stamp_boot_ns: 20,
+            ..volume(-20.0, -38.0, false, 20)
         };
-        tx.send(QueuedTtsCommand {
-            epoch: 0,
-            command: TtsCommand::VolumeContext(accepted),
-        })
-        .unwrap();
-        tx.send(QueuedTtsCommand {
-            epoch: 0,
-            command: TtsCommand::VolumeContext(VolumeContext {
-                stamp_boot_ns: 10,
-                ..accepted
-            }),
-        })
-        .unwrap();
-        mixer.prepare_period();
-        mixer.mix_period(&mut [0; 2]);
+        h.send(TtsCommand::VolumeContext(accepted));
+        h.send(TtsCommand::VolumeContext(VolumeContext {
+            stamp_boot_ns: 10,
+            ..accepted
+        }));
+        h.period(1);
 
-        let snapshot = metrics.loudness.read();
+        let snapshot = h.metrics.loudness.read();
         assert_eq!(snapshot.volume_context, Some(accepted));
         assert_eq!(snapshot.volume_context_rejected, 1);
         assert_eq!(snapshot.held_assistant, Some(held));
@@ -1691,103 +1410,31 @@ mod tests {
 
     #[test]
     fn flush_clears_drained_assistant_completion_candidate() {
-        let (tx, rx, _flush_tx, flush_rx, metrics, _epoch) = tts_channels(12_000);
-        let (reference_tx, reference_rx) = mpsc::channel();
-        let mut mixer = TtsMixer::new(TtsInput {
-            daemon: "fanin",
-            rx,
-            flush_rx,
-            metrics,
-            max_pending_frames: 12_000,
-            program_duck_db: -25.0,
-            cue_duck_db: -6.0,
-            assistant_loudness: AssistantLoudnessConfig::default(),
-            assistant_reference: None,
-            assistant_reference_tx: Some(reference_tx),
-        });
-        for command in [
-            TtsCommand::VolumeContext(VolumeContext {
-                canonical_db: -30.0,
-                downstream_db: 0.0,
-                tts_envelope_lufs: -41.0,
-                muted: false,
-                stamp_boot_ns: 1,
-            }),
-            TtsCommand::PrepareAssistant {
-                provider: "openai".to_string(),
-                model: "m".to_string(),
-                voice: "v".to_string(),
-                tts_envelope_lufs: -41.0,
-                volume_context: None,
-            },
-            TtsCommand::SegmentStart {
-                kind: SegmentKind::Assistant,
-                provider_item_id: Some("flushed".to_string()),
-                profile: Some(AssistantProfile {
-                    provider: "openai".to_string(),
-                    model: "m".to_string(),
-                    voice: "v".to_string(),
-                    source_lufs: Some(-30.0),
-                    source_peak_dbfs: Some(-20.0),
-                    confidence: 1.0,
-                }),
-            },
-            TtsCommand::AudioWide(vec![10_000 << 16, 10_000 << 16]),
-        ] {
-            tx.send(QueuedTtsCommand { epoch: 0, command }).unwrap();
-        }
-        let mut sum = vec![0i64; 2];
-        assert!(mixer.prepare_period());
-        mixer.mix_period(&mut sum);
+        let (mut h, learned) = Harness::with_reference(None);
+        h.send(TtsCommand::VolumeContext(volume(-30.0, -41.0, false, 1)));
+        h.send(prepare(-41.0, None));
+        h.send(reply("flushed", profile(-30.0, -20.0)));
+        h.send(TtsCommand::AudioWide(vec![10_000 << 16; 2]));
+        assert!(h.mixer.prepare_period());
+        h.mix(1);
 
-        tx.send(QueuedTtsCommand {
-            epoch: 0,
-            command: TtsCommand::FlushSync,
-        })
-        .unwrap();
-        tx.send(QueuedTtsCommand {
-            epoch: 0,
-            command: TtsCommand::SegmentEnd,
-        })
-        .unwrap();
-        mixer.prepare_period();
-        assert!(reference_rx.try_recv().is_err());
+        h.send(TtsCommand::FlushSync);
+        h.send(TtsCommand::SegmentEnd);
+        h.mixer.prepare_period();
+        assert!(learned.try_recv().is_err());
     }
 
     #[test]
     fn flush_sync_ack_reports_pending_frames() {
-        let (tx, rx, flush_tx, flush_rx, metrics, _epoch) = tts_channels(48_000);
-        let mut mixer = TtsMixer::new(TtsInput {
-            daemon: "fanin",
-            rx,
-            flush_rx,
-            metrics,
-            max_pending_frames: 48_000,
-            program_duck_db: -25.0,
-            cue_duck_db: -6.0,
-            assistant_loudness: AssistantLoudnessConfig::default(),
-            assistant_reference: None,
-            assistant_reference_tx: None,
-        });
-        tx.send(QueuedTtsCommand {
-            epoch: 0,
-            command: TtsCommand::AudioWide(vec![1 << 16, 2 << 16, 3 << 16, 4 << 16]),
-        })
-        .unwrap();
-        mixer.drain_commands();
-        let (ack_tx, ack_rx) = mpsc::sync_channel(1);
-        flush_tx
-            .send(QueuedFlush {
-                epoch: 1,
-                ack: Some(ack_tx),
-            })
-            .unwrap();
+        let mut h = Harness::new();
+        h.audio(2);
+        h.mixer.drain_commands();
+        let answer = h.flush();
 
-        let mut sum = [0i64; 4];
-        assert!(!mixer.prepare_period());
-        mixer.mix_period(&mut sum);
+        assert!(!h.mixer.prepare_period());
+        h.mix(2);
 
-        let ack = ack_rx.try_recv().unwrap();
+        let ack = answer.try_recv().unwrap();
         assert_eq!(ack.pending_frames, 2);
         assert_eq!(ack.flushed_frames, 2);
     }
@@ -1796,64 +1443,23 @@ mod tests {
     fn flush_sync_ack_reports_audio_played_ms_for_mid_segment_barge_in() {
         // 100 ms at 48 kHz.
         const PERIOD_FRAMES: usize = 4800;
-        const PERIOD_MS: u64 = 100;
-        let (tx, rx, flush_tx, flush_rx, metrics, _epoch) = tts_channels(96_000);
-        let mut mixer = TtsMixer::new(TtsInput {
-            daemon: "fanin",
-            rx,
-            flush_rx,
-            metrics,
-            max_pending_frames: 96_000,
-            program_duck_db: -25.0,
-            cue_duck_db: -6.0,
-            assistant_loudness: AssistantLoudnessConfig::default(),
-            assistant_reference: None,
-            assistant_reference_tx: None,
+        let mut h = Harness::new();
+        h.send(TtsCommand::SegmentStart {
+            kind: SegmentKind::Assistant,
+            provider_item_id: Some("item-7".to_string()),
+            profile: None,
         });
-
-        tx.send(QueuedTtsCommand {
-            epoch: 0,
-            command: TtsCommand::SegmentStart {
-                kind: SegmentKind::Assistant,
-                provider_item_id: Some("item-7".to_string()),
-                profile: None,
-            },
-        })
-        .unwrap();
-        tx.send(QueuedTtsCommand {
-            epoch: 0,
-            command: TtsCommand::AudioWide(vec![6000 << 16; 48_000 * (CHANNELS as usize)]),
-        })
-        .unwrap();
-
-        let mut sum = vec![0i64; PERIOD_FRAMES * (CHANNELS as usize)];
+        h.audio(48_000);
         for _ in 0..3 {
-            assert!(mixer.prepare_period());
-            sum.iter_mut().for_each(|s| *s = 0);
-            mixer.mix_period(&mut sum);
+            assert!(h.mixer.prepare_period());
+            h.mix(PERIOD_FRAMES);
         }
 
-        let (ack_tx, ack_rx) = mpsc::sync_channel(1);
-        flush_tx
-            .send(QueuedFlush {
-                epoch: 1,
-                ack: Some(ack_tx),
-            })
-            .unwrap();
-        mixer.prepare_period();
+        let answer = h.flush();
+        h.mixer.prepare_period();
 
-        let ack = ack_rx.try_recv().expect("flush ack");
-        let expected_ms = 300u64;
-        assert!(
-            ack.max_audio_played_ms > 0,
-            "barge-in needs a nonzero played-ms (was the hardcoded 0)"
-        );
-        assert!(
-            ack.max_audio_played_ms.abs_diff(expected_ms) <= PERIOD_MS,
-            "played-ms {} not within one {PERIOD_MS}ms period of {expected_ms}",
-            ack.max_audio_played_ms,
-        );
-        assert_eq!(ack.max_audio_played_ms, expected_ms);
+        let ack = answer.try_recv().expect("flush ack");
+        assert_eq!(ack.max_audio_played_ms, 300);
         assert_eq!(ack.segments, 1);
         // 48000 queued - 14400 heard = 33600 frames dropped unheard.
         assert_eq!(ack.flushed_frames, 33_600);
@@ -1862,126 +1468,58 @@ mod tests {
         assert!(line.contains("\"provider_item_id\":\"item-7\""), "{line}");
         assert!(line.contains("\"max_audio_played_ms\":300"), "{line}");
         assert!(!line.contains("\"events\":[]"), "{line}");
-        assert!(!line.contains("\"max_audio_played_ms\":0"), "{line}");
     }
 
     #[test]
     fn program_duck_command_marks_period_active_until_restore() {
-        let (tx, rx, _flush_tx, flush_rx, metrics, _epoch) = tts_channels(48_000);
-        let mut mixer = TtsMixer::new(TtsInput {
-            daemon: "fanin",
-            rx,
-            flush_rx,
-            metrics: metrics.clone(),
-            max_pending_frames: 48_000,
-            program_duck_db: -25.0,
-            cue_duck_db: -6.0,
-            assistant_loudness: AssistantLoudnessConfig::default(),
-            assistant_reference: None,
-            assistant_reference_tx: None,
-        });
-        tx.send(QueuedTtsCommand {
-            epoch: 0,
-            command: TtsCommand::ProgramDuckOn,
-        })
-        .unwrap();
+        let mut h = Harness::new();
+        h.send(TtsCommand::ProgramDuckOn);
+        assert!(h.mixer.prepare_period());
+        assert!(h.metrics.program_duck_active());
 
-        assert!(mixer.prepare_period());
-        assert!(metrics.program_duck_active());
-
-        tx.send(QueuedTtsCommand {
-            epoch: 0,
-            command: TtsCommand::ProgramDuckOff,
-        })
-        .unwrap();
-        assert!(!mixer.prepare_period());
-        assert!(!metrics.program_duck_active());
+        h.send(TtsCommand::ProgramDuckOff);
+        assert!(!h.mixer.prepare_period());
+        assert!(!h.metrics.program_duck_active());
     }
 
     #[test]
     fn one_shot_duck_client_close_does_not_release_before_restore() {
-        let (tx, rx, flush_tx, flush_rx, metrics, epoch) = tts_channels(48_000);
-        let mut mixer = TtsMixer::new(TtsInput {
-            daemon: "fanin",
-            rx,
-            flush_rx,
-            metrics: metrics.clone(),
-            max_pending_frames: 48_000,
-            program_duck_db: -25.0,
-            cue_duck_db: -6.0,
-            assistant_loudness: AssistantLoudnessConfig::default(),
-            assistant_reference: None,
-            assistant_reference_tx: None,
-        });
+        let mut h = Harness::new();
+        h.run_client(b"PROGRAM_DUCK_ON\nCLOSE\n");
+        assert!(h.mixer.prepare_period());
+        assert!(h.metrics.program_duck_active());
 
-        run_tts_client_payload(
-            b"PROGRAM_DUCK_ON\nCLOSE\n",
-            &tx,
-            &flush_tx,
-            &epoch,
-            &metrics,
-        );
-        assert!(mixer.prepare_period());
-        assert!(metrics.program_duck_active());
+        h.run_client(b"AUDIO32 16\n\0\0\x01\0\0\0\x02\0\0\0\x03\0\0\0\x04\0CLOSE\n");
+        assert!(h.mixer.prepare_period());
+        h.mix(2);
+        assert!(h.metrics.program_duck_active());
 
-        run_tts_client_payload(
-            b"AUDIO32 16\n\0\0\x01\0\0\0\x02\0\0\0\x03\0\0\0\x04\0CLOSE\n",
-            &tx,
-            &flush_tx,
-            &epoch,
-            &metrics,
-        );
-        let mut sum = [0i64; 4];
-        assert!(mixer.prepare_period());
-        mixer.mix_period(&mut sum);
-        assert!(metrics.program_duck_active());
-
-        run_tts_client_payload(
-            b"PROGRAM_DUCK_OFF\nCLOSE\n",
-            &tx,
-            &flush_tx,
-            &epoch,
-            &metrics,
-        );
-        assert!(!mixer.prepare_period());
-        assert!(!metrics.program_duck_active());
+        h.run_client(b"PROGRAM_DUCK_OFF\nCLOSE\n");
+        assert!(!h.mixer.prepare_period());
+        assert!(!h.metrics.program_duck_active());
     }
 
     #[test]
     fn flush_sync_dead_client_exit_does_not_own_duck_release() {
-        let (tx, rx, flush_tx, flush_rx, metrics, epoch) = tts_channels(48_000);
-        let mut mixer = TtsMixer::new(TtsInput {
-            daemon: "fanin",
-            rx,
-            flush_rx,
-            metrics: metrics.clone(),
-            max_pending_frames: 48_000,
-            program_duck_db: -25.0,
-            cue_duck_db: -6.0,
-            assistant_loudness: AssistantLoudnessConfig::default(),
-            assistant_reference: None,
-            assistant_reference_tx: None,
-        });
-        let (mut client, handle) = spawn_test_tts_client(&tx, &flush_tx, &epoch, &metrics);
+        let mut h = Harness::new();
+        let (mut client, handle) = h.client();
 
         client.write_all(b"PROGRAM_DUCK_ON\n").unwrap();
-        client.flush().unwrap();
         let mut ducked = false;
         for _ in 0..50 {
-            if mixer.prepare_period() {
+            if h.mixer.prepare_period() {
                 ducked = true;
                 break;
             }
             thread::sleep(Duration::from_millis(10));
         }
         assert!(ducked, "PROGRAM_DUCK_ON did not reach mixer");
-        assert!(mixer.metrics.program_duck_active());
+        assert!(h.metrics.program_duck_active());
 
         client.write_all(b"FLUSH_SYNC\n").unwrap();
-        client.flush().unwrap();
         drop(client);
         for _ in 0..50 {
-            mixer.prepare_period();
+            h.mixer.prepare_period();
             if handle.is_finished() {
                 break;
             }
@@ -1992,184 +1530,80 @@ mod tests {
             "FLUSH_SYNC client handler did not exit"
         );
         handle.join().unwrap();
-        assert!(mixer.metrics.program_duck_active());
+        assert!(h.metrics.program_duck_active());
 
-        mixer.program_duck_idle_release_ttl = Duration::from_millis(1);
-        mixer.program_duck_last_refresh = Instant::now().checked_sub(Duration::from_secs(1));
-        assert!(!mixer.prepare_period());
-        assert!(!mixer.metrics.program_duck_active());
+        h.mixer.program_duck_idle_release_ttl = Duration::from_millis(1);
+        h.mixer.program_duck_last_refresh = Instant::now().checked_sub(Duration::from_secs(1));
+        assert!(!h.mixer.prepare_period());
+        assert!(!h.metrics.program_duck_active());
     }
 
     #[test]
     fn program_duck_audio_refresh_keeps_idle_ttl_alive() {
-        let (tx, rx, _flush_tx, flush_rx, metrics, _epoch) = tts_channels(48_000);
-        let mut mixer = TtsMixer::new(TtsInput {
-            daemon: "fanin",
-            rx,
-            flush_rx,
-            metrics: metrics.clone(),
-            max_pending_frames: 48_000,
-            program_duck_db: -25.0,
-            cue_duck_db: -6.0,
-            assistant_loudness: AssistantLoudnessConfig::default(),
-            assistant_reference: None,
-            assistant_reference_tx: None,
-        });
-        mixer.program_duck_idle_release_ttl = Duration::from_secs(60);
-        tx.send(QueuedTtsCommand {
-            epoch: 0,
-            command: TtsCommand::ProgramDuckOn,
-        })
-        .unwrap();
-        assert!(mixer.prepare_period());
-        mixer.program_duck_last_refresh = Instant::now().checked_sub(Duration::from_secs(120));
-        tx.send(QueuedTtsCommand {
-            epoch: 0,
-            command: TtsCommand::AudioWide(vec![1 << 16, 2 << 16, 3 << 16, 4 << 16]),
-        })
-        .unwrap();
+        let mut h = Harness::new();
+        h.mixer.program_duck_idle_release_ttl = Duration::from_secs(60);
+        h.send(TtsCommand::ProgramDuckOn);
+        assert!(h.mixer.prepare_period());
+        h.mixer.program_duck_last_refresh = Instant::now().checked_sub(Duration::from_secs(120));
+        h.audio(2);
 
-        let mut sum = [0i64; 4];
-        assert!(mixer.prepare_period());
-        mixer.mix_period(&mut sum);
-        assert!(mixer.prepare_period());
-        assert!(metrics.program_duck_active());
+        assert!(h.mixer.prepare_period());
+        h.mix(2);
+        assert!(h.mixer.prepare_period());
+        assert!(h.metrics.program_duck_active());
     }
 
     #[test]
     fn program_duck_idle_ttl_waits_for_zero_pending_frames() {
-        let (tx, rx, _flush_tx, flush_rx, metrics, _epoch) = tts_channels(48_000);
-        let mut mixer = TtsMixer::new(TtsInput {
-            daemon: "fanin",
-            rx,
-            flush_rx,
-            metrics: metrics.clone(),
-            max_pending_frames: 48_000,
-            program_duck_db: -25.0,
-            cue_duck_db: -6.0,
-            assistant_loudness: AssistantLoudnessConfig::default(),
-            assistant_reference: None,
-            assistant_reference_tx: None,
-        });
-        mixer.program_duck_idle_release_ttl = Duration::from_millis(1);
-        tx.send(QueuedTtsCommand {
-            epoch: 0,
-            command: TtsCommand::ProgramDuckOn,
-        })
-        .unwrap();
-        assert!(mixer.prepare_period());
-        tx.send(QueuedTtsCommand {
-            epoch: 0,
-            command: TtsCommand::AudioWide(vec![1 << 16, 2 << 16, 3 << 16, 4 << 16]),
-        })
-        .unwrap();
-        assert!(mixer.prepare_period());
-        assert_eq!(mixer.pending_frames(), 2);
-        mixer.program_duck_last_refresh = Instant::now().checked_sub(Duration::from_secs(1));
+        let mut h = Harness::new();
+        h.mixer.program_duck_idle_release_ttl = Duration::from_millis(1);
+        h.send(TtsCommand::ProgramDuckOn);
+        assert!(h.mixer.prepare_period());
+        h.audio(2);
+        assert!(h.mixer.prepare_period());
+        assert_eq!(h.mixer.pending_frames(), 2);
+        h.mixer.program_duck_last_refresh = Instant::now().checked_sub(Duration::from_secs(1));
 
-        assert!(mixer.prepare_period());
-        assert!(metrics.program_duck_active());
-        let mut sum = [0i64; 4];
-        mixer.mix_period(&mut sum);
-        assert_eq!(mixer.pending_frames(), 0);
-        assert!(!mixer.prepare_period());
-        assert!(!metrics.program_duck_active());
+        assert!(h.mixer.prepare_period());
+        assert!(h.metrics.program_duck_active());
+        h.mix(2);
+        assert_eq!(h.mixer.pending_frames(), 0);
+        assert!(!h.mixer.prepare_period());
+        assert!(!h.metrics.program_duck_active());
     }
 
     #[test]
     fn program_duck_auto_releases_after_idle_ttl_without_audio() {
-        let (tx, rx, _flush_tx, flush_rx, metrics, _epoch) = tts_channels(48_000);
-        let mut mixer = TtsMixer::new(TtsInput {
-            daemon: "fanin",
-            rx,
-            flush_rx,
-            metrics: metrics.clone(),
-            max_pending_frames: 48_000,
-            program_duck_db: -25.0,
-            cue_duck_db: -6.0,
-            assistant_loudness: AssistantLoudnessConfig::default(),
-            assistant_reference: None,
-            assistant_reference_tx: None,
-        });
-        mixer.program_duck_idle_release_ttl = Duration::from_millis(1);
-        tx.send(QueuedTtsCommand {
-            epoch: 0,
-            command: TtsCommand::ProgramDuckOn,
-        })
-        .unwrap();
+        let mut h = Harness::new();
+        h.mixer.program_duck_idle_release_ttl = Duration::from_millis(1);
+        h.send(TtsCommand::ProgramDuckOn);
 
-        assert!(mixer.prepare_period());
-        mixer.program_duck_last_refresh = Instant::now().checked_sub(Duration::from_secs(1));
-        assert!(!mixer.prepare_period());
-        assert!(!metrics.program_duck_active());
+        assert!(h.mixer.prepare_period());
+        h.mixer.program_duck_last_refresh = Instant::now().checked_sub(Duration::from_secs(1));
+        assert!(!h.mixer.prepare_period());
+        assert!(!h.metrics.program_duck_active());
     }
 
     #[test]
     fn program_duck_restore_survives_audio_epoch_flush() {
-        let (tx, rx, flush_tx, flush_rx, metrics, _epoch) = tts_channels(48_000);
-        let mut mixer = TtsMixer::new(TtsInput {
-            daemon: "fanin",
-            rx,
-            flush_rx,
-            metrics,
-            max_pending_frames: 48_000,
-            program_duck_db: -25.0,
-            cue_duck_db: -6.0,
-            assistant_loudness: AssistantLoudnessConfig::default(),
-            assistant_reference: None,
-            assistant_reference_tx: None,
-        });
-        tx.send(QueuedTtsCommand {
-            epoch: 0,
-            command: TtsCommand::ProgramDuckOn,
-        })
-        .unwrap();
-        assert!(mixer.prepare_period());
-        flush_tx
-            .send(QueuedFlush {
-                epoch: 1,
-                ack: None,
-            })
-            .unwrap();
-        tx.send(QueuedTtsCommand {
-            epoch: 0,
-            command: TtsCommand::ProgramDuckOff,
-        })
-        .unwrap();
+        let mut h = Harness::new();
+        h.send(TtsCommand::ProgramDuckOn);
+        assert!(h.mixer.prepare_period());
+        h.send(TtsCommand::ProgramDuckOff);
+        h.flush();
 
-        assert!(!mixer.prepare_period());
+        assert!(!h.mixer.prepare_period());
     }
 
     #[test]
     fn stale_program_duck_on_does_not_relatch_after_flush() {
         capture_logs();
-        let (tx, rx, flush_tx, flush_rx, metrics, _epoch) = tts_channels(48_000);
-        let mut mixer = TtsMixer::new(TtsInput {
-            daemon: "fanin",
-            rx,
-            flush_rx,
-            metrics: metrics.clone(),
-            max_pending_frames: 48_000,
-            program_duck_db: -25.0,
-            cue_duck_db: -6.0,
-            assistant_loudness: AssistantLoudnessConfig::default(),
-            assistant_reference: None,
-            assistant_reference_tx: None,
-        });
-        flush_tx
-            .send(QueuedFlush {
-                epoch: 1,
-                ack: None,
-            })
-            .unwrap();
-        tx.send(QueuedTtsCommand {
-            epoch: 0,
-            command: TtsCommand::ProgramDuckOn,
-        })
-        .unwrap();
+        let mut h = Harness::new();
+        h.send(TtsCommand::ProgramDuckOn);
+        h.flush();
 
-        assert!(!mixer.prepare_period());
-        assert_eq!(metrics.stale_commands_dropped(), 1);
+        assert!(!h.mixer.prepare_period());
+        assert_eq!(h.metrics.stale_commands_dropped(), 1);
         assert!(captured_logs().iter().any(|line| {
             line.contains("event=fanin.tts_command_dropped reason=stale_epoch")
                 && line.contains("command=program_duck_on")
@@ -2179,33 +1613,12 @@ mod tests {
     #[test]
     fn stale_audio_drop_is_counted_without_per_command_warn() {
         capture_logs();
-        let (tx, rx, flush_tx, flush_rx, metrics, _epoch) = tts_channels(48_000);
-        let mut mixer = TtsMixer::new(TtsInput {
-            daemon: "fanin",
-            rx,
-            flush_rx,
-            metrics: metrics.clone(),
-            max_pending_frames: 48_000,
-            program_duck_db: -25.0,
-            cue_duck_db: -6.0,
-            assistant_loudness: AssistantLoudnessConfig::default(),
-            assistant_reference: None,
-            assistant_reference_tx: None,
-        });
-        flush_tx
-            .send(QueuedFlush {
-                epoch: 1,
-                ack: None,
-            })
-            .unwrap();
-        tx.send(QueuedTtsCommand {
-            epoch: 0,
-            command: TtsCommand::AudioWide(vec![1 << 16, 2 << 16, 3 << 16, 4 << 16]),
-        })
-        .unwrap();
+        let mut h = Harness::new();
+        h.audio(2);
+        h.flush();
 
-        assert!(!mixer.prepare_period());
-        assert_eq!(metrics.stale_commands_dropped(), 1);
+        assert!(!h.mixer.prepare_period());
+        assert_eq!(h.metrics.stale_commands_dropped(), 1);
         assert!(!captured_logs().iter().any(|line| {
             line.contains("event=fanin.tts_command_dropped reason=stale_epoch")
                 && line.contains("command=audio")
@@ -2214,106 +1627,46 @@ mod tests {
 
     #[test]
     fn stale_content_meter_resume_survives_flush() {
-        let (tx, rx, flush_tx, flush_rx, metrics, _epoch) = tts_channels(48_000);
-        let mut mixer = TtsMixer::new(TtsInput {
-            daemon: "fanin",
-            rx,
-            flush_rx,
-            metrics,
-            max_pending_frames: 48_000,
-            program_duck_db: -25.0,
-            cue_duck_db: -6.0,
-            assistant_loudness: AssistantLoudnessConfig::default(),
-            assistant_reference: None,
-            assistant_reference_tx: None,
-        });
-        tx.send(QueuedTtsCommand {
-            epoch: 0,
-            command: TtsCommand::ContentMeterPause,
-        })
-        .unwrap();
-        let _ = mixer.prepare_period();
-        assert!(mixer.content_meter_paused);
+        let mut h = Harness::new();
+        h.send(TtsCommand::ContentMeterPause);
+        h.mixer.prepare_period();
+        assert!(h.mixer.content_meter_paused);
 
-        flush_tx
-            .send(QueuedFlush {
-                epoch: 1,
-                ack: None,
-            })
-            .unwrap();
-        tx.send(QueuedTtsCommand {
-            epoch: 0,
-            command: TtsCommand::ContentMeterResume,
-        })
-        .unwrap();
+        h.send(TtsCommand::ContentMeterResume);
+        h.flush();
 
-        let _ = mixer.prepare_period();
-        assert!(!mixer.content_meter_paused);
-    }
-
-    fn assistant_mixer() -> (
-        SyncSender<QueuedTtsCommand>,
-        SyncSender<QueuedFlush>,
-        TtsMixer,
-    ) {
-        let (tx, rx, flush_tx, flush_rx, metrics, _epoch) = tts_channels(48_000);
-        let mixer = TtsMixer::new(TtsInput {
-            daemon: "fanin",
-            rx,
-            flush_rx,
-            metrics,
-            max_pending_frames: 48_000,
-            program_duck_db: -25.0,
-            cue_duck_db: -6.0,
-            assistant_loudness: AssistantLoudnessConfig::default(),
-            assistant_reference: None,
-            assistant_reference_tx: None,
-        });
-        (tx, flush_tx, mixer)
+        h.mixer.prepare_period();
+        assert!(!h.mixer.content_meter_paused);
     }
 
     #[test]
     fn the_assistant_lane_is_byte_identical_to_its_committed_golden() {
         const GOLDEN: i64 = 92_572_051;
-        let (tx, flush_tx, mut mixer) = assistant_mixer();
-        tx.send(QueuedTtsCommand {
-            epoch: 0,
-            command: TtsCommand::AudioWide(vec![
-                10_000 << 16,
-                -10_000 << 16,
-                10_000 << 16,
-                -10_000 << 16,
-            ]),
-        })
-        .unwrap();
-        let mut sum = vec![0i64; 4];
-        assert!(mixer.prepare_period());
-        mixer.mix_period(&mut sum);
+        let mut h = Harness::new();
+        h.send(TtsCommand::AudioWide(vec![
+            10_000 << 16,
+            -10_000 << 16,
+            10_000 << 16,
+            -10_000 << 16,
+        ]));
+        assert!(h.mixer.prepare_period());
+        let sum = h.mix(2);
         assert_eq!(sum, vec![GOLDEN, -GOLDEN, GOLDEN, -GOLDEN]);
         // Shows where the literal comes from; the assertion above does not depend on
         // this primitive.
         assert_eq!(
             sum[0],
-            apply_gain(
-                jasper_pcm::widen_i16_to_i32(10_000),
-                gain_db_to_linear(-17.0),
-            ) as i64,
+            apply_gain(widen_i16_to_i32(10_000), gain_db_to_linear(-17.0)) as i64,
         );
-        drop(flush_tx);
     }
 
     #[test]
     fn a_sub_16_bit_assistant_sample_reaches_the_sum() {
         const QUARTER_LSB: i32 = 0x0000_4000;
-        let (tx, flush_tx, mut mixer) = assistant_mixer();
-        tx.send(QueuedTtsCommand {
-            epoch: 0,
-            command: TtsCommand::AudioWide(vec![QUARTER_LSB, -QUARTER_LSB]),
-        })
-        .unwrap();
-        let mut sum = vec![0i64; 2];
-        assert!(mixer.prepare_period());
-        mixer.mix_period(&mut sum);
+        let mut h = Harness::new();
+        h.send(TtsCommand::AudioWide(vec![QUARTER_LSB, -QUARTER_LSB]));
+        assert!(h.mixer.prepare_period());
+        let sum = h.mix(1);
 
         let gain = gain_db_to_linear(-17.0);
         assert_eq!(sum[0], apply_gain(QUARTER_LSB, gain) as i64);
@@ -2328,273 +1681,189 @@ mod tests {
             0,
             "a quarter step is not on the S16 grid",
         );
-        drop(flush_tx);
     }
 
     #[test]
     fn a_wide_payload_is_accounted_as_audio_by_the_pending_budget() {
-        let (tx, rx, flush_tx, flush_rx, metrics, _epoch) = tts_channels(48_000);
-        let mut mixer = TtsMixer::new(TtsInput {
-            daemon: "fanin",
-            rx,
-            flush_rx,
-            metrics: metrics.clone(),
-            // Two frames of budget; a four-frame payload must be dropped.
-            max_pending_frames: 2,
-            program_duck_db: -25.0,
-            cue_duck_db: -6.0,
-            assistant_loudness: AssistantLoudnessConfig::default(),
-            assistant_reference: None,
-            assistant_reference_tx: None,
-        });
-        tx.send(QueuedTtsCommand {
-            epoch: 0,
-            command: TtsCommand::AudioWide(vec![1_000; 4 * (CHANNELS as usize)]),
-        })
-        .unwrap();
-        mixer.prepare_period();
+        // Two frames of budget; a four-frame payload must be dropped.
+        let mut h = Harness::build(2, None, None);
+        h.audio(4);
+        h.mixer.prepare_period();
         assert_eq!(
-            metrics.counters.dropped_audio_frames(),
+            h.metrics.counters.dropped_audio_frames(),
             4,
             "an over-budget wide payload must be dropped and counted, not queued",
         );
-        drop(flush_tx);
-    }
-
-    fn starvation_mixer() -> (
-        SyncSender<QueuedTtsCommand>,
-        SyncSender<QueuedFlush>,
-        TtsMixer,
-        TtsMetrics,
-    ) {
-        let (tx, rx, flush_tx, flush_rx, metrics, _epoch) = tts_channels(48_000);
-        let probe = metrics.clone();
-        let mixer = TtsMixer::new(TtsInput {
-            daemon: "fanin",
-            rx,
-            flush_rx,
-            metrics,
-            max_pending_frames: 48_000,
-            program_duck_db: -24.0,
-            cue_duck_db: -6.0,
-            assistant_loudness: AssistantLoudnessConfig::default(),
-            assistant_reference: None,
-            assistant_reference_tx: None,
-        });
-        (tx, flush_tx, mixer, probe)
-    }
-
-    fn send_assistant_segment_start(tx: &SyncSender<QueuedTtsCommand>) {
-        tx.send(QueuedTtsCommand {
-            epoch: 0,
-            command: TtsCommand::SegmentStart {
-                kind: SegmentKind::Assistant,
-                provider_item_id: None,
-                profile: None,
-            },
-        })
-        .unwrap();
-    }
-
-    fn send_audio_frames(tx: &SyncSender<QueuedTtsCommand>, frames: usize) {
-        tx.send(QueuedTtsCommand {
-            epoch: 0,
-            command: TtsCommand::AudioWide(vec![1_000 << 16; frames * CHANNELS as usize]),
-        })
-        .unwrap();
-    }
-
-    fn mix_one_period(mixer: &mut TtsMixer, frames: usize) {
-        let mut sum = vec![0i64; frames * CHANNELS as usize];
-        mixer.prepare_period();
-        mixer.mix_period(&mut sum);
     }
 
     #[test]
     fn starved_run_is_recorded_when_audio_resumes_inside_the_segment() {
         for close_mode in [0, 1, 2] {
-            let (tx, _flush_tx, mut mixer, probe) = starvation_mixer();
-            send_assistant_segment_start(&tx);
-            send_audio_frames(&tx, 2);
-            mix_one_period(&mut mixer, 2);
-            mix_one_period(&mut mixer, 2);
-            mix_one_period(&mut mixer, 2);
-            assert_eq!(probe.starved_runs(), 0);
+            let mut h = Harness::new();
+            h.start(SegmentKind::Assistant);
+            h.audio(2);
+            h.period(2);
+            h.period(2);
+            h.period(2);
+            assert_eq!(h.metrics.starved_runs(), 0);
 
-            send_audio_frames(&tx, 2);
+            h.audio(2);
             if close_mode > 0 {
-                tx.send(QueuedTtsCommand {
-                    epoch: 0,
-                    command: TtsCommand::SegmentEnd,
-                })
-                .unwrap();
+                h.send(TtsCommand::SegmentEnd);
             }
             if close_mode == 2 {
-                send_assistant_segment_start(&tx);
-                send_audio_frames(&tx, 2);
+                h.start(SegmentKind::Assistant);
+                h.audio(2);
             }
-            mix_one_period(&mut mixer, if close_mode == 2 { 4 } else { 2 });
-            assert_eq!(probe.starved_runs(), 1, "close_mode={close_mode}");
-            assert_eq!(probe.starved_frames(), 4);
-            assert_eq!(probe.starved_max_run_frames(), 4);
+            h.period(if close_mode == 2 { 4 } else { 2 });
+            assert_eq!(h.metrics.starved_runs(), 1, "close_mode={close_mode}");
+            assert_eq!(h.metrics.starved_frames(), 4);
+            assert_eq!(h.metrics.starved_max_run_frames(), 4);
         }
     }
 
     #[test]
     fn partial_period_gaps_count_once() {
-        let (tx, _flush_tx, mut mixer, probe) = starvation_mixer();
-        send_assistant_segment_start(&tx);
-        send_audio_frames(&tx, 120);
-        mix_one_period(&mut mixer, 240);
-        mix_one_period(&mut mixer, 240);
-        mix_one_period(&mut mixer, 240);
-        assert_eq!(probe.starved_runs(), 0);
+        let mut h = Harness::new();
+        h.start(SegmentKind::Assistant);
+        h.audio(120);
+        h.period(240);
+        h.period(240);
+        h.period(240);
+        assert_eq!(h.metrics.starved_runs(), 0);
 
-        send_audio_frames(&tx, 120);
-        mix_one_period(&mut mixer, 240);
-        assert_eq!(probe.starved_runs(), 1);
-        assert_eq!(probe.starved_frames(), 600);
+        h.audio(120);
+        h.period(240);
+        assert_eq!(h.metrics.starved_runs(), 1);
+        assert_eq!(h.metrics.starved_frames(), 600);
 
-        mix_one_period(&mut mixer, 240);
-        assert_eq!(probe.starved_runs(), 1);
-        send_audio_frames(&tx, 240);
-        mix_one_period(&mut mixer, 240);
-        assert_eq!(probe.starved_runs(), 2);
-        assert_eq!(probe.starved_frames(), 960);
-        assert_eq!(probe.starved_max_run_frames(), 600);
+        h.period(240);
+        assert_eq!(h.metrics.starved_runs(), 1);
+        h.audio(240);
+        h.period(240);
+        assert_eq!(h.metrics.starved_runs(), 2);
+        assert_eq!(h.metrics.starved_frames(), 960);
+        assert_eq!(h.metrics.starved_max_run_frames(), 600);
     }
 
     #[test]
     fn micro_gaps_and_a_long_dropout_keep_distinct_counts_and_durations() {
         for (gap_frames, runs) in [(1, 200), (4_800, 1)] {
-            let (tx, _flush_tx, mut mixer, probe) = starvation_mixer();
-            send_assistant_segment_start(&tx);
+            let mut h = Harness::new();
+            h.start(SegmentKind::Assistant);
             for _ in 0..runs {
-                send_audio_frames(&tx, 239);
-                mix_one_period(&mut mixer, 239 + gap_frames);
+                h.audio(239);
+                h.period(239 + gap_frames);
             }
-            send_audio_frames(&tx, 240);
-            mix_one_period(&mut mixer, 240);
-            assert_eq!(probe.starved_runs(), runs);
-            assert_eq!(probe.starved_frames(), gap_frames as u64 * runs);
-            assert_eq!(probe.starved_max_run_frames(), gap_frames as u64);
-            assert_eq!(probe.starved_long_runs(), 0);
-            assert_eq!(probe.boundary_gap_runs(), 0);
+            h.audio(240);
+            h.period(240);
+            assert_eq!(h.metrics.starved_runs(), runs);
+            assert_eq!(h.metrics.starved_frames(), gap_frames as u64 * runs);
+            assert_eq!(h.metrics.starved_max_run_frames(), gap_frames as u64);
+            assert_eq!(h.metrics.starved_long_runs(), 0);
+            assert_eq!(h.metrics.boundary_gap_runs(), 0);
         }
     }
 
     #[test]
     fn run_ended_by_segment_end_is_the_tail_not_a_dropout() {
-        let (tx, flush_tx, mut mixer, probe) = starvation_mixer();
-        send_assistant_segment_start(&tx);
-        send_audio_frames(&tx, 2);
-        mix_one_period(&mut mixer, 2);
+        let mut h = Harness::new();
+        h.start(SegmentKind::Assistant);
+        h.audio(2);
+        h.period(2);
 
-        mix_one_period(&mut mixer, 2);
-        tx.send(QueuedTtsCommand {
-            epoch: 0,
-            command: TtsCommand::SegmentEnd,
-        })
-        .unwrap();
-        mix_one_period(&mut mixer, 2);
+        h.period(2);
+        h.send(TtsCommand::SegmentEnd);
+        h.period(2);
 
-        assert_eq!(probe.starved_runs(), 0);
-        assert_eq!(probe.starved_frames(), 0);
-        assert_eq!(probe.boundary_gap_runs(), 0);
-        drop(flush_tx);
+        assert_eq!(h.metrics.starved_runs(), 0);
+        assert_eq!(h.metrics.starved_frames(), 0);
+        assert_eq!(h.metrics.boundary_gap_runs(), 0);
     }
 
     #[test]
     fn long_starvation_is_counted_separately() {
-        let (tx, flush_tx, mut mixer, probe) = starvation_mixer();
-        send_assistant_segment_start(&tx);
-        send_audio_frames(&tx, 2);
-        mix_one_period(&mut mixer, 2);
+        let mut h = Harness::new();
+        h.start(SegmentKind::Assistant);
+        h.audio(2);
+        h.period(2);
 
         let dropout_max_frames = (STARVED_DROPOUT_MAX_MS * SAMPLE_RATE as u64) / 1_000;
         let mut starved_frames = 0;
         while starved_frames <= dropout_max_frames {
-            mix_one_period(&mut mixer, 480);
+            h.period(480);
             starved_frames += 480;
         }
 
-        send_audio_frames(&tx, 480);
-        mix_one_period(&mut mixer, 480);
-        assert_eq!(probe.starved_runs(), 0);
-        assert_eq!(probe.starved_frames(), 0);
-        assert_eq!(probe.starved_long_runs(), 1, "but still counted");
-        assert!(probe.starved_long_frames() > 0, "with its duration kept");
-        drop(flush_tx);
+        h.audio(480);
+        h.period(480);
+        assert_eq!(h.metrics.starved_runs(), 0);
+        assert_eq!(h.metrics.starved_frames(), 0);
+        assert_eq!(h.metrics.starved_long_runs(), 1, "but still counted");
+        assert!(
+            h.metrics.starved_long_frames() > 0,
+            "with its duration kept"
+        );
     }
 
     #[test]
     fn waiting_for_a_segments_opening_chunk_is_not_a_dropout() {
-        let (tx, flush_tx, mut mixer, probe) = starvation_mixer();
+        let mut h = Harness::new();
         // SEGMENT_START opens the segment before any audio exists, so this silence is
         // the wait for the utterance to begin.
-        send_assistant_segment_start(&tx);
-        mix_one_period(&mut mixer, 2);
-        mix_one_period(&mut mixer, 2);
+        h.start(SegmentKind::Assistant);
+        h.period(2);
+        h.period(2);
 
-        send_audio_frames(&tx, 2);
-        mix_one_period(&mut mixer, 2);
-        assert_eq!(probe.starved_runs(), 0);
-        assert_eq!(probe.starved_frames(), 0);
-        assert_eq!(probe.starved_long_runs(), 0);
-        drop(flush_tx);
+        h.audio(2);
+        h.period(2);
+        assert_eq!(h.metrics.starved_runs(), 0);
+        assert_eq!(h.metrics.starved_frames(), 0);
+        assert_eq!(h.metrics.starved_long_runs(), 0);
     }
 
     #[test]
     fn boundary_gaps_preserve_duration_without_becoming_same_segment_dropouts() {
         for boundary_period in [0, 4, 8] {
-            let (tx, _flush_tx, mut mixer, probe) = starvation_mixer();
-            send_assistant_segment_start(&tx);
-            send_audio_frames(&tx, 480);
-            mix_one_period(&mut mixer, 480);
+            let mut h = Harness::new();
+            h.start(SegmentKind::Assistant);
+            h.audio(480);
+            h.period(480);
             for period in 0..=8 {
                 if period == boundary_period {
-                    tx.send(QueuedTtsCommand {
-                        epoch: 0,
-                        command: TtsCommand::SegmentEnd,
-                    })
-                    .unwrap();
-                    send_assistant_segment_start(&tx);
+                    h.send(TtsCommand::SegmentEnd);
+                    h.start(SegmentKind::Assistant);
                 }
-                assert_eq!(probe.boundary_gap_runs(), 0);
+                assert_eq!(h.metrics.boundary_gap_runs(), 0);
                 if period == 8 {
-                    send_audio_frames(&tx, 480);
+                    h.audio(480);
                 }
-                mix_one_period(&mut mixer, 480);
+                h.period(480);
             }
-            assert_eq!(probe.starved_runs(), 0);
-            assert_eq!(probe.starved_frames(), 0);
-            assert_eq!(probe.starved_long_runs(), 0);
-            assert_eq!(probe.boundary_gap_runs(), 1);
-            assert_eq!(probe.boundary_gap_frames(), 3_840);
+            assert_eq!(h.metrics.starved_runs(), 0);
+            assert_eq!(h.metrics.starved_frames(), 0);
+            assert_eq!(h.metrics.starved_long_runs(), 0);
+            assert_eq!(h.metrics.boundary_gap_runs(), 1);
+            assert_eq!(h.metrics.boundary_gap_frames(), 3_840);
         }
     }
 
     #[test]
     fn a_flush_discards_the_open_run_rather_than_charging_it() {
-        let (tx, flush_tx, mut mixer, probe) = starvation_mixer();
-        send_assistant_segment_start(&tx);
-        send_audio_frames(&tx, 2);
-        mix_one_period(&mut mixer, 2);
-        mix_one_period(&mut mixer, 2);
+        let mut h = Harness::new();
+        h.start(SegmentKind::Assistant);
+        h.audio(2);
+        h.period(2);
+        h.period(2);
 
-        tx.send(QueuedTtsCommand {
-            epoch: 0,
-            command: TtsCommand::FlushSync,
-        })
-        .unwrap();
-        mix_one_period(&mut mixer, 2);
+        h.send(TtsCommand::FlushSync);
+        h.period(2);
 
-        send_assistant_segment_start(&tx);
-        send_audio_frames(&tx, 2);
-        mix_one_period(&mut mixer, 2);
-        assert_eq!(probe.starved_runs(), 0);
-        assert_eq!(probe.starved_frames(), 0);
-        assert_eq!(probe.boundary_gap_runs(), 0);
-        drop(flush_tx);
+        h.start(SegmentKind::Assistant);
+        h.audio(2);
+        h.period(2);
+        assert_eq!(h.metrics.starved_runs(), 0);
+        assert_eq!(h.metrics.starved_frames(), 0);
+        assert_eq!(h.metrics.boundary_gap_runs(), 0);
     }
 }
