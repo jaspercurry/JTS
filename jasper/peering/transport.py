@@ -52,9 +52,9 @@ def encode_wake(epoch: str, report: WakeReport, ts_ns: int) -> bytes:
     return _envelope(
         "WAKE", report.peer_id, ts_ns,
         epoch=epoch,
-        score=round(report.score, 4),
-        snr_db=round(report.snr_db, 2) if report.snr_db is not None else None,
-        rms_dbfs=round(report.rms_dbfs, 2) if report.rms_dbfs is not None else None,
+        score=report.score,
+        snr_db=report.snr_db,
+        rms_dbfs=report.rms_dbfs,
         primary=int(bool(report.primary)),
         can_serve=int(bool(report.can_serve)),
     )
