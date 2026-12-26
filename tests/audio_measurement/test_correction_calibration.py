@@ -752,6 +752,7 @@ def test_no_repo_caller_leaves_the_calibration_sign_convention_implicit():
         repo / "tests" / "_flat_lin_corpus.py",
         repo / "tests" / "audio_measurement" / "test_audio_measurement_program_analysis.py",
     ]
+    parsers = ("parse_calibration_text", "store_calibration")
     # function name -> why a bare call is allowed from it.
     sign_agnostic = {
         "_looks_like_calibration": "validity probe; discards the numbers",
@@ -759,7 +760,10 @@ def test_no_repo_caller_leaves_the_calibration_sign_convention_implicit():
 
     offenders: list[str] = []
     for path in sources:
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+        text = path.read_text(encoding="utf-8")
+        if not any(name in text for name in parsers):
+            continue
+        tree = ast.parse(text)
         for node in ast.walk(tree):
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
@@ -774,7 +778,7 @@ def test_no_repo_caller_leaves_the_calibration_sign_convention_implicit():
                     else func.attr if isinstance(func, ast.Attribute)
                     else ""
                 )
-                if name not in ("parse_calibration_text", "store_calibration"):
+                if name not in parsers:
                     continue
                 if any(kw.arg == "sign_convention" for kw in call.keywords):
                     continue

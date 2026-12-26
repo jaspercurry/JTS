@@ -28,6 +28,7 @@ _SUBPROCESS_POPEN_FUNC = "subprocess.Popen"
 _ASYNCIO_CONNECT_FUNCS = frozenset({
     "asyncio.open_unix_connection", "asyncio.open_connection",
 })
+_TRACKED_FUNCS = _SUBPROCESS_BLOCKING_FUNCS | _ASYNCIO_CONNECT_FUNCS | {_SUBPROCESS_POPEN_FUNC}
 _ASYNCIO_TIMEOUT_FUNC = "asyncio.timeout"
 _ASYNCIO_WAIT_FOR_FUNC = "asyncio.wait_for"
 
@@ -158,7 +159,10 @@ def scan_tree_markers(root: Path) -> tuple[dict[str, str], dict[str, str]]:
     stale: dict[str, str] = {}
     for path in sorted(root.rglob("*.py")):
         rel = path.relative_to(ROOT).as_posix()
-        found_missing, found_stale = scan_markers(path.read_text(encoding="utf-8"))
+        source = path.read_text(encoding="utf-8")
+        if not any(name in source for name in _TRACKED_FUNCS):
+            continue
+        found_missing, found_stale = scan_markers(source)
         missing.update({f"{rel}:{ln}": dotted for ln, dotted in found_missing})
         stale.update({f"{rel}:{ln}": dotted for ln, dotted in found_stale})
     return missing, stale

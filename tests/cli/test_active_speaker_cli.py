@@ -18,7 +18,10 @@ def test_persisted_candidate_source_is_owned_only_by_safe_graph_host() -> None:
     owners: set[tuple[str, str]] = set()
 
     for path in (repo / "jasper").rglob("*.py"):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+        text = path.read_text(encoding="utf-8")
+        if "classify_bass_extension_graph" not in text:
+            continue
+        tree = ast.parse(text)
         functions = [
             node
             for node in ast.walk(tree)

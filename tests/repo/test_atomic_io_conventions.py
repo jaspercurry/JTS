@@ -26,6 +26,9 @@ _ALLOWLIST = {
 }
 
 
+_TEMPFILE_CALLS = ("mkstemp", "NamedTemporaryFile")
+
+
 def _calls_tempfile_and_rename(tree: ast.AST) -> bool:
     has_tmp = has_rename = False
     for node in ast.walk(tree):
@@ -35,7 +38,7 @@ def _calls_tempfile_and_rename(tree: ast.AST) -> bool:
         name = func.attr if isinstance(func, ast.Attribute) else (
             func.id if isinstance(func, ast.Name) else None
         )
-        if name in ("mkstemp", "NamedTemporaryFile"):
+        if name in _TEMPFILE_CALLS:
             has_tmp = True
         if isinstance(func, ast.Attribute) and func.attr in ("replace", "rename"):
             is_os_call = isinstance(func.value, ast.Name) and func.value.id == "os"
@@ -55,7 +58,8 @@ def test_no_new_hand_rolled_atomic_writers():
         rel = path.relative_to(_REPO).as_posix()
         if rel == "jasper/platform/atomic_io.py":
             continue  # the canonical implementation itself
-        if _calls_tempfile_and_rename(ast.parse(path.read_text())):
+        text = path.read_text()
+        if any(name in text for name in _TEMPFILE_CALLS) and _calls_tempfile_and_rename(ast.parse(text)):
             offenders.add(rel)
 
     new = offenders - _ALLOWLIST

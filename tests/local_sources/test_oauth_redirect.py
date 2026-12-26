@@ -76,7 +76,10 @@ def _docstring_nodes(tree: ast.AST) -> set[ast.Constant]:
 def string_constants_by_module() -> dict[str, list[str]]:
     by_module: dict[str, list[str]] = {}
     for path in sorted((REPO_ROOT / "jasper").rglob("*.py")):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+        text = path.read_text(encoding="utf-8")
+        if "oauth-callback" not in text:
+            continue
+        tree = ast.parse(text)
         docstrings = _docstring_nodes(tree)
         by_module[path.relative_to(REPO_ROOT).as_posix()] = [
             node.value

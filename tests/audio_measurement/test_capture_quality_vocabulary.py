@@ -66,11 +66,10 @@ def test_no_module_redeclares_a_canonical_word_set() -> None:
         rel = path.relative_to(_REPO).as_posix()
         if rel == owner:
             continue
-        try:
-            tree = ast.parse(path.read_text())
-        except (SyntaxError, UnicodeDecodeError):  # pragma: no cover
+        text = path.read_text()
+        if "Literal" not in text:
             continue
-        for words in _literal_word_sets(tree):
+        for words in _literal_word_sets(ast.parse(text)):
             for canonical_name, canonical in _CANONICAL_SETS.items():
                 if words == canonical:
                     offenders.setdefault(rel, []).append(canonical_name)

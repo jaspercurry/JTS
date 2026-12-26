@@ -12,10 +12,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 PKG = ROOT / "jasper"
+_PROVIDER_KEY = "JASPER_VOICE_PROVIDER"
 
 
 def _is_provider_key(node: ast.AST) -> bool:
-    return isinstance(node, ast.Constant) and node.value == "JASPER_VOICE_PROVIDER"
+    return isinstance(node, ast.Constant) and node.value == _PROVIDER_KEY
 
 
 def _is_process_environment(node: ast.AST) -> bool:
@@ -78,9 +79,10 @@ class _ProviderReadVisitor(ast.NodeVisitor):
 
 
 def _direct_process_env_reads(path: Path) -> list[tuple[str, int]]:
-    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     visitor = _ProviderReadVisitor()
-    visitor.visit(tree)
+    text = path.read_text(encoding="utf-8")
+    if _PROVIDER_KEY in text:
+        visitor.visit(ast.parse(text, filename=str(path)))
     return visitor.reads
 
 

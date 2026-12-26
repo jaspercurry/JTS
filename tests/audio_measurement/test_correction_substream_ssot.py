@@ -28,6 +28,8 @@ def _literal_occurrences(path: Path) -> list[tuple[int, str]]:
     literal, as (line number, source line) pairs.
     """
     source = path.read_text(encoding="utf-8")
+    if CORRECTION_SUBSTREAM not in source:
+        return []
     tree = ast.parse(source, filename=str(path))
     lines = source.splitlines()
     return [

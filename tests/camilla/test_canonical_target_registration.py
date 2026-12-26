@@ -120,7 +120,10 @@ def test_graph_swap_call_sites_stay_in_known_modules() -> None:
     """A swap in a new module needs a decision about which daemon hosts it."""
     found = set()
     for path in sorted((_REPO / "jasper").rglob("*.py")):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+        text = path.read_text(encoding="utf-8")
+        if not any(name in text for name in _MUTATORS):
+            continue
+        tree = ast.parse(text)
         for node in ast.walk(tree):
             if (
                 isinstance(node, ast.Call)

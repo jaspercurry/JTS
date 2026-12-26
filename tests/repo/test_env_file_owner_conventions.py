@@ -46,7 +46,10 @@ def test_every_owner_aware_env_writer_names_itself():
         rel = path.relative_to(_REPO).as_posix()
         if rel in ("jasper/platform/env_file.py", "jasper/platform/atomic_io.py"):
             continue  # the implementations themselves, not callers
-        missing = _missing_owner_calls(ast.parse(path.read_text()))
+        text = path.read_text()
+        if not any(name in text for name in _OWNER_AWARE_WRITERS):
+            continue
+        missing = _missing_owner_calls(ast.parse(text))
         if missing:
             offenders[rel] = missing
 

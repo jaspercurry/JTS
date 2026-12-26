@@ -145,7 +145,8 @@ def _rendered_events(arg: ast.expr, rel_path: str) -> list[_Event]:
 def _scan(path: Path) -> _Scan:
     rel_path = _rel(path)
     source = path.read_text(encoding="utf-8")
-    tree = ast.parse(source, filename=str(path))
+    # Each name looked for below holds this word.
+    tree = ast.parse(source if "event" in source else "", filename=str(path))
     violations: list[tuple[int, str]] = []
     events: list[_Event] = []
     emit_linenos: set[int] = set()

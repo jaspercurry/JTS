@@ -3135,7 +3135,10 @@ def test_every_boundary_call_site_canonicalizes_through_camilladsp() -> None:
     repo_root = Path(__file__).resolve().parents[3]
     call_sites: list[tuple[str, str]] = []
     for path in sorted((repo_root / "jasper").rglob("*.py")):
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        text = path.read_text(encoding="utf-8")
+        if "classify_active_bass_extension_graph" not in text:
+            continue
+        tree = ast.parse(text, filename=str(path))
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call):
                 continue

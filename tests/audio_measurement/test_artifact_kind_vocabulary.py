@@ -79,7 +79,10 @@ def _kind_literals_written_under(package: Path) -> dict[str, str]:
 
     found: dict[str, str] = {}
     for path in sorted(package.rglob("*.py")):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+        text = path.read_text(encoding="utf-8")
+        if not any(name in text for name in _KIND_WRITERS):
+            continue
+        tree = ast.parse(text)
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call):
                 continue
