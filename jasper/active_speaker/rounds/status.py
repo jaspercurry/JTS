@@ -21,7 +21,8 @@ from jasper.active_speaker.plan.programs import (
 )
 from jasper.active_speaker.plan.speaker_inputs import published_driver_caps
 from jasper.active_speaker.refusals import (
-    NEXT_CALLS, REASON_MEASURE_SPL_CALIBRATION_REQUIRED, REASON_SAVED_TUNE_UNAVAILABLE, SAVE_STARTING_TUNE, SETUP_CALLS,
+    CABINET_SET, NEXT_CALLS, REASON_MEASURE_SPL_CALIBRATION_REQUIRED, REASON_SAVED_TUNE_UNAVAILABLE, SAVE_STARTING_TUNE,
+    SETUP_CALLS, SetupCall,
 )
 from jasper.active_speaker.rounds.bank import RoundBankError, list_rounds, resolve_round
 from jasper.active_speaker.rounds.setup_steps import next_program_action
@@ -39,10 +40,10 @@ from jasper.active_speaker.tune.applied_identity import applied_identity
 from jasper.active_speaker.tune.bank import BankedCandidate, banked_candidates
 from jasper.active_speaker.tune.base import declared_layer_fingerprints, tuning_base
 from jasper.active_speaker.tune.notes import read_notes
-from jasper.active_speaker.tune.rear_recipe import REAR_BASIS_STALE, rear_basis_changes
-from jasper.active_speaker.tuning_calls import FIT_REAR, program_call, tune_call
+from jasper.active_speaker.tune.rear_recipe import DECLARED_INPUTS, REAR_BASIS_STALE, rear_basis_changes
+from jasper.active_speaker.tuning_calls import FIT_REAR, geometry_set_words, program_call, tune_call
 from jasper.audio_measurement.evidence_reasons import EvidenceUnavailable, evidence_code, unavailable
-from jasper.audio_measurement.geometry.rig import DECLARED_GEOMETRY_UNREADABLE, load_declared_geometry
+from jasper.audio_measurement.geometry.rig import DECLARED_GEOMETRY_UNREADABLE, PLACEMENT_FIELDS, load_declared_geometry
 from jasper.audio_measurement.mic.household import (
     household_mic_path, household_sensitivity, read_household_mic, resolved_household_mic,
 )
@@ -83,11 +84,11 @@ def _recent(session_dir: Path | None) -> tuple[list[Path], dict[str, Any] | None
         return [], unavailable(evidence_code(exc), str(exc))
 
 
-def _setup(*, detail: bool, gated: bool) -> tuple[dict[str, Any], list[dict[str, str]], list[dict[str, str]]]:
+def _setup(*, detail: bool, gated: bool, rear: bool) -> tuple[dict[str, Any], list[dict[str, str]], list[dict[str, str]]]:
     """The microphone's calibration and the declared geometry a run needs, then the setup calls for what is missing,
     each with what the person must give first. A geometry with no height or no distance bounds no gate, so it is
     ``none``: the cabinet's sizes alone do not place the microphone. No call asks for it when no run is ``gated``
-    (ADR-0400).
+    (ADR-0400). With a ``rear`` stage, that one call asks for the cabinet too, so the person measures one time.
     """
     found = resolved_household_mic()
     household = found[0] if found else read_household_mic(path=household_mic_path())
@@ -110,10 +111,15 @@ def _setup(*, detail: bool, gated: bool) -> tuple[dict[str, Any], list[dict[str,
         setup.update(mic_record=household.to_dict() if household else None,
                      calibration=found[1].public_metadata() if found else None,
                      geometry_facts=geometry.facts() if geometry else None)
+    asks = [SETUP_CALLS[code] for code in unplaced]
+    if rear and any(getattr(geometry, name, None) is None for name in DECLARED_INPUTS):
+        fields = [name for name in (*PLACEMENT_FIELDS, *DECLARED_INPUTS) if getattr(geometry, name, None) is None]
+        both = (CABINET_SET, *asks)
+        asks = [SetupCall(geometry_set_words(fields), "; ".join(one.why for one in both),
+                          "; ".join(str(one.person) for one in both))]
     mic_calls, geometry_calls = ([{
-        "call": program_call(*SETUP_CALLS[code].words, installed=True), "why": SETUP_CALLS[code].why,
-        **({"person": person} if (person := SETUP_CALLS[code].person) else {})} for code in codes]
-        for codes in (missing, unplaced))
+        "call": program_call(*ask.words, installed=True), "why": ask.why, **({"person": ask.person} if ask.person else {})}
+        for ask in one] for one in ([SETUP_CALLS[code] for code in missing], asks))
     return setup, mic_calls, geometry_calls
 
 
@@ -361,7 +367,7 @@ def speaker_status(*, detail: bool = False) -> dict[str, Any]:
     context_error = context_error or speaker.bank_error
     # Whether an unconfigured speaker takes gated runs is not known yet: a normal one never does.
     setup, mic, geometry = _setup(detail=detail, gated=PURPOSE_SPEAKER in speaker.programs
-                                  and speaker.topology != CONTRACT_UNCONFIGURED)
+                                  and speaker.topology != CONTRACT_UNCONFIGURED, rear=PURPOSE_REAR in speaker.programs)
     now = time.time()
     # A run lives in the daemon; a bundle still open on disk is a live run or one a restart cut, until no run could
     # still be held open.

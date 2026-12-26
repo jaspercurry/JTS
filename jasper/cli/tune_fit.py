@@ -96,7 +96,7 @@ from jasper.active_speaker.drivers.round_fit import (
     briefed_fit, corner_tunes, corners, design_clouds, few_position_boosts, kept_driver_takes,
     solved_trims, take_fit_terms,
 )
-from jasper.active_speaker.tuning_calls import TUNE
+from jasper.active_speaker.tuning_calls import TUNE, geometry_set_words
 from jasper.audio_measurement.response.band_ladders import BASS_BANDS_HZ
 from jasper.audio_measurement.evidence_reasons import (
     REASON_UNREADABLE, REASON_UNWRITABLE, EvidenceUnavailable, is_available,
@@ -112,7 +112,6 @@ from jasper.platform.atomic_io import atomic_write_json, read_json_mapping
 from ._refusal import (
     _ROUND_DIR_HELP, EXIT_REFUSED, EXIT_UNREADABLE, NextCall, answer, failed, help_from_rows, read_source_bytes, round_ref,
 )
-from .declare_geometry import set_words
 from .round_views._common import add_set_argument
 from .tune_document import (
     _BASE_HELP, _args_base, _bound_room_median, _document_evidence, _document_failure, _next, _on,
@@ -802,7 +801,7 @@ def _fit_rear(args: argparse.Namespace, raw_brief: Any) -> int:
         missing = recipe["detail"]["missing"]
         return failed(EXIT_REFUSED, recipe["reason"], f"declare {', '.join(missing)}: the recipe computes from them",
                       code=recipe["reason"], evidence=recipe["detail"],
-                      next_call=(set_words(missing), "declares the cabinet; set keeps every other stored field"))
+                      next_call=(geometry_set_words(missing), "declares the cabinet; set keeps every other stored field"))
     base = _args_base(args)
     basis = recipe["basis"]
     document = _fit_document(args, "rear", raw_brief or {}, {"rear_calibration": recipe})
