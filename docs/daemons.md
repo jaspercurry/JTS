@@ -70,7 +70,7 @@ Web pages listen on loopback only. nginx (`:80`, [`nginx-jasper.conf`](../deploy
 | [`jasper-web.socket`](../deploy/systemd/jasper-web.socket) | connect to 127.0.0.1:8772 | Starts jasper-web |
 
 Two slices hold memory limits for the audio and mic paths: [`jts-audio.slice`](../deploy/systemd/jts-audio.slice) and [`jts-mic.slice`](../deploy/systemd/jts-mic.slice).
-Drop-ins for third-party units live in `deploy/systemd/<unit>.d/`: `NetworkManager`, `bluealsa`, `bluealsa-aplay`, `bluetooth`, `nginx` and `ssh`.
+Drop-ins for third-party units live in `deploy/systemd/<unit>.d/`: `NetworkManager`, `bluealsa`, `bluealsa-aplay`, `bluetooth` and `ssh`.
 
 ## Restart classes
 
@@ -88,4 +88,4 @@ Drop-ins for third-party units live in `deploy/systemd/<unit>.d/`: `NetworkManag
 | [`bluealsa.service`](../deploy/systemd/bluealsa.service.d/jts-restart.conf) | `default` |
 | [`bluealsa-aplay.service`](../deploy/systemd/bluealsa-aplay.service.d/jts-restart.conf) | `default` |
 | [`jasper-usbmic-apply.service`](../deploy/systemd/jasper-usbmic-apply.service) | `default`; own `RestartSec`, `StartLimitIntervalSec`, `StartLimitBurst` |
-| [`nginx.service`](../deploy/systemd/nginx.service.d/jts-recovery.conf) | `default` |
+| [`nginx.service`](../deploy/systemd/nginx.service) | `default` |

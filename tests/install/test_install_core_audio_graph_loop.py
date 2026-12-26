@@ -957,10 +957,12 @@ def test_staging_faults_preserve_files_and_live_activation(tmp_path, profile, fa
     systemd = tmp_path / "systemd"
     retired = systemd / "jasper-wiim-remote-mic.service"
     link = systemd / "multi-user.target.wants/jasper-wiim-remote-mic.service"
-    stale = systemd / "shairport-sync.service.d/jts-output.conf"
+    stale = [systemd / name for name in (
+        "shairport-sync.service.d/jts-output.conf", "nginx.service.d/jts-recovery.conf",
+    )]
     helper = tmp_path / "usrlocalsbin/jasper-outputd-unpark"
     old_paths = [
-        retired, stale, helper, systemd / "jasper-web.service",
+        retired, *stale, helper, systemd / "jasper-web.service",
         tmp_path / "etc/polkit-1/rules.d/49-jasper-control.rules",
         tmp_path / "etc/NetworkManager/system-connections/jts-usb.nmconnection",
         tmp_path / "etc/jasper/usbnet-dnsmasq.conf",
@@ -1042,7 +1044,7 @@ python3() {{
         assert not (systemd / "jasper-input.service").exists()
         assert not (tmp_path / "etc/NetworkManager/conf.d/90-jasper-usbnet.conf").exists()
     else:
-        assert not any(path.exists() or path.is_symlink() for path in (retired, link, stale, helper))
+        assert not any(path.exists() or path.is_symlink() for path in (retired, link, *stale, helper))
         assert (systemd / "jasper-input.service").is_file()
         assert {
             "committed systemctl disable --now jasper-wiim-remote-mic.service",
@@ -1064,7 +1066,7 @@ def test_installed_unit_verification_commits_or_restores_the_generation(tmp_path
         "jasper-camilla-crossover.service", "jasper-source-intent-reconcile.service",
         "jasper-fanin-coupling-auto.service", "jasper-web.socket", "jts-mic.slice",
         "jasper-custom.timer", "jasper-custom.path", "jasper-custom.target",
-        "nginx.service",
+        "bluetooth.service",
     }
     for name in names:
         (systemd_dir / name).write_text("old generation\n")
@@ -1073,7 +1075,7 @@ def test_installed_unit_verification_commits_or_restores_the_generation(tmp_path
     (systemd_dir / "ignored.conf").write_text("unrelated\n")
     staged = tmp_path / "staged"
     staged.write_text("new generation\n")
-    dropin = systemd_dir / "nginx.service.d"
+    dropin = systemd_dir / "bluetooth.service.d"
     dropin.mkdir()
     binary_dir = tmp_path / "bin"
     binary_dir.mkdir()
@@ -1090,10 +1092,10 @@ def test_installed_unit_verification_commits_or_restores_the_generation(tmp_path
 udevadm() {{ :; }}
 stage() {{
     local unit
-    for unit in {" ".join(sorted(names - {"nginx.service"}))}; do
+    for unit in {" ".join(sorted(names - {"bluetooth.service"}))}; do
         install_file_atomic -m 0644 "{staged}" "$SYSTEMD_DIR/$unit"
     done
-    install_file_atomic -m 0644 "{staged}" "$SYSTEMD_DIR/nginx.service.d/jts-recovery.conf"
+    install_file_atomic -m 0644 "{staged}" "$SYSTEMD_DIR/bluetooth.service.d/jts-timeout.conf"
 }}
 _with_unit_install_transaction stage
 """
@@ -1178,7 +1180,7 @@ def test_a_streambox_stages_a_subset_of_the_full_unit_generation(tmp_path):
     assert {
         f"/systemd/{name}"
         for name in (
-            "nginx.service.d/jts-recovery.conf",
+            "nginx.service",
             "bluetooth.service.d/jts-timeout.conf",
             # The buttons of a paired remote, and its voice (ADR-0217).
             "jasper-input.service",
