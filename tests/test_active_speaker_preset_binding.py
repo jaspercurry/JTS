@@ -383,6 +383,21 @@ def test_a_refused_declaration_compiles_to_no_preset(overrides, sub_output, code
     assert [issue["code"] for issue in issues] == [code]
 
 
+@pytest.mark.parametrize(("sub_outputs", "code"), [
+    ([None], "active_subwoofer_output_unassigned"),
+    ([5], "active_subwoofer_output_not_contiguous"),
+    ([2, 3], "active_subwoofer_single_group_required"),
+])
+def test_passive_mains_never_build_without_a_declared_subwoofer(sub_outputs, code) -> None:
+    subs = [saved_group("subwoofer", physical_output_index=output) | {"id": f"sub{position}"}
+            for position, output in enumerate(sub_outputs)]
+    topology = saved_topology(saved_group("left"), saved_group("right", first=1), *subs)
+
+    preset, issues = preset_binding.build_passive_mains_preset(topology)
+
+    assert (preset, [issue["code"] for issue in issues]) == (None, [code])
+
+
 # --- Manual /sound/ form entry path, end to end ------------------------------
 #
 # The tests above hand-mutate an already-built preview dict, which never
