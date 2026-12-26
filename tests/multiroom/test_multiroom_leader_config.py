@@ -117,51 +117,77 @@ def test_bonded_and_restore_names_are_jts_generated():
     )
 
 
-async def test_apply_bonded_leader_refuses_active_config(tmp_path, monkeypatch):
-    """Driver protection: a rewrite into the stereo pipe would drop the
-    crossover, the limiter and the high-pass."""
+class _LoadedCam:
+    def __init__(self, path: Path) -> None:
+        self.path = str(path)
+
+    async def get_config_file_path(self, *, best_effort=True):
+        return self.path
+
+    async def set_config_file_path(self, path, *, best_effort=False):
+        self.path = str(path)
+        return True
+
+
+@pytest.fixture
+def bond(tmp_path, monkeypatch):
+    """Bond this leader on a loaded graph, through the real apply engine."""
     from jasper.multiroom import leader_config
     from jasper.grouping.config import GroupingConfig
-    from jasper.active_speaker.tune.apply.carrier import CarrierCannotHostEq
-    from tests.active_speaker.graph.test_runtime_contract import _active_baseline_yaml
 
+    configs = tmp_path / "configs"
     monkeypatch.setenv("JASPER_DSP_APPLY_STATE_PATH", str(tmp_path / "dsp.json"))
-    # The shared apply engine makes the candidate's parent directory before prepare runs.
-    monkeypatch.setattr(
-        leader_config, "CANONICAL_CAMILLA_CONFIG_DIR", tmp_path / "configs",
-    )
-    monkeypatch.setattr(
-        leader_config,
-        "BONDED_CONFIG_PATH",
-        str(tmp_path / "configs" / "grouping_leader.yml"),
-    )
-    active = tmp_path / "active_speaker_baseline.yml"
-    active.write_text(_active_baseline_yaml("mono", 2))
-
-    class _Cam:
-        loaded: str | None = None
-
-        async def get_config_file_path(self, *, best_effort=True):
-            return str(active)
-
-        async def set_config_file_path(self, path, *, best_effort=False):
-            self.loaded = path
-
-    cam = _Cam()
+    monkeypatch.setattr(leader_config, "CANONICAL_CAMILLA_CONFIG_DIR", configs)
+    monkeypatch.setattr(leader_config, "BONDED_CONFIG_PATH", str(configs / "grouping_leader.yml"))
+    monkeypatch.setattr(leader_config, "PRIOR_STASH", str(tmp_path / "stash.txt"))
     cfg = GroupingConfig(
         enabled=True, role="leader", channel="left", bond_id="b",
         leader_addr="", buffer_ms=400, codec="flac", error=None,
     )
+    return lambda cam: leader_config.apply_bonded_leader_config(cfg, camilla_factory=lambda: cam)
+
+
+async def test_apply_bonded_leader_writes_the_loaded_eq_to_a_pipe_graph(tmp_path, bond, monkeypatch):
+    from jasper.active_speaker.graph.emit.flat import emit_sound_config, extract_room_peqs_from_config
+    from jasper.grouping.snapfifo import SNAPFIFO
+    from jasper.platform.biquad import PeqFilter
+    from jasper.sound.profile import SoundProfile
+    from tests.active_speaker_fixtures import _full_range_stereo
+
+    _save_topology(tmp_path, monkeypatch, _full_range_stereo())
+    peqs = [PeqFilter(freq=81.0, q=4.0, gain=-3.5)]
+    solo = tmp_path / "configs" / "sound_current.yml"
+    solo.parent.mkdir()
+    solo.write_text(emit_sound_config(SoundProfile(enabled=False), room_peqs=peqs))
+    cam = _LoadedCam(solo)
+
+    written = Path(await bond(cam))
+
+    assert cam.path == str(written) != str(solo)
+    assert playback_is_pipe(written.read_text(), SNAPFIFO)
+    assert extract_room_peqs_from_config(written) == peqs
+    assert written.stat().st_mode & 0o777 == 0o640
+
+
+async def test_apply_bonded_leader_refuses_active_config(tmp_path, bond):
+    """Driver protection: a rewrite into the stereo pipe would drop the
+    crossover, the limiter and the high-pass."""
+    from jasper.active_speaker.tune.apply.carrier import CarrierCannotHostEq
+    from tests.active_speaker.graph.test_runtime_contract import _active_baseline_yaml
+
+    active = tmp_path / "active_speaker_baseline.yml"
+    active.write_text(_active_baseline_yaml("mono", 2))
+    cam = _LoadedCam(active)
 
     with pytest.raises(RuntimeError) as excinfo:
-        await leader_config.apply_bonded_leader_config(cfg, camilla_factory=lambda: cam)
+        await bond(cam)
 
     # Surfaced raw, or wrapped as DspApplyError by the shared apply engine.
     err = excinfo.value
     refusal = err if isinstance(err, CarrierCannotHostEq) else err.__cause__
     assert isinstance(refusal, CarrierCannotHostEq)
     assert refusal.reason_code == "eq_on_active_bonded_member"
-    assert cam.loaded is None
+    assert cam.path == str(active)
 
 
 def test_solo_restore_emit_is_lenient_under_protected_tweeter(tmp_path, monkeypatch):
@@ -178,13 +204,7 @@ def test_solo_restore_emit_is_lenient_under_protected_tweeter(tmp_path, monkeypa
     topo.write_text(json.dumps(_active_topology("stereo", "active_2_way").to_dict()))
     monkeypatch.setenv("JASPER_OUTPUT_TOPOLOGY_PATH", str(topo))
 
-    out = tmp_path / "grouping_solo_restore.yml"
-    emit_sound_config(
-        SoundProfile(enabled=False),
-        out_path=out,
-        profile_id="grouping-solo-restore",
-    )
-    assert out.exists()
+    assert emit_sound_config(SoundProfile(enabled=False), profile_id="grouping-solo-restore")
 
 
 async def _run_solo_restore(tmp_path, monkeypatch) -> Path:
@@ -297,9 +317,10 @@ async def test_un_bonding_a_stereo_box_is_byte_identical_to_today(
 
     _save_topology(tmp_path, monkeypatch, _full_range_stereo())
 
-    text = (await _run_solo_restore(tmp_path, monkeypatch)).read_text()
+    written = await _run_solo_restore(tmp_path, monkeypatch)
 
-    assert text == _solo_restore_yaml()
+    assert written.read_text() == _solo_restore_yaml()
+    assert written.stat().st_mode & 0o777 == 0o640
 
 
 @pytest.mark.parametrize("topology", ["{ not json", json.dumps({"kind": "bogus"})])

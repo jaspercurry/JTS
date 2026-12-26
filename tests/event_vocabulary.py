@@ -6,13 +6,9 @@
 from __future__ import annotations
 
 # Event names with no `domain.action` dot — the sole exception to the shape
-# check. Most sit in the parked tuning zone (jasper/audio_measurement/,
-# jasper/active_speaker/), whose renames wait on unpark.
+# check.
 # Removal condition: shrinks as sites are renamed; delete when empty.
 FLAT_EVENT_NAMES: tuple[str, ...] = (
-    "active_speaker_baseline_config_written",
-    "active_speaker_program_bake_config_written",
-    "active_speaker_program_config_written",
     "correction_calibration_lookup",
 )
 

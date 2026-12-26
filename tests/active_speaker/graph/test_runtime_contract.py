@@ -1064,7 +1064,7 @@ def test_rendered_mono_cutover_passes_the_statefile_guard_end_to_end(
 
     topology = _full_range_mono_on(0)
     flat = tmp_path / "outputd-cutover.yml"
-    emit_flat_outputd_cutover_config(out_path=flat, topology=topology)
+    flat.write_text(emit_flat_outputd_cutover_config(topology=topology))
 
     decision = safe_graph_for_current_topology(
         topology,

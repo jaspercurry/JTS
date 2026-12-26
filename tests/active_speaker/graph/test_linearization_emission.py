@@ -26,7 +26,6 @@ from jasper.active_speaker.declaration.preset import ActiveSpeakerConfigError, A
 from jasper.active_speaker.graph.proof.classify import classify_camilla_graph
 from jasper.bass_extension.dynamic_graph import PREFIX, validated_base_graph
 from jasper.platform.biquad import PEAK_EPS_DB, SHELF_Q, PeqFilter
-from tests._log_events import event_fields
 from tests.active_speaker_fixtures import (
     _active_topology, _cardioid_baseline, full_band_rear_document, _two_way_preset,
 )
@@ -145,16 +144,6 @@ def test_linearization_is_emitted_after_the_crossover_and_proves(linearization, 
 def test_a_chain_the_fit_cannot_make_is_refused(filters):
     with pytest.raises(ActiveSpeakerConfigError):
         _emit(linearization={"tweeter": filters})
-
-
-def test_baseline_write_logs_the_shelf_realization(tmp_path, caplog):
-    out = tmp_path / "baseline.yml"
-    with caplog.at_level("INFO", logger="jasper.active_speaker.graph.emit.document"):
-        text = _emit(out_path=out, linearization={
-            "tweeter": [_lowshelf(), _peak(6000.0, -4.0), _taper()], "woofer": [_peak(300.0, -2.0)]})
-    assert out.read_text() == text
-    fields = event_fields(caplog, "active_speaker_baseline_config_written")
-    assert (fields["linearization_shelves"], fields["shelf_q"]) == ("2", f"{SHELF_Q:.7f}")
 
 
 def test_linearization_coexists_with_bass_extension_in_ruled_order():

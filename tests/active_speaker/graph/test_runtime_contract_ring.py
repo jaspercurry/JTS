@@ -28,7 +28,7 @@ def test_ring_stereo_program_channels_agrees_with_the_ring_a_declaration():
 def test_the_one_flat_graph_is_seeded(tmp_path: Path):
     """ADR-0100: the flat startup graph IS the ring graph."""
     flat = tmp_path / "outputd-cutover.yml"
-    emit_flat_outputd_cutover_config(out_path=flat)
+    flat.write_text(emit_flat_outputd_cutover_config())
 
     decision = safe_graph_for_current_topology(
         _full_range_stereo(),

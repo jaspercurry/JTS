@@ -266,12 +266,3 @@ def test_mono_split_mixer_sums_l_plus_r_to_exactly_unity_and_never_inverts(side)
     for entry in split["mapping"]:
         assert [source["inverted"] for source in entry["sources"]] == [False, False]
         assert sum(10 ** (source["gain"] / 20.0) for source in entry["sources"]) == pytest.approx(1.0, abs=1e-4)
-
-
-def test_the_emitted_graph_file_is_group_readable(tmp_path):
-    """The non-root web service reads it back."""
-    path = tmp_path / "active_speaker_baseline.yml"
-    emit_active_speaker_baseline_config(
-        ActiveSpeakerPreset.from_mapping(_two_way_preset()), playback_device="hw:ActiveDAC", out_path=path,
-    )
-    assert path.stat().st_mode & 0o777 == 0o640

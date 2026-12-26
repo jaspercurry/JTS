@@ -400,7 +400,6 @@ def test_program_bake_carrier_hosts_eq_via_pipe_under_active_topology(
     config_dir.mkdir()
     path = config_dir / "grouping_active_leader_bake.yml"
     path.write_text(_program_bake_yaml(), encoding="utf-8")
-    out_path = config_dir / "sound_current.yml"
 
     with mock.patch(
         "jasper.grouping.member_config.member_camilla_kwargs",
@@ -409,12 +408,13 @@ def test_program_bake_carrier_hosts_eq_via_pipe_under_active_topology(
         carrier = carrier_for_loaded_config(str(path), config_dir=config_dir)
         assert carrier.kind == "active_leader_program_bake"
         assert carrier.can_host_eq is True
-        result = carrier.reemit(
-            SoundProfile(enabled=False),
-            room_peqs=[],
-            out_path=out_path,
-        )
+        result = carrier.reemit(SoundProfile(enabled=False))
+        with mock.patch(
+            "jasper.active_speaker.tune.apply.carrier.emit_sound_config", return_value="devices:\n"
+        ), pytest.raises(CarrierCannotHostEq) as refused:
+            carrier.reemit(SoundProfile(enabled=False))
 
+    assert refused.value.reason_code == "program_bake_source_marker_missing"
     assert isinstance(result, ReemitResult)
     assert result.room_peq_count == 0
     assert (
@@ -424,7 +424,6 @@ def test_program_bake_carrier_hosts_eq_via_pipe_under_active_topology(
     assert "# Source: jasper.sound.camilla_yaml.emit_sound_config" not in result.yaml
     assert "/run/jasper-snapserver/snapfifo" in result.yaml
     assert "enable_rate_adjust: false" in result.yaml
-    assert out_path.read_text(encoding="utf-8") == result.yaml
 
 
 def test_grouping_leader_pipe_config_does_not_resolve_to_program_bake(
@@ -471,7 +470,7 @@ def test_program_bake_carrier_requires_pipe_sink(tmp_path):
     ):
         carrier = carrier_for_loaded_config(str(path), config_dir=config_dir)
         with pytest.raises(CarrierCannotHostEq) as exc:
-            carrier.reemit(SoundProfile(enabled=False), room_peqs=[])
+            carrier.reemit(SoundProfile(enabled=False))
 
     assert exc.value.reason_code == "program_bake_pipe_unavailable"
     emit.assert_not_called()
@@ -533,30 +532,6 @@ def test_sound_carrier_extracts_and_forwards_room_peqs(tmp_path):
     assert result.room_peq_count == 2
 
 
-def test_sound_carrier_replaces_room_peqs_when_explicit(tmp_path):
-    config_dir = tmp_path / "configs"
-    config_dir.mkdir()
-    path = config_dir / "sound_current.yml"
-    path.write_text("# jts sound config\n")
-    replacement = [object()]
-
-    with mock.patch(
-        "jasper.active_speaker.tune.apply.carrier.emit_sound_config", return_value="yaml-text"
-    ) as emit, mock.patch(
-        "jasper.active_speaker.tune.apply.carrier.extract_room_peqs_from_config"
-    ) as extract:
-        carrier = carrier_for_loaded_config(str(path), config_dir=config_dir)
-        result = carrier.reemit(
-            mock.sentinel.profile,
-            profile_id="id",
-            room_peqs=replacement,
-        )
-
-    extract.assert_not_called()
-    assert emit.call_args.kwargs["room_peqs"] == replacement
-    assert result.room_peq_count == 1
-
-
 def test_solo_active_baseline_can_host_eq(tmp_path):
     path = tmp_path / "active_speaker_baseline.yml"
     path.write_text(_active_baseline_yaml("mono", 2))
@@ -569,7 +544,6 @@ def test_solo_active_baseline_can_host_eq(tmp_path):
 
 
 def test_solo_active_baseline_reemits_via_active_recompose(tmp_path):
-    out = tmp_path / "sound_current.yml"
     path = tmp_path / "active_speaker_baseline.yml"
     path.write_text(_active_baseline_yaml("mono", 2))
     with mock.patch(
@@ -580,13 +554,12 @@ def test_solo_active_baseline_reemits_via_active_recompose(tmp_path):
     ) as recompose:
         carrier = carrier_for_loaded_config(str(path), config_dir=tmp_path)
         result = carrier.reemit(
-            mock.sentinel.profile, out_path=out, profile_id="id", output_trim_db=3.0, tune=mock.sentinel.tune
+            mock.sentinel.profile, profile_id="id", output_trim_db=3.0, tune=mock.sentinel.tune
         )
     assert isinstance(result, ReemitResult)
     assert result.yaml == "eqd-active-yaml"
     assert result.room_peq_count == 0
-    assert not out.exists()
-    assert carrier.destination(result, tmp_path).read_text() == result.yaml
+    assert carrier.destination(result, tmp_path) not in (path, tmp_path / "sound_current.yml")
     # The household's manual trim must reach the active emitter.
     assert recompose.call_args.kwargs["output_trim_db"] == 3.0
 
@@ -744,7 +717,6 @@ def test_program_bake_carrier_follows_the_coupling_on_capture_only(tmp_path):
     assert carrier.kind == "active_leader_program_bake"
     cfg = carrier.reemit(
         SoundProfile(enabled=False),
-        out_path=config_dir / "out.yml",
         member_kwargs={"playback_pipe_path": "/run/snapfifo"},
         fanin_coupling_capture_kwargs=_SHM_RING_KWARGS,
     ).yaml

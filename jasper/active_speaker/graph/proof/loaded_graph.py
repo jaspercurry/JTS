@@ -16,6 +16,7 @@ from typing import Any, Callable, Sequence
 import yaml
 
 from jasper.active_speaker.graph.emit.devices import forbidden_playback_token
+from jasper.active_speaker.graph.emit.flat import SOUND_CONFIG_SOURCE
 from jasper.active_speaker.graph.emit.parked import ACTIVE_PARKED_SOURCE
 from jasper.active_speaker.graph.emit.program_bake import ACTIVE_PROGRAM_BAKE_SOURCE
 from jasper.audio_measurement.evidence_reasons import unavailable
@@ -271,7 +272,7 @@ def classify_camilla_config_text(text: str) -> dict[str, Any]:
         classification = CAMILLA_CLASS_PROGRAM_BAKE
         label = "JTS active-leader program bake (camilla#1)"
     elif source in {
-        "jasper.sound.camilla_yaml.emit_sound_config",
+        SOUND_CONFIG_SOURCE,
         # The marker an older correction config on disk carries.
         "jasper.correction.camilla_yaml.emit_correction_config",
     }:

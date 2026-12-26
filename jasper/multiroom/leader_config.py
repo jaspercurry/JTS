@@ -26,6 +26,7 @@ from jasper.camilla.config_contract import (
     devices_playback_is_pipe,
     read_camilla_devices_config,
 )
+from jasper.platform.atomic_io import CONFIG_FILE_MODE, atomic_write_text
 from jasper.platform.paths import CANONICAL_CAMILLA_CONFIG_DIR
 from jasper.platform.log_event import log_event
 from jasper.grouping.config import GroupingConfig
@@ -104,11 +105,11 @@ async def apply_bonded_leader_config(
         )
         result = carrier.reemit(
             profile,
-            out_path=BONDED_CONFIG_PATH,
             profile_id=f"grouping-{cfg.bond_id or 'bond'}",
             output_trim_db=output_trim_db(profile, settings),
             member_kwargs=member_camilla_kwargs(cfg),
         )
+        atomic_write_text(BONDED_CONFIG_PATH, result.yaml, mode=CONFIG_FILE_MODE)
         return {"room_peq_count": result.room_peq_count}
 
     await dsp_apply.apply_dsp_config(
@@ -182,15 +183,15 @@ async def restore_solo_config(*, camilla_factory=role_stash.camilla) -> str | No
             # the topology declines must be muted and a mono cabinet's one output must
             # carry the folded program.
             def emit(plan: FlatChannelPlan) -> None:
-                emit_sound_config(
+                text = emit_sound_config(
                     profile,
                     room_peqs=peqs,
-                    out_path=SOLO_RESTORE_PATH,
                     profile_id="grouping-solo-restore",
                     output_trim_db=output_trim_db(profile, settings),
                     muted_outputs=plan.muted_outputs,
                     mono_fold_output=plan.mono_fold_output,
                 )
+                atomic_write_text(SOLO_RESTORE_PATH, text, mode=CONFIG_FILE_MODE)
 
             # The plan adds two ways to raise, both a ValueError: an unreadable topology
             # (OutputTopologyError) and an inconsistent plan. NEITHER may strand the speaker
