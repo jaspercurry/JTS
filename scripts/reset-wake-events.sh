@@ -4,35 +4,17 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# Reset the wake-event corpus on the Pi, starting a clean week of
-# data collection: wipe existing events + any test fires, so the
-# upcoming week's data is a clean slate for analysis.
-#
-# What this does (atomic from the daemon's perspective):
-#   1. Stops jasper-voice (releases the SQLite connection +
-#      capture-ring file handles)
-#   2. Archives the current corpus to
-#      /var/lib/jasper/wake-events-archive-<UTC-timestamp>/
-#      (preserves pre-reset data offline so nothing's lost)
-#   3. Recreates an empty /var/lib/jasper/wake-events/ at the mode the
-#      install heal asserts for it (0770 root:jasper)
-#   4. Restarts jasper-voice — schema migration runs on open(),
-#      recreates the SQLite DB
-#   5. Logs `event=wake_events.reset` with the archive path to the
-#      journal so the reset has an audit trail
+# Reset the wake-event corpus on the Pi, for a clean data collection. Stops jasper-voice, moves the
+# corpus to /var/lib/jasper/wake-events-archive-<UTC-timestamp>/, makes an empty directory with the
+# mode that the install sets (0770 root:jasper), starts jasper-voice, which creates the database, and
+# logs event=wake_events.reset with the path of the archive.
 #
 # Usage:
 #   bash scripts/reset-wake-events.sh
 #   PI_HOST=192.168.1.42 bash scripts/reset-wake-events.sh
 #   DRY_RUN=1 bash scripts/reset-wake-events.sh    # print what would happen
 #
-# To inspect an archive later:
-#   ssh pi@jts.local 'ls /var/lib/jasper/wake-events-archive-*'
-#   bash scripts/fetch-wake-events.sh  # only fetches the LIVE corpus —
-#                                       # archives stay on the Pi
-#
-# To restore an archive (rare; e.g. you accidentally reset and want
-# the data back):
+# The archives stay on the Pi: fetch-wake-events.sh gets only the live corpus. To restore one:
 #   ssh pi@jts.local '
 #     sudo systemctl stop jasper-voice
 #     sudo rm -rf /var/lib/jasper/wake-events

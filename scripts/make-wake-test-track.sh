@@ -4,23 +4,16 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# Generate a wake-rate test audio track on the Pi (uses OpenAI TTS via
-# the API key already in /etc/jasper/jasper.env), pull it back to the
-# laptop for AirDrop to your phone.
-#
-# The track is N × <PHRASE> with fixed gaps — feed it through your
-# phone's speaker during wake-rate tests so the only variable across
-# A/B conditions is the chip / AEC config or wake-model, not your
-# voice level.
+# Make an audio track for wake-rate tests on the Pi (OpenAI TTS, with the Pi's API key) and pull it to
+# the laptop. The track is N times the phrase with fixed gaps: played from a phone, it keeps your voice
+# out of an A/B test.
 #
 # Usage:
 #   bash scripts/make-wake-test-track.sh                      # default Jarvis
-#   PHRASE="Hey Buddy" bash scripts/make-wake-test-track.sh   # alternative phrase
+#   PHRASE="Hey Buddy" bash scripts/make-wake-test-track.sh
 #   REPS=30 GAP_SEC=5 bash scripts/make-wake-test-track.sh
 #
-# Each phrase gets its own subdirectory under logs/wake-test-track/
-# (e.g. logs/wake-test-track/jarvis/, logs/wake-test-track/hey-buddy/)
-# so multiple tracks can coexist for back-to-back A/B testing.
+# Each phrase has its own directory, logs/wake-test-track/<phrase>/.
 
 set -euo pipefail
 

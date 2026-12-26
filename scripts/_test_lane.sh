@@ -27,13 +27,9 @@
 
 # resolve_lane_tool <lane> <tool> <override-var-name>
 #
-# Echoes the resolved executable on stdout. Returns nonzero (after printing a
-# named FATAL block to stderr) when the tool cannot be resolved. `set -e` does
-# abort the lane on that return -- an assignment whose value is a command
-# substitution takes the substitution's status -- but the call sites keep an
-# explicit `|| exit 1` anyway: `set -e` is silently suppressed in contexts a
-# later edit could easily introduce (an `if`, a `&&` chain, a caller that
-# sources a lane), and "no tests ran" must not become survivable by accident.
+# Echoes the executable; returns 1 after a FATAL block on stderr. The callers keep their
+# `|| exit 1`, because `set -e` is off inside an `if` or a `&&` chain, and "no tests ran" must not
+# pass by accident.
 resolve_lane_tool() {
   local lane="$1"
   local tool="$2"
@@ -55,9 +51,7 @@ resolve_lane_tool() {
   if [[ -z "${resolved}" ]] || ! command -v "${resolved}" >/dev/null 2>&1; then
     printf "%s: FATAL: could not resolve '%s' -- NO TESTS WERE RUN.\n" \
       "${lane}" "${tool}" >&2
-    # Report only what was actually consulted. An override short-circuits the
-    # search, so listing .venv/$PATH there would describe a search that never
-    # happened and bury the one fact that fixes it: the rejected value.
+    # An override ends the search, so name the rejected value and not places that nobody looked in.
     if [[ -n "${override}" ]]; then
       printf "  rejected:  \$%s=%s (not an executable)\n" \
         "${override_var}" "${override}" >&2
@@ -79,52 +73,33 @@ resolve_lane_tool() {
   printf '%s\n' "${resolved}"
 }
 
-# issue #1850: the functions below make a lane always print a single
-# `==> <lane>: ...` verdict as the provably LAST line of stdout, via an EXIT
-# trap that fires on every exit path (normal completion, an explicit `exit`,
-# or `set -e` aborting mid-script) -- so a caller piping through `tail -N`
-# still sees the real verdict even when the shell lacks `set -o pipefail` and
-# `tail`'s own exit status would otherwise hide a failed lane's. lane_emit_verdict
-# below owns the set of shapes that line can take.
-#
-# N counts passing executions across phases from pytest's summaries.
+# The functions below print one `==> <lane>: ...` verdict as the LAST line of stdout, from an EXIT
+# trap, so on every exit path (#1850): a caller that pipes through `tail -N` without pipefail still
+# sees it. N counts the passed tests of all phases, from pytest's summaries.
 
-# Counts pytest phases whose captured output actually carried a recognisable
-# `-q` summary line. Owned entirely by this file: incremented in
-# lane_pipe_pytest, read in lane_emit_verdict, and never touched by a lane.
-# It is what stops `N passed` from being printed for a run in which nothing
-# pytest-shaped was ever parsed -- `0 passed` reads like "nothing to run",
-# which is the one thing a verdict line must never say by accident.
+# The phases with a readable pytest summary. Without one, `0 passed` would read like "nothing to
+# run".
 _lane_summary_seen=0
 
 # lane_pipe_pytest <output-file> <command...>
 #
-# Runs a pytest invocation (or a stand-in in tests) through `tee` so the
-# caller can read back its summary line afterwards, while still streaming it
-# live to whoever is watching. PYTHONUNBUFFERED keeps piped output live.
-# Check both pipeline statuses: a conditional caller suppresses `set -e`,
-# and a failed tee must not leave an old phase summary looking like a pass.
+# Runs pytest through `tee`, live, and keeps the output for the count. Both pipeline statuses are
+# checked: a caller's condition turns `set -e` off, and a failed tee must not leave the summary of an
+# earlier phase to look like a pass.
 #
-# `_lane_summary_seen` is counted here rather than in
-# lane_extract_passed_count because this function runs in the CURRENT shell
-# and can set a global; every lane_extract_passed_count call site is a
-# command substitution (a subshell) whose variable writes die with it.
+# Counts _lane_summary_seen here, in the CURRENT shell: lane_extract_passed_count runs in a
+# subshell, whose variables die with it.
 lane_pipe_pytest() {
   local output_file="$1"
   shift
   PYTHONUNBUFFERED=1 "$@" | tee "${output_file}"
-  # Read before any other command: a simple command updates PIPESTATUS too,
-  # so the pipeline's own statuses are readable only right here.
+  # First: every command replaces PIPESTATUS.
   local statuses=("${PIPESTATUS[@]}")
   # Exit 5 must mean pytest selected no tests, never a capture failure.
   [[ "${statuses[1]}" -eq 0 ]] || return 1
   [[ "${statuses[0]}" -eq 0 ]] || return "${statuses[0]}"
-  # The real pytest `-q` summary shapes -- a count plus an outcome word, or
-  # the wordless "no tests ran". Deliberately broad: the question this
-  # answers is "did a pytest actually report back?", not "did it pass",
-  # which the exit status already settled. Under `set -e` + pipefail a
-  # failing phase aborts the shell at the pipeline above and never reaches
-  # here; that path prints FAILED and never consults this counter.
+  # The shapes of pytest's `-q` summary. The question is "did pytest report?", not "did it pass?",
+  # which the exit status answers.
   if grep -Eq \
     '[0-9]+ (passed|failed|errors?|skipped|xfailed|xpassed|deselected|warnings?)|no tests ran' \
     "${output_file}" 2>/dev/null; then
@@ -134,12 +109,8 @@ lane_pipe_pytest() {
 }
 
 # lane_extract_passed_count <output-file>
-#
-# Pulls the passed count off pytest's own `-q` summary line ("12 passed in
-# 1.2s", "3 passed, 1 skipped in 0.4s", ...). Echoes 0 when pytest reported no
-# passes at all (a bare failure/error summary, or nothing collected) rather
-# than erroring -- a phase that ran zero passing tests is not a lane failure
-# by itself, and the caller has already decided that from the exit status.
+# The number in pytest's `-q` summary ("3 passed, 1 skipped in 0.4s"), or 0 when it has none. The
+# caller has already judged the exit status.
 lane_extract_passed_count() {
   local output_file="$1"
   grep -Eo '[0-9]+ passed' "${output_file}" 2>/dev/null | tail -1 | grep -Eo '[0-9]+' || echo 0
@@ -147,45 +118,20 @@ lane_extract_passed_count() {
 
 # lane_emit_verdict <lane-name> <exit-status>
 #
-# The tail of a lane's EXIT trap. Takes the pending exit status as an
-# EXPLICIT parameter rather than reading `$?` itself: the trap handler runs a
-# cleanup `rm` first, and by the time this function's last line runs `$?`
-# would be the `rm`'s status, not the original failure that fired the trap.
-# The caller must capture `$?` as ITS OWN first statement, before running
-# anything else, and pass that value through. The running total is read from
-# the fixed global `_lane_passed_total` rather than accepted as a third
-# parameter: bash 3.2 (macOS's shipped version, and this file's portability
-# floor) has no namerefs, so there is no portable way to pass a variable BY
-# REFERENCE into a function, and each lane script has only one running total
-# to report.
+# The end of a lane's EXIT trap. The status is a parameter: the trap runs an `rm` first, so the caller
+# must save `$?` as ITS first statement. The total is the global `_lane_passed_total`, because bash 3.2
+# has no namerefs.
 #
-# The passed status is necessary but NOT sufficient, which is why the two
-# globals below are consulted too: bash's terminating-signal handler still
-# runs the EXIT trap, but hands it a STALE `$?` of 0 for SIGTERM and SIGHUP,
-# so the trap can't distinguish a genuine pass from a killed lane by status
-# alone. Per-signal behavior (bash 3.2.57), not one rule:
+# Status 0 alone does not prove a pass. bash runs the EXIT trap after a terminating signal, but not
+# always with an honest `$?` (bash 3.2.57):
 #
-#   SIGTERM, SIGHUP     trap runs, `$?` is a stale zero. Only the
-#                       `_lane_finished` marker can catch this -- a `>= 128`
-#                       test cannot, because the status is 0.
-#   SIGINT              trap runs with an honest 130. This is what the
-#                       `>= 128` branch is for, and why it is tested FIRST:
-#                       it is the one path that can name the signal.
-#   SIGQUIT             no sentinel at all -- bash never runs the EXIT trap.
-#                       An ABSENT verdict, which is not a false one.
+#   SIGTERM, SIGHUP     a stale 0: only `_lane_finished` shows the kill
+#   SIGINT              130: hence the `>= 128` test, first, because it can name the signal
+#   SIGQUIT             no EXIT trap, so no verdict at all
 #
-# A second signal landing inside the trap's own execution window (its first
-# few milliseconds) can still lose the line entirely; that race is not
-# exempt from this fix. Regression-test the double-signal path; do not
-# assume it is unchanged.
-#
-# So the success shape is gated on a POSITIVE "the lane reached its end"
-# marker, with the signal test ahead of it for the honest-status case.
-# Fail-closed by construction: a future lane that forgets to set
-# `_lane_finished` prints INTERRUPTED, never a false pass. `>= 128` is
-# bash's own encoding of child signal death, so a program that deliberately
-# exits e.g. 143 is reported as a signal too -- an acceptable ambiguity,
-# since both readings are "not a verdict" and neither is a success shape.
+# So a pass needs the mark that the lane reached its end, and a lane that forgets the mark prints
+# INTERRUPTED. A second signal in the first milliseconds of the trap can still lose the line.
+# `>= 128` also catches a program that chooses such an exit code; neither is a verdict.
 lane_emit_verdict() {
   local lane="$1"
   local status="$2"
@@ -195,8 +141,7 @@ lane_emit_verdict() {
   elif [[ "${status}" -ne 0 ]]; then
     printf '==> %s: FAILED\n' "${lane}"
   elif [[ "${_lane_finished:-false}" != true ]]; then
-    # The observed case. The zero is untrustworthy, so there is no signal
-    # number to report and none is invented.
+    # The status is not honest here, so there is no signal to name.
     printf '==> %s: INTERRUPTED -- NO VERDICT\n' "${lane}"
   elif [[ "${_lane_summary_seen:-0}" -eq 0 ]]; then
     printf '==> %s: NO VERDICT (no pytest summary parsed)\n' "${lane}"

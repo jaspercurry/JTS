@@ -4,37 +4,21 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# One-time setup: log librespot in as a Spotify account so cold-start
-# "Hey Jarvis, play X" works without needing a phone to claim the
-# speaker first.
+# One-time setup: log librespot in to a Spotify account, so that a cold start of "Hey Jarvis, play X"
+# works before a phone has claimed the speaker.
 #
-# Why this script exists:
-#   librespot needs to be authenticated to a Spotify account for the
-#   speaker to appear in that account's Spotify Web API `devices()`
-#   list. Without that, the voice tool's `start_playback(device=JTS)`
-#   call has nowhere to send playback. Two ways to authenticate:
-#     1. Tap JTS in your phone's Spotify app → librespot's zeroconf
-#        addUser endpoint receives an auth blob from your phone.
-#     2. librespot's --enable-oauth flow → librespot prints a URL,
-#        you sign into Spotify in any browser, librespot saves the
-#        creds in --system-cache, persists across restarts.
-#   With --system-cache enabled in librespot.service, EITHER method
-#   produces persistent credentials. This script automates #2 so you
-#   don't need to involve a phone at all.
+# Without a login, the speaker is not in the account's Web API `devices()` list, and
+# `start_playback(device=JTS)` has no target. A tap on JTS in the phone's Spotify app also logs it in
+# (zeroconf addUser); this script uses librespot's --enable-oauth instead. With --system-cache, both
+# survive a restart.
 #
-# Why SSH tunnel:
-#   librespot's OAuth callback is hardcoded to http://127.0.0.1:8091.
-#   After Spotify auth, your browser navigates to that URL — which
-#   only resolves to the machine running the browser, NOT the Pi.
-#   We tunnel localhost:8091 on your laptop → 127.0.0.1:8091 on the
-#   Pi so the redirect lands at librespot.
+# SSH tunnel: librespot's OAuth callback is always http://127.0.0.1:8091, which is the machine of the
+# browser and not the Pi.
 #
 # Usage:
 #   bash scripts/claim-librespot.sh
 #
-# Target: PI_HOST / JASPER_HOSTNAME, else this checkout's .env.local
-# (scripts/_lib.sh; it refuses rather than guess a speaker). PI_USER
-# is the SSH login (scripts/_lib.sh), OAUTH_PORT defaults to 8091. Override via env if needed.
+# Target: see scripts/_lib.sh. OAUTH_PORT defaults to 8091.
 
 set -euo pipefail
 
@@ -43,38 +27,28 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "${SCRIPT_DIR}/_lib.sh"
 OAUTH_PORT="${OAUTH_PORT:-8091}"
 SYSTEM_CACHE="/var/cache/librespot"
-# BatchMode=no overrides the shared set's BatchMode=yes (first -o wins over a
-# later one with the same key): this is a one-time interactive OAuth claim
-# flow, so falling back to a password prompt when pubkey auth isn't set up
-# yet is wanted here, unlike the unattended scripts this set is shared with.
+# Interactive, so a password prompt is wanted when pubkey SSH is not set up: ssh keeps the first -o.
 SSH_OPTS=(-o BatchMode=no "${SSH_BATCH_OPTS[@]}")
 
 TUNNEL_SOCK="/tmp/jts-claim-librespot-$$.sock"
 CLAIM_LOG="/tmp/jts-claim-librespot-$$.log"
 CLAIM_PID_FILE="/tmp/jts-claim-librespot-$$.pid"
-# This maintenance flow temporarily stops the renderer, but the entry snapshot
-# is never restore authority. librespot.service gates on the coordinator's
-# Spotify marker, so an Off or follower park landing during the long OAuth wait
-# leaves the restart below a clean skip.
+# The renderer's state at entry never decides the restore. librespot.service has the coordinator's
+# Spotify marker as a condition, so an Off or a follower park during the long OAuth wait makes the
+# restart below a clean skip.
 RESTORE_COMPLETED=0
 
 ssh_pi() { ssh "${SSH_OPTS[@]}" "${PI_USER}@${PI_HOST}" "$@"; }
 
 cleanup() {
     set +e
-    # The PID file is unique to this invocation. Use it even on an early exit:
-    # the remote launch writes it before returning, and a missing file is a
-    # harmless no-op. Never kill by command pattern — another claim may be
-    # running concurrently.
+    # By PID file, also after an early exit: another claim can run now, so never kill by pattern.
     ssh_pi "sudo pkill -F ${CLAIM_PID_FILE} 2>/dev/null || true; sudo rm -f ${CLAIM_PID_FILE} ${CLAIM_LOG}" \
         >/dev/null 2>&1 || true
-    # Ask systemd to restore according to CURRENT policy after an early exit.
-    # The unit's source-aware marker gate is the final authority; a clean
-    # skip is correct for household Off, invalid intent, or follower parking.
+    # After an early exit: the unit's own condition decides whether it may start.
     if [[ "${RESTORE_COMPLETED}" != "1" ]]; then
         ssh_pi 'sudo systemctl start librespot 2>/dev/null' >/dev/null 2>&1 || true
     fi
-    # Tear down the local SSH tunnel.
     if [[ -S "$TUNNEL_SOCK" ]]; then
         ssh -S "$TUNNEL_SOCK" -O exit "${PI_USER}@${PI_HOST}" 2>/dev/null || true
     fi
@@ -92,15 +66,12 @@ ssh -fN -M -S "$TUNNEL_SOCK" "${SSH_OPTS[@]}" \
 
 echo "==> Stopping the regular librespot service"
 ssh_pi 'sudo systemctl stop librespot'
-# The unit's CacheDirectory= owns this tree only once librespot has started;
-# a source that stayed Off leaves it absent or owned by an earlier User=.
+# CacheDirectory= of the unit creates this only when librespot starts; for a source that stayed Off it
+# is absent or has an earlier owner.
 ssh_pi "sudo install -d -m 0700 ${SYSTEM_CACHE} && sudo chown -R librespot:audio ${SYSTEM_CACHE}"
 
 echo "==> Starting librespot in OAuth mode (background, logging to ${CLAIM_LOG})"
-# nohup + background + record PID so cleanup can kill it cleanly.
-# --backend pipe + --device /dev/null + --disable-discovery: a quiet
-# OAuth-only librespot that won't compete with anything for audio or
-# advertise itself on the LAN during the brief auth window.
+# --backend pipe, --device /dev/null, --disable-discovery: no audio and no advertisement on the LAN.
 ssh_pi "sudo -u librespot -g audio bash -c '
     nohup /usr/bin/librespot \
         --enable-oauth \
@@ -132,7 +103,6 @@ echo
 echo "==> Open this URL in your browser to sign in:"
 echo "    $URL"
 echo
-# Auto-open if we can.
 if command -v open >/dev/null 2>&1; then
     open "$URL"
 elif command -v xdg-open >/dev/null 2>&1; then
@@ -164,9 +134,8 @@ echo "==> ✓ Credentials saved at ${SYSTEM_CACHE}/credentials.json"
 echo "==> Stopping OAuth-mode librespot"
 ssh_pi "sudo pkill -F ${CLAIM_PID_FILE} 2>/dev/null; sudo rm -f ${CLAIM_PID_FILE} ${CLAIM_LOG}"
 echo "==> Re-applying current Spotify source intent and speaker role"
-# Restart (rather than start) so a source that was concurrently enabled during
-# OAuth reloads the new credential cache. Off/parked is a successful skipped
-# restart, never a resurrection.
+# Restart, not start: a librespot that was enabled during the OAuth must load the new credentials. An
+# Off or parked source skips.
 ssh_pi 'sudo systemctl restart librespot'
 RESTORE_COMPLETED=1
 sleep 1

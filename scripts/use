@@ -4,22 +4,15 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# Switch this checkout's active speaker without re-onboarding.
-#
-# Updates .env.local + CLAUDE.local.md to point at a different host.
-# Doesn't ssh, doesn't run install.sh, doesn't add to ~/.ssh/config.
-# Pure state-flip; like `kubectl config use-context`.
+# Point this checkout at another speaker: rewrites .env.local and CLAUDE.local.md, and nothing else (no
+# ssh, no install.sh, no change of ~/.ssh/config).
 #
 # Usage:
-#   bash scripts/use jts2.local           # switch to jts2
-#   bash scripts/use jts.local            # switch back
-#   bash scripts/use kitchen.local jasper # override user
+#   bash scripts/use jts2.local
+#   bash scripts/use kitchen.local jasper            # another SSH user
 #   bash scripts/use 192.168.1.42 pi jts.local
 #
-# Prerequisite: the target must already be onboarded (the SSH alias
-# in ~/.ssh/config has to exist). If it doesn't, run:
-#   bash scripts/onboard.sh <hostname>
-# That writes the alias + the state files + runs install.sh.
+# The SSH alias comes from an earlier `bash scripts/onboard.sh <hostname>`.
 
 set -euo pipefail
 
@@ -38,8 +31,7 @@ if [[ -z "$HOST" ]]; then
     exit 2
 fi
 
-# Alias derivation matches onboard.sh: hostname → strip .local suffix;
-# raw IP → no alias (user falls back to ssh user@ip).
+# As in onboard.sh: no alias for a raw IP.
 if is_ipv4_host "$HOST"; then
     ALIAS=""
 else

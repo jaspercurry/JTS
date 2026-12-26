@@ -4,19 +4,14 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# JTS Pi onboarding — single command from "I flashed a Pi" to
-# "speaker is running." Run on the laptop, after Pi Imager has
-# flashed the Pi and the Pi has booted and joined the LAN.
+# From "I flashed a Pi" to "the speaker runs". Run it on the laptop.
 #
 # Prerequisites:
-#   - Raspberry Pi Imager 2.0.6 or later (older 2.0.x have an open
-#     pubkey-breaks-customization bug on Trixie — see docs/quickstart.md)
-#   - Imager's OS Customization sets hostname + WiFi + a password.
-#     The beginner/friendly path uses --adopt to install this laptop's
-#     pubkey with ssh-copy-id. Pre-populated pubkey SSH without
-#     --adopt is the advanced/unattended path.
-#   - Pi powered on, joined WiFi, reachable on the LAN
-#   - A local SSH keypair (~/.ssh/id_ed25519.pub or id_rsa.pub)
+#   - Raspberry Pi Imager 2.0.6 or later: in older 2.0.x, a pubkey breaks the OS customization on
+#     Trixie (docs/quickstart.md).
+#   - Imager's OS Customization sets the hostname, the Wi-Fi and a password.
+#   - The Pi runs and is reachable on the LAN.
+#   - This laptop has an SSH key pair (~/.ssh/id_ed25519.pub or id_rsa.pub).
 #
 # Usage:
 #   # Beginner/friendly path (password SSH once, then pubkey forever):
@@ -80,8 +75,6 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=_lib.sh
 JTS_LIB_TARGET_OPTIONAL=1 . "${SCRIPT_DIR}/_lib.sh"  # the target is this script's argument, not _lib.sh's
 
-# ---- argument parsing ---------------------------------------------------
-
 HOST=""
 USER_ARG=""
 SPEAKER_HOSTNAME_ARG=""
@@ -106,8 +99,7 @@ while [[ $# -gt 0 ]]; do
             ;;
         --no-install)    NO_INSTALL=1; shift ;;
         --help|-h)
-            # Print the in-source Usage block. ERE for portability —
-            # BSD sed (macOS) doesn't support GNU's `\?` quantifier in BRE.
+            # Prints this file's header, from Usage to the first empty line. ERE: BSD sed has no `\?`.
             sed -E -n '/^# Usage:/,/^$/p' "$0" | sed -E 's/^# ?//'
             exit 0
             ;;
@@ -133,15 +125,12 @@ if [[ -z "$HOST" ]]; then
     exit 2
 fi
 
-# Override PI_USER from --user if provided. _lib.sh already exported
-# PI_USER from .env.local + fallback chain; --user takes precedence.
+# --user wins over the PI_USER of _lib.sh.
 if [[ -n "$USER_ARG" ]]; then
     PI_USER="$USER_ARG"
 fi
 
-# Alias derivation: hostname.local → hostname. Skip alias for raw
-# IPs (an `ssh 192-168-1-55` alias would be more confusing than
-# helpful — just use the raw IP).
+# No alias for a raw IP: `ssh 192-168-1-55` confuses more than it helps.
 if is_ipv4_host "$HOST"; then
     ALIAS=""
     IS_IP=1
@@ -152,10 +141,7 @@ fi
 
 SSH_CONFIG="${HOME}/.ssh/config"
 
-# Structured logging helper: one event= line per phase boundary,
-# alongside the human-readable `==>` headers. Matches the Pi-side
-# `event=<module>.<action> status=<s>` convention so a captured
-# log file is greppable by the same tools (see AGENTS.md).
+# One event= line for each phase, in the form of the Pi's own logs.
 log_event() {
     # $1 phase, $2 status, $3+ optional key=value detail (space-separated)
     local phase="$1" status="$2"
@@ -167,21 +153,15 @@ log_event() {
     fi
 }
 
-# True iff sudo works without a password prompt — shared by the reboot
-# phase and the final doctor phase below, both of which need to run a
-# privileged remote command non-interactively when they can, and fall
-# back to an interactive `ssh -tt` when they can't.
+# True if sudo needs no password. A caller falls back to `ssh -tt`.
 pi_has_passwordless_sudo() {
     local host="$1" user="$2"
     ssh -o BatchMode=yes "${user}@${host}" 'sudo -n true' >/dev/null 2>&1
 }
 
-# Bounded wait for a reboot we just triggered (issue #2110). Two phases:
-# first the link visibly dropping (bounded — a reboot that never drops
-# the link, e.g. it was already down, must not block the second phase
-# forever), then SSH + jasper-control both answering again on the far
-# side of the reboot. ~30s + up to ~4min ceiling — comfortably above a
-# Pi 5's typical reboot but never open-ended.
+# The wait for a reboot (#2110): first until the link drops, then until SSH and jasper-control answer
+# again. Each is bounded, because a link that never drops must not block the second: ~30 s and ~4 min,
+# above the usual reboot of a Pi 5.
 wait_for_pi_down() {
     local host="$1" attempt
     local attempts="${JTS_ONBOARD_REBOOT_DOWN_ATTEMPTS:-15}"
@@ -209,8 +189,6 @@ wait_for_pi_up() {
     done
     return 1
 }
-
-# ---- preflight: laptop has what we need --------------------------------
 
 echo "==> preflight"
 PUBKEYS=( "${HOME}/.ssh/id_ed25519.pub" "${HOME}/.ssh/id_rsa.pub" "${HOME}/.ssh/id_ecdsa.pub" )
@@ -251,11 +229,8 @@ for tool in ssh rsync ping; do
 done
 log_event preflight ok "host=${HOST} user=${PI_USER}"
 
-# ---- phase 1: probe reachability ---------------------------------------
-
 echo "==> probe ${PI_USER}@${HOST}"
-# -c 1 (one packet) -W 2 (2 sec timeout). The BSD ping on macOS and
-# GNU ping on Linux both accept these flags.
+# BSD ping (macOS) and GNU ping both accept -c and -W.
 if ! ping -c 1 -W 2 "$HOST" >/dev/null 2>&1; then
     cat <<EOF >&2
     not reachable
@@ -290,8 +265,6 @@ fi
 echo "    reachable"
 log_event probe ok "host=${HOST}"
 
-# ---- phase 2: auth -----------------------------------------------------
-
 if [[ "$ADOPT" == "1" ]]; then
     echo "==> ssh-copy-id ${PI_USER}@${HOST} (you'll be prompted for the password)"
     log_event adopt start "host=${HOST} user=${PI_USER}"
@@ -309,10 +282,8 @@ if [[ "$ADOPT" == "1" ]]; then
 fi
 
 echo "==> verify pubkey SSH"
-# BatchMode=yes disables interactive password prompts so we get a
-# fast deterministic failure if pubkey auth doesn't work. ssh's stderr
-# is captured rather than discarded: it is the only place ssh says the
-# host key CHANGED rather than that auth failed (issue #2114).
+# BatchMode=yes: fail at once, without a password prompt. Only ssh's stderr says that the host key
+# CHANGED and not that the auth failed (#2114), so keep it.
 AUTH_ERR=""
 if ! AUTH_ERR="$(ssh -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new \
        "${PI_USER}@${HOST}" true 2>&1 >/dev/null)"; then
@@ -342,8 +313,6 @@ EOF
 fi
 echo "    ok"
 log_event auth ok "mode=pubkey"
-
-# ---- phase 2.5: speaker identity --------------------------------------
 
 resolve_speaker_hostname() {
     local normalized remote_hostname
@@ -393,13 +362,8 @@ EOF
 SPEAKER_HOSTNAME="$(resolve_speaker_hostname)"
 log_event identity ok "ssh_target=${HOST} speaker_hostname=${SPEAKER_HOSTNAME}"
 
-# ---- phase 3: persist state -------------------------------------------
-
 echo "==> persist laptop state"
 
-# ~/.ssh/config — add a Host alias block if missing. Hostname alias
-# is skipped for raw IPs (a `Host 192-168-1-55` alias would be more
-# confusing than useful; the user can just `ssh pi@192.168.1.55`).
 if [[ "$IS_IP" == "0" ]]; then
     mkdir -p "$(dirname "$SSH_CONFIG")"
     touch "$SSH_CONFIG"
@@ -423,15 +387,10 @@ else
     echo "    (IP target — ~/.ssh/config alias skipped)"
 fi
 
-# .env.local + CLAUDE.local.md — both written by write_laptop_state
-# in scripts/_lib.sh. Single source of truth for the template so
-# this script and scripts/use stay in sync.
 echo "    ${REPO_ROOT}/.env.local"
 echo "    ${REPO_ROOT}/CLAUDE.local.md"
 write_laptop_state "$HOST" "$PI_USER" "$ALIAS" "$SPEAKER_HOSTNAME"
 log_event persist ok "files=ssh_config,env.local,CLAUDE.local.md"
-
-# ---- phase 4: install --------------------------------------------------
 
 if [[ "$NO_INSTALL" == "1" ]]; then
     echo
@@ -448,9 +407,7 @@ echo
 echo "==> run install.sh on ${HOST} via deploy-to-pi.sh"
 echo "    first-install duration varies by hardware (native source builds dominate)"
 echo
-# Export PI_HOST/PI_USER for deploy-to-pi.sh. The two scripts share
-# the same env-var contract; this is just being explicit so a future
-# refactor of _lib.sh doesn't surprise either side.
+# Explicit, so that the deploy's target does not depend on .env.local.
 if ! PI_HOST="$HOST" PI_USER="$PI_USER" JASPER_HOSTNAME="$SPEAKER_HOSTNAME" bash "${SCRIPT_DIR}/deploy-to-pi.sh"; then
     echo
     echo "onboard: the deploy's install or a post-deploy check failed — see above" >&2
@@ -460,15 +417,8 @@ if ! PI_HOST="$HOST" PI_USER="$PI_USER" JASPER_HOSTNAME="$SPEAKER_HOSTNAME" bash
 fi
 log_event install ok
 
-# ---- phase 4.5: reboot if a migration requires it ----------------------
-#
-# install.sh's memory-resilience migrations (memory-cgroup kernel args,
-# zram sizing) only take effect after a reboot. deploy/lib/install/
-# memory-resilience.sh persists that fact to a /run marker (cleared by
-# the reboot itself, since /run is tmpfs — no separate cleanup needed)
-# rather than leaving onboard to parse install.sh's log output (#2110).
-# Ordinary deploy-to-pi.sh redeploys read and print the same marker but
-# never reboot on their own — only this first-run onboarding path does.
+# The memory cgroup and the zram size need a reboot. memory-resilience.sh writes that to a /run marker,
+# which the reboot itself clears (#2110). An ordinary deploy prints the marker and never reboots.
 REBOOT_MARKER="$(
     ssh -o BatchMode=yes "${PI_USER}@${HOST}" \
         'cat /run/jasper-install/reboot_required 2>/dev/null' 2>/dev/null \
@@ -503,9 +453,7 @@ if [[ -n "$REBOOT_MARKER" ]]; then
     log_event reboot ok "host=${HOST}"
 fi
 
-# Read the installer's persisted result instead of repeating its board-to-profile
-# policy here. This remains useful when a future image has already installed the
-# packages: the marker and reconciler state still describe what this box can do.
+# The installer owns the policy from board to profile, so read its result.
 INSTALLED_PROFILE="$(
     ssh -o BatchMode=yes "${PI_USER}@${HOST}" \
         'cat /var/lib/jasper/install_profile 2>/dev/null' 2>/dev/null \
@@ -542,13 +490,9 @@ echo "    model: ${PI_MODEL}"
 echo "    profile: ${INSTALLED_PROFILE} (from /var/lib/jasper/install_profile)"
 log_event profile "$PROFILE_STATUS" "profile=${INSTALLED_PROFILE}"
 
-# ---- phase 5: validate -------------------------------------------------
-
 echo
 echo "==> validate with jasper-doctor"
-# Soft-fail: a warn from doctor (e.g. 2-ch firmware, no API key
-# configured yet) shouldn't fail onboarding. The user sees the output
-# and can decide what to address next.
+# A finding of the doctor (2-channel firmware, no API key yet) does not fail the onboarding.
 DOCTOR_CMD="sudo -n /opt/jasper/.venv/bin/jasper-doctor --probe"
 if pi_has_passwordless_sudo "$HOST" "$PI_USER"; then
     DOCTOR_SSH=(ssh "${PI_USER}@${HOST}")
@@ -571,8 +515,6 @@ else
     echo "     itself succeeded. Visit http://${HOST}/system/ to triage.)"
     log_event validate warn "doctor_reported_issues"
 fi
-
-# ---- success banner ----------------------------------------------------
 
 if [[ "$IS_IP" == "0" ]]; then
     SSH_HOWTO="ssh ${ALIAS}"

@@ -4,14 +4,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# Record a clip from the Pi's chip mic (XVF3800 ReSpeaker) at 16 kHz
-# mono — the native format consumed by the wake-word and speech paths.
-#
-# This is the *processed* (beamformed + AGC + NS) channel that
-# jasper-voice normally consumes; the chip's raw mic 0 is on a
-# different channel and only available in the 6-ch firmware variant.
-# The conference channel represents what the speaker's chip actually
-# delivers to the wake-word detector.
+# Record a clip from the Pi's XVF3800 microphone at 16 kHz mono, the format of the wake-word path.
 #
 # Usage:
 #   bash scripts/capture-chip-mic.sh [seconds] [out.wav]
@@ -33,7 +26,6 @@ echo "(make noise within the next ${SECONDS_} seconds)"
 
 ssh "$PI" "arecord -D plughw:CARD=Array,DEV=0 -f S16_LE -r 16000 -c 1 -d ${SECONDS_} -t wav 2>/dev/null" > "$OUT"
 
-# Quick stats
 python3 "${SCRIPT_DIR}/_wav_stats.py" --strict "$OUT"
 
 echo "Wrote ${OUT}"

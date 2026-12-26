@@ -4,16 +4,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# Pull recent logs + relevant configs from the Pi into ./logs/ for
-# inspection by Claude Code (or anything else).
+# Pull recent logs and configs from the Pi into ./logs/, redacted before they reach the disk. Keeps a
+# timestamped copy; *-latest.* points at the newest.
 #
 # Usage:
 #   bash scripts/fetch-pi-logs.sh
 #   SINCE='10 minutes ago' bash scripts/fetch-pi-logs.sh
 #   PI_HOST=192.168.1.42 PI_USER=pi bash scripts/fetch-pi-logs.sh
-#
-# Each fetch overwrites ./logs/*-latest.* and also keeps a timestamped
-# copy under ./logs/. Secrets are redacted before writing to disk.
 
 set -euo pipefail
 
@@ -98,11 +95,7 @@ write_log_noise_summary() {
     echo "  log-noise-summary: $(wc -l < "$out") lines" >&2
 }
 
-# All units the install script installs, plus the renderers + their
-# dependencies. Each is fetched independently and gets its own
-# *-latest.log symlink. A unit not installed on this Pi just produces
-# an empty log file (journalctl returns 0 with no rows) — that's fine,
-# the loop reports "0 lines" and moves on.
+# A unit that is not on this Pi gives an empty log.
 units=(
     jasper-camilla
     jasper-outputd
@@ -136,8 +129,7 @@ for u in "${units[@]}"; do
     fi
 done
 
-# Combined log lets you see music + voice + DSP events on one timeline.
-# Build the -u flags from the same units list so this stays in sync.
+# Music, voice and DSP events on one timeline.
 combined_flags=()
 for u in "${units[@]}"; do
     combined_flags+=(-u "$u")
@@ -149,10 +141,7 @@ ssh_remote "journalctl --since '$SINCE' --no-pager --output=short-iso \
 ln -sf "combined-${TS}.log" "$OUT/combined-latest.log"
 echo "  combined: $(wc -l < "$OUT/combined-${TS}.log") lines" >&2
 
-# Reboot/OOM forensics. These are intentionally lightweight and run
-# only when the operator asks for a log bundle; no steady-state daemon
-# or metrics store needed. The previous-boot grep is the fast path for
-# watchdog/OOM/sudo/SSH smoking guns after a surprise reset.
+# Why did the box reset? The grep of the previous boot shows a watchdog, OOM, sudo or SSH cause.
 fetch_remote_bash "reboot-summary" "txt" <<'REMOTE'
 set +e
 echo "== collection =="
@@ -276,9 +265,7 @@ journalctl -b 0 -k -p warning..alert --no-pager --output=short-iso 2>/dev/null
 true
 REMOTE
 
-# Live daemon truth: the control daemon's /state plus each audio daemon's raw
-# STATUS reply. The raw sockets are captured beside /state because they survive
-# a dead jasper-control and because /state drops outputd's
+# Each audio daemon's raw STATUS too: it survives a dead jasper-control, and /state drops outputd's
 # chip_ref_writer.recent_writes.
 fetch_remote_bash "audio-runtime" "txt" <<'REMOTE'
 set +e
@@ -300,11 +287,9 @@ PY
 true
 REMOTE
 
-# The CACHED doctor report only (deploy/systemd/jasper-doctor-json.service
-# writes it; jasper/platform/doctor_contract.py owns the path). Never a live run from
-# here: the doctor opens PCMs on the ring lanes and budgets 600 s / 256 MB,
-# which is the last thing an incident box under investigation can spare
-# (ADR-0242). Its age is on stderr so the operator can see how stale it is.
+# Only the CACHED report (jasper/platform/doctor_contract.py owns its path), never a live run: the doctor
+# opens PCMs on the ring lanes and may use 600 s and 256 MB, which a box in trouble cannot spare
+# (ADR-0242). Its age goes to stderr.
 fetch_remote_bash "doctor" "json" <<'REMOTE'
 set +e
 doctor_cache=/run/jasper-control/doctor-result.json
@@ -313,8 +298,6 @@ timeout 10 sudo -n cat "$doctor_cache"
 true
 REMOTE
 
-# Configs and runtime state — secrets redacted before write. The file
-# list is the shared JASPER_SECRET_ENV_FILES array (_diagnostic_redaction.sh).
 ssh_remote "sudo sh -c 'for f in ${JASPER_SECRET_ENV_FILES[*]}; do \
             [ -r \"\$f\" ] || continue; \
             echo \"== \$f ==\"; \
@@ -324,8 +307,7 @@ ssh_remote "sudo sh -c 'for f in ${JASPER_SECRET_ENV_FILES[*]}; do \
     > "$OUT/jasper.env-${TS}.txt" 2>/dev/null || true
 ln -sf "jasper.env-${TS}.txt" "$OUT/jasper.env-latest.txt" 2>/dev/null || true
 
-# Shipped baseline, not necessarily the truly active config — see
-# /var/lib/camilladsp/outputd-statefile.yml's config_path for that.
+# The shipped baseline. config_path in /var/lib/camilladsp/outputd-statefile.yml names the graph in use.
 ssh_remote "cat /etc/camilladsp/outputd-cutover.yml 2>/dev/null" \
     > "$OUT/camilladsp-${TS}.yml" 2>/dev/null || true
 ln -sf "camilladsp-${TS}.yml" "$OUT/camilladsp-latest.yml" 2>/dev/null || true
@@ -349,7 +331,6 @@ ssh_remote "systemctl status --no-pager ${units[*]} 2>/dev/null" \
     > "$OUT/systemctl-${TS}.txt" 2>/dev/null || true
 ln -sf "systemctl-${TS}.txt" "$OUT/systemctl-latest.txt" 2>/dev/null || true
 
-# Recent voice sessions + spend.
 ssh_remote "sqlite3 /var/lib/jasper/usage.db 'SELECT id, started_at, ended_at, input_tokens, output_tokens, cost_usd FROM sessions ORDER BY id DESC LIMIT 20' 2>/dev/null" \
     > "$OUT/sessions-${TS}.txt" 2>/dev/null || true
 ln -sf "sessions-${TS}.txt" "$OUT/sessions-latest.txt" 2>/dev/null || true

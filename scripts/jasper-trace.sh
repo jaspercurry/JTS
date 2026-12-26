@@ -4,19 +4,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# Live tail of cross-daemon "event=" log lines from the Pi. Streams
-# one event per line, timestamp + unit + message, until Ctrl-C.
+# Live tail of the event lines of every JTS daemon, until Ctrl-C. PATTERN also has a few log strings
+# without an `event=`.
 #
 # Usage:
 #   bash scripts/jasper-trace.sh                # last 5 min, follow
 #   SINCE='1 hour ago' bash scripts/jasper-trace.sh
 #   PI_HOST=192.168.1.42 bash scripts/jasper-trace.sh
-#
-# Pattern is wide enough to catch both the structured `event=` prefix
-# (duck holders, control /volume handlers) and the pre-existing
-# high-signal log strings ("wake detected", "turn ended",
-# "source transition", "preempting", "active source"). Add more
-# patterns as new event log lines land.
 
 set -euo pipefail
 
