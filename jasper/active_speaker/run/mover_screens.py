@@ -10,7 +10,7 @@ from typing import Any, Mapping
 from jasper.active_speaker.declaration.driver_safety import driver_floor_issues
 from jasper.active_speaker.plan.programs import PROGRAM_ROWS, PURPOSE_SPEAKER, preset, run_purpose
 from jasper.active_speaker.refusals import (
-    FAILURE_SCOPE_DAEMON, NON_RETRIABLE_CODES, REASON_INTERNAL_ERROR, REASON_REGISTRY, REASON_SPL_CEILING_EXCEEDED,
+    FAILURE_SCOPE_DAEMON, REASON_INTERNAL_ERROR, REASON_REGISTRY, REASON_SPL_CEILING_EXCEEDED,
     REASON_VOLUME_UNRESOLVED, TEMPLATE_FIX_AND_RETRY, TEMPLATE_HARD_STOP, TEMPLATE_SESSION_RESTART,
     TEMPLATE_SILENT_AUTO_RETRY, TIMING_RESET_NOTE, failure_message,
 )
@@ -197,7 +197,7 @@ def _failure_action(code: str, live: bool) -> dict[str, Any] | None:
                 action = None
         elif spec.template == TEMPLATE_SESSION_RESTART:
             action = {**_reset_action(), "id": "restart_session"}
-        elif spec.template == TEMPLATE_FIX_AND_RETRY and code not in NON_RETRIABLE_CODES:
+        elif spec.template == TEMPLATE_FIX_AND_RETRY:
             action = _retake_action() if live else None
     if live and action:
         action = {**action, "show_during_capture": True}

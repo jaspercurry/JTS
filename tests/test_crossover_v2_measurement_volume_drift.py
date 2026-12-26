@@ -179,7 +179,6 @@ def test_the_drift_reason_is_terminal_and_not_retried_around():
 
     spec = REASON_REGISTRY[REASON_MEASUREMENT_VOLUME_DRIFT]
     assert spec.template == TEMPLATE_HARD_STOP
-    assert spec.retry_budget == 0
     assert REASON_MEASUREMENT_VOLUME_DRIFT not in spec.message
 
 

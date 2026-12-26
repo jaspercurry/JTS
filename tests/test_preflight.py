@@ -108,7 +108,7 @@ def test_preflight_output_mute(monkeypatch, caplog, muted):
         assert issue.code == "measurement_output_muted" and issue.blocking
         assert issue.evidence == {"muted": True, "household_percent": 0}
         assert issue.next_action["id"] == "raise_volume"
-        assert REASON_REGISTRY[issue.code].retry_budget == 0
+        assert REASON_REGISTRY[issue.code].template == TEMPLATE_HARD_STOP
     else:
         assert report.issues == ()
 
@@ -209,7 +209,6 @@ def test_preflight_requires_declared_capture_targets(monkeypatch, tuning_profile
         assert issue.evidence == {"missing_target_ids": missing, "declared_target_ids": tuple(role_targets),
                                   "invalid_branch_target_ids": invalid_pairs}
         assert REASON_REGISTRY[issue.code].template == TEMPLATE_HARD_STOP
-        assert REASON_REGISTRY[issue.code].retry_budget == 0
     else:
         assert report.issues == ()
 
@@ -308,7 +307,6 @@ def test_preflight_per_driver_layout(layout):
         assert issue.evidence == {"driver_roles": DRIVER_ROLES_BY_WAY[3]}
         assert report.schedule == ()
         assert REASON_REGISTRY[issue.code].template == TEMPLATE_HARD_STOP
-        assert REASON_REGISTRY[issue.code].retry_budget == 0
     else:
         assert report.issues == ()
 

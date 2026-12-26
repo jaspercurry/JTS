@@ -20,7 +20,7 @@ import pytest
 from jasper.active_speaker.run import stops as ac
 from jasper.active_speaker.plan.programs import Pose
 from jasper.active_speaker.run import walk as run_walk
-from jasper.active_speaker.refusals import CrossoverV2Refused, REASON_REGISTRY
+from jasper.active_speaker.refusals import CrossoverV2Refused, REASON_REGISTRY, TEMPLATE_SESSION_RESTART
 from jasper.active_speaker.run.walk import (
     AUTO_ADVANCE_COUNTDOWN,
     AUTO_ADVANCE_TAP,
@@ -249,7 +249,7 @@ def test_pending_and_join_actions_belong_to_the_mover(mover, policy):
 def test_the_ceiling_refusal_is_a_registry_code_with_its_own_sentence():
     assert SESSION_CEILING_EXPIRED_CODE in REASON_REGISTRY
     spec = REASON_REGISTRY[SESSION_CEILING_EXPIRED_CODE]
-    assert spec.retry_budget == 0
+    assert spec.template == TEMPLATE_SESSION_RESTART
     assert spec.message != REASON_REGISTRY[POSITION_HOLD_EXPIRED_CODE].message
 
 
