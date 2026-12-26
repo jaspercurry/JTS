@@ -2,7 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for deploy/bin/jasper-usb-hcd-recover and its unit."""
 from __future__ import annotations
 
 import os
@@ -24,7 +23,7 @@ AUTOSTOP_UNIT = ROOT / "deploy" / "lab" / "turntable" / "jasper-turntable-autost
 DEATH = "xhci-hcd xhci-hcd.0: HC died; cleaning up\n"
 REGISTERED = "xhci-hcd xhci-hcd.0: new USB bus registered, assigned bus number 1\n"
 REGISTERED_ONE = "xhci-hcd xhci-hcd.1: new USB bus registered, assigned bus number 3\n"
-# Verbatim boot lines that name a controller but are NOT a death (#5444's corpus).
+# Real boot lines that name a controller but are not a death (#5444).
 BOOT_LINES = (
     "xhci-hcd xhci-hcd.0: xHCI Host Controller\n"
     "xhci-hcd xhci-hcd.0: new USB bus registered, assigned bus number 1\n"
@@ -82,8 +81,7 @@ class Harness:
         self.inhibit_witness = tmp_path / "inhibit.seen"
         _write_exec(
             self.bin_dir / "sleep",
-            # Records whether the turntable inhibit is held at this moment —
-            # every sleep the script takes is inside a re-bind window.
+            # Each sleep in the script is inside a re-bind window: record whether the inhibit is held.
             '[[ -e "$INHIBIT_MARKER_PATH" ]] && : > "$INHIBIT_WITNESS"\n'
             'if [[ -n "${SLEEP_HOOK:-}" && ! -e "$SLEEP_HOOK_DONE" ]]; then\n'
             '    : > "$SLEEP_HOOK_DONE"\n'
@@ -94,8 +92,7 @@ class Harness:
         self.sleep_hook_done = tmp_path / "sleep_hook.done"
 
     def orphan_device(self, name: str) -> Path:
-        """A platform device bound to no driver — what an unbind whose bind
-        never happened leaves behind."""
+        """A platform device with no driver, as an unbind with no bind leaves it."""
         path = self.device_dir / name
         path.mkdir()
         return path
@@ -111,9 +108,8 @@ class Harness:
         confirm: str = "",
         catchup: str = "",
         confirm_tries: int = 2,
-        # The script reads the re-registration count BEFORE it touches the
-        # driver, to compare against. Call 1 is that baseline, so the default
-        # makes the line appear from the first post-bind read onward.
+        # Call 1 is the baseline that the script reads before it touches the driver, so 2 makes the
+        # line appear from the first read after the bind.
         confirm_after: int = 2,
         confirm_filler: int = 0,
         sleep_hook: str = "",
@@ -151,7 +147,6 @@ class Harness:
         )
 
     def run_async(self, **kw: object) -> subprocess.Popen[str]:
-        """The script left running, so a signal can be delivered mid-window."""
         return subprocess.Popen(
             ["bash", str(SCRIPT)],
             cwd=ROOT, env=self._env(**kw), text=True,  # type: ignore[arg-type]
@@ -159,8 +154,7 @@ class Harness:
         )
 
     def unbind_becomes_unwritable(self) -> str:
-        """Shell that removes the device entry AND makes any further unbind
-        write fail — so a second unbind cannot pass unnoticed."""
+        """Shell that removes the device entry and makes any further unbind write fail."""
         return (
             f"rm -rf {self.driver_dir / 'xhci-hcd.0'}; "
             f"rm -f {self.unbind}; mkdir {self.unbind}"
@@ -187,8 +181,7 @@ def test_a_death_line_re_binds_the_named_controller_and_reports_recovered(tmp_pa
     ids=["host-controller-banner", "bus-registered", "device-disconnect"],
 )
 def test_a_line_that_is_not_a_death_never_reaches_sysfs(tmp_path, line):
-    """--grep is the kernel log's filter, not this script's contract. Any line
-    arriving on the pipe must be re-checked against the death marker."""
+    """--grep only filters the kernel log: the script must check each line for the death marker."""
     h = Harness(tmp_path)
 
     proc = h.run(follow=line, confirm=REGISTERED)
@@ -217,18 +210,15 @@ def test_a_controller_the_driver_does_not_have_is_never_written_to_sysfs(tmp_pat
 
 
 def test_a_retry_after_an_unbound_controller_binds_without_a_second_unbind(tmp_path):
-    """An unbind whose bind did not take leaves the root hubs deregistered —
-    worse than `HC died`. The retry must go straight to bind; a second unbind
-    would take ENODEV and strand the controller there."""
+    """An unbind with no bind leaves the root hubs deregistered, which is worse than `HC died`.
+    A second unbind would get ENODEV and strand the controller there."""
     h = Harness(tmp_path)
 
     proc = h.run(
         follow=DEATH,
         confirm=REGISTERED,
         confirm_tries=1,
-        # Reads are baseline, confirm, baseline, confirm: attempt 1's
-        # confirmation comes back empty so it fails after its bind, and only
-        # attempt 2's reports the bus back.
+        # Reads are baseline, confirm, baseline, confirm: only attempt 2's confirm finds the bus.
         confirm_after=4,
         sleep_hook=h.unbind_becomes_unwritable(),
     )
@@ -263,9 +253,8 @@ def test_a_rejected_sysfs_write_reports_the_kernels_own_error(tmp_path):
 
 
 def test_a_journal_larger_than_a_pipe_buffer_still_confirms_the_re_bind(tmp_path):
-    """The confirmation may not read the journal through a pipe into an
-    early-exiting matcher: the producer takes SIGPIPE and `pipefail` turns a
-    successful re-bind into a reported failure plus a second, needless one."""
+    """A pipe into a matcher that exits early gives the producer SIGPIPE, and `pipefail` then
+    reports a good re-bind as a failure and starts a second one."""
     h = Harness(tmp_path)
 
     proc = h.run(follow=DEATH, confirm=REGISTERED, confirm_filler=60_000)
@@ -297,9 +286,8 @@ def test_the_per_boot_cap_stops_re_binding_and_reports_capped(tmp_path):
 
 
 def test_a_death_that_predates_the_watcher_is_recovered_at_startup(tmp_path):
-    """A death at boot, or inside a RestartSec gap, never reaches a follow that
-    deliberately starts at the end of the log. Last marker wins, the same rule
-    the doctor row applies (#5444)."""
+    """The follow starts at the end of the log, so it never sees a death at boot or in a
+    RestartSec gap. The last marker wins (#5444)."""
     h = Harness(tmp_path)
 
     proc = h.run(catchup=BOOT_LINES + DEATH, confirm=REGISTERED)
@@ -331,14 +319,11 @@ def test_the_turntable_inhibit_is_held_during_the_re_bind_and_dropped_after(tmp_
 
 
 def test_a_sigterm_mid_re_bind_does_not_strand_the_turntable_inhibit(tmp_path):
-    """`systemctl stop|restart|try-restart` lands mid-window on any deploy.
-    RuntimeDirectoryPreserve=yes keeps whatever is left behind, so a stranded
-    marker would condition-skip the autostop silently for the rest of the boot."""
+    """RuntimeDirectoryPreserve=yes keeps a stranded marker, and the autostop would then skip
+    silently for the rest of the boot."""
     h = Harness(tmp_path)
-    # A real sleep inside the window, so the signal has somewhere to land.
-    # bash runs the trap once the in-flight foreground child returns, so the
-    # marker clears within one settle (3 s in production) of the SIGTERM —
-    # far inside systemd's TimeoutStopSec.
+    # bash runs the trap when the foreground child returns, so the marker clears within one settle
+    # (3 s in production) of the SIGTERM, well inside TimeoutStopSec.
     _write_exec(h.bin_dir / "sleep", '[[ -e "$INHIBIT_MARKER_PATH" ]] '
                 '&& : > "$INHIBIT_WITNESS"\nexec /bin/sleep 5\n')
 
@@ -360,8 +345,8 @@ def test_a_sigterm_mid_re_bind_does_not_strand_the_turntable_inhibit(tmp_path):
 
 
 def test_a_controller_bound_to_nothing_is_found_and_bound_at_startup(tmp_path):
-    """The one state catch_up cannot see: an unbind whose bind never happened
-    leaves no driver entry at all, only a platform device with no driver link."""
+    """An unbind with no bind leaves no driver entry, only a platform device with no driver link,
+    so catch_up cannot see it."""
     h = Harness(tmp_path)
     h.orphan_device("xhci-hcd.1")
 
@@ -369,7 +354,6 @@ def test_a_controller_bound_to_nothing_is_found_and_bound_at_startup(tmp_path):
 
     assert "event=usb_hcd_recover.catchup_unbound controller=1" in proc.stderr
     assert h.bind.read_text() == "xhci-hcd.1"
-    # Never unbound: it is already bound to nothing.
     assert h.unbind.read_text() == ""
     assert "event=usb_hcd_recover.recovered controller=1 attempt=1" in proc.stderr
 
@@ -398,8 +382,7 @@ def test_the_follow_starts_at_the_end_of_the_journal(tmp_path):
 
 
 def test_the_confirmation_does_not_depend_on_a_wall_clock_cutoff(tmp_path):
-    """An NTP step mid-recovery must not be able to hide or invent the
-    re-registration, so the confirmation counts this boot's lines."""
+    """An NTP step in the middle of a recovery must not hide or invent the re-registration."""
     h = Harness(tmp_path)
 
     h.run(follow=DEATH, confirm=REGISTERED)
@@ -461,8 +444,8 @@ def test_the_unit_grants_write_access_to_the_driver_directory_only():
 
 
 def test_the_turntable_autostop_stands_down_during_a_re_bind():
-    """Opening the wedged CH340 is what killed the controller (#5443); the
-    re-bind re-enumerates it and udev would open it again straight away."""
+    """An open of the wedged CH340 killed the controller (#5443), and udev would open it again as
+    soon as the re-bind enumerates it."""
     unit = AUTOSTOP_UNIT.read_text(encoding="utf-8")
 
     assert "!/run/jasper-usb-hcd-recover/rebinding" in values_for(

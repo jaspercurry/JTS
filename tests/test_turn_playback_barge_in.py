@@ -21,9 +21,6 @@ async def _play_responses(*args, **kwargs):
 
 
 class _FakeTurn:
-    """Yields a fixed burst of audio chunks; carries the interrupt event
-    the daemon would set via request_local_interrupt()."""
-
     def __init__(self, n_chunks: int = 3) -> None:
         self._chunks = [bytes(8) for _ in range(n_chunks)]
         self._interrupt_event = asyncio.Event()
@@ -57,9 +54,8 @@ class _FakeTurn:
 
 
 class _QueueTurn:
-    """Burst-delivery model: chunks sit in a queue (like the OpenAI/Grok
-    adapter's ``_audio_q``) so ``drop_pending_audio`` can actually drain the
-    backlog."""
+    """Chunks wait in a queue, as in the OpenAI and Grok adapters, so ``drop_pending_audio`` has a
+    backlog to drain."""
 
     def __init__(self, n_chunks: int = 5) -> None:
         self._q: asyncio.Queue = asyncio.Queue()
@@ -91,8 +87,7 @@ class _QueueTurn:
         return self._q.qsize()
 
     def drop_pending_audio(self) -> int:
-        # Same shape as the real adapters: drain queued chunks, preserve the
-        # terminal sentinel so audio_out_chunks still ends the turn.
+        # Keep the terminal sentinel, so that audio_out_chunks still ends the turn.
         self.dropped_calls += 1
         dropped = 0
         while True:
@@ -132,8 +127,7 @@ def _chunk_barge_tts(turn: _FakeTurn, **kwargs) -> FakeTts:
 
 
 def _drain_barge_tts(turn: _FakeTurn) -> FakeTts:
-    """Trips a local barge-in during the drain tail (after the last
-    chunk) — the burst-delivery interrupt window."""
+    """The barge-in comes in the drain tail, after the last chunk."""
 
     async def barge() -> None:
         turn.request_local_interrupt()
@@ -142,13 +136,8 @@ def _drain_barge_tts(turn: _FakeTurn) -> FakeTts:
     return _tts(on_drain=barge)
 
 
-# --- response lifecycle observer --------------------------------------
-
-
 def test_response_started_observed_once_before_first_playout_write():
-    """The two per-turn latency boundaries straddle the first write: the
-    model replied (before it), and the reply was handed to fan-in (after the
-    write the socket accepted). Each fires once."""
+    """The model has replied before the first write; fan-in has the reply after it."""
     turn = _FakeTurn(n_chunks=3)
     tts = _tts()
     write_counts: list[int] = []
@@ -260,9 +249,6 @@ async def test_playback_accepts_audio_iterators_without_a_close_method():
     assert tts.end_segment_calls == tts.drain_calls == 1
 
 
-# --- chunk-loop window -------------------------------------------------
-
-
 def test_local_barge_in_chunk_loop_flushes():
     turn = _FakeTurn(n_chunks=3)
     tts = _chunk_barge_tts(turn)
@@ -270,13 +256,10 @@ def test_local_barge_in_chunk_loop_flushes():
     asyncio.run(_play_responses(turn, tts, barge_in_enabled=True))
 
     assert tts.flush_calls == 1
-    # _flush_for_interrupt cleared the interrupted state afterward.
     assert not turn._interrupt_event.is_set()
 
 
 def test_local_barge_in_drops_buffered_audio_no_replay():
-    """A1 regression: after a local-barge flush, the play loop must NOT
-    resume writing the provider's already-buffered backlog."""
     turn = _QueueTurn(n_chunks=5)
     tts = _chunk_barge_tts(turn)  # trips the interrupt during the first write
 
@@ -284,12 +267,8 @@ def test_local_barge_in_drops_buffered_audio_no_replay():
 
     assert tts.flush_calls == 1
     assert turn.dropped_calls >= 1
-    # The backlog behind the interrupt was dropped, not replayed.
     assert len(tts.writes) <= 2
     assert not turn._interrupt_event.is_set()
-
-
-# --- drain-tail window (the fix) ---------------------------------------
 
 
 def test_local_barge_in_drain_tail_flushes_when_enabled():
@@ -299,12 +278,10 @@ def test_local_barge_in_drain_tail_flushes_when_enabled():
     asyncio.run(_play_responses(turn, tts, barge_in_enabled=True))
 
     assert tts.drain_calls == 1
-    assert tts.flush_calls == 1  # raced + flushed during the tail
+    assert tts.flush_calls == 1
 
 
 def test_drain_tail_interrupt_ignored_when_disabled():
-    """Byte-identical OFF path: the very same interrupt-during-drain does
-    NOT flush when barge_in_enabled is False — it just drains and ends."""
     turn = _FakeTurn(n_chunks=2)
     tts = _drain_barge_tts(turn)
 
@@ -312,9 +289,6 @@ def test_drain_tail_interrupt_ignored_when_disabled():
 
     assert tts.drain_calls == 1
     assert tts.flush_calls == 0
-
-
-# --- no interrupt at all (the OpenAI/Grok steady state) ----------------
 
 
 def test_no_interrupt_plays_through_and_drains():
@@ -329,8 +303,6 @@ def test_no_interrupt_plays_through_and_drains():
 
 
 def test_flag_off_normal_turn_is_byte_identical():
-    """Default OFF + no interrupt: plays every chunk, ends, drains once,
-    never flushes — the unchanged pre-barge-in shape."""
     turn = _FakeTurn(n_chunks=3)
     tts = _tts()
 
@@ -342,15 +314,11 @@ def test_flag_off_normal_turn_is_byte_identical():
     assert tts.flush_calls == 0
 
 
-# --- no silent failure -------------------------------------------------
-
-
 def test_flush_failure_warns_and_ends_turn(caplog):
     turn = _FakeTurn(n_chunks=3)
     tts = _chunk_barge_tts(turn, flush_error=RuntimeError("fan-in socket gone"))
 
     with caplog.at_level(logging.WARNING, logger="jasper.voice"):
-        # Must NOT raise — falls through to normal turn end.
         asyncio.run(_play_responses(turn, tts, barge_in_enabled=True))
 
     assert tts.flush_calls == 1
@@ -359,9 +327,6 @@ def test_flush_failure_warns_and_ends_turn(caplog):
 
 
 class _SeamTurn(_FakeTurn):
-    """Records the reconcile seam calls in order so the test can pin both
-    sequence (cancel before truncate) and arguments."""
-
     def __init__(self, n_chunks: int = 3) -> None:
         super().__init__(n_chunks)
         self.seam_calls: list[tuple] = []
@@ -405,8 +370,7 @@ def _segment(item="a", frames=0, segment=1, kind="assistant"):
      True, [("a", 2000), ("b", 500)]),
     (_flush_ack([_segment("a", 480, 1), _segment("a", 960, 2),
                  _segment("cue", 24000, 3, "cue")]), True, [("a", 30)]),
-    # Live passes no item ids: the ack still confirms and counts a real
-    # segment, but nothing is attributable to truncate.
+    # Live passes no item ids: the ack still confirms, but there is nothing to truncate.
     (_flush_ack([_segment(item=None, frames=100)]), True, []),
 ])
 async def test_interrupt_stop_and_item_boundary_are_distinct(
@@ -492,13 +456,9 @@ async def test_flush_exception_still_cancels_generation():
     assert turn.seam_calls == [("cancel", "barge_in")]
 
 
-# --- not Interruptible at all (the OpenAI Live shape) -------------------
-
-
 class _NonInterruptibleTurn:
-    """A provider that stops generation on the user's own voice
-    (`continuous_input`, e.g. OpenAI Live) implements NEITHER
-    `Interruptible` member — no no-op bodies, per ADR-0294."""
+    """A provider that stops generation on the user's own voice, such as OpenAI Live, implements
+    neither `Interruptible` member (ADR-0294)."""
 
     def __init__(self) -> None:
         self.cleared = 0
@@ -513,8 +473,6 @@ class _NonInterruptibleTurn:
 
 
 async def test_flush_for_interrupt_skips_the_seam_when_not_interruptible():
-    """`_flush_for_interrupt` gates the reconcile on
-    `isinstance(turn, Interruptible)`."""
     turn = _NonInterruptibleTurn()
     tts = _tts()
 
@@ -523,14 +481,7 @@ async def test_flush_for_interrupt_skips_the_seam_when_not_interruptible():
     assert turn.dropped_calls == 1
 
 
-# ---------------------------------------------------------------------------
-# idle_watchdog: the post-turn_complete deferral is progress-based.
-# ---------------------------------------------------------------------------
-
-
 def _completed_turn(pending: int) -> BaseLiveTurn:
-    """A real turn the server has finished, holding `pending` unplayed
-    chunks and its terminal sentinel."""
     turn = BaseLiveTurn(conn=None, started_at=time.monotonic())  # type: ignore[arg-type]
     turn._server_turn_complete = True
     for _ in range(pending):
@@ -567,9 +518,8 @@ def _run_watchdog(turn, clock, monkeypatch):
 async def test_idle_watchdog_ends_a_turn_whose_playout_stopped_moving(
     caplog, monkeypatch,
 ):
-    """A consumer that wedges with audio queued behind it used to defer the
-    watchdog forever: the turn never ended, so the wake loop never came
-    back and the household lost the speaker until a restart."""
+    """A consumer that wedged with audio queued would defer the watchdog forever: the wake loop
+    would not come back, and the speaker would stay deaf until a restart."""
     turn = _completed_turn(pending=3)
     clock = _PollClock(step=5.0)
 
@@ -577,7 +527,7 @@ async def test_idle_watchdog_ends_a_turn_whose_playout_stopped_moving(
         await _run_watchdog(turn, clock, monkeypatch)
 
     fields = event_fields(caplog, "turn.playout_stalled")
-    # qsize(), so the 3 chunks plus the terminal sentinel behind them.
+    # qsize(): the 3 chunks and the terminal sentinel.
     assert int(fields["pending"]) == 4
     assert float(fields["stalled_s"]) > 1.0
 
@@ -585,12 +535,10 @@ async def test_idle_watchdog_ends_a_turn_whose_playout_stopped_moving(
 async def test_idle_watchdog_keeps_deferring_while_playout_drains(
     caplog, monkeypatch,
 ):
-    """Progress, not patience: a consumer still moving chunks holds the turn
-    open across gaps well past `response_stall_timeout`, which a plain timer
-    would cut off mid-sentence."""
+    """A consumer that still moves chunks holds the turn open past `response_stall_timeout`; a
+    plain timer would cut it off mid-sentence."""
     turn = _completed_turn(pending=3)
-    # One chunk leaves the queue between polls — the whole backlog plus the
-    # sentinel, one poll at a time.
+    # One chunk leaves the queue on each poll.
     clock = _PollClock(step=5.0, on_poll=turn._audio_q.get_nowait)
 
     with caplog.at_level(logging.WARNING, logger="jasper.voice"):

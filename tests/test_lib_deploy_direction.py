@@ -28,10 +28,8 @@ def _git(repo: Path, *args: str) -> str:
 
 
 def _git_shim_dir(tmp_path: Path, *, fail_on_call: int | None = None) -> Path:
-    """A directory holding a `git` wrapper that makes
-    `git merge-base --is-ancestor …` exit 128 (a git ERROR, not a clean
-    exit-1 "no") while passing every other git subcommand through to real
-    git."""
+    """A `git` wrapper whose `merge-base --is-ancestor` exits 128: a git error, not a clean
+    exit-1 "no"."""
     real_git = shutil.which("git")
     assert real_git, "git not found on PATH"
     shim_dir = tmp_path / "gitshim"
@@ -60,12 +58,7 @@ def _git_shim_dir(tmp_path: Path, *, fail_on_call: int | None = None) -> Path:
 
 @pytest.fixture
 def history(tmp_path):
-    """Scratch repo: A → B on main; sibling branch with C forked from A.
-
-        A ── B        (main)
-         \\
-          ── C        (sibling)
-    """
+    """A → B on main; C forked from A on `sibling`."""
     repo = tmp_path / "repo"
     repo.mkdir()
     _git(repo, "init", "-q", "-b", "main")
@@ -86,8 +79,6 @@ def history(tmp_path):
 
 
 def _shim_env(shim_dir: Path | None) -> dict[str, str] | None:
-    """os.environ with the git-shim dir prepended to PATH, or None to
-    inherit the parent environment unchanged."""
     if shim_dir is None:
         return None
     env = os.environ.copy()
@@ -117,8 +108,7 @@ def test_same_commit_is_a_redeploy(history):
 
 
 def test_dirty_suffixes_are_stripped_before_comparison(history):
-    # build.txt records "-dirty" when the deploying tree had uncommitted
-    # changes; ancestry math must run on the underlying commit.
+    # build.txt records "-dirty" when the deployed tree had uncommitted changes.
     repo, a, b, _c = history
     assert _classify(repo, b, f"{b}-dirty") == "same"
     assert _classify(repo, f"{a}-dirty", b) == "downgrade"
@@ -130,8 +120,7 @@ def test_installed_ancestor_of_local_is_forward(history):
 
 
 def test_local_ancestor_of_installed_is_downgrade(history):
-    # The incident shape: the Pi runs B (the fixes); a checkout still on
-    # A deploys. This is the case the deploy must refuse by default.
+    # The Pi runs B, and a checkout that is still on A deploys.
     repo, a, b, _c = history
     assert _classify(repo, a, b) == "downgrade"
 
@@ -153,31 +142,18 @@ def test_empty_installed_sha_is_unknown(history):
 
 
 def test_git_error_during_ancestry_is_unknown_not_diverged(history, tmp_path):
-    # The 2026-07-02 incident: `git merge-base --is-ancestor` errored
-    # transiently (exit 128, not a clean exit-1 "no"), and the bare-`if`
-    # form fell through to "diverged" even though installed was the direct
-    # PARENT of local (a plain "forward"). Both SHAs still resolve — only
-    # the ancestry probe fails — so a mislabel here is the exact bug. With
-    # the fix the error is reported as can't-compare, routing the caller to
-    # its fetch-and-retry path instead of a false split-history warning.
+    # A git error is not a "no". `a` is the parent of `b`, so the true answer is "forward"; on an
+    # error the caller must fetch and try again.
     repo, a, b, _c = history
     shim = _git_shim_dir(tmp_path)
-    # installed=a is b's parent → real answer is "forward"; the shimmed
-    # error must yield unknown_installed, never "forward" or "diverged".
     assert _classify(repo, b, a, git_shim=shim) == "unknown_installed"
 
 
 def test_git_error_on_second_ancestry_probe_is_unknown(history, tmp_path):
-    # Covers the SECOND _is_ancestor error arm: the first ancestry probe
-    # returns a clean "no" (real git), the second errors. Without a
-    # per-call shim this branch is unreachable — the all-fail shim above
-    # short-circuits on the first probe. Inputs B and C are diverged
-    # siblings, so the healthy answer is "diverged"; a git error on the
-    # second probe must instead read as unknown_installed, never diverged.
+    # The first probe gives a clean "no" and the second one fails. The healthy answer for these
+    # siblings is "diverged".
     repo, _a, b, c = history
     shim = _git_shim_dir(tmp_path, fail_on_call=2)
-    # classify(local=b, installed=c): probe 1 _is_ancestor(c, b)=no (real),
-    # probe 2 _is_ancestor(b, c) errors → unknown_installed.
     assert _classify(repo, b, c, git_shim=shim) == "unknown_installed"
 
 
@@ -208,37 +184,22 @@ def test_manifest_value_extracts_key():
 
 
 def test_manifest_value_tolerates_crlf_from_interactive_sudo():
-    # `ssh -tt` (the interactive-sudo deploy path) rewrites \n as \r\n;
-    # a raw parse would smuggle \r into the SHA and break git lookups.
+    # `ssh -tt` rewrites \n as \r\n, which would put a \r into the SHA.
     manifest = "JASPER_GIT_SHA_FULL=abc123\r\nJASPER_GIT_BRANCH=main\r\n"
     assert _manifest_value(manifest, "JASPER_GIT_SHA_FULL") == "abc123"
 
 
 def test_manifest_value_absent_key_is_empty_and_exits_zero():
-    # pipefail-safety: an absent key must yield "" with rc 0, or the
-    # deploy script's `set -euo pipefail` would abort on fresh Pis.
+    # A non-zero rc would abort the deploy script's `set -euo pipefail` on a fresh Pi.
     assert _manifest_value("JASPER_GIT_SHA=abc\n", "JASPER_GIT_SHA_FULL") == ""
 
 
-# ── classify_installed_vs_main — the binary behind-origin/main advisory ──
-#
-# Bench/test Pis silently drift far behind origin/main (one was found 117
-# commits behind), and a stale build misses newer safety gates. The deploy
-# preflight now warns BINARY: is the Pi's installed commit current with
-# origin/main (its tip or a descendant) or behind it? No commit count.
-# These tests pin that pure decision against a scratch repo with a faked
-# origin/main ref (the git I/O — fetch, manifest read — stays in the
-# deploy script).
+# A stale build misses newer safety gates, so the deploy warns when the Pi is behind origin/main.
 
 
 @pytest.fixture
 def main_history(tmp_path):
-    """Scratch repo with an origin/main ref to compare installed builds.
-
-        A ── B ── C      (main; origin/main → B, the "remote tip")
-         \\
-          ── D           (sibling forked from A, lacking B)
-    """
+    """A → B → C on main with origin/main at B; D forked from A on `sibling`."""
     repo = tmp_path / "repo"
     repo.mkdir()
     _git(repo, "init", "-q", "-b", "main")
@@ -258,7 +219,6 @@ def main_history(tmp_path):
     _git(repo, "commit", "-qm", "D")
     sha_d = _git(repo, "rev-parse", "HEAD")
     _git(repo, "switch", "-q", "main")
-    # origin/main points at B — the remote tip a current box should match.
     _git(repo, "update-ref", "refs/remotes/origin/main", sha_b)
     return repo, sha_a, sha_b, sha_c, sha_d
 
@@ -289,36 +249,30 @@ def test_installed_equals_main_tip_is_current(main_history):
 
 
 def test_installed_descendant_of_main_is_current(main_history):
-    # The box is AHEAD of origin/main's tip (e.g. an unmerged build) —
-    # still "current": it already contains the tip, nothing to update to.
+    # Ahead of the tip, so there is nothing to update to.
     repo, _a, _b, c, _d = main_history
     assert _classify_vs_main(repo, c) == "current"
 
 
 def test_installed_ancestor_of_main_is_behind(main_history):
-    # The headline case: the Pi runs an OLD commit that predates the
-    # origin/main tip. This is the stale bench Pi the advisory targets.
     repo, a, _b, _c, _d = main_history
     assert _classify_vs_main(repo, a) == "behind"
 
 
 def test_installed_diverged_from_main_is_behind(main_history):
-    # A box on a sibling branch that forked before the tip does not
-    # contain origin/main — it needs updating, so it reads "behind".
+    # The sibling does not contain the tip.
     repo, _a, _b, _c, d = main_history
     assert _classify_vs_main(repo, d) == "behind"
 
 
 def test_dirty_suffix_stripped_before_main_comparison(main_history):
-    # build.txt records "-dirty" for uncommitted-tree deploys; ancestry
-    # math must run on the underlying commit, same as the direction guard.
     repo, a, _b, c, _d = main_history
     assert _classify_vs_main(repo, f"{c}-dirty") == "current"
     assert _classify_vs_main(repo, f"{a}-dirty") == "behind"
 
 
 def test_empty_installed_vs_main_is_unknown(main_history):
-    # No manifest / unreadable SHA → skip the advisory, never guess.
+    # No manifest: skip the advisory, never guess.
     repo, *_ = main_history
     assert _classify_vs_main(repo, "") == "unknown"
 
@@ -329,24 +283,19 @@ def test_unresolvable_installed_vs_main_is_unknown(main_history):
 
 
 def test_unresolvable_main_ref_is_unknown(main_history):
-    # No origin/main (offline / no remote / never fetched) → graceful skip.
+    # Offline, no remote, or never fetched.
     repo, _a, _b, c, _d = main_history
     assert _classify_vs_main(repo, c, "origin/does-not-exist") == "unknown"
 
 
 def test_git_error_during_ancestry_is_unknown_not_behind(main_history, tmp_path):
-    # Same transient-git-error class as the direction guard: a `git
-    # merge-base --is-ancestor` failure must not read as "behind" (a false
-    # "your Pi is stale, update it" advisory). installed=C is a descendant
-    # of origin/main → real answer is "current"; the shimmed error must
-    # yield "unknown" (skip the advisory), never "behind".
+    # C contains origin/main, so the true answer is "current". An error must never read as "behind".
     repo, _a, _b, c, _d = main_history
     shim = _git_shim_dir(tmp_path)
     assert _classify_vs_main(repo, c, git_shim=shim) == "unknown"
 
 
 def test_default_main_ref_is_origin_main(main_history):
-    # Called with one arg, the helper defaults the ref to origin/main.
     repo, _a, _b, c, _d = main_history
     script = f'JTS_LIB_TARGET_OPTIONAL=1 source "{LIB}"; classify_installed_vs_main "$1"'
     proc = subprocess.run(
@@ -357,16 +306,8 @@ def test_default_main_ref_is_origin_main(main_history):
     assert proc.stdout.strip() == "current"
 
 
-# ── Integration: the deploy preflight advisory wiring ────────────────────
-#
-# classify_installed_vs_main (above) pins the DECISION; this section pins
-# the WIRING in deploy-to-pi.sh: which stream each advisory lands on (a
-# behind warning to stderr, a skip note to stdout, silence when current)
-# and the documented promise that the advisory NEVER blocks a deploy. We
-# drive the real preflight_deploy_direction body — extracted from the
-# script and sourced — stubbing only its two external seams: the ssh
-# build-manifest read (run_remote_sudo) and the network fetch
-# (ensure_origin_fetched). The DECISION stays real, against scratch refs.
+# These tests run the real preflight_deploy_direction body from deploy-to-pi.sh. Only the ssh
+# manifest read and the network fetch are stubs.
 
 
 @pytest.fixture
@@ -387,9 +328,7 @@ def deploy_history(tmp_path):
     return repo, sha_a, sha_c
 
 
-# Raw string: the awk regex backslashes and bash ${...} must survive
-# verbatim. Placeholders are @NAME@ (no shell metachars in SHAs/hostnames)
-# so we never fight Python str.format against bash braces.
+# @NAME@ placeholders, because str.format would trip on the bash braces.
 _PREFLIGHT_HARNESS = r"""
 set -o pipefail
 JTS_LIB_TARGET_OPTIONAL=1 source "@LIB@"
@@ -410,7 +349,6 @@ preflight_deploy_direction
 
 
 def _run_preflight(repo, *, installed, local, sudo, host="bench-pi.local"):
-    """Run the real preflight against a stubbed manifest; return the proc."""
     script = (
         _PREFLIGHT_HARNESS
         .replace("@LIB@", str(LIB))
@@ -428,20 +366,18 @@ def _run_preflight(repo, *, installed, local, sudo, host="bench-pi.local"):
 
 @pytest.mark.parametrize("sudo", [0, 1])
 def test_preflight_warns_on_stderr_when_pi_is_behind(deploy_history, sudo):
-    # origin/main = C; the Pi runs A (behind). Local checkout is current.
+    # origin/main is C, and the Pi runs A.
     repo, sha_a, sha_c = deploy_history
     proc = _run_preflight(repo, installed=sha_a, local=sha_c, sudo=sudo)
     assert proc.returncode == 0, proc.stderr        # advisory never blocks
     assert "is behind origin/main" in proc.stderr
     assert "bench-pi.local" in proc.stderr
-    assert sha_a[:8] in proc.stderr                 # installed short-SHA
-    # It is a warning: it must not leak onto stdout.
+    assert sha_a[:8] in proc.stderr
     assert "is behind origin/main" not in proc.stdout
 
 
 @pytest.mark.parametrize("sudo", [0, 1])
 def test_preflight_quiet_when_pi_is_current(deploy_history, sudo):
-    # installed == origin/main tip → no advisory on either stream.
     repo, _sha_a, sha_c = deploy_history
     proc = _run_preflight(repo, installed=sha_c, local=sha_c, sudo=sudo)
     assert proc.returncode == 0
@@ -451,8 +387,7 @@ def test_preflight_quiet_when_pi_is_current(deploy_history, sudo):
 
 @pytest.mark.parametrize("sudo", [0, 1])
 def test_preflight_skips_gracefully_when_origin_main_absent(deploy_history, sudo):
-    # No origin/main (offline / never fetched) → a stdout skip note, no
-    # warning, deploy still proceeds.
+    # Offline or never fetched.
     repo, sha_a, sha_c = deploy_history
     _git(repo, "update-ref", "-d", "refs/remotes/origin/main")
     proc = _run_preflight(repo, installed=sha_a, local=sha_c, sudo=sudo)
@@ -461,14 +396,8 @@ def test_preflight_skips_gracefully_when_origin_main_absent(deploy_history, sudo
     assert "is behind origin/main" not in proc.stderr
 
 
-# ── Integration: same-SHA redeploy is called out distinctly (#2447) ──────
-#
-# A fetch seconds after a merge can miss GitHub's ref advance; deploying
-# that stale HEAD onto a Pi that already has it exits 0 and, without this,
-# prints the exact same "✓ build manifest advanced" line a real change
-# would. preflight_deploy_direction sets DEPLOY_DIRECTION; this drives it
-# together with the real verify_manifest_advanced (also extracted, same
-# technique) to pin that the two stay wired together end to end.
+# A fetch just after a merge can miss GitHub's ref advance. The stale HEAD would then deploy
+# again and look like a real change (#2447).
 
 _VERIFY_SAME_SHA_HARNESS = r"""
 set -o pipefail
@@ -509,7 +438,6 @@ def _run_verify_same_sha(repo, *, installed, local, host="bench-pi.local"):
 
 
 def test_verify_flags_same_sha_redeploy_distinctly(deploy_history):
-    # installed == local: redeploying the exact commit already on the Pi.
     repo, _sha_a, sha_c = deploy_history
     proc = _run_verify_same_sha(repo, installed=sha_c, local=sha_c)
     assert proc.returncode == 0, proc.stderr
@@ -519,8 +447,6 @@ def test_verify_flags_same_sha_redeploy_distinctly(deploy_history):
 
 
 def test_verify_stays_quiet_on_same_sha_line_for_a_real_change(deploy_history):
-    # installed == A, local == C: a genuine forward deploy — the same-SHA
-    # callout must not fire for it.
     repo, sha_a, sha_c = deploy_history
     proc = _run_verify_same_sha(repo, installed=sha_a, local=sha_c)
     assert proc.returncode == 0, proc.stderr

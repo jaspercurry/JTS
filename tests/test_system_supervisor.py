@@ -26,15 +26,9 @@ from jasper.control.system_supervisor import (
 from tests._log_events import event_fields, event_records
 
 
-# ---------- policy tests ----------
-
-
 class _FakeSupervisor(SystemSupervisor):
     def __init__(self, **kw) -> None:
-        # Never touch the real /var/lib/jasper from a unit test. A unique
-        # temp path per instance keeps reboot-persistence isolated and lets
-        # a fresh instance simulate a post-reboot process reading the same
-        # file (cross-instance persistence test).
+        # A temp path for each instance keeps the tests off the real /var/lib/jasper.
         kw.setdefault(
             "reboot_state_path",
             Path(tempfile.gettempdir())
@@ -46,10 +40,8 @@ class _FakeSupervisor(SystemSupervisor):
             cold_start_sec=0.0,
             **kw,
         )
-        # Each entry is a tuple (spawn, loadavg) for one tick.
-        # An entry of None means "all probes pass" (shortcut).
-        # An entry of (a, b) lets you set each individually; if any
-        # value is a BaseException, that probe raises.
+        # One (spawn, loadavg) tuple per tick. None means that all probes pass; an exception value
+        # makes its probe raise.
         self.probe_results: list = []
         self.reboot_calls = 0
         self.now: float = 0.0
@@ -93,8 +85,7 @@ class _FakeSupervisor(SystemSupervisor):
 
 
 async def test_reboot_system_goes_through_the_restart_broker(tmp_path):
-    """The supervisor's T5.2 recovery reboot and the /system button share one
-    audited systemctl door — the supervisor must not keep a second spawn."""
+    """The recovery reboot and the /system button share one audited systemctl door."""
     calls: list[tuple[str, tuple[str, ...]]] = []
 
     def fake_manage_units(*units, verb="restart", **_kw):
@@ -109,9 +100,7 @@ async def test_reboot_system_goes_through_the_restart_broker(tmp_path):
 
 
 async def test_reboot_system_raises_when_the_broker_refuses(tmp_path):
-    """A refused/failed broker reboot must not look like a queued one: the
-    caller (_handle_wedge) only logs `system_supervisor.reboot_failed` if
-    this raises."""
+    """`_handle_wedge` logs `system_supervisor.reboot_failed` only if this raises."""
     sup = SystemSupervisor(reboot_state_path=tmp_path / "reboot.json")
     with patch.object(
         restart_broker, "manage_units",
@@ -133,15 +122,12 @@ async def test_all_probes_pass_keeps_counter_zero():
 
 
 async def test_three_consecutive_failures_trigger_one_reboot():
-    """The whole point of T5.2: 3 failures in a row → clean reboot.
-    Exactly one reboot per threshold crossing — not 3 separate ones."""
     sup = _FakeSupervisor()
-    # Each tick: spawn fails, others would not be called (short-circuit).
     sup.probe_results = [(False, True)] * 3
     for _ in range(3):
         await sup._tick()
     assert sup.reboot_calls == 1
-    assert sup.consecutive_failures == 0   # reset after reboot
+    assert sup.consecutive_failures == 0
     assert sup.reboot_count == 1
     assert sup.last_reboot_at is not None
     pending = json.loads(Path(os.environ["JASPER_REBOOT_RECORD_DIR"], "reboot_record.json").read_text())
@@ -149,9 +135,6 @@ async def test_three_consecutive_failures_trigger_one_reboot():
 
 
 async def test_reboot_failed_is_logged_when_reboot_system_raises(caplog):
-    """A recovery reboot that the broker refuses/fails must still be visible
-    on the wire: `_handle_wedge` logs `system_supervisor.reboot_failed`
-    rather than swallowing the exception."""
     sup = _FakeSupervisor()
 
     async def _raising_reboot() -> None:
@@ -167,12 +150,11 @@ async def test_reboot_failed_is_logged_when_reboot_system_raises(caplog):
 
 
 async def test_recovery_before_threshold_resets_counter():
-    """Failure-failure-success pattern: no reboot."""
     sup = _FakeSupervisor()
     sup.probe_results = [
         (False, True),
         (False, True),
-        (True, True),  # recovered
+        (True, True),
     ]
     for _ in range(3):
         await sup._tick()
@@ -201,15 +183,11 @@ async def test_probe_failure_attribution_and_cancellation(failed_probe, failure)
 
 
 async def test_rate_limit_blocks_second_reboot_in_window():
-    """After the first reboot, even sustained probe failures don't
-    trigger a second one within the rate-limit window."""
     sup = _FakeSupervisor(rate_limit_sec=60.0)
     sup.probe_results = [(False, True)] * 6
-    # First three: reboot
     for _ in range(3):
         await sup._tick()
     assert sup.reboot_calls == 1
-    # Next three (still in window): suppressed
     for _ in range(3):
         await sup._tick()
     assert sup.reboot_calls == 1
@@ -217,13 +195,11 @@ async def test_rate_limit_blocks_second_reboot_in_window():
 
 
 async def test_rate_limit_lifts_after_window():
-    """Past the rate-limit window, a fresh failure storm CAN reboot."""
     sup = _FakeSupervisor(rate_limit_sec=10.0)
     sup.probe_results = [(False, True)] * 6
     for _ in range(3):
         await sup._tick()
     assert sup.reboot_calls == 1
-    # Advance time past the window
     sup.now += 11.0
     for _ in range(3):
         await sup._tick()
@@ -231,40 +207,31 @@ async def test_rate_limit_lifts_after_window():
 
 
 async def test_reboot_window_survives_simulated_reboot_via_persisted_state():
-    """The T5.2 fix: a SECOND supervisor instance constructed after a
-    simulated reboot still suppresses a reboot inside the 24h window,
-    because the last-reboot wall-clock time is persisted to disk and
-    loaded on construction."""
+    """The last-reboot time is on disk, so a reboot loop cannot escape the rate limit."""
     state_path = (
         Path(tempfile.gettempdir())
         / f"jts-test-supervisor-reboot-{uuid.uuid4().hex}.json"
     )
-    # First "boot": the supervisor wedges and reboots at wall-clock t=1000.
     sup1 = _FakeSupervisor(rate_limit_sec=86_400.0, reboot_state_path=state_path)
     sup1.now = 1000.0
     sup1.probe_results = [(False, True)] * 3
     for _ in range(3):
         await sup1._tick()
     assert sup1.reboot_calls == 1
-    assert _read_reboot_state(state_path) == 1000.0  # persisted
+    assert _read_reboot_state(state_path) == 1000.0
 
-    # Second "boot" a few minutes later (CLOCK_MONOTONIC would have reset
-    # to ~0; wall-clock has advanced). A brand-new instance reads the
-    # persisted time on construction and must still be inside the window.
+    # CLOCK_MONOTONIC starts again near 0 at each boot, so the persisted time is wall-clock time.
     sup2 = _FakeSupervisor(rate_limit_sec=86_400.0, reboot_state_path=state_path)
-    assert sup2.last_reboot_at == 1000.0  # loaded from disk on construction
-    sup2.now = 1000.0 + 210.0  # ~3.5 min later — well inside 24h
+    assert sup2.last_reboot_at == 1000.0
+    sup2.now = 1000.0 + 210.0
     sup2.probe_results = [(False, True)] * 3
     for _ in range(3):
         await sup2._tick()
-    assert sup2.reboot_calls == 0           # SUPPRESSED across the reboot
+    assert sup2.reboot_calls == 0
     assert sup2.suppressed_count >= 1
 
 
 async def test_reboot_window_persists_across_instance_past_window_allows_reboot():
-    """Counterpart to the persistence test: once the persisted last-reboot
-    time is older than the window, a fresh instance is allowed to reboot —
-    persistence rate-limits, it doesn't permanently wedge recovery."""
     state_path = (
         Path(tempfile.gettempdir())
         / f"jts-test-supervisor-reboot-{uuid.uuid4().hex}.json"
@@ -277,7 +244,7 @@ async def test_reboot_window_persists_across_instance_past_window_allows_reboot(
     assert sup1.reboot_calls == 1
 
     sup2 = _FakeSupervisor(rate_limit_sec=86_400.0, reboot_state_path=state_path)
-    sup2.now = 1000.0 + 86_400.0 + 1.0   # just past the 24h window
+    sup2.now = 1000.0 + 86_400.0 + 1.0
     sup2.probe_results = [(False, True)] * 3
     for _ in range(3):
         await sup2._tick()
@@ -285,15 +252,12 @@ async def test_reboot_window_persists_across_instance_past_window_allows_reboot(
 
 
 def test_restored_reboot_state_logs_breadcrumb(caplog):
-    """When construction loads a persisted last-reboot time, the supervisor
-    emits exactly one info breadcrumb so an operator reading the journal can
-    see the process just came back from a supervisor-driven reboot."""
+    """The breadcrumb tells an operator that this process came back from a supervisor reboot."""
     state_path = (
         Path(tempfile.gettempdir())
         / f"jts-test-supervisor-reboot-{uuid.uuid4().hex}.json"
     )
-    # A recent persisted reboot (now minus a small offset) so the logged age
-    # is a small, sane non-negative number against the real wall clock.
+    # A recent time, so the logged age is small and not negative against the real wall clock.
     reboot_at = round(time.time() - 42.0)
     state_path.write_text(
         '{"last_reboot_at": %d.0}' % reboot_at, encoding="utf-8",
@@ -308,13 +272,10 @@ def test_restored_reboot_state_logs_breadcrumb(caplog):
 
 
 def test_no_persisted_reboot_state_logs_no_breadcrumb(caplog):
-    """The breadcrumb fires only when a usable timestamp was restored. A
-    fresh install (no state file) must not log a spurious restore line."""
     state_path = (
         Path(tempfile.gettempdir())
         / f"jts-test-supervisor-reboot-{uuid.uuid4().hex}.json"
     )
-    # File deliberately absent.
     with caplog.at_level("INFO", logger="jasper.control.system_supervisor"):
         sup = SystemSupervisor(reboot_state_path=state_path)
     assert sup.last_reboot_at is None
@@ -329,33 +290,28 @@ def test_no_persisted_reboot_state_logs_no_breadcrumb(caplog):
     ],
 )
 async def test_corrupt_or_missing_reboot_state_fails_open(contents):
-    """Fail-open safety: a missing, malformed, or wrong-shaped state file
-    must NEVER block a genuinely-needed reboot. last_reboot_at loads as
-    None and the very first threshold crossing is allowed to reboot."""
+    """A bad state file must never block a reboot that is needed."""
     state_path = (
         Path(tempfile.gettempdir())
         / f"jts-test-supervisor-reboot-{uuid.uuid4().hex}.json"
     )
     if contents is not None:
         state_path.write_text(contents, encoding="utf-8")
-    # else: leave the file absent (missing-file case).
     sup = _FakeSupervisor(rate_limit_sec=86_400.0, reboot_state_path=state_path)
-    assert sup.last_reboot_at is None       # failed open
+    assert sup.last_reboot_at is None
     sup.now = 5000.0
     sup.probe_results = [(False, True)] * 3
     for _ in range(3):
         await sup._tick()
-    assert sup.reboot_calls == 1            # reboot NOT blocked
+    assert sup.reboot_calls == 1
 
 
 async def test_single_success_during_failure_streak_does_not_trigger_reboot():
-    """failure → failure → success → failure → failure: counter
-    bounces and never reaches threshold."""
     sup = _FakeSupervisor()
     sup.probe_results = [
         (False, True),
         (False, True),
-        (True, True),    # reset
+        (True, True),
         (False, True),
         (False, True),
     ]
@@ -375,9 +331,6 @@ async def test_snapshot_returns_expected_fields():
     assert "last_failed_probe" in snap
     assert "last_probe_at" in snap
     assert "suppressed_count" in snap
-
-
-# ---------- spawn probe ----------
 
 
 async def test_a_healthy_box_with_no_sshd_listener_is_not_a_wedge(
@@ -430,15 +383,9 @@ async def test_a_child_that_never_ends_fails_the_probe(tmp_path, monkeypatch):
     assert await asyncio.to_thread(children[0].wait, 5.0) < 0
 
 
-# ---------- /proc/loadavg probe ----------
-
-
 async def test_probe_loadavg_succeeds_in_normal_conditions():
-    """Sanity check: on a healthy host /proc/loadavg reads quickly
-    and the probe returns True. (Mocked path for non-Linux dev hosts.)"""
     sup = SystemSupervisor()
-    # On macOS dev hosts /proc/loadavg doesn't exist; mock the
-    # synchronous reader to return a sane string.
+    # macOS has no /proc/loadavg.
     with patch("jasper.control.system_supervisor._read_loadavg",
                return_value="0.50 0.40 0.30 1/100 1\n"):
         result = await sup.probe_loadavg()
@@ -446,8 +393,8 @@ async def test_probe_loadavg_succeeds_in_normal_conditions():
 
 
 def test_the_reboot_record_names_only_the_boot_after_it(monkeypatch):
-    """Taken over at control start in the next boot, kept across a second
-    control start, and gone the boot after (power loss leaves no record)."""
+    """The next boot's control start takes the record over, and a second control start keeps it.
+    The boot after that drops it: a power loss leaves no record."""
     from jasper.control import reboot_record
 
     boot_a, boot_b, boot_c = (str(uuid.UUID(int=n)) for n in (1, 2, 3))

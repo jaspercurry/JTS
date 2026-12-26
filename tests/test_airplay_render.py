@@ -69,17 +69,13 @@ def _render(
     jasper_env_path.write_text(jasper_env_content)
     speaker_env.write_text(speaker_name_content)
 
-    # Bonded-leader AirPlay offset delta. None = no file (solo/follower —
-    # the common case), so the offset stays byte-identical to before.
+    # No file is the common case: a solo box or a follower.
     if grouping_airplay_content is not None:
         grouping_airplay_env.write_text(grouping_airplay_content)
     else:
         grouping_airplay_env = tmp_path / "no-grouping-airplay.env"
 
-    # Absent by default (a nonexistent sentinel path): ring geometry falls
-    # back to the script's DEFAULT_RING_A/B_LATENCY_FRAMES, which mirror the
-    # shipped 60-jts-ring.conf values (512 / 128) — see
-    # test_airplay_ring_conf_geometry_propagates for the parsed path.
+    # With no ring conf the script uses DEFAULT_RING_A/B_LATENCY_FRAMES, 512 and 128 frames.
     if ring_alsa_conf_content is not None:
         ring_alsa_conf.write_text(ring_alsa_conf_content)
     else:
@@ -117,13 +113,8 @@ def _render(
     result = subprocess.run(
         ["bash", str(SCRIPT)],
         env=env,
-        # cwd=REPO (not pytest's own cwd): the script's ring-conf-parsed
-        # tier shells into `python -` and imports jasper.fanin.ring_conf, which
-        # resolves via the interpreter's own site-packages in production
-        # (the runtime venv) but via the empty-string sys.path[0]-as-cwd
-        # rule for the bare-python3 fallback this test environment uses —
-        # pinning cwd here keeps that resolution independent of wherever
-        # the test suite itself happens to be invoked from.
+        # The script runs `python -` to import jasper.fanin.ring_conf. The bare python3 of a test
+        # run finds that package only through the cwd.
         cwd=str(REPO),
         check=check,
         capture_output=True,
@@ -134,8 +125,7 @@ def _render(
 
 
 def test_env_file_values_are_data_never_shell(tmp_path: Path):
-    """This renderer runs as root from shairport-sync's `ExecStartPre=+`, and
-    every file it reads carries operator or wizard text."""
+    """This renderer runs as root from shairport-sync's `ExecStartPre=+`."""
     marker = tmp_path / "marker"
     rendered, result = _render(
         tmp_path,
@@ -155,9 +145,7 @@ def test_env_file_values_are_data_never_shell(tmp_path: Path):
 
 
 def test_render_refuses_when_the_env_lib_is_absent(tmp_path: Path):
-    """The lib is this renderer's only reader of the configured name and lane,
-    so without it every read silently takes its default and a named box would
-    advertise as JTS on the shipped lane."""
+    """Without the lib every read takes its default, so a named box would advertise as JTS."""
     rendered, result = _render(
         tmp_path,
         """
@@ -176,8 +164,6 @@ def test_render_refuses_when_the_env_lib_is_absent(tmp_path: Path):
 
 
 def test_speaker_name_is_escaped_for_the_libconfig_lexer(tmp_path: Path):
-    r"""The name is the one env value that lands inside a libconfig quoted
-    string."""
     rendered, result = _render(
         tmp_path,
         """
@@ -194,10 +180,7 @@ def test_speaker_name_is_escaped_for_the_libconfig_lexer(tmp_path: Path):
 
 
 def test_airplay_renderer_derives_latency_offset_from_camilla_target(tmp_path: Path):
-    # target_level=4096, chunksize=1024 -> Camilla term 3072+1024=4096.
-    # Ring A=512 (no live fanin STATUS, no ring conf -> parsed default);
-    # Ring B=128 (same fallback); outputd DAC=3072 (static default).
-    # Total invisible = 512 + 4096 + 128 + 3072 = 7808 / 48000 = 0.162667 s.
+    # Camilla (4096 - 1024) + 1024, Ring A 512, Ring B 128, DAC 3072: 7808 frames / 48000.
     rendered, result = _render(
         tmp_path,
         """
@@ -218,9 +201,7 @@ def test_airplay_renderer_derives_latency_offset_from_camilla_target(tmp_path: P
 
 
 def test_airplay_renderer_updates_offset_when_target_level_changes(tmp_path: Path):
-    # target=2048 -> Camilla term 1024+1024=2048. Ring A=512, Ring B=128
-    # (both fallback defaults); outputd DAC=3072.
-    # Total = 512 + 2048 + 128 + 3072 = 5760 / 48000 = 0.120000 s.
+    # Camilla (2048 - 1024) + 1024, Ring A 512, Ring B 128, DAC 3072: 5760 frames / 48000.
     rendered, _ = _render(
         tmp_path,
         """
@@ -236,9 +217,8 @@ def test_airplay_renderer_updates_offset_when_target_level_changes(tmp_path: Pat
 
 
 def test_airplay_renderer_missing_target_level_matches_camilla_default(tmp_path: Path):
-    # target_level absent -> defaults to chunksize -> Camilla term is just
-    # one chunk: 1024. Ring A=512, Ring B=128 (fallback defaults);
-    # outputd DAC=3072. Total = 512+1024+128+3072 = 4736 / 48000 = 0.098667 s.
+    # target_level defaults to chunksize, so the Camilla term is one chunk of 1024.
+    # Ring A 512, Ring B 128, DAC 3072: 4736 frames / 48000.
     rendered, _ = _render(
         tmp_path,
         """
@@ -253,7 +233,6 @@ def test_airplay_renderer_missing_target_level_matches_camilla_default(tmp_path:
 
 
 def test_airplay_default_dac_buffer_matches_the_runtime_plan(tmp_path: Path):
-    """The packaged DAC-buffer default has ONE owner and a pin to prove it."""
     import re
 
     match = re.search(
@@ -317,20 +296,16 @@ def test_airplay_renderer_prefers_live_outputd_dac_delay(tmp_path: Path):
             outputd_status_socket=outputd_status,
         )
 
-    # Camilla term 1024+1024=2048 + Ring A fallback 512 + Ring B fallback
-    # 128 + live outputd DAC 1024 = 3712 / 48000 = 0.077333.
+    # Camilla 2048 + Ring A 512 + Ring B 128 + live DAC 1024 = 3712 frames / 48000.
     assert "audio_backend_latency_offset_in_seconds = -0.077333;" in rendered
-    # One STATUS connect: outputd always serves Ring B's two fields AND the
-    # DAC's in one reply, never a round-trip per dotted field.
+    # One STATUS reply has Ring B's fields and the DAC's, so one connect is enough.
     assert len(outputd_socket.requests) == 1
 
 
 def test_airplay_renderer_follows_jasper_env(
     tmp_path: Path,
 ):
-    """/etc/jasper/jasper.env is the OPERATOR SEAM for outputd's DAC buffer.
-    See ADR-0100.
-    """
+    """jasper.env is the operator's seam for outputd's DAC buffer (ADR-0100)."""
     rendered, _ = _render(
         tmp_path,
         """
@@ -344,8 +319,7 @@ def test_airplay_renderer_follows_jasper_env(
         jasper_env_content="JASPER_OUTPUTD_DAC_BUFFER_FRAMES=1024\n",
     )
 
-    # Ring A 512 + Camilla 2048 + Ring B 128 + outputd DAC 1024 (jasper.env,
-    # no longer shadowed) = 3712 / 48000.
+    # Ring A 512 + Camilla 2048 + Ring B 128 + DAC 1024 = 3712 frames / 48000.
     assert "audio_backend_latency_offset_in_seconds = -0.077333;" in rendered
 
 
@@ -359,8 +333,8 @@ def test_airplay_renderer_follows_jasper_env(
             "",
             "-0.077333",
         ),
-        # A key PRESENT but empty in the higher layer is terminal: the daemon
-        # then sees that value, not jasper.env's, and falls to its default.
+        # An empty key in the higher layer is terminal: the daemon falls to its own default,
+        # not to jasper.env's value.
         (
             "JASPER_OUTPUTD_DAC_BUFFER_FRAMES=\n",
             "JASPER_OUTPUTD_DAC_BUFFER_FRAMES=1024\n",
@@ -406,19 +380,15 @@ devices:
 
 
 def test_airplay_solo_offset_unchanged_without_grouping_env(tmp_path: Path):
-    # INVARIANT: a solo/follower speaker (no grouping-airplay.env) gets the
-    # byte-identical production offset. The bonded Snapcast term must never
-    # leak into a non-bonded speaker's AirPlay timing.
-    # Ring A 512 + Camilla 2048 + Ring B 128 + outputd DAC 3072 = 5760/48000.
+    # The bonded Snapcast term must never reach a solo speaker's AirPlay timing.
+    # Ring A 512 + Camilla 2048 + Ring B 128 + DAC 3072 = 5760 frames / 48000.
     rendered, _ = _render(tmp_path, _PROD_CAMILLA)
     assert "audio_backend_latency_offset_in_seconds = -0.120000;" in rendered
 
 
 def test_airplay_bonded_leader_adds_snapcast_buffer(tmp_path: Path):
-    # Active bonded leader: jasper-grouping-reconcile writes the Snapcast
-    # playout buffer (400 ms default) as the extra delay. The offset becomes
-    # the solo 0.120000 + 0.400 = 0.520000, so the leader's own output lands
-    # back on the AirPlay anchor despite the round-trip buffer.
+    # The solo 0.120 s plus the Snapcast playout buffer of 0.400 s puts the leader's own output
+    # back on the AirPlay anchor.
     rendered, result = _render(
         tmp_path,
         _PROD_CAMILLA,
@@ -429,8 +399,7 @@ def test_airplay_bonded_leader_adds_snapcast_buffer(tmp_path: Path):
 
 
 def test_airplay_empty_grouping_env_is_solo(tmp_path: Path):
-    # A cleared (empty) grouping-airplay.env — the unbonded state the
-    # reconciler writes on unbond — is treated as solo, not an error.
+    # The reconciler writes an empty file when a pair is unbonded.
     rendered, _ = _render(tmp_path, _PROD_CAMILLA, grouping_airplay_content="")
     assert "audio_backend_latency_offset_in_seconds = -0.120000;" in rendered
 
@@ -445,8 +414,7 @@ def test_airplay_blank_bonded_delay_value_is_solo(tmp_path: Path):
 
 
 def test_airplay_ignores_garbage_bonded_delay(tmp_path: Path):
-    # A non-numeric or negative bonded delay is ignored (0.0): a bad write
-    # must never advance playout PAST the anchor (a worse desync than lag).
+    # A bad value must never move playout ahead of the anchor: that is worse than a lag.
     for bad in ("not-a-number", "-0.4", "1e3", "0.4 0.4"):
         rendered, _ = _render(
             tmp_path,
@@ -461,12 +429,8 @@ def test_airplay_ignores_garbage_bonded_delay(tmp_path: Path):
 
 
 def test_airplay_renderer_pins_ring_topology_offset_formula(tmp_path: Path):
-    """Pins the corrected ring-topology formula against jts3's real active
-    config (deploy/camilladsp/outputd-cutover.yml: chunksize=target_level=
-    128, so the Camilla term is exactly one chunk) plus a live outputd DAC
-    reading.
-    See ADR-0100.
-    """
+    """chunksize = target_level = 128, as in deploy/camilladsp/outputd-cutover.yml, so the
+    Camilla term is one chunk (ADR-0100)."""
     dac_live = 248
     with JsonStatusSocket(
         {"dac": {"snd_pcm_delay_frames": dac_live}}, name="outputd.sock"
@@ -497,11 +461,7 @@ devices:
 
 
 def test_airplay_ring_conf_geometry_propagates(tmp_path: Path):
-    """A ring retune (different period_frames/n_slots in the shipped ALSA
-    ring conf) must change the derived offset — the geometry is parsed via
-    jasper.fanin.ring_conf at render time, never hardcoded blind, so a future
-    retune needs no code change here.
-    """
+    """The geometry is parsed at render time, so a ring retune needs no code change."""
     ring_conf = textwrap.dedent(
         """
         pcm.jts_ring_capture {
@@ -530,20 +490,13 @@ def test_airplay_ring_conf_geometry_propagates(tmp_path: Path):
 
     assert "ring_a tier=parsed frames=768" in result.stderr
     assert "ring_b tier=parsed frames=256" in result.stderr
-    # Ring A retuned to 256x3=768; Ring B retuned to one slot at 256.
-    # Camilla 2048 + outputd DAC default 3072 unchanged.
-    # Total = 768 + 2048 + 256 + 3072 = 6144 / 48000 = 0.128000.
+    # Ring A 256 x 3 = 768, Camilla 2048, Ring B 256 x 1, DAC 3072: 6144 frames / 48000.
     assert "audio_backend_latency_offset_in_seconds = -0.128000;" in rendered
 
 
 def test_airplay_renderer_torn_ring_conf_falls_back_to_default(tmp_path: Path):
-    """A conf.d whose blocks disagree on period_frames (a torn file — a
-    half-applied retune, or hand edit) must never be silently picked from;
-    jasper.fanin.ring_conf.ring_conf_period_frames reports indeterminate for
-    it, so both Ring A and Ring B fall all the way through to their
-    DEFAULT_RING_A/B_LATENCY_FRAMES tier — the same total as no conf.d at
-    all, never a guess built from mismatched blocks.
-    """
+    """The two blocks disagree on period_frames, so the parser gives no answer and both rings use
+    their default."""
     ring_conf = textwrap.dedent(
         """
         pcm.jts_ring_capture {
@@ -572,17 +525,12 @@ def test_airplay_renderer_torn_ring_conf_falls_back_to_default(tmp_path: Path):
 
     assert "ring_a tier=default frames=512" in result.stderr
     assert "ring_b tier=default frames=128" in result.stderr
-    # Identical total to test_airplay_solo_offset_unchanged_without_grouping_env
-    # (which supplies no ring conf.d at all): 512 + 2048 + 128 + 3072 = 5760.
+    # 512 + 2048 + 128 + 3072 = 5760 frames, the same total as with no ring conf.
     assert "audio_backend_latency_offset_in_seconds = -0.120000;" in rendered
 
 
 def test_airplay_renderer_prefers_live_ring_a_occupancy(tmp_path: Path):
-    """Ring A's live tier: fanin STATUS output.ring.occupancy (live
-    write_seq-read_seq depth, a SLOT count) times the ring's slot size,
-    RING_SLOT_FRAMES=128.
-    See ADR-0100, ADR-0266.
-    """
+    """fanin's ``occupancy`` is a count of slots, each 128 frames (ADR-0100, ADR-0266)."""
     fanin_socket = JsonStatusSocket(
         {"output": {"period_frames": 100, "ring": {"occupancy": 3}}},
         name="fanin.sock",
@@ -592,26 +540,19 @@ def test_airplay_renderer_prefers_live_ring_a_occupancy(tmp_path: Path):
             tmp_path, _PARSED_TIER_CAMILLA, fanin_status_socket=fanin_status
         )
 
-    # Labeled values, not just the tier name: the payload carries a decoy
-    # output.period_frames (fan-in's render period, NOT the slot size), so a
-    # regression that multiplies by it again lands on 300 rather than 384.
+    # `output.period_frames` is a decoy: it is fan-in's render period, not the slot size, and
+    # would give 300 frames.
     assert "ring_a tier=live-status occupancy=3 slot_frames=128 frames=384" in (
         result.stderr
     )
-    # Ring A live 3*128=384 + Camilla 2048 + Ring B default 128 + outputd
-    # DAC default 3072 = 5632 / 48000.
+    # Ring A 3 x 128 = 384, Camilla 2048, Ring B 128, DAC 3072: 5632 frames / 48000.
     assert "audio_backend_latency_offset_in_seconds = -0.117333;" in rendered
-    # One STATUS connect: fanin serves both of Ring A's candidate fields in
-    # one reply, never a round-trip per dotted field.
+    # One STATUS reply has both of Ring A's fields, so one connect is enough.
     assert len(fanin_socket.requests) == 1
 
 
 def test_airplay_renderer_prefers_live_ring_b_occupancy(tmp_path: Path):
-    """Ring B's live tier: outputd STATUS shm_ring.occupancy (live
-    write_seq-read_seq depth, refreshed every DAC period) times
-    shm_ring.slot_frames — the true currently-queued frame count, not just
-    a static capacity/floor estimate.
-    """
+    """outputd refreshes ``occupancy`` on each DAC period."""
     with JsonStatusSocket(
         {"shm_ring": {"occupancy": 1, "slot_frames": 200}},
         name="outputd.sock",
@@ -621,19 +562,12 @@ def test_airplay_renderer_prefers_live_ring_b_occupancy(tmp_path: Path):
         )
 
     assert "ring_b tier=live-status occupancy=1 slot_frames=200" in result.stderr
-    # Ring A default 512 + Camilla 2048 + Ring B live 1*200=200 + outputd
-    # DAC default 3072 (same payload has no "dac" key) = 5832 / 48000.
+    # Ring A 512, Camilla 2048, Ring B 1 x 200, DAC 3072: 5832 frames / 48000.
     assert "audio_backend_latency_offset_in_seconds = -0.121500;" in rendered
 
 
 def test_ring_a_and_ring_b_defaults_match_shipped_conf_via_ring_conf():
-    """DEFAULT_RING_A_LATENCY_FRAMES / DEFAULT_RING_B_LATENCY_FRAMES (the
-    script's own last-tier constants, 512 / 128) must equal what
-    jasper.fanin.ring_conf — the production authority — actually parses from
-    the real shipped deploy/alsa/conf.d/60-jts-ring.conf TODAY, so a ring
-    retune that moves the shipped file and forgets these two bash
-    constants is caught here rather than silently drifting.
-    """
+    """The script's last-tier constants must equal the geometry of the shipped conf."""
 
     conf = str(SHIPPED_RING_CONF)
     period = ring_conf.ring_conf_period_frames(conf)

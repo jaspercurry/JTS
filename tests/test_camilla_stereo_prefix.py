@@ -2,8 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for the neutral stereo-prefix builder."""
-
 from __future__ import annotations
 
 import random
@@ -70,18 +68,15 @@ def test_a_room_that_never_leaves_unity_adds_no_headroom_and_an_inert_preamp(roo
     specs = [FilterSpec("sound_simple_bass", "Peaking", 150.0, 3.0, q=1.0)]
     yaml, left, right, trim = build_stereo_prefix(specs, room)
 
-    # Solo => right chain duplicates left (None signals the duplication).
+    # None means that the right chain is the same as the left.
     assert right is None
     assert trim == 0.0
-    # Room filters + preference band + the closing `flat` anchor, in order.
     room_names = [f"room_peq_{i}" for i in range(1, len(room) + 1)]
     assert left == [*room_names, "sound_preamp", "sound_simple_bass", "flat"]
-    # Definitions exist for each named filter and the flat anchor.
     assert "  room_peq_1:" in yaml
     assert "  sound_simple_bass:" in yaml
     assert "  flat:" in yaml
-    # A room that never leaves unity adds no headroom, and the always-present
-    # preamp is inert -- 0 dB, spelled without a negative zero so it compares cleanly.
+    # With no trim the preamp is inert: 0 dB, never written as a negative zero.
     assert "room_headroom" not in yaml
     assert "  sound_preamp:" in yaml
     assert "gain: 0.0000" in yaml
@@ -105,9 +100,7 @@ def test_a_boosted_room_charges_its_netted_peak_plus_the_margin(room):
     room_names = [f"room_peq_{i}" for i in range(1, len(room) + 1)]
     assert left == [*room_names, "room_headroom", "sound_preamp", "flat"]
     assert right is None
-    # The preamp is always defined; with no trim configured it is 0 dB, so it
-    # is present and inert rather than absent. Its presence never depends on a
-    # value -- that is what keeps a flat-window crossing a parameter write.
+    # The preamp is always present, so a flat-window crossing stays a parameter write.
     assert "  sound_preamp:" in yaml
 
 
@@ -169,8 +162,8 @@ def test_the_room_charge_never_under_states_the_netted_peak(make_room, seed):
 
 
 def test_the_room_charge_emits_without_numpy():
-    """The emitter re-runs on every /sound live-draft move, so a boosted room is
-    charged with numpy unimportable (ADR-0226, ADR-0399)."""
+    """The emitter runs again on every /sound live-draft move, so it must not need numpy
+    (ADR-0226, ADR-0399)."""
     code = (
         "import sys\n"
         "sys.modules['numpy'] = None\n"
@@ -193,18 +186,15 @@ def test_output_trim_emits_single_preamp_only_with_preference_filters():
     assert trim == 4.0
     assert "  sound_preamp:" in yaml
     assert "gain: -4.0000" in yaml
-    # Preamp sits ahead of the preference band, then the flat anchor.
     assert left == ["sound_preamp", "sound_simple_bass", "flat"]
 
 
 def test_the_trim_is_a_number_and_the_preamp_is_always_there():
-    """The trim applies whatever the profile is doing, and that is the point."""
     trimmed, left, _right, trim = build_stereo_prefix([], [], output_trim_db=6.0)
     untrimmed, _l, _r, no_trim = build_stereo_prefix([], [], output_trim_db=0.0)
 
     assert trim == 6.0
     assert no_trim == 0.0
-    # Present either way, so its presence never depends on a value.
     assert "sound_preamp" in trimmed
     assert "sound_preamp" in untrimmed
     assert left == ["sound_preamp", "flat"]
@@ -214,7 +204,7 @@ def test_leader_bake_distinct_room_chains_share_preference_tail():
     specs = [FilterSpec("sound_simple_bass", "Peaking", 150.0, 2.0, q=1.0)]
     right_room = [
         PeqFilter(freq=120.0, q=3.0, gain=-2.0),
-        PeqFilter(freq=4000.0, q=2.0, gain=1.0),  # +1 boost on the right seat
+        PeqFilter(freq=4000.0, q=2.0, gain=1.0),
     ]
     yaml, left, right, trim = build_stereo_prefix(
         specs,
@@ -224,9 +214,7 @@ def test_leader_bake_distinct_room_chains_share_preference_tail():
     )
 
     assert right is not None
-    # Per-seat ROOM segments differ; both seats carry the same shared tail
-    # (headroom -> preamp -> preference -> flat). The right seat's +1 boost
-    # drives the shared room headroom protecting both chains.
+    # The right seat's +1 dB boost drives the room headroom that both chains share.
     assert left == [
         "room_peq_1", "room_headroom", "sound_preamp", "sound_simple_bass", "flat",
     ]
@@ -234,7 +222,6 @@ def test_leader_bake_distinct_room_chains_share_preference_tail():
         "room_peq_r1", "room_peq_r2",
         "room_headroom", "sound_preamp", "sound_simple_bass", "flat",
     ]
-    # Shared filters are DEFINED once, referenced by both chains.
     assert yaml.count("  room_headroom:") == 1
     assert yaml.count("  sound_preamp:") == 1
     assert yaml.count("  sound_simple_bass:") == 1
@@ -243,8 +230,7 @@ def test_leader_bake_distinct_room_chains_share_preference_tail():
 
 
 def test_empty_right_bakes_flat_right_segment_distinct_from_solo():
-    # [] (an uncalibrated follower) is distinct from None (solo): the right
-    # chain exists but carries no room filter.
+    # [] is a follower with no calibration; None is a solo speaker.
     _yaml, left, right, _trim = build_stereo_prefix(
         [], [PeqFilter(freq=120.0, q=3.0, gain=-2.0)], room_peqs_right=[]
     )
@@ -274,31 +260,22 @@ def test_zero_delays_emit_nothing():
 
 
 def test_emit_filter_spec_dispatches_by_biquad_type():
-    # Both shelf types: the fixed Butterworth q + gain, never a slope.
-    # SHELF_Q is the number every evaluator in this codebase draws a shelf at,
-    # so it is the honest one to write (see biquad.SHELF_Q).
-    # A stray `slope` would NOT be caught downstream — CamillaDSP's
-    # ShelfSteepness is #[serde(untagged)] and silently ignores it once `q`
-    # matches — so the guarantee is structural: FilterSpec carries no
-    # steepness field, so the emitter cannot write one. This asserts that.
+    # A shelf has the fixed q of biquad.SHELF_Q and never a slope: CamillaDSP's ShelfSteepness is
+    # #[serde(untagged)], so it silently ignores a `slope` when `q` matches.
     for kind, gain in (("Lowshelf", 4.0), ("Highshelf", -2.5)):
         shelf = "\n".join(emit_filter_spec(FilterSpec("f", kind, 100.0, gain)))
         assert f"type: {kind}" in shelf and "\n      q: 0.7071068" in shelf
         assert f"gain: {gain:.4f}" in shelf
         assert "slope" not in shelf
-    # Gainless (Highpass): q only, no gain term.
     hp = "\n".join(emit_filter_spec(FilterSpec("f", "Highpass", 30.0, 0.0, q=0.7)))
     assert "type: Highpass" in hp and "q: 0.7000" in hp
     assert "gain:" not in hp
-    # Peaking: q + gain.
     peak = "\n".join(emit_filter_spec(FilterSpec("f", "Peaking", 1000.0, 3.0, q=1.0)))
     assert "type: Peaking" in peak and "q: 1.0000" in peak and "gain: 3.0000" in peak
 
 
 def test_sound_filters_input_is_normalized_so_a_generator_is_safe():
-    """The builder is shared (stereo today, active pre-split next), so it must
-    normalize sound_filters at the boundary: a one-shot generator must iterate
-    AND gate the preamp by emptiness — not be truthy-but-empty or consumed."""
+    """A generator must be read once, and an empty one must not count as filters."""
     specs = [FilterSpec("sound_simple_bass", "Peaking", 150.0, 6.0, q=1.0)]
     _yaml, left, _right, trim = build_stereo_prefix(
         (s for s in specs), [], output_trim_db=4.0
@@ -306,8 +283,6 @@ def test_sound_filters_input_is_normalized_so_a_generator_is_safe():
     assert trim == 4.0
     assert left == ["sound_preamp", "sound_simple_bass", "flat"]
 
-    # An empty generator normalizes to an empty tuple without being consumed
-    # twice; the trim still applies, because it is a number and not a gate.
     _yaml, left, _right, trim = build_stereo_prefix(
         (s for s in []), [], output_trim_db=4.0
     )

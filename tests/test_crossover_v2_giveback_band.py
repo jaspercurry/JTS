@@ -11,20 +11,17 @@ from jasper.audio_measurement.program_analysis import solve_branch_trims
 WOOFER = "woofer"
 TWEETER = "tweeter"
 
-#: The jts3 geometry the incident was measured on, rounded to the values the
-#: journal printed.
+#: The jts3 geometry, rounded to the values that the journal printed.
 FC_HZ = 1648.7
 WOOFER_SPAN_HZ = (824.4, 1648.7)
 TWEETER_SPAN_HZ = (1648.7, 3297.4)
 
-#: The tweeter's own core band on that speaker — where ``correction_giveback_db``
-#: is averaged, and the band whose mismatch with the graded span is the defect.
+#: The tweeter's own core band on that speaker, where ``correction_giveback_db`` is averaged.
 TWEETER_CORE_BAND_HZ = (2077.2, 7949.3)
 WOOFER_CORE_BAND_HZ = (150.0, 1291.4)
 
-#: A compression-horn tweeter sitting this far above the woofer for the same
-#: electrical drive. Declared on the box as 108.5 - 83.3 dB sensitivity minus a
-#: 14.4 dB L-pad = +10.80 dB; measured by the trim solve as 10.85 dB.
+#: Tweeter level above the woofer for the same electrical drive: 108.5 - 83.3 dB sensitivity minus
+#: a 14.4 dB L-pad. The trim solve measured 10.85 dB.
 TWEETER_EXCESS_DB = 10.8
 
 
@@ -40,7 +37,6 @@ def _flat(freqs: np.ndarray, level_db: float) -> np.ndarray:
 def _shelf(
     freqs: np.ndarray, *, corner_hz: float, depth_db: float,
 ) -> np.ndarray:
-    """A cut of ``depth_db`` applied only ABOVE ``corner_hz``."""
     gain = np.ones(freqs.size)
     gain[freqs > corner_hz] = 10.0 ** (-abs(depth_db) / 20.0)
     return gain.astype(complex)
@@ -56,9 +52,7 @@ def _core_band_giveback_db(
     after: np.ndarray,
     band_hz: tuple[float, float],
 ) -> float:
-    """The OLD rule's give-back: the power-domain before-vs-after level delta
-    over the driver's own CORE band.
-    """
+    """The old rule's give-back: the level delta over the driver's own core band."""
     mask = (freqs >= band_hz[0]) & (freqs <= band_hz[1])
     before_db = 20.0 * np.log10(np.abs(before[mask]))
     after_db = 20.0 * np.log10(np.abs(after[mask]))
@@ -72,7 +66,7 @@ def _level_band_giveback_db(
     w_after: np.ndarray,
     t_after: np.ndarray,
 ) -> dict[str, float]:
-    """The NEW rule's give-back, through the production estimator."""
+    """The give-back over the graded span, through the production estimator."""
     _rw, _rt, level_w_before, level_t_before = solve_branch_trims(
         freqs, w_before, t_before, FC_HZ,
         woofer_span_hz=WOOFER_SPAN_HZ, tweeter_span_hz=TWEETER_SPAN_HZ,
@@ -103,8 +97,7 @@ def _realized_error_db(
     t_lin: np.ndarray,
     committed: dict[str, float],
 ) -> float:
-    """The verdict: how far apart the two branches actually land, each read
-    by the trim solve's own estimator after its committed trim."""
+    """How far apart the two branches land, read by the trim solve's own estimator."""
     _rw, _rt, level_w, level_t = solve_branch_trims(
         freqs,
         w_lin * 10.0 ** (committed[WOOFER] / 20.0),
@@ -116,23 +109,15 @@ def _realized_error_db(
 
 
 def _horn_case() -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """A hot horn tweeter whose correction lives ABOVE the graded span."""
+    """A hot horn tweeter with a CD horn's HF correction, which is above the graded span."""
     freqs = _grid()
     W = _flat(freqs, 0.0)
     T = _flat(freqs, TWEETER_EXCESS_DB)
-    # 8 dB of cut starting above the graded span's top edge — the shape of a
-    # CD-horn's HF correction, which is where a horn's linearization spends.
     correction = _shelf(freqs, corner_hz=TWEETER_SPAN_HZ[1], depth_db=8.0)
     return freqs, W, T, W, T * correction
 
 
-# --------------------------------------------------------------------------- #
-# the invariant
-# --------------------------------------------------------------------------- #
-
-
 def test_the_committed_pair_lands_level_when_the_giveback_shares_the_verdicts_band():
-    """The invariant, stated as the outcome it exists to produce."""
     freqs, W, T, w_lin, t_lin = _horn_case()
     raw = _raw_trim_db(freqs, W, T)
     giveback = _level_band_giveback_db(freqs, W, T, w_lin, t_lin)
@@ -146,7 +131,8 @@ def test_the_committed_pair_lands_level_when_the_giveback_shares_the_verdicts_ba
 
 
 def test_a_correction_outside_the_graded_band_cannot_move_the_committed_pair():
-    """THE DEFECT, pinned so it cannot come back through this route."""
+    """The old rule averaged the give-back over the core band, so a cut outside the graded span
+    came back as tweeter level."""
     freqs, W, T, w_lin, t_lin = _horn_case()
     raw = _raw_trim_db(freqs, W, T)
 
@@ -171,14 +157,12 @@ def test_a_correction_outside_the_graded_band_cannot_move_the_committed_pair():
         roles=(WOOFER, TWEETER), anchor_base_db=raw, giveback_db=core_band,
     )
 
-    # The fix: the committed pair is the measured pair, and it grades level.
     assert committed_new[TWEETER] == pytest.approx(raw[TWEETER], abs=1e-9)
     assert _realized_error_db(freqs, w_lin, t_lin, committed_new) == pytest.approx(
         0.0, abs=1e-9
     )
 
-    # The defect: the old rule ships the tweeter hot by the give-back
-    # differential, and the verdict sees every dB of it.
+    # The old rule makes the tweeter hot by the give-back differential.
     hot_by_db = committed_old[TWEETER] - committed_new[TWEETER]
     assert hot_by_db > 3.0
     assert _realized_error_db(
@@ -187,12 +171,10 @@ def test_a_correction_outside_the_graded_band_cannot_move_the_committed_pair():
 
 
 def test_a_correction_inside_the_graded_band_is_still_given_back():
-    """THE PURPOSE, pinned so the fix cannot be "make the give-back zero"."""
+    """The purpose of the give-back, so a fix must not make it zero."""
     freqs = _grid()
     W = _flat(freqs, 0.0)
     T = _flat(freqs, TWEETER_EXCESS_DB)
-    # A 4 dB cut across the whole tweeter, so it is unambiguously inside the
-    # graded span as well as everywhere else.
     t_lin = T * _shelf(freqs, corner_hz=0.0, depth_db=4.0)
 
     raw = _raw_trim_db(freqs, W, T)
@@ -212,7 +194,6 @@ def test_a_correction_inside_the_graded_band_is_still_given_back():
 
 
 def test_the_giveback_carries_no_cross_branch_coupling():
-    """The woofer's own correction must not move the tweeter's committed trim."""
     freqs = _grid()
     W = _flat(freqs, 0.0)
     T = _flat(freqs, TWEETER_EXCESS_DB)
@@ -234,12 +215,10 @@ def test_the_giveback_carries_no_cross_branch_coupling():
 
 
 def test_the_fix_can_commit_a_HOTTER_trim_and_that_is_still_correct():
-    """The direction claim, made reproducible instead of asserted."""
     freqs = _grid()
     W = _flat(freqs, 0.0)
     T = _flat(freqs, TWEETER_EXCESS_DB)
-    # A deep cut confined to the graded span. `_shelf` cuts ABOVE its corner, so
-    # two of them subtract to leave a band-limited notch over [Fc, 2Fc].
+    # A deep cut inside the graded span only.
     inside = np.ones(freqs.size)
     graded = (freqs >= TWEETER_SPAN_HZ[0]) & (freqs <= TWEETER_SPAN_HZ[1])
     inside[graded] = 10.0 ** (-9.0 / 20.0)
@@ -252,7 +231,7 @@ def test_the_fix_can_commit_a_HOTTER_trim_and_that_is_still_correct():
         TWEETER: _core_band_giveback_db(freqs, T, t_lin, TWEETER_CORE_BAND_HZ),
     }
 
-    # The graded band sees the whole cut; the wider core band dilutes it.
+    # The wider core band dilutes the cut.
     assert level_band[TWEETER] > core_band[TWEETER] + 3.0
 
     committed_new, _s1 = anchor_trims(
@@ -267,34 +246,19 @@ def test_the_fix_can_commit_a_HOTTER_trim_and_that_is_still_correct():
         "this fixture is supposed to demonstrate the HOTTER direction; if it "
         "stops doing so the direction claim in the invariant loses its example"
     )
-    # Still clamped, and still the level-correct pair — hotter is not unsafe.
+    # Hotter, but still clamped at or under 0 dB.
     assert all(v <= 0.0 for v in committed_new.values())
     assert _realized_error_db(freqs, W, t_lin, committed_new) == pytest.approx(
         0.0, abs=1e-9
     )
-    # …and the OLD rule, which committed the quieter trim, is the one that
-    # mis-levels here. Quieter was never the safe direction; correct was.
+    # The old rule commits the quieter trim, and that one is at the wrong level.
     assert abs(_realized_error_db(freqs, W, t_lin, committed_old)) == pytest.approx(
         hotter_by_db, abs=1e-6
     )
 
 
-# --------------------------------------------------------------------------- #
-# the banked jts3 runs — the wander was the differential, and nothing else
-# --------------------------------------------------------------------------- #
-
-#: Three banked stage-1 runs on jts3, 2026-08-19, read from the journal's own
-#: ``correction.crossover_v2_linearization_giveback`` lines. ``anchored`` is
-#: what the OLD cross-band rule committed.
-#:
-#: **These are OLD-anchor values, and that is deliberate — they are the
-#: DEFECT's signature, not the fix's.** The banked corpus predates the fix, so
-#: no new-anchor value exists for these runs to compare against; re-deriving one
-#: would need the per-driver responses these sessions did not retain. What this
-#: table can therefore pin is that the old anchor carried the give-back
-#: differential and wandered with it, which is exactly what the two tests below
-#: assert. The FIX's own arithmetic is pinned on synthetic branches above, where
-#: the truth is known rather than banked.
+#: Three jts3 runs, from the journal's ``correction.crossover_v2_linearization_giveback`` lines.
+#: ``anchored_t`` is what the old core-band rule committed: these rows show the defect, not the fix.
 JTS3_RUNS = (
     # (label,          raw_t,    gb_core_w, gb_core_t, anchored_t)
     ("attempt-01",     -10.841,  2.749,     6.740,     -6.849),
@@ -307,29 +271,19 @@ JTS3_RUNS = (
 def test_the_banked_runs_anchor_is_exactly_raw_plus_the_giveback_differential(
     label, raw_t, gb_w, gb_t, anchored_t,
 ):
-    """The decomposition that identified the defect, pinned on real data."""
     committed, shift = anchor_trims(
         roles=(WOOFER, TWEETER),
         anchor_base_db={WOOFER: 0.0, TWEETER: raw_t},
         giveback_db={WOOFER: gb_w, TWEETER: gb_t},
     )
-    # The identity itself is exact — no tolerance is being spent on it.
     assert shift == pytest.approx(gb_w, abs=1e-9)
     assert committed[TWEETER] == pytest.approx(raw_t + (gb_t - gb_w), abs=1e-9)
 
-    # Against the JOURNAL's own committed value the budget is rounding, and it
-    # is the DERIVED budget rather than a round number chosen to pass: the
-    # journal rounds every term to 3 dp independently, so `raw_t`, `gb_t` and
-    # `gb_w` each carry +/-0.0005 and their combination carries at most
-    # +/-0.0015 against a separately-rounded `anchored_t`. attempt-02 lands
-    # exactly at that bound (-6.827 recomputed against a printed -6.826), which
-    # is the rounding showing, not the identity failing. Asserted AT 1.5e-3 and
-    # not a hair above it, so a real drift cannot hide in slack.
+    # The journal rounds each of the three terms to 3 dp (+/-0.0005), so the budget is 1.5e-3.
     assert committed[TWEETER] == pytest.approx(anchored_t, abs=1.5e-3)
 
 
 def test_the_anchor_wandered_further_than_the_measurement_it_was_built_from():
-    """Why the fix is a stability fix as well as a level fix."""
     raw_spread = max(r[1] for r in JTS3_RUNS) - min(r[1] for r in JTS3_RUNS)
     anchored_spread = max(r[4] for r in JTS3_RUNS) - min(r[4] for r in JTS3_RUNS)
 

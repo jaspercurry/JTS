@@ -2,10 +2,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the shared env-file reader/quoting/writer lib
-(deploy/lib/jasper-env-file.sh) and the drift guards that keep its
-deploy/bin consumers on it.
-"""
 from __future__ import annotations
 
 import os
@@ -58,19 +54,15 @@ def _quote(value: str) -> str:
 @pytest.mark.parametrize(
     "value,expected",
     [
-        # The bug-class values: commas must pass through unescaped.
+        # Commas must pass through unescaped.
         ("hw:CARD=A,DEV=0", "hw:CARD=A,DEV=0"),
         ("plughw:CARD=Array,DEV=0", "plughw:CARD=Array,DEV=0"),
         ("stereo:5,6", "stereo:5,6"),
-        # Safe charset passes through verbatim.
         ("udp:9876", "udp:9876"),
         ("127.0.0.1:9891", "127.0.0.1:9891"),
-        # Empty becomes an explicit empty literal.
         ("", "''"),
-        # Unsafe values get single-quote wrapped.
         ("has space", "'has space'"),
         ("semi;colon", "'semi;colon'"),
-        # Apostrophes require double quoting.
         ("it's", '"it\'s"'),
     ],
 )
@@ -99,7 +91,6 @@ def test_shell_writer_round_trips_through_all_readers(tmp_path: Path, value: str
 
 
 def test_env_file_set_waits_out_a_concurrent_holder(tmp_path: Path) -> None:
-    """A second writer must wait, not clobber."""
     env_file = tmp_path / "jasper.env"
     env_file.write_text("SEED=1\n", encoding="utf-8")
 
@@ -113,7 +104,7 @@ def test_env_file_set_waits_out_a_concurrent_holder(tmp_path: Path) -> None:
 def test_env_file_seed_absent_keeps_a_concurrent_holders_value(
     tmp_path: Path,
 ) -> None:
-    """A seed must test presence INSIDE the lock, not before it."""
+    """The test for presence must run inside the lock, not before it."""
     env_file = tmp_path / "aec_mode.env"
     env_file.write_text("SEED=1\n", encoding="utf-8")
 
@@ -143,7 +134,6 @@ def test_env_file_seed_absent_appends_only_the_keys_the_file_omits(
 def test_env_file_seed_absent_noop_leaves_the_inode_unchanged(
     tmp_path: Path,
 ) -> None:
-    """A seed whose keys are all already present must not publish a new file."""
     env_file = tmp_path / "aec_mode.env"
     env_file.write_text("KEY=1\n", encoding="utf-8")
     before = env_file.stat().st_ino
@@ -158,7 +148,7 @@ def test_env_file_seed_absent_noop_leaves_the_inode_unchanged(
 def test_env_file_seed_absent_reports_a_refused_lock_apart_from_a_failed_write(
     tmp_path: Path,
 ) -> None:
-    """A refused lock is EX_TEMPFAIL, not a write failure."""
+    """A refused lock is EX_TEMPFAIL (75), not a write failure."""
     env_file = tmp_path / "aec_mode.env"
     env_file.write_text("KEEP=1\n", encoding="utf-8")
     os.mkfifo(tmp_path / f".{env_file.name}.lock")
@@ -175,7 +165,6 @@ def test_env_file_seed_absent_reports_a_refused_lock_apart_from_a_failed_write(
 def test_env_file_seed_absent_reports_a_failed_write_apart_from_a_refusal(
     tmp_path: Path,
 ) -> None:
-    """The other half: the lock is taken, the write cannot land."""
     env_dir = tmp_path / "state"
     env_dir.mkdir()
     env_file = env_dir / "aec_mode.env"
@@ -206,7 +195,6 @@ def test_env_file_seed_absent_reports_a_failed_write_apart_from_a_refusal(
 def test_env_file_writers_never_publish_a_truncated_render(
     tmp_path: Path, call: str, strict: bool
 ) -> None:
-    """A render that failed mid-write must not be renamed over the good file."""
     bindir = tmp_path / "bin"
     bindir.mkdir()
     fake_awk = bindir / "awk"
@@ -221,8 +209,7 @@ def test_env_file_writers_never_publish_a_truncated_render(
         strict=strict,
     )
 
-    # A refused lock returns 1 without ever rendering, which would pass every
-    # assertion below vacuously.
+    # A refused lock also returns 1, but with no render, so the checks below would prove nothing.
     assert "event=env_file.lock_failed" not in result.stderr, result.stderr
     assert (tmp_path / f".{env_file.name}.lock").is_file()
     assert result.returncode == 1, result.stderr
@@ -231,7 +218,6 @@ def test_env_file_writers_never_publish_a_truncated_render(
 
 
 def test_env_lock_path_matches_atomic_io(tmp_path: Path) -> None:
-    """Bash and jasper.platform.atomic_io must name the same lock file for FILE."""
     from jasper.platform.atomic_io import env_lock_path
 
     target = tmp_path / "outputd.env"
@@ -245,9 +231,8 @@ def test_env_lock_path_matches_atomic_io(tmp_path: Path) -> None:
     "plant", ["live_symlink", "dangling_symlink", "device_symlink", "fifo"]
 )
 def test_env_file_set_refuses_a_planted_lock(tmp_path: Path, plant: str) -> None:
-    """/var/lib/jasper is group-writable, so a jasper-group process can plant
-    anything at the lock path, and bash has no O_NOFOLLOW.
-    """
+    """/var/lib/jasper is group-writable, so a jasper-group process can plant anything at the lock
+    path, and bash has no O_NOFOLLOW."""
     env_file = tmp_path / "jasper.env"
     env_file.write_text("A=1\n", encoding="utf-8")
     victim = tmp_path / "victim"
@@ -321,9 +306,8 @@ def test_env_file_set_assigns_parent_group_before_publish(tmp_path: Path) -> Non
     )
 
     assert result.returncode == 0, result.stderr
-    # Two publishes, both taking the parent group: the advisory lock, then the
-    # tempfile that becomes the env file. The lock is addressed by DESCRIPTOR
-    # — a rename over its name after the create cannot redirect the chgrp.
+    # First the advisory lock, by descriptor so that a rename cannot redirect the chgrp. Then the
+    # tempfile that becomes the env file.
     args = chgrp_log.read_text().splitlines()
     assert args[0] == f"--reference={env_file.parent}"
     assert args[1].startswith("/dev/fd/")
@@ -334,7 +318,6 @@ def test_env_file_set_assigns_parent_group_before_publish(tmp_path: Path) -> Non
 def test_env_file_set_preserves_existing_ownership_before_rename(
     tmp_path: Path,
 ) -> None:
-    """Atomic rewrites must not drop a pre-existing group-readable owner/group."""
     env_file = tmp_path / "jasper.env"
     env_file.write_text("A=1\n")
     fake_bin = tmp_path / "bin"
@@ -425,15 +408,11 @@ def test_env_file_repair_permissions_uses_parent_group(tmp_path: Path) -> None:
 def test_env_file_unset_removes_key(
     tmp_path: Path, initial: str, key: str, expected: str
 ) -> None:
-    """jasper_env_file_unset must REMOVE the key (not write it empty), on
-    every duplicate line, and no-op when the key is not present.
-    """
     env_file = tmp_path / "outputd.env"
     env_file.write_text(initial)
     result = _bash(f'jasper_env_file_unset "{env_file}" {key}')
     assert result.returncode == 0, result.stderr
     assert env_file.read_text() == expected
-    # Crucially NOT left as an empty assignment.
     assert f"{key}=" not in env_file.read_text()
 
 
@@ -448,21 +427,19 @@ def test_env_file_unset_noop_when_file_absent(tmp_path: Path) -> None:
     "body,expected",
     [
         ("WANT=plain\n", "plain"),
-        # Last assignment wins, matching read_stash's line loop.
+        # The last assignment wins, as in read_stash.
         ("WANT=first\nOTHER=x\nWANT=last\n", "last"),
         ("WANT='pass word'\n", "pass word"),
         ('WANT="pass word"\n', "pass word"),
         # `#` is a legal PSK character, not a comment introducer mid-line.
         ("WANT=hash#tag\n", "hash#tag"),
-        # Nothing is evaluated: shell metacharacters come back as bytes.
+        # Nothing is evaluated.
         ("WANT=$(id)`x`;rm -rf /\n", "$(id)`x`;rm -rf /"),
         ("# WANT=commented\nOTHER=x\n", None),
         ("OTHER=x\n", None),
     ],
 )
 def test_env_file_get(tmp_path: Path, body: str, expected: str | None) -> None:
-    """The reader half of the lib: verbatim value of the last `KEY=` line,
-    one matched quote pair stripped, rc 1 with no output when absent."""
     env_file = tmp_path / "stash.env"
     env_file.write_text(body)
     result = _bash(f'jasper_env_file_get "{env_file}" WANT')
@@ -475,9 +452,8 @@ def test_env_file_get(tmp_path: Path, body: str, expected: str | None) -> None:
 
 
 def test_env_file_get_rejects_an_empty_key(tmp_path: Path) -> None:
-    """An empty key is the shared parser's "print every key" sentinel, so a
-    caller that forwards one must get rc 1 — never the whole file, secrets
-    included, with rc 0."""
+    """An empty key is the shared parser's "print every key" sentinel. It must not return the whole
+    file, secrets included."""
     env_file = tmp_path / "jasper.env"
     env_file.write_text("WANT=plain\nOTHER=x\n")
     result = _bash(f'jasper_env_file_get "{env_file}" ""')
@@ -494,10 +470,7 @@ def test_env_file_get_missing_file_returns_one(tmp_path: Path) -> None:
 def test_env_file_export_loads_every_key_without_evaluating_it(
     tmp_path: Path,
 ) -> None:
-    """The `set -a; source FILE` replacement: every assignment reaches the
-    environment of this shell AND of its children, last assignment wins, one
-    matched quote pair is stripped, and nothing is evaluated — the canary
-    command substitution must not run and the `#` must survive."""
+    """The replacement for `set -a; source FILE`, which would run the command substitution."""
     canary = tmp_path / "canary"
     env_file = tmp_path / "jasper.env"
     env_file.write_text(
@@ -533,9 +506,8 @@ def test_env_file_export_noop_when_file_absent(tmp_path: Path) -> None:
 
 
 def test_env_file_export_fails_when_the_parser_cannot_run(tmp_path: Path) -> None:
-    """A parse that never happened must not read as an empty file: the caller
-    would then reconcile against a blank world and rewrite defaults over every
-    operator value. PATH=/nonexistent stands in for any awk failure."""
+    """A parse that failed must not read as an empty file: the caller would write defaults over
+    each operator value. PATH=/nonexistent stands in for any awk failure."""
     env_file = tmp_path / "jasper.env"
     env_file.write_text("PLAIN=one\n")
 
@@ -550,11 +522,9 @@ def test_env_file_export_fails_when_the_parser_cannot_run(tmp_path: Path) -> Non
 @pytest.mark.parametrize(
     "guard_key,guard_value,plain_key,plain_value",
     [
-        # The awk program itself: a shell global an env file could carry.
+        # The awk program is a shell global.
         ("_JASPER_ENV_FILE_AWK", "PWNED", "PLAIN", "one"),
-        # The include guard: exporting this into a child that later sources
-        # the lib would make the child find its guard already set and
-        # define nothing.
+        # The include guard: a child that inherits it would source the lib and define nothing.
         ("_JASPER_ENV_FILE_LIB_LOADED", "1", "JASPER_OK", "1"),
     ],
 )
@@ -565,10 +535,7 @@ def test_env_file_export_skips_jasper_prefixed_keys(
     plain_key: str,
     plain_value: str,
 ) -> None:
-    """_JASPER_-prefixed keys are this lib's own state (include guard, parser,
-    hold flag). jasper_env_file_export must never re-export one: every
-    other key still reaches a child's environment, and the pass still
-    succeeds."""
+    """These keys are the lib's own state: the include guard and the parser."""
     env_file = tmp_path / "jasper.env"
     env_file.write_text(f"{guard_key}={guard_value}\n{plain_key}={plain_value}\n")
 
@@ -584,8 +551,7 @@ def test_env_file_export_skips_jasper_prefixed_keys(
 
 
 def test_lib_consumers_prefer_script_dir_sibling_lib() -> None:
-    """Repo consumers must use their matching library during install, including
-    install_alsa before the support_files step publishes the installed copy."""
+    """install_alsa runs before the support_files step publishes the installed copy."""
     sibling = '"${SCRIPT_DIR}/../lib/jasper-env-file.sh"'
     installed = "/usr/local/lib/jasper/jasper-env-file.sh"
     for script in LIB_CONSUMERS:
