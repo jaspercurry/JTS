@@ -2237,7 +2237,8 @@ python3() {{
 }}
 park_units_before_build() {{ echo "event park"; }}
 JASPER_RETIRED_PYTHON_PACKAGES=(old "old-*.dist-info")
-mkdir -p "$venv"/lib/python3.13/site-packages/{{old,old-1.dist-info}}
+mkdir -p "$venv"/lib/python3.13/site-packages/{{old,old-1.dist-info,cut-1.dist-info}}
+echo old >"$venv/lib/python3.13/site-packages/old-1.dist-info/RECORD"
 for pass in first unchanged source lock pyproject tools wakeword package script failed reverted; do
     echo "event $pass"
     case $pass in
