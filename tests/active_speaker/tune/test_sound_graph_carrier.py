@@ -287,8 +287,7 @@ def _persist_topology(topology, tmp_path, monkeypatch):
 
 def test_stereo_host_refuses_eq_under_protected_tweeter_topology(tmp_path, monkeypatch):
     # A flat 2-channel graph has no per-driver protection, so the refusal must come
-    # BEFORE the emit: the live-draft SetConfig path has no out_path and skips the
-    # durable pre-check.
+    # BEFORE the emit: the live-draft SetConfig path skips the durable pre-check.
     from jasper.sound.profile import SoundProfile
 
     _persist_topology(

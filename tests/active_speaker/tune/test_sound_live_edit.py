@@ -186,9 +186,7 @@ def _carrier_emitting(wanted: str):
         can_host_eq = True
         prepare_eq = staticmethod(dict)
 
-        def reemit(self, profile, *, out_path=None, **kwargs):
-            if out_path is not None:
-                pathlib.Path(out_path).write_text(wanted, encoding="utf-8")
+        def reemit(self, profile, **kwargs):
             return ReemitResult(yaml=wanted, room_peq_count=0)
 
     return _Carrier()
