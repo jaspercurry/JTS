@@ -383,7 +383,7 @@ def test_linearization_must_be_a_mapping():
 
 
 def test_linearization_must_be_exact_json_data():
-    """Mirrors `analysis`'s own JSON-purity contract (DspPredecessor) —
+    """Mirrors `analysis`'s own JSON-purity contract —
     a numpy array (or any non-JSON value) anywhere inside linearization
     must be refused at construction time, not silently accepted and only
     fail later when something tries to persist it."""
@@ -1055,5 +1055,3 @@ _TRIM = {
     "committed_side": "resolved",
     "anchor_drift_db": 1.25,
 }
-
-

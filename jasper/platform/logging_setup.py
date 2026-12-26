@@ -92,7 +92,3 @@ def configure_logging(
     # not own a root logger that somebody else configured.
     for handler in root.handlers:
         handler.addFilter(REDACTING_FILTER)
-
-
-def configure_verbose_logging(*, verbose: bool) -> None:
-    configure_logging(level=logging.DEBUG if verbose else logging.WARNING)

@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Any
 
 from jasper.audio_measurement.calibration import (
     DEFAULT_CALIBRATION_DIR, SUPPORTED_MODELS, configured_calibration_root, find_stored_calibration_by_content_hash,
-    load_calibration_record, model_label_aliases, resolve_mic_sensitivity,
+    load_calibration_record, model_label_aliases, parse_calibration_sensitivity,
 )
 from jasper.platform.atomic_io import atomic_write_text
 from jasper.platform.log_event import log_event
@@ -292,7 +292,13 @@ def resolved_household_mic() -> tuple[HouseholdMicRecord, Any] | None:
 
 
 def _record_sensitivity(calibration: Any) -> MicSensitivity | None:
-    return resolve_mic_sensitivity(calibration_file=calibration.raw_path)
+    """``None`` when no calibration can be read, and the caller refuses: a guessed sensitivity would silently mis-scale
+    every SPL decision."""
+    try:
+        text = Path(calibration.raw_path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    return parse_calibration_sensitivity(text)
 
 
 def household_sensitivity() -> MicSensitivity | None:

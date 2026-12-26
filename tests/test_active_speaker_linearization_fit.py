@@ -403,7 +403,7 @@ def test_linearization_fit_to_dict_is_json_safe():
 def test_reason_summary_values_are_plain_strings_not_enum_members():
     """ReasonCode is a StrEnum; reason_summary must carry its PLAIN
     ``.value`` (type is exactly str), never the enum member itself — the
-    candidate artifact's JSON freeze (DspPredecessor) rejects anything
+    candidate artifact's JSON freeze rejects anything
     whose type is not exactly str/int/float/bool/None/dict/list."""
     resp = _driver_response("woofer", np.zeros_like(_NATIVE_FREQS_HZ))
     envelope = _envelope("woofer", resp, excited_band_hz=(150.0, 4000.0))

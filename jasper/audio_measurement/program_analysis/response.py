@@ -492,8 +492,8 @@ def solve_branch_trims(
     -6 dB against the summed target (the Linkwitz-Riley unity condition). It is
     NOT passband-average sensitivity. With LR4 the level-error sensitivity
     concentrates AT Fc, so +/-1 octave is right; and where woofer/horn directivity
-    mismatch no single correct level exists, so the axis the levels were read on
-    is stated (``active_speaker.profile.LEVEL_MATCH_AXIS``).
+    mismatch no single correct level exists: these levels are read on the design
+    axis (0 degrees), neither the listening window nor the power response.
 
     Each ``*_span_hz`` is that branch's own validity span (default Fc +/- 1
     octave), never the shared both-branches-excited overlap, which on a 2-way

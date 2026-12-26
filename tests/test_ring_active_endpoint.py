@@ -1018,7 +1018,7 @@ def test_every_active_emitter_refuses_a_width_the_ring_cannot_carry(monkeypatch)
 
 def test_the_flat_lane_is_refused_on_a_roleful_box_so_its_ring_kwargs_cannot_stomp():
     """Why ``capture_kwargs_for_coupling`` may keep answering STEREO-only."""
-    from jasper.sound.flat_verifier import flat_program_graph_blocked_reason
+    from jasper.sound.flat_verifier import FLAT_PROGRAM_GRAPH_PROTECTED_TWEETER, flat_program_graph_block
     from jasper.route.ring_wire import capture_kwargs_for_coupling
 
     # The kwargs are unconditionally the STEREO ring's...
@@ -1029,12 +1029,13 @@ def test_the_flat_lane_is_refused_on_a_roleful_box_so_its_ring_kwargs_cannot_sto
     for layout, mode, _width in ROLEFUL_CASES:
         topo = _active_topology(layout, mode)
         assert active_ring_channels_for_topology(topo) is not None
-        assert flat_program_graph_blocked_reason(topo) is not None, (
+        block = flat_program_graph_block(topo)
+        assert block is not None and block[0] == FLAT_PROGRAM_GRAPH_PROTECTED_TWEETER, (
             f"{layout}/{mode}: an active-ring box must refuse the flat program "
             "lane, or these stereo kwargs could reach its emit"
         )
     # A passive box legitimately runs that lane, so the refusal is not blanket.
-    assert flat_program_graph_blocked_reason(_full_range_stereo()) is None
+    assert flat_program_graph_block(_full_range_stereo()) is None
 
 
 def test_resolve_output_layout_answers_the_ring_without_reading_the_marker(

@@ -91,15 +91,6 @@ def flat_program_graph_block(
     return FLAT_PROGRAM_GRAPH_NOT_AUTHORIZED, detail
 
 
-def flat_program_graph_blocked_reason(
-    topology: OutputTopology | None = None,
-) -> str | None:
-    """The household-readable detail of that refusal, or ``None``."""
-
-    block = flat_program_graph_block(topology)
-    return block[1] if block is not None else None
-
-
 def _protected_output_detail(contract: OutputContract) -> str:
     targets = contract.protected_assignments or contract.roleful_assignments
     labels = [

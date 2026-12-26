@@ -2,19 +2,16 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""A bounded relative-delay search (:class:`NullWalkSpec`), and a frozen JSON payload
-(:class:`DspPredecessor`)."""
+"""A bounded relative-delay search (:class:`NullWalkSpec`)."""
 
 from __future__ import annotations
 
-import hashlib
-import json
 import math
-from dataclasses import dataclass, field
-from typing import Any, Mapping
+from dataclasses import dataclass
+from typing import Any
 
 from jasper.audio_measurement.fingerprinted_record import FingerprintedRecord
-from jasper.platform.json_fields import canonical_json_bytes, freeze_json, require_finite
+from jasper.platform.json_fields import json_fingerprint, require_finite
 
 MIN_STEP_US = 50.0
 MAX_STEP_US = 100.0
@@ -26,44 +23,7 @@ _SPEC_SCHEMA_VERSION = 2
 
 
 class NullWalkError(ValueError):
-    """The specification or payload violates the timing contract."""
-
-
-def _canonical_state(
-    state: Mapping[str, Any],
-    *,
-    field_name: str,
-) -> tuple[str, str]:
-    if not isinstance(state, Mapping) or not state:
-        raise NullWalkError(f"{field_name} must be a non-empty mapping")
-    canonical = canonical_json_bytes(freeze_json(state, field=field_name, error=NullWalkError))
-    return canonical.decode("ascii"), hashlib.sha256(canonical).hexdigest()
-
-
-@dataclass(frozen=True, init=False)
-class DspPredecessor:
-    """One JSON payload, frozen, with a stable identity.
-
-    ``state`` returns a fresh copy, so a mutable caller object cannot silently
-    move what was frozen. An ambiguous shape (:func:`freeze_json`) is refused.
-    """
-
-    _state_json: str = field(repr=False)
-    fingerprint: str
-
-    def __init__(self, state: Mapping[str, Any]) -> None:
-        canonical, fingerprint = _canonical_state(
-            state,
-            field_name="predecessor state",
-        )
-        object.__setattr__(self, "_state_json", canonical)
-        object.__setattr__(self, "fingerprint", fingerprint)
-
-    @property
-    def state(self) -> dict[str, Any]:
-        state = json.loads(self._state_json)
-        assert isinstance(state, dict)  # guaranteed by _canonical_state
-        return state
+    """The specification violates the timing contract."""
 
 
 def geometry_seed_us(
@@ -92,17 +52,6 @@ def geometry_seed_us(
 
 def _finite(value: Any, *, field: str) -> float:
     return require_finite(value, field=field, error=NullWalkError)
-
-
-def _canonical_payload(payload: Mapping[str, Any]) -> bytes:
-    try:
-        return canonical_json_bytes(dict(payload))
-    except (TypeError, ValueError) as exc:
-        raise NullWalkError("null-walk payload is not canonical JSON data") from exc
-
-
-def _payload_fingerprint(payload: Mapping[str, Any]) -> str:
-    return hashlib.sha256(_canonical_payload(payload)).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -168,7 +117,7 @@ class NullWalkSpec(FingerprintedRecord):
 
     @property
     def fingerprint(self) -> str:  # type: ignore[override]
-        return _payload_fingerprint(self._core())
+        return json_fingerprint(self._core())
 
     def fine_grid_coordinate(self, index: Any) -> float:
         if type(index) is not int:

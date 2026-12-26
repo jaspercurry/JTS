@@ -5,7 +5,6 @@
 import pytest
 
 from jasper.audio_measurement.null_walk import (
-    DspPredecessor,
     NullWalkError,
     NullWalkSpec,
     geometry_seed_us,
@@ -20,43 +19,6 @@ def _spec(*, fc=5000.0, seed=0.0, step=100.0):
         negative_delay_target="lower",
         step_us=step,
     )
-
-
-def test_predecessor_fingerprint_is_derived_from_canonical_frozen_state():
-    first = DspPredecessor(state={"path": "/entry.yml", "raw": {"b": 2, "a": 1}})
-    second = DspPredecessor(state={"raw": {"a": 1, "b": 2}, "path": "/entry.yml"})
-
-    assert first.fingerprint == second.fingerprint
-    assert len(first.fingerprint) == 64
-
-
-def test_predecessor_state_access_cannot_mutate_the_frozen_rollback_anchor():
-    predecessor = DspPredecessor(
-        state={"path": "/entry.yml", "raw": {"filters": ["entry"]}}
-    )
-    state_copy = predecessor.state
-
-    state_copy["raw"]["filters"].append("candidate")
-
-    assert predecessor.state == {
-        "path": "/entry.yml",
-        "raw": {"filters": ["entry"]},
-    }
-
-
-@pytest.mark.parametrize(
-    "state",
-    [
-        {},
-        {"raw": float("nan")},
-        {"raw": object()},
-        {1: "ambiguous-key"},
-        {"raw": ("tuple-is-not-json",)},
-    ],
-)
-def test_predecessor_requires_nonempty_canonical_json_state(state):
-    with pytest.raises(NullWalkError, match="predecessor state"):
-        DspPredecessor(state=state)
 
 
 def _fine_grid(spec):
