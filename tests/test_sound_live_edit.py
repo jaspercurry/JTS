@@ -202,7 +202,7 @@ def _running_at(tmp_path, running: str = RUNNING) -> pathlib.Path:
     return current
 
 
-async def _save(tmp_path, monkeypatch, cam, wanted: str, **kwargs):
+async def _save(tmp_path, monkeypatch, cam, wanted: str):
     """Drive the durable save the Saved and Off tabs reach through ``/apply``."""
     from jasper.sound.profile import SoundProfile
     from jasper.active_speaker.tune.apply.preference_eq import load_profile_config
@@ -221,7 +221,6 @@ async def _save(tmp_path, monkeypatch, cam, wanted: str, **kwargs):
         camilla_factory=lambda: cam,
         source="sound_apply",
         persist_profile=False,
-        **kwargs,
     )
 
 
@@ -282,10 +281,10 @@ async def test_a_save_that_moves_a_broadband_trim_is_written_in_place(
 
 async def test_a_save_onto_a_different_file_keeps_its_duck(tmp_path, monkeypatch):
     """Only a rewrite of the RUNNING file can be quiet."""
-    current = _running_at(tmp_path)
+    current = _running_at(tmp_path).rename(tmp_path / "configs" / "another.yml")
     cam = _RecordingCamilla(str(current), RUNNING)
 
-    await _save(tmp_path, monkeypatch, cam, RUNNING, audition=True)
+    await _save(tmp_path, monkeypatch, cam, RUNNING)
 
     assert cam.ducks == []
     assert len(cam.set_calls) == 1

@@ -25,7 +25,6 @@ from typing import Any, Mapping
 
 from jasper.active_speaker import state_paths
 from jasper.active_speaker.declaration import driver_targets as _measurement
-from jasper.active_speaker.takes.placement_policy import DRIVER_PLACEMENT_POLICY_ID
 from jasper.audio_measurement.bundles import (
     BUNDLE_FILE_MODE, BUNDLE_SCHEMA_VERSION, BundleError, _read_json, record_artifact, write_json_artifact,
 )
@@ -39,6 +38,8 @@ from jasper.platform.log_event import log_event
 logger = logging.getLogger(__name__)
 
 BUNDLE_KIND = "jts_active_speaker_commissioning_bundle"
+#: Per-driver levels compare only within one microphone placement.
+DRIVER_PLACEMENT_POLICY_ID = "driver_same_distance_v1"
 
 # Sized for twelve sessions of one ~1-2 MiB capture WAV per prompted position, around 30 MB each. A RETENTION budget
 # only; the publish-time free-space precondition is

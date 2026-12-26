@@ -10,7 +10,7 @@ import json
 import wave
 from pathlib import Path
 
-from jasper.active_speaker.declaration.preset_file import load_active_speaker_preset
+from jasper.active_speaker.declaration.preset import load_active_speaker_preset
 from jasper.active_speaker.diagnosis.replay.levels import replay_graph, replay_levels
 from jasper.active_speaker.diagnosis.replay.render import RenderError
 from jasper.active_speaker.diagnosis.view_catalog import ARTIFACT_BY_VIEW

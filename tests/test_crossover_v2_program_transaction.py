@@ -202,7 +202,7 @@ async def test_a_refused_admission_never_plays():
 async def test_a_failed_emission_is_not_a_play_and_keeps_what_was_observed(code, emission, cleanup):
     seams = _Seams(play_raises=PlaybackError(
         "aplay died", code=code, wav_path=Path("/tmp/x.wav"),
-        alsa_device="null", cleanup_state=cleanup, returncode=-9,
+        cleanup_state=cleanup, returncode=-9,
     ))
     outcome = await _run(_transaction(seams=seams))
     assert outcome.played is False
@@ -299,7 +299,6 @@ async def test_guarded_capture_drains_playback_before_returning(tmp_path, stop):
                 "aplay died",
                 code=PlaybackFailureCode.PROCESS_FAILED,
                 wav_path=Path("/tmp/x.wav"),
-                alsa_device="null",
             ),
             STIMULUS_EMISSION_FAILED,
         ),
@@ -506,9 +505,8 @@ async def test_shared_composer_mints_each_take_and_proves_graph_inside_play_lock
     from types import SimpleNamespace
 
     from jasper.active_speaker.capture import (
-        admission as capture_admission, playback as capture_playback,
+        admission as capture_admission, playback as capture_playback, wiring,
     )
-    from jasper.active_speaker.capture.wiring import bind_program_composer
     from jasper.audio_measurement.stimulus.program import build_verify_program
     from tests.test_active_speaker_program_admission import _measure_program
     import jasper.camilla.apply as dsp_apply
@@ -566,7 +564,7 @@ async def test_shared_composer_mints_each_take_and_proves_graph_inside_play_lock
         return SimpleNamespace(allowed=True)
 
     monkeypatch.setattr(dsp_apply, "dsp_writer_lock", lock)
-    monkeypatch.setattr(capture_playback, "verified_program_aplay", play)
+    monkeypatch.setattr(wiring, "play_wav_bytes", play)
     monkeypatch.setattr(capture_admission, "readmit_program_from_wav", readmit)
     monkeypatch.setattr(capture_admission, "readmit_summed_program_from_wav", readmit_summed)
     compose = bind_program_composer(

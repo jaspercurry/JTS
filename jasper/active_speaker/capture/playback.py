@@ -11,12 +11,10 @@ from __future__ import annotations
 import logging
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Awaitable, Callable
 
 from jasper.active_speaker.capture.admission import ProgramAdmission
-from jasper.audio_measurement.stimulus.playback import PlaybackResult, play_wav_bytes
-from jasper.audio_measurement.stimulus.playback_lane import correction_play_device
+from jasper.audio_measurement.stimulus.playback import PlaybackResult
 from jasper.audio_measurement.stimulus.program import ExcitationProgram
 from jasper.platform.log_event import log_event
 
@@ -45,23 +43,6 @@ class ProgramPlaybackRefused(ProgramPlaybackError):
 class ProgramPlaybackResult:
     playback: PlaybackResult
     admission: ProgramAdmission
-
-
-async def verified_program_aplay(
-    wav: bytes,
-    wav_path: str | Path,
-    *,
-    alsa_device: str | None = None,
-    timeout_s: float,
-) -> PlaybackResult:
-    """The production ``play_wav`` seam: plays ``wav``, the bytes the admission allowed. ``alsa_device=None`` resolves
-    the correction lane's CURRENT transport per call; a def-time default would freeze the device at import.
-    """
-    if alsa_device is None:
-        alsa_device = correction_play_device()
-    return await play_wav_bytes(
-        wav, wav_path=Path(wav_path), alsa_device=alsa_device, timeout_s=timeout_s
-    )
 
 
 async def play_program(

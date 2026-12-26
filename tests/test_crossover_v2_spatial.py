@@ -16,7 +16,6 @@ from jasper.active_speaker.plan import vocabulary
 from jasper.active_speaker.plan import spec as plan_spec
 from jasper.active_speaker.plan import programs
 from jasper.active_speaker.takes import curve_records
-from jasper.active_speaker.plan.vocabulary import MEASURE_KINDS
 from jasper.active_speaker.plan.phases import PHASE_VERIFY
 from jasper.active_speaker.plan.vocabulary import POSITION_EVIDENCE_KIND
 from jasper.active_speaker.takes.curves import parse_curve_complex, parse_curve_magnitude
@@ -139,10 +138,9 @@ def test_two_walks_at_one_pose_are_told_apart_by_the_applied_candidate():
 
 
 # The fields of the engine's own record (``session.TuningSession._bank``), so that a
-# take has one shape whoever banked it. The engine's ``kind`` is ``measure_kind``
-# here, because ``kind`` in a published take is the document type.
+# take has one shape whoever banked it.
 _ENGINE_RECORD_FIELDS = (
-    "run_id", "measure_kind", "baseline_record_id", "position_deg",
+    "run_id", "baseline_record_id", "position_deg",
     "position_axis", "vertical_deg", "prompt", "candidate_id",
     "graph_fingerprint", "level_db", "stimulus_dbfs", "incident", "wav_path",
 )
@@ -200,13 +198,6 @@ def test_a_take_record_does_not_overwrite_the_envelopes_document_type(builder):
     assert {"schema_version": 1, "kind": POSITION_EVIDENCE_KIND, **record}[
         "kind"
     ] == POSITION_EVIDENCE_KIND
-
-
-@pytest.mark.parametrize("builder", [_cloud_record, _pose_record, _entry_record, _phase_record])
-@pytest.mark.parametrize("kind", ["", *MEASURE_KINDS])
-def test_take_kind_is_the_declared_capture_kind(builder, kind):
-    record = builder(graph_fingerprint="fp-entry", claim=TakeClaim(measure_kind=kind))
-    assert record["measure_kind"] == kind
 
 
 @pytest.mark.parametrize(
@@ -561,7 +552,7 @@ def test_the_storage_seam_names_the_take_the_record_names():
     take_id = take_id_for("cloud_measure_03", 7)
     seam(
         SimpleNamespace(wav=None),
-        {"attempt": 7, "take_id": take_id, "measure_kind": ""},
+        {"attempt": 7, "take_id": take_id, "kind": vocabulary.MEASURE_KIND_VERIFY},
     )
 
     assert minted == [f"crossover_v2/capture/positions/{take_id}.json"]

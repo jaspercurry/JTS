@@ -1062,26 +1062,6 @@ async def test_active_sound_save_and_reconcile_match_the_candidate_compiler(tmp_
     bookkeeping.assert_not_called()
 
 
-async def test_active_audition_has_its_own_path_and_keeps_the_apply_record(tmp_path, active_sound_box):
-    from jasper.active_speaker.tune.applied import load_applied_baseline_profile_state
-    from jasper.active_speaker.graph.emit.flat import sound_audition_config_path
-    from jasper.active_speaker.tune.apply.preference_eq import (
-        load_profile_config, reconcile_current_dsp,
-    )
-
-    _, _, cam, config_dir = active_sound_box
-    before = load_applied_baseline_profile_state()
-    state, target, _ = await load_profile_config(SoundProfile(simple_eq=SimpleEq(bass_db=2)),
-        profile_path=tmp_path / "sound.json", config_dir=config_dir, camilla_factory=lambda: cam,
-        source="sound_audition", persist_profile=False, audition=True)
-    assert state.result == "success"
-    assert target == sound_audition_config_path(config_dir)
-    assert await cam.get_config_file_path() == str(target)
-    assert load_applied_baseline_profile_state() == before
-    result = await reconcile_current_dsp(profile_path=tmp_path / "sound.json", config_dir=config_dir, camilla_factory=lambda: cam)
-    assert result["reason"] == "active_audition"
-
-
 async def test_active_neutral_to_touched_edit_updates_in_place(tmp_path, monkeypatch, active_sound_box):
     from jasper.active_speaker.tune import compile as tune_compile
     import hashlib

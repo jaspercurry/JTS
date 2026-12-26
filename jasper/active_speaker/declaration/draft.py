@@ -223,6 +223,7 @@ def _normalise_driver_common(raw: Any, prefix: str, *, research: bool) -> dict[s
             _gain_offset_provenance(
                 raw.get("gain_offset_db_provenance"),
                 f"{prefix}.gain_offset_db_provenance",
+                # The speaker page sends a typed gain without one.
                 default="research_estimate" if research else "operator_pinned",
             )
             if gain_offset_db is not None
@@ -253,8 +254,6 @@ def _normalise_driver_common(raw: Any, prefix: str, *, research: bool) -> dict[s
 
 
 def _normalise_manual_driver(raw: Any, prefix: str) -> dict[str, Any]:
-    # A gain value with no provenance is kept as pinned: an upgrade must never silently replace an attenuation the
-    # operator may have chosen for driver safety.
     raw = _mapping(raw, prefix)
     driver = _normalise_driver_common(raw, prefix, research=False)
     target_id = _text(raw.get("target_id"), f"{prefix}.target_id", max_chars=160)

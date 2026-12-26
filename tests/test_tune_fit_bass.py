@@ -78,21 +78,32 @@ def test_the_walk_from_the_room_facts_prices_targets_then_writes_the_section_bes
     assert verdict["sections"]["bass"]["status"] == "accepted"
 
 
-def test_a_source_q_above_the_ceiling_is_the_doors_refusal_and_leads_to_the_near_field_run(
+def test_a_typed_source_q_above_the_ceiling_is_the_doors_refusal_and_leads_to_the_near_field_run(
         tmp_path, monkeypatch, capsys):
     _speaker(tmp_path, monkeypatch, _full_range_stereo())
-    _with_bass(_bank_room_round(tmp_path, _FLAT), fits=((84.0, 1.8),))
+    _with_bass(_bank_room_round(tmp_path, _FLAT))
     room = _status(capsys)["stages"]["room"]["round"]
 
-    assert tune.main(["fit", "bass", "--round", room]) == 1
+    assert tune.main(["fit", "bass", "--round", room, "--brief", '{"source": {"hz": 84, "q": 1.8}}']) == 1
     refused = json.loads(capsys.readouterr().out)
     plan = shlex.split(refused["next"][0]["call"])[2:]
 
     assert (refused["code"], refused["evidence"]["at"], refused["failed"]) == (
         "bass_linkwitz_transform_invalid", "linkwitz_transform.source_q",
-        {"value": pytest.approx(1.8, abs=0.05), "limit": 1.5, "unit": "Q"})
+        {"value": 1.8, "limit": 1.5, "unit": "Q"})
     assert plan[:2] == ["plan", "--program"] and tune.build_parser(resolve_rounds=False).parse_args(plan)
     assert preset(plan[2]).purposes == (PURPOSE_REFERENCE,) and all(pose.near_field for pose in preset(plan[2]).poses)
+
+
+def test_a_take_the_median_leaves_out_is_named_with_its_reason(tmp_path, capsys):
+    bank, root, base = _room_round(tmp_path, _FLAT)
+    left_out = {"b1": {"reason": "coverage_short", "at_bound": ["source_q"]}}
+
+    _, prices = _fit(capsys, (_with_bass(bank, (*_FITS[:1], (101.0, 1.88))), root, base))
+    _, refused = _fit(capsys, (_with_bass(bank, ((101.0, 1.88),)), root, base))
+
+    assert (prices["source"]["n_fits"], prices["source"]["unfitted"]) == (1, left_out)
+    assert (refused["code"], refused["evidence"]["unfitted"]) == ("fit_no_bass_fit", {"b0": left_out["b1"]})
 
 
 def test_the_section_is_the_one_a_person_writes_by_hand(capsys, bass_round):

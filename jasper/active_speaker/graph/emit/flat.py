@@ -42,7 +42,7 @@ logger = logging.getLogger(__name__)
 
 BASE_CONFIG_PATH = Path("/etc/camilladsp/outputd-cutover.yml")
 SOUND_CONFIG_NAME = "sound_current.yml"
-SOUND_AUDITION_CONFIG_NAME = "sound_audition.yml"
+# A saved statefile can still name sound_audition, which no writer makes.
 _JTS_GENERATED_RE = re.compile(
     r"^(?:sound_current|sound_audition"
     r"|grouping_(?:leader|solo_restore|follower|active_leader_(?:bake|crossover)))\.yml$"
@@ -513,10 +513,6 @@ def render_flat_cutover_configs(
 
 def sound_config_path(config_dir: str | Path) -> Path:
     return Path(config_dir) / SOUND_CONFIG_NAME
-
-
-def sound_audition_config_path(config_dir: str | Path) -> Path:
-    return Path(config_dir) / SOUND_AUDITION_CONFIG_NAME
 
 
 def is_base_config(path: str | Path | None) -> bool:

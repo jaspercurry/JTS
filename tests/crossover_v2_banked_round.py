@@ -177,7 +177,7 @@ def _open_round(
 def _bank(store: BankedRecordStore, *records: Mapping[str, Any]) -> None:
     async def _run() -> None:
         for record in records:
-            await store.bank(record)
+            await store.bank({"kind": vocabulary.MEASURE_KIND_BASELINE, **record})
 
     asyncio.run(_run())
 
@@ -226,7 +226,6 @@ def take_id_for(position_id: str, attempt: int) -> str:
 
 @dataclass(frozen=True)
 class TakeClaim:
-    measure_kind: str = ""
     baseline_record_id: str = ""
     candidate_id: str = ""
     level_db: float | None = None
@@ -255,7 +254,6 @@ def _take_identity(
         "take_id": take_id_for(position_id, attempt),
         "run_id": run_id,
         "wav_sha256": wav_sha256,
-        "measure_kind": claim.measure_kind,
         "graph_fingerprint": graph_fingerprint,
         "baseline_record_id": claim.baseline_record_id,
         "candidate_id": claim.candidate_id,

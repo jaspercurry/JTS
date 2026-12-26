@@ -396,10 +396,7 @@ def _drive_one_capture(
 ) -> dict[str, Any] | None:
     """Run the shared session, composer and analyzer with hardware stand-ins."""
     from jasper.camilla import apply as dsp_apply
-    from jasper.active_speaker.capture import (
-        admission as capture_admission, playback as capture_playback,
-    )
-    from jasper.active_speaker.capture import door
+    from jasper.active_speaker.capture import admission as capture_admission, door, wiring
     from jasper.active_speaker.capture.wiring import bind_engine_seams
     from jasper.active_speaker.plan.spec import MeasureSpec
     from jasper.active_speaker.capture.session import TuningSession
@@ -424,7 +421,7 @@ def _drive_one_capture(
         def installed_graph_yaml(self):
             return self.submitted
 
-    async def emit(wav, wav_path, *, timeout_s):
+    async def emit(wav, *, wav_path, timeout_s):
         assert cam.locked
         assert cam.reads[-1] == "active_raw"
         assert plan.holds == [f"capture:{phase}"]
@@ -440,7 +437,7 @@ def _drive_one_capture(
     graph, records = Graph(), FakeRecords()
     monkeypatch.setattr(door, "bind_measurement_graph", lambda *a, **kw: graph)
     monkeypatch.setattr(dsp_apply, "dsp_writer_lock", lambda *a, **kw: _FakeWindow(cam))
-    monkeypatch.setattr(capture_playback, "verified_program_aplay", emit)
+    monkeypatch.setattr(wiring, "play_wav_bytes", emit)
     from dataclasses import replace
     from jasper.active_speaker.tune import bank as tune_bank
     from tests.test_active_speaker_measured_crossover_candidate import _candidate

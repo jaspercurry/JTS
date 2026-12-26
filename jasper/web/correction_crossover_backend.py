@@ -19,8 +19,25 @@ from jasper.active_speaker.takes.round_inputs import latest_banked_rounds
 from jasper.active_speaker.crossover.timing_status import timing_status_lines
 from jasper.output.topology import topology_config_fingerprint
 from jasper.output.topology_store import load_output_topology
+from jasper.web import correction_crossover_v2_state as v2state
+from jasper.web import correction_crossover_v2_volume as v2volume
 
 logger = logging.getLogger(__name__)
+
+
+def crossover_v2_status_block() -> dict[str, Any]:
+    """The stored run failure, and whether the session volume needs recovery. Key on
+    ``needs_recovery``, never ``unresolved_volume_safety`` alone: a crash-hydrated active
+    plan surfaces no unresolved payload but still needs draining before a new session."""
+    state = v2state.load_v2_state()
+    try:
+        needs_recovery = bool(v2volume.session_volume_plan().needs_recovery)
+    except (OSError, RuntimeError, ValueError):
+        needs_recovery = True  # unreadable volume state fails closed
+    return {
+        "failure": (state or {}).get("failure"),
+        "needs_recovery": needs_recovery,
+    }
 
 
 def status_payload() -> dict[str, Any]:
@@ -49,13 +66,8 @@ def status_payload() -> dict[str, Any]:
     payload["timing"] = timing_status_lines(applied, recent.get("speaker"))
     # An unreadable v2 state must never take down the whole status surface.
     try:
-        from .correction_crossover_v2_status import crossover_v2_status_block
-
-        v2_block = crossover_v2_status_block()
+        payload["crossover_v2"] = crossover_v2_status_block()
     except (OSError, RuntimeError, TypeError, ValueError):
         logger.warning("crossover v2 status block unavailable", exc_info=True)
-        v2_block = None
-    if v2_block is not None:
-        payload["crossover_v2"] = v2_block
     logger.debug("crossover status active=%s drivers=%d", payload["active"], len(payload["targets"]["drivers"]))
     return payload

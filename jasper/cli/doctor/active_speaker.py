@@ -275,7 +275,7 @@ def check_bass_extension_profile() -> CheckResult:
             "bass extension profile", "fail",
             f"saved bass section refused: {exc}. `jts-tune status` names the banked tunes "
             "to `jts-tune apply` (ADR-0381)",
-            reason=exc.reason,
+            reason=exc.code,
         )
     if not bass:
         return CheckResult(

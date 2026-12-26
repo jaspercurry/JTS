@@ -466,7 +466,7 @@ last server activity, not acoustic latency.
 **Test the music chain** (volume-controlled): `aplay -D correction_substream
 file.wav`. It goes through CamillaDSP, so `main_volume` applies. The product's
 own measurement spawns resolve the same device through
-`jasper.audio_measurement.stimulus.playback_lane.correction_play_device`.
+`jasper.audio_measurement.stimulus.playback_lane.CORRECTION_SUBSTREAM`.
 
 **Test the TTS chain**: use `jasper-voice`/cue playback or the canonical
 local TTS socket, `/run/jasper-fanin/tts.sock`.
