@@ -33,6 +33,11 @@ def test_validate_mic_device_raises_before_bridge_starts(monkeypatch):
     sd_mod.query_devices.assert_called_once_with("Array", "input")
 
 
+def test_a_speaker_with_no_gain_line_gets_6_db_of_mic_gain(monkeypatch):
+    monkeypatch.delenv("JASPER_AEC_MIC_GAIN_DB", raising=False)
+    assert BridgeConfig.from_env().mic_gain_db == 6.0
+
+
 def test_usb_mic_leg_config_defaults_and_parses_env(monkeypatch):
     monkeypatch.delenv("JASPER_USB_MIC_LEG", raising=False)
     assert BridgeConfig.from_env().usb_mic_leg == "primary"

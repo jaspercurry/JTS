@@ -2,8 +2,8 @@
 Description=Jasper smart-speaker room correction wizard (web)
 # Socket-activated — daemon exits after 10 min idle, .socket re-spawns.
 Requires=jasper-correction-web.socket
-After=jasper-correction-web.socket network-online.target time-sync.target
-Wants=network-online.target time-sync.target
+After=jasper-correction-web.socket network-online.target
+Wants=network-online.target
 StartLimitIntervalSec=600
 StartLimitBurst=20
 

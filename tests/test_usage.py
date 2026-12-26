@@ -483,7 +483,7 @@ def test_spend_cap_multiplier_floored_at_one_never_disables(tmp_path: Path):
 # ---------------------------------------------------------------------------
 def test_spend_cap_zero_means_disabled_never_blocks(tmp_path: Path, caplog):
     """cap_usd=0 is the documented disable value (Config validation
-    text, .env.example, the /voice wizard). It must allow every wake —
+    text, the /voice wizard). It must allow every wake —
     the pre-fix `padded < 0.0` comparison blocked all of them."""
     db = tmp_path / "usage.db"
     store = UsageStore(str(db))

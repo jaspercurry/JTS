@@ -48,12 +48,9 @@ from jasper.route.settings import (
     FANIN_USB_DIRECT_PERIOD_KEY,
     MAX_FANIN_USB_DIRECT_PERIOD_FRAMES,
     MIN_FANIN_USB_DIRECT_PERIOD_FRAMES,
-    OUTPUTD_DAC_BUFFER_KEY,
     OUTPUTD_LATENCY_KEYS,
     RuntimeEnvAction,
     RuntimeSetting,
-    positive_int,
-    raw,
     resolve_fanin_int,
     resolve_profile_floor_int,
 )
@@ -655,47 +652,17 @@ def build_audio_runtime_plan(
     outputd_layered = {**outputd_values, **dict(grouping_outputd_env or {})}
     profile_id = (profile_id or "").strip()
     profile = dac_profile_by_id(profile_id) if profile_id else None
-    floor = latency_floor_for(profile_id) if profile_id else None
     route_profile = resolve_audio_route_profile(base_values)
 
-    camilla_chunksize_setting = resolve_profile_floor_int(
-        key="JASPER_CAMILLA_CHUNKSIZE",
-        default=DEFAULT_CHUNKSIZE,
-        floor_value=None,
-        base_env=base_values,
-        override_env=override_values,
-        generated_env=outputd_values,
-        base_label=base_env_label,
-        override_label=override_label,
-        generated_label=outputd_env_label,
-        profile_id=profile_id,
-    )
-    camilla_target_setting = resolve_profile_floor_int(
-        key="JASPER_CAMILLA_TARGET_LEVEL",
-        default=DEFAULT_TARGET_LEVEL,
-        floor_value=None,
-        base_env=base_values,
-        override_env=override_values,
-        generated_env=outputd_values,
-        base_label=base_env_label,
-        override_label=override_label,
-        generated_label=outputd_env_label,
-        profile_id=profile_id,
-    )
     settings = [
-        camilla_chunksize_setting,
-        camilla_target_setting,
-        resolve_profile_floor_int(
-            key=OUTPUTD_DAC_BUFFER_KEY,
-            default=DEFAULT_OUTPUTD_DAC_BUFFER_FRAMES,
-            floor_value=getattr(floor, "outputd_dac_buffer_frames", None),
+        *_latency_settings(
+            profile_id=profile_id,
             base_env=base_values,
             override_env=override_values,
             generated_env=outputd_values,
             base_label=base_env_label,
             override_label=override_label,
             generated_label=outputd_env_label,
-            profile_id=profile_id,
         ),
         resolve_fanin_int(
             key=FANIN_INPUT_BUFFER_KEY,
@@ -766,6 +733,43 @@ def build_audio_runtime_plan(
     )
 
 
+def _latency_settings(
+    *,
+    profile_id: str,
+    base_env: Mapping[str, str],
+    override_env: Mapping[str, str],
+    generated_env: Mapping[str, str],
+    base_label: str = BASE_ENV_PATH,
+    override_label: str = DEFAULT_AUDIO_RUNTIME_OVERRIDES_PATH,
+    generated_label: str = OUTPUTD_ENV_PATH,
+) -> tuple[RuntimeSetting, ...]:
+    """Resolve each of :data:`OUTPUTD_LATENCY_KEYS`, in that order."""
+    floor = latency_floor_for(profile_id) if profile_id else None
+    defaults = (
+        (DEFAULT_CHUNKSIZE, None),
+        (DEFAULT_TARGET_LEVEL, None),
+        (
+            DEFAULT_OUTPUTD_DAC_BUFFER_FRAMES,
+            floor.outputd_dac_buffer_frames if floor is not None else None,
+        ),
+    )
+    return tuple(
+        resolve_profile_floor_int(
+            key=key,
+            default=default,
+            floor_value=floor_value,
+            base_env=base_env,
+            override_env=override_env,
+            generated_env=generated_env,
+            base_label=base_label,
+            override_label=override_label,
+            generated_label=generated_label,
+            profile_id=profile_id,
+        )
+        for key, (default, floor_value) in zip(OUTPUTD_LATENCY_KEYS, defaults, strict=True)
+    )
+
+
 def outputd_floor_plan(
     *,
     profile_id: str,
@@ -773,86 +777,46 @@ def outputd_floor_plan(
     outputd_env: str,
     overrides: str | None = None,
 ) -> tuple[dict[str, str], tuple[RuntimeEnvAction, ...]]:
-    """``(latency-key summary, outputd.env actions)`` for one DAC's declared floor.
-
-    Precedence (operator env > profile floor > packaged default) stays in this
-    one policy layer instead of being restated by each caller.
-    """
-    base = read_env_file_state(base_env)
-    outputd = read_env_file_state(outputd_env)
-    overrides_path = runtime_overrides_path() if overrides is None else overrides
+    """:func:`outputd_latency_floor` over the env files at these paths."""
     store = load_runtime_overrides(
-        overrides_path,
+        runtime_overrides_path() if overrides is None else overrides,
         allowed_keys=AUDIO_RUNTIME_OVERRIDE_KEYS,
     )
-    plan = build_audio_runtime_plan(
-        base_env=base.values,
-        outputd_env=outputd.values,
-        overrides=store.values(),
+    return outputd_latency_floor(
         profile_id=profile_id,
-        route_mode="solo",
-        base_env_label=base.path,
-        outputd_env_label=outputd.path,
-        override_label=overrides_path,
-        plan_warnings=store.warnings,
-    )
-    summary = {key: str(plan.setting(key).value) for key in OUTPUTD_LATENCY_KEYS}
-    actions = outputd_latency_floor_actions(
-        profile_id=profile_id,
-        base_env=base.values,
-        outputd_env=outputd.values,
+        base_env=read_env_file_state(base_env).values,
+        outputd_env=read_env_file_state(outputd_env).values,
         overrides=store.values(),
     )
-    return summary, actions
 
 
-def outputd_latency_floor_actions(
+def outputd_latency_floor(
     *,
-    profile_id: str | None,
-    base_env: Mapping[str, str] | None = None,
-    outputd_env: Mapping[str, str] | None = None,
+    profile_id: str,
+    base_env: Mapping[str, str],
+    outputd_env: Mapping[str, str],
     overrides: Mapping[str, str] | None = None,
-) -> tuple[RuntimeEnvAction, ...]:
-    """Return outputd.env actions for the active DAC latency floor.
+) -> tuple[dict[str, str], tuple[RuntimeEnvAction, ...]]:
+    """``(value per latency key, outputd.env actions)`` for one DAC's floor.
 
-    This is the writer-side single source of truth for the audio-hardware
-    reconciler's latency-floor env changes:
-
-    - an operator key in ``jasper.env`` wins by REMOVING the generated key from
-      ``outputd.env``;
-    - a DAC profile floor writes the generated value;
-    - no floor (or no recognized profile) REMOVES stale generated values so the
-      packaged defaults apply.
-
-    ``outputd_env`` is accepted for API symmetry with the explain plan and future
-    no-op/skipped action detail; the current bash writer remains responsible for
-    deciding whether a set/unset changes the file.
+    The one policy for these keys: a lab override or a DAC profile floor is
+    written; an operator key in ``jasper.env`` REMOVES the generated key, which
+    would outrank it; no floor removes it too, so the packaged default applies.
     """
-
-    base_values = dict(base_env or {})
-    override_values = dict(overrides or {})
-    profile = (profile_id or "").strip()
-    plan = build_audio_runtime_plan(
-        profile_id=profile,
-        base_env=base_values,
-        outputd_env=outputd_env,
-        overrides=override_values,
-        route_mode="solo",
+    settings = _latency_settings(
+        profile_id=profile_id.strip(),
+        base_env=base_env,
+        override_env=overrides or {},
+        generated_env=outputd_env,
     )
-
-    actions: list[RuntimeEnvAction] = []
-    for key in OUTPUTD_LATENCY_KEYS:
-        override_value, _ = positive_int(raw(override_values, key))
-        setting = plan.setting(key)
-        if override_value is not None:
-            actions.append(RuntimeEnvAction("set", key, str(setting.value)))
-        elif key in base_values:
-            actions.append(RuntimeEnvAction("unset", key))
-        elif setting.source_kind == "device_profile":
-            actions.append(RuntimeEnvAction("set", key, str(setting.value)))
-        else:
-            actions.append(RuntimeEnvAction("unset", key))
-    return tuple(actions)
+    actions = tuple(
+        RuntimeEnvAction("set", setting.key, str(setting.value))
+        if setting.source_kind == "lab_override"
+        or (setting.source_kind == "device_profile" and setting.key not in base_env)
+        else RuntimeEnvAction("unset", setting.key)
+        for setting in settings
+    )
+    return {setting.key: str(setting.value) for setting in settings}, actions
 
 
 def apply_capture_precedence(

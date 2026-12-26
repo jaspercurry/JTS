@@ -22,15 +22,6 @@ def test_measurement_view_routes_to_correction_web():
     assert conf.count("proxy_pass http://127.0.0.1:8770/measurements/;") == 1
 
 
-def test_correction_web_waits_for_time_sync_before_https_lookup():
-    body = UNIT_PATH.read_text()
-    assert (
-        "After=jasper-correction-web.socket network-online.target "
-        "time-sync.target"
-    ) in body
-    assert "Wants=network-online.target time-sync.target" in body
-
-
 def test_correction_web_explicit_write_paths_cover_state_dirs():
     body = UNIT_PATH.read_text()
     assert "ReadWritePaths=/var/lib/jasper /var/lib/camilladsp" in body

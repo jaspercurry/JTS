@@ -41,7 +41,7 @@ REF_SOURCE = "outputd_udp"
 # Written by the reconciler; read by this bridge and jasper-doctor.
 OUTPUTD_REF_UDP_HOST_ENV = "JASPER_AEC_OUTPUTD_REF_UDP_HOST"
 OUTPUTD_REF_UDP_PORT_ENV = "JASPER_AEC_OUTPUTD_REF_UDP_PORT"
-AEC_MIC_GAIN_DB_DEFAULT = "0"
+AEC_MIC_GAIN_DB_DEFAULT = "6"
 
 
 @dataclass(frozen=True)

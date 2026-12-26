@@ -212,7 +212,7 @@ def _effective_env_value(
     Every audio daemon this module gates lists ``/etc/jasper/jasper.env`` as its
     FIRST ``EnvironmentFile=`` and its own ``/var/lib/jasper/<daemon>.env`` as a
     LATER one, so the later file wins and the earlier is the fallback.
-    ``outputd_latency_floor_actions`` relies on this: it REMOVES the generated key
+    ``outputd_latency_floor`` relies on this: it REMOVES the generated key
     from the later file so the earlier one is the only declaration left.
 
     ``later`` is the caller's already-read snapshot of the later file — raw

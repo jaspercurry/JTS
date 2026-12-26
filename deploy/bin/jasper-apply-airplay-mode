@@ -4,68 +4,17 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# jasper-apply-airplay-mode — render /etc/shairport-sync.conf from the
-# template at /etc/shairport-sync.conf.template, substituting:
-#   - AirPlay device name based on JASPER_SPEAKER_NAME (in
-#     /var/lib/jasper/speaker_name.env)
-#   - audio_backend_latency_offset_in_seconds derived from the active
-#     CamillaDSP config's samplerate/chunksize/target_level, Ring A
-#     (fan-in -> CamillaDSP) and Ring B (CamillaDSP -> outputd), and
-#     jasper-outputd's live DAC delay (else the JASPER_OUTPUTD_DAC_BUFFER_FRAMES
-#     its own env layers resolve, else the packaged default);
-#     AND, only while this speaker is an active bonded leader, the Snapcast
-#     round-trip playout buffer (JASPER_AIRPLAY_BONDED_EXTRA_DELAY_SEC,
-#     written by jasper-grouping-reconcile). Absent on solo/follower
-#     => unchanged. The formula is restated once, beside the placeholder
-#     in deploy/shairport-sync.conf.template. Full derivation: ADR-0205.
-#     Ring A/B each prefer live daemon STATUS, then a jasper.fanin.ring_conf
-#     parse of the shipped ALSA ring conf, then a hardcoded default — see
-#     ring_a_latency_frames / ring_b_latency_frames below.
-#   - output_device: shairport_substream, AirPlay's private snd-aloop
-#     fan-in lane (deploy/alsa/asoundrc.jasper).
+# jasper-apply-airplay-mode — render /etc/shairport-sync.conf from
+# /etc/shairport-sync.conf.template: the AirPlay name, the backend latency
+# offset and the output device. shairport-sync.service runs it as root before
+# each start; install.sh runs it once to seed the file.
 #
-# Invoked from two places:
-#   1. shairport-sync.service ExecStartPre (so every restart picks up
-#      the current name and offset).
-#   2. install.sh (so a fresh install lands with the conf rendered).
+# The offset formula, its four terms and the evidence each term prefers are
+# stated beside the placeholder in deploy/shairport-sync.conf.template.
+# Full derivation: ADR-0205.
 #
-# Env input:
-#   JASPER_SPEAKER_NAME         — display name shown in renderer pickers.
-#                                 Default: JTS.
-#   JASPER_CAMILLA_STATEFILE    — CamillaDSP statefile path.
-#                                 Default: /var/lib/camilladsp/outputd-statefile.yml.
-#   JASPER_CAMILLA_DEFAULT_CONFIG — fallback CamillaDSP config path.
-#                                   Default: /etc/camilladsp/outputd-cutover.yml.
-#   JASPER_RING_ALSA_CONF       — the shipped ALSA ring conf
-#                                 (deploy/alsa/conf.d/60-jts-ring.conf,
-#                                 installed verbatim), consulted only as
-#                                 Ring A/B's PARSED fallback tier (via
-#                                 jasper.fanin.ring_conf) when neither daemon's
-#                                 live STATUS is available. Not read
-#                                 directly by this script — see
-#                                 ring_conf_parsed_frames.
-#                                 Default: /etc/alsa/conf.d/60-jts-ring.conf.
-#   JASPER_OUTPUTD_ENV_FILE     — optional outputd retune file, the first
-#                                 layer read for
-#                                 JASPER_OUTPUTD_DAC_BUFFER_FRAMES when
-#                                 outputd STATUS offers no live DAC delay
-#                                 (layer order: outputd_dac_buffer_frames).
-#                                 Default: /var/lib/jasper/outputd.env.
-#   JASPER_GROUPING_AIRPLAY_ENV_FILE — optional reconciler-owned file
-#                                 carrying JASPER_AIRPLAY_BONDED_EXTRA_DELAY_SEC,
-#                                 the bonded-leader Snapcast round-trip
-#                                 delay folded into the offset. Absent on
-#                                 solo/follower (the common case) => the
-#                                 offset is byte-identical to before.
-#                                 Default: /var/lib/jasper/grouping-airplay.env.
-#   JASPER_STATUS_PYTHON        — interpreter used for both the daemon
-#                                 STATUS reads and the jasper.fanin.ring_conf
-#                                 parse; process environment only, no env
-#                                 file names it. Default:
-#                                 /opt/jasper/.venv/bin/python if present,
-#                                 else python3 on PATH.
-# File outputs:
-#   /etc/shairport-sync.conf — atomic write via /etc/shairport-sync.conf.tmp.
+# The interpreter is optional: the CamillaDSP reader, the formula and every
+# last-tier default stay in shell, so AirPlay starts with a broken venv.
 #
 # Exits 0 on success. Logs to stderr.
 
@@ -77,56 +26,31 @@ JASPER_ENV_FILE="${JASPER_ENV_FILE:-/etc/jasper/jasper.env}"
 SPEAKER_NAME_FILE="${JASPER_SPEAKER_NAME_FILE:-/var/lib/jasper/speaker_name.env}"
 CAMILLA_STATEFILE="${JASPER_CAMILLA_STATEFILE:-/var/lib/camilladsp/outputd-statefile.yml}"
 CAMILLA_DEFAULT_CONFIG="${JASPER_CAMILLA_DEFAULT_CONFIG:-/etc/camilladsp/outputd-cutover.yml}"
-# Ring A/B's PARSED fallback source (jasper.fanin.ring_conf), consulted only
-# when neither daemon's live STATUS answers — see ring_conf_parsed_frames.
 RING_ALSA_CONF="${JASPER_RING_ALSA_CONF:-/etc/alsa/conf.d/60-jts-ring.conf}"
 OUTPUTD_ENV_FILE="${JASPER_OUTPUTD_ENV_FILE:-/var/lib/jasper/outputd.env}"
-# Reconciler-owned env file (jasper-grouping-reconcile) carrying the
-# bonded-leader AirPlay offset delta. ABSENT/empty on solo + followers,
-# so a non-bonded speaker derives the byte-identical solo offset.
 GROUPING_AIRPLAY_ENV_FILE="${JASPER_GROUPING_AIRPLAY_ENV_FILE:-/var/lib/jasper/grouping-airplay.env}"
 FANIN_STATUS_SOCKET="${JASPER_FANIN_STATUS_SOCKET:-/run/jasper-fanin/control.sock}"
 OUTPUTD_STATUS_SOCKET="${JASPER_OUTPUTD_STATUS_SOCKET:-/run/jasper-outputd/control.sock}"
-# jasper-outputd's compile-time DAC-buffer default, reached when neither env
-# layer names the key. Python-free, like the ring defaults below, because this
-# tier is what answers when the venv is the broken thing;
-# test_airplay_default_dac_buffer_matches_the_runtime_plan pins it equal to
-# jasper.route.settings' copy so a retune cannot desync lip-sync silently.
+# Frames. test_airplay_default_dac_buffer_matches_the_runtime_plan pins this
+# equal to jasper.route.settings' copy.
 DEFAULT_OUTPUTD_DAC_BUFFER_FRAMES=3072
-# Ring A/B slot-geometry LAST-TIER fallback, reached only when both live
-# STATUS and the jasper.fanin.ring_conf parse (see ring_conf_parsed_frames) are
-# unavailable. Matches the shipped 60-jts-ring.conf: period_frames 128,
-# n_slots 4. Ring A counts the full 4-slot capacity — it runs pinned full
-# in steady state (STATUS full_waits/published ratio ~1.0,
-# rust/jasper-ring/src/layout.rs's RING_SLOT_FRAMES, and fan-in's
-# ring_slots) — while
-# Ring B counts only the one-slot floor: there is no equivalent pinned-full
-# evidence for it, so only the proven minimum is charged.
-# test_ring_a_and_ring_b_defaults_match_shipped_conf_via_ring_conf pins
-# these equal to a fresh jasper.fanin.ring_conf parse of the real shipped file,
-# so a retune that moves the conf and forgets these constants fails loud.
+# Frames, from the shipped 60-jts-ring.conf (period_frames 128, n_slots 4);
+# test_ring_a_and_ring_b_defaults_match_shipped_conf_via_ring_conf pins them.
+# Ring A runs full in steady state, so it counts all 4 slots. Nothing proves
+# that for Ring B, so it counts one.
 DEFAULT_RING_A_LATENCY_FRAMES=512
 DEFAULT_RING_B_LATENCY_FRAMES=128
-# Ring A's SLOT SIZE in frames. fan-in's STATUS reports output.ring.occupancy
-# as a slot count and publishes no slot-size field of its own, so the
-# live-status tier multiplies by this compile-time constant:
-# rust/jasper-ring/src/layout.rs's RING_SLOT_FRAMES, mirrored in
-# jasper.fanin.coupling.RING_SLOT_FRAMES, with no env override on any side
-# (ADR-0261). It is NOT fan-in's render period (output.period_frames, 256).
+# fan-in's STATUS reports Ring A occupancy in slots and no slot size. This is
+# rust/jasper-ring/src/layout.rs RING_SLOT_FRAMES (ADR-0261), not fan-in's
+# render period (output.period_frames, 256).
 RING_A_SLOT_FRAMES=128
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ENV_FILE_LIB="${JASPER_ENV_FILE_LIB:-}"
 
-# Shared env-file reader (jasper_env_file_get). Sibling-first, installed path
-# as fallback — same order and rationale as jasper-aec-reconcile's loader,
-# which states it; the installed copy has no ../lib sibling and falls through.
-# Fatal, like the reconcilers': the lib is this script's only reader of the
-# configured name and lane, so without it every read takes its default and a
-# named box would advertise as JTS on the shipped lane. install_renderers runs
-# the REPO copy for its seed render, whose sibling lib is always present, so
-# refusing here cannot abort a fresh install. Readable is not usable either: a
-# zeroed lib sources cleanly and defines nothing.
+# The repo copy finds its sibling lib; the installed copy has none and takes the
+# installed path. Fatal: without the lib a named speaker would advertise as JTS.
+# A zeroed lib sources cleanly and defines nothing.
 load_env_file_lib() {
     if [[ -z "$ENV_FILE_LIB" ]]; then
         if [[ -r "${SCRIPT_DIR}/../lib/jasper-env-file.sh" ]]; then
@@ -175,24 +99,9 @@ camilla_config_path() {
     fi
 }
 
-# Scans devices: ONCE for samplerate, chunksize, and target_level together
-# — the three separate camilla_devices_int calls this replaced each forked
-# their own awk process for just one key (each exiting as soon as it found
-# its key or the block ended, so the saving here is three process forks
-# collapsed to one, not scan depth). Prints the three values, in that
-# order, "|"-joined on one line; a key the block never sets prints as an
-# empty field.
-#
-# Deliberately NOT converged onto jasper.camilla.config_contract's
-# parse_camilla_devices_config (the repo's richer Camilla YAML reader).
-# Several helpers below are already python-free like this one, but this
-# is the one python-free reader on the HARD-REQUIRED path: missing
-# samplerate/chunksize fails the whole offset computation (falls to
-# 0.0), with no further tier to fall through to. The STATUS and
-# ring_conf tiers below are different in kind, not just in being
-# python-free — they were already python-OPTIONAL, each with its own
-# next tier to degrade to. Converging this one onto a python parser
-# would gate AirPlay startup on venv health for the first time.
+# Prints samplerate|chunksize|target_level from the devices: block, an empty
+# field for a key the block never sets. Not jasper.camilla.config_contract's
+# reader: no tier follows this one, so AirPlay start would depend on the venv.
 camilla_devices_ints() {
     local config="$1"
     awk '
@@ -227,165 +136,68 @@ camilla_devices_ints() {
     ' "$config"
 }
 
-# The caller below strips surrounding whitespace/quotes, then a leading
-# zero run (bash's own `$(( ))` misreads a leading-zero numeral as octal —
-# "008" is a parse error, "010" silently means 8, not ten — and every
-# resolved value here eventually crosses a bash arithmetic multiply), then
-# bound to 6 digits: a generous ceiling no real frame count needs (>20s at
-# 48kHz) that keeps every downstream $(( )) safely inside bash's signed
-# 64-bit range regardless of what a hand-edited env file contains.
-_strip_and_bound_int() {
-    local value="$1"
-    value="${value//[[:space:]]/}"
+# Drops whitespace, quotes and leading zeros ($(( )) reads "010" as octal), then
+# takes at most 6 digits: over 20 s at 48 kHz, and safe in a 64-bit product.
+nonnegative_int_or_empty() {
+    local value="${1//[[:space:]]/}"
     value="${value%\"}"
     value="${value#\"}"
     value="${value%\'}"
     value="${value#\'}"
-    if [[ "$value" =~ ^0*([0-9]+)$ ]]; then
-        value="${BASH_REMATCH[1]}"
-    fi
-    printf '%s\n' "$value"
-}
-
-nonnegative_int_or_empty() {
-    local value
-    value="$(_strip_and_bound_int "$1")"
-    if [[ "$value" =~ ^[0-9]{1,6}$ ]]; then
-        printf '%s\n' "$value"
+    if [[ "$value" =~ ^0*([0-9]+)$ && "${#BASH_REMATCH[1]}" -le 6 ]]; then
+        printf '%s\n' "${BASH_REMATCH[1]}"
     fi
 }
 
-# The interpreter shared by every daemon-STATUS read and the
-# jasper.fanin.ring_conf parse below. Prefer the runtime venv (so `import
-# jasper.*` resolves without a PYTHONPATH), then bare python3 on PATH.
-# Empty output (nothing on stdout) means "no usable interpreter" — every
-# caller treats that as its tier failing, never as a hard error.
-resolve_jasper_python() {
+# Everything the offset takes from Python, in one interpreter. Two lines, an
+# empty field for each value it cannot read:
+#   fan-in occupancy|outputd occupancy|outputd slot_frames|DAC delay frames
+#   Ring A frames|Ring B frames, parsed from the ring conf
+# The live line goes out before the conf import and parse, so neither can cost
+# it. Heredoc, not a module: install.sh installs this script before the package.
+queue_depths() {
     local python="${JASPER_STATUS_PYTHON:-}"
-    if [[ -n "$python" ]]; then
-        printf '%s\n' "$python"
-        return 0
+    if [[ -z "$python" && -x /opt/jasper/.venv/bin/python ]]; then
+        python=/opt/jasper/.venv/bin/python
     fi
-    if [[ -x /opt/jasper/.venv/bin/python ]]; then
-        printf '%s\n' /opt/jasper/.venv/bin/python
-        return 0
-    fi
-    if command -v python3 >/dev/null 2>&1; then
-        printf '%s\n' python3
-    fi
-}
-
-# One-fetch contract: a daemon's STATUS reply already carries every field
-# this script wants from it in one JSON blob, so this connects and reads
-# ONCE per call (via jasper.platform.status_socket.
-# read_status_socket_or_none, the module that already owns this connect+
-# `STATUS\n`+recv-to-EOF+parse mechanic for doctor/AEC/route-health
-# callers) and pulls out however many dotted paths are asked for — never
-# one connect+read per field.
-#
-# Contract: exactly one field per requested dotted path, in that order,
-# "|"-joined on one line — a call site's IFS-read must list exactly as
-# many variables as paths, or a missing one silently absorbs the next
-# path's value into the last variable and degrades that tier without
-# erroring. A field is empty when it is absent/null/non-scalar in the
-# reply, OR when its string form contains "|" or a newline (never emit a
-# value that would shear the join — every JTS STATUS field today is a
-# plain number, so this is a defensive floor, not an observed case). The
-# WHOLE line is empty when the fetch itself fails (no python, no jasper
-# import, no socket, connect/read/parse error) — every caller already
-# treats an empty field as "this tier has nothing." Trade-off, deliberate:
-# one connect per socket means every field comes from one consistent
-# snapshot, but it also means a transient connect failure now empties
-# that daemon's whole live tier at once, where per-field fetching failed
-# each field independently.
-status_json_values() {
-    local socket="$1"
-    shift
-    local python
-    python="$(resolve_jasper_python || true)"
-    [[ -n "$python" ]] || return 0
-    [[ -S "$socket" ]] || return 0
-    "$python" - "$socket" "$@" <<'PY' 2>/dev/null || true
+    "${python:-python3}" - "$FANIN_STATUS_SOCKET" "$OUTPUTD_STATUS_SOCKET" \
+        "$RING_ALSA_CONF" <<'PY' 2>/dev/null || true
 import sys
 
-try:
-    from jasper.platform.status_socket import read_status_socket_or_none
-except ImportError:
-    sys.exit(0)
+from jasper.platform.status_socket import read_status_socket_or_none
 
-sock_path = sys.argv[1]
-dotted_paths = sys.argv[2:]
-status = read_status_socket_or_none(sock_path)
-if status is None:
-    sys.exit(0)
+fanin_socket, outputd_socket, conf = sys.argv[1:]
 
-fields = []
-for dotted_path in dotted_paths:
-    value = status
-    for part in dotted_path.split("."):
-        if not isinstance(value, dict):
-            value = None
-            break
-        value = value.get(part)
-    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
-        value = None
-    elif isinstance(value, str) and ("|" in value or "\n" in value):
-        value = None
-    fields.append("" if value is None else str(value))
-print("|".join(fields))
+
+def frames(status, *path):
+    for part in path:
+        status = status.get(part) if isinstance(status, dict) else None
+    return status if type(status) is int else ""
+
+
+fanin = read_status_socket_or_none(fanin_socket)
+outputd = read_status_socket_or_none(outputd_socket)
+print(
+    frames(fanin, "output", "ring", "occupancy"),
+    frames(outputd, "shm_ring", "occupancy"),
+    frames(outputd, "shm_ring", "slot_frames"),
+    frames(outputd, "dac", "snd_pcm_delay_frames"),
+    sep="|",
+)
+
+from jasper.fanin.ring_conf import ring_conf_n_slots, ring_conf_period_frames
+
+period = ring_conf_period_frames(conf)
+if period is not None:
+    slots = ring_conf_n_slots("jts_ring_capture", conf)
+    print("" if slots is None else period * slots, period, sep="|")
 PY
 }
 
-# Ring A/B geometry parsed straight from the shipped ALSA ring conf via
-# jasper.fanin.ring_conf — the production authority for this file's schema
-# (brace-MATCHED block bodies, torn-conf detection across the file's
-# shared period_frames). Never a bash/awk re-parse of that schema: a
-# from-scratch line scanner cannot see a nested `hint { ... }` block, an
-# Allman-style opening brace on its own line, or a torn conf declaring two
-# different period_frames values the way this module's own tests already
-# pin it must.
-#
-# mode="capacity" prints period_frames x n_slots for the named PCM block
-# (Ring A's tier); mode="period" prints period_frames alone, shared by
-# every ring so pcm_name is unused in that mode but still passed for one
-# uniform call shape (Ring B's tier). Empty output on any failure — no
-# python, no jasper import, conf unreadable, or a torn/absent block — so
-# the caller falls through to its next tier rather than failing the render.
-ring_conf_parsed_frames() {
-    local pcm_name="$1"
-    local mode="$2"
-    local python
-    python="$(resolve_jasper_python || true)"
-    [[ -n "$python" ]] || return 0
-    "$python" - "$RING_ALSA_CONF" "$pcm_name" "$mode" <<'PY' 2>/dev/null || true
-import sys
-
-try:
-    from jasper.fanin.ring_conf import ring_conf_n_slots, ring_conf_period_frames
-except ImportError:
-    sys.exit(0)
-
-conf_d, pcm_name, mode = sys.argv[1], sys.argv[2], sys.argv[3]
-period = ring_conf_period_frames(conf_d)
-if period is None:
-    sys.exit(0)
-if mode == "period":
-    print(period)
-    sys.exit(0)
-slots = ring_conf_n_slots(pcm_name, conf_d)
-if slots is None:
-    sys.exit(0)
-print(period * slots)
-PY
-}
-
-# What jasper-outputd resolves JASPER_OUTPUTD_DAC_BUFFER_FRAMES to, walking
-# the unit's EnvironmentFile layers highest-precedence first: the
-# reconciler-owned outputd.env, then /etc/jasper/jasper.env, then the daemon's
-# compile-time default. jasper-outputd.service pins NO `Environment=` for this
-# key precisely so that order holds. A key that is PRESENT but empty or
-# non-numeric is terminal, as it is for systemd: the daemon then sees that
-# value, not a lower layer's, and falls to its own default.
+# What jasper-outputd resolves JASPER_OUTPUTD_DAC_BUFFER_FRAMES to: its unit's
+# EnvironmentFile layers, highest precedence first, then its compile-time
+# default. A key that is PRESENT but empty or non-numeric is terminal, as it is
+# for systemd.
 outputd_dac_buffer_frames() {
     local file raw value
     for file in "$OUTPUTD_ENV_FILE" "$JASPER_ENV_FILE"; do
@@ -400,102 +212,40 @@ outputd_dac_buffer_frames() {
     printf '%s\n' "$DEFAULT_OUTPUTD_DAC_BUFFER_FRAMES"
 }
 
-# Ring A (fan-in -> CamillaDSP, pcm.jts_ring_capture / program.ring).
-# Richest evidence first:
-#   tier=live-status — output.ring.occupancy (the live write_seq-read_seq
-#     depth in SLOTS, refreshed every render period) times
-#     RING_A_SLOT_FRAMES. See ADR-0266: fan-in has no playback PCM to sample
-#     since ADR-0100, so the ring is the only live Ring A evidence.
-#   tier=parsed — jasper.fanin.ring_conf's period_frames x n_slots for
-#     pcm.jts_ring_capture, reached only when fanin's STATUS is entirely
-#     unavailable (daemon down, no socket).
-#   tier=default — DEFAULT_RING_A_LATENCY_FRAMES, reached only when the
-#     conf itself cannot be read or parsed either.
-ring_a_latency_frames() {
-    # Arg: fanin's pre-fetched output.ring.occupancy — the one
-    # status_json_values call per render (see
-    # derive_audio_backend_latency_offset) supplies it; this function
-    # fetches nothing itself.
-    local value occupancy
-    occupancy="$(nonnegative_int_or_empty "$1")"
-    if [[ -n "$occupancy" ]]; then
-        value="$((occupancy * RING_A_SLOT_FRAMES))"
-        echo "jasper-apply-airplay-mode: ring_a tier=live-status occupancy=$occupancy slot_frames=$RING_A_SLOT_FRAMES frames=$value" >&2
-        printf '%s\n' "$value"
-        return
-    fi
-
-    value="$(ring_conf_parsed_frames jts_ring_capture capacity || true)"
-    if [[ "$value" =~ ^[0-9]+$ ]]; then
-        echo "jasper-apply-airplay-mode: ring_a tier=parsed frames=$value" >&2
-        printf '%s\n' "$value"
-        return
-    fi
-
-    echo "jasper-apply-airplay-mode: ring_a tier=default frames=$DEFAULT_RING_A_LATENCY_FRAMES" >&2
-    printf '%s\n' "$DEFAULT_RING_A_LATENCY_FRAMES"
-}
-
-# Ring B (CamillaDSP -> outputd, pcm.jts_ring_playback / content.ring).
-#   tier=live-status — outputd STATUS shm_ring.occupancy (live
-#     write_seq-read_seq depth, refreshed every DAC period) times
-#     shm_ring.slot_frames. Absent whenever shm_ring itself is unconfigured
-#     (non-ring topology) or outputd predates the field.
-#   tier=parsed — jasper.fanin.ring_conf's period_frames for pcm.jts_ring_playback
-#     (one slot's worth, NOT x n_slots — unlike Ring A there is no
-#     pinned-full evidence for Ring B, so only the proven one-slot floor is
-#     charged; see DEFAULT_RING_B_LATENCY_FRAMES's comment above).
-#   tier=default — DEFAULT_RING_B_LATENCY_FRAMES.
-ring_b_latency_frames() {
-    # Args: outputd's pre-fetched shm_ring.occupancy, shm_ring.slot_frames
-    # — see ring_a_latency_frames's comment; same one-fetch-per-render
-    # contract, outputd's socket instead of fanin's.
-    local occupancy slot_frames value
-    occupancy="$(nonnegative_int_or_empty "$1")"
-    slot_frames="$(nonnegative_int_or_empty "$2")"
+# Args: ring name, live occupancy in slots, live slot size, conf frames, default.
+ring_latency_frames() {
+    local name="$1" parsed="$4" default="$5" occupancy slot_frames value
+    occupancy="$(nonnegative_int_or_empty "$2")"
+    slot_frames="$(nonnegative_int_or_empty "$3")"
     if [[ -n "$occupancy" && -n "$slot_frames" ]]; then
         value="$((occupancy * slot_frames))"
-        echo "jasper-apply-airplay-mode: ring_b tier=live-status occupancy=$occupancy slot_frames=$slot_frames frames=$value" >&2
-        printf '%s\n' "$value"
-        return
+        echo "jasper-apply-airplay-mode: $name tier=live-status occupancy=$occupancy slot_frames=$slot_frames frames=$value" >&2
+    elif [[ -n "$parsed" ]]; then
+        value="$parsed"
+        echo "jasper-apply-airplay-mode: $name tier=parsed frames=$value" >&2
+    else
+        value="$default"
+        echo "jasper-apply-airplay-mode: $name tier=default frames=$value" >&2
     fi
-
-    value="$(ring_conf_parsed_frames jts_ring_playback period || true)"
-    if [[ "$value" =~ ^[0-9]+$ ]]; then
-        echo "jasper-apply-airplay-mode: ring_b tier=parsed frames=$value" >&2
-        printf '%s\n' "$value"
-        return
-    fi
-
-    echo "jasper-apply-airplay-mode: ring_b tier=default frames=$DEFAULT_RING_B_LATENCY_FRAMES" >&2
-    printf '%s\n' "$DEFAULT_RING_B_LATENCY_FRAMES"
-}
-
-outputd_dac_latency_frames() {
-    # Arg: outputd's pre-fetched dac.snd_pcm_delay_frames — same fetch as
-    # ring_b_latency_frames's args, shared once per render (see
-    # derive_audio_backend_latency_offset), not fetched again here.
-    local value
-    value="$(nonnegative_int_or_empty "$1")"
-    if [[ -n "$value" ]]; then
-        echo "jasper-apply-airplay-mode: outputd_dac tier=live-status frames=$value" >&2
-        printf '%s\n' "$value"
-        return
-    fi
-    value="$(outputd_dac_buffer_frames)"
-    echo "jasper-apply-airplay-mode: outputd_dac tier=default frames=$value" >&2
     printf '%s\n' "$value"
 }
 
+# Arg: outputd's live delay, which can exceed the configured buffer.
+outputd_dac_latency_frames() {
+    local value tier=live-status
+    value="$(nonnegative_int_or_empty "$1")"
+    if [[ -z "$value" ]]; then
+        tier=default
+        value="$(outputd_dac_buffer_frames)"
+    fi
+    echo "jasper-apply-airplay-mode: outputd_dac tier=$tier frames=$value" >&2
+    printf '%s\n' "$value"
+}
+
+# SECONDS of Snapcast playout buffer, which jasper-grouping-reconcile writes
+# only for an active bonded leader. Anything but a plain non-negative number
+# is 0.0: a bad write must never advance playout past the anchor.
 bonded_extra_delay_sec() {
-    # Extra fixed downstream delay (SECONDS) to fold into the offset while
-    # this speaker is an active bonded LEADER: the Snapcast round-trip
-    # playout buffer its own output gains over solo. Written by
-    # jasper-grouping-reconcile into GROUPING_AIRPLAY_ENV_FILE as
-    # JASPER_AIRPLAY_BONDED_EXTRA_DELAY_SEC. ABSENT/empty on solo and
-    # followers => 0.0 => byte-identical solo offset. A non-numeric or
-    # negative value is ignored (0.0) so a bad write can never advance
-    # playout PAST the anchor (a worse desync than the lag we correct).
     local value
     value="$(jasper_env_file_get "$GROUPING_AIRPLAY_ENV_FILE" \
         JASPER_AIRPLAY_BONDED_EXTRA_DELAY_SEC || true)"
@@ -507,18 +257,10 @@ bonded_extra_delay_sec() {
 }
 
 derive_audio_backend_latency_offset() {
-    local config
-    local sample_rate
-    local chunksize
-    local target_level
-    local ring_a_latency
-    local ring_b_latency
-    local outputd_dac_latency
-    local bonded_extra_sec
-    local camilla_fields
-    local fanin_fields outputd_fields
-    local fanin_ring_occupancy
-    local outputd_ring_occupancy outputd_slot_frames outputd_dac_delay_frames
+    local config sample_rate chunksize target_level
+    local ring_a_latency ring_b_latency outputd_dac_latency bonded_extra_sec
+    local fanin_occupancy outputd_occupancy outputd_slot_frames dac_delay_frames
+    local ring_a_parsed ring_b_parsed
 
     config="$(camilla_config_path || true)"
     if [[ ! -r "$config" ]]; then
@@ -527,8 +269,8 @@ derive_audio_backend_latency_offset() {
         return
     fi
 
-    camilla_fields="$(camilla_devices_ints "$config" || true)"
-    IFS='|' read -r sample_rate chunksize target_level <<< "$camilla_fields"
+    IFS='|' read -r sample_rate chunksize target_level \
+        <<< "$(camilla_devices_ints "$config" || true)"
 
     if [[ -z "$sample_rate" || -z "$chunksize" ]]; then
         echo "jasper-apply-airplay-mode: could not read samplerate/chunksize from $config; using latency offset 0.0" >&2
@@ -536,54 +278,25 @@ derive_audio_backend_latency_offset() {
         return
     fi
 
-    # CamillaDSP defaults target_level to chunksize when target_level is
-    # absent. The AirPlay offset compensates only the added fixed backend
-    # delay above that implicit one-chunk baseline.
+    # CamillaDSP's own default.
     if [[ -z "$target_level" ]]; then
         target_level="$chunksize"
     fi
 
-    # ONE STATUS fetch per daemon per render (status_json_values), not one
-    # per dotted field: outputd serves Ring B's two fields and the DAC's in a
-    # single JSON reply, so a fetch per field cost two extra round-trips for
-    # nothing.
-    fanin_fields="$(status_json_values "$FANIN_STATUS_SOCKET" \
-        output.ring.occupancy || true)"
-    IFS='|' read -r fanin_ring_occupancy <<< "$fanin_fields"
-    outputd_fields="$(status_json_values "$OUTPUTD_STATUS_SOCKET" \
-        shm_ring.occupancy shm_ring.slot_frames dac.snd_pcm_delay_frames || true)"
-    IFS='|' read -r outputd_ring_occupancy outputd_slot_frames outputd_dac_delay_frames <<< "$outputd_fields"
+    {
+        IFS='|' read -r fanin_occupancy outputd_occupancy outputd_slot_frames dac_delay_frames
+        IFS='|' read -r ring_a_parsed ring_b_parsed
+    } <<< "$(queue_depths)" || true
 
-    # Ring A: fan-in's output queue (between jasper-fanin and
-    # CamillaDSP/AEC). This is downstream of shairport's private input
-    # lane, so it is also invisible to shairport's snd_pcm_delay(). See
-    # ring_a_latency_frames for the tier cascade.
-    ring_a_latency="$(ring_a_latency_frames "$fanin_ring_occupancy" || true)"
+    ring_a_latency="$(ring_latency_frames ring_a "$fanin_occupancy" "$RING_A_SLOT_FRAMES" \
+        "$ring_a_parsed" "$DEFAULT_RING_A_LATENCY_FRAMES")"
+    ring_b_latency="$(ring_latency_frames ring_b "$outputd_occupancy" "$outputd_slot_frames" \
+        "$ring_b_parsed" "$DEFAULT_RING_B_LATENCY_FRAMES")"
+    outputd_dac_latency="$(outputd_dac_latency_frames "$dac_delay_frames")"
+    bonded_extra_sec="$(bonded_extra_delay_sec)"
 
-    # Ring B: CamillaDSP's output queue into outputd. Also downstream of
-    # shairport's private lane and of CamillaDSP, so shairport cannot
-    # observe it via snd_pcm_delay() either. See ring_b_latency_frames.
-    ring_b_latency="$(ring_b_latency_frames \
-        "$outputd_ring_occupancy" "$outputd_slot_frames" || true)"
-
-    # outputd's DAC queue is downstream of shairport's private lane
-    # and of CamillaDSP. shairport cannot observe it via
-    # snd_pcm_delay(), so account for the branch-owned output owner
-    # explicitly. Prefer outputd's live snd_pcm_delay over the configured
-    # buffer size because ALSA/DAC presentation delay can be larger than
-    # the requested buffer.
-    outputd_dac_latency="$(outputd_dac_latency_frames "$outputd_dac_delay_frames" || true)"
-
-    # Bonded-leader-only extra delay (seconds): the Snapcast round-trip
-    # playout buffer. 0.0 unless jasper-grouping-reconcile wrote it for an
-    # active bonded leader, so solo + follower offsets are unchanged.
-    bonded_extra_sec="$(bonded_extra_delay_sec || true)"
-
-    # LC_ALL=C: printf "%.6f" renders the decimal point per the process
-    # locale, and a comma-decimal (e.g. de_DE.UTF-8) would write a
-    # rendered conf shairport-sync cannot parse as a number, crash-looping
-    # ExecStartPre. Pin the C locale on this one invocation rather than
-    # trust every future caller's environment.
+    # LC_ALL=C: a comma-decimal locale would write a number shairport-sync
+    # cannot parse. No apostrophe inside the awk program: it would close it.
     LC_ALL=C awk -v sample_rate="$sample_rate" \
         -v chunksize="$chunksize" \
         -v target_level="$target_level" \
@@ -596,18 +309,6 @@ derive_audio_backend_latency_offset() {
                 printf "0.000000"
                 exit
             }
-            # Term by term: see the derivation beside
-            # audio_backend_latency_offset_in_seconds in
-            # deploy/shairport-sync.conf.template, and ADR-0205 for the
-            # full four-term ledger and empirical validation path.
-            #
-            # NB: any single-quote (apostrophe) in this comment block would
-            # close the surrounding awk single-quoted string and break
-            # the script — do not paraphrase.
-            #
-            # CamillaDSP holds at least one full chunk, plus any extra fill
-            # target_level asks for above that baseline (never negative —
-            # a target BELOW chunksize is still one chunk of real buffering).
             camilla_term = target_level - chunksize
             if (camilla_term < 0) {
                 camilla_term = 0
@@ -626,10 +327,8 @@ derive_audio_backend_latency_offset() {
 # AirPlay's private snd-aloop fan-in lane (deploy/alsa/asoundrc.jasper).
 renderer_device="shairport_substream"
 
-# Display name, layered lowest-precedence first: inherited environment
-# (install.sh can pass one), then jasper.env, then speaker_name.env. A file
-# that DEFINES the key wins even when empty; the `:-` default below turns
-# that empty into the fallback.
+# Lowest precedence first. A file that DEFINES the name wins even when empty;
+# the `:-` default then applies.
 airplay_name="${JASPER_SPEAKER_NAME:-}"
 for env_layer in "$JASPER_ENV_FILE" "$SPEAKER_NAME_FILE"; do
     if layer_value="$(jasper_env_file_get "$env_layer" JASPER_SPEAKER_NAME)"; then
@@ -639,28 +338,21 @@ done
 airplay_name="${airplay_name:-JTS}"
 
 latency_offset="$(derive_audio_backend_latency_offset)"
-# Name and renderer device both land inside a libconfig quoted string, so \
-# and " are escaped for shairport-sync's lexer BEFORE the sed-replacement
-# escape below; an unescaped " ends the string and the daemon refuses to start.
+# The name lands inside a libconfig quoted string: escape for that lexer first,
+# then for the sed replacement.
 airplay_name="${airplay_name//\\/\\\\}"
 airplay_name="${airplay_name//\"/\\\"}"
 airplay_name_sed="$(printf '%s' "$airplay_name" | sed -e 's/[\/&]/\\&/g')"
-renderer_device="${renderer_device//\\/\\\\}"
-renderer_device="${renderer_device//\"/\\\"}"
-renderer_device_sed="$(printf '%s' "$renderer_device" | sed -e 's/[\/&]/\\&/g')"
 
 tmp="${TARGET}.tmp.$$"
 trap 'rm -f "$tmp"' EXIT
 
 sed -e "s/__AIRPLAY_NAME__/${airplay_name_sed}/g" \
     -e "s/__AUDIO_BACKEND_LATENCY_OFFSET_SECONDS__/${latency_offset}/g" \
-    -e "s/__RENDERER_DEVICE__/${renderer_device_sed}/g" \
+    -e "s/__RENDERER_DEVICE__/${renderer_device}/g" \
     "$TEMPLATE" > "$tmp"
 
-# Validate the substitution actually happened — refuse to install a
-# conf that still contains a placeholder (something went wrong with
-# the template or the sed). shairport would otherwise fail to parse it
-# and crash-loop.
+# shairport-sync crash-loops on a conf that still holds a placeholder.
 if grep -qE "__AIRPLAY_NAME__|__AUDIO_BACKEND_LATENCY_OFFSET_SECONDS__|__RENDERER_DEVICE__" "$tmp"; then
     echo "jasper-apply-airplay-mode: placeholder still present in rendered conf — refusing to install" >&2
     exit 2
