@@ -5,8 +5,7 @@
 """The measurement daemon's capture and microphone state: the capture slot with
 its stop/position/retake signals, and the household microphone readers.
 
-It imports nothing from its two callers (:mod:`jasper.web.correction_handlers`,
-:mod:`jasper.web.correction_setup`), which keeps the modules acyclic.
+It imports nothing from the modules that call it, which keeps them acyclic.
 """
 from __future__ import annotations
 

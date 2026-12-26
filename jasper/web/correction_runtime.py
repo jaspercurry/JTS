@@ -5,9 +5,7 @@
 """The measurement daemon's runtime floor: its one background asyncio loop and the
 sync-to-async bridge onto it, and the request-body and refusal shapes.
 
-:mod:`jasper.web.correction_capture`, :mod:`jasper.web.correction_handlers` and
-:mod:`jasper.web.correction_setup` all import this module; it imports none of them,
-which keeps the four acyclic.
+It imports none of the daemon's other modules, which keeps them acyclic.
 """
 from __future__ import annotations
 
@@ -28,8 +26,8 @@ from ._common import (
 )
 
 
-#: One logger for the wizard's four modules, so every event= line keeps the journal
-#: name operators already grep.
+#: Shared with correction_setup and correction_capture, so their event= lines keep the
+#: journal name operators already grep.
 logger = logging.getLogger("jasper.web.correction_setup")
 
 # nginx's default client_max_body_size (1 MB) stays above this, so the app,

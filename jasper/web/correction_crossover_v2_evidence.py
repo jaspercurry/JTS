@@ -91,7 +91,7 @@ def bind_production_analyze(
     resolve_calibration: Callable[[Any, Any], Any] | None = resolve_setup_calibration,
     meta: dict[str, Any] | None = None,
 ) -> "AnalyzeCapture":
-    """The real ``analyze`` seam: CaptureResult → ``analyze_program_capture``.
+    """The real ``analyze`` seam: a capture's answer → ``analyze_program_capture``.
 
     Without a resolved calibration the analysis still runs, since relative timing and
     level stay valid, but never silently: a WARN ``event=`` fires and ``meta``
