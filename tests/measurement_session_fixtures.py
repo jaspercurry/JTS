@@ -352,7 +352,6 @@ def _conductor(
 ) -> CrossoverV2Session:
     source_preset = kwargs.pop("source_preset", _preset())
     kwargs.setdefault("measurement_protection_sections_by_role", empty_protection(source_preset))
-    supplied_prior = "timing_prior" in kwargs
     if index_phase_map is None:
         index_phase_map = {1: PHASE_CHECK, 2: PHASE_MEASURE, 3: journey.PHASE_VERIFY}
     conductor = CrossoverV2Session(
@@ -369,7 +368,7 @@ def _conductor(
     )
     if gain_plan_db:
         conductor._gain_plan_db = dict(gain_plan_db)
-    if not supplied_prior and journey.PHASE_TIMING not in index_phase_map.values():
+    if journey.PHASE_TIMING not in index_phase_map.values():
         conductor.set_timing_prior("fixture-timing-take")
     return conductor
 

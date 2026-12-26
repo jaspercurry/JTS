@@ -64,7 +64,6 @@ class CrossoverV2Session:
         driver_sweep_duration_limits_s: Mapping[str, float] | None = None,
         target_bands: Mapping[str, Any] | None = None,
         driver_spacing_m: float | None = 0.0,
-        timing_prior: str | None = None,
         read_reference: Callable[[str, Any], Any] | None = None,
         measurement_protection_sections_by_role: Mapping[str, Sequence[CrossoverSection]],
         measure_specs_by_index: Mapping[int, MeasureSpec] | None = None,
@@ -122,7 +121,7 @@ class CrossoverV2Session:
             target_bands=target_bands or {},
         )
         self._check_program: ExcitationProgram | None = None
-        self._timing_prior = timing_prior
+        self._timing_prior: str | None = None
 
     @property
     def source_preset(self) -> Any:

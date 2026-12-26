@@ -1023,7 +1023,7 @@ async def test_host_retake_uses_the_run_ledger_once_and_returns_to_the_gate(monk
 async def test_executor_retains_summed_reference_before_measure(
     monkeypatch, caplog, banked, position, vertical, scope
 ):
-    conductor = _conductor(FlowSeams(), index_phase_map={1: "check", 2: "timing", 3: "measure"}, timing_prior=None)
+    conductor = _conductor(FlowSeams(), index_phase_map={1: "check", 2: "timing", 3: "measure"})
     monkeypatch.setattr(conductor, "_applied_alignment", lambda: AppliedAlignment(191.6, "normal", "authored_by_model"))
     conductor._check_ambient_report = {"bands": [{"band_id": "mid", "band_hz": [1000, 4000], "level_dbfs": -45}]}
     freqs = np.fft.rfftfreq(ANALYSIS_NFFT, 1 / RATE)
@@ -1076,7 +1076,7 @@ async def test_executor_retains_summed_reference_before_measure(
 
 @pytest.mark.parametrize("responses", [(False, True, False), (True, True, False), (False, False, False)])
 def test_executor_anchors_the_first_readable_summed_repeat(responses):
-    conductor = _conductor(FlowSeams(), index_phase_map={1: "timing"}, timing_prior=None)
+    conductor = _conductor(FlowSeams(), index_phase_map={1: "timing"})
     records = SimpleNamespace(enrich=None, after_bank=None)
     correction_run_host.bind_plan_analysis(conductor, records,
         manifest=SimpleNamespace(calibration={}, capture_record=dict), evidence={})

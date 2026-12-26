@@ -118,7 +118,7 @@ def test_role_transfers_hands_over_callables_never_sections():
 # survived 351 conductor and entry-baseline tests.
 
 
-def _wired_conductor(**kwargs):
+def _wired_conductor():
     from jasper.active_speaker.run import analysis_session as flow
     from tests.measurement_session_fixtures import (
         CAPS, SESSION, SESSION_VOLUME_DB, FakeSeams, _roles,
@@ -128,7 +128,7 @@ def _wired_conductor(**kwargs):
         session_id=SESSION, source_preset=PRESET, roles_bands=_roles(),
         fc_hz=FC_HZ, driver_caps_dbfs=CAPS, session_volume_db=SESSION_VOLUME_DB,
         analyze=FakeSeams().analyze, index_phase_map={1: "measure"}, driver_spacing_m=0.15,
-        measurement_protection_sections_by_role=PROTECTION, **kwargs,
+        measurement_protection_sections_by_role=PROTECTION,
     )
 
 
@@ -218,7 +218,8 @@ def test_session_summed_alignment_uses_raw_capture_and_played_chain(
     hz = np.linspace(1200, 5000, 100)
     raw = SimpleNamespace(freqs_hz=hz, magnitude_db=np.zeros(hz.size), validity_floor_hz=1000)
     monkeypatch.setattr(summed_alignment, "analyze_program_capture", lambda *a, **k: SimpleNamespace(summed_response=raw))
-    conductor = _wired_conductor(timing_prior="sum")
+    conductor = _wired_conductor()
+    conductor.set_timing_prior("sum")
     conductor._read_reference = lambda b, p: summed_alignment.session_reference(tmp_path, b, preset)
     reference = conductor.measure_priors().summed_alignment
     assert (reference is not None) is (position_deg == 0 and shape in ("valid", "cardioid"))
