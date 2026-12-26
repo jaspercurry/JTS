@@ -4,31 +4,20 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# Deploy the local checkout to the Pi and run install.sh, capturing
-# the git SHA/branch up front so the /system dashboard's "Software"
-# card shows the real version instead of "unknown".
+# Rsync this checkout to the Pi and run install.sh there. The only deploy path.
 #
 # Usage:
 #   bash scripts/deploy-to-pi.sh
 #   PI_HOST=192.168.1.42 bash scripts/deploy-to-pi.sh
 #   PI_HOST=192.168.1.42 JASPER_HOSTNAME=jts.local bash scripts/deploy-to-pi.sh
 #   PI_USER=pi PI_HOST=jts.local bash scripts/deploy-to-pi.sh
+#   SKIP_INSTALL=1 bash scripts/deploy-to-pi.sh     # rsync only
 #
-# PI_USER is the SSH login; the checkout lands in its home (~/jts). The
-# beginner path uses username `pi`, but nothing on the speaker runs as it.
+# PI_USER is the SSH login, and the checkout lands in its home (~/jts). Nothing on the speaker
+# runs as it.
 #
-# Skip the install step (just rsync) with:
-#   SKIP_INSTALL=1 bash scripts/deploy-to-pi.sh
-#
-# Sudo modes:
-#   - Unattended deploys require pubkey SSH and passwordless sudo;
-#     this script preflights that with `sudo -n true` before rsync.
-#   - Friendly interactive deploys fall back to `ssh -tt ... sudo`
-#     prompts when passwordless sudo is unavailable. The password is
-#     handled by sudo on the Pi and is not stored locally.
-#
-# After install completes, prints the resulting build manifest from
-# the Pi so you can verify the SHA landed.
+# An unattended deploy needs pubkey SSH and passwordless sudo, checked before the rsync. From a
+# terminal, `ssh -tt … sudo` prompts instead; the password is not stored on the laptop.
 
 set -euo pipefail
 
@@ -43,19 +32,14 @@ SSH_TARGET="${PI_USER}@${PI_HOST}"
 SUDO_INTERACTIVE=0
 HOSTNAME_FOR_INSTALL=""
 REMOTE_REPO_DIR="${REMOTE_REPO_DIR:-}"
-# Pi-clock epoch captured immediately before install.sh, so the post-
-# install OOM-collateral scan can bound its journal window precisely
-# (laptop and Pi clocks differ). 0 = not captured (scan skips).
+# The Pi's clock just before install.sh, because the two clocks differ: the start of the window of
+# the OOM scan. 0 = not captured, no scan.
 DEPLOY_START_EPOCH=0
-# Set to 1 by report_oom_collateral when a live production daemon was
-# OOM-killed during the install window. See ADR-0174.
+# Set to 1 by report_oom_collateral. See ADR-0174.
 OOM_PRODUCTION_HIT=0
 # What run_install_detached learned: exited | running | unknown.
 INSTALL_OUTCOME=exited
-# Set by preflight_deploy_direction (same/forward/downgrade/diverged/
-# unknown_installed) so the post-install verification can call out a
-# same-SHA (no-op) redeploy distinctly (#2447) without a second
-# manifest read.
+# Set by preflight_deploy_direction: a token of classify_deploy_direction.
 DEPLOY_DIRECTION=""
 
 cd "$REPO_ROOT"
@@ -73,40 +57,31 @@ run_remote_sudo() {
     fi
 }
 
-# Join statements into one remote shell body. Never with a newline:
-# printf %q renders one as bash-only $'\n', which the /bin/sh that may be
-# the deploy user's login shell cannot parse.
+# Join statements into one remote body. Never with a newline: printf %q renders it as bash's
+# $'\n', which a login shell that is /bin/sh cannot parse.
 remote_body() {
     printf -v "$1" '%s; ' "${@:2}"
 }
 
-# One remote shell body plus its arguments, quoted for whatever login
-# shell sshd starts.
+# One remote body and its arguments, quoted for any login shell.
 remote_sh() {
     local name="$1" body="$2"
     shift 2
     printf 'sh -c %s %s' "$(shell_quote "$body")" "$(quote_args "$name" "$@")"
 }
 
-# Root-owned Pi facts under attended sudo.
-#
-# sudo's timestamp is per-tty, so every `ssh -tt` session prompts again,
-# and a prompt written into a $(...) capture is invisible to the operator
-# AND lands in the captured value. So on that channel each stage's facts
-# are staged ONCE by an UNCAPTURED privileged command — the prompt is on
-# screen and the operator types normally — into a directory the deploy
-# user owns, and every read then rides the plain BatchMode channel with
-# no sudo at all. Passwordless sudo reads the originals directly, as
-# before. No-op on that channel; every caller is unconditional.
+# Copies the root-owned facts of one stage to where the deploy user can read them. sudo's timestamp
+# is per tty, so every `ssh -tt` session prompts again, and a prompt inside a $(...) capture is
+# invisible AND lands in the value. So one UNCAPTURED command shows the prompt and copies, and
+# every read is plain ssh. No-op with passwordless sudo, which reads the originals.
 REMOTE_FACTS_DIR=""
 publish_root_facts() {
     local stage="$1" since_epoch="${2:-0}" body
     local -a args
     [[ "$SUDO_INTERACTIVE" == "1" ]] || return 0
     if [[ -z "$REMOTE_FACTS_DIR" ]]; then
-        # mktemp -d: an unpredictable name, created 0700, and nothing is
-        # ever removed by name — a concurrent deploy from another checkout
-        # must never blank facts this one is still reading.
+        # An unpredictable name, mode 0700: a concurrent deploy from another checkout must never
+        # empty the facts that this one still reads.
         REMOTE_FACTS_DIR="$(ssh_remote 'mktemp -d "$HOME/.jts-deploy-facts.XXXXXXXX"')" || {
             echo "deploy-to-pi: could not stage privileged reads on ${SSH_TARGET}" >&2
             exit 1
@@ -134,9 +109,8 @@ publish_root_facts() {
     if run_remote_sudo "$(remote_sh jts-deploy-facts "$body" "$REMOTE_FACTS_DIR" "$PI_USER" "${args[@]}")"; then
         return 0
     fi
-    # The journal slice is advisory (its caller decides); the guards that
-    # read the other stages are not, so an unstaged fact fails the deploy
-    # rather than reading as absent.
+    # The journal is advisory. The guards read the other stages, so a fact that is not staged fails
+    # the deploy and never reads as absent.
     if [[ "$stage" == "journal" ]]; then
         return 1
     fi
@@ -150,9 +124,7 @@ cleanup_remote_facts() {
     REMOTE_FACTS_DIR=""
 }
 
-# Read one root-owned /var/lib/jasper file: the staged copy under
-# attended sudo, the original under passwordless sudo. Callers keep their
-# own error handling — this never swallows a failed read.
+# Read one root-owned /var/lib/jasper file. Never hides a failed read.
 read_pi_file() {
     local name="$1"
     if [[ "$SUDO_INTERACTIVE" == "1" ]]; then
@@ -168,9 +140,7 @@ resolve_remote_repo_dir() {
         return 0
     fi
     if ! remote_home="$(ssh_remote 'printf "%s\n" "$HOME"')"; then
-        # First contact with the Pi, so this is where a re-image's
-        # changed host key surfaces — before the sudo, identity and
-        # direction preflights, none of which this touches.
+        # The first contact with the Pi, so a re-image's changed host key shows here.
         if ssh_host_key_changed_advice "$SSH_TARGET"; then
             exit 1
         fi
@@ -270,12 +240,8 @@ EOF
     SUDO_INTERACTIVE=1
 }
 
-# Fetch origin at most once per run so origin/main is fresh for both the
-# deploy-direction reclassification and the behind-origin/main advisory,
-# without paying for a second network round-trip. Best-effort: a failure
-# (offline, or no `origin` remote) leaves whatever ref we already have,
-# and the callers degrade gracefully — the advisory skips, the direction
-# guard keeps its pre-fetch classification.
+# At most one fetch per run. Best effort: offline, the direction guard keeps its first answer and
+# the advisory skips.
 ORIGIN_FETCHED=0
 ensure_origin_fetched() {
     if [[ "$ORIGIN_FETCHED" == "1" ]]; then
@@ -285,18 +251,10 @@ ensure_origin_fetched() {
     git fetch --quiet origin >/dev/null 2>&1 || true
 }
 
-# Direction guard: never move the Pi's code BACKWARDS silently.
-# Multiple checkouts/worktrees (and multiple agent sessions) deploy to
-# the same Pi, so a stale checkout can revert a fix the Pi already runs.
-# Compare the local commit against the Pi's installed build manifest
-# BEFORE rsync: a downgrade aborts unless JASPER_DEPLOY_ALLOW_DOWNGRADE=1
-# (deliberate rollback/bisect); diverged sibling branches warn and
-# proceed (routine lab flow, but the replaced work is named).
-#
-# This function also emits a separate, NON-BLOCKING behind-origin/main
-# advisory at the end (the staleness-advisory block below): the guard
-# above only relates the Pi to THIS checkout, so a current checkout can
-# still be deploying onto a box whose installed build trails origin/main.
+# Direction guard: never move the Pi's code BACKWARDS silently. Several checkouts and agents deploy
+# to one Pi, so a stale one can revert a fix that the Pi already runs. BEFORE the rsync: a downgrade
+# aborts without JASPER_DEPLOY_ALLOW_DOWNGRADE=1 (a deliberate rollback or bisect), and diverged
+# branches warn and go on.
 preflight_deploy_direction() {
     local remote_manifest installed_sha installed_branch installed_at
     local direction installed_short local_date installed_date
@@ -311,7 +269,7 @@ preflight_deploy_direction() {
 
     direction="$(classify_deploy_direction "$SHA_FULL" "$installed_sha")"
     if [[ "$direction" == "unknown_installed" ]]; then
-        # The installed commit may simply be newer than our last fetch.
+        # The installed commit can be newer than our last fetch.
         ensure_origin_fetched
         direction="$(classify_deploy_direction "$SHA_FULL" "$installed_sha")"
     fi
@@ -369,16 +327,8 @@ EOF
             ;;
     esac
 
-    # Binary staleness advisory, separate from the blocking direction
-    # guard above: is the build the Pi runs current with origin/main, or
-    # behind it? The guard above only compares against THIS checkout; a
-    # checkout that is itself current can still be deploying onto a box
-    # whose installed build drifted far behind main. The signal is
-    # BINARY (behind vs current) — never a commit count — because the
-    # action is identical whether it is 1 or 120 commits behind: update
-    # it. Advisory only: it never blocks the deploy (we are usually about
-    # to update the box anyway) and degrades to a quiet skip when
-    # origin/main cannot be resolved (offline, no remote).
+    # An advisory that never blocks: the guard above compares only with THIS checkout, and the box
+    # can still trail origin/main.
     ensure_origin_fetched
     case "$(classify_installed_vs_main "$installed_sha" origin/main)" in
         behind)
@@ -423,7 +373,6 @@ failure_box() {
 }
 
 # deploy_fail <exit code> <line>...
-# The EXIT trap ends the maintenance window and removes the staged facts.
 deploy_fail() {
     local rc="$1"
     shift
@@ -431,9 +380,9 @@ deploy_fail() {
     exit "$rc"
 }
 
-# Each path must answer 200 the way a browser reaches it: nginx, then the
-# socket-activated wizard or jasper-control behind its host guard, under the
-# speaker's own name. The retries cover a restart and a wizard's cold start.
+# Each path must answer 200 as a browser reaches it: nginx, then a socket-activated wizard, or
+# jasper-control behind its host guard, under the speaker's own name. The retries cover a restart
+# and a cold start of the wizard.
 verify_surface() {
     local body
     echo "==> Verifying management surface (Host: ${HOSTNAME_FOR_INSTALL}): $*"
@@ -448,24 +397,16 @@ verify_surface() {
     echo "  ✓ all answer 200 via nginx"
 }
 
-# Surface collateral OOM kills during the install window — even when the
-# install itself succeeded. See ADR-0174: on jts2 a source build OOM-killed
-# nginx AND jasper-voice, and the deploy tooling exited silently; the
-# collateral was only discoverable by SSHing in to read the journal. We
-# bound the kernel-log scan to the Pi-clock epoch captured at
-# install start, parse it with the pure _lib helpers, print what died, and
-# set OOM_PRODUCTION_HIT when a live production daemon was the victim.
+# Prints what the OOM killer took in the install window, also when the install succeeded, and sets
+# OOM_PRODUCTION_HIT for a live daemon. See ADR-0174.
 report_oom_collateral() {
     local since_epoch="$1"
     local journal units comms entry
-    # One regex, applied twice: remotely to bound what crosses the wire,
-    # then locally to what actually arrived, so a line that reached the
-    # capture by some other route can never raise the banner below.
+    # Applied twice: remotely to bound the transfer, then to what arrived, so that no other line can
+    # raise the warning below.
     local oom_re='out of memory|oom-kill|oom_reaper|killed process'
-    # journalctl accepts a formatted timestamp reliably across versions;
-    # format the epoch on the Pi (GNU date). grep || true keeps an empty
-    # match from tripping the remote shell, and the whole read is
-    # best-effort (a missing journal must not fail a good deploy).
+    # The epoch is formatted on the Pi (GNU date). Best effort: a missing journal must not fail a
+    # good deploy.
     if [[ "$SUDO_INTERACTIVE" == "1" ]]; then
         publish_root_facts journal "$since_epoch" || return 0
         journal="$(read_pi_file journal 2>/dev/null || true)"
@@ -502,12 +443,9 @@ report_oom_collateral() {
     fi
 }
 
-# Prove the build manifest advanced to the commit we just deployed, with a
-# verified-ok status. install.sh writes the manifest ONLY as its final
-# step (write_build_manifest), so a match is end-to-end proof the install
-# ran to completion — and a MISMATCH means it didn't, even if the ssh
-# command happened to return 0. This is the deploy-side guard for problem
-# #4 (on jts2 the manifest was written early and lied after an OOM abort).
+# Manifest guard. install.sh writes the manifest ONLY as its last change (write_build_manifest), so a
+# match proves that the install ran to its end, and a mismatch proves that it did not, whatever ssh
+# returned.
 verify_manifest_advanced() {
     local manifest="$1" installed_full installed_status expected
     installed_full="$(build_manifest_value "$manifest" JASPER_GIT_SHA_FULL)"
@@ -516,10 +454,8 @@ verify_manifest_advanced() {
     if [[ "$installed_full" == "$expected" && "$installed_status" == "ok" ]]; then
         echo "  ✓ build manifest advanced to ${SHA}${DIRTY} (status=ok, verified install)"
         if [[ "$DEPLOY_DIRECTION" == "same" ]]; then
-            # #2447: a fetch seconds after a merge can miss GitHub's ref
-            # advance, so this checkout's HEAD — and thus what just got
-            # verified above — can be a same-SHA no-op that looks like a
-            # successful deploy of a change that never actually landed.
+            # #2447: a fetch seconds after a merge can miss GitHub's ref advance, and the deploy is
+            # then a no-op that looks like a success.
             echo "  ℹ same-SHA redeploy: ${SHA}${DIRTY} was already installed — no new commit landed"
         fi
         return 0
@@ -534,9 +470,9 @@ verify_manifest_advanced() {
         "The Pi still advertises its prior good build to the next deploy."
 }
 
-# 90 s is systemd's DefaultTimeoutStartSec: past it a Type=notify start has
-# already failed on its own. Goes when the reconcile's voice restart stops
-# being --no-block, or when the doctor waits for pending jobs. See ADR-0248.
+# 90 s is systemd's DefaultTimeoutStartSec: past it, a Type=notify start has already failed. Remove
+# this when the reconcile's voice restart is not --no-block, or when the doctor waits for pending
+# jobs. See ADR-0248.
 wait_for_units_settled() {
     local waited settled=yes rc=0 body
     remote_body body 'w=0; s=3' \
@@ -553,12 +489,12 @@ wait_for_units_settled() {
         echo "  event=deploy.settle_wait seconds=${waited:-0} settled=${settled}"
 }
 
-# Same bound as install.sh's run_doctor_summary. See ADR-0242.
+# Health guard. Same bound as run_doctor_summary of install.sh. See ADR-0242.
 gate_core_health() {
     echo "==> Post-deploy core health (jasper-doctor --core)"
     local rc=0 tmp line verdict=""
     wait_for_units_settled
-    # Keep attended sudo prompts visible while retaining the verdict.
+    # tee keeps the sudo prompt visible.
     tmp="$(mktemp "${TMPDIR:-/tmp}/jts-core-health.XXXXXX")" || return 1
     run_remote_sudo "systemd-run --quiet --wait --pipe --collect \
 -p MemoryMax=96M -p RuntimeMaxSec=60 /opt/jasper/.venv/bin/jasper-doctor --core" \
@@ -567,8 +503,8 @@ gate_core_health() {
         case "$line" in "event=deploy.health "*) verdict="$line" ;; esac
     done < "$tmp"
     rm -f "$tmp"
-    # --wait folds timeout, oom-kill and a bus failure alike into rc 1, so
-    # only the doctor's own line is a verdict. See ADR-0248.
+    # --wait gives rc 1 for a timeout, an OOM kill and a bus failure alike, so only the doctor's own
+    # line is a verdict. See ADR-0248.
     case "${verdict%$'\r'} " in
         *" status=fail "*|*" speaker_silent=true "*)
             echo "  event=deploy.core_health status=fail rc=${rc}"
@@ -586,12 +522,12 @@ gate_core_health() {
     return 0
 }
 
-# The install must outlive this ssh session (#4190): it runs as a
-# transient unit, whose fixed name also stops a second one starting.
+# The install must outlive this ssh session (#4190), so it is a transient unit; its fixed name also
+# stops a second one.
 INSTALL_UNIT=jts-install
 INSTALL_POLL_INTERVAL_SEC=10
-# A Zero 2 W cold Rust build is the slowest supported install; the unit
-# carries this too, so one this wrapper gave up on cannot run on.
+# A cold Rust build on a Zero 2 W is the slowest supported install. The unit has the same limit, so
+# an install that this script gave up on cannot run on.
 INSTALL_POLL_CEILING_SEC=7200
 run_install_detached() {
     local body launch_rc=0 chunk status transcript log="~${PI_USER}/.jts-install.log"
@@ -599,9 +535,9 @@ run_install_detached() {
 
     install_rc=1
     INSTALL_OUTCOME=unknown
-    # The unit stays loaded so its status survives it; a live one refuses.
-    # A SIGKILL or an OOM kill skips install.sh's EXIT trap, and its marker
-    # left behind would hold every recovery path until a reboot.
+    # RemainAfterExit keeps the status; a live unit refuses. A SIGKILL or an OOM kill skips the EXIT
+    # trap of install.sh, and its marker would then hold every recovery path until a reboot: hence
+    # ExecStopPost.
     remote_body body \
         'case "$(systemctl show -p SubState --value -- "$1" 2>/dev/null)" in running|start|start-pre|start-post|reload) exit 3 ;; esac' \
         'systemctl stop -- "$1" >/dev/null 2>&1 || true; systemctl reset-failed -- "$1" >/dev/null 2>&1 || true' \
@@ -620,7 +556,7 @@ run_install_detached() {
     [[ "$launch_rc" == "0" ]] || \
         echo "deploy-to-pi: event=deploy.install_launch_uncertain host=${PI_HOST} rc=${launch_rc}" >&2
 
-    # systemctl show answers in D-Bus reply order, NOT -p order: by key.
+    # By key: `systemctl show` answers in D-Bus order, NOT in -p order.
     remote_body body \
         'l="$HOME/.jts-install.log"; size=$(wc -c < "$l" 2>/dev/null | tr -dc "0-9"); [ -n "$size" ] || size=0' \
         'systemctl show -p LoadState -p SubState -p InvocationID -p Result -p ExecMainCode -p ExecMainStatus -- "$1" 2>/dev/null || true' \
@@ -630,7 +566,7 @@ run_install_detached() {
     deadline=$(( $(date +%s) + INSTALL_POLL_CEILING_SEC ))
     while :; do
         chunk="$(ssh_remote "$(remote_sh jts-install-poll "$body" "$INSTALL_UNIT" "$offset")" 2>/dev/null)" || chunk=""
-        # Marker AND terminator, or the offset advances past lost bytes.
+        # Marker AND terminator, or the offset would skip lost bytes.
         if [[ "$chunk" != *"JTS_LOG"$'\n'*$'\n'"JTS_EOT" ]]; then
             # A dropped poll is a reconnect, not a failed deploy.
             [[ "$down_since" != "0" ]] || {
@@ -653,9 +589,8 @@ run_install_detached() {
             size="$(build_manifest_value "$status" JTS_LOG_SIZE)"
             [[ -n "$size" ]] && offset=$(( size + 1 ))
             [[ "$sub" == "exited" || "$sub" == "failed" ]] && ended=1
-            # A vanished unit defaults every other field, so it is first.
-            # An unchanged invocation is the PREVIOUS deploy's unit, which
-            # a launch that never ran its body would otherwise inherit.
+            # First the vanished unit: it defaults every other field. An unchanged invocation is the
+            # PREVIOUS deploy's unit, after a launch that never ran.
             if [[ "$load" == "not-found" || ( -n "$ended" && ( \
                 "$(build_manifest_value "$status" InvocationID)" == "$INSTALL_INVOCATION" \
                 || ! "$main" =~ ^[0-9]+$ ) ) ]]; then
@@ -695,8 +630,7 @@ if ! git diff-index --quiet HEAD --; then
     DIRTY="-dirty"
 fi
 
-# install.sh installs Python dependencies only from these hash-pinned uv.lock
-# exports (one per install profile); the rsync below carries them.
+# install.sh installs the Python dependencies only from these hash-pinned exports of uv.lock.
 if ! command -v uv >/dev/null 2>&1; then
     echo "deploy-to-pi: uv is required to export uv.lock; install it from https://docs.astral.sh/uv/" >&2
     exit 1
@@ -724,20 +658,11 @@ fi
 
 preflight_sudo
 
-# Identity guard: never deploy to the WRONG Pi. mDNS names are
-# transport, not identity — after an Avahi collision rename or a
-# re-image, PI_HOST can resolve to a different speaker than this
-# checkout means. TOFU: the first deploy records the target's
-# stable peer_id (/var/lib/jasper/peer_id) into .env.local; later
-# deploys abort BEFORE rsync on a mismatch. After a deliberate
-# re-image, accept the new identity with JTS_ACCEPT_NEW_IDENTITY=1.
+# Identity guard: never deploy to the WRONG Pi. See verify_or_record_peer_id in _lib.sh. A mismatch
+# aborts BEFORE the rsync; after a deliberate re-image, JTS_ACCEPT_NEW_IDENTITY=1 accepts the new id.
 #
-# The recorded peer_id describes the host .env.local names, so it is only
-# comparable when THIS deploy is aimed there — naming that same host
-# yourself still verifies and records. A caller naming a DIFFERENT host is
-# a redirect the record says nothing about: give the guard no state file,
-# or recording the redirect's peer_id makes the checkout's next plain
-# deploy abort against its own Pi. See _lib.sh's targeting contract.
+# A caller who names a host other than .env.local's gets no state file: to record that peer_id would
+# make the checkout's next plain deploy abort against its own Pi.
 identity_env_file="${REPO_ROOT}/.env.local"
 if [[ "${JTS_TARGET_FROM:-}" == "caller" \
     && "$PI_HOST" != "${JTS_TARGET_FILE_HOST:-}" ]]; then
@@ -777,10 +702,8 @@ esac
 
 preflight_deploy_direction
 
-# Never rewrite REMOTE_REPO_DIR under a running install (ADR-0172): it
-# would finish building from the tree this one just replaced. The same
-# read records the unit's invocation, so a previous deploy's finished
-# unit can never be read as this one's result.
+# Never rewrite REMOTE_REPO_DIR under a running install (ADR-0172): it would finish from the new tree.
+# INSTALL_INVOCATION keeps a finished unit of an earlier deploy from counting as this one's result.
 install_probe="$(ssh_remote "$(remote_sh jts-install-probe \
     'systemctl show -p SubState -p InvocationID -- "$1" 2>/dev/null || true' \
     "$INSTALL_UNIT")" 2>/dev/null || true)"
@@ -792,10 +715,7 @@ case "$(build_manifest_value "$install_probe" SubState)" in
         ;;
 esac
 
-# Rsync — same exclude set documented in CLAUDE.md.
-# macOS ships BSD rsync 2.6.9 (no --info= flag); use --stats which
-# works on both BSD and GNU rsync. Suppress per-file output with
-# --quiet so the wrapper's output is just the start/end summary.
+# --stats, not --info=: macOS ships BSD rsync 2.6.9.
 ssh_remote "mkdir -p $(shell_quote "$REMOTE_REPO_DIR")"
 rsync -az --delete --stats --quiet \
     --exclude .venv --exclude __pycache__ --exclude '.git' --exclude 'logs/*' \
@@ -809,19 +729,13 @@ if [[ "${SKIP_INSTALL:-}" == "1" ]]; then
     exit 0
 fi
 
-# The captured git info reaches install.sh as env vars because the rsync
-# excludes .git/. JASPER_HOSTNAME rides along so install.sh seeds the
-# speaker's own name, not one derived from PI_HOST. PI_HOST is only the
-# SSH target — HOSTNAME_FOR_INSTALL is never derived from an IP.
+# The git facts go as env vars, because the rsync excludes .git/. HOSTNAME_FOR_INSTALL is never an IP.
 echo "==> Running install.sh on ${PI_HOST} (transcript: ~${PI_USER}/.jts-install.log)"
 
-# A deploy intentionally restarts shairport-sync, jasper-fanin, and
-# friends. Mark a bounded AirPlay-health maintenance window so the
-# dashboard keeps sampling current state but does not count self-
-# inflicted restart underruns as AirPlay reliability incidents. It is
-# shortened on the way out unless the install is still running.
+# The deploy restarts the audio daemons: for this time the dashboard does not count their underruns
+# as AirPlay incidents. The EXIT trap shortens it, unless the install still runs.
 mark_airplay_health_maintenance "${AIRPLAY_HEALTH_DEPLOY_SUPPRESS_SEC}"
-# Not silenced: under attended sudo its prompt must be on screen.
+# Not silenced: its sudo prompt must be visible.
 trap 'finish_airplay_health_maintenance || true; cleanup_remote_facts' EXIT
 
 install_env="JASPER_DEPLOY_SHA=$(shell_quote "${SHA}${DIRTY}") \
@@ -841,14 +755,11 @@ do
     fi
 done
 
-# Capture the Pi's clock right before install so the post-install OOM scan
-# can bound its kernel-log window precisely (plain ssh, no sudo needed).
 DEPLOY_START_EPOCH="$(ssh_remote 'date +%s' 2>/dev/null | tr -dc '0-9')" || true
 [[ -z "$DEPLOY_START_EPOCH" ]] && DEPLOY_START_EPOCH=0
 
-# The install's status is reported, not raised, so the OOM scan below runs
-# even when the build failed. (See ADR-0174: a failed build that OOM-killed
-# live daemons must not exit silently.)
+# The status is reported and not raised, so that the OOM scan also runs after a failed build
+# (ADR-0174).
 run_install_detached
 
 if [[ "$DEPLOY_START_EPOCH" != "0" ]]; then
@@ -876,22 +787,15 @@ if [[ "$install_rc" -ne 0 ]]; then
     deploy_fail "$install_rc" "${fail_lines[@]}"
 fi
 
-# install.sh returned success, but a production daemon may have been
-# collaterally OOM-killed mid-install (report_oom_collateral already printed
-# a loud per-unit ✗ warning above). We continue through the end-state
-# checks so the transcript includes manifest/management/doctor evidence,
-# but a production-daemon OOM is not merge-quality deploy hygiene: the
-# final verification block below fails after all evidence has been surfaced.
+# The deploy fails for this at the end, after all the evidence is printed.
 if [[ "$OOM_PRODUCTION_HIT" == "1" ]]; then
     echo "  ⚠ a live production daemon was OOM-killed during install (above)." >&2
     echo "    Continuing through end-state checks so the failure has complete" >&2
     echo "    evidence, then the deploy verification will fail." >&2
 fi
 
-# Ordinary deploys keep the cautious no-surprise posture: read and print
-# install.sh's reboot-required marker (memory-cgroup/zram migrations that
-# only take effect after a reboot, #2110), but never reboot on our own —
-# only scripts/onboard.sh's first-run path does that.
+# Never reboot from here: only the first run of scripts/onboard.sh does. The marker names what needs a
+# reboot (the memory cgroup, zram; #2110).
 REBOOT_MARKER="$(ssh_remote 'cat /run/jasper-install/reboot_required 2>/dev/null' 2>/dev/null | tr -d '\r' || true)"
 if [[ -n "$REBOOT_MARKER" ]]; then
     echo "==> reboot required (not applied by this deploy): ${REBOOT_MARKER}"
@@ -920,11 +824,8 @@ else
     verify_surface /system/data.json
 fi
 
-# The HTML shell, unlike /system/data.json, carries the immutable CSS cache
-# key. A wizard activated during install can otherwise look healthy while
-# still advertising the prior build's stylesheet. Pin the browser-visible
-# surface to the exact verified build we just installed. Retries cover the
-# socket-activated wizard's cold start.
+# The HTML page carries the stylesheet's cache key, which /system/data.json does not: it must be that
+# of this build. The retries cover a cold start of the wizard.
 echo "==> Verifying Status asset version (${SHA}${DIRTY})"
 asset_probe="for attempt in 1 2 3 4 5; do \
 curl -fsS -m 4 \

@@ -10,20 +10,13 @@ install_management_static_assets() {
     local index_src="$1"
     local app_css_ver
 
-    # Static landing page served at /. Plain HTML, no daemon — nginx
-    # reads it directly via the `location = /` block in jasper.conf.
-    # Updates require an `nginx -s reload` (handled by the caller)
-    # but no service restart.
     install -d -m 0755 /usr/share/jasper-web
     install -m 0644 "${index_src}" /usr/share/jasper-web/index.html
-    # Resolve the cache-bust SHA directly (deploy env, then the checkout, then
-    # the prior manifest) rather than reading build.txt: the manifest is written
-    # LAST, as the verified-install marker, so it still holds the PRIOR SHA at
-    # this point in the run. resolve_build_sha_short returns the same value the
-    # manifest will record, so the cache key matches the installed build.
+    # Not from build.txt: the manifest is written LAST, so it still holds the SHA of
+    # the previous install.
     app_css_ver="$(resolve_build_sha_short)"
     [[ -n "${app_css_ver}" && "${app_css_ver}" != "unknown" ]] || app_css_ver="dev"
-    # The profile marker the renderer needs was persisted earlier in this run.
+    # The renderer reads the profile marker, which this run already wrote.
     if ! PYTHONPATH="${REPO_DIR}" python3 -m jasper.web.landing \
             /usr/share/jasper-web/index.html \
             --app-css-version "${app_css_ver}" \
@@ -32,30 +25,20 @@ install_management_static_assets() {
         return 1
     fi
     echo "  landing page + /sound/ and /assistant/ hubs: rendered (capabilities, icon sprite)"
-    # All /assets/ content (app.css, fonts, per-page CSS + ES modules) +
-    # the .install-manifest the doctor verifies — see
-    # deploy/lib/install/web-assets.sh for the copy shape and the
-    # manifest contract.
     install_web_assets
 }
 
 tune_nginx_worker_processes() {
-    # `worker_processes auto` starts one CPU-pinned worker per core to serve a
-    # loopback-only management proxy: four workers, ~14 MB Pss on a Pi 5 and
-    # three extra core-pinned processes on a realtime audio box. One is enough.
+    # `auto` starts one worker per core for a loopback-only management proxy: ~14 MB
+    # Pss on a Pi 5. One is enough.
     #
-    # This rewrites the packaged nginx.conf rather than dropping a file into
-    # /etc/nginx/modules-enabled/, which nginx does include at main context:
-    # worker_processes is a main-context directive and nginx rejects a second
-    # copy with "is duplicate", which would fail the `nginx -t` gate on every
-    # install. The cost of that choice is that nginx.conf is an nginx-common
-    # dpkg conffile, so a later package upgrade reports it as locally modified
-    # and keeps this copy. To undo on a box that already ran this, put
-    # `worker_processes auto;` back in /etc/nginx/nginx.conf — dropping the
-    # call here does not revert an installed box.
+    # Rewritten in nginx.conf, not in a file under modules-enabled/: nginx rejects a
+    # second main-context worker_processes as a duplicate, and `nginx -t` would then
+    # fail each install. nginx.conf is a dpkg conffile, so a package upgrade reports it
+    # as changed and keeps this copy. To undo, put `worker_processes auto;` back by
+    # hand.
     #
-    # Worker count is a comfort optimisation, so every failure path below
-    # leaves the packaged value in place instead of failing the deploy.
+    # Every failure below leaves the packaged value and does not fail the deploy.
     local main="${JTS_NGINX_MAIN_CONF:-/etc/nginx/nginx.conf}"
     if [[ ! -f "${main}" ]]; then
         echo "  ${main} not present; skipping nginx worker tuning."
@@ -89,16 +72,13 @@ tune_nginx_worker_processes() {
 }
 
 install_nginx_site_conf() {
-    # <site conf source> <nginx config root>. The site conf is a listener
-    # shell; its routes live in deploy/nginx/ and go to ${root}/snippets/,
-    # which it includes by absolute path, so both profiles share one body.
-    # A conf in sites-enabled is on disk at once and the next nginx restart
-    # loads it (Restart=always, see nginx.service.d/jts-recovery.conf), so
-    # what `nginx -t` rejects is put back — site conf and every snippet —
-    # from a fixed-name snapshot dir outside sites-enabled, which nginx.conf
-    # includes unfiltered. Snippet basenames are unique, so the flat snapshot
-    # is unambiguous. Drop this guard once the conf ships from a package that
-    # tests before enabling.
+    # <site conf source> <nginx config root>. The site conf holds the listener and
+    # includes its routes from ${root}/snippets/ by absolute path.
+    #
+    # A conf in sites-enabled is on disk at once, and the next nginx restart loads it
+    # (Restart=always), so what `nginx -t` rejects is put back, with each snippet, from a
+    # snapshot directory outside sites-enabled: nginx.conf includes that one without a
+    # filter. Remove this guard when the conf comes from a package that tests first.
     local src="${1}" root="${2}" prev="${2}/.jasper-site-prev" rel="" snip=""
     local site="sites-enabled/jasper.conf"
     local -a snips=("${REPO_DIR}"/deploy/nginx/*.conf)
@@ -139,9 +119,6 @@ install_nginx_site_conf() {
 NGINX_PUBLIC_SURFACE="http://<host>/{,sources/,sound/,assistant/,system/} are live"
 
 install_nginx_site() {
-    # Standalone plain-HTTP nginx site. Spotify's HTTPS redirect requirement
-    # is met by the GitHub Pages bounce; Google rejects mDNS redirect URIs, so
-    # its bounce returns to /google/callback over HTTP too.
     install_management_static_assets "${REPO_DIR}/deploy/index.html"
     tune_nginx_worker_processes
     install_nginx_site_conf "${REPO_DIR}/deploy/nginx-jasper.conf" /etc/nginx
@@ -149,10 +126,6 @@ install_nginx_site() {
 }
 
 install_streambox_nginx_site() {
-    # Streambox uses the normal JTS landing page with capability-gated cards,
-    # plus an nginx route set limited to local sources, DSP, grouping, and
-    # system health. That keeps the frontend shared while omitting voice/wake
-    # surfaces whose daemons are intentionally absent from this profile.
     install_management_static_assets "${REPO_DIR}/deploy/index.html"
     tune_nginx_worker_processes
     install_nginx_site_conf "${REPO_DIR}/deploy/nginx-jasper-streambox.conf" /etc/nginx
@@ -160,14 +133,9 @@ install_streambox_nginx_site() {
 }
 
 install_jasper_control_polkit() {
-    # The polkit grant for the non-root jasper-control user.
-    # Without it, every systemctl/reboot/poweroff jasper-control runs (the
-    # in-process restart broker + the system/shairport/grouping supervisors +
-    # the /system buttons) is DENIED with "Interactive authentication required"
-    # — silently breaking the recovery paths. polkitd monitors
-    # /etc/polkit-1/rules.d and auto-reloads on change, so no reload/restart is
-    # needed (a daemon-reload is for systemd units, not polkit). See
-    # deploy/polkit/49-jasper-control.rules.
+    # Without this grant each systemctl, reboot and poweroff of the non-root
+    # jasper-control is DENIED with "Interactive authentication required", and the
+    # recovery paths break without a sign. polkitd reloads its rules by itself.
     install -d -m 0755 /etc/polkit-1/rules.d
     install -m 0644 \
         "${REPO_DIR}/deploy/polkit/49-jasper-control.rules" \
@@ -176,13 +144,9 @@ install_jasper_control_polkit() {
 }
 
 install_jasper_web_polkit() {
-    # The polkit grant for the non-root jasper-web user. The
-    # /wifi/ wizard drives NetworkManager (scan / connect / forget / radio /
-    # PSK re-read); NM's implicit defaults DENY a sessionless daemon for every
-    # one of those, so without this rule a non-root jasper-web cannot manage
-    # Wi-Fi — the worst-case brick for a headless, often Ethernet-less speaker.
-    # polkitd monitors /etc/polkit-1/rules.d and auto-reloads (no restart). See
-    # deploy/polkit/49-jasper-web.rules.
+    # NetworkManager's implicit defaults DENY a sessionless daemon to scan, connect,
+    # forget, switch the radio and read a PSK again. Without this grant /wifi/ cannot
+    # repair a headless speaker, which often has no Ethernet.
     install -d -m 0755 /etc/polkit-1/rules.d
     install -m 0644 \
         "${REPO_DIR}/deploy/polkit/49-jasper-web.rules" \
@@ -191,20 +155,11 @@ install_jasper_web_polkit() {
 }
 
 widen_jasper_web_writable_dirs() {
-    # The non-root jasper-web user atomically replaces files in
-    # two root-owned dirs: /etc/bluetooth/main.conf (BlueZ name persistence
-    # across a bluetooth.service restart — the /speaker rename) and generated
-    # CamillaDSP sound profiles under /var/lib/camilladsp/configs (the /sound/
-    # EQ editor). os.replace() needs WRITE on the *directory*, so make both
-    # root:jasper 2775 (setgid → new files inherit group jasper). Mirrors
-    # install_avahi_jasper_control's /etc/avahi/services widening. The
-    # ordinary sound-profile files inside keep their own owners (root reads/writes
-    # them fine; the group-writable dir is what lets the dropped daemon swap them
-    # atomically). Every generated YAML is also read by jasper-control /state or
-    # jasper-web, so repair stale root:root 0600 files from earlier builds to
-    # root:jasper 0640. The shared DSP-apply lock is written by root CLIs and
-    # non-root web flows, so it must be group-writable.
-    # Idempotent.
+    # jasper-web replaces files in both directories, and os.replace() needs WRITE on the
+    # DIRECTORY: main.conf for the BlueZ name (/speaker/) and the CamillaDSP profiles of
+    # /sound/. setgid: new files inherit group jasper. jasper-control reads the YAML too,
+    # so a root:root 0600 file is repaired to 0640. Root CLIs and web flows share the
+    # DSP-apply lock.
     if [[ -d /etc/bluetooth ]]; then
         chgrp jasper /etc/bluetooth 2>/dev/null || true
         chmod 2775 /etc/bluetooth 2>/dev/null || true
@@ -215,11 +170,8 @@ widen_jasper_web_writable_dirs() {
     chmod 0660 /var/lib/camilladsp/configs/.dsp_apply.lock 2>/dev/null || true
     find /var/lib/camilladsp/configs -maxdepth 1 -type f -name '*.yml' \
         -exec chgrp jasper {} + -exec chmod 0640 {} + 2>/dev/null || true
-    # The Layer-A SSOT (active_speaker_baseline_profile.json) and the Active
-    # run-record locks + records are NOT healed here: a path-following
-    # chgrp/chmod under a group-writable /var/lib/jasper is a local priv-esc
-    # (a group member can pre-create the name as a symlink onto a root file).
-    # heal_shared_state_modes (deploy/lib/install/state-and-secrets.sh) owns
-    # them and pins each inode with O_NOFOLLOW+fstat before touching it.
+    # NOT here: files under the group-writable /var/lib/jasper. A chgrp or chmod that
+    # follows a path there is a local privilege escalation, because a group member can put
+    # a symlink onto a root file. heal_shared_state_modes pins each inode first.
     echo "  Widened /etc/bluetooth + /var/lib/camilladsp/configs to root:jasper 2775 (jasper-web writes)"
 }

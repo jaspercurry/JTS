@@ -73,8 +73,6 @@ echo "→ Collecting XVF interrogation from $HOST"
 echo "  (~60-90 s — param sweep + 5 s × 2 audio captures)"
 echo
 
-# The entire diagnostic runs as one heredoc on the Pi, as root.
-# Output is captured here and parsed for iSerial → filename.
 REMOTE_OUTPUT="$(ssh "pi@$HOST" 'sudo bash -s' <<'REMOTE'
 set +e  # diagnostics: keep going on individual failures
 
@@ -353,7 +351,6 @@ echo "===== XVF-INTERROGATE END ====="
 REMOTE
 )"
 
-# Parse out the iSerial for the output filename
 SERIAL=$(echo "$REMOTE_OUTPUT" | grep -m1 '^chip_iserial=' | cut -d= -f2 | tr -d ' \r')
 [ -z "$SERIAL" ] && SERIAL=unknown
 
@@ -385,8 +382,7 @@ echo "  chip iSerial: $SERIAL"
     echo -n "  USB speed: "
     grep -m1 'Bus.*001a' "$OUT" >/dev/null 2>&1 && sed -n '/----- 2b/,/^----- 3/p' "$OUT" | grep -m1 -oE '[0-9]+M' || true
     echo -n "  ALSA stream0 capture channels: "
-    # stream0 has Playback then Capture, each with their own Channels:
-    # line; we want the Capture one. Pin to the Capture: section.
+    # stream0 has a Playback and a Capture section, each with a Channels: line.
     sed -n '/----- 3c/,/----- 3d/p' "$OUT" \
         | awk '/^Capture:/{cap=1} cap && /Channels:/{print; exit}' \
         | tr -s ' '

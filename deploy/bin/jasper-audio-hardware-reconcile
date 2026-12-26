@@ -4,13 +4,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# The shell front of the output-hardware reconciler. The pass itself is
-# jasper.audio_hardware.reconcile; what stays here is what must not start an
-# interpreter or must run before one can:
+# The shell front of jasper.audio_hardware.reconcile. Here is only what must not start an
+# interpreter, or must run before one can:
 #
-#   --changed   the unit's ExecCondition= (ADR-0226 rule 2 forbids an
-#               interpreter there), plus the stamp it compares against.
-#   PYTHONPATH  the mid-install pin below.
+#   --changed   the unit's ExecCondition= (ADR-0226 rule 2: no interpreter there), and its
+#               stamp.
+#   PYTHONPATH  the pin below for a run in the middle of an install.
 
 set -euo pipefail
 
@@ -20,13 +19,10 @@ if [[ -x /opt/jasper/.venv/bin/python ]]; then
     DEFAULT_OUTPUT_HARDWARE_PYTHON="/opt/jasper/.venv/bin/python"
 fi
 OUTPUT_HARDWARE_PYTHON="${JASPER_OUTPUT_HARDWARE_PYTHON:-$DEFAULT_OUTPUT_HARDWARE_PYTHON}"
-# install.sh runs THIS script from the rsynced checkout (install_alsa's
-# --print-env) BEFORE install_jasper refreshes /opt/jasper/.venv, so the venv
-# interpreter would answer a new shell with the PREVIOUS build's reconciler --
-# missing keys read as empty and the pass mis-classifies. A checkout that
-# carries the package pins the spawn below to its own tree; the installed copy
-# (/usr/local/sbin) has no such sibling and keeps the venv's own package.
-# Removal condition: install.sh runs install_jasper before install_alsa.
+# install.sh runs THIS script from the checkout (install_alsa's --print-env) BEFORE
+# install_jasper refreshes the venv, so the venv would answer with the PREVIOUS build's
+# reconciler. A checkout that carries the package pins its own tree; the installed copy has no
+# such sibling. Remove this when install.sh runs install_jasper before install_alsa.
 OUTPUT_HARDWARE_PYTHONPATH=""
 if [[ -f "${SCRIPT_DIR}/../../jasper/audio_hardware/reconcile.py" ]]; then
     OUTPUT_HARDWARE_PYTHONPATH="$(cd "${SCRIPT_DIR}/../.." && pwd)"
@@ -35,8 +31,7 @@ if [[ -n "$OUTPUT_HARDWARE_PYTHONPATH" ]]; then
     export PYTHONPATH="${OUTPUT_HARDWARE_PYTHONPATH}${PYTHONPATH:+:$PYTHONPATH}"
 fi
 OUTPUT_HARDWARE_STATE_PATH="${JASPER_OUTPUT_HARDWARE_STATE_PATH:-/run/jasper-output-hardware/output_hardware.json}"
-# In the tmpfs directory OUTPUT_HARDWARE_STATE_PATH lives in, so a reboot always
-# clears it and the first pass after boot is a full one.
+# In tmpfs, so that the first pass after a boot is a full one.
 RECONCILE_STAMP_PATH="${OUTPUT_HARDWARE_STATE_PATH%/*}/reconcile.stamp"
 RECONCILE_INPUTS_PATH="${OUTPUT_HARDWARE_STATE_PATH%/*}/reconcile.inputs"
 RECONCILE_DEGRADED_MARKER="${OUTPUT_HARDWARE_STATE_PATH%/*}/reconcile.degraded"
@@ -69,8 +64,7 @@ retry_outputd_after_repair() {
     log_event "outputd_retry" "result=requested"
 }
 
-# The hermetic tests run this script on the developer laptop, where macOS
-# ships shasum and no sha256sum.
+# The tests run this on macOS, which has shasum and no sha256sum.
 reconcile_sha256() {
     if command -v sha256sum >/dev/null 2>&1; then
         sha256sum
@@ -79,11 +73,10 @@ reconcile_sha256() {
     fi | cut -d ' ' -f 1
 }
 
-# The Python pass owns resolved paths; environment keys make an override change
-# invalidate its old list. No source/eval: the list carries only tagged paths.
-# Content, not mtime: several inputs and Camilla's lock are touched every pass.
-# Directories contribute one level of names and regular-file contents, never a
-# recursive sysfs walk. Missing or malformed lists always request another pass.
+# The Python pass owns the list of paths; the environment keys in it make an override
+# invalidate an old list. No source or eval. Content, not mtime: each pass touches several
+# inputs. A directory gives one level of names and file contents, never a recursive sysfs walk.
+# A missing or malformed list asks for another pass.
 reconcile_path_bytes() {
     local filter="$1" header kind key path entry observed=0 inputs=0
     IFS= read -r header || return 1
@@ -134,9 +127,8 @@ log_event() {
     echo "event=audio_hardware_reconcile.${name} pass_reason=${REASON} $*" >&2
 }
 
-# Fingerprinted AFTER the pass's own writes, so the next call over an untouched
-# box hashes equal and skips. Never fails the pass. Deleting this file forces a
-# full pass.
+# Taken AFTER the pass's own writes, so that the next call on an untouched box is equal. Delete
+# the file to force a full pass.
 write_reconcile_stamp() {
     local fingerprint=""
     [[ -d "${RECONCILE_STAMP_PATH%/*}" ]] || return 0
@@ -144,15 +136,14 @@ write_reconcile_stamp() {
         log_event "stamp_skipped" "reason=probe_unavailable"
         return 0
     fi
-    # A first pass publishes its list but has no prior hardware snapshot. A
-    # changed path layout also needs one full pass with the new observed paths.
+    # A first pass has no earlier snapshot, and a changed list needs one full pass with the new
+    # paths.
     if [[ -z "$OBSERVED_AT_PASS_START" || "$INPUTS_AT_PASS_START" != "$(cat -- "$RECONCILE_INPUTS_PATH" 2>/dev/null)" ]]; then
         log_event "stamp_skipped" "reason=inputs_changed"
         return 0
     fi
-    # A card that appeared or vanished mid-pass was not reconciled by this pass,
-    # and no second pass is queued for it: udev's start merges into this
-    # already-activating oneshot. Stamping would make that staleness stick.
+    # A card came or went during the pass, and no second pass is queued: udev's start merges
+    # into this running oneshot. A stamp would make that state stick.
     if [[ "$(reconcile_observed_digest 2>/dev/null)" != "$OBSERVED_AT_PASS_START" ]]; then
         log_event "stamp_skipped" "reason=hardware_moved_mid_pass"
         return 0
@@ -163,9 +154,7 @@ write_reconcile_stamp() {
     return 0
 }
 
-# Flag names only, and no interpreter: this is also what an argument error
-# prints, which must stay readable on a box whose interpreter cannot start.
-# --changed gets the prose because only --changed is this script's.
+# No interpreter: an argument error must be readable on a box whose interpreter cannot start.
 usage() {
     cat <<'EOF'
 Usage: jasper-audio-hardware-reconcile [--reason TEXT] [--print-env] [--changed]
@@ -176,12 +165,9 @@ Usage: jasper-audio-hardware-reconcile [--reason TEXT] [--print-env] [--changed]
 EOF
 }
 
-# What --print-env answers with when the pass could not be reached AT ALL.
-# install.sh evals this output and reads every key under `set -u`
-# (select_audio_hardware_roles in deploy/lib/install/alsa.sh), so empty stdout
-# aborts an install instead of degrading it; the shell reconciler this replaced
-# answered exactly these values with rc 0. Pinned equal to the no-DAC row of
-# the --print-env golden.
+# For a pass that could not start AT ALL: install.sh evals this output under `set -u`
+# (select_audio_hardware_roles), so empty stdout would abort the install. Equal to the no-DAC
+# row of the --print-env golden.
 print_env_defaults() {
     cat <<'EOF'
 DONGLE_CARD=A
@@ -192,17 +178,13 @@ OUTPUT_DAC_RECOGNIZED=0
 EOF
 }
 
-# The mapped exit code systemd expects for each signal, wherever this script is
-# when it arrives. Installed BEFORE the --changed predicate below because that
-# verb runs as an ExecCondition=, where a death by signal fails the unit while
-# any exit in 1..254 only skips it. The pass names the signal on its own
-# terminal event.
+# --changed runs as an ExecCondition=, where a death by signal fails the unit and an exit in
+# 1..254 only skips it.
 trap 'exit 143' TERM
 trap 'exit 129' HUP
 trap 'exit 130' INT
 
-# Scan for the verbs this shell owns; every argument is forwarded verbatim, so
-# the Python parser stays the one that rejects an unknown one.
+# Every argument also goes to the Python parser as it is.
 args=("$@")
 index=0
 while (( index < $# )); do
@@ -221,16 +203,13 @@ while (( index < $# )); do
         --changed) CHECK_CHANGED=1 ;;
         -h|--help)
             usage
-            # The pass owns its own half of the help rather than keeping a
-            # second copy here; an interpreter that cannot start must not turn
-            # reading usage into a nonzero exit.
+            # An interpreter that cannot start must not make --help fail.
             "$OUTPUT_HARDWARE_PYTHON" -m jasper.audio_hardware.reconcile --help \
                 || true
             exit 0
             ;;
         *)
-            # --changed exits before the Python parser would see this, so the
-            # rejection has to happen here or a typo becomes a silent full pass.
+            # --changed exits before the Python parser sees this.
             echo "unknown argument: ${args[index]}" >&2
             usage >&2
             exit 2
@@ -239,19 +218,14 @@ while (( index < $# )); do
     index=$((index + 1))
 done
 
-# systemd ExecCondition semantics are inverted from a plain predicate: exit 0
-# runs ExecStart, exit 1..254 skips the unit WITHOUT marking it failed, and 255
-# or a signal fails it. So this exits 0 for "changed, run the pass". Every
-# unexpected outcome exits 0 too: the pass is idempotent, so one needless run
-# costs seconds while one wrongly skipped run leaves the output path stale.
-# REASON is not an input.
+# ExecCondition=: exit 0 runs ExecStart=, exit 1..254 skips it without a failure. Each
+# unexpected outcome exits 0 too: a needless pass costs seconds, a wrongly skipped one leaves
+# the output path stale. REASON is not an input.
 if [[ "$CHECK_CHANGED" == "1" ]]; then
     if [[ -e "$RECONCILE_DEGRADED_MARKER" ]]; then
-        # write_reconcile_stamp returns early while this marker exists, so an
-        # old stamp from before the outage still matches an unchanged
-        # fingerprint -- without this, the doctor's remedy (`systemctl start
-        # jasper-audio-hardware-reconcile`) would be skipped instead of
-        # re-running the pass.
+        # write_reconcile_stamp does nothing while this marker exists, so an old stamp can still
+        # match. Without this, the doctor's remedy (`systemctl start
+        # jasper-audio-hardware-reconcile`) would be skipped.
         log_event "changed" "reason=degraded_marker_present"
         exit 0
     fi
@@ -282,10 +256,9 @@ if [[ "$PRINT_ENV" == "1" ]]; then
     fi
     case "$print_env_rc" in
         126|127)
-            # The interpreter is not there or not executable -- the one outcome
-            # that says nothing about the hardware. Every other code is the
-            # pass's own verdict (66 = unreadable render library) and
-            # propagates with no payload, the way a broken install must.
+            # The interpreter is not there or not executable, which says nothing about the
+            # hardware. Every other code is the pass's own verdict (66 = unreadable render
+            # library) and goes out without a payload.
             log_event "state_observed_failed" "path=${OUTPUT_HARDWARE_STATE_PATH}"
             print_env_defaults
             exit 0
@@ -294,10 +267,8 @@ if [[ "$PRINT_ENV" == "1" ]]; then
     exit "$print_env_rc"
 fi
 
-# From here the pass mutates, so no stamp may stand until one completes. An
-# abort in the window before the first state write (an OOM kill, TimeoutStartSec)
-# would otherwise leave a predecessor's stamp valid and the retry would be
-# condition-skipped and report success.
+# From here the pass mutates, so no stamp may stand until one completes: after an abort (an OOM
+# kill, TimeoutStartSec) an old stamp would make the retry skip and report success.
 OUTPUTD_PARK_AT_PASS_START="$(outputd_park_identity)" || OUTPUTD_PARK_AT_PASS_START=""
 INPUTS_AT_PASS_START="$(cat -- "$RECONCILE_INPUTS_PATH" 2>/dev/null)" || INPUTS_AT_PASS_START=""
 OBSERVED_AT_PASS_START="$(reconcile_observed_digest 2>/dev/null)" || OBSERVED_AT_PASS_START=""

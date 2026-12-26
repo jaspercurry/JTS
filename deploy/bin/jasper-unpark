@@ -4,21 +4,16 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# Retire a resilience park record. Usage:
+# Retires a park record (ADR-0409). Usage:
 #
 #   jasper-unpark <park-record-path> <event-name>
 #
-# Retires jasper-outputd-failure-reconcile's /run park record (ADR-0409);
-# jasper-outputd.service calls this from ExecStartPost= after READY. A repair
-# owner may also retire the record to admit one deliberate retry; unparked_at
-# means the admission park ended, not that the later start reached READY.
+# jasper-outputd.service calls this after READY. A repair owner can also call it to allow one
+# more try, so `unparked_at` does not mean that a later start reached READY.
 #
-# Before removing the record, its fields plus `unparked_at` are copied to a
-# `.last` sibling so a reader can answer "was this parked, and for how long"
-# after the park record itself is gone (R15, #4416). Usage errors (a missing
-# argument) exit 1 so a wiring mistake is visible in the journal; every
-# runtime path below exits 0, so a write/copy failure never turns the parked
-# unit's own start into a failure.
+# The fields and `unparked_at` go to a `.last` sibling first, so that a reader still knows
+# whether and how long this was parked. A missing argument exits 1; every runtime path exits
+# 0, so that a failed write never fails the start of the unit.
 
 set -uo pipefail
 

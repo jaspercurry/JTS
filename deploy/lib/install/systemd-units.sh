@@ -388,8 +388,8 @@ enable_usbgadget() {
     systemctl enable jasper-usbnet-dhcp.service >/dev/null 2>&1 || true
 
     # Writes nothing when the live gadget already has the wanted functions, so a
-    # deploy over USB keeps its link. A failed converge can leave UAC2
-    # advertised with no consumer, so it stops the install.
+    # deploy over USB keeps its link. A failed converge can leave a stale
+    # descriptor advertised, so it stops the install.
     "${JASPER_USBGADGET_CONVERGE:-/usr/local/sbin/jasper-usbgadget-converge}" install || {
         echo "  ERROR: jasper-usbgadget did not converge to the desired composition; refusing to continue with possibly stale UAC2 advertised. Check 'journalctl -u jasper-usbgadget'" >&2
         return 1
@@ -813,8 +813,8 @@ _start_core_graph_units() {
         JASPER_CORE_GRAPH_TAIL_DEGRADED=1
     }
     systemctl restart jasper-fanin.service 2>/dev/null || true
-    # Loud but not fatal: the web page, the certificates and the doctor are how a
-    # person recovers, and a loaded 1 GB Pi can miss the 3 s STATUS probe.
+    # Loud but not fatal: the web page and the doctor are how a person recovers,
+    # and a loaded 1 GB Pi can miss the 3 s STATUS probe.
     require_outputd_ready || {
         echo "  WARN: jasper-outputd is not ready (see the STATUS-probe error above). Voice TTS may be silent until outputd recovers; check http://${JASPER_HOSTNAME:-jts.local}/system/ and 'journalctl -u jasper-outputd'. Continuing install so the web UI and doctor remain available."
         JASPER_CORE_GRAPH_TAIL_DEGRADED=1
@@ -827,8 +827,8 @@ _start_core_graph_units() {
 
 reconcile_aec_state() {
     ensure_state_dir
-    # Off until the household chooses on /wake: USB Audio Input alone must not
-    # export room audio.
+    # Off until the household chooses on /assistant/wake/: USB Audio Input alone
+    # must not export room audio.
     jasper_env_file_seed_absent "${STATE_DIR}/usb_mic.env" 0644 0770 \
         JASPER_USB_MIC=disabled JASPER_USB_MIC_LEG=primary
     local aec_bridge_marker="/run/jasper-aec-reconcile/aec-bridge-ready"

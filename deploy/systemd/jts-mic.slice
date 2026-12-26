@@ -1,8 +1,5 @@
-# /etc/systemd/system/jts-mic.slice
-#
-# Separate from jts-audio.slice because a swapped-out page's decompression
-# jitter here delays wake-word detection (missed wakes) rather than causing
-# an audible glitch — see jts-audio.slice for the MemorySwapMax=0 rationale.
+# Apart from jts-audio.slice, because jitter from a swapped-out page delays wake-word
+# detection here and causes no audible fault. See that file for MemorySwapMax=0.
 
 [Unit]
 Description=JTS mic path (AEC bridge + future mic processing) — pages never swap to zram

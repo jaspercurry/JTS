@@ -1,11 +1,8 @@
 [Unit]
 Description=Jasper external control surface (HTTP API for accessories / automation)
 After=jasper-camilla.service network-online.target
-# Wants= (not Requires=) so a camilla restart blip doesn't cascade-stop
-# the control daemon. Volume dispatch goes through best_effort=True
-# camilla calls — a write that hits the 2 s restart window logs a
-# warning and is dropped, but the remote keeps responding and the next
-# write lands. After= still orders us behind camilla on cold boot.
+# Wants=, not Requires=: a restart of camilla must not stop this daemon. A volume
+# write that hits the 2 s restart window is logged and dropped.
 Wants=network-online.target jasper-camilla.service jasper-identity-reconcile.service
 
 # A spent burst ends in `failed`; the box does not reboot. jasper-recover's
@@ -15,85 +12,42 @@ StartLimitBurst=20
 StartLimitAction=none
 
 [Service]
-# `Type=notify` + `WatchdogSec` mirror jasper-voice: the daemon sends
-# READY=1 at startup and `WATCHDOG=1` only while the HTTP accept loop is
-# actually spinning (ControlHTTPServer.service_actions bumps the progress
-# sentinel in jasper/platform/watchdog.py from inside serve_forever's poll
-# loop). Restart=on-failure below also covers watchdog expiry.
+# WATCHDOG=1 is sent only while the HTTP accept loop spins
+# (ControlHTTPServer.service_actions). Restart=on-failure covers its expiry.
 Type=notify
 WatchdogSec=30s
-# Stop grace period: teardown is bounded (peering join up to 5 s, plus
-# serve/broker poll and heartbeat join adding ~2 s) to ≈7 s worst case;
-# 10 s gives margin, so a shutdown past it is wedged, not slow — SIGKILL
-# rather than blocking the reboot/restart it's often stopped for.
+# Teardown takes about 7 s at worst (peering join up to 5 s, about 2 s for the
+# serve and broker polls and the heartbeat join). Longer is wedged, not slow.
 TimeoutStopSec=10s
 EnvironmentFile=/etc/jasper/jasper.env
 EnvironmentFile=-/var/lib/jasper/speaker_name.env
-# Spotify creds live in /var/lib/jasper-intsecrets/spotify_credentials.env (written
-# by the web wizard at f1c7dee). jasper-voice / jasper-web already
-# load it; jasper-control needs it too so /transport/toggle's
-# title-match path can build a Spotify Web API router. Without these
-# creds the router is None and the dispatcher falls straight through
-# to the DACP precheck — which on iOS 17+ AirPlay 2 returns false,
-# producing a 502 "doesn't accept remote control" on every remote click.
-# Leading `-` makes systemd skip if the file's missing (fresh install).
+# For the Spotify Web API router, through which /transport/toggle and the volume
+# path reach Spotify.
 EnvironmentFile=-/var/lib/jasper-intsecrets/spotify_credentials.env
-# Voice provider selection written by the wizard at http://jts.local/assistant/voice/.
-# Same precedence rule as jasper-voice's unit file: later EnvironmentFile=
-# wins, so the wizard-written file overrides any JASPER_VOICE_PROVIDER
-# default in jasper.env. The /system dashboard reads this when rendering
-# the "Voice provider" row — without the overlay the dashboard shows
-# whatever jasper.env defaulted to, which goes stale the moment the user
-# flips providers in the wizard.
+# After jasper.env, so that the /system dashboard shows the provider that the
+# household chose and not the default.
 EnvironmentFile=-/var/lib/jasper/voice_provider.env
-# Peering (multi-device wake arbitration). Off by default; the user
-# enables it on /sound/pair/. When on, jasper-control hosts
-# the peering daemon: mDNS browse, multicast UDP, UDS to voice. When
-# off, no peering code runs and the Pi is invisible to siblings.
+# With JASPER_PEERING on, this daemon hosts the peering: mDNS browse, multicast
+# UDP, and the UDS that jasper-voice uses.
 EnvironmentFile=-/var/lib/jasper/peering.env
 ExecStart=/opt/jasper/.venv/bin/jasper-control
 Restart=on-failure
 RestartSec=5
 
-# jasper-control runs as a dedicated non-root
-# service user in the shared `jasper` group. The group is the cross-daemon
-# access boundary: (1) /run/jasper-control is jasper-control:jasper 0750 and the
-# broker socket is 0660 group jasper, so the non-root jasper-mux/-web reach the
-# restart broker; and (2) the shared state it writes (speaker_volume.json) lands
-# in group `jasper` so jasper-voice/-mux can read it.
+# The `jasper` group is the cross-daemon access boundary: jasper-mux and
+# jasper-web reach the restart broker's socket through it, and the state written
+# here lands in it. No capability is needed: polkit authorizes the systemctl and
+# reboot calls of this uid (deploy/polkit/49-jasper-control.rules).
 #
-# This drop is GATED on two hardware-validated things that ship in the SAME PR:
-#   (a) a polkit rule (deploy/polkit/49-jasper-control.rules) — system_supervisor's
-#       recovery reboot and the in-process restart broker (which shairport_supervisor's
-#       wedge restart routes through) call systemctl/reboot DIRECTLY as this
-#       uid, which polkit now mediates instead of a uid-0 bypass; and
-#   (b) group-readable config/secret env (the jasper-doctor it spawns at
-#       /system/diagnostics fresh-reads every env_load.ENV_FILES file, and
-#       /system/snapshot reads home_assistant.env). The broad file it still reads
-#       (voice_provider.env) is 0640 group jasper; HA + Spotify now come from
-#       the narrower group-`jasper-intsecrets` compartment.
-#
-# CapabilityBoundingSet= drops ALL caps (control needs none — the privileged
-# restarts go through polkit, not a capability). SystemCallFilter=@system-service
-# blocks the dangerous syscall classes; it permits fork/execve, so the
-# systemctl / busctl children it spawns exec cleanly (each with its own syscall
-# policy). ProtectKernelLogs stays OMITTED and ProtectHome stays read-only
-# (below) for those same diagnostic subprocesses.
-#
-# SupplementaryGroups=systemd-journal: the AirPlay health sampler reads the
-# journal — a non-root reader needs the systemd-journal group.
-# `jasper-intsecrets` grants Home Assistant reads + Spotify token-cache writes.
-# (The full jasper-doctor runs as ROOT via the jasper-doctor-json.service
-# oneshot, so it does NOT depend on systemd-journal.)
-# `video` owns /dev/vcio (0660 root:video), which `vcgencmd get_throttled` opens
+# systemd-journal: the AirPlay health sampler reads the journal.
+# jasper-intsecrets: Home Assistant reads and Spotify token-cache writes.
+# video: owns /dev/vcio (0660 root:video), which `vcgencmd get_throttled` opens
 # for the supply-voltage bits. The device takes every firmware mailbox call, so
 # the grant is wider than that one read.
-#
-# `jts-ring`: `GET /grouping` reads the shared header of
-# /dev/shm/jts-ring/grouping.ring — whether the bonded endpoint's CamillaDSP
-# still drains what snapclient writes. Neither end of that ring publishes a
-# STATUS, so an outside reader is the only way to know. The group also grants
-# ring WRITE; jasper-control opens the ring O_RDONLY only
+# jts-ring: `GET /grouping` reads the header of /dev/shm/jts-ring/grouping.ring,
+# to know whether the bonded endpoint's CamillaDSP still drains what snapclient
+# writes; neither end of that ring has a STATUS. The group also grants ring
+# WRITE, so the ring is opened O_RDONLY only
 # (jasper.fanin.ring_header.read_ring_header, pinned by
 # tests/test_grouping_ring_observability.py). See deploy/tmpfiles/jts-ring.conf.
 User=jasper-control
@@ -101,56 +55,27 @@ Group=jasper
 SupplementaryGroups=systemd-journal jasper-intsecrets jts-ring video
 CapabilityBoundingSet=
 SystemCallFilter=@system-service
-# UMask=0007 — speaker_volume.json (written by jasper-control AND jasper-voice)
-# and other shared /var/lib/jasper state are created group-writable (0660), not
-# 0644, so the shared `jasper` group can write them: a 0644 file is unwritable
-# by the non-owner once StateDirectory re-chowns the tree. Mirrors jasper-voice/-mux.
+# New files must be 0660: jasper-voice's restart gives /var/lib/jasper to its
+# user, and a 0644 file is then not writable from here.
 UMask=0007
 
-# The privileged restart broker binds a UNIX socket at
-# /run/jasper-control/restart.sock. RuntimeDirectory= makes systemd create
-# (and tear down) /run/jasper-control owned by jasper-control:jasper (the unit's
-# User:Group), so the broker can bind without a manual mkdir/chown. Mode 0750
-# lets the `jasper` group traverse so the non-root mux/web clients can reach
-# restart.sock (0660, group jasper).
+# For the restart broker's restart.sock (0660, group jasper). 0750 lets the group
+# traverse to it.
 RuntimeDirectory=jasper-control
 RuntimeDirectoryMode=0750
 
-# Hardening — daemon reads jasper.env, opens a localhost WebSocket to
-# CamillaDSP, binds an HTTP port, persists a handful of small state
-# files under /var/lib/jasper, and renders the peering Avahi service
-# file when wake-response peering is enabled (see ReadWritePaths below).
 ProtectSystem=strict
-# `read-only` (not `true`) keeps home directories visible to diagnostic
-# subprocesses while still blocking writes. ALSA routing now lives in
-# /etc/asound.conf, but jasper-control still shells out to operator-facing
-# tools from the /system dashboard and should not get a private, empty home.
 ProtectHome=read-only
 PrivateTmp=true
 NoNewPrivileges=true
-# jasper-control writes:
-#   - /var/lib/jasper state: wizard env files it owns (wake_model.env,
-#     debug.env), speaker_volume.json, and the system
-#     supervisor's reboot rate-limit at
-#     /var/lib/jasper/system_supervisor_reboot.json.
-#   - /var/lib/camilladsp/configs/.dsp_apply.lock: a pair-balance change on an
-#     active speaker patches its live CamillaDSP graph from this process
-#     (jasper/multiroom/runtime_balance.py), and takes the shared DSP-writer
-#     lock there (jasper/camilla/apply.py).
-#   - /var/lib/jasper-intsecrets: Spotify token refreshes from the transport /
-#     volume path and Home Assistant status reads for /system.
-#   - /etc/avahi/services/jasper-peer.service when wake-response peering
-#     is enabled so siblings can discover this speaker.
-# ProtectSystem=strict: everything outside these paths is read-only.
-# `-` on camilladsp/configs: a box whose install skipped the DSP provisioning
-# has no such directory, and an unprefixed ReadWritePaths on a missing path
-# makes systemd refuse to start the unit — the whole management plane and the
-# restart broker gone.
+# Writes: state in /var/lib/jasper; Spotify token refreshes in jasper-intsecrets;
+# jasper-peer.service in /etc/avahi/services while peering is on; and
+# camilladsp/configs/.dsp_apply.lock, the shared DSP-writer lock (a pair-balance
+# change patches the live CamillaDSP graph from this process, see
+# jasper/multiroom/runtime_balance.py).
+# `-` on camilladsp/configs: a ReadWritePaths= on a missing path makes systemd
+# refuse to start the unit, and with it go the management plane and the broker.
 ReadWritePaths=/var/lib/jasper -/var/lib/camilladsp/configs /var/lib/jasper-intsecrets /etc/avahi/services
-# ProtectKernelLogs is intentionally OMITTED: jasper-control spawns
-# jasper-doctor, whose watchdog-reset fingerprint check reads dmesg (/dev/kmsg).
-# ProtectHome stays read-only (above) for the same diagnostic-subprocess reason.
-# CapabilityBoundingSet= + SystemCallFilter= are set with the non-root user-drop above.
 ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true
@@ -160,15 +85,11 @@ LockPersonality=true
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 SystemCallArchitectures=native
 
-# OOM protection (Stage 1 of memory-resilience plan). Control is the recovery surface — if
-# this dies, the operator can't reach /system/, can't flip AEC mode,
-# can't read the dashboard. Protected at -600, slightly less than
-# voice but well above any normal process.
+# The recovery surface: without it nobody reaches /system/. Protected more than
+# jasper-voice (-500), less than the audio path.
 OOMScoreAdjust=-600
-# Task-count backstop for the LAN-facing control plane. The Python
-# server sheds excess HTTP requests in-process, but this caps runaway
-# fork/thread bugs below the system default while leaving enough room
-# for normal worker threads plus short-lived systemctl/busctl probes.
+# The server sheds excess HTTP requests itself. This caps a runaway fork or
+# thread bug, with room for worker threads and short systemctl/busctl probes.
 TasksMax=256
 
 [Install]

@@ -6,10 +6,8 @@
 
 set -euo pipefail
 
-# Resolve the script's own directory BEFORE the `cd`: `${BASH_SOURCE[0]}` is
-# caller-relative, so computing it afterwards resolves against the repo root
-# and a relative invocation from a subdirectory fails to find the sibling
-# resolver -- before the resolver's own error handling exists to say so.
+# BEFORE the `cd`: `${BASH_SOURCE[0]}` is relative to the caller, so afterwards a relative call from
+# a subdirectory would not find _test_lane.sh.
 _lane_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 cd "$(git rev-parse --show-toplevel)"
@@ -17,28 +15,19 @@ cd "$(git rev-parse --show-toplevel)"
 # shellcheck source=scripts/_test_lane.sh
 source "${_lane_dir}/_test_lane.sh"
 
-# Registered before resolve_lane_tool runs, so this is the lane's single
-# verdict point regardless of where an exit happens (issue #1850). The
-# temp-file variables are initialized empty (not left unset) so cleanup is
-# safe under `set -u` even if the trap fires before their mktemp lines run.
+# Registered before resolve_lane_tool runs, so that every exit gives one verdict (#1850). The names
+# are set empty, because the trap can fire under `set -u` before their mktemp lines.
 phase_tmp=""
 changed_file_tmp=""
 selected_test_tmp=""
 _lane_passed_total=0
-# Set true as the literal LAST statement of this script: the EXIT trap cannot
-# tell "finished" from "died partway" out of the pending status alone. Why not
-# -- see lane_emit_verdict, which owns that story.
+# Set true as the LAST statement: see lane_emit_verdict.
 _lane_finished=false
 cleanup() {
-  # Captured FIRST, before any other command: `$?` reflects only the most
-  # recent command, and the `rm` below would otherwise clobber it before
-  # lane_emit_verdict ever saw the real value.
+  # First, before another command replaces `$?`.
   local exit_status=$?
-  # `|| true`: cleanup is best-effort, and must never be able to stop
-  # lane_emit_verdict from running. A missing/failing `rm` (this repo's own
-  # test sandbox has no coreutils on PATH by design) would otherwise abort
-  # this function right here under `set -e`, silently swallowing the one
-  # line the #1850 fix exists to guarantee.
+  # `|| true`: under `set -e` a missing `rm` would end this function before the verdict. The test
+  # sandbox has no coreutils on PATH.
   rm -f "${phase_tmp}" "${changed_file_tmp}" "${selected_test_tmp}" 2>/dev/null || true
   lane_emit_verdict test-fast "${exit_status}"
 }
@@ -93,17 +82,11 @@ add_test_if_present() {
   fi
 }
 
-# issue #1973: deploy/index.html and other deploy/assets/* changes were
-# invisible to the changed-file mapping below, so editing the landing page
-# gave a green test-fast while its test sat red at the same tree. The list is
-# ci-classify.py's, where a guard keeps it equal to the tests that read the
-# page; guarded so a diff touching several landing paths pays for one
-# subprocess invocation.
+# The list is ci-classify.py's, where a guard keeps it equal to the tests that read the landing page
+# (#1973). One subprocess per run.
 #
-# Captured into a variable and exit-status-checked, not `done < <(...)`: a
-# `while read` loop fed by a failing process substitution can't see that
-# command's exit code, so a broken ci-classify.py could silently queue zero
-# landing tests and this lane would go green with nothing checked.
+# A checked variable, not `done < <(...)`: that loop cannot see the exit code of a failed
+# ci-classify.py, and the lane would go green with no landing test.
 _landing_tests_added=false
 add_landing_tests_if_needed() {
   if [[ "${_landing_tests_added}" == true ]]; then
@@ -141,21 +124,12 @@ add_globbed_tests() {
   [[ "${matched}" == true ]]
 }
 
-# add_tests_naming <literal-source>
-#
-# The caller picks the literal by choosing what to pass: a .py path
-# reduces to its stem (tests import these as modules), a suffixed
-# basename stays as its bare name, and a suffix-less basename names the
-# whole string given (too short/common a bare word alone -- "use" names
-# 729 of this repo's tests/test_*.py files) -- so deploy/bin/*, whose
-# tests reference the bare basename via a Path-join, passes that
-# directly. Matches fixed-string across tests/test_*.py, plus the tests
-# of any non-test tests/*.py helper (excluding conftest.py and
-# tests/__init__.py) that names it and that a test imports -- pytest only
-# collects tests/test_*.py, so a helper's own text never runs. The import
-# match is loose (a `from`/`import` line naming the module): `from
-# tests.x import`, `import tests.x`, `from .x import`, `from tests
-# import x`. Returns whether anything matched.
+# add_tests_naming <path-or-name>
+# Selects the tests that contain a fixed string: the stem of a .py path (tests import these), the
+# bare name of a file with another suffix, and the argument as it is when it has no suffix (a bare
+# word such as "use" is in most test files). It also searches the helpers tests/*.py and then selects
+# the tests that import a match, because pytest collects only tests/test_*.py. Returns whether
+# anything matched.
 add_tests_naming() {
   local changed="$1"
   local base="${changed##*/}"
@@ -191,13 +165,9 @@ add_tests_naming() {
 }
 
 # add_tests_importing <module-stem>
-#
-# Selects the tests that import the module by name, indented lazy imports
-# included. Deliberately narrower than add_tests_naming's fixed-string
-# scan, which is unusable here: a bare module stem is a common English
-# word, so "config" names 397 of this repo's tests/test_*.py files and
-# "nav" 198 -- an import is an unambiguous dependency, a word inside a
-# docstring is not. Returns whether anything matched.
+# Selects the tests that import the module, lazy imports included. Not the fixed-string search of
+# add_tests_naming: a stem such as "config" or "nav" is a common word, in hundreds of test files.
+# Returns whether anything matched.
 add_tests_importing() {
   local module="$1"
   local matched=false
@@ -217,38 +187,27 @@ while IFS= read -r changed; do
       add_test_if_present "${changed}"
       ;;
     tests/voice_eval/*)
-      # Ahead of the tests/*.py arm below on purpose: never let anything
-      # under voice_eval, paid realtime-LLM sessions, be reached by content
-      # derivation.
+      # Before the tests/*.py arm: voice_eval opens paid realtime-LLM sessions, so never select it by
+      # content.
       ;;
     tests/*.py)
-      # A non-test helper under tests/ (a shared fixtures module, a corpus
-      # constant) has no jasper/*.py path component and its importers
-      # aren't named by the jasper arms' module-name convention below --
-      # name its own basename instead. conftest.py is excluded: pytest
-      # auto-loads it for every test in scope, so one mention in it means
-      # nothing about which tests actually use it -- same for tests/__init__.py.
+      # A helper under tests/: run the tests that name it. pytest loads conftest.py and __init__.py
+      # by itself, so a mention of those says nothing.
       case "${changed}" in
         tests/conftest.py|tests/__init__.py) ;;
         *) add_tests_naming "${changed}" || echo "==> no test names ${changed}" ;;
       esac
       ;;
     .env.example)
-      # No jasper/*.py path component, so name the literal path across
-      # every test file that names it.
       add_tests_naming "${changed}" || echo "==> no test names ${changed}"
       ;;
     jasper/platform/secret_redaction.py|scripts/_diagnostic_redaction.sh|scripts/tail-pi-logs.sh|scripts/fetch-pi-logs.sh|scripts/pi-bundle.sh|scripts/pi-run-diagnostic.sh)
-      # The Python and bash redactors are pinned side by side against one
-      # case table, so an edit to either has to run both files' tests.
-      # Without this arm scripts/_diagnostic_redaction.sh and its four
-      # consumers match no arm at all and jasper/platform/secret_redaction.py routes
-      # only to its own test.
+      # The Python and the bash redactor share one case table, so an edit to either runs the tests of
+      # both.
       add_test_if_present "tests/test_secret_redaction.py"
       add_test_if_present "tests/test_diagnostic_redaction_scripts.py"
-      # These run redact_secrets on the surfaces the non-negotiable covers,
-      # or (test_doctor_env.py) pin the secret-key vocabulary itself, so a
-      # rule change breaks them with nothing in their own subject moved.
+      # These run redact_secrets on the surfaces of non-negotiable 3, or pin its key vocabulary
+      # (test_doctor_env.py).
       add_test_if_present "tests/test_logging_setup.py"
       add_test_if_present "tests/test_flight_recorder.py"
       add_test_if_present "tests/test_failure_detail.py"
@@ -258,8 +217,7 @@ while IFS= read -r changed; do
       add_test_if_present "tests/test_web_wifi_setup.py"
       add_test_if_present "tests/test_voice_setup.py"
       add_test_if_present "tests/test_web_transit_setup.py"
-      # On top of the curated tests above: whatever else names this script
-      # (issue #4194, #4248).
+      # Also whatever else names this script (#4194, #4248).
       case "${changed}" in
         *.sh) add_tests_naming "${changed}" || echo "==> no test names ${changed}" ;;
       esac
@@ -269,12 +227,8 @@ while IFS= read -r changed; do
       add_test_if_present "tests/test_arm_walk.py"
       ;;
     jasper/*/*.py)
-      # issue #3142: a module nested one directory deeper than the top-level
-      # package only has `package` (e.g. "cli") and `module` to route with,
-      # which doesn't match the doctor family's tests/test_doctor_<module>.py
-      # convention. `parent` is the immediate containing directory (equal to
-      # `package` when the file sits directly under it, so this is a no-op
-      # arm then, not a special case for one package).
+      # `parent` is the directory of the file. For a nested package `package` alone would miss the
+      # tests, such as tests/test_doctor_<module>.py of jasper/cli/doctor/ (#3142).
       package="${changed#jasper/}"
       package="${package%%/*}"
       module="${changed##*/}"
@@ -288,19 +242,14 @@ while IFS= read -r changed; do
       add_globbed_tests "test_${package}_*.py" >/dev/null || true
       add_globbed_tests "test_${module}_*.py" >/dev/null || true
       add_globbed_tests "test_${parent}_*.py" >/dev/null || true
-      # A *_page.py split off a *_setup.py module (e.g. transit_page.py from
-      # transit_setup.py) shares the setup module's tests; name convention
-      # doesn't, so route to the sibling explicitly.
+      # A *_page.py that was split off a *_setup.py shares its tests.
       if [[ "${module}" == *_page ]]; then
         sibling="${module%_page}"
         add_test_if_present "tests/test_${sibling}_setup.py"
         add_test_if_present "tests/test_web_${sibling}_setup.py"
       fi
-      # On top of the name-convention tests above: whatever imports this
-      # module. The conventions only reach tests whose own filename carries
-      # the package/parent/module word, so a module that other files pin
-      # through an import -- jasper/web/chrome.py, pinned by
-      # tests/test_web_landing.py -- routes to none of them.
+      # Also whatever imports this module: jasper/web/chrome.py, for one, is pinned by
+      # tests/test_web_landing.py, which no name above reaches.
       add_tests_importing "${module}" || echo "==> no test imports ${changed}"
       ;;
     jasper/*.py)
@@ -312,14 +261,10 @@ while IFS= read -r changed; do
     .github/workflows/tests.yml|pyproject.toml|uv.lock|.github/CONTRIBUTING.md|AGENTS.md|scripts/test-*|scripts/_test_lane.sh|scripts/check-rust.sh|scripts/ci-classify.py)
       add_test_if_present "tests/test_dependency_groups.py"
       add_test_if_present "tests/test_check_rust_script.py"
-      # `scripts/test-*` does not match the leading-underscore resolver, and
-      # nothing else routes the lanes' own guards — so editing the lanes ran
-      # everything except the tests written for them (issue #1836).
+      # `scripts/test-*` does not match _test_lane.sh, whose own guard this is (#1836).
       add_test_if_present "tests/test_test_lane_tool_resolution.py"
-      # On top of the above: whatever else names the changed file (issue
-      # #4194, #4248). Gated on scripts/*, not this whole arm: AGENTS.md,
-      # pyproject.toml and friends are also members, cited in dozens of
-      # test docstrings.
+      # Also whatever else names the changed script (#4194, #4248). Not for AGENTS.md or
+      # pyproject.toml, which dozens of test docstrings name.
       case "${changed}" in
         scripts/*) add_tests_naming "${changed}" || echo "==> no test names ${changed}" ;;
       esac
@@ -329,22 +274,13 @@ while IFS= read -r changed; do
       add_test_if_present "tests/test_local_web_host_js.py"
       ;;
     deploy/index.html|deploy/assets/*)
-      # Listed after the js/*.js arm above on purpose: a page-module JS
-      # change keeps matching that narrower, earlier arm and its own tests
-      # only (case runs the first match, not every match); a landing-page or
-      # other shared-asset change (app.css, a new page dir) falls through to
-      # here.
+      # After the js/*.js arm: `case` runs the first match only, so a page module keeps its own tests.
       add_landing_tests_if_needed
       ;;
     deploy/bin/*)
-      # No import graph routes these (reached by subprocess). A sibling
-      # glob catches a pattern-named test with different content (issue
-      # #3846); the derivation always also runs -- a reconciler edit
-      # honestly costs its full referrer set (issue #4194, #4248). Tests
-      # reference these scripts as `REPO / "deploy" / "bin" / "jasper-x"`,
-      # a Path-join whose parts never appear concatenated in the source, so
-      # the grep step is handed the bare basename rather than the full
-      # path add_tests_naming's own suffix-less case would otherwise use.
+      # Run by subprocess, so no import selects a test. The glob finds a test by its name (#3846), and
+      # the search always runs too (#4194, #4248). It gets the bare basename: tests spell the path as
+      # `REPO / "deploy" / "bin" / "jasper-x"`.
       raw_base="${changed##*/}"
       script_module="${raw_base#jasper-}"
       script_module="${script_module//-/_}"
@@ -354,29 +290,25 @@ while IFS= read -r changed; do
       add_tests_naming "${raw_base}" || echo "==> no test names ${changed}"
       ;;
     deploy/lib/install/*.sh)
-      # Ahead of the generic arm below: install.sh sources these libs, and
-      # most of their tests source install.sh or read the joined installer
-      # text, naming install.sh rather than the lib.
+      # Before the generic arm: install.sh sources these files, and most of their tests name
+      # install.sh.
       add_tests_naming "${changed}" || true
       add_tests_naming "install.sh" || echo "==> no test names ${changed}"
       ;;
     scripts/*|deploy/*.sh)
-      # Reached by subprocess too (issue #4194, #4248; deploy/install.sh's ~9% accepted).
-      # A suffix-less name, Path-joined in tests, also gets tried quoted.
+      # Run by subprocess too (#4194, #4248). A name without a suffix is also tried in quotes.
       case "${changed##*/}" in
         *.*) add_tests_naming "${changed}" || echo "==> no test names ${changed}" ;;
         *) add_tests_naming "${changed}" || add_tests_naming "\"${changed##*/}\"" || echo "==> no test names ${changed}" ;;
       esac
       ;;
     deploy/systemd/jasper-wifi-guardian*)
-      # The guardian's unit pins live in the script's test file, which the
-      # deploy/bin arm above only selects for the script itself.
+      # The tests of the guardian's unit are in the test file of its script.
       add_test_if_present "tests/test_wifi_guardian_script.py"
       ;;
     rust/*)
-      # The Rust crates' static source guards are Python tests (cargo can't
-      # run in every dev env). Run them in the fast lane, not only the merge
-      # lane, so a Rust edit that trips them fails immediately.
+      # The static guards of the Rust sources are Python tests, because not every machine can run
+      # cargo.
       add_test_if_present "tests/test_rust_runtime_panic_freedom.py"
       add_test_if_present "tests/test_outputd_wiring.py"
       add_test_if_present "tests/test_route_health_counter_contract.py"
@@ -389,18 +321,9 @@ echo "==> ruff"
 
 echo "==> pytest last failures"
 
-# issue #1758: when EVERY cached --last-failed id is stale (renamed/deleted,
-# or outside the given scope), pytest's own --last-failed machinery silently
-# degrades into collecting and running the FULL suite serially --
-# `--last-failed-no-failures none` only guards an EMPTY cache, not this case.
-# A cache mixing live and stale ids is unaffected; pytest deselects the stale
-# entries on its own.
-#
-# Fix: read the cache ourselves and validate before ever passing
-# --last-failed. One combined --collect-only probe (cheap -- it only imports
-# the files these specific ids reference) checks whether ANY are stale; only
-# then do we pay for the slower per-id probe, so the common case costs one
-# extra quick pytest start, not N of them.
+# When EVERY cached --last-failed id is stale, pytest silently runs the FULL suite in one process:
+# `--last-failed-no-failures none` guards only an EMPTY cache (#1758). So check the ids here, with one
+# --collect-only for all, and one per id only when that fails.
 lastfailed_file=".pytest_cache/v/cache/lastfailed"
 lastfailed_ids=()
 if [[ -f "${lastfailed_file}" ]]; then
@@ -436,11 +359,7 @@ if (( ${#lastfailed_ids[@]} > 0 )); then
       echo "==> pruning ${#stale_ids[@]} stale last-failed id(s) (renamed/removed test?):"
       printf '  %s\n' "${stale_ids[@]}"
     fi
-    # Rewrite the cache to match what actually resolved, so a tool reading it
-    # directly (or a future run, if this run's own pytest invocation below
-    # never gets that far) does not see the stale id again. The real pytest
-    # run below will overwrite this with its own results regardless -- this
-    # write only matters if that run never happens or never completes.
+    # Write the cache again, for a tool that reads it when the pytest run below does not finish.
     if (( ${#resolved_lastfailed_ids[@]} > 0 )); then
       python3 -c '
 import json, sys
@@ -473,17 +392,9 @@ else
   echo "no last-failed tests recorded"
 fi
 
-# Repo-wide scanners: each walks whole trees instead of testing one module, and
-# none of them has an owning source file, so no changed-file mapping above can
-# ever select one -- any diff could break them while this lane stayed green.
-# test_deploy_wiring_guards covers deploy/systemd/*, which matches no case arm
-# at all, and deploy/lib/install/* (also reached by the generic derivation
-# above, but this scanner stays unconditional as the structural backstop).
-# test_audio_measurement_boundary_ssot and test_runtime_import_closure are
-# the tuning-layer import-boundary pins. Only the cheap scanners run here;
-# test_lazy_imports has no owner either, but its probes are slow, so it stays in
-# test-merge. test_ci_classifier is already covered by the routing-policy phase
-# above.
+# Scanners of the whole repository. No source file owns one, so no arm above can select it.
+# test_lazy_imports is also one, but slow: test-merge runs it. The routing-policy phase above runs
+# test_ci_classifier.
 printf '%s\n' \
   tests/test_dependency_groups.py tests/test_lint_contracts.py \
   tests/test_deploy_wiring_guards.py tests/test_shell_awk_environ_convention.py \
@@ -499,9 +410,8 @@ selected_tests=()
 while IFS= read -r path; do
   selected_tests+=("${path}")
 done < "${selected_test_tmp}"
-# Pytest >=9.1.1 coalesces overlapping file, directory and node-id arguments.
-# Caller options can change collection, so only the default invocation can
-# reuse the policy gate's earlier pass for every item in its registered files.
+# pytest >=9.1.1 merges overlapping file, directory and node-id arguments. The options of a caller can
+# change the collection, so only a call without options can rely on the pass of the policy phase.
 if (( $# == 0 )); then
   for target in "${routing_policy_tests[@]}"; do
     selected_tests+=("--deselect=${target}")
@@ -511,8 +421,8 @@ status=0
 lane_pipe_pytest "${phase_tmp}" "${pytest_bin}" -q --tb=short \
   "${selected_tests[@]}" "$@" || status=$?
 if [[ "${status}" -ne 0 ]]; then
-  # Exit 5 can mean all caller-filtered matches passed in the policy phase.
-  # A collection probe distinguishes that from a filter matching nothing.
+  # Exit 5 can mean that all matches of the caller's filter passed in the policy phase. The probe tells
+  # that from a filter that matches nothing.
   if [[ "${status}" -ne 5 || $# -ne 0 ]] || ! "${pytest_bin}" --collect-only -q \
     "${routing_policy_tests[@]}" "$@" >/dev/null 2>&1; then
     exit "${status}"
@@ -520,6 +430,5 @@ if [[ "${status}" -ne 0 ]]; then
 fi
 _lane_passed_total=$(( _lane_passed_total + $(lane_extract_passed_count "${phase_tmp}") ))
 
-# LAST statement, deliberately: every phase the lane promises has now run, so
-# the EXIT trap may print a verdict rather than INTERRUPTED. Keep it last.
+# Keep this the LAST statement: the EXIT trap may now print a verdict.
 _lane_finished=true

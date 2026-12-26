@@ -4,9 +4,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# systemd invokes this as ExecStopPost with SERVICE_RESULT and EXIT_* set. A
-# restart used for debouncing is a clean stop and deliberately stays silent;
-# real apply failures get one stable, grep-friendly event with no user data.
+# jasper-usbmic-apply.service's ExecStopPost. A restart that debounces a switch
+# is a clean stop and stays silent; a real failure gets one stable event.
 if [ "${SERVICE_RESULT:-unknown}" = "success" ]; then
     exit 0
 fi

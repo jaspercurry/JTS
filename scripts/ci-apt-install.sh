@@ -36,8 +36,7 @@ if [ "$#" -eq 0 ]; then
     exit 2
 fi
 
-# Runners are non-root with sudo; release containers already run as root
-# without it.
+# A runner has sudo and is not root; a release container is root without sudo.
 as_root() {
     if [ "$(id -u)" -eq 0 ]; then
         "$@"

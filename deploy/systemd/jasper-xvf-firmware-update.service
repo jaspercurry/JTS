@@ -7,16 +7,14 @@ Wants=network-online.target
 Type=oneshot
 EnvironmentFile=/etc/jasper/jasper.env
 ExecStart=/opt/jasper/.venv/bin/jasper-xvf-firmware-update
-# The updater refuses to enter DFU after 150s of pre-flash work, then can spend
-# 271s on its longest handled path: stop services (30s) + DFU flash (120s) +
-# re-enumeration/poll (31s) + reconcile (45s) + recovery reconcile (45s).
-# Retain at least 30s of process/scheduling headroom so systemd never kills
-# dfu-util during an update that remains within the updater's own deadlines.
+# The updater does not enter DFU after 150 s of work before the flash, and its longest
+# path after that takes 271 s: stop services (30) + DFU flash (120) + re-enumeration
+# (31) + reconcile (45) + recovery reconcile (45). Keep at least 30 s more, so that
+# systemd never kills dfu-util in the middle of a flash.
 TimeoutStartSec=480
 
-# Runs as root because DFU, service stop/start, and reconciler handoff are
-# privileged hardware operations. This unit is only started by explicit user
-# action through jasper-control's scoped polkit allowlist.
+# Root for the DFU, the service stops and starts, and the reconciler. Only a user
+# action starts this, through jasper-control's polkit allowlist.
 User=root
 Group=root
 UMask=0022

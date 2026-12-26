@@ -4,25 +4,17 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# Install jasper voice daemon + always-on CamillaDSP on a Raspberry Pi.
+# Install the voice daemon, CamillaDSP and the renderers on a Raspberry Pi.
 #
-# Source-builds shairport-sync (AirPlay 2) + nqptp, drops in
-# librespot (rust, via raspotify .deb) + bluez-alsa + JTS no-code
-# Bluetooth pairing agent,
-# owns the full systemd unit per renderer.
+# JASPER_INSTALL_PROFILE=full|streambox (default full). streambox is the
+# local-renderer tier for a Zero-2-W-class board, without voice and wake word.
 #
-# Two install tiers, set via JASPER_INSTALL_PROFILE=full|streambox (default
-# full): the streambox profile is the Zero-2-W-class local-renderer-only tier
-# and skips voice/wake-word/GEMINI-dependent features — see the
-# INSTALL_STEPS table below. The pre-reqs listed here are full-tier only.
+# Idempotent: a second run upgrades the venv and applies the configs again.
 #
-# Idempotent: re-running upgrades the venv and re-applies configs.
-#
-# Pre-reqs the operator handles by hand (full tier):
-#   - Raspberry Pi OS Lite (Trixie, 64-bit) on a Pi 5 (2GB recommended,
-#     1GB also fits). SSH + Wi-Fi pre-configured via Imager.
-#   - Apple USB-C dongle plugged in. Speakers connected and the amp
-#     turned on.
+# By hand, before a full install:
+#   - Raspberry Pi OS Lite (Trixie, 64-bit) on a Pi 5 (2 GB recommended, 1 GB
+#     also fits), with SSH and Wi-Fi set in the Imager.
+#   - The Apple USB-C dongle plugged in, the speakers connected, the amp on.
 
 set -euo pipefail
 
@@ -32,15 +24,12 @@ CAMILLA_DIR="/opt/camilladsp"
 CAMILLA_CONF="/etc/camilladsp"
 ENV_DIR="/etc/jasper"
 STATE_DIR="/var/lib/jasper"
-# The group-`jasper-secrets` secret compartment, a SIBLING of
-# STATE_DIR (not under it): STATE_DIR is jasper-voice/-mux's StateDirectory,
-# whose recursive chown would force this tree's group back to `jasper`.
+# Siblings of STATE_DIR: that is jasper-voice's StateDirectory, and its recursive
+# chown would give the secrets back to group `jasper`.
 SECRETS_DIR="/var/lib/jasper-secrets"
 INTSECRETS_DIR="/var/lib/jasper-intsecrets"
 SYSTEMD_DIR="/etc/systemd/system"
-# The one destructive (rm) path under /usr/local/sbin outside the install
-# table's own `install` calls; a variable so a test harness can confine it to
-# a temp root instead of touching the host's real one.
+# A variable, so that a test can confine the `rm` there to a temporary root.
 LOCAL_SBIN_DIR="/usr/local/sbin"
 INSTALL_PROFILE_DEFAULT="full"
 INSTALL_PROFILE_MARKER="${STATE_DIR}/install_profile"
@@ -56,8 +45,6 @@ source "${REPO_DIR}/deploy/lib/install/renderers.sh"
 source "${REPO_DIR}/deploy/lib/install/web-assets.sh"
 source "${REPO_DIR}/deploy/lib/install/model-staging.sh"
 source "${REPO_DIR}/deploy/lib/install/rust-daemons.sh"
-# Ring platform: builds the jts_ring ALSA ioplug + ships its conf.d/tmpfiles
-# assets. Sourced after build-sandbox.sh (uses run_contained_build).
 source "${REPO_DIR}/deploy/lib/install/ring-platform.sh"
 source "${REPO_DIR}/deploy/lib/install/python-runtime.sh"
 source "${REPO_DIR}/deploy/lib/install/systemd-units.sh"
@@ -88,28 +75,22 @@ SHAIRPORT_SYNC_VERSION="5.2.3"
 SHAIRPORT_SYNC_COMMIT="7b1bee65b2b0f8fee2e34684db4e20a53cd6c13a"
 NQPTP_VERSION="1.2.8"
 NQPTP_COMMIT="c925f27c1fd12e4033ac477e5a405969b0b0260b"
-# Upstream provenance (auto-generated archive, not fetched by install.sh):
-# https://github.com/mikebrady/nqptp/archive/${NQPTP_COMMIT}.tar.gz
+# Upstream (not fetched here): https://github.com/mikebrady/nqptp/archive/${NQPTP_COMMIT}.tar.gz
 NQPTP_ARCHIVE_URL="https://github.com/jaspercurry/JTS/releases/download/build-deps-v1/nqptp-c925f27c1fd1.tar.gz"
 NQPTP_SHA256="d2c2fe5d2574d447a817b1585e82c38f4c98774dac8284e5a3f17e188a3a75f9"
-# Upstream provenance (auto-generated archive, not fetched by install.sh):
-# https://github.com/mikebrady/shairport-sync/archive/${SHAIRPORT_SYNC_COMMIT}.tar.gz
+# Upstream (not fetched here): https://github.com/mikebrady/shairport-sync/archive/${SHAIRPORT_SYNC_COMMIT}.tar.gz
 SHAIRPORT_SYNC_ARCHIVE_URL="https://github.com/jaspercurry/JTS/releases/download/build-deps-v1/shairport-sync-7b1bee65b2b0.tar.gz"
 SHAIRPORT_SYNC_SHA256="c8d860c68723d78aea3d3eef0861bfbd01aa2f52d81c768c4e359ccabf42cbb5"
-# One structured journald line for the installer, tagged so a deploy can be
-# replayed with `journalctl -t jasper-install`. Best-effort: never fails a run.
-# _mem_log and _build_sandbox_log keep their own copies of this call: tests
-# source their libs standalone, where a function install.sh defines does not
-# exist.
+# One journal line, for `journalctl -t jasper-install`. Never fails a run. _mem_log
+# and _build_sandbox_log keep their own copies: tests source their libraries alone.
 jasper_install_log() {
     logger -t jasper-install -- "$*" 2>/dev/null || true
 }
 
 INSTALL_CURRENT_STEP=""
 
-# The installer's failure record, called from install_exit_cleanup's
-# _call_if_defined. A journal line rather than a /run marker: journald is
-# persistent, so the record survives the reboot an operator reaches for first.
+# A journal line and not a /run marker, so that it survives the reboot that an
+# operator tries first.
 record_install_outcome() {
     local rc="$1"
     if [[ "${rc}" == "0" ]]; then
@@ -161,8 +142,7 @@ require_root() {
     fi
 }
 
-# The system user the Rust and C builds run as (created by
-# create_jasper_service_users; its home holds the cargo registry cache).
+# The system user of the Rust and C builds.
 BUILD_USER="jasper-build"
 
 install_run_bounded() {
@@ -176,8 +156,7 @@ install_run_bounded() {
 }
 
 # The install, once. Rows are `name|profiles|fn|phrase` in execution order;
-# `profiles` is full, streambox or both. main() runs every matching row and
-# --dry-run renders every matching row, so the plan cannot drift from the run.
+# `profiles` is full, streambox or both. main() and --dry-run read the same rows.
 INSTALL_STEPS=(
     "build_swap|both|setup_build_swap_if_needed|add temporary high-priority build swap on a low-RAM host"
     "service_users|both|create_jasper_service_users|create the jasper group and the non-root service users"
@@ -197,11 +176,9 @@ INSTALL_STEPS=(
     # the code at once: an install that stops further down keeps its pages.
     "nginx_site|full|install_nginx_site|install the full-tier nginx route set"
     "nginx_site|streambox|install_streambox_nginx_site|install the streambox nginx route set"
-    # install_jasper has jasper-cues on PATH by now, and this has to land
-    # before systemd_units: jasper-aec-reconcile (inside install_systemd_units)
-    # can restart jasper-voice, whose no-provider park would otherwise fire
-    # before any cue WAV exists (AGENTS.md non-negotiable 6, issue #4814). A
-    # row that produces something a unit needs sits before the unit rows.
+    # Before systemd_units: jasper-aec-reconcile can restart jasper-voice there, and
+    # its no-provider park needs the cue WAVs (AGENTS.md non-negotiable 6, #4814). A
+    # row that makes something a unit needs comes before the unit rows.
     "audio_cues|full|regenerate_audio_cues|regenerate the local audio cues"
     "secrets_perms|both|reassert_secrets_compartment_perms|re-assert the /var/lib/jasper-secrets compartment"
     "intsecrets_perms|both|reassert_intsecrets_compartment_perms|re-assert the /var/lib/jasper-intsecrets compartment"
@@ -230,8 +207,8 @@ INSTALL_STEPS=(
     "web_polkit|both|install_jasper_web_polkit|install the jasper-web NetworkManager polkit rules"
     "web_writable_dirs|both|widen_jasper_web_writable_dirs|widen /etc/bluetooth and the camilladsp configs for jasper-web"
     "control_env_modes|both|widen_control_secret_env_modes|widen the config/state files jasper-control reads"
-    # ADR-0172: the manifest is the LAST mutation, so reaching it proves every
-    # row above succeeded under set -e. The doctor row after it is read-only.
+    # The LAST mutation: when it runs, every row above succeeded under `set -e`. See
+    # ADR-0172. The doctor row only reads.
     "build_manifest|both|write_build_manifest|stamp the verified-install build manifest"
     "doctor|both|run_doctor_summary_advisory|run jasper-doctor --core as a non-blocking health summary"
 )
@@ -300,9 +277,8 @@ main() {
     fi
 
     echo "==> install.sh starting (profile: ${install_profile})"
-    # Fixed prologue, not table rows: the tier report and the root and
-    # requirements checks are read-only and must precede every mutation, the trap can only be armed
-    # once root is proven, and the gate the trap clears is set with it.
+    # Not table rows: the read-only checks come before every mutation, and the trap
+    # needs root.
     hardware_tier_preflight
     require_root
     require_python_requirements "${install_profile}"
@@ -324,9 +300,7 @@ main() {
     done 3<<<"${rows}"
 }
 
-# Only run main when invoked directly. When sourced (e.g. by tests
-# that want to call a single helper like `_compute_min_free_kbytes`),
-# define the functions but don't execute main.
+# Tests source this file for one helper.
 if [[ "${BASH_SOURCE[0]}" == "${0:-}" ]]; then
     main "$@"
 fi

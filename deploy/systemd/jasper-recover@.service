@@ -10,5 +10,3 @@ TimeoutStartSec=60
 CPUWeight=20
 Nice=10
 IOSchedulingClass=idle
-StandardOutput=journal
-StandardError=journal

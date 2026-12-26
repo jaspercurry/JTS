@@ -4,54 +4,34 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# Refresh jasper/data/mta_stations.csv from MTA's "Subway Stations" dataset
-# on data.ny.gov (dataset id 39hk-dx4f). The dataset is updated by MTA
-# whenever stations open/close/rename; run this script ~yearly or after
-# any visible service change to keep our station table accurate.
+# Refresh jasper/data/mta_stations.csv from MTA's "Subway Stations" dataset on data.ny.gov (id
+# 39hk-dx4f). Run it about once a year, or after a service change. The same input gives the same
+# output.
 #
-# Schema produced (CSV with `#` comment header preserved):
-#   stop_id,stop_name,borough,lines,lat,lon,north_label,south_label
-#
-# Two consumers:
-#   - jasper/transit/subway.py uses {stop_id, stop_name, borough, lines,
-#     north_label, south_label} for voice-direction labelling
-#   - jasper/transit/providers/nyc_subway.py uses {stop_id, stop_name,
-#     lat, lon, lines} for nearest-stop discovery from a user's coords
-#
-# DictReader ignores unknown columns, so extending the schema with
-# lat/lon is backward-compatible.
-#
-# Idempotent: same inputs → same output. Safe to commit the diff.
+# Columns: stop_id,stop_name,borough,lines,lat,lon,north_label,south_label. Readers:
+# jasper/transit/subway.py and jasper/transit/providers/nyc_subway.py.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 OUT="${REPO_ROOT}/jasper/data/mta_stations.csv"
 
-# Keep the staging file ON the same filesystem as OUT so the Python
-# os.replace at the bottom is a true atomic rename. /tmp is often a
-# separate filesystem (especially on macOS dev machines) and os.replace
-# across filesystems raises OSError: EXDEV.
+# On the filesystem of OUT: os.replace across filesystems raises EXDEV, and /tmp is often another one.
 RAW="${OUT}.fetch.tmp"
 trap 'rm -f "${RAW}" "${OUT}.tmp"' EXIT
 
-# data.ny.gov Socrata CSV endpoint. $limit=600 covers the 496-station
-# dataset with headroom; $select trims to the columns we use so the
-# response stays small (~30 KB).
+# $limit=600 is above the 496 stations; $select keeps the reply near 30 KB.
 URL="https://data.ny.gov/resource/39hk-dx4f.csv?\$limit=600&\$select=gtfs_stop_id,stop_name,borough,daytime_routes,gtfs_latitude,gtfs_longitude,north_direction_label,south_direction_label"
 
 echo "Fetching MTA Subway Stations from data.ny.gov..."
-# Retry 3x with 2 s delay so a transient Socrata 503 doesn't fail the
-# refresh outright. --fail still exits non-zero on a final 4xx/5xx.
+# Socrata gives a transient 503 at times.
 curl --silent --show-error --fail --max-time 30 \
     --retry 3 --retry-delay 2 \
     "${URL}" -o "${RAW}"
 fetched=$(grep -c '' "${RAW}" || echo 0)
 echo "  ${fetched} lines fetched"
 
-# Row-count sanity guard: refuse to write a near-empty CSV. Saw 0-row
-# responses from Socrata once during a backend bug — silently shipping
-# an empty bundled CSV would disable every speaker's subway lookup.
+# Socrata can answer with 0 rows, and an empty CSV would disable the subway lookup of every speaker.
 if [[ "${fetched}" -lt 400 ]]; then
     echo "Refusing to refresh: fetched only ${fetched} lines (expected ~497)." >&2
     echo "Inspect ${RAW} and re-run." >&2

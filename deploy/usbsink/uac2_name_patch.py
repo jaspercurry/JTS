@@ -6,54 +6,36 @@
 
 """Rewrite the UAC2 gadget module's AudioStreaming interface strings.
 
-Stdlib-only. NO ``jasper`` imports, NO venv — this runs under the
-system ``/usr/bin/python3`` at early boot (``jasper-usbgadget``'s
-``ExecStartPre``), before ``/opt/jasper/.venv`` is guaranteed usable.
+Stdlib only, no ``jasper`` import: this runs under ``/usr/bin/python3`` in
+``jasper-usbgadget``'s ``ExecStartPre``, before the venv is guaranteed usable.
 
-Why this exists
----------------
-The Linux UAC2 gadget driver
-(``drivers/usb/gadget/function/f_uac2.c``) hardcodes the
-AudioStreaming interface alt-setting strings::
+``drivers/usb/gadget/function/f_uac2.c`` hardcodes these alt-setting strings::
 
     STR_AS_OUT_ALT0 = "Playback Inactive"   (17 chars)
     STR_AS_OUT_ALT1 = "Playback Active"     (15 chars)
     STR_AS_IN_ALT0  = "Capture Inactive"    (16 chars)
     STR_AS_IN_ALT1  = "Capture Active"      (14 chars)
 
-macOS displays this interface string as the device name in its audio
-output/input lists, in preference to the (configfs-settable) ``iProduct``
-string. As of Raspberry Pi OS Trixie's 6.12 kernel these strings are
-NOT exposed through configfs (every *other* gadget string is —
-``function_name``, ``c_it_name``, clock names, etc. — but not these),
-so the compiled module is the only lever. We overwrite the bytes
-in-place, preserving the total length of each string's region and
-null-terminating, so a connected host shows the speaker's configured
-name instead of "Playback Inactive".
+macOS shows this string as the device name, in preference to ``iProduct``. On
+Raspberry Pi OS Trixie's 6.12 kernel configfs exposes every other gadget string
+but not these, so the compiled module is the only lever. The bytes are
+overwritten in place, with the length of each region kept.
 
-The transform is deliberately offset-independent: it searches for the
-null-terminated byte token wherever it lives in ``.rodata``, so it
-survives the string moving between kernel builds. If a future kernel
-*renames* the string, the search simply misses, ``patch_module_bytes``
-reports it as missing, and the caller leaves the stock module in place
-— USB audio keeps working, only the cosmetic name reverts to default.
+The search is by the null-terminated token, not by offset, so it survives a
+move between kernel builds. If a kernel renames a string, the token is reported
+missing and the caller keeps the stock module: only the name is lost.
 
-Playback tracks the canonical Speaker Name. Capture derives its label from the
-same name by appending ``" Mic"``. Each direction's idle/streaming pair carries
-one stable label so macOS never flickers between names when a stream opens.
+Each direction's idle/streaming pair carries one label, so that macOS does not
+flicker between names when a stream opens.
 """
 
 from __future__ import annotations
 
 import sys
 
-# Null-terminated tokens as they appear in the module's .rodata. The
-# trailing NUL makes the match exact (no substring false-positives) and
-# the slot we are allowed to overwrite is the token *including* that NUL
-# — never one byte more, so we can't clobber the next string.
-#
-# "Playback Active" is not a substring of "Playback Inactive"
-# ("...Inactive" vs "...Active"), so the two searches are independent.
+# The trailing NUL makes the match exact ("Playback Active" is not a substring
+# of "Playback Inactive"). The slot to overwrite is the token *including* that
+# NUL, never one byte more, or the next string is damaged.
 _PRIMARY = b"Playback Inactive\x00"   # alt0 — the idle label macOS shows
 _SECONDARY = b"Playback Active\x00"    # alt1 — streaming label
 _CAPTURE_PRIMARY = b"Capture Inactive\x00"
@@ -62,28 +44,24 @@ _PLAYBACK_TARGETS = (_PRIMARY, _SECONDARY)
 _CAPTURE_TARGETS = (_CAPTURE_PRIMARY, _CAPTURE_SECONDARY)
 _TARGETS = _PLAYBACK_TARGETS + _CAPTURE_TARGETS
 
-# Bounded by the shortest slot ("Capture Active" = 14 chars), leaving room for
-# the terminating NUL.
+# The shortest slot ("Capture Active") without its terminating NUL.
 MAX_NAME_BYTES = 14
 MIC_SUFFIX = " Mic"
 
 DEFAULT_NAME = "JTS"
 
-# The speaker-name wizard (jasper/identity/speaker_name.py) already constrains
-# the charset to this ASCII set; we re-apply it defensively here so a
-# hand-edited speaker_name.env can never inject control bytes or
-# non-ASCII into a USB string descriptor.
+# The charset of jasper/identity/speaker_name.py. Applied here again, so that a
+# speaker_name.env edited by hand cannot put control or non-ASCII bytes into a
+# USB string descriptor.
 _ALLOWED = set(
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 .,'&()+-_#"
 )
 
 
 def sanitize_name(name: str) -> str:
-    """Reduce an arbitrary speaker name to a safe, length-bounded label.
+    """Reduce ``name`` to the allowed charset and ``MAX_NAME_BYTES``.
 
-    Drops disallowed/non-ASCII characters, collapses whitespace, trims,
-    truncates to ``MAX_NAME_BYTES``, and falls back to ``DEFAULT_NAME``
-    if nothing usable remains. Pure function — easy to unit-test.
+    Returns ``DEFAULT_NAME`` if nothing usable remains.
     """
     cleaned = "".join(ch for ch in (name or "") if ch in _ALLOWED)
     cleaned = " ".join(cleaned.split())  # collapse runs of whitespace
@@ -92,12 +70,10 @@ def sanitize_name(name: str) -> str:
 
 
 def microphone_name(name: str) -> str:
-    """Return ``<canonical speaker name> Mic`` within the USB slot limit.
+    """Return ``<speaker name> Mic`` within the USB slot limit.
 
-    Preserve the suffix when a long Speaker Name must be shortened: the host
-    should always make the input/output distinction visible. The canonical
-    reader already trims the saved name; this repeats the defensive character
-    and whitespace policy because the patcher can also be invoked directly.
+    A long name is shortened, never the suffix: the host must always show which
+    device is the input.
     """
 
     base = sanitize_name(name)
@@ -111,11 +87,8 @@ def microphone_name(name: str) -> str:
 class PatchResult:
     """Outcome of a patch attempt.
 
-    ``blob`` is the (possibly unchanged) module bytes. ``replaced`` and
-    ``missing`` list the human-readable string names so the caller can
-    log precisely which slots took. ``ok`` is True only when all four
-    playback/capture alt-setting strings were replaced exactly once. A
-    partial patch must never be published as a current schema-3 override.
+    ``ok`` is True only when all four alt-setting strings were replaced exactly
+    once; a partial patch must not be published.
     """
 
     def __init__(
@@ -141,9 +114,8 @@ class PatchResult:
 def patch_module_bytes(blob: bytes, name: str) -> PatchResult:
     """Return a copy with output set to ``name`` and input to ``name + ' Mic'``.
 
-    Each token is overwritten only if it appears *exactly once* — a
-    zero or multiple match is reported (in ``missing``/``ambiguous``)
-    and that slot is left untouched, never guessed.
+    A token that occurs zero or several times is reported in
+    ``missing``/``ambiguous`` and left untouched, never guessed.
     """
     safe = sanitize_name(name)
     mic_safe = microphone_name(name)
@@ -154,31 +126,23 @@ def patch_module_bytes(blob: bytes, name: str) -> PatchResult:
         replacement = mic_safe if token in _CAPTURE_TARGETS else safe
         name_bytes = replacement.encode("ascii")
         label = token.rstrip(b"\x00").decode()
-        # Locate tokens in the immutable stock blob. A valid replacement can
-        # itself equal another stock label (for example Speaker Name
-        # "Capture Active"); searching the progressively mutated output would
-        # then manufacture a false ambiguity.
+        # Search the stock blob, not the mutated output: a Speaker Name can equal
+        # another stock label ("Capture Active") and then look ambiguous.
         first = blob.find(token)
         if first == -1:
             missing.append(label)
             continue
         if blob.find(token, first + 1) != -1:
-            # More than one occurrence — refuse to guess which is the
-            # interface string. Leave it; the doctor/log will flag it.
             ambiguous.append(label)
             continue
         slot = len(token)  # chars + the trailing NUL we may consume
-        # Both derived labels are bounded to the shortest 14-character token,
-        # so a terminating NUL always fits in every individual slot.
+        # Both labels fit the shortest token, so a terminating NUL always fits.
         padded = name_bytes + b"\x00" * (slot - len(name_bytes))
         out[first : first + slot] = padded
         replaced.append(label)
 
-    # Invariant: this transform only overwrites equal-length spans, so
-    # the module's size — and therefore its ELF layout — is unchanged.
-    # Assert it rather than trust it: a size change would mean a bug
-    # that could produce an unloadable module, and the caller relies on
-    # "same size as stock" as its integrity gate before publishing.
+    # The caller's check before it publishes is "same size as stock": another
+    # size would mean another ELF layout and a module that cannot load.
     if len(out) != len(blob):  # pragma: no cover - defensive
         raise AssertionError(
             f"patch changed module size {len(blob)} -> {len(out)}"
@@ -191,14 +155,11 @@ def patch_module_bytes(blob: bytes, name: str) -> PatchResult:
 def _main(argv) -> int:
     """CLI: ``uac2_name_patch.py <raw-stock.ko> <name> <out.ko>``.
 
-    Input is a *decompressed* module (the bash wrapper handles
-    xz/zstd/gzip decompression so this stays pure-stdlib). Writes the
-    patched module to ``<out.ko>`` only when all four playback/capture
-    strings were replaced. Prints a single machine-parseable summary line
-    to stdout.
+    ``raw-stock.ko`` is a decompressed module. ``out.ko`` is written only when all
+    four strings were replaced. One summary line goes to stdout.
 
-    Exit codes: 0 = complete patch (success); 3 = incomplete patch
-    (leave stock in place); 2 = usage/IO error.
+    Exit codes: 0 = complete patch; 3 = incomplete patch (keep the stock module);
+    2 = usage or IO error.
     """
     if len(argv) != 4:
         print("usage: uac2_name_patch.py <raw-stock.ko> <name> <out.ko>",
@@ -212,9 +173,7 @@ def _main(argv) -> int:
         return 2
 
     res = patch_module_bytes(blob, name)
-    # `applied_name` (not `name`) so the orchestrator's own `name=` key
-    # isn't duplicated in one structured log line — and so a truncated
-    # name is visibly distinct from the requested one.
+    # `applied_name`, because the caller's own event line already has `name=`.
     summary = (
         f"applied_name={res.name!r} "
         f"applied_mic_name={res.mic_name!r} "
@@ -225,9 +184,6 @@ def _main(argv) -> int:
     print(summary)
 
     if not res.ok:
-        # Any string absent or ambiguous means the schema-3 transform is
-        # incomplete. Do not write a partial override; the caller keeps the
-        # stock module and default cosmetic labels.
         return 3
     try:
         with open(out_path, "wb") as fh:

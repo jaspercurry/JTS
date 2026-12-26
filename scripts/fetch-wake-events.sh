@@ -4,29 +4,17 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# Pull the wake-event corpus (SQLite DB + per-event WAVs) from the Pi
-# into ./wake-events/ for manual review + labeling.
+# Pull the wake-event corpus (SQLite and one WAV per captured leg) from the Pi, for review and labels.
 #
 # Usage:
 #   bash scripts/fetch-wake-events.sh
 #   PI_HOST=192.168.1.42 bash scripts/fetch-wake-events.sh
-#   NO_OPEN=1 bash scripts/fetch-wake-events.sh    # skip the Finder pop-up
+#   NO_OPEN=1 bash scripts/fetch-wake-events.sh    # do not open Finder
 #
-# Pulls into ./wake-events/<UTC-timestamp>/:
-#   wake-events.sqlite3                  Full DB snapshot (per-event funnel + scores + labels)
-#   <event_id>.aec-on.wav                Audio per leg, 6 s window (4 s pre + 2 s post fire)
-#   <event_id>.aec-off.wav
-#   index.csv                            CSV of full per-event metadata, sorted newest-first
-#                                        (opens cleanly in Numbers / Excel / Sheets)
-#   index.tsv                            Same info as TSV (grep-friendly)
-#
-# Also overwrites ./wake-events/latest → most recent fetch dir, for
-# convenience. On macOS, pops open the folder in Finder at the end so
-# you can listen to clips immediately (set NO_OPEN=1 to skip).
-#
-# The SQLite file is read-only on the Pi (active jasper-voice
-# is writing it); we use sqlite3's ".backup" to get a consistent snapshot
-# without grabbing a write lock.
+# Writes ./wake-events/<UTC-timestamp>/, and points ./wake-events/latest at it:
+#   wake-events.sqlite3     the whole database
+#   <event_id>.<leg>.wav    6 s: 4 s before the wake and 2 s after it
+#   index.csv, index.tsv    the metadata of each event, newest first
 
 set -euo pipefail
 
@@ -42,9 +30,8 @@ echo "Fetching wake-events corpus from ${PI_USER}@${PI_HOST} → $OUT/" >&2
 
 REMOTE_SRC=/var/lib/jasper/wake-events
 
-# Step 1: consistent DB snapshot via Python's sqlite3.backup (no
-# external sqlite3 CLI required on the Pi). Writes to a tmpfile owned
-# by the user we sshed in as so rsync can pull it without sudo.
+# sqlite3's backup gives a consistent copy while jasper-voice writes, without a write lock. Python,
+# because the Pi needs no sqlite3 CLI. Owned by the SSH user, for the rsync.
 ssh_remote "sudo /opt/jasper/.venv/bin/python -c \"
 import sqlite3
 src = sqlite3.connect('${REMOTE_SRC}/wake-events.sqlite3')
@@ -54,34 +41,23 @@ src.close()
 dst.close()
 \" && sudo chown ${PI_USER}:${PI_USER} /tmp/wake-events.fetch.sqlite3"
 
-# Step 2: prepare the WAVs in a sudo-readable staging area (Pi-side).
-# The wake-events dir is mode 0755 but the parent /var/lib/jasper is
-# 0750 root:root, so we can't rsync directly without sudo. Symlinks
-# into /tmp work for both files.
+# A copy that rsync can read without sudo.
 ssh_remote "
 sudo rm -rf /tmp/wake-events-fetch
 sudo mkdir -p /tmp/wake-events-fetch
-# Glob expansion must run as root because /var/lib/jasper/ is mode
-# 0750 root:root — the unprivileged shell that builds the cp command
-# silently fails to expand ${REMOTE_SRC}/*.wav, leaving us with an
-# empty staging dir. Wrap in 'sudo bash -c' so the shell that does
-# the expansion is the root shell.
+# The glob must expand in a root shell: /var/lib/jasper is 0770, group
+# jasper, and the SSH user is not in that group. A shell without root
+# leaves ${REMOTE_SRC}/*.wav as it is, and the staging dir stays empty.
 sudo bash -c 'cp -a ${REMOTE_SRC}/*.wav /tmp/wake-events-fetch/ 2>/dev/null || true'
 sudo chown -R ${PI_USER}:${PI_USER} /tmp/wake-events-fetch
 "
 
-# Step 3: rsync the staging area back. -a preserves mtime so the
-# laptop sees the same chronological order as the Pi.
+# -a keeps the mtimes, so the clips sort as on the Pi.
 rsync -avz "${PI_USER}@${PI_HOST}:/tmp/wake-events.fetch.sqlite3" \
     "$OUT/wake-events.sqlite3" >/dev/null
 rsync -avz "${PI_USER}@${PI_HOST}:/tmp/wake-events-fetch/" "$OUT/" \
     --exclude wake-events.fetch.sqlite3 >/dev/null
 
-# Step 4: drop CSV + TSV indexes for at-a-glance browsing. CSV is
-# the primary format (opens cleanly in Numbers / Excel / Sheets),
-# TSV stays for grep-friendly power users. Both sorted newest-first
-# so the most recent events are at the top of the file. Uses Python
-# stdlib so no extra deps.
 python3 - <<PY
 import csv, sqlite3, sys
 db = "${OUT}/wake-events.sqlite3"
@@ -141,10 +117,8 @@ conn.close()
 print(f"  index.csv + index.tsv: {len(rows)} events (newest first)")
 PY
 
-# Step 5: update the "latest" pointer for convenience
 ln -snf "${TS}" "${REPO_ROOT}/wake-events/latest"
 
-# Step 6: clean up the Pi-side staging
 ssh_remote "
 sudo rm -f /tmp/wake-events.fetch.sqlite3
 sudo rm -rf /tmp/wake-events-fetch
@@ -165,9 +139,6 @@ echo "" >&2
 echo "To sanity-check the corpus integrity (xcorr alignment + DB completeness):" >&2
 echo "  bash scripts/audit-wake-events.sh" >&2
 
-# Step 7: pop the folder open in Finder so you can listen to the
-# clips immediately. macOS-only; skipped on Linux / when NO_OPEN
-# is set. Doesn't error out if `open` isn't available.
 if [[ -z "${NO_OPEN:-}" ]] && command -v open >/dev/null 2>&1; then
     open "$OUT" 2>/dev/null && echo "Finder: opened ${OUT}" >&2 || true
 fi

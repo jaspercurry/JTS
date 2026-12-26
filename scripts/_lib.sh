@@ -3,75 +3,43 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # shellcheck shell=bash
-# Shared header for laptop-side scripts. Source from a script with:
+# Sourced by the laptop-side bash scripts, never executed:
 #
 #   . "$(dirname "$0")/_lib.sh"
 #
-# After sourcing, REPO_ROOT, PI_HOST, PI_USER, JTS_TARGET_FROM,
-# JTS_TARGET_FILE_HOST and optional JASPER_HOSTNAME are exported and
-# safe to use throughout.
-#
-# Responsibilities:
-#   1. Resolve REPO_ROOT from the script's own location (so scripts
-#      keep working regardless of the caller's cwd).
-#   2. Resolve which speaker this invocation targets — the one
-#      contract stated under "Targeting" below.
-#   3. Resolve the repository Python for laptop-side wrappers with one
-#      canonical precedence contract.
-#
-# This file is intentionally not executable and has no shebang — it
-# only makes sense when sourced from a bash script that has already
-# set its own `set -euo pipefail` posture.
+# Exports REPO_ROOT, PI_HOST, PI_USER, JTS_TARGET_FROM, JTS_TARGET_FILE_HOST and the
+# optional JASPER_HOSTNAME.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
-# ── Targeting: which speaker this invocation is for ─────────────────────
+# Which speaker does this invocation target? PI_HOST is the SSH transport, JASPER_HOSTNAME the
+# speaker's identity (the Host: header). The two move as ONE record from one source, which
+# JTS_TARGET_FROM names:
 #
-# PI_HOST is the SSH transport target; JASPER_HOSTNAME is the speaker's
-# identity (cert CN/SAN, Host: headers). The two move as ONE record from
-# exactly one source, which JTS_TARGET_FROM names:
+#   caller   PI_HOST and/or JASPER_HOSTNAME in the environment; `.env.local` adds nothing. A
+#            lone JASPER_HOSTNAME also supplies PI_HOST. A lone PI_HOST leaves JASPER_HOSTNAME
+#            unset, for the caller to resolve from that host.
+#   file     this checkout's `.env.local` (scripts/onboard.sh and scripts/use write it).
+#   unset    no target, and the script needs none (JTS_LIB_TARGET_OPTIONAL=1).
 #
-#   caller   the operator set PI_HOST and/or JASPER_HOSTNAME in the
-#            environment. That pair is used alone — `.env.local`
-#            contributes nothing to targeting. A lone JASPER_HOSTNAME
-#            also supplies PI_HOST (the legacy operator form, so it
-#            moves transport too); a lone PI_HOST leaves JASPER_HOSTNAME
-#            unset for the caller to resolve from that same host.
-#   file     neither was set, so this checkout's `.env.local` supplies
-#            both (written by scripts/onboard.sh and scripts/use).
-#   unset    nothing names a target and the caller declared it does not
-#            need one (JTS_LIB_TARGET_OPTIONAL=1): PI_HOST stays unset.
+# Otherwise REFUSE (exit 78). A guess of `jts.local` could silently deploy to, or measure, the
+# wrong speaker: on a LAN with several, that name is whichever box claimed it (#3498).
 #
-# With none of those, sourcing REFUSES (exit 78) instead of guessing
-# `jts.local`: on a multi-speaker LAN that name resolves to whichever box
-# claimed it, so a guess deploys to, or measures, the wrong speaker
-# silently (issue #3498).
+# Never resolve per KEY: transport from one source and identity from the other deploys to one
+# speaker under another's name. `.env.local` is sourced under `set -a`, so its values would also
+# overwrite a PI_HOST that the operator typed (#2689).
 #
 # PI_USER is a login, not an identity: caller, then file, then `pi`.
 #
-# Issue #2689: `.env.local` is sourced under `set -a`, so its plain
-# assignments would otherwise clobber a `PI_HOST=… bash scripts/…` the
-# operator typed and silently redirect the deploy. Resolving per KEY is
-# no better — transport from one source and identity from the other
-# deploys to one speaker under another speaker's name.
-#
-# JTS_TARGET_FILE_HOST carries the file's own host (empty when it names
-# none) so a caller target can be told apart from a REDIRECT.
-#
-# Non-negotiable #4: the TOFU peer_id recorded in `.env.local` describes
-# the host that file names. A caller naming that same host is still the
-# checkout's own speaker, so it verifies and records normally — that is
-# how onboard.sh and rename-speaker.sh, which write the file and then
-# deploy with matching values, establish the record at all. A caller
-# naming a DIFFERENT host is a redirect: nothing in the record describes
-# it, so deploy-to-pi.sh gives the guard no state file — reading it
-# would bless the wrong Pi, writing it would corrupt the checkout's own.
+# JTS_TARGET_FILE_HOST is the file's own host, or empty. Non-negotiable 4: the peer_id in
+# `.env.local` describes that host. A caller who names the same host verifies and records as
+# usual, which is how onboard.sh creates the record. A DIFFERENT host is a redirect, and
+# deploy-to-pi.sh then gives the guard no state file: to read it would bless the wrong Pi, and to
+# write it would corrupt the checkout's own record.
 
-# The refusal, as a function so a script whose --help / usage path runs
-# AFTER the source can defer it: source with JTS_LIB_TARGET_OPTIONAL=1 and
-# call this once arg parsing has decided the run really needs a speaker.
-# No-op when a target was resolved.
+# A script whose --help runs AFTER the source sets JTS_LIB_TARGET_OPTIONAL=1 and calls this once
+# it knows that it needs a speaker.
 jts_lib_require_target() {
     if [[ -n "${PI_HOST:-}" ]]; then
         return 0
@@ -82,16 +50,13 @@ jts_lib_require_target() {
     exit 78
 }
 
-# The temporaries are prefixed because this file is sourced INTO other
-# scripts, whose own variables must survive it.
+# Prefixed: this file is sourced INTO other scripts, whose variables must survive.
 _jts_lib_caller_host="${PI_HOST:-}"
 _jts_lib_caller_hostname="${JASPER_HOSTNAME:-}"
 _jts_lib_caller_user="${PI_USER:-}"
 
-# PI_HOST is cleared first so what survives the source is the FILE's
-# answer alone — otherwise a caller's value looks like the file's when
-# the file names no host, and JTS_TARGET_FILE_HOST below would report a
-# match that nothing in the file supports.
+# Cleared first: a file that names no host would otherwise seem to name the caller's, and
+# JTS_TARGET_FILE_HOST would then report a match.
 unset PI_HOST
 if [[ -f "${REPO_ROOT}/.env.local" ]]; then
     set -a
@@ -124,9 +89,8 @@ fi
 export PI_USER="${PI_USER:-pi}"
 unset _jts_lib_caller_host _jts_lib_caller_hostname _jts_lib_caller_user
 
-# ServerAlive keepalives bound a severed transport to a ~60s ssh error
-# (issue #2340). ssh keeps the FIRST value of a repeated -o, so a caller
-# that overrides one of these puts its own -o before the array.
+# ServerAlive bounds a severed transport to a ~60 s ssh error (#2340). ssh keeps the FIRST value
+# of a repeated -o, so a caller that overrides one puts its own before the array.
 SSH_BATCH_OPTS=(-o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=5 -o ServerAliveInterval=15 -o ServerAliveCountMax=4)
 
 ssh_remote() {
@@ -138,11 +102,9 @@ die() {
     exit 1
 }
 
-# Print the Python executable for repository-bound laptop tooling.
-# Precedence is the effective PYTHON value (one executable token/path),
-# this checkout's venv, the main checkout's venv when invoked from a linked
-# worktree, then python3. An explicit value is authoritative: callers exec it
-# as one token and let a missing or invalid executable fail visibly.
+# The Python for laptop tools: $PYTHON, this checkout's venv, the main checkout's venv (from a
+# linked worktree), python3. $PYTHON is one token, used as it is, so that a wrong one fails
+# visibly.
 resolve_repo_python() {
     if [[ -n "${PYTHON:-}" ]]; then
         printf '%s\n' "$PYTHON"
@@ -176,15 +138,12 @@ is_ipv4_host() {
     [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]
 }
 
-# Quote one value so it survives a remote shell (`ssh host "cmd $(shell_quote x)"`).
-# Single home for the helper — deploy-to-pi.sh and pi-run-diagnostic.sh
-# both use it.
+# Quote one value for a remote shell.
 shell_quote() {
     printf '%q' "$1"
 }
 
-# Quote every argument and join with spaces — a full command line that
-# can be passed through ssh to a remote shell unmangled.
+# Quote every argument for a remote shell, joined with spaces.
 quote_args() {
     local out="" arg
     for arg in "$@"; do
@@ -194,10 +153,8 @@ quote_args() {
 }
 
 # remote_env_file_set_cmd FILE KEY VALUE FILE_MODE DIR_MODE
-# Print the remote command that upserts KEY into FILE via the installed
-# jasper-env-file.sh lib (locked, atomic) — the one laptop-side Pi env-file
-# write. Every argument crosses ssh quoted (never string-interpolated); the
-# caller prepends its own sudo (plain or -n).
+# Print the remote command that sets KEY in FILE through the installed jasper-env-file.sh (locked,
+# atomic). The caller puts its own sudo before it.
 remote_env_file_set_cmd() {
     printf "bash -c '. /usr/local/lib/jasper/jasper-env-file.sh && jasper_env_file_set \"\$@\"' _ %s" \
         "$(quote_args "$@")"
@@ -214,16 +171,9 @@ normalize_speaker_hostname() {
     printf '%s\n' "$host"
 }
 
-# Write the two laptop-side state files (.env.local + CLAUDE.local.md)
-# in one shot. Called by onboard.sh after a successful install and by
-# scripts/use to switch the active target without re-installing.
-#
-# Args: $1 = SSH target (jts.local or IP), $2 = user (pi), $3 = alias
-# ("jts" for hostnames; empty for raw IPs), $4 = speaker hostname
-# identity (jts.local; optional for state-only IP switches).
-#
-# Single source of truth for the template so onboard.sh + use stay
-# in sync. Both files are gitignored (see .gitignore).
+# write_laptop_state SSH_TARGET USER ALIAS [SPEAKER_HOSTNAME]
+# Write .env.local and CLAUDE.local.md, both gitignored. ALIAS is empty for a raw IP;
+# SPEAKER_HOSTNAME is optional when only an IP is known.
 write_laptop_state() {
     local host="$1" usr="$2" alias="$3"
     local speaker_hostname="${4:-}"
@@ -265,31 +215,25 @@ write_laptop_state() {
         "[AGENTS.md](AGENTS.md) for the full convention." > "${REPO_ROOT}/CLAUDE.local.md"
 }
 
-# Deploy-target identity guard (TOFU). mDNS names are transport, not
-# identity: after an Avahi collision rename or a re-image, PI_HOST can
-# resolve to a DIFFERENT speaker than this checkout means. The first
-# verified deploy records the target's stable peer_id
-# (/var/lib/jasper/peer_id, advertised as the peer_id= TXT record on
-# _jasper-control._tcp) into .env.local; later deploys compare.
+# verify_or_record_peer_id <remote_id> <env_file> [accept_new]
 #
-#   verify_or_record_peer_id <remote_id> <env_file> [accept_new]
+# The deploy's identity guard (TOFU). An mDNS name is transport, not identity: after an Avahi
+# collision rename or a re-image, PI_HOST can resolve to a DIFFERENT speaker. The first deploy
+# records the target's /var/lib/jasper/peer_id in .env.local, and later deploys compare.
 #
-# Echoes one outcome token (consumed by deploy-to-pi.sh's messaging):
-#   unavailable    the remote read is not a peer_id — no file yet
-#                  (pre-identity build), or anything non-UUID — skip
-#   no_state_file  no .env.local to record into (env-var-driven deploy) — skip
-#   recorded       first contact: appended PI_PEER_ID=<id>
-#   match          recorded identity matches the remote
-#   rerecorded     mismatch + accept_new=1: recorded id replaced
-#   mismatch       recorded identity does NOT match — caller must abort
+# Echoes one token:
+#   unavailable    the remote value is not a peer_id (no file, or not a UUID): skip
+#   no_state_file  no .env.local to record into: skip
+#   recorded       first contact, PI_PEER_ID=<id> appended
+#   match
+#   rerecorded     a mismatch with accept_new=1: the record is replaced
+#   mismatch       the caller must abort
 # Returns 1 only on mismatch.
 verify_or_record_peer_id() {
     local remote_id="$1" env_file="$2" accept_new="${3:-}"
     remote_id="$(printf '%s' "$remote_id" | tr -d '[:space:]')"
-    # install.sh writes peer_id as a bare lowercase UUID (uuid.uuid4()).
-    # Anything else is not an identity — an empty file, a sudo prompt line
-    # a capture picked up, an error string — and must never be recorded as
-    # one or compared against one.
+    # install.sh writes a lowercase UUID. A sudo prompt or an error string in the capture must
+    # never be recorded or compared.
     if [[ ! "$remote_id" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; then
         echo "unavailable"
         return 0
@@ -302,10 +246,8 @@ verify_or_record_peer_id() {
     recorded="$(grep -E '^PI_PEER_ID=' "$env_file" 2>/dev/null \
         | tail -n1 | cut -d= -f2- | tr -d '[:space:]')"
     if [[ -z "$recorded" ]]; then
-        # A hand-edited .env.local may lack a trailing newline; a bare
-        # append would glue PI_PEER_ID onto the last line and silently
-        # corrupt it (e.g. `PI_USER=piPI_PEER_ID=…`). `tail -c 1` via
-        # $() is empty exactly when the last byte is a newline.
+        # A hand-edited file can lack the last newline; the append would then corrupt the last
+        # line (`PI_USER=piPI_PEER_ID=…`). $() is empty when the last byte is a newline.
         if [[ -s "$env_file" && -n "$(tail -c 1 "$env_file")" ]]; then
             printf '\n' >> "$env_file"
         fi
@@ -324,22 +266,16 @@ verify_or_record_peer_id() {
             return 0
         fi
         rm -f "${env_file}.bak"
-        # Could not rewrite — fall through to mismatch so the caller
-        # aborts rather than silently deploying unverified.
+        # Not rewritten: report the mismatch, so that no unverified deploy goes on.
     fi
     echo "mismatch recorded=${recorded} remote=${remote_id}"
     return 1
 }
 
-# build_manifest_value <manifest_text> <key>
-#
-# Extract the value of a KEY=value line from a block read over ssh — a
-# /var/lib/jasper/build.txt manifest, or a `systemctl show` reply, whose
-# properties come back in D-Bus order rather than the order asked for.
-# Tolerates CRLF (interactive-sudo deploys read
-# through `ssh -tt`, which rewrites line endings) and surrounding
-# whitespace; last occurrence wins. Echoes "" when the key is absent.
-# pipefail-safe: every stage exits 0 on no-match.
+# build_manifest_value <text> <key>
+# The last KEY=value of a text read over ssh, or "": a build.txt, or a `systemctl show` reply,
+# whose properties come in D-Bus order, not in the order asked for. `ssh -tt` rewrites line
+# endings to CRLF. No match is not an error under pipefail.
 build_manifest_value() {
     local manifest="$1" key="$2"
     printf '%s\n' "$manifest" | tr -d '\r' \
@@ -348,25 +284,8 @@ build_manifest_value() {
 }
 
 # _is_ancestor <maybe_ancestor> <descendant>
-#
-# Thin wrapper over `git merge-base --is-ancestor` that discriminates its
-# THREE exit states, which the bare `if git merge-base --is-ancestor …`
-# form silently collapses into two:
-#
-#   0    yes    <maybe_ancestor> is an ancestor of <descendant>
-#   1    no     it is definitively NOT an ancestor (a real topological "no")
-#   >1   error  git itself failed — a transient object-DB read race, lock
-#               contention, or a commit-graph rewrite mid-read — which is
-#               NOT a clean "no"
-#
-# Echoes one of yes|no|error. The bare-`if` form treats exit >1 the same
-# as exit 1, so a transient git failure would read as a real "not an
-# ancestor" answer. Callers map the `error` token to their own
-# can't-compare outcome instead of guessing a topology.
-#
-# set -e-safe: the `|| rc=$?` capture keeps the non-zero git exit from
-# aborting a sourcing script under `set -euo pipefail`, and the function
-# itself always returns 0.
+# Echoes yes, no or error. `git merge-base --is-ancestor` exits >1 when git itself failed (an
+# object read race, a lock), and a bare `if` would read that as "no".
 _is_ancestor() {
     local rc=0
     git merge-base --is-ancestor "$1" "$2" 2>/dev/null || rc=$?
@@ -380,26 +299,17 @@ _is_ancestor() {
 
 # classify_deploy_direction <local_sha> <installed_sha>
 #
-# Compare the commit about to be deployed against the commit recorded in
-# the Pi's build manifest, using the current checkout's git history.
-# `-dirty` suffixes (build.txt records them for uncommitted-tree deploys)
-# are stripped before comparison. Echoes one outcome token (consumed by
-# deploy-to-pi.sh's direction preflight):
+# The commit to deploy against the one in the Pi's build manifest, in this checkout's history,
+# without the `-dirty` suffix. Echoes one token:
 #
-#   same               redeploying the installed commit
-#   forward            installed is an ancestor of local — normal upgrade
-#   downgrade          local is an ancestor of installed — this deploy
-#                      would REVERT commits the Pi already runs
-#   diverged           histories split — neither contains the other
-#                      (two branches deploying to one Pi)
-#   unknown_installed  installed SHA not in this checkout's history
-#                      (caller should fetch and retry once), OR git errored
-#                      while comparing ancestry — either way, can't classify
-#                      reliably, so fall back to the fetch-and-retry outcome
-#                      rather than mislabel a transient failure as diverged
+#   same               the installed commit again
+#   forward            installed is an ancestor of local
+#   downgrade          local is an ancestor of installed: this deploy would REVERT commits
+#   diverged           neither contains the other (two branches deploy to one Pi)
+#   unknown_installed  the installed commit is not in this history, or git failed: the caller
+#                      fetches and tries once more
 #
-# Always returns 0: the abort decision depends on an operator override
-# that the caller owns, not this helper.
+# Always returns 0: the caller owns the override and so the abort.
 classify_deploy_direction() {
     local local_sha="${1%-dirty}" installed_sha="${2%-dirty}"
     if [[ -z "$local_sha" || -z "$installed_sha" ]]; then
@@ -414,10 +324,6 @@ classify_deploy_direction() {
         echo "unknown_installed"
         return 0
     fi
-    # A git error (exit >1) on either ancestry probe must NOT fall through
-    # to "diverged" — that mislabels a transient failure as a real split
-    # history. Treat it as can't-compare so the caller's fetch-and-retry
-    # path runs instead.
     case "$(_is_ancestor "$installed_sha" "$local_sha")" in
         yes) echo "forward"; return 0 ;;
         error) echo "unknown_installed"; return 0 ;;
@@ -432,29 +338,14 @@ classify_deploy_direction() {
 
 # classify_installed_vs_main <installed_sha> [main_ref]
 #
-# Binary staleness check for the deploy preflight: is the commit the Pi
-# currently runs (from its build manifest) current relative to
-# origin/main, or behind it? Bench/test Pis silently drift far behind
-# main, and a stale build misses newer safety gates.
+# Is the build that the Pi runs current with origin/main? Two states and never a commit count: 1
+# or 120 commits behind, the action is the same. Echoes one token:
 #
-# The signal is intentionally BINARY (current vs behind), NEVER a commit
-# count: whether a box is 1 or 120 commits behind, the action is the same
-# — update it. "Current" means the installed commit IS origin/main's tip
-# OR a descendant of it (`git merge-base --is-ancestor <main_ref>
-# <installed>`); anything else is "behind".
+#   current   origin/main's tip or a descendant
+#   behind    anything else
+#   unknown   no SHA, no origin/main, the commit is not in this checkout, or git failed
 #
-# `-dirty` suffixes (build.txt records them for uncommitted-tree deploys)
-# are stripped before comparison. Echoes one token:
-#
-#   current   installed is origin/main's tip or a descendant — up to date
-#   behind    installed predates origin/main's tip — stale, advise update
-#   unknown   cannot compare — empty SHA, origin/main does not resolve (no
-#             remote / never fetched), the installed commit is absent from
-#             this checkout, or git errored during the ancestry probe. The
-#             caller skips the advisory rather than guessing; this never
-#             blocks a deploy.
-#
-# Always returns 0: this drives an advisory print, not a deploy abort.
+# Advisory: always returns 0, never blocks a deploy.
 classify_installed_vs_main() {
     local installed_sha="${1%-dirty}" main_ref="${2:-origin/main}"
     if [[ -z "$installed_sha" ]]; then
@@ -469,8 +360,6 @@ classify_installed_vs_main() {
         echo "unknown"
         return 0
     fi
-    # A git error (exit >1) must not read as "behind" — a false stale-Pi
-    # warning. Skip the advisory instead (same as an unresolvable ref).
     case "$(_is_ancestor "$main_ref" "$installed_sha")" in
         yes) echo "current"; return 0 ;;
         error) echo "unknown"; return 0 ;;
@@ -479,28 +368,10 @@ classify_installed_vs_main() {
     return 0
 }
 
-# ── OOM-collateral parsing (deploy post-install surfacing) ───────────────
-#
-# See ADR-0174. deploy-to-pi.sh scans the kernel log for the install window
-# and surfaces what was killed; these are the pure parsers behind that — the
-# ssh/journalctl I/O stays in deploy-to-pi.sh so they unit-test against
-# captured journal text.
-#
-# Two readings of one kernel OOM event:
-#   - the victim's cgroup (task_memcg=/system.slice/<unit>.service) names
-#     the systemd UNIT reliably — this is what we gate on, because a venv
-#     console-script daemon (jasper-voice) is execve'd as the interpreter,
-#     so its process `comm` reads `python3`, NOT its unit name;
-#   - the process comm (`Killed process N (comm)` / `task=comm`) is the
-#     human-friendly "what died" line, and is the only signal for build
-#     tools (cc1plus, cargo, …) which run in a transient ssh scope, not a
-#     named .service.
-
 # oom_killed_units <kernel_log_text>
-# Echo the distinct systemd unit names of OOM victims, newline-separated,
-# parsed from the cgroup-v2 task_memcg=/oom_memcg= fields. Empty when the
-# log carries no memcg field (older kernels) — callers fall back to comms.
-# pipefail-safe: no-match stages exit 0.
+# The distinct systemd units of the OOM victims, from the cgroup-v2 task_memcg=/oom_memcg= fields;
+# empty on a kernel without them. The unit and not the process name decides (ADR-0174): a console
+# script such as jasper-voice runs as `python3`. No match is not an error under pipefail.
 oom_killed_units() {
     local text="$1"
     printf '%s\n' "$text" \
@@ -511,10 +382,8 @@ oom_killed_units() {
 }
 
 # oom_killed_comms <kernel_log_text>
-# Echo the distinct victim process names (comm), newline-separated, from
-# both the classic `Killed process N (comm)` line and the structured
-# `,task=comm,` field. Human context only — see oom_killed_units for the
-# reliable production-daemon signal. pipefail-safe.
+# The distinct process names of the victims, for the reader. The only sign of a build tool
+# (cc1plus, cargo), which runs outside a named .service.
 oom_killed_comms() {
     local text="$1"
     {
@@ -529,14 +398,8 @@ oom_killed_comms() {
 }
 
 # oom_unit_is_production <unit_name>
-# Return 0 when the OOM-killed unit is a live production daemon whose death
-# during an update is a real incident (See ADR-0174). Build steps run in a
-# transient ssh scope, not these units, so a build-tool OOM never matches.
-# This is the laptop-side analog of the on-Pi production-daemon set in
-# jasper/cli/doctor/units.py (`UNITS`); they can't share
-# (bash vs Python, laptop vs Pi). The `jasper-*` glob absorbs new jasper
-# daemons; only the non-jasper tail (nginx/shairport/librespot/…) is a
-# hand-maintained list that could drift — keep it in sync if that set grows.
+# 0 when the unit is a live daemon, whose death in an update is an incident (ADR-0174). Keep the
+# names without `jasper-` in step with UNITS in jasper/cli/doctor/units.py.
 oom_unit_is_production() {
     case "$1" in
         jasper-*.service|nginx.service|shairport-sync.service|\
@@ -549,26 +412,13 @@ oom_unit_is_production() {
     esac
 }
 
-# ── Changed SSH host key (a re-imaged Pi) ────────────────────────────────
-#
-# Every laptop→Pi hop connects with StrictHostKeyChecking=accept-new,
-# which trusts a FIRST host key but refuses a CHANGED one — exactly what
-# re-imaging a Pi under the same hostname produces (issue #2114). ssh's
-# banner is security-correct but reads as a break-in alarm, and the
-# scripts on top of it then blamed pubkey auth, sending the operator
-# down the wrong ladder.
-#
-# Detection reads ssh's stderr, not its exit status: 255 covers every
-# transport failure. Removing the stale key stays the operator's call —
-# a changed host key is also what a machine-in-the-middle looks like,
-# and only they know whether the Pi was deliberately re-imaged.
-
 # ssh_host_key_changed_advice <ssh-target> [captured-ssh-stderr]
-# Print the one-command remediation and return 0 when a failed SSH to
-# <ssh-target> ([user@]host) was the changed-host-key refusal; return 1,
-# silently, for every other failure. Given no captured stderr, re-probe
-# the host in BatchMode to read the banner — for the callers whose ssh
-# writes it straight to the terminal.
+# When ssh refused a CHANGED host key, print the remedy and return 0; else return 1, silently.
+# StrictHostKeyChecking=accept-new trusts a first key and refuses a changed one, which is what a
+# re-image under the same hostname gives (#2114). Without a captured stderr, ask the host again.
+#
+# ssh's stderr decides: exit 255 is every transport failure. The operator removes the old key,
+# because a changed key is also what a machine-in-the-middle looks like.
 ssh_host_key_changed_advice() {
     local target="$1" text="${2-}" host="${1##*@}"
     if [[ $# -lt 2 ]]; then

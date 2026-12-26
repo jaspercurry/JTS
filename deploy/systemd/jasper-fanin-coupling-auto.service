@@ -23,8 +23,6 @@ EnvironmentFile=-/etc/jasper/jasper.env
 Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 UnsetEnvironment=LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT GLIBC_TUNABLES PYTHONPATH PYTHONHOME
 ExecStart=/opt/jasper/.venv/bin/jasper-fanin-coupling-reconcile --auto --reason systemd
-StandardOutput=journal
-StandardError=journal
 
 [Install]
 WantedBy=multi-user.target

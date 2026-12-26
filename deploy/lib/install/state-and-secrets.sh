@@ -4,60 +4,30 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# State-dir setup, secret-compartment enforcement, and voice-provider
-# manifest rendering for deploy/install.sh.
-#
-# The installer remains the only caller; it sources this file REPO_DIR-relative
-# from the rsync checkout. Functions assume install.sh's globals (ENV_DIR,
-# STATE_DIR, INSTALL_DIR) and `set -euo pipefail` from the sourcing shell.
-#
-# These helpers create/heal the shared state and secret-compartment
-# directories, re-assert their ownership and modes on every deploy, widen the
-# env files jasper-control reads, render the voice-provider id manifest, and run
-# the one-shot adoptions at the end of the file: the operator API keys move into
-# their compartment, and the WiFi guardian stash is seeded from an already-active
-# profile. All are idempotent and safe on fresh installs. What earlier releases
-# left behind with no adopter is retired instead, from retirements.sh.
+# State directory, secret compartments and the voice-provider manifest, for
+# deploy/install.sh. Only the installer sources this. The functions need ENV_DIR,
+# STATE_DIR and INSTALL_DIR, and `set -euo pipefail`, from the sourcing shell.
 
 ensure_state_dir() {
-    # `install -d -m` re-chmods an EXISTING dir, so every call (10+ per
-    # install) drops an already-widened 0770 dir to 0750 for the moment
-    # between this line and the chmod 0770 below, EACCES-ing any concurrent
-    # jasper-group writer (atomic_write_text's mkstemp/rename). Only create,
-    # never re-chmod, an existing dir here.
+    # `install -d -m` re-chmods an EXISTING directory: a 0770 dir would go to 0750
+    # for a moment at each call, and a jasper-group writer would get EACCES.
     [[ -d "${STATE_DIR}" ]] || install -d -m 0750 "${STATE_DIR}"
-    # Once the shared `jasper` group exists (created by
-    # create_jasper_service_users earlier in install), widen the state dir to
-    # root:jasper 0770 so the now-non-root jasper-voice/-mux (group jasper) can
-    # write group-shared state here (speaker_volume.json via atomic
-    # tempfile+rename, which needs dir write). Owner stays root (rollback-safe);
-    # idempotent and a no-op before the group exists (fresh install
-    # before users are created).
+    # 0770: the non-root daemons replace files here by tempfile and rename, which
+    # needs write on the directory. The group does not exist yet on a fresh install.
     if getent group jasper >/dev/null 2>&1; then
         chgrp jasper "${STATE_DIR}" 2>/dev/null || true
         chmod 0770 "${STATE_DIR}" 2>/dev/null || true
     fi
 }
 
-# Group-writable heal for the shared, multi-writer state files.
+# Shared, multi-writer state files must be 0660. jasper-voice is the only
+# StateDirectory=jasper owner, so its restart re-chowns the tree to its user, and
+# another writer of the group then cannot write a 0644 file that it no longer owns:
+# the voice databases raise "attempt to write a readonly database". The daemons'
+# UMask=0007 covers new files.
 #
-# The dir mode (0770) + the daemons' UMask=0007 make NEW files group-writable,
-# but files CREATED BEFORE that landed (or by a root writer) can be
-# group-`jasper` yet mode 0644 — group-read-only. Because jasper-voice is the
-# sole StateDirectory=jasper owner, its restart re-chowns the tree to its user;
-# other writers in the same `jasper` group then cannot write a 0644 file they
-# no longer own, and the voice DBs raise "attempt to write a readonly database"
-# — shared state files must land 0660 so the non-owner in group jasper can
-# write them. The `state_modes` install step runs this once, before the unit
-# install restarts the daemons that read the tree; UMask=0007 keeps new files
-# correct. It carries the same repair for the wizard units that later dropped
-# from root to jasper-web: state their root incarnation created has to become
-# readable by the new uid.
-#
-# Deliberately an ALLOWLIST, not a recursive chmod: a blanket `chmod -R g+w`
-# would also widen single-writer files that live in STATE_DIR to
-# group-readable. Only the known group-shared, multi-writer state is touched.
-# Fresh installs no-op (the files don't exist until a daemon first creates them).
+# An ALLOWLIST, not a recursive chmod: that would also open the single-writer files in
+# STATE_DIR to the group.
 heal_shared_state_modes() {
     local group_line jasper_gid base sidecar
     group_line="$(getent group jasper 2>/dev/null || true)"
@@ -68,16 +38,12 @@ heal_shared_state_modes() {
         return 1
     fi
 
-    # Pass the complete allowlist through one descriptor-based helper. These
-    # paths live below a group-writable directory, so a root deploy must never
-    # use path-following chgrp/chmod: another group member could replace a name
-    # with a symlink between the check and mutation. O_NOFOLLOW + fstat pins a
-    # regular file/directory inode before fchown/fchmod. A symlink or unexpected
-    # file type aborts install loudly without touching its target.
+    # These paths are below a group-writable directory, so a root deploy must not use a
+    # chgrp or chmod that follows a path: a group member could put a symlink there
+    # between the check and the change. O_NOFOLLOW + fstat pins the inode first; an
+    # unexpected type aborts the install.
     #
-    # Spec kinds: `f` regular file, `d` directory — both re-group only, because
-    # every writer publishes them through jasper.platform.atomic_io (tempfile + replace),
-    # which needs write on the DIRECTORY rather than on the old inode.
+    # Spec kinds: `f` regular file, `d` directory.
     local -a heal_specs=()
     for base in \
         "${STATE_DIR}/usage.db" \
@@ -100,17 +66,11 @@ heal_shared_state_modes() {
         "f:0660:${STATE_DIR}/source_intent.env.request.lock"
         "f:0660:${STATE_DIR}/source_intent.env.reconcile.lock"
         "d:0770:${STATE_DIR}/wake-events"
-        # The Layer-A SSOT older root atomic writers published root:root 0640;
-        # jasper-control reads it group `jasper` for the aggregate /state.
-        # Future writes preserve the parent group in baseline_apply.py.
+        # jasper-control reads it as group `jasper` for /state.
         "f:0640:${STATE_DIR}/active_speaker_baseline_profile.json"
-        # The capture/sweep trees the measurement daemon and /sound/
-        # commissioning arms share. install.sh's install_camilladsp() now
-        # creates these at install time (2770 group `jasper`, matching their
-        # /var/lib/jasper/correction siblings); this heal stays for boxes
-        # deployed before that landed, where whichever surface measured first
-        # had already made them with a bare mkdir — root:root 0700 (its
-        # UMask=0077), leaving the dropped writer unable to even traverse in.
+        # Shared by the measurement daemon and the /sound/ commissioning pages.
+        # install_camilladsp() creates them; this repairs a box where a UMask=0077
+        # writer made them root:root 0700 first.
         "d:2770:${STATE_DIR}/active_speaker"
         "d:2770:${STATE_DIR}/active_speaker/campaigns"
         "d:2770:${STATE_DIR}/active_speaker/sessions"
@@ -161,51 +121,33 @@ for spec in sys.argv[2:]:
 PY
 }
 
-# The group-`jasper-secrets` secret compartment (LLM API keys +
-# Google client secret + OAuth token tree), narrowed to jasper-voice +
-# jasper-web. A SIBLING of STATE_DIR on purpose: STATE_DIR is voice/mux's
-# StateDirectory, whose recursive chown forces its contents' group back to
-# `jasper` — which would re-expose these secrets to every jasper daemon. Installs
-# the boot self-heal tmpfiles and creates the parent dir for an immediate
-# (no-reboot) deploy. Idempotent; no-op before the group exists.
+# The LLM API keys, the Google client secret and the OAuth token tree, for jasper-voice
+# and jasper-web only. A SIBLING of STATE_DIR: that is jasper-voice's StateDirectory, and
+# its recursive chown would give these files to group `jasper`, so to each daemon.
 ensure_secrets_dir() {
     getent group jasper-secrets >/dev/null 2>&1 || return 0
     if [[ -f "${REPO_DIR}/deploy/tmpfiles/jts-secrets.conf" ]]; then
         install -m 0644 "${REPO_DIR}/deploy/tmpfiles/jts-secrets.conf" \
             /etc/tmpfiles.d/ 2>/dev/null || true
     fi
-    # 2770 setgid: voice+web (group jasper-secrets) rwx; other daemons none;
-    # setgid → new files inherit group jasper-secrets. Owner root = rollback-safe.
+    # setgid: new files inherit group jasper-secrets.
     install -d -m 2770 -g jasper-secrets "${SECRETS_DIR}"
 }
 
-# The group-`jasper-intsecrets` integration-secret compartment
-# (Home Assistant token + Spotify credentials/OAuth token cache), narrowed to
-# jasper-voice + jasper-control + jasper-mux + jasper-web. Also a sibling of
-# STATE_DIR for the same StateDirectory recursive-chown reason as
-# ensure_secrets_dir above. Idempotent; no-op before the group exists.
+# The Home Assistant token and the Spotify credentials and token cache, for jasper-voice,
+# jasper-control, jasper-mux and jasper-web. A sibling of STATE_DIR for the reason above.
 ensure_intsecrets_dir() {
     getent group jasper-intsecrets >/dev/null 2>&1 || return 0
     if [[ -f "${REPO_DIR}/deploy/tmpfiles/jts-intsecrets.conf" ]]; then
         install -m 0644 "${REPO_DIR}/deploy/tmpfiles/jts-intsecrets.conf" \
             /etc/tmpfiles.d/ 2>/dev/null || true
     fi
-    # 2770 setgid: voice/control/mux/web (group jasper-intsecrets) rwx; input
-    # none; setgid -> refreshed OAuth token files inherit jasper-intsecrets.
+    # setgid: a refreshed OAuth token file inherits group jasper-intsecrets.
     install -d -m 2770 -g jasper-intsecrets "${INTSECRETS_DIR}"
 }
 
-# Re-assert ownership and modes across the jasper-secrets
-# compartment (Google OAuth token tree + client secret + the LLM API keys +
-# the WiFi guardian stash) on every deploy, and run the two key relocations
-# that still have a producer.
-#
-# This is a CONFIDENTIALITY re-assert: drift repair — a manual `chmod o+r`, a
-# backup restore, or a file an older build created under the wrong owner:group
-# would otherwise survive indefinitely, which is exactly what jasper-doctor's
-# check_jasper_secrets_compartment FAILs on.
-#
-# Idempotent; no-op before the group exists.
+# Repairs drift: a manual `chmod o+r` or a restored backup would otherwise stay open. The
+# doctor's check_jasper_secrets_compartment fails on such a file.
 reassert_secrets_compartment_perms() {
     getent group jasper-secrets >/dev/null 2>&1 || return 0
     ensure_secrets_dir
@@ -214,19 +156,15 @@ reassert_secrets_compartment_perms() {
     local new_creds="${SECRETS_DIR}/google_credentials.env"
     local stash="${SECRETS_DIR}/wifi_guardian.env"
 
-    # (Re-)assert the tree layout + perms. setgid only affects NEW files, so an
-    # explicit recursive chown to root:jasper-secrets is required to repair
-    # anything already on disk under another owner:group (owner root =
-    # rollback-safe + matches the tmpfiles spec; group-read is the access
-    # path). install -d is idempotent (fresh install: just creates the subdirs).
+    # setgid works on NEW files only, so the chown repairs what is already there.
     install -d -m 2770 -g jasper-secrets "${new_google}" "${new_google}/tokens"
     chown -R root:jasper-secrets "${SECRETS_DIR}" 2>/dev/null || true
     chmod 0640 "${new_creds}" 2>/dev/null || true
     chmod 0640 "${new_google}/accounts.json" 2>/dev/null || true
     find "${new_google}/tokens" -type f -name '*.json' \
         -exec chmod 0640 {} + 2>/dev/null || true
-    # The WiFi PSK stash: owned by its writer, the /wifi/ wizard (jasper-web),
-    # and 0600 so jasper-voice, the other group member, cannot read it.
+    # Holds the Wi-Fi password: 0600 and owned by its writer, the /wifi/ page (jasper-web),
+    # so that jasper-voice, the other group member, cannot read it.
     if [[ -f "${stash}" && ! -L "${stash}" ]]; then
         chmod 0600 "${stash}" 2>/dev/null || true
         chown -h jasper-web "${stash}" 2>/dev/null || true
@@ -235,16 +173,7 @@ reassert_secrets_compartment_perms() {
     migrate_voice_keys_split
     migrate_google_routes_key
 
-    # Re-tighten voice_keys.env's MODE on every deploy. migrate_voice_keys_split
-    # chmods 0640 only when it WRITES the file; on the idempotent re-run (the key
-    # already split) it doesn't, so a manual `chmod o+r voice_keys.env` (or a
-    # backup restore) would survive — a silent CONFIDENTIALITY regression that puts
-    # the LLM keys back within reach of any reader, exactly the drift
-    # jasper-doctor's check_jasper_secrets_compartment FAILs on. The `chown -R`
-    # above already re-groups the whole compartment to jasper-secrets every run;
-    # this is the matching mode re-narrow (google_credentials.env / accounts.json /
-    # tokens are re-chmod'd just above; voice_keys.env was the one gap because its
-    # only chmod lived inside the conditional split). Owner left as-is.
+    # migrate_voice_keys_split sets the mode only when it WRITES the file.
     if [[ -f "${SECRETS_DIR}/voice_keys.env" ]]; then
         chmod 0640 "${SECRETS_DIR}/voice_keys.env" 2>/dev/null || true
     fi
@@ -252,19 +181,12 @@ reassert_secrets_compartment_perms() {
         chmod 0640 "${SECRETS_DIR}/google_routes.env" 2>/dev/null || true
     fi
 
-    # Reconcile against the tmpfiles spec (also surfaces a syntax error early).
+    # Also shows a syntax error in the tmpfiles spec early.
     systemd-tmpfiles --create --prefix="${SECRETS_DIR}" 2>/dev/null || true
 }
 
-# Re-assert ownership and modes across the jasper-intsecrets
-# integration-secret compartment (Home Assistant token + Spotify
-# credentials/OAuth token caches) on every deploy. Like reassert_secrets_compartment_perms
-# above, this is confidentiality drift repair, not a migration: nothing writes these
-# files under the broad /var/lib/jasper StateDirectory any more.
-#
-# Spotify is read-write: voice, control, mux, and web can all refresh/persist
-# spotipy token caches, so the compartment is writable by all four service
-# users via systemd ReadWritePaths=. Idempotent; no-op before the group exists.
+# Drift repair, as above. The Spotify caches are read-write for all four users: each can
+# refresh and save a token.
 reassert_intsecrets_compartment_perms() {
     getent group jasper-intsecrets >/dev/null 2>&1 || return 0
     ensure_intsecrets_dir
@@ -273,10 +195,7 @@ reassert_intsecrets_compartment_perms() {
     local new_spotify_creds="${INTSECRETS_DIR}/spotify_credentials.env"
     local new_spotify="${INTSECRETS_DIR}/spotify"
 
-    # (Re-)assert the tree layout + perms. The recursive chown repairs anything
-    # already on disk under another owner:group (setgid only affects NEW
-    # files). install -d is idempotent and also creates the forward path on
-    # fresh installs.
+    # setgid works on NEW files only, so the chown repairs what is already there.
     install -d -m 2770 -g jasper-intsecrets \
         "${new_spotify}" "${new_spotify}/caches"
     chown -R root:jasper-intsecrets "${INTSECRETS_DIR}" 2>/dev/null || true
@@ -286,7 +205,7 @@ reassert_intsecrets_compartment_perms() {
     find "${new_spotify}/caches" -type f -name '*.json' \
         -exec chmod 0640 {} + 2>/dev/null || true
 
-    # Reconcile against the tmpfiles spec (also surfaces a syntax error early).
+    # Also shows a syntax error in the tmpfiles spec early.
     systemd-tmpfiles --create --prefix="${INTSECRETS_DIR}" 2>/dev/null || true
 }
 
@@ -313,10 +232,10 @@ PY
     echo "  voice provider id manifest: ${provider_ids_file}"
 }
 
-# Operator seeds still enter jasper.env; the wizards own the compartments.
-# Never remove a broad key until the compartment holds a NON-EMPTY value for
-# it: an empty compartment line would shadow a later operator seed under
-# EnvironmentFile= later-wins (#4442).
+# An operator can still put a key into jasper.env; the setup pages own the compartments.
+# Never remove a key there before the compartment holds a NON-EMPTY value for it: an
+# empty line would shadow a later operator value, because the later EnvironmentFile=
+# wins (#4442).
 _migrate_secret_keys() {
     local keys_env="$1" jasper_env="${ENV_DIR}/jasper.env"
     shift
@@ -327,9 +246,9 @@ _migrate_secret_keys() {
         if [[ -z "$(jasper_env_file_get "${keys_env}" "${key}")" ]]; then
             val="$(jasper_env_file_get "${jasper_env}" "${key}")" || continue
             [[ -n "${val}" ]] || continue
-            # seed_absent keeps any stated key, so an empty placeholder goes first.
-            # A wizard value published while the installer waits for the seed's
-            # lock survives; one raced in ahead of the unset does not.
+            # seed_absent keeps any stated key, so an empty placeholder goes first. A
+            # value that the page saves while this waits for the lock survives; one that
+            # it saves before the unset does not.
             jasper_env_file_unset "${keys_env}" "${key}" 0640
             jasper_env_file_seed_absent "${keys_env}" 0640 2770 "${key}=${val}"
             [[ -n "$(jasper_env_file_get "${keys_env}" "${key}")" ]] || return 1
@@ -354,66 +273,40 @@ migrate_google_routes_key() {
     fi
 }
 
-# Seed /var/lib/jasper-secrets/wifi_guardian.env from the currently-active WiFi
-# profile if no stash exists yet. This migration hook for the WiFi profile
-# guardian covers the SSH-driven setup case where the
-# operator brought up WiFi via raspi-config / nmcli before ever
-# opening the /wifi/ wizard.
+# Saves the active Wi-Fi profile as the guardian's recovery stash, for a box that got its
+# Wi-Fi from the Imager, raspi-config or nmcli and never opened /wifi/. No WPA-EAP: the
+# guardian cannot recreate it.
 #
-# Idempotent:
-#   - stash already exists       -> no-op
-#   - nmcli missing              -> no-op (no NM, nothing to recover)
-#   - no active WiFi connection  -> no-op (Ethernet-only Pi)
-#   - active profile is WPA-EAP  -> no-op (enterprise out of scope)
+# The PSK is plaintext at 0600, as it is in NetworkManager's own keyfile. Never `echo` it.
 #
-# PSK redaction: the stash file is mode 0600, owned by jasper-web. The PSK lands
-# in it because NM's own keyfile is also plaintext at 0600 — encrypting
-# our copy while NM's stays plaintext is theatre against a root-equiv
-# attacker. The PSK does NOT appear in any `echo` from this function.
-#
-# Remove once the /wifi/ wizard is the only way WiFi gets provisioned (no
-# Imager/raspi-config pre-set WiFi left to adopt).
+# Remove this when the /wifi/ page is the only way to set up Wi-Fi.
 migrate_wifi_guardian() {
-    # Nested (not top-level): tests/test_install_wifi_guardian_migration.py
-    # extracts this function body with `sed '/^migrate_wifi_guardian()/,/^}/'`,
-    # which stops at the first column-0 '}' — a top-level helper defined
-    # before it would be left out of the extracted snippet.
+    # Nested, not top-level: tests/test_install_wifi_guardian_migration.py extracts this
+    # function with sed, up to the first '}' in column 0.
     #
-    # `nmcli -t` escapes a literal ':' in a value as '\:'; reverse that so a
-    # NAME/SSID containing one (e.g. "Cafe:Work") is matched rather than
-    # truncated. A literal '\' is left as-is, matching
-    # deploy/bin/jasper-wifi-guardian's nm_unescape — the canonical
-    # full-fidelity parser is jasper.net.wifi._parse_terse if ever
-    # needed.
+    # `nmcli -t` escapes ':' in a value as '\:'. A literal '\' stays as it is, as in
+    # nm_unescape in deploy/bin/jasper-wifi-guardian; the full parser is
+    # jasper.net.wifi._parse_terse.
     _migrate_wifi_unescape_nmcli() {
         printf '%s' "${1//\\:/:}"
     }
 
     local stash="${SECRETS_DIR}/wifi_guardian.env"
 
-    # Stash already exists — wizard or a previous migrate seeded it.
-    # Nothing to do.
     [[ -f "${stash}" ]] && return 0
 
-    # No nmcli means no NetworkManager; the guardian is a no-op on this
-    # host. Don't bother seeding.
     command -v nmcli >/dev/null 2>&1 || return 0
 
-    # Find the active wifi profile NAME. TYPE comes first in `-f TYPE,NAME`
-    # so the first ':' is an unambiguous field boundary even when NAME
-    # contains one (TYPE never does) — same query
-    # deploy/bin/jasper-wifi-guardian's ACTIVE_NAME uses.
+    # TYPE first: it never contains ':', so the first ':' is the field boundary even when
+    # NAME has one.
     local active
     active=$(nmcli -t -f TYPE,NAME connection show --active 2>/dev/null \
              | awk -F: '$1 ~ /wifi|wireless/ { sub(/^[^:]*:/, ""); print; exit }')
     active="$(_migrate_wifi_unescape_nmcli "${active}")"
     [[ -z "${active}" ]] && return 0
 
-    # Pull SSID + PSK + key-mgmt for the active profile. `-s` is
-    # "show secrets" — requires root, which install.sh always has.
-    # We parse with a `read` loop, not awk, to keep the PSK off any
-    # intermediate process's argv (this whole helper runs without
-    # `set -x`).
+    # `-s` shows secrets and needs root. A `read` loop, not awk, keeps the PSK out of the
+    # argv of another process.
     local ssid="" psk="" key_mgmt=""
     while IFS=: read -r key value; do
         value="$(_migrate_wifi_unescape_nmcli "${value}")"
@@ -432,25 +325,14 @@ migrate_wifi_guardian() {
 
     [[ -z "${ssid}" ]] && return 0
 
-    # Enterprise auth is out of scope — the guardian can't recreate it
-    # (no cert/identity in our stash). Skip silently rather than write
-    # a stash that the guardian itself would refuse.
     [[ "${key_mgmt}" == "wpa-eap" ]] && return 0
 
-    # Default key-mgmt to `none` when nmcli reported nothing (open
-    # network). Matches the wizard's behavior.
     [[ -z "${key_mgmt}" ]] && key_mgmt="none"
 
-    # Write atomically: tempfile in same dir, chmod 0600, mv. We're
-    # in bash, not Python, so no fsync — the wizard does fsync on
-    # its own writes, and seeding from install.sh is a one-time event
-    # whose durability matters less than its idempotency.
     ensure_secrets_dir
     local tmp
     tmp=$(mktemp "${SECRETS_DIR}/.wifi_guardian.XXXXXX")
-    # umask + mode dance: write the file with the PSK never visible to
-    # other processes via `ls`. The `chmod 0600` after write is the
-    # belt; `umask 077` on the tempfile creation is the suspenders.
+    # umask first, so that no other user can read the PSK even for a moment.
     (
         umask 077
         cat > "${tmp}" <<EOF
@@ -463,40 +345,17 @@ EOF
     chown jasper-web "${tmp}" 2>/dev/null || true
     mv "${tmp}" "${stash}"
 
-    # PSK redaction: the SSID is fine to log (visible in every nmcli
-    # output) but the PSK never appears in this echo or any other.
     echo "  migrate_wifi_guardian: seeded ${stash} from active profile (SSID=${ssid}, key-mgmt=${key_mgmt})"
 }
 
-# Widen the config/secret env files jasper-control reads OFF
-# DISK so a non-root jasper-control (and the jasper-doctor it spawns) can read
-# them. This is the deliberate, documented group-`jasper` secret-exposure that
-# the jasper-control drop requires.
-#
-# Two distinct surfaces fresh-read these as the jasper-control uid:
-#   - /system/diagnostics spawns `jasper-doctor --json`, which loads EVERY
-#     env_load.ENV_FILES path and (full profile) Config.from_env → reads the
-#     provider API keys + integration secrets it is allowed to see.
-#   - /state + /system/snapshot fresh-read home_assistant.env (the HA bearer
-#     token) from the jasper-intsecrets compartment and voice_provider.env
-#     directly (jasper-control is not restarted on a wizard save, so it can't
-#     rely on systemd EnvironmentFile injection).
-#
-# The wizards themselves now WRITE these at 0640 group jasper (the forward fix);
-# this migration is the UPGRADE PATH — it widens files an older build wrote at
-# 0600 so the drop doesn't silently break /state + the doctor on existing Pis
-# that never re-save a wizard. Idempotent, [[ -f ]]-guarded, no-op before the
-# `jasper` group exists. Owner is left as-is (StateDirectory recursive-chown
-# may have set it to jasper-voice); cross-daemon reads rely on GROUP, not owner.
-#
-# Removal condition: none — install.sh re-asserts these modes every run (a box
-# can carry a pre-fix 0600 file indefinitely, e.g. restored from an old backup).
+# So that jasper-control, which is not root, can read these from disk: it is not restarted
+# when a page saves, so systemd's EnvironmentFile= gives it old values. The pages write
+# 0640 themselves; this repairs a file from an old build or a backup. The owner stays:
+# readers use the GROUP.
 widen_control_secret_env_modes() {
     getent group jasper >/dev/null 2>&1 || return 0
 
-    # Outside StateDirectory's recursive chown, jasper.env needs an explicit
-    # jasper group. The shared parent must allow service users to traverse it;
-    # the files retain their own 0640/0600 access rules.
+    # The daemons must be able to pass through the directory; each file has its own mode.
     local jasper_env="${ENV_DIR}/jasper.env"
     if [[ -d "${ENV_DIR}" ]]; then
         chmod 0755 "${ENV_DIR}" 2>/dev/null || true
@@ -512,34 +371,14 @@ widen_control_secret_env_modes() {
         fi
     fi
 
-    # The wizard-written secret files (under /var/lib/jasper, already group
-    # jasper via StateDirectory) only need the group-read MODE bit.
+    # Under /var/lib/jasper the group is already right; only the read BIT is missing.
+    # transit.env holds a secret, the BusTime API key. household_secret is not
+    # overwritten when it exists, so only this repairs its mode.
     #
-    # Three file classes needing GROUP read (0640):
-    #   - env/control: voice_provider.env (now keyless).
-    #   - device-to-device auth: household_secret, minted by jasper-web and
-    #     verified/adopted/cleared by jasper-control. Older Phase-C deploys could
-    #     have created it owner-only before the non-root reality was accounted
-    #     for, and ensure()/adopt() deliberately never overwrite an existing
-    #     secret, so the migration must fix the upgrade path.
-    #   - non-secret state: sound_profile.json / sound_settings.json (saved EQ
-    #     and output settings; jasper-control and jasper-voice read the volume
-    #     floor from sound_settings.json). No secret.
-    #   - wizard location state: transit.env (DOES carry a secret — the BusTime
-    #     API key — and jasper-control reads it off disk, see the doctor's
-    #     privsep MANIFEST) and weather.env (coords + units, no secret; the
-    #     /assistant/weather/ wizard reads it off disk as jasper-web). Both readers are
-    #     non-root and in group `jasper`.
-    # The WiFi guardian PSK stash is DELIBERATELY NOT widened here — it
-    # holds the WiFi password, which jasper-control does not need the value of
-    # (only the SSID, which it derives from nmcli/the journal), so it stays
-    # owner-only 0600. Least privilege over blanket widening.
+    # NOT here: the Wi-Fi stash. jasper-control does not need the Wi-Fi password, so the
+    # file stays 0600.
     #
-    # google_credentials.env moved to jasper-secrets, while
-    # spotify_credentials.env + home_assistant.env moved to jasper-intsecrets.
-    # Those compartment migrations own their perms now. voice_provider.env stays
-    # here (now keyless; control reads the provider name for /system/).
-    # Lock entries: chmod, never unlink — a live holder may hold the flock.
+    # Lock entries: chmod, never unlink, because a live holder may hold the flock.
     local entry f m path
     for entry in voice_provider.env:0640 \
                  household_secret:0640 sound_profile.json:0640 \

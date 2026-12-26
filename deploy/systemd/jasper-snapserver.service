@@ -1,78 +1,48 @@
 [Unit]
 Description=Jasper Snapcast server — multi-room grouping leader (synchronised stream source)
-# Ships DISABLED. A solo speaker never runs snapcast. The /sound/pair/ grouping
-# control writes /var/lib/jasper/grouping.env and kicks
-# jasper-grouping-reconcile, which is the SINGLE writer that
-# starts/stops this unit per the grouping role (leader => snapserver +
-# snapclient; follower => snapclient only; off/invalid => neither).
-# When grouping is off there is no process and no resident RAM.
+# jasper-grouping-reconcile starts and stops this, on a leader. With grouping off
+# there is no process.
 #
-# Reads a pipe FIFO source (/run/jasper-snapserver/snapfifo) fed by the
-# music chain, and serves the synchronised stream to every follower's
-# snapclient (and the leader's own snapclient). Output-side audio, so
-# it joins jts-audio.slice (MemorySwapMax=0) alongside fanin/camilla
-# and the renderers.
-#
+# Reads the FIFO /run/jasper-snapserver/snapfifo and serves the synchronised
+# stream to each follower's snapclient and to the leader's own.
 After=jasper-fanin.service jasper-camilla.service sound.target
 Wants=jasper-fanin.service
 
-# Anti-storm: cap restart attempts WITHOUT rebooting. Only the core class
-# (fan-in, outputd) reboots at a spent burst. This unit is the opposite:
-# grouping is OPTIONAL, off by default, and its binary may not even be
-# installed (install.sh deliberately skips the snapcast packages). A
-# start failure here must DEGRADE — go `failed`, surfaced on /state +
-# jasper-doctor — never reboot the whole household speaker (rebooting
-# would be a remote-triggerable brick loop: enable grouping w/o the
-# binary → ExecStart fails → reboot → repeat). After the burst the unit is
-# `failed` and jasper-recover retries it every 3 minutes. Design doc §7:
-# "follower degrades, visible; never reboots the household."
+# No reboot: grouping is optional and the binary may not be installed, so a remote
+# opt-in without the binary would reboot in a loop. The unit goes `failed`, and
+# jasper-recover starts it again every 3 minutes.
 StartLimitIntervalSec=600
 StartLimitBurst=20
 
 [Service]
-# Output-side audio: never let pages swap to zram (decompression
-# jitter blows the ALSA timing budget). The slice enforces
-# MemorySwapMax=0; this unit declares scheduling priority + OOM
-# ordering. NO CPU caps (CPUQuota/CPUWeight/CPUAffinity/CPUShares are
-# forbidden on the JTS audio chain — spikes must stay visible on
-# /system/, not be muted).
+# NO CPU caps (CPUQuota/CPUWeight/CPUAffinity): forbidden on the JTS audio chain,
+# where a spike must stay visible on /system/.
 Slice=jts-audio.slice
 Type=simple
 TimeoutStopSec=5s
 EnvironmentFile=-/etc/jasper/jasper.env
-# Derived args, written by jasper-grouping-reconcile (the single writer).
-# The root service never imports management-writable grouping.env; the
-# reconciler parses it as data and emits only the fixed computed argv. It
-# owns this /run file (NOT a unit RuntimeDirectory, which would be reaped
-# when a sibling unit stops); it writes it before starting this unit, so
-# ExecStart reads fresh args.
+# Written by jasper-grouping-reconcile, before it starts this unit. The
+# management-writable grouping.env never enters this root process. The file is not
+# in a unit RuntimeDirectory=, which a sibling's stop would remove.
 EnvironmentFile=-/run/jasper-grouping/snapcast-args.env
 UnsetEnvironment=LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT GLIBC_TUNABLES
-# The FIFO's PRODUCER is the leader's CamillaDSP (Increment 5): the
-# reconciler switches it to a File sink writing the snapfifo (the
-# bonded config swap in jasper.multiroom.leader_config), AFTER this
-# unit starts — snapserver's pipe source (mode=create) owns the FIFO
-# and opens the read end first, so CamillaDSP's write-open never
-# blocks.
+# The leader's CamillaDSP writes the FIFO (jasper.multiroom.leader_config). It is
+# switched AFTER this unit starts: the pipe source (mode=create) owns the FIFO and
+# opens the read end first, so Camilla's write-open never blocks.
 ExecStart=/usr/bin/snapserver $JASPER_SNAPSERVER_ARGS
 Restart=on-failure
 RestartSec=5
-# Per-unit runtime dir — never share a daemon-owned RuntimeDirectory with
-# another service. A RuntimeDirectory is reaped when its unit stops; sharing
-# would let snapserver teardown remove another daemon's sockets. Hosts the
-# snapfifo.
+# For the snapfifo. Its own directory: a RuntimeDirectory= is removed when its unit
+# stops, and in a shared one that would take another daemon's sockets.
 RuntimeDirectory=jasper-snapserver
 RuntimeDirectoryMode=0755
 
-# Scheduling priority (NOT a cap): the audio chain runs hot.
 Nice=-10
 IOSchedulingClass=realtime
 IOSchedulingPriority=4
 
-# OOM ordering: an optional renderer must die BEFORE core playback
-# (camilla -900, fanin -800) and the mic/AEC chain (-700). -300 puts
-# it in the optional-renderer band so memory pressure sheds grouping
-# before it touches solo-playback survival.
+# The optional-renderer band: memory pressure sheds grouping before core playback
+# (camilla -900, fan-in -800) and the mic chain (-700).
 OOMScoreAdjust=-300
 
 [Install]

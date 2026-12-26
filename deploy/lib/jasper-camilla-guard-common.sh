@@ -47,7 +47,7 @@ camilla_guard_repair_statefile() {
 # camilla_guard_check_playback_pipe_or_repair \
 #   <pipe> <absent-reason> <no-reader-reason> <healthy-reason> \
 #   <probe-unavailable-reason> <from-config> <repair-detail>
-# Handles the complete playback-pipe decision then exits the sourcing guard.
+# Decides, then exits the sourcing guard.
 camilla_guard_check_playback_pipe_or_repair() {
     local pipe_path="$1" absent_reason="$2" no_reader_reason="$3" \
         healthy_reason="$4" probe_unavailable_reason="$5" from="$6" \
@@ -57,8 +57,8 @@ camilla_guard_check_playback_pipe_or_repair() {
             log ok "reason=$probe_unavailable_reason"
             exit 0
         fi
-        # Pass the path as an argument, never interpolated shell source. A
-        # writer open succeeds immediately iff a FIFO reader is present.
+        # The path is an argument, never shell source. The open for writing succeeds at
+        # once only if the FIFO has a reader.
         # shellcheck disable=SC2016  # $1 expands inside the child bash
         if timeout "$PROBE_TIMEOUT" bash -c 'exec 3>"$1"' _ "$pipe_path" \
                 2>/dev/null; then

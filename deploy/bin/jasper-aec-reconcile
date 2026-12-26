@@ -53,8 +53,8 @@ if [[ -r "$COMMISSION" && "$REASON" != chip-aec-commission-arm ]]; then
     fi
 fi
 
-# No observation owner: retain running routes and their last quality records.
-# The withdrawn verdict prevents a failed bridge from reboot-looping; an
-# already active bridge keeps running. The next good pass converges.
+# Nobody can observe the microphone now: keep the routes and the last quality records. The
+# withdrawn verdict keeps a failed bridge from starting again; an active one keeps running.
+# The next good pass converges.
 printf '%s\n' 'event=aec_reconcile.runtime status=unavailable action=retain_running_state' >&2
 exit 69

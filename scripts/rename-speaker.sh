@@ -4,32 +4,22 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# Rename a speaker — the supported way to change a JTS hostname.
+# Rename a speaker. Its name is the OS hostname, Avahi's mDNS name and JASPER_HOSTNAME (management
+# allowlist, spoken URLs, OAuth bounce). `hostnamectl` alone changes only the first two.
 #
-# A speaker's name fans out into the OS hostname, Avahi's mDNS
-# advertisement and JASPER_HOSTNAME (management allowlist, spoken URLs,
-# OAuth bounce). Renaming by hand (`hostnamectl` alone) converges only the first two and leaves the
-# rest drifted. This script converges all of them in one deliberate
-# operation:
-#
-#   1. preflight: target reachable; new name not already claimed on
-#      the LAN (probed via avahi from the Pi itself)
-#   2. Pi: hostnamectl set-hostname + /etc/hosts 127.0.1.1 line
-#   3. Pi: JASPER_HOSTNAME=<new>.local in /etc/jasper/jasper.env
-#   4. Pi: restart avahi-daemon (re-advertise) + run
-#      jasper-identity-reconcile (refresh identity.env immediately)
-#   5. laptop: .env.local + CLAUDE.local.md flip (scripts/use shape)
-#   6. full deploy under the new name — ends with the management-surface
-#      verification probe, so a rename that breaks the UI fails loudly here, not days later
-#      (skip with --no-deploy if you must, e.g. offline)
+#   1. The target answers, and no other device on the LAN has the new name.
+#   2. Pi: hostnamectl and the 127.0.1.1 line of /etc/hosts.
+#   3. Pi: JASPER_HOSTNAME in /etc/jasper/jasper.env.
+#   4. Pi: restart avahi-daemon, run jasper-identity-reconcile.
+#   5. Laptop: .env.local and CLAUDE.local.md.
+#   6. A full deploy under the new name, whose checks show a rename that broke the web pages.
 #
 # Usage:
 #   bash scripts/rename-speaker.sh jts4            # or jts4.local
 #   bash scripts/rename-speaker.sh jts4 --no-deploy
 #
-# The current target comes from .env.local (PI_HOST/PI_USER), like
-# every other laptop-side script. Other checkouts pointing at the old
-# name need a one-shot `bash scripts/use <new>.local` themselves.
+# The current target comes from scripts/_lib.sh. Another checkout that names the old speaker needs its
+# own `bash scripts/use <new>.local`.
 
 set -euo pipefail
 
@@ -62,9 +52,8 @@ if ! [[ "$NEW_BASE" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]]; then
 fi
 
 SSH_TARGET="${PI_USER}@${PI_HOST}"
-# ConnectTimeout=8, ahead of the shared set's 5 (ssh keeps the first value of
-# a repeated -o): also probes NEW_TARGET, a not-yet-claimed mDNS name whose
-# resolution can take longer to fail than an established host's.
+# 8 s, before the shared 5 (ssh keeps the first -o): a new mDNS name takes longer to resolve than an
+# established one.
 SSH_OPTS=(-o ConnectTimeout=8 "${SSH_BATCH_OPTS[@]}")
 
 remote() {
@@ -76,8 +65,8 @@ remote_sudo() {
 
 echo "==> Renaming ${PI_HOST} → ${NEW_FQDN}"
 
-# Preflight: current target answers, with passwordless sudo (the same
-# posture deploy-to-pi.sh requires — see docs/bringup.md "Passwordless sudo for unattended deploys").
+# deploy-to-pi.sh needs passwordless sudo too: docs/bringup.md "Passwordless sudo for unattended
+# deploys".
 remote_sudo "true" >/dev/null 2>&1 \
     || die "rename-speaker: cannot reach ${SSH_TARGET} with passwordless sudo"
 remote_sudo "test -r /usr/local/lib/jasper/jasper-env-file.sh" >/dev/null 2>&1 \
@@ -88,9 +77,7 @@ if [[ "$OLD_BASE" == "$NEW_BASE" ]]; then
     echo "==> Hostname is already '${NEW_BASE}' — converging the derived surfaces only."
 fi
 
-# Preflight: is the new name already claimed by a DIFFERENT device?
-# Probed from the Pi via avahi so we test the LAN segment the speaker
-# actually lives on (the laptop may be on another subnet/VPN).
+# Does a DIFFERENT device have the name? Ask from the Pi: the laptop can be on another subnet or a VPN.
 RESOLVED_IP="$(remote "avahi-resolve-host-name -4 ${NEW_FQDN} 2>/dev/null" \
     | awk '{print $2}' || true)"
 if [[ -n "$RESOLVED_IP" ]]; then
@@ -103,11 +90,8 @@ fi
 
 echo "==> [Pi] hostnamectl set-hostname ${NEW_BASE} (+ /etc/hosts)"
 remote_sudo "hostnamectl set-hostname $(shell_quote "$NEW_BASE")"
-# Raspberry Pi OS resolves its own name via the 127.0.1.1 line; a stale
-# entry makes every sudo print 'unable to resolve host'. Replace it when
-# present, append it when an image ships without one — a silent sed
-# no-op would leave that sudo noise behind. NEW_BASE is regex-validated
-# above (lowercase mDNS label), so embedding it is injection-safe.
+# Raspberry Pi OS resolves its own name through the 127.0.1.1 line; a stale or missing one makes each
+# sudo print 'unable to resolve host'. The regex above makes NEW_BASE safe to embed.
 remote_sudo "bash -c 'if grep -qE \"^127\.0\.1\.1\" /etc/hosts; then \
 sed -i \"s/^127\.0\.1\.1.*/127.0.1.1\t${NEW_BASE}/\" /etc/hosts; \
 else printf \"127.0.1.1\t%s\n\" \"${NEW_BASE}\" >> /etc/hosts; fi'"
@@ -124,7 +108,6 @@ echo "==> [laptop] pointing this checkout at ${NEW_FQDN}"
 ALIAS="${NEW_FQDN%%.*}"
 write_laptop_state "$NEW_FQDN" "$PI_USER" "$ALIAS" "$NEW_FQDN"
 
-# Wait for the new name to resolve from the laptop before deploying.
 echo "==> Waiting for ${NEW_FQDN} to answer (mDNS re-advertisement)…"
 NEW_TARGET="${PI_USER}@${NEW_FQDN}"
 for attempt in 1 2 3 4 5 6; do
@@ -141,15 +124,13 @@ for attempt in 1 2 3 4 5 6; do
 done
 
 if [[ "$DEPLOY" == "1" ]]; then
-    # Full deploy under the new identity: restarts daemons so Config.hostname-derived
-    # surfaces (spoken URLs, OAuth bounce) pick up the change, and ends
-    # with the management-surface probe under the new Host.
+    # The deploy restarts the daemons that read the name (spoken URLs, OAuth bounce) and probes the web
+    # pages under the new Host.
     echo "==> Deploying under the new identity (daemon restarts, verification)"
     PI_HOST="$NEW_FQDN" PI_USER="$PI_USER" JASPER_HOSTNAME="$NEW_FQDN" \
         bash "${SCRIPT_DIR}/deploy-to-pi.sh"
-    # jasper-voice bakes Config.hostname into spoken management URLs at
-    # startup; the deploy's reconcile only restarts it for mic-path
-    # changes. try-restart: running → restart; parked → leave parked.
+    # jasper-voice reads its hostname at startup, and the deploy's reconcile restarts it only for a mic
+    # change. try-restart leaves a parked voice parked.
     ssh "${SSH_OPTS[@]}" "$NEW_TARGET" "sudo -n systemctl try-restart jasper-voice" \
         >/dev/null 2>&1 || true
 else

@@ -4,57 +4,15 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# Web asset install for deploy/install.sh: copies everything under
-# /usr/share/jasper-web/assets/ and writes the install manifest that
-# jasper-doctor's check_web_design_assets verifies file-by-file.
+# Copies deploy/assets/ to /usr/share/jasper-web/assets/, for deploy/install.sh:
+# app.css, fonts/ (with the licence files that must go with them) and, for each other
+# directory, its root *.css and js/**/*.js. A new page directory needs NO edit here.
 #
-# Extracted from install_nginx_site() in install.sh (the installer
-# remains the only caller; it sources this file REPO_DIR-relative
-# from the rsync checkout). Assumes install.sh's globals (REPO_DIR)
-# and `set -euo pipefail` from the sourcing shell. The destination
-# root honors JASPER_WEB_SHARE_DIR so the hardware-free tests in
-# tests/test_install_web_assets.py can run it against a tmp dir —
-# same seam check_web_design_assets uses.
+# Each copied path goes into assets/.install-manifest, which the doctor's
+# check_web_design_assets reads. The temporary file is beside it, not in /tmp (tmpfs), so
+# that the rename is atomic: a killed install never leaves a truncated manifest.
 #
-# What ships, all manifested:
-# - app.css — the canonical design-system stylesheet shared by the
-#   landing page and the redesigned wizards
-#   (jasper.web.chrome.canonical_page links it, cache-busted by
-#   build SHA). Served by the `location /assets/` block.
-# - fonts/* — Figtree/Outfit .woff2 plus their OFL license texts
-#   (the license files must accompany the fonts).
-# - Per-page static assets for the redesigned wizards (/system/,
-#   /sound/, /wifi/, ...): the page stylesheet (<page>.css — served
-#   immutable + cache-busted like app.css) and the ES module graph
-#   (js/**/*.js — served by the `location ~ \.js$` block with ETag
-#   revalidation, since relative imports can't be URL-busted).
-#   compgen -G guards each glob (files-exist, not just the dir), so
-#   an empty dir can't leave a literal *.css/*.js to fail `install`
-#   and abort the deploy under `set -euo pipefail`.
-#   `shared` carries the cross-page ES modules — same copy shape as a
-#   page, no .css. Not enumerated here: the directory listing of
-#   deploy/assets/shared/js/ is the answer, and the loop below already
-#   copies whatever is in it.
-#
-# Page dirs are discovered dynamically: every directory under
-# deploy/assets/ (each canonical page's slug, plus `shared`) is
-# copied with the same per-dir shape — root *.css, then js/**/*.js if
-# present. Migrating a new wizard therefore needs NO edit here —
-# adding deploy/assets/<page>/ is enough, which closes the
-# silent-404 failure mode where a new page's CSS/JS never reached
-# the Pi.
-#
-# Every copied path is recorded (relative to assets/) in
-# assets/.install-manifest, sorted, and the doctor treats a missing
-# manifest as a warn in its own right — there is no fallback asset
-# list to drift. The manifest is written atomically: the temp file
-# lives next to it (same filesystem — /tmp is tmpfs on the Pi, so a
-# rename from there couldn't be atomic) and lands via mv, so a killed
-# install can never leave a truncated manifest for the doctor to
-# trust; an orphaned temp from a killed run is swept on the next.
-# tests/test_install_web_assets.py pins the copy shape, the manifest
-# contract, the atomic-write promise, the prune, and the
-# doctor/installer round-trip.
+# JASPER_WEB_SHARE_DIR is the test seam for the destination, here and in that check.
 install_web_assets() {
     local web_root="${JASPER_WEB_SHARE_DIR:-/usr/share/jasper-web}"
     local assets_root="${web_root}/assets"
@@ -64,8 +22,6 @@ install_web_assets() {
     rm -f "${manifest}.tmp."*
     manifest_tmp="$(mktemp "${manifest}.tmp.XXXXXX")"
 
-    # Installs one asset at its manifest-relative path and records it, so
-    # an installed file is manifested by construction.
     _ship() {
         local dest="${assets_root}/${2}"
         [[ -d "${dest%/*}" ]] || install -d -m 0755 "${dest%/*}"
@@ -97,10 +53,9 @@ install_web_assets() {
     chmod 0644 "${manifest_tmp}"
     mv -f "${manifest_tmp}" "${manifest}"
 
-    # Read back from disk so the prune cannot disagree with what the doctor
-    # verifies. LC_ALL=C on comm itself: an ssh session forwards the
-    # laptop's LANG, and comm collates in that ambient locale by default
-    # even though both streams below are C-sorted, desyncing the merge.
+    # Read back from disk, so that the prune and the doctor use the same list. LC_ALL=C on
+    # comm too: an ssh session forwards the laptop's LANG, and comm would then compare in
+    # another order than the sorted streams.
     LC_ALL=C comm -23 <(find "${assets_root}" ! -type d ! -path "${manifest}" | while IFS= read -r f; do
         printf '%s\n' "${f#"${assets_root}"/}"; done | LC_ALL=C sort) "${manifest}" |
     while IFS= read -r rel; do

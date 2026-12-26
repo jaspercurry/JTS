@@ -4,28 +4,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-# Self-heal a lost NetworkManager WiFi profile from the wizard-owned stash.
+# Heals a lost NetworkManager Wi-Fi profile from the stash that the /wifi/ page writes.
 #
-# A dirty shutdown can leave
-# /etc/NetworkManager/system-connections/<SSID>.nmconnection empty after
-# ext4 journal recovery. The Pi then boots with NO WiFi profile at all and
-# is unreachable on the LAN until someone recovers it over HDMI + keyboard.
-#
-# This script reads the stash that the /wifi/ wizard writes on every
-# successful connect (/var/lib/jasper-secrets/wifi_guardian.env) and reconciles
-# four cases:
-#
-#   1. WiFi is up on the stashed SSID    -> steady state, no-op
-#   2. WiFi is up on a DIFFERENT SSID    -> stash is stale, no-op
-#      (don't stomp a working network the operator manually connected
-#       to via SSH after stash was written)
-#   3. WiFi is down, profile EXISTS      -> activate it
-#   4. WiFi is down, profile MISSING     -> recreate via
-#      `nmcli dev wifi connect`
-#
-# Run by systemd at boot via jasper-wifi-guardian.service (Type=oneshot,
-# after NetworkManager-wait-online). Pure bash, mirrors
-# jasper-aec-reconcile's shape and test seams.
+# After a dirty shutdown, ext4 journal recovery can leave <SSID>.nmconnection empty. The
+# Pi then boots with NO Wi-Fi profile, and only HDMI and a keyboard can reach it. usage()
+# lists the four cases. An active network that differs from the stash stays: someone
+# connected it by hand.
 
 set -uo pipefail
 
@@ -75,10 +59,7 @@ log() {
 }
 
 emit() {
-    # Single-line structured event for journal grep. `$1` is the outcome
-    # name (suffix on `event=wifi_guardian.`); `$2` is the kv-tail.
-    # Kept tiny — same shape as `event=shairport.*`, `event=wifi_guardian.*`
-    # consumers should be filterable with `grep event=wifi_guardian`.
+    # $1 = the suffix of event=wifi_guardian., $2 = the key=value tail.
     if [[ -n "${2:-}" ]]; then
         printf 'event=wifi_guardian.%s %s\n' "$1" "$2" >&2
     else
@@ -87,16 +68,13 @@ emit() {
 }
 
 if [[ ! -f "$STASH_FILE" ]]; then
-    # Nothing to recover from: fresh install, or the operator deliberately
-    # removed the file. Either way, no-op.
     emit absent ""
     exit 0
 fi
 
-# Verbatim `^KEY=` reads, never `source`: a WPA PSK is 8-63 printable
-# ASCII, so a space, `$`, `#` or backtick would be split, expanded or
-# executed as root. Sibling lib first keeps a repo run on the repo lib
-# (same order and vocabulary as jasper-aec-reconcile's loader).
+# `^KEY=` reads, never `source`: a WPA PSK is 8-63 printable ASCII, so a space, `$`, `#` or
+# backtick would be split, expanded or executed as root. The sibling library first, so that
+# a run from the checkout uses the checkout's one.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ENV_FILE_LIB="${JASPER_ENV_FILE_LIB:-}"
 
@@ -114,11 +92,9 @@ load_env_file_lib() {
     fi
     # shellcheck disable=SC1090
     source "$ENV_FILE_LIB"
-    # Readable is not usable. A zeroed or truncated lib — the same ext4
-    # journal-recovery loss this script exists to repair — sources cleanly
-    # and defines nothing; every read would then come back empty and the
-    # guardian would report `absent reason=stash_empty` with rc 0 while
-    # the Pi sits off the LAN.
+    # Readable is not usable. A truncated library (the same ext4 loss that this script
+    # repairs) sources cleanly and defines nothing. Each read would then be empty, and the
+    # guardian would exit 0 with the Pi off the LAN.
     declare -F jasper_env_file_get >/dev/null || {
         emit lib_missing "path=$ENV_FILE_LIB reason=unusable"
         exit 66
@@ -137,34 +113,22 @@ if [[ -z "$SSID" ]]; then
 fi
 
 if [[ "$KEY_MGMT" == "wpa-eap" ]]; then
-    # The wizard rejects enterprise at write-time; defend in depth in
-    # case the file was hand-edited. `nmcli dev wifi connect` would
-    # require certificate/identity args we don't stash.
+    # For a hand-edited file: `nmcli dev wifi connect` would need certificate arguments that
+    # the stash does not have.
     emit skip "reason=enterprise"
     exit 0
 fi
 
-# Probe NM state. We need: the SSID of the currently-active WiFi
-# connection (if any), and whether a connection profile with the
-# stashed SSID's NAME exists.
-#
-# `nmcli -t` escapes a literal ':' inside a value as '\:'. Reverse that
-# so an SSID/profile name containing a colon (e.g. "Cafe:Work") is matched
-# rather than truncated. A literal backslash in an SSID ('\\') is left
-# as-is — SSIDs with backslashes are not a real-world case; the canonical
-# full-fidelity parser is jasper.net.wifi._parse_terse if ever needed.
+# `nmcli -t` escapes ':' in a value as '\:'. A literal backslash stays as it is; the full
+# parser is jasper.net.wifi._parse_terse.
 nm_unescape() {
     printf '%s' "${1//\\:/:}"
 }
 
-# Persist the JTS WiFi resilience contract on a profile we just recovered:
-# autoconnect on, retry forever (`0`, not NM's small default), power-save
-# off, and link-local IPv6 for fast `.local` mDNS resolution. Best-effort —
-# a failure here must never undo the recovery we just achieved. The identical
-# key set is written by the /wifi/ wizard
-# (jasper.net.wifi._harden_wifi_profile) and at install
-# (tune_wifi_for_airplay); drift across the three is guarded by
-# tests/test_wifi_profile_hardening_contract.py.
+# Autoconnect on, retry forever (0, not NetworkManager's small default), power save off,
+# link-local IPv6 for fast `.local` names. A failure must not undo the recovery. The same
+# keys are in jasper.net.wifi._harden_wifi_profile and tune_wifi_for_airplay
+# (tests/test_wifi_profile_hardening_contract.py).
 harden_profile() {
     "$NMCLI" connection modify "$1" \
         connection.autoconnect yes \
@@ -174,18 +138,14 @@ harden_profile() {
         || emit harden_fail "profile=$1"
 }
 
-# `nmcli -t -f TYPE,NAME connection show --active` is the canonical
-# active-connection query. TYPE comes first so the first ':' is an
-# unambiguous field boundary even when the profile NAME contains a colon
-# (TYPE never does). We pick the first wifi/802-11-wireless row.
+# TYPE first: it never contains ':', so the first ':' is the field boundary even when NAME
+# has one.
 ACTIVE_NAME="$("$NMCLI" -t -f TYPE,NAME connection show --active 2>/dev/null \
     | awk -F: '$1 ~ /wifi|wireless/ { sub(/^[^:]*:/, ""); print; exit }')"
 ACTIVE_NAME="$(nm_unescape "$ACTIVE_NAME")"
 
 profile_ssid_for_name() {
-    # 802-11-wireless.ssid of profile $1, colon-safe: the key has no ':',
-    # so the first ':' is the key/value boundary; the value may carry
-    # escaped colons.
+    # The key has no ':', so the first ':' ends it. The value can have escaped ones.
     local line
     line="$("$NMCLI" -t -s -f 802-11-wireless.ssid connection show \
         "$1" 2>/dev/null | sed -n '1p')"
@@ -193,22 +153,14 @@ profile_ssid_for_name() {
     nm_unescape "${line#*:}"
 }
 
-# Resolve the active connection's actual SSID (not just the profile
-# name — netplan-seeded profiles have a NAME like `netplan-wlan0-foo`
-# but the SSID lives in 802-11-wireless.ssid). We compare against the
-# stashed SSID, not the profile name.
+# The SSID, not the profile name: netplan makes names like `netplan-wlan0-foo`.
 ACTIVE_SSID=""
 if [[ -n "$ACTIVE_NAME" ]]; then
     ACTIVE_SSID="$(profile_ssid_for_name "$ACTIVE_NAME")"
-    # Fallback to profile name if the SSID field is empty for some reason.
     [[ -z "$ACTIVE_SSID" ]] && ACTIVE_SSID="$ACTIVE_NAME"
 fi
 
-# Does a connection profile for the stashed SSID exist? Wizard-created
-# profiles are usually named exactly like the SSID, but Pi Imager/netplan
-# seeds names such as `netplan-wlan0-Verizon_4TQ9PN`. Match by exact NAME
-# first (cheap), then by the profile's actual 802-11-wireless.ssid field.
-# `-f NAME` returns one (possibly colon-escaped) name per line.
+# By exact NAME first (cheap: pages name a profile like its SSID), then by the SSID field.
 PROFILE_EXISTS=0
 PROFILE_NAME=""
 while IFS= read -r line; do
@@ -235,28 +187,19 @@ fi
 
 log "stash_ssid=$SSID active_ssid=${ACTIVE_SSID:-<none>} profile_exists=$PROFILE_EXISTS profile_name=${PROFILE_NAME:-<none>} key_mgmt=$KEY_MGMT"
 
-# Case 1: WiFi is already up on the stashed SSID. Nothing to do.
 if [[ -n "$ACTIVE_SSID" && "$ACTIVE_SSID" == "$SSID" ]]; then
     emit steady_state "ssid=$SSID"
     exit 0
 fi
 
-# Case 2: WiFi is up but on a different SSID. This means either:
-#   - operator moved networks via SSH `nmcli` and didn't re-save in the
-#     wizard, so the stash is stale; OR
-#   - operator is mid-migration and connected manually first
-# Either way, we don't know which is "correct". Stomping the working
-# network would be worse than doing nothing. Log it; doctor surfaces
-# this as a warn so the operator can re-save in the wizard.
+# Case 2: up on another SSID. The stash is stale or someone changes networks now. A working
+# network must not be replaced; the doctor warns.
 if [[ -n "$ACTIVE_SSID" ]]; then
     emit stash_stale "active=$ACTIVE_SSID stash=$SSID"
     exit 0
 fi
 
-# Case 3: WiFi is down but a profile for the stashed SSID exists.
-# Try to activate it. This is the "NM didn't auto-connect" case — could
-# be a transient signal issue or `connection.autoconnect=no`. `connection
-# up` is cheap and the right action.
+# Case 3: a transient signal fault, or `connection.autoconnect=no`.
 if [[ "$PROFILE_EXISTS" == "1" ]]; then
     emit activate "ssid=$SSID profile=$PROFILE_NAME"
     if "$NMCLI" --wait 20 connection up "$PROFILE_NAME" >/dev/null 2>&1; then
@@ -265,29 +208,23 @@ if [[ "$PROFILE_EXISTS" == "1" ]]; then
         exit 0
     fi
     emit activate_fail "ssid=$SSID profile=$PROFILE_NAME"
-    # Don't fall through to recreate — the profile exists and we couldn't
-    # bring it up. Recreate would also stash-stomp a possibly-fine profile
-    # whose PSK we'd be overwriting. Operator's job from here.
+    # No fall-through to recreate: that would overwrite the PSK of a profile that can be
+    # right.
     exit 1
 fi
 
-# Case 4: no active WiFi, no profile, but a stash. Recreate.
 emit recreate_attempt "ssid=$SSID"
 
-# Capture nmcli's stderr in a private temp file. nmcli can echo the PSK
-# back in its error text (the scrub below exists precisely for that), so the
-# file must never be world-readable. mktemp creates it 0600 (not the
-# shell's ~0644 default from a bare `2>/tmp/foo.$$`), and the unit sets
-# PrivateTmp=true so the whole /tmp is process-private. The trap deletes
-# it even if this oneshot is killed before the explicit rm -f — the exact
-# dirty-shutdown scenario this guardian exists to survive.
+# nmcli can echo the PSK in its error text, so the file must never be world-readable: mktemp
+# makes it 0600, and the unit sets PrivateTmp=true. The trap removes it when the oneshot is
+# killed.
 stderr_tmp="$(mktemp "${TMPDIR:-/tmp}/wifi-guardian.stderr.XXXXXX")"
 trap 'rm -f "$stderr_tmp"' EXIT
 
-# nmcli reads WPA2 vs WPA3/SAE from the beacon, so the stashed `key_mgmt`
-# only gates whether a PSK is sent. It rides stdin to `--ask`, never argv,
-# which /proc/<pid>/cmdline exposes (#5067). nmcli's prompt and echo go to
-# stdout, which is the journal, so stdout is dropped.
+# nmcli reads WPA2 or WPA3/SAE from the beacon, so the stashed key_mgmt decides only whether
+# a PSK is sent. The PSK goes to `--ask` on stdin, never in argv, which /proc/<pid>/cmdline
+# shows (#5067). nmcli writes the prompt and echo to stdout, so stdout is dropped and does
+# not reach the journal.
 if [[ -z "$PSK" || "$KEY_MGMT" == "none" ]]; then
     "$NMCLI" --wait 30 device wifi connect "$SSID" 2>"$stderr_tmp"
     rc=$?
@@ -303,21 +240,13 @@ if [[ $rc -eq 0 ]]; then
     exit 0
 fi
 
-# Failed: nmcli left behind a broken profile (it creates the profile
-# before activating, then fails activation). Mirror wifi.connect_new's
-# cleanup: delete the broken profile so the saved list doesn't accumulate
-# garbage. Best-effort.
+# nmcli creates the profile before it activates it, so a failure leaves a broken one.
 "$NMCLI" connection delete "$SSID" >/dev/null 2>&1 || true
 
-# Log the nmcli stderr with PSK scrubbed. mktemp gave us a unique,
-# 0600 path so concurrent runs (which shouldn't happen — oneshot — but
-# defense in depth) don't collide; the EXIT trap removes it.
 err_line=""
 if [[ -s "$stderr_tmp" ]]; then
-    # The literal pass is a bash string replacement, NOT a sed splice: a
-    # PSK is 8-63 printable ASCII, so it can carry regex metacharacters
-    # and whatever separator a sed script would pick. Quoting the pattern
-    # in ${err_line//"$PSK"/} is what keeps it literal.
+    # A bash replacement, NOT sed: a PSK can hold regex characters and any separator. The
+    # quotes in ${err_line//"$PSK"/} keep it literal.
     err_line="$(head -1 "$stderr_tmp" | tr -d '\n')"
     [[ -z "$PSK" ]] || err_line="${err_line//"$PSK"/***}"
     err_line="$(printf '%s' "$err_line" |

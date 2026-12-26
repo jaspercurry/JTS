@@ -5,37 +5,27 @@ Wants=sound.target
 Before=jasper-outputd.service
 # See #4123.
 ConditionPathExists=!/run/jasper-install/in_progress
-# udev fires one event per hot-plug leg, so a DAC replug is a burst of starts
-# within systemd's default 10s window; the default 5-start budget must not be
-# spent before the pass that finds the hardware present runs.
+# udev fires one event for each part of a hot-plug, so a DAC replug is a burst of
+# starts. The default 5 starts in 10 s must not be spent before the pass that finds
+# the hardware.
 StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
 TimeoutStartSec=50s
 EnvironmentFile=-/etc/jasper/jasper.env
-# Hardware path overrides are hermetic-test seams, not production config. The
-# root reconciler must always observe the real board, boot config, UDC and
-# ALSA card list.
+# Test seams: the root pass must read the real board, boot config, UDC and card list.
 UnsetEnvironment=JASPER_PI_MODEL_FILE JTS_BOOT_CONFIG_FILE JASPER_UDC_CLASS_DIR JASPER_PROC_ASOUND JASPER_I2S_HAT_INTENT_FILE JASPER_I2S_HAT_REBOOT_REQUIRED_PATH JASPER_INSTALL_PROFILE_FILE
-# Skip the pass when nothing it reads or writes has moved since the last
-# successful one. ExecCondition is inverted from a plain predicate: exit 0 runs
-# ExecStart, exit 1..254 skips it and leaves the unit inactive-but-successful —
-# so `start` still satisfies every caller, including jasper-camilla's Wants=.
-# NOT RemainAfterExit=yes, which would make every later start a no-op and leave
-# a real hot-plug unreconciled. Bypassed entirely by install.sh, which invokes
-# the script directly, so a deploy always gets one full pass.
+# Skip the pass when nothing that it reads or writes moved since the last successful
+# one. Exit 0 runs ExecStart=; exit 1..254 skips it, and the unit stays inactive
+# without an error, so `start` still satisfies each caller. Not RemainAfterExit=yes:
+# each later start would do nothing, and a hot-plug would not be reconciled.
+# install.sh calls the script directly, so a deploy always gets a full pass.
 ExecCondition=/usr/local/sbin/jasper-audio-hardware-reconcile --reason unit-start --changed
-# One ExecStart serves every activation of this unit: udev sound-card events
-# (SYSTEMD_WANTS), the hotplug helper, broker starts from
-# jasper-web/active-speaker/fan-in, boot, and a bare operator `systemctl start`.
-# udev exports no device environment into a SYSTEMD_WANTS-activated service, so
-# the trigger is not visible here — `unit-start` claims only what is true, and
-# per-trigger attribution stays on the caller's own line
-# (event=restart_broker.request, event=audio_hardware_hotplug.*). See #2828.
+# udev gives no device environment to a unit that SYSTEMD_WANTS starts, so the trigger
+# is unknown here. The callers log it (event=restart_broker.request,
+# event=audio_hardware_hotplug.*). See #2828.
 ExecStart=/usr/local/sbin/jasper-audio-hardware-reconcile --reason unit-start
-StandardOutput=journal
-StandardError=journal
 
 [Install]
 WantedBy=multi-user.target

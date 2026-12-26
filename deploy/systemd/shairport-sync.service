@@ -3,55 +3,37 @@ Description=Shairport Sync AirPlay 2 audio receiver (JTS)
 After=sound.target jasper-fanin.service jasper-outputd.service avahi-daemon.service nqptp.service network-online.target
 Requires=avahi-daemon.service nqptp.service
 Wants=network-online.target jasper-fanin.service jasper-outputd.service
-# While AirPlay is household-On and role-authorized, its endpoint should remain
-# advertised. A clean exit (status=0) — whether
-# from a SIGTERM during a shell session, an admin `systemctl stop`
-# that wasn't followed by a `start`, or a clean shutdown path inside
-# shairport itself — would, with Restart=on-failure, leave the device
-# silently invisible to AirPlay clients until the next reboot.
-# Restart=always covers crash AND clean-exit paths; the marker gate below
-# prevents it from overriding household Off or follower parking. The start-limit guard
-# is intentionally generous so transient OOM/update pressure does not park
-# AirPlay permanently, while genuine config breakage still stops looping.
+# always, not on-failure: a clean exit (status 0) would leave the device invisible to
+# AirPlay clients until the next reboot. The marker gate below still honours household
+# Off and follower parking. The start limit is wide, so that a memory shortage does
+# not park AirPlay, and finite for a broken config.
 StartLimitIntervalSec=600
 StartLimitBurst=20
 ConditionPathExists=/run/jasper-source-intent/allowed/airplay
 
 [Service]
-# Stage 2 audio-protection: pages never swap to zram.
 Slice=jts-audio.slice
 Type=simple
-# The source coordinator waits synchronously for this job. The 30 s service
-# ceiling covers the root ExecStartPre renderer on slower Zero-class hardware.
-# The source coordinator's client bound additionally covers this unit's cold
-# Requires=/After=nqptp transaction plus a one-second subprocess margin.
+# The source coordinator waits for this job; 30 s covers the root ExecStartPre on a
+# Zero-class Pi.
 TimeoutStartSec=30s
 TimeoutStopSec=5s
-# Render /etc/shairport-sync.conf from the template every time the
-# service starts, picking up the current speaker name and derived
-# latency offset. The leading `+` lets the
-# pre-start helper run as root so it can write /etc; ExecStart drops
-# back to the unprivileged shairport-sync user. The renderer is
-# idempotent; each render runs one Python interpreter for two audio-daemon
-# STATUS reads (3 s total each) and a ring-conf parse. TimeoutStartSec is the
-# backstop.
+# Renders /etc/shairport-sync.conf from the template at each start, with the current
+# speaker name and latency offset. `+` runs only this step as root, because it writes
+# /etc. It can wait on two audio-daemon STATUS reads of 3 s each.
 UnsetEnvironment=LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT GLIBC_TUNABLES
 ExecStartPre=+/usr/local/sbin/jasper-apply-airplay-mode
 ExecStart=/usr/local/bin/shairport-sync
 User=shairport-sync
 Group=shairport-sync
-# /run/shairport-sync, owned by User=, is where the inbound volume hook keeps
-# its coalescing state, its lock file and its session marker
-# (deploy/bin/jasper-airplay-volume, ADR-0206). systemd creates it at start
-# and removes it at stop, so every session begins with a clean one.
+# The volume hook's coalescing state, lock file and session marker
+# (deploy/bin/jasper-airplay-volume, ADR-0206). systemd removes it at stop, so each
+# session starts clean.
 RuntimeDirectory=shairport-sync
 RuntimeDirectoryMode=0755
 SupplementaryGroups=audio
-# Scheduling priority matches jasper-camilla. shairport produces audio
-# that camilla consumes via snd-aloop; if shairport runs at default
-# Nice=0 while camilla + jasper-aec-bridge run at Nice=-10, brief
-# scheduler stalls on shairport let camilla drain the loopback and
-# underrun. Matching priorities removes the asymmetry.
+# As jasper-camilla: at Nice=0 a short stall here lets Camilla drain the loopback, and
+# it underruns.
 Nice=-10
 IOSchedulingClass=realtime
 IOSchedulingPriority=4

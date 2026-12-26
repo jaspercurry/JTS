@@ -1,5 +1,4 @@
-# USB turntable: stop it once when its CH340 serial tty appears.
-# The USB IDs are generic; the systemd helper verifies the turntable's exact
-# product identity before sending STOP. %k carries this event's exact tty name.
+# Stop the USB turntable once when its CH340 serial tty appears. These USB ids are generic: the
+# unit's helper checks the exact product before it sends STOP.
 
 ACTION=="add", SUBSYSTEM=="tty", KERNEL=="ttyUSB*", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="7523", TAG+="systemd", ENV{SYSTEMD_WANTS}+="jasper-turntable-autostop@%k.service"
