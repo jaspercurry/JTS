@@ -74,9 +74,9 @@ def _gate(curve: Mapping[str, Any]) -> dict[str, Any]:
     """The gate a take's sweeps ran (ADR-0383 §2): gated only if every sweep
     was, at the shortest window, whose floors are the highest."""
     sweeps = [curve, *curve.get("repeat_curves", ())]
-    gated = all(sweep.get("window") == "gated" for sweep in sweeps)
+    gated = all(sweep.get("window") == WINDOW_GATED for sweep in sweeps)
     shortest = min(sweeps, key=lambda sweep: sweep["gate_window_ms"]) if gated else {}
-    return {"window": "gated" if gated else "ungated", "window_ms": shortest.get("gate_window_ms"),
+    return {"window": WINDOW_GATED if gated else WINDOW_UNGATED, "window_ms": shortest.get("gate_window_ms"),
             **{key: shortest.get(key) for key in ("validity_floor_hz", "trusted_floor_hz", "floor_source")}}
 
 

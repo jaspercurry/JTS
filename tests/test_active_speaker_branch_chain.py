@@ -659,9 +659,9 @@ def test_a_cascade_peak_between_two_centres_is_not_missed(q, separation):
 
 def test_the_honest_emitters_worst_case_was_already_inside_the_margin():
     """At the fit engine's own Q ceiling the grid error stays inside the margin."""
-    from jasper.active_speaker.drivers.fit import _PEAKING_Q_MAX
+    from jasper.active_speaker.drivers.fit import PEAKING_Q_MAX
 
-    filters = (_peaking(_between_grid_bins_hz(), _PEAKING_Q_MAX, 12.0),)
+    filters = (_peaking(_between_grid_bins_hz(), PEAKING_Q_MAX, 12.0),)
     on_the_fixed_grid = float(np.max(20.0 * np.log10(
         np.abs(chain_response(filters, CHAIN_GRID_HZ))
     )))
