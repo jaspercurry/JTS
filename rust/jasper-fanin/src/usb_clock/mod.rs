@@ -16,8 +16,8 @@ use crate::lane_resampler::LaneResamplerObservability;
 use crate::mixer::DirectObservability;
 
 use servo::{
-    ppm_to_ctl_value, Action, AlsaPitchCtl, ControlStatus, HostClock, Ladder, Obs, PitchCtl,
-    PITCH_CONTROL, TICK_INTERVAL_MS,
+    ppm_to_ctl_value, AlsaPitchCtl, ControlStatus, HostClock, Ladder, Obs, PitchCtl, PITCH_CONTROL,
+    TICK_INTERVAL_MS,
 };
 
 /// The cross-thread signals the `fanin-host-clock` thread reads, taken once in `main`
@@ -232,14 +232,16 @@ where
             capture_generation,
             self.refreshes,
         );
+        if self.refreshes == 1 {
+            log::info!("event=fanin.host_clock_pitch_reset reason=startup");
+        }
         true
     }
 
-    /// Apply one ladder action; `false` when nothing was written. A write failure drops
+    /// Write one bias; `false` when nothing was written. A write failure drops
     /// the handle, and the next `ensure_ready` tick reopens and neutralizes without
     /// waiting for a session edge.
-    fn apply(&mut self, action: Action, now_ms: u64) -> bool {
-        let Action::WritePitch { ppm, .. } = action;
+    fn apply(&mut self, ppm: f64, now_ms: u64) -> bool {
         let value = ppm_to_ctl_value(ppm);
         if self.ctl.is_none() {
             return false;
@@ -283,13 +285,7 @@ pub fn run_host_clock_thread(
     // Heal a pitch left by a crashed predecessor.
     let capture_generation = signals.direct.opens.load(Ordering::Relaxed);
     actuator.ensure_ready(capture_generation, now_ms(&start));
-    if let Some(action) = hc.startup_neutralize() {
-        if actuator.status(capture_generation).ready() {
-            actuator.apply(action, now_ms(&start));
-        }
-        hc.set_control_status(actuator.status(capture_generation));
-        log::info!("event=fanin.host_clock_pitch_reset reason=startup");
-    }
+    hc.set_control_status(actuator.status(capture_generation));
     publish_fragment(&fragment, hc.status_fragment());
 
     let mut last_connection = 0;
@@ -303,9 +299,10 @@ pub fn run_host_clock_thread(
                 ..build_obs(&signals)
             };
             let generation = signals.direct.opens.load(Ordering::Relaxed);
-            for action in hc.tick_with_control(stopped, now_ms(&start), actuator.status(generation))
+            if let Some(ppm) =
+                hc.tick_with_control(stopped, now_ms(&start), actuator.status(generation))
             {
-                actuator.apply(action, now_ms(&start));
+                actuator.apply(ppm, now_ms(&start));
             }
             signals.ladder_l0.store(false, Ordering::Relaxed);
             signals.connection_epoch.store(epoch, Ordering::Relaxed);
@@ -319,12 +316,9 @@ pub fn run_host_clock_thread(
             actuator.ensure_ready(capture_generation, tick_ms);
             let control = actuator.status(capture_generation);
 
-            let mut write_failed = false;
-            for action in hc.tick_with_control(obs, tick_ms, control) {
-                if control.ready() && !actuator.apply(action, tick_ms) {
-                    write_failed = true;
-                }
-            }
+            let write_failed = hc
+                .tick_with_control(obs, tick_ms, control)
+                .is_some_and(|ppm| control.ready() && !actuator.apply(ppm, tick_ms));
             let post_write_status = actuator.status(capture_generation);
             if write_failed {
                 hc.invalidate_control(post_write_status);
@@ -347,7 +341,8 @@ pub fn run_host_clock_thread(
     // A stopped thread must NEVER leave the host slaved. A panic never gets here
     // (workspace `panic = "abort"`): the unit's ExecStopPost neutralizes the pitch
     // then.
-    actuator.apply(hc.neutralize_for_exit("shutdown"), now_ms(&start));
+    actuator.apply(0.0, now_ms(&start));
+    hc.shut_down();
     hc.set_control_status(actuator.status(signals.direct.opens.load(Ordering::Relaxed)));
     log::info!("event=fanin.host_clock_pitch_reset reason=shutdown");
     publish_fragment(&fragment, hc.status_fragment());
@@ -586,13 +581,7 @@ mod tests {
         let mut a = HostClockActuator::new("hw:test".to_string(), factory);
         assert!(a.ensure_ready(1, 0));
         fail.set(true);
-        assert!(!a.apply(
-            Action::WritePitch {
-                ppm: 300.0,
-                reset: true,
-            },
-            1_000,
-        ));
+        assert!(!a.apply(300.0, 1_000));
         assert!(!a.status(1).ready());
         assert_eq!(a.status(1).write_failures, 1);
         assert!(!a.ensure_ready(1, 1_999));

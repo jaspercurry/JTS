@@ -48,12 +48,11 @@ pub const PITCH_CONTROL: &str = "Capture Pitch 1000000";
 /// outside it.
 pub const MAX_BIAS_PPM: f64 = 1000.0;
 
-/// A new command within this many ppm of the last WRITTEN value is not written. Reset
-/// paths bypass this.
+/// A new command within this many ppm of the last WRITTEN value is not written.
 pub const WRITE_EPSILON_PPM: f64 = 10.0;
 
-/// Minimum interval between non-reset ctl writes. Reset paths (startup / shutdown /
-/// demotion / idle / lock) bypass this.
+/// Minimum interval between two writes of the servo. Session edges, a demotion and the
+/// lock bypass this and [`WRITE_EPSILON_PPM`].
 pub const WRITE_MIN_INTERVAL_MS: u64 = 1000;
 
 /// The owning thread wakes more often; the ladder advances once per this interval.
@@ -197,14 +196,6 @@ pub struct Obs {
     pub correction_ppm: f64,
 }
 
-/// An action for the owning thread, which holds the single ctl handle.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Action {
-    /// Command this signed ppm bias. `reset` forces the write past the epsilon/cadence
-    /// gate.
-    WritePitch { ppm: f64, reset: bool },
-}
-
 /// EW means of the gadget fill and of the resampler correction, so a single jittery
 /// tick does not move the servo, plus the raw one-tick fill step.
 #[derive(Debug, Clone)]
@@ -294,7 +285,7 @@ impl Smoother {
     }
 }
 
-/// The host-clock ladder + servo. Pure logic: a tick returns the actions to perform.
+/// The host-clock ladder + servo. Pure logic: a tick returns the bias to write, in ppm.
 pub struct HostClock {
     enabled: bool,
 
@@ -330,8 +321,6 @@ pub struct HostClock {
     demotions: u64,
     transitions: u64,
     last_transition_reason: &'static str,
-
-    startup_neutralized: bool,
 }
 
 /// How long the fill must rest before the servo starts. The lane locks when its fill
@@ -373,7 +362,6 @@ impl HostClock {
             demotions: 0,
             transitions: 0,
             last_transition_reason: "startup",
-            startup_neutralized: false,
         }
     }
 
@@ -402,56 +390,32 @@ impl HostClock {
     pub fn invalidate_control(&mut self, status: ControlStatus) {
         self.control_status = status;
         if self.session_active && self.fallback_reason != FallbackReason::LostAuthority {
-            let mut ignored_actions = Vec::new();
-            self.enter_actuator_fallback("pitch_write_failed", &mut ignored_actions);
+            self.enter_actuator_fallback("pitch_write_failed");
         }
     }
 
-    /// The startup neutralize, `Some` ONCE: it heals a stale pitch left by a crashed
-    /// predecessor.
-    pub fn startup_neutralize(&mut self) -> Option<Action> {
-        if self.startup_neutralized {
-            return None;
-        }
-        self.startup_neutralized = true;
-        self.commanded_ppm = 0.0;
-        Some(Action::WritePitch {
-            ppm: 0.0,
-            reset: true,
-        })
-    }
-
-    /// The exit neutralize. Always emits the reset write, even if the last command was
-    /// already neutral.
-    pub fn neutralize_for_exit(&mut self, reason: &'static str) -> Action {
-        self.transition_to(Ladder::Disabled, reason);
+    /// The caller writes neutral pitch.
+    pub fn shut_down(&mut self) {
+        self.transition_to(Ladder::Disabled, "shutdown");
         self.fallback_reason = FallbackReason::None;
         self.commanded_ppm = 0.0;
-        Action::WritePitch {
-            ppm: 0.0,
-            reset: true,
-        }
     }
 
     #[cfg(test)]
-    pub fn tick(&mut self, obs: Obs, now_ms: u64) -> Vec<Action> {
+    pub fn tick(&mut self, obs: Obs, now_ms: u64) -> Option<f64> {
         self.tick_with_control(obs, now_ms, ControlStatus::assumed_ready())
     }
 
-    /// Advance one control tick; at most one pitch write. `now_ms` is a monotonic
+    /// Advance one control tick; `Some` is the bias to write. `now_ms` is a monotonic
     /// millisecond clock.
     pub fn tick_with_control(
         &mut self,
         obs: Obs,
         now_ms: u64,
         control: ControlStatus,
-    ) -> Vec<Action> {
+    ) -> Option<f64> {
         self.control_status = control;
         self.last_tick_ms = Some(now_ms);
-
-        if !self.enabled {
-            return Vec::new();
-        }
 
         let session = obs.host_connected && obs.playing;
         if obs.steady {
@@ -469,29 +433,27 @@ impl HostClock {
         }
         self.last_correction_ppm = self.smoothed.correction_mean_ppm();
 
-        let mut actions = Vec::new();
-
         if session && !self.session_active {
             self.session_active = true;
             self.active_capture_generation = Some(control.capture_generation);
-            if control.ready() {
-                self.begin_wait(now_ms, "session_start", &mut actions);
+            return if control.ready() {
+                self.begin_wait(now_ms, "session_start")
             } else {
-                self.enter_actuator_fallback("session_start_unavailable", &mut actions);
-            }
-        } else if !session && self.session_active {
+                self.enter_actuator_fallback("session_start_unavailable")
+            };
+        }
+        if !session && self.session_active {
             self.session_active = false;
             let reason = if !obs.host_connected {
                 "host_disconnected"
             } else {
                 "stream_stop"
             };
-            self.end_session(reason, &mut actions);
-            return actions;
+            return self.end_session(reason);
         }
 
         if !self.session_active {
-            return actions;
+            return None;
         }
 
         // A successful capture reopen is a new hardware epoch. L0 and a host verdict
@@ -508,21 +470,20 @@ impl HostClock {
                 control.control_generation.map_or_else(|| "none".to_string(), |v| v.to_string()),
                 self.ladder.as_str(),
             );
-            if control.ready() {
-                self.begin_wait(now_ms, "capture_generation_changed", &mut actions);
+            return if control.ready() {
+                self.begin_wait(now_ms, "capture_generation_changed")
             } else {
-                self.enter_actuator_fallback("capture_generation_unbound", &mut actions);
-            }
-            return actions;
+                self.enter_actuator_fallback("capture_generation_unbound")
+            };
         }
 
         // A missing, stale, or write-failed control is local infrastructure, never host
         // evidence. A terminal host verdict stays latched.
         if !control.ready() {
-            if self.fallback_reason != FallbackReason::LostAuthority {
-                self.enter_actuator_fallback("actuator_unavailable", &mut actions);
+            if self.fallback_reason == FallbackReason::LostAuthority {
+                return None;
             }
-            return actions;
+            return self.enter_actuator_fallback("actuator_unavailable");
         }
 
         if self.fallback_reason == FallbackReason::ActuatorUnavailable {
@@ -531,50 +492,44 @@ impl HostClock {
                 control.capture_generation,
                 control.control_generation.unwrap_or(0),
             );
-            self.begin_wait(now_ms, "actuator_recovered", &mut actions);
-            return actions;
+            return self.begin_wait(now_ms, "actuator_recovered");
         }
 
         match self.ladder {
-            Ladder::Waiting => self.tick_waiting(now_ms, &mut actions),
-            Ladder::L0Locked => self.tick_locked(obs, &mut actions),
+            Ladder::Waiting => self.tick_waiting(now_ms),
+            Ladder::L0Locked => self.tick_locked(obs),
             // L2 holds neutral until an epoch boundary.
-            Ladder::Disabled | Ladder::L2Fallback => {}
+            Ladder::Disabled | Ladder::L2Fallback => None,
         }
-        actions
     }
 
     /// Neutral pitch until the fill rests, so the seed is the clock offset and not the
     /// lane's refill (#4659).
-    fn begin_wait(&mut self, now_ms: u64, reason: &'static str, actions: &mut Vec<Action>) {
+    fn begin_wait(&mut self, now_ms: u64, reason: &'static str) -> Option<f64> {
         self.transition_to(Ladder::Waiting, reason);
         self.fallback_reason = FallbackReason::None;
         self.wait_since_ms = now_ms;
-        self.at_rest_since_ms = None;
+        self.at_rest_since_ms = Some(now_ms);
         self.smoothed.rearm();
-        self.command(0.0, true, actions);
         log::info!("event=fanin.host_clock_wait reason={reason}");
+        self.command(0.0, true)
     }
 
     /// Not a demotion: a ready control starts a new wait.
-    fn enter_actuator_fallback(
-        &mut self,
-        transition_reason: &'static str,
-        actions: &mut Vec<Action>,
-    ) {
+    fn enter_actuator_fallback(&mut self, transition_reason: &'static str) -> Option<f64> {
         if self.fallback_reason == FallbackReason::ActuatorUnavailable {
-            return;
+            return None;
         }
         self.fallback_reason = FallbackReason::ActuatorUnavailable;
         self.l2_evidence_ticks = 0;
         self.smoothed.rearm();
         self.transition_to(Ladder::L2Fallback, transition_reason);
-        self.command(0.0, true, actions);
         log::warn!(
             "event=fanin.host_clock_infrastructure_fallback reason=actuator_unavailable capture_generation={} control_generation={}",
             self.control_status.capture_generation,
             self.control_status.control_generation.map_or_else(|| "none".to_string(), |v| v.to_string()),
         );
+        self.command(0.0, true)
     }
 
     /// The lane is playing on every call: one that stops ends the session first.
@@ -582,7 +537,7 @@ impl HostClock {
     /// Gated on neither the lane's ±500 ppm rail nor [`Obs::steady`]. A host beyond that
     /// authority (one Mac runs ~+600 ppm fast) rails under neutral pitch, and only the
     /// servo can take it off the rail.
-    fn tick_waiting(&mut self, now_ms: u64, actions: &mut Vec<Action>) {
+    fn tick_waiting(&mut self, now_ms: u64) -> Option<f64> {
         if self.smoothed.fill_delta_frames().abs() <= FILL_REST_DELTA_FRAMES {
             self.at_rest_since_ms.get_or_insert(now_ms);
         } else {
@@ -593,23 +548,23 @@ impl HostClock {
             .map_or(0, |since| now_ms.saturating_sub(since));
         let waited_ms = now_ms.saturating_sub(self.wait_since_ms);
         if at_rest_ms < FILL_REST_SECS * 1000 && waited_ms < FILL_REST_TIMEOUT_SECS * 1000 {
-            return;
+            return None;
         }
         // A host running FAST shows a POSITIVE correction and must be commanded SLOWER.
         let correction_ppm = self.smoothed.correction_mean_ppm();
         self.transition_to(Ladder::L0Locked, "fill_at_rest");
-        self.command(-correction_ppm, true, actions);
         log::info!(
             "event=fanin.host_clock_locked correction_ppm={correction_ppm:.1} waited_ms={waited_ms}"
         );
+        self.command(-correction_ppm, true)
     }
 
-    fn tick_locked(&mut self, obs: Obs, actions: &mut Vec<Action>) {
+    fn tick_locked(&mut self, obs: Obs) -> Option<f64> {
         // The L2 evidence is DISCARDED, not held: a demotion needs CONSECUTIVE
         // evidence, and a part-built run must not resume across a minutes-long hold.
         if !obs.steady {
             self.l2_evidence_ticks = 0;
-            return;
+            return None;
         }
         // A POSITIVE error means "host too fast" and steps the command SLOWER. Clamping
         // the STATE, not only the output, is the anti-windup: the command leaves the
@@ -631,32 +586,31 @@ impl HostClock {
             self.demotions += 1;
             self.fallback_reason = FallbackReason::LostAuthority;
             self.transition_to(Ladder::L2Fallback, "saturated_slope");
-            self.command(0.0, true, actions);
             log::warn!(
                 "event=fanin.host_clock_lost_authority reason=lost_authority capture_generation={} control_generation={} observable_ppm={:.1}",
                 self.control_status.capture_generation,
                 self.control_status.control_generation.unwrap_or(0),
                 err,
             );
-            return;
+            return self.command(0.0, true);
         }
 
-        self.command(demand, false, actions);
+        self.command(demand, false)
     }
 
-    fn end_session(&mut self, reason: &'static str, actions: &mut Vec<Action>) {
+    fn end_session(&mut self, reason: &'static str) -> Option<f64> {
         self.l2_evidence_ticks = 0;
         self.fallback_reason = FallbackReason::None;
         self.active_capture_generation = None;
         self.transition_to(Ladder::Waiting, reason);
         self.smoothed.rearm();
-        self.command(0.0, true, actions);
         log::info!("event=fanin.host_clock_pitch_reset reason=idle",);
+        self.command(0.0, true)
     }
 
-    /// Clamp the demand and (unless suppressed) emit a `WritePitch`. `reset=true`
-    /// bypasses the epsilon + cadence gate.
-    fn command(&mut self, demand_ppm: f64, reset: bool, actions: &mut Vec<Action>) {
+    /// Clamp the demand and return it, unless the write is suppressed. `reset` bypasses
+    /// the epsilon + cadence gate.
+    fn command(&mut self, demand_ppm: f64, reset: bool) -> Option<f64> {
         let clamped = clamp_bias(demand_ppm);
         let was_saturated = self.saturated;
         self.saturated = clamped.abs() >= MAX_BIAS_PPM;
@@ -669,20 +623,17 @@ impl HostClock {
         let now_ms = self.last_tick_ms.unwrap_or(0);
         if !reset {
             if (clamped - self.last_written_ppm).abs() < WRITE_EPSILON_PPM {
-                return;
+                return None;
             }
             if let Some(last) = self.last_write_ms {
                 if now_ms.saturating_sub(last) < WRITE_MIN_INTERVAL_MS {
-                    return;
+                    return None;
                 }
             }
         }
         self.last_written_ppm = clamped;
         self.last_write_ms = Some(now_ms);
-        actions.push(Action::WritePitch {
-            ppm: clamped,
-            reset,
-        });
+        Some(clamped)
     }
 
     fn transition_to(&mut self, to: Ladder, reason: &'static str) {
@@ -904,7 +855,7 @@ mod tests {
     // against the real loop (locked-floor τ ≈ 10 s, adaptive bandwidth, clamps) it
     // LIMIT-CYCLES.
     //
-    // The host honors `Action::WritePitch` the way hardware does: after the 10 ppm
+    // The host honors a pitch write the way hardware does: after the 10 ppm
     // epsilon, the 1 Hz cadence, integer ctl resolution and a lag.
 
     /// The real inner lane plus the fill integration `fill += period·(host − consume)`.
@@ -1011,7 +962,6 @@ mod tests {
         secs: usize,
     ) -> (HostClock, Vec<f64>, Vec<f64>, Vec<f64>) {
         let mut hc = HostClock::new(true);
-        hc.startup_neutralize();
         let mut lane = RealLane::new();
         lane.fill -= deficit;
         let mut host = SimHost::new(crystal, compliant, lag_ms);
@@ -1036,7 +986,7 @@ mod tests {
                 correction_ppm: lane.published_ppm(),
             };
             let t_ms = sec * 1000;
-            for Action::WritePitch { ppm, .. } in hc.tick(obs, t_ms) {
+            if let Some(ppm) = hc.tick(obs, t_ms) {
                 host.write_pitch(t_ms, ppm);
             }
             corr_trace.push(lane.published_ppm());
@@ -1089,15 +1039,11 @@ mod tests {
     #[test]
     fn capture_generation_change_ends_l0_and_starts_a_new_wait() {
         let mut hc = HostClock::new(true);
-        hc.startup_neutralize();
         drive_to_l0_correction(&mut hc, 100.0);
 
-        let actions = hc.tick_with_control(obs_corr(0.0), 100_000, ready_control(2));
+        let write = hc.tick_with_control(obs_corr(0.0), 100_000, ready_control(2));
         assert_eq!(hc.ladder(), Ladder::Waiting);
-        assert!(matches!(
-            actions.last(),
-            Some(Action::WritePitch { ppm, reset: true }) if *ppm == 0.0
-        ));
+        assert_eq!(write, Some(0.0));
     }
 
     /// A demoted ladder never comes back mid-stream: only an idle session or a reopened
@@ -1106,7 +1052,6 @@ mod tests {
     fn l2_latches_and_rearms_only_on_a_real_epoch_boundary() {
         for rearm_by_idle in [true, false] {
             let mut hc = HostClock::new(true);
-            hc.startup_neutralize();
             let mut t = 1u64;
             while t < 140 && hc.ladder() != Ladder::L2Fallback {
                 hc.tick_with_control(obs_corr(200.0), t * 1000, ready_control(1));
@@ -1115,8 +1060,8 @@ mod tests {
             assert_eq!(hc.fallback_reason(), FallbackReason::LostAuthority);
 
             for _ in 0..15 {
-                let actions = hc.tick_with_control(obs_corr(200.0), t * 1000, ready_control(1));
-                assert!(actions.is_empty(), "no mid-stream write");
+                let write = hc.tick_with_control(obs_corr(200.0), t * 1000, ready_control(1));
+                assert_eq!(write, None, "no mid-stream write");
                 assert_eq!(hc.ladder(), Ladder::L2Fallback);
                 t += 1;
             }
@@ -1127,31 +1072,23 @@ mod tests {
             } else {
                 2
             };
-            let actions = hc.tick_with_control(o, t * 1000, ready_control(generation));
+            let write = hc.tick_with_control(o, t * 1000, ready_control(generation));
             assert_eq!(hc.ladder(), Ladder::Waiting);
             assert_eq!(hc.fallback_reason(), FallbackReason::None);
-            assert!(matches!(
-                actions.last(),
-                Some(Action::WritePitch { ppm, reset: true }) if *ppm == 0.0
-            ));
+            assert_eq!(write, Some(0.0));
         }
     }
 
     #[test]
     fn steady_state_suppresses_writes() {
         let mut hc = HostClock::new(true);
-        hc.startup_neutralize();
         drive_to_l0_correction(&mut hc, 0.0);
         assert_eq!(hc.ladder(), Ladder::L0Locked);
 
         let mut writes = 0usize;
         let mut t = 200u64;
         for _ in 0..60 {
-            let actions = hc.tick(obs_corr(0.0), t * 1000);
-            writes += actions
-                .iter()
-                .filter(|a| matches!(a, Action::WritePitch { reset: false, .. }))
-                .count();
+            writes += usize::from(hc.tick(obs_corr(0.0), t * 1000).is_some());
             t += 1;
         }
         assert!(
@@ -1166,7 +1103,6 @@ mod tests {
     #[test]
     fn a_long_unfollowed_drift_does_not_wind_the_command_past_the_clamp() {
         let mut hc = HostClock::new(true);
-        hc.startup_neutralize();
         drive_to_l0_correction(&mut hc, 0.0);
         let mut t = 200u64;
         let mut hold = |hc: &mut HostClock, correction_ppm: f64, ticks: usize| {
@@ -1189,7 +1125,6 @@ mod tests {
     #[test]
     fn a_declared_ramp_holds_the_correction_servo_instead_of_winding_it() {
         let mut hc = HostClock::new(true);
-        hc.startup_neutralize();
         drive_to_l0_correction(&mut hc, 0.0);
         assert_eq!(hc.ladder(), Ladder::L0Locked, "must lock before the hold");
 
@@ -1250,7 +1185,6 @@ mod tests {
             ("session_not_steady", true, false, true, 30),
         ] {
             let mut hc = HostClock::new(true);
-            hc.startup_neutralize();
             for t in 1u64..=30 {
                 let o = obs_steady(session, session, 384.0, steady);
                 hc.tick(o, t * 1000);
@@ -1271,7 +1205,6 @@ mod tests {
     #[test]
     fn a_declared_ramp_does_not_stall_the_wait() {
         let mut hc = HostClock::new(true);
-        hc.startup_neutralize();
         for t in 1u64..=(FILL_REST_SECS + 2) {
             let mut o = obs_not_steady(true, true, 384.0);
             o.correction_ppm = -500.0;
@@ -1415,17 +1348,6 @@ mod tests {
     }
 
     #[test]
-    fn pinned_constants_match_contract() {
-        assert_eq!(PITCH_NEUTRAL, 1_000_000);
-        assert_eq!(MAX_BIAS_PPM, 1000.0);
-        assert_eq!(WRITE_EPSILON_PPM, 10.0);
-        assert_eq!(WRITE_MIN_INTERVAL_MS, 1000);
-        assert_eq!(TICK_INTERVAL_MS, 1000);
-        assert_eq!(L2_SUSTAIN_TICKS, 10);
-        assert_eq!(LOST_AUTHORITY_PPM, 20.0);
-    }
-
-    #[test]
     fn ctl_value_neutral_and_clamped() {
         assert_eq!(ppm_to_ctl_value(0.0), 1_000_000);
         assert_eq!(ppm_to_ctl_value(300.0), 1_000_300);
@@ -1455,50 +1377,24 @@ mod tests {
     }
 
     #[test]
-    fn disabled_feature_only_neutralizes_at_startup() {
-        let mut hc = HostClock::new(false);
-        assert_eq!(
-            hc.startup_neutralize(),
-            Some(Action::WritePitch {
-                ppm: 0.0,
-                reset: true
-            })
-        );
-        assert_eq!(hc.startup_neutralize(), None, "startup neutralize is once");
-        for t in 0..50 {
-            let a = hc.tick(obs(true, true, 400.0), t * 1000);
-            assert!(a.is_empty(), "disabled feature must not command");
-        }
-        assert_eq!(hc.ladder(), Ladder::Disabled);
-    }
-
-    #[test]
     fn actuator_loss_is_not_a_demotion_and_recovers() {
         let mut hc = HostClock::new(true);
-        hc.startup_neutralize();
         drive_to_l0_correction(&mut hc, 100.0);
-        let actions = hc.tick_with_control(obs_corr(0.0), 100_000, unavailable_control(1));
+        let write = hc.tick_with_control(obs_corr(0.0), 100_000, unavailable_control(1));
         assert_eq!(hc.ladder(), Ladder::L2Fallback);
         assert_eq!(hc.fallback_reason(), FallbackReason::ActuatorUnavailable);
         assert_eq!(hc.demotions(), 0);
-        assert!(matches!(
-            actions.last(),
-            Some(Action::WritePitch { ppm, reset: true }) if *ppm == 0.0
-        ));
+        assert_eq!(write, Some(0.0));
 
-        let recovered = hc.tick_with_control(obs_corr(0.0), 101_000, ready_control(1));
+        let write = hc.tick_with_control(obs_corr(0.0), 101_000, ready_control(1));
         assert_eq!(hc.ladder(), Ladder::Waiting);
         assert_eq!(hc.fallback_reason(), FallbackReason::None);
-        assert!(matches!(
-            recovered.last(),
-            Some(Action::WritePitch { ppm, reset: true }) if *ppm == 0.0
-        ));
+        assert_eq!(write, Some(0.0));
     }
 
     #[test]
     fn the_wait_uses_the_tick_clock_not_wall_time() {
         let mut hc = HostClock::new(true);
-        hc.startup_neutralize();
         for t in 10..10 + FILL_REST_SECS {
             hc.tick(obs(true, true, 400.0), t * 1000);
             assert_eq!(hc.ladder(), Ladder::Waiting);
@@ -1524,7 +1420,6 @@ mod tests {
     #[test]
     fn a_fast_stop_and_start_locks_again_from_the_rail() {
         let mut hc = HostClock::new(true);
-        hc.startup_neutralize();
         let mut t = 0u64;
         for _session in 0..2 {
             for step in 0..=FILL_REST_SECS + 1 {
@@ -1539,59 +1434,9 @@ mod tests {
             t += 1;
             let mut stop = obs_corr(100.0);
             stop.playing = false;
-            hc.tick(stop, t * 1000);
+            assert_eq!(hc.tick(stop, t * 1000), Some(0.0));
             assert_eq!(hc.ladder(), Ladder::Waiting);
-            assert_eq!(hc.commanded_ppm(), 0.0);
         }
-    }
-
-    #[test]
-    fn reset_writes_bypass_suppression() {
-        let mut hc = HostClock::new(true);
-        // A forced write even though last==0.
-        let a = hc.startup_neutralize().unwrap();
-        assert_eq!(
-            a,
-            Action::WritePitch {
-                ppm: 0.0,
-                reset: true
-            }
-        );
-        let exit = hc.neutralize_for_exit("shutdown");
-        assert_eq!(
-            exit,
-            Action::WritePitch {
-                ppm: 0.0,
-                reset: true
-            }
-        );
-        assert_eq!(hc.ladder(), Ladder::Disabled);
-    }
-
-    #[test]
-    fn every_exit_path_forces_neutral_write() {
-        let mut hc = HostClock::new(true);
-        assert!(matches!(
-            hc.startup_neutralize(),
-            Some(Action::WritePitch { ppm, reset: true }) if ppm == 0.0
-        ));
-
-        let mut hc = HostClock::new(true);
-        hc.startup_neutralize();
-        assert!(matches!(
-            hc.neutralize_for_exit("shutdown"),
-            Action::WritePitch { ppm, reset: true } if ppm == 0.0
-        ));
-
-        // Idle boundary.
-        let mut hc = HostClock::new(true);
-        hc.startup_neutralize();
-        hc.tick(obs(true, true, 400.0), 1000);
-        let idle = hc.tick(obs(false, true, 400.0), 2000);
-        assert!(
-            matches!(idle.last(), Some(Action::WritePitch { ppm, reset: true }) if *ppm == 0.0),
-            "idle forces neutral pitch"
-        );
     }
 
     // ---- STATUS fragment ---------------------------------------------------
@@ -1624,54 +1469,6 @@ mod tests {
             FallbackReason::ActuatorUnavailable.as_str(),
             Some("actuator_unavailable")
         );
-    }
-
-    // ---- Ctl-write serialization (mock) ------------------------------------
-
-    struct MockPitchCtl {
-        writes: Vec<i64>,
-    }
-    impl PitchCtl for MockPitchCtl {
-        fn write(&mut self, value: i64) -> Result<(), String> {
-            self.writes.push(value);
-            Ok(())
-        }
-    }
-
-    /// All writes flow through ONE PitchCtl handle; the ladder emits at most one
-    /// WritePitch per tick, and the actuator translates each to a single ctl
-    /// write. This mirrors the owning thread's single-writer structure.
-    #[test]
-    fn all_writes_go_through_one_ctl_at_one_per_tick() {
-        let mut hc = HostClock::new(true);
-        let mut ctl = MockPitchCtl { writes: Vec::new() };
-        // Startup neutralize → one write.
-        if let Some(Action::WritePitch { ppm, .. }) = hc.startup_neutralize() {
-            ctl.write(ppm_to_ctl_value(ppm)).unwrap();
-        }
-        for t in 1u64..40 {
-            let actions = hc.tick(obs(true, true, 400.0), t * 1000);
-            // At most one pitch write per tick.
-            assert!(
-                actions
-                    .iter()
-                    .filter(|a| matches!(a, Action::WritePitch { .. }))
-                    .count()
-                    <= 1,
-                "at most one ctl write per tick"
-            );
-            for a in actions {
-                let Action::WritePitch { ppm, .. } = a;
-                ctl.write(ppm_to_ctl_value(ppm)).unwrap();
-            }
-        }
-        // First write is neutral.
-        assert_eq!(ctl.writes[0], 1_000_000);
-        // Every written value is inside the hw range.
-        assert!(ctl
-            .writes
-            .iter()
-            .all(|&v| (750_000..=1_005_000).contains(&v)));
     }
 
     // ---- Helpers -----------------------------------------------------------

@@ -625,7 +625,7 @@ mod decay;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::usb_clock::servo::{Action, HostClock, Ladder, Obs};
+    use crate::usb_clock::servo::{HostClock, Ladder, Obs};
 
     const RATE: u32 = 48_000;
     const PERIOD: u32 = 256;
@@ -1328,7 +1328,6 @@ mod tests {
                 }
             }
             let mut clock = HostClock::new(true);
-            clock.startup_neutralize();
             let mut pitch = 0.0;
             let mut fractional = 0.0_f64;
             let mut first_low = None;
@@ -1387,9 +1386,7 @@ mod tests {
                     correction_ppm: (gauges.ratio_milli_ppm.load(Ordering::Relaxed) as i64) as f64
                         / 1000.0,
                 };
-                for Action::WritePitch { ppm, .. } in
-                    clock.tick(obs, elapsed_frames * 1000 / RATE as u64)
-                {
+                if let Some(ppm) = clock.tick(obs, elapsed_frames * 1000 / RATE as u64) {
                     pitch = ppm.round();
                 }
             }
